@@ -192,6 +192,11 @@ fn fs_medium(i: FOut) -> @location(0) vec4f {
         col += refl * F * gloss;
     }
     let rdv = normalize(p - ro);
+    // up through a dome that stands out of the sea: nothing but air
+    let air = dry_length(ro, rdv);
+    if (ro.y + rdv.y * air > 0.0) {
+        return vec4f(col, 1.0);
+    }
     if (d <= 0.0 && rdv.y > 0.0) {
         // past the end of the sea mesh: the ray still meets the surface
         p = ro + rdv * (-ro.y / rdv.y);

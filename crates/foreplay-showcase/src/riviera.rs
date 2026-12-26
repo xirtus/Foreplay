@@ -11,7 +11,7 @@ use foreplay_bouquet::{Ask, Grown, Pick, SettingKind, Shelf, Value};
 use foreplay_riviera::bake::{Baked, Care, bake, bake_with};
 use foreplay_riviera::church::Structure;
 use foreplay_riviera::house::House;
-use foreplay_riviera::kinds::{CLEAR, GLOW, ICE, LAMP, SIGNAL, plain_colour};
+use foreplay_riviera::kinds::{CLEAR, DECK, EDGE, GLOW, ICE, LAMP, PANE, SIGNAL, plain_colour};
 use foreplay_riviera::{BuildingModel, Fountain, Stuff};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -214,12 +214,14 @@ fn dress(g: &Grown) -> Ready {
 /// Clear panes go with the water, to be drawn over what stands behind them.
 fn panes(b: &mut Baked, water: &mut Mesh) {
     let mut panes = Vec::new();
-    let clear = |p: &foreplay_riviera::bake::Point| p.stuff == Stuff::Glass && p.tint == CLEAR;
+    let clear = |p: &foreplay_riviera::bake::Point| p.stuff == Stuff::Glass && p.tint >= CLEAR;
     b.indices = b.indices.chunks_exact(3).filter(|t| { let pane = clear(&b.points[t[0] as usize]); if pane { panes.extend_from_slice(t); } !pane }).flatten().copied().collect();
     let paint = Paint { color: [0.85, 0.9, 0.9, 1.0], mat: mat::GLASS_CLEAR, aux: 0.0, wind: 0.0, ao: 1.0 };
     for i in panes {
         let p = &b.points[i as usize];
-        let v = water.vertex(p.pos, p.normal, p.uv, &paint);
+        // what the glass shader calls them: a wall of panes, a floor of them, a ring or blade
+        let aux = if p.tint == PANE { 1.05 } else if p.tint == DECK { 1.2 } else if p.tint == EDGE { 1.4 } else { 0.0 };
+        let v = water.vertex(p.pos, p.normal, p.uv, &paint.aux(aux));
         water.indices.push(v);
     }
 }

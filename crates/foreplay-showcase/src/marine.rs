@@ -46,6 +46,11 @@ const FLOOR_STONE: [f32; 3] = [0.045, 0.048, 0.052];
 const BENCH: [f32; 3] = [0.075, 0.078, 0.085];
 
 const HUB_R: f32 = 7.5;
+
+fn neck(radius: f32) -> f32 {
+    foreplay_riviera::hall::neck_end(f64::from(radius)) as f32
+}
+
 /// Ring angle of the `09_tunnel_inside` camera (it looks back along the ring,
 /// toward decreasing angle, at the south-west dome). Shared with `views.rs`
 /// so the reef dressing and the sea life frame that shot.
@@ -670,11 +675,11 @@ fn interp(fr: &[Frame], d: f32) -> Frame {
     Frame::horiz(a.p.lerp(b.p, w), a.t.lerp(b.t, w), d)
 }
 
-fn tube_piece(c: &mut Content, fg: &[Frame], fd: &[Frame], pr: &TubeProfile) {
-    sweep(&mut c.glass, fg, &pr.glass, None);
-    sweep(&mut c.glass, fd, &pr.floor, None);
+fn tube_piece(c: &mut Content, fr: &[Frame], pr: &TubeProfile) {
+    sweep(&mut c.glass, fr, &pr.glass, None);
+    sweep(&mut c.glass, fr, &pr.floor, None);
     for s in &pr.lights {
-        sweep(&mut c.opaque, fd, s, None);
+        sweep(&mut c.opaque, fr, s, None);
     }
 }
 
@@ -685,7 +690,6 @@ fn yaw_of(d: Vec3) -> f32 {
 #[derive(Debug, Default)]
 struct TubeSets {
     ribs: Vec<Instance>,
-    collars: Vec<Instance>,
     saddles: Vec<Instance>,
     footings: Vec<Instance>,
     pillars: Vec<Instance>,
@@ -731,12 +735,10 @@ impl TubeSets {
 struct Obstacle {
     c: Vec2,
     s_c: f32,
-    r_glass: f32,
-    r_deck: f32,
+    /// How far from its middle the tunnels begin.
+    neck: f32,
     lo: f32,
     hi: f32,
-    lo_d: f32,
-    hi_d: f32,
     is_dome: bool,
 }
 
@@ -752,17 +754,15 @@ fn build_tunnel(c: &mut Content, lay: &Layout, site: &Site) {
     for d in &site.domes {
         let cc = Vec2::new(d.x, d.z);
         let t = ring.t_near(cc);
-        obs.push(Obstacle { c: cc, s_c: ring.s_of_t(t), r_glass: 14.3 * k.max(0.8), r_deck: 14.75, lo: 0.0, hi: 0.0, lo_d: 0.0, hi_d: 0.0, is_dome: true });
+        obs.push(Obstacle { c: cc, s_c: ring.s_of_t(t), neck: neck(site.dome_r), lo: 0.0, hi: 0.0, is_dome: true });
     }
     {
         let t = ring.t_near(site.hub);
-        obs.push(Obstacle { c: site.hub, s_c: ring.s_of_t(t), r_glass: 7.1, r_deck: 7.3, lo: 0.0, hi: 0.0, lo_d: 0.0, hi_d: 0.0, is_dome: false });
+        obs.push(Obstacle { c: site.hub, s_c: ring.s_of_t(t), neck: neck(HUB_R), lo: 0.0, hi: 0.0, is_dome: false });
     }
     for o in &mut obs {
-        o.lo = ring.exit(o.s_c, -1.0, o.c, o.r_glass);
-        o.hi = ring.exit(o.s_c, 1.0, o.c, o.r_glass);
-        o.lo_d = ring.exit(o.s_c, -1.0, o.c, o.r_deck);
-        o.hi_d = ring.exit(o.s_c, 1.0, o.c, o.r_deck);
+        o.lo = ring.exit(o.s_c, -1.0, o.c, o.neck);
+        o.hi = ring.exit(o.s_c, 1.0, o.c, o.neck);
     }
     obs.sort_by(|a, b| a.s_c.partial_cmp(&b.s_c).unwrap());
 
@@ -773,28 +773,21 @@ fn build_tunnel(c: &mut Content, lay: &Layout, site: &Site) {
         let b = obs[(i + 1) % n];
         let wrap = if i + 1 == n { ring.len } else { 0.0 };
         let fg = make_frames(&rf, a.hi, b.lo + wrap, 5.0);
-        let fd = make_frames(&rf, a.hi_d, b.lo_d + wrap, 5.0);
-        tube_piece(c, &fg, &fd, &pr);
+        tube_piece(c, &fg, &pr);
         sets.along(lay, &rf, a.hi, b.lo + wrap, axis_y, k);
     }
 
-    // collars + flange axes
-    let mut dome_axes: Vec<Vec<(Vec3, Vec3)>> = vec![Vec::new(); site.domes.len()];
-    let mut hub_axes: Vec<(Vec3, Vec3)> = Vec::new();
+    // Which way tunnels leave each hall, and a glass ring where its neck ends.
+    let mut leave: Vec<(Vec2, bool, Vec<f32>)> = Vec::new();
     for o in &obs {
-        let ctr = Vec3::new(o.c.x, axis_y, o.c.y);
+        let mut ways = Vec::new();
         for s in [o.lo, o.hi] {
             let p = ring.point(s);
-            let dir = Vec3::new(p.x - ctr.x, 0.0, p.z - ctr.z).normalize();
-            let pos = ctr + dir * o.r_glass;
-            sets.collars.push(Instance::new(pos, yaw_of(dir), 1.0));
-            if o.is_dome {
-                let di = site.domes.iter().position(|d| Vec2::new(d.x, d.z).distance(o.c) < 1.0).unwrap_or(0);
-                dome_axes[di].push((pos, dir));
-            } else {
-                hub_axes.push((pos, dir));
-            }
+            let dir = Vec3::new(p.x - o.c.x, 0.0, p.z - o.c.y).normalize();
+            sets.ribs.push(Instance::new(p, yaw_of(dir), 1.0));
+            ways.push(yaw_of(dir));
         }
+        leave.push((o.c, o.is_dome, ways));
     }
 
     // spur
@@ -803,35 +796,32 @@ fn build_tunnel(c: &mut Content, lay: &Layout, site: &Site) {
     let hub3 = Vec3::new(site.hub.x, axis_y, site.hub.y);
     let sl = site.spur_len();
     let spf = |s: f32| Frame::horiz(hub3 + sd * s, sd, s);
-    let fg = make_frames(&spf, 7.1, sl + 0.8, 5.0);
-    let fd = make_frames(&spf, 7.3, sl + 0.8, 5.0);
-    tube_piece(c, &fg, &fd, &pr);
-    sets.along(lay, &spf, 7.1, sl - 1.0, axis_y, k);
-    let cp = hub3 + sd * 7.1;
-    sets.collars.push(Instance::new(cp, yaw_of(sd), 1.0));
-    hub_axes.push((cp, sd));
+    let from = neck(HUB_R);
+    let fg = make_frames(&spf, from, sl + 0.8, 5.0);
+    tube_piece(c, &fg, &pr);
+    sets.along(lay, &spf, from, sl - 1.0, axis_y, k);
+    sets.ribs.push(Instance::new(hub3 + sd * from, yaw_of(sd), 1.0));
 
-    build_hub(c, hub3, &hub_axes, site);
-    for (i, d) in site.domes.iter().enumerate() {
-        build_dome(c, *d, &dome_axes[i], site);
+    for (at, dome, mut ways) in leave {
+        if !dome {
+            ways.push(yaw_of(sd));
+        }
+        let own: Vec<(&str, f32)> = ["way1", "way2", "way3"].into_iter().zip(ways.iter().map(|a| a.to_degrees().rem_euclid(360.0))).collect();
+        let role = if dome { "hall.dome" } else { "hall.hub" };
+        crate::riviera::place_with(&mut c.opaque, &mut c.glass, role, &own, Vec3::new(at.x, site.deck_y, at.y), 0.0);
     }
     build_portal(c, lay, hub3 + sd * sl, sd, site);
     crate::sea_door::SeaDoor::new(lay, GALLERY).draw(&mut c.opaque);
 
     let pane = &crate::riviera::ready_with("tube.fin", &[("size", k), ("fine", 0.0)]).water;
-    let from = c.glass.vertices.len();
     for i in &sets.ribs {
         c.glass.append(pane, Mat4::from_translation(i.pos) * Mat4::from_rotation_y(i.yaw));
-    }
-    for v in &mut c.glass.vertices[from..] {
-        v.aux = 1.4;
     }
 
     let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, ..InstancedSet::default() };
     // a name, a role in data/riviera.json, and from how many metres on it is made simpler
     for (name, role, from, instances) in [
         ("tunnel_rings", "tube.fin", [12.0, 40.0], sets.ribs),
-        ("tunnel_collars", "tube.collar", [18.0, 60.0], sets.collars),
         ("tunnel_saddles", "tube.saddle", [16.0, 50.0], sets.saddles),
     ] {
         let grown = |fine: f32| crate::riviera::ready_with(role, &[("size", k), ("fine", fine)]).solid.clone();
@@ -839,230 +829,6 @@ fn build_tunnel(c: &mut Content, lay: &Layout, site: &Site) {
     }
     for (name, role, instances) in [("tunnel_footings", "tube.footing", sets.footings), ("tunnel_pillars", "tube.pillar", sets.pillars)] {
         c.instanced.push(mk(name, crate::riviera::ready_with(role, &[("size", k)]).solid.clone(), instances));
-    }
-}
-
-/// Interior floor + round bench + LED rings shared by the hub and the domes.
-fn seating(m: &mut Mesh, ctr: Vec3, floor_r: f32, bench_r: f32, floor_paint: Paint) {
-    let fy = ctr.y;
-    let floor = Strip::new(
-        vec![Vec2::new(0.0, 0.0), Vec2::new(floor_r * 0.4, 0.0), Vec2::new(floor_r * 0.8, 0.0), Vec2::new(floor_r, 0.0)],
-        vec![Vec2::Y; 4],
-        floor_paint,
-    )
-    .ao(&[1.0, 1.0, 0.95, 0.75]);
-    vlathe(m, Vec3::new(ctr.x, fy, ctr.z), 64, &[floor], None);
-    let c0 = Vec3::new(ctr.x, fy, ctr.z);
-    let (r0, r1) = (bench_r - 0.55, bench_r + 0.55);
-    let metal = pnt(mat::METAL, GUNMETAL);
-    let inner = Strip::flat(Vec2::new(r0, 0.0), Vec2::new(r0, 0.42), Vec2::new(-1.0, 0.0), metal).ao(&[0.6, 1.0]);
-    let seat = Strip::new(vec![Vec2::new(r0, 0.42), Vec2::new(r0 + 0.05, 0.46), Vec2::new(r1 - 0.05, 0.46), Vec2::new(r1, 0.42)], vec![Vec2::new(-0.7, 0.7).normalize(), Vec2::Y, Vec2::Y, Vec2::new(0.7, 0.7).normalize()], pnt(mat::WOOD_PLANK, TEAK));
-    let outer = Strip::flat(Vec2::new(r1, 0.10), Vec2::new(r1, 0.42), Vec2::X, metal).ao(&[0.7, 1.0]);
-    let kick = Strip::flat(Vec2::new(r1 - 0.06, 0.0), Vec2::new(r1 - 0.06, 0.07), Vec2::X, pnt(mat::METAL, KICK)).ao(&[0.5, 0.6]);
-    let under = Strip::flat(Vec2::new(r1 - 0.06, 0.07), Vec2::new(r1, 0.10), Vec2::new(0.4, -0.9).normalize(), pnt(mat::EMISSIVE, CYAN_LED));
-    vlathe(m, c0, 48, &[inner, seat, outer, kick, under], None);
-    // central dais and floor LED ring
-    let dais = Strip::new(vec![Vec2::new(r0 - 0.3, 0.0), Vec2::new(r0 - 0.3, 0.16)], vec![Vec2::X; 2], pnt(mat::CONCRETE, [0.3, 0.3, 0.31])).ao(&[0.6, 1.0]);
-    let daist = Strip::flat(Vec2::new(r0 - 0.3, 0.16), Vec2::new(0.0, 0.16), Vec2::Y, pnt(mat::CONCRETE, [0.3, 0.3, 0.31]));
-    vlathe(m, c0, 40, &[dais, daist], None);
-    let ring = Strip::flat(Vec2::new(r1 + 1.0, 0.004), Vec2::new(r1 + 1.08, 0.004), Vec2::Y, pnt(mat::EMISSIVE, CYAN_LED));
-    vlathe(m, c0, 64, &[ring], None);
-}
-
-fn build_dome(c: &mut Content, dc: Vec3, axes: &[(Vec3, Vec3)], site: &Site) {
-    let r = site.dome_r;
-    let yc = site.deck_y - 0.2;
-    let floor_y = site.deck_y + 0.015;
-    let sc = Vec3::new(dc.x, yc, dc.z);
-    let axis_c = Vec3::new(dc.x, site.axis_y, dc.z);
-    let in_hole = |q: Vec3, rad: f32| {
-        axes.iter().any(|(_, dir)| {
-            let (d, along) = axis_dist(q, axis_c, *dir);
-            along > 0.0 && d < rad
-        })
-    };
-
-    // geodesic glass
-    let (verts, tris) = icosphere(9);
-    let mut uv: Vec<Vec3> = verts
-        .iter()
-        .map(|v| {
-            let mut v = *v;
-            if v.y < 0.045 {
-                v.y = 0.0;
-                let h = Vec2::new(v.x, v.z).normalize();
-                v.x = h.x;
-                v.z = h.y;
-            }
-            v
-        })
-        .collect();
-    for v in &mut uv {
-        *v = sc + *v * r;
-    }
-    let mut kept: Vec<[u32; 3]> = Vec::new();
-    for t in &tris {
-        let (a, b, cc) = (verts[t[0] as usize], verts[t[1] as usize], verts[t[2] as usize]);
-        if (a + b + cc).y / 3.0 < -0.03 {
-            continue;
-        }
-        let (pa, pb, pc) = (uv[t[0] as usize], uv[t[1] as usize], uv[t[2] as usize]);
-        if (pb - pa).cross(pc - pa).length() < 1e-3 {
-            continue;
-        }
-        if in_hole((pa + pb + pc) / 3.0, 4.6) {
-            continue;
-        }
-        kept.push(*t);
-    }
-    let gp = pnt(mat::GLASS_CLEAR, GLASS_TINT);
-    let mut remap: HashMap<u32, u32> = HashMap::new();
-    for t in &kept {
-        let mut ids = [0u32; 3];
-        for (q, &vi) in t.iter().enumerate() {
-            ids[q] = *remap.entry(vi).or_insert_with(|| {
-                let p = uv[vi as usize];
-                let n = (p - sc).normalize();
-                c.glass.vertex(p, n, Vec2::new(n.x.atan2(n.z) * r, p.y), &gp)
-            });
-        }
-        let (pa, pb, pc) = (vpos(&c.glass, ids[0]), vpos(&c.glass, ids[1]), vpos(&c.glass, ids[2]));
-        if (pb - pa).cross(pc - pa).dot(pa + pb + pc - sc * 3.0) >= 0.0 {
-            c.glass.tri(ids[0], ids[1], ids[2]);
-        } else {
-            c.glass.tri(ids[0], ids[2], ids[1]);
-        }
-    }
-    // strut frame along the geodesic edges
-    let sp = pnt(mat::METAL, [0.2, 0.21, 0.22]);
-    let mut edges: HashSet<(u32, u32)> = HashSet::new();
-    for t in &kept {
-        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-            edges.insert((a.min(b), a.max(b)));
-        }
-    }
-    let mut ev: Vec<(u32, u32)> = edges.into_iter().collect();
-    ev.sort_unstable();
-    for (a, b) in ev {
-        let (pa, pb) = (uv[a as usize], uv[b as usize]);
-        if pa.y < yc + 0.05 && pb.y < yc + 0.05 {
-            continue; // base ring covers the equator
-        }
-        let mid = (pa + pb) * 0.5;
-        beam(&mut c.opaque, pa, pb, (mid - sc).normalize(), 0.09, 0.16, &sp);
-    }
-    // crown light
-    let top = sc + Vec3::Y * r;
-    rod(&mut c.opaque, top - Vec3::Y * 0.1, top + Vec3::Y * 0.25, 0.35, 0.2, 12, true, &pnt(mat::METAL, GUNMETAL));
-    rod(&mut c.opaque, top + Vec3::Y * 0.25, top + Vec3::Y * 0.4, 0.12, 0.12, 8, true, &pnt(mat::EMISSIVE, [4.0, 0.6, 0.3]));
-
-    // base: concrete wall + gunmetal ring (cut where the tube passes)
-    let bed = dc.y;
-    let keep_ring = |q: Vec3| !in_hole(q, 3.6);
-    let wall = Strip::poly(vec![Vec2::new(r + 0.05, bed - 0.6), Vec2::new(r + 0.05, bed + 0.4), Vec2::new(r + 0.05, yc - 0.15)], pnt(mat::CONCRETE, CONCRETE_C)).ao(&[0.5, 0.7, 0.95]);
-    vlathe(&mut c.opaque, Vec3::new(dc.x, 0.0, dc.z), 96, &[wall], None);
-    let ringst = rrect_strip(r - 0.15, r + 0.38, yc - 0.32, yc + 0.18, 0.06, 2, pnt(mat::METAL, GUNMETAL));
-    vlathe(&mut c.opaque, Vec3::new(dc.x, 0.0, dc.z), 96, &[ringst], Some(&keep_ring));
-
-    // interior
-    seating(&mut c.opaque, Vec3::new(dc.x, floor_y, dc.z), r - 0.1, 4.0, pnt(mat::METAL, FLOOR_STONE).aux(3.0));
-    let ledge_keep = |q: Vec3| {
-        !axes.iter().any(|(_, dir)| {
-            let (d, along) = axis_dist(Vec3::new(q.x, site.axis_y, q.z), axis_c, *dir);
-            along > 0.0 && d < 2.95
-        })
-    };
-    let rl = r - 0.95;
-    let lp = pnt(mat::METAL, GUNMETAL);
-    let face = Strip::flat(Vec2::new(rl, 0.0), Vec2::new(rl, 0.08), Vec2::new(-1.0, 0.0), pnt(mat::METAL, KICK)).ao(&[0.6, 0.7]);
-    let led = Strip::flat(Vec2::new(rl - 0.004, 0.08), Vec2::new(rl - 0.004, 0.12), Vec2::new(-1.0, 0.0), pnt(mat::EMISSIVE, CYAN_LED));
-    let face2 = Strip::flat(Vec2::new(rl, 0.12), Vec2::new(rl, 0.40), Vec2::new(-1.0, 0.0), lp);
-    let topst = Strip::new(vec![Vec2::new(rl, 0.40), Vec2::new(rl + 0.04, 0.44), Vec2::new(r - 0.02, 0.44)], vec![Vec2::new(-0.7, 0.7).normalize(), Vec2::Y, Vec2::Y], pnt(mat::WOOD_PLANK, TEAK));
-    let c0 = Vec3::new(dc.x, floor_y, dc.z);
-    vlathe(&mut c.opaque, c0, 128, &[face, led, face2, topst], Some(&ledge_keep));
-
-    // airlock flanges conforming to the sphere / base cylinder
-    let rr = r;
-    let dist = move |p: Vec3| {
-        if p.y > yc {
-            (p - sc).length()
-        } else {
-            Vec2::new(p.x - sc.x, p.z - sc.z).length()
-        }
-    };
-    let gradf = move |p: Vec3, sg: f32| {
-        let n = if p.y > yc { p - sc } else { Vec3::new(p.x - sc.x, 0.0, p.z - sc.z) };
-        n.normalize() * sg
-    };
-    let fp = pnt(mat::METAL, GUNMETAL_D);
-    for (o, dir) in axes {
-        let fo = |p: Vec3| dist(p) - (rr + 0.08);
-        let go = |p: Vec3| gradf(p, 1.0);
-        let fi = |p: Vec3| dist(p) - (rr - 0.08);
-        let gi = |p: Vec3| gradf(p, -1.0);
-        let a = flange(&mut c.opaque, *o, *dir, 3.45 * site.k, 6.0, &fo, &go, &fp);
-        let b = flange(&mut c.opaque, *o, *dir, 3.45 * site.k, 6.0, &fi, &gi, &fp);
-        rim_band(&mut c.opaque, *o, *dir, &a, &b, &fp);
-    }
-}
-
-fn build_hub(c: &mut Content, hc: Vec3, axes: &[(Vec3, Vec3)], site: &Site) {
-    let r = HUB_R;
-    let deck_y = site.deck_y;
-    let base = Vec3::new(hc.x, 0.0, hc.z);
-    let in_hole = |q: Vec3, rad: f32| {
-        axes.iter().any(|(_, dir)| {
-            let (d, along) = axis_dist(q, hc, *dir);
-            along > 0.0 && d < rad
-        })
-    };
-    let keep = |q: Vec3| !in_hole(q, 4.2);
-    let bed = site.axis_y - 4.0 * site.k - 0.5;
-    let top = site.axis_y + 5.3;
-    let rows = ((top - bed) / 0.5).ceil() as usize;
-    let col = |rr: f32| (0..=rows).map(|i| Vec2::new(rr, lerp(bed, top, i as f32 / rows as f32))).collect::<Vec<_>>();
-    let mut outer = Strip::poly(col(r), pnt(mat::METAL, STEEL_L));
-    outer.ao = outer.pts.iter().map(|p| 0.55 + 0.45 * smoothstep(bed, bed + 3.0, p.y)).collect();
-    let inner = Strip::poly(col(r - 0.25).into_iter().rev().collect(), pnt(mat::METAL, [0.2, 0.21, 0.22]));
-    vlathe(&mut c.opaque, base, 96, &[outer, inner], Some(&keep));
-    // top lip, bands and glowing window strip
-    let lip = Strip::flat(Vec2::new(r - 0.25, top), Vec2::new(r, top), Vec2::Y, pnt(mat::METAL, GUNMETAL));
-    let band = rrect_strip(r - 0.02, r + 0.16, bed + 1.0, bed + 1.35, 0.04, 2, pnt(mat::METAL, GUNMETAL_D));
-    let glow = Strip::flat(Vec2::new(r + 0.01, top - 0.9), Vec2::new(r + 0.01, top - 0.6), Vec2::X, pnt(mat::EMISSIVE, CYAN_LED));
-    vlathe(&mut c.opaque, base, 96, &[lip, band, glow], Some(&|q: Vec3| !in_hole(q, 5.1)));
-    // roof: shallow metal cap with a glass oculus
-    let n = 10;
-    let roof_pts: Vec<Vec2> = (0..=n)
-        .map(|i| {
-            let rr = lerp(r + 0.35, 2.6, i as f32 / n as f32);
-            Vec2::new(rr, top + 0.1 + 1.2 * (1.0 - (rr / (r + 0.35)).powi(2)))
-        })
-        .collect();
-    let roof = Strip::poly(roof_pts.iter().rev().copied().collect(), pnt(mat::METAL, GUNMETAL));
-    let ceil_pts: Vec<Vec2> = roof_pts.iter().map(|p| Vec2::new(p.x.min(r - 0.25), p.y - 0.3)).collect();
-    let ceiling = Strip::poly(ceil_pts.clone(), pnt(mat::METAL, [0.22, 0.23, 0.24]));
-    let edge = Strip::flat(Vec2::new(r + 0.35, top + 0.1), Vec2::new(r + 0.35, top - 0.15), Vec2::X, pnt(mat::METAL, GUNMETAL_D));
-    let under = Strip::flat(Vec2::new(r + 0.35, top - 0.15), Vec2::new(r - 0.25, top - 0.15), Vec2::new(0.0, -1.0), pnt(mat::METAL, GUNMETAL_D));
-    let oc = Strip::flat(Vec2::new(2.6, roof_pts[n].y), Vec2::new(2.6, ceil_pts[n].y), Vec2::new(-1.0, 0.0), pnt(mat::METAL, GUNMETAL));
-    vlathe(&mut c.opaque, base, 64, &[roof, ceiling, edge, under, oc], None);
-    let ring_led = Strip::flat(Vec2::new(r - 0.6, ceil_pts[1].y - 0.03), Vec2::new(r - 0.45, ceil_pts[1].y - 0.035), Vec2::new(0.0, -1.0), pnt(mat::EMISSIVE, CYAN_LED));
-    vlathe(&mut c.opaque, base, 64, &[ring_led], None);
-    let og = Strip::flat(Vec2::new(0.0, roof_pts[n].y - 0.1), Vec2::new(2.62, roof_pts[n].y - 0.1), Vec2::Y, pnt(mat::GLASS_CLEAR, GLASS_TINT));
-    vlathe(&mut c.glass, base, 32, &[og], None);
-    // floor and seating
-    seating(&mut c.opaque, Vec3::new(hc.x, deck_y + 0.015, hc.z), r - 0.05, 2.3, pnt(mat::METAL, FLOOR_STONE).aux(3.0));
-    // flanges
-    let fp = pnt(mat::METAL, GUNMETAL_D);
-    let cdist = move |p: Vec3, rr: f32| Vec2::new(p.x - hc.x, p.z - hc.z).length() - rr;
-    let cgrad = move |p: Vec3, sg: f32| Vec3::new(p.x - hc.x, 0.0, p.z - hc.z).normalize() * sg;
-    for (o, dir) in axes {
-        let fo = |p: Vec3| cdist(p, r + 0.07);
-        let go = |p: Vec3| cgrad(p, 1.0);
-        let fi = |p: Vec3| cdist(p, r - 0.32);
-        let gi = |p: Vec3| cgrad(p, -1.0);
-        let a = flange(&mut c.opaque, *o, *dir, 3.45 * site.k, 5.0, &fo, &go, &fp);
-        let b = flange(&mut c.opaque, *o, *dir, 3.45 * site.k, 5.0, &fi, &gi, &fp);
-        rim_band(&mut c.opaque, *o, *dir, &a, &b, &fp);
     }
 }
 
