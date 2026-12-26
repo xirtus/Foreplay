@@ -63,6 +63,7 @@ pub(crate) fn lift(plan: &Plan, skin: &[Vertex]) -> Option<Vec<f32>> {
         "bison" => (crate::buffalo::ridges(true), 0.95),
         name => (crate::lion_body::Bare::ridges(name, plan.skin.size)?, 1.0),
     };
+    let slabs = crate::brawn::slabs(plan.name);
     Some(crate::flesh::each(skin.len(), |i| {
         let v = &skin[i];
         let side = smooth(0.12, 0.55, v.normal.x.abs());
@@ -70,7 +71,7 @@ pub(crate) fn lift(plan: &Plan, skin: &[Vertex]) -> Option<Vec<f32>> {
             return 0.0;
         }
         let p = vec2(v.pos.y, v.pos.z);
-        let sum: f32 = all.iter().map(|r| r.1 * shape(r, p)).sum();
+        let sum: f32 = all.iter().map(|r| r.1 * shape(r, p)).sum::<f32>() + crate::brawn::swell(&slabs, p);
         0.001 * thin * side * sum
     }))
 }
