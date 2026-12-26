@@ -7,6 +7,7 @@
 //! takes the air along: [`Air`] is that wind, which goes on, spreads and dies down, and carries the cloud.
 
 use crate::ski::Skier;
+use foreplay_motion::tumble::Hit;
 use bevy_math::Vec3;
 use std::collections::HashMap;
 
@@ -177,6 +178,30 @@ impl Spray {
                 continue;
             }
             self.clumps.push(Clump { at, velocity: way + s.velocity.with_y(0.0) * 0.4, size, mass: own.max(per) });
+        }
+    }
+
+    /// What a tumbling body throws up, in puffs of about `per` kg.
+    pub fn plough(&mut self, dt: f32, hits: &[Hit], per: f32) {
+        for h in hits {
+            // By eye: a fifth of what it shoves aside flies, the rest is packed.
+            let kg = 0.2 * h.shoves * dt;
+            let fast = h.velocity.length();
+            if fast < 0.8 {
+                continue;
+            }
+            let n = (kg / per + self.roll()) as usize;
+            for _ in 0..n.min(self.most - self.clumps.len().min(self.most)) {
+                let r: [f32; 7] = std::array::from_fn(|_| self.roll());
+                let size = if r[4] < 0.6 { 0.0003 * 8.0f32.powf(r[4] / 0.6) } else { DUST * 18.0f32.powf((r[4] - 0.6) / 0.4) };
+                let own = LUMP * std::f32::consts::FRAC_PI_6 * size.powi(3);
+                if own > per && r[5] > per / own {
+                    continue;
+                }
+                let any = Vec3::new(r[0] - 0.5, r[1], r[2] - 0.5);
+                let at = h.at + Vec3::new(r[0] - 0.5, 0.0, r[2] - 0.5) * (3.0 * h.wide) + Vec3::Y * (2.0 * h.wide + 0.05 * r[3]);
+                self.clumps.push(Clump { at, velocity: h.velocity.with_y(0.0) * (0.35 + 0.5 * r[6]) + any * (0.7 * fast), size, mass: own.max(per) });
+            }
         }
     }
 

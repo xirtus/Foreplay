@@ -54,6 +54,11 @@ impl Clothes {
             let pose = Dressed::towards(first, s * s * (3.0 - 2.0 * s));
             dressed.step(&person.pose(&pose).expect("pose"), 1.0 / 60.0);
         }
+        for (i, g) in set.iter().enumerate() {
+            if g.name == "ski jacket" {
+                dressed.strap(i);
+            }
+        }
         Self { dressed, set, shoes, before: Dressed::towards(first, 0.0), last: Vec::new() }
     }
 

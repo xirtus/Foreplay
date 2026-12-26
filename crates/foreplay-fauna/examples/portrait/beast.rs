@@ -256,6 +256,17 @@ impl Beast {
         let male = plan.drawn_lids();
         let lion = plan.name == "lion";
         let small = matches!(plan.name, "coyote" | "red fox" | "cartoon fox");
+        // How much a place belongs to the whisker pads of a mouse: thin tousled
+        // fur over rosy skin, which grows away from their middle.
+        let pad = |p: Vec3| {
+            if plan.name != "house mouse" {
+                return (0.0, 0.0, Vec3::ZERO);
+            }
+            let (root, long) = plan.whiskers;
+            let from = p - (root - Vec3::Z * 0.075 * long);
+            let from = vec3(0.0, from.y, from.z);
+            (smooth(0.25 * long, 0.13 * long, from.length()), smooth(0.20 * long, 0.05 * long, from.length()), pose.joints[bone::HEAD].0 * from.normalize_or(Vec3::Z))
+        };
         let area = |t: &Tri| (t.c[1].p - t.c[0].p).cross(t.c[2].p - t.c[0].p).length() * 0.5;
         let skin: Vec<(usize, f32)> = grown
             .indices
@@ -283,6 +294,7 @@ impl Beast {
                 let v = &grown.vertices[t[0] as usize];
                 let tuft = plan.name == "bobcat" && (bone::EAR_L..=bone::EAR_R).contains(&usize::from(v.bones[0])) && v.colour.max_element() < 0.08 && long > 0.016;
                 let more = if tuft { 90.0 } else { more };
+                let more = if head { more * (1.0 + 0.4 * pad(v.pos).0) } else { more };
                 (k, area(&tris[k]) * (0.016 / long).clamp(0.45, 4.5) * more)
             })
             .collect();
@@ -346,6 +358,21 @@ impl Beast {
                 let (colour, long) = match on_skin.then(|| plan.painted(mix(&|i| grown.vertices[i].pos), mix(&|i| grown.vertices[i].normal))) {
                     Some(Some((c, l, _))) => (c, l),
                     _ => (colour, long),
+                };
+                let (rosy, bare, out) = if on_skin { pad(mix(&|i| grown.vertices[i].pos)) } else { (0.0, 0.0, Vec3::ZERO) };
+                // Thinnest in the middle, where the whiskers stand.
+                if rosy > 0.0 && rng.next() < 0.60 * bare {
+                    continue;
+                }
+                // Skin shows its own colour there, the hair keeps that of the fur.
+                let fur = if rng.next() < 0.62 { vec3(0.330, 0.255, 0.175) } else { vec3(0.085, 0.060, 0.048) };
+                let colour = if rosy > 0.0 { colour.lerp(fur, (0.90 - 0.35 * rng.next()) * rosy) } else { colour };
+                let lie = if rosy > 0.0 {
+                    let stray = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
+                    let way = lie.lerp(out * (1.0 - 0.45 * bare) + stray * 1.9, 0.85 * rosy);
+                    (way - n * (way.dot(n) - 0.35 * rosy)).normalize_or(lie)
+                } else {
+                    lie
                 };
                 if long < 0.001 * fine {
                     continue;

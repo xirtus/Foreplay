@@ -53,7 +53,7 @@ const FLESH: &[Row] = &[
 /// those of male wolves 235 mm long from the teeth to the back of the head,
 /// 135 mm across the cheekbones, 48 mm across the canines, 60 mm across the
 /// brows and with 39 mm between the first molar and the orbit (means of Arctic
-/// wolves, Government of Nunavut 2011), with flesh and lips laid on.
+/// wolves, Krizan 2005, Government of Nunavut), with flesh and lips laid on.
 #[rustfmt::skip]
 pub(crate) const SKULL: Skull = Skull {
     big: 0.00112,
@@ -117,18 +117,31 @@ pub(crate) const MALE: Skull = Skull {
     // that stand out over the eyes.
     (Mid(HEAD), [0.0, -166.0, 85.0], [0.0, -136.0, 74.0], 28.0, 23.0, 1.68, 24.0),
     (Side(HEAD), [26.0, -125.0, 75.5], [50.0, -148.0, 82.5], 10.5, 13.0, 1.0, 20.0),
+    // It stands ahead of the eyes, as the frontal bone does (a skull in a
+    // scanner, laid inside a head from the side), and slopes to the bridge.
+    (Mid(HEAD), [0.0, -166.0, 97.0], [0.0, -119.0, 85.0], 28.0, 22.0, 1.12, 16.0),
+    (Mid(HEAD), [0.0, -120.0, 78.0], [0.0, -90.0, 57.0], 21.0, 15.0, 1.10, 16.0),
     // The bridge of the muzzle: flat on top, from the stop to the nose.
     (Mid(HEAD), [0.0, -122.0, 54.5], [0.0, -20.0, 25.5], 18.0, 13.2, 1.70, 14.0),
     // The upper jaw, deep and blunt, that widens under the eyes.
-    (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -24.0, 14.0], 28.0, 22.0, 1.44, 12.0),
+    (Mid(HEAD), [0.0, -110.0, 30.0], [0.0, -24.0, 14.0], 28.0, 25.0, 1.30, 12.0),
     // Lips that hang a little, full where the whiskers grow.
-    (Side(HEAD), [20.5, -13.0, 6.0], [31.0, -58.0, 1.0], 16.6, 18.2, 1.0, 10.0),
+    (Side(HEAD), [20.5, -20.0, 6.0], [31.0, -58.0, 1.0], 16.6, 18.2, 1.0, 10.0),
     (Side(HEAD), [31.0, -58.0, 1.0], [36.5, -118.0, 3.5], 18.0, 19.0, 1.0, 10.0),
     // The loose fold of the upper lip before the corner of the mouth.
     (Side(HEAD), [32.0, -62.0, -9.5], [34.0, -90.0, -13.5], 13.0, 13.4, 1.0, 8.0),
     // Lower jaw: the chin, the body and its angle.
-    (Mid(HEAD), [0.0, -24.0, -19.0], [0.0, -92.0, -28.0], 13.4, 18.5, 1.70, 5.0),
-    (Side(HEAD), [19.0, -84.0, -27.0], [36.0, -166.0, -20.0], 14.0, 18.0, 1.0, 12.0),
+    // It slopes: the lower lip lies behind the upper one and the chin
+    // farther back still, along the front of the jaw bone.
+    (Mid(HEAD), [0.0, -12.5, -12.5], [0.0, -32.0, -22.5], 7.0, 18.0, 1.50, 4.0),
+    (Mid(HEAD), [0.0, -32.0, -22.5], [0.0, -50.0, -32.0], 18.0, 19.5, 1.36, 4.0),
+    // The upper lip hangs over it in front.
+    (Mid(HEAD), [0.0, -11.0, -3.0], [0.0, -28.0, -4.0], 9.0, 12.0, 1.80, 5.0),
+    (Mid(HEAD), [0.0, -50.0, -32.0], [0.0, -94.0, -36.0], 18.0, 23.0, 1.22, 5.0),
+    (Side(HEAD), [19.0, -84.0, -27.0], [36.0, -166.0, -25.0], 14.0, 22.0, 1.0, 12.0),
+    // The muscle that shuts the jaw: a round cushion behind the mouth, from the
+    // cheekbone down to the angle of the jaw.
+    (Side(HEAD), [47.0, -146.0, 4.0], [48.0, -176.0, -22.0], 20.0, 26.0, 1.0, 14.0),
     // Cheekbones from under the eye to the ear, and the muscle that shuts the
     // jaw, which fills the cheek between them.
     (Side(HEAD), [42.0, -117.0, 32.0], [64.0, -154.0, 37.0], 11.0, 15.0, 1.0, 22.0),
@@ -142,12 +155,18 @@ pub(crate) const MALE: Skull = Skull {
     (Side(HEAD), [48.0, -184.0, 78.0], [61.0, -222.0, 78.0], 32.0, 38.0, 1.0, 26.0),
     (Side(HEAD), [64.0, -180.0, 36.0], [80.0, -226.0, 34.0], 33.0, 46.0, 1.0, 28.0),
     (Side(HEAD), [54.0, -194.0, -8.0], [70.0, -228.0, -14.0], 28.0, 42.0, 1.0, 20.0),
-    (Mid(HEAD), [0.0, -124.0, -22.0], [0.0, -184.0, -34.0], 18.0, 34.0, 1.25, 20.0),
+    (Mid(HEAD), [0.0, -102.0, -33.0], [0.0, -178.0, -46.0], 17.0, 34.0, 1.30, 18.0),
     // From the root of the muzzle to the cheek, so that no pit is between them.
     (Side(HEAD), [35.0, -126.0, 17.0], [48.0, -162.0, 14.0], 14.5, 21.0, 1.0, 16.0),
     // Fur under the cheeks, that fills the way down to the throat.
     (Side(HEAD), [42.0, -182.0, -32.0], [53.0, -212.0, -54.0], 25.0, 32.0, 1.0, 28.0),
     (Mid(HEAD), [0.0, -158.0, -50.0], [0.0, -205.0, -72.0], 24.0, 36.0, 1.90, 26.0),
+    // And the long fur of the throat, that hangs from behind the jaw and
+    // stands a hand's breadth in front of the muscles of the neck.
+    (Mid(HEAD), [0.0, -140.0, -54.0], [0.0, -196.0, -100.0], 27.0, 52.0, 1.10, 40.0),
+    // It fills the corner between the jaw and the cheek, without a cleft.
+    (Side(HEAD), [26.0, -106.0, -34.0], [42.0, -166.0, -62.0], 20.0, 38.0, 1.0, 34.0),
+    (Side(HEAD), [22.0, -110.0, -56.0], [46.0, -168.0, -92.0], 21.0, 46.0, 1.0, 38.0),
     // The nose, broader than it is high.
     (Mid(HEAD), [0.0, -16.0, 26.0], [0.0, -3.5, 24.5], 9.2, 8.4, 2.55, 9.0),
     (Mid(HEAD), [0.0, -12.0, 14.5], [0.0, -5.0, 14.0], 9.4, 8.2, 1.60, 8.0),
@@ -156,9 +175,34 @@ pub(crate) const MALE: Skull = Skull {
     ],
 };
 
+/// How far his muzzle is drawn out, in millimetres of the skull, and by how
+/// much it comes up: from the stop to the nose. A front view cannot tell a long
+/// level snout from a short one that hangs, so it was laid over a wolf in true
+/// profile: nose to eye is 1.9 times eye to eye, and the bridge runs level.
+const DRAWN: [f32; 5] = [-112.0, 98.0, 38.0, 15.5, 0.08];
+
+/// Where a place `[out, ahead, up]` of a short muzzle lies on his.
+fn drawn([out, ahead, up]: [f32; 3]) -> [f32; 3] {
+    let [from, over, long, rise, more] = DRAWN;
+    let t = ((ahead - from) / over).clamp(0.0, 1.0);
+    [out, ahead + long * t, up + t * (rise + more * up.max(0.0))]
+}
+
+/// And back: the coat is laid out on the short one.
+pub(crate) fn undrawn(q: bevy_math::Vec3) -> bevy_math::Vec3 {
+    let [from, over, long, rise, more] = DRAWN;
+    let m = MALE.mm(q);
+    let far = m.z - from;
+    let t = (far / (over + long)).clamp(0.0, 1.0);
+    let up = m.y - rise * t;
+    let up = if up > 0.0 { up / (1.0 + more * t) } else { up };
+    MALE.at([m.x, m.z - long * t, up]).into()
+}
+
 /// His mane: more on neck and breast than the sheet both share.
 #[rustfmt::skip]
 const MANE: &[Row] = &[
+    (Mid(NAPE), [0.0, 0.668, 0.500], [0.0, 0.655, 0.400], 0.088, 0.122, 1.05, 0.10),
     (Mid(CHEST), [0.0, 0.625, 0.240], [0.0, 0.680, 0.345], 0.170, 0.160, 0.74, 0.05),
     (Mid(NECK), [0.0, 0.680, 0.330], [0.0, 0.752, 0.425], 0.160, 0.122, 0.83, 0.02),
     (Mid(NAPE), [0.0, 0.752, 0.425], [0.0, 0.815, 0.515], 0.124, 0.080, 1.00, 0.02),
@@ -189,7 +233,10 @@ impl Plan {
 pub(crate) fn sheet(male: bool) -> Sheet {
     let skull = if male { &MALE } else { &SKULL };
     let mut head = skull.head();
+    let on = |p: [f32; 3]| skull.at(if male { drawn(p) } else { p });
     if male {
+        let rows: Vec<Row> = skull.rows.iter().map(|&(on, a, b, ra, rb, wide, soft)| (on, drawn(a), drawn(b), ra, rb, wide, soft)).collect();
+        head = skull.place(&rows);
         head.extend_from_slice(MANE);
     }
     Sheet {
@@ -202,7 +249,7 @@ pub(crate) fn sheet(male: bool) -> Sheet {
             [0.0, 0.700, 0.300],
             [0.0, 0.780, 0.410],
             [0.0, 0.858, 0.515],
-            [0.0, 0.7698, 0.7914],
+            on([0.0, 8.0, 31.0]),
         ],
         rump: [0.0, 0.680, -0.450],
         ear: [
@@ -245,12 +292,12 @@ pub(crate) fn sheet(male: bool) -> Sheet {
         head,
         mask: None,
         cuts: Vec::new(),
-        mouth: skull.at([0.0, -10.0, if male { -16.0 } else { -12.0 }]),
-        nostril: (skull.at([if male { 10.4 } else { 12.0 }, 4.0, if male { 21.6 } else { 28.5 }]), if male { 0.0055 } else { 0.0054 }),
+        mouth: on([0.0, -10.0, if male { -16.0 } else { -12.0 }]),
+        nostril: (on([if male { 10.4 } else { 12.0 }, 4.0, if male { 21.6 } else { 28.5 }]), if male { 0.0055 } else { 0.0054 }),
         lips: (
             [
-                skull.at([0.0, -20.0, if male { -9.6 } else { -8.0 }]),
-                skull.at([0.0, -90.0, if male { -22.0 } else { -15.0 }]),
+                on([0.0, -20.0, if male { -9.6 } else { -8.0 }]),
+                on([0.0, -90.0, if male { -22.0 } else { -15.0 }]),
             ],
             if male { 0.0014 } else { 0.0019 },
         ),
