@@ -4,6 +4,7 @@
 #![allow(clippy::needless_range_loop)] // corners of triangles read best by number
 #![allow(clippy::approx_constant)] // a place 3.14 m behind the nose is not pi
 
+pub mod afar;
 pub mod coarse;
 mod cockpit;
 pub mod cycles;
