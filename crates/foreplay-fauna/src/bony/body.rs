@@ -587,7 +587,7 @@ impl Fin {
         let mut between = (k - k.floor() - 0.5).abs() * 2.0;
         if plan.dress.trap.is_some() {
             // It hangs there in round bays.
-            between *= between;
+            between = 1.0 - (1.0 - between * between) * (0.35 + 1.1 * hash(vec2(k.floor(), 5.0)));
         }
         // Skin hangs between the tips of spines and frays between soft rays.
         let mut frayed = 0.005 + 0.012 * hash(vec2(k.floor(), 7.0));
@@ -1060,6 +1060,19 @@ mod tests {
         }
         let wide = 10.0 * plan.long * 0.001 * (plan.stroke.fast / plan.stroke.turn).max(1.0);
         crate::swim::try_out(plan.swimmer(vec3(1.0, 0.0, 1.0), 2.0, 0.3), wide);
+    }
+
+    #[test]
+    fn nothing_jerks() {
+        for name in ["halibut", "anglerfish"] {
+            let plan = super::super::called(name).unwrap();
+            let mut one = plan.swimmer(Vec3::ZERO, 0.0, 0.3);
+            let long = 0.001 * plan.long;
+            crate::swim::no_jerks(name, long, 1.5, |dt, place, hurry| {
+                one.step(dt, place, hurry);
+                (one.at, one.pose())
+            });
+        }
     }
 
     #[test]
