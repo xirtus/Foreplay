@@ -28,6 +28,9 @@
 //! assert!(scored);
 //! ```
 
+mod teams;
+pub use teams::{Match, Phase};
+
 use crate::ball::{Ball, GRAVITY, Goal, Make, Touch};
 use crate::duo::{Build, Fingers};
 use crate::ice::{Edge, Runners, Skates};
