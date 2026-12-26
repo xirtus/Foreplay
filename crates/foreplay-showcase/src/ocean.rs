@@ -516,22 +516,23 @@ impl SeaSurface {
         // the shader adds the set at the grid point too
         let depth = self.still_depth(raw);
         let mut sea = ifft.add(self.set.sample(raw.x, raw.y, t, depth));
-        let (height, on) = self.curled(target, t, sea.height);
-        if on {
+        let (height, broken) = self.curled(target, t, sea.height);
+        if let Some(broken) = broken {
             // the slope of the sheet by differences; a board cannot use a wall steeper than this
             let e = 0.3;
             let at = |d: Vec2| self.curled(target + d, t, sea.height + sea.grad.dot(d)).0;
             let grad = Vec2::new(at(Vec2::X * e) - at(Vec2::X * -e), at(Vec2::Y * e) - at(Vec2::Y * -e)) / (2.0 * e);
             sea.grad = grad.clamp_length_max(1.4);
             sea.height = height;
+            sea.breaking = sea.breaking.max(broken);
         }
         sea
     }
 
-    /// A sea of height `sea` at `xz` with the curl laid over it, and whether there is any there.
-    fn curled(&self, xz: Vec2, t: f32, sea: f32) -> (f32, bool) {
+    /// A sea of height `sea` at `xz` with the curl laid over it, and how broken it is if there is any there.
+    fn curled(&self, xz: Vec2, t: f32, sea: f32) -> (f32, Option<f32>) {
         let (s, l) = self.set.local(xz.x, xz.y);
-        self.breaker.height(&self.set, s, l, t, sea).map_or((sea, false), |h| (h, true))
+        self.breaker.height(&self.set, s, l, t, sea).map_or((sea, None), |(h, broken)| (h, Some(broken)))
     }
 }
 
@@ -604,12 +605,14 @@ mod tests {
             raw -= Vec2::new(p.pos.x, p.pos.z) - deep;
         }
         assert!((sea.displace(raw, t).pos.y - s.height).abs() < 0.05);
-        // the surf set adds a breaking wave at the beach's break line
+        // the surf set brings a wave that stands up at the break line and breaks a few metres on
         let p = sea.set.params;
-        let at = p.beach + p.dir * (p.break_s + 3.0) + Vec2::new(-p.dir.y, p.dir.x) * p.peak;
         let mut brk: f32 = 0.0;
         for k in 0..220 {
-            brk = brk.max(sea.sample(at.x, at.y, k as f32 * 0.05).breaking);
+            for on in [3.0, -4.0, -8.0, -12.0] {
+                let at = p.beach + p.dir * (p.break_s + on) + Vec2::new(-p.dir.y, p.dir.x) * p.peak;
+                brk = brk.max(sea.sample(at.x, at.y, k as f32 * 0.05).breaking);
+            }
         }
         assert!(brk > 0.3, "set breaking {brk}");
     }

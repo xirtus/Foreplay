@@ -11,7 +11,7 @@ use crate::noise::{lerp, smoothstep};
 use bevy_math::{Vec2, Vec3};
 use foreplay_gameplay::SurfSet;
 use foreplay_swell::look::bake;
-use foreplay_swell::sheet::{Sheet, CREST, RUNGS, TROUGH};
+use foreplay_swell::sheet::{CREST, RUNGS, TROUGH};
 use foreplay_swell::wave::Wave;
 
 const GRAVITY: f32 = 9.81;
@@ -23,6 +23,9 @@ const PROUD: f32 = 1.12;
 pub const PLACES: usize = 96;
 /// Crests that may be breaking at once.
 pub const CRESTS: u32 = 3;
+
+/// How steep the wall is to what floats on it (metres up a metre).
+const STEEPEST: f32 = 1.4;
 
 /// Drops and puffs of spray in the air.
 pub const DROPS: u32 = 18_000;
@@ -102,8 +105,10 @@ impl Breaker {
     }
 
     /// The water at (`s` out, `l` along) once the sheet is laid over a sea of height `sea`. Under
-    /// the lip that is the floor of the tube, where a board runs. `None` where there is no sheet.
-    pub fn height(&self, set: &SurfSet, s: f32, l: f32, t: f32, sea: f32) -> Option<f32> {
+    /// the lip that is the floor of the tube, where a board runs. The wall behind it is taken no
+    /// steeper than [`STEEPEST`], or what floats would be thrown up a metre and more in one step.
+    /// With it how broken the water is there (0..1). `None` where there is no sheet.
+    pub fn height(&self, set: &SurfSet, s: f32, l: f32, t: f32, sea: f32) -> Option<(f32, f32)> {
         if l.abs() > set.params.half_extent || s > set.params.break_s + 60.0 {
             return None;
         }
@@ -117,16 +122,17 @@ impl Breaker {
             if on <= 0.0 {
                 continue;
             }
-            let mut low = f32::MAX;
-            let mut a = self.wave.sheet.at(c.age, 0.0);
-            for r in (4..CREST).step_by(4).chain(CREST..TROUGH).chain((TROUGH..RUNGS).step_by(4)).chain([RUNGS - 1]) {
+            let rise = STEEPEST * c.kz / c.ky;
+            let (mut low, mut a) = (f32::MAX, self.wave.sheet.at(c.age, 0.0));
+            for r in (2..TROUGH).step_by(2).chain((TROUGH..RUNGS).step_by(4)).chain([RUNGS - 1]) {
                 let b = self.wave.sheet.at(c.age, r as f32);
-                if (a.x - x) * (b.x - x) <= 0.0 && (b.x - a.x).abs() > 1e-6 {
-                    low = low.min(a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x));
-                }
+                // the nearest point of this piece, and up from there
+                let u = if (b.x - a.x).abs() > 1e-6 { ((x - a.x) / (b.x - a.x)).clamp(0.0, 1.0) } else { 0.0 };
+                low = low.min(lerp(a.y, b.y, u) + rise * (lerp(a.x, b.x, u) - x).abs());
                 a = b;
             }
-            return (low < f32::MAX).then(|| lerp(sea, low * c.ky, on));
+            let broken = smoothstep(self.wave.sheet.lands - 0.4, self.wave.sheet.lands + 0.6, c.age) * smoothstep(-2.6, -1.4, x) * (1.0 - smoothstep(0.8, 2.6, x));
+            return Some((lerp(sea, low * c.ky, on), broken * on));
         }
         None
     }
@@ -206,4 +212,44 @@ impl Breaker {
 /// `edges` of breaker.wgsl: 1 in the middle of the sheet, 0 where it meets the sea.
 fn edges(x: f32) -> f32 {
     smoothstep(-5.2, -2.6, x) * (1.0 - smoothstep(2.2, 4.0, x))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_curl_carries_what_floats_on_it_smoothly() {
+        let lay = crate::play::world::test_layout();
+        let sea = crate::render::ocean::sea_surface(lay);
+        let p = &sea.set.params;
+        let side = Vec2::new(-p.dir.y, p.dir.x);
+        let (mut top, mut worst, mut curls) = (0.0f32, (0.0f32, 0.0, 0.0, 0.0), 0);
+        for a in 0..9 {
+            for o in 0..30 {
+                let (along, out) = (p.peak + a as f32 * 15.0 - 60.0, p.break_s * 0.5 + o as f32 * 2.0);
+                let at = p.beach + p.dir * out + side * along;
+                let mut was: Option<f32> = None;
+                for k in 0..600 {
+                    let t = 20.0 + k as f32 / 60.0;
+                    let y = sea.height_fast(at.x, at.y, t);
+                    assert!(y.is_finite());
+                    top = top.max(y);
+                    if let Some(w) = was {
+                        if (y - w).abs() > worst.0 {
+                            worst = ((y - w).abs(), along, out, t);
+                        }
+                    }
+                    was = Some(y);
+                }
+            }
+        }
+        for k in 0..100 {
+            curls += usize::from(!sea.breaker.curls(&sea.set, k as f32 * 0.5).is_empty());
+        }
+        eprintln!("top {top} m, largest step {worst:?}, curling {curls} %");
+        assert!((1.5..4.0).contains(&top), "the wave is {top} m high");
+        assert!(worst.0 < 0.35, "the sea jumps: {worst:?}");
+        assert!(curls > 50, "a wave curls {curls} % of the time");
+    }
 }
