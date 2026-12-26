@@ -389,7 +389,7 @@ pub static ELEGANT: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 215.0,
-        boots: false,
+        boots: 0.0,
     },
     paint,
     manner: Manner {

@@ -761,6 +761,8 @@ pub static ALL: &[Entry] = &[
     is("crow-standing", "American crow", "Corvus brachyrhynchos", Air, Ready, Own(|_| crow_())),
     is("eagle", "golden eagle in flight", "Aquila chrysaetos", Air, Ready, Own(|_| flies(&eagle::GOLDEN))),
     is("eagle-standing", "golden eagle", "Aquila chrysaetos", Air, Ready, Own(|_| perches(&eagle::GOLDEN))),
+    is("hawk", "red-tailed hawk in flight", "Buteo jamaicensis", Air, Ready, Own(|_| flies(&hawk::RED_TAILED))),
+    is("hawk-standing", "red-tailed hawk", "Buteo jamaicensis", Air, Ready, Own(|_| perches(&hawk::RED_TAILED))),
     is("turkey-vulture", "turkey vulture in flight", "Cathartes aura", Air, Ready, Own(|_| flies(&vulture::TURKEY))),
     is("white-backed-vulture", "white-backed vulture in flight", "Gyps africanus", Air, Ready, Own(|_| flies(&griffon::WHITE_BACKED))),
     is("rooster", "rooster", "Gallus gallus domesticus", Land, Ready, Own(|_| perches(&fowl::COCK))),

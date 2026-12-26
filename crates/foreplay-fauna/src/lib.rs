@@ -59,6 +59,7 @@ pub mod flamingo;
 mod flesh;
 pub mod fowl;
 pub mod chick;
+pub mod hawk;
 pub mod hen;
 pub mod frigatebird;
 pub mod fur;
