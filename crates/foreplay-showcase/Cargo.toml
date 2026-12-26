@@ -5,7 +5,17 @@ version.workspace = true
 edition.workspace = true
 license = "GPL-3.0-only"
 
+[features]
+# The snow clearing with finished people in it:
+# `cargo run --release -p foreplay-showcase --features snowfield --bin snowfight`
+snowfield = ["dep:foreplay-snow"]
+
+[[bin]]
+name = "snowfight"
+required-features = ["snowfield"]
+
 [dependencies]
+foreplay-snow = { path = "../foreplay-snow", features = ["app"], optional = true }
 bevy_math = { workspace = true }
 wgpu = { workspace = true }
 bytemuck = { workspace = true }

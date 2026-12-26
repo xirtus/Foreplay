@@ -35,6 +35,8 @@ pub struct Worn {
     button: Option<(f32, [f32; 2])>,
     /// Its ends are held to the body: see [`Dressed::strap`].
     strapped: bool,
+    /// Only at the wrists.
+    cuffs: bool,
 }
 
 /// A person's clothes.
@@ -101,6 +103,46 @@ impl Dressed {
         let skin = std::mem::take(&mut self.body.to);
         self.body.to = self.with_shoes(skin);
         self.body.from.clone_from(&self.body.to);
+    }
+
+    /// Hooks the hems of both trouser legs of garment `n` to the boots, as snow
+    /// trousers are, so that they do not ride up when a knee goes high. Do this
+    /// while the wearer still stands.
+    pub fn hook_legs(&mut self, n: usize) {
+        let w = &self.worn[n];
+        let mut leg: Vec<usize> = (0..w.sewn.at.len()).collect();
+        let at = &self.cloth.at[w.point..w.point + leg.len()];
+        let least = at.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        // The two legs by what hangs together, for one hem may hang over the middle.
+        let low = |i: u32| at[i as usize].y < least + 0.12;
+        loop {
+            let mut same = true;
+            for t in &w.sewn.tris {
+                let ids = t.iter().filter(|i| low(**i));
+                let first = ids.clone().map(|i| leg[*i as usize]).min().unwrap_or(0);
+                for i in ids {
+                    same &= leg[*i as usize] == first;
+                    leg[*i as usize] = first;
+                }
+            }
+            if same {
+                break;
+            }
+        }
+        let mut legs: std::collections::BTreeMap<usize, Vec<u32>> = Default::default();
+        (0..leg.len() as u32).filter(|i| low(*i)).for_each(|i| legs.entry(leg[i as usize]).or_default().push(i));
+        let point = w.point as u32;
+        let hems: Vec<(f32, Vec<u32>)> = legs
+            .into_values()
+            .map(|all| {
+                let side = all.iter().map(|i| at[*i as usize].x).sum::<f32>().signum();
+                let low = all.iter().map(|i| at[*i as usize].y).fold(f32::MAX, f32::min);
+                (side, all.into_iter().filter(|i| at[*i as usize].y < low + 0.025).map(|i| i + point).collect())
+            })
+            .collect();
+        for (side, hem) in hems {
+            self.cloth.hook(hem.into_iter(), &self.body, |p| p.x * side > 0.0);
+        }
     }
 
     fn with_shoes(&self, mut skin: Vec<Vec3>) -> Vec<Vec3> {
@@ -206,7 +248,7 @@ impl Dressed {
     fn add(&mut self, cut: Cut, sewn: Sewn, fabric: &Fabric) {
         let triangle = self.cloth.tris.len();
         let point = self.cloth.wear(&sewn, fabric);
-        self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric, button: None, strapped: false });
+        self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric, button: None, strapped: false, cuffs: false });
     }
 
     /// Puts on one more garment over the others and lets it settle. Do this
@@ -280,6 +322,12 @@ impl Dressed {
         self.hold(which);
     }
 
+    /// Only the cuffs are strapped, and the hem hangs free: for somebody on foot, who bends right over.
+    pub fn strap_cuffs(&mut self, which: usize) {
+        self.worn[which].cuffs = true;
+        self.strap(which);
+    }
+
     /// Trousers hang on their waistband, dungarees on their straps.
     fn hold(&mut self, which: usize) {
         let w = &self.worn[which];
@@ -310,7 +358,7 @@ impl Dressed {
         if w.strapped {
             let legs = matches!(w.cut, Cut::Trousers | Cut::Made(Top::Waist { .. } | Top::Bib { .. }));
             let low = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MAX, f32::min);
-            let ends = |p: Vec2, open: f32| open < 0.02 && if legs { p.y < low + 0.06 } else { p.y < waist || p.x.abs() > 0.5 };
+            let ends = |p: Vec2, open: f32| open < 0.02 && if legs { p.y < low + 0.06 } else { p.y < waist && !w.cuffs || p.x.abs() > 0.5 };
             let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).flat_map(|(t, q)| (0..3).filter(|k| ends(q[*k], w.sewn.edge[t[*k] as usize][0])).map(|k| t[k] + w.point as u32)).collect();
             band.sort_unstable();
             band.dedup();

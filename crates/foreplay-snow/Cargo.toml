@@ -13,7 +13,7 @@ parallel = ["dep:rayon", "foreplay-lattice/parallel"]
 # Draw it with wgpu.
 render = ["dep:wgpu", "dep:bytemuck", "dep:bevy_math", "dep:glam"]
 # Hands, snowballs, a walker and the forest clearing.
-play = ["render", "dep:foreplay-gameplay", "foreplay-lattice/kit"]
+play = ["render", "dep:foreplay-gameplay", "dep:foreplay-motion", "foreplay-lattice/kit"]
 # The window: `cargo run --release -p foreplay-snow --features app --bin snowfield`
 app = ["play", "parallel", "dep:winit", "dep:pollster", "dep:image", "dep:cpal"]
 
@@ -31,6 +31,8 @@ glam = { version = "0.33", default-features = false, features = ["bytemuck"], op
 bytemuck = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 foreplay-gameplay = { path = "../foreplay-gameplay", optional = true }
+# Bodies that wade, scoop and throw.
+foreplay-motion = { path = "../foreplay-motion", optional = true }
 winit = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 image = { workspace = true, optional = true }

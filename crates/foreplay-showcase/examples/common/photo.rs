@@ -123,10 +123,15 @@ fn onward(cos: f32) -> f32 {
     (1.0 - g * g) / (4.0 * PI * (1.0 + g * g - 2.0 * g * cos).powf(1.5))
 }
 
+/// The height of the snow, if it lies there.
+pub type Height = std::sync::Arc<dyn Fn(f32, f32) -> Option<f32> + Send + Sync>;
+
 #[derive(Clone, Default)]
 pub struct Scene {
     pub haze: Option<Haze>,
     tris: Vec<Tri>,
+    /// Only their corners, close together: a ray looks at many of them.
+    corners: Vec<[Vec3; 3]>,
     nodes: Vec<Node>,
     pub lamps: Vec<Lamp>,
     /// The way to the sun, its light, and the width of its disc.
@@ -145,6 +150,8 @@ pub struct Scene {
     pub calm: bool,
     /// Width of a picture dot a metre away, for what is drawn as fine as it is seen.
     pub dot: f32,
+    /// How high the snow lies at (x, z), where that is known without looking for its triangles.
+    pub height: Option<Height>,
     /// Some of it is see-through; [`Scene::ready`] looks.
     glass: bool,
 }
@@ -203,7 +210,8 @@ fn snow(p: Vec3, n: Vec3, c: Vec3, groomed: f32, px: f32) -> matsynth::snow::At 
         broken: c.y.clamp(0.0, 1.0),
         groomed: groomed * (1.0 - c.y).clamp(0.0, 1.0),
         thick,
-        under: (Vec3::new(0.15, 0.135, 0.125) * (0.45 + 0.55 * noise(p * 1.3) + 0.45 * noise(p * 6.0) + 0.30 * noise(p * 31.0))).into(),
+        // Granite: feldspar in it, water stains down it.
+        under: (Vec3::new(0.23, 0.225, 0.22).lerp(Vec3::new(0.25, 0.20, 0.17), noise(p * 0.7 + 9.0).powi(2)) * (0.35 + 0.50 * noise(p * Vec3::new(2.2, 0.35, 2.2) + 3.0) + 0.30 * noise(p * 11.0) + 0.35 * noise(p * 140.0))).into(),
         ..matsynth::snow::At::powder()
     }
 }
@@ -285,6 +293,7 @@ impl Scene {
         build(tris, nodes, &mut order, &mut done);
         self.glass = tris.iter().any(|t| matches!(t.stuff, Stuff::Clear { .. }));
         self.tris = done.into_iter().map(|i| tris[i as usize]).collect();
+        self.corners = self.tris.iter().map(|t| t.at).collect();
         // Boxes round what stands about, as triangles that fill them.
         let boxes: Vec<Tri> = self
             .stands
@@ -328,70 +337,97 @@ impl Scene {
             let own = self.tris.len() as u32;
             near = still.first(o, d, far).map(|h| Hit { tri: h.tri + own, ..h }).or(near);
         }
-        self.yard(o, d, |k, s| {
-            let far = near.as_ref().map_or(most, |h| h.t);
+        let mut far = near.as_ref().map_or(most, |h| h.t);
+        self.yard(o, d, far, |k, s| {
             let (o, d) = s.past(o, d);
             if let Some(h) = s.of.first(o, d, far / s.size) {
-                near = Some(Hit { t: h.t * s.size, stand: k, ..h });
+                far = h.t * s.size;
+                near = Some(Hit { t: far, stand: k, ..h });
             }
-            false
+            far
         });
         near
     }
 
-    /// Asks `of` about everything that a ray may meet, until it says yes.
-    fn yard(&self, o: Vec3, d: Vec3, mut of: impl FnMut(u32, &Stand) -> bool) -> bool {
+    /// Asks `of` about everything that a ray may meet on its way of `most` metres, the nearer first; it
+    /// says how far is still worth looking, and nothing is after 0.
+    fn yard(&self, o: Vec3, d: Vec3, mut most: f32, mut of: impl FnMut(u32, &Stand) -> f32) {
         if self.stands.is_empty() {
-            return false;
+            return;
         }
         let inv = d.recip();
-        let mut stack = [0u32; 64];
-        let mut top = 1;
+        let mut stack = [(0u32, 0.0f32); 64];
+        let mut top = 0;
+        if let Some(t) = enters(&self.yard[0], o, inv, most) {
+            stack[0] = (0, t);
+            top = 1;
+        }
         while top > 0 {
             top -= 1;
-            let at = stack[top] as usize;
-            let node = &self.yard[at];
-            if !meets(node, o, inv, 1e6) {
+            let (at, t) = stack[top];
+            if t > most {
                 continue;
             }
+            let node = &self.yard[at as usize];
             if node.count == 0 {
-                stack[top] = node.from;
-                stack[top + 1] = at as u32 + 1;
-                top += 2;
+                let mut both = [at + 1, node.from].map(|k| (k, enters(&self.yard[k as usize], o, inv, most)));
+                if both[0].1.unwrap_or(0.0) < both[1].1.unwrap_or(0.0) {
+                    both.swap(0, 1);
+                }
+                for (k, t) in both {
+                    if let Some(t) = t {
+                        stack[top] = (k, t);
+                        top += 1;
+                    }
+                }
                 continue;
             }
-            if (node.from..node.from + node.count).any(|i| of(i, &self.stands[i as usize])) {
-                return true;
+            for i in node.from..node.from + node.count {
+                most = of(i, &self.stands[i as usize]);
+                if most <= 0.0 {
+                    return;
+                }
             }
         }
-        false
     }
 
     fn first(&self, o: Vec3, d: Vec3, most: f32) -> Option<Hit> {
         let inv = d.recip();
         let mut best: Option<Hit> = None;
         let mut far = most;
-        let mut stack = [0u32; 64];
+        let mut stack = [(0u32, 0.0f32); 64];
         let mut top = 1;
+        enters(&self.nodes[0], o, inv, far)?;
         while top > 0 {
             top -= 1;
-            let at = stack[top] as usize;
-            let node = &self.nodes[at];
-            if !meets(node, o, inv, far) {
+            let (at, t) = stack[top];
+            if t > far {
                 continue;
             }
+            let node = &self.nodes[at as usize];
             if node.count == 0 {
                 // The nearer child last, so that it comes first.
-                let (a, b) = (at as u32 + 1, node.from);
-                let mid = |n: u32| (self.nodes[n as usize].lo + self.nodes[n as usize].hi).dot(d);
-                let (near, other) = if mid(a) < mid(b) { (a, b) } else { (b, a) };
-                stack[top] = other;
-                stack[top + 1] = near;
-                top += 2;
+                let (a, b) = (at + 1, node.from);
+                match (enters(&self.nodes[a as usize], o, inv, far), enters(&self.nodes[b as usize], o, inv, far)) {
+                    (Some(s), Some(t)) => {
+                        let (x, y) = if s < t { ((b, t), (a, s)) } else { ((a, s), (b, t)) };
+                        (stack[top], stack[top + 1]) = (x, y);
+                        top += 2;
+                    }
+                    (Some(s), None) => {
+                        stack[top] = (a, s);
+                        top += 1;
+                    }
+                    (None, Some(t)) => {
+                        stack[top] = (b, t);
+                        top += 1;
+                    }
+                    _ => {}
+                }
                 continue;
             }
             for i in node.from..node.from + node.count {
-                let t = &self.tris[i as usize].at;
+                let t = &self.corners[i as usize];
                 let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
                 let p = d.cross(e2);
                 let det = e1.dot(p);
@@ -436,8 +472,8 @@ impl Scene {
                 top += 2;
                 continue;
             }
-            for tri in &self.tris[node.from as usize..(node.from + node.count) as usize] {
-                let t = &tri.at;
+            for i in node.from as usize..(node.from + node.count) as usize {
+                let t = &self.corners[i];
                 let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
                 let p = d.cross(e2);
                 let det = e1.dot(p);
@@ -449,16 +485,21 @@ impl Scene {
                 let q = s.cross(e1);
                 let v = d.dot(q) / det;
                 let k = e2.dot(q) / det;
-                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && k > 1e-5 && k < most && !matches!(tri.stuff, Stuff::Clear { .. }) {
+                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && k > 1e-5 && k < most && !matches!(self.tris[i].stuff, Stuff::Clear { .. }) {
                     return true;
                 }
             }
         }
-        self.still.as_ref().is_some_and(|s| s.blocks(o, d, most))
-            || self.yard(o, d, |_, s| {
-                let (o, d) = s.past(o, d);
-                s.of.blocks(o, d, most / s.size)
-            })
+        if self.still.as_ref().is_some_and(|s| s.blocks(o, d, most)) {
+            return true;
+        }
+        let mut found = false;
+        self.yard(o, d, most, |_, s| {
+            let (o, d) = s.past(o, d);
+            found = s.of.blocks(o, d, most / s.size);
+            if found { 0.0 } else { most }
+        });
+        found
     }
 
     /// How far it is along `d`.
@@ -691,7 +732,10 @@ impl Scene {
                             let (mut way, mut out) = (0.0, None);
                             for _ in 0..90 {
                                 let step = -(1.0 - dice.roll()).max(1e-9).ln() / turns;
-                                if let Some(h) = self.hit(q, to, step) {
+                                // Still under the snow after this step: nothing to look for.
+                                let next = q + to * step;
+                                let under = self.height.as_ref().and_then(|h| h(next.x, next.z)).is_some_and(|y| next.y < y - 1.5e-3);
+                                if let Some(h) = if under { None } else { self.hit(q, to, step) } {
                                     way += h.t;
                                     let t = self.tri(&h);
                                     if matches!(t.stuff, Stuff::Snow { .. }) {
@@ -926,6 +970,13 @@ fn meets(n: &Node, o: Vec3, inv: Vec3, far: f32) -> bool {
     near <= a.max(b).min_element().min(far)
 }
 
+/// How far off a ray comes into a box.
+fn enters(n: &Node, o: Vec3, inv: Vec3, far: f32) -> Option<f32> {
+    let (a, b) = ((n.lo - o) * inv, (n.hi - o) * inv);
+    let near = a.min(b).max_element().max(0.0);
+    (near <= a.max(b).min_element().min(far)).then_some(near)
+}
+
 fn build(tris: &[Tri], nodes: &mut Vec<Node>, part: &mut [(Vec3, u32)], done: &mut Vec<u32>) {
     let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
     let (mut clo, mut chi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
@@ -993,6 +1044,28 @@ fn build(tris: &[Tri], nodes: &mut Vec<Node>, part: &mut [(Vec3, u32)], done: &m
         mid = part.len() / 2;
     }
     let (a, b) = part.split_at_mut(mid);
+    if a.len().min(b.len()) > 40_000 {
+        // Both halves at once, put behind each other as if they had come one after the other.
+        let half = |part: &mut [(Vec3, u32)]| {
+            let (mut nodes, mut done) = (Vec::new(), Vec::with_capacity(part.len()));
+            build(tris, &mut nodes, part, &mut done);
+            (nodes, done)
+        };
+        let both = std::thread::scope(|s| {
+            let a = s.spawn(|| half(a));
+            let b = half(b);
+            [a.join().expect("half of the boxes"), b]
+        });
+        for (i, (theirs, order)) in both.into_iter().enumerate() {
+            let (n, d) = (nodes.len() as u32, done.len() as u32);
+            if i == 1 {
+                (nodes[me].from, nodes[me].count) = (n, 0);
+            }
+            nodes.extend(theirs.into_iter().map(|t| Node { from: t.from + if t.count == 0 { n } else { d }, ..t }));
+            done.extend(order);
+        }
+        return;
+    }
     build(tris, nodes, a, done);
     nodes[me].from = nodes.len() as u32;
     nodes[me].count = 0;
