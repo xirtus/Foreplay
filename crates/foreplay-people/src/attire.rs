@@ -299,10 +299,7 @@ impl Attire {
     /// jump, or with `dt` 0, the clothes hang at rest; the same body again with `dt` 0 changes
     /// nothing.
     pub fn step(&mut self, mats: &[Affine], skin: &mut [[f32; 3]], dt: f32) {
-        // One moment may be drawn twice, as by a film that steps the game and then takes its picture.
-        if dt > 0.0 || self.mats != mats {
-            self.ready.step(mats, skin, dt);
-        }
+        self.ready.step(mats, skin, dt);
         self.mats.clear();
         self.mats.extend_from_slice(mats);
         self.skin.clear();
@@ -543,6 +540,12 @@ mod tests {
                 // A film draws one moment twice: the clothes must not be hung anew for that.
                 let was: Vec<Vec<Vec3>> = a.draws().into_iter().map(|d| d.at).collect();
                 a.step(&mats, &mut p.skin(&mats), 0.0);
+                assert!(a.draws().iter().zip(&was).all(|(d, w)| d.at == *w));
+                // Nor when a finger has bent in between.
+                pose.rotate_sym("finger_proximal_2", [0.0, 0.0, 1.0], -25.0);
+                let bent = p.bone_matrices(&pose).unwrap();
+                assert!(bent != mats);
+                a.step(&bent, &mut p.skin(&bent), 0.0);
                 assert!(a.draws().iter().zip(&was).all(|(d, w)| d.at == *w));
             }
             let d = a.draws();
