@@ -561,6 +561,127 @@ impl Clay {
         self.body.vertices.len()
     }
 
+    /// All from `start` on is the lower half of a bill, which hinges there.
+    pub(crate) fn bill(&mut self, start: usize, hinge: Vec3) {
+        let all = (start as u32..self.count() as u32).map(|k| (k, 1.0)).collect();
+        self.body.bill = Some((all, hinge));
+    }
+
+    /// Parts a head that is one skin along its mouth, so that the lower half of
+    /// its bill can open. `above` tells how far a place lies over the line of
+    /// the mouth, `reach` how far one there goes with the jaw, 0 behind the
+    /// corner of the mouth to 1. Only what hangs on `skull` alone is parted.
+    pub(crate) fn part(&mut self, skull: u8, hinge: Vec3, above: impl Fn(Vec3) -> f32, reach: impl Fn(Vec3) -> f32) {
+        const ROWS: usize = 14;
+        let body = &mut self.body;
+        let height: Vec<f32> = body.vertices.iter().map(|v| above(v.pos)).collect();
+        let mut below: Vec<bool> = height.iter().map(|&h| h < 0.0).collect();
+        let far: Vec<f32> = body
+            .vertices
+            .iter()
+            .map(|v| if v.bones[0] == skull && v.weights[0] > 0.99 { reach(v.pos) } else { 0.0 })
+            .collect();
+        // Faces across the line are cut at it, and get corners for either side.
+        let mut cuts = std::collections::HashMap::new();
+        let mut rim = Vec::new();
+        let mut faces = Vec::with_capacity(body.indices.len());
+        // The eyes keep their place in the list.
+        let kept = body.eyes.iter().map(|e| e.indices.end).max().unwrap_or(0);
+        let mut more = Vec::new();
+        for (f, t) in body.indices.chunks_exact(3).enumerate() {
+            let t = [t[0], t[1], t[2]];
+            let eye = body.eyes.iter().any(|e| e.indices.contains(&(3 * f)));
+            let over = t.map(|k| !below[k as usize]);
+            let lone = (0..3).find(|&k| over[k] != over[(k + 1) % 3] && over[k] != over[(k + 2) % 3]);
+            let Some(k) = lone.filter(|_| !eye && t.iter().any(|&k| far[k as usize] > 0.0)) else {
+                faces.extend(t);
+                continue;
+            };
+            let [a, b, c] = [t[k], t[(k + 1) % 3], t[(k + 2) % 3]];
+            let mut cut = |a: u32, b: u32| {
+                *cuts.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                    let (a, b) = (a.min(b), a.max(b));
+                    let on = height[a as usize] / (height[a as usize] - height[b as usize]);
+                    let (p, q) = (body.vertices[a as usize].clone(), &body.vertices[b as usize]);
+                    let mut new = p;
+                    new.pos = new.pos.lerp(q.pos, on);
+                    new.normal = new.normal.lerp(q.normal, on).normalize_or(q.normal);
+                    new.colour = new.colour.lerp(q.colour, on);
+                    let at = body.vertices.len() as u32;
+                    rim.push(new.pos);
+                    body.vertices.extend([new.clone(), new]);
+                    below.extend([false, true]);
+                    at
+                })
+            };
+            let (p, q) = (cut(a, b), cut(a, c));
+            let (own, other) = if over[k] { (0, 1) } else { (1, 0) };
+            faces.extend([a, p + own, q + own]);
+            more.extend([p + other, b, c, p + other, c, q + other]);
+        }
+        debug_assert!(faces.len() >= kept);
+        faces.extend(more);
+        body.indices = faces;
+        let mut all: Vec<(u32, f32)> = Vec::new();
+        for (k, v) in body.vertices.iter().enumerate() {
+            let own = far.get(k).copied().unwrap_or_else(|| reach(v.pos));
+            if below[k] && own > 0.0 {
+                all.push((k as u32, own));
+            }
+        }
+        // Roof and floor of the mouth, from rim to rim.
+        rim.retain(|&p| reach(p) > 0.0);
+        let (low, high) = rim.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.z), h.max(p.z)));
+        let mut rows = [Vec3::ZERO; ROWS];
+        for p in rim {
+            let j = ((p.z - low) / (high - low) * (ROWS as f32 - 0.01)) as usize;
+            if p.x.abs() > rows[j].x {
+                rows[j] = p.with_x(p.x.abs());
+            }
+        }
+        let mut rows: Vec<Vec3> = rows.into_iter().filter(|p| p.x > 0.0).collect();
+        // An even line, not one that jumps from corner to corner.
+        for _ in 0..3 {
+            for j in 1..rows.len().saturating_sub(1) {
+                rows[j] = 0.5 * rows[j] + 0.25 * (rows[j - 1] + rows[j + 1]);
+            }
+        }
+        let half: Vec<_> = rows
+            .iter()
+            .flat_map(|&p| [-1.0, 1.0].map(|s| (vec3(s * 0.95 * p.x, p.y, p.z), Vec3::ZERO)))
+            .collect();
+        for upper in [true, false] {
+            let first = self.count();
+            // A little towards the other half, clear of the walls of the rim.
+            let inside = |&(p, n): &(Vec3, Vec3)| (p + Vec3::Y * p.x.abs() * if upper { -0.10 } else { 0.10 }, n);
+            let half: Vec<_> = half.iter().map(inside).collect();
+            self.palate(1, half.len() / 2, &half, upper, 0.0);
+            for k in first..self.count() {
+                self.body.vertices[k].bones[0] = skull;
+                if !upper {
+                    all.push((k as u32, reach(self.body.vertices[k].pos)));
+                }
+            }
+        }
+        self.body.bill = Some((all, hinge));
+    }
+
+    /// The inner face of half a bill that is a sheet from rim to rim, `across`
+    /// by `rows` faces: roof or floor of the mouth, hollowed by `vault` of its breadth.
+    pub(crate) fn palate(&mut self, across: usize, rows: usize, half: &[(Vec3, Vec3)], upper: bool, vault: f32) {
+        let up = if upper { 1.0 } else { -1.0 };
+        let grid: Vec<_> = (0..5 * rows)
+            .map(|k| {
+                let (u, j) = ((k % 5) as f32 / 4.0, k / 5);
+                let [l, r] = [0, across].map(|i| half[j * (across + 1) + i].0);
+                let vault = Vec3::Y * up * vault * l.distance(r) * (u * std::f32::consts::PI).sin();
+                let deep = 0.45 + 0.55 * smooth(0.0, 0.5, j as f32 / rows as f32);
+                (l.lerp(r, u) + vault, vec3(0.42, 0.115, 0.085) * deep)
+            })
+            .collect();
+        self.sheet(4, rows - 1, &grid, |_| Vec3::Y * -up, [0.22, 0.0], |_| lone(SKULL));
+    }
+
     /// Hangs all corners from `start` on, by where they are, on other bones.
     pub fn hold(&mut self, start: usize, held: impl Fn(Vec3) -> Held) {
         for v in &mut self.body.vertices[start..] {
@@ -578,6 +699,9 @@ impl Clay {
         for e in &mut body.eyes {
             e.at *= 0.001;
             e.radius *= 0.001;
+        }
+        if let Some((_, hinge)) = &mut body.bill {
+            *hinge *= 0.001;
         }
         body.rest = bones.iter().map(|&p| p * 0.001).collect();
         body

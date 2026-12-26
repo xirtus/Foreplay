@@ -341,6 +341,12 @@ fn read_w_fp16(idx: u32) -> f32 {
     return select(pair.x, pair.y, (idx & 1u) != 0u);
 }
 
+fn grad_to_q16(val: f32) -> i32 {
+    // Clamp scaled fixed-point gradient terms before i32 conversion so extreme HDR spikes
+    // cannot wrap signed accumulators (up to 32,767 saturated samples fit in i32).
+    return i32(clamp(val * 4096.0, -65536.0, 65536.0));
+}
+
 @compute @workgroup_size(64, 1, 1)
 fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
     let tid = lid.x;
@@ -355,24 +361,8 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
     let ema_a = clamp(u.train_params.y, 0.01, 0.5);
     var cell_sizes = array<f32, 4>(0.25, 0.75, 2.25, 6.75);
 
-    // Phase 1: Update multi-resolution spatial hash cells cleanly (strided over samples)
-    for (var s: u32 = tid; s < sample_count; s = s + 64u) {
-        let samp = samples[s];
-        if (samp.pos_weight.w > 0.0) {
-            let p = samp.pos_weight.xyz;
-            let tgt = clamp(samp.target_radiance.xyz, vec3<f32>(0.0), vec3<f32>(32.0));
-            for (var lvl: u32 = 0u; lvl < 4u; lvl = lvl + 1u) {
-                let cidx = hash_cell_idx(p, cell_sizes[lvl], lvl, cap);
-                let prev = hash_cells[cidx].sh_dc_rgb_age;
-                let n_age = min(prev.w + 1.0, 64.0);
-                let mixed = mix(prev.xyz, tgt, ema_a);
-                hash_cells[cidx].sh_dc_rgb_age = vec4<f32>(mixed, n_age);
-            }
-        }
-    }
-    workgroupBarrier();
-
-    // Phase 2: Online SGD backpropagation on 16 -> 32 -> 32 -> 3 micro-MLP
+    // Phase 1: Online SGD backpropagation on 16 -> 32 -> 32 -> 3 micro-MLP.
+    // Reads frozen pre-frame hash_cells so the current target cannot leak into inputs.
     for (var s: u32 = tid; s < sample_count; s = s + 64u) {
         let samp = samples[s];
         if (samp.pos_weight.w <= 0.0) {
@@ -418,12 +408,14 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
         }
 
         // Forward Layer 3 (32 -> 3)
+        var z3: vec3<f32>;
         var out_y: vec3<f32>;
         for (var k: u32 = 0u; k < 3u; k = k + 1u) {
             var acc = wg_w[B3_OFF + k];
             for (var i: u32 = 0u; i < 32u; i = i + 1u) {
                 acc = acc + h2[i] * wg_w[W3_OFF + k * 32u + i];
             }
+            z3[k] = acc;
             out_y[k] = max(acc, 0.0);
         }
 
@@ -437,11 +429,12 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
             d_h2[i] = 0.0;
         }
         for (var k: u32 = 0u; k < 3u; k = k + 1u) {
-            let dk = d_out[k];
-            atomicAdd(&wg_grad_q16[B3_OFF + k], i32(dk * 4096.0));
+            let d_relu_out = select(LEAKY, 1.0, z3[k] >= 0.0);
+            let dk = d_out[k] * d_relu_out;
+            atomicAdd(&wg_grad_q16[B3_OFF + k], grad_to_q16(dk));
             for (var i: u32 = 0u; i < 32u; i = i + 1u) {
                 let wi = W3_OFF + k * 32u + i;
-                atomicAdd(&wg_grad_q16[wi], i32(dk * h2[i] * 4096.0));
+                atomicAdd(&wg_grad_q16[wi], grad_to_q16(dk * h2[i]));
                 d_h2[i] = d_h2[i] + dk * wg_w[wi];
             }
         }
@@ -453,10 +446,10 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
         }
         for (var j: u32 = 0u; j < 32u; j = j + 1u) {
             let dz2 = d_h2[j] * select(LEAKY, 1.0, z2[j] >= 0.0);
-            atomicAdd(&wg_grad_q16[B2_OFF + j], i32(dz2 * 4096.0));
+            atomicAdd(&wg_grad_q16[B2_OFF + j], grad_to_q16(dz2));
             for (var i: u32 = 0u; i < 32u; i = i + 1u) {
                 let wi = W2_OFF + j * 32u + i;
-                atomicAdd(&wg_grad_q16[wi], i32(dz2 * h1[i] * 4096.0));
+                atomicAdd(&wg_grad_q16[wi], grad_to_q16(dz2 * h1[i]));
                 d_h1[i] = d_h1[i] + dz2 * wg_w[wi];
             }
         }
@@ -464,10 +457,28 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
         // Backprop Layer 1
         for (var j: u32 = 0u; j < 32u; j = j + 1u) {
             let dz1 = d_h1[j] * select(LEAKY, 1.0, z1[j] >= 0.0);
-            atomicAdd(&wg_grad_q16[B1_OFF + j], i32(dz1 * 4096.0));
+            atomicAdd(&wg_grad_q16[B1_OFF + j], grad_to_q16(dz1));
             for (var i: u32 = 0u; i < 16u; i = i + 1u) {
                 let wi = W1_OFF + j * 16u + i;
-                atomicAdd(&wg_grad_q16[wi], i32(dz1 * x[i] * 4096.0));
+                atomicAdd(&wg_grad_q16[wi], grad_to_q16(dz1 * x[i]));
+            }
+        }
+    }
+    storageBarrier();
+    workgroupBarrier();
+
+    // Phase 2: Update multi-resolution spatial hash cells after backprop (no target leak).
+    for (var s: u32 = tid; s < sample_count; s = s + 64u) {
+        let samp = samples[s];
+        if (samp.pos_weight.w > 0.0) {
+            let p = samp.pos_weight.xyz;
+            let tgt = clamp(samp.target_radiance.xyz, vec3<f32>(0.0), vec3<f32>(32.0));
+            for (var lvl: u32 = 0u; lvl < 4u; lvl = lvl + 1u) {
+                let cidx = hash_cell_idx(p, cell_sizes[lvl], lvl, cap);
+                let prev = hash_cells[cidx].sh_dc_rgb_age;
+                let n_age = min(prev.w + 1.0, 64.0);
+                let mixed = mix(prev.xyz, tgt, ema_a);
+                hash_cells[cidx].sh_dc_rgb_age = vec4<f32>(mixed, n_age);
             }
         }
     }
@@ -1396,17 +1407,9 @@ impl HaarNrcEngine {
     }
 
     fn train_cpu_fallback(&mut self, samples: &[NrcTrainingSample]) {
-        for s in samples {
-            if s.pos_weight[3] > 0.0 {
-                self.hash_grid.deposit_sample(
-                    Vec3::from_slice(&s.pos_weight[..3]),
-                    Vec3::from_slice(&s.normal_roughness[..3]),
-                    Vec3::from_slice(&s.target_radiance[..3]),
-                    self.config.ema_alpha,
-                );
-            }
-        }
+        let clamp_g = |v: f32| v.clamp(-16.0, 16.0);
         let mut grads = vec![0.0_f32; NRC_TOTAL_PARAMS];
+        // Read frozen pre-frame hash_grid during backprop so targets cannot leak into inputs.
         for s in samples {
             if s.pos_weight[3] <= 0.0 {
                 continue;
@@ -1440,12 +1443,14 @@ impl HaarNrcEngine {
                 h2[j] = if acc >= 0.0 { acc } else { acc * 0.05 };
             }
 
+            let mut z3 = Vec3::ZERO;
             let mut out = Vec3::ZERO;
             for k in 0..NRC_OUT_DIM {
                 let mut acc = w[NRC_B3_OFFSET + k];
                 for i in 0..NRC_H2_DIM {
                     acc += h2[i] * w[NRC_W3_OFFSET + k * NRC_H2_DIM + i];
                 }
+                z3[k] = acc;
                 out[k] = acc.max(0.0);
             }
 
@@ -1456,11 +1461,12 @@ impl HaarNrcEngine {
 
             let mut d_h2 = [0.0_f32; NRC_H2_DIM];
             for k in 0..NRC_OUT_DIM {
-                let dk = d_out[k];
-                grads[NRC_B3_OFFSET + k] += dk;
+                let d_relu_out = if z3[k] >= 0.0 { 1.0 } else { 0.05 };
+                let dk = d_out[k] * d_relu_out;
+                grads[NRC_B3_OFFSET + k] += clamp_g(dk);
                 for i in 0..NRC_H2_DIM {
                     let wi = NRC_W3_OFFSET + k * NRC_H2_DIM + i;
-                    grads[wi] += dk * h2[i];
+                    grads[wi] += clamp_g(dk * h2[i]);
                     d_h2[i] += dk * w[wi];
                 }
             }
@@ -1468,20 +1474,32 @@ impl HaarNrcEngine {
             let mut d_h1 = [0.0_f32; NRC_H1_DIM];
             for j in 0..NRC_H2_DIM {
                 let dz2 = d_h2[j] * if z2[j] >= 0.0 { 1.0 } else { 0.05 };
-                grads[NRC_B2_OFFSET + j] += dz2;
+                grads[NRC_B2_OFFSET + j] += clamp_g(dz2);
                 for i in 0..NRC_H1_DIM {
                     let wi = NRC_W2_OFFSET + j * NRC_H1_DIM + i;
-                    grads[wi] += dz2 * h1[i];
+                    grads[wi] += clamp_g(dz2 * h1[i]);
                     d_h1[i] += dz2 * w[wi];
                 }
             }
 
             for j in 0..NRC_H1_DIM {
                 let dz1 = d_h1[j] * if z1[j] >= 0.0 { 1.0 } else { 0.05 };
-                grads[NRC_B1_OFFSET + j] += dz1;
+                grads[NRC_B1_OFFSET + j] += clamp_g(dz1);
                 for i in 0..NRC_INPUT_DIM {
-                    grads[NRC_W1_OFFSET + j * NRC_INPUT_DIM + i] += dz1 * x[i];
+                    grads[NRC_W1_OFFSET + j * NRC_INPUT_DIM + i] += clamp_g(dz1 * x[i]);
                 }
+            }
+        }
+
+        // Update multi-resolution spatial hash cells after backprop (mirrors GPU Phase 2).
+        for s in samples {
+            if s.pos_weight[3] > 0.0 {
+                self.hash_grid.deposit_sample(
+                    Vec3::from_slice(&s.pos_weight[..3]),
+                    Vec3::from_slice(&s.normal_roughness[..3]),
+                    Vec3::from_slice(&s.target_radiance[..3]),
+                    self.config.ema_alpha,
+                );
             }
         }
 
@@ -1567,5 +1585,106 @@ mod tests {
             "Unseen region smooth fallback: {:?}",
             inf[1]
         );
+    }
+
+    #[test]
+    fn haar_nrc_train_wgsl_kintsugi_regressions() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        let module = wgpu::naga::front::wgsl::parse_str(WGSL_HAAR_NRC_TRAIN_COMPUTE)
+            .expect("WGSL_HAAR_NRC_TRAIN_COMPUTE must parse");
+        Validator::new(ValidationFlags::all(), Capabilities::all())
+            .validate(&module)
+            .expect("WGSL_HAAR_NRC_TRAIN_COMPUTE must pass strict naga validation");
+
+        let backprop_pos = WGSL_HAAR_NRC_TRAIN_COMPUTE
+            .find("// Backprop Layer 1")
+            .expect("backprop marker");
+        let barrier_pos = WGSL_HAAR_NRC_TRAIN_COMPUTE
+            .find("storageBarrier();")
+            .expect("storageBarrier between backprop and hash update");
+        let hash_write_pos = WGSL_HAAR_NRC_TRAIN_COMPUTE
+            .find("hash_cells[cidx].sh_dc_rgb_age =")
+            .expect("hash_cells write");
+        assert!(
+            backprop_pos < barrier_pos && barrier_pos < hash_write_pos,
+            "Phase 2 hash_cells write must execute after Phase 1 backprop across storageBarrier"
+        );
+
+        let dev = WgpuRenderDevice::new_or_fallback();
+
+        // 1. Pre-frame hash isolation: with empty hash_cells and zero l2_reg, W1 columns 0..12
+        //    must receive zero gradient on frame 1 (no target leak from same-frame hash write).
+        let mut engine = HaarNrcEngine::default_with_ambient([0.1, 0.1, 0.1]);
+        engine.config.l2_reg = 0.0;
+        engine.weights_sgd = unpack_mlp_fp16(&pack_mlp_fp16(&engine.weights_sgd), NRC_TOTAL_PARAMS);
+        engine.weights_ema = engine.weights_sgd.clone();
+        let w1_before = engine.weights_sgd[NRC_W1_OFFSET..NRC_B1_OFFSET].to_vec();
+        let extreme_sample = vec![NrcTrainingSample {
+            pos_weight: [1.0, 0.5, 1.0, 1.0],
+            normal_roughness: [0.0, 1.0, 0.0, 0.5],
+            target_radiance: [32.0, 32.0, 32.0, 1.0],
+        }];
+        let _ = engine.train_online_frame(&dev, &extreme_sample);
+        for j in 0..NRC_H1_DIM {
+            for i in 0..12 {
+                let idx = j * NRC_INPUT_DIM + i;
+                assert_eq!(
+                    engine.weights_sgd[NRC_W1_OFFSET + idx],
+                    w1_before[idx],
+                    "Hash cell target leaked into W1[{j},{i}] on frame 1"
+                );
+            }
+        }
+        assert!(
+            engine
+                .weights_sgd
+                .iter()
+                .chain(engine.weights_ema.iter())
+                .all(|w| w.is_finite()),
+            "Extreme HDR target 32.0 must keep all weights finite"
+        );
+
+        // 2. Dead-negative output neuron recovery + no q16 sign-wrap under extreme HDR 32.0.
+        let mut dead = HaarNrcEngine::default_with_ambient([0.0, 0.0, 0.0]);
+        dead.config.learning_rate = 0.5;
+        dead.config.l2_reg = 0.0;
+        for b in &mut dead.weights_sgd[NRC_B3_OFFSET..NRC_TOTAL_PARAMS] {
+            *b = -0.2;
+        }
+        dead.weights_ema = dead.weights_sgd.clone();
+        // Pre-seed large hash features (32.0) to stress fixed-point q16 gradient clamping.
+        dead.hash_grid.deposit_sample(
+            Vec3::new(0.0, 0.5, 0.0),
+            Vec3::Y,
+            Vec3::splat(32.0),
+            0.5,
+        );
+        let b3_start = dead.weights_sgd[NRC_B3_OFFSET];
+        let stress_samples = vec![
+            NrcTrainingSample {
+                pos_weight: [0.0, 0.5, 0.0, 1.0],
+                normal_roughness: [0.0, 1.0, 0.0, 0.5],
+                target_radiance: [32.0, 32.0, 32.0, 1.0],
+            };
+            16
+        ];
+        for _ in 0..8 {
+            let _ = dead.train_online_frame(&dev, &stress_samples);
+        }
+        assert!(
+            dead.weights_sgd
+                .iter()
+                .chain(dead.weights_ema.iter())
+                .all(|w| w.is_finite()),
+            "Saturated q16 gradients must remain finite under HDR 32.0 inputs and targets"
+        );
+        for k in 0..NRC_OUT_DIM {
+            assert!(
+                dead.weights_sgd[NRC_B3_OFFSET + k] > b3_start,
+                "Dead-negative output bias b3[{k}] must recover upward toward positive target: start={b3_start}, now={}",
+                dead.weights_sgd[NRC_B3_OFFSET + k]
+            );
+        }
     }
 }
