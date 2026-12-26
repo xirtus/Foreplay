@@ -113,11 +113,7 @@ mod tests {
     #[test]
     fn soft_parts_lie_in_the_flesh() {
         use crate::stock_coat::Breed;
-        for plan in [
-            Plan::pig(3),
-            Plan::cow(3),
-            Plan::bull(3, Breed::Holstein),
-        ] {
+        for plan in [Plan::pig(3), Plan::cow(3), Plan::bull(3, Breed::Holstein)] {
             let all = plan.soft_parts();
             assert!(all.len() >= 6, "{}", plan.name);
             for p in all {
