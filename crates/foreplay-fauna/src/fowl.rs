@@ -578,7 +578,11 @@ fn paint(s: Spot) -> Vec3 {
                     let c = vec3(0.480, 0.052, 0.0065).lerp(gold, 0.55 * edge * s.own + 0.15);
                     c * (1.0 - 0.45 * shaft)
                 }
-                Part::Fluff => vec3(0.150, 0.142, 0.155) * (0.75 + 0.6 * s.u),
+                Part::Fluff => {
+                    // Pale at the root, smoky towards the end, each its own shade.
+                    let smoke = vec3(0.034, 0.031, 0.034).lerp(vec3(0.120, 0.112, 0.122), s.own * s.own);
+                    vec3(0.300, 0.285, 0.290).lerp(smoke, smooth(0.10, 0.75, s.u + 0.12 * run))
+                },
                 Part::Breast => BLACK,
             };
             c * tone

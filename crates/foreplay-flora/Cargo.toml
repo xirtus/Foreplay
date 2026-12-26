@@ -14,7 +14,7 @@ bytemuck = { workspace = true }
 pollster = { workspace = true }
 image = { workspace = true }
 parry3d = "0.31.1"
-foreplay-matsynth = { package = "matsynth", git = "https://github.com/xirtus/Matsynth", rev = "daf0bd23dbc0ae10b444f85f3fe440f231559944" }
+foreplay-matsynth.workspace = true
 foreplay-core = { path = "../foreplay-core" }
 foreplay-ground = { path = "../foreplay-ground" }
 foreplay-quarry = { path = "../foreplay-quarry" }
