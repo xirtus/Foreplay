@@ -670,7 +670,8 @@ impl Skin {
                 Cat::Bobcat | Cat::Lynx => 0.042,
                 Cat::House => 0.040,
                 Cat::Tiger => 0.052,
-                Cat::Leopard | Cat::Puma => 0.042,
+                Cat::Leopard => 0.042,
+                Cat::Puma => 0.032,
             };
             let rim = match who {
                 Cat::Tiger => BLACK * 1.8,
