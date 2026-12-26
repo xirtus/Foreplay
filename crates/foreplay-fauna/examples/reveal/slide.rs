@@ -62,6 +62,22 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
             let m = made(look(what, &at), 0.040);
             Matter { colour: m.colour.lerp(vec3(0.155, 0.022, 0.020), 0.55), ..m }
         }
+        Tissue::Gristle if c.colour.z > 5.0 => {
+            // The ear of an elephant cools its blood: vessels fan out over it and fork.
+            let (far, way) = (c.uv.x, c.uv.y);
+            let way = way + 0.10 * scene::cloud(c.p * 5.0) + 0.03 * scene::cloud(c.p * 17.0);
+            let mut much = 0.0f32;
+            for k in 0..5 {
+                let many = 1.6 * 1.9f32.powi(k);
+                let off = ((way * many + 0.37 * k as f32).rem_euclid(1.0) - 0.5).abs() / many * far;
+                let wide = 0.0085 * 0.66f32.powi(k) * smooth(1.3, 0.2, far);
+                much = much.max(smooth(wide + px, wide * 0.5, off) * smooth(0.10 * k as f32, 0.10 * k as f32 + 0.12, far));
+            }
+            let m = made(look(Tissue::Sinew, &at), 0.040);
+            let flush = 0.35 + 0.35 * scene::cloud(c.p * 6.0);
+            let base = m.colour.lerp(vec3(0.52, 0.20, 0.16), flush.clamp(0.0, 0.8));
+            Matter { colour: base.lerp(vec3(0.17, 0.018, 0.022), 0.85 * much), ..m }
+        }
         _ => made(look(what, &at), 0.040),
     })
 }
@@ -123,7 +139,8 @@ fn tuck(parts: &mut [Part], body: &foreplay_fauna::Body, deep: f32) {
             }
         }
         // A face pulled to both walls of a nostril would close it.
-        let muzzle = eyes.iter().map(|e| e.0.z).fold(f32::MAX, f32::min) + 0.12;
+        // A trunk has none.
+        let muzzle = if deep > 0.004 { f32::MAX } else { eyes.iter().map(|e| e.0.z).fold(f32::MAX, f32::min) + 0.12 };
         let torn = |a: u32, b: u32| {
             let (a, b) = (a as usize, b as usize);
             was[a].z > muzzle && part.points[a].pos.distance(part.points[b].pos) > 1.6 * was[a].distance(was[b]) + 0.002
@@ -292,28 +309,24 @@ fn works(what: Tissue, t: f32, brisk: f32) -> f32 {
     }
 }
 
-/// Leaves out what hangs on to nothing: shreds of an ear thinner than the net.
-fn islands(part: &mut Part) {
-    fn top(of: &mut [u32], mut i: u32) -> u32 {
-        while of[i as usize] != i {
-            of[i as usize] = of[of[i as usize] as usize];
-            i = of[i as usize];
-        }
-        i
+/// The ear of an elephant is a sheet of gristle, too thin for a mesh of flesh:
+/// under the skin it keeps the shape that the skin has.
+fn sails(inside: &mut Inside, body: &foreplay_fauna::Body) {
+    let ear = |b: &[u8; 4], w: &[f32; 4]| b.iter().zip(w).filter(|b| [bone::EAR_L, bone::EAR_R].contains(&usize::from(*b.0))).map(|b| b.1).sum::<f32>();
+    for part in &mut inside.flesh {
+        let on: Vec<f32> = part.points.iter().map(|p| ear(&p.bones, &p.weights)).collect();
+        part.faces = part.faces.chunks(3).filter(|t| t.iter().all(|&i| on[i as usize] < 0.30)).flatten().copied().collect();
     }
-    let mut of: Vec<u32> = (0..part.points.len() as u32).collect();
-    for t in part.faces.chunks(3) {
-        let [a, b, c] = [t[0], t[1], t[2]].map(|i| top(&mut of, i));
-        let least = a.min(b).min(c);
-        [a, b, c].iter().for_each(|&i| of[i as usize] = least);
-    }
-    let mut many = std::collections::HashMap::new();
-    for t in part.faces.chunks(3) {
-        *many.entry(top(&mut of, t[0])).or_insert(0usize) += 1;
-    }
-    let most = many.values().copied().max().unwrap_or(0);
-    println!("{} pieces of flesh, the largest of {most} faces", many.len());
-    part.faces = part.faces.chunks(3).filter(|t| many[&top(&mut of, t[0])] * 25 > most).flatten().copied().collect();
+    // Where it is on the ear: how far from its root, and which way.
+    let on = |v: &foreplay_fauna::Vertex| {
+        let k = if v.pos.x > 0.0 { bone::EAR_L } else { bone::EAR_R };
+        let d = v.pos - inside.rest[k];
+        (vec3(0.0, 0.0, 9.0), vec2(d.y.hypot(d.z), d.y.atan2(-d.z)))
+    };
+    let points = body.vertices.iter().map(|v| foreplay_fauna::unlace::Point { pos: v.pos - v.normal * 0.004, normal: v.normal, colour: on(v).0, on: on(v).1, bones: v.bones, weights: v.weights }).collect();
+    let on: Vec<f32> = body.vertices.iter().map(|v| ear(&v.bones, &v.weights)).collect();
+    let faces = body.indices.chunks(3).filter(|t| t.iter().all(|&i| on[i as usize] > 0.15)).flatten().copied().collect();
+    inside.flesh.push(Part { what: Tissue::Gristle, points, faces });
 }
 
 /// An animal with all that is under its skin, to be drawn in any pose.
@@ -336,9 +349,11 @@ impl Living {
         let mut inside = Inside::of(plan, name, cell);
         let worn = crate::moving::Worn::grown(plan, poses, hairs, cell, rng);
         let k = cell / 0.005;
-        inside.flesh.iter_mut().for_each(islands);
         tuck(&mut inside.flesh, &worn.body, 0.0016 * k);
         tuck(&mut inside.organs, &worn.body, 0.010 * k);
+        if name == "elephant" {
+            sails(&mut inside, &worn.body);
+        }
         follow(&mut inside.organs, &worn.body);
         let (hearts, others) = std::mem::take(&mut inside.organs).into_iter().partition(|p| p.what == Tissue::Heart);
         inside.organs = others;
