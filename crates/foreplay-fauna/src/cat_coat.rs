@@ -373,8 +373,8 @@ impl Skin {
         let stripe = |x: f32, wide: f32, key: f32| {
             let off = (x - x.round()).abs();
             let own = noise(vec3(x.round() * 3.7, key * 2.2, 0.5), self.seed + 9);
-            let w = (wide * (1.0 + 0.5 * own)).max(0.0);
-            let open = smooth(0.15, 0.45, own) * smooth(0.45, 0.20, off / w.max(0.01));
+            let w = (wide * (1.0 + 0.8 * own)).max(0.0);
+            let open = smooth(0.05, 0.30, own) * smooth(0.62, 0.40, off / w.max(0.01));
             smooth(w + 0.045, w - 0.045, off) * smooth(0.02, 0.07, w) * (1.0 - 0.85 * open)
         };
         if in_tail(p.on) {
@@ -414,17 +414,17 @@ impl Skin {
                 0.0
             };
             let wave =
-                0.026 * noise(vec3(q.z * 9.0, q.y * 7.0, 0.3), self.seed + 2) + 0.16 * (q.y - 0.55) * smooth(-0.30, -0.10, q.z);
+                0.026 * noise(vec3(q.z * 9.0, q.y * 7.0, 0.3), self.seed + 2) - 0.26 * (q.y - 0.55) * smooth(-0.36, -0.16, q.z);
             let run = q.z - turn - lower + wave;
             let broken = noise(vec3(q.z * 16.0, q.y * 9.0, q.x.abs() * 9.0), self.seed + 3);
-            let mut wide = 0.135 + 0.15 * broken;
+            let mut wide = 0.170 + 0.16 * broken;
             // The shoulder and the outside of the foreleg are nearly plain.
             let plain = smooth(0.12, 0.24, q.z) * smooth(0.62, 0.54, q.y) * smooth(0.42, 0.30, q.z);
             wide *= 1.0 - 0.62 * plain;
             if limb && q.z > -0.10 {
                 wide *= 0.15 + 0.85 * smooth(0.10, 0.60, p.inside);
             }
-            let step = 0.050 + 0.012 * fore;
+            let step = 0.056 + 0.010 * fore;
             blend(&mut c, BLACK, stripe(run / step, wide, q.y * 5.0));
         }
         Spot {
