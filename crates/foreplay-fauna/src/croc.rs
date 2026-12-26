@@ -2554,7 +2554,7 @@ impl Hide {
         }
         if on_leg {
             let (gap, own) = cells(bent(q, 0.006, 9.0) * 20.0);
-            return (smooth(0.0, 0.42, gap), smooth(0.17, 0.02, gap), own);
+            return (smooth(0.0, 0.42, gap), 0.5 * smooth(0.13, 0.02, gap), own);
         }
         // Oval pads in slanting rows round its neck and flanks.
         let mid = b + (t - b) * 0.42;
