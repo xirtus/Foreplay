@@ -389,6 +389,9 @@ impl Skier {
         self.works += (wish.turn.abs().min(1.0) - self.works) * (1.0 - (-1.8 * dt).exp());
         let level = (0.76 * size / lean).min(0.98 * size);
         let rest = rest + (level.min(rest.max(level * (1.0 - wish.tuck))) - rest) * self.works;
+        // Laid right down over their skis the legs are half bent, or the hips would have no room to swing over.
+        let laid = (wish.turn.abs() - 1.0).clamp(0.0, 1.0) * (1.0 - wish.brake) * ((0.80 - lean) / 0.2).clamp(0.0, 1.0);
+        let rest = rest + (0.68 * size - rest) * laid;
         // In deep snow they stand on what they have packed.
         let lies = cover.column(land, x, z);
         let below = land.column(x, z).top() - lies.under(firm);
@@ -425,7 +428,9 @@ impl Skier {
             // At the end of their reach it is the snow that says how hard it pushes.
             legs = legs.clamp(short, long);
             let y = (self.at - up * legs).y;
-            let kpa = spots.iter().map(|c| c.push(y)).sum::<f32>() / 5.0;
+            // The skis lie along the slope, so each piece of them is as high as the slope is there.
+            let falls = -(n.x * sin + n.z * cos) / n.y.max(0.2);
+            let kpa = spots.iter().zip(-2i8..).map(|(c, i)| c.push(y + falls * f32::from(i) * 0.22 * self.skis.length)).sum::<f32>() / 5.0;
             let stops = mass * ((-self.velocity.dot(n)).max(0.0) / (2.0 * dt) + GRAVITY);
             push = (kpa * 1e3 * area).min(stops.max(want));
             if legs >= long {
@@ -454,7 +459,8 @@ impl Skier {
                 t - 0.05 * b / (a + b).max(1e-4)
             });
             self.lands = lands;
-            let far = ((self.air + lands - 0.45) / 0.35).clamp(0.0, 1.0);
+            // In a trick the legs do what they did on film, and leave the lip nearly straight.
+            let far = if wish.trick.is_some() && lands > 0.4 { 0.0 } else { ((self.air + lands - 0.45) / 0.35).clamp(0.0, 1.0) };
             let ready = 1.0 - ((lands - 0.10) / 0.30).clamp(0.0, 1.0);
             let hangs = 0.80 + far * (0.60 + 0.34 * ready - 0.80);
             legs = self.legs + (hangs * size - self.legs) * (1.0 - (-(4.0 + 5.0 * far) * dt).exp());

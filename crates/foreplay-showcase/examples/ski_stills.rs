@@ -222,6 +222,9 @@ struct Run {
     spray: Spray,
     scene: String,
     time: f32,
+    /// Which way a carved turn goes, and how far they are into it.
+    side: f32,
+    swing: f32,
     /// `HERD=metres down the run,metres to its left,degrees off the level,how many`.
     herd: Option<Herd>,
 }
@@ -287,7 +290,7 @@ impl Run {
                 });
                 herd
             });
-            return Self { time: 0.0, herd, crew: others, yaw, pilot: Some(pilot), trees, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), scene: scene.into() };
+            return Self { time: 0.0, side: 1.0, swing: 0.0, herd, crew: others, yaw, pilot: Some(pilot), trees, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), scene: scene.into() };
         }
         let (slope, skis, speed) = match scene {
             "groomed" => (Slope::groomed(14.5), Skis::PISTE, 12.0),
@@ -314,7 +317,7 @@ impl Run {
             r.skier.velocity = rider.skier.velocity;
             (r, Lane::Bumps(home, 7.5 + 0.25 * side))
         }).collect();
-        Self { time: 0.0, herd: None, crew: others, yaw: 0.0, pilot: None, trees: vec![], slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
+        Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, crew: others, yaw: 0.0, pilot: None, trees: vec![], slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
     }
 
     /// Whoever skis there, the first one first.
@@ -347,7 +350,15 @@ impl Run {
             _ if self.pilot.is_some() => self.pilot.as_mut().expect("a pilot").step(DT, s),
             "groomed" => Wish { turn: (t * TAU / 3.0).cos(), ..Wish::default() },
             // Laid over as far as the edges hold.
-            "carve" => Wish { turn: num("OVER", 1.7) * (2.5 * (t * TAU / num("BEAT", 4.4)).cos()).clamp(-1.0, 1.0), ..Wish::default() },
+            "carve" => {
+                // Round until they go this far across the hill, and then the other way.
+                let way = s.velocity.x.atan2(s.velocity.z);
+                if way * self.side > num("ACROSS", 0.8) {
+                    self.side = -self.side;
+                }
+                self.swing += (self.side - self.swing) * (6.0 * DT);
+                Wish { turn: num("OVER", 1.7) * self.swing, ..Wish::default() }
+            }
             "moguls" => Moguls::FIELD.ride(s, Moguls::FIELD.line(0.1), 7.5, 0.0),
             "fall" => Wish::default(),
             "jump" => Wish { turn: if t > 4.0 { ((t - 4.0) * TAU / 1.8).sin() } else { 0.0 }, pop: if s.air > 0.0 || s.at.z > 9.4 { 0.0 } else if s.at.z + 0.12 * s.velocity.z > 9.0 { 1.0 } else if s.at.z > 5.0 { 0.33 } else { 0.0 }, ..Wish::default() },
@@ -509,12 +520,31 @@ fn booted(skin: &[[f32; 3]], boots: &[(Vec3, Quat, Vec3); 2], size: f32, thick: 
         .collect()
 }
 
+/// Axes of their own somewhere.
+#[derive(Clone, Copy)]
+struct Place3 {
+    at: Vec3,
+    turn: Quat,
+}
+
+impl Place3 {
+    fn inside(&self, skin: &[[f32; 3]]) -> Vec<[f32; 3]> {
+        let back = self.turn.inverse();
+        skin.iter().map(|p| (back * (Vec3::from(*p) - self.at)).to_array()).collect()
+    }
+    fn outside(&self, p: Vec3) -> Vec3 {
+        self.at + self.turn * p
+    }
+}
+
 struct Who {
     one: GamePerson,
     me: Athlete,
     kit: Kit,
-    /// The clothes, and where they were put on: they are worked out around that place.
-    clothes: Option<(Clothes, Vec3)>,
+    /// The clothes, and the place they are worked out in: it goes along with the hips and turns with them.
+    clothes: Option<(Clothes, Place3)>,
+    /// How the hips stood when the clothes were put on.
+    stood: Quat,
     /// How fast that place goes.
     speed: Vec3,
     /// How far the boots are on, 0 to 1.
@@ -528,7 +558,7 @@ impl Who {
         let me = Athlete::new(&one.person).expect("joints");
         let kit = Kit::new(&one, look, skis);
         eprintln!("{:?}", kit.head);
-        Self { one, me, kit, clothes: None, speed: Vec3::ZERO, boots: 0.0, pose: PoseSpec::default() }
+        Self { one, me, kit, clothes: None, stood: Quat::IDENTITY, speed: Vec3::ZERO, boots: 0.0, pose: PoseSpec::default() }
     }
 }
 
@@ -544,23 +574,29 @@ impl Who {
         // The boots grow into the trousers, or they would stand outside them at once.
         self.boots = (self.boots + DT / 0.7).min(1.0);
         let skin = booted(&skin, &boots(now, &self.me, size), size, 0.088 * size, self.boots);
+        let sk = &self.me.build().sk;
+        let hips = sk.find(&["Hips"]).expect("hips");
+        let (at, hips) = (now.body.pos[hips], now.body.rot[hips]);
         match &mut self.clothes {
-            Some((c, at)) => {
+            Some((c, place)) => {
                 // They are worked out in a place that goes along, or a fast skier would run out of the cloth.
                 // What that leaves out comes back as a pull: the push of the start or the landing, and the wind.
-                let to = Vec3::from(self.pose.root_translation);
-                let speed = (to - *at) / DT;
+                // Its middle is in the hips, or a flip would swing the body round in there.
+                let speed = (at - place.at) / DT;
                 let push = if self.speed == Vec3::ZERO { Vec3::ZERO } else { ((speed - self.speed) / DT).clamp_length_max(30.0) };
                 self.speed = speed;
-                *at = to;
+                // Nor does cloth keep up with legs that go round with a flip.
+                let turn = (hips * self.stood.inverse()).normalize();
+                c.turned((place.turn.inverse() * turn).normalize(), DT);
+                *place = Place3 { at, turn };
                 let pull = Vec3::NEG_Y * 9.81 - push - speed * WIND;
-                c.pull(pull, 0.25);
-                c.step(&shifted(&skin, -*at), DT);
+                c.pull(turn.inverse() * pull, 0.25);
+                c.step(&place.inside(&skin), DT);
             }
             None => {
-                let at = Vec3::from(self.pose.root_translation);
                 let wear = self.kit.look.wear;
-                self.clothes = Some((Clothes::new(&self.one.person, &[("ski pants", Some(wear[1])), ("ski jacket", Some(wear[0]))], "", &moved(&self.pose, -at), cloth), at));
+                self.clothes = Some((Clothes::new(&self.one.person, &[("ski pants", Some(wear[1])), ("ski jacket", Some(wear[0]))], "", &moved(&self.pose, -at), cloth), Place3 { at, turn: Quat::IDENTITY }));
+                self.stood = hips;
             }
         }
     }
@@ -571,10 +607,6 @@ fn moved(pose: &PoseSpec, by: Vec3) -> PoseSpec {
     let mut p = pose.clone();
     p.root_translation = (Vec3::from(p.root_translation) + by).to_array();
     p
-}
-
-fn shifted(skin: &[[f32; 3]], by: Vec3) -> Vec<[f32; 3]> {
-    skin.iter().map(|p| (Vec3::from(*p) + by).to_array()).collect()
 }
 
 fn main() {
@@ -1044,12 +1076,12 @@ fn person(s: &mut Set, rider: &Rider, who: &mut Who, fine: bool) {
         let put = *put;
         let thick = booted(&skin, &feet, size, 0.088 * size, 1.0);
         if fine {
-            clothes.finer(&shifted(&thick, -put));
+            clothes.finer(&put.inside(&thick));
         }
-        let mut near = shifted(&skin, -put);
-        worn = clothes.draw(&who.one.person, &moved(&who.pose, -put), &mut near);
-        worn.iter_mut().flat_map(|c| &mut c.at).for_each(|p| *p += put);
-        skin = shifted(&near, put);
+        let mut near = put.inside(&skin);
+        worn = clothes.draw(&who.one.person, &who.pose, &mut near);
+        worn.iter_mut().flat_map(|c| &mut c.at).for_each(|p| *p = put.outside(*p));
+        skin = near.iter().map(|p| put.outside(Vec3::from(*p)).to_array()).collect();
     }
     // Feet are inside the boots.
     let mut skin = booted(&skin, &feet, size, 0.030, 1.0);
