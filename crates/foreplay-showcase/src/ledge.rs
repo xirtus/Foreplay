@@ -349,15 +349,15 @@ fn escarpment(cliff: &Cliff, g: &mut Growth) {
     let spot = |p: Vec2, y: f32| {
         let c = &face.cols[face.near(p.x)?];
         let back = face.reach(p.x, y - 0.3, y);
-        let on = back > f32::MIN && y > c.h_bot + 0.2 && y < c.h_top + 0.1;
+        let on = back > f32::MIN && y > c.foot() + 0.2 && y < c.h_top + 0.1;
         on.then(|| Spot { back: Vec2::new(p.x, back), out: Vec2::Y, clear: (face.reach(p.x, y, y + HEAD) - back).max(0.0), lean: 0.0 })
     };
-    // tried by a climber: of 60 throws this one lets most ways from the foot reach the lip, 11 of 15
-    let mut dice = Dice(219);
+    // tried by a climber: of 20 throws this one lets most ways from the foot reach the lip, 12 of 14
+    let mut dice = Dice(423);
     // far apart first, so that the first climbs have room to reach the lip
     for apart in [17.0, 5.0, 2.0] {
-        for c in cliff.cols.iter().step_by((apart / DX) as usize) {
-            let foot = shelf(Vec2::new(c.x, c.z_bot), 1.0, c.h_bot + dice.roll(0.45, 0.85), 2.0, true, &mut dice, &spot);
+        for c in cliff.cols.iter().step_by((apart / DX) as usize).filter(|c| c.bare > 0.95) {
+            let foot = shelf(Vec2::new(c.x, c.z_bot), 1.0, c.foot() + dice.roll(0.45, 1.25), 2.0, true, &mut dice, &spot);
             if let Some(s) = foot.filter(|s| g.fits(s)) {
                 let seed = g.add(s);
                 g.climb(seed, true, &mut dice, &spot);

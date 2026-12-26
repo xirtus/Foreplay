@@ -33,6 +33,7 @@ pub mod experience_switch;
 pub mod facade_grammar;
 pub mod gameplay_query;
 pub mod gpu_traffic_tiers;
+pub mod feel_hub;
 pub mod ik_motion;
 pub mod kan_reflex_policy;
 pub mod ladder;

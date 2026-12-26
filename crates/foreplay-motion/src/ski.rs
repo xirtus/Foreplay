@@ -14,6 +14,7 @@
 use crate::duo::{Build, Fingers};
 use crate::flight::Flight;
 use crate::trick::Trick;
+use crate::lounge::{Lounge, Stance, Waits};
 use crate::limbs::{Aim, SLANT, One, Shaft, Trunk};
 use crate::own::{Style, Upper, smooth};
 use crate::skeleton::{Globals, wrap_pi};
@@ -72,6 +73,8 @@ pub struct Ride {
     pub shoves: f32,
     /// 1 is feet and knees together, 0 as wide as the hips and wider.
     pub close: f32,
+    /// They stand about. It counts once they have stopped.
+    pub waits: Option<Waits>,
 }
 
 /// A ski, by the spot under the boot: Z to the tip, Y up out of it.
@@ -201,6 +204,10 @@ pub struct Downhill {
     flung: f32,
     /// Seconds since a roller threw their arms up.
     tossed: f32,
+    /// What they do while they stand about, what that is now, and how much of them it has.
+    lounge: Lounge,
+    stance: Stance,
+    idle: f32,
     eyes: Vec3,
     clock: f32,
 }
@@ -285,6 +292,9 @@ impl Downhill {
             turning: Turning::new(who),
             tilts: 0.0,
             low: 0.0, waves: 0.0, stops: 0.0, leant: 1.0, flung: 0.0, tossed: 9.0,
+            lounge: Lounge::new(who as u32),
+            stance: Stance::default(),
+            idle: 0.0,
             eyes: Quat::from_rotation_y(yaw) * Vec3::Z * 10.0,
             clock: 0.0,
         }
@@ -372,6 +382,14 @@ impl Downhill {
             Sole { ankle: at + turn * Vec3::new(0.0, STACK + ANKLE * size, -0.03 * size), turn, toe: 0.0 }
         });
 
+        // Standing about.
+        let waits = ride.waits.filter(|_| fast < 0.4 && !ride.flies);
+        if let Some(w) = waits {
+            self.stance = self.lounge.step(dt, w.talks);
+        }
+        self.idle += (f32::from(u8::from(waits.is_some())) - self.idle).clamp(-3.0 * dt, 1.4 * dt);
+        let idle = smooth(self.idle);
+
         // The chest goes where they go, not where the skis are turned to.
         if fast > 0.8 {
             let to = flat.x.atan2(flat.z);
@@ -382,7 +400,9 @@ impl Downhill {
             let to = to - 0.6 * wrap_pi(to - ride.yaw) * self.stops;
             self.face = wrap_pi(self.face + wrap_pi(to - self.face) * near(2.6));
         } else {
-            self.face = wrap_pi(self.face + wrap_pi(ride.yaw - self.face) * near(3.0));
+            // Half of the way to whom they talk with; the head does the rest.
+            let to = waits.map_or(0.0, |w| wrap_pi((w.looks - ride.at).x.atan2((w.looks - ride.at).z) - ride.yaw).clamp(-1.5, 1.5) * 0.5);
+            self.face = wrap_pi(self.face + wrap_pi(ride.yaw + to - self.face) * near(3.0));
         }
         let counter = wrap_pi(self.face - ride.yaw).clamp(-1.15, 1.15);
         self.face = wrap_pi(ride.yaw + counter);
@@ -414,6 +434,7 @@ impl Downhill {
         let bow = bow + (0.22 - bow) * smooth((1.6 * ride.lands).min(1.0));
         // They fall onto both poles, and come up as the arms swing forward again.
         let bow = bow + 0.45 * if ride.shoves > 0.0 { ((ride.shoves / 1.1) * std::f32::consts::PI).sin().powi(2) } else { 0.0 };
+        let bow = bow + self.stance.folds * idle;
         self.bow += (bow.min(1.30) - self.bow) * near(12.0);
 
         // Legs lean, the hips stay nearly level with the snow, so both knees bend about the same.
@@ -430,7 +451,7 @@ impl Downhill {
         self.stands = Quat::from_rotation_y(self.face).slerp(on_wall, walls);
         let on_wall = on_wall * Quat::from_rotation_x(0.45 * self.bow);
         let turn = turn.slerp(on_wall, walls);
-        let mut hips = ride.at + ahead * self.back;
+        let mut hips = ride.at + ahead * self.back + left * (self.stance.shift * idle * size);
         for _ in 0..2 {
             for (k, s) in soles.iter().enumerate() {
                 let top = self.one.hips_over(k, hips, turn, s.ankle);
@@ -477,10 +498,23 @@ impl Downhill {
         let far = 5.0 + 1.1 * fast;
         let spot = ride.at + way * far;
         let spot = spot.with_y(snow(spot.x, spot.z)) - ride.at;
-        self.eyes += (spot - self.eyes) * near(5.0);
+        let (spot, quick) = match waits {
+            Some(w) => {
+                // At their face, or past it down the hill; a nod is the eyes going down with the head.
+                let to = w.looks - ride.at;
+                let to = if self.stance.meets { to } else { Quat::from_rotation_y(ride.yaw) * Vec3::new(3.0 * self.stance.shift.signum(), 0.0, 10.0) + n.with_y(0.0) * 14.0 };
+                (to - Vec3::Y * (to.with_y(0.0).length() * self.stance.nod), 9.0)
+            }
+            None => (spot, 5.0),
+        };
+        self.eyes += (spot - self.eyes) * near(quick);
         self.one.look(self.stands, &Trunk { look: Vec3::ONE, ..Trunk::default() }, ride.at + self.eyes, g);
 
-        self.plants(dt, ride, foot, (ahead, left), fast, &snow);
+        if waits.is_some() {
+            self.rests(dt, ride, &snow, g);
+        } else {
+            self.plants(dt, ride, foot, (ahead, left), fast, &snow);
+        }
         for k in 0..2 {
             now.poles[k] = self.arm(dt, k, ride, fast, &snow, g);
             now.fingers[k] = Fingers { curl: 0.92, ..Fingers::default() };
@@ -640,6 +674,28 @@ impl Downhill {
         *now = does;
     }
 
+    /// The poles of somebody who stands about: each is set down where the hand goes, and stays there until the hand
+    /// goes elsewhere.
+    fn rests(&mut self, dt: f32, ride: &Ride, snow: &impl Fn(f32, f32) -> f32, g: &Globals) {
+        let size = self.one.build.size;
+        for k in 0..2 {
+            let s = if k == 0 { 1.0 } else { -1.0 };
+            let goal = self.stance.hands[k];
+            let tip = g.pos[self.one.joints.arms[k][1]] + self.stands * (goal * size + Vec3::new(-0.06 * s, -0.98, 0.12) * self.pole());
+            let there = (self.hands[k][0] - goal).length() < 0.12;
+            match self.plant[k] {
+                None if self.stance.set[k] && there && self.weight[k] < 0.01 => {
+                    self.plant[k] = Some((0.0, tip.with_y(snow(tip.x, tip.z) - 0.04 - (0.9 * ride.sunk).min(0.4 * size))));
+                }
+                Some((_, spot)) if !self.stance.set[k] || (tip - spot).with_y(0.0).length() > 0.20 * size => self.plant[k] = None,
+                _ => {}
+            }
+            let to = f32::from(u8::from(self.plant[k].is_some()));
+            let rate = dt / if to > 0.5 { 0.30 } else { LEAVE };
+            self.weight[k] += (to - self.weight[k]).clamp(-rate, rate);
+        }
+    }
+
     /// A new turn begins with the pole on its side.
     fn plants(&mut self, dt: f32, ride: &Ride, foot: Vec3, (ahead, left): (Vec3, Vec3), fast: f32, snow: &impl Fn(f32, f32) -> f32) {
         let size = self.one.build.size;
@@ -702,11 +758,13 @@ impl Downhill {
         // Sliding to a stop: the hand up the hill low behind them, the other over their head, off film.
         let quiet = quiet.lerp(if s * self.leant > 0.0 { Vec3::new(0.20 * s, -0.48, 0.02) } else { Vec3::new(0.32 * s, 0.38, 0.08) }, self.stops * self.flung);
         let quiet = quiet.lerp(if inner { Vec3::new(0.04 * s, -0.52, 0.0) } else { Vec3::new(0.53 * s, 0.06, -0.03).lerp(Vec3::new(0.26 * s, 0.46, -0.05), self.waves) }, self.low * (1.0 - self.stops));
-        let goal = quiet.lerp(open, 0.8 * air).lerp(egg, tuck).lerp(reach, 0.8 * w);
+        let goal = quiet.lerp(open, 0.8 * air).lerp(egg, tuck).lerp(reach, 0.8 * w * (1.0 - self.idle));
         let wild = self.soars.moment().hands[usize::from(s * self.soars.high < 0.0)];
         let goal = goal.lerp(Vec3::new(wild.x * s, wild.y, wild.z), self.soars.big);
         // And the hands are out in front of the knees, off the same film.
         let goal = goal.lerp(Vec3::new(0.12 * s, -0.30, 0.38), smooth((1.6 * ride.lands).min(1.0)));
+        // Standing about, in one of the ways off film.
+        let goal = goal.lerp(self.stance.hands[k], smooth(self.idle));
         // Thrown off a roller, off film; the second arm is a frame or two behind the first.
         let (at, big) = toss(self.tossed - if s * self.soars.high < 0.0 { 0.05 } else { 0.0 });
         let goal = goal.lerp(Vec3::new(at.x * s, at.y, at.z), big);

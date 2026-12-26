@@ -103,6 +103,8 @@ STUDIES = [
  ("Dolphins, manatee, hammerhead", "beat and width of the tail; why a hammerhead swims on its side", P("10.1242/jeb.201.20.2867", "Fish 1998") + "; " + P("10.1242/jeb.02790", "Kojeszewski and Fish 2007") + "; " + P("10.1038/ncomms12289", "Payne et al. 2016")),
  ("Birds' lids", "which lid moves when a bird blinks, pecks or sleeps", P("10.3390/ani13233656", "Morris and Parsons 2023")),
  ("Birds' lids", "how long a blink takes, in grackles", P("10.1098/rsbl.2020.0786", "Yorzinski 2020")),
+ ("Chickens", "the order of the feet when they scratch the ground (a preprint, not yet reviewed)", P("10.21203/rs.3.rs-10362834/v1", "Liu 2026")),
+ ("Rooster", "a crow has four parts, and how long the last one is", P("10.1098/rstb.2024.0199", "Wright, Westander and Jensen 2025")),
  ("Hen", "weight, chest, breast, shank and toe of village hens", P("10.14202/vetworld.2021.1665-1676", "Maharani et al. 2021")),
  ("Rooster", "weight, chest, shank, toe and wing of village cocks", P("10.14202/vetworld.2021.1665-1676", "Maharani et al. 2021")),
  ("Hummingbird, honey bee, pelican", "the stroke and the beat of the wing", P("10.1242/jeb.005686", "Tobalske et al. 2007") + "; " + P("10.1073/pnas.0506590102", "Altshuler et al. 2005") + "; " + P("10.1242/jeb.135.1.431", "Hainsworth 1988")),
