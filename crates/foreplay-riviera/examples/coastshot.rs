@@ -219,6 +219,39 @@ fn main() {
             }
             Fountain { model, ..Fountain::default() }
         }
+        "spot" => {
+            // the skaters' ledge, bar and kicker, twice their size
+            use foreplay_armory::spot::{flat_bar, kicker, ledge};
+            let mut model = BuildingModel::default();
+            model.append(&ledge(0.5, 6.4, 0.42), DVec3::X * 1.7, 0.0);
+            model.append(&flat_bar(6.0, 0.41, 0.03), DVec3::ZERO, 0.0);
+            model.append(&kicker(2.6, 0.5, 0.65), DVec3::new(-1.6, 0.0, 0.0), 0.0);
+            model.pieces.iter_mut().for_each(|p| p.m.iter_mut().flatten().for_each(|v| *v *= 2.0));
+            Fountain { model, ..Fountain::default() }
+        }
+        "smash" => {
+            // things to run over, twice their size; with --pieces, what they fall into
+            use foreplay_armory::smash::{Smashable, smashable};
+            let mut model = BuildingModel::default();
+            let step = get("--step").map_or(0, |s| s.parse().unwrap());
+            let only = get("--only").map(|k| k.parse::<usize>().unwrap());
+            for (k, (what, x)) in Smashable::ALL.into_iter().zip([-6.0, -4.4, -2.6, -0.8, 7.6, -7.4, 3.2]).enumerate() {
+                if only.is_some_and(|o| o != k) {
+                    continue;
+                }
+                let (whole, pieces) = smashable(what, seed, step);
+                let x = if only.is_some() { 0.0 } else { x };
+                if get("--pieces").is_some() {
+                    for p in pieces {
+                        model.append(&p.model, p.mid * 1.5 + DVec3::X * x, 0.0);
+                    }
+                } else {
+                    model.append(&whole, DVec3::X * x, 0.0);
+                }
+            }
+            model.pieces.iter_mut().for_each(|p| p.m.iter_mut().flatten().for_each(|v| *v *= 2.0));
+            Fountain { model, ..Fountain::default() }
+        }
         "laundry" => {
             // four times its size
             use foreplay_armory::laundry::{PEGGED, Wash, hook, peg, wash};
@@ -330,12 +363,14 @@ fn main() {
         "street" => {
             // all the small things in two rows
             let mut all = BuildingModel::default();
-            for (i, t) in Thing::ALL.into_iter().enumerate() {
+            let only = get("--only");
+            for (i, t) in Thing::ALL.into_iter().filter(|t| only.is_none() || only.as_deref() == Some(&*format!("{t:?}"))).enumerate() {
                 let m = street(&StreetSpec { seed, ..StreetSpec::new(t) });
                 let base = all.shapes.len() as u32;
                 all.shapes.extend(m.shapes);
-                let lift = match t { Thing::WallLamp => 2.2, Thing::Lifebuoy => 0.5, _ => 0.0 };
-                let at = [[-4.6, -2.6], [-3.4, -2.6], [-2.2, -2.2], [-2.6, 0.9], [0.0, 0.8], [0.6, -2.7], [4.2, -2.4], [2.0, 1.2], [3.1, 1.3], [4.1, 1.4], [5.1, 1.2]][i];
+                let lift = match t { Thing::WallLamp => 2.2, Thing::Lifebuoy => 0.5, Thing::HangingLamp => 1.0, _ => 0.0 };
+                let at = [[-4.6, -2.6], [-3.4, -2.6], [-2.2, -2.2], [-2.6, 0.9], [0.0, 0.8], [0.6, -2.7], [4.2, -2.4], [2.0, 1.2], [3.1, 1.3], [4.1, 1.4], [5.1, 1.2], [0.0, -6.0], [1.6, -1.0], [-1.0, 3.4]][i];
+                let at = if only.is_some() { [0.0, 0.0] } else { at };
                 all.pieces.extend(m.pieces.into_iter().map(|mut p| { p.shape += base; p.m[0][3] += at[0]; p.m[1][3] += lift; p.m[2][3] += at[1]; p }));
             }
             Fountain { model: all, ..Fountain::default() }
@@ -428,12 +463,12 @@ fn main() {
                 open += c[j].open * (q[j] / all);
             }
             let n = n.normalize_or(Vec3::Y);
-            let (mut a, shine) = if what == "guns" || what == "drone" || what == "finds" || what == "laundry" || what == "blades" || what == "hands" {
+            let (mut a, shine) = if what == "guns" || what == "drone" || what == "finds" || what == "laundry" || what == "smash" || what == "spot" || what == "blades" || what == "hands" {
                 use foreplay_armory::Finish as F;
                 let (rgb, f) = foreplay_armory::colour(c[0].stuff, c[0].tint);
                 // broken edges are rubbed bright
                 let worn = if f == F::Metal && c.iter().all(|c| c.edge > 0.5) { 2.2 } else { 1.0 };
-                (Vec3::from(rgb) * worn, match f { F::Metal => 0.5, F::Matt | F::Rusted => 0.08, F::Glows => 0.0, _ => 0.35 })
+                (Vec3::from(rgb) * worn, match f { F::Metal => 0.5, F::Matt | F::Rusted | F::Board(_) | F::Cast | F::Worn | F::Painted(_) => 0.08, F::Glows => 0.0, _ => 0.35 })
             } else {
                 color(c[0].stuff, c[0].tint, &paint)
             };

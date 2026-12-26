@@ -2,19 +2,10 @@
 //! inventory and crafting panel, quest tracker, clock and toasts.
 
 use super::Rpg;
-use crate::play::HudText;
+use crate::play::hud::text_width;
+use crate::play::screen::*;
 use bevy_math::Vec2;
 use foreplay_rpg::ItemCategory;
-
-const WHITE: [f32; 4] = [0.96, 0.95, 0.92, 1.0];
-const DIM: [f32; 4] = [0.78, 0.78, 0.76, 0.92];
-const EMBER: [f32; 4] = [0.95, 0.45, 0.25, 1.0];
-const GOLD: [f32; 4] = [0.98, 0.84, 0.45, 1.0];
-const GREY: [f32; 4] = [0.6, 0.6, 0.6, 0.85];
-
-fn txt(x: f32, y: f32, size: f32, rgba: [f32; 4], s: impl Into<String>) -> HudText {
-    HudText { pos: Vec2::new(x, y), size_px: size, rgba, text: s.into() }
-}
 
 /// Greedy word wrap at `width` characters.
 pub fn wrap(s: &str, width: usize) -> Vec<String> {
@@ -35,101 +26,121 @@ pub fn wrap(s: &str, width: usize) -> Vec<String> {
     out
 }
 
-pub fn hud(r: &Rpg) -> Vec<HudText> {
-    let mut v = Vec::new();
-    // clock
-    let h = r.hour;
-    v.push(txt(0.93, 0.035, 20.0, DIM, format!("{:02}:{:02}", h as u32 % 24, ((h.fract()) * 60.0) as u32)));
-
+pub fn show(r: &Rpg, s: &mut Screen) {
+    s.time(r.hour);
     if let Some((name, line, read)) = r.current_line() {
-        // dialogue panel (lower third)
-        let mut y = 0.70;
-        let role = r.talking.as_ref().map_or("", |t| r.defs[t.npc].role);
-        v.push(txt(0.10, y, 24.0, EMBER, format!("{name}  ·  {role}")));
-        y += 0.040;
-        for l in wrap(&line, 86) {
-            v.push(txt(0.10, y, 21.0, WHITE, l));
-            y += 0.031;
-        }
-        y += 0.012;
-        for (n, text) in r.replies() {
-            v.push(txt(0.12, y, 20.0, if read { GOLD } else { DIM }, format!("{n}.  {text}")));
-            y += 0.030;
-        }
-        v.push(txt(0.10, 0.965, 15.0, GREY, if read { "1-9 reply" } else { "E skip   ·   1-9 reply" }));
-        return v;
+        dialogue(r, s, &name, &line, read);
+        return;
     }
-
     if let Some(i) = r.prompt {
         let d = &r.defs[i];
-        v.push(txt(0.43, 0.78, 22.0, WHITE, format!("E  Talk  —  {}", d.name)));
-        v.push(txt(0.43, 0.81, 16.0, DIM, d.role));
+        s.key(LOW, Vec2::new(0.0, -240.0), "E", &format!("Talk to {}", d.name), 1.0);
+        s.text(LOW, Vec2::new(0.0, -194.0), 20.0, Align::Centre, QUIET, d.role);
     }
 
-    // quest tracker (top right)
-    let mut y = 0.09;
+    // what there is to do (right, under the clock)
+    let mut y = MARGIN + 62.0;
     for (qid, st) in &r.quests.quests {
         if !r.quests.is_active(qid) {
             continue;
         }
-        v.push(txt(0.73, y, 19.0, EMBER, st.def.title.clone()));
-        y += 0.028;
+        s.text(RIGHT_TOP, Vec2::new(-MARGIN, y), 24.0, Align::Right, GOLD, st.def.title.clone());
+        y += 34.0;
         for o in &st.def.objectives {
             let done = o.is_complete();
-            let count = if o.required_count > 1 { format!(" ({}/{})", o.current_count, o.required_count) } else { String::new() };
-            v.push(txt(0.735, y, 16.0, if done { GREY } else { WHITE }, format!("{} {}{}", if done { "✓" } else { "•" }, o.description, count)));
-            y += 0.025;
+            let count = if o.required_count > 1 { format!("  {} of {}", o.current_count, o.required_count) } else { String::new() };
+            s.text(RIGHT_TOP, Vec2::new(-MARGIN - 24.0, y), 20.0, Align::Right, if done { faded(QUIET, 0.7) } else { PAPER }, format!("{}{count}", o.description));
+            let at = Vec2::new(-MARGIN - 6.0, y);
+            if done {
+                s.line(RIGHT_TOP, at + Vec2::new(-6.0, 0.0), at + Vec2::new(-2.0, 5.0), 2.6, LEAF);
+                s.line(RIGHT_TOP, at + Vec2::new(-2.0, 5.0), at + Vec2::new(6.0, -6.0), 2.6, LEAF);
+            } else {
+                s.ring(RIGHT_TOP, at, 5.0, 2.0, PAPER);
+            }
+            y += 29.0;
         }
-        y += 0.012;
+        y += 16.0;
     }
-
     if r.inv_open {
-        let mut y = 0.12;
-        v.push(txt(0.06, y, 24.0, EMBER, "Pack"));
-        y += 0.04;
-        let coins = r.inv.count(super::content::COINS);
-        v.push(txt(0.06, y, 18.0, GOLD, format!("{coins} coins")));
-        y += 0.03;
-        let mut items: Vec<_> = r.inv.slots.iter().filter(|s| s.item_id != super::content::COINS).collect();
-        items.sort_by(|a, b| a.item_id.cmp(&b.item_id));
-        if items.is_empty() {
-            v.push(txt(0.06, y, 17.0, GREY, "(empty)"));
-            y += 0.028;
-        }
-        for s in items {
-            let def = r.catalog.get(&s.item_id);
-            let name = def.map_or(s.item_id.clone(), |d| d.name.clone());
-            let quest = def.is_some_and(|d| d.category == ItemCategory::Quest);
-            v.push(txt(0.06, y, 17.0, if quest { GOLD } else { WHITE }, if s.quantity > 1 { format!("{name}  ×{}", s.quantity) } else { name }));
-            y += 0.027;
-        }
-        y += 0.03;
-        v.push(txt(0.06, y, 22.0, EMBER, "Craft"));
-        y += 0.036;
-        for (k, (id, label)) in r.recipe_names.iter().enumerate() {
-            let rec = &r.crafting.recipes[id];
-            let ok = r.crafting.can_craft(id, &r.inv, &r.tags).is_ok();
-            let parts: Vec<String> = rec
-                .ingredients
-                .iter()
-                .map(|i| format!("{} {}", i.quantity, r.catalog.get(&i.item_id).map_or(i.item_id.as_str(), |d| d.name.as_str()).to_lowercase()))
-                .collect();
-            v.push(txt(0.06, y, 17.0, if ok { GOLD } else { DIM }, format!("{}. {label}", k + 1)));
-            y += 0.025;
-            v.push(txt(0.08, y, 15.0, GREY, parts.join(" + ")));
-            y += 0.03;
-        }
-        v.push(txt(0.06, y + 0.01, 15.0, GREY, format!("1-{} craft   ·   Tab close   ·   {} XP", r.recipe_names.len(), r.xp)));
+        pack(r, s);
     }
+    for (k, (t, life)) in r.toasts.iter().enumerate() {
+        s.news(TOP, Vec2::new(0.0, 210.0 + 52.0 * k as f32), faded(PAPER, life.min(1.0)), t);
+    }
+}
 
-    // toasts (top centre)
-    let mut y = 0.12;
-    for (s, life) in &r.toasts {
-        let a = life.min(1.0);
-        v.push(txt(0.40, y, 20.0, [1.0, 0.93, 0.8, a], s.clone()));
-        y += 0.032;
+/// Somebody speaks (low across the screen), and what the player may answer.
+fn dialogue(r: &Rpg, s: &mut Screen, name: &str, line: &str, read: bool) {
+    const HALF: f32 = 560.0;
+    let lines = wrap(line, 82);
+    let replies = r.replies();
+    let high = 116.0 + lines.len() as f32 * 36.0 + replies.len() as f32 * 38.0;
+    let top = -MARGIN - high;
+    s.fill(LOW, Vec2::new(-HALF - 36.0, top), Vec2::new(2.0 * HALF + 72.0, high), 18.0, faded(NIGHT, 1.55));
+    s.fill(LOW, Vec2::new(-HALF - 36.0, top + 18.0), Vec2::new(4.0, high - 36.0), 2.0, EMBER);
+    let mut y = top + 36.0;
+    s.text(LOW, Vec2::new(-HALF, y), 29.0, Align::Left, EMBER, name);
+    let role = r.talking.as_ref().map_or("", |t| r.defs[t.npc].role);
+    s.text(LOW, Vec2::new(-HALF + text_width(name, 29.0) + 14.0, y + 2.0), 20.0, Align::Left, QUIET, role);
+    s.text(LOW, Vec2::new(HALF, y + 2.0), 18.0, Align::Right, QUIET, if read || replies.is_empty() { "" } else { "E  skip" });
+    y += 44.0;
+    for l in lines {
+        s.text(LOW, Vec2::new(-HALF, y), 25.0, Align::Left, PAPER, l);
+        y += 36.0;
     }
-    v
+    y += 12.0;
+    for (n, t) in replies {
+        let a = if read { 1.0 } else { 0.55 };
+        s.fill(LOW, Vec2::new(-HALF, y - 14.0), Vec2::new(28.0, 28.0), 6.0, faded(GOLD, a));
+        s.text(LOW, Vec2::new(-HALF + 14.0, y), 19.0, Align::Centre, [0.06, 0.08, 0.1, a], format!("{n}"));
+        s.text(LOW, Vec2::new(-HALF + 42.0, y), 23.0, Align::Left, faded(PAPER, a), t);
+        y += 38.0;
+    }
+}
+
+/// What the player carries and can make of it (left).
+fn pack(r: &Rpg, s: &mut Screen) {
+    let mut items: Vec<_> = r.inv.slots.iter().filter(|i| i.item_id != super::content::COINS).collect();
+    items.sort_by(|a, b| a.item_id.cmp(&b.item_id));
+    let (x, wide) = (MARGIN, 580.0);
+    let high = 250.0 + items.len().max(1) as f32 * 31.0 + r.recipe_names.len() as f32 * 60.0;
+    let top = MARGIN + 60.0;
+    s.fill(LEFT_TOP, Vec2::new(x, top), Vec2::new(wide, high), 18.0, faded(NIGHT, 1.75));
+    let (l, right) = (x + 30.0, x + wide - 30.0);
+    let mut y = top + 40.0;
+    s.text(LEFT_TOP, Vec2::new(l, y), 30.0, Align::Left, PAPER, "Pack");
+    s.text(LEFT_TOP, Vec2::new(right, y), 22.0, Align::Right, GOLD, format!("{} coins", r.inv.count(super::content::COINS)));
+    y += 46.0;
+    if items.is_empty() {
+        s.text(LEFT_TOP, Vec2::new(l, y), 21.0, Align::Left, QUIET, "Nothing yet");
+        y += 31.0;
+    }
+    for i in items {
+        let def = r.catalog.get(&i.item_id);
+        let name = def.map_or(i.item_id.clone(), |d| d.name.clone());
+        let quest = def.is_some_and(|d| d.category == ItemCategory::Quest);
+        s.text(LEFT_TOP, Vec2::new(l, y), 21.0, Align::Left, if quest { GOLD } else { PAPER }, name);
+        if i.quantity > 1 {
+            s.text(LEFT_TOP, Vec2::new(right, y), 21.0, Align::Right, QUIET, format!("{}", i.quantity));
+        }
+        y += 31.0;
+    }
+    y += 26.0;
+    s.text(LEFT_TOP, Vec2::new(l, y), 26.0, Align::Left, PAPER, "Make");
+    y += 42.0;
+    for (k, (id, label)) in r.recipe_names.iter().enumerate() {
+        let rec = &r.crafting.recipes[id];
+        let a = if r.crafting.can_craft(id, &r.inv, &r.tags).is_ok() { 1.0 } else { 0.5 };
+        let parts: Vec<String> = rec.ingredients.iter().map(|i| format!("{} {}", i.quantity, r.catalog.get(&i.item_id).map_or(i.item_id.as_str(), |d| d.name.as_str()).to_lowercase())).collect();
+        s.fill(LEFT_TOP, Vec2::new(l, y - 14.0), Vec2::new(28.0, 28.0), 6.0, faded(GOLD, a));
+        s.text(LEFT_TOP, Vec2::new(l + 14.0, y), 19.0, Align::Centre, [0.06, 0.08, 0.1, a], format!("{}", k + 1));
+        s.text(LEFT_TOP, Vec2::new(l + 42.0, y), 21.0, Align::Left, faded(PAPER, a), label.to_string());
+        s.text(LEFT_TOP, Vec2::new(l + 42.0, y + 25.0), 17.0, Align::Left, QUIET, parts.join(" + "));
+        y += 60.0;
+    }
+    let eat = r.next_bite().map_or(String::new(), |(_, name, _)| format!("     E  eat: {}", name.to_lowercase()));
+    s.text(LEFT_TOP, Vec2::new(l, y + 8.0), 18.0, Align::Left, QUIET, format!("Tab  close{eat}"));
+    s.text(LEFT_TOP, Vec2::new(right, y + 8.0), 18.0, Align::Right, QUIET, format!("{} experience", r.xp));
 }
 
 #[cfg(test)]

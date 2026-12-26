@@ -190,7 +190,13 @@ fn dress(g: &Grown) -> Ready {
         out.solid = solid(bake(&f.model, SHADE_REACH));
         pour(&mut out.water, f);
     } else if let Some(m) = native.downcast_ref::<BuildingModel>() {
-        let mut b = bake_with(m, Care { reach: 0.6, rays: 40, alike: false });
+        // what hangs from its height 0 has no ground there to shade it
+        let hangs = m.bounds().is_some_and(|(lo, hi)| lo.y < -0.3 && hi.y < 0.5);
+        let lift = if hangs { 8.0 } else { 0.0 };
+        let mut up = m.clone();
+        up.pieces.iter_mut().for_each(|p| p.m[1][3] += lift);
+        let mut b = bake_with(&up, Care { reach: 0.6, rays: 40, alike: false });
+        b.points.iter_mut().for_each(|p| p.pos.y -= lift);
         // thin iron often starts and ends inside something else, but is seen between
         b.drop_where(|t| t.iter().all(|p| p.open < 0.01 && !matches!(p.stuff, Stuff::CastIron | Stuff::WroughtIron | Stuff::Bronze)));
         panes(&mut b, &mut out.water);
@@ -445,6 +451,16 @@ fn pour(m: &mut Mesh, f: &Fountain) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_lamp_shines() {
+        for role in ["street.lamp", "quay.lamp", "wall.lamp", "station.lamp"] {
+            let m = &ready(role).solid;
+            let lit: Vec<_> = m.indices.iter().map(|i| &m.vertices[*i as usize]).filter(|v| v.mat == mat::EMISSIVE).collect();
+            assert!(lit.len() >= 24, "{role}: {} corners shine", lit.len());
+            assert!(lit.iter().all(|v| v.color[0] > 1.0), "{role}: {:?} {}", lit[0].color, lit[0].ao);
+        }
+    }
 
     #[test]
     fn every_role_grows_from_the_shelf() {

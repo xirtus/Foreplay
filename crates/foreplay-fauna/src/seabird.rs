@@ -10,6 +10,7 @@ use crate::Body;
 use crate::beak::seam;
 pub use crate::beak::{Bill, Lid};
 use crate::coat::smooth;
+use crate::fowl::Fowl;
 use crate::lids::Eyeball;
 use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT, coated, feathered};
 use crate::plumage::{Feather3, Loft, Slice, Vane, coat, coat_by};
@@ -181,6 +182,8 @@ pub struct Kind {
     pub face: Face,
     /// A paddle in place of the wing, for one that flies under water only.
     pub flipper: Option<&'static Flipper>,
+    /// Comb, hackles, sickles and spurs of a fowl.
+    pub fowl: Option<&'static Fowl>,
 }
 
 /// The wing of a penguin: bones pressed flat in one stiff blade, with small
@@ -749,12 +752,7 @@ impl Kind {
         let [neck, _, tail] = shape.marks;
         let eye = self.eye(body, flying);
         let rim = 1.0 + 0.72 * self.lid.fat;
-        let mut all = coat_by(
-            body,
-            21,
-            [0.8 - body.start, tail + 0.22 * (body.long() - tail)],
-            0.5,
-            |a, r, seed| {
+        let grown = |a, r, seed| {
                 let p = body.at(a, r);
                 let from = if a < neck {
                     let d = Self::off(eye, p);
@@ -823,6 +821,16 @@ impl Kind {
                 let loose = if scaly { 0.25 } else { 0.9 - 0.45 * stiff };
                 let mut f = vane(long * 1.2, long * slim, loose);
                 f.point = hackle;
+                let hackle_ = self.fowl.and_then(|fowl| (fowl.cut)(q, r));
+                let kind = if let Some(cut) = hackle_ {
+                    // No two of them end at one height.
+                    let uneven = 0.80 + 0.34 * own(seed ^ 0x5d);
+                    f = vane(cut.long * near.min(1.0) * uneven, cut.half, cut.loose);
+                    f.point = cut.point;
+                    if cut.loose < 0.8 { MANTLE } else { DOWNY }
+                } else {
+                    kind
+                };
                 f.long += more * crest * (0.6 + 0.8 * own(seed));
                 f.tip += 0.3 * lance;
                 let sleek = self.sleek * (1.0 - stiff);
@@ -861,9 +869,25 @@ impl Kind {
                 let up = if r.abs() < 1.3 { -1.0 } else { 1.0 };
                 one.aim = r.signum() * up * 0.5 * smooth(open + 6.5, open + 1.5, from)
                     + (0.34 * hackle + 0.5 * ruff) * (own(seed ^ 991) - 0.5);
+                if let Some(cut) = hackle_ {
+                    one.aim += r.signum() * cut.fall + 0.10 * (own(seed ^ 991) - 0.5);
+                    one.rise = [cut.base * near.min(1.0), cut.lift * (0.75 + 0.5 * own(seed ^ 77)) * near.min(1.0)];
+                    one.dome = 0.16;
+                }
                 Some(one)
-            },
-        );
+            };
+        let range = [0.8 - body.start, tail + 0.22 * (body.long() - tail)];
+        let mut all = coat_by(body, 21, range, 0.5, grown);
+        if let Some(fowl) = self.fowl {
+            // Long as they are, hackles stand in close rows.
+            for (seed, on) in [(22, 5.0), (23, 11.0), (24, 17.0)] {
+                let range = [range[0] + on, range[1]];
+                all.extend(coat_by(body, seed, range, 0.5, |a, r, seed| {
+                    let q = shape.part(a);
+                    (own(seed ^ 0x3b) < smooth(0.22, 0.75, q) && (fowl.cut)(q, r).is_some()).then(|| grown(a, r, seed)).flatten()
+                }));
+            }
+        }
         if self.face.ruff > 0.0 {
             self.fringe(body, flying, &mut all);
         }
@@ -1200,6 +1224,18 @@ impl Kind {
             ];
             return Loft::new(&line, Vec3::Z);
         }
+        if self.fowl.is_some() {
+            // Strong legs that scratch, in feathers down to the hock.
+            let line = [
+                ball(hip, 8.6 * thick),
+                ball(hip.lerp(hock, 0.30), 7.6 * thick),
+                ball(hip.lerp(hock, 0.58), 5.6 * thick),
+                ball(hip.lerp(hock, 0.80), 3.6 * thick),
+                ball(hip.lerp(hock, 0.95), 1.8 * thick),
+                ball(hock, 0.85 * thick),
+            ];
+            return Loft::new(&line, Vec3::Z);
+        }
         Loft::new(
             &[
                 ball(hip, 25.0 * k),
@@ -1222,6 +1258,7 @@ impl Kind {
         let end = match (scaly || boots, bare) {
             (true, false) => 0.93,
             (true, true) => 0.76,
+            _ if self.fowl.is_some() => 0.84,
             _ => 0.68,
         };
         coat(l, seed, [2.0, end * l.long()], |a, r, _| {
@@ -1629,7 +1666,10 @@ impl Kind {
             (false, true) => [112, 200],
         };
         // Its place in the bird decides about the paint, not the skin below.
-        let dye = |f: &Feather3, v: f32, _: Vec3, _: f32| self.tint(f, flying, v, 0.45, false);
+        let dye = |f: &Feather3, v: f32, _: Vec3, _: f32| {
+            let spot = self.spot(f, flying, v, 0.45, false);
+            (self.paint)(spot) + self.fowl.map_or(Vec3::ZERO, |fowl| (fowl.glow)(spot))
+        };
         let end = self.shape(flying).marks[2] + 12.0;
         // The face is finer than the rest.
         let face = 0.42 * self.shape(flying).marks[0];
@@ -1699,6 +1739,33 @@ impl Kind {
         self.airborne(true)
     }
 
+    /// Comb, wattles, lobes and the long feathers of the tail of a fowl.
+    fn adorn(&self, c: &mut Clay, flying: bool, few: bool) {
+        let Some(fowl) = self.fowl else { return };
+        let bow = Quat::from_rotation_x(self.shape(flying).bow);
+        for flap in fowl.flaps {
+            let skin = flap.grow(if few { 2.6 } else { 1.0 });
+            for side in [1.0f32, -1.0].into_iter().take(1 + usize::from(flap.pair)) {
+                let flip = vec3(side, 1.0, 1.0);
+                c.lump(&skin, 0.40, only(SKULL), |k| {
+                    let p = skin.p[k];
+                    (bow * (p * flip), bow * (skin.n[k] * flip), (flap.paint)(p))
+                });
+            }
+        }
+        for (i, one) in self.train(flying).into_iter().enumerate() {
+            if few && i % 2 == 1 {
+                continue;
+            }
+            let dye = |f: &Feather3, v: f32, _: Vec3, _: f32| {
+                // What shines green up close is a dark green from afar.
+                let spot = self.spot(f, flying, v, 0.45, false);
+                (self.paint)(spot) + (fowl.glow)(spot)
+            };
+            feathered(c, &one.way, &[one.feather], dye, |_, _| only(RUDDER));
+        }
+    }
+
     fn airborne(&self, few: bool) -> Body {
         if self.flipper.is_some() {
             // Under water it is the same bird, only its bones turn.
@@ -1708,6 +1775,7 @@ impl Kind {
         let body = self.trunk(true);
         self.face(&mut c, &body, true, few);
         self.cover(&mut c, &body, true, few);
+        self.adorn(&mut c, true, few);
         for side in [1.0f32, -1.0] {
             self.spread(&mut c, side, few);
             let fine = if few { Fine::Few } else { Fine::Rings };
@@ -2117,6 +2185,7 @@ impl Kind {
         self.paddle(&mut c, &body, few);
         self.face(&mut c, &body, false, few);
         self.cover(&mut c, &body, false, few);
+        self.adorn(&mut c, false, few);
         let joints = self.joints();
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let first = LEGS + 3 * i as u8;
@@ -2150,6 +2219,14 @@ impl Kind {
             self.shod(&mut c, &self.standing_foot(side, fine), |one, s| {
                 self.booted(i, one.part, s)
             });
+            let spur: Vec<_> = self.spur().into_iter().map(|(p, r)| (p * vec3(side, 1.0, 1.0), r)).collect();
+            if !spur.is_empty() {
+                let way: Vec<Vec3> = spur.iter().map(|s| s.0).collect();
+                let thick = |t: f32| spur[(t * (spur.len() - 1) as f32).round() as usize].1;
+                let start = c.count();
+                c.tube(&way, thick, vec3(0.26, 0.205, 0.145));
+                c.hold(start, |_| only(first + 1));
+            }
         }
         c.done(&joints)
     }
@@ -2158,7 +2235,7 @@ impl Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cormorant, eagle, frigatebird, griffon, gull, pelican, tern, vulture};
+    use crate::{cormorant, eagle, fowl, frigatebird, griffon, gull, pelican, tern, vulture};
 
     /// Where slices of a neck cross, its skin runs back into itself.
     #[test]
@@ -2172,6 +2249,7 @@ mod tests {
             &eagle::GOLDEN,
             &vulture::TURKEY,
             &griffon::WHITE_BACKED,
+            &fowl::COCK,
         ] {
             for flying in [false, true] {
                 let body = kind.trunk(flying);

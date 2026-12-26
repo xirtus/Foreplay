@@ -23,6 +23,11 @@ pub fn bubble() -> Bubble {
     Bubble::new([GX, GY, GZ], MAXP, 1.0, false, WetSand)
 }
 
+/// A number that stays with a particle and hardly ever repeats, for the picture.
+pub fn seed(p: &Particle) -> u32 {
+    p.weak.to_bits() ^ p.vol.to_bits().rotate_left(9)
+}
+
 /// What a sand particle carries.
 #[derive(Clone, Copy, Debug)]
 pub struct Wet {

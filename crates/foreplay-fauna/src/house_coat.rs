@@ -85,7 +85,7 @@ pub(crate) struct Fur {
 }
 
 pub(crate) const BROWN: Fur = Fur {
-    ground: vec3(0.300, 0.225, 0.150),
+    ground: vec3(0.330, 0.268, 0.195),
     dark: vec3(0.022, 0.017, 0.013),
     white: vec3(0.690, 0.620, 0.520),
     leather: vec3(0.260, 0.110, 0.080),
@@ -243,7 +243,7 @@ impl Skin {
         }
         c *= 1.0 - 0.40 * crate::lion_coat::chin_fold(m, 48.0);
 
-        let mut hair = 1.7 + 4.5 * smooth(-90.0, -240.0, m.y) + chin * 2.0;
+        let mut hair = 1.7 + 12.0 * smooth(-110.0, -260.0, m.y) + chin * 2.0;
         hair *= 1.0 - 0.55 * smooth(46.0, 28.0, m.z) * smooth(44.0, 58.0, m.x) * smooth(-150.0, -120.0, m.y);
         let [lips, groove, under] = crate::lion_coat::mouth(Cat::House, m, p.w, nose, 33.0);
         let under = under * smooth(-4.0, -1.0, nose + 0.6 * p.w);
@@ -263,7 +263,10 @@ impl Skin {
         let Fur { ground, dark, white, .. } = fur;
         let pale = fur.pale();
         let mut c = ground * (1.0 + 0.8 * p.mottle);
-        let mut hair = 0.026;
+        // Its outer hair is 25 millimetres long in summer and 30 in winter, over
+        // wool half as long (Ryder 1976); the shoulder stands 360 high here.
+        // On the legs it shortens step by step: that is read off photographs.
+        let mut hair = 0.076;
         let q = p.q;
         let y = q.y + p.w * 0.012;
         // A thin stripe every step of `x`, broken in places.
@@ -275,14 +278,15 @@ impl Skin {
         };
         if crate::cats::in_tail(p.on) {
             let run = q.z + 0.9 * q.y;
-            blend(&mut c, dark, stripe(run / 0.075, 0.24, 0.0).max(smooth(-0.70, -0.76, run)) * 0.9 * pale);
+            hair = 0.060 - 0.022 * smooth(-0.55, -0.80, run);
+            blend(&mut c, dark, stripe(run / 0.082, 0.33, 0.0).max(smooth(-0.70, -0.76, run)) * 0.9 * pale);
         } else {
             let limb = p.on >= bone::LEGS;
             if limb {
-                hair = 0.020 - 0.010 * smooth(0.34, 0.12, q.y);
+                hair = 0.010 + 0.022 * smooth(0.08, 0.30, q.y) + 0.044 * smooth(0.36, 0.56, q.y);
                 blend(&mut c, white * 0.8, smooth(0.2, 0.8, p.inside) * 0.5 * pale);
-                let up = q.y / 0.054 + 0.9 * noise(q * vec3(9.0, 6.0, 9.0), self.seed + 6);
-                blend(&mut c, dark, stripe(up, 0.22, q.x * 8.0) * smooth(0.52, 0.40, q.y) * smooth(0.07, 0.11, q.y) * (0.80 + 0.5 * noise(q * 11.0, self.seed + 16)).clamp(0.35, 0.92) * pale);
+                let up = q.y / 0.064 + 0.9 * noise(q * vec3(9.0, 6.0, 9.0), self.seed + 6);
+                blend(&mut c, dark, stripe(up, 0.29, q.x * 8.0) * smooth(0.60, 0.48, q.y) * smooth(0.07, 0.11, q.y) * (0.88 + 0.4 * noise(q * 11.0, self.seed + 16)).clamp(0.55, 0.96) * pale);
             } else {
                 blend(&mut c, white * 0.75, smooth(0.450, 0.395, y) * 0.6 * pale);
             }
@@ -290,14 +294,21 @@ impl Skin {
             let wave = 0.030 * noise(vec3(q.z * 8.0, q.y * 7.0, 0.3), self.seed + 2) + 0.18 * (q.y - 0.55);
             // They are thin on the flank, broken into bars and grizzled, and broad
             // and black only from the thighs down.
-            let wide = 0.15 + 0.22 * noise(vec3(q.z * 16.0, q.y * 15.0, q.x.abs() * 9.0), self.seed + 3);
-            let grizzled = (0.64 + 0.9 * p.mottle + 0.25 * noise(q * 90.0, self.seed + 13)).clamp(0.2, 0.85);
+            let wide = 0.17 + 0.17 * noise(vec3(q.z * 16.0, q.y * 15.0, q.x.abs() * 9.0), self.seed + 3);
+            let grizzled = (0.92 + 0.5 * p.mottle + 0.25 * noise(q * 90.0, self.seed + 13)).clamp(0.60, 0.97);
             let thigh = smooth(-0.24, -0.36, q.z) * smooth(0.60, 0.42, q.y);
-            blend(&mut c, dark, stripe((q.z + wave) / 0.044, wide, q.y * 6.0) * smooth(0.42, 0.50, q.y) * (grizzled + (0.88 - grizzled) * thigh) * pale);
+            // Each is broken by itself into bars and spots, but not on the thighs.
+            let run = (q.z + wave) / 0.054;
+            let torn = noise(vec3(run.round() * 5.3, q.y * 17.0, 1.7), self.seed + 14) + 0.10 * p.w;
+            let kept = smooth(-0.44, -0.16, torn).max(thigh);
+            blend(&mut c, dark, stripe(run, wide, q.y * 6.0) * kept * smooth(0.42, 0.50, q.y) * (grizzled + (0.88 - grizzled) * thigh) * pale);
+            // The throat is pale.
+            hair *= 1.0 - 0.25 * smooth(0.26, 0.38, q.z) * p.under.clamp(0.0, 1.0);
+            blend(&mut c, white * 0.75, smooth(0.1, 0.7, p.under) * smooth(0.30, 0.50, q.z) * 0.55 * pale);
             // Broken collars across the chest and the throat.
-            let front = smooth(0.0, 0.45, p.under) * smooth(0.12, 0.24, q.z);
+            let front = smooth(0.0, 0.45, p.under) * smooth(0.12, 0.24, q.z) * smooth(0.80, 0.70, q.y);
             let sag = q.y + 0.35 * q.x.abs() + 0.020 * noise(q * 14.0, self.seed + 17);
-            blend(&mut c, dark, stripe(sag / 0.075, 0.24, 2.0) * front * (0.72 + 0.6 * p.mottle).clamp(0.3, 0.88) * pale);
+            blend(&mut c, dark, stripe(sag / 0.075, 0.18, 2.0) * front * 0.7 * (0.72 + 0.6 * p.mottle).clamp(0.3, 0.88) * pale);
             let spine = smooth(0.020, 0.008, q.x.abs() + 0.004 * p.w) * smooth(0.60, 0.66, q.y);
             blend(&mut c, dark, spine * smooth(0.40, 0.20, q.z) * 0.7 * pale);
         }
@@ -309,7 +320,7 @@ impl Skin {
         fur.snow(&mut c, p, self.seed);
         // Long on the tail, the breeches, the belly and the throat first.
         let more = fur.long - 1.0;
-        let shag = if crate::cats::in_tail(p.on) { 1.6 } else if p.on >= bone::LEGS { 0.9 * smooth(0.20, 0.42, q.y) } else { 0.8 + 1.0 * p.under.max(0.0) };
+        let shag = if crate::cats::in_tail(p.on) { 0.95 } else if p.on >= bone::LEGS { 0.9 * smooth(0.20, 0.42, q.y) } else if more > 0.0 { 0.22 + 0.55 * smooth(0.72, 0.50, q.y) + 0.35 * smooth(0.10, 0.26, q.z) } else { 0.8 };
         hair *= 1.0 + more * shag;
         Spot { colour: c, hair, rough: 0.64 }
     }

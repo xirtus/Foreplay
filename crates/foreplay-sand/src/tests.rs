@@ -668,3 +668,25 @@ fn the_shared_igloo_rises_as_a_sand_fort() {
     assert!(g.done(), "every block seated in {frames} frames");
     assert!(!g.seated_mesh().i.is_empty());
 }
+
+/// Every edge of a clod's mesh belongs to two triangles: no holes to look into.
+#[test]
+fn clods_are_closed() {
+    let mut s = Shore::new();
+    for seed in 0..12 {
+        let wide = |i: u32| 0.74 + 0.46 * ((seed * 5 + i * 7) % 12) as f32 / 11.0;
+        for (n, rough) in [(15, 0.30), (15, 0.48), (10, 0.48), (6, 0.48)] {
+            let facets = if rough > 0.4 { 0.9 } else { 0.0 };
+            s.lump_mesh(n, seed as f32 * 3.7 + 1.0, facets, rough, wide(0), wide(1), wide(2));
+            let mut edges = std::collections::HashMap::new();
+            for t in s.grid_mesh.i.chunks(3) {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    *edges.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+                }
+            }
+            assert!(!edges.is_empty());
+            let open = edges.values().filter(|&&c| c % 2 == 1).count();
+            assert_eq!(open, 0, "seed {seed}, {n} cells, rough {rough}");
+        }
+    }
+}

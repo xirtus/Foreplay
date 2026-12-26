@@ -69,16 +69,30 @@ impl Survival {
         self.st = combat.stamina.current;
     }
 
-    /// HUD line: food, water, energy.
+    /// Eat a share of a full stomach.
+    pub fn eat(&mut self, share: f32) {
+        self.body.eat(share * self.body.vitals.max_food);
+    }
+
+    /// Food, water and rest, 0..1.
     #[must_use]
-    pub fn hud_line(&self) -> String {
+    pub fn needs(&self) -> [f32; 3] {
         let [_, _, food, water, energy] = self.body.meters();
-        let mut s = format!("FOOD {:.0}%   WATER {:.0}%   ENERGY {:.0}%", food * 100.0, water * 100.0, energy * 100.0);
+        [food, water, energy]
+    }
+
+    /// What to say about them right now.
+    #[must_use]
+    pub fn word(&self) -> Option<&'static str> {
+        let [food, water, _] = self.needs();
         if self.drinking {
-            s += "   drinking";
-        } else if water < 0.25 {
-            s += "   thirsty: crouch in water to drink";
+            Some("Drinking")
+        } else if water < 0.2 {
+            Some("Thirsty: crouch in fresh water to drink")
+        } else if food < 0.15 {
+            Some("Hungry: eat something from your pack")
+        } else {
+            None
         }
-        s
     }
 }

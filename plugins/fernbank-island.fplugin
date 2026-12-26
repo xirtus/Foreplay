@@ -2,7 +2,7 @@
   "id": "fernbank-island",
   "name": "Fernbank Island level",
   "category": "world",
-  "summary": "The showcase island: radial hill town with streets and plaza, harbour, basalt escarpment with triple falls and boulder cascade, glass underwater tunnel, reef and marine life, sea birds, vegetation, ground and wall textures, camera views and the map.",
+  "summary": "The showcase island: radial hill town with streets and plaza, harbour, basalt escarpment with triple falls and boulder cascade, glass underwater tunnel, reef and marine life, sea birds, deer, hares, a fox and cats that live their own days (Fauna's bodies, Instinct's steps, Eris's wishes), vegetation, ground and wall textures, camera views and the map.",
   "status": "shipping",
   "crate": "foreplay-showcase",
   "paths": [
@@ -30,7 +30,10 @@
     "crates/foreplay-showcase/src/noise.rs",
     "crates/foreplay-showcase/src/mesh.rs",
     "crates/foreplay-showcase/src/play/world.rs",
-    "crates/foreplay-showcase/src/play/birds.rs"
+    "crates/foreplay-showcase/src/play/birds.rs",
+    "crates/foreplay-showcase/src/play/beasts.rs",
+    "crates/foreplay-showcase/src/play/screen.rs",
+    "crates/foreplay-showcase/src/play/parked.rs"
   ],
   "entry": [
     "Scene",

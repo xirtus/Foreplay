@@ -794,7 +794,7 @@ impl Kind for RampartKind {
     }
 }
 
-const THINGS: [(&str, &str); 11] = [
+const THINGS: [(&str, &str); 14] = [
     ("lamp", "Street lamp"),
     ("walllamp", "Lamp on a wall"),
     ("bench", "Bench of iron and wood"),
@@ -806,6 +806,9 @@ const THINGS: [(&str, &str); 11] = [
     ("crate", "Crate"),
     ("bollard", "Bollard"),
     ("lifebuoy", "Lifebuoy"),
+    ("canopyframe", "Iron frame of a station roof"),
+    ("hanginglamp", "Hanging lantern"),
+    ("settle", "Benches back to back"),
 ];
 
 /// Small things of the street; `native` is the plain `BuildingModel`.
@@ -821,7 +824,7 @@ impl StreetKind {
             Setting::dial("high", "Height", "how high a lamp hangs, or how tall a barrel is", [0.5, 5.0], 3.6, "m").front(),
             Setting::count("chairs", "Chairs", "how many stand round a table", [0, 6], 4),
         ];
-        let card = Card { id: "riviera.street".into(), name: "Street things".into(), family: Family::Buildings, words: "lamp lantern bench cafe table chair parasol umbrella barrel crate bollard lifebuoy street square quay harbour beach".into() };
+        let card = Card { id: "riviera.street".into(), name: "Street things".into(), family: Family::Buildings, words: "lamp lantern bench cafe table chair parasol umbrella barrel crate bollard lifebuoy station platform canopy column street square quay harbour beach".into() };
         Self { card, settings }
     }
 }
@@ -1405,7 +1408,7 @@ mod tests {
                 }
                 let g = k.grow(&Ask::new(&s, 5)).unwrap();
                 // the smallest is a path wall half a metre long
-                let low = ["riviera.quay", "riviera.paving", "riviera.beach"].contains(&k.card().id.as_str());
+                let low = ["riviera.quay", "riviera.paving", "riviera.beach", "riviera.pot"].contains(&k.card().id.as_str());
                 assert!(g.foot >= 0.25 && (low || g.height > 1.0) && g.reach.is_finite(), "{} foot {} height {} reach {}", k.card().id, g.foot, g.height, g.reach);
                 let native = g.native.unwrap();
                 let model = native.downcast_ref::<Fountain>().map(|f| &f.model).or_else(|| native.downcast_ref::<House>().map(|h| &h.model)).or_else(|| native.downcast_ref::<Structure>().map(|c| &c.model)).or_else(|| native.downcast_ref::<BuildingModel>()).unwrap();

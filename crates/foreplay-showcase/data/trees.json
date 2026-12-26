@@ -22,6 +22,7 @@
   "broadleaf_b": { "plant": "hornbeam", "seed": 62, "dials": { "height": 9.5 } },
   "broadleaf_c": { "plant": "beech", "seed": 63, "dials": { "height": 14.0 } },
   "shrub_green_a": { "plant": "mastic", "seed": 71, "dials": { "height": 1.7 } },
+  "shrub_roadside": { "plant": "mastic", "seed": 91, "dials": { "height": 1.0 } },
   "shrub_green_b": { "plant": "hazel", "seed": 72, "dials": { "height": 1.5 } },
   "shrub_olive": { "plant": "mastic", "seed": 73, "dials": { "height": 1.3, "colourful": 0.6, "brightness": 1.25 }, "silver": true },
   "shrub_bougainvillea_a": { "plant": "bougainvillea", "seed": 74, "dials": { "height": 2.0, "opening": 1.3 } },

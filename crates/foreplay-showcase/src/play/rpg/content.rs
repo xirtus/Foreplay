@@ -18,6 +18,9 @@ use foreplay_rpg::{
 use foreplay_abilities::GameplayTagContainer;
 
 /// Coins are an inventory item so dialogue conditions can test them.
+/// What can be eaten, and how much of a day's food (2,000 kcal) it is: a ring of sesame bread of
+/// 100 g has some 300 kcal, a fresh fig of 50 g has 37.
+pub const FILLS: &[(&str, f32)] = &[("koulouri", 0.15), ("fig", 0.019)];
 pub const COINS: &str = "coins";
 /// Tag the player carries while standing at Stavros' workbench.
 pub const TAG_WORKBENCH: &str = "station.workbench";

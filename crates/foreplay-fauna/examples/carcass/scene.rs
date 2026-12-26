@@ -6,7 +6,7 @@ use crate::{save, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use crate::beast::{self, Beast};
 use crate::moving::{Film, Rip};
-use crate::{bugs, trench};
+use crate::{bugs, first, trench};
 use crate::trace::Rng;
 
 use foreplay_fauna::unlace::{Bite, Carcass, Layer, Opening, Place, Stuff};
@@ -23,6 +23,7 @@ pub const ORGAN: u16 = 46;
 pub const GUT: u16 = 47;
 pub const COLON: u16 = 48;
 pub const VEIL: u16 = 49;
+pub const BLOOD: u16 = 50;
 pub const FLOOR: u16 = 60;
 
 pub fn kind(stuff: Stuff) -> u16 {
@@ -155,6 +156,7 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
             let k = k.lerp(c.colour * 0.4, rot);
             Matter { colour: k * 0.75, through: k * 0.45 * (1.0 - 0.7 * fat), rough: 0.18, gloss: 0.040, n: bump(c.p, c.n, 90.0, 0.14), ..flat }
         }
+        BLOOD => Matter { rough: 0.08, gloss: 0.035, ..flat },
         FLOOR => Matter { colour: Vec3::splat(0.42), rough: 0.9, ..flat },
         _ => flat,
     })
@@ -211,10 +213,10 @@ pub fn posed(layers: &[Layer], rest: &[Vec3], pose: &Pose) -> Vec<Tri> {
     all
 }
 
-type Land = fn(Vec2) -> f32;
+pub type Land = fn(Vec2) -> f32;
 
 /// An animal brought down on its right or left side, and still.
-fn down(plan: &Plan, from: Vec3, ground: Land) -> Walker {
+pub fn down(plan: &Plan, from: Vec3, ground: Land) -> Walker {
     let mut b = Walker::new(plan, Vec3::ZERO, 0.0);
     let _ = b.grabbed(from, 3.0);
     b.fights(0.0);
@@ -242,6 +244,7 @@ fn first_meal(plan: &Plan, up: f32, cell: f32) -> Opening {
         down: Vec3::NEG_Y,
         scraps: 0.012,
         ribs: 0.0,
+        just: false,
         age: 0.0,
         cell,
     }
@@ -263,6 +266,7 @@ fn behind_the_ribs(plan: &Plan, up: f32, cell: f32) -> Opening {
         down: Vec3::NEG_Y,
         scraps: 0.008,
         ribs: 0.0,
+        just: false,
         age: 0.0,
         cell,
     }
@@ -285,6 +289,7 @@ fn in_the_mud(up: f32, cell: f32) -> Opening {
         down: Vec3::NEG_Y,
         scraps: 0.004,
         ribs: 0.0,
+        just: false,
         age: 0.42,
         cell,
     }
@@ -312,6 +317,7 @@ fn last_of_it(up: f32, cell: f32) -> Opening {
         down: Vec3::NEG_Y,
         scraps: 0.0,
         ribs: 0.20,
+        just: false,
         age: 1.0,
         cell,
     }
@@ -767,35 +773,48 @@ fn dressed(cat: &Plan, a: &Walker, eye: Vec3, bloody: bool, hairs: usize, all: &
     all.extend(skin);
 }
 
-/// Blood on muzzle, chin and paws of a cat that stands like this.
-pub fn bloodied(skin: &mut [Tri], a: &Walker) {
+/// Blood on muzzle, chin and paws of a cat that stands like this: how much of it.
+pub fn soaked(skin: &[Tri], a: &Walker) -> Vec<[f32; 3]> {
     let (mouth, paws) = (a.bite_at(), a.hooves());
-    for c in skin.iter_mut().filter(|t| matches!(t.kind, beast::HIDE | beast::HAIR)).flat_map(|t| &mut t.c) {
+    let one = |c: &Corner| {
         let d = c.p.distance(mouth);
         let paw = paws[..2].iter().map(|q| c.p.distance(*q)).fold(1.0, f32::min);
         if d > 0.32 && paw > 0.2 {
-            continue;
+            return 0.0;
         }
         // Soaked round the lips, then smears and drops that thin out upwards.
         let ragged = 0.055 * cloud(c.p * 19.0) + 0.040 * cloud(c.p * 55.0) + 0.020 * cloud(c.p * 160.0);
-        let wet = (0.95 * smooth(0.12, 0.05, d + ragged)).max(0.75 * smooth(0.13, 0.09, d + 1.2 * ragged)).max(0.7 * smooth(0.12, 0.05, paw + ragged));
-        c.colour = c.colour.lerp(c.colour * vec3(0.30, 0.036, 0.026) + vec3(0.008, 0.0005, 0.0004), wet);
+        (0.95 * smooth(0.12, 0.05, d + ragged)).max(0.75 * smooth(0.13, 0.09, d + 1.2 * ragged)).max(0.7 * smooth(0.12, 0.05, paw + ragged))
+    };
+    skin.iter().map(|t| if matches!(t.kind, beast::HIDE | beast::HAIR) { [0, 1, 2].map(|k| one(&t.c[k])) } else { [0.0; 3] }).collect()
+}
+
+pub fn stained(colour: Vec3, wet: f32) -> Vec3 {
+    colour.lerp(colour * vec3(0.30, 0.036, 0.026) + vec3(0.008, 0.0005, 0.0004), wet)
+}
+
+pub fn bloodied(skin: &mut [Tri], a: &Walker) {
+    let wet = soaked(skin, a);
+    for (t, wet) in skin.iter_mut().zip(wet) {
+        for (c, wet) in t.c.iter_mut().zip(wet) {
+            c.colour = stained(c.colour, wet);
+        }
     }
 }
 
-type Look<'a> = &'a (dyn Fn(u16, &Corner, bool, f32) -> Option<Matter> + Sync);
+pub type Look<'a> = &'a (dyn Fn(u16, &Corner, bool, f32) -> Option<Matter> + Sync);
 
 pub fn blue(d: Vec3) -> Vec3 {
     vec3(0.45, 0.60, 0.86).lerp(vec3(0.86, 0.84, 0.80), (1.0 - d.y.max(0.0)).powi(4)) * 0.85
 }
 
 /// Late sun on the savanna.
-fn lit<'a>(all: Vec<Tri>, m: Look<'a>, (out_way, ahead): (Vec3, Vec3)) -> Scene<'a> {
+pub fn lit<'a>(all: Vec<Tri>, m: Look<'a>, (out_way, ahead): (Vec3, Vec3)) -> Scene<'a> {
     let sun = out_way * 0.35 + ahead * 0.75 + Vec3::Y * 0.7;
     Scene::new(all, m, &blue, &blue, (sun, vec3(3.6, 3.1, 2.4) * PI * 0.6, 0.012))
 }
 
-fn save_scene(all: Vec<Tri>, m: Look, light: f32, (lens, size, rays): (&Lens, (usize, usize), usize), ways: (Vec3, Vec3), out: &str) {
+pub fn save_scene(all: Vec<Tri>, m: Look, light: f32, (lens, size, rays): (&Lens, (usize, usize), usize), ways: (Vec3, Vec3), out: &str) {
     save(out, &lit(all, m, ways).picture(lens, size, rays), size.0, light);
 }
 
@@ -804,6 +823,9 @@ pub fn draw(out: &str, what: &str, size: (usize, usize), rays: usize) {
     let view = words.next().unwrap_or("bones");
     if matches!(view, "meal" | "clip" | "last" | "trench" | "puma") {
         return opened(view, words.next(), size, rays, out);
+    }
+    if view == "first" || view == "hauls" {
+        return first::draw(out, size, rays, view == "hauls");
     }
     if view == "ditch" {
         // The trench alone, to look at quickly.

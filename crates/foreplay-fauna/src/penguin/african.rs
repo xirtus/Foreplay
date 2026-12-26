@@ -520,6 +520,7 @@ pub static AFRICAN: Kind = Kind {
     hunt: Hunt::Chase,
     draft: 0.80,
     face: Face::PLAIN,
+    fowl: None,
     flipper: Some(&Flipper {
         root: vec2(192.0, 1.15),
         line: BLADE,

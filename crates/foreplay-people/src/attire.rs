@@ -9,6 +9,7 @@
 //! on a worker thread and keep [`Attire::to_bytes`]. After that
 //! [`Attire::step`] and [`Attire::draws`] once a frame.
 
+use std::borrow::Cow;
 use std::hash::{DefaultHasher, Hasher};
 
 use bevy_math::Vec3;
@@ -46,7 +47,7 @@ pub struct Draw<'a> {
     /// Per point: 1 for leather, satin, metal and buttons, 0 for cloth.
     pub shiny: &'a [u8],
     /// Seen from both sides.
-    pub tris: &'a [[u32; 3]],
+    pub tris: Cow<'a, [[u32; 3]]>,
 }
 
 /// The looks of a piece, point by point.
@@ -102,7 +103,7 @@ impl Dyed {
     }
 
     fn draw(&self, at: Vec<Vec3>, normals: Vec<Vec3>) -> Draw<'_> {
-        Draw { at, normals, colours: &self.colours, shiny: &self.shiny, tris: &self.tris }
+        Draw { at, normals, colours: &self.colours, shiny: &self.shiny, tris: Cow::Borrowed(&self.tris) }
     }
 
     /// As many points, and every number points at one.
@@ -286,9 +287,13 @@ impl Attire {
 
     /// Follows the body for `dt` seconds: the matrices of [`Person::bone_matrices`] and the skin
     /// that [`Person::skin`] makes of them. The skin gives way where cloth lies on it. After a
-    /// jump the clothes hang at rest.
+    /// jump, or with `dt` 0, the clothes hang at rest; the same body again with `dt` 0 changes
+    /// nothing.
     pub fn step(&mut self, mats: &[Affine], skin: &mut [[f32; 3]], dt: f32) {
-        self.ready.step(mats, skin, dt);
+        // One moment may be drawn twice, as by a film that steps the game and then takes its picture.
+        if dt > 0.0 || self.mats != mats {
+            self.ready.step(mats, skin, dt);
+        }
         self.mats.clear();
         self.mats.extend_from_slice(mats);
         self.skin.clear();
@@ -308,8 +313,12 @@ impl Attire {
         each(&all, |&k| {
             if k < sewn {
                 let (mut at, normals) = self.ready.cloths[k].mesh();
-                self.ready.tuck(k, &mut at);
-                return self.sewn[k].draw(at, normals);
+                let gone = self.ready.tuck(k, &mut at, &normals);
+                let mut d = self.sewn[k].draw(at, normals);
+                if gone.contains(&true) {
+                    d.tris = d.tris.iter().zip(&gone).filter(|x| !x.1).map(|x| *x.0).collect();
+                }
+                return d;
             }
             if let Some((r, dyed)) = self.shoes.get(k - sewn) {
                 let at = r.on(&self.mats);
@@ -456,7 +465,7 @@ mod tests {
                 let body = points(&skin);
                 most = d.iter().map(|d| d.at.len()).sum();
                 for (d, e) in d.iter().zip(again.draws()) {
-                    assert_eq!((&d.at, d.colours, d.tris), (&e.at, e.colours, e.tris));
+                    assert_eq!((&d.at, d.colours, &d.tris), (&e.at, e.colours, &e.tris));
                     assert_eq!((d.at.len(), d.normals.len()), (d.colours.len(), d.at.len()));
                     for q in d.at.iter().step_by(97) {
                         let far = body.iter().map(|b| b.distance(*q)).fold(f32::MAX, f32::min);
@@ -521,6 +530,12 @@ mod tests {
             }
             let mats = p.bone_matrices(&pose).unwrap();
             a.step(&mats, &mut p.skin(&mats), 1.0 / 60.0);
+            if i == 20 {
+                // A film draws one moment twice: the clothes must not be hung anew for that.
+                let was: Vec<Vec<Vec3>> = a.draws().into_iter().map(|d| d.at).collect();
+                a.step(&mats, &mut p.skin(&mats), 0.0);
+                assert!(a.draws().iter().zip(&was).all(|(d, w)| d.at == *w));
+            }
             let d = a.draws();
             if i >= 60 {
                 held.push(d[1].at.to_vec());
@@ -546,7 +561,7 @@ mod tests {
         let shake: f32 = held.windows(3).flat_map(|w| (0..w[0].len()).map(|i| (w[0][i] + w[2][i] - w[1][i] * 2.0).length())).sum::<f32>() / ((held.len() - 2) * held[0].len()) as f32;
         let share = sum as f32 / looks as f32;
         println!("{:.2} % of {looks} under the trousers, trembles by {:.2} mm", share * 100.0, shake * 1000.0);
-        assert!(share < 0.0095, "{:.2} % of the jacket is under the trousers", share * 100.0);
+        assert!(share < 0.005, "{:.2} % of the jacket is under the trousers", share * 100.0);
         assert!(shake < 0.0003, "trembles by {:.2} mm", shake * 1000.0);
     }
 

@@ -46,6 +46,8 @@ mod scene;
 mod slide;
 mod stride;
 mod trace;
+#[path = "../carcass/first.rs"]
+mod first;
 #[path = "../carcass/trench.rs"]
 mod trench;
 

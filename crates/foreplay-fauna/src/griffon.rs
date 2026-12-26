@@ -504,4 +504,5 @@ pub static WHITE_BACKED: Kind = Kind {
         ..Face::PLAIN
     },
     flipper: None,
+    fowl: None,
 };

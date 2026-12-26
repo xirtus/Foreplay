@@ -768,6 +768,7 @@ fn build_statics(lay: &Layout) -> Statics {
 // the world
 // ---------------------------------------------------------------------------
 
+#[derive(Clone)]
 pub struct IslandWorld<'a> {
     pub lay: &'a Layout,
     st: Arc<Statics>,
@@ -778,6 +779,8 @@ pub struct IslandWorld<'a> {
     shared: bool,
     /// The train as it stands now.
     cars: Option<Arc<foreplay_rail::ride::Cars>>,
+    /// Cars that stand about, for whoever is on foot.
+    parked: &'a [super::parked::Hull],
 }
 
 impl std::fmt::Debug for IslandWorld<'_> {
@@ -791,13 +794,13 @@ impl<'a> IslandWorld<'a> {
     /// process (the layout is deterministic) and shared.
     pub fn new(lay: &'a Layout) -> Self {
         let st = STATICS.get_or_init(|| Arc::new(build_statics(lay))).clone();
-        Self { lay, st, flora: true, shared: true, cars: None }
+        Self { lay, st, flora: true, shared: true, cars: None, parked: &[] }
     }
 
     /// A world of its own for a layout that is not the shared one.
     #[cfg(test)]
     pub fn apart(lay: &'a Layout) -> Self {
-        Self { lay, st: Arc::new(build_statics(lay)), flora: true, shared: false, cars: None }
+        Self { lay, st: Arc::new(build_statics(lay)), flora: true, shared: false, cars: None, parked: &[] }
     }
 
     /// The same world with a train in it.
@@ -806,11 +809,17 @@ impl<'a> IslandWorld<'a> {
         Self { cars, ..self }
     }
 
+    /// The same world with these cars in the way.
+    #[must_use]
+    pub fn with_parked(self, parked: &'a [super::parked::Hull]) -> Self {
+        Self { parked, ..self }
+    }
+
     /// The same world without the knockable flora colliders (for cars,
     /// which meet palms and lamps in [`crate::play::flora::Flora::step`]).
     #[must_use]
     pub fn without_flora(&self) -> Self {
-        Self { lay: self.lay, st: self.st.clone(), flora: false, shared: self.shared, cars: self.cars.clone() }
+        Self { lay: self.lay, st: self.st.clone(), flora: false, shared: self.shared, cars: self.cars.clone(), parked: self.parked }
     }
 
     /// Register the knockable flora's trunk colliders: (centre, radius,
@@ -1243,6 +1252,9 @@ impl WorldQuery for IslandWorld<'_> {
             }
         }
         let mut out = Vec2::ZERO;
+        for h in self.parked {
+            out += h.push_out(p, r);
+        }
         let st = &self.st;
         for &i in st.solid_cells.at(q) {
             let s = &st.solids[i as usize];
@@ -1291,6 +1303,7 @@ impl WorldQuery for IslandWorld<'_> {
         if let Some(f) = self.cars.as_ref().and_then(|c| c.floor_below(p)) {
             return g.max(f);
         }
+        let g = self.parked.iter().filter_map(|h| h.floor_below(p)).fold(g, f32::max);
         g.max(self.ledge_below(p).unwrap_or(g))
     }
 
@@ -1308,6 +1321,9 @@ impl WorldQuery for IslandWorld<'_> {
             if c.on(p).is_some() {
                 return false;
             }
+        }
+        if self.parked.iter().any(|h| h.touches(p, 0.0)) {
+            return true;
         }
         // a ledge overhead is not matter here
         self.blocked(p, 0.05) || self.floor_below(Vec3::new(p.x, p.y + 60.0, p.z)) > p.y + 0.02
@@ -1447,8 +1463,9 @@ pub struct SkateSpot {
     pub rails: Vec<foreplay_physics::skate_v2::GrindRail>,
     /// Which part of the island each rail belongs to (diagnostics, HUD).
     pub rail_names: Vec<&'static str>,
-    /// Spot geometry in world space (drawn by the game every frame).
+    /// What stands there, about the foot of its middle, and where that is.
     pub mesh: Arc<crate::mesh::Mesh>,
+    pub stands: bevy_math::Mat4,
 }
 
 static SKATE: OnceLock<Arc<SkateSpot>> = OnceLock::new();
@@ -1494,7 +1511,6 @@ pub fn grind_rails(lay: &Layout) -> Vec<foreplay_physics::skate_v2::GrindRail> {
 }
 
 fn build_skate_spot(lay: &Layout) -> SkateSpot {
-    use crate::mesh::{Mesh, Paint};
     use bevy_math::Mat4;
     use foreplay_physics::skate_v2::{CurvedTransition, GrindRail};
     let mut rails: Vec<GrindRail> = Vec::new();
@@ -1549,18 +1565,17 @@ fn build_skate_spot(lay: &Layout) -> SkateSpot {
     let gy = lay.h(o2.x, o2.y).max(pc.y);
     let at = |x: f32, z: f32| o2 + radial * x + tang * z;
     let w3 = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
-    let granite = Paint::new(crate::mesh::mat::CONCRETE, [0.62, 0.62, 0.64]);
-    let coping = Paint::new(crate::mesh::mat::METAL, [0.55, 0.57, 0.6]);
-    let bar = Paint::new(crate::mesh::mat::GLOSS_PAINT, [0.85, 0.32, 0.12]);
-    let ply = Paint::new(crate::mesh::mat::WOOD_PAINT, [0.32, 0.52, 0.62]);
-    let mut m = Mesh::new();
+    // its shapes come from the armory; what is ridden is said here
+    use foreplay_armory::spot;
+    let mut parts = foreplay_armory::BuildingModel::default();
+    // (x, z) as in `at`: across the run and along it
     let yaw = tang.x.atan2(tang.y); // local +Z onto the run direction
-    let frame = |x: f32, y: f32, z: f32| Mat4::from_translation(w3(at(x, z), gy + y)) * Mat4::from_rotation_y(yaw);
+    let hand = f64::from(Vec2::new(tang.y, -tang.x).dot(radial).signum());
+    let place = |x: f32, z: f32| bevy_math::DVec3::new(hand * f64::from(x), 0.0, f64::from(z));
     // ledge: 6.4 m long, 0.5 m wide, 0.42 m high, steel coping on both top edges
     let (lx, lhw, lhl, lh) = (1.7f32, 0.25f32, 3.2f32, 0.42f32);
-    m.cuboid(frame(lx, lh * 0.5, 0.0), Vec3::new(lhw, lh * 0.5, lhl), &granite);
+    parts.append(&spot::ledge(f64::from(lhw) * 2.0, f64::from(lhl) * 2.0, f64::from(lh)), place(lx, 0.0), 0.0);
     for e in [-1.0f32, 1.0] {
-        m.cuboid(frame(lx + e * (lhw - 0.02), lh + 0.004, 0.0), Vec3::new(0.025, 0.006, lhl), &coping);
         let a = at(lx + e * (lhw - 0.03), -lhl + 0.05);
         let b = at(lx + e * (lhw - 0.03), lhl - 0.05);
         rails.push(GrindRail::polyline(vec![w3(a, gy + lh), w3(b, gy + lh)], 0.06, 0.38));
@@ -1571,43 +1586,17 @@ fn build_skate_spot(lay: &Layout) -> SkateSpot {
     let (bx, bz, bhl, bh) = (0.0f32, 6.0f32, 3.0f32, 0.38f32);
     let ba = w3(at(bx, bz - bhl), gy + bh);
     let bb = w3(at(bx, bz + bhl), gy + bh);
-    let along = (bb - ba).normalize();
-    m.cylinder(Mat4::from_translation(ba) * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, along)), 0.03, 0.03, ba.distance(bb), 10, true, &bar);
-    for z in [bz - bhl + 0.4, bz + bhl - 0.4] {
-        m.cuboid(frame(bx, bh * 0.5, z), Vec3::new(0.025, bh * 0.5, 0.025), &bar);
-        m.cuboid(frame(bx, 0.01, z), Vec3::new(0.25, 0.01, 0.04), &bar);
-    }
+    parts.append(&spot::flat_bar(f64::from(bhl) * 2.0, f64::from(bh) + 0.03, 0.03), place(bx, bz), 0.0);
     rails.push(GrindRail::polyline(vec![ba, bb], 0.04, 0.32));
     names.push("spot flat bar");
     // kicker: plywood curve (r 2.6 m, 0.5 rad) facing along the run, 7 m before the bar
     let (kx, kz) = (0.0f32, -7.0f32);
     let run3 = Vec3::new(tang.x, 0.0, tang.y);
     let kick = CurvedTransition { origin: w3(at(kx, kz), gy), run_dir: run3, radius: 2.6, half_width: 0.65, max_angle_rad: 0.5, is_spine_face: false };
-    {
-        let lat = Vec3::new(radial.x, 0.0, radial.y);
-        let n = 8;
-        let prof: Vec<(f32, f32)> = (0..=n).map(|k| {
-            let th = 0.5 * k as f32 / n as f32;
-            (2.6 * th.sin(), 2.6 * (1.0 - th.cos()))
-        }).collect();
-        let o = kick.origin;
-        for w in prof.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            let p = |s: (f32, f32), l: f32| o + run3 * s.0 + Vec3::Y * (s.1 + 0.01) + lat * l;
-            m.quad_metric([p(a, 0.65), p(b, 0.65), p(b, -0.65), p(a, -0.65)], &ply);
-            for l in [-0.65f32, 0.65] {
-                let base = |s: (f32, f32)| o + run3 * s.0 + lat * l;
-                let q = [base(a), base(b), p(b, l), p(a, l)];
-                if l > 0.0 { m.quad_metric(q, &granite) } else { m.quad_metric([q[1], q[0], q[3], q[2]], &granite) }
-            }
-        }
-        let (ex, ey) = *prof.last().unwrap_or(&(1.2, 0.3));
-        let top = |l: f32| o + run3 * ex + Vec3::Y * (ey + 0.01) + lat * l;
-        let bot = |l: f32| o + run3 * ex + lat * l;
-        m.quad_metric([bot(0.65), bot(-0.65), top(-0.65), top(0.65)], &granite);
-        m.cylinder(Mat4::from_translation(top(-0.66)) * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, lat)), 0.03, 0.03, 1.32, 8, true, &coping);
-    }
-    SkateSpot { center: w3(o2, gy), run: tang, ledges, kickers: vec![kick], rails, rail_names: names, mesh: Arc::new(m) }
+    parts.append(&spot::kicker(2.6, 0.5, 0.65), place(kx, kz), 0.0);
+    let mesh = Arc::new(crate::play::combat::guns::lit(parts));
+    let stands = Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), w3(o2, gy));
+    SkateSpot { center: w3(o2, gy), run: tang, ledges, kickers: vec![kick], rails, rail_names: names, mesh, stands }
 }
 
 /// The island layout shared by every play-mode test (built once).

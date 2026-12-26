@@ -32,10 +32,15 @@ pub enum Thing {
     Bollard,
     /// Hangs on a wall at z = 0, its middle at height 0.
     Lifebuoy,
+    /// Of a station: a frame that carries its canopy, a lantern that hangs from height 0, two
+    /// benches back to back (see [`crate::station`]).
+    CanopyFrame,
+    HangingLamp,
+    Settle,
 }
 
 impl Thing {
-    pub const ALL: [Self; 11] = [Self::Lamp, Self::WallLamp, Self::Bench, Self::StoneBench, Self::Cafe, Self::ShadedCafe, Self::Parasol, Self::Barrel, Self::Crate, Self::Bollard, Self::Lifebuoy];
+    pub const ALL: [Self; 14] = [Self::Lamp, Self::WallLamp, Self::Bench, Self::StoneBench, Self::Cafe, Self::ShadedCafe, Self::Parasol, Self::Barrel, Self::Crate, Self::Bollard, Self::Lifebuoy, Self::CanopyFrame, Self::HangingLamp, Self::Settle];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,7 +65,7 @@ impl StreetSpec {
     }
 }
 
-const IRON: Stuff = Stuff::CastIron;
+pub(crate) const IRON: Stuff = Stuff::CastIron;
 
 /// Builds one thing.
 #[must_use]
@@ -78,16 +83,19 @@ pub fn street(s: &StreetSpec) -> BuildingModel {
         Thing::Crate => crate_box(&mut m, r),
         Thing::Bollard => bollard(&mut m),
         Thing::Lifebuoy => lifebuoy(&mut m),
+        Thing::CanopyFrame => crate::station::column(&mut m),
+        Thing::HangingLamp => crate::station::hanging_lamp(&mut m),
+        Thing::Settle => crate::station::settle(&mut m, r),
     }
     m
 }
 
-fn ring(r: f64, h: f64, n: usize, off: f64) -> Vec<DVec3> {
+pub(crate) fn ring(r: f64, h: f64, n: usize, off: f64) -> Vec<DVec3> {
     (0..n).map(|k| { let a = TAU * (k as f64 + off) / n as f64; v3(a.sin() * r, h, a.cos() * r) }).collect()
 }
 
 /// A round post whose radius swells and shrinks round it `n` times by `deep`.
-fn fluted(p: &[DVec2], n: usize, deep: f64, sides: usize) -> PieceMesh {
+pub(crate) fn fluted(p: &[DVec2], n: usize, deep: f64, sides: usize) -> PieceMesh {
     let at = |q: DVec2, i: usize| {
         let a = TAU * i as f64 / sides as f64;
         let r = q.x * (1.0 - deep * (0.5 + 0.5 * (a * n as f64).cos()));
@@ -103,14 +111,14 @@ fn fluted(p: &[DVec2], n: usize, deep: f64, sides: usize) -> PieceMesh {
 }
 
 /// A flat spiral bar in the plane of `x` and `y`: from `from` outwards to `to` by `turns`.
-fn scroll(mid: DVec3, x: DVec3, y: DVec3, r: [f64; 2], a: [f64; 2], thick: f64) -> PieceMesh {
+pub(crate) fn scroll(mid: DVec3, x: DVec3, y: DVec3, r: [f64; 2], a: [f64; 2], thick: f64) -> PieceMesh {
     let n = ((a[1] - a[0]).abs() / 0.38).ceil() as usize;
     let line: Vec<DVec3> = (0..=n).map(|i| { let t = i as f64 / n as f64; let (w, q) = (a[0] + (a[1] - a[0]) * t, r[0] + (r[1] - r[0]) * t); mid + (x * w.cos() + y * w.sin()) * q }).collect();
     tube(&line, thick, 6)
 }
 
 /// The four-sided lantern of the island, its foot at `at`.
-fn lantern(m: &mut BuildingModel, at: DVec3, size: f64) {
+pub(crate) fn lantern(m: &mut BuildingModel, at: DVec3, size: f64) {
     let (foot, head, high) = (0.115 * size, 0.19 * size, 0.42 * size);
     let corner = |k: usize, r: f64, h: f64| { let a = PI * 0.25 + FRAC_PI_2 * k as f64; at + v3(a.sin() * r * 1.414, h, a.cos() * r * 1.414) };
     let mut glass = PieceMesh::default();
@@ -187,7 +195,7 @@ fn wall_lamp(m: &mut BuildingModel) {
 }
 
 /// A plank with worn edges from `a` to `b`, `wide` across `side` and `thick` along `up`.
-fn slat(a: DVec3, b: DVec3, side: DVec3, wide: f64, thick: f64) -> PieceMesh {
+pub(crate) fn slat(a: DVec3, b: DVec3, side: DVec3, wide: f64, thick: f64) -> PieceMesh {
     let (w, t) = (wide * 0.5, thick * 0.5);
     let e = t * 0.55;
     let p = [v2(-w + e, -t), v2(w - e, -t), v2(w, -t + e), v2(w, t - e), v2(w - e, t), v2(-w + e, t), v2(-w, t - e), v2(-w, -t + e)];
@@ -561,8 +569,8 @@ mod tests {
             let m = street(&StreetSpec::new(thing));
             let (lo, hi) = m.bounds().unwrap();
             let tris: usize = m.pieces.iter().map(|p| m.shapes[p.shape as usize].lods[0].mesh.indices.len() / 3).sum();
-            assert!(hi.y < 5.0 && lo.y > -1.2 && (hi - lo).x < 4.0, "{thing:?} {lo} {hi}");
-            assert!((200..9_000).contains(&tris), "{thing:?} {tris}");
+            assert!(hi.y < 5.0 && lo.y > -1.2 && (hi - lo).x < if thing == Thing::CanopyFrame { 5.6 } else { 4.0 }, "{thing:?} {lo} {hi}");
+            assert!((200..12_000).contains(&tris), "{thing:?} {tris}");
             assert!(m.shapes.iter().all(|s| s.lods[0].mesh.vertices.iter().all(|v| v.pos.iter().chain(&v.normal).all(|x| x.is_finite()))), "{thing:?}");
         }
     }

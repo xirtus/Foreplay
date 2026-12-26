@@ -141,6 +141,7 @@ pub(crate) fn net<L: Send>(
 }
 
 /// A distance looked up instead of worked out, for what is asked very often.
+#[derive(Debug)]
 pub(crate) struct Table {
     low: Vec3,
     cell: f32,

@@ -9,7 +9,7 @@
 //! soil in the field, plus [`Throw::in_flight`], plus [`Throw::outside`] always adds up.
 
 use crate::{ALL, BULK, Horizon, Soil, Spoil};
-use foreplay_lattice::util::Rng;
+use foreplay_lattice::{shatter::Stuff, util::Rng};
 use iguazu::{Cargo, HeightField, IguazuConfig, IguazuError, IguazuSystem, Particle};
 use std::collections::VecDeque;
 
@@ -110,8 +110,18 @@ impl Throw {
                 continue;
             }
             let n = ((crumbs as f32 * kg / total).round() as u32).max(1);
-            // crumbs of many sizes: weights first, then the exact share of the mass
-            let w: Vec<f32> = (0..n).map(|_| 0.03 + self.rng.f().powi(7) * 4.0).collect();
+            // one load breaks into clods, crumbs and dust by the measured law; what is finer than
+            // the crumbs asked for is spread over the smallest of them
+            let water = soil.at(from[0], from[2]).map_or(0.0, |(i, j)| soil.wet[soil.idx(i, j)].sat);
+            // loam reaches its plastic limit with about half of its pores full: our choice
+            let stuff = Stuff::soil(water / 0.5);
+            let mut w = Vec::with_capacity(n as usize);
+            let dust = stuff.shatter(1.0, 1e-7, &mut self.rng, |_, share| {
+                w.push(share);
+                w.len() < n as usize
+            });
+            let small = w.len() - w.len() / 2;
+            w.iter_mut().rev().take(small).for_each(|s| *s += dust / small as f32);
             let sum: f32 = w.iter().sum();
             for w in w {
                 let mut load = Spoil::default();
@@ -122,7 +132,7 @@ impl Throw {
                 let late = self.rng.f().powi(2);
                 let pace = 1.0 - 0.45 * late;
                 let c = h.linear();
-                let shade = 0.8 + 0.3 * w.min(1.0);
+                let shade = 0.8 + 0.3 * (w * n as f32 * 0.25).min(1.0);
                 flying.push(Particle::new(
                     [from[0] + p[0], from[1] + p[1].abs(), from[2] + p[2]],
                     [0, 1, 2].map(|i| velocity[i] * pace + v[i] * (0.5 + late)),

@@ -15,7 +15,7 @@ use foreplay_fauna::seabird::{COVERT, DOWNY, Kind, MANTLE, QUILL, TAIL, TERTIAL,
 use foreplay_fauna::seabird_life::Perch;
 use foreplay_fauna::webfoot::{Fine, Part, Piece};
 use foreplay_fauna::wing::{Held, RUDDER, SKULL, TRUNK, Wing};
-use foreplay_fauna::{Feather3, Loft, cormorant, eagle, frigatebird, griffon, gull, pelican, penguin, tern, vulture};
+use foreplay_fauna::{Feather3, Loft, cormorant, eagle, fowl, frigatebird, griffon, gull, pelican, penguin, tern, vulture};
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
@@ -28,6 +28,8 @@ const WOOD: u16 = 8;
 const LID: u16 = 9;
 const LAND: u16 = 12;
 const WEB: u16 = 11;
+/// Comb, wattles and ear lobes.
+const FLAP: u16 = 13;
 const PLUME: u16 = 64;
 /// A bird may have more feathers than there are numbers: every so many of them
 /// begin anew, that far to the side on the feather.
@@ -49,6 +51,7 @@ pub fn called(what: &str) -> Option<&'static Kind> {
         ("emperor", &penguin::EMPEROR),
         ("king", &penguin::KING),
         ("african", &penguin::AFRICAN),
+        ("rooster", &fowl::COCK),
     ]
     .into_iter()
     .find_map(|(name, kind)| who.starts_with(name).then_some(kind))
@@ -134,6 +137,16 @@ pub struct Bird {
     sight: Sight,
     /// Where it is seen from.
     pub from: Vec3,
+}
+
+/// How far ahead that leg stands at that height: a fowl puts one foot before
+/// the other.
+fn stride(kind: &Kind, side: f32, y: f32) -> f32 {
+    if kind.fowl.is_none() {
+        return 0.0;
+    }
+    let step = if side > 0.0 { -0.55 } else { 0.55 } * kind.legs.toe;
+    step * ((kind.legs.hip.y - y) / (kind.legs.hip.y - kind.legs.foot.y)).clamp(0.0, 1.0)
 }
 
 /// Every grain of a foot, laid on ground of that height if there is any.
@@ -435,6 +448,12 @@ impl Bird {
             for (line, wide, colour) in kind.hairs(&body, flying) {
                 strand(&mut bird.tris, line, wide, colour);
             }
+            bird.adorn();
+            if !close {
+                for one in kind.train(flying) {
+                    bird.put(one.feather, &one.way, rng);
+                }
+            }
             for f in kind.dress(&body, flying) {
                 let far = body
                     .at(f.root.x, f.root.y)
@@ -445,7 +464,7 @@ impl Bird {
                 bird.put(f, &body, rng);
             }
         } else {
-            crate::seabird_inside::build(&mut bird.tris, kind, &body, eyes, coat == 0);
+            crate::seabird_inside::build(&mut bird.tris, kind, &kind.flesh(), eyes, coat == 0);
         }
         if let Some(beat) = beat {
             bird.aloft(beat);
@@ -456,8 +475,12 @@ impl Bird {
                 .filter(|_| whole && !close)
             {
                 let l = kind.drumstick(side);
+                let from = bird.tris.len();
                 for f in kind.stocking(&l, 60 + i as u64) {
                     bird.put(f, &l, rng);
+                }
+                for c in bird.tris[from..].iter_mut().flat_map(|t| &mut t.c) {
+                    c.p.z += stride(kind, side, c.p.y);
                 }
             }
             let foot_ = kind.legs.foot;
@@ -490,6 +513,9 @@ impl Bird {
                     wide,
                     far,
                 ))
+            } else if kind.fowl.is_some() {
+                let far = -14.0 * foot_.y;
+                Box::new(crate::yard::land(&mut bird.tris, [LAND, BARB], at, far))
             } else {
                 Box::new(piling(&mut bird.tris, at, wide))
             };
@@ -504,11 +530,59 @@ impl Bird {
                         _ => false,
                     });
                 }
+                for s in skin.iter_mut().flat_map(|one| &mut one.skin) {
+                    s.p.z += stride(kind, side, s.p.y);
+                }
                 shoe(&mut bird.tris, skin, Some((&*ground, foot_.y, reach)));
+                let spur = kind.spur();
+                if !spur.is_empty() && whole {
+                    let n = spur.len() - 1;
+                    let place = |u: f32, v: f32| {
+                        let x = v * n as f32;
+                        let k = (x as usize).min(n - 1);
+                        let (a, b) = (spur[k], spur[k + 1]);
+                        let mid = a.0.lerp(b.0, x - k as f32);
+                        let run = (b.0 - a.0).normalize();
+                        let out = run.cross(Vec3::Y).normalize();
+                        let (s, c) = (u * TAU).sin_cos();
+                        let wide = a.1 + (b.1 - a.1) * (x - k as f32);
+                        (mid + (out * c + out.cross(run) * s) * wide) * vec3(side, 1.0, 1.0)
+                            + Vec3::Z * stride(kind, side, mid.y)
+                    };
+                    let mid = |v: f32| (place(0.0, v) + place(0.5, v)) * 0.5;
+                    sheet(&mut bird.tris, CLAW, 32, 60, |u, v| {
+                        let p = place(u, v);
+                        let tone = vec3(0.34, 0.27, 0.19).lerp(vec3(0.13, 0.10, 0.08), smooth(0.4, 1.0, v));
+                        let mut c = corner(p, (p - mid(v)).normalize_or(Vec3::NEG_Z), tone);
+                        c.uv = vec2(v * 27.0, u * 9.0);
+                        c
+                    });
+                }
             }
         }
         println!("{} feathers", bird.feathers.len());
         bird
+    }
+
+    /// Comb, wattles and ear lobes.
+    fn adorn(&mut self) {
+        let kind = self.kind;
+        let Some(fowl) = kind.fowl else { return };
+        let bow = Quat::from_rotation_x(kind.shape(self.flying).bow);
+        for flap in fowl.flaps {
+            let skin = flap.grow(0.32);
+            for side in [1.0f32, -1.0].into_iter().take(1 + usize::from(flap.pair)) {
+                let flip = vec3(side, 1.0, 1.0);
+                for t in &skin.tris {
+                    let c = t.map(|k| {
+                        let mut c = corner(bow * (skin.p[k] * flip), bow * (skin.n[k] * flip), (flap.paint)(skin.p[k]));
+                        c.uv = vec2(skin.p[k].z, skin.p[k].y);
+                        c
+                    });
+                    self.tris.push(Tri { c, kind: FLAP });
+                }
+            }
+        }
     }
 
     /// Both flippers, every scale of them.
@@ -795,7 +869,9 @@ impl Bird {
             if b.shaft > 0.0 && big {
                 let dark = colour.max_element() < 0.2;
                 colour = colour.lerp(
-                    if dark {
+                    if dark && k.fowl.is_some() {
+                        vec3(0.012, 0.010, 0.010)
+                    } else if dark {
                         vec3(0.05, 0.042, 0.038)
                     } else {
                         colour * 0.85
@@ -806,11 +882,16 @@ impl Bird {
             let along = c.n.cross(c.colour).normalize_or(Vec3::Y);
             let n = (c.n + c.colour * b.lean.x + along * b.lean.y).normalize();
             let (rough, gloss) = match f.kind {
+                _ if big && k.fowl.is_some() => (0.36, 0.030),
                 _ if big => (0.46, 0.036),
+                MANTLE if k.fowl.is_some() => (0.50, 0.012),
                 COVERT | MANTLE | UPPER_COVERT => (0.58, 0.024),
                 _ => (0.72 - 0.27 * k.face.sheen, 0.012 + 0.026 * k.face.sheen),
             };
-            return make(colour, colour * 0.42, rough, gloss, n);
+            let film = k.fowl.map_or(Vec2::ZERO, |fowl| {
+                (fowl.sheen)(k.spot(f, self.flying, b.u, b.v, below)) * vec2(1.0, b.shade)
+            });
+            return make(colour, colour * 0.42, rough, gloss, n).map(|m| Matter { film, ..m });
         }
         match kind {
             BONE..=SOFT => {
@@ -914,6 +995,18 @@ impl Bird {
                     (c.n + vec3(run, 0.0, -run) * 0.05).normalize(),
                 )
             }
+            FLAP => {
+                let q = c.uv;
+                let fine = noise(q * 2.6) + 0.6 * noise(q * 6.1 + 3.0);
+                make(
+                    c.colour * (1.0 + 0.06 * fine),
+                    c.colour * vec3(0.55, 0.35, 0.35),
+                    0.36,
+                    0.036,
+                    (c.n + vec3(noise(q * 3.3 + 7.0), fine, -fine) * 0.06).normalize(),
+                )
+            }
+            LAND if k.fowl.is_some() => Some(crate::yard::look(c.p, c.n)),
             LAND => Some(crate::penguin::look(k.who, c.p, c.n)),
             WOOD => plain(self.wood(c), 0.86, 0.018, {
                 let q = vec2(c.uv.x * 900.0, c.p.y * 0.05);
@@ -1124,7 +1217,28 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
         0.5 * nose.z + 0.8 * sight.y,
     );
     // One that stands up tall needs more room than its length.
+    let (face, head) = if kind.fowl.is_some() {
+        // With its comb and its wattles.
+        (1.30 * face, head + vec3(0.0, 4.0, -2.0))
+    } else {
+        (face, head)
+    };
     let long = long.max(0.95 * (line[2][0] + line[2][2] - feet));
+    // A cock is as tall as its tail and as long.
+    let (long, mid) = if kind.fowl.is_some() && matches!(part, "muscles" | "inside") {
+        // Without its coat there is much less of it.
+        (0.98 * long.max(-feet), vec3(0.0, 0.43 * feet, 0.42 * tip[1]))
+    } else if kind.fowl.is_some() && beat.is_none() {
+        let (mut low, mut high) = (nose, nose);
+        for p in kind.train(false).iter().map(|one| one.way.at(one.feather.vane.long, 0.0)) {
+            (low, high) = (low.min(p), high.max(p));
+        }
+        let top = high.y.max(line[0][0] + 75.0) + 12.0;
+        let all = vec3(0.0, 0.5 * (top + feet), 0.5 * (nose.z + low.z));
+        ((nose.z - low.z).max(1.36 * (top - feet)), all)
+    } else {
+        (long, mid)
+    };
     let span = kind.arm.tips + kind.hand[kind.hand.len() - 1];
     let (eye, to, view, open) = match part {
         "head" => (vec3(4.6, 0.40, 2.6) * face, head, 0.30, 1.1),
@@ -1147,6 +1261,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
         ),
         "back" => (vec3(1.7, 0.75, -1.9) * long, mid, 0.50, 5.0),
         "muscles" | "inside" => (vec3(3.4, 0.15, 0.7) * long, mid, 0.36, 3.0),
+        "flank" => (vec3(3.6, 0.10, 0.0) * long, vec3(0.0, 0.33 * feet, 0.33 * tip[1]), 0.10, 5.0),
         "side" => (vec3(3.6, 0.10, 0.0) * long, mid, 0.31, 5.0),
         "toes" | "bones" => {
             let toe = kind.legs.toe;
@@ -1200,6 +1315,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
         ),
         _ => (vec3(2.7, 0.22, 1.75) * long, mid, 0.40, 7.0),
     };
+    let view = if kind.fowl.is_some() && beat.is_none() && matches!(part, "side" | "rooster" | "back") { 0.74 * view } else { view };
     let (eye, ahead) = (to + eye, -eye.normalize());
     let sea = surf(ahead);
     let hills = range(ahead);
@@ -1208,6 +1324,8 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
             heaven(d)
         } else if matches!(part, "swim" | "turn") {
             crate::penguin::deep(d)
+        } else if kind.fowl.is_some() {
+            crate::yard::behind(d)
         } else if kind.flipper.is_some() {
             crate::penguin::behind(kind.who, d)
         } else if ["golden eagle", "turkey vulture", "white-backed vulture"].contains(&kind.name) {

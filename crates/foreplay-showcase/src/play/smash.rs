@@ -16,11 +16,14 @@
 //! splinters, leaves, sparks, dust).
 
 use crate::layout::{Layout, RoadKind};
-use crate::mesh::{mat, Mesh, Paint};
+use crate::mesh::Mesh;
+use crate::play::combat::guns::lit;
 use crate::play::DynDraw;
-use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use crate::trees::grow_one;
+use bevy_math::{Mat3, Mat4, Quat, Vec2, Vec3};
 use foreplay_gameplay::{Vehicle, WorldQuery};
-use std::sync::Arc;
+use foreplay_armory::smash::{smashable, Smashable};
+use std::sync::{Arc, LazyLock};
 
 const G: f32 = 9.81;
 
@@ -79,84 +82,98 @@ impl PropClass {
         }
     }
 
-    /// Parts in the prop's base frame (base at origin, +Y up, long axis +X):
-    /// (centre, half extents, shape, paint). A broken prop becomes one body
-    /// per part; a knocked prop moves them together.
-    fn parts(self) -> Vec<(Vec3, Vec3, Shape, Paint)> {
-        let wood = Paint::new(mat::WOOD_PLANK, [0.62, 0.45, 0.28]);
-        let white = Paint::new(mat::WOOD_PAINT, [0.86, 0.85, 0.8]);
-        let b = |c: Vec3, h: Vec3, p: Paint| (c, h, Shape::Box, p);
-        match self {
-            Self::Cone => vec![
-                (Vec3::new(0.0, 0.36, 0.0), Vec3::new(0.2, 0.36, 0.2), Shape::Cone(0.2, 0.03), Paint::new(mat::WOOD_PAINT, [0.95, 0.32, 0.04])),
-                b(Vec3::new(0.0, 0.015, 0.0), Vec3::new(0.24, 0.015, 0.24), Paint::new(mat::WOOD_PAINT, [0.08, 0.08, 0.08])),
-            ],
-            Self::Barrel => vec![(Vec3::new(0.0, 0.46, 0.0), Vec3::new(0.3, 0.46, 0.3), Shape::Cyl, Paint::new(mat::METAL, [0.55, 0.08, 0.05]).aux(0.3))],
-            Self::Bin => vec![
-                b(Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.3, 0.5, 0.34), Paint::new(mat::WOOD_PAINT, [0.06, 0.24, 0.1])),
-                b(Vec3::new(0.0, 1.04, 0.02), Vec3::new(0.32, 0.04, 0.37), Paint::new(mat::WOOD_PAINT, [0.05, 0.18, 0.08])),
-            ],
-            Self::Crate => vec![
-                b(Vec3::new(0.0, 0.02, 0.0), Vec3::new(0.3, 0.02, 0.3), wood),
-                b(Vec3::new(0.0, 0.58, 0.0), Vec3::new(0.3, 0.02, 0.3), wood),
-                b(Vec3::new(0.28, 0.3, 0.0), Vec3::new(0.02, 0.26, 0.3), wood),
-                b(Vec3::new(-0.28, 0.3, 0.0), Vec3::new(0.02, 0.26, 0.3), wood),
-                b(Vec3::new(0.0, 0.3, 0.28), Vec3::new(0.26, 0.26, 0.02), wood),
-                b(Vec3::new(0.0, 0.3, -0.28), Vec3::new(0.26, 0.26, 0.02), wood),
-            ],
-            Self::Fence => vec![
-                b(Vec3::new(-1.15, 0.52, 0.0), Vec3::new(0.06, 0.52, 0.06), white),
-                b(Vec3::new(1.15, 0.52, 0.0), Vec3::new(0.06, 0.52, 0.06), white),
-                b(Vec3::new(0.0, 0.3, 0.0), Vec3::new(1.2, 0.05, 0.025), white),
-                b(Vec3::new(0.0, 0.62, 0.0), Vec3::new(1.2, 0.05, 0.025), white),
-                b(Vec3::new(0.0, 0.94, 0.0), Vec3::new(1.2, 0.05, 0.025), white),
-            ],
-            Self::LampPost => vec![
-                (Vec3::new(0.0, 2.1, 0.0), Vec3::new(0.09, 2.1, 0.09), Shape::Cyl, Paint::new(mat::METAL, [0.12, 0.13, 0.14]).aux(0.4)),
-                b(Vec3::new(0.35, 4.25, 0.0), Vec3::new(0.42, 0.06, 0.12), Paint::new(mat::METAL, [0.12, 0.13, 0.14]).aux(0.4)),
-                b(Vec3::new(0.6, 4.16, 0.0), Vec3::new(0.16, 0.04, 0.1), Paint::new(mat::EMISSIVE, [1.0, 0.85, 0.6])),
-            ],
-            Self::Shrub => vec![
-                (Vec3::new(0.0, 0.45, 0.0), Vec3::new(0.5, 0.45, 0.5), Shape::Blob, Paint::new(mat::FABRIC, [0.13, 0.3, 0.07])),
-                (Vec3::new(0.18, 0.75, 0.1), Vec3::new(0.32, 0.28, 0.32), Shape::Blob, Paint::new(mat::FABRIC, [0.16, 0.36, 0.08])),
-            ],
-            Self::Stall => {
-                let pole = Paint::new(mat::WOOD_PAINT, [0.85, 0.82, 0.75]);
-                let awn = Paint::new(mat::FABRIC, [0.72, 0.1, 0.08]);
-                let mut v = vec![
-                    b(Vec3::new(0.0, 0.45, 0.25), Vec3::new(1.0, 0.45, 0.35), wood),
-                    b(Vec3::new(0.0, 2.25, 0.0), Vec3::new(1.15, 0.04, 0.75), awn),
-                    b(Vec3::new(-0.55, 1.0, 0.35), Vec3::new(0.25, 0.1, 0.2), Paint::new(mat::FABRIC, [0.9, 0.55, 0.05])),
-                    b(Vec3::new(0.5, 1.0, 0.3), Vec3::new(0.3, 0.1, 0.2), Paint::new(mat::FABRIC, [0.35, 0.7, 0.1])),
-                ];
-                for (x, z) in [(-1.05, -0.65), (1.05, -0.65), (-1.05, 0.65), (1.05, 0.65)] {
-                    v.push(b(Vec3::new(x, 1.12, z), Vec3::new(0.04, 1.12, 0.04), pole));
-                }
-                v
+    /// Its model in the armory; a shrub is one of Flora's.
+    const fn model(self) -> Option<Smashable> {
+        Some(match self {
+            Self::Cone => Smashable::Cone,
+            Self::Barrel => Smashable::Drum,
+            Self::Bin => Smashable::Bin,
+            Self::Crate => Smashable::Crate,
+            Self::Fence => Smashable::Fence,
+            Self::LampPost => Smashable::Lamp,
+            Self::Stall => Smashable::Stall,
+            Self::Shrub => return None,
+        })
+    }
+
+    /// How far off it is still drawn (m): where it is three or four pixels high.
+    fn seen(self) -> f32 {
+        (self.spec().height * 260.0).clamp(160.0, 420.0)
+    }
+}
+
+/// From here on (m) the simpler shapes will do.
+const STEPS: [f32; 2] = [9.0, 26.0];
+/// Crates, fences and stalls come in this many versions, each nailed together and broken its own way.
+const VERSIONS: usize = 3;
+
+/// One version of a class: whole, about half its height, and its pieces about their own middles.
+struct Look {
+    whole: [Arc<Mesh>; 3],
+    pieces: Vec<(Vec3, Vec3, Arc<Mesh>)>,
+}
+
+static LOOKS: LazyLock<Vec<Vec<Look>>> = LazyLock::new(|| {
+    use rayon::prelude::*;
+    PropClass::ALL
+        .into_par_iter()
+        .map(|c| match c.model() {
+            None => vec![shrub()],
+            Some(what) => {
+                let n = if matches!(c, PropClass::Crate | PropClass::Fence | PropClass::Stall) { VERSIONS } else { 1 };
+                (0..n).into_par_iter().map(|k| made(c, what, k as u64 + 1)).collect()
             }
-        }
-    }
+        })
+        .collect()
+});
+
+fn made(class: PropClass, what: Smashable, seed: u64) -> Look {
+    let mid = Vec3::Y * class.spec().height * 0.5;
+    let whole = [0, 1, 2].map(|step| Arc::new(moved(lit(smashable(what, seed, step).0), -mid)));
+    let pieces = smashable(what, seed, 0).1.into_iter().map(|p| (p.mid.as_vec3(), p.half.as_vec3(), Arc::new(lit(p.model)))).collect();
+    Look { whole, pieces }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Shape {
-    Box,
-    Cyl,
-    Cone(f32, f32),
-    Blob,
+fn moved(mut m: Mesh, by: Vec3) -> Mesh {
+    for v in &mut m.vertices {
+        v.pos = (Vec3::from(v.pos) + by).to_array();
+    }
+    m
 }
 
-fn part_mesh(m: &mut Mesh, xf: Mat4, half: Vec3, shape: Shape, paint: &Paint) {
-    match shape {
-        Shape::Box => m.cuboid(xf, half, paint),
-        Shape::Cyl => m.cylinder(xf * Mat4::from_translation(-Vec3::Y * half.y), half.x, half.x, half.y * 2.0, 14, true, paint),
-        Shape::Cone(r0, r1) => m.cylinder(xf * Mat4::from_translation(-Vec3::Y * half.y), r0, r1, half.y * 2.0, 12, true, paint),
-        Shape::Blob => {
-            // a squashed octahedral blob (stylised shrub)
-            m.cylinder(xf * Mat4::from_translation(-Vec3::Y * half.y), half.x * 0.55, half.x, half.y, 7, true, paint);
-            m.cylinder(xf, half.x, half.x * 0.3, half.y, 7, true, paint);
-        }
-    }
+/// A bush by the road. Broken, it comes apart into four branches with their leaves.
+fn shrub() -> Look {
+    let high = PropClass::Shrub.spec().height;
+    let steps: Vec<Mesh> = grow_one("shrub_roadside").into_iter().map(|(_, m)| m).collect();
+    let at = |k: usize| &steps[k.min(steps.len() - 1)];
+    let pieces = (0..4)
+        .filter_map(|k| {
+            let m = at(1);
+            let mut part = Mesh::default();
+            let mut new = vec![u32::MAX; m.vertices.len()];
+            for t in m.indices.chunks_exact(3) {
+                let c = t.iter().map(|&i| Vec3::from(m.vertices[i as usize].pos)).sum::<Vec3>();
+                if usize::from(c.x > 0.0) + 2 * usize::from(c.z > 0.0) != k {
+                    continue;
+                }
+                for &i in t {
+                    if new[i as usize] == u32::MAX {
+                        new[i as usize] = part.vertices.len() as u32;
+                        part.vertices.push(m.vertices[i as usize]);
+                    }
+                    part.indices.push(new[i as usize]);
+                }
+            }
+            if part.indices.is_empty() {
+                return None;
+            }
+            let (lo, hi) = part.bounds();
+            let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+            // twigs give way: it lies lower than its outline
+            Some((mid, half * 0.6, Arc::new(moved(part, -mid))))
+        })
+        .collect();
+    Look { whole: [0, 1, 2].map(|k| Arc::new(moved(at(k).clone(), -Vec3::Y * high * 0.5))), pieces }
 }
 
 /// A tumbling rigid box (a knocked prop or one of its pieces).
@@ -175,11 +192,6 @@ pub struct Body {
 }
 
 impl Body {
-    fn inertia(&self) -> f32 {
-        // isotropic approximation of a box's inertia
-        self.mass * self.half.length_squared() * 0.4
-    }
-
     fn step(&mut self, world: &dyn WorldQuery, dt: f32) {
         self.age += dt;
         if self.asleep {
@@ -187,7 +199,12 @@ impl Body {
         }
         self.vel.y -= G * dt;
         let inv_m = 1.0 / self.mass;
-        let inv_i = 1.0 / self.inertia().max(1e-3);
+        // a box turns easily round its long side: boards fall flat and roll out
+        let inv_i = {
+            let q = self.half * self.half * (self.mass / 3.0);
+            let turn = Mat3::from_quat(self.rot);
+            turn * Mat3::from_diagonal(Vec3::new(q.y + q.z, q.z + q.x, q.x + q.y).max(Vec3::splat(1e-3)).recip()) * turn.transpose()
+        };
         let mut grounded = false;
         let h = self.half;
         let mut lift = 0.0f32;
@@ -214,24 +231,25 @@ impl Body {
                 continue;
             }
             let rn = r.cross(n);
-            let kn = inv_m + rn.length_squared() * inv_i;
+            let kn = inv_m + rn.dot(inv_i * rn);
             let j = -(1.0 + 0.2) * vn / kn * share;
             let mut imp = n * j;
             let vt = vc - n * vn;
             let vtl = vt.length();
             if vtl > 1e-4 {
                 let t = vt / vtl;
-                let kt = inv_m + r.cross(t).length_squared() * inv_i;
+                let kt = inv_m + r.cross(t).dot(inv_i * r.cross(t));
                 imp -= t * (vtl / kt * share).min(0.6 * j);
             }
             self.vel += imp * inv_m;
-            self.ang += r.cross(imp) * inv_i;
+            self.ang += inv_i * r.cross(imp);
         }
         self.pos.y += lift;
         if grounded && self.vel.y < 0.0 {
             // resting contact: the support carries the weight (no sinking drift)
             self.vel.y = 0.0;
         }
+        self.ang = self.ang.clamp_length_max(24.0);
         self.pos += self.vel * dt;
         self.rot = (Quat::from_scaled_axis(self.ang * dt) * self.rot).normalize();
         // walls and buildings
@@ -247,8 +265,10 @@ impl Body {
         }
         if grounded {
             self.vel *= 1.0 - (1.2 * dt).min(0.5);
-            self.ang *= 1.0 - (2.0 * dt).min(0.5);
-            if self.vel.length() < 0.12 && self.ang.length() < 0.25 {
+            // what only trembles on the spot lies still soon
+            let slow = self.vel.length() < 0.25 && self.ang.length() < 0.9;
+            self.ang *= 1.0 - (if slow { 12.0 } else { 2.0 } * dt).min(0.5);
+            if slow {
                 self.rest += dt;
                 if self.rest > 0.6 {
                     self.asleep = true;
@@ -259,7 +279,7 @@ impl Body {
                 self.rest = 0.0;
             }
         } else {
-            self.rest = 0.0;
+            self.rest = (self.rest - 3.0 * dt).max(0.0);
         }
         if !self.pos.is_finite() {
             self.pos = Vec3::new(0.0, -1000.0, 0.0);
@@ -279,6 +299,9 @@ pub struct Prop {
     /// Base point on the ground.
     pub pos: Vec3,
     pub yaw: f32,
+    /// How it stands: turned by `yaw`, and leaning with the ground if it only stands on it.
+    stands: Quat,
+    version: usize,
     /// Knocked loose (index into `bodies`) or broken (pieces spawned).
     pub state: PropState,
 }
@@ -309,11 +332,6 @@ pub struct Smash {
     pub bodies: Vec<Body>,
     /// Hits since the last [`Smash::take_hits`].
     hits: Vec<SmashHit>,
-    /// Merged standing props (rebuilt when one is knocked).
-    standing: Option<Arc<Mesh>>,
-    /// Per class: whole-prop mesh centred on the body centre, and per-part meshes.
-    whole: Vec<Arc<Mesh>>,
-    pieces: Vec<Vec<(Vec3, Vec3, Arc<Mesh>)>>,
 }
 
 impl std::fmt::Debug for Smash {
@@ -333,22 +351,8 @@ fn hash(a: u32) -> f32 {
 impl Smash {
     #[must_use]
     pub fn empty() -> Self {
-        let mut whole = Vec::new();
-        let mut pieces = Vec::new();
-        for c in PropClass::ALL {
-            let mid = Vec3::Y * c.spec().height * 0.5;
-            let mut m = Mesh::default();
-            let mut ps = Vec::new();
-            for (pc, half, shape, paint) in c.parts() {
-                part_mesh(&mut m, Mat4::from_translation(pc - mid), half, shape, &paint);
-                let mut pm = Mesh::default();
-                part_mesh(&mut pm, Mat4::IDENTITY, half, shape, &paint);
-                ps.push((pc, half, Arc::new(pm)));
-            }
-            whole.push(Arc::new(m));
-            pieces.push(ps);
-        }
-        Self { props: Vec::new(), bodies: Vec::new(), hits: Vec::new(), standing: None, whole, pieces }
+        LazyLock::force(&LOOKS);
+        Self { props: Vec::new(), bodies: Vec::new(), hits: Vec::new() }
     }
 
     /// Place a prop if its footprint is free (no static solid, dry, flat enough).
@@ -362,8 +366,20 @@ impl Smash {
         if avoid.iter().any(|a| Vec2::new(a.x - p.x, a.z - p.z).length() < 5.0) || self.props.iter().any(|q| q.pos.distance(p) < (q.class.spec().radius + r).max(0.7)) {
             return false;
         }
-        self.props.push(Prop { class, pos: p, yaw, state: PropState::Standing });
-        self.standing = None;
+        let version = self.props.len() % LOOKS[class as usize].len();
+        // the ground under its rim, not under its middle alone
+        let turned = Quat::from_rotation_y(yaw);
+        let half = |d: Vec3| { let d = turned * d * class.spec().radius.clamp(0.15, 1.2); [p + d, p - d].map(|q| world.ground_below(q + Vec3::Y * 0.5)) };
+        let ([a, b], [c, d]) = (half(Vec3::X), half(Vec3::Z));
+        let wide = 2.0 * class.spec().radius.clamp(0.15, 1.2);
+        let (across, along) = (((a - b) / wide).clamp(-0.4, 0.4), ((c - d) / wide).clamp(-0.4, 0.4));
+        let stands = match class {
+            // dug in or built upright; a run of fence follows the land
+            PropClass::LampPost | PropClass::Shrub | PropClass::Stall => turned,
+            PropClass::Fence => turned * Quat::from_rotation_z(across.atan()),
+            _ => turned * Quat::from_rotation_arc(Vec3::Y, Vec3::new(-across, 1.0, -along).normalize()),
+        };
+        self.props.push(Prop { class, pos: p, yaw, stands, version, state: PropState::Standing });
         true
     }
 
@@ -398,11 +414,12 @@ impl Smash {
                 let side = Vec2::new(-f.y, f.x) * if hash(seq * 7 + ri as u32) < 0.5 { 1.0 } else { -1.0 };
                 let base = a + side * edge;
                 let yaw = f.x.atan2(f.y);
+                // its front, or its long side, to the road
+                let facing = (-side.x).atan2(-side.y);
                 let pick = hash(seq * 13 + 5);
-                let n = s.props.len();
                 match (road.kind, (pick * 7.0) as u32) {
                     (RoadKind::Lane, 0..=2) => {
-                        s.place(PropClass::Stall, base + side * 1.0, yaw, world, cars);
+                        s.place(PropClass::Stall, base + side * 1.0, facing, world, cars);
                         s.place(PropClass::Crate, base + f * 1.9, yaw, world, cars);
                         s.place(PropClass::Crate, base + f * 2.6 + side * 0.4, yaw + 0.3, world, cars);
                     }
@@ -414,12 +431,12 @@ impl Smash {
                         s.place(PropClass::Barrel, base + f * 9.7 + side * 0.5, 0.0, world, cars);
                     }
                     (_, 1) => {
-                        s.place(PropClass::Bin, base, yaw, world, cars);
-                        s.place(PropClass::Bin, base + f * 0.85, yaw, world, cars);
+                        s.place(PropClass::Bin, base, facing + 0.06, world, cars);
+                        s.place(PropClass::Bin, base + f * 0.85, facing - 0.13, world, cars);
                     }
                     (_, 2) => {
                         for j in 0..4 {
-                            s.place(PropClass::Fence, base + side * 0.6 + f * (j as f32 * 2.45), yaw + std::f32::consts::FRAC_PI_2, world, cars);
+                            s.place(PropClass::Fence, base + side * 0.6 + f * (j as f32 * 2.45), facing, world, cars);
                         }
                     }
                     (_, 3) => {
@@ -428,14 +445,14 @@ impl Smash {
                         s.place(PropClass::Crate, base + side * 0.65, yaw - 0.1, world, cars);
                     }
                     (_, 4) | (_, 5) => {
-                        s.place(PropClass::LampPost, base + side * 0.3, yaw - std::f32::consts::FRAC_PI_2 * side.dot(Vec2::new(-f.y, f.x)).signum(), world, cars);
+                        // its arm reaches over the road
+                        s.place(PropClass::LampPost, base + side * 0.3, side.y.atan2(-side.x), world, cars);
                     }
                     _ => {
                         s.place(PropClass::Shrub, base + side * 0.9, yaw, world, cars);
                         s.place(PropClass::Shrub, base + side * 1.0 + f * 1.4, yaw, world, cars);
                     }
                 }
-                let _ = n;
                 if s.props.len() > 420 {
                     break;
                 }
@@ -481,12 +498,12 @@ impl Smash {
         let sp = p.class.spec();
         let body = Body {
             pos: p.pos + Vec3::Y * sp.height * 0.5,
-            rot: Quat::from_rotation_y(p.yaw),
+            rot: p.stands,
             vel,
             ang,
             half: Vec3::new(sp.radius.max(0.12), sp.height * 0.5, sp.radius.max(0.12).min(if p.class == PropClass::Fence { 0.1 } else { 9.0 })),
             mass: sp.mass,
-            mesh: self.whole[p.class as usize].clone(),
+            mesh: LOOKS[p.class as usize][p.version].whole[0].clone(),
             rest: 0.0,
             asleep: false,
             age: 0.0,
@@ -500,15 +517,14 @@ impl Smash {
         let body = Body { half, ..body };
         self.push_body(body);
         self.props[i].state = PropState::Loose(self.bodies.len() - 1);
-        self.standing = None;
     }
 
     fn shatter(&mut self, i: usize, vel: Vec3, seed: u32) {
         let p = self.props[i].clone();
-        let q = Quat::from_rotation_y(p.yaw);
-        let parts = self.pieces[p.class as usize].clone();
+        let q = p.stands;
+        let parts = &LOOKS[p.class as usize][p.version].pieces;
         let mass = p.class.spec().mass / parts.len() as f32;
-        for (k, (pc, half, mesh)) in parts.into_iter().enumerate() {
+        for (k, &(pc, half, ref mesh)) in parts.iter().enumerate() {
             let s = seed.wrapping_add(k as u32 * 31);
             let jitter = Vec3::new(hash(s) - 0.5, hash(s + 1) * 0.8 + 0.3, hash(s + 2) - 0.5) * 4.0;
             self.push_body(Body {
@@ -516,16 +532,15 @@ impl Smash {
                 rot: q,
                 vel: vel * (0.6 + 0.5 * hash(s + 3)) + jitter,
                 ang: Vec3::new(hash(s + 4) - 0.5, hash(s + 5) - 0.5, hash(s + 6) - 0.5) * 14.0,
-                half: half.max(Vec3::splat(0.03)),
+                half: half.max(Vec3::splat(0.008)),
                 mass: mass.max(1.0),
-                mesh,
+                mesh: mesh.clone(),
                 rest: 0.0,
                 asleep: false,
                 age: 0.0,
             });
         }
         self.props[i].state = PropState::Broken;
-        self.standing = None;
     }
 
     fn push_body(&mut self, b: Body) {
@@ -692,31 +707,29 @@ impl Smash {
         }
     }
 
-    /// Draws: one merged mesh for the standing props, one per loose body.
-    pub fn draws(&mut self, eye: Vec3, out: &mut Vec<DynDraw>) {
-        if self.standing.is_none() {
-            let mut m = Mesh::default();
-            for p in &self.props {
-                if p.state != PropState::Standing {
-                    continue;
-                }
-                let base = Mat4::from_rotation_translation(Quat::from_rotation_y(p.yaw), p.pos);
-                for (pc, half, shape, paint) in p.class.parts() {
-                    part_mesh(&mut m, base * Mat4::from_translation(pc), half, shape, &paint);
-                }
+    /// Draws: every standing prop as fine as its distance asks for, and the loose bodies.
+    pub fn draws(&self, eye: Vec3, out: &mut Vec<DynDraw>) {
+        for p in &self.props {
+            let away = p.pos.distance(eye);
+            if p.state != PropState::Standing || away > p.class.seen() {
+                continue;
             }
-            self.standing = Some(Arc::new(m));
-        }
-        if let Some(m) = &self.standing {
-            if !m.indices.is_empty() {
-                out.push(DynDraw { skin: None, mesh: m.clone(), model: Mat4::IDENTITY });
-            }
+            let step = STEPS.iter().filter(|s| away > **s * p.class.spec().height.max(1.0)).count();
+            let mid = p.pos + p.stands * Vec3::Y * p.class.spec().height * 0.5;
+            out.push(DynDraw { skin: None, mesh: LOOKS[p.class as usize][p.version].whole[step].clone(), model: Mat4::from_rotation_translation(p.stands, mid) });
         }
         for b in &self.bodies {
             if b.pos.distance(eye) < 260.0 {
                 out.push(DynDraw { skin: None, mesh: b.mesh.clone(), model: b.model() });
             }
         }
+    }
+
+    /// The standing one of class `n` nearest to `at`: foot, yaw and height.
+    #[must_use]
+    pub fn whereabouts(&self, n: usize, at: Vec3) -> Option<(Vec3, f32, f32)> {
+        let p = self.props.iter().filter(|p| p.class as usize == n && p.state == PropState::Standing).min_by(|a, b| a.pos.distance(at).total_cmp(&b.pos.distance(at)))?;
+        Some((p.pos, p.yaw, p.class.spec().height))
     }
 
     /// Standing / loose / broken counts (HUD, tests).
@@ -761,7 +774,7 @@ mod tests {
     fn a_fast_car_breaks_a_crate_into_planks_that_settle() {
         let (mut s, car, _) = run(PropClass::Crate, 15.0);
         assert_eq!(s.counts(), (0, 0, 1));
-        assert_eq!(s.bodies.len(), 6);
+        assert!(s.bodies.len() > 15, "boards, ends and floor: {}", s.bodies.len());
         assert!(s.take_hits().iter().any(|h| h.broke && h.fx == SmashFx::Splinters));
         assert!(s.bodies.iter().all(|b| b.pos.y > 0.9 && b.pos.is_finite()));
         assert!(car.forward_speed() > 10.0, "a crate barely slows the car {}", car.forward_speed());
@@ -770,7 +783,8 @@ mod tests {
         for _ in 0..600 {
             s.step(&mut [], &w, foreplay_gameplay::SIM_DT);
         }
-        assert!(s.bodies.iter().all(|b| b.asleep), "planks asleep");
+        let awake: Vec<_> = s.bodies.iter().filter(|b| !b.asleep).map(|b| (b.half, b.pos, b.vel, b.ang)).collect();
+        assert!(awake.is_empty(), "planks awake {awake:?}");
     }
 
     #[test]

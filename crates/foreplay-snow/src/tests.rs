@@ -442,6 +442,7 @@ fn fine_pieces_are_never_bigger() {
             let mut s = Snow::new(Detail { cells: 64, ..q });
             let (mut most, mut each, mut grain, mut n) = (vec![], vec![], 0.0, 0);
             for k in 0..300u32 {
+                s.d.celsius = t;
                 s.d.rng = Rng(k * 7919 + 1);
                 s.d.l.clear();
                 s.d.g.clear();
@@ -462,6 +463,49 @@ fn fine_pieces_are_never_bigger() {
             assert!(b <= a * 0.85, "{b} against {a}");
         }
     }
+}
+
+/// The same fall: powder snow goes to powder, a slab to flat pieces, wet snow to rounded clumps, and
+/// every one of them leaves pieces of very different sizes that come to rest.
+#[test]
+fn powder_slabs_and_wet_snow_break_differently() {
+    let fall = |t: f32, rho: f32, plate: f32| {
+        let mut s = fresh(Detail::FINE, t);
+        let kg = 4.18879 * 0.1f32.powi(3) * plate * rho;
+        let y = s.f.surf(0.0, 6.0) + 1.2;
+        s.lump(v3(0.0, y, 6.0), v3(0.0, 0.0, 0.0), 0.1, kg, 1.0, plate);
+        let before = s.total();
+        for _ in 0..240 {
+            s.step(1.0 / 60.0);
+        }
+        close(s.total(), before, 0.01);
+        let l = &s.d.l;
+        let share = |f: &dyn Fn(&crate::debris::Lump) -> bool| {
+            l.iter().filter(|l| f(l)).map(|l| l.kg).sum::<f32>() / kg
+        };
+        let big = l.iter().map(|l| l.kg).fold(0.0, f32::max) / kg;
+        let small = l.iter().map(|l| l.kg).fold(1.0, f32::min) / kg;
+        let still = l.iter().filter(|l| l.rest > 0.0).count() as f32 / l.len() as f32;
+        let solid = share(&|_| true);
+        let flat = share(&|l| l.plate < 0.7);
+        println!("{t} C: solid {solid:.2}, largest {big:.3}, flat {flat:.2}, still {still:.2}");
+        assert!(big > small * 50.0, "big and small from one blow");
+        assert!(still > 0.95);
+        (solid, flat, share(&|l| l.shape < 3))
+    };
+    let (powder, slab, wet) = (
+        fall(-12.0, 90.0, 1.0),
+        fall(-8.0, 300.0, 0.25),
+        fall(1.0, 400.0, 1.0),
+    );
+    assert!(powder.0 < 0.3 && slab.0 > 0.6 && wet.0 > 0.6);
+    assert!(slab.1 > 0.2 && wet.1 == 0.0);
+    assert!(
+        slab.2 < 0.5 && wet.2 > 0.6,
+        "blocks {}, clumps {}",
+        slab.2,
+        wet.2
+    );
 }
 
 // ---- water ----

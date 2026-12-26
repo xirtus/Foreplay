@@ -94,8 +94,9 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
         c.rod(BONE, IVORY, &rim, |t| {
             1.6 * h * (0.35 + 0.65 * (t * PI).sin())
         });
-        // The gland of salt lies in the brow like a sickle, and its duct runs
+        // The gland of salt, large in those that drink the sea, lies in the brow like a sickle, and its duct runs
         // down into the nostril.
+        let salt = if kind.fowl.is_some() { 0.35 } else { 1.0 };
         let over: Vec<Vec3> = (0..=12)
             .map(|k| {
                 let a = (0.08 + 0.36 * k as f32 / 12.0) * TAU;
@@ -103,7 +104,7 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
             })
             .collect();
         c.rod(SOFT, GLAND, &over, |t| {
-            2.9 * h * (0.15 + 0.85 * (t * PI).sin().max(0.0).sqrt())
+            2.9 * salt * h * (0.15 + 0.85 * (t * PI).sin().max(0.0).sqrt())
         });
         c.rod(
             SOFT,
@@ -266,6 +267,19 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
         [kind.legs.hock * flip, sole * flip]
     });
     below(tris, &frame, legs, deep, [false, true]);
+    if kind.fowl.is_some() && deep {
+        // The crop: a sack of the gullet before the breast, a little to its
+        // right, where grain waits and swells.
+        let mid = body.at(chest * 0.99, 2.95).lerp(body.at(chest * 0.99, 0.0), 0.30);
+        let mut c = Clay { tris, mm: 1.0 };
+        c.egg(
+            SOFT,
+            vec3(0.60, 0.33, 0.23),
+            mid + vec3(-5.0, 0.0, 0.0),
+            [vec3(17.0, 0.0, 0.0), vec3(0.0, 15.0, 9.0), vec3(0.0, -10.0, 14.0)],
+            0.05,
+        );
+    }
     for side in [1.0f32, -1.0] {
         let joint = frame.at(102.0, 0.20, 0.60 * side) * frame.k;
         crate::penguin::flipper(tris, kind, body, side, joint);

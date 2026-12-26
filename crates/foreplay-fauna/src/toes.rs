@@ -43,7 +43,7 @@ impl Plan {
             return out;
         };
         // Those of the face are always the last.
-        let face = out.bones.split_off(self.first_look().unwrap_or(out.bones.len()));
+        let face = out.bones.split_off(self.first_of_face().unwrap_or(out.bones.len()));
         for (i, leg) in self.legs.iter().enumerate() {
             let (b, paw) = (self.bones[leg.foot], paws[usize::from(i >= 2)]);
             // The joint lies as high as the middle of a toe.

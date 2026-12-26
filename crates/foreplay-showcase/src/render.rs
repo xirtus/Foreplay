@@ -698,6 +698,7 @@ pub struct Renderer {
     out_cache: Vec<(u32, u32, Arc<wgpu::Texture>)>,
     sea_cache: Option<([i32; 4], GpuMesh)>,
     dyn_cache: DynCache,
+    staging: crate::staging::Staging,
     /// Turns the finished frame to the newest mouse sample; `None` until a host asks.
     pub late_look: Option<crate::late_look::LateLook>,
     skinner: crate::gpu_skin::GpuSkinner,
@@ -828,7 +829,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
                 "{common}\n{cas}\n{}\n{}\n{}\n{gf}\n{motion}\n{}\n{}",
                 foreplay_quarry::ROCK_LOOK_WGSL.to_owned() + foreplay_reef::REEF_LOOK_WGSL,
                 foreplay_caves::CAVE_LOOK_WGSL.to_owned() + foreplay_wetness::WET_LOOK_WGSL + foreplay_causeway::ROAD_LIVE_WGSL + foreplay_soil::SOIL_LOOK_WGSL,
-                src("scene.wgsl", concat!(include_str!("shaders/scene.wgsl"), "\n", include_str!("shaders/skin.wgsl"))) + foreplay_persona::aging::CREASES_WGSL + foreplay_persona::finished::HAIR_WGSL,
+                src("scene.wgsl", concat!(include_str!("shaders/scene.wgsl"), "\n", include_str!("shaders/skin.wgsl"))) + foreplay_persona::aging::CREASES_WGSL + foreplay_persona::finished::HAIR_WGSL + foreplay_fauna::fur::FUR_WGSL,
                 src("grass.wgsl", include_str!("shaders/grass.wgsl")),
                 src("visbuf.wgsl", include_str!("shaders/visbuf.wgsl"))
             );
@@ -847,13 +848,13 @@ const STREAM_VERTICES: usize = 1 << 20;
 
 /// Writes `parts` one after the other. There are tens of megabytes of people in a frame, so the
 /// shared threads copy them side by side.
-fn copy_all(out: &mut wgpu::QueueWriteBufferView, parts: &[&[u8]]) {
+fn copy_all(out: wgpu::WriteOnly<'_, [u8]>, parts: &[&[u8]]) {
     const PIECE: usize = 1 << 20;
     /// A part of the buffer that one thread writes.
     struct Here<'a>(wgpu::WriteOnly<'a, [u8]>);
     // SAFETY: plain bytes, and each part has one owner (`split_at`): it is as good as a `&mut [u8]`.
     unsafe impl Send for Here<'_> {}
-    let mut rest = out.slice(..);
+    let mut rest = out;
     let mut jobs = Vec::new();
     for piece in parts.iter().flat_map(|p| p.chunks(PIECE)) {
         let (here, after) = rest.split_at(piece.len());
@@ -924,7 +925,7 @@ fn upload_shade(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
 }
 
 /// Materials whose shading in scene.wgsl can end in `discard` (behind `CUTOUT` there).
-const CUTOUT_MATS: [u32; 3] = [mat::FOLIAGE, 24, mat::CLAY_TILE];
+const CUTOUT_MATS: [u32; 4] = [mat::FOLIAGE, 24, mat::CLAY_TILE, mat::COAT];
 
 const VERTEX_ATTRS: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
     0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4, 4 => Uint32, 5 => Float32, 6 => Float32, 7 => Float32
@@ -1672,6 +1673,7 @@ impl Renderer {
             out_cache: Vec::new(),
             sea_cache: None,
             dyn_cache: DynCache::default(),
+            staging: Default::default(),
             late_look: None,
             skinner: crate::gpu_skin::GpuSkinner::new(&device),
             gpu_timer: crate::gpu_timer::GpuTimer::new(&device, &queue),
@@ -2030,6 +2032,10 @@ impl Renderer {
         if let Some(gt) = &self.gpu_timer {
             gt.begin(&mut skin_enc);
         }
+        self.staging.encode(&mut skin_enc);
+        if let Some(gt) = &self.gpu_timer {
+            gt.mark(&mut skin_enc, "upload");
+        }
         steps::at(Step::Skin);
         self.skinner.encode(&self.device, &self.queue, &mut skin_enc);
         if let Some(gt) = &self.gpu_timer {
@@ -2064,20 +2070,24 @@ impl Renderer {
         steps::at(Step::Hud);
         let th = std::time::Instant::now();
         let hud = self.hud.get_or_insert_with(|| crate::play::hud::HudRenderer::new(&self.device, &self.queue));
-        hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud);
+        hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud, &frame.marks);
         self.last_encode_ms.0[5] = prep_ms;
         self.last_encode_ms.0[6] = th.elapsed().as_secs_f32() * 1000.0;
         if let Some(gt) = &self.gpu_timer {
             gt.mark(&mut enc, "hud");
-            gt.finish(&mut enc);
         }
         if let Some(c) = self.play_copy.take() {
             c.encode(&mut enc);
+        }
+        if let Some(gt) = &self.gpu_timer {
+            gt.mark(&mut enc, "readback");
+            gt.finish(&mut enc);
         }
         steps::at(Step::Submit);
         let ts = std::time::Instant::now();
         let index = self.queue.submit([skin_enc.finish(), enc.finish()]);
         self.play_index = Some(index.clone());
+        self.staging.submitted();
         if let Some(gt) = &self.gpu_timer {
             gt.submitted(index);
         }
@@ -2232,23 +2242,22 @@ impl Renderer {
             }
             q.write_buffer(&slot.as_ref().expect("dyn buffer").0, 0, bytes);
         };
-        let stream = |slot: &mut Option<(wgpu::Buffer, u64)>, need: u64, usage: wgpu::BufferUsages, label: &str, fill: &dyn Fn(&mut wgpu::QueueWriteBufferView)| {
-            let Some(size) = wgpu::BufferSize::new(need) else { return };
+        let room = |slot: &mut Option<(wgpu::Buffer, u64)>, need: u64, usage: wgpu::BufferUsages, label: &str| {
             if slot.as_ref().is_none_or(|(_, cap)| *cap < need) {
                 let cap = need.next_power_of_two().max(65536);
                 *slot = Some((dev.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: cap, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), cap));
             }
-            if let Some(mut view) = q.write_buffer_with(&slot.as_ref().expect("dyn buffer").0, 0, size) {
-                fill(&mut view);
-            }
+            slot.as_ref().expect("dyn buffer").0.clone()
         };
-        let vsz = std::mem::size_of::<Vertex>();
-        stream(&mut c.stream_vb, (nv * vsz) as u64, wgpu::BufferUsages::VERTEX, "dyn stream vb", &|out: &mut wgpu::QueueWriteBufferView| {
-            copy_all(out, &streamed.iter().map(|m| bytemuck::cast_slice(&m.vertices)).collect::<Vec<_>>());
-        });
-        stream(&mut c.stream_ib, (ni * 4) as u64, wgpu::BufferUsages::INDEX, "dyn stream ib", &|out: &mut wgpu::QueueWriteBufferView| {
-            copy_all(out, &streamed.iter().map(|m| bytemuck::cast_slice(&m.indices)).collect::<Vec<_>>());
-        });
+        if nv > 0 {
+            let (vertices, indices) = ((nv * std::mem::size_of::<Vertex>()) as u64, (ni * 4) as u64);
+            let parts: Vec<&[u8]> = streamed.iter().map(|m| bytemuck::cast_slice(&m.vertices)).chain(streamed.iter().map(|m| bytemuck::cast_slice(&m.indices))).collect();
+            let mut view = self.staging.open(dev, vertices + indices).get_mapped_range_mut(0..vertices + indices).expect("staging is mapped");
+            copy_all(view.slice(..), &parts);
+            drop(view);
+            self.staging.copy(0, &room(&mut c.stream_vb, vertices, wgpu::BufferUsages::VERTEX, "dyn stream vb"), vertices);
+            self.staging.copy(vertices, &room(&mut c.stream_ib, indices, wgpu::BufferUsages::INDEX, "dyn stream ib"), indices);
+        }
         grow(&mut c.inst, bytemuck::cast_slice(&inst), wgpu::BufferUsages::VERTEX, "dyn instances");
         c.items.len() as u32
     }
@@ -2795,7 +2804,7 @@ impl Renderer {
             _ => this.device.create_buffer(&wgpu::BufferDescriptor { label: Some("instances"), size: bytes.next_power_of_two().max(65536), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
         };
         if let Some(mut out) = wgpu::BufferSize::new(bytes).and_then(|n| this.queue.write_buffer_with(&inst_buf, 0, n)) {
-            copy_all(&mut out, &parts.iter().map(|p| bytemuck::cast_slice(p)).collect::<Vec<_>>());
+            copy_all(out.slice(..), &parts.iter().map(|p| bytemuck::cast_slice(p)).collect::<Vec<_>>());
         }
         // `n` of the list, from `first` on
         let draw_set = |rp: &mut wgpu::RenderPass, k: usize, first: u32, n: u32| {

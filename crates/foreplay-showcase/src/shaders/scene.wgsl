@@ -662,7 +662,7 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
             verge = smoothstep(0.42, 0.78, verge + torn * 4.0 * verge * (1.0 - verge));
         }
         var dirt_c = vec3f(0.3, 0.22, 0.15);
-        if ((wd0 > 0.01 && open) || path > 0.01) {
+        if ((wd0 > 0.01 && open) || path > 0.01 || verge > 0.01) {
             var fd = land_layer(1, 2, p * 1.3 + 17.0, n, 2.0, gx * 1.3, gy * 1.3, 3.1);
             dirt_c = mix(vec3f(luminance(fd.alb)), fd.alb, 0.3) * vec3f(1.14, 0.90, 0.68) * (0.85 + 0.3 * micro);
             if (soil_near > 0.0) {
@@ -671,8 +671,10 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
                 dirt_c = mix(dirt_c, own.alb, soil_near);
             }
             let wd2 = smoothstep(0.0, 1.0, clamp(wd0 + (fd.h - gm.h) * 0.5 * wd0 * (1.0 - wd0) * 4.0, 0.0, 1.0));
-            albedo = mix(albedo, dirt_c, wd2);
-            gm = gs_mix(gm, fd, wd2);
+            // a trodden path or a road's shoulder is earth all through, without the lie of the grass
+            let bare_w = max(wd2, max(path, verge));
+            albedo = mix(albedo, dirt_c, bare_w);
+            gm = gs_mix(gm, fd, bare_w);
         }
         // the banks of lake, pool and river: bare earth and washed stones up to where the grass can
         // hold, soaked and dark at the water, silt under it
@@ -737,7 +739,7 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         // painted paths: packed earth
         albedo = mix(albedo, dirt_c, path);
         // road shoulders (gravel)
-        albedo = mix(albedo, vec3f(0.172, 0.146, 0.112) * (0.8 + 0.4 * micro) * (0.7 + 0.6 * gm.h), verge);
+        albedo = mix(albedo, mix(vec3f(0.172, 0.146, 0.112) * (0.8 + 0.4 * micro) * (0.7 + 0.6 * gm.h), dirt_c * 0.85, 0.65 * soil_near), verge);
         // paving: worn limestone flags (groundtex layer 3); steep ground
         // stays earth and grass, the edge frays into packed dirt
         let pav = clamp(m.g, 0.0, 1.0) * (1.0 - smoothstep(0.07, 0.15, slope));
@@ -1632,7 +1634,7 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
     let p = i.world;
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
-    if (!ff && i.mat != 9u && i.mat != 24u && i.mat != 38u && i.mat != 46u) { n = -n; }
+    if (!ff && i.mat != 9u && i.mat != 24u && i.mat != 38u && i.mat != 46u && i.mat != 47u) { n = -n; }
     // a feather is lit on the side that is looked at
     if (i.mat == 46u && i.aux > 0.5 && i.aux < 1.5 && dot(n, v) < 0.0) { n = -n; }
     let dist = length(g.cam_pos.xyz - p);
@@ -2044,6 +2046,58 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
                 s.transl = 0.55;
             }
         }
+        case 47u: { // hair and eyes of animals (play/beasts.rs)
+            s.albedo = base;
+            s.spec = 0.35;
+            if (i.aux > 9.0) {
+                // the ball of an eye: pupil, iris, its dark edge, the white
+                let two = u32(i.color.a + 0.5);
+                let hole = vec2f(f32(two / 64u), f32(two % 64u)) / 63.0;
+                let c = u32(i.aux - 9.5);
+                let five = vec3f(f32(c / 1024u), f32((c / 32u) % 32u), f32(c % 32u)) / 31.0;
+                let r = length(uv);
+                let px = max(length(duvx), length(duvy));
+                let fibre = vnoise(vec2f(atan2(uv.y, uv.x) * 18.0, r * 3.0));
+                var e = mix(base, five * five, smoothstep(0.35, 0.95, r)) * (0.80 + 0.40 * fibre);
+                e *= 1.0 - 0.85 * smoothstep(0.86, 1.0, r);
+                e = mix(e, vec3f(0.05, 0.035, 0.03), smoothstep(1.0 - px, 1.04 + px, r));
+                let open = length(uv / max(hole, vec2f(0.02)));
+                e = mix(vec3f(0.003), e, smoothstep(1.0 - px / max(hole.x, 0.05), 1.0 + px / max(hole.x, 0.05), open));
+                s.albedo = e;
+                s.rough = 0.06;
+                s.spec = 1.0;
+            } else if (i.aux > 0.5) {
+                let wide = abs(duvx.y) + abs(duvy.y);
+                let k = floor(uv.x * 0.5 + 0.001);
+                let lock = fur_lock(uv.y, clamp(uv.x - 2.0 * k, 0.0, 1.0), fract(k * 0.618 + 0.05), 0.0, wide);
+                if (CUTOUT && lock.open < 0.0) { discard; }
+                let mid = 1.0 - smoothstep(0.30, 0.75, wide);
+                let strand = vnoise(vec2f(uv.y * 2.6 + k * 7.3, (uv.x - 2.0 * k) * 1.3 + k * 3.1));
+                if (dot(n, v) < 0.0) { n = normalize(n - 1.2 * v * dot(n, v)); }
+                // the lock's own side, along which its hairs lie side by side
+                let side = normalize(gx * duvx.y + gy * duvy.y + vec3f(1e-6));
+                s.albedo = base * lock.shade * (1.0 + (strand - 0.5) * 0.62 * mid) * 1.04;
+                s.n = normalize(n + side * (lock.side * 0.5 + (strand - 0.5) * 0.4 * mid));
+                s.rough = 0.62;
+                s.transl = 0.25;
+            } else {
+                let hair = smoothstep(0.0, 0.006, uv.y);
+                let px = max(length(gx), length(gy));
+                let q = i.local;
+                let near = (1.0 - smoothstep(0.0008, 0.0035, px)) * hair;
+                let fine = vnoise(q.xy * 900.0 + q.z * 260.0) - 0.5;
+                let tuft = vnoise(q.zy * 170.0 + q.x * 90.0) - 0.5;
+                s.albedo = base * (1.0 + fine * 0.40 * near + tuft * 0.22 * hair * (1.0 - smoothstep(0.004, 0.015, px)));
+                s.n = normalize(n + vec3f(tuft, fine, -tuft) * 0.22 * near);
+                s.rough = clamp(mix(i.color.a, max(i.color.a, 0.62), hair), 0.08, 0.95);
+                s.spec = mix(0.9, 0.35, hair);
+            }
+            if (i.aux < 9.0) {
+                // light catches in the tips along the outline
+                let rim = pow(1.0 - clamp(dot(s.n, v), 0.0, 1.0), 3.0);
+                s.albedo *= 1.0 + 0.5 * rim;
+            }
+        }
         case 18u: { // coral
             let bumps = vnoise3(p * 6.0 + i.aux);
             s.albedo = base * (0.7 + 0.5 * bumps);
@@ -2172,6 +2226,48 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             } else if (i.aux < 2.5) {
                 s.albedo = base * (0.92 + 0.12 * hands);
                 s.rough = 0.34;
+            } else if (i.aux > 9.5) {
+                // boards (play/smash.rs), their grain along x, y or z; from 13 on painted
+                let k = i32(i.aux + 0.5) - 10;
+                let painted = k > 2;
+                let a = k % 3;
+                let along = q[a];
+                let c = vec2f(q[(a + 1) % 3], q[(a + 2) % 3]);
+                let across = c.x + c.y * 0.83;
+                let bow = fbm2(vec2f(along * 2.1, across * 9.0), 3);
+                // rings cut lengthwise: wide pale spring wood, thin dark lines
+                let line = fract(across * 38.0 + bow * 6.0 + along * 0.5);
+                let ring = smoothstep(0.35, 0.95, line) * (1.0 - smoothstep(0.95, 1.0, line));
+                let fibre = vnoise(vec2f(along * 26.0, across * 900.0));
+                let crack = smoothstep(0.79, 0.88, vnoise(vec2f(along * 5.0, across * 210.0)));
+                let grey = smoothstep(0.35, 0.75, fbm2(vec2f(along * 1.7 + 5.0, across * 14.0), 3));
+                var wood = base;
+                if (painted) { wood = vec3f(0.33, 0.29, 0.24); }
+                wood = mix(wood, vec3f(dot(wood, vec3f(0.33))) * vec3f(1.04, 1.0, 0.94), 0.60 * grey);
+                wood *= (0.82 + 0.36 * bow) * (1.0 - 0.17 * ring) * (1.0 + (fibre - 0.5) * 0.30 * near);
+                wood *= 1.0 - 0.45 * crack * near;
+                s.rough = 0.84;
+                s.spec = 0.5;
+                if (painted) {
+                    // it flakes along the grain, first where edges are knocked and by the ground
+                    let flake = 0.55 * fbm2(vec2f(along * 9.0, across * 60.0), 4) + 0.45 * hands;
+                    let gone = smoothstep(0.67, 0.72, flake + 0.20 * i.color.a);
+                    let coat = base * (0.88 + 0.16 * bow) * (1.0 - 0.05 * ring) * (1.0 - 0.18 * crack * near);
+                    s.albedo = mix(coat, wood, gone);
+                    s.rough = mix(0.50, 0.84, gone);
+                } else {
+                    s.albedo = mix(wood, wood * 1.25, i.color.a * hands);
+                }
+            } else if (i.aux > 4.5) {
+                // enamel on steel: dull with dust, chipped and rusty on its hoops and rims
+                let blot = 0.5 * fbm2(q.xz * 21.0 + q.y * 17.0, 4) + 0.5 * fbm2(q.zy * 74.0 + q.x * 57.0, 3);
+                let chip = smoothstep(0.56, 0.62, blot + 0.30 * i.color.a);
+                let runs = fbm2(vec2f(atan2(q.z, q.x) * 14.0, q.y * 2.2), 3);
+                s.albedo = base * (0.78 + 0.40 * hands);
+                s.albedo = mix(s.albedo, s.albedo * vec3f(0.55, 0.50, 0.45), smoothstep(0.52, 0.80, runs) * 0.7);
+                s.albedo = mix(s.albedo, vec3f(0.115, 0.048, 0.022) * (0.6 + 0.9 * vnoise(q.zy * 210.0 + q.x * 170.0)), chip);
+                s.rough = mix(0.42 + 0.22 * hands, 0.88, chip);
+                s.spec = 0.8;
             } else if (i.aux > 3.5) {
                 // rust: dark scale, orange where it is fresh, pits, bare iron on rubbed edges
                 let blot = 0.45 * fbm2(q.xz * 34.0 + q.y * 27.0, 4) + 0.55 * fbm2(q.zy * 95.0 + q.x * 71.0, 3);
@@ -2230,10 +2326,38 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.n = normalize(n + vec3f(sway.x, 0.0, sway.y) * 0.012);
         }
         case 21u: { // concrete
-            let c = fbm2(uv * 2.0, 4);
-            let pores = step(0.92, vnoise(uv * 40.0));
-            s.albedo = base * (0.8 + 0.3 * c) * (1.0 - 0.3 * pores);
-            s.rough = 0.9;
+            // seen flat from the side it faces most
+            let an = abs(n);
+            var q = p.xz;
+            if (an.x > an.y && an.x > an.z) { q = p.zy; } else if (an.z > an.y) { q = p.xy; }
+            let px = max(length(gx), length(gy));
+            let cloud = fbm2(q * 0.9 + 3.0, 4);
+            let damp = fbm2(q * vec2f(3.1, 2.3) + 11.0, 4);
+            // sand and cement between the grains, gone where a pixel is wider than they are
+            let sand = (vnoise(q * 620.0) - 0.5) * (1.0 - smoothstep(0.0006, 0.0022, px));
+            let grit = (vnoise(q * 190.0) - 0.5) * (1.0 - smoothstep(0.002, 0.007, px));
+            // bubbles that stood against the form: few, round, of all sizes, with a lit lower lip
+            var hole = 0.0;
+            var lip = 0.0;
+            for (var k = 0; k < 2; k++) {
+                let many = select(17.0, 46.0, k == 1);
+                let cell = floor(q * many);
+                let h = hash12(cell + 7.0 * f32(k));
+                let r = (0.05 + 0.20 * fract(h * 57.0)) * step(0.80, h);
+                let o = fract(q * many) - vec2f(0.3 + 0.4 * fract(h * 131.0), 0.3 + 0.4 * fract(h * 211.0));
+                let soft = max(px * many, 0.02);
+                let show = 1.0 - smoothstep(0.25, 0.8, px * many);
+                hole = max(hole, (1.0 - smoothstep(r - soft, r + 0.2 * soft, length(o))) * step(0.01, r) * show);
+                lip = max(lip, (1.0 - smoothstep(0.0, 0.05, abs(length(o) - r - 0.03))) * step(0.01, r) * smoothstep(0.0, r, -o.y) * show * 0.5);
+            }
+            // a hair crack here and there
+            let vein = abs(fbm2(q * 1.3 + 0.12 * fbm2(q * 9.0, 2) + 31.0, 3) - 0.5);
+            let crack = (1.0 - smoothstep(0.0008, 0.0030 + px * 1.5, vein)) * smoothstep(0.52, 0.66, fbm2(q * 0.55 + 71.0, 2)) * (1.0 - smoothstep(0.004, 0.02, px));
+            s.albedo = base * (0.80 + 0.36 * cloud) * (1.0 + 0.30 * sand + 0.22 * grit);
+            s.albedo = mix(s.albedo, s.albedo * vec3f(0.70, 0.68, 0.64), smoothstep(0.50, 0.78, damp) * 0.75);
+            s.albedo *= (1.0 - 0.62 * hole) * (1.0 + 0.16 * lip) * (1.0 - 0.45 * crack);
+            s.ao *= 1.0 - 0.5 * hole;
+            s.rough = 0.86 - 0.14 * smoothstep(0.45, 0.7, cloud) + 0.10 * hole;
         }
         default: {}
     }

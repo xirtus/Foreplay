@@ -609,6 +609,13 @@ impl Plan {
                 on = (d, f.bone);
             }
         }
+        // A brush that hangs beside the hocks does not pull at them, nor they at it.
+        let hind = |id: usize| self.legs[2..].iter().any(|l| [l.lower, l.cannon, l.foot].contains(&id));
+        if hind(on.1) {
+            pull[bone::TAIL] = 0.0;
+        } else if on.1 == bone::TAIL {
+            pull.iter_mut().enumerate().filter(|(id, _)| hind(*id)).for_each(|(_, p)| *p = 0.0);
+        }
         // How far a place lies under the jaw, on the throat of a cat: 0 to 1.
         let throat = if cat {
             let b = self.bones[bone::HEAD];

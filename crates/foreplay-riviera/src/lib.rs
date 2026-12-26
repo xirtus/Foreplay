@@ -32,6 +32,7 @@ pub mod rampart;
 pub mod sculpt;
 pub mod sea_door;
 pub mod spire;
+pub mod station;
 pub mod street;
 pub mod terrace;
 pub mod tube;

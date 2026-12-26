@@ -5,8 +5,13 @@
 //! [`GLYPHS`] below. At start the strokes are rasterised into a signed
 //! distance atlas, so the same 39 KB texture draws crisp text at any size,
 //! with any weight, and gives the drop shadow for free. No third-party font
+//! The shapes of `play/screen.rs` (bars, dials, strokes) are drawn here too, each as one quad
+//! whose edge the shader works out.
+//!
+//! No third-party font
 //! data is involved (licence-clean, part of this GPL-3.0 crate).
 
+use super::screen::{Align, Mark, Shape};
 use super::{HudRect, HudText};
 use bevy_math::Vec2;
 
@@ -19,7 +24,7 @@ use bevy_math::Vec2;
 /// - `Acxcyrxrya0a1`: elliptical arc, centre (cx, cy), radii (rx, ry), from
 ///   angle a0 to a1, angles in steps of 45 degrees offset by 4 (4 = 0 deg = +x,
 ///   6 = 90 deg = up, 2 = -90 deg, 0 = -180 deg, c = 360 deg); a1 < a0 runs clockwise.
-const GLYPHS: [&str; 94] = [
+const GLYPHS: [&str; 94 + MORE.len()] = [
     "5f57 5354",                                  // !
     "3f3c 7f7c",                                  // "
     "3f33 7f73 1b9b 1797",                        // #
@@ -114,7 +119,27 @@ const GLYPHS: [&str; 94] = [
     "5f51",                                       // |
     "3f5f5b79575333",                             // }
     "2a4b6a8b",                                   // ~
+    "5959",                                       // ·
+    "5858 4857 5767 6758",                        // •
+    "2b85 8b25",                                  // ×
+    "17449e",                                     // ✓
+    "08a8",                                       // —
+    "1898",                                       // –
+    "7f5c",                                       // ’
+    "A5d2208",                                    // °
 ];
+
+/// What we write besides ASCII, in the order of the glyphs after `~`.
+const MORE: [char; 8] = ['·', '•', '×', '✓', '—', '–', '’', '°'];
+
+/// Place of `c` in [`GLYPHS`], if we have it.
+fn glyph_index(c: char) -> Option<usize> {
+    let code = c as usize;
+    if (33..=126).contains(&code) {
+        return Some(code - 33);
+    }
+    MORE.iter().position(|m| *m == c).map(|k| 94 + k)
+}
 
 /// Font units per em (the line box: descender 0 to cap 15 plus a unit of leading).
 const EM: f32 = 16.0;
@@ -129,21 +154,17 @@ const DIST_RANGE: f32 = 12.0;
 const CELL_W: u32 = 40;
 const CELL_H: u32 = 64;
 const COLS: u32 = 16;
-const ROWS: u32 = 6;
+const ROWS: u32 = 7;
 
 fn hex(c: u8) -> f32 {
     (c as char).to_digit(16).unwrap_or(0) as f32
 }
 
 /// Line segments of glyph `c` in font units (y up), or `None` for a space or
-/// a character outside printable ASCII.
+/// a character we have no strokes for.
 pub fn glyph_segments(c: char) -> Option<Vec<[Vec2; 2]>> {
-    let code = c as u32;
-    if !(33..=126).contains(&code) {
-        return None;
-    }
     let mut segs = Vec::new();
-    for tok in GLYPHS[(code - 33) as usize].split_whitespace() {
+    for tok in GLYPHS[glyph_index(c)?].split_whitespace() {
         let b = tok.as_bytes();
         let pts: Vec<Vec2> = if b[0] == b'A' {
             let (cx, cy, rx, ry) = (hex(b[1]), hex(b[2]), hex(b[3]), hex(b[4]));
@@ -216,9 +237,8 @@ struct GlyphInfo {
 pub fn build_atlas() -> (Vec<u8>, u32, u32) {
     let (w, h) = (CELL_W * COLS, CELL_H * ROWS);
     let mut px = vec![0u8; (w * h) as usize];
-    for code in 33u32..=126 {
-        let cell = code - 33;
-        let segs = glyph_segments(char::from_u32(code).unwrap_or(' ')).unwrap_or_default();
+    for (cell, c) in (0u32..).zip(('!'..='~').chain(MORE)) {
+        let segs = glyph_segments(c).unwrap_or_default();
         let (x0, _) = ink_x(&segs);
         let (ox, oy) = ((cell % COLS) * CELL_W, (cell / COLS) * CELL_H);
         for j in 0..CELL_H {
@@ -244,10 +264,37 @@ struct HudVertex {
     uv: [f32; 2],
     color: [f32; 4],
     /// x: 0 = solid rect, 1 = glyph; y: stroke half width (units); z: extra softness (units).
+    /// Shapes measure in pixels from their middle (`uv`): 2 = box (half size, rounding),
+    /// 3 = bow (radius, half width), 4 = stroke (to x, to y, half width).
     params: [f32; 4],
+    /// Shapes: box (edge width, 0, softness), bow (middle angle, half angle, softness), stroke (0, 0, softness).
+    more: [f32; 4],
 }
 
-const HUD_ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4];
+const HUD_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
+
+type Quad<'a> = dyn FnMut(f32, f32, f32, f32, [f32; 2], [f32; 2], [f32; 4], [f32; 4], [f32; 4]) + 'a;
+
+/// Extent (pixels from its place) and shader numbers of a shape that is not text.
+fn shape_params(s: &Shape, pt: f32) -> (Vec2, Vec2, [f32; 4], [f32; 2]) {
+    match *s {
+        Shape::Box { half, round, line } => {
+            let h = half * pt;
+            (-h, h, [2.0, h.x, h.y, (round * pt).min(h.min_element())], [line * pt * 0.5, 0.0])
+        }
+        Shape::Arc { radius, width, from, to } => {
+            // no thinner than a pixel, or it breaks up
+            let (r, w) = (radius * pt, (width * pt * 0.5).max(0.5));
+            let e = Vec2::splat(r + w);
+            (-e, e, [3.0, r, w, 0.0], [(from + to) * 0.5, (to - from) * 0.5])
+        }
+        Shape::Line { by, width } => {
+            let (b, w) = (by * pt, (width * pt * 0.5).max(0.5));
+            (b.min(Vec2::ZERO) - Vec2::splat(w), b.max(Vec2::ZERO) + Vec2::splat(w), [4.0, b.x, b.y, w], [0.0; 2])
+        }
+        Shape::Text { .. } => (Vec2::ZERO, Vec2::ZERO, [0.0; 4], [0.0; 2]),
+    }
+}
 
 /// Draws [`HudRect`]s and [`HudText`] on a colour target.
 pub struct HudRenderer {
@@ -306,10 +353,11 @@ impl HudRenderer {
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("hud"), source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/hud.wgsl").into()) });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("hud"), bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
-        let glyphs = (33u32..=126)
-            .map(|code| {
-                let (adv, lsb) = glyph_metrics(char::from_u32(code).unwrap_or(' '));
-                GlyphInfo { cell: code - 33, adv, lsb }
+        let glyphs = (0u32..)
+            .zip(('!'..='~').chain(MORE))
+            .map(|(cell, c)| {
+                let (adv, lsb) = glyph_metrics(c);
+                GlyphInfo { cell, adv, lsb }
             })
             .collect();
         Self { module, layout, pipelines: Default::default(), bind_group, vb: None, glyphs, atlas_size: (w as f32, h as f32) }
@@ -342,7 +390,7 @@ impl HudRenderer {
     }
 
     /// Build the triangle list for the rects, then each text's shadow and fill.
-    fn build(&self, w: u32, h: u32, srgb_target: bool, rects: &[HudRect], texts: &[HudText]) -> Vec<HudVertex> {
+    fn build(&self, w: u32, h: u32, srgb_target: bool, rects: &[HudRect], texts: &[HudText], marks: &[Mark]) -> Vec<HudVertex> {
         let (wf, hf) = (w as f32, h as f32);
         // HUD colours are display (sRGB) values; an sRGB target re-encodes, so feed it linear
         let col = |c: [f32; 4]| {
@@ -355,7 +403,7 @@ impl HudRenderer {
         };
         let clip = |x: f32, y: f32| [x / wf * 2.0 - 1.0, 1.0 - y / hf * 2.0];
         let mut v = Vec::new();
-        let mut quad = |x0: f32, y0: f32, x1: f32, y1: f32, uv0: [f32; 2], uv1: [f32; 2], color: [f32; 4], params: [f32; 4]| {
+        let mut quad = |x0: f32, y0: f32, x1: f32, y1: f32, uv0: [f32; 2], uv1: [f32; 2], color: [f32; 4], params: [f32; 4], more: [f32; 4]| {
             let c = [
                 (clip(x0, y0), [uv0[0], uv0[1]]),
                 (clip(x1, y0), [uv1[0], uv0[1]]),
@@ -363,55 +411,82 @@ impl HudRenderer {
                 (clip(x0, y1), [uv0[0], uv1[1]]),
             ];
             for k in [0, 1, 2, 0, 2, 3] {
-                v.push(HudVertex { pos: c[k].0, uv: c[k].1, color, params });
+                v.push(HudVertex { pos: c[k].0, uv: c[k].1, color, params, more });
             }
         };
         for r in rects {
             let (x0, y0) = (r.pos.x * wf, r.pos.y * hf);
-            quad(x0, y0, x0 + r.size.x * wf, y0 + r.size.y * hf, [0.0; 2], [0.0; 2], col(r.rgba), [0.0; 4]);
+            quad(x0, y0, x0 + r.size.x * wf, y0 + r.size.y * hf, [0.0; 2], [0.0; 2], col(r.rgba), [0.0; 4], [0.0; 4]);
         }
         let (aw, ah) = self.atlas_size;
-        for t in texts {
-            let u = t.size_px / EM; // screen px per font unit
+        let write = |quad: &mut Quad, x: f32, y: f32, size_px: f32, rgba: [f32; 4], shade: f32, text: &str| {
+            let u = size_px / EM; // screen px per font unit
             let s = u / PX_PER_UNIT; // screen px per atlas px
-            let shadow_off = (t.size_px * 0.06).max(1.0);
+            let shadow_off = (size_px * 0.06).max(1.0);
             // weight: bolder when small so thin strokes survive
-            let hw = if t.size_px < 18.0 { 0.95 } else { 0.8 };
+            let hw = if size_px < 18.0 { 0.95 } else { 0.8 };
             for pass in 0..2 {
                 let (off, color, params) = if pass == 0 {
-                    (shadow_off, [0.0, 0.0, 0.0, t.rgba[3] * 0.75], [1.0, hw + 0.55, 0.9, 0.0])
+                    (shadow_off, [0.0, 0.0, 0.0, rgba[3] * shade], [1.0, hw + 0.55, 0.9, 0.0])
                 } else {
-                    (0.0, col(t.rgba), [1.0, hw, 0.0, 0.0])
+                    (0.0, col(rgba), [1.0, hw, 0.0, 0.0])
                 };
-                let mut pen_y = t.pos.y * hf + off;
-                for line in t.text.lines() {
-                    let mut pen_x = t.pos.x * wf + off;
+                let mut pen_y = y + off;
+                for line in text.lines() {
+                    let mut pen_x = x + off;
                     for ch in line.chars() {
-                        let code = ch as u32;
-                        if !(33..=126).contains(&code) {
+                        let Some(k) = glyph_index(ch) else {
                             pen_x += SPACE_ADV * u;
                             continue;
-                        }
-                        let g = &self.glyphs[(code - 33) as usize];
+                        };
+                        let g = &self.glyphs[k];
                         let (cx, cy) = ((g.cell % COLS) * CELL_W, (g.cell / COLS) * CELL_H);
                         let x0 = pen_x + g.lsb * u - MARGIN * s;
                         let y0 = pen_y - MARGIN * s;
                         let uv0 = [cx as f32 / aw, cy as f32 / ah];
                         let uv1 = [(cx + CELL_W) as f32 / aw, (cy + CELL_H) as f32 / ah];
-                        quad(x0, y0, x0 + CELL_W as f32 * s, y0 + CELL_H as f32 * s, uv0, uv1, color, params);
+                        quad(x0, y0, x0 + CELL_W as f32 * s, y0 + CELL_H as f32 * s, uv0, uv1, color, params, [0.0; 4]);
                         pen_x += g.adv * u;
                     }
-                    pen_y += t.size_px * 1.2;
+                    pen_y += size_px * 1.2;
                 }
+            }
+        };
+        // these were laid out on a screen 900 high
+        for t in texts {
+            write(&mut quad, t.pos.x * wf, t.pos.y * hf, t.size_px * hf / 900.0, t.rgba, 0.75, &t.text);
+        }
+        let pt = hf / 1080.0;
+        for m in marks {
+            let at = m.anchor * Vec2::new(wf, hf) + m.at * pt;
+            if let Shape::Text { text, size, align } = &m.shape {
+                let size = size * pt;
+                let back = match align {
+                    Align::Left => 0.0,
+                    Align::Centre => 0.5,
+                    Align::Right => 1.0,
+                };
+                // the last letter's gap is no part of its ink
+                let w = text_width(text, size) - TRACKING * size / EM;
+                write(&mut quad, at.x - w * back, at.y - size * 7.0 / EM, size, m.rgba, m.shade, text);
+                continue;
+            }
+            let (lo, hi, params, more) = shape_params(&m.shape, pt);
+            for (soft, rgba) in [(3.5 * pt, [0.0, 0.0, 0.0, m.rgba[3] * m.shade]), (0.0, col(m.rgba))] {
+                if rgba[3] <= 0.0 {
+                    continue;
+                }
+                let (lo, hi) = (lo - Vec2::splat(1.5 + soft), hi + Vec2::splat(1.5 + soft));
+                quad(at.x + lo.x, at.y + lo.y, at.x + hi.x, at.y + hi.y, lo.into(), hi.into(), rgba, params, [more[0], more[1], soft, 0.0]);
             }
         }
         v
     }
 
-    /// Draw `rects` then `texts` onto `target` (`w` x `h`, loaded, alpha blended).
+    /// Draw `rects`, `texts`, then `marks` onto `target` (`w` x `h`, loaded, alpha blended).
     #[allow(clippy::too_many_arguments)]
-    pub fn encode(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, format: wgpu::TextureFormat, w: u32, h: u32, rects: &[HudRect], texts: &[HudText]) {
-        let verts = self.build(w, h, format.is_srgb(), rects, texts);
+    pub fn encode(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, format: wgpu::TextureFormat, w: u32, h: u32, rects: &[HudRect], texts: &[HudText], marks: &[Mark]) {
+        let verts = self.build(w, h, format.is_srgb(), rects, texts, marks);
         if verts.is_empty() {
             return;
         }

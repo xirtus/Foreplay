@@ -38,6 +38,7 @@ pub mod weapons;
 use crate::layout::Layout;
 use crate::mesh::Mesh;
 use crate::play::causal::ImpulseKind;
+use crate::play::screen::*;
 use crate::play::{DynDraw, HudText, PlayInput, TexturedDraw};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use enemies::{Enemy, EnemyAct, EnemyKind, Minds, PlayerView};
@@ -1141,119 +1142,110 @@ impl Combat {
         lines.enumerate().map(|(k, text)| HudText { pos: Vec2::new(0.025, 0.30 + 0.03 * k as f32), size_px: 14.0, rgba: [1.0, 0.92, 0.7, 0.9], text }).collect()
     }
 
-    /// HUD: crosshair, hit marker, ammo, health / stamina, lock-on, warnings.
-    pub fn hud(&self, first_person: bool) -> Vec<HudText> {
-        let mut h = Vec::new();
-        let white = [0.95, 0.95, 0.92, 0.9];
-        let txt = |pos: Vec2, size: f32, rgba: [f32; 4], s: String| HudText { pos, size_px: size, rgba, text: s };
-        let c = Vec2::new(0.5, 0.5);
+    /// The player's display: aim, hits, ammunition, who is locked on, warnings, and life and breath. Not `armed`: only the last two.
+    pub fn show(&self, s: &mut Screen, first_person: bool, armed: bool) {
         if self.player.hp <= 0.0 {
-            h.push(txt(Vec2::new(0.5, 0.42), 48.0, [0.9, 0.15, 0.1, 1.0], "DOWN".into()));
-            return h;
+            s.fill(MIDDLE, Vec2::new(-4000.0, -70.0), Vec2::new(8000.0, 110.0), 0.0, faded(NIGHT, 1.2));
+            s.text(MIDDLE, Vec2::new(0.0, -15.0), 62.0, Align::Centre, EMBER, "You are down");
+            return;
         }
-        // crosshair: four ticks spread by the gun's current cone
+        let v = self.vitals();
+        s.vitals(v.health / v.max_health, v.stamina / v.max_stamina);
+        if !armed {
+            return;
+        }
         if let Some(g) = self.current_gun() {
             let ads = g.ctl.ads_alpha;
             if ads < 0.85 || !first_person {
+                // the gap follows the gun's cone at this moment
                 let spread = g.ctl.current_spread_deg(&Gun::stance(self.body.speed, self.body.grounded, false, false));
-                let gap = 0.006 + spread * 0.0045;
-                let a = [1.0, 1.0, 1.0, 0.85 * (1.0 - ads)];
-                h.push(txt(c + Vec2::new(-gap, 0.0), 18.0, a, "-".into()));
-                h.push(txt(c + Vec2::new(gap, 0.0), 18.0, a, "-".into()));
-                h.push(txt(c + Vec2::new(0.0, -gap * 1.7), 18.0, a, "'".into()));
-                h.push(txt(c + Vec2::new(0.0, gap * 1.7), 18.0, a, ".".into()));
-                h.push(txt(c, 10.0, a, "·".into()));
+                s.crosshair(7.0 + spread * 7.5, 1.0 - ads);
             }
-            let mag = g.ctl.total_loaded_rounds();
-            let cap = g.ctl.spec.magazine_capacity;
-            let low = mag * 4 <= cap;
-            let col = if low { [1.0, 0.45, 0.25, 0.95] } else { white };
-            h.push(txt(Vec2::new(0.9, 0.9), 34.0, col, format!("{mag}")));
-            h.push(txt(Vec2::new(0.945, 0.905), 18.0, white, format!("/ {}", g.ctl.reserve_ammo)));
-            h.push(txt(Vec2::new(0.9, 0.95), 15.0, white, format!("{}  {:?}", self.weapon.label(), g.ctl.fire_mode)));
+            let (mag, cap) = (g.ctl.total_loaded_rounds() as usize, g.ctl.spec.magazine_capacity as usize);
+            let shots = match format!("{:?}", g.ctl.fire_mode).as_str() {
+                "Auto" | "Automatic" | "FullAuto" => 5,
+                "Burst" => 3,
+                _ => 1,
+            };
+            s.ammo(self.weapon.label(), mag, cap, g.ctl.reserve_ammo as usize, shots);
             if g.ctl.is_reloading() {
-                h.push(txt(Vec2::new(0.5, 0.6), 18.0, white, "RELOADING".into()));
+                s.text(MIDDLE, Vec2::new(0.0, 96.0), 22.0, Align::Centre, PAPER, "Reloading");
             } else if mag == 0 {
-                h.push(txt(Vec2::new(0.5, 0.6), 18.0, [1.0, 0.4, 0.2, 0.95], "RELOAD [R]".into()));
+                s.key(MIDDLE, Vec2::new(0.0, 100.0), "R", "Reload", 1.0);
             }
         } else {
-            h.push(txt(Vec2::new(0.9, 0.95), 15.0, white, self.weapon.label().into()));
+            s.text(RIGHT_LOW, Vec2::new(-MARGIN, -MARGIN), 22.0, Align::Right, QUIET, self.weapon.label());
             if !first_person {
-                h.push(txt(c, 10.0, [1.0, 1.0, 1.0, 0.5], "·".into()));
+                s.dot(MIDDLE, Vec2::ZERO, 2.0, faded(PAPER, 0.6));
             }
             if self.guarding {
                 let p = self.player.posture.current / self.player.posture.max;
-                h.push(txt(Vec2::new(0.5, 0.62), 15.0, white, format!("GUARD {}", bar(1.0 - p as f32, 10))));
+                s.bar(MIDDLE, Vec2::new(-80.0, 120.0), Vec2::new(160.0, 6.0), 1.0 - p as f32, if p > 0.75 { EMBER } else { PAPER });
             }
         }
         if let Some((m, tm)) = self.marker {
             if m == Marker::Parry {
-                h.push(txt(Vec2::new(0.5, 0.44), 22.0, [0.5, 0.9, 1.0, 1.0], "PARRY".into()));
+                s.ring(MIDDLE, Vec2::ZERO, 34.0 + 90.0 * (0.4 - tm).max(0.0), 4.0, faded(SEA, tm * 4.0));
+                s.text(MIDDLE, Vec2::new(0.0, -70.0), 28.0, Align::Centre, faded(SEA, tm * 4.0), "Parry");
             } else {
-                // four diagonal ticks around the crosshair that punch out and
-                // settle: white hit, gold critical / headshot, red kill
+                // punch out and settle: white hit, gold critical, red kill
                 let dur = if m == Marker::Kill { 0.45 } else { 0.22 };
                 let k = (tm / dur).clamp(0.0, 1.0);
-                let punch = 1.0 + 0.7 * k * k;
-                let (col, size) = match m {
-                    Marker::Crit => ([1.0, 0.85, 0.2, 0.95 * k.sqrt()], 20.0),
-                    Marker::Kill => ([1.0, 0.18, 0.12, k.sqrt()], 26.0),
-                    _ => ([1.0, 1.0, 1.0, 0.9 * k.sqrt()], 17.0),
+                let (c, long) = match m {
+                    Marker::Crit => (GOLD, 13.0),
+                    Marker::Kill => (EMBER, 17.0),
+                    _ => ([1.0; 4], 10.0),
                 };
-                let g = 0.014 * punch * if m == Marker::Kill { 1.3 } else { 1.0 };
-                for (dx, dy, ch) in [(-1.0, -1.0, "\\"), (1.0, -1.0, "/"), (-1.0, 1.0, "/"), (1.0, 1.0, "\\")] {
-                    h.push(txt(c + Vec2::new(dx * g, dy * g * 1.75), size * punch.sqrt(), col, ch.into()));
-                }
+                s.hit(13.0 + 9.0 * k * k, long, faded(c, k.sqrt()));
             }
         }
         if self.kill_confirm.0 > 0.0 {
             let k = (self.kill_confirm.0 / 0.4).min(1.0);
-            let s = match self.kill_confirm.1 {
-                0 | 1 => "ELIMINATED".to_string(),
-                2 => "DOUBLE KILL".to_string(),
-                3 => "TRIPLE KILL".to_string(),
-                n => format!("ELIMINATED x{n}"),
+            let t = match self.kill_confirm.1 {
+                0 | 1 => "Eliminated".to_string(),
+                2 => "Double".to_string(),
+                3 => "Triple".to_string(),
+                n => format!("Eliminated × {n}"),
             };
-            h.push(txt(Vec2::new(0.5, 0.58), 17.0, [1.0, 0.3, 0.2, 0.95 * k], s));
+            s.text(MIDDLE, Vec2::new(0.0, 80.0), 26.0, Align::Centre, faded(EMBER, k), t);
         }
         if self.telegraph > 0.0 {
-            h.push(txt(Vec2::new(0.5, 0.38), 30.0, [1.0, 0.3, 0.1, self.telegraph / 0.6], "!".into()));
+            // a blow is coming: a ring that closes
+            let k = (self.telegraph / 0.6).clamp(0.0, 1.0);
+            s.ring(MIDDLE, Vec2::ZERO, 40.0 + 110.0 * k, 5.0, faded(EMBER, 1.2 - k));
         }
         if let Some(i) = self.lock {
             let e = &self.enemies[i];
             let d = e.center().distance(self.body.pos);
-            let post = e.duel.posture.current / e.duel.posture.max;
             let name = if e.kind == EnemyKind::Drone { "Drone" } else { "Raider" };
-            h.push(txt(Vec2::new(0.5, 0.08), 16.0, white, format!("[ {name}  {d:.0} m ]  {}", bar((e.duel.hp / e.duel.max_hp) as f32, 12))));
+            s.text(TOP, Vec2::new(-150.0, MARGIN), 23.0, Align::Left, PAPER, name);
+            s.text(TOP, Vec2::new(150.0, MARGIN), 20.0, Align::Right, QUIET, format!("{d:.0} m"));
+            s.bar(TOP, Vec2::new(-150.0, MARGIN + 20.0), Vec2::new(300.0, 8.0), (e.duel.hp / e.duel.max_hp) as f32, EMBER);
             if e.kind == EnemyKind::Raider {
-                let col = if e.duel.posture.is_posture_broken() { [1.0, 0.8, 0.2, 1.0] } else { white };
-                h.push(txt(Vec2::new(0.5, 0.115), 13.0, col, if e.duel.posture.is_posture_broken() { "OPEN - strike!".into() } else { format!("posture {}", bar(post as f32, 12)) }));
+                if e.duel.posture.is_posture_broken() {
+                    s.text(TOP, Vec2::new(0.0, MARGIN + 50.0), 22.0, Align::Centre, GOLD, "Open, strike!");
+                } else {
+                    let p = (e.duel.posture.current / e.duel.posture.max) as f32;
+                    s.bar(TOP, Vec2::new(-150.0, MARGIN + 35.0), Vec2::new(300.0, 4.0), p, GOLD);
+                }
             }
         }
-        // health / stamina, bottom left
-        let v = self.vitals();
-        let hcol = if v.health < 30.0 { [1.0, 0.3, 0.2, 0.95] } else { white };
-        h.push(txt(Vec2::new(0.1, 0.9), 16.0, hcol, format!("HEALTH  {}  {:.0}", bar(v.health / v.max_health, 16), v.health)));
-        h.push(txt(Vec2::new(0.1, 0.94), 14.0, [0.8, 0.9, 0.7, 0.85], format!("STAMINA {}", bar(v.stamina / v.max_stamina, 16))));
-        // damage direction arrows
         let f = Vec3::new(self.dir.x, 0.0, self.dir.z).normalize_or(Vec3::Z);
-        let r = Vec3::new(f.z, 0.0, -f.x);
+        let r = Vec3::new(-f.z, 0.0, f.x);
         for (d, tm) in &self.damage_dirs {
-            let a = Vec2::new(d.dot(r), d.dot(f)).normalize_or(Vec2::Y);
-            h.push(txt(c + Vec2::new(-a.x * 0.09, -a.y * 0.14), 26.0, [1.0, 0.15, 0.1, (tm / 1.2).min(1.0)], "◆".into()));
+            s.blow(d.dot(r).atan2(d.dot(f)), (tm / 0.8).min(1.0));
         }
-        for (i, (s, tm)) in self.feed.iter().enumerate() {
-            h.push(txt(Vec2::new(0.88, 0.1 + i as f32 * 0.035), 15.0, [1.0, 0.9, 0.8, tm.min(1.0)], s.clone()));
+        for (i, (t, tm)) in self.feed.iter().enumerate() {
+            s.text(RIGHT_TOP, Vec2::new(-MARGIN, MARGIN + 48.0 + 32.0 * i as f32), 21.0, Align::Right, faded(PAPER, tm.min(1.0)), t.clone());
         }
-        // target range scoreboard when near the lookout
+        // the shooting range keeps score
         if self.body.pos.distance(self.range.stand) < 60.0 {
-            let mut s = format!("RANGE  hits {}  ", self.range.total_hits);
+            let mut t = format!("Hits {}", self.range.total_hits);
             for p in &self.range.plates {
-                s.push_str(&format!("{:.0}m:{} ", p.distance, p.hits));
+                t.push_str(&format!("   {:.0} m: {}", p.distance, p.hits));
             }
-            h.push(txt(Vec2::new(0.5, 0.03), 14.0, white, s));
+            s.text(TOP, Vec2::new(0.0, MARGIN), 22.0, Align::Centre, PAPER, t);
         }
-        h
     }
 }
 
@@ -1266,11 +1258,6 @@ fn sway_amp(w: WeaponKind) -> f32 {
         WeaponKind::Shotgun => 0.0016,
         _ => 0.0013,
     }
-}
-
-fn bar(f: f32, n: usize) -> String {
-    let k = ((f.clamp(0.0, 1.0)) * n as f32).round() as usize;
-    format!("{}{}", "█".repeat(k), "░".repeat(n - k))
 }
 
 #[cfg(test)]

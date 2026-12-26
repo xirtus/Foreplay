@@ -334,7 +334,7 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
     let mean = (end - start) / ((poses.len() - 1) as f32 * 10.0 * dt).max(dt);
     said("walked");
     let mut rng = Rng(7);
-    let worn = crate::moving::Worn::new(&plan, &poses.iter().step_by(24).collect::<Vec<_>>(), number("HAIRS", 700_000.0) as usize, false, &mut rng);
+    let worn = crate::moving::Worn::new(&plan, &poses.iter().step_by(24).collect::<Vec<_>>(), number("HAIRS", 700_000.0) as usize, &mut rng);
     let body = &worn.body;
     tuck(&mut inside.flesh, body, 0.0016);
     tuck(&mut inside.organs, body, 0.010);
@@ -370,7 +370,7 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
         let gone = [0, 1, 2, 3].map(|k| [n[7 + 2 * k] + base.z, n[8 + 2 * k] + base.z]);
         let posed = worn.skin(pose);
         let (mut hair, mut eyes) = (Vec::new(), Vec::new());
-        for mut t in worn.at(pose) {
+        for mut t in worn.at(pose, 0.0) {
             match t.kind {
                 beast::HAIR => hair.push(t),
                 crate::eye::SIGHT => eyes.push(t),
@@ -432,6 +432,8 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
             layer(&inside.organs, Tissue::CutMuscle, slab(3)),
             layer(&inside.flesh, Tissue::CutMuscle, bare),
         ];
+        // Vessels run so near the skin that a stretched leg would show them through it.
+        scene.peels[3].only = Gone::Slab { way, from: skin_a, to: skin_b };
         scene.rings.clear();
         if let Some([x, y, z, r @ ..]) = n.get(17..25) {
             // A round lens: each layer has a smaller hole in it than the one above.

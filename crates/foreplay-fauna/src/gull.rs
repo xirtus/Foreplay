@@ -455,4 +455,5 @@ pub static WESTERN: Kind = Kind {
         ..Face::PLAIN
     },
     flipper: None,
+    fowl: None,
 };

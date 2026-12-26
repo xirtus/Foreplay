@@ -1,6 +1,6 @@
 //! Look at an animal without a graphics card.
 //!
-//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie|rise [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|clay|muscles|bones|organs|game40000]`
+//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie|rise|sit|howl|wash [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|clay|muscles|bones|organs|game40000]`
 //! `clay` is bare and grey: a coat hides what is wrong with a shape.
 
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -947,7 +947,7 @@ fn main() {
     }
     // `gape`: a cat with its jaws wide open.
     let gapes = what == "gape";
-    let plan = if gapes { plan.with_jaws() } else { plan };
+    let plan = if gapes || matches!(what.as_str(), "curl" | "wash" | "stretch") { plan.with_jaws().with_lids() } else { plan };
     let plan = if std::env::var_os("STIFF").is_some() { plan } else { plan.with_toes() };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
     // Nose and lids are lost there as well, where a head is seen from close by.
@@ -1008,6 +1008,7 @@ fn main() {
         "creep" => (0.7, Head::Look(vec3(0.0, 0.5, 40.0))),
         "wait" | "pounce" => (0.0, Head::Look(vec3(0.0, 0.5, 8.0))),
         "leap" => (7.0, Head::Easy),
+        "howl" => (0.0, Head::Howl),
         "alert" => (0.0, Head::Look(vec3(4.0, 1.0, 5.0))),
         _ => (0.0, Head::Easy),
     };
@@ -1065,6 +1066,32 @@ fn main() {
         walker.settle();
         walker.step(0.005, &want, ground);
     }
+    if what == "stretch" {
+        walker = Walker::new(&plan, Vec3::ZERO, 0.0);
+        walker.step(0.005, &Intent::STAND, ground);
+        assert!(walker.stretch(), "{who} does not stretch");
+        // `AT=2.4`: that many seconds into it.
+        let at: f32 = std::env::var("AT").map_or(0.0, |s| s.parse().expect("AT is a number"));
+        for _ in 0..(at / 0.005) as usize {
+            walker.step(0.005, &want, ground);
+        }
+    }
+    if what == "curl" {
+        walker.asleep();
+        for _ in 0..200 {
+            walker.step(0.005, &want, ground);
+        }
+    }
+    if matches!(what.as_str(), "sit" | "howl" | "wash") {
+        if frames == 1 || what != "sit" {
+            walker.seated();
+        }
+        assert!(walker.sit(true), "{who} does not sit");
+        assert!(walker.washes(what == "wash"), "{who} does not wash");
+        for _ in 0..if frames == 1 || what != "sit" { 600 } else { 0 } {
+            walker.step(0.005, &want, ground);
+        }
+    }
     if what == "rise" {
         walker.settle();
         for _ in 0..600 {
@@ -1073,7 +1100,7 @@ fn main() {
         walker.rest(false);
     }
     // Lying down and getting up take as long as they take.
-    let mut takes = frames as f32;
+    let mut takes = if what == "wash" { 6.0 } else if what == "stretch" { 6.4 } else { frames as f32 };
     if frames > 1 && matches!(what.as_str(), "lie" | "rise") {
         let (mut first, to) = (walker.clone(), if lies { 1.0 } else { 0.0 });
         takes = 0.0;
@@ -1111,6 +1138,12 @@ fn main() {
         // The camera goes round with an animal that turns.
         let turned = Quat::from_rotation_y(walker.yaw);
         let mut camera = match view.as_str() {
+            // From the open side of the ring, and from above.
+            "front" if what == "curl" => {
+                let side = if plan.seed % 2 == 0 { 1.0 } else { -1.0 };
+                let c = c - Vec3::Y * 0.45 * k;
+                Camera::new(c + vec3(3.2 * side, 1.7, 0.6) * k, c, 2.3)
+            }
             "front" => Camera::new(c + vec3(1.7, 0.35, 3.6) * k, c, 1.9),
             // From so far that nothing is foreshortened, to lay over a photograph.
             "flat" => Camera::new(c + vec3(16.0, 0.0, 0.0) * k, c, 8.0),

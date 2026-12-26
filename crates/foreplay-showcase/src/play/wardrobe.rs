@@ -293,7 +293,7 @@ mod tests {
                 // beside that piece, not through it.
                 let ends: Vec<HashSet<u32>> = sewn[..2].iter().map(|d| {
                     let mut sides = std::collections::HashMap::new();
-                    for t in d.tris {
+                    for t in d.tris.iter() {
                         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                             *sides.entry((a.min(b), a.max(b))).or_insert(0) += 1;
                         }

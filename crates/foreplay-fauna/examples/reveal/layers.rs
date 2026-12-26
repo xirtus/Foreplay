@@ -170,7 +170,7 @@ impl Inside {
         let all = get(&file).unwrap_or_else(|| {
             let t0 = std::time::Instant::now();
             // Its guts settle in a whole belly.
-            let how = Opening { bites: vec![], gone: vec![], dragged: vec![], down: Vec3::NEG_Y, scraps: 0.0, ribs: 0.0, age: 0.0, cell };
+            let how = Opening { bites: vec![], gone: vec![], dragged: vec![], down: Vec3::NEG_Y, scraps: 0.0, ribs: 0.0, age: 0.0, just: false, cell };
             let mut layers = plan.unlaced(&how, &|p: Vec3| p.y).layers;
             layers.retain(|l| matches!(l.stuff, Stuff::Gut | Stuff::Colon | Stuff::Veil));
             layers.extend(plan.flayed(cell));

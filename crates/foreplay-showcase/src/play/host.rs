@@ -26,6 +26,7 @@ use super::app::{DynRes, InputState, TICK};
 use super::game::IslandGame;
 use super::Game;
 use crate::launch::{island_game, play_scene, project_options, LaunchOptions, PluginGate};
+use crate::draw_aside::{Drawer, Frame, Lent};
 use crate::late_look::{LateLook, LateMouse, Taken};
 use crate::show::{Picture, Shower};
 use crate::render::Renderer;
@@ -47,8 +48,11 @@ pub struct HostSession {
     #[allow(dead_code)]
     scene: Arc<Scene>,
     game: PluginGate<IslandGame>,
-    renderer: Renderer,
-    shower: Option<Shower>,
+    renderer: Lent<Renderer>,
+    /// Records a frame while the game works out the next, and that frame.
+    drawer: Option<Drawer>,
+    next: Option<Frame>,
+    shower: Option<Arc<Shower>>,
     input: InputState,
     opts: LaunchOptions,
     dynres: DynRes,
@@ -59,8 +63,9 @@ pub struct HostSession {
     fps_ema: f32,
     image: image::RgbaImage,
     /// Pointer position of the last motion the host passed on, see [`Self::late_pointer`].
-    /// What the last frame's game steps and its people and things took, ms.
-    game_ms: [f32; 2],
+    /// What the last frame's game steps, its people and things, and waiting for the frame before to
+    /// be recorded took, ms.
+    game_ms: [f32; 3],
     late_base: Option<Vec2>,
 }
 
@@ -129,7 +134,9 @@ impl HostSession {
         Ok(Self {
             scene,
             game,
-            renderer,
+            renderer: Lent::new(renderer),
+            drawer: None,
+            next: None,
             shower: None,
             input,
             opts,
@@ -141,7 +148,7 @@ impl HostSession {
             fps_ema: 60.0,
             image: image::RgbaImage::new(1, 1),
             late_base: None,
-            game_ms: [0.0; 2],
+            game_ms: [0.0; 3],
         })
     }
 
@@ -177,10 +184,21 @@ impl HostSession {
     /// Dynamic resolution looks at the GPU's time from now on. `show` is not called any more once
     /// the session is dropped.
     ///
+    /// Each [`Self::frame`] also records the frame before while the game works out this one
+    /// ([`crate::draw_aside`]; `FP_SIDE_BY_SIDE=0`: one after the other), so the first call shows
+    /// nothing yet.
+    ///
     /// # Errors
     /// When there is no thread to be had; nothing changes then.
     pub fn show_on_thread(&mut self, show: impl FnMut(Picture<'_>) + Send + 'static) -> std::io::Result<()> {
-        self.shower = Some(Shower::start(self.renderer.device.clone(), show)?);
+        let shower = Arc::new(Shower::start(self.renderer.device.clone(), show)?);
+        if std::env::var("FP_SIDE_BY_SIDE").map_or(true, |v| v != "0") {
+            let game = &mut self.game.inner;
+            if let (Some(splats), Some(rain)) = (game.causal.painter(), game.alive.rain.painter()) {
+                self.drawer = Some(Drawer::start(splats, rain, shower.clone())?);
+            }
+        }
+        self.shower = Some(shower);
         self.image = image::RgbaImage::new(1, 1);
         Ok(())
     }
@@ -246,45 +264,69 @@ impl HostSession {
     pub fn frame(&mut self, dt: f64) -> &image::RgbaImage {
         let dt = dt.clamp(0.0, 0.25);
         self.acc += dt;
-        let mut ticks = 0;
-        steps::at(Step::Game);
-        let began = std::time::Instant::now();
-        while self.acc >= TICK && ticks < MAX_TICKS {
-            let input = self.input.take_tick();
-            self.t += TICK;
-            self.game.step_120hz(&input, self.t as f32);
-            self.acc -= TICK;
-            ticks += 1;
-        }
-        self.game_ms[0] = began.elapsed().as_secs_f32() * 1000.0;
-        if ticks == MAX_TICKS {
-            self.acc = self.acc.min(TICK);
-        }
-        let ms = dt as f32 * 1000.0;
-        if ms > 0.0 {
-            self.fps_ema += (1000.0 / ms - self.fps_ema) * 0.1;
-        }
-        let gpu = self.shower.as_ref().and_then(Shower::gpu_ms);
-        let scale = match self.opts.budget_ms {
-            Some(_) if ms > 0.0 => match gpu {
-                Some(gpu) => self.dynres.update_gpu(ms, gpu),
-                None => self.dynres.update(ms),
-            },
-            Some(_) => self.dynres.scale,
-            None => self.opts.render_scale,
+        let gpu = self.shower.as_ref().and_then(|s| s.gpu_ms());
+        // The game's part, which leaves the renderer alone.
+        let mut work = || {
+            let mut ticks = 0;
+            steps::at(Step::Game);
+            let began = std::time::Instant::now();
+            while self.acc >= TICK && ticks < MAX_TICKS {
+                let input = self.input.take_tick();
+                self.t += TICK;
+                self.game.step_120hz(&input, self.t as f32);
+                self.acc -= TICK;
+                ticks += 1;
+            }
+            self.game_ms[0] = began.elapsed().as_secs_f32() * 1000.0;
+            if ticks == MAX_TICKS {
+                self.acc = self.acc.min(TICK);
+            }
+            let ms = dt as f32 * 1000.0;
+            if ms > 0.0 {
+                self.fps_ema += (1000.0 / ms - self.fps_ema) * 0.1;
+            }
+            let scale = match self.opts.budget_ms {
+                Some(_) if ms > 0.0 => match gpu {
+                    Some(gpu) => self.dynres.update_gpu(ms, gpu),
+                    None => self.dynres.update(ms),
+                },
+                Some(_) => self.dynres.scale,
+                None => self.opts.render_scale,
+            };
+            // marks the session live: the game opens its (virtual) sound device
+            self.game.frame_stats(self.fps_ema, ms, scale);
+            let alpha = (self.acc / TICK) as f32;
+            steps::at(Step::Scene);
+            let began = std::time::Instant::now();
+            let mut frame = self.game.frame(alpha, self.t as f32);
+            self.game_ms[1] = began.elapsed().as_secs_f32() * 1000.0;
+            self.input.panel.draw(&mut frame);
+            let mouse = self.late_base.map(|base| LateMouse { base, owed: self.input.pending_look(), sensitivity: self.input.sensitivity });
+            (frame, scale, self.game.inner.late_view.zip(mouse), std::time::Instant::now())
         };
-        // marks the session live: the game opens its (virtual) sound device
-        self.game.frame_stats(self.fps_ema, ms, scale);
-        let alpha = (self.acc / TICK) as f32;
-        steps::at(Step::Scene);
-        let began = std::time::Instant::now();
-        let mut frame = self.game.frame(alpha, self.t as f32);
-        self.game_ms[1] = began.elapsed().as_secs_f32() * 1000.0;
-        self.input.panel.draw(&mut frame);
-        self.renderer.set_graphics(self.input.panel.settings);
-        let mouse = self.late_base.map(|base| LateMouse { base, owed: self.input.pending_look(), sensitivity: self.input.sensitivity });
+        let (frame, scale, late, ready) = match (&self.drawer, self.next.take()) {
+            (Some(d), Some(before)) => d.draw(&mut self.renderer, before, work),
+            _ => work(),
+        };
+        self.game_ms[2] = ready.elapsed().as_secs_f32() * 1000.0;
+        let graphics = self.input.panel.settings;
+        if self.drawer.is_some() {
+            let game = &self.game.inner;
+            self.next = Some(Frame {
+                play: frame,
+                splats: game.causal.splats_now(),
+                rain: (game.alive.rain.env, game.alive.rain.segs.clone()),
+                graphics,
+                late,
+                size: [self.width, self.height],
+                scale,
+            });
+            steps::at(Step::Host);
+            return &self.image;
+        }
+        self.renderer.set_graphics(graphics);
         if let Some(l) = &mut self.renderer.late_look {
-            l.view = self.game.inner.late_view.zip(mouse);
+            l.view = late;
         }
         let mut overlays = self.game.overlays();
         if let Some(to) = &self.shower {
@@ -313,9 +355,10 @@ impl HostSession {
         let (wait, copy) = self.renderer.last_readback_ms;
         let ([ocean, cull, falls, rest, submit, prep, hud], falls_on) = self.renderer.last_encode_ms;
         format!(
-            "ticks_ms={:.1} scene_ms={:.1} encode_ms={:.1} wait_ms={wait:.1} copy_ms={copy:.1} (submit={submit:.1} prep={prep:.1} cull={cull:.1} falls={falls:.1}{} ocean={ocean:.1} rest={rest:.1} hud={hud:.1}) rt={} sv={} up={} draws={} internal={}x{}",
+            "ticks_ms={:.1} scene_ms={:.1} draw_wait_ms={:.1} encode_ms={:.1} wait_ms={wait:.1} copy_ms={copy:.1} (submit={submit:.1} prep={prep:.1} cull={cull:.1} falls={falls:.1}{} ocean={ocean:.1} rest={rest:.1} hud={hud:.1}) rt={} sv={} up={} draws={} internal={}x{}",
             self.game_ms[0],
             self.game_ms[1],
+            self.game_ms[2],
             s.cpu_ms,
             if falls_on { "" } else { ",off" },
             self.renderer.water_rt_on() as u8,
@@ -468,7 +511,9 @@ mod tests {
         for _ in 0..3 {
             s.frame(0.0);
         }
-        println!("{} gpu={:?}", s.timing(), s.shower.as_ref().and_then(Shower::gpu_ms));
+        // the last one is only recorded with the next
+        s.frame(0.0);
+        println!("{} gpu={:?}", s.timing(), s.shower.as_ref().and_then(|s| s.gpu_ms()));
         drop(s);
         let there: Vec<_> = rx.iter().collect();
         assert_eq!(there.iter().map(|p| (p.0, p.1)).collect::<Vec<_>>(), [1, 2, 3].map(|n| (n, Some((1, 7)))));

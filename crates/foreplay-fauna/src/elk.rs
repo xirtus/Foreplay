@@ -178,7 +178,7 @@ impl Plan {
 
     fn wapiti(seed: u64, bull: bool) -> Self {
         let v = Vec3::from_array;
-        let mut plan = Self::deer(seed);
+        let mut plan = Self::doe_in_her_coat(seed);
         plan.scale(1.5 / plan.skin.size);
         plan.name = if bull { "bull elk" } else { "cow elk" };
         for f in plan.flesh.iter_mut().filter(|f| f.bone >= LEGS) {

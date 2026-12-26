@@ -582,7 +582,7 @@ impl Rng {
 /// `normal` = half-width side vector at that point (m, scaled with the
 /// instance footprint and widened with distance), `uv.x` = element index +
 /// side (0 / 1, 0.5 on the centre line), `uv.y` = position along the blade
-/// (0 root, 1 tip). Elements >= 64 are petals / flower heads.
+/// (0 root, 1 tip). Elements >= 64 are flower heads, see [`wildflower`].
 fn push(v: &mut Vec<GroundFoliageVertex>, c: Vec3, side: Vec3, u: f32, t: f32) -> u32 {
     v.push(GroundFoliageVertex { pos: c.to_array(), normal: side.to_array(), uv: [u, t] });
     (v.len() - 1) as u32
@@ -653,13 +653,13 @@ pub fn grass_tuft() -> SpeciesMesh {
     SpeciesMesh { vertices: v, indices: ix, lods }
 }
 
-/// Fern: arching pinnate fronds: a thin rachis with paired leaflets that
-/// shorten toward the tip (LOD0), fewer and broader leaflets further out.
+/// Fern: arching fronds, twice cut: a thin rachis with pairs of pinnae, longest a third of the way
+/// up, and each pinna cut into pinnules (LOD0); plain pinnae further out.
 pub fn fern() -> SpeciesMesh {
     let mut v = Vec::new();
     let mut ix = Vec::new();
     let mut lods = [(0u32, 0u32); 3];
-    for (lod, (n, segs, seed)) in [(7usize, 12usize, 21u64), (5, 6, 22), (3, 3, 23)].into_iter().enumerate() {
+    for (lod, (n, segs, seed)) in [(7usize, 17usize, 21u64), (6, 11, 22), (4, 6, 23)].into_iter().enumerate() {
         let first = ix.len() as u32;
         let mut r = Rng(seed);
         for f in 0..n {
@@ -676,51 +676,49 @@ pub fn fern() -> SpeciesMesh {
             for s in 0..=segs {
                 let t = s as f32 / segs as f32;
                 let c = at(t);
-                let w = 0.006 * (1.0 - t * 0.7);
+                let w = 0.0032 * (1.0 - t * 0.7);
                 let a2 = push(&mut v, c, -side_dir * w, id, t);
                 let b2 = push(&mut v, c, side_dir * w, id + 1.0, t);
                 if let Some((pa, pb)) = prev {
                     ix.extend_from_slice(&[pa, pb, b2, pa, b2, a2]);
                 }
                 prev = Some((a2, b2));
-                // leaflet pair along this segment (none on the bare stipe)
-                if s + 1 <= segs && t > 0.18 {
+                // a pair of pinnae along this segment (none on the bare stipe)
+                if s + 1 <= segs && t > 0.14 {
                     let t1 = (s as f32 + 1.0) / segs as f32;
                     let c1 = at(t1);
-                    let leaf = len * (0.17 * (1.0 - t).powf(0.8) + 0.02) * if lod == 0 { 1.0 } else { 1.25 };
+                    // longest a third of the way up, down to nothing at the tip
+                    let shape = ((t - 0.02) / 0.30).min(1.0).powf(0.6) * (1.0 - (t - 0.30).max(0.0) / 0.70).powf(0.85);
+                    let leaf = len * (0.23 * shape + 0.012) * r.range(0.92, 1.08);
                     let fwd = (c1 - c).normalize_or_zero();
                     for sg in [-1.0f32, 1.0] {
-                        if lod == 0 {
-                            // a real pinna: a keeled, tapering blade that curls down
-                            // toward its tip, its edges cut into alternate pinnule lobes
-                            let dir_l = (side_dir * sg * 0.85 + fwd * 0.35).normalize();
-                            let base = (c + c1) * 0.5;
-                            let half_w = (c1 - c).length() * 0.5;
-                            let lat = dir_l.cross(Vec3::Y).normalize_or_zero();
-                            let k_n = 4;
-                            let mut prev_l: Option<(u32, u32, u32)> = None;
-                            for k in 0..=k_n {
-                                let u = k as f32 / k_n as f32;
-                                let ax = base + dir_l * (leaf * u) - Vec3::Y * (leaf * (0.12 * u + 0.38 * u * u));
-                                let lobe = if k % 2 == 1 { 1.35 } else { 0.85 };
-                                let w = (half_w * (1.0 - u) * lobe).max(0.002);
-                                let keel = Vec3::Y * (w * 0.35);
-                                let tt = t + (t1 - t) * 0.5 + 0.08 * u;
-                                let qa = push(&mut v, ax + keel, Vec3::ZERO, id + 0.5, tt);
-                                let ql = push(&mut v, ax + lat * w, Vec3::ZERO, id + 0.5, tt);
-                                let qr = push(&mut v, ax - lat * w, Vec3::ZERO, id + 0.5, tt);
-                                if let Some((pa, pl, pr)) = prev_l {
-                                    ix.extend_from_slice(&[pa, pl, ql, pa, ql, qa, pa, qa, qr, pa, qr, pr]);
-                                }
-                                prev_l = Some((qa, ql, qr));
-                            }
+                        // the two of a pair stand a little apart
+                        let base = c.lerp(c1, if sg < 0.0 { 0.35 } else { 0.6 });
+                        let dir_l = (side_dir * sg * 0.92 + fwd * 0.30).normalize();
+                        let lat = (fwd - dir_l * fwd.dot(dir_l)).normalize_or_zero();
+                        let droop = r.range(0.10, 0.26);
+                        let on = |u: f32| base + dir_l * (leaf * u) - Vec3::Y * (leaf * (0.04 * u + droop * u * u));
+                        let half_w = (c1 - c).length() * [0.62, 0.55, 0.5][lod];
+                        if lod > 0 {
+                            let tt = |u: f32| t + (t1 - t) * 0.5 + 0.08 * u;
+                            let q = [(0.0, 0.0), (0.38, half_w), (0.38, -half_w), (1.0, 0.0)].map(|(u, w)| push(&mut v, on(u) + lat * w, Vec3::ZERO, id + 0.5, tt(u)));
+                            ix.extend_from_slice(&[q[0], q[2], q[1], q[1], q[2], q[3]]);
                             continue;
                         }
-                        let tip = (c + c1) * 0.5 + (side_dir * sg * 0.85 + fwd * 0.35).normalize() * leaf - Vec3::Y * leaf * 0.25;
-                        let q0 = push(&mut v, c, Vec3::ZERO, id + 0.5, t);
-                        let q1 = push(&mut v, c1, Vec3::ZERO, id + 0.5, t1);
-                        let q2 = push(&mut v, tip, Vec3::ZERO, id + 0.5, (t + t1) * 0.5 + 0.08);
-                        ix.extend_from_slice(&[q0, q1, q2]);
+                        // each cut to its rib into round-ended pinnules that lean to its tip
+                        let n = if leaf > 0.15 * len { 9 } else if leaf > 0.07 * len { 6 } else { 3 };
+                        for k in 0..n {
+                            let (u0, u1) = (k as f32 / n as f32, (k as f32 + 0.97) / n as f32);
+                            let w = half_w * (1.0 - u0.powf(1.6) * 0.86) * if k == 0 { 0.8 } else { 1.0 };
+                            let tt = t + (t1 - t) * 0.5 + 0.08 * u0;
+                            let (a, b) = (on(u0), on(u1));
+                            let lean = (b - a) * 0.45;
+                            for e in [-1.0f32, 1.0] {
+                                let out = lat * (w * e) - Vec3::Y * (w * 0.16);
+                                let q = [a, b, a.lerp(b, 0.80) + lean + out * 0.86, a.lerp(b, 0.30) + lean + out].map(|p| push(&mut v, p, Vec3::ZERO, id + 0.5, tt));
+                                ix.extend_from_slice(&[q[0], q[1], q[2], q[0], q[2], q[3]]);
+                            }
+                        }
                     }
                 }
             }
@@ -731,38 +729,69 @@ pub fn fern() -> SpeciesMesh {
     SpeciesMesh { vertices: v, indices: ix, lods }
 }
 
-/// Wildflower: a few thin stems with leaves and a flat flower head (petals = elements >= 64).
+/// Wildflowers: thin stems with leaves, and on each a head of single petals round a domed middle.
+/// A corner of a head (elements >= 64) keeps the head's place in `pos` and how far off that it
+/// lies (m) in `normal`: the shader opens it flat like a daisy, or closes it to a cup or a tuft.
 pub fn wildflower() -> SpeciesMesh {
     let mut v = Vec::new();
     let mut ix = Vec::new();
     let mut lods = [(0u32, 0u32); 3];
-    for (lod, (stems, petals, seed)) in [(3usize, 7usize, 31u64), (2, 5, 32), (1, 4, 33)].into_iter().enumerate() {
+    for (lod, (stems, petals, seed)) in [(5usize, 11usize, 31u64), (4, 6, 32), (2, 5, 33)].into_iter().enumerate() {
         let first = ix.len() as u32;
         let mut r = Rng(seed);
         for s in 0..stems {
-            let a = s as f32 * 2.1 + r.range(-0.4, 0.4);
+            let a = s as f32 * 2.399 + r.range(-0.4, 0.4);
             let dir = Vec2::new(a.cos(), a.sin());
-            let root = Vec3::new(dir.x * 0.03, 0.0, dir.y * 0.03);
-            let len = r.range(0.7, 1.0);
-            let lean = r.range(0.05, 0.25);
-            blade(&mut v, &mut ix, root, dir, lean, 0.1, len, 0.0035, if lod == 0 { 3 } else { 1 }, (s * 2) as f32, 0.3);
-            // a basal leaf
+            let off = 0.02 + 0.11 * (s as f32 / stems as f32).sqrt();
+            let root = Vec3::new(dir.x * off, 0.0, dir.y * off);
+            let len = r.range(0.55, 1.0);
+            let lean = r.range(0.05, 0.3);
+            blade(&mut v, &mut ix, root, dir, lean, 0.12, len, 0.0016, if lod == 0 { 4 } else { 1 }, (s * 2) as f32, 0.3);
+            let tip = Vec3::from(v[v.len() - 1].pos);
             if lod == 0 {
-                blade(&mut v, &mut ix, root, Vec2::new(-dir.y, dir.x), 0.9, 0.5, len * 0.32, 0.012, 2, (s * 2 + 20) as f32, 1.0);
+                // a leaf at its foot and one half way up
+                blade(&mut v, &mut ix, root, Vec2::new(-dir.y, dir.x), 0.9, 0.5, len * 0.32, 0.007, 2, (s * 2 + 20) as f32, 1.0);
+                blade(&mut v, &mut ix, root.lerp(tip, 0.45), Vec2::new(dir.y, -dir.x), 0.7, 0.7, len * 0.16, 0.0035, 1, (s * 2 + 30) as f32, 1.0);
             }
-            // flower head at the stem tip: a ring of petals around a centre
-            let tip = root + Vec3::new(dir.x, 0.0, dir.y) * (len * (lean * 0.5 + 0.05).sin() * 1.6).min(len) + Vec3::Y * len * (lean + 0.1).cos();
-            let hr = r.range(0.055, 0.08);
-            let centre = push(&mut v, tip + Vec3::Y * 0.012, Vec3::ZERO, 64.5, 1.0);
-            let a0 = r.range(0.0, 6.28);
-            let mut ring = Vec::new();
-            for k in 0..petals * 2 {
-                let pa = a0 + k as f32 * std::f32::consts::PI / petals as f32;
-                let rr = if k % 2 == 0 { hr } else { hr * 0.42 };
-                ring.push(push(&mut v, tip + Vec3::new(pa.cos() * rr, -0.01 * (k % 2) as f32, pa.sin() * rr), Vec3::ZERO, 64.0 + (k % 2) as f32, 1.0));
+            // it looks up and a little to the side its stem leans to
+            let up = Vec3::new(dir.x * r.range(0.1, 0.5), 1.0, dir.y * r.range(0.1, 0.5)).normalize();
+            let x = up.cross(Vec3::Z).normalize_or(Vec3::X);
+            let z = x.cross(up);
+            let size = r.range(0.015, 0.021) * [1.0, 1.15, 1.5][lod];
+            let core = size * 0.32;
+            let mut put = |o: Vec3, u: f32, t: f32| push(&mut v, tip, o, u, t);
+            for k in 0..petals {
+                let pa = (k as f32 + r.range(-0.18, 0.18)) * std::f32::consts::TAU / petals as f32;
+                let (out, side) = (x * pa.cos() + z * pa.sin(), z * pa.cos() - x * pa.sin());
+                let long = size * r.range(0.86, 1.08);
+                let wide = size * 2.3 / petals as f32;
+                // every other one lies a little lower, all droop at their ends
+                let low = up * size * if k % 2 == 0 { 0.02 } else { -0.05 };
+                if lod == 0 {
+                    let q = [
+                        put(out * core * 0.6 + low, 66.0, 0.0),
+                        put(out * long * 0.62 - side * wide + low + up * size * 0.09, 66.0, 0.62),
+                        put(out * long * 0.62 + side * wide + low + up * size * 0.09, 66.0, 0.62),
+                        put(out * long - side * wide * 0.52 + low, 66.0, 1.0),
+                        put(out * long + side * wide * 0.52 + low, 66.0, 1.0),
+                    ];
+                    ix.extend_from_slice(&[q[0], q[1], q[2], q[1], q[3], q[4], q[1], q[4], q[2]]);
+                } else {
+                    let q = [put(out * core * 0.4 + low, 66.0, 0.2), put(out * long - side * wide * 0.9 + low, 66.0, 0.9), put(out * long + side * wide * 0.9 + low, 66.0, 0.9)];
+                    ix.extend_from_slice(&q);
+                }
             }
-            for k in 0..ring.len() {
-                ix.extend_from_slice(&[centre, ring[k], ring[(k + 1) % ring.len()]]);
+            // the middle: a low dome
+            let n = [7usize, 4, 3][lod];
+            let top = put(up * core * 0.62, 64.0, 1.0);
+            let ring: Vec<u32> = (0..n)
+                .map(|k| {
+                    let pa = k as f32 * std::f32::consts::TAU / n as f32;
+                    put((x * pa.cos() + z * pa.sin()) * core + up * core * 0.10, 64.0, 0.0)
+                })
+                .collect();
+            for k in 0..n {
+                ix.extend_from_slice(&[top, ring[k], ring[(k + 1) % n]]);
             }
         }
         lods[lod] = (first, ix.len() as u32 - first);
@@ -771,34 +800,68 @@ pub fn wildflower() -> SpeciesMesh {
     SpeciesMesh { vertices: v, indices: ix, lods }
 }
 
-/// Pebbles: three low faceted stones (the same mesh at every LOD).
+/// Pebbles: four stones that water has rolled, each of its own shape, sunk a little in the ground.
+/// `normal` is the stone's own, for the light.
 pub fn pebbles() -> SpeciesMesh {
     let mut v = Vec::new();
     let mut ix = Vec::new();
-    let mut r = Rng(41);
-    for (c, rad, h) in [([0.0f32, 0.0], 0.11f32, 0.07f32), ([0.15, 0.07], 0.07, 0.05), ([-0.1, 0.12], 0.085, 0.055)] {
-        let top = push(&mut v, Vec3::new(c[0], h, c[1]), Vec3::ZERO, 128.5, 1.0);
-        let mut ring = Vec::new();
-        let mut mid = Vec::new();
-        for k in 0..7 {
-            let a = k as f32 * std::f32::consts::TAU / 7.0 + r.range(-0.2, 0.2);
-            let rr = rad * r.range(0.8, 1.15);
-            ring.push(push(&mut v, Vec3::new(c[0] + a.cos() * rr, -0.01, c[1] + a.sin() * rr), Vec3::ZERO, 128.0, 0.0));
-            mid.push(push(&mut v, Vec3::new(c[0] + a.cos() * rr * 0.72, h * 0.72, c[1] + a.sin() * rr * 0.72), Vec3::ZERO, 128.0, 0.6));
+    let mut lods = [(0u32, 0u32); 3];
+    // where, how long, wide and high, how it is turned
+    let stones: [([f32; 2], [f32; 3], f32, u64); 4] = [([0.0, 0.0], [0.125, 0.092, 0.060], 0.4, 41), ([0.17, 0.08], [0.078, 0.060, 0.044], 1.9, 42), ([-0.11, 0.14], [0.092, 0.075, 0.040], 2.8, 43), ([0.05, -0.15], [0.050, 0.042, 0.030], 0.9, 44)];
+    for (lod, (round, rows, n)) in [(14usize, 6usize, 4usize), (9, 4, 4), (6, 2, 3)].into_iter().enumerate() {
+        let first = ix.len() as u32;
+        for &(c, [a, b, h], turn, seed) in &stones[..n] {
+            let mut r = Rng(seed);
+            // a few broad dents and flats make it no egg
+            let dents: Vec<(Vec3, f32)> = (0..7).map(|_| (Vec3::new(r.range(-1.0, 1.0), r.range(-0.2, 1.0), r.range(-1.0, 1.0)).normalize_or(Vec3::Y), r.range(0.76, 0.93))).collect();
+            let at = |d: Vec3| {
+                let far = dents.iter().fold(1.0f32, |f, (n, cut)| {
+                    let k = d.dot(*n);
+                    // smoothly the nearer of the ball and the flat
+                    if k > 0.05 { let g = cut / k; let s = (0.5 + 0.5 * (f - g) / 0.16).clamp(0.0, 1.0); f + (g - f) * s - 0.16 * s * (1.0 - s) } else { f }
+                });
+                let q = d * far * Vec3::new(a, h, b);
+                let (s, co) = turn.sin_cos();
+                Vec3::new(c[0] + q.x * co - q.z * s, q.y + h * 0.35, c[1] + q.x * s + q.z * co)
+            };
+            let dir = |i: f32, k: f32| {
+                let (low, w) = (-0.42 + (std::f32::consts::FRAC_PI_2 + 0.42) * k, i / round as f32 * std::f32::consts::TAU);
+                Vec3::new(low.cos() * w.cos(), low.sin(), low.cos() * w.sin())
+            };
+            let base = v.len() as u32;
+            for k in 0..=rows {
+                for i in 0..round {
+                    let (i, k) = (i as f32 + 0.5 * (k % 2) as f32, k as f32 / rows as f32);
+                    let d = dir(i, k);
+                    let side = d.cross(Vec3::Y).normalize_or(Vec3::X) * 0.12;
+                    let over = side.cross(d);
+                    let n = (at((d + over).normalize()) - at((d - over).normalize())).cross(at((d + side).normalize()) - at((d - side).normalize())).normalize_or(Vec3::Y);
+                    let p = at(d);
+                    let n = if n.dot(d) < 0.0 { -n } else { n };
+                    push(&mut v, p, n, 128.5, k);
+                }
+            }
+            let round = round as u32;
+            for k in 0..rows as u32 {
+                for i in 0..round {
+                    let e = (i + 1) % round;
+                    let (p, q) = (base + k * round, base + (k + 1) * round);
+                    // rows are turned by half a step against each other
+                    if k % 2 == 0 {
+                        ix.extend_from_slice(&[p + i, q + i, p + e, p + e, q + i, q + e]);
+                    } else {
+                        ix.extend_from_slice(&[p + i, q + i, q + e, p + i, q + e, p + e]);
+                    }
+                }
+            }
         }
-        for k in 0..7 {
-            let n = (k + 1) % 7;
-            ix.extend_from_slice(&[ring[k], ring[n], mid[n], ring[k], mid[n], mid[k], mid[k], mid[n], top]);
-        }
+        lods[lod] = (first, ix.len() as u32 - first);
     }
-    let all = (0, ix.len() as u32);
     let top = v.iter().map(|q| q.pos[1]).fold(1e-4f32, f32::max);
     for q in v.iter_mut() {
-        q.pos[1] /= top;
-        q.pos[0] /= top;
-        q.pos[2] /= top;
+        q.pos = q.pos.map(|x| x / top);
     }
-    SpeciesMesh { vertices: v, indices: ix, lods: [all; 3] }
+    SpeciesMesh { vertices: v, indices: ix, lods }
 }
 
 /// Trample spheres for the renderer from the hero's feet and the wheels in

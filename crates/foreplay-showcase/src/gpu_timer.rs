@@ -96,7 +96,7 @@ impl GpuTimer {
     }
 
     /// The previous frame's spans, `total=ms between=ms name=ms ...`, where `between` is what lies
-    /// between the frame before and this one: uploads, the copy to the CPU, or nothing to do (read once a newer
+    /// between the frame before and this one: small writes, or nothing to do (read once a newer
     /// frame is submitted, so this never waits on the frame in flight).
     pub fn read(&self, device: &wgpu::Device) -> Option<String> {
         let mut slots = self.slots.lock().expect("timer slots");

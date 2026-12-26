@@ -128,6 +128,9 @@ pub mod mat {
     /// Feathers, horn and skin of a bird (`play/birds.rs`), in its own colours; colour alpha = how
     /// rough; aux = 1 thin, lets light through, 2 its eye.
     pub const PLUMAGE: u32 = 46;
+    /// Hair and eyes of animals (play/beasts.rs): `aux` 0 skin with short hair (`uv.y` its length), 1 a
+    /// lock that stands off it (`uv` along and across), from 10 on an eye.
+    pub const COAT: u32 = 47;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

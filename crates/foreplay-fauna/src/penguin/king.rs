@@ -480,6 +480,7 @@ pub static KING: Kind = Kind {
         deep: 0.745,
         ..Face::PLAIN
     },
+    fowl: None,
     flipper: Some(&Flipper {
         root: vec2(368.0, 1.0),
         line: BLADE,

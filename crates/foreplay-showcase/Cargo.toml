@@ -58,6 +58,7 @@ foreplay-skin = { path = "../foreplay-skin" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-ai = { path = "../foreplay-ai" }
 foreplay-eris = { path = "../foreplay-eris" }
+foreplay-eyes = { path = "../foreplay-eyes" }
 foreplay-assets = { path = "../foreplay-assets" }
 foreplay-tryst = { path = "../foreplay-tryst" }
 tessera_scatter = { package = "foreplay-tessera-scatter", path = "../foreplay-tessera-scatter" }
@@ -65,7 +66,6 @@ iguazu = { package = "foreplay-iguazu", path = "../foreplay-iguazu" }
 gltf = { workspace = true }
 
 [dev-dependencies]
-foreplay-eyes = { path = "../foreplay-eyes" }
 foreplay-powder = { path = "../foreplay-powder" }
 foreplay-snow = { path = "../foreplay-snow" }
 # Snow and ice for photographs.

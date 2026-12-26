@@ -208,7 +208,7 @@ pub fn lay(all: &mut Vec<Tri>, wet: impl Fn(&Tri) -> [f32; 2], rng: &mut Rng) ->
         let area = 0.5 * n.length();
         let n = n.normalize_or(Vec3::Y);
         let n = if n.dot(t.c[0].n) < 0.0 { -n } else { n };
-        let mut spot = |rng: &mut Rng| {
+        let spot = |rng: &mut Rng| {
             let (mut u, mut v) = (rng.next(), rng.next());
             if u + v > 1.0 {
                 (u, v) = (1.0 - u, 1.0 - v);

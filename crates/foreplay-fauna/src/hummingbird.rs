@@ -636,6 +636,10 @@ pub fn grow(kind: Kind) -> Body {
     for v in &mut all.vertices {
         v.pos /= MM;
     }
+    for e in &mut all.eyes {
+        e.at /= MM;
+        e.radius /= MM;
+    }
     all
 }
 
