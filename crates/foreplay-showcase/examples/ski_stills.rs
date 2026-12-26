@@ -291,6 +291,7 @@ impl Run {
         }
         let (slope, skis, speed) = match scene {
             "groomed" => (Slope::groomed(14.5), Skis::PISTE, 12.0),
+            "carve" => (Slope::groomed(num("FALL", 20.0)), Skis::PISTE, num("FAST", 17.0)),
             "moguls" => (Slope::moguls(28.0), Skis::MOGUL, 6.0),
             "drop" => (Slope { cliff: Some([12.0, num("CLIFF", 5.0)]), ..Slope::new(num("FALL", 34.0), 2.6, num("RHO", 70.0)) }, Skis::POWDER, 8.5),
             "jump" => (Slope { kicker: Some(Kicker::booter(0.0, 9.0)), ..Slope::new(num("FALL", 28.0), 1.2, num("RHO", 220.0)) }, Skis::MOGUL, num("FAST", 6.0)),
@@ -345,6 +346,8 @@ impl Run {
         let wish = match self.scene.as_str() {
             _ if self.pilot.is_some() => self.pilot.as_mut().expect("a pilot").step(DT, s),
             "groomed" => Wish { turn: (t * TAU / 3.0).cos(), ..Wish::default() },
+            // Laid over as far as the edges hold.
+            "carve" => Wish { turn: num("OVER", 1.7) * (2.5 * (t * TAU / num("BEAT", 4.4)).cos()).clamp(-1.0, 1.0), ..Wish::default() },
             "moguls" => Moguls::FIELD.ride(s, Moguls::FIELD.line(0.1), 7.5, 0.0),
             "fall" => Wish::default(),
             "jump" => Wish { turn: if t > 4.0 { ((t - 4.0) * TAU / 1.8).sin() } else { 0.0 }, pop: if s.air > 0.0 || s.at.z > 9.4 { 0.0 } else if s.at.z + 0.12 * s.velocity.z > 9.0 { 1.0 } else if s.at.z > 5.0 { 0.33 } else { 0.0 }, ..Wish::default() },
@@ -587,7 +590,7 @@ fn main() {
     let plain = std::env::var("PLAIN").is_ok();
     let who: usize = std::env::var("AS").ok().and_then(|x| x.parse().ok()).unwrap_or(0);
     // `CREW=3`: that many of the cast on one run.
-    let mut crew: Vec<Who> = (who..who + num_env("CREW", 1.0) as usize).map(|k| Who::new(&LOOKS[k % LOOKS.len()], if scene == "groomed" { Skis::PISTE } else if scene == "moguls" { Skis::MOGUL } else { Skis::POWDER })).collect();
+    let mut crew: Vec<Who> = (who..who + num_env("CREW", 1.0) as usize).map(|k| Who::new(&LOOKS[k % LOOKS.len()], if scene == "groomed" || scene == "carve" { Skis::PISTE } else if scene == "moguls" { Skis::MOGUL } else { Skis::POWDER })).collect();
     let mut run = Run::new(&scene, &crew);
     let clock = std::time::Instant::now();
     let last = t + (frames - 1) as f32 * gap;
@@ -718,7 +721,7 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
             }
         }
     }
-    let groomed = f32::from(u8::from(run.scene == "groomed"));
+    let groomed = f32::from(u8::from(run.scene == "groomed" || run.scene == "carve"));
     let grid: Vec<(Vec3, Vec3)> = all
         .iter()
         .enumerate()

@@ -65,7 +65,7 @@ fn way(t: f32) -> [f32; 5] {
 
 /// A leg to its ankle with the knee on the side of `front`. The knee is a hinge: thigh and shin turn about one axis,
 /// also when the thigh itself points to the front.
-fn bend(one: &One, leg: [usize; 3], ankle: Vec3, front: Vec3, g: &mut Globals) {
+pub(crate) fn bend(one: &One, leg: [usize; 3], ankle: Vec3, front: Vec3, g: &mut Globals) {
     let sk = &one.build.sk;
     let (a, b) = (sk.offsets[leg[1]].length(), sk.offsets[leg[2]].length());
     let to = ankle - g.pos[leg[0]];

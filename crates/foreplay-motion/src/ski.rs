@@ -478,7 +478,7 @@ impl Downhill {
         *at += *speed * dt;
         let mut top = shoulder + heading * *at * size;
         // Free, the pole trails back and out; in a tuck it lies under the arm.
-        let trail = Vec3::new(0.20 * s, -0.62, -0.30 - 0.45 * (fast / 9.0).min(1.0)).lerp(Vec3::new(0.10 * s, -0.12, -1.0), tuck);
+        let trail = Vec3::new((0.20 + 0.25 * self.soars.big) * s, -0.62, 0.40 * self.soars.big - 0.30 - 0.45 * (fast / 9.0).min(1.0)).lerp(Vec3::new(0.10 * s, -0.12, -1.0), tuck);
         let mut down = (heading * trail).normalize();
         let mut set = false;
         // The hand holds the shaft a little under its top.
@@ -514,12 +514,19 @@ impl Downhill {
             let lifts = (0.6 * (snow(tip.x, tip.z) + 0.02 - tip.y)).clamp(0.0, 0.12 * size) * (1.0 - air) * (1.0 - 4.0 * self.soars.big).max(0.0) * (1.0 - w);
             self.lifts[k] += (lifts - self.lifts[k]) * near(if lifts > self.lifts[k] { 9.0 } else { 20.0 });
             top.y += self.lifts[k];
-            // It never goes through the snow.
-            for _ in 0..3 {
+            // It never goes through the snow, but into soft snow on the way to its spot.
+            let into = if self.plant[k].is_some() { w * (ride.sunk / 0.15).clamp(0.0, 1.0) } else { 0.0 };
+            // Not where the ground is about to end.
+            let firm = (1.0 - self.soars.big) * (1.0 - air) * (-ride.flight[0] / 0.2).clamp(0.0, 1.0);
+            for n in 0..4 {
                 let tip = top + down * long;
-                let deep = snow(tip.x, tip.z) + 0.02 - tip.y;
+                let deep = (snow(tip.x, tip.z) + 0.02 - tip.y) * (1.0 - into);
                 if deep > 0.0 {
-                    down = (down * long + Vec3::Y * deep + heading * Vec3::new(0.0, 0.0, -0.3 * deep)).normalize();
+                    // Out of a steep bank the pole swings aside and back, not up; what is left then goes up.
+                    let steep = |to: Vec3| ((snow(tip.x + to.x, tip.z + to.z) - snow(tip.x - to.x, tip.z - to.z)) / 0.2).clamp(-0.8, 0.8) * firm;
+                    let out = Vec3::new(-steep(Vec3::X * 0.1), 1.0, -steep(Vec3::Z * 0.1)).normalize();
+                    let out = if n < 3 { out * out.y - heading * Vec3::Z * 0.3 } else { Vec3::Y };
+                    down = (down * long + out * deep).normalize();
                 }
             }
         }
@@ -550,6 +557,20 @@ impl Downhill {
             .map(|i| (self.one.rules.pain(&now.body, *i), self.one.build.sk.names[*i].clone()))
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .unwrap_or_default()
+    }
+
+    /// `share` of how it was before, joint by joint, with the feet still in their boots.
+    pub fn fade(&self, now: &mut Skiing, was: &Skiing, share: f32) {
+        now.fade(&self.one.build, was, share);
+        let size = self.one.build.size;
+        for (leg, Ski { at, turn }) in self.one.joints.legs.into_iter().zip(now.skis) {
+            let g = &mut now.body;
+            let [hip, knee, ankle] = leg.map(|j| g.pos[j]);
+            let boot = at + turn * Vec3::new(0.0, STACK + ANKLE * size, -0.03 * size);
+            let foot = g.rot[leg[2]];
+            crate::rise::bend(&self.one, leg, boot, knee - hip.lerp(ankle, 0.5), g);
+            self.one.set(leg[2], foot, g);
+        }
     }
 
     /// How far each ankle is from where its boot holds it, and each wrist from its pole.
