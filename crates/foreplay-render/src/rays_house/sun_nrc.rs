@@ -7,12 +7,12 @@
 //!    MLP learns genuine bounce transport instead of identity (`out ≈ hash[0]`).
 //! 2. **Live Time-of-Day (`sun_dir`) & `sun_time_bake` Factoring:** Conditions on normalized
 //!    `(sun_dir, view_dir, normal, roughness, static_sun_vis, sky_vis)` alongside 4-level world
-//!    hash features (`24` inputs total). Static sharp sun shadows stay exact at **0 rays/frame**
-//!    via [`super::sun_time_bake::StaticSunBake`], freeing 100% of neural capacity for smooth
-//!    multi-bounce color bleed and indirect warmth across dawn → noon → dusk.
-//! 3. **FP32 Master Adam + FP16 Inference Export (`11.6 KiB`):** Keeps Adam moments `(m, v)` and
+//!    hash features and bounded pos sin/cos (`30` inputs total). Static sharp sun shadows stay
+//!    exact at **0 rays/frame** via [`super::sun_time_bake::StaticSunBake`], freeing 100% of neural
+//!    capacity for smooth multi-bounce color bleed and indirect warmth across dawn → noon → dusk.
+//! 3. **FP32 Master Adam + FP16 Inference Export (`12.4 KiB`):** Keeps Adam moments `(m, v)` and
 //!    master weights in `f32` (preventing FP16 update underflow where `|lr * g| < 5e-4` rounds
-//!    to zero) while packing inference weights into `f16x2` (`5,955` params = `11,912 B`, fits
+//!    to zero) while packing inference weights into `f16x2` (`6,339` params = `12,680 B`, fits
 //!    inside `16 KiB` workgroup SRAM on Apple Metal, Vulkan, DX12, and WebGPU).
 //! 4. **Smooth `log1p(HDR)` Loss & Sun-Jump Hash Decay:** Eliminates dead-ReLU output neurons
 //!    and firefly gradient spikes; automatically decays stale hash buckets when the sun direction
@@ -22,8 +22,13 @@
 
 use bevy_math::Vec3;
 use bytemuck::{Pod, Zeroable};
+use wgpu::util::DeviceExt;
 
 use crate::arbor_nanite_gpu::{pack_f16x2, unpack_f16x2};
+use crate::gpu_scratch::{
+    copy_mapped_pod_into, create_readback_buffer, create_storage_init_buffer, encode_compute_pass,
+    map_and_wait_read_buffers,
+};
 
 /// Input dimension: `12` (4-level hash RGB) + `6` (world pos sin/cos) + `3` (`sun_dir`)
 /// + `3` (`view_dir`) + `3` (`normal`) + `1` (`roughness`) + `1` (`static_sun_vis`) + `1` (`sky_vis`).
@@ -86,6 +91,22 @@ pub struct SunNrcSample {
 }
 
 const _: () = assert!(std::mem::size_of::<SunNrcSample>() == 80);
+
+/// One inference query for `WGSL_SUN_NRC_INFER` (`64 B`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct SunNrcQuery {
+    /// `xyz` = world position, `w` = linear depth (`< 0` skips inference and outputs zero).
+    pub pos_depth: [f32; 4],
+    /// `xyz` = shading normal, `w` = roughness `[0.02, 1.0]`.
+    pub normal_roughness: [f32; 4],
+    /// `xyz` = view direction (toward camera), `w` = `static_sun_vis` from `sun_time_bake`.
+    pub view_sun_vis: [f32; 4],
+    /// `x` = `sky_vis` from `sun_time_bake`, `yzw` = reserved.
+    pub sky_vis_pad: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<SunNrcQuery>() == 64);
 
 /// Fast deterministic spatial hash matching WGSL `sun_nrc_hash_idx`.
 #[inline]
@@ -669,6 +690,916 @@ fn main(
 }
 "#;
 
+/// Default pre-allocated sample capacity for [`SunNrcGpuRunner`] (`80 KiB`).
+pub const SUN_NRC_GPU_DEFAULT_MAX_SAMPLES: usize = 1024;
+/// Default pre-allocated query capacity for [`SunNrcGpuRunner`] (`256 KiB`).
+pub const SUN_NRC_GPU_DEFAULT_MAX_QUERIES: usize = 4096;
+
+/// WGSL on-GPU training shader for `Sun-NRC v2`:
+/// - `cs_grad_accum`: reads frozen `hash_read` (zero target leakage) + `weights_f32` + `samples`,
+///   runs forward + `log1p` Huber backprop per sample, accumulates clamped `Q12` fixed-point
+///   gradients into a storage buffer (`grads_q12: array<atomic<i32>>`) — works within strict
+///   `16 KiB` workgroup SRAM limits across Metal, Vulkan, DX12, and WebGPU!
+/// - `cs_adam_and_pack`: one thread per `f16x2` weight word updates FP32 Adam master state
+///   `(weights_f32, adam_mv)`, clears `grads_q12`, and packs `weights_fp16` in-VRAM.
+///
+/// Uses `7` storage buffers total (`<= 8` WebGPU default `maxStorageBuffersPerShaderStage`).
+pub const WGSL_SUN_NRC_TRAIN: &str = r#"
+struct SunNrcUniforms {
+    counts: vec4<u32>,
+    sun_dir_decay: vec4<f32>,
+    adam_params: vec4<f32>,
+    misc: vec4<f32>,
+};
+
+struct SunNrcSample {
+    pos_weight: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    view_sun_vis: vec4<f32>,
+    target_sky_vis: vec4<f32>,
+    sun_dir: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: SunNrcUniforms;
+@group(0) @binding(1) var<storage, read> hash_read: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> samples: array<SunNrcSample>;
+@group(0) @binding(3) var<storage, read_write> weights_f32: array<f32>;
+@group(0) @binding(4) var<storage, read_write> adam_mv: array<vec2<f32>>;
+@group(0) @binding(5) var<storage, read_write> grads_q12: array<atomic<i32>>;
+@group(0) @binding(6) var<storage, read_write> weights_fp16: array<u32>;
+// [0] = active_count, [1] = loss_q12, [2] = last_active_count, [3] = last_loss_q12
+@group(0) @binding(7) var<storage, read_write> stats: array<atomic<i32>>;
+
+const IN_DIM: u32 = 30u;
+const H1_DIM: u32 = 64u;
+const H2_DIM: u32 = 64u;
+const W1_OFF: u32 = 0u;
+const B1_OFF: u32 = 1920u;
+const W2_OFF: u32 = 1984u;
+const B2_OFF: u32 = 6080u;
+const W3_OFF: u32 = 6144u;
+const B3_OFF: u32 = 6336u;
+const TOTAL_PARAMS: u32 = 6339u;
+const TOTAL_WORDS: u32 = 3170u;
+const LEAKY: f32 = 0.05;
+const Q12_SCALE: f32 = 4096.0;
+const Q12_CLAMP: f32 = 16.0;
+
+fn norm_or(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let l2 = dot(v, v);
+    return select(fallback, v * inverseSqrt(l2), l2 > 1e-12);
+}
+
+fn hash_idx(pos: vec3<f32>, cell_size: f32, level: u32, cap: u32) -> u32 {
+    let inv = 1.0 / max(cell_size, 0.05);
+    let ix = i32(floor(pos.x * inv));
+    let iy = i32(floor(pos.y * inv));
+    let iz = i32(floor(pos.z * inv));
+    let h = (bitcast<u32>(ix) * 73856093u)
+          ^ (bitcast<u32>(iy) * 19349663u)
+          ^ (bitcast<u32>(iz) * 83492791u)
+          ^ (level * 0x9E3779B9u);
+    return h & (cap - 1u);
+}
+
+fn add_grad(idx: u32, g: f32) {
+    let q = i32(round(clamp(g, -Q12_CLAMP, Q12_CLAMP) * Q12_SCALE));
+    if (q != 0) {
+        atomicAdd(&grads_q12[idx], q);
+    }
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_grad_accum(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let si = gid.x;
+    if (si >= u.counts.x) { return; }
+    let s = samples[si];
+    if (s.pos_weight.w <= 0.0) { return; }
+
+    let cap = max(u.counts.y, 64u);
+    let max_hdr = max(u.misc.z, 1.0);
+    let hash_decay = u.misc.w;
+    let pos = s.pos_weight.xyz;
+    let sd_now = norm_or(u.sun_dir_decay.xyz, vec3<f32>(0.0, 1.0, 0.0));
+    let s_sun = norm_or(s.sun_dir.xyz, sd_now);
+    let hash_conf = clamp((dot(sd_now, s_sun) - 0.85) / 0.15, 0.0, 1.0);
+
+    var cs = array<f32, 4>(0.25, 0.75, 2.25, 6.75);
+    var x: array<f32, 30>;
+    for (var lvl: u32 = 0u; lvl < 4u; lvl = lvl + 1u) {
+        let c = hash_read[lvl * cap + hash_idx(pos, cs[lvl], lvl, cap)] * hash_decay;
+        x[lvl * 3u]      = log(1.0 + clamp(c.x, 0.0, max_hdr)) * hash_conf;
+        x[lvl * 3u + 1u] = log(1.0 + clamp(c.y, 0.0, max_hdr)) * hash_conf;
+        x[lvl * 3u + 2u] = log(1.0 + clamp(c.z, 0.0, max_hdr)) * hash_conf;
+    }
+    x[12] = sin(pos.x * 0.65);
+    x[13] = sin(pos.y * 0.65);
+    x[14] = sin(pos.z * 0.65);
+    x[15] = cos(pos.x * 0.65);
+    x[16] = cos(pos.y * 0.65);
+    x[17] = cos(pos.z * 0.65);
+    let vd = norm_or(s.view_sun_vis.xyz, vec3<f32>(0.0, 0.0, 1.0));
+    let nd = norm_or(s.normal_roughness.xyz, vec3<f32>(0.0, 1.0, 0.0));
+    x[18] = s_sun.x; x[19] = s_sun.y; x[20] = s_sun.z;
+    x[21] = vd.x;    x[22] = vd.y;    x[23] = vd.z;
+    x[24] = nd.x;    x[25] = nd.y;    x[26] = nd.z;
+    x[27] = clamp(s.normal_roughness.w, 0.02, 1.0);
+    x[28] = clamp(s.view_sun_vis.w, 0.0, 1.0);
+    x[29] = clamp(s.target_sky_vis.w, 0.0, 1.0);
+
+    var h1: array<f32, 64>;
+    for (var j: u32 = 0u; j < H1_DIM; j = j + 1u) {
+        var acc = weights_f32[B1_OFF + j];
+        let row = W1_OFF + j * IN_DIM;
+        for (var i: u32 = 0u; i < IN_DIM; i = i + 1u) {
+            acc = acc + x[i] * weights_f32[row + i];
+        }
+        h1[j] = select(acc * LEAKY, acc, acc >= 0.0);
+    }
+
+    var h2: array<f32, 64>;
+    for (var j: u32 = 0u; j < H2_DIM; j = j + 1u) {
+        var acc = weights_f32[B2_OFF + j];
+        let row = W2_OFF + j * H1_DIM;
+        for (var i: u32 = 0u; i < H1_DIM; i = i + 1u) {
+            acc = acc + h1[i] * weights_f32[row + i];
+        }
+        h2[j] = select(acc * LEAKY, acc, acc >= 0.0);
+    }
+
+    var log_out = vec3<f32>(0.0);
+    for (var k: u32 = 0u; k < 3u; k = k + 1u) {
+        var acc = weights_f32[B3_OFF + k];
+        let row = W3_OFF + k * H2_DIM;
+        for (var i: u32 = 0u; i < H2_DIM; i = i + 1u) {
+            acc = acc + h2[i] * weights_f32[row + i];
+        }
+        log_out[k] = acc;
+    }
+
+    let tgt_lin = clamp(s.target_sky_vis.xyz, vec3<f32>(0.0), vec3<f32>(max_hdr));
+    let w = clamp(s.pos_weight.w, 0.05, 4.0);
+    let huber_d = 0.5;
+    var d_out = vec3<f32>(0.0);
+    var loss_sample = 0.0;
+    for (var k: u32 = 0u; k < 3u; k = k + 1u) {
+        let err = log_out[k] - log(1.0 + tgt_lin[k]);
+        let abs_e = abs(err);
+        let g_k = select(huber_d * sign(err), err, abs_e <= huber_d);
+        loss_sample = loss_sample + select(
+            huber_d * (abs_e - 0.5 * huber_d),
+            0.5 * err * err,
+            abs_e <= huber_d,
+        );
+        d_out[k] = clamp(g_k * w, -2.5, 2.5);
+    }
+
+    atomicAdd(&stats[0], 1);
+    atomicAdd(&stats[1], i32(round(clamp(loss_sample, 0.0, Q12_CLAMP) * Q12_SCALE)));
+
+    var d_h2: array<f32, 64>;
+    for (var i: u32 = 0u; i < H2_DIM; i = i + 1u) {
+        d_h2[i] = 0.0;
+    }
+    for (var k: u32 = 0u; k < 3u; k = k + 1u) {
+        let dk = d_out[k];
+        add_grad(B3_OFF + k, dk);
+        let row = W3_OFF + k * H2_DIM;
+        for (var i: u32 = 0u; i < H2_DIM; i = i + 1u) {
+            add_grad(row + i, dk * h2[i]);
+            d_h2[i] = d_h2[i] + dk * weights_f32[row + i];
+        }
+    }
+
+    var d_h1: array<f32, 64>;
+    for (var i: u32 = 0u; i < H1_DIM; i = i + 1u) {
+        d_h1[i] = 0.0;
+    }
+    for (var j: u32 = 0u; j < H2_DIM; j = j + 1u) {
+        let dz2 = d_h2[j] * select(LEAKY, 1.0, h2[j] >= 0.0);
+        add_grad(B2_OFF + j, dz2);
+        let row = W2_OFF + j * H1_DIM;
+        for (var i: u32 = 0u; i < H1_DIM; i = i + 1u) {
+            add_grad(row + i, dz2 * h1[i]);
+            d_h1[i] = d_h1[i] + dz2 * weights_f32[row + i];
+        }
+    }
+
+    for (var j: u32 = 0u; j < H1_DIM; j = j + 1u) {
+        let dz1 = d_h1[j] * select(LEAKY, 1.0, h1[j] >= 0.0);
+        add_grad(B1_OFF + j, dz1);
+        let row = W1_OFF + j * IN_DIM;
+        for (var i: u32 = 0u; i < IN_DIM; i = i + 1u) {
+            add_grad(row + i, dz1 * x[i]);
+        }
+    }
+}
+
+fn adam_update_one(
+    idx: u32,
+    active_cnt: i32,
+    inv_n: f32,
+    lr: f32,
+    beta1: f32,
+    beta2: f32,
+    eps: f32,
+    bc1: f32,
+    bc2: f32,
+    wd: f32,
+) -> f32 {
+    let g_q = atomicExchange(&grads_q12[idx], 0);
+    var w = weights_f32[idx];
+    if (active_cnt > 0) {
+        let g = (f32(g_q) / Q12_SCALE) * inv_n + wd * w;
+        let mv = adam_mv[idx];
+        let m = beta1 * mv.x + (1.0 - beta1) * g;
+        let v = beta2 * mv.y + (1.0 - beta2) * g * g;
+        adam_mv[idx] = vec2<f32>(m, v);
+        let step = lr * (m / bc1) / (sqrt(v / bc2) + eps);
+        w = clamp(w - step, -6.0, 6.0);
+        weights_f32[idx] = w;
+    }
+    return w;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_adam_and_pack(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let wi = gid.x;
+    if (wi >= TOTAL_WORDS) { return; }
+    let active_cnt = atomicLoad(&stats[0]);
+    let inv_n = 1.0 / max(f32(active_cnt), 1.0);
+    let t = max(f32(u.counts.z), 1.0);
+    let lr = u.adam_params.x;
+    let beta1 = u.adam_params.y;
+    let beta2 = u.adam_params.z;
+    let eps = u.adam_params.w;
+    let bc1 = max(1.0 - pow(beta1, t), 1e-6);
+    let bc2 = max(1.0 - pow(beta2, t), 1e-6);
+    let wd = u.misc.x;
+
+    let i0 = wi * 2u;
+    let i1 = i0 + 1u;
+    let w0 = adam_update_one(i0, active_cnt, inv_n, lr, beta1, beta2, eps, bc1, bc2, wd);
+    var w1 = 0.0;
+    if (i1 < TOTAL_PARAMS) {
+        w1 = adam_update_one(i1, active_cnt, inv_n, lr, beta1, beta2, eps, bc1, bc2, wd);
+    }
+    weights_fp16[wi] = pack2x16float(vec2<f32>(w0, w1));
+}
+"#;
+
+/// WGSL double-buffered hash snapshot update for `Sun-NRC v2`:
+/// - `cs_hash_copy`: parallel decay-copy `hash_write[i] = hash_read[i] * sun_decay`.
+/// - `cs_hash_deposit`: 4 disjoint per-level threads deposit sample targets into `hash_write`
+///   deterministically (zero races, zero atomics), then snapshot and clear `stats[0..2]`.
+pub const WGSL_SUN_NRC_HASH_UPDATE: &str = r#"
+struct SunNrcUniforms {
+    counts: vec4<u32>,
+    sun_dir_decay: vec4<f32>,
+    adam_params: vec4<f32>,
+    misc: vec4<f32>,
+};
+
+struct SunNrcSample {
+    pos_weight: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    view_sun_vis: vec4<f32>,
+    target_sky_vis: vec4<f32>,
+    sun_dir: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: SunNrcUniforms;
+@group(0) @binding(1) var<storage, read> hash_read: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> hash_write: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> samples: array<SunNrcSample>;
+@group(0) @binding(4) var<storage, read_write> stats: array<atomic<i32>>;
+
+fn hash_idx(pos: vec3<f32>, cell_size: f32, level: u32, cap: u32) -> u32 {
+    let inv = 1.0 / max(cell_size, 0.05);
+    let ix = i32(floor(pos.x * inv));
+    let iy = i32(floor(pos.y * inv));
+    let iz = i32(floor(pos.z * inv));
+    let h = (bitcast<u32>(ix) * 73856093u)
+          ^ (bitcast<u32>(iy) * 19349663u)
+          ^ (bitcast<u32>(iz) * 83492791u)
+          ^ (level * 0x9E3779B9u);
+    return h & (cap - 1u);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_hash_copy(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    let total_cells = max(u.counts.y, 64u) * 4u;
+    if (idx >= total_cells) { return; }
+    hash_write[idx] = hash_read[idx] * u.misc.w;
+}
+
+@compute @workgroup_size(4, 1, 1)
+fn cs_hash_deposit(@builtin(local_invocation_id) lid: vec3<u32>) {
+    let lvl = lid.x;
+    if (lvl == 0u) {
+        let act = atomicExchange(&stats[0], 0);
+        let lq = atomicExchange(&stats[1], 0);
+        atomicStore(&stats[2], act);
+        atomicStore(&stats[3], lq);
+    }
+    let cap = max(u.counts.y, 64u);
+    let max_hdr = max(u.misc.z, 1.0);
+    let alpha = u.misc.y;
+    var cs = array<f32, 4>(0.25, 0.75, 2.25, 6.75);
+    let cell_size = cs[lvl];
+    let n = u.counts.x;
+    for (var si: u32 = 0u; si < n; si = si + 1u) {
+        let s = samples[si];
+        if (s.pos_weight.w <= 0.0) { continue; }
+        let idx = lvl * cap + hash_idx(s.pos_weight.xyz, cell_size, lvl, cap);
+        let prev = hash_write[idx];
+        let a = select(alpha, 1.0, prev.w < 0.5);
+        let tgt = clamp(s.target_sky_vis.xyz, vec3<f32>(0.0), vec3<f32>(max_hdr));
+        hash_write[idx] = vec4<f32>(prev.xyz + (tgt - prev.xyz) * a, min(prev.w + 1.0, 64.0));
+    }
+}
+"#;
+
+/// Snapshot returned by [`SunNrcGpuRunner::sync_to_cpu_for_test`].
+#[derive(Clone, Debug)]
+pub struct SunNrcGpuTestSnapshot {
+    pub cache: SunNrcCache,
+    pub weights_fp16: Vec<u32>,
+    pub last_loss: f32,
+    pub last_active: u32,
+}
+
+/// Resident `wgpu` runner for `Sun-NRC v2` on-GPU training, hash ping-pong updates, and
+/// SRAM-resident FP16 inference. Steady-state dispatches perform zero allocations, zero
+/// bind-group rebuilds (for a fixed `out_buf`), and zero CPU readbacks.
+#[derive(Debug)]
+pub struct SunNrcGpuRunner {
+    device: wgpu::Device,
+    pub cap_per_level: usize,
+    pub max_samples: usize,
+    pub max_queries: usize,
+    pub adam_step: u32,
+    pub frame_idx: u32,
+    pub prev_sun_dir: Vec3,
+    pub sun_jumps_detected: u32,
+    hash_read_idx: usize,
+
+    u_train_buf: wgpu::Buffer,
+    u_infer_buf: wgpu::Buffer,
+    hash_bufs: [wgpu::Buffer; 2],
+    samples_buf: wgpu::Buffer,
+    queries_buf: wgpu::Buffer,
+    weights_f32_buf: wgpu::Buffer,
+    weights_fp16_buf: wgpu::Buffer,
+    stats_buf: wgpu::Buffer,
+
+    grad_pipeline: wgpu::ComputePipeline,
+    adam_pipeline: wgpu::ComputePipeline,
+    hash_copy_pipeline: wgpu::ComputePipeline,
+    hash_deposit_pipeline: wgpu::ComputePipeline,
+    infer_pipeline: wgpu::ComputePipeline,
+    infer_bgl: wgpu::BindGroupLayout,
+
+    bg_train: [wgpu::BindGroup; 2],
+    bg_hash: [wgpu::BindGroup; 2],
+    cached_infer_bgs: Option<(wgpu::Buffer, [wgpu::BindGroup; 2])>,
+}
+
+impl SunNrcGpuRunner {
+    /// Allocate resident GPU buffers, compile compute pipelines, and cache ping-pong bind groups.
+    #[must_use]
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, cache: &SunNrcCache) -> Self {
+        Self::with_capacities(
+            device,
+            queue,
+            cache,
+            SUN_NRC_GPU_DEFAULT_MAX_SAMPLES,
+            SUN_NRC_GPU_DEFAULT_MAX_QUERIES,
+        )
+    }
+
+    /// Allocate resident GPU runner with explicit max sample/query batch capacities.
+    #[must_use]
+    pub fn with_capacities(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        cache: &SunNrcCache,
+        max_samples: usize,
+        max_queries: usize,
+    ) -> Self {
+        let max_samples = max_samples.max(64);
+        let max_queries = max_queries.max(64);
+        let cap_per_level = cache.cap_per_level;
+
+        let zero_u = SunNrcUniforms::default();
+        let u_train_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Sun-NRC train uniforms"),
+            contents: bytemuck::bytes_of(&zero_u),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let u_infer_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Sun-NRC infer uniforms"),
+            contents: bytemuck::bytes_of(&zero_u),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let hash_bufs = [
+            create_storage_init_buffer(
+                device,
+                "Sun-NRC hash ping 0",
+                &cache.hash_read,
+                wgpu::BufferUsages::COPY_SRC,
+            ),
+            create_storage_init_buffer(
+                device,
+                "Sun-NRC hash ping 1",
+                &cache.hash_write,
+                wgpu::BufferUsages::COPY_SRC,
+            ),
+        ];
+
+        let samples_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Sun-NRC samples"),
+            size: (max_samples * std::mem::size_of::<SunNrcSample>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let queries_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Sun-NRC queries"),
+            size: (max_queries * std::mem::size_of::<SunNrcQuery>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let weights_f32_buf = create_storage_init_buffer(
+            device,
+            "Sun-NRC weights f32",
+            &cache.weights,
+            wgpu::BufferUsages::COPY_SRC,
+        );
+        let adam_mv_init: Vec<[f32; 2]> = cache
+            .m
+            .iter()
+            .zip(cache.v.iter())
+            .map(|(&m, &v)| [m, v])
+            .collect();
+        let adam_mv_buf = create_storage_init_buffer(
+            device,
+            "Sun-NRC adam mv",
+            &adam_mv_init,
+            wgpu::BufferUsages::empty(),
+        );
+        let grads_init = vec![0_i32; SUN_NRC_TOTAL_PARAMS];
+        let grads_q12_buf = create_storage_init_buffer(
+            device,
+            "Sun-NRC grads q12",
+            &grads_init,
+            wgpu::BufferUsages::empty(),
+        );
+        let fp16_init = cache.export_fp16_words();
+        let weights_fp16_buf = create_storage_init_buffer(
+            device,
+            "Sun-NRC weights fp16",
+            &fp16_init,
+            wgpu::BufferUsages::COPY_SRC,
+        );
+        let stats_buf = create_storage_init_buffer(
+            device,
+            "Sun-NRC stats",
+            &[0_i32; 4],
+            wgpu::BufferUsages::COPY_SRC,
+        );
+
+        let train_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Sun-NRC train bgl"),
+            entries: &[
+                bgl_entry(0, wgpu::BufferBindingType::Uniform),
+                bgl_entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_entry(2, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_entry(3, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_entry(4, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_entry(5, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_entry(6, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_entry(7, wgpu::BufferBindingType::Storage { read_only: false }),
+            ],
+        });
+        let hash_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Sun-NRC hash bgl"),
+            entries: &[
+                bgl_entry(0, wgpu::BufferBindingType::Uniform),
+                bgl_entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_entry(2, wgpu::BufferBindingType::Storage { read_only: false }),
+                bgl_entry(3, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_entry(4, wgpu::BufferBindingType::Storage { read_only: false }),
+            ],
+        });
+        let infer_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Sun-NRC infer bgl"),
+            entries: &[
+                bgl_entry(0, wgpu::BufferBindingType::Uniform),
+                bgl_entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_entry(2, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_entry(3, wgpu::BufferBindingType::Storage { read_only: true }),
+                bgl_entry(4, wgpu::BufferBindingType::Storage { read_only: false }),
+            ],
+        });
+
+        let train_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Sun-NRC train shader"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_SUN_NRC_TRAIN.into()),
+        });
+        let hash_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Sun-NRC hash update shader"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_SUN_NRC_HASH_UPDATE.into()),
+        });
+        let infer_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Sun-NRC infer shader"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_SUN_NRC_INFER.into()),
+        });
+
+        let train_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Sun-NRC train pl"),
+            bind_group_layouts: &[Some(&train_bgl)],
+            immediate_size: 0,
+        });
+        let hash_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Sun-NRC hash pl"),
+            bind_group_layouts: &[Some(&hash_bgl)],
+            immediate_size: 0,
+        });
+        let infer_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Sun-NRC infer pl"),
+            bind_group_layouts: &[Some(&infer_bgl)],
+            immediate_size: 0,
+        });
+
+        let grad_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("Sun-NRC cs_grad_accum"),
+            layout: Some(&train_pl),
+            module: &train_mod,
+            entry_point: Some("cs_grad_accum"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        let adam_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("Sun-NRC cs_adam_and_pack"),
+            layout: Some(&train_pl),
+            module: &train_mod,
+            entry_point: Some("cs_adam_and_pack"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        let hash_copy_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("Sun-NRC cs_hash_copy"),
+            layout: Some(&hash_pl),
+            module: &hash_mod,
+            entry_point: Some("cs_hash_copy"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        let hash_deposit_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Sun-NRC cs_hash_deposit"),
+                layout: Some(&hash_pl),
+                module: &hash_mod,
+                entry_point: Some("cs_hash_deposit"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            });
+        let infer_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("Sun-NRC infer"),
+            layout: Some(&infer_pl),
+            module: &infer_mod,
+            entry_point: Some("main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+
+        let make_train_bg = |read_idx: usize, label: &str| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &train_bgl,
+                entries: &[
+                    buf_entry(0, &u_train_buf),
+                    buf_entry(1, &hash_bufs[read_idx]),
+                    buf_entry(2, &samples_buf),
+                    buf_entry(3, &weights_f32_buf),
+                    buf_entry(4, &adam_mv_buf),
+                    buf_entry(5, &grads_q12_buf),
+                    buf_entry(6, &weights_fp16_buf),
+                    buf_entry(7, &stats_buf),
+                ],
+            })
+        };
+        let make_hash_bg = |read_idx: usize, label: &str| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &hash_bgl,
+                entries: &[
+                    buf_entry(0, &u_train_buf),
+                    buf_entry(1, &hash_bufs[read_idx]),
+                    buf_entry(2, &hash_bufs[1 - read_idx]),
+                    buf_entry(3, &samples_buf),
+                    buf_entry(4, &stats_buf),
+                ],
+            })
+        };
+
+        let bg_train = [
+            make_train_bg(0, "Sun-NRC train bg 0"),
+            make_train_bg(1, "Sun-NRC train bg 1"),
+        ];
+        let bg_hash = [
+            make_hash_bg(0, "Sun-NRC hash bg 0"),
+            make_hash_bg(1, "Sun-NRC hash bg 1"),
+        ];
+        let _ = queue;
+
+        Self {
+            device: device.clone(),
+            cap_per_level,
+            max_samples,
+            max_queries,
+            adam_step: cache.adam_step,
+            frame_idx: 0,
+            prev_sun_dir: cache.prev_sun_dir,
+            sun_jumps_detected: cache.sun_jumps_detected,
+            hash_read_idx: 0,
+            u_train_buf,
+            u_infer_buf,
+            hash_bufs,
+            samples_buf,
+            queries_buf,
+            weights_f32_buf,
+            weights_fp16_buf,
+            stats_buf,
+            grad_pipeline,
+            adam_pipeline,
+            hash_copy_pipeline,
+            hash_deposit_pipeline,
+            infer_pipeline,
+            infer_bgl,
+            bg_train,
+            bg_hash,
+            cached_infer_bgs: None,
+        }
+    }
+
+    /// Encode one zero-readback on-GPU training step:
+    /// `cs_grad_accum` -> `cs_adam_and_pack` -> `cs_hash_copy` -> `cs_hash_deposit`, then swap ping-pong.
+    pub fn encode_train_step(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        samples: &[SunNrcSample],
+        sun_dir: Vec3,
+        lr: f32,
+        ema: f32,
+    ) {
+        if samples.is_empty() {
+            return;
+        }
+        assert!(
+            samples.len() <= self.max_samples,
+            "SunNrcGpuRunner sample count {} exceeds capacity {}",
+            samples.len(),
+            self.max_samples
+        );
+        let s_now = sun_dir.normalize_or(Vec3::Y);
+        let sun_dot = self.prev_sun_dir.dot(s_now);
+        let sun_jumped = self.adam_step > 0 && sun_dot < SUN_NRC_SUN_JUMP_COS;
+        if sun_jumped {
+            self.sun_jumps_detected = self.sun_jumps_detected.saturating_add(1);
+        }
+        let hash_decay = if sun_jumped { 0.15 } else { 1.0 };
+        let effective_ema = if sun_jumped {
+            ema.max(0.65)
+        } else {
+            ema.clamp(0.05, 0.85)
+        };
+        self.prev_sun_dir = s_now;
+        self.adam_step = self.adam_step.saturating_add(1);
+        self.frame_idx = self.frame_idx.wrapping_add(1);
+
+        let u = SunNrcUniforms {
+            counts: [
+                samples.len() as u32,
+                self.cap_per_level as u32,
+                self.adam_step,
+                self.frame_idx,
+            ],
+            sun_dir_decay: [s_now.x, s_now.y, s_now.z, 1.0],
+            adam_params: [lr, 0.9, 0.99, 1e-6],
+            misc: [1e-4, effective_ema, 32.0, hash_decay],
+        };
+        queue.write_buffer(&self.u_train_buf, 0, bytemuck::bytes_of(&u));
+        queue.write_buffer(&self.samples_buf, 0, bytemuck::cast_slice(samples));
+
+        let read_idx = self.hash_read_idx;
+        let grad_wg = (samples.len() as u32).div_ceil(64);
+        let adam_wg = (SUN_NRC_PACKED_FP16_WORDS as u32).div_ceil(64);
+        let hash_wg = ((self.cap_per_level * SUN_NRC_HASH_LEVELS) as u32).div_ceil(64);
+
+        encode_compute_pass(
+            encoder,
+            "Sun-NRC cs_grad_accum",
+            &self.grad_pipeline,
+            &[&self.bg_train[read_idx]],
+            [grad_wg, 1, 1],
+        );
+        encode_compute_pass(
+            encoder,
+            "Sun-NRC cs_adam_and_pack",
+            &self.adam_pipeline,
+            &[&self.bg_train[read_idx]],
+            [adam_wg, 1, 1],
+        );
+        encode_compute_pass(
+            encoder,
+            "Sun-NRC cs_hash_copy",
+            &self.hash_copy_pipeline,
+            &[&self.bg_hash[read_idx]],
+            [hash_wg, 1, 1],
+        );
+        encode_compute_pass(
+            encoder,
+            "Sun-NRC cs_hash_deposit",
+            &self.hash_deposit_pipeline,
+            &[&self.bg_hash[read_idx]],
+            [1, 1, 1],
+        );
+
+        self.hash_read_idx ^= 1;
+    }
+
+    /// Encode SRAM-resident FP16 `WGSL_SUN_NRC_INFER` reading the latest `hash_read` and
+    /// `weights_fp16` buffers directly in VRAM. Bind groups are cached per `out_buf`.
+    pub fn encode_infer(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        queries: &[SunNrcQuery],
+        sun_dir: Vec3,
+        out_buf: &wgpu::Buffer,
+    ) {
+        if queries.is_empty() {
+            return;
+        }
+        assert!(
+            queries.len() <= self.max_queries,
+            "SunNrcGpuRunner query count {} exceeds capacity {}",
+            queries.len(),
+            self.max_queries
+        );
+        let s_now = sun_dir.normalize_or(Vec3::Y);
+        let hash_conf = ((self.prev_sun_dir.dot(s_now) - 0.85) / 0.15).clamp(0.0, 1.0);
+        let u = SunNrcUniforms {
+            counts: [
+                queries.len() as u32,
+                self.cap_per_level as u32,
+                self.adam_step,
+                self.frame_idx,
+            ],
+            sun_dir_decay: [s_now.x, s_now.y, s_now.z, hash_conf],
+            adam_params: [0.0; 4],
+            misc: [0.0; 4],
+        };
+        queue.write_buffer(&self.u_infer_buf, 0, bytemuck::bytes_of(&u));
+        queue.write_buffer(&self.queries_buf, 0, bytemuck::cast_slice(queries));
+
+        let needs_rebuild = match &self.cached_infer_bgs {
+            Some((cached_buf, _)) => cached_buf != out_buf,
+            None => true,
+        };
+        if needs_rebuild {
+            let make_bg = |read_idx: usize, label: &str| {
+                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(label),
+                    layout: &self.infer_bgl,
+                    entries: &[
+                        buf_entry(0, &self.u_infer_buf),
+                        buf_entry(1, &self.hash_bufs[read_idx]),
+                        buf_entry(2, &self.weights_fp16_buf),
+                        buf_entry(3, &self.queries_buf),
+                        buf_entry(4, out_buf),
+                    ],
+                })
+            };
+            self.cached_infer_bgs = Some((
+                out_buf.clone(),
+                [
+                    make_bg(0, "Sun-NRC infer bg 0"),
+                    make_bg(1, "Sun-NRC infer bg 1"),
+                ],
+            ));
+        }
+
+        let (_, bgs) = self
+            .cached_infer_bgs
+            .as_ref()
+            .expect("infer bind groups initialized");
+        let wg = (queries.len() as u32).div_ceil(64);
+        encode_compute_pass(
+            encoder,
+            "Sun-NRC infer",
+            &self.infer_pipeline,
+            &[&bgs[self.hash_read_idx]],
+            [wg, 1, 1],
+        );
+    }
+
+    /// Test-only helper that reads back GPU FP32 master weights, packed `f16x2` weights,
+    /// active `hash_read` snapshot, and last training loss into a [`SunNrcCache`].
+    /// Never call from steady-state rendering frames.
+    pub fn sync_to_cpu_for_test(&self, queue: &wgpu::Queue) -> SunNrcGpuTestSnapshot {
+        let total_cells = self.cap_per_level * SUN_NRC_HASH_LEVELS;
+        let w_bytes = (SUN_NRC_TOTAL_PARAMS * std::mem::size_of::<f32>()) as u64;
+        let fp16_bytes = (SUN_NRC_PACKED_FP16_WORDS * std::mem::size_of::<u32>()) as u64;
+        let hash_bytes = (total_cells * std::mem::size_of::<[f32; 4]>()) as u64;
+        let stats_bytes = (4 * std::mem::size_of::<i32>()) as u64;
+
+        let rb_w = create_readback_buffer(&self.device, "Sun-NRC rb weights", w_bytes);
+        let rb_fp16 = create_readback_buffer(&self.device, "Sun-NRC rb fp16", fp16_bytes);
+        let rb_hash = create_readback_buffer(&self.device, "Sun-NRC rb hash", hash_bytes);
+        let rb_stats = create_readback_buffer(&self.device, "Sun-NRC rb stats", stats_bytes);
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Sun-NRC test readback"),
+            });
+        encoder.copy_buffer_to_buffer(&self.weights_f32_buf, 0, &rb_w, 0, w_bytes);
+        encoder.copy_buffer_to_buffer(&self.weights_fp16_buf, 0, &rb_fp16, 0, fp16_bytes);
+        encoder.copy_buffer_to_buffer(
+            &self.hash_bufs[self.hash_read_idx],
+            0,
+            &rb_hash,
+            0,
+            hash_bytes,
+        );
+        encoder.copy_buffer_to_buffer(&self.stats_buf, 0, &rb_stats, 0, stats_bytes);
+        queue.submit(std::iter::once(encoder.finish()));
+
+        map_and_wait_read_buffers(&self.device, &[&rb_w, &rb_fp16, &rb_hash, &rb_stats])
+            .expect("Sun-NRC test readback map");
+
+        let mut w_vec = Vec::<f32>::with_capacity(SUN_NRC_TOTAL_PARAMS);
+        let mut fp16_vec = Vec::<u32>::with_capacity(SUN_NRC_PACKED_FP16_WORDS);
+        let mut hash_vec = Vec::<[f32; 4]>::with_capacity(total_cells);
+        let mut stats_vec = Vec::<i32>::with_capacity(4);
+        copy_mapped_pod_into(&rb_w, SUN_NRC_TOTAL_PARAMS, &mut w_vec).expect("copy weights");
+        copy_mapped_pod_into(&rb_fp16, SUN_NRC_PACKED_FP16_WORDS, &mut fp16_vec)
+            .expect("copy fp16");
+        copy_mapped_pod_into(&rb_hash, total_cells, &mut hash_vec).expect("copy hash");
+        copy_mapped_pod_into(&rb_stats, 4, &mut stats_vec).expect("copy stats");
+
+        let mut cache = SunNrcCache::new(self.cap_per_level, 0);
+        cache.weights.copy_from_slice(&w_vec);
+        cache.hash_read = hash_vec.clone();
+        cache.hash_write = hash_vec;
+        cache.adam_step = self.adam_step;
+        cache.prev_sun_dir = self.prev_sun_dir;
+        cache.sun_jumps_detected = self.sun_jumps_detected;
+
+        let last_active = stats_vec[2].max(0) as u32;
+        let last_loss = if last_active > 0 {
+            (stats_vec[3] as f32 / 4096.0) / (last_active as f32 * 3.0)
+        } else {
+            0.0
+        };
+
+        SunNrcGpuTestSnapshot {
+            cache,
+            weights_fp16: fp16_vec,
+            last_loss,
+            last_active,
+        }
+    }
+}
+
+#[inline]
+fn bgl_entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+#[inline]
+fn buf_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: buffer.as_entire_binding(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1055,5 +1986,174 @@ mod tests {
         )
         .validate(&mut parsed)
         .expect("WGSL_SUN_NRC_INFER must pass strict Naga validation");
+    }
+
+    #[test]
+    fn wgsl_sun_nrc_train_validates_in_naga() {
+        for (name, src) in [
+            ("WGSL_SUN_NRC_TRAIN", WGSL_SUN_NRC_TRAIN),
+            ("WGSL_SUN_NRC_HASH_UPDATE", WGSL_SUN_NRC_HASH_UPDATE),
+        ] {
+            let mut parsed = wgpu::naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|e| panic!("{name} must parse cleanly: {e}"));
+            let _ = wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::all(),
+            )
+            .validate(&mut parsed)
+            .unwrap_or_else(|e| panic!("{name} must pass strict Naga validation: {e}"));
+        }
+    }
+
+    #[test]
+    fn sun_nrc_gpu_metal_train_infer_parity_and_timing() {
+        use crate::gpu_scratch::create_storage_buffer;
+        use crate::wgpu_backend::WgpuRenderDevice;
+
+        let gpu = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (gpu.device(), gpu.queue()) else {
+            eprintln!("Sun-NRC GPU test skipped: {}", gpu.adapter_summary());
+            return;
+        };
+
+        let init_cache = SunNrcCache::new(512, 42);
+        let mut runner = SunNrcGpuRunner::new(device, queue, &init_cache);
+        let dawn = Vec3::new(0.92, 0.24, -0.30).normalize();
+        let (samples, _) = make_room_probes(dawn);
+
+        // (a) Verify GPU loss decreases monotonically over 10 online steps (lr=0.0025 avoids Adam overshoot).
+        let mut losses = Vec::with_capacity(10);
+        for _ in 0..10 {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Sun-NRC train step"),
+            });
+            runner.encode_train_step(&mut encoder, queue, &samples, dawn, 0.0025, 0.35);
+            queue.submit(std::iter::once(encoder.finish()));
+            let snap = runner.sync_to_cpu_for_test(queue);
+            assert_eq!(snap.last_active as usize, samples.len());
+            losses.push(snap.last_loss);
+        }
+        eprintln!("[SUN-NRC GPU losses lr=0.0025] {losses:?}");
+        assert!(
+            losses.last().copied().unwrap() < losses[0],
+            "GPU loss must decrease over 10 online steps: {losses:?}"
+        );
+        for pair in losses.windows(2) {
+            assert!(
+                pair[1] <= pair[0] + 1e-4,
+                "GPU loss must decrease monotonically over 10 steps: {losses:?}"
+            );
+        }
+
+        // (b) Verify GPU WGSL_SUN_NRC_INFER matches CPU SunNrcCache::infer on packed f16x2 weights.
+        let snap = runner.sync_to_cpu_for_test(queue);
+        let mut cpu_fp16 = snap.cache.clone();
+        cpu_fp16.weights = unpack_sun_nrc_weights_fp16(&snap.weights_fp16);
+
+        let mut queries: Vec<SunNrcQuery> = samples
+            .iter()
+            .map(|s| SunNrcQuery {
+                pos_depth: [s.pos_weight[0], s.pos_weight[1], s.pos_weight[2], 1.0],
+                normal_roughness: s.normal_roughness,
+                view_sun_vis: s.view_sun_vis,
+                sky_vis_pad: [s.target_sky_vis[3], 0.0, 0.0, 0.0],
+            })
+            .collect();
+        // Sentinel invalid query must output exact zero.
+        queries.push(SunNrcQuery {
+            pos_depth: [0.0, 0.0, 0.0, -1.0],
+            ..SunNrcQuery::default()
+        });
+
+        let out_bytes = (queries.len() * std::mem::size_of::<[f32; 4]>()) as u64;
+        let out_buf = create_storage_buffer(device, "Sun-NRC infer out", out_bytes, true);
+        let rb_out = create_readback_buffer(device, "Sun-NRC infer rb", out_bytes);
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Sun-NRC infer parity"),
+        });
+        runner.encode_infer(&mut encoder, queue, &queries, dawn, &out_buf);
+        encoder.copy_buffer_to_buffer(&out_buf, 0, &rb_out, 0, out_bytes);
+        queue.submit(std::iter::once(encoder.finish()));
+
+        map_and_wait_read_buffers(device, &[&rb_out]).expect("map infer output");
+        let mut gpu_out = Vec::<[f32; 4]>::with_capacity(queries.len());
+        copy_mapped_pod_into(&rb_out, queries.len(), &mut gpu_out).expect("copy infer output");
+
+        let mut max_abs = 0.0_f32;
+        let mut non_finite = 0u32;
+        for (i, s) in samples.iter().enumerate() {
+            let g = gpu_out[i];
+            for ch in g {
+                if !ch.is_finite() {
+                    non_finite += 1;
+                }
+            }
+            let c = cpu_fp16.infer(
+                Vec3::new(s.pos_weight[0], s.pos_weight[1], s.pos_weight[2]),
+                Vec3::new(
+                    s.normal_roughness[0],
+                    s.normal_roughness[1],
+                    s.normal_roughness[2],
+                ),
+                Vec3::new(s.view_sun_vis[0], s.view_sun_vis[1], s.view_sun_vis[2]),
+                dawn,
+                s.normal_roughness[3],
+                s.view_sun_vis[3],
+                s.target_sky_vis[3],
+            );
+            let err = (g[0] - c.x)
+                .abs()
+                .max((g[1] - c.y).abs())
+                .max((g[2] - c.z).abs());
+            max_abs = max_abs.max(err);
+        }
+        assert_eq!(gpu_out[samples.len()], [0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(non_finite, 0, "GPU infer produced non-finite values");
+        assert!(
+            max_abs < 0.01,
+            "GPU infer vs CPU f16x2 parity exceeded 0.01: max_abs={max_abs}"
+        );
+
+        // (c) Warmup (5) + 20 steady-state zero-readback GPU dispatches (train_step + infer).
+        let active_queries = &queries[..samples.len()];
+        for _ in 0..5 {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Sun-NRC warmup"),
+            });
+            runner.encode_train_step(&mut enc, queue, &samples, dawn, 0.02, 0.35);
+            runner.encode_infer(&mut enc, queue, active_queries, dawn, &out_buf);
+            queue.submit(std::iter::once(enc.finish()));
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        }
+
+        let mut timings_ms = Vec::with_capacity(20);
+        for _ in 0..20 {
+            let t0 = Instant::now();
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Sun-NRC timed"),
+            });
+            runner.encode_train_step(&mut enc, queue, &samples, dawn, 0.02, 0.35);
+            runner.encode_infer(&mut enc, queue, active_queries, dawn, &out_buf);
+            queue.submit(std::iter::once(enc.finish()));
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            timings_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+        timings_ms.sort_by(f64::total_cmp);
+        let min_ms = timings_ms[0];
+        let p50_ms = timings_ms[10];
+        let p99_ms = timings_ms[19];
+
+        println!(
+            "[SUN-NRC GPU] adapter={} | loss0={:.5} -> loss9={:.5} | infer_parity max_abs={:.6} non_finite={} | train+infer (64 samples, 64 queries, 20 steady) min={:.3}ms p50={:.3}ms p99={:.3}ms",
+            gpu.adapter_summary(),
+            losses[0],
+            losses[9],
+            max_abs,
+            non_finite,
+            min_ms,
+            p50_ms,
+            p99_ms,
+        );
     }
 }
