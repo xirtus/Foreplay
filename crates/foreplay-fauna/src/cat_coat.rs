@@ -121,7 +121,7 @@ fn rosette(at: Vec2, seed: u64) -> (f32, f32, f32) {
         let n = home + vec2((i % 3) as f32, (i / 3) as f32) - 1.0;
         let own = |k: f32| 0.5 + 0.5 * noise(vec3(n.x * 7.3, n.y * 5.9, k), seed).clamp(-1.0, 1.0);
         let aside = if n.y.rem_euclid(2.0) < 1.0 { 0.25 } else { 0.75 };
-        let off = at - n - vec2(aside, 0.5) - 0.44 * (vec2(own(0.5), own(3.5)) - 0.5);
+        let off = at - n - vec2(aside, 0.5) - 0.30 * (vec2(own(0.5), own(3.5)) - 0.5);
         if off.length() < best.0 {
             best = (off.length(), off.y.atan2(off.x), own(6.5));
         }
@@ -353,7 +353,7 @@ impl Skin {
                 &mut c,
                 pale,
                 if p.on >= bone::LEGS {
-                    smooth(0.34, 0.08, y) * 0.55
+                    smooth(0.42, 0.04, y) * 0.40
                 } else {
                     smooth(0.465, 0.395, y) * 0.90
                 },
@@ -488,23 +488,26 @@ impl Skin {
         let y = q.y + p.w * 0.012;
         if in_tail(p.on) {
             blend(&mut c, white, smooth(0.1, -0.6, p.top) * 0.8);
+            // Towards its end it is white all round, between broad black rings.
+            let end = smooth(-0.62, -0.80, q.z + 0.9 * q.y);
+            blend(&mut c, white, end * 0.85);
             let spots = smooth(0.44, 0.36, spots(q, 0.030, self.seed + 3));
             let run = q.z + 0.9 * q.y;
             let rings = smooth(0.30, 0.20, (run / 0.07 - (run / 0.07).round()).abs())
                 * smooth(-0.42, -0.52, run)
-                * smooth(-0.5, 0.0, p.top);
+                * smooth(-0.5, 0.0, p.top).max(end);
             blend(
                 &mut c,
                 BLACK * 1.2,
-                spots.max(rings).max(smooth(-0.92, -0.96, run)),
+                (spots * (1.0 - end)).max(rings),
             );
         } else {
             let limb = p.on >= bone::LEGS;
             let low = smooth(0.460, 0.400, y);
             // Longer down the flanks, 25 to 30 millimetres at the belly.
-            hair += 0.004 * smooth(0.58, 0.46, y) + 0.014 * smooth(0.46, 0.40, y);
+            hair += 0.003 * smooth(0.58, 0.46, y) + 0.015 * smooth(0.415, 0.350, y);
             if limb {
-                hair = 0.010 - 0.004 * smooth(0.34, 0.12, q.y) + 0.010 * smooth(0.36, 0.52, q.y);
+                hair = 0.010 - 0.004 * smooth(0.34, 0.12, q.y) + 0.002 * smooth(0.36, 0.52, q.y);
                 blend(&mut c, white, smooth(0.10, 0.70, p.inside) * 0.9);
                 blend(&mut c, white, smooth(0.36, 0.14, q.y) * 0.60);
             } else {
@@ -521,16 +524,18 @@ impl Skin {
             let thigh = smooth(-0.24, -0.36, q.z) * smooth(0.22, 0.30, q.y);
             let blot = blots(at / 0.0265 + 300.5, self.seed + 5) + 0.05 * p.w;
             // A rose: four to six blots of their own sizes round a darker middle.
-            let (d, way, own) = rosette(vec2(at.x, at.y * 1.05) / 0.061 + 300.5, self.seed + 6);
+            // Their rows wander up and down the flank.
+            let row = at + 0.030 * vec2(noise(q * 7.0, self.seed + 8), noise(q * 7.0, self.seed + 9));
+            let (d, way, own) = rosette(vec2(row.x, row.y * 1.05) / 0.062 + 300.5, self.seed + 6);
             let full = std::f32::consts::TAU;
             let n = 4.0 + (own * 2.99).floor();
             let a = (way + own * 17.0).rem_euclid(full) * n / full;
             let k = a.round().rem_euclid(n);
             let one = noise(vec3(k * 3.1, own * 97.0, 0.5), self.seed + 7);
-            let ring = 0.285 + 0.03 * one;
+            let ring = 0.300 + 0.03 * one;
             let aside = (a - a.round()) * full / n;
             let to = (d * d + ring * ring - 2.0 * d * ring * aside.cos()).max(0.0).sqrt();
-            let rose = to - (0.135 + 0.040 * one) + 0.02 * p.w;
+            let rose = to - (0.158 + 0.035 * one) + 0.02 * p.w;
             blend(
                 &mut c,
                 buff * vec3(0.74, 0.60, 0.44),
@@ -538,6 +543,10 @@ impl Skin {
             );
             let grown = 0.055 + 0.050 * thigh - 0.07 * smooth(0.20, 0.06, q.y);
             let solid = smooth(0.07, -0.05, blot - grown);
+            // Under the belly the side runs in flat: there the blots are laid out in
+            // depth, single and round, with white between them.
+            let under = if limb || neck { 0.0 } else { smooth(0.440, 0.415, q.y) };
+            let solid = solid + (smooth(0.50, 0.40, spots(q, 0.041, self.seed + 10)) - solid) * under;
             blend(&mut c, BLACK, solid + (smooth(0.035, -0.025, rose) - solid) * flank);
         }
         Spot {
