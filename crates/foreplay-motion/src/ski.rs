@@ -58,6 +58,8 @@ pub struct Ride {
     pub flies: bool,
     /// Seconds since they left it, and until they are back on it. Before a drop the first is below 0.
     pub flight: [f32; 2],
+    /// How much of a landing is still in their legs, 1 to 0.
+    pub lands: f32,
     /// A trick for this flight, and whether it is done the other way round. It is played if there is time for it.
     pub trick: Option<(&'static Trick, bool)>,
     /// Seconds into a push along with both poles, which stand for the first half second; 0 when they do not push.
@@ -298,6 +300,8 @@ impl Downhill {
         let bow = bow + moment.fold * turns;
         let bow = bow.max(1.25 * ride.tuck) + 0.10 * self.air;
         let bow = bow + (film.fold - bow) * self.soars.big;
+        // Off film: deep in a landing the chest is up over the boots.
+        let bow = bow + (0.22 - bow) * smooth((1.6 * ride.lands).min(1.0));
         // They fall onto both poles, and come up as the arms swing forward again.
         let bow = bow + 0.45 * if ride.shoves > 0.0 { ((ride.shoves / 1.1) * std::f32::consts::PI).sin().powi(2) } else { 0.0 };
         self.bow += (bow.min(1.30) - self.bow) * near(12.0);
@@ -557,6 +561,8 @@ impl Downhill {
         let goal = quiet.lerp(open, 0.8 * air).lerp(egg, tuck).lerp(reach, 0.8 * w);
         let wild = self.soars.moment().hands[usize::from(s * self.soars.high < 0.0)];
         let goal = goal.lerp(Vec3::new(wild.x * s, wild.y, wild.z), self.soars.big);
+        // And the hands are out in front of the knees, off the same film.
+        let goal = goal.lerp(Vec3::new(0.12 * s, -0.30, 0.38), smooth((1.6 * ride.lands).min(1.0)));
         // Arms are loose: a push from below sinks them, and they swing back.
         let goal = goal - Vec3::Y * (0.05 * (ride.load - 1.0).clamp(-1.0, 1.5));
         let [at, speed] = &mut self.hands[k];

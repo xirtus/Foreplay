@@ -142,6 +142,8 @@ pub struct Skier {
     /// Seconds until they are back on the snow, while they are off it; and until the snow under them falls
     /// away, 9 if it does not soon.
     pub lands: f32,
+    /// How much of a landing is still in their legs, 1 to 0.
+    pub landing: f32,
     pub leaves: f32,
     /// The hardest push of the last landing, as a share of their weight.
     pub blow: f32,
@@ -195,6 +197,7 @@ impl Skier {
             buried: -legs,
             air: 0.0,
             lands: 0.0,
+            landing: 0.0,
             leaves: 9.0,
             blow: 0.0,
             works: 0.0,
@@ -392,6 +395,8 @@ impl Skier {
         // Laid right down over their skis the legs are half bent, or the hips would have no room to swing over.
         let laid = (wish.turn.abs() - 1.0).clamp(0.0, 1.0) * (1.0 - wish.brake) * ((0.80 - lean) / 0.2).clamp(0.0, 1.0);
         let rest = rest + (0.68 * size - rest) * laid;
+        // After a real flight they go down all the way, evenly, and only then come up again.
+        let rest = rest + (0.56 * size - rest) * self.landing * (1.0 - braced);
         // In deep snow they stand on what they have packed.
         let lies = cover.column(land, x, z);
         let below = land.column(x, z).top() - lies.under(firm);
@@ -399,7 +404,15 @@ impl Skier {
         let climbs = self.velocity.dot(calm);
         let want = calm.y * GRAVITY + bends + 60.0 * (rest * lean - stands) - 13.0 * climbs
             + 14.0 * springs;
-        let want = (mass * want).clamp(0.0, 3.4 * weight);
+        let want = if self.landing > 0.5 && climbs < 0.0 {
+            let left = (stands / lean - 0.54 * size).max(0.04);
+            calm.y * GRAVITY + bends + climbs * climbs / (2.0 * left)
+        } else {
+            want
+        };
+        // Trained legs hold more for the moment of a landing.
+        let most = 3.4 + 1.4 * self.landing;
+        let want = (mass * want).clamp(0.0, most * weight);
 
         // The snow: five places along the skis.
         let area = self.skis.area();
@@ -435,7 +448,7 @@ impl Skier {
             push = (kpa * 1e3 * area).min(stops.max(want));
             if legs >= long {
                 // Straight legs that touch down give way as far as muscle lets them.
-                push = push.min(3.4 * weight);
+                push = push.min(most * weight);
             }
             if want <= 0.0 && legs > short {
                 push = 0.0;
@@ -443,6 +456,10 @@ impl Skier {
         }
         // Skis hang on straight legs in the air, drawn up a little.
         let floats = push < 1.0;
+        if !floats && self.air > 0.45 {
+            self.landing = (-self.velocity.dot(n) / 2.5).clamp(0.0, 1.0);
+        }
+        self.landing *= (-dt / 0.55).exp();
         self.air = if floats { self.air + dt } else { 0.0 };
         self.lands = 0.0;
         if floats {

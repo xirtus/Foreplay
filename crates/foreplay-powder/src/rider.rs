@@ -157,6 +157,7 @@ impl Rider {
             tuck: wish.tuck,
             flies: s.air > 0.05,
             flight: if s.air > 0.0 { [s.air, s.lands] } else if s.leaves < 0.2 { [-s.leaves, 1.4] } else { [-9.0, 0.0] },
+            lands: s.landing,
             trick: wish.trick,
             // Bumps are skied with the feet together.
             close: f32::from(u8::from(s.skis == Skis::MOGUL)),

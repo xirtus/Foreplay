@@ -147,14 +147,20 @@ pub struct Kicker {
     /// Radius of the arc, metres.
     pub radius: f32,
     pub wide: f32,
+    /// Where the landing is dug up to be soft, metres behind the lip: from, to. As light as it has to be for
+    /// legs to bend as long as on film, a quarter of a second.
+    pub chops: [f32; 2],
 }
+
+/// Dug up snow of a landing, kg/m3.
+const CHOPPED: f32 = 130.0;
 
 impl Kicker {
     /// One that friends dig in the mountains, about three metres high. On a slope of 28 degrees and with 8 m/s
     /// at its lip it gives the 1.6 s in the air of the filmed backflips; its shape was chosen for that.
     #[must_use]
     pub fn booter(x: f32, z: f32) -> Self {
-        Self { lip: [x, z], up: 0.37, radius: 8.0, wide: 3.4 }
+        Self { lip: [x, z], up: 0.37, radius: 8.0, wide: 3.4, chops: [4.0, 24.0] }
     }
 
     /// How much snow it is at a place on a slope that falls so much a metre.
@@ -201,6 +207,9 @@ impl Land for Slope {
             let high = k.high(self.fall, x, z);
             c.bed += high;
             c.rho += (480.0 - c.rho).max(0.0) * (high / 0.05).min(1.0);
+            let past = z - k.lip[1];
+            let in_it = (past - k.chops[0]).min(k.chops[1] - past).min(1.2 * k.wide - (x - k.lip[0]).abs());
+            c.rho += (CHOPPED - c.rho).min(0.0) * in_it.clamp(0.0, 1.0);
         }
         if let Some([edge, high]) = self.cliff {
             let edge = Self::brink(edge, x);
