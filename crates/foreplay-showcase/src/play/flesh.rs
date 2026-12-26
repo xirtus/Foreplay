@@ -103,12 +103,15 @@ impl GameFlesh {
         let dt = self.last_t.map_or(0.0, |l| (t - l).clamp(0.0, 1.0));
         self.last_t = Some(t);
         self.owed += dt;
+        if let Some(v) = vitals {
+            // The body lives faster than the clock, its breath does not. It goes
+            // on while the thread is busy.
+            self.breath = (self.breath + dt * v.breaths_per_min() / 60.0).fract();
+        }
         self.take(false, t);
         if !self.busy {
             let mut drive = self.drive;
             if let Some(v) = vitals {
-                // The body lives faster than the clock, its breath does not.
-                self.breath = (self.breath + dt * v.breaths_per_min() / 60.0).fract();
                 drive.motion = v.motion_at(self.breath);
             }
             if let Some(l) = &mut drive.load {

@@ -135,6 +135,7 @@ pub mod shark;
 mod skeleton;
 pub mod skin;
 pub mod snake;
+mod soft;
 pub mod spider;
 mod squirrel;
 mod squirrel_coat;
@@ -168,6 +169,8 @@ mod fox;
 mod fox_cartoon;
 mod fox_coat;
 
+pub use ridge::Pad;
+pub use soft::Soft;
 pub use cat_coat::Cat;
 pub use coat::Skin;
 pub use creature::{Act, Creature};

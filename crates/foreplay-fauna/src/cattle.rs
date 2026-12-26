@@ -5,11 +5,11 @@
 
 use crate::paws::{On, Row, Skull};
 use crate::plan::{Lock, Plan, bone::*, dice};
-use crate::ridge::Ridge;
+use crate::ridge::{Pad, Ridge};
 use crate::stock::{Hoof, Muzzle, Sheet, gaits};
 use crate::stock_coat::{Breed, Coat, Kind};
 use On::{Fore, Hind, Mid, Side};
-use bevy_math::vec3;
+use bevy_math::{Vec3, vec3};
 use foreplay_eyes::AnimalEye;
 
 /// Millimetres: out, ahead of the front teeth, up from their line.
@@ -149,8 +149,8 @@ pub(crate) fn body(b: &Build) -> Vec<Row> {
     if b.udder > 0.0 {
         let u = b.udder;
         all.extend([
-            (Side(PELVIS), [0.070, 0.660, -0.450], [0.062, 0.700, -0.640], 0.124 * u, 0.112 * u, 0.86, 0.035),
-            (Side(PELVIS), [0.060, 0.755, -0.290], [0.072, 0.700, -0.420], 0.050 * u, 0.110 * u, 1.0, 0.06),
+            (Side(PELVIS), [0.070, 0.660, -0.450], [0.062, 0.700, -0.640], 0.120 * u, 0.110 * u, 0.86, 0.070),
+            (Side(PELVIS), [0.060, 0.735, -0.230], [0.072, 0.690, -0.400], 0.055 * u, 0.110 * u, 1.0, 0.09),
             (Side(PELVIS), [0.070, 0.672 - 0.120 * u, -0.460], [0.074, 0.606 - 0.120 * u, -0.455], 0.015, 0.011, 1.0, 0.014),
             (Side(PELVIS), [0.062, 0.706 - 0.112 * u, -0.610], [0.064, 0.640 - 0.112 * u, -0.610], 0.015, 0.011, 1.0, 0.014),
         ] as [Row; 4]);
@@ -158,30 +158,55 @@ pub(crate) fn body(b: &Build) -> Vec<Row> {
     all
 }
 
+/// What swings on her when she walks: name, bones, whether it is on both sides,
+/// from where to where, half its height and thickness, how deep it is soft.
+/// The depths are estimates; the places are those of [`body`].
+#[rustfmt::skip]
+pub(crate) fn pads(milk: bool) -> Vec<Pad> {
+    let mut all = vec![
+        ("throat fold", [NAPE, NECK], false, [0.0, 1.190, 1.090], [0.0, 1.040, 0.970], [0.080, 0.024], 0.060),
+        ("dewlap", [NECK, CHEST], false, [0.0, 1.040, 0.950], [0.0, 0.840, 0.815], [0.100, 0.028], 0.080),
+        ("brisket", [CHEST, NECK], false, [0.0, 0.830, 0.810], [0.0, 0.690, 0.590], [0.100, 0.040], 0.080),
+        ("belly", [LOIN, CHEST], false, [0.0, 0.640, 0.180], [0.0, 0.640, -0.260], [0.080, 0.240], 0.045),
+        ("flank fold", [PELVIS, LOIN], true, [0.226, 0.950, -0.385], [0.212, 0.780, -0.400], [0.050, 0.018], 0.034),
+        ("thigh", [PELVIS, LOIN], true, [0.200, 1.080, -0.620], [0.205, 0.800, -0.600], [0.130, 0.060], 0.022),
+    ];
+    if milk {
+        all.extend([
+            ("fore udder", [PELVIS, LOIN], true, [0.066, 0.690, -0.240], [0.070, 0.640, -0.430], [0.100, 0.090], 0.110),
+            ("hind udder", [PELVIS, LOIN], true, [0.070, 0.640, -0.450], [0.062, 0.690, -0.640], [0.120, 0.090], 0.130),
+        ]);
+    }
+    all.into_iter()
+        .map(|(name, bones, both_sides, a, b, [high, thick], deep)| {
+            let (a, b) = (Vec3::from(a), Vec3::from(b));
+            Pad {
+                name,
+                bones,
+                both_sides,
+                centre: 0.5 * (a + b),
+                along: (b - a).normalize(),
+                half: vec3(0.5 * a.distance(b) + 0.03, high, thick),
+                deep,
+            }
+        })
+        .collect()
+}
+
 /// What shows through her skin: see [`crate::ridge`].
 pub(crate) fn ridges() -> Vec<Ridge> {
     let l = |points: &[[f32; 2]], high: f32, wide: f32| (points.to_vec(), high, wide);
     let mut all = vec![
-        // The hollow before the hip, and the edge of the loin over it.
-        l(
-            &[[1.190, -0.340], [1.110, -0.345], [1.030, -0.365]],
-            -11.0,
-            0.075,
-        ),
-        l(&[[1.318, -0.060], [1.312, -0.400]], 7.0, 0.018),
+        // The edge of the loin over the hollow before the hip.
+        l(&[[1.318, -0.060], [1.312, -0.400]], 5.0, 0.026),
         // The fold from the flank to the belly.
         l(
             &[[1.000, -0.420], [0.870, -0.375], [0.790, -0.310]],
             9.0,
             0.028,
         ),
-        // The joint of the thigh, and the line between its muscles.
+        // The joint of the thigh.
         l(&[[1.140, -0.690]], 7.0, 0.050),
-        l(
-            &[[1.180, -0.755], [0.980, -0.735], [0.780, -0.715]],
-            -7.0,
-            0.020,
-        ),
         // Behind and before the shoulder blade, and its spine.
         l(
             &[[1.290, 0.170], [1.080, 0.165], [0.880, 0.225]],
@@ -198,8 +223,6 @@ pub(crate) fn ridges() -> Vec<Ridge> {
             -5.0,
             0.028,
         ),
-        // Between triceps and upper arm.
-        l(&[[1.040, 0.440], [0.880, 0.400]], -3.0, 0.024),
         // The groove of the neck where the great vein lies.
         l(
             &[[1.240, 1.020], [1.110, 0.860], [0.980, 0.700]],
@@ -217,6 +240,7 @@ pub(crate) fn ridges() -> Vec<Ridge> {
         l(&[[0.420, -0.778], [0.210, -0.758]], -4.0, 0.007),
         l(&[[0.370, 0.436], [0.200, 0.432]], -4.0, 0.007),
     ];
+    all.extend(plate());
     // The ribs behind the shoulder: the last ones have the least on them.
     for i in 0..7 {
         let t = i as f32 / 6.0;
@@ -230,6 +254,56 @@ pub(crate) fn ridges() -> Vec<Ridge> {
         ));
     }
     all
+}
+
+/// What Dittrich shaded on a living cow, and the edges of the muscles he drew
+/// under her skin (Ellenberger, Baum and Dittrich, Das Rind, plates I and II,
+/// about 1900, out of copyright), traced in points of the plate.
+#[rustfmt::skip]
+fn plate() -> Vec<Ridge> {
+    // Laid over our cow by the elbow, the stifle, the hip bone and the pin bone.
+    let on = |ahead: f32| move |&[x, y]: &[f32; 2]| [0.800 + (520.0 - y) * 0.001_63, 0.330 + ahead - (x - 640.0) * 0.001_526];
+    let l = |points: &[[f32; 2]], high: f32, wide: f32| (points.iter().map(on(0.0)).collect::<Vec<_>>(), 1.7 * high, 1.15 * wide);
+    // Her shoulder stands a little further ahead than ours.
+    let s = |points: &[[f32; 2]], high: f32, wide: f32| (points.iter().map(on(-0.055)).collect::<Vec<_>>(), 1.7 * high, 1.15 * wide);
+    vec![
+        // The hollow of the flank under the loin, and the rim below it.
+        l(&[[975.0, 218.0], [1050.0, 212.0], [1120.0, 222.0]], -7.0, 0.055),
+        l(&[[985.0, 262.0], [1050.0, 276.0], [1115.0, 250.0]], 4.0, 0.022),
+        // The long hollow from the hip down before the thigh.
+        l(&[[1152.0, 225.0], [1140.0, 330.0], [1098.0, 450.0]], -8.0, 0.050),
+        // The tensor of the thigh's sheath, full before the thigh bone.
+        l(&[[1185.0, 290.0], [1200.0, 360.0], [1205.0, 425.0]], 4.5, 0.045),
+        // Between the hip bone and the joint, under the gluteus.
+        l(&[[1165.0, 262.0], [1225.0, 250.0], [1275.0, 268.0]], -5.5, 0.026),
+        // The front edge of the biceps femoris.
+        l(&[[1290.0, 262.0], [1262.0, 350.0], [1246.0, 430.0]], -4.5, 0.018),
+        // Between its two heads.
+        l(&[[1345.0, 270.0], [1318.0, 380.0], [1322.0, 470.0]], -3.0, 0.016),
+        // Between it and the semitendinosus.
+        l(&[[1392.0, 250.0], [1376.0, 380.0], [1366.0, 510.0]], -6.0, 0.017),
+        // The oblique muscle of the belly thins out into its sheet of tendon.
+        l(&[[1092.0, 300.0], [1035.0, 440.0], [900.0, 520.0], [800.0, 545.0]], -3.0, 0.045),
+        // The spine of the shoulder blade, the hollows of both its muscles.
+        s(&[[552.0, 190.0], [505.0, 290.0], [474.0, 380.0]], 5.0, 0.013),
+        s(&[[618.0, 262.0], [570.0, 360.0], [520.0, 440.0]], -4.0, 0.017),
+        s(&[[430.0, 250.0], [428.0, 330.0], [470.0, 420.0]], -4.0, 0.022),
+        // The heads of the triceps.
+        s(&[[606.0, 330.0], [596.0, 400.0], [628.0, 478.0]], -3.5, 0.015),
+        // The fold above the elbow, where the arm goes into the trunk.
+        s(&[[505.0, 470.0], [560.0, 494.0], [636.0, 508.0]], -1.8, 0.024),
+        // Skin in folds round the throat, and down to the brisket.
+        l(&[[300.0, 215.0], [290.0, 320.0], [300.0, 400.0]], -2.2, 0.009),
+        l(&[[322.0, 220.0], [312.0, 320.0], [330.0, 410.0]], -2.4, 0.009),
+        l(&[[352.0, 250.0], [336.0, 340.0], [382.0, 440.0], [470.0, 560.0]], -3.0, 0.011),
+        l(&[[376.0, 330.0], [418.0, 430.0], [494.0, 520.0]], -2.6, 0.010),
+        // The serratus, tooth by tooth, behind the elbow.
+        l(&[[700.0, 405.0], [735.0, 445.0], [715.0, 490.0]], -1.4, 0.022),
+        l(&[[745.0, 395.0], [775.0, 435.0], [760.0, 475.0]], -1.4, 0.022),
+        // Between the muscles of the forearm.
+        l(&[[556.0, 560.0], [552.0, 680.0]], -2.6, 0.008),
+        l(&[[592.0, 550.0], [580.0, 660.0]], -2.6, 0.008),
+    ]
 }
 
 pub(crate) const FORELEG: [[f32; 5]; 11] = [

@@ -5,7 +5,7 @@
 use crate::beach::{self, HutSpec, WatchSpec};
 use crate::boat::{self, BoatSpec, Sort};
 use crate::buoy::{Mark, buoy};
-use crate::{paving, tube};
+use crate::{paving, sea_door, tube};
 use crate::quay::{self, Bay, Left, QuaySpec};
 use crate::jetty::{BoathouseSpec, JettySpec, boathouse, jetty};
 use crate::street::{self, StreetSpec, Thing};
@@ -40,6 +40,7 @@ pub fn stock(shelf: &mut Shelf) {
     shelf.add(PavingKind::new());
     shelf.add(BuoyKind::new());
     shelf.add(TubeKind::new());
+    shelf.add(SeaDoorKind::new());
     shelf.add(BeachKind::new());
     shelf.add(BoathouseKind::new());
     shelf.add(RampartKind::new());
@@ -1092,6 +1093,50 @@ impl Kind for BuoyKind {
         };
         let m = buoy(mark, ask.seed);
         let mut grown = Grown::of(parts(&m), 0.7);
+        grown.native = Some(Arc::new(m));
+        Ok(grown)
+    }
+}
+
+const SEA_DOOR: [(&str, &str); 2] = [("house", "House over the stair"), ("passage", "Passage")];
+
+struct SeaDoorKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl SeaDoorKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::choice("part", "Part", "The house on the beach, or the way on from the foot of its stair", &SEA_DOOR, "house").front(),
+            Setting::dial("long", "Length", "of the passage", [1.5, 30.0], 6.0, "m").front(),
+            Setting::dial("low", "Foundation", "How far the walls go down under the floor", [0.6, 6.0], 1.8, "m"),
+        ];
+        let card = Card { id: "riviera.sea_door".into(), name: "Way down to the sea tunnel".into(), family: Family::Buildings, words: "entrance pavilion stair tunnel passage beach glass sea roof terrace underground".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`BuildingModel`]: the terrace with its floor at 0 and the sea at +z, or the
+/// passage along +z from 0.
+impl Kind for SeaDoorKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 12.0], spacing: 24.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 1, rank: 505, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let of = |k| f64::from(ask.settings.number(&self.settings, k));
+        let (m, wide) = match ask.settings.choice(&self.settings, "part").as_str() {
+            "house" => (sea_door::sea_door(of("low"), ask.seed), 10.6),
+            "passage" => (sea_door::passage(of("long"), ask.seed), 2.0),
+            other => return Err(format!("no {other} at the way down")),
+        };
+        let mut grown = Grown::of(parts(&m), wide);
         grown.native = Some(Arc::new(m));
         Ok(grown)
     }

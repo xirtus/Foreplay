@@ -1,6 +1,7 @@
 //! Look at an animal without a graphics card.
 //!
-//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie|rise [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|muscles|bones|organs]`
+//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie|rise [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|clay|muscles|bones|organs]`
+//! `clay` is bare and grey: a coat hides what is wrong with a shape.
 
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::optics::{EyeLight, OpenStudio, Surroundings};
@@ -910,15 +911,21 @@ fn main() {
     let plan = if gapes { plan.with_jaws() } else { plan };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
     let cell = if frames > 1 { 0.009 } else { 0.0055 } * (plan.hip / 0.5).min(1.0);
-    let body = plan.grow(get(7, "").parse().unwrap_or(cell));
+    let mut body = plan.grow(get(7, "").parse().unwrap_or(cell));
+    let depth = get(6, "skin");
+    if depth == "clay" {
+        for v in &mut body.vertices {
+            (v.colour, v.hair, v.rough) = (Vec3::splat(0.42), 0.0, 0.8);
+        }
+    }
     println!(
         "{}: {} vertices, {} triangles",
         plan.name,
         body.vertices.len(),
         body.indices.len() / 3
     );
-    let depth = get(6, "skin");
-    let bones = (depth != "skin").then(|| {
+    let bones = !matches!(depth.as_str(), "skin" | "clay");
+    let bones = bones.then(|| {
         plan.skeleton(
             if get(4, "side") == "head" {
                 0.003

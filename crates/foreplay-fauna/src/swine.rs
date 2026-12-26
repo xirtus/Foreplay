@@ -7,11 +7,11 @@
 use crate::coat::smooth;
 use crate::paws::{On, Row, Skull};
 use crate::plan::{Lock, Plan, bone::*, dice};
-use crate::ridge::Ridge;
+use crate::ridge::{Pad, Ridge};
 use crate::stock::{Hoof, Muzzle, Sheet, gaits};
 use crate::stock_coat::{Coat, Kind, Sty};
 use On::{Fore, Hind, Mid, Side};
-use bevy_math::vec3;
+use bevy_math::{Vec3, vec3};
 use foreplay_eyes::AnimalEye;
 
 /// Millimetres: out, ahead of the front teeth, up from their line. `long`
@@ -25,10 +25,10 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
         (Mid(HEAD), [0.0, -130.0, 64.0 + 4.0 * k], [0.0, -235.0, 98.0 - 22.0 * k], 65.0 - 3.0 * k, 86.0 - 19.0 * k, 1.0, 26.0),
         (Mid(HEAD), [0.0, -235.0, 108.0 - 32.0 * k], [0.0, -285.0, 118.0 - 26.0 * k], 82.0 - 15.0 * k, 76.0 - 10.0 * k, 1.0, 26.0),
         // Lower jaw and chin.
-        (Mid(HEAD), [0.0, -150.0, -20.0 + 20.0 * k], [0.0, -28.0 + 8.0 * k, -36.0 + 27.0 * k], 58.0 - 14.0 * k, 28.0 - 7.0 * k, 1.20, 20.0),
+        (Mid(HEAD), [0.0, -150.0, -20.0 + 20.0 * k], [0.0, -34.0 + 14.0 * k, -26.0 + 17.0 * k], 58.0 - 14.0 * k, 22.0 - k, 1.20, 20.0),
         // Cheeks and jowls: the jaw falls away steeply behind the chin.
         (Mid(HEAD), [0.0, -140.0, -40.0 + 38.0 * k], [0.0, -250.0, -92.0 + 92.0 * k], 48.0 - 2.0 * k, 88.0 - 28.0 * k, 1.15, 40.0),
-        (Side(HEAD), [40.0, -116.0 - 22.0 * k, 24.0], [66.0 - 20.0 * k, -250.0, 18.0 + 4.0 * k], 40.0, 72.0 - 12.0 * k, 0.92, 40.0),
+        (Side(HEAD), [40.0, -116.0 - 22.0 * k, 24.0], [58.0 - 12.0 * k, -236.0 - 14.0 * k, 26.0 - 4.0 * k], 40.0, 62.0 - 2.0 * k, 0.92, 40.0),
         (Mid(HEAD), [0.0, -180.0, -10.0 + 18.0 * k], [0.0, -290.0, -20.0 + 38.0 * k], 54.0, 84.0 - 14.0 * k, 1.12, 40.0),
         // The brow over the eye, and the cheekbone under it.
         if boar {
@@ -41,7 +41,7 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
         if boar {
             (Side(HEAD), [46.0, -240.0, 134.0], [64.0, -234.0, 158.0], 28.0, 17.0, 1.0, 34.0)
         } else {
-            (Side(HEAD), [40.0, -258.0, 108.0], [48.0, -258.0, 114.0], 22.0, 14.0, 1.0, 30.0)
+            (Side(HEAD), [44.0, -262.0, 100.0], [70.0, -240.0, 152.0], 40.0, 17.0, 1.0, 26.0)
         },
         // Folds of skin over the disc.
         (Mid(HEAD), [-24.0, 18.0 - 16.0 * k, 46.0 + 18.0 * k], [24.0, 18.0 - 16.0 * k, 46.0 + 18.0 * k], 7.0 - 1.5 * k, 7.0 - 1.5 * k, 1.0, 14.0),
@@ -50,16 +50,19 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
     // The disc: a flat plate that leans back below, thicker at its rim, and
     // hardly wider than the snout behind it.
     // A boar's is thin at the rim and sits close on a wide snout.
-    let (rim, collar) = (7.9 - 2.9 * k, 8.4 - 2.4 * k);
+    let (rim, collar) = (10.5 - 5.5 * k, 8.4 - 2.4 * k);
+    let (dish, tilt) = (5.5 - 5.5 * k, 9.0 + 8.0 * k);
     let (neck, sunk, soft) = (0.90 - 0.06 * k, 17.0 - 12.0 * k, 9.0 + 5.0 * k);
     let k = 0.86 - 0.18 * k;
     let half = |u: f32| 47.0 * (1.0 - ((u - 37.0) / 45.0).powi(2)).max(0.0).sqrt();
     let (on, low) = if boar { (11.0, 43.0) } else { (30.0, 16.0) };
-    let at = |x: f32, u: f32| [x * k, on + 17.0 * (u / 78.0), low + (u - 37.0) * k];
+    let at = |x: f32, u: f32| [x * k, on + tilt * (u / 78.0), low + (u - 37.0) * k];
     for i in 0..=16 {
         let u = 2.0 + 70.0 * i as f32 / 16.0;
         let w = (half(u) - 9.0).max(6.0);
-        rows.push((Mid(HEAD), at(-w, u), at(w, u), (rim - 0.7) * k, (rim - 0.7) * k, 1.0, 7.0));
+        let sunk = |[x, z, y]: [f32; 3]| [x, z - dish, y];
+        let flat = if boar { rim - 0.7 } else { 7.2 };
+        rows.push((Mid(HEAD), sunk(at(-w, u)), sunk(at(w, u)), flat * k, flat * k, 1.0, 7.0));
     }
     for i in 0..40 {
         let p = |i: usize| {
@@ -83,6 +86,145 @@ fn head(long: f32, boar: bool) -> Vec<Row> {
     }
     rows
 }
+
+/// The soft fat of a sow's head and neck, part by part, in millimetres of her
+/// skull. Each hangs from its own bone, so that whoever moves flesh can let it
+/// swing by itself.
+#[rustfmt::skip]
+pub(crate) fn fat() -> [(&'static str, Row); 5] {
+    [
+        // Hangs behind the corner of the mouth, under the cheek.
+        ("jowl", (Side(HEAD), [40.0, -158.0, -26.0], [58.0, -236.0, -46.0], 30.0, 44.0, 1.0, 24.0)),
+        // From behind the ear down to the throat, like a collar.
+        ("neck fat, upper", (Side(NAPE), [70.0, -292.0, 104.0], [92.0, -312.0, 20.0], 48.0, 58.0, 0.9, 34.0)),
+        ("neck fat, lower", (Side(NAPE), [92.0, -312.0, 20.0], [50.0, -292.0, -86.0], 58.0, 54.0, 0.9, 34.0)),
+        ("throat", (Mid(HEAD), [0.0, -196.0, -84.0], [0.0, -262.0, -118.0], 40.0, 50.0, 1.25, 26.0)),
+        ("dewlap", (Mid(NAPE), [0.0, -262.0, -118.0], [0.0, -330.0, -120.0], 50.0, 56.0, 1.25, 34.0)),
+    ]
+}
+
+/// Fat and loose skin of a sow that hang and swing, for whoever moves her.
+pub(crate) fn pads() -> Vec<Pad> {
+    let mut all: Vec<Pad> = fat()
+        .into_iter()
+        .map(|(name, (on, a, b, ra, rb, wide, _))| {
+            let (bone, side) = match on {
+                Side(b) => (b, true),
+                Mid(b) => (b, false),
+                _ => (HEAD, false),
+            };
+            let (a, b) = (Vec3::from(SOW_SKULL.at(a)), Vec3::from(SOW_SKULL.at(b)));
+            let r = 0.5 * (ra + rb) * SOW_SKULL.big;
+            Pad {
+                name,
+                bones: [bone, if bone == HEAD { NAPE } else { NECK }],
+                both_sides: side,
+                centre: 0.5 * (a + b),
+                along: (b - a).normalize_or(Vec3::Z),
+                half: vec3(0.5 * a.distance(b) + r, r, r * wide),
+                deep: r,
+            }
+        })
+        .collect();
+    let mut add =
+        |name, bones, both_sides, centre: [f32; 3], along: [f32; 3], half: [f32; 3], deep| {
+            all.push(Pad {
+                name,
+                bones,
+                both_sides,
+                centre: centre.into(),
+                along: Vec3::from(along).normalize(),
+                half: half.into(),
+                deep,
+            });
+        };
+    let z = [0.0, 0.0, 1.0];
+    add(
+        "brisket fat",
+        [CHEST, NECK],
+        false,
+        [0.0, 0.380, 0.385],
+        z,
+        [0.110, 0.070, 0.090],
+        0.045,
+    );
+    add(
+        "shoulder fold",
+        [CHEST, LOIN],
+        true,
+        [0.165, 0.470, 0.130],
+        [0.0, 1.0, 0.1],
+        [0.130, 0.030, 0.025],
+        0.020,
+    );
+    add(
+        "belly",
+        [LOIN, CHEST],
+        false,
+        [0.0, 0.350, -0.080],
+        z,
+        [0.300, 0.080, 0.160],
+        0.050,
+    );
+    add(
+        "flank fold",
+        [LOIN, PELVIS],
+        true,
+        [0.165, 0.470, -0.250],
+        [0.0, 1.0, 0.25],
+        [0.120, 0.045, 0.030],
+        0.030,
+    );
+    add(
+        "ham",
+        [PELVIS, LOIN],
+        true,
+        [0.150, 0.520, -0.450],
+        [0.0, 1.0, 0.0],
+        [0.180, 0.130, 0.080],
+        0.035,
+    );
+    all
+}
+
+/// The folds of her face, traced from a photograph: ahead and up on the skull
+/// in millimetres, how high (less than nothing is a groove) and how wide.
+#[rustfmt::skip]
+fn creases() -> Vec<Ridge> {
+    let skull = SOW_SKULL;
+    let l = |points: &[[f32; 2]], high: f32, wide: f32| {
+        let at = |&[z, y]: &[f32; 2]| {
+            let [_, y, z] = skull.at([0.0, z, y]);
+            [y, z]
+        };
+        (points.iter().map(at).collect::<Vec<_>>(), high, wide * 0.001)
+    };
+    vec![
+        // From under the ear down behind the cheek, and the soft fold behind it.
+        l(&[[-188.0, 96.0], [-198.0, 50.0], [-190.0, 6.0], [-160.0, -46.0]], -8.0, 21.0),
+        l(&[[-214.0, 104.0], [-226.0, 50.0], [-228.0, -6.0]], 4.0, 24.0),
+        // The collar of fat behind that.
+        l(&[[-284.0, 40.0], [-280.0, -10.0], [-256.0, -56.0], [-214.0, -96.0]], -6.0, 23.0),
+        // Behind the swelling of the snout, up from the corner of the mouth.
+        l(&[[-74.0, -2.0], [-82.0, 22.0], [-78.0, 48.0]], -5.5, 7.0),
+        l(&[[-52.0, 20.0], [-56.0, 50.0]], 3.5, 17.0),
+        // Skin that wrinkles where the snout pushes back.
+        l(&[[2.0, 14.0], [0.0, 44.0], [4.0, 66.0]], -2.6, 3.5),
+        l(&[[-12.0, 18.0], [-15.0, 46.0], [-11.0, 68.0]], -2.0, 3.5),
+        // From the inner corner of the eye.
+        l(&[[-128.0, 94.0], [-114.0, 78.0], [-98.0, 66.0]], -2.4, 4.0),
+        l(&[[-138.0, 86.0], [-126.0, 72.0], [-112.0, 62.0]], -1.6, 4.0),
+    ]
+}
+
+/// How a sow carries her head.
+const SOW_SKULL: Skull = Skull {
+    rows: &[],
+    big: 0.00114,
+    tip: [36.0, 38.0],
+    nose: [0.400, 0.975],
+    lean: 0.50,
+};
 
 /// A longer snout; what lies behind the eyes moves back with them.
 fn stretch([x, z, y]: [f32; 3], long: f32) -> [f32; 3] {
@@ -131,33 +273,33 @@ fn sow(tail: Vec<Row>) -> Vec<Row> {
         (Mid(PELVIS), [0.000, 0.612, -0.210], [0.000, 0.640, -0.430], 0.236, 0.210, 0.860, 0.030),
         (Mid(PELVIS), [0.000, 0.582, -0.400], [0.000, 0.641, -0.575], 0.160, 0.112, 1.080, 0.060),
         // Belly.
-        (Mid(LOIN), [0.000, 0.414, 0.130], [0.000, 0.430, -0.200], 0.112, 0.112, 1.140, 0.080),
+        (Mid(LOIN), [0.000, 0.468, 0.130], [0.000, 0.484, -0.200], 0.166, 0.166, 1.130, 0.090),
         // Her milk glands, fuller towards the hams.
-        (Side(LOIN), [0.062, 0.360, 0.020], [0.066, 0.345, -0.350], 0.042, 0.076, 0.900, 0.060),
+        (Side(LOIN), [0.062, 0.360, 0.020], [0.066, 0.322, -0.320], 0.046, 0.080, 0.900, 0.060),
         // Neck, as thick as the trunk and level with it below: no throat shows
         // between the jowls and the breast.
-        (Mid(CHEST), [0.000, 0.552, 0.300], [0.000, 0.548, 0.500], 0.216, 0.194, 0.740, 0.080),
-        (Mid(NECK), [0.000, 0.548, 0.500], [0.000, 0.565, 0.620], 0.194, 0.160, 0.740, 0.050),
-        (Mid(NAPE), [0.000, 0.565, 0.620], [0.000, 0.590, 0.700], 0.160, 0.132, 0.760, 0.040),
-        (Mid(CHEST), [0.000, 0.465, 0.440], [0.000, 0.440, 0.330], 0.106, 0.098, 0.960, 0.080),
+        (Mid(CHEST), [0.000, 0.552, 0.300], [0.000, 0.548, 0.500], 0.216, 0.194, 0.840, 0.080),
+        (Mid(NECK), [0.000, 0.548, 0.500], [0.000, 0.565, 0.620], 0.194, 0.160, 0.880, 0.050),
+        (Mid(NAPE), [0.000, 0.565, 0.620], [0.000, 0.590, 0.700], 0.160, 0.132, 0.930, 0.040),
+        (Mid(CHEST), [0.000, 0.465, 0.440], [0.000, 0.440, 0.330], 0.106, 0.098, 1.250, 0.080),
         // Shoulder blade, triceps, arm and elbow.
         (Fore(0), [0.100, 0.660, 0.250], [0.140, 0.500, 0.340], 0.108, 0.104, 0.620, 0.085),
-        (Fore(0), [0.132, 0.560, 0.205], [0.150, 0.400, 0.264], 0.100, 0.066, 0.620, 0.085),
-        (Fore(1), [0.140, 0.490, 0.365], [0.150, 0.385, 0.312], 0.082, 0.062, 0.720, 0.080),
-        (Fore(2), [0.156, 0.400, 0.300], [0.150, 0.250, 0.297], 0.078, 0.048, 0.860, 0.060),
+        (Fore(0), [0.128, 0.560, 0.205], [0.142, 0.415, 0.264], 0.100, 0.060, 0.560, 0.085),
+        (Fore(1), [0.134, 0.490, 0.360], [0.144, 0.385, 0.312], 0.070, 0.056, 0.640, 0.080),
+        (Fore(2), [0.150, 0.385, 0.300], [0.148, 0.250, 0.297], 0.056, 0.044, 0.860, 0.060),
         (Fore(2), [0.158, 0.400, 0.228], [0.154, 0.340, 0.246], 0.026, 0.030, 0.900, 0.030),
         // Ham: round and firm, with the cords behind it running into the shank.
         (Hind(1), [0.108, 0.610, -0.400], [0.134, 0.470, -0.390], 0.160, 0.132, 0.640, 0.090),
         (Hind(1), [0.100, 0.590, -0.515], [0.136, 0.400, -0.520], 0.104, 0.076, 0.820, 0.080),
         (Hind(2), [0.146, 0.420, -0.480], [0.145, 0.240, -0.548], 0.088, 0.050, 0.760, 0.070),
-        (Side(PELVIS), [0.176, 0.520, -0.240], [0.160, 0.420, -0.280], 0.028, 0.032, 0.600, 0.110),
+        (Side(PELVIS), [0.158, 0.560, -0.200], [0.146, 0.370, -0.300], 0.034, 0.036, 0.500, 0.110),
         (Hind(2), [0.145, 0.320, -0.520], [0.142, 0.250, -0.582], 0.020, 0.018, 0.800, 0.030),
         (Hind(3), [0.142, 0.248, -0.580], [0.141, 0.190, -0.570], 0.022, 0.019, 0.900, 0.020),
     ];
     // Two rows of seven teats.
     for i in 0..7 {
         let z = 0.230 - 0.100 * i as f32;
-        all.push((Side(if i < 2 { CHEST } else { LOIN }), [0.070, 0.315 - 0.004 * i as f32, z], [0.075, 0.293 - 0.006 * i as f32, z], 0.013, 0.0085, 1.0, 0.014));
+        all.push((Side(if i < 2 { CHEST } else { LOIN }), [0.070, 0.315 - 0.004 * i as f32, z], [0.074, 0.302 - 0.006 * i as f32, z], 0.012, 0.0075, 1.0, 0.016));
     }
     all.splice(4..4, ridge(&SOW_BACK, 1.0));
     all.extend(tail);
@@ -186,7 +328,7 @@ fn wild_boar(tail: Vec<Row>) -> Vec<Row> {
         (Fore(2), [0.128, 0.420, 0.222], [0.128, 0.350, 0.250], 0.022, 0.028, 0.900, 0.030),
         // Hip, ham, the cords behind it, and the shank.
         (Side(PELVIS), [0.050, 0.790, -0.330], [0.098, 0.750, -0.300], 0.060, 0.044, 1.000, 0.070),
-        (Hind(1), [0.082, 0.640, -0.410], [0.116, 0.455, -0.365], 0.140, 0.100, 0.580, 0.070),
+        (Hind(1), [0.082, 0.640, -0.410], [0.112, 0.465, -0.375], 0.138, 0.080, 0.580, 0.070),
         (Hind(1), [0.066, 0.620, -0.500], [0.112, 0.310, -0.520], 0.082, 0.038, 0.840, 0.080),
         (Side(PELVIS), [0.116, 0.575, -0.220], [0.116, 0.490, -0.275], 0.024, 0.026, 0.600, 0.080),
         (Hind(2), [0.116, 0.320, -0.520], [0.114, 0.250, -0.582], 0.018, 0.017, 0.800, 0.022),
@@ -310,7 +452,7 @@ pub(crate) fn ridges(boar: bool) -> Vec<Ridge> {
         };
         (points.iter().map(near).collect::<Vec<_>>(), high, wide)
     };
-    vec![
+    let mut all = vec![
         // Behind and before the shoulder.
         l(
             &[[0.700, 0.130], [0.560, 0.120], [0.430, 0.175]],
@@ -319,16 +461,19 @@ pub(crate) fn ridges(boar: bool) -> Vec<Ridge> {
         ),
         l(
             &[[0.700, 0.370], [0.580, 0.430], [0.480, 0.440]],
-            -5.0,
+            if boar { -5.0 } else { -2.0 },
             0.026,
         ),
-        l(&[[0.540, 0.300], [0.420, 0.290]], -4.0, 0.016),
         // The hollow before the ham, and the fold that runs into the belly.
-        l(&[[0.620, -0.215], [0.500, -0.200]], -5.0, 0.045),
+        l(
+            &[[0.735, -0.250], [0.570, -0.235], [0.420, -0.205]],
+            if boar { -5.0 } else { -11.0 },
+            0.046,
+        ),
         l(
             &[[0.540, -0.265], [0.440, -0.245], [0.390, -0.190]],
-            3.5,
-            0.026,
+            if boar { 3.5 } else { 3.0 },
+            0.040,
         ),
         // Between the muscles of the ham.
         l(
@@ -340,13 +485,19 @@ pub(crate) fn ridges(boar: bool) -> Vec<Ridge> {
         l(&[[0.320, -0.505], [0.245, -0.558]], -4.0, 0.008),
         l(&[[0.190, -0.553], [0.110, -0.545]], -2.5, 0.005),
         l(&[[0.180, 0.292], [0.110, 0.290]], -2.5, 0.005),
-    ]
+    ];
+    if boar {
+        all.push(l(&[[0.540, 0.300], [0.420, 0.290]], -4.0, 0.016));
+    } else {
+        all.extend(creases());
+    }
+    all
 }
 
 const FORELEG: [[f32; 5]; 8] = [
-    [0.160, 0.365, 0.288, 0.066, 0.76],
-    [0.154, 0.285, 0.292, 0.048, 0.84],
-    [0.149, 0.220, 0.299, 0.038, 0.94],
+    [0.160, 0.365, 0.288, 0.056, 0.76],
+    [0.154, 0.285, 0.292, 0.042, 0.84],
+    [0.149, 0.220, 0.299, 0.035, 0.94],
     [0.146, 0.180, 0.303, 0.035, 1.00],
     [0.144, 0.130, 0.300, 0.028, 1.00],
     [0.143, 0.096, 0.298, 0.0265, 1.04],
@@ -355,9 +506,9 @@ const FORELEG: [[f32; 5]; 8] = [
 ];
 
 const HINDLEG: [[f32; 5]; 8] = [
-    [0.152, 0.405, -0.390, 0.084, 0.68],
-    [0.148, 0.330, -0.460, 0.066, 0.72],
-    [0.144, 0.268, -0.525, 0.046, 0.78],
+    [0.152, 0.405, -0.398, 0.068, 0.68],
+    [0.148, 0.330, -0.466, 0.053, 0.72],
+    [0.144, 0.268, -0.525, 0.041, 0.78],
     [0.142, 0.222, -0.555, 0.037, 0.88],
     [0.140, 0.155, -0.548, 0.028, 0.98],
     [0.140, 0.106, -0.540, 0.0265, 1.04],
@@ -368,7 +519,7 @@ const HINDLEG: [[f32; 5]; 8] = [
 /// The upper half of a sow's legs: straighter down out of the shoulder and the
 /// ham.
 const SOW_FORE: [[f32; 5]; 4] = [
-    [0.158, 0.375, 0.300, 0.068, 0.78],
+    [0.154, 0.375, 0.300, 0.060, 0.76],
     [0.153, 0.290, 0.297, 0.050, 0.86],
     [0.149, 0.225, 0.300, 0.040, 0.95],
     [0.146, 0.180, 0.303, 0.037, 1.00],
@@ -436,12 +587,15 @@ impl Plan {
             l.map(|[x, y, z, r, k]| [x * w, y, z, r * (1.25 - 0.25 * boar), k])
                 .to_vec()
         };
-        let skull = Skull {
-            rows: &[],
-            big: 0.00114 * (1.0 + 0.34 * boar),
-            tip: [36.0, 38.0],
-            nose: if wild { [0.470, 0.975] } else { [0.400, 0.975] },
-            lean: if wild { 0.42 } else { 0.50 },
+        let skull = if wild {
+            Skull {
+                big: 0.00114 * 1.34,
+                nose: [0.470, 0.975],
+                lean: 0.42,
+                ..SOW_SKULL
+            }
+        } else {
+            SOW_SKULL
         };
         let mut flesh = if wild {
             wild_boar(straight())
@@ -449,6 +603,9 @@ impl Plan {
             sow(curl())
         };
         flesh.extend(skull.place(&head(long, wild)));
+        if !wild {
+            flesh.extend(skull.place(&fat().map(|(_, row)| row)));
+        }
         let mut sheet = Sheet {
             name,
             sight: if wild {
@@ -518,13 +675,13 @@ impl Plan {
             } else if lop {
                 [[62.0, -226.0, 180.0], [118.0, -96.0, 128.0]]
             } else {
-                [[97.0, -192.0, 116.0], [66.0, -188.0, 262.0]]
+                [[84.0, -200.0, 122.0], [64.0, -188.0, 284.0]]
             },
             muzzle: Muzzle::Disc(
                 if wild {
                     [15.0, 0.0, 46.0]
                 } else {
-                    [16.0, 35.0, 20.0]
+                    [16.0, 26.0, 20.0]
                 },
                 9.2,
             ),
@@ -563,14 +720,14 @@ impl Plan {
                 Vec::new()
             },
             ear_cup: [
-                if wild { 0.42 } else { 0.32 },
+                if wild { 0.42 } else { 0.238 },
                 if wild { 1.75 } else { 1.45 },
             ],
             eye_radius: if wild { 0.0156 } else { 0.0170 },
             deep: if wild { 0.54 } else { 0.68 },
             gaze: [0.80, 0.10, 0.60],
             mass: if wild { 110.0 } else { 210.0 },
-            lean: if wild { 0.22 } else { 0.04 },
+            lean: if wild { 0.22 } else { 0.11 },
             ribs: 14,
             locks: if wild { bristles(seed) } else { Vec::new() },
             easy: [0.06, 0.04, 0.0],

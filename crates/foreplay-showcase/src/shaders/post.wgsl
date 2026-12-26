@@ -54,7 +54,8 @@ fn dry_length(ro: vec3f, rd: vec3f) -> f32 {
     var dry = cyl_exit(ro, rd, axis, tang, g.tunnel2.y);
     dry = max(dry, sphere_exit(ro, rd, g.dome0.xyz, g.tunnel2.z));
     dry = max(dry, sphere_exit(ro, rd, g.dome1.xyz, g.tunnel2.z));
-    return dry;
+    // out of the ring into the spur and up the passage, or down them into the ring
+    return way_exit(ro, rd, dry);
 }
 
 // In-scatter colour of the open water along `rd` at `depth`: deep blue below
@@ -196,7 +197,7 @@ fn fs_medium(i: FOut) -> @location(0) vec4f {
         p = ro + rdv * (-ro.y / rdv.y);
         col = vec3f(0.1);
     }
-    if (p.y > -1.6 && rdv.y > 0.0) {
+    if (p.y > -1.6 && rdv.y > 0.0 && dry_length(ro, rdv) < distance(p, ro) - 0.1) {
         // the sea surface seen from below: outside Snell's window it mirrors the
         // deep water (match the open-water in-scatter so it meets the far haze
         // seamlessly); inside the window it is bright, brightest toward the sun
