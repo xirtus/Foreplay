@@ -29,6 +29,8 @@ mod hummingbird {
 #[path = "../portrait/hummingbird_inside.rs"]
 mod hummingbird_inside;
 mod face;
+mod chase;
+#[path = "../carcass/hunt.rs"]
 mod hunt;
 mod layers;
 #[path = "../carcass/macaw.rs"]
@@ -122,7 +124,7 @@ fn main() {
         "pair" => pair::draw((w, h), rays),
         "parade" => parade::draw((w, h), rays),
         "title" => title::draw((w, h), rays),
-        "hunt" => hunt::draw((w, h), rays),
+        "hunt" => chase::draw((w, h), rays),
         "ostrich" => stride::draw((w, h), rays),
         name if name.ends_with("-face") => face::draw(name, (w, h), rays),
         name if primate::called(name) => ape::draw(name, (w, h), rays),

@@ -13,6 +13,7 @@ use foreplay_showcase::mesh::{Content, Mesh};
 use foreplay_showcase::play::hero::build::{Detail, Preset};
 use foreplay_showcase::play::hero::Hero;
 use foreplay_showcase::play::rpg::{content, Rpg, RpgConfig};
+use foreplay_showcase::play::screen::Screen;
 use foreplay_showcase::play::world::IslandWorld;
 use foreplay_showcase::play::{DynDraw, PlayInput};
 use foreplay_showcase::render::{Renderer, View};
@@ -157,9 +158,9 @@ fn main() {
                 let mut draws = rpg.draws(t);
                 draws.extend(pose_hero(&mut hero, &player, t));
                 shots.push((view(name, eye, tgt, fov.to_degrees(), n, 6.0), draws));
-                for h in rpg.hud() {
-                    eprintln!("[hud] {:?} {}", h.pos, h.text);
-                }
+                let mut s = Screen::default();
+                rpg.show(&mut s);
+                s.words().for_each(|w| eprintln!("[hud] {w}"));
             }
             // a close-up line further in
             step(&mut rpg, &player, PlayInput { choice: 1, ..Default::default() }, 1, &mut t);

@@ -5,6 +5,7 @@
 //! A skier with a body: what the snow does to [`Skier`] is what [`Downhill`] shows.
 
 use crate::ski::{Skier, Skis, Wish};
+use crate::spray::{Cut, Limb};
 use foreplay_motion::duo::Build;
 use bevy_math::Vec3;
 use foreplay_motion::rise::Rise;
@@ -19,6 +20,8 @@ pub struct Rider {
     pub now: Skiing,
     /// While they have lost it.
     pub tumble: Option<Tumble>,
+    /// Snow their legs and hips cut out of their way in the last step.
+    pub cuts: Vec<Cut>,
     /// While they get up again.
     pub rise: Option<Rise>,
     was: Globals,
@@ -62,12 +65,13 @@ impl Rider {
         let mut skier = Skier::new(land, cover, x, z, yaw).with(own, skis);
         skier.legs = 0.94 * own.size;
         skier.at.y = cover.top(land, x, z) + skier.legs;
-        let mut rider = Self { skier, body: Downhill::new(build, yaw), now: Skiing::default(), tumble: None, rise: None, was: Globals::default(), rest: None, fresh: 0.0, may_fall: false, shaken: Vec3::ZERO };
+        let mut rider = Self { skier, body: Downhill::new(build, yaw), now: Skiing::default(), tumble: None, cuts: vec![], rise: None, was: Globals::default(), rest: None, fresh: 0.0, may_fall: false, shaken: Vec3::ZERO };
         rider.show(1.0 / 60.0, &Wish::default(), land, cover);
         rider
     }
 
     pub fn step(&mut self, dt: f32, wish: &Wish, land: &impl Land, cover: &mut Cover) {
+        self.cuts.clear();
         if let Some(t) = &mut self.tumble {
             t.step(dt, &|p| soft(land, cover, p));
             for h in &t.hits {
@@ -125,6 +129,7 @@ impl Rider {
         let had = self.skier.velocity;
         self.skier.step(dt, wish, land, cover);
         self.show(dt, wish, land, cover);
+        self.wade(dt, land, cover);
         let s = &self.skier;
         let took = (had - s.velocity) / (dt * crate::ski::GRAVITY);
         let took = if s.air > 0.0 { Vec3::ZERO } else { took - s.ground * took.dot(s.ground) };
@@ -137,6 +142,60 @@ impl Rider {
             self.tumble = Some(t);
             self.shaken = Vec3::ZERO;
         }
+    }
+
+    /// Legs and hips that lie in snow nobody has cut yet, beside the trench of the skis, cut it themselves.
+    fn wade(&mut self, dt: f32, land: &impl Land, cover: &mut Cover) {
+        let v = self.skier.velocity;
+        let fast = v.with_y(0.0).length();
+        if fast < 1.0 {
+            return;
+        }
+        let way = v.with_y(0.0) / fast;
+        let g = &self.now.body;
+        let find = |n: &str| self.body.build().sk.find(&[n]).map(|j| g.pos[j]);
+        for side in ["Left", "Right"] {
+            let [Some(hip), Some(knee), Some(foot)] = [format!("{side}Leg"), format!("{side}Shin"), format!("{side}Foot")].map(|n| find(&n)) else { return };
+            for (p, wide) in [(hip, 0.10), (hip.lerp(knee, 0.4), 0.09), (hip.lerp(knee, 0.75), 0.08), (knee, 0.07), (knee.lerp(foot, 0.4), 0.06)] {
+                let c = cover.column(land, p.x, p.z);
+                let deep = c.top() - (p.y - 0.8 * wide);
+                // Packed snow holds them up; it is not theirs to cut.
+                if deep < 0.03 || c.rho > 250.0 || c.depth < 0.05 {
+                    continue;
+                }
+                let half = (0.5 * fast * dt).max(0.6 * wide);
+                let rho = c.rho;
+                // By eye off film: half of it flies.
+                let kg = cover.scrape(land, &Plank { x: p.x, z: p.z, along: (way.x, way.z), half, wide }, deep, if side == "Left" { 1.0 } else { -1.0 }, 0.5);
+                if kg > 0.0 {
+                    self.cuts.push(Cut { at: p.with_y(c.top()) + way * wide, velocity: v, kg, rho, wide: 2.0 * wide });
+                }
+            }
+        }
+    }
+
+    /// What flying snow has to go round: all of them that is as thick as an arm.
+    #[must_use]
+    pub fn limbs(&self) -> Vec<Limb> {
+        let size = self.body.build().size;
+        let at = |n: &str| self.body.build().sk.find(&[n]).map(|j| self.now.body.pos[j]);
+        let mut all = vec![];
+        let mut bar = |a: Option<Vec3>, b: Option<Vec3>, thick: f32| {
+            if let (Some(a), Some(b)) = (a, b) {
+                all.push(Limb { ends: [a, b], thick: thick * size, velocity: self.skier.velocity });
+            }
+        };
+        let (hips, neck, head) = (at("Hips"), at("Neck1"), at("Head"));
+        bar(hips, neck, 0.15);
+        bar(neck, head.map(|h| h + (h - neck.unwrap_or(h)).normalize_or(Vec3::Y) * 0.10), 0.12);
+        for side in ["Left", "Right"] {
+            let part = |n: &str| at(&format!("{side}{n}"));
+            bar(part("Leg"), part("Shin"), 0.085);
+            bar(part("Shin"), part("Foot"), 0.065);
+            bar(part("Arm"), part("ForeArm"), 0.055);
+            bar(part("ForeArm"), part("Hand"), 0.05);
+        }
+        all
     }
 
     /// They lose it: their skis catch and give up this share of their speed, or slip away to the outside of the
@@ -175,6 +234,7 @@ impl Rider {
             trick: wish.trick,
             // Bumps are skied with the feet together.
             close: f32::from(u8::from(s.skis == Skis::MOGUL)),
+            waits: wish.waits,
         };
         self.body.step(dt, &ride, |x, z| cover.top(land, x, z), &mut self.now);
         if let Some((left, was)) = &mut self.rest {
@@ -277,6 +337,85 @@ mod tests {
             assert!(s.quick.0 < 9.0, "{name} jerks: {:?}", s.quick);
             // Into soft snow it goes about as deep as the skis before it stands, and they push a bank up over it.
             assert!(s.under < if *name == "powder" { 0.6 } else { 0.15 }, "{name} has a pole {} m under the snow", s.under);
+        }
+    }
+
+    /// In deep light snow the legs plough up what lies beside the trench. It flies higher than the hips, and
+    /// none of it goes through them.
+    #[test]
+    fn powder_goes_over_them() {
+        use crate::spray::{ROLLS, Spray};
+        let slope = Slope::new(36.0, 2.4, 58.0);
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
+        r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 7.0;
+        let mut spray = Spray::new(100_000);
+        let (mut cut, mut high, mut inside, mut all) = (0.0, 0, 0, 0);
+        for i in 0..300 {
+            let t = i as f32 * DT;
+            r.step(DT, &Wish { turn: (t * std::f32::consts::TAU / 2.6).cos(), ..Wish::default() }, &slope, &mut cover);
+            cut += r.cuts.iter().map(|c| c.kg).sum::<f32>();
+            spray.throw(&r.skier, 0.002);
+            spray.wade(&r.cuts, 0.002);
+            spray.limbs = r.limbs();
+            let limbs = spray.limbs.clone();
+            spray.step(DT, |x, z| cover.top(&slope, x, z));
+            if t > 1.0 {
+                for c in spray.clumps.iter().filter(|c| c.at.distance(r.skier.at) < 1.2 && c.size < ROLLS) {
+                    all += 1;
+                    high += usize::from(c.at.y > r.skier.at.y + 0.2);
+                    inside += usize::from(limbs.iter().any(|l| {
+                        let way = l.ends[1] - l.ends[0];
+                        let near = l.ends[0] + way * ((c.at - l.ends[0]).dot(way) / way.length_squared()).clamp(0.0, 1.0);
+                        c.at.distance(near) < 0.7 * l.thick
+                    }));
+                }
+            }
+        }
+        println!("cut {cut:.1} kg, {all} near them, {high} over the belt, {inside} in them");
+        assert!(cut > 5.0 && cut < 200.0);
+        assert!(high * 10 > all, "it stays low");
+        assert!(inside * 50 < all, "it goes through them");
+    }
+
+    /// Two who stand across the hill and talk: they stay where they are, their poles stand in the snow, and
+    /// nothing about them leaps when they change over.
+    #[test]
+    fn they_stand_about() {
+        use foreplay_motion::lounge::Waits;
+        let slope = Slope::groomed(14.5);
+        for yaw in [1.5f32, -1.3] {
+            let mut cover = Cover::new(0.05);
+            let mut r = Rider::new(Build::plain(1.78), Skis::PISTE, &slope, &cover, (0.0, 0.0), yaw);
+            let from = r.skier.at;
+            let friend = from + Vec3::new(0.4, 0.5, 1.9);
+            let (mut stood, mut n, mut quick, mut jolt) = (0, 0, (0.0f32, 0.0), (0.0f32, 0.0));
+            let (mut was, mut fast): (Option<Vec<Vec3>>, Option<Vec<Vec3>>) = (None, None);
+            let mut pain = (0.0, String::new());
+            for i in 0..(60.0 / DT) as usize {
+                let t = i as f32 * DT;
+                let waits = Some(Waits { looks: friend, talks: (t / 6.0) as usize % 2 == 1 });
+                r.step(DT, &Wish { brake: 1.0, waits, ..Wish::default() }, &slope, &mut cover);
+                let speed: Option<Vec<Vec3>> = was.as_ref().map(|w| r.now.body.pos.iter().zip(w).map(|(a, b)| (*a - *b) / DT).collect());
+                if let (Some(v), Some(u), true) = (&speed, &fast, t > 2.0) {
+                    for (a, b) in v.iter().zip(u) {
+                        quick = if a.length() > quick.0 { (a.length(), t) } else { quick };
+                        jolt = if (*a - *b).length() / DT > jolt.0 { ((*a - *b).length() / DT, t) } else { jolt };
+                    }
+                    n += 2;
+                    stood += r.now.poles.iter().filter(|p| p.set).count();
+                    let p = r.body.strain(&r.now);
+                    pain = if p.0 > pain.0 { p } else { pain };
+                }
+                was = Some(r.now.body.pos.clone());
+                fast = speed;
+            }
+            let share = stood as f32 / n as f32;
+            println!("legs {:.2}, knees {:.2?}", r.skier.legs, r.body.knees(&r.now));
+            println!("yaw {yaw}: moved {:.3} m, poles stand {share:.2}, quickest {quick:.2?}, jolt {jolt:.0?}, pain {pain:.2?}", (r.skier.at - from).length());
+            assert!((r.skier.at - from).with_y(0.0).length() < 0.25);
+            assert!(share > 0.6);
+            assert!(quick.0 < 4.0 && pain.0 < 1.2);
         }
     }
 

@@ -151,6 +151,8 @@ pub struct Slope {
     /// Rollers across the way, as on a ski cross course: from and to (z), from one top to the next, and how high.
     pub rollers: Option<[f32; 4]>,
     pub pipe: Option<Pipe>,
+    /// A ski cross course.
+    pub cross: Option<crate::race::Cross>,
 }
 
 impl Slope {
@@ -166,6 +168,7 @@ impl Slope {
             kicker: None,
             rollers: None,
             pipe: None,
+            cross: None,
         }
     }
     /// Packed by a machine overnight.
@@ -262,6 +265,9 @@ impl Land for Slope {
         }
         if let Some(pipe) = self.pipe {
             c.bed += pipe.at(x);
+        }
+        if let Some(cross) = &self.cross {
+            c.bed += cross.high(x, z);
         }
         if let Some([from, to, long, high]) = self.rollers {
             let ease = |t: f32| t.clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * t.clamp(0.0, 1.0));

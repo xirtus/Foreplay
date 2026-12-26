@@ -138,8 +138,10 @@ impl Folds {
 /// An animal with its coat, which moves with its bones.
 pub struct Worn {
     pub body: Body,
+    /// How it stood when it got its coat.
+    pub stood: Pose,
     folds: Folds,
-    tris: Vec<Tri>,
+    pub tris: Vec<Tri>,
     /// The corner of the skin each triangle goes with; none goes with the head.
     on: Vec<u32>,
     was: Vec<(Vec3, Mat3)>,
@@ -192,11 +194,16 @@ impl Worn {
                 .collect();
             hands.into_iter().flat_map(|h| h.join().expect("a thread stopped")).collect()
         });
-        Self { body, folds, tris, on, was: posed.into_iter().map(frame).collect(), head: pose.joints[bone::HEAD], wet }
+        Self { body, folds, tris, on, was: posed.into_iter().map(frame).collect(), head: pose.joints[bone::HEAD], wet, stood: pose }
+    }
+
+    /// Where its skin is in this pose, and which way out.
+    pub fn skin(&self, pose: &Pose) -> Vec<(Vec3, Vec3)> {
+        self.laid(pose).into_iter().map(|v| (v.0, v.1)).collect()
     }
 
     /// Where the skin itself is, with its folds laid.
-    pub fn skin(&self, pose: &Pose) -> Skin {
+    fn laid(&self, pose: &Pose) -> Skin {
         let mut posed = self.body.posed(pose);
         self.folds.lay(&mut posed);
         posed
@@ -204,7 +211,7 @@ impl Worn {
 
     /// In this pose, after so much of its meal, 0 to 1.
     pub fn at(&self, pose: &Pose, meal: f32) -> Vec<Tri> {
-        let posed = self.skin(pose);
+        let posed = self.laid(pose);
         let now: Vec<(Vec3, Mat3)> = posed.iter().copied().map(frame).collect();
         let head = pose.joints[bone::HEAD];
         let turn = head.0 * self.head.0.inverse();

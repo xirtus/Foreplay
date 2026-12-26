@@ -61,11 +61,11 @@ impl Walker {
     }
 
     /// How far its eyes are shut: curled up it sleeps, and it shuts them to lick and
-    /// wipe its face, and in a yawn. Only a face with lids that move shows it.
+    /// wipe its face, in a yawn and, as far as a photo shows, in a howl. Only a face with lids that move shows it.
     pub(super) fn shuts(&self) -> f32 {
         let sleeps = ease(((self.ring.0 - 0.6) / 0.35).clamp(0.0, 1.0));
         // A little further than they are apart, for skin that gives.
-        1.15 * sleeps.max(0.85 * ease(self.wash.up.part)).max(0.85 * self.bows_down())
+        1.15 * sleeps.max(0.85 * ease(self.wash.up.part)).max(0.85 * self.bows_down()).max(0.8 * self.howling())
     }
 
     /// Which way round: 1 to its left, -1 to its right.

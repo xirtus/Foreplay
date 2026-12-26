@@ -2,7 +2,7 @@
   "id": "hometown",
   "name": "Hometown (smashable buildings made of real parts)",
   "category": "world",
-  "summary": "Procedural houses, flats, offices, shops, hotels, schools and brick town houses with planned rooms and full furniture, built from their real parts (studs, wires, insulation, sheetrock, glass, roof layers) with a fastener at every joint. The structure carries its own weight; push it hard and nails bend, boards splinter, walls sag and storeys come down, under a giant, a quake, a fire or a wrecking ball. Cars crash through weak walls and carry fire to the house and back. Click any room, wall, item or building to change it, in a ready studio window. Drawn with Tessera, Matsynth solid materials and Iguazu dust.",
+  "summary": "Procedural houses, flats, offices, shops, hotels, schools and brick town houses with planned rooms and full furniture, built from their real parts (studs, wires, insulation, sheetrock, glass, roof layers) with a fastener at every joint. The structure carries its own weight; push it hard and nails bend, boards splinter, walls sag and storeys come down, under a giant, a quake, a fire or a wrecking ball. Cars crash through weak walls and carry fire to the house and back. Click any room, wall, item or building to change it, in a ready studio window. Drawn with Tessera, MapSynth solid materials and Iguazu dust.",
   "status": "experimental",
   "crate": "foreplay-hometown",
   "paths": [

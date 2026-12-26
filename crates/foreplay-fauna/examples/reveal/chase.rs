@@ -10,104 +10,46 @@ use crate::slide::{Living, between, matter, number};
 use crate::trace::{Corner, Lens, Rng, Scene, Tri};
 use crate::{save, scene, smooth, stride};
 use bevy_math::{Vec2, Vec3, vec3};
-use foreplay_fauna::{Head, Intent, Part, Plan, Pose, Walker, bone};
+use foreplay_fauna::{Head, Intent, Plan, Pose, Walker, bone};
 use std::f32::consts::PI;
 
 const DT: f32 = 1.0 / 240.0;
 /// Steps between two poses that are kept.
 const EACH: usize = 2;
-/// Metres a second, of the zebra and of the lionesses at their fastest.
-const FLEES: f32 = 10.5;
+/// Metres a second, of the second lioness at her fastest.
 const CHASES: f32 = 12.5;
 
 /// All poses of the zebra, the one that leaps and the one that comes after.
-fn act(plans: [&Plan; 3], long: f32) -> Vec<[Pose; 3]> {
+fn act(plans: [&Plan; 3]) -> Vec<[Pose; 3]> {
     let [prey, one, two] = plans;
+    let shots = crate::hunt::act_every(one, prey, EACH, number("NEAR", 9.0), number("WARY", 20.0));
     let ground = beast::ground;
-    let mut b = Walker::new(prey, Vec3::ZERO, 0.0);
-    let run_up = 4.0;
-    for _ in 0..(run_up / DT) as usize {
-        b.step(DT, &Intent::go(FLEES), ground);
+    let mut c = Walker::new(two, Vec3::ZERO, 0.0);
+    for _ in 0..(4.0 / DT) as usize {
+        c.step(DT, &Intent::go(CHASES), ground);
     }
-    // They have been running too, from behind and aside.
-    let from = |plan: &Plan, off: Vec3| {
-        let mut w = Walker::new(plan, Vec3::ZERO, 0.0);
-        for _ in 0..(run_up / DT) as usize {
-            w.step(DT, &Intent::go(CHASES), ground);
+    let start = shots[0].at[0];
+    c.bring(vec3(shots[0].at[1].x - 1.7, 0.0, start.z - number("SECOND", 3.4)), 0.0);
+    let mut all = Vec::new();
+    for (i, s) in shots.iter().enumerate() {
+        let [cat, zebra] = [&s.poses[0], &s.poses[1]];
+        // The other one comes round to the rump, on the side where nobody is, and slows down.
+        let [hips, chest] = [bone::PELVIS, bone::CHEST].map(|b| zebra.joints[b].1);
+        let along = (chest - hips).with_y(0.0).normalize_or(Vec3::Z);
+        let aside = vec3(along.z, 0.0, -along.x);
+        let free = -(cat.joints[bone::LOIN].1 - hips).dot(aside).signum();
+        let to = hips + aside * free * 1.5 - along * 1.0;
+        let v = (to - c.at).with_y(0.0);
+        let far = v.length();
+        let moves = shots.get(i + 1).map_or(0.0, |n| n.at[1].distance(s.at[1]) / (EACH as f32 * DT));
+        let speed = (moves + 1.6 * (far - 0.4)).clamp(0.0, CHASES - 0.5);
+        let ahead = (v.x.atan2(v.z) - c.yaw + PI).rem_euclid(2.0 * PI) - PI;
+        let mut comes = Intent::go(speed).head(Head::Look(hips));
+        comes.turn = (ahead * 3.0).clamp(-1.8, 1.8) * smooth(0.2, 0.8, far);
+        for _ in 0..EACH {
+            c.step(DT, &comes, ground);
         }
-        w.bring(vec3(b.at.x, 0.0, b.at.z) + off, 0.0);
-        w
-    };
-    let side = 1.0;
-    let mut a = from(one, vec3(1.15 * side, 0.0, number("BEHIND", -6.0)));
-    let mut c = from(two, vec3(-1.6 * side, 0.0, number("BEHIND", -6.0) - 2.6));
-    let hit = one.mass / (one.mass + prey.mass);
-    let mut struck = None::<f32>;
-    let (mut all, mut pulls, mut goes) = (Vec::new(), 0.0f32, false);
-    for i in 0..=(long / DT) as usize {
-        let t = i as f32 * DT;
-        let (paws, bite) = match b.upper().filter(|_| b.fallen() > 0.6) {
-            Some(up) => ([b.on(Part::Neck, up), b.on(Part::Shoulder, up)], b.on(Part::Throat, up)),
-            None => ([b.on(Part::Shoulder, side), b.on(Part::Withers, -side)], b.on(Part::Neck, side)),
-        };
-        // Towards where the zebra will be, never into it.
-        let turn = |w: &Walker, to: Vec3, most: f32| {
-            let v = (to - w.at).with_y(0.0);
-            let ahead = v.x.atan2(v.z) - w.yaw;
-            let ahead = (ahead + PI).rem_euclid(2.0 * PI) - PI;
-            (ahead * 3.0).clamp(-most, most)
-        };
-        let aim = b.on(Part::Shoulder, side) + vec3(0.55 * side, 0.0, 0.0);
-        let near = (b.at.z - a.at.z - 1.2).max(0.0);
-        let mut want = Intent::go(if struck.is_some() { 0.0 } else { FLEES + (CHASES - FLEES) * smooth(0.0, 1.2, near).max(0.25) }).head(Head::Look(b.on(Part::Neck, side)));
-        want.turn = turn(&a, aim, 0.9);
-        if a.leaping().is_none() && !a.holds() && struck.is_none() && t > number("LEAPS", 1.8) {
-            // Its paws come down where the shoulders will be by then.
-            let mut then = Some(paws.map(|p| p + Vec3::Z * b.speed * 0.5));
-            for _ in 0..4 {
-                then = then.and_then(|p| a.reaches_in(p)).map(|s| paws.map(|p| p + Vec3::Z * b.speed * s));
-            }
-            if then.is_some_and(|p| a.leap_on(p)) {
-                println!("leaps at {t:.2} s, {:.2} m behind", b.at.z - a.at.z);
-            }
-        }
-        if a.leaping().is_some() || a.holds() {
-            a.hold(paws, bite);
-            a.beside(b.trunk_of());
-        }
-        a.step(DT, &want, ground);
-        if a.holds() && struck.is_none() {
-            struck = Some(t);
-            println!("hits at {t:.2} s");
-        }
-        // It hangs on and hauls until the legs of the other one give.
-        if let Some(s) = struck
-            && !goes
-            && t - s > 0.45 * pulls
-        {
-            pulls += 1.0;
-            let hard = (0.5 * hit + 0.10 * pulls) * (9.81 * prey.hip).sqrt();
-            goes = b.grabbed(a.at, hard);
-            if goes {
-                println!("it falls at {t:.2} s");
-            }
-        }
-        let since = struck.map_or(0.0, |s| t - s);
-        b.fights(1.0 - (since - 3.0) / 3.5);
-        let mut flees = Intent::go(if struck.is_some() { FLEES * (1.0 - since / 1.2).max(0.0) } else { FLEES });
-        flees.alarm = 1.0;
-        b.step(DT, &flees, ground);
-        // The other one comes round to the rump and slows down.
-        let up = b.upper().unwrap_or(-side);
-        let to = b.on(Part::Rump, up) + vec3(-1.0 * side, 0.0, -0.5);
-        let far = (to - c.at).with_y(0.0).length();
-        let speed = if struck.is_none() { FLEES + 0.6 } else { (1.2 * (far - 0.5)).clamp(0.0, FLEES) };
-        let mut comes = Intent::go(speed).head(Head::Look(b.on(Part::Rump, -side)));
-        comes.turn = turn(&c, to, 1.1 + 1.6 * smooth(6.0, 1.0, speed)) * smooth(0.2, 0.8, far);
-        c.step(DT, &comes, ground);
-        if i % EACH == 0 {
-            all.push([b.pose(), a.pose(), c.pose()]);
-        }
+        all.push([zebra.clone(), cat.clone(), c.pose()]);
     }
     all
 }
@@ -124,9 +66,9 @@ pub fn draw(size: (usize, usize), rays: usize) {
             (w.next().expect("a file"), w.map(|v| v.parse().expect("a number")).collect())
         })
         .collect();
-    let plans = [Plan::zebra(5), Plan::lioness(7).with_jaws(), Plan::lioness(8).with_jaws()];
-    let names = ["zebra", "lioness-7", "lioness-8"];
-    let poses = act([&plans[0], &plans[1], &plans[2]], number("LONG", 8.0));
+    let plans = [Plan::zebra(5), Plan::lioness(7).with_jaws().with_toes(), Plan::lioness(8).with_jaws().with_toes()];
+    let names = ["zebra", "lioness-7b", "lioness-8b"];
+    let poses = act([&plans[0], &plans[1], &plans[2]]);
     // The middle of the chase, evened over half a second, so that the camera glides.
     let mid: Vec<Vec3> = poses.iter().map(|p| p[0].joints[bone::LOIN].1.lerp(p[1].joints[bone::LOIN].1, 0.35)).collect();
     let glide = |i: usize| {
@@ -193,6 +135,10 @@ pub fn draw(size: (usize, usize), rays: usize) {
         scene.change(vec![eyes, vec![Tri { c: [nothing; 3], kind: beast::EARTH }]]);
         let glow = vec3(1.0, 0.93, 0.80) * number("LINE", 0.9);
         scene.lines = gone.iter().flatten().map(|z| (*z, glow)).collect();
+        // The shutter is open for a 70th of a second of the film, less of it while time runs slow.
+        let slow = shots.get(i + 1).map_or(1.0, |s| (s.1[0] - n[0]) * 24.0);
+        let ahead = glide((k + 24).min(poses.len() - 1)) - glide(k.saturating_sub(24));
+        scene.passes = -ahead / (((k + 24).min(poses.len() - 1) - k.saturating_sub(24)) as f32 * EACH as f32 * DT) * slow / 70.0;
         scene.shot = i as u64;
         save(out, &scene.clean(&lens, size, rays), size.0, number("LIGHT", 0.50));
         said(out);

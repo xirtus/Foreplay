@@ -761,6 +761,11 @@ impl Kind {
                 } else {
                     99.0
                 };
+                let fowl_down = self.fowl.is_some_and(|f| f.train.is_empty());
+                if fowl_down && from < open + 0.4 {
+                    // A bare ring round the eye, or the down hangs into it.
+                    return None;
+                }
                 let own_ = self.unbowed(flying, p);
                 let edge = if a < neck {
                     -self.bill.naked(own_)
@@ -827,6 +832,10 @@ impl Kind {
                     let uneven = 0.80 + 0.34 * own(seed ^ 0x5d);
                     f = vane(cut.long * near.min(1.0) * uneven, cut.half, cut.loose);
                     f.point = cut.point;
+                    if cut.loose >= 1.0 && fowl_down {
+                        // Down has no vane: barbs that run on to the tip.
+                        (f.down, f.slant, f.shaft) = (2.0, 2.6, 0.03);
+                    }
                     if cut.loose < 0.8 { MANTLE } else { DOWNY }
                 } else {
                     kind
@@ -1022,6 +1031,7 @@ impl Kind {
         while x > -8.0 * s {
             let t = smooth(-8.0 * s, 0.33 * w.long, x);
             let long = (17.0 + 60.0 * t.powf(1.3)) * s * w.small;
+            let rough = if self.fowl.is_some() && !self.downy() { w.lance } else { 0.0 };
             let half = long * (0.28 - 0.085 * t) * (1.0 - 0.36 * w.lance);
             let [top, low] = self.edges(x);
             let wide = (low - top) * body.stretch(w.bend + x, side * 0.5 * (top + low)).y;
@@ -1031,9 +1041,9 @@ impl Kind {
                 let j = |k: u32| luck(seed as f32 * 0.013, k as f32) - 0.5;
                 let q = (i as f32 + 0.25 + 0.5 * (row % 2) as f32 + 0.3 * j(1)) / count as f32;
                 let mut f = vane(
-                    long * (1.0 + 0.2 * j(2)),
-                    half * (1.0 + 0.2 * j(5)),
-                    0.20 + 0.35 * (1.0 - t),
+                    long * (1.0 + (0.2 + 0.5 * rough) * j(2)),
+                    half * (1.0 + (0.2 + 0.3 * rough) * j(5)),
+                    0.20 + 0.35 * (1.0 - t) + 0.35 * rough,
                 );
                 f.tip = 0.55 + 0.35 * w.lance;
                 f.down = 0.08 * t;
@@ -1045,10 +1055,10 @@ impl Kind {
                 add(
                     x - 12.0 * s * (q - 0.35) + 0.16 * long * j(4),
                     q,
-                    q * 0.985,
+                    q * 0.985 + 0.10 * rough * j(7),
                     COVERT,
                     f,
-                    [h, 0.6 + 0.032 * long / s],
+                    [h, 0.6 + 0.032 * long / s * (1.0 + 1.6 * rough * j(6).abs())],
                     seed,
                 );
             }
@@ -1439,7 +1449,7 @@ impl Kind {
     }
 
     /// Bill, eyes and lids.
-    fn face(&self, c: &mut Clay, body: &Loft, flying: bool, few: bool) {
+    fn face(&self, c: &mut Clay, body: &Loft, flying: bool, few: bool, jaw: u8) {
         let (nu, nv) = if few { (8, 10) } else { (36, 56) };
         let turn = Quat::from_rotation_x(self.shape(flying).bow);
         for upper in [true, false] {
@@ -1465,7 +1475,23 @@ impl Kind {
                 let q = trail(rim, v).lerp(trail(edge, v), 0.3);
                 (grid[k].0 - turn * vec3(0.0, q.y, q.x)).normalize_or(Vec3::Y)
             };
-            c.sheet(nu, nv, &grid, out, [0.34, 0.0], |_| only(SKULL));
+            let bone = if upper { SKULL } else { jaw };
+            c.sheet(nu, nv, &grid, out, [0.34, 0.0], |_| only(bone));
+            if few || jaw == SKULL {
+                continue;
+            }
+            // Roof and floor of the mouth, seen when it gapes.
+            let inside: Vec<_> = (0..5 * 17)
+                .map(|k| {
+                    let (u, v) = ((k % 5) as f32 / 4.0, 0.93 * (k / 5) as f32 / 16.0);
+                    let [l, r] = [0.02, 0.98].map(|u| self.beak(flying, upper, u, v).0);
+                    let vault = (u * PI).sin() * 0.16 * l.distance(r);
+                    let p = l.lerp(r, u) + turn * Vec3::Y * if upper { vault } else { -vault };
+                    (p, vec3(0.42, 0.115, 0.085) * (0.45 + 0.55 * smooth(0.0, 0.5, v)))
+                })
+                .collect();
+            let face = turn * if upper { Vec3::NEG_Y } else { Vec3::Y };
+            c.sheet(4, 16, &inside, |_| face, [0.22, 0.0], |_| only(bone));
         }
         let (at, n) = self.eye(body, flying);
         let ball = self.ball;
@@ -1650,12 +1676,70 @@ impl Kind {
         }
     }
 
+    /// Where the lower half of its bill hinges: under the cheek, behind the
+    /// corner of the mouth.
+    fn jaw(&self) -> Vec3 {
+        let back = self.bill.gape[0][0].min(self.bill.ridge[0][0]) - 0.25 * self.open;
+        let at = vec3(0.0, Bill::height(self.bill.mouth, back), back);
+        Quat::from_rotation_x(self.stand.bow) * at
+    }
+
+    /// Its three moving lids to either side, on bones from `first` on.
+    fn lids(&self, c: &mut Clay, body: &Loft, first: usize) {
+        let (at, n) = self.eye(body, false);
+        for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
+            let flip = vec3(side, 1.0, 1.0);
+            let eye = (at * flip, n * flip);
+            for lid in 0..3 {
+                let (nu, nv) = (14, 10);
+                let grid: Vec<_> = (0..(nu + 1) * (nv + 1))
+                    .map(|k| {
+                        let (u, v) = (k % (nu + 1), k / (nu + 1));
+                        self.lidded(eye, lid, u as f32 / nu as f32, v as f32 / nv as f32)
+                    })
+                    .collect();
+                let bone = (first + 3 * i + lid) as u8;
+                c.sheet(nu, nv, &grid, |k| grid[k].0 - self.hinge(eye), [0.35, 0.0], |_| only(bone));
+            }
+        }
+    }
+
+    /// Whether it wears down instead of feathers.
+    pub(crate) fn downy(&self) -> bool {
+        self.fowl.is_some_and(|f| f.train.is_empty())
+    }
+
+    /// How long its down is there, in metres.
+    fn down(&self, flying: bool, a: f32, r: f32) -> f32 {
+        let q = self.shape(flying).part(a);
+        self.fowl
+            .and_then(|f| (f.cut)(q, r))
+            .map_or(0.0, |cut| 0.001 * cut.long)
+    }
+
+    /// Locks of hair over it where it wears down.
+    fn fluffed(&self, body: Body, few: bool) -> Body {
+        if self.downy() && !few {
+            body.furred_in(16_000, 0.62)
+        } else {
+            body
+        }
+    }
+
     fn cover(&self, c: &mut Clay, body: &Loft, flying: bool, few: bool) {
         let coat = if few {
             let all = self.dress(body, flying);
             all.into_iter()
                 .filter(|f| matches!(f.kind, TAIL | QUILL))
                 .collect()
+        } else if self.downy() {
+            // Its down grows as locks of hair; only its first quills are feathers.
+            let mut all = self.dress(body, flying);
+            all.retain(|f| f.kind == QUILL);
+            for f in &mut all {
+                f.vane.half = f.vane.half.map(|h| 0.42 * h);
+            }
+            all
         } else {
             thinned(self.dress(body, flying))
         };
@@ -1706,6 +1790,17 @@ impl Kind {
             [0.6, 0.0],
             |k| held(false, place(k).0),
         );
+        if self.downy() && !few {
+            let first = c.count() - grid.len();
+            for k in 0..grid.len() {
+                let ((a, r), p) = (place(k), grid[k].0);
+                let d = Self::off(eye, p);
+                let clear = d.length() - self.open * self.lid.rim(d.y.atan2(d.x)).max(1.0);
+                let near = smooth(0.8, 3.0, clear) * smooth(0.0, 1.5, a);
+                let bare = self.bill.naked(self.unbowed(flying, p)) > 0.0;
+                c.body.vertices[first + k].hair = if bare { 0.0 } else { near * self.down(flying, a, r) };
+            }
+        }
         // Of the closed coat of a penguin only the tips of feathers stand out.
         let thick = if self.flipper.is_some() && !few {
             0.60 * (0.8 + 0.045 * level(self.plumes, 1.5))
@@ -1715,7 +1810,17 @@ impl Kind {
         let skin = body
             .clone()
             .thicker(|a| thick * smooth(1.0, 1.35, self.shape(flying).part(a)));
+        let start = c.count();
         coated(c, &skin, &[], [face - 1.0, end], size, hide, dye, &held);
+        if self.downy() && !few {
+            let [across, rows] = size;
+            for (k, v) in c.body.vertices[start..].iter_mut().enumerate() {
+                let t = (k / (across + 1)) as f32 / rows as f32;
+                let a = face - 1.0 + (end - face + 1.0) * t * t.sqrt();
+                let r = (k % (across + 1)) as f32 / across as f32 * TAU - PI;
+                v.hair = self.down(flying, a, r);
+            }
+        }
         feathered(c, body, &coat, dye, &held);
         if few {
             return;
@@ -1773,7 +1878,7 @@ impl Kind {
         }
         let mut c = Clay::default();
         let body = self.trunk(true);
-        self.face(&mut c, &body, true, few);
+        self.face(&mut c, &body, true, few, SKULL);
         self.cover(&mut c, &body, true, few);
         self.adorn(&mut c, true, few);
         for side in [1.0f32, -1.0] {
@@ -1782,7 +1887,7 @@ impl Kind {
             let foot = self.trailing_foot(&body, side, fine);
             self.shod(&mut c, &foot, |_, _| only(TRUNK));
         }
-        c.done(&self.bones())
+        self.fluffed(c.done(&self.bones()), few)
     }
 
     fn spread(&self, c: &mut Clay, side: f32, few: bool) {
@@ -1931,6 +2036,13 @@ impl Kind {
             let at = [0.0, blade.joints[0], blade.joints[1]].map(|s| l.slice(s).at);
             all.extend(at);
             all.extend(at.map(flip));
+        } else {
+            // The lower half of the bill, at the corner of the mouth.
+            all.push(self.jaw());
+            // The lids of the left eye and of the right.
+            let at = self.hinge(self.eye(&body, false));
+            all.extend([at; 3]);
+            all.extend([flip(at); 3]);
         }
         all
     }
@@ -2183,14 +2295,18 @@ impl Kind {
         let mut c = Clay::default();
         let body = self.trunk(false);
         self.paddle(&mut c, &body, few);
-        self.face(&mut c, &body, false, few);
+        let jaw = if self.flipper.is_none() { self.joints().len() as u8 - 7 } else { SKULL };
+        self.face(&mut c, &body, false, few, jaw);
         self.cover(&mut c, &body, false, few);
         self.adorn(&mut c, false, few);
         let joints = self.joints();
+        if self.flipper.is_none() && !few {
+            self.lids(&mut c, &body, joints.len() - 6);
+        }
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let first = LEGS + 3 * i as u8;
             let l = self.drumstick(side);
-            let hairs = if few {
+            let hairs = if few || self.downy() {
                 Vec::new()
             } else {
                 thinned(self.stocking(&l, 60 + i as u64))
@@ -2205,6 +2321,7 @@ impl Kind {
                 );
                 Some(self.tint(&f, false, 0.6, 0.4, false))
             };
+            let skin = c.count();
             coated(
                 &mut c,
                 &l,
@@ -2215,6 +2332,12 @@ impl Kind {
                 |_, v, _, _| under(Vec3::ZERO, v, 0.0).unwrap_or_default(),
                 |_, _| only(first),
             );
+            if self.downy() && !few {
+                // Shorter towards the bare shank.
+                for (k, v) in c.body.vertices[skin..].iter_mut().enumerate() {
+                    v.hair = 0.0065 - 0.0045 * (k / 13) as f32 / 10.0;
+                }
+            }
             let fine = if few { Fine::Few } else { Fine::Rings };
             self.shod(&mut c, &self.standing_foot(side, fine), |one, s| {
                 self.booted(i, one.part, s)
@@ -2228,7 +2351,7 @@ impl Kind {
                 c.hold(start, |_| only(first + 1));
             }
         }
-        c.done(&joints)
+        self.fluffed(c.done(&joints), few)
     }
 }
 
@@ -2250,6 +2373,8 @@ mod tests {
             &vulture::TURKEY,
             &griffon::WHITE_BACKED,
             &fowl::COCK,
+            &crate::hen::HEN,
+            &crate::chick::CHICK,
         ] {
             for flying in [false, true] {
                 let body = kind.trunk(flying);

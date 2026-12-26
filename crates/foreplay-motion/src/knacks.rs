@@ -312,3 +312,209 @@ pub fn smoke_break(tray: f32) -> Knack {
         solid: vec![[v(-0.45, 0.0, 0.32), v(-0.21, tray, 0.56)]],
     }
 }
+
+/// Chairs at a café table 0.757 m high and 0.80 m wide, a cup in front of each. `chairs` are the
+/// places of the chairs round the middle of the table, which may stand 0.6 to 0.8 m from it.
+#[must_use]
+pub fn cafe_table(chairs: Vec<Place>) -> Knack {
+    let top = 0.757;
+    let seat = Weight::Seat(v(0.0, 0.462, 0.0));
+    let feet = [Some(v(0.12, 0.0, 0.40)), Some(v(-0.11, 0.0, 0.33))];
+    let hand = |x: f32| Hand::On {
+        at: v(x, top + 0.004, 0.42),
+        faces: Vec3::NEG_Y,
+        fingers: v(-0.45 * x.signum(), 0.0, 1.0),
+    };
+    let sit = |b: Beat| Beat {
+        weight: seat,
+        feet,
+        ..b
+    };
+    let far = |x: f32| Face::At(v(x, 1.25, 2.6));
+    Knack {
+        id: "cafe table".into(),
+        spots: chairs,
+        // Beside the chair, clear of the table.
+        enter: v(0.46, 0.0, -0.08),
+        items: vec![Item {
+            name: "cup".into(),
+            rest: Some(v(-0.13, top, 0.47)),
+            grip: v(0.0, 0.040, 0.0),
+            radius: 0.036,
+            pinch: false,
+            lips: v(0.0, 0.078, -0.038),
+        }],
+        beats: vec![
+            sit(Beat {
+                go: 2.4,
+                stay: 0.6,
+                face: Face::At(v(0.0, top, 0.7)),
+                ..Beat::default()
+            }),
+            sit(Beat {
+                cue: Cue::Ease,
+                go: 1.2,
+                stay: 5.0,
+                face: far(1.4),
+                bend: v(0.04, 0.02, 0.10),
+                hands: [hand(0.19), Hand::Easy],
+                ..Beat::default()
+            }),
+            sit(Beat {
+                go: 1.1,
+                stay: 0.4,
+                face: Face::At(v(-0.1, top, 0.5)),
+                bend: v(0.06, 0.0, 0.0),
+                hands: [hand(0.19), Hand::Take(0)],
+                ..Beat::default()
+            }),
+            sit(Beat {
+                cue: Cue::Swallow,
+                go: 1.2,
+                stay: 1.6,
+                face: far(-0.1),
+                hands: [hand(0.19), Hand::Drink { item: 0, tip: 0.65 }],
+                ..Beat::default()
+            }),
+            sit(Beat {
+                go: 1.1,
+                stay: 0.4,
+                face: Face::At(v(-0.1, top, 0.5)),
+                bend: v(0.06, 0.0, 0.0),
+                hands: [hand(0.19), Hand::Take(0)],
+                ..Beat::default()
+            }),
+            sit(Beat {
+                cue: Cue::Ease,
+                go: 1.3,
+                stay: 6.0,
+                face: far(-1.5),
+                bend: v(0.0, -0.03, -0.12),
+                ..Beat::default()
+            }),
+        ],
+        again: Some([1, 5]),
+        solid: vec![[v(-0.30, top - 0.05, 0.34), v(0.30, top - 0.003, 1.0)]],
+    }
+}
+
+/// A bench or a low wall `high` metres up with room for `seats`, 0.75 m apart.
+#[must_use]
+pub fn bench(high: f32, seats: usize) -> Knack {
+    let sit = |b: Beat| Beat {
+        weight: Weight::Seat(v(0.0, high, 0.0)),
+        feet: [Some(v(0.17, 0.0, 0.42)), Some(v(-0.17, 0.0, 0.37))],
+        cue: Cue::Ease,
+        ..b
+    };
+    let look = |x: f32, y: f32| Face::At(v(x, y, 3.0));
+    let n = seats.max(1);
+    Knack {
+        id: "bench".into(),
+        spots: (0..n)
+            .map(|k| Place {
+                at: v((k as f32 - 0.5 * (n - 1) as f32) * 0.75, 0.0, 0.0),
+                yaw: 0.0,
+            })
+            .collect(),
+        enter: v(0.0, 0.0, 0.44),
+        items: vec![],
+        beats: vec![
+            sit(Beat {
+                go: 2.0,
+                stay: 2.0,
+                face: look(0.0, 1.1),
+                bend: v(0.05, 0.0, 0.0),
+                ..Beat::default()
+            }),
+            sit(Beat {
+                go: 1.5,
+                stay: 6.0,
+                face: look(0.9, 1.3),
+                bend: v(0.04, 0.0, 0.02),
+                ..Beat::default()
+            }),
+            sit(Beat {
+                go: 1.8,
+                stay: 5.0,
+                face: look(0.2, 0.7),
+                bend: v(0.16, 0.0, 0.0),
+                ..Beat::default()
+            }),
+            sit(Beat {
+                go: 1.6,
+                stay: 6.0,
+                face: look(-0.9, 1.4),
+                bend: v(0.04, 0.0, -0.02),
+                ..Beat::default()
+            }),
+        ],
+        again: Some([1, 3]),
+        solid: vec![[v(-1.0, 0.0, -0.2), v(1.0, high - 0.02, 0.18)]],
+    }
+}
+
+/// One of two who stand `apart` metres from each other and talk. `first` of them begins; the
+/// other listens to that, then they change over. The thing's own middle is between the two.
+#[must_use]
+pub fn chat(apart: f32, first: bool) -> Knack {
+    let eyes = Face::At(v(0.0, 1.58, apart));
+    // An open hand before the chest.
+    let open = |x: f32, y: f32, z: f32| Hand::On {
+        at: v(x, y, z),
+        faces: v(-0.35 * x.signum(), 0.80, 0.25),
+        fingers: v(-0.20 * x.signum(), 0.10, 1.0),
+    };
+    let lean = Weight::Feet(v(0.03, 0.012, 0.0));
+    let talk = |hands, go, stay| Beat {
+        cue: Cue::Talk,
+        go,
+        stay,
+        face: eyes,
+        hands,
+        ..Beat::default()
+    };
+    let hear = |bend, stay| Beat {
+        cue: Cue::Ease,
+        go: 1.0,
+        stay,
+        weight: lean,
+        face: eyes,
+        bend,
+        ..Beat::default()
+    };
+    let says = vec![
+        talk([Hand::Easy, open(-0.24, 1.08, 0.30)], 0.9, 1.5),
+        talk([open(0.23, 1.05, 0.28), open(-0.25, 1.12, 0.31)], 0.8, 1.3),
+        talk([open(0.26, 1.10, 0.27), Hand::Easy], 0.8, 1.2),
+    ];
+    // As long as what the other says, a nod in the middle of it.
+    let hears = vec![
+        hear(Vec3::ZERO, 1.4),
+        hear(v(0.06, 0.02, 0.0), 1.1),
+        hear(v(0.0, 0.03, 0.03), 1.0),
+    ];
+    let (a, b) = if first { (says, hears) } else { (hears, says) };
+    Knack {
+        id: if first { "chat" } else { "answer" }.into(),
+        spots: vec![Place {
+            at: v(0.0, 0.0, if first { -0.5 } else { 0.5 } * apart),
+            yaw: if first { 0.0 } else { PI },
+        }],
+        enter: Vec3::ZERO,
+        items: vec![],
+        beats: [
+            vec![Beat {
+                go: 0.8,
+                stay: 0.6,
+                face: eyes,
+                ..Beat::default()
+            }],
+            a,
+            b,
+        ]
+        .concat(),
+        again: Some([1, 6]),
+        solid: vec![],
+    }
+}

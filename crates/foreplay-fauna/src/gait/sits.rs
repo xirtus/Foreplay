@@ -287,7 +287,7 @@ impl Walker {
             self.gape[2] = self.gape[2].max(0.75 * self.bows_down());
         }
         if howls {
-            // A small round mouth. (By eye, from photos of howling wolves and coyotes.)
+            // (By eye, from a photo of a howling wolf: iNaturalist observation 17408589.)
             self.gape[2] = self.gape[2].max(0.42 * self.howling()).max(1e-3);
         }
     }

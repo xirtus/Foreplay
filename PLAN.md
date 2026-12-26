@@ -360,3 +360,11 @@ The [Foreplay and Polyamour environment megawave](docs/ports/convergence/environ
 - [x] **M4 — Lifespans, memes, culture and evidence [semantic]**. Implemented in `foreplay-ai::living_routines` (`7/7` tests, `0` clippy warnings): `AgentLifespan` (`Youth`/`Adult`/`Elder`) with bounded event history, bounded `AgentMemeBank` (`8` memes/agent) + deterministic `GossipGraph` diffusion/mutation/decay, and `EvidenceLedger` physical clue spawner (`Footprint`/`CampfireAsh`/`BrokenLock`/`DroppedNote`) with radius investigation and timeline reconstruction.
 - [x] **M5 — Editor, persistence, networking and showcase [semantic]**. Implemented `foreplay-editor::tabs::living_world_dock` (`4/4` tests) with epoch timeline scrubber (`+1 Day`..`+100 Years`), routine/behavior explainability inspector, `V1 -> V3` save migration, `foreplay-net::shard_handoff` status, and strictly non-authoritative advisory dialogue isolation.
 - [x] **Living World verification gates [semantic]**. Verified determinism, cross-scale skip equivalence, identity-budget caps (`0 B / 8 B / 64 B`), conservation/ecology bounds, `< 10 ms` 100-year skip performance (`4.33 ms`), save/version/late-join, explainability, Track H/F isolation, and clean-room `MPL-2.0`/`GPL-3.0-only` license boundary (`living_world` `12/12`, `living_world_dock` `4/4`, `wave26_convergence_suites` `14/14`).
+---
+
+## 15. Live Feel Hub (IN REVIEW, draft PR)
+
+- [ ] **Feel Hub — Live Game-Feel Tuning Hub & Calibrated Presets (`foreplay-core`, `foreplay-editor`)**
+  - `FH.1` `feel_hub` module: 30 per-target dials (Combat / Movement / Stealth / Mount) with safe ranges, 11 calibrated presets with per-value source + confidence tags, `FeelTuner` applier (originals, A/B slots, reset, changed-only export) emitting only `EditorCommand::TuneFeelSpec`, and `GameFeelProfile` / `FeelTarget` / `sync_feel_profiles` for per-entity feel `[semantic]`
+  - `FH.2` `F8` Feel Hub window (5 tabs, per-target sliders, presets, Save A/B + `F9` flip, reset, copy changed-only export), live in PIE and dropped on PIE stop `[mechanical]`
+  - *Exit Gate:* `foreplay-core` feel_hub tests (7) + `foreplay-editor` headless Feel Hub test PASS; clippy `-D warnings` clean on both crates. Gameplay systems that read `ActiveFeelProfile` are still to come (see `docs/FEEL_HUB.md` §5).

@@ -11,7 +11,7 @@
 //!
 //! Command line (read once at start, see [`WeatherSystem::from_args`]):
 //! `--time HH:MM` start time (default 09:00), `--time-scale X` game seconds
-//! per real second (default 60: a day passes in 24 minutes, 0 freezes the
+//! per real second (default 24: a day passes in an hour, 0 freezes the
 //! clock), `--weather clear|cloudy|rain|storm` (default clear),
 //! `--weather-cycle` drift between weathers on its own.
 
@@ -134,7 +134,7 @@ impl WeatherSystem {
         let env = |k: &str| std::env::var(k).ok();
         let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
         let hour = flag("--time").or_else(|| env("FP_TIME")).and_then(|s| parse_time(&s)).unwrap_or(9.0);
-        let scale = flag("--time-scale").or_else(|| env("FP_TIME_SCALE")).and_then(|s| s.parse::<f32>().ok()).unwrap_or(60.0).max(0.0);
+        let scale = flag("--time-scale").or_else(|| env("FP_TIME_SCALE")).and_then(|s| s.parse::<f32>().ok()).unwrap_or(24.0).max(0.0);
         let kind = flag("--weather").or_else(|| env("FP_WEATHER")).and_then(|s| WeatherKind::parse(&s)).unwrap_or(WeatherKind::Clear);
         let mut w = Self::new(hour, scale, kind);
         w.cycle = args.iter().any(|a| a == "--weather-cycle");

@@ -445,10 +445,9 @@ impl World {
             let e = self.note(What::Partied, p.host, None, Some(p.place), p.because, n);
             self.after_the_guests(p.place, p.host, p.came, e);
             // Whoever thought they were a friend hears about it.
-            let hurt: Vec<Id> = (0..self.beings.len() as Id)
+            let hurt: Vec<Id> = (self.people.iter().copied())
                 .filter(|&o| {
                     o != p.host
-                        && self.is_person(o)
                         && self.beings[o as usize].alive
                         && !p.guests.contains(&o)
                         && self

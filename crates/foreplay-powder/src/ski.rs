@@ -105,6 +105,8 @@ pub struct Wish {
     pub shove: f32,
     /// What to do in the air, and whether the other way round.
     pub trick: Option<(&'static foreplay_motion::trick::Trick, bool)>,
+    /// Whom they stand about with, once they have stopped.
+    pub waits: Option<foreplay_motion::lounge::Waits>,
 }
 
 impl Wish {
@@ -146,6 +148,8 @@ pub struct Skier {
     pub spray: (f32, Vec3),
     /// Snow that bursts out all round where they come down into it, kg, and how fast, m/s.
     pub burst: (f32, f32),
+    /// How dense the snow is that they go through, kg/m3: it decides what pieces it breaks into.
+    pub snow: f32,
     /// How deep the hips are under the snow around them; above 0 they are in it.
     pub buried: f32,
     /// Seconds since the skis last carried anything.
@@ -176,6 +180,8 @@ pub struct Skier {
     walls: f32,
     /// Seconds into a push with both poles, 0 when there is none.
     pub shoves: f32,
+    /// How far they have come up to stand about, 0 to 1.
+    pub eased: f32,
 }
 
 /// How long they ski backwards after such a landing, and how long they take to swing round, seconds. On film the first
@@ -220,6 +226,7 @@ impl Skier {
             skid: 0.0,
             spray: (0.0, Vec3::ZERO),
             burst: (0.0, 0.0),
+            snow: 100.0,
             buried: -legs,
             air: 0.0,
             lands: 0.0,
@@ -235,6 +242,7 @@ impl Skier {
             far: 0.0,
             walls: 0.0,
             shoves: 0.0,
+            eased: 0.0,
         }
     }
     #[must_use]
@@ -471,6 +479,10 @@ impl Skier {
         // Laid right down over their skis the legs are half bent, or the hips would have no room to swing over.
         let laid = (wish.turn.abs() - 1.0).clamp(0.0, 1.0) * (1.0 - wish.brake) * ((0.80 - lean) / 0.2).clamp(0.0, 1.0);
         let rest = rest + (0.76 * size - rest) * laid;
+        // Who has stopped and waits stands on nearly straight legs, as on film.
+        let eased = f32::from(u8::from(wish.waits.is_some() && self.speed() < 0.4));
+        self.eased += (eased - self.eased) * (1.0 - (-2.0 * dt).exp());
+        let rest = rest + (1.03 * size - rest) * self.eased;
         // After a real flight they go down all the way, evenly, and only then come up again.
         let rest = rest + (0.56 * size - rest) * self.landing * (1.0 - braced);
         // In deep snow they stand on what they have packed.
@@ -616,6 +628,7 @@ impl Skier {
         let set = (set + stop).clamp(-1.24, 1.24);
         self.edge += (set - self.edge) * (1.0 - (-11.0 * dt).exp());
         let packed = spots[2].rho.max(fresh.rho);
+        self.snow = fresh.rho;
         // Soft snow gives way under a tilted ski until the whole base lies on a bank it has pressed itself, and
         // then pushes back square to the base. Hard snow lets in no more than the edge.
         let gives = (1.0 - (packed - 200.0) / 200.0).clamp(0.0, 1.0);

@@ -12,7 +12,7 @@ serde = { workspace = true }
 foreplay-hometown = { path = "../foreplay-hometown" }
 foreplay-rumple = { path = "../foreplay-rumple" }
 foreplay-polyamour = { path = "../foreplay-polyamour" }
-matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "944192b" }
+matsynth.workspace = true
 
 [dev-dependencies]
 foreplay-hometown = { path = "../foreplay-hometown", features = ["collapse"] }

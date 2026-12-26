@@ -93,15 +93,15 @@ impl Scene {
         Self { layout, content, roads, inland_water, atlas }
     }
 
-    /// Only what stands within `r` metres of `at`; the land stays. For pictures on a machine
-    /// without the memory for the whole island.
+    /// Only what stands within `r` metres of `at`; the land stays, and with it its roads and the
+    /// rock of its cliffs. For pictures on a machine without the memory for the whole island.
     #[must_use]
     pub fn within(mut self, at: Vec3, r: f32) -> Self {
         let near = |p: [f32; 3]| Vec2::new(p[0] - at.x, p[2] - at.z).length() < r;
-        for m in [&mut self.content.opaque, &mut self.content.glass, &mut self.roads] {
+        for m in [&mut self.content.opaque, &mut self.content.glass] {
             let old = std::mem::take(m);
             let mut new = vec![u32::MAX; old.vertices.len()];
-            for t in old.indices.chunks_exact(3).filter(|t| near(old.vertices[t[0] as usize].pos)) {
+            for t in old.indices.chunks_exact(3).filter(|t| { let v = &old.vertices[t[0] as usize]; v.mat == crate::mesh::mat::ROCK || near(v.pos) }) {
                 for &i in t {
                     if new[i as usize] == u32::MAX {
                         new[i as usize] = m.vertices.len() as u32;

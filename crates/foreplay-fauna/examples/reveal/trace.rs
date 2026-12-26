@@ -108,6 +108,8 @@ pub type Water<'a> = dyn Fn(Vec3, f32) -> (Vec3, Vec3) + Sync + 'a;
 
 thread_local! {
     /// Colour, facing and distance of what the last ray met first.
+    /// When in the exposure this ray is, from -0.5 to 0.5.
+    static WHEN: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
     static FIRST: std::cell::Cell<(Vec3, Vec3, f32)> = const { std::cell::Cell::new((Vec3::ZERO, Vec3::ZERO, 0.0)) };
 }
 
@@ -297,6 +299,9 @@ pub struct Scene<'a> {
     pub lines: Vec<(f32, Vec3)>,
     /// Round edges that glow: middle, radius and light.
     pub rings: Vec<(Vec3, f32, Vec3)>,
+    /// How far the land goes past the camera while its shutter is open: who goes along with
+    /// the camera is sharp, and the ground under it is not.
+    pub passes: Vec3,
     /// Eyes that are not there now.
     pub blind: bool,
     /// Which rays: other ones for the second half of a picture.
@@ -428,6 +433,7 @@ impl<'a> Scene<'a> {
             under: false,
             lamps: Vec::new(),
             still: None,
+            passes: Vec3::ZERO,
             only: None,
             lines: Vec::new(), rings: Vec::new(),
             blind: false,
@@ -576,7 +582,7 @@ impl<'a> Scene<'a> {
                 return Some(Found {
                     t: h.t,
                     m,
-                    p: c.p,
+                    p: c.p + self.passes * WHEN.get(),
                     face: if front { face } else { -face },
                     eye: None,
                     peel: false,
@@ -606,7 +612,7 @@ impl<'a> Scene<'a> {
     }
 
     fn nearest(&self, from: Vec3, d: Vec3, start: f32, far: f32) -> Option<Hit> {
-        nearest_of(&self.nodes, &self.flat, from, d, start, far, false)
+        nearest_of(&self.nodes, &self.flat, from - self.passes * WHEN.get(), d, start, far, false)
     }
 
     /// How much of the sun gets here, through thin things too.
@@ -882,6 +888,7 @@ impl<'a> Scene<'a> {
                 let at = lens.eye + d * lens.focus;
                 let o = rng.disc() * lens.open;
                 let eye = lens.eye + right * o.x + up * o.y;
+                WHEN.set((k as f32 + rng.next()) / (2 * half) as f32 - 0.5);
                 light[k % 2] += self.trace(eye, (at - eye).normalize(), lens.view / h as f32, rng).min(Vec3::splat(2.6));
                 let (c, n, far) = FIRST.get();
                 seen.0 += c;

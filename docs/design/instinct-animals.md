@@ -311,8 +311,9 @@ and others 2006 (anchovies), Portugal and others 2014 (ibis).
 it up; other kinds answer `false`. The hind feet come up under it in two steps each, the
 rump goes down until its flesh is on the ground, the heels lie flat and the forefeet stay.
 `Walker::washes(true)` lets a sitting cat lick a forepaw and wipe its face with it.
-`Head::Howl` puts the muzzle to the sky, sitting or standing. Dogs have no lower jaw that
-opens yet, so theirs stays shut.
+`Head::Howl` puts the muzzle to the sky, sitting or standing. A wolf from
+`Plan::with_jaws()` opens its mouth and shuts its eyes as it howls; foxes, coyotes and
+dogs have no lower jaw that opens yet, so theirs stays shut.
 
 | | Measured | Ours |
 | --- | --- | --- |
@@ -342,6 +343,33 @@ front. The body's own flesh decides how far it sinks. Guesses: 1.8 s to curl up 
 
 A tail now comes up behind an animal as it lies down, and lies on the ground. Before, a
 fox's went up to half its height through the ground, and a puma's jumped as it got up.
+
+## Eyes, lids and brows (`Plan::with_lids`)
+
+An animal from `Plan::with_lids()` (cats: from `Plan::with_jaws()`) has eyeballs that turn
+in their sockets, lids that shut over them and a brow, and `Walker` moves them by itself:
+it blinks, it looks about and into a bend before its head does, its upper lid goes up and
+down with the ball, a frightened one opens its eyes wide and blinks less, and the ball sinks
+a little behind shut lids. `Walker::holds_eyes` sets all that by hand, for a scene;
+`Walker::glance` tells how it stands. Kinds stay apart: how often each blinks, and what is
+measured and what is guessed, stands at the head of `gait/eyes.rs`.
+
+- Dogs lift the inner brow, which bunches over the inner corner of the eye and takes the
+  lid along. Wolves and their kin hardly can; horses can. Cats, cattle, deer and the rest do
+  not: we found no source for such a muscle in them.
+- The eyes of horses, cattle, deer, camels and giraffes roll as the head goes down, up to 50
+  degrees each, so that their long pupils stay level (Banks and others 2015,
+  10.1126/sciadv.1500391, saw it in goats, deer, horses and sheep).
+- The lids meet all along the slit at once: each part of a lid goes as far as the two are
+  apart there. One bone would drag the skin through the ball on so long a turn, so the
+  upper lid has a second that goes half as far.
+- Not yet: elephants, hippos, crocodiles and alligators, whose heads are grown another way.
+
+Seen close, an eye wants a fine skin (a cell of 4 mm or less on a puma); a coarser one opens
+gaps above the shut lid.
+
+Look: `EYES="0 0 0 0 0 0;1.08 1.08 0 0 0 0;0 0 0.2 0.1 0 0;0 0 0 0 1 0" fauna_stills OUT.png
+labrador stand 4 eye 0 skin 0.0045` (left and right shut, looking left and up, brow, fright).
 
 ## Stretching
 
@@ -438,9 +466,14 @@ if a.leaping().is_some() || a.holds() {
 }
 a.step(dt, &want, ground);
 if a.holds() && !had { b.grabbed(a.at, a_mass * speed / (a_mass + b_mass)); }
+if a.holds() { b.held_from(a.at); }
 ```
 
 - `Walker::on(part, side)` is a place on the skin, wherever the animal goes or falls.
+- `held_from`, told every step, says where the hunter hangs now: a leap can carry it over the
+  back. One that will fall swings round to that side and goes down there, with its back to
+  the hunter. `beside` keeps the two trunks out of each other; what falls or swings round
+  shoves the hunter aside, and its hind feet step along.
 - `grabbed` (one that holds on) and `struck` (a blow) say whether it falls. It falls when
   the push carries its body further than it can put a foot: `v * sqrt(height / g)`.
   So a puma pulls down a deer, and an elk stays on its feet and drags the puma along.
@@ -484,8 +517,8 @@ Look: `fauna_stills OUT.png puma walk 16 paw` (`hindpaw`), and `puma hunt 1 paw 
 
 ### Jaws, tearing, dragging (`Plan::with_jaws`, `Walker::tears`, `Walker::drags`)
 
-`Plan::puma(1).with_jaws()` is the same cat with a lower jaw that opens (all our cats;
-others stay as they are). Shut, its face is where it was, vertex for vertex. Grow the body
+`Plan::puma(1).with_jaws()` is the same cat with a lower jaw that opens (all our cats
+and both wolves; others stay as they are). Shut, its face is where it was, vertex for vertex. Grow the body
 from that plan and give the same plan to the `Walker`: it opens its jaws before it hits, shuts them on what
 it holds and chews by itself. `opens(radians)`, told every step, is for a roar or a yawn.
 
@@ -507,7 +540,11 @@ b.step(dt, &Intent::STAND, ground);
 - Big prey slides along beside the legs of the cat, its back to them, its neck lifted.
   Prey of less than a third of the cat's weight is lifted off the ground.
 
-The skull and teeth are the ones the faces were solved with. Guessed: how wide they gape (1.0
+The cats' skull and teeth are the ones the faces were solved with. The wolves' teeth were
+measured on a scanned wolf's skull (037_C_WOLF, CC0) that is laid into the head by eye and
+nose tip; their gums, their tongue and how far the lips draw back are by eye. A wolf from
+`with_jaws()` has the lids of `with_lids()` as well. Under the painted lips of our foxes,
+coyotes and dogs there is too little chin yet to hold teeth. Guessed: how wide they gape (1.0
 radians at the strike, 0.42 around a neck), how hard and how often they pull and shake,
 and the pace of a cat that drags. Chewing goes at 2.1 strokes a second for a puma, between
 the bounds that Virot and others (Scientific Reports 2017) give for a mammal of 60 kg.

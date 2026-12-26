@@ -25,6 +25,7 @@ use foreplay_gameplay::WorldQuery;
 use foreplay_motion::knacks;
 use foreplay_motion::using::{Cue, Knack, Lies, Now, Using};
 use foreplay_people::User;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// What people need, in the order of [`Life::needs`].
@@ -96,8 +97,10 @@ pub struct Stands {
     pub soon: Option<Music>,
     /// Game time.
     pub clock: f64,
-    /// Glasses that wait on the bar.
-    waiting: Arc<Mesh>,
+    /// Glasses that wait on the bar, and cups on the tables.
+    waiting: [Arc<Mesh>; 2],
+    /// How the day goes for whom, where the living town knows it ([`super::lives`]).
+    pub days: BTreeMap<Who, Feels>,
 }
 
 impl Stands {
@@ -106,10 +109,12 @@ impl Stands {
     /// band and its dancers stay off the `furniture` too.
     pub fn in_town(places: &Places, world: &dyn WorldQuery, streets: &[(Vec3, f32)], furniture: &[(Vec3, f32)]) -> Self {
         let (plaza, _) = places.resolve(Place::Plaza(0.0, 0.0));
-        let mut me = Self { stands: Vec::new(), cast: Cast::new(), court: None, band: None, music: None, soon: None, clock: 0.0, waiting: Arc::default() };
+        let mut me = Self { stands: Vec::new(), cast: Cast::new(), court: None, band: None, music: None, soon: None, clock: 0.0, waiting: Default::default(), days: BTreeMap::new() };
         let mut glass = Mesh::default();
         things::glass(&mut glass, Vec3::ZERO, Quat::IDENTITY, 0.100);
-        me.waiting = Arc::new(glass);
+        let mut cup = Mesh::default();
+        things::cup(&mut cup, Vec3::ZERO, Quat::IDENTITY);
+        me.waiting = [glass, cup].map(Arc::new);
         let mut put = |angle: f32, wide: f32, thing: Thing, knack: Knack, build: &dyn Fn(&mut Mesh)| {
             // Off the middle of the plaza, with its back to the edge.
             let free = (0..160).map(|i| {
@@ -160,6 +165,28 @@ impl Stands {
         me
     }
 
+    /// Something that stands there already, or is only a place: how it is used, and how far its
+    /// solid parts reach. It draws nobody by itself; tells its number.
+    pub fn there_is(&mut self, knack: Knack, at: Vec3, yaw: f32, wide: f32) -> usize {
+        let mut s = Stand { thing: ThingId(0), knack, at, yaw, wide, model: Arc::default() };
+        let n = self.stands.len();
+        let mut thing = Thing::new(&s.knack.id, at).spots((0..s.knack.spots.len()).map(|k| s.spot(n, k).enter).collect());
+        thing.seconds = f32::INFINITY;
+        s.thing = self.cast.things.add(thing);
+        self.stands.push(s);
+        n
+    }
+
+    /// The free spot of `stand` nearest to `from`, kept for `who` until [`Self::free`].
+    pub fn keep(&mut self, stand: usize, who: Who, from: Vec3) -> Option<Spot> {
+        let (n, _) = self.cast.things.take(self.stands[stand].thing, who, from)?;
+        Some(self.stands[stand].spot(stand, n))
+    }
+
+    pub fn free(&mut self, spot: &Spot, who: Who) {
+        self.cast.things.leave(self.stands[spot.stand].thing, who);
+    }
+
     /// Somebody new, `age` years old.
     pub fn meet(&mut self, at: Vec3, age: f32, seed: u64) -> Who {
         let dice = |k: u64| ((seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ k.wrapping_mul(0xD1B5_4A32_D192_ED03)) >> 44) as f32 / (1u32 << 20) as f32;
@@ -189,6 +216,9 @@ impl Stands {
     pub fn mood(&self, who: Who) -> Feels {
         let needs = self.cast.get(who).life.as_ref().map_or(&[][..], |l| &l.needs);
         let lack = if needs.is_empty() { 0.5 } else { needs.iter().sum::<f32>() / needs.len() as f32 };
+        if let Some(day) = self.days.get(&who) {
+            return day.over(self.cast.feels(who).all());
+        }
         let day = Feels { happy: (2.0 * (0.45 - lack)).clamp(0.0, 0.6), sad: (2.0 * (lack - 0.55)).clamp(0.0, 0.6), ..Feels::CALM };
         day.over(self.cast.feels(who).all())
     }
@@ -239,13 +269,16 @@ impl Stands {
         for (i, s) in self.stands.iter().enumerate().filter(|(_, s)| s.at.distance(eye) < 160.0) {
             // Models are seen from a user in the middle of the row.
             let one = s.knack.spots.len() / 2;
-            out.push(DynDraw { skin: None, mesh: s.model.clone(), model: s.spot(i, one).frame() });
+            if !s.model.indices.is_empty() {
+                out.push(DynDraw { skin: None, mesh: s.model.clone(), model: s.spot(i, one).frame() });
+            }
             if s.at.distance(eye) > 40.0 {
                 continue;
             }
             for spot in (0..s.knack.spots.len()).map(|n| s.spot(i, n)).filter(|p| !taken.contains(p)) {
-                for rest in s.knack.items.iter().filter_map(|t| t.rest) {
-                    out.push(DynDraw { skin: None, mesh: self.waiting.clone(), model: spot.frame() * Mat4::from_translation(rest) });
+                for (item, rest) in s.knack.items.iter().filter_map(|t| Some((t, t.rest?))) {
+                    let mesh = self.waiting[usize::from(item.name == "cup")].clone();
+                    out.push(DynDraw { skin: None, mesh, model: spot.frame() * Mat4::from_translation(rest) });
                 }
             }
         }
