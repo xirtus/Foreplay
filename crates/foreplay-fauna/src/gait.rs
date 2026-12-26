@@ -20,6 +20,7 @@ mod hunt;
 pub use hunt::{Part, Pull, Trunk};
 pub(crate) use hunt::WIDE;
 mod sits;
+mod stretches;
 
 /// What the head is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -198,6 +199,7 @@ pub struct Walker {
     /// Whether it curls up as it lies, and how far it has, with its speed.
     curls: bool,
     ring: (f32, f32),
+    stretch: stretches::Stretch,
     /// How far its back tips and sinks and its rump tucks under for that.
     bed: [f32; 3],
     /// Seconds into its howling.
@@ -399,6 +401,7 @@ impl Walker {
             wash: Wash::default(),
             curls: false,
             ring: (0.0, 0.0),
+            stretch: stretches::Stretch::default(),
             bed: [0.0; 3],
             howl: 0.0,
             set: false,
@@ -715,7 +718,8 @@ impl Walker {
             (want.speed, want.turn, want.low) = (leap.speed, 0.0, 1.0);
             want.head = Head::Look(self.grip.map_or(leap.to, |g| g.bite));
         }
-        if self.rests || self.down() > 0.0 || self.sits || self.sit.part > 0.0 {
+        self.stretches(dt, want.speed > 0.0 || want.turn != 0.0 || want.alarm > 0.5 || self.leap.is_some() || self.rests || self.sits);
+        if self.rests || self.down() > 0.0 || self.sits || self.sit.part > 0.0 || self.stretching() {
             (want.speed, want.turn) = (0.0, 0.0);
         }
         self.bolts(&mut want);
@@ -909,8 +913,9 @@ impl Walker {
         let mut free = !any_up;
         let (mut lags, way) = (0.0f32, flat(self.yaw, 0.0, 1.0));
         // Turning on the spot, the forefeet would always come before the hind feet.
-        let up = self.steps_up();
-        let ahead = [[0.13, 0.0], [-0.05, 0.0], [0.0, up], [0.0, up]].map(|[z, up]| z * h * self.bow.min(1.2) + up);
+        let [out, back] = self.steps_out();
+        let up = self.steps_up() + back;
+        let ahead = [[0.13, out], [-0.05, out], [0.0, up], [0.0, up]].map(|[z, up]| z * h * self.bow.min(1.2) + up);
         let off = [0, 1, 2, 3].map(|i| {
             let home = self.plan.bones[self.plan.legs[i].foot].tail;
             let p = flat(self.yaw, home.x, home.z + ahead[i]) + vec2(self.at.x, self.at.z);
@@ -1085,7 +1090,7 @@ impl Walker {
             to[1] += 0.6 * self.tips();
         }
         if !matches!(want.head, Head::Ground | Head::Graze) {
-            let up = self.sits_up();
+            let up = self.sits_up() + self.bends_back();
             for (to, part) in to.iter_mut().zip([0.35, 0.25, 0.40]) {
                 *to += part * up;
             }
@@ -1463,6 +1468,7 @@ impl Walker {
                 * Quat::from_rotation_y(0.55 * self.curl[0] - sway + 0.5 * w.curl),
         );
         self.sat(pose);
+        self.stretched(pose);
     }
 
     fn head(&self, pose: &mut [Joint], n: [f32; 4]) {
@@ -1542,7 +1548,7 @@ impl Walker {
         if self.sit.part > 0.0 {
             self.tucks(&mut pose, bone::TAIL);
         }
-        if self.down() > 0.0 && self.tail.is_empty() {
+        if (self.down() > 0.0 || self.stretching()) && self.tail.is_empty() {
             self.trails(&mut pose, bone::TAIL);
         }
         if self.ring.0 > 0.0 {
@@ -1585,7 +1591,7 @@ impl Walker {
             if self.sit.part > 0.0 {
                 self.tucks(&mut pose, id);
             }
-            if self.down() > 0.0 {
+            if self.down() > 0.0 || self.stretching() {
                 self.trails(&mut pose, id);
             }
             // It lies on the ground rather than go through it.
