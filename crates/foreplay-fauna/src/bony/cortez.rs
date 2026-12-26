@@ -692,7 +692,7 @@ pub static LEOPARD_GROUPER: Plan = Plan {
     full: 0.86,
     mouth: Mouth {
         cleft: line![GROUPER; [0.001, 0.005], [0.040, -0.010], [0.090, -0.031], [0.145, -0.056]],
-        gape: 0.03,
+        gape: 0.0,
         lip: 0.0062,
         tip: -0.003,
         strap: line![GROUPER; [0.058, -0.004], [0.100, -0.018], [0.140, -0.034], [0.176, -0.050]],
@@ -704,7 +704,7 @@ pub static LEOPARD_GROUPER: Plan = Plan {
     ridge: line![GROUPER; [0.246, 0.050], [0.262, 0.005], [0.260, -0.040], [0.232, -0.070], [0.185, -0.084]],
     crisp: 0.75,
     eye: Eye {
-        kind: AnimalEye::Rockfish,
+        kind: AnimalEye::Lingcod,
         at: GROUPER.at(0.150, 0.022),
         open: 0.0190,
         bulge: 0.16,
@@ -903,6 +903,13 @@ fn leopard_grouper(s: &Spot) -> Coat {
         0.6 * smooth(0.0050, 0.0018, (past(&jaw, p) + 0.003 * mottle).abs())
             * smooth(0.19, 0.17, p.x),
     );
+    // The skin of its jaws is dull, with fine freckles in place of scales.
+    let mouth = smooth(0.024, 0.014, past(&jaw, p)) * smooth(0.196, 0.180, p.x);
+    c.rough += (0.64 - c.rough) * mouth;
+    c.silver *= 1.0 - mouth;
+    let (f, one) = grains(s.q * 150.0);
+    let freckle = smooth(0.34, 0.20, f) * smooth(0.25, 0.45, one);
+    c.colour *= 1.0 - 0.45 * freckle * mouth;
     let (g, seed) = grains(s.q * 380.0);
     c.colour *=
         1.0 - 0.22 * smooth(0.36, 0.16, g) * smooth(0.5, 0.8, seed) * smooth(0.2, 0.5, s.up);

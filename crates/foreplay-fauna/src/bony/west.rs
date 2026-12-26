@@ -385,7 +385,7 @@ pub static KELP_BASS: Plan = Plan {
     ],
     crisp: 0.80,
     eye: Eye {
-        kind: AnimalEye::Rockfish,
+        kind: AnimalEye::Lingcod,
         at: vec2(0.131, 0.046),
         open: 0.0170,
         bulge: 0.16,
@@ -620,10 +620,13 @@ fn kelp_bass(s: &Spot) -> Coat {
     );
     let lips =
         smooth(0.019, 0.013, cleft) * smooth(-0.024, -0.014, cleft) * smooth(0.158, 0.140, p.x);
-    c = c.over(
-        hue(vec3(0.36, 0.31, 0.17) * (1.0 + 0.15 * soft_noise(p * 40.0))),
-        0.75 * lips,
-    );
+    let flesh = vec3(0.33, 0.285, 0.165) * (1.0 + 0.20 * soft_noise(p * 40.0));
+    let flesh = Coat {
+        silver: 0.0,
+        rough: 0.62,
+        ..hue(flesh)
+    };
+    c = c.over(flesh, 0.92 * lips);
     let edge = smooth(0.010, 0.002, cleft.abs()) * smooth(0.120, 0.090, p.x);
     c = c.over(hue(vec3(0.52, 0.36, 0.09)), 0.5 * edge);
     let hem = smooth(0.6, 0.98, s.edge) * trunk;
