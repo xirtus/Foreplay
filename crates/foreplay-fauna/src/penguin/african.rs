@@ -513,7 +513,7 @@ pub static AFRICAN: Kind = Kind {
             blot: (vec3(0.52, 0.30, 0.28), 0.42),
         },
         tucked: 300.0,
-        boots: false,
+        boots: 0.0,
     },
     paint,
     manner: super::MANNER,
