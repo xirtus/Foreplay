@@ -1,2 +1,3 @@
 {"kind": "kingsalmon", "photo": 54436133, "mirror": true, "day": true, "marks": {"snout": [52, 507], "eye": [138, 508], "cover": [287, 507], "tail1first": [871, 319], "tail1last": [889, 402]},
- "loose": {"back1first": [479, 373], "back1last": [594, 368]}}
+ "loose": {"back1first": [479, 373], "back1last": [594, 368]},
+ "set": {"BACK": "0.002,0.002,0.003", "LAMPS": "-0.25,0.45,1.0,12,18", "GAPE": 0.45}}

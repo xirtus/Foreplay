@@ -229,6 +229,8 @@ static SHEEPHEAD_SKULL: Skull = Skull {
     ring: (1.3, vec3(0.03, 0.01, 0.016)),
     spines: &[],
     edges: [0.7, 0.15],
+    soft: 0.0,
+    rays: 0.0,
 };
 
 fn sheephead(s: &Spot) -> Coat {
@@ -539,6 +541,8 @@ static KELP_BASS_SKULL: Skull = Skull {
     ring: (1.48, vec3(0.2, 0.17, 0.07)),
     spines: &[[0.33, -0.004, -0.15, 0.022, 0.006]],
     edges: [0.9, 0.55],
+    soft: 0.0,
+    rays: 0.0,
 };
 
 fn bassy(u: f32, v: f32, ray: f32, gold: f32) -> Film {
@@ -889,6 +893,8 @@ static LINGCOD_SKULL: Skull = Skull {
     ring: (1.42, vec3(0.13, 0.08, 0.045)),
     spines: &[],
     edges: [0.8, 0.45],
+    soft: 0.0,
+    rays: 0.0,
 };
 
 fn ling(u: f32, v: f32, ray: f32) -> Film {
@@ -1043,24 +1049,24 @@ pub static KING_SALMON: Plan = Plan {
         [0.228, 0.016],
         [0.239, -0.020],
         [0.232, -0.056],
-        [0.206, -0.088],
-        [0.155, -0.102],
+        [0.204, -0.078],
+        [0.155, -0.088],
     ],
     ridge: &[
         [0.160, 0.030],
         [0.174, -0.002],
         [0.172, -0.040],
-        [0.150, -0.072],
-        [0.112, -0.084],
+        [0.150, -0.066],
+        [0.112, -0.076],
     ],
     crisp: 1.0,
     eye: Eye {
-        kind: AnimalEye::Trout,
+        kind: AnimalEye::Salmon,
         at: vec2(0.088, 0.012),
-        open: 0.0122,
+        open: 0.0112,
         bulge: 0.10,
     },
-    nostrils: &[[0.040, 0.013, 0.0021], [0.047, 0.016, 0.0016]],
+    nostrils: &[[0.040, 0.013, 0.0019], [0.047, 0.016, 0.0030]],
     side: &[
         [0.225, 0.024],
         [0.400, 0.014],
@@ -1171,7 +1177,10 @@ pub static KING_SALMON: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: super::BARE,
+    dress: super::Dress {
+        skull: Some(&KING_SALMON_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint: king_salmon,
     inside: Inside {
@@ -1202,6 +1211,23 @@ pub static KING_SALMON: Plan = Plan {
     },
 };
 
+/// Its jaw ends in a long blade behind the eye; wide clear skin runs forward
+/// from the eye.
+static KING_SALMON_SKULL: Skull = Skull {
+    lips: [0.0026, 0.0034],
+    plate: &[
+        [0.022, -0.0090, 0.0024],
+        [0.050, -0.0225, 0.0042],
+        [0.082, -0.0390, 0.0066],
+        [0.107, -0.0570, 0.0088],
+    ],
+    ring: (1.28, vec3(0.045, 0.050, 0.060)),
+    spines: &[],
+    edges: [1.0, 0.9],
+    soft: 0.35,
+    rays: 1.0,
+};
+
 fn kingly(u: f32, v: f32, ray: f32, dark: f32) -> Film {
     let (d, own) = flecks(vec2(u * 11.0, v * 7.0), 0.8);
     let spot = dark * smooth(0.36, 0.22, d + 0.2 * own) * smooth(0.02, 0.14, v);
@@ -1224,7 +1250,7 @@ fn king_salmon(s: &Spot) -> Coat {
     let mut c = foil(vec3(0.66, 0.67, 0.66), 0.93);
     c = c.over(foil(vec3(0.46, 0.46, 0.38), 0.62), smooth(0.50, 0.64, high));
     c = c.over(
-        foil(vec3(0.060, 0.098, 0.082), 0.30),
+        foil(vec3(0.070, 0.090, 0.066), 0.30),
         smooth(0.60, 0.80, high),
     );
     c = c.over(foil(vec3(0.72, 0.71, 0.70), 0.62), smooth(0.26, 0.10, high));
@@ -1239,7 +1265,7 @@ fn king_salmon(s: &Spot) -> Coat {
     let head = 1.0 - smooth(-0.004, 0.004, s.cover);
     let torn = |f: f32, o: f32| soft_noise(p * f + o + 0.6 * soft_noise(p * 40.0 + o));
     let mut h = foil(
-        vec3(0.31, 0.29, 0.22) * (1.0 + 0.45 * torn(34.0, 3.0)),
+        vec3(0.175, 0.178, 0.135) * (1.0 + 0.9 * torn(30.0, 3.0)),
         (0.58 + 0.40 * torn(44.0, 11.0)).clamp(0.05, 0.9),
     );
     h = h.over(
@@ -1265,12 +1291,25 @@ fn king_salmon(s: &Spot) -> Coat {
         .abs(),
     ) * smooth(0.108, 0.095, p.x);
     h = h.over(hue(vec3(0.014, 0.013, 0.014)), 0.85 * gum);
+    // The gill cover is bright silver in patches, with olive between.
+    let plate = smooth(
+        1.25,
+        0.45,
+        vec2((p.x - 0.192) / 0.056, (p.y + 0.014) / 0.062).length(),
+    );
+    h = h.over(
+        foil(vec3(0.58, 0.59, 0.56), 0.88),
+        0.92 * plate
+            * smooth(-0.38, 0.42, torn(24.0, 19.0) + 0.6 * torn(75.0, 5.0))
+            * smooth(0.85, 0.66, high),
+    );
     let (d, own) = grains(s.q * 560.0);
     h.colour *= 1.0
         - 0.55
             * smooth(0.42, 0.22, d)
             * smooth(0.25, 0.75, own + 0.35 * cloud)
             * smooth(0.15, 0.4, s.up);
+    h.play = 0.05;
     c = c.over(h, head);
     // Black spots with ragged edges on the back.
     let q = vec2(p.x, s.arc) * vec2(98.0, 106.0);
