@@ -429,13 +429,15 @@ impl Skin {
         let from = edge(m) + 0.07 * p.w + 0.07 * some + 0.16 * tuft;
         let mane = smooth(0.99, 1.25, from) * (1.0 - chin);
         let crest = smooth(24.0, 6.0, m.x + 8.0 * some) * smooth(205.0, 232.0, m.z);
-        let far = self.mane_dark(true_mm).max(0.62 * crest);
+        // Browner over the whole top of the head than beside the cheeks.
+        let above = smooth(178.0, 214.0, m.z + 10.0 * some);
+        let far = self.mane_dark(true_mm).max(0.62 * crest).max((0.52 + 0.24 * smooth(-215.0, -300.0, m.y)) * above);
         let gold = self.mane_tone(true_mm, far);
         blend(&mut c, gold, mane);
         // It covers his ears from in front, but not from behind.
         let [root, tip] = f.ear.map(Vec3::from_array);
         let ear = smooth(20.0, 55.0, along(m, root, tip).0).max(smooth(-262.0, -240.0, m.y));
-        let long = 44.0 + 46.0 * smooth(1.10, 1.50, from) + 26.0 * smooth(-225.0, -300.0, m.y) + 24.0 * smooth(185.0, 215.0, m.z);
+        let long = 44.0 + 46.0 * smooth(1.10, 1.50, from) + 26.0 * smooth(-225.0, -300.0, m.y) + 74.0 * smooth(178.0, 212.0, m.z) * smooth(1.00, 1.22, from) * (1.0 - 0.55 * smooth(-250.0, -330.0, m.y));
         hair += mane * long * (0.30 + 0.70 * ear);
         Spot {
             colour: c,
