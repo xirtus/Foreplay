@@ -40,6 +40,7 @@ pub fn stock(shelf: &mut Shelf) {
     shelf.add(PavingKind::new());
     shelf.add(BuoyKind::new());
     shelf.add(TubeKind::new());
+    shelf.add(HallKind::new());
     shelf.add(SeaDoorKind::new());
     shelf.add(BeachKind::new());
     shelf.add(BoathouseKind::new());
@@ -55,6 +56,10 @@ pub fn stock(shelf: &mut Shelf) {
 /// Tints of glass: clear as a window pane, and lit from within. Other glass is dark.
 pub const CLEAR: f32 = 0.9;
 pub const GLOW: f32 = 0.5;
+/// Clear glass under the sea whose `uv` counts panes: a wall, a floor, and a ring or blade of it.
+pub const PANE: f32 = 0.92;
+pub const DECK: f32 = 0.94;
+pub const EDGE: f32 = 0.96;
 /// The panes of a street lamp.
 pub const LAMP: f32 = 0.4;
 /// The red lamp of a mast.
@@ -1187,6 +1192,50 @@ impl Kind for TubeKind {
         };
         let m = tube::part(what, f64::from(of("size")), of("fine").round() as u32, ask.seed);
         let mut grown = Grown::of(parts(&m), 4.0 * of("size"));
+        grown.native = Some(Arc::new(m));
+        Ok(grown)
+    }
+}
+
+struct HallKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl HallKind {
+    fn new() -> Self {
+        let way = |id: &'static str, name: &'static str, at: f32| Setting::dial(id, name, "where a tunnel leaves; under 0 none does", [-1.0, 360.0], at, "°");
+        let settings = vec![
+            Setting::choice("roof", "Roof", "", &[("dome", "Half a ball"), ("drum", "Round wall, low dome")], "dome").front(),
+            Setting::dial("radius", "Radius", "of the glass", [6.5, 20.0], 15.0, "m").front(),
+            way("way1", "First tunnel", 0.0).front(),
+            way("way2", "Second tunnel", 180.0).front(),
+            way("way3", "Third tunnel", -1.0),
+            Setting::dial("fine", "Detail", "2 close by, 0 far off", [0.0, 2.0], 2.0, ""),
+        ];
+        let card = Card { id: "riviera.hall".into(), name: "Glass hall under the sea".into(), family: Family::Buildings, words: "dome hall glass underwater sea aquarium tunnel round observation".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`BuildingModel`] round the middle of the floor.
+impl Kind for HallKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 90.0], spacing: 40.0, size: [1.0, 1.0], variants: 1, rank: 510, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        use crate::hall::{HallSpec, Roof, hall, neck_end};
+        let of = |k| ask.settings.number(&self.settings, k);
+        let roof = if ask.settings.choice(&self.settings, "roof") == "drum" { Roof::Drum } else { Roof::Dome };
+        let radius = f64::from(of("radius"));
+        let m = hall(&HallSpec { roof, radius, ways: ["way1", "way2", "way3"].map(of).into_iter().filter(|a| *a >= 0.0).map(f64::from).collect() }, of("fine").round() as u32, ask.seed);
+        let mut grown = Grown::of(parts(&m), neck_end(radius) as f32);
         grown.native = Some(Arc::new(m));
         Ok(grown)
     }

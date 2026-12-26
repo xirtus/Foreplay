@@ -64,6 +64,8 @@
   "quay.net": { "seed": 1, "pick": { "kind": "riviera.quay", "settings": { "part": { "choice": "net" } } } },
   "tube.fin": { "seed": 1, "pick": { "kind": "riviera.tube", "settings": { "part": { "choice": "fin" } } } },
   "tube.collar": { "seed": 1, "pick": { "kind": "riviera.tube", "settings": { "part": { "choice": "collar" } } } },
+  "hall.dome": { "seed": 1, "pick": { "kind": "riviera.hall", "settings": { "roof": { "choice": "dome" } } } },
+  "hall.hub": { "seed": 1, "pick": { "kind": "riviera.hall", "settings": { "roof": { "choice": "drum" }, "radius": { "number": 7.5 } } } },
   "tube.saddle": { "seed": 1, "pick": { "kind": "riviera.tube", "settings": { "part": { "choice": "saddle" } } } },
   "tube.footing": { "seed": 1, "pick": { "kind": "riviera.tube", "settings": { "part": { "choice": "footing" } } } },
   "tube.pillar": { "seed": 1, "pick": { "kind": "riviera.tube", "settings": { "part": { "choice": "pillar" } } } },

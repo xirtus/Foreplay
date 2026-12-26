@@ -18,7 +18,7 @@ use crate::limbs::{One, Trunk};
 use crate::own::{Style, Upper, smooth};
 use crate::skeleton::{Globals, wrap_pi};
 use crate::strides::{ANKLE, Carriage, Sole};
-use bevy_math::{Quat, Vec3};
+use bevy_math::{EulerRot, Quat, Vec3};
 use std::f32::consts::TAU;
 
 /// From the ice up to the sole of the boot.
@@ -168,6 +168,14 @@ impl Edge {
         // Pitched, it stands on the front of the blade.
         let front = Vec3::new(0.0, 0.0, self.runners.front() * size);
         (self.at + flat * front - turn * front, turn)
+    }
+
+    /// The skate on a foot that may be turned any way.
+    pub(crate) fn under(ankle: Vec3, foot: Quat, size: f32, runners: Runners) -> Self {
+        let (yaw, roll, pitch) = foot.to_euler(EulerRot::YZX);
+        let edge = Self { at: Vec3::ZERO, yaw, roll, pitch, on: false, scrape: 0.0, runners };
+        let at = ankle - foot * Vec3::new(0.0, ANKLE * size + runners.stand(), -0.035 * size);
+        Self { at: at - edge.frame(size).0, ..edge }
     }
 }
 

@@ -7,7 +7,7 @@
 //! 3.4 m and one walks 2.2 m under the middle.
 
 use crate::boat::{Gear, bar, seen, spar};
-use crate::kinds::{CLEAR, ICE, LAMP};
+use crate::kinds::{EDGE, ICE, LAMP};
 use crate::sculpt::{turned, v2, v3};
 use bevy_math::{DQuat, DVec2, DVec3};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
@@ -81,7 +81,7 @@ fn fin(g: &mut Gear, k: f64, fine: u32) {
     let s = |p: &[[f64; 2]]| -> Vec<[f64; 2]> { p.iter().map(|q| [q[0] * k, q[1]]).collect() };
     let step = if fine > 0 { 6.0 } else { 10.0 };
     // the edge that one could touch is polished round
-    g.put(seen(arch(&s(&[[3.385, -0.030], [3.185, -0.030], [3.170, -0.018], [3.170, 0.018], [3.185, 0.030], [3.385, 0.030]]), 0.0, 360.0, step)), Stuff::Glass, CLEAR);
+    g.put(seen(arch(&s(&[[3.385, -0.030], [3.185, -0.030], [3.170, -0.018], [3.170, 0.018], [3.185, 0.030], [3.385, 0.030]]), 0.0, 360.0, step)), Stuff::Glass, EDGE);
     for z in [-1.0, 1.0] {
         let line = [[3.372, z * 0.036], [3.356, z * 0.040], [3.356, z * 0.056], [3.372, z * 0.060]];
         g.put(seen(arch(&s(&line), 0.0, 360.0, step)), Stuff::Glass, ICE);

@@ -160,6 +160,8 @@ pub struct Own {
     pub cloth: Option<&'static str>,
     /// One of [`PRINTS`].
     pub print: Option<&'static str>,
+    /// On the back of something sewn, up to 99.
+    pub number: Option<u8>,
     cut: BTreeMap<&'static str, f32>,
 }
 
@@ -203,6 +205,7 @@ impl Own {
             dye: [None; 2],
             cloth: None,
             print: None,
+            number: None,
             cut: BTreeMap::new(),
         })
     }
@@ -280,7 +283,7 @@ impl Own {
     /// Exactly as the closet has it.
     #[must_use]
     pub fn is_plain(&self) -> bool {
-        self.dye == [None; 2] && self.cloth.is_none() && self.print.is_none() && self.cut.is_empty()
+        self.dye == [None; 2] && self.cloth.is_none() && self.print.is_none() && self.number.is_none() && self.cut.is_empty()
     }
 
     /// The colours it has now: its own or the closet's.
@@ -313,6 +316,7 @@ impl Own {
                 Print::Aloha([g, _, l]) => Print::Aloha([g, c, l]),
                 Print::Stripes(w, _, k) => Print::Stripes(w, c, k),
                 Print::Check(w, _) => Print::Check(w, c),
+                Print::Rings(a, w, _) => Print::Rings(a, w, c),
             },
             (None, None) => was,
         }
@@ -333,6 +337,7 @@ impl Own {
             g = g.dyed(c);
         }
         g.print = self.printed(g.print);
+        g.number = self.number;
         let d = &mut g.design;
         let loosest = d.ease + 0.22;
         let whole = from.slot() == Slot::Whole;
@@ -480,7 +485,7 @@ impl Own {
 fn second(p: Print) -> Option<[f32; 3]> {
     match p {
         Print::Plain => None,
-        Print::Aloha([_, c, _]) | Print::Stripes(_, c, _) | Print::Check(_, c) => Some(c),
+        Print::Aloha([_, c, _]) | Print::Stripes(_, c, _) | Print::Check(_, c) | Print::Rings(_, _, c) => Some(c),
     }
 }
 
@@ -635,6 +640,7 @@ impl Outfit {
                         let c: [f32; 3] = c.try_into().map_err(|_| bad())?;
                         own.dye[usize::from(key == "second")] = Some(c.map(|v| v.clamp(0.0, 1.0)));
                     }
+                    "number" => own.number = Some(v.trim().parse().ok().filter(|n| *n < 100).ok_or_else(bad)?),
                     "cloth" => own.cloth = Some(cloth_kind(v).ok_or_else(bad)?.name),
                     "print" => {
                         own.print = Some(PRINTS.iter().find(|p| **p == v).ok_or_else(bad)?);
@@ -673,6 +679,7 @@ impl std::fmt::Display for Outfit {
             }
             how.extend(p.cloth.map(|c| format!("cloth={c}")));
             how.extend(p.print.map(|c| format!("print={c}")));
+            how.extend(p.number.map(|n| format!("number={n}")));
             how.extend(p.cut.iter().map(|(n, v)| format!("{n}={v}")));
             let sep = if i > 0 { ", " } else { "" };
             if how.is_empty() {
@@ -750,6 +757,16 @@ mod tests {
                 assert!(moved > 0, "{} {}", own.name(), d.name);
             }
         }
+    }
+
+    #[test]
+    fn a_team_has_its_kit() {
+        let text = "hockey socks (second=0.9 0.7 0.015), hockey pants, hockey jersey (colour=0.95 0.24 0.004; second=0.9 0.7 0.015; number=17), hockey skates";
+        let o = Outfit::parse(text).unwrap();
+        assert_eq!((o.pieces.len(), o.to_string().as_str()), (4, text));
+        let Finished::Sewn(g) = o.pieces[2].finished() else { panic!("sewn") };
+        assert_eq!((g.number, g.colour2()), (Some(17), [0.9, 0.7, 0.015]));
+        assert!(Outfit::parse("hockey jersey (number=100)").is_err());
     }
 
     #[test]

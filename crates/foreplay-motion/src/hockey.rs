@@ -28,6 +28,9 @@
 //! assert!(scored);
 //! ```
 
+mod teams;
+pub use teams::{Match, Phase};
+
 use crate::ball::{Ball, GRAVITY, Goal, Make, Touch};
 use crate::duo::{Build, Fingers};
 use crate::ice::{Edge, Runners, Skates};
@@ -204,6 +207,8 @@ pub struct Skater {
     loose: f32,
     shots: u32,
     rest: f32,
+    /// How long the puck has been between the feet.
+    under: f32,
 }
 
 impl Skater {
@@ -233,6 +238,7 @@ impl Skater {
             loose: 0.0,
             shots: 0,
             rest: 0.0,
+            under: 0.0,
         }
     }
 
@@ -319,7 +325,9 @@ impl Skater {
             let rest = Vec3::new(0.24 * self.side(), 0.015, 0.94).lerp(Vec3::new(0.08 * self.side(), 0.02 + 0.05 * back, 1.55 - 0.19 * back), loose);
             let rest = rest * self.one.build.size;
             let goal = if ours && !matches!(want, Want::Watch | Want::Skate(_)) { self.meet(puck) } else { rest };
-            self.blade += (goal - self.blade) * (1.0 - (-11.0 * dt).exp());
+            // Quicker for one that is about to be there.
+            let soon = (puck.at - self.legs.at).with_y(0.0).length() < 2.5 * self.one.build.size;
+            self.blade += (goal - self.blade) * (1.0 - (-if ours && soon { 24.0 } else { 11.0 } * dt).exp());
             self.toe += (0.45 * self.side() - self.toe) * (1.0 - (-9.0 * dt).exp());
         }
         if !matches!(self.now, Do::Send(_)) {
@@ -384,8 +392,8 @@ impl Skater {
                 for i in 1..=40 {
                     b.step(0.05, at.y, None);
                     let t = i as f32 * 0.05;
-                    let need = ((b.at - at).with_y(0.0).length() - spot.z).max(0.0);
-                    if need < 0.8 * velocity.length() * t.min(1.0) + 1.6 * t {
+                    let to = (b.at - at).with_y(0.0);
+                    if to.length() - spot.z < covers(velocity, to, t) {
                         break;
                     }
                 }
@@ -499,13 +507,25 @@ impl Skater {
                 if self.rest > 0.0 || puck.at.y > floor + 0.08 {
                     return touch;
                 }
+                // Between the feet no stick gets to it: a skate sends it out
+                // to where the blade is.
+                let p = see(puck.at);
+                let under = p.z < 0.42 * size && p.length() < 0.62 * size && (puck.velocity - velocity).length() < 2.0;
+                self.under = if under { self.under + dt } else { 0.0 };
+                if self.under > 0.22 {
+                    self.under = 0.0;
+                    puck.velocity = velocity + turn * (self.spot() - p).with_y(0.0) * 2.4;
+                }
                 // Whether it ran into the blade.
                 let blade = at + turn * self.blade;
                 let a = was + velocity * dt;
                 let ab = (puck.at - a).with_y(0.0);
                 let x = if ab.length() > 1e-4 { ((blade - a).with_y(0.0).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 1.0 };
                 let near = a + ab * x;
-                if near.with_y(0.0).distance(blade.with_y(0.0)) < AT + 0.05 {
+                // Any part of the blade will do.
+                let toe = turn * Quat::from_rotation_y(self.toe) * Vec3::Z;
+                let along = (near - blade).with_y(0.0).dot(toe).clamp(-0.8 * Stick::HALF, 0.8 * Stick::HALF);
+                if near.with_y(0.0).distance((blade + toe * along).with_y(0.0)) < AT + 0.05 {
                     let v = back * (puck.velocity - velocity).with_y(0.0);
                     self.now = Do::Cup { t: 0.0, at: see(near), velocity: v.clamp_length_max(9.0) };
                     puck.at = near.with_y(floor + Make::PUCK_HIGH);
@@ -762,6 +782,17 @@ impl Skater {
         }
         Stick { blade, toe, up, shots: self.shots }
     }
+}
+
+/// How far towards `to` somebody gets in `t` seconds who skates with
+/// `velocity` now: they have to turn first, and pick up speed.
+fn covers(velocity: Vec3, to: Vec3, t: f32) -> f32 {
+    let v = velocity.dot(to.normalize_or_zero());
+    let late = 0.12 + 0.35 * (1.0 - v / velocity.length().max(1.5)).clamp(0.0, 2.0);
+    let t = (t - late).max(0.0);
+    let v = v.max(0.0);
+    let gains = ((6.4 - v) / 2.4).max(0.0).min(t);
+    v * t + 1.2 * gains * gains + 2.4 * gains * (t - gains)
 }
 
 /// How fast elbow and wrist turn at most, radians a second.

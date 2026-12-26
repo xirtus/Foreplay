@@ -27,13 +27,13 @@ fn soft(a: f32, b: f32, x: f32) -> f32 {
 }
 
 /// A cosine that stays near its ends, for bars and boxes with round corners.
-fn square(x: f32, p: f32) -> f32 {
+pub(super) fn square(x: f32, p: f32) -> f32 {
     x.signum() * x.abs().powf(p)
 }
 
 /// A tube of any shape: `at` gives place and colour for a share of the way
 /// and an angle. Both ends are shut.
-fn tube(s: &mut impl Build, rows: usize, cols: usize, stuff: Stuff, at: impl Fn(f32, f32) -> (Vec3, Vec3)) {
+pub(super) fn tube(s: &mut impl Build, rows: usize, cols: usize, stuff: Stuff, at: impl Fn(f32, f32) -> (Vec3, Vec3)) {
     let ring = |u: f32| (0..cols).map(|i| at(u, i as f32 / cols as f32 * TAU)).collect::<Vec<_>>();
     let shut = |r: &[(Vec3, Vec3)]| {
         let mid = r.iter().map(|p| p.0).sum::<Vec3>() / cols as f32;
@@ -319,6 +319,23 @@ pub struct Head {
 }
 
 impl Head {
+    /// The head of `one`, and its middle from the skull's joint at rest.
+    #[must_use]
+    pub fn of(one: &super::people::GamePerson) -> (Self, Vec3) {
+        let (a, body) = (&one.person.anatomy, &one.person.body);
+        let joint = (0..a.bones().len()).find(|i| a.bone_name(*i) == Some("skull")).map_or(Vec3::ZERO, |i| Vec3::from_slice(&a.bones()[i].head));
+        let front = one.draws(&body.rest_positions, joint, Quat::IDENTITY, bevy_math::Mat4::IDENTITY);
+        let balls: Vec<Vec3> = front[1].mesh.vertices.iter().filter(|v| v.mat == crate::mesh::mat::GLOSS_PAINT).map(|v| v.pos.into()).collect();
+        let eyes = balls.iter().sum::<Vec3>() / balls.len() as f32;
+        let skull = body.rest_positions.iter().map(|p| Vec3::from(*p)).filter(|p| p.y > eyes.y + 0.02);
+        let (lo, hi) = skull.fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), p| (a.min(p), b.max(p)));
+        let mid = v(eyes.x, eyes.y + 0.012, 0.5 * (lo.z + hi.z));
+        // Hair is pressed down to a few millimetres.
+        let pad = 0.006;
+        let head = Self { side: 0.5 * (hi.x - lo.x) + pad, top: hi.y - mid.y + pad, front: hi.z - mid.z + 0.002, back: mid.z - lo.z + pad, eyes: [eyes.y - mid.y, eyes.z - mid.z] };
+        (head, mid - joint)
+    }
+
     /// Out of the middle in a direction, to a shell `more` away from the head.
     #[must_use]
     pub fn shell(&self, way: Vec3, more: f32) -> Vec3 {
