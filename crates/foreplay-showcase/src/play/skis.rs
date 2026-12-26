@@ -91,11 +91,11 @@ impl SkiLook {
     }
 }
 
-/// A ski with its binding. `bow` is how far deep snow bends its ends up, metres.
-pub fn ski(s: &mut impl Build, k: &SkiLook, bow: f32) {
+/// A ski with its binding. `bow` is how far the snow bends its tail and its tip up, metres.
+pub fn ski(s: &mut impl Build, k: &SkiLook, bow: [f32; 2]) {
     let [back, front] = k.ends();
     let line = |u: f32| mix(back, front, u);
-    let curve = |z: f32| k.base(z) + bow * (z / front).powi(2);
+    let curve = |z: f32| k.base(z) + if z < 0.0 { bow[0] * (z / back).powi(2) } else { bow[1] * (z / front).powi(2) };
     let thick = |z: f32| {
         let mid = 1.0 - ((z / front).abs()).min(1.0).powf(1.6);
         0.0045 + 0.0125 * mid
