@@ -16,6 +16,27 @@ fn a_bull_walks_and_his_dewlap_comes_after() {
     walks(&Plan::bull(1, crate::Breed::Holstein));
 }
 
+#[test]
+fn a_tiger_walks_and_his_belly_comes_after() {
+    walks(&Plan::tiger(1));
+}
+
+#[test]
+fn a_lioness_walks_and_her_throat_comes_after() {
+    walks(&Plan::lioness(1));
+}
+
+#[test]
+fn a_lion_walks_and_his_mane_comes_after() {
+    walks(&Plan::lion(1));
+}
+
+#[test]
+fn a_leopard_and_a_mountain_lion_walk() {
+    walks(&Plan::leopard(1));
+    walks(&Plan::puma(1));
+}
+
 /// It stands, walks and stops: its soft parts swing, by no more than their
 /// depth, they do not shake, and they come to rest again.
 fn walks(plan: &Plan) {
@@ -34,6 +55,7 @@ fn walks(plan: &Plan) {
         let mut seen: Vec<Vec<Vec3>> = Vec::new();
         let mut far = 0.0f32;
         let mut holds = (1.0f32, 0.0f32);
+        let mut hair = (0.0f32, 0.0f32);
         for f in 0..(8.0 * fps) as usize {
             let t = f as f32 * dt;
             let speed = if (1.0..6.0).contains(&t) { 0.8 } else { 0.0 };
@@ -44,6 +66,9 @@ fn walks(plan: &Plan) {
                 (pose.effort.hold, pose.effort.swing) = (soft.hold, soft.swing);
                 let from = body.posed(&pose).into_iter().zip(&all).map(|(a, b)| a.0.distance(b.0)).fold(0.0, f32::max);
                 far = far.max(from);
+            }
+            if walk.contains(&t) {
+                hair = soft.hair.ends().fold(hair, |h, (long, off)| (h.0.max(off.length()), h.1.max(off.length() / long)));
             }
             assert!(all.iter().all(|v| v.0.is_finite() && v.1.is_finite()));
             let now: Vec<Vec3> = soft.offsets().map(|o| o.1).collect();
@@ -63,6 +88,7 @@ fn walks(plan: &Plan) {
             }
             seen.push(now);
         }
+        eprintln!("{} hair swings up to {:.1} mm, {:.0} % of its length", plan.name, hair.0 * 1e3, hair.1 * 1e2);
         eprintln!("{fps} fps: legs work {:.2} to {:.2}, skin moves up to {:.1} mm", holds.0, holds.1, far * 1e3);
         for (i, s) in soft.swings.iter().enumerate() {
             let hz = s.stiff.sqrt() / std::f32::consts::TAU;
@@ -79,8 +105,50 @@ fn walks(plan: &Plan) {
             let [.., a, b] = &seen[..] else { panic!() };
             assert!(a[i].distance(b[i]) < 2e-4, "{} never rests", s.pad.name);
         }
+        // Hair bends, but no lock is torn out straight at a walk.
+        assert!(hair.1 <= 0.601, "hair bends by {} of its length", hair.1);
+        if matches!(plan.name, "tiger" | "lion") {
+            assert!(hair.0 > 0.008, "its long hair only bends {}", hair.0);
+        }
         assert!(far < 0.03, "{far}");
         assert!(most.iter().any(|m| *m > 0.004), "nothing swings: {most:?}");
         assert!(holds.0 < 0.05 && holds.1 > 0.3, "{holds:?}");
     }
+}
+
+/// The locks of a furred lion bend with his mane, from the root on, and come to
+/// rest when he does.
+#[test]
+fn the_locks_of_a_mane_swing() {
+    let plan = Plan::lion(1);
+    let bare = plan.grow(0.03);
+    let body = bare.furred(4000);
+    let mut soft = Soft::new(&plan, &body);
+    let mut lion = Walker::new(&plan, Vec3::ZERO, 0.0);
+    let dt = 1.0 / 60.0;
+    let mut most = 0.0f32;
+    // Locks that grow on a pad move with it as well.
+    let mut soft_skin = vec![false; body.vertices.len()];
+    soft.swings.iter().flat_map(|s| &s.skin).for_each(|v| soft_skin[v.0 as usize] = true);
+    for f in 0..600 {
+        lion.step(dt, &Intent::go(if f < 240 { 1.0 } else { 0.0 }), |_| 0.0);
+        let moved = soft.posed(&body, &lion.pose(), lion.standing(), dt);
+        soft.amount = 0.0;
+        let held = soft.posed(&body, &lion.pose(), lion.standing(), 0.0);
+        soft.amount = 1.0;
+        let off = |i: usize| moved[i].0.distance(held[i].0);
+        let firsts = body.locks.iter().flat_map(|l| l.clone().step_by(7)).map(|i| i as usize);
+        for (first, (on, _)) in firsts.zip(&body.roots) {
+            if on.iter().all(|&i| !soft_skin[i as usize]) {
+                assert!(off(first) < 1e-4, "a root moves by {}", off(first));
+                most = most.max(off(first + 6));
+            }
+        }
+    }
+    assert!((0.01..0.12).contains(&most), "ends swing {most}");
+    let now: Vec<_> = soft.hair.ends().collect();
+    soft.posed(&body, &lion.pose(), lion.standing(), dt);
+    let moves = soft.hair.ends().zip(&now).map(|(a, b)| a.1.distance(b.1)).fold(0.0, f32::max);
+    // He still breathes and looks about.
+    assert!(moves < 1e-3, "it stands, and an end moves by {moves}");
 }

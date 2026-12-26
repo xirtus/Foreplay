@@ -24,6 +24,9 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct LaunchOptions {
     pub play: bool,
+    pub verify_kotor: bool,
+    pub verify_kotor_bay: bool,
+    pub kotor_film: bool,
     pub script: Option<PathBuf>,
     pub capture: Option<PathBuf>,
     pub views: Vec<String>,
@@ -51,6 +54,9 @@ impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
             play: false,
+            verify_kotor: false,
+            verify_kotor_bay: false,
+            kotor_film: false,
             script: None,
             capture: None,
             views: Vec::new(),
@@ -103,6 +109,9 @@ impl LaunchOptions {
                 "--width" => { self.width = Some(val(i).parse().expect("--width")); i += 1; }
                 "--height" => { self.height = Some(val(i).parse().expect("--height")); i += 1; }
                 "--ss" => { self.supersample = val(i).parse().expect("--ss"); i += 1; }
+                "--verify-kotor" => self.verify_kotor = true,
+                "--verify-kotor-bay" => self.verify_kotor_bay = true,
+                "--kotor-film" => self.kotor_film = true,
                 "--play" => self.play = true,
                 "--still" => self.play = false,
                 "--play-script" => { self.script = Some(PathBuf::from(val(i))); i += 1; }
@@ -154,7 +163,7 @@ struct ProjectFile {
 /// Levels this runtime can host today. New levels register here.
 /// `trail-island` is where new games start: TerrainForge land with dirt roads, bike trails and
 /// climbing ledges around the town and the harbour (`wild.rs`).
-pub const LEVELS: &[&str] = &["fernbank-island", "trail-island"];
+pub const LEVELS: &[&str] = &["fernbank-island", "trail-island", "kotor-vrmac", "kotor-bay"];
 
 /// The ground, roads and landmarks of a level. Unknown names give Fernbank Island.
 pub fn level_layout(level: &str) -> crate::layout::Layout {
@@ -165,6 +174,12 @@ pub fn level_layout(level: &str) -> crate::layout::Layout {
 /// unless the flags ask for a scripted run or still captures.
 pub fn run_project(project: &Path, args: &[String]) -> Result<(), String> {
     let (name, level, o) = project_options(project, args)?;
+    match level.as_str() {
+        "kotor-vrmac" => return crate::kotor::run(&o),
+        "kotor-bay" => return crate::kotor_bay::run(&o),
+        _ if o.verify_kotor || o.kotor_film || o.verify_kotor_bay => return Err("Kotor replay and film flags require a Kotor project".into()),
+        _ => {}
+    }
     if o.capture.is_some() && o.script.is_none() && !args.iter().any(|a| a == "--play") {
         return run(&LaunchOptions { play: false, ..o });
     }

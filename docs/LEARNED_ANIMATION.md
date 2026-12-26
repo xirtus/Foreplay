@@ -806,6 +806,15 @@ and `pushes()` says where its middle is by then. `Playing::rolls` lets the finge
 (`Athlete::pose_round`). `Lift` and `Set` pick such a ball (or, with `block`, a block) up, carry it
 before the belly and put it down. `palms` lays both hands where a game wants them.
 
+One movement grows into the next. The body goes through `flow::Flow` (`Flow::body`) before the hands are
+put where they belong, and the arms after it (`Flow::arms`), so every joint keeps its speed over a join
+and a hand that lets go moves on from where it is. Who is told what comes next while still bent stays
+bent: `Order::Lift` while they push takes them straight from rolling the ball to lifting it, and the next
+take starts where their back already is. The eyes go to the next thing before the body does. The back
+comes up at 111 degrees a second at most, the fastest in the CMU takes below. The snowman test
+(`the_walker_builds_a_snowman_by_hand`) holds how much a joint's turning may change from one
+picture to the next: 5 radians a second for the head, 9 for the arms.
+
 With `shovel` set they take a shovel that stands in the snow before them. `Dig(depth)` cuts,
 `Heave(turn)` throws to the side and `Lay(spot)` puts a load down. `Playing::shovel` says where the
 blade is, how fast it goes and when the load leaves; the snow or sand does the rest
@@ -838,7 +847,8 @@ radians, 0.60 to 2.00 on one at the shins) and how quickly one goes back (0.34 s
 rolls a ball first heaps up one of 17 cm radius, how far somebody bends over it and how much slower
 they turn then, how long setting down takes (1.35 s), how high a load is carried, and with a
 shovel: how the back turns to throw to the side and how it is taken out of the snow. For the igloo:
-that the next block lies ready, cut from the floor, and how low somebody ducks.
+that the next block lies ready, cut from the floor, and how low somebody ducks. For the joins: how heavy
+the snow of a ball is (400 kg in a cubic metre), how high a block is, and how much of the balance the hips do (`SWAYS`).
 
 Clothes for it are "snow pants" (hems hooked to the boots) and "ski jacket". To look at it:
 `cargo run --release -p foreplay-showcase --example snowplay_stills -- OUT.ppm wade 5 480 270 3`,

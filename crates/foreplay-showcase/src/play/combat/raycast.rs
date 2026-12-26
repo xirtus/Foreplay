@@ -54,6 +54,12 @@ impl WorldHit {
 /// steeper than this are caught by the sign change + bisection.
 const SLOPE_K: f32 = 1.4;
 
+/// The stride over open ground is as long as the ray is high, longer than a garden wall is thick.
+/// So rays up to this long (one step of a bullet, a blade, a look across a room) feel for solids
+/// every [`THIN`] metres on the way. Longer ones only choose where to aim and whom to notice.
+const NEAR: f32 = 12.0;
+const THIN: f32 = 0.12;
+
 /// March a ray from `o` along unit `d` up to `max_t` metres. `time` feeds the
 /// water query. Returns the first terrain, solid or water hit.
 pub fn raycast_world(world: &dyn WorldQuery, o: Vec3, d: Vec3, max_t: f32, time: f32) -> Option<WorldHit> {
@@ -107,9 +113,11 @@ pub fn raycast_world(world: &dyn WorldQuery, o: Vec3, d: Vec3, max_t: f32, time:
         if let Some(w) = water_crossing(o, d, prev_t, t, prev_water, &water_above) {
             return Some(w);
         }
-        if world.blocked(p, 0.02) {
+        let feel = if max_t <= NEAR { ((t - prev_t) / THIN).ceil().max(1.0) } else { 1.0 };
+        let at = |i: f32| prev_t + (t - prev_t) * i / feel;
+        if let Some(i) = (1..=feel as u32).map(|i| i as f32).find(|&i| world.blocked(o + d * at(i), 0.02)) {
             // refine the entry into the solid
-            let (mut lo, mut hi) = (prev_t, t);
+            let (mut lo, mut hi) = (at(i - 1.0), at(i));
             for _ in 0..10 {
                 let mid = 0.5 * (lo + hi);
                 if world.blocked(o + d * mid, 0.02) {
@@ -257,6 +265,18 @@ mod tests {
         assert_eq!(h.kind, WorldHitKind::Solid);
         assert!((h.t - 19.0).abs() < 0.05, "t = {}", h.t);
         assert!(h.normal.x < -0.9);
+    }
+
+    #[test]
+    fn a_thin_wall_stops_a_bullet_wherever_it_stands() {
+        use foreplay_gameplay::testworld::{SolidBox, TestWorld};
+        for i in 0..300 {
+            let x = 0.3 + i as f32 * 0.03;
+            let mut w = TestWorld::flat();
+            w.boxes.push(SolidBox { min: Vec3::new(x, 0.0, -2.0), max: Vec3::new(x + 0.1, 3.0, 2.0) });
+            let h = segment_world(&w, Vec3::new(0.0, 1.5, 0.0), Vec3::new(10.0, 1.4, 0.0), 0.0).unwrap_or_else(|| panic!("through the wall at {x} m"));
+            assert!((h.point.x - x).abs() < 0.05, "wall at {x}, hit at {}", h.point.x);
+        }
     }
 
     #[test]

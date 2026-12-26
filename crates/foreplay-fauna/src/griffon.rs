@@ -473,7 +473,7 @@ pub static WHITE_BACKED: Kind = Kind {
             blot: (vec3(0.400, 0.370, 0.330), 0.25),
         },
         tucked: 440.0,
-        boots: false,
+        boots: 0.0,
     },
     paint,
     manner: Manner {

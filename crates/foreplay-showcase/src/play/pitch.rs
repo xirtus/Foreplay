@@ -721,6 +721,7 @@ impl Game {
                 let by = Mat4::from_translation(at - *was);
                 return seen.iter().map(|d| DynDraw { skin: None, mesh: d.mesh.clone(), model: by * d.model }).collect();
             }
+            f.body.from = d;
             let kit = f.gear.as_mut().and_then(|g| g.kit.as_mut());
             let (mut draws, _) = show(&mut f.body, &mut f.me, kit, play.now(i), world, t, None, d < if many { 7.0 } else { 15.0 });
             if let (Some(gear), Now::Ice(now)) = (&f.gear, play.now(i)) {

@@ -233,6 +233,8 @@ pub enum AnimalEye {
     Squirrel,
     /// Amber under a hard brow, round.
     Eagle,
+    /// The red-tailed hawk: dark red brown when grown.
+    Hawk,
     /// A deer's, larger and nearly black.
     Elk,
     /// Grey-brown and mild in naked red skin.
@@ -349,6 +351,7 @@ impl AnimalEye {
             Self::Hare => 8.7,
             Self::Squirrel => 5.3,
             Self::Eagle => 13.5,
+            Self::Hawk => 10.4,
             Self::Elk => 19.0,
             Self::Vulture => 8.6,
             Self::Coyote => 9.8,
@@ -978,6 +981,10 @@ impl AnimalEye {
             Self::Chicken => Look {
                 white: DARK,
                 ..look(0.55, 0.40, round, [0.560, 0.120, 0.012], [0.430, 0.070, 0.008], RUFF)
+            },
+            Self::Hawk => Look {
+                white: DARK,
+                ..look(0.585, 0.46, round, [0.230, 0.092, 0.030], [0.170, 0.062, 0.018], RUFF)
             },
             Self::Eagle => Look {
                 white: DARK,
