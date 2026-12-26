@@ -310,25 +310,59 @@ fn boots(now: &Skiing, me: &Athlete, size: f32) -> [(Vec3, Quat, Vec3); 2] {
     })
 }
 
-/// The skin as the clothes feel it: legs are as thick as the boots there.
-fn booted(skin: &[[f32; 3]], boots: &[(Vec3, Quat, Vec3); 2], size: f32, thick: f32) -> Vec<[f32; 3]> {
+/// The skin as the clothes feel it: legs stand in the middle of the boots and are as thick as those,
+/// or as there is room for between the two.
+fn booted(skin: &[[f32; 3]], boots: &[(Vec3, Quat, Vec3); 2], size: f32, thick: f32, on: f32) -> Vec<[f32; 3]> {
+    let top = 0.285 * size;
+    // Each shaft from the ankle to the knee, in the world.
+    let shafts = boots.map(|(at, turn, knee)| {
+        let ankle = Vec3::new(0.0, STACK + 0.08 * size, -0.03 * size);
+        (at + turn * ankle, turn * (knee - ankle).normalize(), turn * Vec3::Z)
+    });
+    // The leg a point belongs to is the nearer one: which, how high up it and how far from its middle.
+    let part = |p: Vec3| {
+        let [a, b] = shafts.map(|(ankle, up, _)| {
+            let h = (p - ankle).dot(up);
+            (h, p - ankle - up * h)
+        });
+        let k = usize::from(b.1.length() < a.1.length());
+        let (h, out) = [a, b][k];
+        (out.length() < 0.13 * size && h > -0.14 && h < top).then_some((k, h, out))
+    };
+    // The leg itself does not run through the middle of the boot.
+    let mut ends = [[(f32::MAX, f32::MIN); 2]; 2];
+    for (k, h, out) in skin.iter().filter_map(|p| part(Vec3::from(*p))) {
+        if h > 0.04 && h < 0.2 {
+            let (_, up, ahead) = shafts[k];
+            let side = up.cross(ahead).normalize();
+            for (e, way) in ends[k].iter_mut().zip([side, side.cross(up)]) {
+                *e = (e.0.min(out.dot(way)), e.1.max(out.dot(way)));
+            }
+        }
+    }
+    let middles = [0, 1].map(|k| {
+        let (_, up, ahead) = shafts[k];
+        let side = up.cross(ahead).normalize();
+        let [a, b] = ends[k].map(|(low, high)| if low < high { 0.5 * (low + high) } else { 0.0 });
+        side * a + side.cross(up) * b
+    });
     skin.iter()
         .map(|p| {
             let p = Vec3::from(*p);
-            for (at, turn, knee) in boots {
-                let q = turn.inverse() * (p - *at);
-                let ankle = Vec3::new(0.0, STACK + 0.08 * size, -0.03 * size);
-                let up = (*knee - ankle).normalize();
-                let h = (q - ankle).dot(up);
-                let out = q - ankle - up * h;
-                if out.length() < 0.13 * size && h > -0.14 && h < 0.285 * size {
-                    let r = if h < 0.0 && q.z > 0.02 { return p.to_array() } else { thick };
-                    let ease = ((0.285 * size - h) / 0.03).clamp(0.0, 1.0);
-                    let far = out.length() + (r - out.length()) * ease;
-                    return (*at + *turn * (ankle + up * h + out.normalize_or(Vec3::Z) * far)).to_array();
-                }
-            }
-            p.to_array()
+            let Some((k, h, out)) = part(p) else { return p.to_array() };
+            let ((ankle, up, ahead), other) = (shafts[k], shafts[1 - k]);
+            // The foot below the ankle already stands where it should.
+            let off = middles[k] * ((h + 0.04) / 0.08).clamp(0.0, 1.0);
+            let own = out - off;
+            let way = own.normalize_or(ahead);
+            // Over the instep the shell is as thick, and no step up from it to the shaft.
+            let r = if h < 0.0 && out.dot(ahead) > 0.05 { thick.max(own.length()) } else { thick };
+            let axis = ankle + up * h;
+            let across = other.0 + other.1 * (axis - other.0).dot(other.1) - axis;
+            let room = 0.5 * across.length() - 0.004;
+            let r = r.min(room / way.dot(across.normalize_or(way)).max(0.01));
+            let ease = ((top - h) / 0.05).clamp(0.0, 1.0) * on;
+            (axis + (off + own).lerp(way * r, ease)).to_array()
         })
         .collect()
 }
@@ -341,6 +375,8 @@ struct Who {
     clothes: Option<(Clothes, Vec3)>,
     /// How fast that place goes.
     speed: Vec3,
+    /// How far the boots are on, 0 to 1.
+    boots: f32,
     pose: PoseSpec,
 }
 
@@ -350,7 +386,7 @@ impl Who {
         let me = Athlete::new(&one.person).expect("joints");
         let kit = Kit::new(&one, look, skis);
         eprintln!("{:?}", kit.head);
-        Self { one, me, kit, clothes: None, speed: Vec3::ZERO, pose: PoseSpec::default() }
+        Self { one, me, kit, clothes: None, speed: Vec3::ZERO, boots: 0.0, pose: PoseSpec::default() }
     }
 }
 
@@ -363,7 +399,9 @@ impl Who {
             return;
         }
         let skin = self.one.person.pose(&self.pose).unwrap();
-        let skin = booted(&skin, &boots(now, &self.me, size), size, 0.088 * size);
+        // The boots grow into the trousers, or they would stand outside them at once.
+        self.boots = (self.boots + DT / 0.7).min(1.0);
+        let skin = booted(&skin, &boots(now, &self.me, size), size, 0.088 * size, self.boots);
         match &mut self.clothes {
             Some((c, at)) => {
                 // They are worked out in a place that goes along, or a fast skier would run out of the cloth.
@@ -843,7 +881,7 @@ fn person(s: &mut Set, rider: &Rider, who: &mut Who, fine: bool) {
     let mut worn = vec![];
     if let Some((clothes, put)) = &mut who.clothes {
         let put = *put;
-        let thick = booted(&skin, &feet, size, 0.088 * size);
+        let thick = booted(&skin, &feet, size, 0.088 * size, 1.0);
         if fine {
             clothes.finer(&shifted(&thick, -put));
         }
@@ -853,7 +891,7 @@ fn person(s: &mut Set, rider: &Rider, who: &mut Who, fine: bool) {
         skin = shifted(&near, put);
     }
     // Feet are inside the boots.
-    let mut skin = booted(&skin, &feet, size, 0.030);
+    let mut skin = booted(&skin, &feet, size, 0.030, 1.0);
     for p in &mut skin {
         for (at, turn, _) in &feet {
             let q = turn.inverse() * (Vec3::from(*p) - *at);
