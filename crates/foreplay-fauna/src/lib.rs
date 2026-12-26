@@ -138,6 +138,7 @@ pub mod spider;
 mod squirrel;
 mod squirrel_coat;
 pub mod stingray;
+mod ridge;
 mod stock;
 mod stock_coat;
 mod swine;
@@ -165,6 +166,7 @@ mod fox;
 mod fox_cartoon;
 mod fox_coat;
 
+pub use ridge::Pad;
 pub use cat_coat::Cat;
 pub use coat::Skin;
 pub use creature::{Act, Creature};

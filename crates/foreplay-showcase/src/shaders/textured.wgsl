@@ -261,7 +261,7 @@ fn textured_color(i: TOut, ff: bool) -> vec4f {
         a = max(alb.a, fr);
         col = ((col - shine) * alb.a + shine) / a;
     }
-    if (p.y < 0.0) {
+    if (p.y < 0.0 && !way_in(p)) {
         let c = caustic(p.xz, g.cam_pos.w);
         col += s.albedo * sun_radiance() * sh * c * 0.3 * max(s.n.y, 0.0) * smoothstep(0.1, 1.0, -p.y);
     }

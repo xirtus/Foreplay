@@ -447,11 +447,19 @@ impl Vitals {
     /// Breathing, shivering and pump for the body-motion system.
     #[must_use]
     pub fn motion(&self) -> BodyMotion {
+        self.motion_at(self.breath_phase)
+    }
+
+    /// [`Self::motion`] at another point of the breath, 0..1 from its start:
+    /// for a game whose body lives faster than its clock, which counts its own
+    /// breaths with [`Self::breaths_per_min`].
+    #[must_use]
+    pub fn motion_at(&self, breath: f32) -> BodyMotion {
         let depth = self.tidal_l() / (0.62 * self.who.lungs_l());
         // At rest breathing out takes longer than in; panting evens it out.
         let pant = smooth(18.0, 90.0, self.ventilation);
         let rise = 0.38 + 0.1 * pant;
-        let p = self.breath_phase;
+        let p = breath.rem_euclid(1.0);
         let wave = if p < rise {
             0.5 - 0.5 * (PI * p / rise).cos()
         } else {

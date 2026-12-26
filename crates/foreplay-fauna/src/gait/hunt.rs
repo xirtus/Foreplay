@@ -456,7 +456,7 @@ impl Walker {
         f.told += dt;
         // At first with all it has; and only as long as somebody says that it is still held.
         let holds = f.keeps.is_some() || f.told < 0.5;
-        let wild = if f.held && holds { f.fights * ease(2.5 - f.since).max(bout(f.since)) } else { 0.0 };
+        let wild = if f.held && holds { f.fights * ease((2.5 - f.since).clamp(0.0, 1.0)).max(bout(f.since)) } else { 0.0 };
         f.fury = toward(f.fury, wild, 9.0, dt);
         if f.fury < 1e-3 && wild == 0.0 { f.fury = 0.0 }
         // It leans the way it is pushed, and comes back.

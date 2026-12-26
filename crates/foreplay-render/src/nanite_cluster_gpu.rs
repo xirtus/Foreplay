@@ -2902,9 +2902,10 @@ struct GpuHiZCullStatsAtomic {
 
 var<workgroup> wg_planes: array<vec4<f32>, 6>;
 
+// A plane without a direction (the far one of an infinite projection) shuts nothing out.
 fn normalize_plane(p: vec4<f32>) -> vec4<f32> {
     let len = length(p.xyz);
-    return select(vec4<f32>(0.0, 1.0, 0.0, 0.0), p / len, len > 1e-8);
+    return select(vec4<f32>(0.0, 0.0, 0.0, 1.0), p / len, len > 1e-8);
 }
 
 fn extract_frustum_planes(vp: mat4x4<f32>) -> array<vec4<f32>, 6> {
@@ -3290,9 +3291,10 @@ const STAT_DEAD_END: u32 = 6u;
 const STAT_HIZ_CULLED: u32 = 7u;
 const STAT_WORDS: u32 = 8u;
 
+// A plane without a direction (the far one of an infinite projection) shuts nothing out.
 fn normalize_plane(p: vec4<f32>) -> vec4<f32> {
     let len = length(p.xyz);
-    return select(vec4<f32>(0.0, 1.0, 0.0, 0.0), p / len, len > 1e-8);
+    return select(vec4<f32>(0.0, 0.0, 0.0, 1.0), p / len, len > 1e-8);
 }
 
 fn extract_frustum_planes(vp: mat4x4<f32>) -> array<vec4<f32>, 6> {
@@ -3998,7 +4000,7 @@ fn frustum_planes_from_view_proj(view_proj: &Mat4) -> [[f32; 4]; 6] {
             p[2] /= len;
             p[3] /= len;
         } else {
-            *p = [0.0, 1.0, 0.0, 0.0];
+            *p = [0.0, 0.0, 0.0, 1.0];
         }
     }
     planes
@@ -7053,6 +7055,26 @@ mod tests {
         assert_eq!(b.lod_level(), 1);
         assert!((b.self_error() - 0.03).abs() < 1e-6);
         assert!((b.parent_error() - 0.12).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_infinite_far_plane_hides_nothing_below_zero() {
+        let Some((device, queue)) = request_hardware_device(false) else {
+            return;
+        };
+        let below = Vec3::new(0.0, -8.0, -10.0);
+        let cluster = GpuClusterBounds::new(below.to_array(), 0.5, [0.0, 1.0, 0.0], 1.0, below.to_array(), 0.5, 0.0, 1e30, 0, 3, 0, 0);
+        let instance = GpuClusterInstance::new(Mat4::IDENTITY, [1.0; 4], 0, 1, 0, 0);
+        let desc = GpuClusterDrawDesc { instance_index: 0, cluster_index: 0, base_vertex: 0, draw_flags: 0 };
+        let culler = NaniteClusterCullerGpu::new(&device, &[cluster], &[instance], &[desc]).unwrap();
+        let eye = Vec3::new(0.0, -7.0, 0.0);
+        let proj = Mat4::perspective_infinite_reverse_rh(1.0, 1.0, 0.1);
+        let params = NaniteCullParams::new(proj * look_at_rh_view(eye, below, Vec3::Y), proj, eye, 0.1, 256, 256);
+        let mut enc = device.create_command_encoder(&Default::default());
+        culler.encode_cull(&queue, &mut enc, &params);
+        queue.submit([enc.finish()]);
+        let stats = culler.stats_readback(&device, &queue).unwrap();
+        assert_eq!((stats.visible_draws, stats.culled_frustum), (1, 0));
     }
 
     #[test]

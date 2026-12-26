@@ -451,7 +451,9 @@ impl AnimalEye {
                 ..look(0.86, 0.40, [1.65, 0.85], RUFF, RUFF, RUFF)
             },
             Self::Horse => Look {
-                veil: 0.17,
+                // What shows in the corners is dark brown.
+                white: Vec3::new(0.055, 0.034, 0.025),
+                veil: 0.10,
                 fringe: 1.0,
                 ..look(
                     0.80,
@@ -1324,16 +1326,17 @@ impl AnimalEye {
                 veil: 0.34,
                 dome: 1.08,
                 zone: 0.05,
-                white: Vec3::new(0.24, 0.20, 0.135),
+                aside: [0.16, -0.14],
+                white: Vec3::new(0.17, 0.155, 0.090),
                 ..look(
                     0.92,
-                    0.33,
-                    [1.08, 1.0],
-                    [0.78, 0.60, 0.28],
-                    [0.045, 0.032, 0.020],
-                    [0.22, 0.18, 0.12],
+                    0.56,
+ [1.10, 0.86],
+ [0.40, 0.33, 0.17],
+ [0.070, 0.054, 0.028],
+ [0.16, 0.145, 0.085],
                 )
-                .dots([0.36, 0.30, 0.205], 0.46)
+                .dots([0.22, 0.20, 0.120], 0.40)
             },
             // A bar bent up at its ends.
             Self::Octopus => Look {

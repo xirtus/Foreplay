@@ -183,6 +183,8 @@ pub(crate) struct Skates {
     pub(crate) gaze: Vec3,
     /// More bend of the trunk: bow, lean to the left, turn to the left.
     pub(crate) bend: Vec3,
+    /// The side a stick is on: 1 left, -1 right, 0 without one.
+    pub(crate) stick: f32,
     pub(crate) low: f32,
     /// Feet apart for a shot instead of a stride: how much, and which foot
     /// is ahead.
@@ -233,6 +235,7 @@ impl Skates {
             style: Style::default(),
             gaze: at + q * Vec3::Z * 4.0 + Vec3::Y,
             bend: Vec3::ZERO,
+            stick: 0.0,
             low: 0.0,
             brace: (0.0, 0),
             pump: [0.0; 2],
@@ -555,7 +558,12 @@ impl Skates {
         self.height += self.sink * dt;
         hips.y = self.at.y + self.height;
         let breath = (self.clock * TAU / 3.4).sin();
-        let bend = self.bend + Vec3::new(bow, 0.35 * sway + tilt.x * 0.25, 0.12 * e * w.cos() + if wheels { 0.10 } else { 0.45 } * stop * self.side);
+        // Players in hard turns (motion capture, seen from behind): towards the
+        // stick the trunk goes along, 38 degrees; away from it only the legs
+        // and hips lean, and it stays within 12 of upright.
+        let along = (tilt.x * self.stick / 0.30).clamp(-1.0, 1.0);
+        let along = 0.25 + if along > 0.0 { 0.10 } else { 0.65 } * along;
+        let bend = self.bend + Vec3::new(bow, 0.35 * sway + tilt.x * along, 0.12 * e * w.cos() + if wheels { 0.10 } else { 0.45 } * stop * self.side);
         // A free arm swings with the other leg: up behind, nearly straight, as
         // the foot on its own side lands, and folded before the chest as that
         // foot leaves the ice (the film of [`TRACK`]).
@@ -645,6 +653,36 @@ mod tests {
     use super::*;
 
     const DT: f32 = 1.0 / 60.0;
+
+    /// Hard turns next to a captured player's, seen from behind: how far the
+    /// trunk and the whole body lean, in degrees.
+    #[test]
+    fn a_hard_turn_leans_like_a_real_one() {
+        let mut one = One::new(Build::plain(1.8));
+        one.calm = true;
+        for (to, trunk, name) in [(1.0f32, 38.0f32, "to the stick"), (-1.0, 12.0, "away from it")] {
+            let mut s = Skates::new(Vec3::ZERO, 0.0, one.build.size);
+            s.stick = 1.0;
+            let mut g = Globals::default();
+            let (mut leans, mut n) = ([0.0f32; 2], 0.0);
+            for i in 0..60 * 8 {
+                let turned = (i as f32 * DT - 4.0).max(0.0) * 1.4 * to;
+                s.step(DT, Quat::from_rotation_y(turned) * Vec3::Z * 6.0, None);
+                s.pose(DT, &one, &mut g);
+                if i > 60 * 5 {
+                    let left = Quat::from_rotation_y(s.heading) * Vec3::X * to;
+                    let lean = |d: Vec3| d.dot(left).atan2(d.y).to_degrees();
+                    let feet = (s.sole(0).ankle + s.sole(1).ankle) * 0.5;
+                    let neck = g.pos[one.joints.neck[0]];
+                    leans = [leans[0] + lean(neck - g.pos[0]), leans[1] + lean(neck - feet)];
+                    n += 1.0;
+                }
+            }
+            let [trunk_is, all] = leans.map(|l| l / n);
+            assert!((trunk_is - trunk).abs() < 8.0 && (24.0..38.0).contains(&all), "{name}: {trunk_is}, {all}");
+            println!("{name}: trunk {:.0}, the film {trunk}; all of it {:.0}, the film 28 to 35", trunk_is, all);
+        }
+    }
 
     /// A lap with starts, curves and stops: blades never go sideways but in a
     /// stop, and the body is smooth.

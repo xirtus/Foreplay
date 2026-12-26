@@ -115,6 +115,7 @@ Makeup, twenty styles and who wears them: [makeup.md](makeup.md).
   each: [living-skin.md](living-skin.md).
 - **Jiggle** (`Jiggle`): fat and slack muscle lag, swing and settle on every body, and the chest
   breathes: [jiggle.md](jiggle.md).
+- Muscles and Jiggle on a body that moves, as the island's player wears them: [flesh.md](flesh.md).
 
 ## Costs (this container, one CPU core, release)
 - Build a person: 100 to 270 ms (shape + mass + Genny skeleton fit + rig), the thinnest take longest. Do it at load time.

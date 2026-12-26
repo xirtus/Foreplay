@@ -426,7 +426,12 @@ pub fn passage(long: f64, seed: u64) -> BuildingModel {
         let z = bay * f64::from(i);
         for (a, b) in [(0, 5), (4, 11), (10, 15)] {
             let own = g.r.pm(0.003);
-            g.put(shell(own, 0.14, [z + 0.10, z + bay - 0.10], a..b), Stuff::Concrete, 0.0);
+            // not flush with the frames, or their corners would lie in them and be dark
+            let (l, h) = (line(own), line(0.14));
+            let (z0, z1) = (z + 0.106, z + bay - 0.106);
+            let along = [z0, z0 + 0.22, (z0 + z1) * 0.5, z1 - 0.22, z1];
+            let sections: Vec<_> = (a..b).map(|k| along.iter().map(|z| v3(l[k][0], l[k][1], *z)).chain([z1, z0].map(|z| v3(h[k][0], h[k][1], z))).collect()).collect();
+            g.put(bar(&sections), Stuff::Concrete, 0.0);
         }
         g.put(shell(-0.045, 0.15, [z - 0.10, z - 0.055], 0..15), Stuff::Aluminium, DARK);
         g.put(shell(-0.045, 0.15, [z + 0.055, z + 0.10], 0..15), Stuff::Aluminium, DARK);
@@ -472,6 +477,18 @@ mod tests {
             let up = f64::from(q[1]) - floor;
             let on_stair = f64::from(q[2]) > HEAD && f64::from(q[2]) < FOOT + 0.4 && f64::from(q[0]).abs() < WAY - 0.2;
             assert!(!on_stair || !(0.25..2.2).contains(&up), "{q:?} stands in the way");
+        }
+    }
+
+    #[test]
+    fn light_reaches_every_wall_of_the_passage() {
+        use crate::bake::{Care, bake_with};
+        for long in [6.0, f64::from(6.183_012_5_f32), f64::from(6.250_003_3_f32)] {
+            let b = bake_with(&passage(long, 1), Care { reach: 0.6, rays: 40, alike: false });
+            let walls = b.points.iter().filter(|p| p.normal.x.abs() > 0.9 && p.normal.x * p.pos.x < 0.0 && (1.62..1.64).contains(&p.pos.x.abs()) && p.pos.y > 1.0);
+            for p in walls {
+                assert!(p.open > 0.2, "{:?} is only {} open", p.pos, p.open);
+            }
         }
     }
 

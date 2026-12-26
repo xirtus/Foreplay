@@ -236,6 +236,7 @@ impl Hero {
                 if let Some(mut b) = crate::play::people::GamePerson::named_in(name, crate::play::people::HAIR, |o| super::wardrobe::painted(name, o)).and_then(person::PersonBody::new) {
                     b.0.body.wrinkle(1);
                     b.0.body.skin = Some(crate::play::skin::GameSkin::new(&b.0.body.person));
+                    b.0.body.flesh = Some(crate::play::flesh::GameFlesh::new(&b.0.body.person));
                     let of = b.0.body.fitting();
                     // Without a game to see them in, nobody needs clothes.
                     if tx.send(b).is_ok() && !cfg!(test) {
@@ -497,6 +498,9 @@ impl Hero {
             let p = self.person.as_mut().expect("just seen");
             if let Some(s) = p.body.skin.as_mut() {
                 (s.drive, s.around) = (crate::play::skin::drive(anim), self.around);
+            }
+            if let Some(f) = p.body.flesh.as_mut() {
+                f.does(anim);
             }
             let dt = (t - self.last_t).clamp(0.0, 0.25);
             // A stumble is on the face over whatever was there.

@@ -145,6 +145,7 @@ impl Couple {
         if near {
             body.let_hair_fall(laid.turn);
         }
+        body.flesh_out(&mut laid, frame, clock);
         body.wears(laid, clock, frame)
     }
 }
