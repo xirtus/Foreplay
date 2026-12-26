@@ -431,6 +431,7 @@ impl Run {
         // `TRICK=full` or `cross`, `OTHER=1` the other way round.
         let wish = match std::env::var("TRICK").as_deref() {
             Ok("full") => Wish { trick: Some((&foreplay_motion::trick::BACK_FULL, num("OTHER", 0.0) > 0.0)), ..wish },
+            Ok("spin") => Wish { trick: Some((&foreplay_motion::trick::SPIN_GRAB, num("OTHER", 0.0) > 0.0)), ..wish },
             Ok("cross") => Wish { trick: Some((&foreplay_motion::trick::IRON_CROSS, num("OTHER", 0.0) > 0.0)), ..wish },
             _ => wish,
         };
@@ -990,12 +991,14 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
             }
         }
     }
+    let dug = jumps(run);
     let groomed = f32::from(u8::from(run.scene == "groomed" || run.scene == "carve"));
     let grid: Vec<(Vec3, Vec3)> = all
         .iter()
         .enumerate()
         .map(|(i, &[top, rho, loose, depth])| {
             let ((x, wide), (z, long)) = (across[i % n], down[i / n]);
+            let top = top - dug.iter().map(|j| room(run, j, near.x + x, near.z + z)).fold(0.0, f32::max);
             let p = v(near.x + x, top, near.z + z);
             // Beside the run no machine has been.
             let wild = if groomed > 0.0 { smooth(-1.6, 0.0, p.x.abs() - run_edge(p.z)) } else { 0.0 };
@@ -1071,30 +1074,54 @@ fn shovelled(along: f32, up: f32) -> f32 {
     cut * (1.0 - patted) + trough * patted + 0.16 * wave(0.9, 31.0) + 0.045 * wave(5.0, 32.0) + 0.016 * wave(21.0, 33.0)
 }
 
-/// The walls of the jumps. The snow is drawn from above and has few points on what stands upright, so these get a
-/// sheet of their own that goes down over them.
-fn walls(s: &mut Set, run: &Run) {
+/// All that has been dug to jump off.
+fn jumps(run: &Run) -> Vec<Jump> {
     let mut jumps: Vec<Jump> = run.pilot.iter().flat_map(|p| p.jumps.clone()).collect();
     if let Place::Slope(slope) = &run.slope {
         jumps.extend(slope.kicker.map(|k| k.jump(slope.fall)));
     }
+    jumps
+}
+
+/// The sheet over the wall of a jump starts so far in from the edge, and rounds it off: the snow under it comes up to
+/// an edge in steps.
+const IN: f32 = 0.25;
+
+/// How far down the drawn snow goes to make room for that sheet: two skins of snow close together swallow the light.
+fn room(run: &Run, jump: &Jump, x: f32, z: f32) -> f32 {
+    let on = Quat::from_rotation_y(jump.yaw);
+    let l = on.inverse() * v(x - jump.lip.x, 0.0, z - jump.lip.z);
+    let (dx, dz) = (l.x.abs() - (0.5 * jump.wide - IN), l.z + IN);
+    let q = if dx > 0.0 && dz > 0.0 { dx.hypot(dz) } else { dx.max(dz) };
+    if !(0.04..0.75).contains(&q) || l.z < -8.9 {
+        return 0.0;
+    }
+    let out = on * if dx > 0.0 && dz > 0.0 { v(dx * l.x.signum(), 0.0, dz) / q } else if dx > dz { v(l.x.signum(), 0.0, 0.0) } else { Vec3::Z };
+    let top = |d: f32| run.cover.top(&run.slope, x + out.x * (d - q), z + out.z * (d - q));
+    0.30 * smooth(0.04, 0.09, q) * (1.0 - smooth(0.45, 0.75, q)) * smooth(0.20, 0.40, top(0.10) - top(0.65))
+}
+
+/// The walls of the jumps. The snow is drawn from above and has few points on what stands upright, so these get a
+/// sheet of their own that goes down over them.
+fn walls(s: &mut Set, run: &Run) {
+    let jumps = jumps(run);
     const STEP: f32 = 0.018;
-    const HIGH: usize = 230;
+    const HIGH: usize = 250;
     for jump in jumps {
         let on = Quat::from_rotation_y(jump.yaw);
-        let half = 0.5 * jump.wide - 0.05;
+        let half = 0.5 * jump.wide - IN;
         // Along the left side to the lip, round the corner, along the lip, round and back: a place and the way out.
         let (long, turn) = (9.0, 0.5);
         let rim = |d: f32| {
-            let side = |back: f32, x: f32| (v(x * half, 0.0, -0.05 - back), v(x, 0.0, 0.0));
-            let corner = |x: f32, k: f32| (v(x * half, 0.0, -0.05), v(x * (k * FRAC_PI_2).cos(), 0.0, (k * FRAC_PI_2).sin()));
+            let side = |back: f32, x: f32| (v(x * half, 0.0, -IN - back), v(x, 0.0, 0.0));
+            let corner = |x: f32, k: f32| (v(x * half, 0.0, -IN), v(x * (k * FRAC_PI_2).cos(), 0.0, (k * FRAC_PI_2).sin()));
             let d = [d, d - long, d - long - turn, d - long - turn - 2.0 * half, d - long - 2.0 * turn - 2.0 * half];
             if d[1] < 0.0 {
                 side(-d[1], -1.0)
             } else if d[2] < 0.0 {
                 corner(-1.0, d[1] / turn)
             } else if d[3] < 0.0 {
-                (v(d[2] - half, 0.0, -0.05), Vec3::Z)
+                (v(d[2] - half, 0.0, -IN), Vec3::Z)
             } else if d[4] < 0.0 {
                 corner(1.0, 1.0 - d[3] / turn)
             } else {
@@ -1103,12 +1130,13 @@ fn walls(s: &mut Set, run: &Run) {
         };
         let cols = ((2.0 * (long + turn + half)) / STEP) as usize;
         let mut grid = vec![(Vec3::ZERO, Vec3::ZERO); cols * HIGH];
+        let mut lifts = vec![Vec3::ZERO; cols * HIGH];
         for c in 0..cols {
             let (from, out) = rim(c as f32 * STEP);
             let (from, out) = (jump.lip + on * from, on * out);
             // Down the wall as the snow lies.
             let mut way = vec![];
-            for k in 0..=150 {
+            for k in 0..=170 {
                 let p = from + out * (k as f32 * 0.01);
                 let col = run.cover.column(&run.slope, p.x, p.z);
                 way.push((p.with_y(col.top()), v(col.rho / 1000.0, col.loose, col.depth)));
@@ -1120,19 +1148,34 @@ fn walls(s: &mut Set, run: &Run) {
                 let k = gone.partition_point(|g| *g <= d).clamp(1, way.len() - 1);
                 way[k - 1].0.lerp(way[k].0, ((d - gone[k - 1]) / (gone[k] - gone[k - 1])).clamp(0.0, 1.0))
             };
+            // Up on the jump, behind a wall, it lies on the snow: that is drawn rounder there and would leave a gutter.
+            let brink = smooth(0.20, 0.40, at(0.10).y - at(0.65).y);
             for r in 0..HIGH {
                 let d = r as f32 / (HIGH - 1) as f32 * all;
-                let (a, b) = (at((d - 0.10).max(0.0)), at((d + 0.10).min(all)));
+                let (a, b) = (at((d - 0.10).max(0.0)), at((d + if d < 0.5 { 0.20 } else { 0.10 }).min(all)));
                 let down = (b - a).normalize_or(Vec3::Y);
                 let steep = ((-down.y - 0.62) / 0.22).clamp(0.0, 1.0);
                 let n = (out * -down.y + Vec3::Y * down.dot(out)).normalize_or(Vec3::Y);
                 let p = at(d);
                 let look = way[(gone.partition_point(|g| *g <= d)).min(way.len() - 1)].1;
                 // Where nothing is steep it goes under the snow.
-                let lift = steep * (0.13 + smooth(0.08, 0.6, d) * shovelled(c as f32 * STEP, p.y - jump.lip.y)).max(0.07) - 0.05 * (1.0 - steep);
-                grid[r * cols + c] = (p + n * lift, look);
+                let edge = smooth(0.12, 0.55, d);
+                let lift = steep * (0.13 + smooth(0.28, 0.8, d) * shovelled(c as f32 * STEP, p.y - jump.lip.y)).max(0.09) + (1.0 - steep) * (0.058 * brink * smooth(0.0, 0.03, d) * (1.0 - smooth(0.45, 0.6, d)) - 0.05);
+                // At the edge it goes out over the steps, not up: nobody has built a kerb there.
+                lifts[r * cols + c] = v(n.x, n.y * (0.15 + 0.85 * edge), n.z) * lift;
+                grid[r * cols + c] = (p, look);
             }
         }
+        // The snow is kept in cells of five centimetres, which would show along the edge as a row of scallops.
+        for _ in 0..2 {
+            let was = grid.clone();
+            for (i, g) in grid.iter_mut().enumerate() {
+                let (r, c) = (i / cols, i % cols);
+                let (a, b) = (c.saturating_sub(5), (c + 5).min(cols - 1));
+                g.0 = (a..=b).map(|k| was[r * cols + k].0).sum::<Vec3>() / (b - a + 1) as f32;
+            }
+        }
+        grid.iter_mut().zip(&lifts).for_each(|(g, l)| g.0 += *l);
         s.painted(HIGH, cols, false, &grid, Stuff::Snow { groomed: 0.0 });
     }
 }

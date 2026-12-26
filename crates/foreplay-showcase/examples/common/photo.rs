@@ -744,7 +744,21 @@ impl Scene {
                                     way += h.t;
                                     let t = self.tri(&h);
                                     if matches!(t.stuff, Stuff::Snow { .. }) {
-                                        out = Some((q + to * h.t, h, t));
+                                        // Snow may lie on snow, as a sheet over a wall does. Into the other or
+                                        // up under it is not a way out; without this their seam is a dark line.
+                                        let at = q + to * h.t;
+                                        let skin = (t.at[1] - t.at[0]).cross(t.at[2] - t.at[0]).normalize();
+                                        let covered = || {
+                                            self.hit(at + Vec3::Y * 1e-4, Vec3::Y, 0.10).is_some_and(|h| {
+                                                let t = self.tri(&h);
+                                                matches!(t.stuff, Stuff::Snow { .. }) && (t.at[1] - t.at[0]).cross(t.at[2] - t.at[0]).y > 0.0
+                                            })
+                                        };
+                                        if to.dot(skin) < 0.0 || covered() {
+                                            q = at + to * 2e-4;
+                                            continue;
+                                        }
+                                        out = Some((at, h, t));
                                     }
                                     break;
                                 }

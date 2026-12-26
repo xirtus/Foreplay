@@ -158,12 +158,13 @@ impl Rider {
             legs: s.legs,
             velocity: s.velocity,
             ground: s.ground,
-            yaw: s.yaw,
+            yaw: s.yaw + s.turned,
             skis: s.skis.length,
-            edge: s.edge,
+            // The other way round their left is where their right was.
+            edge: s.edge * s.turned.cos() + 0.30 * s.turned.sin(),
             load: s.load,
             sunk: s.sunk,
-            turn: wish.turn,
+            turn: wish.turn * s.turned.cos(),
             shoves: s.shoves,
             tuck: wish.tuck,
             flies: s.air > 0.05,
@@ -281,12 +282,14 @@ mod tests {
     /// Off a jump, a filmed backflip lasts as long as on film, and they ski on from it.
     #[test]
     fn a_filmed_trick_fits_the_jump() {
-        use foreplay_motion::trick::{BACK_FULL, IRON_CROSS};
-        for trick in [&BACK_FULL, &IRON_CROSS] {
+        use foreplay_motion::trick::{BACK_FULL, IRON_CROSS, SPIN_GRAB};
+        for trick in [&BACK_FULL, &IRON_CROSS, &SPIN_GRAB] {
             let slope = Slope { kicker: Some(crate::slope::Kicker::booter(0.0, 9.0)), ..Slope::new(28.0, 1.2, 220.0) };
             let mut cover = Cover::new(0.05);
             let mut r = Rider::new(Build::plain(1.78), Skis::MOGUL, &slope, &cover, (0.0, 0.0), 0.0);
-            r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 6.0;
+            // Two and a half turns take a longer flight.
+            let (runs, long) = if trick.back { (11.5, 1.9..2.5) } else { (6.0, 1.45..1.85) };
+            r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * runs;
             let hips = r.body.build().sk.find(&["Hips"]).expect("hips");
             let (mut air, mut over, mut off, mut quick, mut was) = (0.0f32, false, 0.0f32, 0.0f32, vec![]);
             for i in 0..(4.0 / DT) as usize {
@@ -322,8 +325,8 @@ mod tests {
             assert!(off < 16.0, "knees {off} degrees off the film");
             assert!(quick < 12.0, "a joint goes {quick} m/s");
             println!("quickest {quick:.1} m/s, knees {off:.0} degrees off the film, air {air:.2} s, on at {:.1} m/s", r.skier.speed());
-            assert!((1.45..1.85).contains(&air), "{air} s in the air");
-            assert!(over && (r.now.body.rot[hips] * Vec3::Y).y > 0.6 && r.skier.speed() > 8.0);
+            assert!(long.contains(&air), "{air} s in the air");
+            assert!((over || trick.back) && (r.now.body.rot[hips] * Vec3::Y).y > 0.6 && r.skier.speed() > 8.0);
         }
     }
 

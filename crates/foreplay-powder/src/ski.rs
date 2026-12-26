@@ -147,6 +147,10 @@ pub struct Skier {
     /// How long they stay on a flight that comes now: 1 off a shelf with little speed, 0 at speed, where they fold.
     pub tall: f32,
     pub leaves: f32,
+    /// How far the skis are turned round from `yaw`, the way they go: half a turn when they ski backwards.
+    pub turned: f32,
+    /// Seconds they have skied backwards on the snow.
+    backs: f32,
     /// The hardest push of the last landing, as a share of their weight.
     pub blow: f32,
     /// How much they are at linked turns, 0 to 1.
@@ -162,6 +166,11 @@ pub struct Skier {
     /// Seconds into a push with both poles, 0 when there is none.
     pub shoves: f32,
 }
+
+/// How long they ski backwards after such a landing, and how long they take to swing round, seconds. On film the first
+/// is two seconds and more on an empty run-out; the second is off a skier who swings sideways to stop.
+const BACKWARDS: f32 = 1.3;
+const SWINGS: f32 = 0.7;
 
 fn wrap(a: f32) -> f32 {
     let t = std::f32::consts::TAU;
@@ -205,6 +214,8 @@ impl Skier {
             lands: 0.0,
             landing: 0.0,
             leaves: 9.0,
+            turned: 0.0,
+            backs: 0.0,
             tall: 0.0,
             blow: 0.0,
             works: 0.0,
@@ -260,7 +271,9 @@ impl Skier {
         self.leaves = if self.air > 0.0 { 9.0 } else { self.edge_ahead(land) };
         let springs = ((0.24 - self.leaves) / 0.06).clamp(0.0, 1.0);
         self.braced = (3.0 * wish.pop).min(1.0);
-        let wish = &Wish { pop: wish.pop.max(springs), ..*wish };
+        // Backwards they go straight until they have swung round.
+        let turn = wish.turn * (1.0 - self.turned.abs() / PI);
+        let wish = &Wish { pop: wish.pop.max(springs), turn, ..*wish };
         for _ in 0..n as usize {
             self.tick(dt / n, wish, land, cover);
             kg += self.spray.0;
@@ -620,8 +633,21 @@ impl Skier {
         };
         self.yaw = wrap(self.yaw + swing * dt);
 
+        // A trick may bring them down backwards. They ride that out, and then swing round on flat skis.
+        if let (true, Some((trick, mirrored))) = (floats && self.air > 0.4 && self.lands < 1.0, wish.trick) {
+            self.turned = if !trick.back { 0.0 } else if mirrored { -PI } else { PI };
+            self.backs = 0.0;
+        } else if self.turned != 0.0 && !floats {
+            self.backs += dt;
+            let round = ((self.backs - BACKWARDS) / SWINGS).clamp(0.0, 1.0);
+            self.turned = self.turned.signum() * PI * (1.0 - round * round * (3.0 - 2.0 * round));
+            if round >= 1.0 {
+                self.turned = 0.0;
+            }
+        }
+
         // What slows them.
-        let slips = across.sin().abs();
+        let slips = (across + self.turned).sin().abs();
         let rubs = push
             * (GLIDES * (1.0 - slips)
                 + SCRAPES * slips * (0.3 + 0.7 * (self.edge.abs() / 0.4).min(1.0)));

@@ -368,6 +368,9 @@ impl Downhill {
         // The chest goes where they go, not where the skis are turned to.
         if fast > 0.8 {
             let to = flat.x.atan2(flat.z);
+            // Backwards they look over a shoulder, and the chest goes with it some of the way.
+            let off = wrap_pi(to - ride.yaw);
+            let to = if off.abs() > 1.7 { ride.yaw + 0.55 * off.signum() } else { to };
             self.face = wrap_pi(self.face + wrap_pi(to - self.face) * near(2.6));
         } else {
             self.face = wrap_pi(self.face + wrap_pi(ride.yaw - self.face) * near(3.0));
@@ -513,7 +516,10 @@ impl Downhill {
         });
         let mut does = now.clone();
         let g = &mut does.body;
-        let c = Carriage { hips, turn, upper: Upper::standing(&self.style, 0.0), w: 0.0, bend: Vec3::ZERO, soles, knees: [0.05; 2], arms: [[0.15, 0.6, 0.5]; 2] };
+        // Who reaches for a ski rounds the back and goes down on that side.
+        let holds = trick.holds(share, mirrored);
+        let bend = holds.map_or(Vec3::ZERO, |(i, w, _)| Vec3::new(trick.folds, if i == 0 { 0.35 } else { -0.35 }, 0.0) * w);
+        let c = Carriage { hips, turn, upper: Upper::standing(&self.style, 0.0), w: 0.0, bend, soles, knees: [0.05; 2], arms: [[0.15, 0.6, 0.5]; 2] };
         self.one.carry(&c, g);
         for (i, sole) in soles.iter().enumerate() {
             let leg = self.one.joints.legs[i];
@@ -541,6 +547,16 @@ impl Downhill {
             let long = |j: usize| self.one.build.sk.offsets[j].length();
             let (up, low) = ((turn * side.elbow).normalize_or(chest * Vec3::NEG_Y), (turn * (side.wrist - side.elbow)).normalize_or(chest * Vec3::NEG_Y));
             let to = up * long(fore) + low * long(wrist);
+            let to = match holds {
+                Some((hand, w, along)) if hand == i => {
+                    // The outer edge of the ski, and the fist above it.
+                    let ski = does.skis[i];
+                    let edge = ski.at + ski.turn * Vec3::new(0.06 * s, 0.01, along * size);
+                    let way = (edge - g.pos[arm]).normalize_or(low);
+                    to.lerp((edge - way * (0.09 * size) - g.pos[arm]).clamp_length_max(0.985 * (long(fore) + long(wrist))), w)
+                }
+                _ => to,
+            };
             // A nearly straight arm does not say where its elbow points: back, then.
             let bends = up.reject_from_normalized(to.normalize_or(up)) * 2.0 + chest * Vec3::new(0.05 * s, -0.08, -0.25);
             let bends = chest.inverse() * bends.normalize_or(chest * Vec3::NEG_Z);
