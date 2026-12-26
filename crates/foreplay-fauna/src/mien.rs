@@ -2,6 +2,9 @@
 //! and a table of which of them each feeling draws, how far and how often. A
 //! [`Mien`] mixes the feelings and moves the muscles as fast as that kind can.
 //!
+//! Its voice goes on top: [`Mien::utter`] shapes the mouth for a howl, a hiss or a
+//! whinny, and [`Mien::loud`] opens it with the sound.
+//!
 //! It gives numbers only, 0 at rest to 1 drawn all the way, left and right apart.
 //! A body turns them into its own bones. Blinks and looks have clocks of their own
 //! ([`crate::Glance`], [`crate::wink`]) and are laid on top.
@@ -32,7 +35,12 @@
 //!   the eye, lift the inner brow and flick their ears (Lundblad and others 2021,
 //!   PMC8177539).
 //!
-//! Guessed: how far each muscle goes, the seconds, every share that is not named
+//! - Cats purr with the mouth shut, growl with it a little open, hiss with it open
+//!   and the teeth bare, and shut an open mouth slowly as they mew (review of 2020,
+//!   PMC7000907).
+//!
+//! Guessed: how the others call (wolves and dogs, and the horse: a whinny with the
+//! mouth open, a nicker with it shut), how far each muscle goes, the seconds, every share that is not named
 //! above, and what sleep, play, pain and courting look like, which follows what
 //! handbooks of behaviour say. That a cat shows little from day to day is a choice:
 //! its muscles could do more.
@@ -155,7 +163,92 @@ pub struct Visage {
     pub shows: [&'static [Show]; FEELINGS],
     /// Seconds after which it may show the same feeling another way.
     pub holds: f32,
+    /// The sounds it can make.
+    pub calls: &'static [Call],
 }
+
+/// The shape of a face that makes a sound.
+#[derive(Debug)]
+pub struct Call {
+    pub name: &'static str,
+    pub draws: &'static [Draw],
+}
+
+/// What a sound does with one muscle, whatever the animal feels.
+#[derive(Clone, Copy, Debug)]
+pub struct Draw {
+    pub name: &'static str,
+    /// How far it is drawn for as long as the call goes on, and how much further
+    /// where it is loudest.
+    pub held: f32,
+    pub loud: f32,
+}
+
+const fn draw(name: &'static str, held: f32, loud: f32) -> Draw {
+    Draw { name, held, loud }
+}
+
+pub const HOWL: &str = "howl";
+pub const BARK: &str = "bark";
+pub const GROWL: &str = "growl";
+pub const WHINE: &str = "whine";
+pub const MEOW: &str = "meow";
+pub const HISS: &str = "hiss";
+pub const PURR: &str = "purr";
+pub const WHINNY: &str = "whinny";
+pub const NICKER: &str = "nicker";
+pub const SNORT: &str = "snort";
+
+const DOG_CALLS: &[Call] = &[
+    // The lips make a funnel over the teeth.
+    Call {
+        name: HOWL,
+        draws: &[
+            draw(PUCKER, 0.7, 0.3),
+            draw(LIPS_PART, 0.4, 0.4),
+            draw(JAW, 0.15, 0.30),
+            draw(SNARL, 0.0, 0.0),
+            draw(LIP_CORNER, 0.0, 0.0),
+            draw(TONGUE, 0.0, 0.0),
+            draw(EARS_BACK, 0.6, 0.2),
+            draw(EYE_SHUT, 0.25, 0.25),
+        ],
+    },
+    Call { name: BARK, draws: &[draw(LIPS_PART, 0.2, 0.7), draw(JAW, 0.0, 0.75), draw(PUCKER, 0.2, 0.3), draw(TONGUE, 0.0, 0.0)] },
+    Call { name: GROWL, draws: &[draw(LIPS_PART, 0.3, 0.2), draw(JAW, 0.05, 0.10), draw(TONGUE, 0.0, 0.0)] },
+    Call { name: WHINE, draws: &[draw(LIPS_PART, 0.05, 0.15), draw(JAW, 0.0, 0.05), draw(BROW, 0.4, 0.3), draw(TONGUE, 0.0, 0.0)] },
+];
+
+const CAT_CALLS: &[Call] = &[
+    Call { name: MEOW, draws: &[draw(LIPS_PART, 0.1, 0.8), draw(JAW, 0.0, 0.60), draw(LIP_CORNER, 0.0, 0.3), draw(TONGUE, 0.0, 0.0)] },
+    Call {
+        name: HISS,
+        draws: &[
+            draw(LIPS_PART, 0.9, 0.1),
+            draw(JAW, 0.6, 0.3),
+            draw(UPPER_LIP, 0.8, 0.2),
+            draw(NOSE, 0.8, 0.2),
+            draw(LOWER_LIP, 0.6, 0.2),
+        ],
+    },
+    Call { name: GROWL, draws: &[draw(LIPS_PART, 0.15, 0.2), draw(JAW, 0.05, 0.10), draw(TONGUE, 0.0, 0.0)] },
+    Call { name: PURR, draws: &[draw(LIPS_PART, 0.0, 0.0), draw(JAW, 0.0, 0.0), draw(TONGUE, 0.0, 0.0)] },
+];
+
+const HORSE_CALLS: &[Call] = &[
+    Call {
+        name: WHINNY,
+        draws: &[
+            draw(LIPS_PART, 0.5, 0.4),
+            draw(JAW, 0.15, 0.40),
+            draw(NOSTRIL, 0.7, 0.3),
+            draw(LOWER_LIP_HANGS, 0.0, 0.0),
+            draw(TONGUE, 0.0, 0.0),
+        ],
+    },
+    Call { name: NICKER, draws: &[draw(LIPS_PART, 0.0, 0.0), draw(JAW, 0.0, 0.0), draw(NOSTRIL, 0.3, 0.5), draw(PUCKER, 0.2, 0.2)] },
+    Call { name: SNORT, draws: &[draw(LIPS_PART, 0.0, 0.0), draw(JAW, 0.0, 0.0), draw(NOSTRIL, 0.4, 0.6)] },
+];
 
 // Names that all kinds share, so that a body can ask for them.
 pub const BROW: &str = "inner brow up";
@@ -288,6 +381,7 @@ pub static WOLF: Visage = Visage {
         &[show(LICK, 1.0, 0.4), show(SNARL, 0.35, 0.5).alone(0.6), show(EARS_BACK, 0.5, 0.5), show(LIP_CORNER, 0.4, 0.4)],
     ],
     holds: 3.5,
+    calls: DOG_CALLS,
 };
 
 /// Dogs: quick, with a brow that begs, and a milder snarl.
@@ -334,6 +428,7 @@ pub static DOG: Visage = Visage {
         &[show(LICK, 1.0, 0.6), show(EARS_BACK, 0.5, 0.5), show(EARS_IN, 0.5, 0.5), show(BROW, 0.5, 0.4)],
     ],
     holds: 2.2,
+    calls: DOG_CALLS,
 };
 
 const CAT_MOVERS: &[Mover] = &[
@@ -409,6 +504,7 @@ pub static CAT: Visage = Visage {
         &[show(EARS_BACK, 0.35, 0.5), show(WHISKERS_BACK, 0.6, 0.8), show(EYE_SHUT, 0.25, 0.5), show(LICK, 1.0, 0.4)],
     ],
     holds: 4.0,
+    calls: CAT_CALLS,
 };
 
 const HORSE_MOVERS: &[Mover] = &[
@@ -503,6 +599,7 @@ pub static HORSE: Visage = Visage {
         &[show(PUCKER, 0.7, 0.7), show(UPPER_LIP, 0.4, 0.5).alone(0.4), show(EARS_BACK, 0.5, 0.6).alone(0.6)],
     ],
     holds: 3.0,
+    calls: HORSE_CALLS,
 };
 
 /// The most muscles a kind may have.
@@ -514,6 +611,9 @@ pub struct Mien {
     pub visage: &'static Visage,
     /// Its own number: the same one shows the same.
     pub seed: u64,
+    /// How loud its call is right now, 0 to 1: set it from the sound that plays.
+    pub loud: f32,
+    call: Option<&'static Call>,
     now: [[f32; 2]; MOST],
     /// How often each feeling came or was shown another way, and seconds until the
     /// next time.
@@ -534,7 +634,21 @@ fn throw(seed: u64, what: [u32; 3]) -> f32 {
 impl Mien {
     #[must_use]
     pub fn new(visage: &'static Visage, seed: u64) -> Self {
-        Self { visage, seed, now: [[0.0; 2]; MOST], turns: [(0, 0.0); FEELINGS] }
+        Self { visage, seed, loud: 0.0, call: None, now: [[0.0; 2]; MOST], turns: [(0, 0.0); FEELINGS] }
+    }
+
+    /// Shapes its face for that sound, or for none. Says whether this kind can
+    /// make it.
+    pub fn utter(&mut self, call: Option<&str>) -> bool {
+        self.call = call.and_then(|name| self.visage.calls.iter().find(|c| c.name == name));
+        self.loud = 0.0;
+        self.call.is_some()
+    }
+
+    /// The sound it makes.
+    #[must_use]
+    pub fn utters(&self) -> Option<&'static str> {
+        self.call.map(|c| c.name)
     }
 
     /// Where the muscles go for such a mood, left and right.
@@ -581,7 +695,14 @@ impl Mien {
                 self.turns[f].1 = left - dt;
             }
         }
-        let wants = self.wants(&shares);
+        let mut wants = self.wants(&shares);
+        // A sound has its own say over the muscles that make it.
+        let loud = if self.loud.is_finite() { self.loud.clamp(0.0, 1.0) } else { 0.0 };
+        for d in self.call.map_or(&[][..], |c| c.draws) {
+            if let Some(k) = self.find(d.name) {
+                wants[k] = [d.held + d.loud * loud; 2];
+            }
+        }
         for ((now, to), mover) in self.now.iter_mut().zip(wants).zip(self.visage.movers) {
             for (now, to) in now.iter_mut().zip(to) {
                 let takes = mover.takes[usize::from(to < *now)];
@@ -719,5 +840,44 @@ mod tests {
         assert!((half / all - 0.5).abs() < 0.02);
         let both = Mood::of(Feeling::Threat, 1.0).and(Feeling::Fright, 1.0);
         assert!((both.shares().iter().sum::<f32>() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_sound_shapes_the_mouth_whatever_it_feels() {
+        for kind in KINDS {
+            for call in kind.calls {
+                for d in call.draws {
+                    assert!(kind.movers.iter().any(|m| m.name == d.name), "{} {} {}", kind.name, call.name, d.name);
+                    assert!(d.held + d.loud <= 1.0, "{} {} {}", kind.name, call.name, d.name);
+                }
+            }
+        }
+        let play = Mood::of(Feeling::Play, 1.0);
+        let mouth = |kind, call, loud| {
+            let mut m = Mien::new(kind, 5);
+            assert!(m.utter(Some(call)));
+            m.loud = loud;
+            for _ in 0..240 {
+                m.step(1.0 / 60.0, &play);
+            }
+            m.get(JAW)[0]
+        };
+        assert!(mouth(&DOG, BARK, 1.0) > 0.7);
+        assert!(mouth(&DOG, BARK, 0.0) < 0.05);
+        assert!(mouth(&CAT, PURR, 1.0) < 0.01);
+        assert!(mouth(&CAT, HISS, 0.5) > 0.6);
+        assert!(!Mien::new(&HORSE, 1).utter(Some(MEOW)));
+        // Barks do not run into one another: open and shut four times in 1.2 seconds.
+        let mut m = Mien::new(&DOG, 5);
+        m.utter(Some(BARK));
+        let (mut wide, mut shut) = (0.0f32, 1.0f32);
+        for i in 0..72 {
+            m.loud = if i % 18 < 8 { 1.0 } else { 0.0 };
+            m.step(1.0 / 60.0, &Mood::default());
+            if i >= 36 {
+                (wide, shut) = (wide.max(m.get(JAW)[0]), shut.min(m.get(JAW)[0]));
+            }
+        }
+        assert!(wide > 0.5 && shut < 0.3, "{wide} {shut}");
     }
 }
