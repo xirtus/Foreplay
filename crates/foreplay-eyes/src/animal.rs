@@ -58,6 +58,8 @@ pub enum AnimalEye {
     Lioness,
     /// Yellow gold, round.
     Tiger,
+    /// Ice blue, round.
+    WhiteTiger,
     /// Between green and yellow, round.
     Leopard,
     /// Yellow, the pupil upright.
@@ -265,7 +267,7 @@ impl AnimalEye {
             Self::Lynx => 11.5,
             Self::Puma => 15.0,
             Self::Lion | Self::Lioness => 20.0,
-            Self::Tiger => 21.0,
+            Self::Tiger | Self::WhiteTiger => 21.0,
             Self::Leopard => 16.5,
             Self::Bobcat => 11.5,
             Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper => 10.9,
@@ -686,6 +688,19 @@ impl AnimalEye {
                     round,
                     [0.062, 0.032, 0.012],
                     [0.128, 0.066, 0.024],
+                    RUFF,
+                )
+            },
+            // Without the yellow pigment the iris is blue. The shade is judged by eye.
+            Self::WhiteTiger => Look {
+                white: Vec3::new(0.060, 0.045, 0.040),
+                zone: 0.40,
+                ..look(
+                    0.74,
+                    0.22,
+                    round,
+                    [0.082, 0.128, 0.176],
+                    [0.172, 0.232, 0.285],
                     RUFF,
                 )
             },
@@ -1756,7 +1771,7 @@ impl AnimalEye {
     pub const fn is_cat(self) -> bool {
         matches!(
             self,
-            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::Leopard | Self::Bobcat | Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper | Self::Lynx
+            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::WhiteTiger | Self::Leopard | Self::Bobcat | Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper | Self::Lynx
         )
     }
 

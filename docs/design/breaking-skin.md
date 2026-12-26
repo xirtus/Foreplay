@@ -30,6 +30,28 @@ right round, `eat` takes a piece that came off, `crumbs` takes loose shreds.
 - **Every break bleeds.** Blood gathers, runs down over the skin as it hangs at that moment, in
   threads that run together, leaves a film, and drips from edges to the ground.
 
+## Thick flesh
+
+Skin is a sheet; muscle is thick. `Meat` fills a piece of the body with places about 1 cm apart,
+each with the way its fibres run, tied to those round it:
+
+```rust
+let mut meat = Meat::fill(Grain::MUSCLE, (low, high), 0.011, |p| Some(Bit { at: p, fibre, muscle, bone, fast }));
+meat.shear(middle, out, along, [0.06, 0.05]);      // cheek teeth
+let held = meat.grip(teeth, 0.036);
+meat.step(dt, gravity, &holds, &free);             // the head pulls
+if meat.loose(tip) { meat.eat(tip); }
+let raw = meat.raw_from(&voxels);                  // its surface: where, facing where, torn or not
+```
+
+It stretches far along its fibres and splits soon across them, so it comes off in strips; it
+parts easily between two muscles, and lets go of the bone when pulled hard enough. In the tests a
+block breaks at 60 % along its fibres and at 18 % across. `snap` bites through what still leads
+to a mouth, `sever` takes a piece out as the flesh was at rest.
+
+What lies where in a zebra, horse, deer or cow says `foreplay_fauna::unlace::Under`
+([carcass.md](carcass.md)).
+
 ## In a scene
 
 `foreplay-fauna`, `cargo run --release -p foreplay-fauna --example carcass -- FOLDER first 1120 12 630`:
@@ -39,11 +61,16 @@ her teeth where the script says; `Opening::just` keeps the guts where the whole 
 picture; `ROUGH=1`, `NET=0.008` and `SHOTS=from,to,step` make it quicker, `PEEK=1` shows what lies
 under the bite.
 
+View `haunch` goes deeper: she tears the meat off the thigh, down to the bone, in two bites
+(`examples/carcass/haunch.rs`). `BARE=1` leaves her out, `PLACE` and `DEEP` move and size what was
+eaten before, `LOOK=out,up,along,height,rise` moves the camera.
+
 ## Where the numbers come from
 
 | What | Source |
 | --- | --- |
 | A cut in skin blunts and does not run; strength and stretch of skin | Yang and others 2015, [PMC4389263](https://pmc.ncbi.nlm.nih.gov/articles/PMC4389263/) (rabbit; human values quoted there) |
+| Pig muscle breaks at 1.65 times its length along the fibres and 1.15 times across; how stiff it is | [Takaza and others 2013](https://www.tara.tcd.ie/items/934dd53d-88ee-496b-9ccc-e8cbd8af16ab) |
 | Lions enter at the soft skin of the belly and shear it with their cheek teeth | [Lion Research Center, University of Minnesota](https://cbs.umn.edu/lion-research-center/all-about-lions/foraging) |
 
 ## What is still a guess

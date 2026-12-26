@@ -391,7 +391,11 @@ impl Skin {
 
     /// Black stripes on orange and white; hardly any on the forelegs.
     fn tiger_at(&self, p: &Place) -> Spot {
-        let orange = vec3(0.510, 0.232, 0.070).lerp(vec3(0.370, 0.165, 0.052), self.tint);
+        let (orange, ink) = if self.pale {
+            (vec3(0.615, 0.550, 0.460).lerp(vec3(0.56, 0.485, 0.390), self.tint), vec3(0.092, 0.056, 0.037))
+        } else {
+            (vec3(0.510, 0.232, 0.070).lerp(vec3(0.370, 0.165, 0.052), self.tint), BLACK)
+        };
         let white = vec3(0.68, 0.63, 0.55);
         let mut c = orange * (1.0 + 0.5 * p.mottle);
         let mut hair = 0.014;
@@ -411,7 +415,7 @@ impl Skin {
             // It hangs down and runs on behind.
             let run = q.z + 0.9 * q.y;
             let tip = smooth(-0.74, -0.79, run);
-            blend(&mut c, BLACK, stripe(run / 0.062, 0.24, 0.0).max(tip));
+            blend(&mut c, ink, stripe(run / 0.062, 0.24, 0.0).max(tip));
         } else {
             let limb = p.on >= bone::LEGS;
             let fore = smooth(-0.10, 0.06, q.z);
@@ -469,7 +473,7 @@ impl Skin {
             // Few and thin on the white of the breast.
             wide *= 1.0 - 0.75 * bib;
             let step = 0.056 + 0.010 * fore;
-            blend(&mut c, BLACK, stripe(run / step, wide, q.y * 5.0));
+            blend(&mut c, ink, stripe(run / step, wide, q.y * 5.0));
         }
         Spot {
             colour: c,
