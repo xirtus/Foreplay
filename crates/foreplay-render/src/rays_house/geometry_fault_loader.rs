@@ -167,11 +167,18 @@ impl DemandFaultQueue {
     pub fn push_fault(&mut self, request: FaultLoadRequest) -> bool {
         if let Some((existing, seq)) = self.queued.get_mut(&request.region_id) {
             self.pending_dups = self.pending_dups.saturating_add(1);
-            existing.epoch = existing.epoch.max(request.epoch);
-            if request.priority > existing.priority {
-                existing.priority = request.priority;
+            let raised_priority = request.priority > existing.priority;
+            // Storage metadata tracks the newest epoch; an older high-priority fault
+            // can only elevate scheduling priority without reverting metadata.
+            if request.epoch > existing.epoch
+                || (request.epoch == existing.epoch && raised_priority)
+            {
+                existing.epoch = request.epoch;
                 existing.storage_offset = request.storage_offset;
                 existing.byte_len = request.byte_len;
+            }
+            if raised_priority {
+                existing.priority = request.priority;
                 let s = *seq;
                 self.heap.push(HeapItem {
                     priority: existing.priority,
@@ -274,15 +281,25 @@ impl DemandFaultQueue {
             }
         }
 
+        let mut deferred = Vec::new();
         while report.submitted < max_requests_per_frame {
             let Some((req, seq)) = self.pop_next() else {
                 break;
             };
             let existing = self.regions.get(&req.region_id).copied();
-            if existing.is_some_and(|s| s.in_flight || (s.resident && req.epoch <= s.loaded_epoch))
-            {
-                report.deduplicated += 1;
-                continue;
+            if let Some(s) = existing {
+                if s.in_flight {
+                    if s.stale_in_flight || req.epoch > s.pending_epoch {
+                        deferred.push((req, seq));
+                    } else {
+                        report.deduplicated += 1;
+                    }
+                    continue;
+                }
+                if s.resident && req.epoch <= s.loaded_epoch {
+                    report.deduplicated += 1;
+                    continue;
+                }
             }
             match loader.submit(req) {
                 Ok(handle) => {
@@ -310,6 +327,14 @@ impl DemandFaultQueue {
                     report.failed += 1;
                 }
             }
+        }
+        for (req, seq) in deferred {
+            self.queued.insert(req.region_id, (req, seq));
+            self.heap.push(HeapItem {
+                priority: req.priority,
+                seq,
+                region_id: req.region_id,
+            });
         }
 
         report.backpressured = self.queued.len();
@@ -411,8 +436,8 @@ mod tests {
         );
         assert!(!queue.is_resident(42) && queue.is_in_flight(42));
 
-        // While in flight, a newer epoch fault does not double-submit.
-        queue.push_fault(req(42, 2, 20));
+        // While in flight, a same-epoch fault does not double-submit.
+        queue.push_fault(req(42, 1, 20));
         let r_mid = queue.pump_into_loader(&mut loader, 4);
         assert_eq!((r_mid.submitted, r_mid.deduplicated), (0, 1));
 
@@ -502,5 +527,155 @@ mod tests {
         loader.complete_all(None);
         assert_eq!(queue.pump_into_loader(&mut loader, 2).completed, 0);
         assert!(!queue.is_resident(2) && !queue.is_in_flight(2));
+    }
+
+    #[test]
+    fn coalesced_fault_metadata_tracks_newest_epoch() {
+        let mut queue = DemandFaultQueue::new();
+        let mut loader = InMemoryAsyncFaultLoader::with_capacity(8);
+
+        // (a) Equal priority: newer epoch advances epoch AND storage metadata together.
+        assert!(queue.push_fault(FaultLoadRequest {
+            region_id: 7,
+            storage_offset: 4096,
+            byte_len: 16 * 1024,
+            epoch: 1,
+            priority: 20,
+        }));
+        assert!(!queue.push_fault(FaultLoadRequest {
+            region_id: 7,
+            storage_offset: 8192,
+            byte_len: 32 * 1024,
+            epoch: 2,
+            priority: 20,
+        }));
+        let r0 = queue.pump_into_loader(&mut loader, 4);
+        assert_eq!((r0.submitted, r0.deduplicated), (1, 1));
+        assert_eq!(
+            loader.submitted[0],
+            FaultLoadRequest {
+                region_id: 7,
+                storage_offset: 8192,
+                byte_len: 32 * 1024,
+                epoch: 2,
+                priority: 20,
+            }
+        );
+
+        // (b) Older high-priority fault elevates priority without reverting epoch/metadata.
+        assert!(queue.push_fault(FaultLoadRequest {
+            region_id: 8,
+            storage_offset: 8192,
+            byte_len: 32 * 1024,
+            epoch: 2,
+            priority: 10,
+        }));
+        assert!(!queue.push_fault(FaultLoadRequest {
+            region_id: 8,
+            storage_offset: 4096,
+            byte_len: 16 * 1024,
+            epoch: 1,
+            priority: 90,
+        }));
+        // Medium-priority rival verifies region 8 kept the elevated priority 90.
+        assert!(queue.push_fault(req(9, 1, 50)));
+
+        let r1 = queue.pump_into_loader(&mut loader, 4);
+        assert_eq!((r1.submitted, r1.deduplicated), (2, 1));
+        assert_eq!(
+            loader.submitted[1],
+            FaultLoadRequest {
+                region_id: 8,
+                storage_offset: 8192,
+                byte_len: 32 * 1024,
+                epoch: 2,
+                priority: 90,
+            }
+        );
+        assert_eq!(loader.submitted[2].region_id, 9);
+    }
+
+    #[test]
+    fn replacement_fault_preserved_while_stale_transfer_in_flight() {
+        let mut queue = DemandFaultQueue::new();
+        let mut loader = InMemoryAsyncFaultLoader::with_capacity(8);
+
+        // Submit epoch 1 for region 10, then invalidate while it is in flight.
+        assert!(queue.push_fault(FaultLoadRequest {
+            region_id: 10,
+            storage_offset: 4096,
+            byte_len: 16 * 1024,
+            epoch: 1,
+            priority: 50,
+        }));
+        assert_eq!(queue.pump_into_loader(&mut loader, 4).submitted, 1);
+        assert!(queue.invalidate_region(10));
+
+        // Queue replacement epoch 2 for region 10 plus an unrelated region 20.
+        let replacement = FaultLoadRequest {
+            region_id: 10,
+            storage_offset: 8192,
+            byte_len: 32 * 1024,
+            epoch: 2,
+            priority: 80,
+        };
+        assert!(queue.push_fault(replacement));
+        assert!(queue.push_fault(req(20, 1, 40)));
+
+        // Pumping before completion defers region 10 without dropping it or blocking region 20.
+        let r_mid = queue.pump_into_loader(&mut loader, 4);
+        assert_eq!(
+            (r_mid.submitted, r_mid.deduplicated, r_mid.backpressured),
+            (1, 0, 1)
+        );
+        assert_eq!(queue.queued_count(), 1);
+        assert_eq!(loader.submitted.len(), 2);
+        assert_eq!(loader.submitted[1].region_id, 20);
+
+        // Stale epoch 1 finishes (ignored); region 20 finishes; replacement epoch 2 submits.
+        loader.complete_all(None);
+        let r_next = queue.pump_into_loader(&mut loader, 4);
+        assert_eq!(
+            (
+                r_next.completed,
+                r_next.submitted,
+                r_next.deduplicated,
+                r_next.backpressured
+            ),
+            (1, 1, 0, 0)
+        );
+        assert!(!queue.is_resident(10) && queue.is_in_flight(10));
+        assert!(queue.is_resident(20));
+        assert_eq!(loader.submitted[2], replacement);
+
+        // Completing epoch 2 marks region 10 resident at epoch 2.
+        loader.complete_all(None);
+        let r_done = queue.pump_into_loader(&mut loader, 4);
+        assert_eq!(r_done.completed, 1);
+        assert!(queue.is_resident(10) && !queue.is_in_flight(10));
+        assert_eq!(queue.bytes_loaded(10), Some(32 * 1024));
+
+        // Same epoch 2 is now resident (zero re-fault); strictly newer epoch 3 is preserved
+        // across an active non-stale transfer and submitted once it completes.
+        queue.push_fault(replacement);
+        let r_res = queue.pump_into_loader(&mut loader, 4);
+        assert_eq!((r_res.submitted, r_res.deduplicated), (0, 1));
+
+        queue.push_fault(req(10, 3, 60));
+        assert_eq!(queue.pump_into_loader(&mut loader, 4).submitted, 1);
+        queue.push_fault(req(10, 4, 60));
+        queue.push_fault(req(30, 1, 20));
+        let r_sup = queue.pump_into_loader(&mut loader, 4);
+        assert_eq!(
+            (r_sup.submitted, r_sup.deduplicated, r_sup.backpressured),
+            (1, 0, 1)
+        );
+        assert_eq!(loader.submitted.last().unwrap().region_id, 30);
+
+        loader.complete_all(None);
+        let r_ep4 = queue.pump_into_loader(&mut loader, 4);
+        assert_eq!((r_ep4.completed, r_ep4.submitted), (2, 1));
+        assert_eq!(loader.submitted.last().unwrap().region_id, 10);
+        assert_eq!(loader.submitted.last().unwrap().epoch, 4);
     }
 }
