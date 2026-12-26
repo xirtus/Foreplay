@@ -455,6 +455,9 @@ pub struct Injury {
     pub event: EventId,
 }
 
+/// Less than this left of an injury is an ache in bad weather, not a limp.
+const TRACE: f32 = 0.12;
+
 impl Injury {
     pub fn new(what: Wound, left: bool, since: Time, event: EventId) -> Self {
         let f = what.facts();
@@ -814,7 +817,11 @@ impl World {
             return format!("{name}, {place}: healed over");
         }
         if i.is_old() {
-            return format!("{name} long ago, {place}: it never healed right");
+            return if i.stays > TRACE {
+                format!("{name} long ago, {place}: it never healed right")
+            } else {
+                format!("{name} long ago, {place}: it still aches now and then")
+            };
         }
         let days = (self.now - i.since) / DAY;
         let ago = match days {
@@ -828,7 +835,7 @@ impl World {
             Care::None if i.is_open() => "; nobody has looked at it yet".into(),
             Care::None => String::new(),
         };
-        let bad = if i.stays > 0.0 && !i.is_lost() {
+        let bad = if i.stays > TRACE && !i.is_lost() {
             ", and it will not heal right"
         } else {
             ""

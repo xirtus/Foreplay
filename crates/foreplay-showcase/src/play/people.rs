@@ -306,11 +306,7 @@ impl GamePerson {
         let parts = done.live_face(&person, looks);
         let heart = Heart::new(person.recipe.seed).with(Manner::own(person.recipe.seed));
         let cheeks = Cheeks::new(&person);
-<<<<<<< HEAD
-        Some(Self { remembers: false, last: None, comes_from: None, now: None, attire: None, keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, marks: Vec::new(), hair: Tresses { combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, mesh: Arc::new(hair) }, fuller: None, full: false, face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
-=======
-        Some(Self { now: None, attire: None, from: 0.0, coarse: Vec::new(), keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
->>>>>>> origin/master
+        Some(Self { remembers: false, last: None, comes_from: None, now: None, attire: None, from: 0.0, coarse: Vec::new(), keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, marks: Vec::new(), hair: Tresses { combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, mesh: Arc::new(hair) }, fuller: None, full: false, face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// Shows this person's wrinkles, in place `who` of the renderer
