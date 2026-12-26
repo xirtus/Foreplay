@@ -609,8 +609,8 @@ impl Walker {
             self.reins(dt / parts);
         }
         self.glances(dt, want);
-        if let Some(face) = &mut self.face {
-            face.step(dt);
+        if self.face.as_mut().is_some_and(|face| !face.step(dt)) {
+            self.face = None;
         }
         // It is told every step how far to open its jaws.
         self.gape[2] = 0.0;
@@ -1558,17 +1558,11 @@ impl Walker {
             let free = if self.plan.skin.dog.is_some_and(|d| d.fold.is_some()) { 0.25 } else { 1.0 };
             let (turned, back) = (turned * free, back * free);
             let hangs = hang * free * aside * (1.0 - self.alarm);
+            let own = Quat::from_rotation_x(back) * Quat::from_rotation_y(turned) * Quat::from_rotation_z(-side * hangs);
             self.joint(
                 &mut pose,
                 id,
-                self.face.as_ref().map_or_else(
-                    || {
-                        Quat::from_rotation_x(back)
-                            * Quat::from_rotation_y(turned)
-                            * Quat::from_rotation_z(-side * hangs)
-                    },
-                    |face| face.ear(id - bone::EAR_L, [turned, back, hangs]),
-                ),
+                self.face.as_ref().map_or(own, |face| face.ear(id - bone::EAR_L, own, [turned, back, hangs])),
             );
         }
         // The tail hangs and flicks; in alarm it goes up like a flag.
@@ -1645,7 +1639,7 @@ impl Walker {
         if let Some(jaw) = self.plan.jaw() {
             self.joint(&mut pose, jaw, Quat::from_rotation_x(self.gape[0]));
             self.plan.opens(&mut pose, crate::jaws::wide(self.gape[0]));
-            self.plan.grins(&mut pose, &self.face.as_ref().map_or(self.grin, |f| f.grin()));
+            self.plan.grins(&mut pose, &self.lips());
         }
         self.plan.sees(&mut pose, crate::jaws::wide(self.gape[0]), &self.glance());
         for i in 0..4 {

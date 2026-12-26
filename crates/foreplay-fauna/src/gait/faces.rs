@@ -10,6 +10,7 @@
 
 use super::{Glance, Walker, hunt::WIDE};
 use crate::mien::{self, Mien, Mood, Visage};
+use crate::coat::smooth;
 use crate::muzzle::Grin;
 use crate::plan::Plan;
 use bevy_math::Quat;
@@ -33,37 +34,54 @@ fn visage(plan: &Plan) -> Option<&'static Visage> {
 #[derive(Clone, Debug)]
 pub(super) struct Face {
     mien: Mien,
-    mood: Mood,
+    /// `None`: it lets go.
+    mood: Option<Mood>,
+    /// How much of the animal's face it has, 0 to 1.
+    share: f32,
 }
 
+/// Seconds in which a face takes over from what the animal does by itself, or gives back.
+const TAKES: f32 = 0.5;
+
 impl Face {
-    pub(super) fn step(&mut self, dt: f32) {
-        self.mien.step(dt, &self.mood);
+    /// `false` once it has let go.
+    pub(super) fn step(&mut self, dt: f32) -> bool {
+        self.mien.step(dt, &self.mood.unwrap_or_default());
+        let to = if self.mood.is_some() || self.mien.utters().is_some() { 1.0 } else { 0.0 };
+        self.share += (to - self.share).clamp(-dt / TAKES, dt / TAKES);
+        self.share > 0.0
+    }
+
+    fn part(&self) -> f32 {
+        smooth(0.0, 1.0, self.share)
     }
 
     /// How far the jaw hangs open, in radians.
     pub(super) fn gape(&self) -> f32 {
         let far = |name| self.mien.get(name)[0];
-        DROPS * far(mien::JAW) + (WIDE - DROPS) * far(mien::STRETCH)
+        self.part() * (DROPS * far(mien::JAW) + (WIDE - DROPS) * far(mien::STRETCH))
     }
 
-    pub(super) fn grin(&self) -> Grin {
+    /// Between how its lips are held otherwise and how it feels.
+    pub(super) fn grin(&self, own: &Grin) -> Grin {
         let m = &self.mien;
         // Lips that only part show a little of the teeth.
         let part = m.get(mien::LIPS_PART)[0];
-        let two = |f: &dyn Fn(usize) -> f32| [f(0), f(1)];
+        let share = self.part();
+        let two = |own: [f32; 2], f: &dyn Fn(usize) -> f32| [0, 1].map(|i| own[i] + (f(i) - own[i]) * share);
         Grin {
-            snarl: two(&|i| m.get(mien::SNARL)[i].max(0.12 * part)),
-            corner: two(&|i| (m.get(mien::LIP_CORNER)[i] - m.get(mien::PUCKER)[i]).clamp(-1.0, 1.0)),
-            lower: two(&|i| m.get(mien::LOWER_LIP)[i].max(0.35 * part)),
+            snarl: two(own.snarl, &|i| m.get(mien::SNARL)[i].max(0.12 * part)),
+            corner: two(own.corner, &|i| (m.get(mien::LIP_CORNER)[i] - m.get(mien::PUCKER)[i]).clamp(-1.0, 1.0)),
+            lower: two(own.lower, &|i| m.get(mien::LOWER_LIP)[i].max(0.35 * part)),
         }
     }
 
     /// On top of how its eyes stand by themselves.
     pub(super) fn glance(&self, own: Glance) -> Glance {
         let m = &self.mien;
-        let shut = m.get(mien::EYE_SHUT);
-        let more = |name: &str| m.get(name).into_iter().fold(0.0, f32::max);
+        let share = self.part();
+        let shut = m.get(mien::EYE_SHUT).map(|s| s * share);
+        let more = |name: &str| share * m.get(name).into_iter().fold(0.0, f32::max);
         Glance {
             shut: [own.shut[0].max(shut[0]), own.shut[1].max(shut[1])],
             brow: own.brow.max(more(mien::BROW)),
@@ -74,7 +92,7 @@ impl Face {
 
     /// The turn of one ear, 0 the left and 1 the right, from that much of its own turns: aside,
     /// back and hanging.
-    pub(super) fn ear(&self, i: usize, [aside, back, hangs]: [f32; 3]) -> Quat {
+    pub(super) fn ear(&self, i: usize, own: Quat, [aside, back, hangs]: [f32; 3]) -> Quat {
         let far = |name| self.mien.get(name)[i];
         let (flat, down) = (far(mien::EARS_FLAT), far(mien::EARS_DOWN));
         let (ahead, behind) = (far(mien::EARS_FORWARD) * (1.0 - flat), far(mien::EARS_BACK));
@@ -83,9 +101,10 @@ impl Face {
         let side = if i == 0 { 1.0 } else { -1.0 };
         // The broad ears of a cat go down to the sides, others back along the neck.
         let (lies, falls, turns) = if self.mien.visage.name == mien::CAT.name { (0.45, 0.85, 0.6) } else { (1.05, 0.30, 0.95) };
-        Quat::from_rotation_x(back.min(-lies * flat) + 0.10 * ahead)
+        let feels = Quat::from_rotation_x(back.min(-lies * flat) + 0.10 * ahead)
             * Quat::from_rotation_y(aside * free + side * turns * (behind - 0.2 * ahead))
-            * Quat::from_rotation_z(-side * (0.5 * hangs * (1.0 - ahead) + falls * flat + 0.55 * down - 0.16 * far(mien::EARS_IN)))
+            * Quat::from_rotation_z(-side * (0.5 * hangs * (1.0 - ahead) + falls * flat + 0.55 * down - 0.16 * far(mien::EARS_IN)));
+        own.slerp(feels, self.part())
     }
 }
 
@@ -103,10 +122,10 @@ impl Walker {
     pub fn feels(&mut self, mood: Option<Mood>) -> bool {
         let Some(visage) = visage(&self.plan) else { return false };
         match (mood, &mut self.face) {
-            (Some(mood), Some(face)) => face.mood = mood,
-            (Some(mood), none) => *none = Some(Face { mien: Mien::new(visage, self.plan.seed), mood }),
-            // Back to rest as fast as its muscles let go.
-            (None, Some(face)) => face.mood = Mood::default(),
+            (Some(mood), Some(face)) => face.mood = Some(mood),
+            (Some(mood), none) => *none = Some(Face { mien: Mien::new(visage, self.plan.seed), mood: Some(mood), share: 0.0 }),
+            // Its face goes back to what it does by itself, and is its own again then.
+            (None, Some(face)) => face.mood = None,
             (None, None) => {}
         }
         true
@@ -116,7 +135,8 @@ impl Walker {
     /// loud that is right now, 0 to 1. `false` when its kind does not call so.
     pub fn utters(&mut self, call: Option<&str>, loud: f32) -> bool {
         if call.is_some() && self.face.is_none() {
-            self.feels(Some(Mood::default()));
+            // For as long as it calls.
+            self.face = visage(&self.plan).map(|kind| Face { mien: Mien::new(kind, self.plan.seed), mood: None, share: 0.0 });
         }
         let Some(face) = &mut self.face else { return false };
         let can = face.mien.utter(call);
@@ -124,7 +144,12 @@ impl Walker {
         can
     }
 
-    /// Its face, if it was ever told to [feel](Self::feels) something.
+    /// How its lips are drawn now.
+    pub(super) fn lips(&self) -> Grin {
+        self.face.as_ref().map_or(self.grin, |f| f.grin(&self.grin))
+    }
+
+    /// Its face, as long as it was told to [feel](Self::feels) something.
     pub fn mien(&self) -> Option<&Mien> {
         self.face.as_ref().map(|f| &f.mien)
     }
@@ -166,8 +191,11 @@ mod tests {
                     let far = w.mien().map_or(0.0, |m| m.get(name).into_iter().fold(0.0, f32::max));
                     w.feels(None);
                     steps(&mut w, 6.0);
-                    let after = w.mien().map_or(0.0, |m| m.get(name).into_iter().fold(0.0, f32::max));
-                    assert!(after < 0.4, "{feeling:?} leaves {name} at {after}");
+                    assert!(w.mien().is_none(), "{feeling:?} does not go away");
+                    // And its lips are where a scene holds them again.
+                    let held = Grin { snarl: [0.7; 2], ..Grin::default() };
+                    w.grins(held);
+                    assert_eq!(w.lips(), held);
                     far
                 })
                 .fold(0.0, f32::max)
@@ -215,5 +243,7 @@ mod tests {
         assert!(!cow.utters(Some(mien::GROWL), 1.0));
         let mut w = wolf(1);
         assert!(w.mien().is_none() && w.utters(Some(mien::HOWL), 1.0) && !w.utters(Some(mien::MEOW), 1.0));
+        steps(&mut w, 1.0);
+        assert!(w.mien().is_none(), "a call that is over leaves its face");
     }
 }
