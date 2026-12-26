@@ -24,6 +24,10 @@ const ANKLE: f32 = 0.08;
 /// Ankle to the ball of the foot, and back to the heel, on the floor.
 const BALL: f32 = 0.13;
 const HEEL: f32 = 0.055;
+/// How far the toes clear the ground in a walk's swing (people: 1 to 2 cm),
+/// and how far a stiff sole sinks in as it leaves the ground, metres.
+const CLEAR: f32 = 0.012;
+const SINKS: f32 = 0.014;
 /// How much wider the feet stand than they walk.
 const STAND_OUT: f32 = 0.035;
 
@@ -186,6 +190,30 @@ pub(crate) struct Steps {
     pub(crate) trail: f32,
     /// Turning on the way, rad/s to the left.
     pub(crate) spin: f32,
+    pub(crate) off: Off,
+}
+
+/// How a foot leaves the ground and comes back to it.
+#[derive(Clone, Copy)]
+pub(crate) struct Off {
+    /// Share of the stance after which the heel comes up, and how much of it
+    /// comes late (1 = evenly).
+    pub(crate) from: f32,
+    pub(crate) late: f32,
+    /// How early in the swing the foot is level again.
+    pub(crate) level: f32,
+    /// The swing goes on at the speed the foot leaves the ground with, 0..1.
+    /// At 0 it stops there for a moment while the hips go on, which pulls a
+    /// trailing leg straight.
+    pub(crate) flows: f32,
+}
+
+impl Off {
+    pub(crate) const PLAIN: Self = Self { from: 0.5, late: 1.7, level: 1.15, flows: 0.0 };
+    /// A walk. Fitted so that the knee bends as in people: hardly while the
+    /// other foot passes, already well as the toes leave the ground, most a
+    /// tenth of a stride later.
+    const WALK: Self = Self { from: 0.62, late: 2.7, level: 1.9, flows: 1.0 };
 }
 
 impl Steps {
@@ -194,7 +222,7 @@ impl Steps {
         let pitch = if s < 0.16 {
             -self.strike * (1.0 - smooth(s / 0.16))
         } else {
-            self.push * ((s - 0.5) / 0.5).max(0.0).powf(1.7)
+            self.push * ((s - self.off.from) / (1.0 - self.off.from)).max(0.0).powf(self.off.late)
         };
         // Rolls over the heel first, over the ball at the end.
         let pivot = if pitch < 0.0 { -HEEL } else { BALL };
@@ -212,6 +240,14 @@ impl Steps {
         }
     }
 
+    /// How fast [`Self::stance`] changes as the foot leaves the ground and as
+    /// it meets it, per swing, times how much a swing flows.
+    fn ends(&self) -> [Vec3; 2] {
+        const D: f32 = 1e-2;
+        let per_swing = self.off.flows * (1.0 - self.duty) / (self.duty * D);
+        let at = |s: f32| Vec3::from(self.stance(s));
+        [(at(1.0) - at(1.0 - D)) * per_swing, (at(D) - at(0.0)) * per_swing]
+    }
 }
 
 trait Lerp {
@@ -370,6 +406,14 @@ impl When {
 }
 
 
+/// Height of the lowest of ball and toe tip with the ankle at `y`, the foot
+/// pitched down and the toes bent back, degrees.
+fn toes_over(y: f32, pitch: f32, toe: f32) -> f32 {
+    let down = |a: f32, v: Vec3| (Quat::from_rotation_x(a.to_radians()) * v).y;
+    let joint = y + down(pitch, Vec3::new(0.0, 0.025 - ANKLE, BALL));
+    joint + down(pitch - toe, Vec3::new(0.0, -0.025, 0.0)).min(down(pitch - toe, Vec3::new(0.0, -0.025, 0.06)))
+}
+
 /// `way` is the direction of travel from the chest's heading, degrees to the
 /// left; feet point where the hips do.
 fn gait(
@@ -416,7 +460,8 @@ fn gait(
             let half = 0.5 * k as f32;
             let (n, x) = ((ph + half).floor(), (ph + half).fract());
             let (from, a0, g0, p0) = print(n, half, side);
-            let (place, a, gone, z, y, pitch, toe);
+            let (place, a, gone, toe);
+            let (mut z, mut y, mut pitch): (f32, f32, f32);
             if x < steps.duty {
                 (z, y, pitch) = from.stance(x / steps.duty);
                 (place, a, gone, toe) = (p0, a0, g0, pitch.max(0.0));
@@ -433,8 +478,20 @@ fn gait(
                 gone = g0.lerp(g1, e);
                 z = z0.lerp(z1, e);
                 y = y0.lerp(y1, e) + lift * (PI * u.powf(steps.lift_early)).sin();
-                pitch = r0.lerp(r1, smooth(u * 1.15));
-                toe = from.push.max(0.0) * (1.0 - smooth(u * 3.0));
+                pitch = r0.lerp(r1, smooth(u * steps.off.level));
+                if steps.off.flows > 0.0 {
+                    let on = from.ends()[0] * (u * (1.0 - u) * (1.0 - u)) - to.ends()[1] * (u * u * (1.0 - u));
+                    (z, y, pitch) = (z + on.x, y + on.y, pitch + on.z);
+                }
+                toe = if steps.off.flows > 0.0 {
+                    // The toes hang on to the ground, then clear it.
+                    let toe = pitch.max(0.0) * (1.0 - smooth(u * 2.0));
+                    let over = CLEAR * smooth(u * 3.0) - SINKS * (1.0 - smooth(u * 3.0)) * a;
+                    y += (over - toes_over(y, pitch, toe)).max(0.0);
+                    toe
+                } else {
+                    from.push.max(0.0) * (1.0 - smooth(u * 3.0))
+                };
             }
             let to_foot = along(a) * Quat::from_rotation_y(gone * steps.spin);
             // A bent knee to start from, so it always bends forward.
@@ -460,11 +517,12 @@ pub fn walk(style: &Style) -> Clip {
         stride_s: style.stride_s,
         duty: 0.62,
         strike: 18.0,
-        push: 46.0,
-        lift: 0.035,
-        lift_early: 0.8,
-        trail: 0.07,
+        push: 64.0,
+        lift: 0.053,
+        lift_early: 0.86,
+        trail: 0.085,
         spin: 0.0,
+        off: Off::WALK,
     };
     // The hips are lowest at heel strike, as high as the front leg reaches;
     // longer steps mean lower hips.
@@ -508,6 +566,7 @@ pub fn run(style: &Style, speed: f32) -> Clip {
         lift_early: 0.75,
         trail: 0.05,
         spin: 0.0,
+        off: Off::PLAIN,
     };
     // Lowest in mid-stance, highest between steps.
     let mid = TAU * steps.duty;
@@ -565,6 +624,7 @@ fn strafe_when(style: &Style, way: f32, speed: f32, when: When, seconds: f32) ->
         lift_early: 0.85,
         trail: mix(0.03, 0.02),
         spin: 0.0,
+        off: Off::PLAIN,
     };
     let ahead = (steps.speed * steps.stride_s * steps.duty * 0.5 + 0.06).min(0.5);
     let low = ((0.835f32.powi(2) - ahead * ahead).sqrt() + ANKLE + 0.045).min(mix(0.93, 0.87));
@@ -604,6 +664,7 @@ pub fn turn(style: &Style, rate: f32, going: f32, phase: f32) -> Clip {
         lift_early: 0.85,
         trail: 0.0,
         spin: rate,
+        off: Off::PLAIN,
     };
     let hips = move |w: f32| Vec3::new(0.022 * (w - 0.5).sin(), 0.945 - 0.006 * (2.0 * w - 0.5).cos(), 0.0);
     let up = Upper {
@@ -728,4 +789,40 @@ pub fn is_special(name: &str) -> bool {
     ["_start", "_stop", "_turn", "_bend"]
         .iter()
         .any(|w| name.contains(w))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Gait clinics give a knee 30 to 40 degrees of bend as the toes leave
+    /// the ground, then about 65 in the first part of the swing.
+    #[test]
+    fn a_walking_knee_bends_on_through_the_push_off() {
+        let (sk, style) = (skeleton(), Style::confident());
+        let clip = walk(&style);
+        let id = |n: &str| sk.find(&[n]).unwrap();
+        let (hip, knee, ankle, toe) = (id("LeftLeg"), id("LeftShin"), id("LeftFoot"), id("LeftToeEnd"));
+        let mut g = Globals::default();
+        let all: Vec<(f32, f32, f32)> = (0..90)
+            .map(|i| {
+                sk.fk(clip.root[i], &clip.rot[i], &mut g);
+                let bend = (g.pos[knee] - g.pos[hip]).angle_between(g.pos[ankle] - g.pos[knee]).to_degrees();
+                ((i as f32 / FPS / style.stride_s).fract(), bend, g.pos[toe].y)
+            })
+            .collect();
+        let most = all.iter().map(|a| a.1).fold(0.0, f32::max);
+        assert!((58.0..70.0).contains(&most), "bends {most} degrees");
+        for w in all.windows(2) {
+            let ((x, a, _), (_, b, low)) = (w[0], w[1]);
+            if (0.60..0.64).contains(&x) {
+                assert!((24.0..45.0).contains(&a), "{a} degrees at the push-off");
+            }
+            if (0.48..0.68).contains(&x) {
+                assert!(b > a, "the knee straightens from {a} to {b} at {x}");
+                assert!((b - a) * FPS < 480.0, "the knee snaps from {a} to {b} at {x}");
+            }
+            assert!(low > -0.015, "toes {low} m under the ground at {x}");
+        }
+    }
 }
