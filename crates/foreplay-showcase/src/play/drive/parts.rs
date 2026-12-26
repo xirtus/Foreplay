@@ -27,7 +27,7 @@ use foreplay_gameplay::{Vehicle, VehicleArchetype, WorldQuery};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Weak};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 const NAME: &str = "car-";
 
@@ -117,7 +117,8 @@ struct Spot {
 /// Cars that are fetched, or worked out the first time, when the player comes near their place.
 pub struct Coming {
     ask: Sender<usize>,
-    from: Receiver<(usize, Arc<Pattern>, Arc<Afar>)>,
+    /// Locked only so that the garage can be looked at from several threads.
+    from: Mutex<Receiver<(usize, Arc<Pattern>, Arc<Afar>)>>,
     spots: Vec<Spot>,
     /// Cars that have come for the traffic: whose, and which in the garage.
     driven: Vec<(usize, usize)>,
@@ -157,7 +158,7 @@ fn order(spots: Vec<Spot>) -> std::io::Result<Coming> {
             Err(_) => work(),
         }
     })?;
-    Ok(Coming { ask, from, spots, driven: vec![] })
+    Ok(Coming { ask, from: Mutex::new(from), spots, driven: vec![] })
 }
 
 /// Free places for these cars on the shoulder of the coast road: a row near the harbour, then small
@@ -315,7 +316,7 @@ impl Garage {
     /// Park what has arrived.
     pub(super) fn receive(&mut self, world: &dyn WorldQuery) {
         let Some(c) = &mut self.coming else { return };
-        match c.from.try_recv() {
+        match c.from.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).try_recv() {
             Ok((car, p, light)) => {
                 self.afar.put(&p, light);
                 let Some(k) = c.spots.iter().position(|s| s.asked && s.car == car) else { return };

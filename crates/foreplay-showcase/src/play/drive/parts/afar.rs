@@ -8,7 +8,7 @@ use foreplay_crumple::afar::{Near, afar};
 use foreplay_crumple::kit::Finish;
 use foreplay_crumple::live::Pattern;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::sync::{Arc, LazyLock, Weak};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 /// From how far off (m, through a lens of [`LENS`] degrees), how long edges may be drawn and how
 /// far off its place the surface may lie: less than half a dot of a full HD screen.
@@ -116,7 +116,8 @@ impl Shelf {
 #[derive(Default)]
 pub(super) struct Kept {
     of: Option<(u32, Arc<Afar>)>,
-    coming: Option<(u32, Receiver<Afar>)>,
+    /// Locked only so that the cars can be looked at from several threads.
+    coming: Option<(u32, Mutex<Receiver<Afar>>)>,
     /// The shape seen last, and for how many pictures it has kept still.
     still: (u32, u32),
 }
@@ -128,8 +129,8 @@ impl Kept {
     /// What there is for the car as it stands now (`revision`), `new` being the untouched one. `now`
     /// gives its points in its own frame, and which parts are there.
     pub fn get(&mut self, pat: &Arc<Pattern>, revision: u32, rides: bool, new: impl FnOnce() -> Option<Arc<Afar>>, now: impl FnOnce() -> (Vec<Vec3>, Vec<bool>)) -> Option<Arc<Afar>> {
-        if let Some((r, from)) = &self.coming {
-            match from.try_recv() {
+        if let Some((r, from)) = &mut self.coming {
+            match from.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).try_recv() {
                 Ok(a) => {
                     self.of = Some((*r, Arc::new(a)));
                     self.coming = None;
@@ -152,14 +153,14 @@ impl Kept {
             let (pat, (to, from)) = (pat.clone(), channel());
             let work = move || {
                 // one at a time, on two cores: the others belong to the game
-                static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                static ONE: Mutex<()> = Mutex::new(());
                 let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(2).build() {
                     let _ = to.send(pool.install(|| Afar::of(&pat, &points, |k| there[k], rides)));
                 }
             };
             if std::thread::Builder::new().name("cars afar".into()).spawn(work).is_ok() {
-                self.coming = Some((revision, from));
+                self.coming = Some((revision, Mutex::new(from)));
             }
         }
         None

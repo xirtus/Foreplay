@@ -318,6 +318,7 @@ pub static ELEGANT: Kind = Kind {
         arm: 135.0,
         lance: 0.1,
         small: 1.0,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[

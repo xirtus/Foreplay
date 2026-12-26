@@ -341,6 +341,7 @@ pub static HEN: Kind = Kind {
         arm: 154.0,
         lance: 0.95,
         small: 0.80,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &less::<5, 2>(COCK.reach, WING),
