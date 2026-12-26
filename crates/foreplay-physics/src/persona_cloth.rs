@@ -32,7 +32,7 @@ impl PersonaBodyCapsule {
 
 /// Garment cloth simulation rig combining a [`GarmentDrapeSolver`], body collision capsules,
 /// and an optional [`GarmentBakeCache`] for quantized frame capture.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct PersonaClothRig {
     /// XPBD garment solver state.
     pub solver: GarmentDrapeSolver,
@@ -40,6 +40,16 @@ pub struct PersonaClothRig {
     pub capsules: Vec<PersonaBodyCapsule>,
     /// Optional quantized `i16` frame-delta bake cache.
     pub bake_cache: Option<GarmentBakeCache>,
+    /// Reusable scratch buffer avoiding per-step heap allocation of capsule tuples.
+    capsule_tuples: Vec<(Vec3, Vec3, f32)>,
+}
+
+impl PartialEq for PersonaClothRig {
+    fn eq(&self, other: &Self) -> bool {
+        self.solver == other.solver
+            && self.capsules == other.capsules
+            && self.bake_cache == other.bake_cache
+    }
 }
 
 impl PersonaClothRig {
@@ -50,24 +60,23 @@ impl PersonaClothRig {
         capsules: Vec<PersonaBodyCapsule>,
         bake_cache: Option<GarmentBakeCache>,
     ) -> Self {
+        let capsule_tuples = Vec::with_capacity(capsules.len());
         Self {
             solver,
             capsules,
             bake_cache,
+            capsule_tuples,
         }
     }
 
     /// Advances the garment simulation by a fixed timestep `dt` split into `substeps`
     /// XPBD iterations, resolving collisions against [`Self::capsules`].
     pub fn step_fixed(&mut self, dt: f32, substeps: u32, gravity: Vec3) {
-        let capsule_tuples: Vec<(Vec3, Vec3, f32)> = self
-            .capsules
-            .iter()
-            .copied()
-            .map(PersonaBodyCapsule::as_tuple)
-            .collect();
+        self.capsule_tuples.clear();
+        self.capsule_tuples
+            .extend(self.capsules.iter().copied().map(PersonaBodyCapsule::as_tuple));
         self.solver
-            .step_xpbd(dt, substeps, &capsule_tuples, gravity);
+            .step_xpbd(dt, substeps, &self.capsule_tuples, gravity);
     }
 
     /// Captures the current particle positions into [`Self::bake_cache`], initializing

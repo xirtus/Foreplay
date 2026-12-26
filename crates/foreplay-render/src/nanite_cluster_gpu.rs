@@ -37,6 +37,7 @@ use std::cmp::Ordering;
 use rayon::prelude::*;
 use std::collections::{BinaryHeap, HashMap};
 use std::mem::{align_of, size_of};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use bevy_math::{Mat4, Vec3};
@@ -4395,6 +4396,7 @@ pub struct NaniteHiZPyramid {
     from_depth_bgl: wgpu::BindGroupLayout,
     downsample_bgl: wgpu::BindGroupLayout,
     downsample_bgs: Vec<wgpu::BindGroup>,
+    cached_from_depth_bg: Mutex<Option<(wgpu::TextureView, wgpu::BindGroup)>>,
 }
 
 impl NaniteHiZPyramid {
@@ -4520,6 +4522,7 @@ impl NaniteHiZPyramid {
             from_depth_bgl,
             downsample_bgl,
             downsample_bgs,
+            cached_from_depth_bg: Mutex::new(None),
         }
     }
 
@@ -4647,31 +4650,52 @@ impl NaniteHiZPyramid {
         self.full_view = full_view;
         self.mip_views = mip_views;
         self.downsample_bgs = downsample_bgs;
+        *self
+            .cached_from_depth_bg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         true
     }
 
     /// Encode `cs_hiz_from_depth` + full `cs_hiz_downsample` max-depth mip chain generation from a
     /// `Depth32Float` depth texture view onto `encoder`.
+    ///
+    /// Caches the `from_depth` bind group keyed by `depth_view` so repeated builds against the
+    /// same depth buffer allocate zero bind groups in steady state.
     pub fn encode_build(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         depth_view: &wgpu::TextureView,
     ) {
-        let from_depth_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("nanite_hiz_from_depth_bg"),
-            layout: &self.from_depth_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(depth_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&self.mip_views[0]),
-                },
-            ],
-        });
+        let from_depth_bg = {
+            let mut cache = self
+                .cached_from_depth_bg
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some((cached_view, cached_bg)) = cache.as_ref()
+                && cached_view == depth_view
+            {
+                cached_bg.clone()
+            } else {
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("nanite_hiz_from_depth_bg"),
+                    layout: &self.from_depth_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(depth_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(&self.mip_views[0]),
+                        },
+                    ],
+                });
+                *cache = Some((depth_view.clone(), bg.clone()));
+                bg
+            }
+        };
 
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -5512,8 +5536,14 @@ impl NaniteClusterCullerGpu {
         enc.copy_buffer_to_buffer(&self.visible_draws_buffer, 0, &vis_staging, 0, vis_bytes);
         queue.submit(Some(enc.finish()));
 
-        let ind_raw = read_mapped_bytes(device, &ind_staging, ind_bytes as usize)?;
-        let vis_raw = read_mapped_bytes(device, &vis_staging, vis_bytes as usize)?;
+        crate::gpu_scratch::map_and_wait_read_buffers(device, &[&ind_staging, &vis_staging])
+            .map_err(|e| NaniteClusterError::Execution(e.to_string()))?;
+        let mut ind_raw = Vec::with_capacity(ind_bytes as usize);
+        let mut vis_raw = Vec::with_capacity(vis_bytes as usize);
+        crate::gpu_scratch::copy_mapped_bytes_into(&ind_staging, ind_bytes as usize, &mut ind_raw)
+            .map_err(|e| NaniteClusterError::Execution(e.to_string()))?;
+        crate::gpu_scratch::copy_mapped_bytes_into(&vis_staging, vis_bytes as usize, &mut vis_raw)
+            .map_err(|e| NaniteClusterError::Execution(e.to_string()))?;
         let draws: Vec<GpuDrawIndexedIndirectArgs> = bytemuck::cast_slice(&ind_raw).to_vec();
         let visibles: Vec<GpuVisibleClusterDraw> = bytemuck::cast_slice(&vis_raw).to_vec();
         Ok((stats, draws, visibles))
@@ -5798,6 +5828,7 @@ pub struct NaniteClusterHierarchyCullerGpu {
     frame_uniform_buffer: wgpu::Buffer,
     hiz_bgl: wgpu::BindGroupLayout,
     hiz_uniform_buffer: wgpu::Buffer,
+    default_hiz_uniform_buffer: wgpu::Buffer,
     default_hiz_bind_group: wgpu::BindGroup,
     dummy_hiz_texture: wgpu::Texture,
     clusters_buffer: wgpu::Buffer,
@@ -5808,12 +5839,15 @@ pub struct NaniteClusterHierarchyCullerGpu {
     visible_draws_buffer: wgpu::Buffer,
     indirect_buffer: wgpu::Buffer,
     state_buffer: wgpu::Buffer,
+    state_template_buffer: wgpu::Buffer,
     dispatch_args_buffer: wgpu::Buffer,
+    dispatch_args_template_buffer: wgpu::Buffer,
     dispatch_args_template: Vec<HierarchyIndirectDispatchArgs>,
     prepare_pipeline: wgpu::ComputePipeline,
     pass_uniform_buffers: Vec<wgpu::Buffer>,
     lod_bind_groups: Vec<wgpu::BindGroup>,
     prepare_bind_groups: Vec<wgpu::BindGroup>,
+    cached_hiz_bg: Mutex<Option<(u64, wgpu::BindGroup)>>,
     state_template: Vec<u32>,
     lod_count: u32,
     instance_count: u32,
@@ -5969,6 +6003,12 @@ impl NaniteClusterHierarchyCullerGpu {
             contents: bytemuck::bytes_of(&GpuHiZCullUniforms::default()),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
+        let default_hiz_uniform_buffer =
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("nanite_hierarchy_default_hiz_uniforms"),
+                contents: bytemuck::bytes_of(&GpuHiZCullUniforms::default()),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
         let dummy_hiz_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("nanite_hierarchy_dummy_hiz_1x1"),
             size: wgpu::Extent3d {
@@ -5989,7 +6029,7 @@ impl NaniteClusterHierarchyCullerGpu {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: hiz_uniform_buffer.as_entire_binding(),
+                    resource: default_hiz_uniform_buffer.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -6090,6 +6130,11 @@ impl NaniteClusterHierarchyCullerGpu {
                 | wgpu::BufferUsages::COPY_DST
                 | wgpu::BufferUsages::COPY_SRC,
         });
+        let state_template_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nanite_hierarchy_state_template"),
+            contents: bytemuck::cast_slice(&state_template),
+            usage: wgpu::BufferUsages::COPY_SRC,
+        });
         let mut dispatch_args_template =
             vec![HierarchyIndirectDispatchArgs::default(); lod_count as usize];
         dispatch_args_template[top as usize].x = state_template
@@ -6105,6 +6150,12 @@ impl NaniteClusterHierarchyCullerGpu {
                 | wgpu::BufferUsages::COPY_SRC
                 | wgpu::BufferUsages::INDIRECT,
         });
+        let dispatch_args_template_buffer =
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("nanite_hierarchy_dispatch_args_template"),
+                contents: bytemuck::cast_slice(&dispatch_args_template),
+                usage: wgpu::BufferUsages::COPY_SRC,
+            });
 
         let mut pass_uniform_buffers = Vec::with_capacity(lod_count as usize);
         let mut lod_bind_groups = Vec::with_capacity(lod_count as usize);
@@ -6209,6 +6260,7 @@ impl NaniteClusterHierarchyCullerGpu {
             frame_uniform_buffer,
             hiz_bgl,
             hiz_uniform_buffer,
+            default_hiz_uniform_buffer,
             default_hiz_bind_group,
             dummy_hiz_texture,
             clusters_buffer,
@@ -6219,12 +6271,15 @@ impl NaniteClusterHierarchyCullerGpu {
             visible_draws_buffer,
             indirect_buffer,
             state_buffer,
+            state_template_buffer,
             dispatch_args_buffer,
+            dispatch_args_template_buffer,
             dispatch_args_template,
             prepare_pipeline,
             pass_uniform_buffers,
             lod_bind_groups,
             prepare_bind_groups,
+            cached_hiz_bg: Mutex::new(None),
             state_template,
             lod_count,
             instance_count,
@@ -6290,7 +6345,8 @@ impl NaniteClusterHierarchyCullerGpu {
     ///
     /// The Hi-Z flag is forced on in the frame uniforms (the caller may also set it in
     /// `params.cull_flags`); every other flag is validated exactly like [`Self::encode_cull`].
-    /// A new bind group for `hiz` is created from `device` (one small CPU allocation per call).
+    /// The bind group for `hiz` is cached by `hiz.id()` so repeated calls against the same pyramid
+    /// allocate zero bind groups.
     #[allow(clippy::too_many_arguments)]
     pub fn encode_cull_with_hiz(
         &self,
@@ -6308,7 +6364,21 @@ impl NaniteClusterHierarchyCullerGpu {
                 "GPU hierarchical cull does not support cull flag bits {unsupported:#x}"
             )));
         }
-        let hiz_bg = self.create_hiz_bind_group(device, hiz);
+        let hiz_bg = {
+            let mut cache = self
+                .cached_hiz_bg
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some((cached_id, cached_bg)) = cache.as_ref()
+                && *cached_id == hiz.id()
+            {
+                cached_bg.clone()
+            } else {
+                let bg = self.create_hiz_bind_group(device, hiz);
+                *cache = Some((hiz.id(), bg.clone()));
+                bg
+            }
+        };
         let hiz_uniforms = GpuHiZCullUniforms {
             hiz_view_proj: hiz_view_proj.to_cols_array_2d(),
             hiz_size_mips_bias: [
@@ -6320,6 +6390,14 @@ impl NaniteClusterHierarchyCullerGpu {
             hiz_flags: [1, 0, 0, 0],
         };
         self.encode_cull_internal(queue, encoder, params, &hiz_bg, &hiz_uniforms)
+    }
+
+    /// Drop any cached Hi-Z bind group so a resized/replaced pyramid texture is released immediately.
+    pub fn clear_cached_hiz_bg(&self) {
+        *self
+            .cached_hiz_bg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     fn create_hiz_bind_group(
@@ -6356,36 +6434,47 @@ impl NaniteClusterHierarchyCullerGpu {
             frame.counts_flags[0] |= CULL_FLAG_HIZ_OCCLUSION;
         }
         queue.write_buffer(&self.frame_uniform_buffer, 0, bytemuck::bytes_of(&frame));
-        queue.write_buffer(
-            &self.hiz_uniform_buffer,
-            0,
-            bytemuck::bytes_of(hiz_uniforms),
-        );
-        queue.write_buffer(
-            &self.state_buffer,
-            0,
-            bytemuck::cast_slice(&self.state_template),
-        );
-        queue.write_buffer(
-            &self.dispatch_args_buffer,
-            0,
-            bytemuck::cast_slice(&self.dispatch_args_template),
-        );
+        // Disabled Hi-Z binds `default_hiz_bind_group` (immutable all-zero uniform buffer), so
+        // `hiz_uniform_buffer` is only written when Hi-Z is active — eliminating any clear/write
+        // ordering conflict when `encode_cull` and `encode_cull_with_hiz` share an encoder.
+        if hiz_uniforms.hiz_flags[0] != 0 {
+            queue.write_buffer(
+                &self.hiz_uniform_buffer,
+                0,
+                bytemuck::bytes_of(hiz_uniforms),
+            );
+        }
         let top = self.lod_count - 1;
         let seed = self.state_template[HIERARCHY_STATE_FRONTIER_BASE + top as usize];
+        let args_bytes =
+            (self.dispatch_args_template.len() * size_of::<HierarchyIndirectDispatchArgs>()) as u64;
         if seed == 0 || self.instance_count == 0 {
-            // No roots / no instances: the state template already reset every counter to zero.
+            // No roots / no instances: clear state to zero and reset dispatch args from the
+            // immutable GPU template buffer (zero per-frame staging allocations).
+            encoder.clear_buffer(&self.state_buffer, 0, None);
+            encoder.copy_buffer_to_buffer(
+                &self.dispatch_args_template_buffer,
+                0,
+                &self.dispatch_args_buffer,
+                0,
+                args_bytes,
+            );
             return Ok(());
         }
-        let top_args = HierarchyIndirectDispatchArgs {
-            x: seed.div_ceil(NANITE_CULL_WORKGROUP_SIZE),
-            y: 1,
-            z: 1,
-        };
-        queue.write_buffer(
+        let state_bytes = (self.state_template.len() * size_of::<u32>()) as u64;
+        encoder.copy_buffer_to_buffer(
+            &self.state_template_buffer,
+            0,
+            &self.state_buffer,
+            0,
+            state_bytes,
+        );
+        encoder.copy_buffer_to_buffer(
+            &self.dispatch_args_template_buffer,
+            0,
             &self.dispatch_args_buffer,
-            u64::from(top) * size_of::<HierarchyIndirectDispatchArgs>() as u64,
-            bytemuck::bytes_of(&top_args),
+            0,
+            args_bytes,
         );
 
         for lod in (0..self.lod_count).rev() {
@@ -6460,8 +6549,14 @@ impl NaniteClusterHierarchyCullerGpu {
             args_bytes as u64,
         );
         queue.submit(Some(enc.finish()));
-        let raw = read_mapped_bytes(device, &state_staging, state_bytes)?;
-        let args_raw = read_mapped_bytes(device, &args_staging, args_bytes)?;
+        crate::gpu_scratch::map_and_wait_read_buffers(device, &[&state_staging, &args_staging])
+            .map_err(|e| NaniteClusterError::Execution(e.to_string()))?;
+        let mut raw = Vec::with_capacity(state_bytes);
+        let mut args_raw = Vec::with_capacity(args_bytes);
+        crate::gpu_scratch::copy_mapped_bytes_into(&state_staging, state_bytes, &mut raw)
+            .map_err(|e| NaniteClusterError::Execution(e.to_string()))?;
+        crate::gpu_scratch::copy_mapped_bytes_into(&args_staging, args_bytes, &mut args_raw)
+            .map_err(|e| NaniteClusterError::Execution(e.to_string()))?;
         let dispatch_args: Vec<HierarchyIndirectDispatchArgs> =
             bytemuck::cast_slice(&args_raw).to_vec();
         let dispatched_workgroups: Vec<u32> = dispatch_args.iter().map(|a| a.x).collect();
@@ -6527,8 +6622,14 @@ impl NaniteClusterHierarchyCullerGpu {
                 ind_bytes as u64,
             );
             queue.submit(Some(enc.finish()));
-            let vis_raw = read_mapped_bytes(device, &vis_staging, vis_bytes)?;
-            let ind_raw = read_mapped_bytes(device, &ind_staging, ind_bytes)?;
+            crate::gpu_scratch::map_and_wait_read_buffers(device, &[&vis_staging, &ind_staging])
+                .map_err(|e| NaniteClusterError::Execution(e.to_string()))?;
+            let mut vis_raw = Vec::with_capacity(vis_bytes);
+            let mut ind_raw = Vec::with_capacity(ind_bytes);
+            crate::gpu_scratch::copy_mapped_bytes_into(&vis_staging, vis_bytes, &mut vis_raw)
+                .map_err(|e| NaniteClusterError::Execution(e.to_string()))?;
+            crate::gpu_scratch::copy_mapped_bytes_into(&ind_staging, ind_bytes, &mut ind_raw)
+                .map_err(|e| NaniteClusterError::Execution(e.to_string()))?;
             selected = bytemuck::cast_slice(&vis_raw).to_vec();
             draws = bytemuck::cast_slice(&ind_raw).to_vec();
         }
@@ -6780,22 +6881,8 @@ fn read_mapped_bytes(
     buffer: &wgpu::Buffer,
     byte_len: usize,
 ) -> Result<Vec<u8>, NaniteClusterError> {
-    let slice = buffer.slice(..);
-    let (tx, rx) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |res| {
-        let _ = tx.send(res);
-    });
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    rx.recv()
-        .map_err(|_| NaniteClusterError::Execution("GPU readback channel closed".into()))?
-        .map_err(|e| NaniteClusterError::Execution(format!("GPU buffer map failed: {e}")))?;
-    let mapped = slice
-        .get_mapped_range()
-        .map_err(|e| NaniteClusterError::Execution(format!("GPU buffer map failed: {e}")))?;
-    let out = mapped[..byte_len.min(mapped.len())].to_vec();
-    drop(mapped);
-    buffer.unmap();
-    Ok(out)
+    crate::gpu_scratch::read_mapped_bytes(device, buffer, byte_len)
+        .map_err(|e| NaniteClusterError::Execution(e.to_string()))
 }
 
 // ============================================================================

@@ -504,7 +504,7 @@ impl Meat {
                 .or_default()
                 .push(i as u32);
         }
-        let of = |p: Vec3| -> (u32, f32) {
+        let of = |p: Vec3| -> (u32, f32, Vec3, f32) {
             let nearest = |p: Vec3| {
                 let c = (p / self.cell).floor().as_ivec3();
                 let mut best = (OUT, f32::MAX);
@@ -524,14 +524,15 @@ impl Meat {
             };
             let deep = skin(p);
             if deep <= 0.0 {
-                return (OUT, deep);
+                return (OUT, deep, p, 0.0);
             }
-            if bone(p) <= 0.0 {
-                return (BONE, deep);
+            let hard = bone(p);
+            if hard <= 0.0 {
+                return (BONE, deep, p, hard);
             }
             let first = nearest(p);
             if first == OUT {
-                return (BODY, deep);
+                return (BODY, deep, p, hard);
             }
             // Bundles of fibres end each at its own place: a break has a ragged end, and
             // a split runs clean between two bundles.
@@ -548,12 +549,13 @@ impl Meat {
                     noise(p * k * 0.8, 34),
                     noise(p * k * 0.8, 35),
                 );
-            let i = nearest(p + (f * jut + side) * self.cell);
-            (if i == OUT { first } else { i }, deep)
+            let q = p + (f * jut + side) * self.cell;
+            let i = nearest(q);
+            (if i == OUT { first } else { i }, deep, q, hard)
         };
         let all = (n.x * n.y * n.z) as usize;
         let many = std::thread::available_parallelism().map_or(4, usize::from);
-        let mut is = vec![(OUT, 0.0); all];
+        let mut is = vec![(OUT, 0.0, Vec3::ZERO, 0.0); all];
         let row = all.div_ceil(many);
         std::thread::scope(|s| {
             for (k, part) in is.chunks_mut(row).enumerate() {
@@ -574,7 +576,7 @@ impl Meat {
     pub fn raw_from(&self, v: &Voxels) -> Raw {
         let n = v.n;
         let at = |c: IVec3| {
-            let (who, deep) = v.is[(c.x + n.x * (c.y + n.y * c.z)) as usize];
+            let (who, deep, ..) = v.is[(c.x + n.x * (c.y + n.y * c.z)) as usize];
             // What is eaten is not there.
             if who < BODY && self.gone[who as usize] {
                 (OUT, deep, true)
@@ -627,6 +629,20 @@ impl Meat {
                 _ => near(pair(a, b)),
             }
         };
+        // Between two places of the flesh the border runs where both are as near, not in steps.
+        let border = |a: IVec3, b: IVec3| -> f32 {
+            let [p, q] = [a, b].map(|c| v.is[(c.x + n.x * (c.y + n.y * c.z)) as usize]);
+            if (p.0 == BONE) != (q.0 == BONE) && p.0 != OUT && q.0 != OUT {
+                return p.3 / (p.3 - q.3);
+            }
+            if p.0 >= BODY || q.0 >= BODY {
+                return 0.5;
+            }
+            let [i, j] = [p.0, q.0].map(|i| self.rest[i as usize].at);
+            let more = |x: Vec3| x.distance_squared(i) - x.distance_squared(j);
+            let (x, y) = (more(p.2), more(q.2));
+            x / (x - y)
+        };
         let mut raw = Raw::default();
         let mut own: HashMap<(IVec3, u32), u32> = HashMap::new();
         let corners: [IVec3; 8] =
@@ -660,7 +676,7 @@ impl Meat {
                             a.1 / (a.1 - b.1)
                         } else {
                             torn += 1.0;
-                            0.5
+                            border(cell + corners[i], cell + corners[j])
                         };
                         let t = if t.is_finite() {
                             t.clamp(0.05, 0.95)
@@ -715,6 +731,25 @@ impl Meat {
         raw
     }
 
+    /// Whether the surface still has the shape it had when this number was the same: it changes
+    /// with everything that breaks or is eaten.
+    pub fn shape(&self) -> [usize; 3] {
+        let count = |of: &[bool]| of.iter().filter(|x| **x).count();
+        [self.links.len(), count(&self.gone), count(&self.stuck)]
+    }
+
+    /// Moves a surface from [`Meat::raw_from`] along with the flesh, without a look at what tore
+    /// since: many times quicker.
+    pub fn moves(&self, raw: &mut Raw) {
+        let mut round: Vec<Vec<u32>> = vec![Vec::new(); self.at.len()];
+        for l in &self.links {
+            let [a, b] = l.ends;
+            round[a as usize].push(b);
+            round[b as usize].push(a);
+        }
+        self.pose(raw, &round);
+    }
+
     /// Takes a surface at rest to where the flesh is now.
     fn pose(&self, raw: &mut Raw, round: &[Vec<u32>]) {
         let turned = self.turned();
@@ -751,7 +786,8 @@ pub struct Voxels {
     low: Vec3,
     n: IVec3,
     fine: f32,
-    is: Vec<(u32, f32)>,
+    /// Whose it is, how deep under the skin, where its place was looked for, and how far off bone it is.
+    is: Vec<(u32, f32, Vec3, f32)>,
 }
 
 impl Raw {

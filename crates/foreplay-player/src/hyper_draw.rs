@@ -1144,6 +1144,12 @@ struct FernbankCausalGpuStorage {
     bgl_composite: BindGroupLayout,
     pipe_composite: RenderPipeline,
     comp_uniform_buf: Buffer,
+    d2v_u: Buffer,
+    d2v_bg: Option<BindGroup>,
+    d2v_cached_depth_view: Option<TextureView>,
+    fade_u: Buffer,
+    fade_bg: BindGroup,
+    cached_fade_splat_count: u32,
     splat_buf: Buffer,
     anchor_buf: Buffer,
     max_ages_buf: Buffer,
@@ -1471,6 +1477,34 @@ impl FernbankCausalFieldPass {
                     &cpu_max_ages,
                     &cpu_base_opacities,
                 );
+            let d2v_u = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Fernbank depth->visbuf U"),
+                contents: bytemuck::bytes_of(&DepthToVisbufUniform {
+                    width: 0,
+                    height: 0,
+                    _pad0: 0,
+                    _pad1: 0,
+                }),
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            });
+            let fade_u = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Fernbank causal age fade U"),
+                contents: bytemuck::bytes_of(&AgeFadeUniform {
+                    splat_count: 0,
+                    _pad0: 0,
+                    _pad1: 0,
+                    _pad2: 0,
+                }),
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            });
+            let fade_bg = Self::create_age_fade_bg(
+                device,
+                &bgl_age_fade,
+                &fade_u,
+                &splat_buf,
+                &max_ages_buf,
+                &base_opacities_buf,
+            );
 
             let cards = ResponsePalette::curated_default().gpu_cards();
             let rest_relight_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1509,6 +1543,12 @@ impl FernbankCausalFieldPass {
                 bgl_composite,
                 pipe_composite,
                 comp_uniform_buf,
+                d2v_u,
+                d2v_bg: None,
+                d2v_cached_depth_view: None,
+                fade_u,
+                fade_bg,
+                cached_fade_splat_count: 0,
                 splat_buf,
                 anchor_buf,
                 max_ages_buf,
@@ -1698,6 +1738,60 @@ impl FernbankCausalFieldPass {
         (splat_buf, anchor_buf, max_ages_buf, base_opacities_buf)
     }
 
+    fn create_age_fade_bg(
+        device: &Device,
+        layout: &BindGroupLayout,
+        fade_u: &Buffer,
+        splat_buf: &Buffer,
+        max_ages_buf: &Buffer,
+        base_opacities_buf: &Buffer,
+    ) -> BindGroup {
+        device.create_bind_group(&BindGroupDescriptor {
+            label: Some("Fernbank causal age fade BG"),
+            layout,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: fade_u.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: splat_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: max_ages_buf.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: base_opacities_buf.as_entire_binding(),
+                },
+            ],
+        })
+    }
+
+    /// Sort, deduplicate, and coalesce dirty spawn indices into maximal contiguous `[start, end)`
+    /// spans so callers never overwrite untouched GPU-advected splats while collapsing per-spawn
+    /// `queue.write_buffer` bursts to one write per contiguous run.
+    fn coalesce_contiguous_runs(indices: &mut Vec<usize>, mut emit: impl FnMut(usize, usize)) {
+        if indices.is_empty() {
+            return;
+        }
+        indices.sort_unstable();
+        indices.dedup();
+        let mut i = 0;
+        while i < indices.len() {
+            let start = indices[i];
+            let mut end = start;
+            i += 1;
+            while i < indices.len() && indices[i] == end + 1 {
+                end = indices[i];
+                i += 1;
+            }
+            emit(start, end + 1);
+        }
+    }
+
     fn grow_cpu_mirror(&mut self, new_capacity: usize) {
         if new_capacity <= self.capacity {
             return;
@@ -1741,6 +1835,8 @@ impl FernbankCausalFieldPass {
             gpu.relight_count = 0;
             gpu.encoded_causal = false;
             gpu.encoded_relight = false;
+            gpu.d2v_bg = None;
+            gpu.d2v_cached_depth_view = None;
         }
     }
 
@@ -2020,6 +2116,14 @@ impl FernbankCausalFieldPass {
                 gpu.anchor_buf = ab;
                 gpu.max_ages_buf = mab;
                 gpu.base_opacities_buf = bob;
+                gpu.fade_bg = Self::create_age_fade_bg(
+                    device,
+                    &gpu.bgl_age_fade,
+                    &gpu.fade_u,
+                    &gpu.splat_buf,
+                    &gpu.max_ages_buf,
+                    &gpu.base_opacities_buf,
+                );
                 gpu.gpu_capacity = self.capacity;
             } else {
                 queue.write_buffer(&gpu.splat_buf, 0, bytemuck::cast_slice(&self.cpu_splats));
@@ -2061,31 +2165,33 @@ impl FernbankCausalFieldPass {
                     bytemuck::cast_slice(&self.cpu_base_opacities[..n]),
                 );
             } else {
-                for &idx in &self.pending_spawns {
-                    let s_off = (idx * std::mem::size_of::<CausalGaussianSplat>()) as u64;
-                    let a_off = (idx * std::mem::size_of::<CausalSplatAnchor>()) as u64;
-                    let f_off = (idx * std::mem::size_of::<f32>()) as u64;
+                // Coalesce contiguous spawn runs (typically 1 run for ring-cursor spawns, 2 on
+                // wrap-around) instead of 4x queue.write_buffer per spawn (up to 1,024/frame).
+                Self::coalesce_contiguous_runs(&mut self.pending_spawns, |start, end| {
+                    let s_off = (start * std::mem::size_of::<CausalGaussianSplat>()) as u64;
+                    let a_off = (start * std::mem::size_of::<CausalSplatAnchor>()) as u64;
+                    let f_off = (start * std::mem::size_of::<f32>()) as u64;
                     queue.write_buffer(
                         &gpu.splat_buf,
                         s_off,
-                        bytemuck::bytes_of(&self.cpu_splats[idx]),
+                        bytemuck::cast_slice(&self.cpu_splats[start..end]),
                     );
                     queue.write_buffer(
                         &gpu.anchor_buf,
                         a_off,
-                        bytemuck::bytes_of(&self.cpu_anchors[idx]),
+                        bytemuck::cast_slice(&self.cpu_anchors[start..end]),
                     );
                     queue.write_buffer(
                         &gpu.max_ages_buf,
                         f_off,
-                        bytemuck::bytes_of(&self.cpu_max_ages[idx]),
+                        bytemuck::cast_slice(&self.cpu_max_ages[start..end]),
                     );
                     queue.write_buffer(
                         &gpu.base_opacities_buf,
                         f_off,
-                        bytemuck::bytes_of(&self.cpu_base_opacities[idx]),
+                        bytemuck::cast_slice(&self.cpu_base_opacities[start..end]),
                     );
-                }
+                });
             }
             self.pending_spawns.clear();
         }
@@ -2140,92 +2246,79 @@ impl FernbankCausalFieldPass {
             gpu.relight_comp_bg = Some(mk_comp_bg("Fernbank relight comp BG", &relight_v));
             gpu.causal_hdr_view = Some(causal_v);
             gpu.relight_hdr_view = Some(relight_v);
+            gpu.d2v_bg = None;
+            gpu.d2v_cached_depth_view = None;
+            queue.write_buffer(
+                &gpu.d2v_u,
+                0,
+                bytemuck::bytes_of(&DepthToVisbufUniform {
+                    width: w,
+                    height: h,
+                    _pad0: 0,
+                    _pad1: 0,
+                }),
+            );
             gpu.cached_size = [w, h];
         }
 
         let visbuf_buf = gpu.visbuf_buf.as_ref().expect("visbuf allocated");
 
         // 1. Convert Depth32Float -> VisPixel64 GPU buffer for per-pixel splat occlusion.
-        let d2v_u = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Fernbank depth->visbuf U"),
-            contents: bytemuck::bytes_of(&DepthToVisbufUniform {
-                width: w,
-                height: h,
-                _pad0: 0,
-                _pad1: 0,
-            }),
-            usage: BufferUsages::UNIFORM,
-        });
-        let d2v_bg = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("Fernbank depth->visbuf BG"),
-            layout: &gpu.bgl_depth_to_visbuf,
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: d2v_u.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::TextureView(depth_view),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: visbuf_buf.as_entire_binding(),
-                },
-            ],
-        });
+        if gpu.d2v_bg.is_none() || gpu.d2v_cached_depth_view.as_ref() != Some(depth_view) {
+            gpu.d2v_bg = Some(device.create_bind_group(&BindGroupDescriptor {
+                label: Some("Fernbank depth->visbuf BG"),
+                layout: &gpu.bgl_depth_to_visbuf,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: gpu.d2v_u.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::TextureView(depth_view),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: visbuf_buf.as_entire_binding(),
+                    },
+                ],
+            }));
+            gpu.d2v_cached_depth_view = Some(depth_view.clone());
+        }
+        let d2v_bg = gpu.d2v_bg.as_ref().expect("d2v bind group cached");
         {
             let mut cpass = encoder.begin_compute_pass(&ComputePassDescriptor {
                 label: Some("Fernbank depth->visbuf"),
                 timestamp_writes: None,
             });
             cpass.set_pipeline(&gpu.pipe_depth_to_visbuf);
-            cpass.set_bind_group(0, &d2v_bg, &[]);
+            cpass.set_bind_group(0, d2v_bg, &[]);
             cpass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
         }
 
         // 2. Dynamic 4D CausalGaussianSplatPipeline (GPU age-fade -> advect -> EWA project -> 4-pass LSD radix sort -> VisBuf raster).
         if has_dynamic {
             let splat_count = active_span as u32;
-            let fade_u = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Fernbank causal age fade U"),
-                contents: bytemuck::bytes_of(&AgeFadeUniform {
-                    splat_count,
-                    _pad0: 0,
-                    _pad1: 0,
-                    _pad2: 0,
-                }),
-                usage: BufferUsages::UNIFORM,
-            });
-            let fade_bg = device.create_bind_group(&BindGroupDescriptor {
-                label: Some("Fernbank causal age fade BG"),
-                layout: &gpu.bgl_age_fade,
-                entries: &[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: fade_u.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: gpu.splat_buf.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 2,
-                        resource: gpu.max_ages_buf.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 3,
-                        resource: gpu.base_opacities_buf.as_entire_binding(),
-                    },
-                ],
-            });
+            if splat_count != gpu.cached_fade_splat_count {
+                queue.write_buffer(
+                    &gpu.fade_u,
+                    0,
+                    bytemuck::bytes_of(&AgeFadeUniform {
+                        splat_count,
+                        _pad0: 0,
+                        _pad1: 0,
+                        _pad2: 0,
+                    }),
+                );
+                gpu.cached_fade_splat_count = splat_count;
+            }
             {
                 let mut cpass = encoder.begin_compute_pass(&ComputePassDescriptor {
                     label: Some("Fernbank causal age fade"),
                     timestamp_writes: None,
                 });
                 cpass.set_pipeline(&gpu.pipe_age_fade);
-                cpass.set_bind_group(0, &fade_bg, &[]);
+                cpass.set_bind_group(0, &gpu.fade_bg, &[]);
                 cpass.dispatch_workgroups(splat_count.div_ceil(64), 1, 1);
             }
 
@@ -6200,5 +6293,22 @@ mod tests {
             assert_eq!(gpu.relight_count as usize, mw.relight_splats.len());
             assert!(gpu.gpu_capacity >= TEST_SPLATS);
         }
+    }
+
+    #[test]
+    fn coalesce_contiguous_runs_merges_and_dedups_safely() {
+        // Sequential wrap-around + duplicates: [5, 6, 7, 0, 1, 2, 1, 6, 12]
+        let mut idxs = vec![5, 6, 7, 0, 1, 2, 1, 6, 12];
+        let mut runs = Vec::new();
+        super::FernbankCausalFieldPass::coalesce_contiguous_runs(&mut idxs, |s, e| runs.push((s, e)));
+        assert_eq!(runs, vec![(0, 3), (5, 8), (12, 13)]);
+
+        // 256 contiguous spawns collapse to a single span (4 queue.write_buffer vs 1,024).
+        let mut burst: Vec<usize> = (10..266).rev().collect();
+        let mut burst_runs = Vec::new();
+        super::FernbankCausalFieldPass::coalesce_contiguous_runs(&mut burst, |s, e| {
+            burst_runs.push((s, e))
+        });
+        assert_eq!(burst_runs, vec![(10, 266)]);
     }
 }
