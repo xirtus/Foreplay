@@ -69,6 +69,42 @@ pub(super) fn spots(plan: &Plan) -> Spots {
     })
 }
 
+impl Trunk {
+    /// Where to go instead of `goal`, so that the balls of a body that goes along are not in
+    /// this trunk. It gives way to the side where it is, or over it, never under it.
+    fn clears<const N: usize>(&self, mut goal: Vec3, now: Vec3, own: impl Fn(Vec3) -> [(Vec3, f32); N]) -> Vec3 {
+        let [a, b] = self.ends;
+        let line = b - a;
+        // The nearest place in it, and how thick it is there: less towards the neck.
+        let nearest = |p: Vec3| {
+            let part = ((p - a).dot(line) / line.length_squared().max(1e-6)).clamp(0.0, 1.0);
+            (a + line * part, self.thick * (1.0 - 0.35 * ((part - 0.6) / 0.4).max(0.0)))
+        };
+        let side = Vec3::Y.cross(line.with_y(0.0).normalize_or(Vec3::Z));
+        // On its side, the legs are on the other one.
+        let side = side * if self.back.length() > 0.3 { self.back.dot(side) } else { (now - a).dot(side) }.signum();
+        for _ in 0..8 {
+            let deepest = own(goal)
+                .map(|(p, wide)| {
+                    let (middle, thick) = nearest(p);
+                    let off = p - middle;
+                    let out = off.dot(side);
+                    // Already through to the other side: back again.
+                    let way = (side * out.max(0.25 * self.thick) + Vec3::Y * off.y.max(0.0)).normalize_or(side);
+                    let deep = if out < 0.0 && off.y < thick { thick + wide - out } else { thick + wide - off.length() };
+                    (deep, way)
+                })
+                .into_iter()
+                .fold((0.0, Vec3::ZERO), |a, b| if b.0 > a.0 { b } else { a });
+            if deepest.0 < 1e-3 {
+                break;
+            }
+            goal += deepest.1 * deepest.0.min(0.5 * self.thick);
+        }
+        goal
+    }
+}
+
 /// The trunk of an animal, for others to keep out of.
 #[derive(Clone, Copy, Debug)]
 pub struct Trunk {
@@ -202,6 +238,8 @@ pub(super) struct Fall {
     push: Vec3,
     /// Down on this side: 1 its left.
     side: f32,
+    /// The same, but it goes over from one side to the other in a moment, not at once.
+    pull: f32,
     pub falls: bool,
     /// How far over it is, in radians, and how fast it goes.
     pub over: [f32; 2],
@@ -593,10 +631,22 @@ impl Walker {
         self.hit(by, how_hard, true)
     }
 
+    /// Where the one is that hangs on it, told every step: a leap can carry a hunter over its
+    /// back, and it goes down to the side where the weight is.
+    pub fn held_from(&mut self, from: Vec3) {
+        let own = Quat::from_rotation_y(-self.yaw) * (from - self.at);
+        let h = self.plan.hip;
+        if let Some(f) = self.fall.as_mut().filter(|f| f.held && !f.falls && f.keeps.is_none_or(|k| k > 0.25)) {
+            if own.x * f.side < -0.12 * h {
+                f.side = -f.side;
+            }
+        }
+    }
+
     fn hit(&mut self, from: Vec3, how_hard: f32, hangs: bool) -> bool {
         let h = self.plan.hip;
         let push = (self.at - from).with_y(0.0).normalize_or(Vec3::X) * how_hard;
-        let mut fall = self.fall.unwrap_or(Fall { push: Vec3::ZERO, side: 1.0, falls: false, over: [0.0; 2], time: 0.0, fights: 1.0, free: [(Vec3::ZERO, Vec3::ZERO); 4], held: false, keeps: None, since: 0.0, told: 0.0, fury: 0.0, hang: 0.0, towed: 9.0, last: self.at, tow: Vec3::ZERO, slip: Vec3::ZERO, raise: 0.0 });
+        let mut fall = self.fall.unwrap_or(Fall { push: Vec3::ZERO, side: 1.0, pull: 0.0, falls: false, over: [0.0; 2], time: 0.0, fights: 1.0, free: [(Vec3::ZERO, Vec3::ZERO); 4], held: false, keeps: None, since: 0.0, told: 0.0, fury: 0.0, hang: 0.0, towed: 9.0, last: self.at, tow: Vec3::ZERO, slip: Vec3::ZERO, raise: 0.0 });
         fall.push += push;
         if !fall.falls {
             let own = Quat::from_rotation_y(-self.yaw) * fall.push;
@@ -619,6 +669,9 @@ impl Walker {
             if falls && !hangs {
                 self.topples(&mut fall, (own.x.abs() / (0.85 * h)).max(0.8));
             }
+        }
+        if fall.pull == 0.0 {
+            fall.pull = fall.side;
         }
         self.fall = Some(fall);
         fall.falls || fall.keeps.is_some()
@@ -653,16 +706,18 @@ impl Walker {
         let Some(f) = self.fall.filter(|f| f.fury > 0.0 || f.hang > 0.0) else { return [Writhes::default(); 2] };
         let quick = (0.85 / self.plan.hip).max(1.0).sqrt();
         let t = f.since * quick;
-        let away = -f.side;
+        let away = -f.pull;
         let (one, two) = ((5.6 * t).sin(), (8.7 * t + 0.7).sin());
         let slow = (2.3 * t + 0.6).sin();
         let k = f.fury;
         // It yanks: quick one way, slower back.
         let yank = |x: f32| (x + 0.55 * x.sin()).sin();
         let (beats, whips) = (yank(6.6 * t - 0.4), yank(5.0 * t + 0.9));
+        // Its body gives way to the weight, and its head tears away all the more.
+        let more = if f.falls || f.keeps.is_some() { 0.14 } else { 0.0 };
         let up = Writhes {
             neck: [-0.16 + 0.34 * beats, 0.12 + 0.34 * one, 0.10 - 0.46 * beats, away * (0.60 + 0.62 * one + 0.25 * two)].map(|x| x * k),
-            kink: [0.22 + 0.22 * beats, -0.10 - 0.42 * beats, -0.25 - 0.50 * beats].map(|x| away * x * k),
+            kink: [0.22 + more + 0.22 * beats, -0.10 + more - 0.42 * beats, -0.25 + more - 0.50 * beats].map(|x| away * x * k),
             twist: away * 0.40 * whips * k,
             roll: away * (0.10 + 0.52 * (5.6 * t + 1.1).sin()) * k,
             pitch: 0.16 * (6.4 * t + 2.6).sin() * k,
@@ -709,14 +764,17 @@ impl Walker {
         }
     }
 
-    /// Where it wants to go with a cat on its back: off, and round.
+    /// Where it wants to go with a cat on its back: off, and round to the side where the weight
+    /// hangs, so that its rump swings away from the one that hangs there.
     pub(super) fn bolts(&self, want: &mut Intent) {
         let Some(f) = self.fall.filter(|f| f.held && !f.falls && f.fury > 0.05) else { return };
         let h = self.plan.hip;
         let quick = (0.85 / h).max(1.0).sqrt();
         let whirl = (1.7 * f.since * quick + 0.5).sin();
         want.speed = want.speed.max(0.85 * (G * h).sqrt() * f.fury);
-        want.turn -= f.side * 2.0 * quick * whirl * f.fury;
+        // One that is pulled over gives way to the weight, another tears away from it.
+        let gives = if f.keeps.is_some() { 1.0 } else { -1.0 };
+        want.turn += gives * f.pull * 2.0 * quick * whirl * f.fury;
         want.alarm = want.alarm.max(f.fury);
         want.head = Head::Up;
     }
@@ -765,6 +823,7 @@ impl Walker {
         let holds = f.keeps.is_some() || f.told < 0.5;
         let wild = if f.held && holds { f.fights * ease((2.5 - f.since).clamp(0.0, 1.0)).max(bout(f.since)) } else { 0.0 };
         f.fury = toward(f.fury, wild, 9.0, dt);
+        f.pull += (f.side - f.pull).clamp(-7.0 * dt, 7.0 * dt);
         if f.fury < 1e-3 && wild == 0.0 { f.fury = 0.0 }
         // It leans the way it is pushed, and comes back.
         let to = 0.16 * fast / (G * h).sqrt();
@@ -1106,8 +1165,17 @@ impl Walker {
         let at = place - face * mid.with_y(0.0);
         let goal = vec3(at.x, place.y - mid.y, at.z);
         let spot = self.at + Vec3::Y * self.dip.0;
+        // One body is not in the other.
+        let own = 1.15 * self.spots[Part::Flank as usize][0].1.x.abs();
+        let own = |at: Vec3| [0.0, 0.25, 0.5, 0.75, 1.0].map(|k| (at + face * mid + turned * (hip.lerp(sh, k) - mid), own));
+        let clear = |at: Vec3| grip.trunk.map_or(at, |t| t.clears(at, spot + face * mid.with_y(0.0) + turned * (0.5 * (hip + sh) - mid), own));
+        let goal = clear(goal);
         let w = 10.0 * quick;
         grip.speed[0] += ((goal - spot) * w * w - (grip.speed[0] - grip.drift) * 2.0 * w) * dt;
+        // What comes down on it or swings round shoves it aside.
+        let shoved = clear(spot) - spot;
+        let hard = 10.0 * quick;
+        grip.speed[0] += shoved * hard * hard * dt;
         let mut spot = spot + grip.speed[0] * dt;
         // It comes down on its haunches, not through the ground.
         let low = floor + 0.76 * hip.y - (spot.y + (turned * (hip - mid)).y + mid.y);

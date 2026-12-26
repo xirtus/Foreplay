@@ -136,6 +136,14 @@ pub struct Scene<'a> {
     still: Option<(usize, usize)>,
     /// Which pixels are drawn; the others keep what is given here.
     pub only: Option<(Vec<bool>, Vec<Vec3>)>,
+    /// How far all that stays goes past the camera while its shutter is open: what goes along
+    /// with the camera is sharp, and the ground under it is not.
+    pub passes: Vec3,
+}
+
+thread_local! {
+    /// When in the exposure this ray is, from -0.5 to 0.5.
+    static WHEN: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
 }
 
 /// Where a photograph was taken from, as `tools/overlay.py` found it: `FROM` is
@@ -253,6 +261,7 @@ impl<'a> Scene<'a> {
             lamps: Vec::new(),
             still: None,
             only: None,
+            passes: Vec3::ZERO,
         }
         .build()
     }
@@ -353,10 +362,11 @@ impl<'a> Scene<'a> {
             let front = face.dot(d) < 0.0;
             let kind = self.tris[h.tri as usize].kind;
             if let Some(m) = (self.matter)(kind, &c, front, fine * h.t) {
+                let stays = self.still.is_some_and(|s| (h.tri as usize) < s.0);
                 return Some(Found {
                     t: h.t,
                     m,
-                    p: c.p,
+                    p: if stays { c.p + self.passes * WHEN.get() } else { c.p },
                     face: if front { face } else { -face },
                     eye: None,
                 });
@@ -381,14 +391,25 @@ impl<'a> Scene<'a> {
     }
 
     fn nearest(&self, from: Vec3, d: Vec3, start: f32, far: f32) -> Option<Hit> {
-        let inv = d.recip();
         let mut best = Hit {
             t: far,
             tri: u32::MAX,
             u: 0.0,
             v: 0.0,
         };
-        let mut stack = [0u32; 64];
+        if self.still.is_some() && self.passes != Vec3::ZERO {
+            // What stays is right behind the first branch, what moves on its other side.
+            self.search(1, from - self.passes * WHEN.get(), d, start, &mut best);
+            self.search(self.nodes[0].at, from, d, start, &mut best);
+        } else {
+            self.search(0, from, d, start, &mut best);
+        }
+        (best.tri != u32::MAX).then_some(best)
+    }
+
+    fn search(&self, root: u32, from: Vec3, d: Vec3, start: f32, best: &mut Hit) {
+        let inv = d.recip();
+        let mut stack = [root; 64];
         let mut top = 1;
         while top > 0 {
             top -= 1;
@@ -425,11 +446,10 @@ impl<'a> Scene<'a> {
                 let v = d.dot(q);
                 let t = g.dot(q);
                 if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > start && t < best.t {
-                    best = Hit { t, tri: k, u, v };
+                    *best = Hit { t, tri: k, u, v };
                 }
             }
         }
-        (best.tri != u32::MAX).then_some(best)
     }
 
     /// How much of the sun gets here, through thin things too.
@@ -687,6 +707,9 @@ impl<'a> Scene<'a> {
         let near = crate::eye::near(&self.eyes, lens);
         let lens = near.as_ref().unwrap_or(lens);
         self.expose(lens, size, rays, &|eye, d, fine, rng| {
+            if self.passes != Vec3::ZERO {
+                WHEN.set(rng.next() - 0.5);
+            }
             self.trace(eye, d, fine, rng)
         })
     }
