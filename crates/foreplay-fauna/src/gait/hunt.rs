@@ -1116,11 +1116,13 @@ impl Walker {
             f.roll = toward(f.roll, hooks, 16.0 * quick, dt);
             (f.hold, f.swing) = (toward(f.hold, if grip.eats { 0.3 } else { 1.0 }, 18.0 * quick, dt), toward(f.swing, 0.2, 18.0 * quick, dt));
         }
-        // The hind feet step after the hips, one at a time, unless it is dragged.
+        // The hind feet step after the hips, one at a time, unless it is dragged, and no
+        // further ahead of them than a leg reaches.
+        let ahead = (grip.speed[0].with_y(0.0) * 0.10).clamp_length_max(0.60 * h);
         let homes = [2, 3].map(|i| {
             let home = b[self.plan.legs[i].foot].tail;
             let wide = if grip.eats { 1.1 } else { 1.35 };
-            let to = self.at + face * (vec3(home.x * wide, 0.0, home.z + 0.10 * h)) + grip.speed[0].with_y(0.0) * 0.10;
+            let to = self.at + face * (vec3(home.x * wide, 0.0, home.z + 0.10 * h)) + ahead;
             to.with_y(under(to))
         });
         // Pulled along fast, it takes quick short steps.
@@ -1144,7 +1146,7 @@ impl Walker {
                 Some(s) => {
                     let s = s + dt / takes;
                     let up = s.clamp(0.0, 1.0);
-                    let on = grip.hind[k] * takes * up * (1.0 - up) * (1.0 - up);
+                    let on = (grip.hind[k] * takes).clamp_length_max(1.5 * h) * up * (1.0 - up) * (1.0 - up);
                     f.toe = f.from.lerp(homes[k], ease(up)) + on + Vec3::Y * 0.07 * h * (PI * up).sin();
                     f.toe.y = f.toe.y.max(under(f.toe));
                     f.roll = toward(f.roll, 0.6 * (PI * up).sin(), 24.0 * quick, dt);
