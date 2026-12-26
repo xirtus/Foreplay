@@ -199,6 +199,18 @@ pub(crate) fn undrawn(q: bevy_math::Vec3) -> bevy_math::Vec3 {
     MALE.at([m.x, m.z - long * t, up]).into()
 }
 
+/// Where the coat paints the line between the lips, so far along the muzzle.
+pub(crate) fn lip(z: f32, male: bool) -> bevy_math::Vec3 {
+    use crate::coat::Skin;
+    let p = [0.0, z, Skin::lip_line(z) - if male { Skin::MALE_LIP + 1.5 } else { 0.0 }];
+    if male { MALE.at(drawn(p)) } else { SKULL.at(p) }.into()
+}
+
+/// A place on the male's skull, where he carries it.
+pub(crate) fn in_him(p: [f32; 3]) -> bevy_math::Vec3 {
+    MALE.at(drawn(p)).into()
+}
+
 /// His mane: more on neck and breast than the sheet both share.
 #[rustfmt::skip]
 const MANE: &[Row] = &[

@@ -811,7 +811,7 @@ impl Skin {
     }
 
     /// How much lower the male's lip hangs under the nose, in millimetres.
-    const MALE_LIP: f32 = 3.4;
+    pub(crate) const MALE_LIP: f32 = 3.4;
 
     /// How far a place on the skull is from the bare edge of the lips, and how
     /// broad that edge is there: a line in front, a loose fold at the corner.

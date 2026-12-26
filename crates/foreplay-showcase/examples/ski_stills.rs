@@ -446,7 +446,7 @@ impl Run {
             self.rider.trip(DT, num("CATCH", 0.8), num("SLIP", 0.0));
         }
         if let Some(tumble) = &self.rider.tumble {
-            self.spray.plough(DT, &tumble.hits, 0.0008);
+            self.spray.plough(DT, &tumble.hits, self.rider.skier.snow, 0.0008);
         }
         self.spray.throw(&self.rider.skier, num("PUFF", 0.0003));
         if self.rider.skier.buried > 0.0 {
@@ -456,7 +456,7 @@ impl Run {
         self.spray.splash(&self.rider.skier, 0.0015, |x, z| cover.top(slope, x, z));
         let down = self.spray.step(DT, |x, z| cover.top(slope, x, z));
         for c in down {
-            let spot = Plank { x: c.at.x, z: c.at.z, along: (0.0, 1.0), half: 0.05, wide: 0.05 };
+            let spot = Plank { x: c.at.x, z: c.at.z, along: (0.0, 1.0), half: c.size.max(0.05), wide: c.size.max(0.05) };
             self.cover.lay(&self.slope, &spot, c.mass, 130.0);
         }
     }
@@ -469,7 +469,7 @@ impl Run {
         if let Some(r) = &self.rider.rise {
             return format!("gets up {:.1} s, hips {:.2}", r.clock, s.at);
         }
-        format!("at {:.1} {:.1} m/s yaw {:.2} edge {:.2} legs {:.2} load {:.2} sunk {:.2} spray {:.3} kg, {} in the air, shaken {:.1} hands {:?}{}", s.at, s.speed(), s.yaw, s.edge, s.legs, s.load, s.sunk, s.spray.0, self.spray.clumps.len(), self.rider.shaken.length(), self.rider.now.poles.map(|p| p.set), self.rider.rise.as_ref().map_or("", |r| if r.rolls() { " on their back" } else { " getting up" }))
+        format!("at {:.1} {:.1} m/s yaw {:.2} edge {:.2} legs {:.2} load {:.2} sunk {:.2} spray {:.3} kg, {} in the air, {} lumps, shaken {:.1} hands {:?}{}", s.at, s.speed(), s.yaw, s.edge, s.legs, s.load, s.sunk, s.spray.0, self.spray.clumps.len(), self.spray.lumps.len(), self.rider.shaken.length(), self.rider.now.poles.map(|p| p.set), self.rider.rise.as_ref().map_or("", |r| if r.rolls() { " on their back" } else { " getting up" }))
     }
 }
 
@@ -1489,6 +1489,29 @@ fn flying(s: &mut Set, run: &Run, near: Vec3, eye: Vec3) {
     let near = near.with_y(near.y.max(run.slope.column(near.x, near.z).top() + 0.8));
     let mut haze = Haze::new(near - v(n[0] as f32, 36.0, n[2] as f32) * v(0.5, 1.0, 0.62) * CELL, CELL, n);
     let (mut at, mut n, mut c, mut tris) = (vec![], vec![], vec![], vec![]);
+    // Snow that broke off snow: knobs on knobs, never a cube. A picture's point is about a thousandth.
+    let mut knob = |mid: Vec3, turn: Quat, size: f32, thick: f32, e: f32| {
+        let b = at.len() as u32;
+        let points = size / mid.distance(eye).max(0.05) / 0.001;
+        let (ways, corners) = &balls[if points < 2.5 { 0 } else { ((points / 2.5).log2() * 0.9 + 1.0) as usize }.min(4)];
+        let seed = v(e * 1.7, e * 0.37, e * 0.91);
+        // A slab keeps the two faces it had in the snow.
+        let lump = |way: Vec3| way * v(1.0, thick, 1.0) * (0.5 * size * (0.42 + 0.62 * noise(way * 1.3 + seed) + 0.36 * noise(way * 3.1 + seed) + 0.16 * noise(way * 7.3 + seed)));
+        for way in ways {
+            let (x, z) = (way.any_orthonormal_vector(), way.cross(way.any_orthonormal_vector()));
+            let step = if ways.len() > 6 { 0.12 } else { 0.7 };
+            let p = lump(*way);
+            let up = (lump((*way + x * step).normalize()) - p).cross(lump((*way + z * step).normalize()) - p).normalize_or(*way);
+            at.push(mid + turn * p);
+            n.push(turn * if up.dot(*way) < 0.0 { -up } else { up });
+            c.push(v(0.86, 0.90, 0.95));
+        }
+        tris.extend(corners.iter().map(|t| t.map(|k| b + k)));
+    };
+    for l in &run.spray.lumps {
+        // As much snow in it as it weighs, whatever its shape.
+        knob(l.at, l.turn, l.size / l.thick().cbrt(), l.thick(), (l.id % 65_521) as f32 * 0.713);
+    }
     for (i, q) in run.spray.clumps.iter().enumerate() {
         if q.size < DUST {
             haze.put(q.at, q.shadow());
@@ -1500,22 +1523,7 @@ fn flying(s: &mut Set, run: &Run, near: Vec3, eye: Vec3) {
             let e = (i * 31 + j) as f32;
             let off = if j == 0 { Vec3::ZERO } else { (v(noise(v(e, 0.3, 0.0) * 1.7), noise(v(0.7, e, 0.0) * 1.7), noise(v(0.0, 0.1, e) * 1.7)) - 0.5) * 0.22 };
             let turn = Quat::from_rotation_y(e * 2.4) * Quat::from_rotation_x(e * 1.3);
-            let b = at.len() as u32;
-            // Snow that broke off snow: knobs on knobs, never a cube. A picture's point is about a thousandth.
-            let points = q.size / (q.at + off).distance(eye).max(0.05) / 0.001;
-            let (ways, corners) = &balls[if points < 2.5 { 0 } else { ((points / 2.5).log2() * 0.9 + 1.0) as usize }.min(4)];
-            let seed = v(e * 1.7, e * 0.37, e * 0.91);
-            let lump = |way: Vec3| way * (0.5 * q.size * (0.42 + 0.62 * noise(way * 1.3 + seed) + 0.36 * noise(way * 3.1 + seed) + 0.16 * noise(way * 7.3 + seed)));
-            for way in ways {
-                let (x, z) = (way.any_orthonormal_vector(), way.cross(way.any_orthonormal_vector()));
-                let step = if ways.len() > 6 { 0.12 } else { 0.7 };
-                let p = lump(*way);
-                let up = (lump((*way + x * step).normalize()) - p).cross(lump((*way + z * step).normalize()) - p).normalize_or(*way);
-                at.push(q.at + off + turn * p);
-                n.push(turn * if up.dot(*way) < 0.0 { -up } else { up });
-                c.push(v(0.86, 0.90, 0.95));
-            }
-            tris.extend(corners.iter().map(|t| t.map(|k| b + k)));
+            knob(q.at + off, turn, q.size, 1.0, e);
         }
     }
     s.scene.haze = Some(haze);

@@ -1427,12 +1427,18 @@ fn m2_sample_temporal_packed_wgsl() -> String {
             "var<storage, read> prev_surf: array<RaysHouseSurface>;",
             "var<storage, read> prev_surf: array<PackedPrevSurface16>;",
         ),
-        ("abs(psurf.pos_depth.w - surf.pos_depth.w)", "abs(psurf.depth - surf.pos_depth.w)"),
+        (
+            "abs(psurf.pos_depth.w - surf.pos_depth.w)",
+            "abs(psurf.depth - surf.pos_depth.w)",
+        ),
         (
             "dot(normalize(psurf.normal_roughness.xyz), normalize(surf.normal_roughness.xyz))",
             "dot(unpack_oct_snorm16x2(psurf.normal_oct), normalize(surf.normal_roughness.xyz))",
         ),
-        ("if (psurf.pos_depth.w >= 0.0 && ", "if (psurf.depth >= 0.0 && "),
+        (
+            "if (psurf.pos_depth.w >= 0.0 && ",
+            "if (psurf.depth >= 0.0 && ",
+        ),
     ] {
         assert!(s.contains(old), "m2 temporal shader changed: {old}");
         s = s.replace(old, new);
@@ -3073,6 +3079,24 @@ pub struct RayShaderChoice {
     /// Keep the previous frame's surfaces as full 64 B copies instead of the 16 B
     /// [`PackedPrevSurface16`] (default: packed).
     pub full_prev_surface: bool,
+    /// Make the unified renderer pack every full-resolution pixel into [`RaysHouseSurface`]
+    /// records and combine the whole pre-rays HDR frame, instead of only the pixels the
+    /// trace resolution reads (default: only those).
+    pub full_surface_pack: bool,
+}
+
+/// Trace resolution for a `w` x `h` frame: ForeplaySR scales it by `trace_resolution_scale`.
+#[must_use]
+pub fn trace_dims(cfg: &crate::unified_pipeline::UnifiedRayConfig, w: u32, h: u32) -> (u32, u32) {
+    let scale = if cfg.enable_foreplay_sr {
+        cfg.trace_resolution_scale.clamp(0.25, 1.0)
+    } else {
+        1.0
+    };
+    (
+        ((w.max(1) as f32) * scale).round().max(1.0) as u32,
+        ((h.max(1) as f32) * scale).round().max(1.0) as u32,
+    )
 }
 
 /// Write a Rays House GPU timestamp mark when marks are switched on.
@@ -3383,6 +3407,13 @@ impl RayPipeline {
     #[must_use]
     pub fn shader_choice(&self) -> RayShaderChoice {
         self.shader_choice
+    }
+
+    /// Whether the unified renderer must pack every full-resolution pixel: the full-pack switch
+    /// is on, or Causal Matsynth's Gaussian depth resolve reads the whole surface buffer.
+    #[must_use]
+    pub fn needs_full_rays_surface(&self) -> bool {
+        self.shader_choice.full_surface_pack || self.causal_matsynth.is_active()
     }
 
     /// Read the last frame's per-stage GPU times. Waits for the GPU.
@@ -4007,8 +4038,7 @@ impl RayPipeline {
         } else {
             1.0
         };
-        let tw = ((w as f32) * scale).round().max(1.0) as u32;
-        let th = ((h as f32) * scale).round().max(1.0) as u32;
+        let (tw, th) = trace_dims(ray_cfg, w, h);
         let trace_pixels = (tw as usize) * (th as usize);
         let full_pixels = (w as usize) * (h as usize);
 

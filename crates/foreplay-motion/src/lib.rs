@@ -125,6 +125,7 @@ pub mod mired;
 pub mod music;
 pub mod own;
 pub mod pack;
+pub mod performer;
 pub mod reflex;
 pub mod riding;
 pub mod rig_instinct;
