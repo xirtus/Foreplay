@@ -325,6 +325,7 @@ impl Snow {
         self.w.melted += self.f.melt_depth(dt, self.w.rho);
         for (c, kg) in self.w.melt(4) {
             self.f.drained += kg as f64;
+            self.f.trickle(c.x, c.z, kg);
             self.thinned += 1;
             if self.thinned.is_multiple_of(12) {
                 self.world_fall(c, 0.9);

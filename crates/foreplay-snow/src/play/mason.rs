@@ -45,7 +45,7 @@ struct Place {
     fetch: (Vec2, f32),
     set: (Vec2, f32),
 }
-fn flat(v: Vec3) -> Vec2 {
+pub(super) fn flat(v: Vec3) -> Vec2 {
     Vec2::new(v.x, v.z)
 }
 fn way(a: f32) -> Vec3 {
@@ -114,7 +114,7 @@ fn route(g: &Igloo, at: Vec2, to: (Vec2, f32), size: f32, ducked: f32) -> Way {
     let face = if l > 0.55 && stoops <= 0.0 { d.x.atan2(d.y) } else { goal.1 };
     Way { go: if l < 0.05 { Vec2::ZERO } else { go }, face, stoops }
 }
-fn there(you: &Actor, to: (Vec2, f32)) -> bool {
+pub(super) fn there(you: &Actor, to: (Vec2, f32)) -> bool {
     let (at, yaw, _) = you.me.legs.place();
     let turn = (yaw - to.1 + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
     (flat(at) - to.0).length() < 0.09 && turn.abs() < 0.12
