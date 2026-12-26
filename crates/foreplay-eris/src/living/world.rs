@@ -51,6 +51,9 @@ pub struct Rules {
     /// No animals wander in from beyond the hills and none are born: the game brings
     /// in newcomers itself, for a place where every animal has a body to be seen.
     pub closed: bool,
+    /// How much of life goes on out of doors: 0 is usual, 1 a warm town where people eat, sit
+    /// and talk on the square.
+    pub outdoors: f32,
 }
 
 impl Default for Rules {
@@ -60,6 +63,7 @@ impl Default for Rules {
             mishaps: 1.0,
             keeps: None,
             closed: false,
+            outdoors: 0.0,
         }
     }
 }
@@ -109,6 +113,8 @@ pub struct World {
     pub(crate) lurking: Vec<Id>,
     /// Who has been walking whom home, and since when.
     pub(crate) escorts: BTreeMap<(Id, Id), Time>,
+    /// Whom the game shows: see [`crate::living::body`].
+    pub(crate) bodied: Vec<Id>,
     /// The other quarters, when this is one of a city, and who leaves for them.
     pub city: Option<View>,
     pub(crate) leaving: Vec<Household>,
@@ -228,6 +234,7 @@ impl World {
             streets: BTreeMap::new(),
             lurking: Vec::new(),
             escorts: BTreeMap::new(),
+            bodied: Vec::new(),
             city: None,
             leaving: Vec::new(),
             lying: BTreeMap::new(),
@@ -725,7 +732,7 @@ impl World {
 
     /// Every decision has its own dice. So one thing that goes another way changes
     /// what follows from it, and nothing else.
-    fn own_dice(&mut self, who: u64) {
+    pub(crate) fn own_dice(&mut self, who: u64) {
         let when = u64::from(self.now).wrapping_mul(0xa24b_aed4_963e_e407);
         self.rng = Rng::new(self.seed ^ when ^ who.wrapping_mul(0x9fb2_1c65_1e98_df25));
     }
@@ -742,6 +749,8 @@ impl World {
             }
             if t.crash {
                 self.far_crash(id);
+            } else if let Some(last) = self.awaits(id) {
+                self.alarm(id, last);
             } else {
                 self.arrive(id);
             }
@@ -890,6 +899,7 @@ impl World {
             let walk = walk / (1.0 - 0.45 * p.hampered(Part::Leg));
             let sober = p.drunk < 0.25 || p.nature.honest + p.nature.diligent * 0.5 < 0.62;
             let can = p.car == Some(from)
+                && !self.has_body(id)
                 && !p.car_broken
                 && p.jailed_until <= self.now
                 && !matches!(plan.act, Act::Heal | Act::Burgle);

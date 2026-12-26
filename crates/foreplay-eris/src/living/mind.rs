@@ -260,7 +260,7 @@ impl World {
                         Some(d),
                         45 * MINUTE,
                         &[Why::Hungry],
-                        &[habit(t.eat_out, d)],
+                        &[habit(t.eat_out, d), (f.outdoors, self.rules.outdoors)],
                     );
                 }
             }
@@ -636,7 +636,10 @@ impl World {
                     park,
                     70 * MINUTE,
                     &[Why::Bored],
-                    &[habit(t.park, park.unwrap_or(0))],
+                    &[
+                        habit(t.park, park.unwrap_or(0)),
+                        (f.outdoors, self.rules.outdoors),
+                    ],
                 );
                 let dawn = if (5.0..9.0).contains(&h) || (17.0..20.0).contains(&h) {
                     1.0

@@ -411,6 +411,12 @@ struct Yard<'a> {
     marks: Vec<Mark>,
 }
 
+impl<'a> Yard<'a> {
+    fn new(s: &'a HouseSpec) -> Self {
+        Self { s, m: BuildingModel::default(), r: Rng::new(s.seed), front: Vec::new(), kept: HashMap::new(), marks: Vec::new() }
+    }
+}
+
 fn q(x: f64) -> i64 {
     (x * 200.0).round() as i64
 }
@@ -663,7 +669,7 @@ fn wedge(a: [f64; 2], r: f64, t: f64, z: f64) -> PieceMesh {
 /// Builds one.
 #[must_use]
 pub fn house(s: &HouseSpec) -> House {
-    let mut y = Yard { s, m: BuildingModel::default(), r: Rng::new(s.seed), front: Vec::new(), kept: HashMap::new(), marks: Vec::new() };
+    let mut y = Yard::new(s);
     let (hw, hd) = (s.wide * 0.5, s.deep * 0.5);
     let (eave, top) = (s.eave(), s.top());
     let foot = [v2(-hw, -hd), v2(hw, -hd), v2(hw, hd), v2(-hw, hd)];
@@ -730,6 +736,13 @@ pub fn house(s: &HouseSpec) -> House {
     }
     let inner = [v3(-hw + THICK - 0.02, -s.sunk - 1.0, -hd + THICK - 0.02), v3(hw - THICK + 0.02, eave - 0.3, hd - THICK + 0.02 - deep)];
     House { model: y.m, openings, marks: y.marks, roofs, eave, top, inner }
+}
+
+/// The openings of the front of [`house`], without building the rest: where somebody goes in.
+/// Metres along the front from its middle; over arches the front stands [`ARCADE`] back.
+#[must_use]
+pub fn front(s: &HouseSpec) -> Vec<Opening> {
+    plan_front(&mut Yard::new(s))
 }
 
 /// The openings of the front: a door, shop windows or windows, and rows of windows above.

@@ -152,7 +152,33 @@ for id in world.near(player, 300.0) {
 - **Your own map:** fill a `Land` with `road` and `place`, call `finish`, then `World::empty`.
 - **Your own cars (Miss Daisy):** `Car::controls` gives pedals and wheel in the shape of `foreplay_physics::vehicle::VehicleInput`; give the real movement back with `Street::put`.
 - **The player in the road:** set `street.player`. Drivers stop, honk, lose patience and go round.
+- **Somebody with a body of their own** (a walker you draw and move): `world.embody(id)`. Eris says where to with
+  `world.walks_to(id)`, and the life waits until you call `world.there(id)`. Sitting down, talking
+  and going in at a door are then the body's business. `rules.outdoors = 1.0` makes people eat and
+  sit outside more, where the player can see them.
 - **What happened:** `world.tell()`, `world.life_of(id)`, `world.book.stories(n)`, `world.book.back(event)`.
+
+### Fernbank Island: a town you can watch
+
+`foreplay-showcase`, `play/lives.rs` (plugin `town-lives`): about 80 people live in 58 real houses of the hill
+town. Eight of them have a body. They find their way round houses, walls and pots (`play/footpaths.rs`), leave by their own front door, walk to work, sit down at a
+café table with a coffee, talk with somebody they know, meet whom they love, and go home to sleep.
+A day takes an hour. The town is ready in a third of a second. The test `a_day_in_the_hill_town` lives a whole day
+with the pots, lamps and trees of the island in the way and prints what everybody did and why:
+
+```
+ 7.24 h  Kenji: hungry: eating out at the Lemon Tree
+ 7.61 h  Tunde: wants a change: sitting outside in the plaza
+11.82 h  Leander: on duty: on patrol at the bar on the plaza
+18.14 h  Leander: in love: out with Luz Adeyemi at the bar on the plaza
+```
+
+Not there yet: rooms (whoever is inside a house is not drawn), and bodies for the other 72.
+
+```
+cargo test --release -p foreplay-showcase --lib a_day_in_the_hill_town -- --nocapture
+FP_WATCH_LIFE="cafe table,2.8,35;chat,2.9,75" suprasurfer_island --play --spawn bar --time 08:30
+```
 
 ## How it works
 

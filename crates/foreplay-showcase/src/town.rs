@@ -703,16 +703,19 @@ fn make_style(rng: &mut Rng, annex_of: Option<&Style>) -> Style {
     }
 }
 
-/// A house from the shelf: `data/riviera.json` says which builder a kind of house comes from, this
-/// says where it stands, how big it is and which of its sides are free. Plants, washing and
-/// machines are hung on it afterwards.
-fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
-    let mut rng = Rng::new(l.seed);
+/// How a house stands on its lot.
+struct Footing {
+    role: &'static str,
+    lot: crate::riviera::Lot,
+    /// Height of its floor, and of the foot of its walls.
+    y_f: f32,
+    y_base: f32,
+}
+
+fn footing(lay: &Layout, plan: &TownPlan, l: &HLot) -> Footing {
     let fr = Fr::new(Vec3::new(l.c.x, 0.0, l.c.y), l.fwd);
     let (hw, hd) = (0.5 * l.w, 0.5 * l.d);
     let expo = exposure(plan, l);
-    let st = make_style_var(&mut rng, None, l.var);
-    let is_stone = st.is_stone;
     let cyc = l.var == HouseVariant::Cyclades;
 
     // ground
@@ -739,7 +742,49 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
         HouseVariant::Arcade => "harbour.arcade",
         HouseVariant::Cyclades => "white.house",
     };
-    let h = crate::riviera::house(role, l.seed, &crate::riviera::Lot { wide: l.w, deep: l.d, floors: l.floors.max(1), sunk: y_f - y_base, open: expo, annex: l.annex, stair });
+    let lot = crate::riviera::Lot { wide: l.w, deep: l.d, floors: l.floors.max(1), sunk: y_f - y_base, open: expo, annex: l.annex, stair };
+    Footing { role, lot, y_f, y_base }
+}
+
+/// The front door of a house of the hill town.
+#[derive(Clone, Copy, Debug)]
+pub struct FrontDoor {
+    /// Middle of the threshold, on the face of the wall.
+    pub at: Vec3,
+    /// Out of the door, on the ground plane.
+    pub out: Vec2,
+    pub wide: f32,
+    pub floors: u32,
+    /// Floor of the whole house, square metres on one storey.
+    pub floor: f32,
+}
+
+/// Every front door, in the order of the houses; sheds have none.
+pub fn front_doors(lay: &Layout) -> Vec<FrontDoor> {
+    let plan = plan_town(lay);
+    let door = |l: &HLot| {
+        let f = footing(lay, &plan, l);
+        let o = crate::riviera::front(f.role, l.seed, &f.lot).into_iter().find(|o| o.kind == Hole::Door)?;
+        let fr = Fr::new(Vec3::new(l.c.x, 0.0, l.c.y), l.fwd);
+        let x = 0.5 * (o.x[0] + o.x[1]) as f32;
+        Some(FrontDoor { at: fr.p(x, f.y_f, 0.5 * l.d), out: l.fwd, wide: (o.x[1] - o.x[0]) as f32, floors: l.floors.max(1), floor: l.w * l.d })
+    };
+    plan.lots.iter().filter_map(door).collect()
+}
+
+/// A house from the shelf: `data/riviera.json` says which builder a kind of house comes from, this
+/// says where it stands, how big it is and which of its sides are free. Plants, washing and
+/// machines are hung on it afterwards.
+fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
+    let mut rng = Rng::new(l.seed);
+    let fr = Fr::new(Vec3::new(l.c.x, 0.0, l.c.y), l.fwd);
+    let (hw, hd) = (0.5 * l.w, 0.5 * l.d);
+    let st = make_style_var(&mut rng, None, l.var);
+    let is_stone = st.is_stone;
+    let cyc = l.var == HouseVariant::Cyclades;
+    let Footing { role, lot, y_f, y_base } = footing(lay, plan, l);
+    let expo = lot.open;
+    let h = crate::riviera::house(role, l.seed, &lot);
     let look = crate::riviera::Look { wall: st.wall, stone: st.stone.color, shutter: st.shutter.color, door: st.door.color, frame: st.frame.color, glass: st.glass.color, cloth: *rng.pick(&AWNINGS), tile: jitter(&mut rng, [0.95, 0.88, 0.82], 0.12, 0.05) };
     let at = fr.p(0.0, y_f, 0.0);
     let yaw = fr.z.x.atan2(fr.z.z);
@@ -989,6 +1034,35 @@ pub fn plaza_furniture(lay: &Layout) -> Vec<(Vec3, f32)> {
     all
 }
 
+/// Where somebody can sit on the plaza: place on the ground, and the way they look.
+#[derive(Clone, Debug, Default)]
+pub struct PlazaSeats {
+    /// For each of the two cafés its tables: middle, and the chairs from there.
+    pub cafes: Vec<Vec<(Vec3, Vec<(Vec3, f32)>)>>,
+    /// Stone benches for two.
+    pub benches: Vec<(Vec3, f32)>,
+}
+
+pub fn plaza_seats(lay: &Layout) -> PlazaSeats {
+    let mut seats = PlazaSeats::default();
+    let mut sector = usize::MAX;
+    for (si, what) in plaza_dressing(lay) {
+        match what {
+            Dressing::Table(at, seed) => {
+                if sector != si {
+                    sector = si;
+                    seats.cafes.push(Vec::new());
+                }
+                let chairs = crate::riviera::cafe_chairs("cafe.shaded", seed, at, table_yaw(seed));
+                seats.cafes.last_mut().expect("just pushed").push((at, chairs));
+            }
+            Dressing::Bench(at, yaw) => seats.benches.push((at, yaw)),
+            _ => {}
+        }
+    }
+    seats
+}
+
 /// Café tables stand about this far from the middle of the plaza.
 const TABLES_AT: f32 = 14.6;
 
@@ -1035,13 +1109,20 @@ fn plaza_sectors(lay: &Layout) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
     (free, cafes)
 }
 
-fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
+/// One thing on the plaza.
+enum Dressing {
+    /// A café table under a parasol, by its seed.
+    Table(Vec3, u64),
+    Bench(Vec3, f32),
+    Life(Anchor),
+    Lamp(Instance),
+}
+
+/// All that stands about on the plaza, with the number of its sector between two streets.
+fn plaza_dressing(lay: &Layout) -> Vec<(usize, Dressing)> {
     let t = &lay.town;
     let pc = t.plaza;
     let y = pc.y;
-    let m = &mut c.opaque;
-    crate::riviera::place(m, &mut c.glass, "town.fountain", Vec3::new(pc.x, y, pc.z), 0.0);
-
     // sectors between radial entrances
     let p2 = v2(pc);
     let mut angs: Vec<f32> = t
@@ -1071,7 +1152,7 @@ fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
     let mut order: Vec<usize> = (0..sectors.len()).collect();
     order.sort_by(|a, b| ang_dist(sectors[*b].0, ch_a).total_cmp(&ang_dist(sectors[*a].0, ch_a)));
     let cafe_secs = [order[0], order[1]];
-    let mut lamps = Vec::new();
+    let mut out = Vec::new();
     for (si, (mid, width)) in sectors.iter().enumerate() {
         if ang_dist(*mid, ch_a) < 0.45 {
             continue;
@@ -1084,36 +1165,60 @@ fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
                 let a = table_angle(*mid, *width, k);
                 let r = TABLES_AT + rng.range(-0.4, 0.4);
                 let p = p2 + Vec2::new(a.cos(), a.sin()) * r;
-                cafe_table_at(m, Vec3::new(p.x, y, p.y), rng.next_u64(), true);
+                out.push((si, Dressing::Table(Vec3::new(p.x, y, p.y), rng.next_u64())));
             }
             // lemon trees in big pots and geraniums framing the terrace
             for s in [-1.0f32, 1.0] {
                 let a = mid + s * (width * 0.22).min(0.25) * 1.9;
                 let q = p2 + Vec2::new(a.cos(), a.sin()) * (t.plaza_radius - 1.4);
-                life.push(Anchor::new(Kind::BigPot, Vec3::new(q.x, y, q.y), Vec3::new(-a.cos(), 0.0, -a.sin()), Vec3::ONE, rng.next_u64()));
+                out.push((si, Dressing::Life(Anchor::new(Kind::BigPot, Vec3::new(q.x, y, q.y), Vec3::new(-a.cos(), 0.0, -a.sin()), Vec3::ONE, rng.next_u64()))));
             }
         } else {
             let p = p2 + dir * 11.5;
-            crate::riviera::prop(m, "square.bench", &[], si as u64, Vec3::new(p.x, y, p.y), (-dir.x).atan2(-dir.y));
+            out.push((si, Dressing::Bench(Vec3::new(p.x, y, p.y), (-dir.x).atan2(-dir.y))));
             // potted olive / lemon trees either side of the bench, at the rim
             for s in [-1.0f32, 1.0] {
                 let a = mid + s * (width * 0.2).min(0.22);
                 let q = p2 + Vec2::new(a.cos(), a.sin()) * (t.plaza_radius - 1.2);
                 let kind = if rng.f() < 0.5 { Kind::BigPot } else { Kind::Terrace };
-                life.push(Anchor::new(kind, Vec3::new(q.x, y, q.y), Vec3::new(-a.cos(), 0.0, -a.sin()), Vec3::ONE, rng.next_u64()));
+                out.push((si, Dressing::Life(Anchor::new(kind, Vec3::new(q.x, y, q.y), Vec3::new(-a.cos(), 0.0, -a.sin()), Vec3::ONE, rng.next_u64()))));
             }
         }
         let la = mid + width * 0.32;
         let lp = p2 + Vec2::new(la.cos(), la.sin()) * (t.plaza_radius - 1.6);
-        lamps.push(Instance::new(Vec3::new(lp.x, y - 0.05, lp.y), rng.range(0.0, TAU), 1.0));
+        out.push((si, Dressing::Lamp(Instance::new(Vec3::new(lp.x, y - 0.05, lp.y), rng.range(0.0, TAU), 1.0))));
+    }
+    out
+}
+
+fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
+    let t = &lay.town;
+    let pc = t.plaza;
+    let y = pc.y;
+    let m = &mut c.opaque;
+    crate::riviera::place(m, &mut c.glass, "town.fountain", Vec3::new(pc.x, y, pc.z), 0.0);
+
+    let mut lamps = Vec::new();
+    for (si, what) in plaza_dressing(lay) {
+        match what {
+            Dressing::Table(at, seed) => cafe_table_at(m, at, seed, true),
+            Dressing::Bench(at, yaw) => crate::riviera::prop(m, "square.bench", &[], si as u64, at, yaw),
+            Dressing::Life(a) => life.push(a),
+            Dressing::Lamp(l) => lamps.push(l),
+        }
     }
     c.instanced.push(InstancedSet { name: "town_plaza_lamp".into(), mesh: lamp_proto(), instances: lamps, casts_shadow: true, ..InstancedSet::default() });
+}
+
+/// How far a table is turned.
+fn table_yaw(seed: u64) -> f32 {
+    (seed >> 8) as f32 % TAU
 }
 
 /// A café table with its chairs (and a parasol).
 pub(crate) fn cafe_table_at(m: &mut Mesh, p: Vec3, seed: u64, umbrella: bool) {
     let role = if umbrella { "cafe.shaded" } else { "cafe.table" };
-    crate::riviera::prop(m, role, &[], seed, p, (seed >> 8) as f32 % TAU);
+    crate::riviera::prop(m, role, &[], seed, p, table_yaw(seed));
 }
 
 // ============================================================================
@@ -1502,6 +1607,28 @@ mod tests {
     fn content() -> &'static Content {
         static C: OnceLock<Content> = OnceLock::new();
         C.get_or_init(|| build(lay()))
+    }
+
+    /// A front door is where the house itself has it, on ground somebody can stand on.
+    #[test]
+    fn front_doors_are_where_the_houses_have_them() {
+        let lay = lay();
+        let plan = plan_town(lay);
+        let doors = front_doors(lay);
+        let homes: Vec<&HLot> = plan.lots.iter().filter(|l| !l.annex).collect();
+        assert!(doors.len() * 100 > homes.len() * 95, "{} doors for {} houses", doors.len(), homes.len());
+        for l in homes.iter().step_by(23) {
+            let f = footing(lay, &plan, l);
+            let whole = crate::riviera::house(f.role, l.seed, &f.lot);
+            assert_eq!(whole.openings, crate::riviera::front(f.role, l.seed, &f.lot));
+        }
+        // On a steep plot steps lead up to the door.
+        let level = |d: &&FrontDoor| {
+            let q = d.at + 0.8 * Vec3::new(d.out.x, 0.0, d.out.y);
+            (lay.h(q.x, q.z) - d.at.y).abs() < 0.9
+        };
+        let n = doors.iter().filter(level).count();
+        assert!(n * 10 > doors.len() * 8, "{n} of {} doors are at the street", doors.len());
     }
 
     /// Trees count at their furthest step: few are near at once, and `trees` budgets every step.

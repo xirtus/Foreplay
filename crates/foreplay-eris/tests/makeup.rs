@@ -13,7 +13,9 @@ fn towns(seeds: std::ops::Range<u64>, homes: usize) -> impl Iterator<Item = Worl
 }
 
 fn people(w: &World) -> Vec<Id> {
-    (0..w.beings.len() as Id).filter(|&i| w.is_person(i) && w.beings[i as usize].alive).collect()
+    (0..w.beings.len() as Id)
+        .filter(|&i| w.is_person(i) && w.beings[i as usize].alive)
+        .collect()
 }
 
 #[test]
@@ -32,7 +34,10 @@ fn women_wear_it_as_often_as_they_say() {
                     let act = w.beings[id as usize].act;
                     let m = w.made_up(id, false);
                     if let Some(m) = m {
-                        assert!((0.5..1.4).contains(&m.strength) && (0.0..=1.0).contains(&m.worn), "{m:?}");
+                        assert!(
+                            (0.5..1.4).contains(&m.strength) && (0.0..=1.0).contains(&m.worn),
+                            "{m:?}"
+                        );
                         assert!(!w.made_up_for(&m).is_empty());
                         assert_ne!(act, Act::Sleep);
                         assert!(LOOKS.contains(&m.style), "{}", m.style);
@@ -41,7 +46,8 @@ fn women_wear_it_as_often_as_they_say() {
                             *e = (day, e.1 + 1);
                             *looks.entry(m.style).or_default() += 1;
                             let k = format!("{:?}", m.why);
-                            *why.entry(k.split('(').next().unwrap_or("").to_string()).or_default() += 1;
+                            *why.entry(k.split('(').next().unwrap_or("").to_string())
+                                .or_default() += 1;
                         }
                     }
                     let k = match act {
@@ -76,7 +82,12 @@ fn women_wear_it_as_often_as_they_say() {
         if n < 50.0 {
             continue;
         }
-        println!("{n} women, ever {:.2} (at most {:.2}), a day {:.2}", ever / n, 1.0 - never, d / n);
+        println!(
+            "{n} women, ever {:.2} (at most {:.2}), a day {:.2}",
+            ever / n,
+            1.0 - never,
+            d / n
+        );
         // Nobody who never wears it does, but some who do had no reason in three weeks.
         assert!(ever / n < 1.0 - never + 0.06, "{never}");
         assert!(ever / n > (1.0 - never) * 0.5, "{never}");
@@ -90,7 +101,10 @@ fn women_wear_it_as_often_as_they_say() {
         assert!(*n < 40 || (0.45..0.80).contains(&s), "{k} {s}");
     }
     assert!(looks.len() >= 12, "{looks:?}");
-    assert!(looks["Goth"] * 12 < looks.values().sum::<u32>(), "{looks:?}");
+    assert!(
+        looks["Goth"] * 12 < looks.values().sum::<u32>(),
+        "{looks:?}"
+    );
 }
 
 #[test]
@@ -100,7 +114,11 @@ fn hardly_any_man_wears_it() {
         let mut yes = std::collections::BTreeSet::new();
         for _ in 0..10 * 24 {
             w.advance(HOUR);
-            yes.extend(people(&w).into_iter().filter(|&i| w.made_up(i, true).is_some()));
+            yes.extend(
+                people(&w)
+                    .into_iter()
+                    .filter(|&i| w.made_up(i, true).is_some()),
+            );
         }
         men += people(&w).len();
         ever += yes.len();
@@ -127,7 +145,9 @@ fn it_is_for_adults_and_only_looks() {
             }
         }
     }
-    let id = people(&b).into_iter().find(|&i| b.made_up(i, false).is_some());
+    let id = people(&b)
+        .into_iter()
+        .find(|&i| b.made_up(i, false).is_some());
     if let Some(id) = id {
         b.who_mut(id).age = 17;
         assert_eq!(b.made_up(id, false), None);

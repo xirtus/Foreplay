@@ -540,7 +540,11 @@ impl City {
                     to: b.trip.as_ref().map_or(at, |t| t.to),
                     feels: w.feels(id),
                     made_up: [false, true].map(|man| w.made_up(id, man)),
-                    nature: if w.is_person(id) { w.who(id).nature } else { Nature5::default() },
+                    nature: if w.is_person(id) {
+                        w.who(id).nature
+                    } else {
+                        Nature5::default()
+                    },
                 });
             }
         }
