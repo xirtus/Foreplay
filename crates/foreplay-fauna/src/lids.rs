@@ -4,9 +4,11 @@
 //! pupil of the animal.
 
 use crate::coat::{noise, smooth};
-use crate::flesh::{Body, Vertex, field, lie, slope};
+use crate::flesh::{Around, Body, Vertex, field, lie, slope};
 use crate::gait::Pose;
 use crate::jaws::{ALONG, Apart};
+use crate::sight::{Lids, Opening, RING};
+use crate::slits::Own;
 use crate::plan::{Plan, bone, dice};
 use crate::wing::Clay;
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -306,12 +308,50 @@ pub(crate) struct Orbit {
 }
 
 impl Orbit {
-    pub(crate) fn fit(&self, c: &mut Clay) {
-        let r = self.gaze.length();
-        let (at, gaze) = (self.at, self.gaze / r);
+    /// Towards the nose, up, and along the gaze.
+    fn axes(&self) -> [Vec3; 3] {
+        let gaze = self.gaze.normalize();
         let nose = lie(self.nose, gaze);
         let up = gaze.cross(nose);
-        let up = if up.y < 0.0 { -up } else { up };
+        [nose, if up.y < 0.0 { -up } else { up }, gaze]
+    }
+
+    /// How far out its lids leave it open, in eye radii.
+    fn edge(&self, a: f32) -> f32 {
+        if self.oval {
+            let (s, c) = a.sin_cos();
+            1.0 / (c / self.open.x).hypot(s / self.open.y)
+        } else {
+            rim(self.open, a)
+        }
+        .min(0.985)
+    }
+
+    /// Makes the eyes of a grown body move of which this is the left one. In the water all
+    /// that is round the ball may go along with it, `carried` so far, in eye radii;
+    /// some have a `third` lid.
+    pub(crate) fn moves(&self, body: &mut Body, carried: f32, third: bool) -> Lids {
+        let eye = Opening {
+            head: usize::from(self.bone),
+            // Sheets are laid in millimetres.
+            at: self.at * 0.001,
+            axes: self.axes(),
+            radius: self.gaze.length() * 0.001,
+            edge: &|a| self.edge(a),
+            lie: 1.06,
+            // The coarse hide beyond the ring stays where it is.
+            gives: 0.95 * self.reach,
+            parts: RING,
+            carried,
+            third,
+        };
+        Lids::put_on(body, &eye)
+    }
+
+    pub(crate) fn fit(&self, c: &mut Clay) {
+        let r = self.gaze.length();
+        let at = self.at;
+        let [nose, up, gaze] = self.axes();
         let place = |p: Vec3| {
             let d = (p - at) / r;
             vec3(d.dot(nose), d.dot(up), d.dot(gaze))
@@ -338,15 +378,7 @@ impl Orbit {
             }
             (bow.map_or(0.6, |b| b.at(q)), sum / all)
         };
-        let edge = |a: f32| {
-            if self.oval {
-                let (s, c) = a.sin_cos();
-                1.0 / (c / self.open.x).hypot(s / self.open.y)
-            } else {
-                rim(self.open, a)
-            }
-            .min(0.985)
-        };
+        let edge = |a: f32| self.edge(a);
         let level = |q: Vec2| {
             let [_, x, y, xx, xy, yy] = bow.map_or([0.0; 6], |b| b.0);
             let (x, y) = (x + 2.0 * xx * q.x + xy * q.y, y + xy * q.x + 2.0 * yy * q.y);
@@ -531,6 +563,9 @@ pub(crate) fn rim(half: Vec2, a: f32) -> f32 {
 impl Plan {
     /// Towards the nose, up, and along the gaze of one eye.
     pub(crate) fn eye_axes(&self, side: f32) -> [Vec3; 3] {
+        if let Some(own) = Own::of(self) {
+            return own.axes(side);
+        }
         let gaze = self.look_way(side);
         let b = self.bones[bone::HEAD];
         let nose = lie((b.tail - b.head).normalize(), gaze);
@@ -907,6 +942,7 @@ impl Plan {
             indices: first..body.indices.len(),
         });
 
+        let around = Around::new(&self.flesh, at, 5.0 * r, 2.0 * r);
         // The lid: out of the eye over its wet rim, then back onto the head.
         let place = |a: f32, v: f32| {
             let edge = slit.rim(a);
@@ -918,10 +954,11 @@ impl Plan {
             let base = at + round(a) * r * ((1.0 + slit.thick) * edge.sin() + reach(a) * s);
             // Where the skin of the head is, straight out from there.
             let mut skin = base + gaze * r;
+            let around = around.closer(skin, r);
             // It takes longer to find on a brow as steep as a boar's.
             for _ in 0..if self.name == "boar" { 48 } else { 10 } {
-                let lean = slope(&self.flesh, skin).dot(gaze).max(0.35);
-                skin -= gaze * field(&self.flesh, skin) / lean;
+                let lean = around.slope(skin).dot(gaze).max(0.35);
+                skin -= gaze * around.field(skin) / lean;
             }
             let far = (skin - base).dot(gaze) - hollow(skin)
                 + lift(skin)
@@ -954,7 +991,7 @@ impl Plan {
             };
             let s = (v - RIM) / (1.0 - RIM);
             // Further out it takes the light just as the head under it does.
-            let under = slope(&self.flesh, pos).normalize_or(normal);
+            let under = around.slope(pos).normalize_or(normal);
             let normal = normal
                 .lerp(under, smooth(0.40, 0.75, s))
                 .normalize_or(normal);
@@ -1181,6 +1218,9 @@ impl Plan {
 
     /// How far apart its lids are, all along the slit.
     pub(crate) fn apart(&self) -> Apart {
+        if let Some(own) = Own::of(self) {
+            return own.apart(self);
+        }
         let slit = self.slit();
         let mut apart = [[0.0f32; 2]; ALONG];
         let edge = |i: usize| {
@@ -1568,7 +1608,7 @@ impl Plan {
                 fold: 0.12,
                 ..round
             },
-            (AnimalEye::Tiger, _) => Slit {
+            (AnimalEye::Tiger | AnimalEye::WhiteTiger, _) => Slit {
                 up: 0.50,
                 low: 0.64,
                 ends: [1.36, 1.12],

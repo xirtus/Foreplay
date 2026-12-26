@@ -10,6 +10,7 @@ use crate::flesh::{Body, Vertex};
 use crate::gait::{Effort, Pose};
 use crate::lids::Eyeball;
 use crate::seal::{Coat, Kind, Paddle, Posture, dots};
+use crate::sight::{FAR, Lids, MAMMAL, Opening};
 use crate::shape::{luck as chance, nets};
 use crate::swim::{Stroke, Swimmer};
 use crate::wing::{Clay, Held};
@@ -118,6 +119,11 @@ impl Frame {
     /// Its body, stretched out, some 80,000 triangles.
     #[must_use]
     pub fn grow(&self, coat: &Coat) -> Body {
+        self.grown(coat, false)
+    }
+
+    /// With finer skin round the eyes, some 30,000 triangles more, or without.
+    fn grown(&self, coat: &Coat, close: bool) -> Body {
         let kind = &self.kind;
         let plan = &self.plan;
         let size = self.long / 1.5;
@@ -144,6 +150,14 @@ impl Frame {
         let far = |p: Vec3| plan.far(p);
         let coarse = 0.0135 * size;
         let mut skins = vec![(nets(low, high, 0.0040 * size, &far), 0)];
+        // Lids that move need an edge of their own.
+        let half = Vec3::splat(kind.sight.ball * 1.5 * kind.mm + 0.006 * size);
+        let lidded = [-1.0f32, 1.0].map(|s| kind.sight.at * kind.mm * vec3(1.0, 1.0, s)).into_iter().filter(|_| close);
+        let near_eye = |p: Vec3, less: f32| lidded.clone().any(|at| (half - less - (p - at).abs()).min_element() > 0.0);
+        let fine = kind.sight.open.min_element() / 10.0 * kind.mm;
+        for at in lidded.clone() {
+            skins.push((nets(at - half, at + half, fine, &far), 3));
+        }
         let end = self.long + kind.hind.long * 0.6;
         let wide = kind
             .trunk
@@ -209,6 +223,7 @@ impl Frame {
                 let all = |f: &dyn Fn(Vec3) -> bool| t.iter().all(|&i| f(skin.p[i]));
                 let hidden = *which == 1
                     && (all(&|p| in_face(p, 0.6 * coarse)) || all(&|p| in_oar(p, 0.5 * coarse)));
+                let hidden = hidden || *which == 0 && all(&|p| near_eye(p, 1.5 * fine));
                 if !hidden {
                     c.body.indices.extend(t.map(|i| first + i as u32));
                 }
@@ -244,6 +259,29 @@ impl Frame {
         }
         c.body.rest.clone_from(&self.rest);
         c.body
+    }
+
+    /// The same with eyes that look about and shut.
+    #[must_use]
+    pub fn grow_seeing(&self, coat: &Coat) -> (Body, Lids) {
+        let mut body = self.grown(coat, true);
+        let (sight, mm) = (&self.kind.sight, self.kind.mm);
+        // Its left one.
+        let left = vec3(1.0, 1.0, -1.0);
+        let eye = Opening {
+            head: 7,
+            at: self.set(sight.at * mm * left),
+            axes: sight.axes().map(|a| turned(a * left)),
+            radius: sight.ball * mm,
+            edge: &|a| sight.rim(a),
+            lie: 1.0 + sight.lid / sight.ball,
+            gives: FAR[1],
+            parts: MAMMAL,
+            carried: 0.0,
+            third: false,
+        };
+        let lids = Lids::put_on(&mut body, &eye);
+        (body, lids)
     }
 
     fn claws(&self, c: &mut Clay) {

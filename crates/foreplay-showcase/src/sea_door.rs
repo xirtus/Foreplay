@@ -37,7 +37,7 @@ impl SeaDoor {
     /// `inner`: how far behind the spur's end the passage stops.
     pub fn new(lay: &Layout, inner: f32) -> Self {
         let (hub, spur) = Self::spur(lay);
-        let ahead = (hub - AT).normalize();
+        let ahead = (hub - AT).normalize_or(Vec2::X);
         let end = spur - ahead * inner;
         let foot = AT + ahead * FOOT as f32;
         let y = FLOOR - DOWN as f32;
@@ -82,9 +82,17 @@ impl SeaDoor {
         (0..35).map(|k| self.at((k % 7) as f32 * 2.9 - 8.7, (k / 7) as f32 * 3.2 - 7.0))
     }
 
+    /// A map whose tunnel has no spur has no such rooms.
+    pub fn is_on(lay: &Layout) -> bool {
+        !lay.tunnel.spur.is_empty()
+    }
+
     /// The rooms below the sea for the shaders: `way_exit`, how far a ray from `o` stays in them
     /// and the spur, and `way_in`, whether a place lies in the stair or the passage.
     pub fn wgsl(lay: &Layout) -> String {
+        if !Self::is_on(lay) {
+            return "fn way_exit(ro: vec3f, rd: vec3f, start: f32) -> f32 { return start; }\nfn way_in(p: vec3f) -> bool { return false; }\n".to_owned();
+        }
         let door = Self::new(lay, 0.0);
         let (hub, spur) = Self::spur(lay);
         let far = |p: Vec2| (p - AT).dot(door.ahead);

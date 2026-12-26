@@ -55,12 +55,16 @@ impl Sight {
         let [nose, up, gaze] = self.axes();
         let (x, y) = (e.dot(nose), e.dot(up));
         let wide = x.hypot(y).atan2(e.dot(gaze));
+        wide / self.rim(y.atan2(x)).asin()
+    }
+
+    /// Where that edge is, in radii of the ball: 0 is towards the nose, a quarter turn is up.
+    pub(crate) fn rim(&self, a: f32) -> f32 {
         // The corner at the nose is drawn out and a little lower.
-        let a = y.atan2(x);
         let a = a + 0.12 * a.cos().max(0.0).powi(3);
         let high = if a > 0.0 { self.open.y } else { self.open.z };
         let edge = (a.cos().abs() / self.open.x).powf(1.75) + (a.sin().abs() / high).powf(1.75);
-        wide / (edge.powf(-1.0 / 1.75) / self.ball).asin()
+        edge.powf(-1.0 / 1.75) / self.ball
     }
 
     /// The lids round the ball on the skin `d` of the head, both in mm.
@@ -88,7 +92,7 @@ impl Sight {
         d += rings * 0.35 * bell(out - 1.95, 0.12) * (1.0 - high);
         d += rings * 0.16 * (out * 21.0).sin() * smooth(1.6, 1.9, out) * smooth(3.3, 2.3, out);
         // A soft round edge that lies on the ball.
-        let slit = ((out - 1.0) * self.open.y * 0.92).max((shell - 4.0) * k);
+        let slit = ((out - 1.0) * self.open.y * 0.92).max((shell - 9.0) * k);
         d = cut(d, slit, 1.7 * k);
         d.max(self.ball + 0.05 - far)
     }

@@ -53,6 +53,11 @@ impl Stacker {
             (what - d * ahead, d.x.atan2(d.y))
         });
         match self.step {
+            // Bent over it with the hands on it: down round it from there, in one go.
+            Step::Fetch if self.t == 0.0 && you.me.pushes().is_some() && (to.0 - at).length() < 0.25 => {
+                you.me.order(Order::Lift);
+                self.begin(Step::Lift);
+            }
             Step::Fetch if self.t == 0.0 => you.me.order(Order::Rise),
             Step::Fetch if you.me.free() && there(you, to) => {
                 you.me.order(Order::Lift);

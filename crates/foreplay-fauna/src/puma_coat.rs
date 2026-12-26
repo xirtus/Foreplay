@@ -126,9 +126,9 @@ impl Skin {
         hair += chin * 5.0 * smooth(-22.0, -48.0, m.z);
         let [lips, groove, under] = crate::lion_coat::mouth(crate::cat_coat::Cat::Puma, m, p.w, nose, 52.0);
         // The line is lost in the hair to both sides, and the rim is thin.
-        let lips = lips * (1.0 - 0.80 * smooth(3.0, 18.0, m.x + 3.0 * p.w));
+        let lips = lips * (1.0 - 0.45 * smooth(6.0, 24.0, m.x + 3.0 * p.w));
         let under = under * smooth(-4.5, -1.5, nose + 0.6 * p.w);
-        hair += 3.5 * smooth(20.0, 8.0, m.z) * smooth(-14.0, -4.0, m.z) * smooth(8.0, 18.0, m.x) * smooth(-60.0, -40.0, m.y);
+        hair += 1.5 * smooth(20.0, 8.0, m.z) * smooth(-14.0, -4.0, m.z) * smooth(8.0, 18.0, m.x) * smooth(-60.0, -40.0, m.y);
         blend(&mut c, BLACK * 0.4, lips);
         blend(&mut c, BLACK * 0.5, under);
         hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips).max(under);
