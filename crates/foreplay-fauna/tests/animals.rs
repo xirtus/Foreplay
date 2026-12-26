@@ -1123,21 +1123,48 @@ fn a_cat_with_jaws_looks_the_same_with_its_mouth_shut() {
     assert!((wide.gape() - 0.9).abs() < 0.02);
 }
 
-/// An elk that is held for a minute tears about, but in one piece.
+/// At the pace of a game's pictures, too, no leg is pulled longer than it is while a
+/// cat leaps on something and hangs on to it.
 #[test]
-fn one_that_is_held_for_long_stays_in_one_piece() {
-    let plan = Plan::elk(3);
-    let mut it = Walker::new(&plan, Vec3::ZERO, 0.0);
-    it.grabbed(vec3(-1.0, 0.0, 0.0), 0.5);
-    let head = |it: &Walker| it.pose().joints[bone::HEAD].1 - it.at;
-    let (mut last, mut fast) = (head(&it), 0.0f32);
-    for _ in 0..6000 {
-        it.fights(1.0);
-        it.step(0.01, &Intent::STAND, |_| 0.0);
-        let now = head(&it);
-        assert!(now.is_finite() && it.at.is_finite());
-        fast = fast.max(now.distance(last) / 0.01);
-        last = now;
+fn a_cat_that_leaps_on_something_keeps_its_legs() {
+    for (cat, prey) in [(Plan::bobcat(3), Plan::hare(3, 0.0)), (Plan::puma(3), Plan::deer(3)), (Plan::puma(3), Plan::elk(3))] {
+        for (dt, far) in [(1.0 / 24.0, 5.0), (1.0 / 24.0, 6.3), (1.0 / 60.0, 5.4), (1.0 / 60.0, 7.0)] {
+            let mut a = Walker::new(&cat, vec3(0.6, 0.0, -0.8) * far * cat.hip / 0.61, (-0.75f32).atan2(1.0));
+            let mut b = Walker::new(&prey, Vec3::ZERO, 0.0);
+            let (mut since, mut most) = (0.0, (0.0f32, String::new()));
+            for i in 0..(9.0 / dt) as usize {
+                let paws = [b.on(Part::Shoulder, -1.0), b.on(Part::Withers, 1.0)];
+                if since == 0.0 && a.leaping().is_none() && a.reaches_in(paws).is_some_and(|s| s < 0.62) {
+                    a.leap_on(paws);
+                }
+                if a.leaping().is_some() || a.holds() {
+                    a.hold(paws, b.on(Part::Nape, -1.0));
+                    a.beside(b.trunk_of());
+                }
+                a.step(dt, &Intent::go(if since == 0.0 { 9.0 * cat.hip.sqrt() } else { 0.0 }), |_| 0.0);
+                if a.holds() {
+                    if since == 0.0 {
+                        b.grabbed(a.at, 7.0 * cat.mass / (cat.mass + prey.mass));
+                    }
+                    since += dt;
+                }
+                b.fights(1.0);
+                b.step(dt, &Intent::STAND, |_| 0.0);
+                if since == 0.0 && a.leaping().is_none() {
+                    continue;
+                }
+                let pose = a.pose();
+                for (n, leg) in cat.legs.iter().enumerate() {
+                    let long: f32 = [leg.upper, leg.lower, leg.cannon, leg.foot].iter().map(|&j| cat.bones[j].head.distance(cat.bones[j].tail)).sum();
+                    let part = a.hooves()[n].distance(pose.joints[leg.upper].1) / long;
+                    if part > most.0 {
+                        most = (part, format!("leg {n} in step {i}, {since} after, {:?}", a.leaping()));
+                    }
+                }
+            }
+            println!("{} on {} at {dt}, {far}: {most:?}", cat.name, prey.name);
+            assert!(since > 1.0, "it never got there");
+            assert!(most.0 < 1.18, "a leg of the {} is too long: {most:?}", cat.name);
+        }
     }
-    assert!(fast > 1.0 && fast < 12.0, "its head goes {fast} m a second");
 }

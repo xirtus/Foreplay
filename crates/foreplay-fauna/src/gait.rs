@@ -174,6 +174,11 @@ pub struct Walker {
     cocked: f32,
     /// How much its tail swings to keep its balance.
     steers: f32,
+    /// How far a foot stays behind where it should be by now, in hip heights.
+    lags: f32,
+    /// How much it has to do with another one, and how far each foot came along.
+    bound: f32,
+    along: [f32; 4],
     /// How far its jaws are open, in radians, how fast they open, and how far it was
     /// told to.
     gape: [f32; 3],
@@ -338,6 +343,9 @@ impl Walker {
             spots,
             cocked: 0.0,
             steers: 0.0,
+            lags: 0.0,
+            bound: 0.0,
+            along: [0.0; 4],
             gape: [0.0; 3],
             load: None,
             stream: (Vec3::ZERO, Vec3::ZERO),
@@ -486,40 +494,48 @@ impl Walker {
     }
 
     pub fn step(&mut self, dt: f32, want: &Intent, ground: impl Fn(Vec2) -> f32) {
-        // A small one that fights or falls moves too fast for the steps of a game.
+        // Leaps, fights and falls are too fast for the steps of a game, small ones most of all.
         let quick = (0.85 / self.plan.hip).max(1.0).sqrt();
-        let parts = if self.fall.is_some() { (dt * quick / 0.025).ceil().max(1.0) } else { 1.0 };
+        let wild = self.fall.is_some() || self.grip.is_some() || self.leap.is_some();
+        let parts = if wild { (dt * quick / 0.012).ceil().max(1.0) } else { 1.0 };
         for _ in 0..parts as usize {
             self.stride_on(dt / parts, want, &ground);
+            self.reins(dt / parts);
         }
-        self.reins();
     }
 
     /// In a sharp turn, or as it sets off with something heavy, its body may get away
     /// from a foot. No leg gets longer: the foot comes along.
-    fn reins(&mut self) {
-        // What a leap leaves behind finds its place by itself.
-        let lands = self.hush > 0.02 && !self.holds();
-        if self.leap.is_some() || self.fall.is_some_and(|f| f.falls) || lands {
+    fn reins(&mut self, dt: f32) {
+        let busy = self.steers > 0.01 || self.load.is_some() || self.leap.is_some();
+        self.bound = if busy { 1.0 } else { toward(self.bound, 0.0, 1.0, dt) };
+        // On its own way a foot that stands stays where it is, and its toes make up for the rest.
+        if self.fall.is_some_and(|f| f.falls) || self.bound < 0.02 {
+            self.along = [0.0; 4];
             return;
         }
-        // On its own way a foot that stands stays where it is, and its toes make up for the rest.
-        let slack = if self.steers > 0.01 || self.load.is_some() { 1.0 } else { 1.07 };
+        let slack = 1.25 - 0.25 * self.bound;
         let b = &self.plan.bones;
-        let near = self.plan.legs.iter().zip(&self.feet).all(|(leg, f)| {
+        // Quick to say for one that stands on the ground, and not for one that hangs on.
+        let near = self.leap.is_none() && self.grip.is_none() && self.plan.legs.iter().zip(&self.feet).all(|(leg, f)| {
             let top = b[leg.upper].head;
             let p = flat(self.yaw, top.x, top.z) + vec2(self.at.x, self.at.z);
             let long: f32 = [leg.upper, leg.lower, leg.cannon, leg.foot].iter().map(|&k| b[k].head.distance(b[k].tail)).sum();
             vec3(p.x, self.at.y + top.y + self.dip.0, p.y).distance(f.shown()) < 0.88 * long
         });
         if near {
+            self.along = [0.0; 4];
             return;
         }
+        // It hops after the body and does not jump there at once.
+        let most = 3.0 * (9.81 * self.plan.hip).sqrt() * dt;
         let pose = self.pose();
-        for (leg, f) in self.plan.legs.iter().zip(&mut self.feet).filter(|(leg, _)| !leg.sole) {
+        for ((leg, f), along) in self.plan.legs.iter().zip(&mut self.feet).zip(&mut self.along).filter(|((leg, _), _)| !leg.sole) {
             let long: f32 = [leg.upper, leg.lower, leg.cannon, leg.foot].iter().map(|&k| b[k].head.distance(b[k].tail)).sum();
             let off = f.shown() - pose.joints[leg.upper].1;
             let over = off * (1.0 - slack * long / off.length().max(1e-3)).max(0.0);
+            let over = over.clamp_length_max(*along + most);
+            *along = over.length();
             f.toe -= over;
             f.seen.0 -= over;
         }
@@ -625,7 +641,9 @@ impl Walker {
         let moving = self.speed > 0.094 * h;
         let turns = std::mem::replace(&mut self.walks, moving) != moving;
         if moving {
-            self.phase = (self.phase + rate * dt).fract();
+            // Setting off with something in its jaws, it takes quick short steps first.
+            let hastes = if self.load.is_some() { ((self.lags - 0.05) / 0.12).clamp(0.0, 1.2) } else { 0.0 };
+            self.phase = (self.phase + (1.0 + hastes) * rate * dt).fract();
             let even = self.creep * (1.0 - self.gait).max(0.0);
             self.even += (even - self.even).clamp(-1.6 * rate * dt, 1.6 * rate * dt);
         }
@@ -766,6 +784,7 @@ impl Walker {
         let tip = 0.4 + 0.6 * self.between(|g| g.tip);
         let any_up = self.feet.iter().any(|f| f.air.is_some());
         let mut free = !any_up;
+        let (mut lags, way) = (0.0f32, flat(self.yaw, 0.0, 1.0));
         for i in 0..4 {
             let mut home = self.plan.bones[self.plan.legs[i].foot].tail;
             if i >= 2 && matches!(self.plan.skin.wild, Some(crate::wild_coat::Wild::Cat(_))) {
@@ -804,6 +823,10 @@ impl Walker {
                 let left = f.air.map_or(0.0, |s| (1.0 - s) * (1.0 - duty) / rate);
                 let soon = left + 0.5 * duty / rate;
                 land = under(self.speed * soon, soon);
+                if f.air.is_none() {
+                    let gone = vec2(self.at.x - f.toe.x, self.at.z - f.toe.z).dot(way) + home.z;
+                    lags = lags.max(gone - (part - 0.5 * duty) / rate * self.speed);
+                }
             } else if let Some(s) = f.air {
                 f.air = Some(s + dt / (0.37 * h.sqrt())).filter(|&s| s < 1.0);
             } else if free && self.rest.down() == 0.0 && f.toe.distance(land) > 0.05 * h {
@@ -871,6 +894,7 @@ impl Walker {
             f.swing = toward(f.swing, swing, 22.0 * quick, dt);
             self.feet[i] = f;
         }
+        self.lags = lags / h;
     }
 
     /// Head and neck, moved like something with weight.

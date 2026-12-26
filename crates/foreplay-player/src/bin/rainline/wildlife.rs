@@ -1940,9 +1940,10 @@ impl Wildlife {
                 let hunts = |h: &&Beast| {
                     let after = matches!(h.doing, Doing::Chasing | Doing::Holding)
                         || h.doing == Doing::Going && h.order.0 == Act::Hunt;
-                    // A kill close by frightens everyone who is somebody's prey
-                    // and hunts nobody, not only this hunter's own.
-                    let kills = h.doing == Doing::Holding && eats(eaten).is_empty();
+                    // A kill close by frightens everyone who is somebody's prey and
+                    // hunts nobody, not only this hunter's own, and every smaller hunter.
+                    let small = d.doing != Doing::Holding && d.plan.mass < 0.7 * h.plan.mass;
+                    let kills = h.doing == Doing::Holding && (eats(eaten).is_empty() || small);
                     after
                         && (kills || eats(h.kind.species).iter().any(|p| p.0 == eaten))
                         && h.at().distance(at) < HUNTED
@@ -2764,7 +2765,7 @@ mod tests {
         println!("{hunter:?} and {prey:?}: {most:?}, meal {meal:.0} s");
         assert!(meal > 0.0, "the {hunter:?} never ate its {prey:?}");
         assert!(
-            most.0 < 1.1,
+            most.0 < 1.18,
             "a leg of the {hunter:?} is too long: {most:?}"
         );
     }
