@@ -51,6 +51,8 @@ pub struct Body {
     pub muscles: Vec<Muscle>,
     /// Which muscles lie under each vertex of the skin.
     pub(crate) under: Vec<Column>,
+    /// Where each lock grows: the corners of its triangle, and the share of each.
+    pub(crate) roots: Vec<([u32; 3], [f32; 3])>,
     /// The jaw, and how far each vertex of the skin stands up in folds with it wide open.
     pub(crate) folds: Option<(usize, Vec<f32>)>,
     /// The eyes, to draw with `foreplay_eyes`.
@@ -1602,13 +1604,27 @@ impl Body {
             let wide = crate::jaws::wide(pose.joints[bone::HEAD].0.angle_between(pose.joints[*jaw].0));
             by.iter_mut().zip(folds).for_each(|(b, f)| *b += f * wide);
         }
-        let mut at: Vec<Vec3> = all[..by.len()].iter().map(|v| v.0).collect();
+        let was: Vec<Vec3> = all[..by.len()].iter().map(|v| v.0).collect();
+        let mut at = was.clone();
         let mut normals: Vec<Vec3> = all[..by.len()].iter().map(|v| v.1).collect();
         swell(&mut at, &mut normals, &by, &self.indices);
         for ((v, p), n) in all.iter_mut().zip(at).zip(normals) {
             (v.0, v.1) = (p, n);
         }
+        self.carry(&was, &mut all);
         all
+    }
+
+    /// Takes every lock along, whole, with the skin it grows on, which was at
+    /// `was` before.
+    pub(crate) fn carry(&self, was: &[Vec3], all: &mut [(Vec3, Vec3, Vec3)]) {
+        let firsts = self.locks.iter().flat_map(|l| l.clone().step_by(7));
+        for (first, (t, w)) in firsts.zip(&self.roots) {
+            let by: Vec3 = t.iter().zip(w).filter_map(|(&i, w)| Some((all[i as usize].0 - *was.get(i as usize)?) * *w)).sum();
+            for v in &mut all[first as usize..first as usize + 7] {
+                v.0 += by;
+            }
+        }
     }
 }
 
