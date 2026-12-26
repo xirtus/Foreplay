@@ -786,7 +786,7 @@ Kenji, Imani and Mateo in sewn snow clothes (`play/snow_cast.rs`):
 `cargo run --release -p foreplay-showcase --features snowfield --bin snowfight -- --fight normal`.
 The igloo is built by hand too (`foreplay_snow::play::mason`): in through the doorway, each block
 lifted off the floor, carried and set from inside, the keystone overhead, then out, ducking under the
-lintel, for the arch before the door. `Set` reaches from the floor to overhead, and `stoops` makes
+lintel, for the arch before the door. The palms go to the skin of each block (`Thrower::ends`). `Set` reaches from the floor to overhead, and `stoops` makes
 somebody duck as they walk. Their igloo is roomier than the one that is built through the player's own
 eyes (`igloo::Size::TALL`, 1.85 m inside), where the hands are still the clearing's gloves.
 
