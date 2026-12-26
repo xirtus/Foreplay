@@ -292,11 +292,37 @@ fn works(what: Tissue, t: f32, brisk: f32) -> f32 {
     }
 }
 
+/// Leaves out what hangs on to nothing: shreds of an ear thinner than the net.
+fn islands(part: &mut Part) {
+    fn top(of: &mut [u32], mut i: u32) -> u32 {
+        while of[i as usize] != i {
+            of[i as usize] = of[of[i as usize] as usize];
+            i = of[i as usize];
+        }
+        i
+    }
+    let mut of: Vec<u32> = (0..part.points.len() as u32).collect();
+    for t in part.faces.chunks(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| top(&mut of, i));
+        let least = a.min(b).min(c);
+        [a, b, c].iter().for_each(|&i| of[i as usize] = least);
+    }
+    let mut many = std::collections::HashMap::new();
+    for t in part.faces.chunks(3) {
+        *many.entry(top(&mut of, t[0])).or_insert(0usize) += 1;
+    }
+    let most = many.values().copied().max().unwrap_or(0);
+    println!("{} pieces of flesh, the largest of {most} faces", many.len());
+    part.faces = part.faces.chunks(3).filter(|t| many[&top(&mut of, t[0])] * 25 > most).flatten().copied().collect();
+}
+
 /// An animal with all that is under its skin, to be drawn in any pose.
 pub struct Living {
     inside: Inside,
     hearts: Vec<Part>,
     worn: crate::moving::Worn,
+    /// Layers that the line has not come to yet, or has done with, are left out.
+    pub lean: bool,
 }
 
 impl Living {
@@ -310,12 +336,13 @@ impl Living {
         let mut inside = Inside::of(plan, name, cell);
         let worn = crate::moving::Worn::grown(plan, poses, hairs, cell, rng);
         let k = cell / 0.005;
+        inside.flesh.iter_mut().for_each(islands);
         tuck(&mut inside.flesh, &worn.body, 0.0016 * k);
         tuck(&mut inside.organs, &worn.body, 0.010 * k);
         follow(&mut inside.organs, &worn.body);
         let (hearts, others) = std::mem::take(&mut inside.organs).into_iter().partition(|p| p.what == Tissue::Heart);
         inside.organs = others;
-        Self { inside, hearts, worn }
+        Self { inside, hearts, worn, lean: false }
     }
 
     /// Coat, skin, bones, organs, flesh and heart, `t` seconds on, and its eyes.
@@ -324,11 +351,16 @@ impl Living {
     pub fn layers(&self, pose: &foreplay_fauna::Pose, (t, brisk, meal): (f32, f32, f32), gone: [[f32; 2]; 4]) -> (Vec<Peel>, Vec<Tri>) {
         let (inside, body) = (&self.inside, &self.worn.body);
         let posed = self.worn.skin(pose);
+        let (low, high) = posed.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v.0.z), b.max(v.0.z)));
+        let none = |k: usize| self.lean && (gone[k][1] - gone[k][0] < 1e-3 || gone[k][0] > high + 0.1 || gone[k][1] < low - 0.1);
+        let all_off = |k: usize| self.lean && gone[k][0] < low - 0.1 && gone[k][1] > high + 0.1;
+        let (no_coat, no_hide, no_flesh, no_core) = (all_off(0), none(0) || all_off(1), none(1) || all_off(2), none(2));
         let (mut hair, mut eyes) = (Vec::new(), Vec::new());
         for mut t in self.worn.at(pose, meal) {
             match t.kind {
-                beast::HAIR => hair.push(t),
                 crate::eye::SIGHT => eyes.push(t),
+                _ if no_coat => {}
+                beast::HAIR => hair.push(t),
                 _ if t.c[0].p != t.c[1].p => {
                     t.c.iter_mut().for_each(|c| c.p += c.n * 0.0008);
                     hair.push(t);
@@ -338,7 +370,7 @@ impl Living {
         }
         let (mut skin, mut skin_rest) = (Vec::new(), Vec::new());
         for (k, t) in body.indices.chunks(3).enumerate() {
-            if body.eyes.iter().any(|e| e.indices.contains(&(3 * k))) || t.iter().any(|&i| body.vertices[i as usize].loose > 0.0) {
+            if no_hide || body.eyes.iter().any(|e| e.indices.contains(&(3 * k))) || t.iter().any(|&i| body.vertices[i as usize].loose > 0.0) {
                 continue;
             }
             let c = |still: bool| Tri { kind: SHORN, c: [t[0], t[1], t[2]].map(|i| {
@@ -383,18 +415,34 @@ impl Living {
         let mut peels = vec![
             coat,
             hide,
-            layer(&inside.bones, Tissue::SawnBone, Gone::Beyond { way, from: gone[2][0], to: gone[2][1] }),
-            layer(&inside.organs, Tissue::CutMuscle, slab(3)),
-            layer(&inside.flesh, Tissue::CutMuscle, bare),
+            layer(if no_core { &[] } else { &inside.bones }, Tissue::SawnBone, Gone::Beyond { way, from: gone[2][0], to: gone[2][1] }),
+            layer(if no_core { &[] } else { &inside.organs }, Tissue::CutMuscle, slab(3)),
+            layer(if no_flesh { &[] } else { &inside.flesh }, Tissue::CutMuscle, bare),
         ];
-        // Vessels run so near the skin that a stretched leg would show them through it.
-        peels[3].only = Gone::Slab { way, from: skin_a, to: skin_b };
+        // Under whole flesh none is drawn: a stretched leg would show vessels through its skin.
+        peels[3].only = Gone::Slab { way, from: meat_a, to: meat_b };
         peels[3].even = true;
-        let mut heart = layer(&self.hearts, Tissue::CutMuscle, slab(3));
+        let mut heart = layer(if no_core { &[] } else { &self.hearts }, Tissue::CutMuscle, slab(3));
         heart.only = peels[3].only;
         peels.push(heart);
         (peels, eyes)
     }
+}
+
+/// Steps between two poses that are kept.
+const EACH: usize = 2;
+
+/// How it stands between two of these poses, `x` counted in poses: a film in
+/// slow motion would jerk if each picture took the nearest one.
+pub fn between(poses: &[foreplay_fauna::Pose], x: f32) -> foreplay_fauna::Pose {
+    let last = poses.len() - 1;
+    let i = (x.max(0.0) as usize).min(last);
+    let t = (x - i as f32).clamp(0.0, 1.0);
+    let mut now = poses[i].clone();
+    for (a, b) in now.joints.iter_mut().zip(&poses[(i + 1).min(last)].joints) {
+        *a = (a.0.slerp(b.0, t), a.1.lerp(b.1, t));
+    }
+    now
 }
 
 /// The same while the animal goes. `FRAMES` has the seconds as a last number after the lens.
@@ -433,15 +481,15 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
     let start = poses[0].joints[bone::LOIN].1;
     for i in 1..=(last / dt).ceil() as usize {
         w.step(dt, &Intent::go(speed), beast::ground);
-        if i % 10 == 0 {
+        if i % EACH == 0 {
             poses.push(w.pose());
         }
     }
     let end = poses[poses.len() - 1].joints[bone::LOIN].1;
-    let mean = (end - start) / ((poses.len() - 1) as f32 * 10.0 * dt).max(dt);
+    let mean = (end - start) / ((poses.len() - 1) as f32 * EACH as f32 * dt).max(dt);
     said("walked");
     let mut rng = Rng(7);
-    let it = Living::new(&plan, what, &poses.iter().step_by(24).collect::<Vec<_>>(), number("HAIRS", 700_000.0) as usize, &mut rng);
+    let it = Living::new(&plan, what, &poses.iter().step_by(120).collect::<Vec<_>>(), number("HAIRS", 700_000.0) as usize, &mut rng);
     said("coat");
     let mut world = Vec::new();
     crate::stride::strip(&mut world, start.z - 6.0, end.z + 6.0, &mut rng);
@@ -458,7 +506,7 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
             continue;
         }
         let t = n[16];
-        let pose = &poses[((t / (10.0 * dt)).round() as usize).min(poses.len() - 1)];
+        let pose = &between(&poses, t / (EACH as f32 * dt));
         // The camera goes along evenly.
         let base = vec3(start.x, 0.0, start.z) + mean.with_y(0.0) * t;
         let (eye, to) = (base + Vec3::from_slice(n), base + Vec3::from_slice(&n[3..]));
@@ -466,6 +514,7 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
         let lens = Lens { eye, to, view: n[6] / far, open: n[15], focus: far };
         let gone = [0, 1, 2, 3].map(|k| [n[7 + 2 * k] + base.z, n[8 + 2 * k] + base.z]);
         let (peels, eyes) = it.layers(pose, (t, brisk, 0.0), gone);
+        said("layers");
         scene.peels = peels;
         scene.rings.clear();
         if let Some([x, y, z, r @ ..]) = n.get(17..25) {
@@ -491,6 +540,7 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
         let glow = vec3(1.0, 0.93, 0.80) * number("LINE", 0.9);
         scene.lines = gone.iter().flatten().map(|z| (*z, glow)).collect();
         scene.shot = i as u64;
+        said("changed");
         save(out, &scene.clean(&lens, size, rays), size.0, number("LIGHT", 0.50));
         said(out);
     }

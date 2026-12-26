@@ -6,7 +6,7 @@
 //! are off.
 
 use crate::beast::{self, Beast};
-use crate::slide::{Living, matter, number};
+use crate::slide::{Living, between, matter, number};
 use crate::trace::{Corner, Lens, Rng, Scene, Tri};
 use crate::{save, scene, stride};
 use bevy_math::{Vec2, Vec3, vec3};
@@ -74,7 +74,8 @@ pub fn draw(size: (usize, usize), rays: usize) {
         // Small ones have finer faces.
         let cell = (0.0065 * (plan.hip / 0.9)).clamp(0.004, 0.018);
         let hairs = number("HAIRS", 160_000.0) as usize;
-        let it = Living::grown(&plan, name, &poses.iter().step_by(24).collect::<Vec<&Pose>>(), hairs, cell, &mut rng);
+        let mut it = Living::grown(&plan, name, &poses.iter().step_by(24).collect::<Vec<&Pose>>(), hairs, cell, &mut rng);
+        it.lean = true;
         all.push((it, poses, Beast::shell(&plan), *ahead - from));
         said(name);
     }
@@ -98,11 +99,15 @@ pub fn draw(size: (usize, usize), rays: usize) {
         let far = eye.distance(to);
         let lens = Lens { eye, to, view: n[7] / far, open: 0.0, focus: far };
         let gone = [0, 1, 2, 3].map(|k| [n[8 + 2 * k] + base.z, n[9 + 2 * k] + base.z]);
-        let k = (n[0] / (EACH as f32 * DT)).round() as usize;
+        let x = n[0] / (EACH as f32 * DT);
         let (mut peels, mut eyes) = (Vec::new(), Vec::new());
         for (who, (it, poses, _, off)) in all.iter().enumerate() {
-            let mut pose = poses[k.min(poses.len() - 1)].clone();
+            let mut pose = between(poses, x);
             pose.joints.iter_mut().for_each(|j| j.1.z += off);
+            // Out of the picture, its shadow too.
+            if (pose.joints[bone::LOIN].1.z - to.z).abs() > 0.95 * n[7] + 3.5 {
+                continue;
+            }
             let (mut own, sight) = it.layers(&pose, (n[0] + 0.37 * who as f32, 0.2, 0.0), gone);
             own[0].tris.iter_mut().for_each(|t| t.kind += WEARS * (who as u16 + 1));
             peels.extend(own);

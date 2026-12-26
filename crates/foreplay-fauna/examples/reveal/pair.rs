@@ -5,7 +5,7 @@
 //! where the cut is; all before it is taken away.
 
 use crate::beast::{self, Beast};
-use crate::slide::{Living, matter, number};
+use crate::slide::{Living, between, matter, number};
 use crate::trace::{Corner, Gone, Lens, Matter, Peel, Rng, Scene, Tri};
 use crate::{save, scene, stride};
 use bevy_math::{Vec2, Vec3, vec3};
@@ -80,7 +80,7 @@ pub fn draw(size: (usize, usize), rays: usize) {
         if std::path::Path::new(out).exists() {
             continue;
         }
-        let pose = &poses[((n[0] * 24.0).round() as usize).min(poses.len() - 1)];
+        let pose = &between(&poses, n[0] * 24.0);
         let (eye, to) = (Vec3::from_slice(&n[1..]), Vec3::from_slice(&n[4..]));
         let far = eye.distance(to);
         let lens = Lens { eye, to, view: n[7] / far, open: 0.0, focus: far };

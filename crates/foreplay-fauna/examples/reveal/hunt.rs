@@ -6,7 +6,7 @@
 //! flesh and organs are off.
 
 use crate::beast::{self, Beast};
-use crate::slide::{Living, matter, number};
+use crate::slide::{Living, between, matter, number};
 use crate::trace::{Corner, Lens, Rng, Scene, Tri};
 use crate::{save, scene, smooth, stride};
 use bevy_math::{Vec2, Vec3, vec3};
@@ -15,7 +15,7 @@ use std::f32::consts::PI;
 
 const DT: f32 = 1.0 / 240.0;
 /// Steps between two poses that are kept.
-const EACH: usize = 10;
+const EACH: usize = 2;
 /// Metres a second, of the zebra and of the lionesses at their fastest.
 const FLEES: f32 = 10.5;
 const CHASES: f32 = 12.5;
@@ -131,14 +131,14 @@ pub fn draw(size: (usize, usize), rays: usize) {
     let mid: Vec<Vec3> = poses.iter().map(|p| p[0].joints[bone::LOIN].1.lerp(p[1].joints[bone::LOIN].1, 0.35)).collect();
     let glide = |i: usize| {
         let (mut sum, mut all) = (Vec3::ZERO, 0.0);
-        for j in i.saturating_sub(24)..(i + 25).min(mid.len()) {
-            let k = 1.0 - (j as f32 - i as f32).abs() / 25.0;
+        for j in i.saturating_sub(120)..(i + 121).min(mid.len()) {
+            let k = 1.0 - (j as f32 - i as f32).abs() / 121.0;
             sum += mid[j] * k;
             all += k;
         }
         (sum / all).with_y(0.0)
     };
-    for (i, p) in poses.iter().enumerate().step_by(24) {
+    for (i, p) in poses.iter().enumerate().step_by(120) {
         println!("{:.1} s: zebra {:.2}, one {:.2}, two {:.2}", i as f32 * EACH as f32 * DT, p[0].joints[bone::LOIN].1, p[1].joints[bone::LOIN].1, p[2].joints[bone::LOIN].1);
     }
     if std::env::var_os("TRY").is_some() {
@@ -147,7 +147,8 @@ pub fn draw(size: (usize, usize), rays: usize) {
     said("run");
     let mut rng = Rng(7);
     let hairs = number("HAIRS", 500_000.0) as usize;
-    let all: Vec<Living> = (0..3).map(|k| Living::new(&plans[k], names[k], &poses.iter().step_by(12).map(|p| &p[k]).collect::<Vec<_>>(), hairs, &mut rng)).collect();
+    let mut all: Vec<Living> = (0..3).map(|k| Living::new(&plans[k], names[k], &poses.iter().step_by(60).map(|p| &p[k]).collect::<Vec<_>>(), hairs, &mut rng)).collect();
+    all.iter_mut().for_each(|it| it.lean = true);
     said("grown");
     let mut world = Vec::new();
     stride::strip(&mut world, mid[0].z - 12.0, mid[mid.len() - 1].z + 12.0, &mut rng);
@@ -166,15 +167,16 @@ pub fn draw(size: (usize, usize), rays: usize) {
         if std::path::Path::new(out).exists() {
             continue;
         }
-        let k = ((n[0] / (EACH as f32 * DT)).round() as usize).min(poses.len() - 1);
-        let base = glide(k);
+        let x = (n[0] / (EACH as f32 * DT)).min(poses.len() as f32 - 1.001);
+        let k = x as usize;
+        let base = glide(k).lerp(glide(k + 1), x.fract());
         let (eye, to) = (base + Vec3::from_slice(&n[1..]), base + Vec3::from_slice(&n[4..]));
         let far = eye.distance(to);
         let lens = Lens { eye, to, view: n[7] / far, open: 0.0, focus: far };
         let gone = [0, 1, 2, 3].map(|k| [n[8 + 2 * k] + base.z, n[9 + 2 * k] + base.z]);
         let (mut peels, mut eyes) = (Vec::new(), Vec::new());
         for (who, it) in all.iter().enumerate() {
-            let pose = &poses[k][who];
+            let pose = &between(&[poses[k][who].clone(), poses[k + 1][who].clone()], x.fract());
             let (mut own, sight) = it.layers(pose, (n[0] + 0.37 * who as f32, 1.0, 0.0), gone);
             if who > 0 {
                 own[0].tris.iter_mut().for_each(|t| t.kind += LION);

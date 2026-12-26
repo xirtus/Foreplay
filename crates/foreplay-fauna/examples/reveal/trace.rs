@@ -65,6 +65,7 @@ impl Matter {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Node {
     low: Vec3,
     high: Vec3,
@@ -97,6 +98,11 @@ pub struct Hit {
 }
 
 pub type Water<'a> = dyn Fn(Vec3, f32) -> (Vec3, Vec3) + Sync + 'a;
+
+thread_local! {
+    /// Colour, facing and distance of what the last ray met first.
+    static FIRST: std::cell::Cell<(Vec3, Vec3, f32)> = const { std::cell::Cell::new((Vec3::ZERO, Vec3::ZERO, 0.0)) };
+}
 
 /// The first thing on a ray.
 struct Found {
@@ -176,13 +182,14 @@ impl Peel {
         me
     }
     fn sort(&mut self) {
-        let boxes: Vec<(Vec3, Vec3)> = self.tris.iter().map(|t| t.c.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), c| (a.min(c.p), b.max(c.p)))).collect();
-        let mut order: Vec<u32> = (0..self.tris.len() as u32).collect();
-        self.nodes = Vec::with_capacity(self.tris.len());
-        split(&mut self.nodes, &boxes, &mut order, 0);
-        self.tris = order.iter().map(|&i| self.tris[i as usize]).collect();
+        if self.tris.is_empty() {
+            return;
+        }
+        let (order, nodes) = sorted(&self.tris);
+        self.nodes = nodes;
+        self.tris = many(order.len(), |i| self.tris[order[i] as usize]);
         if !self.rest.is_empty() {
-            self.rest = order.iter().map(|&i| self.rest[i as usize]).collect();
+            self.rest = many(order.len(), |i| self.rest[order[i] as usize]);
         }
     }
 
@@ -401,10 +408,7 @@ impl<'a> Scene<'a> {
                 .iter()
                 .map(|p| {
                     s.spawn(move || {
-                        let boxes: Vec<(Vec3, Vec3)> = p.iter().map(|t| t.c.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), c| (a.min(c.p), b.max(c.p)))).collect();
-                        let mut order: Vec<u32> = (0..p.len() as u32).collect();
-                        let mut nodes = Vec::with_capacity(p.len());
-                        split(&mut nodes, &boxes, &mut order, 0);
+                        let (order, nodes) = sorted(p);
                         (nodes, order.iter().map(|&i| p[i as usize]).collect())
                     })
                 })
@@ -583,7 +587,14 @@ impl<'a> Scene<'a> {
         // Whether the lamps are still to be added if the ray finds one.
         let mut finds = false;
         for bounce in 0..7 {
-            let Some(found) = self.cast(from, d, 1e6, if bounce == 0 { fine } else { 0.0 }) else {
+            let found = self.cast(from, d, 1e6, if bounce == 0 { fine } else { 0.0 });
+            if bounce == 0 {
+                FIRST.set(match &found {
+                    Some(f) => (if f.eye.is_some() { Vec3::splat(0.2) } else { f.m.colour + f.m.through }, f.m.n, f.t.min(60.0)),
+                    None => (Vec3::ONE, Vec3::ZERO, 60.0),
+                });
+            }
+            let Some(found) = found else {
                 sum += left
                     * if bounce == 0 {
                         (self.backdrop)(d)
@@ -806,12 +817,34 @@ impl<'a> Scene<'a> {
     pub fn clean(&self, lens: &Lens, (w, h): (usize, usize), rays: usize) -> Vec<Vec3> {
         let near = crate::eye::near(&self.eyes, lens);
         let lens = near.as_ref().unwrap_or(lens);
-        let see = |eye: Vec3, d: Vec3, fine: f32, rng: &mut Rng| self.trace(eye, d, fine, rng);
         let half = (rays / 2).max(1);
-        let one = self.expose(lens, (w, h), half, &see);
-        self.turn.store(1, std::sync::atomic::Ordering::Relaxed);
-        let two = self.expose(lens, (w, h), half, &see);
-        self.turn.store(0, std::sync::atomic::Ordering::Relaxed);
+        // Both halves of the light, and what is seen: colour, facing and distance.
+        let (ahead, right, up) = lens.axes();
+        type Pixel = ([Vec3; 2], (Vec3, Vec3, f32));
+        let all: Vec<Pixel> = rows(w, h, |x, y, rng| {
+            if x == 0 {
+                *rng = Rng(y as u64 * 7_907_917 + 11 + self.shot * 0x2_0F3A_91E5);
+            }
+            let (mut light, mut seen) = ([Vec3::ZERO; 2], (Vec3::ZERO, Vec3::ZERO, 0.0));
+            for k in 0..2 * half {
+                let px = (x as f32 + rng.next() - w as f32 * 0.5) / h as f32;
+                let py = (h as f32 * 0.5 - y as f32 - rng.next()) / h as f32;
+                let d = ahead + (right * px + up * py) * lens.view;
+                let at = lens.eye + d * lens.focus;
+                let o = rng.disc() * lens.open;
+                let eye = lens.eye + right * o.x + up * o.y;
+                light[k % 2] += self.trace(eye, (at - eye).normalize(), lens.view / h as f32, rng).min(Vec3::splat(2.6));
+                let (c, n, far) = FIRST.get();
+                seen.0 += c;
+                seen.1 += n;
+                seen.2 += far;
+            }
+            let each = 1.0 / half as f32;
+            (light.map(|l| l * each), (seen.0 * 0.5 * each, seen.1 * 0.5 * each, seen.2 * 0.5 * each))
+        });
+        let one: Vec<Vec3> = all.iter().map(|p| p.0[0]).collect();
+        let two: Vec<Vec3> = all.iter().map(|p| p.0[1]).collect();
+        let guide: Vec<(Vec3, Vec3, f32)> = all.into_iter().map(|p| p.1).collect();
         // One lucky ray must not leave a bright speck: no pixel outshines all but two round it.
         let calm = |of: Vec<Vec3>| -> Vec<Vec3> {
             let bright = |c: Vec3| c.dot(vec3(0.3, 0.6, 0.1));
@@ -832,31 +865,6 @@ impl<'a> Scene<'a> {
             })
         };
         let (one, two) = (calm(one), calm(two));
-        // What is seen: colour, facing and distance.
-        let (ahead, right, up) = lens.axes();
-        let guide: Vec<(Vec3, Vec3, f32)> = rows(w, h, |x, y, rng| {
-            let (mut c, mut n, mut far, many) = (Vec3::ZERO, Vec3::ZERO, 0.0, 6);
-            for _ in 0..many {
-                let px = (x as f32 + rng.next() - w as f32 * 0.5) / h as f32;
-                let py = (h as f32 * 0.5 - y as f32 - rng.next()) / h as f32;
-                let d = ahead + (right * px + up * py) * lens.view;
-                let at = lens.eye + d * lens.focus;
-                let o = rng.disc() * lens.open;
-                let eye = lens.eye + right * o.x + up * o.y;
-                match self.cast(eye, (at - eye).normalize(), 1e6, lens.view / h as f32) {
-                    Some(f) => {
-                        c += if f.eye.is_some() { Vec3::splat(0.2) } else { f.m.colour + f.m.through };
-                        n += f.m.n;
-                        far += f.t.min(60.0);
-                    }
-                    None => {
-                        c += Vec3::ONE;
-                        far += 60.0;
-                    }
-                }
-            }
-            (c / many as f32, n / many as f32, far / many as f32)
-        });
         let bare = |c: Vec3, i: usize| c / (guide[i].0 + 0.03);
         let mut light: Vec<Vec3> = (0..w * h).map(|i| bare((one[i] + two[i]) * 0.5, i)).collect();
         // How noisy it is, from how far both halves are apart, evened a little.
@@ -1049,6 +1057,72 @@ fn basis(n: Vec3) -> (Vec3, Vec3) {
     (a, n.cross(a))
 }
 
+/// This for every number below `n`, worked out on all hands.
+pub fn many<T: Send>(n: usize, one: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(4, usize::from);
+    if n < 4096 {
+        return (0..n).map(one).collect();
+    }
+    let part = n.div_ceil(threads);
+    let parts: Vec<Vec<T>> = std::thread::scope(|s| {
+        let one = &one;
+        let hands: Vec<_> = (0..threads).map(|h| s.spawn(move || (h * part..((h + 1) * part).min(n)).map(one).collect())).collect();
+        hands.into_iter().map(|h| h.join().expect("a thread stopped")).collect()
+    });
+    let mut all = Vec::with_capacity(n);
+    parts.into_iter().for_each(|p| all.extend(p));
+    all
+}
+
+type Order = std::sync::Arc<Vec<u32>>;
+
+/// The order of these faces and the boxes round them. From picture to picture
+/// a body only bends: the order it had serves again as long as its boxes have
+/// not grown much, and only the boxes are measured anew.
+fn sorted(tris: &[Tri]) -> (Order, Vec<Node>) {
+    use std::hash::{Hash, Hasher};
+    type Kept = std::collections::HashMap<(usize, u64), (Order, Vec<Node>, f64)>;
+    static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    let mut sign = std::hash::DefaultHasher::new();
+    for t in tris.iter().step_by(tris.len() / 97 + 1) {
+        (t.kind, t.c.map(|c| c.uv.to_array().map(f32::to_bits))).hash(&mut sign);
+    }
+    let key = (tris.len(), sign.finish());
+    let boxes: Vec<(Vec3, Vec3)> = many(tris.len(), |i| tris[i].c.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), c| (a.min(c.p), b.max(c.p))));
+    let cost = |nodes: &[Node]| -> f64 {
+        nodes.iter().map(|n| { let e = n.high - n.low; f64::from(e.x * e.y + e.y * e.z + e.z * e.x) }).sum()
+    };
+    let old = KEPT.lock().expect("no thread stopped").get_or_insert_default().get(&key).cloned();
+    if let Some((order, mut nodes, was)) = old {
+        for k in (0..nodes.len()).rev() {
+            let n = nodes[k];
+            let (low, high) = if n.count == 0 {
+                let (l, r) = (nodes[k + 1], nodes[n.at as usize]);
+                (l.low.min(r.low), l.high.max(r.high))
+            } else {
+                order[n.at as usize..(n.at + n.count) as usize].iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), &i| (a.min(boxes[i as usize].0), b.max(boxes[i as usize].1)))
+            };
+            (nodes[k].low, nodes[k].high) = (low, high);
+        }
+        if cost(&nodes) < 1.15 * was {
+            return (order, nodes);
+        }
+    }
+    let mut order: Vec<u32> = (0..tris.len() as u32).collect();
+    let mut nodes = Vec::with_capacity(tris.len());
+    split(&mut nodes, &boxes, &mut order, 0);
+    let order = Order::new(order);
+    let c = cost(&nodes);
+    let mut kept = KEPT.lock().expect("no thread stopped");
+    let kept = kept.get_or_insert_default();
+    // What a film no longer shows need not be kept.
+    if kept.len() > 120 {
+        kept.clear();
+    }
+    kept.insert(key, (order.clone(), nodes.clone(), c));
+    (order, nodes)
+}
+
 fn split(nodes: &mut Vec<Node>, boxes: &[(Vec3, Vec3)], order: &mut [u32], base: u32) {
     let hull = |o: &[u32]| {
         o.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), &i| {
@@ -1126,9 +1200,24 @@ fn split(nodes: &mut Vec<Node>, boxes: &[(Vec3, Vec3)], order: &mut [u32], base:
         k = order.len() / 2;
     }
     let (l, r) = order.split_at_mut(k);
-    split(nodes, boxes, l, base);
-    let right = nodes.len() as u32;
-    split(nodes, boxes, r, base + k as u32);
+    let right;
+    if l.len().min(r.len()) > 100_000 {
+        // Both halves at once.
+        let [mut a, mut b] = [Vec::with_capacity(l.len()), Vec::with_capacity(r.len())];
+        std::thread::scope(|s| {
+            s.spawn(|| split(&mut a, boxes, l, base));
+            split(&mut b, boxes, r, base + k as u32);
+        });
+        right = (nodes.len() + a.len()) as u32;
+        for part in [a, b] {
+            let by = nodes.len() as u32;
+            nodes.extend(part.into_iter().map(|n| if n.count == 0 { Node { at: n.at + by, ..n } } else { n }));
+        }
+    } else {
+        split(nodes, boxes, l, base);
+        right = nodes.len() as u32;
+        split(nodes, boxes, r, base + k as u32);
+    }
     nodes[me].at = right;
     nodes[me].count = 0;
 }

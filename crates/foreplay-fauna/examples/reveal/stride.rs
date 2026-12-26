@@ -536,7 +536,7 @@ pub fn draw(size: (usize, usize), rays: usize) {
     said("sorted");
     let mut push = [0.0f32; 2];
     for (i, (out, n)) in shots.iter().enumerate() {
-        while clock < n[0] - 0.5 * dt {
+        while clock < n[0] - dt {
             one.step(dt, |p| beast::ground(vec2(p.x, p.z)));
             clock += dt;
             for (p, on) in push.iter_mut().zip(one.stands()) {
@@ -546,7 +546,10 @@ pub fn draw(size: (usize, usize), rays: usize) {
         if std::path::Path::new(out).exists() {
             continue;
         }
-        let mut pose = one.pose();
+        // To the very moment, or slow motion would jerk.
+        let mut now = one.clone();
+        now.step((n[0] - clock).max(1e-5), |p| beast::ground(vec2(p.x, p.z)));
+        let mut pose = now.pose();
         mend(&mut pose, &rest);
         // The camera glides beside it and does not bounce with it.
         let base = vec3(0.0, 0.0, pace * n[0]);
