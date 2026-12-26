@@ -81,6 +81,9 @@ struct Foot {
     from: Vec3,
     /// 0..1 through the air, or none while it stands.
     air: Option<f32>,
+    /// How much sooner than its stride has it, as a share of the stride: as
+    /// it sets off, a foot already stands under the body.
+    sooner: f32,
     /// How far the hoof is rolled over its tip.
     roll: f32,
     /// How it holds its toes, if they move, and how firmly they stand.
@@ -97,6 +100,11 @@ struct Foot {
     /// What is left of a leap or a walk in what comes after it.
     late: Late,
 }
+
+/// How much of its first stance a standing animal leaves out as it sets off.
+const SOONER: f32 = 0.25;
+/// Part of a swing in which the body lets go of a foot, or gets ready for it.
+const LETS: f32 = 0.3;
 
 /// How far a foot still is from where its stride has it, and how fast that shrinks:
 /// a leap ends anywhere in a stride, and a walk may stop there. The feet find into it like something with weight.
@@ -289,6 +297,7 @@ impl Walker {
                 toe,
                 from: toe,
                 air: None,
+                sooner: 0.0,
                 roll: 0.0,
                 toes: Toes::default(),
                 flat: 1.0,
@@ -694,7 +703,7 @@ impl Walker {
             let even = self.creep * (1.0 - self.gait).max(0.0);
             self.even += (even - self.even).clamp(-1.6 * rate * dt, 1.6 * rate * dt);
         }
-        self.walk(dt, rate, moving, want.turn, ground);
+        self.walk(dt, rate, moving, turns, want.turn, ground);
         self.finds(dt, turns, ground);
 
         // The body follows the ground under the feet.
@@ -806,7 +815,7 @@ impl Walker {
         move |s| (s / slow).min((1.0 - s) / slow).min(1.0)
     }
 
-    fn walk(&mut self, dt: f32, rate: f32, moving: bool, turn: f32, ground: &impl Fn(Vec2) -> f32) {
+    fn walk(&mut self, dt: f32, rate: f32, moving: bool, turns: bool, turn: f32, ground: &impl Fn(Vec2) -> f32) {
         let h = self.plan.hip;
         let quick = (0.85 / h).max(1.0).sqrt();
         let mut duty = match &self.way {
@@ -850,6 +859,12 @@ impl Walker {
             }
             let part = (self.phase - lands).rem_euclid(1.0);
             let mut f = self.feet[i];
+            if turns {
+                f.sooner = if moving && part < duty && f.air.is_none() { SOONER * (duty - part) } else { 0.0 };
+            } else if f.air.is_some() {
+                f.sooner = (f.sooner - 0.4 * rate * dt).max(0.0);
+            }
+            let part = part + f.sooner;
             // Where the foot belongs `ahead` of here, and `soon` along the turn.
             let turn = if self.way.is_some() { turn } else { 0.0 };
             let under = |ahead: f32, soon: f32| {
@@ -1051,7 +1066,10 @@ impl Walker {
     fn short(&self) -> f32 {
         let mut need = 0.0f32;
         for (leg, f) in self.plan.legs.iter().zip(&self.feet) {
-            if f.air.is_some() {
+            // One in the air still asks as it goes, and again before it comes,
+            // so that the body knows of no footfall at once.
+            let stands = f.air.map_or(1.0, |s| ease((1.0 - s / LETS).max((s - 1.0) / LETS + 1.0).clamp(0.0, 1.0)));
+            if stands == 0.0 {
                 continue;
             }
             let b = &self.plan.bones;
@@ -1075,7 +1093,7 @@ impl Walker {
             let can = f.shown().y + (reach * reach - out * out).max(0.0).sqrt();
             // One that is still on its way down asks for less.
             let there = 1.0 - (f.late.off[0].length() / (0.15 * self.plan.hip)).min(1.0);
-            need = need.max((self.at.y + top.y - can) * there);
+            need = need.max((self.at.y + top.y - can) * there * stands);
         }
         need.clamp(0.0, 0.3 * self.plan.hip)
     }
