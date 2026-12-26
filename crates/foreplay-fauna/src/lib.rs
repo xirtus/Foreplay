@@ -170,6 +170,7 @@ mod zebra;
 pub mod zoo;
 pub mod wing;
 pub mod wink;
+pub mod habits;
 mod wolf;
 mod coyote;
 mod hyena;

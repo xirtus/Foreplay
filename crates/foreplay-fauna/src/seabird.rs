@@ -1449,7 +1449,7 @@ impl Kind {
     }
 
     /// Bill, eyes and lids.
-    fn face(&self, c: &mut Clay, body: &Loft, flying: bool, few: bool) {
+    fn face(&self, c: &mut Clay, body: &Loft, flying: bool, few: bool, jaw: u8) {
         let (nu, nv) = if few { (8, 10) } else { (36, 56) };
         let turn = Quat::from_rotation_x(self.shape(flying).bow);
         for upper in [true, false] {
@@ -1475,7 +1475,23 @@ impl Kind {
                 let q = trail(rim, v).lerp(trail(edge, v), 0.3);
                 (grid[k].0 - turn * vec3(0.0, q.y, q.x)).normalize_or(Vec3::Y)
             };
-            c.sheet(nu, nv, &grid, out, [0.34, 0.0], |_| only(SKULL));
+            let bone = if upper { SKULL } else { jaw };
+            c.sheet(nu, nv, &grid, out, [0.34, 0.0], |_| only(bone));
+            if few || jaw == SKULL {
+                continue;
+            }
+            // Roof and floor of the mouth, seen when it gapes.
+            let inside: Vec<_> = (0..5 * 17)
+                .map(|k| {
+                    let (u, v) = ((k % 5) as f32 / 4.0, 0.93 * (k / 5) as f32 / 16.0);
+                    let [l, r] = [0.02, 0.98].map(|u| self.beak(flying, upper, u, v).0);
+                    let vault = (u * PI).sin() * 0.16 * l.distance(r);
+                    let p = l.lerp(r, u) + turn * Vec3::Y * if upper { vault } else { -vault };
+                    (p, vec3(0.42, 0.115, 0.085) * (0.45 + 0.55 * smooth(0.0, 0.5, v)))
+                })
+                .collect();
+            let face = turn * if upper { Vec3::NEG_Y } else { Vec3::Y };
+            c.sheet(4, 16, &inside, |_| face, [0.22, 0.0], |_| only(bone));
         }
         let (at, n) = self.eye(body, flying);
         let ball = self.ball;
@@ -1660,6 +1676,14 @@ impl Kind {
         }
     }
 
+    /// Where the lower half of its bill hinges: under the cheek, behind the
+    /// corner of the mouth.
+    fn jaw(&self) -> Vec3 {
+        let back = self.bill.gape[0][0].min(self.bill.ridge[0][0]) - 0.25 * self.open;
+        let at = vec3(0.0, Bill::height(self.bill.mouth, back), back);
+        Quat::from_rotation_x(self.stand.bow) * at
+    }
+
     /// Its three moving lids to either side, on bones from `first` on.
     fn lids(&self, c: &mut Clay, body: &Loft, first: usize) {
         let (at, n) = self.eye(body, false);
@@ -1681,7 +1705,7 @@ impl Kind {
     }
 
     /// Whether it wears down instead of feathers.
-    fn downy(&self) -> bool {
+    pub(crate) fn downy(&self) -> bool {
         self.fowl.is_some_and(|f| f.train.is_empty())
     }
 
@@ -1854,7 +1878,7 @@ impl Kind {
         }
         let mut c = Clay::default();
         let body = self.trunk(true);
-        self.face(&mut c, &body, true, few);
+        self.face(&mut c, &body, true, few, SKULL);
         self.cover(&mut c, &body, true, few);
         self.adorn(&mut c, true, few);
         for side in [1.0f32, -1.0] {
@@ -2013,6 +2037,8 @@ impl Kind {
             all.extend(at);
             all.extend(at.map(flip));
         } else {
+            // The lower half of the bill, at the corner of the mouth.
+            all.push(self.jaw());
             // The lids of the left eye and of the right.
             let at = self.hinge(self.eye(&body, false));
             all.extend([at; 3]);
@@ -2269,7 +2295,8 @@ impl Kind {
         let mut c = Clay::default();
         let body = self.trunk(false);
         self.paddle(&mut c, &body, few);
-        self.face(&mut c, &body, false, few);
+        let jaw = if self.flipper.is_none() { self.joints().len() as u8 - 7 } else { SKULL };
+        self.face(&mut c, &body, false, few, jaw);
         self.cover(&mut c, &body, false, few);
         self.adorn(&mut c, false, few);
         let joints = self.joints();
