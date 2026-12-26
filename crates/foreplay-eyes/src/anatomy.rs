@@ -40,6 +40,10 @@ pub struct EyeAnatomy {
     /// in shares of its radius. Many fish have one towards the nose, where the
     /// lens leaves a gap.
     pub pupil_drop: [f32; 2],
+    /// A tongue of the iris that reaches into the pupil: which way, in
+    /// radians, and how far, in shares of its radius. A squid has one towards
+    /// its arms.
+    pub pupil_bite: [f32; 2],
     /// How far a flap of the iris hangs down into the pupil from above, 0..1
     /// of its height. Whales and rays close theirs to a smile in bright light.
     pub veil: f32,
@@ -66,6 +70,7 @@ impl Default for EyeAnatomy {
             pupil_radius: 1.65,
             pupil_shape: [1.0, 1.0],
             pupil_drop: [0.0, 0.0],
+            pupil_bite: [0.0, 0.0],
             veil: 0.0,
             fringe: 0.0,
             limbus_width: 0.9,
@@ -141,7 +146,14 @@ impl EyeAnatomy {
         let drop = if self.pupil_drop[1] == 0.0 {
             1.0
         } else {
-            1.0 + self.pupil_drop[1] * (th - self.pupil_drop[0]).cos().max(0.0).powi(7)
+            // Beside a tongue it is sharper.
+            let sharp = if self.pupil_bite[1] == 0.0 { 7 } else { 18 };
+            1.0 + self.pupil_drop[1] * (th - self.pupil_drop[0]).cos().max(0.0).powi(sharp)
+        };
+        let drop = if self.pupil_bite[1] == 0.0 {
+            drop
+        } else {
+            drop - self.pupil_bite[1] * (th - self.pupil_bite[0]).cos().max(0.0).powi(22)
         };
         if x == y {
             return self.pupil_radius * x * drop;

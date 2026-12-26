@@ -18,7 +18,7 @@ use super::game::IslandGame;
 use super::traffic::Traffic;
 use super::weather::WeatherSystem;
 use super::world::IslandWorld;
-use super::{OverlayPass, PlayFrame, PlayInput};
+use super::{DynDraw, OverlayPass, PlayFrame, PlayInput, TexturedDraw};
 use crate::render::{Env, GroundStamp};
 use crate::scene::Scene;
 use bevy_math::{Mat4, Vec2, Vec3};
@@ -48,6 +48,8 @@ pub struct Alive {
     cursor: GameplayEventCursor,
     scene: Arc<Scene>,
     stamps: Vec<GroundStamp>,
+    /// Passers-by (their own bodies and textured ones) and players at the games, for the next frame.
+    posed: (Vec<DynDraw>, Vec<TexturedDraw>, Vec<DynDraw>),
     gait: f32,
     walker_gait: Vec<f32>,
     wheel_marks: Vec<[Vec3; 4]>,
@@ -133,6 +135,7 @@ impl Alive {
             bus,
             cursor,
             stamps: Vec::new(),
+            posed: Default::default(),
             gait: 0.0,
             walker_gait: Vec::new(),
             wheel_marks: Vec::new(),
@@ -277,6 +280,12 @@ impl Alive {
 
         if let Some((tel, whistle)) = g.train.as_mut().and_then(|t| t.sound(a.eye)) {
             a.audio.mix.set_train(tel, whistle);
+        }
+
+        if let Some(s) = a.crowd.as_ref().map(|c| &c.stands)
+            && let Some(b) = &s.band
+        {
+            b.sounds(s.clock, &mut a.audio.mix);
         }
 
         // ---- cars: engines, tyres, crashes, ruts and skid marks
@@ -453,6 +462,19 @@ impl Alive {
         a.audio.tick(DT);
     }
 
+    /// Everybody in town and at the games takes a pose for the next [`Self::frame`], seen from `eye`.
+    pub fn pose_people(&mut self, eye: Vec3, world: &IslandWorld, t: f32) {
+        let (crowd, games) = (&mut self.crowd, &mut self.games);
+        let town = || {
+            let Some(c) = crowd.as_mut() else { return Default::default() };
+            // Feet on what is drawn, like the hero's.
+            let seen = crate::play::hero::ground::built_roads().map(|roads| crate::play::hero::ground::FootGround { world, roads });
+            c.draws(eye, seen.as_ref().map_or(world as &(dyn foreplay_gameplay::WorldQuery + Sync), |s| s), t)
+        };
+        let ((townsfolk, textured), players) = crate::workers::both(town, || games.draws(eye, t));
+        self.posed = (townsfolk, textured, players);
+    }
+
     /// Frame hook: lighting environment, ground marks, rain, traffic and crowd
     /// bodies, the listener, the clock on the HUD.
     pub fn frame(g: &mut IslandGame, frame: &mut PlayFrame, dt: f32, t: f32) {
@@ -474,16 +496,14 @@ impl Alive {
         let env = a.weather.env();
         frame.env = env;
         frame.ground_stamps = std::mem::take(&mut a.stamps);
-        // passers-by
-        if let Some(c) = a.crowd.as_mut() {
-            // Feet on what is drawn, like the hero's.
-            let seen = crate::play::hero::ground::built_roads().map(|roads| crate::play::hero::ground::FootGround { world: &world, roads });
-            let (d, tx) = c.draws(eye, seen.as_ref().map_or(&world as &(dyn foreplay_gameplay::WorldQuery + Sync), |s| s), t);
-            frame.draws.extend(d);
-            frame.textured.extend(tx);
+        // passers-by, posed by [`Self::pose_people`]
+        let (townsfolk, textured, players) = std::mem::take(&mut a.posed);
+        frame.draws.extend(townsfolk);
+        frame.textured.extend(textured);
+        if let Some(c) = a.crowd.as_ref() {
             frame.trample.extend(c.walkers.iter().filter(|w| w.pos.distance(eye) < 40.0).map(|w| (w.pos + Vec3::Y * 0.1, 0.3)));
         }
-        frame.draws.extend(a.games.draws(eye, t));
+        frame.draws.extend(players);
         frame.trample.extend(a.games.positions().iter().filter(|p| p.distance(eye) < 40.0).map(|p| (*p + Vec3::Y * 0.1, 0.3)));
         if let Some(r) = a.riders.as_mut() {
             frame.draws.extend(r.draws(a.traffic.at_the_wheel(), &g.garage, eye, &world, t));

@@ -965,10 +965,40 @@ pub fn plaza_free_sectors(lay: &Layout) -> Vec<(f32, f32)> {
 
 /// Mid angles of the two cafe sectors (tables with umbrellas near the rim).
 pub fn plaza_cafe_angles(lay: &Layout) -> Vec<f32> {
-    plaza_sectors(lay).1
+    plaza_sectors(lay).1.into_iter().map(|(mid, _)| mid).collect()
 }
 
-fn plaza_sectors(lay: &Layout) -> (Vec<(f32, f32)>, Vec<f32>) {
+/// What stands about on the plaza that nothing collides with: café tables with
+/// their chairs, benches and big pots. Place and how far each reaches.
+pub fn plaza_furniture(lay: &Layout) -> Vec<(Vec3, f32)> {
+    let t = &lay.town;
+    let (free, cafes) = plaza_sectors(lay);
+    let mut all = Vec::new();
+    let mut put = |a: f32, r: f32, wide: f32| {
+        let q = v2(t.plaza) + Vec2::new(a.cos(), a.sin()) * r;
+        all.push((Vec3::new(q.x, t.plaza.y, q.y), wide));
+    };
+    for (mid, width) in cafes {
+        (0..3).for_each(|k| put(table_angle(mid, width, k), TABLES_AT, 2.1));
+        [-1.9, 1.9].map(|s| put(mid + s * (width * 0.22).min(0.25), t.plaza_radius - 1.4, 0.7));
+    }
+    for (mid, width) in free {
+        put(mid, 11.5, 1.1);
+        [-1.0, 1.0].map(|s| put(mid + s * (width * 0.2).min(0.22), t.plaza_radius - 1.2, 0.7));
+    }
+    all
+}
+
+/// Café tables stand about this far from the middle of the plaza.
+const TABLES_AT: f32 = 14.6;
+
+/// Where table `k` of three stands in a café sector.
+fn table_angle(mid: f32, width: f32, k: usize) -> f32 {
+    mid + (k as f32 - 1.0) * (width * 0.22).min(0.25)
+}
+
+/// The free sectors and the two café ones: (mid angle, angular width).
+fn plaza_sectors(lay: &Layout) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
     let t = &lay.town;
     let p2 = v2(t.plaza);
     let mut angs: Vec<f32> = t
@@ -1001,7 +1031,7 @@ fn plaza_sectors(lay: &Layout) -> (Vec<(f32, f32)>, Vec<f32>) {
         .filter(|(si, (mid, _))| ang_dist(*mid, ch_a) >= 0.45 && !(order.len() >= 2 && (*si == order[0] || *si == order[1])))
         .map(|(_, s)| *s)
         .collect();
-    let cafes = order.iter().take(2).map(|i| sectors[*i].0).collect();
+    let cafes = order.iter().take(2).map(|i| sectors[*i]).collect();
     (free, cafes)
 }
 
@@ -1051,8 +1081,8 @@ fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
             // cafe: tables with umbrellas near the rim
             let n = 3;
             for k in 0..n {
-                let a = mid + (k as f32 - 1.0) * (width * 0.22).min(0.25);
-                let r = 14.6 + rng.range(-0.4, 0.4);
+                let a = table_angle(*mid, *width, k);
+                let r = TABLES_AT + rng.range(-0.4, 0.4);
                 let p = p2 + Vec2::new(a.cos(), a.sin()) * r;
                 cafe_table_at(m, Vec3::new(p.x, y, p.y), rng.next_u64(), true);
             }
@@ -1077,7 +1107,7 @@ fn build_plaza(c: &mut Content, lay: &Layout, life: &mut Vec<Anchor>) {
         let lp = p2 + Vec2::new(la.cos(), la.sin()) * (t.plaza_radius - 1.6);
         lamps.push(Instance::new(Vec3::new(lp.x, y - 0.05, lp.y), rng.range(0.0, TAU), 1.0));
     }
-    c.instanced.push(InstancedSet { name: "town_plaza_lamp".into(), mesh: lamp_proto(), instances: lamps, casts_shadow: true, far: Vec::new() });
+    c.instanced.push(InstancedSet { name: "town_plaza_lamp".into(), mesh: lamp_proto(), instances: lamps, casts_shadow: true, ..InstancedSet::default() });
 }
 
 /// A café table with its chairs (and a parasol).
@@ -1256,8 +1286,8 @@ pub fn build(lay: &Layout) -> Content {
     build_plaza(&mut c, lay, &mut life);
     build_wall(&mut c.opaque, lay, &plan);
     let lamps = street_lamps(lay, &plan);
-    c.instanced.push(InstancedSet { name: "town_street_lamp".into(), mesh: lamp_proto(), instances: lamps, casts_shadow: true, far: Vec::new() });
-    c.instanced.push(InstancedSet { name: "town_wall_lantern".into(), mesh: wall_lantern_proto(), instances: lanterns, casts_shadow: false, far: Vec::new() });
+    c.instanced.push(InstancedSet { name: "town_street_lamp".into(), mesh: lamp_proto(), instances: lamps, casts_shadow: true, ..InstancedSet::default() });
+    c.instanced.push(InstancedSet { name: "town_wall_lantern".into(), mesh: wall_lantern_proto(), instances: lanterns, casts_shadow: false, ..InstancedSet::default() });
     courtyards(lay, &plan, &mut life);
     let sets = crate::townlife::populate(&life, &mut c.opaque);
     c.instanced.extend(sets);
@@ -1343,7 +1373,7 @@ pub fn build_district(lay: &Layout, lots: &[DistrictLot], lanes: &[(Vec<Vec2>, f
     });
     c.instanced.extend(crate::rooftile::tile_sets(&roofs));
     if !lanterns.is_empty() {
-        c.instanced.push(InstancedSet { name: "district_wall_lantern".into(), mesh: wall_lantern_proto(), instances: lanterns, casts_shadow: false, far: Vec::new() });
+        c.instanced.push(InstancedSet { name: "district_wall_lantern".into(), mesh: wall_lantern_proto(), instances: lanterns, casts_shadow: false, ..InstancedSet::default() });
     }
     let foundations = plan
         .lots

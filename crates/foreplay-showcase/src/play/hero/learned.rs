@@ -91,6 +91,7 @@ pub struct Learned {
     matcher: Matcher,
     /// Feet on real ground, and what happens when it isn't seen.
     reflex: Reflex,
+    lying: foreplay_motion::fall::Lying,
     /// How careful they are now.
     pub wits: Wits,
     /// What they feel, as it shows in how they carry themselves.
@@ -99,11 +100,12 @@ pub struct Learned {
     driver: BodyDriver,
     out: Output,
     scaled: MotionGlobals,
-    /// The last two motion frames; the shown pose lies between them.
-    frames: [BodyPose; 2],
+    /// The last three motion frames; the shown pose lies on a smooth curve
+    /// along them.
+    frames: [BodyPose; 3],
     /// The ground each of them is over (world height, m).
-    levels: [f32; 2],
-    stands: [[bool; 2]; 2],
+    levels: [f32; 3],
+    stands: [[bool; 2]; 3],
     clock: f32,
     scale: f32,
     /// Weight of the character's own standing idle (upper body).
@@ -142,6 +144,7 @@ impl Learned {
             matcher: Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0),
             db,
             reflex: Reflex::new(u64::from(scale.to_bits())),
+            lying: Default::default(),
             wits: Wits::default(),
             mood: [0.0; 7],
             startle: None,
@@ -149,7 +152,7 @@ impl Learned {
             out: Output::default(),
             scaled: MotionGlobals::default(),
             frames: Default::default(),
-            levels: [0.0; 2],
+            levels: [0.0; 3],
             stands: Default::default(),
             clock: 0.0,
             scale,
@@ -194,14 +197,15 @@ impl Learned {
                 self.matcher.start_on(k);
             }
             self.clock = 0.0;
-            self.advance(pos, a.yaw, vel, &real);
-            self.advance(pos, a.yaw, vel, &real);
+            for ahead in [-0.5, 0.5, 1.5] {
+                self.advance(pos + vel * frame * ahead, a.yaw, vel, &real);
+            }
         }
         self.clock = (self.clock + dt).min(0.25);
         while self.clock >= frame {
             self.clock -= frame;
-            // One frame ahead: the shown pose lies between the last two.
-            self.advance(pos + vel * (frame - self.clock), a.yaw, vel, &real);
+            // Ahead of now: what is shown lies about the middle one of three.
+            self.advance(pos + vel * (1.5 * frame - self.clock), a.yaw, vel, &real);
         }
         let mut pose = self.to_rig(sk, a, self.clock / frame, base);
         // Standing: the character's own idle takes the upper body (glances,
@@ -222,23 +226,37 @@ impl Learned {
         self.matcher.allowed.clear();
         self.matcher.allowed.extend(self.runs.iter().map(|r| run || !r));
         self.reflex.wits = self.wits;
+        // A player who minds the way gets away with a stumble: lying there is
+        // for the careless and the worn out.
+        self.reflex.may_fall = self.wits.attention < 0.8 || self.wits.tired > 0.7;
         self.reflex.mood = self.mood;
         self.reflex.follow(&mut self.matcher, pos / k, yaw, vel / k, &|p| ground(p * k) / k, &mut self.out);
         self.startle = self.reflex.startle().map(|s| Startle { at: s.at * k, ..s }).or(self.startle);
         self.scaled.rot.clone_from(&self.out.globals.rot);
         self.scaled.pos.clear();
         self.scaled.pos.extend(self.out.globals.pos.iter().map(|p| *p * k));
-        self.frames.swap(0, 1);
-        self.stands = [self.stands[1], self.out.contact];
+        self.frames.rotate_left(1);
+        self.stands = [self.stands[1], self.stands[2], self.out.contact];
         let (level, under) = self.reflex.floors();
-        self.levels = [self.levels[1], level * k];
-        self.driver.drive_on(&self.scaled, self.out.contact, level * k, under.map(|u| u * k), 1.0 / self.db.fps, &mut self.frames[1]);
+        self.levels = [self.levels[1], self.levels[2], level * k];
+        self.driver.drive_on(&self.scaled, self.out.contact, level * k, under.map(|u| u * k), 1.0 / self.db.fps, &mut self.frames[2]);
+        self.lying.drive(&self.driver, &self.scaled, self.reflex.lies().is_some(), self.reflex.hands(), level * k, 1.0 / self.db.fps, &mut self.frames[2]);
     }
 
     fn to_rig(&self, sk: &Skeleton, a: &AnimState, t: f32, base: &Pose) -> Pose {
-        let [f0, f1] = &self.frames;
+        let f = &self.frames;
+        // Straight lines from frame to frame would change every joint's speed
+        // at once at each of them, which shows as a stutter on a faster
+        // screen. This curve (a quadratic B-spline) goes on evenly, and what
+        // stands in all three frames stands still on it.
+        let share = [0.5 * (1.0 - t) * (1.0 - t), 0.5 + t - t * t, 0.5 * t * t];
+        let place = |j: usize| f[0].pos[j] * share[0] + f[1].pos[j] * share[1] + f[2].pos[j] * share[2];
         let back = Quat::from_rotation_y(-a.yaw);
-        let world = |j: usize| rig::slerp_short(f0.world[j], f1.world[j], t);
+        let world = |j: usize| {
+            let mid = f[1].world[j];
+            let near = |q: Quat| if q.dot(mid) < 0.0 { -q } else { q };
+            (near(f[0].world[j]) * share[0] + mid * share[1] + near(f[2].world[j]) * share[2]).normalize()
+        };
         let mut pose = *base;
         // The hips hang on the (unturned) root; the rest on their parents.
         pose.rot[ROOT] = Quat::IDENTITY;
@@ -248,15 +266,15 @@ impl Learned {
                 pose.rot[j] = (world(PARENT[j]).inverse() * world(j)).normalize();
             }
         }
-        let hips = f0.pos[HIPS].lerp(f1.pos[HIPS], t);
+        let hips = place(HIPS);
         // The frames are over their own ground.
-        let here = a.pos - Vec3::Y * (self.levels[0] + (self.levels[1] - self.levels[0]) * t);
+        let here = a.pos - Vec3::Y * self.levels.iter().zip(share).map(|(l, s)| l * s).sum::<f32>();
         pose.hips = back * (hips - here) - sk.bind[HIPS];
         // Half way between two bends of the knee the foot is a few millimetres
-        // off the line between them: a planted one would flutter. Put the ball
-        // of the foot on that line.
+        // off the curve between them: a planted one would flutter. Put the ball
+        // of the foot on that curve.
         for l in [super::anim::LEFT, super::anim::RIGHT] {
-            let ball = back * (f0.pos[l.toe].lerp(f1.pos[l.toe], t) - here);
+            let ball = back * (place(l.toe) - here);
             let g = Globals::solve(sk, &pose);
             let target = ball - (g.pos[l.toe] - g.pos[l.foot]);
             // Ease into a straight leg; reaching for it snaps the knee.
@@ -284,6 +302,12 @@ impl Learned {
         self.startle
     }
 
+    /// Fell over their own feet: where they are and which way they face,
+    /// until they stand again.
+    pub fn lies(&self) -> Option<(Vec3, f32)> {
+        self.reflex.lies().filter(|_| !self.away).map(|(at, yaw)| (at * self.scale, yaw))
+    }
+
     /// Catching their balance now?
     pub fn catching(&self) -> bool {
         self.reflex.catching()
@@ -296,7 +320,7 @@ impl Learned {
 
     /// Feet standing (left, right) through the frame being shown.
     pub fn stands(&self) -> [bool; 2] {
-        [0, 1].map(|k| self.stands[0][k] && self.stands[1][k])
+        [0, 1].map(|k| self.stands.iter().all(|s| s[k]))
     }
 }
 

@@ -2,7 +2,7 @@
 //! the learned motion, fighting with `foreplay_motion::combat` and falling
 //! from the pose they were in (plugins `persona-people` and `combat`).
 
-use super::enemies::{Behaviour, Enemy, Limp};
+use super::enemies::{Behaviour, Enemy, EnemyKind, Limp};
 use crate::play::hero::{anim::Held, Hero};
 use crate::play::people::{Clothed, GamePerson};
 use crate::play::wardrobe;
@@ -181,10 +181,27 @@ impl Raiders {
         }
     }
 
+    /// The raiders among `enemies` as people seen from `eye`; `None` for one who has no body (yet),
+    /// is far off or long dead.
+    pub fn draw_all(&mut self, enemies: &mut [Enemy], eye: Vec3, world: &(dyn WorldQuery + Sync), t: f32) -> Vec<Option<Vec<DynDraw>>> {
+        let frame = self.frame;
+        let mut all: Vec<_> = enemies.iter_mut().zip(self.bodies.iter_mut().map(Option::as_mut).chain(std::iter::repeat_with(|| None))).collect();
+        // everybody has a body of their own, so they can take their poses side by side
+        crate::workers::each_mut(&mut all, |i, (e, r)| {
+            let mut out = Vec::new();
+            let people = e.kind == EnemyKind::Raider && (e.alive() || e.dead_time < 40.0);
+            (people && Self::draw_one(r.as_deref_mut()?, frame + i as u64, e, eye, world, t, &mut out)).then_some(out)
+        })
+    }
+
     /// Draw enemy `i` as a person seen from `eye`; false when there is no body
     /// for it (yet) or it is far off.
     pub fn draw(&mut self, i: usize, e: &mut Enemy, eye: Vec3, world: &dyn WorldQuery, t: f32, out: &mut Vec<DynDraw>) -> bool {
         let Some(r) = self.bodies.get_mut(i).and_then(Option::as_mut) else { return false };
+        Self::draw_one(r, self.frame + i as u64, e, eye, world, t, out)
+    }
+
+    fn draw_one(r: &mut Raider, turn: u64, e: &mut Enemy, eye: Vec3, world: &dyn WorldQuery, t: f32, out: &mut Vec<DynDraw>) -> bool {
         let far = e.pos.distance(eye);
         if far > NEAR {
             (e.limp, e.fight.feet) = (None, None);
@@ -193,7 +210,7 @@ impl Raiders {
         let place = Mat4::from_rotation_translation(Quat::from_rotation_y(e.yaw), e.pos);
         // Further off a pose lasts a few frames, unless there is a fight on.
         let busy = e.fight.cue.is_some() || e.ragdoll.is_some();
-        if far > 30.0 && !busy && !r.draws.is_empty() && !(self.frame + i as u64).is_multiple_of(3) {
+        if far > 30.0 && !busy && !r.draws.is_empty() && !turn.is_multiple_of(3) {
             let moved = place * r.at.inverse();
             out.extend(r.draws.iter().map(|d| DynDraw { skin: None, mesh: d.mesh.clone(), model: moved * d.model }));
             return true;

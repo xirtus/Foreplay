@@ -14,6 +14,7 @@ foreplay-polyamour = { path = "../foreplay-polyamour" }
 
 [dev-dependencies]
 image = { workspace = true }
+foreplay-armory = { path = "../foreplay-armory" }
 
 [lints]
 workspace = true

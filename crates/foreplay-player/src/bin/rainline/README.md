@@ -563,6 +563,20 @@ They watch you from 27 m. A deer runs at 12 m, a wolf at 15 m, a bear at 7 m, al
 them sooner if you run. Prey also runs from whoever hunts it. The mountain lion hunts
 deer and elk, the coyote, fox, lynx and bobcat hares and squirrels. When Eris says that a hunt
 succeeds, the hunter runs its prey down and eats, and others come to what is left.
+The three cats do not run their prey down. They creep up while it feeds, belly to the
+ground, crouch and wait while its head is up, rush the last few metres and leap, on the
+back of a deer or an elk (`living/stalk.rs` in Eris says when, `Walker::leap` in Fauna how).
+From the start of its rush to the end of its leap a mountain lion covers 10 m or less, as
+measured (Laundré and Hernández 2003). One that is seen too soon gives up: the
+lynx after 24 m, the bobcat after a jump that missed.
+What a cat catches does not drop dead. The cat hangs on with both paws and bites, a deer
+at the throat and a hare at the nape, the prey staggers on under its weight and is pulled
+down on its side, on dry ground if there is any near, and kicks ever less while the cat
+holds its bite. A doe fights for a minute, an elk for two, a hare for two or three seconds
+(`Kill` in `living/stalk.rs`; fawns under one minute and large bucks over two were measured
+by Wang and others 2015, Movement Ecology 3, 2; the rest, and where the paws grip, are
+guesses). Then the cat walks round the legs to the belly and eats. Everybody near who is
+prey runs from it.
 Once nothing is left and nobody looks, another animal comes in from far off. Where the
 creek is too deep for its legs, a small animal swims. Squirrels do not climb yet.
 
@@ -588,4 +602,6 @@ The bear does not catch them yet, and the owl's mice are not seen.
 
 `rainline --capture-wildlife OUT` takes pictures of all of them eating, drinking,
 resting and hunting without a window, or only those whose names begin with the words
-after it, such as `hunt-puma elk`.
+after it, such as `hunt-puma elk`. `film-puma-deer`, `film-puma-elk`, `film-lynx-hare`
+and `film-bobcat-hare` write a hunt as pictures, 24 for each second, only when asked for.
+`RAINLINE_WILDLIFE_SIZE=1920x1200` makes the pictures larger.

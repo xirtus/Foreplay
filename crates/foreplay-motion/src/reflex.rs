@@ -17,6 +17,7 @@
 //! the same curb.
 
 use crate::body::{heel_turn, heel_up};
+use crate::fall::{self, Fall, Stumbled};
 use crate::feeling::Feels;
 use crate::ik::two_bone;
 use crate::mood::Carriage;
@@ -79,6 +80,9 @@ impl Startle {
     }
 }
 
+/// Hip to ankle with the knee folded as far as it goes in a sprint, about 125
+/// degrees, as a share of the leg.
+const TUCKED: f32 = 0.46;
 /// Toes in front of the ankle and heel behind it (`m`, body of 1.75 m).
 const TOES: f32 = 0.19;
 const HEEL: f32 = 0.055;
@@ -166,6 +170,10 @@ pub struct Reflex {
     /// The last edge that was looked at, or missed.
     edge: Option<(Vec3, bool)>,
     run: Option<Runout>,
+    /// They may end up on the ground ([`crate::fall`]). The game then has to
+    /// wait for them: see [`Self::lies`].
+    pub may_fall: bool,
+    fall: Option<Fall>,
     startle: Option<Startle>,
     shown: Globals,
     feels: Feels,
@@ -217,6 +225,8 @@ impl Reflex {
             rising: 0.0,
             edge: None,
             run: None,
+            may_fall: false,
+            fall: None,
             startle: None,
             shown: Globals::default(),
             feels: [0.0; 7],
@@ -234,7 +244,24 @@ impl Reflex {
     /// Busy not falling?
     #[must_use]
     pub fn catching(&self) -> bool {
-        self.run.is_some()
+        self.run.is_some() || self.fall.is_some()
+    }
+
+    /// Where somebody who fell is, and which way they face, until they stand
+    /// again. Put them there, without speed, for as long as this says so.
+    #[must_use]
+    pub fn lies(&self) -> Option<(Vec3, f32)> {
+        self.fall.as_ref().map(|f| {
+            let at = f.at();
+            (Vec3::new(at.x, f.floor(), at.y), f.facing())
+        })
+    }
+
+    /// How much the hands have to be just where the pose has them (0..1), for
+    /// [`crate::body::BodyDriver::copy`]; 0 for everything but a fall.
+    #[must_use]
+    pub fn hands(&self) -> f32 {
+        self.fall.as_ref().map_or(0.0, Fall::hands)
     }
 
     /// What it does to the face, for [`crate::feeling::Heart::step`]: take the
@@ -256,6 +283,7 @@ impl Reflex {
     pub fn reset(&mut self) {
         self.fresh = true;
         self.run = None;
+        self.fall = None;
     }
 
     /// [`Matcher::follow`] on real ground: `ground` is its height below a
@@ -264,19 +292,21 @@ impl Reflex {
         let dt = 1.0 / m.db.fps;
         self.startle = None;
         self.since += dt;
-        if self.shown.pos.first().is_some_and(|h| h.with_y(0.0).distance(pos.with_y(0.0)) > 2.0) {
+        if self.fall.is_none() && self.shown.pos.first().is_some_and(|h| h.with_y(0.0).distance(pos.with_y(0.0)) > 2.0) {
             self.reset();
         }
-        if self.run.is_some() {
+        if self.fall.is_some() {
+            self.go_down(m, ground, dt, out);
+        } else if self.run.is_some() {
             self.save(m, pos, velocity, ground, dt, out);
         } else {
             self.walk(m, pos, yaw, velocity, ground, dt, out);
         }
         // Who catches their balance has other things to do.
-        let mood = if self.run.is_some() { [0.0; 7] } else { self.mood };
+        let mood = if self.catching() { [0.0; 7] } else { self.mood };
         self.carriage.wear(&m.db.skeleton, &mood, dt, &mut out.globals);
         let tip = self.run.as_ref().map_or(0.0, |r| (r.tip() / 0.35).clamp(0.0, 1.0));
-        self.feels[3] = if self.run.is_some() { tip } else { (self.feels[3] - 2.0 * dt).max(0.0) };
+        self.feels[3] = if self.fall.as_ref().is_some_and(|f| !f.down()) { 1.0 } else if self.run.is_some() { tip } else { (self.feels[3] - 2.0 * dt).max(0.0) };
         if self.since > 0.35 {
             self.feels[5] = (self.feels[5] - 2.5 * dt).max(0.0);
             self.feels[6] = (self.feels[6] - 0.9 * dt).max(0.0);
@@ -377,12 +407,14 @@ impl Reflex {
         if !std::mem::take(&mut self.fresh) {
             if let Some((k, deep)) = dropped {
                 let strength = (0.25 + 3.0 * deep).min(1.0);
-                self.begin(m, out.globals.clone(), velocity, Startle { kind: Kind::Dropped, strength, foot: k, stubbed: 0.0, at: out.globals.pos[legs[k].ankle] - Vec3::Y * deep }, deep);
+                self.begin(m, out.globals.clone(), velocity, Startle { kind: Kind::Dropped, strength, foot: k, stubbed: 0.0, at: out.globals.pos[legs[k].ankle] - Vec3::Y * deep }, deep, ground);
             } else {
                 self.meet(m, &near, velocity, dt, out);
             }
         }
-        if self.run.is_some() {
+        if self.fall.is_some() {
+            self.go_down(m, ground, dt, out);
+        } else if self.run.is_some() {
             self.save(m, pos, velocity, ground, dt, out);
         }
         self.shown.clone_from(&out.globals);
@@ -461,6 +493,16 @@ impl Reflex {
             }
             let mut at = flat.globals.pos[l.ankle] + f.shift + Vec3::Y * f.level;
             let hip = out.globals.pos[l.hip];
+            if f.up && f.level > self.level {
+                // On a steep way up a tucked heel goes no nearer to the hip
+                // than a knee folds.
+                let d = at - hip;
+                let (side, eases) = (d.with_y(0.0).length(), leg * TUCKED * 1.4);
+                let least = leg * TUCKED * (1.0 + 0.4 * (d.length() / eases).powi(2));
+                if d.length() < eases && side < least {
+                    at.y = at.y.min(hip.y - (least * least - side * side).sqrt());
+                }
+            }
             if !f.up {
                 let ball = turn * sk.offsets[l.toe];
                 let raise = heel_turn(ball, heel_up(hip, at, ball, leg * 0.985));
@@ -519,16 +561,25 @@ impl Reflex {
                     rot: was.rot.iter().zip(&out.globals.rot).map(|(a, b)| a.slerp(*b, part)).collect(),
                 };
                 let going = (out.globals.pos[0] - was.pos[0]) / dt;
-                self.begin(m, g, going, Startle { kind, strength, foot: k, stubbed, at: p }, 0.0);
+                self.begin(m, g, going, Startle { kind, strength, foot: k, stubbed, at: p }, 0.0, near.ground);
                 return;
             }
         }
     }
 
-    fn begin(&mut self, m: &Matcher, from: Globals, velocity: Vec3, s: Startle, drop: f32) {
+    fn begin(&mut self, m: &Matcher, from: Globals, velocity: Vec3, s: Startle, drop: f32, ground: &dyn Fn(Vec3) -> f32) {
         let trip = Trip { foot: s.foot, progress: self.feet[s.foot].share, drop, strength: s.strength, weak: self.wits.tired, onward: velocity };
-        self.run = Runout::trip(&m.db.skeleton, &from, velocity, trip);
-        if self.run.is_none() {
+        if self.may_fall && s.kind == Kind::Caught {
+            let odds = fall::chance(velocity.with_y(0.0).length(), s.strength, self.wits.tired, trip.progress < 0.6);
+            if chance(self.seed ^ 0xFA11, self.steps) < odds {
+                let dazed = 0.6 * chance(self.seed ^ 0xDA2E, self.steps);
+                self.fall = Fall::new(&m.db.skeleton, &from, velocity, Stumbled { foot: s.foot, strength: s.strength, weak: self.wits.tired, dazed }, ground);
+            }
+        }
+        if self.fall.is_none() {
+            self.run = Runout::trip(&m.db.skeleton, &from, velocity, trip);
+        }
+        if !self.catching() {
             return;
         }
         // Now they know it is there.
@@ -537,6 +588,40 @@ impl Reflex {
         self.since = 0.0;
         self.feels[5] = self.feels[5].max(if s.kind == Kind::Scuffed { 0.3 } else { 0.35 + 0.65 * s.strength });
         self.feels[6] = self.feels[6].max(0.8 * s.stubbed);
+    }
+
+    /// Down, and up again. The game waits.
+    fn go_down(&mut self, m: &mut Matcher, ground: &dyn Fn(Vec3) -> f32, dt: f32, out: &mut Output) {
+        let Some(f) = &mut self.fall else { return };
+        f.step(dt, ground);
+        if f.landed(dt) {
+            // Hands and knees on stone.
+            self.feels[6] = self.feels[6].max(0.75);
+            self.since = 0.0;
+        }
+        let g = f.pose();
+        let (soles, down) = (f.soles(), f.lead());
+        out.contact = f.planted();
+        for (k, t) in self.feet.iter_mut().enumerate() {
+            *t = Tread { up: !out.contact[k], level: soles[k], base: soles[k], from: soles[k], to: soles[k], seen: true, ..Tread::default() };
+        }
+        out.root = g.pos[0];
+        out.rot = local(&m.db.skeleton, &g);
+        out.yaw = f.facing();
+        out.pos = g.pos[0].with_y(f.floor());
+        self.level = f.floor();
+        self.rising = 0.0;
+        out.clip.clear();
+        out.clip.push_str("fall");
+        if f.over() {
+            let lower = |g: &Globals| flat_floor(m, g, soles, down);
+            let (before, now) = (lower(&self.shown), lower(&g));
+            m.resume("stand", &before, &now, down, Vec3::ZERO);
+            self.level = soles[down];
+            self.fall = None;
+        }
+        out.globals = g;
+        self.shown.clone_from(&out.globals);
     }
 
     fn save(&mut self, m: &mut Matcher, pos: Vec3, velocity: Vec3, ground: &dyn Fn(Vec3) -> f32, dt: f32, out: &mut Output) {
@@ -564,17 +649,7 @@ impl Reflex {
         out.clip.clear();
         out.clip.push_str("stumble");
         if let Some(down) = run.steady() {
-            // As if on a flat floor: each foot over its own ground.
-            let (sk, other) = (&m.db.skeleton, legs[1 - down]);
-            let lower = |g: &Globals| {
-                let mut low = Globals { pos: g.pos.iter().map(|p| *p - Vec3::Y * soles[down]).collect(), rot: g.rot.clone() };
-                let mut rot = local(sk, &low);
-                let (at, turn, root) = (g.pos[other.ankle] - Vec3::Y * soles[1 - down], g.rot[other.ankle], low.pos[0]);
-                two_bone(sk, &mut rot, &mut low, root, other, at);
-                rot[other.ankle] = (low.rot[other.knee].inverse() * turn).normalize();
-                sk.fk(root, &rot, &mut low);
-                low
-            };
+            let lower = |g: &Globals| flat_floor(m, g, soles, down);
             let speed = run.velocity().with_y(0.0).length();
             let clip = match speed {
                 v if v > 5.5 => "run_sprint",
@@ -590,6 +665,19 @@ impl Reflex {
         out.globals = g;
         self.shown.clone_from(&out.globals);
     }
+}
+
+/// `g` as if on a flat floor at 0, with foot `down` standing: each foot over
+/// its own ground.
+fn flat_floor(m: &Matcher, g: &Globals, soles: [f32; 2], down: usize) -> Globals {
+    let (sk, other) = (&m.db.skeleton, m.db.rig.legs[1 - down]);
+    let mut low = Globals { pos: g.pos.iter().map(|p| *p - Vec3::Y * soles[down]).collect(), rot: g.rot.clone() };
+    let mut rot = local(sk, &low);
+    let (at, turn, root) = (g.pos[other.ankle] - Vec3::Y * soles[1 - down], g.rot[other.ankle], low.pos[0]);
+    two_bone(sk, &mut rot, &mut low, root, other, at);
+    rot[other.ankle] = (low.rot[other.knee].inverse() * turn).normalize();
+    sk.fk(root, &rot, &mut low);
+    low
 }
 
 fn local(sk: &Skeleton, g: &Globals) -> Vec<Quat> {
@@ -787,5 +875,48 @@ mod tests {
         let go = || walk(5, Wits { attention: 0.4, tired: 0.5 }, FAST, 6.0, &ground);
         let (a, b) = (go(), go());
         assert!(a.poses.iter().zip(&b.poses).all(|(a, b)| a.pos == b.pos));
+    }
+
+    #[test]
+    fn a_fall_ends_on_two_feet_and_they_walk_on() {
+        let db = db();
+        let dt = 1.0 / db.fps;
+        let mut fell = 0;
+        for seed in 0..12 {
+            let ground = curb(4.0, 0.15);
+            let mut m = Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0);
+            m.allowed = db.names.iter().map(|n| !n.starts_with("run")).collect();
+            let mut r = Reflex::new(seed);
+            (r.may_fall, r.wits) = (true, Wits { attention: 0.0, tired: 1.0 });
+            let (mut out, mut pos, mut was) = (Output::default(), Vec3::ZERO, None::<Globals>);
+            let (mut lay, mut hurt) = (0, 0.0_f32);
+            for _ in 0..(12.0 / dt) as usize {
+                let v = match r.lies() {
+                    Some((at, _)) => {
+                        pos = at;
+                        lay += 1;
+                        0.0
+                    }
+                    None => 1.8,
+                };
+                pos.z += v * dt;
+                r.follow(&mut m, pos.with_y(ground(pos)), 0.0, Vec3::Z * v, &ground, &mut out);
+                hurt = hurt.max(r.feels()[6]);
+                if let Some(w) = &was {
+                    let fast = w.pos.iter().zip(&out.globals.pos).map(|(a, b)| a.distance(*b) / dt).fold(0.0, f32::max);
+                    assert!(fast < 11.0, "seed {seed}: {fast} m/s, {}", out.clip);
+                }
+                was = Some(out.globals.clone());
+            }
+            if lay > 0 {
+                fell += 1;
+                assert!((2.0..6.0).contains(&(lay as f32 * dt)), "down for {}", lay as f32 * dt);
+                assert!(hurt >= 0.7);
+            }
+            assert!(r.lies().is_none());
+            let high = out.globals.pos[0].y - ground(out.globals.pos[0]);
+            assert!((0.85..1.05).contains(&high) && out.globals.pos[0].distance(pos.with_y(out.globals.pos[0].y)) < 0.4, "seed {seed}: {high}");
+        }
+        assert!((2..=11).contains(&fell), "{fell} of 12");
     }
 }

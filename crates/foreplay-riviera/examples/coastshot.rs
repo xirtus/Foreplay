@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A quick picture of one thing of the harbour, traced on the processor in a few seconds.
 //!
-//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|church|chapel|whitechapel|light|bridge|street|rowing|fishing|runabout|sloop|yacht|jetty|boathouse|hut|watch|beach|quay|square|whitelane] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
+//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|church|chapel|whitechapel|light|bridge|street|rowing|fishing|runabout|sloop|yacht|jetty|boathouse|hut|watch|beach|quay|square|whitelane|buoy|tube] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
 
 use bevy_math::{DVec3, Vec3};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
@@ -10,7 +10,7 @@ use foreplay_riviera::bridge::{CrossingSpec, crossing};
 use foreplay_riviera::chapel::{BLUE, ChapelSpec, chapel};
 use foreplay_riviera::church::{ChurchSpec, church};
 use foreplay_riviera::house::{HouseSpec, Style, house};
-use foreplay_riviera::kinds::{GLOW, LAMP, SIGNAL, plain_colour};
+use foreplay_riviera::kinds::{GLOW, ICE, LAMP, SIGNAL, plain_colour};
 use foreplay_riviera::lighthouse::{LighthouseSpec, lighthouse};
 use foreplay_riviera::rampart::{Bit, RampartSpec, rampart};
 use foreplay_riviera::street::{StreetSpec, Thing, cloth, street, wood};
@@ -24,14 +24,17 @@ fn color(s: Stuff, tint: f32, paint: &foreplay_riviera::house::Paints) -> (Vec3,
         Stuff::Stucco => (Vec3::from(if tint > 0.5 { paint.pale } else { paint.wall }), 0.02),
         Stuff::PaintedWood => (Vec3::from(if tint < 0.25 { paint.shutter } else if tint < 0.55 { paint.door } else { paint.frame }), 0.15),
         Stuff::Glass if tint == GLOW || tint == LAMP => (Vec3::new(1.0, 0.9, 0.6), 0.3),
+        Stuff::Glass if tint == ICE => (Vec3::new(0.2, 0.9, 1.0), 0.3),
         Stuff::Glass if tint == SIGNAL => (Vec3::new(0.9, 0.05, 0.03), 0.4),
         Stuff::Steel => (Vec3::from(plain_colour(s, tint)), 0.15),
         Stuff::PaintedSteel => (Vec3::from(plain_colour(s, tint)), 0.35),
         Stuff::Granite => (Vec3::new(0.36, 0.34, 0.31), 0.04),
+        Stuff::Paving => (Vec3::new(0.27, 0.27, 0.25), 0.04),
         Stuff::Glass => (Vec3::new(0.02, 0.03, 0.04), 0.9),
         Stuff::Terracotta => (Vec3::new(0.42, 0.17, 0.08) * (0.8 + 0.4 * tint), 0.03),
         Stuff::WroughtIron | Stuff::Dark => (Vec3::splat(0.02), 0.2),
         Stuff::Timber => (Vec3::from(wood(tint)), 0.05),
+        Stuff::Aluminium | Stuff::Concrete => (Vec3::from(plain_colour(s, tint)), 0.25),
         Stuff::Rope => (Vec3::new(0.42, 0.34, 0.22), 0.0),
         Stuff::Marble => (Vec3::new(0.74, 0.73, 0.70), 0.1),
         Stuff::CastIron => (Vec3::new(0.022, 0.030, 0.026), 0.25),
@@ -172,6 +175,77 @@ fn main() {
             model.pieces.iter_mut().for_each(|p| p.m[1][3] += 0.1);
             Fountain { model, ..Fountain::default() }
         }
+        "buoy" => {
+            use foreplay_riviera::buoy::{Mark, buoy};
+            let mut model = BuildingModel::default();
+            for (k, mark) in [Mark::Port, Mark::Special, Mark::Starboard].into_iter().enumerate() {
+                model.append(&buoy(mark, seed), DVec3::new(k as f64 * 1.7 - 1.7, 1.64, 0.0), 0.0);
+            }
+            Fountain { model, ..Fountain::default() }
+        }
+        "blades" => {
+            // lying one above the other, seen from the side
+            let mut model = BuildingModel::default();
+            for (k, g) in foreplay_armory::Blade::ALL.into_iter().enumerate() {
+                let mut m = foreplay_armory::blade(g);
+                m.pieces.iter_mut().for_each(|p| {
+                    let [a, b, c] = p.m;
+                    p.m = [c.map(|v| -v * 10.0), b.map(|v| v * 10.0), a.map(|v| v * 10.0)];
+                    p.m[1][3] += 1.2 + 1.9 * k as f32;
+                });
+                model.append(&m, DVec3::ZERO, 0.0);
+            }
+            Fountain { model, ..Fountain::default() }
+        }
+        "hands" => {
+            let mut model = BuildingModel::default();
+            for (k, (r, trigger)) in [(0.019, true), (0.030, false)].into_iter().enumerate() {
+                for turn in 0..2 {
+                    let mut m = foreplay_armory::hands::right_hand(r, trigger);
+                    m.pieces.iter_mut().for_each(|p| p.m.iter_mut().for_each(|r| r.iter_mut().for_each(|v| *v *= 20.0)));
+                    model.append(&m, DVec3::new(4.0 * turn as f64 - 2.0, 1.6 + 2.9 * k as f64, 0.0), 0.5 + std::f64::consts::PI * turn as f64);
+                }
+            }
+            Fountain { model, ..Fountain::default() }
+        }
+        "guns" => {
+            // ten times their size, on their left and right sides
+            let mut model = BuildingModel::default();
+            let only = get("--only").map(|k| k.parse::<usize>().unwrap());
+            for (k, g) in foreplay_armory::Gun::ALL.into_iter().enumerate().filter(|(k, _)| only.is_none_or(|o| o == *k)) {
+                let (mut m, _) = foreplay_armory::gun(g);
+                let [y, x] = if only.is_some() { [1.6, 0.0] } else { [[8.6, 0.0], [5.4, -4.6], [5.4, 4.4], [1.9, -4.9], [1.9, 4.9]][k] };
+                // the barrel along x
+                m.pieces.iter_mut().for_each(|p| {
+                    let [a, b, c] = p.m;
+                    p.m = [c.map(|v| -v * 10.0), b.map(|v| v * 10.0), a.map(|v| v * 10.0)];
+                    p.m[0][3] += x as f32;
+                    p.m[1][3] += y as f32;
+                });
+                model.append(&m, DVec3::ZERO, 0.0);
+            }
+            Fountain { model, ..Fountain::default() }
+        }
+        "seadoor" => {
+            use foreplay_riviera::sea_door::{sea_door, passage};
+            let mut model = sea_door(4.8, seed);
+            model.append(&passage(6.0, seed), DVec3::new(0.0, -4.41, 4.62), 0.0);
+            model.pieces.iter_mut().for_each(|p| p.m[1][3] += 4.7);
+            Fountain { model, ..Fountain::default() }
+        }
+        "tube" => {
+            use foreplay_riviera::tube::{Part, part};
+            let mut model = BuildingModel::default();
+            for k in 0..3 {
+                model.append(&part(Part::Rib, 1.0, 2 - k, seed), DVec3::new(0.0, 4.1, 5.0 * f64::from(k) - 5.0), 0.0);
+            }
+            for k in 0..4 {
+                model.append(&part(Part::Bench, 1.0, 2, seed), DVec3::new(0.0, 4.1, 2.5 * f64::from(k) - 3.75), 0.0);
+            }
+            model.append(&part(Part::Collar, 1.0, 2, seed), DVec3::new(0.0, 4.1, -6.5), 0.0);
+            model.append(&part(Part::Saddle, 1.0, 2, seed), DVec3::new(0.0, 4.1, 2.5), 0.0);
+            Fountain { model, ..Fountain::default() }
+        }
         "whitelane" => {
             use foreplay_riviera::paving::{tread, white_square};
             let mut model = BuildingModel::default();
@@ -289,7 +363,15 @@ fn main() {
                 open += c[j].open * (q[j] / all);
             }
             let n = n.normalize_or(Vec3::Y);
-            let (mut a, shine) = color(c[0].stuff, c[0].tint, &paint);
+            let (mut a, shine) = if what == "guns" || what == "blades" || what == "hands" {
+                use foreplay_armory::Finish as F;
+                let (rgb, f) = foreplay_armory::colour(c[0].stuff, c[0].tint);
+                // broken edges are rubbed bright
+                let worn = if f == F::Metal && c.iter().all(|c| c.edge > 0.5) { 2.2 } else { 1.0 };
+                (Vec3::from(rgb) * worn, match f { F::Metal => 0.5, F::Matt => 0.08, F::Glows => 0.0, _ => 0.35 })
+            } else {
+                color(c[0].stuff, c[0].tint, &paint)
+            };
             let rough = noise(p * 9.0) * 0.5 + noise(p * 38.0) * 0.3 + noise(p * 160.0) * 0.2;
             a *= (0.80 + 0.40 * rough) * (0.92 + 0.16 * c[0].own);
             // dirt where the light is low, damp near the water

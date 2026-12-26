@@ -33,6 +33,8 @@ pub struct Worn {
     fabric: Fabric,
     /// Where an open front is buttoned, on the pattern: half the gap, and the heights.
     button: Option<(f32, [f32; 2])>,
+    /// Its ends are held to the body: see [`Dressed::strap`].
+    strapped: bool,
 }
 
 /// A person's clothes.
@@ -153,9 +155,14 @@ impl Dressed {
             for k in 1..=5 {
                 self.cloth.undo(&gathered);
                 let less = k as f32 / 5.0;
-                gathered = self.cloth.gather(0..self.cloth.tris.len(), |p| {
-                    if tuck { Vec2::new(1.0 - 0.42 * less * ((waist + 0.05 - p.y) / 0.05).clamp(0.0, 1.0), 1.0) } else { Vec2::splat(1.0 - 0.17 * less) }
-                });
+                gathered = Vec::new();
+                for w in &self.worn {
+                    // Socks or trousers under short pants are close already: gathered, a leg would go through them.
+                    let legs = matches!(w.cut, Cut::Trousers | Cut::Made(Top::Waist { .. }));
+                    gathered.extend(self.cloth.gather(w.triangle..w.triangle + w.sewn.tris.len(), |p| {
+                        if tuck && legs { Vec2::new(1.0 - 0.06 * less, 1.0) } else if tuck { Vec2::new(1.0 - 0.42 * less * ((waist + 0.05 - p.y) / 0.05).clamp(0.0, 1.0), 1.0) } else { Vec2::splat(1.0 - 0.17 * less) }
+                    }));
+                }
                 for _ in 0..4 {
                     self.cloth.step(&self.body, 1.0 / 60.0);
                     if !see(self) {
@@ -199,7 +206,7 @@ impl Dressed {
     fn add(&mut self, cut: Cut, sewn: Sewn, fabric: &Fabric) {
         let triangle = self.cloth.tris.len();
         let point = self.cloth.wear(&sewn, fabric);
-        self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric, button: None });
+        self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric, button: None, strapped: false });
     }
 
     /// Puts on one more garment over the others and lets it settle. Do this
@@ -266,6 +273,13 @@ impl Dressed {
         self.body.to = new;
     }
 
+    /// Clothes for the snow stay where they are: a jacket is snapped to the trousers inside and strapped at the
+    /// wrists, trousers hold on to the boots.
+    pub fn strap(&mut self, which: usize) {
+        self.worn[which].strapped = true;
+        self.hold(which);
+    }
+
     /// Trousers hang on their waistband, dungarees on their straps.
     fn hold(&mut self, which: usize) {
         let w = &self.worn[which];
@@ -293,6 +307,15 @@ impl Dressed {
             band.dedup();
             self.cloth.hold(band.into_iter(), &self.body);
         }
+        if w.strapped {
+            let legs = matches!(w.cut, Cut::Trousers | Cut::Made(Top::Waist { .. } | Top::Bib { .. }));
+            let low = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MAX, f32::min);
+            let ends = |p: Vec2, open: f32| open < 0.02 && if legs { p.y < low + 0.06 } else { p.y < waist || p.x.abs() > 0.5 };
+            let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).flat_map(|(t, q)| (0..3).filter(|k| ends(q[*k], w.sewn.edge[t[*k] as usize][0])).map(|k| t[k] + w.point as u32)).collect();
+            band.sort_unstable();
+            band.dedup();
+            self.cloth.strap(band.into_iter(), &self.body);
+        }
     }
 
     /// Cuts every triangle in four where the clothes are now, for finer folds.
@@ -302,6 +325,7 @@ impl Dressed {
         let old = std::mem::replace(&mut self.cloth, Cloth::new());
         self.cloth.rate = old.rate;
         self.cloth.drag = old.drag;
+        self.cloth.gravity = old.gravity;
         let mut all = std::collections::HashMap::new();
         for w in &mut self.worn {
             let n = w.sewn.at.len();

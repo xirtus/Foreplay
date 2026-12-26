@@ -19,6 +19,11 @@ From a saved recipe: `foreplay_core::rock_forge::cook_rock_volume(&recipe)`.
 Rock kinds: granite, sandstone, limestone, basalt, slate, gneiss. Knobs on `StoneSpec`: size, share
 buried, wear (0 fresh, 0.5 field stone, 1 river cobble), chips, cracks, steps, relief, bed, cells.
 
+**Basalt columns.** `columns::ColumnSpec` grows a cliff face or a sea stack of columns, block by
+block (cards `rock.columns` and `rock.column_stack`). Sizes and numbers of sides spread as measured
+at the Giant's Causeway (Goehring and Morris 2008); the spacing of cross joints is a guess.
+`kinds::columns` tells a game where each column stands and how high, to walk on.
+
 **Look.** `ROCK_LOOK_WGSL` has `rock_look(RockAt) -> RockSkin`: colour, normal, roughness and moss
 cover at a point. Every name starts with `rock_` and it binds nothing.
 

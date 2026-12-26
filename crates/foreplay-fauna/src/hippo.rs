@@ -21,7 +21,7 @@ use std::sync::OnceLock;
 pub const EYE: Vec3 = vec3(0.151, 0.0, 0.0);
 pub const BALL: f32 = 0.0230;
 /// Out to here from the line it looks along, the ball is clear.
-pub const CLEAR: f32 = 0.70 * BALL;
+pub const CLEAR: f32 = 0.68 * BALL;
 
 fn look() -> Vec3 {
     vec3(0.82, 0.15, 0.55).normalize()
@@ -76,37 +76,86 @@ pub fn slit(e: Vec3) -> f32 {
     let round = drop(
         p,
         vec2(-0.0012, -0.0012),
-        vec2(0.0290, -0.0125),
-        0.0172,
-        0.0013,
+        vec2(0.0420, -0.0225),
+        0.0205,
+        0.0014,
     );
     // The heavy upper lid lies over the top of the iris.
-    let over = p.y - (0.0152 - 0.20 * p.x - 9.0 * p.x * p.x);
+    let over = p.y - (0.0216 - 0.40 * p.x - 9.0 * p.x * p.x);
     -join(-round, -over, 0.006)
 }
 
-/// The rolls of skin round the lids: where they fold, how deep.
-const ROLLS: [[f32; 3]; 4] = [
-    [0.0110, 0.0034, 0.0030],
-    [0.0215, 0.0052, 0.0042],
-    [0.0340, 0.0040, 0.0044],
-    [0.0480, 0.0024, 0.0046],
+/// The creases round its eye, traced on a photograph: towards the nose and up
+/// from the middle of the ball. The heavy hood folds over the upper lid, the
+/// pouch hangs below and behind, and a slack roll runs round that.
+const HOOD: [[f32; 2]; 7] = [
+    [-0.0400, -0.0040],
+    [-0.0272, 0.0173],
+    [-0.0040, 0.0318],
+    [0.0200, 0.0316],
+    [0.0380, 0.0200],
+    [0.0520, 0.0010],
+    [0.0590, -0.0256],
+];
+const POUCH: [[f32; 2]; 6] = [
+    [-0.0290, 0.0060],
+    [-0.0262, -0.0070],
+    [-0.0160, -0.0260],
+    [0.0020, -0.0400],
+    [0.0240, -0.0450],
+    [0.0500, -0.0380],
+];
+const SLACK: [[f32; 2]; 6] = [
+    [-0.0420, 0.0100],
+    [-0.0410, -0.0230],
+    [-0.0290, -0.0480],
+    [-0.0060, -0.0640],
+    [0.0250, -0.0706],
+    [0.0540, -0.0660],
 ];
 
-fn rolls(e: Vec3, s: f32) -> f32 {
-    let turn = e.y.atan2(e.x);
-    let own = noise(e * 55.0);
-    let mut deep = 0.0;
-    for (i, [at, d, wide]) in ROLLS.into_iter().enumerate() {
-        let k = i as f32;
-        // Each runs out somewhere else.
-        let on = 0.62 + 0.38 * (turn * 1.0 + 2.3 + 1.9 * k).cos();
-        let x = (s - at * (1.0 + 0.10 * (turn * 2.0 + k).sin()) - 0.0018 * own) / wide;
-        // Steep on the inner side: each roll lies over the one within.
-        let v = if x < 0.0 { -x * 1.7 } else { x * 0.8 };
-        deep += d * on * (-v * 1.6).exp() / (1.0 + 0.2 * v);
+/// How far a place is from a traced line, more than 0 on its left, and how far
+/// along the line that is, 0..1.
+fn along(line: &[[f32; 2]], p: Vec2) -> (f32, f32) {
+    let mut best = (f32::MAX, 0.0);
+    let last = (line.len() - 1) as f32;
+    for (i, w) in line.windows(2).enumerate() {
+        let (a, b) = (Vec2::from(w[0]), Vec2::from(w[1]));
+        let (d, q) = (b - a, p - a);
+        let t = (q.dot(d) / d.length_squared()).clamp(0.0, 1.0);
+        let far = (q - d * t).length();
+        if far < best.0.abs() {
+            best = (far * d.perp_dot(q).signum(), (i as f32 + t) / last);
+        }
     }
-    deep
+    best
+}
+
+/// A crease along a traced line: narrow, steep on its right side, running out
+/// at both ends.
+fn crease(line: &[[f32; 2]], p: Vec2, right: f32, left: f32) -> f32 {
+    let (x, t) = along(line, p);
+    let v = if x < 0.0 { -x / right } else { x / left };
+    (-v * v * 0.7 - 0.7 * v).exp() * smooth(0.0, 0.12, t) * smooth(1.0, 0.88, t)
+}
+
+fn rolls(e: Vec3, s: f32) -> f32 {
+    let p = vec2(e.x, e.y) + 0.0022 * vec2(noise(e * 60.0), noise(e * 60.0 + 9.0));
+    let edge = (s - 0.0105) / 0.0022;
+    0.0016 * (-edge * edge).exp()
+        + 0.0062 * crease(&HOOD, p, 0.0030, 0.0050)
+        + 0.0045 * crease(&POUCH, p, 0.0050, 0.0034)
+        + 0.0040 * crease(&SLACK, p, 0.0070, 0.0042)
+        + 0.0020 * crease(&SLACK, p - vec2(-0.0055, -0.0065), 0.0030, 0.0020)
+        + 0.0018 * crease(&POUCH, p - vec2(-0.0035, -0.0085), 0.0030, 0.0020)
+}
+
+/// How far a place lies on the hood over its eye, 0..1.
+fn hood(e: Vec3) -> f32 {
+    let (x, _) = along(&HOOD, vec2(e.x, e.y));
+    smooth(-0.0006, 0.0030, x)
+        * smooth(0.038, 0.022, x + 0.006 * noise(e * 70.0))
+        * smooth(-0.034, 0.002, e.y + 0.25 * e.x)
 }
 
 /// The eye's surroundings: a round mound with the lids cut into it.
@@ -125,6 +174,7 @@ fn socket(d: f32, m: Vec3) -> f32 {
     d += (mound - d) * smooth(0.110, 0.036, out);
     let s = slit(e);
     let front = smooth(-0.01, 0.012, e.z);
+    d -= 0.0050 * hood(e) * front;
     d += rolls(e, s) * front * smooth(0.0010, 0.0060, s) * smooth(0.010, 0.0, d.abs());
     // The upper lid is a thick roll over the ball.
     let lid = vec3(e.x, e.y, e.z);
@@ -139,7 +189,7 @@ fn socket(d: f32, m: Vec3) -> f32 {
     // Pink flesh lines the lids right up to the ball, and swells in the corner.
     let bed = egg(e - vec3(0.003, -0.002, 0.0), vec3(0.036, 0.028, 0.0146));
     let meat = egg(
-        e - vec3(0.0220, -0.0095, 0.0030),
+        e - vec3(0.0260, -0.0130, 0.0024),
         vec3(0.0190, 0.0078, 0.0078),
     );
     d = join(d, join(bed, meat, 0.012), 0.0050);
@@ -153,14 +203,15 @@ fn socket(d: f32, m: Vec3) -> f32 {
 }
 
 /// Height of the line of the mouth, and of the furrow it runs into.
-const MOUTH: [[f32; 2]; 11] = [
+const MOUTH: [[f32; 2]; 12] = [
     [0.000, -0.100],
     [0.025, -0.118],
     [0.075, -0.165],
-    [0.125, -0.230],
-    [0.155, -0.300],
-    [0.185, -0.372],
-    [0.240, -0.415],
+    [0.125, -0.205],
+    [0.160, -0.258],
+    [0.190, -0.318],
+    [0.215, -0.372],
+    [0.250, -0.408],
     [0.306, -0.410],
     [0.370, -0.388],
     [0.430, -0.374],
@@ -180,7 +231,7 @@ pub fn mouth(q: Vec3) -> f32 {
     (q.y + hang - 0.010 - lips(q.z)) / (1.0 + rise * rise).sqrt()
 }
 
-const EAR: Vec3 = vec3(0.176, 0.098, -0.197);
+const EAR: Vec3 = vec3(0.176, 0.098, -0.217);
 
 /// An ear, from its middle: out, up and the way it opens.
 fn ear(m: Vec3) -> Vec3 {
@@ -192,9 +243,13 @@ fn ear(m: Vec3) -> Vec3 {
     vec3(e.dot(side), e.dot(up), e.dot(open))
 }
 
-/// Its muzzle came out a little too long beside photographs: this draws it in.
+/// Its muzzle came out a little too long and too wide beside photographs: this
+/// draws it in.
 fn shorter(q: Vec3) -> Vec3 {
-    vec3(q.x, q.y, q.z + 0.075 * (q.z - 0.12).max(0.0))
+    let slim = 1.0 + 0.11 * smooth(0.08, 0.30, q.z);
+    // Not so deep below the nostrils either.
+    let deep = 0.24 * (q.y + 0.18).min(0.0) * smooth(0.02, 0.26, q.z);
+    vec3(q.x * slim, q.y + deep, q.z + 0.075 * (q.z - 0.12).max(0.0))
 }
 
 /// Distance to its head.
@@ -216,7 +271,7 @@ pub fn head(q: Vec3) -> f32 {
     // nostril.
     d = join(
         d,
-        egg(m - vec3(0.108, 0.014, -0.022), vec3(0.046, 0.041, 0.060)),
+        egg(m - vec3(0.111, 0.020, -0.018), vec3(0.047, 0.045, 0.062)),
         0.030,
     );
     d = join(
@@ -260,27 +315,27 @@ pub fn head(q: Vec3) -> f32 {
         limb(
             m,
             vec3(0.088, -0.402, 0.285),
-            vec3(0.105, -0.390, 0.020),
+            vec3(0.105, -0.372, 0.020),
             0.066,
-            0.098,
+            0.086,
         ),
         0.060,
     );
     jaw = join(
         jaw,
-        egg(m - vec3(0.118, -0.395, -0.120), vec3(0.098, 0.150, 0.145)),
+        egg(m - vec3(0.118, -0.385, -0.120), vec3(0.098, 0.128, 0.145)),
         0.080,
     );
     // Its jowl: the corner of the jaw with the flesh on it hangs down behind.
     jaw = join(
         jaw,
-        egg(m - vec3(0.122, -0.580, -0.200), vec3(0.100, 0.175, 0.125)),
-        0.085,
+        egg(m - vec3(0.120, -0.462, -0.105), vec3(0.104, 0.142, 0.140)),
+        0.058,
     );
     // The floor of the mouth and the throat between its two halves.
     let floor = egg(q - vec3(0.0, -0.375, 0.280), vec3(0.130, 0.090, 0.145)).min(egg(
-        q - vec3(0.0, -0.400, -0.030),
-        vec3(0.170, 0.125, 0.270),
+        q - vec3(0.0, -0.385, -0.030),
+        vec3(0.165, 0.098, 0.270),
     ));
     jaw = join(jaw, floor, 0.060);
     d = join(d, jaw, 0.030);
@@ -303,30 +358,32 @@ pub fn head(q: Vec3) -> f32 {
     );
     let x = line + 0.030 * noise(q * 9.0) + 0.008 * noise(q * 27.0);
     let x = x / if x > 0.0 { 0.030 } else { 0.016 };
-    d += 0.0105 * (-x * x).exp() * smooth(-0.015, 0.045, q.z) * (1.0 - on);
+    d += 0.0105 * (-x * x).exp() * smooth(0.120, 0.165, q.z) * (1.0 - on);
     d = socket(d, m);
     // A nostril: a slanted opening in a raised rim, wide open now, up and
     // ahead. The air goes down and back from it.
-    let (a, b) = (vec3(0.0660, -0.172, 0.412), vec3(0.0970, -0.150, 0.374));
+    let (a, b) = (vec3(0.0790, -0.186, 0.420), vec3(0.1130, -0.156, 0.392));
     let ring = limb(m, a, b, 0.0230, 0.0200);
     d = join(d, ring, 0.024);
     let out = vec3(0.10, 0.62, 0.78);
-    let slot = limb(m, a + out * 0.016, b + out * 0.016, 0.0135, 0.0105);
+    let slot = limb(m, a + out * 0.0225, b + out * 0.0215, 0.0072, 0.0085);
     let pit = limb(
         m,
         a.lerp(b, 0.45) + out * 0.012,
         vec3(0.076, -0.226, 0.336),
-        0.0190,
-        0.0130,
+        0.0105,
+        0.0100,
     );
-    d = cut(d, join(slot, pit, 0.008), 0.0060);
+    d = cut(d, join(slot, pit, 0.006), 0.0045);
     // The groove between the two.
     d += 0.005 * smooth(0.030, 0.0, m.x) * smooth(0.34, 0.44, q.z) * smooth(-0.30, -0.22, q.y);
     // The small round ear on its stalk.
     let e = ear(m);
     if e.length() < 0.16 {
-        let shell = egg(e, vec3(0.047, 0.071, 0.023));
-        let hollow = egg(e - vec3(0.0, 0.008, 0.0215), vec3(0.039, 0.061, 0.0235));
+        // Drawn to a blunt point.
+        let e = e * vec3(1.0 + 0.55 * smooth(0.010, 0.085, e.y), 1.0, 1.0);
+        let shell = egg(e, vec3(0.047, 0.080, 0.023));
+        let hollow = egg(e - vec3(0.0, 0.008, 0.0215), vec3(0.039, 0.069, 0.0235));
         let stalk = limb(
             e,
             vec3(0.0, -0.040, 0.0),
@@ -343,6 +400,16 @@ pub fn head(q: Vec3) -> f32 {
             // Between the pits the muzzle is all bumps.
             let own = q * 78.0 + 0.35 * flow(q * 40.0);
             d += 0.0030 * on * (seams(own, 0.55) - 0.3) - 0.0020 * on * noise(q * 45.0);
+        }
+        // Loose wet skin is crinkled behind the pads.
+        let nose = (m - vec3(0.095, -0.165, 0.405)).length();
+        let loose = smooth(0.17, 0.25, q.z)
+            * (1.0 - snout(q))
+            * smooth(-0.10, -0.16, q.y)
+            * smooth(0.040, 0.080, nose);
+        if loose > 0.0 {
+            let own = q * vec3(34.0, 44.0, 34.0) + 0.8 * flow(q * 17.0);
+            d += 0.0026 * loose * seams(own, 0.35);
         }
         d += 0.0022 * noise(q * 21.0) + 0.0011 * noise(q * 47.0);
     }
@@ -384,7 +451,7 @@ pub fn face_dye(q: Vec3) -> (Vec3, f32) {
     let q = shorter(q);
     let m = both(q);
     let blot = noise(q * 13.0) + 0.6 * noise(q * 31.0);
-    let mut c = HIDE * (1.0 + 0.16 * blot + 0.10 * noise(q * 90.0));
+    let mut c = HIDE * vec3(0.94, 0.80, 0.70) * (1.0 + 0.16 * blot + 0.10 * noise(q * 90.0));
     let blush = |c: Vec3, k: f32| c.lerp(PINK, k.clamp(0.0, 1.0));
     // Pink under the jaw, along the lips, in the ears and round the eyes.
     let low = smooth(-0.36, -0.56, q.y + 0.03 * blot);
@@ -399,15 +466,36 @@ pub fn face_dye(q: Vec3) -> (Vec3, f32) {
     let nose = (m - vec3(0.080, -0.182, 0.368)).length();
     c = blush(c, 0.7 * smooth(0.034, 0.018, nose));
     let e = ear(m);
-    let within = smooth(0.0, 0.006, e.z + 0.002) * smooth(0.075, 0.055, e.length());
-    c = blush(c, 0.95 * within);
+    // Ears are brown with short hair, and pink only down in the middle.
+    let shell = smooth(0.105, 0.075, e.length());
+    let hair = 1.0
+        + 0.45 * noise(e * vec3(420.0, 90.0, 420.0))
+        + 0.9 * smooth(0.034, 0.042, vec2(e.x * 1.15, 0.55 * e.y).length());
+    c = c.lerp(vec3(0.125, 0.090, 0.055) * hair, 0.70 * shell);
+    let within = smooth(0.0, 0.006, e.z + 0.002)
+        * smooth(
+            0.034,
+            0.012,
+            (vec2(e.x, 0.55 * (e.y + 0.004))).length() + 0.006 * blot,
+        );
+    let lumps = 0.80 + 0.45 * noise(e * vec3(150.0, 70.0, 150.0));
+    c = c.lerp(PINK * vec3(1.05, 0.90, 0.80) * lumps, 0.90 * within);
     let e = from_eye(m);
-    let ring = smooth(
-        0.078,
-        0.034,
-        (e - vec3(0.006, -0.004, 0.0)).length() + 0.013 * blot + 0.10 * (e.y - 0.01).max(0.0),
-    );
-    c = blush(c, 0.60 * ring * (1.0 + 0.10 * blot));
+    // The hood is dark and olive, the slack skin behind and below pinkish, and
+    // the corner stained red by what runs from it.
+    if e.length() < 0.13 && e.z > -0.050 {
+        let near = smooth(0.13, 0.10, e.length());
+        let (x, _) = along(&SLACK, vec2(e.x, e.y));
+        let slack = smooth(-0.012, 0.002, x) * smooth(0.02, -0.02, e.y + 0.3 * e.x);
+        c = blush(c, 0.30 * near * slack * (1.0 + 0.3 * blot));
+        let own = 1.0 + 0.30 * noise(e * 330.0);
+        c = c.lerp(vec3(0.066, 0.049, 0.026) * own, 0.80 * hood(e));
+        let stain = (vec2(e.x - 0.058, 0.8 * (e.y + 0.040))).length() + 0.006 * blot;
+        c = c.lerp(
+            vec3(0.190, 0.060, 0.030),
+            0.75 * smooth(0.026, 0.008, stain),
+        );
+    }
     // The cheeks behind the corner of the mouth, and behind the ears.
     let cheek = (m - vec3(0.20, -0.27, 0.02)).length() + 0.035 * blot;
     let back = (m - vec3(0.19, 0.0, -0.21)).length() + 0.020 * blot;
@@ -421,10 +509,18 @@ pub fn face_dye(q: Vec3) -> (Vec3, f32) {
         let s = slit(e);
         // The creases keep the dirt.
         c *= 1.0 - 0.55 * smooth(0.0009, 0.0032, rolls(e, s)) * smooth(0.004, 0.008, s);
-        let rim = smooth(0.0085, 0.0045, s + 0.0007 * noise(e * 500.0));
+        let rim = smooth(0.0100, 0.0065, s + 0.0007 * noise(e * 500.0));
         c = c.lerp(vec3(0.44, 0.185, 0.140), rim);
         // Paler where it touches the ball.
-        c = c.lerp(vec3(0.52, 0.30, 0.25), 0.7 * smooth(0.0030, 0.0006, s));
+        let front = smooth(0.013, 0.025, e.x);
+        c = c.lerp(
+            vec3(0.52, 0.30, 0.25),
+            0.7 * (1.0 - front) * smooth(0.0030, 0.0006, s),
+        );
+        c = c.lerp(
+            vec3(0.42, 0.165, 0.100),
+            0.9 * front * smooth(0.006, 0.0, s),
+        );
         wet += 0.65 * rim;
     }
     (c, wet)
@@ -459,9 +555,12 @@ pub fn grain(q: Vec3) -> f32 {
     // Drawn out up and down, as the skin hangs, smoother out on the muzzle.
     let long = vec3(1.0, 0.27, 1.20);
     let much = (1.0 - 0.6 * snout(q)) * smooth(0.055, 0.105, ear(m).length()).max(0.25);
-    let mut deep = much * 0.000_62 * seams(bend * long * 185.0, 0.42)
-        + 0.000_30 * seams(bend * vec3(1.0, 0.8, 0.8) * 270.0, 0.34)
+    let mut deep = much * 0.000_74 * seams(bend * long * 185.0, 0.42)
+        + much * 0.000_28 * seams(bend * vec3(1.0, 0.34, 1.1) * 74.0, 0.22)
+        + 0.000_34 * seams(bend * vec3(1.0, 0.8, 0.8) * 270.0, 0.34)
         + 0.000_12 * seams(bend * 420.0, 0.34);
+    // Coarsest on the cheek, where it hangs in the loosest mesh.
+    deep *= 1.0 + 0.9 * smooth(-0.06, -0.16, q.y) * smooth(0.20, 0.08, q.z);
     deep *= 1.0 - 0.75 * near;
     if near > 0.0 {
         // Lines that follow the lids.
@@ -494,37 +593,40 @@ pub fn from_head(q: Vec3) -> Vec3 {
 /// for its depth.
 type Knot = [f32; 5];
 
-/// The barrel and the neck, measured from the side on three photographs.
+/// The barrel and the neck, measured from the side on five photographs, and
+/// their width on three from straight above.
 const TRUNK: [Knot; 11] = [
-    [0.0, 0.930, -0.980, 0.215, 1.10],
-    [0.0, 0.905, -0.800, 0.400, 0.98],
-    [0.0, 0.900, -0.600, 0.480, 1.00],
-    [0.0, 0.885, -0.350, 0.530, 1.03],
-    [0.0, 0.868, -0.050, 0.552, 1.05],
-    [0.0, 0.848, 0.250, 0.535, 1.05],
-    [0.0, 0.850, 0.520, 0.500, 1.02],
-    [0.0, 0.862, 0.800, 0.450, 0.97],
-    [0.0, 0.885, 1.060, 0.390, 0.94],
-    [0.0, 0.875, 1.260, 0.350, 0.91],
-    [0.0, 0.845, 1.420, 0.315, 0.88],
+    [0.0, 0.935, -0.980, 0.205, 1.06],
+    [0.0, 0.915, -0.800, 0.380, 0.95],
+    [0.0, 0.910, -0.600, 0.455, 0.95],
+    [0.0, 0.897, -0.350, 0.505, 0.96],
+    [0.0, 0.880, -0.050, 0.526, 0.97],
+    [0.0, 0.868, 0.250, 0.502, 0.97],
+    [0.0, 0.875, 0.520, 0.464, 0.95],
+    [0.0, 0.875, 0.800, 0.427, 0.92],
+    [0.0, 0.895, 1.060, 0.372, 0.90],
+    [0.0, 0.880, 1.260, 0.338, 0.89],
+    [0.0, 0.848, 1.420, 0.310, 0.88],
 ];
 
+/// A leg above the foot is a twentieth of the whole length across, measured on
+/// two more photographs.
 const FORELEG: [Knot; 6] = [
-    [0.315, 0.560, 0.700, 0.168, 0.86],
-    [0.318, 0.430, 0.690, 0.142, 0.92],
-    [0.312, 0.310, 0.715, 0.118, 0.98],
-    [0.305, 0.230, 0.738, 0.110, 1.02],
-    [0.302, 0.150, 0.750, 0.106, 1.06],
-    [0.300, 0.085, 0.768, 0.108, 1.10],
+    [0.300, 0.560, 0.700, 0.152, 0.86],
+    [0.302, 0.430, 0.690, 0.124, 0.92],
+    [0.300, 0.310, 0.715, 0.098, 0.98],
+    [0.300, 0.230, 0.738, 0.090, 1.02],
+    [0.300, 0.150, 0.750, 0.090, 1.06],
+    [0.300, 0.085, 0.768, 0.102, 1.10],
 ];
 
 const HINDLEG: [Knot; 6] = [
-    [0.315, 0.580, -0.640, 0.215, 0.80],
-    [0.320, 0.450, -0.700, 0.172, 0.86],
-    [0.315, 0.340, -0.790, 0.130, 0.92],
-    [0.312, 0.250, -0.835, 0.112, 0.98],
-    [0.311, 0.160, -0.822, 0.104, 1.04],
-    [0.310, 0.085, -0.790, 0.106, 1.10],
+    [0.300, 0.600, -0.760, 0.240, 0.74],
+    [0.305, 0.450, -0.770, 0.170, 0.84],
+    [0.306, 0.340, -0.790, 0.113, 0.92],
+    [0.308, 0.250, -0.835, 0.094, 0.98],
+    [0.310, 0.160, -0.822, 0.090, 1.04],
+    [0.310, 0.085, -0.790, 0.101, 1.10],
 ];
 
 /// Its toes, seen from above: which way each points.
@@ -543,7 +645,8 @@ fn toe(front: bool, k: usize) -> [Vec3; 3] {
 }
 
 impl Plan {
-    /// A grown hippopotamus: a barrel of a ton and a half, 1.4 metres high.
+    /// A big bull hippopotamus: a barrel of two tons, 1.4 metres high and 3.4
+    /// long. The average one has a ton and a half.
     #[must_use]
     pub fn hippo(seed: u64) -> Self {
         use bone::*;
@@ -594,6 +697,7 @@ impl Plan {
                 rb: r[1],
                 wide,
                 soft,
+                flush: false,
             });
         };
         let p = |k: Knot| vec3(k[0], k[1], k[2]);
@@ -621,8 +725,8 @@ impl Plan {
         }
         // The throat hangs from the jaw to the chest, as deep as the chin.
         for (bone, a, b, r) in [
-            (NAPE, [0.690, 1.470], [0.655, 1.330], [0.205, 0.235]),
-            (NECK, [0.655, 1.330], [0.640, 1.050], [0.235, 0.255]),
+            (NAPE, [0.735, 1.470], [0.715, 1.330], [0.195, 0.225]),
+            (NECK, [0.715, 1.330], [0.665, 1.050], [0.225, 0.255]),
         ] {
             put(bone, mid(a[0], a[1]), mid(b[0], b[1]), r, 0.96, 0.08);
         }
@@ -779,7 +883,7 @@ impl Plan {
             flesh,
             hollows: Vec::new(),
             legs,
-            mass: 1500.0,
+            mass: 2000.0,
             hip: 0.92,
             mouth: h(0.0, -0.420, 0.420),
             eyes: [1.0, -1.0].map(|s| from_head(eye_at() * vec3(s, 1.0, 1.0))),
@@ -868,7 +972,7 @@ pub fn hide() -> &'static Hide {
 /// Folds that hang round the neck: how far back from the ears, how deep, how
 /// wide, and how far up they reach on the standing animal.
 const FOLDS: [[f32; 4]; 5] = [
-    [-0.425, 0.050, 0.034, 1.16],
+    [-0.440, 0.030, 0.017, 1.20],
     [-0.500, 0.005, 0.022, 0.90],
     [-0.590, 0.012, 0.034, 1.05],
     [-0.690, 0.008, 0.036, 1.10],
@@ -915,27 +1019,65 @@ impl Hide {
     }
 }
 
-/// Loose skin hangs in folds from under the eye down the cheek: how deep they
-/// are at a place on its head.
+/// The furrows of its cheek, traced on a photograph: ahead and up. Two run
+/// from the corner of the eye, the second on into the corner of the mouth; one
+/// bounds the chewing muscle, and the jowl hangs behind the last.
+const TEAR: [[f32; 2]; 4] = [
+    [0.040, -0.030],
+    [0.074, -0.047],
+    [0.102, -0.067],
+    [0.138, -0.100],
+];
+const FURROW: [[f32; 2]; 10] = [
+    [0.038, -0.050],
+    [0.071, -0.062],
+    [0.105, -0.097],
+    [0.127, -0.126],
+    [0.152, -0.158],
+    [0.180, -0.189],
+    [0.188, -0.222],
+    [0.176, -0.257],
+    [0.180, -0.285],
+    [0.196, -0.325],
+];
+const CHEEK: [[f32; 2]; 6] = [
+    [-0.060, -0.140],
+    [-0.038, -0.179],
+    [-0.012, -0.216],
+    [0.040, -0.285],
+    [0.065, -0.373],
+    [0.090, -0.440],
+];
+const JOWL: [[f32; 2]; 4] = [
+    [-0.030, -0.330],
+    [0.000, -0.377],
+    [0.048, -0.436],
+    [0.090, -0.460],
+];
+
+/// How deep they are at a place on its head.
 fn cheek(q: Vec3) -> f32 {
-    if q.x.abs() < 0.10 || q.z.abs() > 0.30 {
+    if q.x.abs() < 0.08 || q.z.abs() > 0.30 {
         return 0.0;
     }
-    let sway = 0.042 * noise(q * 8.0) + 0.010 * noise(q * 21.0);
-    let one = |[at, deep, wide, low]: [f32; 4]| {
-        let x = q.z - at - 0.16 * (q.y + 0.20) - sway;
-        let x = if x > 0.0 { x / (0.5 * wide) } else { -x / wide };
-        let on = smooth(-0.060, -0.230, q.y) * smooth(low - 0.06, low + 0.05, q.y);
-        deep * on * (-x * x).exp()
-    };
-    [
-        [-0.020, 0.0075, 0.062, -0.37],
-        [-0.100, 0.0050, 0.045, -0.40],
-        [-0.140, 0.0026, 0.014, -0.34],
-    ]
-    .map(one)
-    .iter()
-    .sum()
+    let p = vec2(q.z, q.y) + 0.007 * vec2(noise(q * 17.0), noise(q * 17.0 + 5.0));
+    let p = p + 0.0022 * vec2(noise(q * 55.0), noise(q * 55.0 + 5.0));
+    let on = smooth(0.08, 0.11, q.x.abs());
+    let mut deep = 0.0034 * crease(&TEAR, p, 0.012, 0.007)
+        + 0.0085 * crease(&FURROW, p, 0.018, 0.010)
+        + 0.0100 * crease(&CHEEK, p, 0.034, 0.030)
+        + 0.0055 * crease(&JOWL, p, 0.026, 0.020);
+    // Slack skin beside a furrow lies in finer ones that follow it.
+    let (x, t) = along(&FURROW, p);
+    let beside = smooth(-0.075, -0.020, x) * smooth(0.0, -0.010, x) * smooth(0.0, 0.2, t);
+    let own = x + 0.004 * noise(q * vec3(20.0, 12.0, 20.0));
+    let part = smooth(-0.3, 0.4, noise(vec3(own * 90.0, p.y * 14.0, 3.0)));
+    deep += 0.0016 * part * beside * smooth(0.0, 1.0, (own * TAU / 0.013).cos());
+    // Between the muscle and the furrow the flesh stands in a long roll.
+    let (a, b) = (vec2(0.022, -0.170), vec2(0.112, -0.300));
+    let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+    deep -= 0.0130 * (-((p - a - (b - a) * t).length() / 0.026).powi(2)).exp();
+    on * deep
 }
 
 /// How much is missing there for the folds of its skin.
@@ -945,8 +1087,14 @@ fn folds(m: Vec3) -> f32 {
     if m.z > 0.75 {
         for (i, [at, d, wide, top]) in FOLDS.into_iter().enumerate() {
             // They hang down and a little ahead, each over the next.
-            let x = m.z - BROW.z - at - 0.08 * (m.y - 0.75) + wave * 1.3
-                - 0.012 * (i as f32 * 2.1 + m.y * 9.0).sin();
+            let x = if i == 0 {
+                // The first one is traced.
+                let low = (m.y - 0.86).min(0.0);
+                m.z - BROW.z + 0.431 + 0.52 * low * low + 0.25 * wave
+            } else {
+                m.z - BROW.z - at - 0.08 * (m.y - 0.75) + wave * 1.3
+                    - 0.012 * (i as f32 * 2.1 + m.y * 9.0).sin()
+            };
             let v = if x > 0.0 {
                 x / wide * 1.5
             } else {
@@ -967,8 +1115,10 @@ fn folds(m: Vec3) -> f32 {
     // Rings where the short legs bend.
     if m.y < 0.55 && m.x > 0.10 && m.z < 1.2 {
         let ring = |at: f32, d: f32, lean: f32, ahead: f32| {
-            let x = m.y - at - lean * (m.z - ahead) + 0.5 * wave;
-            d * line(x, 0.012)
+            // They bend, fade and run out: none goes all the way round.
+            let x = m.y - at - lean * (m.z - ahead) + 1.1 * wave;
+            let part = smooth(-0.35, 0.45, noise(vec3(m.x * 9.0, at * 23.0, m.z * 9.0)));
+            0.45 * d * part * line(x, 0.012)
         };
         deep += if m.z > 0.2 {
             ring(0.262, 0.009, 0.20, 0.74)
@@ -996,9 +1146,14 @@ pub fn nail(m: Vec3) -> f32 {
     for a in TOES {
         let way = vec3(a.sin(), 0.0, a.cos());
         let side = vec3(way.z, 0.0, -way.x);
-        let e = m - vec3(at[0], 0.028, at[2] - 0.010) - way * 0.143 * far;
-        let e = vec3(e.dot(side), e.y - 0.35 * e.dot(way), e.dot(way));
-        best = best.min(egg(e, vec3(0.031, 0.030, 0.019)));
+        let e = m - vec3(at[0], 0.020, at[2] - 0.010) - way * 0.158 * far;
+        // A blunt flat plate that leans back up the toe, like a small hoof.
+        let e = vec3(
+            e.dot(side),
+            e.y,
+            e.dot(way) + 0.75 * e.y + 9.0 * e.dot(side).powi(2),
+        );
+        best = best.min(egg(e, vec3(0.034, 0.036, 0.015)));
     }
     best
 }
@@ -1006,7 +1161,7 @@ pub fn nail(m: Vec3) -> f32 {
 fn nails(d: f32, m: Vec3) -> f32 {
     let n = nail(m);
     // A seam all round it.
-    join(cut(d, n - 0.0030, 0.003), n, 0.0015)
+    join(cut(d, n - 0.0012, 0.004), n, 0.0030)
 }
 
 /// Scratches left by tusks: where one starts (up, ahead), how it runs, and how
@@ -1034,13 +1189,13 @@ pub fn dye(p: Vec3) -> (Vec3, f32) {
     let q = to_head(p);
     let m = both(p);
     let blot = noise(p * 5.0) + 0.6 * noise(p * 12.0) + 0.3 * noise(p * 29.0);
-    let mut c = HIDE * vec3(1.06, 0.98, 0.95) * (1.0 + 0.16 * blot + 0.08 * noise(p * 70.0));
+    let mut c = HIDE * vec3(0.98, 0.84, 0.76) * (1.0 + 0.16 * blot + 0.08 * noise(p * 70.0));
     let blush = |c: Vec3, k: f32| c.lerp(PINK, k.clamp(0.0, 1.0));
     // Pink below, with the dark hide breaking up into specks.
     let low = smooth(0.78, 0.44, m.y + 0.09 * blot) * smooth(0.10, 0.34, m.y);
     let inside = smooth(0.30, 0.18, m.x) * smooth(0.62, 0.40, m.y);
     let speck = smooth(0.25, 0.55, noise(p * 46.0)) * (1.0 - 0.5 * low);
-    c = blush(c, (0.38 * low).max(0.60 * inside) * (1.0 - 0.75 * speck));
+    c = blush(c, (0.62 * low).max(0.70 * inside) * (1.0 - 0.75 * speck));
     let deep = folds(m);
     c = blush(
         c * (1.0 - 0.25 * smooth(0.004, 0.020, deep)),
@@ -1062,12 +1217,60 @@ pub fn dye(p: Vec3) -> (Vec3, f32) {
         }
     }
     let mut wet = 0.16;
+    // Mud that has dried on it in torn patches, thickest on cheek and neck.
+    let torn = noise(p * 3.6 + 4.0)
+        + 0.60 * noise(p * 9.5)
+        + 0.50 * noise(p * 27.0)
+        + 0.40 * noise(p * 83.0);
+    let from = -0.04
+        + 0.32 * smooth(-0.60, -1.10, p.z - BROW.z)
+        + 0.55 * smooth(0.02, 0.22, q.z) * smooth(-0.70, -0.50, p.z - BROW.z);
+    // Hardly any on the brow, most behind the eye.
+    let from = from + 0.30 * smooth(-0.06, 0.0, q.y) * smooth(-0.22, -0.10, q.z)
+        - 0.80 * smooth(0.24, 0.08, vec2(q.z + 0.14, 1.3 * (q.y + 0.13)).length());
+    let mut mud = smooth(from, from + 0.045, torn) * smooth(0.45, 0.75, m.y);
     let on = smooth(-0.44, -0.30, p.z - BROW.z) * smooth(0.95, 0.80, q.length());
     if on > 0.0 {
         let (face, w) = face_dye(q);
         c = c.lerp(face * (1.0 - 0.35 * smooth(0.004, 0.012, cheek(q))), on);
         wet += (w + 0.35 * snout(q) - wet) * on;
+        // Its chin and cheeks have just been in the river: dark and shining up
+        // to a ragged line.
+        let line = -0.13
+            + 0.45 * (q.z - 0.10)
+            + 0.095 * noise(q * 7.0)
+            + 0.045 * noise(q * 23.0)
+            + 0.018 * noise(q * 80.0);
+        let dip = on * smooth(0.012, -0.012, q.y - line);
+        let lip = 0.68 + 0.32 * smooth(0.06, 0.18, q.z);
+        c *= Vec3::ONE - dip * lip * vec3(0.40, 0.50, 0.60);
+        wet += 0.58 * dip;
+        // River mud still clings to the front of its lips.
+        let m = both(q);
+        let tan = smooth(0.29, 0.36, q.z + 0.05 * noise(q * 11.0))
+            * smooth(
+                -0.185,
+                -0.235,
+                q.y + 0.03 * noise(q * 14.0) + 0.05 * (m.x - 0.10).max(0.0),
+            )
+            * smooth(0.012, 0.045, mouth(q))
+            * smooth(0.0030, 0.0060, root(shorter(q)).0);
+        c = c.lerp(
+            vec3(0.160, 0.092, 0.037),
+            on * tan * (0.62 + 0.30 * noise(q * 31.0)),
+        );
+        // None where it is wet, on the lids or in the ears.
+        mud *= 1.0 - dip;
+        mud *= 1.0 - on * smooth(0.105, 0.080, from_eye(both(shorter(q))).length());
+        mud *= 1.0 - on * smooth(0.100, 0.080, ear(both(shorter(q))).length());
     }
+    // It lies on the ridges and leaves the wrinkles dark.
+    let thin = 0.72 + 0.60 * noise(p * vec3(210.0, 80.0, 210.0));
+    c = c.lerp(
+        vec3(0.345, 0.258, 0.170) * (1.0 + 0.10 * blot),
+        0.80 * mud * thin.min(1.0),
+    );
+    wet *= 1.0 - 0.9 * mud;
     if m.y < 0.10 {
         let n = nail(m);
         c = c.lerp(vec3(0.115, 0.082, 0.062), smooth(0.0008, -0.0008, n));
@@ -1244,14 +1447,14 @@ pub fn bristles(mut put: impl FnMut([Vec3; 3], f32)) {
             for k in 0..2 {
                 let turn = own * (0.6 + 0.8 * k as f32) * if k == 0 { 1.0 } else { -1.0 };
                 let way = (n + turn + vec3(0.0, -0.45, 0.10)).normalize();
-                let long = 0.010 + 0.016 * hash(at * (59.0 + k as f32));
+                let long = 0.004 + 0.009 * hash(at * (59.0 + k as f32));
                 put(
                     [
                         at - n * 0.002,
                         at + way * long * 0.6,
                         at + way * long + Vec3::NEG_Y * long * 0.2,
                     ],
-                    0.000_32,
+                    0.000_45,
                 );
             }
         }),

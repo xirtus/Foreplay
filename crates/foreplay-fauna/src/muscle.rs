@@ -186,12 +186,14 @@ fn swell(u: f32) -> f32 {
 /// From inside the flesh outwards, to where the skin is.
 pub(crate) fn surface(flesh: &[Flesh], from: Vec3, way: Vec3) -> Vec3 {
     let mut p = from;
+    // Steps of two millimetres would carry a mouse's bones out of its skin.
+    let step = (-0.1 * field(flesh, from)).clamp(0.00005, 0.002);
     for _ in 0..60 {
         let d = field(flesh, p);
-        if d > -0.0005 {
+        if d > -0.25 * step {
             break;
         }
-        p += way * (-d).max(0.002);
+        p += way * (-d).max(step);
     }
     p
 }
@@ -403,6 +405,27 @@ impl Muscle {
             effort,
             thickness: red.powf(-0.5) * (1.0 + ROUNDING * effort),
         }
+    }
+
+    /// Where a point lies on it: how far along, to the side and outwards, in
+    /// metres, and how far from its middle, where 1 is its skin.
+    pub(crate) fn fibre(&self, p: Vec3) -> ([f32; 3], f32) {
+        let mut best = ([0.0; 3], f32::MAX);
+        for (i, w) in self.line.windows(2).enumerate() {
+            let ab = w[1].at - w[0].at;
+            let t = ((p - w[0].at).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+            let d = p - (w[0].at + ab * t);
+            let along = ab.normalize_or(Vec3::Y);
+            let out = lie(w[0].out.lerp(w[1].out, t), along);
+            let (side, deep) = (d.dot(along.cross(out)), d.dot(out));
+            let red = 0.25 + 0.75 * swell((i as f32 + t) / (NODES - 1) as f32);
+            let off = d.length_squared() - side * side - deep * deep;
+            let far = ((side / (self.wide * self.radius * red)).powi(2) + (deep / (1.4 * self.radius * red)).powi(2) + off.max(0.0) / self.radius.powi(2)).sqrt();
+            if far < best.1 {
+                best = ([(i as f32 + t) / (NODES - 1) as f32 * self.length, side, deep], far);
+            }
+        }
+        best
     }
 
     /// How much of its belly is under a point of the skin.

@@ -20,6 +20,7 @@
 pub mod enemies;
 pub mod fight;
 pub mod fx;
+pub mod guns;
 pub mod melee;
 pub mod people;
 pub mod meshes;
@@ -153,8 +154,6 @@ pub struct Combat {
     as_people: Vec<bool>,
     post_mesh: Arc<Mesh>,
     plate_mesh: Arc<Mesh>,
-    fp_forearm: Arc<Mesh>,
-    fp_glove: Arc<Mesh>,
     pub player: DuelState,
     pub stamina: ResourcePool,
     rng: SplitMix64,
@@ -177,6 +176,10 @@ pub struct Combat {
     body: AnimState,
     time: f32,
     hand_xform: Option<Mat4>,
+    /// The hero shows the weapon of the hand.
+    hand_shows: bool,
+    /// The first-person view shows the hero's own arms and gun.
+    own_arms: bool,
     obstruct: f32,
     fire_anim: f32,
     since_shot: f32,
@@ -248,7 +251,7 @@ impl Combat {
             holstered: false,
             car_targets: Vec::new(),
             guns: vec![Gun::new(WeaponKind::Rifle), Gun::new(WeaponKind::Pistol), Gun::new(WeaponKind::Shotgun), Gun::new(WeaponKind::Sniper), Gun::new(WeaponKind::Coil)],
-            blade_mesh: Arc::new(meshes::blade()),
+            blade_mesh: guns::forged(foreplay_armory::Blade::Machete),
             weapon: WeaponKind::Rifle,
             melee: MeleeRig::default(),
             fight: fight::Fighter::default(),
@@ -263,8 +266,6 @@ impl Combat {
             as_people: Vec::new(),
             post_mesh: Arc::new(meshes::range_post()),
             plate_mesh: Arc::new(meshes::range_plate()),
-            fp_forearm: Arc::new(meshes::fp_forearm()),
-            fp_glove: Arc::new(meshes::fp_glove()),
             player,
             stamina: ResourcePool::new(100.0, 24.0, 9.0, 0.9),
             rng: SplitMix64::new(0xC0FFEE),
@@ -286,6 +287,8 @@ impl Combat {
             body: AnimState::default(),
             time: 0.0,
             hand_xform: None,
+            hand_shows: false,
+            own_arms: false,
             obstruct: 0.0,
             fire_anim: 0.0,
             since_shot: 10.0,
@@ -704,8 +707,9 @@ impl Combat {
         let tracer = gun.kind != WeaponKind::Rifle || self.tracer_count.is_multiple_of(3);
         let ctl = gun.ctl.clone();
         let kind = gun.kind;
-        let port = gw.transform_point3(gun.geo.eject_port);
-        let right = gw.transform_vector3(Vec3::X).normalize_or(Vec3::X);
+        // only the view's frame is mirrored
+        let port = gw.transform_point3(gun.geo.eject_port * if self.first_person { Vec3::ONE } else { Vec3::new(-1.0, 1.0, 1.0) });
+        let right = gw.transform_vector3(if self.first_person { Vec3::X } else { Vec3::NEG_X }).normalize_or(Vec3::X);
         let up = gw.transform_vector3(Vec3::Y).normalize_or(Vec3::Y);
         let mxf = gw * Mat4::from_translation(gun.geo.muzzle);
         self.ballistics.fire(&ctl, Shooter::Player, origin, dir, muzzle, seq, spread, tracer);
@@ -956,24 +960,71 @@ impl Combat {
         self.mark(Marker::Hit);
     }
 
-    /// Tell combat where the hero's firing hand is this frame and get the
-    /// held weapon drawn there (third person). `hand_xform` maps the weapon
-    /// grip frame (origin in the palm, +Z along the barrel / blade, +Y up,
-    /// +X right) to world space.
-    pub fn weapon_socket_draw(&mut self, hand_xform: Mat4) -> Option<DynDraw> {
+    /// Tell combat where the hero holds the weapon this frame, and whether it shows. `hand_xform`
+    /// maps the weapon grip frame (origin in the palm, +Z along the barrel / blade, +Y up, +X
+    /// left) to world space. The hero draws the weapon, except for an imported model.
+    pub fn set_hand(&mut self, hand_xform: Mat4, shows: bool) {
         self.hand_xform = Some(hand_xform);
-        let mesh = match self.weapon {
-            w if !w.is_gun() => self.blade_mesh.clone(),
-            _ => {
-                let g = self.current_gun()?;
-                if g.model.is_some() {
-                    // drawn by `draws` from the imported model (textured)
-                    return None;
-                }
-                g.mesh.clone()
+        self.hand_shows = shows;
+    }
+
+    /// In first person, if the hero has arms of their `own` to show: what brings them, who holds a weapon at `place`, to where the
+    /// view has it. From then on the hero's own arms and weapon are the view's, until this gives none.
+    pub fn into_view(&mut self, own: bool, place: Option<Mat4>, eye: Vec3, dir: Vec3) -> Option<Mat4> {
+        if self.first_person {
+            // the picture's own eye: the last step's is a frame old, and a gun held to it swims
+            (self.eye, self.dir) = (eye, dir);
+        }
+        let out = self.first_person && !self.holstered && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving;
+        let fists = self.weapon == WeaponKind::Fists;
+        let shift = place.or(fists.then_some(Mat4::IDENTITY)).filter(|_| own && out).map(|place| {
+            if fists {
+                return Mat4::IDENTITY; // they are where they are
             }
+            // a blade's edge is away from the eyes
+            let local = self.current_gun().map_or_else(|| self.blade_local() * Mat4::from_rotation_z(std::f32::consts::PI), |g| g.viewmodel_local(self.obstruct));
+            // the view's frame is mirrored, a body must not be
+            camera_frame(self.eye, self.dir) * self.lowered() * local * Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)) * place.inverse()
+        });
+        self.own_arms = shift.is_some();
+        shift
+    }
+
+    /// The view's weapon sinks while it is changed.
+    fn lowered(&self) -> Mat4 {
+        Mat4::from_translation(Vec3::new(0.0, -0.25 * self.switch_anim, 0.0)) * Mat4::from_rotation_x(0.6 * self.switch_anim)
+    }
+
+    /// A blade in first person: held low on the right, it swings across the view.
+    fn blade_local(&self) -> Mat4 {
+        let (swing, k) = match self.melee.attacking() {
+            Some((id, tick)) => {
+                let s = melee::weapon_data(self.melee.arms, id).spec;
+                let total = (s.startup_frames + s.active_frames + s.recovery_frames) as f32 * 2.0;
+                (Some(id), tick as f32 / total)
+            }
+            None => (None, 0.0),
         };
-        Some(DynDraw { skin: None, mesh, model: hand_xform })
+        let guard = if self.guarding { 1.0 } else { 0.0 };
+        let mut pos = Vec3::new(0.22 - 0.12 * guard, -0.17 + 0.07 * guard, 0.42);
+        let mut rot = Quat::from_rotation_x(-0.9 + 0.5 * guard) * Quat::from_rotation_z(-0.3 - 1.0 * guard);
+        if let Some(id) = swing {
+            let dir = if matches!(id, MoveId::Light2) { -1.0 } else { 1.0 };
+            let arc = (k * 1.4).min(1.0);
+            let a = (arc * std::f32::consts::PI).cos() * dir;
+            pos = Vec3::new(0.3 * a, -0.05 - 0.15 * arc, 0.5);
+            rot = Quat::from_rotation_y(-1.2 * a) * Quat::from_rotation_x(-0.2 - 0.9 * arc) * Quat::from_rotation_z(-1.4 * dir);
+        }
+        Mat4::from_rotation_translation(rot, pos)
+    }
+
+    /// What the hero draws as a gun in the hand.
+    pub fn gun_in_hand(&self) -> super::hero::InHand {
+        match self.current_gun() {
+            Some(g) if g.model.is_some() => super::hero::InHand::Elsewhere,
+            Some(g) => super::hero::InHand::This(g.in_hand.clone()),
+            None => super::hero::InHand::Usual,
+        }
     }
 
     /// Textured draws (imported weapon models) produced by the last
@@ -991,17 +1042,12 @@ impl Combat {
 
     /// The raiders who are near `eye`, as people. Call before [`Self::draws`],
     /// which draws the rest.
-    pub fn draw_people(&mut self, eye: Vec3, world: &dyn WorldQuery, t: f32) -> Vec<DynDraw> {
-        let mut out = Vec::new();
+    pub fn draw_people(&mut self, eye: Vec3, world: &(dyn WorldQuery + Sync), t: f32) -> Vec<DynDraw> {
         self.raiders.poll(std::env::var_os("FP_WAIT_MODELS").is_some());
         self.raiders.next_frame();
-        self.as_people = (0..self.enemies.len())
-            .map(|i| {
-                let e = &mut self.enemies[i];
-                e.kind == EnemyKind::Raider && (e.alive() || e.dead_time < 40.0) && self.raiders.draw(i, e, eye, world, t, &mut out)
-            })
-            .collect();
-        out
+        let all = self.raiders.draw_all(&mut self.enemies, eye, world, t);
+        self.as_people = all.iter().map(Option::is_some).collect();
+        all.into_iter().flatten().flatten().collect()
     }
 
     /// Everything combat draws this frame: hostiles, the range, effects and
@@ -1027,7 +1073,7 @@ impl Combat {
             self.textured = tex;
         } else if let (Some(h), Some(m)) = (self.hand_xform, self.current_gun().and_then(|g| g.model.clone())) {
             // third person: Andreas's model in the hero's hand
-            if self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
+            if self.hand_shows && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
                 let mut tex = Vec::new();
                 for p in &m.tp {
                     p.emit(h, &mut out, &mut tex);
@@ -1038,8 +1084,8 @@ impl Combat {
             // no hero socket wired yet: draw the weapon at the stand-in hand
             let h = self.hand();
             let mesh = match self.weapon {
-                w if !w.is_gun() => self.blade_mesh.clone(),
-                _ => self.current_gun().map(|g| g.mesh.clone()).unwrap_or_else(|| self.blade_mesh.clone()),
+                w if !w.is_gun() => guns::blade_of(w).map_or_else(|| self.blade_mesh.clone(), guns::forged),
+                _ => self.current_gun().map(|g| g.in_hand.clone()).unwrap_or_else(|| self.blade_mesh.clone()),
             };
             out.push(DynDraw { skin: None, mesh, model: h });
         }
@@ -1052,7 +1098,7 @@ impl Combat {
 
     fn viewmodel(&self, out: &mut Vec<DynDraw>, tex: &mut Vec<TexturedDraw>) {
         let cam = camera_frame(self.eye, self.dir);
-        let lower = Mat4::from_translation(Vec3::new(0.0, -0.25 * self.switch_anim, 0.0)) * Mat4::from_rotation_x(0.6 * self.switch_anim);
+        let lower = self.lowered();
         if let Some(g) = self.current_gun() {
             let local = lower * g.viewmodel_local(self.obstruct);
             match &g.model {
@@ -1061,49 +1107,22 @@ impl Combat {
                         p.emit(cam * local, out, tex);
                     }
                 }
+                None if self.own_arms => {}
                 None => out.push(DynDraw { skin: None, mesh: g.mesh.clone(), model: cam * local }),
             }
+            if self.own_arms {
+                return;
+            }
             let pose = g.pose;
-            // arms from the two-bone IK (camera space), drawn as sleeve + glove
-            for (arm, grip) in [(pose.primary_arm, Vec3::ZERO), (pose.support_arm, g.geo.support_grip)] {
-                let elbow = arm.elbow;
-                let wrist = local.transform_point3(grip);
-                for (a, b) in [(arm.shoulder, elbow), (elbow, wrist)] {
-                    let d = b - a;
-                    let len = d.length();
-                    if len > 1e-3 {
-                        let m = Mat4::from_scale_rotation_translation(Vec3::new(1.0, 1.0, len), Quat::from_rotation_arc(Vec3::Z, d / len), a);
-                        out.push(DynDraw { skin: None, mesh: self.fp_forearm.clone(), model: cam * m });
-                    }
-                }
-                let rot = Quat::from_mat4(&local).normalize();
-                out.push(DynDraw { skin: None, mesh: self.fp_glove.clone(), model: cam * Mat4::from_rotation_translation(rot, wrist - rot * Vec3::new(0.0, 0.0, 0.04)) });
-            }
+            // arms from the two-bone IK (camera space)
+            let arms = [pose.primary_arm, pose.support_arm].map(|a| (a.shoulder, a.elbow));
+            out.extend(guns::ViewArms::get().on_gun(local, g.kind == WeaponKind::Pistol, arms).into_iter().map(|(mesh, m)| DynDraw { skin: None, mesh, model: cam * m }));
         } else {
-            // blade in first person: held low right, swings across the view
-            let (swing, k) = match self.melee.attacking() {
-                Some((id, tick)) => {
-                    let s = melee::weapon_data(self.melee.arms, id).spec;
-                    let total = (s.startup_frames + s.active_frames + s.recovery_frames) as f32 * 2.0;
-                    (Some(id), tick as f32 / total)
-                }
-                None => (None, 0.0),
-            };
-            let guard = if self.guarding { 1.0 } else { 0.0 };
-            let mut pos = Vec3::new(0.22 - 0.12 * guard, -0.22 + 0.1 * guard, 0.42);
-            let mut rot = Quat::from_rotation_x(-0.9 + 0.5 * guard) * Quat::from_rotation_z(-0.3 - 1.0 * guard);
-            if let Some(id) = swing {
-                let dir = if matches!(id, MoveId::Light2) { -1.0 } else { 1.0 };
-                let arc = (k * 1.4).min(1.0);
-                let a = (arc * std::f32::consts::PI).cos() * dir;
-                pos = Vec3::new(0.3 * a, -0.05 - 0.15 * arc, 0.5);
-                rot = Quat::from_rotation_y(-1.2 * a) * Quat::from_rotation_x(-0.2 - 0.9 * arc) * Quat::from_rotation_z(-1.4 * dir);
+            if self.own_arms {
+                return;
             }
-            let m = lower * Mat4::from_rotation_translation(rot, pos);
-            if self.weapon != WeaponKind::Fists {
-                out.push(DynDraw { skin: None, mesh: self.blade_mesh.clone(), model: cam * m });
-            }
-            out.push(DynDraw { skin: None, mesh: self.fp_glove.clone(), model: cam * m * Mat4::from_translation(Vec3::new(0.0, 0.0, -0.04)) });
+            let m = lower * self.blade_local();
+            out.extend(guns::ViewArms::get().on_blade(m, guns::blade_of(self.weapon)).into_iter().map(|(mesh, m)| DynDraw { skin: None, mesh, model: cam * m }));
         }
     }
 

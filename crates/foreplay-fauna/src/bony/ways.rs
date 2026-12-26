@@ -9,10 +9,14 @@ pub(super) fn of(plan: &Plan) -> &'static Way {
     match plan.name {
         "trout" => &water::TROUT,
         "kingsalmon" => &water::SALMON,
-        "sardine" => &water::SARDINE,
+        "sardine" | "anchovy" => &water::SARDINE,
         "roosterfish" | "dorado" | "greenjack" => &water::JACK,
         "tuna" => &water::TUNA,
         "marlin" => &water::MARLIN,
+        // It lies on its side, so its tail beats up and down.
+        "halibut" => &water::HALIBUT,
+        // It rows a while on its breast fins, then drifts a while.
+        "anglerfish" => &water::ANGLERFISH,
         "moray" | "wolfeel" => &water::EEL,
         "sunfish" => &water::SUNFISH,
         "balloonfish" => &water::PUFFER,

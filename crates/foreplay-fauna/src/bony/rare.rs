@@ -4,7 +4,7 @@
 use super::photo::Photo;
 use super::{
     BARE, Coat, Dress, Eye, Film, Fin, Flap, Inside, Mouth, PERCH, Plan, Quills, ROWER, RUNNER,
-    SOFT, Scales, Seat, Spot, Teeth, grains, soft_noise,
+    SOFT, Scales, Seat, Skull, Spot, Teeth, grains, soft_noise,
 };
 use crate::coat::smooth;
 use crate::swim::Stroke;
@@ -140,7 +140,7 @@ pub static GREEN_JACK: Plan = {
         ],
         crisp: 0.9,
         eye: Eye {
-            kind: AnimalEye::ReefGold,
+            kind: AnimalEye::Jack,
             at: vec2(0.108, 0.012),
             open: 0.0310,
             bulge: 0.16,
@@ -278,7 +278,10 @@ pub static GREEN_JACK: Plan = {
                 ..SOFT
             },
         ],
-        dress: BARE,
+        dress: Dress {
+            skull: Some(&GREEN_JACK_SKULL),
+            ..BARE
+        },
         finlets: None,
         paint: green_jack,
         inside: Inside {
@@ -294,12 +297,27 @@ pub static GREEN_JACK: Plan = {
     }
 };
 
+static GREEN_JACK_SKULL: Skull = Skull {
+    lips: [0.0050, 0.0055],
+    plate: &[
+        [0.018, -0.0065, 0.0036],
+        [0.046, -0.0215, 0.0070],
+        [0.068, -0.0350, 0.0098],
+        [0.082, -0.0450, 0.0112],
+    ],
+    ring: (1.34, vec3(0.16, 0.15, 0.09)),
+    spines: &[],
+    edges: [1.0, 1.0],
+    soft: 0.25,
+    rays: 0.0,
+};
+
 fn green_jack(s: &Spot) -> Coat {
     let p = s.p;
     let cloud = soft_noise(p * 7.0);
     let fine = soft_noise(p * 50.0);
     let up = s.up + 0.03 * cloud;
-    let mut c = foil(vec3(0.60, 0.61, 0.52), 0.66);
+    let mut c = foil(vec3(0.68, 0.69, 0.63), 0.78);
     // A breath of brass on the flank, broken into upright bars.
     let bars =
         0.5 + 0.5 * ((p.x + 0.40 * p.y) * 172.0 + 1.6 * soft_noise(p * vec2(4.0, 12.0))).sin();
@@ -322,7 +340,7 @@ fn green_jack(s: &Spot) -> Coat {
     // The head is bare, brass on the cheek; the brow is dusky.
     let head = smooth(0.006, -0.006, s.cover);
     c = c.over(
-        foil(vec3(0.62, 0.55, 0.27), 0.62),
+        foil(vec3(0.74, 0.70, 0.52), 0.80),
         0.85 * head * smooth(0.20, 0.40, up) * smooth(0.70, 0.55, up),
     );
     c = c.over(
@@ -339,9 +357,9 @@ fn green_jack(s: &Spot) -> Coat {
         .max(blob(0.182, 0.022, 0.018, 0.030))
         .max(blob(0.256, -0.004, 0.026, 0.042))
         .max(0.8 * blob(0.240, -0.066, 0.034, 0.016));
-    c = c.over(foil(vec3(0.70, 0.52, 0.12), 0.50), 0.8 * head * gold);
+    c = c.over(foil(vec3(0.76, 0.60, 0.20), 0.70), 0.75 * head * gold);
     let bone = blob(0.203, -0.040, 0.016, 0.055).max(blob(0.235, 0.055, 0.040, 0.012));
-    c = c.over(foil(vec3(0.80, 0.72, 0.74), 0.55), 0.8 * head * bone);
+    c = c.over(foil(vec3(0.86, 0.78, 0.82), 0.80), 0.85 * head * bone);
     let rim = s.eye / 0.031;
     c = c.over(
         hue(vec3(0.10, 0.095, 0.055)),
@@ -421,10 +439,10 @@ pub static CABEZON: Plan = {
         ],
         full: 0.86,
         mouth: Mouth {
-            cleft: line![AT; [0.001, -0.002], [0.035, -0.018], [0.075, -0.036], [0.112, -0.050]],
-            gape: 0.08,
+            cleft: line![AT; [0.001, -0.002], [0.035, -0.020], [0.075, -0.037], [0.112, -0.051], [0.142, -0.060]],
+            gape: 0.03,
             lip: 0.0125,
-            tip: 0.004,
+            tip: 0.012,
             strap: line![AT; [0.045, -0.016], [0.080, -0.032], [0.112, -0.046], [0.132, -0.054]],
             strap_wide: 0.0120,
             teeth: Teeth::Cones(36, 0.0022),
@@ -435,11 +453,11 @@ pub static CABEZON: Plan = {
         crisp: 0.85,
         eye: Eye {
             kind: AnimalEye::Rockfish,
-            at: AT.at(0.127, 0.078),
-            open: 0.0250,
-            bulge: 0.52,
+            at: AT.at(0.127, 0.070),
+            open: 0.0215,
+            bulge: 0.30,
         },
-        nostrils: &[[0.066, 0.052, 0.0028], [0.088, 0.066, 0.0022]],
+        nostrils: &[[0.0767, 0.0410, 0.0036], [0.0620, 0.0600, 0.0034]],
         side: line![AT; [0.400, 0.098], [0.500, 0.080], [0.600, 0.056], [0.700, 0.028], [0.820, 0.004], [1.000, -0.010]],
         scales: Scales {
             high: 0.0050,
@@ -525,6 +543,7 @@ pub static CABEZON: Plan = {
             },
         ],
         dress: Dress {
+            skull: Some(&CABEZON_SKULL),
             flaps: &[
                 Flap {
                     at: [0.150, 0.110],
@@ -573,6 +592,22 @@ pub static CABEZON: Plan = {
             ..ROWER
         },
     }
+};
+
+static CABEZON_SKULL: Skull = Skull {
+    lips: [0.015, 0.017],
+    plate: &[
+        [0.012, 0.0070, 0.0120],
+        [0.050, -0.0040, 0.0125],
+        [0.090, -0.0200, 0.0135],
+        [0.125, -0.0330, 0.0160],
+        [0.155, -0.0430, 0.0180],
+    ],
+    ring: (1.42, vec3(0.26, 0.075, 0.04)),
+    spines: &[[0.262, -0.03, 0.1, 0.022, 0.007]],
+    edges: [0.55, 0.25],
+    soft: 0.0,
+    rays: 0.0,
 };
 
 /// Banded like weed: dark clouds, pale rays, a warm hem.
@@ -691,7 +726,7 @@ pub static BALLOONFISH: Plan = {
         ridge: line![AT; [0.300, 0.040], [0.306, 0.020], [0.306, 0.000], [0.302, -0.020]],
         crisp: 0.25,
         eye: Eye {
-            kind: AnimalEye::ReefGold,
+            kind: AnimalEye::Porcupine,
             at: AT.at(0.145, 0.034),
             open: 0.0430,
             bulge: 0.30,
@@ -759,6 +794,7 @@ pub static BALLOONFISH: Plan = {
             },
         ],
         dress: Dress {
+            skull: Some(&BALLOONFISH_SKULL),
             quills: Some(Quills {
                 many: 170,
                 long: 0.040,
@@ -793,6 +829,16 @@ pub static BALLOONFISH: Plan = {
     }
 };
 
+static BALLOONFISH_SKULL: Skull = Skull {
+    lips: [0.0150, 0.0140],
+    plate: &[],
+    ring: (1.2, vec3(0.36, 0.31, 0.12)),
+    spines: &[],
+    edges: [1.0, 1.0],
+    soft: 1.0,
+    rays: 0.0,
+};
+
 fn lemon(v: f32, ray: f32) -> Film {
     web(
         vec3(0.56, 0.47, 0.20).lerp(vec3(0.46, 0.26, 0.12), smooth(0.3, 0.0, v)),
@@ -810,10 +856,10 @@ fn balloonfish(s: &Spot) -> Coat {
         soft_noise(at * 21.0),
         soft_noise(at * 90.0),
     );
-    let mut c = hue(vec3(0.46, 0.345, 0.225) * (1.0 + 0.18 * big));
+    let mut c = hue(vec3(0.56, 0.365, 0.300) * (1.0 + 0.18 * big));
     c.rough = 0.34;
     c = c.over(
-        hue(vec3(0.27, 0.165, 0.075)),
+        hue(vec3(0.33, 0.185, 0.115)),
         smooth(0.55, 0.85, s.up + 0.10 * mid),
     );
     c = c.over(
@@ -831,19 +877,23 @@ fn balloonfish(s: &Spot) -> Coat {
         .max(blot(0.560, 0.200, 0.100, 0.055))
         .max(blot(0.850, 0.110, 0.055, 0.055))
         .max(0.7 * blot(0.680, 0.060, 0.060, 0.030));
-    c = c.over(hue(vec3(0.240, 0.080, 0.036)), 0.88 * dark);
+    c = c.over(hue(vec3(0.52, 0.170, 0.110)), 0.85 * dark);
     // The root of the arm is pale.
     c = c.over(
         hue(vec3(0.74, 0.68, 0.55)),
         0.8 * blot(0.455, 0.020, 0.036, 0.075),
     );
     // Black pepper all over, fine on the face.
-    let size = if p.x > 0.24 + 0.05 * mid { 96.0 } else { 128.0 };
+    let size = if p.x > 0.24 + 0.05 * mid {
+        125.0
+    } else {
+        185.0
+    };
     let (d, own) = grains((q + vec3(mid, big, fine) * 0.006) * size);
     let much = smooth(0.16, 0.34, s.up);
     c = c.over(
         hue(vec3(0.020, 0.014, 0.010)),
-        0.94 * smooth(0.30, 0.22, d + 0.02 * fine) * smooth(0.12, 0.3, own) * much,
+        0.94 * smooth(0.34, 0.25, d + 0.02 * fine) * smooth(0.04, 0.16, own) * much,
     );
     c.colour *= 1.0 + 0.08 * fine;
     c
@@ -1308,6 +1358,7 @@ pub static MARLIN: Plan = Plan {
         },
     ],
     dress: Dress {
+        skull: Some(&MARLIN_SKULL),
         bill: [0.215, 0.0112],
         bill_colour: vec3(0.032, 0.050, 0.072),
         ..BARE
@@ -1332,6 +1383,21 @@ pub static MARLIN: Plan = Plan {
         turn: 3.2,
         ..RUNNER
     },
+};
+
+static MARLIN_SKULL: Skull = Skull {
+    lips: [0.0024, 0.0026],
+    plate: &[
+        [0.1050, 0.0020, 0.0022],
+        [0.1350, -0.0050, 0.0036],
+        [0.1580, -0.0120, 0.0050],
+        [0.1720, -0.0170, 0.0060],
+    ],
+    ring: (1.35, vec3(0.040, 0.055, 0.075)),
+    spines: &[],
+    edges: [1.0, 1.0],
+    soft: 0.2,
+    rays: 0.0,
 };
 
 fn marlin(s: &Spot) -> Coat {

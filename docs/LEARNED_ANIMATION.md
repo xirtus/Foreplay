@@ -325,7 +325,8 @@ cargo run --release -p foreplay-showcase --example hoops_stills -- OUT.ppm Zuri 
 ### Making music (`music/`, `foreplay_people::Musician`)
 
 `music::Musician` plays the piano, a classical guitar or the drums from notes, and nothing but notes:
-a `Score` comes from a MIDI file (`Score::from_midi`), or from code (`tunes` has three). Every note is
+a `Score` comes from a MIDI file (`Score::from_midi`), or from code (`tunes` has three, and a waltz for all
+three players). Every note is
 given to a finger, string and fret, or stick before the piece starts, by looking for the easiest way
 through all of it, as somebody who practises does. Then the hands go where that asks at that very
 moment, so what is seen is what is heard. The same `Score` goes to whatever makes the sound
@@ -343,9 +344,23 @@ there all the same. Tests hold the tips to 6 mm on piano and drums and 12 mm on 
 players of 1.58 to 1.88 m, and speeds to what arms do. `Musician::at(t)` answers for any moment, in any
 order.
 
+`foreplay_people::Musician::hears` checks the *skin*: which keys a hand really pushes down, which string
+is stopped behind which fret, whether anything damps a string that should ring, and how far the
+plucking finger is from its string. Its test plays whole pieces and allows no missed note on the piano
+and next to no wrong one on the guitar. `music_stills` with `--heard` prints the same for anybody.
+Being near the note with the fingertip bone is not enough: a fingertip is as wide as two strings, and
+leans on the next one.
+
 On real people use `foreplay_people::Musician`: it measures their own joints and fingertips. `face`
 goes with the music. The instruments are in `foreplay-showcase` (`play/instruments.rs`): keys, pedals,
 strings, sticks and cymbals move as `Played` says.
+
+**In the game** (`foreplay-showcase`, `play/band.rs`): piano, guitar and drums play `tunes::plaza_waltz`
+on the town plaza, with a free floor in front of them. The `Trio` is the one source: the hands follow
+its notes, the recordings in `assets/band` were made from the same notes (`IslandSoundscape::set_band`
+plays each from its own instrument), and its beat goes to the dancers through `Stands::music`. To look:
+`suprasurfer_island --play --spawn band`. Film-quality instruments become light enough for a game with
+`play/jointed.rs`, which keeps what moves.
 
 ```
 cargo test --release -p foreplay-motion --lib music -- --nocapture
@@ -389,6 +404,36 @@ On real people use `foreplay_people::playing::Athlete` for all three: `pose` fol
 stick and the steel under the boots are). Boots are `closet::SKATES`; the models of balls, sticks,
 steel, goals and ice are in `foreplay-showcase`, `play/sports.rs`.
 
+The stride is measured from film of a real player at 7 to 8 m/s: a stride of about a second, hips
+only 0.6 leg lengths over the ankles, knees at about 90 degrees, a push 0.6 to the side and 0.55
+behind, and the boot folded up level on its way home. Without the puck a racer holds the stick in
+one hand and pumps the other arm. `a_race_goes_like_a_real_one` and `who_races_pumps_an_arm` keep it
+there. How deep they sit at slower speeds is a guess between that and standing.
+
+**A goalie** (`goalie::Goalie`) stands in the net, turns and slides with the puck, drops into the
+butterfly and gets up again, and holds what lands in the catching glove. The puck only stops where a
+`Gear` is: two pads, glove, blocker, stick and body are blocks at the places where one sees them.
+How deep, how wide and how fast the drop is comes from goalies measured on the ice (Sports 2022,
+10:96), and so does how often shots from 10 m are stopped. Guesses that are left: how fast hands and
+feet can go, 0.18 s to react, and how much the puck bounces off each piece.
+
+**Two teams** are a `hockey::Match`: skaters with places to play from, passes, body contact, pucks
+taken away, a goalie each, a score and a face-off after a goal. `Match::join` and `led` let somebody
+with keys play along. Where they stand and when they pass is our own choice, not measured.
+`play/hockey_kit.rs` in the showcase has what they wear: our Harbour Foxes and Fernbank Herons with
+helmets, gloves, pads and mask; the jersey, pants and socks are sewn (`closet::HOCKEY_WEAR`, with
+`number=17` for the back).
+
+**Roller skates** are the same system on other `Runners`: `Skater::on(Runners::Inline)` for roller
+hockey, and `ice::Glider` for whoever skates without a stick, on `Blades`, `Inline` or `Quads`.
+Wheels do not scrape sideways, so they stop with one foot dragging behind the other (a T-stop).
+Speed, width and stopping distance are held to those of about 700 skaters filmed on trails (Pernia,
+Florida Department of Transportation). `play/sports.rs::under` is what goes under the boot.
+
+Shots and hard turns are held to captured players: `a_wrist_shot_goes_like_a_real_one` compares the
+slant of the stick after the puck left, `a_hard_turn_leans_like_a_real_one` the lean. Towards the
+stick the trunk goes along, away from it the legs do the leaning.
+
 ```rust
 use foreplay_motion::{ball::{Ball, Make}, duo::Build, hockey::{Icing, Skater, Want}};
 let mut me = Skater::new(Build::plain(1.8), Vec3::ZERO, 0.0, 0.9, 1);
@@ -405,14 +450,15 @@ cargo run --release -p foreplay-showcase --example sports_stills -- OUT.ppm wris
 ```
 
 **In the game** (`foreplay-showcase`, `play/pitch.rs`; only Fernbank Island has the places): friends
-play soccer and ice hockey on the meadow by the skate park (`grounds.rs` levels the land, `rink.rs` is
-the ice with its boards) and hacky sack on the harbour. They play by themselves for whoever is near.
+play soccer and roller hockey, and two teams of three with a goalie each play ice hockey, on the
+meadow by the skate park (`grounds.rs` levels the land, `rink.rs` is the ice with its boards);
+hacky sack is on the harbour. They play by themselves for whoever is near.
 The player presses **E** beside them to join and again to stop: walking runs or skates with the ball,
 **fire** passes to whom one looks at, or shoots when one looks at a goal, **aim** and fire is a slap
-shot, and aim alone catches the footbag on the toes. On the ice the player wears skates. Play is
+shot, and aim alone catches the footbag on the toes. On the ice the player wears the kit of the Harbour Foxes, number 10. Play is
 reckoned in a flat field of its own (`grounds::Field`) that lies on the ground; `Kickabout::join`,
-`Circle::join` and `Shinny::join` with `led` are all that another game needs. To look:
-`suprasurfer_island --play --spawn soccer` (or `hacky`, `hockey`).
+`Circle::join`, `Shinny::join` and `Match::join` with `led` are all that another game needs. To look:
+`suprasurfer_island --play --spawn soccer` (or `hacky`, `hockey`, `roller`).
 
 ### Dancing (`beat.rs`, `dance.rs`)
 
@@ -552,9 +598,26 @@ let pose = mover.pose(0.0); // in the world already
 
 The player and the passers-by of the showcase walk like this. The player minds their feet less in a
 talk, looking elsewhere (the camera points another way than they run), at a run or upset, and never trips in a fight (`Animator::wits`); the
-shares are guesses. It moves the body only: the avatar goes on where the player steers it. Falls to
-the ground are not in it yet. Ground more than 0.45 m higher right at the feet counts as a wall (`within_reach`). See it:
+shares are guesses. It moves the body only: the avatar goes on where the player steers it, unless they
+fall (next part). Ground more than 0.45 m higher right at the feet counts as a wall (`within_reach`). See it:
 `cargo run --release -p foreplay-showcase --example stumble_stills -- OUT Zuri kerb -0.2 1.2 0.1 480 600 40`.
+
+### Falling, and getting up again (`fall.rs`)
+
+With `Reflex::may_fall` a trip can end on the ground. How often follows the study of older people tripped on
+purpose (Pavol and others 2002): the faster they walk and the straighter down the caught foot goes, the likelier.
+That somebody fresh has to be a good deal faster is a guess.
+
+Hands go out after 0.12 s, elbows give as measured in released falls, knees and hands stay where they meet the
+real ground, also over a kerb or on a slope, and the body is solved between them. Getting up is timed on a
+recording (CMU motion capture 140_01, free for any use; the data was obtained from mocap.cs.cmu.edu, created
+with funding from NSF EIA-0196217).
+
+* A game that allows it must wait: while `Reflex::lies()` (or `Mover::lies()`) gives a place and a heading, hold
+  the person there with no speed. `BodyDriver::copy` puts hands and knees where they belong; `fall::Lying` does
+  that and the way there and back.
+* On the island: the player (`Hero::lies`) when careless or worn out, and passers-by, who get weaker from 45 to 80 (a guess).
+* See it: `stumble_stills OUT Zuri kerb 0 4.8 0.3 420 380 6 90 0.8 0.5 4.2 0 1 1.7 calm falls t-shirt`.
 
 ### Mood in the walk
 
@@ -586,8 +649,8 @@ It answers `Stay`, `Finish` or `Begin(kind)`; the kind's own part does the rest.
 
 In the showcase the passers-by go by it (`play/crowd.rs`): the bar, the ball, and dancing. Set
 `Stands::music` (a free floor and its radius, `beat::Beat` in game time, `dance::Style`) and two who want
-company come and dance on the next bar; clear it and they finish, bow and part. Nobody plays music in the
-town yet, so nobody dances there yet. The player still changes kind by the game's own modes.
+company come and dance on the next bar; clear it and they finish, bow and part. The band on
+the plaza sets it while it plays. The player still changes kind by the game's own modes.
 
 ### Measured on a Genny person
 

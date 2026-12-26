@@ -14,7 +14,8 @@ use crate::play::app::{bench, run_script, PlayScript};
 use crate::play::app::{run_window, WindowConfig};
 use crate::play::game::IslandGame;
 use crate::play::{Game, OverlayPass, PlayFrame, PlayInput};
-use crate::{render::Renderer, scene::Scene, views};
+use crate::{render::{Renderer, View}, scene::Scene, views};
+use bevy_math::Vec3;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -212,7 +213,20 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         let script = PlayScript::load(path)?;
         let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures/play"));
         let (w, h) = (o.width.unwrap_or(960), o.height.unwrap_or(540));
-        let scene = Arc::new(play_scene(&o.level));
+        let mut scene = play_scene(&o.level);
+        // FP_NEAR=80: only what is within so many metres of the start, for little memory
+        if let Some(r) = std::env::var("FP_NEAR").ok().and_then(|r| r.parse().ok()) {
+            let lay = &scene.layout;
+            let field = match o.spawn.as_str() {
+                "hockey" => lay.rink,
+                "roller" => lay.court,
+                "soccer" => lay.pitch,
+                _ => None,
+            };
+            let at = field.map(|f| f.at).or_else(|| Some(crate::play::game::spawn_point(lay, &o.spawn)?.0)).unwrap_or(lay.town.plaza);
+            scene = scene.within(at, r);
+        }
+        let scene = Arc::new(scene);
         let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
         r.set_graphics(o.fixed_graphics()?);
         let mut game = island_game(scene.clone(), o);
@@ -258,7 +272,19 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
     r.set_graphics(o.fixed_graphics()?);
     eprintln!("[launch] renderer ready {:?}", t.elapsed());
-    for view in views::all(&scene.layout) {
+    // FP_LOOK="x,y,z,x,y,z,degrees" is one more view, from the first place to the second; a y with
+    // a + in front is over the land there
+    let look = std::env::var("FP_LOOK").unwrap_or_default();
+    let looks = look.split(';').filter(|l| !l.is_empty()).enumerate().filter_map(|(k, l)| {
+        let n: Vec<f32> = l.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+        let [a, mut b, c, x, mut y, z, fov] = n[..] else { return None };
+        let over = |k: usize| l.split(',').nth(k).is_some_and(|n| n.trim().starts_with('+'));
+        b += if over(1) { scene.layout.h(a, c) } else { 0.0 };
+        y += if over(4) { scene.layout.h(x, z) } else { 0.0 };
+        let to = Vec3::new(x, y, z);
+        Some(View { name: format!("look_{k}"), eye: Vec3::new(a, b, c), target: to, fov_deg: fov, time: 12.0, shadow_center: to, shadow_radius: 60.0, exposure: 0.78 })
+    });
+    for view in views::all(&scene.layout).into_iter().chain(looks) {
         if !o.views.is_empty() && !o.views.iter().any(|f| view.name.contains(f.as_str())) {
             continue;
         }

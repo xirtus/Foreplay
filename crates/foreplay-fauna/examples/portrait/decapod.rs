@@ -5,7 +5,7 @@ use crate::bee_inside::cut;
 use crate::decapod_inside as inside;
 use crate::garibaldi::ripple;
 use crate::hummingbird_inside::{BONE, Clay, SOFT, look};
-use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
+use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri, lamps_said};
 use crate::{corner, save, sheet};
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::bony::soft_noise;
@@ -13,6 +13,8 @@ use foreplay_fauna::decapod::{House, Look, Part, Piece, Plan, dots, stand::Stanc
 use std::f32::consts::{PI, TAU};
 
 pub const ARMOUR: u16 = 1100;
+/// Skin with dye in it: `colour` says which triangle, `uv` where on it.
+pub const LIVING: u16 = 1104;
 const GROUND: u16 = 1101;
 const WEED: u16 = 1102;
 const INNER: u16 = 1103;
@@ -194,6 +196,52 @@ fn floor(
     }
 }
 
+/// Lays its limbs along the pixels of the photograph. `LIMBS` says, parted by
+/// `;`, the bone a limb begins at, how far it is wrung in degrees, and for each
+/// stretch where on the photograph it ends and whether that end is nearer to
+/// the lens than its beginning (1) or farther (-1): the length is the plan's,
+/// so its depth follows.
+fn pose(plan: &Plan, l: &Like, bones: &mut [(Quat, Vec3)]) {
+    let Ok(said) = std::env::var("LIMBS") else {
+        return;
+    };
+    for limb in said.split(';').filter(|v| !v.trim().is_empty()) {
+        let n: Vec<f32> = limb
+            .split(',')
+            .map(|v| v.trim().parse().expect("a number"))
+            .collect();
+        let first = n[0] as usize;
+        let mut at = bones[first].1;
+        let mut ways = Vec::new();
+        for (k, end) in n[2..].chunks_exact(3).enumerate() {
+            let long = plan.reach(first + k);
+            let to = l.before([end[0], end[1]], at, long, end[2]);
+            println!("limb {first}.{k}: {:.2} of its length", to.distance(at) / long);
+            ways.push((at, (to - at).normalize()));
+            at += (to - at).normalize() * long;
+        }
+        // It bends about one axis.
+        let axle = ways
+            .windows(2)
+            .map(|w| w[0].1.cross(w[1].1))
+            .fold(Vec3::ZERO, |a, b| a + b)
+            .normalize_or(Vec3::X);
+        for (k, &(at, way)) in ways.iter().enumerate() {
+            let up = way.cross(axle).normalize_or(way.any_orthonormal_vector());
+            let up = Quat::from_axis_angle(way, n[1].to_radians()) * up;
+            let old = bones[first + k];
+            let x = up.cross(way).normalize();
+            bones[first + k] = (Quat::from_mat3(&Mat3::from_cols(x, way.cross(x), way)), at);
+            // The moving finger goes with its hand.
+            if plan.is_hand(first + k) {
+                let turn = bones[first + k].0 * old.0.inverse();
+                let (q, p) = bones[first + k + 1];
+                bones[first + k + 1] = (turn * q, at + turn * (p - old.1));
+            }
+        }
+    }
+}
+
 /// One piece of armour, in a net of `step` millimetres.
 fn plate(tris: &mut Vec<Tri>, plan: &Plan, p: &Piece, put: &dyn Fn(Vec3) -> Vec3, step: f32) {
     let (long, round) = p.span();
@@ -280,14 +328,21 @@ fn marks(plan: &Plan, bones: &[(Quat, Vec3)]) {
         let tip = put(p.way[p.way.len() - 1]);
         match p.part {
             Part::Shell => {
+                if p.fork.is_some() {
+                    say("thorn0L", put(p.form(1.0 / 12.0, 1.0).0));
+                    say("thorn0R", put(p.form(-1.0 / 12.0, 1.0).0));
+                }
                 for i in 0..=20 {
-                    let t = i as f32 / 20.0;
+                    let t = i as f32 / 20.0 * plan.trunk();
                     say(&format!("shell{i}"), put(p.form(0.0, t).0));
                     say(&format!("shell{i}L"), put(p.form(0.25, t).0));
                     say(&format!("shell{i}R"), put(p.form(-0.25, t).0));
                 }
             }
-            Part::Thorn if p.seg == 0 && p.nth < 100 => say(&format!("thorn{}{side}", p.nth), tip),
+            Part::Thorn if p.seg == 0 && p.nth < 100 => {
+                let nth = p.nth + usize::from(plan.fork.is_some());
+                say(&format!("thorn{nth}{side}"), tip);
+            }
             Part::Eye => say(&format!("eye{side}"), put(p.way[p.way.len() / 2])),
             Part::Ring | Part::Fan => {
                 say(&format!("{:?}{}{side}", p.part, p.nth), tip);
@@ -313,6 +368,7 @@ pub struct Like {
     shift: Vec2,
     off: f32,
     part: [f32; 2],
+    corner: [f32; 2],
     mid: Vec3,
     pub unit: f32,
 }
@@ -331,6 +387,50 @@ impl Like {
     /// A place of the animal, turned and moved before the lens.
     pub fn place(&self, p: Vec3) -> Vec3 {
         self.turn * (p - self.mid) + vec3(self.shift.x, -self.shift.y, 0.0) * self.unit
+    }
+
+    /// The place of the animal that lies on this pixel of the photograph, and
+    /// so many millimetres nearer to the lens than its middle.
+    pub fn under(&self, [x, y]: [f32; 2], near: f32) -> Vec3 {
+        let mid = vec2(self.corner[0] + 0.5 * self.part[0], self.corner[1] + 0.5 * self.part[1]);
+        let wide = self.unit / self.big * (1.0 - near / self.unit / self.off);
+        let p = vec3((x - mid.x) * wide, (mid.y - y) * wide, near);
+        self.turn.inverse() * (p - vec3(self.shift.x, -self.shift.y, 0.0) * self.unit) + self.mid
+    }
+
+    /// The place before the lens, in millimetres, that lies on this pixel and
+    /// `long` away from `at`, on the near side or the far one. The nearest there
+    /// is, when none is so near.
+    pub fn before(&self, [x, y]: [f32; 2], at: Vec3, long: f32, side: f32) -> Vec3 {
+        let mid = vec2(
+            self.corner[0] + 0.5 * self.part[0],
+            self.corner[1] + 0.5 * self.part[1],
+        );
+        let wide = self.unit / self.big;
+        let eye = vec3(0.0, 0.0, self.off * self.unit);
+        let ray = (vec3((x - mid.x) * wide, (mid.y - y) * wide, 0.0) - eye).normalize();
+        let foot = eye + ray * (at - eye).dot(ray);
+        let rest = (long * long - foot.distance_squared(at)).max(0.0).sqrt();
+        foot - ray * rest * side
+    }
+
+    /// Limb `k` along the pixels of the photograph, in metres: `ARMk` says the
+    /// joint it begins at, then x, y and how near each place is, and
+    /// `ROLLk` how far it is wrung, in degrees.
+    pub fn arm(&self, k: usize) -> Option<(usize, Vec<Vec3>, f32)> {
+        let said = std::env::var(format!("ARM{k}")).ok()?;
+        let n: Vec<f32> = said
+            .split(',')
+            .map(|v| v.trim().parse().expect("a number"))
+            .collect();
+        let path = n[1..]
+            .chunks_exact(3)
+            .map(|c| self.under([c[0], c[1]], c[2]) * 0.001)
+            .collect();
+        let roll = std::env::var(format!("ROLL{k}"))
+            .ok()
+            .and_then(|v| v.parse().ok());
+        Some((n[0] as usize, path, roll.unwrap_or(0.0f32).to_radians()))
     }
 
     /// From where, to where and how wide the lens looks.
@@ -357,6 +457,7 @@ fn like() -> Like {
         shift: vec2(n[10], n[11]),
         off: n[12],
         part: [n[15], n[16]],
+        corner: [n[13], n[14]],
         mid: row(17),
         unit: n[20],
     }
@@ -368,7 +469,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     let like = (view == "like").then(like);
     let h = like.as_ref().map_or(h, |l| l.high(w));
     let home = match plan.name {
-        "dungeness" | "lobster" => Home::Sand,
+        "dungeness" | "lobster" | "sheepcrab" => Home::Sand,
         "sallylightfoot" => Home::Shore,
         _ => Home::Reef,
     };
@@ -407,6 +508,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         for (q, at) in &mut bones {
             (*q, *at) = (l.turn * *q, l.place(*at));
         }
+        pose(plan, l, &mut bones);
     }
     let opened = match view {
         "muscles" | "claw-muscles" => Some(false),
@@ -531,6 +633,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         ),
     };
     let shot = Shot {
+        skin: None,
         home,
         k,
         from,
@@ -546,7 +649,9 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
 }
 
 /// Where it is and how it is looked at.
-pub struct Shot {
+pub struct Shot<'a> {
+    /// What a skin with dye in it looks like, on a triangle and there.
+    pub skin: Option<&'a (dyn Fn(usize, Vec2, Vec3) -> Matter + Sync)>,
     pub home: Home,
     /// One millimetre in the scene.
     pub k: f32,
@@ -570,8 +675,9 @@ pub fn flesh(p: Vec3, n: Vec3, colour: Vec3, [rough, clear]: [f32; 2]) -> Corner
 }
 
 /// Puts `tris` on the ground of its home and draws it.
-pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize), rays: usize) {
+pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot<'_>, (w, h): (usize, usize), rays: usize) {
     let &Shot {
+        skin,
         home,
         k,
         from,
@@ -606,7 +712,14 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize),
             vec3(0.090, 0.085, 0.080),
         ),
     };
+    // Flash lamps in dark water, as at night: for each the way to it, half its
+    // width in degrees and how bright it is.
+    let lamps = if bare { lamps_said() } else { Vec::new() };
+    let dark = !lamps.is_empty();
     let sky = |d: Vec3| {
+        if dark {
+            return vec3(0.020, 0.026, 0.040) * (1.2 + d.y);
+        }
         if day {
             let cloud = soft_noise(vec2(d.x, d.y) * 1.7);
             return vec3(0.75, 0.80, 0.86) * (0.55 + 0.45 * d.y + 0.35 * d.z + 0.25 * cloud);
@@ -625,7 +738,7 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize),
     };
     let backdrop = |d: Vec3| {
         if bare {
-            return Vec3::splat(0.16);
+            return Vec3::splat(if dark { 0.002 } else { 0.16 });
         }
         let t = smooth(-0.35, 0.30, d.y);
         match home {
@@ -653,6 +766,12 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize),
             film: Vec2::ZERO,
         };
         match kind {
+            LIVING => {
+                let i = (c.colour.x.round() * 4096.0 + c.colour.y.round()) as usize;
+                m = skin.expect("a skin")(i, c.uv, c.n);
+                m.colour *= light;
+                m.through *= light;
+            }
             ARMOUR => {
                 m.through = c.colour * c.uv.y * 1.3 * light;
                 m.colour *= 1.0 - 0.6 * c.uv.y;
@@ -717,7 +836,9 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot, (w, h): (usize, usize),
         sun.0
     };
     let sun = (to_sun.normalize(), sun.1, sun.2);
-    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let mut scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    scene.lamps = lamps;
+    scene.under = home != Home::Shore && (!bare || !scene.lamps.is_empty());
     let lens = Lens {
         eye,
         to,

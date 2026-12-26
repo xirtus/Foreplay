@@ -55,6 +55,8 @@ pub struct HostSession {
     fps_ema: f32,
     image: image::RgbaImage,
     /// Pointer position of the last motion the host passed on, see [`Self::late_pointer`].
+    /// What the last frame's game steps and its people and things took, ms.
+    game_ms: [f32; 2],
     late_base: Option<Vec2>,
 }
 
@@ -134,6 +136,7 @@ impl HostSession {
             fps_ema: 60.0,
             image: image::RgbaImage::new(1, 1),
             late_base: None,
+            game_ms: [0.0; 2],
         })
     }
 
@@ -227,6 +230,7 @@ impl HostSession {
         self.acc += dt;
         let mut ticks = 0;
         steps::at(Step::Game);
+        let began = std::time::Instant::now();
         while self.acc >= TICK && ticks < MAX_TICKS {
             let input = self.input.take_tick();
             self.t += TICK;
@@ -234,6 +238,7 @@ impl HostSession {
             self.acc -= TICK;
             ticks += 1;
         }
+        self.game_ms[0] = began.elapsed().as_secs_f32() * 1000.0;
         if ticks == MAX_TICKS {
             self.acc = self.acc.min(TICK);
         }
@@ -250,7 +255,9 @@ impl HostSession {
         self.game.frame_stats(self.fps_ema, ms, scale);
         let alpha = (self.acc / TICK) as f32;
         steps::at(Step::Scene);
+        let began = std::time::Instant::now();
         let mut frame = self.game.frame(alpha, self.t as f32);
+        self.game_ms[1] = began.elapsed().as_secs_f32() * 1000.0;
         self.input.panel.draw(&mut frame);
         self.renderer.set_graphics(self.input.panel.settings);
         let mouse = self.late_base.map(|base| LateMouse { base, owed: self.input.pending_look(), sensitivity: self.input.sensitivity });
@@ -279,7 +286,9 @@ impl HostSession {
         let (wait, copy) = self.renderer.last_readback_ms;
         let ([ocean, cull, falls, rest, submit, prep, hud], falls_on) = self.renderer.last_encode_ms;
         format!(
-            "encode_ms={:.1} wait_ms={wait:.1} copy_ms={copy:.1} (submit={submit:.1} prep={prep:.1} cull={cull:.1} falls={falls:.1}{} ocean={ocean:.1} rest={rest:.1} hud={hud:.1}) rt={} sv={} up={} draws={} internal={}x{}",
+            "ticks_ms={:.1} scene_ms={:.1} encode_ms={:.1} wait_ms={wait:.1} copy_ms={copy:.1} (submit={submit:.1} prep={prep:.1} cull={cull:.1} falls={falls:.1}{} ocean={ocean:.1} rest={rest:.1} hud={hud:.1}) rt={} sv={} up={} draws={} internal={}x{}",
+            self.game_ms[0],
+            self.game_ms[1],
             s.cpu_ms,
             if falls_on { "" } else { ",off" },
             self.renderer.water_rt_on() as u8,
@@ -291,8 +300,22 @@ impl HostSession {
         )
     }
 
-    /// Skip the pixel copy out of the readback buffer (still submit and wait):
-    /// [`Self::frame`] then returns a black image.
+    /// The GPU memory in use and set aside (MiB), and the `most` labels that hold the largest part:
+    /// `used= held= <label>=<MiB>x<count> ...`.
+    pub fn gpu_memory(&self, most: usize) -> String {
+        let Some(r) = self.renderer.device.generate_allocator_report() else { return "(no report)".into() };
+        let mut by: std::collections::HashMap<&str, (u64, u32)> = std::collections::HashMap::new();
+        for a in &r.allocations {
+            let e = by.entry(&a.name).or_default();
+            *e = (e.0 + a.size, e.1 + 1);
+        }
+        let mut by: Vec<_> = by.into_iter().collect();
+        by.sort_by_key(|(name, (size, _))| (std::cmp::Reverse(*size), *name));
+        let mib = |b: u64| b.div_ceil(1 << 20);
+        let list: String = by.iter().take(most).map(|(n, (size, k))| format!(" {}={}x{k}", n.replace(' ', "_"), mib(*size))).collect();
+        format!("used={} held={}{list}", mib(r.total_allocated_bytes), mib(r.total_reserved_bytes))
+    }
+
     /// GPU time per pass of the last frame (`FP_GPU_TIMES=1`) and the
     /// triangles it drew: `gpu: skin= grass= shadow= ... total= tris main= shadow= near=`.
     pub fn gpu_times(&self) -> String {
@@ -301,6 +324,8 @@ impl HostSession {
         format!("{t} tris main={m} shadow={sh} near={ne}")
     }
 
+    /// Skip the pixel copy out of the readback buffer (still submit and wait):
+    /// [`Self::frame`] then returns a black image.
     pub fn set_skip_readback_copy(&mut self, skip: bool) {
         self.renderer.skip_readback_copy = skip;
     }
@@ -352,6 +377,39 @@ mod tests {
         let n = s.audio(&mut buf);
         assert!(n > 0, "no sound queued");
         assert!(s.sample_rate() >= 8000);
+    }
+
+    /// Passing over whole neighbourhoods changes the work, not the picture. Prints the time it takes
+    /// both ways. `FP_AT` names another place, `FP_SHOTS=dir` keeps the pictures.
+    /// `cargo test -p foreplay-showcase --release neighbourhoods_out -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "builds the island and needs a Vulkan adapter"]
+    fn neighbourhoods_out_of_sight_are_passed_over() {
+        // SAFETY: run alone, before the session starts its threads.
+        unsafe { std::env::set_var("FP_SHADOW_EVERY", "1") };
+        let at = std::env::var("FP_AT").unwrap_or("harbor".into());
+        let args: Vec<String> = ["--spawn", &at, "--width", "320", "--height", "180", "--fixed-res"].iter().map(|s| s.to_string()).collect();
+        let mut s = HostSession::new(&args).expect("session");
+        for _ in 0..3 {
+            s.frame(1.0 / 60.0);
+        }
+        let mut seen = Vec::new();
+        for hoods in ["0", "1", "0", "1"] {
+            // SAFETY: the renderer reads it on this thread.
+            unsafe { std::env::set_var("FP_HOODS", hoods) };
+            let mut culls = Vec::new();
+            for _ in 0..5 {
+                s.frame(0.0);
+                culls.push(s.renderer.last_encode_ms.0[1]);
+            }
+            culls.sort_by(f32::total_cmp);
+            println!("{at} FP_HOODS={hoods}: {:.2} ms, {:?} things", culls[2], s.renderer.last_instances);
+            if let Some(d) = std::env::var_os("FP_SHOTS") {
+                s.frame(0.0).save(Path::new(&d).join(format!("hoods-{at}-{}.png", seen.len()))).expect("save");
+            }
+            seen.push(s.renderer.last_instances);
+        }
+        assert!(seen[0].iter().all(|n| *n > 0) && seen.iter().all(|n| *n == seen[0]), "{at}: other things are drawn: {seen:?}");
     }
 
     /// The GPU draws while the CPU prepares the next frame: after a long pause the frame before is

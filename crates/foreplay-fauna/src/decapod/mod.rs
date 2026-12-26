@@ -12,6 +12,7 @@ pub mod hermit;
 pub mod house;
 pub mod lobster;
 pub mod prawn;
+pub mod spider;
 pub mod stand;
 
 pub use grow::Near;
@@ -19,6 +20,7 @@ pub use house::House;
 pub use stand::Crawler;
 
 use crate::garibaldi::{hash, noise};
+use crate::coat::smooth;
 use bevy_math::{Vec3, vec2, vec3};
 use std::f32::consts::TAU;
 
@@ -126,6 +128,8 @@ pub struct Piece {
     pub up: Vec3,
     /// 1 is an oval, less is a box, more is a lens.
     pub full: f32,
+    /// Where it splits into two horns, and where those end.
+    pub fork: Option<[f32; 2]>,
 }
 
 /// A smooth line through all of them.
@@ -174,6 +178,30 @@ impl Piece {
         let round = |v: f32| v.abs().powf(self.full).copysign(v);
         let high = if c > 0.0 { size.y } else { size.z };
         let out = x * s / size.x.max(0.05) + y * c / high.max(0.05);
+        if let Some([from, to]) = self.fork
+            && mid.z > from
+        {
+            // Each half draws together into a horn of its own; the edges
+            // between them run back to the notch.
+            let far = ((mid.z - from) / (to - from)).clamp(0.0, 1.0);
+            let half = 0.5 * size.x * (1.0 - far.powf(1.6)).max(0.0).powf(0.62);
+            let (q, side, over) = (round(s).abs(), 1.0f32.copysign(s), 1.0f32.copysign(c));
+            let a = 2.0 * q - 1.0;
+            let arch = (1.0 - a * a).max(0.0).sqrt();
+            let both = smooth(0.0, 0.45, far);
+            let tall = high * half / (0.5 * size.x);
+            let up = (high * round(c).abs()).min(tall * 1.15);
+            let wide = side * (size.x - half + a * half);
+            let p = mid + x * wide + y * over * (up + (tall * arch - up) * both);
+            // The middle of the snout where it splits.
+            let notch = vec3(0.0, mid.y + (mid.z - from) * 0.25, from);
+            let own = x * side * a + y * over * arch;
+            return (
+                notch.lerp(p, smooth(0.0, 0.10, q)),
+                out.normalize_or(y).lerp(own, both).normalize_or(y),
+            );
+        }
+
         (
             mid + x * round(s) * size.x + y * round(c) * high,
             out.normalize_or(y),
@@ -396,6 +424,8 @@ pub struct Plan {
     pub high: f32,
     /// How far its front is raised, in radians.
     pub nose: f32,
+    /// Where its snout splits into two horns, and where those end.
+    pub fork: Option<[f32; 2]>,
     pub thorns: &'static [Thorn],
     /// Rows of smaller thorns all over the shell: how many, and their length.
     pub rough: (u32, f32),
@@ -412,6 +442,8 @@ pub struct Plan {
     pub scale: [f32; 2],
     /// Bristles: share of what a grown one has.
     pub hairy: f32,
+    /// Tufts of weed that grow on its back.
+    pub moss: u32,
     pub paint: fn(&Place) -> Look,
     /// It walks to its side.
     pub sideways: bool,
@@ -424,6 +456,7 @@ pub static ALL: &[&Plan] = &[
     &lobster::CLAWED,
     &crab::DUNGENESS,
     &crab::SALLY,
+    &spider::SHEEP,
     &prawn::SPOT,
     &hermit::BLUEBAND,
 ];

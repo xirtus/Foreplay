@@ -68,12 +68,15 @@ impl Plan {
     /// The same, in a colour you choose.
     pub fn horse_in(seed: u64, paint: Paint) -> Self {
         use bone::*;
+        // From joint to joint as in three Arab horses of 1.51 m whose bones were
+        // measured: humerus 31, radius 36, femur 42, tibia 38, metacarpal 25 and
+        // metatarsal 30 cm over all, and the small bones of knee and hock.
         let front = Limb {
             blade: Some(vec3(0.060, 1.470, 0.400)),
             joints: [
                 vec3(0.150, 1.070, 0.660),
-                vec3(0.152, 0.905, 0.450),
-                vec3(0.131, 0.480, 0.476),
+                vec3(0.152, 0.880, 0.440),
+                vec3(0.131, 0.492, 0.476),
                 vec3(0.125, 0.205, 0.464),
                 vec3(0.125, 0.0, 0.590),
             ],
@@ -81,9 +84,9 @@ impl Plan {
         let hind = Limb {
             blade: None,
             joints: [
-                vec3(0.115, 1.205, -0.550),
-                vec3(0.178, 0.945, -0.385),
-                vec3(0.135, 0.600, -0.690),
+                vec3(0.115, 1.240, -0.570),
+                vec3(0.172, 0.888, -0.412),
+                vec3(0.135, 0.587, -0.677),
                 vec3(0.130, 0.210, -0.640),
                 vec3(0.130, 0.0, -0.510),
             ],
@@ -118,6 +121,7 @@ impl Plan {
                 rb,
                 wide,
                 soft,
+                flush: false,
             });
         };
         let stout = 0.95 + 0.10 * dice(seed, 1);
@@ -198,20 +202,20 @@ impl Plan {
         put(
             NECK,
             vec3(0.0, 1.240, 0.560),
-            vec3(0.0, 1.555, 0.885),
+            vec3(0.0, 1.560, 0.880),
             0.268,
-            0.183,
+            0.174,
             0.44,
             0.06,
         );
         put(
             NAPE,
-            vec3(0.0, 1.555, 0.885),
-            vec3(0.0, 1.780, 1.040),
-            0.183,
-            0.124,
-            0.56,
-            0.05,
+            vec3(0.0, 1.560, 0.880),
+            vec3(0.0, 1.792, 1.026),
+            0.174,
+            0.106,
+            0.50,
+            0.03,
         );
         put(
             NECK,
@@ -341,12 +345,12 @@ impl Plan {
                 0.04,
             );
             part(
-                [0.088 * s, 0.200, -0.012],
-                [0.064 * s, 0.335, -0.014],
+                [0.088 * s, 0.200, -0.014],
+                [0.067 * s, 0.318, -0.027],
                 0.018,
-                0.008,
+                0.010,
                 1.0,
-                0.032,
+                0.025,
             );
             // The muscle that lifts the upper lip, from under the eye to the
             // nostril, and the two bellies of the cheek muscle behind the
@@ -354,30 +358,40 @@ impl Plan {
             for (a, b, ra, rb) in [
                 // The chewing muscle again: its round front edge.
                 ([0.082, 0.150, -0.055], [0.076, 0.232, -0.085], 0.026, 0.020),
-                ([0.060, 0.250, 0.022], [0.050, 0.335, 0.024], 0.010, 0.016),
-                ([0.050, 0.335, 0.024], [0.036, 0.445, 0.030], 0.016, 0.008),
-                ([0.060, 0.300, -0.038], [0.047, 0.440, -0.030], 0.016, 0.012),
+                ([0.060, 0.250, 0.020], [0.049, 0.335, 0.022], 0.007, 0.013),
+                ([0.049, 0.335, 0.022], [0.036, 0.445, 0.030], 0.013, 0.007),
+                ([0.057, 0.300, -0.038], [0.046, 0.440, -0.030], 0.016, 0.012),
                 ([0.054, 0.300, -0.068], [0.040, 0.430, -0.056], 0.015, 0.012),
             ] {
                 let side = |p: [f32; 3]| [p[0] * s, p[1], p[2]];
-                part(side(a), side(b), ra, rb, 1.0, 0.020);
+                part(side(a), side(b), ra, rb, 1.0, 0.032);
             }
-            // The round edge of the great chewing muscle.
+            // The flat disc of the great chewing muscle.
             part(
-                [0.064 * s, 0.085, -0.134],
-                [0.062 * s, 0.215, -0.129],
-                0.050,
+                [0.064 * s, 0.150, -0.100],
+                [0.060 * s, 0.225, -0.118],
                 0.046,
+                0.044,
+                0.9,
+                0.04,
+            );
+            // Its round edge, over the angle of
+            // the jaw: measured on plate 6 of Ellenberger, Baum and Dittrich.
+            part(
+                [0.064 * s, 0.092, -0.130],
+                [0.061 * s, 0.200, -0.153],
+                0.047,
+                0.047,
                 0.8,
-                0.05,
+                0.025,
             );
             part(
-                [0.060 * s, 0.215, -0.126],
+                [0.060 * s, 0.205, -0.152],
                 [0.034 * s, 0.400, -0.084],
-                0.040,
+                0.046,
                 0.030,
                 0.8,
-                0.05,
+                0.03,
             );
             // The upper lip is square from the front.
             part(
@@ -574,7 +588,7 @@ impl Plan {
                 (0.130, -0.640)
             };
             let f = |dx: f32, y: f32, dz: f32| v(x + dx, y, z + dz);
-            const WALL: usize = 18;
+            const WALL: usize = 40;
             const THICK: f32 = 0.009;
             for k in 0..WALL {
                 let (sin, cos) = (k as f32 / WALL as f32 * std::f32::consts::TAU).sin_cos();
@@ -588,6 +602,14 @@ impl Plan {
                     0.006,
                 );
             }
+            // Seen from below: a shallow sole inside the wall, and on it the
+            // frog, a wedge from the heels towards the toe.
+            for k in -3..=3 {
+                let dx = 0.0145 * k as f32;
+                let deep = 0.050 * (1.0 - (dx / 0.050).powi(2)).sqrt();
+                put(leg.foot, f(dx, 0.024, 0.080 - deep), f(dx, 0.024, 0.080 + deep), 0.011, 0.011, 1.0, 0.006);
+            }
+            put(leg.foot, f(0.0, 0.015, 0.036), f(0.0, 0.016, 0.098), 0.015, 0.004, 1.0, 0.004);
             put(
                 leg.foot,
                 f(0.0, 0.085, 0.048),
@@ -611,22 +633,34 @@ impl Plan {
                 rb,
                 wide: 1.0,
                 soft,
+                flush: false,
             });
         };
         for s in [1.0f32, -1.0] {
-            // A comma: wide and round below, a narrow slit above, and the way in.
-            let rim = |t: f32, u: f32, ahead: f32| {
-                let way = vec3(s, 0.0, 0.0) + down * ahead + brow * 0.45;
-                surface(&skull, h(0.015 * s, t, u), way)
+            // Drawn from a photograph: a shallow oval, in it from the front the
+            // fold of the inner wing, and round that behind the way in, a slit
+            // above and wide below.
+            let way = |ahead: f32| vec3(s, 0.0, 0.0) + down * ahead + brow * 0.45;
+            let rim = |t: f32, u: f32, ahead: f32| surface(&skull, h(0.015 * s, t, u), way(ahead));
+            let middle = rim(0.490, 0.006, 0.15) + way(0.15).normalize() * 0.0215;
+            carve(middle, middle, 0.0270, 0.0270, 0.006);
+            let bow = [
+                (0.463, 0.024, 0.0045),
+                (0.471, 0.009, 0.0072),
+                (0.481, -0.003, 0.0095),
+                (0.494, -0.007, 0.0112),
+                (0.507, -0.005, 0.0086),
+            ];
+            // On the floor of the oval, not on the skin that was over it.
+            let floor = |(t, u, _): (f32, f32, f32)| {
+                rim(t, u, 0.10)
+                    - way(0.10).normalize() * 0.0050 * ((t - 0.460) / 0.012).clamp(0.0, 1.0)
             };
-            let (top, mid, low) = (
-                rim(0.468, 0.022, 0.0),
-                rim(0.488, 0.019, 0.10),
-                rim(0.510, 0.008, 0.45),
-            );
-            carve(top, mid, 0.0080, 0.0135, 0.005);
-            carve(mid, low, 0.0130, 0.0195, 0.004);
-            carve(low, h(0.022 * s, 0.470, 0.004), 0.0165, 0.0120, 0.004);
+            for w in bow.windows(2) {
+                carve(floor(w[0]), floor(w[1]), w[0].2, w[1].2, 0.003);
+            }
+            let deep = rim(0.494, -0.007, 0.10);
+            carve(deep, h(0.020 * s, 0.470, 0.002), 0.0130, 0.0105, 0.004);
         }
         // From corner to corner round the front of the lips.
         let lip: Vec<Vec3> = (-12..=12)
@@ -651,6 +685,7 @@ impl Plan {
                 rb,
                 wide: 1.0,
                 soft,
+                flush: false,
             });
         };
         let edge = |k: usize, u: f32| {
@@ -691,6 +726,7 @@ impl Plan {
                 rb: r(k + 1),
                 wide: 1.0,
                 soft: 0.0025,
+                flush: false,
             });
         }
         let mut raise = |a: Vec3, b: Vec3, ra: f32, rb: f32, soft: f32| {
@@ -702,6 +738,7 @@ impl Plan {
                 rb,
                 wide: 1.0,
                 soft,
+                flush: false,
             });
         };
         raise(
@@ -869,6 +906,7 @@ impl Plan {
             whiskers: (h(0.0, 0.500, -0.066), 0.060),
         };
         plan.sockets();
+        plan.flush();
         plan.scale(0.96 + 0.09 * dice(seed, 3));
         plan
     }

@@ -1,24 +1,27 @@
-//! Friends who play outdoors: soccer and ice hockey on the meadow
+//! Friends who play outdoors: soccer, two ice hockey teams and roller hockey on the meadow
 //! ([`crate::grounds`]) and hacky sack on the harbour. They play by themselves for as long as somebody
 //! is near enough to see it, and the player can join in and leave again.
 //!
 //! Who has the ball, where feet go and what the ball does is all
-//! [`foreplay_motion`]'s ([`Kickabout`], [`Circle`], [`Shinny`]); here are the people, the
+//! [`foreplay_motion`]'s ([`Kickabout`], [`Circle`], [`Match`], [`Shinny`]); here are the people, the
 //! places and the keys.
 
 use super::people::{Clothed, Fitting, GamePerson, Laid, FAR_HAIR};
 use super::rpg::content::Place;
 use super::rpg::npc::Places;
 use super::stands::Stands;
+use super::hockey_kit::{LINES, OUT, Worn, FOXES};
 use super::{sports, wardrobe, DynDraw};
-use crate::grounds::Field;
+use crate::grounds::{Field, Floor};
 use crate::layout::Layout;
 use crate::mesh::Mesh;
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_gameplay::WorldQuery;
-use foreplay_motion::ball::{Ball, Make};
+use foreplay_motion::ball::{Ball, Goal, Make};
 use foreplay_motion::footbag::{self, Circle, Hacker};
-use foreplay_motion::hockey::{self, Icing, Rink, Shinny, Skater};
+use foreplay_motion::goalie::Goalie;
+use foreplay_motion::hockey::{self, Icing, Match, Rink, Shinny, Skater};
+use foreplay_motion::ice::Runners;
 use foreplay_motion::soccer::{self, Footballer, Kickabout, Playing};
 use foreplay_people::playing::Athlete;
 use foreplay_people::FaceMuscles;
@@ -39,15 +42,27 @@ const MEANT: f32 = 1.2;
 /// Skates are laced for the player when they come this near to the ice (m).
 const LACES: f32 = 45.0;
 
-/// Who plays soccer, who hacky sack and who hockey.
+/// Who plays soccer, who hacky sack, who is in the hockey teams ([`LINES`]) and who plays
+/// hockey on wheels.
 pub const FOOTBALLERS: [&str; 3] = ["Arjun", "Zuri", "Lachlan"];
 pub const HACKERS: [&str; 3] = ["Noelani", "Casper", "Haru"];
-pub const SKATERS: [&str; 3] = ["Viggo", "Elke", "Tomas"];
+pub const SKATERS: [&str; LINES.len()] = {
+    let mut all = [""; LINES.len()];
+    let mut i = 0;
+    while i < all.len() {
+        all[i] = LINES[i].0;
+        i += 1;
+    }
+    all
+};
+pub const ROLLERS: [&str; 3] = ["Keola", "Nia", "Jabari"];
 
 enum Play {
     Soccer(Kickabout),
     Hacky(Circle),
     Hockey(Shinny),
+    /// The friends are numbered as in [`LINES`], and then comes the player.
+    Match(Box<Match>),
 }
 
 /// What a body does at play.
@@ -69,6 +84,9 @@ impl Play {
             Self::Hockey(g) => {
                 g.step(DT);
             }
+            Self::Match(g) => {
+                g.step(DT);
+            }
         }
     }
 
@@ -77,6 +95,7 @@ impl Play {
             Self::Soccer(g) => &g.ball,
             Self::Hacky(g) => &g.bag,
             Self::Hockey(g) => &g.puck,
+            Self::Match(g) => &g.puck,
         }
     }
 
@@ -85,6 +104,10 @@ impl Play {
             Self::Soccer(g) => Now::Ground(&g.now[i]),
             Self::Hacky(g) => Now::Ground(&g.now[i]),
             Self::Hockey(g) => Now::Ice(&g.now[i]),
+            Self::Match(g) => Now::Ice(match Self::spot(i) {
+                Spot::Out(k) => &g.now[k],
+                Spot::Net(k) => &g.keeps[k],
+            }),
         }
     }
 
@@ -93,6 +116,45 @@ impl Play {
         match self.now(i) {
             Now::Ground(n) => n.kicked,
             Now::Ice(n) => n.sent,
+        }
+    }
+
+    /// Whether `i` skates after a puck still: who means to shoot then means it for longer.
+    fn waits(&self, i: usize) -> bool {
+        self.skater(i).is_some_and(|s| !s.has())
+    }
+
+    /// Where a match keeps number `i`.
+    fn spot(i: usize) -> Spot {
+        match i {
+            i if i < OUT => Spot::Out(i),
+            i if i < LINES.len() => Spot::Net(i - OUT),
+            i => Spot::Out(i - LINES.len() + OUT),
+        }
+    }
+
+    fn skater(&self, i: usize) -> Option<&Skater> {
+        match (self, Self::spot(i)) {
+            (Self::Hockey(g), _) => Some(&g.players[i]),
+            (Self::Match(g), Spot::Out(k)) => Some(&g.players[k]),
+            _ => None,
+        }
+    }
+
+    /// The goalie that `i` is.
+    fn keeper(&self, i: usize) -> Option<&Goalie> {
+        match (self, Self::spot(i)) {
+            (Self::Match(g), Spot::Net(k)) => Some(&g.goalies[k]),
+            _ => None,
+        }
+    }
+
+    /// Whether `a` passes to `b`.
+    fn together(&self, a: usize, b: usize) -> bool {
+        match (self, Self::spot(a), Self::spot(b)) {
+            (Self::Match(g), Spot::Out(a), Spot::Out(b)) => g.team[a] == g.team[b],
+            (Self::Match(_), ..) => false,
+            _ => true,
         }
     }
 
@@ -108,6 +170,11 @@ impl Play {
             Self::Hockey(g) => {
                 g.leave(i);
             }
+            Self::Match(g) => {
+                if let Spot::Out(k) = Self::spot(i) {
+                    g.leave(k);
+                }
+            }
         }
     }
 
@@ -117,6 +184,10 @@ impl Play {
             Self::Soccer(g) => g.players[i].place(),
             Self::Hacky(g) => g.players[i].place(),
             Self::Hockey(g) => g.players[i].place(),
+            Self::Match(g) => match Self::spot(i) {
+                Spot::Out(k) => g.players[k].place(),
+                Spot::Net(k) => g.goalies[k].place(),
+            },
         }
     }
 
@@ -125,7 +196,7 @@ impl Play {
             Self::Soccer(g) => g.players[i].busy(),
             Self::Hacky(g) => g.players[i].busy(),
             // Nobody steps off at full speed.
-            Self::Hockey(g) => g.players[i].busy() || g.players[i].place().2.length() > 0.7,
+            Self::Hockey(_) | Self::Match(_) => self.skater(i).is_some_and(|s| s.busy() || s.place().2.length() > 0.7),
         }
     }
 
@@ -134,29 +205,43 @@ impl Play {
             Self::Soccer(g) => g.players.len(),
             Self::Hacky(g) => g.players.len(),
             Self::Hockey(g) => g.players.len(),
+            Self::Match(g) => g.players.len() + g.goalies.len(),
         }
     }
 }
 
-/// The stick and the runners under the skates of somebody.
+/// Somebody in a match: on the ice, or in the net of a team.
+enum Spot {
+    Out(usize),
+    Net(usize),
+}
+
+/// The stick and the runners under the skates of somebody, and what they have on in a team.
 struct Gear {
+    kit: Option<Worn>,
     size: f32,
     stick: Arc<Mesh>,
     runner: Arc<Mesh>,
 }
 
 impl Gear {
-    fn new(size: f32) -> Self {
+    fn new(size: f32, on: Runners, i: usize, kit: Option<Worn>) -> Self {
         let (mut stick, mut runner) = (Mesh::default(), Mesh::default());
-        sports::stick(&mut stick, size, 1);
-        sports::runner(&mut runner, size);
-        Self { size, stick: Arc::new(stick), runner: Arc::new(runner) }
+        match &kit {
+            Some(kit) => kit.stick(&mut stick, size),
+            None => sports::stick(&mut stick, size, 1),
+        }
+        // Everybody has wheels of their own colour.
+        let wheels = [Vec3::new(0.013, 0.53, 0.58), Vec3::new(0.86, 0.006, 0.25), Vec3::new(0.90, 0.70, 0.015), Vec3::new(0.29, 0.76, 0.01)];
+        sports::under(&mut runner, size, on, wheels[i % wheels.len()]);
+        Self { kit, size, stick: Arc::new(stick), runner: Arc::new(runner) }
     }
 
-    fn draws(&self, now: &Icing, world: Mat4) -> impl Iterator<Item = DynDraw> {
+    fn draws<'a>(&'a self, now: &'a Icing, keeps: Option<&'a Goalie>, world: Mat4) -> impl Iterator<Item = DynDraw> + 'a {
         let put = move |mesh: &Arc<Mesh>, (at, turn): (Vec3, Quat)| DynDraw { skin: None, mesh: mesh.clone(), model: world * Mat4::from_rotation_translation(turn, at) };
         let runners = now.edges.iter().flatten().map(move |e| put(&self.runner, e.frame(self.size)));
-        runners.chain([put(&self.stick, now.stick.frame())])
+        let shields = self.kit.iter().zip(keeps).flat_map(move |(k, g)| k.shields(g.gear(), world));
+        runners.chain([put(&self.stick, now.stick.frame())]).chain(shields)
     }
 }
 
@@ -234,10 +319,11 @@ impl Game {
     fn new(name: &'static str, names: &'static [&'static str], field: Field) -> Self {
         let mut ball = Mesh::default();
         let mut goals = vec![];
+        let hockey = field.floor != Floor::Grass;
         if name == "soccer" {
             sports::soccer_ball(&mut ball, 96);
             goals.extend(field.goals());
-        } else if name == "hockey" {
+        } else if hockey {
             sports::puck(&mut ball);
             goals.extend(field.hockey_goals());
         } else {
@@ -247,7 +333,7 @@ impl Game {
             .iter()
             .map(|g| {
                 let mut m = Mesh::default();
-                sports::goal(&mut m, g, name == "hockey");
+                sports::goal(&mut m, g, hockey);
                 let (at, turn) = sports::stands(g);
                 (Arc::new(m), field.frame() * Mat4::from_rotation_translation(turn, at))
             })
@@ -278,12 +364,25 @@ impl Game {
         // As much room as there is, for the ones who watch too.
         let spots = || (0..30).flat_map(|r| (0..40).map(move |a| (r, a))).map(|(r, a)| middle + Vec2::from_angle(a as f32 * 0.157) * (12.4 + 0.8 * r as f32));
         let at = [5.0, 4.2, 3.4, 2.7].into_iter().find_map(|wide| spots().find(|p| fits(*p, wide)))?;
-        let field = Field { at: Vec3::new(at.x, world.height(at.x, at.y), at.y), turn: Quat::IDENTITY, half: Vec2::splat(1.4), corner: 0.0 };
+        let field = Field { at: Vec3::new(at.x, world.height(at.x, at.y), at.y), turn: Quat::IDENTITY, half: Vec2::splat(1.4), corner: 0.0, floor: Floor::Grass };
         Some(Self::new("hacky sack", &HACKERS, field))
     }
 
     fn hockey(field: Field) -> Self {
         Self::new("hockey", &SKATERS, field)
+    }
+
+    fn roller(field: Field) -> Self {
+        Self::new("roller hockey", &ROLLERS, field)
+    }
+
+    /// What is under their boots here, if they skate.
+    fn runners(&self) -> Option<Runners> {
+        match self.field.floor {
+            Floor::Grass => None,
+            Floor::Ice => Some(Runners::Blades),
+            Floor::Asphalt => Some(Runners::Inline),
+        }
     }
 
     /// Bodies for the friends on a worker thread, and then their clothes.
@@ -316,7 +415,7 @@ impl Game {
         while let Some((i, c)) = if wait { rx.recv().ok() } else { rx.try_recv().ok() } {
             match c {
                 Comes::Body(body, me) => {
-                    let gear = (self.name == "hockey").then(|| Gear::new(me.build().size));
+                    let gear = self.gear(&body, &me, i);
                     self.friends[i] = Some(Friend { body: *body, me: *me, gear, seen: None });
                 }
                 Comes::Clothes(c) => {
@@ -331,6 +430,18 @@ impl Game {
         }
     }
 
+    /// Number `i` of the friends is `body`, and the player comes after them.
+    fn gear(&self, body: &GamePerson, me: &Athlete, i: usize) -> Option<Gear> {
+        let (on, size) = (self.runners()?, me.build().size);
+        let kit = self.is_match().then(|| Worn::new(body, size, LINES.get(i).map_or(FOXES, |l| l.1), (OUT..LINES.len()).contains(&i)));
+        Some(Gear::new(size, on, i, kit))
+    }
+
+    /// Two teams on the ice, and not friends with one puck.
+    fn is_match(&self) -> bool {
+        self.field.floor == Floor::Ice
+    }
+
     fn begin(&mut self) {
         let builds = self.friends.iter().flatten().map(|f| f.me.build().clone());
         self.play = Some(if self.name == "soccer" {
@@ -340,9 +451,23 @@ impl Game {
             g.mown = Some(self.field.half + 1.5);
             g.fence = Some((Vec3::ZERO, self.field.half.y + 3.5));
             Play::Soccer(g)
-        } else if self.name == "hockey" {
+        } else if self.is_match() {
+            let rink = Rink { middle: Vec3::ZERO, half: self.field.half, corner: self.field.corner };
+            let goals = self.field.hockey_goals();
+            let mut out: Vec<Skater> = vec![];
+            let mut net: Vec<Goalie> = vec![];
+            for (i, b) in builds.enumerate() {
+                if i < OUT {
+                    out.push(Skater::new(b, Vec3::X * (2.0 * i as f32 - 5.0), 0.0, 0.78 + 0.03 * (i % 3) as f32, i as u32 + 3));
+                } else {
+                    net.push(Goalie::new(b, goals[i - OUT], 0.85, i as u32 + 3));
+                }
+            }
+            let (Ok(goalies), herons) = (<[Goalie; 2]>::try_from(net), out.split_off(OUT / 2)) else { return };
+            Play::Match(Box::new(Match::new([out, herons], goalies, Ball::of(Make::PUCK, Vec3::Y * Make::PUCK_HIGH), goals, rink, 5)))
+        } else if let Some(on) = self.runners() {
             let homes = [Vec3::new(-2.0, 0.0, 4.0), Vec3::new(2.5, 0.0, 0.5), Vec3::new(-1.0, 0.0, -4.0)];
-            let players = builds.zip(homes).enumerate().map(|(i, (b, at))| Skater::new(b, at, 1.0 + 2.0 * i as f32, 0.76 + 0.07 * i as f32, i as u32 + 3)).collect();
+            let players = builds.zip(homes).enumerate().map(|(i, (b, at))| Skater::new(b, at, 1.0 + 2.0 * i as f32, 0.76 + 0.07 * i as f32, i as u32 + 3).on(on)).collect();
             let rink = Rink { middle: Vec3::ZERO, half: self.field.half, corner: self.field.corner };
             Play::Hockey(Shinny::new(players, Ball::of(Make::PUCK, Vec3::new(-1.0, Make::PUCK_HIGH, 2.5)), self.field.hockey_goals().to_vec(), rink, 5))
         } else {
@@ -382,7 +507,7 @@ impl Game {
         let near = match self.name {
             "soccer" => self.field.past(flat(p)) < 1.8,
             // Through the gate and on the ice.
-            "hockey" => self.field.past(flat(p)) < -0.35,
+            _ if self.runners().is_some() => self.field.past(flat(p)) < -0.35,
             _ => d.with_y(0.0).length() < 3.2,
         };
         near && d.y.abs() < 1.0
@@ -393,10 +518,10 @@ impl Game {
         self.play.is_some() && self.among(p)
     }
 
-    /// `body` joins; not before their skates are laced, on ice.
+    /// `body` joins; not before their skates are laced, on a rink.
     fn enter(&mut self, body: &mut GamePerson, at: Vec3, yaw: f32) -> bool {
-        let ice = self.name == "hockey";
-        if ice && self.laced.is_none() && !cfg!(test) {
+        let on = self.runners();
+        if on.is_some() && self.laced.is_none() && !cfg!(test) {
             return false;
         }
         let Some(me) = Athlete::new(&body.person) else { return false };
@@ -410,6 +535,9 @@ impl Game {
                 g.join(Hacker::new(b, at, yaw, 0.93, 7));
             }
             Some(Play::Hockey(g)) => {
+                g.join(Skater::new(b, at, yaw, 0.9, 7).on(on.unwrap_or_default()));
+            }
+            Some(Play::Match(g)) => {
                 g.join(Skater::new(b, at, yaw, 0.9, 7));
             }
             None => return false,
@@ -418,7 +546,7 @@ impl Game {
             self.laced = body.change_into(c);
             (self.changed, body.keeps_on) = (true, true);
         }
-        let gear = ice.then(|| Gear::new(me.build().size));
+        let gear = self.gear(body, &me, self.names.len());
         self.play.iter_mut().for_each(Play::step);
         self.guest = Some(Guest { me, gear, since: 0.0, leaving: None, kick: 0.0, kicked: 0.0, off: 0.0, eyes: None });
         true
@@ -426,13 +554,13 @@ impl Game {
 
     /// Laces skates for the player, who is made like `of`.
     fn lace(&mut self, of: impl FnOnce() -> Fitting) {
-        if self.name != "hockey" || self.skates.is_some() || cfg!(test) {
+        if self.runners().is_none() || self.skates.is_some() || cfg!(test) {
             return;
         }
         let (tx, rx) = mpsc::channel();
-        let (of, waits) = (of(), Arc::downgrade(&self.waits));
+        let (of, waits, team) = (of(), Arc::downgrade(&self.waits), self.is_match());
         let work = move || {
-            let who = wardrobe::ON_SKATES;
+            let who = if team { wardrobe::IN_KIT } else { wardrobe::ON_SKATES };
             wardrobe::keep_dressed(&[((), who, who.to_string(), of)], &|| waits.strong_count() > 0, |(), c| tx.send(c).is_ok());
         };
         std::thread::Builder::new().name("skates".into()).spawn(work).ok();
@@ -453,10 +581,10 @@ impl Game {
         let on = |v: Vec3| (back * v).with_y(0.0);
         let (wish, look) = (on(keys.wish), on(keys.look).normalize_or(Vec3::Z));
         let gone = guest.leaving.is_some();
-        guest.kick = if keys.kick && !gone { MEANT } else if play.kicked(me) { 0.0 } else { guest.kick - DT };
+        guest.kick = if keys.kick && !gone { MEANT } else if play.kicked(me) { 0.0 } else { guest.kick - if play.waits(me) { 0.4 * DT } else { DT } };
         let (at, ..) = play.place(me);
         // To whom one looks.
-        let friend = (0..me).map(|i| play.place(i).0).max_by(|a, b| {
+        let friend = (0..me).filter(|i| play.together(me, *i)).map(|i| play.place(i).0).max_by(|a, b| {
             let like = |p: Vec3| (p - at).with_y(0.0).normalize_or_zero().dot(look);
             like(*a).total_cmp(&like(*b))
         });
@@ -484,24 +612,15 @@ impl Game {
                 g.led = Some((me, want));
             }
             Play::Hockey(g) => {
-                let mut want = if wish.length() > 0.2 && !gone { hockey::Want::Carry(wish * if keys.hard { 5.4 } else { 3.6 }) } else { hockey::Want::Watch };
-                // Who has not got it yet skates on, and shoots once it is there.
-                let on_the_way = want != hockey::Want::Watch && !g.players[me].has();
-                if guest.kick > 0.0 && !on_the_way {
-                    // From behind the line or beside it nobody can.
-                    let seen = g.goals.iter().find(|n| n.local(at).z > 3.0 && (n.at - at).with_y(0.0).normalize_or_zero().dot(look) > 0.8);
-                    want = match (seen, friend) {
-                        (Some(n), _) => {
-                            let far = n.local(at).z / -look.dot(n.out).min(-0.2);
-                            let side = n.local(at + look * far).x / (0.5 * n.wide);
-                            let to = n.mouth(side.clamp(-0.7, 0.7), 0.4);
-                            if keys.hard { hockey::Want::Slap(to) } else { hockey::Want::Shoot(to) }
-                        }
-                        (None, Some(p)) => hockey::Want::Pass(p),
-                        _ => want,
-                    };
-                }
+                let want = with_puck(if gone { Vec3::ZERO } else { wish }, keys.hard, guest.kick > 0.0, g.players[me].has(), (at, look), &g.goals, friend);
                 g.led = Some((me, want));
+            }
+            Play::Match(g) => {
+                // Nobody shoots at their own net.
+                let i = g.players.len() - 1;
+                let net = g.goals[1 - g.team[i]];
+                let want = with_puck(if gone { Vec3::ZERO } else { wish }, keys.hard, guest.kick > 0.0, g.players[i].has(), (at, look), &[net], friend);
+                g.led = Some((i, want));
             }
             Play::Hacky(g) => {
                 let want = match friend {
@@ -516,7 +635,9 @@ impl Game {
                 }
             }
         }
-        if self.name == "soccer" && self.field.past(flat(self.field.frame().transform_point3(at))) > 2.5 {
+        // Who fetches the ball from outside still plays.
+        let fetches = play.ball().at.with_y(0.0).distance(at.with_y(0.0)) < 6.0;
+        if self.name == "soccer" && self.field.past(flat(self.field.frame().transform_point3(at))) > if fetches { 5.0 } else { 2.5 } {
             guest.leaving.get_or_insert(-1.0);
         }
     }
@@ -576,37 +697,68 @@ impl Game {
         let frames: Vec<Mat4> = (0..=play.len()).map(|i| self.frame(i)).collect();
         let ball = play.ball();
         out.push(DynDraw { skin: None, mesh: self.ball.clone(), model: frames[play.len()] * Mat4::from_rotation_translation(ball.turn, ball.at) });
-        for (i, f) in self.friends.iter_mut().enumerate() {
-            let Some(f) = f else { continue };
+        let many = self.friends.len() > 4;
+        // everybody has a body of their own, so they can take their poses side by side
+        let all = crate::workers::each_mut(&mut self.friends, |i, f| -> Vec<DynDraw> {
+            let Some(f) = f else { return Vec::new() };
             let (at, world) = (play.place(i).0, frames[i]);
             let at = world.transform_point3(at);
             let d = at.distance(eye);
             if d > SEEN {
-                continue;
+                return Vec::new();
             }
             // Far ones are posed now and then, and go along in between.
-            let every = if d < 30.0 { 1 } else { 3 };
+            let every = match d {
+                // Two whole teams at once are a lot of people.
+                d if many && d > 7.0 => if d < 16.0 { 2 } else { 3 },
+                d if d < 30.0 => 1,
+                _ => 3,
+            };
             if let Some((seen, was)) = &f.seen
                 && !(frame + i as u64).is_multiple_of(every)
             {
                 let by = Mat4::from_translation(at - *was);
-                out.extend(seen.iter().map(|d| DynDraw { skin: None, mesh: d.mesh.clone(), model: by * d.model }));
-                continue;
+                return seen.iter().map(|d| DynDraw { skin: None, mesh: d.mesh.clone(), model: by * d.model }).collect();
             }
-            let (mut draws, _) = show(&mut f.body, &mut f.me, play.now(i), world, t, None, d < 15.0);
+            let kit = f.gear.as_mut().and_then(|g| g.kit.as_mut());
+            let (mut draws, _) = show(&mut f.body, &mut f.me, kit, play.now(i), world, t, None, d < if many { 7.0 } else { 15.0 });
             if let (Some(gear), Now::Ice(now)) = (&f.gear, play.now(i)) {
-                draws.extend(gear.draws(now, world));
+                draws.extend(gear.draws(now, play.keeper(i), world));
             }
-            out.extend(draws.iter().cloned());
-            f.seen = Some((draws, at));
-        }
+            f.seen = Some((draws.clone(), at));
+            draws
+        });
+        out.extend(all.into_iter().flatten());
         out
     }
 }
 
-/// `body` as the game has it, on a field that is placed by `world`; `walks`
+/// What a player means who looks along `look` from `at`: skate on, pass to the `friend` they
+/// look at, or shoot at one of `goals`.
+fn with_puck(wish: Vec3, hard: bool, kick: bool, has: bool, (at, look): (Vec3, Vec3), goals: &[Goal], friend: Option<Vec3>) -> hockey::Want {
+    let want = if wish.length() > 0.2 { hockey::Want::Carry(wish * if hard { 5.4 } else { 3.6 }) } else { hockey::Want::Watch };
+    // Who has not got it yet skates on, and shoots once it is there.
+    if !kick || (want != hockey::Want::Watch && !has) {
+        return want;
+    }
+    // From behind the line or beside it nobody can.
+    let seen = goals.iter().find(|n| n.local(at).z > 3.0 && (n.at - at).with_y(0.0).normalize_or_zero().dot(look) > 0.8);
+    match (seen, friend) {
+        (Some(n), _) => {
+            let far = n.local(at).z / -look.dot(n.out).min(-0.2);
+            let side = n.local(at + look * far).x / (0.5 * n.wide);
+            let to = n.mouth(side.clamp(-0.7, 0.7), 0.4);
+            if hard { hockey::Want::Slap(to) } else { hockey::Want::Shoot(to) }
+        }
+        (None, Some(p)) => hockey::Want::Pass(p),
+        _ => want,
+    }
+}
+
+/// `body` as the game has it, in the `kit` of a team, on a field that is placed by `world`; `walks`
 /// is how the walk has them, in the world, and how little of it is left.
-fn show(body: &mut GamePerson, me: &mut Athlete, now: Now<'_>, world: Mat4, t: f32, walks: Option<(&Laid, f32)>, near: bool) -> (Vec<DynDraw>, Vec3) {
+#[allow(clippy::too_many_arguments)]
+fn show(body: &mut GamePerson, me: &mut Athlete, kit: Option<&mut Worn>, now: Now<'_>, world: Mat4, t: f32, walks: Option<(&Laid, f32)>, near: bool) -> (Vec<DynDraw>, Vec3) {
     let spec = match now {
         Now::Ground(now) => me.pose(&now.body, now.fingers),
         Now::Ice(now) => me.pose_on_ice(now),
@@ -626,7 +778,15 @@ fn show(body: &mut GamePerson, me: &mut Athlete, now: Now<'_>, world: Mat4, t: f
         body.let_hair_fall(laid.turn);
     }
     let eyes = world.transform_point3(body.eyes(laid.skull, laid.turn));
-    (body.wears(laid, t, world), eyes)
+    body.flesh_out(&mut laid, world, t);
+    let Some(kit) = kit else { return (body.wears(laid, t, world), eyes) };
+    let gloves = kit.gloves(body, &mut laid.skin);
+    let (at, turn) = (world.transform_point3(laid.skull), world.to_scale_rotation_translation().1 * laid.turn);
+    let mut out = body.wears(laid, t, world);
+    let head = out.last_mut().map(|hair| kit.on_head(hair, at, turn));
+    out.extend(head);
+    out.push(DynDraw { skin: None, mesh: Arc::new(gloves), model: world });
+    (out, eyes)
 }
 
 /// All of them on the island.
@@ -650,7 +810,7 @@ impl Games {
         let keep: Vec<_> = things.chain(super::crowd::streets(lay)).collect();
         let pitch = lay.pitch.map(Game::soccer);
         let hacky = pitch.is_some().then(|| Game::hacky(&Places::new(lay), world, &keep)).flatten();
-        Self { all: pitch.into_iter().chain(hacky).chain(lay.rink.map(Game::hockey)).collect(), ..Self::default() }
+        Self { all: pitch.into_iter().chain(hacky).chain(lay.rink.map(Game::hockey)).chain(lay.court.map(Game::roller)).collect(), ..Self::default() }
     }
 
     pub fn step(&mut self, dt: f32, eye: Vec3, world: &dyn WorldQuery) {
@@ -712,9 +872,9 @@ impl Games {
         self.all.iter().any(|g| g.guest.is_some())
     }
 
-    /// Whether they have blades under their feet.
+    /// Whether they have blades or wheels under their feet.
     pub fn skating(&self) -> bool {
-        self.all.iter().any(|g| g.name == "hockey" && g.guest.is_some())
+        self.all.iter().any(|g| g.runners().is_some() && g.guest.is_some())
     }
 
     /// What the player wants in the next step.
@@ -747,7 +907,7 @@ impl Games {
     pub fn draws(&mut self, eye: Vec3, t: f32) -> Vec<DynDraw> {
         self.frame += 1;
         let frame = self.frame;
-        self.all.iter_mut().flat_map(|g| g.draws(eye, t, frame)).collect()
+        crate::workers::each_mut(&mut self.all, |_, g| g.draws(eye, t, frame)).into_iter().flatten().collect()
     }
 
     /// The player's own body at play; `walks` is how the walk has it, in the
@@ -761,9 +921,10 @@ impl Games {
         let back = guest.leaving.map_or(BLEND, |t| BLEND + 0.1 - t.max(0.0));
         let share = (guest.since.min(back) / BLEND).clamp(0.0, 1.0);
         let share = share * share * (3.0 - 2.0 * share);
-        let (mut draws, eyes) = show(body, &mut guest.me, play.now(me), frame, t, Some((walks, share)), true);
+        let kit = guest.gear.as_mut().and_then(|g| g.kit.as_mut());
+        let (mut draws, eyes) = show(body, &mut guest.me, kit, play.now(me), frame, t, Some((walks, share)), true);
         if let (Some(gear), Now::Ice(now)) = (&guest.gear, play.now(me)) {
-            draws.extend(gear.draws(now, frame));
+            draws.extend(gear.draws(now, None, frame));
         }
         guest.eyes = Some(eyes);
         Some(draws)
@@ -788,13 +949,13 @@ mod tests {
     fn friends_play_on_the_island() {
         let mut all = games();
         let world = IslandWorld::new(test_layout());
-        assert_eq!(all.all.iter().map(|g| g.name).collect::<Vec<_>>(), ["soccer", "hacky sack", "hockey"]);
+        assert_eq!(all.all.iter().map(|g| g.name).collect::<Vec<_>>(), ["soccer", "hacky sack", "hockey", "roller hockey"]);
         for g in &mut all.all {
             g.call();
             for _ in 0..g.names.len() {
                 let (i, c) = g.rx.as_ref().unwrap().recv().unwrap();
                 let Comes::Body(body, me) = c else { panic!("clothes first") };
-                let gear = (g.name == "hockey").then(|| Gear::new(me.build().size));
+                let gear = g.gear(&body, &me, i);
                 g.friends[i] = Some(Friend { body: *body, me: *me, gear, seen: None });
             }
             g.begin();
@@ -813,14 +974,19 @@ mod tests {
             println!("{} at {}: {kicks} kicks in a minute, feet {off:.3} m off the ground", g.name, g.field.at);
             assert!(kicks > 6 && off < 0.05);
             let draws = g.draws(eye, 60.0, 0);
-            assert!(draws.iter().filter(|d| d.mesh.vertices.len() > 18_000).count() >= 3);
+            let began = std::time::Instant::now();
+            for i in 1..=10 {
+                g.draws(eye, 60.0 + i as f32 * DT, i);
+            }
+            println!("{} points in {} pieces, {:.1} ms to pose them", draws.iter().map(|d| d.mesh.vertices.len()).sum::<usize>(), draws.len(), began.elapsed().as_secs_f32() * 100.0);
+            assert!(draws.iter().filter(|d| d.mesh.vertices.len() > 18_000).count() >= g.names.len());
             assert!(draws.iter().all(|d| d.mesh.vertices.iter().all(|v| v.pos.iter().all(|x| x.is_finite()))));
         }
     }
 
     #[test]
     fn they_are_people_of_their_own() {
-        let mut all: Vec<&str> = FOOTBALLERS.iter().chain(&HACKERS).chain(&SKATERS).chain(&crate::play::people::TOWN).chain([&PLAYER]).copied().collect();
+        let mut all: Vec<&str> = FOOTBALLERS.iter().chain(&HACKERS).chain(&SKATERS).chain(&ROLLERS).chain(&crate::play::people::TOWN).chain([&PLAYER]).copied().collect();
         let n = all.len();
         all.sort_unstable();
         all.dedup();

@@ -142,9 +142,16 @@ pub(crate) struct Sheet {
 impl Sheet {
     /// The same animal with a trunk `k` as long, on legs as long as before.
     /// Neck and head come back with the breast; the skull has its new place.
-    pub(crate) fn shorter(mut self, k: f32) -> Self {
-        const BREAST: f32 = 0.345;
-        let back = |z: f32| k * z.min(BREAST) + (z - BREAST).max(0.0);
+    pub(crate) fn shorter(self, k: f32) -> Self {
+        self.shorter_behind(0.345, k)
+    }
+
+    /// The same behind a place of one's own. Behind the shoulder blades it
+    /// leaves the front legs their full length, which a galloping mouse needs
+    /// to reach the ground.
+    #[must_use]
+    pub(crate) fn shorter_behind(mut self, breast: f32, k: f32) -> Self {
+        let back = |z: f32| k * z.min(breast) + (z - breast).max(0.0);
         let points = self.spine.iter_mut().chain([&mut self.rump]);
         let points = points.chain(&mut self.tail).chain(&mut self.fore).chain(&mut self.hind);
         for p in points {
@@ -182,27 +189,32 @@ impl Plan {
         legs[2].sole = s.sole;
         legs[3].sole = s.sole;
         let mut flesh: Vec<Flesh> = s.mask.into_iter().collect();
-        for &(on, a, b, ra, rb, wide, soft) in s.flesh.iter().chain(&s.head) {
-            for side in 0..if matches!(on, On::Mid(_)) { 1 } else { 2 } {
-                let limb = |first: usize, k: usize| {
-                    let l = &legs[first + side];
-                    [l.blade.unwrap_or(l.upper), l.upper, l.lower, l.cannon][k]
-                };
-                let bone = match on {
-                    On::Mid(id) | On::Side(id) => id,
-                    On::Fore(k) => limb(0, k),
-                    On::Hind(k) => limb(2, k),
-                };
-                let at = |p| if side == 0 { v(p) } else { mirror(v(p)) };
-                flesh.push(Flesh {
-                    bone,
-                    a: at(a),
-                    b: at(b),
-                    ra,
-                    rb,
-                    wide,
-                    soft,
-                });
+        // Rows softer than 0 belong to the one before them, on either side.
+        let rows: Vec<Row> = s.flesh.iter().chain(&s.head).copied().collect();
+        for part in rows.chunk_by(|_, next| next.6 < 0.0) {
+            for side in 0..if matches!(part[0].0, On::Mid(_)) { 1 } else { 2 } {
+                for &(on, a, b, ra, rb, wide, soft) in part {
+                    let limb = |first: usize, k: usize| {
+                        let l = &legs[first + side];
+                        [l.blade.unwrap_or(l.upper), l.upper, l.lower, l.cannon][k]
+                    };
+                    let bone = match on {
+                        On::Mid(id) | On::Side(id) => id,
+                        On::Fore(k) => limb(0, k),
+                        On::Hind(k) => limb(2, k),
+                    };
+                    let at = |p| if side == 0 { v(p) } else { mirror(v(p)) };
+                    flesh.push(Flesh {
+                        bone,
+                        a: at(a),
+                        b: at(b),
+                        ra,
+                        rb,
+                        wide,
+                        soft,
+                        flush: false,
+                    });
+                }
             }
         }
         // The ball sits in the skin, a little over half of it inside.
@@ -218,6 +230,8 @@ impl Plan {
             AnimalEye::Wolf => 0.66,
             // A hare's bulge, to see all round.
             AnimalEye::Hare | AnimalEye::Squirrel => 0.50,
+            // A mouse's stands out like a bead.
+            AnimalEye::Mouse => 0.30,
             _ => 0.55,
         };
         // Measured on photographs with the rest of a face, it stays there.
@@ -236,25 +250,49 @@ impl Plan {
                 rb: r * 0.8,
                 wide: 1.0,
                 soft,
+                flush: false,
             });
         };
         let (hole, r) = (v(s.nostril.0), s.nostril.1);
         for hole in [hole, mirror(hole)] {
             // Round in front, with a slit that runs out to the side.
-            let slit = vec3(hole.x.signum() * 1.9, -0.1, -1.3) * r;
+            let slit = if s.name == "male grey wolf" {
+                vec3(hole.x.signum() * 0.85, -0.50, -0.7) * r
+            } else if s.sight == AnimalEye::Hyena {
+                // It curls up round the wing of the nose.
+                vec3(hole.x.signum() * 1.15, 1.10, 0.05) * r
+            } else {
+                vec3(hole.x.signum() * 1.9, -0.1, -1.3) * r
+            };
             carve(hole + Vec3::Z * r, hole - Vec3::Z * r, r, 0.4 * r);
-            carve(hole, hole + slit, 0.55 * r, 0.4 * r);
+            // A bear's runs out as wide as it begins.
+            let open = match s.sight {
+                AnimalEye::Bear => 0.85,
+                AnimalEye::Hyena => 0.78,
+                _ => 0.55,
+            };
+            carve(hole, hole + slit, open * r, 0.4 * r);
+            if s.sight == AnimalEye::Hyena {
+                let end = vec3(hole.x.signum() * 1.95, 2.30, -1.40) * r;
+                carve(hole + slit, hole + end, 0.50 * r, 0.3 * r);
+            }
         }
         // The cleft from the nose down to the lip.
         let from = vec3(0.0, hole.y - r, hole.z - 4.0 * r);
-        let cleft: Vec<Vec3> = (0..=if s.dog.is_some() { 5 } else { 6 })
+        let cleft: Vec<Vec3> = (0..=if s.name == "red fox" { 4 } else if s.dog.is_some() { 5 } else { 6 })
             .map(|i| {
                 let a = 0.10 + 0.17 * i as f32;
                 surface(&skull, from, vec3(0.0, -a.sin(), a.cos()))
             })
             .collect();
         for w in cleft.windows(2) {
-            carve(w[0], w[1], 0.26 * r, 0.3 * r);
+            // On a fox it is a mere crease in the white.
+            let fine = match s.name {
+                "red fox" => 0.09,
+                "spotted hyena" => 0.25,
+                _ => 0.26,
+            };
+            carve(w[0], w[1], fine * r, 0.3 * r);
         }
         let ([front, corner], deep) = (s.lips.0.map(v), s.lips.1);
         let ahead = if s.dog.is_some() { Vec3::Z } else { (front - corner).normalize() };
@@ -267,7 +305,6 @@ impl Plan {
                 let hang = match s.sight {
                     AnimalEye::Wolf if s.dog.is_some() => 0.0,
                     AnimalEye::Wolf => 0.0045,
-                    AnimalEye::Lynx => 0.0100,
                     _ => 0.0,
                 };
                 let back = a.abs().powf(1.6);
@@ -287,7 +324,7 @@ impl Plan {
         for (i, w) in lip.windows(2).enumerate() {
             let out = ((i as f32 - 13.5) / 14.0).abs();
             // A dog's runs out to a point at its corner.
-            let thin = if s.sight == AnimalEye::Wolf || matches!(s.name, "coyote" | "red fox") {
+            let thin = if s.sight == AnimalEye::Wolf || matches!(s.name, "coyote" | "red fox" | "cartoon fox" | "spotted hyena") {
                 let (from, to, less) = if s.dog.is_some() { (0.15, 0.50, 0.94) } else { (0.70, 1.0, 0.72) };
                 1.0 - less * smooth(from, to, out)
             } else {
@@ -314,6 +351,7 @@ impl Plan {
                     rb,
                     wide,
                     soft,
+                    flush: false,
                 });
             }
         }
@@ -369,6 +407,7 @@ impl Plan {
                                 rb,
                                 wide: FOLD,
                                 soft: soft * ra.min(rb) / r,
+                                flush: false,
                             });
                         }
                     }
@@ -415,6 +454,8 @@ impl Plan {
         };
         plan.pads();
         plan.sockets();
+        plan.flush();
+        plan.run_on();
         plan.scale(s.size * (0.95 + 0.10 * dice(seed, 3)));
         plan
     }
@@ -426,6 +467,9 @@ impl Plan {
         };
         let paw = paws[usize::from(leg >= 2)];
         let b = self.bones[self.legs[leg].foot];
+        if self.velvet() {
+            return self.digits(leg);
+        }
         let n = f32::from(paw.toes);
         (0..paw.toes)
             .map(|i| {
@@ -444,9 +488,100 @@ impl Plan {
             .collect()
     }
 
+    /// Whether it walks on the round, soft paws of a cat.
+    pub(crate) fn velvet(&self) -> bool {
+        self.paws.is_some() && matches!(self.skin.wild, Some(Wild::Cat(_)))
+    }
+
+    /// One real millimetre of a lynx's paw on this cat's.
+    fn paw_mm(&self, leg: usize) -> f32 {
+        let hind = usize::from(leg >= 2);
+        self.paws.map_or(0.001, |p| p[hind].wide / [66.9, 61.6][hind])
+    }
+
+    /// The four toes of a cat: where the long bones of the foot end, the joint
+    /// that stands up, and the last joint over the pad. The bones are as long
+    /// as those of an Iberian lynx (Digital atlas of the skeleton of *Lynx
+    /// pardinus*), first the inner toe; on other cats they grow with the
+    /// breadth of the paw. The claw lies folded back beside the last joint.
+    /// How far the toes spread is read off photographs of paws from the front.
+    fn digits(&self, leg: usize) -> Vec<([Vec3; 3], f32)> {
+        const FIRST: [[f32; 4]; 2] = [[22.2, 26.4, 24.9, 20.1], [22.8, 27.6, 26.1, 20.8]];
+        const SECOND: [[f32; 4]; 2] = [[15.7, 20.0, 19.8, 14.9], [15.9, 19.8, 19.1, 14.6]];
+        /// How far the long bones before them end behind the longest.
+        const SHORT: [[f32; 4]; 2] = [[7.0, 0.0, 2.0, 9.0], [5.8, 0.0, 1.6, 7.6]];
+        let (b, mm, k) = (self.bones[self.legs[leg].foot], self.paw_mm(leg), usize::from(leg >= 2));
+        let side = b.head.x.signum();
+        (0..4)
+            .map(|i| {
+                let out = [-1.0, -0.34, 0.34, 1.0][i];
+                let r = [8.9, 9.4, 9.3, 8.7][i] * mm;
+                let knuckle = b.head + vec3(side * out * 11.5 * mm, 0.0, -SHORT[k][i] * mm);
+                let (first, long) = (FIRST[k][i] * mm, SECOND[k][i] * mm);
+                // The first bone lies so that the pad under the last joint
+                // comes down to the ground; under the weight the toes lie flat.
+                let dip = ((0.93 * r + 0.50 * long - knuckle.y) / first).clamp(-0.92, 0.30);
+                let level = (1.0 - dip * dip).sqrt();
+                let mid = knuckle + vec3(side * out * 0.34 * level, dip, 0.94 * level) * first;
+                let way = vec3(side * out * 0.34, 0.0, 0.94);
+                let drop = (mid.y - 0.93 * r).clamp(0.3 * long, 0.92 * long);
+                ([knuckle, mid, mid - Vec3::Y * drop + way.normalize() * (long * long - drop * drop).sqrt()], r)
+            })
+            .collect()
+    }
+
+    /// Flesh of a cat's paw: every toe round and apart from the next, skin
+    /// between their roots, and the broad pad under the knuckles.
+    fn velvet_paw(&mut self, leg: usize) {
+        let (foot, mm) = (self.legs[leg].foot, self.paw_mm(leg));
+        let b = self.bones[foot];
+        let mut put = |a: Vec3, b: Vec3, ra: f32, rb: f32, wide: f32, soft: f32| {
+            self.flesh.push(Flesh { bone: foot, a, b, ra: ra * mm, rb: rb * mm, wide, soft: soft * mm, flush: false });
+        };
+        let knuckle = b.head;
+        // From the long bones over the knuckles, with the skin between the toes.
+        put(knuckle - vec3(0.0, 2.0, 6.0) * mm, knuckle + vec3(0.0, -5.0, 17.0) * mm, 12.0, 8.0, 1.75, 6.0);
+        // The pad in three lobes.
+        for x in [-9.0, 0.0, 9.0f32] {
+            let at = vec3(knuckle.x + x * mm, 8.5 * mm, knuckle.z + (1.0 - 0.45 * x.abs()) * mm);
+            put(at, at + vec3(0.0, 0.0, 8.0) * mm, 8.5, 7.5, 1.0, 4.0);
+            // It hangs on the knuckles.
+            put(at, knuckle + vec3(0.8 * x, -4.0, -1.0) * mm, 8.5, 9.0, 1.0, 5.0);
+        }
+        for ([a, b, c], r) in self.digits(leg) {
+            let r = r / mm;
+            let mut put = |a: Vec3, b: Vec3, ra: f32, rb: f32, soft: f32| {
+                self.flesh.push(Flesh { bone: foot, a, b, ra: ra * mm, rb: rb * mm, wide: 1.0, soft: soft * mm, flush: false });
+            };
+            put(a, b, 0.78 * r, 0.88 * r, 4.0);
+            put(b, c, 0.88 * r, 0.93 * r, 2.5);
+            // The pad, and the end of the toe over the drawn-in claw.
+            put(c - Vec3::Z * 1.5 * mm, c + vec3(0.0, 2.0, 3.0) * mm, 0.93 * r, 0.80 * r, 2.5);
+        }
+    }
+
+    /// What a place on the sole of a cat is: 1 on a bare pad, 0 in the fur
+    /// between them.
+    pub(crate) fn sole_of(&self, bone: usize, at: Vec3, normal: Vec3) -> Option<f32> {
+        let leg = self.legs.iter().position(|l| l.foot == bone)?;
+        let mm = self.paw_mm(leg);
+        if !self.velvet() || at.y > 12.0 * mm {
+            return None;
+        }
+        let round = |c: Vec3, x: f32, z: f32| vec3((at.x - c.x) / x, 0.0, (at.z - c.z) / z).length() / mm;
+        let knuckle = self.bones[bone].head;
+        let toes = self.digits(leg).iter().map(|t| round(t.0[2], 6.2, 7.6)).fold(9.0, f32::min);
+        let near = toes.min(round(knuckle + Vec3::Z * 3.0 * mm, 15.5, 9.5));
+        Some(smooth(1.12, 0.92, near) * smooth(-0.35, -0.60, normal.y))
+    }
+
     /// Toes and pads.
     fn pads(&mut self) {
         let Some(paws) = self.paws else { return };
+        if self.velvet() {
+            (0..4).for_each(|leg| self.velvet_paw(leg));
+            return;
+        }
         for leg in 0..4 {
             let (l, paw) = (self.legs[leg], paws[usize::from(leg >= 2)]);
             for ([a, b, c], r) in self.toes(leg) {
@@ -458,9 +593,25 @@ impl Plan {
                         ra,
                         rb,
                         wide: 1.0,
-                        soft: r * 0.35,
+                        soft: r * if paw.claw > 0.0 { 0.35 } else { 0.8 },
+                        flush: false,
                     });
                 }
+            }
+            // Where the claws are drawn in, fur and flesh close over the toes:
+            // one wedge with shallow furrows in it.
+            if paw.claw <= 0.0 {
+                let (b, r) = (self.bones[l.foot], paw.toe);
+                self.flesh.push(Flesh {
+                    bone: l.foot,
+                    a: b.head + Vec3::Y * r * 0.2,
+                    b: vec3(b.tail.x, r * 1.12, b.tail.z - r * 1.9),
+                    ra: r * 1.45,
+                    rb: r * 1.02,
+                    wide: 0.40 * paw.wide / r,
+                    soft: r * 0.9,
+                    flush: false,
+                });
             }
             // The palm, then the sole behind it where the animal stands on it.
             let k = self.bones[l.foot].head;
@@ -474,6 +625,7 @@ impl Plan {
                 rb: r,
                 wide: (paw.wide * 0.46 / r).max(1.0),
                 soft: r * 0.6,
+                flush: false,
             };
             self.flesh.push(ball);
             if l.sole {
@@ -487,6 +639,7 @@ impl Plan {
                     rb: r * 1.1,
                     wide: 1.15,
                     soft: r,
+                    flush: false,
                 });
             }
         }
@@ -522,33 +675,36 @@ impl Plan {
         if self.sight == AnimalEye::Lynx {
             // A brush of long black hair on the tip of each ear.
             let ink = vec3(0.016, 0.013, 0.012);
-            for i in 0..160u64 {
+            for i in 0..90u64 {
                 let own = |k: u64| dice(self.seed + 43, i * 4 + k) - 0.5;
                 let id = if i % 2 == 0 { bone::EAR_L } else { bone::EAR_R };
                 let ear = self.bones[id];
                 let up = (ear.tail - ear.head).normalize();
                 let tall = ear.head.distance(ear.tail);
                 let stray = vec3(own(0), own(1), own(2));
-                let from = ear.tail + (stray * 0.15 - up * (0.12 + 0.16 * own(3))) * tall;
+                let from = ear.tail + (stray * 0.10 - up * (0.06 + 0.10 * own(3))) * tall;
                 let far = tall * (0.46 + 0.44 * own(3));
                 let at = move |t: f32| {
-                    // They stand together, and the points lean back.
-                    from + (up * t + stray * 0.05 * t + vec3(0.0, 0.0, -0.16) * t * t) * far
+                    // They run together to one thin point that leans out and back.
+                    from + (up * t - stray * (0.16 * t - 0.12 * t * t) + vec3(0.10 * ear.tail.x.signum(), 0.0, -0.16) * t * t) * far
                 };
-                Self::spike(body, id, 0.0065 * tall, fine * 0.3, 0.6, at, |_| ink);
+                Self::spike(body, id, 0.0042 * tall, fine * 0.3, 0.6, at, |_| ink);
             }
         }
-        let small = matches!(self.name, "coyote" | "red fox");
+        let small = matches!(self.name, "coyote" | "red fox" | "cartoon fox");
         // Those of a dog are fine, and few are seen.
         let (count, thin) = match self.sight {
             // Black and long on a fox and a coyote.
+            _ if self.name == "red fox" => (32, 0.0019),
             _ if small => (36, 0.0026),
             AnimalEye::Wolf => (24, 0.0016),
-            AnimalEye::Raccoon | AnimalEye::Lynx => (30, 0.0020),
+            AnimalEye::Raccoon => (30, 0.0020),
             AnimalEye::Hare => (36, 0.0008),
             AnimalEye::Squirrel => (36, 0.0012),
-            AnimalEye::Mouse => (44, 0.0010),
+            AnimalEye::Mouse => (54, 0.0007),
             AnimalEye::Bear => (12, 0.0030),
+            AnimalEye::Hyena => (30, 0.0010),
+            AnimalEye::Lynx => (26, 0.001_1 / self.skin.size),
             _ if self.masked().is_some() => (44, 0.001_5 / self.skin.size),
             _ if matches!(self.skin.wild, Some(Wild::Cat(_))) => (30, 0.0015),
             _ => (36, 0.0045),
@@ -566,7 +722,8 @@ impl Plan {
             } else {
                 1.0
             };
-            let from = root + vec3(0.0, row * 0.05, -col * 0.13) * long * wide;
+            let high = if self.sight == AnimalEye::Mouse { 0.065 } else { 0.05 };
+            let from = root + vec3(0.0, row * high, -col * 0.13) * long * wide;
             let from = vec3(0.0, from.y, from.z);
             let from = if self.masked().is_some() {
                 self.dot(s, (i / 2 % 4) as f32 - 1.0, (i / 8) as f32 / 4.0)
@@ -593,11 +750,27 @@ impl Plan {
                     far * (0.55 + 0.5 * own(3)),
                     if self.masked().is_some() { 0.16 } else { 0.30 },
                 )
+            } else if self.name == "red fox" {
+                // Long and nearly straight, swept back along the cheek.
+                let back = 0.10 - 0.95 * col - 0.35 * own(2);
+                (
+                    vec3(s * (0.75 + 0.25 * own(1)), 0.10 * row + 0.16 * own(3) - 0.04, back).normalize(),
+                    far * (0.75 + 0.55 * own(3)),
+                    0.20,
+                )
+            } else if self.sight == AnimalEye::Mouse {
+                // The upper rows stand up, the lowest hangs.
+                ((way + Vec3::Y * (row * 0.42 + 0.25 * own(3) - 0.10)).normalize(), far * (0.6 + 0.5 * own(3)), 0.12)
             } else {
                 (way, far, 0.16)
             };
             let at = move |t: f32| from + (way * t + vec3(0.0, -sag, -0.14) * t * t) * far;
-            let tint = self.skin.whisker();
+            // Those above are black on a mouse, those below white.
+            let tint = if self.sight == AnimalEye::Mouse && row >= 0.0 && (row > 0.0 || own(3) < 0.5) {
+                vec3(0.030, 0.024, 0.021)
+            } else {
+                self.skin.whisker()
+            };
             Self::spike(body, bone::HEAD, thin * long, fine * 0.4, 0.5, at, |_| tint);
         }
     }

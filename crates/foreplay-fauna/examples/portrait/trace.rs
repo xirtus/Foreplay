@@ -126,6 +126,12 @@ pub struct Scene<'a> {
     /// What water leaves of the light on its way to the eye, and what it
     /// adds, for a direction and a length.
     pub water: Option<&'a Water<'a>>,
+    /// Whether all of it lies under water, where the clear front of an eye
+    /// hardly mirrors.
+    pub under: bool,
+    /// Round lamps far away, not in `sky`: the way to each, the cosine of half
+    /// its width, and how bright it is.
+    pub lamps: Vec<(Vec3, f32, Vec3)>,
 }
 
 /// Where a photograph was taken from, as `tools/overlay.py` found it: `FROM` is
@@ -239,6 +245,8 @@ impl<'a> Scene<'a> {
             sunlight,
             sun_size,
             water: None,
+            under: false,
+            lamps: Vec::new(),
         }
         .build()
     }
@@ -261,7 +269,11 @@ impl<'a> Scene<'a> {
 
     /// What is outside of the eyes bends light like this.
     fn outside(&self) -> f32 {
-        if self.water.is_some() { 1.334 } else { 1.0 }
+        if self.under || self.water.is_some() {
+            1.334
+        } else {
+            1.0
+        }
     }
 
     /// The first thing on the way that is really there.
@@ -381,13 +393,16 @@ impl<'a> Scene<'a> {
 
     fn trace(&self, mut from: Vec3, mut d: Vec3, fine: f32, rng: &mut Rng) -> Vec3 {
         let (mut sum, mut left) = (Vec3::ZERO, Vec3::ONE);
+        // Whether the lamps are still to be added if the ray finds one.
+        let mut finds = false;
         for bounce in 0..7 {
             let Some(found) = self.cast(from, d, 1e6, if bounce == 0 { fine } else { 0.0 }) else {
                 sum += left
                     * if bounce == 0 {
                         (self.backdrop)(d)
                     } else {
-                        (self.sky)(d)
+                        let lamps = self.lamps.iter().filter(|l| finds && l.0.dot(d) > l.1);
+                        (self.sky)(d) + lamps.map(|l| l.2).sum::<Vec3>()
                     };
                 break;
             };
@@ -420,25 +435,45 @@ impl<'a> Scene<'a> {
             let (side, up) = basis(self.sun);
             let j = rng.disc() * self.sun_size;
             let sun = (self.sun + side * j.x + up * j.y).normalize();
-            let facing = n.dot(sun);
-            let lit = if facing > 0.0 && face.dot(sun) > 0.0 {
-                let half = (sun - d).normalize();
-                let (nh, nv) = (n.dot(half).max(0.0), (-n.dot(d)).max(0.02));
-                let a2 = m.rough.powi(4).max(1e-5);
-                let k = nh * nh * (a2 - 1.0) + 1.0;
-                let fresnel = m.mirror(half.dot(sun));
-                let g = m.rough * m.rough * 0.5;
-                let vis = 0.25 / ((facing * (1.0 - g) + g) * (nv * (1.0 - g) + g));
-                let shine = fresnel * (a2 / (PI * k * k) * vis);
-                (m.colour / PI * (Vec3::ONE - fresnel) + shine.min(Vec3::splat(40.0))) * facing
-            } else if face.dot(sun) < 0.0 {
-                m.through / PI * facing.abs().max(0.05)
-            } else {
-                Vec3::ZERO
+            let lights = |sun: Vec3| {
+                let facing = n.dot(sun);
+                if facing > 0.0 && face.dot(sun) > 0.0 {
+                    let half = (sun - d).normalize();
+                    let (nh, nv) = (n.dot(half).max(0.0), (-n.dot(d)).max(0.02));
+                    let a2 = m.rough.powi(4).max(1e-5);
+                    let k = nh * nh * (a2 - 1.0) + 1.0;
+                    let fresnel = m.mirror(half.dot(sun));
+                    let g = m.rough * m.rough * 0.5;
+                    let vis = 0.25 / ((facing * (1.0 - g) + g) * (nv * (1.0 - g) + g));
+                    let shine = fresnel * (a2 / (PI * k * k) * vis);
+                    (m.colour / PI * (Vec3::ONE - fresnel) + shine.min(Vec3::splat(40.0))) * facing
+                } else if face.dot(sun) < 0.0 {
+                    m.through / PI * facing.abs().max(0.05)
+                } else {
+                    Vec3::ZERO
+                }
             };
+            let lit = lights(sun);
             if lit.max_element() > 1e-4 {
                 let out = if face.dot(sun) > 0.0 { face } else { -face };
                 sum += left * lit * self.sunlight * self.sunny(p + out * off, sun);
+            }
+            finds = found.eye.is_some();
+            if !finds && !self.lamps.is_empty() {
+                // One place on one of the lamps.
+                let many = self.lamps.len();
+                let (way, edge, bright) =
+                    self.lamps[((rng.next() * many as f32) as usize).min(many - 1)];
+                let (cos, a) = (1.0 - rng.next() * (1.0 - edge), rng.next() * TAU);
+                let sin = (1.0 - cos * cos).max(0.0).sqrt();
+                let (side, up) = basis(way);
+                let to = side * (sin * a.cos()) + up * (sin * a.sin()) + way * cos;
+                let lit = lights(to);
+                if lit.max_element() > 1e-4 {
+                    let out = if face.dot(to) > 0.0 { face } else { -face };
+                    let size = TAU * (1.0 - edge) * many as f32;
+                    sum += left * lit * bright * size * self.sunny(p + out * off, to);
+                }
             }
             // On to the next: a gleam, through, or back.
             let fresnel = if found.eye.is_some() {
@@ -797,4 +832,17 @@ pub fn develop(c: Vec3, light: f32) -> [u8; 3] {
         };
         (s * 255.0 + 0.5) as u8
     })
+}
+
+/// The lamps a photographer had, from `LAMPS`: for each the way to it, half
+/// its width in degrees and how bright it is, with semicolons between.
+pub fn lamps_said() -> Vec<(Vec3, f32, Vec3)> {
+    let said = std::env::var("LAMPS").unwrap_or_default();
+    let one = |s: &str| {
+        let v: Vec<f32> = s.split(',').map(|v| v.parse().expect("a number")).collect();
+        let wide = v[3].to_radians();
+        let light = Vec3::new(0.92, 0.98, 1.10) * v[4];
+        (Vec3::from_slice(&v).normalize(), (0.95 * wide).cos(), light)
+    };
+    said.split(';').filter(|s| !s.is_empty()).map(one).collect()
 }

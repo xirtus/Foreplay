@@ -111,6 +111,34 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// What the lens of a squid throws back of the sun: one gleam, and sparks in
+/// all colours where its layers of fibre lie a little askew.
+fn sparks(p: Vec3, half: Vec3, n: Vec3) -> Vec3 {
+    let mut sum = Vec3::splat(0.9 * half.dot(n).max(0.0).powi(900) * 70.0);
+    let q = p * 7.0;
+    let own = |c: Vec3, k: f32| {
+        ((c.dot(vec3(127.1, 311.7, 74.7)) + k).rem_euclid(TAU).sin() * 43_758.547).rem_euclid(1.0)
+    };
+    for k in 0..27 {
+        let c = q.floor() + vec3((k % 3) as f32, (k / 3 % 3) as f32, (k / 9) as f32) - 1.0;
+        if own(c, 5.0) > 0.30 {
+            continue;
+        }
+        let far =
+            (c + 0.5 + 0.8 * (vec3(own(c, 1.0), own(c, 2.0), own(c, 3.0)) - 0.5) - q).length();
+        let lean = (n + 0.9 * (vec3(own(c, 11.0), own(c, 12.0), own(c, 13.0)) - 0.5)).normalize();
+        let gleam = half.dot(lean).max(0.0).powi(7) * smooth(0.42 * own(c, 8.0) + 0.08, 0.0, far);
+        let hue = own(c, 21.0) * TAU;
+        sum += vec3(
+            0.5 + 0.5 * hue.cos(),
+            0.5 + 0.5 * (hue - TAU / 3.0).cos(),
+            0.5 + 0.5 * (hue + TAU / 3.0).cos(),
+        ) * gleam
+            * 3.0;
+    }
+    sum
+}
+
 /// Set for the views `NAME-eye`: the picture is then of one eye alone.
 pub static ALONE: AtomicBool = AtomicBool::new(false);
 
@@ -215,8 +243,14 @@ impl Sight {
         }
         // Down to the iris, over its ridges.
         let step = a.limbus_radius / 140.0;
+        // Round a pupil that lies aside.
+        let aside = Vec2::from(self.eye.surface.iris_aside) * a.iris_radius();
+        let polar = |q: Vec2| {
+            let q = q - aside * (1.0 - q.length_squared() / a.iris_radius().powi(2)).max(0.0);
+            (q.length(), q.y.atan2(q.x))
+        };
         let over = |q: Vec3| {
-            let (r, th) = (q.x.hypot(q.y), q.y.atan2(q.x));
+            let (r, th) = polar(q.truncate());
             let rim = r.max(if a.is_open(r, th) { 0.0 } else { r });
             q.z - self.eye.iris_z(rim, th).0
         };
@@ -225,6 +259,11 @@ impl Sight {
             let q = p + d * step;
             let now = over(q);
             if q.truncate().length() > a.iris_radius() * 1.03 {
+                if self.eye.surface.iris_mirror > 0.0 {
+                    // Its foil goes on behind the rim.
+                    p = q;
+                    break;
+                }
                 return none;
             }
             if now <= 0.0 {
@@ -233,8 +272,10 @@ impl Sight {
             }
             (p, gap) = (q, now);
         }
-        let (r, th) = (p.x.hypot(p.y), p.y.atan2(p.x));
-        if a.is_open(r, th) {
+        let (r, th) = polar(p.truncate());
+        let mirror = self.eye.surface.iris_mirror;
+        let lens = a.is_open(r, th);
+        if lens && !self.eye.surface.lens {
             return none;
         }
         let s = self
@@ -248,7 +289,7 @@ impl Sight {
         const NEAR: usize = 7;
         for _ in 0..NEAR {
             let q = p.truncate() + rng.disc() * 0.012 * a.limbus_radius;
-            let (r, th) = (q.length(), q.y.atan2(q.x));
+            let (r, th) = polar(q);
             let s = self
                 .eye
                 .iris
@@ -263,8 +304,21 @@ impl Sight {
                 smooth(-0.2, 0.5, a.flap(p.x, p.y)) * smooth(1.06, 0.98, r / a.pupil_edge(th));
             colour *= 1.0 - 0.8 * grape;
         }
-        let n = Vec3::Z.lerp(grain / (NEAR + 1) as f32, 0.6).normalize();
-        let p = p + n * 0.02;
+        let deep = if mirror > 0.0 { 1.0 } else { 0.6 };
+        let mut n = Vec3::Z.lerp(grain / (NEAR + 1) as f32, deep).normalize();
+        let mut p = p + n * 0.02;
+        if lens {
+            // A ball that stands in the pupil, clear and dark within.
+            let ball = 1.12 * a.pupil_radius;
+            let mid = aside.extend(self.eye.iris_z(a.pupil_edge(1.5), 1.5).0 - 0.55 * ball);
+            let from = p - d * 3.0 * ball;
+            let Some(t) = EyeAnatomy::sphere_front(from, d, mid, ball) else {
+                return none;
+            };
+            p = from + d * t;
+            n = (p - mid) / ball;
+            p += n * 0.02;
+        }
         let dome = vec3(0.0, 0.0, a.cornea_centre_z());
         // Out through the dome, along `w` within.
         let leave = |w: Vec3| {
@@ -287,13 +341,39 @@ impl Sight {
                 let half = (w - d).normalize().dot(n).max(0.0);
                 // Crystals throw it back in a broad gleam.
                 let shine = sheen * half.powi(24) * 25.0 / TAU;
-                let add = colour * (1.0 / PI + shine) * n.dot(w) * 1.15;
+                let mut add = colour * (1.0 / PI + shine) * n.dot(w) * 1.15;
+                if lens {
+                    add = sparks(
+                        (p - aside.extend(0.0)) / a.pupil_radius,
+                                                (w - d).normalize(),
+                        n,
+                    ) + self.eye.surface.lens_milk * n.dot(w).max(0.0) / PI;
+                } else if mirror > 0.0 {
+                    let foil = 0.25 * half.powi(14) * 15.0 + 0.5 * half.powi(110) * 111.0;
+                    add = add * (1.0 - mirror) + s.albedo * mirror * foil / (4.0 * TAU);
+                }
                 (
                     place(q, k),
                     add * (1.0 - mirrors(k.dot(sun), outside)),
                     self.turn * k,
                 )
             });
+        if lens || rng.next() < mirror {
+            // Not quite smooth.
+            let r = rng.disc() * if lens { 0.02 } else { 0.30 };
+            let (x, y) = n.any_orthonormal_pair();
+            let h = (n + x * r.x + y * r.y).normalize();
+            let w = d - h * 2.0 * d.dot(h);
+            let keeps = if lens { Vec3::splat(0.003) } else { s.albedo };
+            let on = (w.dot(n) > 0.0)
+                .then(|| leave(w))
+                .flatten()
+                .and_then(|(q, k)| {
+                    let out = bend(w, -k, INSIDE / outside)?;
+                    Some((place(q, k), self.turn * out, keeps))
+                });
+            return Within { lit, on };
+        }
         let r: Vec2 = rng.disc();
         let (x, y) = n.any_orthonormal_pair();
         let w = x * r.x + y * r.y + n * (1.0 - r.length_squared()).max(0.0).sqrt();

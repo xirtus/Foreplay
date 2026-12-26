@@ -64,9 +64,10 @@ impl Scene {
         content.opaque.append(&crate::ledge::mesh(&layout.shelves), bevy_math::Mat4::IDENTITY);
         // tiered boulder cascade under the falls
         content.opaque.append(&crate::skatepark::mesh(&layout), bevy_math::Mat4::IDENTITY);
-        let rink = crate::rink::mesh(&layout);
-        content.opaque.append(&rink[0], bevy_math::Mat4::IDENTITY);
-        content.glass.append(&rink[1], bevy_math::Mat4::IDENTITY);
+        for rink in layout.rinks().map(crate::rink::mesh) {
+            content.opaque.append(&rink[0], bevy_math::Mat4::IDENTITY);
+            content.glass.append(&rink[1], bevy_math::Mat4::IDENTITY);
+        }
         content.opaque.append(&layout.cascade.mesh, bevy_math::Mat4::IDENTITY);
         // the limestone cave in the hillside, and the mine
         for &which in crate::cave::Which::all(&layout) {
@@ -90,6 +91,35 @@ impl Scene {
             inst
         ));
         Self { layout, content, roads, inland_water, atlas }
+    }
+
+    /// Only what stands within `r` metres of `at`; the land stays. For pictures on a machine
+    /// without the memory for the whole island.
+    #[must_use]
+    pub fn within(mut self, at: Vec3, r: f32) -> Self {
+        let near = |p: [f32; 3]| Vec2::new(p[0] - at.x, p[2] - at.z).length() < r;
+        for m in [&mut self.content.opaque, &mut self.content.glass, &mut self.roads] {
+            let old = std::mem::take(m);
+            let mut new = vec![u32::MAX; old.vertices.len()];
+            for t in old.indices.chunks_exact(3).filter(|t| near(old.vertices[t[0] as usize].pos)) {
+                for &i in t {
+                    if new[i as usize] == u32::MAX {
+                        new[i as usize] = m.vertices.len() as u32;
+                        m.vertices.push(old.vertices[i as usize]);
+                    }
+                    m.indices.push(new[i as usize]);
+                }
+            }
+        }
+        for s in &mut self.content.instanced {
+            if s.swim.is_empty() {
+                s.instances.retain(|i| near(i.pos.to_array()));
+            } else {
+                (s.instances, s.swim) = std::mem::take(&mut s.instances).into_iter().zip(std::mem::take(&mut s.swim)).filter(|(i, _)| near(i.pos.to_array())).unzip();
+            }
+        }
+        self.content.instanced.retain(|s| !s.instances.is_empty());
+        self
     }
 }
 

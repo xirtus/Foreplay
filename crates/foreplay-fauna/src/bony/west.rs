@@ -3,8 +3,8 @@
 
 use super::photo::Photo;
 use super::{
-    Coat, Eye, Film, Fin, Inside, Mouth, PERCH, Plan, ROWER, RUNNER, SOFT, Scales, Seat, Spot,
-    Teeth, flecks, grains, past, soft_noise,
+    Coat, Dress, Eye, Film, Fin, Inside, Mouth, PERCH, Plan, ROWER, RUNNER, SOFT, Scales, Seat,
+    Skull, Spot, Teeth, flecks, grains, past, soft_noise,
 };
 use crate::coat::smooth;
 use crate::garibaldi::noise;
@@ -74,8 +74,8 @@ pub static SHEEPHEAD: Plan = {
         ],
         full: 0.80,
         mouth: Mouth {
-            cleft: line![AT; [0.005, -0.012], [0.026, -0.022], [0.055, -0.034], [0.082, -0.044]],
-            gape: 0.13,
+            cleft: line![AT; [0.005, -0.012], [0.026, -0.024], [0.055, -0.040], [0.084, -0.054], [0.130, -0.066]],
+            gape: 0.03,
             lip: 0.0105,
             tip: 0.001,
             strap: &[],
@@ -89,7 +89,7 @@ pub static SHEEPHEAD: Plan = {
         eye: Eye {
             kind: AnimalEye::Sheephead,
             at: AT.at(0.184, 0.064),
-            open: 0.0170,
+            open: 0.0180,
             bulge: 0.22,
         },
         nostrils: &[[0.128, 0.052, 0.0022], [0.140, 0.058, 0.0020]],
@@ -203,7 +203,10 @@ pub static SHEEPHEAD: Plan = {
                 ..SOFT
             },
         ],
-        dress: super::BARE,
+        dress: super::Dress {
+            skull: Some(&SHEEPHEAD_SKULL),
+            ..super::BARE
+        },
         finlets: None,
         paint: sheephead,
         inside: Inside {
@@ -218,6 +221,16 @@ pub static SHEEPHEAD: Plan = {
         },
         stroke: Stroke { fast: 1.8, ..ROWER },
     }
+};
+
+static SHEEPHEAD_SKULL: Skull = Skull {
+    lips: [0.0135, 0.0125],
+    plate: &[],
+    ring: (1.3, vec3(0.03, 0.01, 0.016)),
+    spines: &[],
+    edges: [0.7, 0.15],
+    soft: 0.0,
+    rays: 0.0,
 };
 
 fn sheephead(s: &Spot) -> Coat {
@@ -255,6 +268,7 @@ fn sheephead(s: &Spot) -> Coat {
         hue(vec3(0.095, 0.034, 0.036)),
         0.6 * smooth(-0.1, 0.4, soft_noise(p * 11.0 + 5.0)) * smooth(0.10, 0.25, p.x),
     );
+    h.rough = 0.62;
     let (d, own) = grains(s.q * 210.0);
     h.colour *= 1.0 - 0.4 * smooth(0.36, 0.15, d) * smooth(0.4, 0.8, own);
     let lash = smooth(1.75, 1.10, s.eye / 0.0170) * (0.7 + 0.3 * fine);
@@ -337,14 +351,15 @@ pub static KELP_BASS: Plan = Plan {
     full: 0.84,
     mouth: Mouth {
         cleft: &[
-            [0.001, -0.001],
-            [0.030, -0.014],
-            [0.065, -0.030],
-            [0.100, -0.048],
+            [0.002, 0.003],
+            [0.030, -0.011],
+            [0.065, -0.026],
+            [0.100, -0.045],
+            [0.122, -0.062],
         ],
-        gape: 0.13,
+        gape: 0.04,
         lip: 0.0058,
-        tip: 0.001,
+        tip: -0.004,
         strap: &[
             [0.040, -0.008],
             [0.075, -0.024],
@@ -372,12 +387,12 @@ pub static KELP_BASS: Plan = Plan {
     ],
     crisp: 0.80,
     eye: Eye {
-        kind: AnimalEye::Rockfish,
+        kind: AnimalEye::Lingcod,
         at: vec2(0.131, 0.046),
-        open: 0.0235,
+        open: 0.0170,
         bulge: 0.16,
     },
-    nostrils: &[[0.074, 0.044, 0.0022], [0.084, 0.049, 0.0020]],
+    nostrils: &[[0.0854, 0.0395, 0.0032], [0.0934, 0.0450, 0.0028]],
     side: &[
         [0.290, 0.078],
         [0.420, 0.092],
@@ -494,7 +509,10 @@ pub static KELP_BASS: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: super::BARE,
+    dress: super::Dress {
+        skull: Some(&KELP_BASS_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint: kelp_bass,
     inside: Inside {
@@ -509,6 +527,22 @@ pub static KELP_BASS: Plan = Plan {
         fast: 2.4,
         ..ROWER
     },
+};
+
+static KELP_BASS_SKULL: Skull = Skull {
+    lips: [0.0120, 0.0140],
+    plate: &[
+        [0.010, 0.0100, 0.0085],
+        [0.036, 0.0010, 0.0095],
+        [0.070, -0.0120, 0.0115],
+        [0.108, -0.0310, 0.0128],
+        [0.136, -0.0480, 0.0150],
+    ],
+    ring: (1.48, vec3(0.2, 0.17, 0.07)),
+    spines: &[[0.33, -0.004, -0.15, 0.022, 0.006]],
+    edges: [0.9, 0.55],
+    soft: 0.75,
+    rays: 0.0,
 };
 
 fn bassy(u: f32, v: f32, ray: f32, gold: f32) -> Film {
@@ -577,6 +611,28 @@ fn kelp_bass(s: &Spot) -> Coat {
     let (d, own) = grains(s.q * 260.0);
     c.colour *=
         1.0 - 0.45 * smooth(0.36, 0.16, d) * smooth(0.35, 0.8, own) * smooth(0.2, 0.5, s.up);
+    // Pale fleshy lips, yellow at their edge.
+    let cleft = past(
+        &[
+            [0.0, 0.004],
+            [0.030, -0.011],
+            [0.065, -0.026],
+            [0.100, -0.045],
+            [0.122, -0.062],
+        ],
+        p,
+    );
+    let lips =
+        smooth(0.019, 0.013, cleft) * smooth(-0.024, -0.014, cleft) * smooth(0.158, 0.140, p.x);
+    let flesh = vec3(0.33, 0.285, 0.165) * (1.0 + 0.20 * soft_noise(p * 40.0));
+    let flesh = Coat {
+        silver: 0.0,
+        rough: 0.62,
+        ..hue(flesh)
+    };
+    c = c.over(flesh, 0.92 * lips);
+    let edge = smooth(0.010, 0.002, cleft.abs()) * smooth(0.120, 0.090, p.x);
+    c = c.over(hue(vec3(0.52, 0.36, 0.09)), 0.5 * edge);
     let hem = smooth(0.6, 0.98, s.edge) * trunk;
     c.colour *= 1.0 + 0.22 * (s.own - 0.5) - 0.30 * hem;
     c
@@ -642,14 +698,15 @@ pub static LINGCOD: Plan = Plan {
     full: 0.82,
     mouth: Mouth {
         cleft: &[
-            [0.001, -0.002],
-            [0.030, -0.014],
-            [0.070, -0.029],
-            [0.115, -0.045],
+            [0.004, 0.012],
+            [0.018, 0.001],
+            [0.042, -0.013],
+            [0.070, -0.031],
+            [0.118, -0.062],
         ],
-        gape: 0.17,
+        gape: 0.03,
         lip: 0.0060,
-        tip: 0.001,
+        tip: -0.007,
         strap: &[
             [0.045, -0.010],
             [0.085, -0.026],
@@ -678,10 +735,10 @@ pub static LINGCOD: Plan = Plan {
     eye: Eye {
         kind: AnimalEye::Lingcod,
         at: vec2(0.104, 0.043),
-        open: 0.0155,
+        open: 0.0135,
         bulge: 0.30,
     },
-    nostrils: &[[0.056, 0.036, 0.0018], [0.070, 0.042, 0.0015]],
+    nostrils: &[[0.0686, 0.0330, 0.0028], [0.0790, 0.0500, 0.0022]],
     side: &[
         [0.250, 0.052],
         [0.400, 0.044],
@@ -798,7 +855,10 @@ pub static LINGCOD: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: super::BARE,
+    dress: super::Dress {
+        skull: Some(&LINGCOD_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint: lingcod,
     inside: Inside {
@@ -819,6 +879,22 @@ pub static LINGCOD: Plan = Plan {
         row: 0.4,
         ..ROWER
     },
+};
+
+static LINGCOD_SKULL: Skull = Skull {
+    lips: [0.0090, 0.0150],
+    plate: &[
+        [0.012, 0.012, 0.0040],
+        [0.036, 0.0005, 0.0052],
+        [0.064, -0.0140, 0.0070],
+        [0.092, -0.0320, 0.0098],
+        [0.122, -0.0530, 0.0130],
+    ],
+    ring: (1.42, vec3(0.13, 0.08, 0.045)),
+    spines: &[],
+    edges: [0.8, 0.45],
+    soft: 0.0,
+    rays: 0.0,
 };
 
 fn ling(u: f32, v: f32, ray: f32) -> Film {
@@ -973,24 +1049,24 @@ pub static KING_SALMON: Plan = Plan {
         [0.228, 0.016],
         [0.239, -0.020],
         [0.232, -0.056],
-        [0.206, -0.088],
-        [0.155, -0.102],
+        [0.204, -0.078],
+        [0.155, -0.088],
     ],
     ridge: &[
         [0.160, 0.030],
         [0.174, -0.002],
         [0.172, -0.040],
-        [0.150, -0.072],
-        [0.112, -0.084],
+        [0.150, -0.066],
+        [0.112, -0.076],
     ],
     crisp: 1.0,
     eye: Eye {
-        kind: AnimalEye::Trout,
+        kind: AnimalEye::Salmon,
         at: vec2(0.088, 0.012),
-        open: 0.0122,
+        open: 0.0112,
         bulge: 0.10,
     },
-    nostrils: &[[0.040, 0.013, 0.0021], [0.047, 0.016, 0.0016]],
+    nostrils: &[[0.040, 0.013, 0.0019], [0.047, 0.016, 0.0030]],
     side: &[
         [0.225, 0.024],
         [0.400, 0.014],
@@ -1101,7 +1177,10 @@ pub static KING_SALMON: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: super::BARE,
+    dress: super::Dress {
+        skull: Some(&KING_SALMON_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint: king_salmon,
     inside: Inside {
@@ -1132,6 +1211,23 @@ pub static KING_SALMON: Plan = Plan {
     },
 };
 
+/// Its jaw ends in a long blade behind the eye; wide clear skin runs forward
+/// from the eye.
+static KING_SALMON_SKULL: Skull = Skull {
+    lips: [0.0026, 0.0034],
+    plate: &[
+        [0.022, -0.0090, 0.0024],
+        [0.050, -0.0225, 0.0042],
+        [0.082, -0.0390, 0.0066],
+        [0.107, -0.0570, 0.0088],
+    ],
+    ring: (1.28, vec3(0.045, 0.050, 0.060)),
+    spines: &[],
+    edges: [1.0, 0.9],
+    soft: 0.35,
+    rays: 1.0,
+};
+
 fn kingly(u: f32, v: f32, ray: f32, dark: f32) -> Film {
     let (d, own) = flecks(vec2(u * 11.0, v * 7.0), 0.8);
     let spot = dark * smooth(0.36, 0.22, d + 0.2 * own) * smooth(0.02, 0.14, v);
@@ -1154,7 +1250,7 @@ fn king_salmon(s: &Spot) -> Coat {
     let mut c = foil(vec3(0.66, 0.67, 0.66), 0.93);
     c = c.over(foil(vec3(0.46, 0.46, 0.38), 0.62), smooth(0.50, 0.64, high));
     c = c.over(
-        foil(vec3(0.060, 0.098, 0.082), 0.30),
+        foil(vec3(0.070, 0.090, 0.066), 0.30),
         smooth(0.60, 0.80, high),
     );
     c = c.over(foil(vec3(0.72, 0.71, 0.70), 0.62), smooth(0.26, 0.10, high));
@@ -1169,7 +1265,7 @@ fn king_salmon(s: &Spot) -> Coat {
     let head = 1.0 - smooth(-0.004, 0.004, s.cover);
     let torn = |f: f32, o: f32| soft_noise(p * f + o + 0.6 * soft_noise(p * 40.0 + o));
     let mut h = foil(
-        vec3(0.31, 0.29, 0.22) * (1.0 + 0.45 * torn(34.0, 3.0)),
+        vec3(0.175, 0.178, 0.135) * (1.0 + 0.9 * torn(30.0, 3.0)),
         (0.58 + 0.40 * torn(44.0, 11.0)).clamp(0.05, 0.9),
     );
     h = h.over(
@@ -1195,12 +1291,25 @@ fn king_salmon(s: &Spot) -> Coat {
         .abs(),
     ) * smooth(0.108, 0.095, p.x);
     h = h.over(hue(vec3(0.014, 0.013, 0.014)), 0.85 * gum);
+    // The gill cover is bright silver in patches, with olive between.
+    let plate = smooth(
+        1.25,
+        0.45,
+        vec2((p.x - 0.192) / 0.056, (p.y + 0.014) / 0.062).length(),
+    );
+    h = h.over(
+        foil(vec3(0.58, 0.59, 0.56), 0.88),
+        0.92 * plate
+            * smooth(-0.38, 0.42, torn(24.0, 19.0) + 0.6 * torn(75.0, 5.0))
+            * smooth(0.85, 0.66, high),
+    );
     let (d, own) = grains(s.q * 560.0);
     h.colour *= 1.0
         - 0.55
             * smooth(0.42, 0.22, d)
             * smooth(0.25, 0.75, own + 0.35 * cloud)
             * smooth(0.15, 0.4, s.up);
+    h.play = 0.05;
     c = c.over(h, head);
     // Black spots with ragged edges on the back.
     let q = vec2(p.x, s.arc) * vec2(98.0, 106.0);
@@ -1261,7 +1370,7 @@ pub static PIRANHA: Plan = {
             tip: 0.001,
             strap: line![AT; [0.050, 0.030], [0.075, 0.012], [0.100, -0.010], [0.116, -0.030]],
             strap_wide: 0.0090,
-            teeth: Teeth::Blades(8, 0.0125),
+            teeth: Teeth::Blades(9, 0.0074),
         },
         cover: line![AT; [0.340, 0.140], [0.395, 0.090], [0.420, 0.030], [0.410, -0.040], [0.372, -0.104], [0.310, -0.150],
             [0.240, -0.168]],
@@ -1365,7 +1474,10 @@ pub static PIRANHA: Plan = {
                 ..SOFT
             },
         ],
-        dress: super::BARE,
+        dress: Dress {
+            skull: Some(&PIRANHA_SKULL),
+            ..super::BARE
+        },
         finlets: None,
         paint: piranha,
         inside: Inside {
@@ -1384,6 +1496,21 @@ pub static PIRANHA: Plan = {
             ..ROWER
         },
     }
+};
+
+static PIRANHA_SKULL: Skull = Skull {
+    lips: [0.0072, 0.0090],
+    plate: &[
+        [0.0432, 0.0000, 0.0040],
+        [0.0720, -0.0173, 0.0075],
+        [0.0960, -0.0384, 0.0095],
+        [0.1114, -0.0576, 0.0105],
+    ],
+    ring: (1.20, vec3(0.16, 0.13, 0.10)),
+    spines: &[],
+    edges: [0.8, 0.5],
+    soft: 0.8,
+    rays: 0.0,
 };
 
 fn piranha(s: &Spot) -> Coat {
@@ -1430,7 +1557,13 @@ fn piranha(s: &Spot) -> Coat {
         foil(vec3(0.066, 0.062, 0.050), 0.10),
         0.92 * head * smooth(0.56, 0.76, high + 0.06 * torn),
     );
-    let jaw = smooth(0.13, 0.05, p.x) * smooth(-0.090, -0.040, p.y);
+    // Gold leaf on the cheek below and behind the eye.
+    let leaf = smooth(0.13, 0.03, p.distance(vec2(0.245, -0.045)) + 0.02 * torn) * head;
+    c = c.over(foil(vec3(0.88, 0.50, 0.030), 0.42), 0.80 * leaf);
+    // The naked snout is the grey of slate.
+    let snout = smooth(0.150, 0.105, p.x - 0.25 * p.y + 0.012 * torn) * smooth(-0.030, 0.0, p.y);
+    c = c.over(foil(vec3(0.115, 0.105, 0.110), 0.10), 0.85 * snout);
+    let jaw = smooth(0.13, 0.05, p.x) * smooth(-0.090, -0.040, p.y) * (1.0 - snout);
     c = c.over(
         foil(vec3(0.17, 0.110, 0.066) * (1.0 + 0.5 * torn), 0.12),
         0.80 * jaw,
@@ -1438,7 +1571,7 @@ fn piranha(s: &Spot) -> Coat {
     let shade = smooth(0.045, 0.015, p.distance(vec2(0.440, 0.040)) + 0.012 * fine);
     c = c.over(foil(vec3(0.050, 0.048, 0.044), 0.10), 0.65 * shade);
     let (d, own) = grains(s.q * 230.0);
-    c.colour *= 1.0 - 0.40 * smooth(0.38, 0.18, d) * smooth(0.45, 0.8, own);
+    c.colour *= 1.0 - 0.16 * smooth(0.38, 0.18, d) * smooth(0.45, 0.8, own);
     let hem = smooth(0.62, 0.98, s.edge) * body;
     c.colour *= 1.0 + 0.20 * (s.own - 0.5) - 0.20 * hem;
     c

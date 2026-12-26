@@ -65,7 +65,7 @@ const PAIRED: &[Piece] = &[
     ([36.0, -129.0, 16.0], [53.0, -129.0, 16.0], 4.5, 4.5, 1.0, 3.0),
 ];
 
-const TEETH: &[Piece] = &[
+pub(crate) const TEETH: &[Piece] = &[
     // Fangs, the lower one in front of the upper.
     ([18.5, -10.0, 10.0], [19.5, -5.0, -6.0], 5.8, 4.8, 1.0, 1.0),
     ([19.5, -5.0, -6.0], [19.0, -7.5, -23.0], 4.8, 1.1, 1.0, 1.0),
@@ -96,7 +96,7 @@ fn carried(x: f32, from: &[f32], to: &[f32]) -> f32 {
 
 impl Face {
     /// A place on the mountain lion's skull, on this one.
-    fn skull(&self, [out, ahead, up]: [f32; 3]) -> [f32; 3] {
+    pub(crate) fn skull(&self, [out, ahead, up]: [f32; 3]) -> [f32; 3] {
         let marks = |f: &Self| ([0.0, f.iris[0], f.cheek[0]], [f.crown[1], f.iris[1], f.tip[1]], [f.chin[2], 0.0, f.iris[2], f.crown[2]]);
         let ((a, b, c), (x, y, z)) = (marks(&PUMA), marks(self));
         [carried(out, &a, &x), carried(ahead, &b, &y), carried(up, &c, &z)]
@@ -127,6 +127,7 @@ impl Plan {
             rb: rb * k,
             wide,
             soft: soft * k,
+            flush: false,
         };
         let pairs = PAIRED.iter().chain(TEETH);
         let both = pairs.flat_map(|p| [piece(p, 1.0), piece(p, -1.0)]);

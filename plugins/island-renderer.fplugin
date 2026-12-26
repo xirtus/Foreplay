@@ -7,6 +7,7 @@
   "crate": "foreplay-showcase",
   "paths": [
     "crates/foreplay-showcase/src/render.rs",
+    "crates/foreplay-showcase/src/cull.rs",
     "crates/foreplay-showcase/src/gpu_skin.rs",
     "crates/foreplay-showcase/src/gpu_timer.rs",
     "crates/foreplay-showcase/src/load_log.rs",
@@ -30,5 +31,5 @@
   "license": "GPL-3.0-only",
   "docs": [],
   "repo": "",
-  "notes": "FP_GPU_TIMES=1 puts the GPU time of each pass and the triangles per view on the frame line. FP_SHADOW_EVERY=N redraws the wide shadow map every Nth frame while the light holds still (default 4). FP_GPU_SKIN=0 skins characters on the CPU, FP_CULL_THREADS sets the threads (workers.rs) that share the culling and the people's poses, skin and clothes; 1 leaves it all to the frame's own thread. Leaves and grass draw their depth first and only what is seen of them is shaded (FP_CUTOUT_Z=0: every layer, to compare). Clusters, caves, cliffs and baked light are kept in FP_CACHE_DIR (else the user's cache folder), so only the first start builds them. steps::now() names the step the last frame has reached, for a host that watches for freezes."
+  "notes": "FP_GPU_TIMES=1 puts the GPU time of each pass and the triangles per view on the frame line. FP_SHADOW_EVERY=N redraws the wide shadow map every Nth frame while the light holds still (default 4). FP_GPU_SKIN=0 skins characters on the CPU, FP_CULL_THREADS sets the threads (workers.rs) that share the culling and the people's poses, skin and clothes; 1 leaves it all to the frame's own thread. Instances are looked at by neighbourhood (cull.rs); FP_HOODS=0 looks at every one, to compare. Leaves and grass draw their depth first and only what is seen of them is shaded (FP_CUTOUT_Z=0: every layer, to compare). Clusters, caves, cliffs and baked light are kept in FP_CACHE_DIR (else the user's cache folder), so only the first start builds them. steps::now() names the step the last frame has reached, for a host that watches for freezes."
 }

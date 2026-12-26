@@ -47,11 +47,14 @@ pub struct View {
 
 /// Name of the view from a driver's own eyes.
 pub const AT_THE_WHEEL: &str = "at the wheel";
+/// The same for eyes behind a weapon.
+pub const IN_HAND: &str = "in hand";
 
 impl View {
-    /// Nothing nearer than this is drawn (m). The driver's own arms are.
+    /// Nothing nearer than this is drawn (m). The driver's own arms are, and a
+    /// weapon with the hands on it.
     fn near(&self) -> f32 {
-        if self.name == AT_THE_WHEEL { 0.05 } else { NEAR }
+        if self.name == AT_THE_WHEEL || self.name == IN_HAND { 0.05 } else { NEAR }
     }
 }
 
@@ -295,6 +298,8 @@ struct GpuMesh {
     cutout: bool,
     /// It has real leaves: many layers of them, so their depth is drawn first, like cutouts.
     leaves: bool,
+    /// It holds [`shade_of`] vertices, for `p_shade` alone.
+    shade: bool,
 }
 
 /// What a mesh needs before it is shaded.
@@ -342,7 +347,9 @@ impl DrawnGround {
 struct GpuSet {
     name: String,
     mesh: GpuMesh,
+    /// Neighbours stand together: see [`GpuSet::hoods`].
     instances: Vec<Instance>,
+    hoods: Vec<crate::cull::Hood>,
     radius: f32,
     max_dist: f32,
     casts_shadow: bool,
@@ -354,6 +361,33 @@ struct GpuSet {
     foliage: Option<(Vec<foreplay_render::gpu_foliage_cull::GpuFoliageInstance>, usize)>,
     /// Boats and buoys ride the sea: hull half length / half beam (m).
     float: Option<Vec2>,
+    /// How each instance swims, if they do ([`InstancedSet::swim`]).
+    swim: Vec<crate::mesh::Swim>,
+}
+
+impl GpuSet {
+    /// Puts neighbours together in the lists.
+    fn gather(mut self) -> Self {
+        let things: Vec<(Vec3, f32)> = self
+            .instances
+            .iter()
+            .enumerate()
+            .map(|(i, inst)| {
+                let own = self.foliage.as_ref().map_or(0.0, |(f, _)| f[i].bounding_radius());
+                (inst.pos, (self.radius * inst.scale.max_element()).max(own))
+            })
+            .collect();
+        let (order, hoods) = crate::cull::hoods(&things);
+        self.hoods = hoods;
+        self.instances = crate::cull::put(&self.instances, &order);
+        if let Some((f, _)) = &mut self.foliage {
+            *f = crate::cull::put(f, &order);
+        }
+        if !self.swim.is_empty() {
+            self.swim = crate::cull::put(&self.swim, &order);
+        }
+        self
+    }
 }
 
 /// A floating hull's pose on the rendered sea (`ocean::SeaSurface`): heave
@@ -395,6 +429,7 @@ struct Targets {
     v_hdr2: wgpu::TextureView,
     v_depth: wgpu::TextureView,
     v_scene_c: wgpu::TextureView,
+    v_opaque_d: wgpu::TextureView,
     v_b1: wgpu::TextureView,
     v_b2: wgpu::TextureView,
     bg_shadowpass: wgpu::BindGroup,
@@ -416,7 +451,7 @@ impl Targets {
         let depth = r.tex2d("depth", iw, ih, DEPTH, usage_rt);
         let scene_c = r.tex2d("scene copy", iw, ih, HDR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
         let scene_d = r.tex2d("scene depth copy", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT);
-        let opaque_d = r.tex2d("opaque depth", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+        let opaque_d = r.tex2d("opaque depth", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT);
         let (bw, bh) = ((iw / 4).max(1), (ih / 4).max(1));
         let bloom1 = r.tex2d("bloom1", bw, bh, HDR, usage_rt);
         let bloom2 = r.tex2d("bloom2", bw, bh, HDR, usage_rt);
@@ -446,6 +481,7 @@ impl Targets {
             v_hdr2,
             v_depth,
             v_scene_c,
+            v_opaque_d,
             v_b1,
             v_b2,
         }
@@ -505,6 +541,18 @@ struct DynEntry {
     streak: u32,
     center: Vec3,
     radius: f32,
+}
+
+/// A mesh that is drawn in this many frames on end gets buffers of its own. People and their clothes
+/// are made anew every few frames, and are not worth it.
+const KEPT_FROM: u32 = 5;
+
+impl DynEntry {
+    /// One that is still somebody's stays for ~2 s unseen when it has buffers of its own. One that
+    /// nobody has any more can never be drawn again: a frame's worth of clothes is 10 MB.
+    fn stays(&self, frame: u64) -> bool {
+        self._weak.strong_count() > 0 && self.last + if self.gpu.is_some() && self.streak >= 2 { 240 } else { 2 } > frame
+    }
 }
 
 /// GPU side of `PlayFrame.draws`.
@@ -581,6 +629,8 @@ pub struct Renderer {
     p_leaf_depth: wgpu::RenderPipeline,
     p_object_shadow: wgpu::RenderPipeline,
     p_object_shadow_solid: wgpu::RenderPipeline,
+    /// [`shade_of`] vertices into a shadow map.
+    p_shade: wgpu::RenderPipeline,
     /// The sea only (the same reason as `p_object_solid`).
     p_sea: wgpu::RenderPipeline,
     p_water: wgpu::RenderPipeline,
@@ -590,6 +640,8 @@ pub struct Renderer {
     /// CPU mirror of the sea surface (boats, buoys).
     sea: &'static ocean::SeaSurface,
     p_glass: wgpu::RenderPipeline,
+    p_glass_under: wgpu::RenderPipeline,
+    p_glass_over: wgpu::RenderPipeline,
     p_medium: wgpu::RenderPipeline,
     p_ao: wgpu::RenderPipeline,
     p_bright: wgpu::RenderPipeline,
@@ -630,10 +682,9 @@ pub struct Renderer {
     /// Live play keeps the falls particles across frames, keyed by the render
     /// targets they were built for (`FP_FALLS_REBUILD=1` rebuilds every frame).
     falls_live: Option<(usize, crate::falls_fx::FallsFrame)>,
-    /// Live play: per set, the visible / shadow / near-shadow instance buffers,
-    /// reused across frames (rewritten with `write_buffer`, grown when short)
-    /// instead of three new buffers per set every frame.
-    inst_pool: Vec<[Option<wgpu::Buffer>; 3]>,
+    /// Live play: what of every set is seen and casts shadows, one list after
+    /// the other. Written anew each frame, larger when it is short.
+    inst_buf: Option<wgpu::Buffer>,
     pool_center: Vec3,
     bg_ocean: wgpu::BindGroup,
     post_mod: wgpu::ShaderModule,
@@ -663,6 +714,8 @@ pub struct Renderer {
     /// Triangles submitted last live frame: main view, shadow, near shadow
     /// (instanced sets and dynamic draws; static meshes not counted).
     pub last_tris: [u64; 3],
+    /// Instances drawn last live frame: main view, shadow, near shadow.
+    pub last_instances: [u32; 3],
     /// Live play: the wide shadow map's centre, sun and radius when it was
     /// last drawn, and how many frames ago. It is reused (not redrawn) for up
     /// to `FP_SHADOW_EVERY` frames (default 4) while the sun and the centre
@@ -750,7 +803,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
         // fixed-function visibility-buffer raster: needs `enable primitive_index;` first
         return format!("enable primitive_index;\n{}\n{}", shader_src("scene", lay), src("visbuf_indexed.wgsl", include_str!("shaders/visbuf_indexed.wgsl")));
     }
-    let common = src("common.wgsl", include_str!("shaders/common.wgsl")) + &crate::cave::IslandCave::wgsl(&crate::cave::IslandCave::all(lay));
+    let common = src("common.wgsl", include_str!("shaders/common.wgsl")) + &crate::cave::IslandCave::wgsl(&crate::cave::IslandCave::all(lay)) + &crate::sea_door::SeaDoor::wgsl(lay);
     // footprint of the tiered boulder cascade (its ledges shade as wet mossy rock)
     let c = &lay.cascade;
     let cas = format!(
@@ -769,7 +822,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
             let motion = foreplay_render::mst_ground_system::GROUND_FOLIAGE_MOTION_WGSL;
             return format!(
                 "{common}\n{cas}\n{}\n{}\n{}\n{gf}\n{motion}\n{}\n{}",
-                foreplay_quarry::ROCK_LOOK_WGSL,
+                foreplay_quarry::ROCK_LOOK_WGSL.to_owned() + foreplay_reef::REEF_LOOK_WGSL,
                 foreplay_caves::CAVE_LOOK_WGSL.to_owned() + foreplay_wetness::WET_LOOK_WGSL + foreplay_causeway::ROAD_LIVE_WGSL + foreplay_soil::SOIL_LOOK_WGSL,
                 src("scene.wgsl", concat!(include_str!("shaders/scene.wgsl"), "\n", include_str!("shaders/skin.wgsl"))) + foreplay_persona::aging::CREASES_WGSL + foreplay_persona::finished::HAIR_WGSL,
                 src("grass.wgsl", include_str!("shaders/grass.wgsl")),
@@ -785,7 +838,26 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
 }
 
 /// One-off meshes share a buffer up to this many vertices in a frame; beyond it each gets its own.
-const STREAM_VERTICES: usize = 1 << 19;
+/// The people of a full harbour come to more than half of it.
+const STREAM_VERTICES: usize = 1 << 20;
+
+/// Writes `parts` one after the other. There are tens of megabytes of people in a frame, so the
+/// shared threads copy them side by side.
+fn copy_all(out: &mut wgpu::QueueWriteBufferView, parts: &[&[u8]]) {
+    const PIECE: usize = 1 << 20;
+    /// A part of the buffer that one thread writes.
+    struct Here<'a>(wgpu::WriteOnly<'a, [u8]>);
+    // SAFETY: plain bytes, and each part has one owner (`split_at`): it is as good as a `&mut [u8]`.
+    unsafe impl Send for Here<'_> {}
+    let mut rest = out.slice(..);
+    let mut jobs = Vec::new();
+    for piece in parts.iter().flat_map(|p| p.chunks(PIECE)) {
+        let (here, after) = rest.split_at(piece.len());
+        jobs.push((Here(here), piece));
+        rest = after;
+    }
+    crate::workers::each_mut(&mut jobs, |_, (here, piece)| here.0.slice(..).copy_from_slice(piece));
+}
 
 /// Hands over what was uploaded so far and waits until the GPU has it, which frees the copies
 /// kept for it. Loading makes gigabytes of them, more than a driver may want to map at once.
@@ -810,7 +882,41 @@ fn upload_mesh(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
         count: if m.indices.is_empty() { 0 } else { m.indices.len() as u32 },
         cutout: m.vertices.iter().any(|v| CUTOUT_MATS.contains(&v.mat)),
         leaves: m.vertices.iter().any(|v| v.mat == mat::LEAF),
+        shade: false,
     }
+}
+
+/// What a mesh that stands still needs to cast a shadow: where its corners are and how far the
+/// wind moves them, each once however many surfaces meet there. A quarter of the bytes of a
+/// [`Vertex`]. None for shapes whose shadow needs more (holes in leaves, swimmers).
+fn shade_of(m: &Mesh) -> Option<(Vec<[f32; 4]>, Vec<u32>)> {
+    if m.indices.is_empty() || m.vertices.iter().any(|v| matches!(v.mat, mat::FOLIAGE | mat::SKIN | mat::HAIR | mat::SWIMMER | 24)) {
+        return None;
+    }
+    let mut corners = Vec::new();
+    let mut known: HashMap<[u32; 4], u32> = HashMap::with_capacity(m.vertices.len() / 2);
+    let new: Vec<u32> = m
+        .vertices
+        .iter()
+        .map(|v| {
+            // in these the weight means something else (`transform` in scene.wgsl)
+            let wind = if matches!(v.mat, mat::CAVE | mat::PERSON_SKIN) { 0.0 } else { v.wind.max(0.0) };
+            let c = [v.pos[0], v.pos[1], v.pos[2], wind];
+            *known.entry(c.map(f32::to_bits)).or_insert_with(|| {
+                corners.push(c);
+                corners.len() as u32 - 1
+            })
+        })
+        .collect();
+    Some((corners, m.indices.iter().map(|&i| new[i as usize]).collect()))
+}
+
+/// For a mesh that is drawn into shadow maps only.
+fn upload_shade(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
+    let Some((corners, idx)) = shade_of(m) else { return upload_mesh(device, m, label) };
+    crate::load_log::note(&format!("[render] {label}: {} vertices are {} corners for shadows", m.vertices.len(), corners.len()));
+    let buf = |contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
+    GpuMesh { vb: buf(bytemuck::cast_slice(&corners), wgpu::BufferUsages::VERTEX), ib: buf(bytemuck::cast_slice(&idx), wgpu::BufferUsages::INDEX), count: idx.len() as u32, cutout: false, leaves: false, shade: true }
 }
 
 /// Materials whose shading in scene.wgsl can end in `discard` (behind `CUTOUT` there).
@@ -1288,6 +1394,8 @@ impl Renderer {
         let p_leaf_depth = mk("leaf depth", &pl_main, &scene_mod, "vs_object", None, &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_rev(true)));
         let p_object_shadow = mk("object shadow", &pl_main, &scene_mod, "vs_object_shadow", Some("fs_object_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
         let p_object_shadow_solid = mk("object shadow solid", &pl_main, &scene_mod, "vs_object_shadow", None, &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
+        let shade_layout = wgpu::VertexBufferLayout { array_stride: 16, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x4] };
+        let p_shade = mk("shade", &pl_main, &scene_mod, "vs_shade", None, &[Some(shade_layout)], None, None, Some(depth_shadow.clone()));
         let mut p_water = mk("water", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
         let mut p_sea = mk_with(&[("INLAND", 0.0)], "sea", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_glass = mk("glass", &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
@@ -1309,6 +1417,9 @@ impl Renderer {
         });
         let tex_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("textured"), source: wgpu::ShaderSource::Wgsl(shader_src("textured", lay).into()) });
         let pl_tex = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("textured"), bind_group_layouts: &[Some(&bgl), Some(&tex_bgl)], immediate_size: 0 });
+        let glass_part = |part: f64, label: &str| mk_with(&[("GLASS_PART", part)], label, &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
+        let p_glass_under = glass_part(1.0, "glass under the sea");
+        let p_glass_over = glass_part(2.0, "glass over the sea");
         let p_tex = mk("textured", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_tex_shadow = mk("textured shadow", &pl_tex, &tex_mod, "vs_textured_shadow", Some("fs_textured_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
         let p_tex_blend = mk("textured blend", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured_blend"), &[Some(vlayout()), Some(ilayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
@@ -1380,6 +1491,7 @@ impl Renderer {
         }
         let mut ground = DrawnGround { origin: lay.height.world(0, 0), cell: CELL * step as f32, nx, height: tv.iter().map(|v| v[1]).collect() };
         let caves = crate::cave::IslandCave::all(lay);
+        let door = crate::sea_door::SeaDoor::new(lay, 0.0);
         let mut ti: Vec<u32> = Vec::with_capacity((nx - 1) * (nz - 1) * 6);
         for j in 0..nz - 1 {
             for i in 0..nx - 1 {
@@ -1392,6 +1504,13 @@ impl Renderer {
                     // a cave's mouth: redraw this square finely, without the hole
                     cave.trim(lay, w, CELL * step as f32, &mut tv, &mut ti);
                     // one can see in there: this square hides nothing
+                    ground.height[j * nx + i] = f32::NEG_INFINITY;
+                    continue;
+                }
+                let size = CELL * step as f32;
+                if (0..=8).any(|k| (0..=8).any(|l| door.hole(w.x + size * k as f32 / 8.0, w.y + size * l as f32 / 8.0))) {
+                    // the stair down to the glass tunnel
+                    crate::cave::trim(lay, w, size, 0.1, &|x, z| door.hole(x, z), &mut tv, &mut ti);
                     ground.height[j * nx + i] = f32::NEG_INFINITY;
                     continue;
                 }
@@ -1417,10 +1536,12 @@ impl Renderer {
         // the main view draws clusters; shadow maps and reflections take simpler shapes
         let simpler = visbuf.as_mut().map(|v| (std::mem::take(&mut v.coarse), std::mem::take(&mut v.rough)));
         let (plain, rough) = simpler.as_ref().map_or((opaque, opaque), |s| (&s.0, &s.1));
-        let statics = vec![upload_mesh(&device, plain, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
+        // with the visibility buffer it only casts shadows
+        let upload_statics = if visbuf.is_some() && std::env::var_os("FP_BENCH_STATIC").is_none() { upload_shade } else { upload_mesh };
+        let statics = vec![upload_statics(&device, plain, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
         settle(&device, &queue);
         let static_clusters = StaticClusters::build(plain, visbuf.is_none());
-        let wide_statics = simpler.as_ref().map(|s| (upload_mesh(&device, &s.1, "opaque, wide shadows"), StaticClusters::build(&s.1, false)));
+        let wide_statics = simpler.as_ref().map(|s| (upload_statics(&device, &s.1, "opaque, wide shadows"), StaticClusters::build(&s.1, false)));
         // ray-traced water reflections when the GPU has ray queries (FP_RT=0 turns them off)
         let water_rt = (crate::water_rt::supported(&device) && crate::water_rt::wanted()).then(|| {
             let t0 = std::time::Instant::now();
@@ -1442,6 +1563,7 @@ impl Renderer {
             vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain vb"), contents: bytemuck::cast_slice(&tv), usage: wgpu::BufferUsages::VERTEX }),
             ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain ib"), contents: bytemuck::cast_slice(&ti), usage: wgpu::BufferUsages::INDEX }),
             count: ti.len() as u32,
+            shade: false,
             cutout: false,
             leaves: false,
         };
@@ -1486,9 +1608,9 @@ impl Renderer {
                     // from here on it is not seen any more
                     continue;
                 }
-                sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow, step: [from, end(k + 1)], foliage: None, float: None });
+                sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, mesh, &s.name), instances: s.instances.clone(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow, step: [from, end(k + 1)], foliage: None, float: None, swim: s.swim.clone() }.gather());
             }
-            sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), step: [0.0, end(0)], foliage, float });
+            sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), step: [0.0, end(0)], foliage, float, swim: s.swim.clone() }.gather());
         }
         let identity_inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("identity instance"),
@@ -1521,7 +1643,7 @@ impl Renderer {
             tryst_ground,
             tryst_common: shader_src("common", lay),
             falls_live: None,
-            inst_pool: Vec::new(),
+            inst_buf: None,
             pool_center: lay.pool_center,
             bg_ocean,
             post_mod,
@@ -1541,6 +1663,7 @@ impl Renderer {
             nudge: std::env::var("FP_NUDGE").is_ok_and(|v| v != "0"),
             last_gpu_times: None,
             last_tris: [0; 3],
+            last_instances: [0; 3],
             shadow_cache: None,
             hud: None,
             tex_bgl,
@@ -1605,12 +1728,15 @@ impl Renderer {
             p_leaf_depth,
             p_object_shadow,
             p_object_shadow_solid,
+            p_shade,
             p_sea,
             p_water,
             water_rt,
             ocean: sea_ocean,
             sea: ocean::sea_surface(lay),
             p_glass,
+            p_glass_under,
+            p_glass_over,
             p_medium,
             p_ao,
             p_bright,
@@ -1984,7 +2110,7 @@ impl Renderer {
         img
     }
 
-    /// Resolve this frame's dynamic draws to GPU geometry: meshes kept for two
+    /// Resolve this frame's dynamic draws to GPU geometry: meshes kept for [`KEPT_FROM`]
     /// consecutive frames get their own buffers (keyed by `Arc` pointer, held
     /// by a `Weak` so the address can never be reused while cached); new
     /// `Arc`s are appended to one per-frame streaming vertex/index buffer.
@@ -2027,7 +2153,7 @@ impl Renderer {
             }
             e.last = frame;
             // a whole model coming into view at once would swell the stream buffers for good
-            if e.gpu.is_none() && (e.streak >= 2 || skin.is_some() || nv + d.mesh.vertices.len() > STREAM_VERTICES) {
+            if e.gpu.is_none() && (e.streak >= KEPT_FROM || skin.is_some() || nv + d.mesh.vertices.len() > STREAM_VERTICES) {
                 e.gpu = Some(upload_mesh(&self.device, &d.mesh, "dyn mesh"));
                 c.uploads += 1;
             }
@@ -2049,8 +2175,7 @@ impl Renderer {
             c.tex_groups.push(tex.and_then(|k| groups[k].clone()));
             inst.push(InstanceRaw::from_mat(d.model, [1.0; 3], tex.map_or(0.0, |k| textured[k].wet.clamp(0.0, 1.0))));
         }
-        // evict: streamed one-offs after a frame, cached meshes after ~2 s unseen
-        c.meshes.retain(|_, e| if e.gpu.is_some() && e.streak >= 2 { e.last + 240 > frame } else { e.last + 2 > frame });
+        c.meshes.retain(|_, e| e.stays(frame));
         let dev = &self.device;
         let q = &self.queue;
         let grow = |slot: &mut Option<(wgpu::Buffer, u64)>, bytes: &[u8], usage: wgpu::BufferUsages, label: &str| {
@@ -2076,20 +2201,10 @@ impl Renderer {
         };
         let vsz = std::mem::size_of::<Vertex>();
         stream(&mut c.stream_vb, (nv * vsz) as u64, wgpu::BufferUsages::VERTEX, "dyn stream vb", &|out: &mut wgpu::QueueWriteBufferView| {
-            let mut at = 0;
-            for m in &streamed {
-                let b: &[u8] = bytemuck::cast_slice(&m.vertices);
-                out.slice(at..at + b.len()).copy_from_slice(b);
-                at += b.len();
-            }
+            copy_all(out, &streamed.iter().map(|m| bytemuck::cast_slice(&m.vertices)).collect::<Vec<_>>());
         });
         stream(&mut c.stream_ib, (ni * 4) as u64, wgpu::BufferUsages::INDEX, "dyn stream ib", &|out: &mut wgpu::QueueWriteBufferView| {
-            let mut at = 0;
-            for m in &streamed {
-                let b: &[u8] = bytemuck::cast_slice(&m.indices);
-                out.slice(at..at + b.len()).copy_from_slice(b);
-                at += b.len();
-            }
+            copy_all(out, &streamed.iter().map(|m| bytemuck::cast_slice(&m.indices)).collect::<Vec<_>>());
         });
         grow(&mut c.inst, bytemuck::cast_slice(&inst), wgpu::BufferUsages::VERTEX, "dyn instances");
         c.items.len() as u32
@@ -2379,7 +2494,7 @@ impl Renderer {
                 }
             }
         };
-        let mut inst_pool = if live { std::mem::take(&mut self.inst_pool) } else { Vec::new() };
+        let mut inst_kept = if live { self.inst_buf.take() } else { None };
         let this: &Self = self;
         let sea_gpu = match &sea_capture {
             Some(m) => m,
@@ -2465,8 +2580,9 @@ impl Renderer {
 
         // ---- per-view instance culling
         let cos_half = ((view.fov_deg.to_radians() * 0.5).tan() * (1.0 + aspect * aspect).sqrt()).atan().cos();
-        let mut inst_bufs: Vec<(usize, wgpu::Buffer, u32, wgpu::Buffer, u32)> = Vec::new();
-        let mut near_bufs: Vec<(usize, wgpu::Buffer, u32)> = Vec::new();
+        // by set: where the seen, the shadows and the near shadows begin in the buffer, and how many
+        let mut inst_bufs: Vec<(usize, u32, u32, u32, u32)> = Vec::new();
+        let mut near_bufs: Vec<(usize, u32, u32)> = Vec::new();
         let foliage_uniforms = {
             let fvp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
             let fr = foreplay_render::pipeline::Frustum::from_view_projection(&fvp);
@@ -2476,24 +2592,76 @@ impl Renderer {
         let skyline = if this.skyline { foreplay_tryst::skyline::Skyline::look(view.eye, 2600.0, |x, z| this.ground.low(x, z)) } else { Default::default() };
         let sky_t = sky_t.elapsed();
         let hidden: [std::sync::atomic::AtomicUsize; 4] = Default::default();
-        // Cull every set's instances on all cores: work items are chunks of
-        // instances, results come back in order.
-        const CHUNK: usize = 2048;
-        let items: Vec<(usize, usize, usize)> = this
-            .sets
-            .iter()
-            .enumerate()
-            .flat_map(|(k, s)| (0..s.instances.len().div_ceil(CHUNK)).map(move |c| (k, c * CHUNK, ((c + 1) * CHUNK).min(s.instances.len()))))
-            .collect();
         let (sets, sea) = (&this.sets, this.sea);
         // a long lens sees the finer steps from farther away
+        // `FP_HOODS=0` looks at every single thing
+        let whole = std::env::var("FP_HOODS").is_ok_and(|v| v == "0");
         let zoom = (view.fov_deg.to_radians() * 0.5).tan() / 30.0_f32.to_radians().tan();
+        // whether anything in the neighbourhood could be drawn at all
+        let hood_counts = |s: &GpuSet, h: &crate::cull::Hood| -> bool {
+            // they swim somewhere else
+            if !s.swim.is_empty() {
+                return true;
+            }
+            let d = h.mid - view.eye;
+            let dist = d.length();
+            let (first, last) = ((dist - h.radius).max(0.0), dist + h.radius);
+            // the steps, 0.14 either way for each thing's own distance, and three times as far for shadows
+            if first * zoom * 0.859 >= s.step[1] || last * zoom * 3.0 * 1.141 < s.step[0] {
+                return false;
+            }
+            let ahead = || dist < h.radius * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_half.acos() + (h.radius / dist).min(1.0).asin() + 0.001).min(3.1).cos();
+            let seen = match &s.foliage {
+                Some(_) => {
+                    let u = &foliage_uniforms;
+                    first <= u.camera_pos_max_dist[3].min(u.lod_distances[2]) && u.frustum_planes.iter().all(|p| p[0] * h.mid.x + p[1] * h.mid.y + p[2] * h.mid.z + p[3] >= -h.radius)
+                }
+                None => first < s.max_dist && ahead(),
+            };
+            if seen {
+                return true;
+            }
+            if !s.casts_shadow || first >= s.max_dist {
+                return false;
+            }
+            let wide = !reuse_shadow && Vec2::new(h.mid.x - shadow_c.x, h.mid.z - shadow_c.z).length() < r + h.radius && first < r * 2.5;
+            wide || near_on && {
+                let q = shadow_near.project_point3(h.mid);
+                let m = 1.0 + h.radius / near_r;
+                q.x.abs() < m && q.y.abs() < m && q.z < 1.0 + h.radius / near_back
+            }
+        };
+        // Look at what is left on all cores: work items are runs of
+        // instances, results come back in order.
+        const CHUNK: usize = 1024;
+        let mut items: Vec<(usize, usize, usize)> = Vec::new();
+        for (k, s) in sets.iter().enumerate() {
+            for h in s.hoods.iter().filter(|h| whole || hood_counts(s, h)) {
+                match items.last_mut() {
+                    Some((k0, a, b)) if *k0 == k && *b == h.a && h.b - *a <= CHUNK => *b = h.b,
+                    _ => items.push((k, h.a, h.b)),
+                }
+            }
+        }
         let cull_item = |&(k, a, b): &(usize, usize, usize)| -> [Vec<InstanceRaw>; 3] {
             let _part = steps::part();
             let s = &sets[k];
             let (mut vis, mut shadow, mut near) = (Vec::new(), Vec::new(), Vec::new());
             for ii in a..b {
-                let inst = &s.instances[ii];
+                let swum;
+                let inst = match s.swim.get(ii) {
+                    Some(way) => {
+                        let start = &s.instances[ii];
+                        let near = view.eye.distance(Vec3::new(way.mid.x, start.pos.y, way.mid.y)) - Vec2::new(start.pos.x, start.pos.z).distance(way.mid);
+                        // most are out of sight wherever they are on their round
+                        if near * zoom * 0.8 > s.step[1] {
+                            continue;
+                        }
+                        swum = way.at(start, view.time);
+                        &swum
+                    }
+                    None => &s.instances[ii],
+                };
                 let rad = s.radius * inst.scale.max_element();
                 let d = inst.pos - view.eye;
                 let dist = d.length();
@@ -2549,38 +2717,49 @@ impl Renderer {
         };
         steps::at(Step::Instances);
         let hidden = hidden.map(std::sync::atomic::AtomicUsize::into_inner);
-        let mut culled = culled.into_iter().zip(items.iter()).peekable();
-        for (k, _s) in this.sets.iter().enumerate() {
-            let (mut vis, mut shadow, mut near) = (Vec::new(), Vec::new(), Vec::new());
-            while let Some(([v, sh, ne], _)) = culled.next_if(|(_, it)| it.0 == k) {
-                if vis.is_empty() { vis = v; } else { vis.extend(v); }
-                if shadow.is_empty() { shadow = sh; } else { shadow.extend(sh); }
-                if near.is_empty() { near = ne; } else { near.extend(ne); }
+        let mut at = 0;
+        let mut parts: Vec<&[InstanceRaw]> = Vec::new();
+        let mut rest = culled.iter().zip(&items).peekable();
+        for k in 0..sets.len() {
+            let from = parts.len();
+            let mut own = Vec::new();
+            while let Some((c, _)) = rest.next_if(|(_, it)| it.0 == k) {
+                own.push(c);
             }
-            if live && inst_pool.len() <= k {
-                inst_pool.resize_with(k + 1, Default::default);
+            let lists = [0, 1, 2].map(|which| {
+                let first = at;
+                for c in own.iter().filter(|c| !c[which].is_empty()) {
+                    parts.push(&c[which]);
+                    at += c[which].len() as u32;
+                }
+                (first, at - first)
+            });
+            if parts.len() == from {
+                continue;
             }
-            let mut mk = |slot: usize, v: &Vec<InstanceRaw>| -> wgpu::Buffer {
-                let data: &[InstanceRaw] = if v.is_empty() { std::slice::from_ref(&IDENT) } else { v };
-                let bytes: &[u8] = bytemuck::cast_slice(data);
-                if !live {
-                    return this.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytes, usage: wgpu::BufferUsages::VERTEX });
-                }
-                let entry = &mut inst_pool[k][slot];
-                if entry.as_ref().is_none_or(|b| b.size() < bytes.len() as u64) {
-                    let size = (bytes.len() as u64).next_power_of_two().max(256);
-                    *entry = Some(this.device.create_buffer(&wgpu::BufferDescriptor { label: Some("live instances"), size, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
-                }
-                let b = entry.as_ref().expect("pooled instance buffer").clone();
-                this.queue.write_buffer(&b, 0, bytes);
-                b
-            };
-            let (vb, sb) = (mk(0, &vis), mk(1, &shadow));
-            inst_bufs.push((k, vb, vis.len() as u32, sb, shadow.len() as u32));
-            if !near.is_empty() {
-                near_bufs.push((k, mk(2, &near), near.len() as u32));
+            let [(a, n), (b, m), (c, l)] = lists;
+            inst_bufs.push((k, a, n, b, m));
+            if l > 0 {
+                near_bufs.push((k, c, l));
             }
         }
+        let drawn = [inst_bufs.iter().map(|b| b.2).sum(), inst_bufs.iter().map(|b| b.4).sum(), near_bufs.iter().map(|b| b.2).sum()];
+        let bytes = u64::from(at) * std::mem::size_of::<InstanceRaw>() as u64;
+        let inst_buf = match inst_kept.take() {
+            Some(b) if b.size() >= bytes => b,
+            _ => this.device.create_buffer(&wgpu::BufferDescriptor { label: Some("instances"), size: bytes.next_power_of_two().max(65536), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+        };
+        if let Some(mut out) = wgpu::BufferSize::new(bytes).and_then(|n| this.queue.write_buffer_with(&inst_buf, 0, n)) {
+            copy_all(&mut out, &parts.iter().map(|p| bytemuck::cast_slice(p)).collect::<Vec<_>>());
+        }
+        // `n` of the list, from `first` on
+        let draw_set = |rp: &mut wgpu::RenderPass, k: usize, first: u32, n: u32| {
+            let m = &sets[k].mesh;
+            rp.set_vertex_buffer(0, m.vb.slice(..));
+            rp.set_vertex_buffer(1, inst_buf.slice(u64::from(first) * std::mem::size_of::<InstanceRaw>() as u64..));
+            rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
+            rp.draw_indexed(0..m.count, 0, 0..n);
+        };
 
         if this.skyline && std::env::var("FP_TRYST_LOG").is_ok() {
             eprintln!("[skyline] {}: {} of {} things hidden, {} of {} triangles, skyline {sky_t:?}", view.name, hidden[2], hidden[0], hidden[3], hidden[1]);
@@ -2706,7 +2885,7 @@ impl Renderer {
             rp.draw_indexed(0..this.terrain.count, 0, 0..1);
             let (wide, clusters) = this.wide_statics.as_ref().map_or((&this.statics[0], &this.static_clusters), |w| (&w.0, &w.1));
             for cutout in [false, true] {
-                rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
+                rp.set_pipeline(if wide.shade { &this.p_shade } else if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
                 if wide.cutout == cutout {
                     if this.visbuf.is_some() {
                         clusters.draw(&mut rp, wide, &this.identity_inst, &shadow_mat, view.eye);
@@ -2714,12 +2893,13 @@ impl Renderer {
                         draw(&mut rp, wide, &this.identity_inst, 1);
                     }
                 }
+                rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
                 for m in this.statics[1..].iter().filter(|m| m.cutout == cutout) {
                     draw(&mut rp, m, &this.identity_inst, 1);
                 }
                 for (k, _, _, buf, n) in &inst_bufs {
                     if *n > 0 && this.sets[*k].mesh.cutout == cutout {
-                        draw(&mut rp, &this.sets[*k].mesh, buf, *n);
+                        draw_set(&mut rp, *k, *buf, *n);
                     }
                 }
             }
@@ -2755,7 +2935,7 @@ impl Renderer {
                 rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
                 rp.draw_indexed(0..this.terrain.count, 0, 0..1);
                 for cutout in [false, true] {
-                    rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
+                    rp.set_pipeline(if this.statics[0].shade { &this.p_shade } else if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
                     if this.statics[0].cutout == cutout {
                         if this.visbuf.is_some() {
                             this.static_clusters.draw(&mut rp, &this.statics[0], &this.identity_inst, &shadow_near, view.eye);
@@ -2763,11 +2943,12 @@ impl Renderer {
                             draw(&mut rp, &this.statics[0], &this.identity_inst, 1);
                         }
                     }
+                    rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
                     for m in this.statics[1..].iter().filter(|m| m.cutout == cutout) {
                         draw(&mut rp, m, &this.identity_inst, 1);
                     }
                     for (k, buf, n) in near_bufs.iter().filter(|b| this.sets[b.0].mesh.cutout == cutout) {
-                        draw(&mut rp, &this.sets[*k].mesh, buf, *n);
+                        draw_set(&mut rp, *k, *buf, *n);
                     }
                 }
                 let near_keep = |it: &DynItem| {
@@ -2880,7 +3061,7 @@ impl Renderer {
                 }
                 for (k, buf, n, _, _) in &inst_bufs {
                     if *n > 0 && Layers::of(&this.sets[*k].mesh) == wanted {
-                        draw(rp, &this.sets[*k].mesh, buf, *n);
+                        draw_set(rp, *k, *buf, *n);
                     }
                 }
             };
@@ -2955,6 +3136,10 @@ impl Renderer {
             gt.mark(&mut enc, "copies");
         }
         // ---- glass, falls, mist
+        // Under water the glass waits until the sea's haze is drawn: haze goes by the depth of what
+        // lies behind the glass, so it would cover the reflections and leave the outlines of near
+        // things standing where the pane has moved them away.
+        let under = view.eye.y <= 0.2;
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("transparent"),
@@ -2972,8 +3157,10 @@ impl Renderer {
                 ..Default::default()
             });
             rp.set_bind_group(0, &t.bg_main, &[]);
-            rp.set_pipeline(&this.p_glass);
-            draw1(&mut rp, &this.glass);
+            if !under {
+                rp.set_pipeline(&this.p_glass_under);
+                draw1(&mut rp, &this.glass);
+            }
             if has_tex && textured.iter().any(|d| d.blend) {
                 rp.set_pipeline(&this.p_tex_blend);
                 this.draw_tex(&mut rp, textured, Some(true), |_| true);
@@ -3012,6 +3199,11 @@ impl Renderer {
         if let Some(gt) = &this.gpu_timer {
             gt.mark(&mut enc, "water");
         }
+        if !under {
+            // the tops of the domes stand before the sea: drawn earlier, the sea would cover them
+            copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
+            clear_glass(&mut enc, &t, &t.v_depth, &this.p_glass_over, &this.glass);
+        }
         // ---- FluidFlux falls: glassy nappe, droplet streaks, spray volume (after the
         // water so the pool surface occludes what is under it and splashes sit on top)
         if let Some((fx, ff)) = &falls_frame {
@@ -3048,6 +3240,15 @@ impl Renderer {
         if let Some(gt) = &this.gpu_timer {
             gt.mark(&mut enc, "medium");
         }
+        if under {
+            copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
+            // against what stood there before the sea's surface: a dome comes up through it
+            copy_tex(&mut enc, &t.opaque_d, &t.scene_d, iw, ih);
+            clear_glass(&mut enc, &t, &t.v_opaque_d, &this.p_glass, &this.glass);
+        }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "glass");
+        }
         // ---- bloom
         fullscreen(&mut enc, &t.v_b1, &this.p_bright, &t.bg_main, &t.bg_br);
         fullscreen(&mut enc, &t.v_b2, &this.p_blur_h, &t.bg_main, &t.bg_h);
@@ -3070,8 +3271,9 @@ impl Renderer {
         }
         if live {
             self.falls_live = falls_keep;
-            self.inst_pool = inst_pool;
+            self.inst_buf = Some(inst_buf);
             self.last_tris = tris;
+            self.last_instances = drawn;
             let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
             let total = tp.elapsed();
             self.last_encode_ms = ([ms(t_ocean), ms(t_cull - t_ocean), ms(t_falls - t_cull), ms(total - t_falls), 0.0, 0.0, 0.0], falls_near);
@@ -3243,12 +3445,6 @@ struct PendingRead {
     bpr: u32,
 }
 
-const IDENT: InstanceRaw = InstanceRaw {
-    m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
-    n: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
-    tint: [1.0, 1.0, 1.0, 0.0],
-};
-
 pub fn sun_dir() -> Vec3 {
     // late-morning sun from the south-east-ish, ~42 deg up
     let az = 48f32.to_radians();
@@ -3411,6 +3607,19 @@ fn draw1(rp: &mut wgpu::RenderPass, m: &GpuMesh) {
     rp.draw_indexed(0..m.count, 0, 0..1);
 }
 
+/// Clear glass over the picture so far, which `scene_c` holds a copy of.
+fn clear_glass(enc: &mut wgpu::CommandEncoder, t: &Targets, depth: &wgpu::TextureView, p: &wgpu::RenderPipeline, glass: &GpuMesh) {
+    let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("clear glass"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &t.v_hdr, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), stencil_ops: None }),
+        ..Default::default()
+    });
+    rp.set_bind_group(0, &t.bg_main, &[]);
+    rp.set_pipeline(p);
+    draw1(&mut rp, glass);
+}
+
 fn copy_tex(enc: &mut wgpu::CommandEncoder, a: &wgpu::Texture, b: &wgpu::Texture, w: u32, h: u32) {
     enc.copy_texture_to_texture(a.as_image_copy(), b.as_image_copy(), wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
 }
@@ -3499,4 +3708,45 @@ fn tex_mips(img: &image::RgbaImage, srgb: bool) -> Vec<image::RgbaImage> {
         out.push(next);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quad(at: f32, up: Vec3, wind: f32) -> Mesh {
+        let mut m = Mesh::new();
+        for (x, z) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+            m.vertices.push(Vertex { pos: [at + x, 0.0, z], normal: up.into(), uv: [x, z], color: [1.0; 4], mat: mat::PLASTER, aux: 0.0, wind, ao: 1.0 });
+        }
+        m.indices = vec![0, 1, 2, 0, 2, 3];
+        m
+    }
+
+    #[test]
+    fn shadow_corners_are_the_same_triangles() {
+        // two squares side by side with an edge in common, lit differently
+        let mut m = quad(0.0, Vec3::Y, 0.0);
+        m.append(&quad(1.0, Vec3::X, 0.0), Mat4::IDENTITY);
+        let (corners, idx) = shade_of(&m).expect("plain walls");
+        assert_eq!((m.vertices.len(), corners.len(), idx.len()), (8, 6, 12));
+        for (a, b) in m.indices.iter().zip(&idx) {
+            assert_eq!(m.vertices[*a as usize].pos, corners[*b as usize][..3]);
+        }
+        // what gives way to the wind stays apart from what doesn't
+        m.append(&quad(1.0, Vec3::Y, 0.5), Mat4::IDENTITY);
+        assert_eq!(shade_of(&m).expect("plain").0.len(), 10);
+        m.vertices[0].mat = mat::FOLIAGE;
+        assert!(shade_of(&m).is_none(), "leaves have holes");
+    }
+
+    #[test]
+    fn a_mesh_nobody_has_leaves_the_card_at_once() {
+        let mesh = Arc::new(quad(0.0, Vec3::Y, 0.0));
+        let e = DynEntry { _weak: Arc::downgrade(&mesh), gpu: None, last: 10, streak: 9, center: Vec3::ZERO, radius: 1.0 };
+        assert!(e.stays(11));
+        assert!(!e.stays(12), "nothing of its own to keep");
+        drop(mesh);
+        assert!(!e.stays(11));
+    }
 }

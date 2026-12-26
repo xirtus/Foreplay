@@ -40,6 +40,7 @@ mod macaw;
 mod manatee;
 mod manatee_inside;
 mod macaw_inside;
+mod living;
 mod octopus;
 mod squid;
 mod ostrich;
@@ -55,6 +56,7 @@ mod salmon_inside;
 mod seabird;
 mod seabird_inside;
 mod croc;
+mod elephant;
 mod hippo;
 mod seal;
 mod seal_inside;
@@ -447,6 +449,9 @@ fn main() {
     }
     if what.starts_with("crocodile") || what.starts_with("alligator") {
         return bank(&out, &what, (w, h), rays);
+    }
+    if what.starts_with("savanna-elephant") {
+        return dry_land(&out, &what, (w, h), rays);
     }
     if what.starts_with("hippo") {
         return river(&out, &what, (w, h), rays);
@@ -1580,6 +1585,9 @@ fn beast_of(what: &str) -> Option<Plan> {
         "boar" => Plan::boar(5),
         "bison" => Plan::bison(5),
         "buffalo" => Plan::buffalo(5),
+        "wildebeest" => Plan::wildebeest(5),
+        "gazelle" => Plan::gazelle(5),
+        "giraffe" => Plan::giraffe(5),
         "pig" => Plan::pig_of(5, foreplay_fauna::Sty::ALL[nth % 5]),
         "calf" => Plan::calf(5, breed),
         "bull" => Plan::bull(5, breed),
@@ -1588,7 +1596,9 @@ fn beast_of(what: &str) -> Option<Plan> {
         "labrador" => Plan::labrador(3),
         "shepherd" => Plan::german_shepherd(3),
         "coyote" => Plan::coyote(3),
+        "hyena" => Plan::hyena(3),
         "fox" => Plan::fox(3),
+        "foxtoon" => Plan::fox_cartoon(3),
         "husky" => Plan::husky(3),
         "dachshund" => Plan::dachshund(3),
         "greyhound" => Plan::greyhound(3),
@@ -1602,6 +1612,8 @@ fn beast_of(what: &str) -> Option<Plan> {
         "tiger" => Plan::tiger(3),
         "leopard" => Plan::leopard(3),
         "bobcat" => Plan::bobcat(3),
+        "house" => Plan::house_cat(&(&foreplay_fauna::house::SILVER_TABBY).into(), 3),
+        what if let Some(b) = foreplay_fauna::house::ALL.iter().find(|b| b.name.replace(' ', "_") == what) => Plan::house_cat(&b.into(), 3),
         "mouse" => Plan::mouse(3),
         "horse" => Plan::horse(3),
         "zebra" => Plan::zebra(3),
@@ -1633,6 +1645,8 @@ fn like(beast: &beast::Beast) -> (Vec3, Vec3, f32) {
         "turn the picture by {:.1} degrees",
         up.dot(right).atan2(up.dot(back.cross(right))).to_degrees()
     );
+    // To take what `PROBE` finds back to the head at rest.
+    println!("posed {:?} {:?}", turn.to_array(), start.to_array());
     let far = n.get(10).copied().unwrap_or(2.2);
     (to + back * far, to, n[9] / far)
 }
@@ -1640,22 +1654,33 @@ fn like(beast: &beast::Beast) -> (Vec3, Vec3, f32) {
 fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
     let plan = beast_of(what).expect("one that stands in the snow");
+    let plan = if std::env::var_os("GAPE").is_some() { plan.with_jaws() } else { plan };
     let view = what.split_once('-').map_or("", |v| v.1);
     // As many times as long as the head of the wolf as its own is.
     let skull = plan.bones[foreplay_fauna::bone::HEAD];
+    println!("size {}", plan.skin.size);
     let k = skull.head.distance(skull.tail) / 0.29;
     let farm = beast::grazes(plan.name);
-    let close = matches!(view, "head" | "front" | "face" | "lids");
+    let close = matches!(view, "head" | "front" | "face" | "lids" | "bust");
     let (cell, hairs) = match view {
         "bare" => (0.006, 0),
-        "head" | "like" => (0.0024, 3_200_000),
+        "head" | "like" | "bust" => (0.0018, 3_200_000),
         "lids" => (0.0013, 2_400_000),
+        "paws" => (0.0023, 1_600_000),
+        // Its wet nose has a clear edge.
+        "front" if what == "elk-front" => (0.0018, 1_800_000),
         _ if close => (0.0024, 1_800_000),
         // Small enough for the fingers of a squirrel.
         _ if what == "squirrel" => (0.0026, 2_400_000),
         _ => (0.005, 2_400_000),
     };
     // `DRAFT=1` for a quick look: a third of the hairs.
+    // Its head is a small part of it, and the net is laid through all of it.
+    let cell = match plan.name {
+        "house cat" => 1.5 * cell,
+        "bobcat" => 1.3 * cell,
+        _ => cell,
+    };
     // His mane is long and thick.
     let hairs = if plan.name == "lion" { hairs / 5 * if std::env::var_os("DRAFT").is_some() { 10 } else { 6 } } else { hairs };
     let hairs = if std::env::var_os("DRAFT").is_some() {
@@ -1663,7 +1688,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     } else {
         hairs
     };
-    let near = if matches!(view, "head" | "like") {
+    let near = if view == "paws" {
+        f32::NAN
+    } else if matches!(view, "head" | "like" | "bust") {
         skull.head.z - 1.3 * k
     } else if close {
         skull.head.z - 0.465 * k
@@ -1673,13 +1700,18 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     // The brown hare has the forest floor under it, not snow.
     let summer = ["hare", "squirrel", "elk", "mouse"]
         .iter()
-        .any(|n| what.starts_with(n));
-    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, 3.62, (summer, view == "side"), &mut Rng(3));
+        .any(|n| what.starts_with(n)) || plan.name == "house cat";
+    // `WALK=3.4`: from the side it walks, and is drawn after so many seconds.
+    let walk = std::env::var("WALK").ok().map(|t| t.parse().expect("WALK is seconds"));
+    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, walk.unwrap_or(3.62), (summer, matches!(view, "side" | "paws") && walk.is_none()), &mut Rng(3));
     // Some were taken from below: the ground makes room.
     if view == "like" {
         for t in beast.tris.iter_mut().filter(|t| matches!(t.kind, beast::SNOW | beast::TRUNK | beast::EARTH | beast::GRASS)) {
             t.c.iter_mut().for_each(|c| c.p.y -= 2.0);
         }
+    }
+    if std::env::var_os("PLAIN").is_some() || what == "fox-like" {
+        beast.tris.retain(|t| !matches!(t.kind, beast::SNOW | beast::TRUNK | beast::EARTH | beast::GRASS));
     }
     println!(
         "{} triangles, {:.1} s",
@@ -1691,9 +1723,11 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let far = match plan.name {
         "snowshoe hare" => 0.235,
         "red squirrel" => 0.138,
-        "house mouse" => 0.050,
+        "house mouse" => 0.064,
         "coyote" => 0.74,
-        "red fox" => 0.52,
+        "house cat" => 0.40 * plan.skin.size / 0.36,
+        "red fox" | "cartoon fox" => 0.52,
+        "raccoon" => 0.42,
         "bull elk" => 2.45,
         "cow elk" => 1.75,
         "dog" => (plan.bones[foreplay_fauna::bone::CHEST].head.y / 0.58).max(0.52),
@@ -1722,9 +1756,22 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             let way = if view == "front" { level } else { left };
             (to + way * 1.7 * k, to, 0.24, 0.004 * k)
         }
+        // Head, ruff and breast from the front, as most photographs show them.
+        "bust" => {
+            let to = beast.head - Vec3::Y * 0.045 * k;
+            (to + (level + left * 0.12) * 2.6 * k, to, 0.26, 0.006 * k)
+        }
+        // Its front paws from ahead and a little from above; `ROUND` turns the
+        // camera about them, in degrees.
+        "paws" => {
+            let round: f32 = std::env::var("ROUND").ok().and_then(|r| r.parse().ok()).unwrap_or(25.0);
+            let to = beast.paw + Vec3::Y * 0.028 * g;
+            let way = Quat::from_rotation_y(round.to_radians()) * level + Vec3::Y * 0.22;
+            (to + way.normalize() * 1.3 * g, to, 0.13, 0.0)
+        }
         "like" | "whole" => {
             let (eye, to, view) = like(&beast);
-            (eye, to, view, 0.006 * k)
+            (eye, to, view, 0.0015 * k)
         }
         "head" => (
             beast.head + vec3(1.05, 0.02, 1.25) * k,
@@ -1738,6 +1785,13 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             at + vec3(0.0, -0.14, 0.10) * far,
             0.165,
             0.0,
+        ),
+        // Room for its horns.
+        _ if plan.name == "gazelle" => (
+            at + vec3(2.9, -0.06, 1.95) * g,
+            at + (beast.head - at) * vec3(0.45, 0.0, 0.45) - Vec3::Y * 0.02 * g,
+            0.56,
+            0.020,
         ),
         _ if farm => (
             at + vec3(2.9, -0.06, 1.95) * g,
@@ -1787,7 +1841,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     } else {
         Box::new(snowed(ahead, true))
     };
-    let backdrop = |d: Vec3| backdrop(d);
+    // `PLAIN=1`: before a pale wall.
+    let plain = std::env::var_os("PLAIN").is_some();
+    let backdrop = |d: Vec3| if plain { Vec3::splat(0.68) } else { backdrop(d) };
     // A photograph is mostly taken with the sun behind the camera.
     let behind = (view_is == "like").then(|| {
         let back = (eye - to).normalize();
@@ -1797,8 +1853,27 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let cloudy = std::env::var_os("CLOUDY").is_some();
     // A black animal wants a longer exposure.
     let open_up = if matches!(plan.name, "bison" | "buffalo") { 1.55 } else { 1.15 };
+    // The photographs of the fox were taken before a wood: dark up to the tops of
+    // the trees, with a bright sky over them. Its eyes mirror that.
+    let wood = view_is == "like" && plan.name == "red fox";
     let sky = |d: Vec3| {
-        if cloudy {
+        if wood && !plain {
+            let edge = 0.34 + 0.05 * (d.x * 23.0).sin() + 0.04 * (d.z * 31.0).sin();
+            // A bright cloud over the camera.
+            let back = (eye - to).normalize();
+            let cloud = smooth(0.35, 0.60, d.dot(back)) * smooth(0.40, 0.46, d.y) * smooth(0.80, 0.70, d.y);
+            vec3(0.46, 0.45, 0.42).lerp(vec3(1.25, 1.38, 1.60) + vec3(3.2, 3.8, 5.0) * cloud, smooth(edge - 0.04, edge + 0.04, d.y))
+        } else if plain {
+            // A studio: broad light from above and in front, a dark floor.
+            // A wide lamp over the camera lies as a pale sheet on the nose, one on
+            // either side of it on the eyes, which look outwards.
+            let back = (eye - to).normalize();
+            let side = Vec3::Y.cross(back).normalize();
+            let lamp = smooth(0.42, 0.52, d.y) * smooth(0.86, 0.76, d.y) * smooth(0.50, 0.40, d.dot(side).abs()) * smooth(0.0, 0.1, d.dot(back));
+            let across = d.dot(side).abs();
+            let flank = smooth(0.16, 0.22, d.y) * smooth(0.52, 0.46, d.y) * smooth(0.52, 0.58, across) * smooth(0.88, 0.82, across) * smooth(-0.2, 0.0, d.dot(back));
+            Vec3::splat(0.95 + 1.25 * smooth(-0.35, 0.65, d.y)) + vec3(4.6, 4.9, 5.3) * lamp + vec3(9.0, 10.0, 11.5) * flank
+        } else if cloudy {
             vec3(1.0, 1.02, 1.06) * (1.0 + 0.9 * d.y.max(0.0)) * open_up
         } else {
             sky(d)
@@ -1820,8 +1895,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         } else {
             vec3(0.60, 0.52, 0.75)
         },
-        vec3(3.5, 3.0, 2.35) * PI * if cloudy { 0.10 } else { 0.55 },
-        if cloudy { 0.30 } else { 0.03 },
+        vec3(3.5, 3.0, 2.35) * PI * if cloudy { 0.10 } else if wood { 0.32 } else { 0.55 },
+        if cloudy { 0.30 } else if wood { 0.12 } else { 0.03 },
     );
     let tris = std::mem::take(&mut beast.tris);
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| beast.matter(k, c, fine);
@@ -1835,7 +1910,15 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     };
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
-    save(out, &pic, w, 0.62);
+    save(out, &pic, w, if what.ends_with("-like") { 0.80 } else { 0.62 });
+}
+
+/// Rippled water far behind an animal, out of focus, through a long lens.
+fn open_water(d: Vec3, tint: Vec3) -> Vec3 {
+    let (x, y) = (d.x * 620.0, d.y * 3400.0);
+    let bend = 0.8 * hippo::hum(0.35 * x, 0.12 * y);
+    let wave = 0.6 * hippo::hum(0.30 * x, y * 0.42 + bend) + 0.4 * hippo::hum(0.9 * x + 7.0, y + bend);
+    tint * (1.0 + 0.55 * wave)
 }
 
 /// A long lens keeps the trees behind an animal as small as they look beside it:
@@ -3096,7 +3179,7 @@ fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
         [0.0008, 0.0020, 0.0028]
     };
     // For looking at it beside a photograph: turned as its camera was found.
-    let shot: Vec<f32> = std::env::var("SHOT")
+    let shot: Vec<f32> = std::env::var("LAID")
         .map(|s| s.split(',').filter_map(|n| n.parse().ok()).collect())
         .unwrap_or_default();
     let put = if let [y, q, r, ..] = shot[..] {
@@ -3118,22 +3201,43 @@ fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
             * if d.y < 0.0 { vec3(0.38, 0.33, 0.24) } else { Vec3::ONE }
     };
     // Over the water: a bank of dry grass and acacias, or cypresses and moss.
+    // The photos were taken on bare light ground, which lights them from below.
+    let grown = if shot.is_empty() { green } else { 0.0 };
+    let glow = if shot.is_empty() { 1.0 } else { 1.7 };
     let land = |d: Vec3| {
-        let a = d.x.atan2(d.z);
+        let a = d.x.atan2(d.z.abs());
         let wood = |k: f32, o: f32| hippo::hum(a * k, o);
         let hill = 0.028 + 0.010 * wood(5.0, 1.0);
-        let crown = hill + (0.060 + 0.26 * green) * (wood(9.0, 3.0) * 0.5 + 0.4 * wood(23.0, 7.0) + 0.35 + 0.5 * green).max(0.0);
+        let crown = hill + (0.060 + 0.26 * grown) * (wood(9.0, 3.0) * 0.5 + 0.4 * wood(23.0, 7.0) + 0.35 + 0.5 * grown).max(0.0);
         let far = sky(d);
-        let trees = vec3(0.115, 0.125, 0.060).lerp(vec3(0.062, 0.098, 0.036), green)
+        let trees = vec3(0.115, 0.125, 0.060).lerp(vec3(0.062, 0.098, 0.036), grown)
             * (1.0 + 0.7 * hippo::hum(a * 34.0, d.y * 40.0));
-        let grass = vec3(0.50, 0.37, 0.185).lerp(vec3(0.16, 0.22, 0.070), green)
+        let grass = vec3(0.50, 0.37, 0.185).lerp(vec3(0.16, 0.22, 0.070), grown)
+            * glow
             * (1.0 + 0.25 * hippo::hum(a * 30.0, d.y * 90.0));
         let c = far.lerp(trees.lerp(far, 0.14), smooth(crown + 0.015, crown - 0.015, d.y));
         c.lerp(grass, smooth(hill + 0.008, hill - 0.012, d.y))
     };
     // From a photo's camera the light comes from beside the camera.
     let high = if shot.is_empty() { vec3(0.50, 0.72, 0.42) } else { vec3(-0.40, 0.42, 0.85) };
-    let sun = (high, vec3(3.5, 3.0, 2.4) * PI * 0.72, 0.030);
+    // `CLOUDY=1`: the soft white light of most photographs.
+    let cloudy = std::env::var_os("CLOUDY").is_some();
+    let land = |d: Vec3| {
+        if !cloudy {
+            land(d)
+        } else {
+            // No hard horizon: it would lie as a line across the eye. The sun
+            // behind the clouds is a wide pale patch.
+            let up = Vec3::splat(1.35) * (0.80 + 0.95 * d.y.max(0.0));
+            let patch = 2.4 * d.dot(high).max(0.0).powi(8);
+            vec3(0.50, 0.44, 0.36).lerp(up, smooth(-0.15, 0.45, d.y)) + Vec3::splat(patch)
+        }
+    };
+    let sun = if cloudy {
+        (high, vec3(3.2, 3.0, 2.7) * PI * 0.04, 0.45)
+    } else {
+        (high, vec3(3.5, 3.0, 2.4) * PI * 0.72, 0.030)
+    };
     let long = who.long();
     let mut lens = if head || near {
         let to = beast.hide.from_head(vec3(0.0, -0.02, -0.50));
@@ -3161,7 +3265,22 @@ fn bank(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
     }
     let tris = std::mem::take(&mut beast.tris);
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| beast.matter(k, c, fine);
-    let scene = Scene::new(tris, &matter, &land, &land, sun);
+    // A photo's long lens sees a sliver of the far bank: here it is drawn wide.
+    let bank = |d: Vec3| {
+        if shot.is_empty() {
+            land(d)
+        } else if green > 0.5 {
+            // Dry earth and flattened straw, out of focus.
+            let (x, y) = (d.x / d.z.abs(), d.y / d.z.abs());
+            let soft = hippo::hum(x * 260.0 + 3.0 * hippo::hum(y * 300.0, 2.0), 5.0)
+                * 0.5
+                + hippo::hum(y * 620.0 + 2.0 * hippo::hum(x * 190.0, 9.0), 7.0);
+            vec3(0.36, 0.285, 0.195) * (1.0 + 0.22 * soft)
+        } else {
+            open_water(d, vec3(0.50, 0.46, 0.42))
+        }
+    };
+    let scene = Scene::new(tris, &matter, &land, &bank, sun);
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);
@@ -3276,11 +3395,68 @@ fn veld(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     save(out, &pic, w, 0.62);
 }
 
+/// An elephant in dry bush, under a white sky.
+fn dry_land(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
+    let start = std::time::Instant::now();
+    let shot: Vec<f32> = std::env::var("LAID")
+        .map(|s| s.split(',').filter_map(|n| n.parse().ok()).collect())
+        .unwrap_or_default();
+    let turn = if let [y, q, r, ..] = shot[..] {
+        Mat3::from_rotation_z(r) * Mat3::from_rotation_x(q) * Mat3::from_rotation_y(y)
+    } else {
+        Mat3::IDENTITY
+    };
+    let put = if shot.is_empty() {
+        bevy_math::Affine3A::IDENTITY
+    } else {
+        bevy_math::Affine3A::from_mat3(turn)
+            * bevy_math::Affine3A::from_translation(-elephant::BROW)
+    };
+    let cells = match what {
+        "savanna-elephant-eye" => [0.0007, 0.0040, 0.0],
+        "savanna-elephant-head" => [0.0016, 0.0050, 0.0150],
+        "savanna-elephant-rough" => [0.0060, 0.0170, 0.0240],
+        _ => [0.0026, 0.0060, 0.0065],
+    };
+    let mut beast = elephant::Elephant::new(cells, put);
+    println!("{} triangles", beast.tris.len());
+    let sky = |d: Vec3| {
+        if d.y < 0.0 {
+            vec3(0.36, 0.28, 0.19)
+        } else {
+            vec3(1.0, 1.0, 1.0) * (0.85 + 0.75 * d.y)
+        }
+    };
+    let mut lens = {
+        let to = vec3(0.0, 1.62, 0.42);
+        let from = vec3(1.0, 0.02, 0.42).normalize() * 24.0;
+        Lens { eye: to + from, to, view: 0.170, open: 0.06, focus: from.length() - 0.8 }
+    };
+    if let [_, _, _, s, x, y, tall] = shot[..] {
+        // Dots to a metre, and where the middle between its eyes is.
+        h = tall as usize;
+        let to = vec3((w as f32 / 2.0 - x) / s, (y - h as f32 / 2.0) / s, 0.0);
+        lens = Lens { eye: to + Vec3::Z * 60.0, to, view: h as f32 / s / 60.0, open: 0.0, focus: 60.0 };
+    }
+    if what != "savanna-elephant-head" && what != "savanna-elephant-eye" {
+        let ground = turn * Vec3::Y;
+        elephant::ground(&mut beast.tris, put, ground, &mut Rng(7));
+    }
+    let backdrop = dry_trees((lens.to - lens.eye).normalize());
+    let sun = (vec3(0.30, 0.90, 0.45), vec3(3.2, 3.0, 2.7) * PI * 0.22, 0.25);
+    let tris = std::mem::take(&mut beast.tris);
+    let matter = |k: u16, c: &Corner, _: bool, fine: f32| beast.matter(k, c, fine);
+    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let pic = scene.picture(&lens, (w, h), rays);
+    println!("{:.1} s", start.elapsed().as_secs_f32());
+    save(out, &pic, w, 0.70);
+}
+
 /// A hippopotamus on the bank of a river, late in the day.
 fn river(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
     // For looking at it beside a photograph: turned as its camera was found.
-    let shot: Vec<f32> = std::env::var("SHOT")
+    let shot: Vec<f32> = std::env::var("LAID")
         .map(|s| s.split(',').filter_map(|n| n.parse().ok()).collect())
         .unwrap_or_default();
     let put = if let [y, q, r, ..] = shot[..] {
@@ -3311,7 +3487,7 @@ fn river(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
     };
     // Across the river: dry grass, a line of acacias, haze, all far off.
     let land = |d: Vec3| {
-        let a = d.x.atan2(d.z);
+        let a = d.x.atan2(d.z.abs());
         let wood = |k: f32, o: f32| hippo::hum(a * k, o);
         let hill = 0.030 + 0.012 * wood(5.0, 1.0);
         let crown = hill + 0.060 * (wood(9.0, 3.0) * 0.6 + 0.5 * wood(23.0, 7.0) + 0.35).max(0.0);
@@ -3324,7 +3500,7 @@ fn river(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
         );
         c.lerp(grass, smooth(hill + 0.008, hill - 0.012, d.y))
     };
-    let high = if shot.is_empty() { vec3(0.45, 0.75, 0.55) } else { vec3(0.40, 0.40, 0.82) };
+    let high = if shot.is_empty() { vec3(0.45, 0.75, 0.55) } else { vec3(0.52, 0.42, 0.75) };
     let sun = (
         high,
         vec3(3.5, 3.0, 2.4) * PI * 0.72,
@@ -3388,7 +3564,11 @@ fn river(out: &str, what: &str, (w, mut h): (usize, usize), rays: usize) {
     }
     let tris = std::mem::take(&mut hippo.tris);
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| hippo.matter(k, c, fine);
-    let scene = Scene::new(tris, &matter, &land, &land, sun);
+    // A photo's long lens sees a sliver of the far bank: here it is drawn wide.
+    let bank = |d: Vec3| {
+        if shot.is_empty() { land(d) } else { open_water(d, vec3(0.20, 0.33, 0.56)) }
+    };
+    let scene = Scene::new(tris, &matter, &land, &bank, sun);
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);

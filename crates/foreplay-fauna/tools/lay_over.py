@@ -18,6 +18,11 @@ a photograph of one out of the water. `"set": {"HIGH": 0.6}` puts it in the pose
 of the photograph by the dials that its example has, and `"SUN": "-0.4,0.1,1"`
 turns the light, seen from the lens. Photographs stay out of the repository.
 Needs numpy and Pillow.
+
+A fish also knows `BACK` (the colour of the water behind it), `TINT` (the colour
+of the lamp) and `FAR` (how its far breast fin is held: turned forward, swung out).
+`LAMPS` lights it by a diver's flash instead of from above: for each lamp the way
+to it, half its width in degrees and its power, with semicolons between.
 """
 import json
 import os

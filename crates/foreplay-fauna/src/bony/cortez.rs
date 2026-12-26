@@ -5,7 +5,7 @@
 use super::photo::Photo;
 use super::{
     BARE, Coat, Dress, Eye, Film, Fin, Flap, Inside, Mouth, PERCH, Plan, ROWER, SOFT, Scales, Seat,
-    Spot, Teeth, flecks, grains, past, soft_noise,
+    Skull, Spot, Teeth, flecks, grains, past, soft_noise,
 };
 use crate::coat::smooth;
 use crate::garibaldi::noise;
@@ -340,10 +340,10 @@ fn cortez_angel(s: &Spot) -> Coat {
             p.y - 0.265 + 0.9 * (p.x - 0.17).max(0.0) + 1.5 * rag,
         );
     let cell = smooth(0.34, 0.52, s.on.y.abs()).max(smooth(0.74, 0.92, s.edge));
-    let mut slate = hue(vec3(0.060, 0.098, 0.096) * (1.0 + 0.25 * cloud));
+    let mut slate = hue(vec3(0.040, 0.066, 0.064) * (1.0 + 0.25 * cloud));
     slate.colour *= 1.0 - 0.45 * cell * smooth(0.05, 0.12, p.x);
     slate = slate.over(
-        hue(vec3(0.330, 0.375, 0.400)),
+        hue(vec3(0.105, 0.135, 0.165)),
         0.85 * smooth(0.075, 0.020, p.x + 0.3 * p.y.abs() + rag),
     );
     c = c.over(slate, face);
@@ -386,7 +386,7 @@ pub static CORTEZ_RAINBOW: Plan = Plan {
     full: 0.84,
     mouth: Mouth {
         cleft: line![WRASSE; [0.001, 0.006], [0.016, 0.001], [0.034, -0.006], [0.050, -0.013]],
-        gape: 0.12,
+        gape: 0.05,
         lip: 0.0078,
         tip: 0.001,
         strap: &[],
@@ -517,7 +517,10 @@ pub static CORTEZ_RAINBOW: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: BARE,
+    dress: Dress {
+        skull: Some(&CORTEZ_RAINBOW_SKULL),
+        ..BARE
+    },
     finlets: None,
     paint: cortez_rainbow,
     inside: Inside {
@@ -535,6 +538,16 @@ pub static CORTEZ_RAINBOW: Plan = Plan {
         fast: 2.4,
         ..ROWER
     },
+};
+
+static CORTEZ_RAINBOW_SKULL: Skull = Skull {
+    lips: [0.0165, 0.0160],
+    plate: &[],
+    ring: (1.34, vec3(0.020, 0.035, 0.260)),
+    spines: &[],
+    edges: [1.0, 0.8],
+    soft: 1.0,
+    rays: 0.0,
 };
 
 fn cortez_rainbow(s: &Spot) -> Coat {
@@ -610,7 +623,7 @@ fn cortez_rainbow(s: &Spot) -> Coat {
     ];
     let head = (smooth(0.004, -0.004, past(&nape, p) + 0.5 * rag) * smooth(0.0, 0.012, p.y))
         .max(smooth(0.0015, -0.0015, s.cover) * smooth(0.10, 0.08, p.y));
-    let mauve = vec3(0.090, 0.045, 0.210) * (1.0 + 0.30 * cloud + 0.10 * fine);
+    let mauve = vec3(0.066, 0.026, 0.165) * (1.0 + 0.30 * cloud + 0.10 * fine);
     let crown = vec3(0.030, 0.105, 0.33);
     let mut h = hue(mauve.lerp(crown, 0.8 * smooth(0.62, 0.95, s.up + 0.10 * cloud)));
     let cheek = [
@@ -628,8 +641,8 @@ fn cortez_rainbow(s: &Spot) -> Coat {
         0.028,
         (p - vec2(0.262, 0.052)).abs().max_element() + rag,
     );
-    let sea = vec3(0.014, 0.120, 0.440).lerp(
-        vec3(0.014, 0.060, 0.58),
+    let sea = vec3(0.010, 0.060, 0.460).lerp(
+        vec3(0.010, 0.032, 0.54),
         smooth(0.45, 0.15, s.up + 0.10 * cloud),
     );
     h = h.over(
@@ -637,7 +650,7 @@ fn cortez_rainbow(s: &Spot) -> Coat {
         smooth(0.003, -0.003, low).max(tab),
     );
     h = h.over(
-        hue(vec3(0.024, 0.110, 0.60)),
+        hue(vec3(0.012, 0.050, 0.60)),
         0.9 * smooth(0.055, 0.025, p.x + 0.5 * p.y.abs() + rag),
     );
     let smudge = ((p - vec2(0.072, -0.030)) * vec2(1.0, 1.5)).length();
@@ -691,8 +704,8 @@ pub static LEOPARD_GROUPER: Plan = Plan {
     ],
     full: 0.86,
     mouth: Mouth {
-        cleft: line![GROUPER; [0.001, 0.005], [0.040, -0.008], [0.090, -0.025], [0.138, -0.044]],
-        gape: 0.10,
+        cleft: line![GROUPER; [0.001, 0.005], [0.040, -0.010], [0.090, -0.031], [0.145, -0.056]],
+        gape: 0.0,
         lip: 0.0062,
         tip: -0.003,
         strap: line![GROUPER; [0.058, -0.004], [0.100, -0.018], [0.140, -0.034], [0.176, -0.050]],
@@ -704,12 +717,12 @@ pub static LEOPARD_GROUPER: Plan = Plan {
     ridge: line![GROUPER; [0.246, 0.050], [0.262, 0.005], [0.260, -0.040], [0.232, -0.070], [0.185, -0.084]],
     crisp: 0.75,
     eye: Eye {
-        kind: AnimalEye::Rockfish,
+        kind: AnimalEye::Lingcod,
         at: GROUPER.at(0.150, 0.022),
-        open: 0.0250,
+        open: 0.0165,
         bulge: 0.16,
     },
-    nostrils: &[[0.098, 0.042, 0.0026], [0.108, 0.046, 0.0034]],
+    nostrils: &[[0.0890, 0.0330, 0.0026], [0.0970, 0.0370, 0.0030]],
     side: line![GROUPER; [0.330, 0.080], [0.440, 0.092], [0.580, 0.076], [0.720, 0.046], [0.840, 0.006], [1.000, -0.018]],
     scales: Scales {
         high: 0.0115,
@@ -802,7 +815,10 @@ pub static LEOPARD_GROUPER: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: BARE,
+    dress: Dress {
+        skull: Some(&LEOPARD_GROUPER_SKULL),
+        ..BARE
+    },
     finlets: None,
     paint: leopard_grouper,
     inside: Inside {
@@ -817,6 +833,21 @@ pub static LEOPARD_GROUPER: Plan = Plan {
         fast: 2.2,
         ..ROWER
     },
+};
+
+static LEOPARD_GROUPER_SKULL: Skull = Skull {
+    lips: [0.0075, 0.011],
+    plate: &[
+        [0.05, 0.0, 0.0055],
+        [0.1, -0.018, 0.0088],
+        [0.14, -0.037, 0.0125],
+        [0.164, -0.050, 0.0135],
+    ],
+    ring: (1.34, vec3(0.26, 0.21, 0.13)),
+    spines: &[],
+    edges: [0.45, 0.45],
+    soft: 0.7,
+    rays: 0.0,
 };
 
 /// Olive gold, streaked with dark spots between the rays, a pale blue hem.
@@ -887,6 +918,13 @@ fn leopard_grouper(s: &Spot) -> Coat {
         0.6 * smooth(0.0050, 0.0018, (past(&jaw, p) + 0.003 * mottle).abs())
             * smooth(0.19, 0.17, p.x),
     );
+    // The skin of its jaws is dull, with fine freckles in place of scales.
+    let mouth = smooth(0.024, 0.014, past(&jaw, p)) * smooth(0.196, 0.180, p.x);
+    c.rough += (0.64 - c.rough) * mouth;
+    c.silver *= 1.0 - mouth;
+    let (f, one) = grains(s.q * 150.0);
+    let freckle = smooth(0.34, 0.20, f) * smooth(0.25, 0.45, one);
+    c.colour *= 1.0 - 0.45 * freckle * mouth;
     let (g, seed) = grains(s.q * 380.0);
     c.colour *=
         1.0 - 0.22 * smooth(0.36, 0.16, g) * smooth(0.5, 0.8, seed) * smooth(0.2, 0.5, s.up);
@@ -930,21 +968,21 @@ pub static BLUE_ROCKFISH: Plan = Plan {
     full: 0.84,
     mouth: Mouth {
         cleft: line![BLUE; [0.001, 0.000], [0.026, -0.014], [0.054, -0.031], [0.080, -0.048]],
-        gape: 0.12,
+        gape: 0.03,
         lip: 0.0058,
         tip: 0.000,
         strap: line![BLUE; [0.034, -0.008], [0.060, -0.024], [0.085, -0.041], [0.106, -0.056]],
         strap_wide: 0.0120,
         teeth: Teeth::Cones(34, 0.0010),
     },
-    cover: line![BLUE; [0.268, 0.122], [0.302, 0.082], [0.322, 0.036], [0.314, -0.016], [0.286, -0.064],
+    cover: line![BLUE; [0.268, 0.122], [0.298, 0.090], [0.328, 0.050], [0.312, 0.004], [0.282, -0.050],
         [0.244, -0.098], [0.190, -0.118]],
     ridge: line![BLUE; [0.206, 0.088], [0.230, 0.040], [0.232, -0.012], [0.212, -0.058], [0.165, -0.088]],
     crisp: 0.80,
     eye: Eye {
         kind: AnimalEye::BlueRockfish,
         at: BLUE.at(0.110, 0.043),
-        open: 0.0260,
+        open: 0.0335,
         bulge: 0.18,
     },
     nostrils: &[[0.064, 0.054, 0.0028], [0.073, 0.059, 0.0022]],
@@ -1030,7 +1068,10 @@ pub static BLUE_ROCKFISH: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: BARE,
+    dress: Dress {
+        skull: Some(&BLUE_ROCKFISH_SKULL),
+        ..BARE
+    },
     finlets: None,
     paint: blue_rockfish,
     inside: Inside {
@@ -1046,6 +1087,21 @@ pub static BLUE_ROCKFISH: Plan = Plan {
         fast: 1.8,
         ..ROWER
     },
+};
+
+static BLUE_ROCKFISH_SKULL: Skull = Skull {
+    lips: [0.0062, 0.0085],
+    plate: &[
+        [0.012, 0.007, 0.005],
+        [0.04, -0.007, 0.007],
+        [0.068, -0.024, 0.01],
+        [0.098, -0.045, 0.0135],
+    ],
+    ring: (1.32, vec3(0.055, 0.06, 0.062)),
+    spines: &[[0.303, 0.078, -0.2, 0.022, 0.005]],
+    edges: [0.75, 0.3],
+    soft: 0.45,
+    rays: 0.0,
 };
 
 fn dusk(v: f32, ray: f32) -> Film {
@@ -1069,9 +1125,9 @@ fn blue_rockfish(s: &Spot) -> Coat {
     };
     let up = s.up + 0.05 * cloud;
     // Slate blue above, pale sea green on the flank, dusky white below.
-    let mut c = shine(vec3(0.265, 0.325, 0.290) * (1.0 + 0.14 * cloud), 0.30);
+    let mut c = shine(vec3(0.285, 0.310, 0.285) * (1.0 + 0.14 * cloud), 0.30);
     c = c.over(
-        shine(vec3(0.036, 0.068, 0.084), 0.18),
+        shine(vec3(0.052, 0.068, 0.078), 0.18),
         0.92 * smooth(0.46, 0.78, up),
     );
     c = c.over(
@@ -1092,7 +1148,7 @@ fn blue_rockfish(s: &Spot) -> Coat {
     // the brow.
     let head = smooth(0.012, -0.012, s.cover);
     let mut h = shine(
-        vec3(0.135, 0.170, 0.185) * (1.0 + 0.22 * cloud + 0.10 * fine),
+        vec3(0.145, 0.155, 0.162) * (1.0 + 0.22 * cloud + 0.10 * fine),
         0.16,
     );
     h = h.over(
@@ -1141,6 +1197,15 @@ fn blue_rockfish(s: &Spot) -> Coat {
         shine(vec3(0.026, 0.038, 0.048), 0.08),
         0.72 * bars * smooth(0.10, 0.13, p.x),
     );
+    // Clouds of pale and dusky crystals, small dark flecks, and scales that
+    // run on over the cheek.
+    let torn = |f: f32, o: f32| soft_noise(p * f + o + 0.7 * soft_noise(p * 1.4 * f + o));
+    let pale = smooth(0.0, 0.42, torn(24.0, 3.0) + 0.5 * torn(90.0, 8.0));
+    h = h.over(
+        shine(vec3(0.34, 0.35, 0.33), 0.35),
+        0.55 * pale * smooth(0.75, 0.45, s.up) * (1.0 - 0.6 * bars),
+    );
+    h.colour *= 1.0 + 0.30 * torn(60.0, 15.0) - 0.35 * smooth(0.18, 0.5, torn(130.0, 27.0));
     c = c.over(h, head);
     let (g, seed) = grains(s.q * 330.0);
     c.colour *=

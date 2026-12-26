@@ -87,6 +87,8 @@ impl Garment {
     #[must_use]
     pub fn slot(&self) -> Slot {
         match (self.design.top, self.design.lower) {
+            // Over the long socks.
+            _ if self.name == "hockey pants" => Slot::Over,
             (Top::Waist { .. } | Top::Bib { .. }, _) => Slot::Bottom,
             _ if self.name.ends_with("jacket") || self.name == "body armour" => Slot::Over,
             (_, Lower::Legs { .. }) => Slot::Whole,
@@ -99,7 +101,7 @@ impl Garment {
     pub fn covers(&self) -> [bool; 2] {
         match self.slot() {
             _ if holes(self.cloth) => [false; 2],
-            Slot::Bottom => [false, true],
+            _ if matches!(self.design.top, Top::Waist { .. } | Top::Bib { .. }) => [false, true],
             Slot::Whole => [true; 2],
             _ => [self.design.open < 0.02, false],
         }

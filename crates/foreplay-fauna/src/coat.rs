@@ -18,10 +18,15 @@ pub struct Skin {
     pub wild: Option<Wild>,
     /// What it wears if it is a dog.
     pub(crate) dog: Option<crate::dog::Look>,
+    /// The colours of a house cat.
+    pub(crate) fur: Option<crate::house_coat::Fur>,
     /// What it wears if it is a farm animal or kin of one.
     pub(crate) stock: Option<Coat>,
     /// Its size beside the plan's sheet.
     pub size: f32,
+    /// How far its skin lies under the outline it was drawn to, in metres: see
+    /// `Plan::undress`.
+    pub(crate) deep: f32,
     pub(crate) tint: f32,
 }
 
@@ -33,6 +38,17 @@ pub(crate) struct Spot {
     /// Length of the hair, in metres. Nose and hooves have none.
     pub hair: f32,
     pub rough: f32,
+}
+
+impl Spot {
+    /// Part of the way to another.
+    pub(crate) fn toward(self, b: Self, t: f32) -> Self {
+        Self {
+            colour: self.colour.lerp(b.colour, t),
+            hair: self.hair + (b.hair - self.hair) * t,
+            rough: self.rough + (b.rough - self.rough) * t,
+        }
+    }
 }
 
 pub(crate) fn smooth(a: f32, b: f32, x: f32) -> f32 {
@@ -69,9 +85,11 @@ impl Skin {
             winter: 0.0,
             horse: None,
             wild: None,
+            fur: None,
             dog: None,
             stock: None,
             size: 1.0,
+            deep: 0.0,
             tint: dice(seed, 4),
         }
     }

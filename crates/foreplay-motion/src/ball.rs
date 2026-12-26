@@ -94,6 +94,11 @@ impl Touch {
     }
 
     #[must_use]
+    pub fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    #[must_use]
     pub fn is_empty(self) -> bool {
         self.0 == 0
     }

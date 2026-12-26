@@ -3,10 +3,12 @@
 //! `-under`, `-crawl`, `-swim` and `-jet`; `-marks` and `-like` for
 //! `tools/lay_over.py`.
 
-use crate::decapod::{ARMOUR, Home, Like, Shot, flesh, high, stage};
+use crate::decapod::{Home, LIVING, Like, Shot, flesh, high, stage};
 use crate::eye;
+use crate::living;
 use crate::trace::Tri;
 use bevy_math::{Quat, Vec3, vec3};
+use foreplay_fauna::dye;
 use foreplay_fauna::octopus::{HEAD, MANTLE, Octopus, Plan, SIPHON, TIP};
 use foreplay_motion::animal::Ask;
 
@@ -68,7 +70,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         live.step(1.0 / 60.0, ask, floor);
     }
     // The still ones as they were laid over photographs, the others as they go.
-    let now = if matches!(view, "crawl" | "swim" | "jet") {
+    let mut now = if matches!(view, "crawl" | "swim" | "jet") {
         grown.now(&live)
     } else {
         let aim =
@@ -79,6 +81,13 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         now.pose.joints[SIPHON].1 += head * vec3(dial("PUSH", 0.0), dial("LIFT", 0.0), 0.0);
         now
     };
+    if let Some(l) = &like {
+        for a in 0..8 {
+            if let Some((from, path, roll)) = l.arm(a) {
+                grown.lay(&mut now, a, from, &path, roll);
+            }
+        }
+    }
     let all = grown.posed(&now);
     let joint = |j: usize| now.pose.joints[j];
     let put = |j: usize, p: Vec3| {
@@ -128,14 +137,19 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         .map(|e| e.indices.start)
         .min()
         .unwrap_or(usize::MAX);
-    for f in grown.body.indices[..balls].chunks_exact(3) {
+    let faces = &grown.body.indices[..balls.min(grown.body.indices.len())];
+    for (t, f) in faces.chunks_exact(3).enumerate() {
         tris.push(Tri {
-            c: [0, 1, 2].map(|i| {
-                let i = f[i] as usize;
-                let (v, (p, n)) = (&grown.body.vertices[i], all[i]);
-                flesh(lay(p * 1000.0) * k, turn(n), v.colour, [v.rough, 0.10])
+            c: [0, 1, 2].map(|c| {
+                let (p, n) = all[f[c] as usize];
+                flesh(
+                    lay(p * 1000.0) * k,
+                    turn(n),
+                    living::number(t),
+                    living::CORNERS[c],
+                )
             }),
-            kind: ARMOUR,
+            kind: LIVING,
         });
     }
     for e in &grown.body.eyes {
@@ -165,7 +179,13 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         "crawl" | "swim" | "jet" => (vec3(1.6, 0.95, 2.4), mid, 0.62),
         _ => (vec3(1.7, 0.95, 1.7), mid - vec3(0.0, 0.05, 0.0), 0.40),
     };
+    // No cells of dye where it is white.
+    let verts = &grown.body.vertices;
+    let living = living::skin(verts, faces, &dye::BRICK, living::mood(), 1.75, |i| {
+        [((0.66 - verts[i].colour.x) * 6.0).clamp(0.0, 1.0), 1.0, 0.0, 0.0]
+    });
     let shot = Shot {
+        skin: Some(&living),
         home,
         k,
         from,

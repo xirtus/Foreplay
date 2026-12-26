@@ -750,18 +750,109 @@ fn capture_flock(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Box<d
     Ok(())
 }
 
+/// The place from where an animal at `at` is seen best, close to the side of its face.
+fn seen_best(wild: &wildlife::Wildlife, at: Vec3, yaw: f32, far: f32) -> Vec3 {
+    let sides = [1.1f32, 0.8, 1.4, -1.1, -0.8, -1.4, 0.5, -0.5, 1.9, -1.9];
+    let eyes = sides.map(|a| {
+        let side = Vec3::new((yaw + a).sin(), 0.0, (yaw + a).cos());
+        let eye = at + side * far;
+        let low = road::ground_height(eye.x, eye.z) + 0.28 * far;
+        eye.with_y(low.max(at.y + (0.2 * far).min(0.4)))
+    });
+    let hides = |e: &Vec3| wild.hides(*e, at + Vec3::Y * 0.12 * far);
+    let best = eyes.into_iter().min_by(|a, b| hides(a).total_cmp(&hides(b)));
+    best.unwrap_or(eyes[0])
+}
+
+/// A cat's hunt as pictures for a film, 24 a second, in three shots: its rush, its
+/// leap and the fall; how it holds on; how it eats.
+fn film_hunt(
+    wild: &mut wildlife::Wildlife,
+    graphics: &mut graphics::Graphics,
+    [hunter, prey]: [foreplay_eris::living::life::Species; 2],
+    far: f32,
+    output: &Path,
+) -> Result<(), Box<dyn Error>> {
+    use foreplay_eris::living::stalk::Move;
+    const STEP: f32 = 1.0 / 24.0;
+    std::fs::create_dir_all(output)?;
+    if !wild.hunt(hunter, prey) {
+        return Err("no such hunt".into());
+    }
+    // Which shot it is, how many pictures it has, where the camera stands and looks.
+    let (mut shot, mut taken, mut count) = (0, 0, 0);
+    let mut view: Option<View> = None;
+    for _ in 0..24_000 {
+        wild.frame(STEP, None);
+        let caught = wild.catch(hunter);
+        let now = match (caught, wild.stalker(hunter)) {
+            (Some((_, _, true)), _) => 4,
+            (Some(_), _) if wild.drags(hunter) => 3,
+            // It kicks in bursts: not while it lies still between two of them.
+            (Some((_, [_, down], _)), _) if down > 7.3 => 2,
+            (Some((_, [_, down], _)), _) if down > 3.0 => 0,
+            (Some(_), _) | (_, Some((_, Move::Rush, _))) => 1,
+            _ => 0,
+        };
+        let ends = [0, 400, 100, 260, 220];
+        if now > shot {
+            (shot, taken, view) = (now, 0, None);
+        }
+        if now == 0 || now < shot || taken >= ends[shot] {
+            if shot == 4 {
+                break;
+            }
+            continue;
+        }
+        let who = caught.map(|c| c.0).or(wild.stalker(hunter).map(|s| s.0));
+        let Some([k, i]) = who else { continue };
+        let (h, d) = (wild.herd().nth(k), wild.herd().nth(i));
+        let (Some(h), Some(d)) = (h, d) else { continue };
+        let looks = d.0.lerp(h.0, 0.4) + Vec3::Y * 0.12 * far;
+        let shown = view.get_or_insert_with(|| {
+            // The rush from the cat's side of its prey, which hides the cat otherwise.
+            let back = h.0 - d.0;
+            let yaw = [d.1, back.x.atan2(back.z), h.1 + 1.2, h.1 + 1.6, h.1][shot];
+            let far = far * [1.0, 0.85, 0.7, 0.8, 0.8][shot];
+            View { eye: seen_best(wild, d.0, yaw, far), target: looks, fov: 40.0 }
+        });
+        shown.target = shown.target.lerp(looks, 0.12);
+        // The camera comes along when they get away from it.
+        let away = shown.target - shown.eye;
+        let much = away.with_y(0.0).length() - 1.1 * far;
+        if much > 0.0 {
+            shown.eye += away.with_y(0.0).normalize_or_zero() * much;
+            let low = road::ground_height(shown.eye.x, shown.eye.z) + 0.25 * far;
+            shown.eye.y += 0.1 * (low.max(shown.eye.y) - shown.eye.y);
+        }
+        let view = View { eye: shown.eye, target: shown.target, fov: shown.fov };
+        // A film that was stopped goes on where it was.
+        let name = output.join(format!("{count:04}.png"));
+        if !name.exists() {
+            graphics.pose_wildlife(&wild.poses());
+            graphics.capture(view, count as f32 * STEP)?.save(name)?;
+        }
+        (taken, count) = (taken + 1, count + 1);
+    }
+    println!("{}: {count} pictures", output.display());
+    Ok(())
+}
+
 /// The animals at what they do, each picture once one of them does it. Then a deer
 /// that runs from somebody, and what the hunters get. With names in `only`, just the
 /// pictures whose names begin so.
 fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Box<dyn Error>> {
     use foreplay_eris::living::life::Species;
+    use foreplay_eris::living::stalk::Move;
     use wildlife::Doing;
     let wants = |name: &str| only.is_empty() || only.iter().any(|o| o.to_str().is_some_and(|o| name.starts_with(o)));
     std::fs::create_dir_all(output)?;
     let world = World::build()?;
     let mut wild = wildlife::Wildlife::new(&world)?;
     wild.arrive(&wildlife::Wildlife::grow()?);
-    let mut graphics = graphics::Graphics::offscreen(&world, 960, 600)?;
+    let size = std::env::var("RAINLINE_WILDLIFE_SIZE").unwrap_or_else(|_| "960x600".into());
+    let (wide, high) = size.split_once('x').ok_or("a size is like 960x600")?;
+    let mut graphics = graphics::Graphics::offscreen(&world, wide.parse()?, high.parse()?)?;
     graphics.set_wildlife(&wild.meshes, wild.bones(), wild.herd().count());
     // The condors, from the air beside one.
     for _ in 0..400 {
@@ -849,20 +940,21 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
         let image = graphics.capture(view, 0.0)?;
         image.save(output.join(format!("{name}.png")))?;
     }
+    for (hunter, prey, far, name) in [
+        (Species::Puma, Species::Deer, 4.6, "film-puma-deer"),
+        (Species::Puma, Species::Elk, 5.5, "film-puma-elk"),
+        (Species::Lynx, Species::Rabbit, 2.8, "film-lynx-hare"),
+        (Species::Bobcat, Species::Rabbit, 2.4, "film-bobcat-hare"),
+    ] {
+        // Only when asked for: hundreds of pictures.
+        if !only.is_empty() && wants(name) {
+            film_hunt(&mut wild, &mut graphics, [hunter, prey], far, &output.join(name))?;
+        }
+    }
     let mut time = 0.0;
     let mut shoot = |wild: &wildlife::Wildlife, i: usize, far: f32, name: &str, time: f32| {
         let (at, yaw, doing, who) = wild.herd().nth(i).ok_or("no such animal")?;
-        // From where it is seen best, close to the side of its face.
-        let sides = [1.1f32, 0.8, 1.4, -1.1, -0.8, -1.4, 0.5, -0.5, 1.9, -1.9];
-        let eyes = sides.map(|a| {
-            let side = Vec3::new((yaw + a).sin(), 0.0, (yaw + a).cos());
-            let eye = at + side * far;
-            let low = road::ground_height(eye.x, eye.z) + 0.28 * far;
-            eye.with_y(low.max(at.y + (0.2 * far).min(0.4)))
-        });
-        let hides = |e: &Vec3| wild.hides(*e, at + Vec3::Y * 0.12 * far);
-        let best = eyes.into_iter().min_by(|a, b| hides(a).total_cmp(&hides(b)));
-        let eye = best.unwrap_or(eyes[0]);
+        let eye = seen_best(wild, at, yaw, far);
         graphics.pose_wildlife(&wild.poses());
         let target = at + Vec3::Y * 0.12 * far;
         println!("{name}: {who:?} {i} {doing:?} at {at:.1} after {time:.0} s");
@@ -939,6 +1031,8 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
         (Species::Coyote, Species::Rabbit, 2.5, "hunt-coyote-hare"),
         (Species::Fox, Species::Rabbit, 2.1, "hunt-fox-hare"),
         (Species::Bobcat, Species::Squirrel, 2.0, "hunt-bobcat-squirrel"),
+        (Species::Bobcat, Species::Rabbit, 2.4, "hunt-bobcat-hare"),
+        (Species::Lynx, Species::Rabbit, 2.8, "hunt-lynx-hare"),
         (Species::Eagle, Species::Rabbit, 4.0, "hunt-eagle-hare"),
     ] {
         if !wants(name) {
@@ -960,10 +1054,56 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
         let mut shots = 0;
         // A bird comes from above the picture.
         let close = if hunter == Species::Eagle { [3.0, 1.6] } else { [7.0, 2.5] };
-        for n in 0..1200 {
+        // A cat takes its time: four minutes and more.
+        let (mut crept, mut waited, mut leapt, mut whom) = (0, 0, 0, None);
+        let mut held = 0;
+        for n in 0..12_000 {
             wild.frame(0.05, None);
             time += 0.05;
-            if let Some(i) = dead(&wild) {
+            // Then how it holds on, brings it down and eats.
+            if let Some(([k, i], [since, down], eats)) = wild.catch(hunter) {
+                whom = None;
+                let parts = [(since, 0.05), (since, 0.3), (since, 0.7), (down, 0.4), (down, 1.5), (down, 20.0)];
+                if let Some((t, from)) = parts.get(held) {
+                    if t >= from {
+                        held += 1;
+                        shoot(&wild, i, far, &format!("{name}-held-{held}"), time)?;
+                    }
+                }
+                if eats {
+                    for _ in 0..60 {
+                        wild.frame(0.05, None);
+                    }
+                    shoot(&wild, k, far, &format!("{name}-eats"), time)?;
+                    break;
+                }
+                continue;
+            }
+            // What it does step by step, and its leap from take-off to landing.
+            if let Some(([k, i], now, leap)) = wild.stalker(hunter) {
+                whom = Some(i);
+                let part = match (now, leap) {
+                    (_, Some(t)) if t >= [0.15, 0.35, 0.55, 0.80, 9.0][leapt] => {
+                        leapt += 1;
+                        Some(format!("{name}-leap-{leapt}"))
+                    }
+                    (Move::Creep, _) => {
+                        crept += 1;
+                        (crept == 60).then(|| format!("{name}-creep"))
+                    }
+                    (Move::Wait, _) => {
+                        waited += 1;
+                        (waited == 25).then(|| format!("{name}-wait"))
+                    }
+                    _ => None,
+                };
+                if let Some(part) = part {
+                    shoot(&wild, k, far, &part, time)?;
+                }
+            }
+            // Others hunt too: the one that a cat was after counts.
+            let fell = |i: &usize| wild.herd().nth(*i).is_some_and(|d| d.2 == Doing::Dead);
+            if let Some(i) = whom.filter(fell).or_else(|| dead(&wild).filter(|_| whom.is_none())) {
                 for _ in 0..120 {
                     wild.frame(0.05, None);
                 }
@@ -972,7 +1112,8 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
             }
             let after = wild.herd().position(|d| d.3 == hunter && d.2 == Doing::Chasing);
             // The bird from beside its way down, and the four-legged from theirs.
-            if let Some(near) = wild.chased(prey)
+            if whom.is_none()
+                && let Some(near) = wild.chased(prey)
                 && (near < close[0] && shots == 0 || near < close[1] && shots == 1)
             {
                 shots += 1;
@@ -984,7 +1125,7 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
                     shoot(&wild, i, far, &format!("{name}-{shots}"), time)?;
                 }
             }
-            if n == 1199 {
+            if n == 11_999 {
                 println!("{name}: not caught");
             }
         }

@@ -2272,7 +2272,7 @@ var<workgroup> wg_planes: array<vec4<f32>, 6>;
 
 fn normalize_plane(p: vec4<f32>) -> vec4<f32> {
     let len = length(p.xyz);
-    return select(vec4<f32>(0.0, 1.0, 0.0, 0.0), p / len, len > 1e-8);
+    return select(vec4<f32>(0.0, 0.0, 0.0, 1.0), p / len, len > 1e-8);
 }
 
 fn extract_frustum_planes(vp: mat4x4<f32>) -> array<vec4<f32>, 6> {
@@ -2604,7 +2604,7 @@ fn normalize_plane_cpu(p: [f32; 4]) -> [f32; 4] {
     if len > 1e-8 {
         [p[0] / len, p[1] / len, p[2] / len, p[3] / len]
     } else {
-        [0.0, 1.0, 0.0, 0.0]
+        [0.0, 0.0, 0.0, 1.0]
     }
 }
 

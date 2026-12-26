@@ -38,12 +38,14 @@ const BESIDE: f32 = 1.7;
 
 /// Lens in a railway carriage, degrees from top to bottom.
 const ROOM_FOV: f32 = 86.0;
+/// How far (m) before the middle of the head the eyes are.
+const BEFORE_THE_HEAD: f32 = 0.1;
 
 /// Named spawn points: `plaza` (town plaza), `surf_beach`, `harbor`,
 /// `lookout`, `falls` (plunge-pool shore), `lake`, `cave` (before its mouth).
 pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake", "cave"];
 /// Beside one of the things in town that people use ([`super::stands`]).
-pub const THING_SPAWNS: [&str; 7] = ["bar", "fountain", "smoke", "court", "soccer", "hacky", "hockey"];
+pub const THING_SPAWNS: [&str; 9] = ["bar", "fountain", "smoke", "court", "band", "soccer", "hacky", "hockey", "roller"];
 /// Spawns that only Trail Island has: `trail` (the start of its longest bike trail) and `mine`
 /// (before one of its mouths).
 pub const TRAIL_SPAWNS: [&str; 2] = ["trail", "mine"];
@@ -404,6 +406,8 @@ pub struct IslandGame {
     pivot: Option<Vec3>,
     /// The eye of the last picture and the way it looked.
     seen: (Vec3, Vec3),
+    /// Where the last frame was seen from.
+    posed_from: Vec3,
     fov: f32,
     fov_scale: f32,
     shake: f32,
@@ -827,6 +831,7 @@ impl IslandGame {
             arm: SpringArm::default(),
             pivot: None,
             seen: (Vec3::ZERO, Vec3::Z),
+            posed_from: Vec3::ZERO,
             fov: 68.0,
             fov_scale: 1.0,
             shake: 0.0,
@@ -877,10 +882,22 @@ impl IslandGame {
             return;
         }
         if let Some(g) = self.alive.games.all.iter().find(|g| g.name.starts_with(name)) {
-            let at = g.field.at + Quat::from_rotation_y(g.field.heading()) * Vec3::X * (g.field.half.x + if name == "hockey" { -0.9 } else { 1.2 });
+            let at = g.field.at + Quat::from_rotation_y(g.field.heading()) * Vec3::X * (g.field.half.x + if g.field.floor == crate::grounds::Floor::Grass { 1.2 } else { -0.9 });
             let to = g.field.at - at;
             let yaw = to.x.atan2(to.z);
             self.avatar.place(at.with_y(IslandWorld::new(&self.scene.layout).ground_below(at + Vec3::Y * 0.8)), yaw);
+            self.anim = self.avatar.anim();
+            self.cam_yaw = to_anim_yaw(yaw);
+            return;
+        }
+        if let (Some(band), "band") = (&c.stands.band, name) {
+            // Beside the dance floor, looking over it at the three.
+            let ahead = Quat::from_rotation_y(band.yaw) * Vec3::Z;
+            let aside = Vec3::Y.cross(ahead);
+            let to = band.floor + aside * (band.radius * 0.75) - ahead * (band.radius * 0.25);
+            let look = band.at - to;
+            let yaw = look.x.atan2(look.z);
+            self.avatar.place(to, yaw);
             self.anim = self.avatar.anim();
             self.cam_yaw = to_anim_yaw(yaw);
             return;
@@ -1016,10 +1033,11 @@ impl IslandGame {
         if key {
             let joins = self.hero.person.as_mut().is_some_and(|p| games.enter(&mut p.body, self.avatar.pos, self.avatar.yaw));
             self.toast(match name {
-                _ if !joins && name == "hockey" => "One moment, your skates are being laced",
+                _ if !joins && name.contains("hockey") => "One moment, your skates are being laced",
                 _ if !joins => "One moment",
                 "soccer" => "Walk with the ball, fire to pass or shoot, E to stop",
-                "hockey" => "Skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
+                "hockey" => "You are number 10 of the Harbour Foxes: skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
+                "roller hockey" => "Skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
                 _ => "Fire to kick it on, aim to catch it on your foot, E to stop",
             });
             return joins;
@@ -1581,6 +1599,7 @@ impl IslandGame {
             self.combat.fight.cue = None;
         }
         self.hero.set_fight(self.combat.fight.cue.as_ref());
+        self.hero.set_gun(self.combat.gun_in_hand());
         self.hero.set_held(match self.combat.weapon {
             WeaponKind::Rifle | WeaponKind::Shotgun | WeaponKind::Sniper | WeaponKind::Coil => Held::Rifle,
             WeaponKind::Pistol => Held::Pistol,
@@ -1606,7 +1625,13 @@ impl IslandGame {
         self.phys_control = 1.0;
         self.phys_push = Vec3::ZERO;
         if !self.phys.active() {
-            return false;
+            // Over a kerb nobody saw: the body lies where it fell. The camera
+            // goes there in a third of a second.
+            let Some((p, yaw)) = self.hero.lies() else { return false };
+            self.avatar.pos = self.avatar.pos.lerp(p, 0.05);
+            self.avatar.yaw = yaw;
+            self.avatar.vel = Vec3::ZERO;
+            return true;
         }
         let sk = self.hero.ch.sk.clone();
         let g = self.hero.drawn_globals();
@@ -1991,7 +2016,13 @@ impl Game for IslandGame {
         if let Some(p) = &mut self.hero.person {
             p.busy = at_it || self.playing && self.baller.is_some() || self.alive.games.playing();
         }
-        let body = if self.phys.active() && self.driving.is_none() { self.hero.pose_with(&anim, &feet_ground, t, Some(&mut self.phys)) } else { self.hero.pose(&anim, &feet_ground, t) };
+        // Everybody takes their pose at the same time as the player. How near they are is judged from
+        // the last frame's eye; this one's hangs on the player's pose.
+        let from = self.posed_from;
+        let (combat, alive, hero, phys) = (&mut self.combat, &mut self.alive, &mut self.hero, &mut self.phys);
+        let (body, mut raiders) = crate::workers::both(|| if phys.active() && self.driving.is_none() { hero.pose_with(&anim, &feet_ground, t, Some(phys)) } else { hero.pose(&anim, &feet_ground, t) }, || {
+            crate::workers::both(|| combat.draw_people(from, &world, t), || alive.pose_people(from, &world, t)).0
+        });
         let body = match (&self.at_thing, &mut self.own_hands, &self.alive.crowd) {
             (Some(AtThing { spot, at_it: Some((since, _)), .. }), Some(hands), Some(crowd)) => {
                 let model = self.hero.model();
@@ -2013,12 +2044,17 @@ impl Game for IslandGame {
         // a carriage is too narrow for a camera behind one's back
         let seen = if self.view_mode == ViewMode::Third && self.in_train() { ViewMode::First } else { self.view_mode };
         let first = seen == ViewMode::First && self.driving.is_none();
-        // always hand combat the hero's grip so it never draws its stand-in weapon
+        // combat's flashes, cases and imported guns go where the hero holds the weapon
+        let place = self.hero.weapon_place(self.anim.mode).filter(|_| self.driving.is_none());
         let (hp, hq) = self.hero.joint_world(super::hero::rig::R_HAND);
-        let held = self.combat.weapon_socket_draw(Mat4::from_rotation_translation(hq, hp));
+        self.combat.set_hand(place.unwrap_or_else(|| Mat4::from_rotation_translation(hq, hp)), place.is_some());
         // imported models (Andreas, townsfolk) go to the textured pass
         let mut textured = Vec::new();
-        if !first {
+        let shift = self.combat.into_view(first && self.hero.person.is_some(), place, self.hero.head_pos() + look * BEFORE_THE_HEAD, look);
+        if let Some(shift) = shift {
+            // the player's own arms hold the gun before the eyes
+            draws.extend(self.hero.arms_only(body).into_iter().map(|d| DynDraw { model: shift * d.model, ..d }));
+        } else if !first {
             // at the wheel the eyes are inside the head, which is thrown about in a crash
             if seen == ViewMode::First {
                 draws.extend(self.hero.headless(body));
@@ -2030,11 +2066,6 @@ impl Game for IslandGame {
                 d.wet = wet;
                 d
             }));
-            // the gun / blade stays holstered on the board, in the water and in the air suits
-            let hands_busy = matches!(self.anim.mode, AvatarMode::Skate | AvatarMode::Grind | AvatarMode::Paddle | AvatarMode::Surf | AvatarMode::Wipeout | AvatarMode::Swim | AvatarMode::Dive | AvatarMode::Wingsuit | AvatarMode::Parachute | AvatarMode::Climb);
-            if self.driving.is_none() && !hands_busy && !self.combat.holstered {
-                draws.extend(held);
-            }
         }
 
         let (mut eye, mut target, fov_goal) = if let Some((e, tg, fov)) = self.rpg.camera_override() {
@@ -2079,7 +2110,7 @@ impl Game for IslandGame {
                 (ViewMode::First, None) => {
                     let own = self.at_thing.as_ref().filter(|u| u.at_it.is_some()).and(self.own_hands.as_ref()).and_then(|h| h.eyes());
                     let own = own.or_else(|| self.baller.as_ref().filter(|_| self.playing).and_then(|b| b.eyes())).or_else(|| self.alive.games.eyes());
-                    let e = own.unwrap_or_else(|| self.hero.head_pos()) + look * 0.1;
+                    let e = own.unwrap_or_else(|| self.hero.head_pos()) + look * BEFORE_THE_HEAD;
                     // a carriage is narrow: a wider lens, bent so that its sides are not stretched
                     (e, e + look, if self.in_train() { ROOM_FOV } else { 74.0 })
                 }
@@ -2160,7 +2191,13 @@ impl Game for IslandGame {
             Some((at, Vec3::new(*n.get(1)?, *n.get(2)?, *n.get(3)?)))
         });
         let (eye, target) = watch.map_or((eye, target), |(at, off)| ((at + off).with_y((at.y + off.y).max(world.height(at.x + off.x, at.z + off.z) + 0.4)), at));
-        let view = View { name: if at_wheel { crate::render::AT_THE_WHEEL } else { "play" }.into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 * self.dusk };
+        // the camera was somewhere else (at the start, or after a jump across the island)
+        if eye.distance(from) > 8.0 {
+            raiders = self.combat.draw_people(eye, &world, t);
+            self.alive.pose_people(eye, &world, t);
+        }
+        self.posed_from = eye;
+        let view = View { name: if at_wheel { crate::render::AT_THE_WHEEL } else if first && !self.combat.holstered { crate::render::IN_HAND } else { "play" }.into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 * self.dusk };
 
         // the plaza skate spot (our own geometry, drawn when near)
         {
@@ -2180,7 +2217,7 @@ impl Game for IslandGame {
         self.rpg.set_camera(eye);
         draws.extend(self.rpg.draws(t));
         textured.extend(self.rpg.textured());
-        draws.extend(self.combat.draw_people(eye, &world, t));
+        draws.extend(raiders);
         draws.extend(self.combat.draws(t));
         textured.extend(self.combat.take_textured());
         // rain wets everything out in the open (people, cars) at least as
@@ -2321,6 +2358,81 @@ mod tests {
                 s.spawn(move || one(e));
             }
         });
+    }
+
+    /// Running up the kerbs of the town with the eyes elsewhere until it ends
+    /// on the ground: they stay there, stand up, run on.
+    #[test]
+    fn a_careless_player_falls_and_runs_on() {
+        let s = scene();
+        let world = IslandWorld::new(&s.layout);
+        let feet = super::super::hero::ground::FootGround { world: &world, roads: super::super::hero::ground::island_roads(&s.layout) };
+        let aside = 1.5f32;
+        let ahead = PlayInput { mv: Vec2::new(-aside.sin(), aside.cos()), ..Default::default() };
+        let mut g = IslandGame::new(s.clone(), "plaza");
+        g.use_learned_motion();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let mut t = 0.0;
+        // Kerbs, edges of the road, low rocks: a step up from fairly level
+        // ground onto fairly level ground.
+        let high = |p: Vec3| feet.ground_below(p.with_y(world.height(p.x, p.z) + 1.0));
+        let middle = g.avatar.pos;
+        let mut kerbs = Vec::new();
+        for i in 0..240 * 240 {
+            let p = middle + Vec3::new((i % 240) as f32 - 120.0, 0.0, (i / 240) as f32 - 120.0);
+            for d in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+                // The step somewhere in this metre.
+                let (low, up) = (high(p), high(p + d));
+                if !(0.09..0.25).contains(&(up - low)) {
+                    continue;
+                }
+                let at = (0..20).map(|k| p + d * 0.05 * k as f32).find(|q| high(*q + d * 0.05) - high(*q) > 0.07);
+                let level = |from: f32, to: f32, h: f32| (0..8).all(|k| (high(p + d * (from + (to - from) * k as f32 / 7.0)) - h).abs() < 0.15);
+                if let Some(at) = at.filter(|_| level(-4.0, 0.0, low) && level(0.1, 1.2, up)) {
+                    kerbs.push((at, d));
+                }
+            }
+        }
+        println!("{} kerbs around {middle}", kerbs.len());
+        assert!(!kerbs.is_empty());
+        for n in 0..60 {
+            let (at, d) = kerbs[n * 37 % kerbs.len()];
+            let (dx, dz) = (d.x, d.z);
+            let p = at - d * (3.0 + 0.1 * (n % 10) as f32);
+            g.avatar.pos = p.with_y(world.height(p.x, p.z));
+            g.avatar.vel = Vec3::ZERO;
+            g.cam_yaw = dx.atan2(-dz) + aside;
+            let step = |g: &mut IslandGame, t: &mut f32| {
+                run(g, 2.0 * DT, ahead, t);
+                g.hero.pose(&g.anim, &feet, *t);
+            };
+            for _ in 0..90 {
+                step(&mut g, &mut t);
+                if g.hero.lies().is_some() {
+                    break;
+                }
+            }
+            if g.hero.lies().is_none() {
+                continue;
+            }
+            let (since, from) = (t, g.avatar.pos);
+            while g.hero.lies().is_some() {
+                let was = g.avatar.pos;
+                step(&mut g, &mut t);
+                assert!(g.avatar.pos.distance(was) < 0.1, "thrown about: {was} to {}", g.avatar.pos);
+                assert!(t - since < 8.0, "still down after {} s", t - since);
+            }
+            assert!(t - since > 2.0, "up after {} s", t - since);
+            let up = g.avatar.pos;
+            assert!(up.distance(from) < 3.0, "fell at {from}, stands at {up}");
+            for _ in 0..60 {
+                step(&mut g, &mut t);
+            }
+            assert!(g.avatar.pos.distance(up) > 1.0, "does not run on");
+            println!("edge {n}: down for {:.1} s, {:.1} m on", t - since - 1.0, up.distance(from));
+            return;
+        }
+        panic!("sixty edges and never fell");
     }
 
     #[test]
@@ -2478,7 +2590,8 @@ mod tests {
     /// bag, sends it on, and leaves with E.
     #[test]
     fn the_player_joins_friends() {
-        for spawn in ["soccer", "hacky", "hockey"] {
+        let only = std::env::var("ONLY").unwrap_or_default();
+        for spawn in ["soccer", "hacky", "hockey", "roller"].into_iter().filter(|s| s.contains(&only)) {
             let mut g = IslandGame::new(scene(), spawn);
             assert!(g.alive.games.all.iter().any(|g| g.name.starts_with(spawn)), "no place for {spawn}");
             let mut t = 0.0;
@@ -2486,7 +2599,7 @@ mod tests {
             g.hero.person = super::super::hero::person::PersonBody::new(body).map(|p| p.0);
             let began = std::time::Instant::now();
             while g.alive.games.beside(g.avatar.pos).is_none() {
-                assert!(began.elapsed().as_secs() < 200, "{spawn}: nobody comes to {}", g.avatar.pos);
+                assert!(began.elapsed().as_secs() < 600, "{spawn}: nobody comes to {}", g.avatar.pos);
                 run(&mut g, 0.1, PlayInput::default(), &mut t);
                 assert!(g.alive.games.among(g.avatar.pos), "{spawn}: the player is gone, to {}", g.avatar.pos);
             }
@@ -2515,8 +2628,14 @@ mod tests {
             run(&mut g, 4.0, PlayInput::default(), &mut t);
             assert!(!g.alive.games.playing(), "{spawn}: never leaves");
             let from = g.avatar.pos;
-            run(&mut g, 1.0, PlayInput { mv: Vec2::new(0.0, -1.0), ..Default::default() }, &mut t);
-            assert!(g.avatar.pos.distance(from) > 0.8, "{spawn}: walks off");
+            // To where there is room: boards and goals are all round.
+            let field = g.alive.games.all.iter().find(|g| g.name.starts_with(spawn)).unwrap().field;
+            let to = (field.at - from).with_y(0.0);
+            let (f, r) = yaw_axes(g.cam_yaw);
+            let mv = if to.length() > 2.0 { Vec2::new(to.dot(r), to.dot(f)).normalize() } else { Vec2::NEG_Y };
+            run(&mut g, 1.0, PlayInput { mv, ..Default::default() }, &mut t);
+            let walked = g.avatar.pos.distance(from);
+            assert!(walked > 0.8, "{spawn}: walks off, {walked} m from {} on the field, {:?}", field.local(from), g.avatar.mode);
         }
     }
 

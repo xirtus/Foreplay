@@ -1,9 +1,9 @@
 use bevy_math::{Quat, Vec2, Vec3, vec3};
-use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Plan, Pose, Walker, bone};
+use foreplay_fauna::{Body, Breed, Effort, Head, Intent, Part, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 35] {
+fn all(seed: u64) -> [Plan; 43] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
@@ -22,7 +22,9 @@ fn all(seed: u64) -> [Plan; 35] {
         Plan::greyhound(seed),
         Plan::bulldog(seed),
         Plan::coyote(seed),
+        Plan::hyena(seed),
         Plan::fox(seed),
+        Plan::fox_cartoon(seed),
         Plan::lynx(seed),
         Plan::camel(seed),
         Plan::cow(seed),
@@ -30,14 +32,20 @@ fn all(seed: u64) -> [Plan; 35] {
         Plan::boar(seed),
         Plan::bison(seed),
         Plan::buffalo(seed),
+        Plan::wildebeest(seed),
+        Plan::gazelle(seed),
+        Plan::giraffe(seed),
         Plan::puma(seed),
         Plan::lion(seed),
         Plan::lioness(seed),
         Plan::tiger(seed),
         Plan::leopard(seed),
         Plan::bobcat(seed),
+        Plan::house_cat(&(&foreplay_fauna::house::SHORTHAIR).into(), seed),
+        Plan::house_cat(&(&foreplay_fauna::house::MAINE_COON).into(), seed),
         Plan::zebra(seed),
         Plan::hippo(seed),
+        Plan::elephant(seed),
         Plan::crocodile(seed),
         Plan::alligator(seed),
     ]
@@ -56,8 +64,9 @@ fn hills(p: Vec2) -> f32 {
 fn a_foot_on_the_ground_stays_there() {
     for plan in all(1).into_iter().chain([Plan::buck(2)]) {
         let k = pace(&plan);
-        // A hippopotamus trots with a foot down until it is fast.
-        let hoofed = plan.paws.is_none() && !plan.legs[0].sole && plan.name != "hippopotamus";
+        // A hippopotamus trots with a foot down until it is fast, and a grown
+        // giraffe gallops so.
+        let hoofed = plan.paws.is_none() && !plan.legs[0].sole && !matches!(plan.name, "hippopotamus" | "elephant" | "giraffe");
         for speed in [0.7, 1.3, 3.0, 5.5, 12.0] {
             let mut w = Walker::new(&plan, Vec3::ZERO, 0.4);
             let want = Intent {
@@ -85,7 +94,8 @@ fn a_foot_on_the_ground_stays_there() {
             if hoofed || !(1.0..=9.0).contains(&speed) {
                 assert_eq!(
                     air > 0,
-                    speed > 2.0,
+                    // An elephant never leaves the ground.
+                    speed > 2.0 && plan.name != "elephant",
                     "{air} steps of the {} in the air at {speed} m/s",
                     plan.name
                 );
@@ -213,7 +223,7 @@ fn small_animals_change_gait_sooner() {
 fn the_skin_is_closed_and_hangs_on_its_bones() {
     // The last three are laid in nets of several sizes, see below.
     let one =
-        |p: &Plan| !["hippopotamus", "Nile crocodile", "American alligator"].contains(&p.name);
+        |p: &Plan| !["hippopotamus", "elephant", "Nile crocodile", "American alligator"].contains(&p.name);
     for plan in all(2).into_iter().filter(one) {
         closed(plan);
     }
@@ -222,8 +232,9 @@ fn the_skin_is_closed_and_hangs_on_its_bones() {
 }
 
 #[test]
-fn a_hippopotamus_has_no_hole_in_its_skin() {
+fn a_hippopotamus_and_an_elephant_have_no_hole_in_their_skin() {
     held(&Plan::hippo(2), 0.03);
+    held(&Plan::elephant(2), 0.05);
 }
 
 #[test]
@@ -444,6 +455,9 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (7.8, 33.0),
         // The wolf's small cousins as the wolf.
         (8.0, 30.0),
+        // The hyena as the wolf too: no table was found.
+        (8.0, 30.0),
+        (8.0, 30.0),
         (8.0, 30.0),
         (5.0, 25.0),
         // The camel is not compared; then cow, pig, boar and the buffaloes.
@@ -453,10 +467,14 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (6.0, 20.0),
         (4.5, 13.0),
         (4.5, 13.0),
+        // No published weights found for the wildebeest and the gazelle.
+        (f32::NAN, f32::NAN),
+        (f32::NAN, f32::NAN),
     ];
     let known = all(9).into_iter().zip(published);
     let crocs = [Plan::crocodile(9), Plan::alligator(9)].map(|p| (p, (1.8, 11.0)));
-    for (plan, (heart, liver)) in known.chain(crocs).filter(|k| k.1.0.is_finite()) {
+    let elephant = [(Plan::elephant(9), (4.6, 16.0))];
+    for (plan, (heart, liver)) in known.chain(crocs).chain(elephant).filter(|k| k.1.0.is_finite()) {
         let inside = plan.innards(0.010 * plan.hip);
         for (name, share) in [("heart", heart), ("liver", liver)] {
             let organ = inside.organs.iter().find(|o| o.name == name);
@@ -663,8 +681,9 @@ fn the_body_leads_its_way() {
             plan.name
         );
         assert!(on[0].abs() < 0.03 && on[1].abs() < 0.03 && after[1].abs() < 0.03);
-        // One with hardly a neck turns nearly in one piece.
-        let ahead = if plan.name == "hippopotamus" {
+        // One with hardly a neck turns nearly in one piece, and a giraffe's long
+        // one is slow to come round.
+        let ahead = if matches!(plan.name, "hippopotamus" | "elephant" | "giraffe") {
             1.2
         } else {
             1.8
@@ -764,7 +783,7 @@ fn a_grazing_animal_crops_and_goes_on() {
 /// stays off the ground and its feet stay where they stand.
 #[test]
 fn a_cat_creeps_low_and_even() {
-    for plan in [Plan::puma(3), Plan::bobcat(3), Plan::lynx(3), Plan::lion(3)] {
+    for plan in [Plan::puma(3), Plan::bobcat(3), Plan::lynx(3), Plan::lion(3), Plan::house_cat(&(&foreplay_fauna::house::SHORTHAIR).into(), 3)] {
         let h = plan.hip;
         let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
         let hips = |w: &Walker| w.pose().joints[bone::PELVIS].1.y;
@@ -814,7 +833,8 @@ fn a_cat_leaps_where_it_means_to() {
             }
             assert!(!w.leap(w.at + Vec3::Z * 1.3 * w.spring()), "{name}: too far");
             let to = w.at + Vec3::Z * part * w.spring() + Vec3::X * 0.1 * h;
-            assert!(w.leap(to), "{name}");
+            let soon = w.lands_in(to).expect("it can");
+            assert!(w.leap(to) && w.lands_in(to).is_none(), "{name}");
             let (mut last, mut struck, mut aloft): (Option<(Vec<Vec3>, Vec<Vec3>)>, _, _) = (None, false, 0);
             for i in 0..900 {
                 let was = w.leaping();
@@ -827,6 +847,8 @@ fn a_cat_leaps_where_it_means_to() {
                 }
                 if w.strikes() && !struck {
                     struck = true;
+                    let took = (i + 1) as f32 * dt;
+                    assert!((took - soon).abs() < 0.12 * soon + 0.02, "{name}: {took} s, not {soon}");
                     let mid = 0.5 * (w.hooves()[0] + w.hooves()[1]);
                     assert!(mid.distance(to) < 0.06 * h, "{name}: lands {} beside", mid - to);
                 }
@@ -864,6 +886,340 @@ fn no_foot_snaps_as_it_stops() {
                 }
                 last = now;
             }
+        }
+    }
+}
+
+#[test]
+fn a_hunter_holds_on_and_brings_down_what_it_can() {
+    let (dt, g) = (0.004, 9.81f32);
+    for (cat, prey, falls) in [
+        (Plan::puma(3), Plan::deer(3), true),
+        (Plan::lioness(3), Plan::zebra(3), true),
+        (Plan::bobcat(3), Plan::hare(3, 0.0), true),
+        (Plan::puma(3), Plan::elk(3), false),
+    ] {
+        let name = format!("{} and {}", cat.name, prey.name);
+        let mut a = Walker::new(&cat, vec3(-3.6, 0.0, -4.8) * (cat.hip / 0.61), 0.75f32.atan2(1.0));
+        let mut b = Walker::new(&prey, Vec3::ZERO, 0.0);
+        let plans = [&cat, &prey];
+        let ends = |w: &Walker, plan: &Plan| -> Vec<Vec3> {
+            plan.bones.iter().zip(&w.pose().joints).map(|(b, (turn, at))| *at + *turn * (b.tail - b.head)).collect()
+        };
+        let mut last = [ends(&a, &cat), ends(&b, &prey)];
+        let mut speeds = plans.map(|p| vec![Vec3::ZERO; p.bones.len()]);
+        let (mut struck, mut off) = (None::<f32>, 0.0f32);
+        // When it last took another hold, and how far the head and the body of the other are flung.
+        let (mut anew, mut lay) = (0.0f32, false);
+        let (mut turned, mut went) = ([0.0f32; 2], 0.0f32);
+        for i in 0..2600 {
+            let t = i as f32 * dt;
+            let since = struck.map_or(0.0, |s| t - s);
+            let (paws, bite) = match b.upper().filter(|_| b.fallen() > 0.6) {
+                Some(up) => ([b.on(Part::Neck, up), b.on(Part::Shoulder, up)], b.on(Part::Throat, up)),
+                None => ([b.on(Part::Shoulder, -1.0), b.on(Part::Withers, 1.0)], b.on(if prey.hip > 1.6 * cat.hip { Part::Neck } else { Part::Nape }, -1.0)),
+            };
+            if struck.is_none() && a.leaping().is_none() && a.reaches_in(paws).is_some_and(|s| s < 0.62) {
+                a.leap_on(paws);
+            }
+            if a.leaping().is_some() || a.holds() && since < 6.0 {
+                a.hold(paws, bite);
+                a.beside(b.trunk_of());
+            }
+            a.step(dt, &Intent::go(if struck.is_none() { 9.0 * cat.hip.sqrt() } else { 0.0 }), |_| 0.0);
+            if a.holds() && struck.is_none() {
+                struck = Some(t);
+                assert_eq!(b.grabbed(a.at, 7.0 * cat.mass / (cat.mass + prey.mass)), falls, "{name}");
+            }
+            b.fights(1.0 - (since - 1.0) / 2.5);
+            // What stays on its feet walks off with it.
+            b.step(dt, &Intent::go(if since > 2.0 && since < 4.0 { 1.0 } else { 0.0 }), |_| 0.0);
+            if since < 1.0 && struck.is_some() {
+                let way = b.pose().joints[bone::HEAD].0 * Vec3::Z;
+                let own = b.pose().joints[bone::CHEST].0.inverse() * way;
+                turned = [turned[0].min(own.x), turned[1].max(own.x)];
+                went = went.max(b.at.with_y(0.0).length());
+            }
+            if lay != (b.fallen() > 0.6) {
+                (lay, anew) = (!lay, since);
+            }
+            let held = since > 1.5 && since - anew > 0.8 && lay == falls;
+            if a.holds() {
+                for (paw, at) in a.hooves().iter().zip(paws).filter(|_| held) {
+                    assert!(paw.distance(at) < 0.03, "{name}: a paw is {} off after {since} s", paw.distance(at));
+                }
+                // The head of one that goes down still swings: teeth need a little longer than paws.
+                if held && since - anew > 0.9 {
+                    off = off.max(a.bite_at().distance(bite));
+                }
+            }
+            for (k, w) in [&a, &b].into_iter().enumerate() {
+                let now = ends(w, plans[k]);
+                let h = plans[k].hip;
+                for (j, p) in now.iter().enumerate() {
+                    // An ear gives way.
+                    let soft = if j == bone::EAR_L || j == bone::EAR_R { 0.25 } else { 0.05 };
+                    assert!(p.y > -soft * h, "{name}: bone {j} of {k} is {} under the ground at {t}, {since}", -p.y);
+                    let v = (*p - last[k][j]) / dt;
+                    let dv = v.distance(speeds[k][j]) / (g * h).sqrt();
+                    // The hit itself, and hooves that kick the ground.
+                    let blow = struck.is_some() && since < 0.1;
+                    // Those that kick the ground, and a leg that slips in the fight.
+                    let most = if k == 1 && b.fallen() > 0.0 { 16.0 } else if k == 1 && struck.is_some() { 10.0 } else { 7.0 };
+                    assert!(i < 3 || blow || j == bone::EAR_L || j == bone::EAR_R || dv < most, "{name}: bone {j} of {k} jumps by {dv} at {t}, {since} after");
+                    speeds[k][j] = v;
+                }
+                last[k] = now;
+            }
+        }
+        assert!(struck.is_some(), "{name}: it never got there");
+        // It tears its head about and does not stay where it was.
+        if prey.hip > 0.5 {
+            assert!(turned[1] > 0.6 && turned[1] - turned[0] > 0.6, "{name}: its head only turns {turned:?}");
+            assert!(went > 0.5 * prey.hip, "{name}: it stays where it is, {went}");
+        }
+        // One that stands is hard to reach, and walks.
+        assert!(off < if falls { 0.20 } else { 0.43 } * cat.hip, "{name}: its teeth are {off} off");
+        assert_eq!(b.fallen() > 0.95, falls, "{name}");
+        assert!(!a.holds() && a.standing() == [true; 4], "{name}: it lets go and stands");
+    }
+}
+
+/// Held for a minute, on its feet or down, it tears about but in one piece: from an elk to
+/// a squirrel, at the steps a game takes.
+#[test]
+fn one_that_is_held_for_long_stays_in_one_piece() {
+    for plan in [Plan::elk(3), Plan::deer(3), Plan::hare(3, 0.0), Plan::squirrel(3)] {
+        for (dt, hard) in [(0.004, 0.1), (1.0 / 60.0, 0.1), (1.0 / 60.0, 1.0)] {
+            let name = format!("{} hit {hard} at {dt}", plan.name);
+            let g = (9.81 * plan.hip).sqrt();
+            let mut it = Walker::new(&plan, Vec3::ZERO, 0.0);
+            it.grabbed(vec3(-1.0, 0.0, 0.0), hard * g);
+            let ends = |it: &Walker| -> Vec<Vec3> {
+                let pose = it.pose();
+                plan.bones.iter().zip(&pose.joints).map(|(b, j)| j.1 + j.0 * (b.tail - b.head) - it.at).collect()
+            };
+            let (mut last, mut fast, mut far) = (ends(&it), 0.0f32, 0.0f32);
+            for _ in 0..(60.0 / dt) as usize {
+                it.fights(1.0);
+                it.step(dt, &Intent::STAND, |_| 0.0);
+                let now = ends(&it);
+                assert!(it.at.is_finite() && now.iter().all(|p| p.is_finite()), "{name}: it is nowhere");
+                for (a, b) in now.iter().zip(&last) {
+                    fast = fast.max(a.distance(*b) / dt / g);
+                    far = far.max(a.length() / plan.hip);
+                }
+                last = now;
+            }
+            println!("{name}: {fast} fast, {far} far");
+            assert!(fast > 0.3 && fast < 12.0, "{name}: it thrashes at {fast}");
+            assert!(far < 4.0, "{name}: a bone is {far} hips off");
+        }
+    }
+}
+
+#[test]
+fn a_cat_drags_its_prey_away_and_tears_at_it() {
+    let (dt, g) = (0.004, 9.81f32);
+    for (cat, prey) in [
+        (Plan::puma(3).with_jaws().with_toes(), Plan::deer(3)),
+        (Plan::lion(3).with_jaws().with_toes(), Plan::zebra(3)),
+        (Plan::lynx(3).with_jaws().with_toes(), Plan::hare(3, 0.0)),
+    ] {
+        let name = format!("{} and {}", cat.name, prey.name);
+        let h = cat.hip;
+        let mut b = Walker::new(&prey, Vec3::ZERO, 0.0);
+        assert!(b.struck(vec3(-1.0, 0.0, 0.0), 6.0), "{name}: it goes down");
+        b.fights(0.0);
+        for _ in 0..1000 {
+            b.step(dt, &Intent::STAND, |_| 0.0);
+        }
+        let up = b.upper().unwrap();
+        let ends = |w: &Walker, plan: &Plan| -> Vec<Vec3> {
+            plan.bones.iter().zip(&w.pose().joints).map(|(b, (turn, at))| *at + *turn * (b.tail - b.head)).collect()
+        };
+        for tears in [false, true] {
+            // Beside its back, or before its belly.
+            let at = b.on(if tears { Part::Belly } else { Part::Nape }, up);
+            let back = b.trunk_of().back.normalize();
+            let way = if tears { back } else { -back };
+            let mut a = Walker::new(&cat, at - way * 0.8 * h, way.x.atan2(way.z));
+            let mut last = [ends(&a, &cat), ends(&b, &prey)];
+            let mut speeds = [vec![Vec3::ZERO; cat.bones.len()], vec![Vec3::ZERO; prey.bones.len()]];
+            let from = b.at;
+            let (mut high, mut hard, mut gapes) = (0.0f32, 0.0f32, 0.0f32);
+            for i in 0..2000 {
+                let t = i as f32 * dt;
+                let nape = b.on(Part::Nape, up);
+                let drags = !tears && t > 1.6;
+                let mut want = Intent::STAND;
+                if tears {
+                    a.tears(at, Vec3::Y * 1.2 - way);
+                    let pull = a.pulls().map_or(0.0, |p| p.hard);
+                    if t > 2.0 && pull > 0.9 {
+                        a.gives();
+                        assert!(a.pulls().is_none(), "{name}: it still pulls at what came off");
+                    }
+                    (high, hard, gapes) = (if t > 1.0 { high.max(a.bite_at().y - at.y) } else { 0.0 }, hard.max(pull), gapes.max(a.gape()));
+                } else if drags {
+                    a.drags(nape);
+                    want = Intent::go(9.0);
+                } else {
+                    a.hold([b.on(Part::Neck, up), b.on(Part::Shoulder, up)], nape);
+                    a.beside(b.trunk_of());
+                }
+                a.step(dt, &want, |_| 0.0);
+                if drags {
+                    b.dragged(nape, a.bite_at(), a.trunk_of());
+                }
+                b.step(dt, &Intent::STAND, |_| 0.0);
+                if drags && t > 2.5 {
+                    let off = b.on(Part::Nape, up).distance(a.bite_at());
+                    assert!(off < 0.08 * h, "{name}: its teeth are {off} off at {t}, {} {}", b.on(Part::Nape, up), a.bite_at());
+                }
+                for (k, (w, plan)) in [(&a, &cat), (&b, &prey)].into_iter().enumerate() {
+                    let now = ends(w, plan);
+                    for (j, p) in now.iter().enumerate() {
+                        let soft = if j == bone::EAR_L || j == bone::EAR_R { 0.25 } else { 0.05 };
+                        assert!(p.y > -soft * plan.hip, "{name}: bone {j} of {k} is {} under the ground at {t}", -p.y);
+                        let v = (*p - last[k][j]) / dt;
+                        let dv = v.distance(speeds[k][j]) / (g * plan.hip).sqrt();
+                        let ear = j == bone::EAR_L || j == bone::EAR_R;
+                        assert!(t < 0.1 || ear || dv < 7.0, "{name}: bone {j} of {k} jumps by {dv} at {t}, tearing: {tears}");
+                        speeds[k][j] = v;
+                    }
+                    last[k] = now;
+                }
+            }
+            let far = b.at.distance(from);
+            println!("{name}: dragged {far:.2} m, hauls {high:.2} m up, {hard:.2} hard, jaws {gapes:.2}");
+            if tears {
+                assert!(high > 0.2 * h && hard > 0.9 && gapes > 0.4, "{name}: it hardly tears");
+            } else {
+                assert!(far > 4.0 * h, "{name}: it drags it only {far} m");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cat_with_jaws_looks_the_same_with_its_mouth_shut() {
+    let (plain, jaws) = (Plan::puma(3), Plan::puma(3).with_jaws());
+    assert!(plain.jaw().is_none() && jaws.jaw() == Some(jaws.bones.len() - 1));
+    assert!(jaws.bones[..plain.bones.len()].iter().zip(&plain.bones).all(|(a, b)| a.head == b.head));
+    assert!(Plan::deer(3).with_jaws().jaw().is_none(), "only cats have jaws yet");
+    let cell = 0.008;
+    let (one, two) = (plain.grow(cell), jaws.grow(cell));
+    let still = Walker::new(&jaws, Vec3::ZERO, 0.0).pose();
+    let (a, b) = (one.posed(&Walker::new(&plain, Vec3::ZERO, 0.0).pose()), two.posed(&still));
+    // The skin comes first, and none of it has moved.
+    let same = a.iter().zip(&b).take_while(|(a, b)| a.0.distance(b.0) < 1e-4).count();
+    assert!(same > a.len() / 2, "only {same} of {} are where they were", a.len());
+    // Its edges fit: what is on one side of the lips is on the other too.
+    assert!(two.vertices.iter().all(|v| (v.weights.iter().sum::<f32>() - 1.0).abs() < 1e-3));
+    let mut wide = Walker::new(&jaws, Vec3::ZERO, 0.0);
+    for _ in 0..200 {
+        wide.opens(0.9);
+        wide.step(0.005, &Intent::STAND, |_| 0.0);
+    }
+    assert!((wide.gape() - 0.9).abs() < 0.02);
+}
+
+/// X-rays of walking cats (Caliebe and others 1991, 10.1111/j.1460-9568.1991.tb00807.x):
+/// from the touch of the paw to the end of its stand the knuckles bend back from 240 to
+/// 300 degrees, and they let go just before it leaves the ground.
+#[test]
+fn a_walking_cat_rolls_over_its_toes() {
+    for plan in [Plan::puma(3), Plan::lion(3), Plan::leopard(3), Plan::lynx(3), Plan::wolf(3)] {
+        let (name, plan) = (plan.name, plan.with_toes());
+        let toe = |leg: usize| (0..plan.bones.len()).find(|&k| k > plan.legs[3].foot && plan.bones[k].parent == Some(plan.legs[leg].foot)).expect("it has toes");
+        let mut it = Walker::new(&plan, Vec3::ZERO, 0.0);
+        let want = Intent::go(1.7 * plan.hip);
+        let dt = 0.004;
+        for _ in 0..2000 {
+            it.step(dt, &want, |_| 0.0);
+        }
+        for leg in [0, 2] {
+            let (id, l) = (toe(leg), plan.legs[leg]);
+            let level = |v: Vec3| v.y.atan2(v.z);
+            let (mut first, mut most, mut lifts, mut fast) = (None, 0.0f32, 0.0f32, 0.0f32);
+            let mut last = it.pose().joints[id].0;
+            let mut stood = true;
+            for _ in 0..(3.0 / dt) as usize {
+                it.step(dt, &want, |_| 0.0);
+                let pose = it.pose().joints;
+                let flat = level(pose[id].0 * Vec3::Z);
+                fast = fast.max(last.angle_between(pose[id].0) / dt);
+                last = pose[id].0;
+                let on = it.standing()[leg];
+                if on {
+                    let b = plan.bones[l.cannon];
+                    let knuckles = (flat - level(pose[l.cannon].0 * (b.tail - b.head))).to_degrees().rem_euclid(360.0) + 180.0;
+                    if !stood {
+                        first = Some(knuckles);
+                    }
+                    if first.is_some() {
+                        most = most.max(knuckles);
+                        // The heel of the paw is up while the toes still lie flat.
+                        if flat.abs() < 0.1 {
+                            lifts = lifts.max(-level(pose[l.foot].0 * Vec3::Z));
+                        }
+                    }
+                }
+                stood = on;
+            }
+            let first = first.expect("it walks");
+            println!("{name}, leg {leg}: {first:.0} to {most:.0} degrees, heel up {:.0} over flat toes, {fast:.0} rad/s", lifts.to_degrees());
+            assert!(most - first > 25.0 && most < 310.0, "{name}, leg {leg}: knuckles from {first} to {most}");
+            assert!(lifts > 0.12, "{name}, leg {leg}: its toes lift with the paw");
+            assert!(fast < 22.0 * (0.85 / plan.hip).max(1.0).sqrt(), "{name}, leg {leg}: its toes snap, {fast} rad/s");
+        }
+    }
+}
+
+
+/// At the pace of a game's pictures, too, no leg is pulled longer than it is while a
+/// cat leaps on something and hangs on to it.
+#[test]
+fn a_cat_that_leaps_on_something_keeps_its_legs() {
+    for (cat, prey) in [(Plan::bobcat(3), Plan::hare(3, 0.0)), (Plan::puma(3), Plan::deer(3)), (Plan::puma(3), Plan::elk(3))] {
+        for (dt, far) in [(1.0 / 24.0, 5.0), (1.0 / 24.0, 6.3), (1.0 / 60.0, 5.4), (1.0 / 60.0, 7.0)] {
+            let mut a = Walker::new(&cat, vec3(0.6, 0.0, -0.8) * far * cat.hip / 0.61, (-0.75f32).atan2(1.0));
+            let mut b = Walker::new(&prey, Vec3::ZERO, 0.0);
+            let (mut since, mut most) = (0.0, (0.0f32, String::new()));
+            for i in 0..(9.0 / dt) as usize {
+                let paws = [b.on(Part::Shoulder, -1.0), b.on(Part::Withers, 1.0)];
+                if since == 0.0 && a.leaping().is_none() && a.reaches_in(paws).is_some_and(|s| s < 0.62) {
+                    a.leap_on(paws);
+                }
+                if a.leaping().is_some() || a.holds() {
+                    a.hold(paws, b.on(Part::Nape, -1.0));
+                    a.beside(b.trunk_of());
+                }
+                a.step(dt, &Intent::go(if since == 0.0 { 9.0 * cat.hip.sqrt() } else { 0.0 }), |_| 0.0);
+                if a.holds() {
+                    if since == 0.0 {
+                        b.grabbed(a.at, 7.0 * cat.mass / (cat.mass + prey.mass));
+                    }
+                    since += dt;
+                }
+                b.fights(1.0);
+                b.step(dt, &Intent::STAND, |_| 0.0);
+                if since == 0.0 && a.leaping().is_none() {
+                    continue;
+                }
+                let pose = a.pose();
+                for (n, leg) in cat.legs.iter().enumerate() {
+                    let long: f32 = [leg.upper, leg.lower, leg.cannon, leg.foot].iter().map(|&j| cat.bones[j].head.distance(cat.bones[j].tail)).sum();
+                    let part = a.hooves()[n].distance(pose.joints[leg.upper].1) / long;
+                    if part > most.0 {
+                        most = (part, format!("leg {n} in step {i}, {since} after, {:?}", a.leaping()));
+                    }
+                }
+            }
+            println!("{} on {} at {dt}, {far}: {most:?}", cat.name, prey.name);
+            assert!(since > 1.0, "it never got there");
+            assert!(most.0 < 1.18, "a leg of the {} is too long: {most:?}", cat.name);
         }
     }
 }

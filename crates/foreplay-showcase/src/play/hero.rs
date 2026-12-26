@@ -53,6 +53,16 @@ use rig::{Globals, Pose};
 use skin::Character;
 use std::sync::Arc;
 
+/// The gun a hero shows in the hand.
+#[derive(Clone, Debug)]
+pub enum InHand {
+    /// The carbine or the pistol.
+    Usual,
+    This(Arc<Mesh>),
+    /// Something else draws it, at [`Hero::weapon_place`].
+    Elsewhere,
+}
+
 /// A posed, skinned character with props.
 pub struct Hero {
     pub ch: Arc<Character>,
@@ -71,6 +81,7 @@ pub struct Hero {
     pub bike: Option<(foreplay_motion::riding::Perch, Mat4)>,
     last_t: f32,
     weapons: Vec<(Held, Arc<Mesh>)>,
+    gun: InHand,
     board_tier: u8,
     model: Mat4,
     globals: Globals,
@@ -142,7 +153,8 @@ impl Hero {
             rider: None,
             bike: None,
             last_t: 0.0,
-            weapons: [Held::Rifle, Held::Pistol, Held::Machete, Held::Great, Held::Dual, Held::Staff, Held::Spear, Held::Dagger, Held::Hatchet].into_iter().filter_map(|k| props::weapon(k).map(|m| (k, Arc::new(m)))).collect(),
+            weapons: [Held::Rifle, Held::Pistol, Held::Machete, Held::Great, Held::Dual, Held::Staff, Held::Spear, Held::Dagger, Held::Hatchet].into_iter().filter_map(|k| props::weapon(k).map(|m| (k, m))).collect(),
+            gun: InHand::Usual,
             board_tier: 0,
             model: Mat4::IDENTITY,
             globals,
@@ -224,6 +236,7 @@ impl Hero {
                 if let Some(mut b) = crate::play::people::GamePerson::named_in(name, crate::play::people::HAIR, |o| super::wardrobe::painted(name, o)).and_then(person::PersonBody::new) {
                     b.0.body.wrinkle(1);
                     b.0.body.skin = Some(crate::play::skin::GameSkin::new(&b.0.body.person));
+                    b.0.body.flesh = Some(crate::play::flesh::GameFlesh::new(&b.0.body.person));
                     let of = b.0.body.fitting();
                     // Without a game to see them in, nobody needs clothes.
                     if tx.send(b).is_ok() && !cfg!(test) {
@@ -267,9 +280,14 @@ impl Hero {
         &self.ch.sk
     }
 
+    /// Which gun is held as [`Held::Rifle`] or [`Held::Pistol`].
+    pub fn set_gun(&mut self, gun: InHand) {
+        self.gun = gun;
+    }
+
     /// Is this one of the weapons a hand holds?
     pub fn is_weapon(&self, mesh: &Arc<Mesh>) -> bool {
-        self.weapons.iter().any(|(_, m)| Arc::ptr_eq(m, mesh))
+        self.weapons.iter().any(|(_, m)| Arc::ptr_eq(m, mesh)) || matches!(&self.gun, InHand::This(m) if Arc::ptr_eq(m, mesh))
     }
 
     /// The torso gives to a hit: back and sideways, radians.
@@ -301,6 +319,12 @@ impl Hero {
     /// a missed step. Body, face and voice answer the same one.
     pub fn startle(&self) -> Option<foreplay_motion::reflex::Startle> {
         self.anim.learned.as_ref()?.startle()
+    }
+
+    /// Fell over their own feet (`foreplay_motion::fall`): where they are and
+    /// which way they face, until they stand again.
+    pub fn lies(&self) -> Option<(Vec3, f32)> {
+        self.anim.learned.as_ref()?.lies()
     }
 
     /// Lying or falling as `body` does; the next [`Self::pose`] gets up from it.
@@ -475,6 +499,9 @@ impl Hero {
             if let Some(s) = p.body.skin.as_mut() {
                 (s.drive, s.around) = (crate::play::skin::drive(anim), self.around);
             }
+            if let Some(f) = p.body.flesh.as_mut() {
+                f.does(anim);
+            }
             let dt = (t - self.last_t).clamp(0.0, 0.25);
             // A stumble is on the face over whatever was there.
             let calm = p.body.feels;
@@ -549,25 +576,14 @@ impl Hero {
             }
             _ => {}
         }
-        if !self.shows(a.mode) {
-            return;
-        }
-        if let Some((_, mesh)) = self.weapons.iter().find(|(k, _)| *k == self.anim.held) {
-            let model = if let Some((at, turn)) = self.person.as_ref().and_then(|p| p.thing()) {
-                self.model * Mat4::from_rotation_translation(turn, at)
-            } else {
-                let (hp, hr) = self.joint_world(rig::R_HAND);
-                match self.held_place() {
-                    Place::InHand(turn) => {
-                        let hand = hr * person::arm_rest(rig::R_HAND);
-                        Mat4::from_rotation_translation(hand * turn, hp + hand * (foreplay_motion::combat::GRIP * self.ch.sk.scale()))
-                    }
-                    Place::At(_, turn) => {
-                        let (_, mr, _) = self.model.to_scale_rotation_translation();
-                        Mat4::from_rotation_translation(mr * turn, hp + hr * (rig::arm_dir(-1.0) * 0.045 * self.ch.sk.scale()))
-                    }
-                }
-            };
+        let Some(model) = self.weapon_place(a.mode) else { return };
+        let gun = matches!(self.anim.held, Held::Rifle | Held::Pistol);
+        let mesh = match &self.gun {
+            InHand::This(m) if gun => Some(m),
+            InHand::Elsewhere if gun => None,
+            _ => self.weapons.iter().find(|(k, _)| *k == self.anim.held).map(|w| &w.1),
+        };
+        if let Some(mesh) = mesh {
             out.push(DynDraw { skin: None, mesh: mesh.clone(), model });
             if self.anim.held == Held::Dual {
                 let off_model = if let Some((at, turn)) = self.person.as_ref().and_then(|p| p.off_thing()) {
@@ -580,6 +596,28 @@ impl Hero {
                 out.push(DynDraw { skin: None, mesh: mesh.clone(), model: off_model });
             }
         }
+    }
+
+    /// Where the held weapon is in the world, if it is out: its grip frame.
+    pub fn weapon_place(&self, mode: AvatarMode) -> Option<Mat4> {
+        if !self.shows(mode) {
+            return None;
+        }
+        Some(if let Some((at, turn)) = self.person.as_ref().and_then(|p| p.thing()) {
+            self.model * Mat4::from_rotation_translation(turn, at)
+        } else {
+            let (hp, hr) = self.joint_world(rig::R_HAND);
+            match self.held_place() {
+                Place::InHand(turn) => {
+                    let hand = hr * person::arm_rest(rig::R_HAND);
+                    Mat4::from_rotation_translation(hand * turn, hp + hand * (foreplay_motion::combat::GRIP * self.ch.sk.scale()))
+                }
+                Place::At(_, turn) => {
+                    let (_, mr, _) = self.model.to_scale_rotation_translation();
+                    Mat4::from_rotation_translation(mr * turn, hp + hr * (rig::arm_dir(-1.0) * 0.045 * self.ch.sk.scale()))
+                }
+            }
+        })
     }
 
     /// Is the held weapon out while moving like this?
@@ -671,6 +709,38 @@ impl Hero {
         body
     }
 
+    /// What [`Self::pose`] gave, down to the arms from above the elbow and what they hold.
+    #[must_use]
+    pub fn arms_only(&self, mut body: Vec<DynDraw>) -> Vec<DynDraw> {
+        let Some(person) = &self.person else { return body };
+        let arms = [[rig::L_UARM, rig::L_FARM, rig::L_HAND], [rig::R_UARM, rig::R_FARM, rig::R_HAND]].map(|a| a.map(|j| self.joint_world(j).0));
+        // held still, the arm is close and its cut end would show; a swing shows more of the arm
+        let swings = self.anim.fight.as_ref().is_some_and(|f| f.on());
+        let from = if swings { 0.1 } else { 0.55 };
+        // a hand that holds nothing would only hang in the picture
+        let left = match self.anim.held {
+            Held::Machete | Held::Dagger | Held::Hatchet => false,
+            Held::Great | Held::Staff | Held::Spear => swings && self.anim.fight.as_ref().is_some_and(|f| !f.free_hands()),
+            _ => true,
+        };
+        body.retain_mut(|d| {
+            if self.is_weapon(&d.mesh) {
+                return true;
+            }
+            // face and hair go with the head
+            if d.model != self.model {
+                return false;
+            }
+            let model = d.model;
+            let m = Arc::make_mut(&mut d.mesh);
+            if !person.cut_to_arms(m, [left, true], from) {
+                cut_to_sleeves(m, model, &arms[usize::from(!left)..], from);
+            }
+            !m.indices.is_empty()
+        });
+        body
+    }
+
     /// Eye point (between the eyes) in world space, for the first-person camera.
     pub fn head_pos(&self) -> Vec3 {
         if let Some(p) = self.body_model.as_ref().and_then(|b| b.head_pos(self.model)) {
@@ -693,6 +763,57 @@ impl Hero {
     /// Joint transforms (character space) from the last pose.
     pub fn globals(&self) -> &Globals {
         &self.globals
+    }
+}
+
+/// Cuts clothes down to what is round `arms` from `from` down ([`person::down_arm`]). The front of
+/// a shirt can be as near to an arm, but does not hang together with the sleeve.
+fn cut_to_sleeves(m: &mut Mesh, model: Mat4, arms: &[[Vec3; 3]], from: f32) {
+    let on = |p: Vec3, round: f32| arms.iter().map(|a| person::down_arm(p, *a, round, 0.0)).fold(-1.0, f32::max);
+    let at: Vec<Vec3> = m.vertices.iter().map(|v| model.transform_point3(v.pos.into())).collect();
+    let near: Vec<bool> = at.iter().map(|p| on(*p, 0.13) >= from).collect();
+    m.indices = m.indices.chunks_exact(3).filter(|t| t.iter().all(|i| near[*i as usize])).flatten().copied().collect();
+    let mut piece: Vec<u32> = (0..at.len() as u32).collect();
+    fn root(piece: &mut [u32], mut i: u32) -> u32 {
+        while piece[i as usize] != i {
+            piece[i as usize] = piece[piece[i as usize] as usize];
+            i = piece[i as usize];
+        }
+        i
+    }
+    for t in m.indices.chunks_exact(3) {
+        let a = root(&mut piece, t[0]);
+        for i in &t[1..] {
+            let b = root(&mut piece, *i);
+            piece[b as usize] = a;
+        }
+    }
+    let mut sleeve = vec![false; at.len()];
+    for i in m.indices.iter().copied() {
+        let k = on(at[i as usize], 0.065);
+        if (from..0.95).contains(&k) {
+            sleeve[root(&mut piece, i) as usize] = true;
+        }
+    }
+    m.indices = m.indices.chunks_exact(3).filter(|t| sleeve[root(&mut piece, t[0]) as usize]).flatten().copied().collect();
+    // A short one ends above the elbow: before the eyes that is only a torn hem. Beside the
+    // forearm hangs the shirt too, but only a sleeve goes all the way round it.
+    let long = arms.iter().any(|[_, elbow, wrist]| {
+        let d = *wrist - *elbow;
+        let (u, v) = d.normalize_or(Vec3::Y).any_orthonormal_pair();
+        let mut round = 0u8;
+        for i in &m.indices {
+            let p = at[*i as usize] - *elbow;
+            let k = p.dot(d) / d.length_squared().max(1e-6);
+            let off = p - d * k;
+            if (0.35..0.8).contains(&k) && off.length() < 0.09 {
+                round |= 1 << ((off.dot(v).atan2(off.dot(u)) / std::f32::consts::TAU + 0.5) * 7.99) as u8;
+            }
+        }
+        round == u8::MAX
+    });
+    if !long {
+        m.indices.clear();
     }
 }
 

@@ -139,7 +139,7 @@ fn vertex_albedo(m: u32, c: [f32; 4]) -> [f32; 3] {
         mat::WOOD_PLANK | mat::BARK => mul([0.32, 0.24, 0.17]),
         mat::METAL | mat::IRON => mul([0.45, 0.45, 0.46]),
         mat::GLASS_DARK => [0.03, 0.035, 0.04],
-        mat::ASPHALT => mul([0.09, 0.09, 0.09]),
+        mat::ASPHALT | mat::COURT => mul([0.09, 0.09, 0.09]),
         mat::FOLIAGE => mul([0.10, 0.17, 0.06]),
         mat::LEAF => mul([1.0; 3]),
         mat::ROCK => mul([0.25, 0.24, 0.22]),

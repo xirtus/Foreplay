@@ -27,6 +27,7 @@ impl Bones<'_> {
             rb,
             wide,
             soft: 0.006 * self.plan.hip,
+            flush: false,
         });
     }
 
@@ -410,6 +411,12 @@ impl Bones<'_> {
         }
         if self.river_horse() {
             for (a, b, [ra, rb], wide) in crate::hippo::skull() {
+                self.put(HEAD, a, b, ra, rb, wide);
+            }
+            return;
+        }
+        if self.plan.name == "elephant" {
+            for (a, b, [ra, rb], wide) in crate::elephant::skull() {
                 self.put(HEAD, a, b, ra, rb, wide);
             }
             return;

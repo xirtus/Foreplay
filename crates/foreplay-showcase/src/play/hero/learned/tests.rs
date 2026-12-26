@@ -78,6 +78,43 @@ fn drive(world: &dyn WorldQuery, way: f32, speeds: &[(f32, f32)]) -> (f32, f32) 
 
 const ROUND: &[(f32, f32)] = &[(0.0, 1.0), (1.4, 3.0), (4.2, 3.0), (7.4, 3.0), (0.0, 2.0)];
 
+/// How much the step of a knee changes from one frame at 60 Hz to the next
+/// at a steady speed, metres: the most, and the root of the mean square.
+fn stutter(speed: f32) -> (f32, f32) {
+    let sk = Skeleton::new(Proportions::andreas());
+    let mut an = Animator::new(Gait::BRAWLER);
+    an.learned = Learned::new(Arc::new(own::database(&Style::confident())), &sk);
+    let (world, dt) = (Slope(0.0), 1.0 / 60.0);
+    let mut last: [Vec<Vec3>; 2] = Default::default();
+    let (mut most, mut sum, mut n) = (0.0f32, 0.0f32, 0u32);
+    for i in 0..420 {
+        let t = i as f32 * dt;
+        let a = AnimState { mode: AvatarMode::Walk, pos: Vec3::Z * speed * t, velocity: Vec3::Z * speed, speed, grounded: true, action: -1.0, ..Default::default() };
+        let (pose, model) = an.evaluate(&sk, &a, &world, t);
+        let g = Globals::solve(&sk, &pose);
+        let now = vec![model.transform_point3(g.pos[rig::L_SHIN]), model.transform_point3(g.pos[rig::R_SHIN])];
+        if i > 120 {
+            for ((c, b), a) in now.iter().zip(&last[1]).zip(&last[0]) {
+                let jump = (*c - 2.0 * *b + *a).length();
+                most = most.max(jump);
+                sum += jump * jump;
+                n += 1;
+            }
+        }
+        last = [std::mem::take(&mut last[1]), now];
+    }
+    (most, (sum / n as f32).sqrt())
+}
+
+#[test]
+fn the_hero_moves_on_from_frame_to_frame_without_a_stutter() {
+    for (speed, limit) in [(1.4, 0.018), (5.0, 0.032), (7.4, 0.045)] {
+        let (most, mean) = stutter(speed);
+        eprintln!("{speed} m/s: a knee's step changes by {:.1} mm, at most {:.1}", mean * 1000.0, most * 1000.0);
+        assert!(most < limit, "a knee jerks by {most:.3} m at {speed} m/s");
+    }
+}
+
 #[test]
 fn the_hero_keeps_his_feet_planted_at_every_speed() {
     let world = Slope(0.0);

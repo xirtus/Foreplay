@@ -127,6 +127,7 @@ impl Plan {
                 rb: r[1],
                 wide,
                 soft: soft * h,
+                flush: false,
             });
         };
         // Neck, trunk and tail, ring by ring.
@@ -163,8 +164,8 @@ impl Plan {
         }
         // Its head, roughly: what tells the skin which bone it hangs on.
         for (a, b, r, wide) in [
-            (-1.00, -0.70, [0.165, 0.162], 1.45),
-            (-0.70, -0.40, [0.152, 0.106], 1.40),
+            (-1.00, -0.70, [0.165, 0.162], 1.60),
+            (-0.70, -0.40, [0.152, 0.106], 1.52),
             (
                 -0.40,
                 -0.06,
@@ -274,11 +275,13 @@ impl Plan {
             flesh,
             hollows: Vec::new(),
             legs,
-            mass: if gator { 115.0 } else { 190.0 },
+            // An alligator of 3.07 m weighs 89 kg (5052 of the Everglades,
+            // https://doi.org/10.1038/s41598-024-56798-5).
+            mass: if gator { 89.0 } else { 190.0 },
             hip: 0.560 * h,
             mouth: q(0.0, -0.150, -0.050),
             eyes: [1.0, -1.0].map(|s| hide.from_head(who.eye_at() * vec3(s, 1.0, 1.0))),
-            eye_radius: BALL * h,
+            eye_radius: BALL * who.eyed() * h,
             sight: who.sight(),
             gaze: who.gaze(),
             lean: 0.06,
@@ -364,7 +367,13 @@ pub(crate) fn grow(plan: &Plan, who: Croc, cell: f32) -> Body {
     for s in [1.0f32, -1.0] {
         let side = vec3(s, 1.0, 1.0);
         let at = hide.from_head(who.eye_at() * side);
-        crate::hippo::ball(&mut body, who.sight(), at, who.gaze() * side, BALL * h);
+        crate::hippo::ball(
+            &mut body,
+            who.sight(),
+            at,
+            who.gaze() * side,
+            BALL * who.eyed() * h,
+        );
     }
     body
 }
@@ -577,6 +586,7 @@ pub(crate) fn tongue(who: Croc) -> [Flesh; 2] {
         rb: rb * h,
         wide: 2.6,
         soft: 0.010 * h,
+        flush: false,
     };
     [
         part(0.74, 0.50, 0.024, 0.021),

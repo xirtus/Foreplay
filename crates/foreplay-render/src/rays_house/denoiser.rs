@@ -1407,6 +1407,39 @@ fn main(
 }
 "#;
 
+/// [`WGSL_FOREPLAY_DENOISER_UNET_COMPUTE`] with its two 3x3 tap loops written out, so every
+/// tap index (and the packed weight it selects) is a constant. Same taps, same order.
+#[must_use]
+pub fn foreplay_denoiser_unet_wgsl_unrolled() -> String {
+    unroll_3x3_tap_loops(WGSL_FOREPLAY_DENOISER_UNET_COMPUTE)
+}
+
+/// Replace each `for dy in -1..=1 { for dx in -1..=1 { body } }` loop (in the exact form the
+/// denoiser shaders use) with nine copies of `body`, each in its own block with constant
+/// `dy` and `dx`.
+fn unroll_3x3_tap_loops(src: &str) -> String {
+    const HEAD: &str = "    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {\n        for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {\n";
+    const TAIL: &str = "        }\n    }\n";
+    let mut out = String::with_capacity(src.len() * 3);
+    let mut rest = src;
+    while let Some(start) = rest.find(HEAD) {
+        out.push_str(&rest[..start]);
+        let body_start = start + HEAD.len();
+        let body_len = rest[body_start..].find(TAIL).expect("3x3 loop end");
+        let body = &rest[body_start..body_start + body_len];
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                out.push_str(&format!(
+                    "    {{\n        let dy: i32 = {dy};\n        let dx: i32 = {dx};\n{body}    }}\n"
+                ));
+            }
+        }
+        rest = &rest[body_start + body_len + TAIL.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// `ForeplayDenoiser` stateful GPU/CPU temporal + `var<workgroup>` INT8/FP16 U-Net denoiser.
 #[derive(Debug)]
 pub struct ForeplayDenoiser {

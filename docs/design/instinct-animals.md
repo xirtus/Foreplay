@@ -26,9 +26,10 @@ others. The originals are not touched by it.
 | Bony fish (all of `bony::ALL`), salmon, garibaldi | `animal::water`, a way for each kind |
 | Manta, bat ray, stingray, green turtle, sea lion | `animal::fins`, a stroke for each kind |
 | Octopus | `animal::arms` |
+| Market squid, Humboldt squid, Kraken | `animal::jets` |
 | Sardines, as a school | `animal::flock` says where, `animal::water` how |
 | Otter, jellyfish, crabs | their own code in Fauna |
-| Deer, horse, bear, raccoon, mouse, hare, squirrel, elk, wolf, coyote, fox, lynx, camel, hippo, big cats, crocodile, alligator, cattle and buffaloes, pigs | `animal::land`, a way for each kind |
+| Deer, horse, bear, raccoon, mouse, hare, squirrel, elk, wolf, coyote, fox, lynx, camel, hippo, big cats, hyena, crocodile, alligator, cattle, buffaloes and wildebeest, gazelle, pigs | `animal::land`, a way for each kind |
 | Gull, pelican, cormorant, tern, frigatebird, eagle, vulture, condor, crow, owl, flamingo, macaw, toucan | `animal::air`, a way for each kind |
 | Ostrich, emperor, king and African penguin | `animal::steps` on their feet; penguins under water by `air::Diver` |
 | Hummingbird, insects, snakes, spiders | their own code in Fauna |
@@ -370,6 +371,106 @@ before, a foot in the air could snap to its new place there.
 
 Look: `fauna_stills OUT.png puma creep|wait|pounce|leap 8`.
 
+### Taking hold and bringing down (`Walker::hold`, `Walker::grabbed`)
+
+A cat does not land on its prey: it hooks its forepaws into it, bites, and
+hangs on with its hind feet on the ground. The game says where; the walker moves
+the body so that it can be.
+
+```rust
+// Every step, `a` hunts `b`:
+let paws = [b.on(Part::Shoulder, near), b.on(Part::Withers, -near)]; // left, right
+if a.reaches_in(paws).is_some_and(|s| s < 0.6) { a.leap_on(paws); }
+if a.leaping().is_some() || a.holds() {
+    a.hold(paws, b.on(Part::Nape, near));
+    a.beside(b.trunk_of()); // its body stays out of the other
+}
+a.step(dt, &want, ground);
+if a.holds() && !had { b.grabbed(a.at, a_mass * speed / (a_mass + b_mass)); }
+```
+
+- `Walker::on(part, side)` is a place on the skin, wherever the animal goes or falls.
+- `grabbed` (one that holds on) and `struck` (a blow) say whether it falls. It falls when
+  the push carries its body further than it can put a foot: `v * sqrt(height / g)`.
+  So a puma pulls down a deer, and an elk stays on its feet and drags the puma along.
+- Down, `upper()` says which side is up. Go for the throat from there. `fights(1.0 .. 0.0)`
+  is how hard it still kicks.
+- One that is grabbed fights: it tears its neck away from the side the teeth are on, whips
+  its head about, kinks it back at the face of the one that bites, wrings its spine, bolts
+  and whirls round with the hunter on its back. `grabbed` tells at
+  once whether it will fall, but its feet hold it for a while first (a deer 1.1 s, a hare
+  not at all): wait for `fallen()` before you take the throat. Down, it throws its head up,
+  arches its back and pushes itself round, in bouts, as hard as `fights` says. One that
+  stays up fights only as long as you call `fights` at least every half second.
+- `Walker::feeds(at)`: eat there, gnawing, and now and then pulling up and back.
+- Say `hold` every step. Not told for 0.1 s, it lets go and stands.
+
+Measured: the gallop's bend of the back, about 32 degrees from end to end, after a cheetah
+at 10 to 15 m/s (AcinoSet, Joska and others 2021, six cameras; four strides of one
+run, solved again from their marks). Guessed: how far a step to
+catch itself reaches, how the legs give, the kicks, how far behind its paws a cat hangs,
+and the whole struggle: how long it keeps its feet, how fast and how far neck and trunk
+twist. No measurement of it was found; collars on pumas only show that the wrestling with
+a grown deer takes minutes (Wang and others, Movement Ecology 2015).
+
+Nobody gets up again after a fall yet.
+
+### Toes and claws (`Plan::with_toes`)
+
+`Plan::puma(1).with_toes()` has paws that bend, for an animal seen close by (cats and
+dogs; hoofed animals and those on their soles stay as they are). It goes together with
+`with_jaws`, either one first; grow the body from the same plan. Nothing has to be
+told: the toes stay flat while the heel of the paw comes up, hang in the air, stretch
+before they land, and spread and close on what a cat holds, with the claws of its
+forepaws out. Drawn in, the claws lie inside the toes.
+
+Measured: X-rays of walking cats (Caliebe and others 1991, [10.1111/j.1460-9568.1991.tb00807.x](https://doi.org/10.1111/j.1460-9568.1991.tb00807.x))
+have the knuckles at 240 degrees at touch-down and 300 at the end of the stance. Ours go
+from about 244 to 277 in front and from 225 to 290 behind. Guessed: how far the toes
+stay flat, how far they hang, spread and close, and the size of the claws.
+
+Look: `fauna_stills OUT.png puma walk 16 paw` (`hindpaw`), and `puma hunt 1 paw 3 deer 3.1 3.1`.
+
+### Jaws, tearing, dragging (`Plan::with_jaws`, `Walker::tears`, `Walker::drags`)
+
+`Plan::puma(1).with_jaws()` is the same cat with a lower jaw that opens (all our cats;
+others stay as they are). Shut, its face is where it was, vertex for vertex. Grow the body
+from that plan and give the same plan to the `Walker`: it opens its jaws before it hits, shuts them on what
+it holds and chews by itself. `opens(radians)`, told every step, is for a roar or a yawn.
+
+```rust
+// At a carcass: haul, shake the head, chew, take hold again.
+a.tears(place, way);
+if let Some(pull) = a.pulls() {   // the skin or meat between its teeth
+    flap.follow(pull.at, pull.hard);
+    if flap.torn() { a.gives(); } // its head flies back, and it chews
+}
+// Off with it, once it is down: first `hold` the nape, then every step
+a.drags(b.on(Part::Nape, up));
+a.step(dt, &want, ground);        // where to: `want`, no faster than the load lets it
+b.dragged(b.on(Part::Nape, up), a.bite_at(), a.trunk_of());
+b.step(dt, &Intent::STAND, ground);
+```
+
+- Nobody says `gives`: the piece comes off by itself after about three seconds.
+- Big prey slides along beside the legs of the cat, its back to them, its neck lifted.
+  Prey of less than a third of the cat's weight is lifted off the ground.
+
+The skull and teeth are the ones the faces were solved with. Guessed: how wide they gape (1.0
+radians at the strike, 0.42 around a neck), how hard and how often they pull and shake,
+and the pace of a cat that drags. Chewing goes at 2.1 strokes a second for a puma, between
+the bounds that Virot and others (Scientific Reports 2017) give for a mammal of 60 kg.
+
+As the jaws open the face goes with them: the corners of the mouth bend into a round
+curve, the cheeks spread, the whisker pads are drawn up and the eyes squint; one that
+roars or yawns tips its head back. How far each part goes is judged by eye from
+photographs of open mouths.
+
+Look: `fauna_stills OUT.png lion gape 1 head`, and `puma hunt 4 side 3 deer 9 13 drag`
+(or `tear`).
+
+Look: `fauna_stills OUT.png puma hunt 12 side 3 deer 2.5 9`.
+
 ## Soft arms (`animal::arms`)
 
 `Octopus` has eight arms (or as many as it is built with) that point anywhere at
@@ -405,6 +506,36 @@ middle 0.26 of an arm over the ground (from photographs) and crawls at 0.20 (a
 guess). Neighbouring arms bow out of each other's way, so the web between them
 never pinches. Look: `portrait OUT.png octopus-crawl | octopus-swim |
 octopus-jet`, `STEPS` says how long it has been on its way.
+
+## Fins and jets (`animal::jets`)
+
+`Squid` is told a way to go in m/s: `go(dt, way, face, hurry)`. Slowly it goes
+either end first and turns its arms to what it looks at; fast it goes tail first,
+fins wrapped about the mantle; `hurry` jets away. `strike()` opens the arms and
+shoots the two tentacles. `rates()` says how fast one of its length can be, and
+all goes by the length of the mantle, as squids are measured.
+
+| Measured | There | Here |
+| --- | --- | --- |
+| Tilt of the mantle, arms and siphon (7 to 9 cm) | 23.3, 46.5 and 56.9 degrees at rest, less with speed | the same |
+| Tail first only, above | 9.0 to 15.3 cm/s | by its length |
+| Jets | 1.6 to 2.2 a second at 7 to 9 cm, breathes 0.33 at 80 cm | within 8 % |
+| Faster after a jet than before the next | some half as fast again | 1.4 to 2.8 times |
+| Keeps up, jets away (12 cm) | 0.4 m/s, 1.4 m/s | the same |
+| The mantle in a hard jet | from 32 to 19 mm, 30 at rest | the same shares |
+| Turns (7 cm) | 55 to 81 degrees a second | the same |
+| Tentacles | out in 20 to 40 ms | 30 ms at 15 cm |
+
+Guesses: how the arms drift when it waits, how they open before a strike, that a
+strike is slower by the root of the size, and everything about an animal of more
+than a metre, so all of the Kraken.
+
+Sources: Bartol and others 2001 and 2022, O'Dor 1988, Gilly and others 2012,
+Flaspohler and others 2019 (all in `jets.rs`), Kier and Van Leeuwen 1997.
+
+**On a body.** `squid::Hold::of(&live)` is how `Squid::posture` holds it. Look:
+`portrait OUT.png marketsquid-hover | -swim | -cruise | -dash | -turn | -strike`,
+also with `humboldtsquid` and `kraken`; `STEPS` counts tenths of a jet.
 
 ## Two feet (`animal::steps`)
 
@@ -451,7 +582,38 @@ Which kind has which way is a list in `foreplay_fauna::bony` (`ways.rs`).
 | `WRASSE` | parrotfish, sheephead, rainbow wrasse, tangs | breast fins beat like wings |
 | `BASS` | rockfish, kelp bass, grouper, lingcod, cabezon, piranha | rows left and right by turns, then swims |
 | `PUFFER` | balloonfish | a stiff ball that fans itself along |
+| `ANGLERFISH` | humpback anglerfish | rows a while on its breast fins, drifts a while with them held out |
+| `HALIBUT` | California halibut | lies on its side, so its tail beats up and down |
 | `SUNFISH` | ocean sunfish | back and belly fins go to one side together |
+
+### The halibut and the anglerfish
+
+`Way::lies` rolls a kind to its left all its life: a quarter turn is a flatfish.
+Its wave then goes up and down in the world, it turns about the world's upright
+and climbs with the bend it swims with. A game asks nothing else of it.
+`Oars::drifts` gives a rower its spells of rowing and of drifting.
+
+| What | Measured | Ours |
+| --- | --- | --- |
+| Plaice of 22 cm, beats at 25 and 54 cm/s | 3.5 and 4.7 Hz | 3.5 and 4.7 Hz |
+| Plaice above the ground, swing of the tail | 0.11 to 0.12 lengths | 0.115 |
+| Plaice, one wave, nose up | 0.74 lengths, 4° | 0.74, 4° |
+| Bastard halibut of 54 to 64 cm in the sea, gliding | 27 to 34 cm/s | 30 cm/s, its easy pace |
+| Anglerfish, one roll from side to side as it rows | 0.95 s | 0.93 s |
+| Anglerfish, speed | 0.24 lengths/s | 0.24 |
+| Anglerfish, a spell of rowing and of drifting | 26 and 11 s | 26 and 10 s |
+
+Plaice: Webb 2002, [doi](https://doi.org/10.1242/jeb.205.14.2125). Bastard
+halibut: Takagi and others 2010. Anglerfish: the roll is a relative's of the same
+genus, the spells a dreamer's, both from
+[doi](https://doi.org/10.1016/j.dsr.2026.104779); the speed is a dreamer's, Luck
+and Pietsch 2008, [doi](https://doi.org/10.1643/CE-07-075).
+
+Guesses: how far the front of a flatfish swings, that it glides between kicks on
+the level (it was seen to glide as it sinks), and its sprint; how far the
+anglerfish rolls and sweeps its fins and tail, and all of its haste. Not there
+yet: a flatfish that walks on its fin rays or lies buried in sand, a fin hem with
+a wave of its own, an anglerfish on its back.
 
 A rower holds its tail still up to a speed of its own (`Oars::most`), then lays
 its fins on and swims. A small fish beats faster than a large one of its kind,

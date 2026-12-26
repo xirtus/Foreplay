@@ -95,7 +95,7 @@ impl Plan {
     /// up to the back, as they moult.
     pub fn hare(seed: u64, white: f32) -> Self {
         let white = (white.clamp(0.0, 1.0) * 100.0) as u8;
-        Self::pawed(
+        let mut hare = Self::pawed(
             seed,
             Sheet {
                 name: "snowshoe hare",
@@ -218,6 +218,8 @@ impl Plan {
                 size: 0.001 / MM,
                 dog: None,
             },
-        )
+        );
+        hare.undress(0.0100);
+        hare
     }
 }

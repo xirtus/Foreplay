@@ -1,0 +1,447 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A skier with a body: what the snow does to [`Skier`] is what [`Downhill`] shows.
+
+use crate::ski::{Skier, Skis, Wish};
+use foreplay_motion::duo::Build;
+use bevy_math::Vec3;
+use foreplay_motion::rise::Rise;
+use foreplay_motion::ski::{Downhill, Ride, Skiing};
+use foreplay_motion::skeleton::Globals;
+use foreplay_motion::tumble::{Soft, Tumble};
+use foreplay_snow::cover::{Cover, Land, Plank, strength};
+
+pub struct Rider {
+    pub skier: Skier,
+    pub body: Downhill,
+    pub now: Skiing,
+    /// While they have lost it.
+    pub tumble: Option<Tumble>,
+    /// While they get up again.
+    pub rise: Option<Rise>,
+    was: Globals,
+    /// What is left of the last pose while a new way to move takes over, 1 to 0.
+    rest: Option<(f32, Skiing)>,
+    /// 1 when they have just got up, 0 a while later.
+    fresh: f32,
+    /// Whether they go over by themselves when the snow stops them harder than anybody can stand.
+    pub may_fall: bool,
+    /// What the snow takes from them along the slope, as a share of gravity, over the last moment, and the
+    /// speed it took.
+    pub shaken: Vec3,
+}
+
+/// How hard the snow may stop somebody on skis along the slope before they go over it, as a share of gravity.
+/// A guess, set above what our own skiers feel after a five metre drop like those that people ski out of.
+const STANDS: f32 = 3.3;
+/// Over which time that counts, seconds.
+const MOMENT: f32 = 0.16;
+
+/// What a part of a body meets at a place.
+fn soft(land: &impl Land, cover: &Cover, p: Vec3) -> Soft {
+    const E: f32 = 0.20;
+    let c = cover.column(land, p.x, p.z);
+    let top = |x: f32, z: f32| cover.top(land, x, z);
+    let out = Vec3::new(top(p.x - E, p.z) - top(p.x + E, p.z), 2.0 * E, top(p.x, p.z - E) - top(p.x, p.z + E)).normalize();
+    Soft { top: c.top(), out, rho: c.rho, bears: c.push(p.y.min(c.top() - 0.01)), yields: 0.5 * strength(c.rho) }
+}
+
+impl Rider {
+    /// Standing on the snow at a place, facing `yaw`, on these skis.
+    pub fn new(build: Build, skis: Skis, land: &impl Land, cover: &Cover, (x, z): (f32, f32), yaw: f32) -> Self {
+        let own = crate::ski::Build { size: build.size, ..Default::default() };
+        let mut skier = Skier::new(land, cover, x, z, yaw).with(own, skis);
+        skier.legs = 0.94 * own.size;
+        skier.at.y = cover.top(land, x, z) + skier.legs;
+        let mut rider = Self { skier, body: Downhill::new(build, yaw), now: Skiing::default(), tumble: None, rise: None, was: Globals::default(), rest: None, fresh: 0.0, may_fall: false, shaken: Vec3::ZERO };
+        rider.show(1.0 / 60.0, &Wish::default(), land, cover);
+        rider
+    }
+
+    pub fn step(&mut self, dt: f32, wish: &Wish, land: &impl Land, cover: &mut Cover) {
+        if let Some(t) = &mut self.tumble {
+            t.step(dt, &|p| soft(land, cover, p));
+            for h in &t.hits {
+                let way = h.velocity.with_y(0.0).normalize_or(Vec3::Z);
+                let half = h.wide + 0.5 * dt * h.velocity.with_y(0.0).length();
+                cover.press(land, &Plank { x: h.at.x, z: h.at.z, along: (way.x, way.z), half, wide: h.wide }, h.kpa);
+            }
+            let s = &mut self.skier;
+            (s.at, s.velocity) = (t.at(), t.moves());
+            (s.spray.0, s.burst.0, s.load, s.buried) = (0.0, 0.0, 0.0, cover.top(land, s.at.x, s.at.z) - s.at.y);
+            t.show(&mut self.now);
+            // Lying still, with both skis on, they get up after a moment.
+            if t.still > 1.0 && t.worn() == [true; 2] {
+                let out = soft(land, cover, self.now.body.pos[0]).out;
+                self.rise = Some(Rise::new(self.body.build(), &self.now, out));
+                self.tumble = None;
+            }
+            return;
+        }
+        if let Some(r) = &mut self.rise {
+            let out = {
+                // The slope at large, not the hole they made.
+                const E: f32 = 0.8;
+                let top = |x: f32, z: f32| land.column(x, z).top();
+                let p = r.feet;
+                Vec3::new(top(p.x - E, p.z) - top(p.x + E, p.z), 2.0 * E, top(p.x, p.z - E) - top(p.x, p.z + E)).normalize()
+            };
+            // They tread it down where they stand, and it bears a hip and a hand the less it is trodden.
+            r.step(dt, out, |x, z| cover.column(land, x, z).under(4.0), &mut self.now);
+            for ski in &self.now.skis {
+                let way = ski.turn * Vec3::Z;
+                cover.press(land, &Plank { x: ski.at.x, z: ski.at.z, along: (way.x, way.z), half: 0.85, wide: 0.07 }, 4.0);
+            }
+            let s = &mut self.skier;
+            (s.at, s.velocity, s.yaw, s.edge) = (self.now.body.pos[0], Vec3::ZERO, r.yaw, 0.0);
+            (s.load, s.buried, s.air) = (1.0, 0.0, 0.0);
+            if r.done() {
+                (s.legs, s.up, s.ground) = (r.legs(), Vec3::Y, out);
+                s.at = r.feet.with_y(cover.top(land, r.feet.x, r.feet.z)) + Vec3::Y * s.legs;
+                self.body = Downhill::new(self.body.build().clone(), r.yaw);
+                self.rest = Some((1.0, self.now.clone()));
+                self.rise = None;
+                self.fresh = 1.0;
+            }
+            return;
+        }
+        self.was.clone_from(&self.now.body);
+        // After a fall they let the skis run before they turn again.
+        self.fresh = (self.fresh - dt / 4.0).max(0.0);
+        let slow = (1.0 - self.skier.speed() / 7.0).clamp(0.0, 1.0);
+        let wish = &Wish { turn: wish.turn * (1.0 - slow * (3.0 * self.fresh).min(1.0)), ..*wish };
+        let had = self.skier.velocity;
+        self.skier.step(dt, wish, land, cover);
+        self.show(dt, wish, land, cover);
+        let s = &self.skier;
+        let took = (had - s.velocity) / (dt * crate::ski::GRAVITY);
+        let took = if s.air > 0.0 { Vec3::ZERO } else { took - s.ground * took.dot(s.ground) };
+        self.shaken += (took - self.shaken) * (dt / MOMENT).min(1.0);
+        if self.may_fall && self.shaken.dot(had.normalize_or(Vec3::ZERO)) > STANDS {
+            // The feet stay behind and the head goes on.
+            let lost = self.shaken * (MOMENT * crate::ski::GRAVITY);
+            let mut t = Tumble::new(self.body.build(), self.skier.build.mass, &self.was, &self.now, dt);
+            t.trip(0.0, -lost);
+            self.tumble = Some(t);
+            self.shaken = Vec3::ZERO;
+        }
+    }
+
+    /// They lose it: their skis catch and give up this share of their speed, or slip away to the outside of the
+    /// turn, m/s. Call it after a step of `dt`.
+    pub fn trip(&mut self, dt: f32, share: f32, slips: f32) {
+        if self.tumble.is_none() {
+            let mut t = Tumble::new(self.body.build(), self.skier.build.mass, &self.was, &self.now, dt);
+            let (_, left) = self.skier.axes();
+            t.trip(share, left * (-self.skier.edge.signum() * slips));
+            self.tumble = Some(t);
+        }
+    }
+
+    fn show(&mut self, dt: f32, wish: &Wish, land: &impl Land, cover: &Cover) {
+        let s = &self.skier;
+        let ride = Ride {
+            at: s.at,
+            up: s.up,
+            legs: s.legs,
+            velocity: s.velocity,
+            ground: s.ground,
+            yaw: s.yaw,
+            edge: s.edge,
+            load: s.load,
+            sunk: s.sunk,
+            turn: wish.turn,
+            shoves: s.shoves,
+            tuck: wish.tuck,
+            flies: s.air > 0.05,
+            flight: if s.air > 0.0 { [s.air, s.lands] } else if s.leaves < 0.2 { [-s.leaves, 1.4] } else { [-9.0, 0.0] },
+            trick: wish.trick,
+            // Bumps are skied with the feet together.
+            close: f32::from(u8::from(s.skis == Skis::MOGUL)),
+        };
+        self.body.step(dt, &ride, |x, z| cover.top(land, x, z), &mut self.now);
+        if let Some((left, was)) = &mut self.rest {
+            *left -= dt / 0.7;
+            if *left > 0.0 {
+                let w = *left * *left * (3.0 - 2.0 * *left);
+                self.body.fade(&mut self.now, was, w);
+            } else {
+                self.rest = None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::slope::{Moguls, Slope};
+
+    const DT: f32 = 1.0 / 60.0;
+
+    #[derive(Debug, Default)]
+    struct Seen {
+        /// Ankle out of the boot, metres; strain and of what; the fastest joint about the hips, m/s; and
+        /// the hardest change of that, m/s2.
+        boot: f32,
+        pain: (f32, String),
+        quick: (f32, String),
+        jolt: (f32, String),
+        under: f32,
+        knee: f32,
+        sets: usize,
+    }
+
+    fn watch(slope: Slope, skis: Skis, speed: f32, seconds: f32, wish: impl Fn(f32, &Skier) -> Wish) -> Seen {
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), skis, &slope, &cover, (0.0, 0.0), 0.0);
+        r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * speed;
+        let mut out = Seen::default();
+        let mut was: Vec<(Vec3, Vec3)> = vec![];
+        let mut set = [false; 2];
+        for i in 0..(seconds / DT) as usize {
+            let w = wish(i as f32 * DT, &r.skier);
+            r.step(DT, &w, &slope, &mut cover);
+            let names = &r.body.build().sk.names;
+            let seen: Vec<Vec3> = r.now.body.pos.iter().map(|p| *p - r.skier.at).collect();
+            let now: Vec<(Vec3, Vec3)> = seen.iter().enumerate().map(|(j, p)| (*p, was.get(j).map_or(Vec3::ZERO, |w| (*p - w.0) / DT))).collect();
+            if i > 30 {
+                for (j, ((_, v), (_, u))) in now.iter().zip(&was).enumerate() {
+                    if v.length() > out.quick.0 {
+                        out.quick = (v.length(), format!("{} {:.2}", names[j], i as f32 * DT));
+                    }
+                    let a = (*v - *u).length() / DT;
+                    if a > out.jolt.0 {
+                        out.jolt = (a, format!("{} {:.2}", names[j], i as f32 * DT));
+                    }
+                }
+                let miss = r.body.misses(&r.now);
+                out.boot = out.boot.max(miss[0]).max(miss[1]);
+                let pain = r.body.strain(&r.now);
+                if pain.0 > out.pain.0 {
+                    out.pain = pain;
+                }
+                for (k, p) in r.now.poles.iter().enumerate() {
+                    if !p.set {
+                        out.under = out.under.max(cover.top(&slope, p.tip.x, p.tip.z) - p.tip.y);
+                    }
+                    out.sets += usize::from(p.set && !set[k]);
+                    set[k] = p.set;
+                }
+                // The knee of the picture and the knee of the physics are one.
+                let bend = r.body.knees(&r.now);
+                out.knee = out.knee.max((0.5 * (bend[0] + bend[1]) - r.skier.knees()).abs());
+            }
+            was = now;
+        }
+        out
+    }
+
+    #[test]
+    fn bodies_ski_without_pain() {
+        let row = Moguls::FIELD;
+        let runs = [
+            ("groomed", watch(Slope::groomed(14.5), Skis::PISTE, 12.0, 10.0, |t, _| Wish { turn: (t * std::f32::consts::TAU / 3.0).cos(), ..Wish::default() })),
+            ("moguls", watch(Slope::moguls(28.0), Skis::MOGUL, 6.0, 12.0, |_, s| row.ride(s, row.line(0.1), 6.0, 0.0))),
+            ("powder", watch(Slope::powder(28.0), Skis::POWDER, 8.0, 8.0, |t, _| Wish { turn: (t * std::f32::consts::TAU / 2.6).cos(), ..Wish::default() })),
+            ("tuck", watch(Slope::groomed(14.5), Skis::PISTE, 12.0, 4.0, |_, _| Wish { tuck: 1.0, ..Wish::default() })),
+        ];
+        for (name, s) in &runs {
+            println!("{name}: {s:.2?}");
+        }
+        for (name, s) in &runs {
+            assert!(s.boot < 0.05, "{name} out of the boot: {}", s.boot);
+            // 1 is as far as a joint goes; a wrist may give a little for a moment at a pole plant.
+            assert!(s.pain.0 < 1.2, "{name} hurts: {:?}", s.pain);
+            // Nothing about the hips leaps from one picture to the next.
+            assert!(s.quick.0 < 9.0, "{name} jerks: {:?}", s.quick);
+            // Into soft snow it goes about as deep as the skis before it stands, and they push a bank up over it.
+            assert!(s.under < if *name == "powder" { 0.6 } else { 0.15 }, "{name} has a pole {} m under the snow", s.under);
+        }
+    }
+
+    /// Off a jump, a filmed backflip lasts as long as on film, and they ski on from it.
+    #[test]
+    fn a_filmed_trick_fits_the_jump() {
+        use foreplay_motion::trick::{BACK_FULL, IRON_CROSS};
+        for trick in [&BACK_FULL, &IRON_CROSS] {
+            let slope = Slope { kicker: Some(crate::slope::Kicker::booter(0.0, 9.0)), ..Slope::new(28.0, 1.2, 220.0) };
+            let mut cover = Cover::new(0.05);
+            let mut r = Rider::new(Build::plain(1.78), Skis::MOGUL, &slope, &cover, (0.0, 0.0), 0.0);
+            r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 6.0;
+            let hips = r.body.build().sk.find(&["Hips"]).expect("hips");
+            let (mut air, mut over, mut off, mut quick, mut was) = (0.0f32, false, 0.0f32, 0.0f32, vec![]);
+            for i in 0..(4.0 / DT) as usize {
+                let s = &r.skier;
+                let pop = if s.air > 0.0 || s.at.z > 9.4 {
+                    0.0
+                } else if s.at.z + 0.12 * s.velocity.z > 9.0 {
+                    1.0
+                } else if s.at.z > 5.0 {
+                    0.33
+                } else {
+                    0.0
+                };
+                r.step(DT, &Wish { pop, trick: Some((trick, false)), ..Wish::default() }, &slope, &mut cover);
+                air = air.max(r.skier.air);
+                over |= (r.now.body.rot[hips] * Vec3::Y).y < -0.8;
+                assert!(r.tumble.is_none(), "they fell at {:.2} s", i as f32 * DT);
+                // Nothing leaps into place as they leave the snow.
+                let seen: Vec<Vec3> = r.now.body.pos.iter().map(|p| r.now.body.rot[hips].inverse() * (*p - r.now.body.pos[hips])).collect();
+                quick = seen.iter().zip(&was).map(|(a, b): (&Vec3, &Vec3)| a.distance(*b) / DT).fold(quick, f32::max);
+                was = seen;
+                // Knees bend as far as on film.
+                let s = &r.skier;
+                if s.air > 0.3 && s.lands > 0.1 {
+                    let film = trick.at(s.air / (s.air + s.lands), false).sides;
+                    for (k, bend) in r.body.knees(&r.now).into_iter().enumerate() {
+                        let hip = Vec3::X * if k == 0 { 0.1 } else { -0.1 };
+                        off = off.max((bend - (film[k].knee - hip).angle_between(film[k].ankle - film[k].knee)).abs().to_degrees());
+                    }
+                }
+            }
+            // A leg is never locked: that alone is 14 degrees.
+            assert!(off < 16.0, "knees {off} degrees off the film");
+            assert!(quick < 12.0, "a joint goes {quick} m/s");
+            println!("quickest {quick:.1} m/s, knees {off:.0} degrees off the film, air {air:.2} s, on at {:.1} m/s", r.skier.speed());
+            assert!((1.45..1.85).contains(&air), "{air} s in the air");
+            assert!(over && (r.now.body.rot[hips] * Vec3::Y).y > 0.6 && r.skier.speed() > 8.0);
+        }
+    }
+
+    #[test]
+    fn who_falls_gets_up_and_skis_on() {
+        for (rho, speed, when, slips) in [(110.0, 4.0, 40, 2.0), (110.0, 3.0, 50, 2.0), (95.0, 4.0, 40, 1.5), (130.0, 4.0, 30, 2.0)] {
+            falls_and_rises(rho, speed, when, slips);
+        }
+    }
+
+    fn falls_and_rises(rho: f32, speed: f32, when: usize, slips: f32) {
+        let slope = Slope::new(26.0, 2.4, rho);
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
+        r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * speed;
+        let (mut was, mut pain, mut quick, mut boot, mut up) = (vec![], (0.0, String::new(), 0.0), (0.0f32, String::new(), 0.0), 0.0f32, None);
+        for i in 0..(16.0 / DT) as usize {
+            let t = i as f32 * DT;
+            let before = (r.tumble.is_some(), r.rise.as_ref().map(|r| r.clock));
+            // Back on their feet they let the skis run down the hill first, as anybody does, and then turn.
+            let turn = if up.is_some() && r.skier.speed() < 4.0 { (-2.0 * r.skier.yaw).clamp(-1.0, 1.0) } else { (t * std::f32::consts::TAU / 2.6).cos() };
+            r.step(DT, &Wish { turn, ..Wish::default() }, &slope, &mut cover);
+            if i == when {
+                r.trip(DT, 0.0, slips);
+            }
+            assert!(r.tumble.as_ref().is_none_or(|t| t.worn() == [true; 2]), "a slow fall took their skis off");
+            if r.rise.is_some() || before.1.is_some() || (up.is_some() && t - up.unwrap_or(t) < 1.0) {
+                let now = r.now.body.pos.clone();
+                for (j, (a, b)) in now.iter().zip(&was).enumerate() {
+                    let v = a.distance(*b) / DT;
+                    if v > quick.0 {
+                        quick = (v, r.body.build().sk.names[j].clone(), t);
+                    }
+                }
+                let hurts = r.body.strain(&r.now);
+                if hurts.0 > pain.0 {
+                    pain = (hurts.0, hurts.1, t);
+                }
+                let m = r.body.misses(&r.now);
+                boot = boot.max(m[0]).max(m[1]);
+            }
+            if before.1.is_some() && r.rise.is_none() {
+                up = Some(t);
+            }
+            was = r.now.body.pos.clone();
+        }
+        println!("up at {up:?}, hurts {pain:.2?}, fastest {quick:.1?}, out of the boot {boot:.3}, on at {:.1} m/s", r.skier.speed());
+        assert!(up.is_some() && r.skier.speed() > 5.0, "they stay down");
+        assert!(quick.0 < 8.0, "jerks: {quick:?}");
+        assert!(pain.0 < 1.4, "hurts: {pain:?}");
+        assert!(boot < 0.04, "out of the boot");
+    }
+
+    /// Deep in snow without any speed they push themselves off with both poles, and nothing hurts.
+    #[test]
+    fn who_is_stuck_pushes_off() {
+        let slope = Slope::new(12.0, 2.6, 70.0);
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
+        r.skier.velocity = Vec3::ZERO;
+        let (mut pain, mut miss) = ((0.0, String::new(), 0.0), 0.0f32);
+        for i in 0..480 {
+            let wish = Wish { shove: f32::from(u8::from(r.skier.speed() < 1.6)), ..Wish::default() };
+            r.step(DT, &wish, &slope, &mut cover);
+            let (p, who) = r.body.strain(&r.now);
+            if p > pain.0 {
+                pain = (p, who, i as f32 * DT);
+            }
+            miss = miss.max(r.body.misses(&r.now)[0]);
+            if i % 12 == 0 && i < 240 {
+                println!("{:.1} {:.2} m/s z {:.2} sunk {:.2} legs {:.2} load {:.2} shoves {:.2} sets {:?} hurts {p:.1}", i as f32 * DT, r.skier.speed(), r.skier.at.z, r.skier.sunk, r.skier.legs, r.skier.load, r.skier.shoves, r.now.poles.map(|p| p.set));
+            }
+        }
+        println!("{:.1} m in 8 s, {:.1} m/s, hurts {pain:.2?}", r.skier.at.z, r.skier.speed());
+        assert!(r.skier.at.z > 5.0 && pain.0 < 1.3 && miss < 0.04, "{} {pain:?} {miss}", r.skier.at.z);
+    }
+
+    /// Off five metres onto a steep slope they ski on, off the same rock onto flat ground far below they do not.
+    #[test]
+    fn only_a_brutal_landing_throws_them() {
+        for (steep, high, falls) in [(34.0, 5.0, false), (16.0, 16.0, true)] {
+            let slope = Slope { cliff: Some([12.0, high]), ..Slope::new(steep, 2.6, 70.0) };
+            let mut cover = Cover::new(0.05);
+            let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
+            r.may_fall = true;
+            r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 9.0;
+            let (mut fell, mut most) = (false, 0.0f32);
+            for _ in 0..300 {
+                r.step(DT, &Wish::default(), &slope, &mut cover);
+                fell |= r.tumble.is_some();
+                most = most.max(r.shaken.length());
+            }
+            println!("{high} m onto {steep} degrees: shaken {most:.1}, fell {fell}");
+            assert_eq!(fell, falls);
+        }
+    }
+
+    /// Off a rock band the whole body moves: arms wide, one high, wide again, and nothing hurts or jerks.
+    #[test]
+    fn a_long_flight_is_not_stiff() {
+        let slope = Slope { cliff: Some([12.0, 5.0]), ..Slope::new(34.0, 2.6, 70.0) };
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
+        r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 8.5;
+        let sk = r.body.build().sk.clone();
+        let j = |n: &str| sk.find(&[n]).expect("a joint");
+        let sides = ["Left", "Right"].map(|s| (j(&format!("{s}Arm")), j(&format!("{s}Hand"))));
+        let (mut wide, mut high, mut pain, mut quick, mut was) = (0.0f32, 0.0f32, (0.0, String::new(), 0.0), (0.0f32, String::new(), 0.0), vec![]);
+        for i in 0..200 {
+            r.step(DT, &Wish::default(), &slope, &mut cover);
+            let s = &r.skier;
+            let seen: Vec<Vec3> = r.now.body.pos.iter().map(|p| *p - s.at).collect();
+            if s.air > 0.0 || s.leaves < 0.9 {
+                let hands = sides.map(|(a, h)| seen[h] - seen[a]);
+                wide = wide.max(hands[0].x.min(-hands[1].x));
+                high = high.max(hands[0].y.max(hands[1].y));
+                let hurts = r.body.strain(&r.now);
+                if hurts.0 > pain.0 {
+                    pain = (hurts.0, hurts.1.clone(), i as f32 * DT);
+                }
+                for (k, (a, b)) in seen.iter().zip(&was).enumerate() {
+                    let v = Vec3::distance(*a, *b) / DT;
+                    if v > quick.0 {
+                        quick = (v, sk.names[k].clone(), i as f32 * DT);
+                    }
+                }
+                if i % 4 == 0 {
+                    println!("{:.2} sunk {:.2} at {:.2} v {:.1} load {:.2} air {:.2} lands {:.2} leaves {:.2} legs {:.2} hands {:.2?} hurts {:.1} {}", i as f32 * DT, s.sunk, s.at.y, s.velocity.y, s.load, s.air, s.lands, s.leaves, s.legs, hands, hurts.0, hurts.1);
+                }
+            }
+            was = seen;
+        }
+        println!("wide {wide:.2}, high {high:.2}, hurts {pain:.2?}, fastest {quick:.1?}");
+        assert!(wide > 0.35 && high > 0.25, "stiff: {wide} {high}");
+        assert!(pain.0 < 1.3 && quick.0 < 9.0, "{pain:?} {quick:?}");
+    }
+}

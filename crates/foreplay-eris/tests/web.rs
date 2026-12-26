@@ -7,19 +7,19 @@ use foreplay_eris::living::{
     life::*,
     nature::YEAR,
     story::What,
-    web::{FOREST, Food, SWAMP, Web},
+    web::{FOREST, Food, SAVANNA, SWAMP, Web},
 };
 
-/// Everybody of either country.
-fn both() -> impl Iterator<Item = (&'static Web, &'static foreplay_eris::living::web::Member)> {
-    [&FOREST, &SWAMP]
+/// Everybody of every country.
+fn all() -> impl Iterator<Item = (&'static Web, &'static foreplay_eris::living::web::Member)> {
+    [&FOREST, &SWAMP, &SAVANNA]
         .into_iter()
         .flat_map(|w| w.members.iter().map(move |m| (w, m)))
 }
 
 #[test]
 fn shares_add_up_and_name_only_who_is_there() {
-    for (web, m) in both() {
+    for (web, m) in all() {
         let sum: f32 = m.eats.iter().map(|e| e.1).sum();
         assert!((sum - 1.0).abs() < 1e-3, "{:?} eats {sum}", m.species);
         for (food, _) in m.eats {
@@ -32,7 +32,7 @@ fn shares_add_up_and_name_only_who_is_there() {
 
 #[test]
 fn hunters_ask_for_no_more_than_grows_back() {
-    for a in FOREST.ledger().into_iter().chain(SWAMP.ledger()) {
+    for a in [&FOREST, &SWAMP, &SAVANNA].iter().flat_map(|w| w.ledger()) {
         let part = a.asked / a.there;
         println!(
             "{:?}: {:.0} of {:.0} kg, {part:.2}",
@@ -50,7 +50,7 @@ fn hunters_ask_for_no_more_than_grows_back() {
 #[test]
 fn what_the_web_says_the_animals_do() {
     // Whoever lives on a kind also hunts it, or cleans up after others.
-    for (_, m) in both() {
+    for (_, m) in all() {
         for (food, part) in m.eats {
             if let Food::Of(s) = *food {
                 let hunts = m.species.nature().prey.iter().any(|p| p.0 == s);
@@ -103,6 +103,11 @@ fn the_forest_lives_for_years() {
 #[test]
 fn the_swamp_lives_for_years() {
     lives_for_years("the swamp", &SWAMP);
+}
+
+#[test]
+fn the_savanna_lives_for_years() {
+    lives_for_years("the savanna", &SAVANNA);
 }
 
 fn lives_for_years(name: &'static str, web: &'static Web) {

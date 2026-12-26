@@ -8,9 +8,9 @@
 use crate::cave::file;
 use crate::mesh::{Mesh, Vertex, mat};
 use crate::trees::Steps;
-use bevy_math::Vec3;
+use bevy_math::{Vec2, Vec3};
 use foreplay_bouquet::{Ask, Settings, Shelf, Value};
-use foreplay_quarry::Rock;
+use foreplay_quarry::columns::Column;
 use rayon::prelude::*;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -21,6 +21,8 @@ const ROLES: &str = include_str!("../data/rocks.json");
 const FROM: [f32; 5] = [0.0, 5.0, 16.0, 45.0, 130.0];
 /// Small stones begin with the second level, and get fewer sooner.
 const FROM_SMALL: [f32; 3] = [0.0, 8.0, 28.0];
+/// Basalt columns: worn blocks, plain blocks, prisms.
+const FROM_COLUMNS: [f32; 3] = [0.0, 32.0, 120.0];
 
 /// The ground lies this far under the origin of a rock of size 1: `vegetation.rs` lifts each by
 /// as much.
@@ -33,7 +35,14 @@ struct Role {
     #[serde(default)]
     dials: BTreeMap<String, f32>,
     /// Half its width, its top over the origin and half its depth: what the level counts on.
-    fit: [f32; 3],
+    /// Without it the rock stays as it was cut, its origin at the ground.
+    fit: Option<[f32; 3]>,
+}
+
+impl Role {
+    fn settings(&self) -> Settings {
+        Settings(self.dials.iter().map(|(k, v)| (k.clone(), Value::Number(*v))).collect())
+    }
 }
 
 fn roles() -> BTreeMap<String, Role> {
@@ -51,7 +60,7 @@ pub fn all() -> BTreeMap<String, Steps> {
     let path = file::folder().map(|d| d.join(format!("{NAME}{key:016x}.bin")));
     let kept = path.as_deref().and_then(file::read).and_then(|b| unpack(&b, vertex));
     if let Some(all) = kept.and_then(|m| deal(&names, m)) {
-        return all;
+        return basalt(all);
     }
     let t = std::time::Instant::now();
     let out: BTreeMap<String, Steps> = roles().into_par_iter().map(|(name, r)| { let s = cut(&name, &r); (name, s) }).collect();
@@ -60,7 +69,30 @@ pub fn all() -> BTreeMap<String, Steps> {
     if let Some(Err(e)) = path.map(|p| file::write(&p, NAME, &pack(&meshes))) {
         crate::load_log::note(&format!("[rocks] not kept: {e}"));
     }
-    out
+    basalt(out)
+}
+
+/// The columns get their own look. The file does not say which rock is which.
+fn basalt(mut all: BTreeMap<String, Steps>) -> BTreeMap<String, Steps> {
+    for v in all.iter_mut().filter(|r| r.0.contains("column")).flat_map(|r| r.1).flat_map(|s| &mut s.1.vertices) {
+        v.mat = mat::BASALT;
+    }
+    all
+}
+
+/// The columns of the sea stack of that number: its origin is in the middle, at sea level.
+#[must_use]
+pub fn stack_columns(k: usize) -> Vec<Column> {
+    let name = format!("columns_stack_{k}");
+    let r = roles().remove(&name).unwrap_or_else(|| panic!("no {name} in data/rocks.json"));
+    foreplay_quarry::kinds::columns(&r.stone, &r.settings(), r.seed).unwrap_or_else(|| panic!("{name}: {} has no columns", r.stone))
+}
+
+/// How high the column under a place stands, if there is one.
+#[must_use]
+pub fn stands(columns: &[Column], p: Vec2) -> Option<f32> {
+    let near = columns.iter().min_by(|a, b| a.stand.distance_squared(p).total_cmp(&b.stand.distance_squared(p)))?;
+    (near.stand.distance(p) < 1.0).then_some(near.top)
 }
 
 /// The meshes of a file under their names again. How many a rock has follows from its name.
@@ -71,34 +103,38 @@ fn deal(names: &[String], meshes: Vec<Mesh>) -> Option<BTreeMap<String, Steps>> 
 }
 
 fn steps(name: &str) -> &'static [f32] {
-    if name.contains("pebble") { &FROM_SMALL } else { &FROM }
+    match name {
+        n if n.contains("pebble") => &FROM_SMALL,
+        n if n.contains("column") => &FROM_COLUMNS,
+        _ => &FROM,
+    }
 }
 
 fn cut(name: &str, r: &Role) -> Steps {
     let mut shelf = Shelf::default();
     foreplay_quarry::kinds::stock(&mut shelf);
     let kind = shelf.get(&r.stone).unwrap_or_else(|| panic!("{name}: no stone {}", r.stone));
-    let mut settings = Settings::default();
-    for (key, to) in &r.dials {
+    for key in r.dials.keys() {
         assert!(kind.settings().iter().any(|s| s.key == *key), "{name}: no slider {key}");
-        settings.0.insert(key.clone(), Value::Number(*to));
     }
-    let grown = kind.grow(&Ask::new(&settings, r.seed)).unwrap_or_else(|e| panic!("{name}: {e}"));
-    let rock = grown.native.and_then(|n| n.downcast::<Rock>().ok()).unwrap_or_else(|| panic!("{name}: {} is no rock", r.stone));
+    let grown = kind.grow(&Ask::new(&r.settings(), r.seed)).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let lods = &grown.parts[0].lods;
     // the level seats and collides by its size, so it is stretched the last few percent
     let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
-    for v in &rock.lods[0].vertices {
+    for v in &lods[0].vertices {
         lo = lo.min(v.pos.into());
         hi = hi.max(v.pos.into());
     }
-    let mid = ((lo + hi) * 0.5).with_y(0.0);
-    let by = Vec3::new(2.0 * r.fit[0] / (hi.x - lo.x), (r.fit[1] - GROUND) / hi.y, 2.0 * r.fit[2] / (hi.z - lo.z));
+    let (mid, by, ground) = match r.fit {
+        Some(fit) => (((lo + hi) * 0.5).with_y(0.0), Vec3::new(2.0 * fit[0] / (hi.x - lo.x), (fit[1] - GROUND) / hi.y, 2.0 * fit[2] / (hi.z - lo.z)), GROUND),
+        None => (Vec3::ZERO, Vec3::ONE, 0.0),
+    };
     let skip = usize::from(name.contains("pebble"));
-    let last = rock.lods.len() - 1;
+    let last = lods.len() - 1;
     let step = |(k, from): (usize, &f32)| {
-        let l = &rock.lods[(k + skip).min(last)];
+        let l = &lods[(k + skip).min(last)];
         let vertices = l.vertices.iter().map(|v| {
-            let p = (Vec3::from(v.pos) - mid) * by + Vec3::Y * GROUND;
+            let p = (Vec3::from(v.pos) - mid) * by + Vec3::Y * ground;
             vertex(p, (Vec3::from(v.normal) / by).normalize_or(Vec3::Y), v.uv, v.aux)
         });
         (*from, Mesh { vertices: vertices.collect(), indices: l.indices.clone() })
@@ -166,9 +202,10 @@ mod tests {
             let [lo, hi] = [steps[0].1.bounds().0, steps[0].1.bounds().1];
             eprintln!("{name:18} {tris:?} {lo:.2} {hi:.2}");
             assert!(tris.windows(2).all(|w| w[1] * 2 < w[0] || w[0] < 1_000), "{name}: {tris:?}");
+            let Some(fit) = r.fit else { continue };
             for (_, m) in steps {
                 let (lo, hi) = m.bounds();
-                assert!((hi.x - r.fit[0]).abs() < 0.12 && (hi.y - r.fit[1]).abs() < 0.12 && (hi.z - r.fit[2]).abs() < 0.12, "{name}: {hi}");
+                assert!((hi.x - fit[0]).abs() < 0.12 && (hi.y - fit[1]).abs() < 0.12 && (hi.z - fit[2]).abs() < 0.12, "{name}: {hi}");
                 // it goes on under the ground, for a slope to show no gap
                 assert!(lo.y < GROUND - 0.15, "{name}: its foot is at {}", lo.y);
             }

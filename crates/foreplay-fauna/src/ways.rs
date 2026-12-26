@@ -11,10 +11,10 @@ use foreplay_motion::animal::{
 /// body: write it a `Way` of its own and add it.
 pub(crate) fn of(name: &str) -> Option<Way> {
     Some(match name {
-        "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "dog" => land::DOG,
-        "lynx" | "bobcat" | "mountain lion" | "leopard" | "tiger" | "lion" | "lioness" => land::CAT,
+        "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "cartoon fox" | "spotted hyena" | "dog" => land::DOG,
+        "lynx" | "bobcat" | "house cat" | "mountain lion" | "leopard" | "tiger" | "lion" | "lioness" => land::CAT,
         "riding horse" | "zebra" => land::HORSE,
-        "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" => land::DEER,
+        "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" | "gazelle" => land::DEER,
         "brown bear" => land::BEAR,
         "raccoon" => land::RACCOON,
         "house mouse" => land::MOUSE,
@@ -22,9 +22,11 @@ pub(crate) fn of(name: &str) -> Option<Way> {
         "red squirrel" => land::SQUIRREL,
         "dromedary" => land::CAMEL,
         "hippopotamus" => land::HIPPO,
+        "elephant" => land::ELEPHANT,
         "Nile crocodile" => land::CROCODILE,
         "American alligator" => land::ALLIGATOR,
-        "cow" | "calf" | "bull" | "bison" | "buffalo" => land::OX,
+        "cow" | "calf" | "bull" | "bison" | "buffalo" | "wildebeest" => land::OX,
+        "giraffe" => land::GIRAFFE,
         "pig" | "boar" => land::PIG,
         _ => return None,
     })
@@ -34,10 +36,10 @@ pub(crate) fn of(name: &str) -> Option<Way> {
 pub(crate) fn lies(name: &str) -> &'static Lies {
     match name {
         "riding horse" | "zebra" => &rest::HORSE,
-        "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" => &rest::DEER,
+        "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" | "gazelle" => &rest::DEER,
         "dromedary" => &rest::CAMEL,
-        "cow" | "calf" | "bull" | "bison" | "buffalo" => &rest::CATTLE,
-        "pig" | "boar" | "hippopotamus" => &rest::PIG,
+        "cow" | "calf" | "bull" | "bison" | "buffalo" | "wildebeest" | "giraffe" => &rest::CATTLE,
+        "pig" | "boar" | "hippopotamus" | "elephant" => &rest::PIG,
         _ if name.contains("croc") || name.contains("alligator") => &rest::SPRAWLS,
         _ => &rest::PAWS,
     }

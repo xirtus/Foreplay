@@ -11,7 +11,7 @@ use foreplay_bouquet::{Ask, Grown, Pick, SettingKind, Shelf, Value};
 use foreplay_riviera::bake::{Baked, Care, bake, bake_with};
 use foreplay_riviera::church::Structure;
 use foreplay_riviera::house::House;
-use foreplay_riviera::kinds::{CLEAR, GLOW, LAMP, SIGNAL, plain_colour};
+use foreplay_riviera::kinds::{CLEAR, DECK, EDGE, GLOW, ICE, LAMP, PANE, SIGNAL, plain_colour};
 use foreplay_riviera::{BuildingModel, Fountain, Stuff};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -134,11 +134,21 @@ pub fn bend(solid: &mut Mesh, role: &str, own: &[(&str, f32)], wet: f32, way: im
         if v.mat == mat::WORN_STONE {
             // worn stone wants to know where the ground is
             v.color[3] = if v.normal[1] > 0.7 { p.y } else { wet };
+            if v.normal[1] > 0.7 {
+                underfoot(v);
+            }
         } else if v.mat == mat::PLASTER {
             v.aux = damp;
             v.color[3] = p.y + 4.0;
         }
     }
+}
+
+/// Worn stone that lies flat to walk on is sawn and honed, not carved.
+fn underfoot(v: &mut crate::mesh::Vertex) {
+    v.mat = mat::FLAGSTONE;
+    v.aux += 1.0;
+    v.color[3] = 1.0;
 }
 
 /// Puts a role at a place, its front turned by `yaw` about the vertical.
@@ -183,17 +193,13 @@ fn dress(g: &Grown) -> Ready {
         let mut b = bake_with(m, Care { reach: 0.6, rays: 40, alike: false });
         // thin iron often starts and ends inside something else, but is seen between
         b.drop_where(|t| t.iter().all(|p| p.open < 0.01 && !matches!(p.stuff, Stuff::CastIron | Stuff::WroughtIron | Stuff::Bronze)));
+        panes(&mut b, &mut out.water);
         out.solid = solid(b);
         out.eave = out.solid.vertices.iter().filter(|v| v.mat == mat::PLASTER).map(|v| v.pos[1]).fold(0.0, f32::max);
         out.raised = true;
     } else if let Some(c) = native.downcast_ref::<Structure>() {
         let mut b = c.baked();
-        // clear panes go with the water, to be drawn over what stands behind them
-        let mut panes = Vec::new();
-        let clear = |p: &foreplay_riviera::bake::Point| p.stuff == Stuff::Glass && p.tint == CLEAR;
-        b.indices = b.indices.chunks_exact(3).filter(|t| { let pane = clear(&b.points[t[0] as usize]); if pane { panes.extend_from_slice(t); } !pane }).flatten().copied().collect();
-        let paint = Paint { color: [0.85, 0.9, 0.9, 1.0], mat: mat::GLASS_CLEAR, aux: 0.0, wind: 0.0, ao: 1.0 };
-        out.water.indices = panes.iter().map(|i| { let p = &b.points[*i as usize]; out.water.vertex(p.pos, p.normal, p.uv, &paint) }).collect();
+        panes(&mut b, &mut out.water);
         out.solid = solid(b);
         // cleaner and paler stone than the fountains in their spray
         for v in out.solid.vertices.iter_mut().filter(|v| v.mat == mat::WORN_STONE && v.color[0] > 0.3) {
@@ -203,6 +209,21 @@ fn dress(g: &Grown) -> Ready {
         out.roofs = c.roofs.iter().map(|r| r.iter().map(|p| p.as_vec3()).collect()).collect();
     }
     out
+}
+
+/// Clear panes go with the water, to be drawn over what stands behind them.
+fn panes(b: &mut Baked, water: &mut Mesh) {
+    let mut panes = Vec::new();
+    let clear = |p: &foreplay_riviera::bake::Point| p.stuff == Stuff::Glass && p.tint >= CLEAR;
+    b.indices = b.indices.chunks_exact(3).filter(|t| { let pane = clear(&b.points[t[0] as usize]); if pane { panes.extend_from_slice(t); } !pane }).flatten().copied().collect();
+    let paint = Paint { color: [0.85, 0.9, 0.9, 1.0], mat: mat::GLASS_CLEAR, aux: 0.0, wind: 0.0, ao: 1.0 };
+    for i in panes {
+        let p = &b.points[i as usize];
+        // what the glass shader calls them: a wall of panes, a floor of them, a ring or blade
+        let aux = if p.tint == PANE { 1.05 } else if p.tint == DECK { 1.2 } else if p.tint == EDGE { 1.4 } else { 0.0 };
+        let v = water.vertex(p.pos, p.normal, p.uv, &paint.aux(aux));
+        water.indices.push(v);
+    }
 }
 
 fn solid(b: Baked) -> Mesh {
@@ -216,12 +237,13 @@ fn solid(b: Baked) -> Mesh {
             continue;
         }
         let (mat, aux) = match p.stuff {
-            Stuff::Glass if [GLOW, LAMP, SIGNAL].contains(&p.tint) => (mat::EMISSIVE, 0.0),
+            Stuff::Glass if [GLOW, ICE, LAMP, SIGNAL].contains(&p.tint) => (mat::EMISSIVE, 0.0),
             Stuff::Glass | Stuff::StainedGlass => (mat::GLASS_DARK, 0.0),
             Stuff::Dark => (mat::IRON, 0.0),
             Stuff::GlazedTile | Stuff::Steel | Stuff::PaintedSteel => (mat::GLOSS_PAINT, 0.0),
             Stuff::Bronze | Stuff::Verdigris => (mat::COPPER, 0.72),
-            Stuff::Lead | Stuff::Zinc => (mat::METAL, 0.0),
+            Stuff::Lead | Stuff::Zinc | Stuff::Aluminium => (mat::METAL, 0.0),
+            Stuff::Concrete => (mat::CONCRETE, 0.0),
             Stuff::WroughtIron | Stuff::CastIron => (mat::IRON, 0.0),
             Stuff::Terracotta => (mat::TERRACOTTA, 0.0),
             Stuff::PaintedWood => (mat::WOOD_PAINT, 0.0),
@@ -229,6 +251,8 @@ fn solid(b: Baked) -> Mesh {
             Stuff::Cloth | Stuff::Rope => (mat::FABRIC, 0.0),
             Stuff::Stucco if p.tint == foreplay_riviera::chapel::BLUE => (mat::GLOSS_PAINT, 0.0),
             Stuff::Stucco => (mat::PLASTER, 0.0),
+            Stuff::Paving => (mat::FLAGSTONE, p.own),
+            Stuff::Plaster => (mat::FLAGSTONE, -1.0),
             _ => (mat::WORN_STONE, p.own),
         };
         let shade = match p.stuff {

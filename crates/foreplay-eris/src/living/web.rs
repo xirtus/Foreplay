@@ -452,3 +452,142 @@ pub static SWAMP: Web = Web {
         },
     ],
 };
+
+/// The plains and open woods of the Serengeti and the Mara, 25,000 square kilometres
+/// in all, where the herds follow the rain.
+///
+/// Sources, by letter:
+/// P: Serengeti National Park, Wikipedia: 1.5 million wildebeest, of which some 250,000
+///    die in a year; 250,000 zebras, of which 30,000 die; over 3000 lions, 5.41 leopards
+///    on 100 km2, over 5000 elephants, some 3000 crocodiles at the crossings; 28,524
+///    buffaloes and 3520 giraffes in the park's 14,763 km2.
+/// S: Sinclair, Mduma and Brashares (Nature, 2003): in the north 22 lions, 50 hyenas, 12
+///    leopards and 8 cheetahs on 100 km2. From 150 kg up hunters matter less and less:
+///    23% of dead buffaloes and 5% of dead giraffes were killed, by lions alone, and no
+///    grown elephant or hippopotamus.
+/// T: tracked vultures of the Mara (PMC3885425): 1.3 million wildebeest, 180,000 zebras,
+///    250,000 gazelles.
+/// L: lions, San Diego Zoo's fact sheet: 5 to 8.5 kg a day at the least; 88% from their
+///    own kills.
+/// Z: Hayward on hyenas (2006): 3.8 to 4 kg of meat a day; a third of it found or taken,
+///    on the Serengeti (Kruuk 1972).
+///
+/// Which part of its food each hunter gets from which kind is a guess after the numbers
+/// of each kind and what S says of size.
+pub static SAVANNA: Web = Web {
+    name: "savanna",
+    // Guess: half of the forest's.
+    mice_kg: 5_000.0,
+    members: &[
+        Member {
+            // P and T. A sixth of them die in a year, and as many are born.
+            yields: 0.18,
+            ..of(Species::Wildebeest, 5200.0, 4.5)
+        },
+        Member {
+            // P and T
+            yields: 0.12,
+            ..of(Species::Zebra, 850.0, 6.0)
+        },
+        Member {
+            // T. Yield: guess, with two fawns in a good year.
+            yields: 0.45,
+            ..of(Species::Gazelle, 1000.0, 0.7)
+        },
+        Member {
+            // P. Yield: guess.
+            yields: 0.1,
+            ..of(Species::Buffalo, 190.0, 11.0)
+        },
+        Member {
+            // P. Yield: guess.
+            yields: 0.08,
+            ..of(Species::Giraffe, 24.0, 16.0)
+        },
+        Member {
+            // P. Yield: guess.
+            yields: 0.04,
+            ..of(Species::Elephant, 20.0, 50.0)
+        },
+        Member {
+            // Guess, as none of these sources counts them.
+            yields: 0.06,
+            ..of(Species::Hippo, 20.0, 20.0)
+        },
+        Member {
+            // P and L
+            eats: &[
+                (Food::Of(Species::Wildebeest), 0.545),
+                (Food::Of(Species::Zebra), 0.23),
+                (Food::Of(Species::Buffalo), 0.14),
+                (Food::Of(Species::Giraffe), 0.015),
+                (Food::Of(Species::Gazelle), 0.04),
+                (Food::Of(Species::Hippo), 0.02),
+                (Food::Of(Species::Elephant), 0.01),
+            ],
+            cleans: true,
+            ..of(Species::Lion, 12.0, 6.5)
+        },
+        Member {
+            // S, fewer over the whole country: guess. Z
+            eats: &[
+                (Food::Of(Species::Wildebeest), 0.748),
+                (Food::Of(Species::Zebra), 0.13),
+                (Food::Of(Species::Gazelle), 0.03),
+                (Food::Of(Species::Buffalo), 0.05),
+                (Food::Of(Species::Giraffe), 0.005),
+                (Food::Of(Species::Elephant), 0.02),
+                (Food::Of(Species::Hippo), 0.007),
+                (Food::Bits, 0.01),
+            ],
+            cleans: true,
+            ..of(Species::Hyena, 35.0, 3.9)
+        },
+        Member {
+            // P. What it eats in a day: guess.
+            eats: &[
+                (Food::Of(Species::Gazelle), 0.35),
+                (Food::Of(Species::Wildebeest), 0.45),
+                (Food::Bits, 0.2),
+            ],
+            cleans: true,
+            ..of(Species::Leopard, 5.4, 3.0)
+        },
+        Member {
+            // S, fewer over the whole country: guess, as is what it eats in a day.
+            eats: &[
+                (Food::Of(Species::Gazelle), 0.7),
+                (Food::Of(Species::Wildebeest), 0.3),
+            ],
+            ..of(Species::Cheetah, 2.0, 3.0)
+        },
+        Member {
+            // P. How much for a cold body of 250 kg: guess after the alligator.
+            eats: &[
+                (Food::Fish, 0.4),
+                (Food::Of(Species::Wildebeest), 0.4),
+                (Food::Of(Species::Zebra), 0.08),
+                (Food::Of(Species::Gazelle), 0.04),
+                (Food::Of(Species::Hippo), 0.03),
+                (Food::Bits, 0.05),
+            ],
+            cleans: true,
+            ..of(Species::Crocodile, 12.0, 0.7)
+        },
+        Member {
+            // Guess, both how many and how much.
+            eats: &[
+                (Food::Of(Species::Wildebeest), 0.745),
+                (Food::Of(Species::Zebra), 0.1),
+                (Food::Of(Species::Buffalo), 0.05),
+                (Food::Of(Species::Elephant), 0.03),
+                (Food::Of(Species::Hippo), 0.01),
+                (Food::Of(Species::Giraffe), 0.005),
+                (Food::Of(Species::Gazelle), 0.02),
+                (Food::Bits, 0.04),
+            ],
+            cleans: true,
+            ..of(Species::Griffon, 60.0, 0.5)
+        },
+    ],
+};

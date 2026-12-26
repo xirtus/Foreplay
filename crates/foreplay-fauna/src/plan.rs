@@ -23,8 +23,12 @@ pub struct Flesh {
     pub rb: f32,
     /// Width over depth: a deer's chest is much deeper than it is wide.
     pub wide: f32,
-    /// How softly it runs into its neighbours, in metres.
+    /// How softly it runs into its neighbours, in metres. Below zero it goes on
+    /// from the one before, without a swelling where they meet.
     pub soft: f32,
+    /// Where it lies flush with its neighbours it does not swell the skin: only
+    /// creases are filled. Set by [`Plan::flush`].
+    pub flush: bool,
 }
 
 /// The bones of one leg, from the top down.
@@ -179,7 +183,7 @@ impl Plan {
     /// the last of the wolves to be compared with photographs.
     #[must_use]
     pub fn drawn_lids(&self) -> bool {
-        matches!(self.name, "male grey wolf" | "coyote" | "red fox")
+        matches!(self.name, "male grey wolf" | "coyote" | "red fox" | "cartoon fox")
     }
 
     /// The fastest it can go, in m/s, where that is known. A hippopotamus
@@ -188,6 +192,8 @@ impl Plan {
     pub fn top(&self) -> f32 {
         match self.sight {
             AnimalEye::Hippo => 8.3 * (self.hip / 0.92).sqrt(),
+            // The fastest of 42 Asian ones filmed (Hutchinson and others 2003).
+            AnimalEye::Elephant => 6.8,
             // Freshwater crocodiles were timed at up to 4.7 (Webb and Gans
             // 1982); for these two it is a guess.
             AnimalEye::Crocodile => 3.9 * (self.hip / 0.29).sqrt(),
@@ -253,6 +259,47 @@ impl Plan {
         (bones.collect(), legs)
     }
 
+    /// Take the coat off an animal whose trunk, neck and legs were read off
+    /// photographs with their hair on: skin lies `coat` metres under that
+    /// outline, less on thin legs, where the hair is short. The coat grows on
+    /// top of it again.
+    pub(crate) fn undress(&mut self, coat: f32) {
+        self.skin.deep = coat;
+        for f in &mut self.flesh {
+            if !(bone::HEAD..=bone::EAR_R).contains(&f.bone) {
+                // The head keeps its coat: the neck runs up into it.
+                let near = |b: usize| if b == bone::NAPE { 0.25 } else { 1.0 };
+                let joint = if f.bone == bone::NECK { near(bone::NAPE) } else { near(f.bone) };
+                f.ra -= near(f.bone) * coat.min(0.25 * f.ra);
+                f.rb -= joint * coat.min(0.25 * f.rb);
+            }
+        }
+    }
+
+    /// Join the soft parts of trunk, neck and legs without swelling them. Two
+    /// parts melted into each other used to lift the skin wherever they
+    /// overlapped, a quarter of their softness for each pair, and that made
+    /// every animal a tenth to a quarter too heavy. A head is drawn part by
+    /// part over photographs as it is, and keeps its joins.
+    pub(crate) fn flush(&mut self) {
+        for f in &mut self.flesh {
+            f.flush = !(bone::HEAD..=bone::EAR_R).contains(&f.bone);
+        }
+    }
+
+    /// Join the rounds of trunk and neck over a good length of skin, however
+    /// hard they were set on each other: a neck on a chest leaves a groove
+    /// otherwise. Where they lie flush, that adds nothing.
+    pub(crate) fn run_on(&mut self) {
+        let far = 0.08 * self.hip;
+        for f in &mut self.flesh {
+            let round = f.a.x == 0.0 && f.b.x == 0.0 && f.wide > 0.0;
+            if round && f.soft >= 0.0 && f.bone <= bone::NAPE {
+                f.soft = f.soft.max(far);
+            }
+        }
+    }
+
     /// The same animal, bigger or smaller.
     pub fn scale(&mut self, k: f32) {
         for b in &mut self.bones {
@@ -290,6 +337,7 @@ impl Plan {
         self.hip *= k;
         self.mass *= k * k * k;
         self.skin.size *= k;
+        self.skin.deep *= k;
     }
 
     /// Which way the eye on this side looks, 1 left, -1 right.
@@ -315,6 +363,7 @@ impl Plan {
                 rb: self.eye_radius * round,
                 wide: 1.0,
                 soft: self.eye_radius * soft,
+                flush: false,
             });
         }
     }

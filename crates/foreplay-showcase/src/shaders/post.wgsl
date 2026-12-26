@@ -54,17 +54,8 @@ fn dry_length(ro: vec3f, rd: vec3f) -> f32 {
     var dry = cyl_exit(ro, rd, axis, tang, g.tunnel2.y);
     dry = max(dry, sphere_exit(ro, rd, g.dome0.xyz, g.tunnel2.z));
     dry = max(dry, sphere_exit(ro, rd, g.dome1.xyz, g.tunnel2.z));
-    return dry;
-}
-
-// In-scatter colour of the open water along `rd` at `depth`: deep blue below
-// and sideways, bright cyan toward the sunlit surface.
-fn sea_inscatter(rd: vec3f, depth: f32) -> vec3f {
-    let up = smoothstep(-0.35, 0.7, rd.y);
-    let deep = vec3f(0.008, 0.085, 0.20);
-    let bright = vec3f(0.09, 0.48, 0.76);
-    let mu = dot(rd, sun_dir());
-    return mix(deep, bright, up) * (0.85 + 0.6 * hg(mu, 0.55)) * exp(-0.03 * depth) * sun_radiance().g / 5.0;
+    // out of the ring into the spur and up the passage, or down them into the ring
+    return way_exit(ro, rd, dry);
 }
 
 // Sunlit tropical water: absorption, blue in-scatter with a bright gradient
@@ -191,12 +182,17 @@ fn fs_medium(i: FOut) -> @location(0) vec4f {
         col += refl * F * gloss;
     }
     let rdv = normalize(p - ro);
+    // up through a dome that stands out of the sea: nothing but air
+    let air = dry_length(ro, rdv);
+    if (ro.y + rdv.y * air > 0.0) {
+        return vec4f(col, 1.0);
+    }
     if (d <= 0.0 && rdv.y > 0.0) {
         // past the end of the sea mesh: the ray still meets the surface
         p = ro + rdv * (-ro.y / rdv.y);
         col = vec3f(0.1);
     }
-    if (p.y > -1.6 && rdv.y > 0.0) {
+    if (p.y > -1.6 && rdv.y > 0.0 && dry_length(ro, rdv) < distance(p, ro) - 0.1) {
         // the sea surface seen from below: outside Snell's window it mirrors the
         // deep water (match the open-water in-scatter so it meets the far haze
         // seamlessly); inside the window it is bright, brightest toward the sun

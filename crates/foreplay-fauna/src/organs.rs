@@ -97,7 +97,7 @@ pub struct Innards {
 
 /// Vertebra counted from the first rib, side (1 the left wall, -1 the right),
 /// and height (0 the floor, 1 the spine).
-type Spot = [f32; 3];
+pub(crate) type Spot = [f32; 3];
 
 /// Part of an organ: from, to, and the radius at both ends in half chests.
 type Blob = (Spot, Spot, f32, f32);
@@ -397,7 +397,7 @@ const DEER: Chart = Chart {
     ],
     coils: ([12.4, -0.86, 0.04], [18.6, -0.10, 0.46], 20, 0.055),
     grapes: false,
-    weights: &[("heart", 9.0), ("liver", 17.0), ("spleen", 2.0), ("pancreas", 1.2), ("right kidney", 1.5), ("left kidney", 1.5), ("brain", 3.0)],
+    weights: &[("rumen", 80.0), ("heart", 9.0), ("liver", 17.0), ("spleen", 2.0), ("pancreas", 1.2), ("right kidney", 1.5), ("left kidney", 1.5), ("brain", 3.0)],
 };
 
 /// Cattle and bison: a deer's four stomachs with a larger third one, a gall
@@ -448,7 +448,27 @@ const PIG: Chart = Chart {
     ..HUNTER
 };
 
+#[rustfmt::skip]
 const BOAR: Chart = Chart {
+    masses: &[
+        HUNTER.masses[0],
+        HUNTER.masses[1],
+        HUNTER.masses[2],
+        HUNTER.masses[3],
+        // A boar is as deep as a sow but flat: its liver reaches farther back.
+        ("liver", Liver, Belly, 1.0, &["stomach"], &[
+            ([8.4, 0.10, 0.44], [9.8, -0.16, 0.48], 0.78, 0.80),
+            ([8.8, 0.52, 0.36], [11.6, 0.70, 0.32], 0.66, 0.44),
+            ([8.8, -0.50, 0.44], [12.8, -0.70, 0.54], 0.74, 0.56),
+            ([10.6, -0.56, 0.76], [14.0, -0.50, 0.84], 0.44, 0.28),
+        ]),
+        HUNTER.masses[5],
+        HUNTER.masses[6],
+        HUNTER.masses[7],
+        HUNTER.masses[8],
+        HUNTER.masses[9],
+        HUNTER.masses[10],
+    ],
     weights: &[("heart", 6.0), ("liver", 20.0), ("spleen", 2.0), ("pancreas", 1.2), ("right kidney", 1.7), ("left kidney", 1.7), ("brain", 1.6)],
     ..PIG
 };
@@ -497,6 +517,16 @@ const HIPPO: Chart = Chart {
     coils: ([13.0, -0.80, 0.06], [18.4, 0.62, 0.44], 23, 0.050),
     grapes: true,
     weights: &[("heart", 4.0), ("left lung", 21.0), ("right lung", 25.0), ("liver", 13.0), ("spleen", 1.6), ("pancreas", 1.0), ("right kidney", 1.3), ("left kidney", 1.3), ("brain", 0.40)],
+};
+
+/// An elephant ferments its food behind the stomach, as a horse does, in a
+/// great caecum and colon. Its brain is the heaviest of any land animal, 4.8 kg;
+/// heart and liver after Shoshani 1982, the others a guess.
+#[rustfmt::skip]
+const ELEPHANT: Chart = Chart {
+    count: [20.0, 3.0],
+    weights: &[("heart", 4.6), ("stomach", 12.0), ("liver", 16.0), ("spleen", 1.6), ("pancreas", 0.6), ("right kidney", 1.6), ("left kidney", 1.6), ("brain", 0.87)],
+    ..HORSE
 };
 
 /// A crocodile's heart has four rooms, like a mammal's, and lies between the
@@ -600,7 +630,7 @@ const ROWS: usize = 90;
 const COLUMNS: usize = 20;
 
 /// The hollow of the trunk, measured from one plan.
-struct Trunkful<'a> {
+pub(crate) struct Trunkful<'a> {
     plan: &'a Plan,
     chart: &'a Chart,
     flesh: Vec<Flesh>,
@@ -644,8 +674,30 @@ impl Trunkful<'_> {
         new
     }
 
+    /// Ribs, and vertebrae of the loin.
+    pub(crate) fn count(&self) -> [f32; 2] {
+        self.chart.count
+    }
+
+    /// Where each gut runs at first.
+    pub(crate) fn gut_ways(&self) -> Vec<(&'static str, Vec<Vec3>)> {
+        let mut all: Vec<(&'static str, Vec<Vec3>)> = self.chart.tubes.iter().map(|t| (t.0, t.4.iter().map(|&s| self.at(s)).collect())).collect();
+        let (a, b, loops, _) = self.chart.coils;
+        let mut coil = Vec::new();
+        for i in 0..loops {
+            let u = (i as f32 + 0.5) / loops as f32;
+            let layer = ((i % 3) as f32 + 0.5) / 3.0;
+            for k in [0.1, 0.5, 0.9] {
+                let t = if i % 2 == 0 { k } else { 1.0 - k };
+                coil.push(self.at([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * layer]));
+            }
+        }
+        all.push(("small intestine", coil));
+        all
+    }
+
     /// How far along the animal a vertebra is.
-    fn z(&self, v: f32) -> f32 {
+    pub(crate) fn z(&self, v: f32) -> f32 {
         let ([ribs, loin], [a, b, c]) = (self.chart.count, self.marks);
         if v < ribs {
             a + (b - a) * (v - 1.0) / (ribs - 1.0)
@@ -654,7 +706,7 @@ impl Trunkful<'_> {
         }
     }
 
-    fn vertebra(&self, z: f32) -> f32 {
+    pub(crate) fn vertebra(&self, z: f32) -> f32 {
         let ([ribs, loin], [a, b, c]) = (self.chart.count, self.marks);
         if z > b {
             1.0 + (z - a) / (b - a) * (ribs - 1.0)
@@ -664,10 +716,14 @@ impl Trunkful<'_> {
     }
 
     /// Skin, muscle and ribs between the hollow and the outside.
-    fn thick(&self, z: f32) -> f32 {
+    pub(crate) fn thick(&self, z: f32) -> f32 {
         let last = self.marks[1];
         let k = ((z - last) / (0.25 * self.plan.hip) + 1.0).clamp(0.0, 1.0);
-        (0.034 + 0.026 * k) * self.plan.hip
+        // A wall that is not swollen is thinner by what the swelling was.
+        let swollen = if self.flesh.first().is_some_and(|f| f.flush) { 0.0 } else { 0.008 };
+        let thick = (0.026 + 0.026 * k + swollen) * self.plan.hip;
+        // Without its coat, but never without its muscles.
+        (thick - self.plan.skin.deep).max(0.5 * thick)
     }
 
     /// Floor and roof of the hollow at `z`, measured on the plan.
@@ -705,14 +761,14 @@ impl Trunkful<'_> {
     }
 
     /// Floor and roof of the hollow at `z`.
-    fn rise(&self, z: f32) -> [f32; 2] {
+    pub(crate) fn rise(&self, z: f32) -> [f32; 2] {
         let (i, t) = self.row(z);
         let (a, b) = (self.table[i].0, self.table[i + 1].0);
         [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
     }
 
     /// Half the width of the hollow at `z`, at a height from 0 to 1.
-    fn wall(&self, z: f32, high: f32) -> f32 {
+    pub(crate) fn wall(&self, z: f32, high: f32) -> f32 {
         let (i, t) = self.row(z);
         let f = high.clamp(0.0, 1.0) * (COLUMNS - 1) as f32;
         let j = (f as usize).min(COLUMNS - 2);
@@ -723,14 +779,14 @@ impl Trunkful<'_> {
         at(i) + (at(i + 1) - at(i)) * t
     }
 
-    fn at(&self, [v, x, y]: Spot) -> Vec3 {
+    pub(crate) fn at(&self, [v, x, y]: Spot) -> Vec3 {
         let z = self.z(v);
         let [low, top] = self.rise(z);
         vec3(x * self.wall(z, y), low + (top - low) * y, z)
     }
 
     /// How far back the diaphragm is at this side and height.
-    fn dome(&self, x: f32, y: f32) -> f32 {
+    pub(crate) fn dome(&self, x: f32, y: f32) -> f32 {
         let [cap, floor, side, roof] = self.chart.dome;
         let (x, y) = (x.clamp(-1.0, 1.0), (y * 2.0 - 1.0).clamp(-1.0, 1.0));
         let r = x.hypot(y).min(1.0);
@@ -885,12 +941,13 @@ impl Plan {
         match self.sight {
             AnimalEye::Horse | AnimalEye::Zebra | AnimalEye::Camel => &HORSE,
             AnimalEye::Deer | AnimalEye::Elk => &DEER,
-            // The African buffalo has smooth kidneys.
-            AnimalEye::Cow if self.name == "buffalo" => &BUFFALO,
+            // The African ones have smooth kidneys.
+            AnimalEye::Cow if matches!(self.name, "buffalo" | "wildebeest") => &BUFFALO,
             AnimalEye::Cow => &OX,
             AnimalEye::Boar => &BOAR,
             AnimalEye::Pig => &PIG,
             AnimalEye::Hippo => &HIPPO,
+            AnimalEye::Elephant => &ELEPHANT,
             AnimalEye::Crocodile | AnimalEye::Alligator => &CROC,
             AnimalEye::Bear => &BEAR,
             AnimalEye::Raccoon => &RACCOON,
@@ -903,9 +960,18 @@ impl Plan {
             | AnimalEye::Lioness
             | AnimalEye::Tiger
             | AnimalEye::Leopard
-            | AnimalEye::Bobcat => &LYNX,
+            | AnimalEye::Bobcat
+            | AnimalEye::HouseCat
+            | AnimalEye::CatBlue
+            | AnimalEye::CatGreen
+            | AnimalEye::CatCopper => &LYNX,
             _ => &HUNTER,
         }
+    }
+
+    /// The hollow of its trunk, at the size it was drawn.
+    pub(crate) fn hollow(&self) -> Trunkful<'_> {
+        Trunkful::new(self, self.chart())
     }
 
     /// Everything inside: organs, vessels and nerves. `cell` as in
@@ -941,6 +1007,7 @@ impl Plan {
                 rb,
                 wide: mass.3,
                 soft,
+                flush: false,
             };
             let ends: Vec<_> = mass
                 .5
@@ -1133,6 +1200,7 @@ impl Plan {
             rb,
             wide: 0.85,
             soft: 0.05 * r,
+            flush: false,
         };
         let deep = up * (r + 0.05 * long);
         let small = p - deep - along * 1.05 * r - up * 0.35 * r;

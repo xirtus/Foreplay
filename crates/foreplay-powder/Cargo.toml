@@ -1,0 +1,15 @@
+[package]
+name = "foreplay-powder"
+description = "Powder: skiing on snow that packs, slides, flies and swallows you"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+
+[dependencies]
+bevy_math = { workspace = true }
+foreplay-motion = { path = "../foreplay-motion" }
+foreplay-snow = { path = "../foreplay-snow" }
+
+[lints]
+workspace = true
