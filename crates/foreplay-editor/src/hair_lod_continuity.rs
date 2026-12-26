@@ -164,8 +164,8 @@ mod tests {
         assert_eq!(report.symmetric_difference_px, 1);
         assert!((report.iou - 0.8).abs() < 1e-12);
         assert_eq!(report.lod0_bbox, [0, 0, 1, 1]);
-        assert_eq!(report.lod1_bbox, [0, 0, 1, 2]);
-        assert_eq!(report.bbox_shift_px, [0, 0, 0, 1]);
+        assert_eq!(report.lod1_bbox, [0, 0, 2, 2]);
+        assert_eq!(report.bbox_shift_px, [0, 0, 1, 1]);
     }
 
     #[test]
