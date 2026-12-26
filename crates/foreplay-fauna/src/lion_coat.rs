@@ -382,10 +382,10 @@ impl Skin {
 
         // The beard: white, grizzled close under the lip.
         let chin = on_chin(m + Vec3::X * 9.0);
-        blend(&mut c, WHITE * if male { 1.25 } else { 1.55 }, chin);
-        blend(&mut c, soot * 0.6, chin_dust(if male { Cat::Lion } else { Cat::Lioness }, m, p.w) * if male { 0.48 } else { 0.25 });
+        blend(&mut c, WHITE * 1.55, chin);
+        blend(&mut c, soot * 0.6, chin_dust(if male { Cat::Lion } else { Cat::Lioness }, m, p.w) * if male { 0.32 } else { 0.25 });
         c *= 1.0 - 0.35 * chin_fold(m, 60.0);
-        hair += chin * if male { 4.0 + 13.0 * smooth(-22.0, -48.0, m.z) } else { 4.0 + 9.0 * smooth(-12.0, -40.0, m.z) } * (0.8 + 0.4 * p.w);
+        hair += chin * if male { 6.0 + 12.0 * smooth(-22.0, -48.0, m.z) } else { 4.0 + 9.0 * smooth(-12.0, -40.0, m.z) } * (0.8 + 0.4 * p.w);
 
         // Black lips, a loose fold at the corner.
         let who = if male { Cat::Lion } else { Cat::Lioness };
@@ -427,7 +427,7 @@ impl Skin {
         // It covers his ears from in front, but not from behind.
         let [root, tip] = f.ear.map(Vec3::from_array);
         let ear = smooth(20.0, 55.0, along(m, root, tip).0).max(smooth(-262.0, -240.0, m.y));
-        let long = 66.0 + 80.0 * smooth(1.10, 1.50, from) + 50.0 * smooth(-225.0, -300.0, m.y) + 40.0 * smooth(185.0, 215.0, m.z);
+        let long = 92.0 + 80.0 * smooth(1.10, 1.50, from) + 50.0 * smooth(-225.0, -300.0, m.y) + 40.0 * smooth(185.0, 215.0, m.z);
         hair += mane * long * (0.30 + 0.70 * ear);
         Spot {
             colour: c,
