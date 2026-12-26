@@ -1031,6 +1031,7 @@ impl Kind {
         while x > -8.0 * s {
             let t = smooth(-8.0 * s, 0.33 * w.long, x);
             let long = (17.0 + 60.0 * t.powf(1.3)) * s * w.small;
+            let rough = if self.fowl.is_some() && !self.downy() { w.lance } else { 0.0 };
             let half = long * (0.28 - 0.085 * t) * (1.0 - 0.36 * w.lance);
             let [top, low] = self.edges(x);
             let wide = (low - top) * body.stretch(w.bend + x, side * 0.5 * (top + low)).y;
@@ -1040,9 +1041,9 @@ impl Kind {
                 let j = |k: u32| luck(seed as f32 * 0.013, k as f32) - 0.5;
                 let q = (i as f32 + 0.25 + 0.5 * (row % 2) as f32 + 0.3 * j(1)) / count as f32;
                 let mut f = vane(
-                    long * (1.0 + 0.2 * j(2)),
-                    half * (1.0 + 0.2 * j(5)),
-                    0.20 + 0.35 * (1.0 - t),
+                    long * (1.0 + (0.2 + 0.5 * rough) * j(2)),
+                    half * (1.0 + (0.2 + 0.3 * rough) * j(5)),
+                    0.20 + 0.35 * (1.0 - t) + 0.35 * rough,
                 );
                 f.tip = 0.55 + 0.35 * w.lance;
                 f.down = 0.08 * t;
@@ -1054,10 +1055,10 @@ impl Kind {
                 add(
                     x - 12.0 * s * (q - 0.35) + 0.16 * long * j(4),
                     q,
-                    q * 0.985,
+                    q * 0.985 + 0.10 * rough * j(7),
                     COVERT,
                     f,
-                    [h, 0.6 + 0.032 * long / s],
+                    [h, 0.6 + 0.032 * long / s * (1.0 + 1.6 * rough * j(6).abs())],
                     seed,
                 );
             }
