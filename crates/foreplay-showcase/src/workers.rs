@@ -4,8 +4,8 @@
 
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::cell::Cell;
-use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// The shared threads; `None` where the frame's own thread works alone.
 pub fn pool() -> Option<&'static ThreadPool> {
@@ -44,51 +44,59 @@ fn aside() -> Option<&'static ThreadPool> {
     .as_ref()
 }
 
-/// Something that is worked on aside now and then, while frames go on without it.
+/// Something that is worked on aside now and then, while frames go on without it. Whoever uses it as it is waits until
+/// nobody works on it any more.
 pub struct Away<T> {
-    here: Option<T>,
-    back: Option<Receiver<T>>,
+    here: OnceLock<T>,
+    back: Mutex<Option<Receiver<T>>>,
 }
 
 impl<T: Send + 'static> Away<T> {
     pub fn new(it: T) -> Self {
-        Self { here: Some(it), back: None }
+        Self { here: OnceLock::from(it), back: Mutex::new(None) }
     }
 
     /// It, unless somebody works on it still.
     pub fn here(&mut self) -> Option<&mut T> {
-        match self.back.as_ref().map(Receiver::try_recv) {
-            Some(Ok(it)) => (self.here, self.back) = (Some(it), None),
+        let back = self.back.get_mut().unwrap_or_else(PoisonError::into_inner);
+        match back.as_ref().map(Receiver::try_recv) {
+            Some(Ok(it)) => (self.here, *back) = (OnceLock::from(it), None),
             Some(Err(TryRecvError::Disconnected)) => panic!("lost in work aside"),
             _ => {}
         }
-        self.here.as_mut()
-    }
-
-    /// It, once nobody works on it any more.
-    pub fn wait(&mut self) -> &mut T {
-        if let Some(back) = self.back.take() {
-            self.here = Some(back.recv().expect("work aside comes to an end"));
-        }
-        self.here.as_mut().expect("here or away")
+        self.here.get_mut()
     }
 
     /// Has `work` done on it aside, after what is done on it already; where there are no threads for that, at once.
     pub fn send(&mut self, work: impl FnOnce(&mut T) + Send + 'static) {
-        self.wait();
+        let Some(pool) = aside() else { return work(self) };
+        let _: &T = self;
         let Some(mut it) = self.here.take() else { return };
-        let Some(pool) = aside() else {
-            work(&mut it);
-            self.here = Some(it);
-            return;
-        };
         let (to, back) = channel();
-        self.back = Some(back);
+        *self.back.get_mut().unwrap_or_else(PoisonError::into_inner) = Some(back);
         pool.spawn(move || {
             work(&mut it);
             // Nobody wants it any more when the game is over.
             let _ = to.send(it);
         });
+    }
+}
+
+impl<T: Send + 'static> std::ops::Deref for Away<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.here.get_or_init(|| {
+            let back = self.back.lock().unwrap_or_else(PoisonError::into_inner).take();
+            back.and_then(|b| b.recv().ok()).expect("work aside comes to an end")
+        })
+    }
+}
+
+impl<T: Send + 'static> std::ops::DerefMut for Away<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        let _: &T = self;
+        self.here.get_mut().expect("here now")
     }
 }
 
@@ -171,7 +179,7 @@ mod tests {
         assert_eq!(it.here(), None);
         go.send(()).expect("somebody waits");
         it.send(|v| v.push(2));
-        assert_eq!(it.wait(), &[0, 1999, 2]);
+        assert_eq!(*it, [0, 1999, 2]);
     }
 
     #[test]
