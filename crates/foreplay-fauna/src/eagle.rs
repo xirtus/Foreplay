@@ -560,4 +560,5 @@ pub static GOLDEN: Kind = Kind {
         through: |_| -1.0,
     },
     flipper: None,
+    fowl: None,
 };

@@ -66,8 +66,22 @@ loose material, such as wet sand, can use `mpm`, `field` and `debris` as they ar
 | Ground cells | 2 cm | 1 cm |
 | Spacing of flowing snow | 1 | 0.7 |
 | Grains for the same snow, and their mean radius | 1, 2.7 mm | 5, 1.6 mm |
-| Largest piece of a burst at -3 C, mean of 300 | 31.8 mm | 24.5 mm |
-| Half of all pieces are below | 10.9 mm | 7.1 mm |
+| Largest piece of a burst at -3 C, mean of 300 | 31.8 mm | 19.8 mm |
+| Half of all pieces are below | 10.9 mm | 6.2 mm |
+
+## How it breaks
+
+One blow gives big pieces, crumbs and powder at once, by `foreplay_lattice::shatter`, in the fine
+setting. Cold loose snow goes to powder with a few clumps, packed cold snow to blocks with flat faces
+that keep the thickness of their slab and tip over to lie flat, thawing snow to rounded clumps. Pieces from 8 mm in radius grip,
+roll and lie on each other (`foreplay_lattice::pile`), the 1,200 biggest at once; crumbs only lie on
+the snow. [Before and after](../../docs/design/foreplay-snow-evidence/breaking.jpg), drawn by
+`cargo run --release -p foreplay-snow --features app --example break -- out 34,150`.
+
+- Measured, with sources in `shatter.rs`: the law of the sizes, the strength of snow by its density
+  and water, and in `field.rs` the slope at which its grains rest.
+- Our own choice: that a real lump breaks at 0.6 of the speed that strength asks for, how hard fresh
+  faces stick, and from which density and temperature pieces are blocks instead of clumps.
 
 ## Checked
 

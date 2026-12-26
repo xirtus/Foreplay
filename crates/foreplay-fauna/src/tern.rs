@@ -411,4 +411,5 @@ pub static ELEGANT: Kind = Kind {
         ..Face::PLAIN
     },
     flipper: None,
+    fowl: None,
 };

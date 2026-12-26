@@ -959,7 +959,7 @@ impl Renderer {
                 shore.lump_mesh(
                     res,
                     kf * 3.7 + 1.0,
-                    if k < 4 { 0.0 } else { 0.16 + 0.03 * kf },
+                    if k < 4 { 0.0 } else { 0.70 + 0.04 * kf },
                     if k < 4 { 0.30 } else { 0.48 },
                     s(1.0),
                     s(2.0) * 0.92,

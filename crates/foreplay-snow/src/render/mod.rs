@@ -895,12 +895,21 @@ impl Renderer {
                             as f32
                 };
                 let round = k < 3;
+                // the browser's blocks are lumps with a few flats; broken snow has plain faces and edges
+                let cleaved = !round && self.look.sink > 0.0;
+                let (facets, rough, big) = if cleaved {
+                    (1.25 + 0.04 * kf, 0.16, 1.22)
+                } else if round {
+                    (0.15, 0.75, 1.0)
+                } else {
+                    (0.75 + 0.05 * kf, 0.42, 1.0)
+                };
                 let m = snow.lump_mesh(
-                    res,
+                    if cleaved { res * 3 / 2 } else { res },
                     kf * 3.7 + 1.0,
-                    if round { 0.15 } else { 0.75 + 0.05 * kf },
-                    if round { 0.75 } else { 0.42 },
-                    crate::v3(s(1.0), s(2.0) * 0.92, s(3.0)),
+                    facets,
+                    rough,
+                    crate::v3(s(1.0), s(2.0) * 0.92, s(3.0)) * big,
                 );
                 let id = self.mesh(&m);
                 self.lumps[l].push(id);

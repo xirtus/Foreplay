@@ -1268,6 +1268,95 @@ fn a_cat_with_jaws_looks_the_same_with_its_mouth_shut() {
     assert!((wide.gape() - 0.9).abs() < 0.02);
 }
 
+/// A game that draws ten pictures a second wakes a curled animal as smoothly as a fast one:
+/// it never bends past its ring or past straight.
+#[test]
+fn a_slow_game_wakes_a_curled_animal_too() {
+    for plan in [Plan::house_cat(&(&foreplay_fauna::house::SHORTHAIR).into(), 3), Plan::fox(3), Plan::puma(3)] {
+        for dt in [0.01, 0.05, 0.1, 0.2] {
+            let mut it = Walker::new(&plan, Vec3::ZERO, 0.0);
+            it.asleep();
+            it.rest(false);
+            let mut want = Intent::go(0.5 * plan.top());
+            want.alarm = 1.0;
+            let mut last = it.curled();
+            assert!(last == 1.0);
+            for _ in 0..(12.0 / dt) as usize {
+                it.step(dt, &want, |_| 0.0);
+                let now = it.curled();
+                assert!((0.0..=last).contains(&now), "{} at {dt} s a step: {last} to {now}", plan.name);
+                last = now;
+            }
+            assert!(last == 0.0, "the {} got up at {dt} s a step, {last}", plan.name);
+        }
+    }
+}
+
+/// However few pictures a second a game draws, a startled animal's head comes up and stays.
+#[test]
+fn a_slow_game_does_not_shake_a_startled_head() {
+    for plan in [Plan::mouse(3), Plan::hare(3, 0.0), Plan::fox(3), Plan::deer(3)] {
+        let ends = |dt: f32| {
+            let mut it = Walker::new(&plan, Vec3::ZERO, 0.0);
+            let mut want = Intent::STAND;
+            let mut far = 0.0f32;
+            let mut at = Vec3::ZERO;
+            for i in 0..(6.0 / dt) as usize {
+                let t = i as f32 * dt;
+                want.head = if t < 2.0 { Head::Easy } else { Head::Up };
+                want.alarm = if t < 2.0 { 0.0 } else { 1.0 };
+                it.step(dt, &want, |_| 0.0);
+                let now = it.pose().joints[bone::HEAD].0 * Vec3::Z;
+                if t > 5.0 {
+                    far = far.max(now.distance(at));
+                }
+                at = now;
+            }
+            (at, far)
+        };
+        let (still, _) = ends(0.005);
+        for dt in [1.0 / 60.0, 1.0 / 30.0, 0.1] {
+            let (at, far) = ends(dt);
+            println!("{} at {dt:.3} s a step: {:.3} off, moves {far:.3}", plan.name, at.distance(still));
+            assert!(at.distance(still) < 0.12 && far < 0.05, "the head of the {} at {dt} s a step: {at} not {still}, moves {far}", plan.name);
+        }
+    }
+}
+
+/// Awake a wolf or a fox with lids that move looks as it always did; asleep only the skin
+/// round its eyes has moved on its skull, further than the lids are apart.
+#[test]
+fn dogs_shut_their_eyes_to_sleep() {
+    for plan in [Plan::wolf(3), Plan::fox(3), Plan::labrador(3)] {
+        let lids = plan.with_lids().with_toes();
+        assert!(lids.bones.len() > plan.bones.len() && lids.with_lids().bones.len() == lids.bones.len());
+        assert!(lids.bones[lids.bones.len() - 4..].iter().all(|b| b.parent == Some(bone::HEAD)), "they stay the last");
+        let plain = plan.with_toes();
+        let (one, two) = (plain.grow(0.008), lids.grow(0.008));
+        let (a, b) = (one.posed(&Walker::new(&plain, Vec3::ZERO, 0.0).pose()), two.posed(&Walker::new(&lids, Vec3::ZERO, 0.0).pose()));
+        assert!(a.iter().zip(&b).all(|(a, b)| a.0.distance(b.0) < 1e-4), "the {} looks the same awake", plan.name);
+        let mut asleep = Walker::new(&lids, Vec3::ZERO, 0.0);
+        asleep.asleep();
+        let pose = asleep.pose();
+        let (turn, at) = pose.joints[bone::HEAD];
+        let mut most = 0.0f32;
+        for (v, (now, ..)) in two.vertices.iter().zip(two.posed(&pose)) {
+            if v.bones.iter().zip(v.weights).any(|(&b, w)| usize::from(b) < bone::HEAD && w > 0.0) || usize::from(v.bones[0]) == bone::EAR_L || usize::from(v.bones[0]) == bone::EAR_R {
+                continue;
+            }
+            let own = lids.bones[bone::HEAD].head + turn.inverse() * (now - at);
+            let near = plan.eyes.iter().map(|e| e.distance(v.pos)).fold(f32::MAX, f32::min) / plan.eye_radius;
+            if near < 4.0 {
+                most = most.max(own.distance(v.pos) / plan.eye_radius);
+            }
+        }
+        println!("{} lids go {most:.2} eye radii", plan.name);
+        assert!((0.4..1.6).contains(&most), "the lids of the {} go {most} eye radii", plan.name);
+    }
+    let cow = Plan::cow(3);
+    assert!(cow.with_lids().bones.len() == cow.bones.len(), "only dogs have them yet");
+}
+
 /// X-rays of walking cats (Caliebe and others 1991, 10.1111/j.1460-9568.1991.tb00807.x):
 /// from the touch of the paw to the end of its stand the knuckles bend back from 240 to
 /// 300 degrees, and they let go just before it leaves the ground.

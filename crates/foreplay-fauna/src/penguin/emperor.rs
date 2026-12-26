@@ -475,6 +475,7 @@ pub static EMPEROR: Kind = Kind {
         deep: 0.81,
         ..Face::PLAIN
     },
+    fowl: None,
     flipper: Some(&Flipper {
         root: vec2(360.0, 1.24),
         line: BLADE,

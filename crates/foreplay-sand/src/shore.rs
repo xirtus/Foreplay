@@ -1363,7 +1363,7 @@ impl Shore {
         );
         g.grid_mesh.i.len()
     }
-    /// Unit lump with its own facets and roughness, meshed at n^3.
+    /// Unit lump with its own facets and roughness, n cells across.
     pub fn lump_mesh(
         &mut self,
         n: usize,
@@ -1374,7 +1374,6 @@ impl Shore {
         ay: f32,
         az: f32,
     ) -> usize {
-        let vox = 3.0 / (n as f32 - 1.0);
         let b = Blob {
             c: v3(0.0, 0.0, 0.0),
             r: v3(ax, ay, az),
@@ -1383,16 +1382,21 @@ impl Shore {
             facets,
             seed,
         };
+        // the box has to hold all of it and the cells at its edge that are never meshed, or the clod
+        // is cut open where it sticks out
+        let half = ax.max(ay).max(az) * (1.0 + rough * 0.6);
+        let vox = 2.0 * half / (n as f32 - 1.0);
+        let (half, n) = (half + vox * 2.1, n + 5);
         self.grid.clear();
         for k in 0..n {
             for j in 0..n {
                 for i in 0..n {
                     self.grid
-                        .push(b.sd(v3(i as f32, j as f32, k as f32) * vox - v3(1.5, 1.5, 1.5)));
+                        .push(b.sd(v3(i as f32, j as f32, k as f32) * vox - v3(half, half, half)));
                 }
             }
         }
-        self.grid_mesh(n, n, n, vox, -1.5, -1.5, -1.5)
+        self.grid_mesh(n, n, n, vox, -half, -half, -half)
     }
     /// Move what holds the ball together to its centre; returns the shift in the ball's own space.
     pub fn ball_recenter(&mut self, i: usize) -> V3 {

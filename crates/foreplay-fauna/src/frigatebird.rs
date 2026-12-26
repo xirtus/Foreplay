@@ -443,4 +443,5 @@ pub static MAGNIFICENT: Kind = Kind {
         ..Face::PLAIN
     },
     flipper: None,
+    fowl: None,
 };

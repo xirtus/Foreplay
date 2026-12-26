@@ -57,6 +57,7 @@ mod feather;
 mod fish;
 pub mod flamingo;
 mod flesh;
+pub mod fowl;
 pub mod frigatebird;
 pub mod fur;
 mod gait;
