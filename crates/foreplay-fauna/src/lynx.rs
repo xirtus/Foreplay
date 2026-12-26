@@ -34,6 +34,10 @@ const BARE: &[Row] = &[
     (Mid(LOIN), [0.0, 412.0, -130.0], [0.0, 420.0, -180.0], 58.0, 51.0, 0.86, 8.0),
     (Mid(PELVIS), [0.0, 420.0, -180.0], [0.0, 415.0, -225.0], 51.0, 41.0, 1.00, 8.0),
     (Mid(PELVIS), [0.0, 415.0, -225.0], [0.0, 408.0, -265.0], 41.0, 28.0, 1.10, 8.0),
+    // The loose skin that every cat carries under its belly, from the ribs to
+    // the knees. How low it hangs is read off a photograph from the side.
+    (Mid(LOIN), [0.0, 338.0, 0.0], [0.0, 322.0, -75.0], 24.0, 23.0, 1.10, 26.0),
+    (Mid(LOIN), [0.0, 322.0, -75.0], [0.0, 332.0, -140.0], 23.0, 22.0, 1.30, 26.0),
     // The long muscles beside the spine.
     (Side(CHEST), [17.0, 443.0, 110.0], [22.0, 435.0, 10.0], 13.0, 19.0, 1.00, 22.0),
     (Side(LOIN), [22.0, 435.0, 10.0], [24.0, 443.0, -175.0], 19.0, 21.0, 1.00, 22.0),

@@ -116,7 +116,7 @@ impl Skin {
         // Down the cheek it lengthens slowly: a sudden step would show as an edge.
         let side = smooth(78.0, 124.0, m.x + ragged) * smooth(130.0, 90.0, m.z) * smooth(-95.0, -150.0, m.y);
         let mut hair = 3.2 + 6.5 * smooth(-90.0, -240.0, m.y) + 10.0 * side + 28.0 * ruff;
-        hair += 13.0 * smooth(-6.0, -34.0, m.z) * smooth(-70.0, -46.0, m.y) * smooth(17.0, 3.0, own.x + 2.0 * ragged);
+        hair += 8.0 * smooth(-6.0, -34.0, m.z) * smooth(-70.0, -46.0, m.y) * smooth(17.0, 3.0, own.x + 2.0 * ragged);
         hair *= 1.0 - 0.5 * smooth(46.0, 28.0, m.z) * smooth(44.0, 58.0, m.x) * smooth(-110.0, -90.0, m.y);
         // What the bare cheeks lack to those on photographs is hair.
         // The cheeks themselves are short-haired; behind them the ruff begins.
@@ -219,6 +219,8 @@ impl Skin {
             let spot = noise(q * vec3(46.0, 58.0, 46.0), self.seed + 9);
             blend(&mut c, BLACK * 2.4, smooth(0.20, 0.44, spot + 0.15 * tuft) * 0.34);
             hair = (30.0 + 20.0 * smooth(0.16, 0.42, q.y) - 6.0 * smooth(0.09, 0.05, q.y) - 13.0 * smooth(0.045, 0.012, q.y)) * mm;
+            // Short over the front of the hock, or it would hang there like a cuff.
+            hair -= 15.0 * mm * smooth(0.135, 0.165, q.y) * smooth(0.300, 0.215, q.y) * smooth(-0.305, -0.275, q.z) * smooth(0.0, -0.05, q.z);
             // Long behind the knee and down to the hock.
             hair += 12.0 * mm * smooth(0.165, 0.215, q.y) * smooth(0.36, 0.28, q.y) * smooth(-0.19, -0.23, q.z);
         } else {
