@@ -702,6 +702,10 @@ impl Rive {
             let new = s.part(v, &mut round, |_, f, g, _| {
                 own[f as usize] != own[g as usize]
             });
+            // Where nothing came apart, nothing bleeds.
+            if new.is_empty() {
+                continue;
+            }
             apart += new.len();
             for id in new.into_iter().chain([v]) {
                 self.news.push(Break {
@@ -818,6 +822,10 @@ impl Rive {
             let new = s.part(v, &mut round, |_, _, _, w| {
                 cuts.contains(&(v.min(w), v.max(w)))
             });
+            // Where nothing came apart, nothing bleeds.
+            if new.is_empty() {
+                continue;
+            }
             apart += new.len();
             for id in new.into_iter().chain([v]) {
                 self.news.push(Break {
@@ -900,21 +908,22 @@ impl Rive {
             let (up, low) = self.sheets.split_at_mut(k + 1);
             let (s, below) = (&mut up[k], &mut low[0]);
             for i in self.live[k].points.iter().map(|&i| i as usize) {
-                if held[k][i] {
-                    continue;
-                }
                 let r = s.root[i] as usize;
                 let j = self.under[k][r] as usize;
                 let (q, n) = (below.at[j], below.rest[j].1);
                 let gap = self.gap[k][r];
+                // What is held does not give way, but it takes along what it hangs on to.
                 let (wa, wb) = (
-                    1.0 / s.weigh[i],
+                    if held[k][i] { 0.0 } else { 1.0 / s.weigh[i] },
                     if held[k + 1][j] {
                         0.0
                     } else {
                         1.0 / below.weigh[j]
                     },
                 );
+                if wa + wb == 0.0 {
+                    continue;
+                }
                 let d = s.at[i] - q;
                 if s.tied[i] {
                     let own = s.rest[r].0 - below.rest[j].0;

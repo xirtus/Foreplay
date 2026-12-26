@@ -9,7 +9,6 @@ pub mod ocean;
 #[path = "visbuf.rs"]
 pub mod visbuf;
 
-use crate::layout::{CELL, EXT_X, EXT_Z};
 use crate::mesh::{mat, Instance, Mesh, Vertex};
 use crate::play::{DynDraw, OverlayPass, PlayFrame, TexturedDraw};
 use crate::scene::Scene;
@@ -115,6 +114,8 @@ pub struct Env {
     /// How far a wide view is bent like a panorama (0 = straight lines everywhere): the sides
     /// are not stretched, upright lines stay upright.
     pub bend: f32,
+    /// Bank of a physically mounted camera, in radians.
+    pub camera_roll: f32,
 }
 
 impl Default for Env {
@@ -140,6 +141,7 @@ impl Default for Env {
             flash: 0.0,
             point_lights: [[0.0; 4]; 2],
             bend: 0.0,
+            camera_roll: 0.0,
         }
     }
 }
@@ -510,6 +512,8 @@ pub struct PlayStats {
     pub draws: u32,
     /// Vertices streamed through the per-frame buffer (new `Arc`s).
     pub streamed_vertices: u32,
+    /// Vertices of which only place and normal were sent.
+    pub moved_vertices: u32,
     /// Meshes uploaded to their own buffers this frame.
     pub uploads: u32,
     /// CPU time to encode and submit (ms).
@@ -522,6 +526,8 @@ enum DynSrc {
     Stream { first: u32, count: u32, base: i32 },
     /// Posed on the GPU: the bind mesh's index buffer over the skinner's vertices at `base`.
     Skinned { key: usize, base: i32 },
+    /// Put together on the GPU: its place in `DynCache::moved`.
+    Moved(usize),
 }
 
 struct DynItem {
@@ -541,6 +547,8 @@ struct DynEntry {
     streak: u32,
     center: Vec3,
     radius: f32,
+    /// [`crate::gpu_move::look_of`] of a streamed mesh.
+    look: Option<u64>,
 }
 
 /// A mesh that is drawn in this many frames on end gets buffers of its own. People and their clothes
@@ -570,6 +578,9 @@ struct DynCache {
     tex_groups: Vec<Option<Arc<wgpu::BindGroup>>>,
     /// The GPU skinner's posed vertices this frame.
     skin_vb: Option<wgpu::Buffer>,
+    /// Meshes of which only places and normals were sent, and the vertices made of them.
+    moved: Vec<crate::gpu_move::Moved>,
+    moved_vb: Option<wgpu::Buffer>,
 }
 
 /// One imported texture on the GPU (keyed by `Arc` pointer).
@@ -642,7 +653,7 @@ pub struct Renderer {
     water_rt: Option<crate::water_rt::WaterRt>,
     ocean: ocean::SeaOcean,
     /// CPU mirror of the sea surface (boats, buoys).
-    sea: &'static ocean::SeaSurface,
+    sea: ocean::SeaSurface,
     p_glass: wgpu::RenderPipeline,
     p_glass_under: wgpu::RenderPipeline,
     p_glass_over: wgpu::RenderPipeline,
@@ -652,12 +663,14 @@ pub struct Renderer {
     p_blur_h: wgpu::RenderPipeline,
     p_blur_v: wgpu::RenderPipeline,
     terrain: GpuMesh,
+    terrain_geometry: [f32; 3],
     statics: Vec<GpuMesh>,
     /// Cluster bounds of `statics[0]` (town, harbour, props) for per-view
     /// frustum + normal-cone culling in the main pass.
     static_clusters: StaticClusters,
     /// Simpler shapes of `statics[0]` for the wide shadow map, when the visibility buffer made them.
     wide_statics: Option<(GpuMesh, StaticClusters)>,
+    geographic_roads: Option<StaticClusters>,
     /// Nanite-style visibility-buffer path for `statics[0]` (`FP_VISBUF=1` / `--visbuf`).
     visbuf: Option<visbuf::VisbufStatic>,
     glass: GpuMesh,
@@ -702,6 +715,7 @@ pub struct Renderer {
     /// Turns the finished frame to the newest mouse sample; `None` until a host asks.
     pub late_look: Option<crate::late_look::LateLook>,
     skinner: crate::gpu_skin::GpuSkinner,
+    mover: crate::gpu_move::Mover,
     /// GPU timestamps between passes (`FP_GPU_TIMES=1`).
     gpu_timer: Option<crate::gpu_timer::GpuTimer>,
     /// The picture handed out last had taken its mouse sample before the wait for it began.
@@ -1039,7 +1053,7 @@ impl Renderer {
         .map_err(|e| format!("adapter: {e:?}"))?;
         eprintln!("[render] adapter: {:?}", adapter.get_info().name);
         let (device, queue) = Self::request_device(&adapter)?;
-        Ok(Self::with_device(device, queue, scene))
+        Self::try_with_device(device, queue, scene)
     }
 
     /// Open a device on `adapter` with the limits the island needs (large
@@ -1082,19 +1096,27 @@ impl Renderer {
             // SAFETY: wgpu gates its ray-query API behind this token; only used when the adapter
             // reports EXPERIMENTAL_RAY_QUERY, and FP_RT=0 opts out.
             experimental_features: if ray_query { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
+            // The island nearly fills 6 GB. In blocks of up to 256 MB more than 1 GB of that was
+            // held and never used, and what comes last then lands in slow memory across the bus.
+            memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: 32 << 20..64 << 20 },
             ..Default::default()
         }))
         .map_err(|e| format!("device: {e:?}"))
     }
 
     pub fn with_device(device: wgpu::Device, queue: wgpu::Queue, scene: &Scene) -> Self {
+        Self::try_with_device(device, queue, scene).expect("showcase renderer material resources")
+    }
+
+    pub(crate) fn try_with_device(device: wgpu::Device, queue: wgpu::Queue, scene: &Scene) -> Result<Self, String> {
         let lay = &scene.layout;
         crate::load_log::note("[render] device open");
         // ---- textures
         let hdims = (lay.height.nx as u32, lay.height.nz as u32);
         let over_water = lay.over_water();
         // ground cover for the per-blade grass (and the terrain / far cards that blend with it)
-        let grass_field = (std::env::var("GRASS_OFF").is_err()).then(|| crate::grassfield::GrassField::build(lay, &scene.content.opaque, &over_water));
+        let terrain_geometry = lay.height.geometry();
+        let grass_field = (terrain_geometry[2] == crate::layout::CELL && std::env::var("GRASS_OFF").is_err()).then(|| crate::grassfield::GrassField::build(lay, &scene.content.opaque, &over_water));
         let height_cover: Vec<[u32; 4]> = lay.height.data.iter().enumerate().map(|(k, h)| [h.to_bits(), grass_field.as_ref().map_or(0, |f| f.cover[k]), over_water[k].to_bits(), 0]).collect();
         let height_tex = device.create_texture_with_data(
             &queue,
@@ -1148,7 +1170,10 @@ impl Renderer {
             &atlas_bytes,
         );
         // photoscan rock texture arrays (albedo sRGB + normal/rough/AO), full mips
-        let rock = crate::rocktex::build();
+        let rock = match lay.fitted_rock.as_deref() {
+            Some(dir) => crate::rocktex::build_from_fit(dir)?,
+            None => crate::rocktex::build(),
+        };
         let rock_array = |layers: &[image::RgbaImage], srgb: bool, label: &str| {
             let size = layers[0].width();
             let mut bytes = Vec::new();
@@ -1179,7 +1204,10 @@ impl Renderer {
         let rock_alb_tex = rock_array(&rock.albedo, true, "rock albedo");
         let rock_dat_tex = rock_array(&rock.data, false, "rock data");
         // land textures: painted lawn, sand, bark scan (groundtex.rs)
-        let ground = crate::groundtex::build();
+        let mut ground = crate::groundtex::build();
+        if let Some(dir) = lay.film_materials.as_deref() {
+            crate::groundtex::append_film_materials(&mut ground, dir)?;
+        }
         let ground_alb_tex = rock_array(&ground.albedo, true, "ground albedo");
         let ground_dat_tex = rock_array(&ground.data, false, "ground data");
         // house walls: lime plaster, rubble and brick under it (walltex.rs)
@@ -1491,7 +1519,7 @@ impl Renderer {
 
         crate::load_log::note("[render] pipelines ready");
         // ---- geometry
-        let step = 2usize;
+        let step = if terrain_geometry[2] == crate::layout::CELL { 2 } else { 1 };
         let nx = (lay.height.nx - 1) / step + 1;
         let nz = (lay.height.nz - 1) / step + 1;
         let mut tv: Vec<[f32; 3]> = Vec::with_capacity(nx * nz);
@@ -1502,9 +1530,9 @@ impl Renderer {
                 tv.push([w.x, lay.cascade.drawn_ground(w.x, w.y, &|x, z| lay.h(x, z)), w.y]);
             }
         }
-        let mut ground = DrawnGround { origin: lay.height.world(0, 0), cell: CELL * step as f32, nx, height: tv.iter().map(|v| v[1]).collect() };
+        let mut ground = DrawnGround { origin: lay.height.world(0, 0), cell: terrain_geometry[2] * step as f32, nx, height: tv.iter().map(|v| v[1]).collect() };
         let caves = crate::cave::IslandCave::all(lay);
-        let door = crate::sea_door::SeaDoor::new(lay, 0.0);
+        let door = crate::sea_door::SeaDoor::is_on(lay).then(|| crate::sea_door::SeaDoor::new(lay, 0.0));
         let mut ti: Vec<u32> = Vec::with_capacity((nx - 1) * (nz - 1) * 6);
         for j in 0..nz - 1 {
             for i in 0..nx - 1 {
@@ -1513,15 +1541,15 @@ impl Renderer {
                 let c = a + nx as u32;
                 let d = c + 1;
                 let w = lay.height.world(i * step, j * step);
-                if let Some(cave) = caves.iter().find(|c| c.cuts(w, CELL * step as f32)) {
+                if let Some(cave) = caves.iter().find(|c| c.cuts(w, terrain_geometry[2] * step as f32)) {
                     // a cave's mouth: redraw this square finely, without the hole
-                    cave.trim(lay, w, CELL * step as f32, &mut tv, &mut ti);
+                    cave.trim(lay, w, terrain_geometry[2] * step as f32, &mut tv, &mut ti);
                     // one can see in there: this square hides nothing
                     ground.height[j * nx + i] = f32::NEG_INFINITY;
                     continue;
                 }
-                let size = CELL * step as f32;
-                if (0..=8).any(|k| (0..=8).any(|l| door.hole(w.x + size * k as f32 / 8.0, w.y + size * l as f32 / 8.0))) {
+                let size = terrain_geometry[2] * step as f32;
+                if let Some(door) = door.as_ref().filter(|door| (0..=8).any(|k| (0..=8).any(|l| door.hole(w.x + size * k as f32 / 8.0, w.y + size * l as f32 / 8.0)))) {
                     // the stair down to the glass tunnel
                     crate::cave::trim(lay, w, size, 0.1, &|x, z| door.hole(x, z), &mut tv, &mut ti);
                     ground.height[j * nx + i] = f32::NEG_INFINITY;
@@ -1539,6 +1567,8 @@ impl Renderer {
             d
         });
         let opaque = densified.as_ref().unwrap_or(&scene.content.opaque);
+        let geographic_roads = (terrain_geometry[2] > crate::layout::CELL && scene.roads.triangle_count() > 0)
+            .then(|| StaticClusters::build(&scene.roads, true));
         let mut visbuf = if visbuf::requested() {
             let indexed = device.features().contains(visbuf::INDEXED_FEATURES).then(|| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("visbuf indexed"), source: wgpu::ShaderSource::Wgsl(shader_src("visbuf_indexed", lay).into()) }));
             visbuf::VisbufStatic::new(&device, opaque, &bgl, &scene_mod, indexed.as_ref(), HDR, DEPTH)
@@ -1653,7 +1683,7 @@ impl Renderer {
         let deform = foreplay_render::mst_ground_system::GroundDeformField::new(&device, &queue, [-DEFORM_SIZE * 0.5, -DEFORM_SIZE * 0.5], [DEFORM_SIZE, DEFORM_SIZE]);
         let mut final_pipes = HashMap::new();
         final_pipes.insert(OUT, p_final);
-        Self {
+        Ok(Self {
             falls_fx,
             clear_drops: None,
             thread_falls: None,
@@ -1676,6 +1706,7 @@ impl Renderer {
             staging: Default::default(),
             late_look: None,
             skinner: crate::gpu_skin::GpuSkinner::new(&device),
+            mover: crate::gpu_move::Mover::new(&device),
             gpu_timer: crate::gpu_timer::GpuTimer::new(&device, &queue),
             late_early: false,
             readback_early: false,
@@ -1757,7 +1788,7 @@ impl Renderer {
             p_curl_spray,
             water_rt,
             ocean: sea_ocean,
-            sea: ocean::sea_surface(lay),
+            sea: ocean::SeaSurface::new(lay),
             p_glass,
             p_glass_under,
             p_glass_over,
@@ -1767,9 +1798,11 @@ impl Renderer {
             p_blur_h,
             p_blur_v,
             terrain,
+            terrain_geometry,
             statics,
             static_clusters,
             wide_statics,
+            geographic_roads,
             visbuf,
             glass,
             inland_water,
@@ -1782,7 +1815,7 @@ impl Renderer {
             domes: [d0.extend(0.0).to_array(), d1.extend(0.0).to_array()],
             device,
             queue,
-        }
+        })
     }
 
     fn tex2d(&self, label: &str, w: u32, h: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> wgpu::Texture {
@@ -1989,6 +2022,13 @@ impl Renderer {
         self.water_rt.is_some()
     }
 
+    /// Whether people are sent as places and normals only ([`crate::gpu_move`]).
+    #[cfg(test)]
+    pub(crate) fn move_on_gpu(&mut self, on: bool) {
+        self.mover.set(on);
+        self.dyn_cache.meshes.clear();
+    }
+
     /// Prepare a game's overlay passes once (call when play mode starts).
     pub fn prepare_overlays(&self, overlays: &mut [&mut dyn OverlayPass]) {
         for o in overlays.iter_mut() {
@@ -2038,10 +2078,12 @@ impl Renderer {
         }
         steps::at(Step::Skin);
         self.skinner.encode(&self.device, &self.queue, &mut skin_enc);
+        self.mover.encode(&self.device, &self.queue, &mut skin_enc);
         if let Some(gt) = &self.gpu_timer {
             gt.mark(&mut skin_enc, "skin");
         }
         self.dyn_cache.skin_vb = self.skinner.out_buffer().cloned();
+        self.dyn_cache.moved_vb = self.mover.out_buffer().cloned();
         let prep_ms = t0.elapsed().as_secs_f32() * 1000.0;
         steps::at(Step::Views);
         // late look: draw a little wider, turn the result to the newest mouse sample
@@ -2095,7 +2137,7 @@ impl Renderer {
             self.queue.submit([]);
         }
         self.last_encode_ms.0[4] = ts.elapsed().as_secs_f32() * 1000.0;
-        let stats = PlayStats { internal: (iw, ih), draws, streamed_vertices: self.dyn_cache.streamed_vertices, uploads: self.dyn_cache.uploads, cpu_ms: t0.elapsed().as_secs_f32() * 1000.0 };
+        let stats = PlayStats { internal: (iw, ih), draws, streamed_vertices: self.dyn_cache.streamed_vertices, moved_vertices: self.mover.vertices(), uploads: self.dyn_cache.uploads, cpu_ms: t0.elapsed().as_secs_f32() * 1000.0 };
         self.last_play_stats = stats;
         stats
     }
@@ -2184,6 +2226,24 @@ impl Renderer {
         let mut inst: Vec<InstanceRaw> = Vec::new();
         c.tex_groups.clear();
         self.skinner.begin();
+        self.mover.begin();
+        c.moved.clear();
+        let mut moved: Vec<Arc<Mesh>> = Vec::new();
+        // a look takes a walk over all of a mesh: several threads, and once per mesh
+        let looks: HashMap<usize, u64> = if self.mover.on() {
+            let new: HashMap<usize, &Arc<Mesh>> = draws
+                .iter()
+                .filter(|d| d.skin.is_none())
+                .map(|d| &d.mesh)
+                .chain(textured.iter().filter(|d| d.skin.is_none()).map(|d| &d.mesh))
+                .map(|m| (Arc::as_ptr(m) as usize, m))
+                .filter(|(key, m)| !m.vertices.is_empty() && c.meshes.get(key).is_none_or(|e| e.gpu.is_none() && e.look.is_none()))
+                .collect();
+            let new: Vec<_> = new.into_iter().collect();
+            crate::workers::each(&new, |(key, m)| (*key, crate::gpu_move::look_of(m))).into_iter().collect()
+        } else {
+            HashMap::new()
+        };
         let all = draws.iter().map(|d| (&d.mesh, d.model, None, d.skin.as_ref())).chain(textured.iter().enumerate().map(|(k, d)| (&d.mesh, d.model, Some(k), d.skin.as_ref())));
         // textured draws carry their wetness in the instance's spare `tint.w`
         for (mesh, model, tex, skin) in all {
@@ -2197,7 +2257,7 @@ impl Renderer {
             let key = Arc::as_ptr(&d.mesh) as usize;
             let e = c.meshes.entry(key).or_insert_with(|| {
                 let (lo, hi) = d.mesh.bounds();
-                DynEntry { _weak: Arc::downgrade(&d.mesh), gpu: None, last: 0, streak: 0, center: (lo + hi) * 0.5, radius: (hi - lo).length() * 0.5 }
+                DynEntry { _weak: Arc::downgrade(&d.mesh), gpu: None, last: 0, streak: 0, center: (lo + hi) * 0.5, radius: (hi - lo).length() * 0.5, look: looks.get(&key).copied() }
             });
             if e.last + 1 == frame {
                 e.streak += 1;
@@ -2214,6 +2274,10 @@ impl Renderer {
                 DynSrc::Skinned { key, base: self.skinner.add(&self.device, sk) as i32 }
             } else if e.gpu.is_some() {
                 DynSrc::Cached(key)
+            } else if let Some(m) = e.look.and_then(|l| self.mover.add(&self.device, l, &d.mesh)) {
+                moved.push(d.mesh.clone());
+                c.moved.push(m);
+                DynSrc::Moved(c.moved.len() - 1)
             } else {
                 let base = nv as i32;
                 let first = ni as u32;
@@ -2249,14 +2313,21 @@ impl Renderer {
             }
             slot.as_ref().expect("dyn buffer").0.clone()
         };
-        if nv > 0 {
+        if nv > 0 || !moved.is_empty() {
             let (vertices, indices) = ((nv * std::mem::size_of::<Vertex>()) as u64, (ni * 4) as u64);
-            let parts: Vec<&[u8]> = streamed.iter().map(|m| bytemuck::cast_slice(&m.vertices)).chain(streamed.iter().map(|m| bytemuck::cast_slice(&m.indices))).collect();
-            let mut view = self.staging.open(dev, vertices + indices).get_mapped_range_mut(0..vertices + indices).expect("staging is mapped");
+            let places = self.mover.pack(&moved);
+            let (whole, all) = (vertices + indices, vertices + indices + places.len() as u64);
+            let parts: Vec<&[u8]> = streamed.iter().map(|m| bytemuck::cast_slice(&m.vertices)).chain(streamed.iter().map(|m| bytemuck::cast_slice(&m.indices))).chain([places]).collect();
+            let mut view = self.staging.open(dev, all).get_mapped_range_mut(0..all).expect("staging is mapped");
             copy_all(view.slice(..), &parts);
             drop(view);
-            self.staging.copy(0, &room(&mut c.stream_vb, vertices, wgpu::BufferUsages::VERTEX, "dyn stream vb"), vertices);
-            self.staging.copy(vertices, &room(&mut c.stream_ib, indices, wgpu::BufferUsages::INDEX, "dyn stream ib"), indices);
+            if nv > 0 {
+                self.staging.copy(0, &room(&mut c.stream_vb, vertices, wgpu::BufferUsages::VERTEX, "dyn stream vb"), vertices);
+                self.staging.copy(vertices, &room(&mut c.stream_ib, indices, wgpu::BufferUsages::INDEX, "dyn stream ib"), indices);
+            }
+            if all > whole {
+                self.staging.copy(whole, self.mover.moved_buffer(dev), all - whole);
+            }
         }
         grow(&mut c.inst, bytemuck::cast_slice(&inst), wgpu::BufferUsages::VERTEX, "dyn instances");
         c.items.len() as u32
@@ -2310,6 +2381,12 @@ impl Renderer {
                 rp.set_vertex_buffer(0, vb.slice(..));
                 rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
                 rp.draw_indexed(0..m.count, base, k..k + 1);
+            }
+            DynSrc::Moved(at) => {
+                let (Some(vb), Some(m)) = (&c.moved_vb, c.moved.get(at)) else { return };
+                rp.set_vertex_buffer(0, vb.slice(..));
+                rp.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(0..m.count, m.base, k..k + 1);
             }
             DynSrc::Stream { first, count, base } => {
                 let (Some((vb, _)), Some((ib, _))) = (&c.stream_vb, &c.stream_ib) else { return };
@@ -2560,7 +2637,10 @@ impl Renderer {
         let aspect = iw as f32 / ih as f32;
         let near = view.near();
         let proj = Mat4::perspective_infinite_reverse_rh(view.fov_deg.to_radians(), aspect, near);
-        let viewm = Mat4::look_at_rh(view.eye, view.target, Vec3::Y);
+        let gaze = (view.target - view.eye).normalize_or(Vec3::Z);
+        let roll = this.env.camera_roll.clamp(-0.32, 0.32);
+        let up = bevy_math::Quat::from_axis_angle(gaze, roll) * Vec3::Y;
+        let viewm = Mat4::look_at_rh(view.eye, view.target, up);
         let vp = proj * viewm;
         let env = this.env;
         let sun = env.sun_dir.normalize_or(sun_dir());
@@ -2608,9 +2688,9 @@ impl Renderer {
             params: [near, 0.00006, env.cloud_cover, (env.wind.length() / GRASS_WIND.length()).clamp(0.3, 4.0)],
             tunnel: this.tunnel,
             tunnel2: [this.tunnel2[0], this.tunnel2[1], this.tunnel2[2], 2.0 * r / SHADOW_SIZE as f32],
-            dome0: this.domes[0],
+            dome0: [this.domes[0][0], this.domes[0][1], this.domes[0][2], f32::from(this.terrain_geometry[2] > crate::layout::CELL)],
             dome1: [this.domes[1][0], this.domes[1][1], this.domes[1][2], wave_over],
-            extent: [EXT_X, EXT_Z, CELL, if this.grass.is_some() { 1.0 } else { 0.0 }],
+            extent: [this.terrain_geometry[0], this.terrain_geometry[1], this.terrain_geometry[2], if this.grass.is_some() { 1.0 } else { 0.0 }],
             grade: [1.2, 1.1, 0.5, env.bend],
             shadow_near: shadow_near.to_cols_array_2d(),
             // depth bias in NDC: ~2.5 texels of the near map, wide map as before
@@ -2646,7 +2726,7 @@ impl Renderer {
         let skyline = if this.skyline { foreplay_tryst::skyline::Skyline::look(view.eye, 2600.0, |x, z| this.ground.low(x, z)) } else { Default::default() };
         let sky_t = sky_t.elapsed();
         let hidden: [std::sync::atomic::AtomicUsize; 4] = Default::default();
-        let (sets, sea) = (&this.sets, this.sea);
+        let (sets, sea) = (&this.sets, &this.sea);
         // a long lens sees the finer steps from farther away
         // `FP_HOODS=0` looks at every single thing
         let whole = std::env::var("FP_HOODS").is_ok_and(|v| v == "0");
@@ -2831,6 +2911,7 @@ impl Renderer {
                 .iter()
                 .map(|it| match it.src {
                     DynSrc::Stream { count, .. } => count as u64 / 3,
+                    DynSrc::Moved(at) => this.dyn_cache.moved[at].count as u64 / 3,
                     DynSrc::Cached(key) | DynSrc::Skinned { key, .. } => this.dyn_cache.meshes.get(&key).and_then(|e| e.gpu.as_ref()).map_or(0, |m| m.count as u64 / 3),
                 })
                 .sum();
@@ -2948,7 +3029,8 @@ impl Renderer {
                     }
                 }
                 rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
-                for m in this.statics[1..].iter().filter(|m| m.cutout == cutout) {
+                let drawn = if this.geographic_roads.is_some() { 2 } else { 1 };
+                for m in this.statics[drawn..].iter().filter(|m| m.cutout == cutout) {
                     draw(&mut rp, m, &this.identity_inst, 1);
                 }
                 for (k, _, _, buf, n) in &inst_bufs {
@@ -3096,6 +3178,10 @@ impl Renderer {
                 // merged static geometry: meshlet cluster culling (frustum + normal cone)
                 let frustum_vp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
                 this.static_clusters.draw(&mut rp, &this.statics[0], &this.identity_inst, &frustum_vp, view.eye);
+            }
+            if let Some(roads) = &this.geographic_roads {
+                let frustum = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
+                roads.draw(&mut rp, &this.statics[1], &this.identity_inst, &frustum, view.eye);
             }
             // while timing, every part is a pass of its own
             macro_rules! timed {
@@ -3810,7 +3896,7 @@ mod tests {
     #[test]
     fn a_mesh_nobody_has_leaves_the_card_at_once() {
         let mesh = Arc::new(quad(0.0, Vec3::Y, 0.0));
-        let e = DynEntry { _weak: Arc::downgrade(&mesh), gpu: None, last: 10, streak: 9, center: Vec3::ZERO, radius: 1.0 };
+        let e = DynEntry { _weak: Arc::downgrade(&mesh), gpu: None, last: 10, streak: 9, center: Vec3::ZERO, radius: 1.0, look: None };
         assert!(e.stays(11));
         assert!(!e.stays(12), "nothing of its own to keep");
         drop(mesh);

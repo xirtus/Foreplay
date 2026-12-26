@@ -15,6 +15,7 @@ use crate::moon_jelly::Clear;
 use crate::plan::Plan;
 use crate::seabird::Kind as Bird;
 use crate::wing::Flight;
+use crate::wink::Wink;
 use crate::*;
 use bevy_math::{Quat, Vec3, vec3};
 
@@ -211,6 +212,34 @@ macro_rules! swims {
     };
 }
 
+/// How far the bill is open `t` seconds into a call of four caws. The times are
+/// an estimate.
+fn cawing(t: f32) -> f32 {
+    let s = (t - 0.6) / 0.62;
+    if (0.0..4.0).contains(&s) { 0.8 * (std::f32::consts::PI * (s.fract() / 0.6).min(1.0)).sin() } else { 0.0 }
+}
+
+/// With lids, and blinking in all it does.
+fn winking(body: Body, mut clips: Vec<Clip>) -> Animal {
+    let body = body.with_face();
+    let head = body.eyes[0].bone;
+    for (i, clip) in clips.iter_mut().enumerate() {
+        let (dt, mut eyes) = (1.0 / clip.rate, Wink::default());
+        let mut was = clip.frames[0][head].0;
+        for (k, f) in clip.frames.iter_mut().enumerate() {
+            let now = f[head].0;
+            eyes.step(dt, 0.0, was.angle_between(now) / dt, i as f32);
+            was = now;
+            let pose = Pose { joints: std::mem::take(f), stream: Vec3::ZERO, effort: Effort::default() };
+            *f = pose.with_face(&body, &eyes, if clip.name == "call" { cawing(k as f32 * dt) } else { 0.0 }).joints;
+        }
+        // The last is the first again.
+        let last = clip.frames.len() - 1;
+        clip.frames[last] = clip.frames[0].clone();
+    }
+    Animal::new(body, clips)
+}
+
 fn flown(flight: fn(Vec3, f32, f32) -> Flight) -> Vec<Clip> {
     fly(&|| flight(Vec3::ZERO, 0.0, 0.0))
 }
@@ -235,7 +264,7 @@ fn fly(flight: &dyn Fn() -> Flight) -> Vec<Clip> {
 }
 
 fn flies(kind: &'static Bird) -> Animal {
-    Animal::new(kind.grow(), fly(&|| kind.flight(Vec3::ZERO, 0.0, 0.0)))
+    winking(kind.grow(), fly(&|| kind.flight(Vec3::ZERO, 0.0, 0.0)))
 }
 
 /// On its feet, with its wings shut.
@@ -318,7 +347,7 @@ fn ostrich_() -> Animal {
             3.0,
         ),
     ];
-    Animal::new(ostrich::grow(), clips)
+    winking(ostrich::grow(), clips)
 }
 
 /// Seals: under water, and over land on their bellies.
@@ -417,8 +446,9 @@ fn crow_() -> Animal {
         film("stand", None, 0),
         film("walk", Some(AHEAD), 0),
         film("pick", None, 3),
+        film("call", None, 0),
     ];
-    Animal::new(crow::stand(), clips)
+    winking(crow::stand(), clips)
 }
 
 fn hummingbird_(kind: hummingbird::Kind) -> Animal {
@@ -431,7 +461,7 @@ fn hummingbird_(kind: hummingbird::Kind) -> Animal {
         one.step(dt * slow, Vec3::ZERO, Vec3::Z);
         now
     });
-    Animal::new(hummingbird::grow(kind), vec![hover])
+    winking(hummingbird::grow(kind), vec![hover])
 }
 
 fn butterfly_(kind: butterfly::Kind) -> Animal {
@@ -721,13 +751,13 @@ pub static ALL: &[Entry] = &[
     ape!("macaque", "Japanese macaque", "Macaca fuscata"),
     ape!("capuchin", "white-faced capuchin", "Cebus capucinus"),
     is("ostrich", "ostrich", "Struthio camelus", Land, Ready, Own(|_| ostrich_())),
-    is("macaw", "scarlet macaw", "Ara macao", Air, Ready, Own(|_| Animal::new(macaw::grow(), flown(macaw::flight)))),
-    is("toucan", "keel-billed toucan", "Ramphastos sulfuratus", Air, Ready, Own(|_| Animal::new(toucan::grow(), flown(toucan::flight)))),
-    is("flamingo", "American flamingo", "Phoenicopterus ruber", Air, Ready, Own(|_| Animal::new(flamingo::grow(), flown(flamingo::flight)))),
-    is("condor", "California condor", "Gymnogyps californianus", Air, Ready, Own(|_| Animal::new(condor::grow(), flown(condor::flight)))),
-    is("owl", "great horned owl in flight", "Bubo virginianus", Air, Ready, Own(|_| Animal::new(owl::grow(), flown(owl::flight)))),
+    is("macaw", "scarlet macaw", "Ara macao", Air, Ready, Own(|_| winking(macaw::grow(), flown(macaw::flight)))),
+    is("toucan", "keel-billed toucan", "Ramphastos sulfuratus", Air, Ready, Own(|_| winking(toucan::grow(), flown(toucan::flight)))),
+    is("flamingo", "American flamingo", "Phoenicopterus ruber", Air, Ready, Own(|_| winking(flamingo::grow(), flown(flamingo::flight)))),
+    is("condor", "California condor", "Gymnogyps californianus", Air, Ready, Own(|_| winking(condor::grow(), flown(condor::flight)))),
+    is("owl", "great horned owl in flight", "Bubo virginianus", Air, Ready, Own(|_| winking(owl::grow(), flown(owl::flight)))),
     is("owl-sitting", "great horned owl", "Bubo virginianus", Air, Ready, Own(|_| owl_())),
-    is("crow", "American crow in flight", "Corvus brachyrhynchos", Air, Ready, Own(|_| Animal::new(crow::grow(), flown(crow::flight)))),
+    is("crow", "American crow in flight", "Corvus brachyrhynchos", Air, Ready, Own(|_| winking(crow::grow(), flown(crow::flight)))),
     is("crow-standing", "American crow", "Corvus brachyrhynchos", Air, Ready, Own(|_| crow_())),
     is("eagle", "golden eagle in flight", "Aquila chrysaetos", Air, Ready, Own(|_| flies(&eagle::GOLDEN))),
     is("eagle-standing", "golden eagle", "Aquila chrysaetos", Air, Ready, Own(|_| perches(&eagle::GOLDEN))),
