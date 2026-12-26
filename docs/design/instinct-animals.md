@@ -415,6 +415,39 @@ a grown deer takes minutes (Wang and others, Movement Ecology 2015).
 
 Nobody gets up again after a fall yet.
 
+### Jaws, tearing, dragging (`Plan::with_jaws`, `Walker::tears`, `Walker::drags`)
+
+`Plan::puma(1).with_jaws()` is the same cat with a lower jaw that opens (all our cats;
+others stay as they are). Shut, its face is where it was, vertex for vertex. Grow the body
+from that plan and give the same plan to the `Walker`: it opens its jaws before it hits, shuts them on what
+it holds and chews by itself. `opens(radians)`, told every step, is for a roar or a yawn.
+
+```rust
+// At a carcass: haul, shake the head, chew, take hold again.
+a.tears(place, way);
+if let Some(pull) = a.pulls() {   // the skin or meat between its teeth
+    flap.follow(pull.at, pull.hard);
+    if flap.torn() { a.gives(); } // its head flies back, and it chews
+}
+// Off with it, once it is down: first `hold` the nape, then every step
+a.drags(b.on(Part::Nape, up));
+a.step(dt, &want, ground);        // where to: `want`, no faster than the load lets it
+b.dragged(b.on(Part::Nape, up), a.bite_at(), a.trunk_of());
+b.step(dt, &Intent::STAND, ground);
+```
+
+- Nobody says `gives`: the piece comes off by itself after about three seconds.
+- Big prey slides along beside the legs of the cat, its back to them, its neck lifted.
+  Prey of less than a third of the cat's weight is lifted off the ground.
+
+The skull and teeth are the ones the faces were solved with. Guessed: how wide they gape (1.0
+radians at the strike, 0.42 around a neck), how hard and how often they pull and shake,
+and the pace of a cat that drags. Chewing goes at 2.1 strokes a second for a puma, between
+the bounds that Virot and others (Scientific Reports 2017) give for a mammal of 60 kg.
+
+Look: `fauna_stills OUT.png lion gape 1 head`, and `puma hunt 4 side 3 deer 9 13 drag`
+(or `tear`).
+
 Look: `fauna_stills OUT.png puma hunt 12 side 3 deer 2.5 9`.
 
 ## Soft arms (`animal::arms`)
