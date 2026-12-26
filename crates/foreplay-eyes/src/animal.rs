@@ -451,7 +451,9 @@ impl AnimalEye {
                 ..look(0.86, 0.40, [1.65, 0.85], RUFF, RUFF, RUFF)
             },
             Self::Horse => Look {
-                veil: 0.17,
+                // What shows in the corners is dark brown.
+                white: Vec3::new(0.055, 0.034, 0.025),
+                veil: 0.10,
                 fringe: 1.0,
                 ..look(
                     0.80,

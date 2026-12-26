@@ -348,14 +348,16 @@ impl Hide {
             let gaze = if let Some(f) = flat {
                 // The way the hill slopes there.
                 let e = 0.0015;
-                let up = |d: Vec2| f.hill(place + d) - f.hill(place - d);
+                let up = |d: Vec2| f.hill(place + d, 0.0) - f.hill(place - d, 0.0);
                 let slope = vec2(up(Vec2::X * e), up(Vec2::Y * e)) / (2.0 * e);
                 (n - slope.clamp_length_max(1.3).extend(0.0)).normalize()
             } else {
                 (n + Vec3::Z * side * 0.6).normalize()
             };
             let sunk = (r * r - eye.open * eye.open).sqrt() - eye.bulge * eye.open;
-            let hill = flat.map_or(0.0, |f| f.hill(place));
+            let moved = flat.filter(|_| place != eye.at);
+            let sunk = sunk + moved.map_or(0.0, |f| f.sunk * eye.open);
+            let hill = flat.map_or(0.0, |f| f.hill(place, 0.0));
             (at(0.0, 0.0) + n * hill - gaze * sunk, gaze, r)
         })
     }
@@ -449,10 +451,13 @@ impl Fin {
         let comb =
             plan.dress.flat.is_some() && matches!(self.seat, Seat::Back(..) | Seat::Belly(..));
         let behind = k - k.floor();
-        let hang = 0.13 * smooth(0.20, 1.0, behind) * smooth(1.0, 0.985, behind);
+        let grown = smooth(0.02, 0.22, u);
+        let hang = 0.13 * grown * smooth(0.20, 1.0, behind) * smooth(1.0, 0.985, behind);
         let v = v * (1.0 - (1.0 - between) * (self.cut * spine + frayed * (1.0 - spine)));
         let v = if comb { v * (1.0 - hang) } else { v };
         let flat = |p: Vec2| vec3(p.x, p.y, 0.0);
+        // Its rays stand closest at both ends.
+        let u = if comb { spread(u) } else { u };
         let rim = trail(self.rim, u);
         let (root, tip) = match self.seat {
             Seat::Back(a, b) => {
@@ -509,7 +514,11 @@ impl Fin {
         let mut bend = ahead * (self.bow * long * 4.0 * v * (1.0 - v));
         if comb {
             // Its tips hook back.
-            bend.x += 0.022 * v.powi(7);
+            bend.x += 0.022 * grown * v.powi(7);
+        }
+        if self.seat == Seat::Tail {
+            // Its edges hollow out near the body and swell further out.
+            bend.y -= (1.0 - 2.0 * u) * plan.dress.fleshy * 0.016 * (v * TAU).sin();
         }
         let sway = self.wave.x * v * v * (u * self.wave.y + 1.6 * v).sin();
         let flesh = if self.seat == Seat::Tail {
@@ -527,6 +536,11 @@ impl Fin {
         let out = self.out(plan, side);
         (root.lerp(tip, v) + bend + out * (sway + thick + joint), ray)
     }
+}
+
+/// Where along a long fin of a flatfish the ray at a share `u` of them stands.
+pub(super) fn spread(u: f32) -> f32 {
+    u - 0.5 * (TAU * u).sin() / TAU
 }
 
 fn lone(b: usize) -> Held {

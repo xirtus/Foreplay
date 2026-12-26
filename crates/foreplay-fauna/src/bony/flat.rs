@@ -1,6 +1,7 @@
 //! Fishes that lie on one side: the California halibut, with both eyes on its
 //! left.
 
+use super::body::spread;
 use super::open::web;
 use super::{
     BARE, Coat, Dress, Eye, Film, Fin, Flat, Inside, Mouth, PERCH, Plan, RUNNER, SOFT, Scales,
@@ -68,7 +69,10 @@ fn comb(at: Vec2, k: f32, v: f32) -> Film {
     let web = skin * vec3(0.55, 0.56, 0.56) * (1.0 + 0.4 * soft_noise(at * vec2(420.0, 60.0)));
     let bone = skin.lerp(vec3(0.56, 0.46, 0.28), 0.38 + 0.25 * own) * (1.0 - 0.45 * groove);
     let c = web.lerp(bone, ray);
-    let c = c.lerp(vec3(0.60, 0.55, 0.40), 0.55 * smooth(0.88, 1.0, v));
+    let c = c.lerp(
+        vec3(0.60, 0.55, 0.40),
+        0.55 * smooth(0.88, 1.0, v) * smooth(0.14, 0.32, at.x),
+    );
     Film {
         // Skin of the back runs a little way out over it.
         colour: skin.lerp(c, smooth(0.0, 0.16, v + 0.05 * own)),
@@ -274,7 +278,13 @@ pub static HALIBUT: Plan = Plan {
             ],
             rays: 71.0,
             wave: vec2(0.010, 22.0),
-            dye: |u, v, _| comb(vec2(0.100 + 0.866 * u, 0.20 + 0.09 * v), 71.0 * u, v),
+            dye: |u, v, _| {
+                comb(
+                    vec2(0.100 + 0.866 * spread(u), 0.20 + 0.09 * v),
+                    71.0 * u,
+                    v,
+                )
+            },
             ..SOFT
         },
         Fin {
@@ -293,7 +303,13 @@ pub static HALIBUT: Plan = Plan {
             ],
             rays: 54.0,
             wave: vec2(0.010, 17.0),
-            dye: |u, v, _| comb(vec2(0.300 + 0.666 * u, -0.24 - 0.09 * v), 54.0 * u, v),
+            dye: |u, v, _| {
+                comb(
+                    vec2(0.300 + 0.666 * spread(u), -0.24 - 0.09 * v),
+                    54.0 * u,
+                    v,
+                )
+            },
             ..SOFT
         },
         Fin {
@@ -339,8 +355,9 @@ pub static HALIBUT: Plan = Plan {
     ],
     dress: Dress {
         flat: Some(Flat {
-            eye: vec2(0.0805, 0.0440),
-            hills: [vec2(0.0757, -0.0140), vec2(0.0885, 0.0395)],
+            eye: vec2(0.0880, 0.0560),
+            sunk: 0.55,
+            hills: [vec2(0.0757, -0.0140), vec2(0.0880, 0.0465)],
             wide: 0.0205,
             rise: 0.0125,
             under: 0.62,
@@ -412,8 +429,8 @@ fn halibut(s: &Spot) -> Coat {
         .colour
         .lerp(vec3(0.120, 0.074, 0.036), 0.55 * head * smudge);
     if let Some(f) = HALIBUT.dress.flat {
-        let hill = smooth(0.0, 0.5 * f.rise, f.hill(s.p));
-        c.colour *= Vec3::ONE.lerp(vec3(0.50, 0.55, 0.50), hill);
+        let hill = smooth(0.0, 0.5 * f.rise, f.hill(s.p, 0.0));
+        c.colour *= Vec3::ONE.lerp(vec3(0.55, 0.56, 0.49), hill);
     }
     c.rough = 0.30;
     // Its gill cover stands open: behind it a slit, dark red within, and
