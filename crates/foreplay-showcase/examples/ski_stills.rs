@@ -334,6 +334,7 @@ impl Run {
             "pipe" => (Slope { pipe: Some(Pipe::BIG), ..Slope::groomed(num("FALL", 18.0)) }, Skis::PISTE, num("FAST", 9.0)),
             "shelf" => (Slope { cliff: Some([num("EDGE", 1.8), num("CLIFF", 2.0)]), ..Slope::new(num("FALL", 34.0), 2.6, num("RHO", 70.0)) }, Skis::POWDER, num("FAST", 3.2)),
             "jump" => (Slope { kicker: Some(Kicker::booter(0.0, 9.0)), ..Slope::new(num("FALL", 28.0), 1.2, num("RHO", 220.0)) }, Skis::MOGUL, num("FAST", 6.0)),
+            "tumble" => (Slope::new(26.0, 2.4, num("RHO", 110.0)), Skis::POWDER, 4.0),
             "fall" => (Slope { pit: Some([0.0, 6.0, 2.2, 5.0]), ..Slope::new(20.0, 1.4, 110.0) }, Skis::POWDER, 0.0),
             _ => (Slope::new(num("FALL", 26.0), 2.4, num("RHO", 55.0)), Skis::POWDER, 7.0),
         };
@@ -384,6 +385,7 @@ impl Run {
         let s = &self.rider.skier;
         let wish = match self.scene.as_str() {
             _ if self.pilot.is_some() => self.pilot.as_mut().expect("a pilot").step(DT, s),
+            "tumble" => Wish { turn: (t * TAU / 2.6).cos(), ..Wish::default() },
             "groomed" => Wish { turn: (t * TAU / 3.0).cos(), ..Wish::default() },
             // Laid over as far as the edges hold.
             "carve" => {
@@ -441,7 +443,7 @@ impl Run {
         if let Some(r) = &self.rider.rise {
             return format!("gets up {:.1} s, hips {:.2}", r.clock, s.at);
         }
-        format!("at {:.1} {:.1} m/s yaw {:.2} edge {:.2} legs {:.2} load {:.2} sunk {:.2} spray {:.3} kg, {} in the air, shaken {:.1} hands {:?}", s.at, s.speed(), s.yaw, s.edge, s.legs, s.load, s.sunk, s.spray.0, self.spray.clumps.len(), self.rider.shaken.length(), self.rider.now.poles.map(|p| p.set))
+        format!("at {:.1} {:.1} m/s yaw {:.2} edge {:.2} legs {:.2} load {:.2} sunk {:.2} spray {:.3} kg, {} in the air, shaken {:.1} hands {:?}{}", s.at, s.speed(), s.yaw, s.edge, s.legs, s.load, s.sunk, s.spray.0, self.spray.clumps.len(), self.rider.shaken.length(), self.rider.now.poles.map(|p| p.set), self.rider.rise.as_ref().map_or("", |r| if r.rolls() { " on their back" } else { " getting up" }))
     }
 }
 

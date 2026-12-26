@@ -428,7 +428,7 @@ impl Skier {
         let rest = rest + (level.min(rest.max(level * (1.0 - wish.tuck))) - rest) * self.works;
         // Laid right down over their skis the legs are half bent, or the hips would have no room to swing over.
         let laid = (wish.turn.abs() - 1.0).clamp(0.0, 1.0) * (1.0 - wish.brake) * ((0.80 - lean) / 0.2).clamp(0.0, 1.0);
-        let rest = rest + (0.68 * size - rest) * laid;
+        let rest = rest + (0.76 * size - rest) * laid;
         // After a real flight they go down all the way, evenly, and only then come up again.
         let rest = rest + (0.56 * size - rest) * self.landing * (1.0 - braced);
         // In deep snow they stand on what they have packed.
@@ -647,9 +647,11 @@ impl Skier {
         // Pushing off with both poles: a push of half a second every 1.1 s, as measured at 2.5 m/s up 4.5
         // degrees (PMC5767204); that speed up that hill takes a tenth of their weight on the mean.
         // They shuffle meanwhile and step up out of the hole, so the snow holds them less: how much is a guess.
-        if self.shoves > 0.0 || wish.shove > 0.5 && !floats {
+        // The snow round their hips may hold them up with nothing under the skis: they work themselves free too.
+        let hangs = floats && !(speed < 0.8 && self.buried > 0.0);
+        if self.shoves > 0.0 || wish.shove > 0.5 && !hangs {
             self.shoves += dt;
-            if self.shoves >= SHOVE[1] || floats {
+            if self.shoves >= SHOVE[1] || hangs {
                 self.shoves = 0.0;
             }
         }
@@ -697,6 +699,11 @@ impl Skier {
             n * push.max((0.35 + 0.65 * walls) * weight) + left * holding
         };
         let to = to.normalize_or(Vec3::Y);
+        // With a hand on the snow, which bears some of them, they lie lower than the skis alone would hold them.
+        let side = left * wish.turn.signum();
+        let leans = to.dot(side).atan2(to.dot(n));
+        let more = (0.30 * laid * (1.0 - self.walls)).min((1.20 - leans).max(0.0));
+        let to = if floats || leans < 0.3 { to } else { Quat::from_axis_angle(side.cross(n).normalize_or(Vec3::Z), -more) * to };
         self.up = self
             .up
             .lerp(to, 1.0 - (-(if floats { 1.5 + 5.0 * upright } else { 7.0 + 5.0 * walls }) * dt).exp())
