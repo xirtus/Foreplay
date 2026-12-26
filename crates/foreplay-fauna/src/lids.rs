@@ -7,6 +7,7 @@ use crate::coat::{noise, smooth};
 use crate::flesh::{Body, Vertex, field, lie, slope};
 use crate::gait::Pose;
 use crate::jaws::{ALONG, Apart};
+use crate::slits::Own;
 use crate::plan::{Plan, bone, dice};
 use crate::wing::Clay;
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -531,6 +532,9 @@ pub(crate) fn rim(half: Vec2, a: f32) -> f32 {
 impl Plan {
     /// Towards the nose, up, and along the gaze of one eye.
     pub(crate) fn eye_axes(&self, side: f32) -> [Vec3; 3] {
+        if let Some(own) = Own::of(self) {
+            return own.axes(side);
+        }
         let gaze = self.look_way(side);
         let b = self.bones[bone::HEAD];
         let nose = lie((b.tail - b.head).normalize(), gaze);
@@ -1181,6 +1185,9 @@ impl Plan {
 
     /// How far apart its lids are, all along the slit.
     pub(crate) fn apart(&self) -> Apart {
+        if let Some(own) = Own::of(self) {
+            return own.apart(self);
+        }
         let slit = self.slit();
         let mut apart = [[0.0f32; 2]; ALONG];
         let edge = |i: usize| {

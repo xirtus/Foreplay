@@ -150,6 +150,12 @@ fn rolls(e: Vec3, s: f32) -> f32 {
         + 0.0018 * crease(&POUCH, p - vec2(-0.0035, -0.0085), 0.0030, 0.0020)
 }
 
+/// How much wider the opening is outside than at the ball.
+pub(crate) fn rim(e: Vec3) -> f32 {
+    let top = smooth(-0.004, 0.010, e.y + 0.25 * e.x);
+    0.0022 + 0.0088 * (1.0 - top) * smooth(-0.017, 0.004, e.x)
+}
+
 /// How far a place lies on the hood over its eye, 0..1.
 fn hood(e: Vec3) -> f32 {
     let (x, _) = along(&HOOD, vec2(e.x, e.y));
@@ -183,8 +189,7 @@ fn socket(d: f32, m: Vec3) -> f32 {
     d = join(d, arch.max(-e.z) + 0.004 * (1.0 - top), 0.0045);
     // The opening widens outward: the wet rim of the lower lid lies open.
     // Behind, the lids meet close to the ball.
-    let rim = 0.0022 + 0.0088 * (1.0 - top) * smooth(-0.017, 0.004, e.x);
-    let hole = 0.8 * (s - rim * smooth(0.0002, 0.0065, out - BALL));
+    let hole = 0.8 * (s - rim(e) * smooth(0.0002, 0.0065, out - BALL));
     d = cut(d, hole.max(-e.z), 0.0024);
     // Pink flesh lines the lids right up to the ball, and swells in the corner.
     let bed = egg(e - vec3(0.003, -0.002, 0.0), vec3(0.036, 0.028, 0.0146));
@@ -1356,6 +1361,7 @@ pub(crate) fn grow(plan: &Plan, cell: f32) -> Body {
         let way = Quat::from_rotation_x(HANG) * (gaze() * side);
         ball(&mut body, AnimalEye::Hippo, at, way, BALL);
     }
+    plan.faced(&mut body, 0..0);
     body
 }
 

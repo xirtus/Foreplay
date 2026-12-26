@@ -139,6 +139,7 @@ pub mod seal;
 pub mod seal_life;
 pub mod shark;
 mod skeleton;
+mod slits;
 pub mod skin;
 pub mod snake;
 mod soft;

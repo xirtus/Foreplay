@@ -81,7 +81,7 @@ pub struct Glance {
 impl Walker {
     fn blinks(&self) -> &'static Blinks {
         match self.way {
-            Some(land::HORSE | land::DEER | land::OX | land::CAMEL | land::GIRAFFE | land::PIG) => &HORSE,
+            Some(land::HORSE | land::DEER | land::OX | land::CAMEL | land::GIRAFFE | land::PIG | land::HIPPO | land::ELEPHANT) => &HORSE,
             Some(land::DOG | land::BEAR | land::RACCOON) => &DOG,
             _ => &CAT,
         }
