@@ -512,6 +512,8 @@ impl Plan {
         const SHORT: [[f32; 4]; 2] = [[7.0, 0.0, 2.0, 9.0], [5.8, 0.0, 1.6, 7.6]];
         let (b, mm, k) = (self.bones[self.legs[leg].foot], self.paw_mm(leg), usize::from(leg >= 2));
         let side = b.head.x.signum();
+        // A lynx spreads its toes on the snow; the others carry them closed.
+        let spread = if matches!(self.skin.wild, Some(Wild::Cat(crate::cat_coat::Cat::Lynx))) { 0.34 } else { 0.20 };
         (0..4)
             .map(|i| {
                 let out = [-1.0, -0.34, 0.34, 1.0][i];
@@ -522,8 +524,8 @@ impl Plan {
                 // comes down to the ground; under the weight the toes lie flat.
                 let dip = ((0.93 * r + 0.50 * long - knuckle.y) / first).clamp(-0.92, 0.30);
                 let level = (1.0 - dip * dip).sqrt();
-                let mid = knuckle + vec3(side * out * 0.34 * level, dip, 0.94 * level) * first;
-                let way = vec3(side * out * 0.34, 0.0, 0.94);
+                let mid = knuckle + vec3(side * out * spread * level, dip, 0.94 * level) * first;
+                let way = vec3(side * out * spread, 0.0, 0.94);
                 let drop = (mid.y - 0.93 * r).clamp(0.3 * long, 0.92 * long);
                 ([knuckle, mid, mid - Vec3::Y * drop + way.normalize() * (long * long - drop * drop).sqrt()], r)
             })

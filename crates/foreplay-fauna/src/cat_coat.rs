@@ -224,7 +224,8 @@ impl Skin {
         // In steps of which 37 are from the middle to the eye.
         let k = f.iris[0] / 37.0;
         let m = m / k;
-        let tawny = vec3(0.405, 0.262, 0.146).lerp(vec3(0.395, 0.272, 0.162), self.tint);
+        // As grey as the face, which comes from a mountain lion of the south.
+        let tawny = vec3(0.352, 0.246, 0.156).lerp(vec3(0.332, 0.248, 0.170), self.tint);
         let pale = vec3(0.50, 0.385, 0.265);
         let mut c = tawny * (1.0 + 0.5 * p.mottle);
         let mut hair = 0.017;
