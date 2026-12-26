@@ -385,7 +385,7 @@ static FLORA: OnceLock<FloraCols> = OnceLock::new();
 pub fn surf_wave_params(lay: &Layout) -> SurfWaveParams {
     let beach = v2(lay.surf_beach);
     let dir = lay.surf_dir.normalize_or(Vec2::new(0.0, 1.0));
-    // break where the still water is about H_b / gamma deep (H_b ~1.9 m)
+    // break where the still water is about H_b / gamma deep (H_b ~2.5 m)
     let depth = |s: f32| {
         let p = beach + dir * s;
         -lay.h(p.x, p.y)
@@ -393,13 +393,13 @@ pub fn surf_wave_params(lay: &Layout) -> SurfWaveParams {
     let mut break_s = 70.0;
     let mut s = 200.0;
     while s > 10.0 {
-        if depth(s) <= 2.45 {
+        if depth(s) <= 3.1 {
             break_s = s;
             break;
         }
         s -= 1.0;
     }
-    SurfWaveParams { beach, dir, break_s: break_s.clamp(25.0, 160.0), ..SurfWaveParams::default() }
+    SurfWaveParams { beach, dir, break_s: break_s.clamp(25.0, 160.0), h0: 1.8, peel_angle: 0.55, ..SurfWaveParams::default() }
 }
 
 /// Walkable rock steps of the crawl trail and the ford exit: each slab

@@ -148,6 +148,7 @@ fn floor_ssr(p: vec3f, r: vec3f, dims: vec2f, jitter: f32) -> vec4f {
     return vec4f(0.0);
 }
 
+fn sky_over_wave(rd: vec3f) -> vec3f { return vec3f(0.35, 0.75, 0.85) * sun_radiance().g * 0.2 * smoothstep(-0.6, 0.9, rd.y); }
 @fragment
 fn fs_medium(i: FOut) -> @location(0) vec4f {
     let dims = vec2f(textureDimensions(t_a));
@@ -155,10 +156,20 @@ fn fs_medium(i: FOut) -> @location(0) vec4f {
     let src = textureLoad(t_a, px, 0);
     var col = src.rgb;
     let ro = g.cam_pos.xyz;
+    let d = textureLoad(t_d, px, 0);
+    if (g.dome1.w > 0.0) {
+        // a breaking wave rolls over the eye: full of light and of small bubbles
+        let q = world_from_screen(i.uv, max(d, 1e-6));
+        let rd = normalize(q - ro);
+        let far = min(distance(q, ro), 40.0);
+        let churn = fbm2(vec2f(dot(rd.xz, vec2f(2.1, 1.3)), rd.y * 2.7) * 1.6 + vec2f(g.cam_pos.w * 0.7, -g.cam_pos.w * 1.1), 4);
+        let clear = exp(-vec3f(0.34, 0.16, 0.13) * far * (0.7 + 0.9 * churn));
+        let lit = sea_inscatter(rd, g.dome1.w) * 1.1 + sky_over_wave(rd) * (0.10 + 0.22 * churn);
+        return vec4f(mix(col, col * clear + lit * (1.0 - clear), smoothstep(0.0, 0.12, g.dome1.w)), 1.0);
+    }
     if (ro.y > 0.2) {
         return vec4f(col, 1.0);
     }
-    let d = textureLoad(t_d, px, 0);
     var p: vec3f;
     if (d <= 0.0) {
         p = world_from_screen(i.uv, 1e-6);
