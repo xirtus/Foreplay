@@ -138,6 +138,8 @@ pub enum Cue {
     StubOut,
     /// Nothing but being there: this is what rests and cheers people up.
     Ease,
+    /// Says something to whoever is there.
+    Talk,
 }
 
 /// One thing after the other.
@@ -485,6 +487,7 @@ impl Using {
             (Cue::Swallow, _) => [0.16, 0.45],
             (Cue::Draw | Cue::Light, _) => [0.03, 0.55],
             (Cue::BreatheOut, _) => [0.10, 0.75],
+            (Cue::Talk, _) => [0.20, 0.25],
             _ => [0.0; 2],
         };
         let (a, b, e) = (sip(&self.beats[was]), sip(beat), ease(u));
@@ -493,6 +496,12 @@ impl Using {
         if out.cue == Cue::Swallow {
             // The jaw closes with each gulp.
             out.jaw *= 0.55 + 0.45 * ((since - beat.go) * TAU / 0.85).cos();
+        }
+        if out.cue == Cue::Talk {
+            // Between four and five syllables a second, no two alike.
+            let (fast, slow) = ((t * TAU * 4.5).sin(), (t * TAU * 1.7).sin());
+            out.jaw *= 0.5 + 0.3 * fast + 0.2 * slow * fast;
+            out.purse *= 0.5 + 0.5 * (t * TAU * 1.1).sin();
         }
         out.look = match beat.face {
             Face::Ahead => None,
@@ -1298,6 +1307,13 @@ mod tests {
             knacks::drinking_fountain(0.97),
             knacks::bar(1.07, 3),
             knacks::smoke_break(0.75),
+            knacks::cafe_table(vec![Place {
+                at: Vec3::new(0.0, 0.0, 0.72),
+                yaw: std::f32::consts::PI,
+            }]),
+            knacks::bench(0.50, 2),
+            knacks::chat(1.15, true),
+            knacks::chat(1.15, false),
         ]
     }
 

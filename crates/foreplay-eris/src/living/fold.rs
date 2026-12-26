@@ -225,6 +225,16 @@ impl World {
         w.next_hour = f.next_hour;
         w.player = f.player;
         w.along = f.along;
+        for (id, b) in w.beings.iter().enumerate() {
+            if b.alive {
+                if matches!(b.soul, Soul::Person(_)) {
+                    w.people.push(id as Id);
+                }
+                if b.trip.is_some() {
+                    w.travelling.push(id as Id);
+                }
+            }
+        }
         w.rng = Rng::new(f.seed ^ u64::from(f.now));
         w
     }

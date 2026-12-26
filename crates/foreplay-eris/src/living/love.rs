@@ -724,35 +724,75 @@ impl World {
 
     /// Whoever has somewhere to be looks up from what they do.
     fn time_to_go(&mut self) {
-        for id in 0..self.beings.len() as Id {
-            let b = &self.beings[id as usize];
-            if !self.is_person(id) || !b.alive || b.trip.is_some() {
+        let now = self.now;
+        let near = |at: Time| at > now && at <= now + HOUR;
+        let near_funerals: Vec<usize> = self
+            .funerals
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| near(f.at))
+            .map(|(i, _)| i)
+            .collect();
+        let mut near_party_guests: Vec<Id> = Vec::new();
+        let mut near_feast_towns: Vec<u16> = Vec::new();
+        for p in &self.parties {
+            if !near(p.at) {
                 continue;
             }
-            let near = |at: Time| at > self.now && at <= self.now + HOUR;
-            let date = self.who(id).heart.date.is_some_and(|d| near(d.at));
-            let last = self.funeral_for(id).is_some_and(|f| near(f.at));
-            let can = can_glance(b.act) || b.act == Act::Sleep && b.tired < 0.8;
-            let met = self.expected(id).is_some_and(|(v, _)| near(v.by));
-            let party = self.party_for(id).is_some_and(|p| near(p.at));
-            let circle = self.gathering(id).is_some_and(|g| near(g.2));
-            if (date || last || met || party || circle) && can {
-                self.alarm(id, self.now);
+            if p.feast {
+                near_feast_towns.push(self.land.places[p.place as usize].town);
+            } else {
+                near_party_guests.push(p.host);
+                near_party_guests.extend_from_slice(&p.guests);
             }
+        }
+        near_party_guests.sort_unstable();
+        near_party_guests.dedup();
+        let mut wake = Vec::new();
+        for &id in &self.people {
+            let b = &self.beings[id as usize];
+            if !b.alive || b.trip.is_some() {
+                continue;
+            }
+            let can = can_glance(b.act) || b.act == Act::Sleep && b.tired < 0.8;
+            if !can {
+                continue;
+            }
+            let p = self.who(id);
+            let date = p.heart.date.is_some_and(|d| near(d.at));
+            let last = !near_funerals.is_empty()
+                && near_funerals.iter().any(|&fi| {
+                    let f = &self.funerals[fi];
+                    self.beings[f.who as usize].town == b.town
+                        && (p.likes(f.who) > 0.3 || p.parents.is_some_and(|pa| pa.contains(&f.who)))
+                });
+            let met = !p.vows.is_empty() && self.expected(id).is_some_and(|(v, _)| near(v.by));
+            let party = near_feast_towns.contains(&b.town)
+                || (!near_party_guests.is_empty() && near_party_guests.binary_search(&id).is_ok());
+            let circle = !p.circles.is_empty() && self.gathering(id).is_some_and(|g| near(g.2));
+            if date || last || met || party || circle {
+                wake.push(id);
+            }
+        }
+        for id in wake {
+            self.alarm(id, now);
         }
     }
 
     /// Every couple once.
     pub fn couples(&self) -> Vec<(Id, Id)> {
-        (0..self.beings.len() as Id)
-            .filter(|&i| self.is_person(i) && self.beings[i as usize].alive)
+        self.people
+            .iter()
+            .copied()
+            .filter(|&i| self.beings[i as usize].alive)
             .filter_map(|i| self.partner(i).filter(|&o| i < o).map(|o| (i, o)))
             .collect()
     }
 
     fn birthdays(&mut self, today: Time) {
-        for id in 0..self.beings.len() as Id {
-            if !self.is_person(id) || !self.beings[id as usize].alive {
+        let people = self.people.clone();
+        for id in people {
+            if !self.beings[id as usize].alive {
                 continue;
             }
             if today == 0 || !(today + id * 7).is_multiple_of(YEAR) {
@@ -778,8 +818,9 @@ impl World {
     }
 
     fn births(&mut self) {
-        for id in 0..self.beings.len() as Id {
-            if !self.is_person(id) || !self.beings[id as usize].alive {
+        for i in 0..self.people.len() {
+            let id = self.people[i];
+            if !self.beings[id as usize].alive {
                 continue;
             }
             let due = self.who(id).heart.due;
@@ -788,8 +829,11 @@ impl World {
             }
             // The other parent, who may be gone by now.
             let why = self.beings[id as usize].threads.love;
-            let other = (0..self.beings.len() as Id)
-                .find(|&o| o != id && self.is_person(o) && self.who(o).heart.due == due)
+            let other = self
+                .people
+                .iter()
+                .copied()
+                .find(|&o| o != id && self.who(o).heart.due == due)
                 .unwrap_or(id);
             for x in [id, other] {
                 self.who_mut(x).heart.due = 0;
@@ -992,8 +1036,8 @@ impl World {
         };
         let o = h.partner.filter(|&o| with(o))?;
         let theirs = self.beings[o as usize].act;
-        // It changes with the minutes, and is the same for both.
-        let turn = (self.now / (4 * MINUTE) + id.min(o)) % 4;
+        // Changes slowly enough (24 game min = 60 real s at pace=24) to avoid rapid snaps.
+        let turn = (self.now / (24 * MINUTE) + id.min(o)) % 4;
         let how = match (b.act, theirs) {
             (Act::Sleep, Act::Sleep) => Close::Asleep,
             (Act::Sleep, _) | (_, Act::Sleep) => return None,
@@ -1052,5 +1096,39 @@ impl World {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closeness_dwells_past_four_minutes() {
+        let mut w = World::small(1);
+        let (a, b) = w.couples()[0];
+        let home = w.who(a).home.expect("couple has home");
+        for x in [a, b] {
+            w.beings[x as usize].trip = None;
+            w.beings[x as usize].at = home;
+            w.beings[x as usize].act = Act::Idle;
+            w.who_mut(x).heart.cross = false;
+        }
+        w.now = 24 * MINUTE;
+        let first = w.closeness(a).expect("close at home");
+        assert_eq!(w.closeness(b), Some((first.0, a)));
+        // Advancing by the old 4-minute flip interval must not snap to a new state.
+        w.now += 4 * MINUTE;
+        assert_eq!(w.closeness(a), Some(first));
+        let mut seen = Vec::new();
+        for k in 0..4 {
+            w.now = (k + 1) * 24 * MINUTE;
+            let cur = w.closeness(a).expect("close");
+            assert_eq!(w.closeness(b), Some((cur.0, a)));
+            if !seen.contains(&cur.0) {
+                seen.push(cur.0);
+            }
+        }
+        assert!(seen.len() >= 2, "expected phase variety, got {seen:?}");
     }
 }

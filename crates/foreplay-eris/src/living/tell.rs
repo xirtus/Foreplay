@@ -288,19 +288,7 @@ impl World {
                 let kid = self.kids.get(n as usize).map_or("", |k| k.name.as_str());
                 format!("{who} took in {kid}, the child of {other}")
             }
-            Hired => format!(
-                "{who} got work as a {} {at}",
-                [
-                    "cook",
-                    "clerk",
-                    "mechanic",
-                    "farm hand",
-                    "mill hand",
-                    "barkeep",
-                    "nurse",
-                    "police officer"
-                ][n as usize % 8]
-            ),
+            Hired => format!("{who} got work as a {} {at}", Trade::ALL[n as usize].name()),
             RefusedFull => format!("{who} asked for work {at}, and there was none"),
             RefusedSkill => {
                 format!("{who} asked for work {at} and was told to learn the trade first")
@@ -735,5 +723,23 @@ fn days(tenths: i64) -> String {
         "a day".into()
     } else {
         format!("{d} days")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hired_formats_all_ten_trades() {
+        let mut w = World::small(1);
+        for trade in Trade::ALL {
+            let e = w.note(What::Hired, 0, None, Some(0), 0, trade as i64);
+            let line = w.say(e);
+            assert!(
+                line.contains(&format!("as a {}", trade.name())),
+                "trade {trade:?} formatted as: {line}"
+            );
+        }
     }
 }

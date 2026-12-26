@@ -33,6 +33,7 @@
 //! ```
 
 pub mod animal;
+pub mod body;
 pub mod circles;
 pub mod city;
 pub mod danger;
