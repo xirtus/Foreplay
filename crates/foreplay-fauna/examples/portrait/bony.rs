@@ -161,7 +161,14 @@ fn outside(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
                 } else {
                     0.0
                 };
-                from + (hide.plan.end() - rag - from) * u.powf(1.5)
+                let end = if hide.plan.dress.trap.is_some() {
+                    let s = hide.split(hide.plan.end(), upper);
+                    let v = v.powf(1.35);
+                    hide.ends(if upper { s + (1.0 - s) * v } else { s * (1.0 - v) })
+                } else {
+                    hide.plan.end() - rag
+                };
+                from + (end - from) * u.powf(1.5)
             };
             let a = |x: f32, v: f32| {
                 let s = hide.split(x, upper);
