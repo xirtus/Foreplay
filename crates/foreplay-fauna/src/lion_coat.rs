@@ -185,7 +185,7 @@ pub(crate) fn mouth(who: Cat, m: Vec3, w: f32, nose: f32, out: f32) -> [f32; 3] 
         Cat::Bobcat => 0.65,
         Cat::Lynx => 0.85,
         Cat::House => 0.80,
-        Cat::Lioness => 0.35,
+        Cat::Lioness => 0.60,
         _ => 0.0,
     };
     let lips = lips * (1.0 - shy * smooth(6.0, 24.0, m.x));
@@ -216,7 +216,7 @@ pub(crate) fn chin_fold(m: Vec3, at: f32) -> f32 {
 
 /// Whether a place lies on the chin and the lower lip.
 fn on_chin(m: Vec3) -> f32 {
-    smooth(12.0, 0.0, m.x - 60.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-66.0, -46.0, m.y) * smooth(-84.0, -66.0, m.z) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x)
+    smooth(12.0, 0.0, m.x - 60.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-106.0, -52.0, m.y) * smooth(-104.0, -80.0, m.z) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x)
 }
 
 impl crate::plan::Plan {
@@ -281,13 +281,15 @@ impl Skin {
         let shut = (1.0 - open) * (roof.min(48.5) - low).max(0.0);
         let (low, roof) = (low + 0.35 * shut, if m.x < 29.0 { roof - 0.45 * shut } else { roof - 24.0 * (1.0 - open) });
         let out = 46.0 - 14.5 * (1.0 - open);
+        // Beside the leather their slits run out thin.
+        let top = top - 7.0 * (1.0 - open) * smooth(12.0, 25.0, m.x);
         let bare = (top - m.z).min(m.z - low).min(out - m.x).min(m.y + 30.0);
         if bare > 0.0 {
             // Black in the nostrils and out along their slits.
             let wing = smooth(1.5, -1.5, m.z - roof);
             let grain = noise(m / 2.2, self.seed + 3);
             let flesh = leather * (1.0 + 0.6 * p.mottle) * (1.0 - 0.65 * smooth(0.15, 0.55, grain));
-            let rim = smooth(4.5, 0.5, bare);
+            let rim = smooth(2.0 + 2.5 * open, 0.5, bare) * (0.45 + 0.55 * open);
             Ok(Spot {
                 colour: flesh.lerp(BLACK * 0.9, (0.10 + 0.88 * wing).max(0.70 * rim)),
                 hair: 0.0,
@@ -303,7 +305,7 @@ impl Skin {
         let true_mm = vec3(m.x.abs(), m.y, m.z);
         let m = crate::mask::as_lion(if male { crate::mask::LION } else { crate::mask::LIONESS }, m);
         let m = vec3(m.x.max(0.0), m.y, m.z);
-        let (leather, open) = if male { (vec3(0.078, 0.050, 0.041), 1.0) } else { (vec3(0.215, 0.100, 0.074), 0.45) };
+        let (leather, open) = if male { (vec3(0.078, 0.050, 0.041), 1.0) } else { (vec3(0.215, 0.100, 0.074), 0.25) };
         let nose = match self.lion_nose(p, m, leather, open) {
             Ok(nose) if p.on == bone::HEAD => return nose,
             Ok(_) => -9.0,
@@ -313,7 +315,7 @@ impl Skin {
         let some = noise(m / 14.0, self.seed + 2);
         let own = p.w * 2.0 + some * 3.0;
         let tan = vec3(0.550, 0.375, 0.195).lerp(vec3(0.370, 0.275, 0.175), self.tint);
-        let tan = if male { tan } else { vec3(0.440, 0.300, 0.185) };
+        let tan = if male { tan } else { vec3(0.375, 0.245, 0.140) };
         let pale = vec3(0.560, 0.450, 0.300);
         let soot = vec3(0.150, 0.112, 0.078);
         let mut c = tan * (1.0 + 0.4 * p.mottle + 0.10 * fine);
@@ -328,7 +330,7 @@ impl Skin {
         // A pale rim over the nose.
         blend(&mut c, pale * 0.92, smooth(84.0, 66.0, m.z + own) * smooth(-34.0, -14.0, m.y) * 0.65);
         // Pale over the inner corner of each eye, with a rusty spot in it.
-        let brow = near(vec3(m.x, -125.0 + 0.3 * (m.y + 125.0), m.z), &[[47.0, -125.0, 156.0], [44.0, -125.0, 174.0]]);
+        let brow = near(vec3(m.x, -125.0 + 0.04 * (m.y + 125.0), m.z), &[[47.0, -125.0, 156.0], [44.0, -125.0, 174.0]]);
         blend(&mut c, pale, smooth(26.0, 9.0, brow + own) * 0.60);
         blend(&mut c, if male { vec3(0.360, 0.165, 0.040) } else { vec3(0.250, 0.130, 0.045) }, smooth(11.5, 4.5, brow + 0.9 * own + 0.25 * (172.0 - m.z).clamp(0.0, 20.0)) * 0.94);
         // The dark line up the middle of the forehead.
@@ -368,19 +370,19 @@ impl Skin {
 
         // The beard: white, grizzled close under the lip.
         let chin = on_chin(m);
-        blend(&mut c, WHITE * 1.25, chin);
-        blend(&mut c, soot * 0.6, chin_dust(if male { Cat::Lion } else { Cat::Lioness }, m, p.w) * if male { 0.48 } else { 0.75 });
+        blend(&mut c, WHITE * if male { 1.25 } else { 1.55 }, chin);
+        blend(&mut c, soot * 0.6, chin_dust(if male { Cat::Lion } else { Cat::Lioness }, m, p.w) * if male { 0.48 } else { 0.25 });
         c *= 1.0 - 0.35 * chin_fold(m, 60.0);
-        hair += chin * (4.0 + 13.0 * smooth(-22.0, -48.0, m.z)) * (0.8 + 0.4 * p.w);
+        hair += chin * if male { 4.0 + 13.0 * smooth(-22.0, -48.0, m.z) } else { 4.0 + 9.0 * smooth(-12.0, -40.0, m.z) } * (0.8 + 0.4 * p.w);
 
         // Black lips, a loose fold at the corner.
         let who = if male { Cat::Lion } else { Cat::Lioness };
-        let [lips, groove, _] = mouth(who, m, p.w, nose, 52.0);
+        let [lips, groove, _] = mouth(who, m, p.w, nose, if male { 52.0 } else { 45.0 });
         blend(&mut c, BLACK * 0.4, lips);
         hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips);
 
         // Dark close round the leather.
-        blend(&mut c, soot * 0.6, smooth(-3.0, -0.4, nose) * 0.75);
+        blend(&mut c, soot * 0.6, smooth(if male { -3.0 } else { -1.6 }, -0.4, nose) * if male { 0.75 } else { 0.40 });
 
         // The groove from the nose to the lip.
         blend(&mut c, BLACK * 0.5, groove);
@@ -390,8 +392,8 @@ impl Skin {
             // Longer behind the cheeks, and paler down to the throat.
             let from = edge(m) + 0.03 * p.w + 0.04 * some;
             hair += 7.0 * smooth(0.95, 1.25, from);
-            blend(&mut c, vec3(0.640, 0.520, 0.380), smooth(0.86, 0.98, from) * smooth(1.16, 1.06, from) * smooth(125.0, 85.0, m.z) * 0.72);
-            blend(&mut c, pale, smooth(20.0, -40.0, m.z) * smooth(-60.0, -100.0, m.y) * 0.5);
+            blend(&mut c, vec3(0.640, 0.520, 0.380), smooth(0.86, 0.98, from) * smooth(1.16, 1.06, from) * smooth(125.0, 85.0, m.z) * 0.72 * (1.0 - chin));
+            blend(&mut c, pale, smooth(20.0, -40.0, m.z) * smooth(-60.0, -100.0, m.y) * 0.5 * (1.0 - chin));
             return Spot {
                 colour: c * (1.0 - under_jaw(m)),
                 hair: hair * 0.001 / 1.45,
