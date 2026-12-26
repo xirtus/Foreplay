@@ -243,3 +243,47 @@ fn skin_ends_where_one_part_hides_another() {
     );
     assert!(sheet.at.len() > 300 && sheet.at.iter().all(|p| p.y == 0.0 && p.x <= 0.05));
 }
+
+/// Teeth hold skin over the middle of flesh and move it by `way`; how far the flesh right
+/// under them goes along.
+fn goes_along(way: Vec3) -> f32 {
+    let mut r = Rive::new(vec![
+        flat(Stuff::HIDE, 0.006, 0.08),
+        flat(Stuff::WALL, 0.0, 0.08),
+    ]);
+    r.yields = 1.0;
+    let held: Vec<(u32, Vec3)> = (0..r.sheets[0].at.len())
+        .map(|i| (i as u32, r.sheets[0].at[i]))
+        .filter(|(_, p)| vec3(p.x, 0.0, p.z).length() < 0.06)
+        .collect();
+    let under = r.sheets[1].nearest(Vec3::ZERO) as usize;
+    let before = r.sheets[1].at[under];
+    for step in 1..=30 {
+        let t = (step as f32 / 20.0).min(1.0);
+        let holds: Vec<Hold> = held
+            .iter()
+            .map(|&(point, at)| Hold {
+                sheet: 0,
+                point,
+                to: at + way * t,
+            })
+            .collect();
+        r.step(1.0 / 60.0, Vec3::ZERO, &holds, &FREE);
+    }
+    (r.sheets[1].at[under] - before).dot(way.normalize())
+}
+
+#[test]
+fn held_skin_takes_the_flesh_along() {
+    let up = goes_along(Vec3::Y * 0.003);
+    assert!(up > 0.0025, "the flesh came up only {up} m");
+    let down = goes_along(Vec3::NEG_Y * 0.010);
+    assert!(down > 0.009, "the flesh gave way only {down} m");
+}
+
+#[test]
+fn a_cut_that_opens_nothing_does_not_bleed() {
+    let mut r = Rive::new(vec![flat(Stuff::HIDE, 0.0, 0.08)]);
+    assert_eq!(r.shear(0, Vec3::ZERO, Vec3::ZERO), 0);
+    assert!(r.broke().is_empty());
+}
