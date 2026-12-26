@@ -57,6 +57,16 @@ impl Rope {
         Self { build, at, r, step, slack: 0.0 }
     }
 
+    /// Leaves no corner that the balls made.
+    pub fn soften(&mut self) {
+        for _ in 0..2 {
+            let old = self.at.clone();
+            for i in 1..old.len() - 1 {
+                self.at[i] = old[i] * 0.5 + (old[i - 1] + old[i + 1]) * 0.25;
+            }
+        }
+    }
+
     /// Lays a stretch of it, `t` of the way along, in a heap round `to`.
     pub fn drag(&mut self, t: f32, to: Vec3) {
         let n = self.at.len();
@@ -122,13 +132,59 @@ pub(crate) type Tie = ((usize, f32), Option<(usize, f32)>);
 
 /// Let them fall until they lie.
 pub(crate) fn settle(ropes: &mut [Rope], round: &Around, ties: &[Tie], steps: usize) {
+    let mut was: Vec<Vec3> = ropes.iter().flat_map(|r| r.at.clone()).collect();
+    let ends: Vec<Vec3> = ties.iter().map(|&((k, t), _)| ropes[k].at[((ropes[k].at.len() - 1) as f32 * t) as usize]).collect();
+    fall(ropes, &mut was, round, ties, &ends, &[], steps, None);
+    ropes.iter_mut().for_each(Rope::soften);
+}
+
+/// Metres a second for every second.
+const G: f32 = 9.81;
+/// What goes less than so many metres in so many steps sticks where it is. By eye.
+const CREEPS: f32 = 0.03;
+const RESTS: u16 = 24;
+/// How many steps a second has: what falls in one of them is their weight.
+pub(crate) const STEPS: f32 = 118.0;
+
+/// Which points of the ropes lie still.
+#[derive(Debug)]
+pub(crate) struct Rest {
+    still: Vec<bool>,
+    /// Where they were when they last went anywhere, and how many steps ago that was.
+    from: Vec<Vec3>,
+    since: Vec<u16>,
+    /// How far off the wall was when they came to rest.
+    room: Vec<f32>,
+}
+
+impl Rest {
+    /// All of them lie still.
+    pub fn new(at: &[Vec3], wall: impl Fn(Vec3) -> f32) -> Self {
+        Self { still: vec![true; at.len()], from: at.to_vec(), since: vec![0; at.len()], room: at.iter().map(|p| wall(*p)).collect() }
+    }
+
+    fn wake(&mut self, i: usize, at: Vec3) {
+        if self.still[i] {
+            self.still[i] = false;
+            self.from[i] = at;
+        }
+        self.since[i] = 0;
+    }
+}
+
+/// `steps` more of their fall. With `rest` they come to rest one by one as sticky things do,
+/// and lie still until something moves them; without it they are brought to rest together at
+/// the end. `was` is where their points were one step before, `ends` where the ties to nothing
+/// are fast, and `held` what something holds: which point of which rope, from where to where.
+#[expect(clippy::too_many_arguments, reason = "all of it is what lies round them")]
+pub(crate) fn fall(ropes: &mut [Rope], was: &mut [Vec3], round: &Around, ties: &[Tie], ends: &[Vec3], held: &[(usize, usize, [Vec3; 2])], steps: usize, mut rest: Option<&mut Rest>) {
     let first: Vec<usize> = ropes.iter().scan(0, |n, r| Some(std::mem::replace(n, *n + r.at.len()))).collect();
     let owner: Vec<(usize, usize)> = ropes.iter().enumerate().flat_map(|(k, r)| (0..r.at.len()).map(move |i| (k, i))).collect();
     let mut at: Vec<Vec3> = ropes.iter().flat_map(|r| r.at.clone()).collect();
     let r: Vec<f32> = ropes.iter().flat_map(|r| r.r.clone()).collect();
-    let mut was = at.clone();
     let place = |(k, t): (usize, f32)| first[k] + ((ropes[k].at.len() - 1) as f32 * t) as usize;
-    let fast: Vec<(usize, Option<usize>, Vec3)> = ties.iter().map(|&(a, b)| (place(a), b.map(place), at[place(a)])).collect();
+    let fast: Vec<(usize, Option<usize>, Vec3)> = ties.iter().zip(ends).map(|(&(a, b), &to)| (place(a), b.map(place), to)).collect();
+    let held: Vec<(usize, [Vec3; 2])> = held.iter().map(|&(k, i, to)| (first[k] + i, to)).collect();
     let n = at.len();
     let most = r.iter().chain(round.balls.iter().map(|b| &b.1)).copied().fold(0.0, f32::max);
     let still = Cells::new(round.balls, 2.0 * most);
@@ -136,7 +192,7 @@ pub(crate) fn settle(ropes: &mut [Rope], round: &Around, ties: &[Tie], steps: us
     const AGAIN: usize = 4;
     let mut lists: Vec<(Vec<u32>, Vec<u32>)> = Vec::new();
     for step in 0..steps {
-        let last = step + 60 > steps;
+        let last = rest.is_none() && step + 60 > steps;
         // Gravity, and slime that slows everything.
         let keep = if last { 0.5 } else { 0.90 };
         for i in 0..n {
@@ -144,7 +200,11 @@ pub(crate) fn settle(ropes: &mut [Rope], round: &Around, ties: &[Tie], steps: us
             let v = (at[i] - was[i]) * keep;
             let v = (v - round.down * v.dot(round.down).min(0.0)).clamp_length_max(0.012);
             was[i] = at[i];
-            at[i] += v + round.down * 0.0007;
+            if rest.as_deref().is_some_and(|r| r.still[i]) {
+                at[i] = was[i];
+                continue;
+            }
+            at[i] += v + round.down * (G / STEPS / STEPS);
         }
         if step % AGAIN == 0 {
             let all: Vec<(Vec3, f32)> = at.iter().copied().zip(r.iter().copied()).collect();
@@ -167,6 +227,8 @@ pub(crate) fn settle(ropes: &mut [Rope], round: &Around, ties: &[Tie], steps: us
                 (soft, hard)
             });
         }
+        let start = rest.is_some().then(|| at.clone());
+        let mut touch = vec![false; if rest.is_some() { n } else { 0 }];
         for _ in 0..3 {
             for (k, rope) in ropes.iter().enumerate() {
                 for i in 0..rope.at.len() - 1 {
@@ -178,6 +240,7 @@ pub(crate) fn settle(ropes: &mut [Rope], round: &Around, ties: &[Tie], steps: us
                     at[b] -= fix;
                 }
             }
+            held.iter().for_each(|&(i, [a, b])| at[i] = a.lerp(b, (step + 1) as f32 / steps as f32));
             for &(a, b, to) in &fast {
                 let Some(b) = b else {
                     at[a] = to;
@@ -194,9 +257,17 @@ pub(crate) fn settle(ropes: &mut [Rope], round: &Around, ties: &[Tie], steps: us
                 at[a] += d * share;
                 at[b] -= d * (1.0 - share);
             }
+            // What sticks gives way to nothing.
+            if let Some(rest) = rest.as_deref() {
+                (0..n).filter(|&i| rest.still[i]).for_each(|i| at[i] = was[i]);
+            }
             // Out of each other, of the organs and of the walls.
+            let asleep = rest.as_deref();
             let moves = each(n, |i| {
                 let (p, (k, me)) = (at[i], owner[i]);
+                if asleep.is_some_and(|r| r.still[i]) {
+                    return p;
+                }
                 let mut push = Vec3::ZERO;
                 let mut away = |q: Vec3, gap: f32, share: f32| {
                     let d = p - q;
@@ -232,20 +303,60 @@ pub(crate) fn settle(ropes: &mut [Rope], round: &Around, ties: &[Tie], steps: us
                 if (round.above)(moves[i]) < 1.1 * r[i] {
                     was[i] = was[i].lerp(moves[i], 0.7);
                 }
+                if start.is_some() {
+                    touch[i] |= moves[i] != at[i];
+                }
                 at[i] = moves[i];
+            }
+        }
+        if let (Some(start), Some(rest)) = (start, rest.as_deref_mut()) {
+            for i in 0..n {
+                if rest.still[i] {
+                    at[i] = was[i];
+                } else if touch[i] {
+                    // The push itself gives hardly any speed: they are soft and slimy.
+                    let gone = at[i] - was[i];
+                    let own = (start[i] - was[i]).length();
+                    // Small pushes to and fro are the balls', not theirs.
+                    let sure = smooth(0.0015, 0.005, gone.length());
+                    at[i] = was[i] + gone * (0.1 + 0.9 * sure);
+                    was[i] = at[i] - 0.5 * gone.clamp_length_max(own);
+                }
+            }
+            held.iter().for_each(|h| rest.wake(h.0, at[h.0]));
+            for i in 0..n {
+                if rest.still[i] {
+                    // A wall that held it is gone.
+                    if step % 8 == 0 && (round.wall)(at[i]) > rest.room[i] + 0.004 {
+                        rest.wake(i, at[i]);
+                    }
+                    continue;
+                }
+                if at[i].distance(rest.from[i]) > CREEPS {
+                    // It went somewhere: what lay against it, and what hangs on it, may follow.
+                    let (k, me) = owner[i];
+                    let kin = [(me > 0).then(|| i - 1), (me + 1 < ropes[k].at.len()).then_some(i + 1)];
+                    for j in lists[i].0.iter().map(|&j| j as usize).chain(kin.into_iter().flatten()) {
+                        if rest.still[j] && at[j].distance(at[i]) < 1.15 * (r[i] + r[j]) {
+                            rest.wake(j, at[j]);
+                        }
+                    }
+                    rest.from[i] = at[i];
+                    rest.since[i] = 0;
+                } else {
+                    rest.since[i] += 1;
+                    if rest.since[i] > RESTS {
+                        rest.still[i] = true;
+                        rest.room[i] = (round.wall)(at[i]);
+                        was[i] = at[i];
+                    }
+                }
             }
         }
     }
     for (k, rope) in ropes.iter_mut().enumerate() {
         let n = rope.at.len();
         rope.at.copy_from_slice(&at[first[k]..first[k] + n]);
-        // No corner that the balls left.
-        for _ in 0..2 {
-            let old = rope.at.clone();
-            for i in 1..n - 1 {
-                rope.at[i] = old[i] * 0.5 + (old[i - 1] + old[i + 1]) * 0.25;
-            }
-        }
     }
 }
 

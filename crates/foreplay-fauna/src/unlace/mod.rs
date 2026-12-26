@@ -5,6 +5,7 @@
 
 pub(crate) mod bones;
 mod gut;
+mod guts;
 pub(crate) mod shapes;
 
 use crate::coat::{noise, smooth};
@@ -15,8 +16,9 @@ use crate::organs::{Spot, Tissue, Trunkful};
 use crate::plan::{Flesh, Plan, bone};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 pub use bones::Hard;
+pub use guts::{Guts, Hold};
 use bones::Piece;
-use gut::{Around, Build, Rope};
+use gut::{Around, Build, Rope, Tie};
 use shapes::{Table, net, rise};
 use std::collections::HashMap;
 
@@ -263,6 +265,17 @@ impl Cut<'_> {
         let (a, b, c) = (wide - p.x.abs(), p.y - low, top - p.y);
         let k = 0.025;
         soft_min(soft_min(a, b, k), soft_min(c, ends, k), k)
+    }
+
+    /// Free room in the belly behind the diaphragm while its wall is whole. There is no way out:
+    /// the wall is thinner than a step of a table.
+    fn closed(&self, p: Vec3) -> f32 {
+        let v = self.hollow.vertebra(p.z);
+        let [low, top] = self.hollow.rise(p.z);
+        let y = ((p.y - low) / (top - low)).clamp(0.0, 1.0);
+        let x = p.x / self.hollow.wall(p.z, y).max(0.02);
+        let step = self.hollow.z(1.0) - self.hollow.z(2.0);
+        self.within(p).min((v - self.hollow.dome(x, y)) * step)
     }
 
     fn flesh(&self, near: &[Flesh], p: Vec3) -> f32 {
@@ -722,6 +735,26 @@ impl Cut<'_> {
     }
 }
 
+/// How they hang together: the small gut comes from the stomach and
+/// ends in the caecum, the great colon starts there, the small one
+/// follows and leaves through the pelvis.
+fn tied(ropes: &[Rope]) -> Vec<Tie> {
+    let of = |name: &str| ropes.iter().position(|r| r.build.name == name).expect("its gut has all its parts");
+    let [small, blind] = ["small intestine", "caecum"].map(of);
+    let mut ties = vec![((small, 0.0), None), ((small, 1.0), Some((blind, 0.06)))];
+    if ropes.iter().any(|r| r.build.name == "great colon") {
+        let [great, last] = ["great colon", "small colon"].map(of);
+        ties.extend([((great, 0.0), Some((blind, 0.0))), ((last, 0.0), Some((great, 1.0))), ((last, 1.0), None)]);
+        // The great colon is one long loop: a short sheet binds its lower
+        // half to its upper one all the way to the bend in the middle.
+        ties.extend((1..10).map(|i| 0.04 * i as f32).map(|d| ((great, 0.51 - d), Some((great, 0.51 + d)))));
+    } else {
+        let coiled = of("coiled colon");
+        ties.extend([((coiled, 0.0), Some((blind, 0.0))), ((coiled, 1.0), None)]);
+    }
+    ties
+}
+
 /// The same way, wound in small bends until it is as long as asked.
 fn winding(way: &[Vec3], long: f32, bend: f32, seed: u64) -> Vec<Vec3> {
     let was: f32 = way.windows(2).map(|w| w[0].distance(w[1])).sum();
@@ -850,6 +883,9 @@ impl Plan {
             let mut ropes = cut.ropes();
             let holes = if how.just { std::mem::take(&mut cut.holes) } else { Vec::new() };
             let wall = |p: Vec3| {
+                if how.just {
+                    return cut.closed(p);
+                }
                 // Behind the diaphragm; and free where the wall was eaten.
                 let v = cut.hollow.vertebra(p.z);
                 let [low, top] = cut.hollow.rise(p.z);
@@ -857,10 +893,6 @@ impl Plan {
                 let x = p.x / cut.hollow.wall(p.z, y).max(0.02);
                 let step = cut.hollow.z(1.0) - cut.hollow.z(2.0);
                 let gate = (v - cut.hollow.dome(x, y)) * step;
-                if how.just {
-                    // There is no way out: the wall is thinner than a step of the table.
-                    return cut.within(p).min(gate);
-                }
                 let own = cut.flesh(&plan.flesh, p);
                 if cut.within(p) > 0.0 { own.min(gate) } else { own }
             };
@@ -876,22 +908,7 @@ impl Plan {
             for &(i, t, to) in &pulls {
                 ropes[i].drag(t, to);
             }
-            // How they hang together: the small gut comes from the stomach and
-            // ends in the caecum, the great colon starts there, the small one
-            // follows and leaves through the pelvis.
-            let of = |name: &str| ropes.iter().position(|r| r.build.name == name).expect("its gut has all its parts");
-            let [small, blind] = ["small intestine", "caecum"].map(of);
-            let mut ties = vec![((small, 0.0), None), ((small, 1.0), Some((blind, 0.06)))];
-            if plan.equine() {
-                let [great, last] = ["great colon", "small colon"].map(of);
-                ties.extend([((great, 0.0), Some((blind, 0.0))), ((last, 0.0), Some((great, 1.0))), ((last, 1.0), None)]);
-                // The great colon is one long loop: a short sheet binds its lower
-                // half to its upper one all the way to the bend in the middle.
-                ties.extend((1..10).map(|i| 0.04 * i as f32).map(|d| ((great, 0.51 - d), Some((great, 0.51 + d)))));
-            } else {
-                let coiled = of("coiled colon");
-                ties.extend([((coiled, 0.0), Some((blind, 0.0))), ((coiled, 1.0), None)]);
-            }
+            let ties = tied(&ropes);
             ropes.iter_mut().for_each(|r| r.slack = smooth(0.2, 0.4, how.age));
             gut::settle(&mut ropes, &round, &ties, 700);
             layers.extend(gut::skins(&ropes, &round, 1.1 * cell, plan.seed + 110));
