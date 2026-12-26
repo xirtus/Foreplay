@@ -1619,7 +1619,7 @@ fn beast_of(what: &str) -> Option<Plan> {
         "zebra" => Plan::zebra(3),
         // It stands in the snow; `deersummer` on the forest floor.
         "deer" => Plan::deer(3).in_winter(1.0),
-        "deerfall" => Plan::deer(3).in_winter(0.5),
+        "deerfall" => Plan::deer(3).in_winter(0.58),
         "deersummer" => Plan::deer(3),
         "buck" => Plan::buck(3),
         "hare" => Plan::hare(3, 0.0),

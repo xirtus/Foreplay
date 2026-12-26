@@ -621,7 +621,8 @@ impl Beast {
                     let (ee, ff, ef, el, fl) = (e.dot(e), f.dot(f), e.dot(f), e.dot(lie), f.dot(lie));
                     let det = (ee * ff - ef * ef).max(1e-16);
                     let (u, v) = ((el * ff - fl * ef) / det, (fl * ee - el * ef) / det);
-                    let rise = (-((b.1 - a.1) * u + (c.1 - a.1) * v).dot(lie)).clamp(0.0, 90.0);
+                    // By 8 mm at most, or long hair would bristle.
+                    let rise = (-((b.1 - a.1) * u + (c.1 - a.1) * v).dot(lie)).clamp(0.0, 90.0).min(0.016 / (long * long));
                     laid(&mut tris, (root, n, lie), long, colour, (banded, loose, thick, rise), rng);
                     continue;
                 }
