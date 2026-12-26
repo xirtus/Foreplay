@@ -2,6 +2,7 @@
 //! the island: skin and clothes posed every frame, and a head with real eyes,
 //! lashes, brows and hair strands that rides on the skull.
 
+use super::flesh::GameFlesh;
 use super::skin::{GameSkin, SkinCoat, Wrinkled};
 use super::DynDraw;
 use crate::mesh::{mat, Mesh, Vertex};
@@ -47,6 +48,8 @@ pub struct GamePerson {
     parts: LiveFace,
     /// The living skin; without one it lies still.
     pub skin: Option<GameSkin>,
+    /// Working muscles and soft flesh; without them the body only follows its bones.
+    pub flesh: Option<GameFlesh>,
     /// Their wrinkles, once they have a place for them ([`Self::wrinkle`]).
     pub wrinkles: Option<Wrinkled>,
     creases: Option<Arc<CreaseTable>>,
@@ -236,7 +239,7 @@ impl GamePerson {
         let parts = done.live_face(&person, looks);
         let heart = Heart::new(person.recipe.seed).with(Manner::own(person.recipe.seed));
         let cheeks = Cheeks::new(&person);
-        Some(Self { now: None, attire: None, keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        Some(Self { now: None, attire: None, keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// Shows this person's wrinkles, in place `who` of the renderer
@@ -273,6 +276,13 @@ impl GamePerson {
     /// They have just stumbled or the like: see [`Heart::caught`].
     pub fn caught(&mut self, strength: f32, toward: [f32; 2]) {
         self.heart.caught(strength, toward);
+    }
+
+    /// Lets muscles work and flesh swing at game time `t` on a body from
+    /// [`Self::lay`] that `model` places.
+    pub fn flesh_out(&mut self, laid: &mut Laid, model: Mat4, t: f32) {
+        let Some(f) = &mut self.flesh else { return };
+        f.lay(laid, model, self.skin.as_ref().map(GameSkin::vitals), t);
     }
 
     /// Lets the cheeks come after the head at game time `t`, on a `skin` from

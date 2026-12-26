@@ -108,6 +108,22 @@ const GIRAFFE_SLIT: [[f32; 2]; 13] = [
     [0.90, 0.53], [0.66, 0.53], [0.40, 0.49], [0.05, 0.44], [-0.27, 0.40], [-0.62, 0.34], [-0.88, 0.22],
     [-0.84, 0.02], [-0.54, -0.28], [-0.04, -0.41], [0.40, -0.29], [0.72, -0.04], [0.88, 0.26],
 ];
+/// A horse's, after a photograph and plate 21 of Ellenberger, Baum and Dittrich:
+/// highest on the side of the nose, from where the upper lid falls away to the
+/// outer corner, with the inner corner drawn out and low. Many short steps, or
+/// the lid would show its corners.
+const HORSE_SLIT: [[f32; 2]; 60] = [
+    [1.331, -0.215], [1.219, -0.145], [1.118, -0.071], [1.028, 0.006], [0.949, 0.087], [0.881, 0.172],
+    [0.811, 0.252], [0.737, 0.328], [0.660, 0.398], [0.580, 0.463], [0.499, 0.517], [0.416, 0.561],
+    [0.333, 0.594], [0.247, 0.616], [0.161, 0.629], [0.074, 0.633], [-0.015, 0.627], [-0.105, 0.613],
+    [-0.195, 0.589], [-0.285, 0.558], [-0.375, 0.519], [-0.465, 0.471], [-0.552, 0.414], [-0.637, 0.348],
+    [-0.720, 0.273], [-0.800, 0.188], [-0.875, 0.108], [-0.945, 0.033], [-1.010, -0.038], [-1.070, -0.103],
+    [-1.092, -0.161], [-1.077, -0.214], [-1.025, -0.260], [-0.935, -0.300], [-0.845, -0.341], [-0.755, -0.384],
+    [-0.665, -0.427], [-0.575, -0.472], [-0.484, -0.511], [-0.391, -0.544], [-0.298, -0.570], [-0.203, -0.590],
+    [-0.105, -0.602], [-0.005, -0.606], [0.098, -0.601], [0.203, -0.589], [0.306, -0.572], [0.409, -0.551],
+    [0.510, -0.525], [0.610, -0.495], [0.709, -0.469], [0.808, -0.448], [0.906, -0.431], [1.004, -0.419],
+    [1.099, -0.404], [1.191, -0.388], [1.281, -0.370], [1.369, -0.350], [1.406, -0.318], [1.394, -0.272],
+];
 const GIRAFFE_BARE: [[f32; 2]; 17] = [
     [2.08, 0.08], [1.67, 0.34], [1.28, 0.44], [0.92, 0.60], [0.66, 0.57], [0.40, 0.52], [0.05, 0.47], [-0.27, 0.43],
     [-0.93, 0.47], [-1.70, 0.54], [-1.73, 0.36], [-1.37, 0.0], [-0.93, -0.33], [-0.49, -0.58], [-0.04, -0.66],
@@ -574,14 +590,14 @@ impl Plan {
                 let k = if self.name == "male grey wolf" { 0.46 } else { 0.55 };
                 let own = self.name == "male grey wolf";
                 let nose = if own {
-                    point(vec2(0.44, -0.42), vec2(1.26, -1.36), 0.43)
+                    point(vec2(0.74, -0.10), vec2(1.62, -1.12), 0.42)
                 } else {
                     point(vec2(0.80, -0.22), vec2(2.05, -0.86), 0.56 * k)
                 };
-                let ring = if own { vec2(q.x / 1.26, (q.y + 0.10) / 1.10).length() } else { ring };
+                let ring = if own { vec2(q.x / 1.26, (q.y + 0.06) / 1.06).length() } else { ring };
                 return nose
                     .max(point(vec2(-0.85, 0.05), vec2(-1.95, -0.12), 0.36 * k))
-                    .max(smooth(1.13, 0.86, ring / (0.60 + 0.40 * k)));
+                    .max(smooth(1.13, 0.86, ring / if own { 0.88 } else { 0.60 + 0.40 * k }));
             }
             point(vec2(0.85, -0.12), vec2(2.35, -0.82), 0.46).max(point(
                 vec2(-0.85, 0.08),
@@ -624,7 +640,7 @@ impl Plan {
                 q,
                 &[[1.30, 0.48], [0.95, 0.92], [0.27, 1.28], [-0.84, 1.34], [-2.05, 1.14], [-2.95, 0.56]],
             );
-            let (wing, low) = along(q, &[[-0.90, 0.42], [-1.55, 0.39], [-2.75, 0.42], [-3.40, 0.33]]);
+            let (wing, low) = along(q, &[[-0.90, 0.42], [-1.55, 0.34], [-2.75, 0.24], [-3.40, 0.05]]);
             let far = smooth(-3.5, -1.6, q.x);
             let tan = smooth(0.06, -0.10, q.y + own - high)
                 * smooth(-0.10, 0.06, q.y + own - if q.x < -0.9 { low } else { 0.0 })
@@ -667,6 +683,32 @@ impl Plan {
         // out over the ball, hangs forward over its own edge, and folds in
         // a little where it goes in under the brow.
         let heavy = |p: Vec3| -> Vec3 {
+            if self.sight == AnimalEye::Horse {
+                // The ring muscle swells the upper lid. Over it the skin lies in
+                // bows, the first one deep, that run out behind the eye; two
+                // slack ones hang under the lower lid.
+                let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+                let own = 0.05 * noise(p * 130.0, self.seed + 19);
+                let mut high = 0.0;
+                for (line, deep, wide) in [
+                    (&[[1.45, 0.42], [1.00, 0.88], [0.35, 1.18], [-0.40, 1.12], [-1.10, 0.74], [-1.70, 0.20]][..], 0.090, 0.11),
+                    (&[[1.75, 0.95], [1.10, 1.42], [0.35, 1.62], [-0.50, 1.52], [-1.30, 1.10], [-2.00, 0.55]][..], 0.090, 0.13),
+                    (&[[1.30, 1.72], [0.45, 1.98], [-0.45, 1.88], [-1.20, 1.52]][..], 0.060, 0.13),
+                    (&[[1.40, -0.92], [0.70, -1.08], [0.0, -1.13], [-0.70, -0.98], [-1.25, -0.62]][..], 0.080, 0.10),
+                    (&[[1.60, -1.22], [0.80, -1.45], [0.0, -1.48], [-0.75, -1.32]][..], 0.055, 0.12),
+                ] {
+                    let far = along(q, line).0 + own;
+                    let first = Vec2::from(line[0]);
+                    let last = Vec2::from(line[line.len() - 1]);
+                    let ends = smooth(0.0, 0.7, q.distance(first)) * smooth(0.0, 0.7, q.distance(last));
+                    // A sharp valley between two soft rolls.
+                    let valley = (-(far / wide).powi(2)).exp();
+                    let roll = (-((far - 2.1 * wide) / (1.1 * wide)).powi(2)).exp();
+                    high += deep * ends * (0.45 * roll - valley);
+                }
+                let belly = (-((q - vec2(0.10, 0.88)) / vec2(0.95, 0.26)).length_squared()).exp();
+                return gaze * (high + 0.10 * belly) * r;
+            }
             if self.name != "male grey wolf" {
                 return Vec3::ZERO;
             }
@@ -675,7 +717,7 @@ impl Plan {
                 q,
                 &[[1.30, 0.48], [0.95, 0.92], [0.27, 1.28], [-0.84, 1.34], [-2.05, 1.14], [-2.95, 0.56]],
             );
-            let ends = smooth(-3.1, -1.6, q.x) * smooth(1.45, 0.75, q.x);
+            let ends = smooth(-3.1, -1.6, q.x) * smooth(1.25, 0.05, q.x);
             // 0 at the slit, 1 in the fold.
             let low = if q.x < -0.9 { 0.40 } else { 0.56 * (1.0 - (q.x / 1.45).powi(2)).max(0.0).sqrt() };
             let t = ((q.y - low) / (high - low).max(0.15)).clamp(-0.5, 2.5);
@@ -683,7 +725,9 @@ impl Plan {
             let brow = smooth(1.05, 1.5, t) * smooth(2.5, 1.7, t);
             let hang = smooth(-0.20, 0.10, t) * smooth(0.60, 0.15, t);
             let cut = smooth(0.24, 0.02, fold);
-            (gaze * (0.20 * belly + 0.05 * brow - 0.05 * cut) - up * 0.10 * hang) * ends * r
+            // Towards the nose the head falls back, so that the corner shows.
+            let well = (-((q.x - 1.38) / 0.52).powi(2) - ((q.y + 0.42) / 0.62).powi(2)).exp();
+            ((gaze * (0.16 * belly + 0.05 * brow - 0.05 * cut) - up * 0.06 * hang * smooth(0.3, -0.7, q.x)) * ends - gaze * 0.62 * well) * r
         };
         // At the nose a fox has a fold of bare skin, violet grey and damp.
         let fox = self.name == "red fox";
@@ -712,7 +756,13 @@ impl Plan {
             let out = away / ((edge + reach(turn)) * r);
             // The brow of a boar comes down over the upper lid.
             let over = if boar { smooth(-0.15, 0.30, turn.sin()) } else { 0.0 };
-            let bald = if boar { [0.66 - 0.20 * over, 0.80 - 0.22 * over] } else { [0.86, 1.0] };
+            let bald = if boar {
+                [0.66 - 0.20 * over, 0.80 - 0.22 * over]
+            } else if self.sight == AnimalEye::Mouse {
+                [0.78, 0.90]
+            } else {
+                [0.86, 1.0]
+            };
             let dive = slit.dive - 0.36 * over;
             v.hair *= smooth(bald[0], bald[1], out);
             if boar {
@@ -843,6 +893,14 @@ impl Plan {
             skin.grain = comb(pos, skin.grain, normal);
             // Its rim stays black, the corner before it does not.
             let lid = if fox { slit.skin.lerp(corner, points(pos) * smooth(0.06, 0.20, s)) } else { slit.skin };
+            // Slate grey on the lids of a horse, black only at the wet edge and
+            // in the depth of a fold.
+            let lid = if self.sight == AnimalEye::Horse {
+                let own = 0.8 + 0.4 * noise(pos * 700.0, self.seed + 23);
+                lid.lerp(vec3(0.062, 0.053, 0.050) * own, smooth(0.05, 0.30, s))
+            } else {
+                lid
+            };
             skin.colour = brow(pos, skin.colour).lerp(lid, dark);
             if self.name == "pig" {
                 // Mauve where the skin is thinnest, and a tear has dried in a
@@ -868,13 +926,19 @@ impl Plan {
             // Hair begins behind the rim and ends under the coat.
             skin.hair *= if male {
                 smooth(0.02, 0.12, s)
-            } else if wolf || boar || self.sight == AnimalEye::Lynx || self.sight == AnimalEye::Mouse {
+            } else if self.sight == AnimalEye::Mouse {
+                smooth(0.0, 0.12, s)
+            } else if wolf || boar || self.sight == AnimalEye::Lynx {
                 smooth(0.04, 0.26, s)
             } else {
                 smooth(0.08, 0.45, s)
             };
             skin.hair *= smooth(1.0, 0.95, s);
-            skin.hair *= (1.0 - if self.name == "giraffe" { 1.0 } else { 0.85 } * dark) * short(pos);
+            skin.hair *= (1.0 - match self.name {
+                "giraffe" => 1.0,
+                "house mouse" => 0.55,
+                _ => 0.85,
+            } * dark) * short(pos);
             skin.rough += (if fox { 0.42 } else { 0.80 } - skin.rough) * dark;
             // The edge itself is wet.
             let wet = if male { 0.75 } else { 0.16 };
@@ -921,21 +985,27 @@ impl Plan {
             let coat = self.dress(at + (gaze + up * 1.6) * r, gaze).colour;
             // Straw is grey here, never rust.
             let dark = Vec3::splat(coat.dot(Vec3::splat(0.33))).lerp(coat, 0.45);
-            (0.030, dark * dark * 0.9 + vec3(0.006, 0.004, 0.003))
+            (0.030, dark * dark * if self.sight == AnimalEye::Horse { 1.9 } else { 0.9 } + vec3(0.006, 0.004, 0.003))
         } else {
             (0.014, vec3(0.012, 0.007, 0.004))
         };
+        if self.sight == AnimalEye::Horse {
+            self.feelers(body, at, [gaze, nose, up], tint);
+        }
         let count = (self.lash()[0] * 46.0 * fine) as u64;
         for i in 0..count {
             let own = |k: u64| dice(self.seed + 31, i * 4 + k) - 0.5;
             let a = 0.35 + 2.45 * (i as f32 + own(0)) / count as f32;
             let root = place(a, RIM * (1.0 + 0.6 * own(1)));
             let long = r * self.lash()[1] * (0.45 + 0.45 * a.sin()) * (1.0 + 0.5 * own(2));
-            // A giraffe's hang over the eye like a curtain.
-            let rise = if self.name == "giraffe" { 0.05 } else { 0.55 };
+            // A giraffe's hang over the eye like a curtain, a horse's stand out
+            // like an awning.
+            let horse = self.sight == AnimalEye::Horse;
+            let rise = if self.name == "giraffe" { 0.05 } else if horse { 0.22 } else { 0.55 };
+            let sag = if horse { 0.26 } else { 0.55 };
             let way = (gaze + round(a) * rise + nose * 0.5 * own(3)).normalize();
             Self::sheet(body, 1, 5, false, |u, v| {
-                let bend = Vec3::NEG_Y * 0.55 * v * v;
+                let bend = Vec3::NEG_Y * sag * v * v;
                 let along = (way + bend * 1.6).normalize();
                 let half = thin * r * (1.0 - 0.8 * v) * (u * 2.0 - 1.0);
                 let pos = root + (way * v + bend) * long + along.cross(gaze) * half;
@@ -943,6 +1013,39 @@ impl Plan {
                 hair.rough = 0.5;
                 hair.colour = tint;
                 hair
+            });
+        }
+    }
+
+    /// The long feelers of a horse, a few over the eye and more under it.
+    fn feelers(&self, body: &mut Body, at: Vec3, axes: [Vec3; 3], tint: Vec3) {
+        let ([gaze, nose, up], r) = (axes, self.eye_radius);
+        for i in 0..13u64 {
+            let own = |k: u64| dice(self.seed + 37, i * 5 + k) - 0.5;
+            let q = if i < 9 {
+                vec2(0.95 - 0.21 * i as f32 + 0.20 * own(0), -1.25 - 0.40 * (own(1) + 0.5))
+            } else {
+                vec2(0.9 - 0.35 * (i - 9) as f32 + 0.2 * own(0), 1.75 + 0.3 * own(1))
+            };
+            let mut root = at + (nose * q.x + up * q.y + gaze) * r;
+            for _ in 0..10 {
+                let lean = slope(&self.flesh, root).dot(gaze).max(0.35);
+                root -= gaze * field(&self.flesh, root) / lean;
+            }
+            let long = r * (1.9 + 1.4 * own(2));
+            let way = (gaze + up * q.y.signum() * 0.45 + nose * 0.5 * own(3)).normalize();
+            Self::sheet(body, 1, 8, false, |u, v| {
+                let bend = (Vec3::NEG_Y * (0.40 + 0.3 * own(4)) - nose * (0.22 + 0.5 * own(2))) * v * v;
+                let along = (way + bend * 1.6).normalize();
+                let half = 0.0085 * r * (1.0 - 0.8 * v) * (u * 2.0 - 1.0);
+                Vertex {
+                    pos: root + (way * v + bend) * long + along.cross(gaze).normalize_or(up) * half,
+                    normal: along.cross(along.cross(gaze)).normalize_or(gaze),
+                    colour: tint,
+                    rough: 0.5,
+                    hair: 0.0,
+                    ..self.dress(root, gaze)
+                }
             });
         }
     }
@@ -1159,10 +1262,10 @@ impl Plan {
                 ..round
             },
             (_, "male grey wolf") => Slit {
-                up: 0.500,
+                up: 0.545,
                 low: 0.565,
                 ends: [1.38, 1.24],
-                level: 0.98,
+                level: 0.60,
                 dark: [0.27, 0.50, 0.36],
                 dive: 0.36,
                 reach: 0.66,
@@ -1284,7 +1387,8 @@ impl Plan {
             (AnimalEye::Horse, _) => Slit {
                 up: 0.60,
                 low: 0.66,
-                ends: [1.62, 1.26],
+                ends: [1.40, 1.26],
+                traced: Some(&HORSE_SLIT),
                 level: 0.84,
                 dark: [0.72, 1.05, 0.78],
                 dive: 0.36,
@@ -1292,10 +1396,10 @@ impl Plan {
                 sink: 0.84,
                 thick: 0.085,
                 sharp: 0.30,
-                fold: 0.075,
+                fold: 0.12,
                 lift: 0.085,
                 rise: 0.36,
-                crease: 0.03,
+                crease: 0.055,
                 haw: Some(vec3(0.050, 0.028, 0.022)),
                 ..round
             },
@@ -1468,13 +1572,16 @@ impl Plan {
                 nose: 1.0,
                 ..round
             },
-            // A bead that stands out of the fur, all pupil, in a thin dark rim.
+            // A bead, all pupil, in an almond that points down to the nose. The
+            // edge of the lids is dark, and dark short hair stands on it.
             (AnimalEye::Mouse, _) => Slit {
-                up: 0.80,
-                low: 0.80,
-                ends: [1.24, 1.14],
-                level: 0.12,
-                dark: [0.12, 0.24, 0.14],
+                up: 0.70,
+                low: 0.66,
+                ends: [1.36, 1.10],
+                level: 0.0,
+                dark: [0.40, 0.62, 0.48],
+                sharp: 0.45,
+                skin: vec3(0.016, 0.011, 0.010),
                 dive: 0.32,
                 reach: 0.42,
                 sink: 0.70,
@@ -1506,7 +1613,8 @@ impl Plan {
             // Two thick rows, against the sand.
             (_, "dromedary") => [4.0, 2.1],
             (_, "giraffe") => [4.0, 1.5],
-            (AnimalEye::Horse | AnimalEye::Zebra, _) => [3.0, 1.35],
+            (AnimalEye::Horse, _) => [5.0, 1.45],
+            (AnimalEye::Zebra, _) => [3.0, 1.35],
             (AnimalEye::Deer | AnimalEye::Elk, _) => [0.9, 1.0],
             (AnimalEye::Cow, _) => [2.0, 1.45],
             (AnimalEye::Pig | AnimalEye::Boar, _) => [1.0, 1.75],

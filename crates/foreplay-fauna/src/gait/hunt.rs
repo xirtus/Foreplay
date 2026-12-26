@@ -120,10 +120,47 @@ pub(super) struct Fall {
     time: f32,
     pub fights: f32,
     free: [(Vec3, Vec3); 4],
+    /// Somebody hangs on it: how long it still keeps its feet, if they do not hold it.
+    held: bool,
+    keeps: Option<f32>,
+    /// Since it was first hit, and since it was told how hard it fights.
+    since: f32,
+    told: f32,
+    /// How wildly it throws itself about just now.
+    pub fury: f32,
+}
+
+/// What an animal does to tear itself loose, on top of how it stands, goes or lies.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Writhes {
+    /// The bends of its neck and the turn to the side, as in `Walker::neck`.
+    pub neck: [f32; 4],
+    /// What each of the three turns aside besides: the neck kinks, and the head beats back
+    /// at the face of the one that bites.
+    pub kink: [f32; 3],
+    /// Neck and nape twist along their length.
+    pub twist: f32,
+    /// The head rolls about its nose.
+    pub roll: f32,
+    /// Its trunk: nose down, over to its left, bent to its left, back rounded.
+    pub pitch: f32,
+    pub lean: f32,
+    pub curl: f32,
+    pub arch: f32,
+    pub fury: f32,
 }
 
 /// Lying flat on its side.
 const FLAT: f32 = 1.48;
+
+/// How long an animal of a deer's height stays up with a cat on its back that is
+/// heavy enough to bring it down, in seconds. A guess: nobody seems to have timed it.
+const KEEPS: f32 = 1.1;
+
+/// It fights in bouts and gets its breath between them: 0 to 1.
+fn bout(t: f32) -> f32 {
+    ((t * 0.9).sin() + 0.6 * (t * 2.3 + 1.0).sin() + 0.5).clamp(0.0, 1.0)
+}
 
 /// A distance that dies away like something with weight.
 fn fades([x, v]: &mut [Vec3; 2], w: f32, dt: f32) {
@@ -132,8 +169,8 @@ fn fades([x, v]: &mut [Vec3; 2], w: f32, dt: f32) {
 }
 
 /// A bone turned like this, but no more than so far below its start: `high` is how
-/// far above it the end must come at least.
-pub(super) fn lifted(turn: Quat, bone: Vec3, high: f32, yaw: f32) -> Quat {
+/// far above it the end must come at least. One that `trails` is laid out behind.
+pub(super) fn lifted(turn: Quat, bone: Vec3, high: f32, yaw: f32, trails: f32) -> Quat {
     let tip = turn * bone;
     if tip.y >= high {
         return turn;
@@ -141,7 +178,8 @@ pub(super) fn lifted(turn: Quat, bone: Vec3, high: f32, yaw: f32) -> Quat {
     let long = bone.length();
     let high = high.clamp(-0.98 * long, 0.98 * long);
     let ahead = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
-    let flat = tip.with_y(0.0).try_normalize().unwrap_or(ahead) * (long * long - high * high).sqrt();
+    let much = trails * ((high - tip.y) / (0.3 * long)).min(1.0);
+    let flat = (tip.with_y(0.0) + ahead * 0.6 * long * much).try_normalize().unwrap_or(ahead) * (long * long - high * high).sqrt();
     Quat::from_rotation_arc(tip / long, (flat + Vec3::Y * high) / long) * turn
 }
 
@@ -255,36 +293,125 @@ impl Walker {
     fn hit(&mut self, from: Vec3, how_hard: f32, hangs: bool) -> bool {
         let h = self.plan.hip;
         let push = (self.at - from).with_y(0.0).normalize_or(Vec3::X) * how_hard;
-        let mut fall = self.fall.unwrap_or(Fall { push: Vec3::ZERO, side: 1.0, falls: false, over: [0.0; 2], time: 0.0, fights: 1.0, free: [(Vec3::ZERO, Vec3::ZERO); 4] });
+        let mut fall = self.fall.unwrap_or(Fall { push: Vec3::ZERO, side: 1.0, falls: false, over: [0.0; 2], time: 0.0, fights: 1.0, free: [(Vec3::ZERO, Vec3::ZERO); 4], held: false, keeps: None, since: 0.0, told: 0.0, fury: 0.0 });
         fall.push += push;
         if !fall.falls {
             let own = Quat::from_rotation_y(-self.yaw) * fall.push;
             fall.side = if own.x < 0.0 { -1.0 } else { 1.0 };
             // It can put its feet half its height aside, and further along.
             let far = vec2(own.x, 0.5 * own.z).length() * (h / G).sqrt();
-            fall.falls = far > if hangs { 0.38 } else { 0.5 } * h;
+            let falls = far > if hangs { 0.38 } else { 0.5 } * h;
             if hangs {
                 let own = Quat::from_rotation_y(-self.yaw) * (from - self.at);
                 fall.side = if own.x < 0.0 { -1.0 } else { 1.0 };
+                fall.held = true;
+                fall.told = 0.0;
+                if falls && fall.keeps.is_none() {
+                    // A small one has no legs to hold out with.
+                    fall.keeps = Some(KEEPS * (h / 0.85).min(1.2).powi(2));
+                }
             }
             // Weight on its back bends its legs.
             self.dip.1 -= 0.35 * how_hard;
-            if fall.falls {
-                self.leap = None;
-                fall.time = 0.0;
-                fall.over[1] = if hangs { 0.9 } else { (own.x.abs() / (0.85 * h)).max(0.8) };
-                let was = self.at + Vec3::Y * self.dip.0;
-                for (free, f) in fall.free.iter_mut().zip(&mut self.feet) {
-                    f.toe = f.shown();
-                    f.late = Late::default();
-                    *free = (f.toe - was, f.seen.1 - vec3(self.yaw.sin(), 0.0, self.yaw.cos()) * self.speed);
-                }
-                fall.push += vec3(self.yaw.sin(), 0.0, self.yaw.cos()) * self.speed;
-                self.speed = 0.0;
+            if falls && !hangs {
+                self.topples(&mut fall, (own.x.abs() / (0.85 * h)).max(0.8));
             }
         }
         self.fall = Some(fall);
-        fall.falls
+        fall.falls || fall.keeps.is_some()
+    }
+
+    /// Its feet no longer hold it.
+    fn topples(&mut self, fall: &mut Fall, rate: f32) {
+        self.leap = None;
+        fall.falls = true;
+        fall.keeps = None;
+        fall.time = 0.0;
+        fall.over[1] = fall.over[1].max(rate);
+        let was = self.at + Vec3::Y * self.dip.0;
+        for (free, f) in fall.free.iter_mut().zip(&mut self.feet) {
+            f.toe = f.shown();
+            f.late = Late::default();
+            *free = (f.toe - was, f.seen.1 - vec3(self.yaw.sin(), 0.0, self.yaw.cos()) * self.speed);
+        }
+        fall.push += vec3(self.yaw.sin(), 0.0, self.yaw.cos()) * self.speed;
+        self.speed = 0.0;
+    }
+
+    /// How far over it is on its way down: 0 on its feet, 1 on its side.
+    fn down_by(&self) -> f32 {
+        self.fall.filter(|f| f.falls).map_or(0.0, |f| ease((f.over[0] / FLAT).clamp(0.0, 1.0)))
+    }
+
+    /// How it twists to get loose. Its neck pulls away from the side the teeth are on,
+    /// whips back and tears away again, and the trunk bucks and wrings under the claws.
+    /// On its feet and on the ground, each by itself. None of it is measured.
+    fn both(&self) -> [Writhes; 2] {
+        let Some(f) = self.fall.filter(|f| f.fury > 0.0) else { return [Writhes::default(); 2] };
+        let quick = (0.85 / self.plan.hip).max(1.0).sqrt();
+        let t = f.since * quick;
+        let away = -f.side;
+        let (one, two) = ((5.6 * t).sin(), (8.7 * t + 0.7).sin());
+        let slow = (2.3 * t + 0.6).sin();
+        let k = f.fury;
+        // It yanks: quick one way, slower back.
+        let yank = |x: f32| (x + 0.55 * x.sin()).sin();
+        let (beats, whips) = (yank(6.6 * t - 0.4), yank(5.0 * t + 0.9));
+        let up = Writhes {
+            neck: [-0.16 + 0.34 * beats, 0.12 + 0.34 * one, 0.10 - 0.46 * beats, away * (0.60 + 0.62 * one + 0.25 * two)].map(|x| x * k),
+            kink: [0.22 + 0.22 * beats, -0.10 - 0.42 * beats, -0.25 - 0.50 * beats].map(|x| away * x * k),
+            twist: away * 0.40 * whips * k,
+            roll: away * (0.10 + 0.52 * (5.6 * t + 1.1).sin()) * k,
+            pitch: 0.16 * (6.4 * t + 2.6).sin() * k,
+            lean: -away * (0.05 + 0.13 * slow + 0.05 * one) * k,
+            curl: away * (0.12 + 0.50 * whips) * k,
+            arch: 0.21 * yank(6.4 * t) * k,
+            fury: k,
+        };
+        // On the ground the neck arches back and whips forward and the trunk heaves.
+        let (three, four) = ((7.4 * t).sin(), (4.3 * t + 0.9).sin());
+        // A small one is pressed to the ground.
+        let free = (self.plan.hip / 0.6).clamp(0.35, 1.0) * k;
+        let lies = Writhes {
+            neck: [0.55 * three - 0.24, 0.45 * four, 0.32 * two - 0.42 * three, 0.0].map(|x| x * k),
+            kink: [0.10 + 0.25 * beats, -0.10 - 0.42 * beats, -0.15 - 0.50 * beats].map(|x| away * x * k),
+            twist: away * 0.45 * whips * k,
+            roll: 0.55 * (7.4 * t + 1.2).sin() * k,
+            pitch: 0.0,
+            lean: -away * (0.16 + 0.12 * slow + 0.08 * one) * free,
+            curl: 0.42 * whips * free,
+            arch: 0.24 * yank(5.6 * t) * free,
+            fury: k,
+        };
+        [up, lies]
+    }
+
+    pub(super) fn writhes(&self) -> Writhes {
+        let ([a, b], part) = (self.both(), self.down_by());
+        let mix = |a: f32, b: f32| a + (b - a) * part;
+        Writhes {
+            neck: std::array::from_fn(|i| mix(a.neck[i], b.neck[i])),
+            kink: std::array::from_fn(|i| mix(a.kink[i], b.kink[i])),
+            twist: mix(a.twist, b.twist),
+            roll: mix(a.roll, b.roll),
+            pitch: mix(a.pitch, b.pitch),
+            lean: mix(a.lean, b.lean),
+            curl: mix(a.curl, b.curl),
+            arch: mix(a.arch, b.arch),
+            fury: a.fury,
+        }
+    }
+
+    /// Where it wants to go with a cat on its back: off, and round.
+    pub(super) fn bolts(&self, want: &mut Intent) {
+        let Some(f) = self.fall.filter(|f| f.held && !f.falls && f.fury > 0.05) else { return };
+        let h = self.plan.hip;
+        let quick = (0.85 / h).max(1.0).sqrt();
+        let whirl = (1.7 * f.since * quick + 0.5).sin();
+        want.speed = want.speed.max(0.85 * (G * h).sqrt() * f.fury);
+        want.turn -= f.side * 2.0 * quick * whirl * f.fury;
+        want.alarm = want.alarm.max(f.fury);
+        want.head = Head::Up;
     }
 
     /// The side that is up when it is down on the other: 1 its left, -1 its right.
@@ -301,12 +428,13 @@ impl Walker {
     pub fn fights(&mut self, much: f32) {
         if let Some(f) = &mut self.fall {
             f.fights = much.clamp(0.0, 1.0);
+            f.told = 0.0;
         }
     }
 
     /// How its trunk is rolled over.
     pub(super) fn over(&self) -> f32 {
-        self.fall.map_or(0.0, |f| -f.side * f.over[0])
+        self.fall.map_or(0.0, |f| -f.side * f.over[0]) + self.writhes().lean
     }
 
     /// Which way up its feet are.
@@ -324,13 +452,31 @@ impl Walker {
         let fast = f.push.length();
         f.push *= (1.0 - 0.45 * G * dt / fast.max(1e-3)).max(0.0);
         f.time += dt;
+        f.since += dt;
+        f.told += dt;
+        // At first with all it has; and only as long as somebody says that it is still held.
+        let holds = f.keeps.is_some() || f.told < 0.5;
+        let wild = if f.held && holds { f.fights * ease((2.5 - f.since).clamp(0.0, 1.0)).max(bout(f.since)) } else { 0.0 };
+        f.fury = toward(f.fury, wild, 9.0, dt);
+        if f.fury < 1e-3 && wild == 0.0 { f.fury = 0.0 }
         // It leans the way it is pushed, and comes back.
         let to = 0.16 * fast / (G * h).sqrt();
         let w = 11.0 * (0.85 / h).max(1.0).sqrt();
         f.over[1] += (w * w * (to - f.over[0]) - 2.0 * w * f.over[1]) * dt;
         f.over[0] += f.over[1] * dt;
-        if fast < 1e-3 && f.over[0].abs() + f.over[1].abs() < 1e-3 {
+        if fast < 1e-3 && f.over[0].abs() + f.over[1].abs() < 1e-3 && f.fury == 0.0 && f.keeps.is_none() {
             self.fall = None;
+            return;
+        }
+        let mut f = *f;
+        if let Some(left) = &mut f.keeps {
+            *left -= dt;
+            if *left <= 0.0 {
+                self.topples(&mut f, 0.9);
+                self.fall = Some(f);
+            } else {
+                self.fall = Some(f);
+            }
         }
     }
 
@@ -374,8 +520,14 @@ impl Walker {
         self.lean = toward(self.lean, 0.0, 10.0, dt);
         self.pitch = toward(self.pitch, 0.0, 6.0, dt);
         // It fights in bursts, and lies between them.
-        let burst = |t: f32| ((t * 0.9).sin() + 0.6 * (t * 2.3 + 1.0).sin() + 0.5).clamp(0.0, 1.0);
-        let fight = fall.fights * burst(fall.time) * ease((over / FLAT).clamp(0.0, 1.0));
+        fall.since += dt;
+        let wild = fall.fights * bout(fall.time);
+        let fight = wild * ease((over / FLAT).clamp(0.0, 1.0));
+        fall.fury = toward(fall.fury, if fall.held { wild } else { 0.0 }, 9.0, dt);
+        // Its legs push it round on its side.
+        if over >= FLAT && fall.held {
+            self.yaw += fall.side * 0.45 * quick * fall.fury * dt;
+        }
         let beat = TAU * 1.9 * quick.min(1.4) * fall.time;
         self.tilts(dt, 0.0, 0.10 + 0.16 * fight * beat.sin());
 
@@ -437,19 +589,29 @@ impl Walker {
         let mut at = pose[leg.upper].1;
         for k in [leg.upper, leg.lower, leg.cannon, leg.foot] {
             let bone = b[k].tail - b[k].head;
-            pose[k] = (lifted(pose[k].0, bone, least - at.y, self.yaw), at);
+            pose[k] = (lifted(pose[k].0, bone, least - at.y, self.yaw, 0.0), at);
             at += pose[k].0 * bone;
         }
     }
 
+    /// The neck of one that is held and still on its feet.
+    fn wrung(&self, mut neck: [f32; 4]) -> [f32; 4] {
+        for (to, up) in neck.iter_mut().zip(self.both()[0].neck) {
+            *to += up;
+        }
+        neck
+    }
+
     /// Where the neck of one that lies on its side goes: its head on the ground, lifted when it fights.
     pub(super) fn droops(&self, neck: [f32; 4], ground: &impl Fn(Vec2) -> f32) -> [f32; 4] {
-        let Some(fall) = self.fall.filter(|f| f.falls) else { return neck };
+        let Some(fall) = self.fall.filter(|f| f.falls) else { return self.wrung(neck) };
         let part = ease((fall.over[0] / FLAT).clamp(0.0, 1.0));
         let easy = self.plan.easy;
-        let mut to = [0.6 * easy[0], 0.6 * easy[1], 0.6 * easy[2], 0.0];
+        let [up, w] = self.both();
+        let mut to = [0.6 * easy[0] + w.neck[0], 0.6 * easy[1] + w.neck[1], 0.6 * easy[2] + w.neck[2], 0.0];
         let (mut lo, mut hi) = (-0.9f32, 1.1f32);
-        let least = 0.10 * self.plan.hip;
+        // Its neck follows late, so one that thrashes keeps further off.
+        let least = (0.10 + 0.08 * w.fury) * self.plan.hip;
         for _ in 0..12 {
             let r = 0.5 * (lo + hi);
             to[3] = r * fall.side;
@@ -457,12 +619,43 @@ impl Walker {
             if m.y > ground(vec2(m.x, m.z)) + least { lo = r } else { hi = r }
         }
         let lifts = fall.fights * ((fall.time * 1.7).sin() + 0.4 * (fall.time * 4.1).sin()).max(0.0);
-        to[3] = (lo - 0.45 * lifts) * fall.side;
+        // It throws its head up and beats it down again.
+        let throws = (0.42 + 0.45 * (5.2 * fall.since + 0.4).sin()) * w.fury;
+        to[3] = (lo - 0.45 * lifts - throws) * fall.side;
         let mut out = neck;
-        for (o, t) in out.iter_mut().zip(to) {
+        for ((o, t), up) in out.iter_mut().zip(to).zip(up.neck) {
+            *o += up;
             *o += (t - *o) * part;
         }
         out
+    }
+
+    /// The ground stops a head that is beaten down on it.
+    pub(super) fn bears(&mut self, ground: &impl Fn(Vec2) -> f32) {
+        let Some(fall) = self.fall.filter(|f| f.falls && f.fury > 0.0 && f.over[0] > 0.8) else { return };
+        // Its muzzle or its brow, whichever is lower.
+        let low = |it: &Self, n: [f32; 4]| {
+            let mut pose = vec![(Quat::IDENTITY, Vec3::ZERO); it.plan.bones.len()];
+            it.trunk(&mut pose);
+            it.head(&mut pose, n);
+            let (turn, start) = pose[bone::HEAD];
+            let b = it.plan.bones[bone::HEAD];
+            [it.plan.mouth, b.tail, b.head].map(|p| start + turn * (p - b.head)).into_iter().min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or(start)
+        };
+        for _ in 0..3 {
+            let n = self.neck.map(|n| n.0);
+            let m = low(self, n);
+            let deep = ground(vec2(m.x, m.z)) + 0.02 * self.plan.hip - m.y;
+            if deep <= 0.0 {
+                return;
+            }
+            let mut up = n;
+            up[3] -= 0.05 * fall.side;
+            let gain = (low(self, up).y - m.y) / 0.05;
+            let turn = (deep / gain.max(0.2 * self.plan.hip)).min(0.05);
+            self.neck[3].0 -= turn * fall.side;
+            self.neck[3].1 *= 0.5;
+        }
     }
 
     /// It hangs on by paws and teeth, its hind feet under it on the ground.
@@ -569,7 +762,7 @@ impl Walker {
             let long: f32 = [leg.upper, leg.lower, leg.cannon].iter().map(|&k| b[k].head.distance(b[k].tail)).sum();
             let f = self.feet[i].toe;
             let out = (behind - f).with_y(0.0).length();
-            sits.min(b[leg.foot].head.y + ((0.95 * long).powi(2) - out * out).max(0.0).sqrt()).max(0.45 * hip.y)
+            sits.min(b[leg.foot].head.y + ((0.95 * long).powi(2) - out * out).max(0.0).sqrt()).max(0.78 * hip.y)
         });
         let rise = ((shoulder.y - floor - sits) / long).clamp(-0.45, 0.88).asin();
         let tilt = -(rise - ((sh.y - hip.y) / long).atan());
@@ -588,7 +781,7 @@ impl Walker {
         grip.speed[0] += ((goal - spot) * w * w - (grip.speed[0] - grip.drift) * 2.0 * w) * dt;
         let mut spot = spot + grip.speed[0] * dt;
         // It comes down on its haunches, not through the ground.
-        let low = floor + 0.55 * hip.y - (spot.y + (turned * (hip - mid)).y + mid.y);
+        let low = floor + 0.76 * hip.y - (spot.y + (turned * (hip - mid)).y + mid.y);
         if low > 0.0 {
             spot.y += low;
             grip.speed[0].y = grip.speed[0].y.max(0.0);
@@ -621,7 +814,9 @@ impl Walker {
             let to = self.at + face * (vec3(home.x * wide, 0.0, home.z + 0.10 * h)) + grip.speed[0].with_y(0.0) * 0.10;
             to.with_y(under(to))
         });
-        let takes = 0.17 * (h / 0.75).sqrt();
+        // Pulled along fast, it takes quick short steps.
+        let pace = grip.speed[0].with_y(0.0).length() / (G * h).sqrt();
+        let takes = 0.17 * (h / 0.75).sqrt() / (1.0 + 0.5 * pace);
         for k in 0..2 {
             let other = self.feet[3 - k].air;
             let f = &mut self.feet[2 + k];
@@ -728,6 +923,13 @@ impl Walker {
         self.cocked = toward(self.cocked, aside, 6.0, dt);
         // It goes there from where it was, and then stays with it.
         let mut off = was.map_or([0, 1, 2, 3].map(|k| [shown[k] - n[k], self.neck[k].1]), |w| w.1);
+        if let Some((old, _)) = was {
+            // Another way of bending there is not taken at once.
+            for k in 0..4 {
+                let turn = n[k] - old[k];
+                off[k][0] -= turn - turn.clamp(-8.0 * dt, 8.0 * dt);
+            }
+        }
         let rate = 16.0 / (self.plan.hip / 0.75).sqrt();
         for k in 0..4 {
             let [x, v] = &mut off[k];

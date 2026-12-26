@@ -97,7 +97,8 @@ impl Skin {
         // White under the mouth and on both sides of the throat, where the ruff
         // hangs in two points with a black outer edge.
         let chin = smooth(14.0, 0.0, m.x - 56.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x) * smooth(17.0, 3.0, own.x + 3.0 * ragged);
-        blend(&mut c, vec3(0.620, 0.575, 0.515), chin * 0.90);
+        // Cream under the lip, white grey where it hangs before the throat.
+        blend(&mut c, vec3(0.620, 0.575, 0.515).lerp(vec3(0.560, 0.535, 0.505), smooth(-14.0, -30.0, m.z + 4.0 * ragged)), chin * 0.90);
         // To both sides it goes over into the white grey of the tufts.
         let beside = smooth(-1.0, -7.0, own.z) * smooth(-46.0, -30.0, own.y) * smooth(3.0, 14.0, own.x + 3.0 * ragged);
         blend(&mut c, vec3(0.600, 0.570, 0.535) * (1.0 + 0.3 * grit), beside * 0.80);
@@ -116,7 +117,7 @@ impl Skin {
         // Down the cheek it lengthens slowly: a sudden step would show as an edge.
         let side = smooth(78.0, 124.0, m.x + ragged) * smooth(130.0, 90.0, m.z) * smooth(-95.0, -150.0, m.y);
         let mut hair = 3.2 + 6.5 * smooth(-90.0, -240.0, m.y) + 10.0 * side + 28.0 * ruff;
-        hair += 8.0 * smooth(-6.0, -34.0, m.z) * smooth(-70.0, -46.0, m.y) * smooth(17.0, 3.0, own.x + 2.0 * ragged);
+        hair += (8.0 + 7.0 * smooth(-24.0, -40.0, m.z) * (0.6 + 0.8 * ragged)) * smooth(-6.0, -34.0, m.z) * smooth(-70.0, -46.0, m.y) * smooth(17.0, 3.0, own.x + 2.0 * ragged);
         hair *= 1.0 - 0.5 * smooth(46.0, 28.0, m.z) * smooth(44.0, 58.0, m.x) * smooth(-110.0, -90.0, m.y);
         // What the bare cheeks lack to those on photographs is hair.
         // The cheeks themselves are short-haired; behind them the ruff begins.

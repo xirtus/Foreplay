@@ -127,6 +127,7 @@ pub struct Fin {
     pub bow: f32,
     /// How it waves: height and turns.
     pub wave: Vec2,
+
     /// Its dye at `u` along it, `v` out to its rim, where `ray` of it is ray.
     pub dye: fn(f32, f32, f32) -> Film,
 }
@@ -162,6 +163,12 @@ pub struct Dress {
     pub folds: Option<fn(Vec2, f32) -> [f32; 2]>,
     /// For one that lies on its right side.
     pub flat: Option<Flat>,
+    /// The free bones of the upper jaw, which swing down as the mouth opens
+    /// and close it at the sides: how far back from the tip of the snout to the
+    /// corner of the lips they reach on the lower jaw, and their colour.
+    pub jaw: Option<(f32, Vec3)>,
+    /// How deep the rays of its tail lie buried in skin near the root, 0 to 1.
+    pub fleshy: f32,
 }
 
 /// A flatfish: one eye has moved over to the other, and the side it lies on is
@@ -170,7 +177,12 @@ pub struct Dress {
 pub struct Flat {
     /// Where the eye lies that has moved.
     pub eye: Vec2,
-    /// How high the skin rises round both, against their opening.
+    /// How much deeper it sits than the other, against its opening.
+    pub sunk: f32,
+    /// The hills of skin that carry both, the one that stayed first: their
+    /// middles, their radius and how high they rise.
+    pub hills: [Vec2; 2],
+    pub wide: f32,
     pub rise: f32,
     /// How thick the blind side is against the other.
     pub under: f32,
@@ -205,6 +217,8 @@ const BARE: Dress = Dress {
     flaps: &[],
     folds: None,
     flat: None,
+    jaw: None,
+    fleshy: 0.0,
 };
 
 /// What lies under the skin and differs between kinds.

@@ -395,13 +395,23 @@ if a.holds() && !had { b.grabbed(a.at, a_mass * speed / (a_mass + b_mass)); }
   So a puma pulls down a deer, and an elk stays on its feet and drags the puma along.
 - Down, `upper()` says which side is up. Go for the throat from there. `fights(1.0 .. 0.0)`
   is how hard it still kicks.
+- One that is grabbed fights: it tears its neck away from the side the teeth are on, whips
+  its head about, kinks it back at the face of the one that bites, wrings its spine, bolts
+  and whirls round with the hunter on its back. `grabbed` tells at
+  once whether it will fall, but its feet hold it for a while first (a deer 1.1 s, a hare
+  not at all): wait for `fallen()` before you take the throat. Down, it throws its head up,
+  arches its back and pushes itself round, in bouts, as hard as `fights` says. One that
+  stays up fights only as long as you call `fights` at least every half second.
 - `Walker::feeds(at)`: eat there, gnawing, and now and then pulling up and back.
 - Say `hold` every step. Not told for 0.1 s, it lets go and stands.
 
 Measured: the gallop's bend of the back, about 32 degrees from end to end, after a cheetah
 at 10 to 15 m/s (AcinoSet, Joska and others 2021, six cameras; four strides of one
 run, solved again from their marks). Guessed: how far a step to
-catch itself reaches, how the legs give, the kicks, how far behind its paws a cat hangs.
+catch itself reaches, how the legs give, the kicks, how far behind its paws a cat hangs,
+and the whole struggle: how long it keeps its feet, how fast and how far neck and trunk
+twist. No measurement of it was found; collars on pumas only show that the wrestling with
+a grown deer takes minutes (Wang and others, Movement Ecology 2015).
 
 Nobody gets up again after a fall yet.
 

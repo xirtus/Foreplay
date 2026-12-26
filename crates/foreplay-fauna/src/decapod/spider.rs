@@ -1,7 +1,9 @@
 //! Spider crabs: a pear for a shell, two horns in front, and long round legs.
 
 use super::lobster::night;
-use super::{Claw, Eye, Feeler, Leg, Look, Part, Place, Plan, cloud, dots, link, plate, thorn};
+use super::{
+    Claw, Eye, Feeler, Leg, Look, Part, Place, Plan, cloud, dots, hollow, link, plate, thorn,
+};
 use crate::coat::smooth;
 use bevy_math::vec3;
 
@@ -126,9 +128,9 @@ pub static SHEEP: Plan = Plan {
     mouth: ([13.0, -20.0, 52.0], 36.0, 6.2),
     doors: true,
     plates: &[
-        plate(0, [6.6, -21.5, 58.0], [6.4, 6.6, 1.7], 0.50).splayed(-0.10),
-        plate(1, [8.2, -32.5, 50.0], [8.6, 10.0, 2.2], 0.74).splayed(-0.16),
-        plate(1, [17.6, -25.0, 51.5], [3.6, 11.5, 2.2], 0.58).splayed(0.20),
+        plate(0, [4.6, -24.0, 54.0], [4.2, 7.0, 2.0], 0.55).splayed(0.35),
+        plate(1, [8.4, -33.5, 54.0], [8.2, 9.5, 1.3], 1.00).splayed(-0.12),
+        plate(1, [17.6, -26.5, 53.5], [4.4, 11.0, 1.4], 0.72).splayed(0.34),
         plate(2, [2.2, -16.0, 62.0], [1.3, 3.6, 1.3], 0.2),
         plate(2, [4.8, -16.5, 61.5], [1.1, 3.0, 1.1], -0.1),
         plate(3, [0.0, -13.0, 64.0], [6.5, 2.2, 2.0], 0.3),
@@ -195,6 +197,11 @@ fn sheep(s: &Place) -> Look {
             // Pocked and lumpy, with crusts.
             c.lift = 2.0 * mid + 0.9 * small + 0.9 * grain + 0.20 * fine;
             if shell {
+                // The mouth is a dark hollow behind its open plates.
+                let mouth = s.p.distance(vec3(s.p.x.clamp(-5.0, 5.0), -24.0, 53.0));
+                c = c.over(hue(0.030, 0.012, 0.010), 0.95 * smooth(15.0, 10.5, mouth));
+                c.lift *= smooth(8.0, 15.0, mouth);
+                c.lift += hollow(s.p, [5.0, -24.0, 53.0], 12.5, 8.0);
                 // So are the ends of the horns.
                 c.lift *= smooth(100.0, 80.0, s.p.z);
                 c.over(
@@ -203,8 +210,12 @@ fn sheep(s: &Place) -> Look {
                 )
             } else {
                 // Only the points are worn down to blue china.
-                let tip = 0.70;
-                let worn = if s.nth < 100 { 0.90 } else { 0.55 * own };
+                let tip = if s.nth >= 300 { 0.35 } else { 0.70 };
+                let worn = if s.nth < 100 || s.nth >= 300 {
+                    0.90
+                } else {
+                    0.55 * own
+                };
                 c.lift *= 0.3 * smooth(0.9, 0.3, s.t);
                 c.over(
                     china,
@@ -221,19 +232,26 @@ fn sheep(s: &Place) -> Look {
             // Worn to blue china in blots, most at the joints.
             let end = smooth(0.80, 0.97, s.t) + 0.8 * smooth(0.10, 0.02, s.t);
             let blot = smooth(
-                0.26,
-                0.38,
-                cloud(p * vec3(0.16, 0.16, 0.09) + 4.0) + 0.60 * end,
+                0.34,
+                0.44,
+                cloud(p * vec3(0.20, 0.20, 0.13) + 4.0) + 0.52 * end,
             );
             c = c.over(china, 0.85 * blot);
-            c = c.over(rose, 0.35 * smooth(0.22, 0.4, cloud(p * 0.19 + 21.0)));
+            c = c.over(rose, 0.25 * smooth(0.26, 0.42, cloud(p * 0.19 + 21.0)));
+            // The rim of the cuff is bare.
+            if s.part != Part::Hand && s.seg < 3 {
+                c = c.over(
+                    hue(0.520, 0.390, 0.240),
+                    0.75 * smooth(0.935, 0.975, s.t + 0.02 * small),
+                );
+            }
             if s.part == Part::Hand {
                 // Slate blue above, lilac below, ivory at the fingers.
                 c = c.over(
                     hue(0.190, 0.225, 0.330),
-                    0.80 * smooth(-0.05, 0.30, mid + 0.6 * big),
+                    0.55 * smooth(0.0, 0.35, mid + 0.6 * big),
                 );
-                let below = smooth(0.16, 0.36, around + 0.10 * mid);
+                let below = smooth(0.20, 0.34, around + 0.14 * mid);
                 c = c.over(hue(0.500, 0.370, 0.450), 0.80 * below);
                 c = c.over(hue(0.620, 0.400, 0.350), smooth(0.50, 0.60, s.t));
                 c = c.over(hue(0.740, 0.665, 0.560), smooth(0.60, 0.76, s.t));
@@ -260,8 +278,8 @@ fn sheep(s: &Place) -> Look {
             rough: 0.28,
             lift: 0.05 * fine,
             ..hue(0.740, 0.665, 0.560).over(
-                hue(0.560, 0.330, 0.290),
-                0.85 * smooth(0.62, 0.15, s.t + 0.25 * small),
+                hue(0.330, 0.200, 0.120),
+                0.90 * smooth(0.48, 0.12, s.t + 0.40 * small + 0.15 * fine),
             )
         },
         Part::Knob => Look {
@@ -277,11 +295,14 @@ fn sheep(s: &Place) -> Look {
                 hue(0.120, 0.062, 0.042)
             };
             let edge = smooth(0.80, 0.97, (2.0 * s.t - 1.0).abs());
-            let mut c = c.over(
-                wine,
-                0.85 * smooth(0.0, 0.32, mid + 0.4 * small).max(0.7 * edge),
-            );
-            c.lift = 0.45 * grain + 0.35 * small + 0.4 * mid;
+            let mut c = c.over(wine, 0.80 * smooth(0.0, 0.32, mid + 0.4 * small));
+            if pale {
+                // The thin rim is bare and worn.
+                let half = (s.u + 0.25).rem_euclid(0.5);
+                let side = smooth(0.13, 0.03, half.min(0.5 - half));
+                c = c.over(cream, 0.85 * edge.max(side));
+            }
+            c.lift = 0.45 * grain + 0.45 * small + 0.9 * mid;
             c
         }
         Part::Stalk => cream.over(rust, 0.45 + 0.4 * smooth(-0.1, 0.3, small)),

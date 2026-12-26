@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn shader_is_valid() {
-        let src = tessera_scatter::gbuffer_shader(&material_wgsl(include_str!("shaders/common.wgsl")));
+        let src = tessera_scatter::gbuffer_shader(&material_wgsl(&(include_str!("shaders/common.wgsl").to_owned() + &crate::sea_door::SeaDoor::wgsl(&crate::layout::Layout::new()))));
         let module = wgpu::naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
         wgpu::naga::valid::Validator::new(Default::default(), wgpu::naga::valid::Capabilities::all()).validate(&module).expect("valid");
     }

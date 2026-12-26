@@ -755,7 +755,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
         // fixed-function visibility-buffer raster: needs `enable primitive_index;` first
         return format!("enable primitive_index;\n{}\n{}", shader_src("scene", lay), src("visbuf_indexed.wgsl", include_str!("shaders/visbuf_indexed.wgsl")));
     }
-    let common = src("common.wgsl", include_str!("shaders/common.wgsl")) + &crate::cave::IslandCave::wgsl(&crate::cave::IslandCave::all(lay));
+    let common = src("common.wgsl", include_str!("shaders/common.wgsl")) + &crate::cave::IslandCave::wgsl(&crate::cave::IslandCave::all(lay)) + &crate::sea_door::SeaDoor::wgsl(lay);
     // footprint of the tiered boulder cascade (its ledges shade as wet mossy rock)
     let c = &lay.cascade;
     let cas = format!(
@@ -1385,6 +1385,7 @@ impl Renderer {
         }
         let mut ground = DrawnGround { origin: lay.height.world(0, 0), cell: CELL * step as f32, nx, height: tv.iter().map(|v| v[1]).collect() };
         let caves = crate::cave::IslandCave::all(lay);
+        let door = crate::sea_door::SeaDoor::new(lay, 0.0);
         let mut ti: Vec<u32> = Vec::with_capacity((nx - 1) * (nz - 1) * 6);
         for j in 0..nz - 1 {
             for i in 0..nx - 1 {
@@ -1397,6 +1398,13 @@ impl Renderer {
                     // a cave's mouth: redraw this square finely, without the hole
                     cave.trim(lay, w, CELL * step as f32, &mut tv, &mut ti);
                     // one can see in there: this square hides nothing
+                    ground.height[j * nx + i] = f32::NEG_INFINITY;
+                    continue;
+                }
+                let size = CELL * step as f32;
+                if (0..=8).any(|k| (0..=8).any(|l| door.hole(w.x + size * k as f32 / 8.0, w.y + size * l as f32 / 8.0))) {
+                    // the stair down to the glass tunnel
+                    crate::cave::trim(lay, w, size, 0.1, &|x, z| door.hole(x, z), &mut tv, &mut ti);
                     ground.height[j * nx + i] = f32::NEG_INFINITY;
                     continue;
                 }
