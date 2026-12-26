@@ -451,6 +451,7 @@ pub(crate) fn cone(
         rb,
         wide,
         soft,
+        flush: false,
     }
 }
 

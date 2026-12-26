@@ -127,6 +127,7 @@ impl Plan {
             rb: rb * k,
             wide,
             soft: soft * k,
+            flush: false,
         };
         let pairs = PAIRED.iter().chain(TEETH);
         let both = pairs.flat_map(|p| [piece(p, 1.0), piece(p, -1.0)]);
