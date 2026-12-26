@@ -981,7 +981,7 @@ impl Plan {
             return self.grooved(body, path, &frames, fine);
         }
         let ringed = self.skin.ringed();
-        let boss = self.name == "buffalo" && fine > 0.4;
+        let boss = self.name == "buffalo" && fine > 0.5;
         // Its cracks are finer than the skin needs to be.
         let fine = if boss { 1.0 } else { fine };
         let bark = self.skin.gnarled() > 0.0 && fine > 0.6;
@@ -990,9 +990,9 @@ impl Plan {
         } else if bark {
             last * 42
         } else {
-            last.max(8) * if boss { 44 } else if self.skin.stock.is_some() && fine > 0.6 { 6 } else { 2 }
+            last.max(8) * if boss { 32 } else if self.skin.stock.is_some() && fine > 0.6 { 6 } else { 2 }
         };
-        let round = if bark { 120.0 } else if boss { 260.0 } else if self.skin.stock.is_some() { 30.0 } else { 12.0 };
+        let round = if bark { 120.0 } else if boss { 200.0 } else if self.skin.stock.is_some() { 30.0 } else { 12.0 };
         let at = |u: f32, v: f32| {
             let f = v * last as f32;
             let i = (f as usize).min(last - 1);
