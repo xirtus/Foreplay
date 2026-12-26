@@ -3,13 +3,15 @@
 
 use super::body::{Body, Digit, Frame, On, Reach, Stance, flip, mirror};
 use super::coat::{Tuft, tuft};
+use super::head::Head;
 use super::{Kind, body::Build};
 use crate::coat::smooth;
 use crate::flesh::{self, Vertex, each};
-use crate::gait::{Effort, Pose};
+use crate::gait::{Effort, Glance, Pose};
 use crate::shape::{Skin, nets};
+use crate::sight::{Lids, MAMMAL};
 use crate::wing::{Clay, Held};
-use bevy_math::{Quat, Vec3, vec3};
+use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 
 const MM: f32 = 0.001;
 
@@ -34,6 +36,7 @@ pub struct Rig {
     /// Every bone at rest: its turn, and where it starts, in metres.
     pub rest: Vec<(Quat, Vec3)>,
     body: Body,
+    lids: Lids,
 }
 
 /// Upright, arms and thighs half raised to the front and out, digits spread:
@@ -92,6 +95,34 @@ fn bones(body: &Body) -> Vec<(Quat, Vec3)> {
     all
 }
 
+/// Along the slit of its left eye to the nose, and up across it, in the space of its head.
+fn along(head: &Head) -> [Vec2; 2] {
+    let nose = (head.corners[0] - head.corners[1]).normalize();
+    [nose, vec2(nose.y, -nose.x)]
+}
+
+/// How far beside the opening of its lids a place is, along and across, all in radii of the
+/// ball.
+fn beside(head: &Head, x: f32, y: f32) -> f32 {
+    let [nose, up] = along(head);
+    let at = head.eye + ((nose * x + up * y) * head.ball).extend(0.0);
+    let slit = head.slit(at);
+    let middle = 0.5 * (head.corners[0] + head.corners[1]);
+    // The slit counts from its middle, 1 on the rim, whichever way that is.
+    let out = if slit > 1.0 { at.truncate().distance(middle) / slit } else { 0.5 * (head.open[0] + head.open[1]) };
+    (slit - 1.0) * out / head.ball
+}
+
+/// Its eyes, which move on bones after the `first` others.
+fn lids(body: &Body, first: usize) -> Lids {
+    let head = body.build.head;
+    let skull = body.bone(0, On::Head);
+    let [nose, up] = along(&head).map(|v| v.extend(0.0));
+    let axes = [nose, up, Vec3::Z].map(|a| skull.turn * a);
+    let eye = (skull.put(head.eye) * MM, axes, head.ball * MM);
+    Lids::new([HEAD, first], eye, |p| vec3(-p.x, p.y, p.z), MAMMAL, &|x, y| beside(&head, x, y), &|p| body.far(p / MM))
+}
+
 /// Where along its bones a digit is held at `p`: how much by the digit at
 /// all, and the shares of its three bones.
 fn on_digit(ray: &super::body::Ray, p: Vec3) -> (f32, [f32; 3]) {
@@ -127,12 +158,20 @@ impl Rig {
         open.toes = part(open.toes, 0.10);
         let body = Body::new(open, &spread(&build));
         let rest = bones(&body);
-        Self { build, rest, body }
+        let lids = lids(&body, rest.len());
+        Self { build, rest, body, lids }
     }
 
-    /// The pose of a stance: what [`flesh::Body::posed`] asks for.
+    /// The pose of a stance: what [`flesh::Body::posed`] asks for. Its eyes are open and look
+    /// ahead.
     #[must_use]
     pub fn pose(&self, stance: &Stance) -> Pose {
+        self.poses(stance, &Glance::default())
+    }
+
+    /// The same with its eyes, lids and brows as `glance` has them.
+    #[must_use]
+    pub fn poses(&self, stance: &Stance, glance: &Glance) -> Pose {
         let body = Body::new(self.build.clone(), stance);
         let mut now = bones(&body);
         if self.rest.len() > now.len() {
@@ -140,8 +179,10 @@ impl Rig {
             let (turn, at) = (now[PELVIS].0 * self.rest[PELVIS].0.inverse(), now[PELVIS].1);
             now.extend(self.rest[now.len()..].iter().map(|r| (turn * r.0, at + turn * (r.1 - self.rest[PELVIS].1))));
         }
+        let mut joints: Vec<_> = now.iter().zip(&self.rest).map(|(n, r)| ((n.0 * r.0.inverse()).normalize(), n.1)).collect();
+        self.lids.sees(&mut joints, self.rest[HEAD].1, glance);
         Pose {
-            joints: now.iter().zip(&self.rest).map(|(n, r)| ((n.0 * r.0.inverse()).normalize(), n.1)).collect(),
+            joints,
             stream: Vec3::ZERO,
             effort: Effort::default(),
         }
@@ -326,13 +367,14 @@ impl Kind {
             }));
             c.body.indices.extend(s.tris.iter().flatten().map(|&i| first + i as u32));
         }
+        rig.lids.wear(&mut c.body, &|x, y| beside(&head, x, y));
         c.body = c.body.furred_in(locks, 0.8);
         for s in [1.0f32, -1.0] {
             let side = vec3(s, 1.0, 1.0);
             let gaze = skull.turn * (head.gaze() * side);
-            c.eye(self.sight, HEAD as u8, skull.put(head.eye * side) * MM, [gaze * head.ball * MM, skull.turn * (Vec3::NEG_X * s)], 0.70);
+            c.eye(self.sight, rig.lids.ball(s < 0.0) as u8, skull.put(head.eye * side) * MM, [gaze * head.ball * MM, skull.turn * (Vec3::NEG_X * s)], 0.70);
         }
-        c.body.rest = rig.rest.iter().map(|r| r.1).collect();
+        c.body.rest = rig.rest.iter().map(|r| r.1).chain(rig.lids.rest()).collect();
         c.body
     }
 }
@@ -348,7 +390,8 @@ mod tests {
             let rig = Rig::new(kind);
             let body = kind.grow(0.6, 500);
             let name = kind.name;
-            assert_eq!(body.rest.len(), if rig.build.tail.is_some() { TAIL + TAILS } else { TAIL }, "{name}");
+            let bones = if rig.build.tail.is_some() { TAIL + TAILS } else { TAIL };
+            assert_eq!(body.rest.len(), bones + rig.lids.rest().into_iter().count(), "{name}");
             assert_eq!(body.eyes.len(), 2, "{name}");
             for v in &body.vertices {
                 assert!(v.grain.is_finite() && v.normal.is_finite() && v.colour.is_finite(), "{name} {v:?}");

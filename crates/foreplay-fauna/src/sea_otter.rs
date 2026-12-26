@@ -3,6 +3,7 @@
 //! x = 1, its belly up, and the water stands at y = 0; metres. Shapes follow
 //! measured photographs (all CC0; see the study notes).
 
+use crate::sight::{Lids, MAMMAL, Opening};
 use crate::coat::smooth;
 use crate::flesh::{Body, Vertex};
 use crate::gait::{Effort, Pose};
@@ -929,6 +930,33 @@ pub fn grow(locks: usize) -> Body {
     }));
     body.rest = bones();
     body
+}
+
+/// The same with eyes that look about and shut.
+#[must_use]
+pub fn grow_seeing(locks: usize) -> (Body, Lids) {
+    let (mut body, head) = (grow(locks), straight());
+    // It goes feet first here, so that its left is on the other side.
+    let left = vec3(1.0, 1.0, -1.0);
+    let turn = |v: Vec3| set(head.turn * (v * left) + Vec3::X * JOINTS[0]);
+    let gaze = turn(Head::look());
+    let nose = turn(Vec3::X);
+    let nose = (nose - gaze * nose.dot(gaze)).normalize();
+    let up = gaze.cross(nose);
+    let eye = Opening {
+        head: HEAD,
+        at: set(head.world(EYE_AT * left)),
+        axes: [nose, if up.dot(turn(Vec3::Y)) < 0.0 { -up } else { up }, gaze],
+        radius: BALL,
+        edge: &|a| rim(SLIT, a),
+        lie: 1.07,
+        gives: 0.55,
+        parts: MAMMAL,
+        carried: 0.0,
+        third: false,
+    };
+    let lids = Lids::put_on(&mut body, &eye);
+    (body, lids)
 }
 
 /// One that lives on its back: it drifts and rides the swell, looks about,
