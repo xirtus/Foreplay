@@ -3607,7 +3607,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn sparse_surface_pack_matches_full_pack() {
         use foreplay_render::rays_house::pipeline::RayShaderChoice;
         let rd = WgpuRenderDevice::new_or_fallback();
@@ -3636,6 +3635,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn frame_breakdown_reports_rays_house_stages() {
         let rd = WgpuRenderDevice::new_or_fallback();
         if rd.device().is_none() {
