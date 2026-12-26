@@ -2,7 +2,7 @@
   "id": "tableau",
   "name": "Tableau (posed people in draped cloth, painted as windows)",
   "category": "materials",
-  "summary": "Living pictures. Pose our own people from where their hands and feet are, drop tunics, mantles and veils over them, grow long hair and beards, set props and light, and get for every dot the light, piece, direction and depth a painter needs. Matsynth then paints it as a leaded glass window. Comes with a full set of sixteen: the Mount of Olives, fourteen Stations of the Cross and the Resurrection, in gothic frames with German captions, after the workshops of the nineteenth century; and a Nativity with ox, donkey and lamb. No two windows look alike: eight kinds of canopy, eighteen tracery medallions and signs of the Passion.",
+  "summary": "Living pictures. Pose our own people from where their hands and feet are, drop tunics, mantles and veils over them, grow long hair and beards, set props and light, and get for every dot the light, piece, direction and depth a painter needs. MapSynth then paints it as a leaded glass window. Comes with a full set of sixteen: the Mount of Olives, fourteen Stations of the Cross and the Resurrection, in gothic frames with German captions, after the workshops of the nineteenth century; and a Nativity with ox, donkey and lamb. No two windows look alike: eight kinds of canopy, eighteen tracery medallions and signs of the Passion.",
   "status": "experimental",
   "crate": "foreplay-tableau",
   "paths": [

@@ -35,7 +35,7 @@ pub const SOLE: f32 = 0.03;
 /// How fast they speed up, m/s2.
 const GAIN: f32 = 1.5;
 /// Higher than this over the other sole no foot is lifted: it goes through.
-const LIFT: f32 = 0.42;
+pub(crate) const LIFT: f32 = 0.42;
 
 /// The snow: `(x, z, load)` gives the height at which a boot stands that
 /// carries `load` of its owner's weight; with 0 that is the top.
@@ -143,6 +143,12 @@ pub struct Wader {
     pub(crate) planted: bool,
     /// More bend in the knees than walking asks for, metres.
     pub(crate) low: f32,
+    /// Knees that go out to the sides, radians, for whoever bends low between them.
+    pub(crate) apart: f32,
+    /// How far over the foot that stands the other one may come up; less, and it goes through the snow.
+    pub(crate) lifts: f32,
+    /// How much further apart the feet go, each to its side.
+    pub(crate) wide: f32,
     /// Bent over something before them, radians.
     pub(crate) over: f32,
     seed: u32,
@@ -194,6 +200,9 @@ impl Wader {
             stance: None,
             planted: false,
             low: 0.0,
+            apart: 0.0,
+            lifts: LIFT,
+            wide: 0.0,
             over: 0.0,
             seed,
             clock: seed as f32 * 0.7,
@@ -343,7 +352,7 @@ impl Wader {
         }
         let s = if f == 0 { 1.0 } else { -1.0 };
         let wide = mix(0.115, 0.085, self.going) + 0.03 * (self.deep / 0.4).min(1.0);
-        at + heading * Vec3::X * (wide * s * self.one.build.size)
+        at + heading * Vec3::X * ((wide * self.one.build.size + self.wide) * s)
     }
 
     /// How far a foot points out.
@@ -408,7 +417,7 @@ impl Wader {
             rim = rim.max(snow_at(snow, p, air.yaw[1]));
         }
         let k = (self.deep / 0.3).min(1.0);
-        let clear = (rim + (mix(0.035, 0.075, k) + off.y) * size).min(stand + LIFT * size).max(to.y + 0.01).max(air.from.y + 0.03 * size);
+        let clear = (rim + (mix(0.035, 0.075, k) + off.y) * size).min(stand + self.lifts * size).max(to.y + 0.01).max(air.from.y + 0.03 * size);
         let self_toes = self.toes(f);
         if let Some(air) = &mut self.feet[f].air {
             air.to = to;
@@ -568,7 +577,7 @@ impl Wader {
             twist: 0.0,
         };
         let upper = Upper::standing(style, breath).lerp(&walk, going);
-        let knees = [0, 1].map(|f| 0.06 + self.feet[f].air.map_or(0.0, |a| 0.28 * work * (PI * (a.t / a.takes).min(1.0)).sin()));
+        let knees = [0, 1].map(|f| 0.06 + self.apart + self.feet[f].air.map_or(0.0, |a| 0.28 * work * (PI * (a.t / a.takes).min(1.0)).sin()));
         // Arms go out against a fall, the one on the high side further.
         let arms = [1.0, -1.0].map(|s| [0.13 + 0.24 * work - 1.6 * s * sway * work, 0.05 * work + 0.8 * bow, 0.25 * work]);
         let bend = Vec3::new(bow, lean, 0.0);

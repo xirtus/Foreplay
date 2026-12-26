@@ -596,7 +596,9 @@ impl Beast {
                             // Hairs of a tabby's ground are banded and end black; one
                             // colour all along is what a plain coat has.
                             let banded = smooth(1.15, 1.35, colour.x / colour.z.max(0.01)) * smooth(3.2, 2.4, colour.x / colour.z.max(0.01)) * smooth(0.46, 0.38, colour.x);
-                            Fall { stand: stand.min(0.85) + 0.15 * (1.0 - sleek), salt: if plan.name == "house cat" { 0.10 + 0.32 * banded } else { 0.05 }, hang: 0.35 * (1.0 - sleek), tufted: true, sleek }
+                            // The short coat of a big cat lies on its muscles, and shows them.
+                            let close = if matches!(plan.name, "tiger" | "leopard") && on != bone::HEAD { 0.34 + 0.51 * smooth(0.018, 0.034, long) } else { 0.85 };
+                            Fall { stand: stand.min(close) + 0.15 * (1.0 - sleek), salt: if plan.name == "house cat" { 0.10 + 0.32 * banded } else { 0.05 }, hang: 0.35 * (1.0 - sleek), tufted: true, sleek }
                         } else {
                             Fall { stand, salt, hang: 0.0, tufted: true, sleek: 0.0 }
                         }

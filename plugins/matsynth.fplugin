@@ -1,6 +1,6 @@
 {
   "id": "matsynth",
-  "name": "Matsynth materials",
+  "name": "MapSynth materials",
   "category": "materials",
   "summary": "PBR materials grown from math instead of photo scans: bark from girth growth, forest floor and leaf litter from deposition and decay, rock faces from joint fracture and weathering. Each material is a preset of a few dozen numbers fitted to a CC0 Poly Haven scan and baked at any resolution (albedo, normal, roughness, height). Use it for every natural surface instead of shipping scans. Also bakes whole objects (sky visibility, bent normal, sun-time shadow maps, process-driven weathering) so static objects light like a path tracer without rays, and regrows ground patches from game events (tyre ruts, footprints, splashes, rain, drying).",
   "status": "experimental",
@@ -30,6 +30,6 @@
   ],
   "license": "MPL-2.0",
   "docs": [],
-  "repo": "https://github.com/xirtus/Matsynth",
-  "notes": "Add as a pinned git dependency: matsynth = { git = \"https://github.com/xirtus/Matsynth\", rev = \"54b17dc...\" } (Flora pins it under the name foreplay-matsynth). CLI: cargo run --release --bin matsynth -- preset NAME --out DIR grows a preset as Poly Haven-named maps; matsynth fit fits a new preset to a scan. Flora switch: FLORA_MATERIALS=matsynth."
+  "repo": "https://github.com/xirtus/mapsynth",
+  "notes": "Called Matsynth until 2026-12-26; engine code and this plugin id keep the old name. In a crate of the engine: matsynth.workspace = true. In a game of its own: matsynth = { package = \"mapsynth\", git = \"https://github.com/xirtus/mapsynth\", rev = \"...\" }. CLI, in its own repository: cargo run --release -- preset NAME --out DIR grows a preset as Poly Haven-named maps; mapsynth fit fits a new preset to a scan. Flora switch: FLORA_MATERIALS=mapsynth."
 }

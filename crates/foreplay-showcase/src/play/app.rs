@@ -191,16 +191,23 @@ pub struct DynRes {
     ema_ms: f32,
     frame_ema: f32,
     cooldown: f32,
+    /// How much of the GPU's time goes with the pixels, 0 to 1, by what the last steps did.
+    pixels: f32,
+    /// The scale and the GPU's time before the step that is being watched.
+    before: Option<(f32, f32)>,
 }
+
+/// Until a step has shown it: half of the time goes with the pixels.
+const PIXELS: f32 = 0.5;
 
 impl DynRes {
     pub fn new(budget_ms: f32, min: f32, max: f32) -> Self {
-        Self { scale: max, min, max, budget_ms, ema_ms: budget_ms, frame_ema: budget_ms, cooldown: 0.5 }
+        Self { scale: max, min, max, budget_ms, ema_ms: budget_ms, frame_ema: budget_ms, cooldown: 0.5, pixels: PIXELS, before: None }
     }
 
     /// Feed one frame's time (ms); returns the scale for the next frame.
     pub fn update(&mut self, frame_ms: f32) -> f32 {
-        self.step(frame_ms, frame_ms, self.budget_ms)
+        self.step(frame_ms, frame_ms, self.budget_ms, 0.78)
     }
 
     /// The same where the GPU's own time is known and the processor does not wait for it: fewer
@@ -208,17 +215,33 @@ impl DynRes {
     /// time the frame takes anyway.
     pub fn update_gpu(&mut self, frame_ms: f32, gpu_ms: f32) -> f32 {
         self.frame_ema += (frame_ms - self.frame_ema) * 0.12;
-        self.step(frame_ms, gpu_ms, self.budget_ms.max(self.frame_ema * 0.85))
+        let was = self.scale;
+        // One step up when it should still fit. Corners cost the same at every size, so in a scene
+        // full of them the picture gets sharp again long before a fifth of the time is free.
+        let more = ((was + 0.05) / was).powi(2) - 1.0;
+        let up = 0.97 / (1.0 + self.pixels * more);
+        self.step(frame_ms, gpu_ms, self.budget_ms.max(self.frame_ema * 0.85), up);
+        if self.cooldown <= 0.0 || self.scale != was {
+            if let Some((scale, ms)) = self.before.take() {
+                let (size, time) = ((was / scale).powi(2) - 1.0, self.ema_ms / ms - 1.0);
+                self.pixels += ((time / size).clamp(0.1, 1.0) - self.pixels) * 0.5;
+            }
+        }
+        if self.scale != was {
+            self.before = Some((was, self.ema_ms));
+        }
+        self.scale
     }
 
-    fn step(&mut self, frame_ms: f32, ms: f32, budget: f32) -> f32 {
+    /// `up`: the part of the budget under which there is room for more pixels.
+    fn step(&mut self, frame_ms: f32, ms: f32, budget: f32, up: f32) -> f32 {
         self.ema_ms += (ms - self.ema_ms) * 0.12;
         self.cooldown -= frame_ms / 1000.0;
         if self.cooldown <= 0.0 {
             let s = if self.ema_ms > budget * 1.06 {
                 // big misses drop faster
                 self.scale - if self.ema_ms > budget * 1.5 { 0.10 } else { 0.05 }
-            } else if self.ema_ms < budget * 0.78 {
+            } else if self.ema_ms < budget * up {
                 self.scale + 0.05
             } else {
                 self.scale
@@ -904,6 +927,24 @@ mod tests {
         // with a fast processor it keeps the budget
         let (scale, ms, turns) = settle(5.0);
         assert!((0.5..0.7).contains(&scale) && ms < 17.8 && turns == 0, "{scale} {ms} {turns}");
+    }
+
+    /// Most of the time goes into corners, not pixels. After a slow stretch (loading) the picture
+    /// gets sharp again as far as the budget goes, and then it rests.
+    #[test]
+    fn dynres_gets_sharp_again_after_a_slow_stretch() {
+        let mut d = DynRes::new(25.0, 0.5, 1.0);
+        let mut turns = 0;
+        for i in 0..4000 {
+            let gpu = if i < 400 { 45.0 } else { 18.0 + 10.0 * d.scale * d.scale };
+            let was = d.scale;
+            d.update_gpu(gpu, gpu);
+            if i == 400 {
+                assert_eq!(was, 0.5);
+            }
+            turns += u32::from(i > 2500 && d.scale != was);
+        }
+        assert!((0.75..0.95).contains(&d.scale) && turns == 0, "{} {turns}", d.scale);
     }
 
     #[test]

@@ -632,6 +632,8 @@ pub fn grow(kind: Kind) -> Body {
     for v in &mut c.body.vertices[from..] {
         (v.rough, v.bones[0]) = (0.34, 1);
     }
+    let above = |p: Vec3| p.y / MM + 0.05 + 0.55 * ((p.z / MM + 2.0) / 18.5).powi(2);
+    c.part(1, vec3(0.0, -0.05, -2.0) * MM, above, |p| smooth(-2.0, 0.5, p.z / MM));
     let mut all = c.done(&bones());
     for v in &mut all.vertices {
         v.pos /= MM;
@@ -639,6 +641,9 @@ pub fn grow(kind: Kind) -> Body {
     for e in &mut all.eyes {
         e.at /= MM;
         e.radius /= MM;
+    }
+    if let Some((_, hinge)) = &mut all.bill {
+        *hinge /= MM;
     }
     all
 }

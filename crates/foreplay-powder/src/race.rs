@@ -132,6 +132,25 @@ mod tests {
     use crate::slope::Slope;
     use foreplay_snow::cover::Cover;
 
+    /// Over tops and through hollows the snow is right under their boots.
+    #[test]
+    fn skis_lie_on_the_rollers() {
+        const DT: f32 = 1.0 / 60.0;
+        let slope = Slope { cross: Some(Cross::RUN), ..Slope::groomed(15.0) };
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), Skis::PISTE, &slope, &cover, (-1.5, 0.0), 0.0);
+        let mut most = 0.0f32;
+        while r.skier.at.z < 38.0 {
+            let wish = if r.skier.at.z < 0.5 { Wish { tuck: 0.55, ..Wish::default() } } else { Cross::RUN.ride(&r.skier, -1.5, 0.6, &[]) };
+            r.step(DT, &wish, &slope, &mut cover);
+            if r.skier.air == 0.0 {
+                most = r.now.skis.iter().map(|s| (cover.top(&slope, s.at.x, s.at.z) - s.at.y).abs()).fold(most, f32::max);
+            }
+        }
+        println!("under a boot at most {:.0} mm off the snow", 1000.0 * most);
+        assert!(most < 0.02);
+    }
+
     /// Four push off out of the gate, go down the whole course on it, on their feet and without going through each
     /// other.
     #[test]

@@ -2,7 +2,7 @@
   "id": "cloth-hang",
   "name": "Hanging cloth",
   "category": "buildings",
-  "summary": "Cloth pinned along a line falls, folds and settles on the ground: tent walls, curtains, blankets over a rail. Give a line, how much wider the cloth is than the line and how deep it hangs; get back the resting shape as a grid for handmade_kit::slab. The threads, seams, felt, pile and loose hairs that go on it are Matsynth's cloth and strand modules; the vernacular example (views tent_inside, tent_cloth, tent_felt) shows them together.",
+  "summary": "Cloth pinned along a line falls, folds and settles on the ground: tent walls, curtains, blankets over a rail. Give a line, how much wider the cloth is than the line and how deep it hangs; get back the resting shape as a grid for handmade_kit::slab. The threads, seams, felt, pile and loose hairs that go on it are MapSynth's cloth and strand modules; the vernacular example (views tent_inside, tent_cloth, tent_felt) shows them together.",
   "status": "experimental",
   "crate": "foreplay-polyamour",
   "paths": [

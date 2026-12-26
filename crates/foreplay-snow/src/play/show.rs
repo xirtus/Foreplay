@@ -406,8 +406,43 @@ fn leave_on(c: &mut Ctx) {
         c.i.roll = true;
     }
 }
+/// Until the ball they put on top lies there: with a body to lift it that takes a while.
+fn puts_on(c: &mut Ctx) {
+    leave_on(c);
+    c.done = c.t >= 1.4 && !c.p.stacks();
+}
+/// To where the next ball starts: `quick` is the place for somebody without a body, who is there in no
+/// time; the others wade to untouched snow on their own side of the pile.
+fn go_round(c: &mut Ctx, quick: Vec2, wades: Vec2) {
+    if c.first {
+        c.mark[3].x = 0.0;
+    }
+    let b = Vec2::new(c.mark[1].x, c.mark[1].z);
+    if c.p.cast.you.is_some() {
+        let to = b + wades;
+        let feet = c.p.cast.you.as_ref().map_or(0.0, |y| y.me.legs.place().1);
+        let at = c.p.body.pos;
+        let faces = |q: Vec2| Vec2::new(feet.sin(), feet.cos()).dot((q - at).normalize_or_zero());
+        if at.distance(to) > 0.45 && c.mark[3].x == 0.0 {
+            walk_to(c, to.x, to.y, 0.9);
+            // nobody walks in a circle to turn round: they turn first
+            c.i.walk *= smooth(0.3, 0.9, faces(to));
+        } else {
+            // round to the pile then, so that the ball starts towards it
+            c.mark[3].x = 1.0;
+            face(c, b.x, b.y);
+            c.done = faces(b) > 0.995;
+        }
+    } else {
+        let to = b + quick;
+        walk_to(c, to.x, to.y, 0.9);
+        c.done = c.t >= 1.2;
+    }
+}
 fn back_off(c: &mut Ctx) {
-    c.i.walk = Vec2::new(-0.6, 0.0);
+    // nobody wades backwards fast, or far
+    let back = if c.p.cast.you.is_none() { 0.6 } else if c.t < 1.2 { 0.3 } else { 0.0 };
+    c.i.walk = Vec2::new(-back, 0.0);
 }
 /// Roll the ball in hand up against the first ball, then stop.
 fn roll_up(c: &mut Ctx, weave: f32) {
@@ -455,13 +490,10 @@ const SNOWMAN: &[Beat] = &[
         back_off,
     ),
     beat(
-        1.2,
+        9.0,
         "",
         Cam::Walker([1.8, 1.2, 2.4], [0.0, 0.4, 0.0], 42.0),
-        |c| {
-            let b = c.mark[1];
-            walk_to(c, b.x + 3.0, b.z + 1.8, 0.9);
-        },
+        |c| go_round(c, Vec2::new(3.0, 1.8), Vec2::new(-2.6, 2.0)),
     ),
     beat(
         8.0,
@@ -470,14 +502,14 @@ const SNOWMAN: &[Beat] = &[
         |c| roll_up(c, 0.7),
     ),
     beat(
-        1.4,
+        20.0,
         "",
         Cam::Walker([-2.0, 1.6, 2.2], [0.0, 0.7, 0.0], 42.0),
         |c| {
             if c.first {
                 c.mark[2].y = c.p.roller.r;
             }
-            leave_on(c);
+            puts_on(c);
         },
     ),
     beat(
@@ -487,20 +519,19 @@ const SNOWMAN: &[Beat] = &[
         back_off,
     ),
     beat(
-        1.2,
+        9.0,
         "",
         Cam::Walker([-2.0, 1.6, 2.2], [0.0, 0.7, 0.0], 42.0),
-        |c| {
-            let b = c.mark[1];
-            walk_to(c, b.x - 2.6, b.z + 1.6, 0.9);
-        },
+        |c| go_round(c, Vec2::new(-2.6, 1.6), Vec2::new(-2.6, -1.4)),
     ),
     beat(
         6.0,
         "A head, small enough to lift.",
         Cam::Walker([1.8, 1.5, 2.2], [0.0, 0.7, 0.0], 42.0),
         |c| {
-            if c.p.roller.r > 0.13 {
+            // with a body to bend down it starts bigger
+            let enough = if c.p.cast.you.is_some() { 0.185 } else { 0.13 };
+            if c.p.roller.r > enough {
                 c.i.walk = Vec2::ZERO;
                 let b = c.mark[1];
                 face(c, b.x, b.z);
@@ -511,14 +542,15 @@ const SNOWMAN: &[Beat] = &[
         },
     ),
     beat(
-        1.4,
+        20.0,
         "",
         Cam::Walker([1.8, 1.7, 2.2], [0.0, 0.9, 0.0], 42.0),
         |c| {
             // the top of the middle ball
-            c.mark[2].x += c.mark[2].y * 1.7;
-            leave_on(c);
-            c.mark[2].x -= c.mark[2].y * 1.7;
+            let up = c.mark[2].y * if c.p.cast.you.is_some() { 1.2 } else { 1.7 };
+            c.mark[2].x += up;
+            puts_on(c);
+            c.mark[2].x -= up;
         },
     ),
     beat(

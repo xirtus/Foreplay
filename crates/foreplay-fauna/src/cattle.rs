@@ -177,7 +177,7 @@ pub(crate) fn pads(milk: bool) -> Vec<Pad> {
     if milk {
         all.extend([
             ("fore udder", [PELVIS, LOIN], true, [0.066, 0.690, -0.240], [0.070, 0.640, -0.430], [0.100, 0.090], 0.110),
-            ("hind udder", [PELVIS, LOIN], true, [0.070, 0.640, -0.450], [0.062, 0.690, -0.640], [0.120, 0.090], 0.130),
+            ("hind udder", [PELVIS, LOIN], true, [0.070, 0.640, -0.450], [0.062, 0.690, -0.640], [0.120, 0.090], 0.128),
         ]);
     }
     all.into_iter()

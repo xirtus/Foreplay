@@ -409,16 +409,17 @@ impl Bird {
                 _ => [0.0; 3],
             };
             for (lid, shut) in shut.into_iter().enumerate().filter(|s| s.1 > 0.0) {
-                let turn = kind.winked(n, lid, shut);
+                let socket = kind.socket((at, n));
+                let turn = socket.winked(lid, shut);
                 sheet(&mut tris, LID, 160, 200, |u, v| {
-                    let hinge = kind.hinge((at, n));
-                    let at_ = |u: f32, v: f32| hinge + turn * (kind.lidded((at, n), lid, u, v).0 - hinge);
+                    let hinge = socket.hinge;
+                    let at_ = |u: f32, v: f32| hinge + turn * (socket.lidded(lid, u, v).0 - hinge);
                     let e = 0.002;
                     let p = at_(u, v);
                     let out = (at_(u + e, v) - at_(u - e, v)).cross(at_(u, v + e) - at_(u, v - e));
                     let out = out.normalize_or(n);
                     let out = if out.dot(p - hinge) < 0.0 { -out } else { out };
-                    let mut c = corner(p, out, kind.lidded((at, n), lid, u, v).1);
+                    let mut c = corner(p, out, socket.lidded(lid, u, v).1);
                     // The third one lets half of the light through.
                     c.uv = vec2(u + if lid == 0 { 10.0 } else { 0.0 }, 0.1 + 0.9 * smooth(0.0, 0.03, v));
                     c
@@ -1227,6 +1228,9 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
     let start = std::time::Instant::now();
     let part = what.rsplit('-').next().unwrap_or("");
     let game = what.starts_with("game-");
+    if matches!(what, "game-hen-lids" | "game-hen-bills") {
+        return lids(out, w / 6, rays, part == "bills");
+    }
     if what == "game-hen-film" {
         return film(out, (w, h), rays);
     }
@@ -1430,6 +1434,92 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
     let pic = scene.picture(&lens, (w, h), rays);
     println!("{:.1} s", start.elapsed().as_secs_f32());
     save(out, &pic, w, 0.62);
+}
+
+/// The eyes of all the birds that get their lids from [`Body::with_face`]: open,
+/// with the third lid half over them, and asleep. Two kinds to a row. Or their
+/// bills from the side, shut, half and wide open.
+///
+/// [`Body::with_face`]: foreplay_fauna::Body::with_face
+fn lids(out: &str, w: usize, rays: usize, bills: bool) {
+    use foreplay_fauna::{Effort, Pose, condor, crow, flamingo, hummingbird, macaw, ostrich, toucan, wink::Wink};
+    let all = [
+        ("own emperor", penguin::EMPEROR.standing()),
+        ("own king", penguin::KING.standing()),
+        ("own african", penguin::AFRICAN.standing()),
+        ("own gull", gull::WESTERN.standing()),
+        ("crow", crow::stand()),
+        ("macaw", macaw::grow()),
+        ("toucan", toucan::grow()),
+        ("flamingo", flamingo::grow()),
+        ("condor", condor::grow()),
+        ("hummingbird", hummingbird::grow(hummingbird::Kind::Ruby)),
+        ("ostrich", ostrich::grow()),
+        ("owl", foreplay_fauna::owl::grow()),
+    ];
+    let kinds = [&penguin::EMPEROR, &penguin::KING, &penguin::AFRICAN, &gull::WESTERN];
+    let rows = all.len().div_ceil(2);
+    let mut sheet = vec![Vec3::ZERO; 6 * w * rows * w];
+    let sky = |d: Vec3| vec3(0.42, 0.55, 0.78) * (0.7 + 0.3 * d.y) * 0.9;
+    for (i, (name, body)) in all.into_iter().enumerate() {
+        let bones = body.rest.len();
+        println!("{name}: {bones} bones, {} eyes", body.eyes.len());
+        let own = name.starts_with("own");
+        let body = if own { body } else { body.with_face() };
+        let eye = &body.eyes[0];
+        for (j, shut) in [[0.0; 3], [0.55, 0.0, 0.12], [0.0, 1.0, 0.52]].into_iter().enumerate() {
+            let mut wink = Wink::default();
+            wink.shut = shut;
+            let mut pose = Pose {
+                joints: body.rest[..bones].iter().map(|&p| (Quat::IDENTITY, p)).collect(),
+                stream: Vec3::ZERO,
+                effort: Effort::default(),
+            }
+            .with_face(&body, &wink, [0.0, 0.5, 1.0][j]);
+            if own {
+                // Bodies on their feet have a bone for each lid, the last six.
+                for (k, one) in pose.joints[bones - 6..].iter_mut().enumerate() {
+                    let gaze = body.eyes[k / 3].gaze;
+                    one.0 = kinds[i].socket((Vec3::ZERO, gaze)).winked(k % 3, shut[k % 3]);
+                }
+                pose.joints[bones - 7].0 = Quat::from_rotation_x([0.0, 0.2, 0.4][j]);
+            }
+            let posed = body.posed(&pose);
+            // In units of its ball, or of its head, so that every bird is as large.
+            let tip = body.vertices.iter().filter(|v| usize::from(v.bones[0]) == eye.bone).map(|v| v.pos).max_by(|a, b| a.z.total_cmp(&b.z)).unwrap_or(eye.at);
+            let (mid, size) = if bills {
+                (eye.at.with_x(0.0).lerp(tip, 0.45), 0.25 * eye.at.distance(tip))
+            } else {
+                (eye.at, eye.radius)
+            };
+            let place = |p: Vec3| (p - mid) / size;
+            let tris: Vec<Tri> = body
+                .indices
+                .chunks_exact(3)
+                .map(|t| Tri {
+                    c: [t[0], t[1], t[2]].map(|k| Corner {
+                        p: place(posed[k as usize].0),
+                        n: posed[k as usize].1,
+                        colour: body.vertices[k as usize].colour,
+                        uv: vec2(body.vertices[k as usize].rough, 0.0),
+                    }),
+                    kind: 1,
+                })
+                .filter(|t| t.c.iter().any(|c| c.p.length() < 9.0))
+                .collect();
+            let matter = |_: u16, c: &Corner, _: bool, _: f32| {
+                Some(Matter { colour: c.colour, through: Vec3::ZERO, rough: c.uv.x, gloss: 0.03, n: c.n, film: Vec2::ZERO })
+            };
+            let sun = ((eye.gaze + vec3(0.3, 1.0, 0.5)).normalize(), vec3(3.5, 3.1, 2.6) * PI * 0.5, 0.03);
+            let scene = Scene::new(tris, &matter, &sky, &sky, sun);
+            let to = if bills { vec3(1.0, 0.12, 0.45) } else { eye.gaze + vec3(0.0, 0.1, 0.25) }.normalize();
+            let lens = Lens { eye: to * 30.0, to: Vec3::ZERO, view: 0.20, open: 0.0, focus: 30.0 };
+            for (k, c) in scene.picture(&lens, (w, w), rays).into_iter().enumerate() {
+                sheet[(i / 2 * w + k / w) * 6 * w + (i % 2 * 3 + j) * w + k % w] = c;
+            }
+        }
+    }
+    save(out, &sheet, 6 * w, 0.62);
 }
 
 /// A yard for fifteen seconds, in the bodies that games get: a hen comes with

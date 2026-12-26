@@ -55,6 +55,9 @@ pub struct Body {
     pub(crate) folds: Option<(usize, Vec<f32>)>,
     /// The eyes, to draw with `foreplay_eyes`.
     pub eyes: Vec<Eyeball>,
+    /// The lower half of a bill, for [`Body::with_face`]: its vertices with how
+    /// far each goes with it, and where it hinges.
+    pub(crate) bill: Option<(Vec<(u32, f32)>, Vec3)>,
 }
 
 fn smin(a: f32, b: f32, k: f32) -> f32 {
@@ -64,6 +67,11 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
 
 impl Flesh {
     pub(crate) fn distance(&self, p: Vec3) -> f32 {
+        self.widening(p, self.wide)
+    }
+
+    /// The same of a part that starts out as wide as `from`.
+    fn widening(&self, p: Vec3, from: f32) -> f32 {
         if self.wide < 0.0 {
             return self.masked(p);
         }
@@ -77,9 +85,10 @@ impl Flesh {
         let t = ((x + away * s / (1.0 - s * s).sqrt()) / long).clamp(0.0, 1.0);
         let r = self.ra + (self.rb - self.ra) * t;
         let v = p - (self.a + ab * t);
-        let round = vec3(v.x / self.wide, v.y, v.z).length();
+        let wide = from + (self.wide - from) * t;
+        let round = vec3(v.x / wide, v.y, v.z).length();
         if round < 1e-6 {
-            return -r * self.wide.min(1.0);
+            return -r * wide.min(1.0);
         }
         (round - r) * (v.length() / round)
     }
@@ -151,7 +160,18 @@ impl<'a> Over<'a> {
 pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
     let (mut d, mut last) = (None::<Over>, None::<(&Flesh, Over, f32)>);
     for f in flesh {
-        let (mut own, mut soft) = (Over::of(f, p), f.soft.abs());
+        // Short pieces of one curve widen and harden along it. Each the same from
+        // end to end, they would stand on each other in steps.
+        let (from, first) = match last {
+            Some((was, ..)) if f.flush && f.soft < 0.0 && was.b == f.a && was.wide > 0.0 && f.wide > 0.0 => {
+                let own = smooth(0.035, 0.050, f.a.distance(f.b));
+                (was.wide + (f.wide - was.wide) * own, was.soft.abs() + (f.soft.abs() - was.soft.abs()) * own)
+            }
+            _ => (f.wide, f.soft.abs()),
+        };
+        let along = ((p - f.a).dot(f.b - f.a) / f.a.distance_squared(f.b).max(1e-10)).clamp(0.0, 1.0);
+        let mut own = Over { far: f.widening(p, from), ..Over::of(f, p) };
+        let mut soft = first + (f.soft.abs() - first) * along;
         // One that goes on where the last one ends is one part with it. Melted
         // into it like any other, it would swell where they meet, and a back
         // would run in waves.
@@ -808,7 +828,7 @@ impl Plan {
             // Broadest where it grows out of the head, and round at the tip.
             // Those of the big ones stand out to the sides.
             "lynx" | "bobcat" | "house cat" => (0.18, None),
-            _ if cat => (0.75, None),
+            _ if cat => (1.10, None),
             _ => (0.55, None),
         };
         let open = lie(vec3(side * out, 0.0, 1.0), up);
@@ -919,13 +939,28 @@ impl Plan {
                     (1.0 - ((t - 0.5) / 0.5).max(0.0).powi(2)).max(0.0).sqrt()
                 };
                 let half = self.ear[0] * tall * round * (foot + (1.0 - foot) * smooth(0.0, 0.5, t));
-                let deep = self.ear[1] * half * (1.0 - v * v) * (1.0 - 0.75 * t * t);
-                // The outer edge turns in where it meets the head.
-                let turned = 0.62 * half * smooth(0.35, 1.0, v * side) * smooth(0.34, 0.0, t).powf(1.4);
+                // A big cat's is a deep cup, on a cushion of muscle and fur that
+                // its back grows out of. The skin of the head goes over into it.
+                let big = !matches!(self.name, "bobcat" | "lynx" | "house cat");
+                let foot = if big { smooth(0.42, 0.0, t) } else { 0.0 };
+                let cup = if big { 1.45 } else { 1.0 };
+                let deep = cup * self.ear[1] * half * (1.0 - v * v) * (1.0 - 0.75 * t * t);
+                let thick = thick * (1.0 + 1.2 * foot) + if thick > 0.0 { 0.17 * tall * foot * smooth(0.0, 0.16, t) * (1.0 - v.powi(4)) } else { 0.0 };
+                // Below, its inner edge comes round to the front as well.
+                let inside = if big { 0.34 * half * smooth(0.45, 1.0, -v * side) * smooth(0.40, 0.0, t) } else { 0.0 };
+                // The outer edge comes in to a notch at the bottom.
+                let narrow = if big { 1.0 - 0.88 * smooth(0.0, 0.8, v * side) * smooth(0.66, 0.02, t) } else { 1.0 };
+                // The inner one slants down into the hair of the crown.
+                let narrow = if big { narrow + 0.42 * smooth(0.0, 0.9, -v * side) * smooth(0.90, 0.35, t) } else { narrow };
+                // It turns in where it meets the head.
+                let turned = if big { 0.12 } else { 0.62 } * half * smooth(0.35, 1.0, v * side) * smooth(0.34, 0.0, t).powf(1.4);
+                // The foot of a big one runs into the side of the head.
+                let sunk = if big { side * 0.26 * tall * smooth(0.42, 0.0, t) } else { 0.0 };
                 return b.head
                     + up * tall * t
-                    + across * (v * half - side * turned)
-                    + open * (turned - deep - thick);
+                    - Vec3::X * sunk
+                    + across * (v * half * narrow - side * (turned - 0.5 * inside))
+                    + open * (turned + inside - deep - thick);
             }
             if shell {
                 // A round shell on a narrow foot. Its rim is rolled in at the

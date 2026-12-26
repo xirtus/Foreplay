@@ -715,6 +715,16 @@ impl Soil {
         0.5 * (0.6 * self.t[k][2] + 0.45 * self.t[k][3] + 0.1 * self.t[k][4]).max(0.002)
     }
 
+    /// `kg` of water that comes down at (x, z) in some other way than as rain, such as from melting snow.
+    /// It lies there until [`Soil::step`] lets it soak in or run off. False when that is not on this soil.
+    pub fn pour(&mut self, x: f32, z: f32, kg: f32) -> bool {
+        let Some((i, j)) = self.at(x, z) else { return false };
+        let k = self.idx(i, j);
+        // a kilogram over a square metre is a millimetre
+        self.pond[k] += kg * 1e-3 / (self.cell * self.cell);
+        true
+    }
+
     /// Advance `dt` seconds under `rain_mm_h` of rain: each surface soaks and dries by its own
     /// horizon's wetness preset, crushed moss springs back, and film above what a surface holds
     /// runs to every lower neighbour and pools in prints and pits.

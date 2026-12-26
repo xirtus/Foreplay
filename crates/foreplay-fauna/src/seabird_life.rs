@@ -595,19 +595,7 @@ impl Perch {
             }
         }
         all.append(&mut toes);
-        if self.kind.flipper.is_none() {
-            let (head, on) = spine[1];
-            let jaw = rest[rest.len() - 7];
-            let gape = Quat::from_rotation_x(0.66 * self.hold.gape);
-            all.push((head * gape, on + head * (jaw - rest[1])));
-            for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
-                let n = self.gaze * vec3(side, 1.0, 1.0);
-                for (lid, &shut) in self.eyes.shut.iter().enumerate() {
-                    let at = rest[rest.len() - 6 + 3 * i + lid];
-                    all.push((head * self.kind.winked(n, lid, shut), on + head * (at - rest[1])));
-                }
-            }
-        }
+        all.extend(face(self.kind, rest, spine[1], self.gaze, self.hold.gape, &self.eyes));
         Pose {
             joints: all
                 .into_iter()
@@ -617,6 +605,21 @@ impl Perch {
             effort: Effort::default(),
         }
     }
+}
+
+/// The bones of a face, behind all others: the lower half of the bill, open
+/// by `gape` of all it can, and three lids to each eye.
+pub(crate) fn face(kind: &Kind, rest: &[Vec3], (head, on): (Quat, Vec3), gaze: Vec3, gape: f32, eyes: &Wink) -> Vec<(Quat, Vec3)> {
+    let own = &rest[rest.len() - 7..];
+    let place = |p: Vec3| on + head * (p - rest[1]);
+    let mut all = vec![(head * Quat::from_rotation_x(0.66 * gape), place(own[0]))];
+    for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
+        let socket = kind.socket((Vec3::ZERO, gaze * vec3(side, 1.0, 1.0)));
+        for (lid, &shut) in eyes.shut.iter().enumerate() {
+            all.push((head * socket.winked(lid, shut), place(own[1 + 3 * i + lid])));
+        }
+    }
+    all
 }
 
 /// The turn that takes a piece of a leg from `rest` to `now`: back or forth

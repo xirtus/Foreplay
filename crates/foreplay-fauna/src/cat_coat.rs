@@ -248,6 +248,9 @@ impl Skin {
             );
             let limb = p.on >= bone::LEGS;
             let low = smooth(0.440, 0.385, y);
+            if !limb {
+                blend(&mut c, WHITE, bib(p, y) * 0.45);
+            }
             if limb {
                 hair = 0.014 - 0.006 * smooth(0.34, 0.12, p.q.y);
                 blend(
@@ -338,6 +341,9 @@ impl Skin {
                     smooth(0.465, 0.395, y) * 0.90
                 },
             );
+            if p.on < bone::LEGS && !male {
+                blend(&mut c, pale, bib(p, y) * 0.70);
+            }
             if p.on >= bone::LEGS {
                 hair = 0.007 - 0.002 * smooth(0.34, 0.12, q.y);
                 blend(&mut c, pale, smooth(0.05, 0.70, p.inside) * 0.85);
@@ -386,6 +392,7 @@ impl Skin {
         } else {
             let limb = p.on >= bone::LEGS;
             let fore = smooth(-0.10, 0.06, q.z);
+            let mut bib = 0.0;
             blend(
                 &mut c,
                 white,
@@ -395,15 +402,27 @@ impl Skin {
                     smooth(0.385, 0.320, y + 0.05 * noise(q * 22.0, self.seed + 12)) * 0.92
                 },
             );
+            // The breast between the forelegs is white as well.
+            if !limb {
+                let ragged = 0.04 * noise(q * 22.0, self.seed + 14);
+                let breast = smooth(0.330, 0.400, q.z) * smooth(0.520, 0.440, y + ragged);
+                // And runs up into the white of the throat.
+                let throat = smooth(0.300, 0.400, q.z) * smooth(0.0, 0.55, p.under + 6.0 * ragged);
+                bib = breast.max(throat);
+                blend(&mut c, white, bib * 0.92);
+                hair += 0.010 * bib;
+            }
             // On the back it is 8 to 18 millimetres long in summer, on the belly
             // 20 to 60: hides of the Caspian tiger.
-            hair += 0.016 * smooth(0.56, 0.42, y);
+            hair += 0.014 * smooth(0.56, 0.42, y) + 0.014 * smooth(0.40, 0.33, y);
             if limb {
                 hair = 0.013 - 0.006 * smooth(0.34, 0.12, q.y) + 0.008 * smooth(0.36, 0.50, q.y);
                 blend(&mut c, white, smooth(0.0, 0.60, p.inside) * 0.95);
             }
             if p.on == bone::NECK || p.on == bone::NAPE {
                 blend(&mut c, white, smooth(0.10, 0.70, p.under) * 0.95);
+                // Longer behind the cheeks, so that the ruff goes over into it.
+                hair += 0.020 * smooth(0.46, 0.58, q.z);
             }
             // Upright on the flank, and turning to rings down the hind legs.
             let down = (0.60 - q.y).max(0.0);
@@ -424,6 +443,8 @@ impl Skin {
             if limb && q.z > -0.10 {
                 wide *= 0.15 + 0.85 * smooth(0.10, 0.60, p.inside);
             }
+            // Few and thin on the white of the breast.
+            wide *= 1.0 - 0.75 * bib;
             let step = 0.056 + 0.010 * fore;
             blend(&mut c, BLACK, stripe(run / step, wide, q.y * 5.0));
         }
@@ -458,7 +479,7 @@ impl Skin {
             let limb = p.on >= bone::LEGS;
             let low = smooth(0.460, 0.400, y);
             // Longer down the flanks, 25 to 30 millimetres at the belly.
-            hair += 0.018 * smooth(0.58, 0.41, y);
+            hair += 0.004 * smooth(0.58, 0.46, y) + 0.014 * smooth(0.46, 0.40, y);
             if limb {
                 hair = 0.010 - 0.004 * smooth(0.34, 0.12, q.y) + 0.010 * smooth(0.36, 0.52, q.y);
                 blend(&mut c, white, smooth(0.10, 0.70, p.inside) * 0.9);
@@ -477,7 +498,7 @@ impl Skin {
             let thigh = smooth(-0.24, -0.36, q.z) * smooth(0.22, 0.30, q.y);
             let blot = blots(at / 0.0265 + 300.5, self.seed + 5) + 0.05 * p.w;
             // A rose: four to six blots of their own sizes round a darker middle.
-            let (d, way, own) = cell(vec3(at.x, at.y * 1.05, 0.0), 0.054, self.seed + 6);
+            let (d, way, own) = cell(vec3(at.x, at.y * 1.05, 0.0), 0.062, self.seed + 6);
             let full = std::f32::consts::TAU;
             let n = 4.0 + (own * 2.99).floor();
             let a = (way + own * 17.0).rem_euclid(full) * n / full;
@@ -612,7 +633,7 @@ impl Skin {
                 .lerp(skin, 0.90 * smooth(0.62 + wide, 0.22 + wide, hollow));
             let long = match who {
                 Cat::Lion => 0.030,
-                Cat::Lioness => 0.040,
+                Cat::Lioness => 0.052,
                 Cat::Bobcat | Cat::Lynx => 0.042,
                 Cat::House => 0.040,
                 _ => 0.028,
@@ -681,3 +702,9 @@ impl Skin {
     }
 }
 
+/// The pale breast of a big cat, from between its forelegs up into the throat.
+fn bib(p: &Place, y: f32) -> f32 {
+    let breast = smooth(0.330, 0.420, p.q.z) * smooth(0.500, 0.420, y);
+    let throat = smooth(0.300, 0.400, p.q.z) * smooth(0.10, 0.80, p.under);
+    breast.max(throat)
+}

@@ -113,9 +113,9 @@ impl Skin {
         let side = p.q.x.signum() * smooth(3.0, 16.0, own.x);
         let slant = mask::before(mask::PUMA, own) + side * 1.4 * vec3(0.0, noise(own / 17.0, self.seed + 13), noise(own / 17.0, self.seed + 14));
         let [dark, light] = tones(&TONES, vec3(0.0, -96.0, 38.0), slant, 0.8 * p.w + 1.1 * noise(own / 3.0, self.seed + 12));
-        blend(&mut c, vec3(0.610, 0.520, 0.430), light * (0.80 + 0.7 * tuft).clamp(0.2, 1.0));
+        blend(&mut c, vec3(0.610, 0.520, 0.430), 0.65 * light * (0.80 + 0.7 * tuft).clamp(0.2, 1.0));
         let ink = vec3(0.150, 0.100, 0.066).lerp(vec3(0.026, 0.020, 0.017), smooth(0.45, 0.85, dark));
-        blend(&mut c, ink, dark * (0.95 + 0.6 * tuft).clamp(0.3, 1.0));
+        blend(&mut c, ink, 0.70 * dark * (0.95 + 0.6 * tuft).clamp(0.3, 1.0));
 
         // White below, a dark lip line and the groove from the nose.
         let chin = smooth(14.0, 0.0, m.x - 46.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
