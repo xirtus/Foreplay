@@ -5,7 +5,7 @@ use super::env::Solid;
 use super::fight::Level;
 use super::{Input, Play, View};
 use crate::util::{clamp, lerp, smooth};
-use bevy_math::{Vec2, Vec3};
+use bevy_math::{Quat, Vec2, Vec3};
 
 /// The light a scene wants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +26,8 @@ enum Cam {
     At([f32; 3], [f32; 3], f32),
     /// circling the scene's centre `mark[0]`: radius, height, start angle, look height
     Orbit(f32, f32, f32, f32, f32),
+    /// before the igloo's doorway (out of it, to the left of who looks in, up), looking at a point given alike
+    Door([f32; 3], [f32; 3], f32),
     /// behind and beside the snowcat (back, side, up), looking ahead of it
     Cat(f32, f32, f32, f32),
     /// beside the board, looking at its face
@@ -588,39 +590,60 @@ fn set_blocks(c: &mut Ctx, every: f32) {
         c.mark[0] = g.c;
     }
     c.p.pitch = -0.2;
+    if c.p.cast.you.is_some() {
+        // by hand each takes the time it takes: one after the other
+        c.i.fire = c.p.icing && c.p.waits_for_a_block();
+        return;
+    }
     let ph = c.t.rem_euclid(every);
     c.i.fire = ph < c.dt * 1.5 && c.t > 0.2;
 }
+/// Somebody who sets blocks by hand: some time later all but `left` of them are up.
+fn later(c: &mut Ctx, left: usize) {
+    if c.first && c.p.cast.you.is_some() {
+        c.p.igloo_up_to(left);
+    }
+}
 const IGLOO: &[Beat] = &[
     beat(
-        5.0,
+        22.0,
         "Blocks come out of the floor. The spiral ramps up from the first course, so every joint is a shared edge.",
-        Cam::Orbit(3.5, 1.9, 1.2, 0.5, 0.10),
+        Cam::Orbit(4.2, 2.3, 1.2, 0.5, 0.05),
         |c| set_blocks(c, 0.9),
     ),
     beat(
-        6.0,
+        17.0,
         "Each one leans a little further in, and leans on the one before it.",
-        Cam::Orbit(2.7, 1.25, 2.4, 0.45, 0.10),
-        |c| set_blocks(c, 0.7),
+        Cam::Orbit(4.4, 2.0, 2.4, 0.7, 0.05),
+        |c| {
+            later(c, 42);
+            set_blocks(c, 0.7);
+        },
     ),
     beat(
-        12.0,
-        "Block by block, 48 in all. None is skipped.",
-        Cam::Orbit(3.9, 2.4, 0.2, 0.6, 0.12),
-        |c| set_blocks(c, 0.6),
+        17.0,
+        "The keystone goes in overhead, and holds all the others.",
+        Cam::Door([1.35, 0.35, 0.7], [-0.1, 0.0, 1.25], 74.0),
+        |c| {
+            later(c, 12);
+            set_blocks(c, 0.6);
+        },
     ),
     beat(
-        12.0,
-        "The keystone closes it; the tunnel arch goes on last.",
-        Cam::Orbit(3.4, 2.9, 3.4, 0.8, 0.12),
-        |c| set_blocks(c, 0.6),
+        24.0,
+        "Out through the door; the tunnel arch goes on last.",
+        Cam::Door([5.2, 2.3, 1.6], [1.7, 0.0, 0.7], 46.0),
+        |c| {
+            later(c, 10);
+            set_blocks(c, 0.6);
+        },
     ),
     beat(
         5.0,
         "Evening. Glazed blocks of ice.",
         Cam::Orbit(4.4, 1.5, 0.9, 0.6, 0.10),
         |c| {
+            later(c, 0);
             if c.first && c.p.icing {
                 c.i.igloo = true;
             }
@@ -824,6 +847,11 @@ impl Show {
                     Vec3::new(c.x, y + lh, c.z),
                     44.0,
                 )
+            }
+            Cam::Door(o, l, fov) => {
+                let (c, turn) = p.igloo.as_ref().map_or((self.mark[0], 0.0), |g| (g.c, g.door));
+                let at = |a: [f32; 3]| c + Quat::from_rotation_y(turn) * Vec3::new(a[1], a[2], a[0]);
+                (at(o), at(l), fov)
             }
             Cam::Board => {
                 let (c, n) = (self.mark[0], self.mark[1]);

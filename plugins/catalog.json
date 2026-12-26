@@ -121,7 +121,7 @@
     "id": "armory",
     "name": "Armory",
     "category": "gameplay",
-    "summary": "Weapons grown from code, part by part, of our own design: carbine with a see-through reflex sight, pistol, pump shotgun, marksman rifle with a hollow scope, coil gun, seven blades and poles, and gloved hands for a first-person view. Each gun comes with its muzzle, sight, ejection port and left-hand point, all in one grip frame. Fernbank's player and raiders carry them, and in first person the player's own arms hold them.",
+    "summary": "Weapons grown from code, part by part, of our own design: carbine with a see-through reflex sight, pistol, pump shotgun, marksman rifle with a hollow scope, coil gun, seven blades and poles, gloved hands for a first-person view, and a hunting drone with four ducted rotors, an eye and a gun. Each gun comes with its muzzle, sight, ejection port and left-hand point, all in one grip frame. Fernbank's player and raiders carry them, and in first person the player's own arms hold them.",
     "status": "shipping",
     "crate": "foreplay-armory",
     "paths": [
@@ -132,7 +132,9 @@
       "gun",
       "blade",
       "colour",
-      "hands"
+      "hands",
+      "drone::drone",
+      "drone::rotor"
     ],
     "used_by": [
       "crates/foreplay-showcase"
@@ -151,7 +153,7 @@
       "crates/foreplay-armory/README.md"
     ],
     "repo": "",
-    "notes": "Pictures in seconds without a graphics card: cargo run --release -p foreplay-riviera --example coastshot -- OUT.png --what guns (or blades, hands)."
+    "notes": "Pictures in seconds without a graphics card: cargo run --release -p foreplay-riviera --example coastshot -- OUT.png --what guns (or blades, hands, drone)."
   },
   {
     "id": "athenaion-level",

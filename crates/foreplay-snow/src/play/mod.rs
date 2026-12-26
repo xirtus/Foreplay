@@ -21,6 +21,7 @@ pub mod glove;
 pub mod ground;
 pub mod human;
 pub mod igloo;
+pub mod mason;
 pub mod roller;
 mod shapes;
 pub mod shovel;
@@ -36,7 +37,7 @@ use cat::Cat;
 use env::Env;
 use fight::{Fight, Level, Mark};
 use foreplay_gameplay::avatar::{Avatar, AvatarInput};
-use foreplay_motion::snowball::Order;
+use foreplay_motion::snowball::{Order, SIDE};
 use foreplay_motion::wade::Wish;
 use ground::SnowGround;
 use igloo::Igloo;
@@ -177,6 +178,8 @@ pub struct Play {
     cast: Guests,
     /// laying igloo blocks
     pub icing: bool,
+    /// who builds it, seen from outside
+    mason: mason::Mason,
     igloo_gen: u32,
     pub avatar: Avatar,
     /// where the eyes look
@@ -245,6 +248,7 @@ impl Play {
             fight: Fight::new(),
             cast: Guests::default(),
             icing: false,
+            mason: Default::default(),
             igloo_gen: 0,
             env,
             arms,
@@ -639,8 +643,10 @@ impl Play {
     }
     /// Seen from outside, and with people here, the walker has a body like theirs.
     fn meet_yourself(&mut self) {
-        // nobody has taught them to carry ice yet: there the drawn figure stays
-        let outside = (self.watch.is_some() || self.view.is_some()) && !self.cat.on && !self.icing;
+        let outside = (self.watch.is_some() || self.view.is_some()) && !self.cat.on;
+        if !outside || self.cast.you.is_none() {
+            self.mason = Default::default();
+        }
         if !outside {
             self.cast.you = None;
         } else if self.cast.you.is_none()
@@ -655,6 +661,8 @@ impl Play {
         let Some(mut you) = self.cast.you.take() else {
             return;
         };
+        let builds = self.igloo.as_ref().filter(|_| self.icing).and_then(|g| self.mason.leads(g, &mut you, &self.snow));
+        let go = builds.map_or(go, |w| w.go);
         let to = self.body.pos + go * dt;
         let ground = SnowGround::new(&self.snow, &self.env);
         let out = self.env.push(to, 0.28)
@@ -665,7 +673,11 @@ impl Play {
         let a = &self.arms;
         let busy = (a.busy() || a.has()) && !self.shovel.out;
         you.me.shovel = self.shovel.out;
-        you.me.big = self.roller.on.then_some((self.roller.p, self.roller.r));
+        you.me.stoops = builds.map_or(0.0, |w| w.stoops);
+        if !self.icing {
+            you.me.block = false;
+            you.me.big = self.roller.on.then_some((self.roller.p, self.roller.r));
+        }
         if self.roller.on != you.rolls {
             you.rolls = self.roller.on;
             you.me.order(if you.rolls { Order::Push } else { Order::Rise });
@@ -673,17 +685,24 @@ impl Play {
         you.me.palms = busy.then(|| [&a.left, &a.right].map(|h| (h.palm(0.0, 0.075), h.q * Vec3::NEG_Z, h.q * Vec3::Y)));
         let eye = self.eye();
         // with a shovel the back turns for a throw to the side, not the feet
-        let aside = (self.yaw + std::f32::consts::PI - you.me.legs.place().1).cos();
+        // and the blade, not the chest, is where they look
+        let ahead = self.yaw + std::f32::consts::PI - if self.shovel.out { SIDE } else { 0.0 };
+        let aside = (ahead - you.me.legs.place().1).cos();
         let throws = self.shovel.out && (you.me.digs() || go.length() < 0.2 && aside > 0.45);
         let wish = Wish {
             velocity: Vec3::new(go.x, 0.0, go.y),
             // who goes ahead goes where the feet point, and turns on the way
-            face: (!throws && (go.length() < 0.2 || go.dot(self.ahead_flat()) < 0.7 * go.length())).then_some(self.yaw + std::f32::consts::PI),
-            look: Some(eye.p + eye.q * Vec3::NEG_Z * 3.0),
+            face: builds.map(|w| w.face).or((!throws && (self.shovel.out || go.length() < 0.2 || go.dot(self.ahead_flat()) < 0.7 * go.length())).then_some(ahead)),
+            look: builds.is_none().then_some(eye.p + eye.q * Vec3::NEG_Z * 3.0),
             effort: 9.0,
             ..Wish::default()
         };
         you.step(&mut self.snow, &wish, dt, &mut self.events);
+        if let Some(g) = self.igloo.as_mut().filter(|_| self.icing)
+            && self.mason.follows(g, &you, &self.snow, dt)
+        {
+            self.events.push(Event::Ice(1.0));
+        }
         you.show_in(&mut self.body, dt);
         let y = self.body.joints[0].y;
         self.body.hip = Some(y);
@@ -715,6 +734,11 @@ impl Play {
         }
         if i.igloo {
             self.toggle_igloo(free);
+        }
+        if self.icing && self.cast.you.is_some() {
+            self.mason.left = (self.mason.left + u32::from(i.fire)).min(2);
+            self.icing = self.igloo.as_ref().is_some_and(|g| !g.done());
+            return self.hands_follow(dt, m);
         }
         if self.icing {
             let f2 = self.ahead_flat();
@@ -904,11 +928,33 @@ impl Play {
         self.avatar.pos = self.cat.p;
         self.body.vel = Vec2::ZERO;
     }
+    /// Whoever builds by hand has nothing more to set.
+    pub fn waits_for_a_block(&self) -> bool {
+        self.mason.left == 0
+    }
+    /// The igloo some time later: all but the last `left` blocks are in their places.
+    pub fn igloo_up_to(&mut self, left: usize) {
+        let Some(g) = self.igloo.as_mut() else { return };
+        let n = g.blocks.len().saturating_sub(left);
+        if n <= g.placed {
+            return;
+        }
+        g.drop_held();
+        (g.placed, g.changes) = (n, g.changes.wrapping_add(1));
+        self.mason = Default::default();
+        if let Some(you) = &mut self.cast.you {
+            you.me.unload();
+        }
+    }
     fn toggle_igloo(&mut self, free: bool) {
         if self.icing {
             self.icing = false;
             if let Some(g) = self.igloo.as_mut() {
                 g.drop_held();
+            }
+            self.mason = Default::default();
+            if let Some(you) = &mut self.cast.you {
+                you.me.unload();
             }
             return;
         }
@@ -917,9 +963,13 @@ impl Play {
         }
         if self.igloo.as_ref().is_none_or(|g| g.done()) {
             let f = self.ahead_flat();
-            let p = self.body.pos + f * 2.6;
+            // one to stand in for somebody whose own hands set the blocks
+            let (size, far) = if self.cast.you.is_some() { (igloo::Size::TALL, 3.4) } else { (igloo::Size::SMALL, 2.6) };
+            let p = self.body.pos + f * far;
             let (x, z) = (clamp(p.x, -16.0, 16.0), clamp(p.y, -16.0, 16.0));
-            self.igloo = Some(Igloo::new(&mut self.snow, x, z, (-f.x).atan2(-f.y)));
+            let mut g = Igloo::sized(&mut self.snow, x, z, (-f.x).atan2(-f.y), size);
+            g.outline = self.cast.you.is_none();
+            self.igloo = Some(g);
             self.igloo_gen = self.igloo_gen.wrapping_add(1);
         }
         self.icing = true;
@@ -939,7 +989,7 @@ impl Play {
                 you.me.order(Order::Lay(lays.unwrap_or_default()));
             } else if loaded {
                 // to the side they look to, and else to their left
-                let turn = (self.yaw + std::f32::consts::PI - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                let turn = (self.yaw + std::f32::consts::PI - SIDE - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                 you.me.order(Order::Heave(if turn.abs() < 0.1 { 0.8 } else { turn.clamp(-0.95, 0.95) }));
             } else if i.fire {
                 you.me.order(Order::Dig(0.24));

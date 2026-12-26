@@ -236,21 +236,36 @@ mod tests {
         assert!(tops[0] != tops[1], "{tops:?}");
     }
 
-    /// Nobody's back comes through their clothes in the deep crouch of hockey.
+    /// Nobody's back comes through their clothes in the deep crouch of hockey: long sleeves on
+    /// the ice, t-shirts on the street.
     #[test]
     fn skaters_stay_inside_their_clothes() {
+        stay_inside([
+            ("Viggo", "cords, fisherman sweater, hockey skates".into()),
+            ("Elke", "jeans, nordic sweater, hockey skates".into()),
+            ("Tomas", "cords, hoodie, hockey skates".into()),
+        ]);
+    }
+
+    #[test]
+    fn rollers_stay_inside_their_clothes() {
+        stay_inside(ROLLERS.map(|n| (n, worn(Clothes::Colorful, n).unwrap().0)));
+    }
+
+    fn stay_inside(team: [(&'static str, String); 3]) {
         use bevy_math::{Vec2, Vec3};
+        use std::collections::HashSet;
         use foreplay_motion::ball::{Ball, Goal, Make};
         use foreplay_motion::hockey::{Rink, Shinny, Skater};
         use foreplay_people::playing::Athlete;
         let all: Vec<_> = std::thread::scope(|s| {
-            let one = |name: &'static str| {
+            let one = |name: &'static str, wears: String| {
                 let p = crate::play::people::GamePerson::named_in(name, 50, |o| painted(name, o)).unwrap().fitting().person;
-                let o = tailored::Outfit::parse(&worn(Clothes::Colorful, name).unwrap().0).unwrap();
+                let o = tailored::Outfit::parse(&wears).unwrap();
                 let a = Attire::new(&p, &o, EDGE, false, &|| true).unwrap().unwrap();
                 (name, Athlete::new(&p).unwrap(), a, p)
             };
-            let made: Vec<_> = ROLLERS.into_iter().map(|n| s.spawn(move || one(n))).collect();
+            let made: Vec<_> = team.into_iter().map(|(n, w)| s.spawn(move || one(n, w))).collect();
             made.into_iter().map(|m| m.join().unwrap()).collect()
         });
         let (half, corner) = (Vec2::new(7.0, 12.0), 3.5);
@@ -274,10 +289,23 @@ mod tests {
                     continue;
                 }
                 let sewn = attire.draws();
+                // Where a piece ends: skin next to a waistband, a hem or the opening of a sleeve is
+                // beside that piece, not through it.
+                let ends: Vec<HashSet<u32>> = sewn[..2].iter().map(|d| {
+                    let mut sides = std::collections::HashMap::new();
+                    for t in d.tris {
+                        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                            *sides.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+                        }
+                    }
+                    sides.into_iter().filter(|s| s.1 == 1).flat_map(|((a, b), _)| [a, b]).collect()
+                }).collect();
                 let out = seen.iter().filter(|j| {
                     let s = Vec3::from(skin[**j]);
-                    let near = sewn[..2].iter().flat_map(|d| d.at.iter().zip(&d.normals)).map(|(c, n)| (c.distance_squared(s), (s - *c).dot(*n))).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
-                    near.0 < 0.05 * 0.05 && near.1 > 0.003
+                    sewn[..2].iter().zip(&ends).any(|(d, ends)| {
+                        let Some((k, c)) = d.at.iter().enumerate().min_by(|a, b| a.1.distance_squared(s).total_cmp(&b.1.distance_squared(s))) else { return false };
+                        c.distance(s) < 0.05 && (s - *c).dot(d.normals[k]) > 0.003 && !ends.contains(&(k as u32))
+                    })
                 });
                 most = most.max(out.count());
                 looks += 1;
