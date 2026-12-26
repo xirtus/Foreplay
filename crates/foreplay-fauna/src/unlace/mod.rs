@@ -98,6 +98,8 @@ pub enum Place {
     Leg(usize, f32, [f32; 2]),
     /// Along one of the bones of [`Plan`], from 0 to 1.
     Bone(usize, f32),
+    /// A place at rest, in metres.
+    At(Vec3),
 }
 
 /// A place that was eaten away.
@@ -130,6 +132,8 @@ pub struct Opening {
     /// Boars of 80 kg were wet and dark after 380 degree-days and dry leather on
     /// bones after 480 to 3000 (Probst and others 2020).
     pub age: f32,
+    /// It is opened only now: its guts still lie as the whole wall held them.
+    pub just: bool,
     /// Size of the smallest detail, in metres.
     pub cell: f32,
 }
@@ -761,6 +765,7 @@ impl Plan {
             .map(|b| {
                 let at = match b.at {
                     Place::Trunk(spot) => hollow.at(spot),
+                    Place::At(p) => p / k,
                     Place::Bone(i, t) => plan.bones[i].head.lerp(plan.bones[i].tail, t),
                     Place::Leg(i, t, [out, fore]) => {
                         let u = plan.bones[plan.legs[i].upper];
@@ -772,10 +777,10 @@ impl Plan {
             })
             .collect();
         let last_rib = hollow.z(hollow.count()[0]);
-        let cut = Cut { plan, last_rib, bones: plan.hoofed_bones(), scraps: how.scraps, age: how.age, hollow, holes, muscles: plan.muscles(), mm: plan.hip / 1.24 * 1e-3 };
+        let mut cut = Cut { plan, last_rib, bones: plan.hoofed_bones(), scraps: how.scraps, age: how.age, hollow, holes, muscles: plan.muscles(), mm: plan.hip / 1.24 * 1e-3 };
         let cell = how.cell / k;
-        let bones = &cut.bones;
-        let mut layers = cut.open_flesh(bones, cell);
+        let bones = cut.bones.clone();
+        let mut layers = cut.open_flesh(&bones, cell);
         // Bones only where there is something to see of them.
         for hard in [Hard::Bone, Hard::Gristle, Hard::Tooth] {
             // Ribs are chewed off, each at a place of its own.
@@ -843,6 +848,7 @@ impl Plan {
         }
         if roped && !empty {
             let mut ropes = cut.ropes();
+            let holes = if how.just { std::mem::take(&mut cut.holes) } else { Vec::new() };
             let wall = |p: Vec3| {
                 // Behind the diaphragm; and free where the wall was eaten.
                 let v = cut.hollow.vertebra(p.z);
@@ -851,6 +857,10 @@ impl Plan {
                 let x = p.x / cut.hollow.wall(p.z, y).max(0.02);
                 let step = cut.hollow.z(1.0) - cut.hollow.z(2.0);
                 let gate = (v - cut.hollow.dome(x, y)) * step;
+                if how.just {
+                    // There is no way out: the wall is thinner than a step of the table.
+                    return cut.within(p).min(gate);
+                }
                 let own = cut.flesh(&plan.flesh, p);
                 if cut.within(p) > 0.0 { own.min(gate) } else { own }
             };
@@ -859,6 +869,7 @@ impl Plan {
             let (z0, z1) = (cut.hollow.z(ribs[0] + ribs[1] + 6.0), cut.hollow.z(3.0));
             let wide = 1.1 * plan.hip;
             let table = Table::new((vec3(-wide, -0.1, z0), vec3(wide, 1.35 * plan.hip, z1)), 0.014, wall);
+            cut.holes.extend(holes);
             let wall = |p: Vec3| table.at(p);
             let round = Around { wall: &wall, above: &over, down: how.down, balls: &balls };
             let pulls: Vec<(usize, f32, Vec3)> = how.dragged.iter().filter_map(|d| Some((ropes.iter().position(|r| r.build.name == d.0)?, d.1, d.2 / k))).collect();
