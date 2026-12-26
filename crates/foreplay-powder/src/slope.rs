@@ -102,6 +102,8 @@ pub struct Slope {
     pub pit: Option<[f32; 4]>,
     /// A rock band: where its edge is (z) and how high it stands over what lies below.
     pub cliff: Option<[f32; 2]>,
+    /// A jump built of snow.
+    pub kicker: Option<Kicker>,
 }
 
 impl Slope {
@@ -114,6 +116,7 @@ impl Slope {
             moguls: None,
             pit: None,
             cliff: None,
+            kicker: None,
         }
     }
     /// Packed by a machine overnight.
@@ -132,6 +135,44 @@ impl Slope {
             moguls: Some(Moguls::FIELD),
             ..Self::new(degrees, 0.8, 480.0)
         }
+    }
+}
+
+/// A jump of packed snow: the slope curves up in an arc of a circle to its lip and ends there.
+#[derive(Clone, Copy, Debug)]
+pub struct Kicker {
+    /// Where the lip is, as x of its middle and z.
+    pub lip: [f32; 2],
+    /// How steep it throws them up, radians above the level.
+    pub up: f32,
+    /// Radius of the arc, metres.
+    pub radius: f32,
+    pub wide: f32,
+}
+
+impl Kicker {
+    /// One that friends dig in the mountains, about three metres high. On a slope of 28 degrees and with 8 m/s
+    /// at its lip it gives the 1.6 s in the air of the filmed backflips; its shape was chosen for that.
+    #[must_use]
+    pub fn booter(x: f32, z: f32) -> Self {
+        Self { lip: [x, z], up: 0.37, radius: 8.0, wide: 3.4 }
+    }
+
+    /// How much snow it is at a place on a slope that falls so much a metre.
+    #[must_use]
+    pub fn high(&self, fall: f32, x: f32, z: f32) -> f32 {
+        let hill = fall.atan();
+        let back = self.lip[1] - z;
+        let long = self.radius * (self.up.sin() + hill.sin());
+        // The face under the lip is as steep as snow stands.
+        let (back, face) = if back < 0.0 { (0.0, (1.0 + back / 0.45).max(0.0)) } else { (back, 1.0) };
+        if back >= long || face <= 0.0 {
+            return 0.0;
+        }
+        let at = (self.up.sin() - back / self.radius).clamp(-1.0, 1.0).asin();
+        let rise = self.radius * (hill.cos() - at.cos()) + fall * (long - back);
+        let side = ((0.5 * self.wide + 0.9 - (x - self.lip[0]).abs()) / 0.9).clamp(0.0, 1.0);
+        rise.max(0.0) * face * side * side * (3.0 - 2.0 * side)
     }
 }
 
@@ -156,6 +197,11 @@ impl Land for Slope {
         };
         if let Some(m) = &self.moguls {
             c.bed += m.at(x, z);
+        }
+        if let Some(k) = &self.kicker {
+            let high = k.high(self.fall, x, z);
+            c.bed += high;
+            c.rho += (480.0 - c.rho).max(0.0) * (high / 0.05).min(1.0);
         }
         if let Some([edge, high]) = self.cliff {
             let edge = Self::brink(edge, x);
