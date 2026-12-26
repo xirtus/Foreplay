@@ -275,7 +275,7 @@ impl Skin {
         // The neck is as grey as the head, and pale at the throat.
         let neck = smooth(0.24, 0.42, p.q.z);
         let mut c = sand.lerp(grey, 0.12 * neck) * (1.0 + p.mottle);
-        let mut hair = 0.026;
+        let mut hair = 0.032;
         let (y, z) = (p.q.y, p.q.z);
         if p.on == HEAD {
             let w = 5.0 * p.w + 2.0 * noise(p.q * 160.0, self.seed + 4);
@@ -396,7 +396,7 @@ impl Skin {
         );
         // Spots, each with its own outline, in loose rows; none on the throat.
         let bent = p.q
-            + 0.019
+            + 0.016
                 * vec3(
                     noise(p.q * 22.0, 5),
                     noise(p.q * 22.0, 6),
@@ -404,17 +404,17 @@ impl Skin {
                 );
         let (far, _, own) = cell(
             vec3(bent.x.abs(), bent.y * 0.86, bent.z + 1e-6),
-            0.056,
+            0.045,
             self.seed + 3,
         );
-        let size = 0.30 + 0.18 * own;
+        let size = 0.31 + 0.20 * own;
         let on = smooth(0.36, 0.27, z) * (0.35 + 0.65 * smooth(0.16, 0.42, y));
         let edge =
             0.10 * noise(p.q * 70.0, self.seed + 8) + 0.07 * noise(p.q * 190.0, self.seed + 9);
         blend(
             &mut c,
-            brown * (0.45 + 0.6 * own),
-            0.96 * smooth(size + 0.04, size - 0.13, far + edge)
+            brown * (0.7 + 0.9 * own),
+            (0.66 + 0.24 * own) * smooth(size + 0.09, size - 0.16, far + edge)
                 * smooth(0.10, 0.45, on + 0.3 * (own - 0.5)),
         );
         if limb {
@@ -432,8 +432,8 @@ impl Skin {
             hair = 0.009 + 0.010 * smooth(0.22, 0.50, y);
         }
         if p.on == TAIL {
-            blend(&mut c, soot, smooth(0.20, 0.45, self.tail_way(p, bones)));
-            hair = 0.020;
+            blend(&mut c, soot, smooth(0.35, 0.70, self.tail_way(p, bones)));
+            hair = 0.024;
         }
         Spot {
             colour: c,
@@ -457,7 +457,7 @@ impl Skin {
     pub(crate) fn hyena_lock(&self, tail: bool, id: u64) -> Spot {
         let own = dice(self.seed + 22, id);
         let colour = if tail {
-            vec3(0.016, 0.012, 0.011) * (0.8 + 0.8 * own)
+            vec3(0.024, 0.019, 0.016) * (0.7 + 1.6 * own)
         } else {
             let u = mane(id).unwrap_or(0.0);
             vec3(0.262, 0.178, 0.105)
