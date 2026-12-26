@@ -925,6 +925,11 @@ fn patch(shot: &Shot, coat: Option<&Coat>, frame: [Vec3; 3]) -> Vec<Tri> {
         let [_, up, along] = frame;
         let side = up.cross(along);
         for (h, was) in coat.stands.iter().zip(&coat.frames) {
+            // What is eaten has shrunk to a point; its hairs are gone with it.
+            let [a, b, c] = s.faces[h.face as usize].map(|i| s.at[i as usize]);
+            if a == b && b == c {
+                continue;
+            }
             let now = lies(s, &n, h.face, h.on);
             let t = s.faces[h.face as usize].map(own_of(s));
             let on = t[0] * h.on.x + t[1] * h.on.y + t[2] * h.on.z;

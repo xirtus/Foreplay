@@ -76,7 +76,7 @@ impl std::fmt::Debug for Alive {
     }
 }
 
-fn step_surface(s: Surface, wet: bool) -> StepSurface {
+pub(crate) fn step_surface(s: Surface, wet: bool) -> StepSurface {
     match s {
         Surface::Asphalt => StepSurface::Asphalt,
         Surface::Cobble | Surface::Rock => StepSurface::Stone,

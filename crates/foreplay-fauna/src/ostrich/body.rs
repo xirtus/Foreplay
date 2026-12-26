@@ -408,5 +408,8 @@ fn grown(fine: &Fine) -> Body {
             );
         }
     }
+    let above = |p: Vec3| p.y - BROW.y - super::lips(p.z - BROW.z);
+    let hinge = BROW + vec3(0.0, -30.0, -8.0);
+    c.part(SKULL as u8, hinge, above, |p| smooth(-6.0, 14.0, p.z - BROW.z));
     c.done(&joints())
 }
