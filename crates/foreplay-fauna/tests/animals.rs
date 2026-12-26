@@ -1051,7 +1051,7 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
         };
         let mut last = [ends(&a, &cat), ends(&b, &prey)];
         let mut speeds = plans.map(|p| vec![Vec3::ZERO; p.bones.len()]);
-        let (mut struck, mut off) = (None::<f32>, 0.0f32);
+        let (mut struck, mut off, mut apart) = (None::<f32>, 0.0f32, 9.0f32);
         // When it last took another hold, and how far the head and the body of the other are flung.
         let (mut anew, mut lay) = (0.0f32, false);
         let (mut turned, mut went) = ([0.0f32; 2], 0.0f32);
@@ -1075,6 +1075,17 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
                 assert_eq!(b.grabbed(a.at, 7.0 * cat.mass / (cat.mass + prey.mass)), falls, "{name}");
             }
             b.fights(1.0 - (since - 1.0) / 2.5);
+            if a.holds() {
+                b.held_from(a.at);
+            }
+            // Neither trunk is in the other, once the leap that may carry it over the back is done.
+            if a.holds() && since > 0.6 && since < 6.0 {
+                let [one, two] = [a.trunk_of(), b.trunk_of()];
+                let loin = one.ends[0].lerp(one.ends[1], 0.4);
+                let line = two.ends[1] - two.ends[0];
+                let near = two.ends[0] + line * ((loin - two.ends[0]).dot(line) / line.length_squared()).clamp(0.0, 1.0);
+                apart = apart.min(loin.distance(near) / two.thick);
+            }
             // What stays on its feet walks off with it.
             b.step(dt, &Intent::go(if since > 2.0 && since < 4.0 { 1.0 } else { 0.0 }), |_| 0.0);
             if since < 1.0 && struck.is_some() {
@@ -1116,6 +1127,7 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
             }
         }
         assert!(struck.is_some(), "{name}: it never got there");
+        assert!(apart > 0.95, "{name}: its loins are in the other's trunk, {apart}");
         // It tears its head about and does not stay where it was.
         if prey.hip > 0.5 {
             assert!(turned[1] > 0.6 && turned[1] - turned[0] > 0.6, "{name}: its head only turns {turned:?}");
