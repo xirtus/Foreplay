@@ -25,7 +25,7 @@ impl Plan {
     }
 
     pub(super) fn thins(&self) -> bool {
-        self.dress.fleshy == 0.0 && self.dress.trap.is_none()
+        self.dress.fleshy == 0.0 || self.dress.trap.is_some()
     }
 }
 
