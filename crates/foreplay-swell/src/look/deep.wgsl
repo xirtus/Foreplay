@@ -443,7 +443,7 @@ fn hide_skin(i: Out, n: vec3<f32>, way: vec3<f32>, px: f32) -> Skin {
     s.n = normalize(n * dot(t.n, rest) + lie * dot(t.n, t.lie) + b * dot(t.n, own));
     if (dot(s.n, way) > -0.05) { s.n = normalize(s.n - way * (dot(s.n, way) + 0.05)); }
     if (abs(i.kind - 3.45) < 0.02) { s.fur = 1.0 + soaked(i.at); s.open = 0.75; }
-    if (i.kind > 3.475) { s.slime = 1.0; s.thin = 0.12; }
+    if (i.kind > 3.475 && i.kind < 3.575) { s.slime = 1.0; s.thin = 0.12; }
     s.lie = lie; s.nap = t.nap; s.rough = t.rough.x; s.across = t.rough.y; s.gloss = t.gloss;
     s.colour = mix(i.c * i.tint * t.shade, vec3(0.60, 0.60, 0.57), t.scar) * max(1.0 + t.nap * dot(way, lie), 0.3);
     return s;

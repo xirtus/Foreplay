@@ -1770,6 +1770,11 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             let way = Quat::from_rotation_y(round.to_radians()) * level + Vec3::Y * 0.22;
             (to + way.normalize() * 1.3 * g, to, 0.13, 0.0)
         }
+        // From ahead, a little to one side: how broad it is.
+        "ahead" => {
+            let to = at + (beast.head - at) * 0.30 - Vec3::Y * 0.16 * g;
+            (to + (level + left * 0.42 + Vec3::Y * 0.10).normalize() * 5.5 * far, to, 0.19, 0.0)
+        }
         "like" | "whole" => {
             let (eye, to, view) = like(&beast);
             (eye, to, view, 0.0015 * k)
