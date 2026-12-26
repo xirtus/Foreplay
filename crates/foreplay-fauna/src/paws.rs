@@ -253,7 +253,8 @@ impl Plan {
             let slit = if s.name == "male grey wolf" {
                 vec3(hole.x.signum() * 0.85, -0.50, -0.7) * r
             } else if s.sight == AnimalEye::Hyena {
-                vec3(hole.x.signum() * 1.15, -0.45, -0.35) * r
+                // It curls up round the wing of the nose.
+                vec3(hole.x.signum() * 1.0, 0.95, 0.10) * r
             } else {
                 vec3(hole.x.signum() * 1.9, -0.1, -1.3) * r
             };
@@ -261,10 +262,14 @@ impl Plan {
             // A bear's runs out as wide as it begins.
             let open = match s.sight {
                 AnimalEye::Bear => 0.85,
-                AnimalEye::Hyena => 0.62,
+                AnimalEye::Hyena => 0.42,
                 _ => 0.55,
             };
             carve(hole, hole + slit, open * r, 0.4 * r);
+            if s.sight == AnimalEye::Hyena {
+                let end = vec3(hole.x.signum() * 1.62, 1.80, -1.15) * r;
+                carve(hole + slit, hole + end, 0.34 * r, 0.3 * r);
+            }
         }
         // The cleft from the nose down to the lip.
         let from = vec3(0.0, hole.y - r, hole.z - 4.0 * r);
@@ -276,7 +281,11 @@ impl Plan {
             .collect();
         for w in cleft.windows(2) {
             // On a fox it is a mere crease in the white.
-            let fine = if s.name == "red fox" { 0.09 } else { 0.26 };
+            let fine = match s.name {
+                "red fox" => 0.09,
+                "spotted hyena" => 0.14,
+                _ => 0.26,
+            };
             carve(w[0], w[1], fine * r, 0.3 * r);
         }
         let ([front, corner], deep) = (s.lips.0.map(v), s.lips.1);
@@ -586,6 +595,7 @@ impl Plan {
             AnimalEye::Squirrel => (36, 0.0012),
             AnimalEye::Mouse => (44, 0.0010),
             AnimalEye::Bear => (12, 0.0030),
+            AnimalEye::Hyena => (30, 0.0010),
             AnimalEye::Lynx => (26, 0.001_1 / self.skin.size),
             _ if self.masked().is_some() => (44, 0.001_5 / self.skin.size),
             _ if matches!(self.skin.wild, Some(Wild::Cat(_))) => (30, 0.0015),

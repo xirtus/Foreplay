@@ -643,7 +643,7 @@ impl Plan {
                 let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
                 let own = 0.12 * noise(p * 260.0, self.seed + 74);
                 let near = smooth(0.80, 0.10, from_edge(&HYENA_BARE, q) + own);
-                return colour.lerp(vec3(0.026, 0.021, 0.019), 0.85 * near);
+                return colour.lerp(vec3(0.045, 0.038, 0.035), 0.62 * near);
             }
             if self.name != "male grey wolf" {
                 return colour;
@@ -726,9 +726,9 @@ impl Plan {
                 return 0.0;
             }
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
-            0.85 * smooth(0.03, -0.05, from_edge(&HYENA_BAND, q) + 0.03 * noise(p * 600.0, self.seed + 75))
+            0.85 * smooth(0.05, -0.09, from_edge(&HYENA_BAND, q) + 0.03 * noise(p * 600.0, self.seed + 75))
         };
-        let blue = vec3(0.120, 0.122, 0.150);
+        let blue = vec3(0.040, 0.045, 0.057);
         // The hollow before the corner at its nose, or the head would hide it.
         let hollow = |p: Vec3| {
             if !hyena {

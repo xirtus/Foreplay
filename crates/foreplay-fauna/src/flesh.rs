@@ -5,7 +5,7 @@ use crate::gait::Pose;
 use crate::lids::Eyeball;
 use crate::muscle::{Column, Muscle, bulge, columns, relief};
 use crate::plan::{Flesh, Lock, Plan, bone, dice};
-use bevy_math::{Quat, UVec3, Vec3, uvec3, vec3};
+use bevy_math::{Quat, UVec3, Vec2, Vec3, Vec4, uvec3, vec2, vec3};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Vertex {
@@ -288,6 +288,34 @@ pub(crate) fn lie(way: Vec3, n: Vec3) -> Vec3 {
     (way - n * way.dot(n))
         .try_normalize()
         .unwrap_or(n.any_orthonormal_vector())
+}
+
+/// The rim of a spotted hyena's ear, traced on a photograph from ahead, from
+/// its lowest point to its tip: the outer edge and the inner one, each by how
+/// far up the ear's own line it is and how far out from it, in lengths of it.
+#[rustfmt::skip]
+const HYENA_RIM: [[f32; 4]; 13] = [
+    [-0.082, 0.384, -0.085, 0.368],
+    [0.016, 0.677, -0.060, 0.200],
+    [0.095, 0.844, -0.020, 0.020],
+    [0.184, 0.959, 0.035, -0.160],
+    [0.284, 1.023, 0.105, -0.320],
+    [0.401, 1.020, 0.185, -0.460],
+    [0.517, 0.937, 0.250, -0.560],
+    [0.635, 0.806, 0.309, -0.622],
+    [0.725, 0.730, 0.395, -0.595],
+    [0.797, 0.597, 0.525, -0.480],
+    [0.847, 0.385, 0.676, -0.349],
+    [0.886, 0.133, 0.813, -0.186],
+    [0.899, -0.017, 0.890, -0.049],
+];
+
+/// Both edges at a share of the way from the lowest point to the tip.
+fn hyena_rim(s: f32) -> [Vec2; 2] {
+    let at = s.clamp(0.0, 1.0) * (HYENA_RIM.len() - 1) as f32;
+    let k = (at as usize).min(HYENA_RIM.len() - 2);
+    let p = Vec4::from(HYENA_RIM[k]).lerp(Vec4::from(HYENA_RIM[k + 1]), at - k as f32);
+    [vec2(p.x, p.y), vec2(p.z, p.w)]
 }
 
 impl Plan {
@@ -625,7 +653,7 @@ impl Plan {
             "grey wolf" | "male grey wolf" | "dog" => (0.30, Some((0.45, 0.28))),
             "coyote" => (0.10, Some((0.62, 0.30))),
             // Round as a plate, turned to the front.
-            "spotted hyena" => (1.05, None),
+            "spotted hyena" => (0.80, None),
             "red fox" | "cartoon fox" => (0.10, Some((0.54, 0.29))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
@@ -688,7 +716,8 @@ impl Plan {
         });
         let k_size = k;
         // Measured on photographs: a round, shallow bowl that faces the front.
-        let bowl = self.masked().is_some() || self.name == "spotted hyena";
+        let hyena = self.name == "spotted hyena";
+        let bowl = self.masked().is_some() || hyena;
         let shell = matches!(self.name, "house mouse" | "brown bear");
         let place = |v: f32, u: f32, thick: f32| {
             if let Some((f, first, open, turn, line, front)) = &hung {
@@ -722,16 +751,32 @@ impl Plan {
                 }
                 return p;
             }
+            if hyena {
+                // Its outline as it was traced; it leans back at the top, so
+                // that light falls into it.
+                let s = u;
+                let [outer, inner] = hyena_rim(s);
+                let own = 0.014 * noise(vec3(v.signum() * 3.0, s * 7.0, side), self.seed + 41) * (s * (1.0 - s) * 6.0).min(1.0);
+                let w = 0.5 + 0.5 * v * side;
+                let Vec2 { x: high, y: off } = inner.lerp(outer, w);
+                let hollow = (-((off + 0.06) / 0.22).powi(2) - ((high - 0.28) / 0.20).powi(2)).exp();
+                let off = off + v * side * own;
+                let edge = (1.0 - v * v) * (s * (1.0 - s) * 4.0).min(1.0).sqrt();
+                let deep = tall * (edge * (0.5 * self.ear[1] * (outer.y - inner.y) + 0.16 * hollow) + 0.20 * high * high);
+                let thick = thick * (1.0 - v.powi(6)) * (1.0 - (2.0 * s - 1.0).powi(8));
+                return b.head + up * tall * high + across * side * off * tall - open * (deep + thick);
+            }
             if bowl {
                 let t = 1.0 - (1.0 - u).powf(1.7);
                 // They stand broad on the head.
-                let foot = if self.name == "spotted hyena" { 0.62 } else { 0.92 };
+                let foot = 0.92;
                 let round = if self.name == "bobcat" {
                     // Drawn out to a point under the tuft.
                     1.0 - ((t - 0.25) / 0.75).max(0.0).powf(1.7)
                 } else if self.name == "house cat" {
                     // A triangle with curved sides and a round tip.
                     (1.0 - ((t - 0.08) / 0.92).max(0.0).powf(2.0)).powf(0.85)
+
                 } else {
                     (1.0 - ((t - 0.5) / 0.5).max(0.0).powi(2)).max(0.0).sqrt()
                 };
@@ -739,12 +784,10 @@ impl Plan {
                 let deep = self.ear[1] * half * (1.0 - v * v) * (1.0 - 0.75 * t * t);
                 // The outer edge turns in where it meets the head.
                 let turned = 0.62 * half * smooth(0.35, 1.0, v * side) * smooth(0.34, 0.0, t).powf(1.4);
-                // A hyena's goes down into the fur of the cheek without an end.
-                let down = if self.name == "spotted hyena" { smooth(0.30, 0.0, t) } else { 0.0 };
                 return b.head
-                    + up * tall * (t - 0.10 * down)
-                    + across * (v * half * (1.0 - 0.45 * down) - side * turned)
-                    + open * (turned - deep - thick - 0.10 * tall * down);
+                    + up * tall * t
+                    + across * (v * half - side * turned)
+                    + open * (turned - deep - thick);
             }
             if shell {
                 // A round shell on a narrow foot. Its rim is rolled in at the
@@ -877,7 +920,7 @@ impl Plan {
                     },
                     loose: 0.0,
                     bones: [id as u8, bone::HEAD as u8, 0, 0],
-                    weights: if u < 0.1 {
+                    weights: if u < 0.1 && !hyena {
                         [(0.5 + u * 5.0).max(0.0), (0.5 - u * 5.0).min(1.0), 0.0, 0.0]
                     } else {
                         [1.0, 0.0, 0.0, 0.0]

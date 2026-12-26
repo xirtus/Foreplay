@@ -1240,14 +1240,15 @@ impl Skin {
             Wild::Cat(_) => (Vec3::ZERO, Vec3::ZERO, 0.0),
             Wild::Hyena => {
                 // Thin grey fur, black only down in the cup, a pale fringe along the edges.
-                let deep = smooth(0.66, 0.20, across.abs()) * smooth(0.90, 0.50, up);
+                let deep = smooth(1.0, 0.30, ((across - 0.30) / 0.55).hypot((up - 0.50) / 0.38));
+                let dim = 0.80 * smooth(0.40, 0.85, up);
                 let c = if inside {
-                    vec3(0.280, 0.272, 0.264).lerp(vec3(0.030, 0.025, 0.023), deep)
+                    vec3(0.300, 0.294, 0.284).lerp(vec3(0.245, 0.250, 0.258), dim).lerp(vec3(0.030, 0.026, 0.025), deep)
                 } else {
                     vec3(0.150, 0.122, 0.100)
                 };
-                let hair = if inside { 0.009 - 0.005 * deep } else { 0.007 };
-                let edge = vec3(0.232, 0.212, 0.186).lerp(vec3(0.270, 0.258, 0.245), smooth(0.10, 0.35, up));
+                let hair = if inside { (0.015 - 0.008 * deep) * (1.0 - 0.65 * rim) } else { 0.004 };
+                let edge = vec3(0.270, 0.254, 0.232).lerp(vec3(0.330, 0.322, 0.310), smooth(0.10, 0.35, up));
                 (c, edge, hair)
             }
             Wild::Mouse if inside => {
