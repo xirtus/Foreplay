@@ -353,7 +353,7 @@ impl Skin {
                 &mut c,
                 pale,
                 if p.on >= bone::LEGS {
-                    smooth(0.34, 0.08, y) * 0.55
+                    smooth(0.42, 0.04, y) * 0.40
                 } else {
                     smooth(0.465, 0.395, y) * 0.90
                 },
