@@ -414,7 +414,7 @@ impl<G: Game> ApplicationHandler for LiveApp<G> {
             };
             surface.configure(&device, &config);
             let t = Instant::now();
-            let renderer = Renderer::with_device(device, queue, &self.scene);
+            let renderer = Renderer::try_with_device(device, queue, &self.scene)?;
             eprintln!("[play] renderer ready {:?}", t.elapsed());
             Ok(Gpu { window, surface, config, view_format, renderer })
         })();
@@ -513,6 +513,15 @@ pub fn pick_surface_format(formats: &[wgpu::TextureFormat]) -> Option<(wgpu::Tex
     }
     let f = *formats.first()?;
     Some((f, f.remove_srgb_suffix()))
+}
+
+/// There is no window of our own on SexOS: a host shows the pictures ([`super::host::HostSession`]).
+///
+/// # Errors
+/// Always.
+#[cfg(target_os = "hermit")]
+pub fn run_window<G: Game + 'static>(_scene: Arc<Scene>, _game: G, _cfg: WindowConfig) -> Result<(), String> {
+    Err("on SexOS a host shows the game (play::host::HostSession)".into())
 }
 
 #[cfg(not(target_os = "hermit"))]

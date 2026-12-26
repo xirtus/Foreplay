@@ -245,13 +245,24 @@ impl Combat {
 
     /// Combat with explicit spawns (tests, other levels).
     pub fn with_spawns(spawns: &[(EnemyKind, Vec3)], range: range::Range) -> Self {
+        Self::with_guns(spawns, range, Gun::new)
+    }
+
+    pub(crate) fn with_range_models(range: range::Range, models: &[(WeaponKind, Arc<models::WeaponModel>)]) -> Self {
+        Self::with_guns(&[], range, |kind| {
+            let model = models.iter().find_map(|(candidate, model)| (*candidate == kind).then(|| model.clone()));
+            Gun::with_model(kind, model)
+        })
+    }
+
+    fn with_guns(spawns: &[(EnemyKind, Vec3)], range: range::Range, gun: impl Fn(WeaponKind) -> Gun) -> Self {
         let enemies = spawns.iter().enumerate().map(|(i, &(k, p))| Enemy::new(k, p, 0x9e37_79b9 ^ (i as u64 * 7919))).collect();
         let mut player = DuelState::new(100.0, AtbGauge::default(), PostureState::new(100.0, 18, 90));
         player.poise = foreplay_abilities::duel::PoiseAndHyperarmor::new(40.0, 150, 0.8);
         Self {
             holstered: false,
             car_targets: Vec::new(),
-            guns: vec![Gun::new(WeaponKind::Rifle), Gun::new(WeaponKind::Pistol), Gun::new(WeaponKind::Shotgun), Gun::new(WeaponKind::Sniper), Gun::new(WeaponKind::Coil)],
+            guns: [WeaponKind::Rifle, WeaponKind::Pistol, WeaponKind::Shotgun, WeaponKind::Sniper, WeaponKind::Coil].into_iter().map(gun).collect(),
             blade_mesh: guns::forged(foreplay_armory::Blade::Machete),
             weapon: WeaponKind::Rifle,
             melee: MeleeRig::default(),
@@ -616,7 +627,7 @@ impl Combat {
                     EnemyAct::Telegraph => self.telegraph = 0.6,
                     EnemyAct::Strike { from, facing, reach, damage } => {
                         let chest = player.pos + Vec3::Y * 1.2;
-                        if alive && !mtick.invulnerable && melee::in_arc(from, facing, chest, reach, 70.0, 0.35) {
+                        if alive && !mtick.invulnerable && melee::in_arc(from, facing, chest, reach, 70.0, 0.35) && raycast::line_of_sight(world, from + Vec3::Y * 1.2, chest, t) {
                             self.enemy_strike(i, damage, from, &mut ev);
                         }
                     }
@@ -884,7 +895,11 @@ impl Combat {
         }
     }
 
-    fn resolve_swing(&mut self, sw: melee::SwingQuery, origin: Vec3, facing: Vec3, ev: &mut CombatEvents, _world: &dyn WorldQuery) {
+    fn resolve_swing(&mut self, sw: melee::SwingQuery, origin: Vec3, facing: Vec3, ev: &mut CombatEvents, world: &dyn WorldQuery) {
+        // a wall stops the blade; over a low one it reaches
+        let shoulder = origin + Vec3::Y * 1.2;
+        let time = self.time;
+        let clear = |to: Vec3| raycast::line_of_sight(world, shoulder, to, time);
         self.swing_hits.retain(|(s, _)| *s == sw.serial);
         let data = melee::weapon_data(self.melee.arms, sw.id);
         for i in 0..self.enemies.len() {
@@ -896,7 +911,7 @@ impl Combat {
                 continue;
             }
             let radius = if e.kind == EnemyKind::Drone { 0.6 } else { 0.35 };
-            if !melee::in_arc(origin, facing, e.center(), sw.reach, sw.arc_deg, radius) {
+            if !melee::in_arc(origin, facing, e.center(), sw.reach, sw.arc_deg, radius) || !clear(e.center()) {
                 continue;
             }
             self.swing_hits.push((sw.serial, i));
@@ -945,7 +960,7 @@ impl Combat {
         // the blade rings the range plates too
         for i in 0..self.range.plates.len() {
             let c = self.range.plates[i].center(self.time);
-            if !self.swing_hits.contains(&(sw.serial, 10_000 + i)) && melee::in_arc(origin, facing, c, sw.reach, sw.arc_deg, 0.3) {
+            if !self.swing_hits.contains(&(sw.serial, 10_000 + i)) && melee::in_arc(origin, facing, c, sw.reach, sw.arc_deg, 0.3) && clear(c - facing * 0.1) {
                 self.swing_hits.push((sw.serial, 10_000 + i));
                 self.range.hit(PLATE_ID_BASE + i as u64, facing, 3.0, self.time);
                 self.mark(Marker::Hit);
@@ -1054,6 +1069,56 @@ impl Combat {
     /// Everything combat draws this frame: hostiles, the range, effects and
     /// (in first person) the viewmodel with arms.
     pub fn draws(&mut self, t: f32) -> Vec<DynDraw> {
+        self.draws_filtered(t, true, true)
+    }
+
+    pub(crate) fn has_weapon_model(&self, kind: WeaponKind) -> bool {
+        self.guns.iter().any(|gun| gun.kind == kind && gun.model.is_some())
+    }
+
+    /// Use existing range props and effects with the imported weapon and
+    /// camera. A level can suppress the generic first-person sleeve mesh.
+    pub(crate) fn draw_range(
+        &mut self,
+        t: f32,
+        equipment: bool,
+        grip: Option<Mat4>,
+        eye: Vec3,
+        dir: Vec3,
+    ) -> (Vec<DynDraw>, Vec<TexturedDraw>) {
+        self.hand_xform = grip;
+        self.eye = eye;
+        self.dir = dir;
+        let draws = self.draws_filtered(t, equipment, false);
+        (draws, self.take_textured())
+    }
+
+    /// Left and right grip positions of the existing first-person weapon pose.
+    pub(crate) fn range_grips(&self, eye: Vec3, dir: Vec3) -> Option<[Vec3; 2]> {
+        let gun = self.current_gun()?;
+        gun.model.as_ref()?;
+        let pose = camera_frame(eye, dir) * self.range_viewmodel_matrix(gun);
+        Some([pose.transform_point3(gun.geo.support_grip), pose.transform_point3(Vec3::ZERO)])
+    }
+
+    pub(crate) fn range_is_focused(&self) -> bool {
+        self.current_gun().is_some_and(|gun| gun.ctl.ads_alpha >= 0.85)
+    }
+
+    fn range_viewmodel_matrix(&self, gun: &Gun) -> Mat4 {
+        // The cooked range donors preserve their original opaque optic
+        // geometry. Keep the target and the reticle visible above the stock
+        // during focused aim, with the skinned hands following the same pose.
+        let focused = gun.ctl.ads_alpha;
+        Mat4::from_translation(Vec3::new(0.145, -0.115, 0.024) * focused)
+            * self.viewmodel_matrix(gun)
+    }
+
+    fn viewmodel_matrix(&self, gun: &Gun) -> Mat4 {
+        self.lowered() * gun.viewmodel_local(self.obstruct)
+    }
+
+    fn draws_filtered(&mut self, t: f32, equipment: bool, arms: bool) -> Vec<DynDraw> {
         let mut out = Vec::new();
         self.textured.clear();
         let drawn = std::mem::take(&mut self.as_people);
@@ -1068,11 +1133,11 @@ impl Combat {
         }
         if self.holstered {
             // nothing in the hands
-        } else if self.first_person && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
+        } else if equipment && self.first_person && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
             let mut tex = Vec::new();
-            self.viewmodel(&mut out, &mut tex);
+            self.viewmodel(&mut out, &mut tex, arms);
             self.textured = tex;
-        } else if let (Some(h), Some(m)) = (self.hand_xform, self.current_gun().and_then(|g| g.model.clone())) {
+        } else if equipment && let (Some(h), Some(m)) = (self.hand_xform, self.current_gun().and_then(|g| g.model.clone())) {
             // third person: Andreas's model in the hero's hand
             if self.hand_shows && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
                 let mut tex = Vec::new();
@@ -1081,7 +1146,7 @@ impl Combat {
                 }
                 self.textured = tex;
             }
-        } else if self.hand_xform.is_none() && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
+        } else if equipment && arms && self.hand_xform.is_none() && self.player.hp > 0.0 && self.body.mode != AvatarMode::Driving {
             // no hero socket wired yet: draw the weapon at the stand-in hand
             let h = self.hand();
             let mesh = match self.weapon {
@@ -1097,11 +1162,10 @@ impl Combat {
         out
     }
 
-    fn viewmodel(&self, out: &mut Vec<DynDraw>, tex: &mut Vec<TexturedDraw>) {
+    fn viewmodel(&self, out: &mut Vec<DynDraw>, tex: &mut Vec<TexturedDraw>, arms: bool) {
         let cam = camera_frame(self.eye, self.dir);
-        let lower = self.lowered();
         if let Some(g) = self.current_gun() {
-            let local = lower * g.viewmodel_local(self.obstruct);
+            let local = if arms { self.viewmodel_matrix(g) } else { self.range_viewmodel_matrix(g) };
             match &g.model {
                 Some(m) => {
                     for p in &m.fp {
@@ -1114,6 +1178,9 @@ impl Combat {
             if self.own_arms {
                 return;
             }
+            if !arms {
+                return;
+            }
             let pose = g.pose;
             // arms from the two-bone IK (camera space)
             let arms = [pose.primary_arm, pose.support_arm].map(|a| (a.shoulder, a.elbow));
@@ -1122,7 +1189,7 @@ impl Combat {
             if self.own_arms {
                 return;
             }
-            let m = lower * self.blade_local();
+            let m = self.lowered() * self.blade_local();
             out.extend(guns::ViewArms::get().on_blade(m, guns::blade_of(self.weapon)).into_iter().map(|(mesh, m)| DynDraw { skin: None, mesh, model: cam * m }));
         }
     }
@@ -1151,9 +1218,13 @@ impl Combat {
         }
         let v = self.vitals();
         s.vitals(v.health / v.max_health, v.stamina / v.max_stamina);
-        if !armed {
-            return;
+        if armed {
+            self.show_gun(s, first_person);
         }
+    }
+
+    /// Of the player's display what belongs to the weapon in hand: aim, hits, ammunition, warnings.
+    pub(crate) fn show_gun(&self, s: &mut Screen, first_person: bool) {
         if let Some(g) = self.current_gun() {
             let ads = g.ctl.ads_alpha;
             if ads < 0.85 || !first_person {
@@ -1344,6 +1415,36 @@ mod tests {
         assert!(c.enemies[0].duel.hp < hp0);
         assert_eq!(kills, 1, "blade kills the raider");
         assert!(stops > 0.0, "hit-stop reported");
+    }
+
+    #[test]
+    fn a_wall_stops_blades_and_a_low_one_does_not() {
+        use foreplay_gameplay::testworld::{SolidBox, TestWorld};
+        // you at 0, a raider 1.8 m on, a wall 20 cm thick between, `high` metres
+        let hurt = |high: f32, striking: bool| {
+            let mut w = TestWorld::flat();
+            w.boxes.push(SolidBox { min: Vec3::new(-3.0, 0.0, 0.8), max: Vec3::new(3.0, high, 1.0) });
+            let at = Vec3::new(0.0, 0.0, 1.8);
+            let mut c = Combat::with_spawns(&[(EnemyKind::Raider, at)], range::Range::default());
+            c.weapon = WeaponKind::Blade;
+            let hp = c.enemies[0].duel.hp;
+            let mut taken = 0.0;
+            for i in 0..(120 * 4) {
+                c.enemies[0].pos = at;
+                c.enemies[0].yaw = std::f32::consts::PI;
+                c.enemies[0].alert = 8.0;
+                let input = PlayInput { fire: striking && i % 40 < 2, ..Default::default() };
+                let ev = c.step_120hz(&input, &body(Vec3::ZERO), Vec3::new(0.0, 1.7, -3.0), Vec3::Z, false, &w, i as f32 * DT);
+                taken += ev.player_damage;
+                c.stamina.current = 100.0;
+                c.player.hp = c.player.max_hp;
+            }
+            (hp - c.enemies[0].duel.hp, taken)
+        };
+        assert_eq!(hurt(3.0, true).0, 0.0, "your blade went through the wall");
+        assert_eq!(hurt(3.0, false).1, 0.0, "the raider's blade went through the wall");
+        assert!(hurt(0.7, true).0 > 0.0, "a low wall stopped your blade");
+        assert!(hurt(0.7, false).1 > 0.0, "a low wall stopped the raider");
     }
 
     #[test]

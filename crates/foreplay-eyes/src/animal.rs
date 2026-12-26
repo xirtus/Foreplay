@@ -58,6 +58,8 @@ pub enum AnimalEye {
     Lioness,
     /// Yellow gold, round.
     Tiger,
+    /// Ice blue, round.
+    WhiteTiger,
     /// Between green and yellow, round.
     Leopard,
     /// Yellow, the pupil upright.
@@ -233,6 +235,10 @@ pub enum AnimalEye {
     Squirrel,
     /// Amber under a hard brow, round.
     Eagle,
+    /// The sandhill crane: orange.
+    Crane,
+    /// The red-tailed hawk: dark red brown when grown.
+    Hawk,
     /// A deer's, larger and nearly black.
     Elk,
     /// Grey-brown and mild in naked red skin.
@@ -263,7 +269,7 @@ impl AnimalEye {
             Self::Lynx => 11.5,
             Self::Puma => 15.0,
             Self::Lion | Self::Lioness => 20.0,
-            Self::Tiger => 21.0,
+            Self::Tiger | Self::WhiteTiger => 21.0,
             Self::Leopard => 16.5,
             Self::Bobcat => 11.5,
             Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper => 10.9,
@@ -349,6 +355,8 @@ impl AnimalEye {
             Self::Hare => 8.7,
             Self::Squirrel => 5.3,
             Self::Eagle => 13.5,
+            Self::Hawk => 10.4,
+            Self::Crane => 10.0,
             Self::Elk => 19.0,
             Self::Vulture => 8.6,
             Self::Coyote => 9.8,
@@ -686,6 +694,19 @@ impl AnimalEye {
                     RUFF,
                 )
             },
+            // Without the yellow pigment the iris is blue. The shade is judged by eye.
+            Self::WhiteTiger => Look {
+                white: Vec3::new(0.060, 0.045, 0.040),
+                zone: 0.40,
+                ..look(
+                    0.74,
+                    0.22,
+                    round,
+                    [0.082, 0.128, 0.176],
+                    [0.172, 0.232, 0.285],
+                    RUFF,
+                )
+            },
             Self::Tiger => Look {
                 white: Vec3::new(0.045, 0.030, 0.022),
                 zone: 0.40,
@@ -978,6 +999,14 @@ impl AnimalEye {
             Self::Chicken => Look {
                 white: DARK,
                 ..look(0.55, 0.40, round, [0.560, 0.120, 0.012], [0.430, 0.070, 0.008], RUFF)
+            },
+            Self::Crane => Look {
+                white: DARK,
+                ..look(0.59, 0.42, round, [0.600, 0.140, 0.014], [0.450, 0.070, 0.010], RUFF)
+            },
+            Self::Hawk => Look {
+                white: DARK,
+                ..look(0.585, 0.46, round, [0.230, 0.092, 0.030], [0.170, 0.062, 0.018], RUFF)
             },
             Self::Eagle => Look {
                 white: DARK,
@@ -1749,7 +1778,7 @@ impl AnimalEye {
     pub const fn is_cat(self) -> bool {
         matches!(
             self,
-            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::Leopard | Self::Bobcat | Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper | Self::Lynx
+            Self::Puma | Self::Lion | Self::Lioness | Self::Tiger | Self::WhiteTiger | Self::Leopard | Self::Bobcat | Self::HouseCat | Self::CatBlue | Self::CatGreen | Self::CatCopper | Self::Lynx
         )
     }
 

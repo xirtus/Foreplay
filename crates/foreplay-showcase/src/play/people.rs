@@ -9,7 +9,7 @@ use crate::mesh::{mat, Mesh, Vertex};
 use crate::workers;
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_anatomy::pose::{affine_mul, Affine};
-use foreplay_people::attire::Attire;
+use foreplay_people::attire::{Attire, Draw};
 use foreplay_people::{Cheeks, FaceMuscles, LooseGarment, Outfit, Person, Piece, PoseSpec};
 use foreplay_people::face::FACE_SHAPES;
 use foreplay_eris::inner::Feels;
@@ -20,7 +20,7 @@ use foreplay_persona::aging::CreaseTable;
 use foreplay_persona::face_space::FaceParams;
 use foreplay_persona::finished::{Finished, HairFall, LiveFace, Shape};
 use foreplay_persona::people_bridge::people_params;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Who the player is, by name in Persona's cast (newest set, `GENNY`).
@@ -65,6 +65,9 @@ pub struct GamePerson {
     clothes: Vec<(LooseGarment, Vec3)>,
     /// Real sewn clothes over bare skin, and the game time they were last moved at.
     attire: Option<(Attire, Option<f32>)>,
+    /// How far off they are looked at from, metres: their clothes need fewer triangles from afar.
+    pub from: f32,
+    coarse: Vec<CoarseCloth>,
     /// They wear something for a while (skates): new clothes for them have to wait.
     pub keeps_on: bool,
     /// What they feel now, for [`Self::live`] to show: `foreplay_eris`'s
@@ -140,6 +143,40 @@ impl Fitting {
         let source = self.person.mesh(&self.person.pose(&PoseSpec::rest()).ok()?).source;
         let indices = bare.triangles.chunks_exact(3).filter(|t| !t.iter().all(|i| under[source[*i as usize] as usize])).flatten().copied().collect();
         Some(Clothed { attire, coat: SkinCoat::new(&self.person, &bare.colours, self.looks.melanin), indices, outfit: self.person.outfit })
+    }
+}
+
+/// A piece of clothing for looking at from afar: a few of its own points, and triangles between them.
+struct CoarseCloth {
+    points: Vec<u32>,
+    /// Which of those stands for each point of the whole piece.
+    name: Vec<u32>,
+}
+
+impl CoarseCloth {
+    /// From this far off (m) it is worn, and what lies this close together (m) is one point: half
+    /// a dot of a full HD screen.
+    const FROM: f32 = 34.0;
+    const CELL: f32 = 0.018;
+
+    fn of(d: &Draw) -> Self {
+        // One point stands for all in its cell that look the same way: the two sides of a cloth stay apart.
+        let mut cells: HashMap<([i32; 3], [bool; 3], u8), u32> = HashMap::new();
+        let mut points = Vec::new();
+        let name = (0..d.at.len()).map(|i| {
+            let cell = (d.at[i] / Self::CELL).floor().as_ivec3().to_array();
+            *cells.entry((cell, d.normals[i].to_array().map(|x| x > 0.0), d.shiny[i])).or_insert_with(|| {
+                points.push(i as u32);
+                points.len() as u32 - 1
+            })
+        }).collect();
+        Self { points, name }
+    }
+
+    /// Its triangles in this pose: which of them lie hidden changes as somebody moves.
+    fn indices(&self, d: &Draw) -> Vec<u32> {
+        let thin = d.tris.iter().map(|t| t.map(|i| self.name[i as usize]));
+        thin.filter(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]).flatten().collect()
     }
 }
 
@@ -239,7 +276,7 @@ impl GamePerson {
         let parts = done.live_face(&person, looks);
         let heart = Heart::new(person.recipe.seed).with(Manner::own(person.recipe.seed));
         let cheeks = Cheeks::new(&person);
-        Some(Self { now: None, attire: None, keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        Some(Self { now: None, attire: None, from: 0.0, coarse: Vec::new(), keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// Shows this person's wrinkles, in place `who` of the renderer
@@ -322,6 +359,7 @@ impl GamePerson {
     pub fn change_into(&mut self, c: Clothed) -> Option<Clothed> {
         let outfit = self.person.outfit;
         self.person.set_outfit(c.outfit);
+        self.coarse.clear();
         let attire = self.attire.replace((c.attire, None));
         let coat = std::mem::replace(&mut self.coat, c.coat);
         let indices = std::mem::replace(&mut self.indices, c.indices);
@@ -355,14 +393,25 @@ impl GamePerson {
             // Not seen for a while: at rest.
             attire.step(&laid.mats, &mut laid.skin, if dt > 0.25 { 0.0 } else { dt });
         }
+        let mut coarse = std::mem::take(&mut self.coarse);
         let clothes = || {
             let Some((attire, _)) = &self.attire else { return Vec::new() };
-            attire.draws().iter().map(|d| {
-                let vertices = (0..d.at.len()).map(|i| vertex(d.at[i], d.normals[i], d.colours[i].into(), if d.shiny[i] == 1 { mat::GLOSS_PAINT } else { mat::FABRIC })).collect();
-                DynDraw { skin: None, mesh: Arc::new(Mesh { vertices, indices: d.tris.as_flattened().to_vec() }), model }
+            let draws = attire.draws();
+            let afar = self.from > CoarseCloth::FROM && !*super::drive::parts::WHOLE;
+            if afar && coarse.len() != draws.len() {
+                coarse = draws.iter().map(CoarseCloth::of).collect();
+            }
+            draws.iter().enumerate().map(|(k, d)| {
+                let point = |i: usize| vertex(d.at[i], d.normals[i], d.colours[i].into(), if d.shiny[i] == 1 { mat::GLOSS_PAINT } else { mat::FABRIC });
+                let mesh = match coarse.get(k).filter(|c| afar && c.name.len() == d.at.len()) {
+                    Some(c) => Mesh { vertices: c.points.iter().map(|i| point(*i as usize)).collect(), indices: c.indices(d) },
+                    None => Mesh { vertices: (0..d.at.len()).map(point).collect(), indices: d.tris.as_flattened().to_vec() },
+                };
+                DynDraw { skin: None, mesh: Arc::new(mesh), model }
             }).collect()
         };
         let (mut out, body) = workers::both(clothes, || self.draws(&laid.skin, laid.skull, laid.turn, model));
+        self.coarse = coarse;
         out.extend(body);
         out
     }

@@ -436,6 +436,7 @@ pub static GOLDEN: Kind = Kind {
         arm: 408.0,
         lance: 0.45,
         small: 0.52,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[
@@ -514,7 +515,7 @@ pub static GOLDEN: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 425.0,
-        boots: true,
+        boots: 1.0,
     },
     paint,
     manner: Manner {

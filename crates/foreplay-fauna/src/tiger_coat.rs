@@ -11,7 +11,7 @@ use crate::wild_coat::{Place, blend};
 use bevy_math::{Vec3, vec3};
 
 #[rustfmt::skip]
-static STRIPES: [Stroke; 54] = [
+static STRIPES: [Stroke; 55] = [
     // Forehead, round the eye, cheek and pads.
     (1.5, &[[44.5, -199.6, 209.0], [29.2, -197.6, 211.8], [5.0, -190.7, 211.9], [0.8, -189.3, 211.5]]),
     (2.4, &[[51.1, -189.5, 202.7], [40.3, -186.7, 205.5], [30.1, -184.0, 206.8], [13.1, -181.8, 207.9]]),
@@ -61,7 +61,9 @@ static STRIPES: [Stroke; 54] = [
     (3.0, &[[6.0, -224.0, 233.0], [30.0, -217.0, 228.0], [66.0, -205.0, 203.0]]),
     (3.2, &[[4.0, -250.0, 230.0], [32.0, -242.0, 226.0], [70.0, -226.0, 200.0]]),
     (3.0, &[[5.0, -276.0, 216.0], [36.0, -268.0, 214.0], [76.0, -248.0, 192.0]]),
-    (5.4, &[[112.0, -246.0, 150.0], [132.0, -258.0, 100.0], [134.0, -246.0, 40.0], [122.0, -220.0, -10.0]]),
+    // The long one from the front of the ear down to the jaw, off a side photograph.
+    (6.0, &[[103.0, -194.0, 172.0], [120.0, -210.0, 118.0], [128.0, -214.0, 60.0], [119.0, -196.0, 8.0]]),
+    (7.0, &[[112.0, -246.0, 150.0], [132.0, -258.0, 100.0], [134.0, -246.0, 40.0], [122.0, -220.0, -10.0]]),
     (4.6, &[[116.0, -186.0, 18.0], [106.0, -172.0, -16.0], [86.0, -160.0, -36.0]]),
     (4.0, &[[104.0, -214.0, -10.0], [92.0, -204.0, -40.0], [66.0, -190.0, -60.0]]),
     (3.4, &[[119.0, -178.0, 54.0], [113.0, -169.0, 22.0], [99.0, -151.0, -4.0]]),
@@ -76,7 +78,8 @@ impl Skin {
     pub(crate) fn tiger_head(&self, p: &Place, own: Vec3) -> Spot {
         let m = mask::as_lion(mask::TIGER, own);
         let m = vec3(m.x.max(0.0), m.y, m.z);
-        let nose = match self.lion_nose(p, m, vec3(0.300, 0.080, 0.052), 0.10) {
+        let leather = if self.pale { vec3(0.390, 0.200, 0.170) } else { vec3(0.300, 0.080, 0.052) };
+        let nose = match self.lion_nose(p, m, leather, 0.10) {
             Ok(nose) if p.on == bone::HEAD => return nose,
             Ok(_) => -9.0,
             Err(far) => far,
@@ -84,7 +87,11 @@ impl Skin {
         let fine = noise(own / 4.8, self.seed + 1);
         let some = noise(own / 13.0, self.seed + 2);
         let ragged = p.w * 2.0 + some * 3.0;
-        let orange = vec3(0.590, 0.262, 0.074).lerp(vec3(0.480, 0.270, 0.120), self.tint);
+        let (orange, ink) = if self.pale {
+            (vec3(0.660, 0.595, 0.505).lerp(vec3(0.600, 0.520, 0.425), self.tint), vec3(0.060, 0.039, 0.028))
+        } else {
+            (vec3(0.590, 0.262, 0.074).lerp(vec3(0.480, 0.270, 0.120), self.tint), BLACK * 1.3)
+        };
         let white = WHITE * 1.18;
         let mut c = orange * (1.0 + 0.4 * p.mottle + 0.12 * fine + 0.30 * self.tufts(m, 3.2, 12.0, 21));
         let edge = m.x / 110.0 + 0.10 * smooth(-150.0, -230.0, m.y);
@@ -94,7 +101,7 @@ impl Skin {
         // Rust brown down the bridge, greyer over the nose.
         let bridge = smooth(48.0, 34.0, m.x + ragged) * smooth(-150.0, -120.0, m.y) * smooth(50.0, 64.0, m.z);
         let ash = smooth(-80.0, -30.0, m.y + 4.0 * some);
-        let rust = vec3(0.370, 0.165, 0.055).lerp(vec3(0.255, 0.150, 0.085), ash);
+        let rust = if self.pale { vec3(0.560, 0.490, 0.415) } else { vec3(0.370, 0.165, 0.055).lerp(vec3(0.255, 0.150, 0.085), ash) };
         blend(&mut c, rust * (1.0 + 0.35 * fine), bridge * 0.50);
 
         // White over the eyes, up to the brow, and in a band under them.
@@ -123,17 +130,19 @@ impl Skin {
         let then = mask::before(mask::TIGER, own);
         let slant = vec3(across.abs(), then.y, then.z) + side * 2.6 * vec3(0.0, noise(own / 26.0, self.seed + 13), noise(own / 26.0, self.seed + 14));
         let stripe = smooth(-0.8, 0.9, STROKES.inside(slant, wobble - 1.6 * pads * smooth(56.0, 38.0, m.z))) * smooth(-2.0, 2.0, own.y + 400.0) * 0.96;
-        blend(&mut c, BLACK * 1.3, stripe);
+        blend(&mut c, ink, stripe);
         let tear = near(vec3(m.x, 0.0, m.z), &[[43.0, 0.0, 114.0], [40.0, 0.0, 102.0], [41.0, 0.0, 88.0]]);
         blend(&mut c, BLACK * 1.6, smooth(7.0, 2.0, tear + 0.6 * ragged) * smooth(90.0, 108.0, m.z) * 0.50);
 
         // White below, black at the corner of the mouth.
         let chin = smooth(12.0, 0.0, m.x - 47.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
         blend(&mut c, white, chin.max(smooth(-14.0, -30.0, m.z + ragged) * smooth(-260.0, -200.0, m.y) * (0.8 - 0.35 * smooth(44.0, 54.0, m.x)) * (1.0 - stripe)));
+        // The cheek behind the corner of the mouth and along the jaw is white too.
+        blend(&mut c, white, smooth(34.0, 12.0, m.z + ragged) * smooth(-58.0, -78.0, m.y) * smooth(-330.0, -270.0, m.y) * (1.0 - stripe) * 0.92);
         let corner = near(vec3(own.x, 0.0, own.z), &[[37.0, 0.0, -6.0], [43.0, 0.0, -13.0]]) + 9.0 * smooth(-80.0, -96.0, own.y);
         blend(&mut c, BLACK * 1.2, smooth(5.5, 3.0, corner + 0.9 * ragged) * 0.92);
         blend(&mut c, BLACK * 1.5, crate::lion_coat::chin_dust(crate::cat_coat::Cat::Tiger, m, p.w) * 0.40);
-        c *= 1.0 - 0.62 * crate::lion_coat::chin_fold(m, 47.0);
+        c *= 1.0 - 0.40 * crate::lion_coat::chin_fold(m, 47.0);
         hair += chin * (3.0 + 11.0 * smooth(-22.0, -48.0, m.z));
 
         let [lips, groove, under] = crate::lion_coat::mouth(crate::cat_coat::Cat::Tiger, m, p.w, nose, 52.0);
@@ -147,5 +156,29 @@ impl Skin {
             hair: hair * 0.001 / 1.38,
             rough: 0.62 + 0.38 * groove.max(lips).max(smooth(-9.0, -3.0, nose)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Plan;
+    use crate::flesh::field;
+
+    /// A white tiger is any other tiger without the yellow and red pigment.
+    #[test]
+    fn a_white_tiger_differs_in_colour_alone() {
+        let (tiger, white) = (Plan::tiger(3), Plan::white_tiger(3));
+        let mut warm = [0.0_f32; 2];
+        for i in 0..400_u16 {
+            let at = tiger.eyes[0] * (0.7 + 0.002 * f32::from(i));
+            assert_eq!(field(&tiger.flesh, at), field(&white.flesh, at), "their bodies are the same");
+        }
+        for v in &tiger.grow(0.03).vertices {
+            for (warm, plan) in warm.iter_mut().zip([&tiger, &white]) {
+                let c = plan.skin.at(v.pos, v.normal, usize::from(v.bones[0]), &plan.bones).colour;
+                *warm = warm.max(c.x - c.z);
+            }
+        }
+        assert!(warm[0] > 0.35 && warm[1] < 0.25, "orange {} and cream {}", warm[0], warm[1]);
     }
 }

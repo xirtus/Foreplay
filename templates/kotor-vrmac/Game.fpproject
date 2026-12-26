@@ -1,0 +1,26 @@
+{
+  "engine": "foreplay",
+  "file_version": 1,
+  "name": "Kotor",
+  "launch": {
+    "level": "kotor-vrmac",
+    "spawn": "driver",
+    "width": 1600,
+    "height": 900,
+    "frame_budget_ms": 16.67
+  },
+  "plugins": [
+    "atmosphere-weather",
+    "avatar-locomotion",
+    "causal-fields",
+    "first-person",
+    "hero-character",
+    "island-renderer",
+    "nanite-meshlets",
+    "neptune",
+    "oxide-mst",
+    "play-runtime",
+    "surfaces",
+    "vehicles"
+  ]
+}

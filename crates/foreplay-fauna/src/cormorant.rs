@@ -446,6 +446,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
         arm: 185.0,
         lance: 0.15,
         small: 1.0,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[
@@ -524,7 +525,7 @@ pub static DOUBLE_CRESTED: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 480.0,
-        boots: false,
+        boots: 0.0,
     },
     paint,
     manner: Manner {

@@ -12,7 +12,7 @@ use crate::beast::{self, Beast};
 use crate::scene::{self, FAT, HIDE, LINING, MEAT, cloud};
 use crate::trace::{Corner, Lens, Rng, Tri};
 use crate::{save, smooth};
-use bevy_math::{IVec2, Quat, Vec2, Vec3, ivec2, vec2, vec3};
+use bevy_math::{IVec2, Quat, Vec2, Vec3, ivec2, vec2, vec3, IVec3, ivec3};
 use foreplay_fauna::unlace::{self, Bite, Guts, Opening, Place};
 use foreplay_fauna::{Body, Intent, Part, Plan, Pose, Walker, bone};
 use foreplay_rive::{Blood, Hold, Rive, Sheet, Stuff};
@@ -22,11 +22,11 @@ use std::f32::consts::PI;
 const STEPS: usize = 240;
 const FPS: usize = 24;
 /// Metres: the net, how far it goes, and how far of it can move.
-const WIDE: f32 = 0.46;
-const MOVES: f32 = 0.23;
+pub const WIDE: f32 = 0.46;
+pub const MOVES: f32 = 0.23;
 
 /// `NET=0.008` is coarser and quicker.
-fn cell() -> f32 {
+pub fn cell() -> f32 {
     static CELL: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     *CELL.get_or_init(|| std::env::var("NET").map_or(0.006, |s| s.parse().expect("metres")))
 }
@@ -612,7 +612,7 @@ struct Stands {
 }
 
 /// The zebra's own skin and coat on the patch.
-struct Coat {
+pub struct Coat {
     /// Colour, roughness and length of hair at each place of the whole net.
     skin: Vec<(Vec3, Vec2)>,
     hairs: Vec<Tri>,
@@ -633,12 +633,14 @@ fn lies(s: &Sheet, normals: &[Vec3], face: u32, on: Vec3) -> (Vec3, [Vec3; 3]) {
 
 impl Coat {
     /// Takes the patch out of `coat`, whose first triangles are the faces of the skin.
-    fn new(coat: &mut Vec<Tri>, skin: usize, lying: &Lying, sheet: &Sheet) -> Self {
+    pub fn new(coat: &mut Vec<Tri>, skin: usize, lying: &Lying, sheet: &Sheet) -> Self {
         let own: Vec<(Vec3, Vec2)> = sheet
             .rest
             .iter()
             .map(|r| {
-                let (k, s, _) = lying.over(r.2).expect("skin");
+                // Behind a fold the net sees no skin: the nearest will do.
+                let near = || (1..40).find_map(|i| lying.over(r.2 * (1.0 - 0.02 * i as f32)));
+                let (k, s, _) = lying.over(r.2).or_else(near).expect("skin");
                 let c = coat[k].c;
                 (c[0].colour * s.x + c[1].colour * s.y + c[2].colour * s.z, c[0].uv * s.x + c[1].uv * s.y + c[2].uv * s.z)
             })
@@ -662,7 +664,6 @@ impl Coat {
                 (s.min_element() >= -1e-3).then_some((f, s))
             })
         };
-        let rest = sheet.rest.iter().map(|r| r.1).collect::<Vec<_>>();
         let whole = |p: Vec3, over: f32| {
             let on = lying.on(p);
             let (f, s) = find(on.truncate())?;
@@ -670,6 +671,61 @@ impl Coat {
             let q = t[0] * s.x + t[1] * s.y + t[2] * s.z;
             (q.distance(p) < over).then_some((f, s))
         };
+        Self::take(coat, skin, sheet, own, whole)
+    }
+
+    /// The same on a patch that may fold: whatever lies nearest in space.
+    pub fn close(coat: &mut Vec<Tri>, skin: usize, sheet: &Sheet) -> Self {
+        const SIDE: f32 = 0.012;
+        let cell = |p: Vec3| (p / SIDE).floor().as_ivec3();
+        /// The shares of the corners `t` at the place of it nearest to `p`, and that place.
+        fn on(t: [Vec3; 3], p: Vec3) -> (Vec3, Vec3) {
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            let all = n.length_squared().max(1e-16);
+            let part = |a: Vec3, b: Vec3| (a - p).cross(b - p).dot(n) / all;
+            let s = vec3(part(t[1], t[2]), part(t[2], t[0]), part(t[0], t[1])).max(Vec3::ZERO);
+            let s = s / s.element_sum().max(1e-9);
+            (s, t[0] * s.x + t[1] * s.y + t[2] * s.z)
+        }
+        let grid = |all: &mut dyn Iterator<Item = [Vec3; 3]>, more: f32| {
+            let mut cells: HashMap<IVec3, Vec<u32>> = HashMap::new();
+            for (f, p) in all.enumerate() {
+                let (low, high) = (cell(p[0].min(p[1]).min(p[2]) - more), cell(p[0].max(p[1]).max(p[2]) + more));
+                for x in low.x..=high.x {
+                    for y in low.y..=high.y {
+                        for z in low.z..=high.z {
+                            cells.entry(ivec3(x, y, z)).or_default().push(f as u32);
+                        }
+                    }
+                }
+            }
+            cells
+        };
+        let net = |f: u32| sheet.faces[f as usize].map(|i| sheet.rest[i as usize].0);
+        let cells = grid(&mut (0..sheet.faces.len() as u32).map(net), 0.006);
+        let nearest = |p: Vec3, among: &[u32], of: &dyn Fn(u32) -> [Vec3; 3]| {
+            let all = among.iter().map(|&f| (f, on(of(f), p)));
+            all.map(|(f, (s, q))| (f, s, q.distance(p))).min_by(|a, b| a.2.total_cmp(&b.2))
+        };
+        let whole = |p: Vec3, over: f32| nearest(p, cells.get(&cell(p))?, &net).filter(|n| n.2 < over).map(|n| (n.0, n.1));
+        let own = {
+            // Only faces of the skin that touch the patch.
+            let near: Vec<u32> = (0..skin as u32).filter(|&k| coat[k as usize].c.iter().any(|c| cells.contains_key(&cell(c.p)))).collect();
+            let drawn = |i: u32| coat[near[i as usize] as usize].c.map(|c| c.p);
+            let mine = grid(&mut (0..near.len() as u32).map(drawn), 0.006);
+            let all: Vec<u32> = (0..near.len() as u32).collect();
+            let look = |r: &(Vec3, Vec3, Vec2)| {
+                let (k, s, _) = nearest(r.0, mine.get(&cell(r.0)).unwrap_or(&all), &drawn).expect("skin");
+                let c = coat[near[k as usize] as usize].c;
+                (c[0].colour * s.x + c[1].colour * s.y + c[2].colour * s.z, c[0].uv * s.x + c[1].uv * s.y + c[2].uv * s.z)
+            };
+            sheet.rest.iter().map(look).collect()
+        };
+        Self::take(coat, skin, sheet, own, whole)
+    }
+
+    fn take(coat: &mut Vec<Tri>, skin: usize, sheet: &Sheet, own: Vec<(Vec3, Vec2)>, whole: impl Fn(Vec3, f32) -> Option<(u32, Vec3)>) -> Self {
+        let rest = sheet.rest.iter().map(|r| r.1).collect::<Vec<_>>();
         let (mut left, mut hairs, mut stands) = (Vec::with_capacity(coat.len()), Vec::new(), Vec::<Stands>::new());
         let (mut last, mut mine) = (Vec3::ZERO, None);
         for (k, t) in coat.drain(..).enumerate() {
@@ -758,12 +814,11 @@ fn under_colour(on: Vec2) -> Vec3 {
 }
 
 /// All of the patch in one picture.
-fn patch(shot: &Shot, coat: Option<&Coat>, frame: [Vec3; 3]) -> Vec<Tri> {
+pub fn patch(r: &Rive, blood: &Blood, coat: Option<&Coat>, frame: [Vec3; 3]) -> Vec<Tri> {
     let mut all = Vec::new();
-    let r = &shot.rive;
     let mut rng = Rng(11);
     for (k, s) in r.sheets.iter().enumerate() {
-        let wet = Wet::new(&shot.blood, s, k);
+        let wet = Wet::new(blood, s, k);
         let n = s.normals();
         let thick = s.stuff.thick;
         let open = s.open();
@@ -898,16 +953,16 @@ fn patch(shot: &Shot, coat: Option<&Coat>, frame: [Vec3; 3]) -> Vec<Tri> {
         }
     }
     // The white web, drawn out between skin and flesh where it still holds.
-    let (skin, wall) = (&r.sheets[0], &r.sheets[1]);
+    let skin = &r.sheets[0];
     let n = skin.normals();
-    for i in 0..skin.at.len() {
+    for i in (0..skin.at.len()).filter(|_| r.sheets.len() > 1) {
         let on = skin.rest[skin.root[i] as usize].2;
         if !skin.tied[i] || skin.fast[i] {
             continue;
         }
         let from = skin.at[i] - n[i] * skin.stuff.thick;
         let j = r.under(0, skin.root[i]);
-        let to = wall.at[j as usize];
+        let to = r.sheets[1].at[j as usize];
         let gap = from.distance(to) - 0.0025;
         if gap < 0.003 {
             continue;
@@ -919,12 +974,17 @@ fn patch(shot: &Shot, coat: Option<&Coat>, frame: [Vec3; 3]) -> Vec<Tri> {
         }
     }
     if let Some(coat) = coat {
-        let wet = Wet::new(&shot.blood, &r.sheets[0], 0);
+        let wet = Wet::new(blood, &r.sheets[0], 0);
         let s = &r.sheets[0];
         let n = s.normals();
         let [_, up, along] = frame;
         let side = up.cross(along);
         for (h, was) in coat.stands.iter().zip(&coat.frames) {
+            // What is eaten has shrunk to a point; its hairs are gone with it.
+            let [a, b, c] = s.faces[h.face as usize].map(|i| s.at[i as usize]);
+            if a == b && b == c {
+                continue;
+            }
             let now = lies(s, &n, h.face, h.on);
             let t = s.faces[h.face as usize].map(own_of(s));
             let on = t[0] * h.on.x + t[1] * h.on.y + t[2] * h.on.z;
@@ -948,7 +1008,7 @@ fn patch(shot: &Shot, coat: Option<&Coat>, frame: [Vec3; 3]) -> Vec<Tri> {
             }
         }
     }
-    for d in &shot.blood.drops {
+    for d in &blood.drops {
         drop(&mut all, d);
     }
     all
@@ -959,7 +1019,7 @@ fn own_of(s: &Sheet) -> impl Fn(u32) -> Vec2 + '_ {
 }
 
 /// A thread from one place to another, sagging.
-fn thread(all: &mut Vec<Tri>, a: Vec3, b: Vec3, sag: Vec3, half: f32, colour: Vec3, kind: u16) {
+pub fn thread(all: &mut Vec<Tri>, a: Vec3, b: Vec3, sag: Vec3, half: f32, colour: Vec3, kind: u16) {
     let way = (b - a).normalize_or(Vec3::Y);
     let x = way.any_orthonormal_vector();
     let y = way.cross(x);
@@ -1113,7 +1173,7 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize, hauls: bool) {
             let runs = cloud(vec3(q.x * 34.0, q.y * 7.0, q.z * 20.0)) + 0.5 * cloud(q * 80.0) + 0.3 * cloud(q * 210.0);
             c.colour = bloody(c.colour, 4.0e-6 + 5.0e-5 * smooth(0.55 - 0.75 * much, 1.0 - 0.75 * much, runs));
         }
-        vec![cat, hind, patch(shot, Some(&own), frame), inner]
+        vec![cat, hind, patch(&shot.rive, &shot.blood, Some(&own), frame), inner]
     };
     if asked[2] == 1 {
         // What never moves is drawn once, with more light.

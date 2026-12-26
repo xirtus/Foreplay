@@ -90,13 +90,13 @@ pub(crate) const PUMA: Face = Face {
     nose: [[0.0, 5.9, 42.5], [0.0, 7.5, 17.7]],
     wing: [20.3, -5.4, 28.2],
     iris: [34.4, -79.0, 74.7],
-    lip: [0.0, 1.2, 2.3],
-    corner: [25.1, -42.6, -3.4],
-    chin: [0.0, -4.3, -22.3],
-    crown: [0.0, -133.7, 128.3],
+    lip: [0.0, 1.2, 9.0],
+    corner: [25.1, -42.6, 3.0],
+    chin: [0.0, -4.3, -17.0],
+    crown: [0.0, -133.7, 133.0],
     pad: [38.2, -19.8, 14.7],
     cheek: [68.4, -117.3, 47.3],
-    ear: [[65.0, -196.6, 81.4], [85.7, -215.5, 178.8]],
+    ear: [[64.0, -196.6, 86.0], [83.5, -215.5, 184.0]],
     cup: [0.30, 0.40],
     ball: 13.9,
 };
@@ -596,13 +596,26 @@ impl Plan {
 
     /// A tiger.
     pub fn tiger(seed: u64) -> Self {
+        Self::tiger_with(seed, AnimalEye::Tiger)
+    }
+
+    /// A white tiger: a Bengal tiger that makes no yellow and red pigment, so
+    /// that its coat is cream, its stripes are dark brown, its eyes blue and
+    /// its nose is pink. Its body is that of any other tiger.
+    pub fn white_tiger(seed: u64) -> Self {
+        let mut plan = Self::tiger_with(seed, AnimalEye::WhiteTiger);
+        plan.skin.pale = true;
+        plan
+    }
+
+    fn tiger_with(seed: u64, sight: AnimalEye) -> Self {
         let build = TIGER_BUILD;
         Self::cat(
             seed,
             &Kind {
                 name: "tiger",
                 who: Cat::Tiger,
-                sight: AnimalEye::Tiger,
+                sight,
                 face: TIGER,
                 build,
                 bare: Some(crate::lion_body::TIGER),

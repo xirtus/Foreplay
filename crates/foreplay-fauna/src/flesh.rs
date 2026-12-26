@@ -51,10 +51,15 @@ pub struct Body {
     pub muscles: Vec<Muscle>,
     /// Which muscles lie under each vertex of the skin.
     pub(crate) under: Vec<Column>,
+    /// Where each lock grows: the corners of its triangle, and the share of each.
+    pub(crate) roots: Vec<([u32; 3], [f32; 3])>,
     /// The jaw, and how far each vertex of the skin stands up in folds with it wide open.
     pub(crate) folds: Option<(usize, Vec<f32>)>,
     /// The eyes, to draw with `foreplay_eyes`.
     pub eyes: Vec<Eyeball>,
+    /// The lower half of a bill, for [`Body::with_face`]: its vertices with how
+    /// far each goes with it, and where it hinges.
+    pub(crate) bill: Option<(Vec<(u32, f32)>, Vec3)>,
 }
 
 fn smin(a: f32, b: f32, k: f32) -> f32 {
@@ -64,6 +69,11 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
 
 impl Flesh {
     pub(crate) fn distance(&self, p: Vec3) -> f32 {
+        self.widening(p, self.wide)
+    }
+
+    /// The same of a part that starts out as wide as `from`.
+    fn widening(&self, p: Vec3, from: f32) -> f32 {
         if self.wide < 0.0 {
             return self.masked(p);
         }
@@ -77,9 +87,10 @@ impl Flesh {
         let t = ((x + away * s / (1.0 - s * s).sqrt()) / long).clamp(0.0, 1.0);
         let r = self.ra + (self.rb - self.ra) * t;
         let v = p - (self.a + ab * t);
-        let round = vec3(v.x / self.wide, v.y, v.z).length();
+        let wide = from + (self.wide - from) * t;
+        let round = vec3(v.x / wide, v.y, v.z).length();
         if round < 1e-6 {
-            return -r * self.wide.min(1.0);
+            return -r * wide.min(1.0);
         }
         (round - r) * (v.length() / round)
     }
@@ -151,7 +162,18 @@ impl<'a> Over<'a> {
 pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
     let (mut d, mut last) = (None::<Over>, None::<(&Flesh, Over, f32)>);
     for f in flesh {
-        let (mut own, mut soft) = (Over::of(f, p), f.soft.abs());
+        // Short pieces of one curve widen and harden along it. Each the same from
+        // end to end, they would stand on each other in steps.
+        let (from, first) = match last {
+            Some((was, ..)) if f.flush && f.soft < 0.0 && was.b == f.a && was.wide > 0.0 && f.wide > 0.0 => {
+                let own = smooth(0.035, 0.050, f.a.distance(f.b));
+                (was.wide + (f.wide - was.wide) * own, was.soft.abs() + (f.soft.abs() - was.soft.abs()) * own)
+            }
+            _ => (f.wide, f.soft.abs()),
+        };
+        let along = ((p - f.a).dot(f.b - f.a) / f.a.distance_squared(f.b).max(1e-10)).clamp(0.0, 1.0);
+        let mut own = Over { far: f.widening(p, from), ..Over::of(f, p) };
+        let mut soft = first + (f.soft.abs() - first) * along;
         // One that goes on where the last one ends is one part with it. Melted
         // into it like any other, it would swell where they meet, and a back
         // would run in waves.
@@ -173,6 +195,75 @@ pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
         d = Some(d.map_or(own, |d| d.melt(own, soft, p)));
     }
     d.map_or(1.0, |d| d.far.min(1.0))
+}
+
+/// [`field`] around one place, asked many times: parts too far off to change the answer there are
+/// left out of it. The answer is the same, but for the last bit now and then.
+pub(crate) struct Around<'a> {
+    all: &'a [Flesh],
+    near: Vec<Flesh>,
+    middle: Vec3,
+    wide: f32,
+    outside: f32,
+    /// Who is asked about other places, if not everybody.
+    larger: Option<&'a Around<'a>>,
+}
+
+impl<'a> Around<'a> {
+    /// For places up to `wide` from the `middle` and `outside` the skin; for others everybody is asked.
+    pub fn new(all: &'a [Flesh], middle: Vec3, wide: f32, outside: f32) -> Self {
+        // No part is nearer than this to the middle. A head traced from pictures is not round: it always counts.
+        let least = |f: &Flesh| {
+            let ab = f.b - f.a;
+            let t = ((middle - f.a).dot(ab) / ab.length_squared().max(1e-10)).clamp(0.0, 1.0);
+            if f.wide < 0.0 { f32::MIN } else { middle.distance(f.a + ab * t) - f.span() - wide - outside }
+        };
+        let gaps: Vec<f32> = all.iter().map(least).collect();
+        // As far as two parts can feel each other, with others in between.
+        let soft = |parts: &[Flesh]| parts.iter().map(|f| f.soft.abs()).fold(TURN, f32::max);
+        let between = all.iter().zip(&gaps).filter(|(_, gap)| **gap < 0.10).map(|(f, _)| f.soft.abs()).fold(TURN, f32::max);
+        let mut near = Vec::new();
+        let mut from = 0;
+        while from < all.len() {
+            // What is one part stays one, from its first close piece to its last.
+            let mut to = from + 1;
+            while to < all.len() && all[to].soft < 0.0 && all[to - 1].b == all[to].a {
+                to += 1;
+            }
+            let part = &all[from..to];
+            let reach = 0.03 + soft(part) + 2.0 * between;
+            let close = |gap: &f32| *gap < reach;
+            if let (Some(first), Some(last)) = (gaps[from..to].iter().position(close), gaps[from..to].iter().rposition(close)) {
+                near.extend_from_slice(&part[first..=last]);
+            }
+            from = to;
+        }
+        Self { all, near, middle, wide, outside, larger: None }
+    }
+
+    /// The same for a smaller place inside this one.
+    pub fn closer<'b>(&'b self, middle: Vec3, wide: f32) -> Around<'b> {
+        let inside = middle.distance(self.middle) + wide <= self.wide;
+        Around::new(if inside { &self.near } else { self.all }, middle, wide, self.outside).within(self)
+    }
+
+    fn within(self, larger: &'a Self) -> Self {
+        Self { larger: Some(larger), ..self }
+    }
+
+    pub fn field(&self, p: Vec3) -> f32 {
+        if p.distance_squared(self.middle) <= self.wide * self.wide {
+            let d = field(&self.near, p);
+            if d <= self.outside {
+                return d;
+            }
+        }
+        self.larger.map_or_else(|| field(self.all, p), |l| l.field(p))
+    }
+
+    pub fn slope(&self, p: Vec3) -> Vec3 {
+        steepest(p, |p| self.field(p))
+    }
 }
 
 /// Over how much of a difference in distance the way out turns, at least, in metres.
@@ -202,11 +293,36 @@ pub(crate) fn steepest(p: Vec3, f: impl Fn(Vec3) -> f32) -> Vec3 {
     vec3(d(Vec3::X), d(Vec3::Y), d(Vec3::Z)) / (2.0 * e)
 }
 
-/// `f` of every number below `count`, in order, worked out on all cores.
+thread_local! {
+    static HANDS: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
+/// `f`, with whatever it grows on this thread worked out on at most `hands` cores, so that a game
+/// can run beside it.
+pub fn on_cores<T>(hands: usize, f: impl FnOnce() -> T) -> T {
+    struct Back(usize);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            HANDS.set(self.0);
+        }
+    }
+    let _back = Back(HANDS.replace(hands.max(1)));
+    f()
+}
+
+/// How many cores to work on.
+pub(crate) fn hands() -> usize {
+    std::thread::available_parallelism()
+        .map_or(4, usize::from)
+        .min(HANDS.get())
+}
+
+/// `f` of every number below `count`, in order, worked out on [`hands`] cores.
 pub(crate) fn each<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let hands = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(count.max(1));
+    let hands = hands().min(count.max(1));
+    if hands == 1 {
+        return (0..count).map(f).collect();
+    }
     let next = std::sync::atomic::AtomicUsize::new(0);
     // Small shares, as some take far longer than others.
     let share = (count / (hands * 8)).max(1);
@@ -1432,6 +1548,36 @@ impl Body {
         }
     }
 
+    /// Only the skin where `inside` says so, without hair or eyes. It moves as the whole does.
+    pub(crate) fn part(&self, inside: impl Fn(Vec3) -> bool) -> Self {
+        let skin = self.locks.iter().map(|l| l.start as usize).min().unwrap_or(self.vertices.len());
+        let mut new = vec![u32::MAX; skin];
+        let mut part = Self {
+            rest: self.rest.clone(),
+            muscles: self.muscles.clone(),
+            folds: self.folds.as_ref().map(|f| (f.0, Vec::new())),
+            ..Self::default()
+        };
+        for t in self.indices.chunks(3) {
+            if t.iter().any(|&i| i as usize >= skin || !inside(self.vertices[i as usize].pos)) {
+                continue;
+            }
+            for &i in t {
+                let i = i as usize;
+                if new[i] == u32::MAX {
+                    new[i] = part.vertices.len() as u32;
+                    part.vertices.push(self.vertices[i]);
+                    part.under.extend(self.under.get(i).copied());
+                    if let (Some(to), Some(from)) = (&mut part.folds, &self.folds) {
+                        to.1.push(from.1.get(i).copied().unwrap_or(0.0));
+                    }
+                }
+                part.indices.push(new[i]);
+            }
+        }
+        part
+    }
+
     /// The same animal, bigger or smaller, as [`Plan::scale`] does it.
     pub fn scale(&mut self, k: f32) {
         for v in &mut self.vertices {
@@ -1488,19 +1634,63 @@ impl Body {
             let wide = crate::jaws::wide(pose.joints[bone::HEAD].0.angle_between(pose.joints[*jaw].0));
             by.iter_mut().zip(folds).for_each(|(b, f)| *b += f * wide);
         }
-        let mut at: Vec<Vec3> = all[..by.len()].iter().map(|v| v.0).collect();
+        let was: Vec<Vec3> = all[..by.len()].iter().map(|v| v.0).collect();
+        let mut at = was.clone();
         let mut normals: Vec<Vec3> = all[..by.len()].iter().map(|v| v.1).collect();
         swell(&mut at, &mut normals, &by, &self.indices);
         for ((v, p), n) in all.iter_mut().zip(at).zip(normals) {
             (v.0, v.1) = (p, n);
         }
+        self.carry(&was, &mut all);
         all
+    }
+
+    /// Takes every lock along, whole, with the skin it grows on, which was at
+    /// `was` before.
+    pub(crate) fn carry(&self, was: &[Vec3], all: &mut [(Vec3, Vec3, Vec3)]) {
+        let firsts = self.locks.iter().flat_map(|l| l.clone().step_by(7));
+        for (first, (t, w)) in firsts.zip(&self.roots) {
+            let by: Vec3 = t.iter().zip(w).filter_map(|(&i, w)| Some((all[i as usize].0 - *was.get(i as usize)?) * *w)).sum();
+            for v in &mut all[first as usize..first as usize + 7] {
+                v.0 += by;
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Leaving out what is far off changes nothing, on whatever animal.
+    #[test]
+    fn what_is_far_off_does_not_count() {
+        let cat = |b: &crate::breed::Dials| Plan::house_cat(b, 11);
+        let all = [Plan::deer(3), Plan::squirrel(3), Plan::fox(4), Plan::hare(7, 0.0), cat(&(&crate::house::SHORTHAIR).into())];
+        let (mut asked, mut left) = (0, 0);
+        for mut plan in all {
+            plan.scale(1.0 / plan.skin.size);
+            let flesh = &plan.flesh;
+            for i in 0..400_usize {
+                let f = &flesh[i * 7 % flesh.len()];
+                let middle = f.a.lerp(f.b, (i % 5) as f32 * 0.25) + Vec3::X * f.ra * (i % 3) as f32 * 0.5;
+                let wide = 0.03 + 0.02 * (i % 4) as f32;
+                let near = Around::new(flesh, middle, wide, 0.01 * (i % 5) as f32);
+                let closer = near.closer(middle + Vec3::Y * wide * 0.4, wide * 0.5);
+                left += flesh.len() - near.near.len();
+                asked += flesh.len();
+                for k in 0..40 {
+                    let (a, b) = (k as f32 * 2.4, 1.0 - k as f32 / 19.5);
+                    let round = vec3(a.cos(), a.sin(), 0.0) * (1.0 - b * b).max(0.0).sqrt() + Vec3::Z * b;
+                    let p = middle + round * wide * 1.1 * (k % 8) as f32 / 7.0;
+                    let whole = field(flesh, p);
+                    assert!((near.field(p) - whole).abs() < 1e-6, "{} at {p}", plan.name);
+                    assert!((closer.field(p) - whole).abs() < 1e-6, "{} close to {p}", plan.name);
+                }
+            }
+        }
+        assert!(left * 2 > asked, "only {left} of {asked} left out");
+    }
 
     /// Whatever the size of the cells, the skin closes over the borders of the
     /// blocks it is measured in.

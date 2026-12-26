@@ -30,6 +30,10 @@ mod hummingbird {
 mod hummingbird_inside;
 mod face;
 mod chase;
+#[path = "../carcass/bite.rs"]
+mod bite;
+#[path = "../carcass/haunch.rs"]
+mod haunch;
 #[path = "../carcass/hunt.rs"]
 mod hunt;
 mod layers;

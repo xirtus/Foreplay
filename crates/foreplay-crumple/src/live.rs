@@ -198,7 +198,7 @@ struct Metal {
 }
 
 /// Split the points of a mesh wherever it has a crease, and give each its normal.
-fn creased(points: &[Vec3], tris: &[[u32; 3]]) -> (Vec<Vec3>, Vec<Vec3>, Vec<[u32; 3]>) {
+pub(crate) fn creased(points: &[Vec3], tris: &[[u32; 3]]) -> (Vec<Vec3>, Vec<Vec3>, Vec<[u32; 3]>) {
     let flat: Vec<Vec3> = tris.iter().map(|t| {
         let c = t.map(|i| points[i as usize]);
         (c[1] - c[0]).cross(c[2] - c[0])

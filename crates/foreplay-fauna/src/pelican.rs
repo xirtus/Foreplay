@@ -434,6 +434,7 @@ pub static CALIFORNIAN: Kind = Kind {
         arm: 270.0,
         lance: 1.0,
         small: 1.0,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[
@@ -512,7 +513,7 @@ pub static CALIFORNIAN: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 440.0,
-        boots: false,
+        boots: 0.0,
     },
     paint,
     manner: Manner {
