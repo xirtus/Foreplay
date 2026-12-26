@@ -27,7 +27,7 @@ bytemuck = { workspace = true, optional = true }
 foreplay-eris = { path = "../foreplay-eris", optional = true }
 foreplay-eyes = { path = "../foreplay-eyes", optional = true }
 foreplay-fauna = { path = "../foreplay-fauna", optional = true }
-foreplay-matsynth = { package = "matsynth", git = "https://github.com/xirtus/Matsynth", rev = "e0191c1", optional = true }
+foreplay-matsynth = { workspace = true, optional = true }
 foreplay-motion = { path = "../foreplay-motion" }
 foreplay-ombre = { path = "../foreplay-ombre", optional = true }
 foreplay-people = { path = "../foreplay-people", optional = true }

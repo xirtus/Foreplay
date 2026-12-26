@@ -263,7 +263,7 @@ impl Bird {
         part: &str,
         rng: &mut Rng,
     ) -> Self {
-        let close = matches!(part, "head" | "face" | "eye" | "front");
+        let close = matches!(part, "head" | "face" | "eye" | "front" | "wink" | "doze" | "asleep");
         let whole = coat == 2;
         let flying = beat.is_some();
         let body = kind.trunk(flying);
@@ -401,6 +401,28 @@ impl Bird {
                 c.uv = vec2(u, v);
                 c
             });
+            let shut = match part {
+                "wink" => [0.60, 0.0, 0.13],
+                "doze" => [0.0, 0.55, 0.28],
+                "asleep" => [0.0, 1.0, 0.52],
+                _ => [0.0; 3],
+            };
+            for (lid, shut) in shut.into_iter().enumerate().filter(|s| s.1 > 0.0) {
+                let turn = kind.winked(n, lid, shut);
+                sheet(&mut tris, LID, 160, 200, |u, v| {
+                    let hinge = kind.hinge((at, n));
+                    let at_ = |u: f32, v: f32| hinge + turn * (kind.lidded((at, n), lid, u, v).0 - hinge);
+                    let e = 0.002;
+                    let p = at_(u, v);
+                    let out = (at_(u + e, v) - at_(u - e, v)).cross(at_(u, v + e) - at_(u, v - e));
+                    let out = out.normalize_or(n);
+                    let out = if out.dot(p - hinge) < 0.0 { -out } else { out };
+                    let mut c = corner(p, out, kind.lidded((at, n), lid, u, v).1);
+                    // The third one lets half of the light through.
+                    c.uv = vec2(u + if lid == 0 { 10.0 } else { 0.0 }, 0.1 + 0.9 * smooth(0.0, 0.03, v));
+                    c
+                });
+            }
         }
         let mut bird = Self {
             tris,
@@ -590,7 +612,7 @@ impl Bird {
     /// Both flippers, every scale of them.
     fn blades(&mut self, body: &Loft, part: &str, rng: &mut Rng) {
         let l = self.kind.blade(body);
-        if matches!(part, "face" | "eye" | "front" | "toes") {
+        if matches!(part, "face" | "eye" | "front" | "toes" | "wink" | "doze" | "asleep") {
             return;
         }
         let from = self.tris.len();
@@ -954,6 +976,12 @@ impl Bird {
                 )
             }
             LID => {
+                if c.uv.x > 9.0 {
+                    let q = c.p * 60.0;
+                    if noise(vec2(q.z, q.y)) + noise(vec2(q.y, q.z + 31.0)) > 0.94 {
+                        return None;
+                    }
+                }
                 let wet = smooth(0.24, 0.10, c.uv.y);
                 let fine = noise(vec2(c.uv.x * 420.0, c.uv.y * 9.0));
                 make(
@@ -1276,7 +1304,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
             0.6,
         ),
         "front" => (vec3(1.4, 0.55, 5.0) * face, head, 0.24, 0.8),
-        "eye" => (
+        "eye" | "wink" | "doze" | "asleep" => (
             vec3(5.0, 0.35, 0.8) * face,
             vec3(0.0, sight.x, sight.y + 0.7 * kind.open),
             9.5 * kind.open / (5.1 * face),
@@ -1389,7 +1417,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
         view,
         open: open * long / 500.0,
         focus: (to - eye).length()
-            - if matches!(part, "head" | "face" | "eye" | "front") {
+            - if matches!(part, "head" | "face" | "eye" | "front" | "wink" | "doze" | "asleep") {
                 0.6 * kind.open + 0.5 * kind.bill.wide[0][1]
             } else {
                 0.05 * long

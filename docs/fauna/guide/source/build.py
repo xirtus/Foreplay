@@ -101,6 +101,8 @@ STUDIES = [
  ("Elephant and hippo", "the footfalls and the speed of the largest walkers", P("10.1038/422493a", "Hutchinson et al. 2003") + "; " + P("10.7717/peerj.17675", "Hutchinson and Pringle 2024")),
  ("Nile crocodile", "heads of 322 wild ones", L("https://researchspace.ukzn.ac.za/handle/10413/13305", "Warner 2015, University of KwaZulu-Natal")),
  ("Dolphins, manatee, hammerhead", "beat and width of the tail; why a hammerhead swims on its side", P("10.1242/jeb.201.20.2867", "Fish 1998") + "; " + P("10.1242/jeb.02790", "Kojeszewski and Fish 2007") + "; " + P("10.1038/ncomms12289", "Payne et al. 2016")),
+ ("Birds' lids", "which lid moves when a bird blinks, pecks or sleeps", P("10.3390/ani13233656", "Morris and Parsons 2023")),
+ ("Birds' lids", "how long a blink takes, in grackles", P("10.1098/rsbl.2020.0786", "Yorzinski 2020")),
  ("Hen", "weight, chest, breast, shank and toe of village hens", P("10.14202/vetworld.2021.1665-1676", "Maharani et al. 2021")),
  ("Rooster", "weight, chest, shank, toe and wing of village cocks", P("10.14202/vetworld.2021.1665-1676", "Maharani et al. 2021")),
  ("Hummingbird, honey bee, pelican", "the stroke and the beat of the wing", P("10.1242/jeb.005686", "Tobalske et al. 2007") + "; " + P("10.1073/pnas.0506590102", "Altshuler et al. 2005") + "; " + P("10.1242/jeb.135.1.431", "Hainsworth 1988")),
