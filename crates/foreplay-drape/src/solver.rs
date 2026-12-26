@@ -275,6 +275,25 @@ impl Cloth {
         }
     }
 
+    /// As [`Self::hold`], but only on to the triangles of the body that `on` says,
+    /// and each point stays as far off as it hangs now: a trouser leg that is
+    /// hooked to the boot in it.
+    pub fn strap(&mut self, points: impl Iterator<Item = u32>, body: &Body, on: impl Fn(Vec3) -> bool) {
+        let tris: Vec<u32> = (0..body.tris.len() as u32).filter(|t| on(body.tris[*t as usize].iter().map(|i| body.from[*i as usize]).sum::<Vec3>() / 3.0)).collect();
+        let corners = |k: u32| body.tris[tris[k as usize] as usize].map(|i| body.from[i as usize]);
+        let tree = Tree::new(tris.len(), |k| bounds(&corners(k), 0.0));
+        for i in points {
+            let p = self.at[i as usize];
+            let far = |k: u32| { let q = corners(k); on_triangle(p, q[0], q[1], q[2]).1.length() };
+            if let Some(k) = tree.nearest(p, 0.2, far) {
+                let q = corners(k);
+                let w = on_triangle(p, q[0], q[1], q[2]).0;
+                let out = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or(Vec3::Y);
+                self.held.push((i, tris[k as usize], w, (p - blend(q, w)).dot(out).max(0.0025)));
+            }
+        }
+    }
+
     /// Draws triangles `which` in, across and along their warp, to the share `k` says at a
     /// place, as a hand gathers a shirt before it is tucked in. Give what this returns to
     /// [`Self::undo`] to let it out again.
@@ -311,6 +330,12 @@ impl Cloth {
     pub fn step(&mut self, body: &Body, dt: f32) {
         let n = self.at.len();
         let steps = (dt * self.rate).ceil().max(1.0) as usize;
+        // No point may go further at once than it looks about itself, by the way the wearer goes: a
+        // boot that is pulled out of the snow is faster than that.
+        let mean = |p: &[Vec3]| p.iter().sum::<Vec3>() / p.len().max(1) as f32;
+        let goes = mean(&body.to) - mean(&body.from);
+        let most = body.from.iter().zip(&body.to).map(|(a, b)| (*b - *a - goes).length_squared()).fold(0.0, f32::max).sqrt();
+        let steps = steps.max((most / (0.25 * SEE * self.span).max(1e-5)).ceil().min(3.0 * steps as f32) as usize);
         let h = dt / steps as f32;
         let tree = Tree::new(body.tris.len(), |t| {
             let t = body.tris[t as usize];
@@ -410,10 +435,30 @@ impl Cloth {
         let n = self.at.len();
         let far = 0.45 * SEE * self.span;
         let all: Vec<Vec3> = was.iter().map(|p| whole.way(*p, s)).collect();
-        let go: Vec<Vec3> = self.at.iter().zip(was).zip(&all).map(|((a, b), all)| (*a - *b - *all).clamp_length_max(far)).collect();
+        let mut go: Vec<Vec3> = self.at.iter().zip(was).zip(&all).map(|((a, b), all)| (*a - *b - *all).clamp_length_max(far)).collect();
+        // First only what goes into a gap is taken off, so that folds that lie on each other can
+        // still slide: a boot that is pulled up takes all the folds round it along.
+        for _ in 0..6 {
+            let mut less = false;
+            for t in near {
+                let may = 0.40 * (t.gap - 1e-5).max(0.0);
+                for (i, w) in t.ids.iter().zip(t.w) {
+                    let way = if w.is_sign_negative() { t.out } else { -t.out };
+                    let over = go[*i as usize].dot(way) - may;
+                    if over > 1e-7 {
+                        go[*i as usize] -= way * over;
+                        less = true;
+                    }
+                }
+            }
+            if !less {
+                break;
+            }
+        }
+        // Where that takes them into another gap, they stop.
         let mut part = vec![1.0f32; n];
         for t in near {
-            let may = 0.45 * (t.gap - 1e-5).max(0.0);
+            let may = 0.45 * (t.gap - 1e-5).max(0.0) + 2e-6;
             for (i, w) in t.ids.iter().zip(t.w) {
                 // sides are told apart by the sign of the weight, -0 included
                 let toward = if w.is_sign_negative() { go[*i as usize].dot(t.out) } else { -go[*i as usize].dot(t.out) };

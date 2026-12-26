@@ -45,6 +45,10 @@ impl Clothes {
         for g in &set {
             dressed.wear(&g.design, &g.fabric);
         }
+        // Snow trousers have a hook that goes into the laces.
+        if shoes.is_some() {
+            (0..set.len()).filter(|i| set[*i].name == "snow pants").for_each(|i| dressed.hook_legs(i));
+        }
         // Slowly, or a sharp elbow goes through its sleeve.
         for k in 1..=90 {
             let s = k as f32 / 90.0;

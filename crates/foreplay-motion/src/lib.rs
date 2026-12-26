@@ -130,12 +130,14 @@ pub mod runout;
 pub mod runtime;
 pub mod skeleton;
 pub mod ski;
+pub mod snowball;
 pub mod soccer;
 pub mod speech;
 mod strides;
 pub mod surf;
 pub mod swim;
 pub mod using;
+pub mod wade;
 
 pub use bevy_math::{Quat, Vec3};
 pub use face_dynamics::{FaceMicroLife, MicroExpressionKind, SpeechVisemeDriver};

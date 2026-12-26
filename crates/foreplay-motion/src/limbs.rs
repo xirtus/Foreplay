@@ -325,6 +325,14 @@ impl One {
         self.rules.spin(g, j, q);
     }
 
+    /// A joint that is asked too much gives as far as it goes without pain.
+    pub(crate) fn eased(&self, j: usize, g: &mut Globals) {
+        if let (Some(rule), Some(up)) = (self.rules.rules[j], self.build.sk.parents[j]) {
+            let q = g.rot[up] * rule.ease(g.rot[up].inverse() * g.rot[j]);
+            self.set(j, q, g);
+        }
+    }
+
     pub(crate) fn eyes(&self, g: &Globals) -> Vec3 {
         let head = self.joints.neck[2];
         g.pos[head] + g.rot[head] * Vec3::new(0.0, 0.08, 0.09) * self.build.size

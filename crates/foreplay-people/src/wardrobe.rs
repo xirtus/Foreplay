@@ -101,6 +101,46 @@ impl Dressed {
         self.body.from.clone_from(&self.body.to);
     }
 
+    /// Hooks the hems of both trouser legs of garment `n` to the boots, as snow
+    /// trousers are, so that they do not ride up when a knee goes high. Do this
+    /// while the wearer still stands.
+    pub fn hook_legs(&mut self, n: usize) {
+        let w = &self.worn[n];
+        let mut leg: Vec<usize> = (0..w.sewn.at.len()).collect();
+        let at = &self.cloth.at[w.point..w.point + leg.len()];
+        let least = at.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        // The two legs by what hangs together, for one hem may hang over the middle.
+        let low = |i: u32| at[i as usize].y < least + 0.12;
+        loop {
+            let mut same = true;
+            for t in &w.sewn.tris {
+                let ids = t.iter().filter(|i| low(**i));
+                let first = ids.clone().map(|i| leg[*i as usize]).min().unwrap_or(0);
+                for i in ids {
+                    same &= leg[*i as usize] == first;
+                    leg[*i as usize] = first;
+                }
+            }
+            if same {
+                break;
+            }
+        }
+        let mut legs: std::collections::BTreeMap<usize, Vec<u32>> = Default::default();
+        (0..leg.len() as u32).filter(|i| low(*i)).for_each(|i| legs.entry(leg[i as usize]).or_default().push(i));
+        let point = w.point as u32;
+        let hems: Vec<(f32, Vec<u32>)> = legs
+            .into_values()
+            .map(|all| {
+                let side = all.iter().map(|i| at[*i as usize].x).sum::<f32>().signum();
+                let low = all.iter().map(|i| at[*i as usize].y).fold(f32::MAX, f32::min);
+                (side, all.into_iter().filter(|i| at[*i as usize].y < low + 0.025).map(|i| i + point).collect())
+            })
+            .collect();
+        for (side, hem) in hems {
+            self.cloth.strap(hem.into_iter(), &self.body, |p| p.x * side > 0.0);
+        }
+    }
+
     fn with_shoes(&self, mut skin: Vec<Vec3>) -> Vec<Vec3> {
         if !self.shoes.is_empty() {
             let out = foreplay_drape::trim::normals(&skin, &self.body.tris);
