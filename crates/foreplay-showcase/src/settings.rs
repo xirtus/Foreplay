@@ -75,6 +75,8 @@ pub struct GraphicsSettings {
     pub corner_shade: bool,
     /// The fine shadow map near the eye.
     pub fine_shadows: bool,
+    /// Place, frame times and tyres on the screen.
+    pub numbers: bool,
     pub clothes: Clothes,
 }
 
@@ -88,7 +90,7 @@ impl Falls {
 
 impl Default for GraphicsSettings {
     fn default() -> Self {
-        Self { falls: Falls::default(), spray: Spray::default(), floor: Floor::default(), bright_woods: false, corner_shade: true, fine_shadows: true, clothes: Clothes::default() }
+        Self { falls: Falls::default(), spray: Spray::default(), floor: Floor::default(), bright_woods: false, corner_shade: true, fine_shadows: true, numbers: false, clothes: Clothes::default() }
     }
 }
 
@@ -99,6 +101,25 @@ struct Row {
     choices: &'static [(&'static str, &'static str)],
 }
 
+/// Beside the settings: what the keys do.
+const KEYS: &[(&str, &str)] = &[
+    ("W A S D", "walk"),
+    ("Shift", "run"),
+    ("Space", "jump, climb"),
+    ("E", "talk, use, play"),
+    ("F", "drive, ride, get out"),
+    ("O", "doors and bonnets"),
+    ("1 to 6, R", "weapons, reload"),
+    ("Q", "strike"),
+    ("X", "roll"),
+    ("K", "skateboard"),
+    ("B", "surfboard"),
+    ("G, J", "wingsuit, jetpack"),
+    ("Tab", "pack and craft"),
+    ("V", "view"),
+    ("T", "what enemies think"),
+];
+
 const ON_OFF: &[(&str, &str)] = &[("off", "Off"), ("on", "On")];
 const ROWS: &[Row] = &[
     Row { key: "falls", label: "Waterfall", choices: &[("gemini", "Glassy (Gemini's)"), ("clear", "Clear"), ("threads", "Clear threads"), ("clumps", "Clumps"), ("strands", "Long strands"), ("pour", "Pouring")] },
@@ -107,6 +128,7 @@ const ROWS: &[Row] = &[
     Row { key: "bright-woods", label: "Brighter woods", choices: ON_OFF },
     Row { key: "corner-shade", label: "Corner shading", choices: ON_OFF },
     Row { key: "fine-shadows", label: "Fine shadows", choices: ON_OFF },
+    Row { key: "numbers", label: "Test numbers", choices: ON_OFF },
     Row { key: "clothes", label: "Clothes", choices: &[("colorful", "Colorful"), ("dark", "Dark")] },
 ];
 
@@ -119,6 +141,7 @@ impl GraphicsSettings {
             3 => usize::from(self.bright_woods),
             4 => usize::from(self.corner_shade),
             5 => usize::from(self.fine_shadows),
+            6 => usize::from(self.numbers),
             _ => self.clothes as usize,
         }
     }
@@ -131,6 +154,7 @@ impl GraphicsSettings {
             3 => self.bright_woods = c == 1,
             4 => self.corner_shade = c == 1,
             5 => self.fine_shadows = c == 1,
+            6 => self.numbers = c == 1,
             _ => self.clothes = [Clothes::Colorful, Clothes::Dark][c],
         }
     }
@@ -242,14 +266,20 @@ impl SettingsPanel {
         true
     }
 
-    /// Adds the panel to a frame, over the game's own HUD.
+    /// Adds the panel to a frame, over the game's own HUD, and the test numbers if wanted.
     pub fn draw(&self, frame: &mut PlayFrame) {
+        let (texts, rects) = std::mem::take(&mut frame.numbers);
+        if self.settings.numbers {
+            frame.hud.extend(texts);
+            frame.rects.extend(rects);
+        }
         if !self.open {
             return;
         }
         let (x, y, line) = (0.60, 0.26, 0.052);
         let (w, h) = (0.37, 0.15 + ROWS.len() as f32 * line);
         // the game's text would shine through the panel
+        frame.marks.clear();
         frame.hud.retain(|t| t.pos.x < x - 0.25 || t.pos.y < y - 0.03 || t.pos.y > y + h);
         frame.rects.push(HudRect { pos: Vec2::new(x, y), size: Vec2::new(w, h), rgba: [0.03, 0.04, 0.05, 0.78] });
         let mut text = |tx: f32, ty: f32, size_px: f32, rgba: [f32; 4], s: String| frame.hud.push(HudText { pos: Vec2::new(tx, ty), size_px, rgba, text: s });
@@ -266,6 +296,16 @@ impl SettingsPanel {
             text(x + 0.20, ty, 18.0, c, if here { format!("< {v} >") } else { v.into() });
         }
         text(x + 0.02, y + h - 0.045, 13.0, [0.7, 0.75, 0.8, 1.0], "Up/Down pick   Left/Right change   P close".into());
+        // and what every key does, on the other side
+        let (x, w) = (0.03, 0.30);
+        frame.rects.push(HudRect { pos: Vec2::new(x, y), size: Vec2::new(w, h), rgba: [0.03, 0.04, 0.05, 0.78] });
+        let mut text = |tx: f32, ty: f32, size_px: f32, rgba: [f32; 4], s: &str| frame.hud.push(HudText { pos: Vec2::new(tx, ty), size_px, rgba, text: s.into() });
+        text(x + 0.02, y + 0.022, 24.0, [1.0; 4], "Keys");
+        for (i, (key, does)) in KEYS.iter().enumerate() {
+            let ty = y + 0.08 + i as f32 * (h - 0.1) / KEYS.len() as f32;
+            text(x + 0.02, ty, 15.0, [1.0, 0.85, 0.5, 1.0], key);
+            text(x + 0.11, ty, 15.0, [0.88, 0.9, 0.92, 1.0], does);
+        }
     }
 }
 
@@ -291,6 +331,8 @@ mod tests {
         }
         assert!(p.key(Key::Up) && p.key(Key::Left));
         assert_eq!(p.settings.clothes, Clothes::Dark);
+        assert!(p.key(Key::Up) && p.key(Key::Left));
+        assert!(p.settings.numbers);
         assert!(p.key(Key::Up) && p.key(Key::Left));
         assert!(!p.settings.fine_shadows);
         assert!(!p.key(Key::W), "walking still works");

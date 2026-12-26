@@ -371,7 +371,6 @@ fn halt(c: &mut Content, lay: &Layout, r: &Railway, st: &Station) {
     let iron = Paint::new(mat::IRON, [0.055, 0.115, 0.085]);
     let cream = Paint::new(mat::WOOD_PAINT, [0.86, 0.80, 0.64]);
     let green = Paint::new(mat::WOOD_PAINT, [0.07, 0.20, 0.14]);
-    let oak = Paint::new(mat::WOOD_PLANK, [0.46, 0.31, 0.18]);
     let up = PLATFORM;
     // body with ramped ends: walls, paving, rounded coping
     let (a, b) = (st.from - RAMP, st.to + RAMP);
@@ -433,45 +432,12 @@ fn halt(c: &mut Content, lay: &Layout, r: &Railway, st: &Station) {
     let (col, eave, ridge) = (-4.6f32, up + 3.35, up + 4.15);
     for k in 0..posts {
         let s = lerp(first + 2.0, last - 2.0, k as f32 / (posts - 1) as f32);
-        let f = Mat4::from(model::facing(place(line, col, up, s), place(line, col, up, s + 1.0) - place(line, col, up, s), Vec3::Y));
-        let put = |x: f32, y: f32, z: f32| f * Mat4::from_translation(Vec3::new(x, y, z));
-        m.cuboid(put(0.0, 0.10, 0.0), Vec3::new(0.17, 0.12, 0.17), &coping);
-        m.cylinder(put(0.0, 0.2, 0.0), 0.105, 0.085, 0.75, 14, false, &iron);
-        for (y, w, h) in [(0.92, 0.125, 0.05), (0.99, 0.10, 0.03), (2.42, 0.10, 0.03), (2.47, 0.13, 0.06), (2.55, 0.105, 0.04)] {
-            m.cylinder(put(0.0, y, 0.0), w, w * 0.96, h, 14, true, &iron);
-        }
-        m.cylinder(put(0.0, 1.0, 0.0), 0.070, 0.058, 2.5, 14, false, &iron);
-        // brackets: a ring between two bends on four sides
-        for turn in 0..4 {
-            let g = f * Mat4::from_rotation_y(turn as f32 * PI * 0.5);
-            let mut before: Option<Vec3> = None;
-            for i in 0..=9 {
-                let w = i as f32 / 9.0 * PI * 0.5;
-                let p = Vec3::new(1.02 - 0.97 * w.cos(), 2.50 + 0.80 * w.sin(), 0.0);
-                if let Some(b) = before {
-                    let d = p - b;
-                    m.cuboid(g * Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::X, d.normalize()), (p + b) * 0.5), Vec3::new(d.length() * 0.52, 0.022, 0.018), &iron);
-                }
-                before = Some(p);
-            }
-            for i in 0..12 {
-                let w = i as f32 / 12.0 * TAU;
-                m.cuboid(g * Mat4::from_translation(Vec3::new(0.235 + 0.135 * w.cos(), 3.06 + 0.135 * w.sin(), 0.0)) * Mat4::from_rotation_z(w), Vec3::new(0.011, 0.038, 0.012), &iron);
-            }
-            m.cuboid(g * Mat4::from_translation(Vec3::new(0.55, 3.31, 0.0)), Vec3::new(0.52, 0.03, 0.028), &iron);
-        }
-        // tie beam and rafters
-        for (x0, y0, x1, y1) in [(-2.55, eave - up - 0.05, 2.75, eave - up - 0.05), (-2.6, eave - up, 0.0, ridge - up - 0.06), (2.8, eave - up, 0.0, ridge - up - 0.06)] {
-            let (p, q) = (Vec3::new(x0, y0, 0.0), Vec3::new(x1, y1, 0.0));
-            m.cuboid(f * Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::X, (q - p).normalize()), (p + q) * 0.5), Vec3::new(p.distance(q) * 0.5, 0.055, 0.045), &green);
-        }
-        // a lantern under every second bay
+        let z = place(line, col, up, s + 1.0) - place(line, col, up, s);
+        let (at, yaw) = (place(line, col, up, s), z.x.atan2(z.z));
+        crate::riviera::prop(m, "station.column", &[], 0, at, yaw);
+        // a lantern in every second frame
         if k % 2 == 0 {
-            let g = put(1.45, 2.62, 0.0);
-            m.cylinder(g * Mat4::from_translation(Vec3::new(0.0, 0.36, 0.0)), 0.012, 0.012, 0.36, 8, false, &iron);
-            m.cylinder(g * Mat4::from_translation(Vec3::new(0.0, 0.28, 0.0)), 0.15, 0.03, 0.09, 12, true, &iron);
-            m.cylinder(g * Mat4::from_translation(Vec3::new(0.0, 0.02, 0.0)), 0.07, 0.115, 0.26, 12, true, &Paint::new(mat::EMISSIVE, [2.6, 1.9, 1.05]));
-            m.cylinder(g * Mat4::from_translation(Vec3::new(0.0, -0.02, 0.0)), 0.03, 0.075, 0.04, 12, true, &iron);
+            crate::riviera::prop(m, "station.lamp", &[], 0, at + bevy_math::Quat::from_rotation_y(yaw) * Vec3::new(1.45, 3.262, 0.0), yaw);
         }
     }
     let bays = 26;
@@ -520,20 +486,8 @@ fn halt(c: &mut Content, lay: &Layout, r: &Railway, st: &Station) {
     // benches back to back between the columns, trunks and barrows
     for k in 0..4 {
         let s = lerp(first + 5.0, last - 5.0, k as f32 / 3.0) + 1.5;
-        let f = Mat4::from(model::facing(place(line, col, up - 0.02, s), place(line, col, up, s + 1.0) - place(line, col, up, s), Vec3::Y));
-        for side in [-1.0f32, 1.0] {
-            for i in 0..4 {
-                m.cuboid(f * Mat4::from_translation(Vec3::new(side * (0.16 + i as f32 * 0.105), 0.44 - 0.012 * (3 - i) as f32, 0.0)), Vec3::new(0.045, 0.016, 0.95), &oak);
-            }
-            for i in 0..4 {
-                m.cuboid(f * Mat4::from_translation(Vec3::new(side * (0.10 - i as f32 * 0.018), 0.56 + i as f32 * 0.115, 0.0)) * Mat4::from_rotation_z(side * 0.16), Vec3::new(0.014, 0.047, 0.95), &oak);
-            }
-            for z in [-0.85f32, 0.0, 0.85] {
-                m.cuboid(f * Mat4::from_translation(Vec3::new(side * 0.48, 0.22, z)), Vec3::new(0.018, 0.22, 0.022), &iron);
-                m.cuboid(f * Mat4::from_translation(Vec3::new(side * 0.27, 0.41, z)), Vec3::new(0.23, 0.014, 0.022), &iron);
-                m.cuboid(f * Mat4::from_translation(Vec3::new(side * 0.10, 0.5, z)) * Mat4::from_rotation_z(side * 0.12), Vec3::new(0.016, 0.46, 0.022), &iron);
-            }
-        }
+        let z = place(line, col, up, s + 1.0) - place(line, col, up, s);
+        crate::riviera::prop(m, "station.bench", &[], k as u64, place(line, col, up, s), z.x.atan2(z.z) + PI * 0.5);
     }
     let _ = lay;
 }
