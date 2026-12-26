@@ -56,14 +56,15 @@ const FILM: [(f32, Moment); 10] = [
 /// Slowly off a shelf into deep snow, 0.65 s of air, 60 pictures a second from behind: both arms swing up from
 /// the hips and stand highest a third of the way down, one hand over the helmet's height on each side, the body
 /// long all the time; then one arm stays out, the other hand comes to its shoulder, and both sink before the
-/// snow. Out and up are measured; ahead cannot be seen from there and is a guess.
+/// snow. Out and up are measured from the middle of
+/// the shoulder in the picture, about 7 cm over the joint of a raised arm (a guess); ahead cannot be seen from there and is a guess.
 const LONG: [(f32, Moment); 10] = [
     (-0.20, Moment { hands: [v(0.25, -0.24, 0.10), v(0.24, -0.26, 0.10)], fold: 0.16, split: 0.0 }),
     (-0.05, Moment { hands: [v(0.34, -0.08, 0.10), v(0.33, -0.10, 0.10)], fold: 0.04, split: 0.0 }),
     (0.05, Moment { hands: [v(0.38, 0.06, 0.08), v(0.38, 0.05, 0.08)], fold: 0.0, split: 0.0 }),
-    (0.16, Moment { hands: [v(0.39, 0.22, 0.08), v(0.39, 0.21, 0.08)], fold: 0.0, split: 0.0 }),
-    (0.30, Moment { hands: [v(0.37, 0.31, 0.10), v(0.36, 0.30, 0.10)], fold: 0.02, split: 0.03 }),
-    (0.47, Moment { hands: [v(0.36, 0.23, 0.14), v(0.29, 0.22, 0.14)], fold: 0.06, split: 0.05 }),
+    (0.16, Moment { hands: [v(0.36, 0.29, 0.08), v(0.36, 0.28, 0.08)], fold: 0.0, split: 0.0 }),
+    (0.30, Moment { hands: [v(0.33, 0.39, 0.10), v(0.32, 0.38, 0.10)], fold: 0.02, split: 0.03 }),
+    (0.47, Moment { hands: [v(0.35, 0.29, 0.14), v(0.28, 0.28, 0.14)], fold: 0.06, split: 0.05 }),
     (0.60, Moment { hands: [v(0.42, 0.10, 0.16), v(0.22, 0.12, 0.20)], fold: 0.08, split: 0.05 }),
     (0.76, Moment { hands: [v(0.46, 0.0, 0.18), v(0.20, -0.02, 0.24)], fold: 0.10, split: 0.04 }),
     (0.90, Moment { hands: [v(0.45, -0.10, 0.20), v(0.20, -0.12, 0.28)], fold: 0.14, split: 0.02 }),

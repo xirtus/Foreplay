@@ -243,7 +243,8 @@ impl Downhill {
         self.soars.big += (big - self.soars.big) * near(if big > self.soars.big { 14.0 } else { 7.0 });
         if big > 0.0 {
             self.soars.tall = ride.tall;
-            self.soars.at = since / whole;
+            // Arms that swing up fast trail what they follow by some hundredths of a second.
+            self.soars.at = (since + 0.06 * ride.tall) / whole;
         }
         let film = self.soars.moment();
         self.split += (film.split * self.soars.big * flies - self.split) * near(12.0);
