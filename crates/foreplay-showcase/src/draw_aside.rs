@@ -25,6 +25,8 @@ pub(crate) struct Frame {
     pub late: Option<(LateView, LateMouse)>,
     pub size: [u32; 2],
     pub scale: f32,
+    /// Where the finished picture goes.
+    pub show: Arc<Shower>,
 }
 
 /// Something that is at home, or lent to the other thread.
@@ -56,7 +58,7 @@ pub(crate) struct Drawer {
 }
 
 impl Drawer {
-    pub fn start(mut splats: SplatPainter, mut rain: RainPass, shower: Arc<Shower>) -> std::io::Result<Self> {
+    pub fn start(mut splats: SplatPainter, mut rain: RainPass) -> std::io::Result<Self> {
         let (to, from) = std::sync::mpsc::channel::<(Box<Renderer>, Frame)>();
         let (home, back) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new().name("fp-draw".into()).spawn(move || {
@@ -68,7 +70,7 @@ impl Drawer {
                     l.view = f.late;
                 }
                 let [w, h] = f.size;
-                r.render_play_shown(&f.play, &mut [&mut splats, &mut rain], w, h, f.scale, &shower);
+                r.render_play_shown(&f.play, &mut [&mut splats, &mut rain], w, h, f.scale, &f.show);
                 if home.send(r).is_err() {
                     return;
                 }

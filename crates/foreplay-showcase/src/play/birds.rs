@@ -47,14 +47,14 @@ fn luck(a: f32, b: f32) -> f32 {
 
 /// A body at rest, for the picture: near or far, wings open or shut.
 struct Dress {
-    mesh: Arc<Mesh>,
     held: Arc<Held>,
     rest: Vec<Vec3>,
 }
 
-struct Held {
-    mesh: Arc<Mesh>,
-    bones: Vec<([u32; 4], [f32; 4])>,
+/// A mesh and the bones that hold each corner of it.
+pub struct Held {
+    pub mesh: Arc<Mesh>,
+    pub bones: Vec<([u32; 4], [f32; 4])>,
 }
 
 impl SkinSource for Held {
@@ -95,31 +95,36 @@ impl Dress {
         }
         let mesh = Arc::new(Mesh { vertices, indices: body.indices.clone() });
         let bones = body.vertices.iter().map(|v| (v.bones.map(u32::from), v.weights)).collect();
-        Self { held: Arc::new(Held { mesh: mesh.clone(), bones }), mesh, rest: body.rest.clone() }
+        Self { held: Arc::new(Held { mesh, bones }), rest: body.rest.clone() }
     }
 
     fn draw(&self, joints: &[(Quat, Vec3)], at: Vec3) -> DynDraw {
-        let model = Mat4::from_translation(at);
-        let mats: Vec<Mat4> = joints
-            .iter()
-            .zip(&self.rest)
-            .map(|((turn, start), rest)| Mat4::from_rotation_translation(*turn, *start - at - *turn * *rest))
-            .collect();
-        if crate::gpu_skin::enabled() {
-            return DynDraw { mesh: self.mesh.clone(), model, skin: Some(SkinRef { source: self.held.clone(), mats: Arc::new(mats) }) };
-        }
-        let mut mesh = (*self.mesh).clone();
-        for (v, (bones, weights)) in mesh.vertices.iter_mut().zip(&self.held.bones) {
-            let (p, n) = (Vec3::from(v.pos), Vec3::from(v.normal));
-            let (mut q, mut m) = (Vec3::ZERO, Vec3::ZERO);
-            for (b, w) in bones.iter().zip(weights).filter(|(_, w)| **w > 0.0) {
-                q += mats[*b as usize].transform_point3(p) * *w;
-                m += mats[*b as usize].transform_vector3(n) * *w;
-            }
-            (v.pos, v.normal) = (q.to_array(), m.normalize_or(Vec3::Y).to_array());
-        }
-        DynDraw { mesh: Arc::new(mesh), model, skin: None }
+        bent(&self.held, &self.rest, joints, at)
     }
+}
+
+/// `held` bent to `joints`, where every bone is turned to and begins; `rest` is where it began.
+pub fn bent(held: &Arc<Held>, rest: &[Vec3], joints: &[(Quat, Vec3)], at: Vec3) -> DynDraw {
+    let model = Mat4::from_translation(at);
+    let mats: Vec<Mat4> = joints
+        .iter()
+        .zip(rest)
+        .map(|((turn, start), rest)| Mat4::from_rotation_translation(*turn, *start - at - *turn * *rest))
+        .collect();
+    if crate::gpu_skin::enabled() {
+        return DynDraw { mesh: held.mesh.clone(), model, skin: Some(SkinRef { source: held.clone(), mats: Arc::new(mats) }) };
+    }
+    let mut mesh = (*held.mesh).clone();
+    for (v, (bones, weights)) in mesh.vertices.iter_mut().zip(&held.bones) {
+        let (p, n) = (Vec3::from(v.pos), Vec3::from(v.normal));
+        let (mut q, mut m) = (Vec3::ZERO, Vec3::ZERO);
+        for (b, w) in bones.iter().zip(weights).filter(|(_, w)| **w > 0.0) {
+            q += mats[*b as usize].transform_point3(p) * *w;
+            m += mats[*b as usize].transform_vector3(n) * *w;
+        }
+        (v.pos, v.normal) = (q.to_array(), m.normalize_or(Vec3::Y).to_array());
+    }
+    DynDraw { mesh: Arc::new(mesh), model, skin: None }
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -839,7 +839,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
                 "{common}\n{cas}\n{}\n{}\n{}\n{gf}\n{motion}\n{}\n{}",
                 foreplay_quarry::ROCK_LOOK_WGSL.to_owned() + foreplay_reef::REEF_LOOK_WGSL,
                 foreplay_caves::CAVE_LOOK_WGSL.to_owned() + foreplay_wetness::WET_LOOK_WGSL + foreplay_causeway::ROAD_LIVE_WGSL + foreplay_soil::SOIL_LOOK_WGSL,
-                src("scene.wgsl", concat!(include_str!("shaders/scene.wgsl"), "\n", include_str!("shaders/skin.wgsl"))) + foreplay_persona::aging::CREASES_WGSL + foreplay_persona::finished::HAIR_WGSL,
+                src("scene.wgsl", concat!(include_str!("shaders/scene.wgsl"), "\n", include_str!("shaders/skin.wgsl"))) + foreplay_persona::aging::CREASES_WGSL + foreplay_persona::finished::HAIR_WGSL + foreplay_fauna::fur::FUR_WGSL,
                 src("grass.wgsl", include_str!("shaders/grass.wgsl")),
                 src("visbuf.wgsl", include_str!("shaders/visbuf.wgsl"))
             );
@@ -935,7 +935,7 @@ fn upload_shade(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
 }
 
 /// Materials whose shading in scene.wgsl can end in `discard` (behind `CUTOUT` there).
-const CUTOUT_MATS: [u32; 3] = [mat::FOLIAGE, 24, mat::CLAY_TILE];
+const CUTOUT_MATS: [u32; 4] = [mat::FOLIAGE, 24, mat::CLAY_TILE, mat::COAT];
 
 const VERTEX_ATTRS: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
     0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4, 4 => Uint32, 5 => Float32, 6 => Float32, 7 => Float32
@@ -2090,7 +2090,7 @@ impl Renderer {
         steps::at(Step::Hud);
         let th = std::time::Instant::now();
         let hud = self.hud.get_or_insert_with(|| crate::play::hud::HudRenderer::new(&self.device, &self.queue));
-        hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud);
+        hud.encode(&self.device, &self.queue, &mut enc, target.view, target.format, target.width, target.height, &frame.rects, &frame.hud, &frame.marks);
         self.last_encode_ms.0[5] = prep_ms;
         self.last_encode_ms.0[6] = th.elapsed().as_secs_f32() * 1000.0;
         if let Some(gt) = &self.gpu_timer {

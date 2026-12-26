@@ -195,8 +195,11 @@ impl HostSession {
         if std::env::var("FP_SIDE_BY_SIDE").map_or(true, |v| v != "0") {
             let game = &mut self.game.inner;
             if let (Some(splats), Some(rain)) = (game.causal.painter(), game.alive.rain.painter()) {
-                self.drawer = Some(Drawer::start(splats, rain, shower.clone())?);
+                self.drawer = Some(Drawer::start(splats, rain)?);
             }
+        }
+        if let Some(waiting) = &mut self.next {
+            waiting.show = shower.clone();
         }
         self.shower = Some(shower);
         self.image = image::RgbaImage::new(1, 1);
@@ -310,7 +313,7 @@ impl HostSession {
         };
         self.game_ms[2] = ready.elapsed().as_secs_f32() * 1000.0;
         let graphics = self.input.panel.settings;
-        if self.drawer.is_some() {
+        if let (Some(_), Some(show)) = (&self.drawer, &self.shower) {
             let game = &self.game.inner;
             self.next = Some(Frame {
                 play: frame,
@@ -320,6 +323,7 @@ impl HostSession {
                 late,
                 size: [self.width, self.height],
                 scale,
+                show: show.clone(),
             });
             steps::at(Step::Host);
             return &self.image;
@@ -515,7 +519,12 @@ mod tests {
         // the last one is only recorded with the next
         s.frame(0.0);
         println!("{} gpu={:?}", s.timing(), s.shower.as_ref().and_then(|s| s.gpu_ms()));
+        // another place for the pictures: the one still waiting goes there already
+        let (tx, other) = std::sync::mpsc::channel();
+        s.show_on_thread(move |p| tx.send(p.number).expect("the test waits")).expect("a thread");
+        s.frame(0.0);
         drop(s);
+        assert_eq!(other.iter().collect::<Vec<_>>().len(), 1);
         let there: Vec<_> = rx.iter().collect();
         assert_eq!(there.iter().map(|p| (p.0, p.1)).collect::<Vec<_>>(), [1, 2, 3].map(|n| (n, Some((1, 7)))));
         for (n, _, p) in &there {

@@ -106,15 +106,19 @@ impl Skin {
         if let Some(coat) = &self.stock {
             return self.stock_at(coat, q, n, on, bones);
         }
-        let red = vec3(0.200, 0.090, 0.040).lerp(vec3(0.225, 0.118, 0.062), self.tint);
-        let grey = vec3(0.135, 0.100, 0.075);
-        let base = red.lerp(grey, self.winter);
+        let winter = self.winter_at(q, on);
+        let base = self.deer_brown(winter);
         let white = vec3(0.68, 0.62, 0.53);
         let dark = vec3(0.022, 0.018, 0.016);
         let mottle = noise(q * 9.0, self.seed) * 0.13 + noise(q * 31.0, self.seed) * 0.09;
         // Wobble, so that no border on the animal is a clean line.
         let w = noise(q * 22.0, self.seed + 1) * 0.012;
-        let mut hair = 0.011 + 0.014 * self.winter;
+        // Guard hairs of a doe in winter: 51 mm on the shoulder, 66 on the back,
+        // 63 on the neck, 82 on the belly, 17 on the legs (Acta Theriologica 41).
+        let long = 0.051 + 0.015 * smooth(0.84, 0.94, q.y) + 0.012 * smooth(0.4, 0.9, -n.y);
+        // While it moults the new hair is as long under the old as beside it.
+        let grown = if self.winter >= 1.0 { 1.0 } else { 0.55 * self.winter };
+        let mut hair = 0.011 + (long - 0.011) * grown;
         let mut c = base * (1.0 + mottle);
         let limb = on >= bone::LEGS;
         let blend = |c: &mut Vec3, to: Vec3, k: f32| *c = c.lerp(to, k.clamp(0.0, 1.0));
@@ -135,7 +139,7 @@ impl Skin {
         if limb {
             let inside = -n.x * q.x.signum();
             let low = smooth(0.58, 0.40, q.y);
-            hair *= 1.0 - 0.62 * low;
+            hair *= 1.0 - (0.62 + 0.10 * grown) * low;
             blend(&mut c, base * 1.05 + vec3(0.03, 0.02, 0.01), low * 0.7);
             // Inside of the thigh and the upper arm.
             blend(
@@ -173,13 +177,15 @@ impl Skin {
                 white * 1.15,
                 below.max(smooth(0.030, 0.040, q.x.abs())),
             );
-            hair = 0.038;
+            hair = 0.038 + 0.050 * grown;
         }
         if on == bone::NECK || on == bone::NAPE {
-            hair *= 1.35;
+            hair *= 1.35 - 0.20 * grown;
             // The brown of the cheeks runs out on the neck.
             let m = crate::deer::SKULL.mm(q);
             c = Self::deer_cheek(c, m);
+            // It begins as short as the fur of the head is.
+            hair = hair.min(0.016 + 0.000_16 * (-190.0 - m.z).max(0.0));
             // The throat patch, high up under the jaw.
             let throat = smooth(0.1, 0.6, n.z - n.y * 0.4)
                 * smooth(-150.0, -84.0, m.y + 1000.0 * w)
@@ -196,11 +202,50 @@ impl Skin {
         }
     }
 
+    /// How much of the winter coat is through at a place. In autumn it comes
+    /// first on back and face, and the summer hair falls out in patches.
+    fn winter_at(&self, q: Vec3, on: usize) -> f32 {
+        if self.winter <= 0.0 || self.winter >= 1.0 {
+            return self.winter;
+        }
+        let patch = 0.75 * noise(q * vec3(6.0, 8.0, 6.0), self.seed + 8)
+            + 0.55 * noise(q * vec3(24.0, 30.0, 11.0), self.seed + 9);
+        let first = 0.8 * smooth(0.84, 0.93, q.y) + match on {
+                bone::HEAD => 0.9,
+                bone::NECK | bone::NAPE => -0.45,
+                _ => 0.0,
+            };
+        smooth(-0.85, 0.85, 3.0 * self.winter - 1.8 + patch + first)
+    }
+
+    /// The colour of one hair of a moulting deer, where the coat has `colour`:
+    /// it is an old tan one or a new grey one, by `pick`, a number of its own
+    /// from 0 to 1. All the year else it is the colour of the coat.
+    pub fn one_hair(&self, colour: Vec3, p: Vec3, on: usize, pick: f32) -> Vec3 {
+        if self.winter <= 0.0 || self.winter >= 1.0 {
+            return colour;
+        }
+        let q = p / self.size;
+        let much = self.winter_at(q, on);
+        // They fall out in tufts, longer than they are wide.
+        let tuft = 0.5 + 0.5 * noise(q * vec3(110.0, 130.0, 40.0), self.seed + 12);
+        let one = self.deer_brown(f32::from(u8::from(0.45 * pick + 0.55 * tuft < much)));
+        let brown = 1.0 - smooth(0.24, 0.45, colour.min_element());
+        colour.lerp(colour * one / self.deer_brown(much), brown)
+    }
+
+    /// The brown of its back: tan to rufous in summer, by the seed, and grey in
+    /// winter. Measured on photographs of eight wild ones in plain daylight.
+    fn deer_brown(&self, winter: f32) -> Vec3 {
+        let red = vec3(0.262, 0.138, 0.068).lerp(vec3(0.280, 0.168, 0.090), self.tint);
+        red.lerp(vec3(0.190, 0.152, 0.116), winter)
+    }
+
     /// Greyer brown on the cheeks, `m` on the skull in millimetres. It runs out
     /// down the neck, with no line where head and neck meet.
     fn deer_cheek(base: Vec3, m: Vec3) -> Vec3 {
         let ahead = m.z + 0.8 * (m.y + 40.0).min(0.0);
-        base.lerp(vec3(0.225, 0.165, 0.115), 0.45 * smooth(-350.0, -200.0, ahead))
+        base.lerp(vec3(0.225, 0.172, 0.125), 0.45 * smooth(-350.0, -200.0, ahead))
     }
 
     /// The face of a white-tailed deer: a rufous cap, a dusky bridge, white
@@ -254,7 +299,7 @@ impl Skin {
         // White round the eye, most above and before it, and a black rim.
         let d = m - PUPIL;
         let ring = vec3(d.x * 0.5, d.y, d.z * 0.72).length() + 2.5 * w;
-        blend(&mut c, white * 0.92, smooth(33.0, 20.0, ring) * 0.84);
+        blend(&mut c, white * 0.88, smooth(30.0, 18.0, ring) * (0.68 + 0.10 * smooth(-10.0, 10.0, d.y)));
         blend(&mut c, dark, smooth(16.5, 13.5, ring) * 0.85);
         // The gland before the eye, where the tears run.
         let tear = smooth(4.0, 1.5, (d.y + 0.50 * d.z.max(0.0) + 2.0).abs())
@@ -296,7 +341,7 @@ impl Skin {
             return self.stock_ear(coat, across, up, inside);
         }
         let base =
-            vec3(0.235, 0.098, 0.040).lerp(vec3(0.135, 0.100, 0.075), 0.35 + 0.65 * self.winter);
+            self.deer_brown(0.35 + 0.65 * self.winter);
         let rim = smooth(0.80, 0.97, across.abs()).max(smooth(0.88, 0.99, up));
         let c = if inside {
             // Long white hair off both edges, thin skin showing between.
