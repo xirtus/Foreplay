@@ -140,6 +140,8 @@ pub struct Wader {
     pub(crate) planted: bool,
     /// More bend in the knees than walking asks for, metres.
     pub(crate) low: f32,
+    /// Bent over something before them, radians.
+    pub(crate) over: f32,
     seed: u32,
     clock: f32,
 }
@@ -187,6 +189,7 @@ impl Wader {
             stance: None,
             planted: false,
             low: 0.0,
+            over: 0.0,
             seed,
             clock: seed as f32 * 0.7,
         }
@@ -487,7 +490,7 @@ impl Wader {
         let work = k.min(1.0) * going;
         // Most of the push comes as the weight goes up onto the new foot.
         let push = (-((u - 0.42) / 0.26).powi(2)).exp();
-        let bow = 0.10 * work + 0.10 * work * push + 3.0 * self.low.min(0.12);
+        let bow = 0.10 * work + 0.10 * work * push + 3.0 * self.low.min(0.12) + self.over;
         let lean = sway / size * mix(0.5, 1.3, k.min(1.0));
         let mut turn = heading * Quat::from_rotation_x(0.35 * bow);
         let mut hips = self.at + heading * Vec3::new(sway, 0.0, (-0.05 * work - 0.35 * bow * 0.3) * size - 0.35 * self.low);
