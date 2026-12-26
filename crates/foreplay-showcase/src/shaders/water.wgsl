@@ -748,7 +748,12 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
     let sparkle = min(d_ggx(ndoth, rough_sparkle) * 0.05 * boost, 30.0);
     let glitter = sun_radiance() * (d_ggx(ndoth, rough_sheen) * 0.02 + sparkle) * f_spec * ndotl * sun_sh;
 
-    var col = mix(under + sss, refl, F) + glitter;
+    // The sheltered Adriatic film look keeps the IFFT motion and depth cues,
+    // with reduced open-coast glitter and less tropical scatter.
+    let sheltered = ocean.cfg.w;
+    let reflection = mix(refl, vec3f(luminance(refl)) * vec3f(0.83, 0.93, 1.03) * 0.55, sheltered * 0.86);
+    let subsurface = mix(under + sss, vec3f(luminance(under)) * vec3f(0.64, 0.83, 0.94) * 0.59, sheltered * 0.82);
+    var col = mix(subsurface, reflection, F) + glitter * mix(1.0, 0.16, sheltered);
 
     // ---- foam: IFFT whitecaps, breaking roller lips, swash lace, contact foam
     let drift = vec2f(-0.186, 0.265) + vec2f(cos(2.35), sin(2.35)) * 0.41;
@@ -830,7 +835,7 @@ fn shade_sea(i: WOut, gx: vec2f, gy: vec2f, from_below: bool) -> vec4f {
     let thick_f = clamp(vnoise(vec2f(sset.sl.y * 0.22, sset.sl.x * 0.35 + sset.id * 3.1)) * 0.6 + vnoise(xz * 0.35) * 0.4, 0.0, 1.0);
     let relief = mix(1.0, 0.62 + 0.48 * thick_f, clamp(set_foam + roller_foam * 0.6, 0.0, 1.0));
     let foam_col = foam_tint * relief * (sun_radiance() * 0.11 * sun_sh * max(n.y, 0.5) + vec3f(0.55, 0.62, 0.72));
-    col = mix(col, foam_col, frothy);
+    col = mix(col, foam_col, frothy * mix(1.0, 0.54, sheltered));
     // plunge mist off the active breakers
     let mist = clamp(roller.curl * 0.65 + sset.breaking * 0.5, 0.0, 1.0) * patchy * (1.0 - smoothstep(35.0, 130.0, dist));
     col = mix(col, vec3f(0.88, 0.96, 0.97) * (key * 0.6 + vec3f(0.5)), mist * 0.15);
