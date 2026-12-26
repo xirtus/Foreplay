@@ -54,6 +54,7 @@ iguazu = { package = "foreplay-iguazu", path = "../foreplay-iguazu" }
 gltf = { workspace = true }
 
 [dev-dependencies]
+foreplay-eyes = { path = "../foreplay-eyes" }
 foreplay-powder = { path = "../foreplay-powder" }
 foreplay-snow = { path = "../foreplay-snow" }
 # Snow and ice for photographs.
