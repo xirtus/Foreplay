@@ -4,7 +4,7 @@
 use super::photo::Photo;
 use super::{
     BARE, Coat, Dress, Eye, Film, Fin, Flap, Inside, Mouth, PERCH, Plan, Quills, ROWER, RUNNER,
-    SOFT, Scales, Seat, Spot, Teeth, grains, soft_noise,
+    SOFT, Scales, Seat, Skull, Spot, Teeth, grains, soft_noise,
 };
 use crate::coat::smooth;
 use crate::swim::Stroke;
@@ -421,10 +421,10 @@ pub static CABEZON: Plan = {
         ],
         full: 0.86,
         mouth: Mouth {
-            cleft: line![AT; [0.001, -0.002], [0.035, -0.018], [0.075, -0.036], [0.112, -0.050]],
-            gape: 0.08,
+            cleft: line![AT; [0.001, -0.002], [0.035, -0.020], [0.075, -0.037], [0.112, -0.051], [0.142, -0.060]],
+            gape: 0.03,
             lip: 0.0125,
-            tip: 0.004,
+            tip: 0.012,
             strap: line![AT; [0.045, -0.016], [0.080, -0.032], [0.112, -0.046], [0.132, -0.054]],
             strap_wide: 0.0120,
             teeth: Teeth::Cones(36, 0.0022),
@@ -435,11 +435,11 @@ pub static CABEZON: Plan = {
         crisp: 0.85,
         eye: Eye {
             kind: AnimalEye::Rockfish,
-            at: AT.at(0.127, 0.078),
-            open: 0.0250,
-            bulge: 0.52,
+            at: AT.at(0.127, 0.070),
+            open: 0.0215,
+            bulge: 0.30,
         },
-        nostrils: &[[0.066, 0.052, 0.0028], [0.088, 0.066, 0.0022]],
+        nostrils: &[[0.0767, 0.0410, 0.0036], [0.0620, 0.0600, 0.0034]],
         side: line![AT; [0.400, 0.098], [0.500, 0.080], [0.600, 0.056], [0.700, 0.028], [0.820, 0.004], [1.000, -0.010]],
         scales: Scales {
             high: 0.0050,
@@ -525,6 +525,7 @@ pub static CABEZON: Plan = {
             },
         ],
         dress: Dress {
+            skull: Some(&CABEZON_SKULL),
             flaps: &[
                 Flap {
                     at: [0.150, 0.110],
@@ -573,6 +574,20 @@ pub static CABEZON: Plan = {
             ..ROWER
         },
     }
+};
+
+static CABEZON_SKULL: Skull = Skull {
+    lips: [0.015, 0.017],
+    plate: &[
+        [0.012, 0.0070, 0.0120],
+        [0.050, -0.0040, 0.0125],
+        [0.090, -0.0200, 0.0135],
+        [0.125, -0.0330, 0.0160],
+        [0.155, -0.0430, 0.0180],
+    ],
+    ring: (1.42, vec3(0.26, 0.075, 0.04)),
+    spines: &[[0.262, -0.03, 0.1, 0.022, 0.007]],
+    edges: [0.55, 0.25],
 };
 
 /// Banded like weed: dark clouds, pale rays, a warm hem.
