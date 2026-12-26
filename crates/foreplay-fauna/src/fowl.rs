@@ -142,7 +142,7 @@ impl Flap {
             let side = 37.0 * x.signum();
             // Fine grains can only be told apart where the cells are finer.
             let bold = if cell < 0.6 * size { bold } else { 0.0 };
-            far - bold * (pebbles(q + side, size) - 0.6) - deep * run
+            far - bold * (warts(q + side, size) - 0.6) - deep * run
         };
         nets(
             vec3(near - most, low.y - 1.5, low.x - 1.5),
@@ -381,13 +381,25 @@ const LOBE: Trace = &[
 
 const RED: Vec3 = Vec3::new(0.560, 0.022, 0.030);
 
+/// Skin in grains that keep to no rows: large ones among small, worn smooth in
+/// patches.
+fn warts(q: Vec2, size: f32) -> f32 {
+    let bent = q + size * vec2(spots(q * 0.55 / size), spots(q * 0.55 / size + 17.0));
+    let small = pebbles(bent, 0.62 * size);
+    let large = pebbles(bent + 5.0, 1.25 * size);
+    let mix = smooth(-0.5, 0.6, spots(q * 0.23 / size + 41.0));
+    let worn = smooth(-0.2, 0.9, clouds(q * 0.11 + 9.0));
+    let high = small * (1.0 - mix) + large * mix;
+    high + (0.6 - high) * 0.65 * worn
+}
+
 fn blood(q: Vec3) -> Vec3 {
     let side = vec2(q.z, q.y);
     let cloud = clouds(side * 0.09);
     // Thin ends get less blood, and look darker and bluer.
-    let far = smooth(44.0, 66.0, q.y + 0.35 * (-q.z - 20.0).max(0.0));
+    let far = smooth(38.0, 68.0, q.y + 0.35 * (-q.z - 20.0).max(0.0));
     let c = RED.lerp(vec3(0.640, 0.050, 0.060), smooth(0.0, 0.8, cloud));
-    c.lerp(vec3(0.330, 0.018, 0.040), 0.75 * far) * (1.0 + 0.10 * cloud)
+    c.lerp(vec3(0.170, 0.012, 0.036), 0.85 * far) * (1.0 + 0.10 * cloud)
 }
 
 fn lobe(q: Vec3) -> Vec3 {
@@ -538,7 +550,7 @@ fn paint(s: Spot) -> Vec3 {
                         0.18 + 0.62 * low * smooth(0.3, 0.8, s.u) + 0.25 * edge,
                     );
                     // Dark along the shaft of the lowest.
-                    let c = c.lerp(BLACK, shaft * (0.22 + 0.40 * low) * smooth(0.95, 0.70, s.u));
+                    let c = c.lerp(BLACK, shaft * (0.34 + 0.32 * low) * smooth(0.95, 0.70, s.u));
                     c * (0.55 + 0.45 * smooth(0.15, 0.6, s.u))
                 }
                 Part::Back => red * 1.15,
@@ -617,13 +629,13 @@ fn carve(q: Vec3, h: f32, _upper: bool) -> f32 {
 fn skin(q: Vec3) -> (Vec3, f32) {
     let side = vec2(q.z, q.y);
     let cloud = clouds(side * 0.16);
-    let grain = pebbles(side, 0.85);
+    let grain = warts(side, 0.75);
     let fine = spots(side * 1.7);
     // Creases run back from the corner of the mouth and round the eye.
     let eye = (side - vec2(-20.2, 12.0)).length();
     let ring = (eye * 2.4 + 1.2 * cloud).sin() * smooth(10.0, 6.0, eye);
     let hole = slit(q, HOLE[0], HOLE[1], [0.7, 0.8]);
-    let c = vec3(0.500, 0.030, 0.030).lerp(vec3(0.600, 0.085, 0.080), smooth(-0.1, 0.8, cloud));
+    let c = vec3(0.530, 0.024, 0.027).lerp(vec3(0.620, 0.070, 0.068), smooth(-0.1, 0.8, cloud));
     // Paler towards the horn.
     let c = c.lerp(vec3(0.50, 0.190, 0.110), 0.7 * smooth(-4.0, 1.0, q.z));
     (

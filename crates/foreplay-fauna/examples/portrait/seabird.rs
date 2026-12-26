@@ -1227,7 +1227,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
     // A cock is as tall as its tail and as long.
     let (long, mid) = if kind.fowl.is_some() && matches!(part, "muscles" | "inside") {
         // Without its coat there is much less of it.
-        (0.80 * long.max(-feet), vec3(0.0, 0.44 * feet, 0.42 * tip[1]))
+        (0.98 * long.max(-feet), vec3(0.0, 0.43 * feet, 0.42 * tip[1]))
     } else if kind.fowl.is_some() && beat.is_none() {
         let (mut low, mut high) = (nose, nose);
         for p in kind.train(false).iter().map(|one| one.way.at(one.feather.vane.long, 0.0)) {
