@@ -114,6 +114,7 @@ impl Field {
             self.liq = vec![0.0; self.h.len()];
             self.ice = vec![0.0; self.h.len()];
         }
+        self.runoff.resize(self.h.len(), 0.0);
         self.dried = false;
         if self.sweep.period <= 0.0 {
             self.sweep.period = dt * n.div_ceil(SHARE) as f32;
@@ -162,6 +163,30 @@ impl Field {
                 back: !self.sweep.back,
                 ..Default::default()
             };
+        }
+    }
+
+    /// `kg` of water that came down at (x, z) from snow standing there.
+    pub(crate) fn trickle(&mut self, x: f32, z: f32, kg: f32) {
+        let Grid { gn, cell, half, area, .. } = self.g;
+        let near = |p: f32| (((p + half) / cell + 0.5).max(0.0) as usize).min(gn - 1);
+        if let Some(cell) = self.runoff.get_mut(near(z) * gn + near(x)) {
+            *cell += kg / area;
+        }
+    }
+
+    /// Hands the melt water that left the snow since the last call to the ground: `to` gets a place (x, z)
+    /// and the kilograms that came down there. A ground of soil takes them as they are
+    /// (`foreplay_soil::Soil::pour`). What drips from a hand or a rolling ball has no place and is only in
+    /// [`Field::drained`].
+    pub fn take_meltwater(&mut self, mut to: impl FnMut(f32, f32, f32)) {
+        let Grid { gn, cell, half, area, .. } = self.g;
+        for (k, water) in self.runoff.iter_mut().enumerate() {
+            // rounding may leave a hair less than nothing: it waits for the next drop
+            if *water > 0.0 {
+                let (x, z) = ((k % gn) as f32 * cell - half, (k / gn) as f32 * cell - half);
+                to(x, z, std::mem::take(water) * area);
+            }
         }
     }
 
@@ -235,6 +260,7 @@ unsafe fn melt_tile(w: &Sky, c: Cells, t: usize, built: &World) -> (f64, bool, b
             }
             changed = true;
             let m = h * *c.rho.add(k);
+            let before = lost;
             let (mut water, mut solid) = (m * was, m * (1.0 - was));
             let mut dry = solid / h; // density of the ice frame alone
             // patches melt unevenly: hollows and cups, as under a spring sun
@@ -259,6 +285,7 @@ unsafe fn melt_tile(w: &Sky, c: Cells, t: usize, built: &World) -> (f64, bool, b
             if h1 < 2e-4 {
                 // the last of it runs off
                 lost += (h * *c.rho.add(k)) as f64;
+                *c.runoff.add(k) += h * *c.rho.add(k);
                 (*c.h.add(k), *c.liq.add(k), *c.ice.add(k)) = (0.0, 0.0, 0.0);
                 continue;
             }
@@ -308,6 +335,7 @@ unsafe fn melt_tile(w: &Sky, c: Cells, t: usize, built: &World) -> (f64, bool, b
             *c.liq.add(k) = if water > m1 * 1e-5 { water / m1 } else { 0.0 };
             // booked by what the cells really hold, so that rounding is not lost either
             lost += m as f64 - (*c.h.add(k) * *c.rho.add(k)) as f64;
+            *c.runoff.add(k) += (lost - before) as f32;
             let s = slush(*c.liq.add(k));
             if s > 0.0 {
                 *c.loose.add(k) = (*c.loose.add(k)).max(0.7 * s);

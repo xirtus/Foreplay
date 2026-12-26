@@ -43,6 +43,8 @@ image = { workspace = true, optional = true }
 cpal = { workspace = true, optional = true }
 
 [dev-dependencies]
+# takes the melt water in a test
+foreplay-soil = { path = "../foreplay-soil" }
 naga = { version = "30.0.2", features = ["wgsl-in", "msl-out"] }
 
 [lints]

@@ -2971,6 +2971,7 @@ dependencies = [
  "foreplay-gameplay",
  "foreplay-lattice",
  "foreplay-motion",
+ "foreplay-soil",
  "glam 0.33.12",
  "image",
  "libm",
