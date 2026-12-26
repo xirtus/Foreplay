@@ -127,6 +127,7 @@ impl Plan {
                 rb: r[1],
                 wide,
                 soft: soft * h,
+                flush: false,
             });
         };
         // Neck, trunk and tail, ring by ring.
@@ -583,6 +584,7 @@ pub(crate) fn tongue(who: Croc) -> [Flesh; 2] {
         rb: rb * h,
         wide: 2.6,
         soft: 0.010 * h,
+        flush: false,
     };
     [
         part(0.74, 0.50, 0.024, 0.021),

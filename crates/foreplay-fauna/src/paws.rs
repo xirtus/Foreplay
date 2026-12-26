@@ -212,6 +212,7 @@ impl Plan {
                         rb,
                         wide,
                         soft,
+                        flush: false,
                     });
                 }
             }
@@ -249,6 +250,7 @@ impl Plan {
                 rb: r * 0.8,
                 wide: 1.0,
                 soft,
+                flush: false,
             });
         };
         let (hole, r) = (v(s.nostril.0), s.nostril.1);
@@ -349,6 +351,7 @@ impl Plan {
                     rb,
                     wide,
                     soft,
+                    flush: false,
                 });
             }
         }
@@ -404,6 +407,7 @@ impl Plan {
                                 rb,
                                 wide: FOLD,
                                 soft: soft * ra.min(rb) / r,
+                                flush: false,
                             });
                         }
                     }
@@ -450,6 +454,8 @@ impl Plan {
         };
         plan.pads();
         plan.sockets();
+        plan.flush();
+        plan.run_on();
         plan.scale(s.size * (0.95 + 0.10 * dice(seed, 3)));
         plan
     }
@@ -530,7 +536,7 @@ impl Plan {
         let (foot, mm) = (self.legs[leg].foot, self.paw_mm(leg));
         let b = self.bones[foot];
         let mut put = |a: Vec3, b: Vec3, ra: f32, rb: f32, wide: f32, soft: f32| {
-            self.flesh.push(Flesh { bone: foot, a, b, ra: ra * mm, rb: rb * mm, wide, soft: soft * mm });
+            self.flesh.push(Flesh { bone: foot, a, b, ra: ra * mm, rb: rb * mm, wide, soft: soft * mm, flush: false });
         };
         let knuckle = b.head;
         // From the long bones over the knuckles, with the skin between the toes.
@@ -545,7 +551,7 @@ impl Plan {
         for ([a, b, c], r) in self.digits(leg) {
             let r = r / mm;
             let mut put = |a: Vec3, b: Vec3, ra: f32, rb: f32, soft: f32| {
-                self.flesh.push(Flesh { bone: foot, a, b, ra: ra * mm, rb: rb * mm, wide: 1.0, soft: soft * mm });
+                self.flesh.push(Flesh { bone: foot, a, b, ra: ra * mm, rb: rb * mm, wide: 1.0, soft: soft * mm, flush: false });
             };
             put(a, b, 0.78 * r, 0.88 * r, 4.0);
             put(b, c, 0.88 * r, 0.93 * r, 2.5);
@@ -588,6 +594,7 @@ impl Plan {
                         rb,
                         wide: 1.0,
                         soft: r * if paw.claw > 0.0 { 0.35 } else { 0.8 },
+                        flush: false,
                     });
                 }
             }
@@ -603,6 +610,7 @@ impl Plan {
                     rb: r * 1.02,
                     wide: 0.40 * paw.wide / r,
                     soft: r * 0.9,
+                    flush: false,
                 });
             }
             // The palm, then the sole behind it where the animal stands on it.
@@ -617,6 +625,7 @@ impl Plan {
                 rb: r,
                 wide: (paw.wide * 0.46 / r).max(1.0),
                 soft: r * 0.6,
+                flush: false,
             };
             self.flesh.push(ball);
             if l.sole {
@@ -630,6 +639,7 @@ impl Plan {
                     rb: r * 1.1,
                     wide: 1.15,
                     soft: r,
+                    flush: false,
                 });
             }
         }

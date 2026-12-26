@@ -415,18 +415,7 @@ impl Kit {
         let a = &one.person.anatomy;
         let name = |i: u32| a.bone_name(i as usize).unwrap_or("").to_string();
         let body = &one.person.body;
-        let joint = (0..a.bones().len()).find(|i| a.bone_name(*i) == Some("skull")).expect("a skull");
-        let h = a.bones()[joint].head;
-        let joint = Vec3::new(h[0], h[1], h[2]);
-        let front = one.draws(&body.rest_positions, joint, Quat::IDENTITY, Mat4::IDENTITY);
-        let balls: Vec<Vec3> = front[1].mesh.vertices.iter().filter(|v| v.mat == mat::GLOSS_PAINT).map(|v| v.pos.into()).collect();
-        let eyes = balls.iter().sum::<Vec3>() / balls.len() as f32;
-        let skull: Vec<Vec3> = body.rest_positions.iter().map(|p| Vec3::from(*p)).filter(|p| p.y > eyes.y + 0.02).collect();
-        let (lo, hi) = skull.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), p| (a.min(*p), b.max(*p)));
-        let mid = Vec3::new(eyes.x, eyes.y + 0.012, 0.5 * (lo.z + hi.z));
-        // Hair is pressed down to a few millimetres.
-        let pad = 0.006;
-        let head = Head { side: 0.5 * (hi.x - lo.x) + pad, top: hi.y - mid.y + pad, front: hi.z - mid.z + 0.002, back: mid.z - lo.z + pad, eyes: [eyes.y - mid.y, eyes.z - mid.z] };
+        let (head, middle) = Head::of(one);
         let hands: Vec<bool> = body.bones.iter().map(|b| {
             let n = name(b[0]);
             n.starts_with("finger") || n.starts_with("metacarpal") || n.starts_with("carpal") || n.starts_with("hand")
@@ -435,11 +424,12 @@ impl Kit {
         let wrist = body.rest_positions.iter().zip(&hands).filter(|(_, h)| **h).map(|(p, _)| p[0].abs()).fold(f32::INFINITY, f32::min);
         let hands: Vec<bool> = body.rest_positions.iter().zip(&hands).map(|(p, h)| *h || p[0].abs() > wrist - 0.075).collect();
         let padded = body.rest_positions.iter().map(|p| 0.0042 + 0.007 * ((wrist + 0.02 - p[0].abs()) / 0.03).clamp(0.0, 1.0)).collect();
-        let collar = eyes.y - 0.21;
-        let under = front[0].mesh.vertices.iter().map(|q| q.pos[1] < collar - 0.05 && q.pos[0].abs() < wrist - 0.05).collect();
+        let joint = (0..a.bones().len()).find(|i| a.bone_name(*i) == Some("skull")).map_or(Vec3::ZERO, |i| Vec3::from_slice(&a.bones()[i].head));
+        let collar = joint.y + middle.y - 0.222;
+        let under = one.draws(&body.rest_positions, joint, Quat::IDENTITY, Mat4::IDENTITY)[0].mesh.vertices.iter().map(|q| q.pos[1] < collar - 0.05 && q.pos[0].abs() < wrist - 0.05).collect();
         let [ground, one_, two] = look.paint.map(Vec3::from);
         let ski = SkiLook { length: skis.length, waist: skis.waist, sidecut: skis.sidecut, rocker: if skis.waist > 0.1 { 0.30 } else { 0.14 }, paint: [ground, one_, two] };
-        Self { look, head, middle: mid - joint, hands, padded, under, collar, ski }
+        Self { look, head, middle, hands, padded, under, collar, ski }
     }
 
     /// Where the head's middle is, and its turn.

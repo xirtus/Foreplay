@@ -2296,6 +2296,7 @@ impl Hide {
                     rb: rb * h,
                     wide: 1.0,
                     soft: soft * h,
+                    flush: false,
                 },
             ));
         };
