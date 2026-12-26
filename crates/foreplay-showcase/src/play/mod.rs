@@ -34,6 +34,8 @@ pub mod weather_fx;
 pub mod audio;
 pub mod traffic;
 pub mod crowd;
+pub mod footpaths;
+pub mod lives;
 pub mod stands;
 pub mod dancers;
 pub mod band;

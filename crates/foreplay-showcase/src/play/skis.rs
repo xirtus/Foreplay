@@ -485,7 +485,7 @@ mod tests {
     #[test]
     fn things_are_as_long_as_the_physics_says() {
         let k = SkiLook { length: 1.86, waist: 0.116, sidecut: 19.0, rocker: 0.3, paint: [Vec3::ONE; 3] };
-        let (lo, hi) = size(|m| ski(m, &k, 0.0));
+        let (lo, hi) = size(|m| ski(m, &k, [0.0; 2]));
         assert!((hi.z - lo.z - 1.86).abs() < 0.01 && lo.y > -0.001 && hi.x < 0.10, "{lo} {hi}");
         let (lo, hi) = size(|m| pole(m, 1.2, Vec3::ONE));
         assert!((lo.y + 1.2).abs() < 0.002 && hi.y.abs() < 0.002, "{lo} {hi}");

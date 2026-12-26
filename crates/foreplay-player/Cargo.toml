@@ -38,7 +38,7 @@ foreplay-raindrops = { path = "../foreplay-raindrops" }
 foreplay-soil = { path = "../foreplay-soil" }
 foreplay-wetness = { path = "../foreplay-wetness" }
 foreplay-terrain = { path = "../foreplay-terrain" }
-neptune = { git = "https://github.com/xirtus/neptune", tag = "v0.3.0", default-features = false, features = ["vapor"] }
+neptune = { git = "https://github.com/xirtus/neptune", tag = "v0.3.0", default-features = false, features = ["vapor"] } # hold: the falls and spray here need a look on a screen first
 oxide-mst = { git = "https://github.com/xirtus/oxide", tag = "v0.1.0" }
 foreplay-physics = { path = "../foreplay-physics" }
 foreplay-audio = { path = "../foreplay-audio" }

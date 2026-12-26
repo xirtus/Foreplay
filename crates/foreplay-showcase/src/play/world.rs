@@ -600,6 +600,14 @@ fn build_statics(lay: &Layout) -> Statics {
         let f = Vec2::new(yaw.sin(), yaw.cos());
         decks.push(Deck { a: v2(d) + f * 1.6, b: v2(d) + f * 16.0, hw: 10.9, y0: d.y + 0.12, y1: d.y + 0.12, surface: Surface::Cobble });
     }
+    // --- the hospital
+    if let Some(c) = &lay.clinic {
+        use foreplay_riviera::hospital::{COURT, DEEP, HALF};
+        mat_marks.push((solids.len(), SolidMat::Plaster));
+        solids.extend(c.solids().into_iter().map(|(pts, foot, top)| solid(Shape::Poly { pts }, foot, top, true)));
+        let y = c.at.y;
+        decks.push(Deck { a: c.out(0.0, COURT as f32), b: c.out(0.0, -DEEP as f32), hw: HALF as f32, y0: y, y1: y, surface: Surface::Cobble });
+    }
     mat_marks.push((solids.len(), SolidMat::Stone));
     // --- sea stacks
     for (k, (base, ..)) in lay.sea_stacks.iter().enumerate() {

@@ -262,7 +262,8 @@ cargo run --release -p foreplay-showcase --example together_stills -- OUT_DIR hu
 A thing carries a `Knack`: where to stand, and beat by beat where hips, feet, palms, lips and eyes
 go. These are places on the thing, never joint angles, so one knack fits every body and a new thing
 is a page of numbers, not an animation. `knacks` has a drinking fountain, a bar with stools and a
-glass, and a smoke break (adults only: who may is for the game to say).
+glass, a smoke break (adults only: who may is for the game to say), a café table with any number of
+chairs, a bench, and two who stand and talk by turns (`chat`, with moving lips).
 
 `Using::new(knack, able, seed)` works out, for this body, the easiest way to do every beat: how far
 the back and the knees bow until the lips are at the water, how far to lean in for the glass, which
@@ -295,7 +296,8 @@ helps when they are near enough, one to a spot, nobody under 21 to the bar or th
 walk on afterwards. The player uses the same things: **E** walks up and begins, moving or E again
 stops. A new thing is a knack, a model in `play/things.rs` and one `put(..)` line in
 `Stands::in_town`. The picture tools photograph the same models. To look: `suprasurfer_island --play
---spawn bar` (or `fountain`, `smoke`, `court`).
+--spawn bar` (or `fountain`, `smoke`, `court`). The people of the hill town have homes, jobs and
+friends too, and come out to the cafés and the benches (`play/lives.rs`, see the Eris README).
 
 ### Basketball (`ball.rs`, `hoops.rs`, `foreplay_people::playing`)
 

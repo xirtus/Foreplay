@@ -12,6 +12,31 @@ use bevy_math::{Vec2, Vec3, vec2};
 /// in millimetres (less than nothing is a groove), and how wide it is in metres.
 pub(crate) type Ridge = (Vec<[f32; 2]>, f32, f32);
 
+/// The belly of a muscle: its points (height, forward, half its breadth there),
+/// and how far it stands out in millimetres.
+pub(crate) type Belly = (Vec<[f32; 3]>, f32);
+
+/// How far bellies lift the skin at a place: the highest one there, so that a
+/// groove runs where two meet.
+fn swell(all: &[Belly], p: Vec2) -> f32 {
+    // Softly the highest, over a millimetre and a half.
+    let sum: f32 = all
+        .iter()
+        .map(|(line, high)| {
+            let near = line.windows(2).fold(9.0_f32, |near, w| {
+                let (a, b) = (vec2(w[0][0], w[0][1]), vec2(w[1][0], w[1][1]));
+                let t = ((p - a).dot(b - a) / a.distance_squared(b).max(1e-9)).clamp(0.0, 1.0);
+                near.min(p.distance(a.lerp(b, t)) / (w[0][2] + t * (w[1][2] - w[0][2])))
+            });
+            // Round on top, and running out flat into bare skin.
+            (high * smooth(1.45, 0.25, near) / SOFT).exp() - 1.0
+        })
+        .sum();
+    SOFT * sum.ln_1p()
+}
+
+const SOFT: f32 = 1.5;
+
 /// A pad of fat or loose skin that hangs from the bones and lags behind them.
 /// At rest it is already in the skin; this says where, for whoever moves it.
 #[derive(Clone, Copy, Debug)]
@@ -55,13 +80,15 @@ impl Plan {
 
 /// How far each place of the skin is lifted.
 pub(crate) fn lift(plan: &Plan, skin: &[Vertex]) -> Option<Vec<f32>> {
+    let bellies = crate::lion_body::Bare::bellies(plan.name);
     let (all, thin) = match plan.name {
         "cow" | "bull" => (crate::cattle::ridges(), 1.6 * plan.skin.stock?.thin()),
         "pig" => (crate::swine::ridges(false), 1.2),
         "boar" => (crate::swine::ridges(true), 1.0),
         "buffalo" => (crate::buffalo::ridges(false), 0.62),
         "bison" => (crate::buffalo::ridges(true), 0.95),
-        name => (crate::lion_body::Bare::ridges(name, plan.skin.size)?, 1.0),
+        _ if !bellies.is_empty() => (Vec::new(), 1.0),
+        _ => return None,
     };
     Some(crate::flesh::each(skin.len(), |i| {
         let v = &skin[i];
@@ -70,7 +97,7 @@ pub(crate) fn lift(plan: &Plan, skin: &[Vertex]) -> Option<Vec<f32>> {
             return 0.0;
         }
         let p = vec2(v.pos.y, v.pos.z);
-        let sum: f32 = all.iter().map(|r| r.1 * shape(r, p)).sum();
+        let sum: f32 = all.iter().map(|r| r.1 * shape(r, p)).sum::<f32>() + swell(&bellies, p);
         0.001 * thin * side * sum
     }))
 }

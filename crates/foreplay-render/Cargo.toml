@@ -11,7 +11,7 @@ rayon = "1.12"
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-core = { path = "../foreplay-core" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }
-# Matsynth object bake: sun-time maps + sky visibility for static geometry (Rays House static tier).
+# MapSynth object bake: sun-time maps + sky visibility for static geometry (Rays House static tier).
 foreplay-matsynth = { workspace = true }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-platform = { path = "../foreplay-platform" }

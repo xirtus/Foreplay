@@ -468,7 +468,7 @@ impl Clay {
             .collect();
         let mut cut = cut;
         // A loose one ends round, not cut off.
-        if f.vane.loose > 0.6 && rows > 0 {
+        if f.vane.loose > 0.3 && rows > 0 {
             for i in [0, 2] {
                 let k = rows * 3 + i;
                 cut[k].0 = cut[k].0.lerp(cut[k - 3].0, 0.55);
