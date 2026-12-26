@@ -10,6 +10,7 @@ use crate::breed::{Breed, Dials};
 use crate::cat_coat::Cat;
 use crate::cats::{HOUSE, HOUSE_BUILD, Kind};
 use crate::dog::span;
+use crate::lion_body;
 use crate::house_coat::{BLACK, BLUE, BROWN, CREAM, Fur, Marks, RED, SEAL, SILVER};
 use crate::plan::Plan;
 use foreplay_eyes::AnimalEye;
@@ -136,20 +137,22 @@ impl Plan {
         let g = |name: &str| d.get(name);
         let mut build = HOUSE_BUILD;
         let stout = g("body.stout");
-        build.wide *= span(stout, 0.86, 1.0, 1.20);
-        build.deep *= span(stout, 0.92, 1.0, 1.10);
-        build.limb *= span(stout, 0.86, 1.0, 1.18);
-        build.paw *= span(stout, 0.90, 1.0, 1.15);
-        build.long *= span(g("body.long"), 0.92, 1.0, 1.09);
-        build.leg *= span(g("leg.long"), 0.88, 1.0, 1.10);
-        build.neck *= span(g("neck.thick"), 0.86, 1.0, 1.15);
         build.tail[0] *= span(g("tail.long"), 0.70, 1.0, 1.25);
+        let size = span(g("body.size"), 0.85, 1.0, 1.25);
+        let mut bare = lion_body::HOUSE;
+        bare.grown = size;
+        bare.leg = span(g("leg.long"), 0.88, 1.0, 1.10);
+        bare.long = span(g("body.long"), 0.92, 1.0, 1.09);
+        bare.stout[0] *= span(stout, 0.92, 1.0, 1.20);
+        bare.stout[1] *= span(stout, 0.95, 1.0, 1.25) * span(g("neck.thick"), 0.88, 1.0, 1.15);
+        let limb = span(stout, 0.90, 1.0, 1.25);
+        bare.thick = bare.thick.map(|leg| leg.map(|k| k * limb));
+        bare.paws = bare.paws.map(|w| w * span(stout, 0.92, 1.0, 1.18));
         let mut face = HOUSE;
         let [root, tip] = face.ear;
         let tall = span(g("ear.size"), 0.74, 1.0, 1.28);
         face.ear[1] = std::array::from_fn(|i| root[i] + (tip[i] - root[i]) * tall);
         face.cup[0] *= span(g("ear.wide"), 0.85, 1.0, 1.20);
-        let size = span(g("body.size"), 0.85, 1.0, 1.25);
         let mut plan = Self::cat(
             seed,
             &Kind {
@@ -163,7 +166,7 @@ impl Plan {
                 },
                 face,
                 build,
-                bare: None,
+                bare: Some(bare),
                 size: 0.36 * size,
                 // The head of a large cat is not as much larger as its body.
                 big: size.powf(0.7) * span(g("head.size"), 0.93, 1.0, 1.08),
