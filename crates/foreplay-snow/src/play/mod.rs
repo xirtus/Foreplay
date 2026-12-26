@@ -676,6 +676,7 @@ impl Play {
         you.me.stoops = builds.map_or(0.0, |w| w.stoops);
         if !self.icing {
             you.me.block = false;
+            you.me.ends = None;
             you.me.big = self.roller.on.then_some((self.roller.p, self.roller.r));
         }
         if self.roller.on != you.rolls {

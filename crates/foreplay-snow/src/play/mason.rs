@@ -59,16 +59,22 @@ fn place(g: &Igloo, size: f32, s: &Snow) -> Option<Place> {
     // The keystone has no side; it goes on as they look out of the door.
     let a = if r < 0.2 { g.door } else { b.c.x.atan2(b.c.z) };
     let high = smooth(1.3 * size, 2.0 * size, b.c.y + 0.06);
-    let ahead = (0.66 - 0.36 * high) * size;
+    let low = smooth(0.7 * size, 0.2 * size, b.c.y);
+    let ahead = (0.66 - 0.36 * high - 0.16 * low) * size;
     let (set, to_block, spot) = if outside {
         let out = way(g.door);
         let along = b.c.dot(out);
         let by = g.door + std::f32::consts::FRAC_PI_2;
-        ((g.c + out * (along + ahead), g.door + std::f32::consts::PI), by, g.c + out * (along + 1.35) + way(by) * 0.75)
+        let beside = b.c.dot(way(by));
+        ((g.c + out * (along + ahead) + way(by) * (0.8 * beside), g.door + std::f32::consts::PI), by, g.c + out * (along + 1.35) + way(by) * 0.75)
     } else {
         let by = a + 1.35;
         ((g.c + way(a) * (r - ahead), a), by, g.c + way(by) * 0.80)
     };
+    // The middle between its ends before the middle of the body.
+    let across = way(set.1 + std::f32::consts::FRAC_PI_2);
+    let [left, right] = [across, -across].map(|d| g.end(b.q, d).unwrap_or(half.x));
+    let set = (set.0 + across * (0.5 * (left - right)), set.1);
     let lies = Vec3::new(spot.x, s.f.surf(spot.x, spot.z) + half.y, spot.z);
     Some(Place {
         lies,
@@ -121,6 +127,12 @@ impl Mason {
         p.lies = *self.lies.get_or_insert(p.lies);
         you.me.block = true;
         you.me.big = Some((p.lies, p.half.x));
+        // The palms go to where the ice is: the keystone is round, and no block is quite square.
+        let (_, yaw, _) = you.me.legs.place();
+        let across = way(yaw + std::f32::consts::FRAC_PI_2);
+        let turn = g.held.map_or(p.turn, |h| h.1);
+        let far = |d: Vec3, or: f32| g.end(turn, d).unwrap_or(or);
+        you.me.ends = Some([far(across, p.half.x), far(-across, p.half.x), far(-way(yaw), p.half.z)]);
         let at = flat(you.me.legs.place().0);
         let to = match self.step {
             Step::Fetch | Step::Lift => p.fetch,

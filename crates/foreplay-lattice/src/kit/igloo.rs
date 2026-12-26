@@ -400,6 +400,28 @@ impl Igloo {
     pub fn held_mesh(&self) -> Option<&Mesh> {
         self.held.and(self.blocks.get(self.placed)).map(|b| &b.mesh)
     }
+    /// How far the skin of the next block, turned so, is from its middle that way, seen from outside; `None` where
+    /// it does not reach the line.
+    pub fn end(&self, turn: Quat, dir: Vec3) -> Option<f32> {
+        let b = self.blocks.get(self.placed)?;
+        let d = turn.inverse() * dir;
+        let at = |i: &u32| {
+            let v = &b.mesh.v[*i as usize * 8..];
+            Vec3::new(v[0], v[1], v[2])
+        };
+        b.mesh.i.chunks_exact(3).filter_map(|t| {
+            let (a, e, f) = (at(&t[0]), at(&t[1]) - at(&t[0]), at(&t[2]) - at(&t[0]));
+            let h = d.cross(f);
+            let det = e.dot(h);
+            if det.abs() < 1e-12 {
+                return None;
+            }
+            let (u, k) = (-a.dot(h) / det, (-a).cross(e));
+            let v = d.dot(k) / det;
+            let far = f.dot(k) / det;
+            (u >= -1e-4 && v >= -1e-4 && u + v <= 1.0002 && far > 0.02).then_some(far)
+        }).reduce(f32::max)
+    }
     /// The block in hand and the outline of where it goes, in the world.
     pub fn moving_mesh(&self) -> Mesh {
         let mut m = Mesh::default();

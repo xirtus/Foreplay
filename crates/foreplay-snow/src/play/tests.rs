@@ -686,6 +686,7 @@ fn the_walker_builds_an_igloo_by_hand() {
         let (mut t, mut pain, mut fast, mut low, mut walls) = (0, (0.0f32, String::new(), 0), 0.0f32, 9.0f32, 9.0f32);
         let mut hands: Option<[Vec3; 2]> = None;
         let mut lowest = (0.0f32, 0.0f32);
+        let mut beside = (0.0f32, 0);
         while p.icing && p.igloo.as_ref().unwrap().placed < from + count && t < 60 * 90 {
             p.update(1.0 / 60.0, &Input { fire: p.mason.left == 0, ..Default::default() });
             t += 1;
@@ -698,6 +699,22 @@ fn the_walker_builds_an_igloo_by_hand() {
                 last = Some((g.placed, q));
             }
             hands = Some(p.body.hands);
+            // Both palms on the ice, all the way.
+            if let (Some((at, turn)), Some(_)) = (g.held, you.now.load) {
+                let (_, yaw, _) = you.me.legs.place();
+                let across = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+                let b = &you.now.wading.body;
+                for (name, k, d) in [("LeftHand", 0, across), ("RightHand", 1, -across)] {
+                    let j = you.me.build().sk.find(&[name]).unwrap();
+                    let palm = b.pos[j] + b.rot[j] * you.me.build().palms[k].at;
+                    if let Some(end) = g.end(turn, d) {
+                        let off = ((palm - at).dot(d) - end).abs();
+                        if off > beside.0 {
+                            beside = (off, t);
+                        }
+                    }
+                }
+            }
             let s = you.me.legs.strain(&you.now.wading.body);
             if s.0 > pain.0 {
                 pain = (s.0, s.1, t);
@@ -716,9 +733,10 @@ fn the_walker_builds_an_igloo_by_hand() {
             walls = walls.min((p.body.pos - Vec2::new(g.c.x, g.c.z)).length() - 1.95);
         }
         let g = p.igloo.as_ref().unwrap();
-        println!("from {from}: {} set in {:.1} s, strain {pain:.2?}, a block goes at most {fast:.1} m/s, room over the head {low:.2} {lowest:.2?}, hands {:.2?}, at {:.2} from the wall, stands {:?}", g.placed - from, t as f32 / 60.0, hands.map(|h| h[0].distance(h[1])), walls, p.body.pos - Vec2::new(g.c.x, g.c.z));
+        println!("from {from}: {} set in {:.1} s, strain {pain:.2?}, a block goes at most {fast:.1} m/s, palms off the ice {beside:.3?}, room over the head {low:.2} {lowest:.2?}, hands {:.2?}, at {:.2} from the wall, stands {:?}", g.placed - from, t as f32 / 60.0, hands.map(|h| h[0].distance(h[1])), walls, p.body.pos - Vec2::new(g.c.x, g.c.z));
         assert!(g.placed == from + count, "{from}: only {}", g.placed);
         assert!(pain.0 < 1.05 && fast < 5.0, "{from}: {pain:?} {fast}");
+        assert!(beside.0 < 0.08, "{from}: a palm leaves the ice, {beside:?}");
         assert!(low > 0.10, "{from}: the head goes through the lintel, {low}");
     }
 }
