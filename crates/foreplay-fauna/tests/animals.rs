@@ -1285,3 +1285,26 @@ fn one_that_only_holds_on_again_no_longer_tears() {
     }
     assert!(a.gape() < 0.45, "it still chews");
 }
+
+#[test]
+fn every_foot_comes_along_as_it_turns_on_the_spot() {
+    let (mut worst, mut long) = (Vec::new(), 0.0f32);
+    for plan in [Plan::bobcat(3), Plan::puma(3), Plan::lion(3), Plan::wolf(3), Plan::fox(3), Plan::deer(3), Plan::horse(3), Plan::cow(3)] {
+        for turn in [0.5, -0.9, 1.4] {
+            let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+            let mut most = 0.0f32;
+            for _ in 0..240 {
+                w.step(1.0 / 24.0, &Intent { turn, ..Intent::STAND }, |_| 0.0);
+                let pose = w.pose();
+                for (leg, hoof) in plan.legs.iter().zip(w.hooves()) {
+                    let all: f32 = [leg.upper, leg.lower, leg.cannon, leg.foot].iter().map(|&k| plan.bones[k].head.distance(plan.bones[k].tail)).sum();
+                    most = most.max(hoof.distance(pose.joints[leg.upper].1) / all);
+                }
+            }
+            worst.push(format!("{} at {turn}: {most:.3}", plan.name));
+            long = long.max(most);
+        }
+    }
+    println!("{worst:#?}");
+    assert!(long < 1.08, "a leg is pulled out: {worst:#?}");
+}

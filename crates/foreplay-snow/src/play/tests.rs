@@ -665,3 +665,78 @@ fn the_walker_has_a_body_too() {
         assert!(p.drift().abs() < 0.05, "drift {}", p.drift());
     }
 }
+
+/// The walker's own body builds an igloo from the inside: low blocks, high ones, the keystone, out
+/// through the doorway and the first stones before it. Blocks go with the hands, nobody walks
+/// through a wall or gets hurt.
+#[test]
+fn the_walker_builds_an_igloo_by_hand() {
+    let mut p = Play::new(Detail::BROWSER, -8.0);
+    p.invite(Box::new(Plain));
+    p.watch = Some((3.0, 0.5));
+    p.warp(Vec2::new(3.4, 5.4), 0.0);
+    wait(&mut p, 30, Input::default());
+    wait(&mut p, 1, Input { igloo: true, ..Default::default() });
+    let n = p.igloo.as_ref().unwrap().blocks.len();
+    println!("{n} blocks");
+    assert!((60..150).contains(&n), "{n}");
+    let mut last: Option<(usize, Vec3)> = None;
+    for (from, count) in [(0, 3), (n / 2, 2), (n - 13, 2), (n - 11, 2)] {
+        p.igloo.as_mut().unwrap().placed = from;
+        let (mut t, mut pain, mut fast, mut low, mut walls) = (0, (0.0f32, String::new(), 0), 0.0f32, 9.0f32, 9.0f32);
+        let mut hands: Option<[Vec3; 2]> = None;
+        let mut lowest = (0.0f32, 0.0f32);
+        let mut beside = (0.0f32, 0);
+        while p.icing && p.igloo.as_ref().unwrap().placed < from + count && t < 60 * 90 {
+            p.update(1.0 / 60.0, &Input { fire: p.mason.left == 0, ..Default::default() });
+            t += 1;
+            let g = p.igloo.as_ref().unwrap();
+            let you = p.cast.you.as_ref().unwrap();
+            if let Some((q, _)) = g.held {
+                if let Some((_, was)) = last.filter(|l| l.0 == g.placed) {
+                    fast = fast.max(was.distance(q) * 60.0);
+                }
+                last = Some((g.placed, q));
+            }
+            hands = Some(p.body.hands);
+            // Both palms on the ice, all the way.
+            if let (Some((at, turn)), Some(_)) = (g.held, you.now.load) {
+                let (_, yaw, _) = you.me.legs.place();
+                let across = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+                let b = &you.now.wading.body;
+                for (name, k, d) in [("LeftHand", 0, across), ("RightHand", 1, -across)] {
+                    let j = you.me.build().sk.find(&[name]).unwrap();
+                    let palm = b.pos[j] + b.rot[j] * you.me.build().palms[k].at;
+                    if let Some(end) = g.end(turn, d) {
+                        let off = ((palm - at).dot(d) - end).abs();
+                        if off > beside.0 {
+                            beside = (off, t);
+                        }
+                    }
+                }
+            }
+            let s = you.me.legs.strain(&you.now.wading.body);
+            if s.0 > pain.0 {
+                pain = (s.0, s.1, t);
+            }
+            let head = p.body.joints[2];
+            let d = Vec2::new(head.x - g.c.x, head.z - g.c.z).length();
+            // Once the wall is up, there is the shell over them, or the doorway.
+            if from > n - 14 && d < g.size.outer && g.placed + 11 >= n {
+                let shell = 1.10 * (g.size.inner.powi(2) - d * d).max(0.0).sqrt() - 0.06;
+                let roof = g.c.y + if d > 1.45 { shell.max(1.22) } else { shell };
+                if roof - head.y < low {
+                    low = roof - head.y;
+                    lowest = (d, head.y - g.c.y);
+                }
+            }
+            walls = walls.min((p.body.pos - Vec2::new(g.c.x, g.c.z)).length() - 1.95);
+        }
+        let g = p.igloo.as_ref().unwrap();
+        println!("from {from}: {} set in {:.1} s, strain {pain:.2?}, a block goes at most {fast:.1} m/s, palms off the ice {beside:.3?}, room over the head {low:.2} {lowest:.2?}, hands {:.2?}, at {:.2} from the wall, stands {:?}", g.placed - from, t as f32 / 60.0, hands.map(|h| h[0].distance(h[1])), walls, p.body.pos - Vec2::new(g.c.x, g.c.z));
+        assert!(g.placed == from + count, "{from}: only {}", g.placed);
+        assert!(pain.0 < 1.05 && fast < 5.0, "{from}: {pain:?} {fast}");
+        assert!(beside.0 < 0.08, "{from}: a palm leaves the ice, {beside:?}");
+        assert!(low > 0.10, "{from}: the head goes through the lintel, {low}");
+    }
+}

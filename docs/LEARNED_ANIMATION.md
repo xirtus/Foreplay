@@ -784,15 +784,18 @@ The clearing of `foreplay-snow` uses all of it: `foreplay_snow::play::folk::Cast
 program hands finished people to it, and `snowfight` in `foreplay-showcase` does, with Signe,
 Kenji, Imani and Mateo in sewn snow clothes (`play/snow_cast.rs`):
 `cargo run --release -p foreplay-showcase --features snowfield --bin snowfight -- --fight normal`.
-Carrying ice for the igloo is not a move of Instinct yet: there the clearing's own drawn figure
-stays, and through the player's own eyes the hands are still the clearing's gloves.
+The igloo is built by hand too (`foreplay_snow::play::mason`): in through the doorway, each block
+lifted off the floor, carried and set from inside, the keystone overhead, then out, ducking under the
+lintel, for the arch before the door. The palms go to the skin of each block (`Thrower::ends`). `Set` reaches from the floor to overhead, and `stoops` makes
+somebody duck as they walk. Their igloo is roomier than the one that is built through the player's own
+eyes (`igloo::Size::TALL`, 1.85 m inside), where the hands are still the clearing's gloves.
 
 | What | From where |
 | --- | --- |
 | Speed by depth | Pandolf, Haisman and Goldman 1976: terrain factor 1.30 + 0.082 for each cm of depth (2.5 at 15 cm, 4.1 at 35 cm) |
 | Longer steps in time, more bend in hip and knee | walking in loose sand, Journal of Experimental Biology, jeb246787 |
 | Shorter, flatter steps where it is slippery | Cham and Redfern 2002 |
-| Trunk and head while digging, and how long one cut takes | CMU motion capture, subject 79, take 4 (a spade dug without a spade) |
+| Trunk and head while digging, how long one cut takes, how far apart the hands are (0.40 m) and that the shaft lies across the body (blade 42 degrees to the left) | CMU motion capture, subject 79, take 4 (a spade dug without a spade) |
 | Trunk, head and arms while throwing, ducking, crouching and lifting | CMU motion capture, subjects 141, 139 and 111 (mocap.cs.cmu.edu, funded by NSF EIA-0196217) |
 
 Guessed, because nobody seems to have measured it: how the arms balance in deep snow, how far
@@ -801,8 +804,8 @@ through (0.42 m), how fast somebody turns in deep snow, how a ball is turned and
 the palms, how much the fingers add to the wrist's speed (1.15), how somebody starts who is hit, how far the palms ride up a rolled ball (0.30 to 1.20
 radians) and how quickly one goes back (0.46 s), how far somebody bends over it and how much slower
 they turn then, how long setting down takes (1.35 s), how high a load is carried, and with a
-shovel: how the back turns to throw to the side, where the left hand holds the shaft (0.55 m below
-the handle) and how it is taken out of the snow.
+shovel: how the back turns to throw to the side and how it is taken out of the snow. For the igloo:
+that the next block lies ready, cut from the floor, and how low somebody ducks.
 
 Clothes for it are "snow pants" (hems hooked to the boots) and "ski jacket". To look at it:
 `cargo run --release -p foreplay-showcase --example snowplay_stills -- OUT.ppm wade 5 480 270 3`,

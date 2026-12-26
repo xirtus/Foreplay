@@ -220,7 +220,7 @@ fn build_inland_water(lay: &Layout) -> Mesh {
         let p1 = lay.river[(i + 1).min(n - 1)];
         let dir = Vec2::new(p1.x - p0.x, p1.z - p0.z).normalize_or_zero();
         let side = Vec3::new(-dir.y, 0.0, dir.x);
-        let half = lay.river_width[i] * 0.5 + 3.0;
+        let half = lay.river_width[i] * 0.5 + 6.5;
         let speed = 0.8 + 0.6 * ((i as f32) * 0.37).sin().abs();
         let flow = dir * speed;
         let y = c.y;

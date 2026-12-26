@@ -28,7 +28,7 @@ use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
 mod shovel;
-pub use shovel::{LONG, Tool};
+pub use shovel::{LONG, SIDE, Tool};
 
 const GRAVITY: f32 = 9.81;
 /// Moments in a second.
@@ -210,6 +210,8 @@ impl std::fmt::Debug for Thrower {
 
 /// Seconds from the belly to where it goes.
 const PLACES: f32 = 1.35;
+/// How far somebody bends over who ducks through a low doorway, radians.
+const DUCK: f32 = 1.05;
 /// Seconds from there back down.
 const AGAIN: f32 = 0.46;
 
@@ -253,11 +255,18 @@ pub struct Thrower {
     pub big: Option<(Vec3, f32)>,
     /// It is a block, twice as long as its number.
     pub block: bool,
+    /// How far the skin of that block is from its middle where the palms lie on it (left, right), and
+    /// towards the belly.
+    pub ends: Option<[f32; 3]>,
+    /// What the palms go by: `ends`, without its jumps.
+    ends_now: Option<[f32; 3]>,
     rides: [Ride; 2],
     /// While they are free: where somebody else wants each palm (left, right), which way it faces
     /// and which way its fingers point. The back bends as far as that takes.
     pub palms: Option<[(Vec3, Vec3, Vec3); 2]>,
     load: Option<Held>,
+    /// While they are free: how far they duck under something low, 0 to 1.
+    pub stoops: f32,
     /// They have a shovel in their hands.
     pub shovel: bool,
     tool: Option<([Vec3; 3], Tool)>,
@@ -265,6 +274,8 @@ pub struct Thrower {
     /// Where the shovel stood in the snow (handle, and the way of the shaft) before they took it, and
     /// how far it has come from there.
     stood: Option<([Vec3; 2], f32)>,
+    /// How far apart the hands are on the shaft.
+    apart: f32,
     /// How much further down than the measured one they must go: their knees do that.
     dips: f32,
     /// How fast they bend over it.
@@ -301,13 +312,17 @@ impl Thrower {
             both: 0.0,
             big: None,
             block: false,
+            ends: None,
+            ends_now: None,
             palms: None,
             bows: 0.0,
             load: None,
+            stoops: 0.0,
             shovel: false,
             tool: None,
             tool_left: [Vec3::ZERO; 3],
             stood: None,
+            apart: 0.2,
             dips: 0.0,
             rides: [Ride { up: 0.55, back: None }, Ride { up: 0.95, back: None }],
             sees: Vec3::new(0.0, 0.8, 5.0),
@@ -318,6 +333,26 @@ impl Thrower {
     #[must_use]
     pub fn build(&self) -> &Build {
         &self.legs.one.build
+    }
+
+    /// They have the big ball, or the block, in their arms.
+    #[must_use]
+    pub fn loaded(&self) -> bool {
+        self.load.is_some()
+    }
+
+    /// How far they have ducked by now, 0 to 1.
+    #[must_use]
+    pub fn ducked(&self) -> f32 {
+        (self.legs.over / DUCK).min(1.0)
+    }
+
+    /// What they have in their arms is gone.
+    pub fn unload(&mut self) {
+        self.load = None;
+        if matches!(self.act, Act::Lift { .. } | Act::Set { .. }) {
+            self.begin(Act::Free);
+        }
     }
 
     /// They have a ball, and nothing else to do.
@@ -441,7 +476,7 @@ impl Thrower {
         match self.act {
             Act::Scoop { down, up, .. } if self.t > down + DIG + (2.35 - up) / 1.15 => self.begin(Act::Press),
             Act::Lift { down, up, .. } if self.t > down + DIG + (2.35 - up) / 1.15 => self.begin(Act::Free),
-            Act::Set { .. } if self.t > PLACES + 0.55 => {
+            Act::Set { to } if self.t > self.places(to) + 0.55 => {
                 self.by_ball = [0.0; 2];
                 self.begin(Act::Free);
             }
@@ -478,7 +513,7 @@ impl Thrower {
             Order::Set(to) if ready && stands && self.load.is_some() => self.begin(Act::Set { to }),
             Order::Dig(deep) if ready && stands && self.has_it() => {
                 let size = self.build().size;
-                let spot = self.legs.between() + Quat::from_rotation_y(self.legs.yaw) * Vec3::new(0.34, 0.0, 1.45) * size;
+                let spot = self.legs.between() + Quat::from_rotation_y(self.legs.yaw) * Quat::from_rotation_y(SIDE) * Vec3::Z * (1.31 * size);
                 self.begin(Act::Dig { spot: spot.with_y(snow(spot.x, spot.z, 0.0) - deep) });
             }
             Order::Heave(turn) if ready && stands && self.has_it() => self.begin(Act::Heave { turn }),
@@ -746,7 +781,7 @@ impl Thrower {
         let size = self.build().size;
         let heading = Quat::from_rotation_y(self.legs.yaw);
         let chest = now.wading.body.pos[self.legs.one.joints.trunk[3]];
-        let loads = self.carry(chest);
+        let loads = self.carry(dt, chest);
         let rides = self.ride(dt, chest).or(loads);
         let tool = self.tool(dt, &now.wading.body);
         now.shovel = self.tool.map(|t| t.1);
@@ -854,34 +889,59 @@ impl Thrower {
         now.ball = self.ball;
     }
 
+    /// How low a place to set something down is: 1 on the ground, 0 from the hips up.
+    fn lowly(&self, to: Vec3) -> f32 {
+        let size = self.build().size;
+        smooth((0.75 * size - (to.y - self.legs.between().y)) / (0.5 * size))
+    }
+
+    /// Seconds to set something down there: the back takes longer to the ground.
+    fn places(&self, to: Vec3) -> f32 {
+        PLACES + 0.45 * self.lowly(to)
+    }
+
     /// Both palms under the sides of what they pick up, carry and put down.
-    fn carry(&mut self, chest: Vec3) -> Option<[(Vec3, Vec3, Vec3); 2]> {
+    fn carry(&mut self, dt: f32, chest: Vec3) -> Option<[(Vec3, Vec3, Vec3); 2]> {
         let size = self.build().size;
         let heading = Quat::from_rotation_y(self.legs.yaw);
         let t = self.t;
         // Close to the belly: that is easiest on the back.
-        let front = |r: f32| chest + heading * Vec3::new(0.0, -0.24 * size, 0.12 * size + r);
+        let deep = self.ends.filter(|_| self.block).map(|e| e[2]);
+        let front = |r: f32| chest + heading * Vec3::new(0.0, -0.24 * size, 0.12 * size + deep.unwrap_or(r));
         let (middle, open, r) = match (self.act, self.load) {
-            (Act::Lift { down, at, r, .. }, _) => {
+            (Act::Lift { down, up, at, r }, _) => {
+                // Quite there when the back is up.
+                let long = (2.35 - up) / 1.15;
                 if t > down + 0.6 * DIG && self.load.is_none() {
                     self.load = Some(Held { at, turn: heading, radius: r, pressed: 1.0 });
                 }
-                (at.lerp(front(r), smooth((t - down - DIG) / 1.0)), 0.13 * (1.0 - smooth((t - 0.5 * down) / (0.5 * down + 0.4 * DIG))), r)
+                (at.lerp(front(r), smooth((t - down - DIG) / long)), 0.13 * (1.0 - smooth((t - 0.5 * down) / (0.5 * down + 0.4 * DIG))), r)
             }
             (Act::Set { to }, _) => {
                 let r = self.load.map_or(self.big.map_or(0.2, |b| b.1), |l| l.radius);
-                if t > PLACES {
+                let places = self.places(to);
+                if t > places {
                     self.load = None;
                 }
-                (front(r).lerp(to, smooth(t / (PLACES - 0.15))), 0.12 * smooth((t - PLACES) / 0.4), r)
+                // Up past the face and not through it.
+                let x = smooth(t / (places - 0.15));
+                let past = heading * Vec3::Z * (0.30 * size * (PI * x).sin() * smooth((to.y - chest.y) / (0.3 * size)));
+                (front(r).lerp(to, x) + past, 0.12 * smooth((t - places) / 0.4), r)
             }
             (_, Some(l)) => (front(l.radius), 0.0, l.radius),
-            _ => return None,
+            _ => {
+                self.ends_now = None;
+                return None;
+            }
         };
         if let Some(l) = &mut self.load {
             (l.at, l.turn) = (middle, heading);
         }
-        Some([1.0, -1.0].map(|s| {
+        let ends = self.ends.filter(|_| self.block).unwrap_or([r; 3]);
+        let was = self.ends_now.unwrap_or(ends);
+        let ends = std::array::from_fn(|k| was[k] + (ends[k] - was[k]) * (1.0 - (-25.0 * dt).exp()));
+        self.ends_now = Some(ends);
+        Some([(1.0, ends[0]), (-1.0, ends[1])].map(|(s, r)| {
             // Under the sides of a ball, flat on the ends of a block.
             let n = if self.block { Vec3::X * s } else { Vec3::new(s, -0.45, -0.25).normalize() };
             (middle + heading * (n * (r + 0.012) + Vec3::X * (s * open)), heading * -n, heading * Vec3::new(-0.15 * s, -0.25, 1.0))
@@ -892,10 +952,15 @@ impl Thrower {
     fn ride(&mut self, dt: f32, chest: Vec3) -> Option<[(Vec3, Vec3, Vec3); 2]> {
         let size = self.legs.one.build.size;
         let shoulder = chest + Quat::from_rotation_y(self.legs.yaw) * Vec3::Z * 0.02 * size + Vec3::Y * 0.12 * size;
-        if let (Act::Set { to }, true) = (self.act, self.t < PLACES) {
+        if let Act::Set { to } = self.act && self.t < self.places(to) {
+            // Over their head they reach with the arms alone; down to their feet the knees help.
+            let high = smooth((to.y - shoulder.y) / (0.35 * size));
+            let low = self.lowly(to);
             let lacks = (shoulder.distance(to) - 0.42 * size) / size;
-            self.bows += ((4.0 * lacks).clamp(-0.6, 0.6) - self.bows) * (1.0 - (-9.0 * dt).exp());
-            self.legs.over = (self.legs.over + self.bows * dt).clamp(0.0, 0.8);
+            let lacks = lacks + (-0.75 * self.legs.over - lacks) * high;
+            self.bows += ((4.0 * lacks).clamp(-0.6, 0.6 + 0.5 * low) - self.bows) * (1.0 - (-9.0 * dt).exp());
+            self.legs.over = (self.legs.over + self.bows * dt).clamp(0.0, 0.8 + 0.35 * low);
+            self.legs.low += (0.22 * size * low - self.legs.low) * (1.0 - (-3.0 * dt).exp());
             return None;
         }
         if let (Act::Free, Some(palms)) = (self.act, self.palms) {
@@ -906,8 +971,17 @@ impl Thrower {
             self.legs.low += (low - self.legs.low) * (1.0 - (-3.0 * dt).exp());
             return self.palms;
         }
+        if let (Act::Free, true) = (self.act, self.stoops > 0.0) {
+            let most = DUCK * self.stoops.min(1.0);
+            self.bows += ((3.0 * (most - self.legs.over)).clamp(-0.9, 0.9) - self.bows) * (1.0 - (-9.0 * dt).exp());
+            self.legs.over = (self.legs.over + self.bows * dt).clamp(0.0, most.max(self.legs.over));
+            self.legs.low += (0.22 * size * self.stoops - self.legs.low) * (1.0 - (-3.0 * dt).exp());
+            return None;
+        }
         let (Act::Push, Some((at, r))) = (self.act, self.big) else {
-            self.bows += (-3.0 * self.legs.over - self.bows) * (1.0 - (-9.0 * dt).exp());
+            // A little bent over a shovel.
+            let bent = if self.shovel { 0.25 } else { 0.0 };
+            self.bows += (-3.0 * (self.legs.over - bent) - self.bows) * (1.0 - (-9.0 * dt).exp());
             self.legs.over = (self.legs.over + self.bows * dt).max(0.0);
             self.legs.low += (0.0 - self.legs.low) * (1.0 - (-3.0 * dt).exp());
             return None;
@@ -946,8 +1020,8 @@ impl Thrower {
         let mid = at + heading * Vec3::new(0.0, 0.70f32.sin(), -0.70f32.cos()) * r;
         let lacks = (shoulder.distance(mid) - 0.44 * size) / size;
         self.bows += ((4.0 * lacks).clamp(-0.9, 0.9) - self.bows) * (1.0 - (-9.0 * dt).exp());
-        self.legs.over = (self.legs.over + self.bows * dt).clamp(0.0, 0.95);
-        let low = 0.17 * size * smooth(self.legs.over / 0.95);
+        self.legs.over = (self.legs.over + self.bows * dt).clamp(0.0, 1.10);
+        let low = 0.09 * size * smooth(self.legs.over / 1.10);
         self.legs.low += (low - self.legs.low) * (1.0 - (-3.0 * dt).exp());
         Some(out)
     }
@@ -1075,6 +1149,7 @@ mod tests {
             let (mut pain, mut off, mut fast, mut jump, mut deep) = ((0.0f32, String::new(), 0.0), (0.0f32, 0.0, 0), vec![], (0.0f32, 0.0, 0), 9.0f32);
             let (mut last, mut before) = ([Vec3::ZERO; 6], [Vec3::ZERO; 6]);
             let (mut cut, mut stiff, mut wood) = (0, 0.0f32, None);
+            let mut close = 9.0f32;
             for f in 0..60 * 16 {
                 let t = f as f32 * DT;
                 if f > 60 && f % 30 == 0 && me.free() && me.has_it() && let Some(o) = todo.pop() {
@@ -1109,6 +1184,9 @@ mod tests {
                     let h = j.arms[k][3];
                     let palm = g.pos[h] + g.rot[h] * p.at - tool.tip;
                     let d = (palm - axis * palm.dot(axis)).length();
+                    if k == 0 && t > 2.0 {
+                        close = close.min(LONG - palm.dot(axis));
+                    }
                     if t > 0.8 && d > off.0 {
                         off = (d, t, k);
                     }
@@ -1117,16 +1195,13 @@ mod tests {
                 if f > 5 && p.0 > pain.0 {
                     pain = (p.0, p.1, t);
                 }
-                if f > 60 && f % 15 == 0 && wood.is_none() {
-                    println!("  {t:.2} {:?} tip {:.2?} grip {:.2?} strain {:.2?}", me.act, tool.tip.to_array(), tool.grip.to_array(), me.legs.strain(g));
-                }
                 if todo.is_empty() && me.free() && t > 12.0 {
                     wood = Some(t);
                 }
             }
-            println!("{n}: pain {pain:.2?}, hands off the wood {off:.3?}, blade at {fast:?} m/s, change of speed {jump:.0?}, deepest {deep:.2}, {cut} moments in the snow, bends {stiff:.4}");
+            println!("{n}: hands {close:.2} apart, pain {pain:.2?}, hands off the wood {off:.3?}, blade at {fast:?} m/s, change of speed {jump:.0?}, deepest {deep:.2}, {cut} moments in the snow, bends {stiff:.4}");
             assert!(todo.is_empty() && fast.len() == 3, "{todo:?} {fast:?}");
-            assert!(pain.0 < 1.05 && off.0 < 0.08 && jump.0 < 260.0, "{pain:?} {off:?} {jump:?}");
+            assert!(pain.0 < 1.05 && off.0 < 0.08 && jump.0 < 260.0 && close > 0.15, "{pain:?} {off:?} {jump:?} {close}");
             assert!(fast[..2].iter().all(|v| (3.0..6.5).contains(v)), "{fast:?}");
         }
     }
@@ -1258,6 +1333,60 @@ mod tests {
             println!("{n}: load {r}, palms off it {off:.3?}, set {:.3?} from its place, pain {pain:.2?}, change of speed {jump:.1?}", end.map(|e| e.distance(goal)));
             assert!(end.is_some_and(|e| e.distance(goal) < 0.01) && off.0 < 0.045 && pain.0 < 1.0, "{end:?} {off:?} {pain:?}");
             assert!(jump.iter().all(|w| w.0 < 160.0), "{jump:?}");
+        }
+    }
+
+    /// A block goes onto a wall of every height, from the ground to over their head.
+    #[test]
+    fn a_block_is_set_low_and_overhead() {
+        for (n, height) in [(1, 1.62), (2, 1.78), (3, 1.88)] {
+            for (up, r) in [(0.20, 0.42), (0.60, 0.42), (1.00, 0.40), (1.40, 0.36), (1.75, 0.30), (2.02, 0.28)] {
+                let snow = |_: f32, _: f32, load: f32| 0.10 - 0.05 * (load * 1.6).min(1.0).powf(0.5);
+                let mut me = Thrower::new(Build::plain(height), Vec3::ZERO, 0.0, &snow, n);
+                me.block = true;
+                me.big = Some((Vec3::new(0.0, 0.30, 0.48), r));
+                me.ends = Some([r, r, r * 0.45]);
+                let size = me.build().size;
+                let ahead = 0.66 + (0.30 - 0.66) * smooth((up - 1.3) / 0.7);
+                let goal = Vec3::new(0.0, 0.05 + up * size.min(1.0), ahead * size);
+                let mut now = Playing::default();
+                let (mut pain, mut off, mut jump) = ((0.0f32, String::new(), 0.0), (0.0f32, 0.0), (0.0f32, 0.0));
+                let (mut last, mut before) = ([Vec3::ZERO; 4], [Vec3::ZERO; 4]);
+                let mut face = 9.0f32;
+                for f in 0..60 * 10 {
+                    let t = f as f32 * DT;
+                    if f == 20 { me.order(Order::Lift); }
+                    if f == 60 * 5 { me.order(Order::Set(goal)); }
+                    me.step(DT, &Wish { face: Some(0.0), ..Wish::default() }, &snow, &mut now);
+                    let g = &now.wading.body;
+                    let j = me.legs.one.joints;
+                    if let Some(l) = now.load {
+                        face = face.min((g.pos[j.neck[2]] + Vec3::Y * 0.08 - l.at).length());
+                        if t > 2.6 {
+                            for k in 0..2 {
+                                let p = &me.legs.one.build.palms[k];
+                                let h = j.arms[k][3];
+                                // On the end, and not above it.
+                                let d = g.pos[h] + g.rot[h] * p.at - l.at;
+                                let gap = (d.x.abs() - r - 0.012).abs().max(d.y.abs() - 0.10).max(d.z.abs() - 0.10);
+                                if gap > off.0 { off = (gap, t); }
+                            }
+                        }
+                    }
+                    let at = [g.pos[j.trunk[0]], g.pos[j.neck[2]], g.pos[j.arms[0][3]], g.pos[j.arms[1][3]]];
+                    for k in 0..4 {
+                        let speed = (at[k] - last[k]) / DT;
+                        let change = (speed - before[k]).length() / DT;
+                        if f > 5 && change > jump.0 { jump = (change, t); }
+                        before[k] = speed;
+                    }
+                    last = at;
+                    let p = me.legs.strain(g);
+                    if f > 5 && p.0 > pain.0 { pain = (p.0, p.1, t); }
+                }
+                println!("{n}: {up:.2} m up, palms off {off:.3?}, pain {pain:.2?}, change of speed {jump:.0?}, {face:.2} from the face");
+                assert!(now.load.is_none() && off.0 < 0.08 && pain.0 < 0.9 && jump.0 < 160.0 && face > 0.2, "{n} {up}: {off:?} {pain:?} {jump:?} {face}");
+            }
         }
     }
 
