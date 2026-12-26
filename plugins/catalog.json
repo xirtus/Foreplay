@@ -2739,7 +2739,7 @@
   },
   {
     "id": "persona-eyes",
-    "name": "Procedural eyes (shared eyeball for Persona, Genny people and imported characters)",
+    "name": "Uvea: procedural eyes (people, animals and imported characters)",
     "category": "character",
     "summary": "Grown eyes: two-shell anatomy (cornea dome over a recessed iris), pigment-model iris colours, iris fibres/crypts/collarette relief, branching sclera vessels, cornea refraction, caustic, limbal ring, tear film, socket shadow; bakes PBR maps for imported eyeballs.",
     "status": "experimental",
@@ -2769,8 +2769,8 @@
     ],
     "license": "MPL-2.0",
     "docs": [],
-    "repo": "",
-    "notes": "For a game shader: Eye::picture grows iris and white as texture layers with their shape, EYE_WGSL draws the bent view through the cornea, glint and shaded white (see foreplay-swell look/deep.rs). Examples: cargo run --release -p foreplay-eyes --example eye_macro -- OUT.png all; eye_bake OUT_PREFIX hazel 2048. FOREPLAY_PERSONA_EYES=classic|source restores the old eyes."
+    "repo": "https://github.com/xirtus/uvea",
+    "notes": "Uvea is published as its own repository, https://github.com/xirtus/uvea, copied from here every few hours: edit it here only. For a game shader: Eye::picture grows iris and white as texture layers with their shape, EYE_WGSL draws the bent view through the cornea, glint and shaded white (see foreplay-swell look/deep.rs). Examples: cargo run --release -p foreplay-eyes --example eye_macro -- OUT.png all; eye_bake OUT_PREFIX hazel 2048. FOREPLAY_PERSONA_EYES=classic|source restores the old eyes."
   },
   {
     "id": "persona-people",
