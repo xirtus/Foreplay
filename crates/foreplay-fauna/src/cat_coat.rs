@@ -195,15 +195,28 @@ impl Skin {
             }
             return spot;
         }
+        // Longer hair before the ears covers where they grow out of the head.
+        let root = |mut spot: Spot| {
+            if matches!(who, Cat::Lioness | Cat::Leopard | Cat::Tiger | Cat::Puma) && matches!(p.on, bone::HEAD | bone::NAPE | bone::NECK) {
+                let k = (f.tip[1] - f.iris[1]) / 143.0;
+                let r = Vec3::from_array(f.ear[0]);
+                let line = [r + vec3(-26.0, 40.0, 14.0) * k, r + vec3(-4.0, 42.0, -4.0) * k, r + vec3(4.0, 34.0, -42.0) * k].map(|v| v.to_array());
+                let near = crate::lion_coat::near(m, &line);
+                spot.hair = spot.hair.max((40.0 + 12.0 * p.w) * k * 0.001 / self.size.max(1.0) * smooth(38.0 * k, 10.0 * k, near));
+                let pale = 0.4 * spot.colour + 0.6 * vec3(0.560, 0.420, 0.270);
+                blend(&mut spot.colour, pale, 0.55 * smooth(30.0 * k, 8.0 * k, near));
+            }
+            spot
+        };
         if t >= 1.0 {
-            return head();
+            return root(head());
         }
         if t <= 0.0 {
-            return body();
+            return root(body());
         }
         // One coat goes over into the other in locks.
         let t = smooth(0.0, 1.0, t + 0.25 * p.w * (1.0 - t) * t * 4.0);
-        body().toward(head(), t)
+        root(body().toward(head(), t))
     }
 
     /// Tawny over white, no marks but a dark muzzle, ears and tip of the tail.
@@ -218,7 +231,7 @@ impl Skin {
         let y = p.q.y + p.w * 0.012;
         // The head's short grey coat goes over into the neck's by degrees.
         let crest = 0.0045 + 0.009 * smooth(-85.0, -230.0, m.y);
-        let ash = 0.90 * smooth(-460.0, -170.0, m.y);
+        let ash = 0.80 * smooth(-640.0, -230.0, m.y + 50.0 * p.w);
         if in_tail(p.on) {
             let tip = smooth(-0.86, -0.94, p.q.z - 0.6 * (p.q.y - 0.10) + p.w * 0.02);
             blend(&mut c, tawny * 0.62, smooth(0.0, 0.8, p.top) * 0.6);
@@ -252,6 +265,10 @@ impl Skin {
                     smooth(0.15, 0.85, p.under + 0.10 * p.w) * breast * 0.70,
                 );
             } else {
+                // The neck's coat runs on over the breast and the withers.
+                let on = smooth(0.40, 0.50, p.q.z + 0.03 * p.w);
+                blend(&mut c, vec3(0.318, 0.236, 0.162), ash * on);
+                hair += (crest - hair) * on;
                 blend(&mut c, WHITE, low * 0.85);
                 hair += 0.012 * low;
             }
@@ -494,7 +511,7 @@ impl Skin {
         };
         // Deep fur on the scruff and under the belly, close on the legs.
         let low = smooth(0.520, 0.440, q.y + p.w * 0.012);
-        let mut hair = 0.024 + 0.012 * neck + 0.010 * low;
+        let mut hair = 0.030 + 0.030 * neck + 0.010 * low;
         let y = q.y + p.w * 0.012;
         if in_tail(p.on) {
             let run = (0.55 - q.z) / 0.04;

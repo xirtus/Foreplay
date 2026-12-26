@@ -1676,7 +1676,11 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     };
     // `DRAFT=1` for a quick look: a third of the hairs.
     // Its head is a small part of it, and the net is laid through all of it.
-    let cell = if plan.name == "house cat" { 1.5 * cell } else { cell };
+    let cell = match plan.name {
+        "house cat" => 1.5 * cell,
+        "bobcat" => 1.3 * cell,
+        _ => cell,
+    };
     // His mane is long and thick.
     let hairs = if plan.name == "lion" { hairs / 5 * if std::env::var_os("DRAFT").is_some() { 10 } else { 6 } } else { hairs };
     let hairs = if std::env::var_os("DRAFT").is_some() {
@@ -1781,6 +1785,13 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             at + vec3(0.0, -0.14, 0.10) * far,
             0.165,
             0.0,
+        ),
+        // Room for its horns.
+        _ if plan.name == "gazelle" => (
+            at + vec3(2.9, -0.06, 1.95) * g,
+            at + (beast.head - at) * vec3(0.45, 0.0, 0.45) - Vec3::Y * 0.02 * g,
+            0.56,
+            0.020,
         ),
         _ if farm => (
             at + vec3(2.9, -0.06, 1.95) * g,
