@@ -246,7 +246,9 @@ pub(crate) fn fall(ropes: &mut [Rope], was: &mut [Vec3], round: &Around, ties: &
                     let (a, b) = (first[k] + i, first[k] + i + 1);
                     let d = at[b] - at[a];
                     let l = d.length().max(1e-6);
-                    let fix = d * (0.5 * (l - rope.step) / l);
+                    // Pushed together it folds up; it does not push back as a stick does.
+                    let soft = if rest.is_some() && l < rope.step { 0.1 } else { 0.5 };
+                    let fix = d * (soft * (l - rope.step) / l);
                     at[a] += fix;
                     at[b] -= fix;
                 }
@@ -292,13 +294,20 @@ pub(crate) fn fall(ropes: &mut [Rope], was: &mut [Vec3], round: &Around, ties: &
                     let mut gap = 0.96 * (r[i] + r[j]);
                     if owner[j].0 == k {
                         let arc = me.abs_diff(owner[j].1) as f32 * ropes[k].step;
-                        gap = gap.min(0.78 * arc);
+                        gap = gap.min(if asleep.is_some() { 0.6 } else { 0.78 } * arc);
                     }
                     away(at[j], gap, 0.35);
                 }
                 lists[i].1.iter().map(|&j| j as usize).for_each(|j| away(round.balls[j].0, r[i] + round.balls[j].1, 0.6));
                 let gives = asleep.map_or(1.0, |r| r.gives[i]);
-                let mut q = p + gives * push.clamp_length_max(0.02);
+                let mut push = gives * push.clamp_length_max(0.02);
+                if let Some(start) = &start {
+                    // What it lies on carries it, but does not lift it above where it was.
+                    let lifts = -push.dot(round.down);
+                    let most = (p - start[i]).dot(round.down).max(0.0) + G / STEPS / STEPS;
+                    push += round.down * (lifts - most).max(0.0);
+                }
+                let mut q = p + push;
                 let gap = (round.wall)(q) - r[i];
                 if gap < 0.0 {
                     let n = rise(q, 0.004, round.wall).normalize_or(-round.down);

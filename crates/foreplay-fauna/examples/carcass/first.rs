@@ -4,6 +4,9 @@
 //! `carcass FOLDER first WIDTH RAYS HEIGHT`. Skin, wall and blood are
 //! [`foreplay_rive`]; `ROUGH=1` leaves out coats and grass, `SHOTS=from,to,step`
 //! picks the pictures.
+//!
+//! View `hauls`: the hole is wide already; she takes hold of the gut under it, hauls a loop
+//! out and lets go, and it slides down over the belly by its own weight.
 
 use crate::beast::{self, Beast};
 use crate::scene::{self, FAT, HIDE, LINING, MEAT, cloud};
@@ -538,6 +541,12 @@ fn act(cat: &Plan, lying: &Lying, back: Vec3, mut inside: Option<Inside>) -> Cou
             let mut all: Vec<(f32, f32)> = (0..w[0].len()).map(|i| (w.windows(2).map(|t| t[0][i].distance(t[1][i])).sum::<f32>(), w[0][i].distance(w[12][i]))).collect();
             all.sort_by(|a, b| b.0.total_cmp(&a.0));
             let few = &all[..60];
+            println!("TOP {:.3} LOW {:.3}", w[12].iter().map(|p| shots[0].inside.as_ref().map_or(0.0, |i| i.0.lies(*p).y)).fold(0.0, f32::max), {
+                let start = shots[0].inside.as_ref().expect("guts").0.clone();
+                let mut out: Vec<f32> = w[12].iter().map(|p| start.lies(*p)).filter(|p| lying.over(lying.on(*p).truncate()).is_none_or(|h| lying.on(*p).z > h.2)).map(|p| p.y).collect();
+                out.sort_by(f32::total_cmp);
+                out.first().copied().unwrap_or(0.0)
+            });
             println!("WAY {:.3} m, went {:.3} m", few.iter().map(|f| f.0).sum::<f32>() / 60.0, few.iter().map(|f| f.1).sum::<f32>() / 60.0);
         }
     }
@@ -1087,11 +1096,11 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize, hauls: bool) {
             return vec![inner.clone()];
         }
         let shot = &course.shots[i];
-        let mut cat = worn.at(&shot.pose, smooth(0.8, 9.0, i as f32 / FPS as f32));
+        let mut cat = worn.at(&shot.pose, if hauls { 0.75 + 0.25 * smooth(1.0, 4.0, i as f32 / FPS as f32) } else { smooth(0.8, 9.0, i as f32 / FPS as f32) });
         cat.retain(|t| t.kind != beast::HAIR || seen(t.c[0].p));
         let hind = cat.split_off(cat.len() / 2);
         // Once the wall is open, blood runs over what lies under it.
-        let much = smooth(6.6, 9.0, i as f32 / FPS as f32);
+        let much = if hauls { 0.6 } else { smooth(6.6, 9.0, i as f32 / FPS as f32) };
         let mut inner = inner.clone();
         if let Some((own, gap)) = &shot.inside {
             let layers = own.guts.layers(0.006, &gap.gone(own, &lying), &own.above());

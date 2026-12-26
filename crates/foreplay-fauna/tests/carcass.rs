@@ -195,7 +195,8 @@ fn guts_wait_inside_when_it_is_opened_only_now() {
 #[test]
 fn guts_stay_in_a_whole_belly_and_come_out_where_they_are_pulled() {
     let plan = Plan::zebra(5);
-    let floor = -0.16 * plan.hip;
+    // The ground lies under the whole of it.
+    let floor = -0.24 * plan.hip;
     let above = |p: Vec3| p.x - floor;
     let mut guts = plan.guts(Vec3::NEG_X).expect("a zebra has guts");
     let out = |g: &Guts| g.points().filter(|p| plan.outside(*p) > 0.0).count();
