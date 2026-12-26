@@ -1129,7 +1129,7 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize, hauls: bool) {
                     moving(i).iter().for_each(|p| crate::moving::touched(&mut mine, p, &lens, size, sun));
                 }
             };
-            let hands: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
+            let hands: Vec<_> = (0..2).map(|_| s.spawn(work)).collect();
             hands.into_iter().map(|h| h.join().expect("a thread stopped")).collect()
         });
         parts.iter().for_each(|p| moved.iter_mut().zip(p).for_each(|(m, p)| *m |= p));
@@ -1141,7 +1141,7 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize, hauls: bool) {
     }
     let todo: Vec<usize> = (asked[0]..asked[1].min(course.shots.len())).step_by(asked[2]).filter(|i| !std::path::Path::new(&format!("{out}/{i:04}.png")).exists()).collect();
     // What moves is made ready for the next pictures while one is drawn.
-    const AHEAD: usize = 3;
+    const AHEAD: usize = 2;
     std::thread::scope(|s| {
         let ready: Vec<_> = (0..AHEAD)
             .map(|k| {

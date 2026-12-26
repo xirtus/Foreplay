@@ -172,6 +172,8 @@ pub struct Peel {
     /// asked there, so that nothing swims on it as it moves.
     rest: Vec<Tri>,
     nodes: Vec<Node>,
+    /// The corners alone, in the same order: all that most rays ask for.
+    flat: Vec<[Vec3; 3]>,
     pub gone: Gone,
     /// Where alone it is seen, if not everywhere.
     pub only: Gone,
@@ -184,7 +186,7 @@ pub struct Peel {
 impl Peel {
     pub fn new(tris: Vec<Tri>, rest: Vec<Tri>, cut: Option<u16>) -> Self {
         assert!(rest.is_empty() || rest.len() == tris.len(), "every face has its place at rest");
-        let mut me = Self { tris, rest, nodes: Vec::new(), gone: Gone::Nothing, only: Gone::Nothing, cut, even: false };
+        let mut me = Self { tris, rest, nodes: Vec::new(), flat: Vec::new(), gone: Gone::Nothing, only: Gone::Nothing, cut, even: false };
         me.sort();
         me
     }
@@ -195,6 +197,7 @@ impl Peel {
         let (order, nodes) = sorted(&self.tris);
         self.nodes = nodes;
         self.tris = many(order.len(), |i| self.tris[order[i] as usize]);
+        self.flat = many(self.tris.len(), |i| self.tris[i].c.map(|c| c.p));
         if !self.rest.is_empty() {
             self.rest = many(order.len(), |i| self.rest[order[i] as usize]);
         }
@@ -227,7 +230,7 @@ impl Peel {
     fn blocks(&self, from: Vec3, d: Vec3) -> bool {
         !self.nodes.is_empty() && self.ways(from, d).is_some_and(|(ways, only)| ways.iter().any(|w| {
             let (start, end) = (w.0.max(only.0), w.1.min(only.1));
-            start < end && nearest_of(&self.nodes, &self.tris, from, d, start, end, true).is_some()
+            start < end && nearest_of(&self.nodes, &self.flat, from, d, start, end, true).is_some()
         }))
     }
 
@@ -265,6 +268,7 @@ pub struct Scene<'a> {
     pub tris: Vec<Tri>,
     eyes: Vec<Sight>,
     nodes: Vec<Node>,
+    flat: Vec<[Vec3; 3]>,
     /// The matter at this place of this kind; none lets the ray pass.
     /// The last number is the width of a pixel there.
     pub matter: &'a (dyn Fn(u16, &Corner, bool, f32) -> Option<Matter> + Sync),
@@ -344,6 +348,12 @@ pub struct Lens {
     pub focus: f32,
 }
 
+/// How often light is followed on, from `BOUNCES`.
+fn bounces() -> usize {
+    static MANY: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MANY.get_or_init(|| std::env::var("BOUNCES").map_or(7, |v| v.parse().expect("a number")))
+}
+
 /// With `BARE=1` a picture shows only the colour of things, without light.
 fn bare() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -391,6 +401,7 @@ impl<'a> Scene<'a> {
         self.nodes = Vec::with_capacity(n);
         split(&mut self.nodes, &boxes, &mut order, 0);
         self.tris = order.iter().map(|&i| self.tris[i as usize]).collect();
+        self.flat = self.tris.iter().map(|t| t.c.map(|c| c.p)).collect();
         self
     }
 
@@ -406,6 +417,7 @@ impl<'a> Scene<'a> {
             tris,
             eyes: Vec::new(),
             nodes: Vec::new(),
+            flat: Vec::new(),
             matter,
             sky,
             backdrop,
@@ -438,6 +450,7 @@ impl<'a> Scene<'a> {
             (self.tris.len(), self.nodes.len())
         });
         self.tris.truncate(tris);
+        self.flat.truncate(tris);
         self.nodes.truncate(nodes);
         self.eyes = parts.iter_mut().flat_map(|p| p.extract_if(.., |t| t.kind == SIGHT)).map(|t| Sight::new(&t)).collect();
         parts.retain(|p| !p.is_empty());
@@ -466,6 +479,7 @@ impl<'a> Scene<'a> {
             let (node, tri) = (self.nodes.len() as u32, self.tris.len() as u32);
             own.iter_mut().for_each(|n| n.at += if n.count == 0 { node } else { tri });
             self.nodes.extend(own);
+            self.flat.extend(faces.iter().map(|t| t.c.map(|c| c.p)));
             self.tris.extend(faces);
         }
         for me in branches.into_iter().rev() {
@@ -493,12 +507,12 @@ impl<'a> Scene<'a> {
                 for _ in 0..64 {
                     let end = end.min(far);
                     if start >= end { break; }
-                    let Some(h) = nearest_of(&l.nodes, &l.tris, from, d, start, end, false) else { break };
+                    let Some(h) = nearest_of(&l.nodes, &l.flat, from, d, start, end, false) else { break };
                     let (c, face) = corner_of(&l.tris, &h);
                     let front = face.dot(d) < 0.0;
                     // Only what has a wall the other way too was cut through; a thin sheet was not.
                     let inside = || {
-                        nearest_of(&l.nodes, &l.tris, from + d * b, -d, 1e-5, 4.0, false).is_some_and(|h| corner_of(&l.tris, &h).1.dot(-d) > 0.0)
+                        nearest_of(&l.nodes, &l.flat, from + d * b, -d, 1e-5, 4.0, false).is_some_and(|h| corner_of(&l.tris, &h).1.dot(-d) > 0.0)
                     };
                     if fresh && !front && let Some(kind) = l.cut && inside() {
                         // The ray came out of the gap into the middle of it.
@@ -592,7 +606,7 @@ impl<'a> Scene<'a> {
     }
 
     fn nearest(&self, from: Vec3, d: Vec3, start: f32, far: f32) -> Option<Hit> {
-        nearest_of(&self.nodes, &self.tris, from, d, start, far, false)
+        nearest_of(&self.nodes, &self.flat, from, d, start, far, false)
     }
 
     /// How much of the sun gets here, through thin things too.
@@ -621,7 +635,7 @@ impl<'a> Scene<'a> {
         let (mut sum, mut left) = (Vec3::ZERO, Vec3::ONE);
         // Whether the lamps are still to be added if the ray finds one.
         let mut finds = false;
-        for bounce in 0..7 {
+        for bounce in 0..bounces() {
             let found = self.cast(from, d, 1e6, if bounce == 0 { fine } else { 0.0 });
             if bounce == 0 {
                 FIRST.set(match &found {
@@ -1141,6 +1155,7 @@ fn sorted(tris: &[Tri]) -> (Order, Vec<Node>) {
             };
             (nodes[k].low, nodes[k].high) = (low, high);
         }
+        if std::env::var_os("TIME").is_some() { println!("{} faces, {:.2} of the cost", tris.len(), cost(&nodes) / was); }
         if cost(&nodes) < 1.15 * was {
             return (order, nodes);
         }
@@ -1287,7 +1302,7 @@ pub fn lamps_said() -> Vec<(Vec3, f32, Vec3)> {
     said.split(';').filter(|s| !s.is_empty()).map(one).collect()
 }
 
-fn nearest_of(nodes: &[Node], tris: &[Tri], from: Vec3, d: Vec3, start: f32, far: f32, any: bool) -> Option<Hit> {
+fn nearest_of(nodes: &[Node], flat: &[[Vec3; 3]], from: Vec3, d: Vec3, start: f32, far: f32, any: bool) -> Option<Hit> {
     use bevy_math::Vec3A;
     if nodes.is_empty() {
         return None;
@@ -1325,14 +1340,14 @@ fn nearest_of(nodes: &[Node], tris: &[Tri], from: Vec3, d: Vec3, start: f32, far
             }
         } else {
             for k in node.at..node.at + node.count {
-                let c = &tris[k as usize].c;
-                let (e, g) = (c[1].p - c[0].p, c[2].p - c[0].p);
+                let c = &flat[k as usize];
+                let (e, g) = (c[1] - c[0], c[2] - c[0]);
                 let p = d.cross(g);
                 let det = e.dot(p);
                 if det.abs() < 1e-12 {
                     continue;
                 }
-                let s = (from - c[0].p) / det;
+                let s = (from - c[0]) / det;
                 let u = s.dot(p);
                 if !(0.0..=1.0).contains(&u) {
                     continue;
