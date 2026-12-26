@@ -408,7 +408,7 @@ pub fn draw(name: &str, size: (usize, usize), rays: usize) {
         }
         primate::forest::matter(k, c, fine)
     };
-    let behind = |d: Vec3| primate::forest::behind(d);
+    let behind = crate::stride::kept(primate::forest::behind);
     let mut scene = Scene::new(world, &m, &primate::clearing, &behind, (way + way.cross(Vec3::Y) * 0.75 + Vec3::Y * 0.62, vec3(4.2, 3.9, 3.4), 0.10));
     said("sorted");
     let pace = number("SPEED", 0.75);

@@ -601,17 +601,22 @@ pub fn draw(size: (usize, usize), rays: usize) {
 /// The same land, worked out once for every small step of the way one looks:
 /// from picture to picture it stays as it is.
 pub fn veld(sun: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
+    kept(move |d| savanna(d, sun))
+}
+
+/// What lies far off in every direction, remembered.
+pub fn kept(land: impl Fn(Vec3) -> Vec3 + Sync) -> impl Fn(Vec3) -> Vec3 + Sync {
     const STEP: f32 = 2.4e-4;
     const SIDE: usize = 64;
-    const LOW: f32 = -0.35;
+    const LOW: f32 = -0.8;
     let wide = (TAU / STEP) as usize / SIDE + 2;
-    let high = (2.0 / STEP) as usize / SIDE + 2;
+    let high = (2.4 / STEP) as usize / SIDE + 2;
     let tiles: Vec<std::sync::OnceLock<Vec<Vec3>>> = (0..wide * high).map(|_| std::sync::OnceLock::new()).collect();
     move |d: Vec3| {
         let level = d.x.hypot(d.z);
         let (a, b) = ((d.x.atan2(d.z) + PI) / STEP, (d.y.atan2(level) - LOW) / STEP);
         if b < 0.0 {
-            return savanna(d, sun);
+            return land(d);
         }
         let (i, j) = (a as usize / SIDE, b as usize / SIDE);
         // Each has a row and a column more than it covers, to go smoothly to the next.
@@ -620,7 +625,7 @@ pub fn veld(sun: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
                 .map(|k| {
                     let (x, y) = (k % (SIDE + 1), k / (SIDE + 1));
                     let (a, b) = ((i * SIDE + x) as f32 * STEP - PI, (j * SIDE + y) as f32 * STEP + LOW);
-                    savanna(vec3(a.sin() * b.cos(), b.sin(), a.cos() * b.cos()), sun)
+                    land(vec3(a.sin() * b.cos(), b.sin(), a.cos() * b.cos()))
                 })
                 .collect()
         });

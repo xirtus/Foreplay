@@ -9,7 +9,9 @@ use bevy_math::{Vec2, Vec3, vec3};
 pub fn hash(p: Vec3) -> f32 {
     let q = (p * vec3(0.1031, 0.1030, 0.0973)).fract_gl();
     let q = q + q.dot(vec3(q.y, q.z, q.x) + 33.33);
-    ((q.x + q.y) * q.z).rem_euclid(1.0)
+    // Never below nought, so this is the rest of a division by one, only faster.
+    let r = (q.x + q.y) * q.z;
+    r - r.floor()
 }
 
 /// Smooth noise in space, -1..1.

@@ -214,13 +214,15 @@ struct Sheet {
     roots: Vec<Vec3>,
     /// What part of a slip a face belongs to: which slip, and the middle of each corner's ring.
     rings: Vec<(usize, [Vec3; 3], [f32; 3])>,
+    /// Which way out it is there; found once.
+    outs: std::sync::OnceLock<Vec<[Vec3; 3]>>,
     jaw: bool,
     still: bool,
 }
 
 impl Sheet {
     fn new(tris: Vec<Tri>) -> Self {
-        Self { tris, roots: vec![], rings: vec![], jaw: false, still: false }
+        Self { tris, roots: vec![], rings: vec![], outs: std::sync::OnceLock::new(), jaw: false, still: false }
     }
 }
 
@@ -308,6 +310,7 @@ fn posed(h: &Head, s: &Sheet, m: &Mien, all: &[Slip]) -> Vec<Tri> {
     if s.still {
         return s.tris.iter().map(small).collect();
     }
+    let outs = s.outs.get_or_init(|| crate::trace::many(s.rings.len(), |k| s.rings[k].1.map(|p| sunk_way(h, p))));
     let hands = std::thread::available_parallelism().map_or(1, usize::from);
     let mut out = s.tris.clone();
     let some = out.len().div_ceil(hands).max(1);
@@ -350,8 +353,8 @@ fn posed(h: &Head, s: &Sheet, m: &Mien, all: &[Slip]) -> Vec<Tri> {
                                 let mid = moved(h, m, mids[i], Some(below));
                                 let belly = if all[*slip].ring { 1.0 } else { (PI * f[i]).sin() };
                                 let off = c.p - mid;
-                                let out = off.dot(sunk_way(h, mids[i]));
-                                c.p += sunk_way(h, mids[i]) * out * 0.75 * work * belly;
+                                let out = off.dot(outs[k][i]);
+                                c.p += outs[k][i] * out * 0.75 * work * belly;
                                 c.p = mid + (c.p - mid) * (1.0 + 0.06 * work * belly);
                             }
                         }
@@ -533,7 +536,7 @@ pub fn draw(name: &str, size: (usize, usize), rays: usize) {
         }
         slide::matter(kind, c, fine)
     };
-    let behind = |d: Vec3| primate::forest::behind(d);
+    let behind = crate::stride::kept(primate::forest::behind);
     let far_off = Corner { p: Vec3::Y * -50.0, n: Vec3::Y, colour: Vec3::ZERO, uv: Vec2::ZERO };
     let nothing = Tri { c: [far_off; 3], kind: MOUTH };
     let mut scene = Scene::new(vec![nothing], &m, &primate::clearing, &behind, (vec3(0.55, 0.75, 0.95), vec3(4.2, 3.9, 3.4) * 0.85, 0.12));
