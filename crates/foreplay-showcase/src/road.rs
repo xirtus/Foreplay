@@ -193,8 +193,14 @@ impl Trail {
         if self.closed {
             return 0.0;
         }
-        let end = |p: Option<&Vec3>| p.map_or(f32::MAX, |p| v2(*p).distance(q));
-        0.24 * (1.0 - smoothstep(0.2, 2.6, end(self.line.first()).min(end(self.line.last()))))
+        let n = self.line.len();
+        // how far in from an end, along the road: all across it the same
+        let end = |p: Vec3, inward: Vec3| {
+            let (p, inward) = (v2(p), v2(inward));
+            if p.distance(q) > 5.0 { f32::MAX } else { (q - p).dot((inward - p).normalize_or_zero()) }
+        };
+        let k = 2.min(n - 1);
+        0.24 * (1.0 - smoothstep(0.2, 2.6, end(self.line[0], self.line[k]).min(end(self.line[n - 1], self.line[n - 1 - k]))))
     }
 }
 
@@ -505,11 +511,10 @@ mod tests {
         let lay = Layout::new();
         let (decks, m) = (Decks::new(&lay), dirt_mesh(&lay));
         let (mut n, mut off) = (0, 0.0f32);
-        for v in m.vertices.iter().step_by(11) {
+        for v in m.vertices.iter().step_by(7) {
             let p = Vec3::from(v.pos);
             let land = lay.h(p.x, p.z);
-            // (it dives under at its ends, where a hand's breadth changes much)
-            if p.y <= land + 0.04 {
+            if p.y <= land + 0.01 {
                 continue;
             }
             let Some(top) = decks.top(v2(p), land, true, |y| y > land) else { panic!("no road at {p}") };

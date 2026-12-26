@@ -31,7 +31,9 @@
     "crates/foreplay-showcase/src/mesh.rs",
     "crates/foreplay-showcase/src/play/world.rs",
     "crates/foreplay-showcase/src/play/birds.rs",
-    "crates/foreplay-showcase/src/play/beasts.rs"
+    "crates/foreplay-showcase/src/play/beasts.rs",
+    "crates/foreplay-showcase/src/play/screen.rs",
+    "crates/foreplay-showcase/src/play/parked.rs"
   ],
   "entry": [
     "Scene",
