@@ -815,7 +815,7 @@ fn hair(
     let (tufts, own_shade) = (own_shade > 1.5, own_shade.min(1.0));
     let thick = smooth(0.008, 0.040, long);
     let broad = if wool > 0.0 { 0.050 } else { f32::MAX };
-    let size = if tufts { 0.0022 + 0.11 * long.min(broad) + 0.36 * (long.min(broad) - 0.016).max(0.0) } else { 0.004 + 0.38 * long };
+    let size = if tufts { 0.0022 + 0.11 * long.min(broad) + 0.36 * (long.min(broad) - 0.016).max(0.0) } else { 0.004 + if shaggy > 0.0 { 0.27 } else { 0.38 } * long };
     let mut lock = (f32::MAX, Vec3::ZERO, 0.0);
     let cell = (q / size).floor();
     for k in 0..27 {
@@ -867,8 +867,8 @@ fn hair(
     };
     let start = (way + n * stand + own * stray * (0.12 + 0.12 * thick) * (1.0 - 0.85 * mane)).normalize();
     let droop = Vec3::NEG_Y * (0.20 * thick + 0.12 * mane + 0.34 * hung) - n * (0.16 + 0.20 * deep);
-    let wave = flow(lock.1 * 37.0) * if tufts { 0.09 * thick } else { 0.15 * mane + 0.16 * hung } * long;
-    let turns = 5.0 + 3.0 * lock.2;
+    let wave = flow(lock.1 * 37.0) * if tufts { 0.09 * thick } else { 0.15 * mane + 0.24 * hung + 0.10 * up } * long;
+    let turns = (5.0 + 3.0 * lock.2) * (1.0 + 0.75 * hung);
     // Short fur on a cat's face is close: it does not part between locks.
     let part = if own_shade > 0.0 && own_shade < 1.0 { 0.06 } else if tufts { 0.72 } else { 0.3 };
     let at =
