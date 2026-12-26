@@ -1484,6 +1484,14 @@ fn film(out: &str, (w, h): (usize, usize), rays: usize) {
         open: 0.004,
         focus: 3.3,
     };
+    // The empty yard is drawn once; then only where birds and their shadows are.
+    let empty = scene.picture(&lens, (w, h), 3 * rays);
+    let (ahead, right, up) = lens.axes();
+    let pixel = |p: Vec3| {
+        let d = p - lens.eye;
+        let q = vec2(d.dot(right), -d.dot(up)) / (d.dot(ahead) * lens.view);
+        (0.5 * w as f32 + q.x * h as f32, 0.5 * h as f32 + q.y * h as f32)
+    };
     let mut luck = Rng(5);
     for i in 0..to {
         let t = i as f32 / 24.0;
@@ -1542,6 +1550,25 @@ fn film(out: &str, (w, h): (usize, usize), rays: usize) {
                     .collect(),
             );
         }
+        let mut drawn = vec![false; w * h];
+        let cell = (w / 160).max(1);
+        for p in parts.iter().flatten().flat_map(|t: &Tri| t.c.map(|c| c.p)) {
+            for q in [p, p - sun.0 * (p.y / sun.0.y)] {
+                let (x, y) = pixel(q);
+                let (x, y) = (x as isize / cell as isize, y as isize / cell as isize);
+                if drawn.get((y.max(0) as usize * w + x.max(0) as usize) * cell) == Some(&true) {
+                    continue;
+                }
+                for b in (y - 2) * cell as isize..(y + 3) * cell as isize {
+                    for a in (x - 2) * cell as isize..(x + 3) * cell as isize {
+                        if (0..w as isize).contains(&a) && (0..h as isize).contains(&b) {
+                            drawn[b as usize * w + a as usize] = true;
+                        }
+                    }
+                }
+            }
+        }
+        scene.only = Some((drawn, empty.clone()));
         scene.change(parts);
         save(&out.replace('#', &format!("{i:04}")), &scene.picture(&lens, (w, h), rays), w, 0.62);
     }
