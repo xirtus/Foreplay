@@ -749,6 +749,58 @@ fn lying_down_and_getting_up_never_jerks() {
     }
 }
 
+/// Down on its haunches and up, also from halfway, and a cat washes its face there: no
+/// bone jumps, none goes into the ground, no foot is torn from its leg, and it stands on
+/// its feet again.
+#[test]
+fn sitting_down_and_getting_up_never_jerks() {
+    let cat = Plan::house_cat(&(&foreplay_fauna::house::SHORTHAIR).into(), 3);
+    for plan in [cat, Plan::lynx(3), Plan::lion(3), Plan::wolf(3), Plan::fox(3), Plan::labrador(3)] {
+        let mut w = Walker::new(&plan, Vec3::ZERO, 0.4);
+        let dt = 0.005;
+        let quick = (9.81 * plan.hip).sqrt();
+        let mut last: Option<(Vec<Vec3>, Vec<Vec3>)> = None;
+        let mut sat = 0.0f32;
+        for i in 0..7000 {
+            // Up from halfway the first time, then all the way.
+            assert!(w.sit(matches!(i, 300..460 | 1400..5000)));
+            w.washes(matches!(i, 2400..4400));
+            let head = if matches!(i, 1000..1300 | 4500..4900) { Head::Howl } else { Head::Easy };
+            w.step(dt, &Intent { head, ..Intent::STAND }, |_| 0.0);
+            sat = sat.max(w.sitting());
+            let pose = w.pose();
+            let ends: Vec<Vec3> = plan.bones.iter().zip(&pose.joints).map(|(b, (turn, at))| *at + *turn * (b.tail - b.head)).collect();
+            for (n, leg) in plan.legs.iter().enumerate() {
+                for k in [leg.lower, leg.cannon, leg.foot] {
+                    let y = ends[k].y;
+                    assert!(y > -0.03 * plan.hip, "bone {k} of the {} is at {y}, step {i}", plan.name);
+                }
+                let off = ends[leg.foot].distance(w.hooves()[n]);
+                // A paw at the face is where its leg has it.
+                let washes = n == 0 && (2400..4700).contains(&i);
+                assert!(washes || off < 0.12 * plan.hip, "foot {n} of the {} is {off} m off, step {i}", plan.name);
+            }
+            let mut speed = vec![Vec3::ZERO; ends.len()];
+            if let Some((was, before)) = &last {
+                let legs = plan.legs.iter().flat_map(|l| [l.upper, l.lower, l.cannon, l.foot]);
+                for k in legs.chain([bone::LOIN, bone::PELVIS, bone::CHEST, bone::HEAD, bone::TAIL]) {
+                    speed[k] = (ends[k] - was[k]) / dt;
+                    let (v, dv) = (speed[k].length(), speed[k].distance(before[k]));
+                    assert!(v < 3.0 * quick, "{} bone {k}: {v} m/s, step {i}", plan.name);
+                    // It lifts its feet a little more briskly than one that lies down.
+                    assert!(i < 6 || dv < 0.55 * quick, "{} bone {k} jumps by {dv} m/s, step {i}", plan.name);
+                }
+            }
+            last = Some((ends, speed));
+        }
+        assert!(sat > 0.99, "the {} sits down", plan.name);
+        assert!(w.sitting() == 0.0);
+        assert!(w.standing() == [true; 4], "{} stands", plan.name);
+    }
+    // A cow does not.
+    assert!(!Walker::new(&Plan::cow(3), Vec3::ZERO, 0.0).sit(true));
+}
+
 /// Its lips keep to the grass from bite to bite, lift a little to tear it off,
 /// and go on with it a step at a time.
 #[test]
