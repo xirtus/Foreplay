@@ -50,6 +50,10 @@ struct OceanParams {
     set3: vec4f,    // table step ds, table length
     set_phase: array<vec4f, SET_VEC4>,
     set_hshoal: array<vec4f, SET_VEC4>,
+    // the sheet that curls over on it (breaker.rs, breaker.wgsl)
+    brk0: vec4f,    // first age, last age, pace, width for height
+    brk1: vec4f,    // speed of a crest, on, height for the set's, taller than the tank's
+    brk_size: array<vec4f, 24>,
 }
 @group(1) @binding(3) var<uniform> ocean: OceanParams;
 
@@ -103,15 +107,13 @@ fn refract_bed(p: vec3f, d: vec3f, n: vec3f, vdepth: f32, surf_z: f32, screen_uv
     let c = g.view_proj * vec4f(q, 1.0);
     if (c.w <= 0.05) { return o; }
     var uv = vec2f(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
-    // the bent bed lies off screen (looking down at the frame's edge):
-    // shorten the shift to stay inside rather than snap back unbent
+    // the bent bed lies off screen (looking down at the frame's edge): the nearer the edge, the
+    // shorter the shift, so that neighbours never read the same row and draw it out into streaks
     let du = uv - screen_uv;
-    var k = 1.0;
-    if (du.x > 0.0) { k = min(k, (0.998 - screen_uv.x) / du.x); }
-    if (du.x < 0.0) { k = min(k, (0.002 - screen_uv.x) / du.x); }
-    if (du.y > 0.0) { k = min(k, (0.998 - screen_uv.y) / du.y); }
-    if (du.y < 0.0) { k = min(k, (0.002 - screen_uv.y) / du.y); }
-    uv = screen_uv + du * clamp(k, 0.0, 1.0);
+    let room = max(select(screen_uv, 1.0 - screen_uv, du > vec2f(0.0)) * 0.6, vec2f(1e-4));
+    let want = max(abs(du) / room, vec2f(1e-4));
+    let k = min((1.0 - exp(-want.x)) / want.x, (1.0 - exp(-want.y)) / want.y);
+    uv = screen_uv + du * k;
     // something in front of the water at that pixel (a hull, a rock above
     // the surface) hides the bent bed: no refraction there
     let sd = textureSampleLevel(t_scene_depth, s_clamp, uv, 0);
@@ -336,6 +338,42 @@ fn shoaling_roller(xz: vec2f, depth: f32, t: f32, wind: f32, gain: f32) -> Rolle
     return r;
 }
 
+// Where the point `xz` of the calm sea is now, drawn in cells of `cell` metres `range` metres away.
+fn sea_point(xz: vec2f, cell: f32, range: f32) -> vec3f {
+    let t = g.cam_pos.w;
+    let depth = max(-terrain_h(xz), 0.0);
+    // waves fade out over the last metres of depth so they never clip
+    // through beaches, the tunnel or piers
+    let shallow = smoothstep(1.4, 3.2, depth);
+    let amp = sea_energy(xz, depth) * shallow;
+    let d = ocean_disp(xz, cell) * amp;
+    var h = d.xz * smoothstep(2.0, 6.0, depth);
+    h *= min(1.0, 2.2 / max(length(h), 1e-4));
+    var p = vec3f(xz.x + h.x, d.y, xz.y + h.y);
+    // shoaling rollers lift the water only where it is deep enough
+    // (ocean::SeaSurface mirrors all of this on the CPU for gameplay)
+    let setw = set_weight(xz);
+    let sw = surf_weight(xz) * (1.0 - setw) * (1.0 - smoothstep(160.0, 320.0, range));
+    if (sw > 0.01 && depth > 0.12 && depth < 6.5) {
+        let r = shoaling_roller(xz, smooth_depth(xz), t, ocean.cfg.y, surf_gain(xz));
+        let lift_env = smoothstep(0.7, 1.6, depth) * sw;
+        p += vec3f(r.disp.x * 0.5, r.disp.y, r.disp.z * 0.5) * lift_env;
+    }
+    // the surf beach's breaking set (the waves the board rides)
+    if (setw > 0.0) {
+        p.y += surf_set(xz, t, depth).height;
+    }
+    // a camera hovering just above the sea is never swallowed by a crest
+    if (g.cam_pos.y > 0.0) {
+        // (stays clear of the 0.25 m near plane even looking straight down)
+        let ceil_y = min(g.cam_pos.y * 0.5, g.cam_pos.y - 0.4);
+        let near = 1.0 - smoothstep(8.0, 40.0, range);
+        let over = max(p.y - ceil_y, 0.0);
+        p.y -= over * near;
+    }
+    return p;
+}
+
 @vertex
 fn vs_water(i: WIn) -> WOut {
     var o: WOut;
@@ -345,39 +383,9 @@ fn vs_water(i: WIn) -> WOut {
     o.raw_xz = p.xz;
     o.amp = 0.0;
     if (i.mat == 100u) {
-        let depth = max(-ground, 0.0);
-        let range = distance(p.xz, g.cam_pos.xz);
-        // waves fade out over the last metres of depth so they never clip
-        // through beaches, the tunnel or piers
-        let shallow = smoothstep(1.4, 3.2, depth);
-        let amp = sea_energy(p.xz, depth) * shallow;
-        let d = ocean_disp(p.xz, i.aux) * amp;
-        var h = d.xz * smoothstep(2.0, 6.0, depth);
-        h *= min(1.0, 2.2 / max(length(h), 1e-4));
-        p = vec3f(p.x + h.x, d.y, p.z + h.y);
-        // shoaling rollers lift the water only where it is deep enough
-        // (ocean::SeaSurface mirrors all of this on the CPU for gameplay)
-        let setw = set_weight(i.pos.xz);
-        let sw = surf_weight(i.pos.xz) * (1.0 - setw) * (1.0 - smoothstep(160.0, 320.0, range));
-        if (sw > 0.01 && depth > 0.12 && depth < 6.5) {
-            let r = shoaling_roller(i.pos.xz, smooth_depth(i.pos.xz), t, ocean.cfg.y, surf_gain(i.pos.xz));
-            let lift_env = smoothstep(0.7, 1.6, depth) * sw;
-            p += vec3f(r.disp.x * 0.5, r.disp.y, r.disp.z * 0.5) * lift_env;
-        }
-        // the surf beach's breaking set (the waves the board rides)
-        if (setw > 0.0) {
-            p.y += surf_set(i.pos.xz, t, depth).height;
-        }
-        // a camera hovering just above the sea is never swallowed by a crest
-        if (g.cam_pos.y > 0.0) {
-            // (stays clear of the 0.25 m near plane even looking straight down)
-            let ceil_y = min(g.cam_pos.y * 0.5, g.cam_pos.y - 0.4);
-            let near = 1.0 - smoothstep(8.0, 40.0, range);
-            let over = max(p.y - ceil_y, 0.0);
-            p.y -= over * near;
-        }
-        o.depth = depth;
-        o.amp = amp;
+        p = sea_point(p.xz, i.aux, distance(p.xz, g.cam_pos.xz));
+        p.y -= curl_sink(i.pos.xz, i.aux);
+        o.depth = max(-ground, 0.0);
     } else {
         o.depth = max(p.y - ground, 0.0);
     }

@@ -2898,6 +2898,7 @@ dependencies = [
  "foreplay-skin",
  "foreplay-snow",
  "foreplay-soil",
+ "foreplay-swell",
  "foreplay-terrain",
  "foreplay-tessera-scatter",
  "foreplay-tryst",
