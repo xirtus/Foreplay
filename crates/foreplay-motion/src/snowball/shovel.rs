@@ -18,9 +18,12 @@ use bevy_math::{Quat, Vec3};
 
 /// From the edge of the blade to the bar of the handle, metres.
 pub const LONG: f32 = 1.30;
-/// From the handle down to the left hand, metres: a guess, a little above the middle. It slides up
-/// where the arm is too short for that.
-const APART: f32 = 0.55;
+/// From the handle down to the left hand, metres, as far apart as the hands of the one who was
+/// measured. It slides up where the arm is too short for that.
+const APART: f32 = 0.40;
+/// The shaft lies across the body: the blade is that far to the left of where they face, radians.
+/// So it is in the measured hands too.
+pub const SIDE: f32 = 0.73;
 /// When the blade is in the snow, in the measured cycle, and when it is up.
 const IN: [f32; 2] = [0.27, 0.74];
 pub(super) const UP: f32 = 1.10;
@@ -87,8 +90,8 @@ impl Thrower {
         let left = Vec3::Y.cross(ahead);
         let by = |x: f32, y: f32, z: f32| (left * x + Vec3::Y * y + ahead * z) * size;
         // Carried: the handle at the hip, the blade low before the other foot.
-        let mut grip = chest + by(-0.10, -0.24, 0.05);
-        let mut tip = grip + by(0.36, -0.46, 0.95);
+        let mut grip = chest + by(-0.20, -0.16, 0.10);
+        let mut tip = grip + by(0.62, -0.30, 0.75);
         let mut face = Vec3::Y - ahead * 0.15;
         let t = self.t;
         let (mut cuts, mut lets_go) = (false, false);
@@ -101,7 +104,7 @@ impl Thrower {
                 let down = smooth(t / 0.28) * (1.0 - smooth((t - IN[1]) / (UP - IN[1])));
                 tip = tip.lerp(into, down);
                 // The hands of the one who was measured are where the handle goes, as near as the shaft lets it.
-                let low = chest + by(0.0, -0.36, 0.34);
+                let low = chest + by(-0.16, -0.15, 0.12);
                 let steep = ((low.y - into.y) / LONG).clamp(-0.95, 0.95).asin();
                 let low = into - way * (LONG * steep.cos()) + Vec3::Y * (LONG * steep.sin());
                 grip = grip.lerp(low, down);
@@ -112,9 +115,9 @@ impl Thrower {
                 // Arms go on where the back stops, and the blade tips over to the outside.
                 let on = smooth((t - 0.20) / 0.30) * (1.0 - smooth((t - 0.60) / 0.45));
                 let more = Quat::from_rotation_y(0.35 * turn.signum() * on);
-                let to = chest + by(-0.06, -0.24, 0.20);
+                let to = chest + by(-0.16, -0.18, 0.10);
                 grip = grip.lerp(to, on);
-                tip = grip + more * (by(0.18, -0.12, 1.0));
+                tip = grip + more * (by(0.62, -0.10, 0.75));
                 face = Quat::from_axis_angle((tip - grip).normalize(), -1.1 * turn.signum() * smooth((t - LEAVES + 0.10) / 0.20) * on) * face;
                 lets_go = past(LEAVES);
             }
@@ -143,6 +146,7 @@ impl Thrower {
             let shaft = (heading * Vec3::new(0.05, 0.93, -0.36)).normalize();
             let blade = self.legs.between() + heading * Vec3::new(-0.10, -0.10, 0.74) * size;
             self.stood = Some(([blade + shaft * LONG, shaft], 0.0));
+            self.apart = 0.2;
             (self.tool_left, self.by_ball) = ([Vec3::ZERO; 3], [0.0; 2]);
         }
         let mut axis = axis;
@@ -167,7 +171,7 @@ impl Thrower {
         let one = &self.legs.one;
         let arm = one.joints.arms[0];
         let long = g.pos[arm[1]].distance(g.pos[arm[2]]) + g.pos[arm[2]].distance(g.pos[arm[3]]);
-        let far = |apart: f32| g.pos[arm[1]].distance(grip - axis * apart) - 0.84 * long;
+        let far = |apart: f32| g.pos[arm[1]].distance(grip - axis * apart) - 0.95 * long - 0.06 * size;
         let (mut near, mut wide) = (0.16, APART * size);
         if far(wide) > 0.0 {
             for _ in 0..12 {
@@ -175,7 +179,9 @@ impl Thrower {
                 if far(mid) > 0.0 { wide = mid } else { near = mid }
             }
         }
-        let shaft = grip - axis * wide;
+        // It slides, and does not jump.
+        self.apart += (wide - self.apart) * (1.0 - (-14.0 * dt).exp());
+        let shaft = grip - axis * self.apart;
         Some([
             (shaft - face * 0.018, face, (-across - axis * 0.25).normalize()),
             (grip + face * 0.012 + axis * 0.014, (-axis - face * 0.45).normalize(), (across * 0.75 - face * 0.5).normalize()),
