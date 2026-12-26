@@ -405,9 +405,11 @@ pub static VERMILION: Plan = {
 fn red(u: f32, v: f32, ray: f32) -> Film {
     let dusk = smooth(0.1, 0.6, noise(vec2(u * 6.0, v * 5.0)) + 0.5 * v - 0.25);
     Film {
-        colour: vec3(0.72, 0.062, 0.016).lerp(vec3(0.40, 0.030, 0.014), 0.7 * dusk * (1.0 - ray))
-            * (0.80 + 0.30 * ray),
-        clear: (0.20 + 0.25 * v) * (1.0 - 0.75 * ray),
+        colour: vec3(0.90, 0.100, 0.018).lerp(
+            vec3(0.30, 0.030, 0.020),
+            (0.35 + 0.55 * dusk) * (1.0 - ray).powi(2),
+        ) * (0.80 + 0.30 * ray),
+        clear: (0.30 + 0.35 * v) * (1.0 - 0.85 * ray),
     }
 }
 
@@ -445,7 +447,7 @@ fn vermilion(s: &Spot) -> Coat {
     let head = smooth(0.02, -0.02, s.cover);
     // Deep red over the back, orange on flank and cheeks.
     let orange = smooth(0.80, 0.50, s.up + 0.10 * cloud) * smooth(0.10, 0.30, s.up);
-    let mut c = coat(vec3(0.38, 0.026, 0.011)).over(coat(vec3(0.78, 0.066, 0.020)), orange);
+    let mut c = coat(vec3(0.56, 0.048, 0.012)).over(coat(vec3(0.95, 0.120, 0.018)), orange);
     // Crusts of greyish pink with ragged edges, as if grown over with stone
     // weed: thick on nape and snout, thin and in streaks on the flank.
     let bend = 0.030 * vec2(soft_noise(p * 22.0 + 4.0), soft_noise(p * 22.0 + 31.0))
