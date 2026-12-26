@@ -103,6 +103,8 @@ pub struct Slope {
     pub cliff: Option<[f32; 2]>,
     /// A jump built of snow.
     pub kicker: Option<Kicker>,
+    /// Rollers across the way, as on a ski cross course: from and to (z), from one top to the next, and how high.
+    pub rollers: Option<[f32; 4]>,
 }
 
 impl Slope {
@@ -116,6 +118,7 @@ impl Slope {
             pit: None,
             cliff: None,
             kicker: None,
+            rollers: None,
         }
     }
     /// Packed by a machine overnight.
@@ -202,6 +205,11 @@ impl Land for Slope {
         };
         if let Some(m) = &self.moguls {
             c.bed += m.at(x, z);
+        }
+        if let Some([from, to, long, high]) = self.rollers {
+            let ease = |t: f32| t.clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * t.clamp(0.0, 1.0));
+            let inside = ease((z - from) / long) * ease((to - z) / long);
+            c.bed += high * inside * (0.5 - 0.5 * (std::f32::consts::TAU * (z - from) / long).cos());
         }
         if let Some(k) = &self.kicker {
             let high = k.high(self.fall, x, z);

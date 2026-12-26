@@ -155,6 +155,8 @@ pub struct Skier {
     braced: f32,
     /// How low they have gone to spring.
     crouch: f32,
+    /// How much further than usual they look for bumps, in metres.
+    far: f32,
     /// Seconds into a push with both poles, 0 when there is none.
     pub shoves: f32,
 }
@@ -206,6 +208,7 @@ impl Skier {
             works: 0.0,
             braced: 0.0,
             crouch: 0.0,
+            far: 0.0,
             shoves: 0.0,
         }
     }
@@ -342,7 +345,11 @@ impl Skier {
         };
         // Whoever wants to fly does not swallow the jump: they stand against it.
         let braced = self.braced;
-        let look = 0.35 + 1.75 * self.build.skill * (flat / 5.0).min(1.0);
+        // The faster, the further: rollers taken at 15 m/s are nine metres long. An edge is no roller: what lies
+        // below it does not pull them down.
+        let far = if self.leaves < 1.0 || self.air > 0.0 { 0.0 } else { 0.24 * (flat - 5.0).clamp(0.0, 10.0) };
+        self.far += (far - self.far) * (1.0 - (-6.0 * dt).exp());
+        let look = 0.35 + self.build.skill * (1.75 * (flat / 5.0).min(1.0) + self.far);
         let look = look + (0.25 - look) * braced;
         let smooth = |s: f32| -> f32 {
             const W: [f32; 7] = [0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 0.5];
@@ -502,7 +509,8 @@ impl Skier {
             legs = legs.min(height(under(0.0))).clamp(short, long);
         }
         // Legs fold fast under a blow and slower when nothing presses.
-        let most = (4.5 + 3.0 * (push / weight - 1.0).clamp(0.0, 1.5)) * dt;
+        let blow = if legs < self.legs { 3.0 * (push / weight - 1.0).clamp(0.0, 1.5) } else { 0.0 };
+        let most = (4.5 + blow) * dt;
         // Skis in deep snow come up no faster than their tips climb out of it.
         let slow = (0.5 + 0.22 * flat + 3.0 * (push / weight - 1.4).max(0.0)) * dt;
         let most = if floats || self.sunk < 0.08 { most } else { most.min(slow) };

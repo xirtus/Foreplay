@@ -8,7 +8,7 @@ use crate::ski::{Skier, Skis, Wish};
 use foreplay_motion::duo::Build;
 use bevy_math::Vec3;
 use foreplay_motion::rise::Rise;
-use foreplay_motion::ski::{Downhill, Ride, Skiing};
+use foreplay_motion::ski::{Downhill, Gap, Ride, Skiing};
 use foreplay_motion::skeleton::Globals;
 use foreplay_motion::tumble::{Soft, Tumble};
 use foreplay_snow::cover::{Cover, Land, Plank, strength};
@@ -23,7 +23,7 @@ pub struct Rider {
     pub rise: Option<Rise>,
     was: Globals,
     /// What is left of the last pose while a new way to move takes over, 1 to 0.
-    rest: Option<(f32, Skiing)>,
+    rest: Option<(f32, Result<Gap, Skiing>)>,
     /// 1 when they have just got up, 0 a while later.
     fresh: f32,
     /// Whether they go over by themselves when the snow stops them harder than anybody can stand.
@@ -94,14 +94,19 @@ impl Rider {
                 let way = ski.turn * Vec3::Z;
                 cover.press(land, &Plank { x: ski.at.x, z: ski.at.z, along: (way.x, way.z), half: 0.85, wide: 0.07 }, 4.0);
             }
+            if r.stands() {
+                // Both skis and what is between them, or they would have to climb out of their own hole.
+                let way = Vec3::new(r.yaw.sin(), 0.0, r.yaw.cos());
+                cover.tread(land, &Plank { x: r.feet.x, z: r.feet.z, along: (way.x, way.z), half: 0.85, wide: 0.20 }, r.feet.y, (-out.x / out.y, -out.z / out.y));
+            }
             let s = &mut self.skier;
             (s.at, s.velocity, s.yaw, s.edge) = (self.now.body.pos[0], Vec3::ZERO, r.yaw, 0.0);
             (s.load, s.buried, s.air) = (1.0, 0.0, 0.0);
             if r.done() {
                 (s.legs, s.up, s.ground) = (r.legs(), Vec3::Y, out);
-                s.at = r.feet.with_y(cover.top(land, r.feet.x, r.feet.z)) + Vec3::Y * s.legs;
+                s.at = r.feet + Vec3::Y * s.legs;
                 self.body = Downhill::new(self.body.build().clone(), r.yaw);
-                self.rest = Some((1.0, self.now.clone()));
+                self.rest = Some((1.0, Err(self.now.clone())));
                 self.rise = None;
                 self.fresh = 1.0;
             }
@@ -165,8 +170,11 @@ impl Rider {
         };
         self.body.step(dt, &ride, |x, z| cover.top(land, x, z), &mut self.now);
         if let Some((left, was)) = &mut self.rest {
+            if let Err(last) = was {
+                *was = Ok(self.body.gap(&self.now, last));
+            }
             *left -= dt / 0.7;
-            if *left > 0.0 {
+            if let (true, Ok(was)) = (*left > 0.0, &*was) {
                 let w = *left * *left * (3.0 - 2.0 * *left);
                 self.body.fade(&mut self.now, was, w);
             } else {
@@ -316,11 +324,11 @@ mod tests {
     #[test]
     fn who_falls_gets_up_and_skis_on() {
         for (rho, speed, when, slips) in [(110.0, 4.0, 40, 2.0), (110.0, 3.0, 50, 2.0), (95.0, 4.0, 40, 1.5), (130.0, 4.0, 30, 2.0)] {
-            falls_and_rises(rho, speed, when, slips);
+            falls_and_rises(rho, speed, when, slips, 8.0);
         }
     }
 
-    fn falls_and_rises(rho: f32, speed: f32, when: usize, slips: f32) {
+    fn falls_and_rises(rho: f32, speed: f32, when: usize, slips: f32, most: f32) {
         let slope = Slope::new(26.0, 2.4, rho);
         let mut cover = Cover::new(0.05);
         let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
@@ -358,7 +366,7 @@ mod tests {
         }
         println!("up at {up:?}, hurts {pain:.2?}, fastest {quick:.1?}, out of the boot {boot:.3}, on at {:.1} m/s", r.skier.speed());
         assert!(up.is_some() && r.skier.speed() > 5.0, "they stay down");
-        assert!(quick.0 < 8.0, "jerks: {quick:?}");
+        assert!(quick.0 < most, "jerks: {quick:?}");
         assert!(pain.0 < 1.4, "hurts: {pain:?}");
         assert!(boot < 0.04, "out of the boot");
     }
@@ -482,5 +490,46 @@ mod tests {
         println!("shelf: high {high:.2}, hurts {pain:.2?}, fastest {quick:.1?}");
         assert!(high > 0.18, "arms stay down: {high}");
         assert!(pain.0 < 1.3 && quick.0 < 9.0, "{pain:?} {quick:?}");
+    }
+
+    /// Over the rollers of a ski cross course the legs take it all, as on film: knees go from 50 to 110 degrees
+    /// and back in 0.6 s, the chest folds as they go down, and the head keeps its way.
+    #[test]
+    fn rollers_are_swallowed() {
+        let slope = Slope { rollers: Some([10.0, 90.0, 8.6, 0.42]), ..Slope::groomed(12.0) };
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), Skis::PISTE, &slope, &cover, (0.0, 0.0), 0.0);
+        r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 14.5;
+        let (mut knees, mut hips, mut air) = ((9.0f32, 0.0f32), (9.0f32, -9.0f32), 0.0f32);
+        while r.skier.at.z < 80.0 {
+            r.step(DT, &Wish::default(), &slope, &mut cover);
+            let s = &r.skier;
+            let over = s.at.y + slope.fall * s.at.z;
+            if s.at.z > 24.0 {
+                let k = r.body.knees(&r.now);
+                knees = (knees.0.min(k[0]), knees.1.max(k[0]));
+                hips = (hips.0.min(over), hips.1.max(over));
+                air = air.max(s.air);
+            }
+        }
+        println!("rollers: knees {:.0} to {:.0}, hips move {:.2} m, air {air:.2} s", knees.0.to_degrees(), knees.1.to_degrees(), hips.1 - hips.0);
+        assert!(knees.0 < 1.0 && knees.1 > 1.7, "stiff knees {knees:?}");
+        assert!(hips.1 - hips.0 < 0.30 && air < 0.1, "thrown about: {hips:?}, {air} s of air");
+    }
+
+    /// However they lie, no joint leaps or hurts on the way back to skiing.
+    #[test]
+    fn many_falls_end_well() {
+        let falls: Vec<(usize, f32)> = (28..54).step_by(2).flat_map(|when| [(when, 110.0), (when, 95.0)]).collect();
+        std::thread::scope(|s| {
+            for some in falls.chunks(7) {
+                s.spawn(move || {
+                    for (when, rho) in some {
+                        println!("trips after {when} steps on snow of {rho}");
+                        falls_and_rises(*rho, 4.0, *when, if *rho > 100.0 { 2.0 } else { 1.5 }, 8.5);
+                    }
+                });
+            }
+        });
     }
 }
