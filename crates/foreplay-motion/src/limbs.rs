@@ -47,7 +47,7 @@ pub(crate) struct Shaft {
 }
 
 /// How far from square a shaft lies across a palm.
-const SLANT: f32 = 0.7;
+pub(crate) const SLANT: f32 = 0.7;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Trunk {
@@ -626,6 +626,11 @@ impl One {
             let q = g.rot[fore] * ease(wrist, g.rot[fore].inverse() * aim.turn);
             self.set(wrist, q, g);
         }
+    }
+
+    /// How a joint is turned against the one it hangs on.
+    pub(crate) fn own(&self, j: usize, g: &Globals) -> Quat {
+        self.build.sk.parents[j].map_or(g.rot[j], |p| (g.rot[p].inverse() * g.rot[j]).normalize())
     }
 
     /// Two bones to `target`, the middle joint towards `pole`. `bone` is the

@@ -304,6 +304,11 @@ const MISSISSIPPI: Form = Form {
 pub const BALL: f32 = 0.0300;
 pub const CLEAR: f32 = 0.90 * BALL;
 
+/// Whether a crocodile's flank has a bump in that row and column.
+fn own_flank(row: f32, column: f32, x: f32) -> bool {
+    hash(vec3(row, column, 5.0 * x.signum())) > 0.55
+}
+
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -2209,13 +2214,25 @@ impl Hide {
             Croc::Crocodile => 1.0,
             Croc::Alligator => 1.0 + 0.09 * smooth(0.95, 1.5, s),
         };
-        let w = along(&GIRTH, s) * broad;
+        // Every length below is of its head, as the photographs gave them; how
+        // thick that makes it comes from the tape. 5092 alligators' tails and
+        // 462 chests (https://doi.org/10.1038/s41598-024-56798-5) go with a
+        // tail of 65 cm round at 3.07 m. No girths of grown Nile crocodiles
+        // were found: they are an alligator's of that length made stouter
+        // until it weighs what 3.7 m of crocodile weigh (Graham 1968: 202 kg
+        // at 3.66 m on average).
+        let rear = smooth(3.15, 3.70, s);
+        let stout = match self.who {
+            Croc::Crocodile => 1.0 + 0.11 * smooth(1.00, 1.60, s) + 0.11 * rear,
+            Croc::Alligator => 1.0 + 0.07 * rear,
+        };
+        let w = along(&GIRTH, s) * broad * stout;
         // Its flat head is held higher, and the nape goes up to it.
         let nape = match self.who {
             Croc::Crocodile => 0.066 * smooth(1.80, 1.15, s),
             Croc::Alligator => 0.068 * smooth(1.75, 1.10, s),
         };
-        match self.stance {
+        let (w, top, low) = match self.stance {
             // It spreads where it lies.
             Stance::Lying => (
                 w * (1.0 + 0.10 * smooth(1.5, 2.1, s) * smooth(3.4, 2.9, s)),
@@ -2228,6 +2245,15 @@ impl Hide {
                 along(&BACK_HIGH, s) + nape * 0.4,
                 along(&BELLY_HIGH, s),
             ),
+        };
+        // Lying, it grows upwards only.
+        let deep = (top - low) * stout;
+        match self.stance {
+            Stance::Lying => (w, low + deep, low),
+            Stance::High => {
+                let middle = 0.5 * (top + low);
+                (w, middle + 0.5 * deep, middle - 0.5 * deep)
+            }
         }
     }
 
@@ -2242,10 +2268,10 @@ impl Hide {
         let at = match (self.stance, front) {
             (Stance::Lying, true) => [
                 [0.215, 0.205, 0.00],
-                [0.455, 0.185, -0.17 - 0.6 * own],
-                [0.600, 0.052, 0.03 + own],
-                [0.685, 0.026, 0.12 + own],
-                [0.790, 0.008, 0.23 + 1.4 * own],
+                [0.450, 0.150, -0.27 - 0.6 * own],
+                [0.560, 0.066, -0.03 + own],
+                [0.615, 0.034, 0.07 + own],
+                [0.700, 0.008, 0.19 + 1.4 * own],
             ],
             (Stance::Lying, false) => [
                 [0.170, 0.205, 0.00],
@@ -2300,10 +2326,11 @@ impl Hide {
                 },
             ));
         };
+        // As thick beside the head as on five photographs of both kinds.
         let r: [f32; 4] = if front {
-            [0.125, 0.082, 0.056, 0.046]
+            [0.140, 0.112, 0.076, 0.056]
         } else {
-            [0.165, 0.112, 0.062, 0.050]
+            [0.180, 0.142, 0.086, 0.064]
         };
         // Muscle bellies between the joints.
         let bulge = |a: Vec3, b: Vec3, t: f32| a.lerp(b, t);
@@ -2327,7 +2354,7 @@ impl Hide {
             let root = j[3] + out * t * if front { 0.075 } else { 0.090 } - flat * 0.01;
             let mid = root + to * long * 0.52 + Vec3::Y * 0.020;
             let end = vec3(root.x, 0.018, root.z) + to * long;
-            let thick = if front { 0.0290 } else { 0.0330 };
+            let thick = if front { 0.0330 } else { 0.0385 };
             put(3, root, mid, thick * 1.12, thick * 0.92, 0.016);
             put(3, mid, end, thick * 0.94, thick * 0.60, 0.008);
             toes.push((k, [root, mid, end].map(|p| p * h), thick * h));
@@ -2395,11 +2422,20 @@ impl Hide {
                 let edge = smooth(half, half - 2.0 * wide, x);
                 let keel = (1.0 - ((f - 0.5).abs() / 0.36).min(1.0)).powf(1.4);
                 let tall =
-                    if gator { 0.036 } else { 0.028 } * (0.70 + 0.5 * own) * (0.55 + 0.45 * edge);
+                    if gator { 0.042 } else { 0.046 } * (0.70 + 0.5 * own) * (0.55 + 0.45 * edge);
                 let flat = 0.009 * smooth(0.0, 0.10, f.min(1.0 - f)) * smooth(1.0, 0.92, v);
                 p.up += (tall * keel * (0.20 + 0.80 * peak) + flat) * smooth(1.60, 1.76, s);
                 p.seam = seam(v, 0.09).max(seam(f, 0.07));
                 p.own = own;
+            } else if !gator && own_flank(k, c, at.x) && x < w * 0.99 {
+                // Lone oval bumps on its flanks, each amid small scales.
+                let (a, b) = ((v - 0.5) / 0.42, (f - 0.5) / 0.36);
+                let r = a * a + b * b;
+                if r < 1.0 {
+                    let on = smooth(1.70, 1.95, s) * smooth(3.5, 3.2, s);
+                    p.up += 0.026 * (1.0 - r).sqrt() * on;
+                    p.own = hash(vec3(k, c, 3.0 * at.x.signum()));
+                }
             }
         }
         // The shields of the neck: four great ones and one more on each side,
@@ -2517,8 +2553,8 @@ impl Hide {
             );
         }
         if on_leg {
-            let (gap, own) = cells(bent(q, 0.006, 9.0) * 27.0);
-            return (smooth(0.0, 0.42, gap), smooth(0.17, 0.02, gap), own);
+            let (gap, own) = cells(bent(q, 0.006, 9.0) * 20.0);
+            return (smooth(0.0, 0.42, gap), 0.5 * smooth(0.13, 0.02, gap), own);
         }
         // Oval pads in slanting rows round its neck and flanks.
         let mid = b + (t - b) * 0.42;
@@ -2575,14 +2611,14 @@ impl Hide {
             )
         } else {
             (
-                vec3(0.180, 0.148, 0.086),
-                vec3(0.320, 0.264, 0.150),
+                vec3(0.150, 0.124, 0.074),
+                vec3(0.250, 0.205, 0.120),
                 vec3(0.47, 0.40, 0.23),
                 vec3(0.022, 0.020, 0.013),
             )
         };
         // The neck of a Nile crocodile is as golden as its cheeks.
-        let gold = if gator { 0.0 } else { smooth(1.85, 1.20, at.s) };
+        let gold = if gator { 0.0 } else { smooth(1.65, 1.10, at.s) };
         let back = back.lerp(vec3(0.330, 0.245, 0.130), gold);
         let flank = flank.lerp(vec3(0.480, 0.375, 0.185), gold);
         // Up on the body, 0 the belly and 1 the ridge.
@@ -2624,7 +2660,7 @@ impl Hide {
         // Dark blotches that come in bands, whole scales at a time.
         let band = (at.s * 11.0 + 1.4 * noise(g * 2.6)).sin();
         let spot = noise(g * 8.0 + own * 0.9) + (0.16 + 0.30 * smooth(3.0, 4.2, at.s)) * band;
-        let much = if gator { 0.35 } else { 0.55 };
+        let much = if gator { 0.35 } else { 0.68 };
         c = c.lerp(
             dark,
             much * (1.0 - 0.75 * gold)
@@ -2690,7 +2726,7 @@ impl Hide {
         let at = self.spot(p);
         let mut d = self.trunk(at) * h;
         let legs = self.legs.far(p);
-        d = join(d, legs, 0.050 * h * 2.0);
+        d = join(d, legs, 0.055 * h);
         if d.abs() < 0.10 * h * 2.0 && at.s > 1.02 {
             let (w, t, b) = self.girth(at.s);
             let top = smooth(0.40, 0.72, (at.y - b) / (t - b));
