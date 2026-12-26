@@ -568,11 +568,78 @@ impl Plan {
             [-13.0, -52.0, 3.0],
             0.62,
         );
+        if std::env::var_os("SLIM").is_some() {
+            plan.slim();
+        }
         let out = plan.gaze.normalize();
         let eye = surface(&skull, on([42.0, -159.0, 79.0]), out) - out * 0.52 * plan.eye_radius;
         plan.eyes = [eye, mirror(eye)];
         plan.sockets();
         plan.scale((if buck { 1.06 } else { 0.97 }) * (0.95 + 0.1 * dice(seed, 3)));
         plan
+    }
+
+    /// Down to what a deer of this height weighs: the outline was read off
+    /// photographs with the hair on, and ribs and haunches are flatter.
+    fn slim(&mut self) {
+        use bone::*;
+        // Below the thigh the hair is too short to count.
+        let thin = |f: &Flesh| f.bone >= LEGS && f.ra < 0.03;
+        let bare = self.flesh.clone();
+        self.undress(0.011);
+        for (f, was) in self.flesh.iter_mut().zip(bare) {
+            if thin(&was) {
+                *f = was;
+                f.soft = f.soft.max(
+                    if f.bone >= LEGS && f.ra < 0.0135 && f.rb < 0.012 && f.a.y > 0.4 {
+                        0.045
+                    } else {
+                        0.008
+                    },
+                );
+            } else if was.bone >= LEGS && was.rb < 0.03 {
+                f.rb = was.rb;
+            }
+            if f.bone <= CHEST {
+                f.wide *= if f.bone == CHEST { 0.78 } else { 0.73 };
+            } else if f.bone >= LEGS && f.ra > 0.045 {
+                // Shoulder and haunch lie closer to the ribs.
+                f.wide *= 0.74;
+                f.a.x *= 0.88;
+                f.b.x *= 0.94;
+            }
+        }
+        self.flush();
+        self.run_on();
+        // Neck and nape are one round that tapers evenly, or a ring shows
+        // where they meet.
+        let of = |bone| self.flesh.iter().position(|f| f.bone == bone).unwrap();
+        let (low, high) = (self.flesh[of(NECK)].clone(), self.flesh[of(NAPE)].clone());
+        const PIECES: usize = 10;
+        let at = |t: f32| {
+            let bow = |a: f32, b: f32, c: f32| {
+                a * (1.0 - t) * (1.0 - 2.0 * t) + b * 4.0 * t * (1.0 - t) + c * t * (2.0 * t - 1.0)
+            };
+            let to = |a: Vec3, b: Vec3, c: Vec3| vec3(0.0, bow(a.y, b.y, c.y), bow(a.z, b.z, c.z));
+            (to(low.a, low.b, high.b), bow(low.ra, low.rb, high.rb))
+        };
+        let round = (0..PIECES).map(|i| {
+            let t = i as f32 / PIECES as f32;
+            let ((a, ra), (b, rb)) = (at(t), at((i + 1) as f32 / PIECES as f32));
+            Flesh {
+                bone: if t < 0.5 { NECK } else { NAPE },
+                a,
+                b,
+                ra,
+                rb,
+                wide: low.wide + (high.wide - low.wide) * (t + 0.05),
+                soft: if i == 0 { low.soft } else { -low.soft },
+                flush: true,
+            }
+        });
+        let first = of(NECK);
+        let round: Vec<_> = round.collect();
+        self.flesh.retain(|f| f.bone != NECK && f.bone != NAPE);
+        self.flesh.splice(first..first, round);
     }
 }
