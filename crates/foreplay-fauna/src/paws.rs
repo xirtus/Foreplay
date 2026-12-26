@@ -498,8 +498,8 @@ impl Plan {
                 let knuckle = b.head + vec3(side * out * 11.5 * mm, 0.0, -SHORT[k][i] * mm);
                 let (first, long) = (FIRST[k][i] * mm, SECOND[k][i] * mm);
                 // The first bone lies so that the pad under the last joint
-                // comes down to the ground.
-                let dip = ((0.93 * r + 0.78 * long - knuckle.y) / first).clamp(-0.80, 0.30);
+                // comes down to the ground; under the weight the toes lie flat.
+                let dip = ((0.93 * r + 0.50 * long - knuckle.y) / first).clamp(-0.92, 0.30);
                 let level = (1.0 - dip * dip).sqrt();
                 let mid = knuckle + vec3(side * out * 0.34 * level, dip, 0.94 * level) * first;
                 let way = vec3(side * out * 0.34, 0.0, 0.94);

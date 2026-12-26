@@ -180,15 +180,18 @@ impl Plan {
                 .map(set),
                 sole: false,
                 paws: [
+                    // A Canada lynx walks on snowshoes: a sixth larger than the
+                    // bones of its Iberian cousin give, as photographs from the
+                    // side show. How much of that is bone is a guess.
                     Paw {
                         toes: 4,
-                        wide: 0.076,
+                        wide: 0.088,
                         toe: 0.0146,
                         claw: 0.0,
                     },
                     Paw {
                         toes: 4,
-                        wide: 0.070,
+                        wide: 0.081,
                         toe: 0.0138,
                         claw: 0.0,
                     },

@@ -100,7 +100,7 @@ impl Skin {
         // Cream under the lip, white grey where it hangs before the throat.
         blend(&mut c, vec3(0.620, 0.575, 0.515).lerp(vec3(0.560, 0.535, 0.505), smooth(-14.0, -30.0, m.z + 4.0 * ragged)), chin * 0.90);
         // To both sides it goes over into the white grey of the tufts.
-        let beside = smooth(-1.0, -7.0, own.z) * smooth(-46.0, -30.0, own.y) * smooth(3.0, 14.0, own.x + 3.0 * ragged);
+        let beside = smooth(-1.0, -7.0, own.z) * smooth(-96.0, -70.0, own.y) * smooth(3.0, 14.0, own.x + 3.0 * ragged);
         blend(&mut c, vec3(0.600, 0.570, 0.535) * (1.0 + 0.3 * grit), beside * 0.80);
         // Its own millimetres: the ruff hangs where a lion has mane.
         let o = vec3(own.x.max(0.0), own.y, own.z) + vec3(0.0, 0.0, ragged);
@@ -219,7 +219,10 @@ impl Skin {
             blend(&mut c, white, smooth(0.10, 0.70, p.inside) * smooth(0.06, 0.12, q.y) * smooth(0.42, 0.34, y) * 0.55);
             let spot = noise(q * vec3(46.0, 58.0, 46.0), self.seed + 9);
             blend(&mut c, BLACK * 2.4, smooth(0.20, 0.44, spot + 0.15 * tuft) * 0.34);
-            hair = (30.0 + 20.0 * smooth(0.16, 0.42, q.y) - 11.0 * smooth(0.10, 0.05, q.y) - 13.0 * smooth(0.055, 0.030, q.y)) * mm;
+            hair = (30.0 + 20.0 * smooth(0.16, 0.42, q.y) - 3.0 * smooth(0.10, 0.06, q.y)) * mm;
+            // Close on the top of the paw, longer again around the toes, as on a
+            // snowshoe: else it stands over the knuckles like a hump.
+            hair -= mm * (20.0 * smooth(0.062, 0.046, q.y) - 7.0 * smooth(0.028, 0.014, q.y));
             // Short over the front of the hock, or it would hang there like a cuff.
             hair -= 15.0 * mm * smooth(0.135, 0.165, q.y) * smooth(0.300, 0.215, q.y) * smooth(-0.305, -0.275, q.z) * smooth(0.0, -0.05, q.z);
             // Long behind the knee and down to the hock.
