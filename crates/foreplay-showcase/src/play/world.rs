@@ -602,8 +602,11 @@ fn build_statics(lay: &Layout) -> Statics {
     }
     mat_marks.push((solids.len(), SolidMat::Stone));
     // --- sea stacks
-    for &(base, top, rad) in &lay.sea_stacks {
-        solids.push(solid(Shape::Circle { c: v2(base), r: rad }, base.y - 30.0, top, true));
+    for (k, (base, ..)) in lay.sea_stacks.iter().enumerate() {
+        // every column is a step of its own
+        for c in crate::rocks::stack_columns(k) {
+            solids.push(solid(Shape::Circle { c: v2(*base) + c.stand, r: 0.5 * c.across() }, base.y - 30.0, c.top, true));
+        }
     }
     mat_marks.push((solids.len(), SolidMat::Stone));
     // --- the railway: ballast and arches to walk on, parapets, platforms
