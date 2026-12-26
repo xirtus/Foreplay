@@ -492,7 +492,9 @@ impl Skin {
         } else {
             0.0
         };
-        let mut hair = 0.019 + 0.007 * neck;
+        // Deep fur on the scruff and under the belly, close on the legs.
+        let low = smooth(0.520, 0.440, q.y + p.w * 0.012);
+        let mut hair = 0.024 + 0.012 * neck + 0.010 * low;
         let y = q.y + p.w * 0.012;
         if in_tail(p.on) {
             let run = (0.55 - q.z) / 0.04;
@@ -505,10 +507,9 @@ impl Skin {
             blend(&mut c, WHITE, smooth(0.0, -0.3, p.top));
         } else {
             let limb = p.on >= bone::LEGS;
-            let low = smooth(0.460, 0.400, y);
-            blend(&mut c, brown * 0.62, smooth(0.60, 0.69, y) * 0.6);
+            blend(&mut c, brown * 0.62, smooth(0.69, 0.77, y) * 0.6);
             if limb {
-                hair = 0.017 - 0.009 * smooth(0.34, 0.12, q.y);
+                hair = 0.019 - 0.011 * smooth(0.40, 0.14, q.y);
                 blend(&mut c, WHITE, smooth(0.10, 0.70, p.inside) * 0.75);
                 // Black bars across the inside.
                 let bar = q.y / 0.062;

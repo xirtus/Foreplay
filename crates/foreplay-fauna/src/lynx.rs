@@ -22,7 +22,7 @@ pub(crate) const SIZE: f32 = 0.88;
 /// measured on lynx from the Yukon. How thick each muscle lies is judged by
 /// eye and held to the 11 to 12 kilograms of a grown male.
 #[rustfmt::skip]
-const BARE: &[Row] = &[
+pub(crate) const BARE: &[Row] = &[
     // The rib cage, deep and narrow, and the belly drawn up behind it.
     (Mid(CHEST), [0.0, 388.0, 212.0], [0.0, 391.0, 195.0], 50.0, 72.0, 0.62, 8.0),
     (Mid(CHEST), [0.0, 391.0, 195.0], [0.0, 383.0, 150.0], 72.0, 84.0, 0.58, 8.0),
@@ -133,9 +133,9 @@ fn bare() -> Vec<Row> {
 
 /// The joints of its legs, in real millimetres.
 #[rustfmt::skip]
-const FORE: [[f32; 3]; 6] = [[32.0, 470.0, 165.0], [52.0, 364.0, 215.0], [56.0, 237.0, 126.0], [54.0, 87.0, 128.0], [54.0, 24.0, 142.0], [54.0, 0.0, 202.0]];
+pub(crate) const FORE: [[f32; 3]; 6] = [[32.0, 470.0, 165.0], [52.0, 364.0, 215.0], [56.0, 237.0, 126.0], [54.0, 87.0, 128.0], [54.0, 24.0, 142.0], [54.0, 0.0, 202.0]];
 #[rustfmt::skip]
-const HIND: [[f32; 3]; 5] = [[46.0, 434.0, -244.0], [58.0, 270.0, -166.0], [52.0, 136.0, -288.0], [50.0, 22.0, -252.0], [50.0, 0.0, -188.0]];
+pub(crate) const HIND: [[f32; 3]; 5] = [[46.0, 434.0, -244.0], [58.0, 270.0, -166.0], [52.0, 136.0, -288.0], [50.0, 22.0, -252.0], [50.0, 0.0, -188.0]];
 
 /// The muscles of its legs on the bones of another cat: every place keeps its
 /// share of the way along the bone it lies on, and its distance from that bone

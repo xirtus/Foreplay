@@ -11,7 +11,7 @@
 //! cm round. Where the outline runs is read off a photograph from the side.
 //! How thick each muscle lies in it is judged by eye and held to the weights.
 
-use crate::lynx::{legs_on, smoothed};
+use crate::lynx::{self, legs_on, smoothed};
 use crate::paws::{On, Row};
 use crate::plan::bone::*;
 use On::{Mid, Side};
@@ -23,6 +23,12 @@ pub(crate) struct Bare {
     pub grown: f32,
     /// How long its legs are under the elbow, against that.
     pub leg: f32,
+    /// The height of its elbow and its knee.
+    pub elbow: f32,
+    /// How much longer its hind legs are than written down here.
+    pub hips: f32,
+    /// How much higher it carries its head, in millimetres.
+    pub carried: f32,
     /// How much thicker its trunk and its neck are than that makes them.
     pub stout: [f32; 2],
     /// The spine over the hips, behind the ribs, between the shoulders and in
@@ -63,6 +69,7 @@ const TRUNK: &[Row] = &[
     (Mid(NECK), [0.0, 780.0, 530.0], [0.0, 818.0, 620.0], 124.0, 109.0, 0.64, 24.0),
     (Mid(NAPE), [0.0, 818.0, 620.0], [0.0, 850.0, 705.0], 109.0, 100.0, 0.70, 24.0),
     // From the withers along the top of the neck.
+    (Mid(CHEST), [0.0, 822.0, 130.0], [0.0, 850.0, 350.0], 22.0, 44.0, 0.70, 60.0),
     (Mid(CHEST), [0.0, 850.0, 350.0], [0.0, 890.0, 500.0], 44.0, 42.0, 0.60, 60.0),
     (Mid(NAPE), [0.0, 890.0, 500.0], [0.0, 908.0, 640.0], 42.0, 38.0, 0.70, 50.0),
     // The seat bones, and the big muscles that run down from them.
@@ -76,6 +83,9 @@ const TRUNK: &[Row] = &[
 pub(crate) const LIONESS: Bare = Bare {
     grown: 1.0,
     leg: 1.0,
+    elbow: 440.0,
+    hips: 1.0,
+    carried: 0.0,
     stout: [1.0, 1.0],
     spine: [
         [0.0, 800.0, -330.0],
@@ -119,36 +129,53 @@ pub(crate) const LION: Bare = Bare {
 pub(crate) const PUMA: Bare = Bare {
     grown: 0.77,
     leg: 1.0,
+    // No other cat has hind legs as long against its forelegs.
+    hips: 1.06,
+    carried: 70.0,
     stout: [0.98, 0.96],
     ..LIONESS
 };
 pub(crate) const LEOPARD: Bare = Bare {
     grown: 0.77,
     leg: 0.93,
+    carried: 35.0,
     stout: [0.98, 1.05],
     ..LIONESS
 };
 pub(crate) const TIGER: Bare = Bare {
     grown: 1.14,
     leg: 0.93,
+    carried: 40.0,
     stout: [1.0, 1.08],
     ..LIONESS
 };
+/// A bobcat is a small lynx on shorter legs and with smaller paws.
+#[rustfmt::skip]
 pub(crate) const BOBCAT: Bare = Bare {
-    grown: 0.425,
-    leg: 1.10,
-    stout: [0.95, 0.98],
-    ..LIONESS
+    grown: 0.94,
+    leg: 0.88,
+    elbow: 237.0,
+    hips: 1.04,
+    carried: 0.0,
+    stout: [1.0, 1.0],
+    spine: [[0.0, 440.0, -185.0], [0.0, 425.0, 10.0], [0.0, 415.0, 200.0], [0.0, 487.0, 226.0]],
+    rump: [0.0, 430.0, -266.0],
+    poll: [560.0, 252.0],
+    fore: lynx::FORE,
+    hind: lynx::HIND,
+    trunk: lynx::BARE,
+    thick: [[1.0; 6]; 2],
+    paws: [56.0, 52.0],
 };
-
-/// The height of the elbow and the knee.
-const ELBOW: f32 = 440.0;
 
 impl Bare {
     /// Longer or shorter legs under the same trunk.
     fn stood(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
-        let y = if y < ELBOW { y * self.leg } else { y - ELBOW * (1.0 - self.leg) };
-        [x, y, z]
+        let bent = self.elbow;
+        let low = if y < bent { y * self.leg } else { y - bent * (1.0 - self.leg) };
+        let behind = (z / -300.0).clamp(0.0, 1.0);
+        let ahead = if y > 700.0 { ((z - 400.0) / 340.0).clamp(0.0, 1.0) } else { 0.0 };
+        [x, low * (1.0 + (self.hips - 1.0) * behind) + self.carried * ahead, z - 0.35 * self.carried * ahead]
     }
 
     /// Where the back of the head is, up and ahead.
@@ -167,9 +194,9 @@ impl Bare {
         let mut rows: Vec<Row> = self
             .trunk
             .iter()
-            .enumerate()
-            .map(|(i, &(on, a, b, ra, rb, wide, soft))| {
-                let k = if matches!(on, Mid(NECK | NAPE)) || i == 13 { neck } else { trunk };
+            .filter(|r| matches!(r.0, Mid(on) | Side(on) if on != TAIL) || self.thick[0][0] > 1.0)
+            .map(|&(on, a, b, ra, rb, wide, soft)| {
+                let k = if matches!(on, Mid(NECK | NAPE)) || matches!(on, Mid(CHEST)) && a[1] > 700.0 && a[2] > 400.0 { neck } else { trunk };
                 (on, a, b, ra * k, rb * k, wide, soft)
             })
             .collect();

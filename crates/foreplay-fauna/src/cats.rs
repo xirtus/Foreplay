@@ -784,6 +784,8 @@ impl Plan {
         flesh.extend(&head.nose);
         let tail = b.tail(Vec3::from_array(c.bare.map_or(b.at([0.0, 0.622, -0.497]), |_| [rump[0], rump[1], rump[2] - 0.01])));
         let gaze = [0.40, 0.05, 0.91];
+        // On the body of a lynx it goes down to the ground like a lynx.
+        let like_lynx = c.who == Cat::Bobcat;
         let mut plan = Self::pawed(
             seed,
             Sheet {
@@ -827,8 +829,8 @@ impl Plan {
                 ribs: 13,
                 whiskers: head.whiskers,
                 easy: [0.16, 0.06, -0.12],
-                graze: [1.10, 0.60, -0.70],
-                bow: 3.2,
+                graze: if like_lynx { [1.30, 0.70, -1.00] } else { [1.10, 0.60, -0.70] },
+                bow: if like_lynx { 4.2 } else { 3.2 },
                 flag: 0.35,
                 gaits: gaits(),
                 size: c.size,
