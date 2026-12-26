@@ -12,9 +12,10 @@
 
 use crate::coat::smooth;
 use crate::seabird::{Kind, mid};
-use crate::seabird_life::{Stroke, ahead, leg, soft, turned};
+use crate::seabird_life::{Stroke, ahead, face, leg, soft, turned};
 use crate::shape::luck;
 use crate::webfoot::FLAT;
+use crate::wink::Wink;
 use crate::{Effort, Pose};
 use bevy_math::{FloatExt, Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_motion::animal::{air, steps};
@@ -98,6 +99,11 @@ pub struct Penguin {
     pub look: Vec2,
     /// What it eyes.
     pub mark: Option<Vec3>,
+    /// Its lids, and how far its bill is open, 0..1.
+    pub eyes: Wink,
+    pub gape: f32,
+    /// Where its left eye looks, as it is made.
+    gaze: Vec3,
     /// How far the way of the feet has come up to full steps.
     go: f32,
     /// How fast it turns.
@@ -158,6 +164,9 @@ impl Penguin {
             under: 0.0,
             look: Vec2::ZERO,
             mark: None,
+            eyes: Wink::default(),
+            gape: 0.0,
+            gaze: kind.eye(&body, false).1,
             go: 0.0,
             turning: 0.0,
             dipping: 0.0,
@@ -536,7 +545,9 @@ impl Penguin {
             self.turns += 1;
         }
         let calm = (1.0 - 0.7 * self.go) * (1.0 - 0.9 * self.under);
-        self.look += (self.want * calm - self.look) * soft(5.0, dt);
+        let looks = (self.want * calm - self.look) * soft(5.0, dt);
+        self.look += looks;
+        self.eyes.step(dt, self.gape, looks.length() / dt, self.level + self.tall);
     }
 
     /// Both flippers, the left one first.
@@ -722,6 +733,7 @@ impl Penguin {
             all.push((hand, wrist));
             all.push((hand * bend, wrist + hand * (at[2] - at[1])));
         }
+        all.extend(face(self.kind, rest, (gaze, skull_at), self.gaze, self.gape, &self.eyes));
         let round = Quat::from_rotation_y(self.yaw);
         Pose {
             joints: all
@@ -840,7 +852,8 @@ mod tests {
             let mut old: Option<Vec<Vec3>> = None;
             for (i, w) in all.windows(2).enumerate() {
                 let (a, b) = (&w[0].1.joints, &w[1].1.joints);
-                assert_eq!(a.len(), 20);
+                // Bill and lids are the last seven; a blink is over in a moment.
+                assert_eq!(a.len(), 27);
                 let step: Vec<Vec3> = a.iter().zip(b).map(|(p, q)| q.1 - p.1).collect();
                 for (k, d) in step.iter().enumerate() {
                     assert!(d.is_finite());
@@ -855,7 +868,7 @@ mod tests {
                     let turn = a[k].0.angle_between(b[k].0);
                     assert!(
                         // Small ones are quicker.
-                        turn < 0.32 * high.powf(-0.5).max(1.0),
+                        k >= 20 || turn < 0.32 * high.powf(-0.5).max(1.0),
                         "{} {i} {:?}: joint {k} turns {turn}",
                         kind.name,
                         w[1].0.doing
