@@ -156,7 +156,7 @@ impl Shell {
     #[must_use]
     pub fn new(pattern: Arc<Pattern>) -> Self {
         let p = &pattern;
-        let origin = Vec3::new(0.0, p.hubs[0].y + 0.55 * 0.42, 0.5 * (p.hubs[0].z + p.hubs[2].z));
+        let origin = Self::origin_of(p);
         let hull = (p.bounds.0 - origin, p.bounds.1 - origin);
         let doors = p.doors.len();
         let cockpit = Cockpit::of(p, origin);
@@ -203,6 +203,12 @@ impl Shell {
     #[must_use]
     pub fn pattern(&self) -> &Arc<Pattern> {
         &self.wreck.pattern
+    }
+
+    /// Where the origin of such a car lies on its drawing.
+    #[must_use]
+    pub fn origin_of(p: &Pattern) -> Vec3 {
+        Vec3::new(0.0, p.hubs[0].y + 0.55 * 0.42, 0.5 * (p.hubs[0].z + p.hubs[2].z))
     }
 
     /// Where the drawing's origin is in the frame of the car.

@@ -311,6 +311,10 @@ pub struct GunTick {
 
 impl Gun {
     pub fn new(kind: WeaponKind) -> Self {
+        Self::with_model(kind, super::models::load(kind))
+    }
+
+    pub(super) fn with_model(kind: WeaponKind, model: Option<Arc<super::models::WeaponModel>>) -> Self {
         let made = super::guns::made(kind);
         let (arch, reserve) = match kind {
             WeaponKind::Rifle => (VoyagerWeaponArchetype::Carbine, 150),
@@ -319,7 +323,6 @@ impl Gun {
             WeaponKind::Coil => (VoyagerWeaponArchetype::ElectricGun, 200),
             _ => (VoyagerWeaponArchetype::Shotgun, 32),
         };
-        let model = super::models::load(kind);
         let geo = model.as_ref().map_or(made.geo, |m| m.geo);
         let mut ctl = VoyagerWeaponController::new(arch, reserve);
         // A handgun works semi-auto; rifle stays on full-auto by default.
