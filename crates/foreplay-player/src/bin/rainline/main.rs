@@ -813,7 +813,7 @@ fn film_hunt(
             // The rush from the cat's side of its prey, which hides the cat otherwise.
             let back = h.0 - d.0;
             let yaw = [d.1, back.x.atan2(back.z), d.1, h.1 + 1.6, h.1][shot];
-            let far = far * [1.0, 0.85, 1.0, 1.0, 1.0][shot];
+            let far = far * [1.0, 0.85, 1.0, 0.8, 0.8][shot];
             View { eye: seen_best(wild, d.0, yaw, far), target: looks, fov: 40.0 }
         });
         shown.target = shown.target.lerp(looks, 0.12);

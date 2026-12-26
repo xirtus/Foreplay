@@ -984,23 +984,37 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
     }
 }
 
-/// An elk that is held for a minute tears about, but in one piece.
+/// Held for a minute, on its feet or down, it tears about but in one piece: from an elk to
+/// a squirrel, at the steps a game takes.
 #[test]
 fn one_that_is_held_for_long_stays_in_one_piece() {
-    let plan = Plan::elk(3);
-    let mut it = Walker::new(&plan, Vec3::ZERO, 0.0);
-    it.grabbed(vec3(-1.0, 0.0, 0.0), 0.5);
-    let head = |it: &Walker| it.pose().joints[bone::HEAD].1 - it.at;
-    let (mut last, mut fast) = (head(&it), 0.0f32);
-    for _ in 0..6000 {
-        it.fights(1.0);
-        it.step(0.01, &Intent::STAND, |_| 0.0);
-        let now = head(&it);
-        assert!(now.is_finite() && it.at.is_finite());
-        fast = fast.max(now.distance(last) / 0.01);
-        last = now;
+    for plan in [Plan::elk(3), Plan::deer(3), Plan::hare(3, 0.0), Plan::squirrel(3)] {
+        for (dt, hard) in [(0.004, 0.1), (1.0 / 60.0, 0.1), (1.0 / 60.0, 1.0)] {
+            let name = format!("{} hit {hard} at {dt}", plan.name);
+            let g = (9.81 * plan.hip).sqrt();
+            let mut it = Walker::new(&plan, Vec3::ZERO, 0.0);
+            it.grabbed(vec3(-1.0, 0.0, 0.0), hard * g);
+            let ends = |it: &Walker| -> Vec<Vec3> {
+                let pose = it.pose();
+                plan.bones.iter().zip(&pose.joints).map(|(b, j)| j.1 + j.0 * (b.tail - b.head) - it.at).collect()
+            };
+            let (mut last, mut fast, mut far) = (ends(&it), 0.0f32, 0.0f32);
+            for _ in 0..(60.0 / dt) as usize {
+                it.fights(1.0);
+                it.step(dt, &Intent::STAND, |_| 0.0);
+                let now = ends(&it);
+                assert!(it.at.is_finite() && now.iter().all(|p| p.is_finite()), "{name}: it is nowhere");
+                for (a, b) in now.iter().zip(&last) {
+                    fast = fast.max(a.distance(*b) / dt / g);
+                    far = far.max(a.length() / plan.hip);
+                }
+                last = now;
+            }
+            println!("{name}: {fast} fast, {far} far");
+            assert!(fast > 0.3 && fast < 12.0, "{name}: it thrashes at {fast}");
+            assert!(far < 4.0, "{name}: a bone is {far} hips off");
+        }
     }
-    assert!(fast > 1.0 && fast < 12.0, "its head goes {fast} m a second");
 }
 
 #[test]
