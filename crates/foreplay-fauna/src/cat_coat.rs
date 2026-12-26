@@ -300,7 +300,7 @@ impl Skin {
     pub(crate) fn mane_dark(&self, m: Vec3) -> f32 {
         let streak = noise(vec3(m.x / 16.0, m.y / 46.0, m.z / 46.0), self.seed + 9)
             + 0.7 * noise(vec3(m.x / 8.0, m.y / 22.0, m.z / 22.0), self.seed + 10);
-        smooth(-250.0, -480.0, m.y + 0.42 * m.z.min(0.0) + 62.0 * streak)
+        smooth(-205.0, -455.0, m.y + 0.42 * m.z.min(0.0) + 62.0 * streak)
     }
 
     /// From gold round the face over russet to nearly black.
@@ -350,7 +350,7 @@ impl Skin {
             let tuft = smooth(0.040, 0.012, vec3(0.75 * (q.x.abs() - 0.080), q.y - 0.378, q.z - 0.180).length() + 0.010 * p.w);
             blend(&mut c, BLACK * 2.0, tuft * 0.85);
             hair += 0.022 * tuft;
-            hair += (0.082 + 0.030 * far) * mane;
+            hair += (0.070 + 0.030 * far) * mane;
         }
         Spot {
             colour: c,
