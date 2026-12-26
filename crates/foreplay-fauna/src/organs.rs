@@ -397,7 +397,7 @@ const DEER: Chart = Chart {
     ],
     coils: ([12.4, -0.86, 0.04], [18.6, -0.10, 0.46], 20, 0.055),
     grapes: false,
-    weights: &[("heart", 9.0), ("liver", 17.0), ("spleen", 2.0), ("pancreas", 1.2), ("right kidney", 1.5), ("left kidney", 1.5), ("brain", 3.0)],
+    weights: &[("rumen", 80.0), ("heart", 9.0), ("liver", 17.0), ("spleen", 2.0), ("pancreas", 1.2), ("right kidney", 1.5), ("left kidney", 1.5), ("brain", 3.0)],
 };
 
 /// Cattle and bison: a deer's four stomachs with a larger third one, a gall

@@ -3,8 +3,8 @@
 //! Lengths come from the plan. How thick each bone is, and where its heads,
 //! crests and processes stand, is given in millimetres of a horse whose femur
 //! is 418 mm long (the Arab of `horse.rs`), after Sisson, *The Anatomy of the
-//! Domestic Animals* (1914), and photographs of dug-up skeletons. Skull and
-//! teeth are those of [`Plan::skeleton`].
+//! Domestic Animals* (1914), and photographs of dug-up skeletons. The skull is
+//! read off a scan of a real one: see `Maker::skull`.
 
 use super::shapes::{Part, melt};
 use crate::coat::smooth;
@@ -719,10 +719,6 @@ impl Maker<'_> {
                 self.add(bone::HEAD, Hard::Tooth, 1.0, vec![strut([w * x, 38.0, s + 11.0], [w * x * 0.98, 18.0, s], Vec3::X, [5.6, 4.6], [6.0, 3.6])]);
                 self.add(bone::HEAD, Hard::Tooth, 1.0, vec![strut([w * x * 0.98, 16.5, s], [w * x * 0.95, 15.0, s + 20.0], Vec3::X, [5.6, 3.4], [4.6, 4.6])]);
             }
-        }
-        if std::env::var_os("SAY").is_some() {
-            let deep = |w: f32, h: f32, s: f32| -1e3 * self.plan.outside(q(w, h, s));
-            println!("skull turned {turn:.2}: {:.0} mm long; under the skin: nose {:.0}, forehead {:.0}, crest {:.0}, cheek {:.0}, angle {:.0}, chin {:.0}", 459.0 * k * 1e3, deep(0.0, 195.0, 145.0), deep(0.0, 250.0, 280.0), deep(0.0, 292.0, 420.0), deep(78.0, 150.0, 225.0), deep(60.0, 28.0, 374.0), deep(0.0, 12.0, 40.0));
         }
     }
 }

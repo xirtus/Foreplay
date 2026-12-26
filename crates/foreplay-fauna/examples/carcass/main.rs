@@ -15,6 +15,8 @@ mod scene;
 #[path = "../portrait/trace.rs"]
 mod trace;
 
+mod trench;
+
 use bevy_math::{Vec2, Vec3};
 use trace::{Corner, Tri, develop};
 

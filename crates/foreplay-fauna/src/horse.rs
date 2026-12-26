@@ -577,7 +577,7 @@ impl Plan {
                 (0.130, -0.640)
             };
             let f = |dx: f32, y: f32, dz: f32| v(x + dx, y, z + dz);
-            const WALL: usize = 18;
+            const WALL: usize = 40;
             const THICK: f32 = 0.009;
             for k in 0..WALL {
                 let (sin, cos) = (k as f32 / WALL as f32 * std::f32::consts::TAU).sin_cos();
@@ -591,6 +591,14 @@ impl Plan {
                     0.006,
                 );
             }
+            // Seen from below: a shallow sole inside the wall, and on it the
+            // frog, a wedge from the heels towards the toe.
+            for k in -3..=3 {
+                let dx = 0.0145 * k as f32;
+                let deep = 0.050 * (1.0 - (dx / 0.050).powi(2)).sqrt();
+                put(leg.foot, f(dx, 0.024, 0.080 - deep), f(dx, 0.024, 0.080 + deep), 0.011, 0.011, 1.0, 0.006);
+            }
+            put(leg.foot, f(0.0, 0.015, 0.036), f(0.0, 0.016, 0.098), 0.015, 0.004, 1.0, 0.004);
             put(
                 leg.foot,
                 f(0.0, 0.085, 0.048),

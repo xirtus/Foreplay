@@ -135,6 +135,7 @@ pub struct Opening {
 }
 
 /// An animal as something left it.
+#[derive(Debug)]
 pub struct Carcass {
     /// What is left of its skin, with its coat: it moves like any [`Body`].
     pub hide: Body,
@@ -168,8 +169,8 @@ fn aged(stuff: Stuff, colour: Vec3, p: Vec3, age: f32, seed: u64) -> Vec3 {
     let dry = smooth(0.45, 0.9, age);
     let (wet, old) = match stuff {
         Stuff::Bone | Stuff::Gristle | Stuff::Tooth => (vec3(0.42, 0.33, 0.21), vec3(0.50, 0.435, 0.33)),
-        Stuff::Meat => (vec3(0.060, 0.026, 0.017), vec3(0.070, 0.040, 0.024)),
-        Stuff::Fat => (vec3(0.30, 0.235, 0.125), vec3(0.150, 0.095, 0.052)),
+        Stuff::Meat => (vec3(0.054, 0.032, 0.021), vec3(0.070, 0.040, 0.024)),
+        Stuff::Fat => (vec3(0.135, 0.103, 0.064), vec3(0.150, 0.095, 0.052)),
         Stuff::Lining => (vec3(0.095, 0.070, 0.042), vec3(0.085, 0.052, 0.032)),
         Stuff::Hide => (vec3(0.135, 0.090, 0.060), vec3(0.200, 0.128, 0.075)),
         Stuff::Organ => (vec3(0.040, 0.026, 0.020), vec3(0.045, 0.030, 0.021)),
@@ -181,7 +182,7 @@ fn aged(stuff: Stuff, colour: Vec3, p: Vec3, age: f32, seed: u64) -> Vec3 {
     let wet = wet.lerp(green, if hard { 0.0 } else { 0.55 * smooth(0.0, 0.7, blot) });
     let old = old * (1.0 + 0.28 * blot);
     // A trace of what it was stays longest in the shade.
-    colour.lerp(wet * (1.0 + 0.3 * blot), 0.86 * rot).lerp(old, dry)
+    colour.lerp(wet * (1.0 + 0.3 * blot), 0.93 * rot).lerp(old, dry)
 }
 
 /// Skin with the hair off, in millimetres: 4 on the back of a horse, up to 6
@@ -635,7 +636,9 @@ impl Cut<'_> {
     fn ropes(&self) -> Vec<Rope> {
         let ways = self.hollow.gut_ways();
         let mut all = Vec::new();
-        let litres = |i: usize| HOLDS[i] * self.plan.mass * 1e-3;
+        // Once they burst they are half empty.
+        let left = 1.0 - 0.62 * smooth(0.2, 0.4, self.age);
+        let litres = |i: usize| HOLDS[i] * self.plan.mass * 1e-3 * left;
         for (name, points) in ways {
             let way = crate::organs::smooth_line(&points, points.len() * 12);
             // Every part as wide as the others leave it: the great colon is
@@ -691,8 +694,6 @@ impl Plan {
     /// The animal, opened as asked. `above` is how far a place, given at rest
     /// beside its loin, is over the ground it lies on.
     pub fn unlaced(&self, how: &Opening, above: &(dyn Fn(Vec3) -> f32 + Sync)) -> Carcass {
-        let clock = std::time::Instant::now();
-        let say = |what: &str| if std::env::var_os("SAY").is_some() { println!("{what} {:.1} s", clock.elapsed().as_secs_f32()) };
         let k = self.skin.size;
         let mut drawn = self.clone();
         drawn.scale(1.0 / k);
@@ -720,15 +721,6 @@ impl Plan {
         let cell = how.cell / k;
         let bones = &cut.bones;
         let mut layers = cut.open_flesh(bones, cell);
-        say("flesh");
-        if std::env::var_os("SAY").is_some() {
-            for b in cut.bones.iter().filter(|b| b.rib.is_some()).step_by(5) {
-                let m = 0.5 * (b.low + b.high);
-                // The nearest place of the rib to the side, half way down.
-                let x = (0..400).map(|i| m.with_x(m.x.signum() * i as f32 * 0.001)).min_by(|p, q| b.distance(*p).total_cmp(&b.distance(*q))).unwrap_or(m);
-                println!("rib at {x:.2}: {:.0} mm deep, {:.0} mm into the hollow, own {:.0}", -1e3 * plan.outside(x), 1e3 * cut.within(x), 1e3 * b.distance(x));
-            }
-        }
         // Bones only where there is something to see of them.
         for hard in [Hard::Bone, Hard::Gristle, Hard::Tooth] {
             // Ribs are chewed off, each at a place of its own.
@@ -760,14 +752,13 @@ impl Plan {
             }
             layers.push(l);
         }
-        say("bones");
         // Organs that are still there.
         let innards = plan.innards((2.0 * cell).max(0.005));
         let mut balls: Vec<(Vec3, f32)> = Vec::new();
         let soft = |t: Tissue| matches!(t, Tissue::Gut | Tissue::Colon);
         let mut organs = Layer { stuff: Stuff::Organ, points: Vec::new(), faces: Vec::new() };
         for o in &innards.organs {
-            if soft(o.tissue) || how.gone.contains(&o.name) || matches!(o.tissue, Tissue::Brain | Tissue::Tongue | Tissue::Nerve) || ["arm", "thigh", "leg", "carotid", "jugular"].iter().any(|w| o.name.contains(w)) {
+            if plan.equine() && soft(o.tissue) || how.gone.contains(&o.name) || matches!(o.tissue, Tissue::Brain | Tissue::Tongue | Tissue::Nerve) || ["arm", "thigh", "leg", "carotid", "jugular"].iter().any(|w| o.name.contains(w)) {
                 continue;
             }
             let mut new: HashMap<u32, u32> = HashMap::new();
@@ -794,7 +785,6 @@ impl Plan {
         if !empty {
             layers.push(organs);
         }
-        say("organs");
         if plan.equine() && !empty {
             let mut ropes = cut.ropes();
             let wall = |p: Vec3| {
@@ -826,13 +816,11 @@ impl Plan {
             let [small, blind, great, last] = ["small intestine", "caecum", "great colon", "small colon"].map(of);
             let ties = [((small, 0.0), None), ((small, 1.0), Some((blind, 0.06))), ((great, 0.0), Some((blind, 0.0))), ((last, 0.0), Some((great, 1.0))), ((last, 1.0), None)];
             gut::settle(&mut ropes, &round, &ties, 700);
-            say("settled");
             layers.extend(gut::skins(&ropes, &round, 1.5 * cell, plan.seed + 110));
             for r in ropes.iter().filter(|r| r.build.bands == 0) {
                 layers.push(gut::veil(r, &round, plan.seed + 120));
             }
         }
-        say("guts");
         let (mut hide, under) = cut.hide(plan.grow_traced((0.005f32).max(cell)));
         layers.push(under);
         hide.scale(k);
@@ -849,7 +837,6 @@ impl Plan {
             v.hair *= 1.0 - 0.95 * slip;
             v.colour = v.colour.lerp(vec3(0.105, 0.070, 0.048), 0.85 * slip) * (1.0 - 0.25 * how.age.min(0.5));
         }
-        say("hide");
         Carcass { hide, layers }
     }
 }

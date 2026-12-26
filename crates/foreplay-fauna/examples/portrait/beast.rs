@@ -1031,7 +1031,7 @@ pub fn plain(tris: &mut Vec<Tri>, body: Vec3, rng: &mut Rng) {
 }
 
 /// Trunks of a winter wood, behind the animal.
-fn woods(tris: &mut Vec<Tri>, body: Vec3, rng: &mut Rng) {
+pub fn woods(tris: &mut Vec<Tri>, body: Vec3, rng: &mut Rng) {
     for _ in 0..if std::env::var_os("DRAFT").is_some() { 12 } else { 70 } {
         let p = vec2(
             body.x - 5.0 - 17.0 * rng.next(),
