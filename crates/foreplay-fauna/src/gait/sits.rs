@@ -282,6 +282,10 @@ impl Walker {
 
     pub(super) fn howls(&mut self, dt: f32, howls: bool) {
         self.howl = if howls { self.howl + dt } else { 0.0 };
+        if self.stretching() {
+            // It yawns as it bows.
+            self.gape[2] = self.gape[2].max(0.75 * self.bows_down());
+        }
         if howls {
             // A small round mouth. (By eye, from photos of howling wolves and coyotes.)
             self.gape[2] = self.gape[2].max(0.42 * self.howling()).max(1e-3);
