@@ -10,13 +10,18 @@ use foreplay_eyes::AnimalEye;
 
 const MM: f32 = 0.001;
 
+/// How much bigger the head is carried than its marks were solved.
+const BIG: f32 = 1.09;
+
 /// Places in millimetres: out from the middle, ahead of the front teeth, up.
 /// Solved from eight photographs of living deer (`tools/marks/deer.json`).
 #[rustfmt::skip]
 pub(crate) const SKULL: Skull = Skull {
-    big: MM,
+    // A tenth bigger beside the body than the eight photographs of heads said:
+    // from nose to ear a doe measures a third of her height.
+    big: BIG * MM,
     tip: [18.0, 30.0],
-    nose: [1.195, 0.895],
+    nose: [1.110, 0.838],
     lean: 0.38,
     rows: &[
     // The braincase, and the forehead between the eyes.
@@ -51,15 +56,22 @@ impl Plan {
     /// A white-tailed doe: about a metre at the shoulder. No two seeds are
     /// quite the same size, build or colour.
     pub fn deer(seed: u64) -> Self {
-        Self::white_tail(seed, false)
+        Self::white_tail(seed, false).0
     }
 
     /// The buck: thicker neck, and antlers.
     pub fn buck(seed: u64) -> Self {
-        Self::white_tail(seed, true)
+        Self::white_tail(seed, true).0
     }
 
-    fn white_tail(seed: u64, buck: bool) -> Self {
+    /// A doe as the photographs show her, with her coat still on: her legs are
+    /// those of the elk too.
+    pub(crate) fn doe_in_her_coat(seed: u64) -> Self {
+        Self::white_tail(seed, false).1
+    }
+
+    /// The deer, and the same one as it was drawn, not yet out of its coat.
+    fn white_tail(seed: u64, buck: bool) -> (Self, Self) {
         use bone::*;
         let front = Limb {
             blade: Some(vec3(0.045, 0.965, 0.265)),
@@ -82,7 +94,7 @@ impl Plan {
             ],
         };
         let neck = vec3(0.0, 0.845, 0.400);
-        let nape = vec3(0.0, 1.075, 0.530);
+        let nape = vec3(0.0, 1.024, 0.528);
         let on = |p: [f32; 3]| Vec3::from_array(SKULL.at(p));
         let poll = on([0.0, -242.0, 80.0]);
         let nose = on([0.0, 18.0, 30.0]);
@@ -111,6 +123,8 @@ impl Plan {
             });
         };
         let stout = 0.94 + 0.12 * dice(seed, 1);
+        // From slender, 0, to stout, 1, as they grow.
+        let build = dice(seed, 5);
         let bull = if buck { 1.22 } else { 1.0 };
         // The trunk: ribs deep in front, the belly tucked up behind.
         put(
@@ -180,25 +194,26 @@ impl Plan {
         put(
             CHEST,
             vec3(0.0, 0.815, 0.250),
-            vec3(0.0, 0.850, 0.395),
+            vec3(0.0, 0.826, 0.412),
             0.140,
-            0.115 * bull,
+            0.101 * bull,
             0.62,
             0.10,
         );
         put(
             NECK,
-            vec3(0.0, 0.850, 0.395),
-            vec3(0.0, 1.070, 0.526),
-            0.115 * bull,
+            vec3(0.0, 0.826, 0.412),
+            vec3(0.0, 1.012, 0.535),
+            0.101 * bull,
             0.070 * bull,
             0.66,
             0.03,
         );
         put(
             NAPE,
-            vec3(0.0, 1.070, 0.526),
-            vec3(0.0, 1.255, 0.630),
+            vec3(0.0, 1.012, 0.535),
+            // Up under the back of the skull, not behind the ears.
+            on([0.0, -214.0, 42.0]),
             0.070 * bull,
             0.055 * bull,
             0.76,
@@ -440,17 +455,22 @@ impl Plan {
         }
 
         let mut antlers = Vec::new();
+        // They were drawn on the head before it was measured against the body.
+        let burr = |p: Vec3| {
+            let nose = |[y, z]: [f32; 2]| vec3(0.0, y, z);
+            nose(SKULL.nose) + (p - vec3(0.0, 1.195, 0.895)) * BIG
+        };
         if buck {
             // One beam each side, sweeping out and forward, tines standing up.
             let tines = 2 + (dice(seed, 2) * 3.0) as usize;
             for s in [1.0f32, -1.0] {
                 let beam = |t: f32| {
-                    vec3(
+                    burr(vec3(
                         s * (0.038 + 0.190 * (t * 2.0).min(1.0).powf(0.8)
                             - 0.075 * (t - 0.5).max(0.0) * 2.0),
                         1.350 + 0.190 * (t * 1.7).min(1.0).powf(0.7) + 0.015 * t,
                         0.700 - 0.085 * (t * 3.1).min(1.57).sin() + 0.290 * t * t,
-                    )
+                    ))
                 };
                 antlers.push(
                     (0..=36)
@@ -495,22 +515,22 @@ impl Plan {
             flesh,
             hollows: Vec::new(),
             legs,
-            mass: 62.0,
+            mass: 66.0 + 12.0 * build,
             hip: 0.85,
             mouth: on([0.0, -18.0, -17.0]),
             eyes: [vec3(0.0385, 1.291, 0.7245), vec3(-0.0385, 1.291, 0.7245)],
-            eye_radius: 0.0165,
+            eye_radius: 0.0165 * BIG,
             sight: AnimalEye::Deer,
             gaze: vec3(0.83, 0.05, 0.55),
             lean: 0.4,
             ribs: 13,
             antlers,
             locks: Vec::new(),
-            ear: [0.212, 2.35],
+            ear: [0.212 * BIG, 2.35],
             easy: [0.22, 0.10, -0.22],
             high: [-0.06, -0.05, 0.06],
-            graze: [1.40, 0.66, -1.12],
-            bow: 1.0,
+            graze: [1.40, 0.45, -1.00],
+            bow: 1.8,
             flag: 2.2,
             gaits: vec![
                 Gait {
@@ -568,11 +588,77 @@ impl Plan {
             [-13.0, -52.0, 3.0],
             0.62,
         );
+        let drawn = plan.clone();
+        plan.bare(build);
         let out = plan.gaze.normalize();
         let eye = surface(&skull, on([42.0, -159.0, 79.0]), out) - out * 0.52 * plan.eye_radius;
         plan.eyes = [eye, mirror(eye)];
         plan.sockets();
-        plan.scale((if buck { 1.06 } else { 0.97 }) * (0.95 + 0.1 * dice(seed, 3)));
-        plan
+        plan.scale((if buck { 1.00 } else { 0.90 }) * (0.95 + 0.1 * dice(seed, 3)));
+        (plan, drawn)
+    }
+
+    /// The body without its coat: the outline was read off photographs with the
+    /// hair on. `build` runs from 0, slender, to 1, stout.
+    fn bare(&mut self, build: f32) {
+        use bone::*;
+        // Below the thigh the hair is too short to count.
+        let thin = |f: &Flesh| f.bone >= LEGS && f.ra < 0.03;
+        let bare = self.flesh.clone();
+        self.undress(0.011);
+        for (f, was) in self.flesh.iter_mut().zip(bare) {
+            if thin(&was) {
+                *f = was;
+                f.soft = f.soft.max(
+                    if f.bone >= LEGS && f.ra < 0.0135 && f.rb < 0.012 && f.a.y > 0.4 {
+                        0.045
+                    } else {
+                        0.008
+                    },
+                );
+            } else if was.bone >= LEGS && was.rb < 0.03 {
+                f.rb = was.rb;
+            }
+            if f.bone <= CHEST {
+                f.wide *= if f.bone == CHEST { 0.78 } else { 0.73 } + 0.22 * build;
+            } else if f.bone >= LEGS && f.ra > 0.045 {
+                // Shoulder and haunch lie closer to the ribs.
+                f.wide *= 0.74 + 0.20 * build;
+                f.a.x *= 0.88 + 0.10 * build;
+                f.b.x *= 0.94 + 0.05 * build;
+            }
+        }
+        self.flush();
+        self.run_on();
+        // Neck and nape are one round that tapers evenly, or a ring shows
+        // where they meet.
+        let of = |bone| self.flesh.iter().position(|f| f.bone == bone).unwrap();
+        let (low, high) = (self.flesh[of(NECK)].clone(), self.flesh[of(NAPE)].clone());
+        const PIECES: usize = 10;
+        let at = |t: f32| {
+            let bow = |a: f32, b: f32, c: f32| {
+                a * (1.0 - t) * (1.0 - 2.0 * t) + b * 4.0 * t * (1.0 - t) + c * t * (2.0 * t - 1.0)
+            };
+            let to = |a: Vec3, b: Vec3, c: Vec3| vec3(0.0, bow(a.y, b.y, c.y), bow(a.z, b.z, c.z));
+            (to(low.a, low.b, high.b), bow(low.ra, low.rb, high.rb))
+        };
+        let round = (0..PIECES).map(|i| {
+            let t = i as f32 / PIECES as f32;
+            let ((a, ra), (b, rb)) = (at(t), at((i + 1) as f32 / PIECES as f32));
+            Flesh {
+                bone: if t < 0.5 { NECK } else { NAPE },
+                a,
+                b,
+                ra,
+                rb,
+                wide: low.wide + (high.wide - low.wide) * (t + 0.05),
+                soft: if i == 0 { low.soft } else { -low.soft },
+                flush: true,
+            }
+        });
+        let first = of(NECK);
+        let round: Vec<_> = round.collect();
+        self.flesh.retain(|f| f.bone != NECK && f.bone != NAPE);
+        self.flesh.splice(first..first, round);
     }
 }

@@ -1044,9 +1044,10 @@ impl Walker {
         self.yaw += turn;
         let face = Quat::from_rotation_y(self.yaw);
         let way = face * Vec3::Z;
-        // Its shoulders are an arm's length from the paws and a neck's from the teeth.
+        // Its shoulders are an arm's length from the paws and a neck's from the teeth:
+        // a bent one's, that can follow a throat that is torn about.
         let floor = under(self.at);
-        let (r, q) = (if grip.eats { 0.62 } else { 0.74 } * arm, 0.94 * neck);
+        let (r, q) = (if grip.eats { 0.62 } else { 0.74 } * arm, 0.80 * neck);
         let flat_of = |p: Vec3| vec2((p - paws).dot(way), p.y - paws.y);
         let to = flat_of(bite);
         let far = to.length().max(1e-3);
