@@ -77,7 +77,7 @@ impl Skin {
         // White round the inner corner and over it, and a white line under the eye.
         let over = near(m, &[[36.0, -102.0, 118.0], [42.0, -110.0, 138.0]]);
         blend(&mut c, white, smooth(6.0, 1.5, over + 0.9 * ragged) * 0.30);
-        blend(&mut c, white, crate::lion_coat::under_eye(own, mask::LYNX, 0.36, 0.030 * ragged) * 0.62);
+        blend(&mut c, white * 1.15, crate::lion_coat::under_eye(own, mask::LYNX, 0.50, 0.060 * ragged) * (0.80 * smooth(14.0, 21.0, own.x + ragged)));
         // It runs on as a thin line over the upper lid.
         let lid = near(vec3(own.x, 0.0, own.z), &[[15.5, 0.0, 49.0], [17.5, 0.0, 55.0], [22.0, 0.0, 58.0], [28.0, 0.0, 58.5]]);
         blend(&mut c, white, smooth(2.0, 0.6, lid + 0.35 * ragged + 0.10 * (own.x - 18.0).max(0.0)) * smooth(-62.0, -50.0, own.y) * 0.70);
@@ -96,8 +96,11 @@ impl Skin {
 
         // White under the mouth and on both sides of the throat, where the ruff
         // hangs in two points with a black outer edge.
-        let chin = smooth(14.0, 0.0, m.x - 56.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x) * smooth(22.0, 5.0, own.x + 2.2 * ragged);
+        let chin = smooth(14.0, 0.0, m.x - 56.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x) * smooth(17.0, 3.0, own.x + 3.0 * ragged);
         blend(&mut c, vec3(0.620, 0.575, 0.515), chin * 0.90);
+        // To both sides it goes over into the white grey of the tufts.
+        let beside = smooth(-1.0, -7.0, own.z) * smooth(-46.0, -30.0, own.y) * smooth(3.0, 14.0, own.x + 3.0 * ragged);
+        blend(&mut c, vec3(0.600, 0.570, 0.535) * (1.0 + 0.3 * grit), beside * 0.80);
         // Its own millimetres: the ruff hangs where a lion has mane.
         let o = vec3(own.x.max(0.0), own.y, own.z) + vec3(0.0, 0.0, ragged);
         let jaw = smooth(9.0, -8.0, o.z + 0.12 * (o.x - 30.0)) * smooth(-24.0, -40.0, o.y) * smooth(-122.0, -100.0, o.y);
@@ -113,7 +116,7 @@ impl Skin {
         // Down the cheek it lengthens slowly: a sudden step would show as an edge.
         let side = smooth(78.0, 124.0, m.x + ragged) * smooth(130.0, 90.0, m.z) * smooth(-95.0, -150.0, m.y);
         let mut hair = 3.2 + 6.5 * smooth(-90.0, -240.0, m.y) + 10.0 * side + 28.0 * ruff;
-        hair += chin * 8.0 * smooth(-10.0, -40.0, m.z) * smooth(20.0, 6.0, own.x);
+        hair += 13.0 * smooth(-6.0, -34.0, m.z) * smooth(-70.0, -46.0, m.y) * smooth(17.0, 3.0, own.x + 2.0 * ragged);
         hair *= 1.0 - 0.5 * smooth(46.0, 28.0, m.z) * smooth(44.0, 58.0, m.x) * smooth(-110.0, -90.0, m.y);
         // What the bare cheeks lack to those on photographs is hair.
         // The cheeks themselves are short-haired; behind them the ruff begins.
@@ -121,9 +124,9 @@ impl Skin {
         // Between the ears it stands up: from the front the outline of the fur
         // is 57 millimetres over the eyes, that of the bare head 43.
         hair += 13.0 * smooth(68.0, 88.0, own.z) * smooth(52.0, 38.0, own.x);
-        let [lips, groove, under] = crate::lion_coat::mouth(Cat::Lynx, m, p.w, nose, 33.0);
+        let [lips, groove, under] = crate::lion_coat::mouth(Cat::Lynx, m, p.w, nose, 21.0);
         // The line fades towards its ends.
-        blend(&mut c, BLACK * 0.8, lips * (0.08 + 0.92 * smooth(22.0, 7.0, own.x)));
+        blend(&mut c, BLACK * 0.8, lips * (0.08 + 0.92 * smooth(15.0, 4.0, own.x)));
         blend(&mut c, BLACK * 0.7, under);
         hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips).max(under);
         blend(&mut c, BLACK * 0.8, groove);
@@ -156,9 +159,12 @@ impl Skin {
         let wide = 9.0 + 2.0 * smooth(30.0, -10.0, m.z);
         let dark = smooth(wide + 4.0, wide - 3.0, near(m, &DARK) + 3.0 * ragged) * (0.78 + 0.22 * smooth(26.0, -8.0, m.z)) * smooth(25.0, 32.0, m.x + 1.5 * ragged);
         // Inside each dark point hangs a white tuft, from under the jaw.
-        let bib = smooth(17.0, 8.0, near(m, &BIB) + 3.0 * ragged) * smooth(5.0, 11.0, m.x + 3.0 * ragged);
+        let bib = smooth(17.0, 8.0, near(m, &BIB) + 3.0 * ragged) * smooth(3.0, 15.0, m.x + 3.0 * ragged);
         spot.hair = spot.hair.max(46.0 * mm * smooth(0.1, 0.9, bib) * (0.30 + 0.70 * smooth(-17.0, -28.0, m.y)));
         blend(&mut spot.colour, vec3(0.660, 0.635, 0.600), bib * 0.95);
+        // Between the tufts the throat is grey.
+        let grey = smooth(-16.0, -26.0, m.z) * smooth(-110.0, -80.0, m.y) * smooth(18.0, 8.0, m.x + 3.0 * ragged);
+        blend(&mut spot.colour, vec3(0.450, 0.420, 0.390), grey * (1.0 - bib) * 0.7);
         blend(&mut spot.colour, BLACK * 1.4, dark);
         // The dark streak lies on top of the grey beside it.
         spot.hair = spot.hair.max(58.0 * mm * smooth(0.4, 0.9, dark) * smooth(10.0, -8.0, m.z));

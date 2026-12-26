@@ -478,7 +478,8 @@ impl Worn {
             row
         };
         // A lynx has no folds beside its bridge.
-        let folds = |row: &&Row| who != Cat::Lynx || row.6 < 12.0;
+        // Its fur closes over the sides of its mouth: only the middle is open.
+        let folds = |row: &&Row| who != Cat::Lynx || row.6 < 12.0 && !(row.2[2] < 0.0 && row.1[0] > 20.0);
         let cuts = LION_CUTS.iter().filter(folds).map(|row| part(&hang(row))).collect();
         // The fur of the tip was measured with the ear.
         let tall = 0.92;

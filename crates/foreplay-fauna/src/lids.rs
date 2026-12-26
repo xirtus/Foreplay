@@ -868,7 +868,7 @@ impl Plan {
             // Hair begins behind the rim and ends under the coat.
             skin.hair *= if male {
                 smooth(0.02, 0.12, s)
-            } else if wolf || boar || self.sight == AnimalEye::Mouse {
+            } else if wolf || boar || self.sight == AnimalEye::Lynx || self.sight == AnimalEye::Mouse {
                 smooth(0.04, 0.26, s)
             } else {
                 smooth(0.08, 0.45, s)
