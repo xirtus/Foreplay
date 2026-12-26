@@ -624,8 +624,8 @@ impl Skin {
                             .min(finger(vec2(0.04, 0.90), vec2(-0.02, 2.00), [0.38, 0.09]))
                             .min(finger(vec2(0.14, 0.80), vec2(0.54, 1.62), [0.30, 0.07]))
                             .min(finger(vec2(-0.05, 0.70), vec2(-0.60, 1.35), [0.30, 0.07]));
-                        let within = vec3(0.265, 0.315, 0.350).lerp(vec3(0.016, 0.013, 0.012), 0.97 * smooth(0.05, -0.04, far + fray));
-                        (vec3(0.330, 0.370, 0.395), within, 0.010)
+                        let within = vec3(0.400, 0.435, 0.455).lerp(vec3(0.016, 0.013, 0.012), 0.97 * smooth(0.05, -0.04, far + fray));
+                        (vec3(0.440, 0.465, 0.480), within, 0.010)
                     }
                     Kind::Giraffe => {
                         // White, with a patch of long black hair down in the cup.
@@ -1367,7 +1367,7 @@ impl Skin {
             // Breast and neck: tan all round, white down the front.
             let fore = smooth(0.16, 0.28, q.z);
             let high = smooth(0.46, 0.64, q.y - 0.55 * (q.z - 0.25).max(0.0));
-            c = c.lerp(tan.lerp(back, 0.70 * high), fore);
+            c = c.lerp(tan.lerp(back, 0.70 * high * (1.0 - 0.6 * smooth(0.70, 0.84, q.y))), fore);
             let under = smooth(0.036, 0.012, q.x.abs() + 1.2 * edge) * smooth(0.25, -0.15, p.n.y - 0.75 * p.n.z.max(0.0));
             blend(&mut c, white, under * fore * smooth(0.0, 0.2, p.n.z - p.n.y + 0.2));
         }
@@ -1433,7 +1433,7 @@ impl Skin {
         // from there, brown and thin where it ends.
         let q = vec2(along, m.y);
         let brown = vec3(0.150, 0.082, 0.042) * (1.0 + 1.2 * p.mottle);
-        const LINE: [[f32; 3]; 6] = [[113.0, 40.0, 2.5], [105.0, 31.0, 4.0], [95.0, 27.5, 8.5], [76.0, 28.5, 7.5], [58.0, 23.0, 5.0], [38.0, 13.0, 2.0]];
+        const LINE: [[f32; 3]; 6] = [[114.0, 45.0, 4.0], [106.0, 35.0, 5.0], [95.0, 27.5, 8.5], [76.0, 28.5, 7.5], [58.0, 23.0, 5.0], [38.0, 13.0, 2.0]];
         let far = LINE.windows(2).fold(99.0f32, |far, w| {
             let (a, b) = (vec2(w[0][0], w[0][1]), vec2(w[1][0], w[1][1]));
             let t = ((q - a).dot(b - a) / a.distance_squared(b)).clamp(0.0, 1.0);
@@ -1454,8 +1454,9 @@ impl Skin {
         blend(&mut c, vec3(0.180, 0.092, 0.045), 0.85 * smooth(5.0, 2.0, side) * smooth(90.0, 100.0, along) * smooth(156.0, 146.0, along) * smooth(50.0, 58.0, m.y));
         // Dark skin round the eye.
         blend(&mut c, black, 0.92 * smooth(1.10, 0.80, (eye / vec2(9.0, 5.0)).length() + 0.05 * p.w));
-        // Behind the horns.
+        // Behind the horns, and on into the neck without an edge.
         blend(&mut c, tan, smooth(150.0, 166.0, along + edge) * smooth(20.0, 40.0, m.y));
+        blend(&mut c, tan.lerp(white, 0.75 * smooth(20.0, -10.0, m.y)), smooth(128.0, 176.0, along + 4.0 * edge) * smooth(60.0, 30.0, m.y));
         let mut hair = 0.0050 * (0.4 + 0.6 * smooth(12.0, 26.0, eye.length()));
         // Bare black skin between and round the nostrils.
         let bare = {
