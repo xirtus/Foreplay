@@ -108,16 +108,30 @@ pub struct Look {
     /// the wide shadow map is renewed every so many frames
     pub far: u64,
     pub blur: bool,
+    /// most small grains of flying and flowing sand at once
+    pub grains: u32,
 }
 impl Look {
     /// The browser version's five settings, and one that fills a high resolution display.
     pub const ALL: [Look; 6] = [
-        Look::set("Fastest", 0.55, 1, 1024, 3, 0, false, 48, false, 2, false),
-        Look::set("Light", 0.7, 1, 1024, 4, 8, false, 64, true, 2, false),
-        Look::set("Balanced", 0.85, 1, 2048, 5, 12, true, 80, true, 1, true),
-        Look::set("Sharp", 1.0, 4, 2048, 6, 16, true, 96, true, 1, true),
-        Look::set("Best", 1.4, 4, 2048, 8, 24, true, 128, true, 1, true),
-        Look::set("Finest", 2.0, 4, 2048, 8, 28, true, 160, true, 1, true),
+        Look::set(
+            "Fastest", 0.55, 1, 1024, 3, 0, false, 48, false, 2, false, 60_000,
+        ),
+        Look::set(
+            "Light", 0.7, 1, 1024, 4, 8, false, 64, true, 2, false, 120_000,
+        ),
+        Look::set(
+            "Balanced", 0.85, 1, 2048, 5, 12, true, 80, true, 1, true, 250_000,
+        ),
+        Look::set(
+            "Sharp", 1.0, 4, 2048, 6, 16, true, 96, true, 1, true, 500_000,
+        ),
+        Look::set(
+            "Best", 1.4, 4, 2048, 8, 24, true, 128, true, 1, true, 1_000_000,
+        ),
+        Look::set(
+            "Finest", 2.0, 4, 2048, 8, 28, true, 160, true, 1, true, 2_000_000,
+        ),
     ];
     const fn set(
         name: &'static str,
@@ -131,6 +145,7 @@ impl Look {
         spray: bool,
         far: u64,
         blur: bool,
+        grains: u32,
     ) -> Look {
         Look {
             name,
@@ -144,6 +159,7 @@ impl Look {
             spray,
             far,
             blur,
+            grains,
         }
     }
 }
