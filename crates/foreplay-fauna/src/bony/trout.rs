@@ -3,7 +3,7 @@
 //! those of the kind.
 
 use super::{
-    Coat, Eye, Film, Fin, Inside, Mouth, Plan, Scales, Seat, Spot, Teeth, flecks, grains,
+    Coat, Eye, Film, Fin, Inside, Mouth, Plan, Scales, Seat, Skull, Spot, Teeth, flecks, grains,
     soft_noise,
 };
 use crate::coat::smooth;
@@ -128,7 +128,7 @@ pub static RAINBOW: Plan = Plan {
         open: 0.0225,
         bulge: 0.10,
     },
-    nostrils: &[[0.0325, 0.006, 0.0030], [0.0390, 0.008, 0.0022]],
+    nostrils: &[[0.0315, 0.0055, 0.0044]],
     side: &[
         [0.205, 0.016],
         [0.300, 0.004],
@@ -267,7 +267,10 @@ pub static RAINBOW: Plan = Plan {
             dye: |u, v, ray| rosy(u, v, ray),
         },
     ],
-    dress: super::BARE,
+    dress: super::Dress {
+        skull: Some(&TROUT_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint,
     inside: Inside {
@@ -300,6 +303,21 @@ pub static RAINBOW: Plan = Plan {
         turn: 2.6,
         rises: false,
     },
+};
+
+static TROUT_SKULL: Skull = Skull {
+    lips: [0.0032, 0.0042],
+    plate: &[
+        [0.024, -0.0215, 0.0028],
+        [0.05, -0.0385, 0.0055],
+        [0.078, -0.056, 0.008],
+        [0.1, -0.069, 0.0092],
+    ],
+    ring: (1.09, vec3(0.1, 0.075, 0.03)),
+    spines: &[],
+    edges: [1.0, 1.0],
+    soft: 0.35,
+    rays: 1.0,
 };
 
 /// Olive grey skin with black spots in rows.
@@ -397,9 +415,9 @@ fn paint(s: &Spot) -> Coat {
     // The head: olive brown above, brass and rose on the cheeks.
     let head = 1.0 - smooth(-0.004, 0.004, s.cover);
     if head > 0.0 {
-        let brown = vec3(0.070, 0.054, 0.026) * (1.0 + 0.30 * fine + 0.20 * cloud);
+        let brown = vec3(0.048, 0.038, 0.018) * (1.0 + 0.30 * fine + 0.20 * cloud);
         let mut h = Coat {
-            colour: vec3(0.36, 0.255, 0.165) * (1.0 + 0.25 * soft_noise(p * 30.0)),
+            colour: vec3(0.235, 0.165, 0.105) * (1.0 + 0.25 * soft_noise(p * 30.0)),
             silver: 0.42,
             play: 0.4,
             rough: 0.30,

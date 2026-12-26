@@ -319,6 +319,8 @@ impl Hide {
             // None within its gills.
             there *= 1.0 - smooth(-0.002, 0.0, s.cover) * smooth(0.024, 0.016, s.cover);
         }
+        let (rays, ray, gap) = self.branched(p);
+        there *= 1.0 - rays;
         // A scale rises to its free edge, where it ends over the next.
         lift += there * high * set.rise * (s.edge.powi(3) - 0.35 * s.edge);
         let lean = vec2(hash(s.row + 5.0) - 0.5, hash(s.row + 23.0) - 0.5);
@@ -368,7 +370,10 @@ impl Hide {
                 soft_noise(u * 6.0),
             ];
             coat.colour *= Vec3::ONE
-                + foil * (vec3(0.30, -0.02, -0.16) * a + vec3(-0.12, 0.10, 0.04) * b + 0.28 * c);
+                + foil
+                    * (smooth(0.0, 0.25, coat.play)
+                        * (vec3(0.30, -0.02, -0.16) * a + vec3(-0.12, 0.10, 0.04) * b)
+                        + 0.28 * c);
             coat.silver *= 1.0 + foil * (0.45 * b + 0.35 * c);
             lift += foil * plan.eye.open * 0.0035 * soft_noise(u * 3.0 + 9.0);
             // The skin lies in thin creases over the bones, bright on one
@@ -407,6 +412,10 @@ impl Hide {
         let low = if plan.inside.throat == 0 { 0.0 } else { 1.0 };
         let low = low * smooth(throat[1] + 0.02, throat[1] - 0.01, p.y) * head;
         lift += low * 0.00022 * (p.y * 560.0 + 6.0 * noise(p * 14.0)).sin();
+        // The rays that hold the skin of the gills, one laid over the next.
+        lift += rays * ray;
+        coat.colour *= 1.0 - 0.62 * rays * gap;
+        coat.silver *= 1.0 - rays * (0.45 + 0.5 * gap);
         // Nostrils.
         for &[nx, ny, r] in plan.nostrils {
             let d = p.distance(vec2(nx, ny)) / r;
@@ -450,6 +459,31 @@ impl Hide {
         // All of the tip of the snout lies close together there.
         lift *= smooth(0.001, 0.012, x);
         (coat, lift)
+    }
+
+    /// Under the lower edge of the gill cover the skin of the gills shows,
+    /// folded over its bony rays: how much of it lies here, how far it stands
+    /// out, and how deep in a fold the place is.
+    fn branched(&self, p: Vec2) -> (f32, f32, f32) {
+        let shown = self.plan.dress.skull.map_or(0.0, |s| s.rays);
+        if shown <= 0.0 {
+            return (0.0, 0.0, 0.0);
+        }
+        let (back, end) = (Vec2::from(self.cover[41]), Vec2::from(self.cover[48]));
+        let way = (back - end).normalize();
+        let (along, under) = ((p - end).dot(way), (p - end).dot(vec2(way.y, -way.x)));
+        let long = back.distance(end);
+        // They bend with the edge and draw together towards the chin.
+        let near = 1.0 + 0.45 * (along / long).clamp(-1.5, 1.5);
+        let row = under / (0.0072 * near) + 0.10 * soft_noise(p * 60.0);
+        let on = shown
+            * smooth(0.0, 0.0012, under)
+            * smooth(4.6, 4.0, row)
+            * smooth(-1.3 * long, -0.5 * long, along)
+            * smooth(1.15 * long, 0.95 * long, along);
+        let t = row.rem_euclid(1.0);
+        let gap = smooth(0.80, 0.98, t).max(smooth(0.10, 0.0, t));
+        (on, 0.0030 * ((1.0 - t) * smooth(0.0, 0.16, t) - 0.3), gap)
     }
 
     /// How free the edge of the gill cover is at this height.
@@ -638,6 +672,7 @@ impl Skull {
             } else {
                 off.length() / wide
             };
+            let far = far + (off.length() / wide - far) * self.soft;
             if far < best.0 {
                 best = (
                     far,
@@ -658,9 +693,11 @@ impl Skull {
         let on = smooth(1.0 + edge, 1.0 - edge, far);
         let hollow = 1.0 - 0.35 * smooth(0.8, 0.0, across.abs()) * t;
         let crease = (-((far - 1.10) / 0.09).powi(2)).exp();
+        let flesh = 0.42 * (1.0 - far * far).max(0.0).sqrt() - 0.10 * crease;
+        let bone = 0.34 * on * (0.55 + 0.45 * free) * hollow - 0.20 * crease;
         (
-            shown * wide.min(0.017) * (0.34 * on * (0.55 + 0.45 * free) * hollow - 0.20 * crease),
-            shown * crease * (0.45 + 0.55 * free),
+            shown * wide.min(0.017) * (bone + (flesh - bone) * self.soft),
+            shown * crease * (0.45 + 0.55 * free) * (1.0 - 0.55 * self.soft),
         )
     }
 
