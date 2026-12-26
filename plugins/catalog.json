@@ -1345,7 +1345,7 @@
     "id": "foreplay-snow",
     "name": "Snow you can dig, pack, throw and build with",
     "category": "physics",
-    "summary": "Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body. A program can hand in finished people (play::folk::Cast): then Instinct moves the rivals of the snowball fight, and the walker seen from outside, through the same snow.",
+    "summary": "Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body. A program can hand in finished people (play::folk::Cast): then Instinct moves the rivals of the snowball fight, and the walker seen from outside, through the same snow. Melt water leaves the snow where it stood: Field::take_meltwater hands it to foreplay-soil's Soil::pour, and the shared ground (foreplay-ground) shows it to every renderer.",
     "status": "experimental",
     "crate": "foreplay-snow",
     "paths": [
@@ -2002,6 +2002,7 @@
     "paths": [
       "crates/foreplay-showcase/src/render.rs",
       "crates/foreplay-showcase/src/cull.rs",
+      "crates/foreplay-showcase/src/gpu_move.rs",
       "crates/foreplay-showcase/src/gpu_skin.rs",
       "crates/foreplay-showcase/src/gpu_timer.rs",
       "crates/foreplay-showcase/src/load_log.rs",

@@ -510,6 +510,8 @@ pub struct PlayStats {
     pub draws: u32,
     /// Vertices streamed through the per-frame buffer (new `Arc`s).
     pub streamed_vertices: u32,
+    /// Vertices of which only place and normal were sent.
+    pub moved_vertices: u32,
     /// Meshes uploaded to their own buffers this frame.
     pub uploads: u32,
     /// CPU time to encode and submit (ms).
@@ -522,6 +524,8 @@ enum DynSrc {
     Stream { first: u32, count: u32, base: i32 },
     /// Posed on the GPU: the bind mesh's index buffer over the skinner's vertices at `base`.
     Skinned { key: usize, base: i32 },
+    /// Put together on the GPU: its place in `DynCache::moved`.
+    Moved(usize),
 }
 
 struct DynItem {
@@ -541,6 +545,8 @@ struct DynEntry {
     streak: u32,
     center: Vec3,
     radius: f32,
+    /// [`crate::gpu_move::look_of`] of a streamed mesh.
+    look: Option<u64>,
 }
 
 /// A mesh that is drawn in this many frames on end gets buffers of its own. People and their clothes
@@ -570,6 +576,9 @@ struct DynCache {
     tex_groups: Vec<Option<Arc<wgpu::BindGroup>>>,
     /// The GPU skinner's posed vertices this frame.
     skin_vb: Option<wgpu::Buffer>,
+    /// Meshes of which only places and normals were sent, and the vertices made of them.
+    moved: Vec<crate::gpu_move::Moved>,
+    moved_vb: Option<wgpu::Buffer>,
 }
 
 /// One imported texture on the GPU (keyed by `Arc` pointer).
@@ -702,6 +711,7 @@ pub struct Renderer {
     /// Turns the finished frame to the newest mouse sample; `None` until a host asks.
     pub late_look: Option<crate::late_look::LateLook>,
     skinner: crate::gpu_skin::GpuSkinner,
+    mover: crate::gpu_move::Mover,
     /// GPU timestamps between passes (`FP_GPU_TIMES=1`).
     gpu_timer: Option<crate::gpu_timer::GpuTimer>,
     /// The picture handed out last had taken its mouse sample before the wait for it began.
@@ -1082,6 +1092,9 @@ impl Renderer {
             // SAFETY: wgpu gates its ray-query API behind this token; only used when the adapter
             // reports EXPERIMENTAL_RAY_QUERY, and FP_RT=0 opts out.
             experimental_features: if ray_query { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
+            // The island nearly fills 6 GB. In blocks of up to 256 MB more than 1 GB of that was
+            // held and never used, and what comes last then lands in slow memory across the bus.
+            memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: 32 << 20..64 << 20 },
             ..Default::default()
         }))
         .map_err(|e| format!("device: {e:?}"))
@@ -1676,6 +1689,7 @@ impl Renderer {
             staging: Default::default(),
             late_look: None,
             skinner: crate::gpu_skin::GpuSkinner::new(&device),
+            mover: crate::gpu_move::Mover::new(&device),
             gpu_timer: crate::gpu_timer::GpuTimer::new(&device, &queue),
             late_early: false,
             readback_early: false,
@@ -1989,6 +2003,13 @@ impl Renderer {
         self.water_rt.is_some()
     }
 
+    /// Whether people are sent as places and normals only ([`crate::gpu_move`]).
+    #[cfg(test)]
+    pub(crate) fn move_on_gpu(&mut self, on: bool) {
+        self.mover.set(on);
+        self.dyn_cache.meshes.clear();
+    }
+
     /// Prepare a game's overlay passes once (call when play mode starts).
     pub fn prepare_overlays(&self, overlays: &mut [&mut dyn OverlayPass]) {
         for o in overlays.iter_mut() {
@@ -2038,10 +2059,12 @@ impl Renderer {
         }
         steps::at(Step::Skin);
         self.skinner.encode(&self.device, &self.queue, &mut skin_enc);
+        self.mover.encode(&self.device, &self.queue, &mut skin_enc);
         if let Some(gt) = &self.gpu_timer {
             gt.mark(&mut skin_enc, "skin");
         }
         self.dyn_cache.skin_vb = self.skinner.out_buffer().cloned();
+        self.dyn_cache.moved_vb = self.mover.out_buffer().cloned();
         let prep_ms = t0.elapsed().as_secs_f32() * 1000.0;
         steps::at(Step::Views);
         // late look: draw a little wider, turn the result to the newest mouse sample
@@ -2095,7 +2118,7 @@ impl Renderer {
             self.queue.submit([]);
         }
         self.last_encode_ms.0[4] = ts.elapsed().as_secs_f32() * 1000.0;
-        let stats = PlayStats { internal: (iw, ih), draws, streamed_vertices: self.dyn_cache.streamed_vertices, uploads: self.dyn_cache.uploads, cpu_ms: t0.elapsed().as_secs_f32() * 1000.0 };
+        let stats = PlayStats { internal: (iw, ih), draws, streamed_vertices: self.dyn_cache.streamed_vertices, moved_vertices: self.mover.vertices(), uploads: self.dyn_cache.uploads, cpu_ms: t0.elapsed().as_secs_f32() * 1000.0 };
         self.last_play_stats = stats;
         stats
     }
@@ -2184,6 +2207,24 @@ impl Renderer {
         let mut inst: Vec<InstanceRaw> = Vec::new();
         c.tex_groups.clear();
         self.skinner.begin();
+        self.mover.begin();
+        c.moved.clear();
+        let mut moved: Vec<Arc<Mesh>> = Vec::new();
+        // a look takes a walk over all of a mesh: several threads, and once per mesh
+        let looks: HashMap<usize, u64> = if self.mover.on() {
+            let new: HashMap<usize, &Arc<Mesh>> = draws
+                .iter()
+                .filter(|d| d.skin.is_none())
+                .map(|d| &d.mesh)
+                .chain(textured.iter().filter(|d| d.skin.is_none()).map(|d| &d.mesh))
+                .map(|m| (Arc::as_ptr(m) as usize, m))
+                .filter(|(key, m)| !m.vertices.is_empty() && c.meshes.get(key).is_none_or(|e| e.gpu.is_none() && e.look.is_none()))
+                .collect();
+            let new: Vec<_> = new.into_iter().collect();
+            crate::workers::each(&new, |(key, m)| (*key, crate::gpu_move::look_of(m))).into_iter().collect()
+        } else {
+            HashMap::new()
+        };
         let all = draws.iter().map(|d| (&d.mesh, d.model, None, d.skin.as_ref())).chain(textured.iter().enumerate().map(|(k, d)| (&d.mesh, d.model, Some(k), d.skin.as_ref())));
         // textured draws carry their wetness in the instance's spare `tint.w`
         for (mesh, model, tex, skin) in all {
@@ -2197,7 +2238,7 @@ impl Renderer {
             let key = Arc::as_ptr(&d.mesh) as usize;
             let e = c.meshes.entry(key).or_insert_with(|| {
                 let (lo, hi) = d.mesh.bounds();
-                DynEntry { _weak: Arc::downgrade(&d.mesh), gpu: None, last: 0, streak: 0, center: (lo + hi) * 0.5, radius: (hi - lo).length() * 0.5 }
+                DynEntry { _weak: Arc::downgrade(&d.mesh), gpu: None, last: 0, streak: 0, center: (lo + hi) * 0.5, radius: (hi - lo).length() * 0.5, look: looks.get(&key).copied() }
             });
             if e.last + 1 == frame {
                 e.streak += 1;
@@ -2214,6 +2255,10 @@ impl Renderer {
                 DynSrc::Skinned { key, base: self.skinner.add(&self.device, sk) as i32 }
             } else if e.gpu.is_some() {
                 DynSrc::Cached(key)
+            } else if let Some(m) = e.look.and_then(|l| self.mover.add(&self.device, l, &d.mesh)) {
+                moved.push(d.mesh.clone());
+                c.moved.push(m);
+                DynSrc::Moved(c.moved.len() - 1)
             } else {
                 let base = nv as i32;
                 let first = ni as u32;
@@ -2249,14 +2294,21 @@ impl Renderer {
             }
             slot.as_ref().expect("dyn buffer").0.clone()
         };
-        if nv > 0 {
+        if nv > 0 || !moved.is_empty() {
             let (vertices, indices) = ((nv * std::mem::size_of::<Vertex>()) as u64, (ni * 4) as u64);
-            let parts: Vec<&[u8]> = streamed.iter().map(|m| bytemuck::cast_slice(&m.vertices)).chain(streamed.iter().map(|m| bytemuck::cast_slice(&m.indices))).collect();
-            let mut view = self.staging.open(dev, vertices + indices).get_mapped_range_mut(0..vertices + indices).expect("staging is mapped");
+            let places = self.mover.pack(&moved);
+            let (whole, all) = (vertices + indices, vertices + indices + places.len() as u64);
+            let parts: Vec<&[u8]> = streamed.iter().map(|m| bytemuck::cast_slice(&m.vertices)).chain(streamed.iter().map(|m| bytemuck::cast_slice(&m.indices))).chain([places]).collect();
+            let mut view = self.staging.open(dev, all).get_mapped_range_mut(0..all).expect("staging is mapped");
             copy_all(view.slice(..), &parts);
             drop(view);
-            self.staging.copy(0, &room(&mut c.stream_vb, vertices, wgpu::BufferUsages::VERTEX, "dyn stream vb"), vertices);
-            self.staging.copy(vertices, &room(&mut c.stream_ib, indices, wgpu::BufferUsages::INDEX, "dyn stream ib"), indices);
+            if nv > 0 {
+                self.staging.copy(0, &room(&mut c.stream_vb, vertices, wgpu::BufferUsages::VERTEX, "dyn stream vb"), vertices);
+                self.staging.copy(vertices, &room(&mut c.stream_ib, indices, wgpu::BufferUsages::INDEX, "dyn stream ib"), indices);
+            }
+            if all > whole {
+                self.staging.copy(whole, self.mover.moved_buffer(dev), all - whole);
+            }
         }
         grow(&mut c.inst, bytemuck::cast_slice(&inst), wgpu::BufferUsages::VERTEX, "dyn instances");
         c.items.len() as u32
@@ -2310,6 +2362,12 @@ impl Renderer {
                 rp.set_vertex_buffer(0, vb.slice(..));
                 rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
                 rp.draw_indexed(0..m.count, base, k..k + 1);
+            }
+            DynSrc::Moved(at) => {
+                let (Some(vb), Some(m)) = (&c.moved_vb, c.moved.get(at)) else { return };
+                rp.set_vertex_buffer(0, vb.slice(..));
+                rp.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(0..m.count, m.base, k..k + 1);
             }
             DynSrc::Stream { first, count, base } => {
                 let (Some((vb, _)), Some((ib, _))) = (&c.stream_vb, &c.stream_ib) else { return };
@@ -2831,6 +2889,7 @@ impl Renderer {
                 .iter()
                 .map(|it| match it.src {
                     DynSrc::Stream { count, .. } => count as u64 / 3,
+                    DynSrc::Moved(at) => this.dyn_cache.moved[at].count as u64 / 3,
                     DynSrc::Cached(key) | DynSrc::Skinned { key, .. } => this.dyn_cache.meshes.get(&key).and_then(|e| e.gpu.as_ref()).map_or(0, |m| m.count as u64 / 3),
                 })
                 .sum();
@@ -3810,7 +3869,7 @@ mod tests {
     #[test]
     fn a_mesh_nobody_has_leaves_the_card_at_once() {
         let mesh = Arc::new(quad(0.0, Vec3::Y, 0.0));
-        let e = DynEntry { _weak: Arc::downgrade(&mesh), gpu: None, last: 10, streak: 9, center: Vec3::ZERO, radius: 1.0 };
+        let e = DynEntry { _weak: Arc::downgrade(&mesh), gpu: None, last: 10, streak: 9, center: Vec3::ZERO, radius: 1.0, look: None };
         assert!(e.stays(11));
         assert!(!e.stays(12), "nothing of its own to keep");
         drop(mesh);

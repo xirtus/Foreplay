@@ -38,13 +38,15 @@ pub struct Athlete {
     body: Partner,
     hands: Hands,
     held: [f32; 2],
+    fingers: [[[(usize, [f32; 3]); 3]; 5]; 2],
+    laid: [Option<[f32; 5]>; 2],
 }
 
 impl Athlete {
     /// `None` without leg or finger joints.
     #[must_use]
     pub fn new(person: &Person) -> Option<Self> {
-        Some(Self { body: Partner::new(person)?, hands: Hands::new(person)?, held: [0.0; 2] })
+        Some(Self { body: Partner::new(person)?, hands: Hands::new(person)?, held: [0.0; 2], fingers: [fingers(person, "L")?, fingers(person, "R")?], laid: [None; 2] })
     }
 
     /// For whoever moves them: a `Footballer`, a `Hacker`, a `Skater`.
@@ -60,6 +62,30 @@ impl Athlete {
         for (side, f) in [Side::Left, Side::Right].into_iter().zip(fingers) {
             let c = f.curl;
             bend_fingers(&mut spec, side, [0.6 * c, c, c, c, 1.1 * c]);
+        }
+        spec
+    }
+
+    /// The same with the fingers laid round a big ball at `ball`: how far its skin is from there under
+    /// each hand (left, right), and how far the palm is off it. Hands further off hang loose, and
+    /// without a ball both do. `dt` seconds after the last time.
+    pub fn pose_round(&mut self, person: &Person, body: &Globals, fingers: [Fingers; 2], ball: Option<(Vec3, [[f32; 2]; 2])>, dt: f32) -> PoseSpec {
+        let (ball, hands) = ball.unwrap_or((Vec3::ZERO, [[1.0; 2]; 2]));
+        self.body.follow(body);
+        let mut spec = self.body.spec();
+        for (k, side) in [Side::Left, Side::Right].into_iter().enumerate() {
+            let [radius, off] = hands[k];
+            let near = (1.5 - off / 0.04).clamp(0.0, 1.0);
+            let c = fingers[k].curl;
+            let mut bends = [0.6 * c, c, c, c, 1.1 * c];
+            if near > 0.0 {
+                let on = spread(&self.fingers[k], person, &spec, side, ball, radius + GLOVE);
+                bends = std::array::from_fn(|i| bends[i] + (on[i] - bends[i]) * near);
+            }
+            // Fingers follow; they do not jump.
+            let laid = self.laid[k].get_or_insert(bends);
+            *laid = std::array::from_fn(|i| laid[i] + (1.0 - (-26.0 * dt).exp()) * (bends[i] - laid[i]));
+            bend_fingers(&mut spec, side, *laid);
         }
         spec
     }
@@ -205,7 +231,7 @@ impl Player {
             let mut bends = [0.6 * c, c, c, c, 1.1 * c];
             let near = (1.5 - gaps[k] / 0.04).clamp(0.0, 1.0);
             if near > 0.0 {
-                let on = self.spread(person, &spec, k, side);
+                let on = spread(&self.fingers[k], person, &spec, side, self.now.ball, RADIUS);
                 bends = std::array::from_fn(|i| bends[i] + (on[i] - bends[i]) * near);
             }
             bend_fingers(&mut spec, side, bends);
@@ -214,35 +240,34 @@ impl Player {
     }
 }
 
-impl Player {
-    /// How far each finger bends to lie on the ball.
-    fn spread(&self, person: &Person, spec: &PoseSpec, k: usize, side: Side) -> [f32; 5] {
-        // Joints and tip, from the thumb on.
-        let bones = &self.fingers[k];
-        let mut best = [(f32::MAX, 0.0); 5];
-        for n in 0..12 {
-            let bend = -0.35 + 0.1 * n as f32;
-            let mut now = spec.clone();
-            bend_fingers(&mut now, side, [bend; 5]);
-            let Ok(mats) = person.bone_matrices(&now) else {
-                return [0.2; 5];
-            };
-            for (finger, best) in bones.iter().zip(&mut best) {
-                let mut cost = 0.0;
-                for (bone, p) in finger {
-                    let p = Vec3::from(affine_point(&mats[*bone], *p));
-                    let off = p.distance(self.now.ball) - RADIUS - FLESH;
-                    cost += if off < 0.0 { -5.0 * off } else { off };
-                }
-                if cost < best.0 {
-                    *best = (cost, bend);
-                }
+/// How far each finger bends to lie on a ball of `radius`. `bones` are its joints and tip, from the
+/// thumb on.
+fn spread(bones: &[[(usize, [f32; 3]); 3]; 5], person: &Person, spec: &PoseSpec, side: Side, ball: Vec3, radius: f32) -> [f32; 5] {
+    let mut best = [(f32::MAX, 0.0); 5];
+    for n in 0..12 {
+        let bend = -0.35 + 0.1 * n as f32;
+        let mut now = spec.clone();
+        bend_fingers(&mut now, side, [bend; 5]);
+        let Ok(mats) = person.bone_matrices(&now) else {
+            return [0.2; 5];
+        };
+        for (finger, best) in bones.iter().zip(&mut best) {
+            let mut cost = 0.0;
+            for (bone, p) in finger {
+                let p = Vec3::from(affine_point(&mats[*bone], *p));
+                let off = p.distance(ball) - radius - FLESH;
+                cost += if off < 0.0 { -5.0 * off } else { off };
+            }
+            if cost < best.0 {
+                *best = (cost, bend);
             }
         }
-        best.map(|b| b.1)
     }
+    best.map(|b| b.1)
 }
 
+/// The cloth of a glove.
+const GLOVE: f32 = 0.003;
 /// From the bones of a finger to its pad.
 const FLESH: f32 = 0.009;
 
