@@ -897,6 +897,18 @@ fn groundcover(i: VIn) -> VOut {
     return o;
 }
 
+// How far wind or water moves a thing that gives way to it.
+fn sway(wp: vec3f, wind: f32, own: f32) -> vec3f {
+    let t = g.cam_pos.w;
+    let phase = own * 6.28 + wp.x * 0.05 + wp.z * 0.04;
+    if (wp.y < -0.5) {
+        // underwater current sway for kelp and sea grass
+        return vec3f(sin(t * 0.8 + phase), 0.0, cos(t * 0.6 + phase * 1.3)) * wind * 0.6;
+    }
+    let gust = 0.6 + 0.4 * sin(t * 0.7 + wp.x * 0.01);
+    return vec3f(sin(t * 1.9 + phase), 0.0, cos(t * 1.6 + phase)) * wind * 0.12 * gust * g.params.w;
+}
+
 fn transform(i: VIn) -> VOut {
     if (i.mat == 24u) {
         return groundcover(i);
@@ -904,16 +916,8 @@ fn transform(i: VIn) -> VOut {
     let model = mat4x4f(i.m0, i.m1, i.m2, i.m3);
     let nmat = mat3x3f(i.n0.xyz, i.n1.xyz, i.n2.xyz);
     var wp = (model * vec4f(animate(i), 1.0)).xyz;
-    let t = g.cam_pos.w;
     if (i.wind > 0.0 && i.mat != 14u && i.mat != 30u && i.mat != 31u) {
-        let phase = i.tint.w * 6.28 + wp.x * 0.05 + wp.z * 0.04;
-        let gust = 0.6 + 0.4 * sin(t * 0.7 + wp.x * 0.01);
-        if (wp.y < -0.5) {
-            // underwater current sway for kelp and sea grass
-            wp += vec3f(sin(t * 0.8 + phase), 0.0, cos(t * 0.6 + phase * 1.3)) * i.wind * 0.6;
-        } else {
-            wp += vec3f(sin(t * 1.9 + phase), 0.0, cos(t * 1.6 + phase)) * i.wind * 0.12 * gust * g.params.w;
-        }
+        wp += sway(wp, i.wind, i.tint.w);
     }
     var o: VOut;
     o.world = wp;
@@ -975,6 +979,17 @@ fn vs_object_shadow(i: VIn) -> SOut {
     s.mat = i.mat;
     s.aux = i.aux;
     return s;
+}
+
+// What stands still, by its corners alone (render.rs, shade_of): the same place `transform` gives
+// an object that is where it was made.
+@vertex
+fn vs_shade(@location(0) p: vec4f) -> @builtin(position) vec4f {
+    var wp = p.xyz;
+    if (p.w > 0.0) {
+        wp += sway(wp, p.w, 0.0);
+    }
+    return g.shadow_mat * vec4f(wp, 1.0);
 }
 
 // interleaved gradient noise (screen-space dither)
