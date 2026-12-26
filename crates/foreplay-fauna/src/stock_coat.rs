@@ -1649,7 +1649,7 @@ impl Skin {
         blend(
             &mut c,
             vec3(0.575, 0.375, 0.285),
-            0.75 * dust * (1.0 - dark),
+            0.50 * dust * (1.0 - dark),
         );
         // Rubbed brown on the point of the shoulder and low on the ham, where it
         // lies and leans.
@@ -1674,6 +1674,22 @@ impl Skin {
             );
             hair *= 1.0 - 0.45 * rubbed;
         }
+        // Pink and nearly bare where the legs meet the body, and under the throat.
+        if !face {
+            let near = |y: f32, z: f32, r: f32| {
+                let d = vec3(0.0, q.y - y, q.z - z).length() / r;
+                smooth(1.0, 0.2, d + 0.35 * noise(q * 9.0, self.seed + 83))
+            };
+            let fold = near(0.40, 0.17, 0.12)
+                .max(near(0.44, -0.24, 0.13))
+                .max(0.8 * near(0.43, 0.47, 0.13));
+            blend(
+                &mut c,
+                vec3(0.62, 0.315, 0.280),
+                0.55 * fold * (1.0 - dark),
+            );
+            hair *= 1.0 - 0.4 * fold;
+        }
         // Longer bristles stand along the neck and the back.
         hair *= 1.0 + 1.5 * smooth(0.075, 0.0, q.x.abs()) * smooth(0.60, 0.72, q.y);
         // It lies in the mud.
@@ -1685,7 +1701,7 @@ impl Skin {
             mud * (0.5 + 0.3 * smooth(0.36, 0.20, q.y)),
         );
         if face {
-            hair = 0.011 + 0.017 * smooth(-150.0, -240.0, m.z);
+            hair = 0.010 + 0.016 * smooth(-150.0, -240.0, m.z);
             // Bare and flushed round the eye, on the lips and behind the disc.
             let eye = vec3(0.0, m.y - 106.0, m.z + 150.0).length() / 26.0;
             let flush = smooth(1.5, 0.5, eye).max(0.6 * smooth(-55.0, -10.0, m.z));
@@ -1725,7 +1741,7 @@ impl Skin {
             hair *= 1.0 - 0.5 * fold;
         }
         if limb {
-            hair *= 1.0 - 0.3 * smooth(0.34, 0.20, q.y);
+            hair *= 1.0 - 0.45 * smooth(0.34, 0.20, q.y);
             let toe = p.bones[p.on].tail / self.size;
             let high = 0.043 - 0.25 * (toe.z - 0.030 - q.z).max(0.0);
             let dew = q.y < 0.056 && q.z < toe.z - 0.080;
