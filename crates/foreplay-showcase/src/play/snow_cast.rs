@@ -1,4 +1,4 @@
-//! Signe, Kenji and Imani in snow clothes, for the fights of [`foreplay_snow::play::fight`].
+//! Signe, Kenji, Imani and Mateo in snow clothes, for the clearing of [`foreplay_snow::play`].
 //! `foreplay_motion::snowball` moves them, and this gives them their bodies, faces, hair and
 //! sewn clothes.
 use super::DynDraw;
@@ -14,10 +14,11 @@ use foreplay_snow::play::folk::{Cast, Made, Surface};
 
 /// Who, in what, the colour of their gloves, and how many hairs: tight curls take ten times the
 /// points, and are drawn wider.
-const WHO: [(&str, &str, [f32; 3], usize); 3] = [
+const WHO: [(&str, &str, [f32; 3], usize); 4] = [
     ("Signe", "snow pants (colour=0.181 0.014 0.831), ski jacket (colour=1.0 0.262 0.004), combat boots", [0.013, 0.610, 0.658], HAIR),
     ("Kenji", "snow pants (colour=0.905 0.004 0.254), ski jacket (colour=0.013 0.610 0.658), combat boots", [0.956, 0.791, 0.013], HAIR),
     ("Imani", "snow pants (colour=0.956 0.791 0.013), ski jacket (colour=0.905 0.004 0.254), combat boots", [0.007, 0.102, 0.956], 2_400),
+    ("Mateo", "snow pants (colour=0.007 0.102 0.956), ski jacket (colour=0.305 0.831 0.007), combat boots", [1.0, 0.262, 0.004], HAIR),
 ];
 
 struct Friend {
@@ -58,7 +59,7 @@ impl Friend {
     }
 }
 
-/// The three of them.
+/// The four of them; Mateo is the one who walks.
 pub struct Friends(Vec<Friend>);
 
 impl Friends {
@@ -73,9 +74,9 @@ impl Cast for Friends {
     fn build(&self, who: usize) -> Option<(Build, &'static str)> {
         Some((self.0.get(who)?.me.build().clone(), WHO[who].0))
     }
-    fn draw(&mut self, now: &[&Playing], dt: f32) -> Vec<Vec<Surface>> {
+    fn draw(&mut self, now: &[(usize, &Playing)], dt: f32) -> Vec<Vec<Surface>> {
         std::thread::scope(|s| {
-            let all: Vec<_> = self.0.iter_mut().zip(now).map(|(f, now)| s.spawn(move || f.draw(now, dt).unwrap_or_default())).collect();
+            let all: Vec<_> = self.0.iter_mut().enumerate().filter_map(|(k, f)| now.iter().find(|n| n.0 == k).map(|n| (f, n.1))).map(|(f, now)| s.spawn(move || f.draw(now, dt).unwrap_or_default())).collect();
             all.into_iter().map(|w| w.join().unwrap_or_default()).collect()
         })
     }

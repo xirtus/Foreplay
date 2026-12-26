@@ -10,6 +10,7 @@
 //! - `--igloo 0,6`: a finished igloo stands there
 //! - `--weather 4,60`: before the scene, so many seconds at so many degrees (repeat it: a thaw, then a frost)
 //! - `--at 0,9,0`: start the scene there, turned so many degrees
+//! - `--film 100,220`: with `--shots`, save these frames instead, 30 for each second
 //! - `--sound FILE.wav`: with the fixed scene, write what it sounds like
 use bevy_math::Vec2;
 use crate::Detail;
@@ -45,6 +46,7 @@ struct Options {
     only: Option<String>,
     bench: bool,
     until: u32,
+    film: Option<(u32, u32)>,
     watch: Option<(f32, f32)>,
     sound: Option<String>,
     fight: Option<Level>,
@@ -71,6 +73,7 @@ fn options() -> Result<Options, Failure> {
         only: None,
         bench: false,
         until: 690,
+        film: None,
         watch: None,
         sound: None,
         fight: None,
@@ -93,6 +96,12 @@ fn options() -> Result<Options, Failure> {
             "--show" => o.show = Some(value()?.parse::<usize>()?.saturating_sub(1)),
             "--fight" => {
                 o.fight = Some(Level::parse(&value()?).ok_or("--fight takes easy, normal or hard")?)
+            }
+            "--film" => {
+                let v = value()?;
+                let (a, b) = v.split_once(',').ok_or("--film wants its first and last frame")?;
+                let (a, b) = (a.parse()?, b.parse()?);
+                (o.film, o.until) = (Some((a, b)), b);
             }
             "--until" => o.until = value()?.parse()?,
             "--temp" => o.temp = value()?.parse()?,
@@ -390,7 +399,9 @@ fn scene(o: &Options, invite: Invite) -> Result<(), Failure> {
                 .as_ref()
                 .is_none_or(|k| k.split(',').any(|k| name.starts_with(k)))
         };
-        let shot: Option<(u32, String)> = if o.show.is_some() {
+        let shot: Option<(u32, String)> = if let Some((from, _)) = o.film {
+            (n >= from && (n - from).is_multiple_of(2)).then(|| (n, format!("film-{:04}", (n - from) / 2)))
+        } else if o.show.is_some() {
             snap.filter(|s| wanted(s)).map(|s| (n, s))
         } else {
             SHOTS

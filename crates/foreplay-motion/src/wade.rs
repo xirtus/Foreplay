@@ -268,6 +268,8 @@ impl Wader {
             self.fixed = self.yaw;
         }
         let quick = if self.going > 0.2 { mix(1.5, 0.85, k).min(1.3 / self.velocity.length().max(0.1)) } else { 1.8 };
+        // Whoever is bent over something turns with small steps.
+        let quick = quick * (1.0 - 0.55 * smooth(self.over / 0.9));
         let spin = (turn * 4.0).clamp(-quick, quick);
         self.spin += (spin - self.spin) * near(9.0);
         self.yaw = wrap_pi(self.yaw + self.spin * dt);

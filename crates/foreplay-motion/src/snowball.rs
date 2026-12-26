@@ -232,6 +232,9 @@ pub struct Thrower {
     /// It is a block, twice as long as its number.
     pub block: bool,
     rides: [Ride; 2],
+    /// While they are free: where somebody else wants each palm (left, right), which way it faces
+    /// and which way its fingers point. The back bends as far as that takes.
+    pub palms: Option<[(Vec3, Vec3, Vec3); 2]>,
     load: Option<Held>,
     /// How fast they bend over it.
     bows: f32,
@@ -267,6 +270,7 @@ impl Thrower {
             both: 0.0,
             big: None,
             block: false,
+            palms: None,
             bows: 0.0,
             load: None,
             rides: [Ride { up: 0.55, back: None }, Ride { up: 0.95, back: None }],
@@ -801,6 +805,14 @@ impl Thrower {
             self.bows += ((4.0 * lacks).clamp(-0.6, 0.6) - self.bows) * (1.0 - (-9.0 * dt).exp());
             self.legs.over = (self.legs.over + self.bows * dt).clamp(0.0, 0.8);
             return None;
+        }
+        if let (Act::Free, Some(palms)) = (self.act, self.palms) {
+            let lacks = (shoulder.distance(palms[0].0.midpoint(palms[1].0)) - 0.46 * size) / size;
+            self.bows += ((4.0 * lacks).clamp(-0.9, 0.9) - self.bows) * (1.0 - (-9.0 * dt).exp());
+            self.legs.over = (self.legs.over + self.bows * dt).clamp(0.0, 0.95);
+            let low = 0.17 * size * smooth(self.legs.over / 0.95);
+            self.legs.low += (low - self.legs.low) * (1.0 - (-3.0 * dt).exp());
+            return self.palms;
         }
         let (Act::Push, Some((at, r))) = (self.act, self.big) else {
             self.bows += (-3.0 * self.legs.over - self.bows) * (1.0 - (-9.0 * dt).exp());

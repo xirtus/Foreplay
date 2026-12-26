@@ -749,9 +749,22 @@ so much weight on it (`foreplay_snow::cover::Column::under`), a foot comes down 
 sinks until the snow holds, and the next one is pulled up out of its own hole before it goes
 ahead. `Wading::treads` says where the boots are, for tracks and what they throw up.
 
-`snowball::Thrower` is the same person with `order(Scoop | Throw(spot) | Duck | Hide | Rise)`
+`snowball::Thrower` is the same person with `order(Scoop | Throw(spot) | Duck | Hide | Rise |
+Push | Lift | Set(spot))`
 and `struck(velocity, at)`. The hands go to where the snow really is, and the ball leaves the
 hand with the hand's own speed, at the moment the hand moves the way the ball must fly.
+
+`Push` rolls the big ball in `big`: the palms lie on it and ride up as it turns, one after the
+other goes back down, and the back bends as far as that takes. `pushes(radius)` says where the
+ball then belongs. `Lift` and `Set` pick such a ball (or, with `block`, a block) up, carry it
+before the belly and put it down. `palms` lays both hands where a game wants them.
+
+The clearing of `foreplay-snow` uses all of it: `foreplay_snow::play::folk::Cast` is how a
+program hands finished people to it, and `snowfight` in `foreplay-showcase` does, with Signe,
+Kenji, Imani and Mateo in sewn snow clothes (`play/snow_cast.rs`):
+`cargo run --release -p foreplay-showcase --features snowfield --bin snowfight -- --fight normal`.
+Shovelling and carrying ice for the igloo are not moves of Instinct yet: there the clearing's own
+drawn figure stays, and through the player's own eyes the hands are still the clearing's gloves.
 
 | What | From where |
 | --- | --- |
@@ -763,11 +776,13 @@ hand with the hand's own speed, at the moment the hand moves the way the ball mu
 Guessed, because nobody seems to have measured it: how the arms balance in deep snow, how far
 the trunk goes over the standing foot, how high a leg is lifted before somebody rather pushes
 through (0.42 m), how fast somebody turns in deep snow, how a ball is turned and squeezed between
-the palms, how much the fingers add to the wrist's speed (1.15), and how somebody starts who is hit.
+the palms, how much the fingers add to the wrist's speed (1.15), how somebody starts who is hit, how far the palms ride up a rolled ball (0.30 to 1.20
+radians) and how quickly one goes back (0.46 s), how far somebody bends over it and how much slower
+they turn then, how long setting down takes (1.35 s), and how high a load is carried.
 
 Clothes for it are "snow pants" (hems hooked to the boots) and "ski jacket". To look at it:
 `cargo run --release -p foreplay-showcase --example snowplay_stills -- OUT.ppm wade 5 480 270 3`,
-or `fight`; with 0 rays it prints what happens when.
+or `fight`, `roll`, `stack`, `build`; with 0 rays it prints what happens when.
 
 ## Swimming
 

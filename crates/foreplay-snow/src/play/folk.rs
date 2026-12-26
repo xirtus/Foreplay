@@ -43,19 +43,23 @@ impl Surface {
         self.colours.push(colour.into());
     }
 }
-/// The people who play the rivals.
+/// The number of whoever walks, after the three rivals.
+pub const YOU: usize = 3;
+/// The people who play the rivals and the walker.
 pub trait Cast {
-    /// How rival `who` is built, and what they are called.
+    /// How rival `who`, or [`YOU`], is built, and what they are called.
     fn build(&self, who: usize) -> Option<(Build, &'static str)>;
     /// Everything there is to see of each, `dt` seconds after the last time. All at once, so that
     /// they can share the cores.
-    fn draw(&mut self, now: &[&Playing], dt: f32) -> Vec<Vec<Surface>>;
+    fn draw(&mut self, now: &[(usize, &Playing)], dt: f32) -> Vec<Vec<Surface>>;
 }
 
 /// The body of one rival.
 pub struct Actor {
     pub me: Thrower,
     pub now: Playing,
+    /// they were told to push a big ball
+    pub rolls: bool,
     boots: [Vec3; 2],
 }
 impl std::fmt::Debug for Actor {
@@ -80,6 +84,7 @@ impl Actor {
         Actor {
             me,
             now: Playing::default(),
+            rolls: false,
             boots: [Vec3::ZERO; 2],
         }
     }
