@@ -5,6 +5,7 @@
 pub mod backend;
 pub mod causal_matsynth;
 pub mod denoiser;
+pub mod geometry_fault_loader;
 pub mod gpu_marks;
 pub mod haar_nrc;
 pub mod light_tree;
