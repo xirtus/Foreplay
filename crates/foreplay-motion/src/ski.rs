@@ -166,6 +166,10 @@ pub struct Downhill {
     /// What the arms, the back and the legs do on a long flight, and how many there were.
     soars: Flight,
     split: f32,
+    /// How much they stand on a wall.
+    walls: f32,
+    /// The way they face, upright or out from a wall.
+    stands: Quat,
     flights: u32,
     /// The trick they are at, the way they went into it, and how much of the body it has.
     does: Option<(&'static Trick, bool, f32)>,
@@ -212,6 +216,8 @@ impl Downhill {
             air: 0.0,
             soars: Flight { high: 1.0, ..Flight::default() },
             split: 0.0,
+            walls: 0.0,
+            stands: Quat::IDENTITY,
             flights: 0,
             does: None,
             tricks: 0.0,
@@ -324,7 +330,11 @@ impl Downhill {
         let bow = (-0.62 * self.back / (0.6 * 0.42 * size)).clamp(0.20, 0.94).asin();
         // What they did on film at this moment of such a turn.
         self.turning.step(dt, ride.up.dot(left).clamp(-1.0, 1.0).asin(), ride.sunk);
-        let turns = self.turning.on * (1.0 - ride.tuck) * (1.0 - self.air) * (1.0 - self.soars.big);
+        // On the wall of a halfpipe the whole body stands out from it.
+        let walls = smooth(((0.76 - n.y) / 0.24).clamp(0.0, 1.0));
+        self.walls += (walls - self.walls) * near(12.0);
+        let walls = self.walls;
+        let turns = self.turning.on * (1.0 - ride.tuck) * (1.0 - self.air) * (1.0 - self.soars.big) * (1.0 - walls);
         let moment = self.turning.moment(0.12);
         let bow = bow + moment.fold * turns;
         let bow = bow.max(1.25 * ride.tuck) + 0.10 * self.air;
@@ -341,6 +351,14 @@ impl Downhill {
         let over = ride.up.dot(ahead).clamp(-1.0, 1.0).asin();
         let pitch = n.dot(turned * Vec3::Z).clamp(-1.0, 1.0).asin();
         let turn = turned * Quat::from_rotation_x((0.6 * pitch + 0.4 * over).clamp(-0.6, 0.6)) * Quat::from_rotation_z(0.62 * left.y.clamp(-0.7, 0.7).asin() - 0.12 * side) * Quat::from_rotation_x(0.45 * self.bow);
+        let on_wall = {
+            let z = ahead.reject_from_normalized(ride.up).normalize_or(ahead);
+            Quat::from_mat3(&Mat3::from_cols(ride.up.cross(z), ride.up, z)) * Quat::from_rotation_y(0.42 * counter * (1.0 - 0.6 * walls))
+        };
+        // Hands and eyes go by that too.
+        self.stands = Quat::from_rotation_y(self.face).slerp(on_wall, walls);
+        let on_wall = on_wall * Quat::from_rotation_x(0.45 * self.bow);
+        let turn = turn.slerp(on_wall, walls);
         let mut hips = ride.at + ahead * self.back;
         for _ in 0..2 {
             for (k, s) in soles.iter().enumerate() {
@@ -378,7 +396,7 @@ impl Downhill {
         let spot = ride.at + way * far;
         let spot = spot.with_y(snow(spot.x, spot.z)) - ride.at;
         self.eyes += (spot - self.eyes) * near(5.0);
-        self.one.look(Quat::from_rotation_y(self.face), &Trunk { look: Vec3::ONE, ..Trunk::default() }, ride.at + self.eyes, g);
+        self.one.look(self.stands, &Trunk { look: Vec3::ONE, ..Trunk::default() }, ride.at + self.eyes, g);
 
         self.plants(dt, ride, foot, (ahead, left), fast, &snow);
         for k in 0..2 {
@@ -573,7 +591,7 @@ impl Downhill {
         let near = |rate: f32| 1.0 - (-rate * dt).exp();
         let s = if k == 0 { 1.0 } else { -1.0 };
         let shoulder = g.pos[self.one.joints.arms[k][1]];
-        let heading = Quat::from_rotation_y(self.face);
+        let heading = self.stands;
         let (w, tuck, air) = (smooth(self.weight[k]), ride.tuck, self.air);
         // Before them and apart, where they can see both; wider the less there is to stand on.
         let quiet = Vec3::new(0.14 * s, -0.35, 0.33);

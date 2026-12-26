@@ -37,8 +37,8 @@ const WAY: [(f32, [f32; 5]); 6] = [
     (4.8, [-0.02, 0.80, 0.42, 0.00, 0.0]),
 ];
 
-/// How fast a joint of a leg turns at most while they sort their skis out, radians per second. A guess.
-const LEGS: f32 = 9.0;
+/// How fast hip, knee and ankle turn at most while they sort their skis out, radians per second. A guess.
+const LEGS: [f32; 3] = [4.5, 7.0, 7.0];
 
 /// Somebody who gets up.
 #[derive(Clone)]
@@ -98,7 +98,7 @@ impl Rise {
         one.calm = true;
         let g = &lying.body;
         let hips = one.joints.trunk[0];
-        let lay = g.rot.iter().enumerate().map(|(j, q)| build.sk.parents[j].map_or(*q, |p| g.rot[p].inverse() * *q)).collect();
+        let lay: Vec<Quat> = g.rot.iter().enumerate().map(|(j, q)| build.sk.parents[j].map_or(*q, |p| g.rot[p].inverse() * *q)).collect();
         // Skis go square to the fall line, whichever way is nearer.
         let down = Vec3::new(out.x, 0.0, out.z).normalize_or(Vec3::Z);
         let across = down.cross(Vec3::Y);
@@ -107,7 +107,7 @@ impl Rise {
         let left = Vec3::Y.cross(ahead);
         let uphill = if left.dot(down) < 0.0 { 1.0 } else { -1.0 };
         let feet = g.pos[hips] + down * (0.45 * build.size);
-        Self { from: lying.clone(), lay, feet, yaw: ahead.x.atan2(ahead.z), uphill, clock: 0.0, level: None, turned: [None; 2], style: Style::default(), one }
+        Self { from: lying.clone(), feet, yaw: ahead.x.atan2(ahead.z), uphill, clock: 0.0, level: None, turned: one.joints.legs.map(|l| Some(l.map(|j| lay[j]))), style: Style::default(), lay, one }
     }
 
     #[must_use]
@@ -136,7 +136,9 @@ impl Rise {
             let up = self.one.build.sk.parents[j].map_or(Quat::IDENTITY, |p| g.rot[p]);
             let own = up.inverse() * g.rot[j];
             let own = self.one.rules.rules[j].map_or(own, |r| r.ease(own));
-            let own = was.map_or(own, |w| w[i].slerp(own, (LEGS * dt / w[i].angle_between(own).max(1e-4)).min(1.0)).normalize());
+            let own = was.map_or(own, |w| w[i].slerp(own, (LEGS[i] * dt / w[i].angle_between(own).max(1e-4)).min(1.0)).normalize());
+            // On the way between two easy poses may lie a painful one, and some lie twisted at first.
+            let own = self.one.rules.rules[j].map_or(own, |r| own.slerp(r.ease(own), (2.5 * self.clock).min(1.0)));
             self.one.set(j, up * own, g);
             own
         });
