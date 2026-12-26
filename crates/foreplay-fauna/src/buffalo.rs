@@ -81,6 +81,10 @@ fn quarters() -> Vec<Row> {
         (Hind(1), [0.118, 1.050, -0.765], [0.155, 0.620, -0.748], 0.086, 0.064, 0.88, 0.09),
         (Hind(1), [0.172, 1.000, -0.520], [0.206, 0.725, -0.500], 0.092, 0.072, 0.64, 0.08),
         (Hind(1), [0.095, 0.970, -0.700], [0.125, 0.700, -0.665], 0.135, 0.100, 0.66, 0.05),
+        // The muscle from the hip bone down to the front of the thigh.
+        (Side(PELVIS), [0.162, 1.150, -0.500], [0.186, 0.960, -0.505], 0.076, 0.088, 0.70, 0.08),
+        // The broad muscle of the rump, from the hip bone back.
+        (Side(PELVIS), [0.138, 1.185, -0.560], [0.128, 1.140, -0.700], 0.102, 0.092, 0.90, 0.08),
         // The fold of the flank.
         (Side(PELVIS), [0.215, 0.830, -0.390], [0.206, 0.705, -0.430], 0.036, 0.036, 0.5, 0.06),
         // The cord above the hock, and its point.
@@ -195,8 +199,9 @@ pub(crate) fn ridges(wool: bool) -> Vec<Ridge> {
     all.retain(|(line, ..)| !wool || line[0][1] < 0.10 || line[0][0] < 0.5);
     // A bull's rump is round where a dairy cow's has hollows.
     for (line, high, _) in &mut all {
-        if line[0][1] < -0.45 && line[0][0] > 1.0 {
-            *high *= 0.4;
+        let hollow = *high < 0.0 && line[0][1] < -0.15;
+        if line[0][0] > 1.0 && (hollow || line[0][1] < -0.45) {
+            *high *= 0.3;
         }
     }
     if !wool {
