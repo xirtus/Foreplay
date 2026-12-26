@@ -1368,6 +1368,8 @@ impl Skin {
             let fore = smooth(0.16, 0.28, q.z);
             let high = smooth(0.46, 0.64, q.y - 0.55 * (q.z - 0.25).max(0.0));
             c = c.lerp(tan.lerp(back, 0.70 * high * (1.0 - 0.6 * smooth(0.70, 0.84, q.y))), fore);
+            // Cream where it comes up to the cheek.
+            blend(&mut c, tan.lerp(white, 0.75), 0.80 * smooth(0.755, 0.845, q.y - 0.35 * (q.z - 0.44) + 2.0 * edge) * smooth(-0.55, 0.25, p.n.z));
             let under = smooth(0.036, 0.012, q.x.abs() + 1.2 * edge) * smooth(0.25, -0.15, p.n.y - 0.75 * p.n.z.max(0.0));
             blend(&mut c, white, under * fore * smooth(0.0, 0.2, p.n.z - p.n.y + 0.2));
         }
@@ -1460,8 +1462,10 @@ impl Skin {
         let mut hair = 0.0050 * (0.4 + 0.6 * smooth(12.0, 26.0, eye.length()));
         // Bare black skin between and round the nostrils.
         let bare = {
-            // A narrow band from nostril to nostril, and a stem down to the lip.
-            let band = smooth(-15.0, -10.0, m.z + 0.7 * p.w) * smooth(17.5, 20.5, m.y - 0.20 * m.x) * smooth(32.0, 29.5, m.y + 0.10 * m.x);
+            // A narrow band that rises to each nostril like a wide V, and a stem
+            // down to the lip.
+            let rise = m.y - 0.75 * m.x + 0.4 * p.w;
+            let band = smooth(-24.0, -17.0, m.z + 0.7 * p.w) * smooth(12.0, 15.0, rise) * smooth(25.0, 21.5, rise);
             band.max(smooth(3.4, 2.0, m.x + 0.3 * p.w) * smooth(6.0, 8.0, m.y) * smooth(24.0, 20.0, m.y) * smooth(-14.0, -9.0, m.z))
         };
         blend(&mut c, vec3(0.034, 0.027, 0.025), bare);
