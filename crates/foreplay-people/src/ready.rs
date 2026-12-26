@@ -53,8 +53,8 @@ const TAIL: f32 = 0.20;
 const PRESSED: f32 = 0.006;
 /// What would look through is drawn this far below, metres.
 const TUCKED: f32 = 0.008;
-/// Cloth that stands further than this out of what is worn over it lies on it there, metres.
-const STANDS_OUT: f32 = 0.02;
+/// A patch of cloth that on average stands further than this out of what is worn over it lies on it there, metres.
+const STANDS_OUT: f32 = 0.028;
 /// So long it has to do so before it counts, and after it no longer does, seconds.
 const COMES: f32 = 0.05;
 const GOES: f32 = 0.15;
@@ -1257,12 +1257,13 @@ for round in 0..PULLS {
                 }
             }
         }
-        let (mut most, mut open) = (vec![0.0f32; by.len()], vec![false; by.len()]);
+        let (mut sum, mut many, mut open) = (vec![0.0f32; by.len()], vec![0.0f32; by.len()], vec![false; by.len()]);
         for t in tris() {
             let ends = t.iter().any(|i| by[*i].is_none());
             for i in t.into_iter().filter(|i| is_out(*i)) {
                 let k = first(&mut patch, i);
-                most[k] = most[k].max(by[i].map_or(0.0, Vec3::length));
+                sum[k] += by[i].map_or(0.0, Vec3::length);
+                many[k] += 1.0;
                 open[k] |= ends;
             }
         }
@@ -1272,7 +1273,7 @@ for round in 0..PULLS {
         let mut known = vec![false; by.len()];
         for i in tris().flatten().filter(|i| is_out(*i)) {
             let k = first(&mut patch, i);
-            if open[k] && most[k] > STANDS_OUT {
+            if open[k] && sum[k] > STANDS_OUT * many[k] {
                 now[knot(i)] = true;
                 known[k] |= lies[knot(i)].1;
             }
