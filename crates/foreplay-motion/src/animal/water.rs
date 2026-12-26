@@ -775,6 +775,8 @@ pub const HALIBUT: Way = Way {
             (1.0, 1.0, 0.0),
         ],
     ],
+    // The fin lies on the wave: that is 26 degrees steep at the tail.
+    feather: 0.45,
     glides: true,
     strong: 8.0,
     bank: 0.45,

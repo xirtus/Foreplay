@@ -397,7 +397,7 @@ fn a_flatfish_beats_up_and_down() {
     let rest: Vec<Vec3> = SPINE.iter().map(|x| Vec3::Z * (0.30 - x) * long).collect();
     let (mut b, mut u) = (Beat::default(), 0.3);
     let (mut low, mut high, mut left) = (Vec3::MAX, Vec3::MIN, 1.0f32);
-    let (mut nose, mut n) = (0.0, 0.0);
+    let (mut nose, mut n, mut steep) = (0.0, 0.0, 0.0f32);
     for k in 0..(20.0 / DT) as usize {
         u = b.step(&way, long, DT, u, 0.3, false);
         let j = b.spine(&way, long, u, &SPINE, &rest, Quat::IDENTITY, Vec3::ZERO);
@@ -408,10 +408,15 @@ fn a_flatfish_beats_up_and_down() {
         (low, high) = (low.min(tip), high.max(tip));
         left = left.min((j[0].0 * Vec3::X).y);
         nose += (j[0].0 * Vec3::Z).y.asin().to_degrees();
+        steep = steep.max((j[7].0 * Vec3::Z).y.abs().asin().to_degrees());
         n += 1.0;
     }
     let far = high - low;
     println!("tail {far}, left side up {left}, nose {} degrees", nose / n);
+    // A wave of 0.74 lengths that swings so far is 26 degrees steep there, and
+    // its nose is 4 up.
+    println!("tail fin {steep} degrees");
+    assert!((22.0..34.0).contains(&steep), "tail fin {steep} degrees");
     assert!((0.09..0.15).contains(&far.y), "{far}");
     assert!(far.x < 0.01, "sideways {far}");
     assert!(left > 0.97, "{left}");
