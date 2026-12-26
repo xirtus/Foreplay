@@ -12,7 +12,7 @@
 
 ## G5-1 — PASS (retained)
 
-All three MC Tina grooms authenticate with full source counts (281,867
+All three MC reference grooms authenticate with full source counts (281,867
 strands/3,380 guides/11,475,378 vertices) and rendered assembled.
 
 ## G5-2 — FAIL (unchanged)

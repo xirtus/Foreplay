@@ -8,7 +8,7 @@
 
 ## 1. The Thesis: Why Modern Ray & Path Tracers Hit a Wall
 
-Modern real-time ray/path tracers (UE5 Lumen HWRT + MegaLights, ReSTIR PT, neural radiance caches) still spend 80–95% of every frame re-tracing coherent light transport through BVHs in VRAM and running separate, disconnected subsystems for materials, weather/wetness, fire/combustion, physics friction, and acoustics.
+Modern real-time ray/path tracers (commercial engines' hardware-RT GI and many-light systems, ReSTIR PT, neural radiance caches) still spend 80–95% of every frame re-tracing coherent light transport through BVHs in VRAM and running separate, disconnected subsystems for materials, weather/wetness, fire/combustion, physics friction, and acoustics.
 
 By combining breakthroughs from **Soma v2**, **Ursula / Vox / PMS**, and **Foreplay's live GPU GCF-RCS + MatSynth + Polyamour stack**, we turn the lighting cache into a **unified causal world model** that fits 100% inside a single `16 KiB` WebGPU `var<workgroup>` tile:
 

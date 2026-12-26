@@ -32,7 +32,7 @@
 2. **Self-Built Factory (Meta-Leverage):**
    - Automated **Museum-Ware Detector + Toggle Honesty Gate** (CI/test script verifying every `*_enabled` flag in `RayPipeline` actually changes GPU output bytes — impossible to regress to counter-only theater!).
    - Extended `scripts/rays_house_tether_bench.py` verifying SexOS RTX 3070 `nvk_sexos_rayquery_check` (`smoke_build result=0`) once `a1c609e89` is staged.
-3. **Competitor Leapfrog:** UE5 Lumen HWRT + MegaLights cannot drop OS/driver descriptor rebuilds, cannot share one `16 KiB` workgroup causal latent across rendering + physics + audio, and carry massive multi-GB VRAM footprints.
+3. **Competitor Leapfrog:** commercial engines' hardware-RT GI and many-light systems cannot drop OS/driver descriptor rebuilds, cannot share one `16 KiB` workgroup causal latent across rendering + physics + audio, and carry massive multi-GB VRAM footprints.
 
 ---
 

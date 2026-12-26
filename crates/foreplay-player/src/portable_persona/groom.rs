@@ -85,7 +85,7 @@ pub(super) struct PortableGroom {
     pub(super) scalp: Scalp,
     cached: Mutex<Option<PreparedGroom>>,
     /// Effective authored-groom curve budget for the current LOD tier
-    /// (68,005 for Tina at HeroLod0 by default; 8,000 under the legacy env
+    /// (68,005 for the reference head at HeroLod0 by default; 8,000 under the legacy env
     /// flag).
     strand_budget: usize,
     /// HeroLod0 base budget selected by the existing Player defaults/env
@@ -340,7 +340,7 @@ impl PortableGroom {
 }
 
 /// Round-59 G7-2 L2 smooth ladder adopted as the Player default: for the
-/// shipping 68,005-curve Tina groom this is 68,005 → 67,005 → 66,005 → 65,005
+/// shipping 68,005-curve reference groom this is 68,005 → 67,005 → 66,005 → 65,005
 /// (1,000-curve steps). The round-57 contract ladder was chosen after the
 /// round-58 boundary-pop failure; this is the same ladder the G7-2 capture
 /// harness now uses without an override. Small fixture grooms (< 4,000 curves)

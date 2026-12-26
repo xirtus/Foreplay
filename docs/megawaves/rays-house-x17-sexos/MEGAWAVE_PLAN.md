@@ -19,7 +19,7 @@
 
 ## 2. Concrete 12-Month Peak (`HORIZON_24x7`)
 - **End-State Capabilities:**
-  1. Sub-**1.0 ms** `1080p` full RT+GI+Denoise on bare-metal SexOS RTX 3070 (`sex-satin` + `NVK NV174` / `Bobbin` `sm_86`) and Apple M5 Metal — beating UE5 Lumen HWRT+MegaLights by `>= 2×` on p95 GPU frame time.
+  1. Sub-**1.0 ms** `1080p` full RT+GI+Denoise on bare-metal SexOS RTX 3070 (`sex-satin` + `NVK NV174` / `Bobbin` `sm_86`) and Apple M5 Metal — beating commercial engines' hardware-RT GI and many-light systems by `>= 2×` on p95 GPU frame time.
   2. Zero-syscall persistent mailbox frame loop (`< 5 µs` CPU submit/frame) + zero-bounce NVMe → BAR1 `DgfBlock128` streaming (`p99 < 50 µs` software scheduling).
   3. Real-time **1–4 spp SDS caustics** via GPU Specular Manifold Sampling (SMS) seeded by sparse caustic photon hash.
   4. **100%** live `Soma-Hologram RT` (`16 KiB` `f16x2` lobe + `room_id` + `.handbook`) and `PathTracing Turbo` (GPU `BVH2` + `light_cdf` + Hero-Wavelength MIS) driving real `fernbank_island` scenes.
