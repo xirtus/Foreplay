@@ -63,11 +63,11 @@ impl Walker {
     }
 
     /// How far its eyes are shut: curled up it sleeps, and it shuts them to lick and
-    /// wipe its face. Only a face with lids that move shows it.
+    /// wipe its face, and in a yawn. Only a face with lids that move shows it.
     pub(super) fn shuts(&self) -> f32 {
         let sleeps = ease(((self.ring.0 - 0.6) / 0.35).clamp(0.0, 1.0));
         // A little further than they are apart, for skin that gives.
-        1.15 * sleeps.max(0.85 * ease(self.wash.up.part))
+        1.15 * sleeps.max(0.85 * ease(self.wash.up.part)).max(0.85 * self.bows_down())
     }
 
     /// Which way round: 1 to its left, -1 to its right.
@@ -170,7 +170,7 @@ impl Walker {
     /// As it lies down its tail comes up behind it in time, and then lies on the ground.
     pub(super) fn trails(&self, pose: &mut [Joint], id: usize) {
         let (turn, at) = pose[id];
-        pose[id].0 = self.laid(id, turn, at, ease((2.5 * self.down()).min(1.0)));
+        pose[id].0 = self.laid(id, turn, at, ease((2.5 * self.down()).min(1.0)).max(self.trails_behind()));
     }
 
     /// A bone of the tail that starts at `at`, `part` of the way down on the ground.

@@ -343,6 +343,19 @@ front. The body's own flesh decides how far it sinks. Guesses: 1.8 s to curl up 
 A tail now comes up behind an animal as it lies down, and lies on the ground. Before, a
 fox's went up to half its height through the ground, and a puma's jumped as it got up.
 
+## Stretching
+
+`Walker::stretch()` lets a dog or a cat of any size stretch once where it stands: it steps
+out with its forefeet and bows, yawning if it has a jaw that opens, then goes forward over
+them with its hind legs out behind, and steps up again. It breaks off when it is to go
+somewhere. Look: `fauna_stills OUT fox stretch 8`.
+
+Both poses are by eye after photographs of red foxes on iNaturalist (131290881, 253168235;
+looked at, not kept). A stretch lasts 5 to 10 s, with the mouth open for 2 or 3 s, in the
+only animals we found timed, lambs before birth (Fraser 1989,
+<https://baillement.com/dossier/pandicule_fraser.html>); ours takes 6.4 s at every size. The
+seconds of each part are guesses.
+
 ## Lying down and getting up (`animal::rest`)
 
 `Walker::rest(true)` lays a four-legged animal down, `rest(false)` gets it up.
