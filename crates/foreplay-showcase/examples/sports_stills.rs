@@ -613,12 +613,14 @@ fn main() {
         "goalie" => kit::LINES[alone.unwrap_or(0) + 6..][..1].iter().map(|(name, team, number)| ((*name, &[] as &[_], ""), Some((*team, *number, true)))).collect(),
         _ => looks.iter().map(|l| (*l, None)).collect(),
     };
+    // Under helmets, and eight heads at once have to fit in the memory.
+    let hairs = if teams.len() > 4 { 15_000 } else { 60_000 };
     let mut all: Vec<Who> = std::thread::scope(|s| {
         let made: Vec<_> = teams
             .iter()
             .map(|(look, team)| {
                 s.spawn(move || {
-                    let one = GamePerson::named_in(look.0, 60_000, |o| *o = o.base_body()).expect("nobody of that name");
+                    let one = GamePerson::named_in(look.0, hairs, |o| *o = o.base_body()).expect("nobody of that name");
                     let me = Athlete::new(&one.person).expect("joints");
                     let team = team.map(|(t, number, _)| (t, number, Sizes::of(&one)));
                     Who { one, me, look: *look, clothes: None, pose: PoseSpec::default(), base: Vec3::ZERO, team, worn: vec![], skin: vec![] }
