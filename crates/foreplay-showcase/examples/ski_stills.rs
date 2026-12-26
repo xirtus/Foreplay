@@ -15,7 +15,7 @@ use foreplay_powder::mountain::{Mountain, Tree, Winter};
 use foreplay_powder::pilot::Pilot;
 use foreplay_powder::rider::Rider;
 use foreplay_powder::ski::{Skis, Wish};
-use foreplay_powder::slope::{Moguls, Slope};
+use foreplay_powder::slope::{Kicker, Moguls, Slope};
 use foreplay_powder::spray::{DUST, Spray};
 use foreplay_showcase::mesh::mat;
 use foreplay_showcase::play::people::GamePerson;
@@ -293,6 +293,7 @@ impl Run {
             "groomed" => (Slope::groomed(14.5), Skis::PISTE, 12.0),
             "moguls" => (Slope::moguls(28.0), Skis::MOGUL, 6.0),
             "drop" => (Slope { cliff: Some([12.0, num("CLIFF", 5.0)]), ..Slope::new(num("FALL", 34.0), 2.6, num("RHO", 70.0)) }, Skis::POWDER, 8.5),
+            "jump" => (Slope { kicker: Some(Kicker::booter(0.0, 9.0)), ..Slope::new(num("FALL", 28.0), 1.2, num("RHO", 220.0)) }, Skis::MOGUL, num("FAST", 6.0)),
             "fall" => (Slope { pit: Some([0.0, 6.0, 2.2, 5.0]), ..Slope::new(20.0, 1.4, 110.0) }, Skis::POWDER, 0.0),
             _ => (Slope::new(num("FALL", 26.0), 2.4, num("RHO", 55.0)), Skis::POWDER, 7.0),
         };
@@ -346,6 +347,7 @@ impl Run {
             "groomed" => Wish { turn: (t * TAU / 3.0).cos(), ..Wish::default() },
             "moguls" => Moguls::FIELD.ride(s, Moguls::FIELD.line(0.1), 7.5, 0.0),
             "fall" => Wish::default(),
+            "jump" => Wish { turn: if t > 4.0 { ((t - 4.0) * TAU / 1.8).sin() } else { 0.0 }, pop: if s.air > 0.0 || s.at.z > 9.4 { 0.0 } else if s.at.z + 0.12 * s.velocity.z > 9.0 { 1.0 } else if s.at.z > 5.0 { 0.33 } else { 0.0 }, ..Wish::default() },
             "drop" => Wish { turn: if t > 3.2 { (0.7 * ((t - 3.2) * TAU / 2.8).sin()).clamp(-0.8, 0.8) } else { 0.0 }, ..Wish::default() },
             _ => Wish { turn: (t * TAU / num("BEAT", 2.6)).cos(), ..Wish::default() },
         };

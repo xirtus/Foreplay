@@ -92,7 +92,8 @@ pub struct Wish {
     pub turn: f32,
     pub brake: f32,
     pub tuck: f32,
-    /// Push off the ground.
+    /// Push off the ground. Up to a third they stand against a jump instead of swallowing it, above that
+    /// they spring.
     pub pop: f32,
     /// Push along with both poles, 0 to 1, when there is no speed to ski with.
     pub shove: f32,
@@ -143,6 +144,8 @@ pub struct Skier {
     pub blow: f32,
     /// How much they are at linked turns, 0 to 1.
     works: f32,
+    /// How much they stand against a jump, 0 to 1.
+    braced: f32,
     /// How low they have gone to spring.
     crouch: f32,
     /// Seconds into a push with both poles, 0 when there is none.
@@ -192,6 +195,7 @@ impl Skier {
             leaves: 9.0,
             blow: 0.0,
             works: 0.0,
+            braced: 0.0,
             crouch: 0.0,
             shoves: 0.0,
         }
@@ -240,6 +244,7 @@ impl Skier {
         // They see an edge coming: they crouch before it and spring up at it.
         self.leaves = if self.air > 0.0 { 9.0 } else { self.edge_ahead(land) };
         let springs = ((0.24 - self.leaves) / 0.06).clamp(0.0, 1.0);
+        self.braced = (3.0 * wish.pop).min(1.0);
         let wish = &Wish { pop: wish.pop.max(springs), ..*wish };
         for _ in 0..n as usize {
             self.tick(dt / n, wish, land, cover);
@@ -323,7 +328,10 @@ impl Skier {
         } else {
             ahead.with_y(0.0)
         };
+        // Whoever wants to fly does not swallow the jump: they stand against it.
+        let braced = self.braced;
         let look = 0.35 + 1.75 * self.build.skill * (flat / 5.0).min(1.0);
+        let look = look + (0.25 - look) * braced;
         let smooth = |s: f32| -> f32 {
             const W: [f32; 7] = [0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 0.5];
             let mean: f32 = W
@@ -340,8 +348,13 @@ impl Skier {
                 .sum();
             mean / 6.0
         };
-        let d = 0.9;
-        let (h0, h1, h2) = (smooth(-d), smooth(0.0), smooth(d));
+        let d = 0.9 - 0.6 * braced;
+        // On a jump they go by the snow they have come over, up to its very lip.
+        let late = 0.55 * braced;
+        let (h0, h1, h2) = (smooth(-late - d), smooth(-late), smooth(-late + d));
+        let (slant, curls) = ((h2 - h0) / (2.0 * d), (h2 - 2.0 * h1 + h0) / (d * d));
+        let on = |s: f32| h1 + slant * s + 0.5 * curls * s * s;
+        let (h0, h1, h2) = (on(late - d), on(late), on(late + d));
         let run = Vec3::new(way.x, (h2 - h0) / (2.0 * d), way.z).normalize_or(Vec3::Z);
         let across = Vec3::Y.cross(way);
         let calm = run.cross(across).normalize_or(Vec3::Y);
@@ -355,9 +368,11 @@ impl Skier {
         });
         let bends = ((h2 - 2.0 * h1 + h0) / (d * d)).clamp(-0.5, 0.5) * flat * flat * calm.y;
 
+        // Up to a third they only stand against the jump, above it they spring.
+        let springs = if braced > 0.0 { ((wish.pop - 0.33) / 0.67).clamp(0.0, 1.0) } else { wish.pop };
         // Legs: rest longer or shorter, swallow what comes, and push only as hard as legs can.
-        let rest = (0.88 - 0.17 * wish.tuck - 0.06 * wish.brake + 0.13 * wish.pop) * size;
-        let crouch = f32::from(u8::from(self.leaves < 0.8)) * (1.0 - wish.pop);
+        let rest = (0.88 - 0.17 * wish.tuck - 0.06 * wish.brake + 0.13 * springs) * size;
+        let crouch = f32::from(u8::from(self.leaves < 0.8)) * (1.0 - wish.pop.max(braced));
         self.crouch += (crouch - self.crouch) * (1.0 - (-(if crouch > self.crouch { 5.0 } else { 12.0 }) * dt).exp());
         let rest = rest - 0.17 * self.crouch * size;
         // Bumps ahead: they stand low enough to follow the hollows and high enough to swallow the tops.
@@ -377,7 +392,7 @@ impl Skier {
         let stands = (self.at - Vec3::new(self.at.x, h1 - below, self.at.z)).dot(calm);
         let climbs = self.velocity.dot(calm);
         let want = calm.y * GRAVITY + bends + 60.0 * (rest * lean - stands) - 13.0 * climbs
-            + 14.0 * wish.pop;
+            + 14.0 * springs;
         let want = (mass * want).clamp(0.0, 3.4 * weight);
 
         // The snow: five places along the skis.
