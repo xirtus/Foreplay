@@ -22,7 +22,7 @@ use bevy_math::{Quat, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
 use foreplay_snow::cover::{Column, Cover, Land, Plank, strength};
 
-const GRAVITY: f32 = 9.81;
+pub(crate) const GRAVITY: f32 = 9.81;
 const AIR: f32 = 1.1;
 /// Along the ski, and across it when it scrapes.
 const GLIDES: f32 = 0.05;
