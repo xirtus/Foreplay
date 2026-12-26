@@ -18,8 +18,8 @@ class Handover(unittest.TestCase):
     def test_a_quiet_holder_loses_the_piece(self):
         body = handover.join("Gemini", handover.TEMPLATE)
         self.assertEqual(handover.holds(body), "Gemini")
-        old = (handover.now() - dt.timedelta(hours=4)).strftime("%Y-%m-%dT%H:%MZ")
-        stamp = handover.split(body)[1].strftime("%Y-%m-%dT%H:%MZ")
+        old = (handover.now() - dt.timedelta(hours=4)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        stamp = handover.split(body)[1].strftime("%Y-%m-%dT%H:%M:%SZ")
         self.assertIsNone(handover.holds(body.replace(stamp, old)))
         self.assertIsNone(handover.holds(handover.join(handover.FREE, handover.TEMPLATE)))
 
@@ -43,6 +43,21 @@ class Handover(unittest.TestCase):
         text = handover.TEMPLATE.replace("Repository, branch,", "`crates/foreplay-ground/src/lib.rs`, scripts/fresh.sh,")
         self.assertEqual(handover.places(text), {"crates/foreplay-ground", "scripts/fresh"})
         self.assertEqual(handover.places(handover.TEMPLATE + "see crates/foreplay-sim"), set())
+
+    def test_times_written_by_hand_count_too(self):
+        self.assertIsNotNone(handover.split("**Holder:** Gemini\n**Saved:** 2026-12-27T09:30Z\n\n## Goal\nx")[1])
+
+    def test_only_the_first_claim_on_the_same_state_wins(self):
+        body = handover.join(handover.FREE, handover.TEMPLATE)
+        mark, stamp = handover.claim_mark(body), handover.now().strftime("%Y-%m-%dT%H:%M:%SZ")
+        old = (handover.now() - dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        comments = [
+            {"id": 9, "body": f"late {mark}", "created_at": stamp},
+            {"id": 7, "body": f"first {mark}", "created_at": stamp},
+            {"id": 5, "body": "<!-- handover-claim never -->", "created_at": stamp},
+            {"id": 3, "body": f"gave up {mark}", "created_at": old},
+        ]
+        self.assertEqual(handover.first_claim(comments, mark), 7)
 
 
 if __name__ == "__main__":

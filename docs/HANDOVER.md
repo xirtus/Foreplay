@@ -14,8 +14,11 @@ position. Comments are only talk; whatever matters goes into the text.
 ```sh
 scripts/fresh.sh                                  # is this folder on the newest code?
 scripts/handover.py                               # what is free, and its next step
-scripts/handover.py take 950 --as "Codex, GPT-5"  # it's yours, or it says who has it
+scripts/handover.py take 950 --as "Codex, GPT-5, river"  # it's yours, or it says who has it
 ```
+
+The name is your tool, your model and what this one agent does. It has to be
+different for every agent, because it decides who may save.
 
 1. Read the whole entry, then the pull request it names, with its open review
    comments.
@@ -35,7 +38,7 @@ there may be no end.**
 
 ```sh
 scripts/handover.py template > position.md        # the parts to fill in
-scripts/handover.py save 950 --as "Codex, GPT-5" --file position.md
+scripts/handover.py save 950 --as "Codex, GPT-5, river" --file position.md
 ```
 
 - Everything the entry talks about is pushed. Work on one computer only can't
@@ -98,11 +101,12 @@ what is free. Whoever holds a piece finishes it or frees it.
 Everything is an ordinary issue. The first two lines of its text are
 
 ```
-**Holder:** Codex, GPT-5
+**Holder:** Codex, GPT-5, river
 **Saved:** 2026-12-27T09:30Z
 ```
 
 with `free` as the holder when nobody has it, and the time in UTC. Below them
 are the parts from `scripts/handover.py template`. Editing the issue in the
-browser does the same as the script. A web page or another program can read and
+browser does the same as the script, except when two agents take a piece in
+the same moment: only the script settles that. A web page or another program can read and
 write the same two lines and headings.

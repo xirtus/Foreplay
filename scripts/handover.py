@@ -8,20 +8,21 @@ the exact next step. Work in all of our repositories is listed there.
   scripts/handover.py                       list every piece, and which are free
   scripts/handover.py who                   what every tool's agents hold right now
   scripts/handover.py show 950              read one
-  scripts/handover.py take 950 --as "Codex, GPT-5"
+  scripts/handover.py take 950 --as "Codex, GPT-5, river"
                                             it's yours, unless somebody has it
-  scripts/handover.py save 950 --as "Codex, GPT-5" --file position.md
+  scripts/handover.py save 950 --as "Codex, GPT-5, river" --file position.md
                                             write the newest position
-  scripts/handover.py free 950 --as "Codex, GPT-5" [--file position.md]
+  scripts/handover.py free 950 --as "Codex, GPT-5, river" [--file position.md]
                                             stop: anybody may go on with it
-  scripts/handover.py done 950 --as "Codex, GPT-5" --note "merged as PR 960"
-  scripts/handover.py new --as "Codex, GPT-5" --title "Fix the river" --file position.md
+  scripts/handover.py done 950 --as "Codex, GPT-5, river" --note "merged as PR 960"
+  scripts/handover.py new --as "Codex, GPT-5, river" --title "Fix the river" --file position.md
                                             a new piece, held by you
   scripts/handover.py template              an empty position to fill in
 
 Tokens run out without a warning, so save after every push, not at the end.
 Who has not saved for 3 hours no longer holds the piece, and anybody may take
-it. Needs Python 3.9 and the gh command. The guide is docs/HANDOVER.md.
+it. The name after --as is your tool, your model and what this one agent does,
+so that two agents of one tool are never mistaken for each other. Needs Python 3.9 and the gh command. The guide is docs/HANDOVER.md.
 """
 
 from __future__ import annotations
@@ -32,12 +33,12 @@ import json
 import re
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 REPO = "xirtus/foreplay"
 LABEL = "handover"
 STALE = dt.timedelta(hours=3)
+CLAIM_LASTS = dt.timedelta(minutes=10)
 FREE = "free"
 
 SECTIONS = [
@@ -92,6 +93,15 @@ def now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
 
 
+def moment(text: str) -> dt.datetime | None:
+    for form in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%MZ"):
+        try:
+            return dt.datetime.strptime(text, form).replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            pass
+    return None
+
+
 def api(path: str, method: str = "GET", data: dict | None = None):
     command = ["gh", "api", "-X", method, path]
     if data is not None:
@@ -115,10 +125,7 @@ def split(body: str) -> tuple[str, dt.datetime | None, str]:
     saved = re.search(r"^\*\*Saved:\*\* (\S+)", body, re.M)
     when = None
     if saved:
-        try:
-            when = dt.datetime.strptime(saved[1], "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc)
-        except ValueError:
-            pass
+        when = moment(saved[1])
     start = body.find("\n## ")
     if body.startswith("## "):
         position = body
@@ -128,7 +135,7 @@ def split(body: str) -> tuple[str, dt.datetime | None, str]:
 
 
 def join(holder: str, position: str) -> str:
-    stamp = now().strftime("%Y-%m-%dT%H:%MZ")
+    stamp = now().strftime("%Y-%m-%dT%H:%M:%SZ")
     return f"**Holder:** {holder}\n**Saved:** {stamp}\n\n{position.strip()}\n"
 
 
@@ -204,6 +211,37 @@ def places(position: str) -> set[str]:
     return set(re.findall(r"\b(?:crates|apps|scripts|plugins)/[\w-]+", part[1])) if part else set()
 
 
+def claim_mark(body: str) -> str:
+    """Names the exact state of an entry that somebody wants to take over."""
+    _, when, _ = split(body)
+    return f"<!-- handover-claim {when.isoformat() if when else 'never'} -->"
+
+
+def first_claim(comments: list[dict], mark: str) -> int | None:
+    """GitHub numbers comments in the order they arrive, so there is one first."""
+    fresh = [c["id"] for c in comments if mark in c["body"] and now() - moment(c["created_at"]) < CLAIM_LASTS]
+    return min(fresh, default=None)
+
+
+def take(found: dict, me: str) -> str:
+    """Take an entry. When several agents try at once, exactly one gets it."""
+    number, path = found["number"], f"repos/{REPO}/issues/{found['number']}"
+    other = holds(found["body"])
+    if other and other != me:
+        sys.exit(f"#{number} is held by: {other}. Choose another one.")
+    mark = claim_mark(found["body"])
+    mine = api(f"{path}/comments", "POST", {"body": f"**{me}** goes on with this from here.\n{mark}"})["id"]
+    since = (now() - CLAIM_LASTS).strftime("%Y-%m-%dT%H:%M:%SZ")
+    winner = first_claim(api(f"{path}/comments?since={since}&per_page=100"), mark)
+    latest = issue(number)["body"]
+    if winner != mine or claim_mark(latest) != mark:
+        api(f"{path}/comments/{mine}".replace(f"/{number}/", "/"), "DELETE")
+        sys.exit(f"Somebody else took #{number} in the same moment. Choose another one.")
+    position = split(latest)[2]
+    api(path, "PATCH", {"body": join(me, position)})
+    return position
+
+
 def show_who() -> None:
     tools: dict[str, list[dict]] = {}
     for item in pieces():
@@ -261,7 +299,10 @@ def main() -> None:
 
     me = " ".join((args.me or "").split())
     if not me or me == FREE:
-        parser.error('say who you are: --as "Codex, GPT-5"')
+        parser.error('say who you are: --as "Codex, GPT-5, river"')
+
+    if args.what in ("take", "new") and len([part for part in me.split(",") if part.strip()]) < 3:
+        parser.error('name your tool, your model and what you do: --as "Codex, GPT-5, river"')
 
     if args.what == "new":
         if not args.title or not args.file:
@@ -275,14 +316,7 @@ def main() -> None:
     _, _, position = split(found["body"])
 
     if args.what == "take":
-        other = holds(found["body"])
-        if other and other != me:
-            sys.exit(f"#{args.number} is held by: {other}. Choose another one.")
-        api(path, "PATCH", {"body": join(me, position)})
-        time.sleep(4)  # two agents can take the same piece in the same moment
-        if split(issue(args.number)["body"])[0] != me:
-            sys.exit("Somebody else took it in the same moment. Choose another one.")
-        api(f"{path}/comments", "POST", {"body": f"**{me}** goes on with this from here."})
+        position = take(found, me)
         print(f"#{args.number} is yours.\n\n{position}")
         near = neighbours(args.number, position)
         if near:
