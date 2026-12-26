@@ -318,6 +318,8 @@ These studies measured real animals and printed the numbers. We used the numbers
 | **Elephant and hippo** | The footfalls and the speed of the largest walkers | [Hutchinson et al. 2003](https://doi.org/10.1038/422493a); [Hutchinson and Pringle 2024](https://doi.org/10.7717/peerj.17675) |
 | **Nile crocodile** | Heads of 322 wild ones | [Warner 2015, University of KwaZulu-Natal](https://researchspace.ukzn.ac.za/handle/10413/13305) |
 | **Dolphins, manatee, hammerhead** | Beat and width of the tail; why a hammerhead swims on its side | [Fish 1998](https://doi.org/10.1242/jeb.201.20.2867); [Kojeszewski and Fish 2007](https://doi.org/10.1242/jeb.02790); [Payne et al. 2016](https://doi.org/10.1038/ncomms12289) |
+| **Birds' lids** | Which lid moves when a bird blinks, pecks or sleeps | [Morris and Parsons 2023](https://doi.org/10.3390/ani13233656) |
+| **Birds' lids** | How long a blink takes, in grackles | [Yorzinski 2020](https://doi.org/10.1098/rsbl.2020.0786) |
 | **Hen** | Weight, chest, breast, shank and toe of village hens | [Maharani et al. 2021](https://doi.org/10.14202/vetworld.2021.1665-1676) |
 | **Rooster** | Weight, chest, shank, toe and wing of village cocks | [Maharani et al. 2021](https://doi.org/10.14202/vetworld.2021.1665-1676) |
 | **Hummingbird, honey bee, pelican** | The stroke and the beat of the wing | [Tobalske et al. 2007](https://doi.org/10.1242/jeb.005686); [Altshuler et al. 2005](https://doi.org/10.1073/pnas.0506590102); [Hainsworth 1988](https://doi.org/10.1242/jeb.135.1.431) |
