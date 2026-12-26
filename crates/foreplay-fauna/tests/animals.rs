@@ -1223,3 +1223,65 @@ fn a_cat_that_leaps_on_something_keeps_its_legs() {
         }
     }
 }
+
+#[test]
+fn jaws_keep_their_measure_at_the_pace_of_a_game() {
+    for dt in [1.0 / 60.0, 1.0 / 30.0, 1.0 / 20.0] {
+        for (cat, prey) in [(Plan::puma(3), Plan::deer(3)), (Plan::lynx(3), Plan::hare(3, 0.0)), (Plan::fox(3), Plan::hare(3, 0.0))] {
+            let name = format!("{} at {dt}", cat.name);
+            let mut b = Walker::new(&prey, Vec3::ZERO, 0.0);
+            assert!(b.struck(vec3(-1.0, 0.0, 0.0), 6.0), "{name}: it goes down");
+            b.fights(0.0);
+            for _ in 0..(4.0 / dt) as usize {
+                b.step(dt, &Intent::STAND, |_| 0.0);
+            }
+            let up = b.upper().unwrap();
+            let way = -b.trunk_of().back.normalize();
+            let at = b.on(Part::Nape, up);
+            let mut a = Walker::new(&cat, at - way * 0.8 * cat.hip, way.x.atan2(way.z));
+            for i in 0..(6.0 / dt) as usize {
+                let nape = b.on(Part::Nape, up);
+                let drags = i as f32 * dt > 1.6;
+                if drags {
+                    a.drags(nape);
+                } else {
+                    a.hold([b.on(Part::Neck, up), b.on(Part::Shoulder, up)], nape);
+                    a.beside(b.trunk_of());
+                }
+                a.step(dt, &if drags { Intent::go(9.0) } else { Intent::STAND }, |_| 0.0);
+                if drags {
+                    b.dragged(nape, a.bite_at(), a.trunk_of());
+                }
+                b.step(dt, &Intent::STAND, |_| 0.0);
+                assert!(a.gape() < 1.1, "{name}: its jaws are {} open", a.gape());
+            }
+            // Told to open them, it does, in the middle of what it does too.
+            for _ in 0..(1.0 / dt) as usize {
+                a.drags(b.on(Part::Nape, up));
+                a.opens(0.7);
+                a.step(dt, &Intent::STAND, |_| 0.0);
+            }
+            assert!((a.gape() - 0.7).abs() < 0.03, "{name}: told 0.7, its jaws are {} open", a.gape());
+        }
+    }
+}
+
+#[test]
+fn one_that_only_holds_on_again_no_longer_tears() {
+    let cat = Plan::puma(3);
+    let mut a = Walker::new(&cat, Vec3::ZERO, 0.0);
+    let at = vec3(0.0, 0.3, 1.1) * cat.hip;
+    let mut hard = 0.0f32;
+    for _ in 0..300 {
+        a.tears(at, Vec3::Y);
+        a.step(0.004, &Intent::STAND, |_| 0.0);
+        hard = hard.max(a.pulls().map_or(0.0, |p| p.hard));
+    }
+    assert!(hard > 0.5, "it tears");
+    for _ in 0..900 {
+        a.hold([at + Vec3::X * 0.2, at - Vec3::X * 0.2], at);
+        a.step(0.004, &Intent::STAND, |_| 0.0);
+        assert!(a.pulls().is_none(), "it still pulls");
+    }
+    assert!(a.gape() < 0.45, "it still chews");
+}
