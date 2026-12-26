@@ -132,6 +132,10 @@ pub struct Scene<'a> {
     /// Round lamps far away, not in `sky`: the way to each, the cosine of half
     /// its width, and how bright it is.
     pub lamps: Vec<(Vec3, f32, Vec3)>,
+    /// How many triangles and nodes stay when the others are changed.
+    still: Option<(usize, usize)>,
+    /// Which pixels are drawn; the others keep what is given here.
+    pub only: Option<(Vec<bool>, Vec<Vec3>)>,
 }
 
 /// Where a photograph was taken from, as `tools/overlay.py` found it: `FROM` is
@@ -194,7 +198,7 @@ fn said(name: &str) -> Vec<Vec<f32>> {
 
 impl Lens {
     /// Ahead, to the right, and up.
-    fn axes(&self) -> (Vec3, Vec3, Vec3) {
+    pub fn axes(&self) -> (Vec3, Vec3, Vec3) {
         let ahead = (self.to - self.eye).normalize();
         let high = said("SHOT")
             .first()
@@ -247,8 +251,63 @@ impl<'a> Scene<'a> {
             water: None,
             under: false,
             lamps: Vec::new(),
+            still: None,
+            only: None,
         }
         .build()
+    }
+
+    /// Puts these in the place of those given the last time, beside all that it
+    /// was made with, which is sorted only once: for the pictures of a film.
+    #[allow(dead_code, reason = "not every picture moves")]
+    pub fn change(&mut self, mut parts: Vec<Vec<Tri>>) {
+        let shift = |nodes: &mut [Node], by: u32| nodes.iter_mut().filter(|n| n.count == 0).for_each(|n| n.at += by);
+        let (tris, nodes) = *self.still.get_or_insert_with(|| {
+            // Room for one more above the first.
+            shift(&mut self.nodes, 1);
+            let top = Node { low: Vec3::ZERO, high: Vec3::ZERO, at: 0, count: 0 };
+            self.nodes.insert(0, top);
+            (self.tris.len(), self.nodes.len())
+        });
+        self.tris.truncate(tris);
+        self.nodes.truncate(nodes);
+        self.eyes = parts.iter_mut().flat_map(|p| p.extract_if(.., |t| t.kind == SIGHT)).map(|t| Sight::new(&t)).collect();
+        parts.retain(|p| !p.is_empty());
+        let sorted: Vec<(Vec<Node>, Vec<Tri>)> = std::thread::scope(|s| {
+            let hands: Vec<_> = parts
+                .iter()
+                .map(|p| {
+                    s.spawn(move || {
+                        let boxes: Vec<(Vec3, Vec3)> = p.iter().map(|t| t.c.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), c| (a.min(c.p), b.max(c.p)))).collect();
+                        let mut order: Vec<u32> = (0..p.len() as u32).collect();
+                        let mut nodes = Vec::with_capacity(p.len());
+                        split(&mut nodes, &boxes, &mut order, 0);
+                        (nodes, order.iter().map(|&i| p[i as usize]).collect())
+                    })
+                })
+                .collect();
+            hands.into_iter().map(|h| h.join().expect("a thread stopped")).collect()
+        });
+        // Each branch holds one part on its left and all that follow on its right.
+        let mut branches = vec![0];
+        let last = sorted.len() - 1;
+        for (i, (mut own, faces)) in sorted.into_iter().enumerate() {
+            let me = *branches.last().expect("the top is there");
+            self.nodes[me].at = self.nodes.len() as u32;
+            if i < last {
+                branches.push(self.nodes.len());
+                self.nodes.push(Node { low: Vec3::ZERO, high: Vec3::ZERO, at: 0, count: 0 });
+            }
+            let (node, tri) = (self.nodes.len() as u32, self.tris.len() as u32);
+            own.iter_mut().for_each(|n| n.at += if n.count == 0 { node } else { tri });
+            self.nodes.extend(own);
+            self.tris.extend(faces);
+        }
+        for me in branches.into_iter().rev() {
+            let (l, r) = (&self.nodes[me + 1], &self.nodes[self.nodes[me].at as usize]);
+            let hull = (l.low.min(r.low), l.high.max(r.high));
+            (self.nodes[me].low, self.nodes[me].high) = hull;
+        }
     }
 
     fn corner(&self, h: &Hit) -> (Corner, Vec3) {
@@ -695,6 +754,9 @@ impl<'a> Scene<'a> {
                     let mut rng = Rng(y as u64 * 7_907_917 + 11);
                     let line = (0..w)
                         .map(|x| {
+                            if let Some((_, was)) = self.only.as_ref().filter(|o| !o.0[y * w + x]) {
+                                return was[y * w + x];
+                            }
                             let mut sum = Vec3::ZERO;
                             for _ in 0..rays {
                                 let px = (x as f32 + rng.next() - w as f32 * 0.5) / h as f32;

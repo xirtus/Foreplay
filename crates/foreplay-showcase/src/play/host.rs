@@ -17,14 +17,17 @@
 //!
 //! The session runs the same fixed 120 Hz clock, input map, plugin gate and
 //! dynamic resolution as the window, renders offscreen with wgpu and reads the
-//! frame back, so a host only needs a pixel blit. Fewer copies (a shared
-//! swapchain image) can come later without changing this API.
+//! frame back, so a host only needs a pixel blit. With
+//! [`HostSession::show_on_thread`] each picture goes out the moment it is done
+//! and the loop never waits for it. Fewer copies (a shared swapchain image) can
+//! come later without changing this API.
 
 use super::app::{DynRes, InputState, TICK};
 use super::game::IslandGame;
 use super::Game;
 use crate::launch::{island_game, play_scene, project_options, LaunchOptions, PluginGate};
 use crate::late_look::{LateLook, LateMouse, Taken};
+use crate::show::{Picture, Shower};
 use crate::render::Renderer;
 use crate::scene::Scene;
 use crate::steps::{self, Step};
@@ -45,6 +48,7 @@ pub struct HostSession {
     scene: Arc<Scene>,
     game: PluginGate<IslandGame>,
     renderer: Renderer,
+    shower: Option<Shower>,
     input: InputState,
     opts: LaunchOptions,
     dynres: DynRes,
@@ -126,6 +130,7 @@ impl HostSession {
             scene,
             game,
             renderer,
+            shower: None,
             input,
             opts,
             dynres,
@@ -165,6 +170,19 @@ impl HostSession {
             }
         }
         self.renderer.late_look.as_ref().map(LateLook::page)
+    }
+
+    /// Pictures go to `show`, on a thread of its own, each as soon as the GPU is done with it, and
+    /// [`Self::frame`] goes on without waiting ([`crate::show`]); what it returns is empty then.
+    /// Dynamic resolution looks at the GPU's time from now on. `show` is not called any more once
+    /// the session is dropped.
+    ///
+    /// # Errors
+    /// When there is no thread to be had; nothing changes then.
+    pub fn show_on_thread(&mut self, show: impl FnMut(Picture<'_>) + Send + 'static) -> std::io::Result<()> {
+        self.shower = Some(Shower::start(self.renderer.device.clone(), show)?);
+        self.image = image::RgbaImage::new(1, 1);
+        Ok(())
     }
 
     /// The pointer position (window pixels) up to which the host has passed the
@@ -246,8 +264,12 @@ impl HostSession {
         if ms > 0.0 {
             self.fps_ema += (1000.0 / ms - self.fps_ema) * 0.1;
         }
+        let gpu = self.shower.as_ref().and_then(Shower::gpu_ms);
         let scale = match self.opts.budget_ms {
-            Some(_) if ms > 0.0 => self.dynres.update(ms),
+            Some(_) if ms > 0.0 => match gpu {
+                Some(gpu) => self.dynres.update_gpu(ms, gpu),
+                None => self.dynres.update(ms),
+            },
             Some(_) => self.dynres.scale,
             None => self.opts.render_scale,
         };
@@ -265,7 +287,12 @@ impl HostSession {
             l.view = self.game.inner.late_view.zip(mouse);
         }
         let mut overlays = self.game.overlays();
-        self.image = self.renderer.render_play_image(&frame, &mut overlays, self.width, self.height, scale);
+        if let Some(to) = &self.shower {
+            let given = self.renderer.render_play_shown(&frame, &mut overlays, self.width, self.height, scale, to);
+            debug_assert!(given, "the thread that shows pictures is gone");
+        } else {
+            self.image = self.renderer.render_play_image(&frame, &mut overlays, self.width, self.height, scale);
+        }
         steps::at(Step::Host);
         &self.image
     }
@@ -410,6 +437,46 @@ mod tests {
             seen.push(s.renderer.last_instances);
         }
         assert!(seen[0].iter().all(|n| *n > 0) && seen.iter().all(|n| *n == seen[0]), "{at}: other things are drawn: {seen:?}");
+    }
+
+    /// A picture shown on the other thread is the one [`HostSession::frame`] returns, but for what
+    /// differs between two of those anyway, with the newest mouse sample in it, and dynamic resolution hears how long the GPU took.
+    /// `cargo test -p foreplay-showcase --release shown_on_its_own_thread -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "builds the island and needs a Vulkan adapter"]
+    fn a_picture_shown_on_its_own_thread_is_the_same() {
+        let args: Vec<String> = ["--spawn", "plaza", "--width", "330", "--height", "180", "--fixed-res"].iter().map(|s| s.to_string()).collect();
+        let mut s = HostSession::new(&args).expect("session");
+        assert!(s.late_look().is_some(), "no shared memory");
+        s.late_pointer(Some((100, 100)));
+        s.renderer.late_look.as_ref().expect("on").put(140, 90, 7);
+        for _ in 0..3 {
+            s.frame(0.0);
+        }
+        let here: Vec<_> = (0..4).map(|_| s.frame(0.0).clone().into_raw()).collect();
+        let far = |a: &[u8], b: &[u8]| {
+            assert_eq!(a.len(), b.len());
+            let off = || a.iter().zip(b).map(|(a, b)| a.abs_diff(*b));
+            (off().filter(|d| *d > 0).count(), off().max().unwrap_or(0))
+        };
+        let anyway = here[1..].iter().map(|p| far(p, &here[0])).fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.show_on_thread(move |p| {
+            let rows: Vec<u8> = p.pixels.chunks(p.stride).take(p.height).flat_map(|r| &r[..p.width * 4]).copied().collect();
+            tx.send((p.number, p.taken.map(|t| (t.seq, t.tsc)), rows)).expect("the test waits");
+        }).expect("a thread");
+        for _ in 0..3 {
+            s.frame(0.0);
+        }
+        println!("{} gpu={:?}", s.timing(), s.shower.as_ref().and_then(Shower::gpu_ms));
+        drop(s);
+        let there: Vec<_> = rx.iter().collect();
+        assert_eq!(there.iter().map(|p| (p.0, p.1)).collect::<Vec<_>>(), [1, 2, 3].map(|n| (n, Some((1, 7)))));
+        for (n, _, p) in &there {
+            let off = here.iter().map(|h| far(p, h)).min().expect("some");
+            println!("picture {n}: {off:?} values differ and by how much, {anyway:?} between two others");
+            assert!(off.0 <= anyway.0 * 2 && off.1 <= anyway.1.saturating_mul(2), "picture {n}");
+        }
     }
 
     /// The GPU draws while the CPU prepares the next frame: after a long pause the frame before is

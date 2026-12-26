@@ -2131,6 +2131,27 @@ impl Renderer {
         img
     }
 
+    /// [`Self::render_play`] with the picture going to `shower`. `false` when its thread is gone.
+    pub(crate) fn render_play_shown(&mut self, frame: &PlayFrame, overlays: &mut [&mut dyn OverlayPass], width: u32, height: u32, render_scale: f32, shower: &crate::show::Shower) -> bool {
+        steps::at(Step::Target);
+        let out = self.out_texture(width, height);
+        let view = out.create_view(&Default::default());
+        let copy = self.play_copy(&out, width, height);
+        self.play_copy = Some(copy.clone());
+        self.render_play(frame, overlays, &PlayTarget { view: &view, format: OUT, width, height, render_scale });
+        let submitted = std::time::Instant::now();
+        let read = copy.start(self.play_index.take().expect("submitted"));
+        steps::at(Step::Wait);
+        let late = self.late_look.as_ref().filter(|l| l.view.is_some()).map(|l| (l.records(), l.frame()));
+        let given = shower.give(crate::show::Coming { buf: read.buf, mapped: read.rx.into_inner().expect("readback"), submitted, size: [width, height], stride: read.bpr, late });
+        self.last_readback_ms = (submitted.elapsed().as_secs_f32() * 1000.0, 0.0);
+        steps::at(Step::Times);
+        if let Some(t) = self.gpu_timer.as_ref().and_then(|gt| gt.read(&self.device)) {
+            self.last_gpu_times = Some(t);
+        }
+        given
+    }
+
     /// Resolve this frame's dynamic draws to GPU geometry: meshes kept for [`KEPT_FROM`]
     /// consecutive frames get their own buffers (keyed by `Arc` pointer, held
     /// by a `Weak` so the address can never be reused while cached); new
