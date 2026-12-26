@@ -2,11 +2,12 @@
   "id": "swell",
   "name": "Swell: barrels to surf, a reef to dive",
   "category": "gameplay",
-  "summary": "A breaking wave solved from the equations of water (boundary element tank), baked into a table and peeled along a reef: lip, tube, bore. Lit through the water, with foam the wave stretches, spray, a TerrainForge bay, board physics on the wave's own flow, RockForge sea stacks, dolphins in the wall, pelicans over the crest, and a finished cast surfer who paddles in, pops up, leads every turn with eyes and shoulders, draws a hand along the tube, tires, is held under, swims back and climbs on. Under it a reef to dive: water that dims and colours light, light nets and shafts, RockForge rocks and corals, sea plants that give way, a scuba diver on Instinct's strokes, a harpoon on a line flown by Sisko, great whites, grey reef sharks and great hammerheads that think with Eris, dolphins that help, eels in their holes, a giant kelp cove with otters, rockfish and salmon, diving cormorants, a wreck, and treasure to find with a metal detector.",
+  "summary": "A breaking wave solved from the equations of water (boundary element tank), baked into a table and peeled along a reef: lip, tube, bore. Lit through the water, with foam the wave stretches, spray, a TerrainForge bay, board physics on the wave's own flow, RockForge sea stacks, dolphins in the wall, pelicans over the crest, and a finished cast surfer who paddles in, pops up, leads every turn with eyes and shoulders, draws a hand along the tube, tires, is held under, swims back and climbs on. Under it a reef to dive: water that dims and colours light, light nets and shafts, RockForge rocks and corals, sea plants that give way, a scuba diver on Instinct's strokes, a harpoon on a line flown by Sisko, great whites, grey reef sharks and great hammerheads that think with Eris, dolphins that help, eels in their holes, a giant kelp cove with otters, rockfish and salmon, diving cormorants, a wreck, and treasure to find with a metal detector. The same wave lies on Neptune's sea at Fernbank's surf beach.",
   "status": "experimental",
   "crate": "foreplay-swell",
   "paths": [
-    "crates/foreplay-swell"
+    "crates/foreplay-swell",
+    "crates/foreplay-showcase/src/breaker.rs"
   ],
   "entry": [
     "Tank",
@@ -25,7 +26,7 @@
     "dive::harpoon::Harpoon",
     "dive::finds::Finds"
   ],
-  "used_by": [],
+  "used_by": ["suprasurfer-island"],
   "controls": {
     "Up / Down": "climb or drop down the face; spin in the air; Up swims to the surface",
     "Right / Left": "faster, or slow down into the tube",

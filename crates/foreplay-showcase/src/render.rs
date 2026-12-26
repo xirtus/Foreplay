@@ -2392,6 +2392,8 @@ impl Renderer {
         out_view: &wgpu::TextureView,
         out_format: wgpu::TextureFormat,
     ) -> wgpu::CommandEncoder {
+        let (eye, wave_over) = self.sea.eye(view.eye, view.time);
+        let view = &View { eye, target: view.target + eye - view.eye, ..view.clone() };
         let prof = live && std::env::var("PLAY_PROFILE").is_ok();
         let tp = std::time::Instant::now();
         let t = self.targets(iw, ih);
@@ -2576,7 +2578,7 @@ impl Renderer {
             tunnel: this.tunnel,
             tunnel2: [this.tunnel2[0], this.tunnel2[1], this.tunnel2[2], 2.0 * r / SHADOW_SIZE as f32],
             dome0: this.domes[0],
-            dome1: this.domes[1],
+            dome1: [this.domes[1][0], this.domes[1][1], this.domes[1][2], wave_over],
             extent: [EXT_X, EXT_Z, CELL, if this.grass.is_some() { 1.0 } else { 0.0 }],
             grade: [1.2, 1.1, 0.5, env.bend],
             shadow_near: shadow_near.to_cols_array_2d(),

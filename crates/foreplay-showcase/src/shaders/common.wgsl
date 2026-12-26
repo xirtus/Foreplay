@@ -12,7 +12,7 @@ struct Globals {
     tunnel: vec4f,      // center x, center z, rx, rz
     tunnel2: vec4f,     // axis y, radius, dome radius, shadow texel (m)
     dome0: vec4f,
-    dome1: vec4f,
+    dome1: vec4f,       // and w: metres of a breaking wave over an eye that is above the still sea
     extent: vec4f,      // EXT_X, EXT_Z, CELL, nx
     grade: vec4f,       // x saturation, y contrast, z warmth, w how far a wide view is bent
     shadow_near: mat4x4f, // near shadow cascade (layer 1)

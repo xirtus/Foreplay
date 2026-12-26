@@ -302,17 +302,35 @@ fn fs_breaker(i: BOut) -> @location(0) vec4f {
     let behind = select(1e5, distance(world_from_screen(uv, zb), i.world), zb > 1e-7);
     let b = wave_body(h, i.world, bent, min(behind, 16.0), select(9, 22, far < 90.0), dither, sun_c);
     var beyond = vec3f(0.0);
+    // more water than was looked through
+    let deep = THROWS / (TAKES + THROWS) * 1.6 * (sun_c * wave_phase(dot(bent, sun)) * 0.55 + sky_over() * 0.35);
     if (b.outside) {
-        // right through the wall: what stands behind it, or the sky
+        // right through the wall: what stands behind it, or the sky. Out of the water light bends
+        // away, and met too flat the far skin lets none through at all
+        let q = i.world + bent * b.far;
+        let e = 0.22;
+        let o = light_at(h, q).x;
+        var skin_n = vec3f(light_at(h, q + vec3f(e, 0.0, 0.0)).x, light_at(h, q + vec3f(0.0, e, 0.0)).x, light_at(h, q + vec3f(0.0, 0.0, e)).x) - o;
+        skin_n = normalize(skin_n + bent * 1e-3);
+        let ci = clamp(dot(bent, skin_n), 0.0, 1.0);
+        let k = 1.0 - 1.777 * (1.0 - ci * ci);
+        let co = sqrt(max(k, 0.0));
+        let out_way = normalize(bent * 1.333 + skin_n * (co - 1.333 * ci));
+        // ripples on both skins blur where that begins
+        let passes = (1.0 - pow(1.0 - co, 5.0)) * smoothstep(-0.25, 0.35, k);
         let there = world_from_screen(uv, max(zb, 1e-7));
         if (zb > 1e-7 && there.y > 0.0) { beyond = textureSampleLevel(t_scene, s_clamp, uv, 0.0).rgb; }
-        else if (bent.y < 0.0) { beyond = THROWS * 9.0 * (sun_c * 0.5 + sky_over() * 0.35) + sky_reflect(normalize(vec3f(bent.x, 0.1 - bent.y, bent.z))) * 0.12; }
-        else { beyond = sky_reflect(normalize(vec3f(bent.x, abs(bent.y) + 0.03, bent.z))); }
+        else {
+            // the sea behind the wave: a mirror of the sky where it is met flat, deep water where steep
+            let sky = sky_reflect(normalize(vec3f(out_way.x, abs(out_way.y) + 0.03, out_way.z)));
+            let glance = 0.02 + 0.98 * pow(1.0 - max(-out_way.y, 0.0), 5.0);
+            beyond = mix(THROWS * 9.0 * (sun_c * 0.5 + sky_over() * 0.35), sky, glance);
+        }
+        beyond = mix(deep, beyond, passes);
     } else if (behind < 16.0) {
         beyond = textureSampleLevel(t_scene, s_clamp, uv, 0.0).rgb * BED_EXIT;
     } else {
-        // more water than was looked through
-        beyond = THROWS / (TAKES + THROWS) * 1.6 * (sun_c * wave_phase(dot(bent, sun)) * 0.55 + sky_over() * 0.35);
+        beyond = deep;
     }
     var col = (b.c + min(beyond, vec3f(3.0)) * b.left) * (1.0 - fr);
     col += mirrored(h, i.world + n0 * 0.05, reflect(way, n), dither, sun_c) * fr;

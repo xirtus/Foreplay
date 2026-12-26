@@ -529,6 +529,18 @@ impl SeaSurface {
         sea
     }
 
+    /// Where an eye at `p` is put so that the skin of the breaking wave does not cut through the
+    /// lens, and metres of the wave over it (0 in the air).
+    pub fn eye(&self, p: Vec3, t: f32) -> (Vec3, f32) {
+        const CLEAR: f32 = 0.3;
+        let (s, l) = self.set.local(p.x, p.z);
+        match self.breaker.to_skin(&self.set, s, l, p.y, t) {
+            Some(up) if up > 0.0 && p.y > 0.0 => (p - Vec3::Y * (CLEAR - up).max(0.0), up.max(CLEAR)),
+            Some(up) if up <= 0.0 => (p + Vec3::Y * (CLEAR + up).max(0.0), 0.0),
+            _ => (p, 0.0),
+        }
+    }
+
     /// A sea of height `sea` at `xz` with the curl laid over it, and how broken it is if there is any there.
     fn curled(&self, xz: Vec2, t: f32, sea: f32) -> (f32, Option<f32>) {
         let (s, l) = self.set.local(xz.x, xz.y);

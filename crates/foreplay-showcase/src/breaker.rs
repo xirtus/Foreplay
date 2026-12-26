@@ -137,6 +137,43 @@ impl Breaker {
         None
     }
 
+    /// From a point `y` high at (`s` out, `l` along) to the wave's skin: metres up to it from
+    /// inside the water, or less than nothing, metres down to it, from the air (the tube too).
+    /// `None` where there is no wave.
+    pub fn to_skin(&self, set: &SurfSet, s: f32, l: f32, y: f32, t: f32) -> Option<f32> {
+        if l.abs() > set.params.half_extent || s > set.params.break_s + 60.0 {
+            return None;
+        }
+        let first = (set.tables().1 * t / std::f32::consts::TAU).ceil();
+        for j in 0..CRESTS {
+            let n = first + j as f32;
+            let out = Self::crest_at(set, n, t);
+            let c = self.section(set, l, n, out, t);
+            let (x, y) = ((out - s) / c.kz, y / c.ky);
+            if c.here * edges(x) < 0.5 {
+                continue;
+            }
+            // under water where the skin is met an odd number of times on the way up
+            let (mut met, mut near, mut under) = (0, f32::MAX, f32::MAX);
+            let mut a = self.wave.sheet.at(c.age, 0.0);
+            for r in 1..RUNGS {
+                let b = self.wave.sheet.at(c.age, r as f32);
+                if (a.x <= x) != (b.x <= x) {
+                    let up = lerp(a.y, b.y, (x - a.x) / (b.x - a.x)) - y;
+                    if up > 0.0 {
+                        met += 1;
+                        near = near.min(up);
+                    } else {
+                        under = under.min(-up);
+                    }
+                }
+                a = b;
+            }
+            return if met % 2 == 1 { Some(near * c.ky) } else { (under < f32::MAX).then_some(-under * c.ky) };
+        }
+        None
+    }
+
     /// Where the lip is coming down at time `t`: metres out and along the beach, and which way
     /// along it the curl runs (1 or -1). Biggest wave first.
     pub fn curls(&self, set: &SurfSet, t: f32) -> Vec<(f32, f32, f32)> {
@@ -244,6 +281,12 @@ mod tests {
                 }
             }
         }
+        // in the tube there is air, in the wall behind it water, and over the lip air again
+        let (out, along, way) = (0..60).find_map(|k| sea.breaker.curls(&sea.set, k as f32 * 0.5).first().map(|c| (c.0, c.1, c.2, k))).map(|c| ((c.0, c.3 as f32 * 0.5), c.1, c.2)).unwrap();
+        let wet = |s: f32, y: f32| sea.breaker.to_skin(&sea.set, out.0 + s, along - way * 1.0, y, out.1).unwrap_or(0.0);
+        let column: Vec<bool> = (0..60).map(|k| wet(-1.0, -0.4 + k as f32 * 0.08) > 0.0).collect();
+        assert!(column[0] && !column[59], "{column:?}");
+        assert!((0..40).all(|k| wet(0.2 + k as f32 * 0.05, 0.1) > 0.0), "no water in the wall");
         for k in 0..100 {
             curls += usize::from(!sea.breaker.curls(&sea.set, k as f32 * 0.5).is_empty());
         }

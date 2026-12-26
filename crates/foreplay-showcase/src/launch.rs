@@ -285,6 +285,8 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         if o.film_frames > 0 {
             let start = view.time;
             let mut view = view;
+            // FP_FILM_FROM=1.2 begins so many seconds later
+            let start = start + std::env::var("FP_FILM_FROM").ok().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
             for k in 0..o.film_frames {
                 view.time = start + k as f32 / 24.0;
                 let path = dir.join(format!("{}-{k:04}.png", view.name));
