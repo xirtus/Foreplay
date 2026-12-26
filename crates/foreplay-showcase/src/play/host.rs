@@ -634,6 +634,43 @@ mod tests {
         assert!(other <= anyway * 2 + shots[0].len() / 500, "{other} {anyway}");
     }
 
+    /// Far people and things with fewer triangles give the same picture as whole ones.
+    /// `FP_SHOTS=dir` keeps the pictures, `FP_AT` is another place than the harbour.
+    /// `cargo test -p foreplay-showcase --release far_things -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "builds the island and needs a Vulkan adapter"]
+    fn far_things_look_the_same() {
+        let at = std::env::var("FP_AT").unwrap_or_else(|_| "harbor".into());
+        let args: Vec<String> = ["--spawn", &at, "--width", "960", "--height", "540", "--fixed-res"].iter().map(|s| s.to_string()).collect();
+        let mut s = HostSession::new(&args).expect("session");
+        for _ in 0..12 {
+            s.frame(1.0 / 60.0);
+        }
+        // the lists come from a thread of their own
+        for _ in 0..100 {
+            s.frame(0.0);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let mut shots = Vec::new();
+        let mut tris = Vec::new();
+        for on in [true, false, true] {
+            s.renderer.far = on;
+            for _ in 0..5 {
+                s.frame(0.0);
+            }
+            let img = s.frame(0.0).clone();
+            tris.push(s.renderer.far_tris());
+            if let Some(dir) = std::env::var_os("FP_SHOTS") {
+                img.save(std::path::Path::new(&dir).join(format!("far-{at}-{}-{on}.png", shots.len()))).expect("a picture");
+            }
+            shots.push(img.into_raw());
+        }
+        let off = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(a, b)| a.abs_diff(**b) > 24).count() as f32 / a.len() as f32;
+        let (other, anyway) = (off(&shots[0], &shots[1]), off(&shots[0], &shots[2]));
+        println!("{at}: {} triangles that move, whole {}; {other:.5} of the picture differs, {anyway:.5} between two others", tris[0], tris[1]);
+        assert!(tris[0] * 2 < tris[1] && other <= anyway + 0.002, "{tris:?} {other} {anyway}");
+    }
+
     /// The GPU draws while the CPU prepares the next frame: after a long pause the frame before is
     /// done and nothing waits. `cargo test -p foreplay-showcase --release after_a_pause -- --ignored --nocapture`.
     #[test]

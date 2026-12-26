@@ -735,6 +735,8 @@ pub struct Renderer {
     pub late_look: Option<crate::late_look::LateLook>,
     skinner: crate::gpu_skin::GpuSkinner,
     mover: crate::gpu_move::Mover,
+    /// Far things are drawn with fewer triangles ([`crate::far`]).
+    pub(crate) far: bool,
     /// GPU timestamps between passes (`FP_GPU_TIMES=1`).
     gpu_timer: Option<crate::gpu_timer::GpuTimer>,
     /// The picture handed out last had taken its mouse sample before the wait for it began.
@@ -1726,6 +1728,7 @@ impl Renderer {
             late_look: None,
             skinner: crate::gpu_skin::GpuSkinner::new(&device),
             mover: crate::gpu_move::Mover::new(&device),
+            far: crate::far::on(),
             gpu_timer: crate::gpu_timer::GpuTimer::new(&device, &queue),
             late_early: false,
             readback_early: false,
@@ -2078,7 +2081,7 @@ impl Renderer {
         let iw = ((target.width as f32 * scale).round() as u32).max(16);
         let ih = ((target.height as f32 * scale).round() as u32).max(16);
         steps::at(Step::Prepare);
-        let sight = crate::far::Sight::new(frame.view.eye, frame.view.fov_deg, ih);
+        let sight = self.far.then(|| crate::far::Sight::new(frame.view.eye, frame.view.fov_deg, ih));
         let draws = self.prepare_dyn(&frame.draws, &frame.textured, sight);
         self.trample.clone_from(&frame.trample);
         self.env = frame.env;
@@ -2367,9 +2370,20 @@ impl Renderer {
         c.items.len() as u32
     }
 
+    /// The triangles of everything that moves, where `cell` metres do not show.
+    fn dyn_tris(&self, cell: f32) -> u64 {
+        self.dyn_cache.items.iter().map(|it| u64::from(self.dyn_cache.corners(it, cell)) / 3).sum()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn far_tris(&self) -> u64 {
+        self.dyn_tris(0.0)
+    }
+
     /// Draw the prepared dynamic meshes whose bounds pass `keep`. `cell`: what is smaller does not
     /// show here even close by (a shadow map's texel), in metres.
     fn draw_dyn(&self, rp: &mut wgpu::RenderPass, cell: f32, keep: impl Fn(&DynItem) -> bool) {
+        let cell = if self.far { cell } else { 0.0 };
         let c = &self.dyn_cache;
         let Some((inst, _)) = &c.inst else { return };
         if c.items.is_empty() {
@@ -2944,7 +2958,7 @@ impl Renderer {
                 for b in &inst_bufs { if b.2 + b.4 > 0 { eprintln!("[count] {} {} step {} seen {} shadow {} tris {}", view.name, this.sets[b.0].name, this.sets[b.0].step[0], b.2, b.4, set_tris(b.0)); } }
                 for b in &near_bufs { eprintln!("[count] {} {} step {} near {} tris {}", view.name, this.sets[b.0].name, this.sets[b.0].step[0], b.2, set_tris(b.0)); }
             }
-            let dyn_tris = |cell: f32| this.dyn_cache.items.iter().map(|it| u64::from(this.dyn_cache.corners(it, cell)) / 3).sum::<u64>();
+            let dyn_tris = |cell: f32| if this.far { this.dyn_tris(cell) } else { this.dyn_tris(0.0) };
             [
                 inst_bufs.iter().map(|b| b.2 as u64 * set_tris(b.0)).sum::<u64>() + dyn_tris(0.0),
                 inst_bufs.iter().map(|b| b.4 as u64 * set_tris(b.0)).sum::<u64>() + dyn_tris(r / SHADOW_SIZE as f32),

@@ -48,6 +48,11 @@ pub(crate) struct Far {
     coming: Option<Arc<std::sync::Mutex<Receiver<Vec<Made>>>>>,
 }
 
+/// Whether far things get fewer triangles.
+pub(crate) fn on() -> bool {
+    std::env::var("FP_FAR").map_or(true, |v| v != "0")
+}
+
 /// How far away a vertex may be moved where nobody can see it.
 #[derive(Clone, Copy)]
 pub(crate) struct Sight {
@@ -57,9 +62,8 @@ pub(crate) struct Sight {
 }
 
 impl Sight {
-    pub fn new(eye: Vec3, fov_deg: f32, height: u32) -> Option<Self> {
-        static ON: OnceLock<bool> = OnceLock::new();
-        ON.get_or_init(|| std::env::var("FP_FAR").map_or(true, |v| v != "0")).then(|| Self { eye, pixel: 2.0 * (fov_deg.to_radians() * 0.5).tan() / height.max(1) as f32 })
+    pub fn new(eye: Vec3, fov_deg: f32, height: u32) -> Self {
+        Self { eye, pixel: 2.0 * (fov_deg.to_radians() * 0.5).tan() / height.max(1) as f32 }
     }
 
     /// The widest cell for something at `pos`, in metres.
