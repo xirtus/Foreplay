@@ -278,7 +278,10 @@ pub static GREEN_JACK: Plan = {
                 ..SOFT
             },
         ],
-        dress: BARE,
+        dress: Dress {
+            skull: Some(&GREEN_JACK_SKULL),
+            ..BARE
+        },
         finlets: None,
         paint: green_jack,
         inside: Inside {
@@ -292,6 +295,21 @@ pub static GREEN_JACK: Plan = {
             ..RUNNER
         },
     }
+};
+
+static GREEN_JACK_SKULL: Skull = Skull {
+    lips: [0.0050, 0.0055],
+    plate: &[
+        [0.018, -0.0065, 0.0036],
+        [0.046, -0.0215, 0.0070],
+        [0.068, -0.0350, 0.0098],
+        [0.082, -0.0450, 0.0112],
+    ],
+    ring: (1.34, vec3(0.16, 0.15, 0.09)),
+    spines: &[],
+    edges: [1.0, 1.0],
+    soft: 0.25,
+    rays: 0.0,
 };
 
 fn green_jack(s: &Spot) -> Coat {
@@ -708,7 +726,7 @@ pub static BALLOONFISH: Plan = {
         ridge: line![AT; [0.300, 0.040], [0.306, 0.020], [0.306, 0.000], [0.302, -0.020]],
         crisp: 0.25,
         eye: Eye {
-            kind: AnimalEye::ReefGold,
+            kind: AnimalEye::Porcupine,
             at: AT.at(0.145, 0.034),
             open: 0.0430,
             bulge: 0.30,
@@ -776,6 +794,7 @@ pub static BALLOONFISH: Plan = {
             },
         ],
         dress: Dress {
+            skull: Some(&BALLOONFISH_SKULL),
             quills: Some(Quills {
                 many: 170,
                 long: 0.040,
@@ -808,6 +827,16 @@ pub static BALLOONFISH: Plan = {
             ..ROWER
         },
     }
+};
+
+static BALLOONFISH_SKULL: Skull = Skull {
+    lips: [0.0150, 0.0140],
+    plate: &[],
+    ring: (1.2, vec3(0.36, 0.31, 0.12)),
+    spines: &[],
+    edges: [1.0, 1.0],
+    soft: 1.0,
+    rays: 0.0,
 };
 
 fn lemon(v: f32, ray: f32) -> Film {

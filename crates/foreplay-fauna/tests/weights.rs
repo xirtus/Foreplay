@@ -76,6 +76,10 @@ const ANIMALS: &[Row] = &[
     // Animal Diversity Web: 15 to 35.
     Row { of: Plan::gazelle, real: [15.0, 35.0], share: RIGHT },
     Row { of: Plan::wildebeest, real: [180.0, 260.0], share: RIGHT },
+    // Larramendi 2016: bulls of 304 to 336 cm have 5200 to 6900.
+    Row { of: Plan::elephant, real: [5200.0, 6900.0], share: RIGHT },
+    // Bulls have a ton and a half on average, the heaviest over two and a half.
+    Row { of: Plan::hippo, real: [1400.0, 2600.0], share: RIGHT },
     // Yukon harvest study: 12.2 and 11.0.
     Row { of: Plan::lynx, real: [10.0, 16.5], share: [0.84, 1.40] },
     // Animal Diversity Web: 4 to 15.

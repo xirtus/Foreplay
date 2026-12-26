@@ -2575,12 +2575,13 @@
     "id": "outdoor-games",
     "name": "Soccer, hacky sack, ice hockey and roller hockey among friends",
     "category": "world",
-    "summary": "Friends who play soccer on a mown pitch, hacky sack on the harbour hockey on an ice rink with boards and roller hockey on an asphalt court, by themselves and with the player: E joins and leaves, walking runs or skates with the ball, fire passes or shoots. The balls and the puck move by physics alone, feet and blades by Instinct. The land is levelled for them, and skates are laced for the player.",
+    "summary": "Friends who play soccer on a mown pitch, hacky sack on the harbour, two ice hockey teams in their own kits with goalies on a rink with boards, and roller hockey on an asphalt court, by themselves and with the player: E joins and leaves, walking runs or skates with the ball, fire passes or shoots. The balls and the puck move by physics alone, feet and blades by Instinct. The land is levelled for them, and skates are laced for the player, who joins one of the hockey teams.",
     "status": "experimental",
     "crate": "foreplay-showcase",
     "paths": [
       "crates/foreplay-showcase/src/play/pitch.rs",
       "crates/foreplay-showcase/src/play/sports.rs",
+      "crates/foreplay-showcase/src/play/hockey_kit.rs",
       "crates/foreplay-showcase/src/grounds.rs",
       "crates/foreplay-showcase/src/rink.rs"
     ],

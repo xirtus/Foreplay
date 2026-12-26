@@ -54,36 +54,35 @@ impl Moguls {
     /// Skiing them: hips down the fall line `home` (from [`Self::line`]), skis from side to side, one turn
     /// a row, at about `fast` m/s. `early` turns before the bump (radians of the beat). Whoever gets too
     /// fast for that keeps the skis across the hill until they have it back.
+    ///
+    /// The numbers were searched for in some five thousand runs: one turn a row, the wished speed, knees that
+    /// take the bumps, and legs that lean into a turn before the skis come round, as they do on film. There they
+    /// are a third of a turn ahead, here a sixth.
     #[must_use]
     pub fn ride(&self, s: &Skier, home: f32, fast: f32, early: f32) -> Wish {
         let half = 0.5 * self.wide;
-        let back =
-            -1.5 * s.velocity.x.atan2(s.velocity.z) - 0.25 * (s.at.x - home).clamp(-2.0, 2.0);
-        let odd = if ((home / half).floor() as i32).rem_euclid(2) == 0 {
-            0.0
-        } else {
-            std::f32::consts::PI
-        };
-        let beat = (std::f32::consts::PI * s.at.z / self.long + early + odd).sin();
+        let odd = if ((home / half).floor() as i32).rem_euclid(2) == 0 { 0.0 } else { std::f32::consts::PI };
+        let beat = std::f32::consts::PI * s.at.z / self.long + early + odd - 0.95;
         let over = s.speed() - fast;
-        if over > 2.5 {
+        if over > 4.0 {
             let away = home - s.at.x;
             let side = if away.abs() > 1.0 {
                 away.signum()
             } else if s.yaw.abs() > 0.1 {
                 s.yaw.signum()
             } else {
-                beat.signum()
+                beat.sin().signum()
             };
-            return Wish {
-                turn: side,
-                brake: 1.0,
-                ..Wish::default()
-            };
+            return Wish { turn: side, brake: 1.0, ..Wish::default() };
         }
+        // Quickly from one side to the other, and a while on each.
+        let sways = |x: f32| (1.98 * x.sin()).tanh() / 1.98_f32.tanh();
+        let back = -0.62 * s.velocity.x.atan2(s.velocity.z) - 0.14 * (s.at.x - home).clamp(-2.0, 2.0);
         Wish {
-            turn: beat + back,
-            brake: (over * 0.3).clamp(0.0, 1.0),
+            turn: 1.485 * sways(beat) + back,
+            brake: 0.68,
+            // The further across, the more they scrape: that is what holds their speed.
+            skid: Some((0.746 + 0.287 * over).clamp(0.1, 1.25) * sways(beat - 0.19)),
             ..Wish::default()
         }
     }
