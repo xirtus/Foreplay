@@ -10,6 +10,7 @@ pub mod cave;
 mod cull;
 mod draw_aside;
 pub mod cliff;
+pub mod clinic;
 pub mod falls_fx;
 pub mod gpu_skin;
 pub mod gpu_timer;

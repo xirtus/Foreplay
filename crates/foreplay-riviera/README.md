@@ -14,6 +14,7 @@ one stuff, that come apart like any landmark.
 | `riviera.hall` | a round hall all of glass where tunnels meet: dome or drum, glass floor, necks cut to the curve, rings of light, benches | roof, radius, three tunnels |
 | `riviera.tube` | glass rings with light at their root, steel frames, benches, collar, cradle and pillar of a glass tunnel | part, size |
 | `riviera.sea_door` | the way down to it: a house of timber and steel over a stair, and a vaulted passage | part, long, low |
+| `riviera.hospital` | a small hospital to walk into: waiting room, doctor's room, ward with six beds, operating theatre, staff room, porch; `hospital::spots()` lists every seat, bed and way, `hospital::blocks()` what nobody walks through | forecourt, footing |
 
 `kinds::stock(&mut shelf)` puts them on the shelf. `Grown::native` holds a `Fountain` with its `BuildingModel`, the
 still water, and the lines along which water falls. `bake::bake` turns a model into one mesh with the light that corners

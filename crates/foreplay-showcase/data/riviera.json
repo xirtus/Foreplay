@@ -20,6 +20,7 @@
   "town.church": { "seed": 1, "pick": { "kind": "riviera.church" } },
   "lookout": { "seed": 1, "pick": { "kind": "riviera.lookout" } },
   "mast": { "seed": 1, "pick": { "kind": "riviera.spire" } },
+  "harbour.hospital": { "seed": 1, "pick": { "kind": "riviera.hospital" } },
   "cliff.door": { "seed": 1, "pick": { "kind": "riviera.bunker" } },
   "white.terrace": { "seed": 1, "pick": { "kind": "riviera.terrace" } },
   "white.wall": { "seed": 1, "pick": { "kind": "riviera.pathwall" } },

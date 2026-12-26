@@ -490,7 +490,7 @@ fn a_player_climbs_the_escarpment_from_foot_to_lip() {
     let ends: Vec<usize> = (0..shelves.len()).filter(|i| column(&shelves[*i]).is_some_and(|c| shelves[*i].stand().y > c.h_top - 1.2)).collect();
     let mut next = ways_up(&shelves, &ends, &[]);
     let mut bad = Vec::new();
-    let feet: Vec<usize> = (0..shelves.len()).filter(|i| column(&shelves[*i]).is_some_and(|c| shelves[*i].stand().y < c.h_bot + 1.0 && c.h_top - c.h_bot > 15.0)).collect();
+    let feet: Vec<usize> = (0..shelves.len()).filter(|i| column(&shelves[*i]).is_some_and(|c| shelves[*i].stand().y < c.foot() + 1.4 && c.h_top - c.h_bot > 15.0)).collect();
     let ways = feet.iter().filter(|i| next[**i].is_some()).count();
     eprintln!("{} shelves, {} at the lip, {ways} of {} at the foot lead up", shelves.len(), ends.len(), feet.len());
     assert!(ways >= 8, "{ways} of {}", feet.len());

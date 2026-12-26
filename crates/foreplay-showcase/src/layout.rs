@@ -250,6 +250,8 @@ pub struct Layout {
     pub court: Option<crate::grounds::Field>,
     /// The line round the coast (`railway.rs`); only Trail Island has one.
     pub railway: Option<std::sync::Arc<crate::railway::Railway>>,
+    /// The small hospital of the harbour town.
+    pub clinic: Option<crate::clinic::Clinic>,
 }
 
 /// A shallow river crossing: one reach where the bed rises to a gravel bar
@@ -425,8 +427,13 @@ fn base_height(x: f32, z: f32) -> f32 {
     }
 
     // escarpment: plateau north of the cliff line
-    let zc = cliff_z(x) + (ridged(Vec2::new(x * 0.04, 1.0), 3, 13) - 0.5) * 10.0;
     let w = cliff_halfwidth(x);
+    // spurs and gullies: down a sheer face they run straight, on the long slopes at both ends
+    // they wander and branch
+    let long = smoothstep(3.5, 22.0, w);
+    let spurs = |p: Vec2| (ridged(p, 3, 13) - 0.5) * 10.0;
+    let wander = Vec2::new(x + fbm(Vec2::new(x, z) * 0.021, 3, 15) * 26.0, z);
+    let zc = cliff_z(x) + lerp(spurs(Vec2::new(x * 0.04, 1.0)), spurs(Vec2::new(wander.x * 0.034, 1.0 + z * 0.017)) * 1.7, long);
     let q = smoothstep(w, -w, z - zc);
     if q > 0.0 && s > -0.02 {
         let ph = plateau_height(x, z, s).max(land);
@@ -627,6 +634,7 @@ impl Layout {
             rink: None,
             court: None,
             railway: None,
+            clinic: None,
         };
         lay.carve_lake_falls_river();
         lay.build_town();
@@ -645,6 +653,7 @@ impl Layout {
             cas.finish(&|x, z| lay.h(x, z));
             lay.cascade = cas;
         }
+        lay.clinic = crate::clinic::Clinic::form(&mut lay);
         lay.cliff = crate::cliff::Cliff::build(&lay);
         lay
     }

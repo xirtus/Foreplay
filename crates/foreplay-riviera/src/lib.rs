@@ -18,6 +18,7 @@ pub mod chapel;
 pub mod church;
 pub mod fountain;
 pub mod hall;
+pub mod hospital;
 pub mod house;
 pub mod jetty;
 pub mod kinds;

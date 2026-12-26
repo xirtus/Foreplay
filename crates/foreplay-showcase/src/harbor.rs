@@ -289,6 +289,10 @@ fn build_inner(lay: &Layout) -> (Content, Stats) {
     let h = Harbour::new(lay);
     let light = lighthouse_site(lay, &h);
     occ.push((light, 14.0));
+    if let Some(c) = &lay.clinic {
+        crate::riviera::place_kept(&mut b.m, &mut b.g, "harbour.hospital", c.at, c.yaw);
+        occ.extend(c.lot());
+    }
     h.quay(&mut b, lay);
     h.piers(&mut b, lay, &mut occ);
     h.piazza(&mut b, lay, &mut occ);
