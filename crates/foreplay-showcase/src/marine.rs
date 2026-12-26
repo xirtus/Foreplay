@@ -1,13 +1,9 @@
 //! Marine content for Fernbank Island.
 //!
-//! * The underwater glass tunnel ring: a smooth 54-segment acrylic vault over a
-//!   polished dark-stone tile walkway, instanced 2.5 m bench / plinth modules
-//!   along both walls (cyan under-glow, LED slots, warm spots), slim bevelled
-//!   gunmetal arch frames with a cyan LED line every 5 m, a gunmetal keel
-//!   underneath and cradles anchored in the sea-floor trench.
-//! * Two geodesic observation domes with slim strut frames, base ring,
-//!   seating, LED rings and airlock collars where the tube enters.
-//! * The junction hub where the spur leaves the ring, the spur itself, its
+//! * The underwater glass tunnel: a round tube of clear panes with a glass floor, glass rings with
+//!   a line of light every 5 m, and slim cradles under it. Rings, cradles, the two observation
+//!   domes and the round hall come from `foreplay-riviera` (`tube`, `hall`).
+//! * The spur ashore from the round hall, its
 //!   concrete sea-bed portal, and the concrete-and-glass shore pavilion.
 //! * Reef dressing (instanced coral, sponges, fans, anemones, kelp, starfish,
 //!   shells, rubble), fish schools, reef fish, hammerheads and eagle rays.
@@ -16,8 +12,8 @@
 //!
 //! Everything is procedural and deterministic.
 
-use std::collections::{HashMap, HashSet};
-use std::f32::consts::{PI, TAU};
+use std::collections::HashMap;
+use std::f32::consts::TAU;
 
 use bevy_math::{EulerRot, Mat4, Quat, Vec2, Vec3};
 
@@ -31,19 +27,9 @@ use crate::noise::{lerp, smoothstep};
 // ----------------------------------------------------------------------------
 
 const GRAPHITE: [f32; 3] = [0.045, 0.048, 0.052];
-const KICK: [f32; 3] = [0.03, 0.032, 0.035];
-const GUNMETAL: [f32; 3] = [0.11, 0.115, 0.125];
 const GUNMETAL_D: [f32; 3] = [0.065, 0.07, 0.075];
-const STEEL_L: [f32; 3] = [0.17, 0.18, 0.19];
 const CYAN_LED: [f32; 3] = [0.06, 1.5, 2.4];
-const RIB_LED: [f32; 3] = [0.7, 1.8, 2.3];
-const WARM_LED: [f32; 3] = [3.2, 2.1, 1.1];
 const GLASS_TINT: [f32; 3] = [0.82, 0.95, 1.0];
-const CHROME: [f32; 3] = [0.85, 0.86, 0.88];
-const CONCRETE_C: [f32; 3] = [0.52, 0.51, 0.48];
-const TEAK: [f32; 3] = [0.55, 0.37, 0.21];
-const FLOOR_STONE: [f32; 3] = [0.045, 0.048, 0.052];
-const BENCH: [f32; 3] = [0.075, 0.078, 0.085];
 
 const HUB_R: f32 = 7.5;
 
@@ -120,35 +106,6 @@ impl Strip {
             nrm.push(d * sg);
         }
         Self::new(pts, nrm, paint)
-    }
-    /// Smooth polyline; normals on the right of travel ((dy, -dx)).
-    fn poly(pts: Vec<Vec2>, paint: Paint) -> Self {
-        let n = pts.len();
-        let mut nrm = vec![Vec2::ZERO; n];
-        for i in 0..n - 1 {
-            let d = (pts[i + 1] - pts[i]).normalize_or_zero();
-            let nn = Vec2::new(d.y, -d.x);
-            nrm[i] += nn;
-            nrm[i + 1] += nn;
-        }
-        for v in &mut nrm {
-            *v = v.normalize_or_zero();
-        }
-        Self::new(pts, nrm, paint)
-    }
-    fn mirror(&self) -> Self {
-        let mut s = self.clone();
-        for p in &mut s.pts {
-            p.x = -p.x;
-        }
-        for n in &mut s.nrm {
-            n.x = -n.x;
-        }
-        s
-    }
-    fn ao(mut self, ao: &[f32]) -> Self {
-        self.ao = ao.to_vec();
-        self
     }
 }
 
@@ -227,31 +184,6 @@ fn sweep(m: &mut Mesh, fr: &[Frame], st: &Strip, keep: Option<&dyn Fn(Vec3) -> b
     }
 }
 
-fn lathe_frames(center: Vec3, axis: Vec3, refv: Vec3, a0: f32, a1: f32, n: usize, r_uv: f32) -> Vec<Frame> {
-    let side = refv.cross(axis);
-    (0..=n)
-        .map(|i| {
-            let a = (a0 + (a1 - a0) * i as f32 / n as f32).to_radians();
-            let s = refv * a.cos() + side * a.sin();
-            Frame { p: center, t: axis.cross(s), s, u: axis, d: a * r_uv }
-        })
-        .collect()
-}
-
-/// Revolve strips (x = radius, y = along axis) around `axis`.
-#[allow(clippy::too_many_arguments)]
-fn lathe(m: &mut Mesh, center: Vec3, axis: Vec3, refv: Vec3, a0: f32, a1: f32, n: usize, strips: &[Strip], keep: Option<&dyn Fn(Vec3) -> bool>) {
-    let r_uv = strips.first().map(|s| s.pts[0].x.abs().max(0.1)).unwrap_or(1.0);
-    let fr = lathe_frames(center, axis, refv, a0, a1, n, r_uv);
-    for s in strips {
-        sweep(m, &fr, s, keep);
-    }
-}
-
-fn vlathe(m: &mut Mesh, center: Vec3, n: usize, strips: &[Strip], keep: Option<&dyn Fn(Vec3) -> bool>) {
-    lathe(m, center, Vec3::Y, Vec3::X, 0.0, 360.0, n, strips, keep);
-}
-
 /// Quad oriented to face `n`.
 fn oquad(m: &mut Mesh, p: [Vec3; 4], n: Vec3, paint: &Paint) {
     let g = (p[1] - p[0]).cross(p[2] - p[0]);
@@ -269,49 +201,6 @@ fn quad_oriented(m: &mut Mesh, a: u32, b: u32, c: u32, d: u32, n: Vec3) {
     } else {
         m.quad_idx(a, d, c, b);
     }
-}
-
-/// Fan-filled polygon facing `n`.
-fn cap(m: &mut Mesh, pts: &[Vec3], n: Vec3, paint: &Paint) {
-    if pts.len() < 3 {
-        return;
-    }
-    let c = pts.iter().copied().sum::<Vec3>() / pts.len() as f32;
-    let n = n.normalize();
-    let ax = (pts[0] - c).normalize_or_zero();
-    let ay = n.cross(ax);
-    let ci = m.vertex(c, n, Vec2::ZERO, paint);
-    let ids: Vec<u32> = pts
-        .iter()
-        .map(|&p| {
-            let d = p - c;
-            m.vertex(p, n, Vec2::new(d.dot(ax), d.dot(ay)), paint)
-        })
-        .collect();
-    for i in 0..pts.len() {
-        let j = (i + 1) % pts.len();
-        let g = (pts[i] - c).cross(pts[j] - c);
-        if g.length_squared() < 1e-12 {
-            continue;
-        }
-        if g.dot(n) > 0.0 {
-            m.tri(ci, ids[i], ids[j]);
-        } else {
-            m.tri(ci, ids[j], ids[i]);
-        }
-    }
-}
-
-/// Frustum between two points.
-#[allow(clippy::too_many_arguments)]
-fn rod(m: &mut Mesh, a: Vec3, b: Vec3, r0: f32, r1: f32, segs: u32, caps: bool, paint: &Paint) {
-    let d = b - a;
-    let l = d.length();
-    if l < 1e-5 {
-        return;
-    }
-    let xf = Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Y, d / l), a);
-    m.cylinder(xf, r0, r1, l, segs, caps, paint);
 }
 
 /// Box beam from a to b (w across `side`, h along `up_hint`-ish).
@@ -333,156 +222,6 @@ fn beam(m: &mut Mesh, a: Vec3, b: Vec3, up_hint: Vec3, w: f32, h: f32, paint: &P
     let up = dir.cross(side);
     let xf = Mat4::from_cols(side.extend(0.0), up.extend(0.0), dir.extend(0.0), ((a + b) * 0.5).extend(1.0));
     m.cuboid(xf, Vec3::new(w * 0.5, h * 0.5, l * 0.5), paint);
-}
-
-/// Box with yaw frame (fz horizontal forward), centred at `c`.
-fn boxc(m: &mut Mesh, c: Vec3, fz: Vec3, half: Vec3, paint: &Paint) {
-    let fz = Vec3::new(fz.x, 0.0, fz.z).normalize();
-    let fx = Vec3::Y.cross(fz);
-    let xf = Mat4::from_cols(fx.extend(0.0), Vec3::Y.extend(0.0), fz.extend(0.0), c.extend(1.0));
-    m.cuboid(xf, half, paint);
-}
-
-/// Icosphere (unit) subdivided `f` times per edge: shared vertices + triangles.
-fn icosphere(f: usize) -> (Vec<Vec3>, Vec<[u32; 3]>) {
-    let p = (1.0 + 5.0f32.sqrt()) * 0.5;
-    let v = [
-        Vec3::new(-1.0, p, 0.0),
-        Vec3::new(1.0, p, 0.0),
-        Vec3::new(-1.0, -p, 0.0),
-        Vec3::new(1.0, -p, 0.0),
-        Vec3::new(0.0, -1.0, p),
-        Vec3::new(0.0, 1.0, p),
-        Vec3::new(0.0, -1.0, -p),
-        Vec3::new(0.0, 1.0, -p),
-        Vec3::new(p, 0.0, -1.0),
-        Vec3::new(p, 0.0, 1.0),
-        Vec3::new(-p, 0.0, -1.0),
-        Vec3::new(-p, 0.0, 1.0),
-    ];
-    let faces: [[usize; 3]; 20] = [
-        [0, 11, 5],
-        [0, 5, 1],
-        [0, 1, 7],
-        [0, 7, 10],
-        [0, 10, 11],
-        [1, 5, 9],
-        [5, 11, 4],
-        [11, 10, 2],
-        [10, 7, 6],
-        [7, 1, 8],
-        [3, 9, 4],
-        [3, 4, 2],
-        [3, 2, 6],
-        [3, 6, 8],
-        [3, 8, 9],
-        [4, 9, 5],
-        [2, 4, 11],
-        [6, 2, 10],
-        [8, 6, 7],
-        [9, 8, 1],
-    ];
-    let rot = Quat::from_rotation_arc(v[0].normalize(), Vec3::Y);
-    let mut verts: Vec<Vec3> = Vec::new();
-    let mut map: HashMap<(i32, i32, i32), u32> = HashMap::new();
-    let mut get = |q: Vec3, verts: &mut Vec<Vec3>| -> u32 {
-        let q = (rot * q).normalize();
-        let key = ((q.x * 20000.0).round() as i32, (q.y * 20000.0).round() as i32, (q.z * 20000.0).round() as i32);
-        *map.entry(key).or_insert_with(|| {
-            verts.push(q);
-            (verts.len() - 1) as u32
-        })
-    };
-    let mut tris = Vec::new();
-    for fc in faces {
-        let (a, b, c) = (v[fc[0]], v[fc[1]], v[fc[2]]);
-        let pt = |i: usize, j: usize| a + (b - a) * (i as f32 / f as f32) + (c - a) * (j as f32 / f as f32);
-        let mut id = vec![vec![0u32; f + 1]; f + 1];
-        for i in 0..=f {
-            for j in 0..=(f - i) {
-                id[i][j] = get(pt(i, j), &mut verts);
-            }
-        }
-        for i in 0..f {
-            for j in 0..(f - i) {
-                tris.push([id[i][j], id[i + 1][j], id[i][j + 1]]);
-                if i + j < f - 1 {
-                    tris.push([id[i + 1][j], id[i + 1][j + 1], id[i][j + 1]]);
-                }
-            }
-        }
-    }
-    // outward winding
-    for t in &mut tris {
-        let (a, b, c) = (verts[t[0] as usize], verts[t[1] as usize], verts[t[2] as usize]);
-        if (b - a).cross(c - a).dot(a + b + c) < 0.0 {
-            t.swap(1, 2);
-        }
-    }
-    (verts, tris)
-}
-
-/// Conforming collar flange: an annulus around a tube axis lying on a surface
-/// given by an increasing field `f` (zero on the surface) with normal `grad`.
-#[allow(clippy::too_many_arguments)]
-fn flange(m: &mut Mesh, o: Vec3, dir: Vec3, d0: f32, d1: f32, f: &dyn Fn(Vec3) -> f32, grad: &dyn Fn(Vec3) -> Vec3, paint: &Paint) -> Vec<Vec3> {
-    let e1 = (Vec3::Y - dir * dir.dot(Vec3::Y)).normalize();
-    let e2 = dir.cross(e1);
-    let solve = |q: Vec3| -> Vec3 {
-        let (mut lo, mut hi) = (-5.0f32, 5.0f32);
-        for _ in 0..30 {
-            let mid = 0.5 * (lo + hi);
-            if f(q + dir * mid) > 0.0 {
-                hi = mid;
-            } else {
-                lo = mid;
-            }
-        }
-        q + dir * (0.5 * (lo + hi))
-    };
-    let nphi = 48;
-    let nd = 4;
-    let base = m.vertices.len() as u32;
-    let mut rim = Vec::new();
-    for i in 0..=nphi {
-        let a = i as f32 / nphi as f32 * TAU;
-        let rd = e1 * a.cos() + e2 * a.sin();
-        for j in 0..=nd {
-            let d = lerp(d0, d1, j as f32 / nd as f32);
-            let p = solve(o + rd * d);
-            m.vertex(p, grad(p), Vec2::new(a * d, d), paint);
-            if j == nd {
-                rim.push(p);
-            }
-        }
-    }
-    for i in 0..nphi {
-        for j in 0..nd {
-            let a = base + (i * (nd + 1) + j) as u32;
-            let b = a + 1;
-            let d = base + ((i + 1) * (nd + 1) + j) as u32;
-            let c = d + 1;
-            let n = vnrm(m, a);
-            quad_oriented(m, a, b, c, d, n);
-        }
-    }
-    rim
-}
-
-/// Band joining two rims (same parametrisation) facing away from the axis.
-fn rim_band(m: &mut Mesh, o: Vec3, dir: Vec3, a: &[Vec3], b: &[Vec3], paint: &Paint) {
-    for i in 0..a.len().min(b.len()) - 1 {
-        let mid = (a[i] + b[i + 1]) * 0.5 - o;
-        let n = (mid - dir * mid.dot(dir)).normalize_or_zero();
-        oquad(m, [a[i], a[i + 1], b[i + 1], b[i]], n, paint);
-    }
-}
-
-/// Distance from point to the infinite line (o, dir) and along-axis coordinate.
-fn axis_dist(q: Vec3, o: Vec3, dir: Vec3) -> (f32, f32) {
-    let v = q - o;
-    let along = v.dot(dir);
-    ((v - dir * along).length(), along)
 }
 
 fn seg_dist2(p: Vec2, a: Vec2, b: Vec2) -> f32 {
@@ -633,6 +372,53 @@ impl Site {
     }
 }
 
+/// Conforming collar flange: an annulus around a tube axis lying on a surface
+/// given by an increasing field `f` (zero on the surface) with normal `grad`.
+#[allow(clippy::too_many_arguments)]
+fn flange(m: &mut Mesh, o: Vec3, dir: Vec3, d0: f32, d1: f32, f: &dyn Fn(Vec3) -> f32, grad: &dyn Fn(Vec3) -> Vec3, paint: &Paint) -> Vec<Vec3> {
+    let e1 = (Vec3::Y - dir * dir.dot(Vec3::Y)).normalize();
+    let e2 = dir.cross(e1);
+    let solve = |q: Vec3| -> Vec3 {
+        let (mut lo, mut hi) = (-5.0f32, 5.0f32);
+        for _ in 0..30 {
+            let mid = 0.5 * (lo + hi);
+            if f(q + dir * mid) > 0.0 {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        q + dir * (0.5 * (lo + hi))
+    };
+    let nphi = 48;
+    let nd = 4;
+    let base = m.vertices.len() as u32;
+    let mut rim = Vec::new();
+    for i in 0..=nphi {
+        let a = i as f32 / nphi as f32 * TAU;
+        let rd = e1 * a.cos() + e2 * a.sin();
+        for j in 0..=nd {
+            let d = lerp(d0, d1, j as f32 / nd as f32);
+            let p = solve(o + rd * d);
+            m.vertex(p, grad(p), Vec2::new(a * d, d), paint);
+            if j == nd {
+                rim.push(p);
+            }
+        }
+    }
+    for i in 0..nphi {
+        for j in 0..nd {
+            let a = base + (i * (nd + 1) + j) as u32;
+            let b = a + 1;
+            let d = base + ((i + 1) * (nd + 1) + j) as u32;
+            let c = d + 1;
+            let n = vnrm(m, a);
+            quad_oriented(m, a, b, c, d, n);
+        }
+    }
+    rim
+}
+
 // ----------------------------------------------------------------------------
 // Tube profile and pieces
 // ----------------------------------------------------------------------------
@@ -666,13 +452,6 @@ const RIB_STEP: f32 = 5.0;
 fn make_frames(f: &dyn Fn(f32) -> Frame, a: f32, b: f32, step: f32) -> Vec<Frame> {
     let n = ((b - a) / step).ceil().max(1.0) as usize;
     (0..=n).map(|i| f(a + (b - a) * i as f32 / n as f32)).collect()
-}
-
-fn interp(fr: &[Frame], d: f32) -> Frame {
-    let i = fr.partition_point(|f| f.d < d).clamp(1, fr.len() - 1);
-    let (a, b) = (fr[i - 1], fr[i]);
-    let w = ((d - a.d) / (b.d - a.d).max(1e-6)).clamp(0.0, 1.0);
-    Frame::horiz(a.p.lerp(b.p, w), a.t.lerp(b.t, w), d)
 }
 
 fn tube_piece(c: &mut Content, fr: &[Frame], pr: &TubeProfile) {
