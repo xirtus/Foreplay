@@ -57,11 +57,9 @@ impl Shower {
         let thread = std::thread::Builder::new().name("fp-show".into()).spawn(move || {
             let mut done = None;
             for (c, number) in from.iter().zip(1..) {
-                if !wait(&device, &c.mapped) {
-                    continue;
-                }
+                let Some(waited) = wait(&device, &c.mapped) else { continue };
                 let now = Instant::now();
-                told.store(busy(c.submitted, done.replace(now), now).as_micros() as u32, Relaxed);
+                told.store((busy(waited, c.submitted, done.replace(now), now).as_micros() as u32).max(1), Relaxed);
                 if let Ok(pixels) = c.buf.slice(..).get_mapped_range() {
                     let taken = c.late.and_then(|(r, frame)| r.taken(frame));
                     show(Picture { pixels: &pixels, stride: c.stride as usize, width: c.size[0] as usize, height: c.size[1] as usize, number, taken });
@@ -94,22 +92,30 @@ impl Drop for Shower {
     }
 }
 
-/// `false` when the picture never comes (the device is lost).
-fn wait(device: &wgpu::Device, mapped: &Receiver<Result<(), wgpu::BufferAsyncError>>) -> bool {
+/// Whether the picture was still to come at the first look; `None` when it never comes (the device
+/// is lost).
+fn wait(device: &wgpu::Device, mapped: &Receiver<Result<(), wgpu::BufferAsyncError>>) -> Option<bool> {
+    let mut waited = false;
     loop {
-        if device.poll(wgpu::PollType::Poll).is_err() {
-            return false;
-        }
+        device.poll(wgpu::PollType::Poll).ok()?;
         match mapped.try_recv() {
-            Ok(r) => return r.is_ok(),
-            Err(TryRecvError::Disconnected) => return false,
-            Err(TryRecvError::Empty) => std::thread::sleep(LOOK),
+            Ok(r) => return r.ok().map(|()| waited),
+            Err(TryRecvError::Disconnected) => return None,
+            Err(TryRecvError::Empty) => {
+                waited = true;
+                std::thread::sleep(LOOK);
+            }
         }
     }
 }
 
-/// The GPU begins a frame when it has it and is done with the one before.
-fn busy(submitted: Instant, before: Option<Instant>, now: Instant) -> Duration {
+/// The GPU begins a frame when it has it and is done with the one before. A picture that was there at
+/// the first look was finished while the host showed the one before: nobody knows when, and the GPU
+/// is not what holds the frames up, so that counts as no time.
+fn busy(waited: bool, submitted: Instant, before: Option<Instant>, now: Instant) -> Duration {
+    if !waited {
+        return Duration::ZERO;
+    }
     now.saturating_duration_since(before.map_or(submitted, |b| b.max(submitted)))
 }
 
@@ -122,9 +128,11 @@ mod tests {
         let t = Instant::now();
         let at = |ms: u64| t + Duration::from_millis(ms);
         // idle until it came
-        assert_eq!(busy(at(30), Some(at(20)), at(46)), Duration::from_millis(16));
+        assert_eq!(busy(true, at(30), Some(at(20)), at(46)), Duration::from_millis(16));
         // still at the one before when it came
-        assert_eq!(busy(at(30), Some(at(40)), at(56)), Duration::from_millis(16));
-        assert_eq!(busy(at(30), None, at(46)), Duration::from_millis(16));
+        assert_eq!(busy(true, at(30), Some(at(40)), at(56)), Duration::from_millis(16));
+        assert_eq!(busy(true, at(30), None, at(46)), Duration::from_millis(16));
+        // done during 30 ms in which the host showed the one before
+        assert_eq!(busy(false, at(21), Some(at(20)), at(50)), Duration::ZERO);
     }
 }
