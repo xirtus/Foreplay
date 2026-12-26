@@ -268,7 +268,8 @@ impl Dressed {
         self.body.to = new;
     }
 
-    /// A jacket for the snow is snapped to the trousers inside and strapped at the wrists.
+    /// Clothes for the snow stay where they are: a jacket is snapped to the trousers inside and strapped at the
+    /// wrists, trousers hold on to the boots.
     pub fn strap(&mut self, which: usize) {
         self.worn[which].strapped = true;
         self.hold(which);
@@ -302,7 +303,9 @@ impl Dressed {
             self.cloth.hold(band.into_iter(), &self.body);
         }
         if w.strapped {
-            let ends = |p: Vec2, open: f32| open < 0.02 && (p.y < waist || p.x.abs() > 0.5);
+            let legs = matches!(w.cut, Cut::Trousers | Cut::Made(Top::Waist { .. } | Top::Bib { .. }));
+            let low = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MAX, f32::min);
+            let ends = |p: Vec2, open: f32| open < 0.02 && if legs { p.y < low + 0.06 } else { p.y < waist || p.x.abs() > 0.5 };
             let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).flat_map(|(t, q)| (0..3).filter(|k| ends(q[*k], w.sewn.edge[t[*k] as usize][0])).map(|k| t[k] + w.point as u32)).collect();
             band.sort_unstable();
             band.dedup();
@@ -317,6 +320,7 @@ impl Dressed {
         let old = std::mem::replace(&mut self.cloth, Cloth::new());
         self.cloth.rate = old.rate;
         self.cloth.drag = old.drag;
+        self.cloth.gravity = old.gravity;
         let mut all = std::collections::HashMap::new();
         for w in &mut self.worn {
             let n = w.sewn.at.len();
