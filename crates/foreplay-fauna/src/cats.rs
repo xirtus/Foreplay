@@ -785,7 +785,7 @@ impl Plan {
         let tail = b.tail(Vec3::from_array(c.bare.map_or(b.at([0.0, 0.622, -0.497]), |_| [rump[0], rump[1], rump[2] - 0.01])));
         let gaze = [0.40, 0.05, 0.91];
         // On the body of a lynx it goes down to the ground like a lynx.
-        let like_lynx = c.who == Cat::Bobcat;
+        let like_lynx = matches!(c.who, Cat::Bobcat | Cat::House);
         let mut plan = Self::pawed(
             seed,
             Sheet {

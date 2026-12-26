@@ -29,6 +29,8 @@ pub(crate) struct Bare {
     pub hips: f32,
     /// How much higher it carries its head, in millimetres.
     pub carried: f32,
+    /// How much longer it is from nose to tail.
+    pub long: f32,
     /// How much thicker its trunk and its neck are than that makes them.
     pub stout: [f32; 2],
     /// The spine over the hips, behind the ribs, between the shoulders and in
@@ -86,6 +88,7 @@ pub(crate) const LIONESS: Bare = Bare {
     elbow: 440.0,
     hips: 1.0,
     carried: 0.0,
+    long: 1.0,
     stout: [1.0, 1.0],
     spine: [
         [0.0, 800.0, -330.0],
@@ -157,6 +160,7 @@ pub(crate) const BOBCAT: Bare = Bare {
     elbow: 237.0,
     hips: 1.04,
     carried: 0.0,
+    long: 1.0,
     stout: [1.0, 1.0],
     spine: [[0.0, 440.0, -185.0], [0.0, 425.0, 10.0], [0.0, 415.0, 200.0], [0.0, 487.0, 226.0]],
     rump: [0.0, 430.0, -266.0],
@@ -168,6 +172,55 @@ pub(crate) const BOBCAT: Bare = Bare {
     paws: [56.0, 52.0],
 };
 
+/// The trunk of a lynx at two thirds of its size, hung lower between the
+/// shoulders: the bones of a house cat are 0.62 to 0.68 as long as a lynx's.
+#[rustfmt::skip]
+const HOUSE_TRUNK: &[Row] = &[
+    (Mid(CHEST), [0.0, 224.0, 133.0], [0.0, 220.0, 122.0], 30.0, 45.0, 0.62, 5.3),
+    (Mid(CHEST), [0.0, 220.0, 122.0], [0.0, 214.7, 99.8], 45.0, 55.9, 0.58, 5.3),
+    (Mid(CHEST), [0.0, 214.7, 99.8], [0.0, 210.7, 66.5], 55.9, 57.9, 0.62, 5.3),
+    (Mid(CHEST), [0.0, 210.7, 66.5], [0.0, 208.7, 36.6], 57.9, 57.2, 0.68, 5.3),
+    (Mid(CHEST), [0.0, 208.7, 36.6], [0.0, 211.4, 6.7], 57.2, 53.9, 0.73, 5.3),
+    (Mid(LOIN), [0.0, 211.4, 6.7], [0.0, 217.4, -23.3], 53.9, 49.2, 0.74, 5.3),
+    (Mid(LOIN), [0.0, 217.4, -23.3], [0.0, 225.3, -53.2], 49.2, 43.9, 0.74, 5.3),
+    (Mid(LOIN), [0.0, 225.3, -53.2], [0.0, 234.0, -86.5], 43.9, 38.6, 0.77, 5.3),
+    (Mid(LOIN), [0.0, 234.0, -86.5], [0.0, 239.3, -119.7], 38.6, 33.9, 0.86, 5.3),
+    (Mid(PELVIS), [0.0, 239.3, -119.7], [0.0, 236.0, -149.6], 33.9, 27.3, 1.00, 5.3),
+    (Mid(PELVIS), [0.0, 236.0, -149.6], [0.0, 231.3, -176.2], 27.3, 18.6, 1.10, 5.3),
+    (Mid(LOIN), [0.0, 184.8, 0.0], [0.0, 174.1, -49.9], 16.0, 15.3, 1.10, 17.3),
+    (Mid(LOIN), [0.0, 174.1, -49.9], [0.0, 180.8, -93.1], 15.3, 14.6, 1.30, 17.3),
+    (Side(CHEST), [11.3, 254.6, 73.2], [14.6, 249.3, 6.7], 8.6, 12.6, 1.00, 14.6),
+    (Side(LOIN), [14.6, 249.3, 6.7], [16.0, 254.6, -116.4], 12.6, 14.0, 1.00, 14.6),
+    (Mid(CHEST), [0.0, 231.3, 117.0], [0.0, 252.6, 139.7], 37.0, 31.9, 0.72, 10.6),
+    (Mid(NECK), [0.0, 252.6, 139.7], [0.0, 285.9, 151.6], 31.9, 25.9, 0.90, 6.7),
+    (Mid(NAPE), [0.0, 285.9, 151.6], [0.0, 333.7, 156.9], 25.9, 23.9, 0.96, 6.7),
+    (Mid(CHEST), [0.0, 257.9, 101.1], [0.0, 292.5, 129.0], 13.3, 14.0, 0.60, 20.0),
+    (Mid(NAPE), [0.0, 292.5, 129.0], [0.0, 327.1, 137.0], 14.0, 13.3, 0.70, 16.0),
+];
+
+/// A tomcat. Upper arm 104, forearm 101, thigh 113, shin 117 and hip bone 87
+/// millimetres long, 27 centimetres at the shoulder: means of twenty living
+/// house cats (doi 10.3390/vetsci11110522). How the joints are bent follows
+/// from the two together. Its trunk is a lynx's.
+#[rustfmt::skip]
+pub(crate) const HOUSE: Bare = Bare {
+    grown: 1.0,
+    leg: 1.0,
+    elbow: 146.0,
+    hips: 1.0,
+    carried: 0.0,
+    long: 1.0,
+    stout: [1.11, 1.14],
+    spine: [[0.0, 252.6, -123.0], [0.0, 242.6, 6.7], [0.0, 236.0, 133.0], [0.0, 283.9, 150.3]],
+    rump: [0.0, 245.9, -176.9],
+    poll: [338.0, 167.6],
+    fore: [[21.0, 280.0, 112.0], [34.0, 212.0, 152.0], [37.0, 146.0, 72.0], [36.0, 48.0, 96.0], [36.0, 15.0, 108.0], [36.0, 0.0, 147.0]],
+    hind: [[30.0, 256.0, -160.0], [38.0, 160.0, -100.0], [34.0, 80.0, -185.0], [33.0, 14.0, -150.0], [33.0, 0.0, -109.0]],
+    trunk: HOUSE_TRUNK,
+    thick: [[0.70; 6], [0.69; 6]],
+    paws: [33.0, 30.0],
+};
+
 impl Bare {
     /// Longer or shorter legs under the same trunk.
     fn stood(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
@@ -175,7 +228,7 @@ impl Bare {
         let low = if y < bent { y * self.leg } else { y - bent * (1.0 - self.leg) };
         let behind = (z / -300.0).clamp(0.0, 1.0);
         let ahead = if y > 700.0 { ((z - 400.0) / 340.0).clamp(0.0, 1.0) } else { 0.0 };
-        [x, low * (1.0 + (self.hips - 1.0) * behind) + self.carried * ahead, z - 0.35 * self.carried * ahead]
+        [x, low * (1.0 + (self.hips - 1.0) * behind) + self.carried * ahead, z * self.long - 0.35 * self.carried * ahead]
     }
 
     /// Where the back of the head is, up and ahead.
