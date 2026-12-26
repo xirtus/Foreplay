@@ -150,7 +150,12 @@ pub struct Worn {
 
 impl Worn {
     pub fn new(plan: &Plan, poses: &[&Pose], hairs: usize, rng: &mut Rng) -> Self {
-        let body = plan.grow_traced(0.005);
+        Self::grown(plan, poses, hairs, 0.005, rng)
+    }
+
+    /// With a skin of faces of this size, metres.
+    pub fn grown(plan: &Plan, poses: &[&Pose], hairs: usize, cell: f32, rng: &mut Rng) -> Self {
+        let body = plan.grow_traced(cell);
         let folds = Folds::new(&body, &poses.iter().map(|p| body.posed(p)).collect::<Vec<_>>());
         // It stands with open jaws: no two places of its skin touch.
         let mut a = Walker::new(plan, Vec3::ZERO, 0.0);

@@ -78,8 +78,8 @@ fn tris(parts: &[Part], rest: &[Vec3], pose: &Pose) -> (Vec<Tri>, Vec<Tri>) {
 
 /// Flesh and organs lie at least `deep` under the skin and leave room for the eyes.
 fn tuck(parts: &mut [Part], body: &foreplay_fauna::Body, deep: f32) {
-    const SIDE: f32 = 0.012;
-    let key = |p: Vec3| (p / SIDE).floor().as_ivec3();
+    let side = 0.012f32.max(1.2 * deep);
+    let key = |p: Vec3| (p / side).floor().as_ivec3();
     let mut near: std::collections::HashMap<bevy_math::IVec3, Vec<u32>> = std::collections::HashMap::new();
     for (i, v) in body.vertices.iter().enumerate() {
         near.entry(key(v.pos)).or_default().push(i as u32);
@@ -302,10 +302,16 @@ pub struct Living {
 impl Living {
     /// `poses` are some of those it will be in. The layers are kept under `name`.
     pub fn new(plan: &Plan, name: &str, poses: &[&foreplay_fauna::Pose], hairs: usize, rng: &mut Rng) -> Self {
-        let mut inside = Inside::of(plan, name, number("CELL", 0.005));
-        let worn = crate::moving::Worn::new(plan, poses, hairs, rng);
-        tuck(&mut inside.flesh, &worn.body, 0.0016);
-        tuck(&mut inside.organs, &worn.body, 0.010);
+        Self::grown(plan, name, poses, hairs, number("CELL", 0.005), rng)
+    }
+
+    /// With faces of this size, metres: a mouse needs finer ones than an elephant.
+    pub fn grown(plan: &Plan, name: &str, poses: &[&foreplay_fauna::Pose], hairs: usize, cell: f32, rng: &mut Rng) -> Self {
+        let mut inside = Inside::of(plan, name, cell);
+        let worn = crate::moving::Worn::grown(plan, poses, hairs, cell, rng);
+        let k = cell / 0.005;
+        tuck(&mut inside.flesh, &worn.body, 0.0016 * k);
+        tuck(&mut inside.organs, &worn.body, 0.010 * k);
         follow(&mut inside.organs, &worn.body);
         let (hearts, others) = std::mem::take(&mut inside.organs).into_iter().partition(|p| p.what == Tissue::Heart);
         inside.organs = others;
