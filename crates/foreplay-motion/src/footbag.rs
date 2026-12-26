@@ -641,6 +641,9 @@ pub struct Circle {
     /// Which of them does as they are told, and what: somebody with keys. The
     /// steps under the bag are done for them.
     pub led: Option<(usize, Want)>,
+    /// Who has had enough: they finish the kick they are at, and nobody sends
+    /// them another.
+    pub going: Option<usize>,
     /// So many kicks since they had it.
     without: u32,
 }
@@ -672,7 +675,7 @@ impl Circle {
             p.give();
         }
         let now = vec![Playing::default(); players.len()];
-        let mut it = Self { players, now, bag, homes, middle, turn: 0, rally: 0, want: Want::Watch, own: 0, seed, n: 0, led: None, without: 0 };
+        let mut it = Self { players, now, bag, homes, middle, turn: 0, rally: 0, want: Want::Watch, own: 0, seed, n: 0, led: None, going: None, without: 0 };
         it.want = Want::Serve(it.other());
         it
     }
@@ -720,6 +723,7 @@ impl Circle {
             Some((k, w)) if k != i => Some((k - usize::from(k > i), w)),
             _ => None,
         };
+        self.going = self.going.filter(|k| *k != i).map(|k| k - usize::from(k > i));
         self.make_room();
         if had && !self.players.is_empty() {
             self.pick_up();
@@ -727,10 +731,16 @@ impl Circle {
         who
     }
 
+    /// Those who play on. Everybody, if that is nobody.
+    fn staying(&self) -> impl Iterator<Item = usize> + use<> {
+        let going = self.going.filter(|_| self.players.len() > 1);
+        (0..self.players.len()).filter(move |i| Some(*i) != going)
+    }
+
     /// It lies there: the nearest picks it up.
     fn pick_up(&mut self) {
         (self.rally, self.own) = (0, 0);
-        let near = (0..self.players.len()).min_by(|a, c| {
+        let near = self.staying().min_by(|a, c| {
             let d = |i: usize| self.players[i].place().0.distance(self.bag.at) + if self.players[i].busy() { 1.0 } else { 0.0 };
             d(*a).total_cmp(&d(*c))
         });
@@ -751,11 +761,17 @@ impl Circle {
             return self.players.first().map_or(self.middle, |p| p.place().0);
         }
         // Who has keys is not left out for long.
-        if let Some((l, _)) = self.led.filter(|l| l.0 != self.turn && self.without > 2) {
+        if let Some((l, _)) = self.led.filter(|l| l.0 != self.turn && self.going != Some(l.0) && self.without > 2) {
             return self.players[l].place().0;
         }
-        let k = (self.turn + 1 + (self.dice() * (n - 1) as f32) as usize) % n;
-        self.players[k].place().0
+        // Round the circle from who has it, so that every one of them is as likely.
+        let mut rest: Vec<usize> = self.staying().filter(|i| *i != self.turn).collect();
+        if rest.is_empty() {
+            return self.middle;
+        }
+        rest.sort_by_key(|i| (i + n - self.turn) % n);
+        let k = (self.dice() * rest.len() as f32) as usize;
+        self.players[rest[k]].place().0
     }
 
     fn next(&mut self) {
@@ -798,7 +814,7 @@ impl Circle {
                 }
                 b.step(1.0 / 100.0, self.middle.y, None);
             }
-            let near = (0..self.players.len()).min_by(|a, c| {
+            let near = self.staying().min_by(|a, c| {
                 let d = |i: usize| self.players[i].place().0.distance(b.at.with_y(self.middle.y));
                 d(*a).total_cmp(&d(*c))
             });
@@ -879,6 +895,33 @@ mod tests {
         }
         println!("inside, outside, toes, knee: {found:?}; kicks a serve {mean:?}");
         assert!(mean[1] > 2.0 * mean[0] && mean[1] > 5.0 && found.iter().all(|n| *n > 0));
+    }
+
+    /// Whoever has had enough is free to go soon, whenever that is.
+    #[test]
+    fn nobody_kicks_it_to_who_leaves() {
+        let mut waits = vec![];
+        for seed in 0..40 {
+            let mut c = Circle::new((0..3).map(|_| (Build::plain(1.75), 0.9)).collect(), Vec3::ZERO, seed);
+            let me = c.join(Hacker::new(Build::plain(1.8), Vec3::new(1.2, 0.0, 1.6), -2.5, 0.9, 9));
+            for _ in 0..900 + 37 * seed {
+                c.led = Some((me, Want::Keep));
+                c.step(DT);
+            }
+            c.going = Some(me);
+            let mut t = 0;
+            while c.players[me].busy() && t < 60 * 20 {
+                c.led = Some((me, Want::To(c.players[0].place().0)));
+                c.step(DT);
+                t += 1;
+            }
+            waits.push(t as f32 * DT);
+            c.leave(me);
+            assert!(c.going.is_none() && c.players.len() == 3);
+        }
+        waits.sort_by(f32::total_cmp);
+        println!("free after {:.1} s, at most {:.1}", waits[20], waits[39]);
+        assert!(waits[39] < 4.0, "{waits:?}");
     }
 
     /// Somebody joins three friends: the circle makes room, they kick it on to

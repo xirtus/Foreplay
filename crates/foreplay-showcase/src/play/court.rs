@@ -251,15 +251,29 @@ impl Baller {
             let short = if court.ball.at.y - here.y < 0.4 { 0.52 } else { 0.40 };
             to = ((away - away.normalize_or(Vec3::Z) * short) * 3.5 + court.ball.velocity.with_y(0.0) * 0.8).clamp_length_max(fast);
         }
-        // A ball in a dribble has to come along; it is stepped after as well.
+        // A ball in a dribble has to come along; it is stepped after as well. Legs set off late and
+        // then catch up: whoever speeds up more than this outruns the first bounce.
         let wish = to + (me.stray() - me.stray().clamp_length_max(0.10)) * 5.0;
-        let pull = if me.dribbles() { 4.0 } else { 8.0 };
+        let pull = if me.dribbles() { 2.6 } else { 8.0 };
         self.go.velocity += (wish - self.go.velocity).clamp_length_max(pull * DT);
         if me.shooting() {
             self.go.velocity = Vec3::ZERO;
         }
         self.go.at += self.go.velocity * DT;
-        let look = if goes && !takes { to } else if me.has_ball() || me.shooting() { rim } else { away };
+        // With the ball they look where they are going, not yet where they want to go: the hand
+        // that bounces it turns with them.
+        let look = if goes && me.dribbles() {
+            to.normalize_or_zero() * 0.6 + self.go.velocity
+        } else if goes && !takes {
+            to
+        } else if me.dribbles() && self.go.velocity.length() > 0.8 {
+            // Nor turn to the basket before they have slowed down.
+            self.go.velocity
+        } else if me.has_ball() || me.shooting() {
+            rim
+        } else {
+            away
+        };
         let mut off = 0.0;
         if look.length() > 0.15 {
             let d = look.x.atan2(look.z) - self.go.yaw;
@@ -315,6 +329,7 @@ mod tests {
     use super::*;
     use crate::play::people::PLAYER;
     use crate::play::world::{test_layout, IslandWorld};
+    use foreplay_gameplay::{Surface, WaterSample};
     use foreplay_people::Style;
 
     /// There is a court in town, and somebody plays on it by themselves and by
@@ -361,5 +376,54 @@ mod tests {
             }
             assert!((court.ball.at.y - court.at.y - RADIUS).abs() < 0.02, "{}", court.ball.at);
         }
+    }
+
+    /// A floor with nothing in the way.
+    struct Open;
+    impl WorldQuery for Open {
+        fn height(&self, _: f32, _: f32) -> f32 {
+            0.0
+        }
+        fn blocked(&self, _: Vec3, _: f32) -> bool {
+            false
+        }
+        fn push_out(&self, _: Vec3, _: f32) -> Vec2 {
+            Vec2::ZERO
+        }
+        fn surface(&self, _: f32, _: f32) -> Surface {
+            Surface::Cobble
+        }
+        fn water(&self, _: f32, _: f32, _: f32) -> Option<WaterSample> {
+            None
+        }
+    }
+
+    /// Whoever walks off with the ball, whichever way and whenever, has it with them, and still
+    /// has it when they stop.
+    #[test]
+    fn the_ball_comes_along() {
+        let body = GamePerson::named(PLAYER, 300).unwrap();
+        let library = MotionLibrary::own(&Style::default());
+        let mut lost = Vec::new();
+        for n in 0..48 {
+            let mut c = Court::new(Vec3::ZERO, 0.0);
+            let mut b = Baller::new(&body.person, &library, 2).unwrap();
+            b.begin(&body.person, c.line() + c.hoop.out * 0.4, c.yaw + std::f32::consts::PI, 2);
+            c.busy = true;
+            let way = Quat::from_rotation_y(n as f32 * std::f32::consts::TAU / 16.0) * Vec3::X;
+            let waits = 360 + 11 * (n / 16);
+            let mut gone = false;
+            for i in 0..waits + 240 + 180 {
+                let wish = if (waits..waits + 240).contains(&i) { way } else { Vec3::ZERO };
+                b.step(1.0 / 120.0, &mut c, &Open, Some(Keys { wish, shoot: false }));
+                if i > waits && !gone && !b.player.hooper.has_ball() {
+                    gone = true;
+                    println!("{n}: gets away after {:.2} s", (i - waits) as f32 / 120.0);
+                    lost.push(n);
+                }
+            }
+            assert!(c.ball.at.distance(b.place().0) < 2.0, "{n}: the ball stays behind");
+        }
+        assert!(lost.is_empty(), "gets away: {lost:?} of 48");
     }
 }
