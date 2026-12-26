@@ -400,7 +400,7 @@ impl Plan {
         };
         let both = |list: &[([f32; 3], [f32; 3], f32, f32, f32)], id: usize| -> Vec<Flesh> { list.iter().flat_map(|&p| [piece(id, p, 1.0), piece(id, p, -1.0)]).collect() };
         let mut teeth = Vec::new();
-        let mut drawn: Vec<(usize, Vec3, f32)> = Vec::new();
+        let mut drawn: Vec<(usize, Vec<[Vec3; 2]>, f32)> = Vec::new();
         let all = crate::cat_skull::TEETH;
         let mut from = 0;
         while from < all.len() {
@@ -409,7 +409,14 @@ impl Plan {
             while to < all.len() && all[to].0 == all[to - 1].1 {
                 to += 1;
             }
-            let tooth = &all[from..to];
+            let mut tooth = all[from..to].to_vec();
+            if let [root, crown] = &mut tooth[..] && crown.1[2] > crown.0[2] {
+                // Where the jaw bone hides the bow of its root the gum does not: down it goes, in
+                // line with what shows.
+                let long = (root.1[2] - root.0[2]) / (crown.1[2] - crown.0[2]);
+                root.0 = std::array::from_fn(|k| crown.0[k] - (crown.1[k] - crown.0[k]) * long);
+            }
+            let tooth = &tooth[..];
             from = to;
             // Those of the lower jaw point up.
             let id = if tooth[0].1[2] > tooth[0].0[2] { jaw } else { bone::HEAD };
@@ -437,7 +444,8 @@ impl Plan {
             // as on the skull.
             let root = map.own(set(tooth[0].0, 1.0) + by);
             let up = (own_way(by) / map.mm).z.abs();
-            drawn.push((id, root, (up / (0.8 * (root.y - f.skull([0.0, -129.0, 16.0])[1]))).min(0.16)));
+            let line = tooth.iter().map(|t| [t.0, t.1].map(|p| map.own(set(p, 1.0) + by))).collect();
+            drawn.push((id, line, (up / (0.8 * (root.y - f.skull([0.0, -129.0, 16.0])[1]))).min(0.16)));
             for &(a, b, ra, rb, wide, _) in tooth {
                 let [a, b] = [a, b].map(|p| set(p, 1.0) + by);
                 // The small ones in front stand close together.
@@ -463,8 +471,16 @@ impl Plan {
         }, 0.45);
         for v in &mut body.vertices[first..gum] {
             let (id, own) = (v.bones[0] as usize, map.own(v.pos));
-            let far = |p: Vec3| (vec3(own.x.abs(), own.y, 0.0) - p.with_z(0.0)).length();
-            let Some(&(_, _, part)) = drawn.iter().filter(|d| d.0 == id).min_by(|a, b| far(a.1).total_cmp(&far(b.1))) else { continue };
+            // Each tooth goes as one.
+            let own = own.with_x(own.x.abs());
+            let far = |line: &[[Vec3; 2]]| {
+                let to = |[a, b]: &[Vec3; 2]| {
+                    let d = *b - *a;
+                    own.distance(*a + d * ((own - *a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0))
+                };
+                line.iter().map(to).fold(f32::MAX, f32::min)
+            };
+            let Some(&(_, _, part)) = drawn.iter().filter(|d| d.0 == id).min_by(|a, b| far(&a.1).total_cmp(&far(&b.1))) else { continue };
             let low = if id == jaw { 1.0 - part } else { part };
             (v.bones, v.weights) = ([bone::HEAD as u8, on, 0, 0], [1.0 - low, low, 0.0, 0.0]);
         }
