@@ -237,6 +237,7 @@ impl Alive {
             c.hour = a.weather.hour;
             // Music and dancers go by game time ([`super::dancers`]).
             c.stands.clock = f64::from(t - DT);
+            c.player = player;
             c.step(DT, &world, &avoid);
         }
 
@@ -312,6 +313,10 @@ impl Alive {
             && let Some(b) = &s.band
         {
             b.sounds(s.clock, &mut a.audio.mix);
+        }
+        if let Some(c) = &mut a.crowd {
+            c.sound_lag = a.audio.lag();
+            c.sounds(&mut a.audio.mix);
         }
 
         // ---- cars: engines, tyres, crashes, ruts and skid marks
