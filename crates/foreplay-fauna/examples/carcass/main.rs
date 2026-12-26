@@ -12,6 +12,7 @@ mod floor;
 /// The little that fur and floor need of the bird's file.
 mod bugs;
 mod macaw;
+mod moving;
 mod scene;
 #[path = "../portrait/trace.rs"]
 mod trace;

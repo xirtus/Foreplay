@@ -279,11 +279,11 @@ impl Skin {
 
         // White below, with black at the corner of the mouth.
         let chin = smooth(14.0, 0.0, m.x - 42.0 + 3.0 * ragged - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-92.0, -66.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
-        blend(&mut c, WHITE * 1.12, chin.max(smooth(-14.0, -30.0, m.z + ragged) * 0.8 * (1.0 - spot)));
+        blend(&mut c, WHITE * 1.45, chin.max(smooth(-14.0, -30.0, m.z + ragged) * 0.8 * (1.0 - spot)));
         // Hair by hair nearly black under the middle of the lip.
         let streak = p.w + 1.1 * self.tufts(own, 1.8, 11.0, 31);
         let lip = -5.0 - m.z - crate::lion_coat::droop(crate::cat_coat::Cat::Leopard, m.x);
-        let dust = smooth(1.0, 0.2, (m.x / 40.0).hypot(lip / 46.0)) * chin;
+        let dust = smooth(1.0, 0.2, (m.x / 40.0).hypot(lip / 46.0)) * chin * 0.7;
         blend(&mut c, BLACK * 1.5, (dust * (0.80 + 1.3 * streak)).clamp(0.0, 0.93));
         // From the corner of the mouth a soft darkness runs back along the lip.
         let corner = near(vec3(own.x, 0.3 * own.y, own.z), &[[27.0, -3.0, -11.0], [36.0, -8.0, -10.0], [46.0, -21.0, -11.0], [54.0, -30.0, -13.0]]);
