@@ -21,6 +21,8 @@ case $shot in
     spin) set -- jump 0.4 150 TRICK=spin FAST=11.5 AS=1 LIGHT=0.55 FILM=105,10,0.45,4.5 ;;
     stop) set -- groomed 0.7 84 STOP=1.0 AS=1 LIGHT=0.5 FILM=55,8,0.45,0.9 ;;
     drop) set -- drop 0.6 84 AS=1 LIGHT=0.55 FILM=25,15,0.32,2.2 ;;
+    gate) set -- cross 0.5 84 CREW=4 AS=0 LIGHT=0.55 FILM=30,10,0.32,1.6 ;;
+    race) set -- cross 7.0 100 CREW=4 AS=0 LIGHT=0.55 FILM=28,15,0.27,2.0 ;;
     pipe) set -- pipe 4.4 96 AS=0 LIGHT=0.5 FILM=15,14,0.36,0.8 ;;
     *) echo "no shot called $shot" >&2; exit 1 ;;
 esac

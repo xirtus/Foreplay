@@ -2968,6 +2968,103 @@ fn cs_pack_rays_house_surface(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
+/// Trace-resolution twin of [`UNIFIED_RAYS_SURFACE_PACK_WGSL`] + [`UNIFIED_GPU_HDR_COMBINE_WGSL`].
+///
+/// Rays House reads the packed surfaces and the pre-rays HDR only at the full-resolution pixel
+/// each trace pixel maps to (`fx = min(gx * fw / tw, fw - 1)`, same for y). This pass packs and
+/// combines just those pixels, in one dispatch at trace resolution, so a half-scale trace touches
+/// a quarter of the bytes. The final blit rewrites every `s_linear_hdr` / `u_final_hdr` pixel.
+const UNIFIED_RAYS_SPARSE_PACK_WGSL: &str = r#"
+struct CameraUniforms {
+    view_proj: mat4x4<f32>,
+    un_jittered_view_proj: mat4x4<f32>,
+    prev_view_proj: mat4x4<f32>,
+    view: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
+    cam_pos: vec4<f32>,
+    viewport_depth: vec4<f32>,
+};
+
+struct ClusteredDecalSurface {
+    normal_and_valid: vec4<f32>,
+    albedo: vec4<f32>,
+    orm_and_mask: vec4<f32>,
+    emission: vec4<f32>,
+};
+
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+
+struct SparsePackUniforms {
+    /// `[full_w, full_h, trace_w, trace_h]`
+    dims: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u_cam: CameraUniforms;
+@group(0) @binding(1) var<uniform> u_sp: SparsePackUniforms;
+@group(0) @binding(2) var<storage, read> s_depth_ndc: array<f32>;
+@group(0) @binding(3) var<storage, read> s_surfaces: array<ClusteredDecalSurface>;
+@group(0) @binding(4) var<storage, read> s_motion_uv: array<vec2<f32>>;
+@group(0) @binding(5) var<storage, read> s_direct: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read> s_ind_diff: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read> s_ind_spec: array<vec4<f32>>;
+@group(0) @binding(8) var<storage, read_write> s_rays_surfaces: array<RaysHouseSurface>;
+@group(0) @binding(9) var<storage, read_write> s_linear_hdr: array<vec4<f32>>;
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_pack_rays_house_sparse(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = max(u_sp.dims.x, 1u);
+    let h = max(u_sp.dims.y, 1u);
+    let tw = max(u_sp.dims.z, 1u);
+    let th = max(u_sp.dims.w, 1u);
+    if (gid.x >= tw || gid.y >= th) {
+        return;
+    }
+    let fx = min((gid.x * w) / tw, w - 1u);
+    let fy = min((gid.y * h) / th, h - 1u);
+    let idx = fy * w + fx;
+
+    s_linear_hdr[idx] = vec4<f32>(
+        max(s_direct[idx].xyz + s_ind_diff[idx].xyz + s_ind_spec[idx].xyz, vec3<f32>(0.0)),
+        1.0,
+    );
+
+    let depth_ndc = s_depth_ndc[idx];
+    let surf = s_surfaces[idx];
+    if (depth_ndc >= 0.99999 || surf.normal_and_valid.w <= 0.5) {
+        s_rays_surfaces[idx] = RaysHouseSurface(
+            vec4<f32>(0.0, 0.0, 0.0, -1.0),
+            vec4<f32>(0.0, 1.0, 0.0, 1.0),
+            vec4<f32>(0.0, 0.0, 0.0, 0.0),
+            vec4<f32>(0.0, 0.0, 0.0, -1.0),
+        );
+        return;
+    }
+    let uv = vec2<f32>((f32(fx) + 0.5) / f32(w), (f32(fy) + 0.5) / f32(h));
+    let ndc = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth_ndc, 1.0);
+    let world_h = u_cam.inv_view_proj * ndc;
+    let safe_w = select(world_h.w, 1e-6, abs(world_h.w) < 1e-6);
+    let world_pos = world_h.xyz / safe_w;
+    let view_z = max(-(u_cam.view * vec4<f32>(world_pos, 1.0)).z, u_cam.viewport_depth.z);
+    let n_len = length(surf.normal_and_valid.xyz);
+    let n = select(vec3<f32>(0.0, 1.0, 0.0), surf.normal_and_valid.xyz / max(n_len, 1e-5), n_len > 1e-4);
+    let roughness = clamp(surf.orm_and_mask.y, 0.02, 1.0);
+    let albedo = clamp(surf.albedo.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let metallic = clamp(surf.orm_and_mask.z, 0.0, 1.0);
+    let motion_px = -s_motion_uv[idx] * vec2<f32>(f32(w), f32(h));
+    s_rays_surfaces[idx] = RaysHouseSurface(
+        vec4<f32>(world_pos, view_z),
+        vec4<f32>(n, roughness),
+        vec4<f32>(albedo, metallic),
+        vec4<f32>(motion_px, 0.0, 0.0),
+    );
+}
+"#;
+
 /// Zero-readback GPU HDR combine pass: sums `s_direct + s_ind_diff + s_ind_spec` directly into
 /// `s_linear_hdr` and `u_final_hdr` (`rgba16float` storage texture) with zero GPU->CPU readback.
 const UNIFIED_GPU_HDR_COMBINE_WGSL: &str = r#"
@@ -3029,6 +3126,7 @@ struct UnifiedGpuLayouts {
     baked_lm_bgl: wgpu::BindGroupLayout,
     particle_bgl: wgpu::BindGroupLayout,
     rays_pack_bgl: wgpu::BindGroupLayout,
+    rays_sparse_pack_bgl: wgpu::BindGroupLayout,
     hdr_combine_bgl: wgpu::BindGroupLayout,
     tonemap_bgl: wgpu::BindGroupLayout,
     shadow_sampler: wgpu::Sampler,
@@ -3057,6 +3155,7 @@ struct UnifiedPipelineKeys {
     particle_hdr: RenderPipelineKey,
     particle_ribbon_hdr: RenderPipelineKey,
     rays_pack: ComputePipelineKey,
+    rays_sparse_pack: ComputePipelineKey,
     hdr_combine: ComputePipelineKey,
     tonemap: RenderPipelineKey,
 }
@@ -3318,7 +3417,9 @@ impl UnifiedGpuCache {
     }
 
     /// Borrow the GPU-packed `[RaysHouseSurface; pixel_count]` storage buffer (`u_ray_surface_stor`),
-    /// populated when [`UnifiedRayConfig::any_enabled`] is active.
+    /// populated when [`UnifiedRayConfig::any_enabled`] is active. Only the pixels that Rays House
+    /// traces are written unless `RayShaderChoice::full_surface_pack` is on (or Causal Matsynth
+    /// needs the whole buffer).
     #[must_use]
     pub fn rays_surface_buffer(&self) -> Option<&wgpu::Buffer> {
         self.has_rays_buffers
@@ -5981,6 +6082,16 @@ impl UnifiedSceneRenderer {
         let mut rays_applied = false;
         let linear_hdr_bytes = (pixel_count * std::mem::size_of::<[f32; 4]>()).max(16) as u64;
         if input.config.rays.any_enabled() {
+            // Rays House reads surfaces and pre-rays HDR only where its trace pixels land, so
+            // pack just those unless a full-frame reader needs every pixel.
+            let sparse_rays_pack = !blocking_cpu
+                && !self
+                    .gpu
+                    .ray_pipeline
+                    .as_ref()
+                    .is_some_and(RayPipeline::needs_full_rays_surface);
+            let (rays_trace_w, rays_trace_h) =
+                crate::rays_house::pipeline::trace_dims(&input.config.rays, w, h);
             let rays_surface_bytes =
                 (pixel_count * std::mem::size_of::<RaysHouseSurface>()).max(64) as u64;
             self.gpu.pool.ensure_storage(
@@ -5998,6 +6109,38 @@ impl UnifiedSceneRenderer {
                     wgpu::BufferUsages::STORAGE
                         | wgpu::BufferUsages::COPY_SRC
                         | wgpu::BufferUsages::COPY_DST,
+                );
+            } else if sparse_rays_pack {
+                self.gpu.pool.ensure_storage(
+                    device,
+                    "u_linear_hdr_stor",
+                    linear_hdr_bytes,
+                    wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+                );
+                let sparse_u: [u32; 4] = [w, h, rays_trace_w, rays_trace_h];
+                self.gpu.pool.write_pod(
+                    device,
+                    queue,
+                    "u_rays_sparse_u",
+                    &sparse_u,
+                    wgpu::BufferUsages::UNIFORM,
+                );
+                let _ = self.gpu.pool.ensure_buffer_bind_group(
+                    device,
+                    "bg_rays_sparse_pack",
+                    &layouts.rays_sparse_pack_bgl,
+                    &[
+                        "u_cam",
+                        "u_rays_sparse_u",
+                        "u_depth_stor",
+                        "u_surf_stor",
+                        "u_motion_stor",
+                        "u_direct_out",
+                        "u_ind_diff",
+                        "u_ind_spec",
+                        "u_ray_surface_stor",
+                        "u_linear_hdr_stor",
+                    ],
                 );
             } else {
                 self.gpu.pool.ensure_storage(
@@ -6063,18 +6206,20 @@ impl UnifiedSceneRenderer {
                         })
                     });
             }
-            let _ = self.gpu.pool.ensure_buffer_bind_group(
-                device,
-                "bg_rays_pack",
-                &layouts.rays_pack_bgl,
-                &[
-                    "u_cam",
-                    "u_depth_stor",
-                    "u_surf_stor",
-                    "u_motion_stor",
-                    "u_ray_surface_stor",
-                ],
-            );
+            if !sparse_rays_pack {
+                let _ = self.gpu.pool.ensure_buffer_bind_group(
+                    device,
+                    "bg_rays_pack",
+                    &layouts.rays_pack_bgl,
+                    &[
+                        "u_cam",
+                        "u_depth_stor",
+                        "u_surf_stor",
+                        "u_motion_stor",
+                        "u_ray_surface_stor",
+                    ],
+                );
+            }
 
             let ray_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
             let mut ray_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -6083,14 +6228,24 @@ impl UnifiedSceneRenderer {
             let ray_query = profile
                 .as_deref_mut()
                 .and_then(|t| t.begin(&mut ray_enc, "ray_surface_prepare"));
-            encode_compute_pass(
-                &mut ray_enc,
-                "unified_pack_rays_house_surface",
-                &pipes.rays_pack_pipeline,
-                &[self.gpu.pool.bind_group("bg_rays_pack")],
-                [wg_x, wg_y, 1],
-            );
-            if !blocking_cpu {
+            if sparse_rays_pack {
+                encode_compute_pass(
+                    &mut ray_enc,
+                    "unified_pack_rays_house_sparse",
+                    &pipes.rays_sparse_pack_pipeline,
+                    &[self.gpu.pool.bind_group("bg_rays_sparse_pack")],
+                    [rays_trace_w.div_ceil(8), rays_trace_h.div_ceil(8), 1],
+                );
+            } else {
+                encode_compute_pass(
+                    &mut ray_enc,
+                    "unified_pack_rays_house_surface",
+                    &pipes.rays_pack_pipeline,
+                    &[self.gpu.pool.bind_group("bg_rays_pack")],
+                    [wg_x, wg_y, 1],
+                );
+            }
+            if !blocking_cpu && !sparse_rays_pack {
                 encode_compute_pass(
                     &mut ray_enc,
                     "unified_pre_rays_hdr_combine",
@@ -6710,6 +6865,7 @@ struct AcquiredUnifiedPipelines {
     particle_hdr_pipeline: Arc<wgpu::RenderPipeline>,
     particle_ribbon_hdr_pipeline: Arc<wgpu::RenderPipeline>,
     rays_pack_pipeline: Arc<wgpu::ComputePipeline>,
+    rays_sparse_pack_pipeline: Arc<wgpu::ComputePipeline>,
     hdr_combine_pipeline: Arc<wgpu::ComputePipeline>,
     tonemap_pipeline: Arc<wgpu::RenderPipeline>,
 }
@@ -6734,6 +6890,7 @@ fn acquire_or_lookup_unified_pipelines(
             Some(particle_hdr_pipeline),
             Some(particle_ribbon_hdr_pipeline),
             Some(rays_pack_pipeline),
+            Some(rays_sparse_pack_pipeline),
             Some(hdr_combine_pipeline),
             Some(tonemap_pipeline),
         ) = (
@@ -6748,6 +6905,7 @@ fn acquire_or_lookup_unified_pipelines(
             registry.try_get_render(&k.particle_hdr),
             registry.try_get_render(&k.particle_ribbon_hdr),
             registry.try_get_compute(&k.rays_pack),
+            registry.try_get_compute(&k.rays_sparse_pack),
             registry.try_get_compute(&k.hdr_combine),
             registry.try_get_render(&k.tonemap),
         )
@@ -6764,6 +6922,7 @@ fn acquire_or_lookup_unified_pipelines(
             particle_hdr_pipeline,
             particle_ribbon_hdr_pipeline,
             rays_pack_pipeline,
+            rays_sparse_pack_pipeline,
             hdr_combine_pipeline,
             tonemap_pipeline,
         });
@@ -7049,6 +7208,15 @@ fn acquire_or_lookup_unified_pipelines(
         0x2006,
         [8, 8, 1],
     )?;
+    let (rays_sparse_pack_pipeline, rsp_key) = build_compute(
+        "rays_sparse_pack",
+        "unified_rays_house_sparse_pack",
+        UNIFIED_RAYS_SPARSE_PACK_WGSL,
+        "cs_pack_rays_house_sparse",
+        &[&layouts.rays_sparse_pack_bgl],
+        0x2008,
+        [8, 8, 1],
+    )?;
     let (hdr_combine_pipeline, hc_key) = build_compute(
         "hdr_combine",
         "unified_gpu_hdr_combine",
@@ -7089,6 +7257,7 @@ fn acquire_or_lookup_unified_pipelines(
         particle_hdr: pt_bp.key,
         particle_ribbon_hdr: pt_rib_bp.key,
         rays_pack: rp_key,
+        rays_sparse_pack: rsp_key,
         hdr_combine: hc_key,
         tonemap: tm_bp.key,
     });
@@ -7105,6 +7274,7 @@ fn acquire_or_lookup_unified_pipelines(
         particle_hdr_pipeline,
         particle_ribbon_hdr_pipeline,
         rays_pack_pipeline,
+        rays_sparse_pack_pipeline,
         hdr_combine_pipeline,
         tonemap_pipeline,
     })
@@ -7270,6 +7440,22 @@ fn create_unified_layouts(device: &wgpu::Device, queue: &wgpu::Queue) -> Unified
             CB::StorageRw,
         ],
     );
+    let rays_sparse_pack_bgl = create_compute_bgl(
+        device,
+        "unified_rays_sparse_pack_bgl",
+        &[
+            CB::Uniform,
+            CB::Uniform,
+            CB::StorageRo,
+            CB::StorageRo,
+            CB::StorageRo,
+            CB::StorageRo,
+            CB::StorageRo,
+            CB::StorageRo,
+            CB::StorageRw,
+            CB::StorageRw,
+        ],
+    );
     let hdr_combine_bgl = bgl(
         "unified_hdr_combine_bgl",
         &[
@@ -7393,6 +7579,7 @@ fn create_unified_layouts(device: &wgpu::Device, queue: &wgpu::Queue) -> Unified
         baked_lm_bgl,
         particle_bgl,
         rays_pack_bgl,
+        rays_sparse_pack_bgl,
         hdr_combine_bgl,
         tonemap_bgl,
         shadow_sampler,
