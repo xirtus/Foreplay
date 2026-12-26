@@ -343,6 +343,7 @@ pub static MAGNIFICENT: Kind = Kind {
         arm: 300.0,
         lance: 0.5,
         small: 1.0,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[

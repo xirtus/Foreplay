@@ -448,6 +448,7 @@ pub static TURKEY: Kind = Kind {
         arm: 320.0,
         lance: 0.10,
         small: 0.50,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[

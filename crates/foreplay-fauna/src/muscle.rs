@@ -409,6 +409,11 @@ impl Muscle {
         }
     }
 
+    /// From its origin to its insertion.
+    pub(crate) fn way(&self) -> Vec3 {
+        (self.line[NODES - 1].at - self.line[0].at).normalize_or(Vec3::Y)
+    }
+
     /// Where a point lies on it: how far along, to the side and outwards, in
     /// metres, and how far from its middle, where 1 is its skin.
     pub(crate) fn fibre(&self, p: Vec3) -> ([f32; 3], f32) {
@@ -428,6 +433,16 @@ impl Muscle {
             }
         }
         best
+    }
+
+    /// Metres to its middle line.
+    pub(crate) fn off(&self, p: Vec3) -> f32 {
+        let one = |w: &[Node]| {
+            let ab = w[1].at - w[0].at;
+            let t = ((p - w[0].at).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+            p.distance(w[0].at + ab * t)
+        };
+        self.line.windows(2).map(one).fold(f32::MAX, f32::min)
     }
 
     /// How much of its belly is under a point of the skin.

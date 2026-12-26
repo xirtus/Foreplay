@@ -6,6 +6,7 @@
 pub(crate) mod bones;
 mod gut;
 mod guts;
+mod under;
 pub(crate) mod shapes;
 
 use crate::coat::{noise, smooth};
@@ -17,6 +18,7 @@ use crate::plan::{Flesh, Plan, bone};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 pub use bones::Hard;
 pub use guts::{Guts, Hold};
+pub use under::{Fibre, Under};
 use bones::Piece;
 use gut::{Around, Build, Rope, Tie};
 use shapes::{Table, net, rise};
@@ -379,21 +381,40 @@ const FAT: Vec3 = vec3(0.70, 0.52, 0.27);
 /// Half its iron without oxygen, as in a pool: see `foreplay-ombre`'s blood.
 const BLOOD: Vec3 = vec3(0.105, 0.0035, 0.0030);
 
+/// The two nearest muscles: where on the first, how far from its middle, how clear of the other,
+/// and which.
+fn nearest(muscles: &[Muscle], p: Vec3) -> ([f32; 3], f32, f32, usize) {
+    let mut best = ([0.0; 3], f32::MAX, 0);
+    let mut next = f32::MAX;
+    for (i, m) in muscles.iter().enumerate() {
+        let (at, far) = m.fibre(p);
+        if far < best.1 {
+            next = best.1;
+            best = (at, far, i);
+        } else if far < next {
+            next = far;
+        }
+    }
+    (best.0, best.1, next - best.1, best.2)
+}
+
+/// Across the fibres, and how much a bundle stands out there.
+fn grained(at: [f32; 3], who: usize, s: u64) -> (Vec2, f32) {
+    let on = vec2(at[1] + 0.37 * who as f32, at[2]);
+    (on, noise(vec3(on.x * 330.0, on.y * 330.0, at[0] * 9.0), s + 83) + 0.6 * noise(vec3(on.x * 900.0, on.y * 900.0, at[0] * 20.0), s + 84))
+}
+
+/// Red muscle, with the white sheet round each.
+fn red(p: Vec3, grain: f32, seam: f32, s: u64) -> Vec3 {
+    let red = RED * (1.0 + 0.30 * grain + 0.22 * noise(p * 6.0, s + 85));
+    let sheet = smooth(0.10, 0.015, seam) * smooth(-0.6, 0.1, noise(p * 19.0, s + 86));
+    red.lerp(SINEW, 0.75 * sheet)
+}
+
 impl Cut<'_> {
     /// The two nearest muscles: where on the first, and how clear of the other.
     fn on_muscle(&self, p: Vec3) -> ([f32; 3], f32, f32, usize) {
-        let mut best = ([0.0; 3], f32::MAX, 0);
-        let mut next = f32::MAX;
-        for (i, m) in self.muscles.iter().enumerate() {
-            let (at, far) = m.fibre(p);
-            if far < best.1 {
-                next = best.1;
-                best = (at, far, i);
-            } else if far < next {
-                next = far;
-            }
-        }
-        (best.0, best.1, next - best.1, best.2)
+        nearest(&self.muscles, p)
     }
 
     /// What lies open: the walls that were bitten through, and what is inside
@@ -452,11 +473,8 @@ impl Cut<'_> {
                 // Fat lies thickest on belly and croup.
                 let fat = 2.4 + 2.2 * smooth(-0.3, 0.6, noise(p * 3.0, s + 82)) + 0.35 * blot;
                 let is_fat = smooth(fat + 1.6, fat - 0.8, skin);
-                let grain = noise(vec3(on.x * 330.0, on.y * 330.0, at[0] * 9.0), s + 83) + 0.6 * noise(vec3(on.x * 900.0, on.y * 900.0, at[0] * 20.0), s + 84);
-                colour = RED * (1.0 + 0.30 * grain + 0.22 * noise(p * 6.0, s + 85));
-                // Each muscle in its own white sheet.
-                let sheet = smooth(0.10, 0.015, seam) * smooth(-0.6, 0.1, noise(p * 19.0, s + 86));
-                colour = colour.lerp(SINEW, 0.75 * sheet);
+                let grain = grained(at, who, s).1;
+                colour = red(p, grain, seam, s);
                 // The walls of the belly are sheets, one on the other.
                 let wall = self.wall(p);
                 if wall > 0.0 {
@@ -778,7 +796,7 @@ fn winding(way: &[Vec3], long: f32, bend: f32, seed: u64) -> Vec<Vec3> {
 
 impl Plan {
     /// Bones and weights of anything in the flesh here.
-    fn hung_on(&self, p: Vec3) -> ([u8; 4], [f32; 4]) {
+    pub(crate) fn hung_on(&self, p: Vec3) -> ([u8; 4], [f32; 4]) {
         let v = self.dress(p, Vec3::Y);
         (v.bones, v.weights)
     }
