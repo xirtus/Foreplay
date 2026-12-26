@@ -8,7 +8,8 @@
 //! slope, so they do not run away; roll onto the hip that is up the hill; push off the snow with the
 //! uphill hand, chest over the knees, until the weight is over the boots; stand up.
 //!
-//! No film of ours shows it in one piece, so how long each part takes is a guess.
+//! The push from the hip to the feet is as filmed (see `WAY`). How long they lie and how fast the skis come round
+//! before it is still a guess.
 
 use crate::duo::{Build, Fingers};
 use crate::limbs::{Aim, One, Trunk, basis};
@@ -23,12 +24,16 @@ const PARTS: [f32; 5] = [2.1, 2.5, 3.3, 3.9, 4.8];
 
 /// A moment on the way: hips from between the boots (up the hill, over the snow, share of the size), bow of the back,
 /// lean up the hill, how much the uphill hand is on the snow.
+///
+/// From sitting to standing it follows one filmed second, seen from the side, 60 pictures of it: they sit upright, 8
+/// degrees back; the chest swings forward to 33 degrees in 0.7 s while the hips stay 0.55 m from the boots and
+/// rise from 0.47 to 0.64 m over the ankles; only then do the hips come in over the boots, the chest still at 25 degrees.
 const WAY: [(f32, [f32; 5]); 6] = [
-    (2.1, [0.50, 0.17, 0.35, 0.30, 0.3]),
-    (2.5, [0.47, 0.17, 0.60, 0.34, 1.0]),
-    (3.0, [0.38, 0.32, 0.95, 0.20, 1.0]),
-    (3.4, [0.25, 0.56, 1.10, 0.06, 0.85]),
-    (3.9, [0.05, 0.70, 0.90, 0.00, 0.0]),
+    (2.1, [0.50, 0.17, 0.10, 0.30, 0.3]),
+    (2.5, [0.50, 0.17, -0.10, 0.34, 1.0]),
+    (2.95, [0.50, 0.36, 0.32, 0.22, 1.0]),
+    (3.35, [0.44, 0.54, 0.58, 0.10, 0.9]),
+    (3.9, [0.18, 0.67, 0.52, 0.00, 0.2]),
     (4.8, [-0.02, 0.80, 0.42, 0.00, 0.0]),
 ];
 

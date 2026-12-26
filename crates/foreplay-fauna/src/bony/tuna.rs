@@ -418,6 +418,17 @@ fn paint(s: &Spot) -> Coat {
         h.colour *= 1.0 - 0.18 * smooth(0.35, 0.15, d) * own;
         c = c.over(h, head);
     }
-    // Black round the slot in which the breast fin lies.
+    // Dark edges round the blade of the upper jaw.
+    let mid = [
+        [0.020, 0.0200],
+        [0.045, 0.0105],
+        [0.064, 0.0010],
+        [0.0745, -0.0060],
+    ];
+    let wide = 0.0022 + 0.110 * (p.x - 0.020);
+    let hem = (-((super::past(&mid, p).abs() - 1.08 * wide) / 0.0013).powi(2)).exp();
+    let hem = hem * smooth(0.022, 0.040, p.x) * smooth(0.082, 0.078, p.x);
+    c = c.over(silver(vec3(0.030, 0.034, 0.042), 0.25), 0.80 * hem);
+
     c
 }

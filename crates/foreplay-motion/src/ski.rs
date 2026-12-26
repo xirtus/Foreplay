@@ -58,6 +58,10 @@ pub struct Ride {
     pub flies: bool,
     /// Seconds since they left it, and until they are back on it. Before a drop the first is below 0.
     pub flight: [f32; 2],
+    /// On a flight without a trick: 0 they fold over their knees, 1 they stay long with their arms up.
+    pub tall: f32,
+    /// How much of a landing is still in their legs, 1 to 0.
+    pub lands: f32,
     /// A trick for this flight, and whether it is done the other way round. It is played if there is time for it.
     pub trick: Option<(&'static Trick, bool)>,
     /// Seconds into a push along with both poles, which stand for the first half second; 0 when they do not push.
@@ -230,14 +234,17 @@ impl Downhill {
         // A long flight has its own movement. Which arm goes up changes from one to the next.
         let [since, left_] = ride.flight;
         let whole = since.max(0.0) + left_;
-        let big = if since > -0.16 && whole > 0.0 { ((whole - 0.45) / 0.45).clamp(0.0, 1.0) } else { 0.0 };
+        let full = 0.45 - 0.25 * ride.tall;
+        let big = if since > -0.16 && whole > 0.0 { ((whole - full) / full).clamp(0.0, 1.0) } else { 0.0 };
         if big > 0.0 && self.soars.big < 0.05 {
             self.flights += 1;
             self.soars.high = if (self.flights + (size * 100.0) as u32).is_multiple_of(2) { 1.0 } else { -1.0 };
         }
         self.soars.big += (big - self.soars.big) * near(if big > self.soars.big { 14.0 } else { 7.0 });
         if big > 0.0 {
-            self.soars.at = since / whole;
+            self.soars.tall = ride.tall;
+            // Arms that swing up fast trail what they follow by some hundredths of a second.
+            self.soars.at = (since + 0.06 * ride.tall) / whole;
         }
         let film = self.soars.moment();
         self.split += (film.split * self.soars.big * flies - self.split) * near(12.0);
@@ -298,6 +305,8 @@ impl Downhill {
         let bow = bow + moment.fold * turns;
         let bow = bow.max(1.25 * ride.tuck) + 0.10 * self.air;
         let bow = bow + (film.fold - bow) * self.soars.big;
+        // Off film: deep in a landing the chest is up over the boots.
+        let bow = bow + (0.22 - bow) * smooth((1.6 * ride.lands).min(1.0));
         // They fall onto both poles, and come up as the arms swing forward again.
         let bow = bow + 0.45 * if ride.shoves > 0.0 { ((ride.shoves / 1.1) * std::f32::consts::PI).sin().powi(2) } else { 0.0 };
         self.bow += (bow.min(1.30) - self.bow) * near(12.0);
@@ -317,7 +326,7 @@ impl Downhill {
         }
         let breath = (self.clock * TAU / 2.6).sin();
         // The shoulder of the high arm comes forward and up.
-        let twist = self.soars.high * self.soars.big * film.hands[0].y;
+        let twist = self.soars.high * self.soars.big * film.hands[0].y * (1.0 - self.soars.tall);
         let bend = Vec3::new(0.55 * self.bow, 0.06 * side - 0.30 * twist, 0.58 * counter - 0.45 * twist);
         let mut c = Carriage { hips, turn, upper: Upper::standing(&self.style, breath), w: 0.0, bend, soles, knees: [0.05; 2], arms: [[0.15, 0.6, 0.5]; 2] };
         let g = &mut now.body;
@@ -557,10 +566,12 @@ impl Downhill {
         let goal = quiet.lerp(open, 0.8 * air).lerp(egg, tuck).lerp(reach, 0.8 * w);
         let wild = self.soars.moment().hands[usize::from(s * self.soars.high < 0.0)];
         let goal = goal.lerp(Vec3::new(wild.x * s, wild.y, wild.z), self.soars.big);
+        // And the hands are out in front of the knees, off the same film.
+        let goal = goal.lerp(Vec3::new(0.12 * s, -0.30, 0.38), smooth((1.6 * ride.lands).min(1.0)));
         // Arms are loose: a push from below sinks them, and they swing back.
         let goal = goal - Vec3::Y * (0.05 * (ride.load - 1.0).clamp(-1.0, 1.5));
         let [at, speed] = &mut self.hands[k];
-        let q = 13.0 + 11.0 * self.soars.big;
+        let q = 13.0 + (11.0 + 8.0 * self.soars.tall) * self.soars.big;
         *speed = (*speed + (goal - *at) * (q * q * dt)) / (1.0 + q * dt).powi(2);
         *at += *speed * dt;
         let mut top = shoulder + heading * *at * size;
@@ -568,7 +579,7 @@ impl Downhill {
             top.y = top.y.max(snow(top.x, top.z) + 0.05);
         }
         // Free, the pole trails back and out; in a tuck it lies under the arm.
-        let trail = Vec3::new((0.20 + 0.25 * self.soars.big) * s, -0.62, 0.40 * self.soars.big - 0.30 - 0.45 * (fast / 9.0).min(1.0)).lerp(Vec3::new(0.10 * s, -0.12, -1.0), tuck);
+        let trail = Vec3::new((0.20 + (0.25 + 0.45 * self.soars.tall) * self.soars.big) * s, -0.62, 0.40 * self.soars.big - 0.30 - 0.45 * (fast / 9.0).min(1.0)).lerp(Vec3::new(0.10 * s, -0.12, -1.0), tuck);
         let mut down = (heading * trail).normalize();
         let mut set = false;
         // The hand holds the shaft a little under its top.

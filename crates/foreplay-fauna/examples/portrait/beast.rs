@@ -58,7 +58,7 @@ pub fn grazes(name: &str) -> bool {
 /// measured length on a body built bare: see [`pelt`]. An animal joins once
 /// the flesh of its plan is that of a shorn one, and no more its fur's.
 fn layered(name: &str) -> bool {
-    matches!(name, "brown bear" | "house mouse" | "lynx" | "bobcat")
+    matches!(name, "brown bear" | "house mouse" | "lynx" | "bobcat" | "bull elk" | "cow elk")
 }
 
 pub struct Beast {
@@ -207,7 +207,7 @@ impl Beast {
             Some(mut s) => s.posed(&grown, &pose, walker.standing(), 1.0 / 120.0),
             None => grown.posed(&pose),
         };
-        let (mut tris, eye) = Self::covered(plan, &grown, &pose, &posed, (hairs, near.is_nan()), rng);
+        let (mut tris, eye) = Self::covered(plan, &grown, &pose, &posed, (hairs, near.is_nan(), 1.0), rng);
         let ahead = pose.joints[bone::HEAD].0 * (plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head);
         let (turn, start) = pose.joints[bone::HEAD];
         let nose = plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head;
@@ -270,12 +270,17 @@ impl Beast {
     /// Its skin in this pose with every hair of its coat and its eyes, and
     /// where the left eye is.
     pub fn coated(plan: &Plan, grown: &Body, pose: &Pose, hairs: usize, rng: &mut Rng) -> (Vec<Tri>, Vec3) {
-        Self::covered(plan, grown, pose, &grown.posed(pose), (hairs, false), rng)
+        Self::covered(plan, grown, pose, &grown.posed(pose), (hairs, false, 1.0), rng)
+    }
+
+    /// The same seen from further off: fewer hairs, each `thick` times as wide.
+    pub fn coated_afar(plan: &Plan, grown: &Body, pose: &Pose, (hairs, thick): (usize, f32), rng: &mut Rng) -> Vec<Tri> {
+        Self::covered(plan, grown, pose, &grown.posed(pose), (hairs, false, thick), rng).0
     }
 
     /// The same, where its skin has been moved to these places; `bald` leaves
     /// the head without hair.
-    fn covered(plan: &Plan, grown: &Body, pose: &Pose, posed: &[(Vec3, Vec3, Vec3)], (hairs, bald): (usize, bool), rng: &mut Rng) -> (Vec<Tri>, Vec3) {
+    fn covered(plan: &Plan, grown: &Body, pose: &Pose, posed: &[(Vec3, Vec3, Vec3)], (hairs, bald, thick): (usize, bool, f32), rng: &mut Rng) -> (Vec<Tri>, Vec3) {
         let farm = grazes(plan.name);
         let sparse = plan.skin.sparse();
         let shade = if sparse {
@@ -539,10 +544,10 @@ impl Beast {
                         };
                         Fall { stand, salt, hang: 0.0, tufted: true }
                     };
-                    pelt(&mut tris, (root, n, lie), (long, fall), colour, fine, rng);
+                    pelt(&mut tris, (root, n, lie), (long, fall), colour, (fine, thick), rng);
                     continue;
                 }
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }), rng);
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine * thick, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }), rng);
             }
         }
         let e = &grown.eyes[0];
@@ -876,7 +881,7 @@ struct Fall {
 /// of the coat, and through it fewer, stiffer guard hairs, pale before their
 /// black tips. Both gather in locks which close towards their ends, and part
 /// where the skin bends.
-fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, fall): (f32, Fall), colour: Vec3, fine: f32, rng: &mut Rng) {
+fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, fall): (f32, Fall), colour: Vec3, (fine, thick): (f32, f32), rng: &mut Rng) {
     let Fall { stand, salt, hang, tufted } = fall;
     // Broad clumps, and the narrow locks they fall into.
     let nearest = |size: f32, seed: f32| {
@@ -914,7 +919,7 @@ fn pelt(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), (long, fall): (
     let phase = 6.0 * rng.next();
     let crimp = if guard { 0.0 } else { 0.022 * long };
     let at = |t: f32| root + (start * t + droop * t * t) * long + close * t * t.sqrt() + side * crimp * ((turns * t + phase).sin() - phase.sin());
-    let half = if guard { 0.000_17 } else { 0.000_12 } * fine * (0.8 + 0.4 * rng.next());
+    let half = if guard { 0.000_17 } else { 0.000_12 } * fine * thick * (0.8 + 0.4 * rng.next());
     let face = (side.cross(start) * 0.5 + n + own * 0.7).normalize_or(n);
     let shade = (1.0 + (0.12 + 0.20 * free) * (rng.next() - 0.5)) * (0.86 + 0.28 * lock.2) * if tufted { 1.0 + 0.24 * (0.3 + 0.7 * salt) * (clump.2 - 0.5) } else { 0.94 + 0.12 * clump.2 };
     // Tufts lie over one another like shingles: dark under the edge of each.
