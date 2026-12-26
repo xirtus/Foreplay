@@ -12,6 +12,7 @@
     "Plan::unlaced",
     "Plan::guts",
     "Plan::bare_bones",
+    "Plan::under",
     "unlace::Opening",
     "unlace::Bite",
     "unlace::Carcass",

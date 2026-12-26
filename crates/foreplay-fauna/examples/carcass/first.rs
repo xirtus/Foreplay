@@ -22,11 +22,11 @@ use std::f32::consts::PI;
 const STEPS: usize = 240;
 const FPS: usize = 24;
 /// Metres: the net, how far it goes, and how far of it can move.
-const WIDE: f32 = 0.46;
-const MOVES: f32 = 0.23;
+pub const WIDE: f32 = 0.46;
+pub const MOVES: f32 = 0.23;
 
 /// `NET=0.008` is coarser and quicker.
-fn cell() -> f32 {
+pub fn cell() -> f32 {
     static CELL: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     *CELL.get_or_init(|| std::env::var("NET").map_or(0.006, |s| s.parse().expect("metres")))
 }
@@ -612,7 +612,7 @@ struct Stands {
 }
 
 /// The zebra's own skin and coat on the patch.
-struct Coat {
+pub struct Coat {
     /// Colour, roughness and length of hair at each place of the whole net.
     skin: Vec<(Vec3, Vec2)>,
     hairs: Vec<Tri>,
@@ -633,7 +633,7 @@ fn lies(s: &Sheet, normals: &[Vec3], face: u32, on: Vec3) -> (Vec3, [Vec3; 3]) {
 
 impl Coat {
     /// Takes the patch out of `coat`, whose first triangles are the faces of the skin.
-    fn new(coat: &mut Vec<Tri>, skin: usize, lying: &Lying, sheet: &Sheet) -> Self {
+    pub fn new(coat: &mut Vec<Tri>, skin: usize, lying: &Lying, sheet: &Sheet) -> Self {
         let own: Vec<(Vec3, Vec2)> = sheet
             .rest
             .iter()
@@ -758,12 +758,11 @@ fn under_colour(on: Vec2) -> Vec3 {
 }
 
 /// All of the patch in one picture.
-fn patch(shot: &Shot, coat: Option<&Coat>, frame: [Vec3; 3]) -> Vec<Tri> {
+pub fn patch(r: &Rive, blood: &Blood, coat: Option<&Coat>, frame: [Vec3; 3]) -> Vec<Tri> {
     let mut all = Vec::new();
-    let r = &shot.rive;
     let mut rng = Rng(11);
     for (k, s) in r.sheets.iter().enumerate() {
-        let wet = Wet::new(&shot.blood, s, k);
+        let wet = Wet::new(blood, s, k);
         let n = s.normals();
         let thick = s.stuff.thick;
         let open = s.open();
@@ -898,16 +897,16 @@ fn patch(shot: &Shot, coat: Option<&Coat>, frame: [Vec3; 3]) -> Vec<Tri> {
         }
     }
     // The white web, drawn out between skin and flesh where it still holds.
-    let (skin, wall) = (&r.sheets[0], &r.sheets[1]);
+    let skin = &r.sheets[0];
     let n = skin.normals();
-    for i in 0..skin.at.len() {
+    for i in (0..skin.at.len()).filter(|_| r.sheets.len() > 1) {
         let on = skin.rest[skin.root[i] as usize].2;
         if !skin.tied[i] || skin.fast[i] {
             continue;
         }
         let from = skin.at[i] - n[i] * skin.stuff.thick;
         let j = r.under(0, skin.root[i]);
-        let to = wall.at[j as usize];
+        let to = r.sheets[1].at[j as usize];
         let gap = from.distance(to) - 0.0025;
         if gap < 0.003 {
             continue;
@@ -919,7 +918,7 @@ fn patch(shot: &Shot, coat: Option<&Coat>, frame: [Vec3; 3]) -> Vec<Tri> {
         }
     }
     if let Some(coat) = coat {
-        let wet = Wet::new(&shot.blood, &r.sheets[0], 0);
+        let wet = Wet::new(blood, &r.sheets[0], 0);
         let s = &r.sheets[0];
         let n = s.normals();
         let [_, up, along] = frame;
@@ -953,7 +952,7 @@ fn patch(shot: &Shot, coat: Option<&Coat>, frame: [Vec3; 3]) -> Vec<Tri> {
             }
         }
     }
-    for d in &shot.blood.drops {
+    for d in &blood.drops {
         drop(&mut all, d);
     }
     all
@@ -964,7 +963,7 @@ fn own_of(s: &Sheet) -> impl Fn(u32) -> Vec2 + '_ {
 }
 
 /// A thread from one place to another, sagging.
-fn thread(all: &mut Vec<Tri>, a: Vec3, b: Vec3, sag: Vec3, half: f32, colour: Vec3, kind: u16) {
+pub fn thread(all: &mut Vec<Tri>, a: Vec3, b: Vec3, sag: Vec3, half: f32, colour: Vec3, kind: u16) {
     let way = (b - a).normalize_or(Vec3::Y);
     let x = way.any_orthonormal_vector();
     let y = way.cross(x);
@@ -1118,7 +1117,7 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize, hauls: bool) {
             let runs = cloud(vec3(q.x * 34.0, q.y * 7.0, q.z * 20.0)) + 0.5 * cloud(q * 80.0) + 0.3 * cloud(q * 210.0);
             c.colour = bloody(c.colour, 4.0e-6 + 5.0e-5 * smooth(0.55 - 0.75 * much, 1.0 - 0.75 * much, runs));
         }
-        vec![cat, hind, patch(shot, Some(&own), frame), inner]
+        vec![cat, hind, patch(&shot.rive, &shot.blood, Some(&own), frame), inner]
     };
     if asked[2] == 1 {
         // What never moves is drawn once, with more light.
