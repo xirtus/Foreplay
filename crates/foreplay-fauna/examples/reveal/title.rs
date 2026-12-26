@@ -194,7 +194,7 @@ pub fn draw(size: (usize, usize), rays: usize) {
         _ => borrowed.matter(k, c, fine),
     };
     let sun = (vec3(0.75, 0.62, 0.55), vec3(3.6, 3.1, 2.4) * PI * 0.6, 0.02);
-    let veld = |d: Vec3| stride::savanna(d, sun.0);
+    let veld = stride::veld(sun.0);
     let mut scene = Scene::new(world, &m, &scene::blue, &veld, sun);
     scene.peels = vec![Peel::new(coat, Vec::new(), None), Peel::new(bone, Vec::new(), Some(layers::kind(Tissue::SawnBone))), Peel::new(meat, Vec::new(), Some(layers::kind(Tissue::CutMuscle)))];
     said("sorted");

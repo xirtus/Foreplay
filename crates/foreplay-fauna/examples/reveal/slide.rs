@@ -370,6 +370,7 @@ impl Living {
         let none = |k: usize| self.lean && (gone[k][1] - gone[k][0] < 1e-3 || gone[k][0] > high + 0.1 || gone[k][1] < low - 0.1);
         let all_off = |k: usize| self.lean && gone[k][0] < low - 0.1 && gone[k][1] > high + 0.1;
         let (no_coat, no_hide, no_flesh, no_core) = (all_off(0), none(0) || all_off(1), none(1) || all_off(2), none(2));
+        let furred = || {
         let (mut hair, mut eyes) = (Vec::new(), Vec::new());
         for mut t in self.worn.at(pose, meal) {
             match t.kind {
@@ -383,6 +384,9 @@ impl Living {
                 _ => {}
             }
         }
+        (Peel::new(hair, Vec::new(), None), eyes)
+        };
+        let shorn = || {
         let (mut skin, mut skin_rest) = (Vec::new(), Vec::new());
         for (k, t) in body.indices.chunks(3).enumerate() {
             if no_hide || body.eyes.iter().any(|e| e.indices.contains(&(3 * k))) || t.iter().any(|&i| body.vertices[i as usize].loose > 0.0) {
@@ -396,6 +400,8 @@ impl Living {
             skin.push(c(false));
             skin_rest.push(c(true));
         }
+        Peel::new(skin, skin_rest, Some(CUT_SKIN))
+        };
         let layer = |parts: &[Part], cut: Tissue, gone: Gone| {
             let mut all = (Vec::new(), Vec::new());
             for p in parts {
@@ -423,21 +429,23 @@ impl Living {
         } else {
             slab(2)
         };
-        let mut coat = Peel::new(hair, Vec::new(), None);
+        let (layer, core) = (&layer, |p: &'_ [Part]| if no_core { 0 } else { p.len() });
+        let ((mut coat, eyes), mut hide, bones, organs, flesh, mut heart) = std::thread::scope(|s| {
+            let coat = s.spawn(furred);
+            let hide = s.spawn(shorn);
+            let bones = s.spawn(move || layer(&inside.bones[..core(&inside.bones)], Tissue::SawnBone, Gone::Beyond { way, from: gone[2][0], to: gone[2][1] }));
+            let organs = s.spawn(move || layer(&inside.organs[..core(&inside.organs)], Tissue::CutMuscle, slab(3)));
+            let heart = s.spawn(move || layer(&self.hearts[..core(&self.hearts)], Tissue::CutMuscle, slab(3)));
+            let flesh = layer(if no_flesh { &[] } else { &inside.flesh }, Tissue::CutMuscle, bare);
+            let done = "a thread stopped";
+            (coat.join().expect(done), hide.join().expect(done), bones.join().expect(done), organs.join().expect(done), flesh, heart.join().expect(done))
+        });
         coat.gone = slab(0);
-        let mut hide = Peel::new(skin, skin_rest, Some(CUT_SKIN));
         hide.gone = slab(1);
-        let mut peels = vec![
-            coat,
-            hide,
-            layer(if no_core { &[] } else { &inside.bones }, Tissue::SawnBone, Gone::Beyond { way, from: gone[2][0], to: gone[2][1] }),
-            layer(if no_core { &[] } else { &inside.organs }, Tissue::CutMuscle, slab(3)),
-            layer(if no_flesh { &[] } else { &inside.flesh }, Tissue::CutMuscle, bare),
-        ];
+        let mut peels = vec![coat, hide, bones, organs, flesh];
         // Under whole flesh none is drawn: a stretched leg would show vessels through its skin.
         peels[3].only = Gone::Slab { way, from: meat_a, to: meat_b };
         peels[3].even = true;
-        let mut heart = layer(if no_core { &[] } else { &self.hearts }, Tissue::CutMuscle, slab(3));
         heart.only = peels[3].only;
         peels.push(heart);
         (peels, eyes)
@@ -512,7 +520,7 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
     let m = |k: u16, c: &Corner, _: bool, fine: f32| if k >= 40 { matter(k, c, fine) } else { borrowed.matter(k, c, fine) };
     let sun = (vec3(0.75, 0.62, 0.55), vec3(3.6, 3.1, 2.4) * PI * 0.6, 0.02);
     // Bush and thorn trees far off, away from the camera.
-    let veld = |d: Vec3| crate::stride::savanna(d, sun.0);
+    let veld = crate::stride::veld(sun.0);
     let mut scene = Scene::new(world, &m, &scene::blue, &veld, sun);
     said("sorted");
     let brisk = smooth(1.0, 8.0, speed);
@@ -556,6 +564,7 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
         scene.lines = gone.iter().flatten().map(|z| (*z, glow)).collect();
         scene.shot = i as u64;
         said("changed");
+        if std::env::var_os("TIME").is_some() { println!("start {:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1000000); }
         save(out, &scene.clean(&lens, size, rays), size.0, number("LIGHT", 0.50));
         said(out);
     }

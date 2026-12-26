@@ -531,7 +531,7 @@ pub fn draw(size: (usize, usize), rays: usize) {
     };
     let sun = (vec3(-0.75, 0.62, 0.55), vec3(3.6, 3.1, 2.4) * PI * 0.6, 0.02);
     // Bush and thorn trees far off; the seam of their circle lies behind the camera.
-    let veld = |d: Vec3| savanna(d, sun.0);
+    let veld = veld(sun.0);
     let mut scene = Scene::new(world, &m, &scene::blue, &veld, sun);
     said("sorted");
     let mut push = [0.0f32; 2];
@@ -595,6 +595,39 @@ pub fn draw(size: (usize, usize), rays: usize) {
         scene.shot = i as u64;
         save(out, &scene.clean(&lens, size, rays), size.0, number("LIGHT", 0.50));
         said(out);
+    }
+}
+
+/// The same land, worked out once for every small step of the way one looks:
+/// from picture to picture it stays as it is.
+pub fn veld(sun: Vec3) -> impl Fn(Vec3) -> Vec3 + Sync {
+    const STEP: f32 = 2.4e-4;
+    const SIDE: usize = 64;
+    const LOW: f32 = -0.35;
+    let wide = (TAU / STEP) as usize / SIDE + 2;
+    let high = (2.0 / STEP) as usize / SIDE + 2;
+    let tiles: Vec<std::sync::OnceLock<Vec<Vec3>>> = (0..wide * high).map(|_| std::sync::OnceLock::new()).collect();
+    move |d: Vec3| {
+        let level = d.x.hypot(d.z);
+        let (a, b) = ((d.x.atan2(d.z) + PI) / STEP, (d.y.atan2(level) - LOW) / STEP);
+        if b < 0.0 {
+            return savanna(d, sun);
+        }
+        let (i, j) = (a as usize / SIDE, b as usize / SIDE);
+        // Each has a row and a column more than it covers, to go smoothly to the next.
+        let tile = tiles[j * wide + i].get_or_init(|| {
+            (0..(SIDE + 1) * (SIDE + 1))
+                .map(|k| {
+                    let (x, y) = (k % (SIDE + 1), k / (SIDE + 1));
+                    let (a, b) = ((i * SIDE + x) as f32 * STEP - PI, (j * SIDE + y) as f32 * STEP + LOW);
+                    savanna(vec3(a.sin() * b.cos(), b.sin(), a.cos() * b.cos()), sun)
+                })
+                .collect()
+        });
+        let (x, y) = (a - (i * SIDE) as f32, b - (j * SIDE) as f32);
+        let (u, v) = ((x as usize).min(SIDE - 1), (y as usize).min(SIDE - 1));
+        let at = |u: usize, v: usize| tile[v * (SIDE + 1) + u];
+        at(u, v).lerp(at(u + 1, v), x - u as f32).lerp(at(u, v + 1).lerp(at(u + 1, v + 1), x - u as f32), y - v as f32)
     }
 }
 

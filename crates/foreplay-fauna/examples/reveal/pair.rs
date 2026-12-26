@@ -73,7 +73,8 @@ pub fn draw(size: (usize, usize), rays: usize) {
         _ => borrowed.matter(k, c, fine),
     };
     let sun = (vec3(0.45, 0.62, 0.95), vec3(3.6, 3.1, 2.4) * PI * 0.6, 0.02);
-    let veld = |d: Vec3| stride::savanna(vec3(d.z, d.y, -d.x), vec3(sun.0.z, sun.0.y, -sun.0.x));
+    let round = stride::veld(vec3(sun.0.z, sun.0.y, -sun.0.x));
+    let veld = |d: Vec3| round(vec3(d.z, d.y, -d.x));
     let mut scene = Scene::new(world, &m, &scene::blue, &veld, sun);
     said("sorted");
     for (i, (out, n)) in shots.iter().enumerate() {

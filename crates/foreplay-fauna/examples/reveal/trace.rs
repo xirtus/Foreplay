@@ -66,12 +66,19 @@ impl Matter {
 }
 
 #[derive(Clone, Copy)]
+#[repr(C)]
 struct Node {
     low: Vec3,
-    high: Vec3,
     /// A leaf holds `count` triangles from `at`; a branch its right child.
     at: u32,
+    high: Vec3,
     count: u32,
+}
+
+impl Node {
+    fn wide(&self) -> (bevy_math::Vec3A, bevy_math::Vec3A) {
+        (self.low.into(), self.high.into())
+    }
 }
 
 pub struct Rng(pub u64);
@@ -191,6 +198,37 @@ impl Peel {
         if !self.rest.is_empty() {
             self.rest = many(order.len(), |i| self.rest[order[i] as usize]);
         }
+    }
+
+    /// Whether no light goes through it: all but hair.
+    fn solid(&self) -> bool {
+        !self.rest.is_empty()
+    }
+
+    /// Where on this way it is seen: before the part that is gone, and behind
+    /// it, or only what is left between; and within what.
+    fn ways(&self, from: Vec3, d: Vec3) -> Option<([(f32, f32, bool); 2], (f32, f32))> {
+        let none = (f32::INFINITY, f32::INFINITY, false);
+        let ways = match (self.gone, self.gone.cross(from, d)) {
+            (Gone::Beyond { .. }, None) => return None,
+            (Gone::Beyond { .. }, Some((a, b))) => [(a.max(0.0), b, a > 0.0), none],
+            (_, None) => [(0.0, f32::INFINITY, false), none],
+            (_, Some((a, b))) => [(0.0, a, false), (b.max(0.0), f32::INFINITY, b > 0.0 && b.is_finite())],
+        };
+        let only = match (self.only, self.only.cross(from, d)) {
+            (Gone::Nothing, _) => (0.0, f32::INFINITY),
+            (_, None) => return None,
+            (_, Some(o)) => o,
+        };
+        Some((ways, only))
+    }
+
+    /// Whether it stands in this way at all.
+    fn blocks(&self, from: Vec3, d: Vec3) -> bool {
+        !self.nodes.is_empty() && self.ways(from, d).is_some_and(|(ways, only)| ways.iter().any(|w| {
+            let (start, end) = (w.0.max(only.0), w.1.min(only.1));
+            start < end && nearest_of(&self.nodes, &self.tris, from, d, start, end, true).is_some()
+        }))
     }
 
     /// The matter at a hit, or on the cut face at `cut` with this normal.
@@ -442,23 +480,11 @@ impl<'a> Scene<'a> {
     }
 
     /// What is seen of the layers on this way.
-    fn peeled(&self, from: Vec3, d: Vec3, mut far: f32, fine: f32) -> Option<Found> {
+    fn peeled(&self, from: Vec3, d: Vec3, mut far: f32, fine: f32, past: bool) -> Option<Found> {
         let mut best = None;
         for l in &self.peels {
-            if l.nodes.is_empty() { continue; }
-            let none = (f32::INFINITY, f32::INFINITY, false);
-            // Before the part that is gone, and behind it; or only what is left between.
-            let ways = match (l.gone, l.gone.cross(from, d)) {
-                (Gone::Beyond { .. }, None) => continue,
-                (Gone::Beyond { .. }, Some((a, b))) => [(a.max(0.0), b, a > 0.0), none],
-                (_, None) => [(0.0, f32::INFINITY, false), none],
-                (_, Some((a, b))) => [(0.0, a, false), (b.max(0.0), f32::INFINITY, b > 0.0 && b.is_finite())],
-            };
-            let only = match (l.only, l.only.cross(from, d)) {
-                (Gone::Nothing, _) => (0.0, f32::INFINITY),
-                (_, None) => continue,
-                (_, Some(o)) => o,
-            };
+            if l.nodes.is_empty() || past && l.solid() { continue; }
+            let Some((ways, only)) = l.ways(from, d) else { continue };
             for (start, end, opened) in ways {
                 let opened = opened || only.0 > start;
                 let (mut start, end) = (start.max(only.0), end.min(only.1));
@@ -467,12 +493,12 @@ impl<'a> Scene<'a> {
                 for _ in 0..64 {
                     let end = end.min(far);
                     if start >= end { break; }
-                    let Some(h) = nearest_of(&l.nodes, &l.tris, from, d, start, end) else { break };
+                    let Some(h) = nearest_of(&l.nodes, &l.tris, from, d, start, end, false) else { break };
                     let (c, face) = corner_of(&l.tris, &h);
                     let front = face.dot(d) < 0.0;
                     // Only what has a wall the other way too was cut through; a thin sheet was not.
                     let inside = || {
-                        nearest_of(&l.nodes, &l.tris, from + d * b, -d, 1e-5, 4.0).is_some_and(|h| corner_of(&l.tris, &h).1.dot(-d) > 0.0)
+                        nearest_of(&l.nodes, &l.tris, from + d * b, -d, 1e-5, 4.0, false).is_some_and(|h| corner_of(&l.tris, &h).1.dot(-d) > 0.0)
                     };
                     if fresh && !front && let Some(kind) = l.cut && inside() {
                         // The ray came out of the gap into the middle of it.
@@ -510,6 +536,11 @@ impl<'a> Scene<'a> {
 
     /// The first thing on the way that is really there.
     fn cast(&self, from: Vec3, d: Vec3, far: f32, fine: f32) -> Option<Found> {
+        self.cast_past(from, d, far, fine, false)
+    }
+
+    /// The same, or without the solid layers.
+    fn cast_past(&self, from: Vec3, d: Vec3, far: f32, fine: f32, past: bool) -> Option<Found> {
         let mut eye: Option<(usize, Met)> = None;
         for (i, s) in self.eyes.iter().enumerate().filter(|_| !self.blind) {
             if let Some(m) = s.meet(from, d, eye.map_or(far, |e| e.1.t)) {
@@ -517,7 +548,7 @@ impl<'a> Scene<'a> {
             }
         }
         let far = eye.map_or(far, |e| e.1.t);
-        let peel = self.peeled(from, d, far, fine);
+        let peel = self.peeled(from, d, far, fine, past);
         let far = peel.as_ref().map_or(far, |f| f.t);
         let mut start = 0.0;
         for _ in 0..64 {
@@ -561,14 +592,18 @@ impl<'a> Scene<'a> {
     }
 
     fn nearest(&self, from: Vec3, d: Vec3, start: f32, far: f32) -> Option<Hit> {
-        nearest_of(&self.nodes, &self.tris, from, d, start, far)
+        nearest_of(&self.nodes, &self.tris, from, d, start, far, false)
     }
 
     /// How much of the sun gets here, through thin things too.
     fn sunny(&self, from: Vec3, d: Vec3) -> f32 {
+        // What is solid needs no asking what it is made of.
+        if self.peels.iter().any(|l| l.solid() && l.blocks(from, d)) {
+            return 0.0;
+        }
         let (mut from, mut left) = (from, 1.0);
         for _ in 0..5 {
-            let Some(met) = self.cast(from, d, 1e6, 0.0) else {
+            let Some(met) = self.cast_past(from, d, 1e6, 0.0, true) else {
                 return left;
             };
             // Only the palest hair lets enough through to matter.
@@ -865,6 +900,7 @@ impl<'a> Scene<'a> {
             })
         };
         let (one, two) = (calm(one), calm(two));
+        if std::env::var_os("TIME").is_some() { println!("rays done {:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1000000); }
         let bare = |c: Vec3, i: usize| c / (guide[i].0 + 0.03);
         let mut light: Vec<Vec3> = (0..w * h).map(|i| bare((one[i] + two[i]) * 0.5, i)).collect();
         // How noisy it is, from how far both halves are apart, evened a little.
@@ -910,6 +946,7 @@ impl<'a> Scene<'a> {
                 noise[i] = n;
             }
         }
+        if std::env::var_os("TIME").is_some() { println!("evened {:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1000000); }
         (0..w * h).map(|i| light[i] * (guide[i].0 + 0.03)).collect()
     }
 
@@ -1250,38 +1287,43 @@ pub fn lamps_said() -> Vec<(Vec3, f32, Vec3)> {
     said.split(';').filter(|s| !s.is_empty()).map(one).collect()
 }
 
-fn nearest_of(nodes: &[Node], tris: &[Tri], from: Vec3, d: Vec3, start: f32, far: f32) -> Option<Hit> {
-        if nodes.is_empty() { return None; }
-        let inv = d.recip();
-        let mut best = Hit {
-            t: far,
-            tri: u32::MAX,
-            u: 0.0,
-            v: 0.0,
-        };
-        let mut stack = [0u32; 64];
-        let mut top = 1;
-        while top > 0 {
-            top -= 1;
-            let i = stack[top] as usize;
-            let node = &nodes[i];
-            let (a, b) = ((node.low - from) * inv, (node.high - from) * inv);
-            let near = a.min(b).max_element().max(start);
-            if near > a.max(b).min_element().min(best.t) {
+fn nearest_of(nodes: &[Node], tris: &[Tri], from: Vec3, d: Vec3, start: f32, far: f32, any: bool) -> Option<Hit> {
+    use bevy_math::Vec3A;
+    if nodes.is_empty() {
+        return None;
+    }
+    let inv = d.recip();
+    let (from4, inv4) = (Vec3A::from(from), Vec3A::from(inv));
+    let mut best = Hit { t: far, tri: u32::MAX, u: 0.0, v: 0.0 };
+    // Where the ray enters a box, or never.
+    let enters = |n: &Node, best: f32| {
+        let (low, high) = n.wide();
+        let (a, b) = ((low - from4) * inv4, (high - from4) * inv4);
+        let near = a.min(b).max_element().max(start);
+        let out = a.max(b).min_element().min(best);
+        if near > out { f32::INFINITY } else { near }
+    };
+    let mut stack = [(0u32, 0.0f32); 64];
+    let mut top = 0;
+    let mut i = 0u32;
+    if enters(&nodes[0], best.t) == f32::INFINITY {
+        return None;
+    }
+    loop {
+        let node = &nodes[i as usize];
+        if node.count == 0 {
+            let (l, r) = (i + 1, node.at);
+            let (tl, tr) = (enters(&nodes[l as usize], best.t), enters(&nodes[r as usize], best.t));
+            let ((x, tx), (y, ty)) = if tl <= tr { ((l, tl), (r, tr)) } else { ((r, tr), (l, tl)) };
+            if tx < f32::INFINITY {
+                if ty < f32::INFINITY {
+                    stack[top] = (y, ty);
+                    top += 1;
+                }
+                i = x;
                 continue;
             }
-            if node.count == 0 {
-                let (l, r) = (i as u32 + 1, node.at);
-                let mid = |n: u32| {
-                    let n = &nodes[n as usize];
-                    ((n.low + n.high) * 0.5 - from).dot(d)
-                };
-                let (x, y) = if mid(l) < mid(r) { (r, l) } else { (l, r) };
-                stack[top] = x;
-                stack[top + 1] = y;
-                top += 2;
-                continue;
-            }
+        } else {
             for k in node.at..node.at + node.count {
                 let c = &tris[k as usize].c;
                 let (e, g) = (c[1].p - c[0].p, c[2].p - c[0].p);
@@ -1292,17 +1334,33 @@ fn nearest_of(nodes: &[Node], tris: &[Tri], from: Vec3, d: Vec3, start: f32, far
                 }
                 let s = (from - c[0].p) / det;
                 let u = s.dot(p);
+                if !(0.0..=1.0).contains(&u) {
+                    continue;
+                }
                 let q = s.cross(e);
                 let v = d.dot(q);
                 let t = g.dot(q);
-                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > start && t < best.t {
+                if v >= 0.0 && u + v <= 1.0 && t > start && t < best.t {
                     best = Hit { t, tri: k, u, v };
+                    if any {
+                        return Some(best);
+                    }
                 }
             }
         }
-        (best.tri != u32::MAX).then_some(best)
+        // Back to what was left for later, if nothing nearer was met since.
+        loop {
+            if top == 0 {
+                return (best.tri != u32::MAX).then_some(best);
+            }
+            top -= 1;
+            if stack[top].1 <= best.t {
+                i = stack[top].0;
+                break;
+            }
+        }
     }
-
+}
 
 fn corner_of(tris: &[Tri], h: &Hit) -> (Corner, Vec3) {
     let t = &tris[h.tri as usize].c;
