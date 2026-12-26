@@ -54,10 +54,10 @@ static ARM: Arm = Arm {
 
 fn paint(s: Spot) -> Vec3 {
     let tone = 0.88 + 0.24 * s.own;
-    let rim = smooth(0.80, 1.0, s.u);
-    let edge = smooth(0.70, 1.0, s.v.abs()).max(rim);
+    let rim = smooth(0.72, 0.95, s.u);
+    let edge = smooth(0.60, 0.95, s.v.abs()).max(rim);
     // Old feathers it has rubbed with mud keep the rust until they fall.
-    let mud = smooth(0.80, 0.86, s.own) * smooth(-0.3, 0.3, spots(vec2(3.0 * s.u + 40.0 * s.own, 2.0 * s.v)));
+    let mud = smooth(0.86, 0.96, s.own) * smooth(-0.3, 0.3, spots(vec2(3.0 * s.u + 40.0 * s.own, 2.0 * s.v)));
     match s.kind {
         COVERT | UPPER_COVERT => {
             let c = (GREY * 0.90).lerp(PALE, 0.25 * edge);
@@ -88,8 +88,8 @@ fn paint(s: Spot) -> Vec3 {
             let neck = smooth(1.05, 0.75, s.q + 0.1 * odd);
             let c = GREY.lerp(PALE, 0.10 * neck + 0.10 * s.own);
             let scale = smooth(0.95, 1.25, s.q) * smooth(2.1, 1.7, s.q);
-            let c = c * (1.0 - 0.34 * scale * smooth(1.0, 0.4, edge));
-            let c = c.lerp(PALE, 0.40 * edge * scale);
+            let c = c * (1.0 - 0.45 * scale * smooth(1.0, 0.3, edge));
+            let c = c.lerp(PALE, 0.55 * edge * scale);
             let c = c.lerp(vec3(0.62, 0.58, 0.52), 0.85 * face);
             // The back of its head is darker, right behind the red.
             let nape = head * smooth(0.9, 0.3, s.r);
@@ -351,7 +351,7 @@ pub static SANDHILL: Kind = Kind {
         [3.0, 62.0],
         [4.0, 58.0],
     ],
-    slim: 0.32,
+    slim: 0.45,
     bare: |_, q| red(q),
     brow: 0.55,
     throat: 0.30,
@@ -370,7 +370,7 @@ pub static SANDHILL: Kind = Kind {
         ],
         hand: 300.0,
         arm: 330.0,
-        lance: 0.40,
+        lance: 0.0,
         small: 0.75,
         droop: 1.0,
     },

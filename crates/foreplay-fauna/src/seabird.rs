@@ -831,7 +831,7 @@ impl Kind {
                 let slim = self.slim * (1.0 + 0.10 * smooth(0.5, 1.5, q)) * (1.0 - 0.38 * lance);
                 let slim = slim * (1.0 - 0.45 * hackle);
                 // The close coat of a penguin has no gaps.
-                let loose = if scaly { 0.25 } else { 0.9 - 0.45 * stiff };
+                let loose = if scaly { 0.25 } else { 0.9 - 0.12 * stiff };
                 let mut f = vane(long * 1.2, long * slim, loose);
                 f.point = hackle;
                 let hackle_ = self.fowl.and_then(|fowl| (fowl.cut)(q, r));
@@ -870,7 +870,7 @@ impl Kind {
                     kind,
                     f,
                     [
-                        0.2 * near + 4.0 * s * lift,
+                        0.2 * near + 6.0 * s * lift,
                         // Those of a penguin lie as close as scales.
                         if scaly { 0.15 * near + 0.012 * long } else { 0.6 * near + 0.045 * long }
                             + 0.8 * more * crest,
@@ -1059,12 +1059,12 @@ impl Kind {
                 let mut f = vane(
                     long * (1.0 + (0.2 + 0.5 * rough) * j(2)),
                     half * (1.0 + (0.2 + 0.3 * rough) * j(5)),
-                    0.20 + 0.35 * (1.0 - t) + 0.35 * rough,
+                    (0.70 + 0.25 * (1.0 - t)).max(rough),
                 );
                 f.tip = 0.55 + 0.35 * w.lance;
                 f.down = 0.08 * t;
                 let h = (12.0 + 0.8 * (1.0 - t) + 0.35 * j(3) + 0.5 * (i % 2) as f32)
-                    * smooth(-14.0 * s, 10.0 * s, x).max(0.25)
+                    * smooth(-14.0 * s, 0.26 * w.long, x).max(0.12)
                     * (0.30 + 0.70 * smooth(0.0, 0.26, q))
                     * (0.6 + 0.4 * smooth(1.0, 0.85, q));
                 let q = q.min(0.985);
