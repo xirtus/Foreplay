@@ -76,6 +76,49 @@ const TRUNK: &[Row] = &[
     (Mid(NAPE), [0.0, 890.0, 500.0], [0.0, 908.0, 640.0], 42.0, 38.0, 0.70, 50.0),
     // The seat bones, and the big muscles that run down from them.
     (On::Hind(1), [50.0, 700.0, -566.0], [90.0, 530.0, -460.0], 60.0, 64.0, 0.72, 80.0),
+    // Behind thigh and shin those muscles run out only at the heel's tendon,
+    // and the flank goes over into the thigh without an edge.
+    (On::Hind(1), [90.0, 545.0, -505.0], [108.0, 420.0, -432.0], 60.0, 48.0, 0.62, 70.0),
+    (On::Hind(2), [108.0, 420.0, -432.0], [104.0, 318.0, -478.0], 48.0, 27.0, 0.60, 50.0),
+    (Side(LOIN), [62.0, 640.0, -250.0], [94.0, 500.0, -300.0], 74.0, 52.0, 0.60, 90.0),
+    // The breast between the points of the shoulders.
+    (Mid(CHEST), [0.0, 640.0, 440.0], [0.0, 655.0, 535.0], 88.0, 52.0, 0.90, 50.0),
+];
+
+/// A tiger's trunk is deeper than a lion's and no broader: read off photographs
+/// from the side, 30 hundredths of its length from nose to tail.
+#[rustfmt::skip]
+const TIGER_TRUNK: &[Row] = &[
+    // The rib cage, deep and narrow, and the belly drawn up behind it.
+    (Mid(CHEST), [0.0, 683.0, 500.0], [0.0, 660.8, 440.0], 85.0, 147.2, 0.64, 18.0),
+    (Mid(CHEST), [0.0, 660.8, 440.0], [0.0, 641.0, 340.0], 147.2, 207.0, 0.54, 18.0),
+    (Mid(CHEST), [0.0, 641.0, 340.0], [0.0, 628.3, 225.0], 207.0, 227.7, 0.52, 18.0),
+    (Mid(CHEST), [0.0, 628.3, 225.0], [0.0, 628.0, 100.0], 227.7, 230.0, 0.55, 18.0),
+    (Mid(CHEST), [0.0, 628.0, 100.0], [0.0, 632.3, -20.0], 230.0, 227.7, 0.57, 18.0),
+    (Mid(LOIN), [0.0, 632.3, -20.0], [0.0, 645.0, -130.0], 227.7, 215.0, 0.57, 18.0),
+    (Mid(LOIN), [0.0, 645.0, -130.0], [0.0, 667.8, -240.0], 215.0, 193.2, 0.59, 18.0),
+    (Mid(LOIN), [0.0, 667.8, -240.0], [0.0, 703.7, -346.0], 193.2, 158.3, 0.65, 18.0),
+    (Mid(PELVIS), [0.0, 703.7, -346.0], [0.0, 731.5, -430.0], 158.3, 134.5, 0.78, 18.0),
+    (Mid(PELVIS), [0.0, 731.5, -430.0], [0.0, 743.2, -510.0], 134.5, 108.8, 0.96, 18.0),
+    (Mid(PELVIS), [0.0, 743.2, -510.0], [0.0, 730.0, -595.0], 108.8, 78.0, 1.08, 18.0),
+    // The long muscles beside the spine.
+    (Side(CHEST), [36.0, 805.0, 270.0], [46.0, 806.0, 20.0], 32.0, 46.0, 1.00, 48.0),
+    (Side(LOIN), [46.0, 806.0, 20.0], [50.0, 812.0, -390.0], 46.0, 48.0, 1.00, 48.0),
+    // The neck: deeper than broad, and flat on both sides.
+    (Mid(CHEST), [0.0, 745.0, 440.0], [0.0, 780.0, 530.0], 140.0, 124.0, 0.62, 36.0),
+    (Mid(NECK), [0.0, 780.0, 530.0], [0.0, 818.0, 620.0], 124.0, 109.0, 0.64, 24.0),
+    (Mid(NAPE), [0.0, 818.0, 620.0], [0.0, 850.0, 705.0], 109.0, 100.0, 0.70, 24.0),
+    // From the withers along the top of the neck.
+    (Mid(CHEST), [0.0, 822.0, 130.0], [0.0, 866.0, 340.0], 22.0, 46.0, 0.70, 60.0),
+    (Mid(CHEST), [0.0, 866.0, 340.0], [0.0, 886.0, 500.0], 46.0, 42.0, 0.60, 60.0),
+    (Mid(NAPE), [0.0, 890.0, 500.0], [0.0, 908.0, 640.0], 42.0, 38.0, 0.70, 50.0),
+    // The seat bones, and the big muscles that run down from them.
+    (On::Hind(1), [50.0, 700.0, -566.0], [90.0, 530.0, -460.0], 60.0, 64.0, 0.72, 80.0),
+    // Behind thigh and shin those muscles run out only at the heel's tendon,
+    // and the flank goes over into the thigh without an edge.
+    (On::Hind(1), [90.0, 545.0, -505.0], [108.0, 420.0, -432.0], 60.0, 48.0, 0.62, 70.0),
+    (On::Hind(2), [108.0, 420.0, -432.0], [104.0, 318.0, -478.0], 48.0, 27.0, 0.60, 50.0),
+    (Side(LOIN), [62.0, 640.0, -250.0], [94.0, 500.0, -300.0], 74.0, 52.0, 0.60, 90.0),
     // The breast between the points of the shoulders.
     (Mid(CHEST), [0.0, 640.0, 440.0], [0.0, 655.0, 535.0], 88.0, 52.0, 0.90, 50.0),
 ];
@@ -150,6 +193,7 @@ pub(crate) const TIGER: Bare = Bare {
     leg: 0.93,
     carried: 40.0,
     stout: [1.0, 1.08],
+    trunk: TIGER_TRUNK,
     ..LIONESS
 };
 /// A bobcat is a small lynx on shorter legs and with smaller paws.

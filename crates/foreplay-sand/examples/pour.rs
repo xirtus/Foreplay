@@ -1,7 +1,8 @@
 //! Dry sand poured on the upper beach, close by: every simulated clump drawn as many small grains.
 //!
-//! `cargo run --release -p foreplay-sand --features app --example pour -- DIR FRAMES [WIDTH HEIGHT]`
-//! writes the frames asked for (60 a second, for example `40,90,150` or `0..240`) and how long each took.
+//! `cargo run --release -p foreplay-sand --features app --example pour -- DIR FRAMES [WIDTH HEIGHT] [clods]`
+//! With `clods` after the size, three balls of sand fall instead: barely damp, damp and soaked.
+//! Writes the frames asked for (60 a second, for example `40,90,150` or `0..240`) and how long each took.
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_sand::Shore;
 use foreplay_sand::render::{Hour, Look, Renderer, Scene};
@@ -51,6 +52,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     let view = t.create_view(&Default::default());
 
+    let clods = a.get(4).is_some_and(|s| s == "clods");
     let (x, z) = (0.0, 5.6);
     let ground = s.surf(x, z);
     let look_at = Vec3::new(x, ground + 0.13, z);
@@ -60,7 +62,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut c = Scene::default();
     c.eye = eye;
     c.turn = Quat::from_mat3(&Mat3::from_cols(right, back.cross(right), back));
-    c.fov = 0.50;
+    c.fov = if clods { 0.85 } else { 0.50 };
     c.hour = Hour::Golden;
     c.clip = 0.05;
     c.ground = look_at;
@@ -69,8 +71,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     let start = s.total();
     let mut poured = 0.0;
     for n in 0..=frames.iter().copied().max().unwrap_or(0) {
+        if clods && n == 0 {
+            // 10 cm across and dropped from a metre: 4.4 m/s at the ground
+            for (i, wet) in [0.03, 0.35, 0.93].into_iter().enumerate() {
+                let along = right * (0.34 * (i as f32 - 1.0));
+                let (x, z) = (x + along.x, z + along.z);
+                let y = s.surf(x, z) + 1.05;
+                let kg = 4.18879 * 0.05f32.powi(3) * 1650.0;
+                s.lump(x, y, z, 0.0, 0.0, 0.0, 0.05, kg, wet);
+                poured += f64::from(kg);
+            }
+        }
         // a hand's stream for two and a half seconds
-        if n < 150 {
+        if !clods && n < 150 {
             let b = s.mpm_wake(x, ground + 0.2, z, 0.024);
             let sway = (n as f32 * 0.09).sin() * 0.012;
             for k in 0..3 {
@@ -91,8 +104,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .ok_or("the picture came back incomplete")?
                 .save(format!("{dir}/pour_{n:04}.png"))?;
             println!(
-                "frame {n}: {} clumps flow, {} fly, {took:.0} ms",
+                "frame {n}: {} clumps flow, {} clods, {} fly, {took:.0} ms",
                 s.mp.len() / 8,
+                s.d.l.len(),
                 s.d.g.len()
             );
         }
