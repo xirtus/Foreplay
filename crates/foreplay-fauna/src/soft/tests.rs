@@ -20,9 +20,8 @@ fn a_bull_walks_and_his_dewlap_comes_after() {
 /// depth, they do not shake, and they come to rest again.
 fn walks(plan: &Plan) {
     let body = plan.grow(0.012);
-    // At an even walk. The first strides are the walker's own: a cow sinks by
-    // 7 cm in hers and comes up at once, and all that hangs on her swings after.
-    let walk = 3.0..6.0;
+    // From its first step on.
+    let walk = 1.0..6.0;
     for fps in [30.0, 60.0, 120.0] {
         let mut soft = Soft::new(plan, &body);
         assert!(!soft.swings.is_empty());
