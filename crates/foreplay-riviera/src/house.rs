@@ -411,6 +411,12 @@ struct Yard<'a> {
     marks: Vec<Mark>,
 }
 
+impl<'a> Yard<'a> {
+    fn new(s: &'a HouseSpec) -> Self {
+        Self { s, m: BuildingModel::default(), r: Rng::new(s.seed), front: Vec::new(), kept: HashMap::new(), marks: Vec::new() }
+    }
+}
+
 fn q(x: f64) -> i64 {
     (x * 200.0).round() as i64
 }
@@ -443,7 +449,7 @@ impl Yard<'_> {
 
 /// Two leaves with three panes each, or one light under an arch. Origin in the middle of the sill,
 /// the outside at z = 0.
-fn casement(w: f64, h: f64, head: OpeningHead) -> Vec<(Stuff, f32, PieceMesh)> {
+pub(crate) fn casement(w: f64, h: f64, head: OpeningHead) -> Vec<(Stuff, f32, PieceMesh)> {
     let (mut wood, mut glass) = (PieceMesh::default(), PieceMesh::default());
     let o = opening_outline(0.0, 0.0, w, h, head, 14);
     join(&mut wood, &frame_ring(&o, 0.055, -0.09, 0.0, 0.012));
@@ -512,7 +518,7 @@ fn slab(m: &mut PieceMesh, lo: DVec2, hi: DVec2, z: [f64; 2], e: f64) {
 
 /// A louvred leaf hung on its left edge: x from 0 to `w`, its back at z = 0. The lowest third can
 /// be a solid panel.
-fn shutter(w: f64, h: f64, solid: bool) -> Vec<(Stuff, f32, PieceMesh)> {
+pub(crate) fn shutter(w: f64, h: f64, solid: bool) -> Vec<(Stuff, f32, PieceMesh)> {
     let mut m = PieceMesh::default();
     let (stile, t) = (0.062, 0.038);
     let mut b = |lo: DVec2, hi: DVec2, z: [f64; 2], _: f64| board(&mut m, lo, hi, z);
@@ -547,14 +553,14 @@ fn shutter(w: f64, h: f64, solid: bool) -> Vec<(Stuff, f32, PieceMesh)> {
 }
 
 /// A moulding up one side of an opening, over it and down again.
-fn architrave(w: f64, h: f64, head: OpeningHead, profile: &[DVec2]) -> PieceMesh {
+pub(crate) fn architrave(w: f64, h: f64, head: OpeningHead, profile: &[DVec2]) -> PieceMesh {
     let o = opening_outline(0.0, 0.0, w, h, head, 14);
     let path: Vec<DVec3> = o[1..].iter().chain(&o[..1]).map(|p| p.extend(0.0)).collect();
     sweep(profile, &path, DVec3::Z, false)
 }
 
 /// Moulded frame, `(out, up)` from its outer edge to the opening.
-fn frame_profile(w: f64, up: f64) -> Vec<DVec2> {
+pub(crate) fn frame_profile(w: f64, up: f64) -> Vec<DVec2> {
     [(1.0, -0.4), (1.0, 0.85), (0.97, 1.0), (0.80, 1.0), (0.74, 0.86), (0.70, 0.66), (0.42, 0.62), (0.40, 0.46), (0.10, 0.42), (0.04, 0.34), (0.0, 0.2), (0.0, -0.4)]
         .iter()
         .map(|p| v2(p.0 * w, p.1 * up))
@@ -562,7 +568,7 @@ fn frame_profile(w: f64, up: f64) -> Vec<DVec2> {
 }
 
 /// Cornice over an opening on two scrolls; with `gable` a small pediment stands on it.
-fn hood(w: f64, gable: bool) -> PieceMesh {
+pub(crate) fn hood(w: f64, gable: bool) -> PieceMesh {
     let half = w * 0.5;
     let mut m = PieceMesh::default();
     let profile = cornice_profile(0.17, 0.17);
@@ -663,7 +669,7 @@ fn wedge(a: [f64; 2], r: f64, t: f64, z: f64) -> PieceMesh {
 /// Builds one.
 #[must_use]
 pub fn house(s: &HouseSpec) -> House {
-    let mut y = Yard { s, m: BuildingModel::default(), r: Rng::new(s.seed), front: Vec::new(), kept: HashMap::new(), marks: Vec::new() };
+    let mut y = Yard::new(s);
     let (hw, hd) = (s.wide * 0.5, s.deep * 0.5);
     let (eave, top) = (s.eave(), s.top());
     let foot = [v2(-hw, -hd), v2(hw, -hd), v2(hw, hd), v2(-hw, hd)];
@@ -730,6 +736,13 @@ pub fn house(s: &HouseSpec) -> House {
     }
     let inner = [v3(-hw + THICK - 0.02, -s.sunk - 1.0, -hd + THICK - 0.02), v3(hw - THICK + 0.02, eave - 0.3, hd - THICK + 0.02 - deep)];
     House { model: y.m, openings, marks: y.marks, roofs, eave, top, inner }
+}
+
+/// The openings of the front of [`house`], without building the rest: where somebody goes in.
+/// Metres along the front from its middle; over arches the front stands [`ARCADE`] back.
+#[must_use]
+pub fn front(s: &HouseSpec) -> Vec<Opening> {
+    plan_front(&mut Yard::new(s))
 }
 
 /// The openings of the front: a door, shop windows or windows, and rows of windows above.

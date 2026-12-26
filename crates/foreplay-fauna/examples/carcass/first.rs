@@ -32,18 +32,20 @@ fn cell() -> f32 {
 }
 
 /// A skin as it lies there, to ask what is under a place.
-struct Lying {
+pub struct Lying {
     tris: Vec<[(Vec3, Vec3); 3]>,
     cells: HashMap<IVec2, Vec<u32>>,
     frame: [Vec3; 3],
+    /// Metres: the body is taken for a barrel of this radius here, and its skin unrolled.
+    barrel: f32,
 }
 
 impl Lying {
     const CELL: f32 = 0.02;
 
-    fn new(body: &Body, pose: &Pose, frame: [Vec3; 3]) -> Self {
+    pub fn new(body: &Body, pose: &Pose, frame: [Vec3; 3], barrel: f32) -> Self {
         let at = body.posed(pose);
-        let mut new = Self { tris: Vec::new(), cells: HashMap::new(), frame };
+        let mut new = Self { tris: Vec::new(), cells: HashMap::new(), frame, barrel };
         for (k, t) in body.indices.chunks(3).enumerate() {
             let t = [t[0], t[1], t[2]].map(|i| (at[i as usize].0, at[i as usize].1));
             new.tris.push(t);
@@ -62,19 +64,19 @@ impl Lying {
         new
     }
 
-    /// Metres: the trunk is taken for a barrel of this radius, and its skin unrolled.
-    const BARREL: f32 = 0.28;
+    /// What a zebra's trunk is as a barrel, metres.
+    pub const BARREL: f32 = 0.28;
 
     /// Along, round, and out of the patch.
-    fn on(&self, p: Vec3) -> Vec3 {
+    pub fn on(&self, p: Vec3) -> Vec3 {
         let [middle, up, along] = self.frame;
         let v = p - middle;
-        let (across, out) = (v.dot(up.cross(along)), v.dot(up) + Self::BARREL);
-        vec3(v.dot(along), Self::BARREL * across.atan2(out), across.hypot(out) - Self::BARREL)
+        let (across, out) = (v.dot(up.cross(along)), v.dot(up) + self.barrel);
+        vec3(v.dot(along), self.barrel * across.atan2(out), across.hypot(out) - self.barrel)
     }
 
     /// The outermost skin over a place of the patch: which face, the shares of its corners, how high.
-    fn over(&self, on: Vec2) -> Option<(usize, Vec3, f32)> {
+    pub fn over(&self, on: Vec2) -> Option<(usize, Vec3, f32)> {
         let near = self.cells.get(&(on / Self::CELL).floor().as_ivec2())?;
         near.iter()
             .filter_map(|&k| {
@@ -92,13 +94,13 @@ impl Lying {
     }
 
     /// The skin at a place `p` of the patch unrolled into its plane.
-    fn surface(&self, p: Vec3) -> Option<(Vec3, Vec3)> {
+    pub fn surface(&self, p: Vec3) -> Option<(Vec3, Vec3)> {
         let [middle, up, along] = self.frame;
         let on = vec2((p - middle).dot(along), (p - middle).dot(up.cross(along)));
         let (k, s, _) = self.over(on)?;
         let t = self.tris[k];
         let n = (t[0].1 * s.x + t[1].1 * s.y + t[2].1 * s.z).normalize();
-        let round = on.y / Self::BARREL;
+        let round = on.y / self.barrel;
         let out = up * round.cos() + up.cross(along) * round.sin();
         (n.dot(out) > 0.12).then(|| (t[0].0 * s.x + t[1].0 * s.y + t[2].0 * s.z, n))
     }
@@ -555,7 +557,7 @@ fn act(cat: &Plan, lying: &Lying, back: Vec3, mut inside: Option<Inside>) -> Cou
 }
 
 /// Where blood is on a layer, as a map of the patch when it lay whole: how thick, metres.
-struct Wet {
+pub struct Wet {
     n: usize,
     thick: Vec<f32>,
 }
@@ -563,10 +565,9 @@ struct Wet {
 impl Wet {
     const FINE: f32 = 0.0008;
 
-    fn new(blood: &Blood, rive: &Rive, sheet: usize) -> Self {
+    pub fn new(blood: &Blood, s: &Sheet, sheet: usize) -> Self {
         let n = (2.0 * WIDE / Self::FINE) as usize + 2;
         let mut thick = vec![0.0f32; n * n];
-        let s = &rive.sheets[sheet];
         for m in blood.marks.iter().filter(|m| m.sheet == sheet) {
             let t = s.faces[m.face as usize].map(|i| s.rest[s.root[i as usize] as usize].2);
             let on = (t[0] * m.on.x + t[1] * m.on.y + t[2] * m.on.z + Vec2::splat(WIDE)) / Self::FINE;
@@ -582,7 +583,7 @@ impl Wet {
         Self { n, thick }
     }
 
-    fn at(&self, on: Vec2) -> f32 {
+    pub fn at(&self, on: Vec2) -> f32 {
         let p = ((on + Vec2::splat(WIDE)) / Self::FINE).max(Vec2::ZERO);
         let (x, y) = ((p.x as usize).min(self.n - 2), (p.y as usize).min(self.n - 2));
         let (u, v) = (p.x.fract(), p.y.fract());
@@ -592,13 +593,13 @@ impl Wet {
 }
 
 /// Blood lies thicker here and thinner there.
-fn uneven(on: Vec2, film: f32) -> f32 {
+pub fn uneven(on: Vec2, film: f32) -> f32 {
     let q = vec3(on.x, on.y, 4.0);
     film * (1.0 + 0.8 * cloud(q * 55.0) + 0.6 * cloud(q * 210.0)).max(0.12)
 }
 
 /// Fresh blood over a colour: a thin film is bright red, a thick one nearly black.
-fn bloody(colour: Vec3, thick: f32) -> Vec3 {
+pub fn bloody(colour: Vec3, thick: f32) -> Vec3 {
     let through = (vec3(-26.0e3, -100.0e3, -95.0e3) * thick).exp();
     (colour * through + vec3(0.036, 0.0022, 0.0020) * (1.0 - through)).max(Vec3::ZERO)
 }
@@ -762,7 +763,7 @@ fn patch(shot: &Shot, coat: Option<&Coat>, frame: [Vec3; 3]) -> Vec<Tri> {
     let r = &shot.rive;
     let mut rng = Rng(11);
     for (k, s) in r.sheets.iter().enumerate() {
-        let wet = Wet::new(&shot.blood, r, k);
+        let wet = Wet::new(&shot.blood, s, k);
         let n = s.normals();
         let thick = s.stuff.thick;
         let open = s.open();
@@ -918,7 +919,7 @@ fn patch(shot: &Shot, coat: Option<&Coat>, frame: [Vec3; 3]) -> Vec<Tri> {
         }
     }
     if let Some(coat) = coat {
-        let wet = Wet::new(&shot.blood, r, 0);
+        let wet = Wet::new(&shot.blood, &r.sheets[0], 0);
         let s = &r.sheets[0];
         let n = s.normals();
         let [_, up, along] = frame;
@@ -979,7 +980,7 @@ fn thread(all: &mut Vec<Tri>, a: Vec3, b: Vec3, sag: Vec3, half: f32, colour: Ve
 }
 
 /// A drop in the air, or the spot it left.
-fn drop(all: &mut Vec<Tri>, d: &foreplay_rive::Drop) {
+pub fn drop(all: &mut Vec<Tri>, d: &foreplay_rive::Drop) {
     let r = (d.much * 0.75 / PI).cbrt();
     let (wide, high) = if d.fell { (3.2 * r, 0.25 * r) } else { (r, r * (1.0 + 0.4 * d.speed.length().min(2.0))) };
     let c = |i: usize, j: usize| {
@@ -1017,7 +1018,7 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize, hauls: bool) {
     let along = (ahead - frame[1] * ahead.dot(frame[1])).normalize();
     let frame = [frame[0], frame[1], along];
     println!("bites at {:.2}, facing {:.2}; back {back:.2}, ahead {ahead:.2}", frame[0], frame[1]);
-    let lying = Lying::new(&body, &pose, frame);
+    let lying = Lying::new(&body, &pose, frame, Lying::BARREL);
     let cat = Plan::lioness(7).with_jaws();
     let inside = hauls.then(|| {
         let guts = plan.guts(turn.inverse() * Vec3::NEG_Y).expect("a zebra has guts");

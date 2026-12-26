@@ -21,7 +21,7 @@ pub(crate) const SKULL: Skull = Skull {
     // from nose to ear a doe measures a third of her height.
     big: BIG * MM,
     tip: [18.0, 30.0],
-    nose: [1.110, 0.838],
+    nose: [1.082, 0.808],
     lean: 0.38,
     rows: &[
     // The braincase, and the forehead between the eyes.
@@ -100,8 +100,11 @@ impl Plan {
                 vec3(0.080, 0.0, -0.470),
             ],
         };
-        let neck = vec3(0.0, 0.845, 0.400);
-        let nape = vec3(0.0, 1.024, 0.528);
+        // Middle of the neck where it leaves the chest, and halfway up. From ear
+        // to withers it measures four fifths of the head on photographs.
+        let (root, half) = (vec3(0.0, 0.808, 0.412), vec3(0.0, 0.978, 0.541));
+        let neck = vec3(0.0, 0.835, 0.395);
+        let nape = half + vec3(0.0, 0.010, -0.006);
         let on = |p: [f32; 3]| Vec3::from_array(SKULL.at(p));
         let poll = on([0.0, -242.0, 80.0]);
         let nose = on([0.0, 18.0, 30.0]);
@@ -201,28 +204,20 @@ impl Plan {
         put(
             CHEST,
             vec3(0.0, 0.815, 0.250),
-            vec3(0.0, 0.826, 0.412),
+            root,
             0.140,
-            0.101 * bull,
+            0.107 * bull,
             0.62,
             0.10,
         );
-        put(
-            NECK,
-            vec3(0.0, 0.826, 0.412),
-            vec3(0.0, 1.012, 0.535),
-            0.101 * bull,
-            0.070 * bull,
-            0.66,
-            0.03,
-        );
+        put(NECK, root, half, 0.107 * bull, 0.079 * bull, 0.66, 0.03);
         put(
             NAPE,
-            vec3(0.0, 1.012, 0.535),
+            half,
             // Up under the back of the skull, not behind the ears.
             on([0.0, -214.0, 42.0]),
-            0.070 * bull,
-            0.055 * bull,
+            0.079 * bull,
+            0.060 * bull,
             0.76,
             0.03,
         );

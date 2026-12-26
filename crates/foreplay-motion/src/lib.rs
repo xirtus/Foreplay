@@ -117,6 +117,7 @@ pub mod ice;
 pub mod joints;
 pub mod knacks;
 mod limbs;
+pub mod lounge;
 pub mod feeling;
 mod figures;
 pub mod metrics;

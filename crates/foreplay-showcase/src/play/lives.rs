@@ -1,0 +1,512 @@
+//! The hill town lives: Eris's living world ([`World`]) on the island's own streets and houses.
+//!
+//! Some eighty people have a home behind a real front door, a job, meals, money, sleep and each
+//! other. Most of them are data. A few have a body in the [`Crowd`](super::crowd::Crowd): Eris
+//! says what they do and where, and the body does it. It walks to the café and sits down, goes
+//! home and is behind its door for the night; and the world waits until the body has arrived
+//! ([`World::there`]).
+//!
+//! What cannot be seen yet: rooms. Whoever is inside a house is not drawn.
+
+use super::footpaths::Footpaths;
+use super::rpg::nav::NavGraph;
+use super::stands::{Spot, Stands};
+use crate::layout::Layout;
+use crate::town;
+use bevy_math::{Vec2, Vec3, Vec3Swizzles};
+use foreplay_eris::cast::Who;
+use foreplay_eris::living::land::{PlaceId, PlaceKind};
+use foreplay_eris::living::life::{Act, DAY, HOUR, Id, Mode, Time};
+use foreplay_eris::living::plan::{Lot, Plan, Way};
+use foreplay_eris::living::World;
+use foreplay_gameplay::WorldQuery;
+use foreplay_motion::duo::Place;
+use foreplay_motion::knacks;
+
+/// Houses people live in or work in; the other doors of the town stay shut.
+const HOUSES: usize = 56;
+/// How far from the plaza they live, metres.
+const REACH: f32 = 80.0;
+/// Days that went by before the game begins: friends, habits and debts have a past.
+const BEFORE: Time = 14 * DAY;
+/// Nobody makes the way back in time; the clock went round.
+const BACK: f32 = 23.0;
+/// Two who talk stand this far apart, metres.
+const APART: f32 = 1.15;
+/// Where bodies keep their spots at things, away from the numbers of the cast.
+const KEEPS: Who = 1 << 24;
+
+/// Where somebody comes in.
+#[derive(Clone, Copy, Debug)]
+pub struct Door {
+    /// Before the threshold.
+    pub at: Vec2,
+    /// The way they look when they go in.
+    pub yaw: f32,
+}
+
+/// What a place of the living town is on the island.
+#[derive(Clone, Debug)]
+struct Scene {
+    door: Door,
+    /// Numbers of the [`Stands`] where its guests are, out in the open.
+    seats: Vec<usize>,
+}
+
+/// What a body is to do now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Aim {
+    /// Inside that place, or on the way to its door.
+    Inside(PlaceId),
+    /// At a thing.
+    At(Spot),
+    /// About the plaza, as they like.
+    Out,
+    /// Somebody takes them there: not on their own feet.
+    Taken,
+}
+
+pub struct Lives {
+    pub world: World,
+    /// Every way through the town on foot.
+    pub paths: Footpaths,
+    /// Who each walker is.
+    pub who: Vec<Id>,
+    scenes: Vec<Scene>,
+    /// The spot each walker keeps, and for which place.
+    kept: Vec<Option<(PlaceId, Spot)>>,
+    /// Where two can stand and talk, and which walkers do.
+    chats: Vec<([usize; 2], Option<[usize; 2]>)>,
+    plaza: (Vec2, f32),
+    hour: f32,
+    /// Seconds not yet lived.
+    rest: f32,
+}
+
+impl std::fmt::Debug for Lives {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Lives").field("who", &self.who).finish_non_exhaustive()
+    }
+}
+
+/// The hill town for Eris, and the door of each lot.
+fn plan(lay: &Layout, nav: &NavGraph, paths: &Footpaths, world: &dyn WorldQuery, bar: Option<Vec3>) -> (Plan, Vec<Door>, Vec<usize>) {
+    let plaza = lay.town.plaza.xz();
+    // The streets people walk.
+    let near = |p: Vec2| p.distance(plaza) < lay.town.radius;
+    let mut of = vec![None; nav.nodes.len()];
+    let mut out = Plan { districts: vec![("the hill town".into(), 1.0)], ..Plan::default() };
+    for (i, p) in nav.nodes.iter().enumerate().filter(|(_, p)| near(**p)) {
+        of[i] = Some(out.junctions.len() as u32);
+        out.junctions.push(*p);
+    }
+    for (i, next) in nav.adj.iter().enumerate() {
+        for (j, _) in next.iter().filter(|(j, _)| *j as usize > i) {
+            if let (Some(a), Some(b)) = (of[i], of[*j as usize]) {
+                out.ways.push(Way { ends: [a, b], line: Vec::new(), limit: 4.0, width: 4.0 });
+            }
+        }
+    }
+
+    // Before the door, or beside the pot that stands there.
+    let step = |d: &town::FrontDoor| {
+        let tries = [0.0, 0.2, -0.2, 0.4, -0.4].into_iter().flat_map(|side| [0.45, 0.7].map(|out| d.at.xz() + d.out * out + d.out.perp() * side));
+        let fits = |p: &Vec2| {
+            let y = nav.stand_height(world, *p);
+            (y - d.at.y).abs() < 0.7 && !world.blocked(Vec3::new(p.x, y, p.y), 0.2)
+        };
+        let at = tries.into_iter().find(fits)?;
+        Some(Door { at, yaw: (-d.out.x).atan2(-d.out.y) })
+    };
+    let mut doors: Vec<Door> = town::front_doors(lay).iter().filter_map(step).collect();
+    doors.sort_by(|a, b| a.at.distance_squared(plaza).total_cmp(&b.at.distance_squared(plaza)));
+    let open = plaza + Vec2::X * 6.0;
+    let mut left = HOUSES;
+    doors.retain(|d| left > 0 && paths.route(open, d.at).is_some_and(|w| w.len() > 1 && w[w.len() - 2].distance(d.at) < 1.0) && { left -= 1; true });
+    let mut kinds = vec![(PlaceKind::Home, String::new()); doors.len()];
+    for (i, k) in kinds.iter_mut().enumerate() {
+        k.1 = format!("house {}", i + 1);
+    }
+    // Both cafés and the bar have a house behind their tables.
+    let mut takes = |at: Vec2, kind: PlaceKind, name: &str| {
+        let free = (0..doors.len()).filter(|i| kinds[*i].0 == PlaceKind::Home);
+        let i = free.min_by(|a, b| doors[*a].at.distance_squared(at).total_cmp(&doors[*b].at.distance_squared(at)));
+        let i = i.expect("a town has more than three houses");
+        kinds[i] = (kind, name.into());
+        i
+    };
+    let seats = town::plaza_seats(lay);
+    let mut firsts: Vec<usize> = Vec::new();
+    for (tables, name) in seats.cafes.iter().zip(["the Lemon Tree", "the café on the corner"]) {
+        let mid = tables.iter().map(|t| t.0.xz()).sum::<Vec2>() / tables.len().max(1) as f32;
+        firsts.push(takes(mid, PlaceKind::Diner, name));
+    }
+    firsts.push(takes(bar.map_or(plaza, |b| b.xz()), PlaceKind::Bar, "the bar on the plaza"));
+    let lot = |name: String, kind, at| Lot { name, kind, at, district: 0, spaces: 1 };
+    out.lots = kinds.into_iter().zip(&doors).map(|((kind, name), d)| lot(name, kind, d.at)).collect();
+
+    // The church is entered from the plaza.
+    let church = lay.town.church.xz();
+    let to = (plaza - church).normalize();
+    let solid = |d: f32| {
+        let p = church + to * d;
+        world.blocked(Vec3::new(p.x, nav.stand_height(world, p), p.y), 0.3)
+    };
+    let front = (0..120).map(|i| i as f32 * 0.25).filter(|d| solid(*d)).fold(0.0, f32::max);
+    firsts.push(doors.len());
+    doors.push(Door { at: church + to * (front + 0.4), yaw: (-to.x).atan2(-to.y) });
+    out.lots.push(lot("the church".into(), PlaceKind::Chapel, church + to * (front + 0.4)));
+    firsts.push(doors.len());
+    doors.push(Door { at: plaza + Vec2::X * 6.0, yaw: 0.0 });
+    out.lots.push(lot("the plaza".into(), PlaceKind::Park, plaza + Vec2::X * 6.0));
+    (out, doors, firsts)
+}
+
+impl Lives {
+    /// The town at `hour`, with `n` people who get bodies. Tables, benches and places to talk
+    /// come into `stands`.
+    pub fn new(lay: &Layout, nav: &NavGraph, world: &dyn WorldQuery, stands: &mut Stands, n: usize, hour: f32) -> Option<Self> {
+        let bar = stands.stands.iter().position(|s| s.knack.id == "bar");
+        let seats = town::plaza_seats(lay);
+        let plaza = (lay.town.plaza.xz(), lay.town.plaza_radius);
+        let mut taken: Vec<(Vec2, f32)> = stands.stands.iter().map(|s| (s.at.xz(), s.wide)).collect();
+        taken.extend(stands.band.as_ref().map(|b| (b.at.xz(), super::band::WIDE)));
+        taken.extend(seats.cafes.iter().flatten().map(|t| (t.0.xz(), 1.3)));
+        taken.extend(seats.benches.iter().map(|b| (b.0.xz(), 0.9)));
+        let paths = Footpaths::new(plaza.0, REACH, plaza, nav, world, &taken);
+        let (plan, doors, firsts) = plan(lay, nav, &paths, world, bar.map(|b| stands.stands[b].at));
+        let cut = plan.cut(plan.lots.len()).into_iter().next()?;
+        let mut of_lot = vec![Vec::new(); doors.len()];
+        for (tables, lot) in seats.cafes.iter().zip(&firsts) {
+            for (at, chairs) in tables {
+                let chairs = chairs.iter().map(|(p, yaw)| Place { at: *p - *at, yaw: *yaw }).collect();
+                of_lot[*lot].push(stands.there_is(knacks::cafe_table(chairs), *at, 0.0, 0.9));
+            }
+        }
+        of_lot[firsts[2]].extend(bar);
+        for (at, yaw) in &seats.benches {
+            of_lot[firsts[4]].push(stands.there_is(knacks::bench(0.50, 2), *at, *yaw, 0.9));
+        }
+        let chats = Self::room_to_talk(plaza, world, stands);
+
+        let scenes = cut.places.iter().map(|lot| match lot {
+            Some(l) => Scene { door: doors[*l as usize], seats: of_lot[*l as usize].clone() },
+            None => Scene { door: doors[0], seats: Vec::new() },
+        });
+        let scenes = scenes.collect();
+        let mut town = World::empty(cut.land, 11);
+        town.rules.keeps = Some(10);
+        town.rules.closed = true;
+        town.rules.outdoors = 1.0;
+        town.found(0);
+        town.advance(BEFORE + (hour.rem_euclid(24.0) * HOUR as f32) as Time);
+        let who = Self::a_circle(&town, n);
+        for id in &who {
+            town.embody(*id);
+        }
+        Some(Self { world: town, paths, kept: vec![None; who.len()], who, scenes, chats, plaza, hour, rest: 0.0 })
+    }
+
+    /// Free spots on the plaza for two.
+    fn room_to_talk((mid, round): (Vec2, f32), world: &dyn WorldQuery, stands: &mut Stands) -> Vec<([usize; 2], Option<[usize; 2]>)> {
+        let mut out = Vec::new();
+        let mut had: Vec<(Vec2, f32)> = stands.stands.iter().map(|s| (s.at.xz(), s.wide)).collect();
+        had.extend(stands.band.as_ref().map(|b| (b.at.xz(), 5.0)));
+        for i in 0..400 {
+            let a = i as f32 * 2.399;
+            let p = mid + Vec2::from_angle(a) * round * (0.40 + 0.42 * (i % 7) as f32 / 6.0);
+            let y = world.height(p.x, p.y);
+            let level = |k: usize| {
+                let q = p + Vec2::from_angle(k as f32 * 0.785) * 0.8;
+                let h = world.height(q.x, q.y);
+                (h - y).abs() < 0.06 && !world.blocked(Vec3::new(q.x, h, q.y), 0.3)
+            };
+            if out.len() == 5 || had.iter().any(|(q, r)| q.distance(p) < r + 1.6) || !(0..8).all(level) {
+                continue;
+            }
+            had.push((p, 1.5));
+            let at = Vec3::new(p.x, y, p.y);
+            out.push(([true, false].map(|first| stands.there_is(knacks::chat(APART, first), at, a, 0.0)), None));
+        }
+        out
+    }
+
+    /// `n` grown people with work who know each other and live near each other.
+    fn a_circle(town: &World, n: usize) -> Vec<Id> {
+        let fits = |&id: &Id| {
+            let p = if town.is_person(id) { town.who(id) } else { return false };
+            town.beings[id as usize].alive && (19..58).contains(&p.age) && !p.pension && p.home.is_some() && p.jailed_until <= town.now
+        };
+        let mut left: Vec<Id> = (0..town.beings.len() as Id).filter(fits).collect();
+        let mut out: Vec<Id> = Vec::new();
+        while out.len() < n {
+            let worth = |id: Id| {
+                let p = town.who(id);
+                let ties = p.ties.iter().filter(|t| out.contains(&t.who)).map(|t| t.known * (0.4 + t.like.max(0.0)));
+                // Not all of them at the same work.
+                let trade = |p: &foreplay_eris::living::life::Person| p.job.map(|j| town.jobs[j as usize].trade);
+                let same = out.iter().filter(|o| trade(town.who(**o)) == trade(p)).count() as f32;
+                let friends = p.ties.iter().filter(|t| t.friends).count() as f32;
+                ties.sum::<f32>() + 0.08 * friends.min(5.0) + if p.job.is_some() { 0.5 } else { 0.0 } - 0.4 * same
+            };
+            let Some(best) = (0..left.len()).max_by(|a, b| worth(left[*a]).total_cmp(&worth(left[*b]))) else { break };
+            out.push(left.remove(best));
+        }
+        out
+    }
+
+    /// Walker `i` has got this name and age.
+    pub fn is_called(&mut self, i: usize, name: Option<&str>, age: Option<f32>) {
+        let id = self.who[i];
+        if let Some(n) = name {
+            self.world.beings[id as usize].name = n.into();
+        }
+        if let Some(a) = age {
+            self.world.who_mut(id).age = (a.round() as u32).max(18);
+        }
+    }
+
+    /// The clock of the island shows `hour`, `dt` seconds after the last time.
+    pub fn step(&mut self, dt: f32, hour: f32) {
+        let on = (hour - self.hour).rem_euclid(24.0);
+        self.hour = hour;
+        if on > BACK {
+            return;
+        }
+        self.rest += on * HOUR as f32;
+        if on > 0.0 && on < 0.1 && dt > 0.0 {
+            // A walk takes a fitting part of the day.
+            self.world.rules.pace = (on * HOUR as f32 / dt).clamp(1.0, 600.0);
+        }
+        let whole = self.rest as Time;
+        if whole > 0 {
+            self.world.advance(whole);
+            self.rest -= whole as f32;
+        }
+    }
+
+    /// What walker `i` does, or is on the way to do, and where.
+    pub fn doing(&self, i: usize) -> (Act, PlaceId, Option<Mode>) {
+        let b = &self.world.beings[self.who[i] as usize];
+        b.trip.as_ref().map_or((b.act, b.at, None), |t| (t.plan.act, t.plan.place, Some(t.mode)))
+    }
+
+    pub fn door(&self, place: PlaceId) -> Door {
+        self.scenes[place as usize].door
+    }
+
+    /// The place walker `i` is at, or sets out from.
+    pub fn at(&self, i: usize) -> PlaceId {
+        self.world.beings[self.who[i] as usize].at
+    }
+
+    /// The body of walker `i` is where it was to go.
+    pub fn there(&mut self, i: usize) {
+        self.world.there(self.who[i]);
+    }
+
+    /// Whether `p` is on the plaza.
+    pub fn on_plaza(&self, p: Vec3) -> bool {
+        p.xz().distance(self.plaza.0) < 0.9 * self.plaza.1
+    }
+
+    /// Somewhere on the plaza, by two numbers from 0 to 1.
+    pub fn about(&self, a: f32, b: f32) -> Vec2 {
+        self.plaza.0 + Vec2::from_angle(a * std::f32::consts::TAU) * self.plaza.1 * (0.35 + 0.45 * b)
+    }
+
+    /// What the body of walker `i`, who stands at `pos`, is to do.
+    pub fn aim(&mut self, i: usize, pos: Vec3, stands: &mut Stands) -> Aim {
+        let (act, place, mode) = self.doing(i);
+        let alive = self.world.beings[self.who[i] as usize].alive;
+        if !alive || mode.is_some_and(|m| m != Mode::Walk) {
+            self.lets_go(i, stands);
+            return Aim::Taken;
+        }
+        if let Some((for_, spot)) = self.kept[i] {
+            if for_ == place && self.sits(act, place) && !self.is_chat(&spot) {
+                return Aim::At(spot);
+            }
+            if self.is_chat(&spot) && for_ == place && self.chats.iter().any(|c| c.1.is_some_and(|w| w.contains(&i))) {
+                return Aim::At(spot);
+            }
+            self.lets_go(i, stands);
+        }
+        let open_air = self.world.kind(place).open_air();
+        if open_air && self.talks(i, place, stands) {
+            return self.kept[i].map_or(Aim::Out, |k| Aim::At(k.1));
+        }
+        // On a park bench only some of the time.
+        let bench = open_air && (self.world.beings[self.who[i] as usize].since / 60 + self.who[i]) % 5 < 3;
+        if self.sits(act, place) && (!open_air || bench) {
+            // Beside whom they came to see.
+            let with = (0..self.who.len()).filter(|j| *j != i).find_map(|j| {
+                let k = self.kept[j].filter(|k| k.0 == place)?;
+                self.fond(i, j).then_some(k.1.enter)
+            });
+            let from = with.unwrap_or(pos);
+            let mut all = self.scenes[place as usize].seats.clone();
+            all.sort_by(|a, b| stands.stands[*a].at.distance_squared(from).total_cmp(&stands.stands[*b].at.distance_squared(from)));
+            if let Some(spot) = all.into_iter().find_map(|s| stands.keep(s, KEEPS + i as Who, from)) {
+                self.kept[i] = Some((place, spot));
+                return Aim::At(spot);
+            }
+        }
+        if open_air { Aim::Out } else { Aim::Inside(place) }
+    }
+
+    /// Whether what they do there is done sitting outside. Who works there goes in.
+    fn sits(&self, act: Act, place: PlaceId) -> bool {
+        !self.scenes[place as usize].seats.is_empty()
+            && match self.world.kind(place) {
+                PlaceKind::Diner => !matches!(act, Act::Work | Act::SeekWork | Act::Steal | Act::Mug | Act::Burgle | Act::Ask(_)),
+                PlaceKind::Bar => matches!(act, Act::Bar | Act::Meet(_) | Act::Date(_) | Act::Circle(_) | Act::Cards | Act::Idle),
+                PlaceKind::Park => matches!(act, Act::Park | Act::Idle | Act::Meet(_) | Act::Date(_)),
+                _ => false,
+            }
+    }
+
+    fn is_chat(&self, spot: &Spot) -> bool {
+        self.chats.iter().any(|c| c.0.contains(&spot.stand))
+    }
+
+    /// Whom walker `i` stands and talks with.
+    pub fn talks_with(&self, i: usize) -> Option<usize> {
+        let two = self.chats.iter().filter_map(|c| c.1).find(|w| w.contains(&i))?;
+        Some(two[usize::from(two[0] == i)])
+    }
+
+    fn fond(&self, i: usize, j: usize) -> bool {
+        self.world.who(self.who[i]).ties.iter().any(|t| t.who == self.who[j] && t.known > 0.2 && t.like > -0.1)
+    }
+
+    /// Two who know each other, both at `place` with nothing in hand, stand together and talk.
+    /// True once walker `i` is one of them.
+    fn talks(&mut self, i: usize, place: PlaceId, stands: &mut Stands) -> bool {
+        let free = |j: usize| {
+            let b = &self.world.beings[self.who[j] as usize];
+            b.alive && b.trip.is_none() && b.at == place && self.kept[j].is_none_or(|k| !self.is_chat(&k.1))
+        };
+        if !free(i) {
+            return false;
+        }
+        let Some(j) = (0..self.who.len()).find(|j| *j != i && free(*j) && (self.fond(i, *j) || self.fond(*j, i))) else { return false };
+        let Some(c) = self.chats.iter().position(|c| c.1.is_none()) else { return false };
+        self.lets_go(j, stands);
+        for (k, who) in [i, j].into_iter().enumerate() {
+            let stand = self.chats[c].0[k];
+            let at = stands.stands[stand].at;
+            self.kept[who] = stands.keep(stand, KEEPS + who as Who, at).map(|s| (place, s));
+        }
+        self.chats[c].1 = Some([i, j]);
+        true
+    }
+
+    /// Walker `i` keeps no spot any more; whoever talked with them is free too.
+    pub fn lets_go(&mut self, i: usize, stands: &mut Stands) {
+        for c in &mut self.chats {
+            if let Some(two) = c.1.filter(|w| w.contains(&i)) {
+                c.1 = None;
+                for w in two {
+                    if let Some((_, s)) = self.kept[w].take() {
+                        stands.free(&s, KEEPS + w as Who);
+                    }
+                }
+            }
+        }
+        if let Some((_, s)) = self.kept[i].take() {
+            stands.free(&s, KEEPS + i as Who);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::crowd::Crowd;
+    use super::*;
+    use crate::play::world::IslandWorld;
+    use std::collections::BTreeSet;
+
+    /// A whole day of an hour: everybody with a body sleeps at home, eats, and does what they do
+    /// where that is done; the workers work, some sit at the café, some talk, and nobody jumps.
+    #[test]
+    fn a_day_in_the_hill_town() {
+        // With the pots, lamps and trees of the real game in the way.
+        let scene = crate::scene::Scene::build();
+        let lay = &scene.layout;
+        IslandWorld::register_props(&scene.content.instanced);
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        c.hour = 6.0;
+        let t = std::time::Instant::now();
+        c.live_here(lay, &world);
+        println!("the town is ready after {:?}", t.elapsed());
+        let l = c.lives.as_ref().unwrap();
+        println!("{} doors, room for {} to talk", l.scenes.len(), 2 * l.chats.len());
+        assert!(l.chats.len() >= 3);
+        let n = c.walkers.len();
+        let mut did = vec![BTreeSet::new(); n];
+        let (mut sat, mut talked, mut out, mut walls, mut walked) = (0.0, 0.0, 0.0, 0.0, vec![0.0; n]);
+        let mut last = vec![String::new(); n];
+        let (mut still, mut stood) = (vec![0.0f32; n], 0);
+        let dt = 1.0 / 30.0;
+        for step in 0..(3600 * 30) {
+            c.hour = (6.0 + step as f32 * dt / 150.0) % 24.0;
+            let was: Vec<_> = c.walkers.iter().map(|w| (w.pos, w.inside)).collect();
+            c.step(dt, &world, &[]);
+            let taken = c.taken();
+            let l = c.lives.as_ref().unwrap();
+            for (i, w) in c.walkers.iter().enumerate() {
+                let (act, place, mode) = l.doing(i);
+                if mode.is_none() {
+                    did[i].insert(format!("{act:?}").split('(').next().unwrap().to_string());
+                }
+                if act == Act::Sleep && mode.is_none() && w.inside.is_none() {
+                    assert!(l.world.kind(place) == PlaceKind::Home, "asleep in the street");
+                }
+                if w.inside.is_none() {
+                    out += dt;
+                }
+                if w.inside.is_none() && world.blocked(w.pos, 0.02) && !w.sits() {
+                    walls += dt;
+                    if step % 30 == 0 {
+                        println!("{:5.2} h  {} is in a wall at {}, {}", c.hour, l.world.name(l.who[i]), w.pos, l.world.thinking(l.who[i]));
+                    }
+                }
+                let busy = w.inside.is_some() || w.sits() || matches!(l.kept[i], Some((_, s)) if l.is_chat(&s));
+                still[i] = if busy || was[i].0.distance(w.pos) > 0.002 { 0.0 } else { still[i] + dt };
+                if (still[i] - 20.0).abs() < 0.5 * dt {
+                    stood += 1;
+                    println!("{:5.2} h  {} stands about at {}: {}", c.hour, l.world.name(l.who[i]), w.pos, w.doing());
+                }
+                if (was[i].1, w.inside) == (None, None) {
+                    let d = was[i].0.xz().distance(w.pos.xz());
+                    assert!(d < 0.09, "{} jumps {d} m", l.world.name(l.who[i]));
+                    walked[i] += d;
+                }
+                let now = l.world.thinking(l.who[i]);
+                if now != last[i] {
+                    println!("{:5.2} h  {}: {now}", c.hour, l.world.name(l.who[i]));
+                    last[i] = now;
+                }
+            }
+            for s in taken {
+                match c.stands.stands[s.stand].knack.id.as_str() {
+                    "cafe table" | "bench" => sat += dt,
+                    "chat" | "answer" => talked += dt,
+                    _ => {}
+                }
+            }
+        }
+        println!("out {out:.0} s, sat {sat:.0} s, talked {talked:.0} s, in walls {walls:.1} s, walked {walked:.0?} m");
+        assert!(stood < 4, "{stood} times somebody stood about and did nothing");
+        assert!(walls < 2.0, "{walls} s inside walls");
+        for d in &did {
+            println!("{d:?}");
+            assert!(d.contains("Sleep") && (d.contains("Eat") || d.contains("EatOut") || d.contains("Soup")), "{d:?}");
+        }
+        assert!(did.iter().filter(|d| d.contains("Work") || d.contains("Patrol")).count() * 2 >= n, "half of them work");
+        assert!(sat > 60.0 && talked > 20.0, "sat {sat}, talked {talked}");
+        assert!(walked.iter().all(|w| *w > 40.0), "{walked:?}");
+    }
+}

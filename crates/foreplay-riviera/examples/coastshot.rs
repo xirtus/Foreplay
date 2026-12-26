@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A quick picture of one thing of the harbour, traced on the processor in a few seconds.
 //!
-//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|church|chapel|whitechapel|light|bridge|street|rowing|fishing|runabout|sloop|yacht|jetty|boathouse|hut|watch|beach|quay|square|whitelane|buoy|pot|drone|finds|guns|blades|hands|tube] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
+//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|hospital|church|chapel|whitechapel|light|bridge|street|rowing|fishing|runabout|sloop|yacht|jetty|boathouse|hut|watch|beach|quay|square|whitelane|buoy|pot|drone|finds|guns|blades|hands|tube] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
 
 use bevy_math::{DVec3, Vec3};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
@@ -100,8 +100,13 @@ fn main() {
     let f = match what.as_str() {
         "town" => fountain(&FountainSpec::hill_town()),
         "harbour" => fountain(&FountainSpec::harbour()),
-        "church" | "chapel" | "whitechapel" | "light" | "bridge" | "bunker" | "spire" | "lookout" | "mill" | "wall" | "tower" | "rooftower" | "gate" | "boathouse" | "hut" | "watch" => {
+        "hospital" | "church" | "chapel" | "whitechapel" | "light" | "bridge" | "bunker" | "spire" | "lookout" | "mill" | "wall" | "tower" | "rooftower" | "gate" | "boathouse" | "hut" | "watch" => {
             let c = match what.as_str() {
+                "hospital" => {
+                    let mut c = foreplay_riviera::hospital::hospital(&foreplay_riviera::hospital::HospitalSpec { seed, ..Default::default() });
+                    c.model.pieces.iter_mut().for_each(|p| p.m[1][3] += 0.1);
+                    c
+                }
                 "church" => church(&ChurchSpec::default()),
                 "light" => lighthouse(&LighthouseSpec::default()),
                 "lookout" => foreplay_riviera::lookout::lookout(&foreplay_riviera::lookout::LookoutSpec::default()),
@@ -380,7 +385,11 @@ fn main() {
         "arcade" => grow(Style::Arcade),
         _ => grow(Style::White),
     };
-    let b = if let Some(c) = &holy.take() { c.baked() } else if let Some(h) = &built.take() { h.baked() } else { bake(&f.model, 1.2) };
+    let mut b = if let Some(c) = &holy.take() { c.baked() } else if let Some(h) = &built.take() { h.baked() } else { bake(&f.model, 1.2) };
+    if what == "hospital" {
+        // one looks through its windows
+        b.drop_where(|t| t.iter().all(|p| p.stuff == Stuff::Glass && p.tint == foreplay_riviera::kinds::CLEAR));
+    }
     let paint = foreplay_riviera::house::paints(if what == "white" { Style::White } else { Style::Harbour }, seed);
     println!("{} pieces, {} triangles, {:.1} s", f.model.pieces.len(), b.indices.len() / 3, t.elapsed().as_secs_f32());
     if get("--count").is_some() {
