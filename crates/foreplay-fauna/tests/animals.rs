@@ -1250,7 +1250,7 @@ fn a_cat_with_jaws_looks_the_same_with_its_mouth_shut() {
     let (plain, jaws) = (Plan::puma(3), Plan::puma(3).with_jaws());
     assert!(plain.jaw().is_none() && jaws.jaw() == Some(jaws.bones.len() - 1));
     assert!(jaws.bones[..plain.bones.len()].iter().zip(&plain.bones).all(|(a, b)| a.head == b.head));
-    assert!(Plan::deer(3).with_jaws().jaw().is_none(), "only cats have jaws yet");
+    assert!(Plan::deer(3).with_jaws().jaw().is_none(), "only cats and wolves have jaws yet");
     let cell = 0.008;
     let (one, two) = (plain.grow(cell), jaws.grow(cell));
     let still = Walker::new(&jaws, Vec3::ZERO, 0.0).pose();
@@ -1266,6 +1266,38 @@ fn a_cat_with_jaws_looks_the_same_with_its_mouth_shut() {
         wide.step(0.005, &Intent::STAND, |_| 0.0);
     }
     assert!((wide.gape() - 0.9).abs() < 0.02);
+}
+
+/// Wolves open their mouths and shut their eyes too, whichever is asked for first. Their
+/// fur lies as before, and a howling one opens its mouth.
+#[test]
+fn wolves_have_jaws() {
+    for plan in [Plan::wolf(3), Plan::wolf_male(3)] {
+        let jaws = plan.with_lids().with_jaws();
+        assert!(jaws.jaw() == Some(jaws.bones.len() - 1) && jaws.bones.len() == plan.bones.len() + 5, "{}", plan.name);
+        assert_eq!(plan.with_jaws().bones.len(), jaws.with_lids().with_jaws().bones.len());
+        let (one, two) = (plan.grow(0.016), jaws.grow(0.016));
+        let shut = two.posed(&Walker::new(&jaws, Vec3::ZERO, 0.0).pose());
+        let before = one.posed(&Walker::new(&plan, Vec3::ZERO, 0.0).pose());
+        // (In boxes of half a millimetre, or it would take a minute to find them.)
+        let place = |p: Vec3| (2000.0 * p).round().as_ivec3();
+        let there: std::collections::HashSet<_> = shut.iter().map(|b| place(b.0)).collect();
+        let near = |p: Vec3| (0..27).any(|k| there.contains(&(place(p) + bevy_math::IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1))));
+        let same = before.iter().filter(|a| near(a.0)).count();
+        assert!(100 * same > 99 * before.len(), "{}: only {same} of {} are where they were", plan.name, before.len());
+        assert!(two.vertices.iter().all(|v| (v.weights.iter().sum::<f32>() - 1.0).abs() < 1e-3));
+        let mut it = Walker::new(&jaws, Vec3::ZERO, 0.0);
+        let howl = Intent { head: Head::Howl, ..Intent::STAND };
+        let mut wide = 0.0f32;
+        for _ in 0..600 {
+            it.step(0.01, &howl, |_| 0.0);
+            wide = wide.max(it.gape());
+        }
+        assert!((0.35..0.5).contains(&wide), "the {} howls with its mouth {wide} open", plan.name);
+    }
+    for shut in [Plan::fox(3), Plan::coyote(3), Plan::labrador(3)] {
+        assert!(shut.with_jaws().jaw().is_none(), "{}", shut.name);
+    }
 }
 
 /// A game that draws ten pictures a second wakes a curled animal as smoothly as a fast one:

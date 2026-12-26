@@ -300,10 +300,12 @@ mod tests {
                     }
                     sides.into_iter().filter(|s| s.1 == 1).flat_map(|((a, b), _)| [a, b]).collect()
                 }).collect();
+                // Cloth well under other cloth is not drawn, and then nothing can come through it.
+                let drawn: Vec<HashSet<u32>> = sewn[..2].iter().map(|d| d.tris.iter().flatten().copied().collect()).collect();
                 let out = seen.iter().filter(|j| {
                     let s = Vec3::from(skin[**j]);
-                    sewn[..2].iter().zip(&ends).any(|(d, ends)| {
-                        let Some((k, c)) = d.at.iter().enumerate().min_by(|a, b| a.1.distance_squared(s).total_cmp(&b.1.distance_squared(s))) else { return false };
+                    sewn[..2].iter().zip(&ends).zip(&drawn).any(|((d, ends), drawn)| {
+                        let Some((k, c)) = d.at.iter().enumerate().filter(|(k, _)| drawn.contains(&(*k as u32))).min_by(|a, b| a.1.distance_squared(s).total_cmp(&b.1.distance_squared(s))) else { return false };
                         c.distance(s) < 0.05 && (s - *c).dot(d.normals[k]) > 0.003 && !ends.contains(&(k as u32))
                     })
                 });
