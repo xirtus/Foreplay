@@ -53,6 +53,7 @@ pub fn stock(shelf: &mut Shelf) {
     shelf.add(TerraceKind::new());
     shelf.add(PathWallKind::new());
     shelf.add(BunkerKind::new());
+    shelf.add(HospitalKind::new());
 }
 
 /// Tints of glass: clear as a window pane, and lit from within. Other glass is dark.
@@ -541,6 +542,43 @@ impl Kind for BunkerKind {
         let of = |k| f64::from(s.number(&self.settings, k));
         let c = bunker(&BunkerSpec { half: of("half"), high: of("high"), deep: of("deep"), court: of("court"), sunk: of("sunk"), seed: ask.seed });
         let mut grown = Grown::of(parts(&c.model), of("half") as f32 + 6.0);
+        grown.native = Some(Arc::new(c));
+        Ok(grown)
+    }
+}
+
+struct HospitalKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl HospitalKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::dial("court", "Forecourt", "how far the slabs reach out before the door", [0.0, 16.0], 8.0, "m").front(),
+            Setting::dial("sunk", "Footing", "how far its walls go down under the ground", [0.1, 8.0], 0.9, "m"),
+        ];
+        let card = Card { id: "riviera.hospital".into(), name: "Small hospital".into(), family: Family::Buildings, words: "hospital clinic doctor nurse ward bed operating theatre waiting room medicine sick harbour".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`Structure`](crate::church::Structure); who may sit, stand and lie where is
+/// `hospital::spots()`.
+impl Kind for HospitalKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 6.0], spacing: 200.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 1, rank: 833, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let of = |k| f64::from(ask.settings.number(&self.settings, k));
+        let c = crate::hospital::hospital(&crate::hospital::HospitalSpec { court: of("court"), sunk: of("sunk"), seed: ask.seed });
+        let mut grown = Grown::of(parts(&c.model), 12.0);
         grown.native = Some(Arc::new(c));
         Ok(grown)
     }
