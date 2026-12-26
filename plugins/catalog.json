@@ -3228,6 +3228,46 @@
     "notes": "CLI: cargo run --release -p foreplay-rehearsal -- pack [--rig auto|humanoid|universal] [--aux-bones CSV] [--tips CSV]|inspect|FOLDER. GUI: cargo run --release -p foreplay-rehearsal --features app --bin instinct-studio. OUT must be outside any git repository."
   },
   {
+    "id": "rive",
+    "name": "Rive: skin and flesh that break and bleed",
+    "category": "character",
+    "summary": "Layers of any body that break as real ones do: skin that teeth or a blade shear, that gapes and peels off the flesh but does not rip from a cut, a muscle wall that tears on from one, pieces that come off and are eaten, and blood that wells from every break, runs down in threads that join, and drips to the ground. Knows nothing of animals: people and creatures can use it too. First used by a lioness that opens a whole zebra.",
+    "status": "experimental",
+    "crate": "foreplay-rive",
+    "paths": [
+      "crates/foreplay-rive",
+      "crates/foreplay-fauna/examples/carcass/first.rs"
+    ],
+    "entry": [
+      "Sheet::patch",
+      "Stuff",
+      "Rive",
+      "Rive::shear",
+      "Rive::step",
+      "Hold",
+      "Blood"
+    ],
+    "used_by": [
+      "crates/foreplay-fauna"
+    ],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "animals",
+      "people",
+      "gore",
+      "blood",
+      "physics",
+      "procedural"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/design/breaking-skin.md"
+    ],
+    "repo": "",
+    "notes": "The body under a patch has to lie still for now. Two layers of 4,000 moving points run about ten times slower than real time: use small patches in a game."
+  },
+  {
     "id": "riviera",
     "name": "Riviera harbour set",
     "category": "world",

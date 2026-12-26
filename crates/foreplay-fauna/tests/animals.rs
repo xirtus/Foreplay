@@ -1308,3 +1308,25 @@ fn every_foot_comes_along_as_it_turns_on_the_spot() {
     println!("{worst:#?}");
     assert!(long < 1.08, "a leg is pulled out: {worst:#?}");
 }
+
+#[test]
+fn a_cat_puts_its_teeth_where_it_is_told() {
+    let cat = Plan::lioness(7).with_jaws();
+    let mut a = Walker::new(&cat, Vec3::ZERO, 0.0);
+    let at = vec3(0.0, 0.40, 0.80);
+    let paws = |a: &Walker| a.hooves()[..2].iter().sum::<Vec3>();
+    let mut stood = Vec3::ZERO;
+    for step in 0..1400 {
+        let time = step as f32 * 0.004;
+        let teeth = at + vec3(0.0, 0.10, -0.06) * (time * 2.0).sin().max(0.0);
+        a.feeds_so(at, teeth, 0.4);
+        a.step(0.004, &Intent::STAND, |_| 0.0);
+        if step == 700 {
+            stood = paws(&a);
+        }
+        if step > 700 {
+            assert!(a.bite_at().distance(teeth) < 0.02, "its teeth are {} m off", a.bite_at().distance(teeth));
+            assert!(paws(&a).distance(stood) < 0.02, "its paws go with its teeth");
+        }
+    }
+}

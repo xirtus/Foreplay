@@ -2135,6 +2135,7 @@ dependencies = [
  "foreplay-eyes",
  "foreplay-motion",
  "foreplay-people",
+ "foreplay-rive",
  "image",
  "naga",
 ]
@@ -2753,6 +2754,13 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "wgpu",
+]
+
+[[package]]
+name = "foreplay-rive"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
 ]
 
 [[package]]
