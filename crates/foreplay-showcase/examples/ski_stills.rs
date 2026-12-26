@@ -839,12 +839,17 @@ impl Run {
 /// see all of it between the trees, `from` radians from the way down, and pans along, with the lens so long that a
 /// skier fills `share` of the picture.
 fn plan(run: &mut Run, scout: &mut Run, t: f32, frames: usize, gap: f32, [from, far, share, high]: [f32; 4]) -> Vec<Camera> {
-    let mut path = vec![];
+    let (mut path, mut both) = (vec![], vec![]);
     // Some way before and after, so that the camera is in motion already.
     const MORE: usize = 24;
     for i in 0..=((t + (frames + MORE) as f32 * gap) / DT).round() as usize {
         scout.step(i as f32 * DT);
-        path.push(scout.riders().map(|r| r.skier.at).fold(Vec3::ZERO, |a, b| a + b) / scout.riders().count() as f32);
+        let skiers = scout.riders().map(|r| r.skier.at).fold(Vec3::ZERO, |a, b| a + b) / scout.riders().count() as f32;
+        // With elk the picture stays with them, and turns a little towards the skiers who come by.
+        let elk = scout.herd.as_ref().map_or(skiers, |h| h.elk.iter().map(|e| e.walker.at).sum::<Vec3>() / h.elk.len() as f32 + Vec3::Y);
+        let off = skiers - elk;
+        path.push(if scout.herd.is_some() { elk + off * 0.6 * (-(off.length() / 11.0).powi(2)).exp() } else { skiers });
+        both.push((elk, skiers));
     }
     let first: Vec<Vec3> = (0..frames + 2 * MORE).map(|k| path[(((t + (k as f32 - MORE as f32) * gap) / DT).round().max(0.0) as usize).min(path.len() - 1)]).collect();
     // A hand on a tripod head is slow to follow.
@@ -861,11 +866,18 @@ fn plan(run: &mut Run, scout: &mut Run, t: f32, frames: usize, gap: f32, [from, 
     };
     let aim = even(&first, 0.16);
     let shot = &aim[MORE..MORE + frames];
-    let (lo, hi) = shot.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+    let of = |k: usize| (((t + k as f32 * gap) / DT).round() as usize).min(both.len() - 1);
+    let (lo, hi) = (0..frames).map(|k| both[of(k)]).chain(shot.iter().map(|p| (*p, *p))).fold((Vec3::MAX, Vec3::MIN), |(l, h), (p, q)| (l.min(p).min(q), h.max(p).max(q)));
     run.stage = Some([[0.5 * (lo.x + hi.x), 0.5 * (lo.z + hi.z)], [0.5 * (hi.x - lo.x) + 4.0, 0.5 * (hi.z - lo.z) + 4.0]]);
     let way = shot[frames - 1] - shot[0];
+    let (way, middle) = if scout.herd.is_some() { (both[of(frames - 1)].1 - both[of(0)].1, both[of(frames / 2)].0) } else { (way, shot[frames * 3 / 5]) };
+    // What has to be seen all the time: every elk, and the skiers while they are near them.
+    let mut watched: Vec<Vec3> = shot.iter().step_by(6).copied().collect();
+    if let Some(h) = &scout.herd {
+        watched = (0..frames).step_by(8).map(|k| both[of(k)]).filter(|(e, s)| e.distance(*s) < 14.0).map(|b| b.1).collect();
+        watched.extend(h.elk.iter().flat_map(|e| [0.8, -0.8].map(|d| e.walker.at + v(e.walker.yaw.sin() * d, 1.1, e.walker.yaw.cos() * d))));
+    }
     let base = way.x.atan2(way.z) + from;
-    let middle = shot[frames * 3 / 5];
     let mut best = (f32::MIN, Vec3::ZERO);
     for turn in -30..=30 {
         for step in 0..9 {
@@ -875,11 +887,10 @@ fn plan(run: &mut Run, scout: &mut Run, t: f32, frames: usize, gap: f32, [from, 
                 let mut eye = middle + v(a.sin(), 0.0, a.cos()) * d;
                 eye.y = scout.cover.top(&scout.slope, eye.x, eye.z) + high + up;
                 // Nobody skis over the camera.
-                let close = shot.iter().map(|p| p.distance(eye)).fold(f32::MAX, f32::min);
+                let close = shot.iter().chain(&watched).map(|p| p.distance(eye)).fold(f32::MAX, f32::min);
                 let see = |p: &Vec3| scout.room(eye, *p).min(scout.room(eye, *p - Vec3::Y * 0.7) + 0.6).clamp(-1.0, 0.7);
-                let sees = shot.iter().step_by(6);
-                let n = sees.len() as f32;
-                let (sum, least) = sees.map(see).fold((0.0, f32::MAX), |(s, l), r| (s + r, l.min(r)));
+                let n = watched.len() as f32;
+                let (sum, least) = watched.iter().map(see).fold((0.0, f32::MAX), |(s, l), r| (s + r, l.min(r)));
                 let score = sum / n + least - 0.006 * (turn as f32).abs() - 0.3 * ((d / far) - 1.0).abs() - 0.05 * up - (2.6 - close).max(0.0) * 3.0;
                 if score > best.0 {
                     best = (score, eye);

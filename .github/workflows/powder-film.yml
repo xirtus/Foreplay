@@ -1,13 +1,29 @@
 # Draws the shots of the film "Powder". A shot takes hours, so only by hand or by [powder film] in the newest
-# commit's message; the shots are those named after it, or all of them.
+# commit's message for all of them, or [powder film: elk pipe] for those named.
 name: powder-film
 on:
   workflow_dispatch:
+    inputs:
+      shots: { description: "Names of shots, or nothing for all", default: "" }
   push:
     paths: ["crates/foreplay-showcase/film/**", ".github/workflows/powder-film.yml"]
 jobs:
+  pick:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[powder film')
+    runs-on: ubuntu-latest
+    outputs:
+      shots: ${{ steps.pick.outputs.shots }}
+    steps:
+      - id: pick
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+          SHOTS: ${{ inputs.shots }}
+        run: |
+          named=${SHOTS:-$(sed -n 's/.*\[powder film: *\([a-z ]*\)\].*/\1/p' <<< "$MESSAGE" | head -n1)}
+          all="backflip storm elk carve moguls drop pipe"
+          jq -Rrc '"shots=" + (split(" ") | map(select(. != "")) | tojson)' <<< "${named:-$all}" >> "$GITHUB_OUTPUT"
   shot:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[powder film]')
+    needs: pick
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy:
@@ -15,7 +31,7 @@ jobs:
       # Others need machines too.
       max-parallel: 4
       matrix:
-        shot: [backflip, carve, storm, moguls, drop, pipe]
+        shot: ${{ fromJSON(needs.pick.outputs.shots) }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
