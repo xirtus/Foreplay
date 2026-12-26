@@ -440,6 +440,7 @@ impl Walker {
 
     /// How its eyes stand now.
     pub fn glance(&self) -> Glance {
-        self.eyes.glance(&self.blinks(), [self.shuts(); 2])
+        let own = self.eyes.glance(&self.blinks(), [self.shuts(); 2]);
+        self.face.as_ref().map_or(own, |f| f.glance(own))
     }
 }
