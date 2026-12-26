@@ -1193,7 +1193,7 @@ impl Plan {
 }
 
 /// The way each vertex of the skin faces, from the triangles round it.
-fn facing(at: &[Vec3], faces: &[u32]) -> Vec<Vec3> {
+pub(crate) fn facing(at: &[Vec3], faces: &[u32]) -> Vec<Vec3> {
     let mut sum = vec![Vec3::ZERO; at.len()];
     for t in faces.chunks(3) {
         let [a, b, c] = [t[0], t[1], t[2]].map(|i| i as usize);

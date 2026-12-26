@@ -8,7 +8,7 @@ use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{bent, corner, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 
-use foreplay_fauna::{Head, Intent, Plan, Walker, Wild, bone};
+use foreplay_fauna::{Head, Intent, Plan, Soft, Walker, Wild, bone};
 use std::f32::consts::{PI, TAU};
 
 const HIDE: u16 = 0;
@@ -105,8 +105,14 @@ impl Beast {
             want
         };
         let mut prints: Vec<Vec3> = Vec::new();
-        for _ in 0..(time * 120.0) as usize {
+        // Fat that swings remembers the last second or two.
+        let mut soft = (!plan.soft_parts().is_empty()).then(|| Soft::new(plan, &grown));
+        let steps = (time * 120.0) as usize;
+        for k in 0..steps {
             walker.step(1.0 / 120.0, &want, ground);
+            if let Some(s) = soft.as_mut().filter(|_| k + 180 > steps && k + 1 < steps) {
+                s.posed(&grown, &walker.pose(), walker.standing(), 1.0 / 120.0);
+            }
             for (p, on) in walker.hooves().into_iter().zip(walker.standing()) {
                 if on && prints.iter().all(|q| q.distance(p) > 0.03) {
                     prints.push(p);
@@ -115,7 +121,7 @@ impl Beast {
         }
         let farm = grazes(plan.name);
         let mut pose = walker.pose();
-        if let Some(t) = turn {
+        if let Some(t) = &turn {
             let neck = t.get(4).copied().unwrap_or(0.65);
             // Cattle nod in the plane they look along, however far they turn.
             let cattle = farm && !matches!(plan.name, "pig" | "boar");
@@ -168,7 +174,11 @@ impl Beast {
                 }
             }
         }
-        let posed = grown.posed(&pose);
+        // One laid over a photograph stands still.
+        let posed = match soft.filter(|_| turn.is_none() && std::env::var("FEET").is_err()) {
+            Some(mut s) => s.posed(&grown, &pose, walker.standing(), 1.0 / 120.0),
+            None => grown.posed(&pose),
+        };
         let sparse = plan.skin.sparse();
         let shade = if sparse {
             0.0
