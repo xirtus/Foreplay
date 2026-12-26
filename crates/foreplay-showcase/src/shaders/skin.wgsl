@@ -334,7 +334,7 @@ fn skin_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, a: SkinAt) -> vec4f {
             col += skin_gloss(nb, v, l, sun, 0.13) * inside * s.ao;
         }
     }
-    if (p.y < 0.0) {
+    if (p.y < 0.0 && !way_in(p)) {
         col += s.albedo * sun * caustic(p.xz, g.cam_pos.w) * 0.3 * max(s.n.y, 0.0) * smoothstep(0.1, 1.0, -p.y);
     }
     if (g.cam_pos.y > 0.0 || p.y > 0.0) {

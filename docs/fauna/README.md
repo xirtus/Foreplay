@@ -4,6 +4,7 @@ Fauna is the animal side of Genny, in the crate [foreplay-fauna](../../crates/fo
 
 - [Fauna guide](guide/README.md): the research, the sources with their licences, and the manual in thirteen steps, each with a check to pass before the next. Its page [guide/index.html](guide/index.html), opened from a copy of the repository, has figures that turn and morph.
 - [Making the wolf](wolf/README.md): one animal from the first head to the twenty-first, with what was wrong each time.
+- [Fat and muscle that move](moving-flesh.md): how `Soft` makes an animal's flesh follow its walk, what is measured and what is guessed.
 
 Our animals stand on free data from museums, universities and volunteers. [We thank them here](guide/README.md#made-possible-by-free-data), with links, citations and licences. When you use a new free source, add it to `THANKS` in `guide/source/build.py`.
 

@@ -1,6 +1,7 @@
 //! Look at an animal without a graphics card.
 //!
-//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie|rise [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|muscles|bones|organs]`
+//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie|rise [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|clay|muscles|bones|organs]`
+//! `clay` is bare and grey: a coat hides what is wrong with a shape.
 
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::optics::{EyeLight, OpenStudio, Surroundings};
@@ -731,7 +732,9 @@ fn named(who: &str, seed: u64) -> Plan {
 fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
     let prey = named(&get(6, "deer"), 3);
     let (from, to): (f32, f32) = (get(7, "0").parse().unwrap_or(0.0), get(8, "7").parse().unwrap_or(7.0));
-    let cell = |p: &Plan| 0.009 * (p.hip / 0.5).min(1.0);
+    // Close to its jaws the finer skin shows.
+    let fine = if get(4, "side").starts_with("bite") { 0.0035 } else { 0.009 };
+    let cell = |p: &Plan| fine * (p.hip / 0.5).min(1.0);
     let bodies = [cat.grow(cell(cat)), prey.grow(cell(&prey))];
     let eyes = [cat, &prey].map(|p| {
         let recipe = EyeRecipe::animal(p.sight, p.seed as u32);
@@ -910,15 +913,21 @@ fn main() {
     let plan = if gapes { plan.with_jaws() } else { plan };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
     let cell = if frames > 1 { 0.009 } else { 0.0055 } * (plan.hip / 0.5).min(1.0);
-    let body = plan.grow(get(7, "").parse().unwrap_or(cell));
+    let mut body = plan.grow(get(7, "").parse().unwrap_or(cell));
+    let depth = get(6, "skin");
+    if depth == "clay" {
+        for v in &mut body.vertices {
+            (v.colour, v.hair, v.rough) = (Vec3::splat(0.42), 0.0, 0.8);
+        }
+    }
     println!(
         "{}: {} vertices, {} triangles",
         plan.name,
         body.vertices.len(),
         body.indices.len() / 3
     );
-    let depth = get(6, "skin");
-    let bones = (depth != "skin").then(|| {
+    let bones = !matches!(depth.as_str(), "skin" | "clay");
+    let bones = bones.then(|| {
         plan.skeleton(
             if get(4, "side") == "head" {
                 0.003
@@ -1072,6 +1081,11 @@ fn main() {
                     "face" => vec3(0.05, 0.10, 1.0),
                     "profile" => vec3(1.0, 0.0, 0.0),
                     "chin" => vec3(0.70, -0.45, 0.70),
+                    // `FROM="1.0 0.2 0.4"`: from anywhere, to lay it beside a photograph.
+                    _ if std::env::var_os("FROM").is_some() => {
+                        let all: Vec<f32> = std::env::var("FROM").unwrap().split(' ').map(|n| n.parse().expect("FROM is three numbers")).collect();
+                        Vec3::from_slice(&all).normalize()
+                    }
                     _ => vec3(0.75, 0.10, 0.75),
                 };
                 let at = if gapes { at + turn * vec3(0.0, -0.45, 0.10) * long } else { at };

@@ -1542,6 +1542,7 @@ impl Walker {
             let wide = off(to, far * reach);
             ease = if ease < aim { aim - wide } else { aim + wide };
         }
+        let mut slack = 0.0f32;
         if leg.sole {
             // On its soles, two bones are all there is to meet the heel.
             // Nearly straight, they give a little and do not snap.
@@ -1571,10 +1572,16 @@ impl Walker {
                 }
             }
             ease += (aim - off(to, reach) - ease) * locked;
+            if self.plan.paws.is_some() {
+                slack = 0.02 * (1.0 - locked);
+            }
         }
         let rest = left(to, ease);
-        let far = rest
-            .length()
+        // A wrist that comes off the ground stretched out starts to bend before the leg is
+        // short enough to need it, or it would bend all at once.
+        let over = rest.length() / reach - 1.0 + slack;
+        let long = if over > 0.0 && slack > 1e-5 { reach * (1.0 - slack * (-over / slack).exp()) } else { rest.length() };
+        let far = long
             .clamp((lower.1 - cannon.1).abs() * 1.001 + 1e-5, reach);
         // The knee goes ahead of the line to the hoof, the hock behind it.
         let ahead = if leg.front { 1.0 } else { -1.0 };

@@ -96,20 +96,9 @@ impl Places {
         let sea_dir = lay.surf_dir.normalize_or(Vec2::X);
         let beach = land_fix(lay, v2(lay.surf_beach) - sea_dir * 6.0, plaza, 0.4);
         let lookout = v2(lay.lookout);
-        // tunnel shore: the island end of the spur where it reaches land
         let tunnel_center = lay.tunnel.center;
-        let mut tunnel_shore = None;
-        for p in lay.tunnel.spur.iter().rev() {
-            let q = v2(*p);
-            let h = lay.h(q.x, q.y);
-            if (0.6..8.0).contains(&h) {
-                tunnel_shore = Some(q);
-            }
-        }
-        let tunnel_shore = tunnel_shore.unwrap_or_else(|| {
-            let end = lay.tunnel.spur.last().map(|p| v2(*p)).unwrap_or(tunnel_center);
-            land_fix(lay, end, plaza, 0.8)
-        });
+        // tunnel shore: on the land side of the way down to the tunnel
+        let tunnel_shore = land_fix(lay, crate::sea_door::SeaDoor::new(lay, 0.0).at(3.0, -9.5), plaza, 0.8);
         let homes: Vec<Vec2> = if lay.town.gates.is_empty() {
             (0..6).map(|i| plaza + Vec2::from_angle(i as f32) * plaza_r * 2.5).collect()
         } else {

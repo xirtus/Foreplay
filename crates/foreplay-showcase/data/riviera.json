@@ -68,6 +68,8 @@
   "tube.saddle": { "seed": 1, "pick": { "kind": "riviera.tube", "settings": { "part": { "choice": "saddle" } } } },
   "tube.footing": { "seed": 1, "pick": { "kind": "riviera.tube", "settings": { "part": { "choice": "footing" } } } },
   "tube.pillar": { "seed": 1, "pick": { "kind": "riviera.tube", "settings": { "part": { "choice": "pillar" } } } },
+  "tunnel.door": { "seed": 1, "pick": { "kind": "riviera.sea_door", "settings": { "part": { "choice": "house" } } } },
+  "tunnel.passage": { "seed": 1, "pick": { "kind": "riviera.sea_door", "settings": { "part": { "choice": "passage" } } } },
   "buoy.port": { "seed": 1, "pick": { "kind": "riviera.buoy", "settings": { "mark": { "choice": "port" } } } },
   "buoy.starboard": { "seed": 2, "pick": { "kind": "riviera.buoy", "settings": { "mark": { "choice": "starboard" } } } },
   "buoy.special": { "seed": 3, "pick": { "kind": "riviera.buoy", "settings": { "mark": { "choice": "special" } } } },

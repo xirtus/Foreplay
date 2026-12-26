@@ -247,6 +247,13 @@ impl PersonBody {
             curl_hand(&mut spec, side, fist + (self.curl - fist) * share);
         }
         let Some(mut laid) = self.body.lay(&spec, self.pose.pos[self.skull], self.pose.world[self.skull]) else { return Vec::new() };
+        // What they do at a thing or at the ball is another pose: that has the flesh.
+        if !self.busy {
+            if let Some(f) = self.body.flesh.as_mut() {
+                f.carries = busy;
+            }
+            self.body.flesh_out(&mut laid, model, t);
+        }
         if let Some(s) = self.body.skin.as_mut() {
             s.lay(&mut laid.skin, t);
         }

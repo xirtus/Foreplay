@@ -15,6 +15,8 @@ pub(super) fn of(plan: &Plan) -> &'static Way {
         "marlin" => &water::MARLIN,
         // Its body bends as an eel's does, flat over the ground.
         "halibut" => &water::BASS,
+        // It drifts and rows a little on its breast fins.
+        "anglerfish" => &water::PUFFER,
         "moray" | "wolfeel" => &water::EEL,
         "sunfish" => &water::SUNFISH,
         "balloonfish" => &water::PUFFER,

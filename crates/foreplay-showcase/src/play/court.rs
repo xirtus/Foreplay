@@ -305,6 +305,7 @@ impl Baller {
             body.let_hair_fall(laid.turn);
         }
         self.eyes = Some(near_origin + body.eyes(laid.skull, laid.turn));
+        body.flesh_out(&mut laid, Mat4::from_translation(near_origin), clock);
         body.wears(laid, clock, Mat4::from_translation(near_origin))
     }
 }
