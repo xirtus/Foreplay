@@ -390,7 +390,8 @@ mod tests {
             let rig = Rig::new(kind);
             let body = kind.grow(0.6, 500);
             let name = kind.name;
-            assert_eq!(body.rest.len(), if rig.build.tail.is_some() { TAIL + TAILS } else { TAIL }, "{name}");
+            let bones = if rig.build.tail.is_some() { TAIL + TAILS } else { TAIL };
+            assert_eq!(body.rest.len(), bones + rig.lids.rest().into_iter().count(), "{name}");
             assert_eq!(body.eyes.len(), 2, "{name}");
             for v in &body.vertices {
                 assert!(v.grain.is_finite() && v.normal.is_finite() && v.colour.is_finite(), "{name} {v:?}");

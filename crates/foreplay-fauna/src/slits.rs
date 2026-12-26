@@ -72,6 +72,13 @@ impl Own {
         }
     }
 
+    /// Lids whose corners lie far further in than their middle slide past each other there if
+    /// they are measured as turns about the ball: measured as if they lay in one plane, so far
+    /// out in radii of the ball, they go as far as they are apart.
+    pub(crate) fn flat(self) -> Option<f32> {
+        (self == Self::Elephant).then_some(0.92)
+    }
+
     fn ball(self) -> f32 {
         match self {
             Self::Elephant => crate::elephant::BALL,
@@ -126,7 +133,10 @@ impl Own {
     pub(crate) fn apart(self, plan: &Plan) -> Apart {
         let [nose, up, out] = self.axes(1.0);
         let (eye, ball) = (plan.eyes[0] / plan.skin.size, plan.eye_radius / plan.skin.size);
-        apart(&|x, y| self.beside(x, y), &|d| self.far(eye + (nose * d.x + up * d.y + out * d.z) * ball))
+        match self.flat() {
+            Some(flat) => apart(&|x, y| self.beside(x, y), &|d| d.z - flat),
+            None => apart(&|x, y| self.beside(x, y), &|d| self.far(eye + (nose * d.x + up * d.y + out * d.z) * ball)),
+        }
     }
 }
 

@@ -1404,7 +1404,8 @@ fn dogs_shut_their_eyes_to_sleep() {
 fn spots(body: &Body, (head, over): (usize, f32), now: &[(Vec3, Vec3, Vec3)], pose: &Pose) -> usize {
     let ball = &body.eyes[0];
     let (turn, start) = pose.joints[head];
-    let at = start + turn * (ball.at - body.rest[head]);
+    // (Shut, a ball sinks in.)
+    let at = if ball.bone == head { start + turn * (ball.at - body.rest[head]) } else { pose.joints[ball.bone].1 };
     let gaze = turn * ball.gaze;
     let side = gaze.any_orthonormal_vector();
     let up = gaze.cross(side);
@@ -1448,13 +1449,15 @@ fn lids_meet_over_every_eye() {
         for plan in &all {
             each.spawn(move || {
                 let lids = plan.with_lids();
-                let body = lids.grow(0.017 * plan.hip.min(1.0));
+                // As fine as an eye needs: an elephant's is small on so large a body.
+                let cell = 0.017 * plan.hip.min(if plan.name == "elephant" { 0.6 } else { 1.0 });
+                let body = lids.grow(cell);
                 let mut it = Walker::new(&lids, Vec3::ZERO, 0.0);
                 it.holds_eyes(Some(Glance::default()));
                 let open = it.pose();
                 assert!(body.eyes.iter().all(|e| lids.bones[e.bone].head.distance(e.at) < 1e-5), "{}: each ball on a bone of its own", plan.name);
                 if plan.jaw().is_none() {
-                    let was = plan.grow(0.017 * plan.hip.min(1.0));
+                    let was = plan.grow(cell);
                     let before = was.posed(&Walker::new(plan, Vec3::ZERO, 0.0).pose());
                     // (But for the balls: those of grazing animals roll to stay level.)
                     let balls: std::collections::HashSet<u32> = body.eyes.iter().flat_map(|e| body.indices[e.indices.clone()].iter().copied()).collect();
@@ -1466,14 +1469,15 @@ fn lids_meet_over_every_eye() {
                 it.holds_eyes(Some(Glance { shut: [1.08; 2], ..Glance::default() }));
                 let shut = body.posed(&it.pose());
                 let open = body.posed(&open);
-                let seen = |now: &[(Vec3, Vec3, Vec3)], pose: &Pose| spots(&body, (bone::HEAD, -0.1), now, pose);
+                // (The flesh between an elephant's lids lies close behind the front of the ball.)
+                let over = if plan.name == "elephant" { 0.01 } else { -0.1 };
+                let seen = |now: &[(Vec3, Vec3, Vec3)], pose: &Pose| spots(&body, (bone::HEAD, over), now, pose);
                 let mut wide = Walker::new(&lids, Vec3::ZERO, 0.0);
                 wide.holds_eyes(Some(Glance::default()));
                 let (before, after) = (seen(&open, &wide.pose()), seen(&shut, &it.pose()));
                 println!("{}: {before} spots of its eye show open, {after} shut", plan.name);
-                // (So coarse a skin has gaps of its own round a small eye, and few spots of an
-                // elephant's show at all.)
-                assert!(before > 20 && 6 * after <= before, "{}: {before} spots of its eye show open, {after} shut", plan.name);
+                // (So coarse a skin has gaps of its own round a small eye.)
+                assert!(before > 60 && 6 * after <= before, "{}: {before} spots of its eye show open, {after} shut", plan.name);
             });
         }
     });

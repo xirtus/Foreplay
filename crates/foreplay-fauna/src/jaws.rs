@@ -409,6 +409,7 @@ impl Plan {
         let own = Own::of(self);
         let beside = |x: f32, y: f32| own.map_or(0.0, |own| own.beside(x, y));
         let d = vec3(d.dot(nose), d.dot(up), d.dot(gaze));
+        let d = own.and_then(Own::flat).filter(|_| d.z > -0.3).map_or(d, |flat| d.with_z(flat));
         shares(d, d.x, apart, most, own.map_or(MAMMAL, |own| own.lids().0), own.is_some().then_some((&beside as Beside, FAR[0])))
     }
 

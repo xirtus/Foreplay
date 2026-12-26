@@ -145,7 +145,8 @@ mod tests {
         assert!((0.88..0.92).contains(&at(0.005)), "{}", at(0.005));
         assert!((at(0.005) - at(0.05)).abs() < 1e-3);
         let mut s = Sit::settled();
-        for _ in 0..400 {
+        // (Up is slower: it waits for its forefeet.)
+        for _ in 0..500 {
             let was = s.part;
             s.step(0.01, &DOG, 0.0, 0.62, 0.0);
             assert!(s.part <= was);
