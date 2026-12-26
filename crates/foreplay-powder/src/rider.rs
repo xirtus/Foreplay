@@ -26,7 +26,18 @@ pub struct Rider {
     rest: Option<(f32, Skiing)>,
     /// 1 when they have just got up, 0 a while later.
     fresh: f32,
+    /// Whether they go over by themselves when the snow stops them harder than anybody can stand.
+    pub may_fall: bool,
+    /// What the snow takes from them along the slope, as a share of gravity, over the last moment, and the
+    /// speed it took.
+    pub shaken: Vec3,
 }
+
+/// How hard the snow may stop somebody on skis along the slope before they go over it, as a share of gravity.
+/// A guess, set above what our own skiers feel after a five metre drop like those that people ski out of.
+const STANDS: f32 = 3.3;
+/// Over which time that counts, seconds.
+const MOMENT: f32 = 0.16;
 
 /// What a part of a body meets at a place.
 fn soft(land: &impl Land, cover: &Cover, p: Vec3) -> Soft {
@@ -44,7 +55,7 @@ impl Rider {
         let mut skier = Skier::new(land, cover, x, z, yaw).with(own, skis);
         skier.legs = 0.94 * own.size;
         skier.at.y = cover.top(land, x, z) + skier.legs;
-        let mut rider = Self { skier, body: Downhill::new(build, yaw), now: Skiing::default(), tumble: None, rise: None, was: Globals::default(), rest: None, fresh: 0.0 };
+        let mut rider = Self { skier, body: Downhill::new(build, yaw), now: Skiing::default(), tumble: None, rise: None, was: Globals::default(), rest: None, fresh: 0.0, may_fall: false, shaken: Vec3::ZERO };
         rider.show(1.0 / 60.0, &Wish::default(), land, cover);
         rider
     }
@@ -101,8 +112,21 @@ impl Rider {
         self.fresh = (self.fresh - dt / 4.0).max(0.0);
         let slow = (1.0 - self.skier.speed() / 7.0).clamp(0.0, 1.0);
         let wish = &Wish { turn: wish.turn * (1.0 - slow * (3.0 * self.fresh).min(1.0)), ..*wish };
+        let had = self.skier.velocity;
         self.skier.step(dt, wish, land, cover);
         self.show(dt, wish, land, cover);
+        let s = &self.skier;
+        let took = (had - s.velocity) / (dt * crate::ski::GRAVITY);
+        let took = if s.air > 0.0 { Vec3::ZERO } else { took - s.ground * took.dot(s.ground) };
+        self.shaken += (took - self.shaken) * (dt / MOMENT).min(1.0);
+        if self.may_fall && self.shaken.dot(had.normalize_or(Vec3::ZERO)) > STANDS {
+            // The feet stay behind and the head goes on.
+            let lost = self.shaken * (MOMENT * crate::ski::GRAVITY);
+            let mut t = Tumble::new(self.body.build(), self.skier.build.mass, &self.was, &self.now, dt);
+            t.trip(0.0, -lost);
+            self.tumble = Some(t);
+            self.shaken = Vec3::ZERO;
+        }
     }
 
     /// They lose it: their skis catch and give up this share of their speed, or slip away to the outside of the
@@ -129,6 +153,7 @@ impl Rider {
             load: s.load,
             sunk: s.sunk,
             turn: wish.turn,
+            shoves: s.shoves,
             tuck: wish.tuck,
             flies: s.air > 0.05,
             flight: if s.air > 0.0 { [s.air, s.lands] } else if s.leaves < 0.2 { [-s.leaves, 1.4] } else { [-9.0, 0.0] },
@@ -281,6 +306,50 @@ mod tests {
         assert!(quick.0 < 8.0, "jerks: {quick:?}");
         assert!(pain.0 < 1.4, "hurts: {pain:?}");
         assert!(boot < 0.04, "out of the boot");
+    }
+
+    /// Deep in snow without any speed they push themselves off with both poles, and nothing hurts.
+    #[test]
+    fn who_is_stuck_pushes_off() {
+        let slope = Slope::new(12.0, 2.6, 70.0);
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
+        r.skier.velocity = Vec3::ZERO;
+        let (mut pain, mut miss) = ((0.0, String::new(), 0.0), 0.0f32);
+        for i in 0..480 {
+            let wish = Wish { shove: f32::from(u8::from(r.skier.speed() < 1.6)), ..Wish::default() };
+            r.step(DT, &wish, &slope, &mut cover);
+            let (p, who) = r.body.strain(&r.now);
+            if p > pain.0 {
+                pain = (p, who, i as f32 * DT);
+            }
+            miss = miss.max(r.body.misses(&r.now)[0]);
+            if i % 12 == 0 && i < 240 {
+                println!("{:.1} {:.2} m/s z {:.2} sunk {:.2} legs {:.2} load {:.2} shoves {:.2} sets {:?} hurts {p:.1}", i as f32 * DT, r.skier.speed(), r.skier.at.z, r.skier.sunk, r.skier.legs, r.skier.load, r.skier.shoves, r.now.poles.map(|p| p.set));
+            }
+        }
+        println!("{:.1} m in 8 s, {:.1} m/s, hurts {pain:.2?}", r.skier.at.z, r.skier.speed());
+        assert!(r.skier.at.z > 5.0 && pain.0 < 1.3 && miss < 0.04, "{} {pain:?} {miss}", r.skier.at.z);
+    }
+
+    /// Off five metres onto a steep slope they ski on, off the same rock onto flat ground far below they do not.
+    #[test]
+    fn only_a_brutal_landing_throws_them() {
+        for (steep, high, falls) in [(34.0, 5.0, false), (16.0, 16.0, true)] {
+            let slope = Slope { cliff: Some([12.0, high]), ..Slope::new(steep, 2.6, 70.0) };
+            let mut cover = Cover::new(0.05);
+            let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
+            r.may_fall = true;
+            r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 9.0;
+            let (mut fell, mut most) = (false, 0.0f32);
+            for _ in 0..300 {
+                r.step(DT, &Wish::default(), &slope, &mut cover);
+                fell |= r.tumble.is_some();
+                most = most.max(r.shaken.length());
+            }
+            println!("{high} m onto {steep} degrees: shaken {most:.1}, fell {fell}");
+            assert_eq!(fell, falls);
+        }
     }
 
     /// Off a rock band the whole body moves: arms wide, one high, wide again, and nothing hurts or jerks.

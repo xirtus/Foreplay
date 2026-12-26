@@ -151,6 +151,8 @@ pub enum AnimalEye {
     /// Halibut: a ball of speckled skin, a dark pupil in a gold rim with a flap
     /// over it.
     Halibut,
+    /// Anglerfish of the deep: a small milky eye with a clear lens in it.
+    Angler,
     /// Giant Pacific octopus: copper on white, with a level bar for a pupil.
     Octopus,
     /// Squids: mother of pearl, with a small round pupil.
@@ -298,6 +300,7 @@ impl AnimalEye {
             Self::Silverside => 6.5,
             Self::Anchovy => 5.0,
             Self::Halibut => 9.0,
+            Self::Angler => 3.0,
             Self::Octopus => 12.0,
             Self::Squid => 8.0,
             Self::Kraken => 460.0,
@@ -379,6 +382,7 @@ impl AnimalEye {
             | Self::Silverside
             | Self::Anchovy
             | Self::Halibut
+            | Self::Angler
             | Self::Octopus
             | Self::Kraken
             | Self::Sheephead
@@ -402,6 +406,7 @@ impl AnimalEye {
             iris_mirror: look.mirror,
             iris_aside: look.aside,
             lens: look.lens,
+            lens_milk: look.milk,
             ..EyeSurface::default()
         }
     }
@@ -424,6 +429,7 @@ impl AnimalEye {
             fringe: 0.0,
             mirror: 0.0,
             lens: false,
+            milk: Vec3::ZERO,
             zone: 0.22,
             hue: Hue::Cells(Cells {
                 low: None,
@@ -451,7 +457,9 @@ impl AnimalEye {
                 ..look(0.86, 0.40, [1.65, 0.85], RUFF, RUFF, RUFF)
             },
             Self::Horse => Look {
-                veil: 0.17,
+                // What shows in the corners is dark brown.
+                white: Vec3::new(0.055, 0.034, 0.025),
+                veil: 0.10,
                 fringe: 1.0,
                 ..look(
                     0.80,
@@ -957,9 +965,9 @@ impl AnimalEye {
                 ..look(0.585, 0.44, round, [0.255, 0.115, 0.026], [0.200, 0.085, 0.020], RUFF)
             },
             Self::Hyena => Look {
-                white: Vec3::new(0.045, 0.030, 0.022),
+                white: Vec3::new(0.012, 0.007, 0.005),
                 zone: 0.44,
-                ..look(0.72, 0.36, round, [0.0070, 0.0038, 0.0024], [0.0045, 0.0028, 0.0020], RUFF)
+                ..look(0.72, 0.36, round, [0.0030, 0.0019, 0.0014], [0.0022, 0.0016, 0.0013], RUFF)
             },
             Self::Coyote => {
                 let mut its = Self::Wolf.look();
@@ -1320,20 +1328,38 @@ impl AnimalEye {
                 )
                 .foil([0.60, 0.60, 0.62], 0.55)
             },
+            Self::Angler => Look {
+                dome: 1.20,
+                lens: true,
+                milk: Vec3::new(0.070, 0.090, 0.190),
+                mirror: 0.06,
+                zone: 0.30,
+                white: Vec3::new(0.16, 0.13, 0.24),
+                ..look(
+                    0.90,
+                    0.44,
+                    round,
+                    [0.060, 0.050, 0.120],
+                    [0.17, 0.14, 0.26],
+                    [0.33, 0.29, 0.46],
+                )
+                .foil([0.45, 0.42, 0.70], 0.30)
+            },
             Self::Halibut => Look {
                 veil: 0.34,
                 dome: 1.08,
                 zone: 0.05,
-                white: Vec3::new(0.24, 0.20, 0.135),
+                aside: [0.16, -0.14],
+                white: Vec3::new(0.17, 0.155, 0.090),
                 ..look(
                     0.92,
-                    0.33,
-                    [1.08, 1.0],
-                    [0.78, 0.60, 0.28],
-                    [0.045, 0.032, 0.020],
-                    [0.22, 0.18, 0.12],
+                    0.56,
+ [1.10, 0.86],
+ [0.40, 0.33, 0.17],
+ [0.070, 0.054, 0.028],
+ [0.16, 0.145, 0.085],
                 )
-                .dots([0.36, 0.30, 0.205], 0.46)
+                .dots([0.22, 0.20, 0.120], 0.40)
             },
             // A bar bent up at its ends.
             Self::Octopus => Look {
@@ -1607,6 +1633,8 @@ struct Look {
     mirror: f32,
     /// Whether the ball of the lens is seen in the pupil, as under water.
     lens: bool,
+    /// What a clouded lens scatters back; none for a clear one.
+    milk: Vec3,
     /// How far out the colour round the pupil reaches.
     zone: f32,
     hue: Hue,

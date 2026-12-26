@@ -777,6 +777,7 @@ fn show(body: &mut GamePerson, me: &mut Athlete, kit: Option<&mut Worn>, now: No
         body.let_hair_fall(laid.turn);
     }
     let eyes = world.transform_point3(body.eyes(laid.skull, laid.turn));
+    body.flesh_out(&mut laid, world, t);
     let Some(kit) = kit else { return (body.wears(laid, t, world), eyes) };
     let gloves = kit.gloves(body, &mut laid.skin);
     let (at, turn) = (world.transform_point3(laid.skull), world.to_scale_rotation_translation().1 * laid.turn);

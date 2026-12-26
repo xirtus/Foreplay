@@ -517,11 +517,11 @@ impl Skin {
         }
         if p.on == bone::HEAD {
             // Short on the nose, long on the cheeks.
-            hair = 0.012 + 0.024 * smooth(-1.5, -9.0, m.z) + 0.040 * smooth(-9.0, -19.0, m.z);
+            hair = 0.010 + 0.022 * smooth(-1.5, -9.0, m.z) + 0.040 * smooth(-9.0, -19.0, m.z);
             // Pink skin shows through the thinner fur of the whisker pads; the
             // end of the snout is furred like the bridge, only paler.
             let pad = vec3(m.x, m.y, m.z).distance(vec3(2.0, 0.0, -3.6));
-            hair = hair.max(0.030 * smooth(4.6, 3.0, pad));
+            hair = hair.max(0.017 * smooth(4.6, 3.0, pad));
             blend(
                 &mut c,
                 vec3(0.265, 0.128, 0.116),
@@ -1241,14 +1241,16 @@ impl Skin {
             Wild::Cat(_) => (Vec3::ZERO, Vec3::ZERO, 0.0),
             Wild::Hyena => {
                 // Thin grey fur, black only down in the cup, a pale fringe along the edges.
-                let deep = smooth(0.80, 0.25, across.abs()) * smooth(0.80, 0.25, up);
+                let deep = smooth(1.0, 0.30, ((across - 0.30) / 0.55).hypot((up - 0.50) / 0.38));
+                let dim = 0.80 * smooth(0.40, 0.85, up);
                 let c = if inside {
-                    vec3(0.250, 0.230, 0.205).lerp(vec3(0.030, 0.025, 0.023), deep)
+                    vec3(0.300, 0.294, 0.284).lerp(vec3(0.245, 0.250, 0.258), dim).lerp(vec3(0.030, 0.026, 0.025), deep)
                 } else {
-                    vec3(0.105, 0.080, 0.062)
+                    vec3(0.150, 0.122, 0.100)
                 };
-                let hair = if inside { 0.011 - 0.005 * deep } else { 0.009 };
-                (c, vec3(0.200, 0.165, 0.130), hair)
+                let hair = if inside { (0.015 - 0.008 * deep) * (1.0 - 0.65 * rim) } else { 0.004 };
+                let edge = vec3(0.270, 0.254, 0.232).lerp(vec3(0.330, 0.322, 0.310), smooth(0.10, 0.35, up));
+                (c, edge, hair)
             }
             Wild::Mouse if inside => {
                 // Pale flesh down in the cup, thin and grey brown above.

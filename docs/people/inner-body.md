@@ -73,6 +73,12 @@ nervous system would. Read the efforts as a good estimate for games and films, n
 still is all it counts: speed and momentum are left out. The shoulder blade is not a joint here, so trapezius and serratus simply take 60 % of what the
 shoulder and chest do, and that share is a guess.
 
+`MuscleRig` holds still poses. For a body that moves through a world use [`Flesh`](flesh.md), which adds speed, momentum
+and the time a muscle takes to switch on.
+
+`MuscleRig` holds still poses. For a body that moves through a world use [`Flesh`](flesh.md), which adds speed, momentum
+and the time a muscle takes to switch on.
+
 Pictures and film: `cargo run --release -p foreplay-persona --example muscle_film -- FRAMES`, then
 `python3 scripts/anatomy/muscle_film.py FRAMES muscles.mp4`.
 

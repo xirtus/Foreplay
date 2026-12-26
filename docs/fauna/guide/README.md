@@ -275,13 +275,58 @@ cargo test --release -p foreplay-fauna --test animals
 >
 > **If not:** If the test fails on a measure, check the measure before the test.
 
-## Where the measurements come from
+## Made possible by free data
 
-We began with a list of sources suggested by Gemini, checked each one, and added those we found ourselves. "Opened" means that somebody looked inside the files, not only at the web page.
+Museums, universities and thousands of volunteers gave their scans, bones, tables and photographs away. Our animals are better for every one of them, and we are proud to name them.
+
+If you use one of these too, please cite its makers as shown. We read each licence at its source on 26 December 2026.
+
+| Free data | How it helped us | Made by | Licence |
+| --- | --- | --- | --- |
+| **[CT scans of 413 canid and 18 felid skulls](https://doi.org/10.6084/m9.figshare.c.7296568.v1)** | The best gift of all. Its grey wolf set the forehead, jaw and chin of our wolf after nineteen versions without it. Its caracal showed that our lynx was far too wide at the jaw, and its red fox gave our fox a lower jaw of the right depth. | Czeibert, Nagy, Csörgő, Donkó, Petneházy, Csóka, Garamszegi, Kolm, Kubinyi 2024, [Scientific Data 11, 753](https://doi.org/10.1038/s41597-024-03572-x) | [CC0, free for anything](https://creativecommons.org/publicdomain/zero/1.0/) |
+| **[Digimouse](https://neuroimage.usc.edu/neuro/Digimouse)** | A whole mouse of 28 g in CT, with every bone marked. It gave our mouse its skull, the bare skin over it and the lengths of its leg bones. | Dogdas, Stout, Chatziioannou, Leahy 2007, [Physics in Medicine and Biology 52, 577 to 587](https://doi.org/10.1088/0031-9155/52/3/003) | Free to use as you wish; its makers ask for the citation |
+| **[The skeleton of the brown bear](https://doi.org/10.5281/zenodo.21861111)** | Tables of every bone, for males and females. Our bear's legs were set to them. | Ruzhanova-Gospodinova 2026, Zenodo | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| **[Brown bear skull](https://doi.org/10.5281/zenodo.21172082)** | A whole skull with its jaw. Laid over photographs of living bears, it showed how much muscle and skin lie on the bone of the bridge and brow. | Scan the World 2026, Zenodo | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) |
+| **[Horse skull](https://doi.org/10.5281/zenodo.10302350)** | Laid inside our horse's head, to check the bone under the eye, bridge and jaw. | matousekfoto, for the Municipal Museum of Ústí nad Labem, 2020, Zenodo | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| **Skulls of [cow](https://doi.org/10.48370/OFD/CR4JZV), [pig](https://doi.org/10.48370/OFD/BZJSSC), [wild boar](https://doi.org/10.48370/OFD/QZW2BR) and [European bison](https://doi.org/10.48370/OFD/OKSAL2)** | They went inside five heads. They showed that our boar's forehead lay 40 mm above the bone and that our cow's jaw was up to 16 mm too thin. The bison also stood in for its American cousin and for the African buffalo. | Mammal Research Institute, Polish Academy of Sciences 2022, zoological collection nos. 146091, 171882, 1255 and 113213, Open Forest Data | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| **[Leg bones of American bison and cattle](https://3d.si.edu/object/3d/bison-bison-linnaeus-c-metatarsal%3A70a0f74e-4ce4-4019-8740-922d95890db8)** | Thigh, shin and cannon bone, from which our bison and cow got the length of their hind legs. | Smithsonian Institution, Smithsonian 3D | [CC0, free for anything](https://creativecommons.org/publicdomain/zero/1.0/) |
+| **[Giraffe skeleton](https://data.public.lu/en/datasets/photogrammetric-3d-scan-of-a-giraffe-skeleton/)** | An adult male, bone by bone. It checked the length of our giraffe's head against its height. | Musée national d'histoire naturelle Luxembourg 2026, MNHNL 132557 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| **[Giraffe skull](https://www.artec3d.com/3d-models/giraffe-skull)** | The skull that our giraffe's head was fitted round. | Giraffe skull by Artec 3D | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| **[Young alligator, whole head in CT](https://doi.org/10.5281/zenodo.21244897)** | It shows how wide an alligator's head is with its skin on. | Witmer Lab, Ohio University; shared by Scan the World 2026, Zenodo | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) |
+| **[Saltwater crocodile skull](https://doi.org/10.5281/zenodo.10271627)** | Its side line confirmed that of our Nile crocodile. | D'Arcy Thompson Zoology Museum, University of Dundee, 2017, DUNUC 1520, Zenodo | [CC BY-NC-SA 2.0](https://creativecommons.org/licenses/by-nc-sa/2.0/) |
+| **[Spotted hyena skull](https://digimorph.geo.utexas.edu/specimens/Crocuta_crocuta/female/)** | CT slices anyone can look through. They showed that our first hyena head was about 12 percent too large. | Owen 2006, "Crocuta crocuta", Digital Morphology, University of Texas at Austin, USNM 164506 | Copyright of its makers; open to view, and we only viewed and measured |
+| **[Skeleton of the Iberian lynx](https://thevirtualmuseumoflife.com/lynx/)** | Every leg bone and vertebra measured. The new lynx stands on these lengths. | The Virtual Museum of Life, BioScripts and Universidad de Sevilla 2013 | None stated, so we link to it and cite the lengths |
+| **[AVONET](https://doi.org/10.1111/ele.13898)** | Bill, wing, tail and leg of every kind of bird. Our crow, owl, gull, tern, pelican, cormorant, frigatebird, toucan and macaw have their sizes from it. | Tobias, Sheard, Pigot et al. 2022, Ecology Letters 25, 581 to 597 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (the paper) |
+| **[Blue morpho](https://www.gbif.org/occurrence/1039103235) and [monarch](https://www.gbif.org/occurrence/4506648867)** | Two pinned butterflies. The edges and veins of our wings were measured on them. | Yale Peabody Museum, YPM ENT 417146, photograph by Paul Shamble; UC Santa Barbara Invertebrate Zoology Collection, UCSB-IZC00045250 | [CC0, free for anything](https://creativecommons.org/publicdomain/zero/1.0/) |
+| **[Plates of animal anatomy for artists](https://search.library.wisc.edu/digital/AVetAnatImgs)** | Drawn around 1900 and still the clearest view of the muscles, lids and ears of a horse and a cow. | Ellenberger, Baum, Dittrich; University of Wisconsin-Madison Libraries, Veterinary Anatomical Illustrations | The plates are out of copyright by age; the library lets anyone use its images for teaching and research |
+| **[iNaturalist](https://www.inaturalist.org)** | Thousands of people photograph wild animals and share where and when. Most of our faces were solved from their pictures, and many outlines and patterns were measured on photographs that they gave away as CC0. | The observers of iNaturalist | Each photograph has its own; none of them is in the repository or on this page |
+
+### People who measured
+
+These studies measured real animals and printed the numbers. We used the numbers and link to the work.
+
+| Animal | What we took from it | Study |
+| --- | --- | --- |
+| **Wolf** | Skull measures of wolves in Nunavut; how a male's skull differs from a female's | [Krizan 2005, Government of Nunavut](https://gov.nu.ca/sites/default/files/publications/2022-01/wolf%20morphology%20-%20final%20wildlife%2011.pdf); [Okarma and Buchalczyk 1993](https://doi.org/10.4098/at.arch.93-21) |
+| **Lynx** | Body, tail, neck and weight; length of the hair | [Slough and Ward 1990, Yukon](https://emrlibrary.gov.yk.ca/emrlibrary/environment/lynx-harvest-study-1988-89-progress-report.pdf); [Carrlee 2009, Alaska Fur ID Project](https://alaskafurid.wordpress.com/2009/11/02/lynx/) |
+| **Dogs** | Shoulder heights of breeds | [Sutter et al. 2008](https://doi.org/10.1007/s00335-008-9153-6) |
+| **Brown bear** | Size and girth of 55 males; its gaits | [Pasitschniak-Arts 1993](https://doi.org/10.2307/3504138); [Shine et al. 2015](https://doi.org/10.1242/jeb.121806) |
+| **Horse** | Twelve skulls; the lengths of the leg bones | [Merkies et al. 2020](https://doi.org/10.3390/ani10061002); [Uetsuki, Teikyo University](https://teikyo-bunkazai.com/application/files/6617/4539/2021/2313.pdf) |
+| **Giraffe** | The skull of a Masai cow; its gallop | [Kargopoulos et al. 2024](https://doi.org/10.1371/journal.pone.0315043); [Basu et al. 2019](https://doi.org/10.7717/peerj.6312) |
+| **Elephant and hippo** | The footfalls and the speed of the largest walkers | [Hutchinson et al. 2003](https://doi.org/10.1038/422493a); [Hutchinson and Pringle 2024](https://doi.org/10.7717/peerj.17675) |
+| **Nile crocodile** | Heads of 322 wild ones | [Warner 2015, University of KwaZulu-Natal](https://researchspace.ukzn.ac.za/handle/10413/13305) |
+| **Dolphins, manatee, hammerhead** | Beat and width of the tail; why a hammerhead swims on its side | [Fish 1998](https://doi.org/10.1242/jeb.201.20.2867); [Kojeszewski and Fish 2007](https://doi.org/10.1242/jeb.02790); [Payne et al. 2016](https://doi.org/10.1038/ncomms12289) |
+| **Hummingbird, honey bee, pelican** | The stroke and the beat of the wing | [Tobalske et al. 2007](https://doi.org/10.1242/jeb.005686); [Altshuler et al. 2005](https://doi.org/10.1073/pnas.0506590102); [Hainsworth 1988](https://doi.org/10.1242/jeb.135.1.431) |
+| **Wild boar** | Weight, height, chest and length of grown ones: ours was 169 kg and is now 123 | [Šprem et al. 2011](https://hrcak.srce.hr/file/112087); [Drimaj et al. 2019](https://actavet.vfu.cz/media/pdf/actavet_2019088040401.pdf) |
+| **Pig and cow, their fat** | How deep the fat lies on a ham, a rump and a flank | [Cecchinato et al.](https://hrcak.srce.hr/file/157606); [29 Holsteins under ultrasound](https://www.openagrar.de/receive/openagrar_mods_00021484) |
+| **Any four-legged animal** | Its weight from two bones | [Campione and Evans 2012](https://doi.org/10.1186/1741-7007-10-60) |
+
+## What else we looked at
+
+These sources are not in our animals yet. We list them so that nobody has to check them twice. "Opened" means that somebody looked inside the files, not only at the web page.
 
 | Source | What it really holds | Licence | Our verdict |
 | --- | --- | --- | --- |
-| **[Skull CT collection](https://doi.org/10.6084/m9.figshare.c.7296568.v1)** | Opened. 413 dogs and wild dogs, 18 cats, at 0.3 mm. Grey wolf, coyote, golden jackal, foxes, caracal, serval, leopard, wildcat, 152 dog breeds. No lynx, lion, tiger or puma. | CC0, free for anything | **The best find.** Three skulls are in use. |
 | **[Dog muscle model](https://simtk.org/projects/dogmodel)** | Not opened, needs a free account. 134 muscles as lines from bone to bone, 84 joint movements. No thickness. | MIT | **Use** for where muscles attach. |
 | **[MorphoSource](https://www.morphosource.org)** | Not opened, needs a free account. Two scans of Canada lynx, [one](https://www.morphosource.org/concern/media/000167463) and [two](https://www.morphosource.org/concern/media/000167464), 220 MB each. Bobcat bones, wolf and fox skulls, a bison skull. | Each item its own; the two lynx scans permit commercial use | **Most wanted next.** |
 | **[Greyhound hind leg CT](https://doi.org/10.6084/m9.figshare.7240520.v1)** | File list read. 1,900 slices from hip to toes, 498 MB. No chest. | None stated | **Measure only.** Good for the thickness of thigh and shin. |
@@ -292,14 +337,11 @@ We began with a list of sources suggested by Gemini, checked each one, and added
 | **[AnimalLift](https://huggingface.co/datasets/Chunyi99/AnimalLift)** | Two wolves opened. Both share one smooth mesh of 3,889 points, without ribs or muscles. | CC BY-NC-ND 4.0 | Private study only. No use for measuring. |
 | **SMAL, SMALR, SMALify, Animal3D** | Not opened. Average body shapes, with the fur included. | The model: non-commercial research | Private study only. Low value, since the fur is part of the shape. |
 | **[Canine head MRI, Minnesota](https://vanat.ahc.umn.edu/mriHeadAtlas/)** | The page exists. Contents not looked at. | Not checked | Open question. |
-| **IMAIOS vet-Anatomy** | It refused our request. | Paid product | Not used. |
 | **[Yorkshire terrier head](https://doi.org/10.6084/m9.figshare.29039192)** | One 2.2 kg dog with a head injury and a large swelling. | None stated | **Do not use.** It is not a healthy head. |
-
-For the bear, the mouse and the farm animals, single scans of brown bear, mouse, horse, cow, pig, wild boar and European bison were measured as well. They came under licences from CC BY to CC BY-NC-SA. None of them is in the repository.
 
 ### The rule for other people's files
 
-This project is not commercial, so sources marked non-commercial are open to us for private study, as far as each licence allows. Their files, meshes and model numbers never go into our repositories or onto this page, and nothing we ship is fitted to them. Our repositories are public under licences that let others sell the result.
+This project is not commercial, so sources marked non-commercial are open to us for private study, as far as each licence allows. We look at them, measure them and hold our own hand-drawn shapes against them. Their files and meshes never go into our repositories or onto this page. Our repositories are public under licences that let others sell the result.
 
 ### Measured numbers for the lynx
 
@@ -307,7 +349,7 @@ This project is not commercial, so sources marked non-commercial are open to us 
 | --- | --- | --- |
 | **Leg bones** | shoulder blade 117, upper arm 155, radius 150, ulna 177, thigh 181, shin 179, heel 46 mm | one adult Iberian lynx, [Virtual Museum of Life](http://thevirtualmuseumoflife.com/lynx) |
 | **Spine** | neck C3 to C7 78, chest 202, loin 200, sacrum 51, longest rib 107 mm | the same skeleton |
-| **Whole animal** | nose to tail 919 mm (male) and 876 mm (female), tail 115 mm, neck 227 and 215 mm round, 12.2 and 11.0 kg | Canada lynx, [Yukon harvest study](https://emrlibrary.gov.yk.ca/environment/lynx-harvest-study-1988-89-progress-report.pdf) |
+| **Whole animal** | nose to tail 919 mm (male) and 876 mm (female), tail 115 mm, neck 227 and 215 mm round, 12.2 and 11.0 kg | Canada lynx, [Yukon harvest study](https://emrlibrary.gov.yk.ca/emrlibrary/environment/lynx-harvest-study-1988-89-progress-report.pdf) |
 | **Hind foot** | 234 mm | [Lavoie et al. 2019](https://doi.org/10.1093/mspecies/sez019) (not read in full) |
 | **Hair** | guard hair 50 to 55 mm on the back and 60 to 70 on the belly; underfur 30 to 40 | [Alaska Fur ID](https://alaskafurid.wordpress.com/2009/11/02/lynx/) |
 
@@ -494,8 +536,8 @@ The biomedical papers were found through PubMed. "Not read in full" marks a pape
 8. Kaminski, Waller, Diogo et al. 2019. [Evolution of facial muscle anatomy in dogs](https://doi.org/10.1073/pnas.1820653116). PNAS.
 9. Cunningham, Shankar, vonHoldt et al. 2024. [Coyotes can do ‘puppy dog eyes’ too: comparing interspecific variation in Canis facial expression muscles](https://doi.org/10.1098/rsos.241046). Royal Society Open Science.
 10. Lavoie, Renard, Larivière 2019. [Lynx canadensis (Carnivora: Felidae)](https://doi.org/10.1093/mspecies/sez019) (not read in full). Mammalian Species.
-11. Yukon Government. [Lynx harvest study, 1988 to 89 progress report](https://emrlibrary.gov.yk.ca/environment/lynx-harvest-study-1988-89-progress-report.pdf). Body measures and weights of Canada lynx.
-12. Alaska Fur ID 2009. [Lynx](https://alaskafurid.wordpress.com/2009/11/02/lynx/). Hair lengths.
+11. Slough, Ward 1990. Yukon Department of Renewable Resources. [Lynx harvest study, 1988 to 89 progress report](https://emrlibrary.gov.yk.ca/emrlibrary/environment/lynx-harvest-study-1988-89-progress-report.pdf). Body measures and weights of Canada lynx.
+12. Carrlee 2009. Alaska Fur ID Project. [Lynx](https://alaskafurid.wordpress.com/2009/11/02/lynx/). Hair lengths.
 13. Alaska Department of Fish and Game. [Furs of Alaska Mammals, teacher’s guide](https://adfg.alaska.gov/static/education/educators/pdfs/furs_of_alaska_mammals_teachers_guide.pdf). Hair lengths.
 14. The Virtual Museum of Life, BioScripts and Universidad de Sevilla 2013. [Skeleton of the Iberian lynx](http://thevirtualmuseumoflife.com/lynx). Bone lengths. Linked only, all rights theirs.
 

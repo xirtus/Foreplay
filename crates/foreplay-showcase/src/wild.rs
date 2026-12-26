@@ -31,6 +31,7 @@ pub fn layout(seed: u64) -> Layout {
     // last, so the land and its ledges don't depend on them
     lay.build_skatepark();
     lay.level_greek_square();
+    crate::sea_door::SeaDoor::form(&mut lay);
     let railway = crate::railway::Railway::survey(&lay);
     railway.form(&mut lay);
     lay.railway = Some(std::sync::Arc::new(railway));

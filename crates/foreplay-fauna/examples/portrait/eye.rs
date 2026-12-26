@@ -345,9 +345,9 @@ impl Sight {
                 if lens {
                     add = sparks(
                         (p - aside.extend(0.0)) / a.pupil_radius,
-                        (w - d).normalize(),
+                                                (w - d).normalize(),
                         n,
-                    );
+                    ) + self.eye.surface.lens_milk * n.dot(w).max(0.0) / PI;
                 } else if mirror > 0.0 {
                     let foil = 0.25 * half.powi(14) * 15.0 + 0.5 * half.powi(110) * 111.0;
                     add = add * (1.0 - mirror) + s.albedo * mirror * foil / (4.0 * TAU);
