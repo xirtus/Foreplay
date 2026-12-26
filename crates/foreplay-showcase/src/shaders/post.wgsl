@@ -58,16 +58,6 @@ fn dry_length(ro: vec3f, rd: vec3f) -> f32 {
     return way_exit(ro, rd, dry);
 }
 
-// In-scatter colour of the open water along `rd` at `depth`: deep blue below
-// and sideways, bright cyan toward the sunlit surface.
-fn sea_inscatter(rd: vec3f, depth: f32) -> vec3f {
-    let up = smoothstep(-0.35, 0.7, rd.y);
-    let deep = vec3f(0.008, 0.085, 0.20);
-    let bright = vec3f(0.09, 0.48, 0.76);
-    let mu = dot(rd, sun_dir());
-    return mix(deep, bright, up) * (0.85 + 0.6 * hg(mu, 0.55)) * exp(-0.03 * depth) * sun_radiance().g / 5.0;
-}
-
 // Sunlit tropical water: absorption, blue in-scatter with a bright gradient
 // toward the surface, and (optionally) god-ray shafts. `p` is where the ray
 // ends (a surface, or a point far along the ray for open water).

@@ -1053,10 +1053,10 @@ fn fs_water(i: WOut) -> @location(0) vec4f {
     let ngu = select(ng, -ng, ng.y < 0.0);
     let from_below = dot(g.cam_pos.xyz - i.world, ngu) < 0.0 || g.cam_pos.y < i.world.y - 1.5;
     if (i.kind == 100u) {
-        // no sea in the passage under the beach
-        // nor in the domes, which stand out of it
+        // No sea in the passage under the beach, nor in the domes, which stand out of it. No
+        // `discard`: see INLAND.
         let dome = min(distance(i.world, g.dome0.xyz), distance(i.world, g.dome1.xyz));
-        if (dome < g.tunnel2.z + 0.25 || way_in(i.world)) { discard; }
+        if (dome < g.tunnel2.z + 0.25 || way_in(i.world)) { return vec4f(textureLoad(t_scene, vec2i(i.pos.xy), 0).rgb, 1.0); }
         return shade_sea(i, gx, gy, from_below);
     }
     if (!INLAND) { return vec4f(0.0); }
@@ -1064,6 +1064,9 @@ fn fs_water(i: WOut) -> @location(0) vec4f {
 }
 
 // ================================================================== clear glass (tunnel, domes)
+// Which of the clear glass to draw: 0 all of it, 1 what is under the sea's level, 2 what is over it.
+override GLASS_PART: f32 = 0.0;
+
 struct GOut {
     @builtin(position) pos: vec4f,
     @location(0) world: vec3f,
@@ -1201,6 +1204,7 @@ fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
     if (!ff) { n = -n; }
+    if ((GLASS_PART == 1.0 && p.y > 0.0 && i.aux < 1.5) || (GLASS_PART == 2.0 && (p.y <= 0.0 || i.aux > 1.5))) { discard; }
     if (i.aux > 1.5) {
         return fountain_water(i, v, ff);
     }
@@ -1251,6 +1255,8 @@ fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let along = normalize((py * ux.x - px * uy.x) / select(run, 1e-12, abs(run) < 1e-12) + vec3f(1e-9));
     let eye = g.cam_pos.xyz;
     let within = max(interior_at(eye), select(0.0, 1.0, way_exit(eye, vec3f(0.0, 1.0, 0.0), 0.0) > 0.0));
+    // from the sea outside, its surface hides what stands over it
+    if (GLASS_PART == 0.0 && p.y > 0.0 && within < 0.5) { discard; }
     // what the water between the eye and the glass leaves of the glass's own shine
     let veil = select(vec3f(1.0), mix(exp(-vec3f(0.16, 0.052, 0.036) * distance(eye, p)), vec3f(1.0), within), eye.y <= 0.2);
     if (!tube) {
@@ -1300,6 +1306,15 @@ fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     if (split > 0.0) {
         behind_r.r = textureSampleLevel(t_scene, s_clamp, suv + off * (1.0 - split), 0.0).r;
         behind_r.b = textureSampleLevel(t_scene, s_clamp, suv + off * (1.0 + split), 0.0).b;
+    }
+    if (tube && !ff && !floor_ && eye.y > 0.2 && p.y < 0.0) {
+        // From a boat one looks down into a dome through the air, and out of its side into the sea.
+        let down = eye + (p - eye) * (eye.y / (eye.y - p.y));
+        if (min(distance(down, g.dome0.xyz), distance(down, g.dome1.xyz)) < g.tunnel2.z + 0.25) {
+            let far = world_from_screen(suv, max(textureSampleLevel(t_scene_depth, s_clamp, suv, 0), 1e-6));
+            let left = exp(-vec3f(0.16, 0.052, 0.036) * distance(far, p));
+            behind_r = behind_r * left + sea_inscatter(-v, -p.y) * (1.0 - left);
+        }
     }
     if (hall && !floor_) {
         // across a hall: what the picture shows there, else the sea
