@@ -1659,12 +1659,42 @@ impl Kind {
         }
     }
 
+    /// Whether it wears down instead of feathers.
+    fn downy(&self) -> bool {
+        self.fowl.is_some_and(|f| f.train.is_empty())
+    }
+
+    /// How long its down is there, in metres.
+    fn down(&self, flying: bool, a: f32, r: f32) -> f32 {
+        let q = self.shape(flying).part(a);
+        self.fowl
+            .and_then(|f| (f.cut)(q, r))
+            .map_or(0.0, |cut| 0.001 * cut.long)
+    }
+
+    /// Locks of hair over it where it wears down.
+    fn fluffed(&self, body: Body, few: bool) -> Body {
+        if self.downy() && !few {
+            body.furred_in(16_000, 0.62)
+        } else {
+            body
+        }
+    }
+
     fn cover(&self, c: &mut Clay, body: &Loft, flying: bool, few: bool) {
         let coat = if few {
             let all = self.dress(body, flying);
             all.into_iter()
                 .filter(|f| matches!(f.kind, TAIL | QUILL))
                 .collect()
+        } else if self.downy() {
+            // Its down grows as locks of hair; only its first quills are feathers.
+            let mut all = self.dress(body, flying);
+            all.retain(|f| f.kind == QUILL);
+            for f in &mut all {
+                f.vane.half = f.vane.half.map(|h| 0.42 * h);
+            }
+            all
         } else {
             thinned(self.dress(body, flying))
         };
@@ -1715,6 +1745,17 @@ impl Kind {
             [0.6, 0.0],
             |k| held(false, place(k).0),
         );
+        if self.downy() && !few {
+            let first = c.count() - grid.len();
+            for k in 0..grid.len() {
+                let ((a, r), p) = (place(k), grid[k].0);
+                let d = Self::off(eye, p);
+                let clear = d.length() - self.open * self.lid.rim(d.y.atan2(d.x)).max(1.0);
+                let near = smooth(0.8, 3.0, clear) * smooth(0.0, 1.5, a);
+                let bare = self.bill.naked(self.unbowed(flying, p)) > 0.0;
+                c.body.vertices[first + k].hair = if bare { 0.0 } else { near * self.down(flying, a, r) };
+            }
+        }
         // Of the closed coat of a penguin only the tips of feathers stand out.
         let thick = if self.flipper.is_some() && !few {
             0.60 * (0.8 + 0.045 * level(self.plumes, 1.5))
@@ -1724,7 +1765,17 @@ impl Kind {
         let skin = body
             .clone()
             .thicker(|a| thick * smooth(1.0, 1.35, self.shape(flying).part(a)));
+        let start = c.count();
         coated(c, &skin, &[], [face - 1.0, end], size, hide, dye, &held);
+        if self.downy() && !few {
+            let [across, rows] = size;
+            for (k, v) in c.body.vertices[start..].iter_mut().enumerate() {
+                let t = (k / (across + 1)) as f32 / rows as f32;
+                let a = face - 1.0 + (end - face + 1.0) * t * t.sqrt();
+                let r = (k % (across + 1)) as f32 / across as f32 * TAU - PI;
+                v.hair = self.down(flying, a, r);
+            }
+        }
         feathered(c, body, &coat, dye, &held);
         if few {
             return;
@@ -1791,7 +1842,7 @@ impl Kind {
             let foot = self.trailing_foot(&body, side, fine);
             self.shod(&mut c, &foot, |_, _| only(TRUNK));
         }
-        c.done(&self.bones())
+        self.fluffed(c.done(&self.bones()), few)
     }
 
     fn spread(&self, c: &mut Clay, side: f32, few: bool) {
@@ -2199,7 +2250,7 @@ impl Kind {
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let first = LEGS + 3 * i as u8;
             let l = self.drumstick(side);
-            let hairs = if few {
+            let hairs = if few || self.downy() {
                 Vec::new()
             } else {
                 thinned(self.stocking(&l, 60 + i as u64))
@@ -2214,6 +2265,7 @@ impl Kind {
                 );
                 Some(self.tint(&f, false, 0.6, 0.4, false))
             };
+            let skin = c.count();
             coated(
                 &mut c,
                 &l,
@@ -2224,6 +2276,12 @@ impl Kind {
                 |_, v, _, _| under(Vec3::ZERO, v, 0.0).unwrap_or_default(),
                 |_, _| only(first),
             );
+            if self.downy() && !few {
+                // Shorter towards the bare shank.
+                for (k, v) in c.body.vertices[skin..].iter_mut().enumerate() {
+                    v.hair = 0.0065 - 0.0045 * (k / 13) as f32 / 10.0;
+                }
+            }
             let fine = if few { Fine::Few } else { Fine::Rings };
             self.shod(&mut c, &self.standing_foot(side, fine), |one, s| {
                 self.booted(i, one.part, s)
@@ -2237,7 +2295,7 @@ impl Kind {
                 c.hold(start, |_| only(first + 1));
             }
         }
-        c.done(&joints)
+        self.fluffed(c.done(&joints), few)
     }
 }
 
