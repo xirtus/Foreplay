@@ -769,8 +769,9 @@ fn main() {
                 at.extend([at[10] + now.skis[0].turn * Vec3::Z * 0.2, at[11] + now.skis[1].turn * Vec3::Z * 0.2]);
                 writeln!(f, "{}", at.iter().map(|p| format!("{:.4},{:.4},{:.4}", p.x, p.y, p.z)).collect::<Vec<_>>().join(",")).unwrap();
             }
-            // `POKES=1`: how far each ski is clear of the rock and snow as they are drawn, from tail to tip.
-            if std::env::var("POKES").is_ok() && run.rider.skier.air > 0.1 && i % 3 == 0 {
+            // `POKES=1`: how far each ski is clear of the rock and snow as they are drawn, from tail to tip; 2 on the
+            // snow too, which is slow.
+            if std::env::var("POKES").is_ok() && (run.rider.skier.air > 0.1 || std::env::var("POKES").is_ok_and(|p| p == "2")) && i % 3 == 0 {
                 pokes(&run, now);
             }
             if i % 10 == 0 {
@@ -1841,12 +1842,17 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
     let [_, _, shell, helmet] = kit.look.wear.map(Vec3::from);
     for (at, turn, knee) in feet {
         let first = s.scene_len();
-        // They bend with the ground: in a dip it pushes tip and tail up.
+        // They bend with the ground: in a dip it pushes tip and tail up, and nowhere does it lie over them.
         let deep = (0.10 * rider.skier.sunk).min(0.05);
-        let bow = [-0.46f32, 0.46].map(|u| {
-            let end = at + turn * Vec3::Z * (u * kit.ski.length);
-            let up = run.cover.top(&run.slope, end.x, end.z) - end.y;
-            if rider.skier.air > 0.0 || deep > 0.004 { deep } else { (1.2 * up).clamp(0.0, 0.16) }
+        let bow = [-1.0f32, 1.0].map(|way| {
+            if rider.skier.air > 0.0 || deep > 0.004 {
+                return deep;
+            }
+            let needs = |share: f32| {
+                let p = at + turn * Vec3::Z * (way * 0.5 * share * kit.ski.length);
+                (run.cover.top(&run.slope, p.x, p.z) - p.y) / (share * share)
+            };
+            [0.45, 0.65, 0.92].map(needs).into_iter().fold(0.0, f32::max).min(0.16)
         });
         skis::ski(s, &kit.ski, bow);
         skis::boot(s, size, knee, shell, kit.look.paint[1].into());
