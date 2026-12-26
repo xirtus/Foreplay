@@ -34,6 +34,8 @@ stages beforehand and swaps them as the animal is eaten.
 | Skull and teeth | places read off a scanned horse skull, matousekfoto, CC BY 4.0, [Zenodo 10302350](https://zenodo.org/records/10302350) |
 | Shape of the other bones | Sisson 1914; dug-up skeletons [10269932](https://zenodo.org/records/10269932) and [10331917](https://zenodo.org/records/10331917), looked at, not copied |
 | Order and look of decay | Probst and others 2020 on wild boar, [PMC7157510](https://pmc.ncbi.nlm.nih.gov/articles/PMC7157510/) |
+| Look of living and fresh gut | photographs of horses in surgery, [PMC10812404](https://pmc.ncbi.nlm.nih.gov/articles/PMC10812404/) and [PMC9405230](https://pmc.ncbi.nlm.nih.gov/articles/PMC9405230/), looked at, not copied |
+| Maggots, flies, slipping skin | pig carcasses in [PMC13299472](https://pmc.ncbi.nlm.nih.gov/articles/PMC13299472/) and [PMC10525113](https://pmc.ncbi.nlm.nih.gov/articles/PMC10525113/), looked at, not copied |
 | How a puma opens a deer | [Mountain Lion Foundation](https://mountainlion.org/2020/11/03/mountain-lion-kill-site-forensics-identifying-predation-scavenging-and-kleptoparasitism/) |
 
 ## What is still a guess
@@ -42,6 +44,7 @@ stages beforehand and swaps them as the animal is eaten.
   measured), and how much of a deer is rumen (80 kg to the ton).
 - How far skin draws back from a tear, and how fast ribs give way.
 - Decay of a horse: the stages are those of boars; no study of horses was found.
+- How many flies, maggots and beetles there are, and how far a rotten gut falls in.
 - Colours of rotten and dried tissue, made by eye.
 
 Hoofed bones have a horse's single cannon bone and skull, so deer and cattle can be
@@ -53,3 +56,6 @@ opened at the trunk, but not yet shown as bare skeletons.
 with the views `bones-zebra`, `meal-zebra`, `puma-deer`, `last-zebra`, `trench-horse`.
 `CATS=lioness,lioness` puts eaters at it, `LOOK=out,up,along,height` moves the camera,
 `CELL`, `HAIRS` and `DRAFT=1` trade detail for time.
+
+The flies, eggs, maggots and beetles are in `examples/carcass/bugs.rs`: `bugs::lay`
+puts them on any triangles, by how wet a place is.

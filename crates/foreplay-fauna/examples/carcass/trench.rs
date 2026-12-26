@@ -1,4 +1,4 @@
-//! A stretch of a front line in a wet winter of the last war: churned mud with
+//! A stretch of a front line in a wet, mild spring of the last war: churned mud with
 //! craters that hold water, a trench lined with boards, sandbags and wire.
 //!
 //! Sizes are from field manuals from memory, not measured: a fire trench about
@@ -16,7 +16,6 @@ const WATER: u16 = 62;
 const BOARD: u16 = 63;
 const SACK: u16 = 64;
 const IRON: u16 = 65;
-pub const STRAP: u16 = 66;
 
 /// How high water stands in the holes.
 const LEVEL: f32 = -0.075;
@@ -58,17 +57,22 @@ pub fn ground(p: Vec2) -> f32 {
 fn top(p: Vec2) -> f32 {
     let clod = noise(p * 9.0 + 1.0);
     let small = noise(p * 26.0);
+    // Kneaded until it stands in ridges and sticks together in lumps.
+    let q = p + vec2(noise(p * 6.0), noise(p * 6.0 + 31.0)) * 0.05;
+    let ridge = |k: f32, o: f32| (1.0 - (1.9 * noise(q * k + o)).abs()).max(0.0).powi(2);
+    let lump = smooth(0.12, 0.55, noise(q * 19.0 + 11.0)) * smooth(-0.2, 0.3, noise(p * 2.2 + 8.0));
+    let churn = 0.030 * ridge(4.6, 3.0) + 0.017 * ridge(11.0, 9.0) + 0.007 * ridge(27.0, 4.0) + 0.020 * lump;
     // Feet, hooves and wheels have been through it.
     let step = |k: f32| {
-        let q = p * 3.1 + vec2(k * 7.3, k * 3.1);
+        let q = p * 2.6 + vec2(k * 7.3, k * 3.1) + vec2(noise(p * 8.0 + k), noise(p * 8.0 - k)) * 0.16;
         let c = q.floor();
         let o = vec2(hash(c.x + k, c.y), hash(c.y + 9.0, c.x - k)) * 0.5 + 0.25;
-        let v = Vec2::from_angle(TAU * hash(c.x * 1.3, c.y + k)).rotate(q - c - o) / vec2(0.36, 0.17);
+        let v = Vec2::from_angle(TAU * hash(c.x * 1.3, c.y + k)).rotate(q - c - o) / (vec2(0.30, 0.15) * (0.75 + 0.6 * hash(c.y - k, c.x * 2.1)));
         let r = v.length();
-        if hash(c.x + 31.0, c.y - k) < 0.55 { 0.030 * smooth(1.0, 0.7, r) - 0.012 * (-((r - 1.15) / 0.18).powi(2)).exp() } else { 0.0 }
+        if hash(c.x + 31.0, c.y - k) < 0.42 { (0.018 + 0.030 * hash(c.x, c.y + k)) * smooth(1.0, 0.7, r) - 0.012 * (-((r - 1.15) / 0.18).powi(2)).exp() } else { 0.0 }
     };
     let rut = [0.55f32, 1.95].iter().map(|x| (-(((p.x - 1.5 - x - 0.22 * (p.y * 0.35).sin()) / 0.09).powi(2))).exp()).sum::<f32>();
-    ground(p) + 0.016 * clod + 0.008 * small.abs() + 0.0035 * noise(p * 71.0) - step(1.0) - step(2.0) - 0.055 * rut * smooth(0.0, 0.4, 0.4 + noise(vec2(p.y * 0.5, 2.0)))
+    ground(p) - 0.022 + churn + 0.016 * clod + 0.008 * small.abs() + 0.0035 * noise(p * 71.0) - step(1.0) - step(2.0) - 0.055 * rut * smooth(0.0, 0.4, 0.4 + noise(vec2(p.y * 0.5, 2.0)))
 }
 
 pub fn lay(tris: &mut Vec<Tri>, eye: Vec3, rng: &mut Rng) {
@@ -196,7 +200,7 @@ fn sacks(tris: &mut Vec<Tri>, rng: &mut Rng) {
 }
 
 fn sack(tris: &mut Vec<Tri>, at: Vec3, turn: Quat, own: f32) {
-    let hue = vec3(0.150, 0.118, 0.075) * (0.65 + 0.6 * hash(own, 1.0));
+    let hue = vec3(0.105, 0.080, 0.050) * (0.60 + 0.6 * hash(own, 1.0));
     let size = vec3(0.165, 0.066, 0.300) * (0.94 + 0.12 * hash(own, 2.0));
     let shape = |u: f32, v: f32| {
         let (a, t) = (u * TAU, 2.0 * v - 1.0);
@@ -249,19 +253,6 @@ fn wire(tris: &mut Vec<Tri>, rng: &mut Rng) {
     }
 }
 
-/// Harness leather, 60 mm wide and stitched, cut out of a wider sheet.
-pub fn strap(c: &Corner, fine: f32) -> Option<Matter> {
-    let x = c.uv.x.abs() + 0.0015 * noise(c.uv * 40.0);
-    if x > 0.030 {
-        return None;
-    }
-    let seam = smooth(0.0010, 0.0004, (x - 0.025).abs()) * (0.5 + 0.5 * (c.uv.y * 900.0).sin()) * smooth(0.003, 0.0008, fine);
-    let worn = noise(vec2(c.p.x + c.p.y, c.p.z) * 31.0);
-    let mud = smooth(0.1, 0.7, noise(vec2(c.p.x - c.p.y, c.p.z) * 9.0) + 0.4 * worn);
-    let colour = vec3(0.040, 0.021, 0.013) * (1.0 + 0.3 * worn) + Vec3::splat(0.10 * seam);
-    Some(Matter { colour: colour.lerp(vec3(0.075, 0.053, 0.035), 0.75 * mud), through: Vec3::ZERO, rough: 0.42, gloss: 0.035, n: c.n, film: Vec2::ZERO })
-}
-
 pub const FOG: Vec3 = vec3(0.60, 0.62, 0.64);
 
 /// What is seen of anything this far off through the drizzle: chance decides,
@@ -278,34 +269,36 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
     Some(match kind {
         MUD => {
             // Wet through: darker and shinier the lower it lies.
-            let wet = smooth(0.24, -0.05, c.p.y - 0.06 * noise(p * 2.1) - 0.04 * noise(p * 6.0));
+            let wet = smooth(0.34, 0.02, c.p.y - 0.06 * noise(p * 2.1) - 0.04 * noise(p * 6.0));
             let close = smooth(0.004, 0.0008, fine);
             let grain = vec3(noise(p * 330.0), 0.0, noise(p * 330.0 + 40.0)) * 0.30 * close + vec3(noise(p * 95.0), 0.0, noise(p * 95.0 + 17.0)) * 0.20;
-            let dry = vec3(0.100, 0.074, 0.050) * (1.0 + 0.22 * noise(p * 2.3) + 0.15 * noise(p * 17.0));
+            let dry = vec3(0.046, 0.0315, 0.0200) * (1.0 + 0.30 * noise(p * 2.3) + 0.28 * noise(p * 17.0) + 0.20 * noise(p * 61.0));
             // The walls of the trench are too steep to shine: water runs off them.
             let steep = across(p).abs();
-            if steep < 1.02 && c.p.y < -0.10 && c.p.y > -DEEP + 0.1 {
+            if steep < 1.06 && c.p.y < 0.10 && c.p.y > -DEEP + 0.1 {
                 let side = vec3(-across(p).signum(), 0.25, 0.0) + grain;
-                return Some(Matter { colour: dry * 0.55, rough: 0.95, gloss: 0.004, n: side.normalize(), ..flat });
+                return Some(Matter { colour: dry * 0.8, rough: 0.95, gloss: 0.004, n: side.normalize(), ..flat });
             }
-            Matter { colour: dry * (1.0 - 0.52 * wet), rough: 0.62 - 0.36 * wet, gloss: 0.022 + 0.012 * wet, n: (c.n + grain * (1.0 - 0.6 * wet)).normalize(), ..flat }
+// Only where water stands in it does it shine; the rest is a dull film.
+            let film = wet * smooth(-0.25, 0.45, noise(p * 3.3 + 50.0) + 0.6 * noise(p * 12.0) + 0.3 * noise(p * 47.0) + 0.5 * (wet - 0.6));
+            Matter { colour: dry * (1.35 - 0.75 * wet), rough: 0.80 - 0.26 * wet - 0.26 * film, gloss: 0.012 + 0.018 * film, n: (c.n + grain * (1.3 - 0.8 * film)).normalize(), ..flat }
         }
         WATER => {
             let ring = vec3(noise(p * 23.0), 0.0, noise(p * 23.0 + 9.0)) * 0.010;
-            Matter { colour: vec3(0.050, 0.040, 0.028), rough: 0.03, gloss: 0.022, n: (Vec3::Y + ring).normalize(), ..flat }
+            Matter { colour: vec3(0.024, 0.017, 0.011), rough: 0.03, gloss: 0.022, n: (Vec3::Y + ring).normalize(), ..flat }
         }
         BOARD => {
-            let own = if c.colour == Vec3::ZERO { vec3(0.080, 0.060, 0.042) } else { c.colour };
+            let own = if c.colour == Vec3::ZERO { vec3(0.080, 0.060, 0.042) } else { c.colour } * 0.62;
             let grain = noise(c.uv * vec2(5.0, 210.0)) + 0.6 * noise(c.uv * vec2(11.0, 520.0));
-            let mud = smooth(0.05, 0.6, noise(vec2(c.p.x + c.p.y, c.p.z) * 5.0) + 0.5 * noise(vec2(c.p.x - c.p.y, c.p.z) * 21.0));
-            Matter { colour: (own * (1.0 + 0.35 * grain)).lerp(vec3(0.070, 0.050, 0.033), 0.8 * mud), rough: 0.55, gloss: 0.025, ..flat }
+            let mud = smooth(-0.6, 0.7, noise(vec2(c.p.x + c.p.y, c.p.z) * 5.0) + 0.35 * noise(vec2(c.p.x - c.p.y, c.p.z) * 83.0) + 0.5 * noise(vec2(c.p.x - c.p.y, c.p.z) * 21.0));
+            Matter { colour: (own * (1.0 + 0.35 * grain)).lerp(vec3(0.034, 0.024, 0.0155), 0.92 * mud), rough: 0.50, gloss: 0.025, ..flat }
         }
         SACK => {
             let q = c.uv * 520.0;
             let weave = (q.x.sin() * q.y.sin()) * smooth(0.0016, 0.0005, fine) + 0.6 * noise(c.uv * vec2(420.0, 60.0)) + 0.6 * noise(c.uv * vec2(60.0, 420.0));
-            let mud = smooth(-0.1, 0.6, noise(vec2(c.p.x + 0.7 * c.p.y, c.p.z) * 6.0) + 0.5 * noise(vec2(c.p.x - c.p.y, c.p.z) * 27.0));
+            let mud = smooth(-0.9, 0.25, noise(vec2(c.p.x + 0.7 * c.p.y, c.p.z) * 6.0) + 0.5 * noise(vec2(c.p.x - c.p.y, c.p.z) * 27.0));
             let side = c.n.any_orthonormal_vector();
-            Matter { colour: (c.colour * (1.0 + 0.30 * weave)).lerp(vec3(0.075, 0.053, 0.035), 0.8 * mud), n: (c.n + side * 0.25 * weave).normalize(), rough: 0.85, gloss: 0.012, ..flat }
+            Matter { colour: (c.colour * (1.0 + 0.30 * weave)).lerp(vec3(0.036, 0.025, 0.016), 0.93 * mud), n: (c.n + side * 0.25 * weave).normalize(), rough: 0.85, gloss: 0.012, ..flat }
         }
         IRON => Matter { colour: vec3(0.085, 0.045, 0.028), rough: 0.6, gloss: 0.03, ..flat },
         _ => return None,

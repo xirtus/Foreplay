@@ -60,6 +60,14 @@ impl Rope {
     /// Lays a stretch of it, `t` of the way along, in a heap round `to`.
     pub fn drag(&mut self, t: f32, to: Vec3) {
         let n = self.at.len();
+        if self.build.bands > 0 {
+            // Too thick to heap: the whole loop slides out together.
+            let by = to - self.at[(t * (n - 1) as f32) as usize];
+            for (i, p) in self.at.iter_mut().enumerate() {
+                *p += by * smooth(0.36, 0.0, (i as f32 / (n - 1) as f32 - t).abs());
+            }
+            return;
+        }
         for i in 0..n {
             let s = (i as f32 - t * n as f32) * self.step;
             let w = smooth(1.05, 0.65, s.abs());
@@ -173,12 +181,14 @@ pub(crate) fn settle(ropes: &mut [Rope], round: &Around, ties: &[Tie], steps: us
                     at[a] = to;
                     continue;
                 };
-                // The thin one comes to the thick one.
+                // The thin one comes to the thick one; two stretches of one gut
+                // lie side by side.
+                let one = owner[a].0 == owner[b].0;
+                let share = if one { 0.5 } else { r[b].powi(2) / (r[a].powi(2) + r[b].powi(2)) };
                 let d = at[b] - at[a];
-                // Two stretches of one gut lie side by side.
-                let miss = (d.length() - if owner[a].0 == owner[b].0 { 1.02 * (r[a] + r[b]) } else { 0.8 * r[b] }).max(0.0);
-                let share = r[b].powi(2) / (r[a].powi(2) + r[b].powi(2));
-                let d = d.normalize_or_zero() * miss;
+                let miss = (d.length() - if one { 1.02 * (r[a] + r[b]) } else { 0.8 * r[b] }).max(0.0);
+                let give = if one { 0.12 } else { 1.0 };
+                let d = d.normalize_or_zero() * miss * give;
                 at[a] += d * share;
                 at[b] -= d * (1.0 - share);
             }

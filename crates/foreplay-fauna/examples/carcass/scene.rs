@@ -5,7 +5,7 @@ use crate::trace::{Corner, Lens, Matter, Scene, Tri};
 use crate::{save, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use crate::beast::{self, Beast};
-use crate::trench;
+use crate::{bugs, trench};
 use crate::trace::Rng;
 
 use foreplay_fauna::unlace::{Bite, Carcass, Layer, Opening, Place, Stuff};
@@ -106,11 +106,11 @@ fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
             let k = k.lerp(vec3(0.120, 0.010, 0.020), (0.25 + 0.65 * fresh) * much);
             // Blood runs down it in sheets and threads, thick and nearly black
             // where it has gathered, a thin red glaze elsewhere.
-            let run = cloud(c.p * vec3(13.0, 2.6, 13.0) + 3.0) + 0.55 * cloud(c.p * vec3(43.0, 9.0, 43.0)) + 0.25 * cloud(c.p * 130.0);
-            let glaze = smooth(-0.35, 0.30, run);
-            let thick = smooth(0.22, 0.42, run);
-            let k = k.lerp(k * vec3(0.72, 0.16, 0.13), 0.80 * glaze * fresh);
-            let k = k.lerp(vec3(0.105, 0.0062, 0.0050), 0.92 * thick * fresh);
+            let run = 0.8 * cloud(c.p * vec3(9.0, 3.0, 9.0) + 3.0) + 0.75 * cloud(c.p * vec3(36.0, 5.0, 36.0)) + 0.45 * cloud(c.p * vec3(110.0, 16.0, 110.0)) + 0.25 * cloud(c.p * 210.0);
+            let glaze = smooth(-0.45, 0.60, run);
+            let thick = smooth(0.34, 0.60, run);
+            let k = k.lerp(k * vec3(0.70, 0.17, 0.14), 0.88 * glaze * fresh);
+            let k = k.lerp(vec3(0.070, 0.0044, 0.0040), 0.90 * thick * fresh);
             // Slime and juices of rot run down too.
             let k = k.lerp(vec3(0.018, 0.014, 0.010), 0.75 * smooth(0.10, 0.45, run) * (1.0 - fresh));
             let dull = smooth(0.0, 0.6, cloud(c.p * 19.0 + 8.0) + 0.4 * cloud(c.p * 90.0));
@@ -232,7 +232,7 @@ fn first_meal(plan: &Plan, up: f32, cell: f32) -> Opening {
         ],
         gone: vec![],
         // Loops of the small gut have come out with the great one.
-        dragged: vec![("small intestine", 0.30, out + vec3(0.04, 0.0, 0.10)), ("small intestine", 0.42, out + vec3(0.05, -0.12, -0.02)), ("small intestine", 0.55, out + vec3(0.03, -0.05, -0.12))],
+        dragged: vec![("great colon", 0.51, out + vec3(-0.06, -0.06, 0.02)), ("small intestine", 0.30, out + vec3(0.04, 0.0, 0.10)), ("small intestine", 0.42, out + vec3(0.05, -0.12, -0.02)), ("small intestine", 0.55, out + vec3(0.03, -0.05, -0.12))],
         down: Vec3::NEG_Y,
         scraps: 0.012,
         ribs: 0.0,
@@ -259,7 +259,8 @@ fn behind_the_ribs(up: f32, cell: f32) -> Opening {
     }
 }
 
-/// Some weeks in a cold wet winter: dark, wet and open, the skin slipping.
+/// Two or three weeks in a wet, mild spring, warm enough for flies: dark, wet
+/// and open, the skin slipping.
 fn in_the_mud(up: f32, cell: f32) -> Opening {
     let thigh = if up > 0.0 { 2 } else { 3 };
     Opening {
@@ -377,7 +378,12 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
     let b = down(&plan, vec3(-1.0, 0.0, 0.3), ground);
     let up = b.upper().unwrap_or(1.0);
     println!("fallen {:.2}, side up {up}, {:.1} s", b.fallen(), t0.elapsed().as_secs_f32());
-    let pose = b.pose();
+    let mut pose = b.pose();
+    if front {
+        // Its weight has pressed it into the mud.
+        pose.joints.iter_mut().for_each(|j| j.1.y -= 0.045);
+    }
+    let pose = pose;
     let cell = std::env::var("CELL").map_or(0.006, |s| s.parse().expect("metres"));
     let mut how = match view {
         "trench" => in_the_mud(up, cell),
@@ -390,9 +396,26 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
     let (turn, start) = pose.joints[bone::LOIN];
     let loin = rest[bone::LOIN];
     how.down = turn.inverse() * Vec3::NEG_Y;
+    // The legs lie in the way of what falls out.
+    let legs: Vec<[(Vec3, f32); 2]> = plan
+        .legs
+        .iter()
+        .flat_map(|l| {
+            let at = [l.upper, l.lower, l.cannon, l.foot].map(|i| pose.joints[i].1);
+            let r = [0.085, 0.052, 0.032, 0.036].map(|r| r * plan.hip);
+            [0, 1, 2].map(|i| [(at[i], r[i]), (at[i + 1], r[i + 1])])
+        })
+        .collect();
     let above = |p: Vec3| {
         let q = start + turn * (p - loin);
-        q.y - ground(vec2(q.x, q.z))
+        let free = q.y - ground(vec2(q.x, q.z));
+        legs.iter()
+            .filter_map(|&[(a, ra), (b, rb)]| {
+                let t = ((q - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+                let c = a.lerp(b, t);
+                (q.y > c.y).then(|| q.distance(c) - (ra + (rb - ra) * t))
+            })
+            .fold(free, f32::min)
     };
     let mut c = plan.unlaced(&how, &above);
     println!("unlaced, {:.1} s", t0.elapsed().as_secs_f32());
@@ -490,32 +513,26 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
     let far = eye.distance(to);
     let lens = Lens { eye, to, view: look[3] / far, open: 0.0, focus: far };
     if front {
-        // The breast strap that it pulled with, cut behind the elbow.
-        let z0 = plan.bones[plan.legs[0].upper].tail.z - 0.10 * plan.hip;
-        let point = plan.bones[plan.legs[0].upper].head;
-        let now = c.hide.posed(&pose);
-        for t in c.hide.indices.chunks(3) {
-            let v = [t[0], t[1], t[2]].map(|i| &c.hide.vertices[i as usize]);
-            if v.iter().any(|v| v.loose > 0.0 || matches!(usize::from(v.bones[0]), bone::HEAD | bone::NAPE | bone::TAIL) || plan.legs.iter().any(|l| [l.lower, l.cannon, l.foot].contains(&usize::from(v.bones[0])))) {
-                continue;
-            }
-            for strap in 1..2 {
-                let off = v.map(|v| match strap {
-                    0 => v.pos.z - z0 - 0.10 * (v.pos.y - point.y),
-                    _ if v.pos.z > z0 - 0.02 => v.pos.y - point.y - 0.10 * (v.pos.z - point.z) + 0.02,
-                    _ => 9.0,
-                });
-                if off.iter().all(|o| o.abs() > 0.06) {
-                    continue;
+        let mouth = b.bite_at();
+        let wounds: Vec<Vec3> = all.iter().filter(|t| (MEAT..=LINING).contains(&t.kind)).step_by(97).map(|t| t.c[0].p).collect();
+        bugs::lay(
+            &mut all,
+            eye,
+            |t| {
+                let c = &t.c[0];
+                let (inner, skin) = ((MEAT..FLOOR).contains(&t.kind) && t.kind != VEIL, t.kind == beast::HIDE);
+                if !(inner || skin) || c.p.y < ground(vec2(c.p.x, c.p.z)) + 0.02 {
+                    return [0.0; 2];
                 }
-                let c = [0, 1, 2].map(|i| {
-                    let (p, n, _) = now[t[i] as usize];
-                    let lift = 0.013 + 0.004 * strap as f32;
-                    Corner { p: p + n * lift, n, colour: Vec3::ONE, uv: vec2(off[i], v[i].pos.y + v[i].pos.x) }
-                });
-                all.push(Tri { c, kind: trench::STRAP });
-            }
-        }
+                let near = if skin { wounds.iter().map(|w| w.distance_squared(c.p)).fold(9.0, f32::min).sqrt().min(c.p.distance(mouth) - 0.03) } else { 0.0 };
+                let heap = cloud(c.p * 6.5 + 40.0) + 0.45 * cloud(c.p * 19.0);
+                let good = smooth(0.40, 0.95, heap + 0.12 * cloud(c.p * 60.0) + 0.25 * c.n.y - near * 7.0) * smooth(-0.35, 0.15, c.n.y);
+                let few = 0.007 * smooth(0.25, 0.0, near) * smooth(-0.3, 0.2, c.n.y);
+                [good.max(few), (0.25 + smooth(0.0, 0.6, cloud(c.p * 5.0 + 70.0) + 0.3)) * smooth(0.9, 0.0, near) + 0.12]
+            },
+            &mut rng,
+        );
+        bugs::swarm(&mut all, mid + out_way * 0.3, 45, &mut rng);
         trench::lay(&mut all, eye, &mut rng);
     }
     let inside = |p: Vec3| {
@@ -565,27 +582,54 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
             if trench::hidden(c.p, eye) {
                 return None;
             }
-            if k == trench::STRAP {
-                return trench::strap(c, fine);
+            if let Some(mut m) = trench::matter(k, c, fine) {
+                // What ran out of it has turned the mud black and greasy.
+                let wet = if c.p.y > -0.3 { soaked(c.p) } else { 0.0 };
+                m.colour = m.colour.lerp(vec3(0.0100, 0.0075, 0.0055), 0.88 * wet);
+                m.rough += (0.13 - m.rough) * 0.8 * wet;
+                m.gloss += (0.040 - m.gloss) * wet;
+                return Some(m);
             }
-            if let Some(m) = trench::matter(k, c, fine) {
+            if let Some(m) = bugs::matter(k, c) {
                 return Some(m);
             }
             let mut m = bare(k, c, i, fine)?;
             if k == beast::GRASS {
                 return Some(m);
             }
-            // Rain and mud: splashed low, thinner higher up.
-            let high = c.p.y - ground(vec2(c.p.x, c.p.z));
-            let mud = smooth(0.42, 0.02, high + 0.16 * cloud(c.p * 5.0) + 0.09 * cloud(c.p * 23.0) + 0.05 * cloud(c.p * 70.0));
-            m.colour = m.colour.lerp(vec3(0.085, 0.061, 0.041), 0.88 * mud);
-            m.through *= 1.0 - 0.9 * mud;
-            m.rough = m.rough.min(0.40);
-            if matches!(k, beast::HAIR | beast::HIDE) {
-                // Soaked hair is darker.
-                m.colour *= vec3(0.50, 0.56, 0.62);
-                m.through *= 0.5;
+            if (BONE..=GRISTLE).contains(&k) {
+                // Stained by what ran over them.
+                let run = smooth(-0.3, 0.5, cloud(c.p * 21.0) + 0.5 * cloud(c.p * 77.0));
+                m.colour = (m.colour * vec3(0.42, 0.30, 0.20)).lerp(vec3(0.032, 0.019, 0.012), 0.85 * run);
+            } else if (40..60).contains(&k) {
+                // Slime, black where it gathers.
+                let run = cloud(c.p * vec3(17.0, 5.0, 17.0) + 4.0) + 0.6 * cloud(c.p * vec3(51.0, 17.0, 51.0)) + 0.35 * cloud(c.p * 160.0);
+                let film = cloud(c.p * 8.0 + 21.0);
+                m.colour *= vec3(0.62, 0.52, 0.46);
+                m.colour = m.colour.lerp(vec3(0.075, 0.040, 0.024), 0.55 * smooth(-0.1, 0.6, film)).lerp(vec3(0.0125, 0.0090, 0.0065), 0.88 * smooth(0.0, 0.55, run));
+                m.rough = m.rough.min(0.17 + 0.18 * smooth(0.2, -0.6, run));
+                m.gloss = 0.040;
             }
+            // Rain and mud: caked low down, splashed and smeared higher up.
+            let high = c.p.y - ground(vec2(c.p.x, c.p.z));
+            let rag = 0.16 * cloud(c.p * 5.0) + 0.11 * cloud(c.p * 23.0) + 0.06 * cloud(c.p * 70.0);
+            let cake = smooth(0.20, 0.05, high + 1.2 * rag);
+            let splash = smooth(0.85, 1.0, cloud(c.p * 33.0) + 0.6 * cloud(c.p * 90.0) + 0.9 * smooth(0.9, 0.1, high));
+            let smear = 0.55 * smooth(0.32, 0.8, cloud(c.p * vec3(4.0, 7.0, 4.0) + 6.0) + 0.5 * cloud(c.p * 31.0));
+            let on_hide = matches!(k, beast::HAIR | beast::HIDE);
+            if on_hide {
+                // Soaked hair is darker, and juices have run down out of the holes.
+                m.colour = m.colour.lerp(Vec3::splat(m.colour.element_sum() / 3.0), 0.35) * vec3(0.52, 0.48, 0.45);
+                m.through *= 0.4;
+                let q = (c.p - belly).with_y(0.0).length();
+                let run = smooth(0.0, 0.5, cloud(c.p * vec3(15.0, 1.8, 15.0)) + 0.4 * cloud(c.p * vec3(60.0, 8.0, 60.0)) + 0.5 * smooth(0.9, 0.2, q) - 0.30);
+                m.colour = m.colour.lerp(vec3(0.0140, 0.0088, 0.0060), 0.80 * run);
+            }
+            let mud = cake.max(splash).max(if on_hide { smear } else { 0.35 * smear });
+            m.colour = m.colour.lerp(vec3(0.044, 0.030, 0.019) * (1.0 + 0.3 * cloud(c.p * 60.0)), 0.93 * mud);
+            m.through *= 1.0 - 0.95 * mud;
+            m.rough = m.rough.min(0.42);
+            m.n = m.n.lerp(bump(c.p, c.n, 95.0, 0.35), 0.8 * mud).normalize_or(c.n);
             return Some(m);
         }
         let mut m = bare(k, c, i, fine)?;
@@ -605,6 +649,17 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
             m.colour = m.colour.lerp(vec3(0.042, 0.0110, 0.0078) * (1.0 + 0.5 * noise(vec2(c.p.x, c.p.z) * 5.0)), 0.9 * wet);
             m.rough += (0.42 - m.rough) * 0.7 * wet;
             m.gloss += (0.03 - m.gloss) * wet;
+            if !old {
+                // Under the opening more ran out than the ground could drink.
+                let q = vec2(c.p.x - belly.x - 0.45 * plan.hip * out_way.x, c.p.z - belly.z - 0.45 * plan.hip * out_way.z);
+                let pool = smooth(0.10, 0.22, 0.42 - q.length() / plan.hip + 0.20 * noise(vec2(c.p.x, c.p.z) * 5.0) + 0.09 * noise(vec2(c.p.x, c.p.z) * 21.0));
+                m.colour = m.colour.lerp(vec3(0.044, 0.0030, 0.0025) * (1.0 + 0.5 * cloud(c.p * 14.0)), 0.95 * pool);
+                m.rough += (0.10 - m.rough) * pool;
+                m.gloss += (0.040 - m.gloss) * pool;
+                if k != beast::GRASS {
+                    m.n = m.n.lerp(Vec3::Y, 0.85 * pool).normalize();
+                }
+            }
         }
         Some(m)
     };
@@ -613,7 +668,7 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
         let sky = |d: Vec3| trench::FOG * (0.55 + 0.75 * d.y.max(0.0));
         let back = |_: Vec3| trench::FOG * 0.80;
         let scene = Scene::new(all, &m, &sky, &back, (vec3(-0.3, 0.9, 0.35), vec3(0.62, 0.60, 0.56) * PI * 0.6, 0.35));
-        save(out, &scene.picture(&lens, size, rays), size.0, 2.3);
+        save(out, &scene.picture(&lens, size, rays), size.0, 3.1);
     } else {
         save_scene(all, &m, if view == "puma" { 0.88 } else { 0.62 }, (&lens, size, rays), (out_way, ahead), out);
     }

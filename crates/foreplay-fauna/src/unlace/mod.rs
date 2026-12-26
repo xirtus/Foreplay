@@ -573,7 +573,9 @@ impl Cut<'_> {
             if far[i] < -LONG || far[i] > 0.02 { Vec3::ZERO } else { rise(p, 0.012, |p| self.eaten(p).0) }
         });
         if self.age > 0.0 {
-            // What was under it has run away: it sinks in between the bones.
+            // What was under it has run away: it sinks in between the bones. Below
+            // knee and hock there was never more than sinew under the skin.
+            let sinewy: Vec<usize> = self.plan.legs.iter().flat_map(|l| [l.lower, l.cannon, l.foot]).chain([crate::plan::bone::HEAD]).collect();
             let sinks: Vec<f32> = each(body.vertices.len(), |i| {
                 let v = &body.vertices[i];
                 if v.loose > 0.0 || far[i] > -0.02 {
@@ -581,7 +583,8 @@ impl Cut<'_> {
                 }
                 let bone = self.bones.iter().filter(|b| b.at_least(v.pos) < 0.11).map(|b| b.distance(v.pos)).fold(0.11, f32::min);
                 let most = 0.050 * smooth(0.1, 0.45, self.age) * smooth(-0.02, -0.16, far[i]);
-                (0.75 * (bone - 0.012)).clamp(0.0, most)
+                let soft: f32 = (0..4).filter(|&k| !sinewy.contains(&usize::from(v.bones[k]))).map(|k| v.weights[k]).sum();
+                (0.75 * (bone - 0.012)).clamp(0.0, most) * soft.clamp(0.0, 1.0)
             });
             for (v, d) in body.vertices.iter_mut().zip(&sinks) {
                 v.pos -= v.normal * *d;
@@ -848,7 +851,7 @@ impl Plan {
             let mut ties = vec![((small, 0.0), None), ((small, 1.0), Some((blind, 0.06))), ((great, 0.0), Some((blind, 0.0))), ((last, 0.0), Some((great, 1.0))), ((last, 1.0), None)];
             // The great colon is one long loop: a short sheet binds its lower
             // half to its upper one all the way to the bend in the middle.
-            ties.extend((0..9).map(|i| 0.07 + 0.044 * i as f32).map(|t| ((great, t), Some((great, 0.93 - t)))));
+            ties.extend((1..10).map(|i| 0.04 * i as f32).map(|d| ((great, 0.51 - d), Some((great, 0.51 + d)))));
             ropes.iter_mut().for_each(|r| r.slack = smooth(0.2, 0.4, how.age));
             gut::settle(&mut ropes, &round, &ties, 700);
             layers.extend(gut::skins(&ropes, &round, 1.1 * cell, plan.seed + 110));
