@@ -1284,6 +1284,7 @@ impl Walker {
                 *rel = f.toe - was;
                 *vel = if f.air.is_some() { (f.toe - before) / dt.max(1e-6) - moves } else { -moves };
                 f.air = f.air.or(if front { Some(0.0) } else { None });
+                f.late.loose[0] = f.loose - f.air.map_or(0.0, &fold);
             }
             let hip = now + lean * (self.plan.bones[self.plan.legs[i].upper].head - mid) + Vec3::Y * mid.y;
             let stands = f.air.is_none();
@@ -1317,7 +1318,8 @@ impl Walker {
             let s = f.air.unwrap_or(0.0);
             let s = s + (0.5 - s).clamp(-4.0 * quick * dt, 4.0 * quick * dt);
             f.air = (part < 1.0).then(|| s + (1.0 - s) * part);
-            f.loose = f.air.map_or(0.0, &fold);
+            f.late.loose[0] *= (-16.0 * quick * dt).exp();
+            f.loose = (f.air.map_or(0.0, &fold) + f.late.loose[0]).clamp(0.0, 1.0);
             f.roll = toward(f.roll, 0.75 * (1.0 - part) * (2.0 * s).min(1.0) - 0.10 * part, 24.0 * quick, dt);
             (f.hold, f.swing) = (toward(f.hold, 0.0, 22.0 * quick, dt), toward(f.swing, 0.7, 22.0 * quick, dt));
             self.feet[i] = f;
@@ -1640,8 +1642,10 @@ impl Walker {
             let level = self::ease(((to.y / to.length().max(1e-6) + 0.85) / 0.35).clamp(0.0, 1.0));
             let part = self.hush.max(level * (20.0 * self.hush).min(1.0));
             let reach = ahead_of(to, wide, side, part);
+            // Upright under a high paw, the plane misses it a little.
+            let off = down + (side.inverse() * to).y;
             let to = reach.inverse() * to;
-            (reach, vec2(to.z, down + (-to.y - down) * part))
+            (reach, vec2(to.z, off * (1.0 - part) - to.y))
         } else {
             (side, vec2(to.z, down))
         };
