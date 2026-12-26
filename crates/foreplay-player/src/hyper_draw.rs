@@ -6300,13 +6300,13 @@ mod tests {
         // Sequential wrap-around + duplicates: [5, 6, 7, 0, 1, 2, 1, 6, 12]
         let mut idxs = vec![5, 6, 7, 0, 1, 2, 1, 6, 12];
         let mut runs = Vec::new();
-        FernbankCausalFieldPass::coalesce_contiguous_runs(&mut idxs, |s, e| runs.push((s, e)));
+        super::FernbankCausalFieldPass::coalesce_contiguous_runs(&mut idxs, |s, e| runs.push((s, e)));
         assert_eq!(runs, vec![(0, 3), (5, 8), (12, 13)]);
 
         // 256 contiguous spawns collapse to a single span (4 queue.write_buffer vs 1,024).
         let mut burst: Vec<usize> = (10..266).rev().collect();
         let mut burst_runs = Vec::new();
-        FernbankCausalFieldPass::coalesce_contiguous_runs(&mut burst, |s, e| {
+        super::FernbankCausalFieldPass::coalesce_contiguous_runs(&mut burst, |s, e| {
             burst_runs.push((s, e))
         });
         assert_eq!(burst_runs, vec![(10, 266)]);
