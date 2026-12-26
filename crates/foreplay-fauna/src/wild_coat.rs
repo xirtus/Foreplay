@@ -136,7 +136,8 @@ impl Skin {
             Wild::Elk { bull } => self.elk_at(&place, n, bull),
         };
         // Pads under the feet.
-        let soled = matches!(who, Wild::Hare { .. } | Wild::Squirrel);
+        // Those of a cat are laid on where its toes are.
+        let soled = matches!(who, Wild::Hare { .. } | Wild::Squirrel | Wild::Cat(_));
         if on >= bone::LEGS && !in_tail(on) && !soled && n.y < -0.55 && q.y < 0.035 {
             spot = Spot {
                 colour: BARE * 1.6,

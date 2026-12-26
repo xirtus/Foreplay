@@ -999,7 +999,7 @@ impl Plan {
                 smooth(0.02, 0.12, s)
             } else if self.sight == AnimalEye::Mouse {
                 smooth(0.0, 0.12, s)
-            } else if wolf || boar {
+            } else if wolf || boar || self.sight == AnimalEye::Lynx {
                 smooth(0.04, 0.26, s)
             } else {
                 smooth(0.08, 0.45, s)
@@ -1616,19 +1616,19 @@ impl Plan {
             // A cat's: the upper lid nearly straight, a black rim as if drawn
             // with a pen, and a black corner that runs down beside the nose.
             (AnimalEye::Lynx, _) => Slit {
-                up: 0.42,
-                low: 0.56,
+                up: 0.22,
+                low: 0.50,
                 ends: [1.22, 1.12],
                 level: 0.70,
-                dark: [0.20, 0.16, 0.18],
+                dark: [0.30, 0.16, 0.18],
                 dive: 0.28,
-                reach: 0.64,
+                reach: 0.40,
                 sink: 0.60,
                 nose: 1.0,
                 lift: 0.03,
                 thick: 0.10,
                 sharp: 0.45,
-                fold: 0.12,
+                fold: 0.05,
                 ..round
             },
             // Small, deep under the brow, in bare dark skin.
