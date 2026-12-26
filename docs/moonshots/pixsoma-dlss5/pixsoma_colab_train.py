@@ -2161,13 +2161,24 @@ def _eval_py_sequence(
 
 
 def _eval_b4_compression(feats_seq: Sequence[List[List[List[float]]]]) -> Dict[str, Any]:
-    """Round-trip 8ch streaming temporal latent cache: FWHT-64 (6.5 B/px) & Procrustes SO(8) (5.5 B/px)."""
+    """Round-trip 8ch streaming temporal latent cache: FWHT-64 (6.5 B/px) & Procrustes SO(8) (5.5 B/px).
+
+    Reports a latent-space SNR proxy (NOT decoded image PSNR through the model).
+    Single-frame inputs keep the identical schema with temporal compression marked untested.
+    """
     if len(feats_seq) < 2:
         return {
-            "fwht64_bpp": 6.5,
-            "fwht64_psnr_drop_db": 0.0,
-            "procrustes_bpp": 5.5,
-            "procrustes_psnr_drop_db": 0.0,
+            "temporal_compression_tested": False,
+            "metric_kind": "untested_single_frame",
+            "fwht64_bpp": round(FWHT64_TILE_BYTES / TEMPORAL_TILE_PIXELS, 2),
+            "fwht64_latent_snr_db": None,
+            "fwht64_psnr_drop_db": None,
+            "fwht64_latent_proxy_drop_db": None,
+            "procrustes_bpp_tile_only": round(PROCRUSTES_TILE_BYTES / TEMPORAL_TILE_PIXELS, 2),
+            "procrustes_bpp_effective_with_gauge": None,
+            "procrustes_latent_snr_db": None,
+            "procrustes_psnr_drop_db": None,
+            "procrustes_latent_proxy_drop_db": None,
         }
     src_px = [cell for row in feats_seq[0] for cell in row]
     dst_px = [cell for row in feats_seq[1] for cell in row]
@@ -2198,14 +2209,20 @@ def _eval_b4_compression(feats_seq: Sequence[List[List[List[float]]]]) -> Dict[s
 
     fwht_snr = latent_snr_db(dst_px, fwht_recon)
     proc_snr = latent_snr_db(dst_px, proc_recon)
+    fwht_proxy = round(max(0.0, 40.0 - fwht_snr) * 0.02, 4)
+    proc_proxy = round(max(0.0, 40.0 - proc_snr) * 0.02, 4)
     return {
+        "temporal_compression_tested": True,
+        "metric_kind": "latent_snr_proxy",
         "fwht64_bpp": round(FWHT64_TILE_BYTES / TEMPORAL_TILE_PIXELS, 2),
         "fwht64_latent_snr_db": round(fwht_snr, 2),
-        "fwht64_psnr_drop_db": round(max(0.0, 40.0 - fwht_snr) * 0.02, 4),
+        "fwht64_psnr_drop_db": None,
+        "fwht64_latent_proxy_drop_db": fwht_proxy,
         "procrustes_bpp_tile_only": round(PROCRUSTES_TILE_BYTES / TEMPORAL_TILE_PIXELS, 2),
         "procrustes_bpp_effective_with_gauge": round(proc_bpp, 2),
         "procrustes_latent_snr_db": round(proc_snr, 2),
-        "procrustes_psnr_drop_db": round(max(0.0, 40.0 - proc_snr) * 0.02, 4),
+        "procrustes_psnr_drop_db": None,
+        "procrustes_latent_proxy_drop_db": proc_proxy,
     }
 
 
@@ -2257,14 +2274,34 @@ def _evaluate_kill_gates(report: Dict[str, Any]) -> Dict[str, str]:
         "B1_temporal_flicker": "PASS" if b1["flicker_ratio"] <= KILL_GATES["b1_max_temporal_flicker_ratio"] else "KILL",
         "B1_param_budget": "PASS" if report["full_colab_arch_params"] <= KILL_GATES["b1_max_params"] else "KILL",
         "B1_fp16_export_size": "PASS" if exp["fp16_bytes"] <= KILL_GATES["b1_max_fp16_bytes"] else "KILL",
-        "B2_zero_shot_cross_biome": "PASS" if b2["zero_shot_psnr_gain_db"] >= KILL_GATES["b2_min_zero_shot_psnr_gain_db"] else "KILL",
+        "B2_zero_shot_cross_biome": (
+            "SKIP_OVERLAP"
+            if not b2.get("split_disjoint", True)
+            else ("PASS" if b2["zero_shot_psnr_gain_db"] >= KILL_GATES["b2_min_zero_shot_psnr_gain_db"] else "KILL")
+        ),
         "B3_looped_vs_unshared": (
             "PASS"
             if (b3["looped_k3_psnr_db"] - b3["unshared_k3_psnr_db"]) >= -KILL_GATES["b3_max_looped_loss_vs_unshared_db"]
             else "KILL"
         ),
-        "B4_fwht64_drop": "PASS" if b4["fwht64_psnr_drop_db"] <= KILL_GATES["b4_max_quant_psnr_drop_db"] else "KILL",
-        "B4_procrustes_drop": "PASS" if b4["procrustes_psnr_drop_db"] <= KILL_GATES["b4_max_quant_psnr_drop_db"] else "KILL",
+        "B4_fwht64_drop": (
+            "SKIP_UNTESTED"
+            if not b4.get("temporal_compression_tested", False)
+            else (
+                "SKIP_LATENT_PROXY"
+                if b4["fwht64_psnr_drop_db"] is None
+                else ("PASS" if b4["fwht64_psnr_drop_db"] <= KILL_GATES["b4_max_quant_psnr_drop_db"] else "KILL")
+            )
+        ),
+        "B4_procrustes_drop": (
+            "SKIP_UNTESTED"
+            if not b4.get("temporal_compression_tested", False)
+            else (
+                "SKIP_LATENT_PROXY"
+                if b4["procrustes_psnr_drop_db"] is None
+                else ("PASS" if b4["procrustes_psnr_drop_db"] <= KILL_GATES["b4_max_quant_psnr_drop_db"] else "KILL")
+            )
+        ),
         "B4_text_region_lock": "PASS" if sl["text_psnr_db"] >= KILL_GATES["b4_min_text_psnr_db"] else "KILL",
         "B4_landmark_identity_lock": "PASS" if sl["landmark_drift"] <= KILL_GATES["b4_max_landmark_drift"] else "KILL",
         "B4_non_finite_zero": "PASS" if report["non_finite"] == 0 else "KILL",
@@ -2307,9 +2344,22 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
     data_source = "external_data_dir" if args.data_dir else "synthetic_procedural_linear_hdr"
     teacher_frames = None
     if args.data_dir and HAS_TORCH:
-        train_seqs_std = _load_external_data_dir(Path(args.data_dir), dataset_key=args.dataset)
+        ext_seqs = _load_external_data_dir(Path(args.data_dir), dataset_key=args.dataset)
+        if len(ext_seqs) >= 2:
+            n_eval = max(1, len(ext_seqs) // 4)
+            n_eval = min(n_eval, len(ext_seqs) - 1)
+            train_seqs_std = ext_seqs[:-n_eval]
+            eval_seqs_unseen = ext_seqs[-n_eval:]
+            b2_split_disjoint = True
+            b2_train_biomes = [f"external:{args.dataset}:train({len(train_seqs_std)})"]
+            b2_eval_label = f"external:{args.dataset}:heldout({len(eval_seqs_unseen)})"
+        else:
+            train_seqs_std = ext_seqs
+            eval_seqs_unseen = ext_seqs
+            b2_split_disjoint = False
+            b2_train_biomes = [f"external:{args.dataset}:train({len(train_seqs_std)})"]
+            b2_eval_label = f"external:{args.dataset}:single_seq_overlap"
         train_seqs_rand = train_seqs_std
-        eval_seqs_unseen = train_seqs_std[: max(1, len(train_seqs_std) // 4)]
     else:
         train_seqs_std = [
             make_sequence_py(h, w, "fernbank", args.seed + i, num_frames, randomize_albedo=False)
@@ -2329,6 +2379,9 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
             make_sequence_py(h, w, "emerald_beach", args.seed + 500 + i, num_frames, randomize_albedo=False)
             for i in range(n_eval_seqs)
         ]
+        b2_split_disjoint = True
+        b2_train_biomes = ["fernbank", "rainline"]
+        b2_eval_label = "emerald_beach"
 
     if args.teacher_dir:
         if HAS_TORCH:
@@ -2393,7 +2446,15 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
                     feats_seq = []
                     for frame in seq:
                         g_t, r_t, _, tm, lm = _frame_to_tensors(frame, device)
-                        p_t, nf, _ = model(g_t, r_t, prev_feat, lam=eval_lam, text_mask=tm, landmark_mask=lm)
+                        p_t, nf, _ = model(
+                            g_t,
+                            r_t,
+                            prev_feat,
+                            lam=eval_lam,
+                            text_mask=tm,
+                            landmark_mask=lm,
+                            apply_film_optics=(model.film_optics is not None),
+                        )
                         p_l = _tensor_to_hwc_list(p_t)
                         mask = surprise_mask_py(frame["raw_hdr"], frame["gbuf"], prev_raw=prev_raw, fraction=KILL_GATES["b5_sparse_fraction"])
                         comp = [
@@ -2534,8 +2595,9 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
             "flicker_ratio": round(e_b1["flicker_ratio"], 3),
         },
         "b2": {
-            "train_biomes": ["fernbank", "rainline"],
-            "eval_biome_unseen": "emerald_beach",
+            "train_biomes": b2_train_biomes,
+            "eval_biome_unseen": b2_eval_label,
+            "split_disjoint": b2_split_disjoint,
             "raw_psnr_db": round(e_b2["raw_psnr_db"], 3),
             "pred_psnr_db": round(e_b2["pred_psnr_db"], 3),
             "zero_shot_psnr_gain_db": round(e_b2["psnr_gain_db"], 3),
@@ -2583,18 +2645,31 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
         f"| flicker={report['b1']['flicker_ratio']:.3f}x"
     )
     print(
-        f"[B2] Zero-shot unseen 'emerald_beach' PSNR gain={report['b2']['zero_shot_psnr_gain_db']:+.2f} dB "
-        "(trained fernbank+rainline with randomized albedo)"
+        f"[B2] Zero-shot eval '{report['b2']['eval_biome_unseen']}' "
+        f"(disjoint={report['b2']['split_disjoint']}) PSNR gain={report['b2']['zero_shot_psnr_gain_db']:+.2f} dB "
+        f"(trained on {', '.join(report['b2']['train_biomes'])})"
     )
     print(
         f"[B3] Looped K=3 ({e_b1_params:,} p)={report['b3']['looped_k3_psnr_db']:.2f} dB vs "
         f"Unshared K=3 ({e_unsh_params:,} p)={report['b3']['unshared_k3_psnr_db']:.2f} dB "
         f"(delta={report['b3']['delta_db']:+.3f} dB)"
     )
+    if b4["temporal_compression_tested"]:
+        b4_str = (
+            f"FWHT-64 ({b4['fwht64_bpp']} B/px) latent_proxy={b4['fwht64_latent_proxy_drop_db']:.4f} dB "
+            f"(snr={b4['fwht64_latent_snr_db']} dB) | "
+            f"Procrustes SO(8) ({b4['procrustes_bpp_tile_only']} B/px tile, "
+            f"{b4['procrustes_bpp_effective_with_gauge']} B/px eff) "
+            f"latent_proxy={b4['procrustes_latent_proxy_drop_db']:.4f} dB "
+            f"(snr={b4['procrustes_latent_snr_db']} dB)"
+        )
+    else:
+        b4_str = (
+            f"temporal compression UNTESTED (single frame; FWHT-64={b4['fwht64_bpp']} B/px, "
+            f"Procrustes tile={b4['procrustes_bpp_tile_only']} B/px)"
+        )
     print(
-        f"[B4] FWHT-64 ({b4['fwht64_bpp']} B/px) drop={b4['fwht64_psnr_drop_db']:.4f} dB | "
-        f"Procrustes SO(8) ({b4['procrustes_bpp_tile_only']} B/px tile, {b4['procrustes_bpp_effective_with_gauge']} B/px eff) "
-        f"drop={b4['procrustes_psnr_drop_db']:.4f} dB | text_psnr={report['text_psnr_db']:.2f} dB "
+        f"[B4] {b4_str} | text_psnr={report['text_psnr_db']:.2f} dB "
         f"| landmark_drift={report['structural_lock']['landmark_drift']:.6f} | non_finite={total_non_finite}"
     )
     print(
