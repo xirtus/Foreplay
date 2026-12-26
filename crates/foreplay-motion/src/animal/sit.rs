@@ -58,8 +58,8 @@ impl Sit {
 
     /// `to` is how far down it may go by now; `hip` in metres.
     pub fn step(&mut self, dt: f32, by: &Sits, to: f32, hip: f32, hurry: f32) {
-        // Nine tenths of the way in that time.
-        let quick = 3.9 / by.time * (0.62 / hip).sqrt() * (1.0 + 1.5 * hurry);
+        // Nine tenths of the way in that time. Up it waits for its forefeet to step ahead.
+        let quick = 3.9 / by.time * if to < self.part { 0.60 } else { 1.0 } * (0.62 / hip).sqrt() * (1.0 + 1.5 * hurry);
         // Both exactly, however long the step.
         let gone = (-quick * dt).exp();
         let (a, b) = (self.follows - to, self.part - to);

@@ -777,7 +777,7 @@ fn sitting_down_and_getting_up_never_jerks() {
                 }
                 let off = ends[leg.foot].distance(w.hooves()[n]);
                 // A paw at the face is where its leg has it.
-                let washes = n == 0 && (2400..4700).contains(&i);
+                let washes = n == 0 && (2400..4900).contains(&i);
                 assert!(washes || off < 0.12 * plan.hip, "foot {n} of the {} is {off} m off, step {i}", plan.name);
             }
             let mut speed = vec![Vec3::ZERO; ends.len()];
