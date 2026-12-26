@@ -85,21 +85,6 @@ fn fin(g: &mut Gear, k: f64, fine: u32) {
     for z in [-1.0, 1.0] {
         let line = [[3.372, z * 0.036], [3.356, z * 0.040], [3.356, z * 0.056], [3.372, z * 0.060]];
         g.put(seen(arch(&s(&line), 0.0, 360.0, step)), Stuff::Glass, ICE);
-        if fine == 0 {
-            continue;
-        }
-        // small flat discs of white steel, so that it is seen to be held
-        for i in 0..10 {
-            let a = 36.0 * f64::from(i) + 18.0;
-            let line = [v2(0.030, 0.0), v2(0.030, 0.007), v2(0.026, 0.010), v2(0.0, 0.010)];
-            let mut m = seen(turned(&line, 14, 0, &|_| 0.0));
-            let q = DQuat::from_rotation_arc(DVec3::Y, DVec3::Z * z);
-            for v in &mut m.vertices {
-                v.pos = (on(a, 3.275 * k, z * 0.030) + q * DVec3::from(v.pos.map(f64::from))).as_vec3().to_array();
-                v.normal = (q * DVec3::from(v.normal.map(f64::from))).as_vec3().to_array();
-            }
-            g.put(m, Stuff::Steel, 0.0);
-        }
     }
 }
 
@@ -238,15 +223,15 @@ fn saddle(g: &mut Gear, k: f64, fine: u32) {
     let step = if fine > 1 { 4.0 } else { 10.0 };
     // a rubber bed, then a slim bent beam: one sees it through a glass floor
     g.put(arch(&s(&[[3.415, -0.07], [3.415, 0.07], [3.445, 0.07], [3.445, -0.07]]), 143.0, 217.0, step), Stuff::Dark, 0.0);
-    g.put(arch(&s(&[[3.44, -0.085], [3.44, 0.085], [3.462, 0.085], [3.462, -0.085]]), 142.0, 218.0, step), STEEL, PALE);
-    g.put(arch(&s(&[[3.60, -0.065], [3.60, 0.065], [3.62, 0.065], [3.62, -0.065]]), 143.5, 216.5, step), STEEL, PALE);
-    g.put(arch(&s(&[[3.455, -0.009], [3.455, 0.009], [3.605, 0.009], [3.605, -0.009]]), 142.5, 217.5, step), STEEL, PALE);
+    g.put(seen(arch(&s(&[[3.44, -0.085], [3.44, 0.085], [3.462, 0.085], [3.462, -0.085]]), 142.0, 218.0, step)), Stuff::PaintedSteel, crate::boat::coat(0));
+    g.put(seen(arch(&s(&[[3.60, -0.065], [3.60, 0.065], [3.62, 0.065], [3.62, -0.065]]), 143.5, 216.5, step)), Stuff::PaintedSteel, crate::boat::coat(0));
+    g.put(seen(arch(&s(&[[3.455, -0.009], [3.455, 0.009], [3.605, 0.009], [3.605, -0.009]]), 142.5, 217.5, step)), Stuff::PaintedSteel, crate::boat::coat(0));
     let foot = -4.05 * k;
     for x in [-2.0 * k, 2.0 * k] {
         let top = -2.90 * k;
         // a round leg on a plate
-        g.put(spar(v3(x, foot + 0.02, 0.0), v3(x, top, 0.0), [0.070, 0.062]), STEEL, PALE);
-        g.put(block(v3(x - 0.20, foot, -0.20), v3(x + 0.20, foot + 0.030, 0.20), 0.006), STEEL, PALE);
+        g.put(seen(spar(v3(x, foot + 0.02, 0.0), v3(x, top, 0.0), [0.070, 0.062])), Stuff::PaintedSteel, crate::boat::coat(0));
+        g.put(block(v3(x - 0.20, foot, -0.20), v3(x + 0.20, foot + 0.030, 0.20), 0.006), Stuff::PaintedSteel, crate::boat::coat(0));
         // zinc that the sea eats first
         g.put(block(v3(x - 0.045, foot + 0.32, 0.072), v3(x + 0.045, foot + 0.56, 0.118), 0.014), Stuff::Zinc, 0.0);
         if fine > 1 {
@@ -256,7 +241,7 @@ fn saddle(g: &mut Gear, k: f64, fine: u32) {
         }
     }
     let y = -3.86 * k;
-    g.put(spar(v3(-1.99 * k, y, 0.0), v3(1.99 * k, y, 0.0), [0.030, 0.030]), STEEL, PALE);
+    g.put(seen(spar(v3(-1.99 * k, y, 0.0), v3(1.99 * k, y, 0.0), [0.030, 0.030])), Stuff::PaintedSteel, crate::boat::coat(0));
 }
 
 /// One part at `size`; `fine` is 2 up close, 1 a little way off, 0 far away.
