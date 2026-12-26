@@ -239,7 +239,7 @@ mod tests {
         assert!(mother.at.z > 5.0, "{}", mother.at);
         for (i, c) in brood.iter().enumerate() {
             let far = c.at.distance(mother.at);
-            assert!(far < 0.9, "chick {i} is {far} m off");
+            assert!(far < 0.6, "chick {i} is {far} m off");
             assert!(brood[..i].iter().all(|o| o.at.distance(c.at) > 0.03), "chick {i}");
         }
     }

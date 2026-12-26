@@ -268,7 +268,7 @@ impl Perch {
     pub fn follow(&mut self, mother: &Self) {
         let own = |k: f32| luck(self.rest.len() as f32 + 7.3 * self.eyes_seed, k);
         let round = mother.yaw + PI + (own(2.0) - 0.5) * 3.6;
-        let near = 0.0011 * mother.leg() * (1.2 + 0.8 * own(3.0));
+        let near = 0.0011 * mother.leg() * (0.75 + 0.5 * own(3.0));
         let place = mother.at + ahead(round) * near;
         let far = (place - self.at).with_y(0.0).length();
         if far > 1.2 * near {
@@ -277,7 +277,7 @@ impl Perch {
         }
         // It runs when it has fallen behind.
         let walk = 1.5 * (self.kind.legs.hip.y - self.kind.legs.foot.y) * 0.001 * 1.8;
-        self.pace = walk * (1.0 + 1.6 * smooth(1.5 * near, 5.0 * near, far));
+        self.pace = walk * (1.0 + 1.9 * smooth(1.2 * near, 3.0 * near, far));
     }
 
     /// Whether its bill is busy.
