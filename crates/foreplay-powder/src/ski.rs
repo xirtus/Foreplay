@@ -19,9 +19,10 @@
 //! - ours, fitted by eye: how much a moving ski planes, how quick and strong legs are.
 
 use bevy_math::{Quat, Vec3};
+use std::f32::consts::{FRAC_PI_2, PI};
 use foreplay_snow::cover::{Column, Cover, Land, Plank, strength};
 
-const GRAVITY: f32 = 9.81;
+pub(crate) const GRAVITY: f32 = 9.81;
 const AIR: f32 = 1.1;
 /// Along the ski, and across it when it scrapes.
 const GLIDES: f32 = 0.05;
@@ -93,7 +94,12 @@ pub struct Wish {
     pub tuck: f32,
     /// Push off the ground.
     pub pop: f32,
+    /// Push along with both poles, 0 to 1, when there is no speed to ski with.
+    pub shove: f32,
 }
+
+/// A push with both poles, and from one to the next, seconds.
+const SHOVE: [f32; 2] = [0.5, 1.1];
 
 /// Everything about them at one moment, for a picture, a sound or a pose.
 #[derive(Clone, Copy, Debug)]
@@ -127,10 +133,18 @@ pub struct Skier {
     pub buried: f32,
     /// Seconds since the skis last carried anything.
     pub air: f32,
+    /// Seconds until they are back on the snow, while they are off it; and until the snow under them falls
+    /// away, 9 if it does not soon.
+    pub lands: f32,
+    pub leaves: f32,
     /// The hardest push of the last landing, as a share of their weight.
     pub blow: f32,
     /// How much they are at linked turns, 0 to 1.
     works: f32,
+    /// How low they have gone to spring.
+    crouch: f32,
+    /// Seconds into a push with both poles, 0 when there is none.
+    pub shoves: f32,
 }
 
 fn wrap(a: f32) -> f32 {
@@ -172,8 +186,12 @@ impl Skier {
             burst: (0.0, 0.0),
             buried: -legs,
             air: 0.0,
+            lands: 0.0,
+            leaves: 9.0,
             blow: 0.0,
             works: 0.0,
+            crouch: 0.0,
+            shoves: 0.0,
         }
     }
     #[must_use]
@@ -217,6 +235,10 @@ impl Skier {
         let (mut kg, mut way) = (0.0, Vec3::ZERO);
         let mut burst = (0.0, 0.0f32);
         self.blow = 0.0;
+        // They see an edge coming: they crouch before it and spring up at it.
+        self.leaves = if self.air > 0.0 { 9.0 } else { self.edge_ahead(land) };
+        let springs = ((0.24 - self.leaves) / 0.06).clamp(0.0, 1.0);
+        let wish = &Wish { pop: wish.pop.max(springs), ..*wish };
         for _ in 0..n as usize {
             self.tick(dt / n, wish, land, cover);
             kg += self.spray.0;
@@ -225,6 +247,24 @@ impl Skier {
         }
         self.burst = burst;
         self.spray = (kg, way / kg.max(1e-6));
+    }
+
+    /// Seconds until the ground falls away under them by more than legs can follow, up to one.
+    fn edge_ahead(&self, land: &impl Land) -> f32 {
+        let flat = self.velocity.with_y(0.0);
+        if flat.length() < 2.5 {
+            return 9.0;
+        }
+        let top = |t: f32| land.column(self.at.x + flat.x * t, self.at.z + flat.z * t).top();
+        let falls = (top(0.0) - top(-0.12)) / 0.12;
+        (1..=40)
+            .map(|i| 0.025 * i as f32)
+            // Where they would be if they went on as they do, and the snow a moment later.
+            .find(|t| {
+                let far = t + 0.30;
+                top(*t) + falls.min(-0.2 * flat.length()) * 0.30 - 0.5 * GRAVITY * 0.09 - top(far) > 1.0 * self.build.size
+            })
+            .unwrap_or(9.0)
     }
 
     fn tick(&mut self, dt: f32, wish: &Wish, land: &impl Land, cover: &mut Cover) {
@@ -247,12 +287,22 @@ impl Skier {
             .normalize_or(Vec3::Y);
         // Down in a hole of their own, the slope is the one the snow had before.
         let hole = land.column(x, z).top() - self.feet().y;
-        let normal = if hole > 0.8 {
+        let normal = if hole > 0.8 && self.shoves == 0.0 {
             self.ground.lerp(Vec3::Y, 0.02)
         } else {
             normal
         };
         let quick = 1.0 - (-(8.0 + 22.0 * stiff) * dt).exp();
+        // Off the snow they turn the skis to the slope they will land on, not to the wall they fly past.
+        let (normal, quick) = if self.air > 0.1 && self.lands > 0.0 {
+            let t = self.lands;
+            let (x, z) = (x + self.velocity.x * t, z + self.velocity.z * t);
+            let top = |dx: f32, dz: f32| land.column(x + dx, z + dz).top();
+            let there = Vec3::new(top(-0.8, 0.0) - top(0.8, 0.0), 1.6, top(0.0, -0.8) - top(0.0, 0.8)).normalize();
+            (there, 1.0 - (-2.5 * dt / t.max(0.12)).exp())
+        } else {
+            (normal, quick)
+        };
         self.ground = self.ground.lerp(normal, quick).normalize_or(Vec3::Y);
         let n = self.ground;
         let (_, left) = self.axes();
@@ -305,6 +355,9 @@ impl Skier {
 
         // Legs: rest longer or shorter, swallow what comes, and push only as hard as legs can.
         let rest = (0.88 - 0.17 * wish.tuck - 0.06 * wish.brake + 0.13 * wish.pop) * size;
+        let crouch = f32::from(u8::from(self.leaves < 0.8)) * (1.0 - wish.pop);
+        self.crouch += (crouch - self.crouch) * (1.0 - (-(if crouch > self.crouch { 5.0 } else { 12.0 }) * dt).exp());
+        let rest = rest - 0.17 * self.crouch * size;
         // Bumps ahead: they stand low enough to follow the hollows and high enough to swallow the tops.
         let rest = rest
             .min(0.98 * size - dip)
@@ -366,21 +419,29 @@ impl Skier {
         // Skis hang on straight legs in the air, drawn up a little.
         let floats = push < 1.0;
         self.air = if floats { self.air + dt } else { 0.0 };
+        self.lands = 0.0;
         if floats {
             // On a long flight they draw the knees up, and reach for the snow just before it comes.
-            let mut lands = 0.0;
-            for _ in 0..4 {
-                let q = hips + self.velocity * lands;
-                let under = q.y - 0.5 * GRAVITY * lands * lands - 0.9 * size - land.column(q.x, q.z).top();
-                lands = (lands + under / (GRAVITY * lands - self.velocity.y).max(2.0)).clamp(0.0, 4.0);
-            }
+            let clear = |t: f32| {
+                let q = hips + self.velocity * t;
+                q.y - 0.5 * GRAVITY * t * t - 0.9 * size - land.column(q.x, q.z).top()
+            };
+            // The edge they have just left is no landing.
+            let steps = 60;
+            let first = (1..=steps).map(|i| 0.05 * i as f32).find(|t| clear(*t) < 0.0 && (self.air + t > 0.2 || *t > 0.15));
+            let lands = first.map_or(3.0, |t| {
+                let (a, b) = (clear(t - 0.05).max(0.0), -clear(t));
+                t - 0.05 * b / (a + b).max(1e-4)
+            });
+            self.lands = lands;
             let far = ((self.air + lands - 0.45) / 0.35).clamp(0.0, 1.0);
             let ready = 1.0 - ((lands - 0.10) / 0.30).clamp(0.0, 1.0);
             let hangs = 0.80 + far * (0.60 + 0.34 * ready - 0.80);
             legs = self.legs + (hangs * size - self.legs) * (1.0 - (-(4.0 + 5.0 * far) * dt).exp());
             legs = legs.min(height(under(0.0))).clamp(short, long);
         }
-        let most = 9.0 * dt;
+        // Legs fold fast under a blow and slower when nothing presses.
+        let most = (4.5 + 3.0 * (push / weight - 1.0).clamp(0.0, 1.5)) * dt;
         self.legs += (legs - self.legs).clamp(-most, most);
         self.legs = self.legs.clamp(short, long);
         self.load += (push / weight - self.load) * (1.0 - (-60.0 * dt).exp());
@@ -464,7 +525,7 @@ impl Skier {
             * self.sunk.min(0.6)
             * (2.0 * self.skis.waist * 0.25 + 0.9 * self.skis.length * slips);
         let wind = 0.5 * AIR * speed * speed * (0.52 - 0.33 * wish.tuck) * size * size;
-        // Whoever is in it to the hips wades.
+        // Whoever is in it to the hips wades: 0.7 m2 of body with the drag of a plate, in snow as heavy as it is.
         let body = cover.column(land, self.at.x, self.at.z);
         // Beside them, for right under them is the hole they made.
         let beside = [1.0, -1.0].map(|k| cover.column(land, self.at.x + cos * 0.45 * k, self.at.z - sin * 0.45 * k).top());
@@ -476,15 +537,36 @@ impl Skier {
         };
         let wades = inside
             * (0.55 * size * size)
-            * (0.9 * body.rho * speed * speed + 500.0 * strength(body.rho.min(150.0)));
-        // Legs that stand deep push against a wall of snow.
+            * (0.24 * body.rho * speed * speed + 500.0 * strength(body.rho.min(150.0)));
+        // Legs that stand deep push against a wall of snow, as high as it still is before them.
+        let before = cover.column(land, x + 0.6 * size * sin, z + 0.6 * size * cos).top() - self.feet().y;
         let wall = 0.35
             * size
-            * (hole - 0.8).clamp(0.0, 1.2)
+            * (hole.min(before) - 0.8).clamp(0.0, 1.2)
             * 500.0
             * strength((body.rho * 2.0).min(200.0));
         let wades = wades + wall;
-        let slow = |f: f32| self.velocity.normalize_or(Vec3::ZERO) * f.min(mass * speed / dt);
+        // Pushing off with both poles: a push of half a second every 1.1 s, as measured at 2.5 m/s up 4.5
+        // degrees (PMC5767204); that speed up that hill takes a tenth of their weight on the mean.
+        // They shuffle meanwhile and step up out of the hole, so the snow holds them less: how much is a guess.
+        if self.shoves > 0.0 || wish.shove > 0.5 && !floats {
+            self.shoves += dt;
+            if self.shoves >= SHOVE[1] || floats {
+                self.shoves = 0.0;
+            }
+        }
+        let strives = if self.shoves > 0.0 { 1.0 - (speed / 3.0).min(1.0) } else { 0.0 };
+        let shove = if self.shoves > 0.0 && self.shoves < SHOVE[0] {
+            0.10 * SHOVE[1] / SHOVE[0] * FRAC_PI_2 * (PI * self.shoves / SHOVE[0]).sin() * weight
+        } else {
+            0.0
+        };
+        let wades = wades * (1.0 - 0.96 * strives);
+        let works = works * (1.0 - 0.96 * strives);
+        // Snow holds what goes through it, not legs that straighten, unless it is over the hips.
+        let free = (1.0 - self.buried / (0.3 * size)).clamp(0.0, 1.0);
+        let goes = self.velocity - n * (self.velocity.dot(n).max(0.0) * free);
+        let slow = |f: f32| goes.normalize_or(Vec3::ZERO) * f.min(mass * goes.length() / dt);
         let drag = slow(
             rubs + works * f32::from(u8::from(!floats))
                 + if floats { 0.0 } else { ploughs }
@@ -492,9 +574,22 @@ impl Skier {
                 + wades,
         );
 
-        let total = n * push + left * holding - drag + Vec3::NEG_Y * weight;
+        let total = n * push + left * holding + left.cross(n) * shove - drag + Vec3::NEG_Y * weight;
         self.velocity += total / mass * dt;
         self.at += self.velocity * dt;
+
+        // The rim of a hole they stand in they tread down before them, half a metre a second (a guess).
+        if strives > 0.7 {
+            let feet = self.feet();
+            for far in [0.0, 0.4, 0.8, 1.2, 1.6, 2.0] {
+                let (x, z) = (feet.x + sin * far * size, feet.z + cos * far * size);
+                let rim = cover.column(land, x, z).top() - feet.y - (0.10 - 0.12 * far) * size;
+                if rim > 0.0 {
+                    let p = Plank { x, z, along: (sin, cos), half: 0.24 * size, wide: 0.5 };
+                    cover.scrape(land, &p, (0.5 * dt).min(rim), side, 0.0);
+                }
+            }
+        }
 
         // They lean until what the skis push goes through the hips.
         let to = if floats {

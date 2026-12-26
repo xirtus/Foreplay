@@ -51,7 +51,6 @@ steps = "".join(f'<article class="step" id="step-{i}"><div class="no">{i}</div><
 
 L = lambda u, t: f'<a href="{u}">{t}</a>'
 SOURCES = [
- (L("https://doi.org/10.6084/m9.figshare.c.7296568.v1", "Skull CT collection"), "Opened. 413 dogs and wild dogs, 18 cats, at 0.3 mm. Grey wolf, coyote, golden jackal, foxes, caracal, serval, leopard, wildcat, 152 dog breeds. No lynx, lion, tiger or puma.", "CC0, free for anything", "<b>The best find.</b> Three skulls are in use."),
  (L("https://simtk.org/projects/dogmodel", "Dog muscle model"), "Not opened, needs a free account. 134 muscles as lines from bone to bone, 84 joint movements. No thickness.", "MIT", "<b>Use</b> for where muscles attach."),
  (L("https://www.morphosource.org", "MorphoSource"), "Not opened, needs a free account. " + "Two scans of Canada lynx, " + L("https://www.morphosource.org/concern/media/000167463", "one") + " and " + L("https://www.morphosource.org/concern/media/000167464", "two") + ", 220 MB each. Bobcat bones, wolf and fox skulls, a bison skull.", "Each item its own; the two lynx scans permit commercial use", "<b>Most wanted next.</b>"),
  (L("https://doi.org/10.6084/m9.figshare.7240520.v1", "Greyhound hind leg CT"), "File list read. 1,900 slices from hip to toes, 498 MB. No chest.", "None stated", "<b>Measure only.</b> Good for the thickness of thigh and shin."),
@@ -62,10 +61,48 @@ SOURCES = [
  (L("https://huggingface.co/datasets/Chunyi99/AnimalLift", "AnimalLift"), "Two wolves opened. Both share one smooth mesh of 3,889 points, without ribs or muscles.", "CC BY-NC-ND 4.0", "Private study only. No use for measuring."),
  ("SMAL, SMALR, SMALify, Animal3D", "Not opened. Average body shapes, with the fur included.", "The model: non-commercial research", "Private study only. Low value, since the fur is part of the shape."),
  (L("https://vanat.ahc.umn.edu/mriHeadAtlas/", "Canine head MRI, Minnesota"), "The page exists. Contents not looked at.", "Not checked", "Open question."),
- ("IMAIOS vet-Anatomy", "It refused our request.", "Paid product", "Not used."),
  (L("https://doi.org/10.6084/m9.figshare.29039192", "Yorkshire terrier head"), "One 2.2 kg dog with a head injury and a large swelling.", "None stated", "<b>Do not use.</b> It is not a healthy head."),
 ]
 sources = "".join(f'<tr><td><b>{a}</b></td><td>{b}</td><td data-l="Licence">{c}</td><td>{d}</td></tr>' for a, b, c, d in SOURCES)
+
+CC = lambda k, v="4.0": L("https://creativecommons.org/publicdomain/zero/1.0/", "CC0, free for anything") if k == "0" else L(f"https://creativecommons.org/licenses/{k}/{v}/", f"CC {k.upper()} {v}")
+OFD = "https://doi.org/10.48370/OFD/"
+# Free data that we really used: name and link, what it gave us, how its makers want to be cited, licence. Every licence was read at its source on 26 December 2026.
+THANKS = [
+ (L("https://doi.org/10.6084/m9.figshare.c.7296568.v1", "CT scans of 413 canid and 18 felid skulls"), "The best gift of all. Its grey wolf set the forehead, jaw and chin of our wolf after nineteen versions without it. Its caracal showed that our lynx was far too wide at the jaw, and its red fox gave our fox a lower jaw of the right depth.", "Czeibert, Nagy, Csörgő, Donkó, Petneházy, Csóka, Garamszegi, Kolm, Kubinyi 2024, " + L("https://doi.org/10.1038/s41597-024-03572-x", "Scientific Data 11, 753"), CC("0")),
+ (L("https://neuroimage.usc.edu/neuro/Digimouse", "Digimouse"), "A whole mouse of 28 g in CT, with every bone marked. It gave our mouse its skull, the bare skin over it and the lengths of its leg bones.", "Dogdas, Stout, Chatziioannou, Leahy 2007, " + L("https://doi.org/10.1088/0031-9155/52/3/003", "Physics in Medicine and Biology 52, 577 to 587"), "Free to use as you wish; its makers ask for the citation"),
+ (L("https://doi.org/10.5281/zenodo.21861111", "The skeleton of the brown bear"), "Tables of every bone, for males and females. Our bear's legs were set to them.", "Ruzhanova-Gospodinova 2026, Zenodo", CC("by")),
+ (L("https://doi.org/10.5281/zenodo.21172082", "Brown bear skull"), "A whole skull with its jaw. Laid over photographs of living bears, it showed how much muscle and skin lie on the bone of the bridge and brow.", "Scan the World 2026, Zenodo", CC("by-nc-sa")),
+ (L("https://doi.org/10.5281/zenodo.10302350", "Horse skull"), "Laid inside our horse's head, to check the bone under the eye, bridge and jaw.", "matousekfoto, for the Municipal Museum of Ústí nad Labem, 2020, Zenodo", CC("by")),
+ ("Skulls of " + L(OFD + "CR4JZV", "cow") + ", " + L(OFD + "BZJSSC", "pig") + ", " + L(OFD + "QZW2BR", "wild boar") + " and " + L(OFD + "OKSAL2", "European bison"), "They went inside five heads. They showed that our boar's forehead lay 40 mm above the bone and that our cow's jaw was up to 16 mm too thin. The bison also stood in for its American cousin and for the African buffalo.", "Mammal Research Institute, Polish Academy of Sciences 2022, zoological collection nos. 146091, 171882, 1255 and 113213, Open Forest Data", CC("by")),
+ (L("https://3d.si.edu/object/3d/bison-bison-linnaeus-c-metatarsal%3A70a0f74e-4ce4-4019-8740-922d95890db8", "Leg bones of American bison and cattle"), "Thigh, shin and cannon bone, from which our bison and cow got the length of their hind legs.", "Smithsonian Institution, Smithsonian 3D", CC("0")),
+ (L("https://data.public.lu/en/datasets/photogrammetric-3d-scan-of-a-giraffe-skeleton/", "Giraffe skeleton"), "An adult male, bone by bone. It checked the length of our giraffe's head against its height.", "Musée national d'histoire naturelle Luxembourg 2026, MNHNL 132557", CC("by")),
+ (L("https://www.artec3d.com/3d-models/giraffe-skull", "Giraffe skull"), "The skull that our giraffe's head was fitted round.", "Giraffe skull by Artec 3D", CC("by")),
+ (L("https://doi.org/10.5281/zenodo.21244897", "Young alligator, whole head in CT"), "It shows how wide an alligator's head is with its skin on.", "Witmer Lab, Ohio University; shared by Scan the World 2026, Zenodo", CC("by-nc-sa")),
+ (L("https://doi.org/10.5281/zenodo.10271627", "Saltwater crocodile skull"), "Its side line confirmed that of our Nile crocodile.", "D'Arcy Thompson Zoology Museum, University of Dundee, 2017, DUNUC 1520, Zenodo", CC("by-nc-sa", "2.0")),
+ (L("https://digimorph.geo.utexas.edu/specimens/Crocuta_crocuta/female/", "Spotted hyena skull"), "CT slices anyone can look through. They showed that our first hyena head was about 12 percent too large.", "Owen 2006, &quot;Crocuta crocuta&quot;, Digital Morphology, University of Texas at Austin, USNM 164506", "Copyright of its makers; open to view, and we only viewed and measured"),
+ (L("https://thevirtualmuseumoflife.com/lynx/", "Skeleton of the Iberian lynx"), "Every leg bone and vertebra measured. The new lynx stands on these lengths.", "The Virtual Museum of Life, BioScripts and Universidad de Sevilla 2013", "None stated, so we link to it and cite the lengths"),
+ (L("https://doi.org/10.1111/ele.13898", "AVONET"), "Bill, wing, tail and leg of every kind of bird. Our crow, owl, gull, tern, pelican, cormorant, frigatebird, toucan and macaw have their sizes from it.", "Tobias, Sheard, Pigot et al. 2022, Ecology Letters 25, 581 to 597", CC("by") + " (the paper)"),
+ (L("https://www.gbif.org/occurrence/1039103235", "Blue morpho") + " and " + L("https://www.gbif.org/occurrence/4506648867", "monarch"), "Two pinned butterflies. The edges and veins of our wings were measured on them.", "Yale Peabody Museum, YPM ENT 417146, photograph by Paul Shamble; UC Santa Barbara Invertebrate Zoology Collection, UCSB-IZC00045250", CC("0")),
+ (L("https://search.library.wisc.edu/digital/AVetAnatImgs", "Plates of animal anatomy for artists"), "Drawn around 1900 and still the clearest view of the muscles, lids and ears of a horse and a cow.", "Ellenberger, Baum, Dittrich; University of Wisconsin-Madison Libraries, Veterinary Anatomical Illustrations", "The plates are out of copyright by age; the library lets anyone use its images for teaching and research"),
+ (L("https://www.inaturalist.org", "iNaturalist"), "Thousands of people photograph wild animals and share where and when. Most of our faces were solved from their pictures, and many outlines and patterns were measured on photographs that they gave away as CC0.", "The observers of iNaturalist", "Each photograph has its own; none of them is in the repository or on this page"),
+]
+thanks = "".join(f'<tr><td><b>{a}</b></td><td>{b}</td><td data-l="Cite">{c}</td><td data-l="Licence">{d}</td></tr>' for a, b, c, d in THANKS)
+P = lambda d, t: L("https://doi.org/" + d, t)
+STUDIES = [
+ ("Wolf", "skull measures of wolves in Nunavut; how a male's skull differs from a female's", L("https://gov.nu.ca/sites/default/files/publications/2022-01/wolf%20morphology%20-%20final%20wildlife%2011.pdf", "Krizan 2005, Government of Nunavut") + "; " + P("10.4098/at.arch.93-21", "Okarma and Buchalczyk 1993")),
+ ("Lynx", "body, tail, neck and weight; length of the hair", L("https://emrlibrary.gov.yk.ca/emrlibrary/environment/lynx-harvest-study-1988-89-progress-report.pdf", "Slough and Ward 1990, Yukon") + "; " + L("https://alaskafurid.wordpress.com/2009/11/02/lynx/", "Carrlee 2009, Alaska Fur ID Project")),
+ ("Dogs", "shoulder heights of breeds", P("10.1007/s00335-008-9153-6", "Sutter et al. 2008")),
+ ("Brown bear", "size and girth of 55 males; its gaits", P("10.2307/3504138", "Pasitschniak-Arts 1993") + "; " + P("10.1242/jeb.121806", "Shine et al. 2015")),
+ ("Horse", "twelve skulls; the lengths of the leg bones", P("10.3390/ani10061002", "Merkies et al. 2020") + "; " + L("https://teikyo-bunkazai.com/application/files/6617/4539/2021/2313.pdf", "Uetsuki, Teikyo University")),
+ ("Giraffe", "the skull of a Masai cow; its gallop", P("10.1371/journal.pone.0315043", "Kargopoulos et al. 2024") + "; " + P("10.7717/peerj.6312", "Basu et al. 2019")),
+ ("Elephant and hippo", "the footfalls and the speed of the largest walkers", P("10.1038/422493a", "Hutchinson et al. 2003") + "; " + P("10.7717/peerj.17675", "Hutchinson and Pringle 2024")),
+ ("Nile crocodile", "heads of 322 wild ones", L("https://researchspace.ukzn.ac.za/handle/10413/13305", "Warner 2015, University of KwaZulu-Natal")),
+ ("Dolphins, manatee, hammerhead", "beat and width of the tail; why a hammerhead swims on its side", P("10.1242/jeb.201.20.2867", "Fish 1998") + "; " + P("10.1242/jeb.02790", "Kojeszewski and Fish 2007") + "; " + P("10.1038/ncomms12289", "Payne et al. 2016")),
+ ("Hummingbird, honey bee, pelican", "the stroke and the beat of the wing", P("10.1242/jeb.005686", "Tobalske et al. 2007") + "; " + P("10.1073/pnas.0506590102", "Altshuler et al. 2005") + "; " + P("10.1242/jeb.135.1.431", "Hainsworth 1988")),
+ ("Any four-legged animal", "its weight from two bones", P("10.1186/1741-7007-10-60", "Campione and Evans 2012")),
+]
+studies = "".join(f'<tr><td><b>{a}</b></td><td>{b[0].upper() + b[1:]}</td><td>{c}</td></tr>' for a, b, c in STUDIES)
 
 MUS = [("Head", "#e39a86", "masseter, temporalis, buccinator, zygomaticus, levator of the upper lip, levator of nose and lip, depressor of the lower lip"), ("Neck", "#d9776a", "splenius, sternocephalicus, brachiocephalicus, scalenus, trapezius (neck), serratus ventralis (neck)"), ("Trunk", "#c2453f", "longissimus dorsi, latissimus dorsi, trapezius, serratus ventralis (chest), external oblique, rectus abdominis"), ("Front leg", "#b3262c", "supraspinatus, infraspinatus, deltoid, pectoralis, deep pectoralis, long and lateral triceps, biceps brachii, brachialis, extensor carpi radialis, front digital extensor, ulnaris lateralis, flexor carpi radialis, front digital flexors"), ("Hind leg", "#8f1d2c", "gluteus medius, tensor fasciae latae, biceps femoris, semitendinosus, semimembranosus, gracilis, sartorius, quadriceps, gastrocnemius, long digital extensor, deep digital flexor")]
 assert sum(m.count(",") + 1 for _, _, m in MUS) + 1 == 44  # "long and lateral triceps" are two
@@ -103,8 +140,8 @@ REFS = [
  "Kaminski, Waller, Diogo et al. 2019. " + D("10.1073/pnas.1820653116", "Evolution of facial muscle anatomy in dogs") + ". PNAS.",
  "Cunningham, Shankar, vonHoldt et al. 2024. " + D("10.1098/rsos.241046", "Coyotes can do ‘puppy dog eyes’ too: comparing interspecific variation in Canis facial expression muscles") + ". Royal Society Open Science.",
  "Lavoie, Renard, Larivière 2019. " + D("10.1093/mspecies/sez019", "Lynx canadensis (Carnivora: Felidae)") + NR + ". Mammalian Species.",
- 'Yukon Government. <a href="https://emrlibrary.gov.yk.ca/environment/lynx-harvest-study-1988-89-progress-report.pdf">Lynx harvest study, 1988 to 89 progress report</a>. Body measures and weights of Canada lynx.',
- 'Alaska Fur ID 2009. <a href="https://alaskafurid.wordpress.com/2009/11/02/lynx/">Lynx</a>. Hair lengths.',
+ 'Slough, Ward 1990. Yukon Department of Renewable Resources. <a href="https://emrlibrary.gov.yk.ca/emrlibrary/environment/lynx-harvest-study-1988-89-progress-report.pdf">Lynx harvest study, 1988 to 89 progress report</a>. Body measures and weights of Canada lynx.',
+ 'Carrlee 2009. Alaska Fur ID Project. <a href="https://alaskafurid.wordpress.com/2009/11/02/lynx/">Lynx</a>. Hair lengths.',
  'Alaska Department of Fish and Game. <a href="https://adfg.alaska.gov/static/education/educators/pdfs/furs_of_alaska_mammals_teachers_guide.pdf">Furs of Alaska Mammals, teacher’s guide</a>. Hair lengths.',
  'The Virtual Museum of Life, BioScripts and Universidad de Sevilla 2013. <a href="http://thevirtualmuseumoflife.com/lynx">Skeleton of the Iberian lynx</a>. Bone lengths. Linked only, all rights theirs.',
 ]
@@ -142,7 +179,7 @@ UI = r'''
 }
 '''
 body = (H / "body.html").read_text()
-PIECES = dict(weights=weights, steps=steps, sources=sources, muscles=muscles, wolves=wolves, checks=checks, refs=refs, fur=fur(), wolfpaper=WOLFPAPER)
+PIECES = dict(weights=weights, steps=steps, sources=sources, thanks=thanks, studies=studies, muscles=muscles, wolves=wolves, checks=checks, refs=refs, fur=fur(), wolfpaper=WOLFPAPER)
 page = body
 for k, x in PIECES.items():
     assert "{{" + k + "}}" in page, k

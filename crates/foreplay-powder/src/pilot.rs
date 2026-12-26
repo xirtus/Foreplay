@@ -145,6 +145,10 @@ impl Pilot {
             // Out of the rhythm for something in the way: it starts anew from there.
             (self.side, self.phase) = (turn.signum(), 0.0);
         }
+        // Stuck or nearly so: straight on, with both poles.
+        if speed < 1.6 {
+            return Wish { turn: turn * 0.5, shove: 1.0, ..Wish::default() };
+        }
         Wish { turn, brake, ..Wish::default() }
     }
 }
@@ -190,6 +194,30 @@ mod tests {
         assert!(close > 0.45, "into a tree: {close}");
         assert!(sum / n < 10.5 && top < 13.0, "too fast: {} {top}", sum / n);
         assert!(off < 6.0 && turns >= 8, "{off} {turns}");
+    }
+
+    /// Fallen straight into deep snow, with the rim of their own hole all round: they tread it down, push off
+    /// with both poles and ski on.
+    #[test]
+    fn nobody_stays_in_a_hole() {
+        let m = crate::slope::Slope::new(28.0, 2.6, 70.0);
+        let line: Vec<Vec3> = (0..30).map(|i| Vec3::new(0.0, 0.0, 2.0 * i as f32)).collect();
+        for drop in [3.0, 9.0] {
+            let mut pilot = Pilot::new(line.clone(), 8.5, 2.4);
+            let mut cover = Cover::new(0.05);
+            let mut s = Skier::new(&m, &cover, 0.0, 0.0, 0.0).with(Build::default(), Skis::POWDER);
+            s.at.y += drop;
+            s.velocity = Vec3::ZERO;
+            let (mut t, mut deep) = (0.0f32, 0.0f32);
+            while s.at.z < 20.0 && t < 40.0 {
+                let w = pilot.step(1.0 / 60.0, &s);
+                s.step(1.0 / 60.0, &w, &m, &mut cover);
+                t += 1.0 / 60.0;
+                deep = deep.max(s.sunk);
+            }
+            println!("from {drop} m up {deep:.1} m deep, and 20 m on after {t:.1} s at {:.1} m/s", s.speed());
+            assert!(deep > 0.8 && t < 30.0, "{deep} {t} at {:?}", s.at);
+        }
     }
 
     /// Four on one line through the forest, the quickest last: nobody touches anybody.

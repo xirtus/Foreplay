@@ -44,6 +44,7 @@ pub mod townlife;
 pub mod rooftile;
 pub mod greek;
 pub mod scene;
+pub mod sea_door;
 pub mod sea_life;
 pub mod sea_plants;
 pub mod settings;
