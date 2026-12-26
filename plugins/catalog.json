@@ -121,7 +121,7 @@
     "id": "armory",
     "name": "Armory",
     "category": "gameplay",
-    "summary": "Weapons grown from code, part by part, of our own design: carbine with a see-through reflex sight, pistol, pump shotgun, marksman rifle with a hollow scope, coil gun, seven blades and poles, and gloved hands for a first-person view. Each gun comes with its muzzle, sight, ejection port and left-hand point, all in one grip frame. Fernbank's player and raiders carry them, and in first person the player's own arms hold them.",
+    "summary": "Weapons grown from code, part by part, of our own design: carbine with a see-through reflex sight, pistol, pump shotgun, marksman rifle with a hollow scope, coil gun, seven blades and poles, gloved hands for a first-person view, and a hunting drone with four ducted rotors, an eye and a gun. Each gun comes with its muzzle, sight, ejection port and left-hand point, all in one grip frame. Fernbank's player and raiders carry them, and in first person the player's own arms hold them.",
     "status": "shipping",
     "crate": "foreplay-armory",
     "paths": [
@@ -132,7 +132,9 @@
       "gun",
       "blade",
       "colour",
-      "hands"
+      "hands",
+      "drone",
+      "rotor"
     ],
     "used_by": [
       "crates/foreplay-showcase"
@@ -151,7 +153,7 @@
       "crates/foreplay-armory/README.md"
     ],
     "repo": "",
-    "notes": "Pictures in seconds without a graphics card: cargo run --release -p foreplay-riviera --example coastshot -- OUT.png --what guns (or blades, hands)."
+    "notes": "Pictures in seconds without a graphics card: cargo run --release -p foreplay-riviera --example coastshot -- OUT.png --what guns (or blades, hands, drone)."
   },
   {
     "id": "athenaion-level",
@@ -1291,18 +1293,22 @@
     "id": "foreplay-snow",
     "name": "Snow you can dig, pack, throw and build with",
     "category": "physics",
-    "summary": "Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body.",
+    "summary": "Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body. A program can hand in finished people (play::folk::Cast): then Instinct moves the rivals of the snowball fight, and the walker seen from outside, through the same snow.",
     "status": "experimental",
     "crate": "foreplay-snow",
     "paths": [
       "crates/foreplay-snow",
-      "scripts/snow"
+      "scripts/snow",
+      "crates/foreplay-showcase/src/play/snow_cast.rs",
+      "crates/foreplay-showcase/src/bin/snowfight.rs"
     ],
     "entry": [
       "Snow",
       "Detail",
       "Play",
-      "cover::Cover"
+      "cover::Cover",
+      "play::folk::Cast",
+      "window::run"
     ],
     "used_by": [],
     "controls": {
@@ -1313,7 +1319,8 @@
       "Right mouse / R": "dig a handful"
     },
     "depends": [
-      "avatar-locomotion"
+      "avatar-locomotion",
+      "learned-motion"
     ],
     "tags": [
       "sandbox",
@@ -1325,7 +1332,7 @@
       "crates/foreplay-snow/README.md"
     ],
     "repo": "",
-    "notes": "Run: cargo run --release -p foreplay-snow --features app --bin snowfield (--bench, --shots DIR, --watch DIST,DEG). scripts/snow/fetch_body.sh fetches Meta's MHR mean body (Apache-2.0, sha-pinned, never committed) for the walker's human shape. cover::Cover is the same snow over a whole mountain, kept only where somebody has been (skis, boots). A sand version is planned for sandcastles."
+    "notes": "Run: cargo run --release -p foreplay-snow --features app --bin snowfield (--bench, --shots DIR, --watch DIST,DEG, --film FROM,TO), or with finished people: cargo run --release -p foreplay-showcase --features snowfield --bin snowfight. scripts/snow/fetch_body.sh fetches Meta's MHR mean body (Apache-2.0, sha-pinned, never committed) for the walker's human shape. cover::Cover is the same snow over a whole mountain, kept only where somebody has been (skis, boots). A sand version is planned for sandcastles."
   },
   {
     "id": "foreplay-soil",
@@ -2041,7 +2048,7 @@
     "id": "learned-motion",
     "name": "Instinct (procedural animation)",
     "category": "character",
-    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading, paddling a surfboard), climbing onto a surfboard and popping up on it (surf::climb_on, surf::pop_up), feet that meet the real ground (reflex::Reflex: over kerbs and along slopes when somebody looks, a real trip, scuff or missed step when they don't, by attention and tiredness, one Startle for body and face), real falls onto hands and knees and getting up again (fall::Fall), a body on skis (ski::Downhill), a body thrown about by weight, joint limits and muscles with ski bindings that let go (tumble::Tumble; the caller says what the ground bears), getting up out of snow with skis on (rise::Rise), moods in the walk (mood::Carriage: sad and happy as measured on people), one chooser for which kind of movement a body is in and when it may change (choice::Chooser), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), talking faces learned from filmed people (speech::Talk: from words or from a recorded voice, tongue included) with seven feelings learned from actors (feeling::Mood), shown by each person in their own way (feeling::Manner) and followed by a glance and a sheepish smile or a scowl after a stumble (feeling::Heart::caught), animals by the same door and with movements of their own (animal::Animal; dolphins, whales, sharks and bony fish so far: animal::water), using things (using::Knack: a thing says where to stand, sit, hold and drink from, and any body does it without a clip; knacks has a drinking fountain, a bar and a smoke break), basketball with a real ball (hoops::Hooper: dribble, shoot, fetch; ball::Ball, ball::Hoop), couples who dance to the beat of the music (dance::Dance: waltz, Viennese waltz, foxtrot, quickstep, tango, rumba, cha-cha, jive, and salsa as measured on a real couple; beat::Beat is the music clock), making music from any notes (music::Musician: piano, guitar and drums, every fingertip and stick where the note is), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading, paddling a surfboard), climbing onto a surfboard and popping up on it (surf::climb_on, surf::pop_up), feet that meet the real ground (reflex::Reflex: over kerbs and along slopes when somebody looks, a real trip, scuff or missed step when they don't, by attention and tiredness, one Startle for body and face), real falls onto hands and knees and getting up again (fall::Fall), a body on skis (ski::Downhill), a body thrown about by weight, joint limits and muscles with ski bindings that let go (tumble::Tumble; the caller says what the ground bears), getting up out of snow with skis on (rise::Rise), walking through snow of any depth (wade::Wader: each foot sinks until the snow holds and is pulled out of its own hole), a snowball fight (snowball::Thrower: scoop, press, throw, duck, hide, be hit) and rolling, lifting, carrying and setting down the balls of a snowman or blocks, moods in the walk (mood::Carriage: sad and happy as measured on people), one chooser for which kind of movement a body is in and when it may change (choice::Chooser), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), talking faces learned from filmed people (speech::Talk: from words or from a recorded voice, tongue included) with seven feelings learned from actors (feeling::Mood), shown by each person in their own way (feeling::Manner) and followed by a glance and a sheepish smile or a scowl after a stumble (feeling::Heart::caught), animals by the same door and with movements of their own (animal::Animal; dolphins, whales, sharks and bony fish so far: animal::water), using things (using::Knack: a thing says where to stand, sit, hold and drink from, and any body does it without a clip; knacks has a drinking fountain, a bar and a smoke break), basketball with a real ball (hoops::Hooper: dribble, shoot, fetch; ball::Ball, ball::Hoop), couples who dance to the beat of the music (dance::Dance: waltz, Viennese waltz, foxtrot, quickstep, tango, rumba, cha-cha, jive, and salsa as measured on a real couple; beat::Beat is the music clock), making music from any notes (music::Musician: piano, guitar and drums, every fingertip and stick where the note is), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -2070,6 +2077,9 @@
       "flight::Flight",
       "tumble::Tumble",
       "rise::Rise",
+      "wade::Wader",
+      "snowball::Thrower",
+      "snowball::Tool",
       "reflex::Reflex",
       "mood::Carriage",
       "choice::Chooser",
@@ -3218,7 +3228,7 @@
     "id": "riviera",
     "name": "Riviera harbour set",
     "category": "world",
-    "summary": "The Mediterranean harbour set of Fernbank Island, grown piece by piece with Polymour's kits and placed from Bouquet's shelf: carved stone fountains with dolphins or a leafy column, shell bowls, tile floors and falling water; houses, churches, windmills, lighthouse and walls; boats from a rowing boat to a motor yacht, jetties, a boathouse, a stone quay in bays that bend along any shore, squares and stepped lanes, a surf hut, a watchtower and beach things; harbour buoys; and the glass rings, frames, benches, collars and pillars of a glass tunnel under the sea, with round halls and domes all of glass where tunnels meet, with a roofed stair and a passage down to it from the beach. Includes a baker that turns any building model into one mesh with the light its corners lose, and a processor-only preview. A level names a role, and a data file names the builder and its settings.",
+    "summary": "The Mediterranean harbour set of Fernbank Island, grown piece by piece with Polymour's kits and placed from Bouquet's shelf: carved stone fountains with dolphins or a leafy column, shell bowls, tile floors and falling water; clay pots, oil jars and window troughs; houses, churches, windmills, lighthouse and walls; boats from a rowing boat to a motor yacht, jetties, a boathouse, a stone quay in bays that bend along any shore, squares and stepped lanes, a surf hut, a watchtower and beach things; harbour buoys; and the glass rings, frames, benches, collars and pillars of a glass tunnel under the sea, with round halls and domes all of glass where tunnels meet, with a roofed stair and a passage down to it from the beach. Includes a baker that turns any building model into one mesh with the light its corners lose, and a processor-only preview. A level names a role, and a data file names the builder and its settings.",
     "status": "shipping",
     "crate": "foreplay-riviera",
     "paths": [

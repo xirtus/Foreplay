@@ -19,6 +19,7 @@ use crate::trees::{Steps, grow_one, split};
 use crate::vegetation::{bark, tube};
 use bevy_math::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use foreplay_core::{expand_nanite_assemblies, AssemblyExpansionConfig, AssemblyScatterPlacement, AssemblyTransform, NaniteAssemblyCatalog, NaniteAssemblyPart, NaniteAssemblyPrefab, PcgPoint};
+use foreplay_riviera::pot::{made, open, Pot};
 use std::f32::consts::PI;
 
 /// Kinds of scatter anchor the house builder emits. Local frame of an anchor:
@@ -101,42 +102,41 @@ mod g {
     pub const SUCCULENT: u32 = 15;
     pub const CANOPY: u32 = 16;
     pub const VINE: u32 = 17;
+    pub const POT_BELLY: u32 = 18;
+    pub const JAR: u32 = 19;
 }
 
-const PROTOS: [&str; 18] = [
-    "pot_small", "pot_large", "geranium", "herb", "agave", "window_box", "box_flowers", "bougainvillea", "ivy", "wall_weeds", "grass_tuft", "ac_unit", "lemon_tree", "olive_tree", "trailing_geranium", "succulent", "pergola_canopy", "vine_canopy",
+const PROTOS: [&str; 20] = [
+    "pot_small", "pot_large", "geranium", "herb", "agave", "window_box", "box_flowers", "bougainvillea", "ivy", "wall_weeds", "grass_tuft", "ac_unit", "lemon_tree", "olive_tree", "trailing_geranium", "succulent", "pergola_canopy", "vine_canopy", "pot_belly", "oil_jar",
 ];
 
 fn p(m: u32, rgb: [f32; 3]) -> Paint {
     Paint::new(m, rgb)
 }
 
-/// Terracotta pot: tapered body, rolled rim, soil. Origin at the foot.
-fn pot(r_foot: f32, r_top: f32, h: f32) -> Mesh {
-    let mut m = Mesh::new();
-    let clay = p(mat::TERRACOTTA, [0.78, 0.40, 0.24]).ao(0.85);
-    m.cylinder(Mat4::IDENTITY, r_foot, r_top, h, 10, false, &clay);
-    m.cylinder(Mat4::from_translation(Vec3::Y * (h - 0.05 * h.max(0.4))), r_top + 0.012, r_top + 0.02, 0.06 * h.max(0.4) + 0.02, 10, false, &clay.ao(1.0));
-    let soil = p(mat::CONCRETE, [0.20, 0.15, 0.11]).ao(0.5);
-    m.cylinder(Mat4::from_translation(Vec3::Y * (h * 0.9)), r_top - 0.01, r_top - 0.01, 0.01, 10, true, &soil);
-    m
+/// A clay pot of the riviera set with its earth, foot at the origin, finer from near.
+fn pot(what: Pot, seed: u64) -> Steps {
+    let clay = p(mat::TERRACOTTA, [0.78, 0.40, 0.24]);
+    let soil = p(mat::CONCRETE, [0.115, 0.080, 0.055]);
+    // the jar is empty and dark inside
+    let soil = if what == Pot::Jar { p(mat::CONCRETE, [0.02, 0.017, 0.015]) } else { soil };
+    let far = if matches!(what, Pot::Garland | Pot::Jar) { [0.0, 11.0, 45.0] } else { [0.0, 6.0, 26.0] };
+    far.into_iter()
+        .enumerate()
+        .map(|(step, from)| {
+            let (body, earth) = made(what, step, seed);
+            let mut m = Mesh::new();
+            for (part, paint, dark) in [(body, clay, 1.0), (earth, soil, 0.8)] {
+                let first = m.vertices.len() as u32;
+                for v in &part.vertices {
+                    m.vertex(v.pos.into(), v.normal.into(), v.uv.into(), &paint.ao(dark * open(what, v.pos, v.normal)));
+                }
+                m.indices.extend(part.indices.iter().map(|i| i + first));
+            }
+            (from, m)
+        })
+        .collect()
 }
-
-/// Window box: a 1 m long terracotta trough (scaled along X to the window).
-fn window_box() -> Mesh {
-    let mut m = Mesh::new();
-    let clay = p(mat::TERRACOTTA, [0.74, 0.38, 0.22]);
-    m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.09, 0.11)), Vec3::new(0.5, 0.09, 0.1), &clay.ao(0.9));
-    m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.175, 0.11)), Vec3::new(0.51, 0.015, 0.11), &clay);
-    m
-}
-
-
-
-
-
-
-
 
 /// Air-conditioning outdoor unit on wall brackets with a condensate pipe.
 fn ac_unit() -> Mesh {
@@ -177,12 +177,12 @@ fn ac_unit() -> Mesh {
 fn proto_steps(k: u32) -> (Steps, bool) {
     let one = |m: Mesh| vec![(0.0, m)];
     match k {
-        g::POT_SMALL => (one(pot(0.1, 0.15, 0.24)), true),
-        g::POT_LARGE => (one(pot(0.2, 0.3, 0.5)), true),
+        g::POT_SMALL => (pot(Pot::Flower, 7120), true),
+        g::POT_LARGE => (pot(Pot::Garland, 7121), true),
         g::GERANIUM => (town_plants::geranium(7101), true),
         g::HERB => (town_plants::herb(7102), false),
         g::AGAVE => (town_plants::agave(7103), true),
-        g::WINDOW_BOX => (one(window_box()), true),
+        g::WINDOW_BOX => (pot(Pot::Trough, 7122), true),
         g::BOX_FLOWERS => (town_plants::box_flowers(7104), true),
         g::BOUGAIN_DRAPE => (town_plants::bougain_drape(7105), true),
         g::WEEDS => (grow_one("town_weeds"), false),
@@ -192,6 +192,8 @@ fn proto_steps(k: u32) -> (Steps, bool) {
         g::OLIVE => (grow_one("town_olive"), true),
         g::TRAILING => (town_plants::trailing(7111), true),
         g::CANOPY => (town_plants::pergola_canopy(7113), true),
+        g::POT_BELLY => (pot(Pot::Belly, 7123), true),
+        g::JAR => (pot(Pot::Jar, 7124), true),
         g::VINE => (town_plants::vine_canopy(7114), true),
         _ => (town_plants::succulent(7112), true),
     }
@@ -231,11 +233,12 @@ pub fn catalog() -> NaniteAssemblyCatalog {
     let j = [0.85, 1.15];
     // potted plants (origin at the pot foot)
     c.register(prefab("pot_geranium", 90.0, vec![leaf("pot", g::POT_SMALL, tr(0.0, 0.0, 0.0, 0.0, 1.0), 0.0, 1.0, PI, j), leaf("plant", g::GERANIUM, tr(0.0, 0.2, 0.0, 0.0, 1.0), 0.0, 1.0, PI, j)]));
-    c.register(prefab("pot_herb", 70.0, vec![leaf("pot", g::POT_SMALL, tr(0.0, 0.0, 0.0, 0.0, 0.9), 0.0, 1.0, PI, j), leaf("plant", g::HERB, tr(0.0, 0.19, 0.0, 0.0, 1.0), 0.0, 1.0, PI, j)]));
+    c.register(prefab("pot_herb", 70.0, vec![leaf("pot", g::POT_BELLY, tr(0.0, 0.0, 0.0, 0.0, 0.9), 0.0, 1.0, PI, j), leaf("plant", g::HERB, tr(0.0, 0.19, 0.0, 0.0, 1.0), 0.0, 1.0, PI, j)]));
     c.register(prefab("pot_agave", 110.0, vec![leaf("pot", g::POT_LARGE, tr(0.0, 0.0, 0.0, 0.0, 0.75), 0.0, 1.0, PI, j), leaf("plant", g::AGAVE, tr(0.0, 0.33, 0.0, 0.0, 1.0), 0.0, 1.0, PI, j)]));
     c.register(prefab("pot_trailing", 80.0, vec![leaf("pot", g::POT_SMALL, tr(0.0, 0.0, 0.0, 0.0, 1.1), 0.0, 1.0, PI, j), leaf("plant", g::TRAILING, tr(0.0, 0.26, 0.0, 0.0, 1.0), 0.0, 1.0, PI, j)]));
-    c.register(prefab("pot_succulent", 50.0, vec![leaf("pot", g::POT_SMALL, tr(0.0, 0.0, 0.0, 0.0, 0.7), 0.0, 1.0, PI, j), leaf("plant", g::SUCCULENT, tr(0.0, 0.15, 0.0, 0.0, 1.0), 0.0, 1.0, PI, j)]));
+    c.register(prefab("pot_succulent", 50.0, vec![leaf("pot", g::POT_BELLY, tr(0.0, 0.0, 0.0, 0.0, 0.7), 0.0, 1.0, PI, j), leaf("plant", g::SUCCULENT, tr(0.0, 0.15, 0.0, 0.0, 1.0), 0.0, 1.0, PI, j)]));
     c.register(prefab("pot_lemon", 220.0, vec![leaf("pot", g::POT_LARGE, tr(0.0, 0.0, 0.0, 0.0, 1.25), 0.0, 1.0, PI, [0.95, 1.05]), leaf("tree", g::LEMON, tr(0.0, 0.58, 0.0, 0.0, 0.8), 0.0, 1.0, PI, [0.85, 1.1])]));
+    c.register(prefab("oil_jar", 140.0, vec![leaf("jar", g::JAR, tr(0.0, 0.0, 0.0, 0.0, 1.0), 0.0, 1.0, PI, j)]));
     // window box: trough scaled to the window by the anchor, flowers in it
     c.register(prefab("window_box", 90.0, vec![leaf("box", g::WINDOW_BOX, tr(0.0, 0.0, 0.0, 0.0, 1.0), 0.0, 1.0, 0.0, [1.0, 1.0]), leaf("flowers", g::BOX_FLOWERS, tr(0.0, 0.0, 0.0, 0.0, 1.0), 0.0, 1.0, 0.0, [0.95, 1.08])]));
     // door step: a cluster of pots on both sides of the door (x = +-1 at the jambs)
@@ -246,6 +249,7 @@ pub fn catalog() -> NaniteAssemblyCatalog {
             sub("l1", "pot_geranium", tr(-0.95, 0.0, 0.25, 0.0, 1.0), 0.85, PI),
             sub("l2", "pot_agave", tr(-1.35, 0.0, 0.35, 0.0, 1.0), 0.45, PI),
             sub("l3", "pot_herb", tr(-0.75, 0.0, 0.5, 0.0, 1.0), 0.5, PI),
+            sub("l4", "oil_jar", tr(-1.75, 0.0, 0.3, 0.0, 1.0), 0.16, PI),
             sub("r1", "pot_trailing", tr(0.95, 0.0, 0.25, 0.0, 1.0), 0.6, PI),
             sub("r2", "pot_lemon", tr(1.4, 0.0, 0.45, 0.0, 1.0), 0.3, PI),
             sub("r3", "pot_succulent", tr(0.72, 0.0, 0.45, 0.0, 1.0), 0.5, PI),

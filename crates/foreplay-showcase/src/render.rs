@@ -1092,18 +1092,19 @@ impl Renderer {
         crate::load_log::note("[render] device open");
         // ---- textures
         let hdims = (lay.height.nx as u32, lay.height.nz as u32);
+        let over_water = lay.over_water();
         // ground cover for the per-blade grass (and the terrain / far cards that blend with it)
-        let grass_field = (std::env::var("GRASS_OFF").is_err()).then(|| crate::grassfield::GrassField::build(lay, &scene.content.opaque));
-        let height_cover: Vec<[u32; 2]> = lay.height.data.iter().enumerate().map(|(k, h)| [h.to_bits(), grass_field.as_ref().map_or(0, |f| f.cover[k])]).collect();
+        let grass_field = (std::env::var("GRASS_OFF").is_err()).then(|| crate::grassfield::GrassField::build(lay, &scene.content.opaque, &over_water));
+        let height_cover: Vec<[u32; 4]> = lay.height.data.iter().enumerate().map(|(k, h)| [h.to_bits(), grass_field.as_ref().map_or(0, |f| f.cover[k]), over_water[k].to_bits(), 0]).collect();
         let height_tex = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
-                label: Some("height + ground cover"),
+                label: Some("height + ground cover + height over inland water"),
                 size: wgpu::Extent3d { width: hdims.0, height: hdims.1, depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rg32Uint,
+                format: wgpu::TextureFormat::Rgba32Uint,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },

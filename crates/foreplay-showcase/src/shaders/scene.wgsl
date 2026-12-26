@@ -509,6 +509,21 @@ fn bare_earth(p: vec3f, n: vec3f, px: f32, stony: f32) -> GS {
     return o;
 }
 
+// What a river leaves on its bank: hand-sized stones in the earth, thick where the water is quick.
+fn shingle(p: vec3f, px: f32, under: GS, share: f32) -> GS {
+    let q = p.xz;
+    let e = max(px, 0.003);
+    let b = gravel_bed(q, px, 0.085, share, 0.45, under.alb, 11u);
+    let bx = gravel_bed(q + vec2f(e, 0.0), px, 0.085, share, 0.45, under.alb, 11u);
+    let bz = gravel_bed(q + vec2f(0.0, e), px, 0.085, share, 0.45, under.alb, 11u);
+    var o = under;
+    o.alb = b.c;
+    o.dn = under.dn * 0.5 + vec3f(b.h - bx.h, 0.0, b.h - bz.h) / e;
+    o.rough = b.rough;
+    o.h = clamp(0.6 + b.h * 14.0, 0.25, 1.0);
+    return o;
+}
+
 // foreplay-soil's surface as a layer of this terrain (its normal as a tilt from `n`).
 fn own_soil(s: SoilSurface, n: vec3f) -> GS {
     var o: GS;
@@ -579,7 +594,10 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
     } else {
         // land: textured lawn / forest litter / dirt / sand with macro tone,
         // height-blended transitions and detail normals that fade with distance
-        let beach = (1.0 - smoothstep(1.4, 3.2, p.y + (macro2 - 0.5) * 0.8)) * (1.0 - smoothstep(0.25, 0.45, slope));
+        var beach = (1.0 - smoothstep(1.4, 3.2, p.y + (macro2 - 0.5) * 0.8)) * (1.0 - smoothstep(0.25, 0.45, slope));
+        let over = over_water(xz);
+        // the bed of a river that is still well over the sea is no beach, however deep it is
+        if (over < 20.0) { beach *= 1.0 - smoothstep(0.7, 2.2, p.y - over); }
         // damp sand: how far up the water has crept is never one level
         let creep = (vnoise(xz * 0.22 + 5.0) - 0.5) * 0.34 + (vnoise(xz * 1.3) - 0.5) * 0.10;
         let wet = 1.0 - smoothstep(0.30, 0.95, p.y + creep);
@@ -656,6 +674,29 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
             albedo = mix(albedo, dirt_c, wd2);
             gm = gs_mix(gm, fd, wd2);
         }
+        // the banks of lake, pool and river: bare earth and washed stones up to where the grass can
+        // hold, soaked and dark at the water, silt under it
+        var bank = 0.0;
+        var soak = 0.0;
+        if (over < 3.0) {
+            let ragged = over + (fbm2(xz * 0.35 + 9.0, 2) - 0.5) * 0.7 + (vnoise(xz * 2.3) - 0.5) * 0.22;
+            bank = 1.0 - smoothstep(0.55, 0.85, ragged);
+            soak = 1.0 - smoothstep(0.03, 0.34, over + (vnoise(xz * 1.1 + 4.0) - 0.5) * 0.22);
+            var own = gm;
+            own.alb = dirt_c;
+            // stones lie where the current is quick enough to take the earth away
+            let washed = smoothstep(0.30, 0.55, fbm2(xz * 0.11 + 31.0, 2));
+            let share = mix(0.30, 0.95, washed) * (1.0 - 0.5 * smoothstep(0.35, 0.95, over));
+            own.alb = mix(own.alb * vec3f(0.80, 0.84, 0.86), vec3f(0.25, 0.235, 0.21), share * 0.75) * (0.85 + 0.3 * micro);
+            if (soil_near > 0.0) {
+                let near = shingle(p, soil_px, bare_earth(p, n, soil_px, 0.5 + 0.4 * washed), share);
+                own = gs_mix(own, near, soil_near);
+            }
+            let silt = smoothstep(0.0, -0.8, over);
+            own.alb = mix(own.alb, own.alb * vec3f(0.78, 0.86, 0.62), silt);
+            gm = gs_mix(gm, own, bank);
+            albedo = mix(albedo, own.alb, bank);
+        }
         // sand
         var bb = 0.0;
         if (beach > 0.01 && open) {
@@ -675,10 +716,14 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         let soaked = smoothstep(0.72, 1.0, wet) * bb;
         rough = mix(rough, 0.35, soaked);
         spec = mix(spec, 0.6, soaked);
+        albedo *= mix(vec3f(1.0), vec3f(0.50, 0.47, 0.44), soak * (1.0 - bb));
+        let film = smoothstep(0.55, 1.0, soak) * (1.0 - bb);
+        rough = mix(rough, 0.28, film);
+        spec = mix(spec, 0.6, film);
         // a sward is a volume of blades, not a sheet: bend the shading normal
         // toward the viewer and the sky (kills the grazing Fresnel sheen of a
         // smooth surface; blades on a shaded bank still see the sky dome)
-        let veg = (1.0 - bb * wet) * (1.0 - rocky);
+        let veg = (1.0 - bb * wet) * (1.0 - rocky) * (1.0 - bank);
         nn = normalize(nn + normalize(v + vec3f(0.0, 1.0, 0.0)) * 0.3 * veg);
         // cliff rock: the photoscan rock surface on rocky slopes
         if (rocky > 0.02) {

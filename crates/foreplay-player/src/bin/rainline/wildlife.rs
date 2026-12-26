@@ -2433,6 +2433,13 @@ fn skinned(body: &Body, first: u32) -> Pelt {
     });
     let (skin, fur) = body.indices.split_at(bare);
     let (mut indices, thin) = whiskers(body, skin);
+    // The shader keeps these from getting thinner than a pixel.
+    for &i in &thin {
+        let v = &mut vertices[i as usize];
+        if v.surface == COAT && v.uv[0] < 2.0 && v.uv[1] >= 0.0 {
+            v.uv[0] += 3.0;
+        }
+    }
     let bare = indices.len() as u32;
     let locks = fur.len() / LOCK;
     // A step that shares no divisor with their number meets every one.

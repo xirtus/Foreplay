@@ -3,6 +3,7 @@
 
 use crate::coat::{noise, smooth};
 use crate::flesh::{Body, Vertex};
+use crate::plan::bone;
 use bevy_math::{Quat, Vec3};
 
 fn chance(k: u32) -> f32 {
@@ -37,19 +38,35 @@ pub const ACROSS: [f32; 7] = [-1.0, 1.0, -1.0, 1.0, -1.0, 1.0, 0.0];
 /// Draws the single hairs of a lock (`fur_lock`). Matsynth's `pile_glance` lights them well.
 pub const FUR_WGSL: &str = include_str!("../shaders/fur.wgsl");
 
+/// Whether a place hangs on a leg from the forearm or the shin down.
+fn below_knee(v: &Vertex) -> bool {
+    // Five bones to a front leg, from the shoulder blade, and four to a hind one.
+    match usize::from(v.bones[0]).checked_sub(bone::LEGS) {
+        Some(b @ 0..10) => b % 5 >= 2,
+        Some(b @ 10..18) => (b - 10) % 4 >= 1,
+        _ => false,
+    }
+}
+
 impl Body {
     /// The same animal with about `locks` locks of hair standing off its skin,
     /// long where its coat is long. They add five triangles and seven vertices
     /// each, and nothing to do for whoever draws them: draw both sides.
     #[must_use]
     pub fn furred(&self, locks: usize) -> Self {
-        self.furred_in(locks, 1.0)
+        self.fur(locks, 1.0, true)
     }
 
     /// The same with locks `wide` times as wide: slim ones, and more of them,
-    /// for a wet or a dense coat.
+    /// for a wet or a dense coat. For bodies that do not have the bones of
+    /// [`crate::plan::bone`] too, like an otter's or a monkey's.
     #[must_use]
     pub fn furred_in(&self, locks: usize, wide: f32) -> Self {
+        self.fur(locks, wide, false)
+    }
+
+    /// `wool` holds the hair off the lower legs of a [`crate::plan::Plan`].
+    fn fur(&self, locks: usize, wide: f32, wool: bool) -> Self {
         let mut out = self.clone();
         let long = |t: &[u32]| {
             t.iter()
@@ -84,7 +101,7 @@ impl Body {
             while due >= 1.0 {
                 due -= 1.0;
                 k += 1;
-                self.lock(&mut out, [t[0], t[1], t[2]], k, wide);
+                self.lock(&mut out, [t[0], t[1], t[2]], k, wide, wool);
             }
         }
         out.locks
@@ -92,7 +109,7 @@ impl Body {
         out
     }
 
-    fn lock(&self, out: &mut Self, t: [u32; 3], k: u32, wide: f32) {
+    fn lock(&self, out: &mut Self, t: [u32; 3], k: u32, wide: f32, wool: bool) {
         let luck = |i: u32| chance(k.wrapping_mul(8).wrapping_add(i));
         let (mut u, mut v) = (luck(0), luck(1));
         if u + v > 1.0 {
@@ -127,6 +144,10 @@ impl Body {
         let long = long * (0.75 + 0.65 * luck(5) + (even - 0.75 - 0.65 * luck(5)) * tufted);
         let close = (heart - root) - n * (heart - root).dot(n);
         let rise = 0.26 + 0.22 * deep * (1.0 - 0.6 * tufted) + (0.16 - 0.08 * tufted) * luck(6) + 0.10 * tufted * (fate - 0.5);
+        // On the lower legs the wool under it holds long hair off the thin
+        // limb: lying flat there, a lynx would walk on sticks.
+        let shin = (0..3).map(|j| if wool && below_knee(from[j]) { w[j] } else { 0.0 }).sum::<f32>();
+        let rise = rise + 0.34 * shin * tufted;
         let start = (way + n * rise).normalize();
         let wide = (0.0011 + (0.062 - 0.022 * tufted) * long) * wide;
         let turn = Quat::from_axis_angle(start, (luck(7) - 0.5) * 1.5);

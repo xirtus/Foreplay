@@ -31,7 +31,8 @@ struct Globals {
 }
 
 @group(0) @binding(0) var<uniform> g: Globals;
-// r = terrain height (f32 bits), g = packed ground cover (grassfield::Cover::pack)
+// r = terrain height (f32 bits), g = packed ground cover (grassfield::Cover::pack),
+// b = metres over the lake, pool or river beside it (f32 bits; 50 = none near)
 @group(0) @binding(1) var t_height: texture_2d<u32>;
 @group(0) @binding(2) var t_masks: texture_2d<f32>;
 @group(0) @binding(3) var t_atlas: texture_2d<f32>;
@@ -154,6 +155,17 @@ fn grass_cover(xz: vec2f) -> vec4f {
     let i = vec2i(floor(f));
     let t = fract(f);
     return mix(mix(cover_texel(i), cover_texel(i + vec2i(1, 0)), t.x), mix(cover_texel(i + vec2i(0, 1)), cover_texel(i + vec2i(1, 1)), t.x), t.y);
+}
+fn over_texel(i: vec2i) -> f32 {
+    let dims = vec2i(textureDimensions(t_height));
+    return bitcast<f32>(textureLoad(t_height, clamp(i, vec2i(0), dims - 1), 0).b);
+}
+// Metres over the inland water beside it.
+fn over_water(xz: vec2f) -> f32 {
+    let f = (xz + g.extent.xy) / g.extent.z;
+    let i = vec2i(floor(f));
+    let t = fract(f);
+    return mix(mix(over_texel(i), over_texel(i + vec2i(1, 0)), t.x), mix(over_texel(i + vec2i(0, 1)), over_texel(i + vec2i(1, 1)), t.x), t.y);
 }
 fn terrain_h(xz: vec2f) -> f32 {
     let f = (xz + g.extent.xy) / g.extent.z;

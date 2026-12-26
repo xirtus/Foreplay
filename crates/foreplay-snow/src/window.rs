@@ -11,6 +11,7 @@
 //! - `--weather 4,60`: before the scene, so many seconds at so many degrees (repeat it: a thaw, then a frost)
 //! - `--at 0,9,0`: start the scene there, turned so many degrees
 //! - `--film 100,220`: with `--shots`, save these frames instead, 30 for each second
+//!   (`--film 100,2200,60`: only every 60th of the scene's 60 a second, to look a long scene over)
 //! - `--beside 1,60,3.5`: with `--shots`, the camera goes along with rival 1 (3 is the walker), so many degrees from
 //!   where they face at first and so many metres away
 //! - `--sound FILE.wav`: with the fixed scene, write what it sounds like
@@ -49,6 +50,7 @@ struct Options {
     bench: bool,
     until: u32,
     film: Option<(u32, u32)>,
+    every: u32,
     beside: Option<(usize, f32, f32)>,
     watch: Option<(f32, f32)>,
     sound: Option<String>,
@@ -77,6 +79,7 @@ fn options() -> Result<Options, Failure> {
         bench: false,
         until: 690,
         film: None,
+        every: 2,
         beside: None,
         watch: None,
         sound: None,
@@ -110,7 +113,9 @@ fn options() -> Result<Options, Failure> {
             "--film" => {
                 let v = value()?;
                 let (a, b) = v.split_once(',').ok_or("--film wants its first and last frame")?;
+                let (b, every) = b.split_once(',').unwrap_or((b, "2"));
                 let (a, b) = (a.parse()?, b.parse()?);
+                o.every = every.parse::<u32>()?.max(1);
                 (o.film, o.until) = (Some((a, b)), b);
             }
             "--until" => o.until = value()?.parse()?,
@@ -437,7 +442,7 @@ fn scene(o: &Options, invite: Invite) -> Result<(), Failure> {
                 .is_none_or(|k| k.split(',').any(|k| name.starts_with(k)))
         };
         let shot: Option<(u32, String)> = if let Some((from, _)) = o.film {
-            (n >= from && (n - from).is_multiple_of(2)).then(|| (n, format!("film-{:04}", (n - from) / 2)))
+            (n >= from && (n - from).is_multiple_of(o.every)).then(|| (n, format!("film-{:04}", (n - from) / o.every)))
         } else if o.show.is_some() {
             snap.filter(|s| wanted(s)).map(|s| (n, s))
         } else {

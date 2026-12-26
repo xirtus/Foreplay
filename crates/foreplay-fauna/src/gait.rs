@@ -870,6 +870,16 @@ impl Walker {
         let any_up = self.feet.iter().any(|f| f.air.is_some());
         let mut free = !any_up;
         let (mut lags, way) = (0.0f32, flat(self.yaw, 0.0, 1.0));
+        // Turning on the spot, the forefeet would always come before the hind feet.
+        let ahead = [0.13, -0.05, 0.0, 0.0].map(|z| z * h * self.bow.min(1.2));
+        let off = [0, 1, 2, 3].map(|i| {
+            let home = self.plan.bones[self.plan.legs[i].foot].tail;
+            let p = flat(self.yaw, home.x, home.z + ahead[i]) + vec2(self.at.x, self.at.z);
+            vec3(p.x, ground(p), p.y).distance(self.feet[i].toe)
+        });
+        let furthest = off.into_iter().fold(0.0, f32::max);
+        // In a quick turn, with feet far off, its steps come quicker. (How much is a guess.)
+        let hastes = 1.0 + (furthest / (0.35 * h) - 1.0).clamp(0.0, 1.0) * (2.0 * turn.abs()).min(1.0);
         for i in 0..4 {
             let mut home = self.plan.bones[self.plan.legs[i].foot].tail;
             if i >= 2 && matches!(self.plan.skin.wild, Some(crate::wild_coat::Wild::Cat(_))) {
@@ -901,8 +911,7 @@ impl Walker {
                 vec3(p.x, ground(p), p.y)
             };
             let was = f.air;
-            let ahead = [0.13, -0.05, 0.0, 0.0][i] * h * self.bow.min(1.2);
-            let mut land = under(ahead, 0.0);
+            let mut land = under(ahead[i], 0.0);
             if moving {
                 f.air = (part >= duty).then(|| (part - duty) / (1.0 - duty));
                 // Slowing down, its stride can go back a little. Then the foot waits.
@@ -919,9 +928,9 @@ impl Walker {
                     lags = lags.max(gone - (part - 0.5 * duty) / rate * self.speed);
                 }
             } else if let Some(s) = f.air {
-                f.air = Some(s + dt / (0.37 * h.sqrt())).filter(|&s| s < 1.0);
-            } else if free && self.rest.down() == 0.0 && f.toe.distance(land) > 0.05 * h {
-                // Standing badly: put one foot right at a time.
+                f.air = Some(s + hastes * dt / (0.37 * h.sqrt())).filter(|&s| s < 1.0);
+            } else if free && self.rest.down() == 0.0 && off[i] >= furthest && off[i] > 0.05 * h {
+                // Standing badly: put one foot right at a time, the worst one first.
                 f.air = Some(0.0);
                 free = false;
             }

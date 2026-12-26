@@ -532,6 +532,32 @@ mod tests {
         assert!(hips.1 - hips.0 < 0.30 && air < 0.1, "thrown about: {hips:?}, {air} s of air");
     }
 
+    /// Rollers too high for their legs throw them off, and both arms fly up over the shoulders and are back within
+    /// half a second, as on film.
+    #[test]
+    fn a_big_roller_throws_the_arms_up() {
+        let slope = Slope { rollers: Some([10.0, 90.0, 8.6, 0.72]), ..Slope::groomed(12.0) };
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), Skis::PISTE, &slope, &cover, (0.0, 0.0), 0.0);
+        r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 14.5;
+        let sk = r.body.build().sk.clone();
+        let j = |n: &str| sk.find(&[n]).expect("a joint");
+        let sides = ["Left", "Right"].map(|s| (j(&format!("{s}Arm")), j(&format!("{s}Hand"))));
+        let (mut high, mut long, mut quick, mut was, mut pain) = (-9.0f32, 0, 0.0f32, None, 0.0f32);
+        while r.skier.at.z < 80.0 {
+            r.step(DT, &Wish::default(), &slope, &mut cover);
+            let hands = sides.map(|(a, h)| (r.now.body.pos[h] - r.now.body.pos[a]).y);
+            pain = pain.max(r.body.strain(&r.now).0);
+            high = high.max(hands[0].min(hands[1]));
+            long += i32::from(hands[0] > 0.0);
+            if let Some(w) = was.replace(hands) {
+                quick = quick.max((hands[0] - w[0]).abs().max((hands[1] - w[1]).abs()) / DT);
+            }
+        }
+        println!("thrown: hands {high:.2} over the shoulders, {:.2} s up there, {quick:.1} m/s, hurts {pain:.2}", long as f32 * DT);
+        assert!(high > 0.1 && long > 5 && quick < 7.0 && pain < 1.3);
+    }
+
     /// However they lie, no joint leaps or hurts on the way back to skiing.
     #[test]
     fn many_falls_end_well() {
