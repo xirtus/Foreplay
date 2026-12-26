@@ -1023,10 +1023,31 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
             } else {
                 p
             };
+            let (p, depth) = if let Place::Slope(Slope { pipe: Some(pipe), .. }) = &run.slope { cut(pipe, p, depth) } else { (p, depth) };
             (p + Vec3::Y * (lies.height + skis::grain(p) * (1.0 - 0.7 * groomed)), v(rho / 1000.0, loose, depth))
         })
         .collect();
     s.painted(n, n, false, &grid, Stuff::Snow { groomed });
+}
+
+/// A halfpipe as its machine leaves it: smooth walls, blue lines sprayed across it and along its edge so that they can
+/// see it, crumbs and boot prints on the deck. Lines three metres apart are a guess by eye from a reference clip.
+fn cut(pipe: &foreplay_powder::slope::Pipe, p: Vec3, depth: f32) -> (Vec3, f32) {
+    let lip = pipe.flat + pipe.round * pipe.steep.sin();
+    let out = p.x.abs() - lip;
+    // Where the machine drove a little in and out.
+    let wave = 0.10 * (noise(v(p.z * 0.23, 3.0, p.x.signum())) - 0.5);
+    let down = pipe.at(lip) - pipe.at(p.x);
+    let deck = smooth(0.0, 0.25, out);
+    let line = (p.z + 0.25 * (noise(v(p.x * 0.35, 1.0, (p.z / 3.0).round())) - 0.5)) / 3.0;
+    let off = (line - line.round()).abs() * 3.0;
+    let across = (1.0 - smooth(0.03, 0.09, off)) * (0.35 + 0.65 * noise(v(p.x * 0.9, p.y * 0.9, p.z * 3.0))) * (1.0 - deck);
+    let along = (1.0 - smooth(0.18, 0.55 + 0.25 * noise(p * 1.7), down)) * (1.0 - smooth(0.0, 0.06, out)) * (0.55 + 0.45 * noise(p * v(2.0, 2.0, 0.8)));
+    let dye = (0.75 * across).max(0.9 * along);
+    let rough = deck * (0.12 * (noise(p * 0.9) - 0.4) + 0.09 * (noise(p * 3.7) - 0.5) + 0.05 * (noise(p * 11.0) - 0.5));
+    // Ripples from the drum, no higher than a finger is thick.
+    let ripple = 0.006 * (p.z * TAU / 0.35 + 2.0 * noise(p * 0.6)).sin() * (1.0 - deck);
+    (p + v(wave * smooth(0.4, 0.8, down / pipe.at(lip) * -1.0 + 1.0) * p.x.signum(), rough + ripple, 0.0), if dye > 0.02 { 50.0 + 950.0 * dye } else { depth.min(50.0) })
 }
 
 /// Half the width of a groomed run; its edge winds a little.
