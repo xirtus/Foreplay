@@ -106,6 +106,7 @@ impl Plan {
                         size,
                         up,
                         full,
+                        fork: None,
                     },
                 });
             };

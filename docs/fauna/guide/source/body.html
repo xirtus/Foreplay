@@ -1,0 +1,171 @@
+<header class="night"><div class="top">
+<div><h1>Fauna</h1>
+<p class="lede" style="margin-top:20px">How we grow an animal from its bones out: the research, the sources and the exact steps, so that anyone can do it again and get it right the first time.</p>
+<div class="dial"><label for="coat">Count the coat as flesh</label><b id="kg">12 kg</b>
+<input type="range" id="coat" min="0" max="100" value="0"><div class="scale"><i id="kg-bar"></i></div><i id="coat-says"></i></div>
+<p class="by">The animal side of Genny. Written 25 December 2026.</p></div>
+<div class="fig"><canvas id="lynx" aria-label="Our bare lynx as a grey clay model that can be turned"></canvas><svg id="lynx-marks" aria-hidden="true"></svg>
+<p class="cap">Our own bare lynx, standing on measured bones. Drag to turn it. <b>In progress:</b> this version still has faint rings on the legs and chest and a dent behind the whisker pad. The blue shell is its coat, as deep as it looks from outside.</p></div>
+</div></header>
+<nav aria-label="Sections"><div class="scroll"><a href="#what">What Fauna is</a><a href="#fault">The fault</a><a href="#manual">The manual</a><a href="#thanks">Free data we thank</a><a href="#sources">Sources</a><a href="#skulls">Skulls</a><a href="#names">Muscles</a><a href="#morphing">Morph</a><a href="#coat-how">Coat</a><a href="#face-how">Faces</a><a href="#rules">Shape rules</a><a href="#checks">Mistakes and checks</a><a href="#refs">References</a></div></nav>
+<main>
+
+<section id="what"><h2>One plan of the body, many animals</h2>
+<p class="lede">Fauna grows animals from measurements. It has no bought models and no recorded animation.</p>
+<div class="two" style="margin-top:26px"><div>
+<p>Every four-legged mammal in Fauna has the same bones in the same order and the same 44 muscles on each side. Only the lengths, thicknesses and coats differ. That is why a wolf can turn into a horse without ever changing its mesh.</p>
+<p>Fauna is part of <b>Genny</b>, our system for growing bodies. Genny does people and Fauna does animals. The goal is one body and one face that change through every animal we have, and later to a person. A <a href="#morphing">first preview</a> of that runs on this page.</p>
+<p>The code is the crate <code>foreplay-fauna</code> in the Foreplay engine. Movement comes from Instinct, eyes from the shared eye crate.</p></div>
+<div><p><b>How to read the marks.</b> Every step says how far we can trust it today.</p>
+<p><span class="tag proven">Proven</span> It worked on several animals, or it was checked against measured data.</p>
+<p><span class="tag test">In test</span> It helped on one animal, but nobody has accepted a finished result yet.</p>
+<p><span class="tag plan">Planned</span> Nobody has done it yet.</p>
+<p>All animals pictured here are our own work. The three skulls are CT scans that anyone may use. Photographs and other people's models are linked and never copied.</p></div></div>
+</section>
+
+<section id="fault"><h2>Our furry animals weighed twice what they should</h2>
+<p>We fitted the flesh to the outline of a photograph. A photograph of a furry animal shows its <em>fur</em>. Then the coat grew on top, so the fur was counted twice. The first lynx weighed 24 kg. A real one weighs 11 to 12.</p>
+<p>The scale shows it at once. A body is almost as dense as water, so one litre of model is about one kilogram.</p>
+<div class="wt" role="img" aria-label="Weight of our models divided by the weight they should have. The rebuilt lynx, horse and cow are within eight percent; the others weigh one and a half to two and a half times too much.">{{weights}}</div>
+<p class="cap"><b>Weight of our model divided by its target.</b> All but the lynx are from before their rebuild. The bear has since come down to 275 kg and the mouse to 32 g. The black line is a perfect match. Hatched red is more than a quarter too heavy. The targets are the general figures in our own animal sheets, not weighings of one animal, so read small differences loosely. Lion and tiger are left out: the lion's volume includes its mane, and both use a figure shared with the bear.</p>
+<h3>What the chart tells us</h3>
+<ul><li>The rebuilt lynx, made with the steps below, is within 3 percent.</li><li>The horse and cow weigh the right amount and still look wrong. Their fault is one smooth tube with no ribs, hips or muscles in it. <b>The scale finds padding. It does not find missing anatomy.</b></li><li>The greyhound has almost no coat and is still 1.6 times too heavy. So fur explains much of the fault and not all of it: some bodies are simply drawn too thick.</li></ul>
+</section>
+
+<section id="manual"><h2>The manual</h2>
+<p class="lede">This is the order we would have chosen, knowing what we know now. Each mistake we made has become a check that sits before the next expensive step.</p>
+<p><b>Fit the animal around an accurate skeleton.</b> It is the backbone of the manual: bones first, then everything else around them.</p>
+<p>The rule for all of it: change one thing at a time, and do not go past a check that fails. If the same check fails twice, the fault is one step further back.</p>
+
+<h3>Before you start: a starter sheet</h3>
+<p>Fill in what you have measured. The sheet works out the target weight and how much of the photo's outline is only hair.</p>
+<div class="calc"><div class="f">
+<label>Upper arm bone, girth (mm)<input id="c-h" type="number" inputmode="decimal" min="1" placeholder="e.g. 45"></label>
+<label>Thigh bone, girth (mm)<input id="c-f" type="number" inputmode="decimal" min="1" placeholder="e.g. 45"></label>
+<label>Hair on the back, length (mm)<input id="c-l" type="number" inputmode="decimal" min="0" placeholder="lynx: 52"></label>
+<label>Height of the trunk in the photo (mm)<input id="c-t" type="number" inputmode="decimal" min="1" placeholder="with the fur on"></label></div>
+<output id="c-out" aria-live="polite">Enter both bone girths for a target weight, or the hair and trunk for the bare outline.</output>
+<p class="cap">Weight from <a href="https://doi.org/10.1186/1741-7007-10-60">Campione and Evans 2012</a>: log of the mass in grams = 2.749 × log of both girths together − 1.104, from 245 animals, with a mean error of about 25 percent. The page we read did not state its units; grams and millimetres are our reading, because they give sensible weights. Use a real weight if you can find one. The hair stands off by 0.58 of its length, as on our lynx. That share is ours and not a measurement of nature.</p></div>
+
+{{steps}}
+</section>
+
+<section id="thanks"><h2>Made possible by free data</h2>
+<p class="lede">Museums, universities and thousands of volunteers gave their scans, bones, tables and photographs away. Our animals are better for every one of them, and we are proud to name them.</p>
+<p>If you use one of these too, please cite its makers as shown. We read each licence at its source on 26 December 2026.</p>
+<table class="stack"><thead><tr><th>Free data</th><th>How it helped us</th><th>Made by</th><th>Licence</th></tr></thead><tbody>{{thanks}}</tbody></table>
+<h3>People who measured</h3>
+<p>These studies measured real animals and printed the numbers. We used the numbers and link to the work.</p>
+<table class="stack"><thead><tr><th>Animal</th><th>What we took from it</th><th>Study</th></tr></thead><tbody>{{studies}}</tbody></table>
+</section>
+
+<section id="sources"><h2>What else we looked at</h2>
+<p>These sources are not in our animals yet. We list them so that nobody has to check them twice. "Opened" means that somebody looked inside the files, not only at the web page.</p>
+<table class="stack"><thead><tr><th>Source</th><th>What it really holds</th><th>Licence</th><th>Our verdict</th></tr></thead><tbody>{{sources}}</tbody></table>
+<h3>The rule for other people's files</h3>
+<p>This project is not commercial, so sources marked non-commercial are open to us for private study, as far as each licence allows. We look at them, measure them and hold our own hand-drawn shapes against them. Their files and meshes never go into our repositories or onto this page. Our repositories are public under licences that let others sell the result.</p>
+<h3>Measured numbers for the lynx</h3>
+<table class="stack"><thead><tr><th>What</th><th>Measured</th><th>From</th></tr></thead><tbody>
+<tr><td><b>Leg bones</b></td><td>shoulder blade 117, upper arm 155, radius 150, ulna 177, thigh 181, shin 179, heel 46 mm</td><td>one adult Iberian lynx, <a href="http://thevirtualmuseumoflife.com/lynx">Virtual Museum of Life</a></td></tr>
+<tr><td><b>Spine</b></td><td>neck C3 to C7 78, chest 202, loin 200, sacrum 51, longest rib 107 mm</td><td>the same skeleton</td></tr>
+<tr><td><b>Whole animal</b></td><td>nose to tail 919 mm (male) and 876 mm (female), tail 115 mm, neck 227 and 215 mm round, 12.2 and 11.0 kg</td><td>Canada lynx, <a href="https://emrlibrary.gov.yk.ca/emrlibrary/environment/lynx-harvest-study-1988-89-progress-report.pdf">Yukon harvest study</a></td></tr>
+<tr><td><b>Hind foot</b></td><td>234 mm</td><td><a href="https://doi.org/10.1093/mspecies/sez019">Lavoie et al. 2019</a> (not read in full)</td></tr>
+<tr><td><b>Hair</b></td><td>guard hair 50 to 55 mm on the back and 60 to 70 on the belly; underfur 30 to 40</td><td><a href="https://alaskafurid.wordpress.com/2009/11/02/lynx/">Alaska Fur ID</a></td></tr></tbody></table>
+<p><b>Guesses that are left:</b> we found no limb bones of a Canada lynx, so an Iberian one stands in, scaled up. The hair on legs, neck and ruff is the photo outline less the bare body. The thickness of each muscle is judged by eye and held in check only by the total weight.</p>
+</section>
+</main>
+
+<div class="wide night" id="skulls"><div class="in"><h2>Real skulls to measure against</h2>
+<p>These are real animals, scanned at 0.3 mm and released for any use. A cat's skull is short and wide, a dog's is long and narrow. Our first lynx head was 108 mm wide at the jaw. The caracal, a cat of similar build, has 66 mm there.</p>
+<div class="row" role="group" aria-label="Skull"><button type="button" data-skull="wolf" aria-pressed="true">Grey wolf</button><button type="button" data-skull="fox" aria-pressed="false">Red fox</button><button type="button" data-skull="caracal" aria-pressed="false">Caracal</button><label><input type="checkbox" id="same"> Show true size</label></div>
+<canvas id="skull" aria-label="A real skull that can be turned"></canvas>
+<table class="stack"><thead><tr><th>Skull, with the lower jaw as scanned</th><th class="n">Length</th><th class="n">Width</th><th class="n">Height</th><th class="n">Width for each unit of length</th></tr></thead><tbody>
+<tr><td><b>Grey wolf</b></td><td class="n" data-l="Length">265 mm</td><td class="n" data-l="Width">131 mm</td><td class="n" data-l="Height">117 mm</td><td class="n" data-l="Width / length">0.50</td></tr>
+<tr><td><b>Red fox</b></td><td class="n" data-l="Length">149 mm</td><td class="n" data-l="Width">76 mm</td><td class="n" data-l="Height">58 mm</td><td class="n" data-l="Width / length">0.51</td></tr>
+<tr><td><b>Caracal</b></td><td class="n" data-l="Length">126 mm</td><td class="n" data-l="Width">90 mm</td><td class="n" data-l="Height">68 mm</td><td class="n" data-l="Width / length">0.71</td></tr></tbody></table>
+<p class="cap">One animal each, measured by us on the scans, along the longest line from nose to back. Data: Czeibert et al. 2024, <a href="https://doi.org/10.6084/m9.figshare.c.7296568.v1">CC0 collection</a>. The surface here is simplified for the page.</p></div></div>
+
+<main>
+<section id="names"><h2>The same 44 muscles in every mammal</h2>
+<p>A muscle is stored as a share along two bones, not as a place in space. So it lands correctly on a hare and on a horse. It keeps its volume: it thickens when it shortens, as real muscle does.</p>
+<div class="mus">{{muscles}}</div>
+<p>The bones share one order as well: pelvis, loin, chest, neck, nape, head, ears and tail, then for each leg the shoulder blade (front only), upper, lower, cannon and foot. Cats have a few more tail bones at the end of the list, so nothing else moves.</p>
+<h3>How thick is a muscle?</h3>
+<p>This is our weakest point. The dog model of Stark et al. gives the paths of 134 muscles as lines, without thickness. Two sets of dissections give the rest.</p>
+<div class="two"><div><p><b>Greyhound hind leg.</b> The muscles of one hind leg weighed 2.77 kg in dogs of about 32 kg. The biceps femoris alone weighed 485 g, the semitendinosus 196, the semimembranosus 170, and the two heads of the calf 45 and 41. The weight sits high and falls away towards the foot (<a href="https://doi.org/10.1111/j.1469-7580.2008.00961.x">Williams et al. 2008</a>).</p></div><div><p><b>Nine kinds of cat.</b> From a black-footed cat of 1.1 kg to a lion of 133 kg, muscles keep nearly the same proportions (<a href="https://doi.org/10.1111/joa.12474">Cuff et al. 2016</a>). There is no lynx among them, but there is a caracal of 6.6 kg. So the caracal, scaled up, is our best stand-in for a lynx. Its table is not read yet.</p></div></div>
+</section>
+</main>
+
+<div class="wide night" id="morphing"><div class="in"><h2>One mesh, ten animals</h2>
+<p>Nothing is swapped here. The same points, triangles and muscles move from one animal to the next. <b>This is a first preview.</b> Only the lynx has its new body here. The other nine are the old ones, most of them too heavy, and the ears and eyes are simple stand-ins. Seams and tears from carrying the mesh over are smoothed, but some still show.</p>
+<div class="row"><b id="who" aria-live="off">Lynx</b><button type="button" id="play" aria-pressed="false" style="margin-left:auto">Play</button></div>
+<div class="pair"><canvas id="morph" aria-label="A body that changes from animal to animal"></canvas><canvas id="face" aria-label="The face of the same animal"></canvas></div>
+<input type="range" id="which" min="0" max="900" value="0" aria-label="From lynx to hare">
+<div class="row"><i id="kinds"></i></div>
+<div class="row" role="group" aria-label="Layer"><button type="button" data-layer="skin" aria-pressed="true">Skin</button><button type="button" data-layer="muscle" aria-pressed="false">Muscles</button><button type="button" data-layer="bones" aria-pressed="false">Bone lines</button><label><input type="checkbox" id="true"> Show true size</label></div>
+<h3>What is missing for the real showcase</h3>
+<ul><li><b>Names on the flesh.</b> The rows of a body table have no names yet, so two tables cannot be mixed row by row. The preview instead carries the wolf's mesh onto each animal.</li><li><b>Landmarks on every face.</b> Cats share 20. Dogs and hoofed animals need the same set.</li><li><b>A bridge to people.</b> Genny's people use the medical names, for example scapula where Fauna says blade. They have a collarbone, no tail, and a skin that comes from a scan.</li></ul></div></div>
+
+<main>
+<section id="coat-how"><h2>A coat is hair, never flesh</h2>
+<p>Two things surprised us. Fur lies at an angle, so hair 52 mm long lifts the outline by only about 30 mm. And a real coat is two coats: short woolly underfur, and longer guard hairs that stand out of it.</p>
+{{fur}}
+<p class="cap">Drawn to scale from the lynx's measured hair: underfur 30 to 40 mm, guard hair 50 to 55 mm. The lean and the share of guard hairs, 36 percent, are ours.</p>
+<div class="two" style="margin-top:26px"><div><h3 style="margin-top:0">How to build it</h3><ul><li>Start with crimped underfur. It gives the coat its body.</li><li>Let 36 percent of the hairs stand over it as guard hairs.</li><li>Gather them into locks that overlap like roof shingles.</li><li>Colour each hair along its length: dark root, pale band, dark tip.</li><li>Give every region its own length. A ruff is not longer body hair.</li><li>Leave coats under 13 mm to the older, simpler hairs for now.</li></ul></div>
+<div><h3 style="margin-top:0">Measured hair lengths</h3><table class="stack"><thead><tr><th>Animal</th><th>Guard hair</th><th>Underfur</th></tr></thead><tbody>
+<tr><td><b>Lynx</b></td><td data-l="Guard">64 to 102 mm</td><td data-l="Underfur">25 to 38 mm</td></tr><tr><td><b>Wolf</b></td><td data-l="Guard">58 to 102 mm, mane 119 to 152</td><td data-l="Underfur">not noted</td></tr><tr><td><b>Red fox</b></td><td data-l="Guard">about 51 mm</td><td data-l="Underfur">25 to 38 mm</td></tr><tr><td><b>Black bear</b></td><td data-l="Guard">about 102 mm</td><td data-l="Underfur">43 to 51 mm</td></tr><tr><td><b>Brown bear</b></td><td data-l="Guard">76 to 102 mm</td><td data-l="Underfur">not noted</td></tr></tbody></table>
+<p class="cap">From the <a href="https://adfg.alaska.gov/static/education/educators/pdfs/furs_of_alaska_mammals_teachers_guide.pdf">teacher's guide of the Alaska Department of Fish and Game</a>, turned from inches into millimetres. Its lynx is longer than the 50 to 70 mm of Alaska Fur ID. We used the shorter figure and have not settled which is right.</p></div></div>
+</section>
+
+<section id="face-how"><h2>Faces are measured, not judged by eye</h2>
+<p>We have drawn the wolf's face twenty-one times. The whole story, with every version, is in <a href="{{wolfpaper}}">Making the wolf</a>. Four early rounds went wrong because each picture looked plausible on its own. It moved forward once we marked the same points on 10 to 14 photographs and laid ours over the real animal, from the same camera.</p>
+<div class="strip">{{wolves}}</div>
+<p class="cap">Our own renders of one wolf.</p>
+<h3>The order for a head</h3>
+<ol><li><b>The real skull.</b> Build the head around it, <a href="#step-8">as in step 8</a>. Then add muscle, then fur. Fur makes a wolf's head 200 to 240 mm wide on a skull of 135.</li><li><b>Eyes, before any fur.</b> The slant of the slit, its dark corners and how far the upper lid covers the iris decide which animal people see.</li><li><b>Snout from a true side photo.</b> A front view cannot tell a long level snout from a short one that hangs. In a real wolf, the way from eye to nose is 1.9 times the way from eye to eye. Ours was 1.57.</li><li><b>Markings traced by hand.</b> Trace every spot, stripe and crease from a zoomed photograph. Noise never looks right.</li><li><b>Ask somebody who was not told</b> which animal it is.</li></ol>
+</section>
+
+<section id="rules"><h2>Shape rules, checked one by one</h2>
+<p>Gemini suggested a set of rules against "potato sack" bodies. We tested each against data before using it.</p>
+<table class="stack"><thead><tr><th>Rule</th><th>Verdict</th><th>Why</th></tr></thead><tbody>
+<tr><td>Never build the trunk as one tube. The chest is deep and narrow and the belly is drawn up.</td><td><b>Confirmed</b></td><td>This took our lynx from 24 to about 12 kg.</td></tr>
+<tr><td>Below the elbow and knee there is mostly bone and tendon.</td><td><b>Supported</b></td><td>It fits the outline of the lynx, and greyhound muscles get lighter towards the foot.</td></tr>
+<tr><td>A tail is thin and nearly all hair.</td><td><b>Plausible</b></td><td>We have not measured one.</td></tr>
+<tr><td>Wolves lack the muscle that lifts a dog's inner brow.</td><td><b>Confirmed</b></td><td>Four dissected wolves had only a small tendon there (<a href="https://doi.org/10.1073/pnas.1820653116">Kaminski et al. 2019</a>). Coyotes do have the muscle (<a href="https://doi.org/10.1098/rsos.241046">Cunningham et al. 2024</a>).</td></tr>
+<tr><td>The ring muscle round a wolf's eye is denser and holds the lids tight.</td><td><b>Not supported</b></td><td>The same dissections found no difference in that muscle.</td></tr>
+<tr><td>So a wolf has no heavy upper lid.</td><td><b>Does not follow</b></td><td>The missing muscle lifts the brow. Without it the brow sits lower, if anything. Go by photographs.</td></tr>
+<tr><td>Hair is 40 to 120 mm on mane and tail.</td><td><b>Too short for a wolf's mane</b></td><td>The Alaskan guide gives 119 to 152 mm for the mane. We found no figure for tails.</td></tr>
+<tr><td>Hair is 3 to 6 mm on nose and shins. A cat's belly pouch is loose skin and not fat.</td><td><b>Not checked</b></td><td>Look for a measured value before using either.</td></tr></tbody></table>
+<h3>Asking an AI for reference pictures</h3>
+<p>Generated pictures help with looks: colour, texture, how layers sit. They invent bones, and ours doubled the cheekbones. Never take a size from them, and never put them in the repository. This prompt gives a sheet that is useful to look at.</p>
+<div class="code"><button type="button">Copy</button><pre><code>One adult [ANIMAL], shown as a clean anatomical study sheet, plain grey background,
+even light, no text. A 2 x 2 grid of the SAME animal in the SAME pose and camera:
+top left the skeleton only; top right the muscles over the bones;
+bottom left the animal shorn to bare skin; bottom right with its natural winter coat.
+View: true side profile, standing square, all four feet visible, long lens, no perspective.
+Correct proportions for the species. Symmetrical skull, one cheekbone on each side.</code></pre></div>
+<p>Make four sheets and change only the view: the whole body from the side, the head from the side, the head from the front, and one eye close up.</p>
+</section>
+
+<section id="checks"><h2>What went wrong, and the check that now stops it</h2>
+<table class="stack"><thead><tr><th>What happened</th><th>The cause</th><th>The check</th><th>In step</th></tr></thead><tbody>{{checks}}</tbody></table>
+</section>
+
+<section id="others"><h2>Animals that are not four-legged mammals</h2>
+<p>The method stays the same: weigh, measure the frame, judge it bare, then dress it. The plan of the body changes.</p>
+<table class="stack"><thead><tr><th>Group</th><th>Its own plan</th><th>Can it join the morph?</th></tr></thead><tbody>
+<tr><td><b>Birds</b></td><td>Feathers placed one by one on wing bones, in <code>seabird::Kind</code> and one module per land bird</td><td>Partly. Trunk, neck, head and legs could share names. Wings could not.</td></tr>
+<tr><td><b>Bony fish</b></td><td>One table of measures per kind, in <code>bony</code></td><td>With each other, yes. To a mammal, not without a bridge.</td></tr>
+<tr><td><b>Whales and dolphins</b></td><td><code>whale::Rorqual</code> and <code>dolphin::Plan</code></td><td>With each other, once their bones share names.</td></tr>
+<tr><td><b>Snakes, spiders, crabs, octopus</b></td><td><code>snake</code>, <code>spider</code>, <code>decapod</code>, <code>octopus</code></td><td>Only within their own group.</td></tr></tbody></table>
+</section>
+
+<section id="open"><h2>What we still don't know</h2>
+<ul><li>Whether the new lynx will be accepted with its coat on. Its fur is unfinished, so this page doesn't show it.</li><li>Whether the new cow, pig, boar, bison and buffalo look right. They now have ribs, hip bones and a shoulder blade that show, and they have not been accepted yet.</li><li>How thick each muscle of a lynx is. The caracal table and the greyhound scan could answer much of it.</li><li>What the two scans of real Canada lynx at MorphoSource show. They need a free account, and the page doesn't say which part of the body they cover.</li></ul>
+</section>
+
+<section id="refs"><h2>References</h2>
+<p>The biomedical papers were found through PubMed. "Not read in full" marks a paper where we saw only the summary. Except where a figure is said to be ours, check an exact number against the paper before you reuse it: some texts reached us as an automatic summary.</p>
+<ol class="refs">{{refs}}</ol></section>
+<footer class="in">Fauna guide, part of Genny. Our code: <a href="https://github.com/xirtus/foreplay">github.com/xirtus/foreplay</a>. All animal models and renders on this page are our own, and the skulls are CC0.</footer>
+</main>

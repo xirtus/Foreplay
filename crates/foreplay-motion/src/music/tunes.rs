@@ -5,6 +5,7 @@
 //! Tunes to start with, all long out of copyright or our own.
 
 use super::score::{Note, Score};
+use crate::beat::Beat;
 
 /// Beethoven, Bagatelle in A minor (1810), the theme.
 #[must_use]
@@ -132,4 +133,116 @@ pub fn groove(bars: usize) -> Score {
     hit(bars * 16, 57, 0.95);
     hit(bars * 16, 36, 0.95);
     Score::new(notes, 4.0 * STEP)
+}
+
+/// Everybody's part of a piece for three.
+#[derive(Clone, Debug)]
+pub struct Trio {
+    pub piano: Score,
+    pub guitar: Score,
+    pub drums: Score,
+    /// Its clock, with the first bar at 0 s.
+    pub beat: Beat,
+}
+
+/// A slow waltz of our own for piano, guitar and drums, to dance to: 40 bars
+/// at 87 beats a minute, 84 seconds.
+#[must_use]
+pub fn plaza_waltz() -> Trio {
+    // The bass, and three strings of the guitar over it, low to high.
+    type Chord = (u8, [u8; 3]);
+    const D: Chord = (50, [57, 62, 66]);
+    const BM: Chord = (47, [59, 62, 66]);
+    const EM: Chord = (40, [55, 59, 64]);
+    const A7: Chord = (45, [55, 61, 64]);
+    const G: Chord = (43, [55, 59, 62]);
+    const E7: Chord = (40, [50, 56, 59]);
+    const VERSE: [Chord; 8] = [D, BM, EM, A7, D, BM, A7, D];
+    const BRIDGE: [Chord; 8] = [G, D, A7, D, G, D, E7, A7];
+    // The tune: beat, key, beats held.
+    const SONG: [(f32, u8, f32); 20] = [
+        (0.0, 78, 2.0), (2.0, 81, 1.0), (3.0, 78, 1.0), (4.0, 76, 1.0), (5.0, 74, 1.0), (6.0, 76, 2.0), (8.0, 79, 1.0),
+        (9.0, 76, 1.0), (10.0, 73, 1.0), (11.0, 69, 1.0), (12.0, 78, 2.0), (14.0, 81, 1.0), (15.0, 83, 1.0), (16.0, 81, 1.0),
+        (17.0, 78, 1.0), (18.0, 79, 1.0), (19.0, 76, 1.0), (20.0, 73, 1.0), (21.0, 74, 2.0), (23.0, 69, 1.0),
+    ];
+    const OTHER: [(f32, u8, f32); 24] = [
+        (0.0, 83, 1.0), (1.0, 81, 0.5), (1.5, 79, 0.5), (2.0, 83, 1.0), (3.0, 81, 2.0), (5.0, 78, 1.0), (6.0, 79, 1.0), (7.0, 78, 0.5),
+        (7.5, 76, 0.5), (8.0, 79, 1.0), (9.0, 78, 3.0), (12.0, 83, 1.0), (13.0, 85, 0.5), (13.5, 86, 0.5), (14.0, 83, 1.0), (15.0, 81, 1.0),
+        (16.0, 78, 1.0), (17.0, 74, 1.0), (18.0, 76, 1.0), (19.0, 80, 1.0), (20.0, 83, 1.0), (21.0, 81, 1.0), (22.0, 79, 1.0), (23.0, 76, 1.0),
+    ];
+    const BARS: usize = 40;
+    let beat = Beat::new(87.0, 3);
+    let one = 60.0 / 87.0_f32;
+    let mut parts: [Vec<Note>; 3] = Default::default();
+    let mut add = |part: usize, at: f32, long: f32, key: u8, force: f32, hand: Option<u8>| {
+        parts[part].push(Note { at: at * one, long: long * one * 0.97, key, force, hand });
+    };
+    let mut pedal = vec![];
+    for bar in 0..BARS {
+        let from = bar as f32 * 3.0;
+        // Four bars of guitar and drums, verse, verse, bridge, verse, and out.
+        let (bridge, tune) = ((20..28).contains(&bar), (4..36).contains(&bar));
+        let swell = 0.06 * ((bar % 8) as f32 / 8.0 * std::f32::consts::PI).sin() + if bridge { 0.05 } else { 0.0 };
+        let (bass, chord) = match bar {
+            0..4 => [D, BM, EM, A7][bar],
+            36..39 => [EM, A7, D][bar - 36],
+            39 => D,
+            _ if bridge => BRIDGE[bar - 20],
+            _ => VERSE[(bar - 4) % 8],
+        };
+        if bar == BARS - 1 {
+            // Everybody together, and let it ring.
+            add(1, from, 3.0, bass, 0.60, None);
+            chord.iter().for_each(|k| add(1, from, 3.0, *k, 0.50, None));
+            for (key, hand) in [(38, 0), (45, 0), (66, 1), (69, 1), (74, 1)] {
+                add(0, from, 3.0, key, 0.48, Some(hand));
+            }
+            pedal.push([from * one + 0.05, (from + 3.0) * one]);
+            add(2, from, 0.15, 36, 0.55, None);
+            add(2, from, 0.15, 49, 0.45, None);
+            continue;
+        }
+        add(1, from, 2.9, bass, 0.58 + swell, None);
+        for (i, k) in [0, 1, 2, 1, 0].into_iter().enumerate() {
+            let at = 0.5 + 0.5 * i as f32;
+            add(1, from + at, (3.0 - at).min(1.0), chord[k], 0.40 + swell + if i == 1 || i == 3 { 0.05 } else { 0.0 }, None);
+        }
+        if bar >= 4 {
+            // The left hand: one low, two light ones over it.
+            let low = if bass >= 45 { bass - 12 } else { bass };
+            add(0, from, 1.0, low, 0.44 + swell, Some(0));
+            for b in [1.0, 2.0] {
+                add(0, from + b, 0.6, chord[0], 0.28 + swell, Some(0));
+                add(0, from + b, 0.6, chord[1], 0.28 + swell, Some(0));
+            }
+            pedal.push([from * one + 0.06, (from + 2.6) * one]);
+        }
+        if tune && (bar - 4) % 8 == 0 {
+            let line: &[_] = if bridge { &OTHER } else { &SONG };
+            for (at, key, long) in line {
+                let high = 0.006 * (f32::from(*key) - 76.0);
+                add(0, from + at, *long, *key, 0.54 + high + if at % 3.0 == 0.0 { 0.05 } else { 0.0 }, Some(1));
+            }
+        }
+        // Boom, tick, tick; the bridge on the ride.
+        add(2, from, 0.15, 36, 0.52 + swell, None);
+        if matches!(bar, 4 | 20 | 28) {
+            add(2, from, 0.15, 49, 0.42, None);
+        } else {
+            add(2, from, 0.15, if bridge { 51 } else { 42 }, 0.36, None);
+        }
+        for b in [1.0, 2.0] {
+            add(2, from + b, 0.15, if bridge { 51 } else { 42 }, 0.40, None);
+            add(2, from + b, 0.15, 38, if b > 1.5 { 0.26 } else { 0.32 } + swell, None);
+        }
+        if matches!(bar, 3 | 19 | 27) {
+            // Into the next part.
+            add(2, from + 2.5, 0.15, 45, 0.45, None);
+        } else if bridge || bar % 2 == 1 {
+            add(2, from + 1.5, 0.15, if bridge { 51 } else { 42 }, 0.24, None);
+        }
+    }
+    let [mut piano, guitar, drums] = parts.map(|p| Score::new(p, one));
+    piano.pedal = pedal;
+    Trio { piano, guitar, drums, beat }
 }

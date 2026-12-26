@@ -4,7 +4,8 @@
 
 use crate::beach::{self, HutSpec, WatchSpec};
 use crate::boat::{self, BoatSpec, Sort};
-use crate::paving;
+use crate::buoy::{Mark, buoy};
+use crate::{paving, sea_door, tube};
 use crate::quay::{self, Bay, Left, QuaySpec};
 use crate::jetty::{BoathouseSpec, JettySpec, boathouse, jetty};
 use crate::street::{self, StreetSpec, Thing};
@@ -37,6 +38,9 @@ pub fn stock(shelf: &mut Shelf) {
     shelf.add(JettyKind::new());
     shelf.add(QuayKind::new());
     shelf.add(PavingKind::new());
+    shelf.add(BuoyKind::new());
+    shelf.add(TubeKind::new());
+    shelf.add(SeaDoorKind::new());
     shelf.add(BeachKind::new());
     shelf.add(BoathouseKind::new());
     shelf.add(RampartKind::new());
@@ -55,6 +59,8 @@ pub const GLOW: f32 = 0.5;
 pub const LAMP: f32 = 0.4;
 /// The red lamp of a mast.
 pub const SIGNAL: f32 = 0.2;
+/// Tint of a pale blue seam of light.
+pub const ICE: f32 = 0.6;
 /// Steel painted red; other steel is pale grey.
 pub const RED: f32 = 0.8;
 /// Steel painted a deep sea green.
@@ -77,6 +83,9 @@ pub fn plain_colour(s: Stuff, tint: f32) -> [f32; 3] {
         Stuff::Stucco if tint == chapel::WHITE => [0.82, 0.82, 0.80],
         Stuff::Stucco => if tint > 0.5 { [0.70, 0.64, 0.53] } else { [0.62, 0.42, 0.24] },
         Stuff::PaintedWood => if tint < 0.25 { [0.05, 0.17, 0.12] } else if tint < 0.55 { [0.16, 0.07, 0.035] } else { [0.60, 0.57, 0.50] },
+        Stuff::Glass if tint == ICE => [0.06, 1.5, 2.4],
+        Stuff::Aluminium => if tint > 0.75 { [0.17, 0.18, 0.19] } else if tint > 0.25 { [0.065, 0.07, 0.075] } else { [0.11, 0.115, 0.125] },
+        Stuff::Concrete => [0.38, 0.37, 0.35],
         Stuff::Glass if tint == SIGNAL => [1.0, 0.05, 0.03],
         Stuff::Steel if tint == RED => [0.40, 0.045, 0.028],
         Stuff::Steel if tint == TEAL => [0.035, 0.125, 0.115],
@@ -1044,6 +1053,139 @@ impl Kind for PavingKind {
             other => return Err(format!("no {other} to pave")),
         };
         let mut grown = Grown::of(parts(&m), foot as f32);
+        grown.native = Some(Arc::new(m));
+        Ok(grown)
+    }
+}
+
+const MARKS: [(&str, &str); 3] = [("port", "Red can"), ("starboard", "Green cone"), ("special", "Yellow cross")];
+
+struct BuoyKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl BuoyKind {
+    fn new() -> Self {
+        let settings = vec![Setting::choice("mark", "Mark", "which side to pass it on", &MARKS, "port").front()];
+        let card = Card { id: "riviera.buoy".into(), name: "Harbour buoy".into(), family: Family::Buildings, words: "buoy sea mark navigation light channel lantern harbour water red green yellow".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`BuildingModel`]; the water is its height 0.
+impl Kind for BuoyKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 90.0], spacing: 12.0, size: [1.0, 1.0], variants: 2, rank: 420, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let mark = match ask.settings.choice(&self.settings, "mark").as_str() {
+            "port" => Mark::Port,
+            "starboard" => Mark::Starboard,
+            "special" => Mark::Special,
+            other => return Err(format!("no {other} buoy")),
+        };
+        let m = buoy(mark, ask.seed);
+        let mut grown = Grown::of(parts(&m), 0.7);
+        grown.native = Some(Arc::new(m));
+        Ok(grown)
+    }
+}
+
+const SEA_DOOR: [(&str, &str); 2] = [("house", "House over the stair"), ("passage", "Passage")];
+
+struct SeaDoorKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl SeaDoorKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::choice("part", "Part", "The house on the beach, or the way on from the foot of its stair", &SEA_DOOR, "house").front(),
+            Setting::dial("long", "Length", "of the passage", [1.5, 30.0], 6.0, "m").front(),
+            Setting::dial("low", "Foundation", "How far the walls go down under the floor", [0.6, 6.0], 1.8, "m"),
+        ];
+        let card = Card { id: "riviera.sea_door".into(), name: "Way down to the sea tunnel".into(), family: Family::Buildings, words: "entrance pavilion stair tunnel passage beach glass sea roof terrace underground".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`BuildingModel`]: the terrace with its floor at 0 and the sea at +z, or the
+/// passage along +z from 0.
+impl Kind for SeaDoorKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 12.0], spacing: 24.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 1, rank: 505, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let of = |k| f64::from(ask.settings.number(&self.settings, k));
+        let (m, wide) = match ask.settings.choice(&self.settings, "part").as_str() {
+            "house" => (sea_door::sea_door(of("low"), ask.seed), 10.6),
+            "passage" => (sea_door::passage(of("long"), ask.seed), 2.0),
+            other => return Err(format!("no {other} at the way down")),
+        };
+        let mut grown = Grown::of(parts(&m), wide);
+        grown.native = Some(Arc::new(m));
+        Ok(grown)
+    }
+}
+
+const TUBE: [(&str, &str); 6] = [("rib", "Arch frame"), ("bench", "Benches"), ("collar", "Collar"), ("saddle", "Cradle"), ("footing", "Footing"), ("pillar", "Pillar")];
+
+struct TubeKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl TubeKind {
+    fn new() -> Self {
+        let settings = vec![
+            Setting::choice("part", "Part", "of the glass tunnel", &TUBE, "rib").front(),
+            Setting::dial("size", "Size", "1 is a glass tube of 3.4 m radius", [0.6, 1.6], 1.0, "").front(),
+            Setting::dial("fine", "Detail", "2 close by, 0 far off", [0.0, 2.0], 2.0, ""),
+        ];
+        let card = Card { id: "riviera.tube".into(), name: "Glass tunnel steelwork".into(), family: Family::Buildings, words: "tunnel tube glass underwater sea aquarium arch rib bench collar steel cradle".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`BuildingModel`] round the middle of the tube, which runs along z.
+impl Kind for TubeKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 90.0], spacing: 5.0, size: [1.0, 1.0], turn: Turn::ToWay, variants: 1, rank: 510, levels: true, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        use tube::Part as P;
+        let of = |k| ask.settings.number(&self.settings, k);
+        let what = match ask.settings.choice(&self.settings, "part").as_str() {
+            "rib" => P::Rib,
+            "bench" => P::Bench,
+            "collar" => P::Collar,
+            "saddle" => P::Saddle,
+            "footing" => P::Footing,
+            "pillar" => P::Pillar,
+            other => return Err(format!("no {other} in a tunnel")),
+        };
+        let m = tube::part(what, f64::from(of("size")), of("fine").round() as u32, ask.seed);
+        let mut grown = Grown::of(parts(&m), 4.0 * of("size"));
         grown.native = Some(Arc::new(m));
         Ok(grown)
     }

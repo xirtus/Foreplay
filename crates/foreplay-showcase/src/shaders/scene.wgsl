@@ -897,6 +897,18 @@ fn groundcover(i: VIn) -> VOut {
     return o;
 }
 
+// How far wind or water moves a thing that gives way to it.
+fn sway(wp: vec3f, wind: f32, own: f32) -> vec3f {
+    let t = g.cam_pos.w;
+    let phase = own * 6.28 + wp.x * 0.05 + wp.z * 0.04;
+    if (wp.y < -0.5) {
+        // underwater current sway for kelp and sea grass
+        return vec3f(sin(t * 0.8 + phase), 0.0, cos(t * 0.6 + phase * 1.3)) * wind * 0.6;
+    }
+    let gust = 0.6 + 0.4 * sin(t * 0.7 + wp.x * 0.01);
+    return vec3f(sin(t * 1.9 + phase), 0.0, cos(t * 1.6 + phase)) * wind * 0.12 * gust * g.params.w;
+}
+
 fn transform(i: VIn) -> VOut {
     if (i.mat == 24u) {
         return groundcover(i);
@@ -904,16 +916,8 @@ fn transform(i: VIn) -> VOut {
     let model = mat4x4f(i.m0, i.m1, i.m2, i.m3);
     let nmat = mat3x3f(i.n0.xyz, i.n1.xyz, i.n2.xyz);
     var wp = (model * vec4f(animate(i), 1.0)).xyz;
-    let t = g.cam_pos.w;
     if (i.wind > 0.0 && i.mat != 14u && i.mat != 30u && i.mat != 31u) {
-        let phase = i.tint.w * 6.28 + wp.x * 0.05 + wp.z * 0.04;
-        let gust = 0.6 + 0.4 * sin(t * 0.7 + wp.x * 0.01);
-        if (wp.y < -0.5) {
-            // underwater current sway for kelp and sea grass
-            wp += vec3f(sin(t * 0.8 + phase), 0.0, cos(t * 0.6 + phase * 1.3)) * i.wind * 0.6;
-        } else {
-            wp += vec3f(sin(t * 1.9 + phase), 0.0, cos(t * 1.6 + phase)) * i.wind * 0.12 * gust * g.params.w;
-        }
+        wp += sway(wp, i.wind, i.tint.w);
     }
     var o: VOut;
     o.world = wp;
@@ -975,6 +979,17 @@ fn vs_object_shadow(i: VIn) -> SOut {
     s.mat = i.mat;
     s.aux = i.aux;
     return s;
+}
+
+// What stands still, by its corners alone (render.rs, shade_of): the same place `transform` gives
+// an object that is where it was made.
+@vertex
+fn vs_shade(@location(0) p: vec4f) -> @builtin(position) vec4f {
+    var wp = p.xyz;
+    if (p.w > 0.0) {
+        wp += sway(wp, p.w, 0.0);
+    }
+    return g.shadow_mat * vec4f(wp, 1.0);
 }
 
 // interleaved gradient noise (screen-space dither)
@@ -1226,6 +1241,51 @@ fn split_face(q: vec2f, fine: f32) -> vec3f {
     let waves = 0.0016 * fbm2(q * vec2f(9.0, 21.0), 3);
     let grain = 0.0005 * vnoise(q * 210.0) * fine;
     return vec3f((sheet + rise) * 0.0017 + waves + grain, sheet + rise, 4.0 * rise * (1.0 - rise) * worn);
+}
+
+// Sawn limestone that a harbour has walked on: honed by soles, open pits where shells were, thin
+// dark seams along its bed, water stains.
+fn paved_limestone(uv: vec2f, n: vec3f, base: vec3f, own: f32, ao: f32, px: f32) -> Surface {
+    var s: Surface;
+    s.metal = 0.0;
+    s.transl = 0.0;
+    s.emissive = vec3f(0.0);
+    s.spec = 0.6;
+    let a = floor(own * 4.0) * 1.5708 + (fract(own * 53.0) - 0.5) * 0.5;
+    let r = vec2f(cos(a), sin(a));
+    let q = vec2f(dot(uv, r), dot(uv, vec2f(-r.y, r.x))) + own * 83.0;
+    let fine = 1.0 - smoothstep(0.0015, 0.006, px);
+    let near = 1.0 - smoothstep(0.010, 0.045, px);
+    let bent = q + 0.05 * (vec2f(vnoise(q * 3.0), vnoise(q * 3.0 + 7.0)) - 0.5);
+    let bed = fbm2(bent * vec2f(1.6, 15.0), 4);
+    let cloud = fbm2(q * 2.6 + 31.0, 4);
+    let e = max(0.0025, px);
+    var pits: array<f32, 3>;
+    for (var k = 0; k < 3; k++) {
+        let w = q + select(vec2f(0.0), vec2f(e, 0.0), k == 1) + select(vec2f(0.0), vec2f(0.0, e), k == 2);
+        let hole = smoothstep(0.70, 0.86, vnoise(w * vec2f(95.0, 150.0) + 6.0 * vnoise(w * 22.0))) * smoothstep(0.50, 0.80, vnoise(w * 5.0 + 3.0) + 0.22 * fract(own * 17.3));
+        pits[k] = -0.0012 * hole + 0.0030 * fbm2(w * 7.0, 3) + 0.0004 * vnoise(w * 190.0) * fine;
+    }
+    let hole = smoothstep(0.70, 0.86, vnoise(q * vec2f(95.0, 150.0) + 6.0 * vnoise(q * 22.0))) * smoothstep(0.50, 0.80, vnoise(q * 5.0 + 3.0) + 0.22 * fract(own * 17.3)) * near;
+    let seam = (1.0 - smoothstep(0.0, 0.020 + px, abs(vnoise(vec2f(bent.x * 2.1, bent.y * 9.0)) - 0.5))) * smoothstep(0.45, 0.7, vnoise(q * 1.9 + 11.0)) * near;
+    let pick = fract(own * 97.31);
+    var tone = vec3f(1.0, 0.985, 0.95);
+    if (pick > 0.38) { tone = vec3f(0.90, 0.92, 0.93); }
+    if (pick > 0.62) { tone = vec3f(1.07, 1.00, 0.88); }
+    if (pick > 0.88) { tone = vec3f(1.05, 0.93, 0.82); }
+    var c = base * tone * (0.80 + 0.24 * fract(own * 31.7)) * (0.78 + 0.26 * bed + 0.20 * cloud);
+    c *= mix(1.0, 0.86 + 0.28 * vnoise(q * 240.0), fine);
+    c = mix(c, c * vec3f(0.46, 0.40, 0.33), max(hole * 0.5, seam * 0.18));
+    let stain = smoothstep(0.55, 0.74, fbm2(uv * 0.9 + 17.0, 4));
+    c = mix(c, c * vec3f(0.70, 0.69, 0.66), stain * 0.6);
+    let trodden = smoothstep(0.38, 0.68, fbm2(uv * 0.45, 3));
+    c = mix(c * vec3f(0.90, 0.89, 0.86), c, trodden);
+    s.albedo = c;
+    let t = (r * (pits[1] - pits[0]) + vec2f(-r.y, r.x) * (pits[2] - pits[0])) / e;
+    s.n = normalize(n - vec3f(t.x, 0.0, t.y) * near);
+    s.rough = clamp(0.74 - 0.24 * trodden + 0.16 * hole + 0.08 * bed, 0.3, 1.0);
+    s.ao = ao * (1.0 - 0.45 * hole);
+    return s;
 }
 
 fn flag_stone(uv: vec2f, n: vec3f, base: vec3f, own: f32, ao: f32, px: f32) -> Surface {
@@ -1620,16 +1680,17 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.emissive = vec3f(0.03, 0.025, 0.02) * hash12(floor(p.xz * 0.5));
             s.emissive += alive_window_glow(p); // [alive] lit windows at night
         }
-        case 8u: { // roads: Causeway's asphalt, or its dirt where aux is below 0 (road.rs)
+        case 8u, 44u: { // roads: Causeway's asphalt, or its dirt where aux is below 0 (road.rs); a court of it (rink.rs)
+            let kind = select(i.aux, 5.0, i.mat == 44u);
             let da = length(duvx);
             let db = length(duvy);
             let rpx = max(max(min(da, db), 0.35 * max(da, db)), 0.0002);
-            let b = road_at(uv, rpx, i.color, i.aux);
+            let b = road_at(uv, rpx, i.color, kind);
             // past this width a pixel holds many stones, and one sample does
-            let far_px = select(0.006, 0.016, i.aux < 0.0);
+            let far_px = select(0.006, 0.016, kind < 0.0);
             if (rpx < far_px) {
                 let e = max(rpx, 0.0004);
-                let slope = vec2f(road_at(uv + vec2f(e, 0.0), rpx, i.color, i.aux).h, road_at(uv + vec2f(0.0, e), rpx, i.color, i.aux).h) - b.h;
+                let slope = vec2f(road_at(uv + vec2f(e, 0.0), rpx, i.color, kind).h, road_at(uv + vec2f(0.0, e), rpx, i.color, kind).h) - b.h;
                 // the chart's own directions in the world
                 let det = duvx.x * duvy.y - duvx.y * duvy.x;
                 let hand = select(-1.0, 1.0, det >= 0.0);
@@ -1639,6 +1700,20 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             }
             s.albedo = b.c;
             s.rough = b.rough;
+            if (i.mat == 44u) {
+                // rolled on by hand: lines waver a little, and wear off the stones that wheels touch
+                let q = uv + 0.008 * (vec2f(vnoise(uv * 3.1), vnoise(uv * 3.1 + 9.0)) - 0.5);
+                let soft = max(max(length(gx), length(gy)), 0.004);
+                let middle = 1.0 - smoothstep(0.075 - soft, 0.075 + soft, abs(q.y));
+                let ends = 1.0 - smoothstep(0.03 - soft, 0.03 + soft, abs(abs(q.y) - i.aux));
+                let ring = 1.0 - smoothstep(0.03 - soft, 0.03 + soft, abs(length(q) - 2.3));
+                let crease = max(1.0 - smoothstep(0.03 - soft, 0.03 + soft, abs(length(vec2f(q.x, abs(q.y) - i.aux)) - 1.4)), 0.0) * step(abs(q.y), i.aux);
+                let worn = smoothstep(0.30, 0.75, fbm2(uv * 1.7, 4) + 0.22 * vnoise(uv * 160.0) + 0.05);
+                let paint = 0.92 - 0.55 * worn;
+                s.albedo = mix(s.albedo, vec3f(0.70, 0.70, 0.67), max(ends, crease) * paint);
+                s.albedo = mix(s.albedo, vec3f(0.78, 0.20, 0.012), max(middle, ring) * paint);
+                s.rough = mix(s.rough, 0.62, max(max(middle, ends), max(ring, crease)) * paint);
+            }
             // light does not reach the bottom of gaps
             s.ao *= clamp(1.0 + b.h * 45.0, 0.45, 1.0);
         }
@@ -1946,7 +2021,44 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.rough = mix(0.72, 0.9, joint);
         }
         case 41u: { // split stone underfoot
-            s = flag_stone(uv, n, base, i.aux, i.ao, max(length(duvx), length(duvy)));
+            let px = max(length(duvx), length(duvy));
+            if (i.aux >= 1.0) {
+                s = paved_limestone(uv, n, base, i.aux - 1.0, i.ao, px);
+            } else {
+                s = flag_stone(uv, n, base, i.aux, i.ao, px);
+            }
+        }
+        case 43u: { // guns (combat/guns.rs)
+            let q = i.local;
+            let near = 1.0 - smoothstep(4.0, 14.0, dist);
+            let hands = fbm2(q.zy * 38.0 + q.x * 21.0, 3);
+            if (i.aux < 0.5) {
+                // anodised or blued: rubbed to bare metal on the edges, darker with oil in patches
+                let rub = smoothstep(0.35, 0.75, i.color.a * (0.45 + 0.9 * hands));
+                let fine = vnoise(vec2f(q.z * 60.0, (q.x + q.y) * 1900.0));
+                s.albedo = mix(base * (0.80 + 0.40 * hands), vec3f(0.36, 0.355, 0.35), rub * 0.75);
+                s.albedo *= 1.0 + (fine - 0.5) * 0.14 * near;
+                s.metal = 0.45 + 0.3 * rub;
+                s.rough = 0.46 - 0.12 * rub + 0.16 * (hands - 0.5) + 0.08 * (fine - 0.5) * near;
+            } else if (i.aux < 1.5) {
+                // moulded, with a fine grain and a shine where hands have been
+                let grain = vnoise(q.zy * 1500.0 + q.x * 900.0);
+                s.albedo = base * (0.90 + 0.16 * hands) * (1.0 + (grain - 0.5) * 0.35 * near);
+                s.albedo = mix(s.albedo, base * 1.7 + 0.01, i.color.a * smoothstep(0.45, 0.7, hands) * 0.5);
+                s.rough = 0.70 - 0.20 * hands;
+                s.spec = 0.6;
+            } else if (i.aux < 2.5) {
+                s.albedo = base * (0.92 + 0.12 * hands);
+                s.rough = 0.34;
+            } else {
+                // walnut: dark rings that run the length of the stock, open pores, rubbed oil
+                let wave = fbm2(vec2f(q.z * 7.0, q.y * 24.0 + q.x * 9.0), 3);
+                let ring = 0.5 + 0.5 * sin((q.y * 0.9 + q.x * 0.5) * 620.0 + wave * 22.0 + q.z * 9.0);
+                let pore = smoothstep(0.62, 0.85, vnoise(vec2f(q.z * 70.0, (q.y + q.x * 0.7) * 1500.0)));
+                s.albedo = base * mix(0.68, 1.22, ring * 0.45 + wave * 0.55) * (1.0 - 0.45 * pore * near);
+                s.rough = 0.36 + 0.14 * pore;
+                s.spec = 0.8;
+            }
         }
         case 42u: { // the rink's ice (rink.rs)
             let px = max(length(gx), length(gy));
@@ -2020,7 +2132,7 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
         let thru = clamp(-dot(s.n, l), 0.0, 1.0) * 0.35 + fwd * 0.9;
         col += s.albedo * vec3f(1.05, 1.15, 0.45) * sun_radiance() * sh * thru * s.ao * 0.5;
     }
-    if (p.y < 0.0 && i.mat != 11u) {
+    if (p.y < 0.0 && i.mat != 11u && !way_in(p)) {
         // underwater objects get caustics too
         let c = caustic(p.xz, g.cam_pos.w);
         col += s.albedo * sun_radiance() * sh * c * 0.3 * max(s.n.y, 0.0) * smoothstep(0.1, 1.0, -p.y);

@@ -1,6 +1,7 @@
 //! Look at an animal without a graphics card.
 //!
-//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie|rise [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|muscles|bones|organs]`
+//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie|rise [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|clay|muscles|bones|organs]`
+//! `clay` is bare and grey: a coat hides what is wrong with a shape.
 
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::optics::{EyeLight, OpenStudio, Surroundings};
@@ -748,6 +749,7 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
     let mut sheet = image::RgbImage::new((w * columns) as u32, (h * frames.div_ceil(columns)) as u32);
     let (mut shown, mut struck, mut t) = (0, None::<f32>, 0.0f32);
     let mut eats = false;
+    let mut calm = None::<(Vec3, f32)>;
     let dt = 0.005;
     while shown < frames {
         // Over the withers and round the shoulder, teeth in the nape; then the throat.
@@ -764,7 +766,7 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
             a.leap_on(paws);
         }
         let dead = struck.map_or(0.0, |s| t - s);
-        if dead > 4.5 {
+        if dead > 7.5 {
             let up = b.upper().unwrap_or(near);
             let at = b.on(Part::Belly, up);
             if !eats {
@@ -787,14 +789,18 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
             let falls = b.grabbed(a.at, hit * 7.0);
             println!("hit at {t:.2} s, {:.1} m/s: {}", hit * 7.0, if falls { "it falls" } else { "it stays up" });
         }
-        b.fights(1.0 - (dead - 1.0) / 2.5);
+        b.fights(1.0 - (dead - 3.0) / 3.5);
         let mut flees = Intent::STAND;
         flees.alarm = f32::from(u8::from(struck.is_some()));
         b.step(dt, &flees, ground);
         t += dt;
+        // The camera goes along calmly, whatever they do.
+        let middle = b.on(Part::Withers, near).lerp(a.on(Part::Withers, 1.0), 0.5).with_y(0.55 * (cat.hip / 0.61));
+        let apart = a.at.distance(b.at).max(1.5 * cat.hip / 0.61);
+        let (was, wide) = calm.unwrap_or((middle, apart));
+        calm = Some((was + (middle - was) * 5.0 * dt, wide + (apart - wide) * 5.0 * dt));
         if t >= from + (to - from) * shown as f32 / (frames - 1).max(1) as f32 {
-            let c = b.on(Part::Withers, near).lerp(a.on(Part::Withers, 1.0), 0.5).with_y(0.55 * (cat.hip / 0.61));
-            let far = a.at.distance(b.at).max(1.5 * cat.hip / 0.61);
+            let (c, far) = calm.unwrap();
             let way = match get(4, "side").as_str() {
                 "front" => vec3(0.2, 0.25, 1.0),
                 "far" => vec3(1.0, 0.25, 0.1),
@@ -862,15 +868,21 @@ fn main() {
     }
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
     let cell = if frames > 1 { 0.009 } else { 0.0055 } * (plan.hip / 0.5).min(1.0);
-    let body = plan.grow(get(7, "").parse().unwrap_or(cell));
+    let mut body = plan.grow(get(7, "").parse().unwrap_or(cell));
+    let depth = get(6, "skin");
+    if depth == "clay" {
+        for v in &mut body.vertices {
+            (v.colour, v.hair, v.rough) = (Vec3::splat(0.42), 0.0, 0.8);
+        }
+    }
     println!(
         "{}: {} vertices, {} triangles",
         plan.name,
         body.vertices.len(),
         body.indices.len() / 3
     );
-    let depth = get(6, "skin");
-    let bones = (depth != "skin").then(|| {
+    let bones = !matches!(depth.as_str(), "skin" | "clay");
+    let bones = bones.then(|| {
         plan.skeleton(
             if get(4, "side") == "head" {
                 0.003

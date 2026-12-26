@@ -1,5 +1,6 @@
 //! Things in town that people use by themselves: a drinking fountain, a bar
-//! and an ashtray on the plaza, and a basket with a ball ([`Court`]).
+//! and an ashtray on the plaza, a basket with a ball ([`Court`]) and a band
+//! ([`Band`]).
 //!
 //! Three systems meet here by nothing but a name. The [`Knack`] says how a
 //! thing is used, Eris ([`Cast`]) says who wants to use it now, and
@@ -7,6 +8,7 @@
 //! To add a thing: a knack, a model ([`super::things`]) and a line in
 //! [`Stands::in_town`].
 
+use super::band::Band;
 use super::court::Court;
 use super::dancers::Music;
 use super::people::{GamePerson, Laid};
@@ -85,8 +87,13 @@ pub struct Stands {
     pub cast: Cast,
     /// Where one plays basketball, if there is room for it.
     pub court: Option<Court>,
+    /// Three who play on the plaza, if there is room for them.
+    pub band: Option<Band>,
     /// Set while somebody plays: people come and dance ([`super::dancers`]).
     pub music: Option<Music>,
+    /// What is played next, while the band is there but rests: people come
+    /// for it, and wait on the floor.
+    pub soon: Option<Music>,
     /// Game time.
     pub clock: f64,
     /// Glasses that wait on the bar.
@@ -95,10 +102,11 @@ pub struct Stands {
 
 impl Stands {
     /// The town's: round the plaza, where there is room.
-    /// `streets` are kept clear by whoever plays ball (place and radius).
-    pub fn in_town(places: &Places, world: &dyn WorldQuery, streets: &[(Vec3, f32)]) -> Self {
+    /// `streets` are kept clear by whoever plays ball (place and radius); the
+    /// band and its dancers stay off the `furniture` too.
+    pub fn in_town(places: &Places, world: &dyn WorldQuery, streets: &[(Vec3, f32)], furniture: &[(Vec3, f32)]) -> Self {
         let (plaza, _) = places.resolve(Place::Plaza(0.0, 0.0));
-        let mut me = Self { stands: Vec::new(), cast: Cast::new(), court: None, music: None, clock: 0.0, waiting: Arc::default() };
+        let mut me = Self { stands: Vec::new(), cast: Cast::new(), court: None, band: None, music: None, soon: None, clock: 0.0, waiting: Arc::default() };
         let mut glass = Mesh::default();
         things::glass(&mut glass, Vec3::ZERO, Quat::IDENTITY, 0.100);
         me.waiting = Arc::new(glass);
@@ -146,6 +154,9 @@ impl Stands {
             c.thing = me.cast.things.add(game);
             c
         });
+        let court = me.court.as_ref().map(|c| (c.line(), 7.0));
+        let keep: Vec<_> = keep.into_iter().chain(court).chain(furniture.iter().copied()).collect();
+        me.band = Band::in_town(places, world, &keep);
         me
     }
 
@@ -160,6 +171,10 @@ impl Stands {
     pub fn step(&mut self, dt: f32, hour: f32) {
         self.cast.hour = hour;
         self.clock += f64::from(dt);
+        if let Some(b) = &self.band {
+            self.music = b.music(self.clock);
+            self.soon = b.next(self.clock);
+        }
         for who in 0..self.cast.len() as Who {
             if let Some(l) = self.cast.get_mut(who).life.as_mut() {
                 l.needs.iter_mut().zip(GROWS).for_each(|(n, s)| *n = (*n + dt / s).min(1.0));
@@ -307,6 +322,7 @@ impl Hands {
             body.let_hair_fall(laid.turn);
         }
         self.eyes = Some(frame.transform_point3(body.eyes(laid.skull, laid.turn)));
+        body.flesh_out(&mut laid, frame, clock);
         let mut out = body.wears(laid, clock, frame);
         if !near {
             return out;

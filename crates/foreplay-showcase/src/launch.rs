@@ -213,7 +213,13 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         let script = PlayScript::load(path)?;
         let dir = o.capture.clone().unwrap_or_else(|| PathBuf::from("captures/play"));
         let (w, h) = (o.width.unwrap_or(960), o.height.unwrap_or(540));
-        let scene = Arc::new(play_scene(&o.level));
+        let mut scene = play_scene(&o.level);
+        // FP_NEAR=80: only what is within so many metres of the start, for little memory
+        if let Some(r) = std::env::var("FP_NEAR").ok().and_then(|r| r.parse().ok()) {
+            let at = crate::play::game::spawn_point(&scene.layout, &o.spawn).map_or(scene.layout.town.plaza, |p| p.0);
+            scene = scene.within(at, r);
+        }
+        let scene = Arc::new(scene);
         let mut r = Renderer::new(&scene).map_err(|e| format!("renderer: {e:?}"))?;
         r.set_graphics(o.fixed_graphics()?);
         let mut game = island_game(scene.clone(), o);

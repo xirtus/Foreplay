@@ -5,11 +5,11 @@
 //! light hips behind. The African one is a barrel on short legs under a
 //! helmet of horn.
 
-use crate::cattle::{Build, FORELEG, HINDLEG, body};
 use crate::coat::smooth;
 use crate::paws::On::{self, Fore, Hind, Mid, Side};
 use crate::paws::{Row, Skull};
 use crate::plan::{Lock, Plan, bone::*, dice};
+use crate::ridge::Ridge;
 use crate::stock::{Hoof, Muzzle, Sheet, gaits};
 use crate::stock_coat::{Coat, Kind};
 use bevy_math::vec3;
@@ -37,7 +37,7 @@ const HEAD_ROWS: &[Row] = &[
     (Side(HEAD), [92.0, -300.0, 92.0], [92.0, -400.0, 100.0], 17.0, 18.0, 1.0, 30.0),
     // The great chewing muscle, and the jaw to its corner.
     (Side(HEAD), [44.0, -300.0, 6.0], [50.0, -385.0, 6.0], 66.0, 62.0, 0.72, 36.0),
-    (Side(HEAD), [36.0, -230.0, -38.0], [50.0, -370.0, -46.0], 26.0, 38.0, 0.8, 34.0),
+    (Side(HEAD), [38.0, -184.0, -44.0], [50.0, -355.0, -52.0], 29.0, 40.0, 0.8, 34.0),
     // Cheek muscle behind the corner of the mouth.
     (Side(HEAD), [44.0, -110.0, 2.0], [54.0, -220.0, 12.0], 22.0, 26.0, 1.0, 26.0),
     // Root of the ear.
@@ -69,143 +69,202 @@ const BROAD: Muzzle = Muzzle::Mirror([
     ([54.0, -54.0, 61.0], 4.5),
 ]);
 
-/// The hoof stays as it is; the leg above it is `high` times as long.
-fn leg(y: f32, high: f32) -> f32 {
-    if y < 0.16 {
-        y
-    } else {
-        0.16 + (y - 0.16) * high
-    }
+/// Rump, thighs and hocks of a wild ox. Their joints stand as far apart as the
+/// bones of African buffalo bulls are long (University of Pretoria, 21 of them:
+/// thigh 400 mm, shin 384, cannon 217).
+#[rustfmt::skip]
+fn quarters() -> Vec<Row> {
+    vec![
+        // The broad muscle over the hip joint, the cords behind it, the one in
+        // front, and the inside of the thigh.
+        (Hind(1), [0.158, 1.020, -0.640], [0.194, 0.755, -0.580], 0.158, 0.132, 0.56, 0.07),
+        (Hind(1), [0.118, 1.050, -0.765], [0.155, 0.620, -0.748], 0.086, 0.064, 0.88, 0.09),
+        (Hind(1), [0.172, 1.000, -0.520], [0.206, 0.725, -0.500], 0.092, 0.072, 0.64, 0.08),
+        (Hind(1), [0.095, 0.970, -0.700], [0.125, 0.700, -0.665], 0.135, 0.100, 0.66, 0.05),
+        // The muscle from the hip bone down to the front of the thigh.
+        (Side(PELVIS), [0.162, 1.150, -0.500], [0.186, 0.960, -0.505], 0.076, 0.088, 0.70, 0.08),
+        // The broad muscle of the rump, from the hip bone back.
+        (Side(PELVIS), [0.138, 1.185, -0.560], [0.128, 1.140, -0.700], 0.102, 0.092, 0.90, 0.08),
+        // The fold of the flank.
+        (Side(PELVIS), [0.215, 0.830, -0.390], [0.206, 0.705, -0.430], 0.036, 0.036, 0.5, 0.06),
+        // The cord above the hock, and its point.
+        (Hind(2), [0.164, 0.660, -0.795], [0.153, 0.480, -0.868], 0.026, 0.023, 0.8, 0.030),
+        (Hind(3), [0.153, 0.485, -0.864], [0.151, 0.365, -0.836], 0.029, 0.025, 0.85, 0.022),
+        // Tendons behind the cannons.
+        (Fore(3), [0.152, 0.330, 0.416], [0.148, 0.170, 0.412], 0.020, 0.024, 0.8, 0.010),
+        (Hind(3), [0.151, 0.350, -0.832], [0.150, 0.180, -0.795], 0.020, 0.024, 0.8, 0.010),
+    ]
 }
 
 /// The trunk of a bison bull.
 #[rustfmt::skip]
 fn bison() -> Vec<Row> {
-    vec![
+    let mut all = vec![
         // Deep in front, tucked up and narrow behind.
-        (Mid(CHEST), [0.0, 1.050, 0.440], [0.0, 1.030, 0.120], 0.440, 0.425, 0.70, 0.06),
-        (Mid(LOIN), [0.0, 1.030, 0.120], [0.0, 1.000, -0.300], 0.425, 0.375, 0.80, 0.03),
-        (Mid(PELVIS), [0.0, 1.000, -0.300], [0.0, 1.050, -0.600], 0.375, 0.285, 0.82, 0.03),
-        (Mid(PELVIS), [0.0, 1.050, -0.600], [0.0, 1.150, -0.850], 0.285, 0.175, 0.86, 0.05),
-        // The hump, and the line of the back that falls from it to the tail.
-        (Mid(CHEST), [0.0, 1.545, 0.620], [0.0, 1.520, 0.400], 0.250, 0.235, 0.66, 0.20),
-        (Mid(LOIN), [0.0, 1.490, 0.330], [0.0, 1.352, -0.060], 0.215, 0.168, 0.90, 0.18),
-        (Mid(LOIN), [0.0, 1.352, -0.060], [0.0, 1.294, -0.300], 0.168, 0.140, 0.95, 0.15),
-        (Mid(PELVIS), [0.0, 1.294, -0.300], [0.0, 1.296, -0.520], 0.140, 0.115, 1.10, 0.12),
-        (Mid(PELVIS), [0.0, 1.296, -0.520], [0.0, 1.320, -0.780], 0.115, 0.085, 1.20, 0.12),
-        (Mid(CHEST), [0.0, 1.460, 0.680], [0.0, 1.310, 0.880], 0.250, 0.235, 0.80, 0.14),
-        // Hip bones and pins under round flesh.
-        (Side(PELVIS), [0.140, 1.250, -0.500], [0.190, 1.225, -0.530], 0.070, 0.060, 1.0, 0.12),
-        (Side(PELVIS), [0.080, 1.160, -0.850], [0.085, 1.120, -0.885], 0.070, 0.060, 1.0, 0.09),
+        (Mid(CHEST), [0.0, 1.020, 0.460], [0.0, 1.000, 0.120], 0.425, 0.410, 0.60, 0.04),
+        (Mid(LOIN), [0.0, 1.000, 0.120], [0.0, 0.970, -0.280], 0.410, 0.370, 0.72, 0.03),
+        (Mid(PELVIS), [0.0, 0.970, -0.280], [0.0, 1.020, -0.560], 0.370, 0.270, 0.72, 0.03),
+        (Mid(PELVIS), [0.0, 1.020, -0.560], [0.0, 1.090, -0.740], 0.270, 0.190, 0.74, 0.03),
+        // The hump stands on tall spines, narrow, and the line of the back falls
+        // from it to the tail.
+        (Mid(CHEST), [0.0, 1.545, 0.620], [0.0, 1.490, 0.330], 0.245, 0.215, 0.54, 0.14),
+        (Mid(LOIN), [0.0, 1.490, 0.330], [0.0, 1.352, -0.060], 0.215, 0.168, 0.68, 0.14),
+        (Mid(LOIN), [0.0, 1.352, -0.060], [0.0, 1.294, -0.300], 0.168, 0.130, 0.80, 0.12),
+        (Mid(PELVIS), [0.0, 1.294, -0.300], [0.0, 1.290, -0.500], 0.130, 0.105, 0.95, 0.10),
+        (Mid(PELVIS), [0.0, 1.290, -0.500], [0.0, 1.270, -0.760], 0.105, 0.078, 1.05, 0.09),
+        (Mid(CHEST), [0.0, 1.460, 0.680], [0.0, 1.310, 0.880], 0.250, 0.235, 0.72, 0.14),
+        // Hip bones and pins.
+        (Side(PELVIS), [0.070, 1.250, -0.520], [0.178, 1.195, -0.480], 0.085, 0.066, 1.0, 0.12),
+        (Side(PELVIS), [0.178, 1.190, -0.485], [0.160, 1.095, -0.665], 0.066, 0.094, 1.0, 0.12),
+        (Side(PELVIS), [0.160, 1.095, -0.665], [0.114, 1.115, -0.822], 0.094, 0.054, 1.0, 0.10),
+        (Side(PELVIS), [0.085, 1.180, -0.540], [0.070, 1.150, -0.760], 0.110, 0.082, 1.15, 0.08),
         // The neck hangs low, thick with wool.
-        (Mid(CHEST), [0.0, 1.095, 0.550], [0.0, 1.155, 0.760], 0.375, 0.305, 0.80, 0.12),
-        (Mid(NECK), [0.0, 1.155, 0.760], [0.0, 1.175, 0.930], 0.312, 0.268, 0.92, 0.06),
-        (Mid(NAPE), [0.0, 1.175, 0.930], [0.0, 1.205, 1.030], 0.268, 0.232, 0.98, 0.06),
+        (Mid(CHEST), [0.0, 1.095, 0.550], [0.0, 1.155, 0.760], 0.365, 0.300, 0.72, 0.10),
+        (Mid(NECK), [0.0, 1.155, 0.760], [0.0, 1.175, 0.930], 0.305, 0.264, 0.86, 0.06),
+        (Mid(NAPE), [0.0, 1.175, 0.930], [0.0, 1.205, 1.030], 0.264, 0.230, 0.96, 0.06),
         // The apron of wool from the throat to between the legs.
-        (Mid(NECK), [0.0, 0.935, 0.830], [0.0, 0.760, 0.690], 0.095, 0.130, 0.72, 0.12),
-        (Mid(CHEST), [0.0, 0.760, 0.690], [0.0, 0.680, 0.440], 0.130, 0.130, 0.90, 0.12),
+        (Mid(NECK), [0.0, 0.935, 0.830], [0.0, 0.760, 0.690], 0.095, 0.130, 0.66, 0.10),
+        (Mid(CHEST), [0.0, 0.760, 0.690], [0.0, 0.670, 0.440], 0.130, 0.125, 0.80, 0.10),
         // A short tail.
-        (Mid(TAIL), [0.0, 1.325, -0.820], [0.0, 1.200, -0.945], 0.034, 0.027, 1.0, 0.05),
-        (Mid(TAIL), [0.0, 1.200, -0.945], [0.0, 0.840, -0.985], 0.025, 0.012, 1.0, 0.02),
+        (Mid(TAIL), [0.0, 1.290, -0.790], [0.0, 1.170, -0.890], 0.034, 0.027, 1.0, 0.05),
+        (Mid(TAIL), [0.0, 1.170, -0.890], [0.0, 0.820, -0.930], 0.025, 0.012, 1.0, 0.02),
         // Shoulder and arm.
-        (Fore(0), [0.110, 1.300, 0.350], [0.215, 1.000, 0.540], 0.170, 0.150, 0.56, 0.16),
-        (Fore(0), [0.160, 1.120, 0.250], [0.200, 0.870, 0.380], 0.150, 0.130, 0.60, 0.14),
-        (Fore(1), [0.205, 0.980, 0.560], [0.190, 0.790, 0.440], 0.125, 0.115, 0.78, 0.12),
+        (Fore(0), [0.078, 1.230, 0.360], [0.200, 0.960, 0.520], 0.140, 0.140, 0.52, 0.14),
+        (Fore(0), [0.150, 1.100, 0.260], [0.198, 0.790, 0.370], 0.145, 0.112, 0.56, 0.10),
+        (Fore(1), [0.186, 0.940, 0.540], [0.190, 0.750, 0.430], 0.112, 0.104, 0.70, 0.10),
         // Pantaloons of long hair down to the knee.
-        (Fore(2), [0.178, 0.760, 0.430], [0.164, 0.500, 0.446], 0.165, 0.108, 0.88, 0.10),
-        (Fore(3), [0.158, 0.480, 0.446], [0.149, 0.190, 0.430], 0.100, 0.058, 0.92, 0.06),
-        // Thigh, smaller than the shoulder.
-        (Hind(1), [0.110, 1.080, -0.580], [0.180, 0.850, -0.460], 0.190, 0.145, 0.66, 0.12),
-        (Hind(1), [0.110, 1.060, -0.740], [0.155, 0.760, -0.680], 0.150, 0.118, 0.74, 0.13),
-        (Side(PELVIS), [0.200, 0.840, -0.330], [0.196, 0.750, -0.420], 0.045, 0.045, 0.6, 0.12),
-        (Hind(2), [0.160, 0.700, -0.720], [0.150, 0.550, -0.842], 0.024, 0.022, 0.8, 0.040),
-        (Hind(3), [0.150, 0.540, -0.840], [0.150, 0.420, -0.800], 0.030, 0.026, 0.85, 0.025),
-        (Fore(3), [0.150, 0.370, 0.424], [0.148, 0.170, 0.420], 0.020, 0.024, 0.8, 0.014),
-        (Hind(3), [0.150, 0.410, -0.796], [0.150, 0.180, -0.768], 0.020, 0.024, 0.8, 0.014),
-    ]
-}
-
-/// The cow's trunk made heavy, with the neck carried lower.
-fn barrel() -> Vec<Row> {
-    let build = Build {
-        stout: 1.26,
-        meat: 1.65,
-        neck: 1.40,
-        crest: 0.45,
-        udder: 0.0,
-        dewlap: 0.40,
-        leg: 1.24,
-        lean: 0.40,
-        mass: 0.0,
-        size: 0.0,
-    };
-    let mut all = body(&build);
-    for (_, a, b, ..) in &mut all {
-        for p in [a, b] {
-            p[1] = leg(p[1], 0.965) - 0.030 * low(p[2]);
-            // The rump falls away to the tail.
-            p[1] -= 0.060 * smooth(-0.55, -0.80, p[2]) * smooth(1.10, 1.22, p[1]);
-            // Less of a brisket than a cow has, and a shorter rump.
-            p[2] -= 0.10 * smooth(1.05, 0.80, p[1]) * smooth(0.48, 0.62, p[2])
-                - 0.05 * smooth(-0.68, -0.80, p[2]);
-        }
-    }
-    all.extend([
-        // A deep chest and belly, and a throat as deep as the head is long.
-        (
-            Mid(CHEST),
-            [0.0, 0.880, 0.480],
-            [0.0, 0.840, 0.150],
-            0.250,
-            0.290,
-            1.08,
-            0.12,
-        ),
-        (
-            Mid(LOIN),
-            [0.0, 0.840, 0.150],
-            [0.0, 0.905, -0.280],
-            0.290,
-            0.250,
-            1.18,
-            0.12,
-        ),
-        (
-            Mid(CHEST),
-            [0.0, 0.990, 0.520],
-            [0.0, 1.090, 0.820],
-            0.250,
-            0.200,
-            0.72,
-            0.14,
-        ),
-        (
-            Mid(NECK),
-            [0.0, 1.090, 0.820],
-            [0.0, 1.200, 1.030],
-            0.200,
-            0.140,
-            0.72,
-            0.10,
-        ),
-        // Round hams.
-        (
-            Hind(1),
-            [0.120, 1.040, -0.720],
-            [0.156, 0.690, -0.752],
-            0.185,
-            0.092,
-            0.72,
-            0.13,
-        ),
-    ] as [Row; 5]);
+        (Fore(2), [0.180, 0.700, 0.420], [0.164, 0.450, 0.440], 0.150, 0.100, 0.82, 0.08),
+        (Fore(3), [0.158, 0.430, 0.440], [0.149, 0.190, 0.430], 0.092, 0.046, 0.90, 0.05),
+    ];
+    all.extend(quarters());
     all
 }
 
-fn low(z: f32) -> f32 {
-    let t = ((z - 0.50) / 0.62).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+/// The trunk of an African buffalo bull: heavy and low, with the hips high and
+/// the rump falling away behind them.
+#[rustfmt::skip]
+fn barrel() -> Vec<Row> {
+    let mut all = vec![
+        (Mid(CHEST), [0.0, 0.945, 0.460], [0.0, 0.930, 0.160], 0.390, 0.405, 0.60, 0.03),
+        (Mid(LOIN), [0.0, 0.930, 0.160], [0.0, 0.915, -0.140], 0.405, 0.398, 0.76, 0.03),
+        (Mid(LOIN), [0.0, 0.915, -0.140], [0.0, 0.960, -0.410], 0.398, 0.330, 0.78, 0.03),
+        (Mid(PELVIS), [0.0, 0.960, -0.410], [0.0, 1.030, -0.650], 0.330, 0.225, 0.76, 0.03),
+        // Withers, back, high hips, falling rump.
+        (Mid(CHEST), [0.0, 1.215, 0.640], [0.0, 1.283, 0.400], 0.080, 0.080, 1.00, 0.09),
+        (Mid(CHEST), [0.0, 1.283, 0.400], [0.0, 1.285, 0.080], 0.080, 0.076, 1.00, 0.09),
+        (Mid(LOIN), [0.0, 1.285, 0.080], [0.0, 1.276, -0.200], 0.076, 0.074, 1.10, 0.07),
+        (Mid(LOIN), [0.0, 1.276, -0.200], [0.0, 1.283, -0.480], 0.074, 0.072, 1.15, 0.07),
+        (Mid(PELVIS), [0.0, 1.283, -0.480], [0.0, 1.212, -0.770], 0.072, 0.064, 1.15, 0.07),
+        (Side(CHEST), [0.080, 1.261, 0.260], [0.092, 1.251, -0.060], 0.082, 0.084, 1.0, 0.10),
+        (Side(LOIN), [0.092, 1.251, -0.060], [0.115, 1.251, -0.420], 0.084, 0.076, 1.2, 0.10),
+        // Hip bones, back over the joint of the thigh to the pins.
+        (Side(PELVIS), [0.095, 1.232, -0.530], [0.182, 1.200, -0.470], 0.080, 0.066, 1.0, 0.12),
+        (Side(PELVIS), [0.182, 1.195, -0.475], [0.166, 1.090, -0.665], 0.066, 0.096, 1.0, 0.12),
+        (Side(PELVIS), [0.166, 1.090, -0.665], [0.120, 1.110, -0.822], 0.096, 0.054, 1.0, 0.10),
+        (Side(PELVIS), [0.088, 1.175, -0.540], [0.075, 1.130, -0.760], 0.108, 0.080, 1.2, 0.08),
+        // A heavy neck, as deep as the head is long, and a breast without folds.
+        (Mid(CHEST), [0.0, 1.060, 0.460], [0.0, 1.090, 0.740], 0.270, 0.225, 0.58, 0.09),
+        (Mid(NECK), [0.0, 1.090, 0.740], [0.0, 1.200, 0.980], 0.225, 0.172, 0.60, 0.05),
+        (Mid(NAPE), [0.0, 1.200, 0.980], [0.0, 1.310, 1.120], 0.172, 0.124, 0.72, 0.05),
+        (Mid(NECK), [0.0, 1.070, 0.960], [0.0, 0.840, 0.700], 0.088, 0.120, 0.46, 0.08),
+        (Mid(CHEST), [0.0, 0.830, 0.640], [0.0, 0.660, 0.460], 0.155, 0.135, 0.96, 0.09),
+        // The tail.
+        (Mid(TAIL), [0.0, 1.225, -0.770], [0.0, 1.120, -0.868], 0.036, 0.030, 1.0, 0.05),
+        (Mid(TAIL), [0.0, 1.120, -0.868], [0.0, 0.760, -0.890], 0.026, 0.013, 1.0, 0.02),
+        // Shoulder blade, triceps, upper arm and the point of the elbow.
+        (Fore(0), [0.100, 1.225, 0.330], [0.180, 0.950, 0.500], 0.122, 0.128, 0.52, 0.08),
+        (Fore(0), [0.155, 1.050, 0.265], [0.194, 0.780, 0.360], 0.135, 0.108, 0.56, 0.08),
+        (Fore(1), [0.166, 0.930, 0.530], [0.184, 0.755, 0.430], 0.108, 0.100, 0.62, 0.11),
+        (Fore(2), [0.192, 0.765, 0.300], [0.186, 0.680, 0.345], 0.036, 0.042, 0.9, 0.035),
+        // The knee.
+        (Fore(3), [0.157, 0.420, 0.474], [0.154, 0.360, 0.470], 0.046, 0.043, 1.10, 0.030),
+        (Fore(3), [0.157, 0.418, 0.404], [0.155, 0.390, 0.396], 0.021, 0.019, 0.9, 0.025),
+    ];
+    all.extend(quarters());
+    all
 }
+
+/// What shows through their skin: the lines of a cow, on their own bones.
+/// Under the wool of a bison's shoulders none of them does.
+pub(crate) fn ridges(wool: bool) -> Vec<Ridge> {
+    let to = [
+        (0.0, 0.0),
+        (0.155, 0.155),
+        (0.485, 0.395),
+        (0.800, 0.700),
+        (1.330, 1.260),
+        (2.0, 1.93),
+    ];
+    let mut all = crate::cattle::ridges();
+    all.retain(|(line, ..)| !wool || line[0][1] < 0.10 || line[0][0] < 0.5);
+    // A bull's rump is round where a dairy cow's has hollows.
+    for (line, high, _) in &mut all {
+        let hollow = *high < 0.0 && line[0][1] < -0.15;
+        if line[0][0] > 1.0 && (hollow || line[0][1] < -0.45) {
+            *high *= 0.3;
+        }
+    }
+    if !wool {
+        // Loose skin hangs in upright folds down the neck of an old bull.
+        for (i, low) in [1.02, 0.96, 0.93, 0.97, 1.03].into_iter().enumerate() {
+            let z = 0.660 + 0.062 * i as f32;
+            all.push((
+                vec![[1.335, z + 0.030], [1.180, z + 0.012], [low, z - 0.020]],
+                -17.0 - 3.0 * (i % 2) as f32,
+                0.012,
+            ));
+            all.push((
+                vec![
+                    [1.300, z + 0.058],
+                    [1.160, z + 0.040],
+                    [low + 0.04, z + 0.010],
+                ],
+                8.0,
+                0.018,
+            ));
+        }
+    }
+    for (line, ..) in &mut all {
+        for p in line {
+            let i = to.windows(2).position(|w| p[0] <= w[1].0).unwrap_or(4);
+            let ((a, ta), (b, tb)) = (to[i], to[i + 1]);
+            // Their hocks stand a little further back.
+            p[1] -= 0.035 * smooth(-0.62, -0.75, p[1]) * smooth(0.75, 0.55, p[0]);
+            p[0] = ta + (tb - ta) * (p[0] - a) / (b - a);
+        }
+    }
+    all
+}
+
+#[rustfmt::skip]
+const FORELEG: [[f32; 5]; 11] = [
+    [0.186, 0.745, 0.395, 0.128, 0.60],
+    [0.180, 0.640, 0.408, 0.106, 0.68],
+    [0.170, 0.530, 0.426, 0.080, 0.78],
+    [0.158, 0.430, 0.444, 0.064, 0.90],
+    [0.155, 0.375, 0.448, 0.063, 0.92],
+    [0.152, 0.310, 0.446, 0.043, 1.00],
+    [0.150, 0.230, 0.443, 0.038, 1.06],
+    [0.148, 0.185, 0.440, 0.042, 1.06],
+    [0.147, 0.145, 0.438, 0.048, 1.06],
+    [0.147, 0.110, 0.462, 0.043, 1.12],
+    [0.147, 0.085, 0.482, 0.044, 1.16],
+];
+
+#[rustfmt::skip]
+const HINDLEG: [[f32; 5]; 11] = [
+    [0.196, 0.710, -0.590, 0.146, 0.56],
+    [0.186, 0.620, -0.672, 0.130, 0.58],
+    [0.173, 0.545, -0.742, 0.100, 0.62],
+    [0.161, 0.475, -0.790, 0.072, 0.68],
+    [0.155, 0.405, -0.814, 0.062, 0.78],
+    [0.152, 0.335, -0.806, 0.043, 0.94],
+    [0.150, 0.260, -0.790, 0.038, 1.02],
+    [0.150, 0.195, -0.776, 0.043, 1.00],
+    [0.150, 0.155, -0.770, 0.048, 1.04],
+    [0.150, 0.115, -0.744, 0.042, 1.12],
+    [0.150, 0.085, -0.722, 0.043, 1.16],
+];
 
 impl Plan {
     /// An American bison bull.
@@ -282,7 +341,7 @@ impl Plan {
         }
         let mut flesh = bison();
         flesh.extend(skull.place(&rows));
-        let mut sheet = ox(Kind::Bison, "bison", skull, flesh, 0.945);
+        let mut sheet = ox(Kind::Bison, "bison", skull, flesh);
         sheet.muzzle = BROAD;
         if let Muzzle::Mirror(comma) = &mut sheet.muzzle {
             for (p, _) in comma {
@@ -300,8 +359,11 @@ impl Plan {
             [0.0, 1.190, 0.900],
         ];
         sheet.rump = [0.0, 1.200, -0.800];
-        sheet.tail = [[0.0, 1.245, -0.860], [0.0, 0.840, -0.985]];
-        sheet.fore[0] = [0.075, 1.480, 0.300];
+        sheet.tail = [[0.0, 1.220, -0.830], [0.0, 0.820, -0.930]];
+        sheet.fore[0] = [0.090, 1.360, 0.340];
+        // Its cannon is long: thigh 392, shin 406, cannon 252 mm on the three
+        // scanned bones of the Smithsonian.
+        sheet.hind[2][1] = 0.425;
         sheet.ear = [[128.0, -440.0, 92.0], [236.0, -474.0, 48.0]];
         sheet.ear_cup = [0.28, 2.0];
         sheet.horn = vec![
@@ -340,8 +402,18 @@ impl Plan {
                 (*ra, *rb, *w) = (*ra * 0.94, *rb * 0.90, *w * 0.84);
             }
         }
-        // A bulging forehead and a heavy muzzle.
+        // A bulging forehead and a heavy muzzle, and between them the nose
+        // bones, which run straight on over the nostrils.
         rows.extend([
+            (
+                Mid(HEAD),
+                [0.0, -110.0, 98.0],
+                [0.0, -215.0, 116.0],
+                28.0,
+                34.0,
+                1.05,
+                30.0,
+            ),
             (
                 Mid(HEAD),
                 [0.0, -230.0, 128.0],
@@ -380,33 +452,24 @@ impl Plan {
                 1.0,
                 18.0,
             ),
-        ] as [Row; 4]);
+        ] as [Row; 5]);
         let mut flesh = barrel();
         flesh.extend(skull.place(&rows));
-        let mut sheet = ox(Kind::Buffalo, "buffalo", skull, flesh, 0.900);
-        for p in &mut sheet.spine {
-            p[1] = leg(p[1], 0.965) - 0.030 * low(p[2]);
-        }
-        sheet.locks = switch(seed, 0.840, -0.925);
+        let mut sheet = ox(Kind::Buffalo, "buffalo", skull, flesh);
+        sheet.spine = [
+            [0.0, 1.235, -0.440],
+            [0.0, 1.200, 0.060],
+            [0.0, 1.100, 0.720],
+            [0.0, 1.230, 1.000],
+        ];
+        sheet.locks = switch(seed, 0.850, -0.888);
         sheet.ear = [[112.0, -372.0, 70.0], [310.0, -288.0, -30.0]];
-        sheet.ear_cup = [0.40, 1.5];
+        sheet.ear_cup = [0.47, 1.5];
         // The nostrils sit low on it, at the corners.
         sheet.muzzle = BROAD;
         if let Muzzle::Mirror(comma) = &mut sheet.muzzle {
             for (p, _) in comma {
                 p[2] -= 9.0;
-            }
-        }
-        for (k, line) in sheet.lines.iter_mut().enumerate() {
-            for [_, y, _, r, _] in line {
-                // Slimmer above the hock, where the flank is tucked up.
-                *r *= if *y < 0.12 {
-                    1.06
-                } else if k == 1 && *y > 0.55 {
-                    1.0
-                } else {
-                    1.10
-                };
             }
         }
         // Two thick plates that touch, down beside the ear, then up and in.
@@ -424,9 +487,11 @@ impl Plan {
             ([338.0, -418.0, 326.0], 8.0),
             ([284.0, -418.0, 352.0], 2.0),
         ];
-        sheet.eye = [46.0, -274.0, 124.0];
+        sheet.eye = [40.0, -272.0, 126.0];
+        // They look ahead more than a cow's, from inside the width of the horns.
+        sheet.gaze = [0.80, 0.0, 0.60];
         // Sunk under that brow.
-        sheet.deep = 0.78;
+        sheet.deep = 0.66;
         // Its mouth hangs less low than a bison's: it bows deeper to the grass.
         (sheet.graze, sheet.bow) = ([1.34, 0.40, -1.45], 0.95);
         sheet.mass = 760.0;
@@ -472,7 +537,7 @@ pub(crate) fn unblunt(ahead: f32) -> f32 {
 fn wool(seed: u64, sheet: &Sheet) -> Vec<Lock> {
     let own = |k: u64| dice(seed + 9, k);
     let at = |p: [f32; 3]| sheet.skull.at(blunt(p));
-    let mut all = switch(seed, 0.930, -0.978);
+    let mut all = switch(seed, 0.930, -0.918);
     for i in 0..1500 {
         // Over the forehead, from horn to horn.
         let (x, t) = (own(21_000 + i) * 2.0 - 1.0, own(22_600 + i));
@@ -558,8 +623,7 @@ fn wool(seed: u64, sheet: &Sheet) -> Vec<Lock> {
 }
 
 /// What both share: a cow's joints, on legs `high` times as long.
-fn ox(kind: Kind, name: &'static str, skull: Skull, flesh: Vec<Row>, high: f32) -> Sheet {
-    let up = |[x, y, z]: [f32; 3]| [x, leg(y, high), z];
+fn ox(kind: Kind, name: &'static str, skull: Skull, flesh: Vec<Row>) -> Sheet {
     Sheet {
         name,
         sight: AnimalEye::Cow,
@@ -576,38 +640,25 @@ fn ox(kind: Kind, name: &'static str, skull: Skull, flesh: Vec<Row>, high: f32) 
             [0.0, 1.175, 0.720],
             [0.0, 1.300, 1.000],
         ],
-        rump: up([0.0, 1.300, -0.800]),
-        tail: [[0.0, 1.360, -0.830], [0.0, 0.760, -0.930]].map(up),
+        rump: [0.0, 1.190, -0.820],
+        tail: [[0.0, 1.190, -0.840], [0.0, 0.800, -0.920]],
         fore: [
-            [0.075, 1.370, 0.300],
-            [0.172, 0.985, 0.610],
-            [0.176, 0.830, 0.410],
-            [0.151, 0.430, 0.452],
+            [0.075, 1.300, 0.330],
+            [0.182, 0.930, 0.555],
+            [0.186, 0.720, 0.365],
+            [0.155, 0.380, 0.448],
             [0.147, 0.150, 0.438],
             [0.147, 0.000, 0.556],
-        ]
-        .map(up),
+        ],
         hind: [
-            [0.120, 1.150, -0.620],
-            [0.195, 0.850, -0.420],
-            [0.152, 0.540, -0.800],
-            [0.150, 0.160, -0.750],
-            [0.150, 0.000, -0.632],
-        ]
-        .map(up),
+            [0.125, 1.035, -0.710],
+            [0.196, 0.720, -0.510],
+            [0.154, 0.400, -0.800],
+            [0.150, 0.155, -0.766],
+            [0.150, 0.000, -0.650],
+        ],
         flesh,
-        lines: [FORELEG, HINDLEG].map(|l| {
-            l.map(|[x, y, z, r, w]| {
-                [
-                    x,
-                    leg(y, high),
-                    z,
-                    r * if y > 0.12 { 1.22 } else { 1.10 },
-                    w,
-                ]
-            })
-            .to_vec()
-        }),
+        lines: [FORELEG.to_vec(), HINDLEG.to_vec()],
         joints: [[3.6, 8.0]; 2],
         hooves: [
             Hoof {
@@ -615,14 +666,14 @@ fn ox(kind: Kind, name: &'static str, skull: Skull, flesh: Vec<Row>, high: f32) 
                 long: 0.134,
                 high: 0.076,
                 apart: 0.071,
-                dew: [0.116, 0.150, 0.015],
+                dew: [0.116, 0.143, 0.0125],
             },
             Hoof {
                 half: 0.032,
                 long: 0.130,
                 high: 0.074,
                 apart: 0.065,
-                dew: [0.118, 0.150, 0.015],
+                dew: [0.118, 0.143, 0.0125],
             },
         ],
         poll: [0.0, -440.0, 130.0],

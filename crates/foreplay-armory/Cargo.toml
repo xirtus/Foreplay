@@ -1,0 +1,14 @@
+[package]
+name = "foreplay-armory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Game firearms of our own design, built part by part: carbine, pistol, shotgun, marksman rifle and coil gun"
+
+[dependencies]
+bevy_math = { workspace = true }
+foreplay-polyamour = { path = "../foreplay-polyamour" }
+
+[lints]
+workspace = true

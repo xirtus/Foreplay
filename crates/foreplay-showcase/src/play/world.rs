@@ -264,12 +264,8 @@ impl Cells {
 // static island colliders (built once)
 // ---------------------------------------------------------------------------
 
-/// Ring angle of the tunnel's spur junction. Mirrors `HUB_T` (marine.rs).
-const HUB_T: f32 = 1.62;
 /// Hub drum radius. Mirrors `HUB_R` (marine.rs).
 const HUB_R: f32 = 7.5;
-/// Beach entrance pavilion. Mirrors `PAVILION` (marine.rs).
-const PAVILION: Vec2 = Vec2::new(36.0, 366.0);
 /// Bridge deck half width and parapet height. Mirrors `bridge` (harbor.rs).
 const BRIDGE_HW: f32 = 4.0;
 
@@ -502,8 +498,8 @@ fn build_statics(lay: &Layout) -> Statics {
             solids.push(solid(Shape::Capsule { a, b, r: 0.05 }, f.at.y - 0.6, f.at.y + g.high, false));
         }
     }
-    // --- the rink: ice to stand on, boards with a gate, a ramp up to it, and its goals
-    if let Some(f) = &lay.rink {
+    // --- the rinks: ice or asphalt to stand on, boards with a gate, a ramp up to it, and goals
+    for f in lay.rinks() {
         let at = |p: Vec2| v2(f.at + f.turn * Vec3::new(p.x, 0.0, p.y));
         let (half, r) = (f.half, f.corner);
         let ice = |z0: f32, z1: f32, hw: f32| Deck { a: at(Vec2::new(0.0, z0)), b: at(Vec2::new(0.0, z1)), hw, y0: f.at.y, y1: f.at.y, surface: Surface::Asphalt };
@@ -674,17 +670,8 @@ fn build_statics(lay: &Layout) -> Statics {
         for i in 0..n {
             tube(ring[i], ring[(i + 1) % n], &mut solids, &mut rooms);
         }
-        let hub = v2(tn.point(HUB_T));
-        let dir = (PAVILION - hub).normalize();
-        let mut s = 20.0;
-        while s < 400.0 {
-            let q = hub + dir * s;
-            if lay.h(q.x, q.y) >= tn.y + 2.3 {
-                break;
-            }
-            s += 0.5;
-        }
-        let spur_b = hub + dir * s;
+        let (hub, spur_b) = crate::sea_door::SeaDoor::spur(lay);
+        let dir = (spur_b - hub).normalize();
         tube(hub, spur_b + dir * 1.0, &mut solids, &mut rooms);
         rooms.push(Room::Drum { c: hub, r: HUB_R - 0.4, floor, ceil: tn.y + tn.radius + 1.0 });
         solids.push(Solid { shape: Shape::Circle { c: hub, r: HUB_R + 0.3 }, bottom: floor - 1.0, top: tn.y + tn.radius + 1.2, walkable: true });
@@ -693,16 +680,31 @@ fn build_statics(lay: &Layout) -> Statics {
             rooms.push(Room::Drum { c, r: tn.dome_radius - 0.6, floor, ceil: floor + 6.0 });
             solids.push(Solid { shape: Shape::Circle { c, r: tn.dome_radius + 0.3 }, bottom: floor - 1.0, top: floor + 6.5, walkable: true });
         }
-        // entrance ramp from the beach pavilion down to the spur portal
-        let mut hmax = f32::MIN;
-        for i in 0..24 {
-            let a = i as f32 / 24.0 * TAU;
-            for r in [0.0f32, 4.0, 8.0] {
-                hmax = hmax.max(lay.h(PAVILION.x + a.cos() * r, PAVILION.y + a.sin() * r));
-            }
+        // the passage from the beach, the stair to it, and the terrace round the stair
+        use foreplay_riviera::sea_door::{FOOT, HALF, HEAD, WAY};
+        let door = crate::sea_door::SeaDoor::new(lay, -1.0);
+        let hw = crate::sea_door::HALF_WAY;
+        for w in door.floor.windows(2) {
+            rooms.push(Room::Ramp { a: w[1].0, b: w[0].0, hw, y0: w[1].1, y1: w[0].1, head: 2.4 });
         }
-        let yf = (hmax + 0.35).max(1.4);
-        rooms.push(Room::Ramp { a: spur_b - dir * 1.0, b: PAVILION, hw: 2.0, y0: floor, y1: yf, head: 3.6 });
+        let [(a, y0), (b, y1)] = door.stair();
+        rooms.push(Room::Ramp { a, b, hw, y0, y1, head: 4.8 });
+        let (hx, hz, well, head, foot) = (HALF[0] as f32, HALF[1] as f32, WAY as f32 + 0.1, HEAD as f32, FOOT as f32 + 0.1);
+        let y = door.terrace();
+        let mut flat = |x: f32, hw: f32, z0: f32, z1: f32, y0: f32| decks.push(Deck { a: door.at(x, z0), b: door.at(x, z1), hw, y0, y1: y, surface: Surface::Cobble });
+        flat(0.0, hx, -hz, head, y);
+        flat(0.0, hx, foot, hz, y);
+        flat((hx + well) * 0.5, (hx - well) * 0.5, head, foot, y);
+        flat(-(hx + well) * 0.5, (hx - well) * 0.5, head, foot, y);
+        flat(0.0, 3.2, -hz - 0.9, -hz, y - 0.45);
+        // the rail round the stair, and the feet of the roof
+        let x = WAY as f32 + 0.2;
+        for (a, b) in [((-x, head + 0.1), (-x, foot)), ((-x, foot), (x, foot)), ((x, foot), (x, head + 0.1))] {
+            solids.push(solid(Shape::Capsule { a: door.at(a.0, a.1), b: door.at(b.0, b.1), r: 0.12 }, y - 0.1, y + 1.05, false));
+        }
+        for (x, z) in [(-5.0, -3.6), (5.0, -3.6), (-5.0, 4.5), (5.0, 4.5)] {
+            solids.push(solid(Shape::Circle { c: door.at(x, z), r: 0.27 }, y - 0.1, y + 3.0, false));
+        }
     }
 
     let mut solid_mats = Vec::with_capacity(solids.len());
@@ -1311,7 +1313,7 @@ impl WorldQuery for IslandWorld<'_> {
     fn surface(&self, x: f32, z: f32) -> Surface {
         let q = Vec2::new(x, z);
         // Nobody leaves prints on ice.
-        if self.lay.rink.as_ref().is_some_and(|f| f.past(q) < 0.0) {
+        if self.lay.rinks().any(|f| f.past(q) < 0.0) {
             return Surface::Asphalt;
         }
         for &i in self.st.deck_cells.at(q) {

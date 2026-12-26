@@ -1911,7 +1911,9 @@ pub fn build(lay: &Layout) -> Content {
     let mut sets = Sets::new();
     make_prototypes(&mut sets);
     let g = Ground::new(lay);
+    let door = crate::sea_door::SeaDoor::new(lay, 0.0);
     let mut trees = Spacing::new(6.0);
+    door.floor_spots().for_each(|p| trees.add(p, 2.6));
     let mut rng = Rng::new(0xF0_11A6E);
     let lo = Vec2::new(-EXT_X + 10.0, -EXT_Z + 10.0);
     let hi = Vec2::new(EXT_X - 10.0, EXT_Z - 10.0);
@@ -2148,6 +2150,7 @@ pub fn build(lay: &Layout) -> Content {
     // ------------------------------------------------ shrubs, ferns, understory
     let hs = hotspots(lay);
     let mut bushes = Spacing::new(3.0);
+    door.floor_spots().for_each(|p| bushes.add(p, 2.6));
     let gates: Vec<Vec2> = lay.town.gates.iter().map(|p| Vec2::new(p.x, p.z)).collect();
     let harbor_pl = Vec2::new(lay.harbor.plaza.x, lay.harbor.plaza.z);
     let bunker = Vec2::new(lay.bunker_door.x, lay.bunker_door.z);
@@ -2566,7 +2569,7 @@ pub fn build(lay: &Layout) -> Content {
     content.opaque = stacks;
     // The sun shines on those who play: tall trees keep off the pitch and leave light on the ice.
     let tall = |n: &str| [&PALMS[..], &FIRS, &SCOTS, &STONE_PINES, &CYPRESSES, &OLIVES, &BROADLEAVES].concat().contains(&n);
-    for (f, off) in lay.pitch.iter().map(|f| (f, 10.0)).chain(lay.rink.iter().map(|f| (f, 4.0))) {
+    for (f, off) in lay.pitch.iter().map(|f| (f, 10.0)).chain(lay.rinks().map(|f| (f, 4.0))) {
         for s in &mut sets.list {
             let off = if tall(&s.name) { off } else { 2.0 };
             s.instances.retain(|i| f.past(Vec2::new(i.pos.x, i.pos.z)) > off);

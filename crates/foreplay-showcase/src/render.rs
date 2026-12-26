@@ -47,11 +47,14 @@ pub struct View {
 
 /// Name of the view from a driver's own eyes.
 pub const AT_THE_WHEEL: &str = "at the wheel";
+/// The same for eyes behind a weapon.
+pub const IN_HAND: &str = "in hand";
 
 impl View {
-    /// Nothing nearer than this is drawn (m). The driver's own arms are.
+    /// Nothing nearer than this is drawn (m). The driver's own arms are, and a
+    /// weapon with the hands on it.
     fn near(&self) -> f32 {
-        if self.name == AT_THE_WHEEL { 0.05 } else { NEAR }
+        if self.name == AT_THE_WHEEL || self.name == IN_HAND { 0.05 } else { NEAR }
     }
 }
 
@@ -295,6 +298,8 @@ struct GpuMesh {
     cutout: bool,
     /// It has real leaves: many layers of them, so their depth is drawn first, like cutouts.
     leaves: bool,
+    /// It holds [`shade_of`] vertices, for `p_shade` alone.
+    shade: bool,
 }
 
 /// What a mesh needs before it is shaded.
@@ -509,6 +514,18 @@ struct DynEntry {
     radius: f32,
 }
 
+/// A mesh that is drawn in this many frames on end gets buffers of its own. People and their clothes
+/// are made anew every few frames, and are not worth it.
+const KEPT_FROM: u32 = 5;
+
+impl DynEntry {
+    /// One that is still somebody's stays for ~2 s unseen when it has buffers of its own. One that
+    /// nobody has any more can never be drawn again: a frame's worth of clothes is 10 MB.
+    fn stays(&self, frame: u64) -> bool {
+        self._weak.strong_count() > 0 && self.last + if self.gpu.is_some() && self.streak >= 2 { 240 } else { 2 } > frame
+    }
+}
+
 /// GPU side of `PlayFrame.draws`.
 #[derive(Default)]
 struct DynCache {
@@ -583,6 +600,8 @@ pub struct Renderer {
     p_leaf_depth: wgpu::RenderPipeline,
     p_object_shadow: wgpu::RenderPipeline,
     p_object_shadow_solid: wgpu::RenderPipeline,
+    /// [`shade_of`] vertices into a shadow map.
+    p_shade: wgpu::RenderPipeline,
     /// The sea only (the same reason as `p_object_solid`).
     p_sea: wgpu::RenderPipeline,
     p_water: wgpu::RenderPipeline,
@@ -752,7 +771,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
         // fixed-function visibility-buffer raster: needs `enable primitive_index;` first
         return format!("enable primitive_index;\n{}\n{}", shader_src("scene", lay), src("visbuf_indexed.wgsl", include_str!("shaders/visbuf_indexed.wgsl")));
     }
-    let common = src("common.wgsl", include_str!("shaders/common.wgsl")) + &crate::cave::IslandCave::wgsl(&crate::cave::IslandCave::all(lay));
+    let common = src("common.wgsl", include_str!("shaders/common.wgsl")) + &crate::cave::IslandCave::wgsl(&crate::cave::IslandCave::all(lay)) + &crate::sea_door::SeaDoor::wgsl(lay);
     // footprint of the tiered boulder cascade (its ledges shade as wet mossy rock)
     let c = &lay.cascade;
     let cas = format!(
@@ -812,7 +831,41 @@ fn upload_mesh(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
         count: if m.indices.is_empty() { 0 } else { m.indices.len() as u32 },
         cutout: m.vertices.iter().any(|v| CUTOUT_MATS.contains(&v.mat)),
         leaves: m.vertices.iter().any(|v| v.mat == mat::LEAF),
+        shade: false,
     }
+}
+
+/// What a mesh that stands still needs to cast a shadow: where its corners are and how far the
+/// wind moves them, each once however many surfaces meet there. A quarter of the bytes of a
+/// [`Vertex`]. None for shapes whose shadow needs more (holes in leaves, swimmers).
+fn shade_of(m: &Mesh) -> Option<(Vec<[f32; 4]>, Vec<u32>)> {
+    if m.indices.is_empty() || m.vertices.iter().any(|v| matches!(v.mat, mat::FOLIAGE | mat::SKIN | mat::HAIR | mat::SWIMMER | 24)) {
+        return None;
+    }
+    let mut corners = Vec::new();
+    let mut known: HashMap<[u32; 4], u32> = HashMap::with_capacity(m.vertices.len() / 2);
+    let new: Vec<u32> = m
+        .vertices
+        .iter()
+        .map(|v| {
+            // in these the weight means something else (`transform` in scene.wgsl)
+            let wind = if matches!(v.mat, mat::CAVE | mat::PERSON_SKIN) { 0.0 } else { v.wind.max(0.0) };
+            let c = [v.pos[0], v.pos[1], v.pos[2], wind];
+            *known.entry(c.map(f32::to_bits)).or_insert_with(|| {
+                corners.push(c);
+                corners.len() as u32 - 1
+            })
+        })
+        .collect();
+    Some((corners, m.indices.iter().map(|&i| new[i as usize]).collect()))
+}
+
+/// For a mesh that is drawn into shadow maps only.
+fn upload_shade(device: &wgpu::Device, m: &Mesh, label: &str) -> GpuMesh {
+    let Some((corners, idx)) = shade_of(m) else { return upload_mesh(device, m, label) };
+    crate::load_log::note(&format!("[render] {label}: {} vertices are {} corners for shadows", m.vertices.len(), corners.len()));
+    let buf = |contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
+    GpuMesh { vb: buf(bytemuck::cast_slice(&corners), wgpu::BufferUsages::VERTEX), ib: buf(bytemuck::cast_slice(&idx), wgpu::BufferUsages::INDEX), count: idx.len() as u32, cutout: false, leaves: false, shade: true }
 }
 
 /// Materials whose shading in scene.wgsl can end in `discard` (behind `CUTOUT` there).
@@ -1290,6 +1343,8 @@ impl Renderer {
         let p_leaf_depth = mk("leaf depth", &pl_main, &scene_mod, "vs_object", None, &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_rev(true)));
         let p_object_shadow = mk("object shadow", &pl_main, &scene_mod, "vs_object_shadow", Some("fs_object_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
         let p_object_shadow_solid = mk("object shadow solid", &pl_main, &scene_mod, "vs_object_shadow", None, &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
+        let shade_layout = wgpu::VertexBufferLayout { array_stride: 16, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x4] };
+        let p_shade = mk("shade", &pl_main, &scene_mod, "vs_shade", None, &[Some(shade_layout)], None, None, Some(depth_shadow.clone()));
         let mut p_water = mk("water", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
         let mut p_sea = mk_with(&[("INLAND", 0.0)], "sea", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_glass = mk("glass", &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
@@ -1382,6 +1437,7 @@ impl Renderer {
         }
         let mut ground = DrawnGround { origin: lay.height.world(0, 0), cell: CELL * step as f32, nx, height: tv.iter().map(|v| v[1]).collect() };
         let caves = crate::cave::IslandCave::all(lay);
+        let door = crate::sea_door::SeaDoor::new(lay, 0.0);
         let mut ti: Vec<u32> = Vec::with_capacity((nx - 1) * (nz - 1) * 6);
         for j in 0..nz - 1 {
             for i in 0..nx - 1 {
@@ -1394,6 +1450,13 @@ impl Renderer {
                     // a cave's mouth: redraw this square finely, without the hole
                     cave.trim(lay, w, CELL * step as f32, &mut tv, &mut ti);
                     // one can see in there: this square hides nothing
+                    ground.height[j * nx + i] = f32::NEG_INFINITY;
+                    continue;
+                }
+                let size = CELL * step as f32;
+                if (0..=8).any(|k| (0..=8).any(|l| door.hole(w.x + size * k as f32 / 8.0, w.y + size * l as f32 / 8.0))) {
+                    // the stair down to the glass tunnel
+                    crate::cave::trim(lay, w, size, 0.1, &|x, z| door.hole(x, z), &mut tv, &mut ti);
                     ground.height[j * nx + i] = f32::NEG_INFINITY;
                     continue;
                 }
@@ -1419,10 +1482,12 @@ impl Renderer {
         // the main view draws clusters; shadow maps and reflections take simpler shapes
         let simpler = visbuf.as_mut().map(|v| (std::mem::take(&mut v.coarse), std::mem::take(&mut v.rough)));
         let (plain, rough) = simpler.as_ref().map_or((opaque, opaque), |s| (&s.0, &s.1));
-        let statics = vec![upload_mesh(&device, plain, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
+        // with the visibility buffer it only casts shadows
+        let upload_statics = if visbuf.is_some() && std::env::var_os("FP_BENCH_STATIC").is_none() { upload_shade } else { upload_mesh };
+        let statics = vec![upload_statics(&device, plain, "opaque"), upload_mesh(&device, &scene.roads, "roads")];
         settle(&device, &queue);
         let static_clusters = StaticClusters::build(plain, visbuf.is_none());
-        let wide_statics = simpler.as_ref().map(|s| (upload_mesh(&device, &s.1, "opaque, wide shadows"), StaticClusters::build(&s.1, false)));
+        let wide_statics = simpler.as_ref().map(|s| (upload_statics(&device, &s.1, "opaque, wide shadows"), StaticClusters::build(&s.1, false)));
         // ray-traced water reflections when the GPU has ray queries (FP_RT=0 turns them off)
         let water_rt = (crate::water_rt::supported(&device) && crate::water_rt::wanted()).then(|| {
             let t0 = std::time::Instant::now();
@@ -1444,6 +1509,7 @@ impl Renderer {
             vb: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain vb"), contents: bytemuck::cast_slice(&tv), usage: wgpu::BufferUsages::VERTEX }),
             ib: device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("terrain ib"), contents: bytemuck::cast_slice(&ti), usage: wgpu::BufferUsages::INDEX }),
             count: ti.len() as u32,
+            shade: false,
             cutout: false,
             leaves: false,
         };
@@ -1607,6 +1673,7 @@ impl Renderer {
             p_leaf_depth,
             p_object_shadow,
             p_object_shadow_solid,
+            p_shade,
             p_sea,
             p_water,
             water_rt,
@@ -1986,7 +2053,7 @@ impl Renderer {
         img
     }
 
-    /// Resolve this frame's dynamic draws to GPU geometry: meshes kept for two
+    /// Resolve this frame's dynamic draws to GPU geometry: meshes kept for [`KEPT_FROM`]
     /// consecutive frames get their own buffers (keyed by `Arc` pointer, held
     /// by a `Weak` so the address can never be reused while cached); new
     /// `Arc`s are appended to one per-frame streaming vertex/index buffer.
@@ -2029,7 +2096,7 @@ impl Renderer {
             }
             e.last = frame;
             // a whole model coming into view at once would swell the stream buffers for good
-            if e.gpu.is_none() && (e.streak >= 2 || skin.is_some() || nv + d.mesh.vertices.len() > STREAM_VERTICES) {
+            if e.gpu.is_none() && (e.streak >= KEPT_FROM || skin.is_some() || nv + d.mesh.vertices.len() > STREAM_VERTICES) {
                 e.gpu = Some(upload_mesh(&self.device, &d.mesh, "dyn mesh"));
                 c.uploads += 1;
             }
@@ -2051,8 +2118,7 @@ impl Renderer {
             c.tex_groups.push(tex.and_then(|k| groups[k].clone()));
             inst.push(InstanceRaw::from_mat(d.model, [1.0; 3], tex.map_or(0.0, |k| textured[k].wet.clamp(0.0, 1.0))));
         }
-        // evict: streamed one-offs after a frame, cached meshes after ~2 s unseen
-        c.meshes.retain(|_, e| if e.gpu.is_some() && e.streak >= 2 { e.last + 240 > frame } else { e.last + 2 > frame });
+        c.meshes.retain(|_, e| e.stays(frame));
         let dev = &self.device;
         let q = &self.queue;
         let grow = |slot: &mut Option<(wgpu::Buffer, u64)>, bytes: &[u8], usage: wgpu::BufferUsages, label: &str| {
@@ -2721,7 +2787,7 @@ impl Renderer {
             rp.draw_indexed(0..this.terrain.count, 0, 0..1);
             let (wide, clusters) = this.wide_statics.as_ref().map_or((&this.statics[0], &this.static_clusters), |w| (&w.0, &w.1));
             for cutout in [false, true] {
-                rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
+                rp.set_pipeline(if wide.shade { &this.p_shade } else if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
                 if wide.cutout == cutout {
                     if this.visbuf.is_some() {
                         clusters.draw(&mut rp, wide, &this.identity_inst, &shadow_mat, view.eye);
@@ -2729,6 +2795,7 @@ impl Renderer {
                         draw(&mut rp, wide, &this.identity_inst, 1);
                     }
                 }
+                rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
                 for m in this.statics[1..].iter().filter(|m| m.cutout == cutout) {
                     draw(&mut rp, m, &this.identity_inst, 1);
                 }
@@ -2770,7 +2837,7 @@ impl Renderer {
                 rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
                 rp.draw_indexed(0..this.terrain.count, 0, 0..1);
                 for cutout in [false, true] {
-                    rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
+                    rp.set_pipeline(if this.statics[0].shade { &this.p_shade } else if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
                     if this.statics[0].cutout == cutout {
                         if this.visbuf.is_some() {
                             this.static_clusters.draw(&mut rp, &this.statics[0], &this.identity_inst, &shadow_near, view.eye);
@@ -2778,6 +2845,7 @@ impl Renderer {
                             draw(&mut rp, &this.statics[0], &this.identity_inst, 1);
                         }
                     }
+                    rp.set_pipeline(if cutout { &this.p_object_shadow } else { &this.p_object_shadow_solid });
                     for m in this.statics[1..].iter().filter(|m| m.cutout == cutout) {
                         draw(&mut rp, m, &this.identity_inst, 1);
                     }
@@ -3514,4 +3582,45 @@ fn tex_mips(img: &image::RgbaImage, srgb: bool) -> Vec<image::RgbaImage> {
         out.push(next);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quad(at: f32, up: Vec3, wind: f32) -> Mesh {
+        let mut m = Mesh::new();
+        for (x, z) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+            m.vertices.push(Vertex { pos: [at + x, 0.0, z], normal: up.into(), uv: [x, z], color: [1.0; 4], mat: mat::PLASTER, aux: 0.0, wind, ao: 1.0 });
+        }
+        m.indices = vec![0, 1, 2, 0, 2, 3];
+        m
+    }
+
+    #[test]
+    fn shadow_corners_are_the_same_triangles() {
+        // two squares side by side with an edge in common, lit differently
+        let mut m = quad(0.0, Vec3::Y, 0.0);
+        m.append(&quad(1.0, Vec3::X, 0.0), Mat4::IDENTITY);
+        let (corners, idx) = shade_of(&m).expect("plain walls");
+        assert_eq!((m.vertices.len(), corners.len(), idx.len()), (8, 6, 12));
+        for (a, b) in m.indices.iter().zip(&idx) {
+            assert_eq!(m.vertices[*a as usize].pos, corners[*b as usize][..3]);
+        }
+        // what gives way to the wind stays apart from what doesn't
+        m.append(&quad(1.0, Vec3::Y, 0.5), Mat4::IDENTITY);
+        assert_eq!(shade_of(&m).expect("plain").0.len(), 10);
+        m.vertices[0].mat = mat::FOLIAGE;
+        assert!(shade_of(&m).is_none(), "leaves have holes");
+    }
+
+    #[test]
+    fn a_mesh_nobody_has_leaves_the_card_at_once() {
+        let mesh = Arc::new(quad(0.0, Vec3::Y, 0.0));
+        let e = DynEntry { _weak: Arc::downgrade(&mesh), gpu: None, last: 10, streak: 9, center: Vec3::ZERO, radius: 1.0 };
+        assert!(e.stays(11));
+        assert!(!e.stays(12), "nothing of its own to keep");
+        drop(mesh);
+        assert!(!e.stays(11));
+    }
 }
