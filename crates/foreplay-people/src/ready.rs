@@ -61,7 +61,7 @@ const RUBS_SKIN: f32 = 0.9;
 const RUBS_CLOTH: f32 = 0.7;
 /// The furthest that cloth is pushed off other cloth at once, metres: more, and it trembles where
 /// it is squeezed between belly and thighs.
-const YIELDS: f32 = 0.015;
+const YIELDS: f32 = 0.010;
 const STRIDES: usize = 5;
 
 /// Lists of different length, one after the other.

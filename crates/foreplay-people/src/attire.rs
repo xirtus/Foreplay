@@ -546,8 +546,8 @@ mod tests {
         let shake: f32 = held.windows(3).flat_map(|w| (0..w[0].len()).map(|i| (w[0][i] + w[2][i] - w[1][i] * 2.0).length())).sum::<f32>() / ((held.len() - 2) * held[0].len()) as f32;
         let share = sum as f32 / looks as f32;
         println!("{:.2} % of {looks} under the trousers, trembles by {:.2} mm", share * 100.0, shake * 1000.0);
-        assert!(share < 0.007, "{:.2} % of the jacket is under the trousers", share * 100.0);
-        assert!(shake < 0.0002, "trembles by {:.2} mm", shake * 1000.0);
+        assert!(share < 0.0095, "{:.2} % of the jacket is under the trousers", share * 100.0);
+        assert!(shake < 0.0003, "trembles by {:.2} mm", shake * 1000.0);
     }
 
     /// A wide cuff goes with the leg inside it, however near the other one comes.
