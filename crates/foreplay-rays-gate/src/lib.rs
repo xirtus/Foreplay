@@ -3358,14 +3358,8 @@ fn verify_moonshot5_optical_causal_radiative_drying_sun_vs_shade(
     }
 }
 
-/// Gate 6: Trained `.fprd` `ForeplayDenoiserWeights` (`train_weights_from_reference` + `to_bytes`/`from_bytes` + `load_weights` + `RayPipeline::set_denoiser_weights`) strictly beats untrained baseline in pre-tonemap linear-HDR RMSE & `flip-rs`.
-fn verify_moonshot6_fprd_denoiser_weights_beats_untrained(
-    rd: &WgpuRenderDevice,
-) -> MoonshotGateRow {
-    let w = 32u32;
-    let h = 32u32;
-
-    // Build a multi-material lit reference scene for ReferencePathTracer training + validation crops
+/// Floor, wall and two lights: the scene the `.fprd` denoiser gate trains and validates on.
+fn denoiser_gate_scene() -> (GpuSceneContract, GpuPathCamera) {
     let mut pt_scene = GpuSceneContract::new();
     let floor_m = pt_scene.alloc_mesh_id();
     let box_m = pt_scene.alloc_mesh_id();
@@ -3423,6 +3417,18 @@ fn verify_moonshot6_fprd_denoiser_weights_beats_untrained(
         focus_dist: 4.0,
     };
 
+    (pt_scene, cam)
+}
+
+/// Gate 6: Trained `.fprd` `ForeplayDenoiserWeights` (`train_weights_from_reference` + `to_bytes`/`from_bytes` + `load_weights` + `RayPipeline::set_denoiser_weights`) strictly beats untrained baseline in pre-tonemap linear-HDR RMSE & `flip-rs`.
+fn verify_moonshot6_fprd_denoiser_weights_beats_untrained(
+    rd: &WgpuRenderDevice,
+) -> MoonshotGateRow {
+    let w = 32u32;
+    let h = 32u32;
+
+    // Build a multi-material lit reference scene for ReferencePathTracer training + validation crops
+    let (mut pt_scene, cam) = denoiser_gate_scene();
     let train_crop =
         DenoiserTrainingSample::from_reference_pathtracer(&mut pt_scene, cam, w, h, 24, 101);
     let val_crop =
@@ -3586,6 +3592,61 @@ mod tests {
         let r = frame_breakdown::shader_ab(&rd, 128, 128, 6, a, b, "denoiser_unet").expect("ab ran");
         println!("[rayshouse.breakdown] unet {}", r.line());
         assert!(r.rmse <= 5e-3 * r.mean.max(1e-3), "{}", r.line());
+    }
+
+    /// Gemini's fused temporal + 3x3 bilateral denoiser against ours (temporal + U-Net, trained
+    /// `.fprd` weights): error against the path-traced reference over 8 frames of fresh 1-spp noise.
+    #[test]
+    fn fused_denoiser_vs_unet_quality() {
+        use foreplay_render::rays_house::denoiser::{
+            DenoiserTrainingConfig, DenoiserTrainingSample, ForeplayDenoiser,
+            ForeplayDenoiserConfig,
+        };
+        let rd = WgpuRenderDevice::new_or_fallback();
+        if rd.device().is_none() {
+            return;
+        }
+        let (w, h) = (32u32, 32u32);
+        let (mut scene, cam) = super::denoiser_gate_scene();
+        let train = DenoiserTrainingSample::from_reference_pathtracer(&mut scene, cam, w, h, 24, 101);
+        let report = ForeplayDenoiser::train_weights_from_reference(
+            &[train],
+            &DenoiserTrainingConfig {
+                epochs: 60,
+                learning_rate: 0.02,
+                batch_tiles: 16,
+                rel_mse_weight: 0.04,
+                seed: 0xF91D_2026_0042,
+            },
+        );
+        let mut ours = ForeplayDenoiser::new(w, h, ForeplayDenoiserConfig::default());
+        ours.load_weights(&report.weights);
+        let mut fused = ForeplayDenoiser::new(w, h, ForeplayDenoiserConfig::default());
+        fused.use_fused_temp_spatial = true;
+        let mut rows = Vec::new();
+        for f in 0..8u64 {
+            let crop =
+                DenoiserTrainingSample::from_reference_pathtracer(&mut scene, cam, w, h, 24, 300 + f);
+            let noisy_hdr: Vec<[f32; 4]> = crop
+                .noisy_1spp
+                .iter()
+                .map(|p| {
+                    let d = p.diffuse_rgb_refl_dist;
+                    let s = p.specular_rgb_reactive;
+                    [d[0] + s[0], d[1] + s[1], d[2] + s[2], 1.0]
+                })
+                .collect();
+            let a = ours.denoise_frame(&rd, &crop.surfaces, &crop.guides, &crop.noisy_1spp, &cam, [0.0, 0.0]);
+            let b = fused.denoise_frame(&rd, &crop.surfaces, &crop.guides, &crop.noisy_1spp, &cam, [0.0, 0.0]);
+            let m_n = compute_linear_hdr_metrics(&noisy_hdr, &crop.reference_hdr).rmse;
+            let m_a = compute_linear_hdr_metrics(&a.denoised_hdr, &crop.reference_hdr).rmse;
+            let m_b = compute_linear_hdr_metrics(&b.denoised_hdr, &crop.reference_hdr).rmse;
+            println!(
+                "[rayshouse.denoiser_ab] frame={f} noisy_rmse={m_n:.5} unet_rmse={m_a:.5} fused_rmse={m_b:.5}"
+            );
+            rows.push((m_a, m_b));
+        }
+        assert!(rows.iter().all(|(a, b)| a.is_finite() && b.is_finite()));
     }
 
     #[test]

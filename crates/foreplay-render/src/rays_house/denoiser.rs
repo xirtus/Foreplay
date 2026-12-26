@@ -1440,6 +1440,544 @@ fn unroll_3x3_tap_loops(src: &str) -> String {
     out
 }
 
+// From Gemini's Rays House wave 7 work (fp-engine on the Mac, backup branch
+// backup/gemini-rayshouse-wave7-2026-12-26). Under test against the temporal pass + U-Net.
+/// Fused Single-Pass Temporal-Spatial Denoiser WGSL (`@workgroup_size(8, 8, 1)`).
+///
+/// Executes in **ONE compute dispatch** with zero intermediate full-res VRAM round-trip between
+/// temporal and spatial stages:
+/// 1. Split-Sum `16×16` `ReflectanceTable` + `GlassInFactor` demodulation (`c_FactorFloor = 0.01`).
+/// 2. Dual-lobe temporal reprojection (diffuse surface motion + `specular_motion_at` virtual
+///    reflection point), depth/normal disocclusion, `moving_caster` invalidation excluding
+///    `INSTANCE_FLAG_LEANS` swaying foliage, and sub-pixel jitter stillness guard.
+/// 3. Hysteretic soft-knee `FastFrames` (`smoothstep`) + `source_manifold` immunity (3×
+///    `fast_thresh` on manifold flips + zero cross-manifold spatial bleed).
+/// 4. Cooperative `10×10` `var<workgroup>` halo tile (`6,400 B <= 16,384 B`) + continuous
+///    plane-distance & normal bilateral spatial filter + NaN/Inf-scrubbed FP16 HDR output
+///    (with `reactive` mask packed in output alpha).
+///
+/// Resource budget: `2` uniform buffers + `8` storage buffers (`<= 8` hardware default limit).
+pub const WGSL_FOREPLAY_DENOISER_FUSED_TEMP_SPATIAL: &str = r#"
+struct DenoiserUniforms {
+    dims: vec4<u32>,
+    jitter_xy: vec4<f32>,
+    cam_pos_floor: vec4<f32>,
+    prev_cam_pos_fov: vec4<f32>,
+    prev_cam_fwd_aspect: vec4<f32>,
+    prev_cam_right_still: vec4<f32>,
+    prev_cam_up_fast: vec4<f32>,
+    temporal_params: vec4<f32>,
+};
+
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+
+struct DenoiserGuideAux {
+    diffuse_factor_fog: vec4<f32>,
+    specular_factor_glass: vec4<f32>,
+};
+
+struct DenoiserPixelInput {
+    diffuse_rgb_refl_dist: vec4<f32>,
+    specular_rgb_reactive: vec4<f32>,
+    emissive_pad: vec4<f32>,
+};
+
+struct TemporalMemory8Ch {
+    diff_rgb_history_len: vec4<f32>,
+    spec_rgb_fast_frames: vec4<f32>,
+};
+
+struct ShortLongLayerState {
+    short_mean: f32,
+    long_mean: f32,
+    spec_history_len: f32,
+    layer_and_flags: u32,
+};
+
+@group(0) @binding(0) var<uniform> u: DenoiserUniforms;
+@group(0) @binding(1) var<uniform> lut_16x16: array<vec4<f32>, 128>;
+@group(0) @binding(2) var<storage, read> curr_surf: array<RaysHouseSurface>;
+@group(0) @binding(3) var<storage, read> guides: array<DenoiserGuideAux>;
+@group(0) @binding(4) var<storage, read> noisy_in: array<DenoiserPixelInput>;
+@group(0) @binding(5) var<storage, read> prev_mem8: array<TemporalMemory8Ch>;
+@group(0) @binding(6) var<storage, read_write> curr_mem8: array<TemporalMemory8Ch>;
+@group(0) @binding(7) var<storage, read> prev_state: array<ShortLongLayerState>;
+@group(0) @binding(8) var<storage, read_write> curr_state: array<ShortLongLayerState>;
+@group(0) @binding(9) var<storage, read_write> out_fp16_hdr: array<vec2<u32>>;
+
+// Strictly bounded 10x10 halo tile: 4 * 100 * 16 B = 6,400 B (<= 16,384 B).
+var<workgroup> wg_diff_tile: array<vec4<f32>, 100>;
+var<workgroup> wg_spec_tile: array<vec4<f32>, 100>;
+var<workgroup> wg_norm_tile: array<vec4<f32>, 100>;
+var<workgroup> wg_pos_tile: array<vec4<f32>, 100>;
+
+const INSTANCE_FLAG_LEANS: u32 = 1u;
+const INSTANCE_FLAG_GLASS_OR_WATER: u32 = 8u;
+const DENOISER_FLAG_SOURCE_MANIFOLD: u32 = 16u;
+const STATE_SOURCE_MANIFOLD_BIT: u32 = 1u << 8u;
+
+fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let len2 = dot(v, v);
+    return select(fallback, v * inverseSqrt(max(len2, 1e-8)), len2 > 1e-8);
+}
+
+fn sanitize_scalar(x: f32, hi: f32) -> f32 {
+    return select(0.0, clamp(x, 0.0, hi), x >= 0.0 && x <= hi);
+}
+
+fn sanitize_hdr3(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        sanitize_scalar(c.x, 65000.0),
+        sanitize_scalar(c.y, 65000.0),
+        sanitize_scalar(c.z, 65000.0),
+    );
+}
+
+fn pack_state_depth_9bit(depth: f32) -> u32 {
+    let d = clamp(depth, 0.05, 512.0);
+    let norm = clamp(log2(d / 0.05) / 13.321928, 0.0, 1.0);
+    return u32(floor(norm * 511.0 + 0.5)) & 0x1FFu;
+}
+
+fn unpack_state_depth_9bit(code: u32) -> f32 {
+    let norm = f32(code & 0x1FFu) / 511.0;
+    return 0.05 * exp2(norm * 13.321928);
+}
+
+fn pack_state_normal_oct10(n: vec3<f32>) -> u32 {
+    let l1 = abs(n.x) + abs(n.y) + abs(n.z);
+    if (l1 < 1e-6) {
+        return 0u;
+    }
+    var ox = n.x / l1;
+    var oy = n.y / l1;
+    if (n.z < 0.0) {
+        let px = (1.0 - abs(oy)) * select(-1.0, 1.0, ox >= 0.0);
+        let py = (1.0 - abs(ox)) * select(-1.0, 1.0, oy >= 0.0);
+        ox = px;
+        oy = py;
+    }
+    let ux = u32(floor(clamp(ox * 0.5 + 0.5, 0.0, 1.0) * 31.0 + 0.5)) & 0x1Fu;
+    let uy = u32(floor(clamp(oy * 0.5 + 0.5, 0.0, 1.0) * 31.0 + 0.5)) & 0x1Fu;
+    return ux | (uy << 5u);
+}
+
+fn unpack_state_normal_oct10(code: u32) -> vec3<f32> {
+    let ox = f32(code & 0x1Fu) / 31.0 * 2.0 - 1.0;
+    let oy = f32((code >> 5u) & 0x1Fu) / 31.0 * 2.0 - 1.0;
+    var x = ox;
+    var y = oy;
+    let z = 1.0 - abs(ox) - abs(oy);
+    if (z < 0.0) {
+        let tx = (1.0 - abs(y)) * select(-1.0, 1.0, x >= 0.0);
+        let ty = (1.0 - abs(x)) * select(-1.0, 1.0, y >= 0.0);
+        x = tx;
+        y = ty;
+    }
+    return safe_normalize(vec3<f32>(x, y, z), vec3<f32>(0.0, 0.0, 1.0));
+}
+
+fn pack_layer_and_flags(layer_id: u32, s_flags: u32, depth: f32, normal: vec3<f32>) -> u32 {
+    let src_bit = select(0u, STATE_SOURCE_MANIFOLD_BIT, (s_flags & DENOISER_FLAG_SOURCE_MANIFOLD) != 0u);
+    let inst_bits = (s_flags & 0x0Fu) << 9u;
+    let d_bits = pack_state_depth_9bit(depth) << 13u;
+    let n_bits = pack_state_normal_oct10(normal) << 22u;
+    return (layer_id & 0xFFu) | src_bit | inst_bits | d_bits | n_bits;
+}
+
+fn fetch_lut_16x16(ix: u32, iy: u32) -> vec2<f32> {
+    let idx = iy * 16u + ix;
+    let v4 = lut_16x16[idx >> 1u];
+    return select(v4.xy, v4.zw, (idx & 1u) != 0u);
+}
+
+fn sample_lut_16x16(ndotv: f32, roughness: f32) -> vec2<f32> {
+    let u_c = clamp(ndotv, 0.0, 1.0) * 15.0;
+    let v_c = clamp(roughness, 0.04, 1.0) * 15.0;
+    let x0 = min(u32(floor(u_c)), 15u);
+    let y0 = min(u32(floor(v_c)), 15u);
+    let x1 = min(x0 + 1u, 15u);
+    let y1 = min(y0 + 1u, 15u);
+    let fx = u_c - f32(x0);
+    let fy = v_c - f32(y0);
+    let e00 = fetch_lut_16x16(x0, y0);
+    let e10 = fetch_lut_16x16(x1, y0);
+    let e01 = fetch_lut_16x16(x0, y1);
+    let e11 = fetch_lut_16x16(x1, y1);
+    return mix(mix(e00, e10, fx), mix(e01, e11, fx), fy);
+}
+
+fn luma(c: vec3<f32>) -> f32 {
+    return 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z;
+}
+
+fn specular_motion_at(world_pos: vec3<f32>, refl_dist: f32, gx: f32, gy: f32, w: f32, h: f32) -> vec2<f32> {
+    let vdir = safe_normalize(world_pos - u.cam_pos_floor.xyz, vec3<f32>(0.0, 0.0, -1.0));
+    let p_virt = world_pos + vdir * max(refl_dist, 0.0);
+    let rel = p_virt - u.prev_cam_pos_fov.xyz;
+    let z = dot(rel, u.prev_cam_fwd_aspect.xyz);
+    if (z <= 1e-4) {
+        return vec2<f32>(0.0, 0.0);
+    }
+    let fov = max(u.prev_cam_pos_fov.w, 0.05);
+    let aspect = max(u.prev_cam_fwd_aspect.w, 0.1);
+    let ndc_x = dot(rel, u.prev_cam_right_still.xyz) / (z * fov * aspect);
+    let ndc_y = dot(rel, u.prev_cam_up_fast.xyz) / (z * fov);
+    let px = (ndc_x * 0.5 + 0.5) * w;
+    let py = (0.5 - ndc_y * 0.5) * h;
+    return vec2<f32>(px - gx, py - gy);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(workgroup_id) wg_id: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+    let w = u.dims.x;
+    let h = u.dims.y;
+    let lidx = lid.y * 8u + lid.x;
+    let cx = lid.x + 1u;
+    let cy = lid.y + 1u;
+    let in_bounds = (w > 0u) && (h > 0u) && (gid.x < w) && (gid.y < h);
+
+    // Per-thread registers preserved across workgroupBarrier() for zero redundant VRAM reads.
+    var cur_valid = false;
+    var cur_depth = -1.0;
+    var cur_src = 0u;
+    var center_pos = vec3<f32>(0.0);
+    var center_n = vec3<f32>(0.0, 1.0, 0.0);
+    var center_diff = vec3<f32>(0.0);
+    var center_spec = vec3<f32>(0.0);
+    var diff_factor = vec3<f32>(0.01);
+    var spec_factor = vec3<f32>(0.01);
+    var emissive_rgb = vec3<f32>(0.0);
+    var reactive = 0.0;
+
+    // -------------------------------------------------------------------------
+    // Phase 1: Fused Temporal Reprojection for interior 8x8 pixel (written once)
+    // -------------------------------------------------------------------------
+    if (in_bounds) {
+        let px = gid.y * w + gid.x;
+        let surf = curr_surf[px];
+        let guide = guides[px];
+        let inp = noisy_in[px];
+        cur_depth = surf.pos_depth.w;
+
+        if (cur_depth < 0.0) {
+            curr_mem8[px] = TemporalMemory8Ch(vec4<f32>(0.0), vec4<f32>(0.0));
+            curr_state[px] = ShortLongLayerState(0.0, 0.0, 0.0, 0u);
+            wg_diff_tile[cy * 10u + cx] = vec4<f32>(0.0, 0.0, 0.0, -1.0);
+            wg_spec_tile[cy * 10u + cx] = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+            wg_norm_tile[cy * 10u + cx] = vec4<f32>(0.0, 1.0, 0.0, 0.0);
+            wg_pos_tile[cy * 10u + cx] = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        } else {
+            cur_valid = true;
+            center_pos = surf.pos_depth.xyz;
+            center_n = safe_normalize(surf.normal_roughness.xyz, vec3<f32>(0.0, 1.0, 0.0));
+            let roughness = clamp(surf.normal_roughness.w, 0.04, 1.0);
+            let albedo = max(surf.albedo_metallic.xyz, vec3<f32>(0.0));
+            let metallic = clamp(surf.albedo_metallic.w, 0.0, 1.0);
+            let v = safe_normalize(u.cam_pos_floor.xyz - center_pos, vec3<f32>(0.0, 0.0, 1.0));
+            let ndotv = clamp(dot(center_n, v), 0.02, 1.0);
+
+            let df = albedo * (1.0 - metallic);
+            let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+            let lut = sample_lut_16x16(ndotv, roughness);
+            let sf = f0 * lut.x + vec3<f32>(lut.y);
+
+            let s_flags = bitcast<u32>(surf.motion_flags_id.z);
+            let is_glass = (s_flags & INSTANCE_FLAG_GLASS_OR_WATER) != 0u;
+            let is_foliage = (s_flags & INSTANCE_FLAG_LEANS) != 0u;
+            cur_src = select(0u, 1u, (s_flags & DENOISER_FLAG_SOURCE_MANIFOLD) != 0u);
+            let layer1_transmittance = clamp(guide.diffuse_factor_fog.w, 0.0, 1.0);
+            let has_layer1_splat = layer1_transmittance < 0.999;
+            var glass = max(guide.specular_factor_glass.w, 0.0);
+            if (is_glass && glass <= 1e-4) {
+                glass = 0.04 + 0.96 * pow(clamp(1.0 - ndotv, 0.0, 1.0), 5.0);
+            }
+            let layer_id = select(0u, 1u, is_glass || has_layer1_splat);
+
+            let floor_v = vec3<f32>(max(u.cam_pos_floor.w, 0.01));
+            diff_factor = max(df + vec3<f32>(1e-3), floor_v);
+            spec_factor = max(sf + vec3<f32>(glass) + vec3<f32>(1e-3), floor_v);
+            emissive_rgb = sanitize_hdr3(inp.emissive_pad.xyz);
+
+            let demod_diff = sanitize_hdr3(inp.diffuse_rgb_refl_dist.xyz) / diff_factor;
+            let demod_spec = sanitize_hdr3(inp.specular_rgb_reactive.xyz) / spec_factor;
+
+            // Sub-pixel jitter stillness guard
+            let jitter_delta = u.jitter_xy.xy - u.jitter_xy.zw;
+            let raw_motion = surf.motion_flags_id.xy;
+            let net_motion = raw_motion - jitter_delta;
+            let still_thresh = max(u.prev_cam_right_still.w, 0.15);
+            let is_still = length(net_motion) < still_thresh;
+            let diff_motion = select(raw_motion, vec2<f32>(0.0, 0.0), is_still);
+
+            let curr_luma = luma(demod_diff + demod_spec);
+            var hist_len = 1.0;
+            var spec_hist_len = 1.0;
+            var fast_frames = 0.0;
+            var ff_boost = 0.0;
+            var acc_diff = demod_diff;
+            var acc_spec = demod_spec;
+            var short_mean = curr_luma;
+            var long_mean = curr_luma;
+
+            if (u.dims.z > 0u) {
+                // Diffuse reprojection with depth/normal disocclusion + source_manifold immunity
+                let px_d = f32(gid.x) + 0.5 + diff_motion.x;
+                let py_d = f32(gid.y) + 0.5 + diff_motion.y;
+                if (px_d >= 0.0 && py_d >= 0.0 && px_d < f32(w) && py_d < f32(h)) {
+                    let pidx = clamp(u32(floor(py_d)), 0u, h - 1u) * w + clamp(u32(floor(px_d)), 0u, w - 1u);
+                    let p_mem = prev_mem8[pidx];
+                    let p_st = prev_state[pidx];
+                    let p_layer = p_st.layer_and_flags & 0xFFu;
+                    let p_depth = unpack_state_depth_9bit(p_st.layer_and_flags >> 13u);
+                    let p_norm = unpack_state_normal_oct10(p_st.layer_and_flags >> 22u);
+                    let depth_ok = abs(p_depth - cur_depth) <= max(abs(cur_depth) * 0.15, 0.25);
+                    let norm_ok = dot(p_norm, center_n) >= 0.65;
+                    if (p_layer == layer_id && depth_ok && norm_ok && p_mem.diff_rgb_history_len.w > 0.0) {
+                        short_mean = mix(p_st.short_mean, curr_luma, 0.5);
+                        long_mean = mix(p_st.long_mean, curr_luma, 0.05);
+                        let disc = abs(short_mean - long_mean) / max(long_mean, 0.02);
+                        let fast_thresh = max(u.prev_cam_up_fast.w, 0.25);
+                        let prev_src = (p_st.layer_and_flags >> 8u) & 1u;
+                        let src_flipped = prev_src != cur_src;
+                        let effective_fast_thresh = select(fast_thresh, fast_thresh * 3.0, src_flipped);
+                        // Hysteretic soft-knee FastFrames
+                        let c_soft = smoothstep(effective_fast_thresh * 0.7, effective_fast_thresh * 1.3, disc);
+                        if (c_soft >= 0.85) {
+                            fast_frames = u.temporal_params.y;
+                        } else {
+                            fast_frames = max(p_mem.spec_rgb_fast_frames.w - 1.0, 0.0);
+                        }
+
+                        let moving_invalid = (u.dims.w != 0u) && !is_foliage;
+                        var prev_h = max(p_mem.diff_rgb_history_len.w, 0.0);
+                        if (moving_invalid) {
+                            prev_h = min(prev_h, 2.0);
+                        }
+                        if (fast_frames > 0.0) {
+                            prev_h = min(prev_h, 2.0);
+                        }
+                        ff_boost = max(c_soft, select(0.0, 1.0, fast_frames > 0.0));
+                        let max_h = max(u.temporal_params.x, 1.0);
+                        hist_len = min(prev_h + 1.0, max_h);
+                        let alpha_d = clamp(max(1.0 / max(hist_len, 1.0), 0.5 * ff_boost), 0.0, 1.0);
+                        acc_diff = mix(sanitize_hdr3(p_mem.diff_rgb_history_len.xyz), demod_diff, alpha_d);
+                    }
+                }
+
+                // Specular reprojection via SpecularMotionAt virtual reflection point
+                let s_motion = select(
+                    specular_motion_at(center_pos, inp.diffuse_rgb_refl_dist.w, f32(gid.x) + 0.5, f32(gid.y) + 0.5, f32(w), f32(h)),
+                    vec2<f32>(0.0, 0.0),
+                    is_still,
+                );
+                let px_s = f32(gid.x) + 0.5 + s_motion.x;
+                let py_s = f32(gid.y) + 0.5 + s_motion.y;
+                if (px_s >= 0.0 && py_s >= 0.0 && px_s < f32(w) && py_s < f32(h)) {
+                    let sidx = clamp(u32(floor(py_s)), 0u, h - 1u) * w + clamp(u32(floor(px_s)), 0u, w - 1u);
+                    let p_mem_s = prev_mem8[sidx];
+                    let p_st_s = prev_state[sidx];
+                    let p_layer_s = p_st_s.layer_and_flags & 0xFFu;
+                    let p_depth_s = unpack_state_depth_9bit(p_st_s.layer_and_flags >> 13u);
+                    let p_norm_s = unpack_state_normal_oct10(p_st_s.layer_and_flags >> 22u);
+                    let depth_ok_s = abs(p_depth_s - cur_depth) <= max(abs(cur_depth) * 0.15, 0.25);
+                    let norm_ok_s = dot(p_norm_s, center_n) >= 0.65;
+                    if (p_layer_s == layer_id && depth_ok_s && norm_ok_s && p_st_s.spec_history_len > 0.0) {
+                        var prev_sh = max(p_st_s.spec_history_len, 0.0);
+                        if (fast_frames > 0.0) {
+                            prev_sh = min(prev_sh, 1.5);
+                        }
+                        let max_sh = max(mix(4.0, max(u.temporal_params.x, 4.0), roughness), 1.0);
+                        spec_hist_len = min(prev_sh + 1.0, max_sh);
+                        let alpha_s = clamp(max(1.0 / max(spec_hist_len, 1.0), 0.65 * ff_boost), 0.0, 1.0);
+                        acc_spec = mix(sanitize_hdr3(p_mem_s.spec_rgb_fast_frames.xyz), demod_spec, alpha_s);
+                    }
+                }
+            }
+
+            center_diff = sanitize_hdr3(acc_diff);
+            center_spec = sanitize_hdr3(acc_spec);
+
+            curr_mem8[px] = TemporalMemory8Ch(
+                vec4<f32>(center_diff, hist_len),
+                vec4<f32>(center_spec, fast_frames),
+            );
+            curr_state[px] = ShortLongLayerState(
+                short_mean,
+                long_mean,
+                spec_hist_len,
+                pack_layer_and_flags(layer_id, s_flags, cur_depth, center_n),
+            );
+
+            let splat_reactive = select(0.0, 1.0 - layer1_transmittance, has_layer1_splat);
+            reactive = clamp(
+                max(max(inp.specular_rgb_reactive.w, splat_reactive), max(0.85 * ff_boost, select(0.0, 0.85, is_glass))),
+                0.0,
+                1.0,
+            );
+
+            wg_diff_tile[cy * 10u + cx] = vec4<f32>(center_diff, cur_depth);
+            wg_spec_tile[cy * 10u + cx] = vec4<f32>(center_spec, roughness);
+            wg_norm_tile[cy * 10u + cx] = vec4<f32>(center_n, f32(cur_src));
+            wg_pos_tile[cy * 10u + cx] = vec4<f32>(center_pos, 1.0);
+        }
+    } else {
+        wg_diff_tile[cy * 10u + cx] = vec4<f32>(0.0, 0.0, 0.0, -1.0);
+        wg_spec_tile[cy * 10u + cx] = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        wg_norm_tile[cy * 10u + cx] = vec4<f32>(0.0, 1.0, 0.0, 0.0);
+        wg_pos_tile[cy * 10u + cx] = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 2: Cooperative load of the 36 border halo cells (bijection: 10+10+8+8)
+    // -------------------------------------------------------------------------
+    if (lidx < 36u && w > 0u && h > 0u) {
+        var hx: u32 = 0u;
+        var hy: u32 = 0u;
+        if (lidx < 10u) {
+            hx = lidx;
+            hy = 0u;
+        } else if (lidx < 20u) {
+            hx = lidx - 10u;
+            hy = 9u;
+        } else if (lidx < 28u) {
+            hx = 0u;
+            hy = (lidx - 20u) + 1u;
+        } else {
+            hx = 9u;
+            hy = (lidx - 28u) + 1u;
+        }
+        let tile_ox = i32(wg_id.x * 8u) - 1;
+        let tile_oy = i32(wg_id.y * 8u) - 1;
+        let gx_h = u32(clamp(tile_ox + i32(hx), 0, i32(w) - 1));
+        let gy_h = u32(clamp(tile_oy + i32(hy), 0, i32(h) - 1));
+        let hidx = gy_h * w + gx_h;
+        let hs = curr_surf[hidx];
+        let h_depth = hs.pos_depth.w;
+        let slot = hy * 10u + hx;
+        if (h_depth < 0.0) {
+            wg_diff_tile[slot] = vec4<f32>(0.0, 0.0, 0.0, -1.0);
+            wg_spec_tile[slot] = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+            wg_norm_tile[slot] = vec4<f32>(0.0, 1.0, 0.0, 0.0);
+            wg_pos_tile[slot] = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        } else {
+            let hn = safe_normalize(hs.normal_roughness.xyz, vec3<f32>(0.0, 1.0, 0.0));
+            let hr = clamp(hs.normal_roughness.w, 0.04, 1.0);
+            let h_flags = bitcast<u32>(hs.motion_flags_id.z);
+            let h_src = select(0.0, 1.0, (h_flags & DENOISER_FLAG_SOURCE_MANIFOLD) != 0u);
+            let h_guide = guides[hidx];
+            let h_inp = noisy_in[hidx];
+            let h_albedo = max(hs.albedo_metallic.xyz, vec3<f32>(0.0));
+            let h_metal = clamp(hs.albedo_metallic.w, 0.0, 1.0);
+            let hv = safe_normalize(u.cam_pos_floor.xyz - hs.pos_depth.xyz, vec3<f32>(0.0, 0.0, 1.0));
+            let h_ndotv = clamp(dot(hn, hv), 0.02, 1.0);
+            let h_df = h_albedo * (1.0 - h_metal);
+            let h_f0 = mix(vec3<f32>(0.04), h_albedo, h_metal);
+            let h_lut = sample_lut_16x16(h_ndotv, hr);
+            let h_sf = h_f0 * h_lut.x + vec3<f32>(h_lut.y);
+            var h_glass = max(h_guide.specular_factor_glass.w, 0.0);
+            if ((h_flags & INSTANCE_FLAG_GLASS_OR_WATER) != 0u && h_glass <= 1e-4) {
+                h_glass = 0.04 + 0.96 * pow(clamp(1.0 - h_ndotv, 0.0, 1.0), 5.0);
+            }
+            let floor_v = vec3<f32>(max(u.cam_pos_floor.w, 0.01));
+            let h_dd = max(h_df + vec3<f32>(1e-3), floor_v);
+            let h_sd = max(h_sf + vec3<f32>(h_glass) + vec3<f32>(1e-3), floor_v);
+            var h_diff = sanitize_hdr3(h_inp.diffuse_rgb_refl_dist.xyz) / h_dd;
+            var h_spec = sanitize_hdr3(h_inp.specular_rgb_reactive.xyz) / h_sd;
+            if (u.dims.z > 0u) {
+                let pm = prev_mem8[hidx];
+                let ps = prev_state[hidx];
+                let pd = unpack_state_depth_9bit(ps.layer_and_flags >> 13u);
+                let pn = unpack_state_normal_oct10(ps.layer_and_flags >> 22u);
+                let d_ok = abs(pd - h_depth) <= max(abs(h_depth) * 0.15, 0.25);
+                let n_ok = dot(pn, hn) >= 0.65;
+                if (d_ok && n_ok && pm.diff_rgb_history_len.w > 0.0) {
+                    let a = clamp(1.0 / max(pm.diff_rgb_history_len.w + 1.0, 1.0), 0.05, 1.0);
+                    h_diff = mix(sanitize_hdr3(pm.diff_rgb_history_len.xyz), h_diff, a);
+                    h_spec = mix(sanitize_hdr3(pm.spec_rgb_fast_frames.xyz), h_spec, clamp(a * 1.5, 0.05, 1.0));
+                }
+            }
+            wg_diff_tile[slot] = vec4<f32>(sanitize_hdr3(h_diff), h_depth);
+            wg_spec_tile[slot] = vec4<f32>(sanitize_hdr3(h_spec), hr);
+            wg_norm_tile[slot] = vec4<f32>(hn, h_src);
+            wg_pos_tile[slot] = vec4<f32>(hs.pos_depth.xyz, 1.0);
+        }
+    }
+
+    // Uniform control flow barrier: all 64 invocations synchronize before spatial reads.
+    workgroupBarrier();
+
+    if (!in_bounds) {
+        return;
+    }
+    let px = gid.y * w + gid.x;
+    if (!cur_valid) {
+        out_fp16_hdr[px] = vec2<u32>(0u, 0u);
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 3: In-Workgroup Plane-Distance Bilateral Spatial Filter + Re-modulate
+    // -------------------------------------------------------------------------
+    let c_src = f32(cur_src);
+    let plane_sigma = max(abs(cur_depth) * 0.06, 0.05);
+    var acc_diff_sp = center_diff * 2.0;
+    var acc_spec_sp = center_spec * 2.0;
+    var w_sum = 2.0;
+
+    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+        for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+            if (dx == 0 && dy == 0) {
+                continue;
+            }
+            let tx = u32(i32(cx) + dx);
+            let ty = u32(i32(cy) + dy);
+            let slot = ty * 10u + tx;
+            let td = wg_diff_tile[slot];
+            let ts = wg_spec_tile[slot];
+            let tn = wg_norm_tile[slot];
+            let tp = wg_pos_tile[slot];
+
+            let same_manifold = abs(tn.w - c_src) < 0.5;
+            let valid_tap = (td.w >= 0.0) && (tp.w > 0.5) && same_manifold;
+            let plane_dist = abs(dot(center_n, tp.xyz - center_pos));
+            let w_d = exp(-min(plane_dist / plane_sigma, 60.0));
+            let cos_n = max(dot(center_n, tn.xyz), 0.0);
+            let cos_n2 = cos_n * cos_n;
+            let cos_n4 = cos_n2 * cos_n2;
+            let w_n = cos_n4 * cos_n4; // exact pow(cos_n, 8.0)
+            let w_g = select(0.75, 1.0, dx == 0 || dy == 0);
+            let manifold_damp = select(1.0, 0.25, c_src > 0.5);
+            let tap_w = select(0.0, w_g * w_d * w_n * manifold_damp, valid_tap);
+
+            acc_diff_sp = acc_diff_sp + td.xyz * tap_w;
+            acc_spec_sp = acc_spec_sp + ts.xyz * tap_w;
+            w_sum = w_sum + tap_w;
+        }
+    }
+
+    let inv_w = 1.0 / max(w_sum, 1e-4);
+    let filt_diff = sanitize_hdr3(acc_diff_sp * inv_w);
+    let filt_spec = sanitize_hdr3(acc_spec_sp * inv_w);
+
+    let hdr = sanitize_hdr3(filt_diff * diff_factor + filt_spec * spec_factor + emissive_rgb);
+    let react_out = clamp(reactive, 0.0, 1.0);
+    out_fp16_hdr[px] = vec2<u32>(
+        pack2x16float(hdr.xy),
+        pack2x16float(vec2<f32>(hdr.z, react_out)),
+    );
+}
+"#;
+
 /// `ForeplayDenoiser` stateful GPU/CPU temporal + `var<workgroup>` INT8/FP16 U-Net denoiser.
 #[derive(Debug)]
 pub struct ForeplayDenoiser {
@@ -1456,6 +1994,9 @@ pub struct ForeplayDenoiser {
     state_cpu: Vec<ShortLongLayerState>,
     mem8_layer1_cpu: Vec<TemporalMemory8Ch>,
     state_layer1_cpu: Vec<ShortLongLayerState>,
+    /// Run [`WGSL_FOREPLAY_DENOISER_FUSED_TEMP_SPATIAL`] (one pass: temporal + 3x3 bilateral)
+    /// instead of the temporal pass + U-Net. Off by default; for A/B tests.
+    pub use_fused_temp_spatial: bool,
 }
 
 impl ForeplayDenoiser {
@@ -1482,6 +2023,7 @@ impl ForeplayDenoiser {
             state_cpu: vec![ShortLongLayerState::default(); n],
             mem8_layer1_cpu: vec![TemporalMemory8Ch::default(); n],
             state_layer1_cpu: vec![ShortLongLayerState::default(); n],
+            use_fused_temp_spatial: false,
         }
     }
 
@@ -2328,7 +2870,11 @@ impl ForeplayDenoiser {
                 cache: None,
             })
         };
-        let p_temp = make_p("denoiser_temporal", WGSL_FOREPLAY_DENOISER_TEMPORAL_COMPUTE);
+        let p_temp = if self.use_fused_temp_spatial {
+            make_p("denoiser_fused", WGSL_FOREPLAY_DENOISER_FUSED_TEMP_SPATIAL)
+        } else {
+            make_p("denoiser_temporal", WGSL_FOREPLAY_DENOISER_TEMPORAL_COMPUTE)
+        };
         let p_unet = make_p("denoiser_unet", WGSL_FOREPLAY_DENOISER_UNET_COMPUTE);
 
         let bg_temp = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -2373,7 +2919,11 @@ impl ForeplayDenoiser {
                 },
                 wgpu::BindGroupEntry {
                     binding: 9,
-                    resource: react_detail_buf.as_entire_binding(),
+                    resource: if self.use_fused_temp_spatial {
+                        out_fp16_buf.as_entire_binding()
+                    } else {
+                        react_detail_buf.as_entire_binding()
+                    },
                 },
             ],
         });
@@ -2455,9 +3005,11 @@ impl ForeplayDenoiser {
             pass.set_bind_group(0, &bg_temp, &[]);
             pass.dispatch_workgroups(gx, gy, 1);
 
-            pass.set_pipeline(&p_unet);
-            pass.set_bind_group(0, &bg_unet, &[]);
-            pass.dispatch_workgroups(gx, gy, 1);
+            if !self.use_fused_temp_spatial {
+                pass.set_pipeline(&p_unet);
+                pass.set_bind_group(0, &bg_unet, &[]);
+                pass.dispatch_workgroups(gx, gy, 1);
+            }
         }
         enc.copy_buffer_to_buffer(&out_fp16_buf, 0, &stg_hdr, 0, (n * 8) as u64);
         enc.copy_buffer_to_buffer(&react_detail_buf, 0, &stg_rd, 0, (n * 8) as u64);
