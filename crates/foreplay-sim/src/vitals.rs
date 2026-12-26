@@ -1502,6 +1502,234 @@ pub fn step_causal_vitals_exposure_system(
     }
 }
 
+/// Pure-data `MPL-2.0` physiological snapshot carried by headless simulation
+/// entities (1,000+ NPCs, animals, players) and cleanly consumable by
+/// `foreplay-persona`, `foreplay-motion`, `foreplay-player`, and
+/// `foreplay-editor` with zero GPL dependencies.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SimLivingSnapshot {
+    /// Cardiac rate in beats per minute (`35.0..=220.0`).
+    pub heart_bpm: f32,
+    /// Normalized tidal breath depth (`0.0..=1.0`).
+    pub breath_depth: f32,
+    /// Respiratory rate in breaths per minute (`6.0..=62.0`).
+    pub breath_rate: f32,
+    /// Per-group neuromuscular fatigue (`0.0..=1.0`) across 7 body zones.
+    pub fatigue_groups: [f32; 7],
+    /// Mean of `fatigue_groups` (`0.0..=1.0`).
+    pub fatigue_mean: f32,
+    /// Acute fear/threat level (`0.0..=1.0`).
+    pub fear: f32,
+    /// Sympathetic/emotional arousal (`0.0..=1.0`).
+    pub arousal: f32,
+    /// Normalized physical exertion (`0.0..=1.0`).
+    pub effort: f32,
+    /// Core body temperature in degrees Celsius (`28.0..=42.5`).
+    pub core_temp_c: f32,
+    /// Dermal flush (`-1.0` pale .. `1.0` flushed).
+    pub flush: f32,
+    /// Normalized sweat wetness (`0.0..=1.0`).
+    pub sweat: f32,
+    /// Arterial oxygen saturation fraction (`0.5..=1.0`).
+    pub sp_o2: f32,
+}
+
+impl Default for SimLivingSnapshot {
+    fn default() -> Self {
+        Self {
+            heart_bpm: 68.0,
+            breath_depth: 0.25,
+            breath_rate: 12.0,
+            fatigue_groups: [0.0; 7],
+            fatigue_mean: 0.0,
+            fear: 0.0,
+            arousal: 0.15,
+            effort: 0.0,
+            core_temp_c: 36.8,
+            flush: 0.0,
+            sweat: 0.0,
+            sp_o2: 0.98,
+        }
+    }
+}
+
+#[inline]
+fn clean_f32_range(v: f32, fallback: f32, lo: f32, hi: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(lo, hi)
+    } else {
+        fallback.clamp(lo, hi)
+    }
+}
+
+#[inline]
+fn ease_asymmetric(cur: f32, target: f32, dt: f32, tau_up: f32, tau_down: f32) -> f32 {
+    let tau = if target > cur { tau_up } else { tau_down }.max(1e-3);
+    cur + (target - cur) * (1.0 - (-dt / tau).exp())
+}
+
+impl SimLivingSnapshot {
+    /// Returns a sanitized copy with non-finite values replaced by calm
+    /// defaults and all fields clamped to safe physiological bounds.
+    #[must_use]
+    pub fn sanitized(self) -> Self {
+        let mut fatigue_groups = self.fatigue_groups;
+        let mut sum = 0.0f32;
+        for g in &mut fatigue_groups {
+            *g = clean_f32_range(*g, 0.0, 0.0, 1.0);
+            sum += *g;
+        }
+        Self {
+            heart_bpm: clean_f32_range(self.heart_bpm, 68.0, 35.0, 220.0),
+            breath_depth: clean_f32_range(self.breath_depth, 0.25, 0.0, 1.0),
+            breath_rate: clean_f32_range(self.breath_rate, 12.0, 6.0, 62.0),
+            fatigue_groups,
+            fatigue_mean: (sum / 7.0).clamp(0.0, 1.0),
+            fear: clean_f32_range(self.fear, 0.0, 0.0, 1.0),
+            arousal: clean_f32_range(self.arousal, 0.15, 0.0, 1.0),
+            effort: clean_f32_range(self.effort, 0.0, 0.0, 1.0),
+            core_temp_c: clean_f32_range(self.core_temp_c, 36.8, 28.0, 42.5),
+            flush: clean_f32_range(self.flush, 0.0, -1.0, 1.0),
+            sweat: clean_f32_range(self.sweat, 0.0, 0.0, 1.0),
+            sp_o2: clean_f32_range(self.sp_o2, 0.98, 0.5, 1.0),
+        }
+    }
+
+    /// Derives a [`SimLivingSnapshot`] from existing `foreplay-sim` survival
+    /// meters, optional [`CausalVitalsExposure`], and normalized drive scalars.
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn from_survival_vitals(
+        meters: &SurvivalMeters,
+        health_meter: Option<MeterId>,
+        stamina_meter: Option<MeterId>,
+        body_temp_meter: Option<MeterId>,
+        exposure: Option<&CausalVitalsExposure>,
+        effort: f32,
+        fear: f32,
+        arousal: f32,
+    ) -> Self {
+        let eff = clean_f32_range(effort, 0.0, 0.0, 1.0);
+        let fr = clean_f32_range(fear, 0.0, 0.0, 1.0);
+        let ar = clean_f32_range(arousal, 0.0, 0.0, 1.0);
+
+        let health_frac = health_meter
+            .and_then(|id| meters.get(id))
+            .map_or(1.0, |v| (v as f32 / 100.0).clamp(0.0, 1.0));
+        let health_frac = clean_f32_range(health_frac, 1.0, 0.0, 1.0);
+
+        let stamina_frac = stamina_meter
+            .and_then(|id| meters.get(id))
+            .map_or(1.0 - 0.5 * eff, |v| (v as f32 / 100.0).clamp(0.0, 1.0));
+        let stamina_frac = clean_f32_range(stamina_frac, 1.0, 0.0, 1.0);
+
+        let fatigue_base = (1.0 - stamina_frac).max((1.0 - health_frac) * 0.55);
+        const GROUP_WEIGHTS: [f32; 7] = [1.0, 0.92, 0.78, 0.72, 0.88, 0.82, 0.62];
+        let mut fatigue_groups = [0.0f32; 7];
+        for (slot, w) in fatigue_groups.iter_mut().zip(GROUP_WEIGHTS) {
+            *slot = (fatigue_base * w).clamp(0.0, 1.0);
+        }
+        let fatigue_mean = fatigue_groups.iter().sum::<f32>() / 7.0;
+
+        let mut core_temp_c = body_temp_meter
+            .and_then(|id| meters.get(id))
+            .map_or(36.8 + 0.9 * eff, |v| {
+                clean_f32_range(v as f32, 36.8, 32.0, 41.5) + 0.5 * eff
+            });
+        if let Some(exp) = exposure {
+            if exp.burn_active {
+                core_temp_c += 2.0;
+            } else if exp.heatstroke_active {
+                core_temp_c += 1.5;
+            }
+            if exp.hypothermia_active {
+                core_temp_c -= 2.0;
+            } else if exp.wet_chill_active {
+                core_temp_c -= 0.8;
+            }
+        }
+        let core_temp_c = clean_f32_range(core_temp_c, 36.8, 28.0, 42.5);
+
+        let warm = ((core_temp_c - 37.0).max(0.0) / 2.2).clamp(0.0, 1.0);
+        let cold = ((35.8 - core_temp_c).max(0.0) / 3.0).clamp(0.0, 1.0);
+
+        let heart_bpm = 66.0 + 110.0 * eff + 42.0 * fr + 24.0 * ar + 12.0 * (core_temp_c - 36.8).max(0.0);
+        let breath_rate = 12.0 + 36.0 * eff + 14.0 * fr + 8.0 * ar + 6.0 * fatigue_mean;
+        let breath_depth = 0.24 + 0.62 * eff + 0.18 * fr + 0.14 * fatigue_mean;
+        let flush = 0.65 * eff + 0.45 * warm - 0.55 * fr - 0.45 * cold;
+        let sweat = 0.65 * eff + 0.55 * warm + 0.12 * fr;
+        let sp_o2 = 0.985 - 0.085 * eff * (0.4 + 0.6 * fatigue_mean) - 0.025 * (1.0 - health_frac);
+
+        Self {
+            heart_bpm,
+            breath_depth,
+            breath_rate,
+            fatigue_groups,
+            fatigue_mean,
+            fear: fr,
+            arousal: ar,
+            effort: eff,
+            core_temp_c,
+            flush,
+            sweat,
+            sp_o2,
+        }
+        .sanitized()
+    }
+
+    /// Deterministic, allocation-free lightweight physiological step suitable for
+    /// 1,000+ headless NPCs, animals, and players per tick.
+    pub fn step_lightweight(&mut self, dt: f32, effort: f32, fear: f32, arousal: f32) {
+        *self = self.sanitized();
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let step_dt = dt.min(60.0);
+        let t_effort = clean_f32_range(effort, self.effort, 0.0, 1.0);
+        let t_fear = clean_f32_range(fear, self.fear, 0.0, 1.0);
+        let t_arousal = clean_f32_range(arousal, self.arousal, 0.0, 1.0);
+
+        self.effort = ease_asymmetric(self.effort, t_effort, step_dt, 0.6, 2.5);
+        self.fear = ease_asymmetric(self.fear, t_fear, step_dt, 0.4, 6.0);
+        self.arousal = ease_asymmetric(self.arousal, t_arousal, step_dt, 0.8, 4.5);
+
+        const LOAD_SHARES: [f32; 7] = [1.0, 0.92, 0.78, 0.72, 0.88, 0.82, 0.62];
+        for (g, share) in self.fatigue_groups.iter_mut().zip(LOAD_SHARES) {
+            let target_g = (self.effort * share).clamp(0.0, 1.0);
+            *g = ease_asymmetric(*g, target_g, step_dt, 22.0, 45.0);
+        }
+        self.fatigue_mean = self.fatigue_groups.iter().sum::<f32>() / 7.0;
+
+        let target_core = 36.8 + 1.9 * self.effort + 0.45 * self.fatigue_mean;
+        self.core_temp_c = ease_asymmetric(self.core_temp_c, target_core, step_dt, 90.0, 140.0);
+
+        let warm = ((self.core_temp_c - 37.0).max(0.0) / 1.8).clamp(0.0, 1.0);
+        let target_hr = 66.0
+            + 112.0 * self.effort
+            + 44.0 * self.fear
+            + 22.0 * self.arousal
+            + 10.0 * (self.core_temp_c - 36.8).max(0.0);
+        let target_br = 12.0
+            + 38.0 * self.effort
+            + 14.0 * self.fear
+            + 8.0 * self.arousal
+            + 6.0 * self.fatigue_mean;
+        let target_bd = 0.24 + 0.64 * self.effort + 0.16 * self.fear + 0.12 * self.fatigue_mean;
+        let target_flush = 0.70 * self.effort + 0.45 * warm - 0.55 * self.fear;
+        let target_sweat = 0.78 * self.effort + 0.50 * warm + 0.10 * self.fear;
+        let target_spo2 = 0.985 - 0.095 * self.effort * (0.35 + 0.65 * self.fatigue_mean);
+
+        self.heart_bpm = ease_asymmetric(self.heart_bpm, target_hr, step_dt, 8.0, 28.0);
+        self.breath_rate = ease_asymmetric(self.breath_rate, target_br, step_dt, 7.0, 22.0);
+        self.breath_depth = ease_asymmetric(self.breath_depth, target_bd, step_dt, 6.0, 20.0);
+        self.flush = ease_asymmetric(self.flush, target_flush, step_dt, 12.0, 35.0);
+        self.sweat = ease_asymmetric(self.sweat, target_sweat, step_dt, 18.0, 60.0);
+        self.sp_o2 = ease_asymmetric(self.sp_o2, target_spo2, step_dt, 16.0, 10.0);
+
+        *self = self.sanitized();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1766,5 +1994,115 @@ mod tests {
 
         let (hp_d, _, ef_d, ex_d) = inspect(d);
         assert!(ex_d.burn_active && ef_d.has_effect(burn) && hp_d < 70.0);
+    }
+
+    #[test]
+    fn sim_living_snapshot_exertion_recovery_and_nan_safety() {
+        let mut snap = SimLivingSnapshot::default();
+        let baseline_hr = snap.heart_bpm;
+        let baseline_br = snap.breath_rate;
+        let baseline_temp = snap.core_temp_c;
+
+        // Deterministic exertion phase (30 s at 120 Hz).
+        for _ in 0..(30 * 120) {
+            snap.step_lightweight(1.0 / 120.0, 1.0, 0.35, 0.85);
+        }
+        let peak_hr = snap.heart_bpm;
+        let peak_br = snap.breath_rate;
+        let peak_fatigue = snap.fatigue_mean;
+        let peak_sweat = snap.sweat;
+        let peak_temp = snap.core_temp_c;
+
+        assert!(peak_hr > baseline_hr + 70.0, "expected sprint HR surge: {peak_hr}");
+        assert!(peak_br > baseline_br + 25.0, "expected sprint breathing surge: {peak_br}");
+        assert!(peak_fatigue > 0.5, "expected fatigue accumulation: {peak_fatigue}");
+        assert!(peak_sweat > 0.4, "expected sweat buildup: {peak_sweat}");
+        assert!(peak_temp > baseline_temp + 0.3, "expected thermal rise: {peak_temp}");
+        assert!(snap.sp_o2 < 0.98 && snap.sp_o2 >= 0.5);
+
+        // Deterministic replay check.
+        let mut replay = SimLivingSnapshot::default();
+        for _ in 0..(30 * 120) {
+            replay.step_lightweight(1.0 / 120.0, 1.0, 0.35, 0.85);
+        }
+        assert_eq!(snap, replay, "step_lightweight must be bit-deterministic");
+
+        // Recovery phase (90 s at rest).
+        for _ in 0..(90 * 120) {
+            snap.step_lightweight(1.0 / 120.0, 0.0, 0.0, 0.1);
+        }
+        assert!(snap.heart_bpm < peak_hr - 60.0, "expected HR recovery: {}", snap.heart_bpm);
+        assert!(snap.breath_rate < peak_br - 20.0, "expected breathing recovery: {}", snap.breath_rate);
+        assert!(snap.fatigue_mean < peak_fatigue, "expected fatigue recovery");
+        assert!(snap.sweat < peak_sweat, "expected sweat recovery");
+
+        // Derive from survival meters & exposure.
+        let mut schema = SurvivalSchema::new();
+        let hp = MeterId(0);
+        let stam = MeterId(1);
+        let temp = MeterId(2);
+        for (id, init) in [(hp, 60.0), (stam, 35.0), (temp, 38.2)] {
+            schema.register_meter(MeterDef {
+                id,
+                min: 0.0,
+                max: 100.0,
+                initial: init,
+                rate_per_sec: 0.0,
+                low_threshold: None,
+                high_threshold: None,
+            });
+        }
+        let meters = SurvivalMeters::from_schema(&schema);
+        let exp = CausalVitalsExposure {
+            heatstroke_active: true,
+            ..CausalVitalsExposure::default()
+        };
+        let from_m = SimLivingSnapshot::from_survival_vitals(
+            &meters,
+            Some(hp),
+            Some(stam),
+            Some(temp),
+            Some(&exp),
+            0.7,
+            0.2,
+            0.6,
+        );
+        assert!(from_m.fatigue_mean > 0.4);
+        assert!(from_m.core_temp_c > 39.0);
+        assert!(from_m.heart_bpm > 150.0);
+        assert!(from_m.sweat > 0.5);
+
+        // NaN / Inf sanitization & bounds check.
+        let mut poisoned = SimLivingSnapshot {
+            heart_bpm: f32::NAN,
+            breath_depth: f32::INFINITY,
+            breath_rate: f32::NEG_INFINITY,
+            fatigue_groups: [f32::NAN; 7],
+            fatigue_mean: f32::NAN,
+            fear: f32::INFINITY,
+            arousal: f32::NEG_INFINITY,
+            effort: f32::NAN,
+            core_temp_c: f32::INFINITY,
+            flush: f32::NAN,
+            sweat: f32::INFINITY,
+            sp_o2: f32::NAN,
+        };
+        poisoned.step_lightweight(f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::NAN);
+        assert!(poisoned.heart_bpm.is_finite() && (35.0..=220.0).contains(&poisoned.heart_bpm));
+        assert!(poisoned.breath_depth.is_finite() && (0.0..=1.0).contains(&poisoned.breath_depth));
+        assert!(poisoned.breath_rate.is_finite() && (6.0..=62.0).contains(&poisoned.breath_rate));
+        assert!(poisoned.fatigue_groups.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+        assert!(poisoned.fatigue_mean.is_finite() && (0.0..=1.0).contains(&poisoned.fatigue_mean));
+        assert!(poisoned.fear.is_finite() && (0.0..=1.0).contains(&poisoned.fear));
+        assert!(poisoned.arousal.is_finite() && (0.0..=1.0).contains(&poisoned.arousal));
+        assert!(poisoned.effort.is_finite() && (0.0..=1.0).contains(&poisoned.effort));
+        assert!(poisoned.core_temp_c.is_finite() && (28.0..=42.5).contains(&poisoned.core_temp_c));
+        assert!(poisoned.flush.is_finite() && (-1.0..=1.0).contains(&poisoned.flush));
+        assert!(poisoned.sweat.is_finite() && (0.0..=1.0).contains(&poisoned.sweat));
+        assert!(poisoned.sp_o2.is_finite() && (0.5..=1.0).contains(&poisoned.sp_o2));
+        poisoned.step_lightweight(0.25, f32::NAN, 99.0, -5.0);
+        assert!((0.0..=1.0).contains(&poisoned.fear));
+        assert!((0.0..=1.0).contains(&poisoned.arousal));
+        assert!((0.0..=1.0).contains(&poisoned.effort));
     }
 }
