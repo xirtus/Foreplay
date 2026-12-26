@@ -61,6 +61,25 @@ fn layered(name: &str) -> bool {
     matches!(name, "brown bear" | "house mouse" | "lynx" | "bobcat" | "house cat" | "bull elk" | "cow elk")
 }
 
+/// The colour of one hair where the whole coat has this one.
+fn shallow(plan: &Plan, colour: Vec3) -> Vec3 {
+    let shy = if deer(plan.name) {
+        0.70
+    } else if plan.name == "riding horse" {
+        0.90
+    } else {
+        return colour;
+    };
+    let most = colour.max_element().max(1e-4);
+    (colour / most).powf(shy) * most
+}
+
+/// Whose coat is of coarse hairs that lie along the body one over another, so
+/// that only their ends are seen: see [`laid`].
+fn deer(name: &str) -> bool {
+    name.starts_with("white-tailed")
+}
+
 pub struct Beast {
     pub tris: Vec<Tri>,
     pub head: Vec3,
@@ -287,6 +306,8 @@ impl Beast {
             0.0
         } else if plan.name == "dog" {
             0.30
+        } else if plan.name == "riding horse" {
+            0.40
         } else {
             0.72
         };
@@ -299,7 +320,7 @@ impl Beast {
                 Corner {
                     p: posed[i as usize].0,
                     n: posed[i as usize].1,
-                    colour: v.colour
+                    colour: shallow(plan, v.colour)
                         * (1.0
                             - if !solved {
                                 shade
@@ -528,6 +549,15 @@ impl Beast {
                 } else {
                     (long, lie)
                 };
+                // Colours are as measured on the whole coat. Hairs hand light on to
+                // each other, which deepens them: so one alone is less deep.
+                let colour = if deer(plan.name) {
+                    let pick = rng.next();
+                    plan.skin.one_hair(colour, mix(&|i| grown.vertices[i].pos), usize::from(grown.vertices[ids[0]].bones[0]), pick)
+                } else {
+                    colour
+                };
+                let colour = shallow(plan, colour);
                 let mixed = if plan.is_dog() { 1.0 } else { 0.0 };
                 let plume = plume_of(plan)
                     && usize::from(grown.vertices[ids[0]].bones[0]) == bone::TAIL
@@ -568,6 +598,12 @@ impl Beast {
                         }
                     };
                     pelt(&mut tris, (root, n, lie), (long, fall), colour, (fine, thick), rng);
+                    continue;
+                }
+                if (deer(plan.name) || plan.name == "riding horse") && !(bone::EAR_L..=bone::EAR_R).contains(&on) && on != bone::TAIL && !(on == bone::HEAD && deer(plan.name)) {
+                    let banded = if deer(plan.name) { Some(plan.skin.winter) } else { None };
+                    let loose = if matches!(on, bone::NECK | bone::NAPE) { 0.60 } else { 0.25 };
+                    laid(&mut tris, (root, n, lie), long, colour, (banded, loose, thick), rng);
                     continue;
                 }
                 hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine * thick, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }), rng);
@@ -885,6 +921,82 @@ fn hair(
                 c: [c(t, 1.0), c(e, 1.0), c(e, -1.0)],
                 kind: HAIR,
             });
+        }
+    }
+}
+
+/// One hair of a coat that lies close, as on deer and horses. Little of it is
+/// seen but the last centimetre. On a deer (`banded`, how far it is winter) that
+/// is a tan band and a dark tip, on a horse one colour. `loose` is how far the
+/// hairs keep to locks, as they do down a deer's neck.
+fn laid(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), long: f32, colour: Vec3, (banded, loose, thick): (Option<f32>, f32, f32), rng: &mut Rng) {
+    let flat = |v: Vec3| v - n * v.dot(n);
+    let deep = smooth(0.012, 0.045, long);
+    // Locks as wide as a finger, by the end of the hair and not by its root.
+    let size = 0.0035 + 0.16 * long;
+    let q = root + lie * 0.8 * long;
+    let cell = (q / size).floor();
+    let mut lock = (f32::MAX, Vec3::ZERO, 0.0);
+    for k in 0..27 {
+        let c = cell + vec3((k % 3) as f32, (k / 3 % 3) as f32, (k / 9) as f32) - 1.0;
+        let at = (c + vec3(hash(c), hash(c + 71.0), hash(c - 53.0))) * size;
+        let d = at.distance_squared(q);
+        if d < lock.0 {
+            lock = (d, at, hash(c + 13.0));
+        }
+    }
+    let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
+    let long = long * (0.80 + 0.24 * rng.next() + 0.08 * loose * lock.2);
+    // Here and there it is rubbed out of its way, and lifts.
+    let rubbed = flow(root * 4.3) * 0.16 + flow(root * 13.0) * 0.13 + flow(lock.1 * 80.0) * 0.26 * loose;
+    let lift = smooth(0.25, 0.75, flow(root * 6.1 + 4.0).y);
+    let way = (lie + flat(rubbed)).normalize_or(lie);
+    // Short hair, on the legs, is laid flatter.
+    let flatly = 0.45 + 0.55 * deep;
+    let start = (way + n * flatly * (0.20 + 0.12 * lift + 0.10 * rng.next()) + own * flatly * (0.16 + 0.10 * lift)).normalize();
+    let droop = Vec3::NEG_Y * 0.07 * deep - n * 0.10;
+    let close = flat(lock.1 - q) * (0.10 + 0.34 * loose);
+    let side = start.cross(n).normalize_or(Vec3::X);
+    let phase = 6.0 * rng.next();
+    // A deer's is crinkled like a drawn wire.
+    let crinkle = if banded.is_some() { 0.000_35 * deep } else { 0.0 };
+    let at = |t: f32| root + (start * t + droop * t * t) * long + close * t * t + side * crinkle * ((24.0 * t + phase).sin() - phase.sin());
+    let half = if banded.is_some() { 0.000_10 + 0.000_05 * deep } else { 0.000_085 } * thick * (0.8 + 0.4 * rng.next());
+    let face = (side.cross(start) * 0.5 + n + own * 0.5).normalize_or(n);
+    let shade = (0.86 + 0.28 * rng.next()) * (1.0 + (0.10 + 0.16 * loose) * (lock.2 - 0.5)) * (1.0 + 0.10 * flow(root * 9.0).x);
+    // Dark where two locks part.
+    let shade = shade * (1.0 - 0.30 * loose * smooth(0.35, 0.65, lock.0.sqrt() / size));
+    let white = smooth(0.34, 0.52, colour.min_element());
+    let winter = banded.map_or(0.0, |w| if w >= 1.0 { 1.0 } else { smooth(0.016, 0.040, long) });
+    // Lengths from the end, in metres.
+    let (tip, band) = (0.001_2 + 0.002_2 * rng.next(), 0.005 + 0.004 * rng.next());
+    let inked = rng.next() < 0.35 + 0.40 * winter;
+    let paint = |t: f32| {
+        let left = (1.0 - t) * long;
+        if banded.is_none() {
+            return colour * (0.86 + 0.26 * smooth(0.1, 0.6, t)) * shade;
+        }
+        let root = colour * (0.55 + 0.25 * smooth(0.0, 0.5, t)) * (1.0 - 0.18 * winter);
+        let pale = colour * vec3(1.42, 1.40, 1.32) * (1.0 + 0.12 * winter);
+        let c = root.lerp(pale, smooth(tip + band + 0.004, tip + band, left));
+        let ink = if inked { (0.62 + 0.26 * winter) * (1.0 - white) } else { 0.0 };
+        let c = c.lerp(vec3(0.030, 0.022, 0.017), ink * smooth(tip + 0.000_6, tip - 0.000_4, left));
+        c.lerp(colour, white) * shade
+    };
+    // Cut finest at the end, where its bands are.
+    let cuts: &[f32] = if banded.is_some() { &[0.0, 0.40, 0.70, 0.84, 0.92, 0.965, 1.0] } else { &[0.0, 0.35, 0.70, 1.0] };
+    let across = Quat::from_axis_angle(start, (rng.next() - 0.5) * PI * 0.5) * side;
+    for (i, w) in cuts.windows(2).enumerate() {
+        let (t, e) = (w[0], w[1]);
+        let c = |t: f32, x: f32| Corner {
+            p: at(t) + across * half * (1.0 - 0.80 * t.powi(6)) * x,
+            n: face,
+            colour: paint(t),
+            uv: Vec2::ZERO,
+        };
+        tris.push(Tri { c: [c(t, -1.0), c(t, 1.0), c(e, -1.0)], kind: HAIR });
+        if i + 2 < cuts.len() {
+            tris.push(Tri { c: [c(t, 1.0), c(e, 1.0), c(e, -1.0)], kind: HAIR });
         }
     }
 }
