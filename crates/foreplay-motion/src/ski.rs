@@ -13,6 +13,7 @@
 
 use crate::duo::{Build, Fingers};
 use crate::flight::Flight;
+use crate::trick::Trick;
 use crate::limbs::{One, Shaft, Trunk};
 use crate::own::{Style, Upper, smooth};
 use crate::skeleton::{Globals, wrap_pi};
@@ -27,6 +28,8 @@ pub const GRIP: f32 = 0.016;
 /// Seconds a pole takes to its spot, and back from it.
 const REACH: f32 = 0.15;
 const LEAVE: f32 = 0.24;
+/// How much shorter or longer than on film a trick may be.
+const TIME: [f32; 2] = [0.72, 1.45];
 
 /// How they ride just now.
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +57,8 @@ pub struct Ride {
     pub flies: bool,
     /// Seconds since they left it, and until they are back on it. Before a drop the first is below 0.
     pub flight: [f32; 2],
+    /// A trick for this flight, and whether it is done the other way round. It is played if there is time for it.
+    pub trick: Option<(&'static Trick, bool)>,
     /// Seconds into a push along with both poles, which stand for the first half second; 0 when they do not push.
     pub shoves: f32,
     /// 1 is feet and knees together, 0 as wide as the hips and wider.
@@ -132,6 +137,9 @@ pub struct Downhill {
     soars: Flight,
     split: f32,
     flights: u32,
+    /// The trick they are at, the way they went into it, and how much of the body it has.
+    does: Option<(&'static Trick, bool, f32)>,
+    tricks: f32,
     eyes: Vec3,
     clock: f32,
 }
@@ -161,6 +169,8 @@ impl Downhill {
             soars: Flight { high: 1.0, ..Flight::default() },
             split: 0.0,
             flights: 0,
+            does: None,
+            tricks: 0.0,
             eyes: Quat::from_rotation_y(yaw) * Vec3::Z * 10.0,
             clock: 0.0,
         }
@@ -296,6 +306,81 @@ impl Downhill {
             now.poles[k] = self.arm(dt, k, ride, fast, &snow, g);
             now.fingers[k] = Fingers { curl: 0.92, ..Fingers::default() };
         }
+        self.trick(dt, ride, now);
+    }
+
+    /// A filmed trick over what they would do else.
+    fn trick(&mut self, dt: f32, ride: &Ride, now: &mut Skiing) {
+        let size = self.one.build.size;
+        let [since, left] = ride.flight;
+        let whole = since + left;
+        if self.does.is_none()
+            && let (Some((t, mirrored)), true) = (ride.trick, ride.flies && since < 0.12)
+            && (TIME[0]..TIME[1]).contains(&(whole / t.lasts()))
+        {
+            self.does = Some((t, mirrored, ride.velocity.x.atan2(ride.velocity.z)));
+        }
+        let Some((trick, mirrored, yaw)) = self.does else { return };
+        // In as they leave the snow, out as they are back on it.
+        let to = f32::from(u8::from(ride.flies));
+        self.tricks += (to - self.tricks).clamp(-dt / 0.16, dt / 0.12);
+        if self.tricks <= 0.0 {
+            self.does = None;
+            return;
+        }
+        let share = if ride.flies { since / whole.max(0.1) } else { 1.0 };
+        let shape = trick.at(share, mirrored);
+        let k = size / 1.78;
+        let turn = Quat::from_rotation_y(yaw) * shape.turn;
+        // They turn about their weight, which flies as anything thrown does.
+        let ends = [trick.at(0.0, mirrored), trick.at(1.0, mirrored)].map(|s| Quat::from_rotation_y(yaw) * s.turn * s.weight());
+        let hips = ride.at + (ends[0].lerp(ends[1], share) - turn * shape.weight()) * k;
+        let soles = [0, 1].map(|i: usize| {
+            let s = shape.sides[i];
+            let up = (turn * (s.knee - s.ankle)).normalize_or(turn * Vec3::Y);
+            let z = turn * s.ski;
+            let x = up.cross(z).normalize_or(turn * Vec3::X);
+            let foot = Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z)).normalize();
+            Sole { ankle: hips + turn * s.ankle * k, turn: foot, toe: 0.0 }
+        });
+        let mut does = now.clone();
+        let g = &mut does.body;
+        let c = Carriage { hips, turn, upper: Upper::standing(&self.style, 0.0), w: 0.0, bend: Vec3::ZERO, soles, knees: [0.05; 2], arms: [[0.15, 0.6, 0.5]; 2] };
+        self.one.carry(&c, g);
+        for (i, sole) in soles.iter().enumerate() {
+            let leg = self.one.joints.legs[i];
+            let s = shape.sides[i];
+            self.one.limb(leg, sole.ankle, turn * (s.knee - s.ankle * 0.5 + Vec3::Z * 0.06), Vec3::NEG_Y, Vec3::Z, g);
+            self.one.set(leg[2], sole.turn, g);
+            // The ski is where the boot really is.
+            let at = g.pos[leg[2]] - sole.turn * Vec3::new(0.0, STACK + ANKLE * size, -0.03 * size);
+            does.skis[i] = Ski { at, turn: sole.turn };
+        }
+        let chest = g.rot[self.one.joints.trunk[3]];
+        let mut room = Globals::default();
+        for (i, side) in shape.sides.iter().enumerate() {
+            let s = if i == 0 { 1.0 } else { -1.0 };
+            let shoulder = g.pos[self.one.joints.arms[i][1]];
+            let hand = shoulder + turn * (side.wrist + (side.wrist - side.elbow).normalize_or(Vec3::Y) * 0.07) * k;
+            let elbow = shoulder + turn * side.elbow * k;
+            // Poles have weight of their own: they swing after the hands.
+            let fore = (hand - elbow).normalize_or(Vec3::Y);
+            let hangs = (chest * Vec3::new(0.25 * s, -0.55, -0.60)).reject_from_normalized(fore * 0.999).normalize_or(-(chest * Vec3::Y));
+            let down = self.down[i].lerp(hangs, 1.0 - (-7.0 * dt).exp()).normalize_or(hangs);
+            self.down[i] = down;
+            let bends = (elbow - shoulder.lerp(hand, 0.5)).normalize_or(chest * Vec3::NEG_Z);
+            let aim = self.one.grasp(dt, i, Shaft { at: hand, thumb: -down, radius: GRIP }, (elbow, bends), (&mut self.roll[i], (-1.2, 1.6)), g, &mut room);
+            self.one.arm_along(i, &[(aim, 1.0)], g);
+            let palm = &self.one.build.palms[i];
+            let wrist = self.one.joints.arms[i][3];
+            let top = g.pos[wrist] + g.rot[wrist] * (palm.at + palm.faces.normalize() * GRIP) - down * (0.06 * size);
+            does.poles[i] = Pole { top, tip: top + down * self.pole(), set: false };
+        }
+        let w = smooth(self.tricks);
+        if w < 1.0 {
+            does.fade(&self.one.build, now, 1.0 - w);
+        }
+        *now = does;
     }
 
     /// A new turn begins with the pole on its side.

@@ -96,6 +96,8 @@ pub struct Wish {
     pub pop: f32,
     /// Push along with both poles, 0 to 1, when there is no speed to ski with.
     pub shove: f32,
+    /// What to do in the air, and whether the other way round.
+    pub trick: Option<(&'static foreplay_motion::trick::Trick, bool)>,
 }
 
 /// A push with both poles, and from one to the next, seconds.
