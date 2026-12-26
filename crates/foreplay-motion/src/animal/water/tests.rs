@@ -485,3 +485,48 @@ fn an_anglerfish_rows_and_drifts() {
     assert!((pace / 0.24 - 1.0).abs() < 0.15, "{pace}");
     assert!((side / 0.95 - 1.0).abs() < 0.15, "{side}");
 }
+
+/// Its mouth is never still: it breathes as often as was filmed, gapes now and
+/// then and when it is startled, and its gills open after its jaw has. While it
+/// drifts its tail curls to either side, and it is straight again when it rows.
+#[test]
+fn an_anglerfish_breathes_gapes_and_curls() {
+    let (way, long) = (ANGLERFISH, 0.16);
+    let (mut b, mut u) = (Beat::default(), 0.0);
+    let (mut breaths, mut wide, mut most) = (0, 0.0f32, [0.0f32; 2]);
+    let (mut late, mut was) = (0.0f32, Flesh::default());
+    let (mut jump, mut rowed) = (0.0f32, 0.0);
+    let minutes = 20.0;
+    for k in 0..(60.0 * minutes / DT) as usize {
+        let before = b.flesh.breath;
+        u = b.step(&way, long, DT, u, 0.24 * long, false);
+        breaths += usize::from(b.flesh.breath < before);
+        let f = b.flesh(&way).unwrap();
+        assert!((0.07..0.83).contains(&f.jaw), "{f:?}");
+        assert!((0.0..=1.0).contains(&f.gills) && (0.0..=1.0).contains(&f.throat));
+        wide = wide.max(f.jaw);
+        most = [most[0].min(b.flesh.curl[2]), most[1].max(b.flesh.curl[2])];
+        rowed = if b.spell > 0.0 { rowed + DT } else { 0.0 };
+        if rowed > 4.0 {
+            late = late.max(b.flesh.curl[2].abs());
+        }
+        if k > 0 {
+            jump = jump.max((f.jaw - was.jaw).abs() / DT);
+            jump = jump.max((f.tail_fin - was.tail_fin).abs() / DT);
+        }
+        was = f;
+    }
+    let each = 60.0 * minutes / breaths as f32;
+    println!("{each} s a breath, {wide} wide, curls {most:?}, {late} left, {jump} rad/s");
+    assert!((each / 9.6 - 1.0).abs() < 0.10, "{each}");
+    assert!(wide > 0.70, "{wide}");
+    assert!(most[0] < -0.8 && most[1] > 0.8, "{most:?}");
+    assert!(late < 0.10, "{late}");
+    assert!(jump < 4.0, "{jump}");
+    // Startled, it opens its mouth within a second.
+    for _ in 0..(1.0 / DT) as usize {
+        u = b.step(&way, long, DT, u, 3.0 * long, true);
+    }
+    assert!(b.flesh(&way).unwrap().jaw > 0.6);
+    assert!(TROUT.soft.is_none() && Beat::default().flesh(&TROUT).is_none());
+}

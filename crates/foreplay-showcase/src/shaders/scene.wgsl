@@ -1632,7 +1632,9 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
     let p = i.world;
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
-    if (!ff && i.mat != 9u && i.mat != 24u && i.mat != 38u) { n = -n; }
+    if (!ff && i.mat != 9u && i.mat != 24u && i.mat != 38u && i.mat != 46u) { n = -n; }
+    // a feather is lit on the side that is looked at
+    if (i.mat == 46u && i.aux > 0.5 && i.aux < 1.5 && dot(n, v) < 0.0) { n = -n; }
     let dist = length(g.cam_pos.xyz - p);
     let base = i.color.rgb;
     let uv = i.uv;
@@ -2028,6 +2030,20 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.rough = clamp(i.color.a, 0.18, 0.95);
             s.spec = 1.0;
         }
+        case 46u: { // birds: feathers, horn, skin and eyes (play/birds.rs)
+            s.albedo = base;
+            s.rough = clamp(i.color.a, 0.05, 0.95);
+            s.spec = 1.0;
+            if (s.rough > 0.45) {
+                // vanes scatter: hardly any mirror, a soft sheen at the rim
+                s.spec = 0.35;
+                s.rough = 0.85;
+            }
+            if (i.aux > 0.5 && i.aux < 1.5) {
+                // the sun and the sky come through a wing that is held against them
+                s.transl = 0.55;
+            }
+        }
         case 18u: { // coral
             let bumps = vnoise3(p * 6.0 + i.aux);
             s.albedo = base * (0.7 + 0.5 * bumps);
@@ -2156,6 +2172,17 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             } else if (i.aux < 2.5) {
                 s.albedo = base * (0.92 + 0.12 * hands);
                 s.rough = 0.34;
+            } else if (i.aux > 3.5) {
+                // rust: dark scale, orange where it is fresh, pits, bare iron on rubbed edges
+                let blot = 0.45 * fbm2(q.xz * 34.0 + q.y * 27.0, 4) + 0.55 * fbm2(q.zy * 95.0 + q.x * 71.0, 3);
+                let pit = vnoise(q.zy * 420.0 + q.x * 310.0);
+                s.albedo = mix(vec3f(0.042, 0.026, 0.020), base * vec3f(1.15, 1.25, 1.3), smoothstep(0.36, 0.66, blot + 0.18 * (hands - 0.5)));
+                s.albedo *= 1.0 - 0.45 * smoothstep(0.55, 0.85, pit) * near;
+                let bare = i.color.a * smoothstep(0.50, 0.75, hands);
+                s.albedo = mix(s.albedo, vec3f(0.27, 0.26, 0.25), bare * 0.7);
+                s.metal = 0.6 * bare;
+                s.rough = 0.86 - 0.35 * bare;
+                s.spec = 0.5;
             } else {
                 // walnut: dark rings that run the length of the stock, open pores, rubbed oil
                 let wave = fbm2(vec2f(q.z * 7.0, q.y * 24.0 + q.x * 9.0), 3);

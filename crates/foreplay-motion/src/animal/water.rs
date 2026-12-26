@@ -107,6 +107,62 @@ pub struct Way {
     pub lies: f32,
     /// How far its nose points above the way it goes, in radians.
     pub nose: f32,
+    /// Flesh that hangs loose on few bones, and a mouth that is never still.
+    pub soft: Option<Soft>,
+}
+
+/// A soft body: what moves on it besides its spine and its fins.
+#[derive(Clone, Copy, Debug)]
+pub struct Soft {
+    /// Seconds from breath to breath: the shortest and the longest.
+    pub breath: [f32; 2],
+    /// How far its jaw is let down, in radians: at rest, at the height of a
+    /// breath, and when it gapes.
+    pub jaw: [f32; 3],
+    /// The furthest its tail curls to one side while it drifts, all joints
+    /// together, in radians.
+    pub curls: f32,
+    /// How far the lure on its brow swings, in radians.
+    pub lure: f32,
+}
+
+/// How the soft parts of a body are at one moment. Angles are in radians,
+/// shares go from 0 to 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Flesh {
+    /// How far the jaw is let down.
+    pub jaw: f32,
+    /// How far the gill covers stand out, and how full the throat is.
+    pub gills: f32,
+    pub throat: f32,
+    /// How far loose flesh hangs behind when the body rolls, to its left.
+    pub sags: f32,
+    /// The outer half of the back fin and of the tail fin, to the left.
+    pub back_fin: f32,
+    pub tail_fin: f32,
+    /// The root of the lure and its upper half: ahead, and to the left.
+    pub lure: [Vec2; 2],
+}
+
+/// Where a soft body is in all that.
+#[derive(Clone, Copy, Debug, Default)]
+struct Slack {
+    /// Seconds that it has lived, and of its breath, 0 to 1.
+    time: f32,
+    breath: f32,
+    /// Seconds this breath takes.
+    takes: f32,
+    /// Seconds until it gapes, and that it still does.
+    waits: f32,
+    gapes: f32,
+    /// How wide it gapes, on its way there and there.
+    wide: [f32; 2],
+    /// How far its tail should curl, on its way there and there.
+    curl: [f32; 3],
+    /// The roll that its loose flesh has, and how fast that changes.
+    hangs: f32,
+    swings: f32,
+    was: bool,
 }
 
 /// A deep, slow kick that takes the whole body along: the chest points up and
@@ -229,6 +285,7 @@ pub const BOTTLENOSE: Way = Way {
     }),
     lies: 0.0,
     nose: 0.0,
+    soft: None,
 };
 
 pub const ORCA: Way = Way {
@@ -719,16 +776,32 @@ pub const PUFFER: Way = Way {
     ..ROWER
 };
 
+/// A tuna's, but limp: the back bends from the middle on. How far is a guess.
+const ANGLERFISH_LINE: &[Mark] = &[
+    (0.0, 0.26, 290.0),
+    (0.25, 0.11, 220.0),
+    (0.50, 0.25, 140.0),
+    (0.70, 0.48, 86.0),
+    (0.85, 0.73, 44.0),
+    (1.0, 1.0, 0.0),
+];
+
 /// The humpback anglerfish, all mouth and hardly any muscle. One of its kind
 /// was filmed rowing: its body rolled from side to side with the strokes, 0.95 s
 /// each way. That gives the rate, and says that left and right take turns. It
 /// goes 0.24 lengths a second, and rows 26 s and drifts 11 s by turns; both of
-/// these are from another family, the dreamers. How far it rolls, how far the
-/// fins and the tail sweep and all of its haste are guesses.
+/// these are from another family, the dreamers. A male of a third family opened
+/// its gills every 8 to 13 s, 9.6 in the mean. While they drift they curl their
+/// tail, and one bent itself into an L; ours goes nearly as far. They widen
+/// their mouth too: 0.82 is how wide it stands in a photograph. How far it
+/// rolls, how far fins, tail and lure go, how far a breath opens the jaw, how
+/// often it gapes and all of its haste are guesses.
 pub const ANGLERFISH: Way = Way {
+    swing: [0.22, 0.30],
+    line: [ANGLERFISH_LINE; 2],
     drag: 0.30,
     strong: 3.0,
-    supple: 0.7,
+    supple: 1.5,
     snap: 2.0,
     quick: 5.0,
     oars: Some(Oars {
@@ -740,8 +813,14 @@ pub const ANGLERFISH: Way = Way {
         drifts: Some(Drifts {
             spells: [25.7, 10.7],
             rolls: 0.10,
-            tail: 0.55,
+            tail: 1.0,
         }),
+    }),
+    soft: Some(Soft {
+        breath: [8.0, 13.0],
+        jaw: [0.08, 0.30, 0.82],
+        curls: 1.25,
+        lure: 0.16,
     }),
     ..PUFFER
 };
@@ -966,6 +1045,7 @@ pub struct Beat {
     pub spin: f32,
     pub nod: f32,
     pub hang: f32,
+    flesh: Slack,
 }
 
 /// Lengths the tail goes for each length ahead if it kicked on and on: a guess,
@@ -995,6 +1075,9 @@ impl Beat {
         hurry: bool,
     ) -> f32 {
         self.fades(dt);
+        if let Some(soft) = &way.soft {
+            self.lives(way, soft, dt, hurry);
+        }
         self.round += (self.arch - self.round) * (1.0 - (-14.0 * dt).exp());
         let drag = way.drag / long;
         // Faster than that it beats on and on, as in the open sea.
@@ -1107,6 +1190,111 @@ impl Beat {
         let push = held * held * 2.0 * c * c * (1.0 - down * c) + rowed;
         let slow = speed * speed + self.brake * (9.0 * speed * speed + 14.0 * long * speed);
         (speed + drag * (push - slow) * dt).max(0.0)
+    }
+
+    /// A soft body breathes, gapes, curls its tail, and its flesh follows late.
+    fn lives(&mut self, way: &Way, soft: &Soft, dt: f32, hurry: bool) {
+        let ease = |rate: f32| 1.0 - (-rate * dt).exp();
+        let luck = |k: f32| ((self.stroke * 7.31 + self.phase * 3.7 + k) * 5.17).fract();
+        let rolls = self.roll + self.rocks(way);
+        let drifting = self.spell < 0.0 && !hurry;
+        let f = &mut self.flesh;
+        if f.takes == 0.0 {
+            (f.breath, f.takes) = (luck(0.3), 0.5 * (soft.breath[0] + soft.breath[1]));
+            f.waits = 6.0 + 20.0 * luck(0.7);
+            f.time = 100.0 * luck(0.1);
+            f.hangs = rolls;
+        }
+        f.time += dt;
+        // Twice as fast when it works.
+        f.breath += dt / f.takes * (1.0 + self.hard);
+        if f.breath >= 1.0 {
+            f.breath -= 1.0;
+            // Most are short: the mean of them is a third of the way up.
+            f.takes = soft.breath[0] + (soft.breath[1] - soft.breath[0]) * luck(f.time).powi(2);
+        }
+        // It gapes now and then, and when something startles it.
+        f.waits -= dt;
+        if f.waits < 0.0 || (hurry && !f.was) {
+            f.gapes = 1.6 + luck(f.time);
+            f.waits = 25.0 + 30.0 * luck(f.time + 0.4);
+        }
+        f.was = hurry;
+        f.gapes = (f.gapes - dt).max(0.0);
+        let wide = f32::from(f.gapes > 0.0);
+        let keen = ease(if hurry { 7.0 } else { 3.0 });
+        f.wide[0] += (wide - f.wide[0]) * keen;
+        f.wide[1] += (f.wide[0] - f.wide[1]) * keen;
+        // Each drift has a curl of its own; it lies straight again to row.
+        if !drifting {
+            f.curl[0] = 0.0;
+        } else if f.curl[0] == 0.0 {
+            let far = 0.45 + 0.55 * luck(0.9);
+            let side = if luck(0.2) < 0.5 { -1.0 } else { 1.0 };
+            f.curl[0] = side * far * soft.curls;
+        }
+        let keen = ease(if hurry {
+            4.5
+        } else if drifting {
+            1.1
+        } else {
+            1.8
+        });
+        f.curl[1] += (f.curl[0] - f.curl[1]) * keen;
+        f.curl[2] += (f.curl[1] - f.curl[2]) * keen;
+        // Loose flesh swings after the body, one and a half times a second.
+        let own = TAU * 1.5;
+        f.swings += ((rolls - f.hangs) * own * own - 0.7 * own * f.swings) * dt;
+        f.hangs += f.swings * dt;
+    }
+
+    /// Its soft parts, if it has any.
+    #[must_use]
+    pub fn flesh(&self, way: &Way) -> Option<Flesh> {
+        let soft = way.soft?;
+        let f = &self.flesh;
+        let hill = |a: f32, b: f32, c: f32, d: f32| {
+            smooth(a, b, f.breath) * (1.0 - smooth(c, d, f.breath))
+        };
+        // In through the mouth, which then shuts, and out past the gills.
+        let [shut, opens, gapes] = soft.jaw;
+        let jaw = shut + (opens - shut) * hill(0.0, 0.32, 0.36, 0.62);
+        let sags = f.hangs - self.roll - self.rocks(way);
+        // The tail fin bends against the water that it sweeps through.
+        let sweep: f32 = self
+            .both()
+            .map(|[phase, swing]| swing / way.swing[0] * (phase * TAU - 0.5).cos())
+            .iter()
+            .sum();
+        // The lure drifts about, and is wagged for a moment now and then.
+        let t = f.time;
+        let wags = smooth(0.80, 0.95, (t * 0.47).sin()) * (t * 9.4).sin();
+        let sway = vec2((t * 0.61).sin() + 0.5 * (t * 1.13).sin(), (t * 0.43).sin());
+        let root = soft.lure * vec2(0.45 * sway.x + 0.9 * wags, 0.6 * sway.y)
+            + vec2(-0.5 * self.laid, -0.8 * sags);
+        let late = smooth(0.80, 0.95, (t * 0.47).sin()) * (t * 9.4 - 1.1).sin();
+        let tip =
+            soft.lure * vec2(1.3 * late, 0.7 * (t * 0.43 - 0.6).sin()) + vec2(0.0, -1.5 * sags);
+        Some(Flesh {
+            jaw: jaw + (gapes - jaw) * f.wide[1],
+            gills: hill(0.28, 0.55, 0.60, 0.95).max(0.5 * f.wide[1]),
+            throat: hill(0.02, 0.36, 0.46, 0.92).max(f.wide[1]),
+            sags,
+            back_fin: -2.0 * sags - 0.20 * sweep,
+            tail_fin: -0.42 * sweep,
+            lure: [root, tip],
+        })
+    }
+
+    /// How the outer half of the left (`side` 1) or right breast fin of a soft
+    /// body turns on its inner half: it comes a little later in every stroke.
+    #[must_use]
+    pub fn tip_of_breast(&self, way: &Way, side: f32) -> Quat {
+        let late = Self {
+            stroke: self.stroke - 0.12,
+            ..*self
+        };
+        (self.fin_of_breast(way, side).inverse() * late.fin_of_breast(way, side)).normalize()
     }
 
     /// Whether it drifts now, one that rows and drifts by turns.
@@ -1341,7 +1529,10 @@ impl Beat {
         // The turn is about the world's upright, wherever its back is now.
         let axis = Quat::from_rotation_z(-roll) * Vec3::Y;
         let across = Quat::from_rotation_z(-way.lies) * Vec3::X;
-        let trunk = (whole * beat(lines[0])).normalize();
+        // A tail that curls turns the rest of it a little the other way.
+        let curled = self.flesh.curl[2];
+        let against = Quat::from_rotation_y(-0.18 * curled);
+        let trunk = (whole * beat(lines[0]) * against).normalize();
         let start = at
             + whole
                 * up
@@ -1353,12 +1544,16 @@ impl Beat {
         // The middle of the back bends most, the peduncle less, the fin least.
         let share = |k: usize| 1.0 + (PI * k as f32 / n as f32).sin();
         let all: f32 = (1..n).map(share).sum();
+        // It curls most in the root of its tail, and a little before that.
+        let curls = |k: usize| (k as f32 - 0.6) * (n as f32 - 0.5 - k as f32);
+        let whole_curl: f32 = (1..n).map(curls).sum();
         for k in 1..n {
             let (turned, from) = out[k - 1];
             let s = share(k) / all;
             let round = Quat::from_axis_angle(axis, -self.turn * s)
                 * Quat::from_axis_angle(across, self.dive * s);
-            let turn = beat(lines[k] - lines[k - 1]) * round;
+            let curl = Quat::from_rotation_y(curled * curls(k) / whole_curl);
+            let turn = beat(lines[k] - lines[k - 1]) * round * curl;
             out.push((
                 (turned * turn).normalize(),
                 from + turned * (rest[k] - rest[k - 1]),

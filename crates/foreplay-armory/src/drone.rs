@@ -85,7 +85,7 @@ fn seat(z: f64, a: f64) -> (DVec3, DMat3) {
 }
 
 /// A mesh turned by `m` and set down on `p`.
-fn set(mut mesh: PieceMesh, p: DVec3, m: DMat3) -> PieceMesh {
+pub(crate) fn set(mut mesh: PieceMesh, p: DVec3, m: DMat3) -> PieceMesh {
     for v in &mut mesh.vertices {
         v.pos = (m * DVec3::from(v.pos.map(f64::from)) + p).as_vec3().to_array();
         v.normal = (m * DVec3::from(v.normal.map(f64::from))).as_vec3().to_array();
@@ -94,12 +94,12 @@ fn set(mut mesh: PieceMesh, p: DVec3, m: DMat3) -> PieceMesh {
 }
 
 /// Turned about +Y so that +Z looks along `d`.
-fn facing(d: DVec3) -> DMat3 {
+pub(crate) fn facing(d: DVec3) -> DMat3 {
     DMat3::from_cols(DVec3::Y.cross(d).normalize(), DVec3::Y, d)
 }
 
 /// A round bar or cable along a line eased through points.
-fn tube(points: &[DVec3], each: usize, r: f64, sides: usize) -> PieceMesh {
+pub(crate) fn tube(points: &[DVec3], each: usize, r: f64, sides: usize) -> PieceMesh {
     let of = |f: fn(&DVec3) -> f64| eased(&points.iter().enumerate().map(|(i, p)| [i as f64, f(p)]).collect::<Vec<_>>(), each);
     let (x, y, z) = (of(|p| p.x), of(|p| p.y), of(|p| p.z));
     let line: Vec<DVec3> = (0..x.len()).map(|i| v3(x[i].y, y[i].y, z[i].y)).collect();
