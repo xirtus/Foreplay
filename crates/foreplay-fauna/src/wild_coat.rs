@@ -104,7 +104,20 @@ impl Skin {
             Wild::Bear => self.bear_at(&place),
             Wild::Raccoon => self.raccoon_at(&place, bones),
             Wild::Mouse => self.mouse_at(&place, bones),
-            Wild::Wolf { male } => self.wolf_at(&place, bones, male),
+            Wild::Wolf { male } => {
+                let mut spot = self.wolf_at(&place, bones, male);
+                if self.lean && on != bone::HEAD {
+                    // As long as on the fuller wolves, but its legs and tail are
+                    // bare of flesh and have more, and so has his neck.
+                    spot.hair *= match on {
+                        bone::TAIL => 1.50,
+                        bone::NECK | bone::NAPE | bone::CHEST if male => 1.55,
+                        _ if on >= bone::LEGS => 1.25 + 0.55 * smooth(0.40, 0.20, place.q.y),
+                        _ => 1.0,
+                    };
+                }
+                spot
+            }
             Wild::Dog => self.dog_at(&place, &self.dog.expect("a dog has a look")),
             Wild::Coyote => self.coyote_at(&place, bones),
             Wild::Fox => self.fox_at(&place, bones),
@@ -646,9 +659,7 @@ impl Skin {
             + noise(p.q * vec3(70.0, 34.0, 95.0), self.seed + 5) * 0.4;
         let tips = smooth(-0.45, 0.55, tips);
         let mut c = grey * (1.0 + p.mottle);
-        // Six to seven centimetres along the back, eleven on the shoulder (Heptner
-        // and Naumov), twelve and more in the mane (Mech 1974).
-        let mut hair = 0.058;
+        let mut hair = 0.036;
         if p.on != bone::HEAD {
             let (up, z) = (p.q.y + p.w * 0.014, p.q.z);
             // Pale behind the shoulder, under a dark cape and saddle.
@@ -661,10 +672,8 @@ impl Skin {
             let mut saddle = smooth(0.58, 0.75, up).max(cape * smooth(0.50, 0.60, up) * 0.8);
             if p.on == bone::NECK || p.on == bone::NAPE {
                 // Dark only along the mane, pale at the throat.
-                // Up to the head the dark reaches further down, as on its cheeks.
-                let near = if male { 0.0 } else { 0.60 * smooth(0.34, 0.47, z) };
-                saddle = 0.24 + 0.68 * smooth(0.45 + near, -0.55 + near, p.under);
-                blend(&mut c, cream, smooth(-0.55 + near, 0.25 + near, p.under) * 0.95);
+                saddle = 0.24 + 0.68 * smooth(0.45, -0.55, p.under);
+                blend(&mut c, cream, smooth(-0.55, 0.25, p.under) * 0.95);
                 // The cap runs on over the crown.
                 crown = smooth(0.46, 0.53, z) * smooth(0.85, 0.89, p.q.y);
                 saddle = saddle.max(crown);
@@ -683,9 +692,6 @@ impl Skin {
                 black,
                 (1.0 - saddle) * tips * smooth(0.46, 0.60, up) * 0.35,
             );
-            // Warm down the flank and the outside of shoulder and thigh.
-            let warm = smooth(0.70, 0.60, up) * smooth(0.44, 0.52, up) * smooth(0.34, 0.24, z);
-            blend(&mut c, tan.lerp(cream, 0.30) * 1.15, warm * (0.52 - 0.24 * tips) * if male { 0.45 } else { 1.0 });
             // Rust on the back of the thighs, cream under the belly.
             blend(
                 &mut c,
@@ -693,16 +699,7 @@ impl Skin {
                 smooth(-0.34, -0.43, z) * smooth(0.64, 0.54, up) * 0.75,
             );
             blend(&mut c, cream, smooth(0.48, 0.41, up) * 0.85);
-            hair += 0.045 * smooth(-0.10, 0.25, z) * smooth(0.50, 0.64, p.q.y);
-            if male && p.on != bone::NECK && p.on != bone::NAPE {
-                blend(&mut c, black, 0.20 * smooth(0.44, 0.56, up));
-            }
-            if p.on == bone::NECK || p.on == bone::NAPE {
-                hair += 0.020 * smooth(-0.10, 0.40, p.under) * smooth(0.52, 0.44, z);
-                hair -= 0.050 * smooth(0.30, 0.42, z) * smooth(-0.20, -0.75, p.under);
-            }
-            // Longest on the breast, and longer again under the belly.
-            hair += 0.030 * smooth(0.18, 0.30, z) * smooth(0.66, 0.58, p.q.y) + 0.022 * smooth(0.54, 0.46, p.q.y);
+            hair += 0.022 * smooth(-0.10, 0.25, z) * smooth(0.52, 0.66, p.q.y);
             // Short on the crown, as on the forehead before it.
             hair *= 1.0 - if male { 0.80 } else { 0.62 } * crown;
             if male {
@@ -720,7 +717,7 @@ impl Skin {
                 if p.on == bone::NECK || p.on == bone::NAPE || p.on == bone::CHEST {
                     // Shorter under the jaw, or it buries the mouth.
                     let jaw = smooth(0.49, 0.56, z) * smooth(0.77, 0.72, p.q.y);
-                    hair -= 0.030 * jaw;
+                    hair -= 0.016 * jaw;
                     // Its colour breaks into layers, one hanging over the next,
                     // also where it is short.
                     let mane = smooth(0.18, 0.36, z) * (1.0 - crown);
@@ -732,9 +729,7 @@ impl Skin {
                     let shingle = (p.q.y * 26.0 + 0.9 * torn + 0.5 * tuft).rem_euclid(1.0);
                     // The ruff beside the cheeks stays long.
                     let ruff = smooth(0.36, 0.44, z) * smooth(0.70, 0.76, p.q.y);
-                    // Shorter along the nape than at the throat and the breast.
-                    let nape = smooth(-0.20, -0.75, p.under) * smooth(0.30, 0.40, z);
-                    let long = (0.066 + 0.040 * shingle + 0.012 * tuft + 0.012 * ruff) * (1.0 - 0.45 * nape) * (1.0 + 0.30 * smooth(-0.10, 0.40, p.under));
+                    let long = 0.017 + 0.015 * shingle + 0.006 * tuft + 0.008 * ruff;
                     hair += (long - hair) * mane * (1.0 - jaw);
                     blend(&mut c, cream.lerp(black, 0.26).lerp(tan, 0.12), mane * 0.74);
                     blend(&mut c, cream, mane * smooth(-0.1, -0.6, layer) * 0.40);
@@ -744,7 +739,7 @@ impl Skin {
                         mane * smooth(-0.10, 0.35, layer) * 0.38,
                     );
                     // Dark along the top, behind the ears.
-                    blend(&mut c, black, smooth(-0.10, -0.60, p.under) * (0.56 + 0.26 * pepper) * (1.0 - crown));
+                    blend(&mut c, black, smooth(-0.35, -0.75, p.under) * (0.34 + 0.26 * pepper) * (1.0 - crown));
                     // Pale under the throat, where it hangs between the cheeks.
                     let throat = smooth(0.125, 0.060, p.q.x.abs() + 0.024 * torn);
                     let throat = throat * smooth(0.30, 0.40, z) * smooth(0.50, 0.60, p.q.y);
@@ -755,20 +750,19 @@ impl Skin {
         }
         if p.on >= bone::LEGS {
             let front = smooth(0.0, 0.04, p.q.z - bones[p.on].head.z / self.size);
-            let leg = cream.lerp(tan, 0.30 + 0.30 * front) * (1.0 + p.mottle);
+            let leg = cream.lerp(tan, 0.20 + 0.25 * front) * (1.0 + p.mottle);
             blend(&mut c, leg, smooth(0.48, 0.34, p.q.y));
-            // In winter thick down to the feet.
-            hair = 0.054 - 0.026 * smooth(0.50, 0.30, p.q.y) - 0.010 * smooth(0.16, 0.06, p.q.y);
+            hair = 0.034 - 0.022 * smooth(0.46, 0.26, p.q.y);
         }
         if p.on == bone::TAIL {
             let t = self.tail_way(p, bones);
-            c = grey.lerp(cream, 0.30).lerp(tan.lerp(cream, 0.30), 0.45 * smooth(0.10, 0.40, t)) * (1.0 + p.mottle);
+            c = grey.lerp(cream, 0.30) * (1.0 + p.mottle);
             blend(
                 &mut c,
                 black,
                 0.55 * tips + smooth(0.80, 0.92, t + p.w * 0.03),
             );
-            hair = 0.090;
+            hair = 0.055;
         }
         if p.on == bone::HEAD {
             c = if male {
@@ -783,7 +777,7 @@ impl Skin {
                 + (0.008 + 0.024 * side) * smooth(0.085, 0.0, p.down);
             hair += 0.006 * smooth(0.2, -0.3, p.brow) * smooth(0.150, 0.095, p.down);
             // The ruff hangs from the back of the cheeks and hides the neck.
-            hair += 0.034 * smooth(-160.0, -205.0, m.z) * smooth(46.0, 4.0, m.y);
+            hair += 0.022 * smooth(-168.0, -205.0, m.z) * smooth(50.0, 10.0, m.y);
             let eye = vec3(p.q.x.abs(), p.q.y, p.q.z).distance(EYE);
             // The male's runs over the lid as well.
             let least = if male { 0.55 } else { 0.18 };
@@ -810,7 +804,7 @@ impl Skin {
             }
             hair *= 1.0 - 0.85 * Self::wolf_corner(vec3(m.x.abs(), m.y, m.z), male);
             if male {
-                hair += 0.020 * smooth(-160.0, -200.0, m.z) * smooth(66.0, 30.0, m.y);
+                hair += 0.016 * smooth(-160.0, -200.0, m.z) * smooth(66.0, 30.0, m.y);
                 // Long under the jaw, where it hangs over the throat.
                 hair += 0.017 * smooth(-112.0, -142.0, m.z) * smooth(-14.0, -34.0, m.y);
                 hair += 0.012 * smooth(-46.0, -80.0, m.z) * smooth(-26.0, -36.0, m.y);

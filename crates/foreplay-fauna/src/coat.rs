@@ -27,6 +27,8 @@ pub struct Skin {
     /// How far its skin lies under the outline it was drawn to, in metres: see
     /// `Plan::undress`.
     pub(crate) deep: f32,
+    /// Whether it is a wolf on its lean body, whose hair is held up by wool.
+    pub lean: bool,
     pub(crate) tint: f32,
 }
 
@@ -90,6 +92,7 @@ impl Skin {
             stock: None,
             size: 1.0,
             deep: 0.0,
+            lean: false,
             tint: dice(seed, 4),
         }
     }

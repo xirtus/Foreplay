@@ -48,7 +48,7 @@ const FLESH: &[Row] = &[
     (Hind(3), [0.080, 0.215, -0.464], [0.078, 0.050, -0.425], 0.029, 0.026, 1.00, 0.006),
 ];
 
-/// The wolf without its coat, in metres of a female. The leg bones are as long
+/// The lean wolf without its coat, in metres of a female. The leg bones are as long
 /// as on thirty-one grown males measured in Ontario: upper arm 225, elbow to
 /// wrist 260 with the elbow's point, thigh 251, shin 242 and heel to toes 175
 /// millimetres, 40 centimetres round the neck and 66 round the chest at 38 kg
@@ -100,6 +100,7 @@ const BARE: &[Row] = &[
     (Hind(3), [0.070, 0.214, -0.436], [0.069, 0.120, -0.407], 0.012, 0.013, 0.95, 0.02),
     (Hind(3), [0.070, 0.185, -0.415], [0.068, 0.045, -0.385], 0.016, 0.016, 1.05, 0.006),
 ];
+
 
 /// The head, drawn on a skull: in its own millimetres, out from the middle,
 /// ahead of the front teeth and up from the line of the teeth. The places are
@@ -212,13 +213,14 @@ pub(crate) const MALE: Skull = Skull {
     // From the root of the muzzle to the cheek, so that no pit is between them.
     (Side(HEAD), [35.0, -126.0, 17.0], [48.0, -162.0, 14.0], 14.5, 21.0, 1.0, 16.0),
     // Fur under the cheeks, that fills the way down to the throat.
-    (Side(HEAD), [42.0, -182.0, -26.0], [48.0, -212.0, -34.0], 23.0, 28.0, 1.0, 28.0),
-    (Mid(HEAD), [0.0, -158.0, -40.0], [0.0, -205.0, -44.0], 20.0, 28.0, 1.70, 26.0),
-    // The throat behind the jaw. The long fur that hangs from it is hair.
-    (Mid(HEAD), [0.0, -140.0, -44.0], [0.0, -196.0, -54.0], 23.0, 34.0, 1.10, 40.0),
+    (Side(HEAD), [42.0, -182.0, -32.0], [53.0, -212.0, -54.0], 25.0, 32.0, 1.0, 28.0),
+    (Mid(HEAD), [0.0, -158.0, -50.0], [0.0, -205.0, -72.0], 24.0, 36.0, 1.90, 26.0),
+    // And the long fur of the throat, that hangs from behind the jaw and
+    // stands a hand's breadth in front of the muscles of the neck.
+    (Mid(HEAD), [0.0, -140.0, -54.0], [0.0, -196.0, -100.0], 27.0, 52.0, 1.10, 40.0),
     // It fills the corner between the jaw and the cheek, without a cleft.
-    (Side(HEAD), [26.0, -106.0, -32.0], [42.0, -166.0, -40.0], 18.5, 28.0, 1.0, 34.0),
-    (Side(HEAD), [22.0, -110.0, -42.0], [40.0, -168.0, -50.0], 17.0, 26.0, 1.0, 38.0),
+    (Side(HEAD), [26.0, -106.0, -34.0], [42.0, -166.0, -62.0], 20.0, 38.0, 1.0, 34.0),
+    (Side(HEAD), [22.0, -110.0, -56.0], [46.0, -168.0, -92.0], 21.0, 46.0, 1.0, 38.0),
     // The nose, broader than it is high.
     (Mid(HEAD), [0.0, -16.0, 26.0], [0.0, -3.5, 24.5], 9.2, 8.4, 2.55, 9.0),
     (Mid(HEAD), [0.0, -12.0, 14.5], [0.0, -5.0, 14.0], 9.4, 8.2, 1.60, 8.0),
@@ -263,6 +265,15 @@ pub(crate) fn in_him(p: [f32; 3]) -> bevy_math::Vec3 {
     MALE.at(drawn(p)).into()
 }
 
+/// His mane: more on neck and breast than the sheet both share.
+#[rustfmt::skip]
+const MANE: &[Row] = &[
+    (Mid(NAPE), [0.0, 0.668, 0.500], [0.0, 0.655, 0.400], 0.088, 0.122, 1.05, 0.10),
+    (Mid(CHEST), [0.0, 0.625, 0.240], [0.0, 0.680, 0.345], 0.170, 0.160, 0.74, 0.05),
+    (Mid(NECK), [0.0, 0.680, 0.330], [0.0, 0.752, 0.425], 0.160, 0.122, 0.83, 0.02),
+    (Mid(NAPE), [0.0, 0.752, 0.425], [0.0, 0.815, 0.515], 0.124, 0.080, 1.00, 0.02),
+];
+
 impl Plan {
     /// A grey wolf, from nearly white to nearly black: the female.
     pub fn wolf(seed: u64) -> Self {
@@ -279,13 +290,50 @@ impl Plan {
         Self::either_wolf(seed, true)
     }
 
+    /// A lean wolf on measured bones, its weight that of real ones: what is
+    /// thick on it is hair, held up by wool. The other two are drawn fuller.
+    pub fn wolf_lean(seed: u64, male: bool) -> Self {
+        let mut plan = Self::pawed(seed, lean(male));
+        plan.skin.lean = true;
+        plan
+    }
+
     fn either_wolf(seed: u64, male: bool) -> Self {
-        Self::pawed(seed, lean(sheet(male)))
+        Self::pawed(seed, sheet(male))
     }
 }
 
-/// Either wolf on its own bones.
-fn lean(mut s: Sheet) -> Sheet {
+/// Lumps of the male's head that stand for fur, and what is under them.
+#[rustfmt::skip]
+const THIN: &[(Row, Row)] = &[
+    ((Side(HEAD), [42.0, -182.0, -32.0], [53.0, -212.0, -54.0], 25.0, 32.0, 1.0, 28.0),
+     (Side(HEAD), [42.0, -182.0, -26.0], [48.0, -212.0, -34.0], 23.0, 28.0, 1.0, 28.0)),
+    ((Mid(HEAD), [0.0, -158.0, -50.0], [0.0, -205.0, -72.0], 24.0, 36.0, 1.90, 26.0),
+     (Mid(HEAD), [0.0, -158.0, -40.0], [0.0, -205.0, -44.0], 20.0, 28.0, 1.70, 26.0)),
+    ((Mid(HEAD), [0.0, -140.0, -54.0], [0.0, -196.0, -100.0], 27.0, 52.0, 1.10, 40.0),
+     (Mid(HEAD), [0.0, -140.0, -44.0], [0.0, -196.0, -54.0], 23.0, 34.0, 1.10, 40.0)),
+    ((Side(HEAD), [26.0, -106.0, -34.0], [42.0, -166.0, -62.0], 20.0, 38.0, 1.0, 34.0),
+     (Side(HEAD), [26.0, -106.0, -32.0], [42.0, -166.0, -40.0], 18.5, 28.0, 1.0, 34.0)),
+    ((Side(HEAD), [22.0, -110.0, -56.0], [46.0, -168.0, -92.0], 21.0, 46.0, 1.0, 38.0),
+     (Side(HEAD), [22.0, -110.0, -42.0], [40.0, -168.0, -50.0], 17.0, 26.0, 1.0, 38.0)),
+];
+
+/// The male's head without the lumps that stand for its fur.
+fn thin_head() -> Vec<Row> {
+    let rows: Vec<Row> = MALE.rows.iter().map(|row| {
+        let (on, a, b, ra, rb, wide, soft) = THIN.iter().find(|(fur, _)| (fur.1, fur.2) == (row.1, row.2)).map_or(*row, |t| t.1);
+        (on, drawn(a), drawn(b), ra, rb, wide, soft)
+    }).collect();
+    MALE.place(&rows)
+}
+
+/// Either wolf lean, on the measured bones of a grown one.
+fn lean(male: bool) -> Sheet {
+    let mut s = sheet(male);
+    if male {
+        s.head = thin_head();
+        s.mass = 38.5;
+    }
     let head = [s.spine[4], s.spine[5]];
     s.spine = [[0.0, 0.690, -0.270], [0.0, 0.688, 0.010], [0.0, 0.680, 0.270], [0.0, 0.770, 0.400], head[0], head[1]];
     s.rump = [0.0, 0.668, -0.440];
@@ -317,6 +365,7 @@ pub(crate) fn sheet(male: bool) -> Sheet {
     if male {
         let rows: Vec<Row> = skull.rows.iter().map(|&(on, a, b, ra, rb, wide, soft)| (on, drawn(a), drawn(b), ra, rb, wide, soft)).collect();
         head = skull.place(&rows);
+        head.extend_from_slice(MANE);
     }
     Sheet {
         name: if male { "male grey wolf" } else { "grey wolf" },
@@ -383,7 +432,7 @@ pub(crate) fn sheet(male: bool) -> Sheet {
         eye: skull.at([if male { 35.4 } else { 35.0 }, -138.0, 66.5]),
         eye_radius: if male { 0.0140 } else { 0.0124 },
         gaze: [0.57, 0.05, 0.82],
-        mass: if male { 38.5 } else { 40.0 },
+        mass: if male { 45.0 } else { 40.0 },
         lean: 0.10,
         ribs: 13,
         whiskers: (skull.at([0.0, -38.0, 15.0]), 0.070),
@@ -452,5 +501,17 @@ pub(crate) fn sheet(male: bool) -> Sheet {
         ],
         size: if male { 1.07 } else { 1.0 },
         dog: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_lump_of_fur_is_found_on_his_head() {
+        for (fur, _) in THIN {
+            assert_eq!(MALE.rows.iter().filter(|r| (r.1, r.2) == (fur.1, fur.2)).count(), 1, "{:?}", fur.1);
+        }
     }
 }

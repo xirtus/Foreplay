@@ -410,7 +410,7 @@ impl Beast {
                 let long = t.iter().map(|&i| grown.vertices[i as usize].hair).fold(0.0, f32::max);
                 // A tail that is all hair needs more of it.
                 let tail = usize::from(grown.vertices[t[0] as usize].bones[0]) == bone::TAIL;
-                let more = if plume_of(plan) && tail { 7.0 } else if tail && plan.name.ends_with("grey wolf") { 2.4 } else { 1.0 };
+                let more = if plume_of(plan) && tail { 7.0 } else if tail && plan.skin.lean { 2.4 } else { 1.0 };
                 // The fur round the eyes of a male wolf is seen from close by.
                 let eye = plan.eyes.map(|e| e.distance(grown.vertices[t[0] as usize].pos));
                 let near = smooth(0.060, 0.035, eye[0].min(eye[1]));
@@ -638,9 +638,9 @@ impl Beast {
                     laid(&mut tris, (root, n, lie), long, colour, (banded, loose, thick, rise), rng);
                     continue;
                 }
-                // What makes a wolf's tail thick is hair that stands off a thin one.
-                let bush = if on == bone::TAIL && plan.name.ends_with("grey wolf") { 1.0 } else { 0.0 };
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine * thick, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }, lion, bush, if plan.name.ends_with("grey wolf") { 1.0 } else { 0.0 }), rng);
+                // What makes a lean wolf's tail thick is hair that stands off a thin one.
+                let bush = if on == bone::TAIL && plan.skin.lean { 1.0 } else { 0.0 };
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine * thick, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }, lion, bush, if plan.skin.lean { 1.0 } else { 0.0 }), rng);
             }
         }
         swung(&mut tris, last);
@@ -814,7 +814,8 @@ fn hair(
     // The fur of a male wolf stands in narrow tufts, dark between them.
     let (tufts, own_shade) = (own_shade > 1.5, own_shade.min(1.0));
     let thick = smooth(0.008, 0.040, long);
-    let size = if tufts { 0.0022 + 0.11 * long.min(0.050) + 0.36 * (long.min(0.050) - 0.016).max(0.0) } else { 0.004 + 0.38 * long };
+    let broad = if wool > 0.0 { 0.050 } else { f32::MAX };
+    let size = if tufts { 0.0022 + 0.11 * long.min(broad) + 0.36 * (long.min(broad) - 0.016).max(0.0) } else { 0.004 + 0.38 * long };
     let mut lock = (f32::MAX, Vec3::ZERO, 0.0);
     let cell = (q / size).floor();
     for k in 0..27 {
@@ -848,7 +849,7 @@ fn hair(
     let way = (lie + swirl - n * swirl.dot(n)).normalize_or(lie);
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
     // The hair of a squirrel's tail stands off to all sides.
-    let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() + mane * (0.12 + 0.30 * lock.2) } + bush * (0.06 + 0.30 * rng.next());
+    let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() + mane * (0.12 + 0.30 * lock.2) } + if bush > 0.0 { 0.06 + 0.30 * rng.next() } else { 0.0 };
     // Dense wool under a winter coat fills it and holds the long hairs up: they
     // stand off the skin first and lie down over it with their ends.
     let deep = wool * smooth(0.012, 0.035, long);
@@ -856,7 +857,7 @@ fn hair(
     // The hairs of a tuft lie as one, each tuft in its own way.
     let (way, stray) = if tufts {
         // Long ones lie by their weight, close to one another.
-        let own = flow(lock.1 * 190.0) * (0.42 + 0.50 * thick) * (1.0 - 0.55 * smooth(0.014, 0.050, long));
+        let own = flow(lock.1 * 190.0) * (0.42 + 0.50 * thick) * (1.0 - 0.55 * wool * smooth(0.014, 0.050, long));
         ((way + own - n * own.dot(n)).normalize_or(way), 0.40)
     } else {
         (way, 1.0)
