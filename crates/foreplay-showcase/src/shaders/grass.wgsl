@@ -9,7 +9,7 @@
 //
 // Vertex encoding (grassfield.rs `push`): pos = centre line point (unit
 // height), side = half-width vector (m), uv.x = element index + side,
-// uv.y = position along the blade. uv.x >= 64: flower head, >= 128: pebble.
+// uv.y = position along the blade. uv.x >= 64: flower head (66 petals), >= 128: pebble.
 
 struct GVIn {
     @location(0) pos: vec3f,
@@ -27,6 +27,8 @@ struct GVOut {
     @location(3) tone: vec3f,
     // gust 0..1, trample 0..1, blade hash, fade
     @location(4) misc: vec4f,
+    // place in a pebble
+    @location(5) stone: vec3f,
 }
 
 // Fraction of instances kept at camera distance d (grassfield::grass_keep).
@@ -82,6 +84,22 @@ fn vs_grass(v: GVIn) -> GVOut {
         let spread = S * mix(1.0, widen, 0.6);
         lp = vec3f(v.pos.x * spread, v.pos.y * H * hm * mix(0.3, 1.0, fade), v.pos.z * spread);
     }
+    // a flower's head: flat like a daisy, a cup, a thistle's tuft or a ball of clover
+    let head = v.uv.x > 63.5 && v.uv.x < 127.5;
+    var on_head = vec3f(0.0);
+    if (head) {
+        let k = u32(f32(inst.species_flags.y) / 255.0 * 4.0);
+        let r = length(v.side.xz);
+        var o = v.side;
+        if (k == 0u) { o = vec3f(o.x * 0.72, o.y + 0.75 * r, o.z * 0.72); }
+        if (k == 2u) { o = vec3f(o.x * 0.74, o.y + 0.95 * r, o.z * 0.74); }
+        if (k >= 3u) { o = vec3f(o.x * 0.55, o.y * 2.0 + 1.0 * (0.012 - 0.55 * r), o.z * 0.55); }
+        // never smaller than the eye can hold on to
+        let far = d * 2.0 / (length(vec3f(g.view_proj[0][1], g.view_proj[1][1], g.view_proj[2][1])) * g.screen.y);
+        on_head = o * S * clamp(1.1 * far / 0.018, 1.0, 2.6);
+        let turned = rot * on_head.xz;
+        on_head = vec3f(turned.x, on_head.y, turned.y);
+    }
     let rxz = rot * lp.xz;
     let cl = vec3f(rxz.x, lp.y, rxz.y);
     // blade half width: grows with the thinning, and never thinner than ~half a pixel
@@ -89,7 +107,9 @@ fn vs_grass(v: GVIn) -> GVOut {
     let p11 = length(vec3f(g.view_proj[0][1], g.view_proj[1][1], g.view_proj[2][1]));
     let px = d * 2.0 / (p11 * g.screen.y);
     let sw = length(sv);
-    if (sw > 1e-6) {
+    // a pebble's `side` is its normal
+    if (head || sp == 3u) { sv = vec2f(0.0); }
+    if (sw > 1e-6 && !head && sp != 3u) {
         sv *= max(1.0, 0.55 * px / sw);
     }
     // wind gust waves + radial trample (mst_ground_system), scaled to the plant height
@@ -107,7 +127,7 @@ fn vs_grass(v: GVIn) -> GVOut {
         bent = normalize(bent) * cl.y;
         bent.y = max(bent.y, 0.01 * hf);
     }
-    let world = root + base + bent + vec3f(sv.x, 0.0, sv.y);
+    let world = root + base + bent + vec3f(sv.x, 0.0, sv.y) + on_head;
     o.world = world;
     o.pos = g.view_proj * vec4f(world, 1.0);
     o.uv = v.uv;
@@ -116,6 +136,11 @@ fn vs_grass(v: GVIn) -> GVOut {
     let wdir = normalize(vec2f(wv.x, wv.z) + vec2f(1e-5, 0.0));
     let gust = 0.5 + 0.5 * sin(dot(root.xz, wdir) * 0.08 - tsec * 1.4);
     o.misc = vec4f(gust, clamp(length(tr) / max(H, 0.05), 0.0, 1.0), bh, fade);
+    if (sp == 3u) {
+        let turned = rot * v.side.xz;
+        o.misc = vec4f(turned.x, v.side.y, turned.y, fade);
+        o.stone = lp * 40.0 + vec3f(floor(root.x * 7.0), 0.0, floor(root.z * 5.0));
+    }
     return o;
 }
 
@@ -196,13 +221,22 @@ fn fs_grass(i: GVOut) -> @location(0) vec4f {
     s.transl = 0.0;
     s.ao = 1.0;
     if (i.uv.x >= 127.5) {
-        // pebbles: weathered grey-brown stone, darker where they meet the soil
-        let c = mix(vec3f(0.17, 0.16, 0.14), vec3f(0.34, 0.31, 0.27), pal) * (0.85 + 0.3 * hash12(floor(p.xz * 37.0)));
+        // pebbles: grey, brown and pale stone, speckled or banded, darker where they meet the soil
+        let kind = hash12(floor(i.stone.xz * 0.02) + floor(p.xz * 0.9) + pal * 17.0);
+        var c = mix(vec3f(0.15, 0.145, 0.135), vec3f(0.31, 0.28, 0.235), pal);
+        c = mix(c, vec3f(0.40, 0.385, 0.35), step(0.82, kind));
+        let q = i.stone * 1.6;
+        let blot = fbm2(q.xz * 0.45 + q.y * 0.35, 4);
+        let px = length(fwidth(i.stone));
+        let speck = (vnoise(q.xy * 9.0 + q.z * 7.0) - 0.5) * (1.0 - smoothstep(0.05, 0.25, px));
+        let band = smoothstep(0.42, 0.5, abs(fract(q.y * 0.55 + q.x * 0.16 + blot * 1.3) - 0.5)) * step(0.6, fract(kind * 7.0));
+        c *= (0.72 + 0.56 * blot) * (1.0 + 0.5 * speck);
+        c = mix(c, c * 1.55 + 0.02, band * 0.6);
         s.albedo = c;
-        s.n = ng;
-        s.rough = 0.78;
+        s.n = normalize(i.misc.xyz + vec3f(speck, 0.0, blot - 0.5) * 0.25);
+        s.rough = 0.74;
         s.spec = 0.4;
-        s.ao = mix(0.5, 1.0, t);
+        s.ao = mix(0.42, 1.0, smoothstep(0.05, 0.55, t));
     } else if (i.uv.x >= 63.5) {
         // flower heads: buttercup, daisy, knapweed, clover
         let k = floor(pal * 4.0);
@@ -214,8 +248,14 @@ fn fs_grass(i: GVOut) -> @location(0) vec4f {
         } else if (k >= 3.0) {
             pc = vec3f(0.60, 0.16, 0.26);
         }
-        let centre = clamp(1.0 - abs(i.uv.x - 64.5) * 2.0, 0.0, 1.0);
-        s.albedo = mix(pc, vec3f(0.62, 0.42, 0.03), smoothstep(0.55, 0.9, centre) * select(0.35, 1.0, k == 1.0));
+        if (i.uv.x > 65.0) {
+            // petals: deeper towards their foot, paler at the edge, no two flowers alike
+            s.albedo = pc * mix(0.62, 1.10, smoothstep(0.0, 0.7, t)) * (0.84 + 0.32 * i.misc.z);
+        } else {
+            // the middle: pollen on a green eye; the tufts have none
+            let eye = mix(vec3f(0.30, 0.26, 0.03), vec3f(0.72, 0.46, 0.03), t);
+            s.albedo = mix(eye, pc * 0.7, select(0.0, 1.0, k >= 2.0));
+        }
         s.n = normalize(mix(ng, up, 0.6));
         s.rough = 0.45;
         s.spec = 0.3;
