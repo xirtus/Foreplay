@@ -576,7 +576,7 @@ impl Plan {
             if self.name == "gazelle" {
                 let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
                 let own = 0.05 * noise(p * 500.0, self.seed + 76);
-                return smooth(0.24, 0.12, from_edge(&GAZELLE_BARE, q) + own);
+                return smooth(0.17, 0.05, from_edge(&GAZELLE_BARE, q) + own);
             }
             if self.name == "spotted hyena" {
                 let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;

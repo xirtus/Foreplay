@@ -624,8 +624,8 @@ impl Skin {
                             .min(finger(vec2(0.04, 0.90), vec2(-0.02, 2.00), [0.38, 0.09]))
                             .min(finger(vec2(0.14, 0.80), vec2(0.54, 1.62), [0.30, 0.07]))
                             .min(finger(vec2(-0.05, 0.70), vec2(-0.60, 1.35), [0.30, 0.07]));
-                        let within = vec3(0.300, 0.325, 0.345).lerp(vec3(0.016, 0.013, 0.012), 0.97 * smooth(0.05, -0.04, far + fray));
-                        (vec3(0.360, 0.375, 0.385), within, 0.010)
+                        let within = vec3(0.265, 0.315, 0.350).lerp(vec3(0.016, 0.013, 0.012), 0.97 * smooth(0.05, -0.04, far + fray));
+                        (vec3(0.330, 0.370, 0.395), within, 0.010)
                     }
                     Kind::Giraffe => {
                         // White, with a patch of long black hair down in the cup.
@@ -1415,7 +1415,7 @@ impl Skin {
         // Out, up and ahead in millimetres.
         let m = p.m;
         let edge = 1.6 * p.w + 1.4 * noise(p.q * 190.0, self.seed + 4);
-        let red = vec3(0.310, 0.150, 0.066) * (1.0 + 1.2 * p.mottle);
+        let red = vec3(0.270, 0.148, 0.076) * (1.0 + 1.2 * p.mottle);
         // The white of the face is greyer than that of the belly.
         let white = white * vec3(0.84, 0.84, 0.84);
         let mut c = tan.lerp(white, 0.62);
@@ -1432,7 +1432,7 @@ impl Skin {
         // from there, brown and thin where it ends.
         let q = vec2(along, m.y);
         let brown = vec3(0.150, 0.082, 0.042) * (1.0 + 1.2 * p.mottle);
-        const LINE: [[f32; 3]; 6] = [[113.0, 40.0, 2.5], [105.0, 31.0, 4.0], [95.0, 27.0, 7.0], [76.0, 28.5, 6.5], [58.0, 23.0, 5.0], [38.0, 13.0, 2.0]];
+        const LINE: [[f32; 3]; 6] = [[113.0, 40.0, 2.5], [105.0, 31.0, 4.0], [95.0, 27.5, 8.5], [76.0, 28.5, 7.5], [58.0, 23.0, 5.0], [38.0, 13.0, 2.0]];
         let far = LINE.windows(2).fold(99.0f32, |far, w| {
             let (a, b) = (vec2(w[0][0], w[0][1]), vec2(w[1][0], w[1][1]));
             let t = ((q - a).dot(b - a) / a.distance_squared(b)).clamp(0.0, 1.0);
@@ -1448,7 +1448,7 @@ impl Skin {
             .lerp(black, 0.90 * smooth(24.0, 32.0, along + edge))
             .lerp(red, smooth(48.0, 66.0, along + 3.0 * edge))
             .lerp(white.lerp(tan, 0.45), 0.85 * smooth(100.0, 138.0, along + 6.0 * edge));
-        blend(&mut c, hue, on * smooth(13.0, 18.0, along));
+        blend(&mut c, hue, on * smooth(5.0, 12.0, along));
         let side = (m.x - 21.0 - 0.06 * (along - 94.0)).abs() + 0.8 * edge;
         blend(&mut c, vec3(0.180, 0.092, 0.045), 0.85 * smooth(5.0, 2.0, side) * smooth(90.0, 100.0, along) * smooth(156.0, 146.0, along) * smooth(50.0, 58.0, m.y));
         // Dark skin round the eye.
