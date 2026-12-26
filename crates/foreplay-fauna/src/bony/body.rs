@@ -2,7 +2,7 @@
 //! the body a game gets.
 
 use super::hide::Hide;
-use super::{Fin, Lure, Plan, Seat, Teeth};
+use super::{Fin, Lure, Plan, Seat, Teeth, soft_noise};
 use crate::coat::smooth;
 use crate::flesh::Body;
 use crate::garibaldi::{along, hash, trail};
@@ -181,7 +181,8 @@ impl Hide {
         };
         let mut z = (round * plan.thick(side) + lift * out.y).max(0.0);
         if plan.thins() {
-            z *= 0.02 + 0.98 * smooth(END, 0.985, x);
+            let end = self.ends(a);
+            z *= 0.02 + 0.98 * smooth(end, end - 0.049, x);
         }
         if upper && plan.dress.trap.is_some() {
             // The snout is round, seen from above.
@@ -189,6 +190,18 @@ impl Hide {
             z *= (1.0 - t * t).max(0.0).sqrt();
         }
         vec3(x, q.x + lift * out.x * smooth(0.0, 0.03, x), z * side)
+    }
+
+    /// How far back the skin reaches. Where loose hide climbs onto the rays of
+    /// the tail it ends in tongues, not along a line.
+    #[must_use]
+    pub fn ends(&self, a: f32) -> f32 {
+        let end = self.plan.end();
+        if self.plan.dress.trap.is_none() {
+            return end;
+        }
+        let tongue = 0.5 + 0.5 * soft_noise(vec2(a * 17.0, 3.0));
+        end - 0.024 * smooth(0.15, 0.85, tongue)
     }
 
     /// What a place of the skin hangs on, in a game.
@@ -918,17 +931,18 @@ impl Plan {
                 let from = hide.front(upper);
                 let spot = |k: usize| {
                     let (i, j) = (k % (across + 1), k / (across + 1));
-                    let x = from + (self.end() - from) * (j as f32 / rows as f32).powf(gather);
-                    let s = hide.split(x, upper);
                     let v = (i as f32 / across as f32).powf(1.25);
-                    (
-                        x,
+                    let up = |s: f32| {
                         if upper {
                             s + (1.0 - s) * v
                         } else {
                             s * (1.0 - v)
-                        },
-                    )
+                        }
+                    };
+                    let end = hide.ends(up(hide.split(self.end(), upper)));
+                    let x = from + (end - from) * (j as f32 / rows as f32).powf(gather);
+                    let s = hide.split(x, upper);
+                    (x, up(s))
                 };
                 let grid: Vec<(Vec3, Vec3)> = (0..(across + 1) * (rows + 1))
                     .map(|k| {
