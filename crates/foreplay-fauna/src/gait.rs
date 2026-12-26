@@ -23,7 +23,7 @@ pub(crate) use hunt::WIDE;
 mod sits;
 mod stretches;
 
-pub use eyes::Glance;
+pub use eyes::{Blinker, Glance, Sleep};
 
 /// What the head is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]

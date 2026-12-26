@@ -1473,6 +1473,7 @@ pub(crate) fn grow(plan: &Plan, cell: f32) -> Body {
         let at = from_head(eye_at() * side);
         crate::hippo::ball(&mut body, AnimalEye::Elephant, at, gaze() * side, BALL);
     }
+    plan.faced(&mut body, 0..0);
     body
 }
 

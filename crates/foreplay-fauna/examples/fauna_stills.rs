@@ -613,20 +613,32 @@ fn creature(it: &Creature, get: &dyn Fn(usize, &str) -> String) {
 fn game(get: &dyn Fn(usize, &str) -> String) {
     use foreplay_fauna as f;
     let name = get(2, "otter");
-    let mut body = match name.as_str() {
-        "seal" => f::seal_life::Frame::new(f::seal::HARBOUR).grow(&f::seal::SILVER),
-        "bull" => f::seal_life::Frame::new(f::elephant_seal::BULL).grow(&f::elephant_seal::SCARRED),
-        "cow" => f::seal_life::Frame::new(f::elephant_seal::COW).grow(&f::elephant_seal::FAWN),
-        "pup" => f::seal_life::Frame::new(f::elephant_seal::PUP).grow(&f::elephant_seal::SLEEK),
-        "sealion" => f::seal_life::Frame::new(f::sea_lion::LION).grow(&f::sea_lion::WET),
+    // What the eyes do in each picture; only some have lids that move.
+    let eyes = Some(eyes()).filter(|e| !e.is_empty()).unwrap_or(vec![Glance::default()]);
+    let ape = f::primate::called(&name).map(|kind| (kind, f::primate::game::Rig::new(kind)));
+    let grown = ape.as_ref().map(|(kind, _)| kind.grow(get(6, "1").parse().unwrap_or(1.0), get(5, "20000").parse().unwrap_or(20_000)));
+    let seal = |kind| f::seal_life::Frame::new(kind);
+    let seeing = match name.as_str() {
+        "seal" => Some(seal(f::seal::HARBOUR).grow_seeing(&f::seal::SILVER)),
+        "bull" => Some(seal(f::elephant_seal::BULL).grow_seeing(&f::elephant_seal::SCARRED)),
+        "cow" => Some(seal(f::elephant_seal::COW).grow_seeing(&f::elephant_seal::FAWN)),
+        "pup" => Some(seal(f::elephant_seal::PUP).grow_seeing(&f::elephant_seal::SLEEK)),
+        "sealion" => Some(seal(f::sea_lion::LION).grow_seeing(&f::sea_lion::WET)),
+        "manatee" => Some(f::manatee_life::grow_seeing()),
+        "orca" => Some(f::dolphin::ORCA_BULL.grow_seeing()),
+        "dolphin" => Some(f::dolphin::BOTTLENOSE.grow_seeing()),
+        "sperm" => Some(f::dolphin::SPERM_BULL.grow_seeing()),
+        "whale" => Some(f::whale::Rorqual::grow_seeing(&f::whale::BLUE, false)),
+        "humpback" => Some(f::humpback::HUMPBACK.grow_seeing(false)),
+        "turtle" => Some(f::turtle::grow_seeing()),
+        "otter" => Some(f::sea_otter::grow_seeing(get(5, "20000").parse().unwrap_or(20_000))),
+        _ => None,
+    };
+    let (seen, lids) = seeing.map_or((None, None), |(body, lids)| (Some(body), Some(lids)));
+    let mut body = grown.or(seen).unwrap_or_else(|| match name.as_str() {
         "white" => f::shark::GREAT_WHITE.grow(),
         "leopard" => f::leopard::grow(),
         "ray" => f::batray::grow(),
-        "orca" => f::dolphin::ORCA_BULL.grow(),
-        "dolphin" => f::dolphin::BOTTLENOSE.grow(),
-        "sperm" => f::dolphin::SPERM_BULL.grow(),
-        "whale" => f::whale::grow(false),
-        "turtle" => f::turtle::grow(),
         "salmon" => f::salmon::grow(),
         "garibaldi" => f::garibaldi::grow(),
         "condor" => f::condor::grow(),
@@ -636,7 +648,11 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
         "toucan" => f::toucan::grow(),
         "flamingo" => f::flamingo::grow(),
         _ => f::sea_otter::grow(60_000),
-    };
+    });
+    if ape.is_some() {
+        // Its coat is there in locks.
+        body.vertices.iter_mut().for_each(|v| v.hair = 0.0);
+    }
     // All eyes at one size: the camera does not go near enough to small ones.
     let k = 0.03 / body.eyes.first().map_or(0.03, |e| e.radius);
     for v in &mut body.vertices {
@@ -647,16 +663,32 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
     for e in &mut body.eyes {
         (e.at, e.radius) = (e.at * k, e.radius * k);
     }
+    // Before it was made larger.
+    let small: Vec<Vec3> = body.rest.iter().map(|p| *p / k).collect();
     let still = |p: &Vec3| (bevy_math::Quat::IDENTITY, *p);
-    let pose = Pose {
-        joints: body.rest.iter().map(still).collect(),
-        stream: Vec3::ZERO,
-        effort: f::Effort::default(),
-    };
+    let poses: Vec<Pose> = eyes
+        .iter()
+        .map(|glance| {
+            if let Some((kind, rig)) = &ape {
+                let mut pose = rig.poses(&(kind.stands)(&rig.build), glance);
+                pose.joints.iter_mut().for_each(|j| j.1 *= k);
+                return pose;
+            }
+            let mut pose = Pose { joints: small.iter().map(still).collect(), stream: Vec3::ZERO, effort: f::Effort::default() };
+            if let Some(lids) = &lids {
+                lids.glances(&mut pose, &small, glance);
+            }
+            pose.joints.iter_mut().for_each(|j| j.1 *= k);
+            pose
+        })
+        .collect();
     let ball = body.eyes.first().expect("it has eyes");
     let recipe = EyeRecipe::animal(ball.who, 3);
     let eye = Eye::new(recipe.anatomy, &recipe.iris, &recipe.sclera);
-    let out = (ball.at * vec3(1.0, 0.0, 0.0)).normalize_or(Vec3::X);
+    // Seen as it stands in the first picture, not from its ball, which moves.
+    let (ball_at, turn) = ball.posed(&body.rest, &poses[0]);
+    let gaze = turn * Vec3::Z;
+    let out = (ball_at * vec3(1.0, 0.0, 0.0)).normalize_or(Vec3::X);
     let far = match get(3, "eye").as_str() {
         "head" => 60.0,
         "side" => 400.0,
@@ -667,8 +699,8 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
         .strip_prefix("joint")
         .and_then(|n| n.parse::<usize>().ok());
     let turn: f32 = get(4, "0").parse().unwrap_or(0.0);
-    let from = (ball.gaze + 0.5 * out).normalize() * far * ball.radius;
-    let (at, from) = joint.map_or((ball.at, from), |j| {
+    let from = (gaze + 0.5 * out).normalize() * far * ball.radius;
+    let (at, from) = joint.map_or((ball_at, from), |j| {
         let far = 0.55 * k;
         let (s, c) = turn.to_radians().sin_cos();
         (body.rest[j], vec3(s, 0.45, c).normalize() * far)
@@ -676,30 +708,29 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
     let mut camera = Camera::new(at + from, at, 3.0);
     camera.fine = 0.2;
     let (w, h) = (900, 675);
-    let mut sheet = image::RgbImage::new(w as u32, h as u32);
-    let mut shape = layer(&body, None, None, false, &pose);
-    // Nothing that reaches behind the camera.
-    let ahead = |i: &u32| (shape.2[*i as usize].0 - camera.eye).dot(camera.ahead) > 0.01;
-    shape.1 = shape
-        .1
-        .chunks_exact(3)
-        .filter(|t| t.iter().all(ahead))
-        .flatten()
-        .copied()
-        .collect();
-    let pic = draw(
-        &shape,
-        &body,
-        &eye,
-        (&pose, ball.at),
-        &camera,
-        (w, h),
-        &|_| -99.0,
-    );
-    develop(&pic, &mut sheet, (0, 0), (w, h));
+    let columns = poses.len().min(4);
+    let mut sheet = image::RgbImage::new((w * columns) as u32, (h * poses.len().div_ceil(columns)) as u32);
+    for (f, pose) in poses.iter().enumerate() {
+        let mut shape = layer(&body, None, None, false, pose);
+        // Nothing that reaches behind the camera.
+        let ahead = |i: &u32| (shape.2[*i as usize].0 - camera.eye).dot(camera.ahead) > 0.01;
+        shape.1 = shape.1.chunks_exact(3).filter(|t| t.iter().all(ahead)).flatten().copied().collect();
+        let pic = draw(&shape, &body, &eye, (pose, ball_at), &camera, (w, h), &|_| -99.0);
+        develop(&pic, &mut sheet, (f % columns * w, f / columns * h), (w, h));
+    }
     sheet
         .save(get(0, "game.png"))
         .expect("the picture could not be saved");
+}
+
+/// `EYES="0 1 0.2 0.1 0 0;..."`: in each picture left and right that far shut, looking that far
+/// to its left and up, brow, fright and, if it has one, third lid that far.
+fn eyes() -> Vec<Glance> {
+    let glance = |one: &str| {
+        let e: Vec<f32> = one.split(' ').map(|n| n.parse().expect("EYES are six numbers each")).collect();
+        Glance { shut: [e[0], e[1]], looks: vec2(e[2], e[3]), brow: e[4], wide: e[5], third: e.get(6).copied().unwrap_or(0.0), ..Glance::default() }
+    };
+    std::env::var("EYES").map_or(Vec::new(), |all| all.split(';').map(glance).collect())
 }
 
 /// The animal that goes by this name.
@@ -1126,15 +1157,7 @@ fn main() {
     let columns = frames.min(4);
     let rows = frames.div_ceil(columns);
     let mut sheet = image::RgbImage::new((w * columns) as u32, (h * rows) as u32);
-    // `EYES="0 1 0.2 0.1 0 0;..."`: in each picture left and right that far shut, looking that
-    // far to its left and up, brow and fright that far.
-    let eyes: Vec<Glance> = std::env::var("EYES").map_or(Vec::new(), |all| {
-        let glance = |one: &str| {
-            let e: Vec<f32> = one.split(' ').map(|n| n.parse().expect("EYES are six numbers each")).collect();
-            Glance { shut: [e[0], e[1]], looks: vec2(e[2], e[3]), brow: e[4], wide: e[5] }
-        };
-        all.split(';').map(glance).collect()
-    });
+    let eyes = eyes();
     for f in 0..frames {
         if !eyes.is_empty() {
             walker.holds_eyes(Some(eyes[f % eyes.len()]));
