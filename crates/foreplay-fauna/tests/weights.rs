@@ -54,11 +54,11 @@ const ANIMALS: &[Row] = &[
     // Ciofolo and Le Pendu 2013: a female has 828 at 2.80 m of shoulder.
     Row { of: Plan::giraffe, real: [700.0, 900.0], share: RIGHT },
     Row { of: |s| Plan::house_cat(&(&house::SHORTHAIR).into(), s), real: [3.0, 5.5], share: RIGHT },
+    // Hellickson and others 2008: does 51.6, bucks 79.2.
+    Row { of: Plan::deer, real: [49.0, 65.0], share: RIGHT },
+    Row { of: Plan::buck, real: [68.0, 85.0], share: RIGHT },
 
     // Not right yet. The upper share is what they have now: it may only fall.
-    // Hellickson and others 2008: does 51.6, bucks 79.2.
-    Row { of: Plan::deer, real: [49.0, 65.0], share: [0.84, 1.80] },
-    Row { of: Plan::buck, real: [68.0, 85.0], share: [0.84, 1.86] },
     // Butler and others 2006: females 38.9 to 42.4, males 46.2 to 48.1.
     Row { of: Plan::wolf_female, real: [38.0, 43.0], share: [0.84, 2.26] },
     Row { of: Plan::wolf_male, real: [43.0, 49.0], share: [0.84, 2.20] },

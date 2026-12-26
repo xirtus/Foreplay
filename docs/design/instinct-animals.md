@@ -305,6 +305,57 @@ Sources: Ballerini and others 2008 (two papers), Cavagna and others 2010,
 Attanasi and others 2014 (starlings), Katz and others 2011 (shiners), Gerlotto
 and others 2006 (anchovies), Portugal and others 2014 (ibis).
 
+## Sitting, howling, washing (`animal::sit`)
+
+`Walker::sit(true)` sets a dog, wolf, fox or cat down on its haunches, `sit(false)` gets
+it up; other kinds answer `false`. The hind feet come up under it in two steps each, the
+rump goes down until its flesh is on the ground, the heels lie flat and the forefeet stay.
+`Walker::washes(true)` lets a sitting cat lick a forepaw and wipe its face with it.
+`Head::Howl` puts the muzzle to the sky, sitting or standing. Dogs have no lower jaw that
+opens yet, so theirs stays shut.
+
+| | Measured | Ours |
+| --- | --- | --- |
+| Back from the withers to the loin, cat and fox | 25 to 27° up | 23 to 49°, by kind |
+| Hind toes behind the front ones, in shoulder heights | 0.13 to 0.23 | 0.11 to 0.20 |
+| Licks a second | 1.4 ± 0.6 | 1.4 |
+| One howl, wolves of the Mackenzie valley | 4.14 s | 4.14 s |
+
+The angles are our own, from two photographs, so they are few. The seconds of sitting
+down, the number of licks and wipes, and the breath between two howls are guesses.
+Sources are at the top of `sit.rs`. Look at it with
+`fauna_stills OUT.png wolf sit 8`, `cat wash 8 front` or `wolf howl`.
+
+## Curling up to sleep
+
+`Walker::curl_up(true)` beside `Walker::rest(true)` makes a dog, wolf, fox or one of the
+smaller cats round once it lies; `Walker::asleep()` puts it down that way. It uncurls by
+itself before it gets up. Lions and tigers answer false: they sleep stretched out. A cat
+from `Plan::with_jaws()` shuts its eyes, also while it washes; dogs have no lids that move
+yet. Look: `fauna_stills OUT fox curl 1 front`.
+
+The shape is by eye, after photographs of sleeping foxes and cats on iNaturalist
+(observations 99270068, 108198141, 19806750 and 231311759; looked at, not kept): the nose at
+the hind feet, the rump rolled on to the outer hip, the feet inside, the tail round the
+front. The body's own flesh decides how far it sinks. Guesses: 1.8 s to curl up for a hip
+0.62 m high, and how far each part of the back bends.
+
+A tail now comes up behind an animal as it lies down, and lies on the ground. Before, a
+fox's went up to half its height through the ground, and a puma's jumped as it got up.
+
+## Stretching
+
+`Walker::stretch()` lets a dog or a cat of any size stretch once where it stands: it steps
+out with its forefeet and bows, yawning if it has a jaw that opens, then goes forward over
+them with its hind legs out behind, and steps up again. It breaks off when it is to go
+somewhere. Look: `fauna_stills OUT fox stretch 8`.
+
+Both poses are by eye after photographs of red foxes on iNaturalist (131290881, 253168235;
+looked at, not kept). A stretch lasts 5 to 10 s, with the mouth open for 2 or 3 s, in the
+only animals we found timed, lambs before birth (Fraser 1989,
+<https://baillement.com/dossier/pandicule_fraser.html>); ours takes 6.4 s at every size. The
+seconds of each part are guesses.
+
 ## Lying down and getting up (`animal::rest`)
 
 `Walker::rest(true)` lays a four-legged animal down, `rest(false)` gets it up.
@@ -593,6 +644,12 @@ Its wave then goes up and down in the world, it turns about the world's upright
 and climbs with the bend it swims with. A game asks nothing else of it.
 `Oars::drifts` gives a rower its spells of rowing and of drifting.
 
+`Way::soft` is for a body of loose flesh, now the anglerfish's. `Beat::flesh`
+says how far its jaw is let down, how full its throat is, how far its gill
+covers stand out, how its flesh swings after a roll, how its fins bend and where
+its lure points. In Fauna these are ten more bones (`swim::soft`), only for a
+mouth that opens like a trap (`Dress::trap`); every other fish keeps its eight.
+
 | What | Measured | Ours |
 | --- | --- | --- |
 | Plaice of 22 cm, beats at 25 and 54 cm/s | 3.5 and 4.7 Hz | 3.5 and 4.7 Hz |
@@ -602,16 +659,21 @@ and climbs with the bend it swims with. A game asks nothing else of it.
 | Anglerfish, one roll from side to side as it rows | 0.95 s | 0.93 s |
 | Anglerfish, speed | 0.24 lengths/s | 0.24 |
 | Anglerfish, a spell of rowing and of drifting | 26 and 11 s | 26 and 10 s |
+| Anglerfish, from breath to breath | 8 to 13 s, mean 9.6 | the same |
+| Anglerfish, tail while it drifts | curled; once the body in an L | to either side, up to 72° |
+| Anglerfish, mouth at its widest | 47° past shut, from a photograph | 47° |
 
 Plaice: Webb 2002, [doi](https://doi.org/10.1242/jeb.205.14.2125). Bastard
 halibut: Takagi and others 2010. Anglerfish: the roll is a relative's of the same
-genus, the spells a dreamer's, both from
+genus, the spells a dreamer's, the breath a male's of a third family, all from
 [doi](https://doi.org/10.1016/j.dsr.2026.104779); the speed is a dreamer's, Luck
 and Pietsch 2008, [doi](https://doi.org/10.1643/CE-07-075).
 
 Guesses: how far the front of a flatfish swings, that it glides between kicks on
 the level (it was seen to glide as it sinks), and its sprint; how far the
-anglerfish rolls and sweeps its fins and tail, and all of its haste. Not there
+anglerfish rolls and sweeps its fins and tail, how far a breath opens its mouth
+and swells its throat and gills, how often it gapes, how loose its flesh is, what
+it does with its lure, and all of its haste. Not there
 yet: a flatfish that walks on its fin rays or lies buried in sand, a fin hem with
 a wave of its own, an anglerfish on its back.
 
