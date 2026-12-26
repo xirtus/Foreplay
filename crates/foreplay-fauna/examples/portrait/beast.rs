@@ -58,7 +58,7 @@ pub fn grazes(name: &str) -> bool {
 /// measured length on a body built bare: see [`pelt`]. An animal joins once
 /// the flesh of its plan is that of a shorn one, and no more its fur's.
 fn layered(name: &str) -> bool {
-    matches!(name, "brown bear" | "house mouse" | "lynx")
+    matches!(name, "brown bear" | "house mouse" | "lynx" | "bobcat")
 }
 
 pub struct Beast {
@@ -515,14 +515,14 @@ impl Beast {
                     && long > 0.012;
                 let on = usize::from(grown.vertices[ids[0]].bones[0]);
                 let bear = plan.name == "brown bear";
-                if layered(plan.name) && long > if bear { 0.005 } else if on == bone::HEAD && plan.name == "lynx" { 0.002 } else { 0.013 * fine } {
+                if layered(plan.name) && long > if bear { 0.005 } else if on == bone::HEAD && matches!(plan.name, "lynx" | "bobcat") { 0.002 } else { 0.013 * fine } {
                     let fall = if bear {
                         // A bear's is long enough to fall under its own weight.
                         // On crown and cheeks it stands out, and closes the step to
                         // the ruff behind.
                         let rim = if on == bone::HEAD { smooth(0.030, 0.060, long) } else { 0.0 };
                         Fall { stand: 0.62 + 0.95 * rim, salt: 1.0, hang: smooth(0.030, 0.075, long) * (1.0 - 0.65 * rim), tufted: false }
-                    } else if plan.name != "lynx" {
+                    } else if !matches!(plan.name, "lynx" | "bobcat") {
                         // A ruff hangs; it does not bristle.
                         let stand = if matches!(on, bone::HEAD | bone::NAPE | bone::NECK) { 0.55 } else { STAND };
                         Fall { stand, salt: 1.0, hang: 0.0, tufted: false }

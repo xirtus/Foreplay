@@ -730,7 +730,9 @@ impl Plan {
             "wildebeest" => (0.10, Some((0.55, 0.15))),
             "zebra" => (0.55, Some((0.36, 0.13))),
             // Broadest where it grows out of the head, and round at the tip.
-            _ if cat => (0.18, None),
+            // Those of the big ones stand out to the sides.
+            "lynx" | "bobcat" | "house cat" => (0.18, None),
+            _ if cat => (0.75, None),
             _ => (0.55, None),
         };
         let open = lie(vec3(side * out, 0.0, 1.0), up);
