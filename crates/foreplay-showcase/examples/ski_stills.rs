@@ -21,6 +21,7 @@ use foreplay_showcase::mesh::mat;
 use foreplay_showcase::play::people::GamePerson;
 use foreplay_showcase::play::skis::{self, Head, SkiLook};
 use foreplay_snow::cover::{Column, Cover, Land, Plank};
+use foreplay_fauna::{Body, Head as Neck, Intent, Plan, Walker};
 use foreplay_flora::{grow, species};
 use foreplay_terrain::landform::{MapConfig, MapPlace};
 use std::f32::consts::TAU;
@@ -97,6 +98,112 @@ fn mountain() -> Mountain {
 
 /// What one of the others goes by: a line down the mountain, or a trough between two columns of bumps and a
 /// speed for it.
+/// An elk on the herd's own trail beside the run.
+struct Elk {
+    walker: Walker,
+    /// 0 a bull, 1 and 2 cows.
+    kind: usize,
+    pace: f32,
+    /// Which hooves stand, and have left their print.
+    down: [bool; 4],
+}
+
+/// Elk keep out of deep snow and go in single file where others have trodden it down.
+struct Herd {
+    elk: Vec<Elk>,
+}
+
+/// How deep the trail is trodden (m): a guess, as deep as an elk's hock.
+const TRAIL: f32 = 0.42;
+
+impl Herd {
+    /// `at` on the trail, which goes `yaw`'s way; `n` animals, the first one there.
+    fn new(at: Vec3, yaw: f32, n: usize, land: &impl Land, cover: &mut Cover) -> Self {
+        let ahead = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+        let side = Vec3::new(ahead.z, 0.0, -ahead.x);
+        let way = |s: f32| at + ahead * s + side * (0.9 * (s * 0.21).sin() + 0.3 * (s * 0.63).sin());
+        for i in -260..200 {
+            let s = i as f32 * 0.1;
+            let p = way(s) + side * (0.16 * (noise(Vec3::splat(s * 1.9)) - 0.5));
+            // Trodden most in the middle, crumbled at the edges.
+            for (wide, share) in [(0.34, 0.35), (0.25, 0.8), (0.17, 1.0)] {
+                let c = land.column(p.x, p.z);
+                let deep = (TRAIL * share * (0.85 + 0.3 * noise(p * 1.7))).min(0.8 * c.depth);
+                let wide = wide * (0.8 + 0.4 * noise(p * 2.3 + 4.0));
+                cover.press(land, &Plank { x: p.x, z: p.z, along: (ahead.x, ahead.z), half: 0.10, wide }, c.push(c.top() - deep));
+            }
+        }
+        let elk = (0..n).map(|k| {
+            let back = -3.4 * k as f32 - 0.8 * noise(Vec3::splat(k as f32 * 7.3 + 0.5));
+            let (p, q) = (way(back), way(back + 0.5));
+            let kind = if k + 1 == n { 0 } else { 1 + k % 2 };
+            let plan = Self::plan(kind);
+            let go = q - p;
+            let mut walker = Walker::new(&plan, p.with_y(cover.top(land, p.x, p.z)), go.x.atan2(go.z));
+            for _ in 0..30 {
+                walker.step(DT, &Intent::STAND, |p| cover.top(land, p.x, p.y));
+            }
+            Elk { walker, kind, pace: 1.0, down: [true; 4] }
+        }).collect();
+        Self { elk }
+    }
+
+    fn plan(kind: usize) -> Plan {
+        if kind == 0 { Plan::elk(5) } else { Plan::elk_cow(7 + kind as u64) }
+    }
+
+    /// They walk on until somebody comes close, then stand and look.
+    fn step(&mut self, skier: Vec3, land: &impl Land, cover: &mut Cover) {
+        for (k, e) in self.elk.iter_mut().enumerate() {
+            let near = e.walker.at.distance(skier);
+            let sees = near < 26.0 - 3.0 * k as f32;
+            e.pace += ((if sees { 0.0 } else { 1.1 }) - e.pace) * DT * 2.0;
+            let mut want = Intent::go(if e.pace < 0.12 { 0.0 } else { e.pace });
+            if sees {
+                want.head = Neck::Look(skier + Vec3::Y);
+                want.alarm = 0.6;
+            }
+            e.walker.step(DT, &want, |p| cover.top(land, p.x, p.y));
+            let (stands, hooves) = (e.walker.standing(), e.walker.hooves());
+            for i in 0..4 {
+                if stands[i] && !e.down[i] {
+                    let (p, yaw) = (hooves[i], e.walker.yaw);
+                    let c = cover.column(land, p.x, p.z);
+                    cover.press(land, &Plank { x: p.x, z: p.z, along: (yaw.sin(), yaw.cos()), half: 0.05, wide: 0.04 }, c.push(c.top() - 0.05_f32.min(0.5 * c.depth)));
+                }
+            }
+            e.down = stands;
+        }
+    }
+}
+
+/// Every elk in its winter coat, with what snow lies on its back.
+fn elk(s: &mut Set, herd: &Herd, fine: bool) {
+    static GROWN: [std::sync::OnceLock<(Body, Vec<Vec3>)>; 3] = [const { std::sync::OnceLock::new() }; 3];
+    std::thread::scope(|on| {
+        for e in &herd.elk {
+            on.spawn(move || GROWN[e.kind].get_or_init(|| {
+                let body = Herd::plan(e.kind).grow(if fine { 0.008 } else { 0.014 }).furred(if fine { 260_000 } else { 60_000 });
+                let c = body.vertices.iter().map(|q| {
+                    let lies = ((q.normal.y - 0.62) * 3.0).clamp(0.0, 1.0) * ((noise(q.pos * 9.0) + 0.6 * noise(q.pos * 41.0) - 0.86) * 4.0).clamp(0.0, 1.0);
+                    q.colour.lerp(v(0.80, 0.84, 0.90), 0.85 * lies * f32::from(u8::from(q.hair != 0.0)))
+                }).collect();
+                (body, c)
+            }));
+        }
+    });
+    for e in &herd.elk {
+        let (body, c) = GROWN[e.kind].get().expect("an elk");
+        let posed = body.posed(&e.walker.pose());
+        let at: Vec<Vec3> = posed.iter().map(|p| p.0).collect();
+        let n: Vec<Vec3> = posed.iter().map(|p| p.1).collect();
+        s.scene.add(&at, &n, c, body.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]), |i| {
+            let rough = body.vertices[i as usize].rough;
+            Stuff::Solid { rough, coat: if rough < 0.2 { 1.0 } else { 0.25 } }
+        });
+    }
+}
+
 enum Lane {
     Line(Pilot),
     Bumps(f32, f32),
@@ -114,6 +221,8 @@ struct Run {
     crew: Vec<(Rider, Lane)>,
     spray: Spray,
     scene: String,
+    /// `HERD=metres down the run,metres to its left,degrees off the level,how many`.
+    herd: Option<Herd>,
 }
 
 impl Run {
@@ -150,7 +259,34 @@ impl Run {
                 p.shun.clone_from(&pilot.shun);
                 (r, Lane::Line(p))
             }).collect();
-            return Self { crew: others, yaw, pilot: Some(pilot), trees, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), scene: scene.into() };
+            let mut cover = cover;
+            let mut trees = trees;
+            let herd = std::env::var("HERD").ok().map(|h| {
+                let n: Vec<f32> = h.split(',').map(|x| x.parse().expect("a number")).collect();
+                let mut left = n[0];
+                let k = (1..line.len() - 1).find(|&k| {
+                    left -= line[k].distance(line[k - 1]);
+                    left <= 0.0
+                }).unwrap_or(line.len() - 2);
+                let way = line[k + 1] - line[k];
+                let yaw = way.x.atan2(way.z);
+                let at = line[k] + Vec3::new(yaw.cos(), 0.0, -yaw.sin()) * n[1];
+                // Across the fall of the land towards the run, as they walk on steep ground.
+                let up = |x: f32, z: f32| m.column(at.x + x, at.z + z).bed;
+                let fall = Vec3::new(up(-4.0, 0.0) - up(4.0, 0.0), 0.0, up(0.0, -4.0) - up(0.0, 4.0)).normalize_or(Vec3::Z);
+                let level = Vec3::new(fall.z, 0.0, -fall.x);
+                let level = if level.dot(line[k] - at) < 0.0 { -level } else { level };
+                let yaw = level.x.atan2(level.z) + n[2].to_radians();
+                let herd = Herd::new(at, yaw, n[3] as usize, &m, &mut cover);
+                // A trail goes round the trees.
+                let ahead = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+                trees.retain(|t| {
+                    let d = (t.at - at).with_y(0.0);
+                    d.dot(ahead) > 20.0 || d.dot(ahead) < -26.0 || (d - ahead * d.dot(ahead)).length() > 1.9
+                });
+                herd
+            });
+            return Self { herd, crew: others, yaw, pilot: Some(pilot), trees, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), scene: scene.into() };
         }
         let (slope, skis, speed) = match scene {
             "groomed" => (Slope::groomed(14.5), Skis::PISTE, 12.0),
@@ -175,7 +311,7 @@ impl Run {
             r.skier.velocity = rider.skier.velocity;
             (r, Lane::Bumps(home, 7.5 + 0.25 * side))
         }).collect();
-        Self { crew: others, yaw: 0.0, pilot: None, trees: vec![], slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
+        Self { herd: None, crew: others, yaw: 0.0, pilot: None, trees: vec![], slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
     }
 
     /// Whoever skis there, the first one first.
@@ -212,6 +348,9 @@ impl Run {
             _ => Wish { turn: (t * TAU / num("BEAT", 2.6)).cos(), ..Wish::default() },
         };
         self.rider.step(DT, &wish, &self.slope, &mut self.cover);
+        if let Some(herd) = &mut self.herd {
+            herd.step(self.rider.skier.at, &self.slope, &mut self.cover);
+        }
         self.rider.may_fall = num("FALLS", 0.0) > 0.0;
         if t < num("TRIP", 1e9) && t + DT >= num("TRIP", 1e9) {
             self.rider.trip(DT, num("CATCH", 0.8), num("SLIP", 0.0));
@@ -503,14 +642,23 @@ fn main() {
         if made < frames && i as f32 >= ((t + made as f32 * gap) / DT).round() {
             let n = path.len().min(30);
             let mean = path[path.len() - n..].iter().sum::<Vec3>() / n as f32;
-            let heart = Vec3::new(0.5 * (mean.x + path[path.len() - 1].x), path[path.len() - 1].y, path[path.len() - 1].z);
+            let heart = if let (Some(herd), true) = (&run.herd, std::env::var("AT_HERD").is_ok()) { herd.elk[0].walker.at + Vec3::Y * 1.0 } else { Vec3::new(0.5 * (mean.x + path[path.len() - 1].x), path[path.len() - 1].y, path[path.len() - 1].z) };
             let target = heart + Vec3::Y * num(8, -0.15);
-            let way = num(7, 150.0).to_radians() + run.yaw;
+            // `OVER=0.4`: past the first elk to the skiers, looking that far on from it to them.
+            let over = run.herd.as_ref().filter(|_| std::env::var("OVER").is_ok()).map(|h| {
+                let (elk, to) = (h.elk[0].walker.at + Vec3::Y, path[path.len() - 1]);
+                (elk.lerp(to, num_env("OVER", 0.4)), elk - to)
+            });
+            let target = over.map_or(target, |o| o.0 + Vec3::Y * num(8, -0.15));
+            let way = num(7, 150.0).to_radians() + over.map_or(run.yaw, |o| o.1.x.atan2(o.1.z));
             let out = v(way.sin(), 0.0, way.cos());
             let mut eye = target + out * num(11, 5.0) + Vec3::Y * num(10, 0.3);
             // The slope falls away under whoever stands down the hill.
             eye.y += run.cover.top(&run.slope, eye.x, eye.z) - run.cover.top(&run.slope, target.x, target.z);
             eye.y = eye.y.max(run.cover.top(&run.slope, eye.x, eye.z) + 0.25);
+            if let Some(h) = &run.herd {
+                eprintln!("elk {:.1?} m from the first skier", h.elk.iter().map(|e| e.walker.at.distance(path[path.len() - 1])).collect::<Vec<_>>());
+            }
             eprintln!("moved and dressed {:.1?}: {}", clock.elapsed(), run.note());
             let camera = Camera { eye, target, fov: num(9, 0.50), lens: 0.006 };
             let bytes = picture(&run, &mut crew, &camera, (w, h, rays), frames == 1 || rays > 6);
@@ -969,7 +1117,10 @@ fn picture(run: &Run, crew: &mut [Who], camera: &Camera, (w, h, rays): (usize, u
     for (who, rider) in crew.iter_mut().zip(run.riders()) {
         person(&mut s, rider, who, fine);
     }
-    snow(&mut s, run, run.rider.skier.at);
+    if let Some(herd) = &run.herd {
+        elk(&mut s, herd, fine);
+    }
+    snow(&mut s, run, if std::env::var("AT_HERD").is_ok() || std::env::var("OVER").is_ok() { camera.target } else { run.rider.skier.at });
     flying(&mut s, run, run.rider.skier.at);
     if let Place::Slope(slope) = &run.slope {
         crag(&mut s, slope);
