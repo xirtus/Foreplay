@@ -130,6 +130,24 @@ const GIRAFFE_BARE: [[f32; 2]; 17] = [
     [0.40, -0.58], [0.95, -0.33],
 ];
 
+/// A spotted hyena's eye, traced in the same way on a photograph from ahead.
+const HYENA_SLIT: [[f32; 2]; 14] = [
+    [0.98, -0.20], [0.94, 0.16], [0.84, 0.34], [0.71, 0.42], [0.46, 0.42], [0.09, 0.34], [-0.12, 0.24],
+    [-0.29, 0.08], [-0.20, -0.04], [-0.03, -0.19], [0.16, -0.29], [0.41, -0.34], [0.67, -0.31], [0.87, -0.26],
+];
+/// Black skin all round it, and on the lower lid a blue grey band that runs
+/// out to the corner at the nose.
+const HYENA_BARE: [[f32; 2]; 16] = [
+    [1.40, -0.40], [1.02, 0.00], [0.92, 0.35], [0.70, 0.52], [0.40, 0.53], [-0.01, 0.45], [-0.33, 0.30],
+    [-0.55, 0.08], [-0.48, -0.18], [-0.30, -0.40], [-0.04, -0.54], [0.26, -0.59], [0.55, -0.55], [0.85, -0.48],
+    [1.15, -0.56], [1.36, -0.54],
+];
+const HYENA_BAND: [[f32; 2]; 16] = [
+    [-0.40, 0.06], [-0.50, -0.06], [-0.42, -0.33], [-0.14, -0.56], [0.25, -0.64], [0.54, -0.59], [0.85, -0.50],
+    [1.12, -0.60], [1.32, -0.56], [1.30, -0.42], [1.00, -0.36], [0.66, -0.41], [0.39, -0.44], [0.12, -0.38],
+    [-0.10, -0.26], [-0.29, -0.08],
+];
+
 impl Slit {
     /// `a` is 0 towards the nose, a quarter turn is up.
     fn rim(&self, a: f32) -> f32 {
@@ -497,7 +515,7 @@ pub(crate) fn rim(half: Vec2, a: f32) -> f32 {
 
 impl Plan {
     /// Towards the nose, up, and along the gaze of one eye.
-    fn eye_axes(&self, side: f32) -> [Vec3; 3] {
+    pub(crate) fn eye_axes(&self, side: f32) -> [Vec3; 3] {
         let gaze = self.look_way(side);
         let b = self.bones[bone::HEAD];
         let nose = lie((b.tail - b.head).normalize(), gaze);
@@ -541,6 +559,11 @@ impl Plan {
                 let q = vec2(q.x - 0.22 * (q.x.abs() - 0.9).max(0.0) * q.x.signum(), q.y);
                 let own = 0.04 * noise(p * 400.0, self.seed + 71);
                 return smooth(0.10, 0.0, from_edge(&GIRAFFE_BARE, q) + own);
+            }
+            if self.name == "spotted hyena" {
+                let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+                let own = 0.05 * noise(p * 500.0, self.seed + 73);
+                return smooth(0.20, 0.06, from_edge(&HYENA_BARE, q) + own);
             }
             if self.sight == AnimalEye::Horse {
                 // Bare black skin round the lids, thinning out into the coat,
@@ -630,6 +653,16 @@ impl Plan {
                     .lerp(vec3(0.030, 0.019, 0.016), 0.90 * smooth(0.34, 0.14, streak + own))
                     .lerp(vec3(0.43, 0.42, 0.43), 0.80 * smooth(1.15, 0.80, round.length() + own))
                     .lerp(vec3(0.88, 0.86, 0.84), 0.95 * smooth(1.15, 0.80, white.length() + own));
+            }
+            if self.name == "spotted hyena" {
+                // Dark hair round the black skin.
+                let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+                let own = 0.12 * noise(p * 260.0, self.seed + 74);
+                let near = smooth(0.80, 0.10, from_edge(&HYENA_BARE, q) + own);
+                // And a shade that runs on from the inner corner to the nose.
+                let shade = ((q - vec2(1.75, 0.15)) / vec2(0.95, 0.62)).length() + 2.0 * own;
+                let near = near.max(0.75 * smooth(1.1, 0.35, shade));
+                return colour.lerp(vec3(0.050, 0.044, 0.041), 0.62 * near);
             }
             if self.name != "male grey wolf" {
                 return colour;
@@ -731,7 +764,25 @@ impl Plan {
         };
         // At the nose a fox has a fold of bare skin, violet grey and damp.
         let fox = self.name == "red fox";
-        let corner = if fox { vec3(0.040, 0.029, 0.033) } else { vec3(0.009, 0.007, 0.0065) };
+        // The band on a hyena's lower lid.
+        let hyena = self.name == "spotted hyena";
+        let band = |p: Vec3| {
+            if !hyena {
+                return 0.0;
+            }
+            let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+            0.85 * smooth(0.05, -0.09, from_edge(&HYENA_BAND, q) + 0.03 * noise(p * 600.0, self.seed + 75))
+        };
+        let blue = vec3(0.062, 0.068, 0.082);
+        // The hollow before the corner at its nose, or the head would hide it.
+        let hollow = |p: Vec3| {
+            if !hyena {
+                return 0.0;
+            }
+            let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+            0.45 * r * smooth(1.0, 0.25, ((q - vec2(1.25, -0.10)) / vec2(1.25, 0.95)).length())
+        };
+        let corner = if fox { vec3(0.040, 0.029, 0.033) } else if hyena { vec3(0.020, 0.018, 0.018) } else { vec3(0.009, 0.007, 0.0065) };
         // The skin of the head goes in under the lids.
         for v in &mut body.vertices[..skin] {
             let bulge = heavy(v.pos);
@@ -742,8 +793,8 @@ impl Plan {
             if high.abs() < 5.0 * r && away < 4.0 * r {
                 let dark = points(v.pos);
                 v.grain = comb(v.pos, v.grain, v.normal);
-                v.colour = brow(v.pos, v.colour).lerp(corner, dark);
-                let bare = if fox || self.name == "giraffe" { 1.0 } else { 0.6 };
+                v.colour = brow(v.pos, v.colour).lerp(corner, dark).lerp(blue, band(v.pos));
+                let bare = if fox || hyena || self.name == "giraffe" { 1.0 } else { 0.6 };
                 v.hair *= (1.0 - bare * dark) * short(v.pos);
             }
             if high < -0.9 * r || high > 4.0 * r || away > 2.6 * r {
@@ -770,6 +821,7 @@ impl Plan {
                 // Under a brow this steep it would come up through the lids.
                 v.pos -= gaze * 0.75 * r * smooth(0.80 - 0.22 * over, 0.62 - 0.18 * over, out);
             }
+            v.pos -= gaze * hollow(v.pos);
             if self.sight == AnimalEye::Horse {
                 // It slopes in under the thin skin of the lids, or its cut edge
                 // would stand out of them.
@@ -850,7 +902,7 @@ impl Plan {
                 let lean = slope(&self.flesh, skin).dot(gaze).max(0.35);
                 skin -= gaze * field(&self.flesh, skin) / lean;
             }
-            let far = (skin - base).dot(gaze)
+            let far = (skin - base).dot(gaze) - hollow(skin)
                 + lift(skin)
                 + r * (slit.lift
                     - 0.022 * smooth(0.45, 0.85, s)
@@ -901,7 +953,7 @@ impl Plan {
             } else {
                 lid
             };
-            skin.colour = brow(pos, skin.colour).lerp(lid, dark);
+            skin.colour = brow(pos, skin.colour).lerp(lid, dark).lerp(blue, band(pos) * smooth(0.02, 0.07, s));
             if self.name == "pig" {
                 // Mauve where the skin is thinnest, and a tear has dried in a
                 // thin line down from the corner at the nose.
@@ -928,18 +980,18 @@ impl Plan {
                 smooth(0.02, 0.12, s)
             } else if self.sight == AnimalEye::Mouse {
                 smooth(0.0, 0.12, s)
-            } else if wolf || boar {
+            } else if wolf || boar || self.sight == AnimalEye::Lynx {
                 smooth(0.04, 0.26, s)
             } else {
                 smooth(0.08, 0.45, s)
             };
             skin.hair *= smooth(1.0, 0.95, s);
             skin.hair *= (1.0 - match self.name {
-                "giraffe" => 1.0,
+                "giraffe" | "spotted hyena" => 1.0,
                 "house mouse" => 0.55,
                 _ => 0.85,
             } * dark) * short(pos);
-            skin.rough += (if fox { 0.42 } else { 0.80 } - skin.rough) * dark;
+            skin.rough += (if fox { 0.42 } else if hyena { 0.80 - 0.40 * band(pos) } else { 0.80 } - skin.rough) * dark;
             // The edge itself is wet.
             let wet = if male { 0.75 } else { 0.16 };
             skin.rough += (wet - skin.rough) * smooth(0.03, -0.02, s);
@@ -1211,11 +1263,13 @@ impl Plan {
             // Dark and round, under a level brow, with a black corner that runs
             // down to the nose.
             (_, "spotted hyena") => Slit {
-                up: 0.58,
-                low: 0.66,
-                ends: [1.36, 1.18],
-                level: 0.56,
-                dark: [0.34, 0.60, 0.36],
+                up: 0.52,
+                low: 0.36,
+                ends: [0.98, 0.30],
+                level: 0.47,
+                dark: [0.12, 0.16, 0.14],
+                traced: Some(&HYENA_SLIT),
+                skin: vec3(0.005, 0.004, 0.004),
                 dive: 0.36,
                 reach: 0.64,
                 sink: 0.70,
@@ -1223,7 +1277,7 @@ impl Plan {
                 lift: 0.03,
                 thick: 0.12,
                 sharp: 0.42,
-                fold: 0.06,
+                fold: 0.12,
                 ..round
             },
             // Half shut: both lids cut the iris, and the corner at the nose
@@ -1526,19 +1580,19 @@ impl Plan {
             // A cat's: the upper lid nearly straight, a black rim as if drawn
             // with a pen, and a black corner that runs down beside the nose.
             (AnimalEye::Lynx, _) => Slit {
-                up: 0.42,
-                low: 0.56,
+                up: 0.22,
+                low: 0.50,
                 ends: [1.22, 1.12],
                 level: 0.70,
-                dark: [0.20, 0.16, 0.18],
+                dark: [0.30, 0.16, 0.18],
                 dive: 0.28,
-                reach: 0.64,
+                reach: 0.40,
                 sink: 0.60,
                 nose: 1.0,
                 lift: 0.03,
                 thick: 0.10,
                 sharp: 0.45,
-                fold: 0.12,
+                fold: 0.05,
                 ..round
             },
             // Small, deep under the brow, in bare dark skin.

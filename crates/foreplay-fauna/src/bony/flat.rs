@@ -394,7 +394,8 @@ pub static HALIBUT: Plan = Plan {
     },
     stroke: Stroke {
         fast: 1.6,
-        slow: 0.25,
+        // As fast as its cousin, the bastard halibut, was tagged in the sea.
+        slow: 0.30,
         rate: 2.2,
         ..RUNNER
     },

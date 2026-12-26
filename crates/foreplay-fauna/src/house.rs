@@ -163,6 +163,7 @@ impl Plan {
                 },
                 face,
                 build,
+                bare: None,
                 size: 0.36 * size,
                 // The head of a large cat is not as much larger as its body.
                 big: size.powf(0.7) * span(g("head.size"), 0.93, 1.0, 1.08),

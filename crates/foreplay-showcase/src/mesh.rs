@@ -122,6 +122,9 @@ pub mod mat {
     /// The asphalt of the street hockey court (`rink.rs`) with its lines. uv = metres across and
     /// along it; colour as for `ASPHALT`; aux = from its middle to the goal lines.
     pub const COURT: u32 = 44;
+    /// Basalt columns (`foreplay_quarry::columns`): uv = a number for each column, how fresh its
+    /// skin is; aux = `ao` = open sky; colour = tint.
+    pub const BASALT: u32 = 45;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

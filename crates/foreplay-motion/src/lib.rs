@@ -127,6 +127,8 @@ pub mod reflex;
 pub mod riding;
 pub mod rig_instinct;
 pub mod flight;
+pub mod trick;
+pub mod turn;
 pub mod rise;
 pub mod runout;
 pub mod runtime;

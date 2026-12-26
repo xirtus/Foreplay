@@ -7,7 +7,7 @@ use crate::eye;
 use crate::garibaldi::ripple;
 use crate::hummingbird_inside::{BONE, SOFT, look};
 use crate::macaw::tube;
-use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
+use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri, lamps_said};
 use crate::{bony_inside, corner, garibaldi, salmon, save, sheet, smooth};
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::bony::{Hide, Plan, Seat, Texel, soft_noise};
@@ -17,6 +17,7 @@ const SKIN: u16 = 1000;
 const FIN: u16 = 1001;
 const GUM: u16 = 1002;
 const TOOTH: u16 = 1003;
+const MAW: u16 = 1006;
 const FAT: u16 = 1004;
 const SAND: u16 = 1005;
 
@@ -155,7 +156,7 @@ fn outside(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
             let from = hide.front(upper);
             let x = |u: f32| from + (1.02 - from) * u.powf(1.5);
             let a = |x: f32, v: f32| {
-                let s = hide.split(x);
+                let s = hide.split(x, upper);
                 let v = v.powf(1.35);
                 if upper {
                     s + (1.0 - s) * v
@@ -192,7 +193,9 @@ fn outside(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
                 continue;
             }
             let inner = |u: f32, v: f32| st.put(hide.inner(u, v, side, upper).0);
-            sheet(tris, GUM, many(120.0), many(70.0), |u, v| {
+            let trap = hide.plan.dress.trap.is_some();
+            let (kind, more) = if trap { (MAW, 4.0) } else { (GUM, 1.0) };
+            sheet(tris, kind, many(120.0 * more), many(70.0 * more), |u, v| {
                 let n = crate::bent(inner, u.clamp(0.004, 0.996), v.clamp(0.004, 0.99));
                 let down = st.turn * if upper { Vec3::NEG_Y } else { Vec3::Y };
                 let n = if n.dot(down) < 0.0 { -n } else { n };
@@ -216,6 +219,17 @@ fn outside(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
             });
         }
     }
+    if let Some(lure) = hide.plan.dress.lure {
+        let start = tris.len();
+        let way = lure.way.map(|[x, y]| st.put(vec3(x, y, 0.0)));
+        tube(tris, GUM, &way, |t| st.size * lure.round(t), 90, 28);
+        let (tip, from) = (way[4], way[0]);
+        for c in tris[start..].iter_mut().flat_map(|t| &mut t.c) {
+            let far = c.p.distance(tip) / tip.distance(from);
+            let own = soft_noise(vec2(c.p.x + c.p.z, c.p.y) * 60.0 / st.size);
+            c.colour = foreplay_fauna::bony::Lure::colour(far + 0.02 * own) * (1.0 + 0.4 * own);
+        }
+    }
     for rod in hide.rods() {
         let start = tris.len();
         let (rows, across) = if fine < 0.12 { (6, 5) } else { (28, 14) };
@@ -235,22 +249,42 @@ fn outside(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
         }
     }
     if fine >= 0.12 {
-        let start = tris.len();
+        let sheath = hide.plan.dress.trap.is_some();
         for (way, thick) in hide.teeth() {
+            let start = tris.len();
+            let way = way.map(|p| st.put(p));
             tube(
                 tris,
                 TOOTH,
-                &way.map(|p| st.put(p)),
+                &way,
                 |t| thick * st.size * (1.02 - t).max(0.0).powf(0.7),
-                10,
+                if sheath { 26 } else { 10 },
                 12,
             );
-        }
-        for t in &mut tris[start..] {
-            for c in &mut t.c {
+            for c in tris[start..].iter_mut().flat_map(|t| &mut t.c) {
                 c.colour = vec3(0.66, 0.63, 0.55);
+                if sheath {
+                    // Dark skin climbs up a fang from its root.
+                    let up = 1.0 - c.p.distance(way[2]) / way[0].distance(way[2]);
+                    let own = 0.12 * soft_noise(vec2(c.p.x, c.p.y) * 90.0 / st.size);
+                    c.colour = vec3(0.86, 0.84, 0.88)
+                        .lerp(vec3(0.075, 0.035, 0.042), smooth(0.46, 0.22, up + own));
+                }
             }
         }
+    }
+}
+
+/// `FAR` turns the breast fin of the far side forward and swings it out, in
+/// degrees, as it is on a photograph.
+fn far_fin() -> Quat {
+    let said = std::env::var("FAR").unwrap_or_default();
+    let n: Vec<f32> = said.split(',').filter_map(|v| v.parse().ok()).collect();
+    match n[..] {
+        [turn, out] => {
+            Quat::from_rotation_x(-out.to_radians()) * Quat::from_rotation_z(turn.to_radians())
+        }
+        _ => Quat::IDENTITY,
     }
 }
 
@@ -281,8 +315,15 @@ fn rest(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
         let sides: &[f32] = if f.paired() { &[1.0, -1.0] } else { &[1.0] };
         let fat = f.rays < 1.0;
         for &side in sides {
+            // The one on the far side may be held another way than ours.
+            let hinge = f.at(plan, 0.5, 0.0, side).0;
+            let held = match f.seat {
+                Seat::Breast { .. } if side < 0.0 => far_fin(),
+                _ => Quat::IDENTITY,
+            };
             let at = |u: f32, v: f32| {
                 let (p, ray) = f.at(plan, u, v, side);
+                let p = hinge + held * (p - hinge);
                 (st.put(p), if fat { 0.0 } else { ray })
             };
             let nu = if fat { 60.0 } else { f.rays * 46.0 };
@@ -364,23 +405,38 @@ fn marks(hide: &Hide) {
     let plan = hide.plan;
     let skin = |x: f32, y: f32| {
         // The place on its left side that is this high.
-        let near = |a: f32| (hide.skin(x, a, 1.0, a > hide.split(x)).y - y).abs();
+        let near = |a: f32| (hide.skin(x, a, 1.0, a > hide.split(x, true)).y - y).abs();
         let best = (0..=400)
             .map(|k| k as f32 / 400.0)
             .min_by(|a, b| near(*a).total_cmp(&near(*b)));
         let a = best.expect("some place");
-        vec3(x, y, hide.skin(x, a, 1.0, a > hide.split(x)).z)
+        vec3(x, y, hide.skin(x, a, 1.0, a > hide.split(x, true)).z)
     };
     let say = |name: &str, p: Vec3| println!("mark {name} {:.4} {:.4} {:.4}", p.x, p.y, p.z);
     let (eye, _, r) = hide.eyes()[0];
     say("eye", eye);
     println!("mark eyesize {r:.4} 0 0");
-    say("snout", vec3(hide.front(true), plan.back_at(0.0), 0.0));
+    say(
+        "snout",
+        vec3(hide.front(true), plan.back_at(hide.front(true)), 0.0),
+    );
     let lips = plan.mouth.cleft;
     let corner = lips[lips.len() - 1];
     say("mouth", skin(corner[0], corner[1]));
     for (i, n) in plan.nostrils.iter().enumerate() {
         say(&format!("nostril{i}"), skin(n[0], n[1]));
+    }
+    if plan.dress.trap.is_some() {
+        // Both sides of its open jaws, in front and half way back.
+        for (name, side) in [("near", 1.0f32), ("off", -1.0)] {
+            for upper in [true, false] {
+                let which = if upper { "lip" } else { "jaw" };
+                for t in [0.0f32, 0.35] {
+                    let p = hide.rim(t, side, upper);
+                    say(&format!("{which}{name}{t}"), p);
+                }
+            }
+        }
     }
     let far = plan.cover.iter().max_by(|a, b| a[0].total_cmp(&b[0]));
     let far = far.expect("a gill cover");
@@ -466,7 +522,7 @@ fn home(plan: &Plan) -> Home {
     match plan.name {
         "trout" | "kingsalmon" | "piranha" => Home::River,
         "tuna" | "roosterfish" | "dorado" | "sardine" | "anchovy" | "greenjack" | "sunfish"
-        | "marlin" => Home::Blue,
+        | "marlin" | "anglerfish" => Home::Blue,
         _ => Home::Reef,
     }
 }
@@ -680,6 +736,13 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     // waves, and dim water beside.
     // Or daylight on land, for a photograph of one out of the water.
     let day = like.is_some() && std::env::var("DAY").is_ok();
+    // Or a diver's flash, which drowns the light from above.
+    let lamps = if like.is_some() {
+        lamps_said()
+    } else {
+        Vec::new()
+    };
+    let flash = !lamps.is_empty();
     let sky = |d: Vec3| {
         if day {
             let cloud = 0.25 * soft_noise(vec2(d.x, d.z) / (d.y.abs() + 0.4) * 1.5);
@@ -691,17 +754,23 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
                 smooth(0.05, 0.50, d.y + 0.35 * soft_noise(round * 2.0)),
             );
         }
+        let dim = if flash { 0.45 } else { 1.0 };
         let wave = soft_noise(vec2(d.x, d.z) / (d.y.abs() + 0.25) * 2.4);
         let k = d.y + 0.10 * wave;
-        if k > 0.0 {
+        dim * if k > 0.0 {
             level.lerp(up, smooth(0.10, 0.80, k)) * (1.0 + 0.30 * wave * smooth(0.2, 0.7, k))
         } else {
             level.lerp(down, smooth(0.0, -0.6, k))
         }
     };
+    // The water behind it on the photograph.
+    let back = std::env::var("BACK").ok().map(|said| {
+        let n: Vec<f32> = said.split(',').filter_map(|v| v.parse().ok()).collect();
+        Vec3::from_slice(&n)
+    });
     let backdrop = |d: Vec3| {
-        if day {
-            return Vec3::splat(0.16);
+        if day || back.is_some() {
+            return back.unwrap_or(Vec3::splat(0.16));
         }
         let k = smooth(
             -0.35,
@@ -719,11 +788,12 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     } else {
         salmon::WEED
     };
+    let dull = if plan.dress.arm > 0.0 { 0.85 } else { 0.36 };
     let eye = to + from;
     let near = from.length();
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| {
         // Bright nets that waves throw down through the water.
-        let light = if day {
+        let light = if day || flash {
             0.95
         } else {
             0.80 + 0.55 * ripple(c.p) * smooth(-0.2, 0.7, c.n.y)
@@ -755,9 +825,22 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
                     ..plain(t.colour * light, t.rough, 0.022)
                 }
             }
+            // Clear as glass there.
+            FIN if c.uv.x > 1.0
+                && foreplay_fauna::garibaldi::hash(vec2(
+                    c.p.x * 7919.0 + c.p.z * 3571.0,
+                    c.p.y * 6907.0,
+                )) < c.uv.x - 1.0 =>
+            {
+                return None;
+            }
             FIN => Matter {
                 through: c.colour * c.uv.x * 1.5 * light,
-                ..plain(c.colour * (1.0 - 0.6 * c.uv.x) * light, 0.36, 0.022)
+                ..plain(
+                    c.colour * (1.0 - 0.6 * c.uv.x) * light,
+                    if c.uv.x > 0.0 { 0.36 } else { dull },
+                    0.022,
+                )
             },
             FAT => Matter {
                 through: c.colour * c.uv.x,
@@ -776,6 +859,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
                 }
             }
             GUM => plain(c.colour, 0.30, 0.025),
+            MAW => plain(c.colour * light, 0.62, 0.020),
             SAND => {
                 let q = vec2(c.p.x, c.p.z);
                 let (d, own) = foreplay_fauna::bony::flecks(q / 0.0042, 0.9);
@@ -808,10 +892,15 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         }
         Some(m)
     };
+    // The colour of the photographer's lamp.
+    let tint = std::env::var("TINT").map_or(Vec3::ONE, |said| {
+        let n: Vec<f32> = said.split(',').filter_map(|v| v.parse().ok()).collect();
+        Vec3::from_slice(&n)
+    });
     let sun = match home {
         _ if day => (
             sun_said().unwrap_or(vec3(-0.30, 0.70, 0.75)),
-            vec3(3.0, 2.9, 2.7) * PI * 0.30,
+            vec3(3.0, 2.9, 2.7) * PI * 0.30 * tint,
             0.12,
         ),
         Home::River => (
@@ -830,7 +919,16 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
             0.07,
         ),
     };
-    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    // The first lamp is the main one, and stands in for the sun.
+    let mut lamps = lamps.into_iter();
+    let sun = lamps.next().map_or(sun, |(way, edge, light)| {
+        let wide = edge.acos();
+        (way, light * tint * PI * wide.sin().powi(2), wide)
+    });
+    let mut scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    scene.lamps = lamps
+        .map(|(way, wide, light)| (way, wide, light * tint))
+        .collect();
     let lens = Lens {
         eye,
         to,

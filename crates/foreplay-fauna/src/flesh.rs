@@ -5,7 +5,7 @@ use crate::gait::Pose;
 use crate::lids::Eyeball;
 use crate::muscle::{Column, Muscle, bulge, columns, relief};
 use crate::plan::{Flesh, Lock, Plan, bone, dice};
-use bevy_math::{Quat, UVec3, Vec3, uvec3, vec3};
+use bevy_math::{Quat, UVec3, Vec2, Vec3, Vec4, uvec3, vec2, vec3};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Vertex {
@@ -24,6 +24,17 @@ pub struct Vertex {
     pub loose: f32,
     pub bones: [u8; 4],
     pub weights: [f32; 4],
+}
+
+impl Vertex {
+    /// Held by the four of these bones that pull hardest.
+    pub(crate) fn held(&mut self, mut by: Vec<(u8, f32)>) {
+        by.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let whole: f32 = by[..4].iter().map(|b| b.1).sum();
+        for (k, &(b, w)) in by[..4].iter().enumerate() {
+            (self.bones[k], self.weights[k]) = (b, w / whole);
+        }
+    }
 }
 
 /// A grown animal at rest, ready to be skinned.
@@ -72,6 +83,8 @@ impl Flesh {
     }
 }
 
+/// How far a place is outside all of it. Pieces with a softness below 0 go on
+/// where the one before them ended: together they are one part, with no seam.
 pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
     let (mut d, mut last) = (1.0f32, None::<(&Flesh, f32, f32)>);
     for f in flesh {
@@ -83,7 +96,8 @@ pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
             if f.soft < 0.0 && was.b == f.a {
                 let near = smooth(-0.02, 0.02, own - far);
                 soft += (melts - soft) * near;
-                own = smin(far, own, JOINT);
+                // Short pieces of one curve have no corner to round.
+                own = smin(far, own, JOINT * smooth(0.020, 0.035, f.a.distance(f.b)));
             } else {
                 d = smin(d, far, melts);
             }
@@ -156,6 +170,11 @@ pub(crate) struct Net {
 }
 
 impl Net {
+    /// A net over numbers that were measured elsewhere.
+    pub(crate) fn of(size: [usize; 3], low: Vec3, cell: f32, value: Vec<f32>) -> Self {
+        Self { size, low, cell, value }
+    }
+
     fn index(&self, x: usize, y: usize, z: usize) -> usize {
         x + self.size[0] * (y + self.size[1] * z)
     }
@@ -179,43 +198,56 @@ impl Net {
         // Thin things blend less far.
         let soft = flesh.iter().map(|f| f.soft.abs()).fold(0.0, f32::max);
         let slack = (0.015 + 3.0 * soft).min(0.07);
-        let (mut near, mut cut) = (Vec::new(), Vec::new());
-        for b in 0..blocks.element_product() {
-            let at = uvec3(
-                b % blocks.x,
-                b / blocks.x % blocks.y,
-                b / blocks.x / blocks.y,
-            );
-            let middle = low + (at.as_vec3() + 0.5) * cell * BLOCK as f32;
-            let d = carved(flesh, hollows, middle);
-            near.clear();
-            cut.clear();
-            if d.abs() < reach {
+        // Measured on all cores a few layers at a time, and written in order.
+        let step = blocks.x * blocks.y * 4;
+        for from in (0..blocks.element_product()).step_by(step.max(1) as usize) {
+            let some = step.min(blocks.element_product() - from);
+            let done = each(some as usize, |i| {
+                let b = from + i as u32;
+                let at = uvec3(
+                    b % blocks.x,
+                    b / blocks.x % blocks.y,
+                    b / blocks.x / blocks.y,
+                );
+                let middle = low + (at.as_vec3() + 0.5) * cell * BLOCK as f32;
+                let d = carved(flesh, hollows, middle);
+                if d.abs() >= reach {
+                    return (at, d, Vec::new());
+                }
                 let close = |f: &&Flesh| f.distance(middle) < reach + f.soft.abs() + slack;
-                near.extend(flesh.iter().filter(close).copied());
-                cut.extend(hollows.iter().filter(close).copied());
+                let near: Vec<Flesh> = flesh.iter().filter(close).copied().collect();
+                let cut: Vec<Flesh> = hollows.iter().filter(close).copied().collect();
+                if near.is_empty() {
+                    return (at, d, Vec::new());
+                }
+                (at, d, net.measure(at, &near, &cut))
+            });
+            for (at, d, values) in done {
+                net.fill(at, &values, d);
             }
-            net.fill(at, (&near, &cut), d);
         }
         net
     }
 
-    fn fill(&mut self, block: UVec3, (near, cut): (&[Flesh], &[Flesh]), middle: f32) {
-        let from = block.to_array().map(|n| n as usize * BLOCK);
-        for z in from[2]..=from[2] + BLOCK {
-            for y in from[1]..=from[1] + BLOCK {
-                for x in from[0]..=from[0] + BLOCK {
-                    let i = self.index(x, y, z);
-                    if near.is_empty() {
-                        // An edge shared with a block that measured it keeps that.
-                        if self.value[i] == 1.0 {
-                            self.value[i] = middle;
-                        }
-                    } else {
-                        let p = self.low + vec3(x as f32, y as f32, z as f32) * self.cell;
-                        self.value[i] = carved(near, cut, p);
-                    }
-                }
+    /// The corners of a block, in order.
+    fn corners(block: UVec3) -> impl Iterator<Item = [usize; 3]> {
+        let [x, y, z] = block.to_array().map(|n| n as usize * BLOCK);
+        (z..=z + BLOCK).flat_map(move |z| (y..=y + BLOCK).flat_map(move |y| (x..=x + BLOCK).map(move |x| [x, y, z])))
+    }
+
+    fn measure(&self, block: UVec3, near: &[Flesh], cut: &[Flesh]) -> Vec<f32> {
+        let at = |[x, y, z]: [usize; 3]| self.low + vec3(x as f32, y as f32, z as f32) * self.cell;
+        Self::corners(block).map(|c| carved(near, cut, at(c))).collect()
+    }
+
+    fn fill(&mut self, block: UVec3, values: &[f32], middle: f32) {
+        for (k, [x, y, z]) in Self::corners(block).enumerate() {
+            let i = self.index(x, y, z);
+            // An edge shared with a block that measured it keeps that.
+            if let Some(&v) = values.get(k) {
+                self.value[i] = v;
+            } else if self.value[i] == 1.0 {
+                self.value[i] = middle;
             }
         }
     }
@@ -223,8 +255,9 @@ impl Net {
     pub(crate) fn skin(&self) -> (Vec<Vec3>, Vec<u32>) {
         let [nx, ny, nz] = self.size;
         let mut id = vec![u32::MAX; self.value.len()];
-        let (mut points, mut indices) = (Vec::new(), Vec::new());
-        for z in 0..nz - 1 {
+        // Layer by layer on all cores, put together in order.
+        let layers = each(nz - 1, |z| {
+            let mut found = Vec::new();
             for y in 0..ny - 1 {
                 for x in 0..nx - 1 {
                     // Most cells lie wholly inside or outside. Only the signs can
@@ -254,15 +287,22 @@ impl Net {
                         }
                     }
                     if n > 0.0 {
-                        id[self.index(x, y, z)] = points.len() as u32;
                         let at = vec3(x as f32, y as f32, z as f32) + sum / n;
-                        points.push(self.low + at * self.cell);
+                        found.push((i, self.low + at * self.cell));
                     }
                 }
             }
+            found
+        });
+        let mut points = Vec::new();
+        for (i, p) in layers.into_iter().flatten() {
+            id[i] = points.len() as u32;
+            points.push(p);
         }
         let step = [1, nx, nx * ny];
-        for z in 1..nz - 1 {
+        let layers = each(nz - 2, |z| {
+            let z = z + 1;
+            let mut indices = Vec::new();
             for y in 1..ny - 1 {
                 for x in 1..nx - 1 {
                     let i = self.index(x, y, z);
@@ -278,7 +318,9 @@ impl Net {
                     }
                 }
             }
-        }
+            indices
+        });
+        let indices = layers.into_iter().flatten().collect();
         (points, indices)
     }
 }
@@ -288,6 +330,34 @@ pub(crate) fn lie(way: Vec3, n: Vec3) -> Vec3 {
     (way - n * way.dot(n))
         .try_normalize()
         .unwrap_or(n.any_orthonormal_vector())
+}
+
+/// The rim of a spotted hyena's ear, traced on a photograph from ahead, from
+/// its lowest point to its tip: the outer edge and the inner one, each by how
+/// far up the ear's own line it is and how far out from it, in lengths of it.
+#[rustfmt::skip]
+const HYENA_RIM: [[f32; 4]; 13] = [
+    [-0.082, 0.384, -0.085, 0.368],
+    [0.016, 0.677, -0.060, 0.200],
+    [0.095, 0.844, -0.020, 0.020],
+    [0.184, 0.959, 0.035, -0.160],
+    [0.284, 1.023, 0.105, -0.320],
+    [0.401, 1.020, 0.185, -0.460],
+    [0.517, 0.937, 0.250, -0.560],
+    [0.635, 0.806, 0.309, -0.622],
+    [0.725, 0.730, 0.395, -0.595],
+    [0.797, 0.597, 0.525, -0.480],
+    [0.847, 0.385, 0.676, -0.349],
+    [0.886, 0.133, 0.813, -0.186],
+    [0.899, -0.017, 0.890, -0.049],
+];
+
+/// Both edges at a share of the way from the lowest point to the tip.
+fn hyena_rim(s: f32) -> [Vec2; 2] {
+    let at = s.clamp(0.0, 1.0) * (HYENA_RIM.len() - 1) as f32;
+    let k = (at as usize).min(HYENA_RIM.len() - 2);
+    let p = Vec4::from(HYENA_RIM[k]).lerp(Vec4::from(HYENA_RIM[k + 1]), at - k as f32);
+    [vec2(p.x, p.y), vec2(p.z, p.w)]
 }
 
 impl Plan {
@@ -410,6 +480,8 @@ impl Plan {
             raised.iter_mut().zip(more).for_each(|(r, m)| *r += m);
         }
         body.raise(&raised);
+        let hard = self.mouthed(&mut body, cell);
+        self.toed(&mut body);
         let fine = (0.004 / cell).clamp(0.15, 1.0);
         for (side, id) in [(1.0, bone::EAR_L), (-1.0, bone::EAR_R)] {
             self.ear(&mut body, side, id, fine);
@@ -424,6 +496,7 @@ impl Plan {
         for branch in &self.antlers {
             self.antler(&mut body, branch, fine);
         }
+        self.faced(&mut body, hard);
         body
     }
 
@@ -454,7 +527,8 @@ impl Plan {
             // Short hair hides no fold, so a dog's skin gives over a wider place.
             let short = self.skin.dog.is_some() && f.bone != bone::HEAD
                 || self.equine() && !matches!(f.bone, bone::HEAD | bone::NAPE);
-            let soft = if short { 0.42 } else if hangs { 0.35 } else { 0.22 };
+            let sleek = matches!(self.skin.wild, Some(crate::wild_coat::Wild::Cat(crate::cat_coat::Cat::Lion | crate::cat_coat::Cat::Lioness)));
+            let soft = if short { 0.42 } else if hangs && sleek { 0.55 } else if hangs { 0.35 } else { 0.22 };
             let give = 0.004 * self.skin.size + soft * f.ra.max(f.rb);
             // A thin tail would be pinched where it bends on the rump.
             let give = if cat && f.bone == bone::TAIL { give.max(0.022 * self.skin.size) } else { give };
@@ -547,11 +621,13 @@ impl Plan {
         } else {
             way
         };
-        let Spot {
-            colour,
-            hair,
-            rough,
-        } = self.skin.at(pos, normal, on.1, &self.bones);
+        let mut spot = self.skin.at(pos, normal, on.1, &self.bones);
+        if let Some(pad) = self.sole_of(on.1, pos, normal) {
+            spot.colour = spot.colour.lerp(vec3(0.050, 0.036, 0.032), pad);
+            spot.hair *= 1.0 - pad;
+            spot.rough += (0.75 - spot.rough) * pad;
+        }
+        let Spot { colour, hair, rough } = spot;
         Vertex {
             pos,
             normal,
@@ -632,7 +708,7 @@ impl Plan {
             "grey wolf" | "male grey wolf" | "dog" => (0.30, Some((0.45, 0.28))),
             "coyote" => (0.10, Some((0.62, 0.30))),
             // Round as a plate, turned to the front.
-            "spotted hyena" => (0.45, Some((0.30, 0.16))),
+            "spotted hyena" => (0.80, None),
             "red fox" | "cartoon fox" => (0.10, Some((0.54, 0.29))),
             // Round, and as broad as high.
             "raccoon" => (0.28, Some((0.36, 0.24))),
@@ -695,7 +771,8 @@ impl Plan {
         });
         let k_size = k;
         // Measured on photographs: a round, shallow bowl that faces the front.
-        let bowl = self.masked().is_some();
+        let hyena = self.name == "spotted hyena";
+        let bowl = self.masked().is_some() || hyena;
         let shell = matches!(self.name, "house mouse" | "brown bear");
         let place = |v: f32, u: f32, thick: f32| {
             if let Some((f, first, open, turn, line, front)) = &hung {
@@ -729,6 +806,21 @@ impl Plan {
                 }
                 return p;
             }
+            if hyena {
+                // Its outline as it was traced; it leans back at the top, so
+                // that light falls into it.
+                let s = u;
+                let [outer, inner] = hyena_rim(s);
+                let own = 0.014 * noise(vec3(v.signum() * 3.0, s * 7.0, side), self.seed + 41) * (s * (1.0 - s) * 6.0).min(1.0);
+                let w = 0.5 + 0.5 * v * side;
+                let Vec2 { x: high, y: off } = inner.lerp(outer, w);
+                let hollow = (-((off + 0.06) / 0.22).powi(2) - ((high - 0.28) / 0.20).powi(2)).exp();
+                let off = off + v * side * own;
+                let edge = (1.0 - v * v) * (s * (1.0 - s) * 4.0).min(1.0).sqrt();
+                let deep = tall * (edge * (0.5 * self.ear[1] * (outer.y - inner.y) + 0.16 * hollow) + 0.20 * high * high);
+                let thick = thick * (1.0 - v.powi(6)) * (1.0 - (2.0 * s - 1.0).powi(8));
+                return b.head + up * tall * high + across * side * off * tall - open * (deep + thick);
+            }
             if bowl {
                 let t = 1.0 - (1.0 - u).powf(1.7);
                 // They stand broad on the head.
@@ -736,9 +828,13 @@ impl Plan {
                 let round = if self.name == "bobcat" {
                     // Drawn out to a point under the tuft.
                     1.0 - ((t - 0.25) / 0.75).max(0.0).powf(1.7)
+                } else if self.name == "lynx" {
+                    // Upright on the outer side, slanting to the point on the inner.
+                    (1.0 - 0.85 * ((t - 0.3) / 0.7).max(0.0).powf(1.35)) * (1.0 - t.powi(12)).max(0.0).sqrt()
                 } else if self.name == "house cat" {
                     // A triangle with curved sides and a round tip.
                     (1.0 - ((t - 0.08) / 0.92).max(0.0).powf(2.0)).powf(0.85)
+
                 } else {
                     (1.0 - ((t - 0.5) / 0.5).max(0.0).powi(2)).max(0.0).sqrt()
                 };
@@ -746,7 +842,10 @@ impl Plan {
                 let deep = self.ear[1] * half * (1.0 - v * v) * (1.0 - 0.75 * t * t);
                 // The outer edge turns in where it meets the head.
                 let turned = 0.62 * half * smooth(0.35, 1.0, v * side) * smooth(0.34, 0.0, t).powf(1.4);
-                return b.head + up * tall * t + across * (v * half - side * turned) + open * (turned - deep - thick);
+                return b.head
+                    + up * tall * t
+                    + across * (v * half - side * turned)
+                    + open * (turned - deep - thick);
             }
             if shell {
                 // A round shell on a narrow foot. Its rim is rolled in at the
@@ -887,7 +986,10 @@ impl Plan {
                     },
                     loose: 0.0,
                     bones: [id as u8, bone::HEAD as u8, 0, 0],
-                    weights: if u < 0.1 {
+                    weights: if hyena && u < 0.02 {
+                        // Its lowest edge hangs beside the cheek, not on it.
+                        [0.5 + u * 25.0, 0.5 - u * 25.0, 0.0, 0.0]
+                    } else if u < 0.1 && !hyena {
                         [(0.5 + u * 5.0).max(0.0), (0.5 - u * 5.0).min(1.0), 0.0, 0.0]
                     } else {
                         [1.0, 0.0, 0.0, 0.0]

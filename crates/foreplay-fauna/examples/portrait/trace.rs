@@ -833,3 +833,16 @@ pub fn develop(c: Vec3, light: f32) -> [u8; 3] {
         (s * 255.0 + 0.5) as u8
     })
 }
+
+/// The lamps a photographer had, from `LAMPS`: for each the way to it, half
+/// its width in degrees and how bright it is, with semicolons between.
+pub fn lamps_said() -> Vec<(Vec3, f32, Vec3)> {
+    let said = std::env::var("LAMPS").unwrap_or_default();
+    let one = |s: &str| {
+        let v: Vec<f32> = s.split(',').map(|v| v.parse().expect("a number")).collect();
+        let wide = v[3].to_radians();
+        let light = Vec3::new(0.92, 0.98, 1.10) * v[4];
+        (Vec3::from_slice(&v).normalize(), (0.95 * wide).cos(), light)
+    };
+    said.split(';').filter(|s| !s.is_empty()).map(one).collect()
+}
