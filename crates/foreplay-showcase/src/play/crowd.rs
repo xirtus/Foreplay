@@ -164,8 +164,8 @@ pub struct Crowd {
     tells: Option<usize>,
     /// Where the player is on foot.
     pub player: Option<Vec3>,
-    /// `FP_SAY=who,line`: for films, said once that walker has a body.
-    asked: Option<(usize, String)>,
+    /// `FP_SAY=who,line`: for films, said once that walker has a body. `any` is whoever is about.
+    asked: Option<(Option<usize>, String)>,
     told: usize,
     /// Sound is heard this long after the game has made it (s).
     pub sound_lag: f32,
@@ -309,7 +309,7 @@ impl Crowd {
             rx
         });
         let n = walkers.len();
-        let asked = std::env::var("FP_SAY").ok().and_then(|v| v.split_once(',').and_then(|(w, l)| Some((w.parse().ok()?, l.to_string()))));
+        let asked = std::env::var("FP_SAY").ok().and_then(|v| v.split_once(',').and_then(|(w, l)| Some((if w == "any" { None } else { Some(w.parse().ok()?) }, l.to_string()))));
         Self { walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, lives: None, voices: (0..n).map(|_| Voice::default()).collect(), lines: Lines::from_env(), tells: None, player: None, asked, told: 0, sound_lag: 0.0 }
     }
 
@@ -437,6 +437,7 @@ impl Crowd {
         let uses = |w: &&Walker| w.errand.is_some_and(|e| e.at_it.is_some() && self.stands.stands[e.spot.stand].knack.id == who);
         let w = match who.parse::<usize>() {
             Ok(n) => self.walkers.get(n).filter(|w| w.inside.is_none()),
+            Err(_) if who == "talking" => self.voices.iter().position(Voice::talks).map(|i| &self.walkers[i]),
             Err(_) => self.walkers.iter().find(uses),
         }?;
         Some(w.errand.filter(|e| e.at_it.is_some()).map_or((w.pos, w.yaw), |e| (e.spot.at, e.spot.yaw)))
@@ -455,7 +456,10 @@ impl Crowd {
         for v in &mut self.voices {
             v.step(self.stands.clock);
         }
-        if let Some((i, name)) = self.asked.take_if(|(i, _)| self.people.get(*i).is_some_and(Option::is_some))
+        let here = |i: &usize| self.people.get(*i).is_some_and(Option::is_some);
+        let about = (0..n).filter(here).find(|i| self.walkers[*i].inside.is_none() && self.walkers[*i].errand.is_none());
+        if let Some(i) = self.asked.as_ref().and_then(|(i, _)| i.filter(here).or(about.filter(|_| i.is_none())))
+            && let Some((_, name)) = self.asked.take()
             && let Some(l) = self.lines.named(&name, self.walkers[i].rng)
         {
             self.say(i, l, When::Now);

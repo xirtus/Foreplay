@@ -29,7 +29,8 @@ FP_VOICES=my-lines cargo run --release        # E beside a passer-by: they stop,
 ```
 
 For films, `FP_SAY=3,way` has walker 3 say that line as soon as they have a body,
-and `FP_WATCH_LIFE=3,0.8,20,1.55` watches their face.
+and `FP_WATCH_LIFE=3,0.8,20,1.55` watches their face. With `FP_SAY=any,way` whoever is about says it,
+and `FP_WATCH_LIFE=talking,0.8,20,1.55` watches whoever is talking.
 
 ## In your own game
 
