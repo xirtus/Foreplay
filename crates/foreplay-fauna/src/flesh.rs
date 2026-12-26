@@ -55,6 +55,9 @@ pub struct Body {
     pub(crate) folds: Option<(usize, Vec<f32>)>,
     /// The eyes, to draw with `foreplay_eyes`.
     pub eyes: Vec<Eyeball>,
+    /// The lower half of a bill, for [`Body::with_face`]: its vertices with how
+    /// far each goes with it, and where it hinges.
+    pub(crate) bill: Option<(Vec<(u32, f32)>, Vec3)>,
 }
 
 fn smin(a: f32, b: f32, k: f32) -> f32 {
