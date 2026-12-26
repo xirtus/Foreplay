@@ -148,6 +148,8 @@ pub enum Paint {
     Stuff,
     /// skinned, with the first bone in `Mat::tint.z`
     Skin,
+    /// people, filled anew each frame by [`Renderer::folk`]
+    Folk,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Draw {
@@ -241,6 +243,7 @@ struct Pipes {
     snow: wgpu::RenderPipeline,
     stuff: wgpu::RenderPipeline,
     skin: wgpu::RenderPipeline,
+    folk: wgpu::RenderPipeline,
     inst: wgpu::RenderPipeline,
     land: [wgpu::RenderPipeline; 3],
     sky: wgpu::RenderPipeline,
@@ -652,6 +655,7 @@ impl Renderer {
             snow: solid(&surface, "vs_static", &v_static, "fs_snow", true),
             stuff: solid(&surface, "vs_static", &v_static, "fs_mat", false),
             skin: solid(&surface, "vs_bones", &v_skin, "fs_mat", true),
+            folk: solid(&surface, "vs_folk", &v_skin, "fs_folk", false),
             inst: solid(&surface, "vs_inst", &v_inst, "fs_snow", true),
             land: [
                 solid(&surface, "vs_land", &v_land, "fs_needle", false),
@@ -1025,6 +1029,27 @@ impl Renderer {
             );
         }
         id
+    }
+    /// New contents for a mesh that is drawn as [`Paint::Folk`]: places as for [`Self::refill`], and
+    /// a colour for each.
+    pub fn folk(&mut self, id: MeshId, v: &[f32], i: &[u32], colours: &[[f32; 3]]) {
+        self.refill(id, v, i);
+        let b: Vec<[f32; 5]> = colours.iter().map(|c| [0.0, c[0], c[1], c[2], 1.0]).collect();
+        let size = (b.len() * 20) as u64;
+        let Some(m) = &mut self.meshes[id.0] else {
+            return;
+        };
+        if m.skin.as_ref().is_none_or(|s| s.size() < size) {
+            m.skin = Some(self.dev.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("folk"),
+                size: size.max(20),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        if let Some(s) = m.skin.as_ref().filter(|_| size > 0) {
+            self.queue.write_buffer(s, 0, cast_slice(&b));
+        }
     }
     /// New contents for a mesh; its buffers are kept while they are large enough.
     pub fn refill(&mut self, id: MeshId, v: &[f32], i: &[u32]) {
@@ -1571,9 +1596,10 @@ impl Renderer {
             p.set_bind_group(0, &self.global_g[0], &[]);
             p.set_bind_group(1, &self.plain_g, &[]);
             // near things first, so the ground behind them is not shaded
-            for paint in [Paint::Skin, Paint::Stuff, Paint::Snow] {
+            for paint in [Paint::Skin, Paint::Folk, Paint::Stuff, Paint::Snow] {
                 p.set_pipeline(match paint {
                     Paint::Skin => &self.pipes.skin,
+                    Paint::Folk => &self.pipes.folk,
                     Paint::Stuff => &self.pipes.stuff,
                     Paint::Snow => &self.pipes.snow,
                 });
@@ -1719,7 +1745,7 @@ impl Renderer {
         }
         p.set_bind_group(2, &self.mat_g, &[mat]);
         p.set_vertex_buffer(0, m.v.slice(..));
-        if let Some(s) = m.skin.as_ref().filter(|_| d.paint == Paint::Skin) {
+        if let Some(s) = m.skin.as_ref().filter(|_| matches!(d.paint, Paint::Skin | Paint::Folk)) {
             p.set_vertex_buffer(1, s.slice(..));
         }
         p.set_index_buffer(m.i.slice(..), wgpu::IndexFormat::Uint32);

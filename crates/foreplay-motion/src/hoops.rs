@@ -21,6 +21,11 @@ use crate::limbs::{Aim, One, Sign, Trunk, ease};
 use crate::skeleton::{Globals, wrap_pi};
 use bevy_math::{Quat, Vec3};
 
+/// How far from the hips a ball is dribbled at most, and from where on it got
+/// away, in bodies of 1.75 m.
+const REACH: f32 = 0.64;
+const LOSES: f32 = 0.76;
+
 /// How hard a hand slows and pushes the ball in a dribble, m/s².
 const PUSH: f32 = 42.0;
 /// How fast the ball still rises when the hand meets it, m/s.
@@ -297,6 +302,8 @@ impl Hooper {
         // Where they are off to; the hips come after.
         let soon = m.velocity;
         let (at, velocity) = self.follow(dt, m);
+        // How far the legs are behind.
+        let ahead = (m.at - at).with_y(0.0);
         let m = Moving { at, velocity, ..m };
         let size = self.one.build.size;
         let yaw = Quat::from_rotation_y(m.yaw);
@@ -322,6 +329,8 @@ impl Hooper {
         let quick = (speed / 5.0).min(1.0);
         let top = (0.81 + 0.10 * quick) * size;
         let spot = Vec3::new(0.31 * s * size, 0.0, (0.32 + 0.15 * quick + 0.5 * (self.bow - 0.25).max(0.0)) * size) + self.crowd;
+        // However much the body crowds it: never so far out that the next bounce is lost.
+        let spot = spot.clamp_length_max(REACH * size);
         let floor = m.at.y;
         let over = |b: &Ball| b.at.y - floor - RADIUS;
 
@@ -403,7 +412,10 @@ impl Hooper {
                         let meets = (top - back * back / (2.0 * PUSH)) / (1.0 - GRAVITY / PUSH);
                         let rise = (back * back - 2.0 * GRAVITY * meets).max(0.0).sqrt();
                         let takes = (ground - down + back - rise) / GRAVITY;
-                        let there = m.at + m.velocity.lerp(soon, 0.5) * takes + self.gains * (0.35 * takes * takes) + yaw * Quat::from_rotation_y(0.8 * self.turning * takes) * spot;
+                        // Legs that set off a beat late go as fast as they are led by the time
+                        // it is back.
+                        let late = 2.0 * (ahead.dot(soon.normalize_or_zero()) - 0.2);
+                        let there = m.at + m.velocity.lerp(soon, 0.5 + 0.5 * late.clamp(0.0, 1.0)) * takes + self.gains * (0.35 * takes * takes) + yaw * Quat::from_rotation_y(0.8 * self.turning * takes) * spot;
                         let flat = (there - ball.at).with_y(0.0) / takes;
                         ball.velocity = flat.with_y(-down);
                         // It rolls over the floor as it bounces, so it goes on.
@@ -428,7 +440,7 @@ impl Hooper {
                 if rising && (v > 0.0 && over(ball) + v * v / (2.0 * PUSH) >= top || v <= 0.0 && t > 0.6 * takes) {
                     // One that got away has to be fetched.
                     let off = to_body(ball.at).with_y(0.0);
-                    if off.length() < 0.76 * size && off.z > 0.0 && off.distance(spot.with_y(0.0)) < 0.55 * size {
+                    if off.length() < LOSES * size && off.z > 0.0 && off.distance(spot.with_y(0.0)) < 0.55 * size {
                         self.phase = Phase::Push;
                     } else {
                         self.phase = Phase::Free;
@@ -946,8 +958,9 @@ impl Practice {
             self.velocity = Vec3::ZERO;
         }
         self.at += self.velocity * dt;
-        // A ball in a dribble has to come along.
-        self.face(here, watch, if me.dribbles() { 1.8 } else { 5.0 }, dt);
+        // A ball in a dribble has to come along, and one that is held does not go through
+        // whoever turns with it.
+        self.face(here, watch, if me.dribbles() { 1.8 } else if me.has_ball() { 3.0 } else { 5.0 }, dt);
         if want == Want::Shoot && !me.shooting() && self.velocity.length() > 0.3 { Want::Hold } else { want }
     }
 

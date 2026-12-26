@@ -1,0 +1,106 @@
+//! Signe, Kenji, Imani and Mateo in snow clothes, for the clearing of [`foreplay_snow::play`].
+//! `foreplay_motion::snowball` moves them, and this gives them their bodies, faces, hair and
+//! sewn clothes.
+use super::DynDraw;
+use super::gloves::Gloves;
+use super::people::{GamePerson, HAIR};
+use super::wardrobe::hung;
+use crate::mesh::{Vertex, mat};
+use bevy_math::{Mat4, Vec3};
+use foreplay_motion::duo::Build;
+use foreplay_motion::snowball::Playing;
+use foreplay_people::playing::Athlete;
+use foreplay_snow::play::folk::{Cast, Made, Surface};
+
+/// Who, in what, the colour of their gloves, and how many hairs: tight curls take ten times the
+/// points, and are drawn wider.
+const WHO: [(&str, &str, [f32; 3], usize); 4] = [
+    ("Signe", "snow pants (colour=0.181 0.014 0.831), ski jacket (colour=1.0 0.262 0.004), combat boots", [0.013, 0.610, 0.658], HAIR),
+    ("Kenji", "snow pants (colour=0.905 0.004 0.254), ski jacket (colour=0.013 0.610 0.658), combat boots", [0.956, 0.791, 0.013], HAIR),
+    ("Imani", "snow pants (colour=0.956 0.791 0.013), ski jacket (colour=0.905 0.004 0.254), combat boots", [0.007, 0.102, 0.956], 2_400),
+    ("Mateo", "snow pants (colour=0.007 0.102 0.956), ski jacket (colour=0.305 0.831 0.007), combat boots", [1.0, 0.262, 0.004], HAIR),
+];
+
+struct Friend {
+    one: GamePerson,
+    me: Athlete,
+    gloves: Gloves,
+    dye: Vec3,
+    /// Seconds they have been here, for the cloth.
+    t: f32,
+}
+
+impl Friend {
+    fn new(k: usize) -> Option<Self> {
+        let (name, wear, dye, hairs) = WHO[k];
+        let mut one = GamePerson::named_in(name, hairs, |o| *o = o.base_body())?;
+        let clothes = hung(wear, &format!("{name}-snow"), &one.fitting(), &|| true)?;
+        one.change_into(clothes);
+        Some(Self { me: Athlete::new(&one.person)?, gloves: Gloves::new(&one.person), dye: dye.into(), one, t: 0.0 })
+    }
+
+    fn draw(&mut self, now: &Playing, dt: f32) -> Option<Vec<Surface>> {
+        self.t += dt;
+        let pose = self.me.pose(&now.wading.body, now.wading.fingers);
+        let (at, turn) = self.me.skull();
+        self.one.let_hair_fall(turn);
+        let laid = self.one.lay(&pose, at, turn)?;
+        let mut out = vec![self.gloved(&laid.skin)];
+        out.extend(self.one.wears(laid, self.t, Mat4::IDENTITY).iter().map(surface));
+        Some(out)
+    }
+
+    fn gloved(&self, skin: &[[f32; 3]]) -> Surface {
+        let tris = self.one.person.triangles();
+        let (at, n) = self.gloves.on(skin, tris);
+        let mut s = Surface::new(at.len(), self.gloves.tris(tris).flatten().collect());
+        at.into_iter().zip(n).for_each(|(p, n)| s.point(p, n, self.dye, Made::Cloth));
+        s
+    }
+}
+
+/// The four of them; Mateo is the one who walks.
+pub struct Friends(Vec<Friend>);
+
+impl Friends {
+    /// Takes some seconds, and longer the first time, when their clothes are hung.
+    #[must_use]
+    pub fn new() -> Option<Self> {
+        (0..WHO.len()).map(Friend::new).collect::<Option<_>>().map(Self)
+    }
+}
+
+impl Cast for Friends {
+    fn build(&self, who: usize) -> Option<(Build, &'static str)> {
+        Some((self.0.get(who)?.me.build().clone(), WHO[who].0))
+    }
+    fn draw(&mut self, now: &[(usize, &Playing)], dt: f32) -> Vec<Vec<Surface>> {
+        std::thread::scope(|s| {
+            let all: Vec<_> = self.0.iter_mut().enumerate().filter_map(|(k, f)| now.iter().find(|n| n.0 == k).map(|n| (f, n.1))).map(|(f, now)| s.spawn(move || f.draw(now, dt).unwrap_or_default())).collect();
+            all.into_iter().map(|w| w.join().unwrap_or_default()).collect()
+        })
+    }
+}
+
+fn surface(d: &DynDraw) -> Surface {
+    let mut s = Surface::new(d.mesh.vertices.len(), d.mesh.indices.clone());
+    for v in &d.mesh.vertices {
+        let (colour, made) = looks(v);
+        s.point(d.model.transform_point3(v.pos.into()), d.model.transform_vector3(v.normal.into()), colour, made);
+    }
+    s
+}
+
+/// Colour and matter of a point of a person, as `play::skin` packs them.
+fn looks(v: &Vertex) -> (Vec3, Made) {
+    let own = Vec3::new(v.color[0], v.color[1], v.color[2]);
+    match v.mat {
+        mat::GLOSS_PAINT => (own, Made::Shiny),
+        mat::FABRIC => (own, Made::Cloth),
+        mat::PERSON_SKIN => {
+            let part = |w: f32, at: u32| ((w as u32 >> at) & 255) as f32 / 255.0;
+            (Vec3::new(part(v.aux, 0), part(v.aux, 8), part(v.aux, 16)).powf(2.0), Made::Skin)
+        }
+        _ => (own, Made::Hair),
+    }
+}

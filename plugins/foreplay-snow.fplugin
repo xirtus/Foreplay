@@ -2,18 +2,22 @@
   "id": "foreplay-snow",
   "name": "Snow you can dig, pack, throw and build with",
   "category": "physics",
-  "summary": "Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body.",
+  "summary": "Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body. A program can hand in finished people (play::folk::Cast): then Instinct moves the rivals of the snowball fight, and the walker seen from outside, through the same snow.",
   "status": "experimental",
   "crate": "foreplay-snow",
   "paths": [
     "crates/foreplay-snow",
-    "scripts/snow"
+    "scripts/snow",
+    "crates/foreplay-showcase/src/play/snow_cast.rs",
+    "crates/foreplay-showcase/src/bin/snowfight.rs"
   ],
   "entry": [
     "Snow",
     "Detail",
     "Play",
-    "cover::Cover"
+    "cover::Cover",
+    "play::folk::Cast",
+    "window::run"
   ],
   "used_by": [],
   "controls": {
@@ -24,7 +28,8 @@
     "B": "roll a big ball, set it, stack a snowman"
   },
   "depends": [
-    "avatar-locomotion"
+    "avatar-locomotion",
+    "learned-motion"
   ],
   "tags": [
     "sandbox",
@@ -36,5 +41,5 @@
     "crates/foreplay-snow/README.md"
   ],
   "repo": "",
-  "notes": "Run: cargo run --release -p foreplay-snow --features app --bin snowfield (--bench, --shots DIR, --watch DIST,DEG). scripts/snow/fetch_body.sh fetches Meta's MHR mean body (Apache-2.0, sha-pinned, never committed) for the walker's human shape. cover::Cover is the same snow over a whole mountain, kept only where somebody has been (skis, boots). A sand version is planned for sandcastles."
+  "notes": "Run: cargo run --release -p foreplay-snow --features app --bin snowfield (--bench, --shots DIR, --watch DIST,DEG, --film FROM,TO), or with finished people: cargo run --release -p foreplay-showcase --features snowfield --bin snowfight. scripts/snow/fetch_body.sh fetches Meta's MHR mean body (Apache-2.0, sha-pinned, never committed) for the walker's human shape. cover::Cover is the same snow over a whole mountain, kept only where somebody has been (skis, boots). A sand version is planned for sandcastles."
 }
