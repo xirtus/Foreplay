@@ -44,6 +44,9 @@ const BEFORE_THE_HEAD: f32 = 0.1;
 /// Named spawn points: `plaza` (town plaza), `surf_beach`, `harbor`,
 /// `lookout`, `falls` (plunge-pool shore), `lake`, `cave` (before its mouth).
 pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake", "cave"];
+/// On the glass floors under the sea: `tunnel` (in the tube, looking along it), `dome` (in the
+/// first dome, looking out to sea) and `hall` (in the round hall, looking down the tube).
+pub const SEA_SPAWNS: [&str; 3] = ["tunnel", "dome", "hall"];
 /// Beside one of the things in town that people use ([`super::stands`]).
 pub const THING_SPAWNS: [&str; 9] = ["bar", "fountain", "smoke", "court", "band", "soccer", "hacky", "hockey", "roller"];
 /// Spawns that only Trail Island has: `trail` (the start of its longest bike trail) and `mine`
@@ -75,6 +78,23 @@ pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
     // Any spot at all: `x,z,yaw`.
     if let [x, z, yaw] = name.split(',').filter_map(|n| n.trim().parse::<f32>().ok()).collect::<Vec<_>>()[..] {
         return Some((Vec3::new(x, lay.h(x, z), z), yaw));
+    }
+    if SEA_SPAWNS.contains(&name) {
+        use crate::sea_door::HUB_T;
+        let tn = &lay.tunnel;
+        let floor = tn.y - 2.2 * tn.radius / 3.4;
+        let (p, d) = match name {
+            // a little way round the ring from the hall, clear of the domes
+            "tunnel" => (tn.point(HUB_T + 0.3), tn.tangent(HUB_T + 0.3)),
+            // beside the middle
+            "hall" => (tn.point(HUB_T) - tn.tangent(HUB_T) * 2.0, tn.tangent(HUB_T)),
+            _ => {
+                let c = *tn.domes.first()?;
+                let out = flat(c - Vec3::new(tn.center.x, 0.0, tn.center.y)).normalize_or(Vec3::X);
+                (c - out * 2.0, out)
+            }
+        };
+        return Some((Vec3::new(p.x, floor, p.z), d.x.atan2(-d.z)));
     }
     let (p, look_at) = match name {
         "plaza" => {
@@ -2490,6 +2510,25 @@ mod tests {
             assert!(p.y > 0.0, "{name} spawn under the sea ({p})");
             assert!(yaw.is_finite());
             assert!((p.y - lay.h(p.x, p.z)).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn starts_under_the_sea_are_dry_and_on_the_glass() {
+        let s = scene();
+        let world = IslandWorld::new(&s.layout);
+        for name in SEA_SPAWNS {
+            let mut g = IslandGame::new(s.clone(), name);
+            let from = g.avatar.pos;
+            let near = s.layout.tunnel.domes.iter().map(|d| (*d - from).with_y(0.0).length()).fold(f32::MAX, f32::min);
+            assert_eq!(name == "dome", near < s.layout.tunnel.dome_radius, "{name}: {near} m from a dome");
+            assert!(!world.blocked(from, 0.33), "{name} starts in something");
+            let mut t = 0.0;
+            run(&mut g, 2.0, PlayInput { mv: Vec2::new(0.0, 1.0), ..Default::default() }, &mut t);
+            let to = g.avatar.pos;
+            assert!((to.y - from.y).abs() < 0.15, "{name}: from {from} to {to}");
+            assert!((to - from).length() > 1.5, "{name}: does not walk ({from} to {to})");
+            assert!(world.water_at(to + Vec3::Y * 0.9, t).is_none(), "{name} is wet");
         }
     }
 

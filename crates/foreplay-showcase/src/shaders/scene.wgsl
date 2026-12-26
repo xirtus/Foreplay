@@ -568,11 +568,21 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         albedo = mix(albedo, rock * 1.6, smoothstep(0.35, 0.7, slope));
         rough = 0.85;
         sand_w = (1.0 - smoothstep(0.35, 0.7, slope)) * (1.0 - weed);
+        // the sand of the beach goes on into the sea and only grows pale out there
+        let dry = smoothstep(-0.8, 0.15, p.y + (macro2 - 0.5) * 0.8 * smoothstep(0.35, -0.2, p.y)) * sand_w;
+        if (dry > 0.01) {
+            let sd = land_layer(0, 1, p, n, 1.2, gx, gy, 0.4);
+            albedo = mix(albedo, sd.alb * (0.92 + 0.16 * macro2) * vec3f(0.67, 0.652, 0.628), dry);
+            nn = normalize(mix(nn, normalize(n + sd.dn * 0.9 * (1.0 - smoothstep(30.0, 160.0, dist))), dry));
+            rough = mix(rough, 0.35, dry * smoothstep(-0.1, 0.2, p.y));
+        }
     } else {
         // land: textured lawn / forest litter / dirt / sand with macro tone,
         // height-blended transitions and detail normals that fade with distance
         let beach = (1.0 - smoothstep(1.4, 3.2, p.y + (macro2 - 0.5) * 0.8)) * (1.0 - smoothstep(0.25, 0.45, slope));
-        let wet = 1.0 - smoothstep(0.35, 0.9, p.y);
+        // damp sand: how far up the water has crept is never one level
+        let creep = (vnoise(xz * 0.22 + 5.0) - 0.5) * 0.34 + (vnoise(xz * 1.3) - 0.5) * 0.10;
+        let wet = 1.0 - smoothstep(0.30, 0.95, p.y + creep);
         var rocky = smoothstep(0.44, 0.66, slope + (macro2 - 0.5) * 0.15);
         // the tiered boulder cascade under the falls: its ledges are bare rock
         let cb = min(min(xz.x - CASCADE_BOX.x, CASCADE_BOX.z - xz.x), min(xz.y - CASCADE_BOX.y, CASCADE_BOX.w - xz.y));
@@ -661,7 +671,10 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         ao = mix(1.0, mix(0.55, 1.0, gm.h), nscale * 0.8 + 0.2);
         rough = mix(0.97, gm.rough, 0.3);
         spec = mix(0.25, 0.5, bb);
-        if (wet * bb > 0.3) { rough = mix(rough, 0.3, wet); spec = 0.6; }
+        // damp sand is dark and dull; only where water stands between the grains does it shine
+        let soaked = smoothstep(0.72, 1.0, wet) * bb;
+        rough = mix(rough, 0.35, soaked);
+        spec = mix(spec, 0.6, soaked);
         // a sward is a volume of blades, not a sheet: bend the shading normal
         // toward the viewer and the sky (kills the grazing Fresnel sheen of a
         // smooth surface; blades on a shaded bank still see the sky dome)

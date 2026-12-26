@@ -190,6 +190,10 @@ struct Hit {
 /// Matsynth's snow at a place on a triangle, with the way out of it. `c` as [`Stuff::Snow`] says.
 fn snow(p: Vec3, n: Vec3, c: Vec3, groomed: f32, px: f32) -> matsynth::snow::At {
     let rho = 1000.0 * c.x;
+    // Where it thins out it ends in patches of its own, on a wall as on flat ground, and not where a map of its
+    // height as seen from above would end it: that leaves streaks down every wall.
+    let ends = 0.05 + 0.10 * noise(p * 2.3) + 0.05 * noise(p * 9.0) + 0.02 * noise(p * 43.0);
+    let thick = if c.z < 0.4 { ((c.z - ends) * 3.0).clamp(-0.1, 0.4) } else { c.z };
     matsynth::snow::At {
         p: p.into(),
         n: n.into(),
@@ -198,7 +202,7 @@ fn snow(p: Vec3, n: Vec3, c: Vec3, groomed: f32, px: f32) -> matsynth::snow::At 
         grain: 0.0001 + 0.0002 * (rho / 450.0).min(2.0),
         broken: c.y.clamp(0.0, 1.0),
         groomed: groomed * (1.0 - c.y).clamp(0.0, 1.0),
-        thick: c.z.max(0.0),
+        thick,
         under: (Vec3::new(0.15, 0.135, 0.125) * (0.45 + 0.55 * noise(p * 1.3) + 0.45 * noise(p * 6.0) + 0.30 * noise(p * 31.0))).into(),
         ..matsynth::snow::At::powder()
     }

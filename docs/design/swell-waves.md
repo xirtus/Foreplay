@@ -47,4 +47,15 @@ held the board looks for a line low on the face, and a launch is steered to come
 
 - Frame times on a real graphics card: everything here was drawn by a processor.
 - More reefs (approach 9): slab, point, beach.
-- The open sea here is its own; joining Neptune's sea behind the reef is the next big step.
+- The open sea of Swell itself is still its own.
+
+## Laid on Neptune's sea
+
+Fernbank's surf beach has this wave (`foreplay-showcase/src/breaker.rs`, `shaders/breaker.wgsl`). The surf
+set of `foreplay-gameplay` says where each crest is and how high; the table gives its cross-section there, as
+old as its distance past the break line makes it. The sheet is a mesh of its own; the height field under it is
+let down 3 m, and at its edges the sheet lies on the sea and looks like it. The processor has the same wave:
+
+- `SeaSurface::sample` and `height_fast` return the lowest skin, the floor of the tube. The wall counts as no
+  steeper than 1.4, because a float would otherwise be thrown up 1.8 m in one step (now at most 0.23 m).
+- `SeaSurface::eye` keeps the wave's skin out of the lens, and says how much water is over an eye inside the wave.
