@@ -18,8 +18,8 @@
     "hands",
     "drone",
     "rotor",
-    "finds::find",
-    "laundry::wash"
+    "find",
+    "wash"
   ],
   "used_by": [
     "crates/foreplay-showcase"
