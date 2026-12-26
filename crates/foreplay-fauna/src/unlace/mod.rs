@@ -658,6 +658,13 @@ const SMALL: Build = Build { name: "small intestine", bands: 0, pouch: [0.0, 0.0
 const CAECUM: Build = Build { name: "caecum", bands: 4, pouch: [1.05, 0.17], colour: vec3(0.45, 0.235, 0.19), full: vec3(0.27, 0.185, 0.130) };
 const GREAT: Build = Build { name: "great colon", bands: 4, pouch: [1.0, 0.16], colour: vec3(0.48, 0.240, 0.195), full: vec3(0.29, 0.195, 0.135) };
 const LAST: Build = Build { name: "small colon", bands: 2, pouch: [2.0, 0.26], colour: vec3(0.44, 0.27, 0.21), full: vec3(0.20, 0.16, 0.10) };
+const BLIND: Build = Build { name: "caecum", bands: 0, pouch: [0.0, 0.0], colour: vec3(0.42, 0.235, 0.185), full: vec3(0.23, 0.185, 0.120) };
+const COILED: Build = Build { name: "coiled colon", bands: 0, pouch: [0.0, 0.0], colour: vec3(0.40, 0.215, 0.170), full: vec3(0.21, 0.165, 0.105) };
+
+/// The same for a deer, without its four stomachs: small gut, caecum, colon.
+/// No measurement that is free to read was found, so these are guesses, as are
+/// the lengths of 15 and 7 m in a doe.
+const DEER_HOLDS: [f32; 3] = [36.0, 9.0, 13.0];
 
 /// What the guts of a horse hold, in litres to the thousand kilograms of
 /// animal. Together with the stomach they make up the 174 that plains zebras
@@ -667,6 +674,11 @@ const LAST: Build = Build { name: "small colon", bands: 2, pouch: [2.0, 0.26], c
 const HOLDS: [f32; 4] = [32.0, 30.0, 80.0, 13.0];
 
 impl Cut<'_> {
+    /// Whether it chews the cud, with a colon wound up flat.
+    fn cud(&self) -> bool {
+        self.hollow.gut_ways().iter().any(|w| w.0 == "coiled colon")
+    }
+
     fn ropes(&self) -> Vec<Rope> {
         let ways = self.hollow.gut_ways();
         let mut all = Vec::new();
@@ -678,6 +690,15 @@ impl Cut<'_> {
             // Every part as wide as the others leave it: the great colon is
             // narrow at its hindmost bend, and widest at its end.
             match name {
+                "caecum" if self.cud() => all.push(Rope::new(BLIND, &way, |t| 0.7 + 0.5 * smooth(0.1, 0.5, t), DEER_HOLDS[1] * self.plan.mass * 1e-3 * left)),
+                "coiled colon" => {
+                    let way = winding(&way, 7.6 * self.plan.hip, 0.022, self.plan.seed + 5);
+                    all.push(Rope::new(COILED, &way, |t| 1.15 - 0.4 * t, DEER_HOLDS[2] * self.plan.mass * 1e-3 * left));
+                }
+                "small intestine" if self.cud() => {
+                    let way = winding(&way, 16.0 * self.plan.hip, 0.034, self.plan.seed + 6);
+                    all.push(Rope::new(SMALL, &way, |_| 1.0, DEER_HOLDS[0] * self.plan.mass * 1e-3 * left));
+                }
                 "caecum" => all.push(Rope::new(CAECUM, &way, |t| 1.0 - 0.75 * smooth(0.55, 1.0, t), litres(1))),
                 "great colon" => all.push(Rope::new(GREAT, &way, |t| 1.0 - 0.5 * smooth(0.40, 0.52, t) + 0.10 * smooth(0.6, 0.7, t) + 0.75 * smooth(0.72, 0.92, t), litres(2))),
                 "small colon" => {
@@ -787,12 +808,13 @@ impl Plan {
             layers.push(l);
         }
         // Organs that are still there.
+        let roped = plan.equine() || cut.cud();
         let innards = plan.innards((2.0 * cell).max(0.005));
         let mut balls: Vec<(Vec3, f32)> = Vec::new();
         let soft = |t: Tissue| matches!(t, Tissue::Gut | Tissue::Colon);
         let mut organs = Layer { stuff: Stuff::Organ, points: Vec::new(), faces: Vec::new() };
         for o in &innards.organs {
-            if plan.equine() && soft(o.tissue) || how.gone.contains(&o.name) || matches!(o.tissue, Tissue::Brain | Tissue::Tongue | Tissue::Nerve) || ["arm", "thigh", "leg", "carotid", "jugular"].iter().any(|w| o.name.contains(w)) {
+            if roped && soft(o.tissue) || how.gone.contains(&o.name) || matches!(o.tissue, Tissue::Brain | Tissue::Tongue | Tissue::Nerve) || ["arm", "thigh", "leg", "carotid", "jugular"].iter().any(|w| o.name.contains(w)) {
                 continue;
             }
             let mut new: HashMap<u32, u32> = HashMap::new();
@@ -819,7 +841,7 @@ impl Plan {
         if !empty {
             layers.push(organs);
         }
-        if plan.equine() && !empty {
+        if roped && !empty {
             let mut ropes = cut.ropes();
             let wall = |p: Vec3| {
                 // Behind the diaphragm; and free where the wall was eaten.
@@ -846,16 +868,23 @@ impl Plan {
             // How they hang together: the small gut comes from the stomach and
             // ends in the caecum, the great colon starts there, the small one
             // follows and leaves through the pelvis.
-            let of = |name: &str| ropes.iter().position(|r| r.build.name == name).expect("a horse has it");
-            let [small, blind, great, last] = ["small intestine", "caecum", "great colon", "small colon"].map(of);
-            let mut ties = vec![((small, 0.0), None), ((small, 1.0), Some((blind, 0.06))), ((great, 0.0), Some((blind, 0.0))), ((last, 0.0), Some((great, 1.0))), ((last, 1.0), None)];
-            // The great colon is one long loop: a short sheet binds its lower
-            // half to its upper one all the way to the bend in the middle.
-            ties.extend((1..10).map(|i| 0.04 * i as f32).map(|d| ((great, 0.51 - d), Some((great, 0.51 + d)))));
+            let of = |name: &str| ropes.iter().position(|r| r.build.name == name).expect("its gut has all its parts");
+            let [small, blind] = ["small intestine", "caecum"].map(of);
+            let mut ties = vec![((small, 0.0), None), ((small, 1.0), Some((blind, 0.06)))];
+            if plan.equine() {
+                let [great, last] = ["great colon", "small colon"].map(of);
+                ties.extend([((great, 0.0), Some((blind, 0.0))), ((last, 0.0), Some((great, 1.0))), ((last, 1.0), None)]);
+                // The great colon is one long loop: a short sheet binds its lower
+                // half to its upper one all the way to the bend in the middle.
+                ties.extend((1..10).map(|i| 0.04 * i as f32).map(|d| ((great, 0.51 - d), Some((great, 0.51 + d)))));
+            } else {
+                let coiled = of("coiled colon");
+                ties.extend([((coiled, 0.0), Some((blind, 0.0))), ((coiled, 1.0), None)]);
+            }
             ropes.iter_mut().for_each(|r| r.slack = smooth(0.2, 0.4, how.age));
             gut::settle(&mut ropes, &round, &ties, 700);
             layers.extend(gut::skins(&ropes, &round, 1.1 * cell, plan.seed + 110));
-            for r in ropes.iter().filter(|r| r.build.bands == 0) {
+            for r in ropes.iter().filter(|r| ["small intestine", "small colon"].contains(&r.build.name)) {
                 layers.push(gut::veil(r, &round, plan.seed + 120));
             }
         }

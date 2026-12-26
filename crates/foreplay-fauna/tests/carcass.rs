@@ -130,3 +130,22 @@ fn an_old_one_is_bones_and_leather() {
         / bone.points.len() as f32;
     assert!(redness < 2.5, "{redness}");
 }
+
+#[test]
+fn the_guts_of_a_deer_fall_out_and_lie_down() {
+    let plan = Plan::deer(3);
+    let how = Opening {
+        gone: vec!["liver", "heart"],
+        ..opening(0.0)
+    };
+    // It lies on its right side.
+    let ground = -0.16 * plan.hip;
+    let c = plan.unlaced(&how, &|p: Vec3| p.x - ground);
+    let guts: Vec<&Layer> = c.layers.iter().filter(|l| l.stuff == Stuff::Gut).collect();
+    assert_eq!(guts.len(), 3, "small gut, caecum and colon");
+    for p in guts.iter().flat_map(|l| &l.points) {
+        assert!(p.pos.is_finite());
+        assert!(p.pos.x > ground - 0.02, "{} is in the ground", p.pos);
+        assert!(p.pos.x < 0.45 * plan.hip, "{} hangs in the air", p.pos);
+    }
+}

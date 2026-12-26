@@ -1042,17 +1042,12 @@ impl Combat {
 
     /// The raiders who are near `eye`, as people. Call before [`Self::draws`],
     /// which draws the rest.
-    pub fn draw_people(&mut self, eye: Vec3, world: &dyn WorldQuery, t: f32) -> Vec<DynDraw> {
-        let mut out = Vec::new();
+    pub fn draw_people(&mut self, eye: Vec3, world: &(dyn WorldQuery + Sync), t: f32) -> Vec<DynDraw> {
         self.raiders.poll(std::env::var_os("FP_WAIT_MODELS").is_some());
         self.raiders.next_frame();
-        self.as_people = (0..self.enemies.len())
-            .map(|i| {
-                let e = &mut self.enemies[i];
-                e.kind == EnemyKind::Raider && (e.alive() || e.dead_time < 40.0) && self.raiders.draw(i, e, eye, world, t, &mut out)
-            })
-            .collect();
-        out
+        let all = self.raiders.draw_all(&mut self.enemies, eye, world, t);
+        self.as_people = all.iter().map(Option::is_some).collect();
+        all.into_iter().flatten().flatten().collect()
     }
 
     /// Everything combat draws this frame: hostiles, the range, effects and
