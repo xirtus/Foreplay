@@ -7,6 +7,7 @@
 
 pub mod cascade;
 pub mod cave;
+mod cull;
 pub mod cliff;
 pub mod falls_fx;
 pub mod gpu_skin;

@@ -379,6 +379,39 @@ mod tests {
         assert!(s.sample_rate() >= 8000);
     }
 
+    /// Passing over whole neighbourhoods changes the work, not the picture. Prints the time it takes
+    /// both ways. `FP_AT` names another place, `FP_SHOTS=dir` keeps the pictures.
+    /// `cargo test -p foreplay-showcase --release neighbourhoods_out -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "builds the island and needs a Vulkan adapter"]
+    fn neighbourhoods_out_of_sight_are_passed_over() {
+        // SAFETY: run alone, before the session starts its threads.
+        unsafe { std::env::set_var("FP_SHADOW_EVERY", "1") };
+        let at = std::env::var("FP_AT").unwrap_or("harbor".into());
+        let args: Vec<String> = ["--spawn", &at, "--width", "320", "--height", "180", "--fixed-res"].iter().map(|s| s.to_string()).collect();
+        let mut s = HostSession::new(&args).expect("session");
+        for _ in 0..3 {
+            s.frame(1.0 / 60.0);
+        }
+        let mut seen = Vec::new();
+        for hoods in ["0", "1", "0", "1"] {
+            // SAFETY: the renderer reads it on this thread.
+            unsafe { std::env::set_var("FP_HOODS", hoods) };
+            let mut culls = Vec::new();
+            for _ in 0..5 {
+                s.frame(0.0);
+                culls.push(s.renderer.last_encode_ms.0[1]);
+            }
+            culls.sort_by(f32::total_cmp);
+            println!("{at} FP_HOODS={hoods}: {:.2} ms, {:?} things", culls[2], s.renderer.last_instances);
+            if let Some(d) = std::env::var_os("FP_SHOTS") {
+                s.frame(0.0).save(Path::new(&d).join(format!("hoods-{at}-{}.png", seen.len()))).expect("save");
+            }
+            seen.push(s.renderer.last_instances);
+        }
+        assert!(seen[0].iter().all(|n| *n > 0) && seen.iter().all(|n| *n == seen[0]), "{at}: other things are drawn: {seen:?}");
+    }
+
     /// The GPU draws while the CPU prepares the next frame: after a long pause the frame before is
     /// done and nothing waits. `cargo test -p foreplay-showcase --release after_a_pause -- --ignored --nocapture`.
     #[test]
