@@ -61,7 +61,7 @@ pub(crate) fn lift(plan: &Plan, skin: &[Vertex]) -> Option<Vec<f32>> {
         "boar" => (crate::swine::ridges(true), 1.0),
         "buffalo" => (crate::buffalo::ridges(false), 0.62),
         "bison" => (crate::buffalo::ridges(true), 0.95),
-        _ => return None,
+        name => (crate::lion_body::Bare::ridges(name, plan.skin.size)?, 1.0),
     };
     Some(crate::flesh::each(skin.len(), |i| {
         let v = &skin[i];
