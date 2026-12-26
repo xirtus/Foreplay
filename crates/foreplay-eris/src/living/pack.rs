@@ -1052,6 +1052,23 @@ impl World {
         held.extend(self.circles.iter().map(|c| c.because));
         held.extend(self.mayors.iter().flatten().map(|m| m.elected));
         held.extend(self.markets.iter().map(|m| m.dear));
+        // What lies about or sticks to somebody may still poison a cat, and its owner will
+        // want to know who spilled it: the trail stays as far as `mourn_pet` follows it.
+        let mut trail: HashSet<EventId> = HashSet::new();
+        let smears = self.beings.iter().flat_map(|b| b.on.iter().chain(&b.dose));
+        let lying = self.lying.values().flatten().map(|p| p.event);
+        for mut at in smears.map(|s| s.event).chain(lying) {
+            for _ in 0..7 {
+                if at == 0 || !trail.insert(at) {
+                    break;
+                }
+                let e = self.book.events[at as usize];
+                if self.is_person(e.who) {
+                    break;
+                }
+                at = e.cause;
+            }
+        }
         let from = self.now.saturating_sub(days * DAY);
         let year = self.now.saturating_sub(YEAR * DAY);
         let season = self.now.saturating_sub(YEAR / 4 * DAY);
@@ -1060,7 +1077,7 @@ impl World {
             let matters = weight >= 5.0 || weight >= 4.0 && e.when >= year;
             // Small things stay for a while with those who remember them.
             let dear = held.contains(&id) && (weight >= 3.0 || e.when >= season);
-            e.when >= from || matters || dear
+            e.when >= from || matters || dear || trail.contains(&id)
         });
     }
 
