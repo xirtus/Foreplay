@@ -136,7 +136,7 @@ impl Folds {
 }
 
 /// An animal with its coat, which moves with its bones.
-struct Worn {
+pub struct Worn {
     body: Body,
     folds: Folds,
     tris: Vec<Tri>,
@@ -144,10 +144,12 @@ struct Worn {
     on: Vec<u32>,
     was: Vec<(Vec3, Mat3)>,
     head: (Quat, Vec3),
+    /// How bloody each corner gets when it eats.
+    wet: Vec<[f32; 3]>,
 }
 
 impl Worn {
-    fn new(plan: &Plan, poses: &[&Pose], hairs: usize, rng: &mut Rng) -> Self {
+    pub fn new(plan: &Plan, poses: &[&Pose], hairs: usize, rng: &mut Rng) -> Self {
         let body = plan.grow_traced(0.005);
         let folds = Folds::new(&body, &poses.iter().map(|p| body.posed(p)).collect::<Vec<_>>());
         // It stands with open jaws: no two places of its skin touch.
@@ -158,7 +160,7 @@ impl Worn {
         }
         let pose = a.pose();
         let mut tris = Beast::coated(plan, &body, &pose, hairs, rng).0;
-        scene::bloodied(&mut tris, &a);
+        let wet = scene::soaked(&tris, &a);
         let posed = body.posed(&pose);
         const CELL: f32 = 0.02;
         let at = |p: Vec3| (p / CELL).floor().as_ivec3();
@@ -185,10 +187,11 @@ impl Worn {
                 .collect();
             hands.into_iter().flat_map(|h| h.join().expect("a thread stopped")).collect()
         });
-        Self { body, folds, tris, on, was: posed.into_iter().map(frame).collect(), head: pose.joints[bone::HEAD] }
+        Self { body, folds, tris, on, was: posed.into_iter().map(frame).collect(), head: pose.joints[bone::HEAD], wet }
     }
 
-    fn at(&self, pose: &Pose) -> Vec<Tri> {
+    /// In this pose, after so much of its meal, 0 to 1.
+    pub fn at(&self, pose: &Pose, meal: f32) -> Vec<Tri> {
         let mut posed = self.body.posed(pose);
         self.folds.lay(&mut posed);
         let now: Vec<(Vec3, Mat3)> = posed.iter().copied().map(frame).collect();
@@ -197,6 +200,11 @@ impl Worn {
         let skin = self.body.indices.len() / 3;
         let one = |k: usize| {
             let mut t = self.tris[k];
+            for (c, wet) in t.c.iter_mut().zip(self.wet[k]) {
+                if wet > 0.0 {
+                    c.colour = scene::stained(c.colour, smooth(1.0 - meal, 1.45 - meal, wet) * wet.min(0.95));
+                }
+            }
             if k < skin && t.c[0].p != t.c[1].p {
                 for (c, &i) in t.c.iter_mut().zip(&self.body.indices[3 * k..]) {
                     (c.p, c.n) = (posed[i as usize].0, posed[i as usize].1);
@@ -253,6 +261,26 @@ fn pulled(c: &mut Corner, held: Vec3, pull: Vec3) {
     // Tight skin rises to a peak, like a tent.
     c.p += pull * t * t;
     c.n = (c.n - slope * pull.dot(c.n) / (1.0 + pull.dot(slope)).max(0.15)).normalize_or(c.n);
+}
+
+/// Marks where these and their shadows are in a picture.
+pub fn touched(moved: &mut [bool], tris: &[Tri], lens: &Lens, (w, h): (usize, usize), sun: Vec3) {
+    let (ahead, right, up) = lens.axes();
+    for t in tris.iter().filter(|t| t.kind != crate::eye::SIGHT).step_by(7) {
+        let p = t.c[0].p;
+        // Itself, and where its shadow falls.
+        for (q, wide) in [(p, 5), (p - sun * (p.y / sun.y), 9)] {
+            let v = q - lens.eye;
+            let deep = v.dot(ahead).max(0.01) * lens.view;
+            let x = (v.dot(right) / deep * h as f32 + 0.5 * w as f32) as isize;
+            let y = (0.5 * h as f32 - v.dot(up) / deep * h as f32) as isize;
+            for y in (y - wide).max(0)..(y + wide).min(h as isize) {
+                for x in (x - wide).max(0)..(x + wide).min(w as isize) {
+                    moved[y as usize * w + x as usize] = true;
+                }
+            }
+        }
+    }
 }
 
 impl Film {
@@ -343,7 +371,7 @@ impl Film {
             }
         }
         flap.extend(piece);
-        let [a, b] = [0, 1].map(|k| self.cats[k].at(&s.poses[k]));
+        let [a, b] = [0, 1].map(|k| self.cats[k].at(&s.poses[k], 1.0));
         // Halves, so that every hand has one to sort.
         let cut = |mut v: Vec<Tri>| {
             let hind = v.split_off(v.len() / 2);
@@ -361,25 +389,10 @@ impl Film {
         let asked: Vec<usize> = std::env::var("SHOTS").ok().map(|s| s.split(',').map(|v| v.parse().expect("a number")).collect()).unwrap_or(vec![0, self.shots.len(), 1]);
         // Where nothing moves in the whole film, all pictures share one, drawn
         // with more light.
-        let (ahead, right, up) = lens.axes();
         let (w, h) = size;
         let mut moved = vec![false; w * h];
         for i in (0..self.shots.len()).step_by(3) {
-            for t in self.parts(i).iter().flatten().filter(|t| t.kind != crate::eye::SIGHT).step_by(7) {
-                let p = t.c[0].p;
-                // Itself, and where its shadow falls.
-                for (q, wide) in [(p, 5), (p - scene.sun * (p.y / scene.sun.y), 9)] {
-                    let v = q - lens.eye;
-                    let deep = v.dot(ahead).max(0.01) * lens.view;
-                    let x = (v.dot(right) / deep * h as f32 + 0.5 * w as f32) as isize;
-                    let y = (0.5 * h as f32 - v.dot(up) / deep * h as f32) as isize;
-                    for y in (y - wide).max(0)..(y + wide).min(h as isize) {
-                        for x in (x - wide).max(0)..(x + wide).min(w as isize) {
-                            moved[y as usize * w + x as usize] = true;
-                        }
-                    }
-                }
-            }
+            self.parts(i).iter().for_each(|p| touched(&mut moved, p, lens, size, scene.sun));
         }
         println!("{:.0} % of the picture moves", 100.0 * moved.iter().filter(|m| **m).count() as f32 / moved.len() as f32);
         if asked[1] - asked[0] > 1 {

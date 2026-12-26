@@ -1024,7 +1024,7 @@ impl Life {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cormorant, eagle, frigatebird, griffon, gull, pelican, tern, vulture};
+    use crate::{cormorant, eagle, fowl, frigatebird, griffon, gull, pelican, tern, vulture};
 
     const ALL: [&Kind; 8] = [
         &gull::WESTERN,
@@ -1049,7 +1049,7 @@ mod tests {
 
     #[test]
     fn they_walk_without_sliding_and_get_there() {
-        for kind in ALL {
+        for kind in ALL.into_iter().chain([&fowl::COCK]) {
             let mut bird = Perch::new(kind, Vec3::ZERO, 1.0, 0.0);
             let goal = vec3(0.0, 0.0, 3.0);
             bird.goal = Some(goal);
@@ -1075,7 +1075,7 @@ mod tests {
 
     #[test]
     fn they_pick_from_the_ground() {
-        for kind in ALL {
+        for kind in ALL.into_iter().chain([&fowl::COCK]) {
             let mut bird = Perch::new(kind, vec3(1.0, 2.0, 3.0), 0.4, 0.0);
             bird.pick(2);
             let mut lowest = f32::MAX;

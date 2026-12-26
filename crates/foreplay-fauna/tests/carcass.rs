@@ -17,6 +17,7 @@ fn opening(age: f32) -> Opening {
         down: Vec3::NEG_X,
         scraps: 0.012,
         ribs: 0.0,
+        just: false,
         age,
         cell: 0.014,
     }
@@ -178,4 +179,15 @@ fn the_colon_of_a_zebra_does_not_stand_up() {
     {
         assert!(p.pos.x < 0.45 * hip, "{} stands in the air", p.pos);
     }
+}
+
+#[test]
+fn guts_wait_inside_when_it_is_opened_only_now() {
+    let plan = Plan::zebra(5);
+    let how = Opening { just: true, ..opening(0.0) };
+    let c = plan.unlaced(&how, &|p| p.x + 0.4);
+    let guts: Vec<Vec3> = c.layers.iter().filter(|l| matches!(l.stuff, Stuff::Gut | Stuff::Colon)).flat_map(|l| &l.points).map(|p| p.pos).collect();
+    assert!(guts.len() > 1000);
+    let out = guts.iter().filter(|p| plan.outside(**p) > 0.0).count();
+    assert!(out * 100 < guts.len(), "{out} of {} points hang out of it", guts.len());
 }
