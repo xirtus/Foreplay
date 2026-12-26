@@ -1366,8 +1366,8 @@ impl Skin {
         if q.z > 0.16 || p.on == bone::NECK || p.on == bone::NAPE {
             // Breast and neck: tan all round, white down the front.
             let fore = smooth(0.16, 0.28, q.z);
-            let high = 0.6 * smooth(0.52, 0.64, q.y - 0.55 * (q.z - 0.25).max(0.0));
-            c = c.lerp(tan.lerp(back, 0.28 * high), fore);
+            let high = smooth(0.46, 0.64, q.y - 0.55 * (q.z - 0.25).max(0.0));
+            c = c.lerp(tan.lerp(back, 0.70 * high), fore);
             let under = smooth(0.036, 0.012, q.x.abs() + 1.2 * edge) * smooth(0.25, -0.15, p.n.y - 0.75 * p.n.z.max(0.0));
             blend(&mut c, white, under * fore * smooth(0.0, 0.2, p.n.z - p.n.y + 0.2));
         }
@@ -1376,8 +1376,9 @@ impl Skin {
             blend(&mut c, white, smooth(0.003, -0.003, above));
             let band = smooth(thick + 0.003, thick - 0.003, above.abs()) * smooth(0.196, 0.182, q.z + edge) * smooth(-0.228, -0.214, q.z + 2.0 * edge);
             // The thigh behind the band is tan down to the white of its front edge.
-            let thigh = smooth(-0.205, -0.225, q.z + 2.0 * edge) * smooth(0.0, 0.03, q.x.abs() - 0.034);
-            blend(&mut c, tan.lerp(back, 0.35), thigh * smooth(0.30, 0.36, q.y));
+            let front = -0.215 + 0.60 * (0.52 - q.y).clamp(0.0, 0.13);
+            let thigh = smooth(front + 0.010, front - 0.010, q.z + 2.0 * edge) * smooth(0.0, 0.03, q.x.abs() - 0.034);
+            blend(&mut c, tan.lerp(back, 0.35 + 0.65 * smooth(0.55, 0.65, q.y + 0.010 * p.w)), thigh * smooth(0.30, 0.36, q.y));
             blend(&mut c, black, band);
         } else if q.y < 0.40 && !limb {
             blend(&mut c, white, smooth(0.395, 0.385, q.y + edge));
