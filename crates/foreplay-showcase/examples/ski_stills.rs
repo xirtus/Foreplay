@@ -1489,6 +1489,14 @@ fn flying(s: &mut Set, run: &Run, near: Vec3, eye: Vec3) {
     let near = near.with_y(near.y.max(run.slope.column(near.x, near.z).top() + 0.8));
     let mut haze = Haze::new(near - v(n[0] as f32, 36.0, n[2] as f32) * v(0.5, 1.0, 0.62) * CELL, CELL, n);
     let (mut at, mut n, mut c, mut tris) = (vec![], vec![], vec![], vec![]);
+    // Evenly all through a ball.
+    let around: Vec<Vec3> = (0..16)
+        .map(|k| {
+            let (up, round) = (1.0 - (2.0 * k as f32 + 1.0) / 16.0, k as f32 * 2.399_963);
+            let flat = (1.0 - up * up).sqrt();
+            v(flat * round.cos(), up, flat * round.sin()) * ((k * 7 % 16) as f32 / 16.0 + 0.03).cbrt()
+        })
+        .collect();
     // Snow that broke off snow: knobs on knobs, never a cube. A picture's point is about a thousandth.
     let mut knob = |mid: Vec3, turn: Quat, size: f32, thick: f32, e: f32| {
         let b = at.len() as u32;
@@ -1514,7 +1522,13 @@ fn flying(s: &mut Set, run: &Run, near: Vec3, eye: Vec3) {
     }
     for (i, q) in run.spray.clumps.iter().enumerate() {
         if q.size < DUST {
-            haze.put(q.at, q.shadow());
+            // A puff that has slowed down has spread: as wide as a hand at first, as an arm in the end.
+            let wide = 0.20 * (1.0 - q.velocity.length() / 2.5).clamp(0.0, 1.0);
+            if wide < 0.02 {
+                haze.put(q.at, q.shadow());
+            } else {
+                around.iter().for_each(|o| haze.put(q.at + *o * wide, q.shadow() / around.len() as f32));
+            }
             continue;
         }
         // A puff of crumbs is as many crumbs as it weighs, near each other.
