@@ -207,12 +207,17 @@ impl Beast {
             Some(mut s) => s.posed(&grown, &pose, walker.standing(), 1.0 / 120.0),
             None => grown.posed(&pose),
         };
-        let (mut tris, eye) = Self::covered(plan, &grown, &pose, &posed, hairs, rng);
+        let (mut tris, eye) = Self::covered(plan, &grown, &pose, &posed, (hairs, near.is_nan()), rng);
         let ahead = pose.joints[bone::HEAD].0 * (plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head);
         let (turn, start) = pose.joints[bone::HEAD];
         let nose = plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head;
         let head = start + turn * nose * 0.45;
         let body = pose.joints[bone::LOIN].1;
+        let paw = {
+            let on = |i: &usize| usize::from(grown.vertices[*i].bones[0]) == plan.legs[0].foot;
+            let all: Vec<Vec3> = (0..posed.len()).filter(on).map(|i| posed[i].0).collect();
+            all.iter().sum::<Vec3>() / all.len().max(1) as f32
+        };
         let fine = fine_of(plan);
         if farm && !savanna(plan.name) {
             let from = if near > -5.0 { 700_000 } else { 1_600_000 };
@@ -234,6 +239,7 @@ impl Beast {
             tris,
             head,
             body,
+            paw,
             eye,
             ahead: ahead.normalize(),
             mane: plan.has_mask(),
@@ -250,6 +256,7 @@ impl Beast {
             tris: Vec::new(),
             head: Vec3::ZERO,
             body: Vec3::ZERO,
+            paw: Vec3::ZERO,
             eye: Vec3::ZERO,
             ahead: Vec3::Z,
             mane: plan.has_mask(),
@@ -263,11 +270,12 @@ impl Beast {
     /// Its skin in this pose with every hair of its coat and its eyes, and
     /// where the left eye is.
     pub fn coated(plan: &Plan, grown: &Body, pose: &Pose, hairs: usize, rng: &mut Rng) -> (Vec<Tri>, Vec3) {
-        Self::covered(plan, grown, pose, &grown.posed(pose), hairs, rng)
+        Self::covered(plan, grown, pose, &grown.posed(pose), (hairs, false), rng)
     }
 
-    /// The same, where its skin has been moved to these places.
-    fn covered(plan: &Plan, grown: &Body, pose: &Pose, posed: &[(Vec3, Vec3, Vec3)], hairs: usize, rng: &mut Rng) -> (Vec<Tri>, Vec3) {
+    /// The same, where its skin has been moved to these places; `bald` leaves
+    /// the head without hair.
+    fn covered(plan: &Plan, grown: &Body, pose: &Pose, posed: &[(Vec3, Vec3, Vec3)], (hairs, bald): (usize, bool), rng: &mut Rng) -> (Vec<Tri>, Vec3) {
         let farm = grazes(plan.name);
         let sparse = plan.skin.sparse();
         let shade = if sparse {
@@ -341,19 +349,6 @@ impl Beast {
                 |p| p,
             );
         }
-<<<<<<< HEAD
-=======
-        let (turn, start) = pose.joints[bone::HEAD];
-        let nose = plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head;
-        let head = start + turn * nose * 0.45;
-        let body = pose.joints[bone::LOIN].1;
-        let paw = {
-            let on = |i: &usize| usize::from(grown.vertices[*i].bones[0]) == plan.legs[0].foot;
-            let all: Vec<Vec3> = (0..posed.len()).filter(on).map(|i| posed[i].0).collect();
-            all.iter().sum::<Vec3>() / all.len().max(1) as f32
-        };
-
->>>>>>> origin/master
         // The hair of a hare is a third as thick as a wolf's.
         let fine = fine_of(plan);
         let male = plan.drawn_lids();
@@ -377,7 +372,7 @@ impl Beast {
             .enumerate()
             .filter(|(_, t)| {
                 let furry = |i: &u32| grown.vertices[*i as usize].hair > 0.001 * fine;
-                if near.is_nan() && usize::from(grown.vertices[t[0] as usize].bones[0]) == bone::HEAD {
+                if bald && usize::from(grown.vertices[t[0] as usize].bones[0]) == bone::HEAD {
                     return false;
                 }
                 // On a painted face every hair is asked by itself.
@@ -551,24 +546,7 @@ impl Beast {
             }
         }
         let e = &grown.eyes[0];
-<<<<<<< HEAD
         (tris, e.posed(&grown.rest, pose).0)
-=======
-        let eye = e.posed(&grown.rest, &pose).0;
-        Self {
-            tris,
-            head,
-            body,
-            paw,
-            eye,
-            ahead: ahead.normalize(),
-            mane: solved,
-            wet: plan.name.ends_with("elk"),
-            cobbled: plan.name == "male grey wolf",
-            rind: plan.name == "pig",
-            posed: (turn, start - turn * plan.bones[bone::HEAD].head),
-        }
->>>>>>> origin/master
     }
 
     pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
