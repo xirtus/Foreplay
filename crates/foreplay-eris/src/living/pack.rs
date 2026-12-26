@@ -95,32 +95,36 @@ impl Press<'_> {
         *x = (l >> 1) as i64 ^ -((l & 1) as i64);
     }
 
-    /// Two bytes for a neighbour, four for anybody else.
+    /// Compact varint id: direct unsigned when `me == 0`, zigzag delta otherwise.
     fn being(&mut self, x: &mut Id) {
-        const NEAR: i64 = 1 << 14;
-        let off = i64::from(*x) - i64::from(self.me) + NEAR;
-        let near = (0..2 * NEAR).contains(&off);
-        let mut b = if near {
-            (off as u32) << 1
+        if self.me == 0 {
+            self.count(x);
         } else {
-            *x << 1 & 0xffff | 1
-        };
-        self.low(&mut b, 2);
-        if b & 1 == 1 {
-            let mut high = *x >> 15;
-            self.low(&mut high, 2);
-            *x = high << 15 | b >> 1;
-        } else if self.reads() {
-            *x = (i64::from(b >> 1) - NEAR + i64::from(self.me)) as Id;
+            let mut off = i64::from(*x) - i64::from(self.me);
+            self.sum(&mut off);
+            if self.reads() {
+                *x = (i64::from(self.me) + off) as Id;
+            }
         }
     }
 
     fn place(&mut self, x: &mut u32) {
-        self.low(x, 3);
+        self.count(x);
     }
 
+    /// 0 stays 0; nonzero events encode distance from the chronicle tip.
     fn event(&mut self, x: &mut EventId) {
-        self.low(x, 4);
+        let tip = self.book.events.len() as u32;
+        let mut ago = if *x == 0 {
+            0
+        } else {
+            debug_assert!(*x < tip, "event {} >= tip {}", *x, tip);
+            tip - *x
+        };
+        self.count(&mut ago);
+        if self.reads() {
+            *x = if ago == 0 { 0 } else { tip - ago };
+        }
     }
 
     /// To the second. 0 stays 0.
@@ -532,11 +536,20 @@ fn brain(s: &mut Press, b: &mut Being, id: Id) {
         !k.worn.is_empty(),
         !k.shut.is_empty(),
         k.awake != 0 || !k.called.is_empty(),
-        false,
+        !b.bad_hours.is_empty(),
         false,
         false,
         false,
     ]);
+    if s.reads() {
+        b.bad_hours.clear();
+    }
+    if f[4] {
+        s.list(&mut b.bad_hours, (0, [0; 8]), |s, x| {
+            s.place(&mut x.0);
+            x.1.iter_mut().for_each(|h| s.byte(h));
+        });
+    }
     let blank = Doing {
         task: TaskId(0),
         target: 0,
@@ -644,9 +657,15 @@ fn minded(s: &mut Press, p: &mut Person) {
     s.list(&mut p.memories.list, blank, |s, m| {
         s.event(&mut m.event);
         s.both(&mut m.feel);
-        s.share(&mut m.strength);
-        // It is remembered from the moment it happened.
+        // `strength` is derived from `feel` in `Memories::keep`.
         if s.reads() {
+            m.strength = (0.3 + 0.7 * m.feel.abs()).min(1.0);
+        }
+        // Normally remembered from the moment its event happened; migrated
+        // cross-quarter memories have `event == 0` so carry their timestamp.
+        if m.event == 0 {
+            s.past64(&mut m.when);
+        } else if s.reads() {
             m.when = f64::from(s.book.events[m.event as usize].when);
         }
     });

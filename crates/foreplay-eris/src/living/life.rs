@@ -1094,6 +1094,9 @@ pub struct Being {
     pub(crate) stamp: u32,
     /// Animals: places that were dangerous, and how frightening they still are.
     pub fear: Vec<(PlaceId, f32)>,
+    /// Animals: how bad every three hours of the day turned out to be at a water, 255 the
+    /// worst. This fades by going there and finding nothing wrong, not with time.
+    pub bad_hours: Vec<(PlaceId, [u8; 8])>,
     pub bred: Time,
     /// Animals: others it has met, friends above 0 and those it gives way to below.
     pub known: Vec<(Id, f32)>,

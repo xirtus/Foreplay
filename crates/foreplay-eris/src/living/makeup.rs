@@ -25,9 +25,26 @@ pub const MEN: f32 = 0.008;
 
 /// Every look this can answer with, as `foreplay_persona::makeup` names them.
 pub const LOOKS: [&str; 20] = [
-    "Barely there", "Everyday", "Office", "Dewy", "Sun kissed", "Classic red", "Soft glam", "Smoky",
-    "Pin-up", "Sixties", "Disco", "Goth", "Grunge", "Kohl", "Bride", "Same as always", "Glitter",
-    "Tidied", "Rock kohl", "Stage",
+    "Barely there",
+    "Everyday",
+    "Office",
+    "Dewy",
+    "Sun kissed",
+    "Classic red",
+    "Soft glam",
+    "Smoky",
+    "Pin-up",
+    "Sixties",
+    "Disco",
+    "Goth",
+    "Grunge",
+    "Kohl",
+    "Bride",
+    "Same as always",
+    "Glitter",
+    "Tidied",
+    "Rock kohl",
+    "Stage",
 ];
 
 /// What somebody wears it for.
@@ -123,7 +140,8 @@ impl World {
                 return None;
             }
             // No two mornings are the same: some days there is no time for it.
-            let day = Rng::new(self.seed ^ (u64::from(id) << 32) ^ u64::from(since / DAY)).bell() - 0.5;
+            let day =
+                Rng::new(self.seed ^ (u64::from(id) << 32) ^ u64::from(since / DAY)).bell() - 0.5;
             let moved = 0.10 * day + 0.10 * (p.nature.social - 0.5) - 0.12 * p.poor() * (1.0 - p.nature.diligent)
                 // Whoever has given up on the day leaves her face as it is.
                 - 0.25 * (p.strain.0 - 0.6).max(0.0);
@@ -132,10 +150,16 @@ impl World {
             }
         }
         let plain = matches!(why, For::Habit | For::Work | For::Circle(_));
-        let style = if man { self.his(id, taste, why) } else { self.hers(id, taste, why) };
+        let style = if man {
+            self.his(id, taste, why)
+        } else {
+            self.hers(id, taste, why)
+        };
         let why = match why {
             // Worn to be noticed, whatever the day.
-            _ if plain && matches!(style, "Goth" | "Grunge" | "Pin-up" | "Rock kohl") => For::Statement,
+            _ if plain && matches!(style, "Goth" | "Grunge" | "Pin-up" | "Rock kohl") => {
+                For::Statement
+            }
             For::Habit if style == "Sun kissed" => For::Sun,
             For::Habit | For::Work if tired > 0.6 => For::Tired,
             // What pollsters hear most from those over 45, after habit.
@@ -172,10 +196,19 @@ impl World {
             return Some((For::Date(d.with), ready(d.at)));
         }
         let mine = |x: &&Party| x.host == id || x.guests.contains(&id);
-        if let Some(x) = self.parties.iter().filter(mine).find(|x| during(x.at, 3 * HOUR)) {
+        if let Some(x) = self
+            .parties
+            .iter()
+            .filter(mine)
+            .find(|x| during(x.at, 3 * HOUR))
+        {
             let couple = x.host == id || self.partner(id) == Some(x.host);
             let e = self.book.events[x.because as usize];
-            let why = if couple && e.what == What::Married { For::Wedding } else { For::Party(x.host) };
+            let why = if couple && e.what == What::Married {
+                For::Wedding
+            } else {
+                For::Party(x.host)
+            };
             return Some((why, ready(x.at)));
         }
         let club = |c: u32, of| self.circles[c as usize].kind == CircleKind::Club(of);
@@ -187,7 +220,9 @@ impl World {
             Act::Circle(c) if club(c, Pastime::Singing) => Some(For::Stage),
             Act::Circle(c) => Some(For::Circle(c)),
             // On the way home from the bar it is still on.
-            _ if b.trip.is_some() && self.kind(b.at) == PlaceKind::Bar && dark(now) > 0.3 => Some(For::NightOut),
+            _ if b.trip.is_some() && self.kind(b.at) == PlaceKind::Bar && dark(now) > 0.3 => {
+                Some(For::NightOut)
+            }
             _ => None,
         };
         if let Some(why) = out {
@@ -205,7 +240,9 @@ impl World {
         }
         // On a day of one's own it goes on after breakfast and off before bed.
         let morning = now / DAY * DAY + 9 * HOUR;
-        (morning..morning + 13 * HOUR).contains(&now).then_some((For::Habit, morning))
+        (morning..morning + 13 * HOUR)
+            .contains(&now)
+            .then_some((For::Habit, morning))
     }
 
     fn hers(&self, id: Id, taste: f32, why: For) -> &'static str {
@@ -253,8 +290,14 @@ impl World {
                 let trade = p.job.map(|j| self.jobs[j as usize].trade);
                 match trade {
                     // Heat, oil and gloves leave little of it.
-                    Some(Trade::Cook | Trade::Mechanic | Trade::Hand | Trade::Mill | Trade::Nurse) => {
-                        if t < 0.7 { "Barely there" } else { "Everyday" }
+                    Some(
+                        Trade::Cook | Trade::Mechanic | Trade::Hand | Trade::Mill | Trade::Nurse,
+                    ) => {
+                        if t < 0.7 {
+                            "Barely there"
+                        } else {
+                            "Everyday"
+                        }
                     }
                     Some(Trade::Barkeep) => evening((0.5 * t + 0.35 * n.bold).min(0.6)),
                     _ if n.diligent > 0.45 => "Office",

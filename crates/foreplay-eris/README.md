@@ -371,6 +371,11 @@ whoever was ill nearby, or the winter.
 
 - People learn to fear a place as animals do: from what happened to them, what they
   saw and what they were told. It is worse in the dark and fades over weeks.
+- Animals also learn the hours: a deer that was hunted at dusk drinks at another time, and
+  when the hunters come at dawn instead it learns that too (`Being::bad_hours`, eight small
+  numbers for each water). Pumas and people with guns teach it alike. Shot at every dusk, deer
+  drink at that hour a third less often than deer that do not learn. We also tried
+  a small learned network for this; the eight numbers did better.
 - Whoever is afraid goes round (`Land::route_round`), takes the car, or has a friend
   walk along. Nobody goes for fun to where they are afraid.
 - Robbers wait where many pass at night and nobody caught them before. A gang makes
