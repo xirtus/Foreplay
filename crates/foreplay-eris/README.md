@@ -310,6 +310,12 @@ rely on.
 - **Drink and cards.** Some get hooked, sooner when life is hard. It costs them
   money and quarrels at home, until something shakes them and they swear to
   stop. Many start again, some come free of it.
+- **Hunts** (`living::chase`). No dice decide a kill. The hunter creeps up on the slowest of
+  the herd it can see: the old, the young, the hungry and the once injured. Then both run,
+  second by second, with their own speed, breath and distance, and big prey can tear itself
+  loose and hurt the hunter. Out of breath and losing ground, a hunter gives up. Cheetahs run
+  about 110 m, hyenas more than a kilometre. Speeds are measured ones (Garland 1983,
+  Wilson 2013), and how long each keeps them up is a guess fitted to measured chases.
 - **Injuries** (`living::wounds`). The blow decides what gives: how it came, where it
   landed and how hard. Bare fists mostly bruise; people who trained, cars, ski slopes
   and machines break bones, each in its own way. Every injury has a name, a place, a

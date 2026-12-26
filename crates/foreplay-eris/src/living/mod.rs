@@ -34,6 +34,8 @@
 
 pub mod animal;
 pub mod body;
+/// Hunts, second by second.
+pub mod chase;
 pub mod circles;
 pub mod city;
 pub mod danger;

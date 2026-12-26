@@ -1,6 +1,7 @@
 //! Animals: their hours, their water, what they fear, and who eats whom.
 
 use crate::brain::{FactId, TaskId};
+use crate::living::chase::{self, Legs, Match};
 use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::mind::Offer;
@@ -538,14 +539,15 @@ impl World {
             && b.act != Act::Rest
     }
 
+    /// How well this body runs today: born so, fed, rested and healthy.
+    pub(crate) fn fit(&self, id: Id) -> f32 {
+        let b = &self.beings[id as usize];
+        chase::born(id) * (0.55 + 0.45 * b.health) * (1.0 - 0.12 * b.hunger.max(b.thirst))
+    }
+
     fn try_kill(&mut self, hunter: Id, prey: Id, here: PlaceId) {
         let (h, p) = (self.species(hunter), self.species(prey));
-        let base = h
-            .nature()
-            .prey
-            .iter()
-            .find(|x| x.0 == p)
-            .map_or(0.0, |x| x.1);
+        let Some(both) = Match::of(h, p) else { return };
         // Many eyes see more. Drinking heads are down. The hidden are hard to find.
         let eyes = self.land.places[here as usize]
             .here
@@ -563,7 +565,6 @@ impl World {
         } else {
             0.8
         };
-        let weak = 1.4 - 0.4 * self.beings[prey as usize].health;
         // The last ones left have the best hiding places.
         let town = self.beings[prey as usize].town;
         let cap = self.carries(town, p) as f32;
@@ -573,10 +574,36 @@ impl World {
             1.0
         };
         let pack = 1.0 + 0.3 * self.packmates(hunter, here).min(2) as f32;
-        let chance =
-            1.15 * pack * few * base * guard * night * weak * (1.0 + self.kind(here).cover())
-                / (0.6 + 0.4 * eyes.min(6.0).sqrt());
-        let won = self.rng.chance(chance);
+        let unseen = 1.15 * pack * few * guard * night * (1.0 + self.kind(here).cover())
+            / (0.6 + 0.4 * eyes.min(6.0).sqrt());
+        // It creeps up as far as it can, and goes for the slowest it can see from there.
+        let away = both.creeps * self.rng.unit() / unseen.max(0.05);
+        let prey = self.land.places[here as usize]
+            .here
+            .iter()
+            .copied()
+            .filter(|&o| {
+                let b = &self.beings[o as usize];
+                b.alive && b.trip.is_none() && b.soul == Soul::Animal(p) && !self.is_pet(o)
+            })
+            .take(chase::SEEN)
+            .chain([prey])
+            .min_by(|&a, &b| self.fit(a).total_cmp(&self.fit(b)))
+            .unwrap_or(prey);
+        let ground = 1.0 + chase::GROUND * self.rng.range(-1.0, 1.0);
+        let fit = [self.fit(hunter), self.fit(prey) * ground];
+        let reached = away < both.gets(fit[1] / fit[0]);
+        // The strong tear themselves loose, more easily from one than from three.
+        let holds = both.holds * pack * (1.0 + 2.0 * (1.0 - fit[1] / ground).max(0.0));
+        let won = reached && (both.holds > 0.99 || self.rng.chance(holds));
+        // What they ran, for the story and for their legs.
+        let ran = chase::run(
+            Legs::of(h).at(fit[0]),
+            Legs::of(p).at(fit[1]),
+            away.min(400.0),
+            chase::safe(p),
+        );
+        let metres = ran.metres.round() as i64;
         let herd: Vec<Id> = self.land.places[here as usize]
             .here
             .iter()
@@ -585,7 +612,7 @@ impl World {
             .collect();
         if won {
             let cause = self.beings[prey as usize].threads.body;
-            let e = self.note(What::Killed, hunter, Some(prey), Some(here), cause, 0);
+            let e = self.note(What::Killed, hunter, Some(prey), Some(here), cause, metres);
             self.die(prey, Some(hunter), e);
             let meat = self.carcasses.last().map_or(0.0, |c| c.meat);
             let eats = (h.nature().mass * 0.16).min(meat);
@@ -597,7 +624,16 @@ impl World {
             self.tally.meals += 1;
             self.start(hunter, Act::Rest, 2 * HOUR);
         } else {
-            self.note(What::Escaped, prey, Some(hunter), Some(here), 0, 0);
+            if reached {
+                // Both carry something away from it, and neither is quick for a while.
+                let heavy = (p.nature().mass / h.nature().mass / 4.0).min(1.0);
+                for (id, most) in [(prey, 0.30), (hunter, 0.22 * heavy)] {
+                    let by = most * self.rng.unit();
+                    let b = &mut self.beings[id as usize];
+                    b.health = (b.health - by).max(b.health.min(0.2));
+                }
+            }
+            self.note(What::Escaped, prey, Some(hunter), Some(here), 0, metres);
             self.frighten(prey, here, 0.7);
             self.flee(prey, here);
             // Everybody has seen it now. Out of breath, it waits for the next chance.

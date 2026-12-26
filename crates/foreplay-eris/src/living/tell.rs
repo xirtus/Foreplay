@@ -441,6 +441,7 @@ impl World {
             Fish => format!("{who} caught supper {at}"),
             MetAtWater => format!("{who}, fishing, saw {other} come down to drink"),
             Mauled => format!("{who} attacked {other} {at}"),
+            Killed if n > 30 => format!("{who} ran {other} down after {n} metres {at}"),
             Killed => format!("{who} killed {other} {at}"),
             Escaped => format!("{who} got away from {other} {at}"),
             Scavenged => format!(
