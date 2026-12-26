@@ -49,6 +49,19 @@ fn lean_wolves_walk() {
     walks(&Plan::wolf_lean(1, true));
 }
 
+/// What hangs on the left leg has its twin on the right one.
+#[test]
+fn each_thigh_carries_its_own_pad() {
+    let plan = Plan::wolf(1);
+    let soft = Soft::new(&plan, &plan.grow(0.03));
+    let pads: Vec<_> = soft.swings.iter().filter(|s| s.pad.name == "breeches").collect();
+    let thighs: Vec<_> = pads.iter().map(|s| s.pad.bones[0]).collect();
+    assert_eq!(thighs, [plan.legs[2].upper, plan.legs[3].upper]);
+    for s in pads {
+        assert!(plan.bones[s.pad.bones[0]].head.x * s.pad.centre.x > 0.0);
+    }
+}
+
 /// It stands, walks and stops: its soft parts swing, by no more than their
 /// depth, they do not shake, and they come to rest again.
 fn walks(plan: &Plan) {

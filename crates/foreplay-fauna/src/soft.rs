@@ -107,6 +107,14 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// The same bone on the other side of the animal, or itself in the middle.
+fn across(plan: &Plan, bone: usize) -> usize {
+    let there = plan.bones[bone].head * vec3(-1.0, 1.0, 1.0);
+    let end = plan.bones[bone].tail * vec3(-1.0, 1.0, 1.0);
+    let same = |b: &crate::plan::Bone| b.head.distance(there) + b.tail.distance(end) < 1e-3;
+    if there.x.abs() + end.x.abs() < 1e-3 { bone } else { plan.bones.iter().position(same).unwrap_or(bone) }
+}
+
 fn tensed(was: f32, now: f32, dt: f32) -> f32 {
     let slow = 0.5 + 1.5 * was;
     let time = if now > was { RISE * slow } else { FALL / slow };
@@ -219,6 +227,8 @@ impl Soft {
             let slack = crate::loose_skin::slack(plan, &pad);
             swings.push(Swing::new(pad, slack, 1.0, body));
             if pad.both_sides {
+                // Its twin hangs on the other leg.
+                let pad = Pad { bones: pad.bones.map(|b| across(plan, b)), ..pad };
                 swings.push(Swing::new(pad, slack, -1.0, body));
             }
         }
