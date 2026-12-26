@@ -1033,7 +1033,8 @@ impl IslandGame {
                 _ if !joins && name.contains("hockey") => "One moment, your skates are being laced",
                 _ if !joins => "One moment",
                 "soccer" => "Walk with the ball, fire to pass or shoot, E to stop",
-                "hockey" | "roller hockey" => "Skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
+                "hockey" => "You are number 10 of the Harbour Foxes: skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
+                "roller hockey" => "Skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
                 _ => "Fire to kick it on, aim to catch it on your foot, E to stop",
             });
             return joins;
