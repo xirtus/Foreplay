@@ -77,7 +77,12 @@ in, a patch of skin that follows the moving neck bleeds (`examples/carcass/hunt.
 hole bleeds is a guess. The ground is blurred by the camera's own movement (`Scene::passes`).
 
 How whole skin is bitten open, bite by bite and bleeding, is in
-[breaking-skin.md](breaking-skin.md): view `first`.
+[breaking-skin.md](breaking-skin.md): view `first`. View `haunch` tears the meat off a thigh.
+
+`Plan::under()` answers what lies at any place under the skin of a hoofed animal: how deep it is,
+how far from bone, which muscle, which way its fibres run and what colour it is. After
+`Under::lying(&plan, &pose, middle, reach)` places are given in the world as the animal lies.
+That takes about 10 seconds: ask once, before the scene starts.
 
 The flies, eggs, maggots and beetles are in `examples/carcass/bugs.rs`: `bugs::lay`
 puts them on any triangles, by how wet a place is.
