@@ -66,6 +66,8 @@ pub struct Shut {
     pub lance: f32,
     /// Their size against those of a gull as large.
     pub small: f32,
+    /// How long and loose the inner quills of the arm hang over the tail, 0..1.
+    pub droop: f32,
 }
 
 #[derive(Debug)]
@@ -1023,15 +1025,18 @@ impl Kind {
         let arms = self.arms.0.min(16);
         for i in 0..arms {
             let t = i as f32 / (arms - 1) as f32;
-            let mut f = vane(w.arm * (1.0 - 0.22 * t), 16.0 * s, 0.12);
-            f.tip = 0.34;
+            let luck = |k: u32| w.droop * (luck(i as f32 * 0.37 + side, k as f32) - 0.5);
+            let long = w.arm * (1.0 - 0.22 * t * (1.0 - 1.5 * w.droop) + 0.16 * luck(1));
+            let mut f = vane(long, 16.0 * s * (1.0 - 0.35 * w.droop), 0.12 + 0.45 * w.droop);
+            f.tip = 0.34 + 0.40 * w.droop;
+            f.point = 0.55 * w.droop;
             f.shaft = 1.0 * s;
             f.slant = 1.4;
             let q = 0.86 - 0.70 * t.powf(1.15);
             add(
                 (0.26 - 0.02 * t) * w.long,
                 q,
-                q * 0.94,
+                q * 0.94 + 0.14 * luck(2),
                 TERTIAL,
                 f,
                 [10.6 + 1.0 * t - 3.0 * smooth(0.7, 1.0, t), 2.4],
@@ -1212,9 +1217,10 @@ impl Kind {
     pub fn drumstick(&self, side: f32) -> Loft {
         let flip = vec3(side, 1.0, 1.0);
         let (hip, hock) = (self.legs.hip * flip, self.legs.hock * flip);
-        let k = hip.distance(hock) / 68.0;
-        // The leg of a penguin is short, and thick with feathers to the toes.
         let thick = self.legs.thick;
+        // Long legs are no thicker for it.
+        let k = (hip.distance(hock) / 68.0).min(0.32 * thick);
+        // The leg of a penguin is short, and thick with feathers to the toes.
         let scaly = self.flipper.is_some();
         let ball = |at: Vec3, s: f32| Slice {
             at,
@@ -2425,7 +2431,7 @@ impl Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cormorant, eagle, fowl, frigatebird, griffon, gull, hawk, pelican, tern, vulture};
+    use crate::{cormorant, crane, eagle, fowl, frigatebird, griffon, gull, hawk, pelican, tern, vulture};
 
     /// Where slices of a neck cross, its skin runs back into itself.
     #[test]
@@ -2438,6 +2444,7 @@ mod tests {
             &frigatebird::MAGNIFICENT,
             &eagle::GOLDEN,
             &hawk::RED_TAILED,
+            &crane::SANDHILL,
             &vulture::TURKEY,
             &griffon::WHITE_BACKED,
             &fowl::COCK,

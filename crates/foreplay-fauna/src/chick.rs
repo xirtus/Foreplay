@@ -212,6 +212,7 @@ pub static CHICK: Kind = Kind {
         arm: 25.0,
         lance: 0.4,
         small: 0.45,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[[-3.5, 16.0], [16.0, 16.0], [33.0, 14.0], [40.0, 12.0], [45.5, 9.0]],

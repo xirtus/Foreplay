@@ -1038,6 +1038,7 @@ pub static COCK: Kind = Kind {
         arm: 158.0,
         lance: 0.9,
         small: 0.72,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[
