@@ -27,6 +27,9 @@ const AIR: f32 = 1.1;
 /// Along the ski, and across it when it scrapes.
 const GLIDES: f32 = 0.05;
 const SCRAPES: f32 = 0.60;
+/// And across the way on edges set steeply, as in a hard stop: a filmed skier leans back 45 to 50 degrees against it,
+/// so it holds about as much as they weigh.
+const STOPS: f32 = 1.05;
 /// Longest time step the legs are worked out with.
 const STEP: f32 = 1.0 / 240.0;
 
@@ -102,6 +105,14 @@ pub struct Wish {
     pub shove: f32,
     /// What to do in the air, and whether the other way round.
     pub trick: Option<(&'static foreplay_motion::trick::Trick, bool)>,
+}
+
+impl Wish {
+    /// How much of a stop they want, with all they have.
+    #[must_use]
+    pub fn hard(&self) -> f32 {
+        if self.skid.is_some() { 0.0 } else { ((self.brake - 0.6) / 0.4).clamp(0.0, 1.0) }
+    }
 }
 
 /// A push with both poles, and from one to the next, seconds.
@@ -436,11 +447,13 @@ impl Skier {
         });
         let bends = ((h2 - 2.0 * h1 + h0) / (d * d)).clamp(-0.5, 0.5 + 3.0 * walls) * calm.y * (flat * flat + (self.velocity.with_y(0.0).length_squared() - flat * flat) * walls);
 
+        // Braking a little they only scrape; asked for all of it they lie back against it and stop.
+        let halts = wish.hard();
         // Up to a third they only stand against the jump, above it they spring.
         let springs = if braced > 0.0 { ((wish.pop - 0.33) / 0.67).clamp(0.0, 1.0) } else { wish.pop };
         // Legs: rest longer or shorter, swallow what comes, and push only as hard as legs can.
         // In a tuck the knees are bent by 100 degrees, as on film.
-        let rest = (0.88 - 0.21 * wish.tuck - 0.06 * wish.brake + 0.13 * springs) * size;
+        let rest = (0.88 - 0.21 * wish.tuck - 0.06 * wish.brake * (1.0 - 1.6 * halts * self.edge.abs()).max(-0.6) + 0.13 * springs) * size;
         let crouch = f32::from(u8::from(self.leaves < 0.8)) * (1.0 - wish.pop.max(braced));
         self.crouch += (crouch - self.crouch) * (1.0 - (-(if crouch > self.crouch { 5.0 } else { 12.0 }) * dt).exp());
         let rest = rest - 0.17 * self.crouch * size;
@@ -599,7 +612,7 @@ impl Skier {
         };
         let across = wrap(self.yaw - heading);
         // Braking, the skis stand across the way and tilt up the hill.
-        let stop = across.signum() * 0.55 * wish.brake * (across.abs() / 0.6).min(1.0);
+        let stop = across.signum() * (0.55 + halts * (0.25 - leans.abs())).max(0.0) * wish.brake * (across.abs() / 0.6).min(1.0);
         let set = (set + stop).clamp(-1.24, 1.24);
         self.edge += (set - self.edge) * (1.0 - (-11.0 * dt).exp());
         let packed = spots[2].rho.max(fresh.rho);
@@ -626,6 +639,16 @@ impl Skier {
             + 0.10 * wish.turn * (1.0 - wish.brake);
         let swing = if floats {
             0.0
+        } else if halts > 0.5 && flat < 1.5 {
+            // Nearly standing they keep the skis across the hill, or they would run off again.
+            let down = n.with_y(0.0);
+            if down.length() > 0.03 {
+                let falls = down.x.atan2(down.z);
+                let over = wrap(self.yaw - falls);
+                (5.0 * wrap(falls + PI * 0.5 * if over < 0.0 { -1.0 } else { 1.0 } - self.yaw)).clamp(-2.0, 2.0)
+            } else {
+                0.0
+            }
         } else if let Some(skid) = wish.skid {
             (12.0 * wrap(skid - across)).clamp(-7.0, 7.0)
         } else {
@@ -650,7 +673,8 @@ impl Skier {
         let slips = (across + self.turned).sin().abs();
         let rubs = push
             * (GLIDES * (1.0 - slips)
-                + SCRAPES * slips * (0.3 + 0.7 * (self.edge.abs() / 0.4).min(1.0)));
+                + SCRAPES * slips * (0.3 + 0.7 * (self.edge.abs() / 0.4).min(1.0))
+                + (STOPS - SCRAPES) * halts * slips * ((self.edge.abs() - 0.4) / 0.4).clamp(0.0, 1.0));
         // Packing a trench as wide as the skis takes work, and so does pushing the snow aside.
         let works = 2.0
             * self.skis.waist
@@ -741,7 +765,9 @@ impl Skier {
             // Over a wall they turn the soles to it.
             self.up.lerp(Vec3::Y, 0.3).lerp(n, 0.8 * upright)
         } else {
-            n * push.max((0.35 + 0.65 * walls) * weight) + left * holding
+            // Sliding to a stop they sit back against what scrapes, or it would throw them over their skis.
+            let scrapes = goes.normalize_or_zero() * (rubs * slips * halts * (flat / 1.5).min(1.0));
+            n * push.max((0.35 + 0.65 * walls) * weight) + left * holding - scrapes
         };
         let to = to.normalize_or(Vec3::Y);
         // With a hand on the snow, which bears some of them, they lie lower than the skis alone would hold them.

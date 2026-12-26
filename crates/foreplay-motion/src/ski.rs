@@ -56,6 +56,8 @@ pub struct Ride {
     /// The turn they are after: -1 to the right, 1 to the left.
     pub turn: f32,
     pub tuck: f32,
+    /// Sliding sideways to a stop, laid back against it.
+    pub stops: f32,
     /// Off the snow.
     pub flies: bool,
     /// Seconds since they left it, and until they are back on it. Before a drop the first is below 0.
@@ -192,6 +194,11 @@ pub struct Downhill {
     low: f32,
     /// How much the free arm goes up because they are nearly down.
     waves: f32,
+    /// How far they are in a stop, and to which side they lean in it.
+    stops: f32,
+    leant: f32,
+    /// How much of it is in the arms: a slow stop needs none.
+    flung: f32,
     /// Seconds since a roller threw their arms up.
     tossed: f32,
     eyes: Vec3,
@@ -277,7 +284,7 @@ impl Downhill {
             twists: [0.0; 2],
             turning: Turning::new(who),
             tilts: 0.0,
-            low: 0.0, waves: 0.0, tossed: 9.0,
+            low: 0.0, waves: 0.0, stops: 0.0, leant: 1.0, flung: 0.0, tossed: 9.0,
             eyes: Quat::from_rotation_y(yaw) * Vec3::Z * 10.0,
             clock: 0.0,
         }
@@ -371,6 +378,8 @@ impl Downhill {
             // Backwards they look over a shoulder, and the chest goes with it some of the way.
             let off = wrap_pi(to - ride.yaw);
             let to = if off.abs() > 1.7 { ride.yaw + 0.55 * off.signum() } else { to };
+            // In a stop the chest is half on the way over the skis, off film.
+            let to = to - 0.6 * wrap_pi(to - ride.yaw) * self.stops;
             self.face = wrap_pi(self.face + wrap_pi(to - self.face) * near(2.6));
         } else {
             self.face = wrap_pi(self.face + wrap_pi(ride.yaw - self.face) * near(3.0));
@@ -396,7 +405,7 @@ impl Downhill {
         let walls = smooth(((0.76 - n.y) / 0.24).clamp(0.0, 1.0));
         self.walls += (walls - self.walls) * near(12.0);
         let walls = self.walls;
-        let turns = self.turning.on * (1.0 - ride.tuck) * (1.0 - self.air) * (1.0 - self.soars.big) * (1.0 - walls);
+        let turns = self.turning.on * (1.0 - ride.tuck) * (1.0 - self.air) * (1.0 - self.soars.big) * (1.0 - walls) * (1.0 - self.stops);
         let moment = self.turning.moment(0.12);
         let bow = bow + moment.fold * turns;
         let bow = bow.max(1.25 * ride.tuck) + 0.10 * self.air;
@@ -443,8 +452,16 @@ impl Downhill {
         // Another filmed one lies at 70 degrees and more, a hand on the snow, and the free arm goes straight up.
         let waves = smooth((side.abs() - 1.02) / 0.26) * turns;
         self.waves += (waves - self.waves) * near(6.0);
-        let to = to + (0.87 * side - to) * self.low;
+        self.stops += (ride.stops * (1.0 - self.air) - self.stops) * near(7.0);
+        if self.stops < 0.1 {
+            self.leant = side.signum();
+            self.flung = ((fast - 4.0) / 4.0).clamp(0.0, 1.0);
+        }
+        // The legs lie back against it, and the trunk about half as far.
+        let to = to + (0.5 * side - to) * self.stops;
+        let to = to + (0.87 * side - to) * self.low * (1.0 - self.stops);
         self.tilts += (to - self.tilts) * near(16.0);
+        let turns = turns.max(self.stops);
         if turns > 0.01 {
             let across = Quat::from_rotation_y(self.face) * Vec3::X;
             for _ in 0..2 {
@@ -682,7 +699,9 @@ impl Downhill {
         let quiet = quiet.lerp(Vec3::new(film.x * s, film.y, film.z), turns);
         // Laid right over, the inner hand drags through the snow and the outer one balances it, off film.
         let inner = s * self.turning.way > 0.0;
-        let quiet = quiet.lerp(if inner { Vec3::new(0.04 * s, -0.52, 0.0) } else { Vec3::new(0.53 * s, 0.06, -0.03).lerp(Vec3::new(0.26 * s, 0.46, -0.05), self.waves) }, self.low);
+        // Sliding to a stop: the hand up the hill low behind them, the other over their head, off film.
+        let quiet = quiet.lerp(if s * self.leant > 0.0 { Vec3::new(0.20 * s, -0.48, 0.02) } else { Vec3::new(0.32 * s, 0.38, 0.08) }, self.stops * self.flung);
+        let quiet = quiet.lerp(if inner { Vec3::new(0.04 * s, -0.52, 0.0) } else { Vec3::new(0.53 * s, 0.06, -0.03).lerp(Vec3::new(0.26 * s, 0.46, -0.05), self.waves) }, self.low * (1.0 - self.stops));
         let goal = quiet.lerp(open, 0.8 * air).lerp(egg, tuck).lerp(reach, 0.8 * w);
         let wild = self.soars.moment().hands[usize::from(s * self.soars.high < 0.0)];
         let goal = goal.lerp(Vec3::new(wild.x * s, wild.y, wild.z), self.soars.big);

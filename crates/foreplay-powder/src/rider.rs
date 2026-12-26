@@ -167,6 +167,7 @@ impl Rider {
             turn: wish.turn * s.turned.cos(),
             shoves: s.shoves,
             tuck: wish.tuck,
+            stops: if s.turned == 0.0 { wish.hard() * ((s.edge.abs() - 0.45) / 0.25).clamp(0.0, 1.0) * ((s.speed() - 0.6) / 1.5).clamp(0.0, 1.0) } else { 0.0 },
             flies: s.air > 0.05,
             flight: if s.air > 0.0 { [s.air, s.lands] } else if s.leaves < 0.2 { [-s.leaves, 1.4] } else { [-9.0, 0.0] },
             tall: s.tall,
@@ -277,6 +278,39 @@ mod tests {
             // Into soft snow it goes about as deep as the skis before it stands, and they push a bank up over it.
             assert!(s.under < if *name == "powder" { 0.6 } else { 0.15 }, "{name} has a pole {} m under the snow", s.under);
         }
+    }
+
+    /// Sliding to a stop they lie back against it as on film, one hand low and one over the head, and then stand.
+    #[test]
+    fn a_stop_is_laid_into() {
+        let slope = Slope::groomed(14.5);
+        let wish = |t: f32, _: &Skier| Wish { brake: f32::from(u8::from(t > 1.0)), ..Wish::default() };
+        let seen = watch(slope, Skis::PISTE, 12.0, 6.0, wish);
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), Skis::PISTE, &slope, &cover, (0.0, 0.0), 0.0);
+        r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 12.0;
+        let (mut lean, mut hands, mut stood) = (0.0f32, 0.0f32, 9.0f32);
+        for i in 0..360 {
+            let t = i as f32 * DT;
+            r.step(DT, &wish(t, &r.skier), &slope, &mut cover);
+            lean = lean.max(r.skier.up.angle_between(r.skier.ground).to_degrees());
+            if t > 1.0 && i % 12 == 0 {
+                println!("{t:.1} {:.1} m/s, yaw {:.2}, edge {:.2}, legs {:.2}", r.skier.speed(), r.skier.yaw, r.skier.edge, r.skier.legs);
+            }
+            let sk = &r.body.build().sk;
+            let high = |n: &str| r.now.body.pos[sk.find(&[n]).expect("a joint")].y;
+            hands = hands.max(high("LeftHand").max(high("RightHand")) - high("Head"));
+            if r.skier.speed() > 0.6 {
+                stood = t - 1.0;
+            }
+        }
+        let still = r.skier.up.angle_between(Vec3::Y).to_degrees();
+        println!("stops in {stood:.2} s, leans {lean:.0} degrees, a hand {hands:.2} m over the neck, then {still:.0} degrees; {seen:.2?}");
+        assert!((1.2..3.0).contains(&stood), "{stood}");
+        assert!((38.0..56.0).contains(&lean), "{lean}");
+        assert!(hands > 0.1, "{hands}");
+        assert!(still < 15.0, "{still}");
+        assert!(seen.pain.0 < 1.2 && seen.quick.0 < 9.0 && seen.boot < 0.05, "{seen:?}");
     }
 
     /// Off a jump, a filmed backflip lasts as long as on film, and they ski on from it.

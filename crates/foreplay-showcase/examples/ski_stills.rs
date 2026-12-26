@@ -428,6 +428,8 @@ impl Run {
             "drop" => Wish { turn: if t > 3.2 { (0.7 * ((t - 3.2) * TAU / 2.8).sin()).clamp(-0.8, 0.8) } else { 0.0 }, ..Wish::default() },
             _ => Wish { turn: (t * TAU / num("BEAT", 2.6)).cos(), ..Wish::default() },
         };
+        // `STOP=1.2`: from then on they swing across the hill to stop.
+        let wish = if t > num("STOP", 1e9) { Wish { turn: 0.0, brake: 1.0, ..Wish::default() } } else { wish };
         // `TRICK=full` or `cross`, `OTHER=1` the other way round.
         let wish = match std::env::var("TRICK").as_deref() {
             Ok("full") => Wish { trick: Some((&foreplay_motion::trick::BACK_FULL, num("OTHER", 0.0) > 0.0)), ..wish },
