@@ -1068,6 +1068,7 @@ impl PersonBody {
             let dm = model * old.inverse();
             return l.draws.iter().map(|dd| DynDraw { skin: None, mesh: dd.mesh.clone(), model: dm * dd.model }).collect();
         }
+        self.body.from = d;
         // From further off nobody sees a blink.
         let close = d < 15.0;
         if close {

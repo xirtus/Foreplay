@@ -1054,9 +1054,9 @@ fn mounds(q: Vec3, wide: [f32; 2], low: f32) -> f32 {
     high
 }
 
-/// The same for all of them, on all cores.
+/// The same for all of them, on several cores.
 pub(crate) fn spread<A: Sync, B: Send>(all: &[A], each: impl Fn(&A) -> B + Sync) -> Vec<B> {
-    let many = std::thread::available_parallelism().map_or(4, usize::from);
+    let many = crate::flesh::hands();
     let part = all.len().div_ceil(many).max(1);
     std::thread::scope(|s| {
         let hands: Vec<_> = all

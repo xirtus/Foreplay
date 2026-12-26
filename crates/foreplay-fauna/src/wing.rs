@@ -1096,7 +1096,7 @@ impl Flight {
 mod tests {
     use super::*;
     use crate::{condor, cormorant, crow, flamingo, frigatebird, griffon, gull, macaw, owl, pelican, tern};
-    use crate::{eagle, fowl, seabird::Kind, toucan, vulture};
+    use crate::{eagle, fowl, hawk, seabird::Kind, toucan, vulture};
 
     /// Every bird that flies this way, and its body.
     fn all() -> Vec<(&'static str, Flight, Body)> {
@@ -1108,6 +1108,7 @@ mod tests {
             sea("cormorant", &cormorant::DOUBLE_CRESTED),
             sea("tern", &tern::ELEGANT),
             sea("eagle", &eagle::GOLDEN),
+            sea("hawk", &hawk::RED_TAILED),
             sea("vulture", &vulture::TURKEY),
             sea("white-backed vulture", &griffon::WHITE_BACKED),
             sea("frigatebird", &frigatebird::MAGNIFICENT),

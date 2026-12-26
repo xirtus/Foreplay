@@ -28,6 +28,8 @@ pub struct Skin {
     /// `Plan::undress`.
     pub(crate) deep: f32,
     pub(crate) tint: f32,
+    /// Without the yellow and red pigment, as a white tiger is.
+    pub(crate) pale: bool,
 }
 
 /// One spot of skin.
@@ -91,6 +93,7 @@ impl Skin {
             size: 1.0,
             deep: 0.0,
             tint: dice(seed, 4),
+            pale: false,
         }
     }
 

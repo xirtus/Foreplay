@@ -88,6 +88,7 @@ THANKS = [
  (L("https://www.inaturalist.org", "iNaturalist"), "Thousands of people photograph wild animals and share where and when. Most of our faces were solved from their pictures, and many outlines and patterns were measured on photographs that they gave away as CC0.", "The observers of iNaturalist", "Each photograph has its own; none of them is in the repository or on this page"),
  (L("https://www.inaturalist.org/observations/72319326", "A hen and her chick"), "Sharp photographs of both on one shore, by Rachel Stringham. The outlines of our hen and of our chick follow them.", "iNaturalist observation 72319326", CC("by")),
  (L("https://www.inaturalist.org/observations/37180539", "Rooster in profile"), "A sharp photograph from the side, given away freely. The outlines of our rooster's comb, wattle and ear lobe follow it.", "iNaturalist observation 37180539", CC("0")),
+ (L("https://www.inaturalist.org/observations/192676471", "Red-tailed hawks") + " (also " + L("https://www.inaturalist.org/observations/256220199", "in profile") + " and " + L("https://www.inaturalist.org/observations/411634279", "from below") + ")", "Sharp photographs by Cricket Raspet, tcantrell52 and Britt Wren. The outline of our hawk's head and bill, and its marks, follow them.", "iNaturalist observations 192676471, 256220199, 411634279", CC("by")),
 ]
 thanks = "".join(f'<tr><td><b>{a}</b></td><td>{b}</td><td data-l="Cite">{c}</td><td data-l="Licence">{d}</td></tr>' for a, b, c, d in THANKS)
 P = lambda d, t: L("https://doi.org/" + d, t)

@@ -65,6 +65,8 @@
 //!   any skeleton; the rest of the body helps a hand or foot pulled too far.
 //! * [`instinct`]: a small network that fills in the body between hands, feet
 //!   and head; `foreplay-rehearsal` trains it from a folder of animations.
+//! * [`flow`]: whatever moves a body, one movement grows into the next, and its
+//!   weight stays balanced over its feet.
 //! * [`metrics`]: foot skate, pops and turn behaviour as numbers.
 //!
 //! * [`swim`]: crawl, breaststroke, treading water and more, without clips.
@@ -130,6 +132,7 @@ pub mod performer;
 pub mod reflex;
 pub mod riding;
 pub mod rig_instinct;
+pub mod flow;
 pub mod flight;
 pub mod trick;
 pub mod turn;
