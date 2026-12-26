@@ -586,7 +586,7 @@ impl Cut<'_> {
         // Its inside, and the cut edge between the two.
         let mut ids: HashMap<u32, u32> = HashMap::new();
         let mut under = Layer { stuff: Stuff::Hide, points: Vec::new(), faces: Vec::new() };
-        let mut point = |i: u32, deep: f32, under: &mut Layer| {
+        let point = |i: u32, deep: f32, under: &mut Layer| {
             let v = &body.vertices[i as usize];
             let p = v.pos - v.normal * deep * self.mm;
             let blot = noise(v.pos * 24.0, s + 97) + 0.5 * noise(v.pos * 70.0, s + 98);

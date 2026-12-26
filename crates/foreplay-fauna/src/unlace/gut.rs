@@ -5,7 +5,7 @@ use super::shapes::rise;
 use super::{Layer, Point, Stuff};
 use crate::coat::{noise, smooth};
 use crate::flesh::{each, lie};
-use bevy_math::{IVec3, Quat, Vec3, vec2, vec3};
+use bevy_math::{IVec3, Vec3, vec2, vec3};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
@@ -65,10 +65,6 @@ impl Rope {
             let heap = to + vec3(0.03 * (0.4 * a).sin() + 0.02 * s, 0.085 * a.sin(), 0.10 * a.cos() + 0.06 * s);
             self.at[i] = self.at[i].lerp(heap, w);
         }
-    }
-
-    pub fn litres(&self) -> f32 {
-        self.r.iter().map(|r| PI * r * r * self.step).sum::<f32>() * 1e3
     }
 }
 
@@ -430,18 +426,4 @@ pub(crate) fn veil(rope: &Rope, round: &Around, seed: u64) -> Layer {
         p.normal = n;
     }
     Layer { stuff: Stuff::Veil, points, faces }
-}
-
-/// Turn a way round a point: for the first guess of a coil.
-pub(crate) fn coil(from: Vec3, to: Vec3, wide: f32, turns: f32, points: usize, seed: u64) -> Vec<Vec3> {
-    let along = (to - from).normalize_or(Vec3::Z);
-    let side = along.any_orthonormal_vector();
-    (0..points)
-        .map(|i| {
-            let t = i as f32 / (points - 1) as f32;
-            let a = TAU * turns * t;
-            let r = wide * (0.45 + 0.55 * (a * 0.21).sin().abs() + 0.2 * noise(vec3(t * 30.0, 0.0, 0.0), seed));
-            from.lerp(to, t) + Quat::from_axis_angle(along, a) * side * r
-        })
-        .collect()
 }

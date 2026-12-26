@@ -76,16 +76,6 @@ impl Part {
             }
         }
     }
-
-    pub fn turned(&self, f: &dyn Fn(Vec3) -> Vec3) -> Self {
-        match *self {
-            Part::Strut { a, b, side, ra, rb } => {
-                let mid = a.lerp(b, 0.5);
-                Part::Strut { a: f(a), b: f(b), side: f(mid + side * 0.01) - f(mid), ra, rb }
-            }
-            Part::Plate { at, thick } => Part::Plate { at: at.map(f), thick },
-        }
-    }
 }
 
 /// The smaller of two, melted into each other over `k`.

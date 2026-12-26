@@ -20,7 +20,8 @@ let carcass = plan.unlaced(&how, &height_over_ground);
 `carcass.hide` is a `Body`: it wears the animal's coat and moves with a `Pose`.
 `carcass.layers` hold meat, fat, lining, bone, gristle, teeth, organs, gut and the
 inside of the skin; `Layer::posed` puts them in the same pose. `Carcass::tug` pulls
-a flap of skin and meat towards a point, for a jaw that tears.
+a flap of skin and meat towards a point: give it `Walker::bite_at` of a cat that
+[`tears`](instinct-animals.md), as the puma in the example does.
 
 Making one takes from 20 seconds to a minute on four cores, so a game makes its
 stages beforehand and swaps them as the animal is eaten.
