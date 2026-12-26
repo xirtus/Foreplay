@@ -527,11 +527,19 @@ impl Thrower {
         };
         let down = (6..68).map(|i| i as f32 / RATE).find(|t| high(*t, 0.0) < top).unwrap_or(1.1);
         let up = (78..140).map(|i| i as f32 / RATE).find(|t| high(*t, 0.0) > top).unwrap_or(1.35);
-        let mut dips = 0.0;
-        for _ in 0..6 {
-            dips = (high(down, dips) - top).clamp(0.0, 0.40 * size);
+        // A knee over a foot that stands higher bends first: then the back does the rest.
+        let hips = self.legs.between().y + self.up(take.at(down).hips.y);
+        let sinks = (hips - self.least()).max(0.0);
+        let mut dips = 0.0f32;
+        for _ in 0..12 {
+            dips = (dips + 0.8 * (high(down, dips) - top - dips.min(sinks))).clamp(0.0, 0.45 * size);
         }
         (down, up, dips)
+    }
+
+    /// How low the hips may go over the higher foot, before that knee is asked too much.
+    fn least(&self) -> f32 {
+        self.legs.highest() + 0.56 * self.build().size
     }
 
     /// Height of the hips over the soles for so many leg lengths.
@@ -635,7 +643,8 @@ impl Thrower {
         if let Act::Scoop { down, .. } | Act::Lift { down, .. } = self.act {
             let low = smooth(t / down) * (1.0 - smooth((t - down - DIG) / 0.95));
             stoop(&mut rot, self.dips * low);
-            at += heading * Vec3::new(0.0, -1.0, -0.22) * (self.dips * low);
+            let sinks = (self.dips * low).min((at.y - self.least()).max(0.0));
+            at += heading * Vec3::new(0.0, -1.0, -0.22) * sinks;
         }
         self.jolted(dt);
         if to.is_none() && left <= 0.0 && self.jolt[0].length() < 1e-3 && self.guard < 1e-3 {

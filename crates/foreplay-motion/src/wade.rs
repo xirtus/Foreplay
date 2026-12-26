@@ -615,6 +615,11 @@ impl Wader {
         a.midpoint(b).with_y(a.y.min(b.y) + 0.35 * (a.y - b.y).abs())
     }
 
+    /// How high the sole is that stands higher.
+    pub(crate) fn highest(&self) -> f32 {
+        self.feet[0].at.y.max(self.feet[1].at.y)
+    }
+
     /// Arms are told roughly; the shoulders make it easy.
     pub(crate) fn at_ease(&self, g: &mut Globals) {
         for arm in self.one.joints.arms {

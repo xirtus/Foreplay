@@ -332,6 +332,15 @@ fn shovel_cut(c: &mut Ctx) {
 }
 const SHOVEL: &[Beat] = &[
     beat(
+        2.0,
+        "Both hands on the wood, and out of the snow with it.",
+        Cam::Walker([3.0, 1.2, 1.4], [0.0, 0.5, 0.5], 42.0),
+        |c| {
+            c.p.pitch = -0.5;
+            c.i.shovel = c.first && !c.p.shovel.out;
+        },
+    ),
+    beat(
         7.2,
         "Blade down, push, lift, turn, heave. The load is the snow that left the ground, kilogram for kilogram.",
         Cam::Walker([3.0, 1.2, 1.4], [0.0, 0.5, 0.5], 42.0),
