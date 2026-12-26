@@ -183,7 +183,7 @@ fn sacks(tris: &mut Vec<Tri>, rng: &mut Rng) {
         for row in 0..rows {
             for i in 0..25 {
                 let z = -6.4 + 0.53 * (i as f32 + 0.5 * (row % 2) as f32) + 0.05 * (rng.next() - 0.5);
-                if rng.next() < if side < 0.0 { 0.05 + 0.12 * row as f32 } else { 0.35 } {
+                if rng.next() < if side > 0.0 { 0.35 } else if row == 2 { 0.3 } else { 0.0 } {
                     continue;
                 }
                 let q = beside(z, side * (1.14 + 0.03 * row as f32 + 0.05 * (rng.next() - 0.5)));
@@ -269,7 +269,7 @@ pub const FOG: Vec3 = vec3(0.60, 0.62, 0.64);
 pub fn hidden(p: Vec3, eye: Vec3) -> bool {
     let far = p.distance(eye);
     let luck = (p.x * 7919.7 + p.y * 5171.3 + p.z * 6733.1).sin() * 43758.547;
-    far > 6.0 && luck - luck.floor() > (-(far - 6.0) / 34.0).exp()
+    far > 9.0 && luck - luck.floor() > (-(far - 9.0) / 110.0).exp()
 }
 
 pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {

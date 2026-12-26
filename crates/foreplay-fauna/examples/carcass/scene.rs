@@ -655,6 +655,20 @@ pub fn draw(out: &str, what: &str, size: (usize, usize), rays: usize) {
     if matches!(view, "meal" | "last" | "trench" | "puma") {
         return opened(view, words.next(), size, rays, out);
     }
+    if view == "ditch" {
+        // The trench alone, to look at quickly.
+        let (eye, to) = (vec3(4.0, 2.4, 1.0), vec3(-2.6, -0.2, 0.3));
+        let mut all = Vec::new();
+        trench::lay(&mut all, eye, &mut Rng(7));
+        let far = eye.distance(to);
+        let lens = Lens { eye, to, view: 1.6 / far, open: 0.0, focus: far };
+        let m = |k: u16, c: &Corner, _: bool, fine: f32| if trench::hidden(c.p, eye) { None } else { trench::matter(k, c, fine) };
+        let sky = |d: Vec3| trench::FOG * (0.55 + 0.75 * d.y.max(0.0));
+        let back = |_: Vec3| trench::FOG * 0.80;
+        let scene = Scene::new(all, &m, &sky, &back, (vec3(-0.3, 0.9, 0.35), vec3(0.62, 0.60, 0.56) * PI * 0.6, 0.35));
+        save(out, &scene.picture(&lens, size, rays), size.0, 2.3);
+        return;
+    }
     let plan = match words.next() {
         Some("horse") => Plan::horse(5),
         Some("deer") => Plan::deer(5),
