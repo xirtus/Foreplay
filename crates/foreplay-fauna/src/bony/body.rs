@@ -135,6 +135,33 @@ impl Hide {
         (vec3(e.x, y, z), colour)
     }
 
+    /// The skin and bones between the jaws of an open mouth, if they close it
+    /// at the sides: `t` from the front back to the corner, `q` from the upper
+    /// lip down to the lower. With it how much of it is bone.
+    #[must_use]
+    pub fn curtain(&self, t: f32, q: f32, side: f32) -> Option<(Vec3, f32)> {
+        let (reach, _) = self.plan.dress.jaw?;
+        let c = self.corner().x;
+        let from = self.front(true) + 0.02 * c;
+        let lip = |x: f32, upper: bool| self.skin(x, self.split(x), side, upper);
+        let above = lip(from + (c - from) * t, true);
+        let below = lip(c * (reach + (1.0 - reach) * t), false);
+        let long = above.distance(below);
+        // One blade makes its front edge; a broader one lies aslant behind it.
+        let front = smooth(0.24, 0.16, t);
+        let slant = t - 0.36 - 0.34 * q;
+        let blade = smooth(0.17, 0.11, slant.abs());
+        let bone = front.max(blade);
+        let round = 1.0 - (t / 0.24).min(1.0) * 2.0;
+        let lift = 0.040 * front * (1.0 - round * round).max(0.0).sqrt()
+            + 0.055 * blade * (1.0 - (slant / 0.17).powi(2)).max(0.0).sqrt()
+            + 0.05 * (PI * q).sin();
+        let p = above.lerp(below, q) + Vec3::Z * side * long * lift;
+        // Its front edge is bent a little forward.
+        let bow = -0.05 * long * (PI * q).sin() * (1.0 - t);
+        Some((p + Vec3::X * bow, bone))
+    }
+
     /// Teeth that stand alone: root, middle and tip, with their thickness.
     #[must_use]
     pub fn teeth(&self) -> Vec<([Vec3; 3], f32)> {
@@ -305,7 +332,7 @@ impl Hide {
         let flat = self.plan.dress.flat;
         // Both of a flatfish look out of its left side.
         let other = flat.map_or((eye.at, -1.0f32), |f| (f.eye, 1.0));
-        let rise = flat.map_or(0.0, |f| f.rise);
+
         [(eye.at, 1.0f32), other].map(|(place, side)| {
             let a = self.plan.height_at(place.x, place.y);
             let at = |dx: f32, da: f32| {
@@ -318,14 +345,18 @@ impl Hide {
                 * side;
             // It looks out to its side, and a little less aslant than the
             // skin round it.
-            let gaze = if flat.is_some() {
-                // Ahead, and each away from the other.
-                (n + vec3(-0.10, 0.10 * (place.y - 0.01).signum(), 0.0)).normalize()
+            let gaze = if let Some(f) = flat {
+                // The way the hill slopes there.
+                let e = 0.0015;
+                let up = |d: Vec2| f.hill(place + d) - f.hill(place - d);
+                let slope = vec2(up(Vec2::X * e), up(Vec2::Y * e)) / (2.0 * e);
+                (n - slope.clamp_length_max(1.3).extend(0.0)).normalize()
             } else {
                 (n + Vec3::Z * side * 0.6).normalize()
             };
-            let sunk = (r * r - eye.open * eye.open).sqrt() - (eye.bulge + rise) * eye.open;
-            (at(0.0, 0.0) - gaze * sunk, gaze, r)
+            let sunk = (r * r - eye.open * eye.open).sqrt() - eye.bulge * eye.open;
+            let hill = flat.map_or(0.0, |f| f.hill(place));
+            (at(0.0, 0.0) + n * hill - gaze * sunk, gaze, r)
         })
     }
 
@@ -407,8 +438,20 @@ impl Fin {
         let spine = smooth(self.spines + 0.4, self.spines - 0.4, k);
         let between = (k - k.floor() - 0.5).abs() * 2.0;
         // Skin hangs between the tips of spines and frays between soft rays.
-        let frayed = 0.005 + 0.012 * hash(vec2(k.floor(), 7.0));
+        let mut frayed = 0.005 + 0.012 * hash(vec2(k.floor(), 7.0));
+        if self.seat == Seat::Tail && plan.dress.fleshy > 0.0 {
+            // Threads end there, each by itself.
+            let thread = (u * self.rays * 5.0).floor();
+            frayed = 0.35 * frayed + 0.016 * hash(vec2(thread, 3.0));
+        }
+        // The long fins of a flatfish are combs: each ray stands out on its
+        // own, and skin hangs from it back to the next.
+        let comb =
+            plan.dress.flat.is_some() && matches!(self.seat, Seat::Back(..) | Seat::Belly(..));
+        let behind = k - k.floor();
+        let hang = 0.13 * smooth(0.20, 1.0, behind) * smooth(1.0, 0.985, behind);
         let v = v * (1.0 - (1.0 - between) * (self.cut * spine + frayed * (1.0 - spine)));
+        let v = if comb { v * (1.0 - hang) } else { v };
         let flat = |p: Vec2| vec3(p.x, p.y, 0.0);
         let rim = trail(self.rim, u);
         let (root, tip) = match self.seat {
@@ -450,6 +493,7 @@ impl Fin {
         let rib = |k: f32, w: f32| (-((k - k.round()) / w).powi(2)).exp();
         let soft = 1.0 - spine;
         let (one, two) = (smooth(0.34, 0.50, v) * soft, smooth(0.66, 0.80, v) * soft);
+        let (one, two) = if comb { (0.0, 0.0) } else { (one, two) };
         let ray = (rib(k, 0.16 - 0.05 * v) * (1.0 - one) + rib(k * 2.0 + 0.5, 0.21) * one)
             * (1.0 - two)
             + rib(k * 4.0 + 0.5, 0.27) * two;
@@ -462,9 +506,23 @@ impl Fin {
             }
             _ => Vec3::NEG_X * (1.0 - 0.7 * u),
         };
-        let bend = ahead * (self.bow * long * 4.0 * v * (1.0 - v));
+        let mut bend = ahead * (self.bow * long * 4.0 * v * (1.0 - v));
+        if comb {
+            // Its tips hook back.
+            bend.x += 0.022 * v.powi(7);
+        }
         let sway = self.wave.x * v * v * (u * self.wave.y + 1.6 * v).sin();
-        let thick = 0.0045 * long * ray * (1.0 - 0.8 * v) * (1.0 + 0.8 * spine);
+        let flesh = if self.seat == Seat::Tail {
+            plan.dress.fleshy
+        } else {
+            0.0
+        };
+        let thick = 0.0045
+            * long
+            * (1.0 - flesh * smooth(1.05, 0.55, v))
+            * ray
+            * (1.0 - 0.8 * v)
+            * (1.0 + 0.8 * spine);
         let joint = 0.0005 * long * ray * (v * 150.0).sin() * smooth(0.2, 0.5, v) * soft;
         let out = self.out(plan, side);
         (root.lerp(tip, v) + bend + out * (sway + thick + joint), ray)

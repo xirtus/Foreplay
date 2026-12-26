@@ -101,12 +101,15 @@ struct Run {
     slope: Place,
     cover: Cover,
     rider: Rider,
+    /// The others who ski there, uphill of the first at the start.
+    crew: Vec<(Rider, Pilot)>,
     spray: Spray,
     scene: String,
 }
 
 impl Run {
-    fn new(scene: &str, me: &Athlete) -> Self {
+    fn new(scene: &str, crew: &[Who]) -> Self {
+        let me = &crew[0].me;
         if scene == "forest" || scene == "bowl" {
             let mut m = mountain();
             let mut line = m.best(num("LONG", 220.0), num("STEEP", 0.52));
@@ -125,7 +128,20 @@ impl Run {
             let cover = Cover::new(0.05);
             let mut rider = Rider::new(me.build().clone(), Skis::POWDER, &m, &cover, (line[0].x, line[0].z), yaw);
             rider.skier.velocity = way.normalize() * 7.0;
-            return Self { yaw, pilot: Some(pilot), trees, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), scene: scene.into() };
+            // Everybody at their own pace, the first one furthest down.
+            let last = 3 * (crew.len() - 1);
+            let from = |k: usize| line[last - 3 * k];
+            let shift = from(0);
+            rider = if last > 0 { Rider::new(me.build().clone(), Skis::POWDER, &m, &cover, (shift.x, shift.z), yaw) } else { rider };
+            rider.skier.velocity = way.normalize() * 7.0;
+            let others = crew.iter().enumerate().skip(1).map(|(k, w)| {
+                let mut r = Rider::new(w.me.build().clone(), Skis::POWDER, &m, &cover, (from(k).x, from(k).z), yaw);
+                r.skier.velocity = way.normalize() * 7.0;
+                let mut p = Pilot::new(line.clone(), pilot.fast + 0.4 * k as f32, pilot.beat - 0.17 * k as f32);
+                p.shun.clone_from(&pilot.shun);
+                (r, p)
+            }).collect();
+            return Self { crew: others, yaw, pilot: Some(pilot), trees, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), scene: scene.into() };
         }
         let (slope, skis, speed) = match scene {
             "groomed" => (Slope::groomed(14.5), Skis::PISTE, 12.0),
@@ -142,10 +158,28 @@ impl Run {
             rider.skier.at = Vec3::new(0.0, slope.column(0.0, 6.0).top() + 5.0, 4.6);
             rider.skier.velocity = Vec3::Z * 1.6;
         }
-        Self { yaw: 0.0, pilot: None, trees: vec![], slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
+        Self { crew: vec![], yaw: 0.0, pilot: None, trees: vec![], slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
+    }
+
+    /// Whoever skis there, the first one first.
+    fn riders(&self) -> impl Iterator<Item = &Rider> {
+        std::iter::once(&self.rider).chain(self.crew.iter().map(|c| &c.0))
     }
 
     fn step(&mut self, t: f32) {
+        let all: Vec<(Vec3, Vec3)> = self.riders().map(|r| (r.skier.at, r.skier.velocity)).collect();
+        let but = |k: usize| all.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, x)| *x).collect::<Vec<_>>();
+        if let Some(p) = &mut self.pilot {
+            p.mates = but(0);
+        }
+        for (k, (r, p)) in self.crew.iter_mut().enumerate() {
+            p.mates = but(k + 1);
+            let wish = p.step(DT, &r.skier);
+            r.step(DT, &wish, &self.slope, &mut self.cover);
+            self.spray.throw(&r.skier, num("PUFF", 0.0003));
+            let (cover, slope) = (&self.cover, &self.slope);
+            self.spray.splash(&r.skier, 0.0015, |x, z| cover.top(slope, x, z));
+        }
         let s = &self.rider.skier;
         let wish = match self.scene.as_str() {
             _ if self.pilot.is_some() => self.pilot.as_mut().expect("a pilot").step(DT, s),
@@ -156,6 +190,7 @@ impl Run {
             _ => Wish { turn: (t * TAU / num("BEAT", 2.6)).cos(), ..Wish::default() },
         };
         self.rider.step(DT, &wish, &self.slope, &mut self.cover);
+        self.rider.may_fall = num("FALLS", 0.0) > 0.0;
         if t < num("TRIP", 1e9) && t + DT >= num("TRIP", 1e9) {
             self.rider.trip(DT, num("CATCH", 0.8), num("SLIP", 0.0));
         }
@@ -183,7 +218,7 @@ impl Run {
         if let Some(r) = &self.rider.rise {
             return format!("gets up {:.1} s, hips {:.2}", r.clock, s.at);
         }
-        format!("at {:.1} {:.1} m/s yaw {:.2} edge {:.2} legs {:.2} load {:.2} sunk {:.2} spray {:.3} kg, {} in the air, hands {:?}", s.at, s.speed(), s.yaw, s.edge, s.legs, s.load, s.sunk, s.spray.0, self.spray.clumps.len(), self.rider.now.poles.map(|p| p.set))
+        format!("at {:.1} {:.1} m/s yaw {:.2} edge {:.2} legs {:.2} load {:.2} sunk {:.2} spray {:.3} kg, {} in the air, shaken {:.1} hands {:?}", s.at, s.speed(), s.yaw, s.edge, s.legs, s.load, s.sunk, s.spray.0, self.spray.clumps.len(), self.rider.shaken.length(), self.rider.now.poles.map(|p| p.set))
     }
 }
 
@@ -285,6 +320,37 @@ struct Who {
     pose: PoseSpec,
 }
 
+impl Who {
+    fn new(look: &'static Look, skis: Skis) -> Self {
+        let one = GamePerson::named_in(look.name, 60_000, |o| *o = o.base_body()).expect("nobody of that name");
+        let me = Athlete::new(&one.person).expect("joints");
+        let kit = Kit::new(&one, look, skis);
+        eprintln!("{:?}", kit.head);
+        Self { one, me, kit, clothes: None, pose: PoseSpec::default() }
+    }
+}
+
+impl Who {
+    /// The body as it is now, and the clothes a step on.
+    fn follow(&mut self, now: &Skiing, plain: bool, cloth: f32) {
+        self.pose = self.me.pose_on_snow(now);
+        let size = self.me.build().size;
+        if plain {
+            return;
+        }
+        let skin = self.one.person.pose(&self.pose).unwrap();
+        let skin = booted(&skin, &boots(now, &self.me, size), size, 0.078 * size);
+        match &mut self.clothes {
+            Some((c, at)) => c.step(&shifted(&skin, -*at), DT),
+            None => {
+                let at = Vec3::from(self.pose.root_translation);
+                let wear = self.kit.look.wear;
+                self.clothes = Some((Clothes::new(&self.one.person, &[("ski pants", Some(wear[1])), ("ski jacket", Some(wear[0]))], "", &moved(&self.pose, -at), cloth), at));
+            }
+        }
+    }
+}
+
 /// The same pose elsewhere.
 fn moved(pose: &PoseSpec, by: Vec3) -> PoseSpec {
     let mut p = pose.clone();
@@ -299,6 +365,7 @@ fn shifted(skin: &[[f32; 3]], by: Vec3) -> Vec<[f32; 3]> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let arg = |i: usize, or: &str| args.get(i).cloned().unwrap_or(or.into());
+    let num_env = num;
     let num = |i: usize, or: f32| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(or);
     let scene = arg(2, "powder");
     let t = num(3, 3.0);
@@ -307,13 +374,9 @@ fn main() {
     let gap: f32 = std::env::var("GAP").ok().and_then(|g| g.parse().ok()).unwrap_or(0.1);
     let plain = std::env::var("PLAIN").is_ok();
     let who: usize = std::env::var("AS").ok().and_then(|x| x.parse().ok()).unwrap_or(0);
-    let look = &LOOKS[who % LOOKS.len()];
-    let one = GamePerson::named_in(look.name, 60_000, |o| *o = o.base_body()).expect("nobody of that name");
-    let me = Athlete::new(&one.person).expect("joints");
-    let mut run = Run::new(&scene, &me);
-    let kit = Kit::new(&one, look, run.rider.skier.skis);
-    eprintln!("{:?}", kit.head);
-    let mut who = Who { one, me, kit, clothes: None, pose: PoseSpec::default() };
+    // `CREW=3`: that many of the cast on one run.
+    let mut crew: Vec<Who> = (who..who + num_env("CREW", 1.0) as usize).map(|k| Who::new(&LOOKS[k % LOOKS.len()], if scene == "groomed" { Skis::PISTE } else if scene == "moguls" { Skis::MOGUL } else { Skis::POWDER })).collect();
+    let mut run = Run::new(&scene, &crew);
     let clock = std::time::Instant::now();
     let last = t + (frames - 1) as f32 * gap;
     let mut made = 0;
@@ -332,7 +395,7 @@ fn main() {
                     writeln!(f, "frame,{}", head.join(",")).unwrap();
                 }
                 let (sin, cos) = run.yaw.sin_cos();
-                let sk = &who.me.build().sk;
+                let sk = &crew[0].me.build().sk;
                 let row: Vec<String> = bones.iter().flat_map(|b| ["Left", "Right"].map(|s| {
                     let p = run.rider.now.body.pos[sk.find(&[&format!("{s}{b}")]).expect("a joint")];
                     format!("{:.4},{:.4}", p.x * sin + p.z * cos, -p.y)
@@ -341,6 +404,15 @@ fn main() {
             }
             if i % 10 == 0 {
                 println!("{now:.2} {}", run.note());
+                if std::env::var("LOOK").is_ok() {
+                    let k = &run.rider.skier;
+                    let ring: Vec<String> = (-3..=3).map(|a| {
+                        let w = k.yaw + a as f32 * 0.5;
+                        let h: Vec<String> = [0.8f32, 1.6, 3.0, 6.0].iter().map(|d| format!("{:.1}", run.cover.top(&run.slope, k.at.x + w.sin() * d, k.at.z + w.cos() * d) - k.feet().y)).collect();
+                        h.join("/")
+                    }).collect();
+                    println!("     round {ring:?}");
+                }
             }
             continue;
         }
@@ -348,19 +420,13 @@ fn main() {
         if now < t - SETTLE {
             continue;
         }
-        who.pose = who.me.pose_on_snow(&run.rider.now);
-        let size = who.me.build().size;
-        if !plain {
-            let skin = who.one.person.pose(&who.pose).unwrap();
-            let skin = booted(&skin, &boots(&run.rider.now, &who.me, size), size, 0.078 * size);
-            match &mut who.clothes {
-                Some((c, at)) => c.step(&shifted(&skin, -*at), DT),
-                None => {
-                    let at = Vec3::from(who.pose.root_translation);
-                    who.clothes = Some((Clothes::new(&who.one.person, &[("ski pants", Some(look.wear[1])), ("ski jacket", Some(look.wear[0]))], "", &moved(&who.pose, -at), num(12, 0.02)), at));
-                }
+        // Everybody's clothes at the same time.
+        let cloth = num(12, 0.02);
+        std::thread::scope(|on| {
+            for (who, rider) in crew.iter_mut().zip(run.riders()) {
+                on.spawn(move || who.follow(&rider.now, plain, cloth));
             }
-        }
+        });
         if made < frames && i as f32 >= ((t + made as f32 * gap) / DT).round() {
             let n = path.len().min(30);
             let mean = path[path.len() - n..].iter().sum::<Vec3>() / n as f32;
@@ -374,7 +440,12 @@ fn main() {
             eye.y = eye.y.max(run.cover.top(&run.slope, eye.x, eye.z) + 0.25);
             eprintln!("moved and dressed {:.1?}: {}", clock.elapsed(), run.note());
             let camera = Camera { eye, target, fov: num(9, 0.50), lens: 0.006 };
-            let bytes = picture(&run, &mut who, &camera, (w, h, rays), frames == 1);
+            let bytes = picture(&run, &mut crew, &camera, (w, h, rays), frames == 1 || rays > 6);
+            if let (Ok(to), true) = (std::env::var("GUIDES"), frames > 1) {
+                for name in ["c", "n"] {
+                    std::fs::rename(format!("{to}.{name}"), format!("{to}_{made:03}.{name}")).expect("guides");
+                }
+            }
             eprintln!("drawn {:.1?}", clock.elapsed());
             let mut file = format!("P6\n{w} {h}\n255\n").into_bytes();
             file.extend(bytes);
@@ -583,9 +654,16 @@ fn forest(s: &mut Set, run: &Run, eye: Vec3, ahead: Vec3) {
 /// Granite of RockForge along the edge of a rock band, with the snow that holds on it.
 fn crag(s: &mut Set, slope: &Slope) {
     let Some([edge, high]) = slope.cliff else { return };
-    let kinds: Vec<Arc<Scene>> = std::thread::scope(|on| {
-        let all: Vec<_> = (0..6u64).map(|k| on.spawn(move || Arc::new(boulder(k, high)))).collect();
-        all.into_iter().map(|t| t.join().expect("a rock")).collect()
+    // The same rocks in every picture of a row; `ROCKS=0` leaves them out, to look at movement alone.
+    if num("ROCKS", 1.0) == 0.0 {
+        return;
+    }
+    static KINDS: std::sync::OnceLock<Vec<Arc<Scene>>> = std::sync::OnceLock::new();
+    let kinds = KINDS.get_or_init(|| {
+        std::thread::scope(|on| {
+            let all: Vec<_> = (0..6u64).map(|k| on.spawn(move || Arc::new(boulder(k, high)))).collect();
+            all.into_iter().map(|t| t.join().expect("a rock")).collect()
+        })
     });
     // Big ones carry the edge, small ones lie at the foot and stick out above.
     let mut x = -34.0;
@@ -710,9 +788,9 @@ fn flying(s: &mut Set, run: &Run, near: Vec3) {
     }
 }
 
-fn picture(run: &Run, who: &mut Who, camera: &Camera, (w, h, rays): (usize, usize, u32), fine: bool) -> Vec<u8> {
-    let mut s = Set { scene: Scene::default() };
-    let now = &run.rider.now;
+/// Somebody on their skis, with all they wear.
+fn person(s: &mut Set, rider: &Rider, who: &mut Who, fine: bool) {
+    let now = &rider.now;
     let size = who.me.build().size;
     let kit = &who.kit;
     let feet = boots(now, &who.me, size);
@@ -793,24 +871,31 @@ fn picture(run: &Run, who: &mut Who, camera: &Camera, (w, h, rays): (usize, usiz
     let [_, _, shell, helmet] = kit.look.wear.map(Vec3::from);
     for (at, turn, knee) in feet {
         let first = s.scene_len();
-        skis::ski(&mut s, &kit.ski, (0.10 * run.rider.skier.sunk).min(0.05));
-        skis::boot(&mut s, size, knee, shell, kit.look.paint[1].into());
+        skis::ski(s, &kit.ski, (0.10 * rider.skier.sunk).min(0.05));
+        skis::boot(s, size, knee, shell, kit.look.paint[1].into());
         s.scene.place(first, at, turn);
     }
     for p in &now.poles {
         let long = p.top.distance(p.tip);
         let up = (p.top - p.tip).normalize_or(Vec3::Y);
-        let side = up.cross(run.rider.skier.velocity.normalize_or(Vec3::Z)).normalize_or(Vec3::X);
+        let side = up.cross(rider.skier.velocity.normalize_or(Vec3::Z)).normalize_or(Vec3::X);
         let turn = Quat::from_mat3(&Mat3::from_cols(side, up, side.cross(up)));
         let first = s.scene_len();
-        skis::pole(&mut s, long, kit.look.paint[1].into());
+        skis::pole(s, long, kit.look.paint[1].into());
         s.scene.place(first, p.top, turn);
     }
     let (mid, turn) = kit.crown(&who.me);
     let first = s.scene_len();
-    skis::helmet(&mut s, &kit.head, helmet, kit.look.paint[1].into());
-    skis::goggles(&mut s, &kit.head, kit.look.lens.map(Vec3::from), v(0.022, 0.022, 0.026));
+    skis::helmet(s, &kit.head, helmet, kit.look.paint[1].into());
+    skis::goggles(s, &kit.head, kit.look.lens.map(Vec3::from), v(0.022, 0.022, 0.026));
     s.scene.place(first, mid, turn);
+}
+
+fn picture(run: &Run, crew: &mut [Who], camera: &Camera, (w, h, rays): (usize, usize, u32), fine: bool) -> Vec<u8> {
+    let mut s = Set { scene: Scene::default() };
+    for (who, rider) in crew.iter_mut().zip(run.riders()) {
+        person(&mut s, rider, who, fine);
+    }
     snow(&mut s, run, run.rider.skier.at);
     flying(&mut s, run, run.rider.skier.at);
     if let Place::Slope(slope) = &run.slope {

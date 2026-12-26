@@ -14,7 +14,7 @@ use foreplay_motion::animal::rest::{Lies, Rest};
 use std::f32::consts::{PI, TAU};
 
 mod hunt;
-pub use hunt::{Part, Trunk};
+pub use hunt::{Part, Pull, Trunk};
 
 /// What the head is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -135,6 +135,8 @@ pub struct Walker {
     push: f32,
     /// How far the shoulders are let down to reach the ground.
     bow: f32,
+    /// How high the lips were after the last step, while the head is down.
+    lips: f32,
     alarm: f32,
     /// Whether it wants to lie, how far it is down, and how high its breastbone
     /// is when it stands.
@@ -172,6 +174,11 @@ pub struct Walker {
     cocked: f32,
     /// How much its tail swings to keep its balance.
     steers: f32,
+    /// How far its jaws are open, in radians, how fast they open, and how far it was
+    /// told to.
+    gape: [f32; 3],
+    /// Prey that it drags along.
+    load: Option<hunt::Load>,
     /// Where long hair blows, with its speed.
     stream: (Vec3, Vec3),
     time: f32,
@@ -308,6 +315,7 @@ impl Walker {
             curl: [0.0; 2],
             push: 0.0,
             bow: 0.0,
+            lips: f32::NAN,
             alarm: 0.0,
             rests: false,
             rest: Rest::default(),
@@ -330,6 +338,8 @@ impl Walker {
             spots,
             cocked: 0.0,
             steers: 0.0,
+            gape: [0.0; 3],
+            load: None,
             stream: (Vec3::ZERO, Vec3::ZERO),
             time: 0.0,
         }
@@ -485,6 +495,7 @@ impl Walker {
             }
         }
         self.time += dt;
+        self.gapes(dt);
         self.steers = toward(self.steers, if self.holds() { 1.0 } else { 0.0 }, 5.0, dt);
         let h = self.plan.hip;
         // Down takes its time; up goes as fast as it has to.
@@ -533,6 +544,7 @@ impl Walker {
             (want.speed, want.turn) = (0.0, 0.0);
         }
         self.bolts(&mut want);
+        self.bears_load(&mut want);
         want.speed = want.speed.min(self.plan.top());
         let want = &want;
         let hurry = 2.5 + 5.0 * want.alarm;
@@ -612,7 +624,11 @@ impl Walker {
         self.bow = toward(self.bow, bow, 3.5, dt);
         let crops = want.head == Head::Graze && self.down() == 0.0;
         self.grazer.step(dt, self.grazes, crops, self.speed * dt / h);
-        self.carry(dt, want, &ground);
+        if self.load.is_some() {
+            self.tows(dt);
+        } else {
+            self.carry(dt, want, &ground);
+        }
         self.settles(dt);
         self.blows(dt, rate);
     }
@@ -867,6 +883,16 @@ impl Walker {
         let to = self.droops(to, ground);
         let w = self.writhes();
         let quick = (5.5 + (7.0 * want.alarm).max(11.0 * w.fury)) / (self.plan.hip / 0.85).sqrt();
+        // The body can sink faster than the neck follows. The head rises
+        // against it at once, most of the way, so that the lips do not go into
+        // the ground and do not jerk.
+        let down = matches!(want.head, Head::Ground | Head::Graze);
+        if down && self.lips.is_finite() {
+            let m = self.mouth(self.neck.map(|n| n.0));
+            let arm = vec2(m.x - self.at.x, m.z - self.at.z).length()
+                - self.plan.bones[bone::NECK].head.z;
+            self.neck[0].0 -= 0.5 * (self.lips - m.y).max(0.0) / arm.max(0.3 * self.plan.hip);
+        }
         for ((x, v), to) in self.neck.iter_mut().zip(to) {
             // A spring that never swings past.
             let a = quick * quick * (to - *x) - 2.0 * quick * *v;
@@ -874,6 +900,7 @@ impl Walker {
             *x += *v * dt;
         }
         self.bears(ground);
+        self.lips = if down { self.mouth(self.neck.map(|n| n.0)).y } else { f32::NAN };
     }
 
     /// How far the neck has to go for the mouth to be at the ground.
@@ -1315,6 +1342,9 @@ impl Walker {
             let end = at + turn * bone;
             let floor = self.at.y - self.pitch.tan() * (end - self.at).dot(ahead) + 0.045 * self.plan.hip;
             pose[id].0 = hunt::lifted(turn, bone, floor - at.y, self.yaw, self.steers);
+        }
+        if let Some(jaw) = self.plan.jaw() {
+            self.joint(&mut pose, jaw, Quat::from_rotation_x(self.gape[0]));
         }
         for i in 0..4 {
             self.leg(&mut pose, i);

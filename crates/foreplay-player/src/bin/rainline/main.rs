@@ -786,19 +786,20 @@ fn film_hunt(
         wild.frame(STEP, None);
         let caught = wild.catch(hunter);
         let now = match (caught, wild.stalker(hunter)) {
-            (Some((_, _, true)), _) => 3,
+            (Some((_, _, true)), _) => 4,
+            (Some(_), _) if wild.drags(hunter) => 3,
             // It kicks in bursts: not while it lies still between two of them.
             (Some((_, [_, down], _)), _) if down > 7.3 => 2,
             (Some((_, [_, down], _)), _) if down > 3.0 => 0,
             (Some(_), _) | (_, Some((_, Move::Rush, _))) => 1,
             _ => 0,
         };
-        let ends = [0, 400, 100, 170];
+        let ends = [0, 400, 100, 260, 220];
         if now > shot {
             (shot, taken, view) = (now, 0, None);
         }
         if now == 0 || now < shot || taken >= ends[shot] {
-            if shot == 3 {
+            if shot == 4 {
                 break;
             }
             continue;
@@ -811,8 +812,8 @@ fn film_hunt(
         let shown = view.get_or_insert_with(|| {
             // The rush from the cat's side of its prey, which hides the cat otherwise.
             let back = h.0 - d.0;
-            let yaw = [d.1, back.x.atan2(back.z), d.1, h.1][shot];
-            let far = far * [1.0, 0.85, 1.0, 1.0][shot];
+            let yaw = [d.1, back.x.atan2(back.z), d.1, h.1 + 1.6, h.1][shot];
+            let far = far * [1.0, 0.85, 1.0, 1.0, 1.0][shot];
             View { eye: seen_best(wild, d.0, yaw, far), target: looks, fov: 40.0 }
         });
         shown.target = shown.target.lerp(looks, 0.12);
