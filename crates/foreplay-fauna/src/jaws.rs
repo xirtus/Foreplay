@@ -9,12 +9,12 @@ use crate::coat::{Skin, smooth};
 use crate::flesh::{Body, Vertex, field};
 use crate::plan::{Bone, Flesh, Plan, bone};
 use crate::skeleton::cast;
-use bevy_math::{Vec3, vec3};
+use bevy_math::{Quat, Vec3, vec3};
 use std::collections::HashMap;
 
 /// The line between the lips, in the lion's millimetres: out, ahead, up, from the
 /// middle to the corner. [`crate::lion_coat::droop`] is taken off its height.
-const LIPS: [[f32; 3]; 5] = [[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [60.0, -70.0, -26.3]];
+const LIPS: [[f32; 3]; 5] = [[0.0, 12.0, -5.0], [26.0, 9.0, -8.5], [46.0, -6.0, -15.0], [62.0, -40.0, -21.5], [60.0, -92.0, -29.8]];
 
 /// Gums, palate and the inside of the cheeks.
 const PINK: Vec3 = vec3(0.40, 0.150, 0.150);
@@ -32,7 +32,7 @@ const LOWER: [[f32; 2]; 7] = [[0.0, 0.0], [0.8, 3.6], [2.4, 6.8], [5.0, 7.8], [8
 const DEEP: usize = 11;
 
 /// The corner of an open mouth is round: the lips hang together over this much of them.
-const APART: f32 = 16.0;
+const APART: f32 = 60.0;
 
 /// How much larger the lion's face is than the mountain lion's, whose skull the teeth are.
 const LION: f32 = 1.74;
@@ -75,6 +75,11 @@ impl<'a> Map<'a> {
         self.plan.bones[bone::HEAD].tail + Skin::face_way(p - Vec3::from_array(f.tip), &self.plan.bones, f) * self.mm
     }
 
+    /// One of the lion's millimetres on this animal.
+    fn lion_mm(&self) -> f32 {
+        self.mm * self.who.face().iris[0] / crate::cats::PUMA.iris[0] / LION
+    }
+
     /// How far above the line between the lips, and how far ahead of the corner of
     /// the mouth. Behind it the line goes on to the hinge.
     fn over(&self, m: Vec3) -> (f32, f32) {
@@ -102,7 +107,9 @@ impl<'a> Map<'a> {
     /// How far the lips have come apart so far ahead of the corner of the mouth, where
     /// they hang together: 0 to 1.
     fn apart(ahead: f32) -> f32 {
-        smooth(0.0, APART, ahead)
+        // They part at once, and in a round bow.
+        let t = (ahead / APART).clamp(0.0, 1.0);
+        t * (2.0 - t)
     }
 
     /// How much of the lower jaw there is in a place on the face.
@@ -151,6 +158,7 @@ impl Plan {
         {
             let f = map.who.face();
             let at = |p: [f32; 3]| map.metres(Vec3::from_array(f.skull(p)));
+            self.looks(&map, &mut out.bones);
             out.bones.push(Bone { parent: Some(bone::HEAD), head: at([0.0, -129.0, 16.0]), tail: at([0.0, -5.0, -20.0]) });
         }
         out
@@ -164,8 +172,9 @@ impl Plan {
     }
 
     /// Cuts the lips open and fills the mouth.
-    pub(crate) fn mouthed(&self, body: &mut Body, cell: f32) {
-        let (Some(jaw), Some(map)) = (self.jaw(), Map::new(self)) else { return };
+    /// What is hard or lies inside is given back: the skin of the face moves without it.
+    pub(crate) fn mouthed(&self, body: &mut Body, cell: f32) -> std::ops::Range<usize> {
+        let (Some(jaw), Some(map)) = (self.jaw(), Map::new(self)) else { return 0..0 };
         let on = jaw as u8;
         let count = body.vertices.len();
         let on_head = |v: &Vertex| v.bones.iter().zip(v.weights).any(|(&b, w)| b as usize == bone::HEAD && w > 0.0);
@@ -331,7 +340,7 @@ impl Plan {
                         let out = if upper { way * up - Vec3::Z * inn } else { Vec3::Z * inn - way * up };
                         let share = back(at, from.weights[1]);
                         // Black along the lips, then pink.
-                        let edge = if upper { 3.0 } else { 4.4 };
+                        let edge = if upper { 3.0 } else { 4.4 } + 2.2 * (1.0 - open);
                         let pink = smooth(edge - 0.8, edge + 0.8, j as f32);
                         let wet = (PINK * (1.0 - 0.35 * smooth(0.0, 0.25, s))).lerp(vec3(0.020, 0.005, 0.005), smooth(0.10, 0.70, s).sqrt());
                         body.vertices.push(Vertex {
@@ -464,8 +473,117 @@ impl Plan {
             let share = back(map.own(v.pos), 1.0);
             (v.bones, v.weights) = ([bone::HEAD as u8, on, 0, 0], [1.0 - share, share, 0.0, 0.0]);
         }
+        first..body.vertices.len()
+    }
+
+    /// The bones that carry the skin of an opening face: left and right each a cheek, a
+    /// pad with its whiskers, an upper and a lower lid. The first two run as far as they
+    /// move with the jaws wide open; the lids turn about theirs.
+    fn looks(&self, map: &Map, bones: &mut Vec<Bone>) {
+        let head = Some(bone::HEAD);
+        let size = map.lion_mm();
+        for side in [1.0, -1.0] {
+            for (at, goes) in [(CHEEK, CHEEK_GOES), (PAD, PAD_GOES)] {
+                let at = map.metres(vec3(at.x * side, at.y, at.z) * size / map.mm);
+                let goes = Skin::face_way(vec3(goes.x * side, goes.y, goes.z), &self.bones, map.who.face()) * size;
+                bones.push(Bone { parent: head, head: at, tail: at + goes });
+            }
+            let eye = self.eyes[usize::from(side < 0.0)];
+            let [nose, ..] = self.eye_axes(side);
+            for _ in 0..2 {
+                bones.push(Bone { parent: head, head: eye, tail: eye + nose * side * self.eye_radius });
+            }
+        }
+    }
+
+    /// The first bone of its face, if that moves.
+    pub(crate) fn first_look(&self) -> Option<usize> {
+        self.jaw().and_then(|j| j.checked_sub(LOOKS)).filter(|&k| k > self.legs[3].foot)
+    }
+
+    /// Hands the skin of cheeks, pads and lids to their bones.
+    pub(crate) fn faced(&self, body: &mut Body, hard: std::ops::Range<usize>) {
+        let (Some(first), Some(map)) = (self.first_look(), Map::new(self)) else { return };
+        let balls: Vec<std::ops::Range<usize>> = body.eyes.iter().map(|e| e.indices.clone()).collect();
+        let mut soft = vec![true; body.vertices.len()];
+        soft[hard].fill(false);
+        for i in balls.into_iter().flatten() {
+            soft[body.indices[i] as usize] = false;
+        }
+        let axes = [1.0, -1.0].map(|side| self.eye_axes(side));
+        let jaw = self.jaw().unwrap_or(0);
+        for (v, soft) in body.vertices.iter_mut().zip(soft) {
+            let on: f32 = v.bones.iter().zip(v.weights).filter(|(b, _)| [bone::HEAD, jaw].contains(&usize::from(**b))).map(|(_, w)| w).sum();
+            if !soft || on <= 0.0 {
+                continue;
+            }
+            let (m, x) = (map.lion(v.pos), v.pos.x / map.lion_mm());
+            let near = |at: Vec3, wide: Vec3| {
+                let d = (m - at) / wide;
+                (-(d.y * d.y + d.z * d.z)).exp()
+            };
+            let mut much = [0.0; LOOKS];
+            let cheek = near(CHEEK, CHEEK_WIDE) * smooth(12.0, 44.0, x.abs());
+            let pad = near(PAD, PAD_WIDE);
+            for (k, left) in [smooth(-14.0, 14.0, x), smooth(14.0, -14.0, x)].into_iter().enumerate() {
+                much[4 * k] = cheek * left;
+                much[4 * k + 1] = pad * left * (1.0 - cheek);
+                let eye = self.eyes[k];
+                let [nose, up, gaze] = axes[k];
+                let d = (v.pos - eye) / self.eye_radius;
+                let q = d.dot(up);
+                if d.dot(gaze) > -0.3 && d.length() < LIDS {
+                    // All of it at the slit, less and less where it goes over into brow and
+                    // cheek, and nothing at the two corners.
+                    let far = smooth(LIDS, 1.15, d.length()) * smooth(1.35, 0.55, d.dot(nose).abs());
+                    much[4 * k + if q > 0.0 { 2 } else { 3 }] = far * smooth(0.0, 0.30, q.abs());
+                }
+            }
+            let whole: f32 = much.iter().sum::<f32>().max(1.0);
+            let left = 1.0 - much.iter().sum::<f32>() / whole;
+            // What goes with the jaw goes on with it: only the skull's share is handed on, and
+            // where there is none a move is lost, not a place.
+            let skull: f32 = v.bones.iter().zip(v.weights).filter(|(b, _)| usize::from(**b) == bone::HEAD).map(|(_, w)| w).sum();
+            let mut all: Vec<(u8, f32)> = v.bones.iter().zip(v.weights).map(|(&b, w)| (b, if usize::from(b) == bone::HEAD { w * left } else { w })).collect();
+            all.extend(much.iter().enumerate().map(|(k, w)| ((first + k) as u8, skull * w / whole)));
+            v.held(all);
+        }
+    }
+
+    /// The face as its jaws open, 0 shut and 1 as wide as they go: the cheeks spread, the
+    /// pads are drawn up, the eyes squint.
+    pub(crate) fn opens(&self, pose: &mut [(Quat, Vec3)], wide: f32) {
+        let Some(first) = self.first_look() else { return };
+        let (turn, start) = pose[bone::HEAD];
+        let rest = self.bones[bone::HEAD].head;
+        for k in 0..LOOKS {
+            let b = self.bones[first + k];
+            let at = start + turn * (b.head - rest);
+            let way = b.tail - b.head;
+            pose[first + k] = match k % 4 {
+                0 | 1 => (turn, at + turn * way * wide),
+                lid => (turn * Quat::from_axis_angle(way.normalize(), if lid == 2 { -SQUINT[0] } else { SQUINT[1] } * wide), at),
+            };
+        }
     }
 }
+
+/// Bones of a face besides the jaw.
+const LOOKS: usize = 8;
+
+/// Where cheeks and pads are, how far round it the skin goes with them, and where they go,
+/// all in the lion's millimetres: out, ahead, up. After photographs of roaring and yawning
+/// cats, by eye.
+const CHEEK: Vec3 = vec3(62.0, -88.0, -28.0);
+const CHEEK_WIDE: Vec3 = vec3(1.0, 54.0, 60.0);
+const CHEEK_GOES: Vec3 = vec3(28.0, -24.0, 2.0);
+const PAD: Vec3 = vec3(34.0, -8.0, 6.0);
+const PAD_WIDE: Vec3 = vec3(1.0, 30.0, 26.0);
+const PAD_GOES: Vec3 = vec3(6.0, -7.0, 9.0);
+
+/// How far the skin round an eye goes with its lids, in eye radii, and how far they turn.
+const LIDS: f32 = 2.6;
+const SQUINT: [f32; 2] = [0.50, 0.30];
 
 #[cfg(test)]
 mod tests {
