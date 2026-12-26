@@ -65,6 +65,8 @@ pub struct Beast {
     pub tris: Vec<Tri>,
     pub head: Vec3,
     pub body: Vec3,
+    /// The middle of its left front paw.
+    pub paw: Vec3,
     /// The left eye.
     pub eye: Vec3,
     /// Where its nose points.
@@ -83,7 +85,10 @@ impl Beast {
     pub fn new(plan: &Plan, cell: f32, hairs: usize, near: f32, time: f32, (summer, still): (bool, bool), rng: &mut Rng) -> Self {
         let grown = {
             let mut p = plan.clone();
-            p.flesh.retain(|f| f.a.z.min(f.b.z) > near);
+            // Without a number only the lower legs grow, and the head on which
+            // the eyes lie.
+            let low = 0.42 * plan.hip;
+            p.flesh.retain(|f| if near.is_nan() { f.bone == bone::HEAD || f.a.y.min(f.b.y) < low && plan.legs.iter().any(|l| [l.lower, l.cannon, l.foot].contains(&f.bone)) } else { f.a.z.min(f.b.z) > near });
             p.grow_traced(cell)
         };
         let mut walker = Walker::new(plan, vec3(0.0, ground(Vec2::ZERO), 0.0), 0.0);
@@ -243,6 +248,11 @@ impl Beast {
         let nose = plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head;
         let head = start + turn * nose * 0.45;
         let body = pose.joints[bone::LOIN].1;
+        let paw = {
+            let on = |i: &usize| usize::from(grown.vertices[*i].bones[0]) == plan.legs[0].foot;
+            let all: Vec<Vec3> = (0..posed.len()).filter(on).map(|i| posed[i].0).collect();
+            all.iter().sum::<Vec3>() / all.len().max(1) as f32
+        };
 
         // The hair of a hare is a third as thick as a wolf's.
         let fine = match plan.name {
@@ -265,6 +275,9 @@ impl Beast {
             .enumerate()
             .filter(|(_, t)| {
                 let furry = |i: &u32| grown.vertices[*i as usize].hair > 0.001 * fine;
+                if near.is_nan() && usize::from(grown.vertices[t[0] as usize].bones[0]) == bone::HEAD {
+                    return false;
+                }
                 // On a painted face every hair is asked by itself.
                 let v = &grown.vertices[t[0] as usize];
                 if solved && usize::from(v.bones[0]) == bone::HEAD && plan.painted(v.pos, v.normal).is_some() { t.iter().any(furry) } else { t.iter().all(furry) }
@@ -441,6 +454,7 @@ impl Beast {
             tris,
             head,
             body,
+            paw,
             eye,
             ahead: ahead.normalize(),
             mane: solved,

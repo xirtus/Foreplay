@@ -218,7 +218,7 @@ impl Skin {
             blend(&mut c, white, smooth(0.10, 0.70, p.inside) * smooth(0.06, 0.12, q.y) * smooth(0.42, 0.34, y) * 0.55);
             let spot = noise(q * vec3(46.0, 58.0, 46.0), self.seed + 9);
             blend(&mut c, BLACK * 2.4, smooth(0.20, 0.44, spot + 0.15 * tuft) * 0.34);
-            hair = (30.0 + 20.0 * smooth(0.16, 0.42, q.y) - 6.0 * smooth(0.09, 0.05, q.y) - 13.0 * smooth(0.045, 0.012, q.y)) * mm;
+            hair = (30.0 + 20.0 * smooth(0.16, 0.42, q.y) - 11.0 * smooth(0.10, 0.05, q.y) - 13.0 * smooth(0.055, 0.030, q.y)) * mm;
             // Short over the front of the hock, or it would hang there like a cuff.
             hair -= 15.0 * mm * smooth(0.135, 0.165, q.y) * smooth(0.300, 0.215, q.y) * smooth(-0.305, -0.275, q.z) * smooth(0.0, -0.05, q.z);
             // Long behind the knee and down to the hock.

@@ -1665,6 +1665,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "bare" => (0.006, 0),
         "head" | "like" | "bust" => (0.0018, 3_200_000),
         "lids" => (0.0013, 2_400_000),
+        "paws" => (0.0023, 1_600_000),
         // Its wet nose has a clear edge.
         "front" if what == "elk-front" => (0.0018, 1_800_000),
         _ if close => (0.0024, 1_800_000),
@@ -1682,7 +1683,9 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     } else {
         hairs
     };
-    let near = if matches!(view, "head" | "like" | "bust") {
+    let near = if view == "paws" {
+        f32::NAN
+    } else if matches!(view, "head" | "like" | "bust") {
         skull.head.z - 1.3 * k
     } else if close {
         skull.head.z - 0.465 * k
@@ -1695,7 +1698,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         .any(|n| what.starts_with(n)) || plan.name == "house cat";
     // `WALK=3.4`: from the side it walks, and is drawn after so many seconds.
     let walk = std::env::var("WALK").ok().map(|t| t.parse().expect("WALK is seconds"));
-    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, walk.unwrap_or(3.62), (summer, view == "side" && walk.is_none()), &mut Rng(3));
+    let mut beast = beast::Beast::new(&plan, cell * k, hairs, near, walk.unwrap_or(3.62), (summer, matches!(view, "side" | "paws") && walk.is_none()), &mut Rng(3));
     // Some were taken from below: the ground makes room.
     if view == "like" {
         for t in beast.tris.iter_mut().filter(|t| matches!(t.kind, beast::SNOW | beast::TRUNK | beast::EARTH | beast::GRASS)) {
@@ -1752,6 +1755,14 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "bust" => {
             let to = beast.head - Vec3::Y * 0.045 * k;
             (to + (level + left * 0.12) * 2.6 * k, to, 0.26, 0.006 * k)
+        }
+        // Its front paws from ahead and a little from above; `ROUND` turns the
+        // camera about them, in degrees.
+        "paws" => {
+            let round: f32 = std::env::var("ROUND").ok().and_then(|r| r.parse().ok()).unwrap_or(25.0);
+            let to = beast.paw + Vec3::Y * 0.028 * g;
+            let way = Quat::from_rotation_y(round.to_radians()) * level + Vec3::Y * 0.22;
+            (to + way.normalize() * 1.3 * g, to, 0.13, 0.0)
         }
         "like" | "whole" => {
             let (eye, to, view) = like(&beast);
