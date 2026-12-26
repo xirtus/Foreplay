@@ -71,14 +71,16 @@ impl Clothes {
     }
 
     pub fn step(&mut self, skin: &[[f32; 3]], dt: f32) {
-        // A knee that folds quickly comes through in one stride: in three it
-        // takes the cloth along.
+        // A knee or an elbow that folds quickly comes through in one stride: in
+        // short ones it takes the cloth along.
         if self.last.len() == skin.len() {
-            for u in [1.0 / 3.0, 2.0 / 3.0] {
+            let far = self.last.iter().zip(skin).map(|(a, b)| Vec3::from(*a).distance_squared((*b).into())).fold(0.0, f32::max).sqrt();
+            let n = (far / 0.015).ceil().clamp(3.0, 7.0) as usize;
+            for k in 1..=n {
+                let u = k as f32 / n as f32;
                 let between: Vec<[f32; 3]> = self.last.iter().zip(skin).map(|(a, b)| Vec3::from(*a).lerp((*b).into(), u).to_array()).collect();
-                self.dressed.step(&between, dt / 3.0);
+                self.dressed.step(&between, dt / n as f32);
             }
-            self.dressed.step(skin, dt / 3.0);
         } else {
             self.dressed.step(skin, dt);
         }

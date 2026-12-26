@@ -74,11 +74,16 @@ impl Haze {
     }
 
     fn at(&self, p: Vec3) -> f32 {
-        let q = (p - self.from) / self.cell;
-        if q.min_element() < 0.0 || (0..3).any(|a| q[a] >= self.n[a] as f32) {
+        // Between the middles of the cells around it, or a cloud would be a heap of boxes.
+        let q = (p - self.from) / self.cell - 0.5;
+        if q.min_element() < 0.0 || (0..3).any(|a| q[a] >= (self.n[a] - 1) as f32) {
             return 0.0;
         }
-        self.thick[q.x as usize + self.n[0] * (q.y as usize + self.n[1] * q.z as usize)]
+        let (i, w) = (q.x as usize + self.n[0] * (q.y as usize + self.n[1] * q.z as usize), q - q.floor());
+        let (up, on) = (self.n[0], self.n[0] * self.n[1]);
+        let row = |i: usize| self.thick[i] + (self.thick[i + 1] - self.thick[i]) * w.x;
+        let layer = |i: usize| row(i) + (row(i + up) - row(i)) * w.y;
+        layer(i) + (layer(i + on) - layer(i)) * w.z
     }
 
     /// Where a ray is inside the box.

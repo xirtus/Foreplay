@@ -273,8 +273,8 @@ impl Dressed {
         self.body.to = new;
     }
 
-    /// Clothes for the snow stay where they are: a jacket is snapped to the trousers inside and strapped at the
-    /// wrists, trousers hold on to the boots.
+    /// Clothes for the snow stay where they are: a jacket is snapped to the trousers inside, strapped at the
+    /// wrists and closed round the neck, trousers hold on to the boots.
     pub fn strap(&mut self, which: usize) {
         self.worn[which].strapped = true;
         self.hold(which);
@@ -310,7 +310,7 @@ impl Dressed {
         if w.strapped {
             let legs = matches!(w.cut, Cut::Trousers | Cut::Made(Top::Waist { .. } | Top::Bib { .. }));
             let low = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MAX, f32::min);
-            let ends = |p: Vec2, open: f32| open < 0.02 && if legs { p.y < low + 0.06 } else { p.y < waist || p.x.abs() > 0.5 };
+            let ends = |p: Vec2, open: f32| open < 0.02 && if legs { p.y < low + 0.06 } else { true };
             let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).flat_map(|(t, q)| (0..3).filter(|k| ends(q[*k], w.sewn.edge[t[*k] as usize][0])).map(|k| t[k] + w.point as u32)).collect();
             band.sort_unstable();
             band.dedup();
