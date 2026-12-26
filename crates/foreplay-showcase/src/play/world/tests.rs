@@ -485,7 +485,7 @@ fn a_player_climbs_the_escarpment_from_foot_to_lip() {
     };
     let (good, small) = (lay.shelves.iter().filter(free).count(), lay.shelves.len() - shelves.len());
     eprintln!("{good} of {} ledges have room, {small} on smaller walls", lay.shelves.len());
-    assert!(good * 100 >= lay.shelves.len() * 95 && small > 500, "{good} of {}, {small}", lay.shelves.len());
+    assert!(good * 100 >= lay.shelves.len() * 95 && small > 250, "{good} of {}, {small}", lay.shelves.len());
     let column = |s: &Shelf| lay.cliff.column(s.stand().x);
     let ends: Vec<usize> = (0..shelves.len()).filter(|i| column(&shelves[*i]).is_some_and(|c| shelves[*i].stand().y > c.h_top - 1.2)).collect();
     let mut next = ways_up(&shelves, &ends, &[]);

@@ -2398,8 +2398,8 @@ mod tests {
         let high = |p: Vec3| feet.ground_below(p.with_y(world.height(p.x, p.z) + 1.0));
         let middle = g.avatar.pos;
         let mut kerbs = Vec::new();
-        for i in 0..240 * 240 {
-            let p = middle + Vec3::new((i % 240) as f32 - 120.0, 0.0, (i / 240) as f32 - 120.0);
+        for i in 0..440 * 440 {
+            let p = middle + Vec3::new((i % 440) as f32 - 220.0, 0.0, (i / 440) as f32 - 220.0);
             for d in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
                 // The step somewhere in this metre.
                 let (low, up) = (high(p), high(p + d));

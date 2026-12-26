@@ -208,6 +208,19 @@ fn main() {
             }
             Fountain { model, ..Fountain::default() }
         }
+        "drone" => {
+            // ten times its size, its rotors in place
+            use foreplay_armory::drone::{drone, outward, rotor, AXLE};
+            let mut m = drone();
+            for k in 0..4 {
+                m.append(&rotor(k % 2 == 1), outward(k) * AXLE.0 + DVec3::Y * AXLE.1, 0.3 + 0.7 * k as f64);
+            }
+            m.pieces.iter_mut().for_each(|p| {
+                p.m.iter_mut().flatten().for_each(|v| *v *= 10.0);
+                p.m[1][3] += 3.2;
+            });
+            Fountain { model: m, ..Fountain::default() }
+        }
         "guns" => {
             // ten times their size, on their left and right sides
             let mut model = BuildingModel::default();
@@ -363,7 +376,7 @@ fn main() {
                 open += c[j].open * (q[j] / all);
             }
             let n = n.normalize_or(Vec3::Y);
-            let (mut a, shine) = if what == "guns" || what == "blades" || what == "hands" {
+            let (mut a, shine) = if what == "guns" || what == "drone" || what == "blades" || what == "hands" {
                 use foreplay_armory::Finish as F;
                 let (rgb, f) = foreplay_armory::colour(c[0].stuff, c[0].tint);
                 // broken edges are rubbed bright

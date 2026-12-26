@@ -16,5 +16,5 @@ Long guns share the fore-end `FORE` and the grip's axis `RAKE`, so one pose of t
 Pictures in seconds, without a graphics card:
 
 ```sh
-cargo run --release -p foreplay-riviera --example coastshot -- OUT.png --what guns   # or blades, hands
+cargo run --release -p foreplay-riviera --example coastshot -- OUT.png --what guns   # or blades, hands, drone
 ```

@@ -949,7 +949,7 @@ impl Layout {
 
     // ---------------------------------------------------------------- features
 
-/// For each cell how far (m) its ground lies over the level of the lake, the pool or the river
+    /// For each cell how far (m) its ground lies over the level of the lake, the pool or the river
     /// beside it; [`FAR_FROM_WATER`] where there is none.
     pub fn over_water(&self) -> Vec<f32> {
         let (nx, nz) = (self.height.nx, self.height.nz);

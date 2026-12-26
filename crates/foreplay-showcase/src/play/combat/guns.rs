@@ -83,6 +83,13 @@ pub fn forged(what: Blade) -> Arc<Mesh> {
     ALL[what as usize].get_or_init(|| Arc::new(lit(blade(what)))).clone()
 }
 
+/// The hunting drone, and its rotors for both ways of turning. Made once.
+pub fn hunter() -> &'static (Arc<Mesh>, [Arc<Mesh>; 2]) {
+    use foreplay_armory::drone::{drone, rotor};
+    static ALL: OnceLock<(Arc<Mesh>, [Arc<Mesh>; 2])> = OnceLock::new();
+    ALL.get_or_init(|| (Arc::new(lit(drone())), [false, true].map(|back| Arc::new(lit(rotor(back))))))
+}
+
 /// What a first-person view shows when the hero has no arms of their own to show. All in the
 /// mirrored frame of the view.
 #[derive(Clone, Debug)]
