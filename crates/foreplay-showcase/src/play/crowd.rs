@@ -835,7 +835,11 @@ impl Crowd {
         let Some(lives) = &mut self.lives else { return };
         if let Some((left, two)) = &mut self.provoked {
             *left -= dt;
-            if *left < 0.0 && let Some([a, b]) = two.or_else(|| lives.two_about()) {
+            if *left < 0.0 && let Some([mut a, mut b]) = two.or_else(|| lives.two_about()) {
+                // A fight belongs outside: whoever is out already is the one who starts it.
+                if lives.world.kind(lives.doing(a).1) == foreplay_eris::living::land::PlaceKind::Home {
+                    (a, b) = (b, a);
+                }
                 lives.world.attacks(lives.who[a], lives.who[b]);
                 self.provoked = None;
             }
