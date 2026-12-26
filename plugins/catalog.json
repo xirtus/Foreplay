@@ -2061,6 +2061,7 @@
       "combat::Move",
       "runout::Runout",
       "ski::Downhill",
+      "flight::Flight",
       "tumble::Tumble",
       "rise::Rise",
       "reflex::Reflex",

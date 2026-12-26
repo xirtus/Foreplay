@@ -197,6 +197,14 @@ struct Place<'a> {
 }
 
 impl Coat {
+    /// How thin the skin is over the bones: 1 on a dairy cow, 0 on a fat bull.
+    pub(crate) fn thin(&self) -> f32 {
+        match self.kind {
+            Kind::Cow(b) => (1.0 - 0.65 * b.beef()) * if self.bull { 0.6 } else { 1.0 },
+            _ => 1.0,
+        }
+    }
+
     /// From the head as it is carried to millimetres of the skull.
     fn mm(&self, q: Vec3, head: Bone, size: f32) -> Vec3 {
         let (a, b) = (head.head / size, head.tail / size);

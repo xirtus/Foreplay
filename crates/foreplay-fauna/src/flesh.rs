@@ -401,7 +401,10 @@ impl Plan {
         });
         body.muscles = self.muscles();
         body.under = columns(&body.muscles, &body.vertices, &body.indices);
-        let raised: Vec<f32> = body.under.iter().map(|c| self.lean * relief(c)).collect();
+        let mut raised: Vec<f32> = body.under.iter().map(|c| self.lean * relief(c)).collect();
+        if let Some(more) = crate::ridge::lift(self, &body.vertices) {
+            raised.iter_mut().zip(more).for_each(|(r, m)| *r += m);
+        }
         body.raise(&raised);
         self.mouthed(&mut body, cell);
         let fine = (0.004 / cell).clamp(0.15, 1.0);

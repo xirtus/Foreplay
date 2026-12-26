@@ -23,7 +23,10 @@ instead; `PLAIN=1` leaves the clothes off a grey base layer, which is much quick
   stretch to make up the difference. `Moguls::ride` skis them for characters.
 - **The body** (`rider::Rider`) is Instinct's: `foreplay_motion::ski::Downhill` puts a whole person over those
   two skis, with a quiet head, loose arms and pole plants.
-- **A fall** (`rider::Rider::trip`) hands the body to `foreplay_motion::tumble::Tumble`: every part has its weight,
+- **A flight** (`foreplay_motion::flight`) is taken from a filmed cliff drop, frame by frame: they see the edge
+  coming and crouch, spring with their arms wide, fold, one arm high and one leg trailing, and reach for the
+  snow. Short hops stay quiet.
+- **A fall** (`rider::Rider::trip`, or by itself with `may_fall` when a landing is too hard) hands the body to `foreplay_motion::tumble::Tumble`: every part has its weight,
   the snow pushes back as hard as it can bear, and the bindings let go at what real ones are set to. When
   nothing moves any more and both skis are still on, `foreplay_motion::rise::Rise` gets them up: across the
   hill, a push off the uphill hand, and off again.
