@@ -314,6 +314,39 @@ mod tests {
         assert!(score[1] * 10 > score[0] * 6 && score[0] > 12, "{score:?}");
     }
 
+    /// Whatever arms and legs people have, they get the bag off the ground, it goes on, and
+    /// somebody who joins them kicks it before long and can go when they like.
+    #[test]
+    fn the_bag_never_lies_for_long() {
+        use foreplay_motion::footbag::{Circle, Hacker, Want};
+        let builds: Vec<_> = (1..=8).map(|n| Athlete::new(&Person::random(n).unwrap()).unwrap().build().clone()).collect();
+        let dt = 1.0 / 60.0;
+        for n in 0..64 {
+            let build = |k: usize| builds[(n / 8 + k) % 8].clone();
+            let mut c = Circle::new((0..3).map(|k| (build(k), 0.93)).collect(), Vec3::ZERO, 6);
+            for _ in 0..1 + 83 * n {
+                c.step(dt);
+            }
+            let turn = n as f32;
+            let at = Quat::from_rotation_y(turn) * Vec3::Z * (1.5 + 0.2 * (n % 12) as f32);
+            let me = c.join(Hacker::new(build(3), at, turn + std::f32::consts::PI, 0.93, 7));
+            let (mut first, mut quiet, mut most) = (None, 0.0f32, 0.0f32);
+            for i in 0..60 * 40 {
+                c.led = Some((me, Want::To(c.players[0].place().0)));
+                c.step(dt);
+                quiet = if c.now.iter().any(|p| p.kicked) { 0.0 } else { quiet + dt };
+                most = most.max(quiet);
+                if c.now[me].kicked {
+                    first.get_or_insert(i as f32 * dt);
+                }
+            }
+            assert!(first.is_some_and(|t| t < 25.0) && most < 12.0, "{n}: first kick {first:?}, {most:.1} s without one");
+            c.going = Some(me);
+            let waits = (0..60 * 10).take_while(|_| { c.step(dt); c.players[me].busy() }).count() as f32 * dt;
+            assert!(waits < 4.5, "{n}: goes after {waits:.1} s");
+        }
+    }
+
     /// Real hands stay round the stick through carrying, passing and shooting,
     /// with next to no change to where the arms were.
     #[test]

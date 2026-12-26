@@ -168,6 +168,8 @@ pub struct Hacker {
     /// How much the hand is with the bag, and where it was.
     with: f32,
     reach: Vec3,
+    /// How much further down they go, whose arm is too short for the ground.
+    deeper: f32,
     /// The way the palm faces, and the fingers.
     palm: [Vec3; 2],
     /// How far out in the fingers the bag is.
@@ -210,7 +212,7 @@ impl Hacker {
         one.calm = true;
         let legs = Legs::new(at, yaw, one.build.size);
         let reach = Quat::from_rotation_y(yaw) * Vec3::new(-0.2, 0.9, 0.25);
-        Self { one, legs, skill, seed, n: 0, coming: None, on_foot: false, hand: Hand::Empty, with: 0.0, reach, palm: [Vec3::Y, Vec3::Z], out: 0.0, last: None }
+        Self { one, legs, skill, seed, n: 0, coming: None, on_foot: false, hand: Hand::Empty, with: 0.0, reach, deeper: 0.0, palm: [Vec3::Y, Vec3::Z], out: 0.0, last: None }
     }
 
     #[must_use]
@@ -506,14 +508,15 @@ impl Hacker {
                 let face = if to.length() > 0.5 { to.x.atan2(to.z) } else { self.legs.yaw };
                 self.steer(dt, go * 3.0, face, 1.7);
                 self.sink(dt, 0.02);
+                self.deeper = 0.0;
                 if go.length() < 0.10 && self.legs.velocity.length() < 0.25 && bag.velocity.length() < 0.2 {
                     self.hand = Hand::Down;
                 }
             }
             Hand::Down => {
                 self.steer(dt, Vec3::ZERO, self.legs.yaw, 1.0);
-                self.legs.rest = Hold { bend: Vec3::new(0.22, -0.16, 0.12), arms: [[0.15, 0.10, 0.45], [0.0; 3]], ..Hold::default() };
-                self.legs.low += ((0.45 - self.legs.low) * (5.0 * dt)).min(0.9 * dt);
+                self.legs.rest = Hold { bend: Vec3::new(0.22 + 1.2 * self.deeper, -0.16, 0.12), arms: [[0.15, 0.10, 0.45], [0.0; 3]], ..Hold::default() };
+                self.legs.low += ((0.45 + self.deeper - self.legs.low) * (5.0 * dt)).min(0.9 * dt);
             }
             Hand::Has(_) | Hand::Threw(_) => {
                 self.steer(dt, Vec3::ZERO, self.legs.yaw, 1.0);
@@ -599,9 +602,13 @@ impl Hacker {
             let aim = self.one.palm_on(1, me + self.reach, faces, fingers, v(-0.7, -0.6, -0.6));
             self.one.arm_along(1, &[(rest, 1.0), (aim, share)], g);
             out.fingers[1].curl = 0.30 + 0.30 * share;
-            if self.hand == Hand::Down && self.with > 0.97 && self.palm(g).distance(to) < 0.03 {
-                self.hand = Hand::Has(0.0);
-                self.out = 1.0;
+            if self.hand == Hand::Down && self.with > 0.97 {
+                if self.palm(g).distance(to) < 0.03 {
+                    self.hand = Hand::Has(0.0);
+                    self.out = 1.0;
+                } else {
+                    self.deeper = (self.deeper + 0.25 * dt).min(0.30);
+                }
             }
             if matches!(self.hand, Hand::Has(_)) {
                 let palm = self.palm(g);
