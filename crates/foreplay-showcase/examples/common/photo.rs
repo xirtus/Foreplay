@@ -199,8 +199,18 @@ struct Hit {
     v: f32,
 }
 
+/// Deeper than any snow lies: what is over it in the third number of [`Stuff::Snow`] is how much blue dye was sprayed on,
+/// a thousand for all of it. So runs and halfpipes are marked.
+const DYED: f32 = 50.0;
+
+/// What dye leaves of the light.
+fn dyed(c: Vec3) -> Vec3 {
+    Vec3::ONE.lerp(Vec3::new(0.13, 0.58, 0.80), ((c.z - DYED) / (1000.0 - DYED)).clamp(0.0, 1.0))
+}
+
 /// Matsynth's snow at a place on a triangle, with the way out of it. `c` as [`Stuff::Snow`] says.
 fn snow(p: Vec3, n: Vec3, c: Vec3, groomed: f32, px: f32) -> matsynth::snow::At {
+    let c = c.with_z(c.z.min(DYED));
     let rho = 1000.0 * c.x;
     // Where it thins out it ends in patches of its own, on a wall as on flat ground, and not where a map of its
     // height as seen from above would end it: that leaves streaks down every wall.
@@ -702,6 +712,7 @@ impl Scene {
                     // As fine as the lens sees it; light that comes round needs no detail.
                     let px = if bounce == 0 { (h.t * self.dot).max(3e-4) } else { 0.06 };
                     let a = snow(p, n, c, groomed, px);
+                    let paint = dyed(c);
                     let l = if bounce == 0 {
                         let (l, fine) = relief(&a, &t);
                         n = fine;
@@ -709,7 +720,7 @@ impl Scene {
                     } else {
                         matsynth::snow::look(&a)
                     };
-                    (c, rough, coat) = (l.albedo.into(), l.rough, 0.45);
+                    (c, rough, coat) = (paint * Vec3::from(l.albedo), l.rough, 0.45);
                     if bounce == 0 && a.thick > 0.05 {
                         if let Some((to, light, _)) = self.sun {
                             let half = (to - d).normalize();
@@ -744,7 +755,21 @@ impl Scene {
                                     way += h.t;
                                     let t = self.tri(&h);
                                     if matches!(t.stuff, Stuff::Snow { .. }) {
-                                        out = Some((q + to * h.t, h, t));
+                                        // Snow may lie on snow, as a sheet over a wall does. Into the other or
+                                        // up under it is not a way out; without this their seam is a dark line.
+                                        let at = q + to * h.t;
+                                        let skin = (t.at[1] - t.at[0]).cross(t.at[2] - t.at[0]).normalize();
+                                        let covered = || {
+                                            self.hit(at + Vec3::Y * 1e-4, Vec3::Y, 0.10).is_some_and(|h| {
+                                                let t = self.tri(&h);
+                                                matches!(t.stuff, Stuff::Snow { .. }) && (t.at[1] - t.at[0]).cross(t.at[2] - t.at[0]).y > 0.0
+                                            })
+                                        };
+                                        if to.dot(skin) < 0.0 || covered() {
+                                            q = at + to * 2e-4;
+                                            continue;
+                                        }
+                                        out = Some((at, h, t));
                                     }
                                     break;
                                 }
@@ -752,7 +777,7 @@ impl Scene {
                                 q += to * step;
                                 to = any(dice);
                             }
-                            left *= (-eats * way).exp();
+                            left *= paint * (-eats * way).exp();
                             // Whoever is lost that deep comes out about where it went in.
                             let (at, up, plain) = out.map_or((p, n, face), |(at, h, t)| {
                                 let w = [1.0 - h.u - h.v, h.u, h.v];

@@ -95,6 +95,8 @@ pub(super) struct Grip {
     pub since: f32,
     eats: bool,
     tear: Option<Tear>,
+    /// Where its teeth are and how far its head tips, when it is told.
+    teeth: Option<(Vec3, f32)>,
     /// Where the teeth were last, and how far they still are from there.
     last: Vec3,
     lag: [Vec3; 2],
@@ -276,8 +278,7 @@ fn bout(t: f32) -> f32 {
 
 /// A distance that dies away like something with weight.
 fn fades([x, v]: &mut [Vec3; 2], w: f32, dt: f32) {
-    *v += (*x * -w * w - *v * 2.0 * w) * dt;
-    *x += *v * dt;
+    settles(x, v, Vec3::ZERO, w, dt);
 }
 
 /// A bone turned like this, but no more than so far below its start: `high` is how
@@ -344,6 +345,16 @@ impl Walker {
         self.takes(paws, at, true);
         if let Some(g) = &mut self.grip {
             g.tear = None;
+        }
+    }
+
+    /// Eat there, but with its teeth at `teeth` and its head tipped aside by `tips`
+    /// radians, for one whose every bite is told: to snip and haul at skin that pulls back.
+    /// Its jaws do as [`Walker::opens`] says.
+    pub fn feeds_so(&mut self, at: Vec3, teeth: Vec3, tips: f32) {
+        self.feeds(at);
+        if let Some(g) = &mut self.grip {
+            g.teeth = Some((teeth, tips));
         }
     }
 
@@ -489,9 +500,9 @@ impl Walker {
                     }
                 }
             }
-            (g.paws, g.bite, g.told, g.eats) = (paws, bite, 0.0, eats);
+            (g.paws, g.bite, g.told, g.eats, g.teeth) = (paws, bite, 0.0, eats, None);
         } else {
-            self.grip = Some(Grip { paws, bite, drift: Vec3::ZERO, told: 0.0, since: 0.0, eats, tear: None, last: bite, lag: [Vec3::ZERO; 2], neck: None, hind: [Vec3::ZERO; 2], trunk: None, speed: [Vec3::ZERO; 2], off: [[Vec3::ZERO; 2]; 2] });
+            self.grip = Some(Grip { paws, bite, drift: Vec3::ZERO, told: 0.0, since: 0.0, eats, tear: None, teeth: None, last: bite, lag: [Vec3::ZERO; 2], neck: None, hind: [Vec3::ZERO; 2], trunk: None, speed: [Vec3::ZERO; 2], off: [[Vec3::ZERO; 2]; 2] });
         }
     }
 
@@ -560,8 +571,8 @@ impl Walker {
             (0.0, 9.0)
         };
         let [x, v, _] = &mut self.gape;
-        *v += (rate * rate * (want - *x) - 2.0 * rate * *v) * dt;
-        *x = (*x + *v * dt).max(0.0);
+        settles(x, v, want, rate, dt);
+        *x = x.max(0.0);
     }
 
     /// Whether it has hold of something.
@@ -1004,6 +1015,9 @@ impl Walker {
             t.step(dt, h, quick);
             bite += t.off[0];
             t.hard(quick)
+        } else if let Some((teeth, _)) = grip.teeth {
+            bite = teeth;
+            0.0
         } else {
             let (gnaws, pulls) = grip.gnaws(quick);
             bite += Vec3::Y * (0.012 * gnaws + 0.10 * pulls) * h + back * 0.09 * pulls * h;
@@ -1174,6 +1188,7 @@ impl Walker {
             // With the teeth of one cheek, then of the other.
             Some(t) if !t.hauls => 0.32 * if t.had % 2 == 0 { 1.0 } else { -1.0 },
             Some(t) => -0.22 * t.off[0].dot(Vec3::Y.cross(t.way).normalize_or(Vec3::X)) / (SHAKES * h),
+            None if grip.teeth.is_some() => grip.teeth.map_or(0.0, |t| t.1),
             None if grip.eats => 0.25,
             None => 0.0,
         };
@@ -1270,8 +1285,7 @@ impl Walker {
         let rate = 16.0 / (self.plan.hip / 0.75).sqrt();
         for k in 0..4 {
             let [x, v] = &mut off[k];
-            *v += (-rate * rate * *x - 2.0 * rate * *v) * dt;
-            *x += *v * dt;
+            settles(x, v, 0.0, rate, dt);
             let now = n[k] + *x;
             self.neck[k] = (now, (now - shown[k]) / dt.max(1e-6));
         }

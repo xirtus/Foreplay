@@ -13,7 +13,9 @@ pub mod finds;
 mod guns;
 pub mod hands;
 pub mod laundry;
+pub mod smash;
 pub mod solid;
+pub mod spot;
 
 pub use foreplay_polyamour::building_model::BuildingModel;
 pub use blades::{Blade, blade};

@@ -20,7 +20,7 @@ use crate::mesh::Mesh;
 use crate::play::hero::build::Detail;
 use crate::play::hero::skin::Character;
 use crate::play::hero::Hero;
-use crate::play::{DynDraw, HudText, PlayInput};
+use crate::play::{DynDraw, PlayInput};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use content::{Effect, NpcDef, COINS, TAG_WORKBENCH};
 pub use content::Unlock;
@@ -55,6 +55,8 @@ pub struct RpgEvents {
     pub in_dialogue: bool,
     /// The inventory / crafting panel is open (choice keys belong to it).
     pub inventory_open: bool,
+    /// Eaten out of the pack this step: how much of a full day's food it is.
+    pub ate: f32,
 }
 
 /// Start-up options.
@@ -570,6 +572,14 @@ impl Rpg {
                     self.start_talk(i, t);
                 }
             }
+            if interact && self.inv_open {
+                if let Some((id, name, fills)) = self.next_bite() {
+                    if self.inv.remove_item(&id, 1).is_ok() {
+                        ev.ate = fills;
+                        self.toasts.push((format!("{name}, eaten"), 2.5));
+                    }
+                }
+            }
             if self.inv_open && choice > 0 {
                 self.craft(choice as usize - 1, &mut ev);
             }
@@ -581,6 +591,12 @@ impl Rpg {
         ev.in_dialogue = self.talking.is_some();
         ev.inventory_open = self.inv_open;
         ev
+    }
+
+    /// What the player would eat next, the more filling first: item, name, share of a day's food.
+    #[must_use]
+    pub fn next_bite(&self) -> Option<(String, String, f32)> {
+        content::FILLS.iter().find(|(id, _)| self.inv.count(id) > 0).map(|(id, f)| ((*id).to_string(), self.catalog.get(id).map_or_else(|| (*id).to_string(), |d| d.name.clone()), *f))
     }
 
     fn nearest_talkable(&self, player: &AnimState) -> Option<usize> {
@@ -839,8 +855,8 @@ impl Rpg {
     }
 
     /// Prompts, dialogue panel, inventory / crafting, quest tracker, toasts.
-    pub fn hud(&self) -> Vec<HudText> {
-        ui::hud(self)
+    pub fn show(&self, s: &mut super::screen::Screen) {
+        ui::show(self, s);
     }
 }
 
