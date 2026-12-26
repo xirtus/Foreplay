@@ -68,6 +68,8 @@ pub enum Finish {
     Woven,
     Glass,
     Glows,
+    /// Bare iron left out in the rain.
+    Rusted,
 }
 
 /// Colour (linear) and finish of a part.
@@ -81,6 +83,15 @@ pub fn colour(stuff: Stuff, tint: f32) -> ([f32; 3], Finish) {
         (Stuff::Dark, t) if t > 0.75 => ([0.026, 0.026, 0.027], Finish::Matt),
         (Stuff::Dark, t) if t > 0.25 => ([0.30, 0.235, 0.15], Finish::Matt),
         (Stuff::Dark, _) => ([0.042, 0.043, 0.045], Finish::Matt),
+        // what lies about on the island (finds.rs)
+        (Stuff::CastIron, _) => ([0.150, 0.056, 0.022], Finish::Rusted),
+        (Stuff::GlazedTile, t) if t > 0.75 => ([0.060, 0.215, 0.105], Finish::Matt),
+        (Stuff::GlazedTile, t) if t > 0.25 => ([0.150, 0.440, 0.500], Finish::Matt),
+        (Stuff::GlazedTile, _) => ([0.105, 0.420, 0.290], Finish::Matt),
+        (Stuff::Plaster, _) => ([0.66, 0.65, 0.61], Finish::Lacquer),
+        (Stuff::PaintedWood, _) => ([0.56, 0.52, 0.43], Finish::Matt),
+        (Stuff::Leaf, _) => ([0.80, 0.115, 0.010], Finish::Woven),
+        (Stuff::Timber, t) if t > 0.5 => ([0.330, 0.205, 0.100], Finish::Wood),
         (Stuff::Timber, _) => ([0.155, 0.064, 0.026], Finish::Wood),
         (Stuff::Cloth, t) if t > 0.5 => ([0.105, 0.110, 0.078], Finish::Woven),
         (Stuff::Cloth, _) => ([0.060, 0.028, 0.016], Finish::Matt),

@@ -398,15 +398,12 @@ impl Harbour {
             let l = cum[i - 1] + bw[i].distance(bw[i - 1]);
             cum.push(l);
         }
-        let r_end = [18.0, 19.0, 8.0, 17.0, 16.5];
         let mut piers = Vec::new();
         for (k, (s, e)) in hb.piers.iter().enumerate() {
             let s2 = v2(*s);
             let dir = (v2(*e) - s2).normalize();
-            let r_s = s2.distance(bay);
-            let re = r_end[k.min(4)];
             let head = k == 2 || hb.piers.len() < 3 && k == 0;
-            let len = (r_s - re).max(8.0);
+            let len = s2.distance(v2(*e));
             // start on the sea edge of the (smoothed) boardwalk
             let (np, nn) = Self::nearest(&bw, s2, bay);
             let edge = np + nn * BW_HALF;

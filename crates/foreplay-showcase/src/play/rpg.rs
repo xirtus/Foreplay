@@ -799,7 +799,7 @@ impl Rpg {
             }
         }
         for p in &self.pickups {
-            if !self.pickup_visible(p) || (p.pos - eye).length() > 220.0 {
+            if !(self.pickup_visible(p) || !pickups::WATCHED.is_empty()) || (p.pos - eye).length() > 220.0 {
                 continue;
             }
             if let Some(m) = self.pickup_meshes.get(p.item) {
@@ -807,6 +807,11 @@ impl Rpg {
             }
         }
         out
+    }
+
+    /// Where pickup `n` lies, for a look at it.
+    pub fn pickup_at(&self, n: usize) -> Option<Vec3> {
+        Some(self.pickups.get(n)?.pos)
     }
 
     /// Cinematic camera while talking: (eye, target, vertical fov radians).

@@ -2232,6 +2232,11 @@ impl Game for IslandGame {
             Some(((at, ahead), far)) => (at + (ahead * 0.6 + Vec3::new(ahead.z, 0.25, -ahead.x)).normalize() * far, at),
             None => (eye, target),
         };
+        let finds = &crate::play::rpg::pickups::WATCHED;
+        let (eye, target) = match finds.get((t * 2.0) as usize % finds.len().max(1)).and_then(|(n, far)| Some((self.rpg.pickup_at(*n)?, *far))) {
+            Some((at, far)) => (at + Vec3::new(0.55, 0.6, 0.75).normalize() * far, at + Vec3::Y * far * 0.12),
+            None => (eye, target),
+        };
         let view = View { name: if at_wheel { crate::render::AT_THE_WHEEL } else if first && !self.combat.holstered { crate::render::IN_HAND } else { "play" }.into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 * self.dusk };
 
         // the plaza skate spot (our own geometry, drawn when near)

@@ -2172,6 +2172,17 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             } else if (i.aux < 2.5) {
                 s.albedo = base * (0.92 + 0.12 * hands);
                 s.rough = 0.34;
+            } else if (i.aux > 3.5) {
+                // rust: dark scale, orange where it is fresh, pits, bare iron on rubbed edges
+                let blot = 0.45 * fbm2(q.xz * 34.0 + q.y * 27.0, 4) + 0.55 * fbm2(q.zy * 95.0 + q.x * 71.0, 3);
+                let pit = vnoise(q.zy * 420.0 + q.x * 310.0);
+                s.albedo = mix(vec3f(0.042, 0.026, 0.020), base * vec3f(1.15, 1.25, 1.3), smoothstep(0.36, 0.66, blot + 0.18 * (hands - 0.5)));
+                s.albedo *= 1.0 - 0.45 * smoothstep(0.55, 0.85, pit) * near;
+                let bare = i.color.a * smoothstep(0.50, 0.75, hands);
+                s.albedo = mix(s.albedo, vec3f(0.27, 0.26, 0.25), bare * 0.7);
+                s.metal = 0.6 * bare;
+                s.rough = 0.86 - 0.35 * bare;
+                s.spec = 0.5;
             } else {
                 // walnut: dark rings that run the length of the stock, open pores, rubbed oil
                 let wave = fbm2(vec2f(q.z * 7.0, q.y * 24.0 + q.x * 9.0), 3);
