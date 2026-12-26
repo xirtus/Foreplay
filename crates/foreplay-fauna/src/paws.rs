@@ -662,10 +662,14 @@ impl Plan {
                     root + ahead * long * (1.35 * t).sin() * 0.95
                         - Vec3::Y * low.min(long * 0.8) * t.powf(1.8)
                 };
-                let id = self.legs[leg].foot;
-                Self::spike(body, id, (0.30 * r).max(0.10 * long), fine, 0.40, at, |t| {
+                let first = body.vertices.len();
+                Self::spike(body, self.legs[leg].foot, (0.30 * r).max(0.10 * long), fine, 0.40, at, |t| {
                     self.skin.claw().lerp(self.skin.claw() * 2.6, t * t)
                 });
+                let goes = self.claw_goes(leg, tip);
+                for v in &mut body.vertices[first..] {
+                    (v.bones, v.weights) = goes;
+                }
             }
         }
         let (root, long) = self.whiskers;

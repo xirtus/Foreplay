@@ -2,8 +2,8 @@
 //! Cortez and up to southern California. Measured on photographs.
 
 use super::{
-    Coat, Eye, Film, Fin, Finlets, Inside, Mouth, Plan, Scales, Seat, Spot, Teeth, grains,
-    soft_noise,
+    Coat, Dress, Eye, Film, Fin, Finlets, Inside, Mouth, Plan, Scales, Seat, Skull, Spot, Teeth,
+    grains, soft_noise,
 };
 use crate::coat::smooth;
 use crate::garibaldi::noise;
@@ -215,7 +215,7 @@ pub static YELLOWFIN: Plan = Plan {
                 let s = (2.0 * u - 1.0).abs();
                 let olive = vec3(0.070, 0.072, 0.045);
                 Film {
-                    colour: olive.lerp(YELLOW * 0.35, 0.5 * smooth(0.85, 0.4, s) * v)
+                    colour: olive.lerp(YELLOW * 0.35, 0.22 * smooth(0.85, 0.4, s) * v)
                         * (0.8 + 0.3 * ray),
                     clear: 0.12,
                 }
@@ -263,11 +263,14 @@ pub static YELLOWFIN: Plan = Plan {
             },
         },
     ],
-    dress: super::BARE,
+    dress: Dress {
+        skull: Some(&TUNA_SKULL),
+        ..super::BARE
+    },
     finlets: Some(Finlets {
         above: (9, 0.700, 0.948),
         below: (9, 0.722, 0.950),
-        high: 0.024,
+        high: 0.016,
         colour: YELLOW,
     }),
     paint,
@@ -300,6 +303,21 @@ pub static YELLOWFIN: Plan = Plan {
         turn: 1.7,
         rises: false,
     },
+};
+
+static TUNA_SKULL: Skull = Skull {
+    lips: [0.0026, 0.0028],
+    plate: &[
+        [0.0200, 0.0200, 0.0022],
+        [0.0450, 0.0105, 0.0040],
+        [0.0640, 0.0010, 0.0062],
+        [0.0745, -0.0060, 0.0082],
+    ],
+    ring: (1.22, vec3(0.035, 0.038, 0.042)),
+    spines: &[],
+    edges: [1.0, 1.0],
+    soft: 0.15,
+    rays: 0.0,
 };
 
 fn golden(u: f32, v: f32, ray: f32) -> Film {
@@ -369,22 +387,27 @@ fn paint(s: &Spot) -> Coat {
     let head = smooth(0.003, -0.003, s.cover);
     if head > 0.0 {
         let mut h = silver(
-            vec3(0.42, 0.43, 0.42) * (1.0 + 0.30 * soft_noise(p * 26.0) + 0.15 * fine),
+            vec3(0.44, 0.45, 0.50) * (1.0 + 0.30 * soft_noise(p * 26.0) + 0.15 * fine),
             0.72,
         );
         let brass = smooth(0.030, 0.062, p.y) * smooth(0.10, 0.13, p.x);
         h = h.over(silver(vec3(0.58, 0.46, 0.12), 0.60), 0.6 * brass);
-        let top = 0.060 + 0.10 * (p.x - 0.05);
+        // Black from the tip of the snout, over the eye, up to the shoulder.
+        let top = 0.026 + 0.62 * p.x - 0.55 * (p.x - 0.060).max(0.0) + 0.10 * (p.x - 0.11).max(0.0);
+        let under = p.y - top + 0.003 * soft_noise(p * 40.0);
+        h = h.over(
+            silver(vec3(0.30, 0.27, 0.075), 0.55),
+            0.75 * smooth(-0.022, -0.004, under),
+        );
         h = h.over(
             Coat {
-                colour: vec3(0.009, 0.015, 0.028),
-                silver: 0.30,
-                play: 0.4,
-                rough: 0.25,
+                colour: vec3(0.006, 0.009, 0.015),
+                silver: 0.25,
+                play: 0.2,
+                rough: 0.22,
                 lift: 0.0,
             },
-            smooth(-0.006, 0.008, p.y - top + 0.004 * soft_noise(p * 40.0))
-                .max(smooth(0.045, 0.020, p.x) * smooth(0.016, 0.028, p.y)),
+            smooth(-0.003, 0.004, under),
         );
         // Dusky lower jaw.
         h = h.over(
@@ -395,6 +418,17 @@ fn paint(s: &Spot) -> Coat {
         h.colour *= 1.0 - 0.18 * smooth(0.35, 0.15, d) * own;
         c = c.over(h, head);
     }
-    // Black round the slot in which the breast fin lies.
+    // Dark edges round the blade of the upper jaw.
+    let mid = [
+        [0.020, 0.0200],
+        [0.045, 0.0105],
+        [0.064, 0.0010],
+        [0.0745, -0.0060],
+    ];
+    let wide = 0.0022 + 0.110 * (p.x - 0.020);
+    let hem = (-((super::past(&mid, p).abs() - 1.08 * wide) / 0.0013).powi(2)).exp();
+    let hem = hem * smooth(0.022, 0.040, p.x) * smooth(0.082, 0.078, p.x);
+    c = c.over(silver(vec3(0.030, 0.034, 0.042), 0.25), 0.80 * hem);
+
     c
 }

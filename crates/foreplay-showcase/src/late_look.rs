@@ -107,6 +107,28 @@ pub fn basis(yaw: f32, pitch: f32) -> Mat3 {
     Mat3::from_cols(right, right.cross(fwd), fwd)
 }
 
+/// The records of what frames took, for another thread than the renderer's.
+#[derive(Clone, Copy, Debug)]
+pub struct Records(NonNull<AtomicU32>);
+
+// SAFETY: as for `LateLook`: mapped for the life of the process and only used atomically.
+unsafe impl Send for Records {}
+
+impl Records {
+    /// As [`LateLook::taken`].
+    pub fn taken(&self, frame: u32) -> Option<Taken> {
+        let r = PAGE_WORDS + (frame % RECORDS) as usize * 8;
+        // SAFETY: `r + i` is below `BYTES / 4`, inside the mapping, and aligned.
+        let w = |i: usize| unsafe { &*self.0.as_ptr().add(r + i) }.load(Ordering::Acquire);
+        (frame != 0 && w(0) == frame).then(|| Taken {
+            frame,
+            seq: w(1),
+            tsc: w(2) as u64 | (w(3) as u64) << 32,
+            motion: Vec2::new(f32::from_bits(w(4)), f32::from_bits(w(5))),
+        })
+    }
+}
+
 /// The renderer's late-look state.
 #[derive(Debug)]
 pub struct LateLook {
@@ -204,14 +226,11 @@ impl LateLook {
 
     /// What `frame` took, once its GPU work is done and for a few frames after.
     pub fn taken(&self, frame: u32) -> Option<Taken> {
-        let r = PAGE_WORDS + (frame % RECORDS) as usize * 8;
-        let w = |i: usize| self.word(r + i).load(Ordering::Acquire);
-        (frame != 0 && w(0) == frame).then(|| Taken {
-            frame,
-            seq: w(1),
-            tsc: w(2) as u64 | (w(3) as u64) << 32,
-            motion: Vec2::new(f32::from_bits(w(4)), f32::from_bits(w(5))),
-        })
+        self.records().taken(frame)
+    }
+
+    pub fn records(&self) -> Records {
+        Records(self.page)
     }
 
     /// Where to grade the frame that [`Self::encode`] will turn.

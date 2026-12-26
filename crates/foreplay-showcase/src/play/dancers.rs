@@ -130,6 +130,10 @@ impl Couple {
     /// in the world.
     pub fn draws(&self, k: usize, partner: &mut Partner, body: &mut GamePerson, now: f64, clock: f32, walks: &Laid, near: bool) -> Vec<DynDraw> {
         let Some(b) = self.begun.as_ref().filter(|b| b.dance.is_some()) else { return Vec::new() };
+        // Before their first step there is no pose of the dance yet.
+        if b.now.bodies[k].pos.is_empty() {
+            return body.wears(walks.clone(), clock, Mat4::IDENTITY);
+        }
         let spec = partner.pose(&b.now, k);
         if near {
             body.live(&FaceMuscles::default(), clock);
@@ -153,6 +157,7 @@ impl Couple {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy_math::Quat;
 
     #[test]
     fn they_start_on_a_bar_of_the_music() {
@@ -164,6 +169,20 @@ mod tests {
             assert_eq!(on.beat, 0);
             assert!(on.phase < 1e-6);
         }
+    }
+
+    #[test]
+    fn they_are_seen_before_their_first_step() {
+        let mut body = GamePerson::named(crate::play::people::PLAYER, 300).unwrap();
+        let mut partner = Partner::new(&body.person).unwrap();
+        let walks = body.lay(&foreplay_people::PoseSpec::rest(), Vec3::ZERO, Quat::IDENTITY).unwrap();
+        let m = Music { floor: Vec3::ZERO, radius: 3.0, beat: Style::Waltz.beat(), style: Style::Waltz };
+        let builds = || Some([partner.build.clone(), partner.build.clone()]);
+        let mut c = Couple::new([0, 1], &m, builds());
+        c.begin(&m, builds(), 12.3, 60.0, 7);
+        assert!(!c.draws(0, &mut partner, &mut body, 12.3, 0.0, &walks, false).is_empty());
+        c.step(12.3, true).unwrap();
+        assert!(!c.draws(0, &mut partner, &mut body, 12.3, 0.0, &walks, false).is_empty());
     }
 
     #[test]

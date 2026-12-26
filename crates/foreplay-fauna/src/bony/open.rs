@@ -2,8 +2,8 @@
 
 use super::photo::Photo;
 use super::{
-    Coat, Eye, Film, Fin, Inside, Mouth, PERCH, Plan, RUNNER, SOFT, Scales, Seat, Skull, Spot,
-    Teeth, flecks, past, soft_noise,
+    Coat, Dress, Eye, Film, Fin, Inside, Mouth, PERCH, Plan, RUNNER, SOFT, Scales, Seat, Skull,
+    Spot, Teeth, flecks, past, soft_noise,
 };
 use crate::coat::smooth;
 use crate::garibaldi::noise;
@@ -347,7 +347,7 @@ pub static DORADO: Plan = Plan {
     ridge: line![BULL; [0.232, 0.040], [0.244, 0.000], [0.240, -0.045], [0.216, -0.082], [0.175, -0.096]],
     crisp: 0.65,
     eye: Eye {
-        kind: AnimalEye::Silverside,
+        kind: AnimalEye::Dorado,
         at: BULL.at(0.168, -0.002),
         open: 0.0175,
         bulge: 0.06,
@@ -452,7 +452,10 @@ pub static DORADO: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: super::BARE,
+    dress: Dress {
+        skull: Some(&DORADO_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint: dorado,
     inside: Inside {
@@ -473,14 +476,29 @@ pub static DORADO: Plan = Plan {
     },
 };
 
+static DORADO_SKULL: Skull = Skull {
+    lips: [0.0060, 0.0066],
+    plate: &[
+        [0.0220, -0.0060, 0.0048],
+        [0.0550, -0.0150, 0.0075],
+        [0.0950, -0.0275, 0.0098],
+        [0.1280, -0.0420, 0.0125],
+    ],
+    ring: (1.12, vec3(0.045, 0.070, 0.050)),
+    spines: &[],
+    edges: [1.0, 1.0],
+    soft: 0.35,
+    rays: 0.0,
+};
+
 fn dorado(s: &Spot) -> Coat {
     let cloud = soft_noise(s.p * vec2(5.0, 9.0));
     let fine = soft_noise(s.p * 60.0);
     let high = s.up + 0.05 * cloud + 0.015 * fine;
     // Gold below, green on the flank, electric blue along the back.
-    let mut c = silver(vec3(0.86, 0.66, 0.10), 0.50);
+    let mut c = silver(vec3(0.72, 0.64, 0.12), 0.50);
     c = c.over(
-        silver(vec3(0.44, 0.60, 0.090), 0.56),
+        silver(vec3(0.27, 0.54, 0.13), 0.56),
         smooth(0.34, 0.56, high),
     );
     c = c.over(
@@ -511,6 +529,13 @@ fn dorado(s: &Spot) -> Coat {
     c = c.over(
         silver(vec3(0.030, 0.26, 0.42), 0.45),
         0.55 * head * smooth(0.12, 0.42, soft_noise(s.p * 42.0 + 7.0)),
+    );
+    // Lips and jaws are pale, with a breath of blue.
+    let jaw =
+        smooth(0.017, 0.008, (s.p.y + 0.002 + 0.33 * s.p.x).abs()) * smooth(0.140, 0.125, s.p.x);
+    c = c.over(
+        silver(vec3(0.38, 0.60, 0.48) * (1.0 + 0.3 * fine), 0.50),
+        0.50 * jaw,
     );
     c.colour *= 1.0 + 0.12 * (s.own - 0.5);
     c

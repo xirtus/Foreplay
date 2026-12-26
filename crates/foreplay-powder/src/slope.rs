@@ -5,6 +5,7 @@
 //! Slopes for trying skis on. A real mountain comes from TerrainForge; these have one thing each.
 //! All of them fall towards +z.
 
+use bevy_math::Vec3;
 use crate::ski::{Skier, Wish};
 use foreplay_snow::cover::{Column, Land};
 
@@ -88,6 +89,50 @@ impl Moguls {
     }
 }
 
+/// A halfpipe down the fall line: a flat between two walls that bend up to nearly upright.
+#[derive(Clone, Copy, Debug)]
+pub struct Pipe {
+    /// Half of the flat, metres.
+    pub flat: f32,
+    /// How the walls bend, metres.
+    pub round: f32,
+    /// How steep they are at the lip, radians.
+    pub steep: f32,
+}
+
+impl Pipe {
+    /// As the rules for a big one ask: 22 feet high, about 20 m from lip to lip.
+    pub const BIG: Self = Self { flat: 2.0, round: 8.4, steep: 1.36 };
+
+    /// How high its floor is `x` from the middle.
+    #[must_use]
+    pub fn at(&self, x: f32) -> f32 {
+        let u = (x.abs() - self.flat).clamp(0.0, self.round * self.steep.sin());
+        self.round - (self.round * self.round - u * u).sqrt()
+    }
+
+    /// Riding from wall to wall. `side` is the wall they go to, 1 for the one at +x, and changes when they have
+    /// used up their climb.
+    #[must_use]
+    pub fn ride(&self, s: &Skier, side: &mut f32) -> Wish {
+        let n = s.ground;
+        let along = Vec3::Z.reject_from_normalized(n).normalize_or(Vec3::Z);
+        let up = (Vec3::X * *side).reject_from_normalized(n).reject_from_normalized(along).normalize_or(Vec3::X * *side);
+        // They turn when little of their climb is left, or little of the wall.
+        let climb = s.velocity.dot(up);
+        let u = ((s.feet().x.abs() - self.flat) / self.round).clamp(0.0, 1.0);
+        let left = (self.steep - u.asin()) * self.round;
+        if s.at.x * *side > self.flat + 0.5 * self.round && (climb < 3.5 || left < 0.4 + 0.32 * climb) {
+            *side = -*side;
+            return self.ride(s, side);
+        }
+        let to = along * 0.55 + up * 0.83;
+        let goes = s.velocity.reject_from_normalized(n).normalize_or(along);
+        let off = n.dot(goes.cross(to)).atan2(goes.dot(to));
+        Wish { turn: (2.0 * off).clamp(-1.3, 1.3), ..Wish::default() }
+    }
+}
+
 /// A slope of one steepness, with one kind of snow on it.
 #[derive(Clone, Copy, Debug)]
 pub struct Slope {
@@ -103,6 +148,9 @@ pub struct Slope {
     pub cliff: Option<[f32; 2]>,
     /// A jump built of snow.
     pub kicker: Option<Kicker>,
+    /// Rollers across the way, as on a ski cross course: from and to (z), from one top to the next, and how high.
+    pub rollers: Option<[f32; 4]>,
+    pub pipe: Option<Pipe>,
 }
 
 impl Slope {
@@ -116,6 +164,8 @@ impl Slope {
             pit: None,
             cliff: None,
             kicker: None,
+            rollers: None,
+            pipe: None,
         }
     }
     /// Packed by a machine overnight.
@@ -147,14 +197,20 @@ pub struct Kicker {
     /// Radius of the arc, metres.
     pub radius: f32,
     pub wide: f32,
+    /// Where the landing is dug up to be soft, metres behind the lip: from, to. As light as it has to be for
+    /// legs to bend as long as on film, a quarter of a second.
+    pub chops: [f32; 2],
 }
+
+/// Dug up snow of a landing, kg/m3.
+const CHOPPED: f32 = 130.0;
 
 impl Kicker {
     /// One that friends dig in the mountains, about three metres high. On a slope of 28 degrees and with 8 m/s
     /// at its lip it gives the 1.6 s in the air of the filmed backflips; its shape was chosen for that.
     #[must_use]
     pub fn booter(x: f32, z: f32) -> Self {
-        Self { lip: [x, z], up: 0.37, radius: 8.0, wide: 3.4 }
+        Self { lip: [x, z], up: 0.37, radius: 8.0, wide: 3.4, chops: [4.0, 24.0] }
     }
 
     /// How much snow it is at a place on a slope that falls so much a metre.
@@ -197,10 +253,21 @@ impl Land for Slope {
         if let Some(m) = &self.moguls {
             c.bed += m.at(x, z);
         }
+        if let Some(pipe) = self.pipe {
+            c.bed += pipe.at(x);
+        }
+        if let Some([from, to, long, high]) = self.rollers {
+            let ease = |t: f32| t.clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * t.clamp(0.0, 1.0));
+            let inside = ease((z - from) / long) * ease((to - z) / long);
+            c.bed += high * inside * (0.5 - 0.5 * (std::f32::consts::TAU * (z - from) / long).cos());
+        }
         if let Some(k) = &self.kicker {
             let high = k.high(self.fall, x, z);
             c.bed += high;
             c.rho += (480.0 - c.rho).max(0.0) * (high / 0.05).min(1.0);
+            let past = z - k.lip[1];
+            let in_it = (past - k.chops[0]).min(k.chops[1] - past).min(1.2 * k.wide - (x - k.lip[0]).abs());
+            c.rho += (CHOPPED - c.rho).min(0.0) * in_it.clamp(0.0, 1.0);
         }
         if let Some([edge, high]) = self.cliff {
             let edge = Self::brink(edge, x);
@@ -211,7 +278,8 @@ impl Land for Slope {
             // Snow lies up to the edge and does not hold on the face.
             let lies = ((far - 0.5).abs() / 0.5 - 1.0).clamp(0.0, 0.25) * 4.0;
             let depth = (self.depth * lies).max(0.0005);
-            c.bed += self.depth - depth;
+            // It ends there as a bank, higher than skis sink, and not flush with the rock.
+            c.bed += (self.depth - depth - 0.8 * (1.0 - lies)).max(0.0);
             c.depth = depth;
             // The wind drops more at the foot.
             let foot = (-((z - edge - 5.0) / 3.5).powi(2)).exp() * (far - 1.0).clamp(0.0, 1.0);

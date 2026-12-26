@@ -1,2 +1,3 @@
-{"kind": "piranha", "photo": 41242203, "mirror": true, "day": true, "stiff": 0.4, "marks": {"snout": [298, 298], "eye": [515, 284], "mouth": [396, 396], "nostril0": [385, 234], "nostril1": [416, 221]},
- "loose": {"cover": [830, 440]}}
+{"kind": "piranha", "photo": 41242203, "mirror": true, "day": true, "stiff": 0.4, "marks": {"snout": [298, 298], "eye": [515, 284], "mouth": [466, 450], "nostril0": [385, 234], "nostril1": [416, 221]},
+ "loose": {"cover": [830, 440]},
+ "set": {"GAPE": 0.45}}

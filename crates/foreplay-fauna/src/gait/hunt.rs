@@ -328,6 +328,9 @@ impl Walker {
     /// any more. Its hind feet stay on the ground and go along.
     pub fn hold(&mut self, paws: [Vec3; 2], bite: Vec3) {
         self.takes(paws, bite, false);
+        if let Some(g) = &mut self.grip {
+            g.tear = None;
+        }
     }
 
     /// Eat there, its forepaws on it left and right of its mouth.
@@ -529,7 +532,7 @@ impl Walker {
     /// The jaws open on the way to the prey and close on it; at a meal they chew.
     pub(super) fn gapes(&mut self, dt: f32) {
         let quick = (0.75 / self.plan.hip).max(1.0).sqrt();
-        let told = std::mem::take(&mut self.gape[2]);
+        let told = self.gape[2];
         let (want, rate) = if told > 0.0 {
             (told, 12.0)
         } else if self.leap.is_some() {

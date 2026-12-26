@@ -8,7 +8,8 @@
 //! slope, so they do not run away; roll onto the hip that is up the hill; push off the snow with the
 //! uphill hand, chest over the knees, until the weight is over the boots; stand up.
 //!
-//! No film of ours shows it in one piece, so how long each part takes is a guess.
+//! The push from the hip to the feet is as filmed (see `WAY`). How long they lie and how fast the skis come round
+//! before it is still a guess.
 
 use crate::duo::{Build, Fingers};
 use crate::limbs::{Aim, One, Trunk, basis};
@@ -23,14 +24,21 @@ const PARTS: [f32; 5] = [2.1, 2.5, 3.3, 3.9, 4.8];
 
 /// A moment on the way: hips from between the boots (up the hill, over the snow, share of the size), bow of the back,
 /// lean up the hill, how much the uphill hand is on the snow.
+///
+/// From sitting to standing it follows one filmed second, seen from the side, 60 pictures of it: they sit upright, 8
+/// degrees back; the chest swings forward to 33 degrees in 0.7 s while the hips stay 0.55 m from the boots and
+/// rise from 0.47 to 0.64 m over the ankles; only then do the hips come in over the boots, the chest still at 25 degrees.
 const WAY: [(f32, [f32; 5]); 6] = [
-    (2.1, [0.50, 0.17, 0.35, 0.30, 0.3]),
-    (2.5, [0.47, 0.17, 0.60, 0.34, 1.0]),
-    (3.0, [0.38, 0.32, 0.95, 0.20, 1.0]),
-    (3.4, [0.25, 0.56, 1.10, 0.06, 0.85]),
-    (3.9, [0.05, 0.70, 0.90, 0.00, 0.0]),
+    (2.1, [0.50, 0.17, 0.10, 0.30, 0.3]),
+    (2.5, [0.50, 0.17, -0.10, 0.34, 1.0]),
+    (2.95, [0.50, 0.36, 0.32, 0.22, 1.0]),
+    (3.35, [0.44, 0.54, 0.58, 0.10, 0.9]),
+    (3.9, [0.18, 0.67, 0.52, 0.00, 0.2]),
     (4.8, [-0.02, 0.80, 0.42, 0.00, 0.0]),
 ];
+
+/// How fast hip, knee and ankle turn at most while they sort their skis out, radians per second. A guess.
+const LEGS: [f32; 3] = [4.5, 7.0, 7.0];
 
 /// Somebody who gets up.
 #[derive(Clone)]
@@ -46,6 +54,8 @@ pub struct Rise {
     pub clock: f32,
     /// How high they have trodden it at the feet, by the hip and under the hand.
     level: Option<[f32; 3]>,
+    /// How each joint of the legs was turned a step ago.
+    turned: [Option<[Quat; 3]>; 2],
     style: Style,
 }
 
@@ -88,7 +98,7 @@ impl Rise {
         one.calm = true;
         let g = &lying.body;
         let hips = one.joints.trunk[0];
-        let lay = g.rot.iter().enumerate().map(|(j, q)| build.sk.parents[j].map_or(*q, |p| g.rot[p].inverse() * *q)).collect();
+        let lay: Vec<Quat> = g.rot.iter().enumerate().map(|(j, q)| build.sk.parents[j].map_or(*q, |p| g.rot[p].inverse() * *q)).collect();
         // Skis go square to the fall line, whichever way is nearer.
         let down = Vec3::new(out.x, 0.0, out.z).normalize_or(Vec3::Z);
         let across = down.cross(Vec3::Y);
@@ -97,12 +107,18 @@ impl Rise {
         let left = Vec3::Y.cross(ahead);
         let uphill = if left.dot(down) < 0.0 { 1.0 } else { -1.0 };
         let feet = g.pos[hips] + down * (0.45 * build.size);
-        Self { from: lying.clone(), lay, feet, yaw: ahead.x.atan2(ahead.z), uphill, clock: 0.0, level: None, style: Style::default(), one }
+        Self { from: lying.clone(), feet, yaw: ahead.x.atan2(ahead.z), uphill, clock: 0.0, level: None, turned: one.joints.legs.map(|l| Some(l.map(|j| lay[j]))), style: Style::default(), lay, one }
     }
 
     #[must_use]
     pub fn done(&self) -> bool {
         self.clock >= PARTS[4]
+    }
+
+    /// Whether the skis are under them and bear them.
+    #[must_use]
+    pub fn stands(&self) -> bool {
+        self.clock >= PARTS[0]
     }
 
     /// From the soles to the hips' joint once they stand.
@@ -111,14 +127,22 @@ impl Rise {
         WAY[WAY.len() - 1].1[1] * self.one.build.size
     }
 
-    /// Hips and knees turn no further than they can: the ski goes along with the boot.
-    fn rein(&self, leg: [usize; 3], g: &mut Globals) {
-        for j in leg {
-            if let (Some(rule), Some(p)) = (self.one.rules.rules[j], self.one.build.sk.parents[j]) {
-                let up = g.rot[p];
-                self.one.set(j, up * rule.ease(up.inverse() * g.rot[j]), g);
-            }
-        }
+    /// Hips and knees turn no further than they can, and no faster: the ski goes along with the boot.
+    fn rein(&mut self, dt: f32, k: usize, g: &mut Globals) {
+        let leg = self.one.joints.legs[k];
+        let was = self.turned[k];
+        let is = [0, 1, 2].map(|i| {
+            let j = leg[i];
+            let up = self.one.build.sk.parents[j].map_or(Quat::IDENTITY, |p| g.rot[p]);
+            let own = up.inverse() * g.rot[j];
+            let own = self.one.rules.rules[j].map_or(own, |r| r.ease(own));
+            let own = was.map_or(own, |w| w[i].slerp(own, (LEGS[i] * dt / w[i].angle_between(own).max(1e-4)).min(1.0)).normalize());
+            // On the way between two easy poses may lie a painful one, and some lie twisted at first.
+            let own = self.one.rules.rules[j].map_or(own, |r| own.slerp(r.ease(own), (2.5 * self.clock).min(1.0)));
+            self.one.set(j, up * own, g);
+            own
+        });
+        self.turned[k] = Some(is);
     }
 
     /// `dt` seconds on. `snow` is how high it lies where they press it down.
@@ -129,14 +153,17 @@ impl Rise {
         let left = out.cross(ahead).normalize_or(Vec3::X);
         let ahead = left.cross(out);
         let up = Vec3::Y.cross(ahead).with_y(0.0).normalize_or(Vec3::X) * self.uphill;
-        // Both skis on one plane, as low as the lowest place under them; hip and hand where it bears them.
+        // Both skis on one plane through the middle of the snow under them, which the caller treads flat; hip and
+        // hand where it bears them.
         let over = |p: Vec3, q: Vec3| snow(q.x, q.z) + (out.x * (q.x - p.x) + out.z * (q.z - p.z)) / out.y;
         let feet = self.feet;
-        let foot = (-4..=4).flat_map(|i| [-0.12, 0.12].map(|s| feet + ahead * (0.2 * i as f32) + left * s)).map(|q| over(feet, q)).fold(f32::MAX, f32::min);
+        let foot = (-4..=4).flat_map(|i| [-0.12, 0.12].map(|s| feet + ahead * (0.2 * i as f32) + left * s)).map(|q| over(feet, q)).sum::<f32>() / 18.0;
         let mean = |p: Vec3, r: f32| [Vec3::ZERO, Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].iter().map(|o| over(p, p + *o * r)).sum::<f32>() / 5.0;
         let rest = [foot, mean(feet + up * (0.45 * size), 0.15), mean(feet + up * (0.85 * size) + ahead * (0.10 * size), 0.08)];
         let level = self.level.get_or_insert(rest);
-        level.iter_mut().zip(rest).for_each(|(a, b)| *a += (b - *a) * (1.0 - (-5.0 * dt).exp()));
+        // Once they stand on it it is trodden, and stays.
+        let trodden = usize::from(t >= PARTS[0]);
+        level.iter_mut().zip(rest).skip(trodden).for_each(|(a, b)| *a += (b - *a) * (1.0 - (-5.0 * dt).exp()));
         let level = *level;
         self.feet.y = level[0];
 
@@ -211,14 +238,22 @@ impl Rise {
                 let turn = mixed.rot[leg[2]].slerp(sole.turn, set);
                 let old = (ankle - hip).normalize_or(Vec3::NEG_Y);
                 let front = (knee - hip).reject_from_normalized(old) + mixed.rot[leg[0]] * Vec3::Z * 0.03 * size;
-                bend(&self.one, *leg, ankle.lerp(sole.ankle, set), front, &mut mixed);
+                // Feet that lay over the hips come round in front of them, not through them.
+                let (from, to) = (ankle - hip, sole.ankle - hip);
+                let round = smooth(((from.angle_between(to) - 1.0) / 1.2).clamp(0.0, 1.0)) * 4.0 * set * (1.0 - set);
+                let before = mixed.rot[self.one.joints.trunk[0]] * Vec3::Z;
+                let way = from.lerp(to, set) + before * (0.45 * size * round);
+                let way = way.normalize_or(before) * way.length().max(0.30 * size * smooth((8.0 * set * (1.0 - set)).min(1.0)));
+                bend(&self.one, *leg, hip + way, front, &mut mixed);
                 self.one.set(leg[2], turn, &mut mixed);
-                self.rein(*leg, &mut mixed);
+            }
+            for k in 0..2 {
+                self.rein(dt, k, &mut mixed);
             }
             *g = mixed;
         } else {
-            for leg in self.one.joints.legs {
-                self.rein(leg, g);
+            for k in 0..2 {
+                self.rein(dt, k, g);
             }
         }
 
