@@ -554,4 +554,5 @@ pub static TURKEY: Kind = Kind {
         ..Face::PLAIN
     },
     flipper: None,
+    fowl: None,
 };
