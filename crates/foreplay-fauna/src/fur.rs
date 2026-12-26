@@ -11,6 +11,25 @@ fn chance(k: u32) -> f32 {
     (k ^ (k >> 16)) as f32 / u32::MAX as f32
 }
 
+/// The middle of the tuft a place on the skin belongs to, about `size` from the
+/// next, and a number of its own from 0 to 1.
+fn tuft(root: Vec3, size: f32) -> (Vec3, f32) {
+    // Steps in size, or neighbours of unlike length would never share one.
+    let size = 2f32.powf((size.log2() * 2.0).round() / 2.0);
+    let cell = (root / size).floor();
+    let mut best = (f32::MAX, root, 0.5);
+    for k in 0..27 {
+        let c = cell + Vec3::new((k % 3) as f32, (k / 3 % 3) as f32, (k / 9) as f32) - 1.0;
+        let key = (c.x as i32 as u32).wrapping_mul(73_856_093) ^ (c.y as i32 as u32).wrapping_mul(19_349_663) ^ (c.z as i32 as u32).wrapping_mul(83_492_791);
+        let at = (c + Vec3::new(chance(key), chance(key ^ 0x55), chance(key ^ 0xAA00))) * size;
+        let far = at.distance_squared(root);
+        if far < best.0 {
+            best = (far, at, chance(key ^ 0x00FF_0000));
+        }
+    }
+    (best.1, best.2)
+}
+
 /// How far along its lock each of the seven vertices lies, 0 at the root.
 pub const ALONG: [f32; 7] = [0.0, 0.0, 0.377, 0.377, 0.717, 0.717, 1.0];
 /// And how far across.
@@ -94,19 +113,26 @@ impl Body {
             noise(root * 16.0, 9),
         );
         let own = Vec3::new(luck(2), luck(3), luck(4)) - 0.5;
-        let way = lie + part * 0.35 + own * 0.45;
+        // Long hair falls into tufts, whose locks lie side by side and close
+        // towards their ends.
+        let tufted = smooth(0.012, 0.030, long);
+        let (heart, fate) = tuft(root, (0.42 * long + 0.004).min(0.019));
+        let lean = Vec3::new(noise(heart * 53.0, 3), noise(heart * 53.0, 5), noise(heart * 53.0, 9));
+        let way = lie + part * 0.35 + own * (0.45 - 0.27 * tufted) + lean * 0.30 * tufted;
         let way = (way - n * way.dot(n)).normalize_or(lie);
         let deep = smooth(0.008, 0.045, long);
         // Short hair lies even; long hair falls into light and dark locks.
         let shade = 0.25 + 0.75 * deep;
-        let long = long * (0.75 + 0.65 * luck(5));
-        let rise = 0.26 + 0.22 * deep + 0.16 * luck(6);
+        let even = (0.82 + 0.16 * luck(5)) + 0.18 * fate;
+        let long = long * (0.75 + 0.65 * luck(5) + (even - 0.75 - 0.65 * luck(5)) * tufted);
+        let close = (heart - root) - n * (heart - root).dot(n);
+        let rise = 0.26 + 0.22 * deep * (1.0 - 0.6 * tufted) + (0.16 - 0.08 * tufted) * luck(6) + 0.10 * tufted * (fate - 0.5);
         let start = (way + n * rise).normalize();
-        let wide = (0.0011 + 0.062 * long) * wide;
+        let wide = (0.0011 + (0.062 - 0.022 * tufted) * long) * wide;
         let turn = Quat::from_axis_angle(start, (luck(7) - 0.5) * 1.5);
         let side = turn * start.cross(n).normalize_or(Vec3::X) * wide;
         let face = (n + (turn * n * 0.55 + part * 0.25) * shade).normalize_or(n);
-        let colour = mix(|v| v.colour) * (1.0 + shade * (luck(4) - 0.5) * 0.52);
+        let colour = mix(|v| v.colour) * (1.0 + shade * ((luck(4) - 0.5) * (0.52 - 0.30 * tufted) + (fate - 0.5) * 0.36 * tufted));
         // Bound to the bones of the corner it is nearest.
         let near = (0..3).fold(0, |a, b| if w[b] > w[a] { b } else { a });
         let first = out.vertices.len() as u32;
@@ -116,7 +142,7 @@ impl Body {
             (0.70, 0.62, 1.12),
             (1.0, 0.0, 1.02 - 0.30 * deep),
         ] {
-            let p = root + (start * at - n * 0.30 * at * at * rise.min(0.4)) * long;
+            let p = root + (start * at - n * 0.30 * at * at * rise.min(0.4)) * long + close * (0.62 * tufted * at.max(0.0));
             for x in [-1.0f32, 1.0] {
                 if half == 0.0 && x > 0.0 {
                     continue;

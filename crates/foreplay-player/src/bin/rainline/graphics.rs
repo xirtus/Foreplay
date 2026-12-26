@@ -97,6 +97,7 @@ fn environment_shader() -> String {
     // brings foreplay_quarry::ROCK_LOOK_WGSL with it
     source.push_str(foreplay_soil::PIECE_LOOK_WGSL);
     source.push_str(foreplay_causeway::ROAD_STONE_WGSL);
+    source.push_str(foreplay_fauna::fur::FUR_WGSL);
     source.push_str(include_str!("environment.wgsl"));
     source
 }

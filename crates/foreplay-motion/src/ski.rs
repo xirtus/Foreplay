@@ -188,8 +188,26 @@ pub struct Downhill {
     low: f32,
     /// How much the free arm goes up because they are nearly down.
     waves: f32,
+    /// Seconds since a roller threw their arms up.
+    tossed: f32,
     eyes: Vec3,
     clock: f32,
+}
+
+/// Where a hand is from its shoulder, out, up and ahead, so many seconds after a roller has thrown them off, and how
+/// much of the arm that has. Off film of a ski cross race, 25 pictures a second, where all four racers do it: up and
+/// ahead from one seen from the side, out from one who comes at the camera.
+fn toss(since: f32) -> (Vec3, f32) {
+    const FILM: [[f32; 3]; 7] =
+        [[0.14, -0.39, 0.33], [0.19, -0.05, 0.44], [0.19, 0.28, 0.37], [0.15, 0.34, 0.33], [0.15, 0.20, 0.38], [0.15, -0.08, 0.38], [0.14, -0.38, 0.30]];
+    // A hand trails what it follows by some hundredths of a second.
+    let k = (since + 0.05) / 0.08;
+    if k <= 0.0 || k >= 7.5 {
+        return (Vec3::ZERO, 0.0);
+    }
+    let i = (k as usize).min(5);
+    let at = Vec3::from(FILM[i]).lerp(FILM[i + 1].into(), (k - i as f32).min(1.0));
+    (at, smooth((k / 0.7).min(1.0)) * smooth(((7.5 - k) / 1.5).min(1.0)))
 }
 
 impl Downhill {
@@ -230,7 +248,7 @@ impl Downhill {
             twists: [0.0; 2],
             turning: Turning::new(who),
             tilts: 0.0,
-            low: 0.0, waves: 0.0,
+            low: 0.0, waves: 0.0, tossed: 9.0,
             eyes: Quat::from_rotation_y(yaw) * Vec3::Z * 10.0,
             clock: 0.0,
         }
@@ -278,6 +296,12 @@ impl Downhill {
             self.soars.at = (since + 0.06 * ride.tall) / whole;
         }
         let film = self.soars.moment();
+        // A roller that is more than legs can swallow throws them off it still folded, and both arms fly up.
+        self.tossed += dt;
+        let thrown = ride.flies && (0.02..0.12).contains(&since) && (0.25..0.75).contains(&whole) && ride.legs < 0.80 * size;
+        if thrown && fast > 7.0 && self.turning.on < 0.3 && ride.trick.is_none() && self.tossed > 1.5 {
+            self.tossed = 0.0;
+        }
         self.split += (film.split * self.soars.big * flies - self.split) * near(12.0);
         let apart = (0.060 + (0.022 + 0.034 * self.turning.on * (1.0 - ride.close)) * ride.edge.abs().min(1.0) - 0.02 * (ride.sunk / 0.3).min(1.0)) * (1.0 - 0.30 * ride.close) * size;
         self.apart += (apart - self.apart) * near(6.0);
@@ -615,10 +639,13 @@ impl Downhill {
         let goal = goal.lerp(Vec3::new(wild.x * s, wild.y, wild.z), self.soars.big);
         // And the hands are out in front of the knees, off the same film.
         let goal = goal.lerp(Vec3::new(0.12 * s, -0.30, 0.38), smooth((1.6 * ride.lands).min(1.0)));
+        // Thrown off a roller, off film; the second arm is a frame or two behind the first.
+        let (at, big) = toss(self.tossed - if s * self.soars.high < 0.0 { 0.05 } else { 0.0 });
+        let goal = goal.lerp(Vec3::new(at.x * s, at.y, at.z), big);
         // Arms are loose: a push from below sinks them, and they swing back.
         let goal = goal - Vec3::Y * (0.05 * (ride.load - 1.0).clamp(-1.0, 1.5));
         let [at, speed] = &mut self.hands[k];
-        let q = 13.0 + (11.0 + 8.0 * self.soars.tall) * self.soars.big;
+        let q = 13.0 + ((11.0 + 8.0 * self.soars.tall) * self.soars.big).max(17.0 * big);
         *speed = (*speed + (goal - *at) * (q * q * dt)) / (1.0 + q * dt).powi(2);
         *at += *speed * dt;
         let mut top = shoulder + heading * *at * size;

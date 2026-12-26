@@ -12,7 +12,7 @@ use foreplay_motion::ski::{Skiing, STACK};
 use foreplay_people::PoseSpec;
 use foreplay_people::playing::Athlete;
 use foreplay_powder::mountain::{Mountain, Tree, Winter};
-use foreplay_powder::pilot::Pilot;
+use foreplay_powder::pilot::{Jump, Pilot};
 use foreplay_powder::rider::Rider;
 use foreplay_powder::ski::{Skis, Wish};
 use foreplay_powder::slope::{Pipe, Kicker, Moguls, Slope};
@@ -24,7 +24,7 @@ use foreplay_snow::cover::{Column, Cover, Land, Plank};
 use foreplay_fauna::{Head as Neck, Intent, Plan, Walker};
 use foreplay_flora::{grow, species};
 use foreplay_terrain::landform::{MapConfig, MapPlace};
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, TAU};
 use std::sync::Arc;
 
 #[path = "common/photo.rs"]
@@ -363,7 +363,7 @@ impl Run {
             r.skier.velocity = rider.skier.velocity;
             (r, Lane::Bumps(home, 7.5 + 0.25 * side))
         }).collect();
-        Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, crew: others, yaw: 0.0, pilot: None, trees: vec![], slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
+        Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, crew: others, yaw: 0.0, pilot: None, trees: if let "groomed" | "carve" | "rollers" = scene { beside(&slope) } else { vec![] }, slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
     }
 
     /// Whoever skis there, the first one first.
@@ -749,6 +749,9 @@ fn main() {
             let mut eye = target + out * num(11, 5.0) + Vec3::Y * num(10, 0.3);
             // The slope falls away under whoever stands down the hill.
             eye.y += run.cover.top(&run.slope, eye.x, eye.z) - run.cover.top(&run.slope, target.x, target.z);
+            if !run.trees.is_empty() && over.is_none() {
+                eye = run.open_view(target, eye);
+            }
             if run.scene == "pipe" {
                 // From the floor of the pipe.
                 eye.x = 0.2 * target.x;
@@ -774,6 +777,44 @@ fn main() {
             std::fs::write(name, file).unwrap();
             made += 1;
         }
+    }
+}
+
+impl Run {
+    /// How much room a sight from `a` to `b` has beside the crowns and over the snow, in metres.
+    fn room(&self, a: Vec3, b: Vec3) -> f32 {
+        // A crown is a cone, about 0.17 of its height wide at the foot (`foreplay_flora::species`).
+        const HIGH: f32 = 30.0;
+        let n = (a.distance(b) / 0.4).ceil().max(1.0) as usize;
+        let mut room = f32::MAX;
+        for p in (0..=n).map(|k| a.lerp(b, k as f32 / n as f32)) {
+            for t in self.trees.iter().filter(|t| t.at.distance_squared(p) < 1600.0) {
+                let up = p.y - t.at.y;
+                let wide = (0.19 * (HIGH * t.size - up)).max(0.0);
+                room = room.min((p - t.at).with_y(0.0).length() - wide);
+            }
+            room = room.min(2.0 * (p.y - self.cover.top(&self.slope, p.x, p.z)));
+        }
+        room
+    }
+
+    /// The place nearest to `eye` from which no tree stands before `target`; the most open one where there is none.
+    fn open_view(&self, target: Vec3, eye: Vec3) -> Vec3 {
+        let out = eye - target;
+        let mut best = (f32::MIN, eye);
+        for turn in -35..=36 {
+            for (far, up) in [1.0, 1.25, 0.8, 1.5, 0.6].into_iter().flat_map(|f| [0.0, 1.0, -0.8, 2.0].map(|u| (f, u))) {
+                let mut at = target + Quat::from_rotation_y((turn as f32 * 5.0).to_radians()) * out * far;
+                at.y = target.y + out.y * far + up;
+                at.y = at.y.max(self.cover.top(&self.slope, at.x, at.z) + 0.3);
+                let score = self.room(at, target).min(0.8) - 0.004 * (turn as f32).abs() - 0.2 * (far - 1.0).abs() - 0.03 * up.abs();
+                if score > best.0 {
+                    best = (score, at);
+                }
+            }
+        }
+        eprintln!("seen from {:.1} m with {:.2} m of room", best.1.distance(target), self.room(best.1, target));
+        best.1
     }
 }
 
@@ -829,6 +870,11 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
         .map(|(i, &[top, rho, loose, depth])| {
             let ((x, wide), (z, long)) = (place(i % n), place(i / n));
             let p = v(near.x + x, top, near.z + z);
+            // Beside the run no machine has been.
+            let wild = if groomed > 0.0 { smooth(-1.6, 0.0, p.x.abs() - run_edge(p.z)) } else { 0.0 };
+            let p = p + Vec3::Y * (wild * (0.22 + 0.5 * (noise(p * 0.33) - 0.5) + 0.12 * (noise(p * 1.3) - 0.5)));
+            let (rho, groomed) = (rho + (120.0 - rho).min(0.0) * wild, groomed * (1.0 - wild));
+            let loose = loose.max(0.999 * wild * f32::from(u8::from(wild > 0.0)));
             let lies = matsynth::snow::look(&matsynth::snow::At {
                 p: p.into(),
                 px: wide.max(long),
@@ -851,6 +897,117 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
         })
         .collect();
     s.painted(n, n, false, &grid, Stuff::Snow { groomed });
+}
+
+/// Half the width of a groomed run; its edge winds a little.
+fn run_edge(z: f32) -> f32 {
+    15.0 + 2.2 * (z * 0.045).sin() + 0.9 * (z * 0.13 + 1.0).sin()
+}
+
+/// The forest on both sides of a groomed run.
+fn beside(slope: &Slope) -> Vec<Tree> {
+    const APART: f32 = 4.6;
+    let mut trees = vec![];
+    for i in -16..=16 {
+        for j in -12..=44 {
+            let dice = |k: f32| noise(v(i as f32 * 1.37 + 0.2, j as f32 * 1.91 + 0.4, k));
+            let (x, z) = ((i as f32 + 0.9 * (dice(1.0) - 0.5)) * APART, (j as f32 + 0.9 * (dice(3.0) - 0.5)) * APART);
+            let inside = x.abs() - run_edge(z) - 1.6;
+            if inside < 0.0 || dice(5.0) < 0.30 {
+                continue;
+            }
+            // Those at the edge are younger.
+            let size = (0.24 + 0.05 * inside.min(9.0) + 0.45 * (dice(7.0) - 0.4)).clamp(0.16, 1.0);
+            trees.push(Tree { at: v(x, slope.column(x, z).bed, z), size, kind: (dice(9.0) * 997.0) as u32 });
+        }
+    }
+    trees
+}
+
+/// How far the wall of a dug jump stands out, in metres, so far along it and so high up it: it is cut and stacked
+/// with a shovel, in blocks as wide as its blade, and patted smooth here and there.
+fn shovelled(along: f32, up: f32) -> f32 {
+    let wave = |k: f32, seed: f32| noise(v(along * k, up * k, seed)) - 0.5;
+    let bent = v(along + 0.30 * wave(1.1, 2.0) + 0.07 * wave(5.0, 3.0), up + 0.42 * wave(0.9, 8.0) + 0.07 * wave(5.0, 9.0), 0.0);
+    let row = (bent.y / 0.33).floor();
+    let q = bent.x / (0.30 + 0.34 * noise(v(row * 3.7, 1.3, 0.2))) + 7.3 * noise(v(row * 1.9, 4.1, 0.7));
+    let (block, f) = (q.floor(), [q - q.floor(), bent.y / 0.33 - row]);
+    let dice = |k: f32| noise(v(block * 2.31 + 0.3, row * 1.73 + 0.6, k)) - 0.5;
+    let rim = |x: f32| (1.0 - x.min(1.0 - x) / 0.13).max(0.0).powi(2);
+    // Loose snow fills most of the gaps.
+    let gap = 0.030 * (0.5 + 2.4 * wave(2.3, 14.0)).clamp(0.0, 1.0);
+    let cut = 0.13 * dice(1.0) + 0.16 * dice(5.0) * (f[0] - 0.5) + 0.20 * dice(9.0) * (f[1] - 0.5) - gap * rim(f[0]).max(rim(f[1]));
+    // The back of the blade, drawn down over it, leaves shallow troughs as wide as itself.
+    let stroke = (along + 0.35 * up * wave(0.5, 40.0) + 0.1 * wave(1.7, 41.0)) / 0.27;
+    let trough = 0.006 * (1.0 + (stroke * TAU).cos()) * (1.0 + wave(1.5, 43.0));
+    let patted = (0.68 + 4.0 * wave(0.7, 21.0)).clamp(0.0, 1.0);
+    cut * (1.0 - patted) + trough * patted + 0.16 * wave(0.9, 31.0) + 0.045 * wave(5.0, 32.0) + 0.016 * wave(21.0, 33.0)
+}
+
+/// The walls of the jumps. The snow is drawn from above and has few points on what stands upright, so these get a
+/// sheet of their own that goes down over them.
+fn walls(s: &mut Set, run: &Run) {
+    let mut jumps: Vec<Jump> = run.pilot.iter().flat_map(|p| p.jumps.clone()).collect();
+    if let Place::Slope(slope) = &run.slope {
+        jumps.extend(slope.kicker.map(|k| k.jump(slope.fall)));
+    }
+    const STEP: f32 = 0.018;
+    const HIGH: usize = 230;
+    for jump in jumps {
+        let on = Quat::from_rotation_y(jump.yaw);
+        let half = 0.5 * jump.wide - 0.05;
+        // Along the left side to the lip, round the corner, along the lip, round and back: a place and the way out.
+        let (long, turn) = (9.0, 0.5);
+        let rim = |d: f32| {
+            let side = |back: f32, x: f32| (v(x * half, 0.0, -0.05 - back), v(x, 0.0, 0.0));
+            let corner = |x: f32, k: f32| (v(x * half, 0.0, -0.05), v(x * (k * FRAC_PI_2).cos(), 0.0, (k * FRAC_PI_2).sin()));
+            let d = [d, d - long, d - long - turn, d - long - turn - 2.0 * half, d - long - 2.0 * turn - 2.0 * half];
+            if d[1] < 0.0 {
+                side(-d[1], -1.0)
+            } else if d[2] < 0.0 {
+                corner(-1.0, d[1] / turn)
+            } else if d[3] < 0.0 {
+                (v(d[2] - half, 0.0, -0.05), Vec3::Z)
+            } else if d[4] < 0.0 {
+                corner(1.0, 1.0 - d[3] / turn)
+            } else {
+                side(d[4], 1.0)
+            }
+        };
+        let cols = ((2.0 * (long + turn + half)) / STEP) as usize;
+        let mut grid = vec![(Vec3::ZERO, Vec3::ZERO); cols * HIGH];
+        for c in 0..cols {
+            let (from, out) = rim(c as f32 * STEP);
+            let (from, out) = (jump.lip + on * from, on * out);
+            // Down the wall as the snow lies.
+            let mut way = vec![];
+            for k in 0..=150 {
+                let p = from + out * (k as f32 * 0.01);
+                let col = run.cover.column(&run.slope, p.x, p.z);
+                way.push((p.with_y(col.top()), v(col.rho / 1000.0, col.loose, col.depth)));
+            }
+            let mut gone = vec![0.0];
+            way.windows(2).for_each(|w| gone.push(gone[gone.len() - 1] + w[0].0.distance(w[1].0)));
+            let all = gone[gone.len() - 1];
+            let at = |d: f32| {
+                let k = gone.partition_point(|g| *g <= d).clamp(1, way.len() - 1);
+                way[k - 1].0.lerp(way[k].0, ((d - gone[k - 1]) / (gone[k] - gone[k - 1])).clamp(0.0, 1.0))
+            };
+            for r in 0..HIGH {
+                let d = r as f32 / (HIGH - 1) as f32 * all;
+                let (a, b) = (at((d - 0.10).max(0.0)), at((d + 0.10).min(all)));
+                let down = (b - a).normalize_or(Vec3::Y);
+                let steep = ((-down.y - 0.62) / 0.22).clamp(0.0, 1.0);
+                let n = (out * -down.y + Vec3::Y * down.dot(out)).normalize_or(Vec3::Y);
+                let p = at(d);
+                let look = way[(gone.partition_point(|g| *g <= d)).min(way.len() - 1)].1;
+                // Where nothing is steep it goes under the snow.
+                let lift = steep * (0.13 + smooth(0.08, 0.6, d) * shovelled(c as f32 * STEP, p.y - jump.lip.y)).max(0.07) - 0.05 * (1.0 - steep);
+                grid[r * cols + c] = (p + n * lift, look);
+            }
+        }
+        s.painted(HIGH, cols, false, &grid, Stuff::Snow { groomed: 0.0 });
+    }
 }
 
 /// The green ends of boughs, with needles all round and the snow that lies on them.
@@ -1306,6 +1463,7 @@ fn picture(run: &Run, crew: &mut [Who], camera: &Camera, (w, h, rays): (usize, u
         elk(&mut s, herd, camera.eye, fine);
     }
     snow(&mut s, run, if std::env::var("AT_HERD").is_ok() || std::env::var("OVER").is_ok() { camera.target } else { run.rider.skier.at });
+    walls(&mut s, run);
     flying(&mut s, run, run.rider.skier.at);
     if let Place::Slope(slope) = &run.slope {
         crag(&mut s, slope);
