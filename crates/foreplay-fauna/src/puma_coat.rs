@@ -111,7 +111,7 @@ impl Skin {
 
         // Everything that lies on it once, not quite the same on both sides.
         let side = p.q.x.signum() * smooth(3.0, 16.0, own.x);
-        let slant = own + side * 1.4 * vec3(0.0, noise(own / 17.0, self.seed + 13), noise(own / 17.0, self.seed + 14));
+        let slant = mask::before(mask::PUMA, own) + side * 1.4 * vec3(0.0, noise(own / 17.0, self.seed + 13), noise(own / 17.0, self.seed + 14));
         let [dark, light] = tones(&TONES, vec3(0.0, -96.0, 38.0), slant, 0.8 * p.w + 1.1 * noise(own / 3.0, self.seed + 12));
         blend(&mut c, vec3(0.610, 0.520, 0.430), light * (0.80 + 0.7 * tuft).clamp(0.2, 1.0));
         let ink = vec3(0.150, 0.100, 0.066).lerp(vec3(0.026, 0.020, 0.017), smooth(0.45, 0.85, dark));

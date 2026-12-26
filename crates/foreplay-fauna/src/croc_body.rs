@@ -275,7 +275,9 @@ impl Plan {
             flesh,
             hollows: Vec::new(),
             legs,
-            mass: if gator { 115.0 } else { 190.0 },
+            // An alligator of 3.07 m weighs 89 kg (5052 of the Everglades,
+            // https://doi.org/10.1038/s41598-024-56798-5).
+            mass: if gator { 89.0 } else { 190.0 },
             hip: 0.560 * h,
             mouth: q(0.0, -0.150, -0.050),
             eyes: [1.0, -1.0].map(|s| hide.from_head(who.eye_at() * vec3(s, 1.0, 1.0))),

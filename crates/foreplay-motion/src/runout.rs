@@ -133,17 +133,13 @@ impl Runout {
                 None => from.rot[j],
             })
             .collect();
-        let feet = legs.map(|l| Foot {
-            at: from.pos[l.ankle],
-            turn: from.rot[l.ankle],
-            from: (from.pos[l.ankle], from.rot[l.ankle]),
-            swing: None,
-            print: (from.pos[l.ankle], yaw_of(from.rot[l.ankle])),
-            stood: 0.0,
-            heel: 0.0,
-            short: false,
-            there: None,
-            wait: 0.0,
+        let feet = legs.map(|l| {
+            // A foot already up on its ball stands where its sole would.
+            let (at, turn, yaw) = (from.pos[l.ankle], from.rot[l.ankle], yaw_of(from.rot[l.ankle]));
+            let heel = (-(turn * Vec3::Z).y.clamp(-1.0, 1.0).asin()).max(0.0);
+            let ball = skeleton.offsets[l.toe];
+            let print = if heel > 0.0 { at + turn * ball - Quat::from_rotation_y(yaw) * ball } else { at };
+            Foot { at, turn, from: (at, turn), swing: None, print: (print, yaw), stood: 0.0, heel, short: false, there: None, wait: 0.0 }
         });
         let ankle = -(skeleton.offsets[l.toe].y + end);
         Some(Self {
@@ -174,7 +170,7 @@ impl Runout {
         let speed = velocity.with_y(0.0).length();
         let other = &mut r.feet[1 - trip.foot];
         other.stood = 0.2;
-        r.ground = other.at.y - r.ankle;
+        r.ground = other.print.0.y - r.ankle;
         // The legs stop and the rest goes on: it turns over the foot.
         let high = (r.hips.y - r.ground).max(0.3 * r.leg);
         let hit = if trip.drop > 0.0 { 0.8 } else { 1.45 };

@@ -97,11 +97,34 @@ pub struct FootLock {
     pub target: Vec3,
     /// Where the solved foot was last frame.
     pub shown: Vec3,
+    /// How far the lock held the foot from where the motion had it: carried
+    /// along and faded out once the foot is off.
+    pub held: Option<Vec3>,
+    /// Toes down of the foot, radians, last frame.
+    pub pitch: f32,
     /// Stretched out of a lock: wait for the motion to lift this foot.
     pub wait_lift: bool,
     /// Seconds this foot has stood beside where a standing body wants it.
     pub beside: f32,
 }
+
+/// How the ankle goes when a standing foot rolls from one pitch to another:
+/// over its heel while the toes are up, over the ball while the heel is.
+fn rolls(toe: Vec3, ahead: Vec3, from: f32, to: f32) -> Vec3 {
+    // The ankle's height over the sole, and the ball or heel ahead of it.
+    let high = SOLE - toe.y;
+    let pivot = if to > 0.0 { toe.z } else { -HEEL * toe.z };
+    let at = |a: f32| {
+        let (s, c) = a.sin_cos();
+        ahead * (high * s - pivot * c) + Vec3::Y * (high * c + pivot * s)
+    };
+    at(to) - at(from)
+}
+
+/// The joint of the toes over the ground, metres, and how far the heel is
+/// behind the ankle, as a share of how far the ball is ahead.
+const SOLE: f32 = 0.025;
+const HEEL: f32 = 0.42;
 
 pub struct FootLocks {
     pub feet: [FootLock; 2],
@@ -126,8 +149,13 @@ impl FootLocks {
     pub fn solve(&mut self, sk: &Skeleton, legs: [Leg; 2], contact: [bool; 2], rot: &mut [Quat], root: Vec3, g: &mut Globals, dt: f32) {
         for (k, leg) in legs.iter().enumerate() {
             let anim = g.pos[leg.ankle];
+            let ahead = g.rot[leg.ankle] * Vec3::Z;
+            let pitch = -ahead.y.clamp(-1.0, 1.0).asin();
+            let rolled = self.feet[k].locked.then(|| rolls(sk.offsets[leg.toe], ahead.with_y(0.0).normalize_or_zero(), self.feet[k].pitch, pitch));
+            self.feet[k].pitch = pitch;
             let standing = contact == [true; 2] && self.feet.iter().all(|f| f.locked);
             let f = &mut self.feet[k];
+            f.lock_pos += rolled.unwrap_or_default();
             let off = Vec3::new(anim.x - f.lock_pos.x, 0.0, anim.z - f.lock_pos.z).length();
             f.beside = if standing && off > self.settle { f.beside + dt } else { 0.0 };
             if !contact[k] {
@@ -148,6 +176,11 @@ impl FootLocks {
             f.weight = if f.locked { (f.weight + rate).min(1.0) } else { (f.weight - rate).max(0.0) };
             if f.locked {
                 f.target = f.lock_pos;
+                f.held = Some(f.target - anim);
+            } else if f.wait_lift {
+                f.held = None;
+            } else if let Some(held) = f.held {
+                f.target = anim + held;
             }
             if f.weight > 0.0 {
                 let w = f.weight * f.weight * (3.0 - 2.0 * f.weight);

@@ -42,6 +42,7 @@ pub mod instruments;
 pub mod things;
 pub mod skis;
 pub mod sports;
+pub mod hockey_kit;
 pub mod bailout;
 pub mod riders;
 pub mod people;
