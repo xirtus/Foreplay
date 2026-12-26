@@ -48,6 +48,7 @@ mod pair;
 mod parade;
 mod slide;
 mod stride;
+mod title;
 mod trace;
 #[path = "../carcass/first.rs"]
 mod first;
@@ -120,6 +121,7 @@ fn main() {
         name if name.starts_with("trench") => scene::draw(&out, name, (w, h), rays),
         "pair" => pair::draw((w, h), rays),
         "parade" => parade::draw((w, h), rays),
+        "title" => title::draw((w, h), rays),
         "hunt" => hunt::draw((w, h), rays),
         "ostrich" => stride::draw((w, h), rays),
         name if name.ends_with("-face") => face::draw(name, (w, h), rays),
