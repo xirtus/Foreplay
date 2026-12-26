@@ -284,6 +284,7 @@ fn trimmed(b: &Bolt, p: &Piece, uv: Vec2, edge: f32, px: f32) -> Woven {
             w.slope.y += 0.9 * y.signum() * (-(rim / 0.0014).powi(2)).exp() * clear;
             w
         }
+        Stuff::Numeral => Woven { albedo: Vec3::splat(0.6), air: 0.0, ..b.plain(uv, px, false) },
         Stuff::Leather | Stuff::Silk | Stuff::Strap => Woven { air: 0.0, ..b.plain(uv, px, false) },
         Stuff::Metal => Woven { slope: uv * 40.0 * (uv.length() * 900.0).sin(), ..silver },
     }

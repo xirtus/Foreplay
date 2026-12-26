@@ -255,7 +255,7 @@ const KEEPS: f32 = 1.1;
 
 /// How far a cat's jaws are open as it strikes, and while it holds a neck between
 /// them, in radians. Both are guesses: no measured gape of a hunting cat was found.
-pub(super) const WIDE: f32 = 1.0;
+pub(crate) const WIDE: f32 = 1.0;
 const SHUT: f32 = 0.42;
 
 /// How far it shakes its head to each side as it tears, in leg lengths. A guess.
@@ -328,6 +328,9 @@ impl Walker {
     /// any more. Its hind feet stay on the ground and go along.
     pub fn hold(&mut self, paws: [Vec3; 2], bite: Vec3) {
         self.takes(paws, bite, false);
+        if let Some(g) = &mut self.grip {
+            g.tear = None;
+        }
     }
 
     /// Eat there, its forepaws on it left and right of its mouth.
@@ -529,7 +532,7 @@ impl Walker {
     /// The jaws open on the way to the prey and close on it; at a meal they chew.
     pub(super) fn gapes(&mut self, dt: f32) {
         let quick = (0.75 / self.plan.hip).max(1.0).sqrt();
-        let told = std::mem::take(&mut self.gape[2]);
+        let told = self.gape[2];
         let (want, rate) = if told > 0.0 {
             (told, 12.0)
         } else if self.leap.is_some() {
@@ -792,6 +795,8 @@ impl Walker {
         // Half its width, where it lies on its ribs.
         let wide = [Part::Flank, Part::Shoulder, Part::Rump].iter().map(|&p| self.spots[p as usize][0].1.x).fold(0.10 * h, f32::max);
         let wide = self.plan.legs.iter().map(|l| self.plan.bones[l.upper].head.x.abs() + 0.04 * h).fold(wide, f32::max);
+        // It lies on its fur.
+        let wide = wide + self.plan.skin.deep;
         let high = 0.85 * h;
         let was = self.at + Vec3::Y * self.dip.0;
         let body = Quat::from_rotation_y(self.yaw);
@@ -1116,11 +1121,13 @@ impl Walker {
             f.roll = toward(f.roll, hooks, 16.0 * quick, dt);
             (f.hold, f.swing) = (toward(f.hold, if grip.eats { 0.3 } else { 1.0 }, 18.0 * quick, dt), toward(f.swing, 0.2, 18.0 * quick, dt));
         }
-        // The hind feet step after the hips, one at a time, unless it is dragged.
+        // The hind feet step after the hips, one at a time, unless it is dragged, and no
+        // further ahead of them than a leg reaches.
+        let ahead = (grip.speed[0].with_y(0.0) * 0.10).clamp_length_max(0.60 * h);
         let homes = [2, 3].map(|i| {
             let home = b[self.plan.legs[i].foot].tail;
             let wide = if grip.eats { 1.1 } else { 1.35 };
-            let to = self.at + face * (vec3(home.x * wide, 0.0, home.z + 0.10 * h)) + grip.speed[0].with_y(0.0) * 0.10;
+            let to = self.at + face * (vec3(home.x * wide, 0.0, home.z + 0.10 * h)) + ahead;
             to.with_y(under(to))
         });
         // Pulled along fast, it takes quick short steps.
@@ -1144,7 +1151,7 @@ impl Walker {
                 Some(s) => {
                     let s = s + dt / takes;
                     let up = s.clamp(0.0, 1.0);
-                    let on = grip.hind[k] * takes * up * (1.0 - up) * (1.0 - up);
+                    let on = (grip.hind[k] * takes).clamp_length_max(1.5 * h) * up * (1.0 - up) * (1.0 - up);
                     f.toe = f.from.lerp(homes[k], ease(up)) + on + Vec3::Y * 0.07 * h * (PI * up).sin();
                     f.toe.y = f.toe.y.max(under(f.toe));
                     f.roll = toward(f.roll, 0.6 * (PI * up).sin(), 24.0 * quick, dt);

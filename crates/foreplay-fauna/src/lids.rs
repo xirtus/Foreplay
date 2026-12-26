@@ -130,6 +130,20 @@ const GIRAFFE_BARE: [[f32; 2]; 17] = [
     [0.40, -0.58], [0.95, -0.33],
 ];
 
+/// A gazelle's eye, traced on a photograph from three quarters ahead; its height
+/// is set where it looks right on the round lid from the same camera.
+const GAZELLE_SLIT: [[f32; 2]; 28] = [
+    [0.99, -0.07], [0.94, 0.02], [0.84, 0.10], [0.73, 0.15], [0.62, 0.20], [0.48, 0.22], [0.33, 0.23],
+    [0.15, 0.23], [-0.03, 0.21], [-0.22, 0.19], [-0.40, 0.16], [-0.59, 0.14], [-0.76, 0.10], [-0.90, 0.05],
+    [-0.95, -0.03], [-0.86, -0.12], [-0.72, -0.20], [-0.62, -0.29], [-0.50, -0.38], [-0.32, -0.44], [-0.13, -0.48],
+    [0.04, -0.48], [0.21, -0.46], [0.38, -0.41], [0.53, -0.35], [0.66, -0.28], [0.78, -0.22], [0.92, -0.14],
+];
+const GAZELLE_BARE: [[f32; 2]; 16] = [
+    [1.28, -0.20], [0.96, 0.07], [0.84, 0.23], [0.51, 0.34], [0.08, 0.37], [-0.50, 0.37], [-1.00, 0.31],
+    [-1.15, 0.10], [-1.08, -0.12], [-0.97, -0.31], [-0.59, -0.45], [-0.23, -0.57], [0.22, -0.59], [0.58, -0.50],
+    [0.69, -0.63], [1.03, -0.45],
+];
+
 /// A spotted hyena's eye, traced in the same way on a photograph from ahead.
 const HYENA_SLIT: [[f32; 2]; 14] = [
     [0.98, -0.20], [0.94, 0.16], [0.84, 0.34], [0.71, 0.42], [0.46, 0.42], [0.09, 0.34], [-0.12, 0.24],
@@ -560,6 +574,11 @@ impl Plan {
                 let own = 0.04 * noise(p * 400.0, self.seed + 71);
                 return smooth(0.10, 0.0, from_edge(&GIRAFFE_BARE, q) + own);
             }
+            if self.name == "gazelle" {
+                let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
+                let own = 0.05 * noise(p * 500.0, self.seed + 76);
+                return smooth(0.17, 0.05, from_edge(&GAZELLE_BARE, q) + own);
+            }
             if self.name == "spotted hyena" {
                 let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
                 let own = 0.05 * noise(p * 500.0, self.seed + 73);
@@ -771,7 +790,7 @@ impl Plan {
                 return 0.0;
             }
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
-            0.85 * smooth(0.05, -0.09, from_edge(&HYENA_BAND, q) + 0.03 * noise(p * 600.0, self.seed + 75))
+            0.60 * smooth(0.05, -0.09, from_edge(&HYENA_BAND, q) + 0.03 * noise(p * 600.0, self.seed + 75))
         };
         let blue = vec3(0.062, 0.068, 0.082);
         // The hollow before the corner at its nose, or the head would hide it.
@@ -782,7 +801,7 @@ impl Plan {
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
             0.45 * r * smooth(1.0, 0.25, ((q - vec2(1.25, -0.10)) / vec2(1.25, 0.95)).length())
         };
-        let corner = if fox { vec3(0.040, 0.029, 0.033) } else if hyena { vec3(0.020, 0.018, 0.018) } else { vec3(0.009, 0.007, 0.0065) };
+        let corner = if self.name == "gazelle" { vec3(0.052, 0.048, 0.050) } else if fox { vec3(0.040, 0.029, 0.033) } else if hyena { vec3(0.020, 0.018, 0.018) } else { vec3(0.009, 0.007, 0.0065) };
         // The skin of the head goes in under the lids.
         for v in &mut body.vertices[..skin] {
             let bulge = heavy(v.pos);
@@ -790,11 +809,12 @@ impl Plan {
             let d = v.pos - at;
             let high = d.dot(gaze);
             let away = (d - gaze * high).length();
-            if high.abs() < 5.0 * r && away < 4.0 * r {
+            // Not right through a narrow head to the other cheek.
+            if high > -3.5 * r && high < 5.0 * r && away < 4.0 * r {
                 let dark = points(v.pos);
                 v.grain = comb(v.pos, v.grain, v.normal);
                 v.colour = brow(v.pos, v.colour).lerp(corner, dark).lerp(blue, band(v.pos));
-                let bare = if fox || hyena || self.name == "giraffe" { 1.0 } else { 0.6 };
+                let bare = if fox || hyena || matches!(self.name, "giraffe" | "gazelle") { 1.0 } else { 0.6 };
                 v.hair *= (1.0 - bare * dark) * short(v.pos);
             }
             if high < -0.9 * r || high > 4.0 * r || away > 2.6 * r {
@@ -987,11 +1007,11 @@ impl Plan {
             };
             skin.hair *= smooth(1.0, 0.95, s);
             skin.hair *= (1.0 - match self.name {
-                "giraffe" | "spotted hyena" => 1.0,
+                "giraffe" | "spotted hyena" | "gazelle" => 1.0,
                 "house mouse" => 0.55,
                 _ => 0.85,
             } * dark) * short(pos);
-            skin.rough += (if fox { 0.42 } else if hyena { 0.80 - 0.40 * band(pos) } else { 0.80 } - skin.rough) * dark;
+            skin.rough += (if fox { 0.42 } else if hyena { 0.80 - 0.20 * band(pos) } else { 0.80 } - skin.rough) * dark;
             // The edge itself is wet.
             let wet = if male { 0.75 } else { 0.16 };
             skin.rough += (wet - skin.rough) * smooth(0.03, -0.02, s);
@@ -1030,7 +1050,7 @@ impl Plan {
             (
                 0.027,
                 // A giraffe's are black whatever the lid is.
-                if self.name == "giraffe" { vec3(0.045, 0.040, 0.038) } else { coat * pale + vec3(0.004, 0.003, 0.003) },
+                if matches!(self.name, "giraffe" | "gazelle") { vec3(0.045, 0.040, 0.038) } else { coat * pale + vec3(0.004, 0.003, 0.003) },
             )
         } else if self.equine() {
             // Of the coat round them, darker: black on a bay, straw on a pale one.
@@ -1197,6 +1217,23 @@ impl Plan {
                 sharp: 0.40,
                 fold: 0.12,
                 crease: 0.03,
+                ..round
+            },
+            // Wide and dark, its inner corner drawn down to the gland.
+            (_, "gazelle") => Slit {
+                up: 0.45,
+                low: 0.62,
+                ends: [0.99, 0.95],
+                level: 0.50,
+                dark: [0.16, 0.20, 0.20],
+                traced: Some(&GAZELLE_SLIT),
+                dive: 0.36,
+                reach: 0.64,
+                sink: 0.70,
+                thick: 0.10,
+                sharp: 0.38,
+                fold: 0.10,
+                crease: 0.02,
                 ..round
             },
             // Long and black-rimmed, half hidden by a heavy upper lid.
@@ -1479,8 +1516,8 @@ impl Plan {
             // The big cats rest the upper lid on the iris. The outer corner lies
             // high; black rims, and a tear line down beside the nose.
             (AnimalEye::Lion | AnimalEye::Lioness, _) => Slit {
-                up: if self.sight == AnimalEye::Lioness { 0.58 } else { 0.50 },
-                low: 0.66,
+                up: if self.sight == AnimalEye::Lioness { 0.42 } else { 0.50 },
+                low: if self.sight == AnimalEye::Lioness { 0.58 } else { 0.66 },
                 ends: [1.24, 1.02],
                 level: 0.50,
                 dark: [if self.sight == AnimalEye::Lioness { 0.22 } else { 0.11 }, 0.40, 0.28],

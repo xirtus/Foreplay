@@ -340,7 +340,7 @@ impl Plan {
                         let out = if upper { way * up - Vec3::Z * inn } else { Vec3::Z * inn - way * up };
                         let share = back(at, from.weights[1]);
                         // Black along the lips, then pink.
-                        let edge = if upper { 3.0 } else { 4.4 } + 2.2 * (1.0 - open);
+                        let edge = if upper { 4.2 } else { 5.4 } + 2.2 * (1.0 - open);
                         let pink = smooth(edge - 0.8, edge + 0.8, j as f32);
                         let wet = (PINK * (1.0 - 0.35 * smooth(0.0, 0.25, s))).lerp(vec3(0.020, 0.005, 0.005), smooth(0.10, 0.70, s).sqrt());
                         body.vertices.push(Vertex {
@@ -381,7 +381,7 @@ impl Plan {
         };
         let piece = |id: usize, (a, b, ra, rb, wide): ([f32; 3], [f32; 3], f32, f32, f32), side: f32| {
             let [ra, rb] = [ra, rb].map(|r| r * size);
-            Flesh { bone: id, a: hidden(set(a, side), ra), b: hidden(set(b, side), rb), ra, rb, wide, soft: 3.0 * size }
+            Flesh { bone: id, a: hidden(set(a, side), ra), b: hidden(set(b, side), rb), ra, rb, wide, soft: 3.0 * size, flush: false }
         };
         let mut add = |parts: Vec<Flesh>, cell: f32, colour: &dyn Fn(Vec3) -> Vec3, rough: f32| {
             let first = body.vertices.len();
@@ -400,7 +400,7 @@ impl Plan {
         };
         let both = |list: &[([f32; 3], [f32; 3], f32, f32, f32)], id: usize| -> Vec<Flesh> { list.iter().flat_map(|&p| [piece(id, p, 1.0), piece(id, p, -1.0)]).collect() };
         let mut teeth = Vec::new();
-        let mut drawn: Vec<(usize, Vec3, f32)> = Vec::new();
+        let mut drawn: Vec<(usize, Vec<[Vec3; 2]>, f32)> = Vec::new();
         let all = crate::cat_skull::TEETH;
         let mut from = 0;
         while from < all.len() {
@@ -409,7 +409,14 @@ impl Plan {
             while to < all.len() && all[to].0 == all[to - 1].1 {
                 to += 1;
             }
-            let tooth = &all[from..to];
+            let mut tooth = all[from..to].to_vec();
+            if let [root, crown] = &mut tooth[..] && crown.1[2] > crown.0[2] {
+                // Where the jaw bone hides the bow of its root the gum does not: down it goes, in
+                // line with what shows.
+                let long = (root.1[2] - root.0[2]) / (crown.1[2] - crown.0[2]);
+                root.0 = std::array::from_fn(|k| crown.0[k] - (crown.1[k] - crown.0[k]) * long);
+            }
+            let tooth = &tooth[..];
             from = to;
             // Those of the lower jaw point up.
             let id = if tooth[0].1[2] > tooth[0].0[2] { jaw } else { bone::HEAD };
@@ -437,12 +444,13 @@ impl Plan {
             // as on the skull.
             let root = map.own(set(tooth[0].0, 1.0) + by);
             let up = (own_way(by) / map.mm).z.abs();
-            drawn.push((id, root, (up / (0.8 * (root.y - f.skull([0.0, -129.0, 16.0])[1]))).min(0.16)));
+            let line = tooth.iter().map(|t| [t.0, t.1].map(|p| map.own(set(p, 1.0) + by))).collect();
+            drawn.push((id, line, (up / (0.8 * (root.y - f.skull([0.0, -129.0, 16.0])[1]))).min(0.16)));
             for &(a, b, ra, rb, wide, _) in tooth {
                 let [a, b] = [a, b].map(|p| set(p, 1.0) + by);
                 // The small ones in front stand close together.
                 let wide = if ra < 3.0 { 1.08 } else { wide };
-                teeth.extend([1.0, -1.0].map(|s| Flesh { bone: id, a: a * vec3(s, 1.0, 1.0), b: b * vec3(s, 1.0, 1.0), ra: ra * size, rb: rb * size, wide, soft: 0.5 * size }));
+                teeth.extend([1.0, -1.0].map(|s| Flesh { bone: id, a: a * vec3(s, 1.0, 1.0), b: b * vec3(s, 1.0, 1.0), ra: ra * size, rb: rb * size, wide, soft: 0.5 * size, flush: false }));
             }
         }
         let fine = (0.0009f32.max(0.22 * cell)).min(1.6 * size);
@@ -463,8 +471,16 @@ impl Plan {
         }, 0.45);
         for v in &mut body.vertices[first..gum] {
             let (id, own) = (v.bones[0] as usize, map.own(v.pos));
-            let far = |p: Vec3| (vec3(own.x.abs(), own.y, 0.0) - p.with_z(0.0)).length();
-            let Some(&(_, _, part)) = drawn.iter().filter(|d| d.0 == id).min_by(|a, b| far(a.1).total_cmp(&far(b.1))) else { continue };
+            // Each tooth goes as one.
+            let own = own.with_x(own.x.abs());
+            let far = |line: &[[Vec3; 2]]| {
+                let to = |[a, b]: &[Vec3; 2]| {
+                    let d = *b - *a;
+                    own.distance(*a + d * ((own - *a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0))
+                };
+                line.iter().map(to).fold(f32::MAX, f32::min)
+            };
+            let Some(&(_, _, part)) = drawn.iter().filter(|d| d.0 == id).min_by(|a, b| far(&a.1).total_cmp(&far(&b.1))) else { continue };
             let low = if id == jaw { 1.0 - part } else { part };
             (v.bones, v.weights) = ([bone::HEAD as u8, on, 0, 0], [1.0 - low, low, 0.0, 0.0]);
         }
@@ -512,6 +528,17 @@ impl Plan {
         }
         let axes = [1.0, -1.0].map(|side| self.eye_axes(side));
         let jaw = self.jaw().unwrap_or(0);
+        // Drawn up, the skin between pad and eye lies in folds across the pull.
+        let folds = body.vertices[..body.under.len()].iter().map(|v| {
+            let m = map.lion(v.pos);
+            let d = (m - FOLDS) / FOLDS_WIDE;
+            let on = (-(d.y * d.y + d.z * d.z)).exp() * smooth(4.0, 15.0, m.x);
+            let bent = m.dot(FOLDS_WAY) + 0.010 * (m.x - 20.0).powi(2);
+            // Round backs, narrow valleys.
+            let wave = 1.0 - 2.0 * (1.0 - (std::f32::consts::PI * bent / FOLDS_APART).sin().abs()).powi(2);
+            map.lion_mm() * FOLDS_HIGH * on * wave
+        });
+        body.folds = Some((jaw, folds.collect()));
         for (v, soft) in body.vertices.iter_mut().zip(soft) {
             let on: f32 = v.bones.iter().zip(v.weights).filter(|(b, _)| [bone::HEAD, jaw].contains(&usize::from(**b))).map(|(_, w)| w).sum();
             if !soft || on <= 0.0 {
@@ -567,6 +594,19 @@ impl Plan {
         }
     }
 }
+
+/// How far a face has opened with its jaws at this angle, 0 to 1.
+pub(crate) fn wide(gape: f32) -> f32 {
+    smooth(0.0, crate::gait::WIDE, gape)
+}
+
+/// The folds beside the bridge of the nose: their middle and how far they reach, the way
+/// from one to the next, how far that is and how high they stand. By eye, as above.
+const FOLDS: Vec3 = vec3(28.0, -56.0, 72.0);
+const FOLDS_WIDE: Vec3 = vec3(1.0, 34.0, 26.0);
+const FOLDS_WAY: Vec3 = vec3(0.35, -0.70, 0.62);
+const FOLDS_APART: f32 = 19.0;
+const FOLDS_HIGH: f32 = 5.0;
 
 /// Bones of a face besides the jaw.
 const LOOKS: usize = 8;

@@ -3,7 +3,7 @@
 //! those of the kind.
 
 use super::{
-    Coat, Eye, Film, Fin, Inside, Mouth, Plan, Scales, Seat, Spot, Teeth, flecks, grains,
+    Coat, Eye, Film, Fin, Inside, Mouth, Plan, Scales, Seat, Skull, Spot, Teeth, flecks, grains,
     soft_noise,
 };
 use crate::coat::smooth;
@@ -128,7 +128,7 @@ pub static RAINBOW: Plan = Plan {
         open: 0.0225,
         bulge: 0.10,
     },
-    nostrils: &[[0.0325, 0.006, 0.0030], [0.0390, 0.008, 0.0022]],
+    nostrils: &[[0.0315, 0.0055, 0.0044]],
     side: &[
         [0.205, 0.016],
         [0.300, 0.004],
@@ -267,7 +267,10 @@ pub static RAINBOW: Plan = Plan {
             dye: |u, v, ray| rosy(u, v, ray),
         },
     ],
-    dress: super::BARE,
+    dress: super::Dress {
+        skull: Some(&TROUT_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint,
     inside: Inside {
@@ -300,6 +303,21 @@ pub static RAINBOW: Plan = Plan {
         turn: 2.6,
         rises: false,
     },
+};
+
+static TROUT_SKULL: Skull = Skull {
+    lips: [0.0032, 0.0042],
+    plate: &[
+        [0.024, -0.0215, 0.0028],
+        [0.05, -0.0385, 0.0055],
+        [0.078, -0.056, 0.008],
+        [0.1, -0.069, 0.0092],
+    ],
+    ring: (1.09, vec3(0.1, 0.075, 0.03)),
+    spines: &[],
+    edges: [1.0, 1.0],
+    soft: 0.35,
+    rays: 1.0,
 };
 
 /// Olive grey skin with black spots in rows.
@@ -397,9 +415,9 @@ fn paint(s: &Spot) -> Coat {
     // The head: olive brown above, brass and rose on the cheeks.
     let head = 1.0 - smooth(-0.004, 0.004, s.cover);
     if head > 0.0 {
-        let brown = vec3(0.070, 0.054, 0.026) * (1.0 + 0.30 * fine + 0.20 * cloud);
+        let brown = vec3(0.048, 0.038, 0.018) * (1.0 + 0.30 * fine + 0.20 * cloud);
         let mut h = Coat {
-            colour: vec3(0.36, 0.255, 0.165) * (1.0 + 0.25 * soft_noise(p * 30.0)),
+            colour: vec3(0.235, 0.165, 0.105) * (1.0 + 0.25 * soft_noise(p * 30.0)),
             silver: 0.42,
             play: 0.4,
             rough: 0.30,
@@ -418,7 +436,7 @@ fn paint(s: &Spot) -> Coat {
         );
         // Dusk and pale brass in patches, as crystals lie under it unevenly.
         let torn = |f: f32, o: f32| soft_noise(p * f + o + 0.6 * soft_noise(p * 40.0 + o));
-        h.colour *= 1.0 + 0.55 * torn(38.0, 3.0);
+        h.colour *= (1.0 + 0.75 * torn(38.0, 3.0) + 0.45 * torn(95.0, 17.0)).max(0.2);
         h.silver = (h.silver + 0.35 * torn(46.0, 11.0)).clamp(0.05, 0.9);
         // Rose on the plate over the gills, and before its ridge.
         let on = |x: f32, y: f32, a: f32, b: f32| {
@@ -446,7 +464,7 @@ fn paint(s: &Spot) -> Coat {
                 rough: 0.25,
                 lift: 0.0,
             },
-            0.80 * rose,
+            0.80 * rose * smooth(-0.55, 0.15, torn(70.0, 63.0)),
         );
         // Patches of gold behind and over the eye, a blue one on the jaw.
         let patch = smooth(0.05, 0.45, soft_noise(p * 55.0 + 4.0));
@@ -472,7 +490,7 @@ fn paint(s: &Spot) -> Coat {
                 rough: 0.28,
                 lift: 0.0,
             },
-            0.65 * on(0.128, -0.058, 0.024, 0.018),
+            0.65 * on(0.128, -0.058, 0.018, 0.014),
         );
         // White under the jaw.
         h = h.over(

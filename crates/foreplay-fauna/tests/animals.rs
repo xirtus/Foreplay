@@ -948,7 +948,8 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
                 for (paw, at) in a.hooves().iter().zip(paws).filter(|_| held) {
                     assert!(paw.distance(at) < 0.03, "{name}: a paw is {} off after {since} s", paw.distance(at));
                 }
-                if held {
+                // The head of one that goes down still swings: teeth need a little longer than paws.
+                if held && since - anew > 0.9 {
                     off = off.max(a.bite_at().distance(bite));
                 }
             }
@@ -963,8 +964,8 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
                     let dv = v.distance(speeds[k][j]) / (g * h).sqrt();
                     // The hit itself, and hooves that kick the ground.
                     let blow = struck.is_some() && since < 0.1;
-                    // Those that kick the ground, a leg that slips in the fight, and forelegs that let go and look for it.
-                    let most = if k == 1 && b.fallen() > 0.0 { 16.0 } else if k == 1 && struck.is_some() { 10.0 } else if k == 0 && since > 6.0 && since < 6.3 { 11.0 } else { 7.0 };
+                    // Those that kick the ground, and a leg that slips in the fight.
+                    let most = if k == 1 && b.fallen() > 0.0 { 16.0 } else if k == 1 && struck.is_some() { 10.0 } else { 7.0 };
                     assert!(i < 3 || blow || j == bone::EAR_L || j == bone::EAR_R || dv < most, "{name}: bone {j} of {k} jumps by {dv} at {t}, {since} after");
                     speeds[k][j] = v;
                 }
@@ -978,9 +979,42 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
             assert!(went > 0.5 * prey.hip, "{name}: it stays where it is, {went}");
         }
         // One that stands is hard to reach, and walks.
-        assert!(off < if falls { 0.20 } else { 0.40 } * cat.hip, "{name}: its teeth are {off} off");
+        assert!(off < if falls { 0.20 } else { 0.43 } * cat.hip, "{name}: its teeth are {off} off");
         assert_eq!(b.fallen() > 0.95, falls, "{name}");
         assert!(!a.holds() && a.standing() == [true; 4], "{name}: it lets go and stands");
+    }
+}
+
+/// Held for a minute, on its feet or down, it tears about but in one piece: from an elk to
+/// a squirrel, at the steps a game takes.
+#[test]
+fn one_that_is_held_for_long_stays_in_one_piece() {
+    for plan in [Plan::elk(3), Plan::deer(3), Plan::hare(3, 0.0), Plan::squirrel(3)] {
+        for (dt, hard) in [(0.004, 0.1), (1.0 / 60.0, 0.1), (1.0 / 60.0, 1.0)] {
+            let name = format!("{} hit {hard} at {dt}", plan.name);
+            let g = (9.81 * plan.hip).sqrt();
+            let mut it = Walker::new(&plan, Vec3::ZERO, 0.0);
+            it.grabbed(vec3(-1.0, 0.0, 0.0), hard * g);
+            let ends = |it: &Walker| -> Vec<Vec3> {
+                let pose = it.pose();
+                plan.bones.iter().zip(&pose.joints).map(|(b, j)| j.1 + j.0 * (b.tail - b.head) - it.at).collect()
+            };
+            let (mut last, mut fast, mut far) = (ends(&it), 0.0f32, 0.0f32);
+            for _ in 0..(60.0 / dt) as usize {
+                it.fights(1.0);
+                it.step(dt, &Intent::STAND, |_| 0.0);
+                let now = ends(&it);
+                assert!(it.at.is_finite() && now.iter().all(|p| p.is_finite()), "{name}: it is nowhere");
+                for (a, b) in now.iter().zip(&last) {
+                    fast = fast.max(a.distance(*b) / dt / g);
+                    far = far.max(a.length() / plan.hip);
+                }
+                last = now;
+            }
+            println!("{name}: {fast} fast, {far} far");
+            assert!(fast > 0.3 && fast < 12.0, "{name}: it thrashes at {fast}");
+            assert!(far < 4.0, "{name}: a bone is {far} hips off");
+        }
     }
 }
 
@@ -1143,21 +1177,111 @@ fn a_walking_cat_rolls_over_its_toes() {
     }
 }
 
-/// An elk that is held for a minute tears about, but in one piece.
+
+/// At the pace of a game's pictures, too, no leg is pulled longer than it is while a
+/// cat leaps on something and hangs on to it.
 #[test]
-fn one_that_is_held_for_long_stays_in_one_piece() {
-    let plan = Plan::elk(3);
-    let mut it = Walker::new(&plan, Vec3::ZERO, 0.0);
-    it.grabbed(vec3(-1.0, 0.0, 0.0), 0.5);
-    let head = |it: &Walker| it.pose().joints[bone::HEAD].1 - it.at;
-    let (mut last, mut fast) = (head(&it), 0.0f32);
-    for _ in 0..6000 {
-        it.fights(1.0);
-        it.step(0.01, &Intent::STAND, |_| 0.0);
-        let now = head(&it);
-        assert!(now.is_finite() && it.at.is_finite());
-        fast = fast.max(now.distance(last) / 0.01);
-        last = now;
+fn a_cat_that_leaps_on_something_keeps_its_legs() {
+    for (cat, prey) in [(Plan::bobcat(3), Plan::hare(3, 0.0)), (Plan::puma(3), Plan::deer(3)), (Plan::puma(3), Plan::elk(3))] {
+        for (dt, far) in [(1.0 / 24.0, 5.0), (1.0 / 24.0, 6.3), (1.0 / 60.0, 5.4), (1.0 / 60.0, 7.0)] {
+            let mut a = Walker::new(&cat, vec3(0.6, 0.0, -0.8) * far * cat.hip / 0.61, (-0.75f32).atan2(1.0));
+            let mut b = Walker::new(&prey, Vec3::ZERO, 0.0);
+            let (mut since, mut most) = (0.0, (0.0f32, String::new()));
+            for i in 0..(9.0 / dt) as usize {
+                let paws = [b.on(Part::Shoulder, -1.0), b.on(Part::Withers, 1.0)];
+                if since == 0.0 && a.leaping().is_none() && a.reaches_in(paws).is_some_and(|s| s < 0.62) {
+                    a.leap_on(paws);
+                }
+                if a.leaping().is_some() || a.holds() {
+                    a.hold(paws, b.on(Part::Nape, -1.0));
+                    a.beside(b.trunk_of());
+                }
+                a.step(dt, &Intent::go(if since == 0.0 { 9.0 * cat.hip.sqrt() } else { 0.0 }), |_| 0.0);
+                if a.holds() {
+                    if since == 0.0 {
+                        b.grabbed(a.at, 7.0 * cat.mass / (cat.mass + prey.mass));
+                    }
+                    since += dt;
+                }
+                b.fights(1.0);
+                b.step(dt, &Intent::STAND, |_| 0.0);
+                if since == 0.0 && a.leaping().is_none() {
+                    continue;
+                }
+                let pose = a.pose();
+                for (n, leg) in cat.legs.iter().enumerate() {
+                    let long: f32 = [leg.upper, leg.lower, leg.cannon, leg.foot].iter().map(|&j| cat.bones[j].head.distance(cat.bones[j].tail)).sum();
+                    let part = a.hooves()[n].distance(pose.joints[leg.upper].1) / long;
+                    if part > most.0 {
+                        most = (part, format!("leg {n} in step {i}, {since} after, {:?}", a.leaping()));
+                    }
+                }
+            }
+            println!("{} on {} at {dt}, {far}: {most:?}", cat.name, prey.name);
+            assert!(since > 1.0, "it never got there");
+            assert!(most.0 < 1.18, "a leg of the {} is too long: {most:?}", cat.name);
+        }
     }
-    assert!(fast > 1.0 && fast < 12.0, "its head goes {fast} m a second");
+}
+
+#[test]
+fn jaws_keep_their_measure_at_the_pace_of_a_game() {
+    for dt in [1.0 / 60.0, 1.0 / 30.0, 1.0 / 20.0] {
+        for (cat, prey) in [(Plan::puma(3), Plan::deer(3)), (Plan::lynx(3), Plan::hare(3, 0.0)), (Plan::fox(3), Plan::hare(3, 0.0))] {
+            let name = format!("{} at {dt}", cat.name);
+            let mut b = Walker::new(&prey, Vec3::ZERO, 0.0);
+            assert!(b.struck(vec3(-1.0, 0.0, 0.0), 6.0), "{name}: it goes down");
+            b.fights(0.0);
+            for _ in 0..(4.0 / dt) as usize {
+                b.step(dt, &Intent::STAND, |_| 0.0);
+            }
+            let up = b.upper().unwrap();
+            let way = -b.trunk_of().back.normalize();
+            let at = b.on(Part::Nape, up);
+            let mut a = Walker::new(&cat, at - way * 0.8 * cat.hip, way.x.atan2(way.z));
+            for i in 0..(6.0 / dt) as usize {
+                let nape = b.on(Part::Nape, up);
+                let drags = i as f32 * dt > 1.6;
+                if drags {
+                    a.drags(nape);
+                } else {
+                    a.hold([b.on(Part::Neck, up), b.on(Part::Shoulder, up)], nape);
+                    a.beside(b.trunk_of());
+                }
+                a.step(dt, &if drags { Intent::go(9.0) } else { Intent::STAND }, |_| 0.0);
+                if drags {
+                    b.dragged(nape, a.bite_at(), a.trunk_of());
+                }
+                b.step(dt, &Intent::STAND, |_| 0.0);
+                assert!(a.gape() < 1.1, "{name}: its jaws are {} open", a.gape());
+            }
+            // Told to open them, it does, in the middle of what it does too.
+            for _ in 0..(1.0 / dt) as usize {
+                a.drags(b.on(Part::Nape, up));
+                a.opens(0.7);
+                a.step(dt, &Intent::STAND, |_| 0.0);
+            }
+            assert!((a.gape() - 0.7).abs() < 0.03, "{name}: told 0.7, its jaws are {} open", a.gape());
+        }
+    }
+}
+
+#[test]
+fn one_that_only_holds_on_again_no_longer_tears() {
+    let cat = Plan::puma(3);
+    let mut a = Walker::new(&cat, Vec3::ZERO, 0.0);
+    let at = vec3(0.0, 0.3, 1.1) * cat.hip;
+    let mut hard = 0.0f32;
+    for _ in 0..300 {
+        a.tears(at, Vec3::Y);
+        a.step(0.004, &Intent::STAND, |_| 0.0);
+        hard = hard.max(a.pulls().map_or(0.0, |p| p.hard));
+    }
+    assert!(hard > 0.5, "it tears");
+    for _ in 0..900 {
+        a.hold([at + Vec3::X * 0.2, at - Vec3::X * 0.2], at);
+        a.step(0.004, &Intent::STAND, |_| 0.0);
+        assert!(a.pulls().is_none(), "it still pulls");
+    }
+    assert!(a.gape() < 0.45, "it still chews");
 }

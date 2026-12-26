@@ -1,7 +1,7 @@
 //! Sewn clothes from the closet for people in photographs: hung on them
 //! standing, then worn all the way through what they do, so that every fold
 //! is where that movement leaves it.
-use bevy_math::Vec3;
+use bevy_math::{Quat, Vec3};
 use foreplay_anatomy::pose::{affine_point, bone_index};
 use foreplay_drape::trim::{self, Piece, normals};
 use foreplay_people::closet::{Footwear, Garment, footwear, garment};
@@ -94,6 +94,18 @@ impl Clothes {
     pub fn pull(&mut self, to: Vec3, share: f32) {
         let g = &mut self.dressed.cloth.gravity;
         *g += (to - *g) * share;
+    }
+
+    /// The place the cloth is worked out in has turned by `by` in a step of `dt` seconds. Cloth in there feels
+    /// the pull from another side, is flung outwards, and drifts aside when it moves.
+    #[allow(dead_code)]
+    pub fn turned(&mut self, by: Quat, dt: f32) {
+        let cloth = &mut self.dressed.cloth;
+        cloth.gravity = by.inverse() * cloth.gravity;
+        let spin = by.to_scaled_axis() / dt;
+        for (p, speed) in cloth.at.iter().zip(&mut cloth.speed) {
+            *speed -= (spin.cross(spin.cross(*p)) + 2.0 * spin.cross(*speed)).clamp_length_max(60.0) * dt;
+        }
     }
 
     /// Moves every point of the cloth to where `to` says; one that is moved

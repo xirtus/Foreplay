@@ -410,6 +410,20 @@ behind, and the boot folded up level on its way home. Without the puck a racer h
 one hand and pumps the other arm. `a_race_goes_like_a_real_one` and `who_races_pumps_an_arm` keep it
 there. How deep they sit at slower speeds is a guess between that and standing.
 
+**A goalie** (`goalie::Goalie`) stands in the net, turns and slides with the puck, drops into the
+butterfly and gets up again, and holds what lands in the catching glove. The puck only stops where a
+`Gear` is: two pads, glove, blocker, stick and body are blocks at the places where one sees them.
+How deep, how wide and how fast the drop is comes from goalies measured on the ice (Sports 2022,
+10:96), and so does how often shots from 10 m are stopped. Guesses that are left: how fast hands and
+feet can go, 0.18 s to react, and how much the puck bounces off each piece.
+
+**Two teams** are a `hockey::Match`: skaters with places to play from, passes, body contact, pucks
+taken away, a goalie each, a score and a face-off after a goal. `Match::join` and `led` let somebody
+with keys play along. Where they stand and when they pass is our own choice, not measured.
+`play/hockey_kit.rs` in the showcase has what they wear: our Harbour Foxes and Fernbank Herons with
+helmets, gloves, pads and mask; the jersey, pants and socks are sewn (`closet::HOCKEY_WEAR`, with
+`number=17` for the back).
+
 **Roller skates** are the same system on other `Runners`: `Skater::on(Runners::Inline)` for roller
 hockey, and `ice::Glider` for whoever skates without a stick, on `Blades`, `Inline` or `Quads`.
 Wheels do not scrape sideways, so they stop with one foot dragging behind the other (a T-stop).
@@ -436,13 +450,14 @@ cargo run --release -p foreplay-showcase --example sports_stills -- OUT.ppm wris
 ```
 
 **In the game** (`foreplay-showcase`, `play/pitch.rs`; only Fernbank Island has the places): friends
-play soccer, ice hockey and roller hockey on the meadow by the skate park (`grounds.rs` levels the land, `rink.rs` is
-the ice with its boards) and hacky sack on the harbour. They play by themselves for whoever is near.
+play soccer and roller hockey, and two teams of three with a goalie each play ice hockey, on the
+meadow by the skate park (`grounds.rs` levels the land, `rink.rs` is the ice with its boards);
+hacky sack is on the harbour. They play by themselves for whoever is near.
 The player presses **E** beside them to join and again to stop: walking runs or skates with the ball,
 **fire** passes to whom one looks at, or shoots when one looks at a goal, **aim** and fire is a slap
-shot, and aim alone catches the footbag on the toes. On the ice the player wears skates. Play is
+shot, and aim alone catches the footbag on the toes. On the ice the player wears the kit of the Harbour Foxes, number 10. Play is
 reckoned in a flat field of its own (`grounds::Field`) that lies on the ground; `Kickabout::join`,
-`Circle::join` and `Shinny::join` with `led` are all that another game needs. To look:
+`Circle::join`, `Shinny::join` and `Match::join` with `led` are all that another game needs. To look:
 `suprasurfer_island --play --spawn soccer` (or `hacky`, `hockey`, `roller`).
 
 ### Dancing (`beat.rs`, `dance.rs`)

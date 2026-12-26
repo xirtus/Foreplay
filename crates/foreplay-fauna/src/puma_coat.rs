@@ -66,7 +66,7 @@ impl Skin {
         let fine = noise(m / 5.0, self.seed + 1);
         let some = noise(m / 14.0, self.seed + 2);
         let ragged = p.w * 2.0 + some * 3.0;
-        let tawny = vec3(0.335, 0.232, 0.146).lerp(vec3(0.262, 0.222, 0.184), self.tint);
+        let tawny = vec3(0.315, 0.238, 0.168).lerp(vec3(0.262, 0.222, 0.184), self.tint);
         let white = WHITE * 1.18;
         // Grizzled: grey and umber tufts among the tawny ones.
         let tuft = self.tufts(m, 3.2, 11.0, 21);
@@ -77,7 +77,7 @@ impl Skin {
         let mut hair = 3.2 + 6.0 * smooth(-90.0, -240.0, m.y) + 14.0 * ruff;
 
         // Browner over the crown, greyer down the bridge.
-        blend(&mut c, vec3(0.235, 0.130, 0.066), smooth(178.0, 222.0, m.z + 2.0 * ragged) * 0.80);
+        blend(&mut c, vec3(0.215, 0.138, 0.084), smooth(186.0, 226.0, m.z + 2.0 * ragged) * 0.70);
         let bridge = smooth(46.0, 30.0, m.x + ragged) * smooth(-150.0, -110.0, m.y) * smooth(44.0, 60.0, m.z);
         blend(&mut c, vec3(0.262, 0.182, 0.122) * (1.0 + 0.3 * fine), bridge * (0.50 + 0.25 * some + 0.35 * tuft).clamp(0.1, 0.9));
         // Pale over the eyes and white under them.
@@ -111,7 +111,7 @@ impl Skin {
 
         // Everything that lies on it once, not quite the same on both sides.
         let side = p.q.x.signum() * smooth(3.0, 16.0, own.x);
-        let slant = own + side * 1.4 * vec3(0.0, noise(own / 17.0, self.seed + 13), noise(own / 17.0, self.seed + 14));
+        let slant = mask::before(mask::PUMA, own) + side * 1.4 * vec3(0.0, noise(own / 17.0, self.seed + 13), noise(own / 17.0, self.seed + 14));
         let [dark, light] = tones(&TONES, vec3(0.0, -96.0, 38.0), slant, 0.8 * p.w + 1.1 * noise(own / 3.0, self.seed + 12));
         blend(&mut c, vec3(0.610, 0.520, 0.430), light * (0.80 + 0.7 * tuft).clamp(0.2, 1.0));
         let ink = vec3(0.150, 0.100, 0.066).lerp(vec3(0.026, 0.020, 0.017), smooth(0.45, 0.85, dark));

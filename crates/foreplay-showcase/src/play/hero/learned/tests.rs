@@ -108,7 +108,7 @@ fn stutter(speed: f32) -> (f32, f32) {
 
 #[test]
 fn the_hero_moves_on_from_frame_to_frame_without_a_stutter() {
-    for (speed, limit) in [(1.4, 0.045), (5.0, 0.032), (7.4, 0.045)] {
+    for (speed, limit) in [(1.4, 0.018), (5.0, 0.032), (7.4, 0.045)] {
         let (most, mean) = stutter(speed);
         eprintln!("{speed} m/s: a knee's step changes by {:.1} mm, at most {:.1}", mean * 1000.0, most * 1000.0);
         assert!(most < limit, "a knee jerks by {most:.3} m at {speed} m/s");

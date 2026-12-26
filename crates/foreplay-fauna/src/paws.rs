@@ -212,6 +212,7 @@ impl Plan {
                         rb,
                         wide,
                         soft,
+                        flush: false,
                     });
                 }
             }
@@ -249,6 +250,7 @@ impl Plan {
                 rb: r * 0.8,
                 wide: 1.0,
                 soft,
+                flush: false,
             });
         };
         let (hole, r) = (v(s.nostril.0), s.nostril.1);
@@ -258,7 +260,7 @@ impl Plan {
                 vec3(hole.x.signum() * 0.85, -0.50, -0.7) * r
             } else if s.sight == AnimalEye::Hyena {
                 // It curls up round the wing of the nose.
-                vec3(hole.x.signum() * 1.0, 0.95, 0.10) * r
+                vec3(hole.x.signum() * 1.15, 1.10, 0.05) * r
             } else {
                 vec3(hole.x.signum() * 1.9, -0.1, -1.3) * r
             };
@@ -266,13 +268,13 @@ impl Plan {
             // A bear's runs out as wide as it begins.
             let open = match s.sight {
                 AnimalEye::Bear => 0.85,
-                AnimalEye::Hyena => 0.42,
+                AnimalEye::Hyena => 0.78,
                 _ => 0.55,
             };
             carve(hole, hole + slit, open * r, 0.4 * r);
             if s.sight == AnimalEye::Hyena {
-                let end = vec3(hole.x.signum() * 1.62, 1.80, -1.15) * r;
-                carve(hole + slit, hole + end, 0.34 * r, 0.3 * r);
+                let end = vec3(hole.x.signum() * 1.95, 2.30, -1.40) * r;
+                carve(hole + slit, hole + end, 0.50 * r, 0.3 * r);
             }
         }
         // The cleft from the nose down to the lip.
@@ -287,7 +289,7 @@ impl Plan {
             // On a fox it is a mere crease in the white.
             let fine = match s.name {
                 "red fox" => 0.09,
-                "spotted hyena" => 0.14,
+                "spotted hyena" => 0.25,
                 _ => 0.26,
             };
             carve(w[0], w[1], fine * r, 0.3 * r);
@@ -349,6 +351,7 @@ impl Plan {
                     rb,
                     wide,
                     soft,
+                    flush: false,
                 });
             }
         }
@@ -404,6 +407,7 @@ impl Plan {
                                 rb,
                                 wide: FOLD,
                                 soft: soft * ra.min(rb) / r,
+                                flush: false,
                             });
                         }
                     }
@@ -450,6 +454,8 @@ impl Plan {
         };
         plan.pads();
         plan.sockets();
+        plan.flush();
+        plan.run_on();
         plan.scale(s.size * (0.95 + 0.10 * dice(seed, 3)));
         plan
     }
@@ -530,7 +536,7 @@ impl Plan {
         let (foot, mm) = (self.legs[leg].foot, self.paw_mm(leg));
         let b = self.bones[foot];
         let mut put = |a: Vec3, b: Vec3, ra: f32, rb: f32, wide: f32, soft: f32| {
-            self.flesh.push(Flesh { bone: foot, a, b, ra: ra * mm, rb: rb * mm, wide, soft: soft * mm });
+            self.flesh.push(Flesh { bone: foot, a, b, ra: ra * mm, rb: rb * mm, wide, soft: soft * mm, flush: false });
         };
         let knuckle = b.head;
         // From the long bones over the knuckles, with the skin between the toes.
@@ -545,7 +551,7 @@ impl Plan {
         for ([a, b, c], r) in self.digits(leg) {
             let r = r / mm;
             let mut put = |a: Vec3, b: Vec3, ra: f32, rb: f32, soft: f32| {
-                self.flesh.push(Flesh { bone: foot, a, b, ra: ra * mm, rb: rb * mm, wide: 1.0, soft: soft * mm });
+                self.flesh.push(Flesh { bone: foot, a, b, ra: ra * mm, rb: rb * mm, wide: 1.0, soft: soft * mm, flush: false });
             };
             put(a, b, 0.78 * r, 0.88 * r, 4.0);
             put(b, c, 0.88 * r, 0.93 * r, 2.5);
@@ -588,6 +594,7 @@ impl Plan {
                         rb,
                         wide: 1.0,
                         soft: r * if paw.claw > 0.0 { 0.35 } else { 0.8 },
+                        flush: false,
                     });
                 }
             }
@@ -603,6 +610,7 @@ impl Plan {
                     rb: r * 1.02,
                     wide: 0.40 * paw.wide / r,
                     soft: r * 0.9,
+                    flush: false,
                 });
             }
             // The palm, then the sole behind it where the animal stands on it.
@@ -617,6 +625,7 @@ impl Plan {
                 rb: r,
                 wide: (paw.wide * 0.46 / r).max(1.0),
                 soft: r * 0.6,
+                flush: false,
             };
             self.flesh.push(ball);
             if l.sole {
@@ -630,6 +639,7 @@ impl Plan {
                     rb: r * 1.1,
                     wide: 1.15,
                     soft: r,
+                    flush: false,
                 });
             }
         }
@@ -652,10 +662,14 @@ impl Plan {
                     root + ahead * long * (1.35 * t).sin() * 0.95
                         - Vec3::Y * low.min(long * 0.8) * t.powf(1.8)
                 };
-                let id = self.legs[leg].foot;
-                Self::spike(body, id, (0.30 * r).max(0.10 * long), fine, 0.40, at, |t| {
+                let first = body.vertices.len();
+                Self::spike(body, self.legs[leg].foot, (0.30 * r).max(0.10 * long), fine, 0.40, at, |t| {
                     self.skin.claw().lerp(self.skin.claw() * 2.6, t * t)
                 });
+                let goes = self.claw_goes(leg, tip);
+                for v in &mut body.vertices[first..] {
+                    (v.bones, v.weights) = goes;
+                }
             }
         }
         let (root, long) = self.whiskers;

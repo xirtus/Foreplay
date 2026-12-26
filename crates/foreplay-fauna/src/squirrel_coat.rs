@@ -117,7 +117,7 @@ impl Skin {
             );
             blend(&mut c, WHITE, inside * smooth(12.0, 24.0, at.y) * 0.85);
             grizzle = (1.0 - 0.85 * low) * (1.0 - inside) * if hind { 1.0 } else { 0.5 };
-            hair = 7.5 - 5.6 * smooth(34.0, 11.0, at.y);
+            hair = 11.0 - 9.0 * smooth(38.0, 11.0, at.y);
             // Bare dark skin under hands and feet, thin hair on the fingers.
             if at.y < 5.0 && n.y < -0.5 {
                 return Spot {
@@ -146,7 +146,7 @@ impl Skin {
                 under.max(breast * smooth(18.0, 11.0, at.x.abs())),
             );
             grizzle = (1.0 - under) * (1.0 - stripe) * (1.0 - breast);
-            hair -= 1.5 * smooth(20.0, 38.0, at.z);
+            hair = 12.5 - 3.0 * smooth(20.0, 38.0, at.z);
         }
         blend(&mut c, ochre, pale * 0.55 * grizzle);
         blend(&mut c, BLACK, dark * 0.55 * grizzle);

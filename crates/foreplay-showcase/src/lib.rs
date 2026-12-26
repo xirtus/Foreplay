@@ -7,6 +7,7 @@
 
 pub mod cascade;
 pub mod cave;
+mod cull;
 pub mod cliff;
 pub mod falls_fx;
 pub mod gpu_skin;
@@ -48,6 +49,7 @@ pub mod sea_door;
 pub mod sea_life;
 pub mod sea_plants;
 pub mod settings;
+pub mod show;
 pub mod wild;
 pub mod views;
 pub mod water_rt;

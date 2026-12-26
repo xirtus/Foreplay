@@ -28,6 +28,8 @@ pub enum Stuff {
     Silk,
     /// Heavy cloth with rows of tape sewn across it, to hang pouches from.
     Webbing,
+    /// Twill of a number on a team's shirt.
+    Numeral,
 }
 
 /// A piece of trim. Same layout as [`Sewn`].

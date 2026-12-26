@@ -13,6 +13,7 @@ use std::hash::{DefaultHasher, Hasher};
 
 use bevy_math::Vec3;
 use foreplay_anatomy::pose::{Affine, PoseSpec, affine_point, bone_index};
+use foreplay_drape::Lower;
 use foreplay_drape::trim::{Piece, Stuff, normals};
 
 use crate::closet::{Garment, under_hems};
@@ -26,7 +27,7 @@ use crate::tailored::{Finished, Outfit};
 use crate::wardrobe::Dressed;
 
 /// Another number whenever clothes made by older code should be made again.
-const MADE: u32 = 8;
+const MADE: u32 = 11;
 
 /// How far skin gives way `hem` metres in from the edge of a cloth: a little at once, so that the
 /// edge is not lost in it, and most where a bent knee stretches the cloth.
@@ -142,15 +143,7 @@ fn ground(g: &Garment) -> Vec3 {
 
 /// The dye of each point of a garment, with its print.
 fn dyes(g: &Garment, d: &Dressed, which: usize, edge: f32) -> Vec<[f32; 3]> {
-    let w = &d.worn[which];
-    let ground = ground(g);
-    let mut out = vec![ground.to_array(); w.sewn.at.len()];
-    for (t, q) in w.sewn.tris.iter().zip(&w.sewn.flat) {
-        for (i, p) in t.iter().zip(q) {
-            out[*i as usize] = g.print.dye(*p, ground, edge).to_array();
-        }
-    }
-    out
+    g.dyes(&d.worn[which].sewn, ground(g), edge).into_iter().map(|c| c.to_array()).collect()
 }
 
 fn trim_dye(stuff: Stuff, dye: Vec3) -> (Vec3, bool) {
@@ -158,7 +151,7 @@ fn trim_dye(stuff: Stuff, dye: Vec3) -> (Vec3, bool) {
         Stuff::Metal | Stuff::Zip => (Vec3::splat(0.40), true),
         Stuff::Button => (dye * 0.5 + 0.03, true),
         Stuff::Leather => (Vec3::new(0.035, 0.018, 0.010), true),
-        Stuff::Cloth | Stuff::Rib | Stuff::Strap | Stuff::Silk | Stuff::Webbing => (dye * 0.92, false),
+        Stuff::Cloth | Stuff::Rib | Stuff::Strap | Stuff::Silk | Stuff::Webbing | Stuff::Numeral => (dye * 0.92, false),
     }
 }
 
@@ -170,9 +163,13 @@ impl Attire {
     /// # Errors
     /// As [`Person::pose`].
     pub fn new(person: &Person, outfit: &Outfit, edge: f32, finer: bool, wanted: &dyn Fn() -> bool) -> Result<Option<Self>, PersonError> {
-        let stands = Motion::Idle.pose(&person.anatomy, 0.0);
         let layers = outfit.layers(person.recipe.sex > 0.5);
         let sewn: Vec<Garment> = layers.iter().filter_map(|l| if let Finished::Sewn(g) = l { Some(*g) } else { None }).collect();
+        let mut stands = Motion::Idle.pose(&person.anatomy, 0.0);
+        // A hand that comes down would catch in pants as wide as those of hockey.
+        if sewn.iter().any(|g| matches!(g.design.lower, Lower::Legs { ease, .. } if ease > 0.2)) {
+            stands = Dressed::towards(&stands, 0.5);
+        }
         let shoes = layers.iter().find_map(|l| if let Finished::Shoes(s) = l { Some(*s) } else { None });
         let high = shoes.map_or(0.0, |s| s.shoe.collar[0]);
         let Some(mut d) = Hanger::default().hang(person, &stands, &sewn, high, edge, &mut |_| wanted())? else { return Ok(None) };
@@ -188,7 +185,7 @@ impl Attire {
             let trims = g.finish(&d, i);
             let mut c = Dyed::new(dyes(g, &d, i, edge), shines(g.cloth), ready.cloths[i].parts[0].tris.clone());
             for t in &trims {
-                let (colour, shiny) = trim_dye(t.stuff, own);
+                let (colour, shiny) = if t.stuff == Stuff::Numeral { (g.colour2().into(), false) } else { trim_dye(t.stuff, own) };
                 c.add(t.at.len(), colour, &t.tris, shiny);
             }
             ready.sew_on(i, &trims);

@@ -5,6 +5,7 @@ use crate::trace::{Corner, Lens, Matter, Scene, Tri};
 use crate::{save, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use crate::beast::{self, Beast};
+use crate::moving::{Film, Rip};
 use crate::{bugs, trench};
 use crate::trace::Rng;
 
@@ -38,6 +39,11 @@ fn kind(stuff: Stuff) -> u16 {
         Stuff::Colon => COLON,
         Stuff::Veil => VEIL,
     }
+}
+
+/// Whether this gives when something pulls at the skin.
+pub fn tears(kind: u16) -> bool {
+    matches!(kind, MEAT | FAT | HIDE | beast::HIDE | beast::HAIR)
 }
 
 /// Noise in space, about -1 to 1.
@@ -243,14 +249,17 @@ fn first_meal(plan: &Plan, up: f32, cell: f32) -> Opening {
 
 /// A puma opens a deer just behind the ribs, shears some of them off, and
 /// eats liver, lungs and heart first (Mountain Lion Foundation).
-fn behind_the_ribs(up: f32, cell: f32) -> Opening {
+fn behind_the_ribs(plan: &Plan, up: f32, cell: f32) -> Opening {
+    let loin = plan.bones[bone::LOIN].head;
+    // Beside the edge of the opening, on top.
+    let out = vec3(up * 0.36 * plan.hip, loin.y - 0.66 * plan.hip, loin.z + 0.10);
     Opening {
         bites: vec![
             Bite { at: Place::Trunk([13.6, up * 1.0, 0.45]), half: [0.25, 0.24, 0.19], deep: 0.14 },
             Bite { at: Place::Trunk([11.0, up * 1.0, 0.44]), half: [0.22, 0.22, 0.16], deep: 0.14 },
         ],
         gone: vec!["liver", "heart", "spleen"],
-        dragged: vec![],
+        dragged: vec![("small intestine", 0.35, out), ("small intestine", 0.55, out + vec3(0.02, -0.08, -0.08))],
         down: Vec3::NEG_Y,
         scraps: 0.008,
         ribs: 0.0,
@@ -375,7 +384,8 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
     let front = view == "trench";
     let ground: Land = if front { trench::ground } else { beast::ground };
     let t0 = std::time::Instant::now();
-    let b = down(&plan, vec3(-1.0, 0.0, 0.3), ground);
+    // The deer lies on its left side, so that its guts, not the rumen, are on top.
+    let b = down(&plan, vec3(if view == "puma" { 1.0 } else { -1.0 }, 0.0, 0.3), ground);
     let up = b.upper().unwrap_or(1.0);
     println!("fallen {:.2}, side up {up}, {:.1} s", b.fallen(), t0.elapsed().as_secs_f32());
     let mut pose = b.pose();
@@ -387,7 +397,7 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
     let cell = std::env::var("CELL").map_or(0.006, |s| s.parse().expect("metres"));
     let mut how = match view {
         "trench" => in_the_mud(up, cell),
-        "puma" => behind_the_ribs(up, cell),
+        "puma" => behind_the_ribs(&plan, up, cell),
         "last" => last_of_it(up, cell),
         _ => first_meal(&plan, up, cell),
     };
@@ -541,7 +551,19 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
         let deep = v.dot(ahead);
         deep > 0.0 && (v - ahead * deep).length() < 0.5 * lens.view * deep * 1.15 * (1.0 + (size.0 as f32 / size.1 as f32).powi(2)).sqrt()
     };
-    if let Some((cat, a)) = &torn_by {
+    let mut film = None;
+    if view == "clip" {
+        let near = b.on(Part::Flank, up);
+        let now = c.hide.posed(&pose);
+        let good = |i: usize| {
+            let v = now[i].0 - near;
+            v.dot(back) - 2.5 * (v.dot(ahead) - 0.02).abs()
+        };
+        let i = edges(&c.hide.indices).into_iter().filter(|&i| now[i].0.distance(near) < 0.4).max_by(|&a, &b| good(a).total_cmp(&good(b))).expect("an opening has an edge");
+        let hairs: usize = std::env::var("CATHAIRS").map_or(600_000, |s| s.parse().expect("a number"));
+        let other = b.on(Part::Rump, up) + out_way * 0.10 - ahead * 0.05;
+        film = Some(Film::new(&mut all, Rip { held: now[i].0, back }, (other, back * 0.25 - ahead * 0.9), hairs, &mut rng));
+    } else if let Some((cat, a)) = &torn_by {
         let hairs: usize = std::env::var("CATHAIRS").map_or(600_000, |s| s.parse().expect("a number"));
         dressed(cat, a, eye, true, hairs, &mut all, &mut rng);
     } else if let Ok(cats) = std::env::var("CATS") {
@@ -669,6 +691,9 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
         let back = |_: Vec3| trench::FOG * 0.80;
         let scene = Scene::new(all, &m, &sky, &back, (vec3(-0.3, 0.9, 0.35), vec3(0.62, 0.60, 0.56) * PI * 0.6, 0.35));
         save(out, &scene.picture(&lens, size, rays), size.0, 3.1);
+    } else if let Some(film) = film {
+        let scene = lit(all, &m, (out_way, ahead));
+        film.shoot(scene, (&lens, size, rays), 0.62, out);
     } else {
         save_scene(all, &m, if view == "puma" { 0.88 } else { 0.62 }, (&lens, size, rays), (out_way, ahead), out);
     }
@@ -708,9 +733,16 @@ fn dressed(cat: &Plan, a: &Walker, eye: Vec3, bloody: bool, hairs: usize, all: &
     let body = cat.grow_traced(0.005);
     let mut skin = Beast::coated(cat, &body, &pose, hairs, rng).0;
     skin.retain(|t| t.kind != beast::HAIR || t.c[0].n.dot((eye - t.c[0].p).normalize()) > -0.30);
-    // Blood on its muzzle, chin and paws.
+    if bloody {
+        bloodied(&mut skin, a);
+    }
+    all.extend(skin);
+}
+
+/// Blood on muzzle, chin and paws of a cat that stands like this.
+pub fn bloodied(skin: &mut [Tri], a: &Walker) {
     let (mouth, paws) = (a.bite_at(), a.hooves());
-    for c in skin.iter_mut().filter(|t| bloody && matches!(t.kind, beast::HIDE | beast::HAIR)).flat_map(|t| &mut t.c) {
+    for c in skin.iter_mut().filter(|t| matches!(t.kind, beast::HIDE | beast::HAIR)).flat_map(|t| &mut t.c) {
         let d = c.p.distance(mouth);
         let paw = paws[..2].iter().map(|q| c.p.distance(*q)).fold(1.0, f32::min);
         if d > 0.32 && paw > 0.2 {
@@ -721,24 +753,28 @@ fn dressed(cat: &Plan, a: &Walker, eye: Vec3, bloody: bool, hairs: usize, all: &
         let wet = (0.95 * smooth(0.12, 0.05, d + ragged)).max(0.75 * smooth(0.13, 0.09, d + 1.2 * ragged)).max(0.7 * smooth(0.12, 0.05, paw + ragged));
         c.colour = c.colour.lerp(c.colour * vec3(0.30, 0.036, 0.026) + vec3(0.008, 0.0005, 0.0004), wet);
     }
-    all.extend(skin);
 }
 
 type Look<'a> = &'a (dyn Fn(u16, &Corner, bool, f32) -> Option<Matter> + Sync);
 
+fn blue(d: Vec3) -> Vec3 {
+    vec3(0.45, 0.60, 0.86).lerp(vec3(0.86, 0.84, 0.80), (1.0 - d.y.max(0.0)).powi(4)) * 0.85
+}
+
 /// Late sun on the savanna.
-fn save_scene(all: Vec<Tri>, m: Look, light: f32, (lens, size, rays): (&Lens, (usize, usize), usize), (out_way, ahead): (Vec3, Vec3), out: &str) {
-    let sky = |d: Vec3| vec3(0.45, 0.60, 0.86).lerp(vec3(0.86, 0.84, 0.80), (1.0 - d.y.max(0.0)).powi(4)) * 0.85;
-    let back = |d: Vec3| sky(d);
+fn lit<'a>(all: Vec<Tri>, m: Look<'a>, (out_way, ahead): (Vec3, Vec3)) -> Scene<'a> {
     let sun = out_way * 0.35 + ahead * 0.75 + Vec3::Y * 0.7;
-    let scene = Scene::new(all, &m, &sky, &back, (sun, vec3(3.6, 3.1, 2.4) * PI * 0.6, 0.012));
-    save(out, &scene.picture(lens, size, rays), size.0, light);
+    Scene::new(all, m, &blue, &blue, (sun, vec3(3.6, 3.1, 2.4) * PI * 0.6, 0.012))
+}
+
+fn save_scene(all: Vec<Tri>, m: Look, light: f32, (lens, size, rays): (&Lens, (usize, usize), usize), ways: (Vec3, Vec3), out: &str) {
+    save(out, &lit(all, m, ways).picture(lens, size, rays), size.0, light);
 }
 
 pub fn draw(out: &str, what: &str, size: (usize, usize), rays: usize) {
     let mut words = what.split('-');
     let view = words.next().unwrap_or("bones");
-    if matches!(view, "meal" | "last" | "trench" | "puma") {
+    if matches!(view, "meal" | "clip" | "last" | "trench" | "puma") {
         return opened(view, words.next(), size, rays, out);
     }
     if view == "ditch" {

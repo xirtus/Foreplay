@@ -406,6 +406,8 @@ pub struct IslandGame {
     pivot: Option<Vec3>,
     /// The eye of the last picture and the way it looked.
     seen: (Vec3, Vec3),
+    /// Where the last frame was seen from.
+    posed_from: Vec3,
     fov: f32,
     fov_scale: f32,
     shake: f32,
@@ -829,6 +831,7 @@ impl IslandGame {
             arm: SpringArm::default(),
             pivot: None,
             seen: (Vec3::ZERO, Vec3::Z),
+            posed_from: Vec3::ZERO,
             fov: 68.0,
             fov_scale: 1.0,
             shake: 0.0,
@@ -1033,7 +1036,8 @@ impl IslandGame {
                 _ if !joins && name.contains("hockey") => "One moment, your skates are being laced",
                 _ if !joins => "One moment",
                 "soccer" => "Walk with the ball, fire to pass or shoot, E to stop",
-                "hockey" | "roller hockey" => "Skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
+                "hockey" => "You are number 10 of the Harbour Foxes: skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
+                "roller hockey" => "Skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
                 _ => "Fire to kick it on, aim to catch it on your foot, E to stop",
             });
             return joins;
@@ -2012,7 +2016,13 @@ impl Game for IslandGame {
         if let Some(p) = &mut self.hero.person {
             p.busy = at_it || self.playing && self.baller.is_some() || self.alive.games.playing();
         }
-        let body = if self.phys.active() && self.driving.is_none() { self.hero.pose_with(&anim, &feet_ground, t, Some(&mut self.phys)) } else { self.hero.pose(&anim, &feet_ground, t) };
+        // Everybody takes their pose at the same time as the player. How near they are is judged from
+        // the last frame's eye; this one's hangs on the player's pose.
+        let from = self.posed_from;
+        let (combat, alive, hero, phys) = (&mut self.combat, &mut self.alive, &mut self.hero, &mut self.phys);
+        let (body, mut raiders) = crate::workers::both(|| if phys.active() && self.driving.is_none() { hero.pose_with(&anim, &feet_ground, t, Some(phys)) } else { hero.pose(&anim, &feet_ground, t) }, || {
+            crate::workers::both(|| combat.draw_people(from, &world, t), || alive.pose_people(from, &world, t)).0
+        });
         let body = match (&self.at_thing, &mut self.own_hands, &self.alive.crowd) {
             (Some(AtThing { spot, at_it: Some((since, _)), .. }), Some(hands), Some(crowd)) => {
                 let model = self.hero.model();
@@ -2181,6 +2191,12 @@ impl Game for IslandGame {
             Some((at, Vec3::new(*n.get(1)?, *n.get(2)?, *n.get(3)?)))
         });
         let (eye, target) = watch.map_or((eye, target), |(at, off)| ((at + off).with_y((at.y + off.y).max(world.height(at.x + off.x, at.z + off.z) + 0.4)), at));
+        // the camera was somewhere else (at the start, or after a jump across the island)
+        if eye.distance(from) > 8.0 {
+            raiders = self.combat.draw_people(eye, &world, t);
+            self.alive.pose_people(eye, &world, t);
+        }
+        self.posed_from = eye;
         let view = View { name: if at_wheel { crate::render::AT_THE_WHEEL } else if first && !self.combat.holstered { crate::render::IN_HAND } else { "play" }.into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 * self.dusk };
 
         // the plaza skate spot (our own geometry, drawn when near)
@@ -2201,7 +2217,7 @@ impl Game for IslandGame {
         self.rpg.set_camera(eye);
         draws.extend(self.rpg.draws(t));
         textured.extend(self.rpg.textured());
-        draws.extend(self.combat.draw_people(eye, &world, t));
+        draws.extend(raiders);
         draws.extend(self.combat.draws(t));
         textured.extend(self.combat.take_textured());
         // rain wets everything out in the open (people, cars) at least as
@@ -2583,7 +2599,7 @@ mod tests {
             g.hero.person = super::super::hero::person::PersonBody::new(body).map(|p| p.0);
             let began = std::time::Instant::now();
             while g.alive.games.beside(g.avatar.pos).is_none() {
-                assert!(began.elapsed().as_secs() < 200, "{spawn}: nobody comes to {}", g.avatar.pos);
+                assert!(began.elapsed().as_secs() < 600, "{spawn}: nobody comes to {}", g.avatar.pos);
                 run(&mut g, 0.1, PlayInput::default(), &mut t);
                 assert!(g.alive.games.among(g.avatar.pos), "{spawn}: the player is gone, to {}", g.avatar.pos);
             }

@@ -54,36 +54,35 @@ impl Moguls {
     /// Skiing them: hips down the fall line `home` (from [`Self::line`]), skis from side to side, one turn
     /// a row, at about `fast` m/s. `early` turns before the bump (radians of the beat). Whoever gets too
     /// fast for that keeps the skis across the hill until they have it back.
+    ///
+    /// The numbers were searched for in some five thousand runs: one turn a row, the wished speed, knees that
+    /// take the bumps, and legs that lean into a turn before the skis come round, as they do on film. There they
+    /// are a third of a turn ahead, here a sixth.
     #[must_use]
     pub fn ride(&self, s: &Skier, home: f32, fast: f32, early: f32) -> Wish {
         let half = 0.5 * self.wide;
-        let back =
-            -1.5 * s.velocity.x.atan2(s.velocity.z) - 0.25 * (s.at.x - home).clamp(-2.0, 2.0);
-        let odd = if ((home / half).floor() as i32).rem_euclid(2) == 0 {
-            0.0
-        } else {
-            std::f32::consts::PI
-        };
-        let beat = (std::f32::consts::PI * s.at.z / self.long + early + odd).sin();
+        let odd = if ((home / half).floor() as i32).rem_euclid(2) == 0 { 0.0 } else { std::f32::consts::PI };
+        let beat = std::f32::consts::PI * s.at.z / self.long + early + odd - 0.95;
         let over = s.speed() - fast;
-        if over > 2.5 {
+        if over > 4.0 {
             let away = home - s.at.x;
             let side = if away.abs() > 1.0 {
                 away.signum()
             } else if s.yaw.abs() > 0.1 {
                 s.yaw.signum()
             } else {
-                beat.signum()
+                beat.sin().signum()
             };
-            return Wish {
-                turn: side,
-                brake: 1.0,
-                ..Wish::default()
-            };
+            return Wish { turn: side, brake: 1.0, ..Wish::default() };
         }
+        // Quickly from one side to the other, and a while on each.
+        let sways = |x: f32| (1.98 * x.sin()).tanh() / 1.98_f32.tanh();
+        let back = -0.62 * s.velocity.x.atan2(s.velocity.z) - 0.14 * (s.at.x - home).clamp(-2.0, 2.0);
         Wish {
-            turn: beat + back,
-            brake: (over * 0.3).clamp(0.0, 1.0),
+            turn: 1.485 * sways(beat) + back,
+            brake: 0.68,
+            // The further across, the more they scrape: that is what holds their speed.
+            skid: Some((0.746 + 0.287 * over).clamp(0.1, 1.25) * sways(beat - 0.19)),
             ..Wish::default()
         }
     }
@@ -148,14 +147,20 @@ pub struct Kicker {
     /// Radius of the arc, metres.
     pub radius: f32,
     pub wide: f32,
+    /// Where the landing is dug up to be soft, metres behind the lip: from, to. As light as it has to be for
+    /// legs to bend as long as on film, a quarter of a second.
+    pub chops: [f32; 2],
 }
+
+/// Dug up snow of a landing, kg/m3.
+const CHOPPED: f32 = 130.0;
 
 impl Kicker {
     /// One that friends dig in the mountains, about three metres high. On a slope of 28 degrees and with 8 m/s
     /// at its lip it gives the 1.6 s in the air of the filmed backflips; its shape was chosen for that.
     #[must_use]
     pub fn booter(x: f32, z: f32) -> Self {
-        Self { lip: [x, z], up: 0.37, radius: 8.0, wide: 3.4 }
+        Self { lip: [x, z], up: 0.37, radius: 8.0, wide: 3.4, chops: [4.0, 24.0] }
     }
 
     /// How much snow it is at a place on a slope that falls so much a metre.
@@ -202,6 +207,9 @@ impl Land for Slope {
             let high = k.high(self.fall, x, z);
             c.bed += high;
             c.rho += (480.0 - c.rho).max(0.0) * (high / 0.05).min(1.0);
+            let past = z - k.lip[1];
+            let in_it = (past - k.chops[0]).min(k.chops[1] - past).min(1.2 * k.wide - (x - k.lip[0]).abs());
+            c.rho += (CHOPPED - c.rho).min(0.0) * in_it.clamp(0.0, 1.0);
         }
         if let Some([edge, high]) = self.cliff {
             let edge = Self::brink(edge, x);
@@ -212,7 +220,8 @@ impl Land for Slope {
             // Snow lies up to the edge and does not hold on the face.
             let lies = ((far - 0.5).abs() / 0.5 - 1.0).clamp(0.0, 0.25) * 4.0;
             let depth = (self.depth * lies).max(0.0005);
-            c.bed += self.depth - depth;
+            // It ends there as a bank, higher than skis sink, and not flush with the rock.
+            c.bed += (self.depth - depth - 0.8 * (1.0 - lies)).max(0.0);
             c.depth = depth;
             // The wind drops more at the foot.
             let foot = (-((z - edge - 5.0) / 3.5).powi(2)).exp() * (far - 1.0).clamp(0.0, 1.0);

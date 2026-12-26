@@ -47,6 +47,15 @@ pub fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
     }
 }
 
+/// `f` of every item, which it may change, with its place, in order; each item is worth handing over.
+pub fn each_mut<T: Send, R: Send>(items: &mut [T], f: impl Fn(usize, &mut T) -> R + Sync) -> Vec<R> {
+    use rayon::prelude::*;
+    match pool() {
+        Some(p) if items.len() > 1 => p.install(|| items.par_iter_mut().with_max_len(1).enumerate().map(|(i, x)| f(i, x)).collect()),
+        _ => items.iter_mut().enumerate().map(|(i, x)| f(i, x)).collect(),
+    }
+}
+
 /// Writes `make(i)` to each place `i` of `out`, on the shared threads where there are any.
 pub fn fill<T: Send>(out: &mut [T], make: impl Fn(usize, &mut T) + Sync) {
     /// Enough of them to be worth handing over.
@@ -72,6 +81,13 @@ pub fn list<T: Send + Clone + Default>(n: usize, make: impl Fn(usize) -> T + Syn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everybody_is_changed_in_their_place() {
+        let mut all = [1, 2, 3, 4, 5];
+        assert_eq!(each_mut(&mut all, |i, x| { *x *= 2; i as i32 + *x }), [2, 5, 8, 11, 14]);
+        assert_eq!(all, [2, 4, 6, 8, 10]);
+    }
 
     #[test]
     fn a_list_is_the_same_as_one_made_in_order() {

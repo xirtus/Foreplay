@@ -8,7 +8,7 @@
 use crate::coat::{Skin, Spot, noise, smooth};
 use crate::fox_coat::{along, stroke};
 use crate::muscle::surface;
-use crate::paws::{On, Skull};
+use crate::paws::{On, Row, Skull};
 use crate::plan::{Flesh, Plan, bone, bone::*, dice, mirror};
 use crate::wild_coat::{Place, Wild, blend};
 use On::{Mid, Side};
@@ -235,9 +235,12 @@ impl Plan {
                 rb,
                 wide,
                 soft,
+                flush: false,
             });
         }
-        for (on, a, b, ra, rb, wide, soft) in SKULL.head() {
+        // Only a bull has the stumps on which antlers grow.
+        let rows: Vec<Row> = SKULL.rows.iter().copied().filter(|r| bull || r.2[2] < 200.0).collect();
+        for (on, a, b, ra, rb, wide, soft) in SKULL.place(&rows) {
             let both = matches!(on, Side(_));
             for side in 0..=usize::from(both) {
                 let at = |p| if side == 0 { v(p) } else { mirror(v(p)) };
@@ -249,6 +252,7 @@ impl Plan {
                     rb,
                     wide,
                     soft,
+                    flush: false,
                 });
             }
         }
@@ -277,13 +281,16 @@ impl Plan {
         plan.sockets();
         plan.antlers = if bull { antlers(seed) } else { Vec::new() };
         plan.mouth = v(SKULL.at([0.0, -30.0, -28.0]));
-        plan.mass = if bull { 330.0 } else { 240.0 };
+        // A cow of 240 kg: she is drawn at the bull's size, and scaled below.
+        plan.mass = 330.0;
         plan.ear = [0.225, 2.55];
         plan.flag = 0.6;
         plan.graze = [1.52, 0.80, -1.25];
         // A short neck on long legs: it spreads the forelegs and leans down.
         plan.bow = 1.8;
         plan.skin = Skin::wild(seed, Wild::Elk { bull });
+        plan.undress(0.024);
+        plan.flush();
         plan.scale(if bull { 1.0 } else { 0.90 } * (0.95 + 0.10 * dice(seed, 3)));
         plan
     }
@@ -310,6 +317,7 @@ impl Plan {
                     rb: r * k * 0.7,
                     wide: 1.0,
                     soft: 0.6 * r * k,
+                    flush: false,
                 });
             }
         };

@@ -222,7 +222,7 @@ impl Skin {
             hair = (30.0 + 20.0 * smooth(0.16, 0.42, q.y) - 3.0 * smooth(0.10, 0.06, q.y)) * mm;
             // Close on the top of the paw, longer again around the toes, as on a
             // snowshoe: else it stands over the knuckles like a hump.
-            hair -= mm * (20.0 * smooth(0.062, 0.046, q.y) - 7.0 * smooth(0.028, 0.014, q.y));
+            hair -= mm * (12.0 * smooth(0.170, 0.050, q.y) + 8.0 * smooth(0.060, 0.040, q.y) - 7.0 * smooth(0.028, 0.014, q.y));
             // Short over the front of the hock, or it would hang there like a cuff.
             hair -= 15.0 * mm * smooth(0.135, 0.165, q.y) * smooth(0.300, 0.215, q.y) * smooth(-0.305, -0.275, q.z) * smooth(0.0, -0.05, q.z);
             // Long behind the knee and down to the hock.

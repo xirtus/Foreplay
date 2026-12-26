@@ -27,6 +27,7 @@ impl Bones<'_> {
             rb,
             wide,
             soft: 0.006 * self.plan.hip,
+            flush: false,
         });
     }
 

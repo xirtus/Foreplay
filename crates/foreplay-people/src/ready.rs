@@ -32,8 +32,8 @@ use crate::person::{Person, PersonError};
 use crate::wardrobe::Dressed;
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_anatomy::pose::{Affine, PoseSpec};
-use foreplay_drape::trim::{Piece, normals};
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use foreplay_drape::trim::{Piece, Stuff, normals};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 /// Metres between knots.
 const KNOTS: f32 = 0.032;
@@ -169,6 +169,9 @@ pub struct ReadyCloth {
     pub holds: Vec<([u16; 4], [f32; 4])>,
     /// The garment itself, then its trims.
     pub parts: Vec<Part>,
+    /// Drawn points of a number sewn flat on the garment: which, the corners of the triangle it
+    /// lies on, their shares, and how far over it.
+    flat: Vec<([u32; 4], [f32; 4])>,
     at: Vec<Vec3>,
     speed: Vec<Vec3>,
     goal: Vec<Vec3>,
@@ -332,6 +335,12 @@ impl Ready {
         for t in trims {
             let from = c.rest.len() as u32;
             for (p, n) in t.at.iter().zip(normals(&t.at, &t.tris)) {
+                if t.stuff == Stuff::Numeral {
+                    let on = c.parts[0].tris.iter().map(|t| (t, within(*p, t.map(|i| c.rest[i as usize])))).min_by(|a, b| a.1.1.total_cmp(&b.1.1));
+                    if let Some((t, (w, _))) = on {
+                        c.flat.push(([c.rest.len() as u32, t[0], t[1], t[2]], [w.x, w.y, w.z, 0.0035]));
+                    }
+                }
                 let hold = nearest(&c.rest[..own], *p, |_| true).map_or(([0; 4], [1.0, 0.0, 0.0, 0.0]), |x| c.holds[x.1 as usize]);
                 c.rest.push(*p);
                 c.rest_normals.push(n);
@@ -473,6 +482,47 @@ impl Ready {
     }
 }
 
+/// The shares of the corners of `t` in the point of it that is nearest to `p`, about, and how far
+/// that is, squared.
+fn within(p: Vec3, [a, b, c]: [Vec3; 3]) -> (Vec3, f32) {
+    let (u, v, d) = (b - a, c - a, p - a);
+    let (uu, uv, vv, du, dv) = (u.dot(u), u.dot(v), v.dot(v), d.dot(u), d.dot(v));
+    let all = (uu * vv - uv * uv).max(1e-14);
+    let (s, t) = ((du * vv - dv * uv) / all, (dv * uu - du * uv) / all);
+    let w = Vec3::new(1.0 - s - t, s, t).max(Vec3::ZERO);
+    let w = w / w.element_sum();
+    (w, (a * w.x + b * w.y + c * w.z).distance_squared(p))
+}
+
+/// How many edges a cloth has that go round a waist, a leg or an arm.
+fn openings(at: &[Vec3], tris: &[[u32; 3]]) -> usize {
+    let mut open = HashSet::new();
+    for t in tris {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            if !open.remove(&[b, a]) {
+                open.insert([a, b]);
+            }
+        }
+    }
+    // In order, so that it counts the same every time.
+    let mut open: Vec<[u32; 2]> = open.into_iter().collect();
+    open.sort_unstable();
+    let next: BTreeMap<u32, u32> = open.iter().map(|e| (e[0], e[1])).collect();
+    let mut seen = HashSet::new();
+    let mut n = 0;
+    for from in next.keys() {
+        let (mut i, mut long) = (*from, 0.0);
+        while seen.insert(i) {
+            let Some(j) = next.get(&i) else { break };
+            long += at[i as usize].distance(at[*j as usize]);
+            i = *j;
+        }
+        n += usize::from(long > 0.20);
+    }
+    n
+}
+
 impl ReadyCloth {
     fn new(person: &Person, mats: &[Affine], body: &[Vec3], worn: &Ready, at: &[Vec3], tris: &[[u32; 3]], hem: &[f32]) -> Self {
         let fine = Surface::new(at.len(), tris);
@@ -577,7 +627,9 @@ impl ReadyCloth {
         // Halfway down to its hem that is one tube, and trousers are two, however the wearer stands.
         let legs = tubes(&net.near, &fitted, half);
         let all: usize = legs.iter().map(Vec::len).sum();
-        let skirt = legs.iter().filter(|l| l.len() * 10 > all).count() == 1;
+        // The seam between the legs of wide shorts hangs lower than that, but they have three hems.
+        let trousers = fitted.iter().all(|p| p.y < crotch + 0.45) && openings(at, tris) == 3;
+        let skirt = !trousers && legs.iter().filter(|l| l.len() * 10 > all).count() == 1;
         let sure: Vec<f32> = far.iter().zip(&fitted).map(|(d, p)| {
             let hangs = if skirt { smooth((crotch + 0.13 - p.y) / 0.12) } else { 0.0 };
             (1.0 - 0.96 * smooth((d - 0.018) / 0.07)) * (1.0 - 0.97 * hangs)
@@ -639,6 +691,7 @@ impl ReadyCloth {
             rest: at.to_vec(),
             rest_normals: fine_out,
             holds,
+            flat: Vec::new(),
             parts: vec![Part { from: 0, count: at.len() as u32, tris: tris.to_vec() }],
             at: fitted.clone(),
             goal: fitted.clone(),
@@ -662,7 +715,9 @@ impl ReadyCloth {
             let fits = |j: usize| arms || !arm[j];
             nearest(body, fitted[i], |j| fits(j) && faces[j].dot(outs[i]) > 0.2).filter(|h| h.0 < 0.30).or_else(|| nearest(body, fitted[i], fits))
         };
-        let mut lies: Vec<_> = (0..fitted.len()).map(|i| on(i, true)).collect();
+        // What ends below the shoulders has no sleeves: wide pants beside a hand are not on it.
+        let sleeves = fitted.iter().any(|p| p.y > shoulder - 0.15);
+        let mut lies: Vec<_> = (0..fitted.len()).map(|i| on(i, sleeves)).collect();
         let on_arm: Vec<usize> = (0..fitted.len()).filter(|i| lies[*i].is_some_and(|h| arm[h.1 as usize])).collect();
         for i in &on_arm {
             let (p, out) = (fitted[*i], outs[*i]);
@@ -801,7 +856,7 @@ impl ReadyCloth {
             let r = Mat3::from_quat(self.turn[i]);
             (r, self.at[i] - r * self.fitted[i])
         }).collect();
-        self.rest.iter().zip(&self.rest_normals).zip(&self.holds).map(|((p, n), (k, w))| {
+        let (mut at, mut out): (Vec<Vec3>, Vec<Vec3>) = self.rest.iter().zip(&self.rest_normals).zip(&self.holds).map(|((p, n), (k, w))| {
             let (mut r, mut t) = (Mat3::ZERO, Vec3::ZERO);
             for j in 0..4 {
                 let m = &moves[k[j] as usize];
@@ -809,7 +864,13 @@ impl ReadyCloth {
                 t += m.1 * w[j];
             }
             (r * *p + t, (r * *n).normalize_or(Vec3::Y))
-        }).unzip()
+        }).unzip();
+        for ([i, t @ ..], [a, b, c, over]) in &self.flat {
+            let on = |v: &[Vec3]| v[t[0] as usize] * *a + v[t[1] as usize] * *b + v[t[2] as usize] * *c;
+            let n = on(&out).normalize_or(Vec3::Y);
+            (at[*i as usize], out[*i as usize]) = (on(&at) + n * *over, n);
+        }
+        (at, out)
     }
 }
 
@@ -837,7 +898,7 @@ macro_rules! kept_struct {
         fn get(from: &mut &[u8]) -> Option<Self> { Some(Self { $($f: Kept::get(from)?,)* ..Default::default() }) }
     })*};
 }
-kept_struct!(Lists { from, all }, Surface { tris, near, fan }, Rest { knot, under, on, home, gap }, Part { from, count, tris }, Rider { bones, shares, from_bones }, ReadyCloth { net, threads, struts, fitted, outs, ride, loose, reach, rests, hem, rest, rest_normals, holds, parts });
+kept_struct!(Lists { from, all }, Surface { tris, near, fan }, Rest { knot, under, on, home, gap }, Part { from, count, tris }, Rider { bones, shares, from_bones }, ReadyCloth { net, threads, struts, fitted, outs, ride, loose, reach, rests, hem, rest, rest_normals, holds, parts, flat });
 
 impl Default for Rest {
     fn default() -> Self {
@@ -990,6 +1051,7 @@ impl Ready {
                 && [c.outs.len(), c.ride.bones.len(), c.ride.shares.len(), c.ride.from_bones.len(), c.loose.len(), c.reach.len(), c.hem.len()].iter().all(|l| *l == n)
                 && c.rest.len() == c.holds.len() && c.rest.len() == c.rest_normals.len()
                 && c.holds.iter().all(|h| h.0.iter().all(|k| usize::from(*k) < n))
+                && c.flat.iter().all(|f| f.0.iter().all(|i| (*i as usize) < c.rest.len()))
                 && c.rests.iter().all(|r| (r.knot as usize) < n && r.under as usize <= i && (r.under > 0 || (r.on.max(r.home) as usize) < points));
             if !ok {
                 return None;

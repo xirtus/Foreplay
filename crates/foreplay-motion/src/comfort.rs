@@ -240,7 +240,7 @@ impl Body {
         out
     }
 
-    fn turn(&self, g: &Globals, j: usize) -> Quat {
+    pub(crate) fn turn(&self, g: &Globals, j: usize) -> Quat {
         self.parents[j].map_or(g.rot[j], |p| g.rot[p].inverse() * g.rot[j]).normalize()
     }
 
