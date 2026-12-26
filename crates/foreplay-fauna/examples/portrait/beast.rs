@@ -401,6 +401,13 @@ impl Beast {
                 let tuft = plan.name == "bobcat" && (bone::EAR_L..=bone::EAR_R).contains(&usize::from(v.bones[0])) && v.colour.max_element() < 0.08 && long > 0.016;
                 let more = if tuft { 90.0 } else { more };
                 let more = if head { more * (1.0 + 0.4 * pad(v.pos).0) } else { more };
+                // A pig's legs and belly are nearly bare: skin with a hair here and there.
+                let more = if sparse && !head {
+                    let low = smooth(0.42, 0.26, v.pos.y);
+                    more * 0.46 * (1.0 - 0.60 * low)
+                } else {
+                    more
+                };
                 (k, area(&tris[k]) * (0.016 / long).clamp(0.45, 4.5) * more)
             })
             .collect();
@@ -510,9 +517,16 @@ impl Beast {
                 // Locks are laid as it stands, where the skin of the nape stretches too.
                 // Those on a pig are pale at the end.
                 let colour = if sparse {
-                    colour.lerp(vec3(0.90, 0.855, 0.865), 0.85 * smooth(0.36, 0.66, colour.max_element()))
+                    colour.lerp(vec3(0.90, 0.840, 0.835), 0.70 * smooth(0.36, 0.66, colour.max_element()))
                 } else {
                     colour
+                };
+                // Single long bristles stand along its neck, back and rump, and
+                // show against the light.
+                let (long, lie) = if sparse && !on_skin && n.y > 0.55 && rng.next() < 0.07 * smooth(0.55, 0.85, n.y) {
+                    (0.028 + 0.024 * rng.next(), (lie + n * (0.35 + 0.6 * rng.next())).normalize_or(lie))
+                } else {
+                    (long, lie)
                 };
                 let mixed = if plan.is_dog() { 1.0 } else { 0.0 };
                 let plume = plume_of(plan)
