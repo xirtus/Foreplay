@@ -43,9 +43,13 @@ pub struct Haze {
     pub cell: f32,
     pub n: [usize; 3],
     pub thick: Vec<f32>,
-    /// The thickest cell; [`Scene::ready`] finds it.
+    /// The thickest cell of all, and of each block of [`BLOCK`] cells; [`Scene::ready`] finds them.
     pub most: f32,
+    pub blocks: Vec<f32>,
 }
+
+/// Cells along the edge of a block of a cloud: rays cross an empty one, or a thin one, in one step.
+const BLOCK: usize = 8;
 
 /// Of the light that meets a bit of ice, how much goes on, and how straight.
 const WHITE: f32 = 0.995;
@@ -54,7 +58,7 @@ const FORWARD: f32 = 0.55;
 impl Haze {
     #[allow(dead_code)] // only some pictures have a cloud
     pub fn new(from: Vec3, cell: f32, n: [usize; 3]) -> Self {
-        Self { from, cell, n, thick: vec![0.0; n[0] * n[1] * n[2]], most: 0.0 }
+        Self { from, cell, n, thick: vec![0.0; n[0] * n[1] * n[2]], most: 0.0, blocks: vec![] }
     }
 
     /// Puts something with a shadow of so many m2 there.
@@ -95,36 +99,78 @@ impl Haze {
         (near < end).then_some((near, end))
     }
 
-    /// The first bit in the way of a ray.
-    fn meet(&self, o: Vec3, d: Vec3, far: f32, dice: &mut Dice) -> Option<f32> {
-        if self.most <= 0.0 {
-            return None;
-        }
-        let (mut t, end) = self.span(o, d, far)?;
-        loop {
-            t -= (1.0 - dice.roll()).max(1e-9).ln() / self.most;
-            if t >= end {
-                return None;
+    fn ready(&mut self) {
+        let m = self.n.map(|n| n.div_ceil(BLOCK));
+        self.blocks = vec![0.0; m[0] * m[1] * m[2]];
+        for (i, &thick) in self.thick.iter().enumerate().filter(|(_, t)| **t > 0.0) {
+            let c = [i % self.n[0], i / self.n[0] % self.n[1], i / self.n[0] / self.n[1]];
+            // A cell reaches half into its neighbours, so it may count for the block next to it too.
+            for k in 0..8usize {
+                let b: [usize; 3] = std::array::from_fn(|a| if k >> a & 1 == 0 { c[a].saturating_sub(1) } else { (c[a] + 1).min(self.n[a] - 1) } / BLOCK);
+                let of = &mut self.blocks[b[0] + m[0] * (b[1] + m[1] * b[2])];
+                *of = of.max(thick);
             }
-            if dice.roll() * self.most < self.at(o + d * t) {
-                return Some(t);
-            }
+            self.most = self.most.max(thick);
         }
     }
 
+    /// The pieces of a ray that lie in blocks with something in them: from, to, and the thickest there.
+    fn pieces(&self, o: Vec3, d: Vec3, far: f32, mut each: impl FnMut(f32, f32, f32) -> bool) {
+        if self.most <= 0.0 {
+            return;
+        }
+        let Some((mut t, end)) = self.span(o, d, far) else { return };
+        let m = self.n.map(|n| n.div_ceil(BLOCK));
+        let wide = self.cell * BLOCK as f32;
+        while t < end {
+            let q = (o + d * (t + 1e-4) - self.from) / wide;
+            let b: [usize; 3] = std::array::from_fn(|a| (q[a].max(0.0) as usize).min(m[a] - 1));
+            let next = (0..3).map(|a| {
+                let edge = self.from[a] + wide * (b[a] as f32 + f32::from(u8::from(d[a] > 0.0)));
+                if d[a].abs() < 1e-9 { f32::MAX } else { (edge - o[a]) / d[a] }
+            }).fold(f32::MAX, f32::min);
+            let next = next.max(t + 1e-4).min(end);
+            let most = self.blocks[b[0] + m[0] * (b[1] + m[1] * b[2])];
+            if most > 0.0 && each(t, next, most) {
+                return;
+            }
+            t = next;
+        }
+    }
+
+    /// The first bit in the way of a ray, in a cloud `thin` times as thick.
+    fn meet(&self, o: Vec3, d: Vec3, far: f32, thin: f32, dice: &mut Dice) -> Option<f32> {
+        let mut found = None;
+        self.pieces(o, d, far, |from, to, most| {
+            let mut t = from;
+            loop {
+                t -= (1.0 - dice.roll()).max(1e-9).ln() / (most * thin);
+                if t >= to {
+                    return false;
+                }
+                if dice.roll() * most < self.at(o + d * t) {
+                    found = Some(t);
+                    return true;
+                }
+            }
+        });
+        found
+    }
+
     /// Light that gets through.
-    fn open(&self, o: Vec3, d: Vec3, far: f32) -> f32 {
-        let Some((near, end)) = self.span(o, d, far) else { return 1.0 };
-        let step = self.cell;
-        let n = ((end - near) / step).ceil();
-        let sum: f32 = (0..n as usize).map(|i| self.at(o + d * (near + (i as f32 + 0.5) * (end - near) / n))).sum();
-        (-sum * (end - near) / n).exp()
+    fn open(&self, o: Vec3, d: Vec3, far: f32, thin: f32) -> f32 {
+        let mut sum = 0.0;
+        self.pieces(o, d, far, |from, to, _| {
+            let n = ((to - from) / self.cell).ceil();
+            sum += (0..n as usize).map(|i| self.at(o + d * (from + (i as f32 + 0.5) * (to - from) / n))).sum::<f32>() * (to - from) / n;
+            sum * thin > 12.0
+        });
+        (-sum * thin).exp()
     }
 }
 
 /// How much light goes on by an angle of this cosine, per steradian.
-fn onward(cos: f32) -> f32 {
-    let g = FORWARD;
+fn onward(cos: f32, g: f32) -> f32 {
     (1.0 - g * g) / (4.0 * PI * (1.0 + g * g - 2.0 * g * cos).powf(1.5))
 }
 
@@ -292,7 +338,7 @@ impl Scene {
     /// Call once, when everything is there.
     pub fn ready(&mut self) {
         if let Some(h) = &mut self.haze {
-            h.most = h.thick.iter().fold(0.0, |a, b| b.max(a));
+            h.ready();
         }
         let mut order: Vec<(Vec3, u32)> = self
             .tris
@@ -528,7 +574,7 @@ impl Scene {
         if self.blocks(o, d, most) {
             return Vec3::ZERO;
         }
-        let mut through = Vec3::splat(self.haze.as_ref().map_or(1.0, |f| f.open(o, d, most)));
+        let mut through = Vec3::splat(self.haze.as_ref().map_or(1.0, |f| f.open(o, d, most, 1.0)));
         if !self.glass && self.still.as_ref().is_none_or(|s| !s.glass) {
             return through;
         }
@@ -590,9 +636,25 @@ impl Scene {
         let mut round = false;
         let mut bits = 0;
         for bounce in 0..9 {
-            let mut hit = self.hit(o, d, 1e6);
+            let mut hit = if self.haze.is_some() && bounce > 0 { None } else { self.hit(o, d, 1e6) };
             if let Some(haze) = &self.haze {
-                while let Some(t) = haze.meet(o, d, hit.as_ref().map_or(1e6, |h| h.t), dice) {
+                let mut known = bounce == 0;
+                loop {
+                    // Light that has met many bits has forgotten where it came from: from then on it is as if
+                    // there were fewer, each of which sends it anywhere.
+                    let far_in = bits >= 5;
+                    let (g, thin) = if far_in { (0.001, 1.0 - FORWARD) } else { (FORWARD, 1.0) };
+                    let Some(t) = haze.meet(o, d, hit.as_ref().map_or(1e6, |h| h.t), thin, dice) else {
+                        if !known {
+                            hit = self.hit(o, d, 1e6);
+                        }
+                        break;
+                    };
+                    // Something solid may come first; that is quick to see so near.
+                    if !known && let Some(h) = self.hit(o, d, t) {
+                        hit = Some(h);
+                        break;
+                    }
                     bits += 1;
                     if bits > 60 {
                         return sum;
@@ -600,17 +662,21 @@ impl Scene {
                     o += d * t;
                     left *= WHITE;
                     if let Some((to, light, _)) = self.sun {
-                        sum += left * light * onward(d.dot(to)) * self.open(o, to, 1e6);
+                        // Where hardly any sun comes through the cloud, only some of the light looks for it.
+                        let open = haze.open(o, to, 1e6, thin);
+                        let looks = (open * 3.0).min(1.0);
+                        if dice.roll() < looks && !self.blocks(o, to, 1e6) {
+                            sum += left * light * onward(d.dot(to), g) * (open / looks);
+                        }
                     }
                     // On in another direction.
-                    let g = FORWARD;
                     let k = (1.0 - g * g) / (1.0 - g + 2.0 * g * dice.roll());
                     let cos = ((1.0 + g * g - k * k) / (2.0 * g)).clamp(-1.0, 1.0);
                     let (a, b) = frame(d);
                     let (sin, turn) = ((1.0 - cos * cos).sqrt(), dice.roll() * TAU);
                     d = (d * cos + a * (sin * turn.cos()) + b * (sin * turn.sin())).normalize();
                     (sharp, round) = (false, true);
-                    hit = self.hit(o, d, 1e6);
+                    (hit, known) = (None, false);
                 }
             }
             let far = hit.as_ref().map_or(1e6, |h| h.t);

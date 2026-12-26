@@ -14,7 +14,7 @@ foreplay-physics = { path = "../foreplay-physics" }
 
 [dev-dependencies]
 foreplay-flora = { path = "../foreplay-flora" }
-# The poured concrete: Matsynth materials that go through a piece.
+# The poured concrete: MapSynth materials that go through a piece.
 matsynth.workspace = true
 foreplay-persona = { path = "../foreplay-persona" }
 image = { workspace = true }

@@ -8,7 +8,7 @@ pub mod roller;
 pub mod shovel;
 
 pub use igloo::Igloo;
-pub use roller::{ROLL, Roller};
+pub use roller::{ROLL, Roller, TWIST};
 pub use shovel::{LOAD, Shovel};
 
 pub(crate) fn c3(v: Vec3) -> V3 {

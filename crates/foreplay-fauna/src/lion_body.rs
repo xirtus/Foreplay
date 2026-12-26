@@ -51,18 +51,19 @@ pub(crate) struct Bare {
 
 #[rustfmt::skip]
 const TRUNK: &[Row] = &[
-    // The rib cage, deep and narrow, and the belly drawn up behind it.
-    (Mid(CHEST), [0.0, 690.0, 500.0], [0.0, 680.0, 440.0], 78.0, 128.0, 0.72, 18.0),
-    (Mid(CHEST), [0.0, 680.0, 440.0], [0.0, 668.0, 340.0], 128.0, 180.0, 0.62, 18.0),
-    (Mid(CHEST), [0.0, 668.0, 340.0], [0.0, 658.0, 225.0], 180.0, 198.0, 0.60, 18.0),
-    (Mid(CHEST), [0.0, 658.0, 225.0], [0.0, 658.0, 100.0], 198.0, 200.0, 0.63, 18.0),
-    (Mid(CHEST), [0.0, 658.0, 100.0], [0.0, 662.0, -20.0], 200.0, 198.0, 0.65, 18.0),
-    (Mid(LOIN), [0.0, 662.0, -20.0], [0.0, 673.0, -130.0], 198.0, 187.0, 0.66, 18.0),
-    (Mid(LOIN), [0.0, 673.0, -130.0], [0.0, 693.0, -240.0], 187.0, 168.0, 0.68, 18.0),
-    (Mid(LOIN), [0.0, 693.0, -240.0], [0.0, 722.0, -346.0], 168.0, 140.0, 0.74, 18.0),
-    (Mid(PELVIS), [0.0, 722.0, -346.0], [0.0, 740.0, -430.0], 140.0, 126.0, 0.86, 18.0),
-    (Mid(PELVIS), [0.0, 740.0, -430.0], [0.0, 744.0, -510.0], 126.0, 108.0, 1.00, 18.0),
-    (Mid(PELVIS), [0.0, 744.0, -510.0], [0.0, 730.0, -595.0], 108.0, 78.0, 1.08, 18.0),
+    // The rib cage, deep and narrow, and the belly drawn up behind it: as deep
+    // as on "Der Löwe", plate 2, 29 hundredths of the length to the tail.
+    (Mid(CHEST), [0.0, 690.0, 500.0], [0.0, 674.5, 440.0], 78.0, 133.5, 0.699, 18.0),
+    (Mid(CHEST), [0.0, 674.5, 440.0], [0.0, 650.0, 340.0], 133.5, 198.0, 0.56, 18.0),
+    (Mid(CHEST), [0.0, 650.0, 340.0], [0.0, 638.2, 225.0], 198.0, 217.8, 0.519, 18.0),
+    (Mid(CHEST), [0.0, 638.2, 225.0], [0.0, 638.0, 100.0], 217.8, 220.0, 0.545, 18.0),
+    (Mid(CHEST), [0.0, 638.0, 100.0], [0.0, 642.2, -20.0], 220.0, 217.8, 0.562, 18.0),
+    (Mid(LOIN), [0.0, 642.2, -20.0], [0.0, 654.3, -130.0], 217.8, 205.7, 0.571, 18.0),
+    (Mid(LOIN), [0.0, 654.3, -130.0], [0.0, 676.2, -240.0], 205.7, 184.8, 0.588, 18.0),
+    (Mid(LOIN), [0.0, 676.2, -240.0], [0.0, 712.6, -346.0], 184.8, 149.4, 0.657, 18.0),
+    (Mid(PELVIS), [0.0, 712.6, -346.0], [0.0, 735.6, -430.0], 149.4, 130.4, 0.801, 18.0),
+    (Mid(PELVIS), [0.0, 735.6, -430.0], [0.0, 743.6, -510.0], 130.4, 108.4, 0.974, 18.0),
+    (Mid(PELVIS), [0.0, 743.6, -510.0], [0.0, 730.0, -595.0], 108.4, 78.0, 1.077, 18.0),
     // The long muscles beside the spine.
     (Side(CHEST), [36.0, 805.0, 270.0], [46.0, 806.0, 20.0], 32.0, 46.0, 1.00, 48.0),
     (Side(LOIN), [46.0, 806.0, 20.0], [50.0, 812.0, -390.0], 46.0, 48.0, 1.00, 48.0),
@@ -75,14 +76,18 @@ const TRUNK: &[Row] = &[
     (Mid(CHEST), [0.0, 850.0, 350.0], [0.0, 890.0, 500.0], 44.0, 42.0, 0.60, 60.0),
     (Mid(NAPE), [0.0, 890.0, 500.0], [0.0, 908.0, 640.0], 42.0, 38.0, 0.70, 50.0),
     // The seat bones, and the big muscles that run down from them.
-    (On::Hind(1), [50.0, 700.0, -560.0], [90.0, 530.0, -528.0], 60.0, 64.0, 0.72, 80.0),
+    (On::Hind(1), [50.0, 700.0, -566.0], [90.0, 530.0, -546.0], 60.0, 64.0, 0.72, 80.0),
     // Behind thigh and shin those muscles run out only at the heel's tendon,
     // and the flank goes over into the thigh without an edge.
-    (On::Hind(1), [90.0, 545.0, -540.0], [108.0, 420.0, -520.0], 58.0, 54.0, 0.62, 70.0),
-    (On::Hind(2), [108.0, 420.0, -520.0], [104.0, 300.0, -558.0], 54.0, 34.0, 0.60, 50.0),
+    (On::Hind(1), [90.0, 545.0, -552.0], [108.0, 420.0, -536.0], 58.0, 54.0, 0.62, 70.0),
+    (On::Hind(2), [108.0, 420.0, -536.0], [104.0, 300.0, -568.0], 54.0, 34.0, 0.60, 50.0),
     (Side(LOIN), [62.0, 640.0, -290.0], [94.0, 500.0, -385.0], 74.0, 50.0, 0.60, 90.0),
     // The breast between the points of the shoulders.
     (Mid(CHEST), [0.0, 640.0, 400.0], [0.0, 675.0, 485.0], 88.0, 62.0, 0.90, 50.0),
+    // It hangs down between the forelegs, and runs up into the throat in one
+    // line, without a notch.
+    (Mid(CHEST), [0.0, 548.0, 385.0], [0.0, 615.0, 475.0], 84.0, 78.0, 0.95, 60.0),
+    (Mid(NECK), [0.0, 615.0, 475.0], [0.0, 738.0, 575.0], 74.0, 62.0, 0.85, 80.0),
 ];
 
 /// A tiger's trunk is deeper than a lion's and no broader: read off photographs
@@ -113,14 +118,20 @@ const TIGER_TRUNK: &[Row] = &[
     (Mid(CHEST), [0.0, 866.0, 340.0], [0.0, 886.0, 500.0], 46.0, 42.0, 0.60, 60.0),
     (Mid(NAPE), [0.0, 890.0, 500.0], [0.0, 908.0, 640.0], 42.0, 38.0, 0.70, 50.0),
     // The seat bones, and the big muscles that run down from them.
-    (On::Hind(1), [50.0, 700.0, -560.0], [90.0, 530.0, -528.0], 60.0, 64.0, 0.72, 80.0),
+    (On::Hind(1), [50.0, 700.0, -568.0], [90.0, 530.0, -556.0], 64.0, 68.0, 0.72, 80.0),
     // Behind thigh and shin those muscles run out only at the heel's tendon,
     // and the flank goes over into the thigh without an edge.
-    (On::Hind(1), [90.0, 545.0, -540.0], [108.0, 420.0, -520.0], 58.0, 54.0, 0.62, 70.0),
-    (On::Hind(2), [108.0, 420.0, -520.0], [104.0, 300.0, -558.0], 54.0, 34.0, 0.60, 50.0),
+    (On::Hind(1), [90.0, 545.0, -562.0], [108.0, 420.0, -546.0], 60.0, 56.0, 0.62, 70.0),
+    (On::Hind(2), [108.0, 420.0, -546.0], [104.0, 300.0, -574.0], 56.0, 34.0, 0.60, 50.0),
     (Side(LOIN), [62.0, 640.0, -290.0], [94.0, 500.0, -385.0], 74.0, 50.0, 0.60, 90.0),
     // The breast between the points of the shoulders.
     (Mid(CHEST), [0.0, 640.0, 400.0], [0.0, 675.0, 485.0], 88.0, 62.0, 0.90, 50.0),
+    // It hangs deep between the forelegs, and the strap of the neck runs over
+    // the shoulder, so that no ball stands out there.
+    (Mid(CHEST), [0.0, 530.0, 382.0], [0.0, 605.0, 482.0], 94.0, 88.0, 1.05, 60.0),
+    // From the breast up into the throat in one line, without a notch.
+    (Mid(NECK), [0.0, 605.0, 482.0], [0.0, 738.0, 575.0], 84.0, 66.0, 0.90, 80.0),
+    (Side(CHEST), [62.0, 800.0, 560.0], [92.0, 640.0, 415.0], 62.0, 58.0, 0.70, 70.0),
 ];
 
 /// Below the shoulder height that is measured lies the blade, and the length
@@ -326,76 +337,100 @@ impl Bare {
     }
 }
 
-/// The edges of the muscles that show through a short coat, their bellies and
-/// the hollows between them: how far they stand out and how wide they are, in
-/// millimetres. The lines are read off "Der Löwe", plates 1 and 2 (Ellenberger,
-/// Baum and Dittrich, about 1900, out of copyright), in points of plate 2. How
-/// far each stands out is judged by eye from the shading of the living animal.
+/// The muscles of a big cat as they stand out under shorn skin, drawn after a
+/// layered muscle study from the side, in points of that picture, 3.57 mm high
+/// and about 4 mm long each. Each is a belly along a line, so wide at every
+/// point of it, that stands out so many millimetres; where two meet there is a
+/// groove. The picture says how the muscles look; its tiger is shorter in the
+/// body than a real one, so lengths stay those of the bones. All five cats have
+/// the same muscles (Cuff and others 2016), each on its own bones.
 #[rustfmt::skip]
-const PLATE: &[(&[[f32; 2]], f32, f32)] = &[
-    // The spine of the shoulder blade, and the muscles before and behind it.
-    (&[[598.0, 365.0], [580.0, 400.0], [560.0, 450.0], [545.0, 480.0]], 6.0, 14.0),
-    (&[[495.0, 410.0], [530.0, 455.0]], 5.0, 20.0),
-    (&[[600.0, 440.0], [590.0, 500.0], [578.0, 550.0]], 5.0, 18.0),
-    // Before them the long muscle from the head to the arm.
-    (&[[450.0, 290.0], [475.0, 350.0], [530.0, 420.0]], -3.0, 12.0),
-    (&[[478.0, 390.0], [500.0, 490.0], [545.0, 610.0], [558.0, 720.0]], -5.0, 12.0),
-    // Both heads of the triceps, and the grooves round them.
-    (&[[640.0, 480.0], [655.0, 560.0], [665.0, 640.0]], 6.0, 20.0),
-    (&[[575.0, 590.0], [620.0, 640.0], [670.0, 695.0]], 7.0, 26.0),
-    (&[[555.0, 600.0], [585.0, 555.0], [612.0, 440.0]], -4.0, 11.0),
-    (&[[590.0, 560.0], [622.0, 600.0], [645.0, 660.0]], -4.0, 10.0),
-    (&[[550.0, 640.0], [600.0, 700.0], [660.0, 725.0]], -5.0, 14.0),
-    (&[[645.0, 400.0], [668.0, 490.0], [688.0, 580.0], [694.0, 650.0]], -7.0, 30.0),
+const MUSCLES: &[(&[[f32; 3]], f32)] = &[
+    // The straps of the neck, from the head to the arm and to the blade.
+    (&[[858.0, 95.0, 8.0], [868.0, 125.0, 9.0], [882.0, 160.0, 9.0], [905.0, 195.0, 9.0], [925.0, 218.0, 7.0]], 9.0),
+    (&[[878.0, 88.0, 10.0], [895.0, 105.0, 11.0], [912.0, 128.0, 6.0]], 6.0),
+    (&[[880.0, 115.0, 8.0], [895.0, 140.0, 9.0], [905.0, 150.0, 7.0]], 6.0),
+    // Before the spine of the blade, over it, and behind it.
+    (&[[905.0, 155.0, 8.0], [912.0, 180.0, 8.0], [925.0, 205.0, 5.0]], 7.0),
+    (&[[940.0, 88.0, 8.0], [945.0, 100.0, 8.0], [935.0, 110.0, 5.0]], 5.0),
+    (&[[940.0, 118.0, 8.0], [930.0, 135.0, 10.0], [918.0, 160.0, 7.0], [922.0, 185.0, 4.0]], 9.0),
+    // Both heads of the triceps, down to the point of the elbow.
+    (&[[952.0, 118.0, 5.0], [953.0, 145.0, 10.0], [960.0, 175.0, 9.0], [968.0, 205.0, 5.0]], 11.0),
+    (&[[930.0, 180.0, 7.0], [945.0, 192.0, 11.0], [965.0, 208.0, 6.0]], 12.0),
     // The forearm.
-    (&[[590.0, 740.0], [592.0, 830.0]], 4.0, 14.0),
-    (&[[622.0, 740.0], [612.0, 850.0], [605.0, 930.0]], -4.0, 8.0),
-    // The lower edge of the broad muscle of the back.
-    (&[[1070.0, 435.0], [980.0, 480.0], [820.0, 545.0], [720.0, 610.0]], -2.5, 18.0),
-    // Under the long muscles of the loin, and the hollow of the flank.
-    (&[[1000.0, 402.0], [1200.0, 402.0]], -4.0, 20.0),
-    (&[[1200.0, 440.0], [1205.0, 520.0], [1150.0, 590.0]], -7.0, 45.0),
-    // The fold from the belly to the knee.
-    (&[[1110.0, 600.0], [1200.0, 612.0], [1250.0, 655.0], [1275.0, 700.0]], 3.0, 20.0),
-    // The strap down the front of the thigh, and the hollow behind the hip.
-    (&[[1235.0, 370.0], [1235.0, 480.0], [1255.0, 640.0]], 5.0, 20.0),
-    (&[[1290.0, 400.0], [1310.0, 470.0]], -5.0, 30.0),
-    (&[[1300.0, 520.0], [1300.0, 620.0]], 5.0, 28.0),
-    // The joint of the hip, the biceps behind it, and the grooves round that.
-    (&[[1355.0, 430.0]], 5.0, 25.0),
-    (&[[1365.0, 440.0], [1345.0, 540.0], [1325.0, 640.0], [1330.0, 700.0]], -5.0, 16.0),
-    (&[[1432.0, 475.0], [1380.0, 510.0], [1350.0, 520.0]], -4.0, 12.0),
-    (&[[1400.0, 560.0], [1370.0, 680.0], [1370.0, 760.0]], 5.0, 28.0),
-    (&[[1440.0, 500.0], [1432.0, 640.0], [1425.0, 740.0]], -5.0, 12.0),
-    // Before the tendon of the heel.
-    (&[[1405.0, 850.0], [1430.0, 900.0]], -6.0, 12.0),
+    (&[[941.0, 210.0, 5.0], [943.0, 235.0, 6.0], [946.0, 275.0, 3.0]], 6.0),
+    (&[[955.0, 212.0, 5.0], [957.0, 240.0, 5.0], [955.0, 280.0, 3.0]], 6.0),
+    (&[[967.0, 222.0, 5.0], [968.0, 250.0, 5.0], [965.0, 285.0, 3.0]], 6.0),
+    // The broad muscle of the back, the points of the saw muscle on the ribs,
+    // the belly and the breast.
+    (&[[975.0, 180.0, 8.0], [985.0, 150.0, 18.0], [1005.0, 125.0, 20.0], [1035.0, 108.0, 10.0]], 7.0),
+    (&[[1012.0, 162.0, 5.0], [1022.0, 183.0, 5.0]], 3.8),
+    (&[[1025.0, 153.0, 5.0], [1036.0, 176.0, 5.0]], 3.8),
+    (&[[1039.0, 145.0, 5.0], [1050.0, 167.0, 5.0]], 3.8),
+    (&[[1052.0, 136.0, 5.0], [1063.0, 157.0, 5.0]], 3.8),
+    (&[[1005.0, 198.0, 12.0], [1045.0, 190.0, 14.0], [1078.0, 172.0, 11.0]], 5.0),
+    (&[[975.0, 196.0, 8.0], [1000.0, 205.0, 10.0]], 4.0),
+    // The loin, and the fold from the belly to the knee.
+    (&[[1045.0, 102.0, 7.0], [1080.0, 99.0, 8.0], [1128.0, 104.0, 5.0]], 3.0),
+    (&[[1078.0, 184.0, 6.0], [1110.0, 180.0, 8.0], [1133.0, 200.0, 8.0]], 4.5),
+    // The strap down the front of the thigh, the rump, the great extensor.
+    (&[[1118.0, 112.0, 4.0], [1121.0, 135.0, 8.0], [1124.0, 165.0, 8.0], [1132.0, 195.0, 6.0]], 6.0),
+    (&[[1125.0, 100.0, 6.0], [1145.0, 112.0, 12.0], [1158.0, 135.0, 8.0]], 8.0),
+    (&[[1143.0, 155.0, 9.0], [1146.0, 185.0, 10.0], [1146.0, 210.0, 8.0]], 8.0),
+    // The biceps of the thigh, and the muscle behind it.
+    (&[[1175.0, 115.0, 6.0], [1172.0, 145.0, 12.0], [1170.0, 180.0, 14.0], [1172.0, 215.0, 10.0]], 10.0),
+    (&[[1188.0, 130.0, 5.0], [1192.0, 160.0, 6.0], [1190.0, 200.0, 6.0]], 7.0),
+    // Calf and shin.
+    (&[[1180.0, 215.0, 8.0], [1192.0, 235.0, 8.0], [1208.0, 258.0, 3.0]], 9.0),
+    (&[[1160.0, 225.0, 6.0], [1178.0, 248.0, 6.0], [1196.0, 272.0, 3.0]], 6.0),
 ];
 
+/// Where a point of that picture lies on the lioness's bones, up and ahead. The leg it shows is
+/// stretched back, ours stands: from the knee down it is brought under her.
+fn on_bones([x, y]: [f32; 2]) -> [f32; 2] {
+    let up = (335.0 - y) * 3.57;
+    let ahead = if x < 972.0 { 318.0 + (972.0 - x) * 3.13 } else { 318.0 - (x - 972.0) * 4.07 };
+    let back = if x > 1100.0 { -55.0 + 180.0 * ((480.0 - up) / 230.0).clamp(0.0, 1.0) } else { 0.0 };
+    let back = back * ((620.0 - up) / 140.0).clamp(0.0, 1.0);
+    [up, ahead + back]
+}
+
 impl Bare {
-    /// The big cat of that name.
-    fn of(name: &str) -> Option<Self> {
+    /// The big cat of that name, and how many times larger it is than its
+    /// skin is drawn (`Kind::size`).
+    fn of(name: &str) -> Option<(Self, f32)> {
         Some(match name {
-            "lion" => LION,
-            "lioness" => LIONESS,
-            "tiger" => TIGER,
-            "leopard" => LEOPARD,
-            "mountain lion" => PUMA,
+            "lion" => (LION, 1.60),
+            "lioness" => (LIONESS, 1.22),
+            "tiger" => (TIGER, 1.36),
+            "leopard" => (LEOPARD, 0.95),
+            "mountain lion" => (PUMA, 1.0),
             _ => return None,
         })
     }
 
-    /// What shows through its skin, for an animal so many metres large.
-    pub(crate) fn ridges(name: &str, size: f32) -> Option<Vec<crate::ridge::Ridge>> {
-        let bare = Self::of(name)?;
-        let mm = 0.001 / size;
-        // The plate laid over her by the shoulder, the ground and the root of
-        // the tail.
-        let on = |&[x, y]: &[f32; 2]| {
-            let (up, z) = ((1103.0 - y) * 1.121, 445.0 - (x - 525.0) * 1.121);
-            let [_, y, z] = bare.at([0.0, up, z], mm);
-            [y, z]
+    /// The bellies of its muscles from the side: height, place ahead and half
+    /// breadth along each, in the metres its skin is drawn in, and how far it
+    /// stands out there in millimetres.
+    pub(crate) fn bellies(name: &str) -> Vec<crate::ridge::Belly> {
+        let Some((bare, size)) = Self::of(name) else {
+            return Vec::new();
         };
-        let line = |&(line, high, wide): &(&[[f32; 2]], f32, f32)| (line.iter().map(on).collect(), 1.5 * high * bare.grown / size, wide * bare.grown * mm);
-        Some(PLATE.iter().map(line).collect())
+        // The shorter its coat, the plainer they show through it as they are.
+        let shown = match name {
+            "tiger" => 1.3,
+            "leopard" => 0.9,
+            _ => 0.75,
+        };
+        // Under a tiger's stripes they need a firm edge; on a plain coat they
+        // go over into one another.
+        let broad = if name == "tiger" { 3.8 } else { 4.6 };
+        let mm = 0.001 / size;
+        let on = |&[x, y, wide]: &[f32; 3]| {
+            let [up, z] = on_bones([x, y]);
+            let [_, y, z] = bare.at([0.0, up, z], mm);
+            [y, z, wide * broad * bare.grown * mm]
+        };
+        MUSCLES.iter().map(|&(line, high)| (line.iter().map(on).collect(), shown * high * bare.grown / size)).collect()
     }
 }

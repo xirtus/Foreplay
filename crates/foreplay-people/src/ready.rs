@@ -72,6 +72,8 @@ const RUBS_CLOTH: f32 = 0.7;
 /// it is squeezed between belly and thighs.
 const YIELDS: f32 = 0.010;
 const STRIDES: usize = 5;
+/// Cloth that would go no further than this has not moved, metres.
+const STILL: f32 = 0.002;
 
 /// Lists of different length, one after the other.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -386,11 +388,16 @@ impl Ready {
 
     /// Follows the body for `dt` seconds: the matrices of [`Person::bone_matrices`] and the skin
     /// that [`Person::skin`] makes of them. The first time, after a jump, or with `dt` 0, the
-    /// clothes hang at rest there.
+    /// clothes hang at rest there. With `dt` 0 and nothing moved that carries them, they stay as they are.
     pub fn step(&mut self, mats: &[Affine], skin: &[[f32; 3]], dt: f32) {
         let whole = dt;
         let mut goals: Vec<Vec<Vec3>> = self.cloths.iter().map(|c| c.ride.on(mats)).collect();
         let far = self.cloths.iter().zip(&goals).flat_map(|(c, g)| c.goal.iter().zip(g).step_by(7)).map(|(a, b)| a.distance_squared(*b)).fold(0.0, f32::max).sqrt();
+        // One moment may be drawn twice, as by a film that steps the game and then takes its picture, and in
+        // between only a finger may have bent.
+        if self.started && dt <= 0.0 && far < STILL && self.body.len() == skin.len() {
+            return;
+        }
         let fresh = !self.started || dt <= 0.0 || far > 0.35 || self.body.len() != skin.len();
         self.started = true;
         self.beat = !self.beat;

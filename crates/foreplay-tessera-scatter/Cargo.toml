@@ -8,7 +8,7 @@ description = "Tessera scatter: hundreds of thousands of instances of many small
 
 [features]
 default = []
-# The forest: its rocks come from RockForge, its flying soil from Iguazu, its earth from Matsynth.
+# The forest: its rocks come from RockForge, its flying soil from Iguazu, its earth from MapSynth.
 demo = ["dep:image", "dep:foreplay-quarry", "dep:foreplay-iguazu", "dep:matsynth"]
 
 [[bin]]
