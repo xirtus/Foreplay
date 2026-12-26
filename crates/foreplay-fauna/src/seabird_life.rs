@@ -474,7 +474,7 @@ impl Perch {
         let sits = rest[0].with_y(rest[6].y + self.rise + 0.4 * bob);
         let hip = stood.lerp(lain, float).lerp(sits, hold.sit * dry);
         // One with a long neck bends that, not its back.
-        let [lean, bend] = if self.kind.stand.marks[0] > 240.0 && self.leg() > 350.0 { [0.60, 1.25] } else { [0.95, 0.45] };
+        let [lean, bend] = if self.kind.stand.marks[0] > 240.0 && self.leg() > 350.0 { [0.79, 1.52] } else { [0.95, 0.45] };
         let breath = 0.008 * (self.time * 3.4).sin();
         let nose = Quat::from_rotation_x(-self.nose * self.under);
         let wave = Quat::from_rotation_x(self.tilt.x) * Quat::from_rotation_z(self.tilt.y);
