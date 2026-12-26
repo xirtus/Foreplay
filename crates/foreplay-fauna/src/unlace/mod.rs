@@ -168,7 +168,7 @@ fn aged(stuff: Stuff, colour: Vec3, p: Vec3, age: f32, seed: u64) -> Vec3 {
     let rot = (age / 0.4).min(1.0);
     let dry = smooth(0.45, 0.9, age);
     let (wet, old) = match stuff {
-        Stuff::Bone | Stuff::Gristle | Stuff::Tooth => (vec3(0.42, 0.33, 0.21), vec3(0.50, 0.435, 0.33)),
+        Stuff::Bone | Stuff::Gristle | Stuff::Tooth => (vec3(0.42, 0.33, 0.21), vec3(0.335, 0.285, 0.210)),
         Stuff::Meat => (vec3(0.054, 0.032, 0.021), vec3(0.070, 0.040, 0.024)),
         Stuff::Fat => (vec3(0.135, 0.103, 0.064), vec3(0.150, 0.095, 0.052)),
         Stuff::Lining => (vec3(0.095, 0.070, 0.042), vec3(0.085, 0.052, 0.032)),
@@ -260,7 +260,7 @@ impl Cut<'_> {
         if self.age > 0.5 {
             // Nothing soft is left but dry shreds on the bones and between them.
             let shreds = noise(p * 5.0, self.plan.seed + 79) + 0.4 * noise(p * 23.0, self.plan.seed + 80);
-            f = if within > -0.05 && p.z > self.last_rib - 0.03 { ((within + 0.0072).abs() - 0.0035).max(0.03 * (0.30 - shreds)).max(out + skin) } else { 1.0 };
+            f = if within > -0.05 && p.z > self.last_rib - 0.03 { ((within + 0.0072).abs() - 0.0060).max(0.03 * (0.30 - shreds)).max(out + skin) } else { 1.0 };
         }
         if deep > skin || self.age > 0.5 {
             // What sticks to the bones comes off last.

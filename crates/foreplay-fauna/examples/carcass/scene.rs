@@ -59,6 +59,15 @@ fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
             let close = smooth(0.0016, 0.0004, fine);
             let n = bump(c.p, c.n, 260.0, 0.10 * close);
             let n = bump(c.p, n, 60.0, 0.05);
+            if c.uv.y < 0.05 && c.uv.x < 0.5 && kind == BONE {
+                // Weathered: tea-brown where flesh dried on it, dust in the hollows, hairline cracks.
+                let stain = smooth(0.0, 0.7, cloud(c.p * 6.5 + 2.0) + 0.45 * cloud(c.p * 24.0));
+                let bent = c.p + vec3(cloud(c.p * 15.0), cloud(c.p * 15.0 + 7.0), cloud(c.p * 15.0 + 13.0)) * 0.012;
+                let crack = smooth(0.030 + 26.0 * fine, 0.0, cloud(bent * 31.0).abs()) * smooth(-0.1, 0.4, cloud(c.p * 8.0 + 20.0));
+                let dust = smooth(0.05, 0.0, c.p.y + 0.02 * cloud(c.p * 30.0));
+                let k = c.colour.lerp(vec3(0.165, 0.102, 0.055), 0.62 * stain).lerp(vec3(0.075, 0.047, 0.028), 0.6 * crack).lerp(vec3(0.30, 0.20, 0.11), 0.65 * dust);
+                return Some(Matter { colour: k * (1.0 + 0.16 * cloud(c.p * 38.0) + 0.12 * cloud(c.p * 170.0)), n: bump(c.p, n, 130.0, 0.10), rough: 0.62, gloss: 0.028, ..flat });
+            }
             Matter { colour: c.colour * (1.0 + 0.16 * cloud(c.p * 38.0) + 0.10 * cloud(c.p * 170.0)), n, rough: 0.55 - 0.27 * c.uv.y, ..flat }
         }
         // Dried to leather.
@@ -204,12 +213,10 @@ fn first_meal(plan: &Plan, up: f32, cell: f32) -> Opening {
 /// A puma opens a deer just behind the ribs, shears some of them off, and
 /// eats liver, lungs and heart first (Mountain Lion Foundation).
 fn behind_the_ribs(up: f32, cell: f32) -> Opening {
-    let thigh = if up > 0.0 { 2 } else { 3 };
     Opening {
         bites: vec![
-            Bite { at: Place::Trunk([14.6, up * 1.0, 0.46]), half: [0.25, 0.25, 0.24], deep: 0.14 },
-            Bite { at: Place::Trunk([11.4, up * 1.0, 0.44]), half: [0.22, 0.22, 0.17], deep: 0.14 },
-            Bite { at: Place::Leg(thigh, 0.25, [0.10, 0.0]), half: [0.11, 0.13, 0.12], deep: 0.05 },
+            Bite { at: Place::Trunk([13.6, up * 1.0, 0.45]), half: [0.25, 0.24, 0.19], deep: 0.14 },
+            Bite { at: Place::Trunk([11.0, up * 1.0, 0.44]), half: [0.22, 0.22, 0.16], deep: 0.14 },
         ],
         gone: vec!["liver", "heart", "spleen"],
         dragged: vec![],
@@ -385,6 +392,37 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
         c.hide.eyes.iter_mut().for_each(|e| e.indices = 0..0);
     }
     let pose = pose;
+    let back = (turn * Vec3::Y).with_y(0.0).normalize();
+    let mut torn_by = None;
+    if view == "puma" && std::env::var_os("CATS").is_some() {
+        // It has the edge of the skin between its teeth and hauls.
+        let near = b.on(Part::Flank, up);
+        let nose = (turn * Vec3::Z).with_y(0.0).normalize();
+        let now = c.hide.posed(&pose);
+        let edge = edges(&c.hide.indices);
+        let good = |i: usize| {
+            let v = now[i].0 - near;
+            v.dot(back) - 2.5 * (v.dot(nose) - 0.02).abs()
+        };
+        let i = edge.into_iter().filter(|&i| now[i].0.distance(near) < 0.4).max_by(|&a, &b| good(a).total_cmp(&good(b))).expect("an opening has an edge");
+        let (held, was) = (now[i].0, c.hide.vertices[i].pos);
+        let cat = Plan::puma(7).with_jaws();
+        let mut a = Walker::new(&cat, (held + back * 0.78 * (cat.hip / 0.61)).with_y(0.0), (-back.x).atan2(-back.z));
+        let mut most = 0.0;
+        for step in 0..900 {
+            a.tears(held, back * 0.75 + Vec3::Y);
+            a.step(0.005, &Intent::STAND, ground);
+            let far = a.pulls().map_or(0.0, |p| p.hard * p.at.distance(held));
+            if step > 420 && far > 0.12 && far < most {
+                break;
+            }
+            most = far.max(most * f32::from(step > 420));
+        }
+        let to = a.bite_at();
+        println!("holds {held:.2}, hauls it {:.2} m", to.distance(held));
+        c.tug(was, was + turn.inverse() * (to - held), 0.30);
+        torn_by = Some((cat, a));
+    }
     let mut all = posed(&c.layers, &rest, &pose);
     if old {
         for t in all.iter_mut().filter(|t| (MEAT..=ORGAN).contains(&t.kind)) {
@@ -455,7 +493,10 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
         let deep = v.dot(ahead);
         deep > 0.0 && (v - ahead * deep).length() < 0.5 * lens.view * deep * 1.15 * (1.0 + (size.0 as f32 / size.1 as f32).powi(2)).sqrt()
     };
-    if let Ok(cats) = std::env::var("CATS") {
+    if let Some((cat, a)) = &torn_by {
+        let hairs: usize = std::env::var("CATHAIRS").map_or(600_000, |s| s.parse().expect("a number"));
+        dressed(cat, a, eye, true, hairs, &mut all, &mut rng);
+    } else if let Ok(cats) = std::env::var("CATS") {
         let back = -out_way;
         let hairs: usize = std::env::var("CATHAIRS").map_or(600_000, |s| s.parse().expect("a number"));
         for (i, name) in cats.split(',').enumerate() {
@@ -517,6 +558,17 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
             return Some(m);
         }
         let mut m = bare(k, c, i, fine)?;
+        if old && k < 40 && m.colour.x > 1.9 * m.colour.y {
+            // The blood on its skin has long turned brown.
+            m.colour = vec3(1.0, 0.66, 0.44) * m.colour.max_element() * 0.8;
+        }
+        if view == "puma" && matches!(k, MEAT | FAT | LINING | ORGAN) {
+            // Venison is darker than horse, and blood has run over all of it.
+            let run = smooth(-0.25, 0.55, cloud(c.p * vec3(9.0, 3.5, 9.0)) + 0.6 * cloud(c.p * 31.0) + 0.3 * cloud(c.p * 95.0));
+            let own = if k == MEAT { m.colour * vec3(0.52, 0.50, 0.55) } else { m.colour };
+            m.colour = own.lerp(own * vec3(0.50, 0.10, 0.09) + vec3(0.012, 0.001, 0.001), (if k == ORGAN { 0.45 } else { 0.80 }) * run);
+            m.rough = m.rough.min(0.30 - 0.12 * run);
+        }
         if c.p.y < ground(vec2(c.p.x, c.p.z)) + 0.05 && !(40..60).contains(&k) {
             let wet = if old { 0.35 * soaked(c.p) } else { soaked(c.p) };
             m.colour = m.colour.lerp(vec3(0.042, 0.0110, 0.0078) * (1.0 + 0.5 * noise(vec2(c.p.x, c.p.z) * 5.0)), 0.9 * wet);
@@ -532,7 +584,7 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
         let scene = Scene::new(all, &m, &sky, &back, (vec3(-0.3, 0.9, 0.35), vec3(0.62, 0.60, 0.56) * PI * 0.6, 0.35));
         save(out, &scene.picture(&lens, size, rays), size.0, 2.3);
     } else {
-        save_scene(all, &m, if view == "puma" { 0.80 } else { 0.62 }, (&lens, size, rays), (out_way, ahead), out);
+        save_scene(all, &m, if view == "puma" { 0.88 } else { 0.62 }, (&lens, size, rays), (out_way, ahead), out);
     }
     println!("{:.1} s", t0.elapsed().as_secs_f32());
 }
@@ -546,8 +598,27 @@ fn cat_at(cat: &Plan, eye: Vec3, at: Vec3, from: Vec3, (time, bloody): (f32, boo
         a.feeds(at);
         a.step(0.005, &Intent::STAND, ground);
     }
-    let pose = a.pose();
     println!("teeth {:.3} m from the meat", a.bite_at().distance(at));
+    dressed(cat, &a, eye, bloody, hairs, all, rng);
+}
+
+/// The corners at the rim of a skin with holes.
+fn edges(faces: &[u32]) -> Vec<usize> {
+    let mut count = std::collections::HashMap::<(u32, u32), u32>::new();
+    for t in faces.chunks(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *count.entry((a.min(b), a.max(b))).or_default() += 1;
+        }
+    }
+    let mut out: Vec<usize> = count.into_iter().filter(|e| e.1 == 1).flat_map(|e| [e.0.0 as usize, e.0.1 as usize]).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// A cat as it stands, in its coat, with blood where it has eaten.
+fn dressed(cat: &Plan, a: &Walker, eye: Vec3, bloody: bool, hairs: usize, all: &mut Vec<Tri>, rng: &mut Rng) {
+    let pose = a.pose();
     let body = cat.grow_traced(0.005);
     let mut skin = Beast::coated(cat, &body, &pose, hairs, rng).0;
     skin.retain(|t| t.kind != beast::HAIR || t.c[0].n.dot((eye - t.c[0].p).normalize()) > -0.30);
@@ -559,9 +630,10 @@ fn cat_at(cat: &Plan, eye: Vec3, at: Vec3, from: Vec3, (time, bloody): (f32, boo
         if d > 0.32 && paw > 0.2 {
             continue;
         }
-        let ragged = 0.050 * cloud(c.p * 17.0) + 0.022 * cloud(c.p * 60.0);
-        let wet = (0.92 * smooth(0.19, 0.10, d + ragged)).max(0.7 * smooth(0.12, 0.05, paw + ragged));
-        c.colour = c.colour.lerp(c.colour * vec3(0.42, 0.045, 0.032) + vec3(0.008, 0.0005, 0.0004), wet);
+        // Soaked round the lips, then smears and drops that thin out upwards.
+        let ragged = 0.055 * cloud(c.p * 19.0) + 0.040 * cloud(c.p * 55.0) + 0.020 * cloud(c.p * 160.0);
+        let wet = (0.95 * smooth(0.12, 0.05, d + ragged)).max(0.75 * smooth(0.13, 0.09, d + 1.2 * ragged)).max(0.7 * smooth(0.12, 0.05, paw + ragged));
+        c.colour = c.colour.lerp(c.colour * vec3(0.30, 0.036, 0.026) + vec3(0.008, 0.0005, 0.0004), wet);
     }
     all.extend(skin);
 }
