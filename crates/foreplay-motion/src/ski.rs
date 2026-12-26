@@ -45,6 +45,8 @@ pub struct Ride {
     pub ground: Vec3,
     /// The way the skis point.
     pub yaw: f32,
+    /// How long the skis are.
+    pub skis: f32,
     /// How far they are tilted, to the left above 0.
     pub edge: f32,
     /// What the snow pushes with, as a share of their weight.
@@ -54,6 +56,8 @@ pub struct Ride {
     /// The turn they are after: -1 to the right, 1 to the left.
     pub turn: f32,
     pub tuck: f32,
+    /// Sliding sideways to a stop, laid back against it.
+    pub stops: f32,
     /// Off the snow.
     pub flies: bool,
     /// Seconds since they left it, and until they are back on it. Before a drop the first is below 0.
@@ -156,6 +160,8 @@ pub struct Downhill {
     lifts: [f32; 2],
     /// How much higher or lower than the middle each ski is.
     own: [f32; 2],
+    /// How far each tail is drawn up behind them, off an edge they fly from.
+    tails: [f32; 2],
     /// Which turn it was, and the pole that goes with it: whose, since when, where.
     side: f32,
     plant: [Option<(f32, Vec3)>; 2],
@@ -188,6 +194,11 @@ pub struct Downhill {
     low: f32,
     /// How much the free arm goes up because they are nearly down.
     waves: f32,
+    /// How far they are in a stop, and to which side they lean in it.
+    stops: f32,
+    leant: f32,
+    /// How much of it is in the arms: a slow stop needs none.
+    flung: f32,
     /// Seconds since a roller threw their arms up.
     tossed: f32,
     eyes: Vec3,
@@ -210,6 +221,30 @@ fn toss(since: f32) -> (Vec3, f32) {
     (at, smooth((k / 0.7).min(1.0)) * smooth(((7.5 - k) / 1.5).min(1.0)))
 }
 
+/// How far a ski in the air has to dip its tip for the tail to be clear of what lies behind, and no further than the
+/// tip has room for, nor than a heel comes up in a boot.
+fn clears(at: Vec3, turn: Quat, long: f32, snow: &impl Fn(f32, f32) -> f32) -> f32 {
+    const MOST: f32 = 0.80;
+    let inside = |dip: f32, spots: &[f32]| {
+        let along = turn * Quat::from_rotation_x(dip) * Vec3::Z * long;
+        spots.iter().map(|s| at + along * *s).map(|p| snow(p.x, p.z) + 0.03 - p.y).fold(0.0, f32::max)
+    };
+    let (tail, tip) = ([-0.50, -0.36, -0.22], [0.30, 0.50]);
+    // Snow lets a tip in a little.
+    let (mut best, room) = ((0.0, inside(0.0, &tail)), inside(0.0, &tip).max(0.18));
+    for i in 1..=16 {
+        let dip = MOST * i as f32 / 16.0;
+        if best.1 <= 0.0 || inside(dip, &tip) > room {
+            break;
+        }
+        let deep = inside(dip, &tail);
+        if deep < best.1 - 1e-3 {
+            best = (dip, deep);
+        }
+    }
+    best.0
+}
+
 impl Downhill {
     #[must_use]
     pub fn new(build: Build, yaw: f32) -> Self {
@@ -228,6 +263,7 @@ impl Downhill {
             down: [Quat::from_rotation_y(yaw) * Vec3::new(0.0, -0.8, -0.6); 2],
             lifts: [0.0; 2],
             own: [0.0; 2],
+            tails: [0.0; 2],
             side: 0.0,
             plant: [None; 2],
             weight: [0.0; 2],
@@ -248,7 +284,7 @@ impl Downhill {
             twists: [0.0; 2],
             turning: Turning::new(who),
             tilts: 0.0,
-            low: 0.0, waves: 0.0, tossed: 9.0,
+            low: 0.0, waves: 0.0, stops: 0.0, leant: 1.0, flung: 0.0, tossed: 9.0,
             eyes: Quat::from_rotation_y(yaw) * Vec3::Z * 10.0,
             clock: 0.0,
         }
@@ -325,6 +361,10 @@ impl Downhill {
             let (off, dips, swings) = if first { (ahead * 0.20 + n * 0.12, -0.10, 0.10) } else { (n * 0.10 - ahead * 0.32, 0.85, -0.16) };
             let at = at + off * (self.split * size);
             let turn = Quat::from_axis_angle(n, swings * s * self.split) * turn * Quat::from_rotation_x(dips * self.split);
+            // Off an edge the tails are still over it: they draw the heels up, so that the skis go by it.
+            let up = if ride.flies && self.does.is_none() { clears(at, turn, ride.skis, &snow) } else { 0.0 };
+            self.tails[k] += ((up - self.tails[k]) * near(if up > self.tails[k] { 60.0 } else { 7.0 })).clamp(-3.0 * dt, 9.0 * dt);
+            let turn = turn * Quat::from_rotation_x(self.tails[k]);
             *ski = Ski { at, turn: turn.normalize() };
         }
         let soles = [0, 1].map(|k: usize| {
@@ -335,6 +375,11 @@ impl Downhill {
         // The chest goes where they go, not where the skis are turned to.
         if fast > 0.8 {
             let to = flat.x.atan2(flat.z);
+            // Backwards they look over a shoulder, and the chest goes with it some of the way.
+            let off = wrap_pi(to - ride.yaw);
+            let to = if off.abs() > 1.7 { ride.yaw + 0.55 * off.signum() } else { to };
+            // In a stop the chest is half on the way over the skis, off film.
+            let to = to - 0.6 * wrap_pi(to - ride.yaw) * self.stops;
             self.face = wrap_pi(self.face + wrap_pi(to - self.face) * near(2.6));
         } else {
             self.face = wrap_pi(self.face + wrap_pi(ride.yaw - self.face) * near(3.0));
@@ -360,7 +405,7 @@ impl Downhill {
         let walls = smooth(((0.76 - n.y) / 0.24).clamp(0.0, 1.0));
         self.walls += (walls - self.walls) * near(12.0);
         let walls = self.walls;
-        let turns = self.turning.on * (1.0 - ride.tuck) * (1.0 - self.air) * (1.0 - self.soars.big) * (1.0 - walls);
+        let turns = self.turning.on * (1.0 - ride.tuck) * (1.0 - self.air) * (1.0 - self.soars.big) * (1.0 - walls) * (1.0 - self.stops);
         let moment = self.turning.moment(0.12);
         let bow = bow + moment.fold * turns;
         let bow = bow.max(1.25 * ride.tuck) + 0.10 * self.air;
@@ -407,8 +452,16 @@ impl Downhill {
         // Another filmed one lies at 70 degrees and more, a hand on the snow, and the free arm goes straight up.
         let waves = smooth((side.abs() - 1.02) / 0.26) * turns;
         self.waves += (waves - self.waves) * near(6.0);
-        let to = to + (0.87 * side - to) * self.low;
+        self.stops += (ride.stops * (1.0 - self.air) - self.stops) * near(7.0);
+        if self.stops < 0.1 {
+            self.leant = side.signum();
+            self.flung = ((fast - 4.0) / 4.0).clamp(0.0, 1.0);
+        }
+        // The legs lie back against it, and the trunk about half as far.
+        let to = to + (0.5 * side - to) * self.stops;
+        let to = to + (0.87 * side - to) * self.low * (1.0 - self.stops);
         self.tilts += (to - self.tilts) * near(16.0);
+        let turns = turns.max(self.stops);
         if turns > 0.01 {
             let across = Quat::from_rotation_y(self.face) * Vec3::X;
             for _ in 0..2 {
@@ -480,7 +533,10 @@ impl Downhill {
         });
         let mut does = now.clone();
         let g = &mut does.body;
-        let c = Carriage { hips, turn, upper: Upper::standing(&self.style, 0.0), w: 0.0, bend: Vec3::ZERO, soles, knees: [0.05; 2], arms: [[0.15, 0.6, 0.5]; 2] };
+        // Who reaches for a ski rounds the back and goes down on that side.
+        let holds = trick.holds(share, mirrored);
+        let bend = holds.map_or(Vec3::ZERO, |(i, w, _)| Vec3::new(trick.folds, if i == 0 { 0.35 } else { -0.35 }, 0.0) * w);
+        let c = Carriage { hips, turn, upper: Upper::standing(&self.style, 0.0), w: 0.0, bend, soles, knees: [0.05; 2], arms: [[0.15, 0.6, 0.5]; 2] };
         self.one.carry(&c, g);
         for (i, sole) in soles.iter().enumerate() {
             let leg = self.one.joints.legs[i];
@@ -508,6 +564,16 @@ impl Downhill {
             let long = |j: usize| self.one.build.sk.offsets[j].length();
             let (up, low) = ((turn * side.elbow).normalize_or(chest * Vec3::NEG_Y), (turn * (side.wrist - side.elbow)).normalize_or(chest * Vec3::NEG_Y));
             let to = up * long(fore) + low * long(wrist);
+            let to = match holds {
+                Some((hand, w, along)) if hand == i => {
+                    // The outer edge of the ski, and the fist above it.
+                    let ski = does.skis[i];
+                    let edge = ski.at + ski.turn * Vec3::new(0.06 * s, 0.01, along * size);
+                    let way = (edge - g.pos[arm]).normalize_or(low);
+                    to.lerp((edge - way * (0.09 * size) - g.pos[arm]).clamp_length_max(0.985 * (long(fore) + long(wrist))), w)
+                }
+                _ => to,
+            };
             // A nearly straight arm does not say where its elbow points: back, then.
             let bends = up.reject_from_normalized(to.normalize_or(up)) * 2.0 + chest * Vec3::new(0.05 * s, -0.08, -0.25);
             let bends = chest.inverse() * bends.normalize_or(chest * Vec3::NEG_Z);
@@ -633,7 +699,9 @@ impl Downhill {
         let quiet = quiet.lerp(Vec3::new(film.x * s, film.y, film.z), turns);
         // Laid right over, the inner hand drags through the snow and the outer one balances it, off film.
         let inner = s * self.turning.way > 0.0;
-        let quiet = quiet.lerp(if inner { Vec3::new(0.04 * s, -0.52, 0.0) } else { Vec3::new(0.53 * s, 0.06, -0.03).lerp(Vec3::new(0.26 * s, 0.46, -0.05), self.waves) }, self.low);
+        // Sliding to a stop: the hand up the hill low behind them, the other over their head, off film.
+        let quiet = quiet.lerp(if s * self.leant > 0.0 { Vec3::new(0.20 * s, -0.48, 0.02) } else { Vec3::new(0.32 * s, 0.38, 0.08) }, self.stops * self.flung);
+        let quiet = quiet.lerp(if inner { Vec3::new(0.04 * s, -0.52, 0.0) } else { Vec3::new(0.53 * s, 0.06, -0.03).lerp(Vec3::new(0.26 * s, 0.46, -0.05), self.waves) }, self.low * (1.0 - self.stops));
         let goal = quiet.lerp(open, 0.8 * air).lerp(egg, tuck).lerp(reach, 0.8 * w);
         let wild = self.soars.moment().hands[usize::from(s * self.soars.high < 0.0)];
         let goal = goal.lerp(Vec3::new(wild.x * s, wild.y, wild.z), self.soars.big);
