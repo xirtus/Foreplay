@@ -125,10 +125,15 @@ pub fn clothes(name: &str, who: &str, of: &Fitting, wanted: &dyn Fn() -> bool) -
         return None;
     }
     let set = chosen();
-    let outfit = tailored::Outfit::parse(worn(set, name)?.1).ok()?;
+    hung(worn(set, name)?.1, &format!("{who}-{set:?}"), of, wanted)
+}
+
+/// Any outfit, in the words of [`tailored::Outfit::parse`], as [`clothes`] does it. `kind` names the file.
+pub fn hung(outfit: &str, kind: &str, of: &Fitting, wanted: &dyn Fn() -> bool) -> Option<Clothed> {
+    let outfit = tailored::Outfit::parse(outfit).ok()?;
     // Tests leave nothing behind.
     let dir = folder().filter(|_| !cfg!(test));
-    let kind = format!("clothes-{who}-{set:?}-");
+    let kind = format!("clothes-{kind}-");
     let file = dir.as_ref().map(|d| d.join(format!("{kind}{:016x}.bin", Attire::key(&of.person, &outfit, EDGE, false))));
     let kept = file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| Attire::from_bytes(&b, &of.person, &outfit));
     let attire = match kept {
@@ -141,11 +146,11 @@ pub fn clothes(name: &str, who: &str, of: &Fitting, wanted: &dyn Fn() -> bool) -
             foreplay_drape::use_threads(1);
             let from = Instant::now();
             let a = Attire::new(&of.person, &outfit, EDGE, false, wanted).ok()??;
-            crate::load_log::note(&format!("[clothes] {who} hung in {:.1} s", from.elapsed().as_secs_f32()));
+            crate::load_log::note(&format!("[clothes] {kind} hung in {:.1} s", from.elapsed().as_secs_f32()));
             if let (Some(d), Some(f)) = (&dir, &file)
                 && let Err(e) = keep(d, &kind, f, &a.to_bytes())
             {
-                eprintln!("clothes: {who}'s not kept in {}: {e}", f.display());
+                eprintln!("clothes: {kind} not kept in {}: {e}", f.display());
             }
             a
         }

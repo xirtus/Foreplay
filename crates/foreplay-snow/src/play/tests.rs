@@ -560,7 +560,7 @@ impl folk::Cast for Plain {
     fn build(&self, who: usize) -> Option<(foreplay_motion::duo::Build, &'static str)> {
         Some((foreplay_motion::duo::Build::plain([1.68, 1.80, 1.74][who]), ["Signe", "Kenji", "Imani"][who]))
     }
-    fn draw(&mut self, _: usize, _: &foreplay_motion::snowball::Playing, _: f32) -> Vec<folk::Surface> {
+    fn draw(&mut self, _: &[&foreplay_motion::snowball::Playing], _: f32) -> Vec<Vec<folk::Surface>> {
         vec![]
     }
 }

@@ -204,11 +204,11 @@ pub struct Play {
     /// the built snow was thrown away: drop its meshes at the next frame
     wipe: bool,
 }
-/// Who plays the rivals, and when each was drawn last.
+/// Who plays the rivals, and when they were drawn last.
 #[derive(Default)]
 struct Guests {
     who: Option<Box<dyn folk::Cast>>,
-    drawn: [f32; 3],
+    drawn: f32,
 }
 impl std::fmt::Debug for Guests {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1242,18 +1242,22 @@ impl Play {
         }
         // the rivals and the balls in their hands
         if self.fight.on {
+            let mut played = vec![];
+            if let Some(cast) = &mut self.cast.who {
+                let now: Vec<_> = self.fight.rivals.iter().filter_map(|f| f.actor.as_ref()).map(|a| &a.now).collect();
+                if now.len() == self.fight.rivals.len() {
+                    played = cast.draw(&now, self.time - self.cast.drawn);
+                }
+                self.cast.drawn = self.time;
+            }
             for (k, fr) in self.fight.rivals.iter().enumerate() {
-                if let (Some(a), Some(cast)) = (&fr.actor, &mut self.cast.who) {
-                    let dt = self.time - self.cast.drawn[k];
-                    self.cast.drawn[k] = self.time;
+                if let (Some(a), Some(seen)) = (&fr.actor, played.get(k)) {
                     sh.folk.resize_with(sh.folk.len().max(k + 1), Vec::new);
-                    for (n, one) in cast.draw(k, &a.now, dt).iter().enumerate() {
+                    for (n, one) in seen.iter().enumerate() {
                         if sh.folk[k].len() == n {
                             sh.folk[k].push(r.mesh(&Mesh::default()));
                         }
-                        let v: Vec<f32> = one.points.iter().zip(&one.made).flat_map(|([p, n, _], m)| [p.x, p.y, p.z, n.x, n.y, n.z, f32::from(*m), 0.0]).collect();
-                        let colours: Vec<[f32; 3]> = one.points.iter().map(|p| p[2].to_array()).collect();
-                        r.folk(sh.folk[k][n], &v, &one.tris, &colours);
+                        r.folk(sh.folk[k][n], one.points.as_flattened(), &one.tris, &one.colours);
                         f.draws.push(Draw {
                             mesh: sh.folk[k][n],
                             paint: Paint::Folk,

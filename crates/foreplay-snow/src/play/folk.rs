@@ -26,23 +26,30 @@ pub enum Made {
 /// A surface of somebody at this moment, in the world.
 #[derive(Clone, Debug, Default)]
 pub struct Surface {
-    /// place, way out, colour (linear)
-    pub points: Vec<[Vec3; 3]>,
-    pub made: Vec<u8>,
+    /// place, way out, [`Made`] and nothing, for each point
+    pub(crate) points: Vec<[f32; 8]>,
+    /// linear
+    pub(crate) colours: Vec<[f32; 3]>,
     pub tris: Vec<u32>,
 }
 impl Surface {
+    /// With room for so many points.
+    #[must_use]
+    pub fn new(points: usize, tris: Vec<u32>) -> Self {
+        Surface { points: Vec::with_capacity(points), colours: Vec::with_capacity(points), tris }
+    }
     pub fn point(&mut self, at: Vec3, out: Vec3, colour: Vec3, made: Made) {
-        self.points.push([at, out, colour]);
-        self.made.push(made as u8);
+        self.points.push([at.x, at.y, at.z, out.x, out.y, out.z, f32::from(made as u8), 0.0]);
+        self.colours.push(colour.into());
     }
 }
 /// The people who play the rivals.
 pub trait Cast {
     /// How rival `who` is built, and what they are called.
     fn build(&self, who: usize) -> Option<(Build, &'static str)>;
-    /// Everything there is to see of them, `dt` seconds after the last time.
-    fn draw(&mut self, who: usize, now: &Playing, dt: f32) -> Vec<Surface>;
+    /// Everything there is to see of each, `dt` seconds after the last time. All at once, so that
+    /// they can share the cores.
+    fn draw(&mut self, now: &[&Playing], dt: f32) -> Vec<Vec<Surface>>;
 }
 
 /// The body of one rival.

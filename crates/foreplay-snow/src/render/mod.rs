@@ -1034,8 +1034,8 @@ impl Renderer {
     /// a colour for each.
     pub fn folk(&mut self, id: MeshId, v: &[f32], i: &[u32], colours: &[[f32; 3]]) {
         self.refill(id, v, i);
-        let b: Vec<f32> = colours.iter().flat_map(|c| [0.0, c[0], c[1], c[2], 1.0]).collect();
-        let size = (b.len() * 4) as u64;
+        let b: Vec<[f32; 5]> = colours.iter().map(|c| [0.0, c[0], c[1], c[2], 1.0]).collect();
+        let size = (b.len() * 20) as u64;
         let Some(m) = &mut self.meshes[id.0] else {
             return;
         };
