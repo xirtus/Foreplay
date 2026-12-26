@@ -65,6 +65,8 @@ pub struct Field {
     /// Share of each cell's mass that is water, and its crust of refrozen water. Empty until something melts.
     pub liq: Vec<f32>,
     pub ice: Vec<f32>,
+    /// Melt water that left the snow at each cell and waits for [`Field::take_meltwater`], kg/m2.
+    pub(crate) runoff: Vec<f32>,
     /// kg of melt water that ran out of the snow
     pub drained: f64,
     /// Discs (x, z, radius) that keep the weather off the snow under them, such as an igloo.
@@ -197,6 +199,7 @@ impl Field {
             thaw: 0.0,
             liq: Vec::new(),
             ice: Vec::new(),
+            runoff: Vec::new(),
             drained: 0.0,
             shade: Vec::new(),
             dried: false,
@@ -244,6 +247,7 @@ impl Field {
         self.lost = 0.0;
         self.drained = 0.0;
         (self.liq, self.ice, self.dried) = (Vec::new(), Vec::new(), false);
+        self.runoff = Vec::new();
         self.sweep = Default::default();
         let p = props(temp);
         let Grid { gn, nt, .. } = self.g;
@@ -1080,9 +1084,10 @@ pub(crate) struct Cells {
     pub h: *mut f32,
     pub rho: *mut f32,
     pub loose: *mut f32,
-    /// these two are null while nothing has melted
+    /// these three are null while nothing has melted
     pub liq: *mut f32,
     pub ice: *mut f32,
+    pub runoff: *mut f32,
 }
 // SAFETY: a set of addresses. Every use says why no two workers reach the same cell.
 unsafe impl Send for Cells {}
@@ -1104,6 +1109,7 @@ impl Cells {
             loose: f.loose.as_mut_ptr(),
             liq: wet(&mut f.liq),
             ice: wet(&mut f.ice),
+            runoff: wet(&mut f.runoff),
         }
     }
     #[inline(always)]
