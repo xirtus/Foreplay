@@ -127,7 +127,11 @@ pub struct Goalie {
     off: Vec3,
     /// How long the puck is in the glove.
     held: Option<f32>,
+    /// How long it has lain under them.
+    over: f32,
     pub saves: u32,
+    /// When they last had to do with the puck.
+    last: f32,
     skill: f32,
     seed: u32,
     n: u32,
@@ -166,7 +170,9 @@ impl Goalie {
             comes: None,
             off: Vec3::ZERO,
             held: None,
+            over: 0.0,
             saves: 0,
+            last: -9.0,
             skill,
             seed,
             n: 0,
@@ -239,9 +245,10 @@ impl Goalie {
             *t += dt;
             let g = self.gear[2];
             let to = g.at + g.turn * Vec3::Z * 0.02;
-            puck.velocity = (to - puck.at) / dt.max(1e-4);
-            puck.at = to;
-            puck.velocity = puck.velocity.clamp_length_max(6.0);
+            puck.velocity = ((to - puck.at) / dt.max(1e-4)).clamp_length_max(6.0);
+            puck.at += puck.velocity * dt;
+        } else if self.covers(dt, puck) {
+            self.held = Some(0.0);
         } else if self.meet(was, puck) {
             out.touched = true;
             if self.goal.local(puck.at).z > 0.0 {
@@ -249,6 +256,15 @@ impl Goalie {
             }
         }
         touch
+    }
+
+    /// A puck that lies still under them or before their knees is theirs once
+    /// they are down on it.
+    fn covers(&mut self, dt: f32, puck: &Ball) -> bool {
+        let near = (puck.at - self.at).with_y(0.0).length() < 0.62 * self.one.build.size;
+        let lies = near && self.down > 0.9 && puck.velocity.length() < 0.6 && self.goal.local(puck.at).z > 0.03;
+        self.over = if lies { self.over + dt } else { 0.0 };
+        self.over > 0.30
     }
 
     /// Whether a shot comes, and where it will be when it is here.
@@ -619,6 +635,14 @@ impl Goalie {
         self.gear = gear;
     }
 
+    /// One more shot stopped; what comes off them and back is the same one.
+    fn count(&mut self) {
+        if self.seen > 0.0 && self.clock - self.last > 1.0 {
+            self.saves += 1;
+        }
+        self.last = self.clock;
+    }
+
     /// What the puck runs into on its way from `was`.
     fn meet(&mut self, was: Vec3, puck: &mut Ball) -> bool {
         let way = puck.at - was;
@@ -649,7 +673,7 @@ impl Goalie {
                 let into = v.dot(n);
                 if g.kind == Kind::Glove && (v.length() > 1.0 && into < 0.0 || v.length() < 2.5 && self.down > 0.6) {
                     self.held = Some(0.0);
-                    self.saves += u32::from(self.seen > 0.0);
+                    self.count();
                     puck.at = p;
                     return true;
                 }
@@ -660,7 +684,7 @@ impl Goalie {
                 puck.at.y = puck.at.y.max(self.at.y + crate::ball::Make::PUCK_HIGH);
                 let along = v - n * into;
                 puck.velocity = self.velocity + along * (0.35 + 0.4 * f32::from(u8::from(g.kind != Kind::Body))) - n * (into * g.kind.bounce());
-                self.saves += u32::from(self.seen > 0.0);
+                self.count();
                 (self.seen, self.comes) = (0.0, None);
                 return true;
             }
