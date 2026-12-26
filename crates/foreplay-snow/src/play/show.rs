@@ -500,7 +500,9 @@ const SNOWMAN: &[Beat] = &[
         "A head, small enough to lift.",
         Cam::Walker([1.8, 1.5, 2.2], [0.0, 0.7, 0.0], 42.0),
         |c| {
-            if c.p.roller.r > 0.13 {
+            // with a body to bend down it starts bigger
+            let enough = if c.p.cast.you.is_some() { 0.185 } else { 0.13 };
+            if c.p.roller.r > enough {
                 c.i.walk = Vec2::ZERO;
                 let b = c.mark[1];
                 face(c, b.x, b.z);

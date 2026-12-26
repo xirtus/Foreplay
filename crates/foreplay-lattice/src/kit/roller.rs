@@ -11,6 +11,10 @@ use bevy_math::{Mat3, Quat, Vec3};
 /// The ball slot the roller grows in; the snow's hands use 0, 1 and 5 to 12.
 pub const ROLL: usize = 2;
 
+/// How far it turns about upright while it rolls one radian: a ball pushed by two hands never runs
+/// quite straight.
+pub const TWIST: f32 = 0.42;
+
 #[derive(Debug)]
 pub struct Roller {
     /// packed density a rolled ball is built at, kg/m3
@@ -86,6 +90,25 @@ impl Roller {
     pub fn mesh_of<'a>(&self, s: &'a impl Ground) -> &'a Mesh {
         &s.ball(ROLL).mesh
     }
+    /// How far its skin is from its middle, `n` from there in the ball's own frame, under something as
+    /// big as a palm.
+    pub fn skin(&self, s: &impl Ground, n: Vec3) -> f32 {
+        let (u, b) = (n.any_orthonormal_vector(), s.ball(ROLL));
+        let v = n.cross(u);
+        let far = |n: Vec3| {
+            let mut d = self.r * 1.35;
+            for _ in 0..24 {
+                let off = b.sample(c3(n * d));
+                if off < 5e-4 {
+                    break;
+                }
+                d -= off.max(1e-3);
+            }
+            d
+        };
+        let wide = 0.03 / self.r.max(0.05);
+        [Vec3::ZERO, u, -u, v, -v].map(|o| far((n + o * wide).normalize())).into_iter().fold(0.0, f32::max)
+    }
     /// Push the ball by (dx, dz) metres over `dt` seconds.
     pub fn roll(&mut self, s: &mut impl Ground, dx: f32, dz: f32, dt: f32) {
         let l = dx.hypot(dz);
@@ -97,8 +120,7 @@ impl Roller {
         self.p.z += dz;
         let axis = Vec3::new(dz / l, 0.0, -dx / l);
         let turn = Quat::from_axis_angle(axis, l / self.r);
-        // a little twist, as a ball pushed by two hands never runs quite straight
-        self.q = (Quat::from_axis_angle(Vec3::Y, l / self.r * 0.42) * turn * self.q).normalize();
+        self.q = (Quat::from_axis_angle(Vec3::Y, l / self.r * TWIST) * turn * self.q).normalize();
         let (coh, y, d) = (
             s.packs(self.p.x, self.p.z),
             s.surf(self.p.x, self.p.z),

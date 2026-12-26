@@ -678,6 +678,8 @@ impl Play {
             you.me.block = false;
             you.me.ends = None;
             you.me.big = self.roller.on.then_some((self.roller.p, self.roller.r));
+            (you.me.turns, you.me.twist) = (self.roller.q, roller::TWIST);
+            you.me.skins = you.me.palms_on().filter(|_| self.roller.on).map(|on| on.map(|(n, _)| self.roller.skin(&self.snow, n)));
         }
         if self.roller.on != you.rolls {
             you.rolls = self.roller.on;
@@ -862,7 +864,10 @@ impl Play {
         }
         let q = self.body.pos + self.ahead_flat() * 0.55;
         if self.snow.f.depth(q.x, q.y) > 0.05 {
-            self.roller.start(&mut self.snow, q.x, q.y, 0.11);
+            // Nobody walks bent down to a ball as small as a fist: with a body to bend they first heap up
+            // one that reaches their shins.
+            let r = if self.cast.you.is_some() { 0.17 } else { 0.11 };
+            self.roller.start(&mut self.snow, q.x, q.y, r);
             self.events.push(Event::Scoop(0.8));
         }
     }
@@ -872,7 +877,7 @@ impl Play {
         let mut t = self.body.pos + f * (0.42 + self.roller.r);
         if let Some(you) = &self.cast.you {
             // it goes where the palms push it, and waits until they are on it
-            t = you.me.pushes(self.roller.r).map_or(Vec2::new(self.roller.p.x, self.roller.p.z), |p| Vec2::new(p.x, p.z));
+            t = you.me.pushes().map_or(Vec2::new(self.roller.p.x, self.roller.p.z), |p| Vec2::new(p.x, p.z));
         }
         let (dx, dz) = (t.x - self.roller.p.x, t.y - self.roller.p.z);
         self.roller.roll(&mut self.snow, dx, dz, dt);

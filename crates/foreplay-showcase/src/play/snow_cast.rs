@@ -41,7 +41,11 @@ impl Friend {
 
     fn draw(&mut self, now: &Playing, dt: f32) -> Option<Vec<Surface>> {
         self.t += dt;
-        let pose = self.me.pose(&now.wading.body, now.wading.fingers);
+        let (body, fingers) = (&now.wading.body, now.wading.fingers);
+        let pose = match now.rolls {
+            Some(ball) => self.me.pose_round(&self.one.person, body, fingers, ball),
+            None => self.me.pose(body, fingers),
+        };
         let (at, turn) = self.me.skull();
         self.one.let_hair_fall(turn);
         let laid = self.one.lay(&pose, at, turn)?;
