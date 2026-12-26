@@ -21,7 +21,10 @@
 //! seconds of someone doing nothing.
 //!
 //! `--say "Maybe tomorrow" --seconds 1.2` lets them say it, 24 frames a second,
-//! and `--hear voice.wav` (16 bit) moves their face to a recorded voice; add
+//! `--hear voice.wav` (16 bit) moves their face to a recorded voice, and
+//! `--mouth mouth.csv` to the mouth of a voice that Vox sang, `--sounds sounds.csv`
+//! to a singing voice whose sounds and their times are known (`sound,start_s,end_s`),
+//! eyes, brows and head with it; add
 //! `--idle 0.041667` to keep the rest of the face alive. `--feel happy` (calm,
 //! happy, sad, angry, afraid, disgusted, surprised) says it with that feeling,
 //! `--strength 0..1` how much (0.5). `--feels FILE` has seven numbers a line, one
@@ -36,7 +39,8 @@ use std::io::Write as _;
 use bevy_math::Vec3;
 use foreplay_motion::face_instinct::FaceMuscleState;
 use foreplay_motion::feeling::{Feeling, Heart, Manner, Mood};
-use foreplay_motion::speech::{Talk, spell};
+use foreplay_motion::performer::perform;
+use foreplay_motion::speech::{Mouth, Talk, spell, timed};
 use foreplay_people::FaceMuscles;
 use foreplay_people::basis::head_size_offset;
 use foreplay_persona::aging::{age_head, creases_of};
@@ -233,6 +237,18 @@ fn main() {
     } else if let Some(path) = value("--hear") {
         let (voice, rate) = wav(path);
         talk = Talk::builtin().hear(&voice, rate, 24.0);
+    } else if let Some(path) = value("--sounds") {
+        let text = std::fs::read_to_string(path).expect("read --sounds");
+        let sounds = timed(&text).expect("lines of sound,start_s,end_s");
+        let seconds = sounds.last().map_or(0.0, |s| s.end);
+        talk = Talk::builtin().sing(&sounds, seconds, 24.0);
+        let person = value("--cast").and_then(|n| cast_member(n)).unwrap_or_else(default_cast_member).params().seed;
+        let felt = perform(&talk, &sounds, 24.0, u64::from(person));
+        turns = felt.iter().map(|f| [f.head[1], f.head[0]]).collect();
+        talk = felt.iter().map(|f| f.face).collect();
+    } else if let Some(path) = value("--mouth") {
+        let text = std::fs::read_to_string(path).expect("read --mouth");
+        talk = Mouth::faces(&Mouth::read(&text).expect("a file that vox-sing wrote"), 24.0);
     }
     if let Some(name) = value("--feel") {
         let feeling = Feeling::ALL.into_iter().find(|f| f.name() == name).expect("--feel NAME");
@@ -434,6 +450,6 @@ fn main() {
         if let Some(o) = &other {
             save("-rig", &o.clay(c, w, h));
         }
-        println!("{i} {name}");
+        println!("{i} {name} look {:.1} {:.1} head {:.1} {:.1} blink {:.2}", m.look_side[0] * 33.0, m.look_up[0] * 24.0, turn[0], turn[1], m.blink[0]);
     }
 }

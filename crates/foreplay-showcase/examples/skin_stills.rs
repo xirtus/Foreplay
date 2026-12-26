@@ -123,7 +123,7 @@ fn still(r: &mut Renderer, out: &std::path::Path, name: &str, keys: &[(&str, &st
     let width = num("size", 900.0) as u32;
     let height = (width as f32 * num("ratio", 1.0)) as u32;
     let view = View { name: name.into(), eye, target, fov_deg: 2.0 * (0.5 * tall / far).atan().to_degrees(), time: 15.5, shadow_center: target, shadow_radius: num("shade", 1.2), exposure: num("exposure", 0.62) };
-    let frame = PlayFrame { view, draws, hud: Vec::new(), rects: Vec::new(), textured: Vec::new(), trample: Vec::new(), env, ground_stamps: Vec::new(), veins, wrinkles: who.wrinkles.iter().cloned().collect() };
+    let frame = PlayFrame { view, draws, hud: Vec::new(), rects: Vec::new(), marks: Vec::new(), numbers: Default::default(), textured: Vec::new(), trample: Vec::new(), env, ground_stamps: Vec::new(), veins, wrinkles: who.wrinkles.iter().cloned().collect() };
     let _ = r.render_play_image(&frame, &mut [], width, height, 2.0);
     let t0 = std::time::Instant::now();
     r.render_play_image(&frame, &mut [], width, height, 2.0).save(out.join(format!("{name}.png"))).expect("write picture");
