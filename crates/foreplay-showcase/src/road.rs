@@ -4,6 +4,7 @@
 //! world and the feet's ground (`play::world`, `play::hero::ground`) ask [`Decks::top`].
 use crate::layout::{Layout, MOUTH, RoadKind, mouth_pull, nearest_of, pull};
 use crate::mesh::{Mesh, Vertex, mat};
+use crate::noise::smoothstep;
 use bevy_math::{Vec2, Vec3};
 use foreplay_causeway::ribbon::{Dirt, Meets, Point, Ribbon, fine_line};
 use std::collections::HashMap;
@@ -151,7 +152,7 @@ struct Piece {
     per: f32,
     a: Vec3,
     b: Vec3,
-    /// How much wider the road is at both ends.
+    /// How much wider the road is at both ends; of dirt, how far it has sunk ([`Trail::sunk`]).
     wider: [f32; 2],
     /// It opens into the coast road here ([`onto_coast`]).
     mouth: bool,
@@ -184,6 +185,19 @@ pub struct Trail {
     pub dirt: Dirt,
 }
 
+impl Trail {
+    /// How far the dirt has sunk into the land at `q` (m): it runs out over its last steps, so that
+    /// it goes under the flags of a square and never ends in a sawn edge.
+    #[must_use]
+    pub fn sunk(&self, q: Vec2) -> f32 {
+        if self.closed {
+            return 0.0;
+        }
+        let end = |p: Option<&Vec3>| p.map_or(f32::MAX, |p| v2(*p).distance(q));
+        0.24 * (1.0 - smoothstep(0.2, 2.6, end(self.line.first()).min(end(self.line.last()))))
+    }
+}
+
 /// Dirt roads (two ruts) and trails (one worn line), without what is paved.
 #[must_use]
 pub fn trails(lay: &Layout) -> Vec<Trail> {
@@ -200,7 +214,7 @@ pub fn trails(lay: &Layout) -> Vec<Trail> {
             let m = lay.masks(p.x, p.z);
             let q = v2(*p);
             // under water, on paving, on asphalt or on something else's way over the ground
-            lay.h(p.x, p.z) < 0.25 || m.paved > 0.5 || (m.road > 0.3 && asphalt.iter().any(|r| off_line(q, &r.pts, r.closed) < 0.5 * r.width - 0.4))
+            lay.h(p.x, p.z) < 0.25 || m.paved > 0.5 || crate::harbor::on_flags(lay, q) || (m.road > 0.3 && asphalt.iter().any(|r| off_line(q, &r.pts, r.closed) < 0.5 * r.width - 0.4))
         };
         if closed && !line.iter().any(stops) {
             out.push(Trail { line, closed, dirt });
@@ -243,8 +257,8 @@ impl Decks {
             }
         }
         for t in trails(lay) {
-            let n = t.line.len();
-            o.lay(Profile::Dirt(t.dirt), &t.line, t.closed, &vec![0.0; n], &vec![false; n], t.dirt.reach());
+            let sunk: Vec<f32> = t.line.iter().map(|p| t.sunk(v2(*p))).collect();
+            o.lay(Profile::Dirt(t.dirt), &t.line, t.closed, &sunk, &vec![false; sunk.len()], t.dirt.reach());
         }
         o
     }
@@ -297,7 +311,7 @@ impl Decks {
                 Profile::Asphalt(r) => r,
                 Profile::Dirt(dirt) => {
                     if gravel && d <= dirt.reach() {
-                        let y = ground + dirt.rise(side * d, q.x, q.y);
+                        let y = ground + dirt.rise(side * d, q.x, q.y) - (p.wider[0] + (p.wider[1] - p.wider[0]) * t);
                         if counts(y) {
                             beside = Some(beside.map_or(y, |o| o.max(y)));
                         }
@@ -388,7 +402,7 @@ pub fn dirt_mesh(lay: &Layout) -> Mesh {
     let mut m = Mesh::new();
     for t in trails(lay) {
         let line: Vec<[f32; 3]> = t.line.iter().map(|p| p.to_array()).collect();
-        let (points, tris) = t.dirt.mesh(&line, t.closed, &|x, z| lay.h(x, z));
+        let (points, tris) = t.dirt.mesh(&line, t.closed, &|x, z| lay.h(x, z) - t.sunk(Vec2::new(x, z)));
         add(&mut m, &points, &tris, -1.0 - t.dirt.seed as f32);
     }
     m
@@ -494,7 +508,8 @@ mod tests {
         for v in m.vertices.iter().step_by(11) {
             let p = Vec3::from(v.pos);
             let land = lay.h(p.x, p.z);
-            if p.y <= land + 0.01 {
+            // (it dives under at its ends, where a hand's breadth changes much)
+            if p.y <= land + 0.04 {
                 continue;
             }
             let Some(top) = decks.top(v2(p), land, true, |y| y > land) else { panic!("no road at {p}") };
@@ -512,6 +527,12 @@ mod tests {
         for s in strips(&lay).iter().filter(|s| s.kind == RoadKind::Lane) {
             assert!(s.line.iter().all(|p| lay.masks(p.x, p.z).paved <= 0.5));
             assert!(s.wider.iter().all(|w| (0.0..=3.6).contains(w)));
+        }
+        // and dirt goes under before it gets there
+        for t in trails(&lay) {
+            assert!(t.line.iter().all(|p| !crate::harbor::on_flags(&lay, v2(*p))));
+            let ends = [t.line.first(), t.line.last()].into_iter().flatten();
+            assert!(t.closed || ends.map(|p| t.sunk(v2(*p))).all(|d| d > 0.2));
         }
     }
 }
