@@ -1786,6 +1786,13 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.165,
             0.0,
         ),
+        // Room for its neck.
+        _ if plan.name == "giraffe" => (
+            at + vec3(3.9, -0.10, 1.35) * g,
+            at + (beast.head - at) * vec3(0.45, 0.18, 0.45) - Vec3::Y * 0.17 * g,
+            0.46,
+            0.012,
+        ),
         // Room for its horns.
         _ if plan.name == "gazelle" => (
             at + vec3(2.9, -0.06, 1.95) * g,
