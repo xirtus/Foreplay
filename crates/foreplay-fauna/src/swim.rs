@@ -135,6 +135,23 @@ struct Water {
     spine: Vec<f32>,
     /// What sets it apart from the others.
     own: f32,
+    /// How far its jaw is let down at rest, for one with soft parts.
+    gape: f32,
+}
+
+/// The bones of the soft parts of a body, after its spine and breast fins:
+/// the jaw, the throat with the belly, the left and right gill cover, the
+/// outer halves of the left and right breast fin, of the tail fin and of the
+/// back fin, and the root and the upper half of a lure.
+pub mod soft {
+    pub const JAW: usize = 0;
+    pub const BELLY: usize = 1;
+    pub const GILLS: usize = 2;
+    pub const FINS: usize = 4;
+    pub const TAIL: usize = 6;
+    pub const BACK: usize = 7;
+    pub const LURE: usize = 8;
+    pub const ALL: usize = 10;
 }
 
 impl Animal for Swimmer {
@@ -152,7 +169,8 @@ impl Swimmer {
     /// tail tip and with joints at `spine` lengths back from the snout.
     #[must_use]
     pub fn by(mut self, way: &'static Way, long: f32, spine: &[f32]) -> Self {
-        debug_assert_eq!(spine.len() + 2, self.rest.len());
+        let more = if way.soft.is_some() { soft::ALL } else { 0 };
+        debug_assert_eq!(spine.len() + 2 + more, self.rest.len());
         let beat = Beat::new(self.phase);
         self.water = Some(Water {
             way,
@@ -160,7 +178,17 @@ impl Swimmer {
             long,
             spine: spine.to_vec(),
             own: self.time * 1.9,
+            gape: 0.0,
         });
+        self
+    }
+
+    /// Says how far the jaw is let down, in radians, in the body it wears.
+    #[must_use]
+    pub fn gaping(mut self, gape: f32) -> Self {
+        if let Some(w) = &mut self.water {
+            w.gape = gape;
+        }
         self
     }
 
@@ -418,6 +446,47 @@ impl Swimmer {
 }
 
 impl Swimmer {
+    /// Adds the bones of its soft parts, each to the one that carries it.
+    fn soften(&self, w: &Water, joints: &mut Vec<(Quat, Vec3)>) {
+        let Some(flesh) = w.beat.flesh(w.way) else {
+            return;
+        };
+        let n = w.spine.len();
+        let long = w.long;
+        // Carried by `on`, turned by `turn` and moved aside by `off`.
+        let mut add = |k: usize, on: usize, turn: Quat, off: Vec3| {
+            let (up, start) = joints[on];
+            debug_assert_eq!(joints.len(), n + 2 + k);
+            joints.push((
+                (up * turn).normalize(),
+                start + up * (self.rest[n + 2 + k] - self.rest[on] + off),
+            ));
+        };
+        let still = Quat::IDENTITY;
+        let jaw = Quat::from_rotation_x(flesh.jaw - w.gape);
+        add(soft::JAW, 0, jaw, Vec3::ZERO);
+        // Flesh hangs behind when the body rolls: its deepest part most.
+        let down = vec3(0.60 * flesh.sags, -0.045 * flesh.throat, 0.0) * long;
+        add(soft::BELLY, 0, still, down);
+        for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
+            let out = vec3(side * 0.038 * flesh.gills, 0.0, -0.008 * flesh.gills);
+            add(soft::GILLS + i, 0, still, out * long);
+        }
+        for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
+            let turn = w.beat.tip_of_breast(w.way, side);
+            add(soft::FINS + i, n + i, turn, Vec3::ZERO);
+        }
+        let tail = Quat::from_rotation_y(-flesh.tail_fin);
+        add(soft::TAIL, n - 1, tail, Vec3::ZERO);
+        let back = Quat::from_rotation_z(-flesh.back_fin);
+        add(soft::BACK, n - 3, back, Vec3::ZERO);
+        for (i, a) in flesh.lure.into_iter().enumerate() {
+            let turn = Quat::from_rotation_z(-a.y) * Quat::from_rotation_x(a.x);
+            let on = if i == 0 { 0 } else { n + 2 + soft::LURE };
+            add(soft::LURE + i, on, turn, Vec3::ZERO);
+        }
+    }
+
     fn by_instinct(&self, w: &Water) -> Pose {
         let Water {
             way,
@@ -444,6 +513,7 @@ impl Swimmer {
                 at + trunk * (self.rest[spine.len() + i] - self.rest[0]),
             ));
         }
+        self.soften(w, &mut joints);
         Pose {
             joints,
             stream: Vec3::ZERO,
