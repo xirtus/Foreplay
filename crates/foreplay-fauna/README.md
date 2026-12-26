@@ -75,3 +75,6 @@ The animal can be `deer`, `buck`, `horse`, `bear`, `raccoon`, `mouse`, `wolf`, `
 For a creature (`condor`, `flamingo`, `hummingbird`, `macaw`, `toucan`, `sealion`, `otter`, `garibaldi`, `shark`, `ray`, `bee`, `monarch`, `morpho`, `jelly`) the act is `rest`, `walk`, `swim`, `fly`, `rush`, `glide` or `hover`.
 
 Not here yet: see-through bee wings and jelly bells (they are drawn milky), paths for flying and swimming (the game moves the creature, `pose` moves its body). Reproductive organs are left out.
+
+Opened, eaten and rotten animals: the module `unlace`, described in
+[docs/design/carcass.md](../../docs/design/carcass.md).

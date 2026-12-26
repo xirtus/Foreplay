@@ -21,6 +21,8 @@ Needs numpy and Pillow.
 
 A fish also knows `BACK` (the colour of the water behind it), `TINT` (the colour
 of the lamp) and `FAR` (how its far breast fin is held: turned forward, swung out).
+`LAMPS` lights it by a diver's flash instead of from above: for each lamp the way
+to it, half its width in degrees and its power, with semicolons between.
 """
 import json
 import os
