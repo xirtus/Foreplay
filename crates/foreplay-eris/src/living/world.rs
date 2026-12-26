@@ -51,6 +51,9 @@ pub struct Rules {
     /// No animals wander in from beyond the hills and none are born: the game brings
     /// in newcomers itself, for a place where every animal has a body to be seen.
     pub closed: bool,
+    /// How much of life goes on out of doors: 0 is usual, 1 a warm town where people eat, sit
+    /// and talk on the square.
+    pub outdoors: f32,
 }
 
 impl Default for Rules {
@@ -60,6 +63,7 @@ impl Default for Rules {
             mishaps: 1.0,
             keeps: None,
             closed: false,
+            outdoors: 0.0,
         }
     }
 }
@@ -109,6 +113,8 @@ pub struct World {
     pub(crate) lurking: Vec<Id>,
     /// Who has been walking whom home, and since when.
     pub(crate) escorts: BTreeMap<(Id, Id), Time>,
+    /// Whom the game shows: see [`crate::living::body`].
+    pub(crate) bodied: Vec<Id>,
     /// The other quarters, when this is one of a city, and who leaves for them.
     pub city: Option<View>,
     pub(crate) leaving: Vec<Household>,
@@ -129,6 +135,9 @@ pub struct World {
     /// How many of each kind the country round a town carries. At first as in
     /// [`Nature::start`]; [`World::inhabit`] sets it from a web.
     pub(crate) carries: Vec<[u32; Species::ALL.len()]>,
+    /// Derived live indices (rebuilt on unfold; zero bytes in `Fold`/`pack`).
+    pub(crate) people: Vec<Id>,
+    pub(crate) travelling: Vec<Id>,
     pub(crate) rng: Rng,
     pub(crate) alarms: BinaryHeap<Reverse<(Time, u32, Id)>>,
     pub(crate) next_hour: Time,
@@ -228,6 +237,7 @@ impl World {
             streets: BTreeMap::new(),
             lurking: Vec::new(),
             escorts: BTreeMap::new(),
+            bodied: Vec::new(),
             city: None,
             leaving: Vec::new(),
             lying: BTreeMap::new(),
@@ -241,6 +251,8 @@ impl World {
             hens: vec![24; towns],
             wild: vec![[0; Species::ALL.len()]; towns],
             carries: vec![Species::ALL.map(|s| s.nature().start as u32); towns],
+            people: Vec::new(),
+            travelling: Vec::new(),
             rng: Rng::new(seed),
             alarms: BinaryHeap::new(),
             next_hour: HOUR,
@@ -474,6 +486,7 @@ impl World {
             .or_else(|| self.land.in_town(town, PlaceKind::Chapel).next())
             .unwrap_or(0);
         let id = self.being(name, soul, town, at);
+        self.people.push(id);
         let mut r = Rng::new(self.seed ^ (u64::from(id) << 28));
         self.who_mut(id).values = Values::grown(&nature, || r.bell());
         self.who_mut(id).prone = Rng::new(self.seed ^ (u64::from(id) << 24)).bell();
@@ -521,6 +534,7 @@ impl World {
             fear: Vec::new(),
             bred: self.now,
             known: Vec::new(),
+            bad_hours: Vec::new(),
             owner: None,
             on: Vec::new(),
             dose: None,
@@ -725,7 +739,7 @@ impl World {
 
     /// Every decision has its own dice. So one thing that goes another way changes
     /// what follows from it, and nothing else.
-    fn own_dice(&mut self, who: u64) {
+    pub(crate) fn own_dice(&mut self, who: u64) {
         let when = u64::from(self.now).wrapping_mul(0xa24b_aed4_963e_e407);
         self.rng = Rng::new(self.seed ^ when ^ who.wrapping_mul(0x9fb2_1c65_1e98_df25));
     }
@@ -742,6 +756,8 @@ impl World {
             }
             if t.crash {
                 self.far_crash(id);
+            } else if let Some(last) = self.awaits(id) {
+                self.alarm(id, last);
             } else {
                 self.arrive(id);
             }
@@ -890,6 +906,7 @@ impl World {
             let walk = walk / (1.0 - 0.45 * p.hampered(Part::Leg));
             let sober = p.drunk < 0.25 || p.nature.honest + p.nature.diligent * 0.5 < 0.62;
             let can = p.car == Some(from)
+                && !self.has_body(id)
                 && !p.car_broken
                 && p.jailed_until <= self.now
                 && !matches!(plan.act, Act::Heal | Act::Burgle);
@@ -947,6 +964,9 @@ impl World {
             staged,
             crash,
         });
+        if !self.travelling.contains(&id) {
+            self.travelling.push(id);
+        }
         self.alarm(id, arrive);
         if let Some(friend) = along {
             let place = self.beings[id as usize].trip.as_ref().map(|t| t.plan.place);
@@ -967,6 +987,7 @@ impl World {
         let Some(trip) = self.beings[id as usize].trip.take() else {
             return;
         };
+        self.travelling.retain(|&o| o != id);
         self.off_the_road(id);
         let place = trip.plan.place;
         self.beings[id as usize].at = place;
@@ -1020,6 +1041,7 @@ impl World {
             return;
         }
         if let Some(trip) = self.beings[id as usize].trip.take() {
+            self.travelling.retain(|&o| o != id);
             self.off_the_road(id);
             // Counts as standing at the end it was nearer to.
             let half = trip.left + (trip.arrive - trip.left) / 2;
@@ -1111,12 +1133,32 @@ impl World {
 
     /// Everybody within `radius`, alive and out in the world.
     pub fn near(&self, centre: Vec2, radius: f32) -> Vec<Id> {
-        (0..self.beings.len() as Id)
-            .filter(|&i| {
-                self.beings[i as usize].alive
-                    && self.position(i).distance_squared(centre) < radius * radius
-            })
-            .collect()
+        let r2 = radius * radius;
+        let mut out = Vec::new();
+        for p in &self.land.places {
+            if p.here.is_empty() {
+                continue;
+            }
+            let reach = radius + p.size + 6.0;
+            if p.pos.distance_squared(centre) > reach * reach {
+                continue;
+            }
+            for &id in &p.here {
+                let b = &self.beings[id as usize];
+                if b.alive && b.trip.is_none() && self.position(id).distance_squared(centre) < r2 {
+                    out.push(id);
+                }
+            }
+        }
+        for &id in &self.travelling {
+            let b = &self.beings[id as usize];
+            if b.alive && b.trip.is_some() && self.position(id).distance_squared(centre) < r2 {
+                out.push(id);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     // ---- once an hour ----
@@ -1141,6 +1183,12 @@ impl World {
         self.small_life();
         self.love_hour(h, today);
         self.inner_hour();
+        // Prune any trips cleared outside world/city (e.g. player/law).
+        let beings = &self.beings;
+        self.travelling.retain(|&i| {
+            let b = &beings[i as usize];
+            b.alive && b.trip.is_some()
+        });
         self.ways_hour(h);
         self.circles_hour(h);
         self.stuff_hour(h, today);
@@ -1196,11 +1244,13 @@ impl World {
         let on_trip = b.trip.take().is_some();
         let pos = self.land.places[at as usize].pos;
         if on_trip {
+            self.travelling.retain(|&o| o != id);
             self.off_the_road(id);
         } else {
             self.land.places[at as usize].here.retain(|&o| o != id);
         }
         if self.is_person(id) {
+            self.people.retain(|&o| o != id);
             let cause = if cause != 0 {
                 cause
             } else if hungry {

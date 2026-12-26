@@ -10,6 +10,7 @@ use crate::seabird::{Hunt, Kind, mid};
 use crate::shape::luck;
 use crate::webfoot::FLAT;
 use crate::wing::Flight;
+use crate::wink::Wink;
 use crate::{Effort, Pose};
 use bevy_math::{FloatExt, Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{PI, TAU};
@@ -102,6 +103,9 @@ pub struct Perch {
     time: f32,
     turns: u32,
     rest: Vec<Vec3>,
+    /// Its lids, and where its left eye looks at rest.
+    pub eyes: Wink,
+    gaze: Vec3,
     /// The tip of the bill at rest.
     bill: Vec3,
     /// How far it turns to lie level, and how high its hips are then over the
@@ -226,6 +230,8 @@ impl Perch {
             time,
             turns: 0,
             rest,
+            eyes: Wink::default(),
+            gaze: kind.eye(&body, false).1,
             bill: kind.tip(false),
             level,
             rise: -low - kind.draft * (high - low),
@@ -345,7 +351,10 @@ impl Perch {
         }
         let calm = 1.0 - 0.6 * smooth(0.05, 0.3, self.speed);
         self.looks += (self.want * calm - self.looks) * soft(24.0, dt);
-        self.look += (self.looks - self.look) * soft(24.0, dt);
+        let turned = (self.looks - self.look) * soft(24.0, dt);
+        self.look += turned;
+        let fast = turned.length() / dt.max(1e-4);
+        self.eyes.step(dt, self.peck, fast, self.yaw);
     }
 
     /// On by `dt` seconds under water, towards a place there, at so many
@@ -523,6 +532,16 @@ impl Perch {
             }
         }
         all.append(&mut toes);
+        if self.kind.flipper.is_none() {
+            for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
+                let n = self.gaze * vec3(side, 1.0, 1.0);
+                for (lid, &shut) in self.eyes.shut.iter().enumerate() {
+                    let at = rest[rest.len() - 6 + 3 * i + lid];
+                    let (head, on) = spine[1];
+                    all.push((head * self.kind.winked(n, lid, shut), on + head * (at - rest[1])));
+                }
+            }
+        }
         Pose {
             joints: all
                 .into_iter()

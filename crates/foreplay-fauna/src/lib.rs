@@ -169,6 +169,7 @@ mod stripes;
 mod zebra;
 pub mod zoo;
 pub mod wing;
+pub mod wink;
 mod wolf;
 mod coyote;
 mod hyena;

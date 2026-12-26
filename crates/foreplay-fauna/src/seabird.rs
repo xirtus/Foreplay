@@ -1031,6 +1031,7 @@ impl Kind {
         while x > -8.0 * s {
             let t = smooth(-8.0 * s, 0.33 * w.long, x);
             let long = (17.0 + 60.0 * t.powf(1.3)) * s * w.small;
+            let rough = if self.fowl.is_some() && !self.downy() { w.lance } else { 0.0 };
             let half = long * (0.28 - 0.085 * t) * (1.0 - 0.36 * w.lance);
             let [top, low] = self.edges(x);
             let wide = (low - top) * body.stretch(w.bend + x, side * 0.5 * (top + low)).y;
@@ -1040,9 +1041,9 @@ impl Kind {
                 let j = |k: u32| luck(seed as f32 * 0.013, k as f32) - 0.5;
                 let q = (i as f32 + 0.25 + 0.5 * (row % 2) as f32 + 0.3 * j(1)) / count as f32;
                 let mut f = vane(
-                    long * (1.0 + 0.2 * j(2)),
-                    half * (1.0 + 0.2 * j(5)),
-                    0.20 + 0.35 * (1.0 - t),
+                    long * (1.0 + (0.2 + 0.5 * rough) * j(2)),
+                    half * (1.0 + (0.2 + 0.3 * rough) * j(5)),
+                    0.20 + 0.35 * (1.0 - t) + 0.35 * rough,
                 );
                 f.tip = 0.55 + 0.35 * w.lance;
                 f.down = 0.08 * t;
@@ -1054,10 +1055,10 @@ impl Kind {
                 add(
                     x - 12.0 * s * (q - 0.35) + 0.16 * long * j(4),
                     q,
-                    q * 0.985,
+                    q * 0.985 + 0.10 * rough * j(7),
                     COVERT,
                     f,
-                    [h, 0.6 + 0.032 * long / s],
+                    [h, 0.6 + 0.032 * long / s * (1.0 + 1.6 * rough * j(6).abs())],
                     seed,
                 );
             }
@@ -1659,6 +1660,26 @@ impl Kind {
         }
     }
 
+    /// Its three moving lids to either side, on bones from `first` on.
+    fn lids(&self, c: &mut Clay, body: &Loft, first: usize) {
+        let (at, n) = self.eye(body, false);
+        for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
+            let flip = vec3(side, 1.0, 1.0);
+            let eye = (at * flip, n * flip);
+            for lid in 0..3 {
+                let (nu, nv) = (14, 10);
+                let grid: Vec<_> = (0..(nu + 1) * (nv + 1))
+                    .map(|k| {
+                        let (u, v) = (k % (nu + 1), k / (nu + 1));
+                        self.lidded(eye, lid, u as f32 / nu as f32, v as f32 / nv as f32)
+                    })
+                    .collect();
+                let bone = (first + 3 * i + lid) as u8;
+                c.sheet(nu, nv, &grid, |k| grid[k].0 - self.hinge(eye), [0.35, 0.0], |_| only(bone));
+            }
+        }
+    }
+
     /// Whether it wears down instead of feathers.
     fn downy(&self) -> bool {
         self.fowl.is_some_and(|f| f.train.is_empty())
@@ -1991,6 +2012,11 @@ impl Kind {
             let at = [0.0, blade.joints[0], blade.joints[1]].map(|s| l.slice(s).at);
             all.extend(at);
             all.extend(at.map(flip));
+        } else {
+            // The lids of the left eye and of the right.
+            let at = self.hinge(self.eye(&body, false));
+            all.extend([at; 3]);
+            all.extend([flip(at); 3]);
         }
         all
     }
@@ -2247,6 +2273,9 @@ impl Kind {
         self.cover(&mut c, &body, false, few);
         self.adorn(&mut c, false, few);
         let joints = self.joints();
+        if self.flipper.is_none() && !few {
+            self.lids(&mut c, &body, joints.len() - 6);
+        }
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
             let first = LEGS + 3 * i as u8;
             let l = self.drumstick(side);

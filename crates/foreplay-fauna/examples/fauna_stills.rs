@@ -842,6 +842,9 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
             println!("hit at {t:.2} s, {:.1} m/s: {}", hit * 7.0, if falls { "it falls" } else { "it stays up" });
         }
         b.fights(1.0 - (dead - 3.0) / 3.5);
+        if a.holds() {
+            b.held_from(a.at);
+        }
         let mut flees = Intent::STAND;
         flees.alarm = f32::from(u8::from(struck.is_some()));
         if drags && dead > 6.2 {
