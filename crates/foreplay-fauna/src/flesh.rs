@@ -26,6 +26,17 @@ pub struct Vertex {
     pub weights: [f32; 4],
 }
 
+impl Vertex {
+    /// Held by the four of these bones that pull hardest.
+    pub(crate) fn held(&mut self, mut by: Vec<(u8, f32)>) {
+        by.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let whole: f32 = by[..4].iter().map(|b| b.1).sum();
+        for (k, &(b, w)) in by[..4].iter().enumerate() {
+            (self.bones[k], self.weights[k]) = (b, w / whole);
+        }
+    }
+}
+
 /// A grown animal at rest, ready to be skinned.
 #[derive(Clone, Debug, Default)]
 pub struct Body {
@@ -410,7 +421,8 @@ impl Plan {
             raised.iter_mut().zip(more).for_each(|(r, m)| *r += m);
         }
         body.raise(&raised);
-        self.mouthed(&mut body, cell);
+        let hard = self.mouthed(&mut body, cell);
+        self.toed(&mut body);
         let fine = (0.004 / cell).clamp(0.15, 1.0);
         for (side, id) in [(1.0, bone::EAR_L), (-1.0, bone::EAR_R)] {
             self.ear(&mut body, side, id, fine);
@@ -425,6 +437,7 @@ impl Plan {
         for branch in &self.antlers {
             self.antler(&mut body, branch, fine);
         }
+        self.faced(&mut body, hard);
         body
     }
 
