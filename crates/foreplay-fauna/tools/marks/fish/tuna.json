@@ -1,2 +1,3 @@
 {"kind": "tuna", "photo": 164610045, "mirror": true, "day": true, "marks": {"snout": [175, 890], "eye": [350, 893], "breastroot": [651, 897], "tail1first": [1704, 814], "tail1last": [1710, 844]},
- "loose": {}}
+ "loose": {},
+ "set": {"GAPE": 0.32}}

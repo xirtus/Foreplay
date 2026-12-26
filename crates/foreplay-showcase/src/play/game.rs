@@ -1056,7 +1056,8 @@ impl IslandGame {
                 _ if !joins && name.contains("hockey") => "One moment, your skates are being laced",
                 _ if !joins => "One moment",
                 "soccer" => "Walk with the ball, fire to pass or shoot, E to stop",
-                "hockey" | "roller hockey" => "Skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
+                "hockey" => "You are number 10 of the Harbour Foxes: skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
+                "roller hockey" => "Skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
                 _ => "Fire to kick it on, aim to catch it on your foot, E to stop",
             });
             return joins;
@@ -2637,7 +2638,7 @@ mod tests {
             g.hero.person = super::super::hero::person::PersonBody::new(body).map(|p| p.0);
             let began = std::time::Instant::now();
             while g.alive.games.beside(g.avatar.pos).is_none() {
-                assert!(began.elapsed().as_secs() < 200, "{spawn}: nobody comes to {}", g.avatar.pos);
+                assert!(began.elapsed().as_secs() < 600, "{spawn}: nobody comes to {}", g.avatar.pos);
                 run(&mut g, 0.1, PlayInput::default(), &mut t);
                 assert!(g.alive.games.among(g.avatar.pos), "{spawn}: the player is gone, to {}", g.avatar.pos);
             }

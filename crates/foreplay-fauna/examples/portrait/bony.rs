@@ -154,7 +154,15 @@ fn outside(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
     for side in [1.0f32, -1.0] {
         for upper in [true, false] {
             let from = hide.front(upper);
-            let x = |u: f32| from + (1.02 - from) * u.powf(1.5);
+            let x = |u: f32, v: f32| {
+                // It ends in tongues, not along a line.
+                let rag = if hide.plan.end() > 1.02 {
+                    0.016 * (0.5 + 0.5 * soft_noise(vec2(v * 9.0, if upper { 3.0 } else { 8.0 })))
+                } else {
+                    0.0
+                };
+                from + (hide.plan.end() - rag - from) * u.powf(1.5)
+            };
             let a = |x: f32, v: f32| {
                 let s = hide.split(x, upper);
                 let v = v.powf(1.35);
@@ -165,7 +173,7 @@ fn outside(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
                 }
             };
             let at = |u: f32, v: f32| {
-                let x = x(u);
+                let x = x(u, v);
                 st.put(hide.skin(x, a(x, v), side, upper))
             };
             let (nu, nv) = (many(1300.0), many(420.0));
@@ -182,11 +190,11 @@ fn outside(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
                 let g = |i: usize, j: usize| grid[j * (nu + 1) + i];
                 let du = g((i + 1).min(nu), j) - g(i.saturating_sub(1), j);
                 let dv = g(i, (j + 1).min(nv)) - g(i, j.saturating_sub(1));
-                let hint = st.turn * vec3(0.0, a(x(u), v) - 0.5, side * 0.3);
+                let hint = st.turn * vec3(0.0, a(x(u, v), v) - 0.5, side * 0.3);
                 let n = (du.cross(dv) * side * way).normalize_or(hint);
                 let mut c = corner(g(i, j), n, du.normalize_or(Vec3::X));
                 // Right ones are told apart by where they lie on the map.
-                c.uv = vec2(x(u) + if side < 0.0 { 10.0 } else { 0.0 }, a(x(u), v));
+                c.uv = vec2(x(u, v) + if side < 0.0 { 10.0 } else { 0.0 }, a(x(u, v), v));
                 c
             });
             if fine < 0.12 {
@@ -335,7 +343,7 @@ fn rest(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
                 let g = 0.004;
                 let dv = at(u, (v + g).min(1.0)).0 - at(u, (v - g).max(0.0)).0;
                 let (p, ray) = at(u, v);
-                let film = (f.dye)(u, v, ray);
+                let film = hide.film(f, u, v, ray);
                 let mut c = corner(p, du.cross(dv).normalize_or(Vec3::Z), film.colour);
                 c.uv = vec2(film.clear, ray);
                 c
@@ -552,7 +560,11 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     // A sketch needs less.
     let fine = if w < 1100 { 0.5 } else { 1.0 };
     let cut = |n: f32| (n * fine) as usize;
-    let map = Map::new(&hide, [0.0, 1.02, 0.0, 1.0], [cut(4096.0), cut(1800.0)]);
+    let map = Map::new(
+        &hide,
+        [0.0, plan.end(), 0.0, 1.0],
+        [cut(4096.0), cut(1800.0)],
+    );
     // The face again, much finer.
     let face = close.then(|| {
         let to = plan.cover[4][0] * 1.35;
@@ -562,7 +574,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     let under = plan
         .dress
         .flat
-        .map(|_| Map::new(&Hide::under(plan), [0.0, 1.02, 0.0, 1.0], [2048, 900]));
+        .map(|_| Map::new(&Hide::under(plan), [0.0, plan.end(), 0.0, 1.0], [2048, 900]));
     println!("skin {:.1} s", start.elapsed().as_secs_f32());
     let mut tris = Vec::new();
     let mut rng = Rng(3);

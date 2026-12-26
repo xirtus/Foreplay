@@ -120,7 +120,8 @@ impl Skin {
         let side = p.q.x.signum() * smooth(4.0, 22.0, own.x);
         // The middle line wanders too.
         let across = own.x * p.q.x.signum() + 2.6 * noise(vec3(3.0, own.y / 21.0, own.z / 21.0), self.seed + 15) * smooth(120.0, 145.0, own.z);
-        let slant = vec3(across.abs(), own.y, own.z) + side * 2.6 * vec3(0.0, noise(own / 26.0, self.seed + 13), noise(own / 26.0, self.seed + 14));
+        let then = mask::before(mask::TIGER, own);
+        let slant = vec3(across.abs(), then.y, then.z) + side * 2.6 * vec3(0.0, noise(own / 26.0, self.seed + 13), noise(own / 26.0, self.seed + 14));
         let stripe = smooth(-0.8, 0.9, STROKES.inside(slant, wobble - 1.6 * pads * smooth(56.0, 38.0, m.z))) * smooth(-2.0, 2.0, own.y + 400.0) * 0.96;
         blend(&mut c, BLACK * 1.3, stripe);
         let tear = near(vec3(m.x, 0.0, m.z), &[[43.0, 0.0, 114.0], [40.0, 0.0, 102.0], [41.0, 0.0, 88.0]]);

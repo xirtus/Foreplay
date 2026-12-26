@@ -112,24 +112,37 @@ impl Plan {
         }
     }
 
+    /// How much of a place on this paw goes with the outer half of its toes.
+    fn share(&self, leg: usize, p: Vec3) -> f32 {
+        let wide = self.paws.map_or(1.0, |paws| paws[usize::from(leg >= 2)].wide);
+        let x = self.bones[self.legs[leg].foot].head.x;
+        smooth(-0.40 * wide, 0.40 * wide, (p.x - x) * x.signum())
+    }
+
+    /// What a claw at `tip` that always shows goes with: with the toe it sits on, if they move.
+    pub(crate) fn claw_goes(&self, leg: usize, tip: Vec3) -> ([u8; 4], [f32; 4]) {
+        let far = self.share(leg, tip);
+        match self.halves(leg) {
+            Some([inner, outer]) => ([inner as u8, outer as u8, 0, 0], [1.0 - far, far, 0.0, 0.0]),
+            None => ([self.legs[leg].foot as u8, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]),
+        }
+    }
+
     /// Hands the front of every paw over to its toes, and lays the claws in them.
     pub(crate) fn toed(&self, body: &mut Body) {
         let Some(paws) = self.paws.filter(|_| self.first_toe().is_some()) else { return };
         for leg in 0..4 {
             let Some([inner, outer]) = self.halves(leg) else { return };
             let (id, paw) = (self.legs[leg].foot, paws[usize::from(leg >= 2)]);
-            let foot = self.bones[id];
             let joint = self.bones[inner].head.z;
-            // How much a place goes with the outer half.
-            let share = |p: Vec3| smooth(-0.40 * paw.wide, 0.40 * paw.wide, (p.x - foot.head.x) * foot.head.x.signum());
-                for v in &mut body.vertices {
+            for v in &mut body.vertices {
                 let Some(at) = v.bones.iter().zip(v.weights).position(|(&b, w)| usize::from(b) == id && w > 0.0) else { continue };
                 let much = v.weights[at] * smooth(-0.9 * paw.toe, 0.9 * paw.toe, v.pos.z - joint);
                 if much <= 0.0 {
                     continue;
                 }
                 v.weights[at] -= much;
-                let far = share(v.pos);
+                let far = self.share(leg, v.pos);
                 // Six bones at most: the four that pull hardest keep the place.
                 let old = v.bones.iter().zip(v.weights).map(|(&b, w)| (b, w));
                 let all: Vec<(u8, f32)> = old.chain([(inner as u8, much * (1.0 - far)), (outer as u8, much * far)]).collect();
@@ -137,7 +150,7 @@ impl Plan {
             }
             if self.hides(leg) {
                 for ([_, _, tip], r) in self.toes(leg) {
-                    let far = share(tip);
+                    let far = self.share(leg, tip);
                     self.claw(body, tip, r, ([inner as u8 + 2, outer as u8 + 2, 0, 0], [1.0 - far, far, 0.0, 0.0]));
                 }
             }
@@ -205,6 +218,21 @@ mod tests {
             assert!(!body.vertices.is_empty(), "{} has claws", plan.name);
             let out = body.vertices.iter().map(|v| field(&plan.flesh, v.pos)).fold(f32::MIN, f32::max);
             assert!(out < 0.0, "{}: a claw stands {:.1} mm out", plan.name, 1000.0 * out);
+        }
+    }
+
+    #[test]
+    fn claws_that_always_show_go_with_the_toes() {
+        let plan = Plan::wolf(3).with_toes();
+        let (halves, foot) = ([0, 1, 2, 3].map(|i| plan.halves(i).unwrap()), plan.legs.map(|l| l.foot));
+        let mut body = Body::default();
+        plan.trim(&mut body, 0.5);
+        let paws = |v: &&Vertex| v.pos.y < 0.2 * plan.hip;
+        assert!(body.vertices.iter().filter(paws).count() > 100, "a wolf shows its claws");
+        for v in body.vertices.iter().filter(paws) {
+            let on = |id: usize| v.bones.iter().zip(v.weights).filter(|(b, _)| usize::from(**b) == id).map(|(_, w)| w).sum::<f32>();
+            assert!(foot.iter().all(|&f| f == 0 || on(f) == 0.0), "a claw stays with the paw");
+            assert!(halves.iter().any(|h| (on(h[0]) + on(h[1]) - 1.0).abs() < 1e-4), "a claw goes with one paw's toes");
         }
     }
 

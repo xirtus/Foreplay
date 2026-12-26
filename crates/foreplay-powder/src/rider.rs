@@ -157,6 +157,8 @@ impl Rider {
             tuck: wish.tuck,
             flies: s.air > 0.05,
             flight: if s.air > 0.0 { [s.air, s.lands] } else if s.leaves < 0.2 { [-s.leaves, 1.4] } else { [-9.0, 0.0] },
+            tall: s.tall,
+            lands: s.landing,
             trick: wish.trick,
             // Bumps are skied with the feet together.
             close: f32::from(u8::from(s.skis == Skis::MOGUL)),
@@ -166,7 +168,7 @@ impl Rider {
             *left -= dt / 0.7;
             if *left > 0.0 {
                 let w = *left * *left * (3.0 - 2.0 * *left);
-                self.now.fade(self.body.build(), was, w);
+                self.body.fade(&mut self.now, was, w);
             } else {
                 self.rest = None;
             }
@@ -257,7 +259,8 @@ mod tests {
             assert!(s.pain.0 < 1.2, "{name} hurts: {:?}", s.pain);
             // Nothing about the hips leaps from one picture to the next.
             assert!(s.quick.0 < 9.0, "{name} jerks: {:?}", s.quick);
-            assert!(s.under < 0.2, "{name} has a pole {} m under the snow", s.under);
+            // Into soft snow it goes about as deep as the skis before it stands, and they push a bank up over it.
+            assert!(s.under < if *name == "powder" { 0.6 } else { 0.15 }, "{name} has a pole {} m under the snow", s.under);
         }
     }
 
@@ -271,7 +274,7 @@ mod tests {
             let mut r = Rider::new(Build::plain(1.78), Skis::MOGUL, &slope, &cover, (0.0, 0.0), 0.0);
             r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 6.0;
             let hips = r.body.build().sk.find(&["Hips"]).expect("hips");
-            let (mut air, mut over) = (0.0f32, false);
+            let (mut air, mut over, mut off, mut quick, mut was) = (0.0f32, false, 0.0f32, 0.0f32, vec![]);
             for i in 0..(4.0 / DT) as usize {
                 let s = &r.skier;
                 let pop = if s.air > 0.0 || s.at.z > 9.4 {
@@ -287,8 +290,24 @@ mod tests {
                 air = air.max(r.skier.air);
                 over |= (r.now.body.rot[hips] * Vec3::Y).y < -0.8;
                 assert!(r.tumble.is_none(), "they fell at {:.2} s", i as f32 * DT);
+                // Nothing leaps into place as they leave the snow.
+                let seen: Vec<Vec3> = r.now.body.pos.iter().map(|p| r.now.body.rot[hips].inverse() * (*p - r.now.body.pos[hips])).collect();
+                quick = seen.iter().zip(&was).map(|(a, b): (&Vec3, &Vec3)| a.distance(*b) / DT).fold(quick, f32::max);
+                was = seen;
+                // Knees bend as far as on film.
+                let s = &r.skier;
+                if s.air > 0.3 && s.lands > 0.1 {
+                    let film = trick.at(s.air / (s.air + s.lands), false).sides;
+                    for (k, bend) in r.body.knees(&r.now).into_iter().enumerate() {
+                        let hip = Vec3::X * if k == 0 { 0.1 } else { -0.1 };
+                        off = off.max((bend - (film[k].knee - hip).angle_between(film[k].ankle - film[k].knee)).abs().to_degrees());
+                    }
+                }
             }
-            println!("air {air:.2} s, on at {:.1} m/s", r.skier.speed());
+            // A leg is never locked: that alone is 14 degrees.
+            assert!(off < 16.0, "knees {off} degrees off the film");
+            assert!(quick < 12.0, "a joint goes {quick} m/s");
+            println!("quickest {quick:.1} m/s, knees {off:.0} degrees off the film, air {air:.2} s, on at {:.1} m/s", r.skier.speed());
             assert!((1.45..1.85).contains(&air), "{air} s in the air");
             assert!(over && (r.now.body.rot[hips] * Vec3::Y).y > 0.6 && r.skier.speed() > 8.0);
         }
@@ -425,6 +444,43 @@ mod tests {
         }
         println!("wide {wide:.2}, high {high:.2}, hurts {pain:.2?}, fastest {quick:.1?}");
         assert!(wide > 0.35 && high > 0.25, "stiff: {wide} {high}");
+        assert!(pain.0 < 1.3 && quick.0 < 9.0, "{pain:?} {quick:?}");
+    }
+
+    /// Slowly off a shelf they stay long and both arms go up over the shoulders, as on film.
+    #[test]
+    fn off_a_shelf_the_arms_go_up() {
+        let slope = Slope { cliff: Some([3.0, 2.5]), ..Slope::new(34.0, 2.6, 70.0) };
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
+        r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 1.0;
+        let sk = r.body.build().sk.clone();
+        let j = |n: &str| sk.find(&[n]).expect("a joint");
+        let sides = ["Left", "Right"].map(|s| (j(&format!("{s}Arm")), j(&format!("{s}Hand"))));
+        let (mut high, mut pain, mut quick, mut was) = (0.0f32, (0.0, String::new()), (0.0f32, String::new()), vec![]);
+        for i in 0..190 {
+            r.step(DT, &Wish::default(), &slope, &mut cover);
+            let s = &r.skier;
+            let seen: Vec<Vec3> = r.now.body.pos.iter().map(|p| *p - s.at).collect();
+            let hands = sides.map(|(a, h)| seen[h] - seen[a]);
+            high = high.max(hands[0].y.min(hands[1].y));
+            let hurts = r.body.strain(&r.now);
+            if hurts.0 > pain.0 {
+                pain = hurts;
+            }
+            for (k, (a, b)) in seen.iter().zip(&was).enumerate() {
+                let v = Vec3::distance(*a, *b) / DT;
+                if v > quick.0 {
+                    quick = (v, sk.names[k].clone());
+                }
+            }
+            if i % 4 == 0 {
+                println!("{:.2} z {:.2} top {:.2} rel {:.2} v {:.1} air {:.2} lands {:.2} leaves {:.2} tall {:.1} legs {:.2} sunk {:.2} hands {hands:.2?}", i as f32 * DT, s.at.z, slope.column(s.at.x, s.at.z).top() + slope.fall * s.at.z, s.at.y - slope.column(s.at.x, s.at.z).top(), s.velocity.length(), s.air, s.lands, s.leaves, s.tall, s.legs, s.sunk);
+            }
+            was = seen;
+        }
+        println!("shelf: high {high:.2}, hurts {pain:.2?}, fastest {quick:.1?}");
+        assert!(high > 0.18, "arms stay down: {high}");
         assert!(pain.0 < 1.3 && quick.0 < 9.0, "{pain:?} {quick:?}");
     }
 }

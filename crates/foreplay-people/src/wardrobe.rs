@@ -155,9 +155,14 @@ impl Dressed {
             for k in 1..=5 {
                 self.cloth.undo(&gathered);
                 let less = k as f32 / 5.0;
-                gathered = self.cloth.gather(0..self.cloth.tris.len(), |p| {
-                    if tuck { Vec2::new(1.0 - 0.42 * less * ((waist + 0.05 - p.y) / 0.05).clamp(0.0, 1.0), 1.0) } else { Vec2::splat(1.0 - 0.17 * less) }
-                });
+                gathered = Vec::new();
+                for w in &self.worn {
+                    // Socks or trousers under short pants are close already: gathered, a leg would go through them.
+                    let legs = matches!(w.cut, Cut::Trousers | Cut::Made(Top::Waist { .. }));
+                    gathered.extend(self.cloth.gather(w.triangle..w.triangle + w.sewn.tris.len(), |p| {
+                        if tuck && legs { Vec2::new(1.0 - 0.06 * less, 1.0) } else if tuck { Vec2::new(1.0 - 0.42 * less * ((waist + 0.05 - p.y) / 0.05).clamp(0.0, 1.0), 1.0) } else { Vec2::splat(1.0 - 0.17 * less) }
+                    }));
+                }
                 for _ in 0..4 {
                     self.cloth.step(&self.body, 1.0 / 60.0);
                     if !see(self) {

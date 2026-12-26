@@ -14,7 +14,20 @@ use std::f32::consts::{PI, TAU};
 
 /// Where its spine bends, back from the snout.
 const JOINTS: [f32; 6] = [0.36, 0.50, 0.63, 0.76, 0.88, 0.985];
-const END: f32 = 1.02;
+const END: f32 = 1.034;
+
+impl Plan {
+    /// Where the skin of the body ends over the root of the tail: it thins out
+    /// there to nothing, unless flesh runs on over the fin.
+    #[must_use]
+    pub fn end(&self) -> f32 {
+        if self.thins() { END } else { 1.02 }
+    }
+
+    pub(super) fn thins(&self) -> bool {
+        self.dress.fleshy == 0.0 && self.dress.trap.is_none()
+    }
+}
 
 /// What stands out of the skin like a thorn: its line, its radius at the root
 /// and its colour.
@@ -154,6 +167,9 @@ impl Hide {
             _ => q.y,
         };
         let mut z = (round * plan.thick(side) + lift * out.y).max(0.0);
+        if plan.thins() {
+            z *= 0.02 + 0.98 * smooth(END, 0.985, x);
+        }
         if upper && plan.dress.trap.is_some() {
             // The snout is round, seen from above.
             let t = 1.0 - ((x - self.front(true)) / 0.075).clamp(0.0, 1.0);
@@ -262,7 +278,7 @@ impl Hide {
         }
         let (many, long, stout) = match self.plan.mouth.teeth {
             Teeth::Cones(many, long) => (many, long, 0.17),
-            Teeth::Blades(many, long) => (many, long, 0.34),
+            Teeth::Blades(many, long) => (many, long, 0.58),
             Teeth::Pegs(many, long) => (many, long, 0.27),
             _ => return Vec::new(),
         };
@@ -292,7 +308,10 @@ impl Hide {
                 let x = from + (to * c.x - from) * t;
                 let e = self.skin(x, self.split(x, upper), side, upper);
                 let pegs = matches!(self.plan.mouth.teeth, Teeth::Pegs(..));
-                let own_long = if pegs {
+                let blades = matches!(self.plan.mouth.teeth, Teeth::Blades(..));
+                let own_long = if blades {
+                    0.9 + 0.2 * own(1.0)
+                } else if pegs {
                     0.45 + 0.9 * own(1.0)
                 } else {
                     0.7 + 0.6 * own(1.0)
@@ -300,7 +319,11 @@ impl Hide {
                 let long = long * (1.0 - 0.45 * t) * own_long;
                 let down = if upper { -1.0 } else { 1.0 };
                 let root = vec3(e.x, e.y - 0.5 * long * down, e.z * 0.84);
-                let lean = vec3(0.35 * long, 0.0, -0.12 * long * side);
+                let lean = vec3(
+                    if blades { 0.12 } else { 0.35 } * long,
+                    0.0,
+                    -0.12 * long * side,
+                );
                 all.push((
                     [
                         root,
@@ -607,6 +630,9 @@ impl Fin {
             // Threads end there, each by itself.
             let thread = (u * self.rays * 5.0).floor();
             frayed = 0.35 * frayed + 0.016 * hash(vec2(thread, 3.0));
+        } else if self.seat == Seat::Tail && self.rays >= 1.0 {
+            let thread = (u * self.rays * 4.0).floor();
+            frayed = 0.7 * frayed + 0.010 * hash(vec2(thread, 3.0));
         }
         // The long fins of a flatfish are combs: each ray stands out on its
         // own, and skin hangs from it back to the next.
@@ -704,7 +730,14 @@ impl Fin {
         } else {
             0.0
         };
+        // The rays of a tail come out of the skin little by little.
+        let sunk = if self.seat == Seat::Tail && plan.dress.fleshy == 0.0 {
+            0.62 * smooth(0.02, 0.38, v)
+        } else {
+            1.0
+        };
         let thick = 0.0045
+            * sunk
             * long
             * (1.0 - flesh * smooth(1.05, 0.55, v))
             * ray
@@ -801,7 +834,7 @@ impl Plan {
                 let from = hide.front(upper);
                 let spot = |k: usize| {
                     let (i, j) = (k % (across + 1), k / (across + 1));
-                    let x = from + (END - from) * (j as f32 / rows as f32).powf(gather);
+                    let x = from + (self.end() - from) * (j as f32 / rows as f32).powf(gather);
                     let s = hide.split(x, upper);
                     let v = (i as f32 / across as f32).powf(1.25);
                     (
@@ -825,7 +858,7 @@ impl Plan {
                         for i in 0..taps * taps {
                             let at = |n: usize| (n as f32 + 0.5) / taps as f32 - 0.5;
                             let t = look.look_as(
-                                (x + dx * at(i % taps)).clamp(0.0, END),
+                                (x + dx * at(i % taps)).clamp(0.0, self.end()),
                                 (a + da * at(i / taps)).clamp(0.0, 1.0),
                                 self.dress.folds.is_some(),
                             );
@@ -987,7 +1020,7 @@ impl Plan {
                     .map(|k| {
                         let (u, v) = spot(k);
                         let (p, ray) = f.at(self, u, v, side);
-                        (self.set(p), (f.dye)(u, v, ray).colour)
+                        (self.set(p), hide.film(f, u, v, ray).colour)
                     })
                     .collect();
                 let out = f.out(self, side);
