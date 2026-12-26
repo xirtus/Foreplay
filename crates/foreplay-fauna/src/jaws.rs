@@ -7,8 +7,9 @@
 use crate::cat_coat::Cat;
 use crate::coat::{Skin, smooth};
 use crate::dog_jaws::{self, Lie, Soft};
-use crate::flesh::{Body, Vertex, field, lie};
+use crate::flesh::{Body, Drawn, Folds, Vertex, field, lie};
 use crate::gait::Glance;
+use crate::muzzle::{self, MUZZLE};
 use crate::plan::{Bone, Flesh, Plan, bone};
 use crate::skeleton::cast;
 use crate::sight::{BROW, BROW_GOES, Beside, FAR, LIDS, MAMMAL, SOCKETS, Sight, brows, shares, third};
@@ -269,6 +270,8 @@ impl Plan {
             } else {
                 out = out.with_lids();
                 out.flesh.extend(self.filled());
+                let corner = map.lips[map.lips.len() - 1] / DOG;
+                out.bones.extend(muzzle::bones(&|p| map.metres(p), &|d| map.way(d) * map.mm, corner));
             }
             let [head, tail] = map.turns().map(|p| map.metres(map.skull(p)));
             out.bones.push(Bone { parent: Some(bone::HEAD), head, tail });
@@ -310,9 +313,14 @@ impl Plan {
 
     /// The first of those bones: left and right each three for the lids.
     fn first_lid(&self) -> Option<usize> {
-        let first = self.jaw().unwrap_or(self.bones.len()).checked_sub(2 * LIDS).filter(|&k| k > self.legs[3].foot)?;
+        let first = self.first_muzzle().unwrap_or(self.bones.len()).checked_sub(2 * LIDS).filter(|&k| k > self.legs[3].foot)?;
         let b = self.bones[first];
         (self.has_lids() && b.parent == Some(bone::HEAD) && b.head.distance(b.tail) < 3.0 * self.eye_radius).then_some(first)
+    }
+
+    /// The first bone of a muzzle whose lips move: those come right before the jaw.
+    pub(crate) fn first_muzzle(&self) -> Option<usize> {
+        self.jaw().filter(|_| self.masked().is_none()).and_then(|j| j.checked_sub(MUZZLE))
     }
 
     /// The first bone of what moves in its face, cat or dog: those are always the last.
@@ -411,7 +419,7 @@ impl Plan {
 
     /// Hands the skin round the eyes to the lids of one that has nothing else in its face
     /// that moves.
-    fn lidded(&self, body: &mut Body) {
+    fn lidded(&self, body: &mut Body, hard: std::ops::Range<usize>) {
         let (Some(first), Some(socket)) = (self.first_lid(), self.first_socket()) else { return };
         let mut soft = vec![true; body.vertices.len()];
         for i in body.eyes.iter().flat_map(|e| e.indices.clone()) {
@@ -438,10 +446,52 @@ impl Plan {
             all.extend([((socket + 2 + k) as u8, skull * brow), ((socket + k) as u8, skull * sinks)]);
             v.held(all);
         }
+        self.lipped(body, hard);
         if self.drags() {
             for k in 0..2 {
                 third::grow(body, (self.eyes[k], self.eye_radius, third::OVER), axes[k], (socket + 2 + k) as u8);
             }
+        }
+    }
+
+    /// Hands the skin round the mouth to the lips that move, and lays the wrinkles over it.
+    /// `hard` are teeth, gums and tongue.
+    fn lipped(&self, body: &mut Body, hard: std::ops::Range<usize>) {
+        let (Some(first), Some(jaw), Some(map)) = (self.first_muzzle(), self.jaw(), Map::new(self)) else { return };
+        let size = map.lion_mm() * DOG;
+        let folds = body.vertices[..body.under.len()].iter().map(|v| size * muzzle::wrinkle(map.lion(v.pos) / DOG));
+        body.folds = Some(Folds { by: Drawn::Lips([0, 1].map(|k| (first + k * muzzle::EACH, (self.bones[first].tail - self.bones[first].head).length()))), high: folds.collect() });
+        for (_, v) in body.vertices.iter_mut().enumerate().filter(|(i, _)| !hard.contains(i)) {
+            let part = |id: usize| -> f32 { v.bones.iter().zip(v.weights).filter(|(b, _)| usize::from(**b) == id).map(|(_, w)| w).sum() };
+            let (skull, low) = (part(bone::HEAD), part(jaw));
+            if skull + low <= 0.0 {
+                continue;
+            }
+            let m = map.lion(v.pos);
+            let (over, ahead) = map.over(m);
+            let [lip, corner, lower] = muzzle::shares(m / DOG, over / DOG, ahead / DOG, low / (skull + low));
+            if lip + corner + lower <= 0.0 {
+                continue;
+            }
+            let left = smooth(-10.0, 10.0, v.pos.x / size);
+            let mut all: Vec<(u8, f32)> = v
+                .bones
+                .iter()
+                .zip(v.weights)
+                .map(|(&b, w)| {
+                    let keeps = match usize::from(b) {
+                        b if b == bone::HEAD => (1.0 - corner) * (1.0 - lip),
+                        b if b == jaw => (1.0 - corner) * (1.0 - lower),
+                        _ => 1.0,
+                    };
+                    (b, w * keeps)
+                })
+                .collect();
+            for (k, side) in [left, 1.0 - left].into_iter().enumerate() {
+                let much = [skull * (1.0 - corner) * lip, (skull + low) * corner, low * (1.0 - corner) * lower];
+                all.extend(much.iter().enumerate().map(|(n, w)| ((first + k * muzzle::EACH + n) as u8, w * side)));
+            }
+            v.held(all);
         }
     }
 
@@ -866,7 +916,7 @@ impl Plan {
     /// Hands the skin of cheeks, pads and lids to their bones.
     pub(crate) fn faced(&self, body: &mut Body, hard: std::ops::Range<usize>) {
         self.balled(body);
-        let (Some(first), Some(map)) = (self.first_look(), Map::new(self)) else { return self.lidded(body) };
+        let (Some(first), Some(map)) = (self.first_look(), Map::new(self)) else { return self.lidded(body, hard) };
         let balls: Vec<std::ops::Range<usize>> = body.eyes.iter().map(|e| e.indices.clone()).collect();
         let mut soft = vec![true; body.vertices.len()];
         soft[hard].fill(false);
@@ -886,7 +936,7 @@ impl Plan {
             let wave = 1.0 - 2.0 * (1.0 - (std::f32::consts::PI * bent / FOLDS_APART).sin().abs()).powi(2);
             map.lion_mm() * FOLDS_HIGH * on * wave
         });
-        body.folds = Some((jaw, folds.collect()));
+        body.folds = Some(Folds { by: Drawn::Jaw(jaw), high: folds.collect() });
         for (v, soft) in body.vertices.iter_mut().zip(soft) {
             let on: f32 = v.bones.iter().zip(v.weights).filter(|(b, _)| [bone::HEAD, jaw].contains(&usize::from(**b))).map(|(_, w)| w).sum();
             if !soft || on <= 0.0 {

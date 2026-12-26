@@ -7,7 +7,7 @@ use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::optics::{EyeLight, OpenStudio, Surroundings};
 use foreplay_eyes::{Eye, EyeRecipe};
 use foreplay_fauna::{
-    Act, AnimalEye, Body, Creature, Effort, Glance, Head, Intent, Part, Plan, Pose, Vertex, Walker, bone,
+    Act, AnimalEye, Body, Creature, Effort, Glance, Grin, Head, Intent, Part, Plan, Pose, Vertex, Walker, bone,
 };
 
 const SS: usize = 2;
@@ -723,6 +723,16 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
         .expect("the picture could not be saved");
 }
 
+/// `GRIN="1 1 0 0.6 0.2;..."`: in each picture the lip up on the left and the right, the corners
+/// back, the lower lip down, and the jaws open that far, in radians.
+fn grins() -> Vec<(Grin, f32)> {
+    let grin = |one: &str| {
+        let g: Vec<f32> = one.split(' ').map(|n| n.parse().expect("GRIN are five numbers each")).collect();
+        (Grin { snarl: [g[0], g[1]], corner: [g[2]; 2], lower: [g[3]; 2] }, g[4])
+    };
+    std::env::var("GRIN").map_or(Vec::new(), |all| all.split(';').map(grin).collect())
+}
+
 /// `EYES="0 1 0.2 0.1 0 0;..."`: in each picture left and right that far shut, looking that far
 /// to its left and up, brow, fright and, if it has one, third lid that far.
 fn eyes() -> Vec<Glance> {
@@ -981,7 +991,7 @@ fn main() {
     }
     // `gape`: a cat with its jaws wide open.
     let gapes = what == "gape";
-    let plan = if gapes || matches!(what.as_str(), "curl" | "wash" | "stretch" | "howl") || ["JAWS", "EYES"].iter().any(|k| std::env::var_os(k).is_some()) { plan.with_jaws().with_lids() } else { plan };
+    let plan = if gapes || matches!(what.as_str(), "curl" | "wash" | "stretch" | "howl") || ["JAWS", "EYES", "GRIN"].iter().any(|k| std::env::var_os(k).is_some()) { plan.with_jaws().with_lids() } else { plan };
     let plan = if std::env::var_os("STIFF").is_some() { plan } else { plan.with_toes() };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
     // Nose and lids are lost there as well, where a head is seen from close by.
@@ -1158,7 +1168,16 @@ fn main() {
     let rows = frames.div_ceil(columns);
     let mut sheet = image::RgbImage::new((w * columns) as u32, (h * rows) as u32);
     let eyes = eyes();
+    let grins = grins();
     for f in 0..frames {
+        if !grins.is_empty() {
+            let (grin, gape) = grins[f % grins.len()];
+            walker.grins(grin);
+            for _ in 0..200 {
+                walker.opens(gape);
+                walker.step(0.005, &want, ground);
+            }
+        }
         if !eyes.is_empty() {
             walker.holds_eyes(Some(eyes[f % eyes.len()]));
         }

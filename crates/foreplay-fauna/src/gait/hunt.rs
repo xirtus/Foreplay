@@ -573,6 +573,12 @@ impl Walker {
         self.gape[2] = gape.max(1e-3);
     }
 
+    /// Draws its lips so, till it is told otherwise. Only a wolf
+    /// [with jaws](crate::Plan::with_jaws) shows it.
+    pub fn grins(&mut self, so: Grin) {
+        self.grin = so;
+    }
+
     /// How far its jaws are open, in radians.
     pub fn gape(&self) -> f32 {
         self.gape[0]

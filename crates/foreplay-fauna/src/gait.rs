@@ -5,6 +5,7 @@
 //! is, and the leg above it bends to reach it. In the air it swings to where
 //! the body will need it next.
 
+use crate::muzzle::Grin;
 use crate::plan::{Gait, Leg, Plan, bone, dice};
 use crate::toes::{FLAT, Toes};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -244,6 +245,8 @@ pub struct Walker {
     /// How far its jaws are open, in radians, how fast they open, and how far it was
     /// told to.
     gape: [f32; 3],
+    /// How its lips are drawn.
+    grin: Grin,
     /// Prey that it drags along.
     load: Option<hunt::Load>,
     /// Where long hair blows, with its speed.
@@ -442,6 +445,7 @@ impl Walker {
             bound: 0.0,
             along: [0.0; 4],
             gape: [0.0; 3],
+            grin: Grin::default(),
             load: None,
             stream: (Vec3::ZERO, Vec3::ZERO),
             time: 0.0,
@@ -1623,6 +1627,7 @@ impl Walker {
         if let Some(jaw) = self.plan.jaw() {
             self.joint(&mut pose, jaw, Quat::from_rotation_x(self.gape[0]));
             self.plan.opens(&mut pose, crate::jaws::wide(self.gape[0]));
+            self.plan.grins(&mut pose, &self.grin);
         }
         self.plan.sees(&mut pose, crate::jaws::wide(self.gape[0]), &self.glance());
         for i in 0..4 {
