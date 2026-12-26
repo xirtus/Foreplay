@@ -22,8 +22,8 @@ use std::ops::{Deref, DerefMut};
 
 use bevy_ecs::bundle::Bundle;
 use bevy_ecs::prelude::{
-    Component, Entity, IntoScheduleConfigs, ParamSet, Query, Res, ResMut, Resource, Schedule,
-    SystemSet, World,
+    Component, Entity, IntoScheduleConfigs, ParamSet, Query, QueryState, Res, ResMut, Resource,
+    Schedule, SystemSet, World,
 };
 use bevy_math::{Mat3, Vec2, Vec3};
 use foreplay_core::ForeplayTransform3D;
@@ -799,9 +799,59 @@ pub fn step_causal_semantic_clusters_system(
     }
 }
 
+#[derive(Resource, Default)]
+struct CausalPhysicsQueryCache {
+    cloth: Option<QueryState<&'static mut SimBSplineCloth>>,
+    rider: Option<
+        QueryState<(
+            &'static StableSimId,
+            &'static mut SimSnowboarder,
+            Option<&'static mut ForeplayTransform3D>,
+        )>,
+    >,
+    cluster: Option<
+        QueryState<(
+            &'static mut CausalSemanticCluster,
+            Option<&'static ForeplayTransform3D>,
+        )>,
+    >,
+}
+
+#[cold]
+fn ensure_causal_physics_query_cache(
+    world: &mut World,
+    need_cloth: bool,
+    need_rider: bool,
+    need_cluster: bool,
+) {
+    let mut cache = world
+        .remove_resource::<CausalPhysicsQueryCache>()
+        .unwrap_or_default();
+    if need_cloth && cache.cloth.is_none() {
+        cache.cloth = Some(world.query::<&mut SimBSplineCloth>());
+    }
+    if need_rider && cache.rider.is_none() {
+        cache.rider = Some(world.query::<(
+            &StableSimId,
+            &mut SimSnowboarder,
+            Option<&mut ForeplayTransform3D>,
+        )>());
+    }
+    if need_cluster && cache.cluster.is_none() {
+        cache.cluster =
+            Some(world.query::<(&mut CausalSemanticCluster, Option<&ForeplayTransform3D>)>());
+    }
+    world.insert_resource(cache);
+}
+
 /// Single-dispatch exclusive ECS system stepping CausalField, AVBD, BS-Cloth, Snowpack, and
 /// Semantic Clusters in deterministic order with near-zero idle overhead (`O(1)` fast path when
 /// optional physics subsystems are unpopulated).
+///
+/// Uses disjoint [`bevy_ecs::world::unsafe_world_cell::UnsafeWorldCell`] borrows and lazily
+/// cached [`QueryState`] entries instead of `remove_resource`/`insert_resource` or
+/// `World::resource_scope` (all of which perform `EntityWorldMut::take` + `BundleInserter` +
+/// `World::flush` in Bevy `0.20.1`).
 pub fn step_causal_physics_world_system(world: &mut World) {
     let (sim_hz, dt, paused) = resolve_sim_hz_and_dt(
         world.get_resource::<EngineEcsClock>(),
@@ -811,87 +861,124 @@ pub fn step_causal_physics_world_system(world: &mut World) {
         return;
     }
 
-    if let Some(mut ev) = world.get_resource_mut::<SimEventQueue<CausalStepEvent>>() {
-        ev.clear();
+    let need_cloth = world
+        .components()
+        .component_id::<SimBSplineCloth>()
+        .is_some();
+    let has_snow = world
+        .get_resource::<SnowpackFieldResource>()
+        .is_some_and(|s| s.field.is_some());
+    let need_rider = has_snow
+        && world
+            .components()
+            .component_id::<SimSnowboarder>()
+            .is_some();
+    let need_cluster = world
+        .components()
+        .component_id::<CausalSemanticCluster>()
+        .is_some();
+
+    if need_cloth || need_rider || need_cluster {
+        let cache_ready = world
+            .get_resource::<CausalPhysicsQueryCache>()
+            .is_some_and(|c| {
+                (!need_cloth || c.cloth.is_some())
+                    && (!need_rider || c.rider.is_some())
+                    && (!need_cluster || c.cluster.is_some())
+            });
+        if !cache_ready {
+            ensure_causal_physics_query_cache(world, need_cloth, need_rider, need_cluster);
+        }
     }
 
-    if world.contains_resource::<CausalWaterTransfers>() {
-        let tick = causal_sim_tick(
-            world.get_resource::<EngineEcsClock>(),
-            world.get_resource::<SimClock>(),
-        );
-        if let Some(tick) = tick {
-            world.resource_scope(
-                |world, mut transfers: bevy_ecs::prelude::Mut<CausalWaterTransfers>| {
-                    if let Some(mut field) = world.get_resource_mut::<CausalWorldFieldResource>() {
-                        transfers.commit_through(tick, &mut field.0);
-                    }
-                },
-            );
+    // SAFETY: `world` is exclusively borrowed for the remainder of this function and no
+    // structural mutations (spawn/despawn/insert/remove/flush) occur while `cell` is live.
+    // Every scoped block below accesses strictly distinct Resource `TypeId`s (never borrowing
+    // `CausalWorldFieldResource` twice simultaneously), and every cached `QueryState` touches
+    // strictly `Component` types disjoint from all `Resource` entities. Step 4's `rider` query
+    // (which mutates `Option<&mut ForeplayTransform3D>`) completes and drops before Step 5's
+    // `cluster` query (which reads `Option<&ForeplayTransform3D>`) begins.
+    let cell = world.as_unsafe_world_cell();
+
+    // SAFETY: exclusive access to `SimEventQueue<CausalStepEvent>` within this block.
+    unsafe {
+        if let Some(mut ev) = cell.get_resource_mut::<SimEventQueue<CausalStepEvent>>() {
+            ev.clear();
+        }
+    }
+
+    // SAFETY: `EngineEcsClock`/`SimClock` (read), `CausalWaterTransfers` (mut), and
+    // `CausalWorldFieldResource` (mut) are distinct resource types.
+    unsafe {
+        if let Some(tick) = causal_sim_tick(
+            cell.get_resource::<EngineEcsClock>(),
+            cell.get_resource::<SimClock>(),
+        ) && let (Some(mut transfers), Some(mut field)) = (
+            cell.get_resource_mut::<CausalWaterTransfers>(),
+            cell.get_resource_mut::<CausalWorldFieldResource>(),
+        ) {
+            transfers.commit_through(tick, &mut field.0);
         }
     }
 
     // 1. Drain PhysTalkCommand queue & advance 1-30 Hz CausalField
-    let has_cmds = world
-        .get_resource::<SimEventQueue<PhysTalkCommand>>()
-        .is_some_and(|q| !q.is_empty());
-    if has_cmds && let Some(mut queue) = world.remove_resource::<SimEventQueue<PhysTalkCommand>>() {
-        let mut applied_epochs = Vec::new();
-        if let Some(mut wf) = world.get_resource_mut::<CausalWorldFieldResource>() {
-            for cmd in queue.drain() {
-                wf.0.apply_command(&cmd);
-                applied_epochs.push(wf.0.epoch);
-            }
-        }
-        world.insert_resource(queue);
-        if !applied_epochs.is_empty() {
-            if let Some(mut cs) = world.get_resource_mut::<CausalFieldClockState>() {
-                cs.commands_applied = cs
-                    .commands_applied
-                    .saturating_add(applied_epochs.len() as u64);
-            }
-            if let Some(mut ev) = world.get_resource_mut::<SimEventQueue<CausalStepEvent>>() {
-                for epoch in applied_epochs {
-                    ev.push(CausalStepEvent::PhysTalkApplied { epoch });
+    // SAFETY: `SimEventQueue<PhysTalkCommand>` (mut), `CausalWorldFieldResource` (mut),
+    // `CausalFieldClockState` (mut), and `SimEventQueue<CausalStepEvent>` (mut) are distinct.
+    unsafe {
+        let has_cmds = cell
+            .get_resource::<SimEventQueue<PhysTalkCommand>>()
+            .is_some_and(|q| !q.is_empty());
+        if has_cmds && cell.get_resource::<CausalWorldFieldResource>().is_some() {
+            let mut applied_count = 0_u64;
+            if let (Some(mut queue), Some(mut wf)) = (
+                cell.get_resource_mut::<SimEventQueue<PhysTalkCommand>>(),
+                cell.get_resource_mut::<CausalWorldFieldResource>(),
+            ) {
+                let mut ev = cell.get_resource_mut::<SimEventQueue<CausalStepEvent>>();
+                for cmd in queue.drain() {
+                    wf.0.apply_command(&cmd);
+                    applied_count = applied_count.saturating_add(1);
+                    if let Some(ref mut events) = ev {
+                        events.push(CausalStepEvent::PhysTalkApplied { epoch: wf.0.epoch });
+                    }
                 }
+            }
+            if applied_count > 0
+                && let Some(mut cs) = cell.get_resource_mut::<CausalFieldClockState>()
+            {
+                cs.commands_applied = cs.commands_applied.saturating_add(applied_count);
             }
         }
     }
 
-    let dt_causal_opt = world
-        .get_resource_mut::<CausalFieldClockState>()
-        .and_then(|mut cs| cs.advance_tick(sim_hz));
-    if let Some(dt_causal) = dt_causal_opt {
-        let chunks_empty = world
-            .get_resource::<CausalWorldFieldResource>()
-            .is_some_and(|wf| wf.0.chunks.is_empty());
-        if chunks_empty {
-            if let Some(mut wf) = world.get_resource_mut::<CausalWorldFieldResource>() {
+    // SAFETY: `CausalFieldClockState` (mut), `CausalWorldFieldResource` (mut),
+    // `CausalEnvResource` (read), `ResponsePaletteResource` (read), and
+    // `SimEventQueue<CausalStepEvent>` (mut) are distinct resource types.
+    unsafe {
+        let dt_causal_opt = cell
+            .get_resource_mut::<CausalFieldClockState>()
+            .and_then(|mut cs| cs.advance_tick(sim_hz));
+        if let Some(dt_causal) = dt_causal_opt
+            && let Some(mut wf) = cell.get_resource_mut::<CausalWorldFieldResource>()
+        {
+            let populated_cells = if wf.0.chunks.is_empty() {
                 wf.0.tick_count = wf.0.tick_count.wrapping_add(1);
                 wf.0.epoch = wf.0.epoch.wrapping_add(1);
-                let (tick_count, epoch) = (wf.0.tick_count, wf.0.epoch);
-                if let Some(mut ev) = world.get_resource_mut::<SimEventQueue<CausalStepEvent>>() {
-                    ev.push(CausalStepEvent::FieldStepped {
-                        tick_count,
-                        epoch,
-                        populated_cells: 0,
-                    });
-                }
-            }
-        } else if let Some(mut wf) = world.remove_resource::<CausalWorldFieldResource>() {
-            let env_val = world
-                .get_resource::<CausalEnvResource>()
-                .map_or_else(ResponseEnv::default, |e| e.0);
-            if let Some(pal) = world.get_resource::<ResponsePaletteResource>() {
-                wf.0.step(dt_causal, &pal.palette, &env_val);
+                0
             } else {
-                let default_palette = ResponsePalette::curated_default();
-                wf.0.step(dt_causal, &default_palette, &env_val);
-            }
-            let (tick_count, epoch, populated_cells) =
-                (wf.0.tick_count, wf.0.epoch, wf.0.populated_cell_count());
-            world.insert_resource(wf);
-            if let Some(mut ev) = world.get_resource_mut::<SimEventQueue<CausalStepEvent>>() {
+                let env_val = cell
+                    .get_resource::<CausalEnvResource>()
+                    .map_or_else(ResponseEnv::default, |e| e.0);
+                if let Some(pal) = cell.get_resource::<ResponsePaletteResource>() {
+                    wf.0.step(dt_causal, &pal.palette, &env_val);
+                } else {
+                    let default_palette = ResponsePalette::curated_default();
+                    wf.0.step(dt_causal, &default_palette, &env_val);
+                }
+                wf.0.populated_cell_count()
+            };
+            let (tick_count, epoch) = (wf.0.tick_count, wf.0.epoch);
+            if let Some(mut ev) = cell.get_resource_mut::<SimEventQueue<CausalStepEvent>>() {
                 ev.push(CausalStepEvent::FieldStepped {
                     tick_count,
                     epoch,
@@ -902,216 +989,219 @@ pub fn step_causal_physics_world_system(world: &mut World) {
     }
 
     // 2. AVBD (early exit when no nodes/bodies exist)
-    let avbd_active = world
-        .get_resource::<SimAvbdWorldResource>()
-        .is_some_and(|a| a.active && (!a.world.nodes.is_empty() || !a.world.bodies.is_empty()));
-    if avbd_active && let Some(mut avbd) = world.remove_resource::<SimAvbdWorldResource>() {
-        if avbd.couple_ground_friction_from_field
-            && !avbd.world.bodies.is_empty()
-            && let (Some(wf), Some(pal)) = (
-                world.get_resource::<CausalWorldFieldResource>(),
-                world.get_resource::<ResponsePaletteResource>(),
-            )
-            && !wf.0.chunks.is_empty()
-        {
-            let env_val = world
-                .get_resource::<CausalEnvResource>()
-                .map_or_else(ResponseEnv::default, |e| e.0);
-            let mut mu_sum = 0.0_f32;
-            let mut hits = 0_u32;
-            for body in &avbd.world.bodies {
-                let coord = wf.0.world_to_cell(body.position);
-                if let Some(cell) = wf.0.get_cell(coord) {
-                    let eval = pal
-                        .palette
-                        .get(cell.response_palette_id())
-                        .evaluate(cell, &env_val);
-                    mu_sum += eval.friction_mu;
-                    hits += 1;
+    // SAFETY: `SimAvbdWorldResource` (mut) and `CausalWorldFieldResource`,
+    // `ResponsePaletteResource`, `CausalEnvResource`, `SimGaussianGravityFields` (all read)
+    // are distinct resource types.
+    unsafe {
+        let avbd_active = cell
+            .get_resource::<SimAvbdWorldResource>()
+            .is_some_and(|a| a.active && (!a.world.nodes.is_empty() || !a.world.bodies.is_empty()));
+        if avbd_active && let Some(mut avbd) = cell.get_resource_mut::<SimAvbdWorldResource>() {
+            if avbd.couple_ground_friction_from_field
+                && !avbd.world.bodies.is_empty()
+                && let (Some(wf), Some(pal)) = (
+                    cell.get_resource::<CausalWorldFieldResource>(),
+                    cell.get_resource::<ResponsePaletteResource>(),
+                )
+                && !wf.0.chunks.is_empty()
+            {
+                let env_val = cell
+                    .get_resource::<CausalEnvResource>()
+                    .map_or_else(ResponseEnv::default, |e| e.0);
+                let mut mu_sum = 0.0_f32;
+                let mut hits = 0_u32;
+                for body in &avbd.world.bodies {
+                    let coord = wf.0.world_to_cell(body.position);
+                    if let Some(cell_val) = wf.0.get_cell(coord) {
+                        let eval = pal
+                            .palette
+                            .get(cell_val.response_palette_id())
+                            .evaluate(cell_val, &env_val);
+                        mu_sum += eval.friction_mu;
+                        hits += 1;
+                    }
                 }
+                avbd.world.config.floor_friction = if hits > 0 {
+                    (mu_sum / (hits as f32)).clamp(0.03, 1.35)
+                } else {
+                    avbd.base_floor_friction
+                };
             }
-            avbd.world.config.floor_friction = if hits > 0 {
-                (mu_sum / (hits as f32)).clamp(0.03, 1.35)
-            } else {
-                avbd.base_floor_friction
-            };
+            let fields = cell
+                .get_resource::<SimGaussianGravityFields>()
+                .map_or(&[][..], |fields| fields.0.as_slice());
+            avbd.last_report = avbd.world.step_with_gaussian_gravity(dt, fields);
         }
-        let fields = world
-            .get_resource::<SimGaussianGravityFields>()
-            .map_or(&[][..], |fields| fields.0.as_slice());
-        avbd.last_report = avbd.world.step_with_gaussian_gravity(dt, fields);
-        world.insert_resource(avbd);
     }
 
     // 3. BS-Cloth (O(1) check if component type was ever spawned)
-    if world
-        .components()
-        .component_id::<SimBSplineCloth>()
-        .is_some()
-    {
-        let env_val = world
-            .get_resource::<CausalEnvResource>()
-            .map_or_else(ResponseEnv::default, |e| e.0);
-        let wf_opt = world.remove_resource::<CausalWorldFieldResource>();
-        let pal_opt = world.remove_resource::<ResponsePaletteResource>();
-        let mut q = world.query::<&mut SimBSplineCloth>();
-        for mut cloth in q.iter_mut(world) {
-            if !cloth.active || cloth.patch.control_points.is_empty() {
-                continue;
-            }
-            let center = cloth.centroid();
-            let mut wetness = 0.0_f32;
-            if let (Some(wf), Some(pal)) = (wf_opt.as_ref(), pal_opt.as_ref())
-                && !wf.0.chunks.is_empty()
+    if need_cloth {
+        // SAFETY: `CausalPhysicsQueryCache` (mut) and `CausalEnvResource`,
+        // `CausalWorldFieldResource`, `ResponsePaletteResource` (all read) are distinct
+        // resources; `SimBSplineCloth` is a Component disjoint from all resource entities.
+        unsafe {
+            let env_val = cell
+                .get_resource::<CausalEnvResource>()
+                .map_or_else(ResponseEnv::default, |e| e.0);
+            let wf_opt = cell.get_resource::<CausalWorldFieldResource>();
+            let pal_opt = cell.get_resource::<ResponsePaletteResource>();
+            if let Some(mut cache) = cell.get_resource_mut::<CausalPhysicsQueryCache>()
+                && let Some(q) = cache.cloth.as_mut()
             {
-                let coord = wf.0.world_to_cell(center);
-                if let Some(cell) = wf.0.get_cell(coord) {
-                    wetness = pal
-                        .palette
-                        .get(cell.response_palette_id())
-                        .evaluate(cell, &env_val)
-                        .wetness;
+                for mut cloth in q.iter_unchecked(cell) {
+                    if !cloth.active || cloth.patch.control_points.is_empty() {
+                        continue;
+                    }
+                    let center = cloth.centroid();
+                    let mut wetness = 0.0_f32;
+                    if let (Some(wf), Some(pal)) = (wf_opt, pal_opt)
+                        && !wf.0.chunks.is_empty()
+                    {
+                        let coord = wf.0.world_to_cell(center);
+                        if let Some(cell_val) = wf.0.get_cell(coord) {
+                            wetness = pal
+                                .palette
+                                .get(cell_val.response_palette_id())
+                                .evaluate(cell_val, &env_val)
+                                .wetness;
+                        }
+                    }
+                    cloth.moisture_wetness = wetness;
+                    let wind_accel = Vec3::new(env_val.wind_speed_mps * cloth.wind_gain, 0.0, 0.0)
+                        * (1.0 - 0.35 * wetness);
+                    let eff_gravity = cloth.gravity * (1.0 + 0.15 * wetness) + wind_accel;
+                    let SimBSplineCloth {
+                        patch,
+                        substeps,
+                        floor_y,
+                        capsules,
+                        ..
+                    } = &mut *cloth;
+                    patch.step(dt, *substeps, eff_gravity, capsules, *floor_y);
                 }
             }
-            cloth.moisture_wetness = wetness;
-            let wind_accel = Vec3::new(env_val.wind_speed_mps * cloth.wind_gain, 0.0, 0.0)
-                * (1.0 - 0.35 * wetness);
-            let eff_gravity = cloth.gravity * (1.0 + 0.15 * wetness) + wind_accel;
-            let SimBSplineCloth {
-                patch,
-                substeps,
-                floor_y,
-                capsules,
-                ..
-            } = &mut *cloth;
-            patch.step(dt, *substeps, eff_gravity, capsules, *floor_y);
-        }
-        if let Some(wf) = wf_opt {
-            world.insert_resource(wf);
-        }
-        if let Some(pal) = pal_opt {
-            world.insert_resource(pal);
         }
     }
 
     // 4. Snowpack + Snowboarder (early exit when no SnowpackField configured)
-    let has_snow = world
-        .get_resource::<SnowpackFieldResource>()
-        .is_some_and(|s| s.field.is_some());
-    if has_snow && let Some(mut snow_res) = world.remove_resource::<SnowpackFieldResource>() {
-        if let Some(mut snowpack) = snow_res.field.take() {
-            snow_res.tick_counter = snow_res.tick_counter.saturating_add(1);
-            snow_res.last_sprays.clear();
-            let ref_depth = snow_res.reference_depth_m;
-            let env_val = world
-                .get_resource::<CausalEnvResource>()
-                .map_or_else(ResponseEnv::default, |e| e.0);
-            let mut wf_opt = world.remove_resource::<CausalWorldFieldResource>();
-            if let Some(ref wf) = wf_opt
-                && !wf.0.chunks.is_empty()
-            {
-                snowpack.pull_from_world_field(&wf.0);
-            }
-            let snowfall_rate = if env_val.ambient_temp_c <= 1.0 {
-                env_val.precip_rate.max(0.0) * 0.02
-            } else {
-                0.0
-            };
-            snowpack.step_weather(
-                dt,
-                snowfall_rate,
-                Vec2::new(env_val.wind_speed_mps, 0.0),
-                env_val.ambient_temp_c,
-            );
-            let mut spray_events = Vec::new();
-            if world
-                .components()
-                .component_id::<SimSnowboarder>()
-                .is_some()
-            {
-                let mut q = world.query::<(
-                    &StableSimId,
-                    &mut SimSnowboarder,
-                    Option<&mut ForeplayTransform3D>,
-                )>();
-                for (&stable_id, mut rider, xform_opt) in q.iter_mut(world) {
-                    if !rider.active {
-                        continue;
+    if has_snow {
+        // SAFETY: `SnowpackFieldResource` (mut), `CausalWorldFieldResource` (mut),
+        // `CausalEnvResource` (read), `SimEventQueue<CausalStepEvent>` (mut), and
+        // `CausalPhysicsQueryCache` (mut) are distinct resources; `rider` queries strictly
+        // Components (`StableSimId`, `SimSnowboarder`, `ForeplayTransform3D`).
+        unsafe {
+            if let Some(mut snow_res) = cell.get_resource_mut::<SnowpackFieldResource>() {
+                let SnowpackFieldResource {
+                    field,
+                    reference_depth_m,
+                    sync_interval_ticks,
+                    tick_counter,
+                    last_sprays,
+                } = &mut *snow_res;
+                if let Some(snowpack) = field.as_mut() {
+                    *tick_counter = tick_counter.saturating_add(1);
+                    last_sprays.clear();
+                    let ref_depth = *reference_depth_m;
+                    let env_val = cell
+                        .get_resource::<CausalEnvResource>()
+                        .map_or_else(ResponseEnv::default, |e| e.0);
+                    let mut wf_opt = cell.get_resource_mut::<CausalWorldFieldResource>();
+                    if let Some(ref wf) = wf_opt
+                        && !wf.0.chunks.is_empty()
+                    {
+                        snowpack.pull_from_world_field(&wf.0);
                     }
-                    let input = rider.input;
-                    let out = rider.controller.step(dt, input, &mut snowpack);
-                    rider.last_output = Some(out);
-                    if let Some(plume) = out.spray_plume {
-                        snow_res.last_sprays.push(plume);
-                        spray_events.push(CausalStepEvent::SnowSprayEmitted {
-                            entity: stable_id,
-                            plume,
-                        });
+                    let snowfall_rate = if env_val.ambient_temp_c <= 1.0 {
+                        env_val.precip_rate.max(0.0) * 0.02
+                    } else {
+                        0.0
+                    };
+                    snowpack.step_weather(
+                        dt,
+                        snowfall_rate,
+                        Vec2::new(env_val.wind_speed_mps, 0.0),
+                        env_val.ambient_temp_c,
+                    );
+                    if need_rider
+                        && let Some(mut cache) = cell.get_resource_mut::<CausalPhysicsQueryCache>()
+                        && let Some(q) = cache.rider.as_mut()
+                    {
+                        let mut ev_opt = cell.get_resource_mut::<SimEventQueue<CausalStepEvent>>();
+                        for (&stable_id, mut rider, xform_opt) in q.iter_unchecked(cell) {
+                            if !rider.active {
+                                continue;
+                            }
+                            let input = rider.input;
+                            let out = rider.controller.step(dt, input, snowpack);
+                            rider.last_output = Some(out);
+                            if let Some(plume) = out.spray_plume {
+                                last_sprays.push(plume);
+                                if let Some(ref mut ev) = ev_opt {
+                                    ev.push(CausalStepEvent::SnowSprayEmitted {
+                                        entity: stable_id,
+                                        plume,
+                                    });
+                                }
+                            }
+                            if let Some(ref mut wf) = wf_opt {
+                                let pos = rider.controller.position;
+                                let pad = rider
+                                    .controller
+                                    .spec
+                                    .board_width_m
+                                    .max(snowpack.cell_size_m)
+                                    * 1.5;
+                                snowpack.update_world_field_region(
+                                    &mut wf.0,
+                                    Vec2::new(pos.x - pad, pos.z - pad),
+                                    Vec2::new(pos.x + pad, pos.z + pad),
+                                    ref_depth,
+                                );
+                            }
+                            if let Some(mut xform) = xform_opt {
+                                xform.translation = rider.controller.position;
+                            }
+                        }
                     }
-                    if let Some(ref mut wf) = wf_opt {
-                        let pos = rider.controller.position;
-                        let pad = rider
-                            .controller
-                            .spec
-                            .board_width_m
-                            .max(snowpack.cell_size_m)
-                            * 1.5;
-                        snowpack.update_world_field_region(
-                            &mut wf.0,
-                            Vec2::new(pos.x - pad, pos.z - pad),
-                            Vec2::new(pos.x + pad, pos.z + pad),
-                            ref_depth,
-                        );
-                    }
-                    if let Some(mut xform) = xform_opt {
-                        xform.translation = rider.controller.position;
+                    let stride = u64::from((*sync_interval_ticks).max(1));
+                    if tick_counter.is_multiple_of(stride)
+                        && let Some(ref mut wf) = wf_opt
+                    {
+                        snowpack.sync_to_world_field(&mut wf.0, ref_depth);
                     }
                 }
             }
-            let stride = u64::from(snow_res.sync_interval_ticks.max(1));
-            if snow_res.tick_counter.is_multiple_of(stride)
-                && let Some(ref mut wf) = wf_opt
-            {
-                snowpack.sync_to_world_field(&mut wf.0, ref_depth);
-            }
-            snow_res.field = Some(snowpack);
-            if let Some(wf) = wf_opt {
-                world.insert_resource(wf);
-            }
-            if !spray_events.is_empty()
-                && let Some(mut ev) = world.get_resource_mut::<SimEventQueue<CausalStepEvent>>()
-            {
-                ev.extend(spray_events);
-            }
         }
-        world.insert_resource(snow_res);
     }
 
     // 5. Semantic Clusters (O(1) check if component type was ever spawned)
-    if world
-        .components()
-        .component_id::<CausalSemanticCluster>()
-        .is_some()
-        && let Some(wf) = world.remove_resource::<CausalWorldFieldResource>()
-    {
-        if !wf.0.chunks.is_empty() {
-            let mut q = world.query::<(&mut CausalSemanticCluster, Option<&ForeplayTransform3D>)>();
-            for (mut cluster, xform_opt) in q.iter_mut(world) {
-                if let Some(xf) = xform_opt {
-                    cluster.cell_coord = wf.0.world_to_cell(xf.translation);
-                }
-                if let Some(cell) = wf.0.get_cell(cluster.cell_coord) {
-                    let j_crit = f32::from(cluster.j_crit.max(101)) / 100.0;
-                    cluster.projection_delta = ClusterProjectionDelta::from_deformation_gradient(
-                        Mat3::IDENTITY,
-                        j_crit,
-                        cell,
-                    );
-                    cluster.binding.response_card_id = cell.response_palette_id();
+    if need_cluster {
+        // SAFETY: `CausalWorldFieldResource` (read) and `CausalPhysicsQueryCache` (mut) are
+        // distinct resources; `cluster` queries Components (`CausalSemanticCluster`,
+        // `ForeplayTransform3D`) and Step 4's `rider` iterator has already dropped.
+        unsafe {
+            if let Some(wf) = cell.get_resource::<CausalWorldFieldResource>()
+                && !wf.0.chunks.is_empty()
+                && let Some(mut cache) = cell.get_resource_mut::<CausalPhysicsQueryCache>()
+                && let Some(q) = cache.cluster.as_mut()
+            {
+                for (mut cluster, xform_opt) in q.iter_unchecked(cell) {
+                    if let Some(xf) = xform_opt {
+                        cluster.cell_coord = wf.0.world_to_cell(xf.translation);
+                    }
+                    if let Some(cell_val) = wf.0.get_cell(cluster.cell_coord) {
+                        let j_crit = f32::from(cluster.j_crit.max(101)) / 100.0;
+                        cluster.projection_delta =
+                            ClusterProjectionDelta::from_deformation_gradient(
+                                Mat3::IDENTITY,
+                                j_crit,
+                                cell_val,
+                            );
+                        cluster.binding.response_card_id = cell_val.response_palette_id();
+                    }
                 }
             }
         }
-        world.insert_resource(wf);
     }
 }
 
