@@ -42,12 +42,18 @@
 //! * eel: Tytell and Lauder 2004 (doi 10.1242/jeb.00968).
 //! * sailfish: Svendsen and others 2016 (doi 10.1242/bio.019919).
 //! * sunfish: Watanabe and Sato 2008 (doi 10.1371/journal.pone.0003446).
+//! * flatfishes: plaice, near the ground and above it, Webb 2002 (doi
+//!   10.1242/jeb.205.14.2125); bastard halibut in the sea, Takagi and others
+//!   2010 (J. Exp. Mar. Biol. Ecol.); young flounders, van Oostveen 2003
+//!   (thesis, Groningen).
+//! * deep-sea anglerfishes, filmed from submarines: Luck and Pietsch 2008 (doi
+//!   10.1643/CE-07-075); 2026 (doi 10.1016/j.dsr.2026.104779).
 //! * breast fins and the change to the tail: striped surfperch, Cannas and
 //!   others 2006 (doi 10.1111/j.1095-8649.2006.01225.x); fins as wings: bird
 //!   wrasse, Walker and Westneat 1997 (doi 10.1242/jeb.200.11.1549).
 
 use bevy_math::{FloatExt as _, Quat, Vec2, Vec3, vec2};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// A place on the midline: how far back from the snout (in lengths), how far
 /// it swings against the tip of the tail, and how far its swing is ahead of
@@ -95,6 +101,12 @@ pub struct Way {
     pub oars: Option<Oars>,
     /// How it goes in its own time: a deep kick or two, then a long glide.
     pub loose: Option<Loose>,
+    /// How far it is rolled to its left all its life, in radians: a quarter
+    /// turn is a flatfish with its left side up, whose tail then beats up and
+    /// down in the world.
+    pub lies: f32,
+    /// How far its nose points above the way it goes, in radians.
+    pub nose: f32,
 }
 
 /// A deep, slow kick that takes the whole body along: the chest points up and
@@ -128,6 +140,20 @@ pub struct Oars {
     pub reach: f32,
     /// Left and right by turns, not together.
     pub turns: bool,
+    /// It rows for a while, then drifts with its fins held out.
+    pub drifts: Option<Drifts>,
+}
+
+/// One that saves its strength: spells of rowing and spells of nothing.
+#[derive(Clone, Copy, Debug)]
+pub struct Drifts {
+    /// Seconds that it rows, and that it drifts, in the mean.
+    pub spells: [f32; 2],
+    /// How far each stroke rolls it to one side, in radians.
+    pub rolls: f32,
+    /// How far its tail sweeps along with the strokes, against its swing at
+    /// ease.
+    pub tail: f32,
 }
 
 /// A bottlenose dolphin that swims past a reef at its ease: two kicks measured
@@ -201,6 +227,8 @@ pub const BOTTLENOSE: Way = Way {
         arch: 0.36,
         again: 0.88,
     }),
+    lies: 0.0,
+    nose: 0.0,
 };
 
 pub const ORCA: Way = Way {
@@ -637,6 +665,7 @@ pub const ROWER: Way = Way {
         wings: 0.25,
         reach: 0.55,
         turns: false,
+        drifts: None,
     }),
     ..TROUT
 };
@@ -649,6 +678,7 @@ pub const WRASSE: Way = Way {
         wings: 1.0,
         reach: 0.95,
         turns: false,
+        drifts: None,
     }),
     ..ROWER
 };
@@ -665,6 +695,7 @@ pub const BASS: Way = Way {
         wings: 0.15,
         reach: 0.45,
         turns: true,
+        drifts: None,
     }),
     ..ROWER
 };
@@ -683,8 +714,77 @@ pub const PUFFER: Way = Way {
         wings: 0.1,
         reach: 0.50,
         turns: true,
+        drifts: None,
     }),
     ..ROWER
+};
+
+/// The humpback anglerfish, all mouth and hardly any muscle. One of its kind
+/// was filmed rowing: its body rolled from side to side with the strokes, 0.95 s
+/// each way. That gives the rate, and says that left and right take turns. It
+/// goes 0.24 lengths a second, and rows 26 s and drifts 11 s by turns; both of
+/// these are from another family, the dreamers. How far it rolls, how far the
+/// fins and the tail sweep and all of its haste are guesses.
+pub const ANGLERFISH: Way = Way {
+    drag: 0.30,
+    strong: 3.0,
+    supple: 0.7,
+    snap: 2.0,
+    quick: 5.0,
+    oars: Some(Oars {
+        beats: [0.18, -0.36, 0.75],
+        most: 0.9,
+        wings: 0.25,
+        reach: 0.50,
+        turns: true,
+        drifts: Some(Drifts {
+            spells: [25.7, 10.7],
+            rolls: 0.10,
+            tail: 0.55,
+        }),
+    }),
+    ..PUFFER
+};
+
+/// A flatfish with its left side up. Beats, swing and wave are the plaice's:
+/// 3.5 a second at 1.1 lengths a second and 4.7 at 2.5, for one of 22 cm; the
+/// tail goes 0.115 of its length above the ground, one wave is 0.74 of its
+/// length, up is as strong as down, and its nose points 4 degrees up. Its swing
+/// falls all the way from tail to snout, and the front two fifths hardly move;
+/// the numbers between are a guess, as are its sprint's swing, how it scales
+/// with size (a trout's), and that it glides between kicks also on the level.
+pub const HALIBUT: Way = Way {
+    beats: &[vec2(0.0, 0.0), vec2(3.0, 2.76)],
+    small: [1.01, -0.59],
+    swing: [0.115, 0.20],
+    line: [
+        &[
+            (0.0, 0.08, 486.0),
+            (0.20, 0.10, 389.0),
+            (0.40, 0.20, 292.0),
+            (0.60, 0.42, 195.0),
+            (0.80, 0.70, 97.0),
+            (1.0, 1.0, 0.0),
+        ],
+        &[
+            (0.0, 0.14, 486.0),
+            (0.20, 0.17, 389.0),
+            (0.40, 0.29, 292.0),
+            (0.60, 0.50, 195.0),
+            (0.80, 0.75, 97.0),
+            (1.0, 1.0, 0.0),
+        ],
+    ],
+    glides: true,
+    strong: 8.0,
+    bank: 0.45,
+    // On edge it hardly bends.
+    supple: 0.35,
+    snap: 3.0,
+    quick: 8.0,
+    lies: FRAC_PI_2,
+    nose: 0.07,
+    ..TROUT
 };
 
 /// Its back and belly fins swing to one side together, and the rump that
@@ -849,6 +949,8 @@ pub struct Beat {
     pub stroke: f32,
     strokes: f32,
     pub rows: f32,
+    /// Seconds left of its spell of rowing, or, below nothing, of drifting.
+    spell: f32,
     /// How much of what it does is a kick at its ease, 0 to 1.
     pub ease: f32,
     /// How far it is bent towards its belly by that, and the beats that are
@@ -953,8 +1055,10 @@ impl Beat {
                 (pull / long).min(1.2 * oars.most)
             };
             let strokes = oars.beats[0] * long.powf(oars.beats[1]) + oars.beats[2] * go;
+            // Rows for a while, drifts for a while, never as long as before.
+            let idles = oars.drifts.is_some_and(|d| self.drifts(&d, dt, speed));
             // Standing still it only fans.
-            let far = if !calm {
+            let far = if !calm || idles {
                 0.0
             } else if over > 0.0 || want < 0.02 * long {
                 0.45
@@ -972,6 +1076,10 @@ impl Beat {
             }
             if !tail {
                 wide = 0.0;
+                if let Some(d) = oars.drifts.filter(|_| calm) {
+                    // The tail goes with the fins, one sweep to a stroke.
+                    (wide, rate) = (d.tail * self.rows, self.strokes);
+                }
             }
         }
         if still {
@@ -997,6 +1105,28 @@ impl Beat {
         let push = held * held * 2.0 * c * c * (1.0 - down * c) + rowed;
         let slow = speed * speed + self.brake * (9.0 * speed * speed + 14.0 * long * speed);
         (speed + drag * (push - slow) * dt).max(0.0)
+    }
+
+    /// Whether it drifts now, one that rows and drifts by turns.
+    fn drifts(&mut self, way: &Drifts, dt: f32, speed: f32) -> bool {
+        let was = self.spell;
+        self.spell -= dt * was.signum();
+        if was == 0.0 || was * self.spell <= 0.0 {
+            // Its place in the stroke tells how long the next one is.
+            let luck = 0.4 + 1.2 * (self.stroke * 7.31 + self.phase * 3.7 + speed * 41.0).fract();
+            self.spell = if was > 0.0 {
+                -way.spells[1] * luck
+            } else {
+                way.spells[0] * luck
+            };
+        }
+        self.spell < 0.0
+    }
+
+    /// How far its strokes roll it.
+    fn rocks(&self, way: &Way) -> f32 {
+        let far = way.oars.and_then(|o| o.drifts).map_or(0.0, |d| d.rolls);
+        far * self.rows * (self.stroke * TAU).sin()
     }
 
     /// The first beat of a spell, from `phase` on. What the last one left of
@@ -1096,8 +1226,14 @@ impl Beat {
         let round = 0.65 * long / speed.max(0.35 * long);
         let bent = |w: f32, most: f32| most * (w * round / most).tanh();
         self.turn += (bent(yaw, way.supple) - self.turn) * soft(way.quick + 2.0);
+        // One that lies on its side climbs with the bend it swims with.
+        let flex = if way.lies == 0.0 {
+            0.6 * way.supple
+        } else {
+            1.2
+        };
         // Its back takes it up softly, however suddenly it changes its mind.
-        self.dives += (bent(tilt, 0.6 * way.supple) - self.dives) * soft(9.0);
+        self.dives += (bent(tilt, flex) - self.dives) * soft(9.0);
         self.dive += (self.dives - self.dive) * soft(9.0);
         let lean = -way.bank * (yaw * speed / (0.30 * 9.81)).tanh();
         self.roll += (lean - self.roll) * soft(3.0);
@@ -1170,8 +1306,9 @@ impl Beat {
         at: Vec3,
     ) -> Vec<(Quat, Vec3)> {
         let n = joints.len();
-        let roll = self.roll + self.spin;
-        let whole = frame * Quat::from_rotation_z(roll);
+        let lean = self.roll + self.spin + self.rocks(way);
+        let roll = lean + way.lies;
+        let whole = frame * Quat::from_rotation_x(-way.nose) * Quat::from_rotation_z(roll);
         // Angle of each piece above (or left of) the way it goes.
         let mut lines: Vec<f32> = (0..n)
             .map(|k| {
@@ -1201,6 +1338,7 @@ impl Beat {
         let up = if way.rises { Vec3::Y } else { Vec3::X };
         // The turn is about the world's upright, wherever its back is now.
         let axis = Quat::from_rotation_z(-roll) * Vec3::Y;
+        let across = Quat::from_rotation_z(-way.lies) * Vec3::X;
         let trunk = (whole * beat(lines[0])).normalize();
         let start = at
             + whole
@@ -1216,8 +1354,8 @@ impl Beat {
         for k in 1..n {
             let (turned, from) = out[k - 1];
             let s = share(k) / all;
-            let round =
-                Quat::from_axis_angle(axis, -self.turn * s) * Quat::from_rotation_x(self.dive * s);
+            let round = Quat::from_axis_angle(axis, -self.turn * s)
+                * Quat::from_axis_angle(across, self.dive * s);
             let turn = beat(lines[k] - lines[k - 1]) * round;
             out.push((
                 (turned * turn).normalize(),
@@ -1233,7 +1371,13 @@ impl Beat {
         let late = if oars.turns && side < 0.0 { PI } else { 0.0 };
         let a = self.stroke * TAU + late;
         let r = oars.reach * self.rows;
-        let laid = 0.80 * (1.0 - self.rows) * (1.0 - self.brake);
+        // One that drifts holds them out, and lays them back only in haste.
+        let shut = if oars.drifts.is_some() {
+            self.laid
+        } else {
+            1.0 - self.rows
+        };
+        let laid = 0.80 * shut * (1.0 - self.brake);
         // The stroke pushes hardest in its middle, where the fin is quickest.
         let back =
             laid - 0.30 * self.rows - 0.25 * self.brake + r * (1.0 - 0.75 * oars.wings) * a.sin();

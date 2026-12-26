@@ -412,7 +412,8 @@ pub static HUMPBACK: Plan = Plan {
     },
     stroke: Stroke {
         fast: 0.6,
-        slow: 0.05,
+        // 0.24 lengths a second, as a dreamer was filmed.
+        slow: 0.04,
         rate: 1.4,
         ..ROWER
     },
