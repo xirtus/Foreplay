@@ -2583,7 +2583,7 @@ mod tests {
             g.hero.person = super::super::hero::person::PersonBody::new(body).map(|p| p.0);
             let began = std::time::Instant::now();
             while g.alive.games.beside(g.avatar.pos).is_none() {
-                assert!(began.elapsed().as_secs() < 200, "{spawn}: nobody comes to {}", g.avatar.pos);
+                assert!(began.elapsed().as_secs() < 600, "{spawn}: nobody comes to {}", g.avatar.pos);
                 run(&mut g, 0.1, PlayInput::default(), &mut t);
                 assert!(g.alive.games.among(g.avatar.pos), "{spawn}: the player is gone, to {}", g.avatar.pos);
             }

@@ -33,7 +33,7 @@ use crate::wardrobe::Dressed;
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_anatomy::pose::{Affine, PoseSpec};
 use foreplay_drape::trim::{Piece, normals};
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 /// Metres between knots.
 const KNOTS: f32 = 0.032;
@@ -438,6 +438,35 @@ impl Ready {
     }
 }
 
+/// How many edges a cloth has that go round a waist, a leg or an arm.
+fn openings(at: &[Vec3], tris: &[[u32; 3]]) -> usize {
+    let mut open = HashSet::new();
+    for t in tris {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            if !open.remove(&[b, a]) {
+                open.insert([a, b]);
+            }
+        }
+    }
+    // In order, so that it counts the same every time.
+    let mut open: Vec<[u32; 2]> = open.into_iter().collect();
+    open.sort_unstable();
+    let next: BTreeMap<u32, u32> = open.iter().map(|e| (e[0], e[1])).collect();
+    let mut seen = HashSet::new();
+    let mut n = 0;
+    for from in next.keys() {
+        let (mut i, mut long) = (*from, 0.0);
+        while seen.insert(i) {
+            let Some(j) = next.get(&i) else { break };
+            long += at[i as usize].distance(at[*j as usize]);
+            i = *j;
+        }
+        n += usize::from(long > 0.20);
+    }
+    n
+}
+
 impl ReadyCloth {
     fn new(person: &Person, mats: &[Affine], body: &[Vec3], worn: &Ready, at: &[Vec3], tris: &[[u32; 3]], hem: &[f32]) -> Self {
         let fine = Surface::new(at.len(), tris);
@@ -550,7 +579,9 @@ impl ReadyCloth {
             }
             tubes += usize::from(size * 10 > all);
         }
-        let skirt = tubes == 1;
+        // The seam between the legs of wide shorts hangs lower than that, but they have three hems.
+        let trousers = fitted.iter().all(|p| p.y < crotch + 0.45) && openings(at, tris) == 3;
+        let skirt = tubes == 1 && !trousers;
         let sure: Vec<f32> = far.iter().zip(&fitted).map(|(d, p)| {
             let hangs = if skirt { smooth((crotch + 0.13 - p.y) / 0.12) } else { 0.0 };
             (1.0 - 0.96 * smooth((d - 0.018) / 0.07)) * (1.0 - 0.97 * hangs)

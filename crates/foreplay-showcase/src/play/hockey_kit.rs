@@ -103,6 +103,8 @@ pub struct Worn {
     head: Arc<Mesh>,
     /// Of a goalie: pad left and right, catching glove, blocker.
     shields: Vec<Arc<Mesh>>,
+    /// Hair as it hung last, and the same under the helmet.
+    pressed: Option<[Arc<Mesh>; 2]>,
 }
 
 impl Worn {
@@ -113,12 +115,12 @@ impl Worn {
         let (main, second) = (Vec3::from(team.main), Vec3::from(team.second));
         let made = |f: &dyn Fn(&mut Coarser<'_, Mesh>)| {
             let mut m = Mesh::default();
-            f(&mut Coarser(&mut m, 2));
+            f(&mut Coarser(&mut m, 3));
             Arc::new(m)
         };
         let head = made(&|s| if goalie { mask(s, &sizes.head, main, second) } else { helmet(s, &sizes.head, main, second) });
         let shields = if goalie { vec![made(&|s| leg_pad(s, 1.0, size, &team)), made(&|s| leg_pad(s, -1.0, size, &team)), made(&|s| catcher(s, size, &team)), made(&|s| blocker(s, size, &team))] } else { vec![] };
-        Self { team, sizes, head, shields }
+        Self { team, sizes, head, shields, pressed: None }
     }
 
     #[must_use]
@@ -138,8 +140,15 @@ impl Worn {
     }
 
     /// The helmet or mask on a skull whose joint is `at` in the world, with the `hair` under it.
-    pub fn on_head(&self, hair: &mut DynDraw, at: Vec3, turn: Quat) -> DynDraw {
-        self.sizes.press_hair(hair, at, turn);
+    pub fn on_head(&mut self, hair: &mut DynDraw, at: Vec3, turn: Quat) -> DynDraw {
+        match &self.pressed {
+            Some([was, flat]) if Arc::ptr_eq(was, &hair.mesh) => hair.mesh = flat.clone(),
+            _ => {
+                let was = hair.mesh.clone();
+                self.sizes.press_hair(hair, at, turn);
+                self.pressed = Some([was, hair.mesh.clone()]);
+            }
+        }
         DynDraw { skin: None, mesh: self.head.clone(), model: Mat4::from_rotation_translation(turn, at + turn * self.sizes.middle) }
     }
 

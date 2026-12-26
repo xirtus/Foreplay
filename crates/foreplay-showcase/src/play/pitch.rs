@@ -697,6 +697,7 @@ impl Game {
         let frames: Vec<Mat4> = (0..=play.len()).map(|i| self.frame(i)).collect();
         let ball = play.ball();
         out.push(DynDraw { skin: None, mesh: self.ball.clone(), model: frames[play.len()] * Mat4::from_rotation_translation(ball.turn, ball.at) });
+        let many = self.friends.len() > 4;
         for (i, f) in self.friends.iter_mut().enumerate() {
             let Some(f) = f else { continue };
             let (at, world) = (play.place(i).0, frames[i]);
@@ -706,7 +707,12 @@ impl Game {
                 continue;
             }
             // Far ones are posed now and then, and go along in between.
-            let every = if d < 30.0 { 1 } else { 3 };
+            let every = match d {
+                // Two whole teams at once are a lot of people.
+                d if many && d > 7.0 => if d < 16.0 { 2 } else { 3 },
+                d if d < 30.0 => 1,
+                _ => 3,
+            };
             if let Some((seen, was)) = &f.seen
                 && !(frame + i as u64).is_multiple_of(every)
             {
@@ -714,8 +720,8 @@ impl Game {
                 out.extend(seen.iter().map(|d| DynDraw { skin: None, mesh: d.mesh.clone(), model: by * d.model }));
                 continue;
             }
-            let kit = f.gear.as_ref().and_then(|g| g.kit.as_ref());
-            let (mut draws, _) = show(&mut f.body, &mut f.me, kit, play.now(i), world, t, None, d < 15.0);
+            let kit = f.gear.as_mut().and_then(|g| g.kit.as_mut());
+            let (mut draws, _) = show(&mut f.body, &mut f.me, kit, play.now(i), world, t, None, d < if many { 7.0 } else { 15.0 });
             if let (Some(gear), Now::Ice(now)) = (&f.gear, play.now(i)) {
                 draws.extend(gear.draws(now, play.keeper(i), world));
             }
@@ -751,7 +757,7 @@ fn with_puck(wish: Vec3, hard: bool, kick: bool, has: bool, (at, look): (Vec3, V
 /// `body` as the game has it, in the `kit` of a team, on a field that is placed by `world`; `walks`
 /// is how the walk has them, in the world, and how little of it is left.
 #[allow(clippy::too_many_arguments)]
-fn show(body: &mut GamePerson, me: &mut Athlete, kit: Option<&Worn>, now: Now<'_>, world: Mat4, t: f32, walks: Option<(&Laid, f32)>, near: bool) -> (Vec<DynDraw>, Vec3) {
+fn show(body: &mut GamePerson, me: &mut Athlete, kit: Option<&mut Worn>, now: Now<'_>, world: Mat4, t: f32, walks: Option<(&Laid, f32)>, near: bool) -> (Vec<DynDraw>, Vec3) {
     let spec = match now {
         Now::Ground(now) => me.pose(&now.body, now.fingers),
         Now::Ice(now) => me.pose_on_ice(now),
@@ -913,7 +919,7 @@ impl Games {
         let back = guest.leaving.map_or(BLEND, |t| BLEND + 0.1 - t.max(0.0));
         let share = (guest.since.min(back) / BLEND).clamp(0.0, 1.0);
         let share = share * share * (3.0 - 2.0 * share);
-        let kit = guest.gear.as_ref().and_then(|g| g.kit.as_ref());
+        let kit = guest.gear.as_mut().and_then(|g| g.kit.as_mut());
         let (mut draws, eyes) = show(body, &mut guest.me, kit, play.now(me), frame, t, Some((walks, share)), true);
         if let (Some(gear), Now::Ice(now)) = (&guest.gear, play.now(me)) {
             draws.extend(gear.draws(now, None, frame));

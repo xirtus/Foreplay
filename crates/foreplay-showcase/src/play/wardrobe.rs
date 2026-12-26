@@ -245,7 +245,7 @@ mod tests {
                 let a = Attire::new(&p, &o, EDGE, false, &|| true).unwrap().unwrap();
                 (name, Athlete::new(&p).unwrap(), a, p)
             };
-            let made: Vec<_> = ["Viggo", "Solveig", "Idris"].into_iter().map(|n| s.spawn(move || one(n))).collect();
+            let made: Vec<_> = ROLLERS.into_iter().map(|n| s.spawn(move || one(n))).collect();
             made.into_iter().map(|m| m.join().unwrap()).collect()
         });
         let (half, corner) = (Vec2::new(7.0, 12.0), 3.5);
