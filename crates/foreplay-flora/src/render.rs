@@ -21,8 +21,9 @@ use crate::omm::{
 };
 use crate::species;
 use crate::splat::{
-    FarCanopyHierarchy, LightFieldKan2KiB, RelightableFloraSplat48,
-    bake_all_species_light_field_kan, bake_tree_canopy_splats,
+    FarCanopyHierarchy, ImpostorOutlineLut, ImpostorParallaxHit, ImpostorSilhouetteStrip,
+    LightFieldKan2KiB, RelightableFloraSplat48, bake_all_species_light_field_kan,
+    bake_tree_canopy_splats, reconstruct_impostor_parallax_cpu,
 };
 use crate::world::{Forest, Instance};
 use bevy_math::{Mat4, Vec3, Vec4};
@@ -201,11 +202,13 @@ pub struct FloraGpuPack {
     pub archetype_splats: Vec<RelightableFloraSplat48>,
     pub archetype_splat_ranges: Vec<[u32; 2]>,
     pub far_hierarchy: FarCanopyHierarchy,
+    pub impostor_outlines: Vec<ImpostorOutlineLut>,
 }
 
 impl FloraGpuPack {
     /// Bake all species OMM masks, 2 KiB LightField KAN tables, 48 B relightable canopy
-    /// splats, and hierarchical far-canopy voxel aggregates for `models` and `forest`.
+    /// splats, hierarchical far-canopy voxel aggregates, and `16×18` 8-strip impostor silhouette
+    /// LUTs for `models` and `forest`.
     #[must_use]
     pub fn bake(
         models: &[TreeModel],
@@ -218,6 +221,7 @@ impl FloraGpuPack {
         let species_kan = bake_all_species_light_field_kan(Some(models));
         let mut archetype_splats = Vec::new();
         let mut archetype_splat_ranges = Vec::with_capacity(models.len());
+        let mut impostor_outlines = Vec::with_capacity(models.len());
         let mut a = 0usize;
         for (si, sp) in species::ALL.iter().enumerate() {
             for _ in 0..species::VARIANTS[si] {
@@ -227,6 +231,7 @@ impl FloraGpuPack {
                     let count = baked.len() as u32;
                     archetype_splats.extend(baked);
                     archetype_splat_ranges.push([start, count]);
+                    impostor_outlines.push(ImpostorOutlineLut::bake_from_tree_model(m));
                 }
                 a += 1;
             }
@@ -239,9 +244,66 @@ impl FloraGpuPack {
             archetype_splats,
             archetype_splat_ranges,
             far_hierarchy,
+            impostor_outlines,
         }
     }
+
+    /// Lookup tight `8`-strip impostor silhouette bounds for archetype `arch_idx` along `view_dir`.
+    #[must_use]
+    pub fn impostor_strips(
+        &self,
+        arch_idx: usize,
+        view_dir: Vec3,
+    ) -> [ImpostorSilhouetteStrip; crate::splat::IMPOSTOR_OUTLINE_STRIPS] {
+        self.impostor_outlines.get(arch_idx).map_or_else(
+            || ImpostorOutlineLut::full_square().lookup_strips(view_dir),
+            |lut| lut.lookup_strips(view_dir),
+        )
+    }
 }
+
+/// WGSL `ImpostorSilhouetteStrip` + iterative depth-parallax reconstruction pass for `foreplay-flora`.
+pub const WGSL_FLORA_IMPOSTOR_STRIP_RECONSTRUCT: &str = r#"
+struct FloraImpostorStrip {
+    bounds: vec4<f32>,
+};
+
+fn flora_impostor_strip_pos(strip: FloraImpostorStrip, corner: u32, basis_r: vec3<f32>, basis_u: vec3<f32>, centre: vec3<f32>, rad: f32) -> vec3<f32> {
+    if (strip.bounds.y <= strip.bounds.x || strip.bounds.w <= strip.bounds.z) {
+        return centre;
+    }
+    let lx = select(strip.bounds.x, strip.bounds.y, (corner == 1u) || (corner == 3u) || (corner == 4u));
+    let ly = select(strip.bounds.z, strip.bounds.w, (corner == 2u) || (corner == 4u) || (corner == 5u));
+    return centre + (basis_r * lx + basis_u * ly) * rad;
+}
+
+fn flora_impostor_parallax_trace(
+    start_uv: vec2<f32>,
+    view_local: vec3<f32>,
+    depth_tex: texture_2d_array<f32>,
+    samp: sampler,
+    layer: i32,
+    steps: u32,
+) -> vec4<f32> {
+    let vz = max(abs(view_local.z), 0.25);
+    let ray_step = vec2<f32>(view_local.x / vz, -view_local.y / vz);
+    var uv = start_uv;
+    let n_steps = clamp(steps, 1u, 6u);
+    var hit_depth = 0.5;
+    var hit_alpha = 0.0;
+    for (var i: u32 = 0u; i < n_steps; i = i + 1u) {
+        let s = textureSampleLevel(depth_tex, samp, uv, layer, 0.0);
+        if (s.a <= 0.05) {
+            break;
+        }
+        hit_depth = s.w;
+        hit_alpha = s.a;
+        let delta = (0.5 - hit_depth) * 0.65 / f32(n_steps);
+        uv = clamp(uv + ray_step * delta, vec2<f32>(0.0), vec2<f32>(1.0));
+    }
+    return vec4<f32>(uv, hit_depth, hit_alpha);
+}
+"#;
 
 pub struct FloraRenderer {
     pub device: wgpu::Device,
@@ -1550,6 +1612,27 @@ impl FloraRenderer {
         );
     }
 
+    /// Lookup tight `8`-strip impostor silhouette bounds for `arch_idx` along `view_dir`.
+    #[must_use]
+    pub fn impostor_outline_strips(
+        &self,
+        arch_idx: usize,
+        view_dir: Vec3,
+    ) -> [ImpostorSilhouetteStrip; crate::splat::IMPOSTOR_OUTLINE_STRIPS] {
+        self.gpu_pack.impostor_strips(arch_idx, view_dir)
+    }
+
+    /// Run CPU reference iterative depth-parallax reconstruction matching `WGSL_FLORA_IMPOSTOR_STRIP_RECONSTRUCT`.
+    #[must_use]
+    pub fn reconstruct_impostor_parallax<F: Fn([f32; 2]) -> (f32, f32)>(
+        uv: [f32; 2],
+        view_local: Vec3,
+        steps: u32,
+        sampler: F,
+    ) -> Option<ImpostorParallaxHit> {
+        reconstruct_impostor_parallax_cpu(uv, view_local, steps, sampler)
+    }
+
     fn base_frame(&self, light: &Light) -> FrameU {
         FrameU {
             view_proj: m4(Mat4::IDENTITY),
@@ -2396,8 +2479,31 @@ mod tests {
         assert_eq!(pack.species_card_omm.len(), species::ALL.len());
         assert_eq!(pack.species_kan.len(), species::ALL.len());
         assert_eq!(pack.archetype_splat_ranges.len(), models.len());
+        assert_eq!(pack.impostor_outlines.len(), models.len());
         assert!(!pack.archetype_splats.is_empty());
         assert!(!pack.far_hierarchy.fine.is_empty());
+        let strips = pack.impostor_strips(0, Vec3::Z);
+        assert_eq!(strips.len(), crate::splat::IMPOSTOR_OUTLINE_STRIPS);
+        assert!(
+            pack.impostor_outlines
+                .last()
+                .expect("understory/conifer outline")
+                .average_coverage(0.0)
+                < 0.95,
+            "impostor strips must tighten silhouette bounds"
+        );
+    }
+
+    #[test]
+    fn flora_impostor_strip_wgsl_validates_with_naga() {
+        let module = naga::front::wgsl::parse_str(WGSL_FLORA_IMPOSTOR_STRIP_RECONSTRUCT)
+            .unwrap_or_else(|e| panic!("WGSL_FLORA_IMPOSTOR_STRIP_RECONSTRUCT parse failed: {}", e.emit_to_string(WGSL_FLORA_IMPOSTOR_STRIP_RECONSTRUCT)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("WGSL_FLORA_IMPOSTOR_STRIP_RECONSTRUCT validation failed: {}", e.emit_to_string(WGSL_FLORA_IMPOSTOR_STRIP_RECONSTRUCT)));
     }
 
     #[test]
