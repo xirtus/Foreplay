@@ -816,7 +816,20 @@ pub fn grow() -> Body {
             let (a, r) = spot(k);
             l.out(a.min(long - 1.0), r)
         };
+        let start = c.count();
         c.sheet(20, 20, &grid, out, [0.34, 0.0], |_| lone(SKULL));
+        if square < 0.83 {
+            // Under the eye, where the cheek hides it.
+            c.bill(start, vec3(0.0, -24.0, -31.0));
+        }
+    }
+    // The tongue, thick and black, which fills the corner of the open mouth.
+    let start = c.count();
+    let tongue: Vec<_> = [(-22.0, -30.0), (-20.0, -18.0), (-19.0, -8.0), (-20.0, 0.0), (-23.0, 5.0)].map(|(y, z)| vec3(0.0, y, z)).to_vec();
+    c.tube(&tongue, |t| 8.5 * (1.0 - 0.6 * t.powi(3)), vec3(0.030, 0.022, 0.024));
+    c.hold(start, |_| lone(SKULL));
+    if let Some((all, _)) = &mut c.body.bill {
+        all.extend((start as u32..c.body.vertices.len() as u32).map(|k| (k, 0.55)));
     }
     c.done(&bones())
 }
