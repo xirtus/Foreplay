@@ -87,14 +87,16 @@ fn paint(s: Spot) -> Vec3 {
             let face = head * smooth(0.95, 1.55, s.r + 0.3 * odd);
             let neck = smooth(1.05, 0.75, s.q + 0.1 * odd);
             let c = GREY.lerp(PALE, 0.10 * neck + 0.10 * s.own);
-            let scale = smooth(0.95, 1.25, s.q) * smooth(2.1, 1.7, s.q);
-            let c = c * (1.0 - 0.45 * scale * smooth(1.0, 0.3, edge));
-            let c = c.lerp(PALE, 0.55 * edge * scale);
+            // Only the last of it shows from under the next.
+            let edge = smooth(0.84, 0.96, s.u + 0.05 * s.v * s.v);
+            let scale = smooth(0.80, 1.15, s.q) * smooth(2.1, 1.7, s.q);
+            let c = c * (1.0 - 0.34 * scale * (1.0 - edge));
+            let c = c.lerp(PALE * 0.85, 0.45 * edge * scale);
             let c = c.lerp(vec3(0.62, 0.58, 0.52), 0.85 * face);
             // The back of its head is darker, right behind the red.
             let nape = head * smooth(0.9, 0.3, s.r);
             let c = c.lerp(SLATE * 1.6, 0.70 * nape);
-            let mud = if kind == MANTLE { 0.7 * mud } else { 0.25 * mud * scale };
+            let mud = if kind == MANTLE { 0.7 * mud } else { 0.12 * mud * scale };
             c.lerp(RUST, mud) * tone
         }
     }
@@ -345,13 +347,13 @@ pub static SANDHILL: Kind = Kind {
         [0.0, 4.5],
         [0.15, 7.0],
         [0.4, 12.0],
-        [0.8, 24.0],
-        [1.2, 44.0],
-        [2.0, 58.0],
-        [3.0, 62.0],
+        [0.8, 19.0],
+        [1.2, 30.0],
+        [2.0, 42.0],
+        [3.0, 52.0],
         [4.0, 58.0],
     ],
-    slim: 0.45,
+    slim: 0.42,
     bare: |_, q| red(q),
     brow: 0.55,
     throat: 0.30,

@@ -865,6 +865,8 @@ impl Kind {
                     smooth(-0.07, 0.0, x) * smooth(0.14, 0.05, x) * smooth(2.4, 1.9, r.abs());
                 let lift = if off[usize::from(r > 0.0)] || scaly { 0.0 } else { over.max(bend) };
                 f.down *= 1.0 - 0.8 * lift;
+                // Broad ones lie flatter.
+                let flat = (0.32 / self.slim).min(1.0).powi(2);
                 let mut one = plume(
                     vec2(a, r),
                     kind,
@@ -872,12 +874,13 @@ impl Kind {
                     [
                         0.2 * near + 6.0 * s * lift,
                         // Those of a penguin lie as close as scales.
-                        if scaly { 0.15 * near + 0.012 * long } else { 0.6 * near + 0.045 * long }
+                        if scaly { 0.15 * near + 0.012 * long } else { 0.6 * near + 0.045 * long * flat }
                             + 0.8 * more * crest,
                     ],
                     1,
                 );
                 one.sunk = true;
+                one.dome *= flat;
                 one.rise[1] += ruff * (2.0 + 6.0 * own(seed ^ 5));
                 // Hackles lie apart, each a little its own way.
                 one.dome += 0.30 * hackle;
