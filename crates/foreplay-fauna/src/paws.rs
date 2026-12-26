@@ -260,7 +260,7 @@ impl Plan {
                 vec3(hole.x.signum() * 0.85, -0.50, -0.7) * r
             } else if s.sight == AnimalEye::Hyena {
                 // It curls up round the wing of the nose.
-                vec3(hole.x.signum() * 1.0, 0.95, 0.10) * r
+                vec3(hole.x.signum() * 1.15, 1.10, 0.05) * r
             } else {
                 vec3(hole.x.signum() * 1.9, -0.1, -1.3) * r
             };
@@ -268,13 +268,13 @@ impl Plan {
             // A bear's runs out as wide as it begins.
             let open = match s.sight {
                 AnimalEye::Bear => 0.85,
-                AnimalEye::Hyena => 0.42,
+                AnimalEye::Hyena => 0.78,
                 _ => 0.55,
             };
             carve(hole, hole + slit, open * r, 0.4 * r);
             if s.sight == AnimalEye::Hyena {
-                let end = vec3(hole.x.signum() * 1.62, 1.80, -1.15) * r;
-                carve(hole + slit, hole + end, 0.34 * r, 0.3 * r);
+                let end = vec3(hole.x.signum() * 1.95, 2.30, -1.40) * r;
+                carve(hole + slit, hole + end, 0.50 * r, 0.3 * r);
             }
         }
         // The cleft from the nose down to the lip.
@@ -289,7 +289,7 @@ impl Plan {
             // On a fox it is a mere crease in the white.
             let fine = match s.name {
                 "red fox" => 0.09,
-                "spotted hyena" => 0.14,
+                "spotted hyena" => 0.25,
                 _ => 0.26,
             };
             carve(w[0], w[1], fine * r, 0.3 * r);

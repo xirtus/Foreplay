@@ -72,10 +72,10 @@ const ANIMALS: &[Row] = &[
     Row { of: Plan::greyhound, real: [27.0, 60.0], share: [0.84, 1.45] },
     Row { of: Plan::bulldog, real: [10.0, 25.0], share: [0.84, 2.12] },
     // East and Hofer 2013: 40 to 86.
-    Row { of: Plan::hyena, real: [40.0, 86.0], share: [0.84, 1.52] },
+    Row { of: Plan::hyena, real: [40.0, 86.0], share: RIGHT },
     // Animal Diversity Web: 15 to 35.
-    Row { of: Plan::gazelle, real: [15.0, 35.0], share: [0.84, 1.81] },
-    Row { of: Plan::wildebeest, real: [180.0, 260.0], share: [0.84, 1.25] },
+    Row { of: Plan::gazelle, real: [15.0, 35.0], share: RIGHT },
+    Row { of: Plan::wildebeest, real: [180.0, 260.0], share: RIGHT },
     // Yukon harvest study: 12.2 and 11.0.
     Row { of: Plan::lynx, real: [10.0, 16.5], share: [0.84, 1.40] },
     // Animal Diversity Web: 4 to 15.
