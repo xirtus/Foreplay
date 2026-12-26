@@ -278,8 +278,7 @@ fn bout(t: f32) -> f32 {
 
 /// A distance that dies away like something with weight.
 fn fades([x, v]: &mut [Vec3; 2], w: f32, dt: f32) {
-    *v += (*x * -w * w - *v * 2.0 * w) * dt;
-    *x += *v * dt;
+    settles(x, v, Vec3::ZERO, w, dt);
 }
 
 /// A bone turned like this, but no more than so far below its start: `high` is how
@@ -572,8 +571,8 @@ impl Walker {
             (0.0, 9.0)
         };
         let [x, v, _] = &mut self.gape;
-        *v += (rate * rate * (want - *x) - 2.0 * rate * *v) * dt;
-        *x = (*x + *v * dt).max(0.0);
+        settles(x, v, want, rate, dt);
+        *x = x.max(0.0);
     }
 
     /// Whether it has hold of something.
@@ -1286,8 +1285,7 @@ impl Walker {
         let rate = 16.0 / (self.plan.hip / 0.75).sqrt();
         for k in 0..4 {
             let [x, v] = &mut off[k];
-            *v += (-rate * rate * *x - 2.0 * rate * *v) * dt;
-            *x += *v * dt;
+            settles(x, v, 0.0, rate, dt);
             let now = n[k] + *x;
             self.neck[k] = (now, (now - shown[k]) / dt.max(1e-6));
         }

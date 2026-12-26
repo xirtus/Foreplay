@@ -546,4 +546,5 @@ pub static DOUBLE_CRESTED: Kind = Kind {
         ..Face::PLAIN
     },
     flipper: None,
+    fowl: None,
 };

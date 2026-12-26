@@ -278,6 +278,20 @@ fn toward(x: f32, to: f32, rate: f32, dt: f32) -> f32 {
     to + (x - to) * (-rate * dt).exp()
 }
 
+/// A spring that never swings past `to`. A long step is taken in short ones: in one
+/// piece it would swing wider each time, in a small animal already at 60 steps a second.
+fn settles<T>(x: &mut T, v: &mut T, to: T, w: f32, dt: f32)
+where
+    T: Copy + std::ops::Add<Output = T> + std::ops::Sub<Output = T> + std::ops::Mul<f32, Output = T>,
+{
+    let parts = (w * dt / 0.3).ceil().clamp(1.0, 64.0);
+    let dt = dt / parts;
+    for _ in 0..parts as usize {
+        *v = *v + ((to - *x) * (w * w) - *v * (2.0 * w)) * dt;
+        *x = *x + *v * dt;
+    }
+}
+
 fn flat(yaw: f32, x: f32, z: f32) -> Vec2 {
     let (s, c) = yaw.sin_cos();
     vec2(c * x + s * z, c * z - s * x)
@@ -1116,10 +1130,7 @@ impl Walker {
             self.neck[0].0 -= 0.5 * (self.lips - m.y).max(0.0) / arm.max(0.3 * self.plan.hip);
         }
         for ((x, v), to) in self.neck.iter_mut().zip(to) {
-            // A spring that never swings past.
-            let a = quick * quick * (to - *x) - 2.0 * quick * *v;
-            *v += a * dt;
-            *x += *v * dt;
+            settles(x, v, to, quick, dt);
         }
         self.bears(ground);
         self.lips = if down { self.mouth(self.neck.map(|n| n.0)).y } else { f32::NAN };
@@ -1221,8 +1232,7 @@ impl Walker {
         let h = self.plan.hip;
         let quick = (0.85 / h).max(1.0).sqrt();
         let w = 9.0 * quick;
-        self.dip.1 += (-w * w * self.dip.0 - 2.0 * w * self.dip.1) * dt;
-        self.dip.0 += self.dip.1 * dt;
+        settles(&mut self.dip.0, &mut self.dip.1, 0.0, w, dt);
         self.tilts(dt, 0.0, 0.0);
         self.hush = toward(self.hush, 0.0, 6.0 * quick, dt);
         if self.dip.0.abs() + self.dip.1.abs() + self.hush + self.tilt[0].abs() + self.coil[0].abs() < 1e-3 {
@@ -1296,8 +1306,7 @@ impl Walker {
             let on = (t - up_at) / flight.lands;
             self.speed = air.along * (1.0 - (1.0 - pounce::KEEPS) * on);
             let w = 9.0 * quick;
-            self.dip.1 += (-w * w * self.dip.0 - 2.0 * w * self.dip.1) * dt;
-            self.dip.0 += self.dip.1 * dt;
+            settles(&mut self.dip.0, &mut self.dip.1, 0.0, w, dt);
             self.tilts(dt, 0.22 * (1.0 - on), 0.30 * (1.0 - on));
         }
         self.hush = toward(self.hush, 1.0, 14.0 * quick, dt);
@@ -1608,6 +1617,7 @@ impl Walker {
             self.joint(&mut pose, jaw, Quat::from_rotation_x(self.gape[0]));
             self.plan.opens(&mut pose, crate::jaws::wide(self.gape[0]), self.shuts());
         }
+        self.plan.shuts(&mut pose, self.shuts());
         for i in 0..4 {
             self.leg(&mut pose, i);
             if i == 0 && self.wash.up.part > 0.0 {

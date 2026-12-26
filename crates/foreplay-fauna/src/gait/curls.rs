@@ -6,7 +6,7 @@
 //! outside of the ring, the rump lies over on the outer hip, the feet are inside,
 //! and the tail goes on round the front to the face. How long it takes is a guess.
 
-use super::{Joint, Walker, ease};
+use super::{Joint, Walker, ease, settles};
 use crate::plan::{Plan, bone};
 use bevy_math::{Quat, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -53,10 +53,8 @@ impl Walker {
         if *x == to && *v == 0.0 {
             return;
         }
-        // A spring that never swings past.
         let quick = 5.8 / TAKES * (0.62 / self.plan.hip).sqrt() * (1.0 + 1.5 * hurry * (1.0 - to));
-        *v += ((to - *x) * quick * quick - 2.0 * quick * *v) * dt;
-        *x += *v * dt;
+        settles(x, v, to, quick, dt);
         if (*x - to).abs() < 1e-3 && v.abs() < 1e-3 {
             (*x, *v) = (to, 0.0);
         }
