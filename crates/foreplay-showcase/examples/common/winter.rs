@@ -282,7 +282,7 @@ pub fn flying(s: &mut Set, clumps: &[Clump], near: Vec3) {
     }
 }
 
-/// Gloves: the hands themselves, padded, with a cuff over the wrist.
+/// Gloves: the hands themselves, padded, and thin where the sleeve lies over them.
 pub struct Gloves {
     hands: Vec<bool>,
     padded: Vec<f32>,
@@ -301,7 +301,7 @@ impl Gloves {
         // At rest the arms point sideways.
         let wrist = body.rest_positions.iter().zip(&body.bones).filter(|(_, b)| hand(b[0])).map(|(p, _)| p[0].abs()).fold(f32::INFINITY, f32::min);
         let hands = body.rest_positions.iter().map(|p| p[0].abs() > wrist - 0.040).collect();
-        let padded = body.rest_positions.iter().map(|p| 0.0042 + 0.003 * ((wrist + 0.02 - p[0].abs()) / 0.03).clamp(0.0, 1.0)).collect();
+        let padded = body.rest_positions.iter().map(|p| 0.0042 - 0.0032 * ((wrist - p[0].abs()) / 0.02).clamp(0.0, 1.0)).collect();
         Self { hands, padded, wrist }
     }
 

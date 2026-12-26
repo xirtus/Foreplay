@@ -431,7 +431,7 @@ impl Run {
         let n = (kg / own).ceil() as usize;
         for _ in 0..n {
             let r: [f32; 6] = std::array::from_fn(|_| self.roll());
-            let size = if r[0] < 0.4 { 0.0006 * 4.0f32.powf(r[0] / 0.4) } else { 0.0025 * 8.0f32.powf((r[0] - 0.4) / 0.6) };
+            let size = if r[0] < 0.4 && kg > 0.002 { 0.0006 * 4.0f32.powf(r[0] / 0.4) } else { 0.0025 * 8.0f32.powf((r[0] - 0.4).max(0.0) / 0.6) };
             let (up, round) = (2.0 * r[1] - 1.0, r[2] * std::f32::consts::TAU);
             let flat = (1.0 - up * up).sqrt();
             let way = Vec3::new(flat * round.cos(), up, flat * round.sin());
@@ -611,8 +611,12 @@ fn main() {
         if (i as f32) * DT < num("FROM", t - SETTLE) {
             continue;
         }
-        for (one, (_, now)) in people.iter_mut().zip(&run.folk) {
+        for (k, (one, (_, now))) in people.iter_mut().zip(&run.folk).enumerate() {
             let now = &now.wading;
+            // Who is not in the picture stays as they are.
+            if fight && num("AT", 0.0) < 2.0 && num("AT", 0.0) as usize != k {
+                continue;
+            }
             if plain {
                 one.pose = one.me.pose(&now.body, now.fingers);
             } else {
@@ -646,6 +650,9 @@ fn picture(run: &Run, people: &mut [Who], forest: &mut Forest, camera: &Camera, 
     let clock = std::time::Instant::now();
     let mut s = Set { scene: Scene::default() };
     for (i, one) in people.iter_mut().enumerate() {
+        if run.fight && num("AT", 0.0) < 2.0 && num("AT", 0.0) as usize != i {
+            continue;
+        }
         one.draw(&mut s, fine, &run.marks(i));
         if let Some(b) = run.folk[i].1.ball {
             snowball(&mut s, b.at, b.turn, b.radius, b.pressed);

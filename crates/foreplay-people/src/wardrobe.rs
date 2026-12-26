@@ -35,6 +35,8 @@ pub struct Worn {
     button: Option<(f32, [f32; 2])>,
     /// Its ends are held to the body: see [`Dressed::strap`].
     strapped: bool,
+    /// Only at the wrists.
+    cuffs: bool,
 }
 
 /// A person's clothes.
@@ -241,7 +243,7 @@ impl Dressed {
     fn add(&mut self, cut: Cut, sewn: Sewn, fabric: &Fabric) {
         let triangle = self.cloth.tris.len();
         let point = self.cloth.wear(&sewn, fabric);
-        self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric, button: None, strapped: false });
+        self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric, button: None, strapped: false, cuffs: false });
     }
 
     /// Puts on one more garment over the others and lets it settle. Do this
@@ -315,6 +317,12 @@ impl Dressed {
         self.hold(which);
     }
 
+    /// Only the cuffs are strapped, and the hem hangs free: for somebody on foot, who bends right over.
+    pub fn strap_cuffs(&mut self, which: usize) {
+        self.worn[which].cuffs = true;
+        self.strap(which);
+    }
+
     /// Trousers hang on their waistband, dungarees on their straps.
     fn hold(&mut self, which: usize) {
         let w = &self.worn[which];
@@ -345,7 +353,7 @@ impl Dressed {
         if w.strapped {
             let legs = matches!(w.cut, Cut::Trousers | Cut::Made(Top::Waist { .. } | Top::Bib { .. }));
             let low = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MAX, f32::min);
-            let ends = |p: Vec2, open: f32| open < 0.02 && if legs { p.y < low + 0.06 } else { p.y < waist || p.x.abs() > 0.5 };
+            let ends = |p: Vec2, open: f32| open < 0.02 && if legs { p.y < low + 0.06 } else { p.y < waist && !w.cuffs || p.x.abs() > 0.5 };
             let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).flat_map(|(t, q)| (0..3).filter(|k| ends(q[*k], w.sewn.edge[t[*k] as usize][0])).map(|k| t[k] + w.point as u32)).collect();
             band.sort_unstable();
             band.dedup();

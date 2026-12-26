@@ -332,6 +332,29 @@ impl Cloth {
         self.buttons.push((i, j, far));
     }
 
+    /// What is held to the body and yet hangs far off it is caught behind other cloth, for instance
+    /// after a deep bend, and would stay so for good. It may go through to where it belongs, and
+    /// the cloth next to it too.
+    fn free_what_is_stuck(&self, near: &mut Vec<Touch>, place: impl Fn(u32) -> Vec3, tris: &[[u32; 3]]) {
+        const FAR: f32 = 0.020;
+        let mut stuck = vec![false; self.at.len()];
+        for (i, t, w, off) in &self.held {
+            let q = tris[*t as usize].map(&place);
+            let out = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or(Vec3::Y);
+            stuck[*i as usize] |= self.at[*i as usize].distance(blend(q, *w) + out * *off) > FAR;
+        }
+        if !stuck.contains(&true) {
+            return;
+        }
+        for _ in 0..2 {
+            let was = stuck.clone();
+            for t in self.tris.iter().filter(|t| t.iter().any(|i| was[*i as usize])) {
+                t.iter().for_each(|i| stuck[*i as usize] = true);
+            }
+        }
+        near.retain(|t| !t.ids.iter().any(|i| stuck[*i as usize]));
+    }
+
     pub fn let_go(&mut self) {
         self.buttons.clear();
         self.held.clear();
@@ -360,7 +383,8 @@ impl Cloth {
         for k in 0..steps {
             let (s0, s1) = (k as f32 / steps as f32, (k + 1) as f32 / steps as f32);
             let was = self.at.clone();
-            let near = self.look();
+            let mut near = self.look();
+            self.free_what_is_stuck(&mut near, |i| place(i, s0), &body.tris);
             let slow = (-self.drag * h).exp();
             for i in 0..n {
                 if self.light[i] > 0.0 {

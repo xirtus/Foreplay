@@ -68,7 +68,7 @@ impl Clothes {
         }
         for (i, g) in set.iter().enumerate() {
             if g.name == "ski jacket" {
-                dressed.strap(i);
+                if set.iter().any(|g| g.name == "snow pants") { dressed.strap_cuffs(i) } else { dressed.strap(i) }
             }
         }
         Self { dressed, set, shoes, before: Dressed::towards(first, 0.0), last: Vec::new() }
