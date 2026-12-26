@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A quick picture of one thing of the harbour, traced on the processor in a few seconds.
 //!
-//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|church|chapel|whitechapel|light|bridge|street|rowing|fishing|runabout|sloop|yacht|jetty|boathouse|hut|watch|beach|quay|square|whitelane|buoy|tube] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
+//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|church|chapel|whitechapel|light|bridge|street|rowing|fishing|runabout|sloop|yacht|jetty|boathouse|hut|watch|beach|quay|square|whitelane|buoy|pot|drone|guns|blades|hands|tube] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
 
 use bevy_math::{DVec3, Vec3};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
@@ -175,6 +175,17 @@ fn main() {
             model.pieces.iter_mut().for_each(|p| p.m[1][3] += 0.1);
             Fountain { model, ..Fountain::default() }
         }
+        "pot" => {
+            // ten times their size, for the light's fine steps
+            use foreplay_riviera::pot::{Pot, pot};
+            let mut model = BuildingModel::default();
+            for (what, x, z) in [(Pot::Flower, -5.4, 3.0), (Pot::Belly, -1.4, 4.2), (Pot::Garland, 0.0, 0.0), (Pot::Jar, -6.0, -1.4), (Pot::Trough, 7.6, 0.0)] {
+                let mut m = pot(what, seed);
+                m.pieces.iter_mut().for_each(|p| p.m.iter_mut().flatten().for_each(|v| *v *= 10.0));
+                model.append(&m, DVec3::new(x, 0.0, z), 0.0);
+            }
+            Fountain { model, ..Fountain::default() }
+        }
         "buoy" => {
             use foreplay_riviera::buoy::{Mark, buoy};
             let mut model = BuildingModel::default();
@@ -207,6 +218,19 @@ fn main() {
                 }
             }
             Fountain { model, ..Fountain::default() }
+        }
+        "drone" => {
+            // ten times its size, its rotors in place
+            use foreplay_armory::drone::{drone, outward, rotor, AXLE};
+            let mut m = drone();
+            for k in 0..4 {
+                m.append(&rotor(k % 2 == 1), outward(k) * AXLE.0 + DVec3::Y * AXLE.1, 0.3 + 0.7 * k as f64);
+            }
+            m.pieces.iter_mut().for_each(|p| {
+                p.m.iter_mut().flatten().for_each(|v| *v *= 10.0);
+                p.m[1][3] += 3.2;
+            });
+            Fountain { model: m, ..Fountain::default() }
         }
         "guns" => {
             // ten times their size, on their left and right sides
@@ -363,7 +387,7 @@ fn main() {
                 open += c[j].open * (q[j] / all);
             }
             let n = n.normalize_or(Vec3::Y);
-            let (mut a, shine) = if what == "guns" || what == "blades" || what == "hands" {
+            let (mut a, shine) = if what == "guns" || what == "drone" || what == "blades" || what == "hands" {
                 use foreplay_armory::Finish as F;
                 let (rgb, f) = foreplay_armory::colour(c[0].stuff, c[0].tint);
                 // broken edges are rubbed bright

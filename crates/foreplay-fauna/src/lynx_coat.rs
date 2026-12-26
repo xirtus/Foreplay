@@ -220,9 +220,14 @@ impl Skin {
             let spot = noise(q * vec3(46.0, 58.0, 46.0), self.seed + 9);
             blend(&mut c, BLACK * 2.4, smooth(0.20, 0.44, spot + 0.15 * tuft) * 0.34);
             hair = (30.0 + 20.0 * smooth(0.16, 0.42, q.y) - 3.0 * smooth(0.10, 0.06, q.y)) * mm;
-            // Close on the top of the paw, longer again around the toes, as on a
-            // snowshoe: else it stands over the knuckles like a hump.
-            hair -= mm * (20.0 * smooth(0.062, 0.046, q.y) - 7.0 * smooth(0.028, 0.014, q.y));
+            // The leg runs into the paw without a cuff (photographs from the side
+            // and the front): its hair gets shorter all the way down, and the
+            // paw's is not much shorter than that.
+            hair -= mm * (9.0 * smooth(0.300, 0.120, q.y) + 7.0 * smooth(0.080, 0.036, q.y) - 2.0 * smooth(0.028, 0.014, q.y));
+            // Closer behind the forearm down to the bone behind the wrist: else
+            // it hangs over that bone and ends in a step.
+            let behind = smooth(136.0, 112.0, q.z / mm) * smooth(0.0, 40.0, q.z / mm);
+            hair -= 11.0 * mm * behind * smooth(240.0, 125.0, q.y / mm) * smooth(40.0, 75.0, q.y / mm);
             // Short over the front of the hock, or it would hang there like a cuff.
             hair -= 15.0 * mm * smooth(0.135, 0.165, q.y) * smooth(0.300, 0.215, q.y) * smooth(-0.305, -0.275, q.z) * smooth(0.0, -0.05, q.z);
             // Long behind the knee and down to the hock.

@@ -47,7 +47,7 @@ pub(crate) struct Shaft {
 }
 
 /// How far from square a shaft lies across a palm.
-const SLANT: f32 = 0.7;
+pub(crate) const SLANT: f32 = 0.7;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Trunk {
@@ -323,6 +323,14 @@ impl One {
     pub(crate) fn set(&self, j: usize, turn: Quat, g: &mut Globals) {
         let q = turn * g.rot[j].inverse();
         self.rules.spin(g, j, q);
+    }
+
+    /// A joint that is asked too much gives as far as it goes without pain.
+    pub(crate) fn eased(&self, j: usize, g: &mut Globals) {
+        if let (Some(rule), Some(up)) = (self.rules.rules[j], self.build.sk.parents[j]) {
+            let q = g.rot[up] * rule.ease(g.rot[up].inverse() * g.rot[j]);
+            self.set(j, q, g);
+        }
     }
 
     pub(crate) fn eyes(&self, g: &Globals) -> Vec3 {
@@ -626,6 +634,11 @@ impl One {
             let q = g.rot[fore] * ease(wrist, g.rot[fore].inverse() * aim.turn);
             self.set(wrist, q, g);
         }
+    }
+
+    /// How a joint is turned against the one it hangs on.
+    pub(crate) fn own(&self, j: usize, g: &Globals) -> Quat {
+        self.build.sk.parents[j].map_or(g.rot[j], |p| (g.rot[p].inverse() * g.rot[j]).normalize())
     }
 
     /// Two bones to `target`, the middle joint towards `pole`. `bone` is the

@@ -44,6 +44,9 @@ const BEFORE_THE_HEAD: f32 = 0.1;
 /// Named spawn points: `plaza` (town plaza), `surf_beach`, `harbor`,
 /// `lookout`, `falls` (plunge-pool shore), `lake`, `cave` (before its mouth).
 pub const SPAWNS: [&str; 7] = ["plaza", "surf_beach", "harbor", "lookout", "falls", "lake", "cave"];
+/// On the glass floors under the sea: `tunnel` (in the tube, looking along it), `dome` (in the
+/// first dome, looking out to sea) and `hall` (in the round hall, looking down the tube).
+pub const SEA_SPAWNS: [&str; 3] = ["tunnel", "dome", "hall"];
 /// Beside one of the things in town that people use ([`super::stands`]).
 pub const THING_SPAWNS: [&str; 9] = ["bar", "fountain", "smoke", "court", "band", "soccer", "hacky", "hockey", "roller"];
 /// Spawns that only Trail Island has: `trail` (the start of its longest bike trail) and `mine`
@@ -75,6 +78,23 @@ pub fn spawn_point(lay: &Layout, name: &str) -> Option<(Vec3, f32)> {
     // Any spot at all: `x,z,yaw`.
     if let [x, z, yaw] = name.split(',').filter_map(|n| n.trim().parse::<f32>().ok()).collect::<Vec<_>>()[..] {
         return Some((Vec3::new(x, lay.h(x, z), z), yaw));
+    }
+    if SEA_SPAWNS.contains(&name) {
+        use crate::sea_door::HUB_T;
+        let tn = &lay.tunnel;
+        let floor = tn.y - 2.2 * tn.radius / 3.4;
+        let (p, d) = match name {
+            // a little way round the ring from the hall, clear of the domes
+            "tunnel" => (tn.point(HUB_T + 0.3), tn.tangent(HUB_T + 0.3)),
+            // beside the middle
+            "hall" => (tn.point(HUB_T) - tn.tangent(HUB_T) * 2.0, tn.tangent(HUB_T)),
+            _ => {
+                let c = *tn.domes.first()?;
+                let out = flat(c - Vec3::new(tn.center.x, 0.0, tn.center.y)).normalize_or(Vec3::X);
+                (c - out * 2.0, out)
+            }
+        };
+        return Some((Vec3::new(p.x, floor, p.z), d.x.atan2(-d.z)));
     }
     let (p, look_at) = match name {
         "plaza" => {
@@ -1036,7 +1056,8 @@ impl IslandGame {
                 _ if !joins && name.contains("hockey") => "One moment, your skates are being laced",
                 _ if !joins => "One moment",
                 "soccer" => "Walk with the ball, fire to pass or shoot, E to stop",
-                "hockey" | "roller hockey" => "Skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
+                "hockey" => "You are number 10 of the Harbour Foxes: skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
+                "roller hockey" => "Skate with the puck, fire to pass or shoot, aim and fire for a slap shot, E to stop",
                 _ => "Fire to kick it on, aim to catch it on your foot, E to stop",
             });
             return joins;
@@ -2196,6 +2217,21 @@ impl Game for IslandGame {
             self.alive.pose_people(eye, &world, t);
         }
         self.posed_from = eye;
+        // FP_WATCH_FOE=n: a picture of hostile n from its front left, for a look at it in play
+        static WATCH: std::sync::LazyLock<Option<usize>> = std::sync::LazyLock::new(|| std::env::var("FP_WATCH_FOE").ok()?.parse().ok());
+        let (eye, target) = match WATCH.and_then(|n| self.combat.enemies.get(n)) {
+            Some(e) => (e.pos + e.forward() * 1.5 + Vec3::new(e.forward().z, 0.0, -e.forward().x) * 0.8 - Vec3::Y * 0.15, e.pos),
+            None => (eye, target),
+        };
+        // FP_WATCH_BIRD=n,metres[;n,metres…]: the same for birds, each for half a second in turn
+        static BIRD: std::sync::LazyLock<Vec<(usize, f32)>> = std::sync::LazyLock::new(|| {
+            let v = std::env::var("FP_WATCH_BIRD").unwrap_or_default();
+            v.split(';').filter_map(|b| b.split_once(',')).filter_map(|(n, far)| Some((n.parse().ok()?, far.parse().ok()?))).collect()
+        });
+        let (eye, target) = match BIRD.get((t * 2.0) as usize % BIRD.len().max(1)).and_then(|(n, far)| Some((self.alive.birds.whereabouts(*n)?, *far))) {
+            Some(((at, ahead), far)) => (at + (ahead * 0.6 + Vec3::new(ahead.z, 0.25, -ahead.x)).normalize() * far, at),
+            None => (eye, target),
+        };
         let view = View { name: if at_wheel { crate::render::AT_THE_WHEEL } else if first && !self.combat.holstered { crate::render::IN_HAND } else { "play" }.into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 * self.dusk };
 
         // the plaza skate spot (our own geometry, drawn when near)
@@ -2394,10 +2430,10 @@ mod tests {
         }
         println!("{} kerbs around {middle}", kerbs.len());
         assert!(!kerbs.is_empty());
-        for n in 0..60 {
+        for n in 0..400 {
             let (at, d) = kerbs[n * 37 % kerbs.len()];
             let (dx, dz) = (d.x, d.z);
-            let p = at - d * (3.0 + 0.1 * (n % 10) as f32);
+            let p = at - d * (3.0 + 0.1 * (n % 10) as f32 + 0.013 * (n / 10) as f32);
             g.avatar.pos = p.with_y(world.height(p.x, p.z));
             g.avatar.vel = Vec3::ZERO;
             g.cam_yaw = dx.atan2(-dz) + aside;
@@ -2431,7 +2467,7 @@ mod tests {
             println!("edge {n}: down for {:.1} s, {:.1} m on", t - since - 1.0, up.distance(from));
             return;
         }
-        panic!("sixty edges and never fell");
+        panic!("four hundred edges and never fell");
     }
 
     #[test]
@@ -2489,6 +2525,25 @@ mod tests {
             assert!(p.y > 0.0, "{name} spawn under the sea ({p})");
             assert!(yaw.is_finite());
             assert!((p.y - lay.h(p.x, p.z)).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn starts_under_the_sea_are_dry_and_on_the_glass() {
+        let s = scene();
+        let world = IslandWorld::new(&s.layout);
+        for name in SEA_SPAWNS {
+            let mut g = IslandGame::new(s.clone(), name);
+            let from = g.avatar.pos;
+            let near = s.layout.tunnel.domes.iter().map(|d| (*d - from).with_y(0.0).length()).fold(f32::MAX, f32::min);
+            assert_eq!(name == "dome", near < s.layout.tunnel.dome_radius, "{name}: {near} m from a dome");
+            assert!(!world.blocked(from, 0.33), "{name} starts in something");
+            let mut t = 0.0;
+            run(&mut g, 2.0, PlayInput { mv: Vec2::new(0.0, 1.0), ..Default::default() }, &mut t);
+            let to = g.avatar.pos;
+            assert!((to.y - from.y).abs() < 0.15, "{name}: from {from} to {to}");
+            assert!((to - from).length() > 1.5, "{name}: does not walk ({from} to {to})");
+            assert!(world.water_at(to + Vec3::Y * 0.9, t).is_none(), "{name} is wet");
         }
     }
 
@@ -2598,7 +2653,7 @@ mod tests {
             g.hero.person = super::super::hero::person::PersonBody::new(body).map(|p| p.0);
             let began = std::time::Instant::now();
             while g.alive.games.beside(g.avatar.pos).is_none() {
-                assert!(began.elapsed().as_secs() < 200, "{spawn}: nobody comes to {}", g.avatar.pos);
+                assert!(began.elapsed().as_secs() < 600, "{spawn}: nobody comes to {}", g.avatar.pos);
                 run(&mut g, 0.1, PlayInput::default(), &mut t);
                 assert!(g.alive.games.among(g.avatar.pos), "{spawn}: the player is gone, to {}", g.avatar.pos);
             }

@@ -149,3 +149,33 @@ fn the_guts_of_a_deer_fall_out_and_lie_down() {
         assert!(p.pos.x < 0.45 * plan.hip, "{} hangs in the air", p.pos);
     }
 }
+
+/// Guts pressed against a leg once climbed it, and stood up like a tower.
+#[test]
+fn the_colon_of_a_zebra_does_not_stand_up() {
+    let plan = Plan::zebra(5);
+    let hip = plan.hip;
+    let ground = -0.16 * hip;
+    let belly = Vec3::new(ground + 0.12 * hip, 0.42 * hip, 0.0);
+    let how = Opening {
+        dragged: vec![("great colon", 0.51, belly)],
+        ..opening(0.0)
+    };
+    // A thigh lies across the way out.
+    let (a, b) = (
+        Vec3::new(ground + 0.1 * hip, 0.60 * hip, -0.45 * hip),
+        Vec3::new(ground + 0.1 * hip, 0.10 * hip, -0.25 * hip),
+    );
+    let c = plan.unlaced(&how, &|p: Vec3| {
+        let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+        (p.x - ground).min(p.distance(a.lerp(b, t)) - 0.10 * hip)
+    });
+    for p in c
+        .layers
+        .iter()
+        .filter(|l| l.stuff == Stuff::Colon)
+        .flat_map(|l| &l.points)
+    {
+        assert!(p.pos.x < 0.45 * hip, "{} stands in the air", p.pos);
+    }
+}

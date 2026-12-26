@@ -7,6 +7,8 @@
 //! ridges and leaves it in the lee; and it slides off what is steeper than about 45 degrees. Then
 //! lines down it are found by letting go at the top, and the forest stands beside them.
 
+use crate::pilot::Jump;
+use crate::slope::{CHOPPED, Kicker};
 use bevy_math::{Vec2, Vec3};
 use foreplay_snow::cover::{Column, Land};
 
@@ -20,6 +22,8 @@ pub struct Mountain {
     top: Vec<f32>,
     /// Without anything smaller than a house, to find the way by.
     broad: Vec<f32>,
+    /// Jumps somebody has built, and how the ground falls where they stand.
+    dug: Vec<(Kicker, Jump, f32)>,
 }
 
 /// How much winter there was.
@@ -90,6 +94,33 @@ impl Mountain {
         }
     }
 
+    /// Friends build a jump on a line, at the first place at least so many metres down it where the land goes on straight
+    /// and steep enough to come down softly. Gives back what a [`crate::pilot::Pilot`] has to know.
+    pub fn dig(&mut self, line: &[Vec3], after: f32, kicker: Kicker) -> Option<Jump> {
+        let flat = |p: Vec3| Vec2::new(p.x, p.z);
+        let high = |s: &Self, p: Vec2| s.column(p.x, p.y).top();
+        let mut gone = 0.0;
+        for k in 4..line.len().saturating_sub(16) {
+            gone += line[k].distance(line[k - 1]);
+            let way = (flat(line[k + 8]) - flat(line[k - 4])).normalize_or_zero();
+            let at = flat(line[k]);
+            // What falls away under them on the way in and where they come down.
+            let fall = (high(self, at - way * 5.0) - high(self, at)) / 5.0;
+            let land = (high(self, at + way * 8.0) - high(self, at + way * 22.0)) / 14.0;
+            let bends = (4..16).map(|i| (flat(line[k + i]) - at).perp_dot(way).abs()).fold(0.0, f32::max);
+            if gone < after || !(0.25..0.75).contains(&fall) || !(0.36..0.85).contains(&land) || bends > 3.0 {
+                continue;
+            }
+            let k = Kicker { lip: [0.0; 2], ..kicker };
+            let lip = high(self, at) + k.high(fall, 0.0, 0.0);
+            let over = lip - (high(self, at + way * 8.0) + 8.0 * land);
+            let jump = Jump { lip: Vec3::new(at.x, lip, at.y), yaw: way.x.atan2(way.y), up: k.up, fall: land, high: over, wide: k.wide };
+            self.dug.push((k, jump, fall));
+            return Some(jump);
+        }
+        None
+    }
+
     /// `rock` is row by row, X first.
     #[must_use]
     pub fn new(rock: Vec<f32>, n: usize, cell: f32, from: Vec2, winter: Winter) -> Self {
@@ -119,7 +150,7 @@ impl Mountain {
                 top[k] = round[k].max(rock[k] + 0.02);
             }
         }
-        Self { n, cell, from, bed: rock, top, broad }
+        Self { n, cell, from, bed: rock, top, broad, dug: vec![] }
     }
 
     /// Smooth in between, so that no ski feels the grid.
@@ -242,7 +273,27 @@ impl Land for Mountain {
         let depth = (self.read(&self.top, x, z) - bed).max(0.0);
         // What the wind leaves thin it also packs.
         let rho = 170.0 - 95.0 * step(0.25, 1.1, depth);
-        Column { bed, depth, rho, loose: 0.0 }
+        let mut c = Column { bed, depth, rho, loose: 0.0 };
+        for (k, jump, fall) in &self.dug {
+            let (sin, cos) = jump.yaw.sin_cos();
+            let (x, z) = (x - jump.lip.x, z - jump.lip.z);
+            let (across, along) = (x * cos - z * sin, x * sin + z * cos);
+            if along.abs() > 40.0 || across.abs() > 2.0 * k.wide {
+                continue;
+            }
+            let high = k.high(*fall, across, along);
+            // It is shovelled even: over a plane, and not over every dip of the ground.
+            let even = jump.lip.y - k.high(*fall, 0.0, 0.0) - fall * along + high;
+            c.depth += (even - c.top()) * (high / 0.35).min(1.0);
+            c.depth = c.depth.max(0.0);
+            c.rho += (480.0 - c.rho).max(0.0) * (high / 0.05).min(1.0);
+            // The way in is trodden, or nobody would have any speed at the lip.
+            let trod = ((along + 22.0) / 3.0).min(1.0 - along).min((1.5 - across.abs()) / 0.6).clamp(0.0, 1.0);
+            c.rho += (320.0 - c.rho).max(0.0) * trod;
+            let in_it = (along - k.chops[0]).min(k.chops[1] - along).min(1.2 * k.wide - across.abs());
+            c.rho += (CHOPPED - c.rho).min(0.0) * in_it.clamp(0.0, 1.0);
+        }
+        c
     }
 }
 
@@ -261,6 +312,40 @@ pub(crate) mod tests {
             })
             .collect();
         Mountain::new(rock, n, cell, Vec2::ZERO, Winter::default())
+    }
+
+    /// A jump on the line down a wild hill: the pilot sees it, and lands on their feet after a flip.
+    #[test]
+    fn a_jump_in_the_wild_is_taken() {
+        use crate::pilot::Pilot;
+        use crate::rider::Rider;
+        use crate::ski::Skis;
+        use foreplay_snow::cover::Cover;
+        let mut m = hill();
+        let line = m.best(150.0, 0.5);
+        let jump = m.dig(&line, 25.0, Kicker::booter(0.0, 0.0)).expect("a place for it");
+        let mut pilot = Pilot::new(line.clone(), 8.5, 2.6);
+        (pilot.jumps, pilot.bold) = (vec![jump], 0.9);
+        let mut cover = Cover::new(0.05);
+        let way = line[3] - line[0];
+        let mut r = Rider::new(foreplay_motion::duo::Build::plain(1.75), Skis::POWDER, &m, &cover, (line[0].x, line[0].z), way.x.atan2(way.z));
+        r.skier.velocity = way.normalize() * 6.0;
+        let (mut air, mut over, mut near) = (0.0f32, false, f32::INFINITY);
+        for i in 0..(16 * 60) {
+            let w = pilot.step(1.0 / 60.0, &r.skier);
+            if std::env::var("LOG").is_ok() && i % 6 == 0 {
+                let s = &r.skier;
+                println!("  z {:.1} {:.1} m to it, v {:.1} turn {:.2} brake {:.2} pop {:.2} air {:.2} {:?}", s.at.z, s.at.distance(jump.lip), s.speed(), w.turn, w.brake, w.pop, s.air, w.trick.is_some());
+            }
+            r.step(1.0 / 60.0, &w, &m, &mut cover);
+            near = near.min(r.skier.feet().distance(jump.lip));
+            air = air.max(r.skier.air);
+            over |= (r.now.body.rot[0] * Vec3::Y).y < -0.7;
+            assert!(r.tumble.is_none(), "fell");
+        }
+        println!("lip {jump:.2?}: {near:.2} m beside it, {air:.2} s in the air, over {over}, on at {:.1} m/s", r.skier.speed());
+        assert!(near < 1.0 && over && (1.4..2.1).contains(&air) && r.skier.speed() > 3.0);
+        assert!((r.now.body.rot[0] * Vec3::Y).y > 0.6);
     }
 
     #[test]

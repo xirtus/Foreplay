@@ -262,7 +262,16 @@ fn wind(v: Vertex) -> vec3<f32> {
         }
         return (frame.k10[v.skin.x]*vec4(p,1.0)).xyz;
     }
-    if v.surface == 77u || v.surface == 78u { return animal_value(v,v.position,true); }
+    if v.surface == 77u || v.surface == 78u {
+        var p = animal_value(v,v.position,true);
+        // A whisker (3 is added to its roughness) never gets thinner than a pixel,
+        // or only dots of it are left.
+        if v.uv.x > 2.5 && v.uv.x < 5.0 {
+            let wide = 0.00048*distance(p,frame.eye_time.xyz)-0.00025;
+            p += normalize(animal_value(v,v.normal,false)+vec3(0.0,1.0e-5,0.0))*max(wide,0.0);
+        }
+        return p;
+    }
     if v.surface == 61u {
         return v.position + vec3(0.0,mud_wave(v).x,0.0);
     }
@@ -315,7 +324,15 @@ fn masked(uv: vec2<f32>, surface: u32) -> bool {
     // threshold for silhouette, camera occlusion and foliage shadows.
     return alpha < select(0.54,0.37,surface==20u);
 }
+// A lock that stands off the skin: `uv` holds 10 + 2 times its number and how far
+// along it, and 2 and how far across. From near it is a bundle of single hairs.
+fn lock_seen(uv: vec2<f32>, wide: f32) -> FurLock {
+    let k = floor((uv.x-10.0)*0.5+0.001);
+    return fur_lock(uv.y-2.0,clamp(uv.x-10.0-2.0*k,0.0,1.0),fract(k*0.618+0.05),0.0,wide);
+}
 @fragment fn coverage_fragment(v: CoveragePixel) {
+    let wide = abs(dpdx(v.uv.y))+abs(dpdy(v.uv.y));
+    if v.surface == 77u && v.uv.x > 5.0 && lock_seen(v.uv,wide).open < 0.0 { discard; }
     if masked(v.uv,v.surface) || winter_leaf_drop(v.rest,v.uv,v.surface) { discard; }
 }
 @fragment fn foliage_mask_fragment(v: CoveragePixel) -> @location(0) vec4<f32> {
@@ -437,7 +454,45 @@ fn iris(v: Pixel, blur: f32) -> vec3<f32> {
     return vec4(tone(sky_color(ray)*0.83),1.0);
 }
 @fragment fn composite_fragment(v: SkyPixel) -> @location(0) vec4<f32> {
-    return textureLoad(opaque_scene,vec2<i32>(v.clip.xy),0);
+    return smooth_edge(vec2<i32>(v.clip.xy));
+}
+fn scene_at(p: vec2<i32>) -> vec4<f32> {
+    return textureLoad(opaque_scene,clamp(p,vec2(0),vec2<i32>(textureDimensions(opaque_scene))-vec2(1)),0);
+}
+// Between the pixels, `p` in pixels from the corner of the picture.
+fn scene_between(p: vec2<f32>) -> vec4<f32> {
+    let q = p-0.5; let i = vec2<i32>(floor(q)); let f = fract(q);
+    return mix(mix(scene_at(i),scene_at(i+vec2(1,0)),f.x),mix(scene_at(i+vec2(0,1)),scene_at(i+vec2(1,1)),f.x),f.y);
+}
+// Hairs, leaves and rocks end in stairs of whole pixels. Where the light changes
+// sharply, the pixel is blended with its neighbours along the edge, which leaves the
+// edge sharp and takes the stairs away.
+fn smooth_edge(p: vec2<i32>) -> vec4<f32> {
+    let weigh = vec3(0.30,0.59,0.11);
+    let own = scene_at(p);
+    let m = dot(sqrt(max(own.rgb,vec3(0.0))),weigh);
+    var l: array<f32,8>;
+    let round = array(vec2(-1,-1),vec2(0,-1),vec2(1,-1),vec2(-1,0),vec2(1,0),vec2(-1,1),vec2(0,1),vec2(1,1));
+    var low = m; var high = m;
+    for (var k=0;k<8;k++) {
+        l[k] = dot(sqrt(max(scene_at(p+round[k]).rgb,vec3(0.0))),weigh);
+        low = min(low,l[k]); high = max(high,l[k]);
+    }
+    let sharp = high-low;
+    if sharp < max(0.03,high*0.09) { return own; }
+    let slope = vec2(l[2]+2.0*l[4]+l[7]-l[0]-2.0*l[3]-l[5],l[5]+2.0*l[6]+l[7]-l[0]-2.0*l[1]-l[2]);
+    let steep = length(slope);
+    let mid = vec2<f32>(p)+0.5;
+    // A single bright or dark pixel has no way it runs.
+    if steep < 0.25*sharp {
+        let near = (scene_at(p+vec2(1,0))+scene_at(p-vec2(1,0))+scene_at(p+vec2(0,1))+scene_at(p-vec2(0,1)))*0.25;
+        return vec4(mix(own.rgb,near.rgb,0.45),own.a);
+    }
+    let way = vec2(-slope.y,slope.x)/steep;
+    let run = way/max(max(abs(way.x),abs(way.y)),0.01);
+    let c = own.rgb*0.28+(scene_between(mid+run*0.6).rgb+scene_between(mid-run*0.6).rgb)*0.22
+        +(scene_between(mid+run*1.5).rgb+scene_between(mid-run*1.5).rgb)*0.14;
+    return vec4(c,own.a);
 }
 fn screen_to_world(uv: vec2<f32>, depth: f32) -> vec3<f32> {
     let clip = vec4(uv*vec2(2.0,-2.0)+vec2(-1.0,1.0),depth,1.0);
@@ -1304,7 +1359,24 @@ fn combed(p: vec3<f32>, grain: vec3<f32>, per_m: f32, long: f32) -> f32 {
     }
     return clamp((sum*0.2-0.5)*2.0+0.5,0.0,1.0);
 }
-fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32) -> Material {
+fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide: f32) -> Material {
+    if v.uv.x > 5.0 {
+        let lie = normalize(v.wood_axis-face*dot(v.wood_axis,face)+vec3(0.0,1.0e-4,0.0));
+        let grain = normalize(v.wood_axis+vec3(0.0,1.0e-4,0.0));
+        // The hairs run on from lock to lock, so that no lock is one flat blade.
+        let near = 1.0-smoothstep(0.0009,0.0034,footprint);
+        // Strands inside it, seen until one is as wide as a pixel.
+        let k = floor((v.uv.x-10.0)*0.5+0.001);
+        let mid = 1.0-smoothstep(0.30,0.75,wide);
+        var hair = 0.5; var strand = 0.5;
+        if near > 0.0 { hair = combed(v.rest,grain,520.0,0.008); }
+        if mid > 0.0 { strand = noise(vec2(v.uv.y*2.6+k*7.3,(v.uv.x-10.0-2.0*k)*1.3+k*3.1)); }
+        let light = 1.0+(hair-0.5)*0.70*near+(strand-0.5)*0.62*mid;
+        let side = cross(face,lie);
+        return Material(v.color*lock.shade*light*1.04,
+            normalize(face+side*(lock.side*0.55+(hair-0.5)*0.5*near+(strand-0.5)*0.4*mid)),0.62);
+    }
+    let own = select(v.uv.x,v.uv.x-3.0,v.uv.x > 2.5);
     let hair = smoothstep(0.0,0.006,v.uv.y);
     let grain = normalize(v.wood_axis+vec3(0.0,1.0e-4,0.0));
     let near = 1.0-smoothstep(0.0005,0.0026,footprint);
@@ -1316,7 +1388,7 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32) -> Material {
     let broad = grain_noise(v.rest*8.0);
     let light = 1.0+hair*((strand-0.5)*0.55*near+(tuft-0.5)*0.34*mid+(broad-0.5)*0.18);
     let tilt = vec3(tuft-0.5,strand-0.5,0.5-tuft)*vec3(0.30*mid,0.34*near,0.24*mid)*hair;
-    return Material(v.color*light,normalize(face+tilt),mix(v.uv.x,max(v.uv.x,0.62),hair));
+    return Material(v.color*light,normalize(face+tilt),mix(own,max(own,0.62),hair));
 }
 @fragment fn scene_fragment(v: Pixel, @builtin(front_facing) front: bool) -> Opaque {
     let coord_dx = dpdx(v.uv);
@@ -1332,6 +1404,11 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32) -> Material {
     let thin = v.surface == 77u && v.uv.y < 0.0;
     let face = select(-normal,normal,select(front || !foliage(v.surface),dot(normal,to_eye) > 0.0,thin));
     if masked(v.uv,v.surface) || winter_leaf_drop(v.rest,v.uv,v.surface) { discard; }
+    var lock = FurLock(1.0,0.0,1.0);
+    if v.surface == 77u && v.uv.x > 5.0 {
+        lock = lock_seen(v.uv,abs(coord_dx.y)+abs(coord_dy.y));
+        if lock.open < 0.0 { discard; }
+    }
     let sun_dot = max(0.0,dot(face,frame.sun.xyz));
     var sunlight = visibility(v.world,face,sun_dot);
     if (season_ground(v.surface) || v.surface == 73u) && sunlight > 0.001 {
@@ -1462,7 +1539,7 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32) -> Material {
         let rough_soil = mix(0.63+0.20*grit,0.27+0.19*micro,wet_runout*0.88);
         m = Material(mix(v.color,soil,clay),normal,mix(clamp(v.uv.x,0.17,0.95),rough_soil,clay));
     } else if v.surface == 77u {
-        m = coat_material(v,face,max(length(world_dx),length(world_dy)));
+        m = coat_material(v,face,max(length(world_dx),length(world_dy)),lock,abs(coord_dx.y)+abs(coord_dy.y));
     } else if v.surface == 78u {
         m = Material(iris(v,max(length(coord_dx),length(coord_dy))),face,0.07);
     } else if v.surface == 76u {
@@ -1585,7 +1662,7 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32) -> Material {
     }
     if v.surface == 77u {
         // Light catches in the tips along the outline.
-        let rim = pow(1.0-clamp(dot(face,to_eye),0.0,1.0),3.0)*smoothstep(0.0,0.006,v.uv.y);
+        let rim = pow(1.0-clamp(dot(face,to_eye),0.0,1.0),3.0)*select(smoothstep(0.0,0.006,v.uv.y),0.0,v.uv.x > 5.0);
         result += (m.color*0.5+0.02)*rim*(sky_bounce*openness*0.9+sun_light*0.24*sunlight);
     } else if v.surface == 78u {
         let fresnel = 0.03+0.97*pow(1.0-clamp(dot(n,to_eye),0.0,1.0),5.0);

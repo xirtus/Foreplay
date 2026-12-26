@@ -509,6 +509,21 @@ fn bare_earth(p: vec3f, n: vec3f, px: f32, stony: f32) -> GS {
     return o;
 }
 
+// What a river leaves on its bank: hand-sized stones in the earth, thick where the water is quick.
+fn shingle(p: vec3f, px: f32, under: GS, share: f32) -> GS {
+    let q = p.xz;
+    let e = max(px, 0.003);
+    let b = gravel_bed(q, px, 0.085, share, 0.45, under.alb, 11u);
+    let bx = gravel_bed(q + vec2f(e, 0.0), px, 0.085, share, 0.45, under.alb, 11u);
+    let bz = gravel_bed(q + vec2f(0.0, e), px, 0.085, share, 0.45, under.alb, 11u);
+    var o = under;
+    o.alb = b.c;
+    o.dn = under.dn * 0.5 + vec3f(b.h - bx.h, 0.0, b.h - bz.h) / e;
+    o.rough = b.rough;
+    o.h = clamp(0.6 + b.h * 14.0, 0.25, 1.0);
+    return o;
+}
+
 // foreplay-soil's surface as a layer of this terrain (its normal as a tilt from `n`).
 fn own_soil(s: SoilSurface, n: vec3f) -> GS {
     var o: GS;
@@ -568,11 +583,24 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         albedo = mix(albedo, rock * 1.6, smoothstep(0.35, 0.7, slope));
         rough = 0.85;
         sand_w = (1.0 - smoothstep(0.35, 0.7, slope)) * (1.0 - weed);
+        // the sand of the beach goes on into the sea and only grows pale out there
+        let dry = smoothstep(-0.8, 0.15, p.y + (macro2 - 0.5) * 0.8 * smoothstep(0.35, -0.2, p.y)) * sand_w;
+        if (dry > 0.01) {
+            let sd = land_layer(0, 1, p, n, 1.2, gx, gy, 0.4);
+            albedo = mix(albedo, sd.alb * (0.92 + 0.16 * macro2) * vec3f(0.67, 0.652, 0.628), dry);
+            nn = normalize(mix(nn, normalize(n + sd.dn * 0.9 * (1.0 - smoothstep(30.0, 160.0, dist))), dry));
+            rough = mix(rough, 0.35, dry * smoothstep(-0.1, 0.2, p.y));
+        }
     } else {
         // land: textured lawn / forest litter / dirt / sand with macro tone,
         // height-blended transitions and detail normals that fade with distance
-        let beach = (1.0 - smoothstep(1.4, 3.2, p.y + (macro2 - 0.5) * 0.8)) * (1.0 - smoothstep(0.25, 0.45, slope));
-        let wet = 1.0 - smoothstep(0.35, 0.9, p.y);
+        var beach = (1.0 - smoothstep(1.4, 3.2, p.y + (macro2 - 0.5) * 0.8)) * (1.0 - smoothstep(0.25, 0.45, slope));
+        let over = over_water(xz);
+        // the bed of a river that is still well over the sea is no beach, however deep it is
+        if (over < 20.0) { beach *= 1.0 - smoothstep(0.7, 2.2, p.y - over); }
+        // damp sand: how far up the water has crept is never one level
+        let creep = (vnoise(xz * 0.22 + 5.0) - 0.5) * 0.34 + (vnoise(xz * 1.3) - 0.5) * 0.10;
+        let wet = 1.0 - smoothstep(0.30, 0.95, p.y + creep);
         var rocky = smoothstep(0.44, 0.66, slope + (macro2 - 0.5) * 0.15);
         // the tiered boulder cascade under the falls: its ledges are bare rock
         let cb = min(min(xz.x - CASCADE_BOX.x, CASCADE_BOX.z - xz.x), min(xz.y - CASCADE_BOX.y, CASCADE_BOX.w - xz.y));
@@ -646,6 +674,29 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
             albedo = mix(albedo, dirt_c, wd2);
             gm = gs_mix(gm, fd, wd2);
         }
+        // the banks of lake, pool and river: bare earth and washed stones up to where the grass can
+        // hold, soaked and dark at the water, silt under it
+        var bank = 0.0;
+        var soak = 0.0;
+        if (over < 3.0) {
+            let ragged = over + (fbm2(xz * 0.35 + 9.0, 2) - 0.5) * 0.7 + (vnoise(xz * 2.3) - 0.5) * 0.22;
+            bank = 1.0 - smoothstep(0.55, 0.85, ragged);
+            soak = 1.0 - smoothstep(0.03, 0.34, over + (vnoise(xz * 1.1 + 4.0) - 0.5) * 0.22);
+            var own = gm;
+            own.alb = dirt_c;
+            // stones lie where the current is quick enough to take the earth away
+            let washed = smoothstep(0.30, 0.55, fbm2(xz * 0.11 + 31.0, 2));
+            let share = mix(0.30, 0.95, washed) * (1.0 - 0.5 * smoothstep(0.35, 0.95, over));
+            own.alb = mix(own.alb * vec3f(0.80, 0.84, 0.86), vec3f(0.25, 0.235, 0.21), share * 0.75) * (0.85 + 0.3 * micro);
+            if (soil_near > 0.0) {
+                let near = shingle(p, soil_px, bare_earth(p, n, soil_px, 0.5 + 0.4 * washed), share);
+                own = gs_mix(own, near, soil_near);
+            }
+            let silt = smoothstep(0.0, -0.8, over);
+            own.alb = mix(own.alb, own.alb * vec3f(0.78, 0.86, 0.62), silt);
+            gm = gs_mix(gm, own, bank);
+            albedo = mix(albedo, own.alb, bank);
+        }
         // sand
         var bb = 0.0;
         if (beach > 0.01 && open) {
@@ -661,11 +712,18 @@ fn fs_terrain(i: TOut) -> @location(0) vec4f {
         ao = mix(1.0, mix(0.55, 1.0, gm.h), nscale * 0.8 + 0.2);
         rough = mix(0.97, gm.rough, 0.3);
         spec = mix(0.25, 0.5, bb);
-        if (wet * bb > 0.3) { rough = mix(rough, 0.3, wet); spec = 0.6; }
+        // damp sand is dark and dull; only where water stands between the grains does it shine
+        let soaked = smoothstep(0.72, 1.0, wet) * bb;
+        rough = mix(rough, 0.35, soaked);
+        spec = mix(spec, 0.6, soaked);
+        albedo *= mix(vec3f(1.0), vec3f(0.50, 0.47, 0.44), soak * (1.0 - bb));
+        let film = smoothstep(0.55, 1.0, soak) * (1.0 - bb);
+        rough = mix(rough, 0.28, film);
+        spec = mix(spec, 0.6, film);
         // a sward is a volume of blades, not a sheet: bend the shading normal
         // toward the viewer and the sky (kills the grazing Fresnel sheen of a
         // smooth surface; blades on a shaded bank still see the sky dome)
-        let veg = (1.0 - bb * wet) * (1.0 - rocky);
+        let veg = (1.0 - bb * wet) * (1.0 - rocky) * (1.0 - bank);
         nn = normalize(nn + normalize(v + vec3f(0.0, 1.0, 0.0)) * 0.3 * veg);
         // cliff rock: the photoscan rock surface on rocky slopes
         if (rocky > 0.02) {
@@ -1574,7 +1632,9 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
     let p = i.world;
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
-    if (!ff && i.mat != 9u && i.mat != 24u && i.mat != 38u) { n = -n; }
+    if (!ff && i.mat != 9u && i.mat != 24u && i.mat != 38u && i.mat != 46u) { n = -n; }
+    // a feather is lit on the side that is looked at
+    if (i.mat == 46u && i.aux > 0.5 && i.aux < 1.5 && dot(n, v) < 0.0) { n = -n; }
     let dist = length(g.cam_pos.xyz - p);
     let base = i.color.rgb;
     let uv = i.uv;
@@ -1969,6 +2029,20 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.albedo = base * (1.0 + 0.12 * close * grain);
             s.rough = clamp(i.color.a, 0.18, 0.95);
             s.spec = 1.0;
+        }
+        case 46u: { // birds: feathers, horn, skin and eyes (play/birds.rs)
+            s.albedo = base;
+            s.rough = clamp(i.color.a, 0.05, 0.95);
+            s.spec = 1.0;
+            if (s.rough > 0.45) {
+                // vanes scatter: hardly any mirror, a soft sheen at the rim
+                s.spec = 0.35;
+                s.rough = 0.85;
+            }
+            if (i.aux > 0.5 && i.aux < 1.5) {
+                // the sun and the sky come through a wing that is held against them
+                s.transl = 0.55;
+            }
         }
         case 18u: { // coral
             let bumps = vnoise3(p * 6.0 + i.aux);

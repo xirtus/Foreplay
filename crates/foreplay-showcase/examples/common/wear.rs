@@ -1,7 +1,7 @@
 //! Sewn clothes from the closet for people in photographs: hung on them
 //! standing, then worn all the way through what they do, so that every fold
 //! is where that movement leaves it.
-use bevy_math::Vec3;
+use bevy_math::{Quat, Vec3};
 use foreplay_anatomy::pose::{affine_point, bone_index};
 use foreplay_drape::trim::{self, Piece, normals};
 use foreplay_people::closet::{Footwear, Garment, footwear, garment};
@@ -47,6 +47,10 @@ impl Clothes {
         for g in &set {
             dressed.wear(&g.design, &g.fabric);
         }
+        // Snow trousers have a hook that goes into the laces.
+        if shoes.is_some() {
+            (0..set.len()).filter(|i| set[*i].name == "snow pants").for_each(|i| dressed.hook_legs(i));
+        }
         // Trousers are closed round the boots while the legs are still apart, or one leg is tied to the other.
         if let Some(i) = set.iter().position(|g| g.name == "ski pants") {
             let still = person.pose(&Dressed::towards(first, 0.0)).expect("pose");
@@ -64,21 +68,23 @@ impl Clothes {
         }
         for (i, g) in set.iter().enumerate() {
             if g.name == "ski jacket" {
-                dressed.strap(i);
+                if set.iter().any(|g| g.name == "snow pants") { dressed.strap_cuffs(i) } else { dressed.strap(i) }
             }
         }
         Self { dressed, set, shoes, before: Dressed::towards(first, 0.0), last: Vec::new() }
     }
 
     pub fn step(&mut self, skin: &[[f32; 3]], dt: f32) {
-        // A knee that folds quickly comes through in one stride: in three it
-        // takes the cloth along.
+        // A knee or an elbow that folds quickly comes through in one stride: in
+        // short ones it takes the cloth along.
         if self.last.len() == skin.len() {
-            for u in [1.0 / 3.0, 2.0 / 3.0] {
+            let far = self.last.iter().zip(skin).map(|(a, b)| Vec3::from(*a).distance_squared((*b).into())).fold(0.0, f32::max).sqrt();
+            let n = (far / 0.015).ceil().clamp(3.0, 7.0) as usize;
+            for k in 1..=n {
+                let u = k as f32 / n as f32;
                 let between: Vec<[f32; 3]> = self.last.iter().zip(skin).map(|(a, b)| Vec3::from(*a).lerp((*b).into(), u).to_array()).collect();
-                self.dressed.step(&between, dt / 3.0);
+                self.dressed.step(&between, dt / n as f32);
             }
-            self.dressed.step(skin, dt / 3.0);
         } else {
             self.dressed.step(skin, dt);
         }
@@ -90,6 +96,18 @@ impl Clothes {
     pub fn pull(&mut self, to: Vec3, share: f32) {
         let g = &mut self.dressed.cloth.gravity;
         *g += (to - *g) * share;
+    }
+
+    /// The place the cloth is worked out in has turned by `by` in a step of `dt` seconds. Cloth in there feels
+    /// the pull from another side, is flung outwards, and drifts aside when it moves.
+    #[allow(dead_code)]
+    pub fn turned(&mut self, by: Quat, dt: f32) {
+        let cloth = &mut self.dressed.cloth;
+        cloth.gravity = by.inverse() * cloth.gravity;
+        let spin = by.to_scaled_axis() / dt;
+        for (p, speed) in cloth.at.iter().zip(&mut cloth.speed) {
+            *speed -= (spin.cross(spin.cross(*p)) + 2.0 * spin.cross(*speed)).clamp_length_max(60.0) * dt;
+        }
     }
 
     /// Moves every point of the cloth to where `to` says; one that is moved

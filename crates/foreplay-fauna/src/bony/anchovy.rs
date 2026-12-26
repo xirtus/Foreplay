@@ -233,7 +233,11 @@ pub static NORTHERN: Plan = Plan {
         // Dye runs down from the back and out over the tail.
         c = c.over(
             silver(vec3(0.16, 0.055, 0.22), 0.35),
-            0.7 * smooth(0.955, 0.985, s.p.x + 0.010 * cloud),
+            0.7 * smooth(
+                0.925,
+                1.0,
+                s.p.x + 0.030 * cloud + 0.020 * soft_noise(s.p * 60.0),
+            ),
         );
         // Skin like glass along the belly.
         c = c.over(

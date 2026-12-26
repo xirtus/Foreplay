@@ -553,3 +553,233 @@ fn a_ball_in_the_hand_melts() {
     assert!(r > 0.02 && p.arms.r < r - 0.003 && p.arms.kg < kg * 0.8);
     assert!((p.drift() - d).abs() < 0.02);
 }
+
+/// Bodies without looks.
+struct Plain;
+impl folk::Cast for Plain {
+    fn build(&self, who: usize) -> Option<(foreplay_motion::duo::Build, &'static str)> {
+        Some((foreplay_motion::duo::Build::plain([1.68, 1.80, 1.74, 1.78][who]), ["Signe", "Kenji", "Imani", "Mateo"][who]))
+    }
+    fn draw(&mut self, _: &[(usize, &foreplay_motion::snowball::Playing)], _: f32) -> Vec<Vec<folk::Surface>> {
+        vec![]
+    }
+}
+
+/// Three rivals with bodies moved by `foreplay_motion` fight each other: they scoop real snow, throw
+/// it by hand and hit, nobody jumps or gets hurt, and no snow is lost.
+#[test]
+fn rivals_with_their_own_bodies_fight() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    p.invite(Box::new(Plain));
+    p.set_fight(Some(fight::Level::Normal));
+    p.fight.demo = true;
+    p.fight.goal = 99;
+    assert_eq!(p.fight.rivals[1].name, "Kenji");
+    let start = p.drift();
+    let (mut threw, mut struck, mut fast, mut pain, mut far) = (0, 0, 0.0f32, (0.0f32, String::new()), 0.0f32);
+    let mut last: Vec<Vec3> = vec![];
+    for n in 0..60 * 60 {
+        p.update(1.0 / 60.0, &Input::default());
+        for e in &p.events {
+            match e {
+                Event::Throw(_) => threw += 1,
+                Event::Struck { .. } => struck += 1,
+                _ => {}
+            }
+        }
+        let now: Vec<Vec3> = p.fight.rivals.iter().flat_map(|f| f.body.joints.into_iter().take(3).chain(f.body.hands)).collect();
+        for (a, b) in last.iter().zip(&now) {
+            fast = fast.max(a.distance(*b) * 60.0);
+        }
+        last = now;
+        for f in &p.fight.rivals {
+            let a = f.actor.as_ref().unwrap();
+            let s = a.me.legs.strain(&a.now.wading.body);
+            if n > 5 && s.0 > pain.0 {
+                pain = s;
+            }
+            far = far.max(f.body.pos.length());
+        }
+    }
+    println!("{threw} thrown, {struck} hit somebody, fastest part {fast:.1} m/s, strain {pain:.2?}, furthest out {far:.1} m, snow lost {:.4} kg", p.drift() - start);
+    assert!(threw >= 9 && struck >= 2, "{threw} {struck}");
+    assert!(fast < 14.0 && pain.0 <= 1.05 && far < 16.0, "{fast} {pain:?} {far}");
+    assert!((p.drift() - start).abs() < 0.05, "{}", p.drift() - start);
+}
+
+/// The fight stops while somebody has snow in their hands that is no ball yet: it falls back.
+#[test]
+fn scooped_snow_is_not_lost_when_the_fight_stops() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    p.invite(Box::new(Plain));
+    p.set_fight(Some(fight::Level::Normal));
+    p.fight.demo = true;
+    let start = p.drift();
+    let loose = |p: &Play| p.fight.rivals.iter().filter(|f| !f.armed).map(|f| f.kg).sum::<f32>();
+    let mut n = 0;
+    while loose(&p) < 0.02 && n < 60 * 20 {
+        p.update(1.0 / 60.0, &Input::default());
+        n += 1;
+    }
+    assert!(loose(&p) >= 0.02, "nobody scooped");
+    let held = loose(&p);
+    p.set_fight(None);
+    wait(&mut p, 30, Input::default());
+    assert!((p.drift() - start).abs() < 0.002, "{held} kg in their hands, {} kg lost", p.drift() - start);
+}
+
+/// Without guests the igloo is finished early; it stands until the evening and no other begins.
+#[test]
+fn a_finished_igloo_stays_in_the_show() {
+    let mut p = Play::new(Detail::BROWSER, -8.0);
+    let mut s = show::Show::default();
+    s.go(&mut p, 6);
+    let (dt, mut most, mut done) = (1.0 / 30.0, 0, false);
+    while s.act == 6 {
+        let i = s.step(&mut p, dt);
+        if s.act != 6 {
+            break;
+        }
+        p.update(dt, &i);
+        let placed = p.igloo.as_ref().map_or(0, |g| g.placed);
+        assert!(placed >= most, "another igloo began: {placed} blocks after {most}");
+        assert!(!done || !p.arms.has(), "digs before the finished igloo");
+        most = placed;
+        done = p.igloo.as_ref().is_some_and(|g| g.done());
+    }
+    assert!(done, "{most} blocks");
+}
+
+/// The walker as others see them does everything of the showcase with a body of their own: wading and
+/// rolling a snowman.
+#[test]
+fn the_walker_has_a_body_too() {
+    for act in [0, 3, 4] {
+        let mut p = Play::new(Detail::BROWSER, -3.0);
+        p.invite(Box::new(Plain));
+        let mut s = show::Show::default();
+        s.go(&mut p, act);
+        let (mut fast, mut pain, mut gap, mut seen) = (0.0f32, (0.0f32, String::new(), 0.0), (0.0f32, 0.0, 0), 0);
+        let mut last: Option<Vec<Vec3>> = None;
+        let mut n = 0;
+        let (mut loads, mut most, mut had) = (0, 0.0f32, 0.0);
+        while s.act == act && s.on && n < 60 * 60 {
+            let i = s.step(&mut p, 1.0 / 60.0);
+            p.update(1.0 / 60.0, &i);
+            n += 1;
+            let t = n as f32 / 60.0;
+            most = most.max(p.shovel.kg);
+            loads += usize::from(p.shovel.kg == 0.0 && had > 0.4);
+            had = p.shovel.kg;
+            let Some(a) = &p.cast.you else {
+                last = None;
+                continue;
+            };
+            seen += 1;
+            let g = &a.now.wading.body;
+            let strain = a.me.legs.strain(g);
+            if strain.0 > pain.0 {
+                pain = (strain.0, strain.1, t);
+            }
+            if let Some(palms) = a.me.palms {
+                for (k, name) in ["LeftHand", "RightHand"].into_iter().enumerate() {
+                    let j = a.me.build().sk.find(&[name]).unwrap();
+                    let off = (g.pos[j] + g.rot[j] * a.me.build().palms[k].at).distance(palms[k].0);
+                    if off > 0.06 {
+                        gap.2 += 1;
+                    }
+                    if off > gap.0 {
+                        (gap.0, gap.1) = (off, t);
+                    }
+                }
+            }
+            let now: Vec<Vec3> = p.body.joints.iter().take(3).chain(&p.body.hands).copied().collect();
+            if let Some(last) = &last {
+                fast = last.iter().zip(&now).map(|(a, b)| a.distance(*b) * 60.0).fold(fast, f32::max);
+            }
+            last = Some(now);
+        }
+        println!("{}: {seen} of {n} frames, fastest {fast:.1} m/s, strain {pain:.2?}, palms off by up to {gap:.2?}", show::ACTS[act].name);
+        println!("  {loads} loads, up to {most:.1} kg");
+        assert!(act != 3 || loads >= 5 && most > 1.0, "{loads} loads of {most} kg");
+        assert!(seen + 2 > n, "always there");
+        // turning short with a ball still twists a hip further than is easy, for a moment
+        assert!(fast < 8.0 && pain.0 < 2.0, "{fast} {pain:?}");
+        assert!(p.drift().abs() < 0.05, "drift {}", p.drift());
+    }
+}
+
+/// The walker's own body builds an igloo from the inside: low blocks, high ones, the keystone, out
+/// through the doorway and the first stones before it. Blocks go with the hands, nobody walks
+/// through a wall or gets hurt.
+#[test]
+fn the_walker_builds_an_igloo_by_hand() {
+    let mut p = Play::new(Detail::BROWSER, -8.0);
+    p.invite(Box::new(Plain));
+    p.watch = Some((3.0, 0.5));
+    p.warp(Vec2::new(3.4, 5.4), 0.0);
+    wait(&mut p, 30, Input::default());
+    wait(&mut p, 1, Input { igloo: true, ..Default::default() });
+    let n = p.igloo.as_ref().unwrap().blocks.len();
+    println!("{n} blocks");
+    assert!((60..150).contains(&n), "{n}");
+    let mut last: Option<(usize, Vec3)> = None;
+    for (from, count) in [(0, 3), (n / 2, 2), (n - 13, 2), (n - 11, 2)] {
+        p.igloo.as_mut().unwrap().placed = from;
+        let (mut t, mut pain, mut fast, mut low, mut walls) = (0, (0.0f32, String::new(), 0), 0.0f32, 9.0f32, 9.0f32);
+        let mut hands: Option<[Vec3; 2]> = None;
+        let mut lowest = (0.0f32, 0.0f32);
+        let mut beside = (0.0f32, 0);
+        while p.icing && p.igloo.as_ref().unwrap().placed < from + count && t < 60 * 90 {
+            p.update(1.0 / 60.0, &Input { fire: p.mason.left == 0, ..Default::default() });
+            t += 1;
+            let g = p.igloo.as_ref().unwrap();
+            let you = p.cast.you.as_ref().unwrap();
+            if let Some((q, _)) = g.held {
+                if let Some((_, was)) = last.filter(|l| l.0 == g.placed) {
+                    fast = fast.max(was.distance(q) * 60.0);
+                }
+                last = Some((g.placed, q));
+            }
+            hands = Some(p.body.hands);
+            // Both palms on the ice, all the way.
+            if let (Some((at, turn)), Some(_)) = (g.held, you.now.load) {
+                let (_, yaw, _) = you.me.legs.place();
+                let across = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+                let b = &you.now.wading.body;
+                for (name, k, d) in [("LeftHand", 0, across), ("RightHand", 1, -across)] {
+                    let j = you.me.build().sk.find(&[name]).unwrap();
+                    let palm = b.pos[j] + b.rot[j] * you.me.build().palms[k].at;
+                    if let Some(end) = g.end(turn, d) {
+                        let off = ((palm - at).dot(d) - end).abs();
+                        if off > beside.0 {
+                            beside = (off, t);
+                        }
+                    }
+                }
+            }
+            let s = you.me.legs.strain(&you.now.wading.body);
+            if s.0 > pain.0 {
+                pain = (s.0, s.1, t);
+            }
+            let head = p.body.joints[2];
+            let d = Vec2::new(head.x - g.c.x, head.z - g.c.z).length();
+            // Once the wall is up, there is the shell over them, or the doorway.
+            if from > n - 14 && d < g.size.outer && g.placed + 11 >= n {
+                let shell = 1.10 * (g.size.inner.powi(2) - d * d).max(0.0).sqrt() - 0.06;
+                let roof = g.c.y + if d > 1.45 { shell.max(1.22) } else { shell };
+                if roof - head.y < low {
+                    low = roof - head.y;
+                    lowest = (d, head.y - g.c.y);
+                }
+            }
+            walls = walls.min((p.body.pos - Vec2::new(g.c.x, g.c.z)).length() - 1.95);
+        }
+        let g = p.igloo.as_ref().unwrap();
+        println!("from {from}: {} set in {:.1} s, strain {pain:.2?}, a block goes at most {fast:.1} m/s, palms off the ice {beside:.3?}, room over the head {low:.2} {lowest:.2?}, hands {:.2?}, at {:.2} from the wall, stands {:?}", g.placed - from, t as f32 / 60.0, hands.map(|h| h[0].distance(h[1])), walls, p.body.pos - Vec2::new(g.c.x, g.c.z));
+        assert!(g.placed == from + count, "{from}: only {}", g.placed);
+        assert!(pain.0 < 1.05 && fast < 5.0, "{from}: {pain:?} {fast}");
+        assert!(beside.0 < 0.08, "{from}: a palm leaves the ice, {beside:?}");
+        assert!(low > 0.10, "{from}: the head goes through the lintel, {low}");
+    }
+}

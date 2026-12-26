@@ -42,10 +42,15 @@ pub mod instruments;
 pub mod things;
 pub mod skis;
 pub mod sports;
+pub mod hockey_kit;
 pub mod bailout;
+pub mod birds;
 pub mod riders;
 pub mod people;
 pub mod wardrobe;
+pub mod gloves;
+#[cfg(feature = "snowfield")]
+pub mod snow_cast;
 pub mod skin;
 pub mod flesh;
 pub mod flora;

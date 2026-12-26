@@ -144,7 +144,13 @@ pub enum AnimalEye {
     ReefDark,
     /// Yellow gold: yellow tang, sergeant major, sea basses.
     ReefGold,
-    /// Sardine, roosterfish, dorado: bright silver.
+    /// Balloonfish: a wide pupil with a green glitter, a thin gold rim.
+    Porcupine,
+    /// Green jack: a ring of gold round the pupil, smoky brown outside.
+    Jack,
+    /// Dorado: nearly all pupil, the rest dark bronze.
+    Dorado,
+    /// Sardine, roosterfish: bright silver.
     Silverside,
     /// Anchovies: white silver, bluish grey at its edge.
     Anchovy,
@@ -297,6 +303,9 @@ impl AnimalEye {
             Self::BlueRockfish => 10.0,
             Self::ReefDark => 5.5,
             Self::ReefGold => 5.0,
+            Self::Porcupine => 9.0,
+            Self::Jack => 9.0,
+            Self::Dorado => 14.0,
             Self::Silverside => 6.5,
             Self::Anchovy => 5.0,
             Self::Halibut => 9.0,
@@ -379,6 +388,9 @@ impl AnimalEye {
             | Self::BlueRockfish
             | Self::ReefDark
             | Self::ReefGold
+            | Self::Porcupine
+            | Self::Jack
+            | Self::Dorado
             | Self::Silverside
             | Self::Anchovy
             | Self::Halibut
@@ -1213,12 +1225,12 @@ impl AnimalEye {
                 dome: 1.42,
                 drop: [0.0, 0.10],
                 zone: -0.03,
-                white: Vec3::new(0.14, 0.15, 0.16),
+                white: Vec3::new(0.045, 0.050, 0.055),
                 ..look(
                     0.90,
-                    0.55,
+                    0.62,
                     round,
-                    [0.30, 0.30, 0.27],
+                    [0.20, 0.20, 0.18],
                     [0.040, 0.047, 0.055],
                     [0.38, 0.38, 0.36],
                 )
@@ -1283,6 +1295,52 @@ impl AnimalEye {
                     [0.045, 0.030, 0.028],
                 )
                 .foil([0.020, 0.014, 0.018], 0.30)
+            },
+            Self::Porcupine => Look {
+                dome: 1.35,
+                drop: [0.0, 0.06],
+                zone: 0.02,
+                white: Vec3::new(0.26, 0.22, 0.08),
+                milk: Vec3::new(0.020, 0.095, 0.080),
+                ..look(
+                    0.92,
+                    0.76,
+                    round,
+                    [0.42, 0.34, 0.14],
+                    [0.24, 0.19, 0.06],
+                    [0.48, 0.40, 0.18],
+                )
+                .foil([0.36, 0.40, 0.20], 0.40)
+            },
+            Self::Jack => Look {
+                dome: 1.38,
+                drop: [0.0, 0.10],
+                zone: 0.02,
+                white: Vec3::new(0.16, 0.13, 0.07),
+                ..look(
+                    0.92,
+                    0.52,
+                    round,
+                    [0.70, 0.46, 0.06],
+                    [0.085, 0.060, 0.030],
+                    [0.86, 0.66, 0.16],
+                )
+                .foil([0.17, 0.12, 0.05], 0.45)
+            },
+            Self::Dorado => Look {
+                dome: 1.4,
+                drop: [0.0, 0.06],
+                zone: 0.0,
+                white: Vec3::new(0.05, 0.06, 0.05),
+                ..look(
+                    0.92,
+                    0.66,
+                    round,
+                    [0.16, 0.13, 0.06],
+                    [0.045, 0.045, 0.030],
+                    [0.34, 0.27, 0.11],
+                )
+                .foil([0.10, 0.09, 0.05], 0.35)
             },
             Self::ReefGold => Look {
                 dome: 1.35,
@@ -1442,11 +1500,11 @@ impl AnimalEye {
                     0.92,
                     0.42,
                     round,
-                    [0.40, 0.34, 0.20],
-                    [0.16, 0.13, 0.075],
-                    [0.62, 0.50, 0.24],
+                    [0.60, 0.43, 0.06],
+                    [0.17, 0.155, 0.12],
+                    [0.16, 0.13, 0.09],
                 )
-                .foil([0.21, 0.17, 0.095], 0.44)
+                .foil([0.25, 0.23, 0.18], 0.40)
             },
             Self::Moray => Look {
                 dome: 1.36,

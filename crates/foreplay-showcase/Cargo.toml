@@ -5,7 +5,17 @@ version.workspace = true
 edition.workspace = true
 license = "GPL-3.0-only"
 
+[features]
+# The snow clearing with finished people in it:
+# `cargo run --release -p foreplay-showcase --features snowfield --bin snowfight`
+snowfield = ["dep:foreplay-snow"]
+
+[[bin]]
+name = "snowfight"
+required-features = ["snowfield"]
+
 [dependencies]
+foreplay-snow = { path = "../foreplay-snow", features = ["app"], optional = true }
 bevy_math = { workspace = true }
 wgpu = { workspace = true }
 bytemuck = { workspace = true }
@@ -31,6 +41,7 @@ foreplay-caves = { path = "../foreplay-caves" }
 foreplay-riviera = { path = "../foreplay-riviera" }
 foreplay-armory = { path = "../foreplay-armory" }
 foreplay-bouquet = { path = "../foreplay-bouquet" }
+foreplay-swell = { path = "../foreplay-swell", features = ["render"] }
 foreplay-quarry = { path = "../foreplay-quarry" }
 foreplay-seaflora = { path = "../foreplay-seaflora" }
 foreplay-reef = { path = "../foreplay-reef" }
@@ -54,6 +65,7 @@ iguazu = { package = "foreplay-iguazu", path = "../foreplay-iguazu" }
 gltf = { workspace = true }
 
 [dev-dependencies]
+foreplay-eyes = { path = "../foreplay-eyes" }
 foreplay-powder = { path = "../foreplay-powder" }
 foreplay-snow = { path = "../foreplay-snow" }
 # Snow and ice for photographs.

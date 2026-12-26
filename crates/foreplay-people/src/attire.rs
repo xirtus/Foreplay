@@ -13,6 +13,7 @@ use std::hash::{DefaultHasher, Hasher};
 
 use bevy_math::Vec3;
 use foreplay_anatomy::pose::{Affine, PoseSpec, affine_point, bone_index};
+use foreplay_drape::Lower;
 use foreplay_drape::trim::{Piece, Stuff, normals};
 
 use crate::closet::{Garment, under_hems};
@@ -26,7 +27,7 @@ use crate::tailored::{Finished, Outfit};
 use crate::wardrobe::Dressed;
 
 /// Another number whenever clothes made by older code should be made again.
-const MADE: u32 = 7;
+const MADE: u32 = 12;
 
 /// How far skin gives way `hem` metres in from the edge of a cloth: a little at once, so that the
 /// edge is not lost in it, and most where a bent knee stretches the cloth.
@@ -142,15 +143,7 @@ fn ground(g: &Garment) -> Vec3 {
 
 /// The dye of each point of a garment, with its print.
 fn dyes(g: &Garment, d: &Dressed, which: usize, edge: f32) -> Vec<[f32; 3]> {
-    let w = &d.worn[which];
-    let ground = ground(g);
-    let mut out = vec![ground.to_array(); w.sewn.at.len()];
-    for (t, q) in w.sewn.tris.iter().zip(&w.sewn.flat) {
-        for (i, p) in t.iter().zip(q) {
-            out[*i as usize] = g.print.dye(*p, ground, edge).to_array();
-        }
-    }
-    out
+    g.dyes(&d.worn[which].sewn, ground(g), edge).into_iter().map(|c| c.to_array()).collect()
 }
 
 fn trim_dye(stuff: Stuff, dye: Vec3) -> (Vec3, bool) {
@@ -158,7 +151,7 @@ fn trim_dye(stuff: Stuff, dye: Vec3) -> (Vec3, bool) {
         Stuff::Metal | Stuff::Zip => (Vec3::splat(0.40), true),
         Stuff::Button => (dye * 0.5 + 0.03, true),
         Stuff::Leather => (Vec3::new(0.035, 0.018, 0.010), true),
-        Stuff::Cloth | Stuff::Rib | Stuff::Strap | Stuff::Silk | Stuff::Webbing => (dye * 0.92, false),
+        Stuff::Cloth | Stuff::Rib | Stuff::Strap | Stuff::Silk | Stuff::Webbing | Stuff::Numeral => (dye * 0.92, false),
     }
 }
 
@@ -170,9 +163,13 @@ impl Attire {
     /// # Errors
     /// As [`Person::pose`].
     pub fn new(person: &Person, outfit: &Outfit, edge: f32, finer: bool, wanted: &dyn Fn() -> bool) -> Result<Option<Self>, PersonError> {
-        let stands = Motion::Idle.pose(&person.anatomy, 0.0);
         let layers = outfit.layers(person.recipe.sex > 0.5);
         let sewn: Vec<Garment> = layers.iter().filter_map(|l| if let Finished::Sewn(g) = l { Some(*g) } else { None }).collect();
+        let mut stands = Motion::Idle.pose(&person.anatomy, 0.0);
+        // A hand that comes down would catch in pants as wide as those of hockey.
+        if sewn.iter().any(|g| matches!(g.design.lower, Lower::Legs { ease, .. } if ease > 0.2)) {
+            stands = Dressed::towards(&stands, 0.5);
+        }
         let shoes = layers.iter().find_map(|l| if let Finished::Shoes(s) = l { Some(*s) } else { None });
         let high = shoes.map_or(0.0, |s| s.shoe.collar[0]);
         let Some(mut d) = Hanger::default().hang(person, &stands, &sewn, high, edge, &mut |_| wanted())? else { return Ok(None) };
@@ -188,7 +185,7 @@ impl Attire {
             let trims = g.finish(&d, i);
             let mut c = Dyed::new(dyes(g, &d, i, edge), shines(g.cloth), ready.cloths[i].parts[0].tris.clone());
             for t in &trims {
-                let (colour, shiny) = trim_dye(t.stuff, own);
+                let (colour, shiny) = if t.stuff == Stuff::Numeral { (g.colour2().into(), false) } else { trim_dye(t.stuff, own) };
                 c.add(t.at.len(), colour, &t.tris, shiny);
             }
             ready.sew_on(i, &trims);
@@ -310,7 +307,8 @@ impl Attire {
         let all: Vec<usize> = (0..sewn + shoes + self.close.len()).collect();
         each(&all, |&k| {
             if k < sewn {
-                let (at, normals) = self.ready.cloths[k].mesh();
+                let (mut at, normals) = self.ready.cloths[k].mesh();
+                self.ready.tuck(k, &mut at);
                 return self.sewn[k].draw(at, normals);
             }
             if let Some((r, dyed)) = self.shoes.get(k - sewn) {
@@ -501,5 +499,76 @@ mod tests {
             println!("{wear}: at most {:.1} % bare, {:.0} mm out", share * 100.0, most.1 * 1000.0);
             assert!(share < 0.03, "{wear}: {:.1} % of the covered skin is bare", share * 100.0);
         }
+    }
+
+    /// Deep down over the snow and up again: the front of a jacket stays over the trousers in the
+    /// fold of the hips, and holds still while its wearer does.
+    #[test]
+    fn a_jacket_stays_over_the_trousers_in_a_bend() {
+        let p = Person::new(&PersonRecipe::man(1, 1.79, 77.0)).unwrap();
+        let mut a = Attire::new(&p, &Outfit::parse("ski pants, ski jacket").unwrap(), 0.03, false, &|| true).unwrap().unwrap();
+        let stands = Attire::stands(&p);
+        let (mut sum, mut looks) = (0, 0);
+        let mut held: Vec<Vec<Vec3>> = Vec::new();
+        for i in 0..110 {
+            let k = (i as f32 / 30.0).min(1.0);
+            let k = k * k * (3.0 - 2.0 * k);
+            let mut pose = stands.clone();
+            pose.rotate_sym("femur", [1.0, 0.0, 0.0], -100.0 * k);
+            pose.rotate_sym("tibia", [1.0, 0.0, 0.0], 70.0 * k);
+            for b in ["lumbar_3", "lumbar_1", "thoracic_9", "thoracic_4"] {
+                pose.rotate(b, [1.0, 0.0, 0.0], 11.0 * k);
+            }
+            let mats = p.bone_matrices(&pose).unwrap();
+            a.step(&mats, &mut p.skin(&mats), 1.0 / 60.0);
+            let d = a.draws();
+            if i >= 60 {
+                held.push(d[1].at.to_vec());
+            }
+            if i % 10 != 0 {
+                continue;
+            }
+            // Trousers that a look from outside meets before the jacket over them.
+            let pants: Vec<[Vec3; 3]> = d[0].tris.iter().map(|t| t.map(|i| d[0].at[i as usize])).collect();
+            for (x, out) in d[1].at.iter().zip(&d[1].normals).step_by(3).filter(|(x, _)| x.x.abs() < 0.23 && x.y < 1.15) {
+                sum += usize::from(pants.iter().any(|q| {
+                    let (u, v) = (q[1] - q[0], q[2] - q[0]);
+                    let c = out.cross(v);
+                    let det = u.dot(c);
+                    let o = *x - q[0];
+                    let (s, t) = (o.dot(c) / det, out.dot(o.cross(u)) / det);
+                    // from inside, so only where the trousers face outward too
+                    u.cross(v).dot(*out) > 0.0 && s >= 0.0 && t >= 0.0 && s + t <= 1.0 && (0.002..0.05).contains(&(v.dot(o.cross(u)) / det))
+                }));
+                looks += 1;
+            }
+        }
+        let shake: f32 = held.windows(3).flat_map(|w| (0..w[0].len()).map(|i| (w[0][i] + w[2][i] - w[1][i] * 2.0).length())).sum::<f32>() / ((held.len() - 2) * held[0].len()) as f32;
+        let share = sum as f32 / looks as f32;
+        println!("{:.2} % of {looks} under the trousers, trembles by {:.2} mm", share * 100.0, shake * 1000.0);
+        assert!(share < 0.0095, "{:.2} % of the jacket is under the trousers", share * 100.0);
+        assert!(shake < 0.0003, "trembles by {:.2} mm", shake * 1000.0);
+    }
+
+    /// A wide cuff goes with the leg inside it, however near the other one comes.
+    #[test]
+    fn a_wide_cuff_does_not_catch_on_the_other_leg() {
+        let p = Person::new(&PersonRecipe::man(1, 1.79, 77.0)).unwrap();
+        let mut a = Attire::new(&p, &Outfit::parse("ski pants").unwrap(), 0.03, false, &|| true).unwrap().unwrap();
+        let mut most = 0.0f32;
+        for i in 0..120 {
+            let mut pose = Motion::Walk.pose(&p.anatomy, i as f32 / 60.0);
+            pose.rotate_sym("femur", [1.0, 0.0, 0.0], -40.0);
+            pose.rotate_sym("tibia", [1.0, 0.0, 0.0], 40.0);
+            let mats = p.bone_matrices(&pose).unwrap();
+            a.step(&mats, &mut p.skin(&mats), 1.0 / 60.0);
+            let d = &a.draws()[0];
+            if i > 15 {
+                let low = d.tris.iter().filter(|t| t.iter().all(|k| d.at[*k as usize].y < 0.45));
+                most = low.flat_map(|t| (0..3).map(|k| d.at[t[k] as usize].distance(d.at[t[(k + 1) % 3] as usize]))).fold(most, f32::max);
+            }
+        }
+        println!("longest thread {:.0} mm", most * 1000.0);
+        assert!(most < 0.09, "a cuff is drawn out {:.0} mm", most * 1000.0);
     }
 }

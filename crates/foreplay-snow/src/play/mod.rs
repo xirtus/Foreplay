@@ -16,10 +16,12 @@ pub mod cat;
 pub mod env;
 pub mod fight;
 pub mod foley;
+pub mod folk;
 pub mod glove;
 pub mod ground;
 pub mod human;
 pub mod igloo;
+pub mod mason;
 pub mod roller;
 mod shapes;
 pub mod shovel;
@@ -35,6 +37,8 @@ use cat::Cat;
 use env::Env;
 use fight::{Fight, Level, Mark};
 use foreplay_gameplay::avatar::{Avatar, AvatarInput};
+use foreplay_motion::snowball::{Order, SIDE};
+use foreplay_motion::wade::Wish;
 use ground::SnowGround;
 use igloo::Igloo;
 use roller::Roller;
@@ -141,6 +145,7 @@ struct Shown {
     /// the snowcat: body, blade, track cleats
     cat: [MeshId; 4],
     rival_ball: MeshId,
+    folk: Vec<Vec<MeshId>>,
     bricks: HashMap<usize, MeshId>,
     flying: HashMap<u32, MeshId>,
     spare: Vec<MeshId>,
@@ -169,8 +174,12 @@ pub struct Play {
     pub cat: Cat,
     /// the snowball fight and its rivals
     pub fight: Fight,
+    /// who plays the rivals, if not the drawn figures
+    cast: Guests,
     /// laying igloo blocks
     pub icing: bool,
+    /// who builds it, seen from outside
+    mason: mason::Mason,
     igloo_gen: u32,
     pub avatar: Avatar,
     /// where the eyes look
@@ -200,7 +209,30 @@ pub struct Play {
     /// the built snow was thrown away: drop its meshes at the next frame
     wipe: bool,
 }
+/// Who plays the rivals, and when they were drawn last.
+#[derive(Default)]
+struct Guests {
+    who: Option<Box<dyn folk::Cast>>,
+    /// the walker as others see them, while they are seen from outside
+    you: Option<folk::Actor>,
+    drawn: f32,
+}
+impl std::fmt::Debug for Guests {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Guests({})", self.who.is_some())
+    }
+}
 impl Play {
+    /// These people play the rivals, and the walker where they are seen from outside, moved by [`foreplay_motion::snowball`].
+    pub fn invite(&mut self, cast: Box<dyn folk::Cast>) {
+        for (k, f) in self.fight.rivals.iter_mut().enumerate() {
+            f.build = cast.build(k).map(|(build, name)| {
+                f.name = name;
+                build
+            });
+        }
+        self.cast.who = Some(cast);
+    }
     /// The clearing at `temp` degrees, with six low walls to hide behind.
     pub fn new(q: Detail, temp: f32) -> Play {
         let mut snow = Snow::new(q);
@@ -214,7 +246,9 @@ impl Play {
             igloo: None,
             cat: Cat::new(),
             fight: Fight::new(),
+            cast: Guests::default(),
             icing: false,
+            mason: Default::default(),
             igloo_gen: 0,
             env,
             arms,
@@ -299,6 +333,7 @@ impl Play {
     }
     pub fn warp(&mut self, p: Vec2, yaw: f32) {
         self.yaw = yaw;
+        self.cast.you = None;
         self.body.stand_at(
             &mut self.snow,
             p,
@@ -415,6 +450,7 @@ impl Play {
         self.time += dt;
         self.events.clear();
         self.snow.caps.clear();
+        self.meet_yourself();
         if i.cat {
             self.toggle_cat();
         }
@@ -519,6 +555,9 @@ impl Play {
         self.crouch += (i.crouch as u32 as f32 - self.crouch) * (1.0 - (-dt * 11.0).exp());
         let ground = SnowGround::new(&self.snow, &self.env);
         let slow = ground.slowing(p.x, p.y, w);
+        if self.cast.you.is_some() {
+            return self.walk_yourself(dt, w * if self.roller.on { 0.95 } else { 3.3 });
+        }
         let t = &mut self.avatar.tuning;
         let pushing = if self.roller.on { 0.42 } else { 1.0 };
         (t.walk, t.sprint, t.accel) = (3.3 * slow * pushing, 5.4 * slow * pushing, 14.0);
@@ -602,6 +641,82 @@ impl Play {
         let want = 74.0 + 5.0 * smooth(4.0, 5.4, speed) - 5.0 * self.arms.charge;
         self.fov = lerp(self.fov.to_degrees(), want, 1.0 - (-dt * 10.0).exp()).to_radians();
     }
+    /// Seen from outside, and with people here, the walker has a body like theirs.
+    fn meet_yourself(&mut self) {
+        let outside = (self.watch.is_some() || self.view.is_some()) && !self.cat.on;
+        if !outside || self.cast.you.is_none() {
+            self.mason = Default::default();
+        }
+        if !outside {
+            self.cast.you = None;
+        } else if self.cast.you.is_none()
+            && let Some((build, _)) = self.cast.who.as_ref().and_then(|c| c.build(folk::YOU))
+        {
+            let you = folk::Actor::new(build, self.body.pos, self.body.yaw, &self.snow, 17);
+            self.cast.you = Some(you);
+        }
+    }
+    /// Their steps lead, and the rest of the walker comes along.
+    fn walk_yourself(&mut self, dt: f32, go: Vec2) {
+        let Some(mut you) = self.cast.you.take() else {
+            return;
+        };
+        let builds = self.igloo.as_ref().filter(|_| self.icing).and_then(|g| self.mason.leads(g, &mut you, &self.snow));
+        let go = builds.map_or(go, |w| w.go);
+        let to = self.body.pos + go * dt;
+        let ground = SnowGround::new(&self.snow, &self.env);
+        let out = self.env.push(to, 0.28)
+            + ground.wall_push(to, 0.27)
+            + self.igloo.as_ref().map_or(Vec2::ZERO, |g| g.push(to, 0.28))
+            + self.cat.push(to, 0.28);
+        let go = go + (out / dt).clamp_length_max(1.5);
+        let a = &self.arms;
+        let busy = (a.busy() || a.has()) && !self.shovel.out;
+        you.me.shovel = self.shovel.out;
+        you.me.stoops = builds.map_or(0.0, |w| w.stoops);
+        if !self.icing {
+            you.me.block = false;
+            you.me.ends = None;
+            you.me.big = self.roller.on.then_some((self.roller.p, self.roller.r));
+        }
+        if self.roller.on != you.rolls {
+            you.rolls = self.roller.on;
+            you.me.order(if you.rolls { Order::Push } else { Order::Rise });
+        }
+        you.me.palms = busy.then(|| [&a.left, &a.right].map(|h| (h.palm(0.0, 0.075), h.q * Vec3::NEG_Z, h.q * Vec3::Y)));
+        let eye = self.eye();
+        // with a shovel the back turns for a throw to the side, not the feet
+        // and the blade, not the chest, is where they look
+        let ahead = self.yaw + std::f32::consts::PI - if self.shovel.out { SIDE } else { 0.0 };
+        let aside = (ahead - you.me.legs.place().1).cos();
+        let throws = self.shovel.out && (you.me.digs() || go.length() < 0.2 && aside > 0.45);
+        let wish = Wish {
+            velocity: Vec3::new(go.x, 0.0, go.y),
+            // who goes ahead goes where the feet point, and turns on the way
+            face: builds.map(|w| w.face).or((!throws && (self.shovel.out || go.length() < 0.2 || go.dot(self.ahead_flat()) < 0.7 * go.length())).then_some(ahead)),
+            look: builds.is_none().then_some(eye.p + eye.q * Vec3::NEG_Z * 3.0),
+            effort: 9.0,
+            ..Wish::default()
+        };
+        you.step(&mut self.snow, &wish, dt, &mut self.events);
+        if let Some(g) = self.igloo.as_mut().filter(|_| self.icing)
+            && self.mason.follows(g, &you, &self.snow, dt)
+        {
+            self.events.push(Event::Ice(1.0));
+        }
+        you.show_in(&mut self.body, dt);
+        let y = self.body.joints[0].y;
+        self.body.hip = Some(y);
+        self.body.air = 0.0;
+        let floor = SnowGround::new(&self.snow, &self.env).stand(self.body.pos.x, self.body.pos.y);
+        self.avatar.pos = Vec3::new(self.body.pos.x, floor, self.body.pos.y);
+        self.stride += self.body.vel.length() * dt * 4.2;
+        // the hands work at the height of somebody who stands, and the back brings them there
+        let low = you.now.wading.treads.iter().filter(|t| !t.swings).map(|t| t.at.y).fold(f32::INFINITY, f32::min);
+        let up = if low.is_finite() { low } else { floor } + 0.935 + 0.665;
+        self.eye_y = Some(self.eye_y.map_or(up, |e| lerp(e, up, 1.0 - (-dt * 6.0).exp())));
+        self.cast.you = Some(you);
+    }
     fn hands(&mut self, dt: f32, i: &Input) {
         let mut m = Moving {
             go: clamp(self.body.vel.length() / 3.5, 0.0, 1.0),
@@ -621,6 +736,11 @@ impl Play {
         if i.igloo {
             self.toggle_igloo(free);
         }
+        if self.icing && self.cast.you.is_some() {
+            self.mason.left = (self.mason.left + u32::from(i.fire)).min(2);
+            self.icing = self.igloo.as_ref().is_some_and(|g| !g.done());
+            return self.hands_follow(dt, m);
+        }
         if self.icing {
             let f2 = self.ahead_flat();
             let (eye, f) = (self.eye().p, Vec3::new(f2.x, 0.0, f2.y));
@@ -634,6 +754,9 @@ impl Play {
                 return self.hands_follow(dt, m);
             }
             self.icing = false;
+        }
+        if self.shovel.out && self.cast.you.is_some() {
+            return self.dig_yourself(i);
         }
         if self.shovel.out {
             let g = self.dig_with_shovel(dt, i);
@@ -746,7 +869,11 @@ impl Play {
     /// Keep the ball just ahead of you; returns where the right and left palms rest on it.
     fn push_roller(&mut self, dt: f32) -> [(Vec3, Vec3, Vec3); 2] {
         let f = self.ahead_flat();
-        let t = self.body.pos + f * (0.42 + self.roller.r);
+        let mut t = self.body.pos + f * (0.42 + self.roller.r);
+        if let Some(you) = &self.cast.you {
+            // it goes where the palms push it, and waits until they are on it
+            t = you.me.pushes(self.roller.r).map_or(Vec2::new(self.roller.p.x, self.roller.p.z), |p| Vec2::new(p.x, p.z));
+        }
         let (dx, dz) = (t.x - self.roller.p.x, t.y - self.roller.p.z);
         self.roller.roll(&mut self.snow, dx, dz, dt);
         let a = Vec3::new(f.x, 0.0, f.y);
@@ -784,6 +911,7 @@ impl Play {
         self.pitch = 0.0;
     }
     fn place_walker(&mut self, at: Vec2) {
+        self.cast.you = None;
         let y = SnowGround::new(&self.snow, &self.env).stand(at.x, at.y);
         self.avatar.pos = Vec3::new(at.x, y, at.y);
         self.body.pos = at;
@@ -801,11 +929,33 @@ impl Play {
         self.avatar.pos = self.cat.p;
         self.body.vel = Vec2::ZERO;
     }
+    /// Whoever builds by hand has nothing more to set.
+    pub fn waits_for_a_block(&self) -> bool {
+        self.mason.left == 0
+    }
+    /// The igloo some time later: all but the last `left` blocks are in their places.
+    pub fn igloo_up_to(&mut self, left: usize) {
+        let Some(g) = self.igloo.as_mut() else { return };
+        let n = g.blocks.len().saturating_sub(left);
+        if n <= g.placed {
+            return;
+        }
+        g.drop_held();
+        (g.placed, g.changes) = (n, g.changes.wrapping_add(1));
+        self.mason = Default::default();
+        if let Some(you) = &mut self.cast.you {
+            you.me.unload();
+        }
+    }
     fn toggle_igloo(&mut self, free: bool) {
         if self.icing {
             self.icing = false;
             if let Some(g) = self.igloo.as_mut() {
                 g.drop_held();
+            }
+            self.mason = Default::default();
+            if let Some(you) = &mut self.cast.you {
+                you.me.unload();
             }
             return;
         }
@@ -814,12 +964,55 @@ impl Play {
         }
         if self.igloo.as_ref().is_none_or(|g| g.done()) {
             let f = self.ahead_flat();
-            let p = self.body.pos + f * 2.6;
+            // one to stand in for somebody whose own hands set the blocks
+            let (size, far) = if self.cast.you.is_some() { (igloo::Size::TALL, 3.4) } else { (igloo::Size::SMALL, 2.6) };
+            let p = self.body.pos + f * far;
             let (x, z) = (clamp(p.x, -16.0, 16.0), clamp(p.y, -16.0, 16.0));
-            self.igloo = Some(Igloo::new(&mut self.snow, x, z, (-f.x).atan2(-f.y)));
+            let mut g = Igloo::sized(&mut self.snow, x, z, (-f.x).atan2(-f.y), size);
+            g.outline = self.cast.you.is_none();
+            self.igloo = Some(g);
             self.igloo_gen = self.igloo_gen.wrapping_add(1);
         }
         self.icing = true;
+    }
+    /// The walker's own body holds the shovel: it is told what to do, and the snow does what the blade does.
+    fn dig_yourself(&mut self, i: &Input) {
+        let lays = self.look(3.6).map(|h| g3(h.p));
+        let Some(you) = self.cast.you.as_mut() else {
+            return;
+        };
+        let loaded = self.shovel.kg > 0.4;
+        if (i.fire || i.scoop) && you.me.free() {
+            let (_, yaw, _) = you.me.legs.place();
+            you.lays = None;
+            if loaded && i.scoop && lays.is_some() {
+                you.lays = lays;
+                you.me.order(Order::Lay(lays.unwrap_or_default()));
+            } else if loaded {
+                // to the side they look to, and else to their left
+                let turn = (self.yaw + std::f32::consts::PI - SIDE - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                you.me.order(Order::Heave(if turn.abs() < 0.1 { 0.8 } else { turn.clamp(-0.95, 0.95) }));
+            } else if i.fire {
+                you.me.order(Order::Dig(0.24));
+            }
+        }
+        let Some(t) = you.now.shovel else { return };
+        let to = you.lays;
+        let mut heard = vec![];
+        self.shovel.held(&mut self.snow, [t.tip, t.grip, t.face], t.cuts, &mut heard);
+        if t.lets_go {
+            self.shovel.let_go(&mut self.snow, t.speed, to, &mut heard);
+        }
+        self.hear(heard);
+    }
+    fn hear(&mut self, heard: Vec<shovel::Sound>) {
+        for h in heard {
+            self.events.push(match h {
+                shovel::Sound::Cut(a) => Event::Scoop(a),
+                shovel::Sound::Heave(a) => Event::Throw(a),
+                shovel::Sound::Lay(a) => Event::Pat(a),
+            });
+        }
     }
     fn dig_with_shovel(&mut self, dt: f32, i: &Input) -> shovel::Grip {
         let eye = self.eye();
@@ -842,13 +1035,7 @@ impl Play {
             vel,
             &mut heard,
         );
-        for h in heard {
-            self.events.push(match h {
-                shovel::Sound::Cut(a) => Event::Scoop(a),
-                shovel::Sound::Heave(a) => Event::Throw(a),
-                shovel::Sound::Lay(a) => Event::Pat(a),
-            });
-        }
+        self.hear(heard);
         g
     }
     /// Straight ahead along the ground, as (x, z).
@@ -966,6 +1153,7 @@ impl Play {
                 r.mesh(&self.cat.cabin),
             ],
             rival_ball: r.mesh(&self.fight.ball),
+            folk: vec![],
             bricks: HashMap::new(),
             flying: HashMap::new(),
             spare: vec![],
@@ -1009,7 +1197,7 @@ impl Play {
             time: self.time,
             wet: smooth(-0.8, 2.0, self.snow.f.temp),
             near: (eye.p + ahead * 1.6, 3.2),
-            mark: self.mark,
+            mark: if first { self.mark } else { Vec4::ZERO },
             flake_wind: self.drift,
             wake: eye.p.extend(0.25),
             focus: (2.0, 0.0),
@@ -1213,9 +1401,45 @@ impl Play {
                 show: true,
             });
         }
+        // everybody whom the cast plays
+        if let Some(cast) = &mut self.cast.who {
+            let rivals = self.fight.rivals.iter().filter(|_| self.fight.on).map(|f| f.actor.as_ref());
+            let you = (!first).then_some(self.cast.you.as_ref()).flatten();
+            let now: Vec<_> = rivals.enumerate().chain([(folk::YOU, you)]).filter_map(|(k, a)| Some((k, &a?.now))).collect();
+            let played = cast.draw(&now, self.time - self.cast.drawn);
+            self.cast.drawn = self.time;
+            for ((k, _), seen) in now.iter().zip(&played) {
+                sh.folk.resize_with(sh.folk.len().max(k + 1), Vec::new);
+                for (n, one) in seen.iter().enumerate() {
+                    if sh.folk[*k].len() == n {
+                        sh.folk[*k].push(r.mesh(&Mesh::default()));
+                    }
+                    r.folk(sh.folk[*k][n], one.points.as_flattened(), &one.tris, &one.colours);
+                    f.draws.push(Draw {
+                        mesh: sh.folk[*k][n],
+                        paint: Paint::Folk,
+                        mat: Mat::stuff(0.0, Vec3::ONE, Vec3::ONE),
+                        cast: true,
+                        show: true,
+                    });
+                }
+            }
+        }
         // the rivals and the balls in their hands
         if self.fight.on {
             for fr in &self.fight.rivals {
+                if let Some(a) = &fr.actor {
+                    if let Some(b) = a.now.ball {
+                        f.draws.push(Draw {
+                            mesh: sh.rival_ball,
+                            paint: Paint::Snow,
+                            mat: Mat::snow(0.15 + 0.2 * b.pressed, 0.16, 1.0, 0.0).at(b.at, b.turn, b.radius / 0.05),
+                            cast: true,
+                            show: true,
+                        });
+                    }
+                    continue;
+                }
                 let mut mat = Mat::stuff(-2.0, fr.coat, fr.knit);
                 mat.cake.w = 0.5;
                 mat.tint.z = f.bones.len() as f32;
@@ -1239,7 +1463,7 @@ impl Play {
             }
         }
         // the walker, unless in the cab
-        if !self.cat.on {
+        if !self.cat.on && (first || self.cast.you.is_none()) {
             let coat = Vec3::new(0.05, 0.16, 0.30);
             let wool = Vec3::new(0.52, 0.035, 0.035);
             for (mesh, h) in sh.gloves.iter().zip([&a.right, &a.left]) {

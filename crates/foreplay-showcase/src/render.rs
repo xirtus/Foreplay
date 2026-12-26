@@ -429,6 +429,7 @@ struct Targets {
     v_hdr2: wgpu::TextureView,
     v_depth: wgpu::TextureView,
     v_scene_c: wgpu::TextureView,
+    v_opaque_d: wgpu::TextureView,
     v_b1: wgpu::TextureView,
     v_b2: wgpu::TextureView,
     bg_shadowpass: wgpu::BindGroup,
@@ -450,7 +451,7 @@ impl Targets {
         let depth = r.tex2d("depth", iw, ih, DEPTH, usage_rt);
         let scene_c = r.tex2d("scene copy", iw, ih, HDR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
         let scene_d = r.tex2d("scene depth copy", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT);
-        let opaque_d = r.tex2d("opaque depth", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+        let opaque_d = r.tex2d("opaque depth", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT);
         let (bw, bh) = ((iw / 4).max(1), (ih / 4).max(1));
         let bloom1 = r.tex2d("bloom1", bw, bh, HDR, usage_rt);
         let bloom2 = r.tex2d("bloom2", bw, bh, HDR, usage_rt);
@@ -480,6 +481,7 @@ impl Targets {
             v_hdr2,
             v_depth,
             v_scene_c,
+            v_opaque_d,
             v_b1,
             v_b2,
         }
@@ -632,12 +634,18 @@ pub struct Renderer {
     /// The sea only (the same reason as `p_object_solid`).
     p_sea: wgpu::RenderPipeline,
     p_water: wgpu::RenderPipeline,
+    /// The curl of the surf beach (`ocean::breaker`), and its sheet: corners, triangles, how many.
+    p_curl: wgpu::RenderPipeline,
+    curl: (wgpu::Buffer, wgpu::Buffer, u32),
+    p_curl_spray: wgpu::RenderPipeline,
     /// Ray-traced water reflections (TLAS of terrain + opaque content + roads), when supported.
     water_rt: Option<crate::water_rt::WaterRt>,
     ocean: ocean::SeaOcean,
     /// CPU mirror of the sea surface (boats, buoys).
     sea: &'static ocean::SeaSurface,
     p_glass: wgpu::RenderPipeline,
+    p_glass_under: wgpu::RenderPipeline,
+    p_glass_over: wgpu::RenderPipeline,
     p_medium: wgpu::RenderPipeline,
     p_ao: wgpu::RenderPipeline,
     p_bright: wgpu::RenderPipeline,
@@ -826,7 +834,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
             );
         }
         "common" => String::new(),
-        "water" => src("water.wgsl", include_str!("shaders/water.wgsl")),
+        "water" => src("water.wgsl", include_str!("shaders/water.wgsl")) + "\n" + &src("breaker.wgsl", include_str!("shaders/breaker.wgsl")),
         "textured" => foreplay_rail::look::pile_wgsl() + &src("textured.wgsl", include_str!("shaders/textured.wgsl")),
         _ => format!("{}\n{}", src("post.wgsl", include_str!("shaders/post.wgsl")), src("grade.wgsl", include_str!("shaders/grade.wgsl"))),
     };
@@ -1038,6 +1046,8 @@ impl Renderer {
     /// uses this with a surface-compatible adapter.
     pub fn request_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), String> {
         let mut limits = wgpu::Limits::default();
+        // the sea reads the scene, the ocean and the curl's table, light and foam
+        limits.max_sampled_textures_per_shader_stage = 20;
         let al = adapter.limits();
         limits.max_buffer_size = al.max_buffer_size;
         // the visibility buffer pulls the whole static mesh from one storage buffer
@@ -1081,18 +1091,19 @@ impl Renderer {
         crate::load_log::note("[render] device open");
         // ---- textures
         let hdims = (lay.height.nx as u32, lay.height.nz as u32);
+        let over_water = lay.over_water();
         // ground cover for the per-blade grass (and the terrain / far cards that blend with it)
-        let grass_field = (std::env::var("GRASS_OFF").is_err()).then(|| crate::grassfield::GrassField::build(lay, &scene.content.opaque));
-        let height_cover: Vec<[u32; 2]> = lay.height.data.iter().enumerate().map(|(k, h)| [h.to_bits(), grass_field.as_ref().map_or(0, |f| f.cover[k])]).collect();
+        let grass_field = (std::env::var("GRASS_OFF").is_err()).then(|| crate::grassfield::GrassField::build(lay, &scene.content.opaque, &over_water));
+        let height_cover: Vec<[u32; 4]> = lay.height.data.iter().enumerate().map(|(k, h)| [h.to_bits(), grass_field.as_ref().map_or(0, |f| f.cover[k]), over_water[k].to_bits(), 0]).collect();
         let height_tex = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
-                label: Some("height + ground cover"),
+                label: Some("height + ground cover + height over inland water"),
                 size: wgpu::Extent3d { width: hdims.0, height: hdims.1, depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rg32Uint,
+                format: wgpu::TextureFormat::Rgba32Uint,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },
@@ -1394,6 +1405,11 @@ impl Renderer {
         let p_shade = mk("shade", &pl_main, &scene_mod, "vs_shade", None, &[Some(shade_layout)], None, None, Some(depth_shadow.clone()));
         let mut p_water = mk("water", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
         let mut p_sea = mk_with(&[("INLAND", 0.0)], "sea", &pl_water, &water_mod, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
+        let curl_layout = wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x3] };
+        let mut p_curl = mk("curl", &pl_water, &water_mod, "vs_breaker", Some("fs_breaker"), &[Some(curl_layout.clone())], Some(HDR), None, Some(depth_rev(true)));
+        let part = |dst_factor| wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor, operation: wgpu::BlendOperation::Add };
+        let blend_over = wgpu::BlendState { color: part(wgpu::BlendFactor::OneMinusSrcAlpha), alpha: part(wgpu::BlendFactor::One) };
+        let p_curl_spray = mk("curl spray", &pl_water, &water_mod, "vs_spray", Some("fs_spray"), &[], Some(HDR), Some(blend_over), Some(depth_rev(false)));
         let p_glass = mk("glass", &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
         let p_medium = mk("medium", &pl_post, &post_mod, "vs_post", Some("fs_medium"), &[], Some(HDR), None, None);
         let p_ao = mk("gtao contact", &pl_post, &post_mod, "vs_post", Some("fs_ao"), &[], Some(HDR), None, None);
@@ -1413,6 +1429,9 @@ impl Renderer {
         });
         let tex_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("textured"), source: wgpu::ShaderSource::Wgsl(shader_src("textured", lay).into()) });
         let pl_tex = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("textured"), bind_group_layouts: &[Some(&bgl), Some(&tex_bgl)], immediate_size: 0 });
+        let glass_part = |part: f64, label: &str| mk_with(&[("GLASS_PART", part)], label, &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
+        let p_glass_under = glass_part(1.0, "glass under the sea");
+        let p_glass_over = glass_part(2.0, "glass over the sea");
         let p_tex = mk("textured", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_tex_shadow = mk("textured shadow", &pl_tex, &tex_mod, "vs_textured_shadow", Some("fs_textured_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
         let p_tex_blend = mk("textured blend", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured_blend"), &[Some(vlayout()), Some(ilayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
@@ -1547,6 +1566,7 @@ impl Renderer {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("water rt"), source: wgpu::ShaderSource::Wgsl(src.into()) });
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("water rt"), bind_group_layouts: &[Some(&bgl), Some(&sea_ocean.bgl), Some(&rt.bgl)], immediate_size: 0 });
             p_water = mk("water rt", &pl, &module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
+            p_curl = mk("curl rt", &pl, &module, "vs_breaker", Some("fs_breaker"), &[Some(curl_layout)], Some(HDR), None, Some(depth_rev(true)));
             p_sea = mk_with(&[("INLAND", 0.0)], "sea rt", &pl, &module, "vs_water", Some("fs_water"), &[Some(vlayout())], Some(HDR), None, Some(depth_rev(true)));
             crate::load_log::note(&format!("[render] ray-traced water: {} triangles in {:?}", rt.triangles, t0.elapsed()));
             rt
@@ -1622,6 +1642,12 @@ impl Renderer {
         };
         let tryst_ground = crate::tryst::height_field(lay, falls_fx.as_ref().map_or(&[], |fx| fx.emitters()));
         let bg_ocean = sea_ocean.bind_group(&device);
+        let curl = {
+            use wgpu::util::DeviceExt;
+            let (corners, index) = ocean::breaker::Breaker::mesh(&ocean::sea_surface(lay).set);
+            let make = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
+            (make("curl", bytemuck::cast_slice(&corners), wgpu::BufferUsages::VERTEX), make("curl index", bytemuck::cast_slice(&index), wgpu::BufferUsages::INDEX), index.len() as u32)
+        };
         // [alive] footprints / tyre ruts around the camera
         let deform = foreplay_render::mst_ground_system::GroundDeformField::new(&device, &queue, [-DEFORM_SIZE * 0.5, -DEFORM_SIZE * 0.5], [DEFORM_SIZE, DEFORM_SIZE]);
         let mut final_pipes = HashMap::new();
@@ -1724,10 +1750,15 @@ impl Renderer {
             p_shade,
             p_sea,
             p_water,
+            p_curl,
+            curl,
+            p_curl_spray,
             water_rt,
             ocean: sea_ocean,
             sea: ocean::sea_surface(lay),
             p_glass,
+            p_glass_under,
+            p_glass_over,
             p_medium,
             p_ao,
             p_bright,
@@ -2101,6 +2132,27 @@ impl Renderer {
         img
     }
 
+    /// [`Self::render_play`] with the picture going to `shower`. `false` when its thread is gone.
+    pub(crate) fn render_play_shown(&mut self, frame: &PlayFrame, overlays: &mut [&mut dyn OverlayPass], width: u32, height: u32, render_scale: f32, shower: &crate::show::Shower) -> bool {
+        steps::at(Step::Target);
+        let out = self.out_texture(width, height);
+        let view = out.create_view(&Default::default());
+        let copy = self.play_copy(&out, width, height);
+        self.play_copy = Some(copy.clone());
+        self.render_play(frame, overlays, &PlayTarget { view: &view, format: OUT, width, height, render_scale });
+        let submitted = std::time::Instant::now();
+        let read = copy.start(self.play_index.take().expect("submitted"));
+        steps::at(Step::Wait);
+        let late = self.late_look.as_ref().filter(|l| l.view.is_some()).map(|l| (l.records(), l.frame()));
+        let given = shower.give(crate::show::Coming { buf: read.buf, mapped: read.rx.into_inner().expect("readback"), submitted, size: [width, height], stride: read.bpr, late });
+        self.last_readback_ms = (submitted.elapsed().as_secs_f32() * 1000.0, 0.0);
+        steps::at(Step::Times);
+        if let Some(t) = self.gpu_timer.as_ref().and_then(|gt| gt.read(&self.device)) {
+            self.last_gpu_times = Some(t);
+        }
+        given
+    }
+
     /// Resolve this frame's dynamic draws to GPU geometry: meshes kept for [`KEPT_FROM`]
     /// consecutive frames get their own buffers (keyed by `Arc` pointer, held
     /// by a `Weak` so the address can never be reused while cached); new
@@ -2362,6 +2414,8 @@ impl Renderer {
         out_view: &wgpu::TextureView,
         out_format: wgpu::TextureFormat,
     ) -> wgpu::CommandEncoder {
+        let (eye, wave_over) = self.sea.eye(view.eye, view.time);
+        let view = &View { eye, target: view.target + eye - view.eye, ..view.clone() };
         let prof = live && std::env::var("PLAY_PROFILE").is_ok();
         let tp = std::time::Instant::now();
         let t = self.targets(iw, ih);
@@ -2546,7 +2600,7 @@ impl Renderer {
             tunnel: this.tunnel,
             tunnel2: [this.tunnel2[0], this.tunnel2[1], this.tunnel2[2], 2.0 * r / SHADOW_SIZE as f32],
             dome0: this.domes[0],
-            dome1: this.domes[1],
+            dome1: [this.domes[1][0], this.domes[1][1], this.domes[1][2], wave_over],
             extent: [EXT_X, EXT_Z, CELL, if this.grass.is_some() { 1.0 } else { 0.0 }],
             grade: [1.2, 1.1, 0.5, env.bend],
             shadow_near: shadow_near.to_cols_array_2d(),
@@ -3149,7 +3203,7 @@ impl Renderer {
             });
             rp.set_bind_group(0, &t.bg_main, &[]);
             if !under {
-                rp.set_pipeline(&this.p_glass);
+                rp.set_pipeline(&this.p_glass_under);
                 draw1(&mut rp, &this.glass);
             }
             if has_tex && textured.iter().any(|d| d.blend) {
@@ -3184,11 +3238,29 @@ impl Renderer {
             }
             rp.set_pipeline(if shade_hidden { &this.p_water } else { &this.p_sea });
             draw1(&mut rp, sea_gpu);
+            // `curl_drawn` in breaker.wgsl asks the same
+            let beach = this.sea.set.params.beach;
+            let curl = view.eye.distance(Vec3::new(beach.x, 0.0, beach.y)) < 900.0;
+            if curl {
+                rp.set_pipeline(&this.p_curl);
+                rp.set_vertex_buffer(0, this.curl.0.slice(..));
+                rp.set_index_buffer(this.curl.1.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(0..this.curl.2, 0, 0..ocean::breaker::CRESTS);
+            }
             rp.set_pipeline(&this.p_water);
             draw1(&mut rp, &this.inland_water);
+            if curl {
+                rp.set_pipeline(&this.p_curl_spray);
+                rp.draw(0..6, 0..ocean::breaker::DROPS);
+            }
         }
         if let Some(gt) = &this.gpu_timer {
             gt.mark(&mut enc, "water");
+        }
+        if !under {
+            // the tops of the domes stand before the sea: drawn earlier, the sea would cover them
+            copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
+            clear_glass(&mut enc, &t, &t.v_depth, &this.p_glass_over, &this.glass);
         }
         // ---- FluidFlux falls: glassy nappe, droplet streaks, spray volume (after the
         // water so the pool surface occludes what is under it and splashes sit on top)
@@ -3228,24 +3300,9 @@ impl Renderer {
         }
         if under {
             copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
-            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("glass under water"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &t.v_hdr,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &t.v_depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            rp.set_bind_group(0, &t.bg_main, &[]);
-            rp.set_pipeline(&this.p_glass);
-            draw1(&mut rp, &this.glass);
+            // against what stood there before the sea's surface: a dome comes up through it
+            copy_tex(&mut enc, &t.opaque_d, &t.scene_d, iw, ih);
+            clear_glass(&mut enc, &t, &t.v_opaque_d, &this.p_glass, &this.glass);
         }
         if let Some(gt) = &this.gpu_timer {
             gt.mark(&mut enc, "glass");
@@ -3606,6 +3663,19 @@ fn draw1(rp: &mut wgpu::RenderPass, m: &GpuMesh) {
     rp.set_vertex_buffer(0, m.vb.slice(..));
     rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
     rp.draw_indexed(0..m.count, 0, 0..1);
+}
+
+/// Clear glass over the picture so far, which `scene_c` holds a copy of.
+fn clear_glass(enc: &mut wgpu::CommandEncoder, t: &Targets, depth: &wgpu::TextureView, p: &wgpu::RenderPipeline, glass: &GpuMesh) {
+    let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("clear glass"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &t.v_hdr, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), stencil_ops: None }),
+        ..Default::default()
+    });
+    rp.set_bind_group(0, &t.bg_main, &[]);
+    rp.set_pipeline(p);
+    draw1(&mut rp, glass);
 }
 
 fn copy_tex(enc: &mut wgpu::CommandEncoder, a: &wgpu::Texture, b: &wgpu::Texture, w: u32, h: u32) {

@@ -377,35 +377,11 @@ impl Shovel {
                     } else {
                         s.carve_strip(tip.x, tip.z, yaw, 0.17, 0.10, dp, 0.015, 0.025)
                     };
-                    let spray = got * 0.10;
-                    if spray > 0.0 {
-                        s.burst(
-                            c3(v(tip.x, y, tip.z)),
-                            v3(f.x * 0.4, 0.9, f.z * 0.4),
-                            spray,
-                            0.13,
-                            0.5,
-                            self.rho - 40.0,
-                            v3(0.0, 1.0, 0.0),
-                        );
-                    }
-                    self.set_load(s, self.kg + got - spray);
+                    self.keep(s, got, v(tip.x, y, tip.z), f);
                 }
                 if k >= 1.0 {
                     self.step = Step::Idle;
-                    let over = self.kg - self.most();
-                    if over > 0.0 {
-                        s.burst(
-                            c3(tip),
-                            v3(0.0, 0.2, 0.0),
-                            over,
-                            0.15,
-                            0.4,
-                            self.rho - 30.0,
-                            v3(0.0, 1.0, 0.0),
-                        );
-                        self.set_load(s, self.most());
-                    }
+                    self.spill(s, tip);
                 }
             }
             Step::Heave => {
@@ -415,21 +391,7 @@ impl Shovel {
                 grip = w(0.20, lerp(-0.34, -0.42, t), 0.05);
                 face = Vec3::Y - f * lerp(0.25, -0.9, t * b);
                 if k > 0.42 && self.kg > 0.0 {
-                    let p = self.at(v(0.0, 0.2, 0.08));
-                    let kg = self.take(s);
-                    let vv = dir * 5.2 + Vec3::Y * 2.0 + vel;
-                    let wake = s.mpm_wake(c3(p + vv * 0.25), 0.05);
-                    s.mpm_ball(wake, c3(p), 0.14, kg * 0.6, c3(vv), 0.2);
-                    s.burst(
-                        c3(p),
-                        c3(vv),
-                        kg * 0.4,
-                        0.13,
-                        1.1,
-                        self.rho,
-                        v3(0.0, 1.0, 0.0),
-                    );
-                    sounds.push(Sound::Heave(clamp(kg / self.most(), 0.3, 1.0)));
+                    self.fling(s, dir * 5.2 + Vec3::Y * 2.0 + vel, sounds);
                 }
                 if k >= 1.0 {
                     self.step = Step::Idle;
@@ -442,23 +404,7 @@ impl Shovel {
                 tip = tip.lerp(target, u);
                 face = Vec3::Y + f * (u * 1.1 - 0.25);
                 if k > 0.48 && self.kg > 0.0 {
-                    let kg = self.take(s);
-                    // an ellipsoid of 1.75 h by h by 1.25 h holds 9.16 h³: as big as its mass asks
-                    let h = clamp((kg / s.built_rho() / 9.16).cbrt(), 0.05, 0.22);
-                    let seed = s.rng().f() * 90.0;
-                    s.build_blob(
-                        &Blob {
-                            c: c3(to + Vec3::Y * (h * 0.55)),
-                            r: v3(h * 1.75, h, h * 1.25),
-                            q: Quat::from_rotation_y(yaw).to_array(),
-                            rough: 0.20,
-                            facets: 0.0,
-                            seed,
-                        },
-                        0.05,
-                        kg,
-                    );
-                    sounds.push(Sound::Lay(1.4));
+                    self.lay(s, to, yaw, sounds);
                 }
                 if k >= 1.0 {
                     self.step = Step::Idle;
@@ -476,6 +422,84 @@ impl Shovel {
                 -si * 0.9 + f * 0.4,
             ),
             left: (self.at(v(0.0, 0.62, 0.032)), Vec3::Y - ax * 0.2, si),
+        }
+    }
+    /// What came off the ground goes on the blade, but for a little that flies up at `edge`.
+    fn keep(&mut self, s: &mut impl Ground, got: f32, edge: Vec3, f: Vec3) {
+        let spray = got * 0.10;
+        if spray > 0.0 {
+            s.burst(c3(edge), v3(f.x * 0.4, 0.9, f.z * 0.4), spray, 0.13, 0.5, self.rho - 40.0, v3(0.0, 1.0, 0.0));
+        }
+        self.set_load(s, self.kg + got - spray);
+    }
+    /// What is more than can be lifted slides off.
+    fn spill(&mut self, s: &mut impl Ground, tip: Vec3) {
+        let over = self.kg - self.most();
+        if over > 0.0 {
+            s.burst(c3(tip), v3(0.0, 0.2, 0.0), over, 0.15, 0.4, self.rho - 30.0, v3(0.0, 1.0, 0.0));
+            self.set_load(s, self.most());
+        }
+    }
+    /// The load leaves the blade at `vv`, most of it as stuff that flows, the rest as crumbs.
+    fn fling(&mut self, s: &mut impl Ground, vv: Vec3, sounds: &mut Vec<Sound>) {
+        let p = self.at(v(0.0, 0.2, 0.08));
+        let kg = self.take(s);
+        let wake = s.mpm_wake(c3(p + vv * 0.25), 0.05);
+        s.mpm_ball(wake, c3(p), 0.14, kg * 0.6, c3(vv), 0.2);
+        s.burst(c3(p), c3(vv), kg * 0.4, 0.13, 1.1, self.rho, v3(0.0, 1.0, 0.0));
+        sounds.push(Sound::Heave(clamp(kg / self.most(), 0.3, 1.0)));
+    }
+    /// The load becomes a block at `to`.
+    fn lay(&mut self, s: &mut impl Ground, to: Vec3, yaw: f32, sounds: &mut Vec<Sound>) {
+        let kg = self.take(s);
+        // an ellipsoid of 1.75 h by h by 1.25 h holds 9.16 h³: as big as its mass asks
+        let h = clamp((kg / s.built_rho() / 9.16).cbrt(), 0.05, 0.22);
+        let seed = s.rng().f() * 90.0;
+        s.build_blob(
+            &Blob {
+                c: c3(to + Vec3::Y * (h * 0.55)),
+                r: v3(h * 1.75, h, h * 1.25),
+                q: Quat::from_rotation_y(yaw).to_array(),
+                rough: 0.20,
+                facets: 0.0,
+                seed,
+            },
+            0.05,
+            kg,
+        );
+        sounds.push(Sound::Lay(1.4));
+    }
+    /// Somebody else holds it, with a body of their own: the edge at `tip`, the handle at `grip`, the
+    /// hollow towards `face`. While it `cuts`, what the edge meets in the ground goes on the blade.
+    pub fn held(&mut self, s: &mut impl Ground, [tip, grip, face]: [Vec3; 3], cuts: bool, sounds: &mut Vec<Sound>) {
+        let was = std::mem::replace(&mut self.p, tip);
+        self.q = turn_of(tip, grip, face);
+        let f = (tip - grip).with_y(0.0).normalize_or(Vec3::Z);
+        if cuts {
+            let (y, floor) = (s.surf(tip.x, tip.z), s.base(tip.x, tip.z) + 0.03);
+            let full = self.most() >= LIFT && self.kg >= LIFT;
+            if tip.y < y && !full && was.distance(tip) < 0.2 {
+                let got = s.carve_strip(tip.x, tip.z, f.x.atan2(f.z), 0.17, 0.10, tip.y.max(floor), 0.015, 0.025);
+                self.keep(s, got, v(tip.x, y, tip.z), f);
+            }
+            if !self.went {
+                sounds.push(Sound::Cut(if y - floor < 0.25 { 1.6 } else { 1.3 }));
+            }
+        } else if self.went {
+            self.spill(s, tip);
+        }
+        self.went = cuts;
+        self.step = Step::Idle;
+    }
+    /// Whoever holds it lets the load go: it flies off at `speed`, or stays as a block at `to`.
+    pub fn let_go(&mut self, s: &mut impl Ground, speed: Vec3, to: Option<Vec3>, sounds: &mut Vec<Sound>) {
+        if self.kg <= 0.0 {
+            return;
+        }
+        let f = (self.at(Vec3::NEG_Y) - self.p).with_y(0.0);
+        match to {
+            Some(to) => self.lay(s, to, f.x.atan2(f.z), sounds),
+            None => self.fling(s, speed, sounds),
         }
     }
     /// True while a cut, heave or lay is under way.

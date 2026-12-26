@@ -3,8 +3,8 @@
 
 use super::photo::Photo;
 use super::{
-    Coat, Eye, Film, Fin, Inside, Mouth, PERCH, Plan, ROWER, RUNNER, SOFT, Scales, Seat, Skull,
-    Spot, Teeth, flecks, grains, past, soft_noise,
+    Coat, Dress, Eye, Film, Fin, Inside, Mouth, PERCH, Plan, ROWER, RUNNER, SOFT, Scales, Seat,
+    Skull, Spot, Teeth, flecks, grains, past, soft_noise,
 };
 use crate::coat::smooth;
 use crate::garibaldi::noise;
@@ -547,7 +547,7 @@ static KELP_BASS_SKULL: Skull = Skull {
 
 fn bassy(u: f32, v: f32, ray: f32, gold: f32) -> Film {
     let blot = smooth(0.05, 0.45, soft_noise(vec2(u * 7.0 + 3.0 * gold, v * 4.0)));
-    let base = vec3(0.105, 0.090, 0.050).lerp(vec3(0.50, 0.265, 0.028), 0.85 * gold);
+    let base = vec3(0.105, 0.090, 0.050).lerp(vec3(0.66, 0.32, 0.018), 0.92 * gold);
     web(
         base.lerp(
             vec3(0.045, 0.040, 0.026),
@@ -1364,13 +1364,13 @@ pub static PIRANHA: Plan = {
         ],
         full: 0.96,
         mouth: Mouth {
-            cleft: line![AT; [0.001, 0.040], [0.030, 0.030], [0.065, 0.010], [0.096, -0.016]],
+            cleft: line![AT; [0.001, 0.040], [0.035, 0.026], [0.075, 0.000], [0.115, -0.034], [0.144, -0.064]],
             gape: 0.20,
             lip: 0.0072,
             tip: 0.001,
-            strap: line![AT; [0.050, 0.030], [0.075, 0.012], [0.100, -0.010], [0.116, -0.030]],
+            strap: line![AT; [0.080, 0.012], [0.110, -0.016], [0.138, -0.044], [0.157, -0.072]],
             strap_wide: 0.0090,
-            teeth: Teeth::Blades(8, 0.0125),
+            teeth: Teeth::Blades(12, 0.0074),
         },
         cover: line![AT; [0.340, 0.140], [0.395, 0.090], [0.420, 0.030], [0.410, -0.040], [0.372, -0.104], [0.310, -0.150],
             [0.240, -0.168]],
@@ -1474,7 +1474,10 @@ pub static PIRANHA: Plan = {
                 ..SOFT
             },
         ],
-        dress: super::BARE,
+        dress: Dress {
+            skull: Some(&PIRANHA_SKULL),
+            ..super::BARE
+        },
         finlets: None,
         paint: piranha,
         inside: Inside {
@@ -1493,6 +1496,21 @@ pub static PIRANHA: Plan = {
             ..ROWER
         },
     }
+};
+
+static PIRANHA_SKULL: Skull = Skull {
+    lips: [0.0072, 0.0090],
+    plate: &[
+        [0.0710, -0.0211, 0.0040],
+        [0.1018, -0.0499, 0.0072],
+        [0.1306, -0.0768, 0.0092],
+        [0.1498, -0.0998, 0.0100],
+    ],
+    ring: (1.20, vec3(0.16, 0.13, 0.10)),
+    spines: &[],
+    edges: [0.8, 0.5],
+    soft: 0.8,
+    rays: 0.0,
 };
 
 fn piranha(s: &Spot) -> Coat {
@@ -1539,7 +1557,19 @@ fn piranha(s: &Spot) -> Coat {
         foil(vec3(0.066, 0.062, 0.050), 0.10),
         0.92 * head * smooth(0.56, 0.76, high + 0.06 * torn),
     );
-    let jaw = smooth(0.13, 0.05, p.x) * smooth(-0.090, -0.040, p.y);
+    // Gold leaf on the cheek below and behind the eye.
+    let leaf = smooth(0.13, 0.03, p.distance(vec2(0.245, -0.045)) + 0.02 * torn) * head;
+    c = c.over(foil(vec3(0.88, 0.50, 0.030), 0.42), 0.80 * leaf);
+    // The naked snout is the grey of slate.
+    let snout = smooth(0.150, 0.105, p.x - 0.25 * p.y + 0.012 * torn) * smooth(-0.030, 0.0, p.y);
+    c = c.over(foil(vec3(0.115, 0.105, 0.110), 0.10), 0.85 * snout);
+    // The lower jaw is slate too, with fire breaking through below.
+    let chin = smooth(0.14, 0.07, p.x) * smooth(-0.115, -0.050, p.y + 0.015 * torn);
+    c = c.over(
+        foil(vec3(0.130, 0.105, 0.085), 0.12),
+        0.55 * chin * (1.0 - snout),
+    );
+    let jaw = smooth(0.15, 0.09, p.x) * smooth(-0.130, -0.070, p.y) * (1.0 - snout);
     c = c.over(
         foil(vec3(0.17, 0.110, 0.066) * (1.0 + 0.5 * torn), 0.12),
         0.80 * jaw,
@@ -1547,7 +1577,7 @@ fn piranha(s: &Spot) -> Coat {
     let shade = smooth(0.045, 0.015, p.distance(vec2(0.440, 0.040)) + 0.012 * fine);
     c = c.over(foil(vec3(0.050, 0.048, 0.044), 0.10), 0.65 * shade);
     let (d, own) = grains(s.q * 230.0);
-    c.colour *= 1.0 - 0.40 * smooth(0.38, 0.18, d) * smooth(0.45, 0.8, own);
+    c.colour *= 1.0 - 0.16 * smooth(0.38, 0.18, d) * smooth(0.45, 0.8, own);
     let hem = smooth(0.62, 0.98, s.edge) * body;
     c.colour *= 1.0 + 0.20 * (s.own - 0.5) - 0.20 * hem;
     c

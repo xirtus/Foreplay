@@ -189,23 +189,36 @@ pub struct DynRes {
     /// Frame budget (ms).
     pub budget_ms: f32,
     ema_ms: f32,
+    frame_ema: f32,
     cooldown: f32,
 }
 
 impl DynRes {
     pub fn new(budget_ms: f32, min: f32, max: f32) -> Self {
-        Self { scale: max, min, max, budget_ms, ema_ms: budget_ms, cooldown: 0.5 }
+        Self { scale: max, min, max, budget_ms, ema_ms: budget_ms, frame_ema: budget_ms, cooldown: 0.5 }
     }
 
     /// Feed one frame's time (ms); returns the scale for the next frame.
     pub fn update(&mut self, frame_ms: f32) -> f32 {
-        self.ema_ms += (frame_ms - self.ema_ms) * 0.12;
+        self.step(frame_ms, frame_ms, self.budget_ms)
+    }
+
+    /// The same where the GPU's own time is known and the processor does not wait for it: fewer
+    /// pixels help only while the GPU is what takes long. It may use up to nine tenths of the
+    /// time the frame takes anyway.
+    pub fn update_gpu(&mut self, frame_ms: f32, gpu_ms: f32) -> f32 {
+        self.frame_ema += (frame_ms - self.frame_ema) * 0.12;
+        self.step(frame_ms, gpu_ms, self.budget_ms.max(self.frame_ema * 0.85))
+    }
+
+    fn step(&mut self, frame_ms: f32, ms: f32, budget: f32) -> f32 {
+        self.ema_ms += (ms - self.ema_ms) * 0.12;
         self.cooldown -= frame_ms / 1000.0;
         if self.cooldown <= 0.0 {
-            let s = if self.ema_ms > self.budget_ms * 1.06 {
+            let s = if self.ema_ms > budget * 1.06 {
                 // big misses drop faster
-                self.scale - if self.ema_ms > self.budget_ms * 1.5 { 0.10 } else { 0.05 }
-            } else if self.ema_ms < self.budget_ms * 0.78 {
+                self.scale - if self.ema_ms > budget * 1.5 { 0.10 } else { 0.05 }
+            } else if self.ema_ms < budget * 0.78 {
                 self.scale + 0.05
             } else {
                 self.scale
@@ -863,6 +876,33 @@ mod tests {
             d.update(5.0);
         }
         assert_eq!(d.scale, 1.0);
+    }
+
+    /// Pixels cost the GPU 14 ms at full size and the rest of its work 6 ms; the frame takes as
+    /// long as the slower of the two.
+    #[test]
+    fn dynres_leaves_the_pixels_when_the_processor_is_slow() {
+        let settle = |cpu: f32| {
+            let mut d = DynRes::new(16.7, 0.5, 1.0);
+            let (mut turns, mut seen) = (0, 0.0);
+            for i in 0..3000 {
+                let gpu = 6.0 + 28.0 * d.scale * d.scale;
+                let was = d.scale;
+                d.update_gpu(cpu.max(gpu), gpu);
+                if i > 2000 {
+                    turns += u32::from(d.scale != was);
+                    seen = cpu.max(gpu);
+                }
+            }
+            (d.scale, seen, turns)
+        };
+        // 34 ms at full size fit into a frame of 40, not into one of 30
+        assert_eq!(settle(40.0), (1.0, 40.0, 0));
+        let (scale, ms, turns) = settle(30.0);
+        assert!((0.7..0.95).contains(&scale) && ms == 30.0 && turns == 0, "{scale} {ms} {turns}");
+        // with a fast processor it keeps the budget
+        let (scale, ms, turns) = settle(5.0);
+        assert!((0.5..0.7).contains(&scale) && ms < 17.8 && turns == 0, "{scale} {ms} {turns}");
     }
 
     #[test]

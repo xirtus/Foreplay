@@ -42,12 +42,16 @@ pub struct Alive {
     pub riders: Option<Riders>,
     /// Those thrown out of their cars, and those who climbed out.
     pub bailout: super::bailout::Bailout,
+    /// Gulls, terns, pelicans, cormorants, frigatebirds.
+    pub birds: super::birds::Birds,
     /// The window loop is running (open the sound device).
     pub live: bool,
     pub bus: GameplayEventBus,
     cursor: GameplayEventCursor,
     scene: Arc<Scene>,
     stamps: Vec<GroundStamp>,
+    /// Where a gun has just gone off.
+    shot: Option<Vec3>,
     /// Passers-by (their own bodies and textured ones) and players at the games, for the next frame.
     posed: (Vec<DynDraw>, Vec<TexturedDraw>, Vec<DynDraw>),
     gait: f32,
@@ -131,6 +135,8 @@ impl Alive {
             games: games.unwrap_or_default(),
             riders: None,
             bailout: super::bailout::Bailout::default(),
+            birds: super::birds::Birds::new(&world, !cfg!(test)),
+            shot: None,
             live: false,
             bus,
             cursor,
@@ -171,6 +177,7 @@ impl Alive {
             WeaponKind::Fists => 10,
         };
         if weapon.is_gun() && ce.causal.iter().any(|(_, _, k)| matches!(k, super::causal::ImpulseKind::GunSmoke)) {
+            self.shot = Some(pos);
             self.bus.publish(GameplayEvent::WeaponFire { entity_id: 0, muzzle_pos: pos.to_array(), direction: [0.0, 0.0, 1.0], weapon_id: w, recoil_impulse: 1.0 });
         }
         if let Some((id, prog)) = ce.anim_action {
@@ -185,7 +192,6 @@ impl Alive {
 
     /// One 120 Hz tick (after the game's own step).
     pub fn step(g: &mut IslandGame, input: &PlayInput, t: f32) {
-        let _ = t;
         let pi = g.prev_input_for_alive();
         let a = &mut g.alive;
         a.tick += 1;
@@ -224,6 +230,17 @@ impl Alive {
             // Music and dancers go by game time ([`super::dancers`]).
             c.stands.clock = f64::from(t - DT);
             c.step(DT, &world, &avoid);
+        }
+
+        // ---- birds: every second tick, away from who comes near
+        if a.tick % 2 == 0 {
+            let mut frights: Vec<super::birds::Fright> = walk_avoid.iter().map(|p| (*p, 3.5)).collect();
+            frights.extend(player.map(|p| (p, if anim.speed > 3.5 { 8.0 } else { 4.5 })));
+            frights.extend(g.garage.cars.iter().map(|c| (c.pos, 6.0)));
+            frights.extend(a.shot.take().map(|p| (p, 90.0)));
+            for (at, speed) in a.birds.step(&world, a.eye, a.weather.wind(), a.weather.night(), &frights, t) {
+                a.bus.publish(GameplayEvent::WaterEntry { entity_id: 900, position: at.to_array(), velocity: [0.0, -0.3 * speed, 0.0], radius_m: 0.08 });
+            }
         }
 
         // ---- footsteps: the hero and the walkers, on the gait phase
@@ -504,6 +521,7 @@ impl Alive {
             frame.trample.extend(c.walkers.iter().filter(|w| w.pos.distance(eye) < 40.0).map(|w| (w.pos + Vec3::Y * 0.1, 0.3)));
         }
         frame.draws.extend(players);
+        frame.draws.extend(a.birds.draws(eye, t));
         frame.trample.extend(a.games.positions().iter().filter(|p| p.distance(eye) < 40.0).map(|p| (*p + Vec3::Y * 0.1, 0.3)));
         if let Some(r) = a.riders.as_mut() {
             frame.draws.extend(r.draws(a.traffic.at_the_wheel(), &g.garage, eye, &world, t));

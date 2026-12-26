@@ -87,6 +87,8 @@ pub fn colour(stuff: Stuff, tint: f32) -> ([f32; 3], Finish) {
         (Stuff::Rope, _) => ([0.115, 0.085, 0.050], Finish::Matt),
         (Stuff::Bronze, t) if t > 0.5 => ([0.50, 0.34, 0.12], Finish::Metal),
         (Stuff::Bronze, _) => ([0.58, 0.29, 0.12], Finish::Metal),
+        (Stuff::PaintedSteel, t) if t > 0.75 => ([0.47, 0.44, 0.375], Finish::Lacquer),
+        (Stuff::PaintedSteel, t) if t > 0.25 => ([0.66, 0.135, 0.012], Finish::Lacquer),
         (Stuff::PaintedSteel, _) => ([0.36, 0.018, 0.014], Finish::Lacquer),
         (Stuff::StainedGlass, t) if t < 0.25 => ([1.0, 0.03, 0.015], Finish::Glows),
         (Stuff::StainedGlass, t) if t < 0.75 => ([0.10, 0.75, 1.0], Finish::Glows),
@@ -133,7 +135,7 @@ impl Bench {
     }
 
     /// A screw with a six-sided hole, its head on `at`, facing `up`.
-    fn screw(&mut self, at: DVec3, up: DVec3, r: f64) {
+    pub(crate) fn screw(&mut self, at: DVec3, up: DVec3, r: f64) {
         self.put(turned(&[[-0.001, r], [r * 0.55, r], [r * 0.7, r * 0.85], [r * 0.7, r * 0.52]], at, up, 16), STEEL);
         self.put(turned(&[[-0.001, r * 0.52], [r * 0.7, r * 0.52], [r * 0.15, r * 0.50], [r * 0.15, 0.0]], at, up, 6), PLASTIC);
     }

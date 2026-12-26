@@ -16,8 +16,41 @@ pub type Palm = (Vec3, Vec3, Vec3);
 pub const ICE: f32 = 900.0;
 /// Blocks melted back this far on every side no longer hold each other up.
 const THIN: f32 = 0.045;
-const RI: f32 = 1.30;
-const RO: f32 = 1.50;
+/// How big a dome is. The walls are 20 cm and the blocks 40 cm high in every size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Size {
+    /// metres from the middle to the wall's inside and outside
+    pub inner: f32,
+    pub outer: f32,
+    /// how much steeper each course is than the one below, radians
+    pitch: f32,
+    /// half the doorway's width and its height, radians
+    half: f32,
+    high: f32,
+    /// how steep the last course may start, before the keystone
+    end: f32,
+}
+impl Size {
+    /// To crawl into and lie down in.
+    pub const SMALL: Size = Size { inner: 1.30, outer: 1.50, pitch: 0.285, half: 0.30, high: 0.62, end: 1.22 };
+    /// The builder stands in it, and sets the keystone over their head.
+    pub const TALL: Size = Size { inner: 1.85, outer: 2.05, pitch: 0.205, half: 0.24, high: 0.64, end: 1.33 };
+
+    fn mid(&self) -> f32 {
+        (self.inner + self.outer) * 0.5
+    }
+    fn up(&self, s: f32) -> f32 {
+        self.pitch * (s / TAU + 0.42)
+    }
+    fn low(&self, s: f32) -> f32 {
+        if s < TAU { 0.0 } else { self.up(s - TAU) }
+    }
+}
+impl Default for Size {
+    fn default() -> Self {
+        Self::SMALL
+    }
+}
 
 /// One ice block: its mesh around its own centre, where it goes and how it is turned.
 #[derive(Debug, Clone)]
@@ -32,7 +65,11 @@ pub struct Block {
 #[derive(Debug, Default)]
 pub struct Igloo {
     pub c: Vec3,
-    door: f32,
+    pub size: Size,
+    /// show the outline of where the block in hand goes
+    pub outline: bool,
+    /// which way the doorway faces, radians round y
+    pub door: f32,
     pub blocks: Vec<Block>,
     pub placed: usize,
     /// bumped whenever a block is seated
@@ -44,12 +81,6 @@ pub struct Igloo {
     going: bool,
     /// the block in hand, where it is now
     pub held: Option<(Vec3, Quat)>,
-}
-fn up(s: f32) -> f32 {
-    0.285 * (s / TAU + 0.42)
-}
-fn low(s: f32) -> f32 {
-    if s < TAU { 0.0 } else { up(s - TAU) }
 }
 /// A slightly pointed profile, close to a hanging chain turned over.
 fn at(th: f32, e: f32, r: f32) -> Vec3 {
@@ -147,23 +178,40 @@ impl Igloo {
     /// Plan an igloo at (x, z) with its door facing `door` (radians round y), and clear its floor:
     /// what is dug out is heaped round the outside.
     pub fn new(s: &mut impl Ground, x: f32, z: f32, door: f32) -> Igloo {
-        let y0 = s.footing(x, z, RO) + 0.06;
+        Self::sized(s, x, z, door, Size::SMALL)
+    }
+    /// The same in another size.
+    pub fn sized(s: &mut impl Ground, x: f32, z: f32, door: f32, size: Size) -> Igloo {
+        let y0 = s.footing(x, z, size.outer) + 0.06;
         let mut g = Igloo {
             c: Vec3::new(x, y0, z),
+            outline: true,
             door,
+            size,
             ..Default::default()
         };
         g.plan();
         let y = g.c.y;
         let mut kg = 0.0;
         for _ in 0..6 {
-            kg += s.carve(x, y + 0.16, z, 1.64, 0.22, 1.64, 0.0, 0.08);
+            kg += s.carve(x, y + 0.16, z, size.outer + 0.14, 0.22, size.outer + 0.14, 0.0, 0.08);
+        }
+        // A path to a door that people walk through, and no heap on it.
+        let clear = if size == Size::SMALL { 0.0 } else { 0.55 };
+        if clear > 0.0 {
+            for i in 0..6 {
+                let r = size.outer + 0.35 * i as f32;
+                for _ in 0..3 {
+                    kg += s.carve(x + door.sin() * r, y + 0.16 + 0.03 * i as f32, z + door.cos() * r, 0.75, 0.22, 0.75, 0.0, 0.08);
+                }
+            }
         }
         for i in 0..26 {
             let t = i as f32 / 26.0 * TAU;
+            let t = if clear > 0.0 { door + clear + t * (1.0 - 2.0 * clear / TAU) } else { t };
             s.spill(
-                x + t.sin() * 1.95,
-                z + t.cos() * 1.95,
+                x + t.sin() * (size.outer + 0.45),
+                z + t.cos() * (size.outer + 0.45),
                 kg / 26.0,
                 0.16,
                 0.16,
@@ -173,13 +221,15 @@ impl Igloo {
         g
     }
     fn plan(&mut self) {
-        let (p, half, hd, end) = (0.285, 0.30, 0.62, 1.22);
+        let z = self.size;
+        let (p, half, hd, end) = (z.pitch, z.half, z.high, z.end);
+        let (low, up) = (|s: f32| z.low(s), |s: f32| z.up(s));
         let mut s = half;
         let mut list = vec![];
         let mut n = 0;
-        while low(s) < end && n < 80 {
+        while low(s) < end && n < 160 {
             let c = (low(s) + p * 0.5).cos();
-            let l = (0.86 / (RO * c.max(0.16))).max(0.42);
+            let l = (0.86 / (z.outer * c.max(0.16))).max(0.42);
             let mut e = s + l;
             let turn = (s / TAU).floor();
             let (ds, de) = ((turn + 1.0) * TAU - half, (turn + 1.0) * TAU + half);
@@ -206,20 +256,21 @@ impl Igloo {
         let last = s;
         let door = self.door;
         for (s0, s1) in list {
-            self.blocks.push(Self::block(door, s0, s1));
+            self.blocks.push(Self::block(z, door, s0, s1));
         }
-        self.blocks.push(Self::key(door, last));
+        self.blocks.push(Self::key(z, door, last));
         self.tunnel(half);
     }
-    fn block(door: f32, s0: f32, s1: f32) -> Block {
-        let lo = |q: f32| low(q + 1e-6);
-        let rm = (RI + RO) * 0.5;
+    fn block(size: Size, door: f32, s0: f32, s1: f32) -> Block {
+        let up = move |s: f32| size.up(s);
+        let lo = move |q: f32| size.low(q + 1e-6);
+        let rm = size.mid();
         let f = move |u: f32, v: f32, w: f32| {
             let s = lerp(s0 + 1e-5, s1 - 1e-5, (u + 1.0) * 0.5);
             let e = lerp(lo(s), up(s), (v + 1.0) * 0.5);
             let t = door + s;
             let out = if w > 0.999 { dent(t, e * 9.0) } else { 1.0 };
-            let r = lerp(RI, RO, (w + 1.0) * 0.5) * if w > 0.0 { lerp(1.0, out, w) } else { 1.0 };
+            let r = lerp(size.inner, size.outer, (w + 1.0) * 0.5) * if w > 0.0 { lerp(1.0, out, w) } else { 1.0 };
             at(t, e, r)
         };
         let mid = (s0 + s1) * 0.5;
@@ -232,8 +283,8 @@ impl Igloo {
         finish(sh, f(0.0, 0.0, 0.0), x, z, hx)
     }
     /// The keystone: a disc whose rim follows the last turn of the spiral.
-    fn key(door: f32, last: f32) -> Block {
-        let lo = move |t: f32| up(last - TAU + (t - last).rem_euclid(TAU));
+    fn key(size: Size, door: f32, last: f32) -> Block {
+        let lo = move |t: f32| size.up(last - TAU + (t - last).rem_euclid(TAU));
         let f = move |u: f32, v: f32, w: f32| {
             let l = u.abs().max(v.abs());
             let t = u.atan2(v);
@@ -242,7 +293,7 @@ impl Igloo {
                 lo(t.rem_euclid(TAU) + (last / TAU).floor() * TAU),
                 l,
             );
-            at(door + t, e, lerp(RI, RO, (w + 1.0) * 0.5))
+            at(door + t, e, lerp(size.inner, size.outer, (w + 1.0) * 0.5))
         };
         let sh = shell(&f, [0.30, 0.30, 0.10], [18, 18, 4]);
         finish(
@@ -255,7 +306,8 @@ impl Igloo {
     }
     /// Two rings of arch stones round the doorway, the entrance tunnel.
     fn tunnel(&mut self, half: f32) {
-        let w = half.sin() * RO + 0.02;
+        let ro = self.size.outer;
+        let w = half.sin() * ro + 0.02;
         let d = self.door;
         let fw = Vec3::new(d.sin(), 0.0, d.cos());
         let rt = Vec3::new(fw.z, 0.0, -fw.x);
@@ -268,7 +320,7 @@ impl Igloo {
                     k >> 1
                 };
                 let (a0, a1) = (PI * n as f32 / nn as f32, PI * (n + 1) as f32 / nn as f32);
-                let z0 = RO - 0.075 + c as f32 * 0.36;
+                let z0 = ro - 0.075 + c as f32 * 0.36;
                 let z1 = z0 + 0.36;
                 let f = move |u: f32, v: f32, q: f32| {
                     let a = lerp(a0 + 1e-5, a1 - 1e-5, (u + 1.0) * 0.5);
@@ -294,8 +346,8 @@ impl Igloo {
         let d = q - Vec2::new(self.c.x, self.c.z);
         let l = d.length();
         let a = (d.x.atan2(d.y) - self.door + PI).rem_euclid(TAU) - PI;
-        let (lo, hi) = (RI - r, RO + r);
-        if l < 1e-4 || l <= lo || l >= hi || a.abs() < 0.30 {
+        let (lo, hi) = (self.size.inner - r, self.size.outer + r);
+        if l < 1e-4 || l <= lo || l >= hi || a.abs() < self.size.half {
             return Vec2::ZERO;
         }
         let n = d / l;
@@ -348,12 +400,36 @@ impl Igloo {
     pub fn held_mesh(&self) -> Option<&Mesh> {
         self.held.and(self.blocks.get(self.placed)).map(|b| &b.mesh)
     }
+    /// How far the skin of the next block, turned so, is from its middle that way, seen from outside; `None` where
+    /// it does not reach the line.
+    pub fn end(&self, turn: Quat, dir: Vec3) -> Option<f32> {
+        let b = self.blocks.get(self.placed)?;
+        let d = turn.inverse() * dir;
+        let at = |i: &u32| {
+            let v = &b.mesh.v[*i as usize * 8..];
+            Vec3::new(v[0], v[1], v[2])
+        };
+        b.mesh.i.chunks_exact(3).filter_map(|t| {
+            let (a, e, f) = (at(&t[0]), at(&t[1]) - at(&t[0]), at(&t[2]) - at(&t[0]));
+            let h = d.cross(f);
+            let det = e.dot(h);
+            if det.abs() < 1e-12 {
+                return None;
+            }
+            let (u, k) = (-a.dot(h) / det, (-a).cross(e));
+            let v = d.dot(k) / det;
+            let far = f.dot(k) / det;
+            (u >= -1e-4 && v >= -1e-4 && u + v <= 1.0002 && far > 0.02).then_some(far)
+        }).reduce(f32::max)
+    }
     /// The block in hand and the outline of where it goes, in the world.
     pub fn moving_mesh(&self) -> Mesh {
         let mut m = Mesh::default();
         if let (Some((p, q)), Some(b)) = (self.held, self.blocks.get(self.placed)) {
             put(&mut m, b, p, q, 0.0);
-            put(&mut m, b, self.c + b.c, b.q, 2.0);
+            if self.outline {
+                put(&mut m, b, self.c + b.c, b.q, 2.0);
+            }
         }
         m
     }
@@ -396,6 +472,23 @@ impl Igloo {
             )
         };
         Some(([hand(1.0), hand(-1.0)], seated))
+    }
+    /// The next block, as long as there is one: about its place from [`Igloo::c`], how it is turned
+    /// there and half its size along its own axes.
+    pub fn next(&self) -> Option<(&Block, Vec3)> {
+        self.blocks.get(self.placed).map(|b| (b, half(b)))
+    }
+    /// Whether the next block belongs to the tunnel before the doorway.
+    pub fn outside(&self) -> bool {
+        self.placed + 10 >= self.blocks.len()
+    }
+    /// Somebody's own hands set the next block down where it belongs.
+    pub fn seat(&mut self) {
+        if !self.done() {
+            self.placed += 1;
+            self.changes = self.changes.wrapping_add(1);
+        }
+        self.drop_held();
     }
     /// The block in hand is let go of (the igloo is put aside for now).
     pub fn drop_held(&mut self) {

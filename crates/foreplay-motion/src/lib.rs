@@ -60,6 +60,7 @@
 //! * [`hoops`]: basketball with a real [`ball`].
 //! * [`soccer`], [`footbag`] (hacky sack) and [`hockey`] on [`ice`]: footsteps
 //!   and blades planned so that a foot or a stick meets the ball on its way.
+//!   A [`goalie`] guards the net, and [`hockey::Match`] has two whole teams.
 //! * [`comfort`]: which poses are easy and which hurt, per joint, as data for
 //!   any skeleton; the rest of the body helps a hand or foot pulled too far.
 //! * [`instinct`]: a small network that fills in the body between hands, feet
@@ -106,6 +107,7 @@ pub mod face_jepa;
 pub mod fall;
 pub mod footbag;
 pub mod grow;
+pub mod goalie;
 pub mod hockey;
 pub mod hoops;
 pub mod ik;
@@ -134,6 +136,7 @@ pub mod runout;
 pub mod runtime;
 pub mod skeleton;
 pub mod ski;
+pub mod snowball;
 pub mod tumble;
 pub mod soccer;
 pub mod speech;
@@ -141,6 +144,7 @@ mod strides;
 pub mod surf;
 pub mod swim;
 pub mod using;
+pub mod wade;
 
 pub use bevy_math::{Quat, Vec3};
 pub use face_dynamics::{FaceMicroLife, MicroExpressionKind, SpeechVisemeDriver};

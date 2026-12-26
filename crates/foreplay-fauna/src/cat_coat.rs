@@ -224,14 +224,15 @@ impl Skin {
         // In steps of which 37 are from the middle to the eye.
         let k = f.iris[0] / 37.0;
         let m = m / k;
-        let tawny = vec3(0.405, 0.262, 0.146).lerp(vec3(0.395, 0.272, 0.162), self.tint);
+        // As grey as the face, which comes from a mountain lion of the south.
+        let tawny = vec3(0.352, 0.246, 0.156).lerp(vec3(0.332, 0.248, 0.170), self.tint);
         let pale = vec3(0.50, 0.385, 0.265);
         let mut c = tawny * (1.0 + 0.5 * p.mottle);
         let mut hair = 0.017;
         let y = p.q.y + p.w * 0.012;
         // The head's short grey coat goes over into the neck's by degrees.
         let crest = 0.0045 + 0.009 * smooth(-85.0, -230.0, m.y);
-        let ash = 0.80 * smooth(-640.0, -230.0, m.y + 50.0 * p.w);
+        let ash = 0.80 * smooth(-700.0, -230.0, m.y + 60.0 * p.w) * smooth(0.36, 0.62, p.q.z + 0.05 * p.w);
         if in_tail(p.on) {
             let tip = smooth(-0.86, -0.94, p.q.z - 0.6 * (p.q.y - 0.10) + p.w * 0.02);
             blend(&mut c, tawny * 0.62, smooth(0.0, 0.8, p.top) * 0.6);
@@ -267,7 +268,7 @@ impl Skin {
             } else {
                 // The neck's coat runs on over the breast and the withers.
                 let on = smooth(0.40, 0.50, p.q.z + 0.03 * p.w);
-                blend(&mut c, vec3(0.318, 0.236, 0.162), ash * on);
+                blend(&mut c, vec3(0.318, 0.236, 0.162), ash);
                 hair += (crest - hair) * on;
                 blend(&mut c, WHITE, low * 0.85);
                 hair += 0.012 * low;
@@ -300,7 +301,7 @@ impl Skin {
     pub(crate) fn mane_dark(&self, m: Vec3) -> f32 {
         let streak = noise(vec3(m.x / 16.0, m.y / 46.0, m.z / 46.0), self.seed + 9)
             + 0.7 * noise(vec3(m.x / 8.0, m.y / 22.0, m.z / 22.0), self.seed + 10);
-        smooth(-170.0, -430.0, m.y + 0.42 * m.z.min(0.0) + 62.0 * streak)
+        smooth(-205.0, -455.0, m.y + 0.42 * m.z.min(0.0) + 62.0 * streak)
     }
 
     /// From gold round the face over russet to nearly black.
@@ -350,7 +351,7 @@ impl Skin {
             let tuft = smooth(0.040, 0.012, vec3(0.75 * (q.x.abs() - 0.080), q.y - 0.378, q.z - 0.180).length() + 0.010 * p.w);
             blend(&mut c, BLACK * 2.0, tuft * 0.85);
             hair += 0.022 * tuft;
-            hair += (0.055 + 0.030 * far) * mane;
+            hair += (0.070 + 0.030 * far) * mane;
         }
         Spot {
             colour: c,
@@ -649,6 +650,9 @@ impl Skin {
                 },
             )
         };
+        // Where it grows out of the head long hair covers it all round.
+        let root = smooth(0.40, 0.10, up);
+        let hair = if matches!(who, Cat::House | Cat::Lynx) { hair } else { hair.max(if inside { 0.046 } else { 0.016 } * root) };
         // Short tufts on a bobcat's.
         let hair = if who == Cat::Bobcat {
             hair + 0.050 * smooth(0.92, 0.98, up)

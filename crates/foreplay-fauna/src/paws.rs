@@ -512,6 +512,8 @@ impl Plan {
         const SHORT: [[f32; 4]; 2] = [[7.0, 0.0, 2.0, 9.0], [5.8, 0.0, 1.6, 7.6]];
         let (b, mm, k) = (self.bones[self.legs[leg].foot], self.paw_mm(leg), usize::from(leg >= 2));
         let side = b.head.x.signum();
+        // A lynx spreads its toes on the snow; the others carry them closed.
+        let spread = if matches!(self.skin.wild, Some(Wild::Cat(crate::cat_coat::Cat::Lynx))) { 0.34 } else { 0.20 };
         (0..4)
             .map(|i| {
                 let out = [-1.0, -0.34, 0.34, 1.0][i];
@@ -522,8 +524,8 @@ impl Plan {
                 // comes down to the ground; under the weight the toes lie flat.
                 let dip = ((0.93 * r + 0.50 * long - knuckle.y) / first).clamp(-0.92, 0.30);
                 let level = (1.0 - dip * dip).sqrt();
-                let mid = knuckle + vec3(side * out * 0.34 * level, dip, 0.94 * level) * first;
-                let way = vec3(side * out * 0.34, 0.0, 0.94);
+                let mid = knuckle + vec3(side * out * spread * level, dip, 0.94 * level) * first;
+                let way = vec3(side * out * spread, 0.0, 0.94);
                 let drop = (mid.y - 0.93 * r).clamp(0.3 * long, 0.92 * long);
                 ([knuckle, mid, mid - Vec3::Y * drop + way.normalize() * (long * long - drop * drop).sqrt()], r)
             })
@@ -540,7 +542,21 @@ impl Plan {
         };
         let knuckle = b.head;
         // From the long bones over the knuckles, with the skin between the toes.
-        put(knuckle - vec3(0.0, 2.0, 6.0) * mm, knuckle + vec3(0.0, -5.0, 17.0) * mm, 12.0, 8.0, 1.75, 6.0);
+        put(knuckle - vec3(0.0, 2.0, 6.0) * mm, knuckle + vec3(0.0, -6.5, 22.0) * mm, 12.0, 8.2, 1.95, 7.0);
+        // The four long bones fan out towards the toes, so that the leg widens
+        // into the paw.
+        let cannon = self.legs[leg].cannon;
+        let top = self.bones[cannon].head;
+        let from = top.lerp(knuckle, if leg < 2 { 0.20 } else { 0.52 });
+        for (a, b, ra, rb, wide) in [
+            (from, from.lerp(knuckle, 0.55), 8.5, 10.5, 1.55),
+            (from.lerp(knuckle, 0.55), knuckle, 10.5, 12.5, 1.95),
+        ] {
+            self.flesh.push(Flesh { bone: cannon, a, b, ra: ra * mm, rb: rb * mm, wide, soft: 9.0 * mm, flush: false });
+        }
+        let mut put = |a: Vec3, b: Vec3, ra: f32, rb: f32, wide: f32, soft: f32| {
+            self.flesh.push(Flesh { bone: foot, a, b, ra: ra * mm, rb: rb * mm, wide, soft: soft * mm, flush: false });
+        };
         // The pad in three lobes.
         for x in [-9.0, 0.0, 9.0f32] {
             let at = vec3(knuckle.x + x * mm, 8.5 * mm, knuckle.z + (1.0 - 0.45 * x.abs()) * mm);
@@ -662,10 +678,14 @@ impl Plan {
                     root + ahead * long * (1.35 * t).sin() * 0.95
                         - Vec3::Y * low.min(long * 0.8) * t.powf(1.8)
                 };
-                let id = self.legs[leg].foot;
-                Self::spike(body, id, (0.30 * r).max(0.10 * long), fine, 0.40, at, |t| {
+                let first = body.vertices.len();
+                Self::spike(body, self.legs[leg].foot, (0.30 * r).max(0.10 * long), fine, 0.40, at, |t| {
                     self.skin.claw().lerp(self.skin.claw() * 2.6, t * t)
                 });
+                let goes = self.claw_goes(leg, tip);
+                for v in &mut body.vertices[first..] {
+                    (v.bones, v.weights) = goes;
+                }
             }
         }
         let (root, long) = self.whiskers;

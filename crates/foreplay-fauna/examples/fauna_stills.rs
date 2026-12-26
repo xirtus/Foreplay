@@ -1,6 +1,6 @@
 //! Look at an animal without a graphics card.
 //!
-//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie|rise [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|clay|muscles|bones|organs]`
+//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie|rise [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|clay|muscles|bones|organs|game40000]`
 //! `clay` is bare and grey: a coat hides what is wrong with a shape.
 
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -959,13 +959,18 @@ fn main() {
             (v.colour, v.hair, v.rough) = (Vec3::splat(0.42), 0.0, 0.8);
         }
     }
+    // `game40000`: with that many locks, as a game draws it.
+    if let Some(locks) = depth.strip_prefix("game") {
+        body = body.furred(locks.parse().unwrap_or(40_000));
+        body.vertices.iter_mut().for_each(|v| v.hair = 0.0);
+    }
     println!(
         "{}: {} vertices, {} triangles",
         plan.name,
         body.vertices.len(),
         body.indices.len() / 3
     );
-    let bones = !matches!(depth.as_str(), "skin" | "clay");
+    let bones = !matches!(depth.as_str(), "skin" | "clay") && !depth.starts_with("game");
     let bones = bones.then(|| {
         plan.skeleton(
             if get(4, "side") == "head" {

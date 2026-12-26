@@ -35,6 +35,8 @@ pub struct Worn {
     button: Option<(f32, [f32; 2])>,
     /// Its ends are held to the body: see [`Dressed::strap`].
     strapped: bool,
+    /// Only at the wrists.
+    cuffs: bool,
 }
 
 /// A person's clothes.
@@ -103,6 +105,46 @@ impl Dressed {
         self.body.from.clone_from(&self.body.to);
     }
 
+    /// Hooks the hems of both trouser legs of garment `n` to the boots, as snow
+    /// trousers are, so that they do not ride up when a knee goes high. Do this
+    /// while the wearer still stands.
+    pub fn hook_legs(&mut self, n: usize) {
+        let w = &self.worn[n];
+        let mut leg: Vec<usize> = (0..w.sewn.at.len()).collect();
+        let at = &self.cloth.at[w.point..w.point + leg.len()];
+        let least = at.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        // The two legs by what hangs together, for one hem may hang over the middle.
+        let low = |i: u32| at[i as usize].y < least + 0.12;
+        loop {
+            let mut same = true;
+            for t in &w.sewn.tris {
+                let ids = t.iter().filter(|i| low(**i));
+                let first = ids.clone().map(|i| leg[*i as usize]).min().unwrap_or(0);
+                for i in ids {
+                    same &= leg[*i as usize] == first;
+                    leg[*i as usize] = first;
+                }
+            }
+            if same {
+                break;
+            }
+        }
+        let mut legs: std::collections::BTreeMap<usize, Vec<u32>> = Default::default();
+        (0..leg.len() as u32).filter(|i| low(*i)).for_each(|i| legs.entry(leg[i as usize]).or_default().push(i));
+        let point = w.point as u32;
+        let hems: Vec<(f32, Vec<u32>)> = legs
+            .into_values()
+            .map(|all| {
+                let side = all.iter().map(|i| at[*i as usize].x).sum::<f32>().signum();
+                let low = all.iter().map(|i| at[*i as usize].y).fold(f32::MAX, f32::min);
+                (side, all.into_iter().filter(|i| at[*i as usize].y < low + 0.025).map(|i| i + point).collect())
+            })
+            .collect();
+        for (side, hem) in hems {
+            self.cloth.hook(hem.into_iter(), &self.body, |p| p.x * side > 0.0);
+        }
+    }
+
     fn with_shoes(&self, mut skin: Vec<Vec3>) -> Vec<Vec3> {
         if !self.shoes.is_empty() {
             let out = foreplay_drape::trim::normals(&skin, &self.body.tris);
@@ -155,9 +197,14 @@ impl Dressed {
             for k in 1..=5 {
                 self.cloth.undo(&gathered);
                 let less = k as f32 / 5.0;
-                gathered = self.cloth.gather(0..self.cloth.tris.len(), |p| {
-                    if tuck { Vec2::new(1.0 - 0.42 * less * ((waist + 0.05 - p.y) / 0.05).clamp(0.0, 1.0), 1.0) } else { Vec2::splat(1.0 - 0.17 * less) }
-                });
+                gathered = Vec::new();
+                for w in &self.worn {
+                    // Socks or trousers under short pants are close already: gathered, a leg would go through them.
+                    let legs = matches!(w.cut, Cut::Trousers | Cut::Made(Top::Waist { .. }));
+                    gathered.extend(self.cloth.gather(w.triangle..w.triangle + w.sewn.tris.len(), |p| {
+                        if tuck && legs { Vec2::new(1.0 - 0.06 * less, 1.0) } else if tuck { Vec2::new(1.0 - 0.42 * less * ((waist + 0.05 - p.y) / 0.05).clamp(0.0, 1.0), 1.0) } else { Vec2::splat(1.0 - 0.17 * less) }
+                    }));
+                }
                 for _ in 0..4 {
                     self.cloth.step(&self.body, 1.0 / 60.0);
                     if !see(self) {
@@ -201,7 +248,7 @@ impl Dressed {
     fn add(&mut self, cut: Cut, sewn: Sewn, fabric: &Fabric) {
         let triangle = self.cloth.tris.len();
         let point = self.cloth.wear(&sewn, fabric);
-        self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric, button: None, strapped: false });
+        self.worn.push(Worn { cut, sewn, point, triangle, fabric: *fabric, button: None, strapped: false, cuffs: false });
     }
 
     /// Puts on one more garment over the others and lets it settle. Do this
@@ -268,11 +315,17 @@ impl Dressed {
         self.body.to = new;
     }
 
-    /// Clothes for the snow stay where they are: a jacket is snapped to the trousers inside and strapped at the
-    /// wrists, trousers hold on to the boots.
+    /// Clothes for the snow stay where they are: a jacket is snapped to the trousers inside, strapped at the
+    /// wrists and closed round the neck, trousers hold on to the boots.
     pub fn strap(&mut self, which: usize) {
         self.worn[which].strapped = true;
         self.hold(which);
+    }
+
+    /// Only the cuffs are strapped, and the hem hangs free: for somebody on foot, who bends right over.
+    pub fn strap_cuffs(&mut self, which: usize) {
+        self.worn[which].cuffs = true;
+        self.strap(which);
     }
 
     /// Trousers hang on their waistband, dungarees on their straps.
@@ -305,8 +358,11 @@ impl Dressed {
         if w.strapped {
             let legs = matches!(w.cut, Cut::Trousers | Cut::Made(Top::Waist { .. } | Top::Bib { .. }));
             let low = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MAX, f32::min);
-            let ends = |p: Vec2, open: f32| open < 0.02 && if legs { p.y < low + 0.06 } else { p.y < waist || p.x.abs() > 0.5 };
-            let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).flat_map(|(t, q)| (0..3).filter(|k| ends(q[*k], w.sewn.edge[t[*k] as usize][0])).map(|k| t[k] + w.point as u32)).collect();
+            let ends = |p: Vec2, open: f32| open < 0.02 && if legs { p.y < low + 0.06 } else { p.y >= waist || !w.cuffs };
+            // Sleeves for sport are shaped at the elbow: behind it the cloth stays with the joint, however sharply it folds.
+            let elbow = self.measures.joints[1];
+            let bends = |p: Vec2, back: bool| !legs && back && Vec2::new(p.x.abs(), p.y).distance(Vec2::new(elbow.x.abs(), elbow.y)) < 0.045;
+            let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).zip(&w.sewn.back).flat_map(|((t, q), b)| (0..3).filter(|k| ends(q[*k], w.sewn.edge[t[*k] as usize][0]) || bends(q[*k], *b)).map(|k| t[k] + w.point as u32)).collect();
             band.sort_unstable();
             band.dedup();
             self.cloth.strap(band.into_iter(), &self.body);

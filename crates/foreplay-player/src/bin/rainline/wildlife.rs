@@ -84,15 +84,15 @@ const fn kind(
 const DEER: [f32; 3] = [12.0, 1.15, 8.0];
 const DOE: Kind = kind(Species::Deer, Plan::deer, 0.007, DEER, 0);
 const BUCK: Kind = kind(Species::Deer, Plan::buck, 0.007, DEER, 0);
-const BEAR: Kind = kind(Species::Bear, Plan::bear, 0.009, [7.0, 1.0, 6.5], 50_000);
-const WOLF: Kind = kind(Species::Wolf, Plan::wolf, 0.007, [15.0, 1.3, 9.5], 42_000);
+const BEAR: Kind = kind(Species::Bear, Plan::bear, 0.009, [7.0, 1.0, 6.5], 66_000);
+const WOLF: Kind = kind(Species::Wolf, Plan::wolf, 0.007, [15.0, 1.3, 9.5], 58_000);
 // The cats open their mouths.
 const LYNX: Kind = kind(
     Species::Lynx,
     |seed| Plan::lynx(seed).with_jaws(),
     0.007,
     [17.0, 0.79, 8.0],
-    36_000,
+    54_000,
 );
 const RACCOON: Kind = kind(
     Species::Raccoon,
@@ -138,22 +138,22 @@ const COYOTE: Kind = kind(
     Plan::coyote,
     0.005,
     [16.0, 1.2, 9.0],
-    38_000,
+    52_000,
 );
-const FOX: Kind = kind(Species::Fox, Plan::fox, 0.0042, [13.0, 0.95, 9.0], 34_000);
+const FOX: Kind = kind(Species::Fox, Plan::fox, 0.0042, [13.0, 0.95, 9.0], 46_000);
 const PUMA: Kind = kind(
     Species::Puma,
     |seed| Plan::puma(seed).with_jaws(),
     0.007,
     [18.0, 0.75, 7.0],
-    42_000,
+    56_000,
 );
 const BOBCAT: Kind = kind(
     Species::Bobcat,
     |seed| Plan::bobcat(seed).with_jaws(),
     0.005,
     [16.0, 0.79, 7.5],
-    34_000,
+    48_000,
 );
 
 /// Everybody who lives here, each with the seed of its body.
@@ -2408,6 +2408,17 @@ fn skinned(body: &Body, first: u32) -> Pelt {
             out
         })
         .collect();
+    // From near the shader draws the single hairs of a lock.
+    for range in &body.locks {
+        for i in range.clone() {
+            let (lock, corner) = ((i - range.start) / 7, ((i - range.start) % 7) as usize);
+            let own = (lock.wrapping_mul(0x9E37_79B9) >> 26) as f32;
+            vertices[i as usize].uv = [
+                10.0 + 2.0 * own + foreplay_fauna::fur::ALONG[corner],
+                2.0 + foreplay_fauna::fur::ACROSS[corner],
+            ];
+        }
+    }
     for eye in &body.eyes {
         let iris = Iris::of(eye);
         for &i in &body.indices[eye.indices.clone()] {
@@ -2422,6 +2433,13 @@ fn skinned(body: &Body, first: u32) -> Pelt {
     });
     let (skin, fur) = body.indices.split_at(bare);
     let (mut indices, thin) = whiskers(body, skin);
+    // The shader keeps these from getting thinner than a pixel.
+    for &i in &thin {
+        let v = &mut vertices[i as usize];
+        if v.surface == COAT && v.uv[0] < 2.0 && v.uv[1] >= 0.0 {
+            v.uv[0] += 3.0;
+        }
+    }
     let bare = indices.len() as u32;
     let locks = fur.len() / LOCK;
     // A step that shares no divisor with their number meets every one.

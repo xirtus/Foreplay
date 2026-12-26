@@ -129,6 +129,18 @@ pub struct Waterfall {
 /// (`harbor.rs` paves it; the terrain is levelled under it here).
 pub const QUAY_PROMENADE: f32 = 8.0;
 
+/// Height (m over the water) of a natural bank `d` metres from where the water's edge is planned:
+/// it comes out of the water as a slope 2 to 6 m wide, never the same twice, to a shoulder about
+/// 1 m high, and goes on from there with `slope`.
+fn bank_rise(p: Vec2, d: f32, slope: f32) -> f32 {
+    let wide = 3.8 + 3.4 * fbm(p * 0.045, 2, 8801).clamp(-0.6, 0.6);
+    let d = d.max(0.0) + 0.9 * fbm(p * 0.22, 2, 8802) * smoothstep(0.0, 1.5, d);
+    -0.12 + 1.1 * smoothstep(0.0, wide, d) + 0.10 * fbm(p * 0.6, 2, 8803) * smoothstep(0.3, 1.5, d) + (d - wide).max(0.0) * slope
+}
+
+/// No inland water near ([`Layout::over_water`]).
+pub const FAR_FROM_WATER: f32 = 50.0;
+
 /// Painted terrain masks, each 0..1.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Masks {
@@ -937,6 +949,33 @@ impl Layout {
 
     // ---------------------------------------------------------------- features
 
+    /// For each cell how far (m) its ground lies over the level of the lake, the pool or the river
+    /// beside it; [`FAR_FROM_WATER`] where there is none.
+    pub fn over_water(&self) -> Vec<f32> {
+        let (nx, nz) = (self.height.nx, self.height.nz);
+        // the nearest water's edge (m) and its level
+        let mut near = vec![(f32::MAX, 0.0f32); nx * nz];
+        let mut disc = |c: Vec3, half: Vec2, past: f32| {
+            let cell = |v: f32, ext: f32, n: usize| (((v + ext) / CELL).max(0.0) as usize).min(n - 1);
+            for j in cell(c.z - half.y - past, EXT_Z, nz)..=cell(c.z + half.y + past, EXT_Z, nz) {
+                for i in cell(c.x - half.x - past, EXT_X, nx)..=cell(c.x + half.x + past, EXT_X, nx) {
+                    let p = Vec2::new(-EXT_X + i as f32 * CELL - c.x, -EXT_Z + j as f32 * CELL - c.z);
+                    let d = ((p / half).length() - 1.0) * half.min_element();
+                    let e = &mut near[j * nx + i];
+                    if d < past && d < e.0 {
+                        *e = (d, c.y);
+                    }
+                }
+            }
+        };
+        for (q, w) in self.river.iter().zip(self.river_width.iter()) {
+            disc(*q, Vec2::splat(w * 0.5), 12.0);
+        }
+        disc(self.pool_center, Vec2::splat(self.pool_radius), 12.0);
+        disc(self.lake_center.with_y(LAKE_LEVEL), Vec2::new(98.0, 60.0), 12.0);
+        near.iter().zip(&self.height.data).map(|((d, level), h)| if *d < f32::MAX { h - level } else { FAR_FROM_WATER }).collect()
+    }
+
     fn carve_lake_falls_river(&mut self) {
         let lc = Vec2::new(self.lake_center.x, self.lake_center.z);
         // Lake bowl with a rim; irregular shore.
@@ -951,7 +990,9 @@ impl Layout {
                 bed.min(old)
             } else {
                 // shore: never let the rim fall below the lake level
-                lerp(old.max(rim.min(old.max(LAKE_LEVEL + 1.2))), old, smoothstep(1.0, 1.6, r))
+                let far = lerp(old.max(rim.min(old.max(LAKE_LEVEL + 1.2))), old, smoothstep(1.0, 1.6, r));
+                // it goes into the water as a beach, not as a step
+                far.min(LAKE_LEVEL + bank_rise(p, (r - 1.0) * 60.0, 0.6))
             }
         });
 
@@ -994,7 +1035,8 @@ impl Layout {
             if d < 1.0 {
                 bed.min(old)
             } else {
-                lerp(POOL_LEVEL + 0.8, old, smoothstep(1.0, 1.5, d)).min(old.max(POOL_LEVEL + 0.8))
+                let shore = POOL_LEVEL + bank_rise(p, (d - 1.0) * pr, 0.0).min(0.8);
+                lerp(shore, old, smoothstep(1.0, 1.5, d)).min(old.max(shore))
             }
         });
         // the pool must reach the cliff foot under the falls
@@ -1033,21 +1075,29 @@ impl Layout {
             widths.push(lerp(13.0, 24.0, t));
         }
         // carve: water 1.8 m deep at centre, banks sloping
+        let pool_end = pc.y + pr * 0.8;
         for (i, w) in river.iter().zip(widths.iter()) {
             let c = Vec2::new(i.x, i.z);
             let half = *w * 0.5;
             let lvl = i.y;
-            self.edit(c - Vec2::splat(half + 14.0), c + Vec2::splat(half + 14.0), |old, p| {
+            // the sides of its valley go up until they meet the land, wherever that is
+            let reach = half + 64.0;
+            self.edit(c - Vec2::splat(reach), c + Vec2::splat(reach), |old, p| {
                 let d = p.distance(c);
-                let bed = lvl - 1.8 * smoothstep(half, half * 0.2, d) - 0.2;
-                let bank = lvl + 0.6 + (d - half).max(0.0) * 0.35;
                 if d < half {
-                    old.min(bed)
-                } else if d < half + 14.0 {
-                    old.min(bank)
-                } else {
-                    old
+                    return old.min(lvl - 1.8 * smoothstep(half, half * 0.2, d) - 0.2);
                 }
+                if d > reach || old < lvl {
+                    return old;
+                }
+                let out = d - half;
+                // steeper from the foot of the side on, in spurs and hollows; the pool has its own shore
+                let side = (out - 10.0).max(0.0) * (0.30 + 0.35 * fbm(p * 0.03, 3, 8804).clamp(-0.6, 0.6)) + 1.2 * fbm(p * 0.09, 3, 8805) * smoothstep(8.0, 16.0, out);
+                let bank = lvl + bank_rise(p, out, 0.42) + side.max(0.0) + (pool_end - p.y).max(0.0) * 1.5;
+                // no edge where it meets the land above
+                let round = 3.0 * smoothstep(5.0, 12.0, out);
+                let near = if round > 0.0 { (1.0 - (old - bank).abs() / round).max(0.0) } else { 0.0 };
+                old.min(bank) - near * near * round * 0.25
             });
         }
         self.river = river;
@@ -1080,7 +1130,7 @@ impl Layout {
             self.edit(c - Vec2::splat(half + 6.0), c + Vec2::splat(half + 6.0), |old, p| {
                 let d = p.distance(c);
                 let bed = lvl - 1.8 * smoothstep(half, half * 0.2, d) - 0.2;
-                let bank = lvl + 0.6 + (d - half).max(0.0) * 0.6;
+                let bank = lvl + bank_rise(p, d - half, 0.6);
                 if d < half { old.min(bed) } else if d < half + 6.0 { old.min(bank.max(old.min(bank + 2.0))) } else { old }
             });
             self.paint(c - Vec2::splat(half + 4.0), c + Vec2::splat(half + 4.0), |_m, cl, p| {
@@ -1849,6 +1899,10 @@ impl Layout {
                 lerp(old, bed, k)
             });
         }
+        // and under the glass floor of the round hall
+        let hub = t.point(crate::sea_door::HUB_T);
+        let c = Vec2::new(hub.x, hub.z);
+        self.edit(c - Vec2::splat(18.0), c + Vec2::splat(18.0), |old, p| lerp(old, bed, 1.0 - smoothstep(8.0, 16.0, p.distance(c))));
         let domes = domes.into_iter().map(|d| Vec3::new(d.x, bed, d.z)).collect();
         self.tunnel.domes = domes;
     }
