@@ -417,6 +417,11 @@ impl Downhill {
         }
         let chest = g.rot[self.one.joints.trunk[3]];
         let near = |rate: f32| 1.0 - (-rate * dt).exp();
+        // As they go round, the poles are flung out behind the back and to the head; without that, and before the snow, they hang down.
+        let part = 0.08 / whole.max(0.1);
+        let [a, b] = [share - part, share + part].map(|x| x.clamp(0.0, 1.0));
+        let spin = trick.at(a, mirrored).turn.angle_between(trick.at(b, mirrored).turn) / ((b - a) * whole.max(0.1));
+        let spins = smooth(((spin - 1.5) / 2.5).clamp(0.0, 1.0)) * smooth(((left - 0.05) / 0.35).clamp(0.0, 1.0));
         for (i, side) in shape.sides.iter().enumerate() {
             let s = if i == 0 { 1.0 } else { -1.0 };
             let [_, arm, fore, wrist] = self.one.joints.arms[i];
@@ -440,7 +445,7 @@ impl Downhill {
             let faces = palm.faces.normalize();
             let fingers = Quat::from_axis_angle(faces, -SLANT * s) * palm.fingers.reject_from_normalized(faces).normalize_or(Vec3::X * s);
             let shaft = fingers.cross(faces) * s;
-            let hangs = (chest * Vec3::new(0.25 * s, -0.55, -0.60)).normalize();
+            let hangs = (chest * Vec3::new(0.25 * s, -0.55, -0.60).lerp(Vec3::new(0.40 * s, 0.35, -0.85), spins)).normalize();
             let seen = g.rot[fore].inverse() * hangs;
             let twist = f32::atan2(shaft.cross(seen).x, shaft.y * seen.y + shaft.z * seen.z).clamp(-1.0, 1.0);
             self.twists[i] += (twist - self.twists[i]) * near(9.0);
@@ -457,7 +462,7 @@ impl Downhill {
                 self.one.set(j, up * own, g);
             }
             // It has some play in the fist.
-            let down = (g.rot[wrist] * shaft + hangs * 0.4).normalize_or(hangs);
+            let down = (g.rot[wrist] * shaft + hangs).normalize_or(hangs);
             let top = g.pos[wrist] + g.rot[wrist] * (palm.at + faces * GRIP) - down * (0.06 * size);
             does.poles[i] = Pole { top, tip: top + down * self.pole(), set: false };
         }
