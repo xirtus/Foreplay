@@ -144,6 +144,8 @@ pub enum AnimalEye {
     ReefDark,
     /// Yellow gold: yellow tang, sergeant major, sea basses.
     ReefGold,
+    /// Balloonfish: a wide pupil with a green glitter, a thin gold rim.
+    Porcupine,
     /// Sardine, roosterfish, dorado: bright silver.
     Silverside,
     /// Anchovies: white silver, bluish grey at its edge.
@@ -297,6 +299,7 @@ impl AnimalEye {
             Self::BlueRockfish => 10.0,
             Self::ReefDark => 5.5,
             Self::ReefGold => 5.0,
+            Self::Porcupine => 9.0,
             Self::Silverside => 6.5,
             Self::Anchovy => 5.0,
             Self::Halibut => 9.0,
@@ -379,6 +382,7 @@ impl AnimalEye {
             | Self::BlueRockfish
             | Self::ReefDark
             | Self::ReefGold
+            | Self::Porcupine
             | Self::Silverside
             | Self::Anchovy
             | Self::Halibut
@@ -1283,6 +1287,22 @@ impl AnimalEye {
                     [0.045, 0.030, 0.028],
                 )
                 .foil([0.020, 0.014, 0.018], 0.30)
+            },
+            Self::Porcupine => Look {
+                dome: 1.35,
+                drop: [0.0, 0.06],
+                zone: 0.02,
+                white: Vec3::new(0.26, 0.22, 0.08),
+                milk: Vec3::new(0.020, 0.095, 0.080),
+                ..look(
+                    0.92,
+                    0.76,
+                    round,
+                    [0.50, 0.40, 0.09],
+                    [0.24, 0.19, 0.06],
+                    [0.62, 0.50, 0.14],
+                )
+                .foil([0.36, 0.40, 0.20], 0.40)
             },
             Self::ReefGold => Look {
                 dome: 1.35,
