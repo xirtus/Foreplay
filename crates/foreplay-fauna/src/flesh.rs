@@ -988,9 +988,9 @@ impl Plan {
         } else if bark {
             last * 42
         } else {
-            last.max(8) * if boss { 26 } else if self.skin.stock.is_some() && fine > 0.6 { 6 } else { 2 }
+            last.max(8) * if boss { if fine > 0.6 { 44 } else { 26 } } else if self.skin.stock.is_some() && fine > 0.6 { 6 } else { 2 }
         };
-        let round = if bark { 120.0 } else if boss { 110.0 } else if self.skin.stock.is_some() { 30.0 } else { 12.0 };
+        let round = if bark { 120.0 } else if boss { if fine > 0.6 { 260.0 } else { 110.0 } } else if self.skin.stock.is_some() { 30.0 } else { 12.0 };
         let at = |u: f32, v: f32| {
             let f = v * last as f32;
             let i = (f as usize).min(last - 1);
@@ -1104,17 +1104,18 @@ impl Plan {
         // Worn smooth on top of the head, rough where it narrows to the horn.
         let worn = smooth(0.17, 0.07, on.x.abs());
         let bark = 0.22 * noise(on * 24.0, self.seed + 55)
-            - (0.60 - 0.15 * worn) * furrow(on * vec3(42.0 - 27.0 * worn, 105.0, 105.0), 53)
-            - (0.35 - 0.10 * worn) * furrow(on * vec3(90.0 - 56.0 * worn, 230.0, 230.0), 54);
+            - (0.70 - 0.15 * worn) * furrow(on * vec3(24.0 - 12.0 * worn, 84.0, 84.0), 53)
+            - (0.22 - 0.06 * worn) * furrow(on * vec3(52.0 - 30.0 * worn, 190.0, 190.0), 54);
         let [root, middle, tip] = self.skin.horn();
+        let [from, to] = self.skin.horn_turns();
         let colour = root
-            .lerp(middle, smooth(0.0, 0.40, v))
+            .lerp(middle, smooth(from, to, v + 0.06 * ring * from))
             .lerp(tip, smooth(0.66, 0.90, v + 0.05 * ring));
         Vertex {
             pos: c + d * r * (1.0 + 0.045 * ring * old + (0.062 - 0.030 * worn) * bark * boss) * if v > 0.999 { 0.05 } else { 1.0 },
             normal: d.normalize_or(Vec3::Y),
             colour: colour * (1.0 + (0.20 * ring + 0.12 * fine) * (0.35 + 0.65 * old) + ((0.50 + 0.45 * worn) * bark + 0.18) * boss),
-            rough: 0.36 + 0.25 * old + 0.20 * boss,
+            rough: 0.36 + 0.25 * old * smooth(to + 0.1, from, v) + 0.08 * boss,
             hair: 0.0,
             grain: Vec3::Y,
             loose: 0.0,

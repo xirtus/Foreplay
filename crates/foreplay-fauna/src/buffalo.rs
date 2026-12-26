@@ -98,8 +98,8 @@ fn bison() -> Vec<Row> {
     let mut all = vec![
         // Deep in front, tucked up and narrow behind.
         (Mid(CHEST), [0.0, 1.020, 0.460], [0.0, 1.000, 0.120], 0.425, 0.410, 0.60, 0.04),
-        (Mid(LOIN), [0.0, 1.000, 0.120], [0.0, 0.985, -0.280], 0.410, 0.355, 0.74, 0.03),
-        (Mid(PELVIS), [0.0, 0.985, -0.280], [0.0, 1.020, -0.560], 0.355, 0.270, 0.74, 0.03),
+        (Mid(LOIN), [0.0, 1.000, 0.120], [0.0, 0.970, -0.280], 0.410, 0.370, 0.72, 0.03),
+        (Mid(PELVIS), [0.0, 0.970, -0.280], [0.0, 1.020, -0.560], 0.370, 0.270, 0.72, 0.03),
         (Mid(PELVIS), [0.0, 1.020, -0.560], [0.0, 1.090, -0.740], 0.270, 0.190, 0.74, 0.03),
         // The hump stands on tall spines, narrow, and the line of the back falls
         // from it to the tail.
@@ -193,6 +193,32 @@ pub(crate) fn ridges(wool: bool) -> Vec<Ridge> {
     ];
     let mut all = crate::cattle::ridges();
     all.retain(|(line, ..)| !wool || line[0][1] < 0.10 || line[0][0] < 0.5);
+    if !wool {
+        // A bull's rump is round where a dairy cow's has hollows.
+        for (line, high, _) in &mut all {
+            if line[0][1] < -0.45 && line[0][0] > 1.0 {
+                *high *= 0.4;
+            }
+        }
+        // Loose skin hangs in upright folds down the neck of an old bull.
+        for (i, low) in [1.02, 0.96, 0.93, 0.97, 1.03].into_iter().enumerate() {
+            let z = 0.660 + 0.062 * i as f32;
+            all.push((
+                vec![[1.335, z + 0.030], [1.180, z + 0.012], [low, z - 0.020]],
+                -17.0 - 3.0 * (i % 2) as f32,
+                0.012,
+            ));
+            all.push((
+                vec![
+                    [1.300, z + 0.058],
+                    [1.160, z + 0.040],
+                    [low + 0.04, z + 0.010],
+                ],
+                8.0,
+                0.018,
+            ));
+        }
+    }
     for (line, ..) in &mut all {
         for p in line {
             let i = to.windows(2).position(|w| p[0] <= w[1].0).unwrap_or(4);
@@ -433,7 +459,7 @@ impl Plan {
         ];
         sheet.locks = switch(seed, 0.850, -0.888);
         sheet.ear = [[112.0, -372.0, 70.0], [310.0, -288.0, -30.0]];
-        sheet.ear_cup = [0.40, 1.5];
+        sheet.ear_cup = [0.47, 1.5];
         // The nostrils sit low on it, at the corners.
         sheet.muzzle = BROAD;
         if let Muzzle::Mirror(comma) = &mut sheet.muzzle {
@@ -456,9 +482,11 @@ impl Plan {
             ([338.0, -418.0, 326.0], 8.0),
             ([284.0, -418.0, 352.0], 2.0),
         ];
-        sheet.eye = [46.0, -274.0, 124.0];
+        sheet.eye = [40.0, -272.0, 126.0];
+        // They look ahead more than a cow's, from inside the width of the horns.
+        sheet.gaze = [0.80, 0.0, 0.60];
         // Sunk under that brow.
-        sheet.deep = 0.78;
+        sheet.deep = 0.66;
         // Its mouth hangs less low than a bison's: it bows deeper to the grass.
         (sheet.graze, sheet.bow) = ([1.34, 0.40, -1.45], 0.95);
         sheet.mass = 760.0;

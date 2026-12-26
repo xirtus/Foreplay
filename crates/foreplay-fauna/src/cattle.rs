@@ -5,11 +5,11 @@
 
 use crate::paws::{On, Row, Skull};
 use crate::plan::{Lock, Plan, bone::*, dice};
-use crate::ridge::Ridge;
+use crate::ridge::{Pad, Ridge};
 use crate::stock::{Hoof, Muzzle, Sheet, gaits};
 use crate::stock_coat::{Breed, Coat, Kind};
 use On::{Fore, Hind, Mid, Side};
-use bevy_math::vec3;
+use bevy_math::{Vec3, vec3};
 use foreplay_eyes::AnimalEye;
 
 /// Millimetres: out, ahead of the front teeth, up from their line.
@@ -156,6 +156,41 @@ pub(crate) fn body(b: &Build) -> Vec<Row> {
         ] as [Row; 4]);
     }
     all
+}
+
+/// What swings on her when she walks: name, bones, whether it is on both sides,
+/// from where to where, half its height and thickness, how deep it is soft.
+/// The depths are estimates; the places are those of [`body`].
+#[rustfmt::skip]
+pub(crate) fn pads(milk: bool) -> Vec<Pad> {
+    let mut all = vec![
+        ("throat fold", [NAPE, NECK], false, [0.0, 1.190, 1.090], [0.0, 1.040, 0.970], [0.080, 0.024], 0.060),
+        ("dewlap", [NECK, CHEST], false, [0.0, 1.040, 0.950], [0.0, 0.840, 0.815], [0.100, 0.028], 0.080),
+        ("brisket", [CHEST, NECK], false, [0.0, 0.830, 0.810], [0.0, 0.690, 0.590], [0.100, 0.040], 0.080),
+        ("belly", [LOIN, CHEST], false, [0.0, 0.640, 0.180], [0.0, 0.640, -0.260], [0.080, 0.240], 0.045),
+        ("flank fold", [PELVIS, LOIN], true, [0.226, 0.950, -0.385], [0.212, 0.780, -0.400], [0.050, 0.018], 0.034),
+        ("thigh", [PELVIS, LOIN], true, [0.200, 1.080, -0.620], [0.205, 0.800, -0.600], [0.130, 0.060], 0.022),
+    ];
+    if milk {
+        all.extend([
+            ("fore udder", [PELVIS, LOIN], true, [0.066, 0.690, -0.240], [0.070, 0.640, -0.430], [0.100, 0.090], 0.110),
+            ("hind udder", [PELVIS, LOIN], true, [0.070, 0.640, -0.450], [0.062, 0.690, -0.640], [0.120, 0.090], 0.130),
+        ]);
+    }
+    all.into_iter()
+        .map(|(name, bones, both_sides, a, b, [high, thick], deep)| {
+            let (a, b) = (Vec3::from(a), Vec3::from(b));
+            Pad {
+                name,
+                bones,
+                both_sides,
+                centre: 0.5 * (a + b),
+                along: (b - a).normalize(),
+                half: vec3(0.5 * a.distance(b) + 0.03, high, thick),
+                deep,
+            }
+        })
+        .collect()
 }
 
 /// What shows through her skin: see [`crate::ridge`].

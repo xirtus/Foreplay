@@ -430,7 +430,7 @@ impl Beast {
                     pelt(&mut tris, (root, n, lie), (long, stand, hang), colour, fine, rng);
                     continue;
                 }
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || plan.name == "brown bear" { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull") { 0.6 } else if matches!(plan.name, "pig" | "buffalo") { 1.0 } else { 0.0 }), rng);
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || plan.name == "brown bear" { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }), rng);
             }
         }
         if farm && !savanna(plan.name) {

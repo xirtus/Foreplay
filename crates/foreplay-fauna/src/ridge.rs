@@ -32,20 +32,24 @@ pub struct Pad {
 }
 
 impl Plan {
-    /// The pads of fat under its skin. Only a sow has hers written down so far.
+    /// The pads of fat and the loose skin of the pig, the cow and the bull;
+    /// nobody else's are written down so far.
     pub fn soft_parts(&self) -> Vec<Pad> {
-        match self.name {
-            "pig" => crate::swine::pads()
-                .into_iter()
-                .map(|p| Pad {
-                    centre: p.centre * self.skin.size,
-                    half: p.half * self.skin.size,
-                    deep: p.deep * self.skin.size,
-                    ..p
-                })
-                .collect(),
+        let all = match self.name {
+            "pig" => crate::swine::pads(),
+            "cow" => crate::cattle::pads(true),
+            "bull" => crate::cattle::pads(false),
             _ => Vec::new(),
-        }
+        };
+        let size = self.skin.size;
+        all.into_iter()
+            .map(|p| Pad {
+                centre: p.centre * size,
+                half: p.half * size,
+                deep: p.deep * size,
+                ..p
+            })
+            .collect()
     }
 }
 
@@ -56,7 +60,7 @@ pub(crate) fn lift(plan: &Plan, skin: &[Vertex]) -> Option<Vec<f32>> {
         "pig" => (crate::swine::ridges(false), 1.2),
         "boar" => (crate::swine::ridges(true), 1.0),
         "buffalo" => (crate::buffalo::ridges(false), 0.62),
-        "bison" => (crate::buffalo::ridges(true), 0.50),
+        "bison" => (crate::buffalo::ridges(true), 0.95),
         _ => return None,
     };
     Some(crate::flesh::each(skin.len(), |i| {
@@ -100,4 +104,33 @@ fn shape((line, _, wide): &Ridge, p: Vec2) -> f32 {
 
 fn gap(w: &[[f32; 2]]) -> Vec2 {
     Vec2::from_array(w[1]) - Vec2::from_array(w[0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn soft_parts_lie_in_the_flesh() {
+        use crate::stock_coat::Breed;
+        for plan in [
+            Plan::pig(3),
+            Plan::cow(3),
+            Plan::bull(3, Breed::Holstein),
+        ] {
+            let all = plan.soft_parts();
+            assert!(all.len() >= 6, "{}", plan.name);
+            for p in all {
+                let out = plan.outside(p.centre);
+                assert!(
+                    out < 0.02 && p.deep > 0.0 && p.half.min_element() > 0.0,
+                    "{}: the middle of the {} is {out} m outside",
+                    plan.name,
+                    p.name
+                );
+                assert_eq!(p.both_sides, p.centre.x > 0.0, "{} {}", plan.name, p.name);
+                assert!((p.along.length() - 1.0).abs() < 1e-3);
+            }
+        }
+    }
 }
