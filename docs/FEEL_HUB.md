@@ -56,7 +56,7 @@ Values are stored per target. Dial `combat.hit_stop_ms` for target `player` is t
 feel key `player.combat.hit_stop_ms`; for target `npc` it is `npc.combat.hit_stop_ms`. Tag an
 entity with `FeelTarget("npc".into())` and call `sync_feel_profiles(world, scene)` each tick;
 the entity gets an `ActiveFeelProfile` with every value resolved and clamped. So the player
-can feel like Sekiro while an NPC fights like a heavyweight.
+can feel like a quick duellist while an NPC fights like a heavyweight.
 
 ## 3. Presets and where the numbers come from
 
@@ -64,16 +64,16 @@ Each preset value is tagged **documented** (the game's own published source), **
 (community frame data, converted at 30 fps = 33.3 ms/frame unless noted) or **estimated** (a
 feel approximation for the style, not a measured number). Only numbers and descriptions are
 used; no code or assets from these games are included. Applying a preset changes only the
-dials it lists, so presets stack (for example Precision Platformer movement + Sekiro Duel
+dials it lists, so presets stack (for example Precision Platformer movement + Parry Duel
 combat).
 
 | Preset | Calibrated against | Sourced values |
 | :--- | :--- | :--- |
-| Snappy Souls | Elden Ring, light/medium load | dodge i-frames 467 ms (14 frames @30 fps, eldenring.wiki.gg I-Frame) |
-| Classic Souls (mid roll) | Dark Souls (2011) | i-frames 367 ms (11 frames), mid roll 1067 ms total (31–33 frames), darksouls.fandom.com Rolling |
+| Snappy Action | Elden Ring, light/medium load | dodge i-frames 467 ms (14 frames @30 fps, eldenring.wiki.gg I-Frame) |
+| Committed Roll | Dark Souls (2011) | i-frames 367 ms (11 frames), mid roll 1067 ms total (31–33 frames), darksouls.fandom.com Rolling |
 | Heavyweight | Dark Souls fat roll + Monster Hunter World | fat roll 1567 ms total (46–48 frames); hit-stop 200 ms (MH World Switch Axe overhead ~0.2 s, GamesRadar's Wilds beta hitstop analysis) |
 | Hack and Slash | character-action genre | all estimated |
-| Sekiro Duel | Sekiro: Shadows Die Twice | parry window 200 ms (12 frames / 0.2 s default deflect window, Sekiro Fextralife wiki) |
+| Parry Duel | Sekiro: Shadows Die Twice | parry window 200 ms (12 frames / 0.2 s default deflect window, Sekiro Fextralife wiki) |
 | Cinematic Close | cinematic over-the-shoulder style | all estimated |
 | Flowing (no hit-stop) | Monster Hunter Wilds beta | hit-stop 0 ms (same GamesRadar analysis) |
 | Precision Platformer | Celeste | run 90 px/s, accel 1000 px/s², air mult 0.65, gravity 900 px/s², jump 105 px/s, coyote 0.1 s, dash 0.15 s at 240 px/s — from `NoelFB/Celeste` `Player.cs` (MIT), converted at 8 px = 1 m |

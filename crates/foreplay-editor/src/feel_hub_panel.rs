@@ -183,7 +183,6 @@ fn show_presets(app: &mut ForeplayEditorApp, ui: &mut Ui, target: &str) {
         ui.group(|ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(preset.name).strong().color(COLOR_ACCENT_BLUE));
-                ui.label(RichText::new(preset.reference).small().color(COLOR_TEXT_MUTED));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(format!("Apply to {target}")).clicked() {
                         chosen = Some(preset);
@@ -201,7 +200,7 @@ fn show_presets(app: &mut ForeplayEditorApp, ui: &mut Ui, target: &str) {
             );
             ui.label(RichText::new(text).small().color(COLOR_TEXT_MUTED)).on_hover_ui(|ui| {
                 for v in preset.values {
-                    ui.label(format!("{} = {} ({}: {})", v.dial, v.value, v.confidence.label(), v.source));
+                    ui.label(format!("{} = {} ({})", v.dial, v.value, v.confidence.label()));
                 }
             });
         });
@@ -264,7 +263,7 @@ mod tests {
             assert!(!output.shapes.is_empty());
         }
 
-        let preset = foreplay_core::feel_hub::find_preset("sekiro_duel").unwrap();
+        let preset = foreplay_core::feel_hub::find_preset("parry_duel").unwrap();
         let cmd = preset_command(&app.session.tree.active_scene, "player", preset);
         app.execute_command(cmd);
         let export = app.feel_hub_state.tuner.export_changed(&app.session.tree.active_scene);

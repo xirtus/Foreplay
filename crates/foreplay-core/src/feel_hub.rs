@@ -216,8 +216,8 @@ macro_rules! pv {
 /// The built-in preset library.
 pub const FEEL_PRESETS: &[FeelPreset] = &[
     FeelPreset {
-        id: "snappy_souls",
-        name: "Snappy Souls",
+        id: "snappy_action",
+        name: "Snappy Action",
         reference: "Elden Ring (light/medium equip load)",
         blurb: "Quick roll with a generous i-frame window, short hit-stop, committed swings.",
         values: &[
@@ -233,10 +233,10 @@ pub const FEEL_PRESETS: &[FeelPreset] = &[
         ],
     },
     FeelPreset {
-        id: "classic_souls_mid_roll",
-        name: "Classic Souls (mid roll)",
+        id: "committed_roll",
+        name: "Committed Roll",
         reference: "Dark Souls (2011), 33-50% equip load",
-        blurb: "Shorter i-frames than modern souls games and a longer roll you have to commit to.",
+        blurb: "A short safe window and a longer roll you have to commit to.",
         values: &[
             pv!("combat.dodge_iframes_ms", 366.7, Measured, "darksouls.fandom.com Rolling: all rolls 11 i-frames @30fps"),
             pv!("combat.dodge_duration_ms", 1066.7, Measured, "darksouls.fandom.com Rolling: mid roll 31-33 frames total @30fps"),
@@ -282,8 +282,8 @@ pub const FEEL_PRESETS: &[FeelPreset] = &[
         ],
     },
     FeelPreset {
-        id: "sekiro_duel",
-        name: "Sekiro Duel",
+        id: "parry_duel",
+        name: "Parry Duel",
         reference: "Sekiro: Shadows Die Twice",
         blurb: "Parry-first dueling: a 0.2 s deflect window, quick swings, no stamina cost.",
         values: &[
@@ -744,7 +744,7 @@ mod tests {
     fn preset_switches_one_target_and_undoes_cleanly() {
         let mut scene = IrScene::new("Arena");
         let before = scene.clone();
-        let cmd = preset_command(&scene, "player", find_preset("sekiro_duel").unwrap());
+        let cmd = preset_command(&scene, "player", find_preset("parry_duel").unwrap());
         apply(&mut scene, &cmd);
         let player = GameFeelProfile::from_scene(&scene, "player");
         let npc = GameFeelProfile::from_scene(&scene, "npc");
