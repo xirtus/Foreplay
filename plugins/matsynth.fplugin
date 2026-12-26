@@ -30,6 +30,6 @@
   ],
   "license": "MPL-2.0",
   "docs": [],
-  "repo": "https://github.com/xirtus/Matsynth",
-  "notes": "Called Matsynth until 2026-12-26; engine code and this plugin id keep the old name. In a crate of the engine: matsynth.workspace = true. In a game of its own: matsynth = { package = \"mapsynth\", git = \"https://github.com/xirtus/Matsynth\", rev = \"...\" }. CLI, in its own repository: cargo run --release -- preset NAME --out DIR grows a preset as Poly Haven-named maps; mapsynth fit fits a new preset to a scan. Flora switch: FLORA_MATERIALS=matsynth."
+  "repo": "https://github.com/xirtus/mapsynth",
+  "notes": "Called Matsynth until 2026-12-26; engine code and this plugin id keep the old name. In a crate of the engine: matsynth.workspace = true. In a game of its own: matsynth = { package = \"mapsynth\", git = \"https://github.com/xirtus/mapsynth\", rev = \"...\" }. CLI, in its own repository: cargo run --release -- preset NAME --out DIR grows a preset as Poly Haven-named maps; mapsynth fit fits a new preset to a scan. Flora switch: FLORA_MATERIALS=mapsynth."
 }
