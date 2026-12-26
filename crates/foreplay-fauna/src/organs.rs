@@ -959,6 +959,7 @@ impl Plan {
             | AnimalEye::Lion
             | AnimalEye::Lioness
             | AnimalEye::Tiger
+            | AnimalEye::WhiteTiger
             | AnimalEye::Leopard
             | AnimalEye::Bobcat
             | AnimalEye::HouseCat
