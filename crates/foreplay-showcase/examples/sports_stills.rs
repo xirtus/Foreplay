@@ -215,7 +215,8 @@ impl Play {
             Self::Match(g) => {
                 let score = g.score;
                 g.step(DT);
-                format!("puck {:.1} {:?} {:?} {}{}", g.puck.at, g.score, g.phase, if g.now.iter().any(|n| n.sent) { "SENT" } else { "" }, if g.score != score { "GOAL" } else { "" })
+                let near = g.players.iter().filter(|p| p.place().0.distance(g.puck.at) < 3.5).count();
+                format!("puck {:.1} {near} near {:?} {:?} {}{}", g.puck.at, g.score, g.phase, if g.now.iter().any(|n| n.sent) { "SENT" } else { "" }, if g.score != score { "GOAL" } else { "" })
             }
             Self::Shinny(g) => {
                 let touch = g.step(DT);

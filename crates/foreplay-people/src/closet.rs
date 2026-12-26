@@ -575,7 +575,7 @@ impl Garment {
         let thick = self.fabric.thick;
         if let Some(n) = self.number {
             let mid = Vec2::new(0.0, m.joints[0].y - 0.255);
-            out.extend(Self::numerals(n, mid, 0.27).iter().filter_map(|b| lay.patch(b, true, thick + 0.0045, 0.0, 0.016, Stuff::Numeral)));
+            out.extend(Self::numerals(n, mid, 0.245).iter().filter_map(|b| lay.patch(b, true, thick + 0.0045, 0.0, 0.016, Stuff::Numeral)));
         }
         for t in self.trims {
             match *t {
@@ -817,7 +817,8 @@ impl Garment {
                 vec![p(0.5 * s - w, 0.0), p(s - w, -0.5 * s), p(w - s, -0.5 * s), p(w - 0.5 * s, 0.0), p(w - s, 0.5 * s), p(s - w, 0.5 * s)],
             ];
             let one = vec![vec![p(-0.5 * s, -h), p(0.5 * s, -h), p(0.5 * s, h), p(-0.2 * s, h), p(-1.2 * s, h - 0.9 * s), p(-1.2 * s, h - 1.6 * s), p(-0.5 * s, h - 1.2 * s)]];
-            let mine = if digit == 1 { one } else { bars.into_iter().enumerate().filter(|(k, _)| ON[digit as usize] >> k & 1 == 1).map(|b| b.1).collect() };
+            let seven = vec![vec![p(-w, h - s), p(w - 1.25 * s, h - s), p(0.05 * w - 1.15 * s, -h), p(0.05 * w, -h), p(w, h - s), p(w, h), p(-w, h)]];
+            let mine = if digit == 1 { one } else if digit == 7 { seven } else { bars.into_iter().enumerate().filter(|(k, _)| ON[digit as usize] >> k & 1 == 1).map(|b| b.1).collect() };
             mine.into_iter().map(|b| b.into_iter().rev().map(|q| at + p(-(q.x + x), q.y)).collect()).collect()
         };
         if number < 10 {
