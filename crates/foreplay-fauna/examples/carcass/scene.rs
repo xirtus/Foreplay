@@ -13,19 +13,19 @@ use foreplay_fauna::unlace::{Bite, Carcass, Layer, Opening, Place, Stuff};
 use foreplay_fauna::{Intent, Paint, Part, Plan, Pose, Walker, bone};
 use std::f32::consts::PI;
 
-const BONE: u16 = 40;
-const GRISTLE: u16 = 41;
-const MEAT: u16 = 42;
-const FAT: u16 = 43;
-const LINING: u16 = 44;
-const HIDE: u16 = 45;
-const ORGAN: u16 = 46;
-const GUT: u16 = 47;
-const COLON: u16 = 48;
-const VEIL: u16 = 49;
-const FLOOR: u16 = 60;
+pub const BONE: u16 = 40;
+pub const GRISTLE: u16 = 41;
+pub const MEAT: u16 = 42;
+pub const FAT: u16 = 43;
+pub const LINING: u16 = 44;
+pub const HIDE: u16 = 45;
+pub const ORGAN: u16 = 46;
+pub const GUT: u16 = 47;
+pub const COLON: u16 = 48;
+pub const VEIL: u16 = 49;
+pub const FLOOR: u16 = 60;
 
-fn kind(stuff: Stuff) -> u16 {
+pub fn kind(stuff: Stuff) -> u16 {
     match stuff {
         Stuff::Bone => BONE,
         Stuff::Tooth => BONE,
@@ -47,18 +47,18 @@ pub fn tears(kind: u16) -> bool {
 }
 
 /// Noise in space, about -1 to 1.
-fn cloud(p: Vec3) -> f32 {
+pub fn cloud(p: Vec3) -> f32 {
     (noise(vec2(p.x + 0.71 * p.y, p.z - 0.53 * p.y)) + noise(vec2(p.y + 0.37 * p.z + 9.0, p.x - 0.61 * p.z)) + noise(vec2(p.z * 0.83 + 0.45 * p.x - 5.0, p.y + 0.29 * p.x))) * 0.6
 }
 
-fn bump(p: Vec3, n: Vec3, k: f32, much: f32) -> Vec3 {
+pub fn bump(p: Vec3, n: Vec3, k: f32, much: f32) -> Vec3 {
     let e = 0.12 / k;
     let h = |p: Vec3| cloud(p * k);
     let g = vec3(h(p + Vec3::X * e) - h(p - Vec3::X * e), h(p + Vec3::Y * e) - h(p - Vec3::Y * e), h(p + Vec3::Z * e) - h(p - Vec3::Z * e)) / 0.24;
     (n - (g - n * g.dot(n)) * much).normalize_or(n)
 }
 
-fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
+pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
     let flat = Matter { colour: c.colour, through: Vec3::ZERO, rough: 0.5, gloss: 0.03, n: c.n, film: Vec2::ZERO };
     Some(match kind {
         BONE | GRISTLE => {
@@ -196,7 +196,7 @@ fn vessels(uv: Vec2, [gap, wide, r]: [f32; 3], fine: f32) -> (f32, f32) {
 }
 
 /// The layers of an animal in this pose, standing at `at`.
-fn posed(layers: &[Layer], rest: &[Vec3], pose: &Pose) -> Vec<Tri> {
+pub fn posed(layers: &[Layer], rest: &[Vec3], pose: &Pose) -> Vec<Tri> {
     let mut all = Vec::new();
     for l in layers {
         let points = l.posed(rest, pose);
@@ -757,7 +757,7 @@ pub fn bloodied(skin: &mut [Tri], a: &Walker) {
 
 type Look<'a> = &'a (dyn Fn(u16, &Corner, bool, f32) -> Option<Matter> + Sync);
 
-fn blue(d: Vec3) -> Vec3 {
+pub fn blue(d: Vec3) -> Vec3 {
     vec3(0.45, 0.60, 0.86).lerp(vec3(0.86, 0.84, 0.80), (1.0 - d.y.max(0.0)).powi(4)) * 0.85
 }
 

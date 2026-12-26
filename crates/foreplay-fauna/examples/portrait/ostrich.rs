@@ -11,9 +11,9 @@ use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::ostrich::{self as plan, BALL, BROW, EYE_AT, Part};
 use foreplay_fauna::shape::{flow, nets, noise};
 
-const HAIR: u16 = 1;
-const HIDE: u16 = 2;
-const LEGS: u16 = 3;
+pub const HAIR: u16 = 1;
+pub const HIDE: u16 = 2;
+pub const LEGS: u16 = 3;
 const BARB: u16 = 4;
 const SHAFT: u16 = 5;
 const EARTH: u16 = 8;
@@ -27,7 +27,7 @@ pub struct Ostrich {
 }
 
 /// A thin tapering hair in three pieces, bent on its way.
-fn hair(tris: &mut Vec<Tri>, line: [Vec3; 3], fat: f32, n: Vec3, colour: Vec3) {
+pub fn hair(tris: &mut Vec<Tri>, line: [Vec3; 3], fat: f32, n: Vec3, colour: Vec3) {
     let [a, b, c] = line;
     let at = |t: f32| a.lerp(b, t).lerp(b.lerp(c, t), t);
     let side = (c - a).cross(n).normalize_or(Vec3::X);
@@ -52,7 +52,7 @@ fn hair(tris: &mut Vec<Tri>, line: [Vec3; 3], fat: f32, n: Vec3, colour: Vec3) {
 }
 
 /// One plume with every barb.
-fn plume(tris: &mut Vec<Tri>, f: &plan::Plume, rng: &mut Rng) {
+pub fn plume(tris: &mut Vec<Tri>, f: &plan::Plume, rng: &mut Rng) {
     let ribbon = |tris: &mut Vec<Tri>,
                   at: &dyn Fn(f32) -> Vec3,
                   n: usize,

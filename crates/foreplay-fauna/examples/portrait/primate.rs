@@ -12,15 +12,15 @@ use foreplay_fauna::primate::{self, Kind};
 use foreplay_fauna::shape::{Skin, flow, hash, nets, noise};
 
 #[path = "primate_forest.rs"]
-mod forest;
+pub mod forest;
 #[path = "primate_inside.rs"]
 mod inside;
 
 /// How far to the right of the camera, and how high, the sun stands.
 const SUN: (f32, f32) = (0.75, 0.62);
 
-const HAIR: u16 = 1;
-const HIDE: u16 = 2;
+pub const HAIR: u16 = 1;
+pub const HIDE: u16 = 2;
 const MM: f32 = 0.001;
 
 pub fn called(what: &str) -> bool {
@@ -168,7 +168,7 @@ fn clay(out: &str, body: &Body, (w, h): (usize, usize), rays: usize) {
 
 /// Bare black skin, `p` in millimetres of the head at rest. `uv` holds how wet
 /// it is. `fine` is the width of a pixel there, in millimetres.
-fn bare(p: Vec3, c: &Corner, fine: f32, deep: f32) -> Matter {
+pub fn bare(p: Vec3, c: &Corner, fine: f32, deep: f32) -> Matter {
     let wet = c.uv.x;
     let near = smooth(0.80, 0.22, fine) * (1.0 - wet);
     // Fine lines that cross, none of them straight or everywhere: some run
@@ -200,7 +200,7 @@ fn bare(p: Vec3, c: &Corner, fine: f32, deep: f32) -> Matter {
 
 /// Light of a clearing in the forest: a bright opening overhead and before the
 /// animal, leaves with holes in them, dark trunks and ground.
-fn clearing(d: Vec3) -> Vec3 {
+pub fn clearing(d: Vec3) -> Vec3 {
     let leaf = noise(d * 9.0) + 0.6 * noise(d * 21.0 + 5.0);
     let up = d.y + 0.16 * leaf + 0.18 * d.z;
     let sky = vec3(1.05, 1.15, 1.30) * smooth(0.52, 0.70, up);
@@ -253,7 +253,7 @@ fn study(out: &str, head: &Head, who: AnimalEye, w: usize, rays: usize, grey: bo
 }
 
 /// Skin and hair over a whole animal, in metres.
-fn clothe(tris: &mut Vec<Tri>, body: &Body, pelt: Pelt, cells: [f32; 4], hairs: usize) {
+pub fn clothe(tris: &mut Vec<Tri>, body: &Body, pelt: Pelt, cells: [f32; 4], hairs: usize) {
     let grown = hide(body, cells);
     let head = body.build.head;
     let skull = body.bone(0, On::Head);

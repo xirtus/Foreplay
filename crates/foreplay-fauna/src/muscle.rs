@@ -428,6 +428,12 @@ impl Muscle {
         best
     }
 
+    /// How red it is beside this place: 1 in the middle of its belly, 0 where
+    /// it is sinew.
+    pub(crate) fn redness(&self, p: Vec3) -> f32 {
+        swell(self.fibre(p).0[0] / self.length.max(1e-5))
+    }
+
     /// How much of its belly is under a point of the skin.
     fn under(&self, p: Vec3, n: Vec3) -> f32 {
         let mut best = 0.0f32;

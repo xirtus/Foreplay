@@ -130,6 +130,22 @@ impl Rig {
         Self { build, rest, body }
     }
 
+    /// At rest in this stance and not spread out: for a coat, or an inside, that was made on it as
+    /// it stands and moves little from there.
+    #[must_use]
+    pub fn standing(kind: &Kind, stance: &Stance) -> Self {
+        let build = kind.shape.build();
+        let body = Body::new(build.clone(), stance);
+        let rest = bones(&body);
+        Self { build, rest, body }
+    }
+
+    /// The body it is at rest in.
+    #[must_use]
+    pub fn body(&self) -> &Body {
+        &self.body
+    }
+
     /// The pose of a stance: what [`flesh::Body::posed`] asks for.
     #[must_use]
     pub fn pose(&self, stance: &Stance) -> Pose {
@@ -148,7 +164,8 @@ impl Rig {
     }
 
     /// Which bones carry a place on the skin at rest, in millimetres.
-    fn held(&self, p: Vec3) -> Held {
+    #[must_use]
+    pub fn held(&self, p: Vec3) -> Held {
         let mut all = [0.0f32; TAIL + TAILS];
         // Shoulders, hips and the neck give over a wide stretch of skin.
         let mut pulls = self.body.pulls(p);

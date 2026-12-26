@@ -4,6 +4,7 @@
 //! To unlace was the hunters' word for cutting up a boar.
 
 pub(crate) mod bones;
+mod flayed;
 mod gut;
 pub(crate) mod shapes;
 

@@ -14,6 +14,7 @@ foreplay-motion = { path = "../foreplay-motion" }
 [dev-dependencies]
 foreplay-people = { path = "../foreplay-people" }
 image = { workspace = true }
+matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "9ce8c4e44ebcd77da076868aed6d39b38841cbf8" }
 naga = { version = "30.0.2", features = ["wgsl-in"] }
 
 [lints]

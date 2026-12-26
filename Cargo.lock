@@ -2136,6 +2136,7 @@ dependencies = [
  "foreplay-motion",
  "foreplay-people",
  "image",
+ "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=9ce8c4e44ebcd77da076868aed6d39b38841cbf8)",
  "naga",
 ]
 
@@ -4238,6 +4239,14 @@ dependencies = [
 name = "matsynth"
 version = "0.1.0"
 source = "git+https://github.com/xirtus/Matsynth?rev=944192b#944192bc5daa64f547e42cdb1b13f0c58b45bd69"
+dependencies = [
+ "image",
+]
+
+[[package]]
+name = "matsynth"
+version = "0.1.0"
+source = "git+https://github.com/xirtus/Matsynth?rev=9ce8c4e44ebcd77da076868aed6d39b38841cbf8#9ce8c4e44ebcd77da076868aed6d39b38841cbf8"
 dependencies = [
  "image",
 ]
