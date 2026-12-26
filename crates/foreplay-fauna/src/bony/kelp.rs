@@ -80,7 +80,7 @@ pub static GARIBALDI: Plan = {
                     [0.84, 0.232], [0.945, 0.222], [1.015, 0.186], [0.995, 0.124], [0.930, 0.060]],
                 rays: 27.0,
                 spines: 12.0,
-                cut: 0.05,
+                cut: 0.20,
                 dye: |u, v, ray| orange(u, v, ray),
                 ..SOFT
             },
@@ -172,7 +172,7 @@ pub static GARIBALDI: Plan = {
             let mask = smooth(-0.020, 0.035, from);
             c.colour = c
                 .colour
-                .lerp(vec3(0.96, 0.60, 0.003) * (1.0 + 0.10 * fine), 0.30 * mask);
+                .lerp(vec3(0.96, 0.60, 0.003) * (1.0 + 0.10 * fine), 0.12 * mask);
             let (d, own) = grains(s.q * 420.0);
             let freckle = smooth(0.34, 0.20, d) * smooth(0.45, 0.6, own);
             c.colour *= 1.0 - 0.20 * freckle * (-(from / 0.010).powi(2)).exp();

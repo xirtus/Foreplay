@@ -2,8 +2,8 @@
 
 use super::photo::Photo;
 use super::{
-    Coat, Eye, Film, Fin, Inside, Mouth, PERCH, Plan, RUNNER, SOFT, Scales, Seat, Spot, Teeth,
-    flecks, past, soft_noise,
+    Coat, Eye, Film, Fin, Inside, Mouth, PERCH, Plan, RUNNER, SOFT, Scales, Seat, Skull, Spot,
+    Teeth, flecks, past, soft_noise,
 };
 use crate::coat::smooth;
 use crate::garibaldi::noise;
@@ -191,7 +191,10 @@ pub static ROOSTER: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: super::BARE,
+    dress: super::Dress {
+        skull: Some(&ROOSTER_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint: rooster,
     inside: Inside {
@@ -204,6 +207,21 @@ pub static ROOSTER: Plan = Plan {
         ..PERCH
     },
     stroke: RUNNER,
+};
+
+static ROOSTER_SKULL: Skull = Skull {
+    lips: [0.0056, 0.0062],
+    plate: &[
+        [0.0205, 0.0037, 0.0045],
+        [0.0465, -0.0074, 0.0085],
+        [0.0670, -0.0205, 0.0125],
+        [0.0818, -0.0335, 0.015],
+    ],
+    ring: (1.26, vec3(0.33, 0.35, 0.33)),
+    spines: &[],
+    edges: [1.0, 1.0],
+    soft: 0.45,
+    rays: 0.0,
 };
 
 fn rooster(s: &Spot) -> Coat {
