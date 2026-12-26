@@ -351,6 +351,7 @@ impl Plan {
             "dromedary" => (0.62, 0.62),
             "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "cartoon fox" | "spotted hyena" | "dog" => (0.70, 0.60),
             _ if self.skin.stock.is_some() => (0.48, 0.80),
+            _ if self.equine() => (0.50, 0.80),
             _ => (0.30, 1.0),
         };
         // The lips of a wolf are black, and run out to a point.
@@ -379,7 +380,9 @@ impl Plan {
             let mut v = self.dress(p, n.normalize_or(Vec3::Y));
             // Bare, wet skin in the nostrils and between the lips.
             let deep = -field(&near, p);
-            let mut bare = smooth(0.0006, 0.0025, deep);
+            // A horse's skin runs on over the rim of its nostril.
+            let nostril = self.equine() && self.hollows[0].distance(p).min(self.hollows[6].distance(p)) < 0.012;
+            let mut bare = if nostril { smooth(0.006, 0.014, deep) } else { smooth(0.0006, 0.0025, deep) };
             if self.hollows.iter().any(|h| h.wide == FOLD) {
                 let to = |d: f32, h: &Flesh| if h.wide == FOLD { d } else { d.min(h.distance(p)) };
                 bare *= smooth(0.003, 0.001, self.hollows.iter().fold(1.0, to));
@@ -396,7 +399,8 @@ impl Plan {
                 let wide = (h.ra * 2.4).clamp(thin, 0.0105) * lip;
                 smooth(wide, wide * 0.29, h.distance(p))
             };
-            let wet = self.hollows.iter().filter(|h| h.wide != FOLD).map(rim).fold(bare, f32::max);
+            let wet = self.hollows.iter().filter(|h| h.wide != FOLD).map(rim).fold(0.0, f32::max);
+            let wet = bare.max(if nostril { 0.35 * wet } else { wet });
             v.colour = v
                 .colour
                 .lerp(lips, wet * (1.0 - bare) * full);

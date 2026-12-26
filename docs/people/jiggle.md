@@ -31,9 +31,13 @@ let body = jiggle.step(&mats, &skin, &drive, dt);  // then LivingSkin::settle(bo
   | Walking, no support | 12 mm | 21 mm |
   | Walking, sports top | 6 to 10 mm | 10 mm |
 
-- **Tensed muscle** holds still; pass `tension` from `MuscleRig`. **Tight clothes** hold flesh too:
+- **Tensed muscle** holds still and its swing dies away sooner, as measured on the calves of 32 runners (10.5 Hz, 60 a
+  second, [PMC8370632](https://pmc.ncbi.nlm.nih.gov/articles/PMC8370632)); pass `tension` from `MuscleRig`, or let
+  [`Flesh`](flesh.md) do both. **Tight clothes** hold flesh too:
   `jiggle.wear(&cover, 1.0)` is a sports top, 0.5 a light one.
 - **Breathing** lifts the ribs and belly from `Vitals::motion()`; `breathe` puts it on the pose.
+- **Stepped motion**: `controls.even` spreads blows over that many seconds, for motion that comes in steps
+  (0 = off). Bones never speed up by more than 100 m/s² for the flesh.
 - **Age**: `controls.slack` makes flesh softer, lets it swing further and come back later. It starts from the
   person's `Life`: 0 at 30, about 1 in the eighties. The amounts are a `GUESS`; that old skin springs back less and creeps more is
   measured ([doi](https://doi.org/10.1007/BF00375720), [doi](https://doi.org/10.1111/j.1600-0846.2008.00302.x)).

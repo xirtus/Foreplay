@@ -1,7 +1,7 @@
 //! The skin of a bony fish: scales laid like tiles in rows that follow the
 //! line of the side, pigment, and the silver under it.
 
-use super::{Plan, Seat};
+use super::{Flat, Plan, Seat};
 use crate::coat::smooth;
 use crate::garibaldi::{along, beside, hash, noise, trail};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -298,7 +298,8 @@ impl Hide {
         let p = s.p;
         let mut lift = coat.lift;
         // At the root of the tail scales thin out over the skin of its fin.
-        let ends = smooth(0.955, 1.0, x + 0.012 * noise(vec2(x * 30.0, a * 34.0)));
+        let ends = smooth(0.955, 1.0, x + 0.012 * noise(vec2(x * 30.0, a * 34.0)))
+            * (1.0 - plan.dress.fleshy);
         if ends > 0.0
             && let Some(f) = plan.fins.iter().find(|f| f.seat == Seat::Tail)
         {
@@ -313,7 +314,11 @@ impl Hide {
         let bare = head * (1.0 - set.cheek * smooth(1.9, 2.6, s.eye / plan.eye.open));
         let belly = smooth(0.0, 0.06, a) * (1.0 - 0.5 * smooth(0.90, 1.0, a));
         let tail = smooth(1.02, 0.985, x);
-        let there = (1.0 - bare) * belly * tail;
+        let mut there = (1.0 - bare) * belly * tail;
+        if plan.dress.flat.is_some() {
+            // None within its gills.
+            there *= 1.0 - smooth(-0.002, 0.0, s.cover) * smooth(0.024, 0.016, s.cover);
+        }
         // A scale rises to its free edge, where it ends over the next.
         lift += there * high * set.rise * (s.edge.powi(3) - 0.35 * s.edge);
         let lean = vec2(hash(s.row + 5.0) - 0.5, hash(s.row + 23.0) - 0.5);
@@ -407,7 +412,12 @@ impl Hide {
             coat.silver *= smooth(0.7, 1.1, d);
         }
         let socket = smooth(1.12, 1.0, s.eye / plan.eye.open);
-        coat.colour *= 1.0 - if plan.dress.folds.is_some() { 0.2 } else { 0.6 } * socket;
+        coat.colour *= 1.0
+            - if plan.dress.folds.is_some() || plan.dress.flat.is_some() {
+                0.2
+            } else {
+                0.6
+            } * socket;
         // All of the tip of the snout lies close together there.
         lift *= smooth(0.001, 0.012, x);
         (coat, lift)
@@ -475,12 +485,19 @@ impl Hide {
         }
         let e = self.eye(p, plan.dress.flat.is_some() && side < 0.0) / plan.eye.open;
         if let Some(flat) = plan.dress.flat {
-            lift += flat.rise * plan.eye.open * smooth(2.0, 0.98, e);
+            if side > 0.0 {
+                lift += flat.hill(p);
+            }
         }
         lift += plan.eye.open
             * ((0.045 + 0.03 * noise(p * 1.1 / plan.eye.open))
                 * (-((e - 1.17) / 0.15).powi(2)).exp()
-                - 0.80 * smooth(1.03, 0.86, e));
+                * if plan.dress.flat.is_some() { 0.2 } else { 1.0 }
+                - if plan.dress.flat.is_some() {
+                    0.45
+                } else {
+                    0.80
+                } * smooth(1.03, 0.86, e));
         for (i, &[nx, ny, r]) in plan.nostrils.iter().enumerate() {
             // The one in front is round with a raised rim, the other a slit.
             let q = Vec2::from_angle(-0.5).rotate(p - vec2(nx, ny));
@@ -541,6 +558,16 @@ fn tile(q: Vec2) -> (f32, Vec2, Vec2) {
         }
     }
     (0.5, Vec2::ZERO, q.floor())
+}
+
+impl Flat {
+    /// How high the skin stands there on the hills that carry its eyes.
+    #[must_use]
+    pub fn hill(&self, p: Vec2) -> f32 {
+        let d = self.hills.map(|h| p.distance(h) / self.wide);
+        let d = d[0].min(d[1]);
+        self.rise * (1.0 - (d / 1.12).min(1.0).powi(2)).powf(0.75)
+    }
 }
 
 impl Plan {

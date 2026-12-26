@@ -190,6 +190,7 @@ impl Run {
             _ => Wish { turn: (t * TAU / num("BEAT", 2.6)).cos(), ..Wish::default() },
         };
         self.rider.step(DT, &wish, &self.slope, &mut self.cover);
+        self.rider.may_fall = num("FALLS", 0.0) > 0.0;
         if t < num("TRIP", 1e9) && t + DT >= num("TRIP", 1e9) {
             self.rider.trip(DT, num("CATCH", 0.8), num("SLIP", 0.0));
         }
@@ -217,7 +218,7 @@ impl Run {
         if let Some(r) = &self.rider.rise {
             return format!("gets up {:.1} s, hips {:.2}", r.clock, s.at);
         }
-        format!("at {:.1} {:.1} m/s yaw {:.2} edge {:.2} legs {:.2} load {:.2} sunk {:.2} spray {:.3} kg, {} in the air, hands {:?}", s.at, s.speed(), s.yaw, s.edge, s.legs, s.load, s.sunk, s.spray.0, self.spray.clumps.len(), self.rider.now.poles.map(|p| p.set))
+        format!("at {:.1} {:.1} m/s yaw {:.2} edge {:.2} legs {:.2} load {:.2} sunk {:.2} spray {:.3} kg, {} in the air, shaken {:.1} hands {:?}", s.at, s.speed(), s.yaw, s.edge, s.legs, s.load, s.sunk, s.spray.0, self.spray.clumps.len(), self.rider.shaken.length(), self.rider.now.poles.map(|p| p.set))
     }
 }
 
@@ -403,6 +404,15 @@ fn main() {
             }
             if i % 10 == 0 {
                 println!("{now:.2} {}", run.note());
+                if std::env::var("LOOK").is_ok() {
+                    let k = &run.rider.skier;
+                    let ring: Vec<String> = (-3..=3).map(|a| {
+                        let w = k.yaw + a as f32 * 0.5;
+                        let h: Vec<String> = [0.8f32, 1.6, 3.0, 6.0].iter().map(|d| format!("{:.1}", run.cover.top(&run.slope, k.at.x + w.sin() * d, k.at.z + w.cos() * d) - k.feet().y)).collect();
+                        h.join("/")
+                    }).collect();
+                    println!("     round {ring:?}");
+                }
             }
             continue;
         }

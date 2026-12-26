@@ -119,8 +119,20 @@ The commands are in [the tools' README](../../../crates/foreplay-fauna/tools/REA
 
 Better data would help in two places: a CT scan or dissection of a wolf's neck and body, and hair lengths measured region by region.
 
-## Sources
+## Made possible by free data
 
-- Skull: grey wolf 037, from [413 canid and 18 felid skulls in CT](https://doi.org/10.1038/s41597-024-03572-x). The [data](https://doi.org/10.6084/m9.figshare.c.7296568.v1) is free for any use (CC0).
-- Eye muscles: [Kaminski and others, 2019](https://doi.org/10.1073/pnas.1820653116).
-- All pictures of the wolf are our own work.
+This wolf stands on things that other people measured, scanned and photographed, and then gave away. We are proud to name them. If you use their work too, please cite it as shown.
+
+| Free data | How it helped our wolf | Made by | Licence |
+| --- | --- | --- | --- |
+| [CT scans of 413 canid and 18 felid skulls](https://doi.org/10.6084/m9.figshare.c.7296568.v1) | The turning point. Grey wolf 037 was laid inside the head from version 19 on, and set the forehead, the depth of the jaw and the chin of 20 and 21. | Czeibert, Nagy, Csörgő, Donkó, Petneházy, Csóka, Garamszegi, Kolm, Kubinyi 2024, [Scientific Data 11, 753](https://doi.org/10.1038/s41597-024-03572-x) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/), free for anything |
+| [Nunavut wolf morphology and diet study](https://gov.nu.ca/sites/default/files/publications/2022-01/wolf%20morphology%20-%20final%20wildlife%2011.pdf) | The mean measures of real wolf skulls that our head is drawn on: length, cheekbones, canines and brows. | Krizan 2005, Government of Nunavut, Final Wildlife Report 11 | None stated; a public report, and we cite its numbers |
+| [Craniometrical characteristics of wolves from Poland](https://doi.org/10.4098/at.arch.93-21) | 89 males and 60 females showed how a male's skull differs from a female's. | Okarma, Buchalczyk 1993, Acta Theriologica 38 | A paper; we cite its numbers |
+| [Evolution of facial muscle anatomy in dogs](https://doi.org/10.1073/pnas.1820653116) | It told us which muscles move a wolf's face, and that the one which lifts a dog's inner eyebrow is missing. | Kaminski, Waller, Diogo, Hartstone-Rose, Burrows 2019, PNAS 116, 14677 to 14681 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [iNaturalist](https://www.inaturalist.org) | The same points were marked on 13 photographs of wild wolves, and one head was solved from all of them. Eyes and nose then lay within about 7 mm of the real animals. | The photographers below, and five more whose pictures are not under a free licence | Each photograph has its own |
+
+Photographs under free licences, with thanks: [James Telford](https://www.inaturalist.org/observations/168328453) and [Rob Foster](https://www.inaturalist.org/observations/79770024) (CC BY); [Justin](https://www.inaturalist.org/observations/2866680), [Stephen DeHart](https://www.inaturalist.org/observations/60882042), [Cameron Eckert](https://www.inaturalist.org/observations/18588822), [Stanley Wood](https://www.inaturalist.org/observations/261686984), [Lauren Newton](https://www.inaturalist.org/observations/128631227) and [bluegras365](https://www.inaturalist.org/observations/107358438) (CC BY-NC).
+
+We only looked at the photographs and measured them. No photograph and no scan file is in this repository. All pictures of our wolf are our own work.
+
+The [Fauna guide](../guide/README.md#made-possible-by-free-data) thanks the makers of the free data behind our other animals.

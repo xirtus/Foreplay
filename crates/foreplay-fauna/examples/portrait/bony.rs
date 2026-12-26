@@ -199,6 +199,22 @@ fn outside(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
                 corner(inner(u, v), n, hide.inner(u, v, side, upper).1)
             });
         }
+        if let Some((_, colour)) = hide.plan.dress.jaw.filter(|_| hide.gape > 0.15) {
+            let at = |u: f32, v: f32| st.put(hide.curtain(u, v, side).expect("it has one").0);
+            sheet(tris, GUM, 220, 220, |u, v| {
+                let n = crate::bent(at, u.clamp(0.004, 0.996), v.clamp(0.004, 0.996));
+                let hint = st.turn * Vec3::Z * side;
+                let bone = hide.curtain(u, v, side).expect("it has one").1;
+                let q = vec2(u * 9.0, v * 9.0);
+                let own = 1.0 + 0.16 * soft_noise(q) + 0.10 * soft_noise(q * vec2(6.0, 1.0));
+                let skin = colour * vec3(0.55, 0.50, 0.40);
+                corner(
+                    at(u, v),
+                    if n.dot(hint) < 0.0 { -n } else { n },
+                    skin.lerp(colour, bone) * own,
+                )
+            });
+        }
     }
     for rod in hide.rods() {
         let start = tris.len();
@@ -270,7 +286,8 @@ fn rest(tris: &mut Vec<Tri>, hide: &Hide, st: &Stand, fine: f32) {
                 (st.put(p), if fat { 0.0 } else { ray })
             };
             let nu = if fat { 60.0 } else { f.rays * 46.0 };
-            let (nu, nv) = (many(nu), many(130.0));
+            let skin = plan.dress.fleshy > 0.0 && f.seat == Seat::Tail;
+            let (nu, nv) = (many(nu), many(if skin { 420.0 } else { 130.0 }));
             sheet(tris, if fat { FAT } else { FIN }, nu, nv, |u, v| {
                 let e = 0.3 / nu as f32;
                 let du = at((u + e).min(1.0), v).0 - at((u - e).max(0.0), v).0;
