@@ -1142,7 +1142,7 @@ impl Kind for SeaDoorKind {
     }
 }
 
-const TUBE: [(&str, &str); 6] = [("rib", "Arch frame"), ("bench", "Benches"), ("collar", "Collar"), ("saddle", "Cradle"), ("footing", "Footing"), ("pillar", "Pillar")];
+const TUBE: [(&str, &str); 7] = [("fin", "Glass ring"), ("rib", "Arch frame"), ("bench", "Benches"), ("collar", "Collar"), ("saddle", "Cradle"), ("footing", "Footing"), ("pillar", "Pillar")];
 
 struct TubeKind {
     card: Card,
@@ -1152,7 +1152,7 @@ struct TubeKind {
 impl TubeKind {
     fn new() -> Self {
         let settings = vec![
-            Setting::choice("part", "Part", "of the glass tunnel", &TUBE, "rib").front(),
+            Setting::choice("part", "Part", "of the glass tunnel", &TUBE, "fin").front(),
             Setting::dial("size", "Size", "1 is a glass tube of 3.4 m radius", [0.6, 1.6], 1.0, "").front(),
             Setting::dial("fine", "Detail", "2 close by, 0 far off", [0.0, 2.0], 2.0, ""),
         ];
@@ -1176,6 +1176,7 @@ impl Kind for TubeKind {
         use tube::Part as P;
         let of = |k| ask.settings.number(&self.settings, k);
         let what = match ask.settings.choice(&self.settings, "part").as_str() {
+            "fin" => P::Fin,
             "rib" => P::Rib,
             "bench" => P::Bench,
             "collar" => P::Collar,

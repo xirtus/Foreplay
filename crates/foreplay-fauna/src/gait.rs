@@ -6,6 +6,7 @@
 //! the body will need it next.
 
 use crate::plan::{Gait, Leg, Plan, bone, dice};
+use crate::toes::{FLAT, Toes};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_motion::animal::graze::{Grazer, Grazes};
 use foreplay_motion::animal::land::Way;
@@ -81,6 +82,10 @@ struct Foot {
     air: Option<f32>,
     /// How far the hoof is rolled over its tip.
     roll: f32,
+    /// How it holds its toes, if they move, and how firmly they stand.
+    toes: Toes,
+    flat: f32,
+    free: f32,
     /// How hard its leg pushes, and how hard it swings.
     hold: f32,
     swing: f32,
@@ -279,6 +284,9 @@ impl Walker {
                 from: toe,
                 air: None,
                 roll: 0.0,
+                toes: Toes::default(),
+                flat: 1.0,
+                free: 0.0,
                 hold: 0.2,
                 swing: 0.0,
                 loose: 0.0,
@@ -486,6 +494,48 @@ impl Walker {
     }
 
     pub fn step(&mut self, dt: f32, want: &Intent, ground: impl Fn(Vec2) -> f32) {
+        self.goes(dt, want, ground);
+        self.toes(dt);
+    }
+
+    /// The toes follow what the paw does.
+    fn toes(&mut self, dt: f32) {
+        if self.plan.first_toe().is_none() {
+            return;
+        }
+        let quick = (0.85 / self.plan.hip).max(1.0).sqrt();
+        let holds = self.holds();
+        // It reaches for something, with its forepaws, to hold it.
+        let grabs = self.grip.is_some() && self.leap.is_some_and(|l| l.flight.is_some());
+        let leaps = self.leap.is_some_and(|l| l.flight.is_some());
+        let lies = self.fallen() > 0.0 || self.down() > 0.0;
+        for (i, f) in self.feet.iter_mut().enumerate() {
+            let grips = i < 2 && holds && !leaps;
+            let stands = f.air.is_none() && !grips && !lies;
+            f.flat = toward(f.flat, if stands { 1.0 } else { 0.0 }, 30.0 * quick, dt);
+            // X-rays of walking cats: the knuckles bend further and further back while the
+            // paw stands, the toes hang in the air, and stretch just before they land.
+            let (free, fan, claw) = if i < 2 && (grips || grabs) {
+                // (How far they spread and close is a guess.)
+                (if grips { -0.45 } else { 0.20 }, 0.30, 1.0)
+            } else {
+                let s = f.air.unwrap_or(0.0);
+                let lands = ease(((s - 0.70) / 0.25).clamp(0.0, 1.0));
+                let hangs = if lies { -0.20 } else { -0.40 * (1.0 - lands) + 0.12 * lands };
+                (hangs, if leaps && f.air.is_some() { 0.22 } else { 0.10 * f.hold.min(1.0) }, 0.0)
+            };
+            let stays = FLAT * (1.0 - (-f.roll.max(0.0) / FLAT).exp());
+            let rate = 24.0 * quick;
+            let t = &mut f.toes;
+            // What it does in the air, without what the ground does to it.
+            f.free = toward(f.free, free, rate, dt);
+            t.bend = f.free * (1.0 - f.flat) + stays * f.flat;
+            t.fan = toward(t.fan, fan, rate, dt);
+            t.claw = toward(t.claw, claw, rate, dt);
+        }
+    }
+
+    fn goes(&mut self, dt: f32, want: &Intent, ground: impl Fn(Vec2) -> f32) {
         if self.time == 0.0 {
             // It is put down wherever the ground is.
             self.at.y = ground(vec2(self.at.x, self.at.z));
@@ -724,6 +774,8 @@ impl Walker {
         // Faster, it pushes off further over the tip of the hoof.
         let push = (0.55 + 0.45 * self.gait.min(1.0)) * self.between(|g| g.tip);
         let tip = 0.4 + 0.6 * self.between(|g| g.tip);
+        // Over toes that bend, the heel of the paw comes up further while they stay.
+        let over = if self.plan.first_toe().is_some() { 1.7 } else { 1.0 };
         let any_up = self.feet.iter().any(|f| f.air.is_some());
         let mut free = !any_up;
         for i in 0..4 {
@@ -787,7 +839,7 @@ impl Walker {
                     let k = flying / (0.22 * h);
                     // The hoof folds back as it leaves, and opens to land.
                     let bow = (PI * s.powf(0.7)).sin().max(0.0);
-                    let roll = push * (1.0 - s).powi(3)
+                    let roll = over * push * (1.0 - s).powi(3)
                         + (1.1 + 0.9 * k) * bow * (1.0 - 0.6 * s) * tip
                         - 0.12 * s;
                     // A paw is soft: it hangs from the wrist and folds half as far.
@@ -817,7 +869,7 @@ impl Walker {
                     } else {
                         0.0
                     };
-                    f.roll = toward(f.roll, push * off * off - load, 60.0 * quick, dt);
+                    f.roll = toward(f.roll, over * push * off * off - load, 60.0 * quick, dt);
                 }
             }
             // Faster means more weight on each foot for less time.
@@ -1247,7 +1299,9 @@ impl Walker {
         };
         self.joint(pose, bone::NECK, bend(n[0] + nod, n[3] * 0.34 + w.kink[0]) * twist(bone::NECK));
         self.joint(pose, bone::NAPE, bend(n[1], n[3] * 0.30 + w.kink[1]) * twist(bone::NAPE));
-        self.joint(pose, bone::HEAD, bend(n[2] - nod, n[3] * 0.36 + w.kink[2]) * Quat::from_rotation_z(self.cocked + w.roll));
+        // Roaring or yawning it tips its head back. (One that bites aims with its teeth.)
+        let back = if self.leap.is_some() || self.grip.is_some() { 0.0 } else { 0.32 * ease((self.gape[0] / hunt::WIDE).clamp(0.0, 1.0)) };
+        self.joint(pose, bone::HEAD, bend(n[2] - nod - back, n[3] * 0.36 + w.kink[2]) * Quat::from_rotation_z(self.cocked + w.roll));
     }
 
     /// The animal as it is now. See [`crate::Body::posed`].
@@ -1345,9 +1399,11 @@ impl Walker {
         }
         if let Some(jaw) = self.plan.jaw() {
             self.joint(&mut pose, jaw, Quat::from_rotation_x(self.gape[0]));
+            self.plan.opens(&mut pose, ease((self.gape[0] / hunt::WIDE).clamp(0.0, 1.0)));
         }
         for i in 0..4 {
             self.leg(&mut pose, i);
+            self.plan.spread(&mut pose, i, &self.feet[i].toes);
         }
         Pose {
             joints: pose,
@@ -1403,7 +1459,7 @@ impl Walker {
         let bent = if leg.sole { 0.4 * foot.roll } else { foot.roll };
         let up = self.stands();
         let hoof = up * Quat::from_rotation_x(bent);
-        let knuckle = foot.shown() - hoof * (b[leg.foot].tail - b[leg.foot].head);
+        let knuckle = self.plan.knuckle(i, foot.shown(), hoof, foot.toes.bend);
         let heel = up * Quat::from_rotation_x(foot.roll);
         let ankle = if leg.sole {
             knuckle - heel * (b[leg.cannon].tail - b[leg.cannon].head)

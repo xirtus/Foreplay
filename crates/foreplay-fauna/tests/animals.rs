@@ -948,7 +948,8 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
                 for (paw, at) in a.hooves().iter().zip(paws).filter(|_| held) {
                     assert!(paw.distance(at) < 0.03, "{name}: a paw is {} off after {since} s", paw.distance(at));
                 }
-                if held {
+                // The head of one that goes down still swings: teeth need a little longer than paws.
+                if held && since - anew > 0.9 {
                     off = off.max(a.bite_at().distance(bite));
                 }
             }
@@ -988,9 +989,9 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
 fn a_cat_drags_its_prey_away_and_tears_at_it() {
     let (dt, g) = (0.004, 9.81f32);
     for (cat, prey) in [
-        (Plan::puma(3).with_jaws(), Plan::deer(3)),
-        (Plan::lion(3).with_jaws(), Plan::zebra(3)),
-        (Plan::lynx(3).with_jaws(), Plan::hare(3, 0.0)),
+        (Plan::puma(3).with_jaws().with_toes(), Plan::deer(3)),
+        (Plan::lion(3).with_jaws().with_toes(), Plan::zebra(3)),
+        (Plan::lynx(3).with_jaws().with_toes(), Plan::hare(3, 0.0)),
     ] {
         let name = format!("{} and {}", cat.name, prey.name);
         let h = cat.hip;
@@ -1071,7 +1072,8 @@ fn a_cat_drags_its_prey_away_and_tears_at_it() {
 #[test]
 fn a_cat_with_jaws_looks_the_same_with_its_mouth_shut() {
     let (plain, jaws) = (Plan::puma(3), Plan::puma(3).with_jaws());
-    assert!(plain.jaw().is_none() && jaws.jaw() == Some(plain.bones.len()));
+    assert!(plain.jaw().is_none() && jaws.jaw() == Some(jaws.bones.len() - 1));
+    assert!(jaws.bones[..plain.bones.len()].iter().zip(&plain.bones).all(|(a, b)| a.head == b.head));
     assert!(Plan::deer(3).with_jaws().jaw().is_none(), "only cats have jaws yet");
     let cell = 0.008;
     let (one, two) = (plain.grow(cell), jaws.grow(cell));
@@ -1088,6 +1090,58 @@ fn a_cat_with_jaws_looks_the_same_with_its_mouth_shut() {
         wide.step(0.005, &Intent::STAND, |_| 0.0);
     }
     assert!((wide.gape() - 0.9).abs() < 0.02);
+}
+
+/// X-rays of walking cats (Caliebe and others 1991, 10.1111/j.1460-9568.1991.tb00807.x):
+/// from the touch of the paw to the end of its stand the knuckles bend back from 240 to
+/// 300 degrees, and they let go just before it leaves the ground.
+#[test]
+fn a_walking_cat_rolls_over_its_toes() {
+    for plan in [Plan::puma(3), Plan::lion(3), Plan::leopard(3), Plan::lynx(3), Plan::wolf(3)] {
+        let (name, plan) = (plan.name, plan.with_toes());
+        let toe = |leg: usize| (0..plan.bones.len()).find(|&k| k > plan.legs[3].foot && plan.bones[k].parent == Some(plan.legs[leg].foot)).expect("it has toes");
+        let mut it = Walker::new(&plan, Vec3::ZERO, 0.0);
+        let want = Intent::go(1.7 * plan.hip);
+        let dt = 0.004;
+        for _ in 0..2000 {
+            it.step(dt, &want, |_| 0.0);
+        }
+        for leg in [0, 2] {
+            let (id, l) = (toe(leg), plan.legs[leg]);
+            let level = |v: Vec3| v.y.atan2(v.z);
+            let (mut first, mut most, mut lifts, mut fast) = (None, 0.0f32, 0.0f32, 0.0f32);
+            let mut last = it.pose().joints[id].0;
+            let mut stood = true;
+            for _ in 0..(3.0 / dt) as usize {
+                it.step(dt, &want, |_| 0.0);
+                let pose = it.pose().joints;
+                let flat = level(pose[id].0 * Vec3::Z);
+                fast = fast.max(last.angle_between(pose[id].0) / dt);
+                last = pose[id].0;
+                let on = it.standing()[leg];
+                if on {
+                    let b = plan.bones[l.cannon];
+                    let knuckles = (flat - level(pose[l.cannon].0 * (b.tail - b.head))).to_degrees().rem_euclid(360.0) + 180.0;
+                    if !stood {
+                        first = Some(knuckles);
+                    }
+                    if first.is_some() {
+                        most = most.max(knuckles);
+                        // The heel of the paw is up while the toes still lie flat.
+                        if flat.abs() < 0.1 {
+                            lifts = lifts.max(-level(pose[l.foot].0 * Vec3::Z));
+                        }
+                    }
+                }
+                stood = on;
+            }
+            let first = first.expect("it walks");
+            println!("{name}, leg {leg}: {first:.0} to {most:.0} degrees, heel up {:.0} over flat toes, {fast:.0} rad/s", lifts.to_degrees());
+            assert!(most - first > 25.0 && most < 310.0, "{name}, leg {leg}: knuckles from {first} to {most}");
+            assert!(lifts > 0.12, "{name}, leg {leg}: its toes lift with the paw");
+            assert!(fast < 22.0 * (0.85 / plan.hip).max(1.0).sqrt(), "{name}, leg {leg}: its toes snap, {fast} rad/s");
+        }
+    }
 }
 
 /// An elk that is held for a minute tears about, but in one piece.

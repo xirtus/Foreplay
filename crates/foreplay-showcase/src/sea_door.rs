@@ -168,7 +168,19 @@ fn way_in(p: vec3f) -> bool {{
             let s = (p - hub).dot(along);
             let d = (p - hub).perp_dot(along).abs();
             let wind = 1.2 * (s * 0.21).sin() + 0.8 * (s * 0.083 + 1.0).sin();
-            let k = (1.0 - smoothstep(4.6, 15.0 + wind, d)) * smoothstep(-14.0, 0.0, s) * (1.0 - smoothstep(end + 1.0, end + 2.4, s));
+            let k = (1.0 - smoothstep(4.6, 15.0 + wind, d)) * smoothstep(-14.0, 0.0, s) * (1.0 - smoothstep(end + 1.8, end + 3.4, s));
+            lerp(old, old.min(bed), k)
+        });
+        // nor does it reach into the glass of the ring
+        let t = lay.tunnel.clone();
+        let far = Vec2::new(t.rx, t.rz) + Vec2::splat(20.0);
+        lay.edit(t.center - far, t.center + far, |old, p| {
+            let q = (p - t.center) / Vec2::new(t.rx, t.rz);
+            let l = q.length().max(0.1);
+            let d = (l - 1.0).abs() * l / (q / Vec2::new(t.rx, t.rz)).length().max(1e-6);
+            let dome = t.domes.iter().map(|c| p.distance(Vec2::new(c.x, c.z)) - t.dome_radius).fold(f32::MAX, f32::min);
+            let wind = 1.0 * (p.x * 0.17).sin() + 0.8 * (p.y * 0.13 + 1.0).sin();
+            let k = (1.0 - smoothstep(4.4, 13.0 + wind, d)) * smoothstep(1.0, 9.0, dome);
             lerp(old, old.min(bed), k)
         });
         let door = Self::new(lay, 0.0);
