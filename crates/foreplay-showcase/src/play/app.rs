@@ -515,6 +515,15 @@ pub fn pick_surface_format(formats: &[wgpu::TextureFormat]) -> Option<(wgpu::Tex
     Some((f, f.remove_srgb_suffix()))
 }
 
+/// There is no window of our own on SexOS: a host shows the pictures ([`super::host::HostSession`]).
+///
+/// # Errors
+/// Always.
+#[cfg(target_os = "hermit")]
+pub fn run_window<G: Game + 'static>(_scene: Arc<Scene>, _game: G, _cfg: WindowConfig) -> Result<(), String> {
+    Err("on SexOS a host shows the game (play::host::HostSession)".into())
+}
+
 #[cfg(not(target_os = "hermit"))]
 /// Open the play window and run `game` until the window closes or Esc is
 /// pressed twice (first Esc releases the cursor and shows the graphics
