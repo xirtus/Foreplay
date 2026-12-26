@@ -1474,10 +1474,11 @@ impl Layout {
         self.harbour_terrace(&bw, bay, 1.7);
         // Piers radiate from the boardwalk toward the bay centre.
         let mut piers = Vec::new();
-        for k in [6usize, 13, 20, 27, 34] {
+        // Each ends so far from its centre; what is drawn and what is walked on both go by this.
+        for (k, short) in [(6usize, 18.0f32), (13, 19.0), (20, 8.0), (27, 17.0), (34, 16.5)] {
             let s = bw[k];
             let to = (bay - s).normalize();
-            let len = ([38.0f32, 52.0, 64.0, 50.0, 36.0][(k - 6) / 7]).min(s.distance(bay) - 14.0).max(12.0);
+            let len = (s.distance(bay) - short).max(8.0);
             let e = s + to * len;
             piers.push((Vec3::new(s.x, 1.7, s.y), Vec3::new(e.x, 1.7, e.y)));
         }

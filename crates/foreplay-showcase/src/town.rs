@@ -885,7 +885,7 @@ fn build_house(sink: &mut HouseSink, lay: &Layout, plan: &TownPlan, l: &HLot) {
                 if d > 2.6 && y < ywall - 0.4 && y < other_top {
                     let a = ff.p(x, y, 0.03);
                     let b = base + fwd3 * (d - 0.12) + Vec3::Y * (y + lr.range(-0.25, 0.25));
-                    crate::townlife::laundry_line(m, a, b, lr.next_u64());
+                    life.push(Anchor::new(Kind::Laundry, a, Vec3::Z, b - a, lr.next_u64()));
                 }
             }
         }
