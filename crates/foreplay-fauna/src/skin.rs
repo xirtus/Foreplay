@@ -48,6 +48,8 @@ pub enum Cover {
     Mottled = 10,
     /// Bare hide under slime: a moray. Pebbled like fine leather, crimped, with specks.
     Slime = 11,
+    /// Loose, dull hide without scales: an anglerfish. Pale threads and small pits along it, hardly any shine.
+    Velvet = 12,
 }
 
 /// Where on the animal, at rest.
@@ -346,6 +348,41 @@ pub fn touch(cover: Cover, s: &Spot) -> Touch {
             let [d, luck] = strewn(s.p / 0.0085);
             o.shade *= 1.0 + 1.1 * seen(0.0014) * step(luck, 0.70) * (1.0 - ease(0.05, 0.10, d));
         }
+        Cover::Velvet => {
+            o.gloss = 0.020;
+            o.rough = vec2(0.66, 0.78);
+            o.nap = 0.05;
+            // Clouds a centimetre wide, a little torn.
+            let q = s.p / 0.0095;
+            let q = q + 0.9 * vec3(noise(q * 1.7), noise(q * 1.7 + 7.0), noise(q * 1.7 + 13.0));
+            o.shade *= 1.0 + (0.65 * noise(q) + 0.35 * noise(q * 2.7 + 3.0) - 0.5);
+            // Everything finer is drawn out along the lie, and wavers.
+            let sway = vec3(noise(s.p * 210.0), noise(s.p * 210.0 + 7.0), noise(s.p * 210.0 + 13.0));
+            let q = s.p - lie * (0.72 * s.p.dot(lie)) + 0.0013 * sway;
+            // Where the threads lie close, and where the dark hide shows.
+            let close = noise(s.p * 330.0 + 21.0);
+            let k = seen(0.0012);
+            if k > 0.0 {
+                let a = 0.6 * noise(q / 0.00090) + 0.4 * noise(q / 0.00042 + 3.0);
+                let fold = lines(q / 0.0030, b, 2.2);
+                o.n = (n - b * (0.13 * k * fold)).normalize();
+                o.shade *= 1.0 + k * (1.5 * (a - 0.5) - 0.10 * ease(0.2, 1.2, -fold));
+            }
+            let k = seen(0.00055);
+            if k > 0.0 {
+                // A thread runs where the noise is near its middle, so it is long and thin.
+                let a = 0.7 * noise(q / 0.00052 + 5.0) + 0.3 * noise(q / 0.00019 + 11.0);
+                let thread = (1.0 - ease(0.0, 0.12, (a - 0.5).abs())) * ease(0.25, 0.80, close);
+                o.shade *= 1.0 + k * (0.48 * thread - 0.10);
+                // The threads are a little wet.
+                o.gloss += 0.025 * k * thread;
+            }
+            let k = seen(0.00030);
+            if k > 0.0 {
+                let a = 0.5 * noise(s.p / 0.00016) + 0.5 * noise(s.p / 0.00008 + 9.0);
+                o.shade *= 1.0 + 1.1 * k * (a - 0.5);
+            }
+        }
         Cover::Denticles => {
             o.gloss = 0.030;
             o.rough = vec2(0.36, 0.56);
@@ -460,7 +497,7 @@ impl Touch {
 mod tests {
     use super::*;
 
-    const ALL: [Cover; 12] = [
+    const ALL: [Cover; 13] = [
         Cover::Wet,
         Cover::FineScales,
         Cover::Denticles,
@@ -473,6 +510,7 @@ mod tests {
         Cover::Horn,
         Cover::Mottled,
         Cover::Slime,
+        Cover::Velvet,
     ];
 
     fn spot(k: usize, px: f32) -> Spot {
@@ -496,7 +534,7 @@ mod tests {
                     let t = touch(c, &s);
                     assert!(t.n.is_normalized() && t.n.dot(s.n) > 0.2, "{c:?} {px} {}", t.n.dot(s.n));
                     // what has a pattern of its own is darker in it, and has bright specks
-                    let most = if matches!(c, Cover::Mottled | Cover::Slime) { 0.04..3.5 } else { 0.3..1.4 };
+                    let most = if matches!(c, Cover::Mottled | Cover::Slime | Cover::Velvet) { 0.04..3.5 } else { 0.3..1.4 };
                     assert!(most.contains(&t.shade), "{c:?} {px} {}", t.shade);
                     assert!((0.0..=1.0).contains(&t.scar));
                     let got = t.light(vec3(0.3, 0.9, 0.1).normalize(), s.n);

@@ -129,6 +129,25 @@ fn pelt_touch(kind: u32, p: vec3<f32>, n: vec3<f32>, grain: vec3<f32>, px: f32) 
         let m = pelt_seen(px, 0.00075);
         if (m > 0.0) { let t = pelt_cobbles(p / 0.00075, 0.6); o.n = normalize(o.n - (t.fall - n * dot(t.fall, n)) * (0.16 * m)); o.shade *= 1.0 + 0.40 * m * (t.open * (0.80 + 0.40 * t.luck) - 0.80); }
         let e = pelt_strewn(p / 0.0085); o.shade *= 1.0 + 1.1 * pelt_seen(px, 0.0014) * step(0.70, e.y) * (1.0 - pelt_ease(0.05, 0.10, e.x));
+    } else if (kind == 12u) {
+        o.gloss = 0.020; o.rough = vec2(0.66, 0.78); o.nap = 0.05;
+        let c = p / 0.0095; let d = c + 0.9 * vec3(pelt_noise(c * 1.7), pelt_noise(c * 1.7 + 7.0), pelt_noise(c * 1.7 + 13.0));
+        o.shade *= 1.0 + (0.65 * pelt_noise(d) + 0.35 * pelt_noise(d * 2.7 + 3.0) - 0.5);
+        let sway = vec3(pelt_noise(p * 210.0), pelt_noise(p * 210.0 + 7.0), pelt_noise(p * 210.0 + 13.0));
+        let q = p - lie * (0.72 * dot(p, lie)) + 0.0013 * sway; let close = pelt_noise(p * 330.0 + 21.0);
+        let k = pelt_seen(px, 0.0012);
+        if (k > 0.0) {
+            let a = 0.6 * pelt_noise(q / 0.00090) + 0.4 * pelt_noise(q / 0.00042 + 3.0); let fold = pelt_lines(q / 0.0030, b, 2.2);
+            o.n = normalize(n - b * (0.13 * k * fold)); o.shade *= 1.0 + k * (1.5 * (a - 0.5) - 0.10 * pelt_ease(0.2, 1.2, -fold));
+        }
+        let m = pelt_seen(px, 0.00055);
+        if (m > 0.0) {
+            let a = 0.7 * pelt_noise(q / 0.00052 + 5.0) + 0.3 * pelt_noise(q / 0.00019 + 11.0);
+            let thread = (1.0 - pelt_ease(0.0, 0.12, abs(a - 0.5))) * pelt_ease(0.25, 0.80, close);
+            o.shade *= 1.0 + m * (0.48 * thread - 0.10); o.gloss += 0.025 * m * thread;
+        }
+        let w = pelt_seen(px, 0.00030);
+        if (w > 0.0) { o.shade *= 1.0 + 1.1 * w * (0.5 * pelt_noise(p / 0.00016) + 0.5 * pelt_noise(p / 0.00008 + 9.0) - 0.5); }
     } else if (kind == 2u) {
         o.gloss = 0.030; o.rough = vec2(0.36, 0.56); o.nap = 0.20;
         o.n = normalize(n - lie * 0.10);
