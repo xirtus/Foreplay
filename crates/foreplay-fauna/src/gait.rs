@@ -106,6 +106,26 @@ const SOONER: f32 = 0.25;
 /// Part of a swing in which the body lets go of a foot, or gets ready for it.
 const LETS: f32 = 0.3;
 
+/// How the plane of an arm turns to reach `to` from its top, wherever that is:
+/// as from straight ahead by the shortest way, so that it only turns over
+/// right behind the shoulder. `part` of that, the rest as `side` has it. The
+/// foot is `wide` out in that plane.
+fn ahead_of(to: Vec3, wide: f32, side: Quat, part: f32) -> Quat {
+    let ahead = vec3(0.0, -0.2, 0.98).normalize();
+    let mut turn = side;
+    let mut goal = to;
+    for _ in 0..3 {
+        let way = goal.normalize_or(ahead);
+        let near = side.slerp(Quat::from_rotation_arc(ahead, way), part);
+        let (x, z) = (near * Vec3::X, near * Vec3::Z);
+        let out = (x - way * way.dot(x)).normalize_or(x);
+        let on = (z - out * out.dot(z)).normalize_or(z);
+        turn = Quat::from_mat3(&bevy_math::Mat3::from_cols(out, on.cross(out), on));
+        goal = to - out * wide;
+    }
+    turn
+}
+
 /// How far a foot still is from where its stride has it, and how fast that shrinks:
 /// a leap ends anywhere in a stride, and a walk may stop there. The feet find into it like something with weight.
 #[derive(Clone, Copy, Debug, Default)]
@@ -788,11 +808,13 @@ impl Walker {
                 }
                 None if late.off != [Vec3::ZERO; 2] || late.loose != [0.0; 2] => {
                     let [x, v] = &mut late.off;
-                    *v += (-w * w * *x - 2.0 * w * *v) * dt;
-                    *x += *v * dt;
+                    // Exact, so that long steps in time do not make it swing.
+                    let left = (-w * dt).exp();
+                    let on = (*v + w * *x) * dt;
+                    (*x, *v) = ((*x + on) * left, (*v - w * on) * left);
                     let [y, u] = &mut late.loose;
-                    *u += (-w * w * *y - 2.0 * w * *u) * dt;
-                    *y += *u * dt;
+                    let on = (*u + w * *y) * dt;
+                    (*y, *u) = ((*y + on) * left, (*u - w * on) * left);
                     if x.length() < 1e-4 && v.length() < 1e-3 && y.abs() < 1e-3 {
                         *late = Late::default();
                     }
@@ -1586,8 +1608,19 @@ impl Walker {
         let used = if leg.sole { 2 } else { 3 };
         let wide: f32 = bones[..used].iter().map(|v| v.x).sum();
         let deep = -(to.x * to.x + to.y * to.y - wide * wide).max(1e-6).sqrt();
-        let side = to.y.atan2(to.x) - deep.atan2(wide);
-        let mut to = vec2(to.z, -deep);
+        let side = Quat::from_rotation_z(to.y.atan2(to.x) - deep.atan2(wide));
+        let (side, mut to) = if leg.front && self.plan.paws.is_some() && self.hush > 0.0 {
+            // Arms that hold on reach ahead at the height of the shoulder, and
+            // over it, where a leg that only leans aside would turn over.
+            // Letting go, it leans again only once the paw is well below.
+            let level = self::ease(((to.y / to.length().max(1e-6) + 0.85) / 0.35).clamp(0.0, 1.0));
+            let part = self.hush.max(level * (20.0 * self.hush).min(1.0));
+            let reach = ahead_of(to, wide, side, part);
+            let to = reach.inverse() * to;
+            (reach, vec2(to.z, -to.y))
+        } else {
+            (side, vec2(to.z, -deep))
+        };
         // Lean ahead from straight down, and length, in that plane.
         let [upper, lower, cannon] = bones.map(|v| (v.z.atan2(-v.y), vec2(v.z, v.y).length()));
         let along = |(lean, long): (f32, f32)| vec2(lean.sin(), lean.cos()) * long;
@@ -1690,7 +1723,7 @@ impl Walker {
         let knee = along((one, lower.1));
         let down = rest * (far / rest.length().max(1e-6)) - knee;
         let two = down.x.atan2(down.y);
-        let whole = base * Quat::from_rotation_z(side);
+        let whole = base * side;
         let mut at = start;
         for (k, (v, lean)) in chain
             .iter()

@@ -963,8 +963,8 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
                     let dv = v.distance(speeds[k][j]) / (g * h).sqrt();
                     // The hit itself, and hooves that kick the ground.
                     let blow = struck.is_some() && since < 0.1;
-                    // Those that kick the ground, a leg that slips in the fight, and forelegs that let go and look for it.
-                    let most = if k == 1 && b.fallen() > 0.0 { 16.0 } else if k == 1 && struck.is_some() { 10.0 } else if k == 0 && since > 6.0 && since < 6.3 { 11.0 } else { 7.0 };
+                    // Those that kick the ground, and a leg that slips in the fight.
+                    let most = if k == 1 && b.fallen() > 0.0 { 16.0 } else if k == 1 && struck.is_some() { 10.0 } else { 7.0 };
                     assert!(i < 3 || blow || j == bone::EAR_L || j == bone::EAR_R || dv < most, "{name}: bone {j} of {k} jumps by {dv} at {t}, {since} after");
                     speeds[k][j] = v;
                 }
