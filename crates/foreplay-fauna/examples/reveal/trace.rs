@@ -793,6 +793,26 @@ impl<'a> Scene<'a> {
         self.turn.store(1, std::sync::atomic::Ordering::Relaxed);
         let two = self.expose(lens, (w, h), half, &see);
         self.turn.store(0, std::sync::atomic::Ordering::Relaxed);
+        // One lucky ray must not leave a bright speck: no pixel outshines all but two round it.
+        let calm = |of: Vec<Vec3>| -> Vec<Vec3> {
+            let bright = |c: Vec3| c.dot(vec3(0.3, 0.6, 0.1));
+            rows(w, h, |x, y, _| {
+                let mut near = [0.0f32; 8];
+                let mut n = 0;
+                for j in y.saturating_sub(1)..(y + 2).min(h) {
+                    for i in x.saturating_sub(1)..(x + 2).min(w) {
+                        if (i, j) != (x, y) {
+                            near[n] = bright(of[j * w + i]);
+                            n += 1;
+                        }
+                    }
+                }
+                near.sort_by(|a, b| b.total_cmp(a));
+                let c = of[y * w + x];
+                c * (1.10 * near[2] / bright(c).max(1e-6)).min(1.0)
+            })
+        };
+        let (one, two) = (calm(one), calm(two));
         // What is seen: colour, facing and distance.
         let (ahead, right, up) = lens.axes();
         let guide: Vec<(Vec3, Vec3, f32)> = rows(w, h, |x, y, rng| {
@@ -977,7 +997,7 @@ impl<'a> Scene<'a> {
                                     lens.view / h as f32,
                                     &mut rng,
                                 );
-                                sum += c.min(Vec3::splat(12.0));
+                                sum += c.min(Vec3::splat(2.6));
                             }
                             sum / rays as f32
                         })

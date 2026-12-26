@@ -350,6 +350,10 @@ fn mend(pose: &mut Pose, rest: &[Vec3]) {
             high = 0.0;
         }
         let (thigh, knee, sole, ankle) = at(high);
+        // Still too far: the foot comes to the leg, never the leg off the foot.
+        let short_by = (ankle - knee).normalize() * (ankle.distance(knee) - whole).max(0.0);
+        let ankle = ankle - short_by;
+        pose.joints[k + 4].1 -= short_by;
         // The hock bends back.
         let d = (ankle - knee).length().min(whole);
         let way = (ankle - knee).normalize();
@@ -527,7 +531,7 @@ pub fn draw(size: (usize, usize), rays: usize) {
     };
     let sun = (vec3(-0.75, 0.62, 0.55), vec3(3.6, 3.1, 2.4) * PI * 0.6, 0.02);
     // Bush and thorn trees far off; the seam of their circle lies behind the camera.
-    let veld = |d: Vec3| bird::behind(vec3(d.z, d.y, d.x));
+    let veld = |d: Vec3| savanna(d, sun.0);
     let mut scene = Scene::new(world, &m, &scene::blue, &veld, sun);
     said("sorted");
     let mut push = [0.0f32; 2];
@@ -589,4 +593,88 @@ pub fn draw(size: (usize, usize), rays: usize) {
         save(out, &scene.clean(&lens, size, rays), size.0, number("LIGHT", 0.50));
         said(out);
     }
+}
+
+/// What lies far behind on the savanna, all the way round without a seam: fair
+/// weather clouds, two rows of hills in the haze, thorn trees and dry grass.
+/// `sun` is where the light comes from.
+pub fn savanna(d: Vec3, sun: Vec3) -> Vec3 {
+    let round = vec2(d.x, d.z).normalize_or(Vec2::X);
+    // The seam of the angle lies behind the camera; what is wide has none.
+    let a = (-round.y).atan2(-round.x);
+    let el = d.y / vec2(d.x, d.z).length().max(1.0e-3);
+    let n = |p: Vec3| crate::macaw::noise(vec2(p.x + 0.71 * p.z, p.y - 0.53 * p.z));
+    let on = |k: f32, o: f32| n((round * k).extend(o));
+    let glow = d.normalize().dot(sun.normalize()).max(0.0);
+    // Blue above, pale and warm towards the ground.
+    let mut c = vec3(0.86, 0.84, 0.78).lerp(vec3(0.52, 0.68, 0.86), smooth(0.0, 0.16, el)).lerp(vec3(0.20, 0.38, 0.68), smooth(0.10, 0.75, el));
+    c += vec3(0.30, 0.22, 0.12) * glow.powi(6);
+    if el > 0.0 {
+        // Heaps of cloud with flat feet: rows of them, smaller towards the horizon.
+        let at = round / (el + 0.055);
+        let heap = |p: Vec2| {
+            let (mut sum, mut k, mut much) = (0.0, 0.42, 1.0);
+            for i in 0..6 {
+                sum += much * n((p * k).extend(i as f32 * 5.3));
+                (k, much) = (k * 2.13, much * 0.52);
+            }
+            sum
+        };
+        let here = heap(at);
+        let lit = heap(at + vec2(sun.x, sun.z).normalize_or(Vec2::X) * 0.16);
+        let much = smooth(0.10, 0.52, here) * smooth(0.012, 0.05, el);
+        let shade = (0.55 + 1.1 * (here - lit)).clamp(0.0, 1.0);
+        let white = vec3(0.56, 0.60, 0.68).lerp(vec3(1.10, 1.06, 0.99), shade);
+        c = c.lerp(white.lerp(c, 0.45 * smooth(0.18, 0.02, el)), 0.92 * much);
+    }
+    let far = 0.050 + 0.026 * on(3.0, 1.0) + 0.012 * on(8.0, 2.0) + 0.003 * on(31.0, 2.5);
+    c = c.lerp(vec3(0.47, 0.55, 0.64) * (1.0 + 0.10 * n(vec3(a * 40.0, el * 90.0, 4.0))), smooth(far + 0.0015, far - 0.0015, el));
+    let near = 0.022 + 0.018 * on(4.0, 6.0) + 0.006 * on(15.0, 7.0) + 0.002 * on(60.0, 7.5);
+    c = c.lerp(vec3(0.40, 0.42, 0.36) * (1.0 + 0.16 * n(vec3(a * 110.0, el * 260.0, 8.0))), smooth(near + 0.001, near - 0.001, el));
+    // Thorn trees with flat crowns on forked stems, as many as go round.
+    for (row, haze) in [(0.0f32, 0.60f32), (1.0, 0.32), (2.0, 0.06)] {
+        let many = [104.0f32, 76.0, 52.0][row as usize];
+        let step = std::f32::consts::TAU / many;
+        let x = a / step + 0.37 * row;
+        for i in (-3..=3).map(|k| x.floor() + k as f32) {
+            let own = |o: f32| foreplay_fauna::shape::luck(i.rem_euclid(many) + 0.5, o + 7.0 * row);
+            if own(1.0) < 0.60 {
+                continue;
+            }
+            let tall = (0.026 + 0.015 * row) * (0.6 + 0.7 * own(2.0));
+            let half = tall * (0.55 + 0.55 * own(3.0));
+            let u = (x - i - own(4.0)) * step / half;
+            if u.abs() > 1.3 || el > 1.4 * tall {
+                continue;
+            }
+            let v = el / tall;
+            let q = vec2(u * half, el);
+            let rag = 0.30 * n((q * 260.0).extend(i)) + 0.22 * n((q * 620.0).extend(i)) + 0.14 * n((q * 1500.0).extend(i));
+            // Two or three decks of leaves, one over another.
+            let mut leaves = 0.0f32;
+            let mut top = 0.0f32;
+            for deck in 0..3 {
+                let e = own(10.0 + deck as f32);
+                let (mid, wide) = ((own(14.0 + deck as f32) - 0.5) * 0.9, 0.40 + 0.35 * e);
+                let w = (u - mid) / wide;
+                let high = 0.66 + 0.15 * deck as f32 * (0.6 + 0.6 * e) + 0.05 * w * w;
+                let thick = 0.115 * (1.0f32 - w * w).max(0.0).sqrt();
+                let is = smooth(0.030, -0.030, (v - high).abs() - thick * (1.0 + 1.3 * rag)) * smooth(1.0, 0.93, w.abs());
+                if is > leaves {
+                    (leaves, top) = (is, (v - high) / 0.115);
+                }
+            }
+            let fork = (0.50 * (v - 0.22).max(0.0) + 0.02) * u.signum();
+            let stem = smooth(0.050, 0.018, (u - fork).abs()) * smooth(0.80, 0.70, v) * smooth(-0.02, 0.0, v);
+            let through = |k: Vec3| k.lerp(vec3(0.60, 0.64, 0.66), haze);
+            c = c.lerp(through(vec3(0.115, 0.090, 0.062)), 0.95 * stem);
+            c = c.lerp(through(vec3(0.150, 0.160, 0.070) * (0.85 + 0.40 * top + 1.2 * rag).max(0.25)), 0.94 * leaves);
+        }
+    }
+    let bush = 0.006 + 0.011 * on(23.0, 5.0).max(0.0) + 0.004 * on(90.0, 6.0) + 0.0015 * on(400.0, 6.5);
+    let leaf = vec3(0.185, 0.175, 0.090) * (1.0 + 0.6 * (0.6 * n(vec3(a * 150.0, el * 330.0, 9.0)) + 0.5 * n(vec3(a * 420.0, el * 800.0, 9.5))));
+    c = c.lerp(leaf, smooth(bush + 0.0008, bush - 0.0008, el));
+    let f = 1.0 / (0.02 - el.min(0.0));
+    let grass = vec3(0.50, 0.385, 0.205) * (1.0 + 0.16 * n((round * 14.0).extend(f * 1.7)));
+    c.lerp(grass, smooth(0.0015, -0.0015, el))
 }

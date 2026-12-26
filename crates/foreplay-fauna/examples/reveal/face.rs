@@ -90,7 +90,7 @@ fn moved(h: &Head, m: &Mien, p: Vec3, below: Option<bool>) -> Vec3 {
     // The funnel: out, and in to the middle.
     let funnel = bell(vec3(x * 0.8, p.y - line, 0.7 * (p.z - mid.z)), vec3(0.95 * wide, 0.62 * r, 1.0 * r));
     q.z += 26.0 * k * m.hoot * funnel;
-    q.x -= p.x * 0.42 * m.hoot * bell(vec3(0.0, p.y - line, 0.7 * (p.z - end.z)), vec3(1.0, 0.8 * r, 1.4 * r)) * smooth(1.9 * wide, 0.9 * wide, x);
+    q.x -= p.x * 0.07 * m.hoot * bell(vec3(0.0, p.y - line, 0.7 * (p.z - end.z)), vec3(1.0, 0.8 * r, 1.4 * r)) * smooth(1.9 * wide, 0.9 * wide, x);
     q.y += (low - 0.5) * -12.0 * k * m.hoot * funnel;
     q.z += 7.0 * k * m.hoot * funnel * low;
     // Brow and scalp.
@@ -444,7 +444,11 @@ pub fn draw(name: &str, size: (usize, usize), rays: usize) {
         s.tris.iter().map(|t| Tri { c: t.map(c), kind: layers::kind(what) }).collect::<Vec<_>>()
     };
     let teeth = h.teeth();
-    let under = Sheet::new(solid(&|p| (h.far(p) + 9.5 * k).min(h.skull(p).min(h.jaw(p)) - 1.2 * k).max(hollow(p)).max(h.far(p) + 7.0 * k), 2.2, Tissue::Fat));
+    let under = Sheet::new(solid(&|p| (h.far(p) + 10.5 * k).min(h.skull(p).min(h.jaw(p)) - 1.2 * k).max(hollow(p)).max(h.far(p) + 7.8 * k), 2.2, Tissue::Fat));
+    // The same dark, for the inside of the cheeks behind a face with its skin on.
+    let mut lining = solid(&|p| (h.far(p) + 6.5 * k).max(hollow(p)), 3.0, Tissue::Tongue);
+    lining.iter_mut().for_each(|t| t.kind = MOUTH);
+    let lining = Sheet::new(lining);
     let temple = Sheet::new(solid(&|p| h.temple(p).max(1.0 - h.skull(p)), 1.8, Tissue::Muscle));
     let chew = Sheet::new(solid(&|p| h.chew(p).max(1.0 - h.skull(p)), 1.8, Tissue::Muscle));
     let bone = Sheet { still: true, ..Sheet::new(solid(&|p| h.skull(p), 1.4, Tissue::Bone)) };
@@ -568,6 +572,7 @@ pub fn draw(name: &str, size: (usize, usize), rays: usize) {
             put(&[&above, &below], None, Gone::Nothing),
             put(&[&bone, &jaw, &neck_bones], None, off),
             put(&[&palate, &floor, &tongue, &throat], None, slab(meat_a, meat_b)),
+            put(&[&lining], None, slab(skin_a, skin_b)),
             put(&[&flesh, &neck_flesh], None, meat_on),
             put(&[&under], None, meat_on),
             put(&[&temple, &chew], None, meat_on),

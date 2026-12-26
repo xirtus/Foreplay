@@ -128,6 +128,39 @@ fn tuck(parts: &mut [Part], body: &foreplay_fauna::Body, deep: f32) {
     }
 }
 
+/// Vessels and nerves near the skin go with it: held by their bones alone they
+/// stand off a bent leg like a slack string.
+fn follow(parts: &mut [Part], body: &foreplay_fauna::Body) {
+    const SIDE: f32 = 0.06;
+    let key = |p: Vec3| (p / SIDE).floor().as_ivec3();
+    let mut near: std::collections::HashMap<bevy_math::IVec3, Vec<u32>> = std::collections::HashMap::new();
+    for (i, v) in body.vertices.iter().enumerate().filter(|v| v.1.loose <= 0.0) {
+        near.entry(key(v.pos)).or_default().push(i as u32);
+    }
+    let cords = [Tissue::Artery, Tissue::Vein, Tissue::Nerve];
+    for p in parts.iter_mut().filter(|p| cords.contains(&p.what)).flat_map(|p| &mut p.points) {
+        let k = key(p.pos);
+        let around = (0..27).filter_map(|d| near.get(&(k + bevy_math::ivec3(d % 3 - 1, d / 3 % 3 - 1, d / 9 - 1)))).flatten();
+        let Some(v) = around.map(|&i| &body.vertices[i as usize]).min_by(|a, b| a.pos.distance_squared(p.pos).total_cmp(&b.pos.distance_squared(p.pos))) else {
+            continue;
+        };
+        let much = smooth(0.060, 0.035, v.pos.distance(p.pos));
+        let mut by: Vec<(u8, f32)> = Vec::new();
+        for (b, w) in p.bones.into_iter().zip(p.weights.map(|w| w * (1.0 - much))).chain(v.bones.into_iter().zip(v.weights.map(|w| w * much))) {
+            match by.iter_mut().find(|o| o.0 == b) {
+                Some(o) => o.1 += w,
+                None => by.push((b, w)),
+            }
+        }
+        by.sort_by(|a, b| b.1.total_cmp(&a.1));
+        by.resize(4, (0, 0.0));
+        let whole = by.iter().map(|b| b.1).sum::<f32>().max(1e-6);
+        for (k, (b, w)) in by.into_iter().enumerate() {
+            (p.bones[k], p.weights[k]) = (b, w / whole);
+        }
+    }
+}
+
 /// One picture: its file, camera, and what is gone of coat, skin, flesh and organs.
 struct Frame {
     out: String,
@@ -305,6 +338,7 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
     let body = &worn.body;
     tuck(&mut inside.flesh, body, 0.0016);
     tuck(&mut inside.organs, body, 0.010);
+    follow(&mut inside.organs, body);
     said("coat");
     let mut world = Vec::new();
     crate::stride::strip(&mut world, start.z - 6.0, end.z + 6.0, &mut rng);
@@ -312,7 +346,7 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
     let m = |k: u16, c: &Corner, _: bool, fine: f32| if k >= 40 { matter(k, c, fine) } else { borrowed.matter(k, c, fine) };
     let sun = (vec3(0.75, 0.62, 0.55), vec3(3.6, 3.1, 2.4) * PI * 0.6, 0.02);
     // Bush and thorn trees far off, away from the camera.
-    let veld = |d: Vec3| crate::ostrich::behind(vec3(d.z, d.y, -d.x));
+    let veld = |d: Vec3| crate::stride::savanna(d, sun.0);
     let mut scene = Scene::new(world, &m, &scene::blue, &veld, sun);
     said("sorted");
     let rest = &inside.rest;
@@ -329,7 +363,7 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
         let far = eye.distance(to);
         let lens = Lens { eye, to, view: n[6] / far, open: n[15], focus: far };
         let gone = [0, 1, 2, 3].map(|k| [n[7 + 2 * k] + base.z, n[8 + 2 * k] + base.z]);
-        let posed = body.posed(pose);
+        let posed = worn.skin(pose);
         let (mut hair, mut eyes) = (Vec::new(), Vec::new());
         for mut t in worn.at(pose) {
             match t.kind {

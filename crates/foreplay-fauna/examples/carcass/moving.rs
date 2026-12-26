@@ -36,7 +36,7 @@ fn frame(v: (Vec3, Vec3, Vec3)) -> (Vec3, Mat3) {
     (v.0, Mat3::from_cols(t, n, t.cross(n)))
 }
 
-type Skin = Vec<(Vec3, Vec3, Vec3)>;
+pub type Skin = Vec<(Vec3, Vec3, Vec3)>;
 
 /// Skin that a bent neck folds inside out, laid in a soft fold instead: there it
 /// follows the smoothed shape of the bent body, with the fine shape it has at
@@ -191,9 +191,15 @@ impl Worn {
         Self { body, folds, tris, on, was: posed.into_iter().map(frame).collect(), head: pose.joints[bone::HEAD] }
     }
 
-    pub fn at(&self, pose: &Pose) -> Vec<Tri> {
+    /// Where the skin itself is, with its folds laid.
+    pub fn skin(&self, pose: &Pose) -> Skin {
         let mut posed = self.body.posed(pose);
         self.folds.lay(&mut posed);
+        posed
+    }
+
+    pub fn at(&self, pose: &Pose) -> Vec<Tri> {
+        let posed = self.skin(pose);
         let now: Vec<(Vec3, Mat3)> = posed.iter().copied().map(frame).collect();
         let head = pose.joints[bone::HEAD];
         let turn = head.0 * self.head.0.inverse();
