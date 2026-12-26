@@ -262,7 +262,16 @@ fn wind(v: Vertex) -> vec3<f32> {
         }
         return (frame.k10[v.skin.x]*vec4(p,1.0)).xyz;
     }
-    if v.surface == 77u || v.surface == 78u { return animal_value(v,v.position,true); }
+    if v.surface == 77u || v.surface == 78u {
+        var p = animal_value(v,v.position,true);
+        // A whisker (3 is added to its roughness) never gets thinner than a pixel,
+        // or only dots of it are left.
+        if v.uv.x > 2.5 && v.uv.x < 5.0 {
+            let wide = 0.00048*distance(p,frame.eye_time.xyz)-0.00025;
+            p += normalize(animal_value(v,v.normal,false)+vec3(0.0,1.0e-5,0.0))*max(wide,0.0);
+        }
+        return p;
+    }
     if v.surface == 61u {
         return v.position + vec3(0.0,mud_wave(v).x,0.0);
     }
@@ -1367,6 +1376,7 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide:
         return Material(v.color*lock.shade*light*1.04,
             normalize(face+side*(lock.side*0.55+(hair-0.5)*0.5*near+(strand-0.5)*0.4*mid)),0.62);
     }
+    let own = select(v.uv.x,v.uv.x-3.0,v.uv.x > 2.5);
     let hair = smoothstep(0.0,0.006,v.uv.y);
     let grain = normalize(v.wood_axis+vec3(0.0,1.0e-4,0.0));
     let near = 1.0-smoothstep(0.0005,0.0026,footprint);
@@ -1378,7 +1388,7 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide:
     let broad = grain_noise(v.rest*8.0);
     let light = 1.0+hair*((strand-0.5)*0.55*near+(tuft-0.5)*0.34*mid+(broad-0.5)*0.18);
     let tilt = vec3(tuft-0.5,strand-0.5,0.5-tuft)*vec3(0.30*mid,0.34*near,0.24*mid)*hair;
-    return Material(v.color*light,normalize(face+tilt),mix(v.uv.x,max(v.uv.x,0.62),hair));
+    return Material(v.color*light,normalize(face+tilt),mix(own,max(own,0.62),hair));
 }
 @fragment fn scene_fragment(v: Pixel, @builtin(front_facing) front: bool) -> Opaque {
     let coord_dx = dpdx(v.uv);
