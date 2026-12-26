@@ -522,6 +522,65 @@ pub fn build() -> GroundTextures {
     GroundTextures { albedo: vec![lawn.0, sand.0, bark.0, paving.0], data: vec![lawn.1, sand.1, bark.1, paving.1] }
 }
 
+/// A Matsynth preset as one layer: sRGB colour, and normal x, y with roughness in blue.
+fn grow_layer(name: &str) -> (RgbaImage, RgbaImage) {
+    let m = matsynth::presets::get(name).expect("a preset Matsynth ships").grow(SIZE as usize);
+    let normals = m.normals();
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    let at = |x: u32, y: u32| (y * SIZE + x) as usize;
+    let albedo = RgbaImage::from_fn(SIZE, SIZE, |x, y| {
+        let [r, g, b] = m.albedo[at(x, y)].map(|c| byte(matsynth::material::to_srgb(c)));
+        Rgba([r, g, b, 255])
+    });
+    let data = RgbaImage::from_fn(SIZE, SIZE, |x, y| {
+        let n = normals[at(x, y)];
+        Rgba([byte(n[0] * 0.5 + 0.5), byte(n[1] * 0.5 + 0.5), byte(m.rough.d[at(x, y)]), 255])
+    });
+    (albedo, data)
+}
+
+/// Extend the existing ground atlas with the three Kotor film reference
+/// layers. The loader checks the authored dimensions instead of resizing
+/// or silently substituting a missing map.
+pub(crate) fn append_film_materials(
+    ground: &mut GroundTextures,
+    root: &std::path::Path,
+) -> Result<(), String> {
+    if !root.is_dir() {
+        // not there (they are local files): Matsynth grows the road's two asphalts and mossy stone
+        let grown = std::thread::scope(|s| {
+            let jobs = ["asphalt_01", "worn_asphalt", "mossy_cobblestone"].map(|name| s.spawn(move || grow_layer(name)));
+            jobs.map(|job| job.join().expect("a material grows"))
+        });
+        for (albedo, data) in grown {
+            ground.albedo.push(albedo);
+            ground.data.push(data);
+        }
+        return Ok(());
+    }
+    let read = |asset: &str, channel: &str| -> Result<RgbaImage, String> {
+        let path = root.join(format!("{asset}_{channel}_1k.jpg"));
+        let image = image::open(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+        if image.width() != SIZE || image.height() != SIZE {
+            return Err(format!("{} must be {SIZE}×{SIZE}", path.display()));
+        }
+        Ok(image.into_rgba8())
+    };
+    for asset in ["asphalt_01", "road_damaged_clean", "mossy_stone_wall"] {
+        let albedo = read(asset, "diff")?;
+        let normal = read(asset, "nor_gl")?;
+        let roughness = read(asset, "rough")?;
+        let data = RgbaImage::from_fn(SIZE, SIZE, |x, y| {
+            let n = normal.get_pixel(x, y);
+            Rgba([n[0], n[1], roughness.get_pixel(x, y)[0], 255])
+        });
+        ground.albedo.push(albedo);
+        ground.data.push(data);
+        eprintln!("[groundtex] film reference {asset}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

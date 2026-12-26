@@ -82,6 +82,7 @@ pub struct Hero {
     last_t: f32,
     weapons: Vec<(Held, Arc<Mesh>)>,
     gun: InHand,
+    external_held: bool,
     board_tier: u8,
     model: Mat4,
     globals: Globals,
@@ -155,6 +156,7 @@ impl Hero {
             last_t: 0.0,
             weapons: [Held::Rifle, Held::Pistol, Held::Machete, Held::Great, Held::Dual, Held::Staff, Held::Spear, Held::Dagger, Held::Hatchet].into_iter().filter_map(|k| props::weapon(k).map(|m| (k, m))).collect(),
             gun: InHand::Usual,
+            external_held: false,
             board_tier: 0,
             model: Mat4::IDENTITY,
             globals,
@@ -198,8 +200,16 @@ impl Hero {
     /// What the hands hold (combat sets it).
     pub fn set_held(&mut self, held: Held) {
         self.anim.held = held;
+        self.external_held = false;
     }
-    /// Steering input -1..1 for the driving pose.
+
+    /// Keep the shared shoulder and reload pose while the level supplies
+    /// the imported equipment at the right-hand socket.
+    pub(crate) fn set_external_held(&mut self, held: Held) {
+        self.anim.held = held;
+        self.external_held = true;
+    }
+
     pub fn set_steer(&mut self, s: f32) {
         self.anim.steer = s.clamp(-1.0, 1.0);
     }
@@ -581,6 +591,7 @@ impl Hero {
         let mesh = match &self.gun {
             InHand::This(m) if gun => Some(m),
             InHand::Elsewhere if gun => None,
+            _ if self.external_held => None,
             _ => self.weapons.iter().find(|(k, _)| *k == self.anim.held).map(|w| &w.1),
         };
         if let Some(mesh) = mesh {

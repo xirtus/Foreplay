@@ -1,0 +1,7 @@
+[
+  {"t": 0.0, "shot": "driver"},
+  {"t": 0.1, "view": true, "shot": "chase"},
+  {"t": 0.4, "mv": [0.0, 0.36]},
+  {"t": 2.2, "mv": [0.0, 0.0], "shot": "approach"},
+  {"t": 2.45, "view": true, "shot": "corner"}
+]

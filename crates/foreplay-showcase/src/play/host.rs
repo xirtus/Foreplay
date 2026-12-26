@@ -112,6 +112,9 @@ impl HostSession {
 
     /// Build from explicit options.
     pub fn with_options(opts: LaunchOptions) -> Result<Self, String> {
+        if opts.level.starts_with("kotor-") {
+            return Err(format!("{} runs in its own window, not inside another program", opts.level));
+        }
         crate::load_log::begin();
         let scene = Arc::new(play_scene(&opts.level));
         crate::load_log::note("[start] level built");

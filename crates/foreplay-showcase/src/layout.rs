@@ -162,13 +162,14 @@ pub struct Grid<T: Copy> {
     pub nx: usize,
     pub nz: usize,
     pub data: Vec<T>,
+    half_extent: Vec2,
+    cell: f32,
 }
 
 impl<T: Copy + Default> Grid<T> {
-    fn new() -> Self {
-        let nx = (2.0 * EXT_X / CELL) as usize + 1;
-        let nz = (2.0 * EXT_Z / CELL) as usize + 1;
-        Self { nx, nz, data: vec![T::default(); nx * nz] }
+    fn with_spacing(nx: usize, nz: usize, cell: f32) -> Self {
+        let half_extent = Vec2::new((nx - 1) as f32, (nz - 1) as f32) * (cell * 0.5);
+        Self { nx, nz, data: vec![T::default(); nx * nz], half_extent, cell }
     }
     #[inline]
     pub fn idx(&self, i: usize, j: usize) -> usize {
@@ -176,14 +177,22 @@ impl<T: Copy + Default> Grid<T> {
     }
     #[inline]
     pub fn world(&self, i: usize, j: usize) -> Vec2 {
-        Vec2::new(-EXT_X + i as f32 * CELL, -EXT_Z + j as f32 * CELL)
+        Vec2::new(i as f32, j as f32) * self.cell - self.half_extent
     }
 }
 
 impl Grid<f32> {
+    pub(crate) fn geometry(&self) -> [f32; 3] {
+        [self.half_extent.x, self.half_extent.y, self.cell]
+    }
+
+    pub(crate) fn contains(&self, point: Vec2) -> bool {
+        point.abs().cmple(self.half_extent).all()
+    }
+
     pub fn sample(&self, x: f32, z: f32) -> f32 {
-        let fx = ((x + EXT_X) / CELL).clamp(0.0, (self.nx - 1) as f32 - 0.001);
-        let fz = ((z + EXT_Z) / CELL).clamp(0.0, (self.nz - 1) as f32 - 0.001);
+        let fx = ((x + self.half_extent.x) / self.cell).clamp(0.0, (self.nx - 1) as f32 - 0.001);
+        let fz = ((z + self.half_extent.y) / self.cell).clamp(0.0, (self.nz - 1) as f32 - 0.001);
         let (i, j) = (fx as usize, fz as usize);
         let (tx, tz) = (fx - i as f32, fz - j as f32);
         let a = self.data[self.idx(i, j)];
@@ -195,6 +204,10 @@ impl Grid<f32> {
 }
 
 pub struct Layout {
+    /// Optional local offline-fitted PBR replacement for the natural rock layer.
+    pub(crate) fitted_rock: Option<std::path::PathBuf>,
+    /// Photometric references used by the Kotor film stage.
+    pub(crate) film_materials: Option<std::path::PathBuf>,
     /// Tiered boulder cascade + fused lips under the falls.
     pub cascade: crate::cascade::Cascade,
     pub height: Grid<f32>,
@@ -553,29 +566,17 @@ pub(crate) fn pull((d, y): (f32, f32), half: f32) -> (f32, f32) {
 }
 
 impl Layout {
-    pub fn new() -> Self {
-        let mut lay = Self::bare();
-        lay.build_skatepark();
-        lay.build_pitch();
-        lay.build_rink();
-        crate::sea_door::SeaDoor::form(&mut lay);
-        lay.build_court();
-        lay
+    /// Empty renderer grids and neutral metadata for a separately authored level.
+    pub(crate) fn blank() -> Self {
+        let nx = (2.0 * EXT_X / CELL) as usize + 1;
+        let nz = (2.0 * EXT_Z / CELL) as usize + 1;
+        Self::with_grid(nx, nz, CELL)
     }
 
-    /// The island before the skate park, for land that grows on it first.
-    pub(crate) fn bare() -> Self {
-        let mut height: Grid<f32> = Grid::new();
-        // 1. analytic terrain
-        for j in 0..height.nz {
-            for i in 0..height.nx {
-                let w = height.world(i, j);
-                let k = height.idx(i, j);
-                height.data[k] = base_height(w.x, w.y);
-            }
-        }
-        let masks: Grid<[f32; 4]> = Grid::new();
-        let clear: Grid<f32> = Grid::new();
+    pub(crate) fn with_grid(nx: usize, nz: usize, cell: f32) -> Self {
+        let height = Grid::with_spacing(nx, nz, cell);
+        let masks = Grid::with_spacing(nx, nz, cell);
+        let clear = Grid::with_spacing(nx, nz, cell);
 
         let tunnel = Tunnel {
             center: Vec2::new(0.0, 15.0),
@@ -588,7 +589,9 @@ impl Layout {
             spur: Vec::new(),
         };
 
-        let mut lay = Layout {
+        Self {
+            fitted_rock: None,
+            film_materials: None,
             height,
             masks,
             clear,
@@ -635,7 +638,30 @@ impl Layout {
             court: None,
             railway: None,
             clinic: None,
-        };
+        }
+    }
+
+    pub fn new() -> Self {
+        let mut lay = Self::bare();
+        lay.build_skatepark();
+        lay.build_pitch();
+        lay.build_rink();
+        crate::sea_door::SeaDoor::form(&mut lay);
+        lay.build_court();
+        lay
+    }
+
+    /// The island before the skate park, for land that grows on it first.
+    pub(crate) fn bare() -> Self {
+        let mut lay = Self::blank();
+        // 1. analytic terrain
+        for j in 0..lay.height.nz {
+            for i in 0..lay.height.nx {
+                let w = lay.height.world(i, j);
+                let k = lay.height.idx(i, j);
+                lay.height.data[k] = base_height(w.x, w.y);
+            }
+        }
         lay.carve_lake_falls_river();
         lay.build_town();
         lay.build_harbor();

@@ -293,6 +293,7 @@ impl WeatherSystem {
             flash: self.flash(),
             point_lights: [[0.0; 4]; 2],
             bend: 0.0,
+            camera_roll: 0.0,
         }
     }
 

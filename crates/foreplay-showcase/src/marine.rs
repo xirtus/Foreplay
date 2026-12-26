@@ -1214,6 +1214,17 @@ fn build_life(c: &mut Content, lay: &Layout, site: &Site, patches: &[Patch], lif
 // Boats
 // ----------------------------------------------------------------------------
 
+/// Boats for harbours made from map data, without places. Their names let the renderer float them.
+pub(crate) fn bay_boat_prototypes() -> Vec<InstancedSet> {
+    [("boat_fishing_blue", "boat.fishing"), ("boat_speed_white", "boat.runabout"), ("boat_sail", "boat.sloop"), ("boat_yacht", "boat.yacht")]
+        .into_iter()
+        .map(|(name, role)| {
+            let ready = crate::riviera::ready_with(role, &[("paint", 0.0), ("seed", 0.0)]);
+            InstancedSet { name: name.into(), mesh: ready.solid.clone(), casts_shadow: true, ..InstancedSet::default() }
+        })
+        .collect()
+}
+
 fn build_boats(c: &mut Content, lay: &Layout, site: &Site) {
     let mut rng = Rng::new(9090);
     let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, ..InstancedSet::default() };

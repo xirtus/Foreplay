@@ -14,7 +14,7 @@
 //! beach's [`SurfSet`] breakers, which the shader draws from the same tables.
 //! Boards, swimmers and boats therefore ride the surface on screen.
 
-use crate::layout::{Grid, Layout, CELL, EXT_X, EXT_Z};
+use crate::layout::{Grid, Layout};
 use crate::noise::{lerp, smoothstep};
 use bevy_math::{Vec2, Vec3};
 use foreplay_gameplay::waves::WaveSample;
@@ -74,12 +74,23 @@ pub struct SeaParams {
     pub amp: f32,
     pub wind: f32,
     pub lagoon: f32,
+    pub sheltered_film: bool,
 }
 
 impl SeaParams {
     pub fn new(lay: &Layout) -> Self {
         let b = lay.harbor.bay_center;
-        Self { surf: Vec2::new(lay.surf_beach.x, lay.surf_beach.z), surf_dir: lay.surf_dir, harbor: Vec2::new(b.x, b.z), calm_r: 110.0, amp: 1.0, wind: 0.55, lagoon: 0.1 }
+        let film = lay.film_materials.is_some();
+        Self {
+            surf: Vec2::new(lay.surf_beach.x, lay.surf_beach.z),
+            surf_dir: lay.surf_dir,
+            harbor: Vec2::new(b.x, b.z),
+            calm_r: if film { 430.0 } else { 110.0 },
+            amp: if film { 0.54 } else { 1.0 },
+            wind: if film { 0.28 } else { 0.55 },
+            lagoon: 0.1,
+            sheltered_film: film,
+        }
     }
 }
 
@@ -179,7 +190,7 @@ impl SeaOcean {
         let u = OceanUniform {
             surf: [sp.surf.x, sp.surf.y, sp.surf_dir.x, sp.surf_dir.y],
             harbor: [sp.harbor.x, sp.harbor.y, sp.calm_r, 0.0],
-            cfg: [sp.amp, sp.wind, sp.lagoon, 0.0],
+            cfg: [sp.amp, sp.wind, sp.lagoon, f32::from(sp.sheltered_film)],
             set0: [p.beach.x, p.beach.y, p.dir.x, p.dir.y],
             set1: [omega, p.h0, p.gamma, p.peak],
             set2: [p.break_s, p.peel_angle.tan(), p.half_extent, p.fade_s],
@@ -346,9 +357,7 @@ impl SeaSurface {
 
     /// `terrain_h` of common.wgsl (bilinear, -60 m off the map).
     pub fn ground(&self, xz: Vec2) -> f32 {
-        let fx = (xz.x + EXT_X) / CELL;
-        let fz = (xz.y + EXT_Z) / CELL;
-        if fx < 0.0 || fz < 0.0 || fx > (self.height.nx - 1) as f32 || fz > (self.height.nz - 1) as f32 {
+        if !self.height.contains(xz) {
             return -60.0;
         }
         self.height.sample(xz.x, xz.y)
@@ -551,6 +560,7 @@ impl SeaSurface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::{EXT_X, EXT_Z};
 
     #[test]
     fn config_is_three_cascade_128_or_256() {

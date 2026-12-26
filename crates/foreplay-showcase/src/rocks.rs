@@ -11,6 +11,7 @@ use crate::trees::Steps;
 use bevy_math::{Vec2, Vec3};
 use foreplay_bouquet::{Ask, Settings, Shelf, Value};
 use foreplay_quarry::columns::Column;
+use foreplay_quarry::{Lithology, StoneSpec, quarry};
 use rayon::prelude::*;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -140,6 +141,20 @@ fn cut(name: &str, r: &Role) -> Steps {
         (*from, Mesh { vertices: vertices.collect(), indices: l.indices.clone() })
     };
     steps(name).iter().enumerate().map(step).collect()
+}
+
+/// A block of limestone about 1 m in half-size, finest first, each from so many metres on.
+pub(crate) fn limestone(k: usize) -> Steps {
+    const HALF: [Vec3; 4] = [Vec3::new(1.0, 0.85, 1.0), Vec3::new(1.35, 0.55, 1.0), Vec3::new(0.9, 1.15, 0.95), Vec3::new(1.5, 0.7, 0.8)];
+    let mut s = StoneSpec::new(Lithology::Limestone, HALF[k % HALF.len()] * 2.0, 101 + k as u64);
+    s.buried = 0.2;
+    s.cells = if cfg!(debug_assertions) { 24 } else { 40 };
+    let rock = quarry(&s).expect("a limestone block");
+    let mesh = |k: usize| {
+        let l = &rock.lods[k];
+        Mesh { vertices: l.vertices.iter().map(|v| vertex(v.pos.into(), v.normal.into(), v.uv, v.aux)).collect(), indices: l.indices.clone() }
+    };
+    FROM.iter().take(rock.lods.len()).enumerate().map(|(k, from)| (*from, mesh(k))).collect()
 }
 
 /// A corner of [`mat::STONE`].

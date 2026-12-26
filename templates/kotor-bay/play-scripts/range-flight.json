@@ -1,0 +1,16 @@
+[
+  {"t": 0.4, "look": [0.0, -0.08], "shot": "range-ready"},
+  {"t": 0.7, "aim": true},
+  {"t": 1.0, "shot": "range-sights"},
+  {"t": 1.2, "fire": true},
+  {"t": 1.25, "fire": false, "shot": "range-contact"},
+  {"t": 1.65, "aim": false, "reload": true},
+  {"t": 4.2, "view": true},
+  {"t": 4.4, "aim": true, "shot": "range-shoulder"},
+  {"t": 4.8, "aim": false},
+  {"t": 5.2, "jetpack": true, "jump": 2.7, "mv": [0.0, 0.55]},
+  {"t": 7.55, "shot": "bay-thrust"},
+  {"t": 7.8, "jetpack": true},
+  {"t": 8.0, "wingsuit": true, "shot": "bay-wingsuit"},
+  {"t": 9.0, "wingsuit": true, "shot": "bay-canopy"}
+]

@@ -274,8 +274,49 @@ pub struct RockTextures {
 }
 
 pub fn build() -> RockTextures {
+    assemble(None)
+}
+
+/// Use the fitted MatSynth rock and optional leaf-litter channels. The atlas
+/// keeps ashlar and ground at the slots already used by the shared shaders.
+pub(crate) fn build_from_fit(dir: &std::path::Path) -> Result<RockTextures, String> {
+    if !dir.try_exists().map_err(|e| format!("{}: {e}", dir.display()))? {
+        return Ok(build());
+    }
+    let read = |name: &str| -> Result<RgbaImage, String> {
+        let path = dir.join(name);
+        let img = image::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if img.width() != SIZE || img.height() != SIZE {
+            return Err(format!("{}: expected {SIZE}x{SIZE}, got {}x{}", path.display(), img.width(), img.height()));
+        }
+        Ok(img.to_rgba8())
+    };
+    let diffuse = read("rock_face_04_diff_1k.png")?;
+    let normal = read("rock_face_04_nor_gl_1k.png")?;
+    let roughness = read("rock_face_04_rough_1k.png")?;
+    let packed = pack_data(&normal, &roughness, &diffuse);
+    eprintln!("[rocktex] fitted Matsynth rock_face_04 from {}", dir.display());
+    let mut atlas = assemble(Some((diffuse, packed)));
+    if dir.join("forrest_ground_01_diff_1k.png").exists() {
+        let albedo = read("forrest_ground_01_diff_1k.png")?;
+        let normal = read("forrest_ground_01_nor_gl_1k.png")?;
+        let roughness = read("forrest_ground_01_rough_1k.png")?;
+        atlas.data[2] = pack_data(&normal, &roughness, &albedo);
+        atlas.albedo[2] = albedo;
+        eprintln!("[rocktex] fitted MatSynth forrest_ground_01 from {}", dir.display());
+    }
+    Ok(atlas)
+}
+
+fn assemble(natural: Option<(RgbaImage, RgbaImage)>) -> RockTextures {
     let t = std::time::Instant::now();
-    let (r_alb, r_dat) = synth_rock(&load(tex!("rock_07_diff_1k.jpg")), &load(tex!("rock_07_nor_gl_1k.jpg")), &load(tex!("rock_07_arm_1k.jpg")));
+    let (r_alb, r_dat) = natural.unwrap_or_else(|| {
+        synth_rock(
+            &load(tex!("rock_07_diff_1k.jpg")),
+            &load(tex!("rock_07_nor_gl_1k.jpg")),
+            &load(tex!("rock_07_arm_1k.jpg")),
+        )
+    });
     let s_diff = load(tex!("sandstone_blocks_04_diff_1k.jpg"));
     let s_dat = pack_data(&load(tex!("sandstone_blocks_04_nor_gl_1k.jpg")), &load(tex!("sandstone_blocks_04_rough_1k.jpg")), &s_diff);
     let f_diff = load(tex!("forrest_ground_01_diff_1k.jpg"));
