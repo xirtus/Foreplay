@@ -614,6 +614,12 @@ Its wave then goes up and down in the world, it turns about the world's upright
 and climbs with the bend it swims with. A game asks nothing else of it.
 `Oars::drifts` gives a rower its spells of rowing and of drifting.
 
+`Way::soft` is for a body of loose flesh, now the anglerfish's. `Beat::flesh`
+says how far its jaw is let down, how full its throat is, how far its gill
+covers stand out, how its flesh swings after a roll, how its fins bend and where
+its lure points. In Fauna these are ten more bones (`swim::soft`), only for a
+mouth that opens like a trap (`Dress::trap`); every other fish keeps its eight.
+
 | What | Measured | Ours |
 | --- | --- | --- |
 | Plaice of 22 cm, beats at 25 and 54 cm/s | 3.5 and 4.7 Hz | 3.5 and 4.7 Hz |
@@ -623,16 +629,21 @@ and climbs with the bend it swims with. A game asks nothing else of it.
 | Anglerfish, one roll from side to side as it rows | 0.95 s | 0.93 s |
 | Anglerfish, speed | 0.24 lengths/s | 0.24 |
 | Anglerfish, a spell of rowing and of drifting | 26 and 11 s | 26 and 10 s |
+| Anglerfish, from breath to breath | 8 to 13 s, mean 9.6 | the same |
+| Anglerfish, tail while it drifts | curled; once the body in an L | to either side, up to 72° |
+| Anglerfish, mouth at its widest | 47° past shut, from a photograph | 47° |
 
 Plaice: Webb 2002, [doi](https://doi.org/10.1242/jeb.205.14.2125). Bastard
 halibut: Takagi and others 2010. Anglerfish: the roll is a relative's of the same
-genus, the spells a dreamer's, both from
+genus, the spells a dreamer's, the breath a male's of a third family, all from
 [doi](https://doi.org/10.1016/j.dsr.2026.104779); the speed is a dreamer's, Luck
 and Pietsch 2008, [doi](https://doi.org/10.1643/CE-07-075).
 
 Guesses: how far the front of a flatfish swings, that it glides between kicks on
 the level (it was seen to glide as it sinks), and its sprint; how far the
-anglerfish rolls and sweeps its fins and tail, and all of its haste. Not there
+anglerfish rolls and sweeps its fins and tail, how far a breath opens its mouth
+and swells its throat and gills, how often it gapes, how loose its flesh is, what
+it does with its lure, and all of its haste. Not there
 yet: a flatfish that walks on its fin rays or lies buried in sand, a fin hem with
 a wave of its own, an anglerfish on its back.
 
