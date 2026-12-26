@@ -612,7 +612,7 @@ impl Walker {
         } else if self.load.is_some() {
             (0.8 * SHUT, 20.0 * quick)
         } else {
-            (0.0, 9.0)
+            (self.face.as_ref().map_or(0.0, |f| f.gape()), if self.face.is_some() { 24.0 } else { 9.0 })
         };
         let [x, v, _] = &mut self.gape;
         settles(x, v, want, rate, dt);

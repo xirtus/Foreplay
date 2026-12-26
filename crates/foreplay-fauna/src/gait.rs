@@ -18,6 +18,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 mod curls;
 mod eyes;
+mod faces;
 mod hunt;
 pub use hunt::{Part, Pull, Trunk};
 pub(crate) use hunt::WIDE;
@@ -247,6 +248,8 @@ pub struct Walker {
     gape: [f32; 3],
     /// How its lips are drawn.
     grin: Grin,
+    /// What it feels, once it was told.
+    face: Option<faces::Face>,
     /// Prey that it drags along.
     load: Option<hunt::Load>,
     /// Where long hair blows, with its speed.
@@ -446,6 +449,7 @@ impl Walker {
             along: [0.0; 4],
             gape: [0.0; 3],
             grin: Grin::default(),
+            face: None,
             load: None,
             stream: (Vec3::ZERO, Vec3::ZERO),
             time: 0.0,
@@ -605,6 +609,9 @@ impl Walker {
             self.reins(dt / parts);
         }
         self.glances(dt, want);
+        if let Some(face) = &mut self.face {
+            face.step(dt);
+        }
         // It is told every step how far to open its jaws.
         self.gape[2] = 0.0;
     }
@@ -1545,12 +1552,18 @@ impl Walker {
             // An ear that hangs only swings.
             let free = if self.plan.skin.dog.is_some_and(|d| d.fold.is_some()) { 0.25 } else { 1.0 };
             let (turned, back) = (turned * free, back * free);
+            let hangs = hang * free * aside * (1.0 - self.alarm);
             self.joint(
                 &mut pose,
                 id,
-                Quat::from_rotation_x(back)
-                    * Quat::from_rotation_y(turned)
-                    * Quat::from_rotation_z(-side * hang * free * aside * (1.0 - self.alarm)),
+                self.face.as_ref().map_or_else(
+                    || {
+                        Quat::from_rotation_x(back)
+                            * Quat::from_rotation_y(turned)
+                            * Quat::from_rotation_z(-side * hangs)
+                    },
+                    |face| face.ear(id - bone::EAR_L, [turned, back, hangs]),
+                ),
             );
         }
         // The tail hangs and flicks; in alarm it goes up like a flag.
@@ -1627,7 +1640,7 @@ impl Walker {
         if let Some(jaw) = self.plan.jaw() {
             self.joint(&mut pose, jaw, Quat::from_rotation_x(self.gape[0]));
             self.plan.opens(&mut pose, crate::jaws::wide(self.gape[0]));
-            self.plan.grins(&mut pose, &self.grin);
+            self.plan.grins(&mut pose, &self.face.as_ref().map_or(self.grin, |f| f.grin()));
         }
         self.plan.sees(&mut pose, crate::jaws::wide(self.gape[0]), &self.glance());
         for i in 0..4 {

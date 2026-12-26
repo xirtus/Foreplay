@@ -9,6 +9,7 @@ use foreplay_eyes::{Eye, EyeRecipe};
 use foreplay_fauna::{
     Act, AnimalEye, Body, Creature, Effort, Glance, Grin, Head, Intent, Part, Plan, Pose, Vertex, Walker, bone,
 };
+use foreplay_fauna::mien::{Feeling, Mood};
 
 const SS: usize = 2;
 
@@ -733,6 +734,16 @@ fn grins() -> Vec<(Grin, f32)> {
     std::env::var("GRIN").map_or(Vec::new(), |all| all.split(';').map(grin).collect())
 }
 
+/// `MOOD="calm;threat;fright 0.6;growl;..."`: what it feels in each picture, how strongly, or the
+/// call that it gives as loudly as it can.
+fn moods() -> Vec<(String, f32)> {
+    let mood = |one: &str| {
+        let (name, much) = one.split_once(' ').unwrap_or((one, "1"));
+        (name.to_owned(), much.parse().expect("MOOD is a feeling and a number"))
+    };
+    std::env::var("MOOD").map_or(Vec::new(), |all| all.split(';').map(mood).collect())
+}
+
 /// `EYES="0 1 0.2 0.1 0 0;..."`: in each picture left and right that far shut, looking that far
 /// to its left and up, brow, fright and, if it has one, third lid that far.
 fn eyes() -> Vec<Glance> {
@@ -991,7 +1002,7 @@ fn main() {
     }
     // `gape`: a cat with its jaws wide open.
     let gapes = what == "gape";
-    let plan = if gapes || matches!(what.as_str(), "curl" | "wash" | "stretch" | "howl") || ["JAWS", "EYES", "GRIN"].iter().any(|k| std::env::var_os(k).is_some()) { plan.with_jaws().with_lids() } else { plan };
+    let plan = if gapes || matches!(what.as_str(), "curl" | "wash" | "stretch" | "howl") || ["JAWS", "EYES", "GRIN", "MOOD"].iter().any(|k| std::env::var_os(k).is_some()) { plan.with_jaws().with_lids() } else { plan };
     let plan = if std::env::var_os("STIFF").is_some() { plan } else { plan.with_toes() };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
     // Nose and lids are lost there as well, where a head is seen from close by.
@@ -1169,7 +1180,18 @@ fn main() {
     let mut sheet = image::RgbImage::new((w * columns) as u32, (h * rows) as u32);
     let eyes = eyes();
     let grins = grins();
+    let moods = moods();
     for f in 0..frames {
+        if !moods.is_empty() {
+            let (name, much) = &moods[f % moods.len()];
+            let feeling = Feeling::ALL.into_iter().find(|f| format!("{f:?}").to_lowercase() == *name);
+            walker.feels(Some(feeling.map_or(Mood::default(), |f| Mood::of(f, *much))));
+            let called = walker.utters(feeling.is_none().then_some(name), *much);
+            assert!(called || feeling.is_some(), "{who} does not {name}");
+            for _ in 0..320 {
+                walker.step(0.005, &want, ground);
+            }
+        }
         if !grins.is_empty() {
             let (grin, gape) = grins[f % grins.len()];
             walker.grins(grin);
