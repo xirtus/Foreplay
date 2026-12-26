@@ -220,7 +220,7 @@ impl Raiders {
         }
         let h = &mut r.hero;
         if let Some(p) = &mut h.person {
-            p.aside = aside;
+            (p.aside, p.from) = (aside, far);
         }
         h.set_feels(e.feels);
         r.draws = if let Some(rd) = &e.ragdoll {

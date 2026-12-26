@@ -187,6 +187,8 @@ pub struct PersonBody {
     pub caught: Option<(f32, [f32; 2])>,
     /// Flesh, skin and clothes are laid on the bones beside the game, a picture late: for others than the player.
     pub aside: bool,
+    /// How far off they are looked at from ([`GamePerson::from`]).
+    pub from: f32,
     late: Late,
     driver: BodyDriver,
     /// Rig joint -> bone of the person.
@@ -248,7 +250,7 @@ impl PersonBody {
         let skater = SkaterBody::new(&body.person);
         let astride = AstrideBody::new(&body.person);
         let body = Away::new(Box::new(body));
-        Some((Self { feels: body.feels, caught: None, aside: false, late: Late::default(), body, driver, joints, skull, grip: 0.0, skater, astride, riding: BodyPose::default(), on_board: 0.0, curl: 0.3, src: MotionGlobals::default(), pose: BodyPose::default(), hands, holds: None, off_holds: None, laid: Laid::default(), arms: std::cell::OnceCell::new(), busy: false }, sk))
+        Some((Self { feels: body.feels, caught: None, aside: false, from: 0.0, late: Late::default(), body, driver, joints, skull, grip: 0.0, skater, astride, riding: BodyPose::default(), on_board: 0.0, curl: 0.3, src: MotionGlobals::default(), pose: BodyPose::default(), hands, holds: None, off_holds: None, laid: Laid::default(), arms: std::cell::OnceCell::new(), busy: false }, sk))
     }
 
     /// Leg length over the motion skeleton's, for [`Rider::new`].
@@ -327,9 +329,9 @@ impl PersonBody {
         self.late.since += dt;
         if aside {
             if self.body.here().is_some() {
-                let (feels, caught, fresh, dt) = (self.feels, self.caught.take(), self.late.fresh.clone(), std::mem::take(&mut self.late.since));
+                let (feels, from, caught, fresh, dt) = (self.feels, self.from, self.caught.take(), self.late.fresh.clone(), std::mem::take(&mut self.late.since));
                 self.body.send(move |b| {
-                    b.feels = feels;
+                    (b.feels, b.from) = (feels, from);
                     if let Some((strength, toward)) = caught {
                         b.caught(strength, toward);
                     }
@@ -368,7 +370,7 @@ impl PersonBody {
 
     /// The face goes on to `t`, and how it holds the head.
     fn lives(&mut self, t: f32) {
-        self.body.feels = self.feels;
+        (self.body.feels, self.body.from) = (self.feels, self.from);
         if let Some((strength, toward)) = self.caught.take() {
             self.body.caught(strength, toward);
         }

@@ -134,10 +134,11 @@ pub fn each_mut<T: Send, R: Send>(items: &mut [T], f: impl Fn(usize, &mut T) -> 
     }
 }
 
+/// So many of a long list are worth handing over.
+const PART: usize = 1024;
+
 /// Writes `make(i)` to each place `i` of `out`, on the shared threads where there are any.
 pub fn fill<T: Send>(out: &mut [T], make: impl Fn(usize, &mut T) + Sync) {
-    /// Enough of them to be worth handing over.
-    const PART: usize = 1024;
     match pool() {
         Some(p) if out.len() > PART => p.scope(|s| {
             for (k, part) in out.chunks_mut(PART).enumerate() {
@@ -149,10 +150,20 @@ pub fn fill<T: Send>(out: &mut [T], make: impl Fn(usize, &mut T) + Sync) {
     }
 }
 
-/// [`fill`] into a new list of `n`.
-pub fn list<T: Send + Clone + Default>(n: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let mut out = vec![T::default(); n];
-    fill(&mut out, |i, x| *x = make(i));
+/// A new list of `make(i)` for every `i` below `n`, on the shared threads where there are any: they
+/// also are the first to touch its memory, which for a long list takes longer than the rest.
+pub fn list<T: Send>(n: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    list_and(n, 0, make)
+}
+
+/// [`list`] with room for `more` after it.
+pub fn list_and<T: Send>(n: usize, more: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    use rayon::prelude::*;
+    let mut out = Vec::with_capacity(n + more);
+    match pool() {
+        Some(p) if n > PART => p.install(|| out.par_extend((0..n).into_par_iter().with_min_len(PART).map(&make))),
+        _ => out.extend((0..n).map(make)),
+    }
     out
 }
 
