@@ -15,7 +15,7 @@ const FLOOR: f32 = 3.35;
 /// How far its walls go down.
 const LOW: f32 = 1.9;
 /// Ring angle of the tunnel's spur junction.
-const HUB_T: f32 = 1.62;
+pub const HUB_T: f32 = 1.62;
 /// Fall of the passage's first part, and how long that is.
 const STEEP: (f32, f32) = (0.18, 25.0);
 /// How deep the room is between the tunnel and the passage.
@@ -96,6 +96,8 @@ impl SeaDoor {
             ([far(door.floor[1].0), far(door.floor[2].0), WAY as f32 + 0.3, -0.3, 2.9], [door.floor[1].1, deck]),
             ([far(spur) - 5.2, far(spur) + 0.2, 2.8, -0.3, 5.0], [deck, deck]),
             ([far(spur), far(hub), 3.35, -1.3, 5.7], [deck, deck]),
+            // the round hall, as a box
+            ([far(hub) - 6.6, far(hub) + 6.6, 6.6, -1.3, 7.6], [deck, deck]),
         ];
         let room = |([a, b, hw, low, top], [ya, yb]): ([f32; 5], [f32; 2]), t: &str| {
             let fall = (yb - ya) / (b - a);

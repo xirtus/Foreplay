@@ -2575,12 +2575,13 @@
     "id": "outdoor-games",
     "name": "Soccer, hacky sack, ice hockey and roller hockey among friends",
     "category": "world",
-    "summary": "Friends who play soccer on a mown pitch, hacky sack on the harbour hockey on an ice rink with boards and roller hockey on an asphalt court, by themselves and with the player: E joins and leaves, walking runs or skates with the ball, fire passes or shoots. The balls and the puck move by physics alone, feet and blades by Instinct. The land is levelled for them, and skates are laced for the player.",
+    "summary": "Friends who play soccer on a mown pitch, hacky sack on the harbour, two ice hockey teams in their own kits with goalies on a rink with boards, and roller hockey on an asphalt court, by themselves and with the player: E joins and leaves, walking runs or skates with the ball, fire passes or shoots. The balls and the puck move by physics alone, feet and blades by Instinct. The land is levelled for them, and skates are laced for the player, who joins one of the hockey teams.",
     "status": "experimental",
     "crate": "foreplay-showcase",
     "paths": [
       "crates/foreplay-showcase/src/play/pitch.rs",
       "crates/foreplay-showcase/src/play/sports.rs",
+      "crates/foreplay-showcase/src/play/hockey_kit.rs",
       "crates/foreplay-showcase/src/grounds.rs",
       "crates/foreplay-showcase/src/rink.rs"
     ],
@@ -3214,7 +3215,7 @@
     "id": "riviera",
     "name": "Riviera harbour set",
     "category": "world",
-    "summary": "The Mediterranean harbour set of Fernbank Island, grown piece by piece with Polymour's kits and placed from Bouquet's shelf: carved stone fountains with dolphins or a leafy column, shell bowls, tile floors and falling water; houses, churches, windmills, lighthouse and walls; boats from a rowing boat to a motor yacht, jetties, a boathouse, a stone quay in bays that bend along any shore, squares and stepped lanes, a surf hut, a watchtower and beach things; harbour buoys; and the glass rings, frames, benches, collars and pillars of a glass tunnel under the sea, with a roofed stair and a passage down to it from the beach. Includes a baker that turns any building model into one mesh with the light its corners lose, and a processor-only preview. A level names a role, and a data file names the builder and its settings.",
+    "summary": "The Mediterranean harbour set of Fernbank Island, grown piece by piece with Polymour's kits and placed from Bouquet's shelf: carved stone fountains with dolphins or a leafy column, shell bowls, tile floors and falling water; houses, churches, windmills, lighthouse and walls; boats from a rowing boat to a motor yacht, jetties, a boathouse, a stone quay in bays that bend along any shore, squares and stepped lanes, a surf hut, a watchtower and beach things; harbour buoys; and the glass rings, frames, benches, collars and pillars of a glass tunnel under the sea, with round halls and domes all of glass where tunnels meet, with a roofed stair and a passage down to it from the beach. Includes a baker that turns any building model into one mesh with the light its corners lose, and a processor-only preview. A level names a role, and a data file names the builder and its settings.",
     "status": "shipping",
     "crate": "foreplay-riviera",
     "paths": [

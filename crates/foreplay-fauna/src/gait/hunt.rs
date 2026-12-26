@@ -792,6 +792,8 @@ impl Walker {
         // Half its width, where it lies on its ribs.
         let wide = [Part::Flank, Part::Shoulder, Part::Rump].iter().map(|&p| self.spots[p as usize][0].1.x).fold(0.10 * h, f32::max);
         let wide = self.plan.legs.iter().map(|l| self.plan.bones[l.upper].head.x.abs() + 0.04 * h).fold(wide, f32::max);
+        // It lies on its fur.
+        let wide = wide + self.plan.skin.deep;
         let high = 0.85 * h;
         let was = self.at + Vec3::Y * self.dip.0;
         let body = Quat::from_rotation_y(self.yaw);

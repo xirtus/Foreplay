@@ -12,7 +12,7 @@ use foreplay_motion::animal::graze::{Grazer, Grazes};
 use foreplay_motion::animal::land::Way;
 use foreplay_motion::animal::pounce;
 use foreplay_motion::animal::rest::{Lies, Rest};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 mod hunt;
 pub use hunt::{Part, Pull, Trunk};
@@ -1620,7 +1620,19 @@ impl Walker {
         let used = if leg.sole { 2 } else { 3 };
         let wide: f32 = bones[..used].iter().map(|v| v.x).sum();
         let deep = -(to.x * to.x + to.y * to.y - wide * wide).max(1e-6).sqrt();
-        let side = Quat::from_rotation_z(to.y.atan2(to.x) - deep.atan2(wide));
+        let side = to.y.atan2(to.x) - deep.atan2(wide);
+        // A paw laid over a back is as high as the shoulder. Straight ahead of it
+        // the plane of the leg could be any, and would spin: it stays upright.
+        let low = 0.12 * self.plan.hip;
+        let (side, down) = if self.plan.paws.is_some() && leg.front && -to.y < low {
+            let least = 0.3 * low;
+            let under = least + (low - least) * ((-to.y - low) / (low - least)).exp();
+            let way = vec2(to.x, -under).normalize();
+            (way.y.atan2(way.x) + FRAC_PI_2 - wide.atan2(under), to.x * way.x + to.y * way.y)
+        } else {
+            (side, -deep)
+        };
+        let side = Quat::from_rotation_z(side);
         let (side, mut to) = if leg.front && self.plan.paws.is_some() && self.hush > 0.0 {
             // Arms that hold on reach ahead at the height of the shoulder, and
             // over it, where a leg that only leans aside would turn over.
@@ -1629,9 +1641,9 @@ impl Walker {
             let part = self.hush.max(level * (20.0 * self.hush).min(1.0));
             let reach = ahead_of(to, wide, side, part);
             let to = reach.inverse() * to;
-            (reach, vec2(to.z, -to.y))
+            (reach, vec2(to.z, down + (-to.y - down) * part))
         } else {
-            (side, vec2(to.z, -deep))
+            (side, vec2(to.z, down))
         };
         // Lean ahead from straight down, and length, in that plane.
         let [upper, lower, cannon] = bones.map(|v| (v.z.atan2(-v.y), vec2(v.z, v.y).length()));

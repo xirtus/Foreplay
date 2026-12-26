@@ -340,10 +340,10 @@ fn cortez_angel(s: &Spot) -> Coat {
             p.y - 0.265 + 0.9 * (p.x - 0.17).max(0.0) + 1.5 * rag,
         );
     let cell = smooth(0.34, 0.52, s.on.y.abs()).max(smooth(0.74, 0.92, s.edge));
-    let mut slate = hue(vec3(0.060, 0.098, 0.096) * (1.0 + 0.25 * cloud));
+    let mut slate = hue(vec3(0.040, 0.066, 0.064) * (1.0 + 0.25 * cloud));
     slate.colour *= 1.0 - 0.45 * cell * smooth(0.05, 0.12, p.x);
     slate = slate.over(
-        hue(vec3(0.330, 0.375, 0.400)),
+        hue(vec3(0.105, 0.135, 0.165)),
         0.85 * smooth(0.075, 0.020, p.x + 0.3 * p.y.abs() + rag),
     );
     c = c.over(slate, face);
@@ -386,7 +386,7 @@ pub static CORTEZ_RAINBOW: Plan = Plan {
     full: 0.84,
     mouth: Mouth {
         cleft: line![WRASSE; [0.001, 0.006], [0.016, 0.001], [0.034, -0.006], [0.050, -0.013]],
-        gape: 0.12,
+        gape: 0.05,
         lip: 0.0078,
         tip: 0.001,
         strap: &[],
@@ -517,7 +517,10 @@ pub static CORTEZ_RAINBOW: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: BARE,
+    dress: Dress {
+        skull: Some(&CORTEZ_RAINBOW_SKULL),
+        ..BARE
+    },
     finlets: None,
     paint: cortez_rainbow,
     inside: Inside {
@@ -535,6 +538,16 @@ pub static CORTEZ_RAINBOW: Plan = Plan {
         fast: 2.4,
         ..ROWER
     },
+};
+
+static CORTEZ_RAINBOW_SKULL: Skull = Skull {
+    lips: [0.0165, 0.0160],
+    plate: &[],
+    ring: (1.34, vec3(0.020, 0.035, 0.260)),
+    spines: &[],
+    edges: [1.0, 0.8],
+    soft: 1.0,
+    rays: 0.0,
 };
 
 fn cortez_rainbow(s: &Spot) -> Coat {
@@ -610,7 +623,7 @@ fn cortez_rainbow(s: &Spot) -> Coat {
     ];
     let head = (smooth(0.004, -0.004, past(&nape, p) + 0.5 * rag) * smooth(0.0, 0.012, p.y))
         .max(smooth(0.0015, -0.0015, s.cover) * smooth(0.10, 0.08, p.y));
-    let mauve = vec3(0.090, 0.045, 0.210) * (1.0 + 0.30 * cloud + 0.10 * fine);
+    let mauve = vec3(0.066, 0.026, 0.165) * (1.0 + 0.30 * cloud + 0.10 * fine);
     let crown = vec3(0.030, 0.105, 0.33);
     let mut h = hue(mauve.lerp(crown, 0.8 * smooth(0.62, 0.95, s.up + 0.10 * cloud)));
     let cheek = [
@@ -628,8 +641,8 @@ fn cortez_rainbow(s: &Spot) -> Coat {
         0.028,
         (p - vec2(0.262, 0.052)).abs().max_element() + rag,
     );
-    let sea = vec3(0.014, 0.120, 0.440).lerp(
-        vec3(0.014, 0.060, 0.58),
+    let sea = vec3(0.010, 0.060, 0.460).lerp(
+        vec3(0.010, 0.032, 0.54),
         smooth(0.45, 0.15, s.up + 0.10 * cloud),
     );
     h = h.over(
@@ -637,7 +650,7 @@ fn cortez_rainbow(s: &Spot) -> Coat {
         smooth(0.003, -0.003, low).max(tab),
     );
     h = h.over(
-        hue(vec3(0.024, 0.110, 0.60)),
+        hue(vec3(0.012, 0.050, 0.60)),
         0.9 * smooth(0.055, 0.025, p.x + 0.5 * p.y.abs() + rag),
     );
     let smudge = ((p - vec2(0.072, -0.030)) * vec2(1.0, 1.5)).length();
@@ -706,7 +719,7 @@ pub static LEOPARD_GROUPER: Plan = Plan {
     eye: Eye {
         kind: AnimalEye::Lingcod,
         at: GROUPER.at(0.150, 0.022),
-        open: 0.0190,
+        open: 0.0165,
         bulge: 0.16,
     },
     nostrils: &[[0.0890, 0.0330, 0.0026], [0.0970, 0.0370, 0.0030]],
@@ -828,12 +841,12 @@ static LEOPARD_GROUPER_SKULL: Skull = Skull {
         [0.05, 0.0, 0.0055],
         [0.1, -0.018, 0.0088],
         [0.14, -0.037, 0.0125],
-        [0.168, -0.052, 0.015],
+        [0.164, -0.050, 0.0135],
     ],
     ring: (1.34, vec3(0.26, 0.21, 0.13)),
     spines: &[],
     edges: [0.45, 0.45],
-    soft: 0.0,
+    soft: 0.7,
     rays: 0.0,
 };
 
@@ -962,7 +975,7 @@ pub static BLUE_ROCKFISH: Plan = Plan {
         strap_wide: 0.0120,
         teeth: Teeth::Cones(34, 0.0010),
     },
-    cover: line![BLUE; [0.268, 0.122], [0.302, 0.082], [0.322, 0.036], [0.314, -0.016], [0.286, -0.064],
+    cover: line![BLUE; [0.268, 0.122], [0.298, 0.090], [0.328, 0.050], [0.312, 0.004], [0.282, -0.050],
         [0.244, -0.098], [0.190, -0.118]],
     ridge: line![BLUE; [0.206, 0.088], [0.230, 0.040], [0.232, -0.012], [0.212, -0.058], [0.165, -0.088]],
     crisp: 0.80,

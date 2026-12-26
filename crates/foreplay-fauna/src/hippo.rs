@@ -593,37 +593,40 @@ pub fn from_head(q: Vec3) -> Vec3 {
 /// for its depth.
 type Knot = [f32; 5];
 
-/// The barrel and the neck, measured from the side on three photographs.
+/// The barrel and the neck, measured from the side on five photographs, and
+/// their width on three from straight above.
 const TRUNK: [Knot; 11] = [
-    [0.0, 0.930, -0.980, 0.215, 1.10],
-    [0.0, 0.905, -0.800, 0.400, 0.98],
-    [0.0, 0.900, -0.600, 0.480, 1.00],
-    [0.0, 0.885, -0.350, 0.530, 1.03],
-    [0.0, 0.868, -0.050, 0.552, 1.05],
-    [0.0, 0.848, 0.250, 0.535, 1.05],
-    [0.0, 0.850, 0.520, 0.500, 1.02],
-    [0.0, 0.862, 0.800, 0.450, 0.97],
-    [0.0, 0.885, 1.060, 0.390, 0.94],
-    [0.0, 0.875, 1.260, 0.350, 0.91],
-    [0.0, 0.845, 1.420, 0.315, 0.88],
+    [0.0, 0.935, -0.980, 0.205, 1.06],
+    [0.0, 0.915, -0.800, 0.380, 0.95],
+    [0.0, 0.910, -0.600, 0.455, 0.95],
+    [0.0, 0.897, -0.350, 0.505, 0.96],
+    [0.0, 0.880, -0.050, 0.526, 0.97],
+    [0.0, 0.868, 0.250, 0.502, 0.97],
+    [0.0, 0.875, 0.520, 0.464, 0.95],
+    [0.0, 0.875, 0.800, 0.427, 0.92],
+    [0.0, 0.895, 1.060, 0.372, 0.90],
+    [0.0, 0.880, 1.260, 0.338, 0.89],
+    [0.0, 0.848, 1.420, 0.310, 0.88],
 ];
 
+/// A leg above the foot is a twentieth of the whole length across, measured on
+/// two more photographs.
 const FORELEG: [Knot; 6] = [
-    [0.315, 0.560, 0.700, 0.168, 0.86],
-    [0.318, 0.430, 0.690, 0.142, 0.92],
-    [0.312, 0.310, 0.715, 0.118, 0.98],
-    [0.305, 0.230, 0.738, 0.110, 1.02],
-    [0.302, 0.150, 0.750, 0.106, 1.06],
-    [0.300, 0.085, 0.768, 0.108, 1.10],
+    [0.300, 0.560, 0.700, 0.152, 0.86],
+    [0.302, 0.430, 0.690, 0.124, 0.92],
+    [0.300, 0.310, 0.715, 0.098, 0.98],
+    [0.300, 0.230, 0.738, 0.090, 1.02],
+    [0.300, 0.150, 0.750, 0.090, 1.06],
+    [0.300, 0.085, 0.768, 0.102, 1.10],
 ];
 
 const HINDLEG: [Knot; 6] = [
-    [0.315, 0.580, -0.640, 0.215, 0.80],
-    [0.320, 0.450, -0.700, 0.172, 0.86],
-    [0.315, 0.340, -0.790, 0.130, 0.92],
-    [0.312, 0.250, -0.835, 0.112, 0.98],
-    [0.311, 0.160, -0.822, 0.104, 1.04],
-    [0.310, 0.085, -0.790, 0.106, 1.10],
+    [0.300, 0.600, -0.760, 0.240, 0.74],
+    [0.305, 0.450, -0.770, 0.170, 0.84],
+    [0.306, 0.340, -0.790, 0.113, 0.92],
+    [0.308, 0.250, -0.835, 0.094, 0.98],
+    [0.310, 0.160, -0.822, 0.090, 1.04],
+    [0.310, 0.085, -0.790, 0.101, 1.10],
 ];
 
 /// Its toes, seen from above: which way each points.
@@ -642,7 +645,8 @@ fn toe(front: bool, k: usize) -> [Vec3; 3] {
 }
 
 impl Plan {
-    /// A grown hippopotamus: a barrel of a ton and a half, 1.4 metres high.
+    /// A big bull hippopotamus: a barrel of two tons, 1.4 metres high and 3.4
+    /// long. The average one has a ton and a half.
     #[must_use]
     pub fn hippo(seed: u64) -> Self {
         use bone::*;
@@ -693,6 +697,7 @@ impl Plan {
                 rb: r[1],
                 wide,
                 soft,
+                flush: false,
             });
         };
         let p = |k: Knot| vec3(k[0], k[1], k[2]);
@@ -878,7 +883,7 @@ impl Plan {
             flesh,
             hollows: Vec::new(),
             legs,
-            mass: 1500.0,
+            mass: 2000.0,
             hip: 0.92,
             mouth: h(0.0, -0.420, 0.420),
             eyes: [1.0, -1.0].map(|s| from_head(eye_at() * vec3(s, 1.0, 1.0))),
@@ -1141,9 +1146,14 @@ pub fn nail(m: Vec3) -> f32 {
     for a in TOES {
         let way = vec3(a.sin(), 0.0, a.cos());
         let side = vec3(way.z, 0.0, -way.x);
-        let e = m - vec3(at[0], 0.028, at[2] - 0.010) - way * 0.143 * far;
-        let e = vec3(e.dot(side), e.y - 0.35 * e.dot(way), e.dot(way));
-        best = best.min(egg(e, vec3(0.031, 0.030, 0.019)));
+        let e = m - vec3(at[0], 0.020, at[2] - 0.010) - way * 0.158 * far;
+        // A blunt flat plate that leans back up the toe, like a small hoof.
+        let e = vec3(
+            e.dot(side),
+            e.y,
+            e.dot(way) + 0.75 * e.y + 9.0 * e.dot(side).powi(2),
+        );
+        best = best.min(egg(e, vec3(0.034, 0.036, 0.015)));
     }
     best
 }
@@ -1151,7 +1161,7 @@ pub fn nail(m: Vec3) -> f32 {
 fn nails(d: f32, m: Vec3) -> f32 {
     let n = nail(m);
     // A seam all round it.
-    join(cut(d, n - 0.0030, 0.003), n, 0.0015)
+    join(cut(d, n - 0.0012, 0.004), n, 0.0030)
 }
 
 /// Scratches left by tusks: where one starts (up, ahead), how it runs, and how

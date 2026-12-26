@@ -3,8 +3,8 @@
 
 use super::photo::Photo;
 use super::{
-    Coat, Eye, Film, Fin, Inside, Mouth, PERCH, Plan, ROWER, SOFT, Scales, Seat, Spot, Teeth,
-    flecks, past, soft_noise,
+    Coat, Eye, Film, Fin, Inside, Mouth, PERCH, Plan, ROWER, SOFT, Scales, Seat, Skull, Spot,
+    Teeth, flecks, past, soft_noise,
 };
 use crate::coat::smooth;
 use crate::garibaldi::noise;
@@ -67,7 +67,7 @@ pub static KING: Plan = Plan {
     full: 0.82,
     mouth: Mouth {
         cleft: line![ANGEL; [-0.071, -0.033], [-0.050, -0.036], [-0.025, -0.040], [-0.010, -0.044]],
-        gape: 0.08,
+        gape: 0.02,
         lip: 0.0085,
         tip: 0.001,
         strap: &[],
@@ -164,7 +164,10 @@ pub static KING: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: super::BARE,
+    dress: super::Dress {
+        skull: Some(&KING_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint: king,
     inside: Inside {
@@ -176,6 +179,16 @@ pub static KING: Plan = Plan {
         ..PERCH
     },
     stroke: ROWER,
+};
+
+static KING_SKULL: Skull = Skull {
+    lips: [0.0125, 0.0120],
+    plate: &[],
+    ring: (1.28, vec3(0.010, 0.014, 0.050)),
+    spines: &[],
+    edges: [1.0, 1.0],
+    soft: 1.0,
+    rays: 0.0,
 };
 
 /// Dark by the body, then orange, with a hem of bright blue.
@@ -679,7 +692,7 @@ pub static IDOL: Plan = Plan {
     full: 0.84,
     mouth: Mouth {
         cleft: line![ZAN; [0.246, 0.014], [0.256, 0.011], [0.266, 0.009]],
-        gape: 0.14,
+        gape: 0.05,
         lip: 0.0055,
         tip: 0.001,
         strap: &[],
@@ -802,7 +815,10 @@ pub static IDOL: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: super::BARE,
+    dress: super::Dress {
+        skull: Some(&IDOL_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint: idol,
     inside: Inside {
@@ -814,6 +830,16 @@ pub static IDOL: Plan = Plan {
         ..PERCH
     },
     stroke: ROWER,
+};
+
+static IDOL_SKULL: Skull = Skull {
+    lips: [0.0060, 0.0065],
+    plate: &[],
+    ring: (1.12, vec3(0.012, 0.012, 0.016)),
+    spines: &[],
+    edges: [1.0, 1.0],
+    soft: 1.0,
+    rays: 0.0,
 };
 
 fn idol(s: &Spot) -> Coat {
@@ -892,20 +918,41 @@ fn idol(s: &Spot) -> Coat {
         coat(vec3(0.22, 0.26, 0.36)),
         0.7 * smooth(0.0030, 0.0010, past(&line, p).abs()),
     );
-    // Snout: white, black below, with a saddle of orange edged in black.
+    // Snout: white, with a yellow wedge edged in black that hangs from its
+    // ridge; the ridge and the lower jaw are black, the throat is white.
     let snout = 1.0 - edge(&front, 0.002);
+    let jaw = smooth(
+        0.002,
+        -0.002,
+        p.y - 0.0125 + 0.50 * (p.x - 0.246) + 0.5 * rag,
+    ) * smooth(0.309, 0.302, p.x + rag);
+    c = c.over(black, snout * jaw);
     c = c.over(
         black,
-        snout * smooth(0.004, -0.002, p.y - 0.004 + 0.35 * (p.x - 0.300)),
+        snout * smooth(0.83, 0.90, s.up) * smooth(0.366, 0.354, p.x),
     );
-    let r = vec2(
-        (p.x - 0.326) / 0.022,
-        (p.y - 0.010 - 0.9 * (0.326 - p.x)) / 0.040,
-    )
-    .length();
-    c = c.over(black, snout * smooth(1.22, 1.08, r));
-    c = c.over(coat(vec3(0.84, 0.32, 0.010)), snout * smooth(1.0, 0.88, r));
-    c = c.over(black, smooth(0.258, 0.252, p.x));
+    let left = [
+        [0.286, 0.080],
+        [0.298, 0.040],
+        [0.314, 0.010],
+        [0.334, -0.024],
+    ];
+    let right = [
+        [0.330, 0.085],
+        [0.349, 0.052],
+        [0.346, 0.010],
+        [0.340, -0.024],
+    ];
+    let within = past(&left, p).min(-past(&right, p)) + rag;
+    let above = smooth(-0.034, -0.030, p.y);
+    c = c.over(black, snout * above * smooth(-0.0085, -0.0060, within));
+    c = c.over(
+        coat(vec3(0.84, 0.42, 0.010)),
+        snout
+            * smooth(-0.026, -0.020, p.y)
+            * smooth(-0.0010, 0.0014, within)
+            * smooth(0.90, 0.84, s.up),
+    );
     c
 }
 
@@ -929,7 +976,7 @@ pub static SERGEANT: Plan = Plan {
     full: 0.84,
     mouth: Mouth {
         cleft: line![SARGE; [0.001, -0.052], [0.020, -0.062], [0.042, -0.072]],
-        gape: 0.10,
+        gape: 0.03,
         lip: 0.0065,
         tip: 0.001,
         strap: &[],
@@ -943,17 +990,17 @@ pub static SERGEANT: Plan = Plan {
     eye: Eye {
         kind: AnimalEye::ReefGold,
         at: SARGE.at(0.128, 0.006),
-        open: 0.0330,
+        open: 0.0320,
         bulge: 0.12,
     },
     nostrils: &[[0.062, 0.072, 0.0030]],
     side: line![SARGE; [0.255, 0.090], [0.360, 0.120], [0.500, 0.118], [0.640, 0.092], [0.740, 0.055]],
     scales: Scales {
-        high: 0.0410,
+        high: 0.0330,
         long: 0.68,
         rise: 0.030,
         jitter: 0.050,
-        cheek: 0.5,
+        cheek: 0.3,
     },
     keel: [0.0; 3],
     fins: &[
@@ -963,14 +1010,15 @@ pub static SERGEANT: Plan = Plan {
                 [0.880, 0.240], [0.965, 0.212], [0.955, 0.140], [0.915, 0.066]],
             rays: 26.0,
             spines: 13.0,
-            cut: 0.14,
+            cut: 0.30,
             bow: 0.05,
             dye: |u, v, ray| {
                 plain(
-                    vec3(0.34, 0.40, 0.32).lerp(
-                        vec3(0.05, 0.06, 0.08),
-                        smooth(0.5, 1.0, v) * (1.0 - 0.6 * u),
-                    ),
+                    // Yellow between the spines, clear and grey behind them.
+                    vec3(0.50, 0.43, 0.04)
+                        .lerp(vec3(0.05, 0.05, 0.03), 0.6 * smooth(0.3, 0.9, v))
+                        .lerp(vec3(0.62, 0.70, 0.74), smooth(0.93, 1.0, v))
+                        .lerp(vec3(0.20, 0.23, 0.24), smooth(0.46, 0.60, u)),
                     0.55,
                     v,
                     ray,
@@ -1023,11 +1071,11 @@ pub static SERGEANT: Plan = Plan {
             rays: 19.0,
             dye: |u, v, ray| {
                 plain(
-                    vec3(0.42, 0.42, 0.34).lerp(
+                    vec3(0.50, 0.50, 0.42).lerp(
                         Vec3::splat(0.02),
                         smooth(0.10, 0.03, u) * smooth(0.25, 0.1, v),
                     ),
-                    0.96,
+                    1.65,
                     0.5 + v,
                     ray,
                 )
@@ -1035,7 +1083,10 @@ pub static SERGEANT: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: super::BARE,
+    dress: super::Dress {
+        skull: Some(&SERGEANT_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint: |s| {
         let p = SARGE.back(s.p);
@@ -1071,7 +1122,34 @@ pub static SERGEANT: Plan = Plan {
             },
             smooth(0.28, 0.10, s.up),
         );
-        c.colour *= 1.0 + 0.10 * (s.own - 0.5) - 0.22 * smooth(0.72, 0.98, s.edge);
+        c.colour *= 1.0 + 0.10 * (s.own - 0.5)
+            - 0.62 * smooth(0.55, 0.95, s.edge) * smooth(0.10, 0.45, s.up);
+        // A warm light in the middle of each scale.
+        c.colour *= Vec3::ONE.lerp(
+            vec3(1.22, 1.06, 0.72),
+            smooth(0.7, 0.2, s.edge) * smooth(0.0, 0.02, s.cover),
+        );
+        // Nape and cheek gleam turquoise and violet in patches.
+        let front = smooth(0.30, 0.20, p.x);
+        let torn = |f: f32, o: f32| soft_noise(s.p * f + o + 0.7 * soft_noise(s.p * 40.0 + o));
+        for (tint, at) in [
+            (vec3(0.05, 0.26, 0.24), 3.0),
+            (vec3(0.10, 0.10, 0.24), 17.0),
+            (vec3(0.42, 0.33, 0.08), 31.0),
+        ] {
+            c.colour = c.colour.lerp(
+                tint,
+                0.60 * front * smooth(0.02, 0.34, torn(46.0, at)) * smooth(0.22, 0.45, s.up),
+            );
+        }
+        let brow = front * smooth(0.60, 0.85, s.up + 0.05 * torn(40.0, 50.0));
+        c.colour = c.colour.lerp(vec3(0.095, 0.092, 0.030), 0.88 * brow);
+        // Snout and lips are olive grey, sown with fine dark grains.
+        let snout = smooth(0.085, 0.030, p.x) * smooth(0.10, 0.30, s.up);
+        c.colour = c.colour.lerp(vec3(0.21, 0.19, 0.14), 0.75 * snout);
+        c.silver *= 1.0 - 0.7 * snout.max(brow);
+        let grain = smooth(0.30, 0.14, flecks(s.p * 260.0, 0.8).0);
+        c.colour *= 1.0 - 0.42 * grain * front;
         for (line, wide) in [
             ([[0.270, 0.24], [0.290, 0.02], [0.315, -0.22]], 0.030),
             ([[0.420, 0.25], [0.440, 0.00], [0.465, -0.27]], 0.034),
@@ -1095,6 +1173,16 @@ pub static SERGEANT: Plan = Plan {
         ..PERCH
     },
     stroke: Stroke { fast: 1.6, ..ROWER },
+};
+
+static SERGEANT_SKULL: Skull = Skull {
+    lips: [0.0135, 0.0125],
+    plate: &[],
+    ring: (1.42, vec3(0.34, 0.31, 0.12)),
+    spines: &[],
+    edges: [0.8, 0.7],
+    soft: 1.0,
+    rays: 0.0,
 };
 
 /// The blue tang of the Pacific reefs.
@@ -1146,7 +1234,7 @@ pub static BLUE_TANG: Plan = Plan {
     full: 0.84,
     mouth: Mouth {
         cleft: &[[0.0, -0.007], [0.012, -0.014], [0.030, -0.019]],
-        gape: 0.10,
+        gape: 0.03,
         lip: 0.0060,
         tip: 0.009,
         strap: &[],
@@ -1303,7 +1391,10 @@ pub static BLUE_TANG: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: super::BARE,
+    dress: super::Dress {
+        skull: Some(&BLUE_TANG_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint: |s| {
         let p = s.p;
@@ -1377,11 +1468,11 @@ pub static BLUE_TANG: Plan = Plan {
             * smooth(1.05, 1.25, s.eye / 0.0245);
         let bend = 0.35 * vec2(noise(p * 60.0), noise(p * 60.0 + 9.0));
         let maze = smooth(
-            0.46,
-            0.36,
-            flecks(p * vec2(150.0, 185.0) + 1.6 * bend, 1.0).0,
+            0.44,
+            0.32,
+            flecks(p * vec2(215.0, 270.0) + 1.6 * bend, 1.0).0 + 0.10 * soft_noise(p * 45.0),
         );
-        c = c.over(coat(vec3(0.004, 0.020, 0.040)), 0.95 * face * maze);
+        c = c.over(coat(vec3(0.004, 0.032, 0.075)), 0.80 * face * maze);
         // Dark lips, and a black slit behind the gill cover.
         c = c.over(
             coat(vec3(0.010, 0.030, 0.060)),
@@ -1406,6 +1497,16 @@ pub static BLUE_TANG: Plan = Plan {
         ..PERCH
     },
     stroke: Stroke { fast: 1.8, ..ROWER },
+};
+
+static BLUE_TANG_SKULL: Skull = Skull {
+    lips: [0.0085, 0.0085],
+    plate: &[],
+    ring: (1.16, vec3(0.010, 0.050, 0.220)),
+    spines: &[],
+    edges: [1.0, 0.7],
+    soft: 1.0,
+    rays: 0.0,
 };
 
 /// Blue with a black hem.
@@ -1477,7 +1578,7 @@ pub static YELLOW_TANG: Plan = Plan {
     full: 0.84,
     mouth: Mouth {
         cleft: &[[0.0, -0.012], [0.012, -0.026], [0.026, -0.031]],
-        gape: 0.10,
+        gape: 0.03,
         lip: 0.0070,
         tip: 0.012,
         strap: &[],
@@ -1505,7 +1606,7 @@ pub static YELLOW_TANG: Plan = Plan {
     eye: Eye {
         kind: AnimalEye::ReefGold,
         at: vec2(0.207, 0.163),
-        open: 0.0290,
+        open: 0.0245,
         bulge: 0.18,
     },
     nostrils: &[[0.168, 0.172, 0.0040], [0.155, 0.153, 0.0024]],
@@ -1625,7 +1726,10 @@ pub static YELLOW_TANG: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: super::BARE,
+    dress: super::Dress {
+        skull: Some(&YELLOW_TANG_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint: |s| {
         let p = s.p;
@@ -1679,6 +1783,16 @@ pub static YELLOW_TANG: Plan = Plan {
         ..PERCH
     },
     stroke: Stroke { fast: 1.6, ..ROWER },
+};
+
+static YELLOW_TANG_SKULL: Skull = Skull {
+    lips: [0.0090, 0.0090],
+    plate: &[],
+    ring: (1.32, vec3(0.62, 0.40, 0.010)),
+    spines: &[],
+    edges: [1.0, 0.8],
+    soft: 1.0,
+    rays: 0.0,
 };
 
 fn lemon(v: f32, ray: f32) -> Film {
