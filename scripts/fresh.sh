@@ -58,8 +58,13 @@ if [ "$ask" = --done ]; then
         echo "Not removed: your last commits aren't on GitHub yet. Push them first." >&2
         exit 2
     fi
-    cd "$main" && git worktree remove "$here" && echo "Removed $here. Its work is on GitHub."
-    exit
+    branch="$(git branch --show-current)"
+    cd "$main" && git worktree remove "$here" || exit
+    # Every commit of it is on GitHub, as checked above. Without this the same
+    # name could not be used again.
+    [ -n "$branch" ] && git branch -q -D "$branch"
+    echo "Removed $here. Its work is on GitHub."
+    exit 0
 fi
 
 # The branch everybody works from. Asked for each time, as it can change.
