@@ -952,8 +952,11 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
         }
     }
     let mut time = 0.0;
+    // 0.5 goes twice as near to them.
+    let near = std::env::var("RAINLINE_WILDLIFE_NEAR").map_or(Ok(1.0f32), |n| n.parse())?;
     let mut shoot = |wild: &wildlife::Wildlife, i: usize, far: f32, name: &str, time: f32| {
         let (at, yaw, doing, who) = wild.herd().nth(i).ok_or("no such animal")?;
+        let far = far * near;
         let eye = seen_best(wild, at, yaw, far);
         graphics.pose_wildlife(&wild.poses());
         let target = at + Vec3::Y * 0.12 * far;

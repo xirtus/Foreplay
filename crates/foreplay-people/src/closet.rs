@@ -189,8 +189,10 @@ pub const CLOSET: [Garment; 58] = [
 
 /// Clothes for the snow: shells wide enough for what is worn under them. They are no everyday clothes, so
 /// they are not in [`CLOSET`]; [`garment`] finds them.
-pub const SNOW_WEAR: [Garment; 2] = [
+pub const SNOW_WEAR: [Garment; 3] = [
     made("ski pants", Design { elastic: Elastic { waist: 0.9, deep: 0.04, ..NONE }, ..bottom(0.02, 0.15, 0.09, legs(2.92, 0.05, 0.17, 0.05)) }, Fabric::TWILL, "canvas", same(NEON[1].1), &[Trim::Cargo], 0.2),
+    // For going on foot: the hems lie close round the boots, or one leg would catch the other in deep snow.
+    made("snow pants", Design { elastic: Elastic { waist: 0.9, hem: 0.78, deep: 0.05, ..NONE }, ..bottom(0.02, 0.15, 0.09, legs(2.98, 0.30, 0.19, 0.0)) }, Fabric::TWILL, "canvas", same(NEON[1].1), &[Trim::Cargo], 0.2),
     made("ski jacket", Design { elastic: Elastic { hem: 0.94, cuff: 0.70, deep: 0.045, ..NONE }, ..top(Top::Neck { line: Line::Round, wide: 0.088, front: 0.070, back: 0.012 }, sleeve(1.0, 0.16), 0.0, 0.27, hem(0.62, 0.02)) }, Fabric::TWILL, "canvas", same(NEON[3].1), &[Trim::Hood(0.24), Trim::Zip, Trim::SidePockets], 0.3),
 ];
 
