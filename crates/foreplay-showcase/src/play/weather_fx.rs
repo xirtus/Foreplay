@@ -695,6 +695,14 @@ struct RainGpu {
 /// Streaks at full rain.
 const MAX_STREAKS: u32 = 9000;
 
+impl RainPass {
+    /// Gives away the part that draws: another pass, to be given `env` and `segs` for each frame.
+    /// `None` before [`OverlayPass::prepare`] and the second time.
+    pub fn painter(&mut self) -> Option<Self> {
+        self.gpu.take().map(|gpu| Self { gpu: Some(gpu), ..Default::default() })
+    }
+}
+
 impl OverlayPass for RainPass {
     fn prepare(&mut self, device: &wgpu::Device, _queue: &wgpu::Queue, hdr_format: wgpu::TextureFormat) {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("rain"), source: wgpu::ShaderSource::Wgsl(RAIN_WGSL.into()) });
