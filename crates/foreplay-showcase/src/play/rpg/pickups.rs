@@ -5,11 +5,18 @@
 use super::content::Cond;
 use super::npc::Places;
 use crate::layout::Layout;
-use crate::mesh::{mat, Mesh, Paint};
-use crate::play::hero::look::lin;
+use crate::mesh::Mesh;
+use crate::play::combat::guns::lit;
 use crate::play::hero::props;
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
-use std::f32::consts::{FRAC_PI_2, TAU};
+use foreplay_armory::finds::{find, Find};
+
+/// FP_WATCH_FIND=n,metres[;n,metres…]: pictures of pickup n from so far, each for half a second in
+/// turn. All of them lie there then, wanted or not.
+pub static WATCHED: std::sync::LazyLock<Vec<(usize, f32)>> = std::sync::LazyLock::new(|| {
+    let v = std::env::var("FP_WATCH_FIND").unwrap_or_default();
+    v.split(';').filter_map(|b| b.split_once(',')).filter_map(|(n, far)| Some((n.parse().ok()?, far.parse().ok()?))).collect()
+});
 
 #[derive(Clone, Debug)]
 pub struct Pickup {
@@ -60,8 +67,8 @@ pub fn place(lay: &Layout, places: &Places, deck: impl Fn(Vec2) -> Option<f32>) 
     }
     // fuel can at the sea end of the longest pier
     if let Some(&(a, b)) = lay.harbor.piers.iter().max_by(|x, y| (x.1 - x.0).length().total_cmp(&(y.1 - y.0).length())) {
-        let p = a.lerp(b, 0.93);
-        out.push(pk("fuel_can", Vec3::new(p.x, p.y.max(lay.h(p.x, p.z)) + 0.02, p.z), Some(Cond::Active("engine_trouble")), false));
+        let p = a.lerp(b, 0.96);
+        out.push(pk("fuel_can", Vec3::new(p.x, p.y.max(lay.h(p.x, p.z)) + 0.005, p.z), Some(Cond::Active("engine_trouble")), false));
     }
     // scrap steel in front of the old bunker
     let fwd = Vec2::new(lay.bunker_yaw.sin(), lay.bunker_yaw.cos());
@@ -122,126 +129,32 @@ pub fn place(lay: &Layout, places: &Places, deck: impl Fn(Vec2) -> Option<f32>) 
     out
 }
 
-fn blob(m: &mut Mesh, c: Vec3, r: Vec3, paint: &Paint, seg: u32) {
-    let base = m.vertices.len() as u32;
-    let rings = seg / 2;
-    for i in 0..=rings {
-        let v = i as f32 / rings as f32 * std::f32::consts::PI;
-        for j in 0..=seg {
-            let u = j as f32 / seg as f32 * TAU;
-            let n = Vec3::new(v.sin() * u.cos(), v.cos(), v.sin() * u.sin());
-            // faceted pebble: a little low-frequency wobble
-            let wob = 1.0 + 0.08 * (3.0 * u + 2.0 * v).sin();
-            let p = c + n * r * wob;
-            m.vertex(p, (n / r).normalize(), Vec2::new(u, v), paint);
-        }
-    }
-    let w = seg + 1;
-    for i in 0..rings {
-        for j in 0..seg {
-            let a = base + i * w + j;
-            m.tri(a, a + 1, a + w);
-            m.tri(a + 1, a + w + 1, a + w);
-        }
-    }
-}
-
 /// Mesh for an item lying in the world (origin at its resting point).
 pub fn mesh_for(item: &str) -> Mesh {
-    let mut m = Mesh::new();
-    let at = |p: Vec3| Mat4::from_translation(p);
-    match item {
-        "sea_glass" => {
-            let pal = [0x3fae8c, 0x5fb8c8, 0x2e7f5a];
-            for (k, (o, s)) in [(Vec3::new(0.0, 0.025, 0.0), 0.034f32), (Vec3::new(0.05, 0.018, 0.03), 0.024), (Vec3::new(-0.04, 0.016, 0.035), 0.02)].into_iter().enumerate() {
-                let p = Paint::new(mat::GLOSS_PAINT, lin(pal[k]).to_array());
-                blob(&mut m, o, Vec3::new(s * 1.2, s * 0.55, s), &p, 10);
-            }
-        }
-        "copper_wire" => {
-            let wood = Paint::new(mat::WOOD_PLANK, lin(0x8a6a44).to_array());
-            let cu = Paint::new(mat::COPPER, lin(0xd07a45).to_array());
-            let r = Mat4::from_rotation_translation(Quat::from_rotation_z(FRAC_PI_2), Vec3::new(0.14, 0.17, 0.0));
-            m.cylinder(r, 0.17, 0.17, 0.03, 20, true, &wood);
-            m.cylinder(r * at(Vec3::new(0.0, 0.25, 0.0)), 0.17, 0.17, 0.03, 20, true, &wood);
-            m.cylinder(r * at(Vec3::new(0.0, 0.03, 0.0)), 0.12, 0.12, 0.22, 20, false, &cu);
-            // loose coil end
-            let rr = Mat4::from_rotation_translation(Quat::from_rotation_x(FRAC_PI_2) * Quat::from_rotation_z(0.4), Vec3::new(0.02, 0.012, 0.1));
-            m.cylinder(rr, 0.006, 0.006, 0.35, 6, false, &cu);
-        }
-        "spark_plug" => {
-            let cer = Paint::new(mat::GLOSS_PAINT, [0.85, 0.85, 0.82]);
-            let met = Paint::new(mat::METAL, [0.6, 0.6, 0.62]);
-            m.cylinder(at(Vec3::ZERO), 0.009, 0.009, 0.03, 10, true, &met);
-            m.cylinder(at(Vec3::Y * 0.03), 0.012, 0.012, 0.012, 6, true, &met);
-            m.cylinder(at(Vec3::Y * 0.042), 0.008, 0.006, 0.04, 10, true, &cer);
-        }
-        "fuel_can" => {
-            let red = Paint::new(mat::GLOSS_PAINT, lin(0xb3261e).to_array());
-            let blk = Paint::new(mat::METAL, lin(0x222222).to_array());
-            m.cuboid(at(Vec3::new(0.0, 0.17, 0.0)), Vec3::new(0.09, 0.17, 0.16), &red);
-            m.cuboid(at(Vec3::new(0.0, 0.35, -0.05)), Vec3::new(0.02, 0.012, 0.09), &red);
-            let r = Mat4::from_rotation_translation(Quat::from_rotation_x(-0.6), Vec3::new(0.0, 0.33, 0.11));
-            m.cylinder(r, 0.022, 0.018, 0.07, 10, true, &blk);
-        }
-        "scrap_steel" => {
-            let st = Paint::new(mat::METAL, lin(0x6a5a4e).to_array()).aux(0.6);
-            for (k, (yaw, off)) in [(0.3f32, -0.12f32), (1.2, 0.0), (2.4, 0.1)].into_iter().enumerate() {
-                let r = Mat4::from_rotation_translation(Quat::from_rotation_y(yaw) * Quat::from_rotation_z(FRAC_PI_2), Vec3::new(0.45, 0.03 + k as f32 * 0.045, off));
-                m.cylinder(r, 0.025, 0.025, 0.9, 8, true, &st);
-            }
-            m.cuboid(at(Vec3::new(0.05, 0.02, 0.25)), Vec3::new(0.2, 0.012, 0.12), &st);
-        }
-        "wind_ribbon" => {
-            let pole = Paint::new(mat::WOOD_PAINT, lin(0xe8e2d0).to_array());
-            let rib = Paint::new(mat::FABRIC, lin(0xff6a1a).to_array());
-            m.cylinder(at(Vec3::ZERO), 0.03, 0.022, 1.7, 8, true, &pole);
-            // streamer: a wavy strip leaving the pole top, rebuilt flutter by model transform
-            let n = 14;
-            let mut prev: Option<(u32, u32)> = None;
-            for i in 0..=n {
-                let s = i as f32 / n as f32;
-                let x = s * 0.9;
-                let y = 1.66 - s * 0.18 + 0.05 * (s * 9.0).sin();
-                let z = 0.06 * (s * 7.0).sin();
-                let nrm = Vec3::new(0.0, 0.0, 1.0);
-                let a = m.vertex(Vec3::new(x, y + 0.05 * (1.0 - s * 0.5), z), nrm, Vec2::new(s, 0.0), &rib);
-                let b = m.vertex(Vec3::new(x, y - 0.05 * (1.0 - s * 0.5), z), nrm, Vec2::new(s, 1.0), &rib);
-                if let Some((pa, pb)) = prev {
-                    m.tri(pa, a, pb);
-                    m.tri(a, b, pb);
-                    m.tri(pa, pb, a);
-                    m.tri(a, pb, b);
-                }
-                prev = Some((a, b));
-            }
-        }
-        "dive_watch" => {
-            let steel = Paint::new(mat::METAL, [0.75, 0.75, 0.78]);
-            let dial = Paint::new(mat::EMISSIVE, [1.2, 0.9, 0.35]);
-            let strap = Paint::new(mat::FABRIC, lin(0x1a1a1a).to_array());
-            m.cylinder(at(Vec3::ZERO), 0.03, 0.03, 0.014, 18, true, &steel);
-            m.cylinder(at(Vec3::Y * 0.014), 0.024, 0.024, 0.002, 18, true, &dial);
-            m.cuboid(at(Vec3::new(0.0, 0.004, 0.07)), Vec3::new(0.011, 0.003, 0.045), &strap);
-            m.cuboid(at(Vec3::new(0.0, 0.004, -0.06)), Vec3::new(0.011, 0.003, 0.035), &strap);
-        }
-        "old_longboard" => {
-            let b = props::surfboard(2);
-            // weathered: grey the cypress and sink it slightly into the sand
-            let mut b2 = b.clone();
-            for v in &mut b2.vertices {
-                let c = Vec3::from_slice(&v.color[..3]);
-                let g = c.dot(Vec3::new(0.3, 0.55, 0.15));
-                let w = c.lerp(Vec3::splat(g * 1.1), 0.65);
-                v.color = [w.x, w.y, w.z, v.color[3]];
-            }
-            m.append(&b2, Mat4::from_rotation_translation(Quat::from_rotation_z(0.25) * Quat::from_rotation_x(0.05), Vec3::ZERO));
-        }
-        _ => {
-            let p = Paint::new(mat::GLOSS_PAINT, [0.8, 0.7, 0.2]);
-            blob(&mut m, Vec3::Y * 0.05, Vec3::splat(0.05), &p, 10);
-        }
+    let what = match item {
+        "copper_wire" => Find::Reel,
+        "spark_plug" => Find::SparkPlug,
+        "fuel_can" => Find::Jerrycan,
+        "scrap_steel" => Find::Scrap,
+        "wind_ribbon" => Find::Ribbon,
+        "dive_watch" => Find::Watch,
+        "old_longboard" => return old_board(),
+        _ => Find::SeaGlass,
+    };
+    lit(find(what, 11, 0))
+}
+
+/// The heirloom: weathered grey, sunk a little into the sand.
+fn old_board() -> Mesh {
+    let mut b = props::surfboard(2);
+    for v in &mut b.vertices {
+        let c = Vec3::from_slice(&v.color[..3]);
+        let g = c.dot(Vec3::new(0.3, 0.55, 0.15));
+        let w = c.lerp(Vec3::splat(g * 1.1), 0.65);
+        v.color = [w.x, w.y, w.z, v.color[3]];
     }
+    let mut m = Mesh::new();
+    m.append(&b, Mat4::from_rotation_translation(Quat::from_rotation_z(0.25) * Quat::from_rotation_x(0.05), Vec3::ZERO));
     m
 }
 

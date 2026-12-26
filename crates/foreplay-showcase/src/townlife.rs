@@ -14,11 +14,14 @@
 //! instanced draws.
 
 use crate::mesh::{mat, Instance, InstancedSet, Mesh, Paint, Rng};
+use crate::play::combat::guns::lit;
 use crate::town_plants;
 use crate::trees::{Steps, grow_one, split};
 use crate::vegetation::{bark, tube};
-use bevy_math::{EulerRot, Mat4, Quat, Vec2, Vec3};
+use bevy_math::{EulerRot, Mat3, Mat4, Quat, Vec2, Vec3};
 use foreplay_core::{expand_nanite_assemblies, AssemblyExpansionConfig, AssemblyScatterPlacement, AssemblyTransform, NaniteAssemblyCatalog, NaniteAssemblyPart, NaniteAssemblyPrefab, PcgPoint};
+use foreplay_armory::finds::{Find, find};
+use foreplay_armory::laundry::{PEGGED, Wash, cord, hook, peg, wash};
 use foreplay_riviera::pot::{made, open, Pot};
 use std::f32::consts::PI;
 
@@ -42,6 +45,8 @@ pub enum Kind {
     PergolaTop,
     /// Grapevine canopy over pergola rafters: lobed leaves and hanging bunches.
     VineTop,
+    /// A washing line; `size` goes from one end to the other.
+    Laundry,
 }
 
 impl Kind {
@@ -59,6 +64,7 @@ impl Kind {
             Kind::BigPot => "big_pot",
             Kind::PergolaTop => "pergola_canopy",
             Kind::VineTop => "vine_canopy",
+            Kind::Laundry => "laundry",
         }
     }
 }
@@ -138,44 +144,14 @@ fn pot(what: Pot, seed: u64) -> Steps {
         .collect()
 }
 
-/// Air-conditioning outdoor unit on wall brackets with a condensate pipe.
-fn ac_unit() -> Mesh {
-    let mut m = Mesh::new();
-    let body = p(mat::GLOSS_PAINT, [0.70, 0.70, 0.67]);
-    let dark = p(mat::METAL, [0.10, 0.10, 0.10]);
-    let iron = p(mat::IRON, [0.05, 0.05, 0.05]);
-    m.cuboid(Mat4::from_translation(Vec3::new(0.0, 0.28, 0.2)), Vec3::new(0.40, 0.27, 0.14), &body.ao(0.8));
-    // fan grille
-    let grille = Mat4::from_translation(Vec3::new(-0.08, 0.28, 0.342)) * Mat4::from_rotation_x(PI * 0.5);
-    m.cylinder(grille, 0.2, 0.2, 0.004, 18, true, &dark);
-    for k in 0..4 {
-        let y = 0.12 + k as f32 * 0.11;
-        m.cuboid(Mat4::from_translation(Vec3::new(-0.08, y, 0.348)), Vec3::new(0.19, 0.006, 0.004), &body.ao(0.9));
-    }
-    // vents on the right
-    for k in 0..7 {
-        m.cuboid(Mat4::from_translation(Vec3::new(0.27, 0.1 + k as f32 * 0.06, 0.342)), Vec3::new(0.09, 0.008, 0.004), &dark);
-    }
-    // brackets
-    for x in [-0.3f32, 0.3] {
-        m.cuboid(Mat4::from_translation(Vec3::new(x, 0.0, 0.2)), Vec3::new(0.02, 0.02, 0.2), &iron);
-        let diag = Mat4::from_translation(Vec3::new(x, -0.14, 0.11)) * Mat4::from_rotation_x(-0.95);
-        m.cuboid(diag, Vec3::new(0.015, 0.015, 0.17), &iron);
-    }
-    // refrigerant / condensate pipes down the wall
-    let pipe = p(mat::GLOSS_PAINT, [0.82, 0.82, 0.8]);
-    m.cylinder(Mat4::from_translation(Vec3::new(0.36, -1.6, 0.05)), 0.018, 0.018, 1.75, 6, false, &pipe);
-    m.cylinder(Mat4::from_translation(Vec3::new(0.32, -1.1, 0.05)), 0.012, 0.012, 1.25, 6, false, &pipe);
-    m
+/// The outer half of an air conditioner on its brackets.
+fn ac_unit() -> Steps {
+    let at = [0.0, 9.0, 34.0].into_iter().enumerate();
+    at.map(|(step, from)| (from, lit(find(Find::Cooler, 7125, step)))).collect()
 }
-
-
-
-
 
 /// The meshes of a draw group from near to far, and whether it throws a shadow.
 fn proto_steps(k: u32) -> (Steps, bool) {
-    let one = |m: Mesh| vec![(0.0, m)];
     match k {
         g::POT_SMALL => (pot(Pot::Flower, 7120), true),
         g::POT_LARGE => (pot(Pot::Garland, 7121), true),
@@ -187,7 +163,7 @@ fn proto_steps(k: u32) -> (Steps, bool) {
         g::BOUGAIN_DRAPE => (town_plants::bougain_drape(7105), true),
         g::WEEDS => (grow_one("town_weeds"), false),
         g::GRASS_TUFT => (grow_one("town_grass"), false),
-        g::AC_UNIT => (one(ac_unit()), true),
+        g::AC_UNIT => (ac_unit(), true),
         g::LEMON => (town_plants::lemon_tree(7109), true),
         g::OLIVE => (grow_one("town_olive"), true),
         g::TRAILING => (town_plants::trailing(7111), true),
@@ -307,7 +283,7 @@ pub fn populate(anchors: &[Anchor], opaque: &mut Mesh) -> Vec<InstancedSet> {
     let cat = catalog();
     let placements: Vec<AssemblyScatterPlacement> = anchors
         .iter()
-        .filter(|a| a.kind != Kind::Ivy)
+        .filter(|a| !matches!(a.kind, Kind::Ivy | Kind::Laundry))
         .map(|a| {
             let pt = PcgPoint { position: a.pos, rotation_yaw: a.yaw, scale: a.size, bounds_radius: a.size.max_element(), density: 1.0, steepness: 0.0, biome_tag: "town".into(), seed: a.seed, channels: Default::default() };
             AssemblyScatterPlacement::from_pcg_point(pt, a.kind.id())
@@ -330,6 +306,10 @@ pub fn populate(anchors: &[Anchor], opaque: &mut Mesh) -> Vec<InstancedSet> {
             })
             .collect();
         sets.push(InstancedSet { name: format!("town_pcg_{}", PROTOS[*gid as usize]), mesh, instances, casts_shadow: shadow, far, ..InstancedSet::default() });
+    }
+    let lines: Vec<&Anchor> = anchors.iter().filter(|a| a.kind == Kind::Laundry).collect();
+    if !lines.is_empty() {
+        sets.extend(laundry(&lines, opaque));
     }
     // ivy grows as real stems on the wall with 3D leaf instances
     let ivy: Vec<&Anchor> = anchors.iter().filter(|a| a.kind == Kind::Ivy).collect();
@@ -449,98 +429,80 @@ fn grow_ivy(a: &Anchor, stems: &mut Mesh, leaves: &mut [Vec<Instance>; 2]) {
     }
 }
 
-/// A laundry line strung between two walls across a lane: a sagging cord
-/// with clothes pegged on it (opaque static geometry; clothes sway in wind).
-pub fn laundry_line(m: &mut Mesh, a: Vec3, b: Vec3, seed: u64) {
-    let mut rng = Rng::new(seed);
-    let len = a.distance(b);
-    let sag = 0.06 * len + 0.08;
-    let n = 12;
-    let along = (b - a).normalize_or_zero();
-    let side = along.cross(Vec3::Y).normalize_or(Vec3::X);
-    let pt = |t: f32| a + (b - a) * t - Vec3::Y * sag * 4.0 * t * (1.0 - t);
-    let cord = p(mat::FABRIC, [0.32, 0.31, 0.29]);
-    for i in 0..n {
-        let (p0, p1) = (pt(i as f32 / n as f32), pt((i + 1) as f32 / n as f32));
-        let up = Vec3::Y * 0.009;
-        let s = side * 0.009;
-        m.quad([p0 - up, p1 - up, p1 + up, p0 + up], [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y], &cord);
-        m.quad([p0 - s, p1 - s, p1 + s, p0 + s], [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y], &cord);
-    }
-    // wall hooks
-    let iron = p(mat::IRON, [0.05, 0.05, 0.05]);
-    for e in [a, b] {
-        m.cuboid(Mat4::from_translation(e), Vec3::splat(0.025), &iron);
-    }
-    let dyes: [[f32; 3]; 9] = [[0.92, 0.92, 0.9], [0.9, 0.9, 0.88], [0.2, 0.3, 0.55], [0.75, 0.2, 0.18], [0.95, 0.85, 0.4], [0.35, 0.55, 0.4], [0.85, 0.55, 0.6], [0.3, 0.3, 0.32], [0.55, 0.7, 0.85]];
-    let mut t = rng.range(0.06, 0.15);
-    while t < 0.9 {
-        // garment outline in (along, down) metres, hung from the cord at t
-        let kind = rng.next_u64() % 4;
-        let (w, shapes): (f32, Vec<Vec<[f32; 2]>>) = match kind {
-            0 => {
-                // towel / sheet
-                let w = rng.range(0.45, 0.9);
-                let h = rng.range(0.5, 1.0);
-                (w, vec![vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h * rng.range(0.95, 1.05)]]])
-            }
-            1 => {
-                // T-shirt: body + sleeves
-                let w = rng.range(0.42, 0.55);
-                let h = rng.range(0.55, 0.7);
-                let sl = 0.16;
-                (w, vec![
-                    vec![[sl * 0.6, 0.0], [w - sl * 0.6, 0.0], [w - sl * 0.6, h], [sl * 0.6, h]],
-                    vec![[sl * 0.6, 0.0], [sl * 0.6, 0.22], [0.0, 0.26], [0.0, 0.08]],
-                    vec![[w - sl * 0.6, 0.0], [w, 0.08], [w, 0.26], [w - sl * 0.6, 0.22]],
-                ])
-            }
-            2 => {
-                // trousers: waistband and two legs
-                let w = rng.range(0.38, 0.46);
-                let h = rng.range(0.8, 1.0);
-                let g = 0.04;
-                (w, vec![
-                    vec![[0.0, 0.0], [w, 0.0], [w, 0.28], [0.0, 0.28]],
-                    vec![[0.0, 0.28], [0.5 * w - g, 0.28], [0.5 * w - g * 0.5, h], [0.02, h]],
-                    vec![[0.5 * w + g, 0.28], [w, 0.28], [w - 0.02, h], [0.5 * w + g * 0.5, h]],
-                ])
-            }
-            _ => {
-                // small items: socks / pillow case
-                let w = rng.range(0.14, 0.4);
-                let h = rng.range(0.25, 0.45);
-                (w, vec![vec![[0.0, 0.0], [w, 0.0], [w * 0.9, h], [w * 0.1, h]]])
-            }
-        };
-        let t1 = (t + w / len).min(0.96);
-        let (p0, p1) = (pt(t), pt(t1));
-        let along_c = (p1 - p0).normalize_or(along);
-        let c = *rng.pick(&dyes);
-        let cloth = p(mat::FABRIC, c);
-        let flare = side * rng.range(-0.05, 0.05);
-        let to_world = |q: [f32; 2]| {
-            let k = q[1] / 1.0;
-            p0 + along_c * q[0] - Vec3::Y * q[1] + flare * k
-        };
-        for poly in shapes {
-            let base = m.vertices.len() as u32;
-            for q in &poly {
-                let mut pp = cloth;
-                pp.wind = (q[1] * 0.5).min(0.4);
-                pp.ao = 1.0 - 0.15 * q[1];
-                m.vertex(to_world(*q), side, Vec2::new(q[0], q[1]), &pp);
-            }
-            for i in 1..poly.len() as u32 - 1 {
-                m.tri(base, base + i, base + i + 1);
-            }
+/// Metres from which the next lighter step of the washing is drawn.
+const WASH_STEPS: [f32; 3] = [0.0, 9.0, 30.0];
+
+/// Washing lines strung between two walls across a lane: sagging cords, which go into `opaque`, and
+/// the washing pegged to them. White as made; every piece hung out has a dye of its own.
+fn laundry(lines: &[&Anchor], opaque: &mut Mesh) -> Vec<InstancedSet> {
+    // a towel comes plain or with woven bands
+    let kinds = [(Wash::Shirt, false), (Wash::Trousers, false), (Wash::Socks, false), (Wash::Towel, false), (Wash::Towel, true)];
+    let mut sets = Vec::new();
+    let mut wides = Vec::new();
+    for (n, (what, bands)) in kinds.into_iter().enumerate() {
+        for k in 0..3 {
+            let seed = 7130 + 3 * n as u64 + k;
+            let steps = WASH_STEPS.into_iter().enumerate().map(|(step, from)| {
+                let mut m = lit(wash(what, seed, step).0);
+                for v in &mut m.vertices {
+                    // pegged at the top, free at the foot
+                    v.wind = (-v.pos[1] * 0.5).clamp(0.0, 0.4);
+                    // the uv runs down the cloth
+                    let band = bands && ((0.10..0.19).contains(&v.uv[1]) || (0.24..0.29).contains(&v.uv[1]));
+                    v.color[..3].fill(if band { 0.42 } else { 1.0 });
+                }
+                (from, m)
+            });
+            let (mesh, far) = split(steps.collect());
+            wides.push(wash(what, seed, 2).1 as f32);
+            sets.push(InstancedSet { name: format!("laundry_{what:?}_{n}{k}").to_lowercase(), mesh, casts_shadow: true, far, ..InstancedSet::default() });
         }
-        // pegs
-        for x in [0.03, w - 0.03] {
-            m.cuboid(Mat4::from_translation(p0 + along_c * x), Vec3::new(0.008, 0.03, 0.008), &p(mat::WOOD_PLANK, [0.7, 0.6, 0.45]));
-        }
-        t = t1 + rng.range(0.01, 0.12) / len.max(1.0) * 4.0;
     }
+    let mut pegs = Vec::new();
+    let hook = lit(hook());
+    let dyes: [[f32; 3]; 10] = [[0.80, 0.80, 0.77], [0.74, 0.73, 0.68], [0.085, 0.120, 0.210], [0.330, 0.085, 0.065], [0.560, 0.400, 0.150], [0.115, 0.185, 0.125], [0.480, 0.270, 0.250], [0.060, 0.062, 0.068], [0.250, 0.350, 0.440], [0.450, 0.360, 0.250]];
+    for l in lines {
+        let (a, b) = (l.pos, l.pos + l.size);
+        let mut rng = Rng::new(l.seed);
+        let len = a.distance(b);
+        let sag = 0.06 * len + 0.08;
+        let along = (b - a).normalize_or_zero();
+        let side = along.cross(Vec3::Y).normalize_or(Vec3::X);
+        let pt = |t: f32| a + (b - a) * t - Vec3::Y * sag * 4.0 * t * (1.0 - t);
+        let line = cord(&(0..=12).map(|i| pt(i as f32 / 12.0).as_dvec3()).collect::<Vec<_>>());
+        let first = opaque.vertices.len() as u32;
+        for v in &line.vertices {
+            opaque.vertex(v.pos.into(), v.normal.into(), v.uv.into(), &p(mat::FABRIC, [0.32, 0.31, 0.29]));
+        }
+        opaque.indices.extend(line.indices.iter().map(|i| i + first));
+        for (end, out) in [(a, along), (b, -along)] {
+            let out = Vec3::new(out.x, 0.0, out.z).normalize_or(Vec3::Z);
+            opaque.append(&hook, Mat4::from_rotation_translation(Quat::from_rotation_y(out.x.atan2(out.z)), end - out * 0.05));
+        }
+        let mut t = rng.range(0.06, 0.15);
+        loop {
+            let n = (rng.next_u64() % sets.len() as u64) as usize;
+            let wide = wides[n];
+            let t1 = t + wide / len.max(0.1);
+            if t1 > 0.94 {
+                break;
+            }
+            let (p0, p1) = (pt(t), pt(t1));
+            // its frame: x along the line, y up, now and then the other way round
+            let x = (p1 - p0).normalize_or(along);
+            let z = side * if rng.f() < 0.5 { 1.0 } else { -1.0 };
+            let (from, x) = if x.cross(Vec3::Y).dot(z) > 0.0 { (p0, x) } else { (p1, -x) };
+            let turn = Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z));
+            let (yaw, tx, tz) = turn.to_euler(EulerRot::YXZ);
+            let hung = |pos: Vec3, tint: [f32; 3], phase: f32| Instance { pos, yaw, scale: Vec3::ONE, tilt: Vec2::new(tx, tz), tint, phase };
+            sets[n].instances.push(hung(from, *rng.pick(&dyes), rng.f()));
+            pegs.extend([PEGGED as f32, wide - PEGGED as f32].map(|k| hung(from + x * k, [1.0; 3], 0.0)));
+            t = t1 + rng.range(0.03, 0.16) / len.max(1.0) * 2.0;
+        }
+    }
+    sets.push(InstancedSet { name: "laundry_peg".into(), mesh: lit(peg(0)), instances: pegs, casts_shadow: false, far: vec![(6.0, lit(peg(1)))], ..InstancedSet::default() });
+    sets.retain(|s| !s.instances.is_empty());
+    sets
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A quick picture of one thing of the harbour, traced on the processor in a few seconds.
 //!
-//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|church|chapel|whitechapel|light|bridge|street|rowing|fishing|runabout|sloop|yacht|jetty|boathouse|hut|watch|beach|quay|square|whitelane|buoy|pot|drone|guns|blades|hands|tube] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
+//! `coastshot OUT.png [--what harbour|town|hill|front|arcade|white|church|chapel|whitechapel|light|bridge|street|rowing|fishing|runabout|sloop|yacht|jetty|boathouse|hut|watch|beach|quay|square|whitelane|buoy|pot|drone|finds|guns|blades|hands|tube] [--seed n] [--plot wide,deep,floors] [--at x,y,z] [--from yaw,pitch,metres] [--lens mm]`
 
 use bevy_math::{DVec3, Vec3};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
@@ -219,6 +219,47 @@ fn main() {
             }
             Fountain { model, ..Fountain::default() }
         }
+        "laundry" => {
+            // four times its size
+            use foreplay_armory::laundry::{PEGGED, Wash, hook, peg, wash};
+            let mut model = BuildingModel::default();
+            let mut put = |mut m: BuildingModel, x: f64, big: f32| {
+                m.pieces.iter_mut().for_each(|p| {
+                    p.m.iter_mut().flatten().for_each(|v| *v *= big);
+                    p.m[1][3] += 5.0;
+                });
+                model.append(&m, DVec3::new(x * 4.0, 0.0, 0.0), 0.0);
+            };
+            let mut x = -1.4;
+            for k in 0..5 {
+                let (m, wide) = wash([Wash::Trousers, Wash::Shirt, Wash::Socks, Wash::Towel, Wash::Shirt][k], seed + k as u64, get("--step").map_or(0, |s| s.parse().unwrap()));
+                put(m, x, 4.0);
+                put(peg(0), x + PEGGED, 4.0);
+                put(peg(0), x + wide - PEGGED, 4.0);
+                x += wide + 0.16;
+            }
+            put(peg(0), -1.9, 30.0);
+            put(hook(), 2.0, 30.0);
+            Fountain { model, ..Fountain::default() }
+        }
+        "finds" => {
+            // ten times their size
+            use foreplay_armory::finds::{Find, find};
+            let mut model = BuildingModel::default();
+            let only = get("--only").map(|k| k.parse::<usize>().unwrap());
+            for (k, (what, (x, z, big))) in Find::ALL.into_iter().zip([(-9.0, 0.0, 10.0), (-3.5, 0.5, 10.0), (-6.4, 4.6, 26.0), (3.5, 1.0, 10.0), (0.0, 5.2, 16.0), (4.6, 5.4, 16.0), (9.5, -1.0, 6.0), (1.0, -7.0, 6.0)]).enumerate() {
+                if only.is_some_and(|o| o != k) {
+                    continue;
+                }
+                let mut m = find(what, seed, 0);
+                m.pieces.iter_mut().for_each(|p| {
+                    p.m.iter_mut().flatten().for_each(|v| *v *= big);
+                    p.m[1][3] += if what == Find::Cooler { 11.4 } else { 0.05 };
+                });
+                model.append(&m, if only.is_some() { DVec3::ZERO } else { DVec3::new(x, 0.0, z) }, 0.0);
+            }
+            Fountain { model, ..Fountain::default() }
+        }
         "drone" => {
             // ten times its size, its rotors in place
             use foreplay_armory::drone::{drone, outward, rotor, AXLE};
@@ -387,12 +428,12 @@ fn main() {
                 open += c[j].open * (q[j] / all);
             }
             let n = n.normalize_or(Vec3::Y);
-            let (mut a, shine) = if what == "guns" || what == "drone" || what == "blades" || what == "hands" {
+            let (mut a, shine) = if what == "guns" || what == "drone" || what == "finds" || what == "laundry" || what == "blades" || what == "hands" {
                 use foreplay_armory::Finish as F;
                 let (rgb, f) = foreplay_armory::colour(c[0].stuff, c[0].tint);
                 // broken edges are rubbed bright
                 let worn = if f == F::Metal && c.iter().all(|c| c.edge > 0.5) { 2.2 } else { 1.0 };
-                (Vec3::from(rgb) * worn, match f { F::Metal => 0.5, F::Matt => 0.08, F::Glows => 0.0, _ => 0.35 })
+                (Vec3::from(rgb) * worn, match f { F::Metal => 0.5, F::Matt | F::Rusted => 0.08, F::Glows => 0.0, _ => 0.35 })
             } else {
                 color(c[0].stuff, c[0].tint, &paint)
             };

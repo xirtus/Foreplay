@@ -9,8 +9,10 @@
 
 mod blades;
 pub mod drone;
+pub mod finds;
 mod guns;
 pub mod hands;
+pub mod laundry;
 pub mod solid;
 
 pub use foreplay_polyamour::building_model::BuildingModel;

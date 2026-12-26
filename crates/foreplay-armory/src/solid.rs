@@ -177,10 +177,27 @@ pub fn turned(line: &[[f64; 2]], at: DVec3, d: DVec3, sides: usize) -> PieceMesh
 /// A smooth skin over closed rings, with flat ends.
 #[must_use]
 pub fn lofted(rings: &[Vec<DVec3>]) -> PieceMesh {
+    skinned(rings, true)
+}
+
+/// A smooth skin over closed rings, open at both ends, as cloth is.
+#[must_use]
+pub fn sleeve(rings: &[Vec<DVec3>]) -> PieceMesh {
+    skinned(rings, false)
+}
+
+fn skinned(rings: &[Vec<DVec3>], ends: bool) -> PieceMesh {
     let (nr, nc) = (rings.len(), rings[0].len());
     let mut m = PieceMesh::default();
     let mid = |r: &[DVec3]| r.iter().sum::<DVec3>() / r.len() as f64;
     let mut run = 0.0;
+    let slope = |i: usize, k: usize| {
+        let across = rings[i][(k + 1) % nc] - rings[i][(k + nc - 1) % nc];
+        across.cross(rings[(i + 1).min(nr - 1)][k] - rings[i.saturating_sub(1)][k])
+    };
+    // the rings all run one way round, so the whole skin says which side is out; a flat one could not
+    // say it corner by corner
+    let out: f64 = (0..nr).flat_map(|i| (0..nc).map(move |k| (i, k))).map(|(i, k)| slope(i, k).dot(rings[i][k] - mid(&rings[i]))).sum();
     for i in 0..nr {
         if i > 0 {
             run += mid(&rings[i]).distance(mid(&rings[i - 1]));
@@ -191,38 +208,36 @@ pub fn lofted(rings: &[Vec<DVec3>]) -> PieceMesh {
             if j > 0 {
                 round += rings[i][k].distance(rings[i][j - 1]);
             }
-            let across = rings[i][(k + 1) % nc] - rings[i][(k + nc - 1) % nc];
-            let along = rings[(i + 1).min(nr - 1)][k] - rings[i.saturating_sub(1)][k];
-            let mut n = across.cross(along).normalize_or(DVec3::Y);
-            if n.dot(rings[i][k] - mid(&rings[i])) < 0.0 {
-                n = -n;
-            }
+            let n = (slope(i, k) * out.signum()).normalize_or(DVec3::Y);
             put(&mut m, rings[i][k], n, v2(round, run), 0.0);
         }
     }
     let w = nc as u32 + 1;
-    let out = |m: &PieceMesh, a: u32, b: u32, c: u32| {
+    let faces_out = |m: &PieceMesh, a: u32, b: u32, c: u32| {
         let p = |i: u32| DVec3::from(m.vertices[i as usize].pos.map(f64::from));
-        (p(b) - p(a)).cross(p(c) - p(a)).dot(DVec3::from(m.vertices[a as usize].normal.map(f64::from))) > 0.0
+        let n = |i: u32| DVec3::from(m.vertices[i as usize].normal.map(f64::from));
+        (p(b) - p(a)).cross(p(c) - p(a)).dot(n(a) + n(b) + n(c)) > 0.0
     };
     for i in 0..nr as u32 - 1 {
         for j in 0..nc as u32 {
             let (a, b, c, d) = (i * w + j, i * w + j + 1, (i + 1) * w + j + 1, (i + 1) * w + j);
             for [a, b, c] in [[a, b, c], [a, c, d]] {
-                let t = if out(&m, a, b, c) { [a, b, c] } else { [a, c, b] };
+                let t = if faces_out(&m, a, b, c) { [a, b, c] } else { [a, c, b] };
                 m.indices.extend(t);
             }
         }
     }
-    for (r, next) in [(0, 1), (nr - 1, nr - 2)] {
-        let n = (mid(&rings[r]) - mid(&rings[next])).normalize();
+    for (r, next) in [(0, 1), (nr - 1, nr - 2)].into_iter().filter(|_| ends) {
+        let c = mid(&rings[r]);
+        let face: DVec3 = (0..nc).map(|k| (rings[r][k] - c).cross(rings[r][(k + 1) % nc] - c)).sum();
+        let n = (face * out.signum() * if r == 0 { -1.0 } else { 1.0 }).try_normalize().unwrap_or_else(|| (c - mid(&rings[next])).normalize());
         let c = put(&mut m, mid(&rings[r]), n, DVec2::ZERO, 0.0);
         for q in &rings[r] {
             put(&mut m, *q, n, v2(q.x, q.z), 0.0);
         }
         for j in 0..nc as u32 {
             let (a, b) = (c + 1 + j, c + 1 + (j + 1) % nc as u32);
-            let t = if out(&m, c, a, b) { [c, a, b] } else { [c, b, a] };
+            let t = if faces_out(&m, c, a, b) { [c, a, b] } else { [c, b, a] };
             m.indices.extend(t);
         }
     }
