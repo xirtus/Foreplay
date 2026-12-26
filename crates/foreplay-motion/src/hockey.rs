@@ -31,7 +31,7 @@
 use crate::ball::{Ball, GRAVITY, Goal, Make, Touch};
 use crate::duo::{Build, Fingers};
 use crate::ice::{Edge, Runners, Skates};
-use crate::limbs::{One, Shaft, ease};
+use crate::limbs::{Aim, One, Shaft, ease};
 use crate::own::smooth;
 use crate::skeleton::{Globals, wrap_pi};
 use crate::soccer::chance;
@@ -167,6 +167,10 @@ const BACK: f32 = 0.30;
 const WIND: f32 = 0.52;
 const SLAP: f32 = 0.15;
 const AFTER: f32 = 0.55;
+/// Seconds in which the hands go on to the follow-through.
+const OPENS: f32 = 0.18;
+/// How far a blade rises, in body sizes, until the hands follow it.
+const LIFT: f32 = 0.45;
 
 /// Somebody who plays.
 #[derive(Clone)]
@@ -192,6 +196,8 @@ pub struct Skater {
     grip: f32,
     /// How far each hand is turned round the shaft.
     roll: [f32; 2],
+    /// How the joints of the arms were turned.
+    turns: [Option<[Quat; 4]>; 2],
     twist: f32,
     /// How much the lower hand lets go of the stick: who races without the
     /// puck pumps with that arm.
@@ -222,6 +228,7 @@ impl Skater {
             push: [Vec3::ZERO; 2],
             grip: 0.27,
             roll: [1.4, 1.2],
+            turns: [None; 2],
             twist: 0.0,
             loose: 0.0,
             shots: 0,
@@ -328,6 +335,7 @@ impl Skater {
         let races = races && (!ours || (puck.at - at).with_y(0.0).length() > 3.5 * self.one.build.size);
         self.loose = (self.loose + if races { dt / 0.40 } else { -dt / 0.28 }).clamp(0.0, 1.0);
         self.legs.pump[self.low] = smooth(self.loose);
+        self.legs.stick = self.side();
         self.legs.bend = Vec3::new(0.16 + 0.06 * swing, self.side() * (0.10 + 0.06 * swing), self.twist - 0.22 * self.side());
         self.legs.pose(dt, &self.one, &mut out.body);
         self.shots += u32::from(out.sent);
@@ -667,8 +675,9 @@ impl Skater {
         let wound = if let Do::Send(d) = self.now { if d.slap { smooth((d.t + WIND + SLAP) / 0.35) * (1.0 - smooth((d.t + SLAP) / 0.16)) } else { 0.0 } } else { 0.0 };
         let near = near.lerp(Vec3::new(0.06 * s, 1.06 + stand / size, 0.46) * size, wound);
         // And after the puck the arms reach out behind it.
-        let after = if let Do::Send(d) = self.now { smooth(d.t / 0.10) * (1.0 - smooth((d.t - AFTER + 0.22) / 0.20)) } else { 0.0 };
-        let near = near.lerp(Vec3::new(-0.08 * s, 0.98 + stand / size, 0.44) * size, after);
+        let after = if let Do::Send(d) = self.now { smooth(d.t / OPENS) * (1.0 - smooth((d.t - AFTER + 0.22) / 0.20)) } else { 0.0 };
+        // The upper one stays at the chest, well under the chin.
+        let near = near.lerp(Vec3::new(-0.08 * s, 0.92 + stand / size, 0.46) * size, after);
         self.hands += (near - self.hands) * (1.0 - (-16.0 * dt).exp());
         let heel = blade - toe * Stick::HALF;
         // It is as far from the blade as the shaft is long, so it comes up when
@@ -676,7 +685,8 @@ impl Skater {
         let mut from = turn.inverse() * (heel - at);
         // Up in the air it is the blade that goes further out, not the hand up
         // to the chin.
-        from = from.lerp(self.hands + (from - self.hands).normalize_or(Vec3::NEG_Y) * (LONG * size), wound.max(after));
+        let lifted = smooth((from.y / size - 0.12) / LIFT);
+        from = from.lerp(self.hands + (from - self.hands).normalize_or(Vec3::NEG_Y) * (LONG * size), wound.max(after).max(lifted));
         let heel = at + turn * from;
         let blade = heel + toe * Stick::HALF;
         let reach = |hand: Vec3| from + (hand - from).normalize_or(Vec3::Y) * (LONG * size);
@@ -725,6 +735,26 @@ impl Skater {
             let free = if k == self.low { smooth(self.loose) } else { 0.0 };
             let swung = (free > 0.0).then(|| self.one.turns(k, g));
             self.one.arm_along(k, &[(aim, 1.0)], g);
+            // From one end of what a forearm can turn to the other it goes
+            // through the middle, in time, and the palm stays on the shaft.
+            if let Some(was) = self.turns[k] {
+                let mut to = self.one.turns(k, g);
+                let mut late = false;
+                for i in 2..4 {
+                    let Some(rule) = &self.one.rules.rules[self.one.joints.arms[k][i]] else { continue };
+                    let (a, b) = (rule.read(was[i]), rule.read(to[i]));
+                    late |= (0..3).any(|n| (b[n] - a[n]).abs() > ROLLS * dt);
+                    to[i] = rule.write(std::array::from_fn(|n| a[n] + (b[n] - a[n]).clamp(-ROLLS * dt, ROLLS * dt)));
+                }
+                if late {
+                    self.one.turn_arm(k, to, g);
+                    let hand = g.rot[self.one.joints.arms[k][3]];
+                    let palm = self.one.build.palms[k].at;
+                    let aim = Aim { wrist: aim.wrist + aim.turn * palm - hand * palm, turn: hand, ..aim };
+                    self.one.arm_along(k, &[(aim, 1.0)], g);
+                }
+            }
+            self.turns[k] = Some(self.one.turns(k, g));
             if let Some(swung) = swung {
                 let held = self.one.turns(k, g);
                 self.one.turn_arm(k, std::array::from_fn(|i| held[i].slerp(swung[i], free)), g);
@@ -734,6 +764,8 @@ impl Skater {
     }
 }
 
+/// How fast elbow and wrist turn at most, radians a second.
+const ROLLS: f32 = 14.0;
 /// The upper hand stays this far from its shoulder.
 const ROOM: f32 = 0.45;
 
@@ -761,8 +793,12 @@ impl Send {
             let x = 1.0 - (-t * 13.0).exp();
             let k = if self.slap { 1.0 } else { (self.speed / 18.0).clamp(0.3, 1.0) };
             let start = if self.slap { 0.0 } else { ahead };
-            // Through and up, and round to the other side.
-            let q = tee + way * (start + 0.62 * k * size * x) + Vec3::new(-s * 0.16 * k * x * x, 0.42 * k * x * x, 0.0) * size;
+            // Through and up, and round to the other side: a real wrist shot
+            // (motion capture, 24 pictures a second) has the stick level 0.18 s
+            // after the puck left it, and ends 15 degrees over that.
+            let u = (t / 0.30).min(1.0);
+            let up = 1.24 * k * k * u * (1.5 - 0.5 * u * u);
+            let q = tee + way * (start + 0.62 * k * size * x) + Vec3::new(-s * 0.16 * k * x * x, up, 0.0) * size;
             return (q, false);
         }
         if self.slap {
@@ -1313,6 +1349,53 @@ mod tests {
                 _ if skill > 0.9 => assert!(score > 7),
                 _ => assert!(score < 8),
             }
+        }
+    }
+
+    /// A wrist shot next to that of a captured player, filmed from the side:
+    /// how steep the stick looks from there, in degrees down from level, so
+    /// many seconds after the puck left. (Before that ours is faster: that
+    /// player's blade made about 9 m/s.)
+    #[test]
+    fn a_wrist_shot_goes_like_a_real_one() {
+        let mut me = Skater::new(Build::plain(1.8), Vec3::ZERO, 0.0, 1.0, 1);
+        let (mut b, mut now) = (puck(0.0, 0.9), Icing::default());
+        let to = Vec3::new(0.0, 0.8, 9.0);
+        let (mut rows, mut left, mut under) = (Vec::new(), None, f32::MAX);
+        let (mut fold, mut opens, mut held, mut spins) = (None, 0.0f32, None::<Quat>, 0.0f32);
+        for i in 0..60 * 5 {
+            let want = match left {
+                None if i < 90 => Want::Carry(Vec3::ZERO),
+                None => Want::Shoot(to),
+                _ => Want::Watch,
+            };
+            me.step(DT, want, &mut b, true, &[], &mut now);
+            if now.sent {
+                left = Some(i);
+            }
+            if left.is_some() {
+                let [top, head] = [me.one.joints.arms[1 - me.low][3], me.one.joints.neck[2]].map(|j| now.body.pos[j].y);
+                under = under.min(head - top);
+                let [_, arm, fore, wrist] = me.one.joints.arms[1 - me.low].map(|j| now.body.pos[j]);
+                let hand = now.body.rot[me.one.joints.arms[1 - me.low][3]];
+                if let Some(was) = held.replace(hand) {
+                    spins = spins.max(hand.angle_between(was).to_degrees() / DT);
+                }
+                let now = (arm - fore).angle_between(wrist - fore).to_degrees();
+                if let Some(was) = fold.replace(now) {
+                    opens = opens.max((now - was).abs() / DT);
+                }
+            }
+            rows.push(now.stick.up.y.atan2(-now.stick.up.z).to_degrees());
+        }
+        let left = left.expect("sent");
+        println!("upper hand at least {:.2} under the head's joint, its elbow turns {opens:.0} degrees a second at most and the hand {spins:.0}", under);
+        assert!(spins < 3000.0, "the hand jumps round the stick: {spins}");
+        assert!(under > 0.20, "the stick is at the chin: {under}");
+        for (t, film) in [(0.0, 69.0), (0.033, 47.0), (0.067, 32.0), (0.11, 17.0), (0.15, 8.0), (0.2, -12.0), (0.25, -15.0f32)] {
+            let steep = rows[(left as f32 + t / DT).round() as usize];
+            println!("{t} s: {steep:.0} down, the film {film}");
+            assert!((steep - film).abs() < 8.0, "{t} s: {steep}, the film {film}");
         }
     }
 

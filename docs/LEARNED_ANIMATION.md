@@ -416,6 +416,10 @@ Wheels do not scrape sideways, so they stop with one foot dragging behind the ot
 Speed, width and stopping distance are held to those of about 700 skaters filmed on trails (Pernia,
 Florida Department of Transportation). `play/sports.rs::under` is what goes under the boot.
 
+Shots and hard turns are held to captured players: `a_wrist_shot_goes_like_a_real_one` compares the
+slant of the stick after the puck left, `a_hard_turn_leans_like_a_real_one` the lean. Towards the
+stick the trunk goes along, away from it the legs do the leaning.
+
 ```rust
 use foreplay_motion::{ball::{Ball, Make}, duo::Build, hockey::{Icing, Skater, Want}};
 let mut me = Skater::new(Build::plain(1.8), Vec3::ZERO, 0.0, 0.9, 1);
