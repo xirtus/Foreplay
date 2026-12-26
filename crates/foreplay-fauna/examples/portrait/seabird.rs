@@ -16,7 +16,7 @@ use foreplay_fauna::habits::Habit;
 use foreplay_fauna::seabird_life::Perch;
 use foreplay_fauna::webfoot::{Fine, Part, Piece};
 use foreplay_fauna::wing::{Held, RUDDER, SKULL, TRUNK, Wing};
-use foreplay_fauna::{Feather3, Loft, cormorant, eagle, fowl, frigatebird, griffon, gull, chick, hen, pelican, penguin, tern, vulture};
+use foreplay_fauna::{Feather3, Loft, cormorant, eagle, fowl, frigatebird, griffon, gull, chick, hawk, hen, pelican, penguin, tern, vulture};
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
@@ -46,6 +46,7 @@ pub fn called(what: &str) -> Option<&'static Kind> {
         ("cormorant", &cormorant::DOUBLE_CRESTED),
         ("tern", &tern::ELEGANT),
         ("eagle", &eagle::GOLDEN),
+        ("hawk", &hawk::RED_TAILED),
         ("vulture", &vulture::TURKEY),
         ("griffon", &griffon::WHITE_BACKED),
         ("frigatebird", &frigatebird::MAGNIFICENT),
@@ -929,6 +930,7 @@ impl Bird {
                 _ if big && k.fowl.is_some() && k.face.sheen > 0.5 => (0.36, 0.030),
                 _ if big && k.fowl.is_some() => (0.62, 0.016),
                 _ if big => (0.46, 0.036),
+                MANTLE if k.fowl.is_some() && k.face.sheen > 0.5 => (0.36, 0.026),
                 MANTLE if k.fowl.is_some() => (0.50, 0.012),
                 COVERT | MANTLE | UPPER_COVERT => (0.58, 0.024),
                 _ => (0.72 - 0.27 * k.face.sheen, 0.012 + 0.026 * k.face.sheen),
@@ -1388,7 +1390,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
             crate::yard::behind(d)
         } else if kind.flipper.is_some() {
             crate::penguin::behind(kind.who, d)
-        } else if ["golden eagle", "turkey vulture", "white-backed vulture"].contains(&kind.name) {
+        } else if ["golden eagle", "red-tailed hawk", "turkey vulture", "white-backed vulture"].contains(&kind.name) {
             hills(d)
         } else {
             sea(d)
@@ -1537,6 +1539,7 @@ fn film(out: &str, (w, h): (usize, usize), rays: usize) {
     }
     let ground = |p: Vec3| high(p * 1000.0) * 0.001;
     let bodies = [COCK.standing(), HEN.standing(), CHICK.standing()];
+    let winged = [&COCK, &HEN].map(|k| [[true, false], [false, true], [true; 2]].map(|o| k.winged(o)));
     let mut cock = Perch::new(&COCK, vec3(0.60, 0.0, -0.50), -1.15, 0.0);
     let mut hen = Perch::new(&HEN, vec3(-0.85, 0.0, -0.10), 1.45, 0.0);
     let mut brood: Vec<_> = (0..6)
@@ -1587,22 +1590,29 @@ fn film(out: &str, (w, h): (usize, usize), rays: usize) {
         let t = i as f32 / 24.0;
         for k in 0..4 {
             let now = |at: f32| i == (at * 24.0) as usize && k == 0;
-            for at in [3.4, 8.8] {
-                if now(at) {
-                    hen.act(Some(Habit::Scratch));
-                }
+            if now(3.4) {
+                hen.act(Some(Habit::Scratch));
             }
-            for at in [6.4, 11.6] {
-                if now(at) {
-                    hen.pick(3);
-                }
+            if now(5.9) {
+                hen.pick(2);
             }
-            for at in [1.2, 8.2] {
-                if now(at) {
-                    cock.act(Some(Habit::Crow));
-                }
+            if now(8.0) {
+                hen.act(Some(Habit::Stretch));
+                // The side that is seen.
+                hen.left = false;
             }
-            if now(10.6) {
+            if now(11.4) {
+                hen.act(Some(Habit::Bathe));
+                hen.left = false;
+            }
+            // He claps his wings before he crows.
+            if now(0.4) {
+                cock.act(Some(Habit::Flap));
+            }
+            if now(2.9) {
+                cock.act(Some(Habit::Crow));
+            }
+            if now(8.6) {
                 cock.act(Some(Habit::Preen));
             }
             for one in &mut brood {
@@ -1623,8 +1633,9 @@ fn film(out: &str, (w, h): (usize, usize), rays: usize) {
             continue;
         }
         let mut parts = Vec::new();
-        for (body, one) in [(&bodies[0], &cock), (&bodies[1], &hen)].into_iter().chain(brood.iter().map(|c| (&bodies[2], c))) {
-            let posed = body.posed(&one.pose());
+        let worn = |k: usize, one: &Perch| if one.opens() != [false; 2] { &winged[k][which(one)] } else { &bodies[k] };
+        for (body, one) in [(worn(0, &cock), &cock), (worn(1, &hen), &hen)].into_iter().chain(brood.iter().map(|c| (&bodies[2], c))) {
+            let posed = body.posed(&if one.opens() != [false; 2] { one.pose_winged() } else { one.pose() });
             parts.push(
                 body.indices
                     .chunks_exact(3)
@@ -1665,6 +1676,15 @@ fn film(out: &str, (w, h): (usize, usize), rays: usize) {
     }
 }
 
+/// Which of its bodies with a wing open it wears: left, right, both.
+fn which(one: &Perch) -> usize {
+    match one.opens() {
+        [true, false] => 0,
+        [false, true] => 1,
+        _ => 2,
+    }
+}
+
 /// Moments of what a fowl does on the spot, seconds in, and how it is turned.
 const WAYS: [(Habit, f32, f32); 12] = [
     (Habit::Scratch, 0.12, 1.4),
@@ -1679,6 +1699,22 @@ const WAYS: [(Habit, f32, f32); 12] = [
     (Habit::Sit, 4.0, 1.4),
     (Habit::Sleep, 6.0, 1.4),
     (Habit::Sleep, 6.0, 0.5),
+];
+
+/// And twelve with its wings, its throat and the dust.
+const ARTS: [(Habit, f32, f32); 12] = [
+    (Habit::Drink, 0.5, 1.4),
+    (Habit::Drink, 1.6, 1.4),
+    (Habit::Stretch, 1.6, 1.4),
+    (Habit::Stretch, 1.6, 2.6),
+    (Habit::Flap, 0.30, 0.5),
+    (Habit::Flap, 0.92, 0.5),
+    (Habit::Flap, 0.98, 0.5),
+    (Habit::Flap, 1.05, 1.4),
+    (Habit::Flap, 1.12, 3.0),
+    (Habit::Bathe, 4.7, 1.4),
+    (Habit::Bathe, 5.6, 0.5),
+    (Habit::Bathe, 12.8, 1.4),
 ];
 
 /// What a game gets, near and far.
@@ -1709,9 +1745,10 @@ fn in_game(out: &str, part: &str, kind: &'static Kind, (w, h): (usize, usize), r
     let penguin = kind.flipper.is_some();
     // What it does on the spot, twelve moments: a scratch from the first foot
     // to the look, a crow, a preen, sitting, asleep.
-    let ways = part == "ways";
+    let ways = matches!(part, "ways" | "arts");
+    let winged = if part == "arts" { [[true, false], [false, true], [true; 2]].map(|o| kind.winged(o)) } else { Default::default() };
     for i in 0..if ways { WAYS.len() } else { 0 } {
-        let (habit, t, yaw) = WAYS[i];
+        let (habit, t, yaw) = if part == "arts" { ARTS[i] } else { WAYS[i] };
         let cell = -0.0014 * kind.legs.foot.y;
         let at = vec3((i % 4) as f32, -((i / 4) as f32), 0.0) * cell;
         let mut one = Perch::new(kind, at, yaw, 0.0);
@@ -1720,7 +1757,11 @@ fn in_game(out: &str, part: &str, kind: &'static Kind, (w, h): (usize, usize), r
         for _ in 0..(t * 60.0) as usize {
             one.step(1.0 / 60.0, |_| at.y, |_| at.y - 9.0);
         }
-        add(&standing, &one.pose());
+        if one.opens() != [false; 2] {
+            add(&winged[which(&one)], &one.pose_winged());
+        } else {
+            add(&standing, &one.pose());
+        }
         println!("{habit:?} {t}: moved {:.3} m, height {:.3}", one.at.distance(at), one.at.y - at.y);
     }
     let tall = -0.0011 * kind.legs.foot.y;
@@ -1820,7 +1861,7 @@ fn in_game(out: &str, part: &str, kind: &'static Kind, (w, h): (usize, usize), r
     };
     let scene = Scene::new(tris, &matter, &sky, &sky, sun);
     let (to, eye, view) = match part {
-        "ways" => {
+        "ways" | "arts" => {
             let to = vec3(1.5, -0.70, 0.0) * -0.0014 * kind.legs.foot.y;
             (to, to + vec3(0.0, 1.2, 12.0) * -0.0014 * kind.legs.foot.y, 0.36)
         }
