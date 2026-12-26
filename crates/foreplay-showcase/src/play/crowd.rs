@@ -1499,11 +1499,17 @@ mod tests {
     /// worse for it.
     #[test]
     fn two_fight_it_out_in_the_open() {
-        let lay = test_layout();
+        // With the pots, lamps and trees of the real game in the way.
+        let scene = crate::scene::Scene::build();
+        let lay = &scene.layout;
+        IslandWorld::register_props(&scene.content.instanced);
         let world = IslandWorld::new(lay);
         let mut c = Crowd::new(lay, &world, false);
         c.hour = 11.0;
         c.live_here(lay, &world);
+        let rings = c.lives.as_ref().unwrap().room_for_fights();
+        println!("room for {rings} fights at once");
+        assert!(rings >= 3);
         let (dt, mut fights) = (1.0 / 60.0, 0);
         for round in 0..3 {
             // Somewhere out of their homes, and grown up.

@@ -269,6 +269,11 @@ impl Lives {
         out
     }
 
+    /// So many fights have room on the plaza at once.
+    pub fn room_for_fights(&self) -> usize {
+        self.rings.len()
+    }
+
     fn spoke(k: usize, half: usize) -> Vec2 {
         Vec2::from_angle(k as f32 * 0.524) * ROOM * if half == 0 { 1.0 } else { 0.5 }
     }
