@@ -1613,6 +1613,7 @@ fn beast_of(what: &str) -> Option<Plan> {
         "lion" => Plan::lion(3),
         "lioness" => Plan::lioness(3),
         "tiger" => Plan::tiger(3),
+        "whitetiger" => Plan::white_tiger(3),
         "leopard" => Plan::leopard(3),
         "bobcat" => Plan::bobcat(3),
         "house" => Plan::house_cat(&(&foreplay_fauna::house::SILVER_TABBY).into(), 3),
@@ -1704,7 +1705,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         -9.0
     };
     // The brown hare has the forest floor under it, not snow.
-    let summer = ["tiger", "hare", "squirrel", "elk", "mouse", "deersummer", "deerfall"]
+    let summer = ["tiger", "whitetiger", "hare", "squirrel", "elk", "mouse", "deersummer", "deerfall"]
         .iter()
         .any(|n| what.starts_with(n)) || plan.name == "house cat";
     // `WALK=3.4`: from the side it walks, and is drawn after so many seconds.

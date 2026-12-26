@@ -259,6 +259,7 @@ impl Band {
             if far > 110.0 {
                 continue;
             }
+            p.body.from = far;
             if p.last.is_empty() || (self.frame + i as u64).is_multiple_of(every) {
                 if let Some(d) = p.draws(now, self.round, t, frame, near) {
                     p.last = d;

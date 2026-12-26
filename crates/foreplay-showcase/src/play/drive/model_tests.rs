@@ -138,7 +138,7 @@ fn crash_detaches_a_panel_cut_from_the_imported_mesh() {
         assert_eq!(car.damage.parts[part.index()], Attach::Detached);
         let deb = car.debris.iter().find(|d| d.body.part == part).expect("debris body");
         assert!(deb.body.pos.is_finite());
-        let (dyn_d, tex_d) = g.draws_all();
+        let (dyn_d, tex_d) = g.draws_all(None);
         let n_draws = dyn_d.len() + tex_d.len();
         let n_piece = m.pieces.iter().filter(|p| p.region == Region::Panel(part)).count();
         assert!(n_piece > 0);

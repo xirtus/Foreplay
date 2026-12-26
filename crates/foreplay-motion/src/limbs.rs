@@ -338,6 +338,20 @@ impl One {
         g.pos[head] + g.rot[head] * Vec3::new(0.0, 0.08, 0.09) * self.build.size
     }
 
+    /// The head to what they see at work, however far they bend for it.
+    pub(crate) fn gaze(&self, yaw: Quat, sees: Vec3, g: &mut Globals) {
+        // Never at what is under their nose: they would turn right round for it.
+        let ahead = yaw * Vec3::Z;
+        let sees = sees + ahead * (0.45 * self.build.size - (sees - self.eyes(g)).dot(ahead)).max(0.0);
+        // A neck only goes so far back: who bends deep looks down with the back.
+        let chest = g.rot[self.joints.trunk[3]] * Vec3::Y;
+        let nod = (chest.y.clamp(-1.0, 1.0).acos() - 0.75).max(0.0);
+        self.look(yaw, &Trunk { look: Vec3::new(1.0, 1.0 - nod, 1.0), ..Trunk::default() }, sees, g);
+        for j in self.joints.neck {
+            self.eased(j, g);
+        }
+    }
+
     pub(crate) fn look(&self, yaw: Quat, m: &Trunk, other: Vec3, g: &mut Globals) {
         let j = &self.joints;
         let to = (yaw.inverse() * (other - self.eyes(g))).normalize_or(Vec3::Z);

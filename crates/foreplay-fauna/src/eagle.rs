@@ -514,7 +514,7 @@ pub static GOLDEN: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 425.0,
-        boots: true,
+        boots: 1.0,
     },
     paint,
     manner: Manner {

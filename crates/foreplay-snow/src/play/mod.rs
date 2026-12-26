@@ -695,7 +695,12 @@ impl Play {
         let rolls = self.roller.on && self.stacker.is_none();
         if rolls != you.rolls {
             you.rolls = rolls;
-            you.me.order(if you.rolls { Order::Push } else { Order::Rise });
+            if rolls {
+                you.me.order(Order::Push);
+            } else if self.stacker.is_none() {
+                // Who puts it on top goes on from here by themselves.
+                you.me.order(Order::Rise);
+            }
         }
         you.me.palms = busy.then(|| [&a.left, &a.right].map(|h| (h.palm(0.0, 0.075), h.q * Vec3::NEG_Z, h.q * Vec3::Y)));
         let eye = self.eye();

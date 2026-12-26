@@ -105,6 +105,7 @@ impl Default for Holds {
 #[derive(Clone, Copy, Debug)]
 struct Takes {
     joint: usize,
+    arm: bool,
     /// Its speed changes by so much at most (rad/s²).
     most: f32,
     /// Seconds in which half of a join has faded.
@@ -119,19 +120,34 @@ struct Eased {
     /// How far what is shown is from what is asked, and how that changes.
     off: Vec3,
     off_rate: Vec3,
+    /// It has just been asked for something quite different.
+    cut: bool,
 }
 
 impl Eased {
     /// What is asked went on by `moved`: how far off it to show now.
     fn step(&mut self, moved: Vec3, most: f32, half: f32, dt: f32) -> Vec3 {
-        let change = (moved / dt - self.rate).clamp_length_max(most * dt);
-        self.rate += change;
+        let change = moved / dt - self.rate;
+        // Far more than it can is no movement but the next thing they do, already under way: how fast
+        // that goes is seen a moment later.
+        let cut = change.length() > 4.0 * most * dt && !self.cut;
+        if !cut {
+            self.rate += change.clamp_length_max(most * dt);
+        }
+        self.cut = cut;
         // What it cannot have done is not shown at once.
         self.off -= moved - self.rate * dt;
         let y = 2.0 * std::f32::consts::LN_2 / half;
         let j = self.off_rate + self.off * y;
         let e = (-y * dt).exp();
-        (self.off, self.off_rate) = (e * (self.off + j * dt), e * (self.off_rate - j * (y * dt)));
+        let to = e * (self.off_rate - j * (y * dt));
+        if (to - self.off_rate).length() > most * dt {
+            // Far off: as quickly as the muscles can, and no quicker.
+            self.off_rate += (to - self.off_rate).clamp_length_max(most * dt);
+            self.off += self.off_rate * dt;
+        } else {
+            (self.off, self.off_rate) = (e * (self.off + j * dt), to);
+        }
         self.off
     }
 }
@@ -149,6 +165,9 @@ struct Weighs {
 /// [`Flow::step`].
 #[derive(Clone, Debug)]
 pub struct Flow {
+    /// How far the balance may move the hips, for somebody 1.75 m tall (m). Less for who already
+    /// bends as deep as hips go.
+    pub sways: f32,
     weight: Option<Weight>,
     takes: Vec<Takes>,
     legs: [[usize; 3]; 2],
@@ -158,6 +177,8 @@ pub struct Flow {
     /// Size of the body against our 1.75 m skeleton.
     size: f32,
     was: Option<(Vec<Quat>, Vec3)>,
+    /// What the arms were asked last.
+    arms_asked: Option<Vec<Quat>>,
     turns: Vec<Eased>,
     hips: Eased,
     weighs: Option<Weighs>,
@@ -168,6 +189,15 @@ pub struct Flow {
     /// How firmly each hand holds and how much it stands by now: nothing lets go at once.
     firm: [f32; 2],
     stands: f32,
+    /// The arms as they were shown, and how fast they went.
+    arms_were: [[(Quat, Vec3); 3]; 2],
+    /// What it carries, from the hips, how heavy that is, and how much of it has come onto them by now.
+    load: (Vec3, f32, f32),
+}
+
+/// Every joint as it is turned from the one before it.
+fn locals(sk: &Skeleton, g: &Globals) -> Vec<Quat> {
+    (0..sk.len()).map(|j| sk.parents[j].map_or(g.rot[j], |up| g.rot[up].inverse() * g.rot[j])).collect()
 }
 
 fn turn_vector(q: Quat) -> Vec3 {
@@ -203,11 +233,13 @@ impl Flow {
                 "ForeArm" => (320.0, 0.140),
                 _ => (400.0, 0.150),
             };
-            takes.push(Takes { joint: j, most, half });
+            let trunk = name == "Hips" || ["Spine", "Chest", "Neck", "Head"].iter().any(|n| name.starts_with(n));
+            takes.push(Takes { joint: j, arm: !trunk, most, half });
         }
         let takes = takes.into_iter().filter(|t| !below.contains(&t.joint)).collect::<Vec<_>>();
         let size = sk.offsets[legs[0][1]].length() / 0.43;
         Some(Self {
+            sways: 0.16,
             weight: Weight::of(sk),
             turns: vec![Eased::default(); takes.len()],
             takes,
@@ -216,6 +248,7 @@ impl Flow {
             below,
             size,
             was: None,
+            arms_asked: None,
             hips: Eased::default(),
             weighs: None,
             shift: Vec3::ZERO,
@@ -223,17 +256,21 @@ impl Flow {
             margin: 0.0,
             firm: [0.0; 2],
             stands: 1.0,
+            arms_were: [[(Quat::IDENTITY, Vec3::ZERO); 3]; 2],
+            load: (Vec3::ZERO, 0.0, 0.0),
         })
     }
 
     /// Start anew, for a body that was put somewhere else.
     pub fn reset(&mut self) {
-        self.was = None;
+        (self.was, self.arms_asked) = (None, None);
         self.weighs = None;
         self.shown = None;
         self.shift = Vec3::ZERO;
         self.hips = Eased::default();
         self.turns.fill(Eased::default());
+        self.firm = [0.0; 2];
+        self.load.2 = 0.0;
     }
 
     /// How far, on the ground, the weight of the body as it is shown is inside its feet, with the
@@ -244,21 +281,39 @@ impl Flow {
     }
 
     /// `dt` seconds later: `g` comes as asked for, and goes as the body does it.
+    ///
+    /// Who works out where the hands go only once the body is there calls [`Flow::body`], places
+    /// them, and then calls [`Flow::arms`].
     pub fn step(&mut self, sk: &Skeleton, dt: f32, holds: &Holds, g: &mut Globals) {
+        let asked = g.clone();
+        self.body(sk, dt, holds, g);
+        self.arms_to(sk, dt, holds.hands, &asked, g);
+        // The body went on under them since they were asked for.
+        let firm = Holds { hands: self.firm.map(crate::own::smooth), ..Holds::default() };
+        self.holds_on(sk, &firm, &asked, g);
+        self.remembers(sk, dt, g);
+    }
+
+    /// The first half of a step: hips, back and head, and the balance. The arms come along as they
+    /// are asked to be, and `holds.hands` does not matter yet.
+    pub fn body(&mut self, sk: &Skeleton, dt: f32, holds: &Holds, g: &mut Globals) {
         if dt <= 0.0 {
             return;
         }
         let asked = g.clone();
         let begins = self.was.is_none();
         let near = |now: f32, to: f32, takes: f32| if begins { to } else { now + (to - now).clamp(-dt / takes, dt / takes) };
-        self.firm = std::array::from_fn(|k| near(self.firm[k], holds.hands[k], if holds.hands[k] > self.firm[k] { 0.25 } else { 0.40 }));
+        if let Some((at, much)) = holds.load {
+            (self.load.0, self.load.1) = (at - g.pos[0], much);
+        }
+        self.load.2 = near(self.load.2, if holds.load.is_some() { 1.0 } else { 0.0 }, 0.6);
         self.stands = near(self.stands, holds.stands, 0.45);
-        let smooth = crate::own::smooth;
-        let holds = &Holds { hands: self.firm.map(smooth), stands: smooth(self.stands), ..*holds };
-        let mut local: Vec<Quat> = (0..sk.len()).map(|j| sk.parents[j].map_or(g.rot[j], |up| g.rot[up].inverse() * g.rot[j])).collect();
+        let load = (self.load.2 > 0.0).then(|| (g.pos[0] + self.load.0, self.load.1 * crate::own::smooth(self.load.2)));
+        let holds = &Holds { hands: [0.0; 2], stands: crate::own::smooth(self.stands), load, ..*holds };
+        let mut local = locals(sk, g);
         let root = g.pos[0];
         if let Some((was, was_root)) = self.was.replace((local.clone(), root)) {
-            for (e, t) in self.turns.iter_mut().zip(&self.takes) {
+            for (e, t) in self.turns.iter_mut().zip(&self.takes).filter(|(_, t)| !t.arm) {
                 let j = t.joint;
                 let off = e.step(turn_vector(local[j] * was[j].inverse()), t.most, t.half, dt);
                 local[j] = (Quat::from_scaled_axis(off) * local[j]).normalize();
@@ -271,6 +326,62 @@ impl Flow {
         self.measures(sk, dt, holds, g);
     }
 
+    /// The second half: arms on a body that is where it will be. `hands` as in [`Holds::hands`].
+    pub fn arms(&mut self, sk: &Skeleton, dt: f32, hands: [f32; 2], g: &mut Globals) {
+        let asked = g.clone();
+        self.arms_to(sk, dt, hands, &asked, g);
+        self.remembers(sk, dt, g);
+    }
+
+    fn arms_to(&mut self, sk: &Skeleton, dt: f32, hands: [f32; 2], asked: &Globals, g: &mut Globals) {
+        if dt <= 0.0 {
+            return;
+        }
+        let mut local = locals(sk, asked);
+        let was = self.arms_asked.replace(local.clone());
+        // A hand that lets go is not held to where it is asked to be next: it goes on from where it is.
+        let lets_go = [0, 1].map(|k| hands[k] <= 0.0 && self.firm[k] > 0.0);
+        self.firm = std::array::from_fn(|k| match (lets_go[k], was.is_none()) {
+            (true, _) | (_, true) => hands[k],
+            _ => self.firm[k] + (hands[k] - self.firm[k]).clamp(-dt / 0.40, dt / 0.25),
+        });
+        if let Some(was) = was {
+            for (e, t) in self.turns.iter_mut().zip(&self.takes).filter(|(_, t)| t.arm) {
+                let j = t.joint;
+                if let Some((k, n)) = (0..2).filter(|k| lets_go[*k]).find_map(|k| Some((k, self.arms[k].iter().position(|a| *a == j)?))) {
+                    let (shown, rate) = self.arms_were[k][n];
+                    e.off = turn_vector(shown * was[j].inverse());
+                    e.off_rate = rate - e.rate;
+                }
+                let off = e.step(turn_vector(local[j] * was[j].inverse()), t.most, t.half, dt);
+                // In the joints, so that a wrist half on its way is one that a wrist can do.
+                let k = usize::from(sk.names[j].starts_with("Right"));
+                let free = 1.0 - crate::own::smooth(self.firm[k]);
+                local[j] = (Quat::from_scaled_axis(off * free) * local[j]).normalize();
+            }
+            for t in self.takes.iter().filter(|t| t.arm) {
+                if let Some(up) = sk.parents[t.joint] {
+                    g.rot[t.joint] = g.rot[up] * local[t.joint];
+                    g.pos[t.joint] = g.pos[up] + g.rot[up] * sk.offsets[t.joint];
+                }
+            }
+        }
+    }
+
+    /// The arms as they are shown, for the moment they let go.
+    fn remembers(&mut self, sk: &Skeleton, dt: f32, g: &Globals) {
+        if dt <= 0.0 {
+            return;
+        }
+        for (arm, were) in self.arms.iter().zip(&mut self.arms_were) {
+            for (j, (shown, rate)) in arm.iter().zip(were) {
+                let now = sk.parents[*j].map_or(g.rot[*j], |up| g.rot[up].inverse() * g.rot[*j]);
+                *rate = turn_vector(now * shown.inverse()) / dt;
+                *shown = now;
+            }
+        }
+    }
+
     /// Feet, and hands that hold something, go back to where they were asked to be.
     fn reaches(&self, sk: &Skeleton, holds: &Holds, asked: &Globals, g: &mut Globals) {
         for leg in self.legs {
@@ -279,6 +390,10 @@ impl Flow {
             }
             stretch(sk, g, leg, asked.pos[leg[2]]);
         }
+        self.holds_on(sk, holds, asked, g);
+    }
+
+    fn holds_on(&self, sk: &Skeleton, holds: &Holds, asked: &Globals, g: &mut Globals) {
         for (k, arm) in self.arms.into_iter().enumerate() {
             let firm = holds.hands[k];
             if firm > 0.0 {
@@ -357,7 +472,7 @@ impl Flow {
                 rate += over * quick;
             }
             // Not to be saved by standing still.
-            let far = (at - ground).clamp_length_max(0.16 * self.size);
+            let far = (at - ground).clamp_length_max(self.sways * self.size);
             self.weighs = Some(Weighs { at: ground + far, rate, asked: ground });
             // Legs stay behind when the hips go: those go a little further.
             let to = Vec3::new(far.x, 0.0, far.y) * (1.18 * holds.stands);
@@ -635,6 +750,67 @@ mod tests {
         let lets_go = change(&sk, &all[145..], "LeftArm");
         println!("lets go at {lets_go:.0} rad/s2");
         assert!(lets_go < 330.0);
+    }
+
+    /// The hand is asked for somewhere else in the very moment it lets go: it goes there from where it is.
+    #[test]
+    fn a_hand_that_lets_go_is_not_thrown() {
+        let sk = own::skeleton();
+        let mut flow = Flow::new(&sk).unwrap();
+        let mut all = vec![];
+        for f in 0..200 {
+            let held = f < 90;
+            let mut g = stands(&sk, 0.3, if held { 1.3 } else { 0.0 });
+            flow.step(&sk, DT, &Holds { hands: [f32::from(u8::from(held)); 2], ..Holds::default() }, &mut g);
+            all.push(g);
+        }
+        for n in ["LeftArm", "LeftForeArm", "RightArm"] {
+            let most = change(&sk, &all[60..], n);
+            println!("{n} {most:.0} rad/s2");
+            assert!(most < 330.0, "{n} {most}");
+        }
+        let hand = sk.find(&["LeftHand"]).unwrap();
+        assert!(all[199].rot[hand].angle_between(stands(&sk, 0.3, 0.0).rot[hand]) < 0.03);
+    }
+
+    /// Something heavy is there from one picture to the next, and gone again.
+    #[test]
+    fn a_load_comes_and_goes_without_a_jolt() {
+        let sk = own::skeleton();
+        let mut flow = Flow::new(&sk).unwrap();
+        let mut hips = vec![];
+        for f in 0..300 {
+            let mut g = stands(&sk, 0.2, 0.6);
+            let load = (90..200).contains(&f).then_some((Vec3::new(0.0, 1.0, 0.4), 0.3));
+            flow.step(&sk, DT, &Holds { load, ..Holds::default() }, &mut g);
+            hips.push(g.pos[0]);
+        }
+        let jolt = hips.windows(3).map(|w| (w[2] - w[1] * 2.0 + w[0]).length() / (DT * DT)).fold(0.0, f32::max);
+        println!("hips back by {:.3} m, change of speed {jolt:.1} m/s2", hips[80].z - hips[195].z);
+        assert!(hips[195].z < hips[80].z - 0.005 && jolt < 12.0, "{jolt}");
+        assert!(hips[299].distance(hips[80]) < 0.01);
+    }
+
+    /// What is carried before the chest is placed when the chest is there: it goes with it over a join,
+    /// and the hand stays on it.
+    #[test]
+    fn a_carried_ball_goes_with_the_body() {
+        let sk = own::skeleton();
+        let mut flow = Flow::new(&sk).unwrap();
+        let [chest, arm, fore, hand] = ["Chest", "LeftArm", "LeftForeArm", "LeftHand"].map(|n| sk.find(&[n]).unwrap());
+        let mut balls = vec![];
+        for f in 0..160 {
+            let mut g = stands(&sk, if f < 80 { 0.8 } else { 0.0 }, 0.3);
+            flow.body(&sk, DT, &Holds::default(), &mut g);
+            let ball = g.pos[chest] + g.rot[chest] * Vec3::new(0.12, -0.05, 0.36);
+            stretch(&sk, &mut g, [arm, fore, hand], ball);
+            flow.arms(&sk, DT, [1.0, 0.0], &mut g);
+            assert!(f < 40 || g.pos[hand].distance(ball) < 0.006, "{f}: {}", g.pos[hand].distance(ball));
+            balls.push(ball);
+        }
+        let jolt = balls.windows(3).map(|w| (w[2] - w[1] * 2.0 + w[0]).length() / (DT * DT)).fold(0.0, f32::max);
+        println!("the ball changes its speed by {jolt:.0} m/s2");
+        assert!(balls[159].distance(balls[79]) > 0.15 && jolt < 60.0, "{jolt}");
     }
 
     /// Real movements one after the other: scooped, thrown, ducked, walked. The trunk never jolts.
