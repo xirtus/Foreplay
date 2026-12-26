@@ -326,6 +326,23 @@ down, the number of licks and wipes, and the breath between two howls are guesse
 Sources are at the top of `sit.rs`. Look at it with
 `fauna_stills OUT.png wolf sit 8`, `cat wash 8 front` or `wolf howl`.
 
+## Curling up to sleep
+
+`Walker::curl_up(true)` beside `Walker::rest(true)` makes a dog, wolf, fox or one of the
+smaller cats round once it lies; `Walker::asleep()` puts it down that way. It uncurls by
+itself before it gets up. Lions and tigers answer false: they sleep stretched out. A cat
+from `Plan::with_jaws()` shuts its eyes, also while it washes; dogs have no lids that move
+yet. Look: `fauna_stills OUT fox curl 1 front`.
+
+The shape is by eye, after photographs of sleeping foxes and cats on iNaturalist
+(observations 99270068, 108198141, 19806750 and 231311759; looked at, not kept): the nose at
+the hind feet, the rump rolled on to the outer hip, the feet inside, the tail round the
+front. The body's own flesh decides how far it sinks. Guesses: 1.8 s to curl up for a hip
+0.62 m high, and how far each part of the back bends.
+
+A tail now comes up behind an animal as it lies down, and lies on the ground. Before, a
+fox's went up to half its height through the ground, and a puma's jumped as it got up.
+
 ## Lying down and getting up (`animal::rest`)
 
 `Walker::rest(true)` lays a four-legged animal down, `rest(false)` gets it up.

@@ -7,7 +7,7 @@
 //! and the tail goes on round the front to the face. How long it takes is a guess.
 
 use super::{Joint, Walker, ease};
-use crate::plan::bone;
+use crate::plan::{Plan, bone};
 use bevy_math::{Quat, Vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -85,15 +85,6 @@ impl Walker {
     /// The back, the neck and the head of one that lies, bent into a ring.
     pub(super) fn rings(&self, pose: &mut [Joint]) {
         let (b, part, side) = (&self.plan.bones, self.ring.0, self.round());
-        // The lowest flesh of a part of the trunk: where it is.
-        let low = |pose: &[Joint], of: &[usize]| {
-            let at = |k: usize, p: Vec3| pose[k].1 + pose[k].0 * (p - b[k].head);
-            let flesh = self.plan.flesh.iter().filter(|f| of.contains(&f.bone));
-            let balls = flesh.flat_map(|f| [at(f.bone, f.a) - Vec3::Y * f.ra, at(f.bone, f.b) - Vec3::Y * f.rb]);
-            balls.min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or(self.at)
-        };
-        const TRUNK: [usize; 3] = [bone::LOIN, bone::PELVIS, bone::CHEST];
-        let was = low(pose, &TRUNK).y;
         let face = Quat::from_rotation_y(self.yaw);
         for (k, up, round, over, down) in RING {
             let own = face.inverse() * pose[k].0;
@@ -110,18 +101,50 @@ impl Walker {
             }
             if k == bone::CHEST {
                 // It rolls over on the ground, and lies on it with both ends.
-                let (fore, hind) = (low(pose, &[bone::CHEST]), low(pose, &[bone::PELVIS]));
-                let way = hind - fore;
-                let tips = Quat::from_axis_angle(way.with_y(0.0).cross(Vec3::Y).normalize_or(Vec3::X), -way.y.atan2(way.with_y(0.0).length()) * part);
-                for k in TRUNK {
-                    pose[k] = (tips * pose[k].0, fore + tips * (pose[k].1 - fore));
+                let (tips, sinks) = (Quat::from_axis_angle(face * Vec3::X, -self.bed[0] * part), Vec3::Y * self.bed[1] * part);
+                let mid = pose[bone::LOIN].1;
+                for k in [bone::LOIN, bone::PELVIS, bone::CHEST] {
+                    pose[k] = (tips * pose[k].0, mid + tips * (pose[k].1 - mid) - sinks);
                 }
-                let sinks = was - low(pose, &TRUNK).y;
-                for k in TRUNK {
-                    pose[k].1.y += sinks;
-                }
+                // The rump goes down behind, with the tail under it.
+                let across = face * Quat::from_rotation_y(side * RING[1].2 * part) * Vec3::X;
+                pose[bone::PELVIS].0 = Quat::from_axis_angle(across, -self.bed[2] * part) * pose[bone::PELVIS].0;
             }
         }
+    }
+
+    /// How far its back tips up in front, how far it sinks and how far its rump tucks under
+    /// once it is curled up, for the flesh of `plan` to lie on the ground all along.
+    pub(super) fn beds(&self, plan: &Plan) -> [f32; 3] {
+        if self.seat.is_none() {
+            return [0.0; 3];
+        }
+        let mut it = self.clone();
+        (it.at, it.yaw) = (Vec3::ZERO, 0.0);
+        it.asleep();
+        it.ring = (1.0, 0.0);
+        let mut low = |bed: [f32; 3]| {
+            it.bed = bed;
+            let mut pose = vec![(Quat::IDENTITY, Vec3::ZERO); plan.bones.len()];
+            it.trunk(&mut pose);
+            it.rings(&mut pose);
+            [bone::CHEST, bone::LOIN, bone::PELVIS].map(|k| {
+                let y = |p: Vec3| (pose[k].1 + pose[k].0 * (p - plan.bones[k].head)).y;
+                let flesh = plan.flesh.iter().filter(|f| f.bone == k);
+                flesh.map(|f| (y(f.a) - f.ra).min(y(f.b) - f.rb)).fold(f32::MAX, f32::min)
+            })
+        };
+        let mut bed = [0.0; 3];
+        for (which, end, most) in [(0, 1, 0.12), (2, 2, 0.30)] {
+            let (mut lo, mut hi) = (if which == 0 { -most } else { 0.0 }, most);
+            for _ in 0..16 {
+                bed[which] = 0.5 * (lo + hi);
+                let at = low(bed);
+                if at[end] > at[0] { lo = bed[which] } else { hi = bed[which] }
+            }
+        }
+        bed[1] = low(bed).into_iter().fold(f32::MAX, f32::min) - 0.01 * plan.hip;
+        bed
     }
 
     /// The tail goes on round, along the ground, to the face.

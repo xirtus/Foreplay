@@ -198,6 +198,8 @@ pub struct Walker {
     /// Whether it curls up as it lies, and how far it has, with its speed.
     curls: bool,
     ring: (f32, f32),
+    /// How far its back tips and sinks and its rump tucks under for that.
+    bed: [f32; 3],
     /// Seconds into its howling.
     howl: f32,
     /// Whether its folded feet were set out ahead for getting up.
@@ -362,10 +364,11 @@ impl Walker {
         let grazes = crate::ways::grazes(plan.name);
         let spots = hunt::spots(plan);
         let seat = sits::seat(plan);
+        let whole = plan;
         let mut plan = plan.clone();
         plan.flesh.clear();
         plan.antlers.clear();
-        Self {
+        let mut it = Self {
             way: crate::ways::of(plan.name),
             plan,
             at,
@@ -396,6 +399,7 @@ impl Walker {
             wash: Wash::default(),
             curls: false,
             ring: (0.0, 0.0),
+            bed: [0.0; 3],
             howl: 0.0,
             set: false,
             keel,
@@ -420,7 +424,9 @@ impl Walker {
             load: None,
             stream: (Vec3::ZERO, Vec3::ZERO),
             time: 0.0,
-        }
+        };
+        it.bed = it.beds(whole);
+        it
     }
 
     /// A value between the gait it leaves and the one it takes.
