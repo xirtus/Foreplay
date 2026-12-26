@@ -7,7 +7,7 @@ use crate::eye;
 use crate::garibaldi::ripple;
 use crate::hummingbird_inside::{BONE, SOFT, look};
 use crate::macaw::tube;
-use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
+use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri, lamps_said};
 use crate::{bony_inside, corner, garibaldi, salmon, save, sheet, smooth};
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::bony::{Hide, Plan, Seat, Texel, soft_noise};
@@ -736,6 +736,13 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     // waves, and dim water beside.
     // Or daylight on land, for a photograph of one out of the water.
     let day = like.is_some() && std::env::var("DAY").is_ok();
+    // Or a diver's flash, which drowns the light from above.
+    let lamps = if like.is_some() {
+        lamps_said()
+    } else {
+        Vec::new()
+    };
+    let flash = !lamps.is_empty();
     let sky = |d: Vec3| {
         if day {
             let cloud = 0.25 * soft_noise(vec2(d.x, d.z) / (d.y.abs() + 0.4) * 1.5);
@@ -747,9 +754,10 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
                 smooth(0.05, 0.50, d.y + 0.35 * soft_noise(round * 2.0)),
             );
         }
+        let dim = if flash { 0.45 } else { 1.0 };
         let wave = soft_noise(vec2(d.x, d.z) / (d.y.abs() + 0.25) * 2.4);
         let k = d.y + 0.10 * wave;
-        if k > 0.0 {
+        dim * if k > 0.0 {
             level.lerp(up, smooth(0.10, 0.80, k)) * (1.0 + 0.30 * wave * smooth(0.2, 0.7, k))
         } else {
             level.lerp(down, smooth(0.0, -0.6, k))
@@ -761,7 +769,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         Vec3::from_slice(&n)
     });
     let backdrop = |d: Vec3| {
-        if day {
+        if day || back.is_some() {
             return back.unwrap_or(Vec3::splat(0.16));
         }
         let k = smooth(
@@ -785,7 +793,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
     let near = from.length();
     let matter = |k: u16, c: &Corner, _: bool, fine: f32| {
         // Bright nets that waves throw down through the water.
-        let light = if day {
+        let light = if day || flash {
             0.95
         } else {
             0.80 + 0.55 * ripple(c.p) * smooth(-0.2, 0.7, c.n.y)
@@ -911,7 +919,16 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
             0.07,
         ),
     };
-    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    // The first lamp is the main one, and stands in for the sun.
+    let mut lamps = lamps.into_iter();
+    let sun = lamps.next().map_or(sun, |(way, edge, light)| {
+        let wide = edge.acos();
+        (way, light * tint * PI * wide.sin().powi(2), wide)
+    });
+    let mut scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    scene.lamps = lamps
+        .map(|(way, wide, light)| (way, wide, light * tint))
+        .collect();
     let lens = Lens {
         eye,
         to,

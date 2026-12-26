@@ -193,17 +193,13 @@ fn dress(g: &Grown) -> Ready {
         let mut b = bake_with(m, Care { reach: 0.6, rays: 40, alike: false });
         // thin iron often starts and ends inside something else, but is seen between
         b.drop_where(|t| t.iter().all(|p| p.open < 0.01 && !matches!(p.stuff, Stuff::CastIron | Stuff::WroughtIron | Stuff::Bronze)));
+        panes(&mut b, &mut out.water);
         out.solid = solid(b);
         out.eave = out.solid.vertices.iter().filter(|v| v.mat == mat::PLASTER).map(|v| v.pos[1]).fold(0.0, f32::max);
         out.raised = true;
     } else if let Some(c) = native.downcast_ref::<Structure>() {
         let mut b = c.baked();
-        // clear panes go with the water, to be drawn over what stands behind them
-        let mut panes = Vec::new();
-        let clear = |p: &foreplay_riviera::bake::Point| p.stuff == Stuff::Glass && p.tint == CLEAR;
-        b.indices = b.indices.chunks_exact(3).filter(|t| { let pane = clear(&b.points[t[0] as usize]); if pane { panes.extend_from_slice(t); } !pane }).flatten().copied().collect();
-        let paint = Paint { color: [0.85, 0.9, 0.9, 1.0], mat: mat::GLASS_CLEAR, aux: 0.0, wind: 0.0, ao: 1.0 };
-        out.water.indices = panes.iter().map(|i| { let p = &b.points[*i as usize]; out.water.vertex(p.pos, p.normal, p.uv, &paint) }).collect();
+        panes(&mut b, &mut out.water);
         out.solid = solid(b);
         // cleaner and paler stone than the fountains in their spray
         for v in out.solid.vertices.iter_mut().filter(|v| v.mat == mat::WORN_STONE && v.color[0] > 0.3) {
@@ -213,6 +209,19 @@ fn dress(g: &Grown) -> Ready {
         out.roofs = c.roofs.iter().map(|r| r.iter().map(|p| p.as_vec3()).collect()).collect();
     }
     out
+}
+
+/// Clear panes go with the water, to be drawn over what stands behind them.
+fn panes(b: &mut Baked, water: &mut Mesh) {
+    let mut panes = Vec::new();
+    let clear = |p: &foreplay_riviera::bake::Point| p.stuff == Stuff::Glass && p.tint == CLEAR;
+    b.indices = b.indices.chunks_exact(3).filter(|t| { let pane = clear(&b.points[t[0] as usize]); if pane { panes.extend_from_slice(t); } !pane }).flatten().copied().collect();
+    let paint = Paint { color: [0.85, 0.9, 0.9, 1.0], mat: mat::GLASS_CLEAR, aux: 0.0, wind: 0.0, ao: 1.0 };
+    for i in panes {
+        let p = &b.points[i as usize];
+        let v = water.vertex(p.pos, p.normal, p.uv, &paint);
+        water.indices.push(v);
+    }
 }
 
 fn solid(b: Baked) -> Mesh {

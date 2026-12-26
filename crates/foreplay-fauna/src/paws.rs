@@ -189,27 +189,31 @@ impl Plan {
         legs[2].sole = s.sole;
         legs[3].sole = s.sole;
         let mut flesh: Vec<Flesh> = s.mask.into_iter().collect();
-        for &(on, a, b, ra, rb, wide, soft) in s.flesh.iter().chain(&s.head) {
-            for side in 0..if matches!(on, On::Mid(_)) { 1 } else { 2 } {
-                let limb = |first: usize, k: usize| {
-                    let l = &legs[first + side];
-                    [l.blade.unwrap_or(l.upper), l.upper, l.lower, l.cannon][k]
-                };
-                let bone = match on {
-                    On::Mid(id) | On::Side(id) => id,
-                    On::Fore(k) => limb(0, k),
-                    On::Hind(k) => limb(2, k),
-                };
-                let at = |p| if side == 0 { v(p) } else { mirror(v(p)) };
-                flesh.push(Flesh {
-                    bone,
-                    a: at(a),
-                    b: at(b),
-                    ra,
-                    rb,
-                    wide,
-                    soft,
-                });
+        // Rows softer than 0 belong to the one before them, on either side.
+        let rows: Vec<Row> = s.flesh.iter().chain(&s.head).copied().collect();
+        for part in rows.chunk_by(|_, next| next.6 < 0.0) {
+            for side in 0..if matches!(part[0].0, On::Mid(_)) { 1 } else { 2 } {
+                for &(on, a, b, ra, rb, wide, soft) in part {
+                    let limb = |first: usize, k: usize| {
+                        let l = &legs[first + side];
+                        [l.blade.unwrap_or(l.upper), l.upper, l.lower, l.cannon][k]
+                    };
+                    let bone = match on {
+                        On::Mid(id) | On::Side(id) => id,
+                        On::Fore(k) => limb(0, k),
+                        On::Hind(k) => limb(2, k),
+                    };
+                    let at = |p| if side == 0 { v(p) } else { mirror(v(p)) };
+                    flesh.push(Flesh {
+                        bone,
+                        a: at(a),
+                        b: at(b),
+                        ra,
+                        rb,
+                        wide,
+                        soft,
+                    });
+                }
             }
         }
         // The ball sits in the skin, a little over half of it inside.
@@ -457,6 +461,9 @@ impl Plan {
         };
         let paw = paws[usize::from(leg >= 2)];
         let b = self.bones[self.legs[leg].foot];
+        if self.velvet() {
+            return self.digits(leg);
+        }
         let n = f32::from(paw.toes);
         (0..paw.toes)
             .map(|i| {
@@ -475,9 +482,100 @@ impl Plan {
             .collect()
     }
 
+    /// Whether it walks on the round, soft paws of a cat.
+    pub(crate) fn velvet(&self) -> bool {
+        self.paws.is_some() && matches!(self.skin.wild, Some(Wild::Cat(_)))
+    }
+
+    /// One real millimetre of a lynx's paw on this cat's.
+    fn paw_mm(&self, leg: usize) -> f32 {
+        let hind = usize::from(leg >= 2);
+        self.paws.map_or(0.001, |p| p[hind].wide / [66.9, 61.6][hind])
+    }
+
+    /// The four toes of a cat: where the long bones of the foot end, the joint
+    /// that stands up, and the last joint over the pad. The bones are as long
+    /// as those of an Iberian lynx (Digital atlas of the skeleton of *Lynx
+    /// pardinus*), first the inner toe; on other cats they grow with the
+    /// breadth of the paw. The claw lies folded back beside the last joint.
+    /// How far the toes spread is read off photographs of paws from the front.
+    fn digits(&self, leg: usize) -> Vec<([Vec3; 3], f32)> {
+        const FIRST: [[f32; 4]; 2] = [[22.2, 26.4, 24.9, 20.1], [22.8, 27.6, 26.1, 20.8]];
+        const SECOND: [[f32; 4]; 2] = [[15.7, 20.0, 19.8, 14.9], [15.9, 19.8, 19.1, 14.6]];
+        /// How far the long bones before them end behind the longest.
+        const SHORT: [[f32; 4]; 2] = [[7.0, 0.0, 2.0, 9.0], [5.8, 0.0, 1.6, 7.6]];
+        let (b, mm, k) = (self.bones[self.legs[leg].foot], self.paw_mm(leg), usize::from(leg >= 2));
+        let side = b.head.x.signum();
+        (0..4)
+            .map(|i| {
+                let out = [-1.0, -0.34, 0.34, 1.0][i];
+                let r = [8.9, 9.4, 9.3, 8.7][i] * mm;
+                let knuckle = b.head + vec3(side * out * 11.5 * mm, 0.0, -SHORT[k][i] * mm);
+                let (first, long) = (FIRST[k][i] * mm, SECOND[k][i] * mm);
+                // The first bone lies so that the pad under the last joint
+                // comes down to the ground; under the weight the toes lie flat.
+                let dip = ((0.93 * r + 0.50 * long - knuckle.y) / first).clamp(-0.92, 0.30);
+                let level = (1.0 - dip * dip).sqrt();
+                let mid = knuckle + vec3(side * out * 0.34 * level, dip, 0.94 * level) * first;
+                let way = vec3(side * out * 0.34, 0.0, 0.94);
+                let drop = (mid.y - 0.93 * r).clamp(0.3 * long, 0.92 * long);
+                ([knuckle, mid, mid - Vec3::Y * drop + way.normalize() * (long * long - drop * drop).sqrt()], r)
+            })
+            .collect()
+    }
+
+    /// Flesh of a cat's paw: every toe round and apart from the next, skin
+    /// between their roots, and the broad pad under the knuckles.
+    fn velvet_paw(&mut self, leg: usize) {
+        let (foot, mm) = (self.legs[leg].foot, self.paw_mm(leg));
+        let b = self.bones[foot];
+        let mut put = |a: Vec3, b: Vec3, ra: f32, rb: f32, wide: f32, soft: f32| {
+            self.flesh.push(Flesh { bone: foot, a, b, ra: ra * mm, rb: rb * mm, wide, soft: soft * mm });
+        };
+        let knuckle = b.head;
+        // From the long bones over the knuckles, with the skin between the toes.
+        put(knuckle - vec3(0.0, 2.0, 6.0) * mm, knuckle + vec3(0.0, -5.0, 17.0) * mm, 12.0, 8.0, 1.75, 6.0);
+        // The pad in three lobes.
+        for x in [-9.0, 0.0, 9.0f32] {
+            let at = vec3(knuckle.x + x * mm, 8.5 * mm, knuckle.z + (1.0 - 0.45 * x.abs()) * mm);
+            put(at, at + vec3(0.0, 0.0, 8.0) * mm, 8.5, 7.5, 1.0, 4.0);
+            // It hangs on the knuckles.
+            put(at, knuckle + vec3(0.8 * x, -4.0, -1.0) * mm, 8.5, 9.0, 1.0, 5.0);
+        }
+        for ([a, b, c], r) in self.digits(leg) {
+            let r = r / mm;
+            let mut put = |a: Vec3, b: Vec3, ra: f32, rb: f32, soft: f32| {
+                self.flesh.push(Flesh { bone: foot, a, b, ra: ra * mm, rb: rb * mm, wide: 1.0, soft: soft * mm });
+            };
+            put(a, b, 0.78 * r, 0.88 * r, 4.0);
+            put(b, c, 0.88 * r, 0.93 * r, 2.5);
+            // The pad, and the end of the toe over the drawn-in claw.
+            put(c - Vec3::Z * 1.5 * mm, c + vec3(0.0, 2.0, 3.0) * mm, 0.93 * r, 0.80 * r, 2.5);
+        }
+    }
+
+    /// What a place on the sole of a cat is: 1 on a bare pad, 0 in the fur
+    /// between them.
+    pub(crate) fn sole_of(&self, bone: usize, at: Vec3, normal: Vec3) -> Option<f32> {
+        let leg = self.legs.iter().position(|l| l.foot == bone)?;
+        let mm = self.paw_mm(leg);
+        if !self.velvet() || at.y > 12.0 * mm {
+            return None;
+        }
+        let round = |c: Vec3, x: f32, z: f32| vec3((at.x - c.x) / x, 0.0, (at.z - c.z) / z).length() / mm;
+        let knuckle = self.bones[bone].head;
+        let toes = self.digits(leg).iter().map(|t| round(t.0[2], 6.2, 7.6)).fold(9.0, f32::min);
+        let near = toes.min(round(knuckle + Vec3::Z * 3.0 * mm, 15.5, 9.5));
+        Some(smooth(1.12, 0.92, near) * smooth(-0.35, -0.60, normal.y))
+    }
+
     /// Toes and pads.
     fn pads(&mut self) {
         let Some(paws) = self.paws else { return };
+        if self.velvet() {
+            (0..4).for_each(|leg| self.velvet_paw(leg));
+            return;
+        }
         for leg in 0..4 {
             let (l, paw) = (self.legs[leg], paws[usize::from(leg >= 2)]);
             for ([a, b, c], r) in self.toes(leg) {

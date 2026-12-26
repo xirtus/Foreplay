@@ -5,7 +5,7 @@ use crate::bee_inside::cut;
 use crate::decapod_inside as inside;
 use crate::garibaldi::ripple;
 use crate::hummingbird_inside::{BONE, Clay, SOFT, look};
-use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri};
+use crate::trace::{Corner, Lens, Matter, Rng, Scene, Tri, lamps_said};
 use crate::{corner, save, sheet};
 use bevy_math::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::bony::soft_noise;
@@ -714,18 +714,10 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot<'_>, (w, h): (usize, usi
     };
     // Flash lamps in dark water, as at night: for each the way to it, half its
     // width in degrees and how bright it is.
-    let lamps: Vec<(Vec3, f32, f32)> = std::env::var("LAMPS")
-        .ok()
-        .filter(|_| bare)
-        .iter()
-        .flat_map(|s| s.split(';'))
-        .map(|s| {
-            let v: Vec<f32> = s.split(',').map(|v| v.parse().expect("a number")).collect();
-            (vec3(v[0], v[1], v[2]).normalize(), v[3].to_radians(), v[4])
-        })
-        .collect();
+    let lamps = if bare { lamps_said() } else { Vec::new() };
+    let dark = !lamps.is_empty();
     let sky = |d: Vec3| {
-        if !lamps.is_empty() {
+        if dark {
             return vec3(0.020, 0.026, 0.040) * (1.2 + d.y);
         }
         if day {
@@ -746,7 +738,7 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot<'_>, (w, h): (usize, usi
     };
     let backdrop = |d: Vec3| {
         if bare {
-            return Vec3::splat(if lamps.is_empty() { 0.16 } else { 0.002 });
+            return Vec3::splat(if dark { 0.002 } else { 0.16 });
         }
         let t = smooth(-0.35, 0.30, d.y);
         match home {
@@ -845,11 +837,8 @@ pub fn stage(out: &str, mut tris: Vec<Tri>, shot: &Shot<'_>, (w, h): (usize, usi
     };
     let sun = (to_sun.normalize(), sun.1, sun.2);
     let mut scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
-    scene.lamps = lamps
-        .iter()
-        .map(|(way, wide, power)| (*way, (0.95 * wide).cos(), vec3(0.92, 0.98, 1.10) * *power))
-        .collect();
-    scene.under = home != Home::Shore && (!bare || !lamps.is_empty());
+    scene.lamps = lamps;
+    scene.under = home != Home::Shore && (!bare || !scene.lamps.is_empty());
     let lens = Lens {
         eye,
         to,

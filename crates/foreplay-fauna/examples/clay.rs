@@ -1,7 +1,8 @@
 //! The bare shape of an animal's head in plain grey, without coat or colour, to
 //! judge its bones by: `clay OUT.png NAME [cell [body]]`. From the side, from the
 //! front, three quarters and from above, each without perspective; with one more
-//! word after the cell, the whole animal. It prints
+//! word after the cell, the whole animal, or only its left `paw` or `hindpaw`,
+//! there also from below. It prints
 //! where the nose, the eye and the ear lie in the side view, in pixels.
 
 use bevy_math::{Vec3, vec3};
@@ -49,7 +50,16 @@ fn main() {
     measure(&plan, &body);
     // With a fourth word, the whole animal.
     let whole = all.len() > 4;
-    let (mid, scale) = if whole {
+    let foot = match all.get(4).map(String::as_str) {
+        Some("paw") => Some(plan.legs[0].foot),
+        Some("hindpaw") => Some(plan.legs[2].foot),
+        _ => None,
+    };
+    let (mid, scale) = if let Some(foot) = foot {
+        let b = &plan.bones[foot];
+        let high = 0.17 * plan.shoulder();
+        (vec3(b.head.x, 0.5 * high, 0.5 * (b.head.z + b.tail.z) - 0.1 * high), 0.72 * WIDE as f32 / high)
+    } else if whole {
         let far = plan.bones[8].tail.z;
         let across = head.tail.z - far;
         (
@@ -66,7 +76,7 @@ fn main() {
         ("side", vec3(1.0, 0.0, 0.0)),
         ("front", vec3(0.0, 0.0, 1.0)),
         ("quarter", vec3(0.62, 0.12, 0.78)),
-        ("top", vec3(0.0, 0.94, 0.34)),
+        ("top", if foot.is_some() { vec3(0.0, -0.98, 0.2) } else { vec3(0.0, 0.94, 0.34) }),
     ];
     let mut pic = vec![0u8; WIDE * views.len() * HIGH * 3];
     for (i, (what, to)) in views.into_iter().enumerate() {
@@ -127,7 +137,7 @@ fn main() {
                     let n = (v[0].normal * k[0] + v[1].normal * k[1] + v[2].normal * k[2])
                         .normalize_or(to);
                     let n = if n.dot(to) < 0.0 { -n } else { n };
-                    let dark = if v[0].colour.max_element() < 0.03 && v[0].hair <= 0.0 {
+                    let dark = if v[0].colour.max_element() < 0.06 && v[0].hair <= 0.0005 {
                         0.45
                     } else {
                         1.0

@@ -321,7 +321,12 @@ fn draw(
         seed ^= seed << 5;
         (seed >> 8) as f32 / (1 << 24) as f32
     };
-    let per_area = 420_000.0 / (fine * fine);
+    // From nearer more of them are seen: enough to cover the skin at the size of
+    // a pixel, up to the density of real fur.
+    let per_area = |p: Vec3| {
+        let per_metre = camera.zoom * h as f32 / SS as f32 / camera.eye.distance(p).max(1e-3);
+        420_000.0 / (fine * fine) * (per_metre * fine / 900.0).powi(2).clamp(1.0, 5.0)
+    };
     for t in indices.chunks(3) {
         let ids = [0, 1, 2].map(|k| t[k] as usize);
         let p = ids.map(|i| posed[i].0);
@@ -329,7 +334,7 @@ fn draw(
         if vertices[ids[0]].hair <= 0.0 || posed[ids[0]].1.dot(camera.ahead) > 0.45 {
             continue;
         }
-        let count = face.length() * 0.5 * per_area;
+        let count = face.length() * 0.5 * per_area(p[0]);
         for _ in 0..(count + dice()) as usize {
             let (mut a, mut b) = (dice(), dice());
             if a + b > 1.0 {
@@ -341,15 +346,27 @@ fn draw(
             let root = mix(&|i| posed[i].0);
             let n = mix(&|i| posed[i].1).normalize();
             let lie = mix(&|i| posed[i].2);
-            let colour = mix(&|i| vertices[i].colour) * (0.78 + 0.44 * dice());
-            let long = vertices[ids[0]].hair * (0.7 + 0.6 * dice());
+            let coat = mix(&|i| Vec3::X * vertices[i].hair).x;
+            // Hair falls into tufts about a third as wide as they are long: they
+            // lean, shine and end together. The place in the coat, not on the
+            // moving animal, says which tuft a hair is in.
+            let tuft = {
+                let at = mix(&|i| body.vertices[i].pos) / (0.30 * coat).max(0.002 * fine);
+                vec3(swell(at, 1.0), swell(at, 7.0), swell(at, 13.0))
+            };
+            let deep = (coat / (0.030 * fine)).clamp(0.15, 1.0);
+            // Every twelfth or so is a guard hair, longer, darker or lighter.
+            let guard = dice() < 0.08;
+            let own = if guard { 0.45 + 1.25 * dice() } else { 0.55 + 0.85 * dice() };
+            let colour = mix(&|i| vertices[i].colour) * own * (1.0 + 0.16 * deep * tuft.x);
+            let long = coat * if guard { 1.25 + 0.35 * dice() } else { 0.62 + 0.45 * dice() } * (1.0 + 0.10 * deep * tuft.y);
             // Long hair lies flat along its lock.
             let tame = if long > 0.025 * fine && vertices[ids[0]].rough < 0.5 {
                 0.12
             } else {
                 1.0
             };
-            let stray = vec3(dice() - 0.5, dice() - 0.5, dice() - 0.5) * 0.45 * tame;
+            let stray = vec3(dice() - 0.5, dice() - 0.5, dice() - 0.5) * 0.30 * tame + tuft * 0.20 * deep;
             let way = (lie + n * 0.42 * tame + stray).normalize();
             let lit = shade.lit(root + n * 0.012 * fine, 0.004 * fine);
             let shine = {
@@ -375,15 +392,21 @@ fn draw(
                     if s.z <= pic.depth[i] + 0.0015 * fine {
                         pic.depth[i] = pic.depth[i].min(s.z);
                         let c =
-                            colour * light((n + way * 0.35).normalize(), lit) * (0.55 + 0.6 * u)
+                            colour * light((n + way * 0.35 + tuft * 0.18 * deep).normalize(), lit) * (0.30 + 0.90 * u)
                                 + Vec3::splat(shine * u);
-                        pic.colour[i] = pic.colour[i].lerp(c, 0.75);
+                        pic.colour[i] = pic.colour[i].lerp(c, 0.92);
                     }
                 }
             }
         }
     }
     pic
+}
+
+/// Smooth, never repeating waves in -1..1: which way a tuft of hair leans.
+fn swell(p: Vec3, key: f32) -> f32 {
+    let q = p + vec3((p.y * 0.71 + key).sin(), (p.z * 0.83 + key * 1.7).sin(), (p.x * 0.77 - key).sin()) * 1.3;
+    (q.x * 1.9 + key).sin() * (q.y * 1.7 + key * 2.3).sin() * 0.6 + (q.z * 2.1 + q.x * 0.6 - key).sin() * (q.y * 0.9 + key).cos() * 0.6
 }
 
 /// The sky and the ground, seen from an eye that is turned with the head.
@@ -733,7 +756,7 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
     let prey = named(&get(6, "deer"), 3);
     let (from, to): (f32, f32) = (get(7, "0").parse().unwrap_or(0.0), get(8, "7").parse().unwrap_or(7.0));
     // Close to its jaws the finer skin shows.
-    let fine = if get(4, "side").starts_with("bite") { 0.0035 } else { 0.009 };
+    let fine = if ["bite", "paw"].iter().any(|v| get(4, "side").starts_with(v)) { 0.0035 } else { 0.009 };
     let cell = |p: &Plan| fine * (p.hip / 0.5).min(1.0);
     let bodies = [cat.grow(cell(cat)), prey.grow(cell(&prey))];
     let eyes = [cat, &prey].map(|p| {
@@ -838,7 +861,15 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
                 "over" => vec3(0.3, 1.6, 0.3),
                 _ => vec3(-0.75, 0.25, 1.0),
             };
-            let camera = if get(4, "side").starts_with("bite") {
+            let camera = if get(4, "side").starts_with("paw") {
+                // One forepaw on its prey, its left or, with `paws`, its right.
+                let leg = cat.legs[usize::from(get(4, "").ends_with('s'))];
+                let (turn, at) = a.pose().joints[leg.foot];
+                let bone = cat.bones[leg.foot];
+                let c = at + turn * (bone.tail - bone.head) * 0.6;
+                let from = (turn * vec3(bone.head.x.signum() * 0.8, 1.0, 0.6)).normalize_or(Vec3::Y);
+                Camera::new(c + from * 1.6 * cat.hip, c, 3.4)
+            } else if get(4, "side").starts_with("bite") {
                 // Close to its jaws, from its left or, with `bites`, its right.
                 let (turn, at) = a.pose().joints[5];
                 let long = cat.bones[5].head.distance(cat.bones[5].tail);
@@ -906,13 +937,15 @@ fn main() {
     }
     let plan = named(&who, seed);
     if what == "hunt" {
-        return hunt(&get, &plan.with_jaws(), frames);
+        return hunt(&get, &plan.with_jaws().with_toes(), frames);
     }
     // `gape`: a cat with its jaws wide open.
     let gapes = what == "gape";
     let plan = if gapes { plan.with_jaws() } else { plan };
+    let plan = if std::env::var_os("STIFF").is_some() { plan } else { plan.with_toes() };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
-    let cell = if frames > 1 { 0.009 } else { 0.0055 } * (plan.hip / 0.5).min(1.0);
+    // Nose and lids are lost there as well, where a head is seen from close by.
+    let cell = if frames > 1 { 0.009 } else if view == "head" { 0.0032 } else { 0.0055 } * (plan.hip / 0.5).min(1.0);
     let mut body = plan.grow(get(7, "").parse().unwrap_or(cell));
     let depth = get(6, "skin");
     if depth == "clay" {
@@ -1097,6 +1130,18 @@ fn main() {
                 Camera::new(at + from * 0.45 * k, at, 3.4)
             }
             "top" => Camera::new(c + turned * vec3(1.2, 4.0, 0.2) * k, c, 2.0),
+            // The near forepaw or hind paw, from outside and a little ahead.
+            "paw" | "hindpaw" => {
+                let leg = plan.legs[usize::from(view == "hindpaw") * 2 + usize::from(std::env::var_os("RIGHT").is_some())];
+                let bone = plan.bones[leg.foot];
+                let (turn, start) = walker.pose().joints[leg.foot];
+                let at = start + turn * (bone.tail - bone.head) * 0.45 + Vec3::Y * 0.05 * plan.hip;
+                let from = std::env::var("FROM").map_or(vec3(1.0, 0.25, 0.45), |f| {
+                    let all: Vec<f32> = f.split(' ').map(|n| n.parse().expect("FROM is three numbers")).collect();
+                    Vec3::from_slice(&all)
+                });
+                Camera::new(at + from * 1.6 * plan.hip, at, 4.2)
+            }
             "legs" => Camera::new(
                 c + vec3(2.6, -0.2, 0.9) * k,
                 c + vec3(0.0, -0.40, 0.0) * k,

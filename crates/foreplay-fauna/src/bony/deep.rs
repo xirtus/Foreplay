@@ -17,9 +17,17 @@ fn velvet(p: Vec2) -> Vec3 {
     let q = Vec2::from_angle(-0.95).rotate(p) / vec2(1.5, 1.0);
     let cloud = 0.50 * soft_noise(p * 6.0 + 11.0)
         + 0.38 * soft_noise(q * 17.0)
-        + 0.62 * soft_noise(q * 44.0 + 5.0)
-        + 0.75 * soft_noise(q * 105.0 + 8.0);
-    let cloud = smooth(-0.60, 1.00, cloud);
+        + 0.34 * soft_noise(q * 44.0 + 5.0)
+        + 0.55 * soft_noise(q * 105.0 + 8.0)
+        + 0.50 * soft_noise(q * 210.0 + 3.0);
+    // Small dark pits, longer than wide, lie close together in it.
+    let pit = smooth(0.02, 0.42, soft_noise(q * vec2(62.0, 95.0) + 60.0));
+    let cloud = smooth(-0.95, 1.15, cloud) * (1.0 - 0.85 * pit);
+    // Folds run up from the corner of the mouth to the arm of the breast fin.
+    let run = Vec2::from_angle(-0.85).rotate(p);
+    let fold = 1.0 - 2.2 * soft_noise(run * vec2(7.0, 42.0) + 0.6 * soft_noise(p * 11.0)).abs();
+    let near = smooth(0.17, 0.05, (p - vec2(0.50, -0.10)).length());
+    let cloud = cloud + 0.45 * near * fold.max(0.0).powi(3);
     // Creases cross in a thin pale net where it is worn.
     let bend = q + 0.010 * vec2(soft_noise(p * 40.0), soft_noise(p * 40.0 + 40.0));
     let crease = |k: f32, s: f32| smooth(0.075, 0.0, soft_noise(bend * k + s).abs());
@@ -49,6 +57,8 @@ fn hide(s: &Spot) -> Coat {
     // Redder low on the throat.
     let red = smooth(-0.30, -0.46, p.y) * smooth(0.18, 0.30, p.x);
     c = c.lerp(c * vec3(2.4, 1.9, 1.9), red);
+    // The root of the tail is dark, as the skin on its rays is.
+    c = c.lerp(vec3(0.034, 0.016, 0.026), 0.85 * smooth(0.90, 0.99, p.x));
     // Small warts with which it feels the water, white, each its own size.
     let mut on = 0.0f32;
     for (size, many, turn) in [(0.026, 0.80, 0.5), (0.013, 0.90, -1.1)] {
@@ -79,7 +89,13 @@ fn hide(s: &Spot) -> Coat {
     let mut coat = Coat::dull(c);
     coat.rough = 0.80;
     let wart = smooth(0.012, 0.004, nose + 0.0030 * own);
-    coat.lift = 0.0012 * soft_noise(p * 40.0) + 0.0007 * soft_noise(p * 130.0) + 0.006 * wart
+    let run = Vec2::from_angle(-0.85).rotate(p);
+    let fold = 1.0 - 2.2 * soft_noise(run * vec2(7.0, 42.0) + 0.6 * soft_noise(p * 11.0)).abs();
+    let near = smooth(0.22, 0.05, (p - vec2(0.50, -0.10)).length());
+    coat.lift = 0.0045 * near * fold.max(0.0)
+        + 0.0012 * soft_noise(p * 40.0)
+        + 0.0007 * soft_noise(p * 130.0)
+        + 0.006 * wart
         - 0.004 * smooth(0.013, 0.006, pit)
         + 0.0008 * on;
     coat
@@ -412,7 +428,8 @@ pub static HUMPBACK: Plan = Plan {
     },
     stroke: Stroke {
         fast: 0.6,
-        slow: 0.05,
+        // 0.24 lengths a second, as a dreamer was filmed.
+        slow: 0.04,
         rate: 1.4,
         ..ROWER
     },

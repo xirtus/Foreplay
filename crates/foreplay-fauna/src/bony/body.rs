@@ -129,7 +129,11 @@ impl Hide {
         // Lips: round, and full.
         let c = self.corner();
         if x < c.x {
-            let r = plan.mouth.lip * smooth(c.x, c.x - 0.22 * (c.x - self.front(upper)), x);
+            let (lip, full) = match plan.dress.skull {
+                Some(skull) => (skull.lips[usize::from(!upper)], 0.55),
+                None => (plan.mouth.lip, 0.32),
+            };
+            let r = lip * smooth(c.x, c.x - 0.22 * (c.x - self.front(upper)), x);
             let mut far = (q.x - along(self.lip(upper), x)).abs();
             if plan.dress.trap.is_some() {
                 // Its lips stand upright.
@@ -140,7 +144,7 @@ impl Hide {
                 let t = (1.0 - far / r).clamp(0.0, 1.0);
                 lift -= r * (1.0 - (1.0 - t * t).sqrt()) * 0.9;
                 lift +=
-                    blunt * plan.crisp * 0.32 * r * (-((far - 1.1 * r) / (0.75 * r)).powi(2)).exp();
+                    blunt * plan.crisp * full * r * (-((far - 1.1 * r) / (0.75 * r)).powi(2)).exp();
                 lift -=
                     blunt * plan.crisp * 0.17 * r * (-((far - 2.7 * r) / (0.5 * r)).powi(2)).exp();
             }
@@ -262,6 +266,14 @@ impl Hide {
             Teeth::Pegs(many, long) => (many, long, 0.27),
             _ => return Vec::new(),
         };
+        // Closed lips hide them.
+        let long = match self.plan.dress.skull {
+            Some(_) => long * smooth(0.02, 0.09, self.gape),
+            None => long,
+        };
+        if long <= 0.0 {
+            return Vec::new();
+        }
         let c = self.corner();
         let mut all = Vec::new();
         for (k, (side, upper)) in [(1.0f32, true), (1.0, false), (-1.0, true), (-1.0, false)]
@@ -587,7 +599,7 @@ impl Fin {
         let mut between = (k - k.floor() - 0.5).abs() * 2.0;
         if plan.dress.trap.is_some() {
             // It hangs there in round bays.
-            between *= between;
+            between = 1.0 - (1.0 - between * between) * (0.35 + 1.1 * hash(vec2(k.floor(), 5.0)));
         }
         // Skin hangs between the tips of spines and frays between soft rays.
         let mut frayed = 0.005 + 0.012 * hash(vec2(k.floor(), 7.0));
@@ -1060,6 +1072,19 @@ mod tests {
         }
         let wide = 10.0 * plan.long * 0.001 * (plan.stroke.fast / plan.stroke.turn).max(1.0);
         crate::swim::try_out(plan.swimmer(vec3(1.0, 0.0, 1.0), 2.0, 0.3), wide);
+    }
+
+    #[test]
+    fn nothing_jerks() {
+        for name in ["halibut", "anglerfish"] {
+            let plan = super::super::called(name).unwrap();
+            let mut one = plan.swimmer(Vec3::ZERO, 0.0, 0.3);
+            let long = 0.001 * plan.long;
+            crate::swim::no_jerks(name, long, 1.5, |dt, place, hurry| {
+                one.step(dt, place, hurry);
+                (one.at, one.pose())
+            });
+        }
     }
 
     #[test]
