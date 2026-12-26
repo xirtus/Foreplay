@@ -7,8 +7,10 @@
 #   scripts/fresh.sh --new codex/water-foam
 #                             a clean folder of your own on the newest code
 #   scripts/fresh.sh --who [path ...]
-#                             open pull requests that touch these paths, or
-#                             the files you changed (needs the gh command)
+#                             who else works on these paths, or on the files
+#                             you changed: open pull requests, what landed
+#                             lately, and who claimed it on the hub issue
+#                             (needs the gh command)
 #   scripts/fresh.sh --done   remove the folder --new made, once it is pushed
 #
 # Run it before you start, every few hours, and before you push. It never
@@ -92,7 +94,7 @@ if [ "$ask" = --new ]; then
     echo "Your folder: $dir"
     echo "It is on branch $1, on the newest $trunk. Work only there: cd \"$dir\""
     [ -n "${CARGO_TARGET_DIR:-}" ] && echo "Run this first, or you may test another folder's program: unset CARGO_TARGET_DIR"
-    command -v sccache >/dev/null || echo "First builds are quicker with sccache installed: new folders then share what is already built."
+    command -v sccache >/dev/null || echo "SLOW FIRST BUILD: sccache is not installed. With it new folders share what is already built: brew install sccache (macOS) or cargo install sccache --locked"
     echo "When it is pushed and you are finished: scripts/fresh.sh --done"
     exit 0
 fi
@@ -128,6 +130,35 @@ if [ "$ask" = --who ]; then
         [ "$(echo "$same" | wc -l)" -gt 5 ] && echo "  and $(($(echo "$same" | wc -l) - 5)) more"
     done <<<"$open"
     [ -z "$found" ] && echo "No open pull request touches them."
+
+    # What landed there that this copy doesn't have, or else in the last days.
+    paths=()
+    while IFS= read -r p; do paths+=(":(top)$p"); done <<<"$mine"
+    landed="$(git log --format='  %h %cd %s' --date=short "HEAD..$new" -- "${paths[@]}")"
+    if [ -n "$landed" ]; then
+        echo "Landed on $trunk, and you don't have it yet:"
+    else
+        landed="$(git log --format='  %h %cd %s' --date=short --since='3 days ago' "$new" -- "${paths[@]}")"
+        [ -n "$landed" ] && echo "Landed in the last three days (you have it):"
+    fi
+    if [ -n "$landed" ]; then
+        echo "$landed" | head -8
+        [ "$(echo "$landed" | wc -l)" -gt 8 ] && echo "  and $(($(echo "$landed" | wc -l) - 8)) more"
+    fi
+
+    # scripts/hub-issue holds the number of the issue where work is claimed.
+    # A claim names the crate or folder, seldom the file.
+    if hub="$(cat scripts/hub-issue 2>/dev/null)"; then
+        names="$(echo "$mine" | awk -F/ 'NF > 1 { print (($1 ~ /^(crates|apps|templates)$/) ? $2 : $1 "/" $2); next } { print }' | sort -u | head -12)"
+        week="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-7d +%Y-%m-%dT%H:%M:%SZ)"
+        said="$(for page in 1 2 3; do names="$names" gh api "repos/$repo/issues/$hub/comments?since=$week&per_page=100&page=$page" --jq '
+            (env.names | split("\n")) as $n | .[] | .body as $b | [$n[] | select(. as $x | $x != "" and ($b | contains($x)))] as $hit | select($hit | length > 0)
+            | "  \(.created_at[0:10]) \($hit | join(", ")): \($b | gsub("[*#`]"; "") | gsub("\\s+"; " ") | .[0:110])\n    \(.html_url)"'; done)"
+        if [ -n "$said" ]; then
+            echo "Said about it on the hub issue (#$hub) this week:"
+            echo "$said" | tail -12
+        fi
+    fi
     exit 0
 fi
 
