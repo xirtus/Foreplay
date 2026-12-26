@@ -1471,8 +1471,9 @@ fn lids_meet_over_every_eye() {
                 wide.holds_eyes(Some(Glance::default()));
                 let (before, after) = (seen(&open, &wide.pose()), seen(&shut, &it.pose()));
                 println!("{}: {before} spots of its eye show open, {after} shut", plan.name);
-                // (So coarse a skin has gaps of its own round a small eye.)
-                assert!(before > 60 && 6 * after <= before, "{}: {before} spots of its eye show open, {after} shut", plan.name);
+                // (So coarse a skin has gaps of its own round a small eye, and few spots of an
+                // elephant's show at all.)
+                assert!(before > 20 && 6 * after <= before, "{}: {before} spots of its eye show open, {after} shut", plan.name);
             });
         }
     });
@@ -1510,7 +1511,76 @@ fn lids_meet_over_the_eyes_of_apes_and_monkeys() {
     });
 }
 
-/// A crocodile blinks once in a few minutes, mostly with its third lid, which nobody else has.
+/// The same for the animals of the sea.
+#[test]
+fn lids_meet_over_the_eyes_of_seals_whales_and_turtles() {
+    use foreplay_fauna::{Lids, dolphin, elephant_seal, humpback, manatee_life, sea_lion, sea_otter, seal, seal_life::Frame, turtle, whale};
+    let all: [(&str, fn() -> (Body, Lids)); 11] = [
+        ("harbour seal", || Frame::new(seal::HARBOUR).grow_seeing(&seal::SILVER)),
+        ("elephant seal cow", || Frame::new(elephant_seal::COW).grow_seeing(&elephant_seal::FAWN)),
+        ("elephant seal bull", || Frame::new(elephant_seal::BULL).grow_seeing(&elephant_seal::SCARRED)),
+        ("sea lion", || Frame::new(sea_lion::LION).grow_seeing(&sea_lion::WET)),
+        ("manatee", manatee_life::grow_seeing),
+        ("sea otter", || sea_otter::grow_seeing(0)),
+        ("dolphin", || dolphin::BOTTLENOSE.grow_seeing()),
+        ("orca", || dolphin::ORCA_BULL.grow_seeing()),
+        ("blue whale", || whale::BLUE.grow_seeing(false)),
+        ("humpback", || humpback::HUMPBACK.grow_seeing(false)),
+        ("turtle", turtle::grow_seeing),
+    ];
+    std::thread::scope(|each| {
+        for (name, grow) in all {
+            each.spawn(move || {
+                let (body, lids) = grow();
+                let see = |glance: Glance| {
+                    let still = body.rest.iter().map(|p| (bevy_math::Quat::IDENTITY, *p)).collect();
+                    let mut pose = Pose { joints: still, stream: Vec3::ZERO, effort: foreplay_fauna::Effort::default() };
+                    lids.glances(&mut pose, &body.rest, &glance);
+                    assert_eq!(pose.joints.len(), body.rest.len(), "{name}");
+                    let now = body.posed(&pose);
+                    // (Seen from the ball, which sinks in behind the lids.)
+                    (spots(&body, (body.eyes[0].bone, 0.03), &now, &pose), now)
+                };
+                let (open, was) = see(Glance::default());
+                let far = was.iter().zip(&body.vertices).map(|(p, v)| p.0.distance(v.pos)).fold(0.0, f32::max);
+                assert!(far < 1e-4, "{name}: its skin is {far} m off with open eyes");
+                let (shut, _) = see(Glance { shut: [1.08; 2], ..Glance::default() });
+                println!("{name}: {open} spots of its eye show open, {shut} shut");
+                assert!(open > 20 && 6 * shut <= open, "{name}: {open} spots of its eye show open, {shut} shut");
+            });
+        }
+    });
+}
+
+/// A sea lion asleep in the water keeps one eye shut and opens the other now and then; a
+/// dolphin leaves it open; a seal shuts both.
+#[test]
+fn animals_of_the_sea_sleep_with_one_eye_open() {
+    use foreplay_fauna::{Blinker, Sleep};
+    // Of an hour, how long each eye is more shut than open, and how often the right one opens.
+    let sleeps = |mut it: Blinker, sleep: Sleep| {
+        let (mut shut, mut opens, mut last) = ([0.0f32; 2], 0, true);
+        (0..200).for_each(|_| it.step(0.05, 0.0, sleep));
+        for _ in 0..72_000 {
+            it.step(0.05, 0.0, sleep);
+            let now = it.glance().shut.map(|s| s > 0.5);
+            (0..2).for_each(|k| shut[k] += f32::from(u8::from(now[k])) / 72_000.0);
+            opens += usize::from(last && !now[1]);
+            last = now[1];
+        }
+        (shut, opens)
+    };
+    let half = Sleep::Half { right: false };
+    let (shut, opens) = sleeps(Blinker::sea_lion(3), half);
+    println!("sea lion: {shut:?}, {opens} times an hour");
+    assert!(shut[0] > 0.99 && (0.68..0.82).contains(&shut[1]) && (420..560).contains(&opens), "{shut:?} {opens}");
+    let (shut, _) = sleeps(Blinker::whale(3), half);
+    assert!(shut[0] > 0.99 && shut[1] < 0.02, "{shut:?}");
+    let (shut, _) = sleeps(Blinker::seal(3), Sleep::Both);
+    assert!(shut[0].min(shut[1]) > 0.99, "{shut:?}");
+}
+
+/// A crocodile blinks once in a few minutes, mostly with its third lid; a wolf has none that moves.
 #[test]
 fn a_crocodile_sweeps_its_third_lid_over_its_eyes() {
     let mut it = Walker::new(&Plan::crocodile(3).with_lids(), Vec3::ZERO, 0.0);
@@ -1536,14 +1606,14 @@ fn apes_blink_as_often_as_counted() {
         let mut it = foreplay_fauna::Blinker::ape(name, 5).expect("a kind we have");
         let (mut blinks, mut last) = (0, 0.0);
         for _ in 0..60 * 60 * 50 {
-            it.step(0.02, 0.0, false);
+            it.step(0.02, 0.0, foreplay_fauna::Sleep::Awake);
             let now = it.glance().shut[0];
             blinks += usize::from(last == 0.0 && now > 0.0);
             last = now;
         }
         println!("{name}: {:.1} a minute", blinks as f32 / 60.0);
         assert!((blinks as f32 / 60.0 / often - 1.0).abs() < 0.15, "{name} blinks {blinks} times in an hour");
-        (0..100).for_each(|_| it.step(0.02, 0.0, true));
+        (0..100).for_each(|_| it.step(0.02, 0.0, foreplay_fauna::Sleep::Both));
         assert!(it.glance().shut[0] >= 1.0, "it shuts its eyes to sleep");
     }
 }

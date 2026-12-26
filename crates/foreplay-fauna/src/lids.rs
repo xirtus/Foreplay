@@ -7,6 +7,7 @@ use crate::coat::{noise, smooth};
 use crate::flesh::{Body, Vertex, field, lie, slope};
 use crate::gait::Pose;
 use crate::jaws::{ALONG, Apart};
+use crate::sight::{Lids, Opening, RING};
 use crate::slits::Own;
 use crate::plan::{Plan, bone, dice};
 use crate::wing::Clay;
@@ -307,12 +308,50 @@ pub(crate) struct Orbit {
 }
 
 impl Orbit {
-    pub(crate) fn fit(&self, c: &mut Clay) {
-        let r = self.gaze.length();
-        let (at, gaze) = (self.at, self.gaze / r);
+    /// Towards the nose, up, and along the gaze.
+    fn axes(&self) -> [Vec3; 3] {
+        let gaze = self.gaze.normalize();
         let nose = lie(self.nose, gaze);
         let up = gaze.cross(nose);
-        let up = if up.y < 0.0 { -up } else { up };
+        [nose, if up.y < 0.0 { -up } else { up }, gaze]
+    }
+
+    /// How far out its lids leave it open, in eye radii.
+    fn edge(&self, a: f32) -> f32 {
+        if self.oval {
+            let (s, c) = a.sin_cos();
+            1.0 / (c / self.open.x).hypot(s / self.open.y)
+        } else {
+            rim(self.open, a)
+        }
+        .min(0.985)
+    }
+
+    /// Makes the eyes of a grown body move of which this is the left one. In the water all
+    /// that is round the ball may go along with it, `carried` so far, in eye radii;
+    /// some have a `third` lid.
+    pub(crate) fn moves(&self, body: &mut Body, carried: f32, third: bool) -> Lids {
+        let eye = Opening {
+            head: usize::from(self.bone),
+            // Sheets are laid in millimetres.
+            at: self.at * 0.001,
+            axes: self.axes(),
+            radius: self.gaze.length() * 0.001,
+            edge: &|a| self.edge(a),
+            lie: 1.06,
+            // The coarse hide beyond the ring stays where it is.
+            gives: 0.95 * self.reach,
+            parts: RING,
+            carried,
+            third,
+        };
+        Lids::put_on(body, &eye)
+    }
+
+    pub(crate) fn fit(&self, c: &mut Clay) {
+        let r = self.gaze.length();
+        let at = self.at;
+        let [nose, up, gaze] = self.axes();
         let place = |p: Vec3| {
             let d = (p - at) / r;
             vec3(d.dot(nose), d.dot(up), d.dot(gaze))
@@ -339,15 +378,7 @@ impl Orbit {
             }
             (bow.map_or(0.6, |b| b.at(q)), sum / all)
         };
-        let edge = |a: f32| {
-            if self.oval {
-                let (s, c) = a.sin_cos();
-                1.0 / (c / self.open.x).hypot(s / self.open.y)
-            } else {
-                rim(self.open, a)
-            }
-            .min(0.985)
-        };
+        let edge = |a: f32| self.edge(a);
         let level = |q: Vec2| {
             let [_, x, y, xx, xy, yy] = bow.map_or([0.0; 6], |b| b.0);
             let (x, y) = (x + 2.0 * xx * q.x + xy * q.y, y + xy * q.x + 2.0 * yy * q.y);

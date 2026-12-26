@@ -375,6 +375,12 @@ measured and what is guessed, stands at the head of `gait/eyes.rs`.
   sweeps over the ball from the lower front (`Glance::third`). They have no brow. A blink comes
   every few minutes. The sources are in `gait/eyes.rs`. The third lid is dull here; a real one
   lets some light through.
+- Seals, elephant seals, sea lion, sea otter, manatee, dolphins, orca, sperm whale, whales and
+  turtle: `grow_seeing` in place of `grow` gives the body and its `Lids`. Step a `Blinker` for
+  the kind (`seal`, `sea_lion`, `otter`, `manatee`, `whale`, `turtle`) and hand its `Glance` to
+  `Lids::glances` with every pose. `Sleep::Half` is their sleep with one eye open. A manatee
+  blinks with its third lid, and a turtle has one too. The eyes of dolphins and whales look each
+  its own way, and the lids go along. How often any of them blinks is a guess: we found no count.
 
 Seen close, an eye wants a fine skin (a cell of 4 mm or less on a puma); a coarser one opens
 gaps above the shut lid.

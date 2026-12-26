@@ -617,20 +617,28 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
     let eyes = Some(eyes()).filter(|e| !e.is_empty()).unwrap_or(vec![Glance::default()]);
     let ape = f::primate::called(&name).map(|kind| (kind, f::primate::game::Rig::new(kind)));
     let grown = ape.as_ref().map(|(kind, _)| kind.grow(get(6, "1").parse().unwrap_or(1.0), get(5, "20000").parse().unwrap_or(20_000)));
-    let mut body = grown.unwrap_or_else(|| match name.as_str() {
-        "seal" => f::seal_life::Frame::new(f::seal::HARBOUR).grow(&f::seal::SILVER),
-        "bull" => f::seal_life::Frame::new(f::elephant_seal::BULL).grow(&f::elephant_seal::SCARRED),
-        "cow" => f::seal_life::Frame::new(f::elephant_seal::COW).grow(&f::elephant_seal::FAWN),
-        "pup" => f::seal_life::Frame::new(f::elephant_seal::PUP).grow(&f::elephant_seal::SLEEK),
-        "sealion" => f::seal_life::Frame::new(f::sea_lion::LION).grow(&f::sea_lion::WET),
+    let seal = |kind| f::seal_life::Frame::new(kind);
+    let seeing = match name.as_str() {
+        "seal" => Some(seal(f::seal::HARBOUR).grow_seeing(&f::seal::SILVER)),
+        "bull" => Some(seal(f::elephant_seal::BULL).grow_seeing(&f::elephant_seal::SCARRED)),
+        "cow" => Some(seal(f::elephant_seal::COW).grow_seeing(&f::elephant_seal::FAWN)),
+        "pup" => Some(seal(f::elephant_seal::PUP).grow_seeing(&f::elephant_seal::SLEEK)),
+        "sealion" => Some(seal(f::sea_lion::LION).grow_seeing(&f::sea_lion::WET)),
+        "manatee" => Some(f::manatee_life::grow_seeing()),
+        "orca" => Some(f::dolphin::ORCA_BULL.grow_seeing()),
+        "dolphin" => Some(f::dolphin::BOTTLENOSE.grow_seeing()),
+        "sperm" => Some(f::dolphin::SPERM_BULL.grow_seeing()),
+        "whale" => Some(f::whale::Rorqual::grow_seeing(&f::whale::BLUE, false)),
+        "humpback" => Some(f::humpback::HUMPBACK.grow_seeing(false)),
+        "turtle" => Some(f::turtle::grow_seeing()),
+        "otter" => Some(f::sea_otter::grow_seeing(get(5, "20000").parse().unwrap_or(20_000))),
+        _ => None,
+    };
+    let (seen, lids) = seeing.map_or((None, None), |(body, lids)| (Some(body), Some(lids)));
+    let mut body = grown.or(seen).unwrap_or_else(|| match name.as_str() {
         "white" => f::shark::GREAT_WHITE.grow(),
         "leopard" => f::leopard::grow(),
         "ray" => f::batray::grow(),
-        "orca" => f::dolphin::ORCA_BULL.grow(),
-        "dolphin" => f::dolphin::BOTTLENOSE.grow(),
-        "sperm" => f::dolphin::SPERM_BULL.grow(),
-        "whale" => f::whale::grow(false),
-        "turtle" => f::turtle::grow(),
         "salmon" => f::salmon::grow(),
         "garibaldi" => f::garibaldi::grow(),
         "condor" => f::condor::grow(),
@@ -655,6 +663,8 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
     for e in &mut body.eyes {
         (e.at, e.radius) = (e.at * k, e.radius * k);
     }
+    // Before it was made larger.
+    let small: Vec<Vec3> = body.rest.iter().map(|p| *p / k).collect();
     let still = |p: &Vec3| (bevy_math::Quat::IDENTITY, *p);
     let poses: Vec<Pose> = eyes
         .iter()
@@ -664,7 +674,12 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
                 pose.joints.iter_mut().for_each(|j| j.1 *= k);
                 return pose;
             }
-            Pose { joints: body.rest.iter().map(still).collect(), stream: Vec3::ZERO, effort: f::Effort::default() }
+            let mut pose = Pose { joints: small.iter().map(still).collect(), stream: Vec3::ZERO, effort: f::Effort::default() };
+            if let Some(lids) = &lids {
+                lids.glances(&mut pose, &small, glance);
+            }
+            pose.joints.iter_mut().for_each(|j| j.1 *= k);
+            pose
         })
         .collect();
     let ball = body.eyes.first().expect("it has eyes");
@@ -713,7 +728,7 @@ fn game(get: &dyn Fn(usize, &str) -> String) {
 fn eyes() -> Vec<Glance> {
     let glance = |one: &str| {
         let e: Vec<f32> = one.split(' ').map(|n| n.parse().expect("EYES are six numbers each")).collect();
-        Glance { shut: [e[0], e[1]], looks: vec2(e[2], e[3]), brow: e[4], wide: e[5], third: e.get(6).copied().unwrap_or(0.0) }
+        Glance { shut: [e[0], e[1]], looks: vec2(e[2], e[3]), brow: e[4], wide: e[5], third: e.get(6).copied().unwrap_or(0.0), ..Glance::default() }
     };
     std::env::var("EYES").map_or(Vec::new(), |all| all.split(';').map(glance).collect())
 }

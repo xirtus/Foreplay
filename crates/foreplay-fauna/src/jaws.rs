@@ -400,7 +400,8 @@ impl Plan {
         let most = (self.bones[self.first_lid_of(k)].tail - self.eyes[k]).length() / self.eye_radius;
         let own = Own::of(self);
         let beside = |x: f32, y: f32| own.map_or(0.0, |own| own.beside(x, y));
-        shares(vec3(d.dot(nose), d.dot(up), d.dot(gaze)), apart, most, own.map_or(MAMMAL, |own| own.lids().0), own.is_some().then_some((&beside as Beside, FAR[0])))
+        let d = vec3(d.dot(nose), d.dot(up), d.dot(gaze));
+        shares(d, d.x, apart, most, own.map_or(MAMMAL, |own| own.lids().0), own.is_some().then_some((&beside as Beside, FAR[0])))
     }
 
     /// The upper lid's bone, of the left or the right eye.
@@ -439,7 +440,7 @@ impl Plan {
         }
         if self.drags() {
             for k in 0..2 {
-                third::grow(body, self.eyes[k], axes[k], self.eye_radius, (socket + 2 + k) as u8);
+                third::grow(body, (self.eyes[k], self.eye_radius, third::OVER), axes[k], (socket + 2 + k) as u8);
             }
         }
     }
@@ -456,7 +457,7 @@ impl Plan {
             let of = self.first_lid_of(i);
             let slit = (self.bones[of].tail - self.bones[of].head).length() / self.eye_radius;
             let own = Own::of(self).map(Own::lids);
-            let sight = Sight { axes, radius: self.eye_radius, slit, parts: own.map_or(MAMMAL, |own| own.0), thick: own.map(|own| own.1), inner: true };
+            let sight = Sight { axes, radius: self.eye_radius, slit, parts: own.map_or(MAMMAL, |own| own.0), thick: own.map(|own| own.1), inner: true, carried: 0.0 };
             for (k, (by, to)) in [first + i, of, of + 1, of + 2].into_iter().zip(sight.moves(side, glance, wide, level)) {
                 pose[k] = (turn * by, place(k) + turn * to);
             }

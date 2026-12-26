@@ -27,7 +27,20 @@
 //!   between two blinks ("The Various Ways in Which Birds Blink" 2023, which films
 //!   crocodilians too, 10.3390/ani13233656; Young and others 2022, 10.1111/joa.13752).
 //!
-//! Guessed: that a crocodile blinks every five minutes, and how fast; that elephants and hippos blink like horses, a mandrill like a drill; that apes
+//! - Fur seals asleep in the water keep one eye shut; the other opens 8.2 times a minute for
+//!   1.9 s each (Kendall-Bar and others 2019). On land they shut both tightly, and so do true
+//!   seals everywhere (Lyamin and Siegel 2021, PMC8665646).
+//! - Dolphins and belugas asleep shut one eye, and both for less than 2 % of the time (Lyamin
+//!   and others 2004, PMC8767446).
+//! - The eyes of dolphins often look each its own way, and the lids and all that is round the
+//!   ball go with it (Meshida and others 2022, 10.1111/joa.13628, who do not say how far).
+//! - A manatee blinks with its third lid; the other two only draw together ("Description of
+//!   Uniquely Devised Extrinsic Ocular Musculature in the Florida Manatee").
+//!
+//! - Sea turtles have strong lids and a well developed third one (10.1186/s13028-020-00551-1).
+//!
+//! Guessed: how often and how fast all animals of the sea blink, of which we found no count;
+//! that a crocodile blinks every five minutes, and how fast; that elephants and hippos blink like horses, a mandrill like a drill; that apes
 //! and monkeys shut the eye in a third of the time and always all the way; that all wild dogs, bears and raccoons blink like dogs, all hoofed animals like
 //! horses, and small prey as seldom as cats; how fast dogs blink; how often and how far they
 //! all look about; how long a brow stays up and how far it goes.
@@ -49,20 +62,22 @@ struct Blinks {
     springs: f32,
     /// How many of them go with a look elsewhere.
     looks: f32,
+    /// Whether each eye looks where it likes.
+    each: bool,
     /// Of those with a third lid: how many it does alone, and how many without it.
     third: Option<[f32; 2]>,
 }
 
-const HORSE: Blinks = Blinks { often: 18.9, kinds: [0.297, 0.335, 0.308], alone: 0.226, takes: [0.162, 0.316], springs: 0.0, looks: 0.0, third: None };
-const DOG: Blinks = Blinks { often: 22.0, kinds: [0.44, 0.44, 0.12], alone: 0.0, takes: [0.08, 0.20], springs: 0.2, looks: 0.0, third: None };
-const CAT: Blinks = Blinks { often: 0.35, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [0.018, 0.33], springs: 0.45, looks: 0.0, third: None };
+const HORSE: Blinks = Blinks { often: 18.9, kinds: [0.297, 0.335, 0.308], alone: 0.226, takes: [0.162, 0.316], springs: 0.0, looks: 0.0, each: false, third: None };
+const DOG: Blinks = Blinks { often: 22.0, kinds: [0.44, 0.44, 0.12], alone: 0.0, takes: [0.08, 0.20], springs: 0.2, looks: 0.0, each: false, third: None };
+const CAT: Blinks = Blinks { often: 0.35, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [0.018, 0.33], springs: 0.45, looks: 0.0, each: false, third: None };
 
-const CROC: Blinks = Blinks { often: 0.2, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [0.15, 0.40], springs: 0.0, looks: 0.0, third: Some([0.6, 0.2]) };
+const CROC: Blinks = Blinks { often: 0.2, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [0.15, 0.40], springs: 0.0, looks: 0.0, each: false, third: Some([0.6, 0.2]) };
 
 /// An ape or a monkey: how often a minute, for how long, and how many with a look elsewhere.
 const fn ape(often: f32, long: f32, looks: f32) -> Blinks {
     // Whole ones, the last of the way up slow.
-    Blinks { often, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [long / 3.0, long / 2.25], springs: 0.0, looks, third: None }
+    Blinks { often, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [long / 3.0, long / 2.25], springs: 0.0, looks, each: false, third: None }
 }
 
 const APES: [(&str, Blinks); 7] = [
@@ -75,15 +90,23 @@ const APES: [(&str, Blinks); 7] = [
     ("capuchin", ape(8.5, 0.315, 0.512)),
 ];
 
+const SEAL: Blinks = Blinks { often: 3.0, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [0.10, 0.22], springs: 0.0, looks: 0.0, each: false, third: None };
+/// Only its third lid blinks.
+const MANATEE: Blinks = Blinks { often: 3.0, takes: [0.20, 0.35], third: Some([1.0, 0.0]), ..SEAL };
+const WHALE: Blinks = Blinks { often: 2.0, takes: [0.20, 0.35], each: true, ..SEAL };
+const TURTLE: Blinks = Blinks { often: 1.0, takes: [0.20, 0.45], third: Some([0.6, 0.0]), ..SEAL };
+/// The open eye of a fur seal asleep in the water: so often a minute, for so many seconds.
+const PEEPS: [f32; 2] = [8.2, 1.9];
+
 /// Seconds a brow takes up, stays and takes down.
 const BROW: [f32; 3] = [0.18, 0.55, 0.40];
 
 /// What it does with its eyes.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Eyes {
-    /// Seconds until the next blink, the next look and the next brow, each with how many
-    /// there were.
-    until: [(f32, u32); 3],
+    /// Until the next blink, look, brow and peep of one half asleep, in how many come a
+    /// minute, each with how many there were.
+    until: [(f32, u32); 4],
     /// Seconds into a blink, 0 for none, and how far it shuts the left and the right eye.
     blink: f32,
     how: [f32; 2],
@@ -92,6 +115,9 @@ pub(super) struct Eyes {
     /// Where it looks, in radians from straight ahead: to its left and up; and where to.
     looks: Vec2,
     aim: Vec2,
+    /// And the right eye off from that, in those whose eyes go their own way.
+    apart: Vec2,
+    strays: Vec2,
     /// Seconds with a brow lifted, 0 for none, and how high.
     brow: f32,
     high: f32,
@@ -107,11 +133,13 @@ pub struct Glance {
     pub shut: [f32; 2],
     /// Where it looks, in radians from straight ahead: to its left and up.
     pub looks: Vec2,
+    /// How far off from that the right eye looks, in animals whose eyes go each their own way.
+    pub apart: Vec2,
     /// How far the inner brow is up, 0 to 1.
     pub brow: f32,
     /// How far the upper lids are drawn back in fright, 0 to 1.
     pub wide: f32,
-    /// How far a third lid is over the eyes, 0 to 1, in crocodiles and alligators.
+    /// How far a third lid is over the eyes, 0 to 1, in crocodiles, alligators, turtles and manatees.
     pub third: f32,
 }
 
@@ -207,12 +235,16 @@ impl Eyes {
         if let Some(n) = self.comes(seed, 1, dt, 24.0) {
             // Back to the middle every other time.
             let far = if n % 2 == 0 { 0.0 } else { 1.0 };
-            self.aim = far * vec2(0.24 * (2.0 * throw(seed, 20, n) - 1.0), 0.14 * (2.0 * throw(seed, 21, n) - 1.0));
+            let there = |what: u32| vec2(0.24 * (2.0 * throw(seed, what, n) - 1.0), 0.14 * (2.0 * throw(seed, what + 1, n) - 1.0));
+            self.aim = far * there(20);
+            self.strays = if blinks.each { there(22) } else { Vec2::ZERO };
         }
         // The eyes are round a bend before the head is.
         let ahead = if mood.still || sleeps { Vec2::ZERO } else { self.aim + vec2((0.12 * mood.bend).clamp(-0.20, 0.20), 0.0) };
         // At 200 degrees a second, as such small looks go.
         self.looks += (ahead - self.looks).clamp_length_max(3.5 * dt);
+        let apart = if sleeps { Vec2::ZERO } else { self.strays };
+        self.apart += (apart - self.apart).clamp_length_max(3.5 * dt);
         let (often, most) = mood.brows;
         if self.brow > 0.0 {
             self.brow += dt;
@@ -228,8 +260,8 @@ impl Eyes {
         self.wide = toward(self.wide, mood.alarm, 6.0, dt);
     }
 
-    /// How they stand now; `sleeps` is how far sleep has shut them.
-    fn glance(&self, b: &Blinks, sleeps: f32) -> Glance {
+    /// How they stand now; `sleeps` is how far sleep has shut the left and the right one.
+    fn glance(&self, b: &Blinks, sleeps: [f32; 2]) -> Glance {
         if let Some(so) = self.held {
             return so;
         }
@@ -246,8 +278,16 @@ impl Eyes {
         };
         let [up, stays, down] = BROW;
         let brow = if self.brow <= 0.0 { 0.0 } else { self.high * smooth(0.0, up, self.brow) * smooth(up + stays + down, up + stays, self.brow) };
-        let awake = 1.0 - sleeps.min(1.0);
-        Glance { shut: self.how.map(|far| sleeps.max(far * blink)), looks: self.looks * awake, brow, wide: self.wide * awake, third: if b.third.is_some() { sleeps.clamp(self.drawn * blink, 1.0) } else { 0.0 } }
+        let least = sleeps[0].min(sleeps[1]);
+        let awake = 1.0 - least.min(1.0);
+        Glance {
+            shut: [0, 1].map(|k| sleeps[k].max(self.how[k] * blink)),
+            looks: self.looks * awake,
+            apart: self.apart * awake,
+            brow,
+            wide: self.wide * awake,
+            third: if b.third.is_some() { least.clamp(self.drawn * blink, 1.0) } else { 0.0 },
+        }
     }
 }
 
@@ -258,21 +298,93 @@ pub struct Blinker {
     eyes: Eyes,
     blinks: Blinks,
     seed: u64,
-    shuts: f32,
+    shuts: [f32; 2],
+    /// Asleep with one eye open: how often a minute that one opens and for how long, if it
+    /// does not stay open.
+    peeps: Option<[f32; 2]>,
+    /// Seconds it still is open.
+    peep: f32,
+}
+
+/// Whether it sleeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sleep {
+    #[default]
+    Awake,
+    /// With both eyes shut.
+    Both,
+    /// Half of the brain at a time, as dolphins, whales, fur seals and sea lions do in the
+    /// water: one eye is shut, the right one or the left.
+    Half { right: bool },
 }
 
 impl Blinker {
+    fn new(blinks: Blinks, seed: u64) -> Self {
+        Self { eyes: Eyes::default(), blinks, seed, shuts: [0.0; 2], peeps: None, peep: 0.0 }
+    }
+
     /// For an ape or a monkey of that [name](crate::primate::Kind::name).
     #[must_use]
     pub fn ape(name: &str, seed: u64) -> Option<Self> {
-        let blinks = APES.iter().find(|a| a.0 == name)?.1;
-        Some(Self { eyes: Eyes::default(), blinks, seed, shuts: 0.0 })
+        Some(Self::new(APES.iter().find(|a| a.0 == name)?.1, seed))
+    }
+
+    /// For any seal.
+    #[must_use]
+    pub fn seal(seed: u64) -> Self {
+        Self::new(SEAL, seed)
+    }
+
+    /// For a sea lion.
+    #[must_use]
+    pub fn sea_lion(seed: u64) -> Self {
+        Self { peeps: Some(PEEPS), ..Self::new(SEAL, seed) }
+    }
+
+    /// For a sea otter.
+    #[must_use]
+    pub fn otter(seed: u64) -> Self {
+        Self::new(SEAL, seed)
+    }
+
+    #[must_use]
+    pub fn manatee(seed: u64) -> Self {
+        Self::new(MANATEE, seed)
+    }
+
+    /// For a dolphin, an orca or a whale.
+    #[must_use]
+    pub fn whale(seed: u64) -> Self {
+        Self::new(WHALE, seed)
+    }
+
+    #[must_use]
+    pub fn turtle(seed: u64) -> Self {
+        Self::new(TURTLE, seed)
     }
 
     /// `alarm` 0 to 1 is how frightened it is.
-    pub fn step(&mut self, dt: f32, alarm: f32, asleep: bool) {
-        self.shuts = toward(self.shuts, if asleep { 1.08 } else { 0.0 }, 2.0, dt);
-        let mood = Mood { blinks: self.blinks, brows: (0.0, 0.0), seed: self.seed, sleeps: self.shuts > 0.5, alarm: alarm.clamp(0.0, 1.0), bend: 0.0, still: false };
+    pub fn step(&mut self, dt: f32, alarm: f32, sleep: Sleep) {
+        self.peep = (self.peep - dt).max(0.0);
+        let shut = match sleep {
+            Sleep::Awake => [false; 2],
+            Sleep::Both => [true; 2],
+            Sleep::Half { right } => {
+                if let Some([often, lasts]) = self.peeps
+                    && self.peep <= 0.0
+                    && self.eyes.comes(self.seed, 3, dt, often / (1.0 - often * lasts / 60.0)).is_some()
+                {
+                    self.peep = lasts;
+                }
+                let other = self.peeps.is_some() && self.peep <= 0.0;
+                if right { [other, true] } else { [true, other] }
+            }
+        };
+        for (now, shut) in self.shuts.iter_mut().zip(shut) {
+            *now = toward(*now, if shut { 1.08 } else { 0.0 }, if sleep == Sleep::Both { 2.0 } else { 6.0 }, dt);
+        }
+        let asleep = sleep != Sleep::Awake && self.shuts[0].max(self.shuts[1]) > 0.5;
+        let mood = Mood { blinks: self.blinks, brows: (0.0, 0.0), seed: self.seed, sleeps: asleep, alarm: alarm.clamp(0.0, 1.0), bend: 0.0, still: false };
         self.eyes.step(dt, &mood);
     }
 
@@ -328,6 +440,6 @@ impl Walker {
 
     /// How its eyes stand now.
     pub fn glance(&self) -> Glance {
-        self.eyes.glance(&self.blinks(), self.shuts())
+        self.eyes.glance(&self.blinks(), [self.shuts(); 2])
     }
 }

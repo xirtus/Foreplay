@@ -8,6 +8,7 @@ use crate::coat::smooth;
 use crate::flesh::Body;
 use crate::garibaldi::{along, noise};
 use crate::lids::Orbit;
+use crate::sight::{CARRIED, Lids};
 use crate::swim::{Stroke, Swimmer, spine_held, water};
 use crate::wing::{Clay, Held, Seam};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -706,6 +707,34 @@ impl Rorqual {
         all
     }
 
+    /// One of its eyes with what is round it.
+    fn orbit(&self, at: Vec3, side: f32, calf: bool) -> Orbit {
+        let put = |p: Vec3| self.set(p, calf);
+        let gaze = vec3(-0.12, 0.0, side).normalize() * self.ball;
+        let far = |d: Vec3| put(at + d) - put(at);
+                Orbit {
+            who: AnimalEye::BlueWhale,
+            bone: 0,
+            at: put(at),
+            gaze: far(gaze),
+            nose: far(Vec3::NEG_X),
+            clear: 0.74,
+            open: vec2(0.92, 0.70),
+            oval: false,
+            reach: 1.00,
+            dark: 0.30,
+            edge: Vec3::splat(0.012),
+        }
+    }
+
+    /// The same with eyes that look about and shut.
+    #[must_use]
+    pub fn grow_seeing(&self, calf: bool) -> (Body, Lids) {
+        let mut body = self.grow(calf);
+        let lids = self.orbit(self.eyes()[0], 1.0, calf).moves(&mut body, CARRIED, false);
+        (body, lids)
+    }
+
     /// The body of a cow or her calf for a game, in metres.
     #[must_use]
     pub fn grow(&self, calf: bool) -> Body {
@@ -784,22 +813,7 @@ impl Rorqual {
             }
         }
         for (at, side) in self.eyes().into_iter().zip([1.0f32, -1.0]) {
-            let gaze = vec3(-0.12, 0.0, side).normalize() * self.ball;
-            let far = |d: Vec3| put(at + d) - put(at);
-            Orbit {
-                who: AnimalEye::BlueWhale,
-                bone: 0,
-                at: put(at),
-                gaze: far(gaze),
-                nose: far(Vec3::NEG_X),
-                clear: 0.74,
-                open: vec2(0.92, 0.70),
-                oval: false,
-                reach: 1.00,
-                dark: 0.30,
-                edge: Vec3::splat(0.012),
-            }
-            .fit(&mut c);
+            self.orbit(at, side, calf).fit(&mut c);
         }
         c.done(&self.bones(calf))
     }
