@@ -53,6 +53,10 @@ const TAIL: f32 = 0.20;
 const PRESSED: f32 = 0.006;
 /// What would look through is drawn this far below, metres.
 const TUCKED: f32 = 0.008;
+/// How often whole drawn triangles are looked at after their corners.
+const BETWEEN: usize = 3;
+/// Cloth that faces further away than this is another side of the body.
+const AWAY: f32 = 0.0;
 /// How far they are pushed there in one picture, metres. All at once makes the cloth tremble.
 const PRESS: f32 = 0.01;
 /// The share of its own movement that cloth loses to what it lies on. Without it a fold between
@@ -408,11 +412,13 @@ impl Ready {
     }
 
     /// Lays drawn points of garment `which` under the garments over it where they look through: a
-    /// pocket is thicker than cloth, and between knots a fold may be higher than at them.
-    pub fn tuck(&self, which: usize, at: &mut [Vec3]) {
+    /// pocket is thicker than cloth, and between knots a fold may be higher than at them. Says of each of its triangles, part
+    /// by part, whether to leave it out: it is covered, or stuck in a fold.
+    pub fn tuck(&self, which: usize, at: &mut [Vec3], normals: &[Vec3]) -> Vec<bool> {
         let c = &self.cloths[which];
+        let mut gone = vec![false; c.parts.iter().map(|p| p.tris.len()).sum()];
         if which + 1 == self.cloths.len() {
-            return;
+            return gone;
         }
         // What lies well under other cloth is not drawn at all.
         let mut drawn = vec![false; at.len()];
@@ -435,48 +441,105 @@ impl Ready {
                     near[*k as usize] = u32::MAX;
                 }
             }
-            let faces: Vec<Vec3> = over.net.tris.iter().map(|t| {
-                let q = t.map(|i| over.at[i as usize]);
-                (q[1] - q[0]).cross(q[2] - q[0]).normalize_or_zero()
+            // The cloth as it is drawn: in a sharp fold that is not quite where its knots are.
+            let (shown, tris) = (over.mesh().0, &over.parts[0].tris);
+            let knot = |i: u32| over.holds[i as usize].0[0] as usize;
+            let mut fan = vec![Vec::new(); over.at.len()];
+            for (n, t) in (0..).zip(tris) {
+                for i in t {
+                    let of = &mut fan[knot(*i)];
+                    if of.last() != Some(&n) {
+                        of.push(n);
+                    }
+                }
+            }
+            // Which way each triangle faces, its middle, how far its corners are from there, and
+            // whether it is clear of the hem.
+            let faces: Vec<(Vec3, Vec3, f32, bool)> = tris.iter().map(|t| {
+                let q = t.map(|i| shown[i as usize]);
+                let mid = (q[0] + q[1] + q[2]) / 3.0;
+                let wide = q.iter().map(|p| p.distance_squared(mid)).fold(0.0, f32::max).sqrt();
+                ((q[1] - q[0]).cross(q[2] - q[0]).normalize_or_zero(), mid, wide, t.iter().all(|i| over.hem[knot(*i)] > 0.02))
             }).collect();
             let mut outs = vec![Vec3::ZERO; over.at.len()];
             lap.own.iter().for_each(|j| outs[*j as usize] = over.net.out(&over.at, *j));
-            let turned: Vec<Vec3> = near.iter().enumerate().map(|(k, j)| if *j == u32::MAX { Vec3::ZERO } else { c.net.out(&c.at, k as u32) }).collect();
             let mut round = vec![Vec::new(); over.at.len()];
             for j in near.iter().filter(|j| **j != u32::MAX) {
                 let of = &mut round[*j as usize];
                 if of.is_empty() {
-                    of.extend(over.net.near.of(*j).iter().chain([j]).flat_map(|n| over.net.fan.of(*n)).copied());
+                    of.extend(over.net.near.of(*j).iter().flat_map(|n| &fan[*n as usize]).copied());
                     of.sort_unstable();
                     of.dedup();
+                    // The likeliest first: the others are then soon seen to be too far.
+                    of.retain(|t| !fan[*j as usize].contains(t));
+                    of.splice(0..0, fan[*j as usize].iter().copied());
                 }
             }
-            for ((p, (k, _)), _) in at.iter_mut().zip(&c.holds).zip(&drawn).filter(|x| *x.1) {
-                let j = near[k[0] as usize];
+            // How far to push `p`, a place on the cloth by point `i`, under the cloth over it; none where it may look out.
+            let push = |p: Vec3, i: usize| {
+                let j = near[c.holds[i].0[0] as usize];
                 if j == u32::MAX {
-                    continue;
+                    return None;
                 }
-                if (*p - over.at[j as usize]).dot(outs[j as usize]) < -0.02 {
-                    continue;
-                }
-                let mut best = (0.07f32.powi(2), Vec3::ZERO);
+                let deep = (p - over.at[j as usize]).dot(outs[j as usize]) < -0.02;
+                let (mut best, mut far, mut steep) = ((0.07f32.powi(2), None), 0.07, 0.0);
                 for t in &round[j as usize] {
-                    let out = faces[*t as usize];
-                    let t = over.net.tris[*t as usize];
-                    let high = (*p - over.at[t[0] as usize]).dot(out);
-                    if high * high >= best.0 || out.dot(turned[k[0] as usize]) < 0.0 {
+                    let (out, mid, wide, clear) = faces[*t as usize];
+                    let high = (p - mid).dot(out);
+                    if p.distance_squared(mid) >= (wide + far) * (wide + far) || high * high >= best.0 || out.dot(normals[i]) < AWAY {
                         continue;
                     }
-                    let beside = within(*p - out * high, t.map(|i| over.at[i as usize])).1;
-                    if high * high + beside < best.0 {
+                    let beside = within(p - out * high, tris[*t as usize].map(|i| shown[i as usize])).1;
+                    // Two that meet in a crease are as near as each other there: the one that faces the point
+                    // more squarely knows on which side of the cloth it is.
+                    let off = high * high + beside;
+                    if off < best.0 - 1e-7 || (off < best.0 + 1e-7 && high.abs() > steep) {
+                        steep = high.abs();
                         // Beyond the hem it may look out.
-                        let covered = beside < 0.003 * 0.003 || (beside < 0.03 * 0.03 && t.iter().all(|i| over.hem[*i as usize] > 0.02));
-                        best = (high * high + beside, if covered && high > -TUCKED { out * (high + TUCKED) } else { Vec3::ZERO });
+                        let covered = beside < 0.003 * 0.003 || (clear && beside < 0.03 * 0.03);
+                        best = (off, covered.then(|| out * (high + TUCKED).max(0.0)));
+                        far = best.0.sqrt();
                     }
                 }
-                *p -= best.1;
+                // Behind its knot already: it may stand out a little, but no more than that.
+                if deep { best.1.filter(|m: &Vec3| m.length() < TUCKED + 0.005).or(Some(Vec3::ZERO)) } else { best.1 }
+            };
+            let (mut under, mut moved) = (vec![false; at.len()], vec![false; at.len()]);
+            for (i, p) in at.iter_mut().enumerate().filter(|x| drawn[x.0]) {
+                if let Some(by) = push(*p, i) {
+                    *p -= by;
+                    (under[i], moved[i]) = (true, by != Vec3::ZERO);
+                }
+            }
+            let mut all: Vec<(usize, [usize; 3])> = c.parts.iter().flat_map(|p| p.tris.iter().map(|t| t.map(|i| (p.from + i) as usize))).enumerate().collect();
+            // Where a pocket or a button is covered it need not be drawn: what it is sewn on is there too.
+            let own = c.parts[0].tris.len();
+            all.iter().filter(|(n, t)| *n >= own && t.iter().any(|i| under[*i])).for_each(|(n, _)| gone[*n] = true);
+            all.retain(|(n, t)| *n < own && t.iter().all(|i| under[*i]));
+            // The corners are under it, but where the cloth over it folds inwards the middle may not be.
+            for round in 1..=BETWEEN {
+                let mut by = vec![Vec3::ZERO; at.len()];
+                for (n, t) in all.iter().filter(|(_, t)| t.iter().any(|i| moved[*i])) {
+                    let [a, b, d] = t.map(|i| at[i]);
+                    for (p, k) in [(a, 0), (b, 1), (d, 2), ((a + b + d) / 3.0, 0), ((a + b) / 2.0, 0), ((b + d) / 2.0, 1), ((d + a) / 2.0, 2)] {
+                        let Some(m) = push(p, t[k]).filter(|m| m.length_squared() > TUCKED * TUCKED) else { continue };
+                        // Between two walls of a fold, out of one is into the other.
+                        if round == BETWEEN {
+                            gone[*n] = true;
+                            break;
+                        }
+                        for i in t {
+                            if m.length_squared() > by[*i].length_squared() {
+                                by[*i] = m;
+                            }
+                        }
+                    }
+                }
+                at.iter_mut().zip(&by).for_each(|(p, m)| *p -= *m);
+                moved = by.iter().map(|m| *m != Vec3::ZERO).collect();
             }
         }
+        gone
     }
 
     /// How far each of these points of the skin has come out of the clothes over it, metres;
