@@ -26,8 +26,9 @@ const HALVINGS: i32 = 8;
 const SHORTER: f32 = 0.7;
 /// Cells of this many pixels at most: a vertex moves by less than its cell is wide.
 const PIXELS: f32 = 0.6;
-/// What is thrown away in parts by its place in a texture cannot share vertices.
-const WHOLE: [u32; 4] = [mat::FOLIAGE, 24, mat::CLAY_TILE, mat::COAT];
+/// What is thrown away in parts by its place in a texture cannot share vertices, and leaves
+/// narrower than a cell would vanish: a palm got visibly thinner. Hair is no wider.
+const WHOLE: [u32; 6] = [mat::FOLIAGE, 24, mat::CLAY_TILE, mat::COAT, mat::LEAF, mat::HAIR];
 
 /// One list: for cells `cell` wide, in the mesh's own units.
 struct Made {
@@ -298,9 +299,11 @@ mod tests {
 
     #[test]
     fn leaves_stay_whole() {
-        let mut m = ball(60);
-        m.vertices.iter_mut().for_each(|v| v.mat = mat::FOLIAGE);
-        assert!(lists(&m, 1.0).is_empty());
+        for kind in [mat::FOLIAGE, mat::LEAF, mat::HAIR] {
+            let mut m = ball(60);
+            m.vertices.iter_mut().for_each(|v| v.mat = kind);
+            assert!(lists(&m, 1.0).is_empty());
+        }
     }
 
     #[test]
