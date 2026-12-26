@@ -12,7 +12,7 @@ forest="SEED=11 SIZE=1400 OPEN=6.5"
 case $shot in
     backflip) set -- forest 8.9 116 $forest JUMPS=1 AS=1 LIGHT=0.6 SUN=-50 HIGH=1.3 FILM=-90,10,0.45,0.6 ;;
     storm) set -- forest 3.4 96 $forest CREW=3 FALLING=1.3 LIGHT=0.62 FILM=25,10,0.34,0.9 ;;
-    elk) set -- forest 1.6 96 $forest CREW=3 HERD=40,6,0,3 LIGHT=0.55 FILM=-20,12,0.23,1.0 ;;
+    elk) set -- forest 2.3 100 $forest CREW=3 HERD=40,6,0,3 LIGHT=0.85 FILM=-20,12,0.23,1.0 ;;
     carve) set -- carve 4.4 84 AS=1 LIGHT=0.55 FILM=20,14,0.42,0.6 ;;
     moguls) set -- moguls 2.0 96 CREW=3 LIGHT=0.5 FILM=20,13,0.36,0.8 ;;
     rollers) set -- rollers 0.9 84 CREW=4 AS=0 LIGHT=0.55 FILM=20,14,0.30,0.7 ;;

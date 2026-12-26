@@ -1434,8 +1434,32 @@ fn boulder(k: u64, high: f32) -> Scene {
     s
 }
 
-/// Every crumb and lump has its own corners; what is finer is a cloud.
-fn flying(s: &mut Set, run: &Run, near: Vec3) {
+/// A ball of eight triangles, or of four times as many for each step: ways out from its middle, and the triangles.
+fn ball(steps: usize) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+    let mut at = vec![Vec3::X, Vec3::Y, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y, Vec3::NEG_Z];
+    let mut tris: Vec<[u32; 3]> = vec![[0, 1, 2], [2, 1, 3], [3, 1, 5], [5, 1, 0], [2, 4, 0], [3, 4, 2], [5, 4, 3], [0, 4, 5]];
+    for _ in 0..steps {
+        let mut mids = std::collections::HashMap::new();
+        let mut mid = |a: u32, b: u32| {
+            *mids.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                at.push((at[a as usize] + at[b as usize]).normalize());
+                at.len() as u32 - 1
+            })
+        };
+        tris = tris
+            .iter()
+            .flat_map(|&[a, b, c]| {
+                let (ab, bc, ca) = (mid(a, b), mid(b, c), mid(c, a));
+                [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]
+            })
+            .collect();
+    }
+    (at, tris)
+}
+
+/// Every crumb and lump has a shape of its own, as fine as `eye` can see it; what is finer is a cloud.
+fn flying(s: &mut Set, run: &Run, near: Vec3, eye: Vec3) {
+    let balls: Vec<_> = (0..5).map(ball).collect();
     const CELL: f32 = 0.055;
     let n = [130, 90, 170];
     // Over the snow, also when they are deep in it.
@@ -1454,15 +1478,21 @@ fn flying(s: &mut Set, run: &Run, near: Vec3) {
             let off = if j == 0 { Vec3::ZERO } else { (v(noise(v(e, 0.3, 0.0) * 1.7), noise(v(0.7, e, 0.0) * 1.7), noise(v(0.0, 0.1, e) * 1.7)) - 0.5) * 0.22 };
             let turn = Quat::from_rotation_y(e * 2.4) * Quat::from_rotation_x(e * 1.3);
             let b = at.len() as u32;
-            for (k, way) in [Vec3::X, Vec3::Y, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y, Vec3::NEG_Z].into_iter().enumerate() {
-                let r = 0.5 * q.size * (0.7 + 0.6 * noise(v(e * 1.7, k as f32 * 3.1, 0.0)));
-                at.push(q.at + off + turn * way * r);
-                n.push(turn * way);
+            // Snow that broke off snow: knobs on knobs, never a cube. A picture's point is about a thousandth.
+            let points = q.size / (q.at + off).distance(eye).max(0.05) / 0.001;
+            let (ways, corners) = &balls[if points < 2.5 { 0 } else { ((points / 2.5).log2() * 0.9 + 1.0) as usize }.min(4)];
+            let seed = v(e * 1.7, e * 0.37, e * 0.91);
+            let lump = |way: Vec3| way * (0.5 * q.size * (0.42 + 0.62 * noise(way * 1.3 + seed) + 0.36 * noise(way * 3.1 + seed) + 0.16 * noise(way * 7.3 + seed)));
+            for way in ways {
+                let (x, z) = (way.any_orthonormal_vector(), way.cross(way.any_orthonormal_vector()));
+                let step = if ways.len() > 6 { 0.12 } else { 0.7 };
+                let p = lump(*way);
+                let up = (lump((*way + x * step).normalize()) - p).cross(lump((*way + z * step).normalize()) - p).normalize_or(*way);
+                at.push(q.at + off + turn * p);
+                n.push(turn * if up.dot(*way) < 0.0 { -up } else { up });
                 c.push(v(0.86, 0.90, 0.95));
             }
-            for t in [[0, 1, 2], [2, 1, 3], [3, 1, 5], [5, 1, 0], [2, 4, 0], [3, 4, 2], [5, 4, 3], [0, 4, 5]] {
-                tris.push([b + t[0], b + t[1], b + t[2]]);
-            }
+            tris.extend(corners.iter().map(|t| t.map(|k| b + k)));
         }
     }
     s.scene.haze = Some(haze);
@@ -1639,7 +1669,7 @@ fn picture(run: &Run, crew: &mut [Who], camera: &Camera, (w, h, rays): (usize, u
     snow(&mut s, run, if std::env::var("AT_HERD").is_ok() || std::env::var("OVER").is_ok() { camera.target } else { run.rider.skier.at });
     eprintln!("snow {:.1?}", clock.elapsed());
     walls(&mut s, run);
-    flying(&mut s, run, run.rider.skier.at);
+    flying(&mut s, run, run.rider.skier.at, camera.eye);
     if let Place::Slope(slope) = &run.slope {
         crag(&mut s, slope);
     }
