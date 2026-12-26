@@ -3,8 +3,8 @@
 
 use super::photo::Photo;
 use super::{
-    Coat, Eye, Film, Fin, Inside, Mouth, PERCH, Plan, ROWER, RUNNER, SOFT, Scales, Seat, Spot,
-    Teeth, flecks, grains, past, soft_noise,
+    Coat, Eye, Film, Fin, Inside, Mouth, PERCH, Plan, ROWER, RUNNER, SOFT, Scales, Seat, Skull,
+    Spot, Teeth, flecks, grains, past, soft_noise,
 };
 use crate::coat::smooth;
 use crate::garibaldi::noise;
@@ -74,8 +74,8 @@ pub static SHEEPHEAD: Plan = {
         ],
         full: 0.80,
         mouth: Mouth {
-            cleft: line![AT; [0.005, -0.012], [0.026, -0.022], [0.055, -0.034], [0.082, -0.044]],
-            gape: 0.13,
+            cleft: line![AT; [0.005, -0.012], [0.026, -0.024], [0.055, -0.040], [0.084, -0.054], [0.130, -0.066]],
+            gape: 0.03,
             lip: 0.0105,
             tip: 0.001,
             strap: &[],
@@ -89,7 +89,7 @@ pub static SHEEPHEAD: Plan = {
         eye: Eye {
             kind: AnimalEye::Sheephead,
             at: AT.at(0.184, 0.064),
-            open: 0.0170,
+            open: 0.0180,
             bulge: 0.22,
         },
         nostrils: &[[0.128, 0.052, 0.0022], [0.140, 0.058, 0.0020]],
@@ -203,7 +203,10 @@ pub static SHEEPHEAD: Plan = {
                 ..SOFT
             },
         ],
-        dress: super::BARE,
+        dress: super::Dress {
+            skull: Some(&SHEEPHEAD_SKULL),
+            ..super::BARE
+        },
         finlets: None,
         paint: sheephead,
         inside: Inside {
@@ -218,6 +221,14 @@ pub static SHEEPHEAD: Plan = {
         },
         stroke: Stroke { fast: 1.8, ..ROWER },
     }
+};
+
+static SHEEPHEAD_SKULL: Skull = Skull {
+    lips: [0.0135, 0.0125],
+    plate: &[],
+    ring: (1.3, vec3(0.03, 0.01, 0.016)),
+    spines: &[],
+    edges: [0.7, 0.15],
 };
 
 fn sheephead(s: &Spot) -> Coat {
@@ -255,6 +266,7 @@ fn sheephead(s: &Spot) -> Coat {
         hue(vec3(0.095, 0.034, 0.036)),
         0.6 * smooth(-0.1, 0.4, soft_noise(p * 11.0 + 5.0)) * smooth(0.10, 0.25, p.x),
     );
+    h.rough = 0.62;
     let (d, own) = grains(s.q * 210.0);
     h.colour *= 1.0 - 0.4 * smooth(0.36, 0.15, d) * smooth(0.4, 0.8, own);
     let lash = smooth(1.75, 1.10, s.eye / 0.0170) * (0.7 + 0.3 * fine);
@@ -337,14 +349,15 @@ pub static KELP_BASS: Plan = Plan {
     full: 0.84,
     mouth: Mouth {
         cleft: &[
-            [0.001, -0.001],
-            [0.030, -0.014],
-            [0.065, -0.030],
-            [0.100, -0.048],
+            [0.002, 0.003],
+            [0.030, -0.011],
+            [0.065, -0.026],
+            [0.100, -0.045],
+            [0.122, -0.062],
         ],
-        gape: 0.13,
+        gape: 0.04,
         lip: 0.0058,
-        tip: 0.001,
+        tip: -0.004,
         strap: &[
             [0.040, -0.008],
             [0.075, -0.024],
@@ -372,12 +385,12 @@ pub static KELP_BASS: Plan = Plan {
     ],
     crisp: 0.80,
     eye: Eye {
-        kind: AnimalEye::Rockfish,
+        kind: AnimalEye::Lingcod,
         at: vec2(0.131, 0.046),
-        open: 0.0235,
+        open: 0.0170,
         bulge: 0.16,
     },
-    nostrils: &[[0.074, 0.044, 0.0022], [0.084, 0.049, 0.0020]],
+    nostrils: &[[0.0854, 0.0395, 0.0032], [0.0934, 0.0450, 0.0028]],
     side: &[
         [0.290, 0.078],
         [0.420, 0.092],
@@ -494,7 +507,10 @@ pub static KELP_BASS: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: super::BARE,
+    dress: super::Dress {
+        skull: Some(&KELP_BASS_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint: kelp_bass,
     inside: Inside {
@@ -509,6 +525,20 @@ pub static KELP_BASS: Plan = Plan {
         fast: 2.4,
         ..ROWER
     },
+};
+
+static KELP_BASS_SKULL: Skull = Skull {
+    lips: [0.0120, 0.0140],
+    plate: &[
+        [0.010, 0.0100, 0.0085],
+        [0.036, 0.0010, 0.0095],
+        [0.070, -0.0120, 0.0115],
+        [0.108, -0.0310, 0.0128],
+        [0.140, -0.0500, 0.0165],
+    ],
+    ring: (1.48, vec3(0.2, 0.17, 0.07)),
+    spines: &[[0.33, -0.004, -0.15, 0.022, 0.006]],
+    edges: [0.9, 0.55],
 };
 
 fn bassy(u: f32, v: f32, ray: f32, gold: f32) -> Film {
@@ -577,6 +607,28 @@ fn kelp_bass(s: &Spot) -> Coat {
     let (d, own) = grains(s.q * 260.0);
     c.colour *=
         1.0 - 0.45 * smooth(0.36, 0.16, d) * smooth(0.35, 0.8, own) * smooth(0.2, 0.5, s.up);
+    // Pale fleshy lips, yellow at their edge.
+    let cleft = past(
+        &[
+            [0.0, 0.004],
+            [0.030, -0.011],
+            [0.065, -0.026],
+            [0.100, -0.045],
+            [0.122, -0.062],
+        ],
+        p,
+    );
+    let lips =
+        smooth(0.019, 0.013, cleft) * smooth(-0.024, -0.014, cleft) * smooth(0.158, 0.140, p.x);
+    let flesh = vec3(0.33, 0.285, 0.165) * (1.0 + 0.20 * soft_noise(p * 40.0));
+    let flesh = Coat {
+        silver: 0.0,
+        rough: 0.62,
+        ..hue(flesh)
+    };
+    c = c.over(flesh, 0.92 * lips);
+    let edge = smooth(0.010, 0.002, cleft.abs()) * smooth(0.120, 0.090, p.x);
+    c = c.over(hue(vec3(0.52, 0.36, 0.09)), 0.5 * edge);
     let hem = smooth(0.6, 0.98, s.edge) * trunk;
     c.colour *= 1.0 + 0.22 * (s.own - 0.5) - 0.30 * hem;
     c
@@ -642,14 +694,15 @@ pub static LINGCOD: Plan = Plan {
     full: 0.82,
     mouth: Mouth {
         cleft: &[
-            [0.001, -0.002],
-            [0.030, -0.014],
-            [0.070, -0.029],
-            [0.115, -0.045],
+            [0.004, 0.012],
+            [0.018, 0.001],
+            [0.042, -0.013],
+            [0.070, -0.031],
+            [0.118, -0.062],
         ],
-        gape: 0.17,
+        gape: 0.03,
         lip: 0.0060,
-        tip: 0.001,
+        tip: -0.007,
         strap: &[
             [0.045, -0.010],
             [0.085, -0.026],
@@ -678,10 +731,10 @@ pub static LINGCOD: Plan = Plan {
     eye: Eye {
         kind: AnimalEye::Lingcod,
         at: vec2(0.104, 0.043),
-        open: 0.0155,
+        open: 0.0135,
         bulge: 0.30,
     },
-    nostrils: &[[0.056, 0.036, 0.0018], [0.070, 0.042, 0.0015]],
+    nostrils: &[[0.0686, 0.0330, 0.0028], [0.0790, 0.0500, 0.0022]],
     side: &[
         [0.250, 0.052],
         [0.400, 0.044],
@@ -798,7 +851,10 @@ pub static LINGCOD: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: super::BARE,
+    dress: super::Dress {
+        skull: Some(&LINGCOD_SKULL),
+        ..super::BARE
+    },
     finlets: None,
     paint: lingcod,
     inside: Inside {
@@ -819,6 +875,20 @@ pub static LINGCOD: Plan = Plan {
         row: 0.4,
         ..ROWER
     },
+};
+
+static LINGCOD_SKULL: Skull = Skull {
+    lips: [0.0090, 0.0150],
+    plate: &[
+        [0.012, 0.012, 0.0040],
+        [0.036, 0.0005, 0.0052],
+        [0.064, -0.0140, 0.0070],
+        [0.092, -0.0320, 0.0098],
+        [0.122, -0.0530, 0.0130],
+    ],
+    ring: (1.42, vec3(0.13, 0.08, 0.045)),
+    spines: &[],
+    edges: [0.8, 0.45],
 };
 
 fn ling(u: f32, v: f32, ray: f32) -> Film {

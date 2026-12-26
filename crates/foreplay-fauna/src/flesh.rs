@@ -172,6 +172,11 @@ pub(crate) struct Net {
 }
 
 impl Net {
+    /// A net over numbers that were measured elsewhere.
+    pub(crate) fn of(size: [usize; 3], low: Vec3, cell: f32, value: Vec<f32>) -> Self {
+        Self { size, low, cell, value }
+    }
+
     fn index(&self, x: usize, y: usize, z: usize) -> usize {
         x + self.size[0] * (y + self.size[1] * z)
     }

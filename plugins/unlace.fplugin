@@ -1,0 +1,31 @@
+{
+  "id": "unlace",
+  "name": "Unlace: animals opened, eaten and gone to bones",
+  "category": "character",
+  "summary": "Opens any four-legged Fauna animal: torn skin that draws back, fat, muscle in its white sheets, the lining of chest and belly, ribs with gristle, organs and blood. The gut of a horse, a zebra (its size measured) or a deer falls out by its own weight. Bites are places on the animal; age takes it from fresh over wet rot to dry leather on clean bones, with a skull and teeth measured on a real one. Lions, a puma, a hyena or anything that feeds with Walker::feeds eats at it.",
+  "status": "experimental",
+  "crate": "foreplay-fauna",
+  "paths": [
+    "crates/foreplay-fauna/src/unlace"
+  ],
+  "entry": [
+    "Plan::unlaced",
+    "Plan::bare_bones",
+    "unlace::Opening",
+    "unlace::Bite",
+    "unlace::Carcass",
+    "unlace::Layer"
+  ],
+  "tags": [
+    "animals",
+    "anatomy",
+    "gore",
+    "decay",
+    "procedural"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/design/carcass.md"
+  ],
+  "notes": "A stage takes 20 to 60 seconds to make: prepare stages, do not make them in a frame. Pictures: cargo run --release -p foreplay-fauna --example carcass -- OUT.png meal-zebra 1500 24 1000."
+}
