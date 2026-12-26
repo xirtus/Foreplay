@@ -38,6 +38,8 @@ pub struct Grain {
     pub life: f32,
     pub life0: f32,
     pub kind: Kind,
+    /// its own number for as long as it exists, for the picture
+    pub seed: u32,
 }
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Sphere {
@@ -58,6 +60,7 @@ pub struct Debris {
     pub out_w: Vec<f32>,
     pub out_m: Vec<f32>,
     pub breaks: u32,
+    seeds: u32,
     /// (x, z, strength) where something fell into water
     pub plops: Vec<(f32, f32, f32)>,
 }
@@ -81,6 +84,7 @@ impl Debris {
             out_w: vec![],
             out_m: vec![],
             breaks: 0,
+            seeds: 0,
             plops: vec![],
         }
     }
@@ -126,7 +130,9 @@ impl Debris {
         if self.g.len() >= MAXG {
             return false;
         }
+        self.seeds = self.seeds.wrapping_add(1);
         self.g.push(Grain {
+            seed: self.seeds,
             x,
             v,
             r,
@@ -137,6 +143,14 @@ impl Debris {
             kind,
         });
         true
+    }
+    /// A piece of flowing sand that carries on as a loose grain, and looks the same as before.
+    pub fn carry_on(&mut self, p: &crate::mpm::Particle, r: f32) -> bool {
+        let ok = self.grain(p.x, p.v, r, p.kg, p.m.s, 6.0, Kind::Sand);
+        if let (true, Some(g)) = (ok, self.g.last_mut()) {
+            g.seed = crate::mpm::seed(p);
+        }
+        ok
     }
     /// Shatter `kg` of sand at x. Damp sand gives clods with a power-law size spread, dry sand
     /// only grains, soaked sand heavy dollops. Mass that found no slot is returned.

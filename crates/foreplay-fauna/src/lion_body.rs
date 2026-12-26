@@ -261,10 +261,12 @@ impl Bare {
 
     pub(crate) fn rows(&self, mm: f32) -> Vec<Row> {
         let [trunk, neck] = self.stout;
+        // The lynx's rows hold its legs too, and those are laid anew below.
+        let legs = self.trunk.iter().any(|r| matches!(r.0, On::Fore(_)));
         let mut rows: Vec<Row> = self
             .trunk
             .iter()
-            .filter(|r| matches!(r.0, Mid(on) | Side(on) if on != TAIL) || self.thick[0][0] > 1.0)
+            .filter(|r| matches!(r.0, Mid(on) | Side(on) if on != TAIL) || !legs)
             .map(|&(on, a, b, ra, rb, wide, soft)| {
                 let k = if matches!(on, Mid(NECK | NAPE)) || matches!(on, Mid(CHEST)) && a[1] > 700.0 && a[2] > 400.0 { neck } else { trunk };
                 (on, a, b, ra * k, rb * k, wide, soft)

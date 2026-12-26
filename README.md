@@ -43,6 +43,29 @@ Modern game engines force you into painful trade-offs: **Unreal Engine 5** takes
 
 ---
 
+## The whole stack
+
+These grow and move the world inside Foreplay. Each one also has a page of its own.
+
+| | What it makes | |
+| --- | --- | --- |
+| **[Foreplay](https://github.com/xirtus/Foreplay)** | The game engine where all of these meet | You are here |
+| **[Genny](https://github.com/xirtus/genny)** | People, from bones to skin | The people in your world |
+| **[Fauna](https://github.com/xirtus/fauna)** | Animals, from bones to fur and feathers | The animals around them |
+| **[Flora](https://github.com/xirtus/flora)** | Trees, plants and forests | Where both can hide |
+| **[Instinct](https://github.com/xirtus/instinct)** | How bodies move: walking, swimming, flying, faces | Moves people and animals |
+| **[Eris](https://github.com/xirtus/eris)** | What people and animals want, and what they decide to do | Makes a lion hunt |
+| **[Matsynth](https://github.com/xirtus/Matsynth)** | Materials grown from math, no photo textures | Bark, soil, rock |
+| **[Tessera](https://github.com/xirtus/Tessera)** | A million small things, each at the detail you can see | Moss, leaves, stones |
+| **[Iguazu](https://github.com/xirtus/iguazu)** | Particles that touch the world and stay where they land | Dust, spray, sparks |
+| **[Neptune](https://github.com/xirtus/neptune)** | Water: oceans, rivers and waterfalls | Something to swim in |
+| **[RockForge](https://github.com/xirtus/rockforge)** | Rocks that split, weather and crack | Something to climb |
+| **[Miss Daisy](https://github.com/xirtus/missdaisy)** | Cars, suspension and driving | Something to drive |
+
+Take one, or take Foreplay and have them all.
+
+---
+
 ## Visual Tour of the Interface
 
 ### 1. Zero-Export 120Hz Polyamour Live-Link (`poly://` & SexOS Zero-Copy SAS)
