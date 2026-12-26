@@ -67,8 +67,10 @@ impl Athlete {
     }
 
     /// The same with the fingers laid round a big ball at `ball`: how far its skin is from there under
-    /// each hand (left, right), and how far the palm is off it. Hands further off hang loose.
-    pub fn pose_round(&mut self, person: &Person, body: &Globals, fingers: [Fingers; 2], (ball, hands): (Vec3, [[f32; 2]; 2])) -> PoseSpec {
+    /// each hand (left, right), and how far the palm is off it. Hands further off hang loose, and
+    /// without a ball both do. `dt` seconds after the last time.
+    pub fn pose_round(&mut self, person: &Person, body: &Globals, fingers: [Fingers; 2], ball: Option<(Vec3, [[f32; 2]; 2])>, dt: f32) -> PoseSpec {
+        let (ball, hands) = ball.unwrap_or((Vec3::ZERO, [[1.0; 2]; 2]));
         self.body.follow(body);
         let mut spec = self.body.spec();
         for (k, side) in [Side::Left, Side::Right].into_iter().enumerate() {
@@ -82,7 +84,7 @@ impl Athlete {
             }
             // Fingers follow; they do not jump.
             let laid = self.laid[k].get_or_insert(bends);
-            *laid = std::array::from_fn(|i| laid[i] + 0.35 * (bends[i] - laid[i]));
+            *laid = std::array::from_fn(|i| laid[i] + (1.0 - (-26.0 * dt).exp()) * (bends[i] - laid[i]));
             bend_fingers(&mut spec, side, *laid);
         }
         spec
