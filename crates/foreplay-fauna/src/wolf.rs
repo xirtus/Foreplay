@@ -53,7 +53,7 @@ const FLESH: &[Row] = &[
 /// those of male wolves 235 mm long from the teeth to the back of the head,
 /// 135 mm across the cheekbones, 48 mm across the canines, 60 mm across the
 /// brows and with 39 mm between the first molar and the orbit (means of Arctic
-/// wolves, Government of Nunavut 2011), with flesh and lips laid on.
+/// wolves, Krizan 2005, Government of Nunavut), with flesh and lips laid on.
 #[rustfmt::skip]
 pub(crate) const SKULL: Skull = Skull {
     big: 0.00112,

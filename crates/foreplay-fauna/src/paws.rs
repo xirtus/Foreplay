@@ -578,7 +578,7 @@ impl Plan {
             AnimalEye::Raccoon => (30, 0.0020),
             AnimalEye::Hare => (36, 0.0008),
             AnimalEye::Squirrel => (36, 0.0012),
-            AnimalEye::Mouse => (44, 0.0010),
+            AnimalEye::Mouse => (54, 0.0007),
             AnimalEye::Bear => (12, 0.0030),
             AnimalEye::Lynx => (26, 0.001_1 / self.skin.size),
             _ if self.masked().is_some() => (44, 0.001_5 / self.skin.size),
@@ -598,7 +598,8 @@ impl Plan {
             } else {
                 1.0
             };
-            let from = root + vec3(0.0, row * 0.05, -col * 0.13) * long * wide;
+            let high = if self.sight == AnimalEye::Mouse { 0.065 } else { 0.05 };
+            let from = root + vec3(0.0, row * high, -col * 0.13) * long * wide;
             let from = vec3(0.0, from.y, from.z);
             let from = if self.masked().is_some() {
                 self.dot(s, (i / 2 % 4) as f32 - 1.0, (i / 8) as f32 / 4.0)

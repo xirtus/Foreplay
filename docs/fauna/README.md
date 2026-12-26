@@ -3,6 +3,8 @@
 Fauna is the animal side of Genny, in the crate [foreplay-fauna](../../crates/foreplay-fauna). Read the guide before you build or correct any animal.
 
 - [Fauna guide](guide/README.md): the research, the sources with their licences, and the manual in thirteen steps, each with a check to pass before the next. Its page [guide/index.html](guide/index.html), opened from a copy of the repository, has figures that turn and morph.
-- [Making the wolf](wolf/README.md): one animal from the first head to the twentieth, with what was wrong each time.
+- [Making the wolf](wolf/README.md): one animal from the first head to the twenty-first, with what was wrong each time.
+
+Our animals stand on free data from museums, universities and volunteers. [We thank them here](guide/README.md#made-possible-by-free-data), with links, citations and licences. When you use a new free source, add it to `THANKS` in `guide/source/build.py`.
 
 To change the guide, edit `guide/source/` and run `python3 docs/fauna/guide/source/build.py`. No photographs, scans or other people's models go into this folder unless their licence allows anyone to share them; the skulls shown are CC0.
