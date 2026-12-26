@@ -983,3 +983,128 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
         assert!(!a.holds() && a.standing() == [true; 4], "{name}: it lets go and stands");
     }
 }
+
+#[test]
+fn a_cat_drags_its_prey_away_and_tears_at_it() {
+    let (dt, g) = (0.004, 9.81f32);
+    for (cat, prey) in [
+        (Plan::puma(3).with_jaws(), Plan::deer(3)),
+        (Plan::lion(3).with_jaws(), Plan::zebra(3)),
+        (Plan::lynx(3).with_jaws(), Plan::hare(3, 0.0)),
+    ] {
+        let name = format!("{} and {}", cat.name, prey.name);
+        let h = cat.hip;
+        let mut b = Walker::new(&prey, Vec3::ZERO, 0.0);
+        assert!(b.struck(vec3(-1.0, 0.0, 0.0), 6.0), "{name}: it goes down");
+        b.fights(0.0);
+        for _ in 0..1000 {
+            b.step(dt, &Intent::STAND, |_| 0.0);
+        }
+        let up = b.upper().unwrap();
+        let ends = |w: &Walker, plan: &Plan| -> Vec<Vec3> {
+            plan.bones.iter().zip(&w.pose().joints).map(|(b, (turn, at))| *at + *turn * (b.tail - b.head)).collect()
+        };
+        for tears in [false, true] {
+            // Beside its back, or before its belly.
+            let at = b.on(if tears { Part::Belly } else { Part::Nape }, up);
+            let back = b.trunk_of().back.normalize();
+            let way = if tears { back } else { -back };
+            let mut a = Walker::new(&cat, at - way * 0.8 * h, way.x.atan2(way.z));
+            let mut last = [ends(&a, &cat), ends(&b, &prey)];
+            let mut speeds = [vec![Vec3::ZERO; cat.bones.len()], vec![Vec3::ZERO; prey.bones.len()]];
+            let from = b.at;
+            let (mut high, mut hard, mut gapes) = (0.0f32, 0.0f32, 0.0f32);
+            for i in 0..2000 {
+                let t = i as f32 * dt;
+                let nape = b.on(Part::Nape, up);
+                let drags = !tears && t > 1.6;
+                let mut want = Intent::STAND;
+                if tears {
+                    a.tears(at, Vec3::Y * 1.2 - way);
+                    let pull = a.pulls().map_or(0.0, |p| p.hard);
+                    if t > 2.0 && pull > 0.9 {
+                        a.gives();
+                        assert!(a.pulls().is_none(), "{name}: it still pulls at what came off");
+                    }
+                    (high, hard, gapes) = (if t > 1.0 { high.max(a.bite_at().y - at.y) } else { 0.0 }, hard.max(pull), gapes.max(a.gape()));
+                } else if drags {
+                    a.drags(nape);
+                    want = Intent::go(9.0);
+                } else {
+                    a.hold([b.on(Part::Neck, up), b.on(Part::Shoulder, up)], nape);
+                    a.beside(b.trunk_of());
+                }
+                a.step(dt, &want, |_| 0.0);
+                if drags {
+                    b.dragged(nape, a.bite_at(), a.trunk_of());
+                }
+                b.step(dt, &Intent::STAND, |_| 0.0);
+                if drags && t > 2.5 {
+                    let off = b.on(Part::Nape, up).distance(a.bite_at());
+                    assert!(off < 0.08 * h, "{name}: its teeth are {off} off at {t}, {} {}", b.on(Part::Nape, up), a.bite_at());
+                }
+                for (k, (w, plan)) in [(&a, &cat), (&b, &prey)].into_iter().enumerate() {
+                    let now = ends(w, plan);
+                    for (j, p) in now.iter().enumerate() {
+                        let soft = if j == bone::EAR_L || j == bone::EAR_R { 0.25 } else { 0.05 };
+                        assert!(p.y > -soft * plan.hip, "{name}: bone {j} of {k} is {} under the ground at {t}", -p.y);
+                        let v = (*p - last[k][j]) / dt;
+                        let dv = v.distance(speeds[k][j]) / (g * plan.hip).sqrt();
+                        let ear = j == bone::EAR_L || j == bone::EAR_R;
+                        assert!(t < 0.1 || ear || dv < 7.0, "{name}: bone {j} of {k} jumps by {dv} at {t}, tearing: {tears}");
+                        speeds[k][j] = v;
+                    }
+                    last[k] = now;
+                }
+            }
+            let far = b.at.distance(from);
+            println!("{name}: dragged {far:.2} m, hauls {high:.2} m up, {hard:.2} hard, jaws {gapes:.2}");
+            if tears {
+                assert!(high > 0.2 * h && hard > 0.9 && gapes > 0.4, "{name}: it hardly tears");
+            } else {
+                assert!(far > 4.0 * h, "{name}: it drags it only {far} m");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cat_with_jaws_looks_the_same_with_its_mouth_shut() {
+    let (plain, jaws) = (Plan::puma(3), Plan::puma(3).with_jaws());
+    assert!(plain.jaw().is_none() && jaws.jaw() == Some(plain.bones.len()));
+    assert!(Plan::deer(3).with_jaws().jaw().is_none(), "only cats have jaws yet");
+    let cell = 0.008;
+    let (one, two) = (plain.grow(cell), jaws.grow(cell));
+    let still = Walker::new(&jaws, Vec3::ZERO, 0.0).pose();
+    let (a, b) = (one.posed(&Walker::new(&plain, Vec3::ZERO, 0.0).pose()), two.posed(&still));
+    // The skin comes first, and none of it has moved.
+    let same = a.iter().zip(&b).take_while(|(a, b)| a.0.distance(b.0) < 1e-4).count();
+    assert!(same > a.len() / 2, "only {same} of {} are where they were", a.len());
+    // Its edges fit: what is on one side of the lips is on the other too.
+    assert!(two.vertices.iter().all(|v| (v.weights.iter().sum::<f32>() - 1.0).abs() < 1e-3));
+    let mut wide = Walker::new(&jaws, Vec3::ZERO, 0.0);
+    for _ in 0..200 {
+        wide.opens(0.9);
+        wide.step(0.005, &Intent::STAND, |_| 0.0);
+    }
+    assert!((wide.gape() - 0.9).abs() < 0.02);
+}
+
+/// An elk that is held for a minute tears about, but in one piece.
+#[test]
+fn one_that_is_held_for_long_stays_in_one_piece() {
+    let plan = Plan::elk(3);
+    let mut it = Walker::new(&plan, Vec3::ZERO, 0.0);
+    it.grabbed(vec3(-1.0, 0.0, 0.0), 0.5);
+    let head = |it: &Walker| it.pose().joints[bone::HEAD].1 - it.at;
+    let (mut last, mut fast) = (head(&it), 0.0f32);
+    for _ in 0..6000 {
+        it.fights(1.0);
+        it.step(0.01, &Intent::STAND, |_| 0.0);
+        let now = head(&it);
+        assert!(now.is_finite() && it.at.is_finite());
+        fast = fast.max(now.distance(last) / 0.01);
+        last = now;
+    }
+    assert!(fast > 1.0 && fast < 12.0, "its head goes {fast} m a second");
+}

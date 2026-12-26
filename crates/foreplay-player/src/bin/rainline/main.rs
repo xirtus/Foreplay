@@ -812,13 +812,13 @@ fn film_hunt(
             // The rush from the cat's side of its prey, which hides the cat otherwise.
             let back = h.0 - d.0;
             let yaw = [d.1, back.x.atan2(back.z), d.1, h.1][shot];
-            let far = far * [1.0, 1.2, 1.0, 1.0][shot];
+            let far = far * [1.0, 0.85, 1.0, 1.0][shot];
             View { eye: seen_best(wild, d.0, yaw, far), target: looks, fov: 40.0 }
         });
         shown.target = shown.target.lerp(looks, 0.12);
         // The camera comes along when they get away from it.
         let away = shown.target - shown.eye;
-        let much = away.with_y(0.0).length() - 1.5 * far;
+        let much = away.with_y(0.0).length() - 1.1 * far;
         if much > 0.0 {
             shown.eye += away.with_y(0.0).normalize_or_zero() * much;
             let low = road::ground_height(shown.eye.x, shown.eye.z) + 0.25 * far;

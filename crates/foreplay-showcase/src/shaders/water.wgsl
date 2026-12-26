@@ -1053,6 +1053,8 @@ fn fs_water(i: WOut) -> @location(0) vec4f {
     let ngu = select(ng, -ng, ng.y < 0.0);
     let from_below = dot(g.cam_pos.xyz - i.world, ngu) < 0.0 || g.cam_pos.y < i.world.y - 1.5;
     if (i.kind == 100u) {
+        // no sea in the passage under the beach
+        if (way_in(i.world)) { return vec4f(textureLoad(t_scene, vec2i(i.pos.xy), 0).rgb, 1.0); }
         return shade_sea(i, gx, gy, from_below);
     }
     if (!INLAND) { return vec4f(0.0); }
