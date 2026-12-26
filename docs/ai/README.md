@@ -81,7 +81,7 @@ controls) and every system it can still switch on. Our tools by name:
 Neptune (`neptune`, `neptune-water`), Oxide (`oxide-mst`), Sisko (`sisko`),
 Genny (`genny`), Persona (`persona`, `persona-cloth`), Flora (`flora`),
 RockForge (`rockforge`), TerrainForge (`terrain`), Iguazu (`iguazu`, formerly Continuum),
-Tessera (`tessera`), Matsynth (`matsynth`), Skate v2 (`skate`), Voyager
+Tessera (`tessera`), MapSynth (`matsynth`), Skate v2 (`skate`), Voyager
 (`first-person`, `voyager-weapons`).
 
 ## System lookup
@@ -103,7 +103,7 @@ Tessera (`tessera`), Matsynth (`matsynth`), Skate v2 (`skate`), Voyager
 | Terrain, erosion, rivers, roads. **Every new map starts from `MapConfig`** | `fpkit show terrain` | `foreplay-terrain` (`landform::MapConfig::new(MapPlace::Highland).grow()`, `TerrainGraph`, `HeightField`, `route_road_anisotropic`) |
 | Rocks, cliffs, caves | `fpkit show rockforge` | `RockRecipe` -> `foreplay_core::rock_forge::cook_rock_recipe`; `foreplay_terrain::rockforge` on terrain |
 | Trees, forests, ground cover | `fpkit show flora` | `foreplay-flora` (`Forest`, `FloraRenderer`) |
-| Natural materials (bark, rock, soil) | `fpkit show matsynth` | Matsynth presets fitted to CC0 scans, baked at any resolution |
+| Natural materials (bark, rock, soil) | `fpkit show matsynth` | MapSynth presets fitted to CC0 scans, baked at any resolution |
 | Fernbank or Rainline scenes and their variations | [FERNBANK_RAINLINE.md](FERNBANK_RAINLINE.md) | Reference executables and design records, not drop-in libraries |
 
 The new headless contract example is

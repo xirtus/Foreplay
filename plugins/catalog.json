@@ -441,7 +441,7 @@
     "id": "cloth-hang",
     "name": "Hanging cloth",
     "category": "buildings",
-    "summary": "Cloth pinned along a line falls, folds and settles on the ground: tent walls, curtains, blankets over a rail. Give a line, how much wider the cloth is than the line and how deep it hangs; get back the resting shape as a grid for handmade_kit::slab. The threads, seams, felt, pile and loose hairs that go on it are Matsynth's cloth and strand modules; the vernacular example (views tent_inside, tent_cloth, tent_felt) shows them together.",
+    "summary": "Cloth pinned along a line falls, folds and settles on the ground: tent walls, curtains, blankets over a rail. Give a line, how much wider the cloth is than the line and how deep it hangs; get back the resting shape as a grid for handmade_kit::slab. The threads, seams, felt, pile and loose hairs that go on it are MapSynth's cloth and strand modules; the vernacular example (views tent_inside, tent_cloth, tent_felt) shows them together.",
     "status": "experimental",
     "crate": "foreplay-polyamour",
     "paths": [
@@ -1345,7 +1345,7 @@
     "id": "foreplay-snow",
     "name": "Snow you can dig, pack, throw and build with",
     "category": "physics",
-    "summary": "Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body. A program can hand in finished people (play::folk::Cast): then Instinct moves the rivals of the snowball fight, and the walker seen from outside, through the same snow.",
+    "summary": "Houdini-look snow with one mass ledger: a heightfield ground, MLS-MPM flowing snow, broken lumps and grains, snowballs, rolled balls stacked into snowmen, and built walls in 3 cm voxels. First-person hands dig and pack; the walker wears a parka over a real human body. A program can hand in finished people (play::folk::Cast): then Instinct moves the rivals of the snowball fight, and the walker seen from outside, through the same snow. Melt water leaves the snow where it stood: Field::take_meltwater hands it to foreplay-soil's Soil::pour, and the shared ground (foreplay-ground) shows it to every renderer.",
     "status": "experimental",
     "crate": "foreplay-snow",
     "paths": [
@@ -1673,7 +1673,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "foreplay_soil::map::SoilMap writes it from a Soil. The contract with Matsynth: a material is evaluated from its footprint and this state. Tests: cargo test -p foreplay-ground."
+    "notes": "foreplay_soil::map::SoilMap writes it from a Soil. The contract with MapSynth: a material is evaluated from its footprint and this state. Tests: cargo test -p foreplay-ground."
   },
   {
     "id": "harness-mcp",
@@ -1734,7 +1734,7 @@
     "id": "homestead",
     "name": "Homestead (whole American houses and shops, inside and out)",
     "category": "world",
-    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces, or an 1890s main street shop (hardware, drugs, groceries, dry goods, books) with show windows, tin ceiling, stocked shelves, hand-lettered signs and a flat above; furnished rooms, turned stairs with a scroll handrail, kitchens, hand-laid brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
+    "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces, or an 1890s main street shop (hardware, drugs, groceries, dry goods, books) with show windows, tin ceiling, stocked shelves, hand-lettered signs and a flat above; furnished rooms, turned stairs with a scroll handrail, kitchens, hand-laid brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own MapSynth material, seed and owner.",
     "status": "experimental",
     "crate": "foreplay-homestead",
     "paths": [
@@ -1776,7 +1776,7 @@
     "id": "hometown",
     "name": "Hometown (smashable buildings made of real parts)",
     "category": "world",
-    "summary": "Procedural houses, flats, offices, shops, hotels, schools and brick town houses with planned rooms and full furniture, built from their real parts (studs, wires, insulation, sheetrock, glass, roof layers) with a fastener at every joint. The structure carries its own weight; push it hard and nails bend, boards splinter, walls sag and storeys come down, under a giant, a quake, a fire or a wrecking ball. Cars crash through weak walls and carry fire to the house and back. Click any room, wall, item or building to change it, in a ready studio window. Drawn with Tessera, Matsynth solid materials and Iguazu dust.",
+    "summary": "Procedural houses, flats, offices, shops, hotels, schools and brick town houses with planned rooms and full furniture, built from their real parts (studs, wires, insulation, sheetrock, glass, roof layers) with a fastener at every joint. The structure carries its own weight; push it hard and nails bend, boards splinter, walls sag and storeys come down, under a giant, a quake, a fire or a wrecking ball. Cars crash through weak walls and carry fire to the house and back. Click any room, wall, item or building to change it, in a ready studio window. Drawn with Tessera, MapSynth solid materials and Iguazu dust.",
     "status": "experimental",
     "crate": "foreplay-hometown",
     "paths": [
@@ -2002,6 +2002,7 @@
     "paths": [
       "crates/foreplay-showcase/src/render.rs",
       "crates/foreplay-showcase/src/cull.rs",
+      "crates/foreplay-showcase/src/gpu_move.rs",
       "crates/foreplay-showcase/src/gpu_skin.rs",
       "crates/foreplay-showcase/src/gpu_timer.rs",
       "crates/foreplay-showcase/src/load_log.rs",
@@ -2283,7 +2284,7 @@
   },
   {
     "id": "matsynth",
-    "name": "Matsynth materials",
+    "name": "MapSynth materials",
     "category": "materials",
     "summary": "PBR materials grown from math instead of photo scans: bark from girth growth, forest floor and leaf litter from deposition and decay, rock faces from joint fracture and weathering. Each material is a preset of a few dozen numbers fitted to a CC0 Poly Haven scan and baked at any resolution (albedo, normal, roughness, height). Use it for every natural surface instead of shipping scans. Also bakes whole objects (sky visibility, bent normal, sun-time shadow maps, process-driven weathering) so static objects light like a path tracer without rays, and regrows ground patches from game events (tyre ruts, footprints, splashes, rain, drying).",
     "status": "experimental",
@@ -2313,8 +2314,8 @@
     ],
     "license": "MPL-2.0",
     "docs": [],
-    "repo": "https://github.com/xirtus/Matsynth",
-    "notes": "Add as a pinned git dependency: matsynth = { git = \"https://github.com/xirtus/Matsynth\", rev = \"54b17dc...\" } (Flora pins it under the name foreplay-matsynth). CLI: cargo run --release --bin matsynth -- preset NAME --out DIR grows a preset as Poly Haven-named maps; matsynth fit fits a new preset to a scan. Flora switch: FLORA_MATERIALS=matsynth."
+    "repo": "https://github.com/xirtus/mapsynth",
+    "notes": "Called Matsynth until 2026-12-26; engine code and this plugin id keep the old name. In a crate of the engine: matsynth.workspace = true. In a game of its own: matsynth = { package = \"mapsynth\", git = \"https://github.com/xirtus/mapsynth\", rev = \"...\" }. CLI, in its own repository: cargo run --release -- preset NAME --out DIR grows a preset as Poly Haven-named maps; mapsynth fit fits a new preset to a scan. Flora switch: FLORA_MATERIALS=mapsynth."
   },
   {
     "id": "metro",
@@ -3049,7 +3050,7 @@
     "id": "powder",
     "name": "Powder: skis on snow with depth and a memory",
     "category": "gameplay",
-    "summary": "The ski showcase: two skis, a pair of legs and a weight above them, on snow that packs until it carries. Skiers sink when slow and rise when fast, carve and skid by what the snow can hold, swallow moguls with their knees, drop off cliffs, fly off jumps with filmed backflips and throw powder that carries its own wind. Somebody thrown off their skis tumbles by weight and joints alone, and gets up and skis on. Friends stand about on their poles, talk and point. A body on Instinct follows; a pilot finds the way down a winter mountain grown by TerrainForge, between the trees of its forest.",
+    "summary": "The ski showcase: two skis, a pair of legs and a weight above them, on snow that packs until it carries. Skiers sink when slow and rise when fast, carve and skid by what the snow can hold, swallow moguls with their knees, drop off cliffs, fly off jumps with filmed backflips and throw powder that carries its own wind. In deep snow their legs plough it up over the chest, and it slides round the body, never through it. Somebody thrown off their skis tumbles by weight and joints alone, and gets up and skis on. Friends stand about on their poles, talk and point. A body on Instinct follows; a pilot finds the way down a winter mountain grown by TerrainForge, between the trees of its forest.",
     "status": "experimental",
     "crate": "foreplay-powder",
     "paths": [
@@ -3998,7 +3999,7 @@
     "id": "tableau",
     "name": "Tableau (posed people in draped cloth, painted as windows)",
     "category": "materials",
-    "summary": "Living pictures. Pose our own people from where their hands and feet are, drop tunics, mantles and veils over them, grow long hair and beards, set props and light, and get for every dot the light, piece, direction and depth a painter needs. Matsynth then paints it as a leaded glass window. Comes with a full set of sixteen: the Mount of Olives, fourteen Stations of the Cross and the Resurrection, in gothic frames with German captions, after the workshops of the nineteenth century; and a Nativity with ox, donkey and lamb. No two windows look alike: eight kinds of canopy, eighteen tracery medallions and signs of the Passion.",
+    "summary": "Living pictures. Pose our own people from where their hands and feet are, drop tunics, mantles and veils over them, grow long hair and beards, set props and light, and get for every dot the light, piece, direction and depth a painter needs. MapSynth then paints it as a leaded glass window. Comes with a full set of sixteen: the Mount of Olives, fourteen Stations of the Cross and the Resurrection, in gothic frames with German captions, after the workshops of the nineteenth century; and a Nativity with ox, donkey and lamb. No two windows look alike: eight kinds of canopy, eighteen tracery medallions and signs of the Passion.",
     "status": "experimental",
     "crate": "foreplay-tableau",
     "paths": [
@@ -4103,7 +4104,7 @@
     "license": "MPL-2.0",
     "docs": [],
     "repo": "",
-    "notes": "Bring your own LODs for thin cards (leaves, moss): edge-collapse simplification erodes them. Instances are 64 bytes (3x4 matrix rows, proto, seed, a, sat), vertices 36 bytes. Draw into your own colour + depth pass after encode_cull; ScatterRenderer::with_sun_shadows adds a shadow map that others can draw into; with_options writes a G-buffer. A material may tilt `scatter_normal` for detail finer than the mesh. The demo's rocks are RockForge's (foreplay-quarry), its soil Matsynth's (matsynth::earth). Plants must keep off rocks: demo_scene::Footprint is a signed distance to where rocks break the ground, checked by a test. Try: cargo run --release -p foreplay-tessera-scatter --features demo --bin scatter_demo (one million objects). GPU selection equals the CPU reference (test gpu_selection_equals_cpu_reference). Standalone public copy: https://github.com/xirtus/tessera (same files; keep the two in step)."
+    "notes": "Bring your own LODs for thin cards (leaves, moss): edge-collapse simplification erodes them. Instances are 64 bytes (3x4 matrix rows, proto, seed, a, sat), vertices 36 bytes. Draw into your own colour + depth pass after encode_cull; ScatterRenderer::with_sun_shadows adds a shadow map that others can draw into; with_options writes a G-buffer. A material may tilt `scatter_normal` for detail finer than the mesh. The demo's rocks are RockForge's (foreplay-quarry), its soil MapSynth's (matsynth::earth). Plants must keep off rocks: demo_scene::Footprint is a signed distance to where rocks break the ground, checked by a test. Try: cargo run --release -p foreplay-tessera-scatter --features demo --bin scatter_demo (one million objects). GPU selection equals the CPU reference (test gpu_selection_equals_cpu_reference). Standalone public copy: https://github.com/xirtus/tessera (same files; keep the two in step)."
   },
   {
     "id": "tessera",
