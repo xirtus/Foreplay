@@ -1268,6 +1268,61 @@ fn a_cat_with_jaws_looks_the_same_with_its_mouth_shut() {
     assert!((wide.gape() - 0.9).abs() < 0.02);
 }
 
+/// A game that draws ten pictures a second wakes a curled animal as smoothly as a fast one:
+/// it never bends past its ring or past straight.
+#[test]
+fn a_slow_game_wakes_a_curled_animal_too() {
+    for plan in [Plan::house_cat(&(&foreplay_fauna::house::SHORTHAIR).into(), 3), Plan::fox(3), Plan::puma(3)] {
+        for dt in [0.01, 0.05, 0.1, 0.2] {
+            let mut it = Walker::new(&plan, Vec3::ZERO, 0.0);
+            it.asleep();
+            it.rest(false);
+            let mut want = Intent::go(0.5 * plan.top());
+            want.alarm = 1.0;
+            let mut last = it.curled();
+            assert!(last == 1.0);
+            for _ in 0..(12.0 / dt) as usize {
+                it.step(dt, &want, |_| 0.0);
+                let now = it.curled();
+                assert!((0.0..=last).contains(&now), "{} at {dt} s a step: {last} to {now}", plan.name);
+                last = now;
+            }
+            assert!(last == 0.0, "the {} got up at {dt} s a step, {last}", plan.name);
+        }
+    }
+}
+
+/// However few pictures a second a game draws, a startled animal's head comes up and stays.
+#[test]
+fn a_slow_game_does_not_shake_a_startled_head() {
+    for plan in [Plan::mouse(3), Plan::hare(3, 0.0), Plan::fox(3), Plan::deer(3)] {
+        let ends = |dt: f32| {
+            let mut it = Walker::new(&plan, Vec3::ZERO, 0.0);
+            let mut want = Intent::STAND;
+            let mut far = 0.0f32;
+            let mut at = Vec3::ZERO;
+            for i in 0..(6.0 / dt) as usize {
+                let t = i as f32 * dt;
+                want.head = if t < 2.0 { Head::Easy } else { Head::Up };
+                want.alarm = if t < 2.0 { 0.0 } else { 1.0 };
+                it.step(dt, &want, |_| 0.0);
+                let now = it.pose().joints[bone::HEAD].0 * Vec3::Z;
+                if t > 5.0 {
+                    far = far.max(now.distance(at));
+                }
+                at = now;
+            }
+            (at, far)
+        };
+        let (still, _) = ends(0.005);
+        for dt in [1.0 / 60.0, 1.0 / 30.0, 0.1] {
+            let (at, far) = ends(dt);
+            println!("{} at {dt:.3} s a step: {:.3} off, moves {far:.3}", plan.name, at.distance(still));
+            assert!(at.distance(still) < 0.12 && far < 0.05, "the head of the {} at {dt} s a step: {at} not {still}, moves {far}", plan.name);
+        }
+    }
+}
+
 /// Awake a wolf or a fox with lids that move looks as it always did; asleep only the skin
 /// round its eyes has moved on its skull, further than the lids are apart.
 #[test]

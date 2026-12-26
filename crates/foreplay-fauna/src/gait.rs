@@ -1116,10 +1116,10 @@ impl Walker {
             self.neck[0].0 -= 0.5 * (self.lips - m.y).max(0.0) / arm.max(0.3 * self.plan.hip);
         }
         for ((x, v), to) in self.neck.iter_mut().zip(to) {
-            // A spring that never swings past.
-            let a = quick * quick * (to - *x) - 2.0 * quick * *v;
-            *v += a * dt;
-            *x += *v * dt;
+            // A spring that never swings past, solved exactly so that long steps are safe.
+            let (off, left) = (*x - to, (-quick * dt).exp());
+            let on = (*v + quick * off) * dt;
+            (*x, *v) = (to + (off + on) * left, (*v - quick * on) * left);
         }
         self.bears(ground);
         self.lips = if down { self.mouth(self.neck.map(|n| n.0)).y } else { f32::NAN };

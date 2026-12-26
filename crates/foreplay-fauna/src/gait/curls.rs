@@ -53,10 +53,11 @@ impl Walker {
         if *x == to && *v == 0.0 {
             return;
         }
-        // A spring that never swings past.
+        // A spring that never swings past, solved exactly so that long steps are safe.
         let quick = 5.8 / TAKES * (0.62 / self.plan.hip).sqrt() * (1.0 + 1.5 * hurry * (1.0 - to));
-        *v += ((to - *x) * quick * quick - 2.0 * quick * *v) * dt;
-        *x += *v * dt;
+        let (off, left) = (*x - to, (-quick * dt).exp());
+        let on = (*v + quick * off) * dt;
+        (*x, *v) = (to + (off + on) * left, (*v - quick * on) * left);
         if (*x - to).abs() < 1e-3 && v.abs() < 1e-3 {
             (*x, *v) = (to, 0.0);
         }
