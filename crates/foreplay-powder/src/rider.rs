@@ -129,6 +129,7 @@ impl Rider {
             load: s.load,
             sunk: s.sunk,
             turn: wish.turn,
+            shoves: s.shoves,
             tuck: wish.tuck,
             flies: s.air > 0.05,
             flight: if s.air > 0.0 { [s.air, s.lands] } else if s.leaves < 0.2 { [-s.leaves, 1.4] } else { [-9.0, 0.0] },
@@ -281,6 +282,30 @@ mod tests {
         assert!(quick.0 < 8.0, "jerks: {quick:?}");
         assert!(pain.0 < 1.4, "hurts: {pain:?}");
         assert!(boot < 0.04, "out of the boot");
+    }
+
+    /// Deep in snow without any speed they push themselves off with both poles, and nothing hurts.
+    #[test]
+    fn who_is_stuck_pushes_off() {
+        let slope = Slope::new(12.0, 2.6, 70.0);
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
+        r.skier.velocity = Vec3::ZERO;
+        let (mut pain, mut miss) = ((0.0, String::new(), 0.0), 0.0f32);
+        for i in 0..480 {
+            let wish = Wish { shove: f32::from(u8::from(r.skier.speed() < 1.6)), ..Wish::default() };
+            r.step(DT, &wish, &slope, &mut cover);
+            let (p, who) = r.body.strain(&r.now);
+            if p > pain.0 {
+                pain = (p, who, i as f32 * DT);
+            }
+            miss = miss.max(r.body.misses(&r.now)[0]);
+            if i % 12 == 0 && i < 240 {
+                println!("{:.1} {:.2} m/s z {:.2} sunk {:.2} legs {:.2} load {:.2} shoves {:.2} sets {:?} hurts {p:.1}", i as f32 * DT, r.skier.speed(), r.skier.at.z, r.skier.sunk, r.skier.legs, r.skier.load, r.skier.shoves, r.now.poles.map(|p| p.set));
+            }
+        }
+        println!("{:.1} m in 8 s, {:.1} m/s, hurts {pain:.2?}", r.skier.at.z, r.skier.speed());
+        assert!(r.skier.at.z > 5.0 && pain.0 < 1.3 && miss < 0.04, "{} {pain:?} {miss}", r.skier.at.z);
     }
 
     /// Off a rock band the whole body moves: arms wide, one high, wide again, and nothing hurts or jerks.
