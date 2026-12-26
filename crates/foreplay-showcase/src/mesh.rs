@@ -131,6 +131,10 @@ pub mod mat {
     /// Hair and eyes of animals (play/beasts.rs): `aux` 0 skin with short hair (`uv.y` its length), 1 a
     /// lock that stands off it (`uv` along and across), from 10 on an eye.
     pub const COAT: u32 = 47;
+    /// Asphalt film test, with edge wear in color.r and gutter coverage in aux.
+    pub const KOTOR_ASPHALT: u32 = 48;
+    /// Film-stage limestone with localized damp and moss at the wall foot.
+    pub const KOTOR_LIMESTONE: u32 = 49;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

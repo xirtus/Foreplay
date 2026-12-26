@@ -1,0 +1,26 @@
+{
+  "id": "rays-house",
+  "name": "Rays House",
+  "category": "render",
+  "summary": "Unified hardware-resident ray-tracing, ReSTIR PT/PG, Haar-NRC, ForeplayDenoiser, persistent handle table, and reference path tracing.",
+  "status": "experimental",
+  "crate": "foreplay-render",
+  "paths": [
+    "crates/foreplay-render/src/rays_house"
+  ],
+  "entry": [
+    "RaysHouseSurface",
+    "RaysHouseLight",
+    "PersistentBindTable"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "render"
+  ],
+  "license": "MPL-2.0",
+  "docs": [],
+  "repo": "",
+  "notes": ""
+}
