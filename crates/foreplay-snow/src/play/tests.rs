@@ -607,6 +607,49 @@ fn rivals_with_their_own_bodies_fight() {
     assert!((p.drift() - start).abs() < 0.05, "{}", p.drift() - start);
 }
 
+/// The fight stops while somebody has snow in their hands that is no ball yet: it falls back.
+#[test]
+fn scooped_snow_is_not_lost_when_the_fight_stops() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    p.invite(Box::new(Plain));
+    p.set_fight(Some(fight::Level::Normal));
+    p.fight.demo = true;
+    let start = p.drift();
+    let loose = |p: &Play| p.fight.rivals.iter().filter(|f| !f.armed).map(|f| f.kg).sum::<f32>();
+    let mut n = 0;
+    while loose(&p) < 0.02 && n < 60 * 20 {
+        p.update(1.0 / 60.0, &Input::default());
+        n += 1;
+    }
+    assert!(loose(&p) >= 0.02, "nobody scooped");
+    let held = loose(&p);
+    p.set_fight(None);
+    wait(&mut p, 30, Input::default());
+    assert!((p.drift() - start).abs() < 0.002, "{held} kg in their hands, {} kg lost", p.drift() - start);
+}
+
+/// Without guests the igloo is finished early; it stands until the evening and no other begins.
+#[test]
+fn a_finished_igloo_stays_in_the_show() {
+    let mut p = Play::new(Detail::BROWSER, -8.0);
+    let mut s = show::Show::default();
+    s.go(&mut p, 6);
+    let (dt, mut most, mut done) = (1.0 / 30.0, 0, false);
+    while s.act == 6 {
+        let i = s.step(&mut p, dt);
+        if s.act != 6 {
+            break;
+        }
+        p.update(dt, &i);
+        let placed = p.igloo.as_ref().map_or(0, |g| g.placed);
+        assert!(placed >= most, "another igloo began: {placed} blocks after {most}");
+        assert!(!done || !p.arms.has(), "digs before the finished igloo");
+        most = placed;
+        done = p.igloo.as_ref().is_some_and(|g| g.done());
+    }
+    assert!(done, "{most} blocks");
+}
+
 /// The walker as others see them does everything of the showcase with a body of their own: wading and
 /// rolling a snowman.
 #[test]
