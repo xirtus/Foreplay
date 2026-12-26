@@ -48,22 +48,21 @@ estimates too. No film of a pig with marks on its skin was found to check them b
 
 ## What they do at a walk
 
-At 60 frames a second, 0.8 m/s, in millimetres:
+The most in a walk from the first step on, at 0.8 m/s and 60 frames a second, in
+millimetres:
 
 | | Pig | Cow | Bull |
 | --- | --- | --- | --- |
-| Belly | 5 | 4 | 4 |
-| Brisket | 7 | 6 | 6 |
-| Dewlap | 7 | 5 | 8 |
-| Jowls | 4 | | |
-| Udder, fore and hind | | 9 and 17 | |
-| Flank fold swells and flattens | 5 and 5 | 5 and 6 | 3 and 4 |
-| Skin moves from where the bones put it, at most | 8 | 17 | 14 |
+| Belly | 12 | 12 | 13 |
+| Brisket | 13 | 19 | 22 |
+| Dewlap | 12 | 14 | 16 |
+| Jowls | 7 | | |
+| Udder, fore and hind | | 21 and 30 | |
+| Flank fold swells and flattens | 5 and 5 | 3 and 4 | 3 and 3 |
+| Skin moves from where the bones put it | 13 | 30 | 22 |
+
 ## Not there yet
 
 - Muscles do not press on each other, and skin does not slide over the shoulder blade.
 - Flesh does not flatten when the animal lies down.
 - Games that skin animals on the GPU (Rainline) still move them by bones alone.
-- When a cow starts to walk her body sinks by 7 cm in the first stride and comes
-  up again at once. That is the walker's fault, not the flesh's, but her belly and
-  udder swing hard after it.
