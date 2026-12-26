@@ -125,6 +125,13 @@ impl Beast {
             }
         }
         let farm = grazes(plan.name);
+        // GAPE=0.8 opens its jaws, if it has any that open.
+        if let Some(gape) = std::env::var("GAPE").ok().and_then(|g| g.parse().ok()) {
+            for _ in 0..200 {
+                walker.opens(gape);
+                walker.step(0.005, &Intent::STAND, |_| 0.0);
+            }
+        }
         let mut pose = walker.pose();
         if let Some(t) = &turn {
             let neck = t.get(4).copied().unwrap_or(0.65);
@@ -140,7 +147,9 @@ impl Beast {
                 };
                 sum += share;
                 let about = pose.joints[first].1;
-                for joint in &mut pose.joints[first..=bone::EAR_R] {
+                let (on, rest) = pose.joints.split_at_mut(bone::EAR_R + 1);
+                let jaw = plan.jaw().map(|j| &mut rest[j - bone::EAR_R - 1]);
+                for joint in on[first..].iter_mut().chain(jaw) {
                     *joint = (by * joint.0, by * (joint.1 - about) + about);
                 }
             }

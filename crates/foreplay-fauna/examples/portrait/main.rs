@@ -1654,6 +1654,7 @@ fn like(beast: &beast::Beast) -> (Vec3, Vec3, f32) {
 fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     let start = std::time::Instant::now();
     let plan = beast_of(what).expect("one that stands in the snow");
+    let plan = if std::env::var_os("GAPE").is_some() { plan.with_jaws() } else { plan };
     let view = what.split_once('-').map_or("", |v| v.1);
     // As many times as long as the head of the wolf as its own is.
     let skull = plan.bones[foreplay_fauna::bone::HEAD];

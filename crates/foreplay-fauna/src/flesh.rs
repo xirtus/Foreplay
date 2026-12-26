@@ -436,6 +436,7 @@ impl Plan {
             raised.iter_mut().zip(more).for_each(|(r, m)| *r += m);
         }
         body.raise(&raised);
+        self.mouthed(&mut body, cell);
         let fine = (0.004 / cell).clamp(0.15, 1.0);
         for (side, id) in [(1.0, bone::EAR_L), (-1.0, bone::EAR_R)] {
             self.ear(&mut body, side, id, fine);

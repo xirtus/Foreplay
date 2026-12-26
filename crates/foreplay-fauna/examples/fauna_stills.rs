@@ -755,7 +755,9 @@ fn named(who: &str, seed: u64) -> Plan {
 fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
     let prey = named(&get(6, "deer"), 3);
     let (from, to): (f32, f32) = (get(7, "0").parse().unwrap_or(0.0), get(8, "7").parse().unwrap_or(7.0));
-    let cell = |p: &Plan| 0.009 * (p.hip / 0.5).min(1.0);
+    // Close to its jaws the finer skin shows.
+    let fine = if get(4, "side").starts_with("bite") { 0.0035 } else { 0.009 };
+    let cell = |p: &Plan| fine * (p.hip / 0.5).min(1.0);
     let bodies = [cat.grow(cell(cat)), prey.grow(cell(&prey))];
     let eyes = [cat, &prey].map(|p| {
         let recipe = EyeRecipe::animal(p.sight, p.seed as u32);
@@ -767,7 +769,7 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
     // From behind and aside, low, then at a run.
     let hit = cat.mass / (cat.mass + prey.mass);
     let small = prey.mass < 0.3 * cat.mass;
-    let (w, h) = (640, 480);
+    let (w, h) = if frames == 1 { (1280, 960) } else { (640, 480) };
     let columns = frames.min(4);
     let mut sheet = image::RgbImage::new((w * columns) as u32, (h * frames.div_ceil(columns)) as u32);
     let (mut shown, mut struck, mut t) = (0, None::<f32>, 0.0f32);
@@ -789,7 +791,17 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
             a.leap_on(paws);
         }
         let dead = struck.map_or(0.0, |s| t - s);
-        if dead > 7.5 {
+        let drags = get(9, "") == "drag" && dead > 5.0;
+        if drags && dead > 6.2 {
+            // Off with it, the way its head points.
+            let up = b.upper().unwrap_or(near);
+            want = Intent::go(9.0);
+            a.drags(b.on(Part::Nape, up));
+        } else if drags {
+            let up = b.upper().unwrap_or(near);
+            a.hold([b.on(Part::Neck, up), b.on(Part::Shoulder, up)], b.on(Part::Nape, up));
+            a.beside(b.trunk_of());
+        } else if dead > 7.5 {
             let up = b.upper().unwrap_or(near);
             let at = b.on(Part::Belly, up);
             if !eats {
@@ -798,12 +810,23 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
                 let out = (at - b.on(Part::Flank, up)).with_y(0.0).normalize();
                 a = Walker::new(cat, at + out * 0.75 * (cat.hip / 0.61), (-out.x).atan2(-out.z));
             }
-            a.feeds(at);
+            if get(9, "") == "tear" {
+                let out = (a.at - at).with_y(0.0).normalize();
+                a.tears(at, out + Vec3::Y * 1.2);
+                if a.pulls().is_some_and(|p| p.hard > 0.98) && dead > 11.0 {
+                    a.gives();
+                }
+            } else {
+                a.feeds(at);
+            }
         } else if a.leaping().is_some() || a.holds() {
             a.hold(paws, bite);
             a.beside(b.trunk_of());
         }
         a.step(dt, &want, ground);
+        if eats && get(10, "") == "say" && (t * 5.0).fract() < 0.024 {
+            println!("{t:.2} s: teeth at {:.3}, jaws {:.2}, pulls {:.2}", a.bite_at() - b.on(Part::Belly, b.upper().unwrap_or(near)), a.gape(), a.pulls().map_or(0.0, |p| p.hard));
+        }
         if get(9, "") == "say" && a.holds() && (t * 20.0).fract() < 0.1 {
             println!("{t:.2} s: teeth {:.3} off, paws {:.3} {:.3}", a.bite_at().distance(bite), a.hooves()[0].distance(paws[0]), a.hooves()[1].distance(paws[1]));
         }
@@ -815,6 +838,14 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
         b.fights(1.0 - (dead - 3.0) / 3.5);
         let mut flees = Intent::STAND;
         flees.alarm = f32::from(u8::from(struck.is_some()));
+        if drags && dead > 6.2 {
+            let up = b.upper().unwrap_or(near);
+            let (held, to) = (b.on(Part::Nape, up), a.bite_at());
+            if get(10, "") == "say" && (t * 4.0).fract() < 0.02 {
+                println!("{t:.2} s: teeth {:.3} off, at {to:.2}", held.distance(to));
+            }
+            b.dragged(held, to, a.trunk_of());
+        }
         b.step(dt, &flees, ground);
         t += dt;
         // The camera goes along calmly, whatever they do.
@@ -827,9 +858,20 @@ fn hunt(get: &dyn Fn(usize, &str) -> String, cat: &Plan, frames: usize) {
             let way = match get(4, "side").as_str() {
                 "front" => vec3(0.2, 0.25, 1.0),
                 "far" => vec3(1.0, 0.25, 0.1),
+                "over" => vec3(0.3, 1.6, 0.3),
                 _ => vec3(-0.75, 0.25, 1.0),
             };
-            let camera = Camera::new(c + way.normalize() * 2.2 * far, c, 1.5);
+            let camera = if get(4, "side").starts_with("bite") {
+                // Close to its jaws, from its left or, with `bites`, its right.
+                let (turn, at) = a.pose().joints[5];
+                let long = cat.bones[5].head.distance(cat.bones[5].tail);
+                let c = at + turn * (cat.bones[5].tail - cat.bones[5].head) * 0.8;
+                let side = if get(4, "").ends_with('s') { -1.0 } else { 1.0 };
+                let from = (turn * vec3(side, 0.0, 0.5)).with_y(0.35).normalize();
+                Camera::new(c + from * 5.0 * long, c, 2.0)
+            } else {
+                Camera::new(c + way.normalize() * 2.2 * far, c, 1.5)
+            };
             let mut all: Option<Picture> = None;
             for (k, w2) in [&a, &b].into_iter().enumerate() {
                 let pose = w2.pose();
@@ -887,8 +929,11 @@ fn main() {
     }
     let plan = named(&who, seed);
     if what == "hunt" {
-        return hunt(&get, &plan, frames);
+        return hunt(&get, &plan.with_jaws(), frames);
     }
+    // `gape`: a cat with its jaws wide open.
+    let gapes = what == "gape";
+    let plan = if gapes { plan.with_jaws() } else { plan };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
     // Nose and lids are lost there as well, where a head is seen from close by.
     let cell = if frames > 1 { 0.009 } else if view == "head" { 0.0032 } else { 0.0055 } * (plan.hip / 0.5).min(1.0);
@@ -974,6 +1019,9 @@ fn main() {
         walker.step(0.005, &want, ground);
     }
     for _ in 0..600 {
+        if gapes {
+            walker.opens(1.0);
+        }
         walker.step(0.005, &want, ground);
     }
     while speed > 0.0 && walker.phase > 0.02 {
@@ -1048,7 +1096,7 @@ fn main() {
             "flat" => Camera::new(c + vec3(16.0, 0.0, 0.0) * k, c, 8.0),
             "flatfront" => Camera::new(c + vec3(0.0, 0.0, 16.0) * k, c, 8.0),
             "back" => Camera::new(c + vec3(2.2, 0.7, -3.4) * k, c, 1.9),
-            "head" | "face" | "profile" => {
+            "head" | "face" | "profile" | "chin" => {
                 let bone = plan.bones[5];
                 let (turn, start) = walker.pose().joints[5];
                 let long = bone.head.distance(bone.tail);
@@ -1056,8 +1104,15 @@ fn main() {
                 let from = match view.as_str() {
                     "face" => vec3(0.05, 0.10, 1.0),
                     "profile" => vec3(1.0, 0.0, 0.0),
+                    "chin" => vec3(0.70, -0.45, 0.70),
+                    // `FROM="1.0 0.2 0.4"`: from anywhere, to lay it beside a photograph.
+                    _ if std::env::var_os("FROM").is_some() => {
+                        let all: Vec<f32> = std::env::var("FROM").unwrap().split(' ').map(|n| n.parse().expect("FROM is three numbers")).collect();
+                        Vec3::from_slice(&all).normalize()
+                    }
                     _ => vec3(0.75, 0.10, 0.75),
                 };
+                let at = if gapes { at + turn * vec3(0.0, -0.45, 0.10) * long } else { at };
                 Camera::new(at + from * 4.0 * long, at, 2.9)
             }
             "eye" => {

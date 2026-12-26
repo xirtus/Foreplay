@@ -872,7 +872,7 @@ impl Plan {
 
     /// The bones of a long tail after the first.
     pub(crate) fn tail_bones(&self) -> std::ops::Range<usize> {
-        self.legs[3].foot + 1..self.bones.len()
+        self.legs[3].foot + 1..self.jaw().unwrap_or(self.bones.len())
     }
 }
 
