@@ -18,6 +18,10 @@ fn main() {
         Plan::cow(4),
         Plan::bison(4),
         Plan::buffalo(4),
+        Plan::hyena(4),
+        Plan::gazelle(4),
+        Plan::wildebeest(4),
+        Plan::giraffe(4),
     ];
     for plan in all {
         if only

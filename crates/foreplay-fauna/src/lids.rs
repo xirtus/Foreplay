@@ -771,7 +771,7 @@ impl Plan {
                 return 0.0;
             }
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
-            0.85 * smooth(0.05, -0.09, from_edge(&HYENA_BAND, q) + 0.03 * noise(p * 600.0, self.seed + 75))
+            0.60 * smooth(0.05, -0.09, from_edge(&HYENA_BAND, q) + 0.03 * noise(p * 600.0, self.seed + 75))
         };
         let blue = vec3(0.062, 0.068, 0.082);
         // The hollow before the corner at its nose, or the head would hide it.
@@ -991,7 +991,7 @@ impl Plan {
                 "house mouse" => 0.55,
                 _ => 0.85,
             } * dark) * short(pos);
-            skin.rough += (if fox { 0.42 } else if hyena { 0.80 - 0.40 * band(pos) } else { 0.80 } - skin.rough) * dark;
+            skin.rough += (if fox { 0.42 } else if hyena { 0.80 - 0.20 * band(pos) } else { 0.80 } - skin.rough) * dark;
             // The edge itself is wet.
             let wet = if male { 0.75 } else { 0.16 };
             skin.rough += (wet - skin.rough) * smooth(0.03, -0.02, s);
