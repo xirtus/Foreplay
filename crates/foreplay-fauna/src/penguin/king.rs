@@ -468,7 +468,7 @@ pub static KING: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 300.0,
-        boots: true,
+        boots: 1.0,
     },
     paint,
     manner: super::MANNER,
