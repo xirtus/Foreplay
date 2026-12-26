@@ -706,7 +706,7 @@ pub static LEOPARD_GROUPER: Plan = Plan {
     eye: Eye {
         kind: AnimalEye::Lingcod,
         at: GROUPER.at(0.150, 0.022),
-        open: 0.0190,
+        open: 0.0165,
         bulge: 0.16,
     },
     nostrils: &[[0.0890, 0.0330, 0.0026], [0.0970, 0.0370, 0.0030]],
@@ -828,11 +828,13 @@ static LEOPARD_GROUPER_SKULL: Skull = Skull {
         [0.05, 0.0, 0.0055],
         [0.1, -0.018, 0.0088],
         [0.14, -0.037, 0.0125],
-        [0.168, -0.052, 0.015],
+        [0.164, -0.050, 0.0135],
     ],
     ring: (1.34, vec3(0.26, 0.21, 0.13)),
     spines: &[],
     edges: [0.45, 0.45],
+    soft: 0.7,
+    rays: 0.0,
 };
 
 /// Olive gold, streaked with dark spots between the rays, a pale blue hem.
@@ -953,21 +955,21 @@ pub static BLUE_ROCKFISH: Plan = Plan {
     full: 0.84,
     mouth: Mouth {
         cleft: line![BLUE; [0.001, 0.000], [0.026, -0.014], [0.054, -0.031], [0.080, -0.048]],
-        gape: 0.12,
+        gape: 0.03,
         lip: 0.0058,
         tip: 0.000,
         strap: line![BLUE; [0.034, -0.008], [0.060, -0.024], [0.085, -0.041], [0.106, -0.056]],
         strap_wide: 0.0120,
         teeth: Teeth::Cones(34, 0.0010),
     },
-    cover: line![BLUE; [0.268, 0.122], [0.302, 0.082], [0.322, 0.036], [0.314, -0.016], [0.286, -0.064],
+    cover: line![BLUE; [0.268, 0.122], [0.298, 0.090], [0.328, 0.050], [0.312, 0.004], [0.282, -0.050],
         [0.244, -0.098], [0.190, -0.118]],
     ridge: line![BLUE; [0.206, 0.088], [0.230, 0.040], [0.232, -0.012], [0.212, -0.058], [0.165, -0.088]],
     crisp: 0.80,
     eye: Eye {
         kind: AnimalEye::BlueRockfish,
         at: BLUE.at(0.110, 0.043),
-        open: 0.0260,
+        open: 0.0335,
         bulge: 0.18,
     },
     nostrils: &[[0.064, 0.054, 0.0028], [0.073, 0.059, 0.0022]],
@@ -1053,7 +1055,10 @@ pub static BLUE_ROCKFISH: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: BARE,
+    dress: Dress {
+        skull: Some(&BLUE_ROCKFISH_SKULL),
+        ..BARE
+    },
     finlets: None,
     paint: blue_rockfish,
     inside: Inside {
@@ -1069,6 +1074,21 @@ pub static BLUE_ROCKFISH: Plan = Plan {
         fast: 1.8,
         ..ROWER
     },
+};
+
+static BLUE_ROCKFISH_SKULL: Skull = Skull {
+    lips: [0.0062, 0.0085],
+    plate: &[
+        [0.012, 0.007, 0.005],
+        [0.04, -0.007, 0.007],
+        [0.068, -0.024, 0.01],
+        [0.098, -0.045, 0.0135],
+    ],
+    ring: (1.32, vec3(0.055, 0.06, 0.062)),
+    spines: &[[0.303, 0.078, -0.2, 0.022, 0.005]],
+    edges: [0.75, 0.3],
+    soft: 0.45,
+    rays: 0.0,
 };
 
 fn dusk(v: f32, ray: f32) -> Film {
@@ -1092,9 +1112,9 @@ fn blue_rockfish(s: &Spot) -> Coat {
     };
     let up = s.up + 0.05 * cloud;
     // Slate blue above, pale sea green on the flank, dusky white below.
-    let mut c = shine(vec3(0.265, 0.325, 0.290) * (1.0 + 0.14 * cloud), 0.30);
+    let mut c = shine(vec3(0.285, 0.310, 0.285) * (1.0 + 0.14 * cloud), 0.30);
     c = c.over(
-        shine(vec3(0.036, 0.068, 0.084), 0.18),
+        shine(vec3(0.052, 0.068, 0.078), 0.18),
         0.92 * smooth(0.46, 0.78, up),
     );
     c = c.over(
@@ -1115,7 +1135,7 @@ fn blue_rockfish(s: &Spot) -> Coat {
     // the brow.
     let head = smooth(0.012, -0.012, s.cover);
     let mut h = shine(
-        vec3(0.135, 0.170, 0.185) * (1.0 + 0.22 * cloud + 0.10 * fine),
+        vec3(0.145, 0.155, 0.162) * (1.0 + 0.22 * cloud + 0.10 * fine),
         0.16,
     );
     h = h.over(
@@ -1164,6 +1184,15 @@ fn blue_rockfish(s: &Spot) -> Coat {
         shine(vec3(0.026, 0.038, 0.048), 0.08),
         0.72 * bars * smooth(0.10, 0.13, p.x),
     );
+    // Clouds of pale and dusky crystals, small dark flecks, and scales that
+    // run on over the cheek.
+    let torn = |f: f32, o: f32| soft_noise(p * f + o + 0.7 * soft_noise(p * 1.4 * f + o));
+    let pale = smooth(0.0, 0.42, torn(24.0, 3.0) + 0.5 * torn(90.0, 8.0));
+    h = h.over(
+        shine(vec3(0.34, 0.35, 0.33), 0.35),
+        0.55 * pale * smooth(0.75, 0.45, s.up) * (1.0 - 0.6 * bars),
+    );
+    h.colour *= 1.0 + 0.30 * torn(60.0, 15.0) - 0.35 * smooth(0.18, 0.5, torn(130.0, 27.0));
     c = c.over(h, head);
     let (g, seed) = grains(s.q * 330.0);
     c.colour *=

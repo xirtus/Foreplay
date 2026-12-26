@@ -407,6 +407,7 @@ pub(crate) fn flesh(which: usize, set: impl Fn([f32; 3]) -> Vec3, mm: f32) -> Fl
         rb: 45.0 * mm,
         wide: -1.0 - which as f32,
         soft: 20.0 * mm,
+        flush: false,
     }
 }
 

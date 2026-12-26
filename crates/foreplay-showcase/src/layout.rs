@@ -1849,6 +1849,10 @@ impl Layout {
                 lerp(old, bed, k)
             });
         }
+        // and under the glass floor of the round hall
+        let hub = t.point(crate::sea_door::HUB_T);
+        let c = Vec2::new(hub.x, hub.z);
+        self.edit(c - Vec2::splat(18.0), c + Vec2::splat(18.0), |old, p| lerp(old, bed, 1.0 - smoothstep(8.0, 16.0, p.distance(c))));
         let domes = domes.into_iter().map(|d| Vec3::new(d.x, bed, d.z)).collect();
         self.tunnel.domes = domes;
     }

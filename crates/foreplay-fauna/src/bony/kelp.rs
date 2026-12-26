@@ -22,10 +22,9 @@ pub static GARIBALDI: Plan = {
     Plan {
         name: "garibaldi",
         long: 240.0,
-        back: line![AT; [0.0, -0.018], [0.004, 0.004], [0.02, 0.034], [0.05, 0.074], [0.09, 0.110],
-            [0.13, 0.142], [0.18, 0.174], [0.24, 0.201], [0.32, 0.219], [0.45, 0.218], [0.60, 0.194],
+        back: line![AT; [0.0, -0.016], [0.003, -0.006], [0.010, 0.001], [0.015, 0.007], [0.018, 0.024], [0.024, 0.042], [0.036, 0.057], [0.050, 0.077], [0.072, 0.102], [0.092, 0.111], [0.106, 0.119], [0.130, 0.144], [0.18, 0.174], [0.24, 0.201], [0.32, 0.219], [0.45, 0.218], [0.60, 0.194],
             [0.74, 0.140], [0.84, 0.084], [0.91, 0.050], [0.97, 0.042], [1.01, 0.044]],
-        belly: line![AT; [0.0, -0.025], [0.006, -0.042], [0.03, -0.074], [0.07, -0.104], [0.13, -0.140],
+        belly: line![AT; [0.0, -0.026], [0.003, -0.040], [0.010, -0.051], [0.018, -0.056], [0.03, -0.074], [0.07, -0.104], [0.13, -0.140],
             [0.20, -0.184], [0.28, -0.216], [0.38, -0.232], [0.50, -0.228], [0.62, -0.208], [0.72, -0.176],
             [0.80, -0.142], [0.87, -0.120], [0.93, -0.114], [0.97, -0.118], [1.01, -0.122]],
         wide: &[
@@ -46,8 +45,8 @@ pub static GARIBALDI: Plan = {
         ],
         full: 0.86,
         mouth: Mouth {
-            cleft: line![AT; [0.001, -0.022], [0.020, -0.036], [0.045, -0.050], [0.060, -0.057]],
-            gape: 0.10,
+            cleft: line![AT; [0.001, -0.022], [0.020, -0.034], [0.045, -0.050], [0.070, -0.064]],
+            gape: 0.03,
             lip: 0.0075,
             tip: 0.001,
             strap: &[],
@@ -60,11 +59,11 @@ pub static GARIBALDI: Plan = {
         crisp: 0.55,
         eye: Eye {
             kind: AnimalEye::Garibaldi,
-            at: AT.at(0.121, 0.040),
-            open: 0.0255,
+            at: AT.at(0.133, 0.040),
+            open: 0.0215,
             bulge: 0.12,
         },
-        nostrils: &[[0.066, 0.058, 0.0030]],
+        nostrils: &[[0.0720, 0.0500, 0.0032]],
         side: line![AT; [0.250, 0.120], [0.34, 0.152], [0.48, 0.150], [0.62, 0.122], [0.74, 0.080], [0.80, 0.050]],
         scales: Scales {
             high: 0.040,
@@ -139,7 +138,10 @@ pub static GARIBALDI: Plan = {
                 ..SOFT
             },
         ],
-        dress: super::BARE,
+        dress: super::Dress {
+            skull: Some(&GARIBALDI_SKULL),
+            ..super::BARE
+        },
         finlets: None,
         paint: |s| {
             let cloud = soft_noise(s.p * 8.0);
@@ -156,6 +158,35 @@ pub static GARIBALDI: Plan = {
             c.colour = c
                 .colour
                 .lerp(gold, 0.6 * face.max(smooth(0.35, 0.10, s.up)));
+            // Lips and brow are a little yellower than the rest, as on most;
+            // few wear a clear yellow mask.
+            let hem = [
+                [0.080, 0.175],
+                [0.146, 0.120],
+                [0.164, 0.070],
+                [0.152, 0.000],
+                [0.112, -0.036],
+                [0.100, -0.120],
+            ];
+            let from = -past(&hem, s.p) + 0.006 * soft_noise(s.p * 40.0);
+            let mask = smooth(-0.020, 0.035, from);
+            c.colour = c
+                .colour
+                .lerp(vec3(0.96, 0.60, 0.003) * (1.0 + 0.10 * fine), 0.30 * mask);
+            let (d, own) = grains(s.q * 420.0);
+            let freckle = smooth(0.34, 0.20, d) * smooth(0.45, 0.6, own);
+            c.colour *= 1.0 - 0.20 * freckle * (-(from / 0.010).powi(2)).exp();
+            let off = (s.p - vec2(0.072, 0.050)) * vec2(0.55, 1.0);
+            let white = smooth(0.016, 0.005, off.length() + 0.004 * soft_noise(s.p * 110.0));
+            c.colour = c.colour.lerp(vec3(0.80, 0.74, 0.58), 0.18 * white);
+            c.rough = 0.46;
+            // Its bare skin is wrinkled like leather.
+            let head = smooth(0.0, -0.03, s.cover);
+            let q = s.p * 75.0 + 0.8 * vec2(soft_noise(s.p * 50.0), soft_noise(s.p * 50.0 + 9.0));
+            let crease = (-(soft_noise(q) / 0.07).powi(2)).exp();
+            let small = (-(soft_noise(q * 2.7 + 5.0) / 0.09).powi(2)).exp();
+            c.colour *= 1.0 - head * (0.07 * crease + 0.05 * small);
+            c.lift -= head * (0.00011 * crease + 0.00007 * small);
             // Hems of the scales are a shade redder.
             let hem = smooth(0.70, 0.98, s.edge) * smooth(-0.01, 0.01, s.cover);
             c.colour *= Vec3::ONE.lerp(vec3(0.98, 0.88, 0.9), hem);
@@ -174,6 +205,20 @@ pub static GARIBALDI: Plan = {
         },
         stroke: Stroke { fast: 1.2, ..ROWER },
     }
+};
+
+static GARIBALDI_SKULL: Skull = Skull {
+    lips: [0.0165, 0.0160],
+    plate: &[
+        [0.040, -0.030, 0.0050],
+        [0.066, -0.040, 0.0085],
+        [0.080, -0.050, 0.0095],
+    ],
+    ring: (1.25, vec3(0.30, 0.085, 0.010)),
+    spines: &[],
+    edges: [0.5, 0.55],
+    soft: 1.0,
+    rays: 0.0,
 };
 
 fn orange(u: f32, v: f32, ray: f32) -> Film {
@@ -384,6 +429,8 @@ static VERMILION_SKULL: Skull = Skull {
         [0.3250, 0.0204, -0.05, 0.020, 0.0050],
     ],
     edges: [0.32, 0.10],
+    soft: 0.0,
+    rays: 0.0,
 };
 
 fn vermilion(s: &Spot) -> Coat {

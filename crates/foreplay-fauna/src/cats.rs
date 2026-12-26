@@ -882,6 +882,7 @@ impl Plan {
                     wide: 1.0,
                     // Below 0 it goes on from the one before.
                     soft: if i + j == 0 { 0.03 } else { -0.002 } * k,
+                    flush: false,
                 });
             }
         }

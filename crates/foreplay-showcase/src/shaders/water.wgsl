@@ -1053,8 +1053,10 @@ fn fs_water(i: WOut) -> @location(0) vec4f {
     let ngu = select(ng, -ng, ng.y < 0.0);
     let from_below = dot(g.cam_pos.xyz - i.world, ngu) < 0.0 || g.cam_pos.y < i.world.y - 1.5;
     if (i.kind == 100u) {
-        // no sea in the passage under the beach
-        if (way_in(i.world)) { return vec4f(textureLoad(t_scene, vec2i(i.pos.xy), 0).rgb, 1.0); }
+        // No sea in the passage under the beach, nor in the domes, which stand out of it. No
+        // `discard`: see INLAND.
+        let dome = min(distance(i.world, g.dome0.xyz), distance(i.world, g.dome1.xyz));
+        if (dome < g.tunnel2.z + 0.25 || way_in(i.world)) { return vec4f(textureLoad(t_scene, vec2i(i.pos.xy), 0).rgb, 1.0); }
         return shade_sea(i, gx, gy, from_below);
     }
     if (!INLAND) { return vec4f(0.0); }
@@ -1062,6 +1064,9 @@ fn fs_water(i: WOut) -> @location(0) vec4f {
 }
 
 // ================================================================== clear glass (tunnel, domes)
+// Which of the clear glass to draw: 0 all of it, 1 what is under the sea's level, 2 what is over it.
+override GLASS_PART: f32 = 0.0;
+
 struct GOut {
     @builtin(position) pos: vec4f,
     @location(0) world: vec3f,
@@ -1199,6 +1204,7 @@ fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let v = normalize(g.cam_pos.xyz - p);
     var n = normalize(i.normal);
     if (!ff) { n = -n; }
+    if ((GLASS_PART == 1.0 && p.y > 0.0 && i.aux < 1.5) || (GLASS_PART == 2.0 && (p.y <= 0.0 || i.aux > 1.5))) { discard; }
     if (i.aux > 1.5) {
         return fountain_water(i, v, ff);
     }
@@ -1219,7 +1225,10 @@ fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     } else {
         refl = sky_reflect(r);
     }
+    // `aux`: 1 the tunnel's wall and 1.25 its floor, with places on them in metres; 1.05 a hall's
+    // wall and 1.2 its floor, with places counted in panes; 1.4 rings and blades of glass.
     let floor_ = i.aux > 1.1 && i.aux < 1.3;
+    let hall = (i.aux > 1.02 && i.aux < 1.1) || (i.aux > 1.17 && i.aux < 1.22);
     let fin = i.aux > 1.3;
     // The pane's own axes in the world, from how its place on the tunnel changes over the screen.
     let px = dpdx(p);
@@ -1228,8 +1237,13 @@ fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let uy = dpdy(i.uv);
     let suv = i.pos.xy * g.screen.zw;
     let tang = n - v * dot(n, v);
-    let pane = select(vec2f(2.136, 2.5), vec2f(1.7233, 2.5), floor_);
-    let q = select(i.uv + vec2f(1.068, 0.0), i.uv, floor_) / pane;
+    var pane = select(vec2f(2.136, 2.5), vec2f(1.7233, 2.5), floor_);
+    var q = select(i.uv + vec2f(1.068, 0.0), i.uv, floor_) / pane;
+    if (hall) {
+        let flat = max(abs(ux.x * uy.y - uy.x * ux.y), 1e-12);
+        pane = clamp(vec2f(length(px * uy.y - py * ux.y), length(py * ux.x - px * uy.x)) / flat, vec2f(0.3), vec2f(8.0));
+        q = i.uv;
+    }
     let to = (0.5 - abs(fract(q) - 0.5)) * pane;
     // The bend is worked out for things this far behind the glass, the same for all of a pane:
     // taken from the picture it would jump at the outline of every leaf.
@@ -1241,6 +1255,8 @@ fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let along = normalize((py * ux.x - px * uy.x) / select(run, 1e-12, abs(run) < 1e-12) + vec3f(1e-9));
     let eye = g.cam_pos.xyz;
     let within = max(interior_at(eye), select(0.0, 1.0, way_exit(eye, vec3f(0.0, 1.0, 0.0), 0.0) > 0.0));
+    // from the sea outside, its surface hides what stands over it
+    if (GLASS_PART == 0.0 && p.y > 0.0 && within < 0.5) { discard; }
     // what the water between the eye and the glass leaves of the glass's own shine
     let veil = select(vec3f(1.0), mix(exp(-vec3f(0.16, 0.052, 0.036) * distance(eye, p)), vec3f(1.0), within), eye.y <= 0.2);
     if (!tube) {
@@ -1291,7 +1307,25 @@ fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
         behind_r.r = textureSampleLevel(t_scene, s_clamp, suv + off * (1.0 - split), 0.0).r;
         behind_r.b = textureSampleLevel(t_scene, s_clamp, suv + off * (1.0 + split), 0.0).b;
     }
-    if (tube && !ff && !floor_ && !fin) {
+    if (tube && !ff && !floor_ && eye.y > 0.2 && p.y < 0.0) {
+        // From a boat one looks down into a dome through the air, and out of its side into the sea.
+        let down = eye + (p - eye) * (eye.y / (eye.y - p.y));
+        if (min(distance(down, g.dome0.xyz), distance(down, g.dome1.xyz)) < g.tunnel2.z + 0.25) {
+            let far = world_from_screen(suv, max(textureSampleLevel(t_scene_depth, s_clamp, suv, 0), 1e-6));
+            let left = exp(-vec3f(0.16, 0.052, 0.036) * distance(far, p));
+            behind_r = behind_r * left + sea_inscatter(-v, -p.y) * (1.0 - left);
+        }
+    }
+    if (hall && !floor_) {
+        // across a hall: what the picture shows there, else the sea
+        let at = glass_screen(p + r * 24.0);
+        let on = smoothstep(vec2f(0.0), vec2f(0.12), at) * smoothstep(vec2f(1.0), vec2f(0.88), at);
+        refl = mix(vec3f(0.03, 0.20, 0.25), vec3f(0.10, 0.42, 0.50), smoothstep(-0.5, 0.8, r.y)) * sun_radiance().g / 5.0;
+        if (p.y + r.y * 24.0 > 0.0 && r.y > 0.0) { refl = sky_reflect(r) * 0.6; }
+        if ((g.view_proj * vec4f(p + r * 24.0, 1.0)).w > 0.0) {
+            refl = mix(refl, min(textureSampleLevel(t_scene, s_clamp, at, 0.0).rgb, vec3f(3.0)), on.x * on.y);
+        }
+    } else if (tube && !ff && !floor_ && !fin) {
         let ay = along;
         // both faces of the thick glass mirror, the outer one a little beside the inner
         let blur = clamp(fwidth(i.uv.y) * 1.5, 0.0, 0.25);
@@ -1312,7 +1346,7 @@ fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     var seam = 0.0;
     var own = vec3f(0.0);
     if (tube && !fin) {
-        let fw = max(fwidth(i.uv), vec2f(1e-4));
+        let fw = max(select(fwidth(i.uv), fwidth(q) * pane, hall), vec2f(1e-4));
         let line = 1.0 - smoothstep(vec2f(0.004), vec2f(0.004) + fw * 1.3, to);
         let rim = (1.0 - smoothstep(vec2f(0.012), vec2f(0.012) + fw * 1.3, to)) * clamp(0.016 / fw, vec2f(0.25), vec2f(1.0));
         seam = max(line.x, line.y) * clamp(0.010 / max(min(fw.x, fw.y), 1e-4), 0.2, 1.0);
@@ -1323,9 +1357,9 @@ fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     if (floor_) {
         // light along the edges runs into the glass, and a fine print of dots keeps it from
         // being slippery
-        let e = min(i.uv.x, 5.17 - i.uv.x) - 0.08;
+        let e = select(min(i.uv.x, 5.17 - i.uv.x) - 0.08, 9.0, hall);
         own += vec3f(0.05, 0.55, 0.75) * (exp(-max(e, 0.0) / 0.10) * 0.55 + exp(-max(e, 0.0) / 0.5) * 0.10);
-        let g2 = i.uv / 0.045;
+        let g2 = select(i.uv, p.xz, hall) / 0.045;
         let odd = vec2f(0.5 * f32(i32(floor(g2.y)) & 1), 0.0);
         let r2 = length(fract(g2 + odd) - 0.5);
         let fine = max(max(fwidth(g2.x), fwidth(g2.y)), 1e-3);

@@ -78,6 +78,7 @@ impl Sculptor {
             rb,
             wide,
             soft,
+            flush: false,
         });
     }
     /// A run of knots down the middle, each stretch on its bone.
@@ -694,6 +695,7 @@ impl Plan {
                 rb: r[1],
                 wide: 1.0,
                 soft,
+                flush: false,
             });
         };
         for side in [1.0f32, -1.0] {
@@ -832,6 +834,7 @@ impl Plan {
             paws: None,
             whiskers: (h(0.0, 0.424, -0.030), 0.0),
         };
+        plan.flush();
         plan.shorten();
         plan.sockets();
         plan
