@@ -6,6 +6,7 @@ One piece of work is one GitHub issue in xirtus/foreplay with the label
 the exact next step. Work in all of our repositories is listed there.
 
   scripts/handover.py                       list every piece, and which are free
+  scripts/handover.py who                   what every tool's agents hold right now
   scripts/handover.py show 950              read one
   scripts/handover.py take 950 --as "Codex, GPT-5"
                                             it's yours, unless somebody has it
@@ -197,6 +198,38 @@ def show_list() -> None:
                 print(f"      next: {step[1][:150]}")
 
 
+def places(position: str) -> set[str]:
+    """The crates, apps and scripts that an entry works in."""
+    part = re.search(r"^## Where the code is\s*\n(.*?)(?=^## |\Z)", position, re.M | re.S)
+    return set(re.findall(r"\b(?:crates|apps|scripts|plugins)/[\w-]+", part[1])) if part else set()
+
+
+def show_who() -> None:
+    tools: dict[str, list[dict]] = {}
+    for item in pieces():
+        holder = holds(item["body"])
+        if holder:
+            tools.setdefault(re.split(r"[\s,]", holder)[0], []).append(item)
+    if not tools:
+        print("Nobody holds anything right now.")
+    for tool, items in sorted(tools.items()):
+        print(f"{tool}: {len(items)}")
+        for item in items:
+            holder, when, _ = split(item["body"])
+            print(f"  #{item['number']} {item['title']}  ({holder}; {ago(when)})")
+
+
+def neighbours(number: int, position: str) -> list[str]:
+    """Held entries that work in the same place."""
+    mine, found = places(position), []
+    for item in pieces():
+        holder = holds(item["body"])
+        shared = mine & places(split(item["body"])[2])
+        if item["number"] != number and holder and shared:
+            found.append(f"#{item['number']} {item['title']} ({holder}): {', '.join(sorted(shared))}")
+    return found
+
+
 def must_hold(found: dict, me: str) -> None:
     holder, _, _ = split(found["body"])
     if holder != me:
@@ -206,7 +239,7 @@ def must_hold(found: dict, me: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("what", nargs="?", default="list",
-                        choices=["list", "show", "take", "save", "free", "done", "new", "template"])
+                        choices=["list", "who", "show", "take", "save", "free", "done", "new", "template"])
     parser.add_argument("number", nargs="?", type=int)
     parser.add_argument("--as", dest="me", help="your tool and model")
     parser.add_argument("--file", help="the position, or - to read it from the input")
@@ -216,6 +249,8 @@ def main() -> None:
 
     if args.what == "list":
         return show_list()
+    if args.what == "who":
+        return show_who()
     if args.what == "template":
         return print(TEMPLATE, end="")
     if args.what != "new" and args.number is None:
@@ -248,7 +283,11 @@ def main() -> None:
         if split(issue(args.number)["body"])[0] != me:
             sys.exit("Somebody else took it in the same moment. Choose another one.")
         api(f"{path}/comments", "POST", {"body": f"**{me}** goes on with this from here."})
-        return print(f"#{args.number} is yours.\n\n{position}")
+        print(f"#{args.number} is yours.\n\n{position}")
+        near = neighbours(args.number, position)
+        if near:
+            print("Others work in the same place. Agree with them who changes which file:\n  " + "\n  ".join(near))
+        return
 
     must_hold(found, me)
     if args.what == "save":
