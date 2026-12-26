@@ -300,8 +300,22 @@ impl HostSession {
         )
     }
 
-    /// Skip the pixel copy out of the readback buffer (still submit and wait):
-    /// [`Self::frame`] then returns a black image.
+    /// The GPU memory in use and set aside (MiB), and the `most` labels that hold the largest part:
+    /// `used= held= <label>=<MiB>x<count> ...`.
+    pub fn gpu_memory(&self, most: usize) -> String {
+        let Some(r) = self.renderer.device.generate_allocator_report() else { return "(no report)".into() };
+        let mut by: std::collections::HashMap<&str, (u64, u32)> = std::collections::HashMap::new();
+        for a in &r.allocations {
+            let e = by.entry(&a.name).or_default();
+            *e = (e.0 + a.size, e.1 + 1);
+        }
+        let mut by: Vec<_> = by.into_iter().collect();
+        by.sort_by_key(|(name, (size, _))| (std::cmp::Reverse(*size), *name));
+        let mib = |b: u64| b.div_ceil(1 << 20);
+        let list: String = by.iter().take(most).map(|(n, (size, k))| format!(" {}={}x{k}", n.replace(' ', "_"), mib(*size))).collect();
+        format!("used={} held={}{list}", mib(r.total_allocated_bytes), mib(r.total_reserved_bytes))
+    }
+
     /// GPU time per pass of the last frame (`FP_GPU_TIMES=1`) and the
     /// triangles it drew: `gpu: skin= grass= shadow= ... total= tris main= shadow= near=`.
     pub fn gpu_times(&self) -> String {
@@ -310,6 +324,8 @@ impl HostSession {
         format!("{t} tris main={m} shadow={sh} near={ne}")
     }
 
+    /// Skip the pixel copy out of the readback buffer (still submit and wait):
+    /// [`Self::frame`] then returns a black image.
     pub fn set_skip_readback_copy(&mut self, skip: bool) {
         self.renderer.skip_readback_copy = skip;
     }
