@@ -60,6 +60,7 @@ pub mod player;
 pub mod rng;
 pub mod spaces;
 pub mod stalk;
+pub mod shore;
 pub mod story;
 pub mod street;
 pub mod stuff;

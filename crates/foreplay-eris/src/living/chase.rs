@@ -144,7 +144,11 @@ pub fn run(hunter: Legs, prey: Legs, away: f32, safe: f32) -> Run {
         metres += speed[0] * DT;
         t += DT;
         losing = if gap >= was { losing + DT } else { 0.0 };
-        if (losing > GIVES_UP && breath[0] < 0.05) || losing > hunter.burst || metres + gap - away > safe || t > 600.0 {
+        if (losing > GIVES_UP && breath[0] < 0.05)
+            || losing > hunter.burst
+            || metres + gap - away > safe
+            || t > 600.0
+        {
             return Run {
                 caught: false,
                 metres,
@@ -260,7 +264,10 @@ impl Match {
         static ALL: [[OnceLock<Match>; N]; N] = [const { [const { OnceLock::new() }; N] }; N];
         let works = hunter.nature().prey.iter().find(|x| x.0 == prey)?.1;
         let herd = prey.nature().herd;
-        Some(ALL[hunter as usize][prey as usize].get_or_init(|| Self::new(hunter, prey, works, herd)))
+        Some(
+            ALL[hunter as usize][prey as usize]
+                .get_or_init(|| Self::new(hunter, prey, works, herd)),
+        )
     }
 }
 
@@ -312,7 +319,14 @@ mod tests {
         for h in Species::ALL {
             for &(p, works) in h.nature().prey {
                 let m = Match::of(h, p).unwrap();
-                println!("{h:?} after {p:?}: {:.0} of 100, creeps from 0 to {:.0} m, holds {:.2}; gets a fit one from {:.0} m, one at 80 % from {:.0} m", works * 100.0, m.creeps, m.holds, m.gets(1.0), m.gets(0.8));
+                println!(
+                    "{h:?} after {p:?}: {:.0} of 100, creeps from 0 to {:.0} m, holds {:.2}; gets a fit one from {:.0} m, one at 80 % from {:.0} m",
+                    works * 100.0,
+                    m.creeps,
+                    m.holds,
+                    m.gets(1.0),
+                    m.gets(0.8)
+                );
                 assert!(m.creeps > REACH && m.gets(0.7) >= m.gets(1.0));
             }
         }

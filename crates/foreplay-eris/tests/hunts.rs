@@ -1,12 +1,12 @@
 //! Hunts on the savanna: who gets whom, how often, after how far, and which one of the herd.
+use bevy_math::Vec2;
+use foreplay_eris::living::World;
 use foreplay_eris::living::chase::born;
 use foreplay_eris::living::land::{Land, PlaceKind, Spot};
-use foreplay_eris::living::life::{DAY, Soul, Species};
+use foreplay_eris::living::life::{DAY, Soul, Species, hour};
 use foreplay_eris::living::nature::YEAR;
 use foreplay_eris::living::story::What;
 use foreplay_eris::living::web::SAVANNA;
-use foreplay_eris::living::World;
-use bevy_math::Vec2;
 use std::collections::BTreeMap;
 
 fn savanna(seed: u64) -> World {
@@ -42,6 +42,8 @@ fn the_hunters_get_the_slow_ones() {
     // Kills, tries, metres.
     let mut all: BTreeMap<(usize, usize), [f32; 3]> = BTreeMap::new();
     let (mut taken, mut others) = (Vec::new(), Vec::new());
+    // Kills from 8 to 16, and all.
+    let mut by_day: BTreeMap<usize, [f32; 2]> = BTreeMap::new();
     for seed in 1..=4 {
         let mut w = savanna(seed);
         w.advance(2 * YEAR * DAY);
@@ -55,22 +57,48 @@ fn the_hunters_get_the_slow_ones() {
                 (What::Escaped, Some(o)) => (o, e.who),
                 _ => continue,
             };
-            let (Some(h), Some(p)) = (animal(hunter), animal(prey)) else { continue };
+            let (Some(h), Some(p)) = (animal(hunter), animal(prey)) else {
+                continue;
+            };
             let n = all.entry((h as usize, p as usize)).or_default();
             n[1] += 1.0;
             n[2] += e.n as f32;
             if e.what == What::Killed {
                 n[0] += 1.0;
+                let d = by_day.entry(h as usize).or_default();
+                d[0] += f32::from(u8::from((8.0..16.0).contains(&hour(e.when))));
+                d[1] += 1.0;
                 if p.nature().herd > 1 {
                     taken.push(born(prey));
                 }
             }
         }
-        others.extend((0..w.beings.len() as u32).filter(|&i| animal(i).is_some_and(|s| s.nature().herd > 1)).map(born));
+        others.extend(
+            (0..w.beings.len() as u32)
+                .filter(|&i| animal(i).is_some_and(|s| s.nature().herd > 1))
+                .map(born),
+        );
     }
     for (&(h, p), &[kills, tries, metres]) in &all {
-        println!("{:?} after {:?}: {kills} of {tries} ({:.0} %), {:.0} m", Species::ALL[h], Species::ALL[p], 100.0 * kills / tries, metres / tries);
+        println!(
+            "{:?} after {:?}: {kills} of {tries} ({:.0} %), {:.0} m",
+            Species::ALL[h],
+            Species::ALL[p],
+            100.0 * kills / tries,
+            metres / tries
+        );
     }
+    for (&h, d) in &by_day {
+        println!(
+            "{:?}: {:.0} % of {} kills between 8 and 16",
+            Species::ALL[h],
+            100.0 * d[0] / d[1],
+            d[1]
+        );
+    }
+    let share = |h: Species| by_day.get(&(h as usize)).map_or(0.0, |d| d[0] / d[1]);
+    // Measured 0.70 for cheetahs, 0.16 for hyenas (PMC5215178).
+    assert!(share(Species::Cheetah) > 0.45 && (0.05..0.4).contains(&share(Species::Hyena)));
     let far = |h: Species, p: Species| all[&(h as usize, p as usize)];
     // Measured: 139 m in the middle for cheetahs, kilometres for hyenas; a third to a half of a
     // cheetah's hunts on small prey work out.
@@ -79,6 +107,11 @@ fn the_hunters_get_the_slow_ones() {
     let [_, tries, metres] = far(Species::Hyena, Species::Wildebeest);
     assert!(metres / tries > 500.0);
     let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
-    println!("born this fit: {:.3} those taken ({}), {:.3} all", mean(&taken), taken.len(), mean(&others));
+    println!(
+        "born this fit: {:.3} those taken ({}), {:.3} all",
+        mean(&taken),
+        taken.len(),
+        mean(&others)
+    );
     assert!(taken.len() > 40 && mean(&taken) < mean(&others) - 0.01);
 }

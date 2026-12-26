@@ -427,7 +427,8 @@ impl World {
     /// Fills the country round a town with animals.
     fn stock(&mut self, town: u16) {
         let mut wild: Vec<PlaceId> = Vec::new();
-        for k in [PlaceKind::Woods, PlaceKind::Meadow, PlaceKind::Ridge] {
+        use PlaceKind::*;
+        for k in [Woods, Meadow, Ridge, Waterhole] {
             wild.extend(self.land.in_town(town, k));
         }
         for s in Species::ALL {

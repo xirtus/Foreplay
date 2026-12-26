@@ -585,6 +585,10 @@ impl World {
         if !b.alive {
             return "dead".into();
         }
+        if let Some(f) = self.brawls().iter().find(|f| f.two.contains(&id)) {
+            let [a, c] = f.two;
+            return format!("fighting with {}", self.name(if a == id { c } else { a }));
+        }
         let (act, place, going) = b
             .trip
             .as_ref()

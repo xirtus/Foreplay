@@ -316,6 +316,14 @@ rely on.
   loose and hurt the hunter. Out of breath and losing ground, a hunter gives up. Cheetahs run
   about 110 m, hyenas more than a kilometre. Speeds are measured ones (Garland 1983,
   Wilson 2013), and how long each keeps them up is a guess fitted to measured chases.
+- **Habits, and what breaks them.** Hunters have their hours, and an empty stomach brings them
+  out in the wrong ones. Prides and packs that are not full lie in the shade by the water,
+  so a waterhole is dangerous by day too. Between 8 and 16, lions make about 3 of 100 kills
+  here, hyenas 10 and cheetahs 54; measured in the wild: 15, 16 and 70 (Droege 2017).
+- **The water's edge** (`living::shore`). A hippo attacks who comes too near, and a calf, an old
+  wound, a full pool or a meeting on land at night make that distance longer. Crocodiles
+  take who comes near when they are hungry. Most people come away with a fright and
+  remember the place and the hour. The distances are guesses.
 - **Injuries** (`living::wounds`). The blow decides what gives: how it came, where it
   landed and how hard. Bare fists mostly bruise; people who trained, cars, ski slopes
   and machines break bones, each in its own way. Every injury has a name, a place, a

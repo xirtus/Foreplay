@@ -11,6 +11,10 @@ use crate::living::story::What;
 use crate::living::world::{Purse, World};
 use crate::living::wounds::{Blow, How};
 
+/// So hungry hunters come out in the wrong hours. GUESS, set so that lions and hyenas make about
+/// 15 % of their kills between 8 and 16 (Droege 2017, PMC5215178).
+const STRAYS: f32 = 0.35;
+
 /// Which three hours of the day.
 fn part_of_day(at: Time) -> usize {
     (at / (3 * HOUR) % 8) as usize
@@ -106,6 +110,12 @@ impl World {
         if self.is_pet(id) {
             return self.weigh_pet(id, awake);
         }
+        // Hours are a habit. An empty stomach breaks it, and a hunter comes out by day.
+        let awake = if sleeps || n.prey.is_empty() {
+            awake
+        } else {
+            awake.max(((hunger - STRAYS) * 2.0).clamp(0.0, 0.9))
+        };
         let known = [
             (f.hunger, hunger),
             (f.thirst, b.thirst),
@@ -153,8 +163,17 @@ impl World {
                 .fold(6000.0, f32::min)
         };
         let hidden = |p: PlaceId| metres(p) / 2500.0 + water(p) / 5000.0 + self.fear_of(id, p);
-        let den = wild(&[PlaceKind::Woods, PlaceKind::Ridge, PlaceKind::Meadow])
-            .filter(|&p| self.kind(p) == n.den)
+        // Prides and packs that are not full lie in the shade by the water, where prey must come:
+        // lions stay six to seven hours at a time (Hwange, pcjournal.705).
+        let waits = n.herd > 1 && !n.prey.is_empty() && n.mass > 20.0 && hunger > 0.45;
+        let dens = &[
+            PlaceKind::Woods,
+            PlaceKind::Ridge,
+            PlaceKind::Meadow,
+            PlaceKind::Waterhole,
+        ];
+        let den = wild(dens)
+            .filter(|&p| self.kind(p) == n.den || waits && self.kind(p) == PlaceKind::Waterhole)
             .min_by(|&a, &b| hidden(a).total_cmp(&hidden(b)))
             .unwrap_or(at);
         let spread = (id % 5) as Time * 11 * MINUTE;
@@ -510,6 +529,10 @@ impl World {
                         self.try_kill(id, o, here);
                     } else if self.hunts(o, s, me) {
                         self.try_kill(o, id, here);
+                    } else if me != s && s == Species::Hippo {
+                        self.clears_the_water(o, id, here);
+                    } else if me != s && me == Species::Hippo {
+                        self.clears_the_water(id, o, here);
                     } else {
                         self.face(id, o, here);
                     }
@@ -535,8 +558,9 @@ impl World {
     fn hunts(&self, hunter: Id, h: Species, prey: Species) -> bool {
         let b = &self.beings[hunter as usize];
         h.nature().prey.iter().any(|p| p.0 == prey)
-            && b.hunger > if b.act == Act::Hunt { 0.25 } else { 0.55 }
-            && b.act != Act::Rest
+            && b.hunger > if b.act == Act::Hunt { 0.25 } else if b.act == Act::Rest && self.kind(b.at) == PlaceKind::Waterhole { 0.5 } else { 0.55 }
+            // What waits by the water or in it is never quite asleep, and the starving wake up.
+            && (b.act != Act::Rest || self.kind(b.at) == PlaceKind::Waterhole || b.hunger > 0.8)
     }
 
     /// How well this body runs today: born so, fed, rested and healthy.
@@ -686,6 +710,9 @@ impl World {
             self.beings[person as usize].act,
             Act::Sleep | Act::Jail | Act::Heal
         ) {
+            return;
+        }
+        if self.at_the_edge(id, person, here) {
             return;
         }
         // Over berries, a bear does not make room.
