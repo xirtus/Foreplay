@@ -177,8 +177,36 @@ impl Air {
     }
 }
 
+/// A part of somebody that flying snow goes round: a round bar between two places.
+#[derive(Clone, Copy, Debug)]
+pub struct Limb {
+    pub ends: [Vec3; 2],
+    pub thick: f32,
+    pub velocity: Vec3,
+}
+
+impl Limb {
+    /// Where on its middle line it is nearest to a place.
+    fn near(&self, p: Vec3) -> Vec3 {
+        let way = self.ends[1] - self.ends[0];
+        self.ends[0] + way * ((p - self.ends[0]).dot(way) / way.length_squared().max(1e-9)).clamp(0.0, 1.0)
+    }
+}
+
+/// Snow that a part of the body has just cut out of its way.
+#[derive(Clone, Copy, Debug)]
+pub struct Cut {
+    pub at: Vec3,
+    pub velocity: Vec3,
+    pub kg: f32,
+    pub rho: f32,
+    pub wide: f32,
+}
+
 #[derive(Debug)]
 pub struct Spray {
+    /// Whom the snow goes round. Set it before each step.
+    pub limbs: Vec<Limb>,
     pub clumps: Vec<Clump>,
     /// Those that fly, roll or lie there, and how many at most; the longest lying go back into the snow.
     pub lumps: Vec<Lump>,
@@ -200,7 +228,7 @@ impl Spray {
     pub fn new(most: usize) -> Self {
         // Rough lumps lie on slopes on which balls would roll on, 24 degrees: by eye from film.
         let pile = Pile::new(Habit { roll: 0.45, dull: 0.9, ..Habit::default() });
-        Self { clumps: vec![], lumps: vec![], heap: 1200, pile, made: 0, celsius: -8.0, air: Air::default(), most, wind: Vec3::ZERO, dice: 1 }
+        Self { limbs: vec![], clumps: vec![], lumps: vec![], heap: 1200, pile, made: 0, celsius: -8.0, air: Air::default(), most, wind: Vec3::ZERO, dice: 1 }
     }
 
     fn roll(&mut self) -> f32 {
@@ -288,6 +316,50 @@ impl Spray {
         }
     }
 
+    /// What legs and hips throw up as they go through snow that lay there, in puffs of about `per` kg.
+    pub fn wade(&mut self, cuts: &[Cut], per: f32) {
+        for c in cuts {
+            let fast = c.velocity.length();
+            let n = (c.kg / per + self.roll()) as usize;
+            // It goes up along with them, so it is not hit at their full speed; how much less is by eye off film,
+            // where many pieces are as big as a thumb.
+            let snow = Break::new(c.rho, self.celsius, 0.4 * fast, 1.5 * c.wide);
+            let left = Vec3::Y.cross(c.velocity).normalize_or(Vec3::X);
+            for _ in 0..n.min(self.most - self.clumps.len().min(self.most)) {
+                let r: [f32; 6] = std::array::from_fn(|_| self.roll());
+                let aside = r[0] + r[1] - 1.0;
+                let at = c.at + left * (aside * 1.4 * c.wide) + Vec3::Y * (0.06 * r[2]) + c.velocity * (r[3] / 60.0);
+                // It cannot go down nor through them, so it goes along with them, up, and out to the sides: 4 m/s up
+                // at about 9 m/s, by eye off film.
+                let way = c.velocity * (0.55 + 0.45 * r[4]) + left * (aside * 0.35 * fast) + Vec3::Y * ((0.20 + 0.40 * r[5]) * fast);
+                self.add(&snow, per, at, way);
+            }
+        }
+    }
+
+    /// Snow that would be inside somebody slides along them instead.
+    fn round(limbs: &[Limb], at: &mut Vec3, velocity: &mut Vec3, dt: f32, big: f32) {
+        for l in limbs {
+            // Where it went past them in this step.
+            let off = (*velocity - l.velocity) * dt;
+            for part in [0.5, 0.0] {
+                let p = *at - off * part;
+                let d = p - l.near(p);
+                let reach = l.thick + big;
+                if d.length_squared() >= reach * reach {
+                    continue;
+                }
+                let n = d.normalize_or(-off.normalize_or(Vec3::Y));
+                *at = p + n * (reach - d.length());
+                let v = *velocity - l.velocity;
+                let into = v.dot(n).min(0.0);
+                // It hardly bounces, and cloth holds on to it a little.
+                *velocity = l.velocity + (v - n * (1.1 * into)) * 0.92;
+                break;
+            }
+        }
+    }
+
     /// `dt` seconds on; `ground` is how high the snow lies. Gives back what has landed.
     pub fn step(&mut self, dt: f32, ground: impl Fn(f32, f32) -> f32) -> Vec<Clump> {
         let mut down = vec![];
@@ -303,6 +375,18 @@ impl Spray {
             *s = (s.0 + kg, s.1 + (c.velocity - self.wind) * kg);
         }
         self.air.load(dt, &snow);
+        // Whoever goes through the air takes some of it along.
+        for l in &self.limbs {
+            let n = ((l.ends[1] - l.ends[0]).length() / (0.6 * Air::CELL)).ceil().max(1.0) as usize;
+            for k in 0..=n {
+                let share = (2.0 * l.thick / Air::CELL).min(1.0) * (1.0 - (-30.0 * dt).exp());
+                let v = self.air.cells.entry(Air::cell(l.ends[0].lerp(l.ends[1], k as f32 / n as f32))).or_default();
+                *v = v.lerp(l.velocity, share);
+            }
+        }
+        // Only what is near somebody can meet them.
+        let limbs = std::mem::take(&mut self.limbs);
+        let (lo, hi) = limbs.iter().flat_map(|l| l.ends).fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p - 0.4), b.max(p + 0.4)));
         let own = Air::RHO * Air::CELL.powi(3);
         clumps.retain_mut(|c| {
             let air = self.wind + self.air.around(c.at, |i| own + snow.get(&i).map_or(0.0, |s| s.0));
@@ -311,6 +395,9 @@ impl Spray {
             let off = c.velocity - air - stir;
             c.velocity = air + stir + (off - Vec3::Y * (9.81 * dt)) / (1.0 + drag(c, off) * dt);
             c.at += c.velocity * dt;
+            if c.at.cmpge(lo).all() && c.at.cmple(hi).all() {
+                Self::round(&limbs, &mut c.at, &mut c.velocity, dt, 0.0);
+            }
             let up = c.at.y > ground(c.at.x, c.at.z);
             if !up {
                 down.push(*c);
@@ -319,6 +406,11 @@ impl Spray {
         });
         self.clumps = clumps;
         self.air.step(dt, &snow);
+        for l in &mut self.lumps {
+            if l.at.cmpge(lo).all() && l.at.cmple(hi).all() {
+                Self::round(&limbs, &mut l.at, &mut l.velocity, dt, 0.4 * l.size);
+            }
+        }
         self.roll_on(dt, ground, &mut down);
         down
     }

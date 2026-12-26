@@ -233,16 +233,22 @@ impl Wound {
 
 /// Where the camera stands, what it looks at and how much of it it sees: it goes along calmly.
 fn cameras(shots: &[Shot]) -> Vec<([Vec3; 2], f32)> {
-    let raw: Vec<(Vec3, f32)> = shots.iter().map(|s| (0.45 * s.at[0] + 0.55 * s.at[1], s.at[0].distance(s.at[1]))).collect();
-    let ease = |i: usize| {
-        let (mut sum, mut all) = ((Vec3::ZERO, 0.0), 0.0);
-        for (j, r) in raw.iter().enumerate() {
-            let w = (-((j as f32 - i as f32) / 9.0).powi(2)).exp();
-            sum = (sum.0 + r.0 * w, sum.1 + r.1 * w);
+    // The middle between both, a little towards where the zebra's head is, and how far apart they are.
+    let raw: Vec<(Vec3, Vec3, f32)> = shots
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (0.45 * s.at[0] + 0.55 * s.at[1], (0.45 - 0.65 * smooth(72.0, 112.0, i as f32)) * (s.poses[1].joints[bone::HEAD].1 - s.at[1]).with_y(0.0), s.at[0].distance(s.at[1])))
+        .collect();
+    let mean = |i: usize, wide: f32, of: &dyn Fn(usize) -> Vec3| {
+        let (mut sum, mut all) = (Vec3::ZERO, 0.0);
+        for j in 0..raw.len() {
+            let w = (-((j as f32 - i as f32) / wide).powi(2)).exp();
+            sum += of(j) * w;
             all += w;
         }
-        (sum.0 / all, sum.1 / all)
+        sum / all
     };
+    let ease = |i: usize| (mean(i, 5.0, &|j| raw[j].0) + mean(i, 11.0, &|j| raw[j].1), mean(i, 9.0, &|j| Vec3::splat(raw[j].2)).x);
     (0..shots.len())
         .map(|i| {
             let (c, apart) = ease(i);
@@ -250,7 +256,7 @@ fn cameras(shots: &[Shot]) -> Vec<([Vec3; 2], f32)> {
             // From ahead round to where its throat is, so that she does not hide it in the end.
             let round = 0.70 + 1.10 * smooth(20.0, 125.0, i as f32);
             let from = vec3(round.sin(), 0.22 + 0.13 * smooth(45.0, 105.0, i as f32), round.cos()).normalize();
-            ([to + from * (3.8 + 0.8 * apart), to], 1.95 + 0.42 * apart - 0.45 * smooth(85.0, 140.0, i as f32))
+            ([to + from * (3.8 + 0.8 * apart), to], 1.95 + 0.42 * apart - 0.38 * smooth(85.0, 140.0, i as f32))
         })
         .collect()
 }
@@ -266,6 +272,22 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize) {
         return tell(&shots, [&plans[0], &plans[1]]);
     }
     let cams = cameras(&shots);
+    if std::env::var_os("SEEN").is_some() {
+        // How far both reach in the picture: 1 is its edge.
+        for (i, ([eye, to], sees)) in cams.iter().enumerate() {
+            let (ahead, right, up) = Lens { eye: *eye, to: *to, view: 1.0, open: 0.0, focus: 1.0 }.axes();
+            let all = [0, 1].map(|k| {
+                shots[i].poses[k].joints.iter().fold([9.0f32, -9.0, 9.0, -9.0], |m, j| {
+                    let v = j.1 - *eye;
+                    let far = v.dot(ahead) * sees / eye.distance(*to);
+                    let (x, y) = (v.dot(right) / far * 2.0 * size.1 as f32 / size.0 as f32, v.dot(up) / far * 2.0);
+                    [m[0].min(x), m[1].max(x), m[2].min(y), m[3].max(y)]
+                })
+            });
+            println!("{i}: her {:.2?} it {:.2?}", all[0], all[1]);
+        }
+        return;
+    }
     let mut rng = Rng(7);
     let worn = [0, 1].map(|k| {
         let hairs = if rough { 1000 } else { number("HAIRS", 1_500_000) };
@@ -325,7 +347,7 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize) {
         }
         world.change(parts);
         // The shutter is open for a 70th of a second, and the camera goes along with them.
-        let mean = |j: usize| 0.5 * (shots[j].at[0] + shots[j].at[1]);
+        let mean = |j: usize| cams[j].0[1];
         let (a, b) = (i.saturating_sub(2), (i + 2).min(shots.len() - 1));
         world.passes = -(mean(b) - mean(a)).with_y(0.0) / (b - a) as f32 * FPS as f32 / 70.0;
         save(&name, &world.picture(&lens, size, rays), size.0, 0.62);

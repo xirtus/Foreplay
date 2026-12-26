@@ -2314,8 +2314,8 @@
     ],
     "license": "MPL-2.0",
     "docs": [],
-    "repo": "https://github.com/xirtus/Matsynth",
-    "notes": "Called Matsynth until 2026-12-26; engine code and this plugin id keep the old name. In a crate of the engine: matsynth.workspace = true. In a game of its own: matsynth = { package = \"mapsynth\", git = \"https://github.com/xirtus/Matsynth\", rev = \"...\" }. CLI, in its own repository: cargo run --release -- preset NAME --out DIR grows a preset as Poly Haven-named maps; mapsynth fit fits a new preset to a scan. Flora switch: FLORA_MATERIALS=matsynth."
+    "repo": "https://github.com/xirtus/mapsynth",
+    "notes": "Called Matsynth until 2026-12-26; engine code and this plugin id keep the old name. In a crate of the engine: matsynth.workspace = true. In a game of its own: matsynth = { package = \"mapsynth\", git = \"https://github.com/xirtus/mapsynth\", rev = \"...\" }. CLI, in its own repository: cargo run --release -- preset NAME --out DIR grows a preset as Poly Haven-named maps; mapsynth fit fits a new preset to a scan. Flora switch: FLORA_MATERIALS=mapsynth."
   },
   {
     "id": "metro",
@@ -3050,7 +3050,7 @@
     "id": "powder",
     "name": "Powder: skis on snow with depth and a memory",
     "category": "gameplay",
-    "summary": "The ski showcase: two skis, a pair of legs and a weight above them, on snow that packs until it carries. Skiers sink when slow and rise when fast, carve and skid by what the snow can hold, swallow moguls with their knees, drop off cliffs, fly off jumps with filmed backflips and throw powder that carries its own wind. Somebody thrown off their skis tumbles by weight and joints alone, and gets up and skis on. Friends stand about on their poles, talk and point. A body on Instinct follows; a pilot finds the way down a winter mountain grown by TerrainForge, between the trees of its forest.",
+    "summary": "The ski showcase: two skis, a pair of legs and a weight above them, on snow that packs until it carries. Skiers sink when slow and rise when fast, carve and skid by what the snow can hold, swallow moguls with their knees, drop off cliffs, fly off jumps with filmed backflips and throw powder that carries its own wind. In deep snow their legs plough it up over the chest, and it slides round the body, never through it. Somebody thrown off their skis tumbles by weight and joints alone, and gets up and skis on. Friends stand about on their poles, talk and point. A body on Instinct follows; a pilot finds the way down a winter mountain grown by TerrainForge, between the trees of its forest.",
     "status": "experimental",
     "crate": "foreplay-powder",
     "paths": [

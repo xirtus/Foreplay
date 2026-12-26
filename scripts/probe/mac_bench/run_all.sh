@@ -88,7 +88,7 @@ fi
 
 # --- Matsynth: goals are under 2 ms to update a hole and under 0.5 ms for the sun ---
 cd /; rm -rf "$MS"
-if git clone --depth 1 https://github.com/xirtus/matsynth.git "$MS"; then
+if git clone --depth 1 https://github.com/xirtus/mapsynth.git "$MS"; then
   cd "$MS"
   echo "matsynth at $(git rev-parse --short HEAD)" | tee -a "$OUT/summary.txt"
   cargo build --release --features gpu --example horizon_gpu || echo "matsynth build failed" >> "$OUT/summary.txt"
