@@ -58,11 +58,11 @@ fn knit(q: vec2f) -> vec3f {
 @fragment fn fs_folk(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let p = v.p; let vn0 = normalize(v.n); let e = normalize(g.cam.xyz - p); var n = vn0; if (dot(n, e) < -.15) { n = -n; }
     let dist = length(g.cam.xyz - p); let k = i32(floor(v.id + .5)); var alb = v.ln; var ro = .85; var sheen = .7;
-    if (k == 1) { ro = .28; sheen = .1; } else if (k == 2) { ro = .48; sheen = .25; } else if (k == 3) { ro = .5; sheen = .5; }
+    if (k == 1) { ro = .28; sheen = .1; } else if (k == 2) { ro = .48; sheen = .25; } else if (k == 3) { ro = .5; sheen = .06; alb *= .6; }
     var sh = sun_shadow(p, vn0, v.pos.xy); if (on_square(p, .1) && dist < 14. && p.y - height(p.xz) < .7 && sh > .004) { sh = min(sh, ground_shadow(p + vn0 * .006, .5, 1.4)); }
     var c = shade_cloth(p, n, alb, mix(.62, 1., n.y * .5 + .5), sh, ro, sheen);
     // light goes on a little way in skin, and comes back red
-    if (k == 2) { let nl = dot(n, g.sun.xyz); c += alb * vec3f(1., .28, .14) * g.sun_c.rgb * sh * max(ss(-.35, .25, nl) - max(nl, 0.), 0.) * .12; }
+    if (k == 2) { let nl = dot(n, g.sun.xyz); c += alb * vec3f(1., .28, .14) * g.sun_c.rgb * sh * max(ss(-.35, .25, nl) - max(nl, 0.), 0.) * .06; }
     return vec4f(fogged(c, p), 1.);
 }
 @fragment fn fs_mat(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {

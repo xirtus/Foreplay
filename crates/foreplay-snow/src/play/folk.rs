@@ -80,10 +80,13 @@ fn under(s: &Snow, x: f32, z: f32, load: f32) -> f32 {
 
 impl Actor {
     pub fn new(build: Build, at: Vec2, yaw: f32, s: &Snow, seed: u32) -> Actor {
-        let me = Thrower::new(build, Vec3::new(at.x, 0.0, at.y), yaw, &|x, z, l| under(s, x, z, l), seed);
+        let mut me = Thrower::new(build, Vec3::new(at.x, 0.0, at.y), yaw, &|x, z, l| under(s, x, z, l), seed);
+        // so that there is somebody to see at once
+        let mut now = Playing::default();
+        me.step(1.0 / 60.0, &Wish::default(), &|x, z, l| under(s, x, z, l), &mut now);
         Actor {
             me,
-            now: Playing::default(),
+            now,
             rolls: false,
             boots: [Vec3::ZERO; 2],
         }

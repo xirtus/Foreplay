@@ -11,6 +11,8 @@
 //! - `--weather 4,60`: before the scene, so many seconds at so many degrees (repeat it: a thaw, then a frost)
 //! - `--at 0,9,0`: start the scene there, turned so many degrees
 //! - `--film 100,220`: with `--shots`, save these frames instead, 30 for each second
+//! - `--beside 1,60,3.5`: with `--shots`, the camera goes along with rival 1 (3 is the walker), so many degrees from
+//!   where they face at first and so many metres away
 //! - `--sound FILE.wav`: with the fixed scene, write what it sounds like
 use bevy_math::Vec2;
 use crate::Detail;
@@ -19,7 +21,7 @@ use crate::play::folk::Cast;
 use crate::play::foley::{self, Foley};
 use crate::play::igloo::Igloo;
 use crate::play::show::{ACTS, Show, Sky};
-use crate::play::{Input, Play};
+use crate::play::{Event, Input, Play, View};
 use crate::render::{Light, Look, Renderer};
 use std::sync::Mutex;
 use std::{collections::VecDeque, sync::Arc, time::Instant};
@@ -47,6 +49,7 @@ struct Options {
     bench: bool,
     until: u32,
     film: Option<(u32, u32)>,
+    beside: Option<(usize, f32, f32)>,
     watch: Option<(f32, f32)>,
     sound: Option<String>,
     fight: Option<Level>,
@@ -74,6 +77,7 @@ fn options() -> Result<Options, Failure> {
         bench: false,
         until: 690,
         film: None,
+        beside: None,
         watch: None,
         sound: None,
         fight: None,
@@ -96,6 +100,12 @@ fn options() -> Result<Options, Failure> {
             "--show" => o.show = Some(value()?.parse::<usize>()?.saturating_sub(1)),
             "--fight" => {
                 o.fight = Some(Level::parse(&value()?).ok_or("--fight takes easy, normal or hard")?)
+            }
+            "--beside" => {
+                let v = value()?;
+                let n: Vec<f32> = v.split(',').map(str::parse).collect::<Result<_, _>>()?;
+                let [who, turn, far] = n[..] else { return Err("--beside wants who,degrees,metres".into()) };
+                o.beside = Some((who as usize, turn.to_radians(), far));
             }
             "--film" => {
                 let v = value()?;
@@ -367,6 +377,8 @@ fn scene(o: &Options, invite: Invite) -> Result<(), Failure> {
     });
     let view = t.create_view(&Default::default());
     let mut i = Input::default();
+    let mut beside = None;
+    let mut did = vec![];
     let mut show = Show::default();
     if let Some(n) = o.show {
         show.go(&mut p, n);
@@ -383,9 +395,34 @@ fn scene(o: &Options, invite: Invite) -> Result<(), Failure> {
                 f(&mut p, &mut i);
             }
         }
+        if let Some((who, turn, far)) = o.beside {
+            // looks at where they are, a little late and never at a step or a breath
+            let b = p.fight.rivals.get(who).map_or(&p.body, |f| &f.body);
+            let to = bevy_math::Vec3::new(b.pos.x, p.snow.f.surf(b.pos.x, b.pos.y), b.pos.y);
+            let (at, way) = beside.get_or_insert((to, b.yaw + turn));
+            *at = at.lerp(to, 1.0 - (-1.0f32 / 60.0 * 2.0).exp());
+            let eye = *at + bevy_math::Vec3::new(way.sin() * far, 0.0, way.cos() * far);
+            let floor = p.snow.f.surf(eye.x, eye.z) + 0.5;
+            let eye = eye.with_y((at.y + 1.35).max(floor));
+            p.view = Some(View { p: eye, at: *at + bevy_math::Vec3::Y * 0.85, fov: 42.0 });
+            p.fight.demo = true;
+        }
         let t0 = Instant::now();
         p.update(1.0 / 60.0, &i);
         sim.push(t0.elapsed().as_secs_f32() * 1e3);
+        if o.beside.is_some() {
+            // what there is to film, and when
+            let doing: Vec<_> = p.fight.rivals.iter().map(|f| f.doing()).collect();
+            if doing != did {
+                println!("{n}: {}", doing.join(", "));
+                did = doing;
+            }
+            for e in &p.events {
+                if let Event::Struck { who, by, .. } = e {
+                    println!("{n}: {by} hits {who}");
+                }
+            }
+        }
         if o.sound.is_some() {
             let e = p.eye();
             heard.temp = p.snow.f.temp;
