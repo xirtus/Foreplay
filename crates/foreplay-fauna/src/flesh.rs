@@ -1572,7 +1572,7 @@ impl Body {
         let mut part = Self {
             rest: self.rest.clone(),
             muscles: self.muscles.clone(),
-            folds: self.folds.as_ref().map(|f| (f.0, Vec::new())),
+            folds: self.folds.as_ref().map(|f| Folds { by: f.by, high: Vec::new() }),
             ..Self::default()
         };
         for t in self.indices.chunks(3) {
@@ -1586,7 +1586,7 @@ impl Body {
                     part.vertices.push(self.vertices[i]);
                     part.under.extend(self.under.get(i).copied());
                     if let (Some(to), Some(from)) = (&mut part.folds, &self.folds) {
-                        to.1.push(from.1.get(i).copied().unwrap_or(0.0));
+                        to.high.push(from.high.get(i).copied().unwrap_or(0.0));
                     }
                 }
                 part.indices.push(new[i]);
