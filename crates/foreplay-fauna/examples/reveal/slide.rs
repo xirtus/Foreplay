@@ -93,7 +93,7 @@ fn tris(parts: &[Part], rest: &[Vec3], pose: &Pose) -> (Vec<Tri>, Vec<Tri>) {
 }
 
 /// Flesh and organs lie at least `deep` under the skin and leave room for the eyes.
-fn tuck(parts: &mut [Part], body: &foreplay_fauna::Body, deep: f32) {
+pub fn tuck(parts: &mut [Part], body: &foreplay_fauna::Body, deep: f32) {
     let side = 0.012f32.max(1.2 * deep);
     let key = |p: Vec3| (p / side).floor().as_ivec3();
     let mut near: std::collections::HashMap<bevy_math::IVec3, Vec<u32>> = std::collections::HashMap::new();
@@ -331,9 +331,9 @@ fn sails(inside: &mut Inside, body: &foreplay_fauna::Body) {
 
 /// An animal with all that is under its skin, to be drawn in any pose.
 pub struct Living {
-    inside: Inside,
+    pub inside: Inside,
     hearts: Vec<Part>,
-    worn: crate::moving::Worn,
+    pub worn: crate::moving::Worn,
     /// Layers that the line has not come to yet, or has done with, are left out.
     pub lean: bool,
 }

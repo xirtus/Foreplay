@@ -183,12 +183,14 @@ pub struct Peel {
     pub cut: Option<u16>,
     /// Each piece is made of the same all through, as a liver is.
     pub even: bool,
+    /// It is one closed body, like flesh, whatever a single ray says.
+    pub solid_all: bool,
 }
 
 impl Peel {
     pub fn new(tris: Vec<Tri>, rest: Vec<Tri>, cut: Option<u16>) -> Self {
         assert!(rest.is_empty() || rest.len() == tris.len(), "every face has its place at rest");
-        let mut me = Self { tris, rest, nodes: Vec::new(), flat: Vec::new(), gone: Gone::Nothing, only: Gone::Nothing, cut, even: false };
+        let mut me = Self { tris, rest, nodes: Vec::new(), flat: Vec::new(), gone: Gone::Nothing, only: Gone::Nothing, cut, even: false, solid_all: false };
         me.sort();
         me
     }
@@ -513,14 +515,17 @@ impl<'a> Scene<'a> {
                 for _ in 0..64 {
                     let end = end.min(far);
                     if start >= end { break; }
-                    let Some(h) = nearest_of(&l.nodes, &l.flat, from, d, start, end, false) else { break };
+                    // At a cut its far wall counts even where another layer hides it.
+                    let Some(h) = nearest_of(&l.nodes, &l.flat, from, d, start, if fresh && l.solid_all { f32::INFINITY } else { end }, false) else { break };
                     let (c, face) = corner_of(&l.tris, &h);
                     let front = face.dot(d) < 0.0;
                     // Only what has a wall the other way too was cut through; a thin sheet was not.
                     let inside = || {
-                        nearest_of(&l.nodes, &l.flat, from + d * b, -d, 1e-5, 4.0, false).is_some_and(|h| corner_of(&l.tris, &h).1.dot(-d) > 0.0)
+                        let leaves = |way: Vec3| nearest_of(&l.nodes, &l.flat, from + d * b, way, 1e-5, 4.0, false).is_some_and(|h| corner_of(&l.tris, &h).1.dot(way) > 0.0);
+                        // Where big muscles fold one way can be wrong: most of five decide.
+                        if l.solid_all { [-d, Vec3::Y, Vec3::X, Vec3::NEG_X, Vec3::NEG_Y].into_iter().filter(|w| leaves(*w)).count() > 2 } else { leaves(-d) }
                     };
-                    if fresh && !front && let Some(kind) = l.cut && inside() {
+                    if fresh && (!front || l.solid_all) && let Some(kind) = l.cut && inside() {
                         // The ray came out of the gap into the middle of it.
                         let kind = if l.even { l.tris[h.tri as usize].kind } else { kind };
                         let p = from + d * b;
@@ -532,6 +537,7 @@ impl<'a> Scene<'a> {
                         }
                     }
                     fresh = false;
+                    if h.t >= end { break; }
                     let kind = l.tris[h.tri as usize].kind;
                     if let Some(m) = l.made(&h, c, kind, front, fine * h.t, None, self.matter) {
                         far = h.t;

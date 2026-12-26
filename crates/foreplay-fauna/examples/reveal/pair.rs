@@ -7,7 +7,7 @@
 use crate::beast::{self, Beast};
 use crate::slide::{Living, between, matter, number};
 use crate::trace::{Corner, Gone, Lens, Matter, Peel, Rng, Scene, Tri};
-use crate::{save, scene, stride};
+use crate::{slide, save, scene, stride};
 use bevy_math::{Vec2, Vec3, vec3};
 use foreplay_fauna::{Intent, Plan, Walker, bone};
 use std::f32::consts::PI;
@@ -47,7 +47,9 @@ pub fn draw(size: (usize, usize), rays: usize) {
         }
     }
     let mut rng = Rng(7);
-    let it = Living::new(&plan, "zebra", &poses.iter().step_by(24).collect::<Vec<_>>(), number("HAIRS", 700_000.0) as usize, &mut rng);
+    let mut it = Living::new(&plan, "zebra", &poses.iter().step_by(24).collect::<Vec<_>>(), number("HAIRS", 700_000.0) as usize, &mut rng);
+    // Here the bones are drawn under a whole skin too: none may stand out of it.
+    slide::tuck(&mut it.inside.bones, &it.worn.body, 0.015);
     said("grown");
     let few = plan.grow(number("COARSE", 0.034));
     let still = few.posed(&stands(ASIDE).pose());
@@ -92,6 +94,7 @@ pub fn draw(size: (usize, usize), rays: usize) {
         for p in &mut peels {
             (p.gone, p.only) = (gone, Gone::Nothing);
         }
+        peels[4].solid_all = true;
         // Where the cut goes through all, the skin is only what the rest leaves over.
         let hide = peels.remove(1);
         peels.push(hide);
