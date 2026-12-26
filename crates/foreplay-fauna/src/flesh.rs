@@ -935,7 +935,10 @@ impl Plan {
                     },
                     loose: 0.0,
                     bones: [id as u8, bone::HEAD as u8, 0, 0],
-                    weights: if u < 0.1 && !hyena {
+                    weights: if hyena && u < 0.02 {
+                        // Its lowest edge hangs beside the cheek, not on it.
+                        [0.5 + u * 25.0, 0.5 - u * 25.0, 0.0, 0.0]
+                    } else if u < 0.1 && !hyena {
                         [(0.5 + u * 5.0).max(0.0), (0.5 - u * 5.0).min(1.0), 0.0, 0.0]
                     } else {
                         [1.0, 0.0, 0.0, 0.0]

@@ -138,9 +138,9 @@ const HYENA_SLIT: [[f32; 2]; 14] = [
 /// Black skin all round it, and on the lower lid a blue grey band that runs
 /// out to the corner at the nose.
 const HYENA_BARE: [[f32; 2]; 16] = [
-    [1.40, -0.40], [1.02, 0.02], [0.92, 0.41], [0.70, 0.60], [0.40, 0.62], [-0.01, 0.54], [-0.33, 0.38],
-    [-0.62, 0.10], [-0.55, -0.23], [-0.35, -0.48], [-0.05, -0.64], [0.26, -0.69], [0.55, -0.64], [0.85, -0.56],
-    [1.15, -0.66], [1.38, -0.62],
+    [1.40, -0.40], [1.02, 0.00], [0.92, 0.35], [0.70, 0.52], [0.40, 0.53], [-0.01, 0.45], [-0.33, 0.30],
+    [-0.55, 0.08], [-0.48, -0.18], [-0.30, -0.40], [-0.04, -0.54], [0.26, -0.59], [0.55, -0.55], [0.85, -0.48],
+    [1.15, -0.56], [1.36, -0.54],
 ];
 const HYENA_BAND: [[f32; 2]; 16] = [
     [-0.40, 0.06], [-0.50, -0.06], [-0.42, -0.33], [-0.14, -0.56], [0.25, -0.64], [0.54, -0.59], [0.85, -0.50],
@@ -659,7 +659,10 @@ impl Plan {
                 let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
                 let own = 0.12 * noise(p * 260.0, self.seed + 74);
                 let near = smooth(0.80, 0.10, from_edge(&HYENA_BARE, q) + own);
-                return colour.lerp(vec3(0.045, 0.038, 0.035), 0.62 * near);
+                // And a shade that runs on from the inner corner to the nose.
+                let shade = ((q - vec2(1.75, 0.15)) / vec2(0.95, 0.62)).length() + 2.0 * own;
+                let near = near.max(0.75 * smooth(1.1, 0.35, shade));
+                return colour.lerp(vec3(0.050, 0.044, 0.041), 0.62 * near);
             }
             if self.name != "male grey wolf" {
                 return colour;

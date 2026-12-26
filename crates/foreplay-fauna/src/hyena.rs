@@ -221,7 +221,7 @@ impl Plan {
                 eye_radius: 0.0150,
                 gaze: [0.60, 0.04, 0.80],
                 // Its short neck reaches the ground only when the forelegs bend.
-                bow: 4.0,
+                bow: 5.0,
                 mass: 60.0,
                 ribs: 15,
                 whiskers: (SKULL.at([0.0, -34.0, 14.0]), 0.060),
@@ -265,7 +265,7 @@ impl Skin {
             blend(
                 &mut c,
                 vec3(0.262, 0.165, 0.098),
-                0.75 * up * smooth(66.0, 25.0, m.x),
+                0.62 * up * smooth(84.0, 40.0, m.x),
             );
             // Paler cheeks and the side of the neck.
             blend(
@@ -274,7 +274,7 @@ impl Skin {
                 0.70 * smooth(-95.0, -150.0, m.z + w) * smooth(60.0, 20.0, m.y),
             );
             // Tan at the sides.
-            blend(&mut c, vec3(0.215, 0.155, 0.105), 0.60 * smooth(38.0, 62.0, m.x + w));
+            blend(&mut c, vec3(0.215, 0.155, 0.105), 0.72 * smooth(32.0, 58.0, m.x + w));
             // Into the coat of the neck without an edge.
             c = c.lerp(sand.lerp(grey, 0.30 * neck) * (1.0 + p.mottle), smooth(-150.0, -225.0, m.z + w));
             // The dark mask: all of the muzzle, up between the eyes and round them.
@@ -305,7 +305,7 @@ impl Skin {
                 0.30 * smooth(1.2, 0.4, fleck + 0.06 * w),
             );
             // Fine folds of loose skin fan out over the forehead.
-            let way = 0.62 * m.x + 0.34 * (m.y - 0.4 * m.z) + 2.2 * noise(p.q * 38.0, self.seed + 12);
+            let way = 0.62 * m.x + 0.34 * (m.y - 0.4 * m.z) + 3.0 * noise(p.q * 40.0, self.seed + 12) + 0.6 * noise(p.q * 130.0, self.seed + 13);
             let folds = smooth(0.55, 0.95, way.sin()) * smooth(34.0, 20.0, m.x + w);
             c *= 1.0 - 0.72 * folds * smooth(-88.0, -104.0, m.z) * smooth(-172.0, -150.0, m.z) * smooth(80.0, 95.0, m.y);
             // A fold runs from the cheek down to the corner of the mouth, pale
