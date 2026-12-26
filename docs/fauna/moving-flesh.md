@@ -89,10 +89,10 @@ millimetres:
 
 | | Tiger, 0.8 m/s | Tiger, trot at 3 m/s | Lion, 0.8 m/s | Leopard, 0.8 m/s |
 | --- | --- | --- | --- | --- |
-| Belly pouch | 19 | 45 | 19 | 13 |
+| Belly pouch | 19 | 45 | 20 | 13 |
 | Chest | 16 | 33 | 17 | 10 |
-| Throat | 15 | 28 | 15 | 9 |
-| Ends of the longest hair on neck and head | 6 | 37 | 23 | 1 |
+| Throat | 15 | 29 | 15 | 9 |
+| Ends of the hair on neck and nape | 6 | 36 | 16 | 1 |
 
 ## Not there yet
 

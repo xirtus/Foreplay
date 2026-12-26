@@ -1029,6 +1029,32 @@ fn face(c: &mut Clay, flying: bool) {
         l.out(a.min(l.long() - 1.0), r)
     };
     c.sheet(16, 16, &grid, out, [0.26, 0.0], |_| only(SKULL));
+    // The lower half, shorter and blunt, all but hidden behind the hook.
+    let l = Loft::new(&scoop(), vec3(0.0, 1.0, 0.6));
+    let spot = |k: usize| ((k / 17) as f32 / 16.0 * l.long(), (k % 17) as f32 / 16.0 * TAU);
+    let grid: Vec<_> = (0..17 * 17)
+        .map(|k| {
+            let (a, r) = spot(k);
+            let inside = smooth(-0.2, 0.5, r.cos());
+            (l.at(a, r), vec3(0.055, 0.060, 0.066).lerp(vec3(0.42, 0.115, 0.085), inside))
+        })
+        .collect();
+    let out = |k: usize| l.out(spot(k).0.min(l.long() - 0.5), spot(k).1);
+    let start = c.count();
+    c.sheet(16, 16, &grid, out, [0.30, 0.0], |_| only(SKULL));
+    c.bill(start, vec3(0.0, -12.0, -22.0));
+}
+
+/// The lower half of its bill.
+#[must_use]
+pub fn scoop() -> Vec<Slice> {
+    vec![
+        slice(-13.0, -12.0, 4.0, 5.0, 6.5),
+        slice(-17.0, -4.0, 4.0, 5.0, 6.2),
+        slice(-21.5, 1.5, 3.2, 4.0, 5.2),
+        slice(-25.5, 4.5, 2.0, 2.6, 3.6),
+        slice(-28.5, 5.5, 0.4, 0.4, 0.8),
+    ]
 }
 
 /// The upper half of the hooked bill.

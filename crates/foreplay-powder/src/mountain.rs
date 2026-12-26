@@ -33,11 +33,23 @@ pub struct Winter {
     pub depth: f32,
     /// Of what fell last, kg/m3.
     pub rho: f32,
+    /// Degrees up to which all of it stays, and beyond which none does. Damp snow from a sea clings to more.
+    pub holds: [f32; 2],
+    /// Steps of the rock up to about this size it fills up, metres.
+    pub evens: f32,
+    /// How often it has slid off by itself, a little each time, before anybody comes: on steep faces that leaves ribs.
+    pub sluffs: u32,
+}
+
+impl Winter {
+    /// A steep face near a sea: more snow, that clings to nearly everything. Its ribs are measured on film only roughly:
+    /// 6 to 10 m from one to the next.
+    pub const FACE: Self = Self { depth: 3.2, rho: 95.0, holds: [58.0, 74.0], evens: 2.5, sluffs: 60 };
 }
 
 impl Default for Winter {
     fn default() -> Self {
-        Self { depth: 1.9, rho: 75.0 }
+        Self { depth: 1.9, rho: 75.0, holds: [43.0, 56.0], evens: 1.1, sluffs: 0 }
     }
 }
 
@@ -85,6 +97,53 @@ fn even(of: &[f32], n: usize, r: usize) -> Vec<f32> {
     a
 }
 
+/// One small slide all over a mountain. What comes loose on steep ground runs down the steepest way and gathers, and the
+/// more runs through a place the more it takes along; where it gets flat it stays. New snow and the wind round off what is
+/// left in between. Ribs and runnels come out of this by themselves, as ridges and valleys do where water runs (the
+/// balance of Perron, Kirchner and Dietrich, Nature 2009); its three strengths are set by eye.
+fn sluff(top: &mut [f32], rock: &[f32], n: usize, cell: f32, depth: f32) {
+    const TAKES: f32 = 0.018;
+    const ROUNDS: f32 = 0.032;
+    let mut order: Vec<u32> = (0..(n * n) as u32).collect();
+    order.sort_unstable_by(|a, b| top[*b as usize].total_cmp(&top[*a as usize]));
+    // Metres of slope above, for every metre of width.
+    let mut runs = vec![cell; n * n];
+    let mut takes = vec![0.0f32; n * n];
+    for k in order.into_iter().map(|k| k as usize) {
+        let (i, j) = (k % n, k / n);
+        if i == 0 || j == 0 || i == n - 1 || j == n - 1 {
+            continue;
+        }
+        // Shared among all that lie lower, the steepest gets the most.
+        let to = [(k - 1, 1.0), (k + 1, 1.0), (k - n, 1.0), (k + n, 1.0), (k - n - 1, 0.707), (k - n + 1, 0.707), (k + n - 1, 0.707), (k + n + 1, 0.707)];
+        let falls = to.map(|(t, near)| ((top[k] - top[t]) * near / cell).max(0.0));
+        let share = falls.map(|f| f * f * f);
+        let all: f32 = share.iter().sum();
+        let steep = falls.iter().copied().fold(0.0, f32::max);
+        // 33 degrees, below which nothing goes by itself.
+        let loose = ((steep - 0.65) / 0.35).clamp(0.0, 1.0);
+        takes[k] = TAKES * loose * runs[k].min(60.0).sqrt();
+        if all > 0.0 {
+            for ((t, _), s) in to.iter().zip(share) {
+                runs[*t] += runs[k] * loose * s / all;
+            }
+        }
+    }
+    let was = top.to_vec();
+    let spread = ROUNDS / (cell * cell).max(ROUNDS * 4.0);
+    for k in 0..n * n {
+        let (i, j) = (k % n, k / n);
+        let has = was[k] - rock[k];
+        if i == 0 || j == 0 || i == n - 1 || j == n - 1 || has < 0.05 {
+            continue;
+        }
+        let round = was[k - 1] + was[k + 1] + was[k - n] + was[k + n] - 4.0 * was[k];
+        // What is gone from a rib snows on again.
+        let new = 0.03 * (depth - has).max(0.0) * f32::from(u8::from(takes[k] < 4.0 * TAKES));
+        top[k] = (was[k] + spread * round - takes[k] + new).max(rock[k] + 0.12 * depth.min(has));
+    }
+}
+
 impl Mountain {
     /// Moves all of it. Numbers near nought are the most exact, so a run is best near there.
     pub fn shift(&mut self, by: Vec3) {
@@ -126,7 +185,7 @@ impl Mountain {
     pub fn new(rock: Vec<f32>, n: usize, cell: f32, from: Vec2, winter: Winter) -> Self {
         assert_eq!(rock.len(), n * n, "a square of heights");
         let points = |m: f32| ((m / cell).round() as usize).max(1);
-        let smooth = even(&rock, n, points(1.1));
+        let smooth = even(&rock, n, points(winter.evens));
         let broad = even(&rock, n, points(6.0));
         let mut top = vec![0.0; n * n];
         for j in 0..n {
@@ -137,11 +196,14 @@ impl Mountain {
                 let dz = (smooth[j1 * n + i] - smooth[j0 * n + i]) / ((j1 - j0) as f32 * cell);
                 let steep = dx.hypot(dz).atan().to_degrees();
                 let lee = (0.30 * (broad[k] - smooth[k])).clamp(-0.85, 1.2);
-                let deep = winter.depth * (1.0 + lee) * (1.0 - step(43.0, 56.0, steep));
+                let deep = winter.depth * (1.0 + lee) * (1.0 - step(winter.holds[0], winter.holds[1], steep));
                 // On a rock that sticks out lies a cap, if it is not too steep.
                 let cap = 0.22 * deep;
                 top[k] = (smooth[k] + deep).max(rock[k] + cap).max(rock[k]);
             }
+        }
+        for _ in 0..winter.sluffs {
+            sluff(&mut top, &rock, n, cell, winter.depth);
         }
         // It bridges the last small steps.
         let round = even(&top, n, points(0.45));
@@ -346,6 +408,34 @@ pub(crate) mod tests {
         println!("lip {jump:.2?}: {near:.2} m beside it, {air:.2} s in the air, over {over}, on at {:.1} m/s", r.skier.speed());
         assert!(near < 1.0 && over && (1.4..2.1).contains(&air) && r.skier.speed() > 3.0);
         assert!((r.now.body.rot[0] * Vec3::Y).y > 0.6);
+    }
+
+    /// Slides comb the snow of a steep face into ribs that run down it: rough from side to side, smooth downhill.
+    #[test]
+    fn slides_leave_ribs_on_a_steep_face() {
+        let (n, cell) = (240, 0.5);
+        let rock: Vec<f32> = (0..n * n)
+            .map(|k| {
+                let (x, z) = ((k % n) as f32 * cell, (k / n) as f32 * cell);
+                200.0 - 1.2 * z + 0.25 * ((x * 0.7).sin() + (x * 0.31 + z * 0.09).sin() + (z * 0.23 - x * 0.12).cos())
+            })
+            .collect();
+        let grow = |sluffs| Mountain::new(rock.clone(), n, cell, Vec2::ZERO, Winter { sluffs, ..Winter::FACE });
+        // How much the snow bends over 6 m, from side to side and downhill, on the lower half.
+        let bends = |m: &Mountain| {
+            let rough = |dx: f32, dz: f32| {
+                let all = (0..900).map(|k| {
+                    let (x, z) = (20.0 + (k % 30) as f32 * 2.6, 62.0 + (k / 30) as f32 * 1.4);
+                    let top = |s: f32| m.column(x + s * dx, z + s * dz).top();
+                    (top(1.0) + top(-1.0) - 2.0 * top(0.0)).powi(2)
+                });
+                (all.sum::<f32>() / 900.0).sqrt()
+            };
+            (rough(3.0, 0.0), rough(0.0, 3.0))
+        };
+        let (even, ribbed) = (bends(&grow(0)), bends(&grow(60)));
+        println!("bends across and down: {even:.3?} m before, {ribbed:.3?} m after");
+        assert!(ribbed.0 > 1.5 * even.0 && ribbed.0 > 2.0 * ribbed.1);
     }
 
     #[test]
