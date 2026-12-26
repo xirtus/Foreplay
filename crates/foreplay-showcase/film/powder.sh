@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# powder.sh SHOT OUT_DIR: draws one shot of the film "Powder" and makes OUT_DIR/SHOT.mp4 of it.
+# SIZE=1280x720 RAYS=3 EVERY=1 SKI_STILLS=target/release/examples/ski_stills
+# FILM is where the camera stands: degrees from the way down, metres away, share of the picture a skier fills, height.
+set -euo pipefail
+shot=$1 out=$2 here=$(cd "$(dirname "$0")" && pwd)
+size=${SIZE:-1280x720} rays=${RAYS:-3} bin=${SKI_STILLS:-target/release/examples/ski_stills}
+forest="SEED=11 SIZE=1400 OPEN=6.5"
+case $shot in
+    backflip) set -- forest 8.9 96 $forest JUMPS=1 AS=1 LIGHT=0.6 SUN=-50 HIGH=1.3 FILM=-20,10,0.40,1.0 ;;
+    storm) set -- forest 3.4 96 $forest CREW=3 FALLING=1.3 LIGHT=0.62 FILM=25,10,0.34,0.9 ;;
+    carve) set -- carve 4.4 84 AS=1 LIGHT=0.55 FILM=20,14,0.42,0.6 ;;
+    moguls) set -- moguls 2.0 96 CREW=3 LIGHT=0.5 FILM=20,13,0.36,0.8 ;;
+    drop) set -- drop 0.6 84 AS=1 LIGHT=0.55 FILM=25,15,0.32,2.2 ;;
+    pipe) set -- pipe 4.4 96 AS=0 LIGHT=0.5 FILM=15,14,0.36,0.8 ;;
+    *) echo "no shot called $shot" >&2; exit 1 ;;
+esac
+scene=$1 from=$2 frames=$3
+shift 3
+mkdir -p "$out/$shot"
+env "$@" GAP=0.0416667 EVERY="${EVERY:-1}" GUIDES="$out/$shot/g" "$bin" "$out/$shot/f.ppm" "$scene" "$from" "${size%x*}" "${size#*x}" "$rays" 0 0 0 0 0 0.02 "$frames"
+k=0
+for f in "$out/$shot"/f_*.ppm; do
+    n=$(basename "$f" .ppm)
+    python3 "$here/denoise.py" "$f" "$out/$shot/g_${n#f_}" "$(printf '%s/%s/%04d.png' "$out" "$shot" $k)"
+    k=$((k + 1))
+done
+ffmpeg -loglevel error -y -framerate 24 -i "$out/$shot/%04d.png" -c:v libx264 -crf 16 -preset slow -pix_fmt yuv420p -movflags +faststart "$out/$shot.mp4"

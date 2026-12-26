@@ -1,0 +1,36 @@
+# Draws the shots of the film "Powder". A shot takes hours, so only by hand or by [powder film] in the newest
+# commit's message; the shots are those named after it, or all of them.
+name: powder-film
+on:
+  workflow_dispatch:
+  push:
+    paths: ["crates/foreplay-showcase/film/**", ".github/workflows/powder-film.yml"]
+jobs:
+  shot:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[powder film]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      # Others need machines too.
+      max-parallel: 4
+      matrix:
+        shot: [backflip, carve, storm, moguls, drop, pipe]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: powder-film
+      - run: pip install oidn==0.2.1 numpy pillow
+      - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev
+      - run: cargo build --release -p foreplay-showcase --example ski_stills
+      - run: crates/foreplay-showcase/film/powder.sh ${{ matrix.shot }} film
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: powder-${{ matrix.shot }}
+          path: |
+            film/*.mp4
+            film/${{ matrix.shot }}/*.png
+          retention-days: 14

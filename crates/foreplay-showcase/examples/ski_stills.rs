@@ -258,6 +258,10 @@ struct Run {
     /// Which way a carved turn goes, and how far they are into it.
     side: f32,
     swing: f32,
+    /// For a shot of a film: the middle and half the size of the ground that is drawn fine all through it, X and Z.
+    stage: Option<[[f32; 2]; 2]>,
+    /// And the way from there to its camera, which the sun goes by.
+    seen: Vec3,
     /// `HERD=metres down the run,metres to its left,degrees off the level,how many`.
     herd: Option<Herd>,
 }
@@ -332,7 +336,7 @@ impl Run {
                 });
                 herd
             });
-            return Self { time: 0.0, side: 1.0, swing: 0.0, herd, crew: others, yaw, pilot: Some(pilot), trees, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), scene: scene.into() };
+            return Self { time: 0.0, side: 1.0, swing: 0.0, herd, stage: None, seen: Vec3::ZERO, crew: others, yaw, pilot: Some(pilot), trees, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), scene: scene.into() };
         }
         let (slope, skis, speed) = match scene {
             "groomed" => (Slope::groomed(14.5), Skis::PISTE, 12.0),
@@ -363,7 +367,7 @@ impl Run {
             r.skier.velocity = rider.skier.velocity;
             (r, Lane::Bumps(home, 7.5 + 0.25 * side))
         }).collect();
-        Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, crew: others, yaw: 0.0, pilot: None, trees: if let "groomed" | "carve" | "rollers" = scene { beside(&slope) } else { vec![] }, slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
+        Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, stage: None, seen: Vec3::ZERO, crew: others, yaw: 0.0, pilot: None, trees: if let "groomed" | "carve" | "rollers" | "moguls" | "drop" | "pipe" | "jump" = scene { beside(&slope) } else { vec![] }, slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
     }
 
     /// Whoever skis there, the first one first.
@@ -674,6 +678,15 @@ fn main() {
     let mut crew: Vec<Who> = (who..who + num_env("CREW", 1.0) as usize).map(|k| Who::new(&LOOKS[k % LOOKS.len()], if scene == "groomed" || scene == "carve" { Skis::PISTE } else if scene == "moguls" { Skis::MOGUL } else { Skis::POWDER })).collect();
     let mut run = Run::new(&scene, &crew);
     let clock = std::time::Instant::now();
+    // `FILM=degrees from the way down,metres away,share of the picture a skier fills,height of the camera`: a shot.
+    let film = std::env::var("FILM").ok().map(|f| {
+        let mut f = f.split(',').map(|x| x.parse::<f32>().expect("FILM=30,14,0.4,1.4"));
+        let mut next = || f.next().expect("four numbers");
+        let how = [next().to_radians(), next(), next(), next()];
+        plan(&mut run, &mut Run::new(&scene, &crew), t, frames, gap, how)
+    });
+    // `FROM=48`: the frames before were drawn already, or are drawn elsewhere.
+    let skip = num_env("FROM", 0.0) as usize;
     let last = t + (frames - 1) as f32 * gap;
     let mut made = 0;
     let mut path = vec![];
@@ -749,7 +762,7 @@ fn main() {
             let mut eye = target + out * num(11, 5.0) + Vec3::Y * num(10, 0.3);
             // The slope falls away under whoever stands down the hill.
             eye.y += run.cover.top(&run.slope, eye.x, eye.z) - run.cover.top(&run.slope, target.x, target.z);
-            if !run.trees.is_empty() && over.is_none() {
+            if !run.trees.is_empty() && over.is_none() && film.is_none() {
                 eye = run.open_view(target, eye);
             }
             if run.scene == "pipe" {
@@ -762,7 +775,11 @@ fn main() {
                 eprintln!("elk {:.1?} m from the first skier", h.elk.iter().map(|e| e.walker.at.distance(path[path.len() - 1])).collect::<Vec<_>>());
             }
             eprintln!("moved and dressed {:.1?}: {}", clock.elapsed(), run.note());
-            let camera = Camera { eye, target, fov: num(9, 0.50), lens: 0.006 };
+            let camera = film.as_ref().map_or(Camera { eye, target, fov: num(9, 0.50), lens: 0.006 }, |f| Camera { ..f[made] });
+            if made < skip || !made.is_multiple_of(num_env("EVERY", 1.0) as usize) {
+                made += 1;
+                continue;
+            }
             let bytes = picture(&run, &mut crew, &camera, (w, h, rays), frames == 1 || rays > 6);
             if let (Ok(to), true) = (std::env::var("GUIDES"), frames > 1) {
                 for name in ["c", "n"] {
@@ -818,6 +835,66 @@ impl Run {
     }
 }
 
+/// The cameras of a shot of a film, one for each frame. It is skied once beforehand; then somebody stands where they
+/// see all of it between the trees, `from` radians from the way down, and pans along, with the lens so long that a
+/// skier fills `share` of the picture.
+fn plan(run: &mut Run, scout: &mut Run, t: f32, frames: usize, gap: f32, [from, far, share, high]: [f32; 4]) -> Vec<Camera> {
+    let mut path = vec![];
+    // Some way before and after, so that the camera is in motion already.
+    const MORE: usize = 24;
+    for i in 0..=((t + (frames + MORE) as f32 * gap) / DT).round() as usize {
+        scout.step(i as f32 * DT);
+        path.push(scout.riders().map(|r| r.skier.at).fold(Vec3::ZERO, |a, b| a + b) / scout.riders().count() as f32);
+    }
+    let first: Vec<Vec3> = (0..frames + 2 * MORE).map(|k| path[(((t + (k as f32 - MORE as f32) * gap) / DT).round().max(0.0) as usize).min(path.len() - 1)]).collect();
+    // A hand on a tripod head is slow to follow.
+    let even = |all: &[Vec3], wide: f32| -> Vec<Vec3> {
+        (0..all.len()).map(|k| {
+            let (mut sum, mut by) = (Vec3::ZERO, 0.0);
+            for (j, p) in all.iter().enumerate() {
+                let w = (-0.5 * ((j as f32 - k as f32) * gap / wide).powi(2)).exp();
+                sum += *p * w;
+                by += w;
+            }
+            sum / by
+        }).collect()
+    };
+    let aim = even(&first, 0.16);
+    let shot = &aim[MORE..MORE + frames];
+    let (lo, hi) = shot.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+    run.stage = Some([[0.5 * (lo.x + hi.x), 0.5 * (lo.z + hi.z)], [0.5 * (hi.x - lo.x) + 4.0, 0.5 * (hi.z - lo.z) + 4.0]]);
+    let way = shot[frames - 1] - shot[0];
+    let base = way.x.atan2(way.z) + from;
+    let middle = shot[frames * 3 / 5];
+    let mut best = (f32::MIN, Vec3::ZERO);
+    for turn in -30..=30 {
+        for step in 0..9 {
+            for up in [0.0, 0.7, 1.5, 2.6] {
+                let a = base + (turn as f32 * 4.0).to_radians();
+                let d = far * (0.6 + 0.12 * step as f32);
+                let mut eye = middle + v(a.sin(), 0.0, a.cos()) * d;
+                eye.y = scout.cover.top(&scout.slope, eye.x, eye.z) + high + up;
+                // Nobody skis over the camera.
+                let close = shot.iter().map(|p| p.distance(eye)).fold(f32::MAX, f32::min);
+                let see = |p: &Vec3| scout.room(eye, *p).min(scout.room(eye, *p - Vec3::Y * 0.7) + 0.6).clamp(-1.0, 0.7);
+                let sees = shot.iter().step_by(6);
+                let n = sees.len() as f32;
+                let (sum, least) = sees.map(see).fold((0.0, f32::MAX), |(s, l), r| (s + r, l.min(r)));
+                let score = sum / n + least - 0.006 * (turn as f32).abs() - 0.3 * ((d / far) - 1.0).abs() - 0.05 * up - (2.6 - close).max(0.0) * 3.0;
+                if score > best.0 {
+                    best = (score, eye);
+                }
+            }
+        }
+    }
+    let eye = best.1;
+    run.seen = eye - middle;
+    eprintln!("camera at {eye:.1}, score {:.2}, {:.1} to {:.1} m away", best.0, shot.iter().map(|p| p.distance(eye)).fold(f32::MAX, f32::min), shot.iter().map(|p| p.distance(eye)).fold(0.0, f32::max));
+    let fov: Vec<Vec3> = aim.iter().map(|p| Vec3::splat((2.0 * (0.5 * 1.8 / share / p.distance(eye)).atan()).clamp(0.10, 1.05))).collect();
+    let fov = even(&fov, 0.35);
+    (0..frames).map(|k| Camera { eye, target: aim[MORE + k], fov: fov[MORE + k].x, lens: 0.004 }).collect()
+}
+
 /// How far granite stands out at a place, in metres: joints cut it into blocks, some of them have come out, and what
 /// is left has broken rough.
 fn broken(p: Vec3) -> f32 {
@@ -835,16 +912,24 @@ fn broken(p: Vec3) -> f32 {
 
 /// The snow as it lies now, fine where the picture is.
 fn snow(s: &mut Set, run: &Run, near: Vec3) {
-    let n = 1300usize;
+    let n = if run.stage.is_some() { 1500usize } else { 1300 };
     let far = if run.pilot.is_some() { 420.0 } else { 70.0 };
-    let place = |k: usize| {
+    // Where a point of a row lies from the middle, and how far it is to the next one.
+    let along = |k: usize, half: Option<f32>| {
         let u = k as f32 / (n - 1) as f32 * 2.0 - 1.0;
-        (u * 9.0 + u.powi(7) * far, (18.0 + 14.0 * u.powi(6) * far) / (n - 1) as f32)
+        let each = 2.0 / (n - 1) as f32;
+        let Some(half) = half else { return (u * 9.0 + u.powi(7) * far, (9.0 + 7.0 * u.powi(6) * far) * each) };
+        // Even over the whole stage, then wider and wider.
+        const EVEN: f32 = 0.82;
+        let out = ((u.abs() - EVEN) / (1.0 - EVEN)).max(0.0);
+        (u * half / EVEN + u.signum() * out.powi(4) * far, (half / EVEN + 4.0 * out.powi(3) / (1.0 - EVEN) * far) * each)
     };
+    let near = run.stage.map_or(near, |[mid, _]| v(mid[0], near.y, mid[1]));
+    let (across, down): (Vec<_>, Vec<_>) = (0..n).map(|k| (along(k, run.stage.map(|s| s[1][0])), along(k, run.stage.map(|s| s[1][1])))).unzip();
     // Height, density, lumps, depth.
     let mut all: Vec<[f32; 4]> = (0..n * n)
         .map(|i| {
-            let c = run.cover.column(&run.slope, near.x + place(i % n).0, near.z + place(i / n).0);
+            let c = run.cover.column(&run.slope, near.x + across[i % n].0, near.z + down[i / n].0);
             [c.top(), c.rho, c.loose, c.depth]
         })
         .collect();
@@ -854,7 +939,7 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
             let was = all.clone();
             for (i, a) in all.iter_mut().enumerate() {
                 let k = i / stride % n;
-                let reach = (0.040 / place(k).1).min(4.0) as usize;
+                let reach = (0.040 / if stride == 1 { across[k].1 } else { down[k].1 }).min(4.0) as usize;
                 if reach > 0 && k >= reach && k + reach < n {
                     for (c, a) in a.iter_mut().enumerate() {
                         *a = (0..=2 * reach).map(|d| was[i + d * stride - reach * stride][c]).sum::<f32>() / (2 * reach + 1) as f32;
@@ -868,7 +953,7 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
         .iter()
         .enumerate()
         .map(|(i, &[top, rho, loose, depth])| {
-            let ((x, wide), (z, long)) = (place(i % n), place(i / n));
+            let ((x, wide), (z, long)) = (across[i % n], down[i / n]);
             let p = v(near.x + x, top, near.z + z);
             // Beside the run no machine has been.
             let wild = if groomed > 0.0 { smooth(-1.6, 0.0, p.x.abs() - run_edge(p.z)) } else { 0.0 };
@@ -888,7 +973,7 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
             let p = if bare > 0.0 {
                 let up = |i: usize| all[i][0];
                 let (a, b, c, d) = (i - usize::from(i % n > 0), i + usize::from(i % n < n - 1), if i < n { i } else { i - n }, if i + n < n * n { i + n } else { i });
-                let run = |i: usize, j: usize| ((place(j % n).0 - place(i % n).0) + (place(j / n).0 - place(i / n).0)).max(1e-3);
+                let run = |i: usize, j: usize| ((across[j % n].0 - across[i % n].0) + (down[j / n].0 - down[i / n].0)).max(1e-3);
                 p + v((up(a) - up(b)) / run(a, b), 1.0, (up(c) - up(d)) / run(c, d)).normalize() * (bare * broken(p))
             } else {
                 p
@@ -1135,9 +1220,12 @@ fn tree(sp: &foreplay_flora::species::Species, m: &grow::TreeModel, near: usize)
 
 /// The forest: spruces and firs, each kind made once.
 fn forest(s: &mut Set, run: &Run, eye: Vec3, ahead: Vec3) {
+    type Made = std::collections::HashMap<(usize, usize), Arc<Scene>>;
+    // Grown once for all pictures of a row.
+    static KINDS: std::sync::OnceLock<(Vec<grow::TreeModel>, std::sync::Mutex<Made>)> = std::sync::OnceLock::new();
     let kinds = [species::SPRUCE, species::FIR, species::SPRUCE, species::FIR];
-    let grown: Vec<_> = kinds.iter().enumerate().map(|(i, sp)| grow::grow(sp, 31 + i as u64)).collect();
-    let mut made: std::collections::HashMap<(usize, usize), Arc<Scene>> = std::collections::HashMap::new();
+    let (grown, made) = KINDS.get_or_init(|| (kinds.iter().enumerate().map(|(i, sp)| grow::grow(sp, 31 + i as u64)).collect(), std::sync::Mutex::default()));
+    let mut made = made.lock().expect("trees");
     for t in &run.trees {
         let off = t.at - eye;
         let far = off.length();
@@ -1462,15 +1550,19 @@ fn picture(run: &Run, crew: &mut [Who], camera: &Camera, (w, h, rays): (usize, u
     if let Some(herd) = &run.herd {
         elk(&mut s, herd, camera.eye, fine);
     }
+    let clock = std::time::Instant::now();
     snow(&mut s, run, if std::env::var("AT_HERD").is_ok() || std::env::var("OVER").is_ok() { camera.target } else { run.rider.skier.at });
+    eprintln!("snow {:.1?}", clock.elapsed());
     walls(&mut s, run);
     flying(&mut s, run, run.rider.skier.at);
     if let Place::Slope(slope) = &run.slope {
         crag(&mut s, slope);
     }
+    eprintln!("and all that flies {:.1?}", clock.elapsed());
     forest(&mut s, run, camera.eye, (camera.target - camera.eye).normalize());
+    eprintln!("and trees {:.1?}", clock.elapsed());
     s.scene.sky = [v(0.62, 0.74, 0.92), v(0.10, 0.24, 0.62)];
-    let sun = Quat::from_rotation_y(num("SUN", -52.0).to_radians()) * (camera.eye - camera.target).with_y(0.0).normalize() + Vec3::Y * num("HIGH", 0.65);
+    let sun = Quat::from_rotation_y(num("SUN", -52.0).to_radians()) * if run.stage.is_some() { run.seen } else { camera.eye - camera.target }.with_y(0.0).normalize() + Vec3::Y * num("HIGH", 0.65);
     s.scene.sun = Some((sun.normalize(), v(4.6, 4.1, 3.5), 0.01));
     // `FALLING=2`: under clouds, that many millimetres of water an hour.
     let falling = num("FALLING", 0.0);
@@ -1491,6 +1583,7 @@ fn picture(run: &Run, crew: &mut [Who], camera: &Camera, (w, h, rays): (usize, u
         for (name, g) in ["c", "n"].iter().zip(s.scene.guides(camera, w, h)) {
             std::fs::write(format!("{to}.{name}"), g).expect("guides");
         }
+        eprintln!("and guides {:.1?}", clock.elapsed());
     }
     s.scene.photograph(camera, w, h, rays, num("LIGHT", 0.42))
 }
