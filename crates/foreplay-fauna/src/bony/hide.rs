@@ -1,7 +1,7 @@
 //! The skin of a bony fish: scales laid like tiles in rows that follow the
 //! line of the side, pigment, and the silver under it.
 
-use super::{Flat, Plan, Seat};
+use super::{Flat, Plan, Seat, Skull};
 use crate::coat::smooth;
 use crate::garibaldi::{along, beside, hash, noise, trail};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -392,14 +392,16 @@ impl Hide {
         }
         // Shade in the slit under the gill cover, and before its ridge.
         let ends = self.covered(p);
-        let slit = plan.crisp
+        let seen = plan.dress.skull.map_or([1.0; 2], |s| s.edges);
+        let slit = seen[0]
+            * plan.crisp
             * ends
             * smooth(-0.0008, 0.0006, s.cover)
             * (-s.cover.max(0.0) / 0.0045).exp();
         coat.colour *= 1.0 - 0.80 * slit;
         coat.silver *= 1.0 - 0.9 * slit;
         let ridge = self.behind(&self.ridge, p);
-        let on = plan.crisp * self.ridged(p) * (-(ridge / 0.0030).powi(2)).exp();
+        let on = seen[1] * plan.crisp * self.ridged(p) * (-(ridge / 0.0030).powi(2)).exp();
         coat.colour *= 1.0 - 0.22 * on;
         // Skins of the throat fold under the gill cover.
         let low = if plan.inside.throat == 0 { 0.0 } else { 1.0 };
@@ -408,16 +410,43 @@ impl Hide {
         // Nostrils.
         for &[nx, ny, r] in plan.nostrils {
             let d = p.distance(vec2(nx, ny)) / r;
-            coat.colour *= 1.0 - 0.88 * smooth(1.05, 0.70, d);
+            let dark = if plan.dress.skull.is_some() {
+                0.5
+            } else {
+                0.88
+            };
+            coat.colour *= 1.0 - dark * smooth(1.05, 0.70, d);
             coat.silver *= smooth(0.7, 1.1, d);
         }
         let socket = smooth(1.12, 1.0, s.eye / plan.eye.open);
         coat.colour *= 1.0
-            - if plan.dress.folds.is_some() || plan.dress.flat.is_some() {
+            - if plan.dress.folds.is_some()
+                || plan.dress.flat.is_some()
+                || plan.dress.skull.is_some()
+            {
                 0.2
             } else {
                 0.6
             } * socket;
+        if let Some(skull) = plan.dress.skull {
+            let (far, colour) = skull.ring;
+            let e = s.eye / plan.eye.open;
+            let on = smooth(far, far - 0.05, e);
+            // It is clear, and the dye of the skin runs into it.
+            let dye = coat.colour.lerp(colour, 0.7);
+            coat = coat.over(
+                Coat {
+                    rough: 0.12,
+                    lift: 0.0,
+                    ..Coat::dull(dye * (1.0 + 0.8 * soft_noise(p / plan.eye.open * 1.3)))
+                },
+                on,
+            );
+            lift *= 1.0 - on;
+            // Dark where it meets the skin.
+            coat.colour *= 1.0 - 0.45 * (-((e - far) / 0.035).powi(2)).exp();
+            coat.colour *= 1.0 - 0.60 * skull.blade(p).1 - 0.30 * skull.thorns(p).1;
+        }
         // All of the tip of the snout lies close together there.
         lift *= smooth(0.001, 0.012, x);
         (coat, lift)
@@ -444,7 +473,8 @@ impl Hide {
         let p = vec2(x, y);
         let mut lift = 0.0;
         let deep = (self.cover[24][0]).max(0.1);
-        let ends = self.covered(p);
+        let seen = plan.dress.skull.map_or([1.0; 2], |s| s.edges);
+        let ends = seen[0] * self.covered(p);
         let d = self.behind(&self.cover, p);
         let on = smooth(0.0006, -0.0006, d);
         lift += ends
@@ -457,13 +487,16 @@ impl Hide {
             plan.crisp * ends * on * deep * 0.0028 * smooth(0.040 * deep, 0.018 * deep, d.abs());
         let d = self.behind(&self.ridge, p);
         let on = smooth(0.0012, -0.0012, d);
-        lift += self.ridged(p)
+        lift += seen[1]
+            * self.ridged(p)
             * plan.crisp
             * deep
             * (on * 0.0050 * (-d.abs() / (0.08 * deep)).exp()
                 - (1.0 - on) * 0.0045 * (-d.abs() / (0.022 * deep)).exp());
         let m = &plan.mouth;
-        if m.strap.len() > 1 {
+        if let Some(skull) = plan.dress.skull {
+            lift += skull.blade(p).0 + skull.thorns(p).0;
+        } else if m.strap.len() > 1 {
             let (a, b) = (m.strap[0][0], m.strap[m.strap.len() - 1][0]);
             let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
             // A thin blade that widens to the back. Its upper edge slides
@@ -492,12 +525,26 @@ impl Hide {
             };
             lift += flat.hill(p, over);
         }
+        if let Some(skull) = plan.dress.skull {
+            // The clear skin swells round the ball.
+            let mid = 0.5 * (1.0 + skull.ring.0);
+            let half = skull.ring.0 - mid;
+            let t = ((e - mid) / half).clamp(-1.0, 1.0);
+            lift += plan.eye.open * 0.06 * (1.0 - t * t).sqrt() * f32::from(e > 1.0);
+            lift -= plan.eye.open * 0.05 * (-((e - skull.ring.0) / 0.05).powi(2)).exp();
+        }
         lift += plan.eye.open
             * ((0.045 + 0.03 * noise(p * 1.1 / plan.eye.open))
                 * (-((e - 1.17) / 0.15).powi(2)).exp()
-                * if plan.dress.flat.is_some() { 0.2 } else { 1.0 }
+                * if plan.dress.flat.is_some() || plan.dress.skull.is_some() {
+                    0.2
+                } else {
+                    1.0
+                }
                 - if plan.dress.flat.is_some() {
                     0.45
+                } else if plan.dress.skull.is_some() {
+                    0.30
                 } else {
                     0.80
                 } * smooth(1.03, 0.86, e));
@@ -561,6 +608,84 @@ fn tile(q: Vec2) -> (f32, Vec2, Vec2) {
         }
     }
     (0.5, Vec2::ZERO, q.floor())
+}
+
+impl Skull {
+    /// How far the blade of the upper jaw stands out, and how deep in the
+    /// crease round it a place lies.
+    fn blade(&self, p: Vec2) -> (f32, f32) {
+        let mut best = (f32::MAX, 0.0, 0.0, 0.0);
+        let many = self.plate.len().max(1) - 1;
+        for (i, w) in self.plate.windows(2).enumerate() {
+            let (a, b) = (vec2(w[0][0], w[0][1]), vec2(w[1][0], w[1][1]));
+            let d = b - a;
+            let t = (p - a).dot(d) / d.length_squared();
+            let wide = w[0][2] + (w[1][2] - w[0][2]) * t.clamp(0.0, 1.0);
+            let off = p - a - d * t.clamp(0.0, 1.0);
+            // Its hind end is cut off blunt, with round corners.
+            let beyond = if i + 1 == many {
+                (t - 1.0).max(0.0) * d.length()
+            } else {
+                0.0
+            };
+            let across = d.perp_dot(off) / d.length();
+            let round = vec2(
+                across.abs(),
+                beyond + if beyond > 0.0 { wide * 0.75 } else { 0.0 },
+            );
+            let far = if beyond > 0.0 {
+                ((round.x / wide).powi(4) + (round.y / wide).powi(4)).powf(0.25)
+            } else {
+                off.length() / wide
+            };
+            if far < best.0 {
+                best = (
+                    far,
+                    wide,
+                    across / wide,
+                    (i as f32 + t.clamp(0.0, 1.0)) / many as f32,
+                );
+            }
+        }
+        let (far, wide, across, t) = best;
+        if far > 2.0 {
+            return (0.0, 0.0);
+        }
+        let shown = smooth(0.0, 0.12, t);
+        // Its upper edge slides under the cheek; below and behind it is free.
+        let free = smooth(0.55, -0.35, across).max(smooth(0.93, 1.0, t));
+        let edge = 0.10 + 0.10 * (1.0 - free);
+        let on = smooth(1.0 + edge, 1.0 - edge, far);
+        let hollow = 1.0 - 0.35 * smooth(0.8, 0.0, across.abs()) * t;
+        let crease = (-((far - 1.10) / 0.09).powi(2)).exp();
+        (
+            shown * wide.min(0.017) * (0.34 * on * (0.55 + 0.45 * free) * hollow - 0.20 * crease),
+            shown * crease * (0.45 + 0.55 * free),
+        )
+    }
+
+    /// The same for the spines, which rise out of the skin to their tips.
+    fn thorns(&self, p: Vec2) -> (f32, f32) {
+        let mut out = (0.0f32, 0.0f32);
+        for &[x, y, way, long, wide] in self.spines {
+            let q = Vec2::from_angle(-way).rotate(p - vec2(x, y));
+            // From the tip 0 to the root 1.
+            let t = -q.x / long;
+            if !(-0.6..1.0).contains(&t) {
+                continue;
+            }
+            let half = wide * t.max(0.0).powf(0.8);
+            let off = q.y.abs() - half;
+            let soft = 0.10 * wide;
+            let on = smooth(soft, -soft, off) * smooth(-0.03, 0.03, t);
+            let up = smooth(1.0, 0.25, t);
+            let ridge = 1.0 - 0.5 * (q.y.abs() / half.max(1e-5)).min(1.0);
+            let shade = smooth(0.45 * wide, 0.0, off.max(-t * long)) * (1.0 - on) * up;
+            out.0 = out.0.max(0.26 * wide * on * up * ridge);
+            out.1 = out.1.max(shade);
+        }
+        out
+    }
 }
 
 impl Flat {

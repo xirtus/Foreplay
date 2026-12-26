@@ -10,6 +10,12 @@ fn main() {
         Plan::deer(4),
         Plan::horse(4),
         Plan::lynx(4),
+        Plan::lioness(4),
+        Plan::lion(4),
+        Plan::tiger(4),
+        Plan::leopard(4),
+        Plan::puma(4),
+        Plan::bobcat(4),
         Plan::bear(4),
         Plan::raccoon(4),
         Plan::mouse(4),
@@ -18,6 +24,10 @@ fn main() {
         Plan::cow(4),
         Plan::bison(4),
         Plan::buffalo(4),
+        Plan::hyena(4),
+        Plan::gazelle(4),
+        Plan::wildebeest(4),
+        Plan::giraffe(4),
     ];
     for plan in all {
         if only
