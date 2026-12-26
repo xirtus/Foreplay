@@ -14,8 +14,8 @@
     "blade",
     "colour",
     "hands",
-    "drone::drone",
-    "drone::rotor"
+    "drone",
+    "rotor"
   ],
   "used_by": [
     "crates/foreplay-showcase"
