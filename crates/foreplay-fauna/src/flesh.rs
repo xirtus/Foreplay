@@ -175,6 +175,75 @@ pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
     d.map_or(1.0, |d| d.far.min(1.0))
 }
 
+/// [`field`] around one place, asked many times: parts too far off to change the answer there are
+/// left out of it. The answer is the same, but for the last bit now and then.
+pub(crate) struct Around<'a> {
+    all: &'a [Flesh],
+    near: Vec<Flesh>,
+    middle: Vec3,
+    wide: f32,
+    outside: f32,
+    /// Who is asked about other places, if not everybody.
+    larger: Option<&'a Around<'a>>,
+}
+
+impl<'a> Around<'a> {
+    /// For places up to `wide` from the `middle` and `outside` the skin; for others everybody is asked.
+    pub fn new(all: &'a [Flesh], middle: Vec3, wide: f32, outside: f32) -> Self {
+        // No part is nearer than this to the middle. A head traced from pictures is not round: it always counts.
+        let least = |f: &Flesh| {
+            let ab = f.b - f.a;
+            let t = ((middle - f.a).dot(ab) / ab.length_squared().max(1e-10)).clamp(0.0, 1.0);
+            if f.wide < 0.0 { f32::MIN } else { middle.distance(f.a + ab * t) - f.span() - wide - outside }
+        };
+        let gaps: Vec<f32> = all.iter().map(least).collect();
+        // As far as two parts can feel each other, with others in between.
+        let soft = |parts: &[Flesh]| parts.iter().map(|f| f.soft.abs()).fold(TURN, f32::max);
+        let between = all.iter().zip(&gaps).filter(|(_, gap)| **gap < 0.10).map(|(f, _)| f.soft.abs()).fold(TURN, f32::max);
+        let mut near = Vec::new();
+        let mut from = 0;
+        while from < all.len() {
+            // What is one part stays one, from its first close piece to its last.
+            let mut to = from + 1;
+            while to < all.len() && all[to].soft < 0.0 && all[to - 1].b == all[to].a {
+                to += 1;
+            }
+            let part = &all[from..to];
+            let reach = 0.03 + soft(part) + 2.0 * between;
+            let close = |gap: &f32| *gap < reach;
+            if let (Some(first), Some(last)) = (gaps[from..to].iter().position(close), gaps[from..to].iter().rposition(close)) {
+                near.extend_from_slice(&part[first..=last]);
+            }
+            from = to;
+        }
+        Self { all, near, middle, wide, outside, larger: None }
+    }
+
+    /// The same for a smaller place inside this one.
+    pub fn closer<'b>(&'b self, middle: Vec3, wide: f32) -> Around<'b> {
+        let inside = middle.distance(self.middle) + wide <= self.wide;
+        Around::new(if inside { &self.near } else { self.all }, middle, wide, self.outside).within(self)
+    }
+
+    fn within(self, larger: &'a Self) -> Self {
+        Self { larger: Some(larger), ..self }
+    }
+
+    pub fn field(&self, p: Vec3) -> f32 {
+        if p.distance_squared(self.middle) <= self.wide * self.wide {
+            let d = field(&self.near, p);
+            if d <= self.outside {
+                return d;
+            }
+        }
+        self.larger.map_or_else(|| field(self.all, p), |l| l.field(p))
+    }
+
+    pub fn slope(&self, p: Vec3) -> Vec3 {
+        steepest(p, |p| self.field(p))
+    }
+}
+
 /// Over how much of a difference in distance the way out turns, at least, in metres.
 const TURN: f32 = 0.010;
 
@@ -202,11 +271,36 @@ pub(crate) fn steepest(p: Vec3, f: impl Fn(Vec3) -> f32) -> Vec3 {
     vec3(d(Vec3::X), d(Vec3::Y), d(Vec3::Z)) / (2.0 * e)
 }
 
-/// `f` of every number below `count`, in order, worked out on all cores.
+thread_local! {
+    static HANDS: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
+/// `f`, with whatever it grows on this thread worked out on at most `hands` cores, so that a game
+/// can run beside it.
+pub fn on_cores<T>(hands: usize, f: impl FnOnce() -> T) -> T {
+    struct Back(usize);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            HANDS.set(self.0);
+        }
+    }
+    let _back = Back(HANDS.replace(hands.max(1)));
+    f()
+}
+
+/// How many cores to work on.
+pub(crate) fn hands() -> usize {
+    std::thread::available_parallelism()
+        .map_or(4, usize::from)
+        .min(HANDS.get())
+}
+
+/// `f` of every number below `count`, in order, worked out on [`hands`] cores.
 pub(crate) fn each<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let hands = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(count.max(1));
+    let hands = hands().min(count.max(1));
+    if hands == 1 {
+        return (0..count).map(f).collect();
+    }
     let next = std::sync::atomic::AtomicUsize::new(0);
     // Small shares, as some take far longer than others.
     let share = (count / (hands * 8)).max(1);
@@ -1486,6 +1580,36 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Leaving out what is far off changes nothing, on whatever animal.
+    #[test]
+    fn what_is_far_off_does_not_count() {
+        let cat = |b: &crate::breed::Dials| Plan::house_cat(b, 11);
+        let all = [Plan::deer(3), Plan::squirrel(3), Plan::fox(4), Plan::hare(7, 0.0), cat(&(&crate::house::SHORTHAIR).into())];
+        let (mut asked, mut left) = (0, 0);
+        for mut plan in all {
+            plan.scale(1.0 / plan.skin.size);
+            let flesh = &plan.flesh;
+            for i in 0..400_usize {
+                let f = &flesh[i * 7 % flesh.len()];
+                let middle = f.a.lerp(f.b, (i % 5) as f32 * 0.25) + Vec3::X * f.ra * (i % 3) as f32 * 0.5;
+                let wide = 0.03 + 0.02 * (i % 4) as f32;
+                let near = Around::new(flesh, middle, wide, 0.01 * (i % 5) as f32);
+                let closer = near.closer(middle + Vec3::Y * wide * 0.4, wide * 0.5);
+                left += flesh.len() - near.near.len();
+                asked += flesh.len();
+                for k in 0..40 {
+                    let (a, b) = (k as f32 * 2.4, 1.0 - k as f32 / 19.5);
+                    let round = vec3(a.cos(), a.sin(), 0.0) * (1.0 - b * b).max(0.0).sqrt() + Vec3::Z * b;
+                    let p = middle + round * wide * 1.1 * (k % 8) as f32 / 7.0;
+                    let whole = field(flesh, p);
+                    assert!((near.field(p) - whole).abs() < 1e-6, "{} at {p}", plan.name);
+                    assert!((closer.field(p) - whole).abs() < 1e-6, "{} close to {p}", plan.name);
+                }
+            }
+        }
+        assert!(left * 2 > asked, "only {left} of {asked} left out");
+    }
 
     /// Whatever the size of the cells, the skin closes over the borders of the
     /// blocks it is measured in.

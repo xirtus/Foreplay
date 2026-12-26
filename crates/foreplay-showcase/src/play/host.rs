@@ -524,6 +524,42 @@ mod tests {
         }
     }
 
+    /// Which moving things take the graphics memory where `FP_AT` (default: plaza) starts the player,
+    /// the heaviest first: how much, how often drawn, how far away, how large, twins of the same
+    /// shape, and what they are made of.
+    /// `cargo test -p foreplay-showcase --release what_moving_things_weigh -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "prints numbers, builds the island and needs a Vulkan adapter"]
+    fn what_moving_things_weigh() {
+        use std::collections::HashMap;
+        let at = std::env::var("FP_AT").unwrap_or_else(|_| "plaza".into());
+        let args: Vec<String> = ["--spawn", &at, "--width", "330", "--height", "180", "--fixed-res"].iter().map(|s| s.to_string()).collect();
+        let mut s = HostSession::new(&args).expect("session");
+        for _ in 0..12 {
+            s.frame(1.0 / 60.0);
+        }
+        let eye = s.game.inner.alive.eye;
+        let mut twins: HashMap<(usize, usize, u64), u32> = HashMap::new();
+        let mut list: Vec<_> = s.renderer.kept_meshes().into_iter().map(|(m, places)| {
+            let bytes = std::mem::size_of_val(&m.vertices[..]) + std::mem::size_of_val(&m.indices[..]);
+            let shape = m.vertices.iter().fold(0u64, |h, v| v.pos.iter().fold(h, |h, x| h.rotate_left(5).wrapping_mul(0x517c_c1b7_2722_0a95) ^ u64::from(x.to_bits())));
+            let key = (m.vertices.len(), m.indices.len(), shape);
+            *twins.entry(key).or_default() += 1;
+            (bytes, m, places, key)
+        }).collect();
+        list.sort_by_key(|e| std::cmp::Reverse(e.0));
+        println!("{at}: {} meshes, {} MB", list.len(), list.iter().map(|e| e.0).sum::<usize>() >> 20);
+        for (bytes, m, places, key) in &list {
+            let (lo, hi) = m.bounds();
+            let mut mats: HashMap<u32, usize> = HashMap::new();
+            m.vertices.iter().for_each(|v| *mats.entry(v.mat).or_default() += 1);
+            let mut mats: Vec<_> = mats.into_iter().collect();
+            mats.sort_by_key(|(k, n)| (std::cmp::Reverse(*n), *k));
+            let far = places.iter().map(|p| p.distance(eye)).fold(f32::INFINITY, f32::min);
+            println!("  {:6} KB {:7} tri x{} {far:5.0} m size {:?} twins {} mats {:?}", bytes >> 10, m.indices.len() / 3, places.len(), ((hi - lo) * 100.0).round() / 100.0, twins[key], &mats[..mats.len().min(5)]);
+        }
+    }
+
     /// The GPU draws while the CPU prepares the next frame: after a long pause the frame before is
     /// done and nothing waits. `cargo test -p foreplay-showcase --release after_a_pause -- --ignored --nocapture`.
     #[test]
