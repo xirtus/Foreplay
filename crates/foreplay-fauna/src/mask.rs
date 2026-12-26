@@ -298,7 +298,9 @@ type Relief = (&'static [[f32; 3]], f32, f32);
 #[rustfmt::skip]
 const RELIEF: &[Relief] = &[
     // The muscles of the ears keep the back of the crown broad.
-    (&[[34.0, -240.0, 222.0], [66.0, -232.0, 202.0], [88.0, -226.0, 176.0]], 11.0, 30.0),
+    (&[[34.0, -240.0, 222.0], [66.0, -232.0, 202.0], [88.0, -226.0, 176.0]], 9.0, 30.0),
+    // Between them the crest of the skull fills the middle.
+    (&[[0.0, -205.0, 226.0], [0.0, -250.0, 224.0]], 8.0, 22.0),
     // The brow over the eye, and the two halves of the forehead with the groove between them.
     (&[[34.0, -106.0, 152.0], [58.0, -126.0, 164.0], [88.0, -158.0, 154.0]], 6.0, 11.0),
     (&[[26.0, -112.0, 180.0], [32.0, -145.0, 202.0]], 3.5, 15.0),
