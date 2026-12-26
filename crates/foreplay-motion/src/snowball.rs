@@ -20,6 +20,7 @@
 
 use crate::duo::{Build, Fingers};
 use crate::flow::{Flow, Holds};
+use crate::give::Give;
 use crate::limbs::{Aim, turn_about};
 use crate::own::smooth;
 use crate::skeleton::{Globals, wrap_pi};
@@ -289,6 +290,7 @@ pub struct Thrower {
     guard: f32,
     clock: f32,
     /// What makes one movement of all of them.
+    give: Option<Give>,
     flow: Option<Flow>,
     /// How much the ball is still between both palms.
     both: f32,
@@ -345,6 +347,7 @@ pub struct Thrower {
 impl Thrower {
     #[must_use]
     pub fn new(build: Build, at: Vec3, yaw: f32, snow: Snow, seed: u32) -> Self {
+        let give = Give::new(&build.sk);
         let mut flow = Flow::new(&build.sk);
         if let Some(f) = &mut flow {
             f.sways = SWAYS;
@@ -365,6 +368,7 @@ impl Thrower {
             jolt: [Vec3::ZERO; 2],
             guard: 0.0,
             clock: 0.0,
+            give,
             flow,
             both: 0.0,
             big: None,
@@ -900,6 +904,14 @@ impl Thrower {
             // Where a hip has no room left the balance does without it.
             let hurts = self.legs.one.joints.legs.iter().map(|l| self.legs.one.rules.pain(g, l[0])).fold(0.0, f32::max);
             flow.sways = (flow.sways + (2.0 * (0.70 - hurts)).clamp(-0.60, 0.10) * dt).clamp(0.0, SWAYS);
+        }
+        if let Some(give) = &mut self.give {
+            // Who throws or heaves holds the back tight for it. How much is a guess.
+            let tight = matches!(self.act, Act::Throw { .. } | Act::Dig { .. } | Act::Heave { .. } | Act::Lay { .. });
+            give.much += (if tight { 0.1 } else { 1.0 } - give.much) * (1.0 - (-8.0 * dt).exp());
+            let (one, g) = (&self.legs.one, &mut now.wading.body);
+            let strain = [&one.joints.trunk[1..], &one.joints.neck].map(|p| p.iter().map(|j| one.rules.pain(g, *j)).fold(0.0, f32::max));
+            give.step(&one.build.sk, dt, strain, g);
         }
     }
 
