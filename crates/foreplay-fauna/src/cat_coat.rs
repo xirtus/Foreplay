@@ -392,7 +392,7 @@ impl Skin {
                 if limb {
                     0.0
                 } else {
-                    smooth(0.450, 0.385, y + 0.05 * noise(q * 22.0, self.seed + 12)) * 0.92
+                    smooth(0.415, 0.350, y + 0.05 * noise(q * 22.0, self.seed + 12)) * 0.92
                 },
             );
             // On the back it is 8 to 18 millimetres long in summer, on the belly
@@ -417,7 +417,7 @@ impl Skin {
                 0.026 * noise(vec3(q.z * 9.0, q.y * 7.0, 0.3), self.seed + 2) + 0.16 * (q.y - 0.55) * smooth(-0.30, -0.10, q.z);
             let run = q.z - turn - lower + wave;
             let broken = noise(vec3(q.z * 16.0, q.y * 9.0, q.x.abs() * 9.0), self.seed + 3);
-            let mut wide = 0.115 + 0.12 * broken;
+            let mut wide = 0.135 + 0.15 * broken;
             // The shoulder and the outside of the foreleg are nearly plain.
             let plain = smooth(0.12, 0.24, q.z) * smooth(0.62, 0.54, q.y) * smooth(0.42, 0.30, q.z);
             wide *= 1.0 - 0.62 * plain;
