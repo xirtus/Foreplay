@@ -277,7 +277,9 @@ mod tests {
         for i in 0..(16.0 / DT) as usize {
             let t = i as f32 * DT;
             let before = (r.tumble.is_some(), r.rise.as_ref().map(|r| r.clock));
-            r.step(DT, &Wish { turn: (t * std::f32::consts::TAU / 2.6).cos(), ..Wish::default() }, &slope, &mut cover);
+            // Back on their feet they let the skis run down the hill first, as anybody does, and then turn.
+            let turn = if up.is_some() && r.skier.speed() < 4.0 { (-2.0 * r.skier.yaw).clamp(-1.0, 1.0) } else { (t * std::f32::consts::TAU / 2.6).cos() };
+            r.step(DT, &Wish { turn, ..Wish::default() }, &slope, &mut cover);
             if i == when {
                 r.trip(DT, 0.0, slips);
             }

@@ -622,6 +622,16 @@ fn main() {
                 })).collect();
                 writeln!(f, "{i},{}", row.join(",")).unwrap();
             }
+            // The same joints in space, metres, to lay beside what was tracked in the films.
+            if let Ok(to) = std::env::var("JOINTS") {
+                use std::io::Write;
+                let mut f = std::fs::OpenOptions::new().create(true).append(true).open(to).expect("joints");
+                let sk = &crew[0].me.build().sk;
+                let now = &run.rider.now;
+                let mut at: Vec<Vec3> = ["Arm", "ForeArm", "Hand", "Leg", "Shin", "Foot"].iter().flat_map(|b| ["Left", "Right"].map(|s| now.body.pos[sk.find(&[&format!("{s}{b}")]).expect("a joint")])).collect();
+                at.extend([at[10] + now.skis[0].turn * Vec3::Z * 0.2, at[11] + now.skis[1].turn * Vec3::Z * 0.2]);
+                writeln!(f, "{}", at.iter().map(|p| format!("{:.4},{:.4},{:.4}", p.x, p.y, p.z)).collect::<Vec<_>>().join(",")).unwrap();
+            }
             if i % 10 == 0 {
                 println!("{now:.2} {}", run.note());
                 if std::env::var("LOOK").is_ok() {
