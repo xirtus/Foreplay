@@ -5,7 +5,7 @@
 use super::photo::Photo;
 use super::{
     BARE, Coat, Dress, Eye, Film, Fin, Flap, Inside, Mouth, PERCH, Plan, ROWER, SOFT, Scales, Seat,
-    Spot, Teeth, flecks, grains, past, soft_noise,
+    Skull, Spot, Teeth, flecks, grains, past, soft_noise,
 };
 use crate::coat::smooth;
 use crate::garibaldi::noise;
@@ -691,8 +691,8 @@ pub static LEOPARD_GROUPER: Plan = Plan {
     ],
     full: 0.86,
     mouth: Mouth {
-        cleft: line![GROUPER; [0.001, 0.005], [0.040, -0.008], [0.090, -0.025], [0.138, -0.044]],
-        gape: 0.10,
+        cleft: line![GROUPER; [0.001, 0.005], [0.040, -0.010], [0.090, -0.031], [0.145, -0.056]],
+        gape: 0.03,
         lip: 0.0062,
         tip: -0.003,
         strap: line![GROUPER; [0.058, -0.004], [0.100, -0.018], [0.140, -0.034], [0.176, -0.050]],
@@ -706,10 +706,10 @@ pub static LEOPARD_GROUPER: Plan = Plan {
     eye: Eye {
         kind: AnimalEye::Rockfish,
         at: GROUPER.at(0.150, 0.022),
-        open: 0.0250,
+        open: 0.0190,
         bulge: 0.16,
     },
-    nostrils: &[[0.098, 0.042, 0.0026], [0.108, 0.046, 0.0034]],
+    nostrils: &[[0.0890, 0.0330, 0.0026], [0.0970, 0.0370, 0.0030]],
     side: line![GROUPER; [0.330, 0.080], [0.440, 0.092], [0.580, 0.076], [0.720, 0.046], [0.840, 0.006], [1.000, -0.018]],
     scales: Scales {
         high: 0.0115,
@@ -802,7 +802,10 @@ pub static LEOPARD_GROUPER: Plan = Plan {
             ..SOFT
         },
     ],
-    dress: BARE,
+    dress: Dress {
+        skull: Some(&LEOPARD_GROUPER_SKULL),
+        ..BARE
+    },
     finlets: None,
     paint: leopard_grouper,
     inside: Inside {
@@ -817,6 +820,19 @@ pub static LEOPARD_GROUPER: Plan = Plan {
         fast: 2.2,
         ..ROWER
     },
+};
+
+static LEOPARD_GROUPER_SKULL: Skull = Skull {
+    lips: [0.0075, 0.011],
+    plate: &[
+        [0.05, 0.0, 0.0055],
+        [0.1, -0.018, 0.0088],
+        [0.14, -0.037, 0.0125],
+        [0.168, -0.052, 0.015],
+    ],
+    ring: (1.34, vec3(0.26, 0.21, 0.13)),
+    spines: &[],
+    edges: [0.45, 0.45],
 };
 
 /// Olive gold, streaked with dark spots between the rays, a pale blue hem.
