@@ -7,11 +7,12 @@
 
 use crate::mesh::{Mesh, Paint, mat};
 use bevy_math::{Mat4, Vec2, Vec3};
-use foreplay_bouquet::{Ask, Grown, Pick, SettingKind, Shelf, Value};
+use foreplay_bouquet::{Ask, Grown, Pick, SettingKind, Settings, Shelf, Value};
 use foreplay_riviera::bake::{Baked, Care, bake, bake_with};
 use foreplay_riviera::church::Structure;
-use foreplay_riviera::house::House;
-use foreplay_riviera::kinds::{CLEAR, DECK, EDGE, GLOW, ICE, LAMP, PANE, SIGNAL, plain_colour};
+use foreplay_riviera::house::{House, Opening};
+use foreplay_riviera::kinds::{CLEAR, DECK, EDGE, GLOW, ICE, LAMP, PANE, SIGNAL, house_spec, plain_colour};
+use foreplay_riviera::street::{StreetSpec, Thing};
 use foreplay_riviera::{BuildingModel, Fountain, Stuff};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -101,6 +102,14 @@ pub fn prop(solid: &mut Mesh, role: &str, own: &[(&str, f32)], seed: u64, at: Ve
     let mut own = own.to_vec();
     own.push(("seed", (seed % 5) as f32));
     place_with(solid, &mut Mesh::new(), role, &own, at, yaw);
+}
+
+/// The chairs of a café table that [`prop`] puts at `at`: their places in the world, and the way
+/// whoever sits there looks.
+pub fn cafe_chairs(role: &str, seed: u64, at: Vec3, yaw: f32) -> Vec<(Vec3, f32)> {
+    let spec = StreetSpec { seed: ROLES[role].seed + seed % 5, ..StreetSpec::new(Thing::ShadedCafe) };
+    let turn = bevy_math::Quat::from_rotation_y(yaw);
+    foreplay_riviera::street::cafe_chairs(&spec).iter().map(|c| (at + turn * c.at.as_vec3(), yaw + c.yaw as f32)).collect()
 }
 
 /// Puts one of a few alike small things on sloping ground, whose upward side is `up`.
@@ -304,6 +313,14 @@ pub struct Lot {
 pub fn house(role: &str, seed: u64, lot: &Lot) -> Arc<House> {
     let r = ROLES.get(role).unwrap_or_else(|| panic!("no role {role} in data/riviera.json"));
     let kind = SHELF.get(&r.pick.kind).unwrap_or_else(|| panic!("no builder {}", r.pick.kind));
+    let settings = settings(role, lot);
+    let grown = kind.grow(&Ask::new(&settings, r.seed ^ seed)).unwrap_or_else(|e| panic!("{role}: {e}"));
+    grown.native.and_then(|n| n.downcast::<House>().ok()).unwrap_or_else(|| panic!("{} grows no houses", r.pick.kind))
+}
+
+/// The settings of [`house`] on a lot.
+fn settings(role: &str, lot: &Lot) -> Settings {
+    let r = ROLES.get(role).unwrap_or_else(|| panic!("no role {role} in data/riviera.json"));
     let mut settings = r.pick.settings.clone();
     let mut say = |key: &str, v: Value| {
         settings.0.insert(key.into(), v);
@@ -320,8 +337,13 @@ pub fn house(role: &str, seed: u64, lot: &Lot) -> Arc<House> {
         say("stair", Value::Choice(if left { "left" } else { "right" }.into()));
         say("street", Value::Number(street));
     }
-    let grown = kind.grow(&Ask::new(&settings, r.seed ^ seed)).unwrap_or_else(|e| panic!("{role}: {e}"));
-    grown.native.and_then(|n| n.downcast::<House>().ok()).unwrap_or_else(|| panic!("{} grows no houses", r.pick.kind))
+    settings
+}
+
+/// The openings in the front of [`house`], quickly: the house itself is not built.
+#[must_use]
+pub fn front(role: &str, seed: u64, lot: &Lot) -> Vec<Opening> {
+    foreplay_riviera::house::front(&house_spec(&settings(role, lot), ROLES[role].seed ^ seed))
 }
 
 /// Paints of a house.

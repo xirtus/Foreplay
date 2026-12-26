@@ -13,7 +13,7 @@ bevy_math = { workspace = true }
 foreplay-anatomy = { path = "../foreplay-anatomy" }
 foreplay-people = { path = "../foreplay-people" }
 foreplay-persona = { path = "../foreplay-persona" }
-matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "910d241" }
+matsynth.workspace = true
 
 [dev-dependencies]
 image = { workspace = true }

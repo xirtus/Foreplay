@@ -439,9 +439,14 @@ if a.leaping().is_some() || a.holds() {
 }
 a.step(dt, &want, ground);
 if a.holds() && !had { b.grabbed(a.at, a_mass * speed / (a_mass + b_mass)); }
+if a.holds() { b.held_from(a.at); }
 ```
 
 - `Walker::on(part, side)` is a place on the skin, wherever the animal goes or falls.
+- `held_from`, told every step, says where the hunter hangs now: a leap can carry it over the
+  back. One that will fall swings round to that side and goes down there, with its back to
+  the hunter. `beside` keeps the two trunks out of each other; what falls or swings round
+  shoves the hunter aside, and its hind feet step along.
 - `grabbed` (one that holds on) and `struck` (a blow) say whether it falls. It falls when
   the push carries its body further than it can put a foot: `v * sqrt(height / g)`.
   So a puma pulls down a deer, and an elk stays on its feet and drags the puma along.

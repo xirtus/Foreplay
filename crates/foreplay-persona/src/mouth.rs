@@ -846,6 +846,7 @@ impl MouthRig {
             p.z += back;
         }
         self.inside_cheeks(mean_cm, posed_m, &mut m, up.scale.x);
+        self.behind_chin(mean_cm, posed_m, &mut m, up.scale.z);
         // Light finds the tongue where it is now, not where it rests.
         if moved {
             for (rest, at) in m.rest_cm.iter_mut().zip(&at) {
@@ -993,6 +994,40 @@ impl MouthRig {
         back.max(-1.6 * cm)
     }
 
+    /// Keeps the foot of the lower gum under the fold between lip and chin,
+    /// which sinks in as the jaw opens wide.
+    fn behind_chin(&self, mean_cm: &[Vec3], posed: &[Vec3], m: &mut MouthMesh, cm: f32) {
+        /// Least thickness of the skin there (cm).
+        const SKIN_CM: f32 = 0.15;
+        let skin: Vec<Vec3> = mean_cm
+            .iter()
+            .zip(posed)
+            .filter(|(m, _)| m.x.abs() < 3.4 && (152.0..154.9).contains(&m.y) && m.z > 11.0)
+            .map(|(_, p)| *p)
+            .collect();
+        let reach = (0.3 * cm).powi(2);
+        let mut gum = vec![false; m.positions.len()];
+        for (t, k) in m.indices.iter().zip(&m.material) {
+            if *k == MouthMaterial::Gum {
+                t.iter().for_each(|&i| gum[i as usize] = true);
+            }
+        }
+        for ((p, _), _) in (m.positions.iter_mut())
+            .zip(&self.rest.rest_cm)
+            .zip(self.jaw.iter().zip(&gum))
+            .filter(|((_, rest), (jaw, gum))| **gum && **jaw > 0.5 && rest.z > 10.0)
+        {
+            let over = skin
+                .iter()
+                .filter(|s| (s.x - p.x).powi(2) + (s.y - p.y).powi(2) < reach)
+                .map(|s| s.z)
+                .fold(f32::INFINITY, f32::min);
+            // Never so far that the gum turns inside out.
+            let most = (over - SKIN_CM * cm).max(p.z - 1.0 * cm);
+            p.z = p.z.min(most);
+        }
+    }
+
     /// The rest mesh (cm), for tests and tools.
     #[must_use]
     pub fn rest(&self) -> &MouthMesh {
@@ -1030,6 +1065,34 @@ mod tests {
         assert!(max_x > 2.4 && max_x < 3.4, "arch half-width {max_x}");
         let front = enamel.iter().map(|p| p.z).fold(f32::MIN, f32::max);
         assert!(front < 13.6 && front > 12.8, "incisor front {front}");
+    }
+
+    #[test]
+    fn the_lower_gum_stays_under_the_chin() {
+        let rig = MouthRig::new(&[]);
+        let chin = |z: f32| -> Vec<Vec3> {
+            (-34..=34)
+                .flat_map(|x| (1520..1549).step_by(2).map(move |y| (x, y)))
+                .map(|(x, y)| Vec3::new(x as f32 * 0.1, y as f32 * 0.1, z))
+                .collect()
+        };
+        let gum: std::collections::BTreeSet<usize> = (rig.rest.indices.iter())
+            .zip(&rig.rest.material)
+            .filter(|(_, k)| **k == MouthMaterial::Gum)
+            .flat_map(|(t, _)| t.map(|i| i as usize))
+            .filter(|&i| {
+                let p = rig.rest.rest_cm[i];
+                rig.jaw[i] > 0.5 && p.y < 154.8 && p.y > 152.0 && p.z > 10.0
+            })
+            .collect();
+        let front = gum.iter().map(|&i| rig.rest.rest_cm[i].z).fold(f32::MIN, f32::max);
+        let mut m = rig.rest.clone();
+        m.positions.clone_from(&rig.rest.rest_cm);
+        let free = m.positions.clone();
+        rig.behind_chin(&chin(front + 1.0), &chin(front + 1.0), &mut m, 1.0);
+        assert_eq!(m.positions, free, "a thick chin leaves it alone");
+        rig.behind_chin(&chin(front + 1.0), &chin(front - 0.3), &mut m, 1.0);
+        assert!(gum.iter().all(|&i| m.positions[i].z < front - 0.4));
     }
 
     #[test]

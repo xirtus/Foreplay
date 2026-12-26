@@ -12,11 +12,11 @@ foreplay-motion = { path = "../foreplay-motion" }
 foreplay-people = { path = "../foreplay-people" }
 foreplay-skin = { path = "../foreplay-skin" }
 foreplay-eyes = { path = "../foreplay-eyes" }
-foreplay-matsynth = { workspace = true }
 bevy_ecs = { workspace = true }
 bevy_math = { workspace = true }
 bytemuck = { workspace = true }
 gltf = { workspace = true }
+matsynth = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.10"
@@ -26,7 +26,6 @@ zip = { version = "9.10", default-features = false, features = ["deflate-flate2-
 [dev-dependencies]
 foreplay-eris = { path = "../foreplay-eris" }
 foreplay-drape = { path = "../foreplay-drape" }
-matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "e0191c1" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }
 image = { workspace = true }
 proptest = { workspace = true }

@@ -18,7 +18,7 @@ foreplay-drape = { path = "../foreplay-drape" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }
 foreplay-skin = { path = "../foreplay-skin" }
 foreplay-eyes = { path = "../foreplay-eyes" }
-matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "e0191c1" }
+matsynth.workspace = true
 bevy_math = { workspace = true }
 image = { workspace = true }
 egui = { workspace = true }

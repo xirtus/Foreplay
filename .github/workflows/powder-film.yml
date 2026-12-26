@@ -20,7 +20,7 @@ jobs:
           SHOTS: ${{ inputs.shots }}
         run: |
           named=${SHOTS:-$(sed -n 's/.*\[powder film: *\([a-z ]*\)\].*/\1/p' <<< "$MESSAGE" | head -n1)}
-          all="backflip storm elk carve moguls drop pipe rollers hole tumble spin stop"
+          all="backflip storm elk carve moguls drop pipe rollers hole tumble spin stop gate race friends"
           jq -Rrc '"shots=" + (split(" ") | map(select(. != "")) | tojson)' <<< "${named:-$all}" >> "$GITHUB_OUTPUT"
   shot:
     needs: pick

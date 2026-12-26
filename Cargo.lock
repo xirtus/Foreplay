@@ -2006,7 +2006,7 @@ version = "1.1.0"
 dependencies = [
  "bevy_math",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
+ "matsynth",
  "rayon",
 ]
 
@@ -2122,7 +2122,7 @@ dependencies = [
  "foreplay-persona",
  "foreplay-skin",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=e0191c1)",
+ "matsynth",
  "pollster",
  "wgpu",
 ]
@@ -2174,7 +2174,7 @@ dependencies = [
  "foreplay-tessera-scatter",
  "gilrs",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944)",
+ "matsynth",
  "naga",
  "parry3d",
  "pollster",
@@ -2336,7 +2336,7 @@ dependencies = [
  "foreplay-polyamour",
  "foreplay-rumple",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=944192b)",
+ "matsynth",
  "serde",
 ]
 
@@ -2355,7 +2355,7 @@ dependencies = [
  "foreplay-polyamour",
  "foreplay-tessera-scatter",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=b2a2a9a)",
+ "matsynth",
  "pollster",
  "rapier3d",
  "rayon",
@@ -2494,8 +2494,7 @@ dependencies = [
  "foreplay-skin",
  "gltf",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944)",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=e0191c1)",
+ "matsynth",
  "naga",
  "pollster",
  "proptest",
@@ -2587,7 +2586,7 @@ dependencies = [
  "getrandom 0.4.3",
  "gltf",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944)",
+ "matsynth",
  "neptune 0.3.0",
  "objc2 0.6.5",
  "objc2-metal 0.3.2",
@@ -2616,7 +2615,7 @@ dependencies = [
  "foreplay-persona",
  "foreplay-rumple",
  "gltf",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f)",
+ "matsynth",
  "rayon",
  "serde",
  "serde_json",
@@ -2671,7 +2670,7 @@ dependencies = [
  "foreplay-flora",
  "foreplay-terrain",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
+ "matsynth",
  "rayon",
 ]
 
@@ -2747,7 +2746,7 @@ dependencies = [
  "foreplay-persona",
  "foreplay-platform",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944)",
+ "matsynth",
  "neptune 0.4.0",
  "pollster",
  "rayon",
@@ -2916,7 +2915,7 @@ dependencies = [
  "gltf",
  "half",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=43de6b6)",
+ "matsynth",
  "pollster",
  "rayon",
  "serde",
@@ -2955,7 +2954,7 @@ dependencies = [
  "foreplay-persona",
  "foreplay-physics",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=b2a2a9a)",
+ "matsynth",
 ]
 
 [[package]]
@@ -3027,7 +3026,7 @@ dependencies = [
  "foreplay-terrain",
  "gilrs",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=e0191c1)",
+ "matsynth",
  "oxide-mst",
  "pollster",
  "sisko-core",
@@ -3044,7 +3043,7 @@ dependencies = [
  "foreplay-people",
  "foreplay-persona",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=910d241)",
+ "matsynth",
 ]
 
 [[package]]
@@ -3094,7 +3093,7 @@ dependencies = [
  "foreplay-terrain",
  "foreplay-veil",
  "image",
- "matsynth 0.1.0 (git+https://github.com/xirtus/Matsynth?rev=cf93263)",
+ "matsynth",
  "pollster",
  "serde_json",
  "wgpu",
@@ -4223,63 +4222,7 @@ dependencies = [
 [[package]]
 name = "matsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f#316e1f7cba4b2082f26c083a7bdd2e7c7ca0548f"
-dependencies = [
- "image",
-]
-
-[[package]]
-name = "matsynth"
-version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=43de6b6#43de6b6ff9ce85756360b4a750c2d28e41ec39f0"
-dependencies = [
- "image",
-]
-
-[[package]]
-name = "matsynth"
-version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=910d241#910d241f09a1e1876f23e8c14463eb0b35b42606"
-dependencies = [
- "image",
-]
-
-[[package]]
-name = "matsynth"
-version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=944192b#944192bc5daa64f547e42cdb1b13f0c58b45bd69"
-dependencies = [
- "image",
-]
-
-[[package]]
-name = "matsynth"
-version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=b2a2a9a#b2a2a9aa176b3aae912707e0d222b3fd107bd945"
-dependencies = [
- "image",
-]
-
-[[package]]
-name = "matsynth"
-version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=cf93263#cf93263e8f9423701ff7804c2eaa4b4dab589a84"
-dependencies = [
- "image",
-]
-
-[[package]]
-name = "matsynth"
-version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=daf0bd23dbc0ae10b444f85f3fe440f231559944#daf0bd23dbc0ae10b444f85f3fe440f231559944"
-dependencies = [
- "image",
-]
-
-[[package]]
-name = "matsynth"
-version = "0.1.0"
-source = "git+https://github.com/xirtus/Matsynth?rev=e0191c1#e0191c1f6d1df948b5a014a3f4525d4a35f945d1"
+source = "git+https://github.com/xirtus/Matsynth?rev=5a34614fb7f1a9ef6c55a04848bae5c9c2a77e18#5a34614fb7f1a9ef6c55a04848bae5c9c2a77e18"
 dependencies = [
  "image",
 ]

@@ -124,12 +124,17 @@ impl Alive {
         let lay = &scene.layout;
         let world = IslandWorld::new(lay);
         // the crowd needs no bodies in unit tests (FP_NO_CROWD skips it entirely)
-        let crowd = std::env::var_os("FP_NO_CROWD").is_none().then(|| Crowd::new(lay, &world, !cfg!(test)));
+        let mut crowd = std::env::var_os("FP_NO_CROWD").is_none().then(|| Crowd::new(lay, &world, !cfg!(test)));
+        let weather = WeatherSystem::from_args();
+        if let Some(c) = &mut crowd {
+            c.hour = weather.hour;
+            c.live_here(lay, &world);
+        }
         let games = crowd.as_ref().map(|c| super::pitch::Games::new(lay, &world, &c.stands));
         let bus = GameplayEventBus::default();
         let cursor = bus.subscribe();
         Self {
-            weather: WeatherSystem::from_args(),
+            weather,
             rain: RainPass::default(),
             audio: GameAudio::new(),
             traffic: Traffic::new(lay),
@@ -522,7 +527,7 @@ impl Alive {
         frame.draws.extend(townsfolk);
         frame.textured.extend(textured);
         if let Some(c) = a.crowd.as_ref() {
-            frame.trample.extend(c.walkers.iter().filter(|w| w.pos.distance(eye) < 40.0).map(|w| (w.pos + Vec3::Y * 0.1, 0.3)));
+            frame.trample.extend(c.walkers.iter().filter(|w| w.inside.is_none() && w.pos.distance(eye) < 40.0).map(|w| (w.pos + Vec3::Y * 0.1, 0.3)));
         }
         frame.draws.extend(players);
         frame.draws.extend(a.birds.draws(eye, t));

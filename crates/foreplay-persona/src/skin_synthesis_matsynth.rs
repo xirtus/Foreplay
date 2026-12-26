@@ -26,8 +26,8 @@
 //! manifest metadata. No reference texture pixels or proprietary graphs are
 //! read here.
 
-use foreplay_matsynth::field::Field as MatsynthField;
-use foreplay_matsynth::material::Material as MatsynthMaterial;
+use matsynth::field::Field as MatsynthField;
+use matsynth::material::Material as MatsynthMaterial;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 

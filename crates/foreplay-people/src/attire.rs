@@ -50,6 +50,15 @@ pub struct Draw<'a> {
     pub tris: Cow<'a, [[u32; 3]]>,
 }
 
+impl Draw<'_> {
+    /// Without the triangles that are `gone`.
+    fn leave_out(&mut self, gone: &[bool]) {
+        if gone.contains(&true) {
+            self.tris = self.tris.iter().zip(gone).filter(|x| !x.1).map(|x| *x.0).collect();
+        }
+    }
+}
+
 /// The looks of a piece, point by point.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Dyed {
@@ -312,18 +321,18 @@ impl Attire {
         let all: Vec<usize> = (0..sewn + shoes + self.close.len()).collect();
         each(&all, |&k| {
             if k < sewn {
-                let (mut at, normals) = self.ready.cloths[k].mesh();
-                let gone = self.ready.tuck(k, &mut at, &normals);
+                let (at, normals, gone) = self.ready.drawn(k);
                 let mut d = self.sewn[k].draw(at, normals);
-                if gone.contains(&true) {
-                    d.tris = d.tris.iter().zip(&gone).filter(|x| !x.1).map(|x| *x.0).collect();
-                }
+                d.leave_out(&gone);
                 return d;
             }
             if let Some((r, dyed)) = self.shoes.get(k - sewn) {
                 let at = r.on(&self.mats);
                 let n = normals(&at, &dyed.tris);
-                return dyed.draw(at, n);
+                let gone = self.ready.pierced(&at, &dyed.tris);
+                let mut d = dyed.draw(at, n);
+                d.leave_out(&gone);
+                return d;
             }
             let i = k - sewn - shoes;
             let c = &self.close[i];
@@ -517,7 +526,7 @@ mod tests {
         let p = Person::new(&PersonRecipe::man(1, 1.79, 77.0)).unwrap();
         let mut a = Attire::new(&p, &Outfit::parse("ski pants, ski jacket").unwrap(), 0.03, false, &|| true).unwrap().unwrap();
         let stands = Attire::stands(&p);
-        let (mut sum, mut looks) = (0, 0);
+        let (mut sum, mut elsewhere, mut looks) = (0, 0, 0);
         let mut held: Vec<Vec<Vec3>> = Vec::new();
         for i in 0..110 {
             let k = (i as f32 / 30.0).min(1.0);
@@ -546,7 +555,7 @@ mod tests {
             // Trousers that a look from outside meets before the jacket over them.
             let pants: Vec<[Vec3; 3]> = d[0].tris.iter().map(|t| t.map(|i| d[0].at[i as usize])).collect();
             for (x, out) in d[1].at.iter().zip(&d[1].normals).step_by(3).filter(|(x, _)| x.x.abs() < 0.23 && x.y < 1.15) {
-                sum += usize::from(pants.iter().any(|q| {
+                let hit = usize::from(pants.iter().any(|q| {
                     let (u, v) = (q[1] - q[0], q[2] - q[0]);
                     let c = out.cross(v);
                     let det = u.dot(c);
@@ -555,14 +564,48 @@ mod tests {
                     // from inside, so only where the trousers face outward too
                     u.cross(v).dot(*out) > 0.0 && s >= 0.0 && t >= 0.0 && s + t <= 1.0 && (0.002..0.05).contains(&(v.dot(o.cross(u)) / det))
                 }));
+                sum += hit;
+                // In the lap a raised thigh may come to lie on the front of the jacket.
+                if x.z < 0.07 {
+                    elsewhere += hit;
+                }
                 looks += 1;
             }
         }
         let shake: f32 = held.windows(3).flat_map(|w| (0..w[0].len()).map(|i| (w[0][i] + w[2][i] - w[1][i] * 2.0).length())).sum::<f32>() / ((held.len() - 2) * held[0].len()) as f32;
         let share = sum as f32 / looks as f32;
-        println!("{:.2} % of {looks} under the trousers, trembles by {:.2} mm", share * 100.0, shake * 1000.0);
-        assert!(share < 0.005, "{:.2} % of the jacket is under the trousers", share * 100.0);
+        println!("{:.2} % of {looks} under the trousers, {elsewhere} looks besides the lap, trembles by {:.2} mm", share * 100.0, shake * 1000.0);
+        assert!(share < 0.01, "{:.2} % of the jacket is under the trousers", share * 100.0);
+        let share = elsewhere as f32 / looks as f32;
+        assert!(share < 0.003, "{:.2} % of the jacket is under the trousers besides the lap", share * 100.0);
         assert!(shake < 0.0003, "trembles by {:.2} mm", shake * 1000.0);
+    }
+
+    /// The shaft and laces of a boot do not come through the trousers over them, and the rest of the boot stays.
+    #[test]
+    fn boots_do_not_come_through_the_trousers() {
+        let p = Person::new(&PersonRecipe::man(1, 1.79, 77.0)).unwrap();
+        for worn in ["snow pants, combat boots", "slim jeans, combat boots"] {
+            let mut a = Attire::new(&p, &Outfit::parse(worn).unwrap(), 0.03, false, &|| true).unwrap().unwrap();
+            let (mut most, mut looks) = (0, 0);
+            for i in 0..90 {
+                let mut pose = Motion::Walk.pose(&p.anatomy, i as f32 / 60.0);
+                pose.rotate_sym("femur", [1.0, 0.0, 0.0], -50.0);
+                pose.rotate_sym("tibia", [1.0, 0.0, 0.0], 60.0);
+                pose.rotate_sym("talus", [1.0, 0.0, 0.0], 15.0);
+                let mats = p.bone_matrices(&pose).unwrap();
+                a.step(&mats, &mut p.skin(&mats), 1.0 / 60.0);
+                let d = a.draws();
+                for (shoe, (_, dyed)) in d[1..].iter().zip(&a.shoes) {
+                    let left = dyed.tris.len() - shoe.tris.len();
+                    looks += usize::from(left > 0);
+                    most = most.max(left * 100 / dyed.tris.len());
+                    assert!(a.ready.pierced(&shoe.at, &shoe.tris).iter().all(|g| !g), "{worn}: it still comes through");
+                }
+            }
+            println!("{worn}: at {looks} looks some was left out, at most {most} %");
+            assert!(most < 12, "{worn}: {most} % of a boot is gone");
+        }
     }
 
     /// A wide cuff goes with the leg inside it, however near the other one comes.

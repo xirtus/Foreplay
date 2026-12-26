@@ -21,7 +21,7 @@ required-features = ["render"]
 [dependencies]
 bevy_math = { workspace = true }
 foreplay-crumple = { path = "../foreplay-crumple" }
-matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "cf93263" }
+matsynth.workspace = true
 rayon = { version = "1.11", optional = true }
 image = { workspace = true, optional = true }
 foreplay-terrain = { path = "../foreplay-terrain", optional = true }

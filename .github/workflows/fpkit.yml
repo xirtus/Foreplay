@@ -1,15 +1,17 @@
 name: fpkit catalog
 on:
   push:
-    paths: ["plugins/**", "templates/**", "crates/**", "Cargo.toml", ".github/workflows/fpkit.yml"]
+    paths: ["plugins/**", "templates/**", "crates/**", "Cargo.toml", "scripts/roll.py", ".github/workflows/fpkit.yml"]
   pull_request:
-    paths: ["plugins/**", "templates/**", "crates/**", "Cargo.toml", ".github/workflows/fpkit.yml"]
+    paths: ["plugins/**", "templates/**", "crates/**", "Cargo.toml", "scripts/roll.py", ".github/workflows/fpkit.yml"]
 jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: One version of each of our own repositories
+        run: scripts/roll.py --check
       - name: Plugin catalog matches the code
         run: cargo run -q -p foreplay-kit --bin fpkit -- scan --strict
       - name: fpkit tests

@@ -293,6 +293,12 @@ impl HouseKind {
     }
 }
 
+/// What the card `riviera.house` builds from these settings.
+#[must_use]
+pub fn house_spec(settings: &Settings, seed: u64) -> HouseSpec {
+    HouseKind::new().spec(&Ask::new(settings, seed))
+}
+
 impl Kind for HouseKind {
     fn card(&self) -> &Card {
         &self.card

@@ -82,6 +82,14 @@ fn clock(a: f32) -> Vec2 {
 }
 
 impl Screen {
+    /// Every word on it, in the order drawn (for logs and tests).
+    pub fn words(&self) -> impl Iterator<Item = &str> {
+        self.marks.iter().filter_map(|m| match &m.shape {
+            Shape::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+    }
+
     fn put(&mut self, anchor: Vec2, at: Vec2, shape: Shape, rgba: Rgba, shade: f32) {
         if rgba[3] > 0.004 {
             self.marks.push(Mark { anchor, at, shape, rgba, shade });

@@ -69,7 +69,7 @@ gltf = { workspace = true }
 foreplay-powder = { path = "../foreplay-powder" }
 foreplay-snow = { path = "../foreplay-snow" }
 # Snow and ice for photographs.
-matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "43de6b6" }
+matsynth.workspace = true
 
 [lints]
 workspace = true
