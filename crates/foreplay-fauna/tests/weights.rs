@@ -17,7 +17,7 @@ struct Row {
 
 /// What these are meant to weigh on average is itself off the measured range.
 /// Take a line out when its plan is put right; add none.
-const WRONG_PLANS: &[(&str, f32)] = &[("giraffe", 604.9), ("male grey wolf", 55.2), ("lynx", 8.3)];
+const WRONG_PLANS: &[(&str, f32)] = &[("male grey wolf", 55.2), ("lynx", 8.3)];
 
 /// Within a sixth of the measured weight.
 const RIGHT: [f32; 2] = [0.84, 1.17];
@@ -76,6 +76,13 @@ const ANIMALS: &[Row] = &[
     // Animal Diversity Web: 15 to 35.
     Row { of: Plan::gazelle, real: [15.0, 35.0], share: RIGHT },
     Row { of: Plan::wildebeest, real: [180.0, 260.0], share: RIGHT },
+    // Larramendi 2016: bulls of 304 to 336 cm have 5200 to 6900.
+    Row { of: Plan::elephant, real: [5200.0, 6900.0], share: RIGHT },
+    // Alligators of 3.07 m, and Graham's grown Nile crocodiles of 3.66 m.
+    Row { of: Plan::alligator, real: [78.0, 105.0], share: RIGHT },
+    Row { of: Plan::crocodile, real: [165.0, 230.0], share: RIGHT },
+    // Bulls have a ton and a half on average, the heaviest over two and a half.
+    Row { of: Plan::hippo, real: [1400.0, 2600.0], share: RIGHT },
     // Yukon harvest study: 12.2 and 11.0.
     Row { of: Plan::lynx, real: [10.0, 16.5], share: [0.84, 1.40] },
     // Animal Diversity Web: 4 to 15.
