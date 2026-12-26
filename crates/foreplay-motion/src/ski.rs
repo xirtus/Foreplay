@@ -54,6 +54,8 @@ pub struct Ride {
     pub flies: bool,
     /// Seconds since they left it, and until they are back on it. Before a drop the first is below 0.
     pub flight: [f32; 2],
+    /// Seconds into a push along with both poles, which stand for the first half second; 0 when they do not push.
+    pub shoves: f32,
     /// 1 is feet and knees together, 0 as wide as the hips and wider.
     pub close: f32,
 }
@@ -256,6 +258,8 @@ impl Downhill {
         let bow = (-0.62 * self.back / (0.6 * 0.42 * size)).clamp(0.20, 0.94).asin();
         let bow = bow.max(1.25 * ride.tuck) + 0.10 * self.air;
         let bow = bow + (film.fold - bow) * self.soars.big;
+        // They fall onto both poles, and come up as the arms swing forward again.
+        let bow = bow + 0.45 * if ride.shoves > 0.0 { ((ride.shoves / 1.1) * std::f32::consts::PI).sin().powi(2) } else { 0.0 };
         self.bow += (bow.min(1.30) - self.bow) * near(12.0);
 
         // Legs lean, the hips stay nearly level with the snow, so both knees bend about the same.
@@ -309,6 +313,14 @@ impl Downhill {
                 self.plant[k] = Some((0.0, p.with_y(snow(p.x, p.z) - 0.04 - (0.9 * ride.sunk).min(0.4 * size))));
             }
         }
+        if ride.shoves > 0.0 && ride.shoves < 0.1 && !ride.flies {
+            for k in 0..2 {
+                if self.plant[k].is_none() {
+                    let p = foot + ahead * (0.30 * size) + left * (if k == 0 { 0.30 } else { -0.30 } * size);
+                    self.plant[k] = Some((0.0, p.with_y(snow(p.x, p.z) - 0.04 - (0.9 * ride.sunk).min(0.4 * size))));
+                }
+            }
+        }
         for k in 0..2 {
             let mut to = 0.0;
             if let Some((t, spot)) = &mut self.plant[k] {
@@ -316,7 +328,8 @@ impl Downhill {
                 to = 1.0;
                 // Past them, or too long: it comes out.
                 let gone = (foot - *spot).dot(ride.velocity.normalize_or(ahead));
-                if gone > 0.12 * size || *t > 0.7 || ride.flies {
+                let shoves = ride.shoves > 0.0 && ride.shoves < 0.5;
+                if gone > 0.12 * size && !shoves || *t > 0.7 || ride.flies {
                     self.plant[k] = None;
                 }
             }

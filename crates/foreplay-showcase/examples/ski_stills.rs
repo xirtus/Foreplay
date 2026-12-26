@@ -403,6 +403,15 @@ fn main() {
             }
             if i % 10 == 0 {
                 println!("{now:.2} {}", run.note());
+                if std::env::var("LOOK").is_ok() {
+                    let k = &run.rider.skier;
+                    let ring: Vec<String> = (-3..=3).map(|a| {
+                        let w = k.yaw + a as f32 * 0.5;
+                        let h: Vec<String> = [0.8f32, 1.6, 3.0, 6.0].iter().map(|d| format!("{:.1}", run.cover.top(&run.slope, k.at.x + w.sin() * d, k.at.z + w.cos() * d) - k.feet().y)).collect();
+                        h.join("/")
+                    }).collect();
+                    println!("     round {ring:?}");
+                }
             }
             continue;
         }
