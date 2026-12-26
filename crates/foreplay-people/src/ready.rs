@@ -214,7 +214,7 @@ pub struct ReadyCloth {
     goal: Vec<Vec3>,
     turn: Vec<Quat>,
     /// Which knots lie over what is worn over this, and how sure that is, 0 to 1.
-    lies: Vec<(f32, bool)>,
+    lies: Vec<Vec<(f32, bool)>>,
     /// As it is drawn now: the points, their normals and which triangles are left out.
     seen: Option<(Vec<Vec3>, Vec<Vec3>, Vec<bool>)>,
 }
@@ -441,18 +441,18 @@ impl Ready {
     /// Lays drawn points of garment `which` under the garments over it where they look through: a
     /// pocket is thicker than cloth, and between knots a fold may be higher than at them. Says of each of its triangles, part
     /// by part, whether to leave it out: it is covered, or stuck in a fold. Then what `lies` is `dt` seconds later.
-    fn tuck(&self, which: usize, at: &mut [Vec3], normals: &[Vec3], dt: f32) -> (Vec<bool>, Vec<(f32, bool)>) {
+    fn tuck(&self, which: usize, at: &mut [Vec3], normals: &[Vec3], dt: f32) -> (Vec<bool>, Vec<Vec<(f32, bool)>>) {
         let c = &self.cloths[which];
         let mut gone = vec![false; c.parts.iter().map(|p| p.tris.len()).sum()];
         let mut lies = c.lies.clone();
-        lies.resize(c.at.len(), (0.0, false));
+        lies.resize(self.cloths.len() - which - 1, vec![(0.0, false); c.at.len()]);
         if which + 1 == self.cloths.len() {
             return (gone, lies);
         }
         // What lies well under other cloth is not drawn at all.
         let mut drawn = vec![false; at.len()];
         c.parts.iter().flat_map(|p| p.tris.iter().flatten().map(|i| (p.from + i) as usize)).for_each(|i| drawn[i] = true);
-        for over in &self.cloths[which + 1..] {
+        for (over, lies) in self.cloths[which + 1..].iter().zip(&mut lies) {
             let Some(lap) = over.laps.get(which) else { continue };
             let low = lap.own.iter().fold(Vec3::MAX, |a, k| a.min(over.at[*k as usize])) - 0.08;
             let high = lap.own.iter().fold(Vec3::MIN, |a, k| a.max(over.at[*k as usize])) + 0.08;
@@ -559,7 +559,7 @@ impl Ready {
             };
             let (mut under, mut moved) = (vec![false; at.len()], vec![false; at.len()]);
             let pushes: Vec<Option<Vec3>> = at.iter().enumerate().map(|(i, p)| if drawn[i] { push(*p, i) } else { None }).collect();
-            let lies_over = c.lies_over(&pushes, &mut lies, dt);
+            let lies_over = c.lies_over(&pushes, lies, dt);
             for (i, p) in at.iter_mut().enumerate().filter(|x| !lies_over[x.0]) {
                 if let Some(by) = pushes[i] {
                     *p -= by;
@@ -1269,23 +1269,23 @@ for round in 0..PULLS {
         }
         let knot = |i: usize| self.holds[i].0[0] as usize;
         let mut now = vec![false; self.at.len()];
-        // What joins a patch that counts already counts at once.
-        let mut known = vec![false; by.len()];
         for i in tris().flatten().filter(|i| is_out(*i)) {
             let k = first(&mut patch, i);
-            if open[k] && sum[k] > STANDS_OUT * many[k] {
-                now[knot(i)] = true;
-                known[k] |= lies[knot(i)].1;
-            }
+            now[knot(i)] |= open[k] && sum[k] > STANDS_OUT * many[k];
+        }
+        for ((sure, on), now) in lies.iter_mut().zip(&now) {
+            *sure = (*sure + if *now { dt / COMES } else { -dt / GOES }).clamp(0.0, 1.0);
+            *on = *sure >= 1.0 || (*on && *sure > 0.0);
+        }
+        // Once one point of a patch counts, all of it does, so that it never comes out in pieces.
+        let mut known = vec![false; by.len()];
+        for i in tris().flatten().filter(|i| is_out(*i) && now[knot(*i)]) {
+            known[first(&mut patch, i)] |= lies[knot(i)].1;
         }
         for i in tris().flatten().filter(|i| is_out(*i)) {
             if known[first(&mut patch, i)] {
                 lies[knot(i)] = (1.0, true);
             }
-        }
-        for ((sure, on), now) in lies.iter_mut().zip(&now) {
-            *sure = (*sure + if *now { dt / COMES } else { -dt / GOES }).clamp(0.0, 1.0);
-            *on = *sure >= 1.0 || (*on && *sure > 0.0);
         }
         let mut over = vec![false; by.len()];
         tris().flatten().for_each(|i| over[i] = lies[knot(i)].1);
