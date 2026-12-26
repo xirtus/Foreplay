@@ -582,6 +582,11 @@ fn igloo_setup(p: &mut Play, m: &mut [Vec3; 4]) {
     m[0] = Vec3::new(3.4, 0.0, 1.6);
 }
 fn set_blocks(c: &mut Ctx, every: f32) {
+    // a finished one stays, and nobody goes on pressing: that would dig, or begin another
+    if let Some(g) = c.p.igloo.as_ref().filter(|g| g.done()) {
+        c.mark[0] = g.c;
+        return;
+    }
     if c.first && !c.p.icing {
         c.i.igloo = true;
         return;
