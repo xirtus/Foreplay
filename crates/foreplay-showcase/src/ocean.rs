@@ -23,6 +23,10 @@ use foreplay_render::neptune::ocean::{IfftCascadeParams, IfftGridSize, IfftOcean
 use foreplay_render::ifft_ocean_cpu::IfftOceanCpuField;
 use std::sync::OnceLock;
 
+#[path = "breaker.rs"]
+pub mod breaker;
+use breaker::Breaker;
+
 /// Cascade tile sizes in metres (must match `OCEAN_TILE` in water.wgsl).
 pub const OCEAN_TILES: [f32; 3] = [250.0, 67.0, 17.0];
 /// Fixed solver step for captures (s) and the warm-up window that builds foam history.
@@ -51,6 +55,9 @@ struct OceanUniform {
     phase: [[f32; 4]; SET_VEC4],
     /// Surf set Green's-law shoaling height table, 4 per vec4.
     hshoal: [[f32; 4]; SET_VEC4],
+    /// The sheet that curls over on the set ([`Breaker::uniform`]).
+    curl: [[f32; 4]; 2],
+    curl_size: [[f32; 4]; breaker::PLACES / 4],
 }
 
 /// Surf-set table capacity in vec4 (`SET_VEC4 * 4` cells, ds = 1 m; must
@@ -90,6 +97,9 @@ pub struct SeaOcean {
     pub bgl: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     params: wgpu::Buffer,
+    /// The curl's table, light, foam and ripples.
+    curl: [wgpu::TextureView; 4],
+    clamp: wgpu::Sampler,
     /// Solver clock of the live (incremental) path; `None` until the first
     /// live step or after a deterministic `step_to`.
     live_t: Option<f32>,
@@ -127,6 +137,7 @@ impl SeaOcean {
             ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
             count: None,
         };
+        let flat = |binding: u32, view_dimension| E { binding, visibility: S::VERTEX_FRAGMENT, ty: B::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension, multisampled: false }, count: None };
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ocean bgl"),
             entries: &[
@@ -134,6 +145,11 @@ impl SeaOcean {
                 arr(1),
                 E { binding: 2, visibility: S::VERTEX_FRAGMENT, ty: B::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
                 E { binding: 3, visibility: S::VERTEX_FRAGMENT, ty: B::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                flat(4, wgpu::TextureViewDimension::D2),
+                flat(5, wgpu::TextureViewDimension::D3),
+                flat(6, wgpu::TextureViewDimension::D2),
+                flat(7, wgpu::TextureViewDimension::D2),
+                E { binding: 8, visibility: S::VERTEX_FRAGMENT, ty: B::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -149,6 +165,8 @@ impl SeaOcean {
         });
         let sp = SeaParams::new(lay);
         let set = surf_set(lay);
+        let breaker = &sea_surface(lay).breaker;
+        let (curl, curl_size) = breaker.uniform();
         let (ds, omega, ph, hs) = set.tables();
         let p = set.params;
         let n = ph.len().min(SET_VEC4 * 4);
@@ -168,6 +186,8 @@ impl SeaOcean {
             set3: [ds, n as f32, 0.0, 0.0],
             phase,
             hshoal,
+            curl,
+            curl_size,
         };
         use wgpu::util::DeviceExt;
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -175,7 +195,9 @@ impl SeaOcean {
             contents: bytemuck::bytes_of(&u),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        Self { solver, bgl, sampler, params, live_t: None }
+        let curl = breaker.pictures(device, queue, p.dir);
+        let clamp = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("curl sampler"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
+        Self { solver, bgl, sampler, params, curl, clamp, live_t: None }
     }
 
     /// Step the spectrum deterministically to `time` (foam history flushed first).
@@ -236,6 +258,11 @@ impl SeaOcean {
                 wgpu::BindGroupEntry { binding: 1, resource: R::TextureView(self.solver.normal_foam_view()) },
                 wgpu::BindGroupEntry { binding: 2, resource: R::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: self.params.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: R::TextureView(&self.curl[0]) },
+                wgpu::BindGroupEntry { binding: 5, resource: R::TextureView(&self.curl[1]) },
+                wgpu::BindGroupEntry { binding: 6, resource: R::TextureView(&self.curl[2]) },
+                wgpu::BindGroupEntry { binding: 7, resource: R::TextureView(&self.curl[3]) },
+                wgpu::BindGroupEntry { binding: 8, resource: R::Sampler(&self.clamp) },
             ],
         })
     }
@@ -291,6 +318,8 @@ pub struct SeaSurface {
     pub field: IfftOceanCpuField,
     pub params: SeaParams,
     pub set: SurfSet,
+    /// The curl over the set's breaking crests.
+    pub breaker: Breaker,
     /// The terrain height grid (the shader's `t_height`).
     height: Grid<f32>,
 }
@@ -310,7 +339,9 @@ struct RollerCpu {
 
 impl SeaSurface {
     pub fn new(lay: &Layout) -> Self {
-        Self { field: IfftOceanCpuField::new(SeaOcean::config(), 0.98, 520), params: SeaParams::new(lay), set: surf_set(lay), height: lay.height.clone() }
+        let set = surf_set(lay);
+        let breaker = Breaker::new(&set, |p| -lay.h(p.x, p.y));
+        Self { field: IfftOceanCpuField::new(SeaOcean::config(), 0.98, 520), params: SeaParams::new(lay), set, breaker, height: lay.height.clone() }
     }
 
     /// `terrain_h` of common.wgsl (bilinear, -60 m off the map).
@@ -461,7 +492,7 @@ impl SeaSurface {
     pub fn height_fast(&self, x: f32, z: f32, t: f32) -> f32 {
         let raw = Vec2::new(x, z);
         let p = self.displace(raw, t);
-        p.pos.y + self.set.sample(x, z, t, self.still_depth(raw)).height
+        self.curled(raw, t, p.pos.y + self.set.sample(x, z, t, self.still_depth(raw)).height).0
     }
 
     /// The sea at world point (x, z): finds the grid point the shader moves
@@ -484,7 +515,36 @@ impl SeaSurface {
         let ifft = WaveSample { height: p.pos.y, grad: p.grad, flow: p.flow, breaking: p.breaking };
         // the shader adds the set at the grid point too
         let depth = self.still_depth(raw);
-        ifft.add(self.set.sample(raw.x, raw.y, t, depth))
+        let mut sea = ifft.add(self.set.sample(raw.x, raw.y, t, depth));
+        let (height, broken) = self.curled(target, t, sea.height);
+        if let Some(broken) = broken {
+            // the slope of the sheet by differences; a board cannot use a wall steeper than this
+            let e = 0.3;
+            let at = |d: Vec2| self.curled(target + d, t, sea.height + sea.grad.dot(d)).0;
+            let grad = Vec2::new(at(Vec2::X * e) - at(Vec2::X * -e), at(Vec2::Y * e) - at(Vec2::Y * -e)) / (2.0 * e);
+            sea.grad = grad.clamp_length_max(1.4);
+            sea.height = height;
+            sea.breaking = sea.breaking.max(broken);
+        }
+        sea
+    }
+
+    /// Where an eye at `p` is put so that the skin of the breaking wave does not cut through the
+    /// lens, and metres of the wave over it (0 in the air).
+    pub fn eye(&self, p: Vec3, t: f32) -> (Vec3, f32) {
+        const CLEAR: f32 = 0.3;
+        let (s, l) = self.set.local(p.x, p.z);
+        match self.breaker.to_skin(&self.set, s, l, p.y, t) {
+            Some(up) if up > 0.0 && p.y > 0.0 => (p - Vec3::Y * (CLEAR - up).max(0.0), up.max(CLEAR)),
+            Some(up) if up <= 0.0 => (p + Vec3::Y * (CLEAR + up).max(0.0), 0.0),
+            _ => (p, 0.0),
+        }
+    }
+
+    /// A sea of height `sea` at `xz` with the curl laid over it, and how broken it is if there is any there.
+    fn curled(&self, xz: Vec2, t: f32, sea: f32) -> (f32, Option<f32>) {
+        let (s, l) = self.set.local(xz.x, xz.y);
+        self.breaker.height(&self.set, s, l, t, sea).map_or((sea, None), |(h, broken)| (h, Some(broken)))
     }
 }
 
@@ -504,8 +564,8 @@ mod tests {
 
     #[test]
     fn ocean_uniform_matches_the_shader_layout() {
-        // 7 vec4 + 2 x SET_VEC4 vec4 (water.wgsl OceanParams)
-        assert_eq!(std::mem::size_of::<OceanUniform>(), (7 + 2 * SET_VEC4) * 16);
+        // 7 vec4 + 2 x SET_VEC4 vec4 + the curl's 2 and its sizes (water.wgsl OceanParams)
+        assert_eq!(std::mem::size_of::<OceanUniform>(), (7 + 2 * SET_VEC4 + 2 + 24) * 16);
     }
 
     #[test]
@@ -557,12 +617,14 @@ mod tests {
             raw -= Vec2::new(p.pos.x, p.pos.z) - deep;
         }
         assert!((sea.displace(raw, t).pos.y - s.height).abs() < 0.05);
-        // the surf set adds a breaking wave at the beach's break line
+        // the surf set brings a wave that stands up at the break line and breaks a few metres on
         let p = sea.set.params;
-        let at = p.beach + p.dir * (p.break_s + 3.0) + Vec2::new(-p.dir.y, p.dir.x) * p.peak;
         let mut brk: f32 = 0.0;
         for k in 0..220 {
-            brk = brk.max(sea.sample(at.x, at.y, k as f32 * 0.05).breaking);
+            for on in [3.0, -4.0, -8.0, -12.0] {
+                let at = p.beach + p.dir * (p.break_s + on) + Vec2::new(-p.dir.y, p.dir.x) * p.peak;
+                brk = brk.max(sea.sample(at.x, at.y, k as f32 * 0.05).breaking);
+            }
         }
         assert!(brk > 0.3, "set breaking {brk}");
     }

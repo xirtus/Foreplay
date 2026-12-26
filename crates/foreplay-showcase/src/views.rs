@@ -183,6 +183,24 @@ pub fn all(lay: &Layout) -> Vec<View> {
         out.push(v("07b_surf_waterline", wl - out_d * 2.0 + Vec3::new(0.0, lay.h(wl.x - out_d.x * 2.0, wl.z - out_d.z * 2.0).max(0.0) + 0.55, 0.0), wl + out_d * sp.break_s + al * 25.0 + Vec3::new(0.0, 1.2, 0.0), 62.0, wl + out_d * 20.0, 120.0));
         let e = wl - out_d * 6.0 - al * 70.0;
         out.push(v("07c_surf_set", Vec3::new(e.x, lay.h(e.x, e.z).max(0.0) + 3.5, e.z), wl + out_d * (sp.break_s * 0.8) + al * 40.0, 55.0, wl + out_d * 40.0, 160.0));
+        // 07d-g. the curl: from the shoulder, from inside the tube, from the beach side, from behind
+        let sea = crate::render::ocean::sea_surface(lay);
+        for t in 0..40 {
+            let t = 12.0 + t as f32 * 0.5;
+            let Some((s, l, way)) = sea.breaker.curls(&sea.set, t).into_iter().find(|c| c.0 > sp.break_s * 0.45 && (c.1 - sp.peak).abs() > 12.0) else { continue };
+            let at = |out: f32, along: f32, up: f32| Vec3::new(sp.beach.x, up, sp.beach.y) + out_d * (s + out) + al * (l + way * along);
+            for (name, eye, to, fov) in [
+                ("07d_surf_curl", at(-9.0, 13.0, 1.5), at(-1.0, -1.0, 1.1), 55.0),
+                ("07e_surf_tube", at(-2.6, 5.0, 0.9), at(-0.5, -2.0, 1.0), 70.0),
+                ("07f_surf_front", at(-26.0, 4.0, 2.4), at(0.0, 0.0, 0.8), 55.0),
+                ("07g_surf_above", at(24.0, 30.0, 14.0), at(-4.0, 0.0, 0.0), 55.0),
+            ] {
+                let mut w = v(name, eye, to, fov, at(0.0, 0.0, 0.0), 60.0);
+                w.time = t;
+                out.push(w);
+            }
+            break;
+        }
     }
     // 8. clear lagoon over the tunnel (the glass-water shot)
     let tp = lay.tunnel.point(1.95);
