@@ -29,6 +29,7 @@
 //! ```
 
 use crate::person::{Person, PersonError};
+use crate::share::{each, each_mut, list};
 use crate::wardrobe::Dressed;
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_anatomy::pose::{Affine, PoseSpec};
@@ -179,6 +180,24 @@ pub struct Part {
     pub tris: Vec<[u32; 3]>,
 }
 
+/// Which triangles of a garment itself hang on each of its knots: those with a corner on it, and those with the ones
+/// round it after them. Found when the garment is first worn.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Fans {
+    /// For so many triangles.
+    of: usize,
+    own: Lists,
+    round: Lists,
+}
+
+/// How a garment hangs now: its drawn points and their normals, and which way each triangle of the garment itself faces, its
+/// middle, how far its corners are from there, and whether it is clear of the hem.
+struct Hung {
+    at: Vec<Vec3>,
+    normals: Vec<Vec3>,
+    faces: Vec<(Vec3, Vec3, f32, bool)>,
+}
+
 /// One garment that is being worn.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReadyCloth {
@@ -215,6 +234,7 @@ pub struct ReadyCloth {
     speed: Vec<Vec3>,
     goal: Vec<Vec3>,
     turn: Vec<Quat>,
+    fans: Fans,
     /// Which knots lie over what is worn over this, and how sure that is, 0 to 1.
     lies: Vec<Vec<(f32, bool)>>,
     /// As it is drawn now: the points, their normals and which triangles are left out.
@@ -391,7 +411,7 @@ impl Ready {
     /// clothes hang at rest there. With `dt` 0 and nothing moved that carries them, they stay as they are.
     pub fn step(&mut self, mats: &[Affine], skin: &[[f32; 3]], dt: f32) {
         let whole = dt;
-        let mut goals: Vec<Vec<Vec3>> = self.cloths.iter().map(|c| c.ride.on(mats)).collect();
+        let mut goals: Vec<Vec<Vec3>> = each(&self.cloths, |c| c.ride.on(mats));
         let far = self.cloths.iter().zip(&goals).flat_map(|(c, g)| c.goal.iter().zip(g).step_by(7)).map(|(a, b)| a.distance_squared(*b)).fold(0.0, f32::max).sqrt();
         // One moment may be drawn twice, as by a film that steps the game and then takes its picture, and in
         // between only a finger may have bent.
@@ -425,12 +445,18 @@ impl Ready {
             let (under, rest) = self.cloths.split_at_mut(i);
             rest[0].presses(under);
         }
-        self.cloths.iter_mut().for_each(|c| c.turns(fresh));
-        for i in 0..self.cloths.len() {
-            let (mut at, normals) = self.cloths[i].mesh();
-            let (gone, lies) = self.tuck(i, &mut at, &normals, if fresh { f32::MAX } else { whole });
-            let c = &mut self.cloths[i];
-            (c.lies, c.seen) = (lies, Some((at, normals, gone)));
+        let hung = each_mut(&mut self.cloths, |c| {
+            c.turns(fresh);
+            c.hung()
+        });
+        let all: Vec<usize> = (0..self.cloths.len()).collect();
+        let tucked = each(&all, |&i| {
+            let (mut at, normals) = (hung[i].at.clone(), hung[i].normals.clone());
+            let (gone, lies) = self.tuck(i, &mut at, &normals, &hung, if fresh { f32::MAX } else { whole });
+            (lies, (at, normals, gone))
+        });
+        for (c, (lies, seen)) in self.cloths.iter_mut().zip(tucked) {
+            (c.lies, c.seen) = (lies, Some(seen));
         }
     }
 
@@ -448,7 +474,8 @@ impl Ready {
     /// Lays drawn points of garment `which` under the garments over it where they look through: a
     /// pocket is thicker than cloth, and between knots a fold may be higher than at them. Says of each of its triangles, part
     /// by part, whether to leave it out: it is covered, or stuck in a fold. Then what `lies` is `dt` seconds later.
-    fn tuck(&self, which: usize, at: &mut [Vec3], normals: &[Vec3], dt: f32) -> (Vec<bool>, Vec<Vec<(f32, bool)>>) {
+    /// `hung` are all garments.
+    fn tuck(&self, which: usize, at: &mut [Vec3], normals: &[Vec3], hung: &[Hung], dt: f32) -> (Vec<bool>, Vec<Vec<(f32, bool)>>) {
         let c = &self.cloths[which];
         let mut gone = vec![false; c.parts.iter().map(|p| p.tris.len()).sum()];
         let mut lies = c.lies.clone();
@@ -459,7 +486,7 @@ impl Ready {
         // What lies well under other cloth is not drawn at all.
         let mut drawn = vec![false; at.len()];
         c.parts.iter().flat_map(|p| p.tris.iter().flatten().map(|i| (p.from + i) as usize)).for_each(|i| drawn[i] = true);
-        for (over, lies) in self.cloths[which + 1..].iter().zip(&mut lies) {
+        for ((over, Hung { at: shown, faces, .. }), lies) in self.cloths[which + 1..].iter().zip(&hung[which + 1..]).zip(&mut lies) {
             let Some(lap) = over.laps.get(which) else { continue };
             let low = lap.own.iter().fold(Vec3::MAX, |a, k| a.min(over.at[*k as usize])) - 0.08;
             let high = lap.own.iter().fold(Vec3::MIN, |a, k| a.max(over.at[*k as usize])) + 0.08;
@@ -479,25 +506,8 @@ impl Ready {
                 }
             }
             // The cloth as it is drawn: in a sharp fold that is not quite where its knots are.
-            let (shown, tris) = (over.mesh().0, &over.parts[0].tris);
+            let tris = &over.parts[0].tris;
             let knot = |i: u32| over.holds[i as usize].0[0] as usize;
-            let mut fan = vec![Vec::new(); over.at.len()];
-            for (n, t) in (0..).zip(tris) {
-                for i in t {
-                    let of = &mut fan[knot(*i)];
-                    if of.last() != Some(&n) {
-                        of.push(n);
-                    }
-                }
-            }
-            // Which way each triangle faces, its middle, how far its corners are from there, and
-            // whether it is clear of the hem.
-            let faces: Vec<(Vec3, Vec3, f32, bool)> = tris.iter().map(|t| {
-                let q = t.map(|i| shown[i as usize]);
-                let mid = (q[0] + q[1] + q[2]) / 3.0;
-                let wide = q.iter().map(|p| p.distance_squared(mid)).fold(0.0, f32::max).sqrt();
-                ((q[1] - q[0]).cross(q[2] - q[0]).normalize_or_zero(), mid, wide, t.iter().all(|i| over.hem[knot(*i)] > 0.02))
-            }).collect();
             let mut outs = vec![Vec3::ZERO; over.at.len()];
             middle.iter().for_each(|(_, j)| outs[*j as usize] = over.net.out(&over.at, *j));
             // The points of the cloth as drawn, each with its knot.
@@ -505,18 +515,6 @@ impl Ready {
             points.sort_unstable_by_key(|m| m.1);
             points.dedup_by_key(|m| m.1);
             points.iter_mut().for_each(|m| m.1 = knot(m.1) as u32);
-            let mut round = vec![Vec::new(); over.at.len()];
-            for j in near.iter().filter(|j| **j != u32::MAX) {
-                let of = &mut round[*j as usize];
-                if of.is_empty() {
-                    of.extend(over.net.near.of(*j).iter().flat_map(|n| &fan[*n as usize]).copied());
-                    of.sort_unstable();
-                    of.dedup();
-                    // The likeliest first: the others are then soon seen to be too far.
-                    of.retain(|t| !fan[*j as usize].contains(t));
-                    of.splice(0..0, fan[*j as usize].iter().copied());
-                }
-            }
             // How far to push `p`, a place on the cloth by point `i`, under the cloth over it; none where it may look out.
             let push = |p: Vec3, i: usize| {
                 let j = near[c.holds[i].0[0] as usize];
@@ -543,7 +541,7 @@ impl Ready {
                         *far = best.0.sqrt();
                     }
                 };
-                round[j as usize].iter().for_each(|t| look(&mut found, t));
+                over.fans.round.of(j).iter().for_each(|t| look(&mut found, t));
                 // In a sharp fold the cloth there may be drawn elsewhere: then what is drawn nearest, if that
                 // takes no more than a small push.
                 if found.0.1.is_none() && !deep {
@@ -551,11 +549,11 @@ impl Ready {
                     for (q, k) in &points {
                         let d = q.distance_squared(p);
                         if d < least {
-                            (least, nearest) = (d, Some(*k as usize));
+                            (least, nearest) = (d, Some(*k));
                         }
                     }
                     let mut there = found;
-                    nearest.iter().flat_map(|k| &fan[*k]).for_each(|t| look(&mut there, t));
+                    nearest.iter().flat_map(|k| over.fans.own.of(*k)).for_each(|t| look(&mut there, t));
                     if there.0.1.is_some_and(|m| m.length() < 0.02) {
                         found = there;
                     }
@@ -565,7 +563,7 @@ impl Ready {
                 if deep { best.1.filter(|m: &Vec3| m.length() < TUCKED + 0.005).or(Some(Vec3::ZERO)) } else { best.1 }
             };
             let (mut under, mut moved) = (vec![false; at.len()], vec![false; at.len()]);
-            let pushes: Vec<Option<Vec3>> = at.iter().enumerate().map(|(i, p)| if drawn[i] { push(*p, i) } else { None }).collect();
+            let pushes: Vec<Option<Vec3>> = list(at.len(), 256, |i| if drawn[i] { push(at[i], i) } else { None });
             let lies_over = c.lies_over(&pushes, lies, dt);
             for (i, p) in at.iter_mut().enumerate().filter(|x| !lies_over[x.0]) {
                 if let Some(by) = pushes[i] {
@@ -988,6 +986,7 @@ impl ReadyCloth {
         }).collect();
         let n = knots.len();
         Self {
+            fans: Fans::default(),
             net,
             threads: threads.into_iter().map(|e| (e, fitted[e[0] as usize].distance(fitted[e[1] as usize]))).collect(),
             struts,
@@ -1197,7 +1196,7 @@ for round in 0..PULLS {
 
     /// How each knot has turned (Müller et al. 2016), from where its neighbours are now.
     fn turns(&mut self, fresh: bool) {
-        for i in 0..self.at.len() {
+        self.turn = list(self.at.len(), 256, |i| {
             let mut a = [Vec3::ZERO; 3];
             let mut size = 0.0;
             let mut add = |now: Vec3, then: Vec3| {
@@ -1218,8 +1217,43 @@ for round in 0..PULLS {
                 let w = w / ((r.x_axis.dot(a[0]) + r.y_axis.dot(a[1]) + r.z_axis.dot(a[2])).abs() + 1e-9);
                 q = (Quat::from_scaled_axis(w) * q).normalize();
             }
-            self.turn[i] = q;
+            q
+        });
+    }
+
+    /// As it is worn now, for [`Ready::tuck`].
+    fn hung(&mut self) -> Hung {
+        let (at, normals) = self.mesh();
+        let tris = &self.parts[0].tris;
+        let knot = |i: u32| self.holds[i as usize].0[0] as usize;
+        if self.fans.of != tris.len() || self.fans.own.from.len() != self.at.len() + 1 {
+            let mut own = vec![Vec::new(); self.at.len()];
+            for (n, t) in (0..).zip(tris) {
+                for i in t {
+                    let of = &mut own[knot(*i)];
+                    if of.last() != Some(&n) {
+                        of.push(n);
+                    }
+                }
+            }
+            let round: Vec<Vec<u32>> = (0..).zip(&own).map(|(j, mine)| {
+                let mut of: Vec<u32> = self.net.near.of(j).iter().flat_map(|n| &own[*n as usize]).copied().collect();
+                of.sort_unstable();
+                of.dedup();
+                // The likeliest first: the others are then soon seen to be too far.
+                of.retain(|t| !mine.contains(t));
+                of.splice(0..0, mine.iter().copied());
+                of
+            }).collect();
+            self.fans = Fans { of: tris.len(), own: Lists::new(&own), round: Lists::new(&round) };
         }
+        let faces = list(tris.len(), 1024, |n| {
+            let q = tris[n].map(|i| at[i as usize]);
+            let mid = (q[0] + q[1] + q[2]) / 3.0;
+            let wide = q.iter().map(|p| p.distance_squared(mid)).fold(0.0, f32::max).sqrt();
+            ((q[1] - q[0]).cross(q[2] - q[0]).normalize_or_zero(), mid, wide, tris[n].iter().all(|i| self.hem[knot(*i)] > 0.02))
+        });
+        Hung { at, normals, faces }
     }
 
     /// How many knots do the work.
@@ -1310,7 +1344,8 @@ for round in 0..PULLS {
             let r = Mat3::from_quat(self.turn[i]);
             (r, self.at[i] - r * self.fitted[i])
         }).collect();
-        let (mut at, mut out): (Vec<Vec3>, Vec<Vec3>) = self.rest.iter().zip(&self.rest_normals).zip(&self.holds).map(|((p, n), (k, w))| {
+        let (mut at, mut out): (Vec<Vec3>, Vec<Vec3>) = list(self.rest.len(), 1024, |i| {
+            let (p, n, (k, w)) = (&self.rest[i], &self.rest_normals[i], &self.holds[i]);
             let (mut r, mut t) = (Mat3::ZERO, Vec3::ZERO);
             for j in 0..4 {
                 let m = &moves[k[j] as usize];
@@ -1318,7 +1353,7 @@ for round in 0..PULLS {
                 t += m.1 * w[j];
             }
             (r * *p + t, (r * *n).normalize_or(Vec3::Y))
-        }).unzip();
+        }).into_iter().unzip();
         for ([i, t @ ..], [a, b, c, over]) in &self.flat {
             let on = |v: &[Vec3]| v[t[0] as usize] * *a + v[t[1] as usize] * *b + v[t[2] as usize] * *c;
             let n = on(&out).normalize_or(Vec3::Y);
