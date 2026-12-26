@@ -1,0 +1,13 @@
+[package]
+name = "foreplay-rive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Living layers that break: skin that teeth and blades cut, flesh that tears where the pull is strongest, webs that peel, and blood from every break"
+
+[dependencies]
+bevy_math = { workspace = true }
+
+[lints]
+workspace = true
