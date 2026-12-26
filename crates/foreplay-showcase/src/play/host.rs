@@ -542,6 +542,21 @@ mod tests {
         }
     }
 
+    /// What the graphics memory is filled with, where `FP_AT` (default: plaza) starts the player.
+    /// `cargo test -p foreplay-showcase --release fills_the_graphics_memory -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "prints numbers, builds the island and needs a Vulkan adapter"]
+    fn what_fills_the_graphics_memory() {
+        let at = std::env::var("FP_AT").unwrap_or_else(|_| "plaza".into());
+        let args: Vec<String> = ["--spawn", &at, "--width", "330", "--height", "180", "--fixed-res"].iter().map(|s| s.to_string()).collect();
+        let mut s = HostSession::new(&args).expect("session");
+        println!("at the start: {}", s.gpu_memory(0));
+        for _ in 0..12 {
+            s.frame(1.0 / 60.0);
+        }
+        println!("{at}: {}", s.gpu_memory(80).replace(' ', "\n  "));
+    }
+
     /// People sent as places and normals only give the same picture as sent whole, and nearly all of
     /// them are. `FP_SHOTS=dir` keeps the pictures.
     /// `cargo test -p foreplay-showcase --release moved_people -- --ignored --nocapture`.

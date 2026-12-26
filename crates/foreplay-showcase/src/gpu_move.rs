@@ -13,8 +13,12 @@ use std::collections::HashMap;
 
 /// Sent whole until it has come this often, so that what changes all the time never gets a look.
 const KNOWN_FROM: u32 = 2;
-/// Frames that a look stays unseen, about 4 s.
-const STAYS: u64 = 240;
+/// Frames that a look stays unseen: long enough for somebody who steps back and forth between two
+/// steps of detail.
+const STAYS: u64 = 60;
+/// Bytes that all looks together may take. While the island loads everybody changes clothes and
+/// detail, and the graphics memory is nearly full without them.
+const KEPT_MOST: u64 = 160 << 20;
 const WORDS: usize = std::mem::size_of::<Vertex>() / 4;
 /// The words of a vertex that move: place and normal.
 const MOVING: usize = 6;
@@ -31,7 +35,8 @@ struct Job { count: u32, src: u32, dst: u32, words: u32 }
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
     if (i >= job.count) { return; }
-    let s = i * job.words;
+    let fixed = job.words - 6u;
+    let s = i * fixed;
     let d = (job.dst + i) * job.words;
     let m = moved[job.src + i];
     let o = unpack2x16snorm(m.w);
@@ -46,8 +51,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     whole[d + 3u] = bitcast<u32>(n.x);
     whole[d + 4u] = bitcast<u32>(n.y);
     whole[d + 5u] = bitcast<u32>(n.z);
-    for (var k = 6u; k < job.words; k = k + 1u) {
-        whole[d + k] = look[s + k];
+    for (var k = 0u; k < fixed; k = k + 1u) {
+        whole[d + 6u + k] = look[s + k];
     }
 }
 "#;
@@ -91,6 +96,12 @@ fn pack_normal(n: [f32; 3]) -> u32 {
     bits(x) | bits(y) << 16
 }
 
+/// All of `m`'s vertices that does not move.
+fn still(m: &Mesh) -> Vec<[u32; WORDS - MOVING]> {
+    let words = |v: &[u32; WORDS]| std::array::from_fn(|k| v[MOVING + k]);
+    bytemuck::cast_slice::<_, [u32; WORDS]>(&m.vertices).iter().map(words).collect()
+}
+
 fn pack(v: &Vertex) -> [u32; 4] {
     [v.pos[0].to_bits(), v.pos[1].to_bits(), v.pos[2].to_bits(), pack_normal(v.normal)]
 }
@@ -111,7 +122,14 @@ struct Look {
     kept: Option<Kept>,
 }
 
+impl Look {
+    fn bytes(&self) -> u64 {
+        self.kept.as_ref().map_or(0, |k| k.verts.size() + k.indices.size())
+    }
+}
+
 struct Kept {
+    /// What does not move of each vertex, all but its first [`MOVING`] words.
     verts: wgpu::Buffer,
     indices: wgpu::Buffer,
     /// For this generation of the shared buffers.
@@ -145,6 +163,8 @@ pub(crate) struct Mover {
     out: Option<wgpu::Buffer>,
     generation: u64,
     frame: u64,
+    /// Bytes of all looks that are kept.
+    kept: u64,
     /// The largest buffer a shader may see.
     most: u64,
 }
@@ -184,6 +204,7 @@ impl Mover {
             out: None,
             generation: 0,
             frame: 0,
+            kept: 0,
             most: u64::from(device.limits().max_storage_buffer_binding_size).min(device.limits().max_buffer_size),
         }
     }
@@ -203,7 +224,13 @@ impl Mover {
         self.jobs.clear();
         self.moved.clear();
         let f = self.frame;
-        self.looks.retain(|_, l| l.last + if l.kept.is_some() { STAYS } else { 1 } >= f);
+        let mut kept = 0;
+        self.looks.retain(|_, l| {
+            let stays = l.last + if l.kept.is_some() { STAYS } else { 1 } >= f;
+            kept += if stays { l.bytes() } else { 0 };
+            stays
+        });
+        self.kept = kept;
     }
 
     /// Takes `m`, whose [`look_of`] is `look`; `None` when it has to be sent whole, because the
@@ -213,28 +240,46 @@ impl Mover {
             return None;
         }
         let frame = self.frame;
+        let bytes = (m.vertices.len() * (WORDS - MOVING) * 4 + m.indices.len() * 4) as u64;
+        if self.kept + bytes > KEPT_MOST && self.looks.get(&look).is_some_and(|l| l.kept.is_none() && l.streak + 1 >= KNOWN_FROM) {
+            self.make_room(bytes);
+        }
+        let full = self.kept + bytes > KEPT_MOST;
         let l = self.looks.entry(look).or_insert(Look { streak: 0, last: 0, kept: None });
         if l.last != frame {
             l.streak = if l.last + 1 == frame { l.streak + 1 } else { 1 };
             l.last = frame;
         }
         if l.kept.is_none() {
-            if l.streak < KNOWN_FROM {
+            if l.streak < KNOWN_FROM || full {
                 return None;
             }
             use wgpu::util::DeviceExt;
             let buffer = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
             l.kept = Some(Kept {
-                verts: buffer("look", bytemuck::cast_slice(&m.vertices), wgpu::BufferUsages::STORAGE),
+                verts: buffer("look", bytemuck::cast_slice(&still(m)), wgpu::BufferUsages::STORAGE),
                 indices: buffer("look indices", bytemuck::cast_slice(&m.indices), wgpu::BufferUsages::INDEX),
                 bg: None,
             });
+            self.kept += bytes;
         }
         let to = self.moved.len();
         self.jobs.push(Job { look, count: m.vertices.len() as u32, to: to as u32 });
         // filled in by `pack`, all together
         self.moved.resize(to + m.vertices.len(), [0; 4]);
         l.kept.as_ref().map(|k| Moved { indices: k.indices.clone(), count: m.indices.len() as u32, base: to as i32 })
+    }
+
+    /// Lets go of looks that nobody has this frame, the longest unseen first, until `bytes` more fit.
+    fn make_room(&mut self, bytes: u64) {
+        let mut unseen: Vec<(u64, u64)> = self.looks.iter().filter(|(_, l)| l.kept.is_some() && l.last + 1 < self.frame).map(|(k, l)| (l.last, *k)).collect();
+        unseen.sort_unstable();
+        for (_, k) in unseen {
+            if self.kept + bytes <= KEPT_MOST {
+                return;
+            }
+            self.kept -= self.looks.remove(&k).map_or(0, |l| l.bytes());
+        }
     }
 
     /// The bytes to send this frame; `meshes` are those that [`Self::add`] took, in order.
