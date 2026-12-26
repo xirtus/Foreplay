@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Steelwork of a glass tunnel under the sea: arch frames bolted up from segments with a seam of
-//! light, benches with slats along both walls, the heavy collars where it meets a dome, and the
-//! cradles that carry it over the sea floor.
+//! What holds a glass tunnel under the sea: rings of glass that stiffen it, with a line of light at
+//! their root, arch frames of steel for a sturdier one, benches with slats along both walls, the
+//! heavy collars where it meets a dome, and the cradles that carry it over the sea floor.
 //!
 //! The middle of the tube is the origin and it runs along z. At size 1 its glass has a radius of
 //! 3.4 m and one walks 2.2 m under the middle.
 
 use crate::boat::{Gear, bar, seen, spar};
-use crate::kinds::{ICE, LAMP};
+use crate::kinds::{CLEAR, ICE, LAMP};
 use crate::sculpt::{turned, v2, v3};
 use bevy_math::{DQuat, DVec2, DVec3};
 use foreplay_polyamour::building_model::{BuildingModel, Stuff};
@@ -16,7 +16,9 @@ use foreplay_polyamour::handmade_kit::Rng;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// One arch frame.
+    /// A ring of clear glass all the way round, light at its root, and the fittings that hold it.
+    Fin,
+    /// One arch frame of steel.
     Rib,
     /// Two and a half metres of bench on both sides.
     Bench,
@@ -73,6 +75,32 @@ fn block(lo: DVec3, hi: DVec3, edge: f64) -> PieceMesh {
         [(a.x + edge, a.y), (b.x - edge, a.y), (b.x, a.y + edge), (b.x, b.y - edge), (b.x - edge, b.y), (a.x + edge, b.y), (a.x, b.y - edge), (a.x, a.y + edge)].map(|(x, z)| v3(x, y, z)).to_vec()
     };
     bar(&[ring(lo.y, edge), ring(lo.y + edge, 0.0), ring(hi.y - edge, 0.0), ring(hi.y, edge)])
+}
+
+fn fin(g: &mut Gear, k: f64, fine: u32) {
+    let s = |p: &[[f64; 2]]| -> Vec<[f64; 2]> { p.iter().map(|q| [q[0] * k, q[1]]).collect() };
+    let step = if fine > 0 { 6.0 } else { 10.0 };
+    // the edge that one could touch is polished round
+    g.put(seen(arch(&s(&[[3.385, -0.030], [3.185, -0.030], [3.170, -0.018], [3.170, 0.018], [3.185, 0.030], [3.385, 0.030]]), 0.0, 360.0, step)), Stuff::Glass, CLEAR);
+    for z in [-1.0, 1.0] {
+        let line = [[3.372, z * 0.036], [3.356, z * 0.040], [3.356, z * 0.056], [3.372, z * 0.060]];
+        g.put(seen(arch(&s(&line), 0.0, 360.0, step)), Stuff::Glass, ICE);
+        if fine == 0 {
+            continue;
+        }
+        // small flat discs of white steel, so that it is seen to be held
+        for i in 0..10 {
+            let a = 36.0 * f64::from(i) + 18.0;
+            let line = [v2(0.030, 0.0), v2(0.030, 0.007), v2(0.026, 0.010), v2(0.0, 0.010)];
+            let mut m = seen(turned(&line, 14, 0, &|_| 0.0));
+            let q = DQuat::from_rotation_arc(DVec3::Y, DVec3::Z * z);
+            for v in &mut m.vertices {
+                v.pos = (on(a, 3.275 * k, z * 0.030) + q * DVec3::from(v.pos.map(f64::from))).as_vec3().to_array();
+                v.normal = (q * DVec3::from(v.normal.map(f64::from))).as_vec3().to_array();
+            }
+            g.put(m, Stuff::Steel, 0.0);
+        }
+    }
 }
 
 fn rib(g: &mut Gear, k: f64, fine: u32) {
@@ -208,34 +236,27 @@ fn collar(g: &mut Gear, k: f64, fine: u32) {
 fn saddle(g: &mut Gear, k: f64, fine: u32) {
     let s = |p: &[[f64; 2]]| -> Vec<[f64; 2]> { p.iter().map(|q| [q[0] * k, q[1]]).collect() };
     let step = if fine > 1 { 4.0 } else { 10.0 };
-    // a rubber bed, then the bent beam: two flanges and the web between them
-    g.put(arch(&s(&[[3.475, -0.30], [3.475, 0.30], [3.515, 0.30], [3.515, -0.30]]), 141.0, 219.0, step), Stuff::Dark, 0.0);
-    g.put(arch(&s(&[[3.51, -0.34], [3.51, 0.34], [3.545, 0.34], [3.545, -0.34]]), 140.0, 220.0, step), STEEL, DARK);
-    g.put(arch(&s(&[[3.77, -0.30], [3.77, 0.30], [3.80, 0.30], [3.80, -0.30]]), 142.0, 218.0, step), STEEL, DARK);
-    for z in [-0.16, 0.16] {
-        g.put(arch(&s(&[[3.54, z - 0.014], [3.54, z + 0.014], [3.775, z + 0.014], [3.775, z - 0.014]]), 141.0, 219.0, step), STEEL, DARK);
-    }
+    // a rubber bed, then a slim bent beam: one sees it through a glass floor
+    g.put(arch(&s(&[[3.415, -0.07], [3.415, 0.07], [3.445, 0.07], [3.445, -0.07]]), 143.0, 217.0, step), Stuff::Dark, 0.0);
+    g.put(arch(&s(&[[3.44, -0.085], [3.44, 0.085], [3.462, 0.085], [3.462, -0.085]]), 142.0, 218.0, step), STEEL, PALE);
+    g.put(arch(&s(&[[3.60, -0.065], [3.60, 0.065], [3.62, 0.065], [3.62, -0.065]]), 143.5, 216.5, step), STEEL, PALE);
+    g.put(arch(&s(&[[3.455, -0.009], [3.455, 0.009], [3.605, 0.009], [3.605, -0.009]]), 142.5, 217.5, step), STEEL, PALE);
     let foot = -4.05 * k;
     for x in [-2.0 * k, 2.0 * k] {
-        let top = -2.98 * k;
-        // a rolled beam stood on end
-        for z in [-0.21, 0.21] {
-            g.put(block(v3(x - 0.15, foot + 0.03, z - 0.014), v3(x + 0.15, top, z + 0.014), 0.003), STEEL, DARK);
-        }
-        g.put(block(v3(x - 0.011, foot + 0.03, -0.20), v3(x + 0.011, top, 0.20), 0.002), STEEL, DARK);
-        g.put(block(v3(x - 0.26, foot, -0.32), v3(x + 0.26, foot + 0.035, 0.32), 0.006), STEEL, DARK);
+        let top = -2.90 * k;
+        // a round leg on a plate
+        g.put(spar(v3(x, foot + 0.02, 0.0), v3(x, top, 0.0), [0.070, 0.062]), STEEL, PALE);
+        g.put(block(v3(x - 0.20, foot, -0.20), v3(x + 0.20, foot + 0.030, 0.20), 0.006), STEEL, PALE);
         // zinc that the sea eats first
-        g.put(block(v3(x - 0.05, foot + 0.32, 0.226), v3(x + 0.05, foot + 0.60, 0.275), 0.014), Stuff::Zinc, 0.0);
+        g.put(block(v3(x - 0.045, foot + 0.32, 0.072), v3(x + 0.045, foot + 0.56, 0.118), 0.014), Stuff::Zinc, 0.0);
         if fine > 1 {
             for (a, b) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
-                bolt(g, v3(x + a * 0.205, foot + 0.035, b * 0.265), DVec3::Y, 0.022, PALE);
+                bolt(g, v3(x + a * 0.155, foot + 0.030, b * 0.155), DVec3::Y, 0.018, PALE);
             }
         }
     }
     let y = -3.86 * k;
-    for z in [-0.10, 0.10] {
-        g.put(spar(v3(-1.99 * k, y, z), v3(1.99 * k, y, z), [0.055, 0.055]), STEEL, DARK);
-    }
+    g.put(spar(v3(-1.99 * k, y, 0.0), v3(1.99 * k, y, 0.0), [0.030, 0.030]), STEEL, PALE);
 }
 
 /// One part at `size`; `fine` is 2 up close, 1 a little way off, 0 far away.
@@ -244,19 +265,20 @@ pub fn part(what: Part, size: f64, fine: u32, seed: u64) -> BuildingModel {
     let mut m = BuildingModel::default();
     let mut g = Gear { m: &mut m, r: Rng::new(seed ^ 0x7B3) };
     match what {
+        Part::Fin => fin(&mut g, size, fine),
         Part::Rib => rib(&mut g, size, fine),
         Part::Bench => bench(&mut g, size, fine),
         Part::Collar => collar(&mut g, size, fine),
         Part::Saddle => saddle(&mut g, size, fine),
         Part::Footing => {
-            g.put(block(v3(-2.8, -0.65, -0.8), v3(2.8, 0.05, 0.8), 0.05), Stuff::Concrete, 0.0);
+            g.put(block(v3(-2.5, -0.65, -0.45), v3(2.5, 0.05, 0.45), 0.05), Stuff::Concrete, 0.0);
             for x in [-2.0 * size, 2.0 * size] {
-                g.put(block(v3(x - 0.42, 0.03, -0.46), v3(x + 0.42, 0.10, 0.46), 0.03), Stuff::Concrete, 0.0);
+                g.put(block(v3(x - 0.32, 0.03, -0.32), v3(x + 0.32, 0.10, 0.32), 0.03), Stuff::Concrete, 0.0);
             }
         }
         Part::Pillar => {
             for x in [-2.0 * size, 2.0 * size] {
-                g.put(block(v3(x - 0.42, -1.0, -0.42), v3(x + 0.42, 0.0, 0.42), 0.06), Stuff::Concrete, 0.0);
+                g.put(block(v3(x - 0.28, -1.0, -0.28), v3(x + 0.28, 0.0, 0.28), 0.06), Stuff::Concrete, 0.0);
             }
         }
     }
@@ -269,7 +291,7 @@ mod tests {
 
     #[test]
     fn tube_parts_are_whole_get_lighter_and_leave_the_way_free() {
-        for what in [Part::Rib, Part::Bench, Part::Collar, Part::Saddle, Part::Footing, Part::Pillar] {
+        for what in [Part::Fin, Part::Rib, Part::Bench, Part::Collar, Part::Saddle, Part::Footing, Part::Pillar] {
             let count = [2, 1, 0].map(|fine| part(what, 0.9, fine, 1).triangles(0));
             assert!(count[0] < 40_000 && count[0] >= count[1] && count[1] >= count[2], "{what:?} {count:?}");
             let m = part(what, 1.0, 2, 1);
@@ -279,7 +301,7 @@ mod tests {
                     assert!(q.iter().chain(&v.normal).all(|x| x.is_finite()));
                     if matches!(what, Part::Rib | Part::Bench | Part::Collar) {
                         // nothing stands where people walk
-                        assert!(q[0].abs() > 1.85 || !(-2.1..2.5).contains(&q[1]), "{what:?} {q:?}");
+                        assert!(q[0].abs() > 1.85 || !(-2.1..2.4).contains(&q[1]), "{what:?} {q:?}");
                     }
                 }
             }

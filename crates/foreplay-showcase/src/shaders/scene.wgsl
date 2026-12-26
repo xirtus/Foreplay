@@ -232,6 +232,50 @@ fn stone_surface(p: vec3f, n: vec3f, uv: vec2f, open: f32, wet: f32, px: f32, di
     return s;
 }
 
+// Basalt columns. Every fracture that ran down them stopped and started again, and left a band:
+// 0.14 of a column's width high (Goehring and Morris 2008). uv.x is another number for each column.
+fn basalt_surface(p: vec3f, n: vec3f, uv: vec2f, open: f32, px: f32, dist: f32) -> Surface {
+    let k = rock_look(RockAt(p, n, vec3f(0.0, 1.0, 0.0), max(p.y, 0.0), uv.x, uv.y, open, 3u, 1u + u32(uv.x * 40.0), max(px, 1e-4),
+        0.55 * smoothstep(1.5, 5.0, p.y), 0.0, vec3f(0.1)));
+    // out in the weather for long: paler and greyer than a fresh stone, with rust in places
+    let rust = smoothstep(0.50, 0.68, fbm3(p * vec3f(0.5, 0.16, 0.5) + 21.0, 4));
+    var c = mix(vec3f(luminance(k.albedo)) * vec3f(1.0, 0.985, 0.95), k.albedo, 0.25 + 0.75 * rust) * (1.75 + 0.9 * uv.x);
+    var nn = k.normal;
+    var rough = k.rough;
+    let side = 1.0 - smoothstep(0.35, 0.7, abs(n.y));
+    let high = 0.12 * (0.8 + 0.4 * fract(uv.x * 13.0));
+    // the bands wander, and are not the same on two sides of a column
+    let q = p.y / high + 1.3 * vnoise3(vec3f(p.x, p.y * 1.7, p.z) * 1.1) + 7.0 * uv.x + 1.7 * n.x + 2.9 * n.z;
+    let at = fract(q);
+    let clear = side * (1.0 - smoothstep(0.15, 0.5, px / high)) * (0.4 + 0.6 * hash12(vec2f(floor(q), uv.x * 91.0)));
+    let step_ = smoothstep(0.0, 0.14, at) * (1.0 - smoothstep(0.80, 1.0, at));
+    c *= 1.0 - 0.34 * clear * (1.0 - step_);
+    nn = normalize(nn + vec3f(0.0, 0.30, 0.0) * clear * (smoothstep(0.78, 1.0, at) - (1.0 - smoothstep(0.0, 0.16, at))));
+    // birds sit on the highest tops, and rain draws it down the sides a little
+    let bird = smoothstep(9.0, 15.0, p.y) * smoothstep(0.60, 0.72, fbm3(p * vec3f(0.9, 0.25, 0.9) + 33.0, 4)) * mix(0.35, 1.0, smoothstep(0.5, 0.8, n.y));
+    c = mix(c, vec3f(0.42, 0.41, 0.37), 0.55 * bird);
+    // turf on tops that lie high, green in the damp joints, black weed and lichen by the sea
+    let mn = fbm3(p * 0.6 + 4.0, 4);
+    let turf = smoothstep(0.55, 0.8, n.y) * smoothstep(0.40, 0.56, mn + 0.12 * smoothstep(6.0, 16.0, p.y)) * smoothstep(3.0, 7.0, p.y);
+    let damp = side * smoothstep(0.62, 0.35, open) * smoothstep(0.45, 0.65, mn) * smoothstep(2.0, 5.0, p.y);
+    c = mix(c, mix(vec3f(0.050, 0.068, 0.020), vec3f(0.125, 0.130, 0.048), smoothstep(0.3, 0.7, fbm3(p * 5.0, 3))), max(0.92 * turf, 0.55 * damp));
+    rough = mix(rough, 0.95, max(turf, damp));
+    let wave = p.y + 0.9 * (fbm3(p * 0.7, 3) - 0.5);
+    let gold = smoothstep(1.7, 2.3, wave) * (1.0 - smoothstep(3.0, 4.6, wave)) * smoothstep(0.52, 0.64, fbm3(p * 4.3 + 8.0, 4));
+    c = mix(c, vec3f(0.33, 0.20, 0.035), 0.55 * gold);
+    c = mix(c, vec3f(0.018, 0.019, 0.017), 0.75 * smoothstep(1.9, 1.1, wave) * smoothstep(-0.6, 0.2, wave));
+    c = mix(c, vec3f(0.050, 0.058, 0.022), 0.7 * smoothstep(0.3, -0.5, wave));
+    let wet = smoothstep(1.2, 0.3, wave);
+    rough = mix(rough, 0.28, wet);
+    var s: Surface;
+    s.albedo = c * mix(1.0, 0.72, wet);
+    s.n = nn;
+    s.rough = rough;
+    s.ao = mix(open, 1.0, 0.1);
+    s.spec = 0.5;
+    return s;
+}
+
 // ================================================================== land textures
 // groundtex.rs: 0 painted lawn (1.6 m tile), 1 sand (1.2 m), 2 bark_willow,
 // 3 limestone paving (4.8 m, axis-aligned rows).
@@ -1855,6 +1899,10 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
         }
         case 32u: { // RockForge granite (the cliff under the falls), Rainline's wet look
             s = stone_surface(p, n, i.uv, i.aux, rock_wet(p, i.color.a), max(length(gx), length(gy)), dist, gx, gy);
+            s.albedo *= i.color.rgb;
+        }
+        case 45u: { // basalt columns
+            s = basalt_surface(p, n, i.uv, i.aux, max(length(gx), length(gy)), dist);
             s.albedo *= i.color.rgb;
         }
         case 36u: { // carved limestone (riviera.rs)

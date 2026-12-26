@@ -1192,6 +1192,9 @@ fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     if (d_off > i.pos.z || abs(linear_depth(max(d_off, 1e-7)) - linear_depth(max(d_px, 1e-7))) > 0.15 * linear_depth(max(d_px, 1e-7)) + 0.3) {
         off = vec2f(0.0);
     }
+    // One of several panes in a line of sight may bend it, or each adds its own shift again: not
+    // the floor, what lies under it, or the rings.
+    if (tube && (i.aux > 1.1 || p.y < g.tunnel2.x - 2.0)) { off = vec2f(0.0); }
     let behind = textureSampleLevel(t_scene, s_clamp, suv, 0.0).rgb;
     let behind_r = textureSampleLevel(t_scene, s_clamp, suv + off, 0.0).rgb;
 
@@ -1200,25 +1203,60 @@ fn fs_glass(i: GOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
     let spots = smoothstep(0.82, 0.95, vnoise(i.uv * 9.0)) * 0.6;
     let dirt = clamp(sm * 0.7 + spots, 0.0, 1.0);
 
-    // bright joint lines beside each arch frame and above the plinth
+    // Panes of the tunnel fitted edge to edge: a thin clear seam, and the ground edges of the glass
+    // on both sides of it, which are green and catch the light. `aux`: 1 wall, 1.25 floor,
+    // 1.4 the glass rings that stiffen it.
     var glint = 0.0;
-    if (tube) {
-        let dr = abs(fract(i.uv.y / 5.0 + 0.5) - 0.5) * 5.0;
-        let fw = max(fwidth(i.uv.y), 1e-4);
-        glint = (1.0 - smoothstep(0.0, fw * 1.5 + 0.004, abs(dr - 0.15))) * 0.5;
-        let ue = min(i.uv.x, 15.08 - i.uv.x);
-        let fu = max(fwidth(i.uv.x), 1e-4);
-        glint = max(glint, (1.0 - smoothstep(0.0, fu * 1.5 + 0.004, abs(ue - 1.02))) * 0.6);
-    } else {
-        glint = 0.0;
+    var seam = 0.0;
+    var own = vec3f(0.0);
+    let floor_ = i.aux > 1.1 && i.aux < 1.3;
+    let fin = i.aux > 1.3;
+    if (tube && !fin) {
+        let pane = select(vec2f(2.136, 2.5), vec2f(1.7233, 2.5), floor_);
+        let q = select(i.uv + vec2f(1.068, 0.0), i.uv, floor_) / pane;
+        let to = (0.5 - abs(fract(q) - 0.5)) * pane;
+        let fw = max(fwidth(i.uv), vec2f(1e-4));
+        let line = 1.0 - smoothstep(vec2f(0.004), vec2f(0.004) + fw * 1.3, to);
+        let rim = (1.0 - smoothstep(vec2f(0.012), vec2f(0.012) + fw * 1.3, to)) * clamp(0.016 / fw, vec2f(0.25), vec2f(1.0));
+        seam = max(line.x, line.y) * clamp(0.010 / max(min(fw.x, fw.y), 1e-4), 0.2, 1.0);
+        glint = max(rim.x, rim.y) * 0.8;
+        // each pane has its own slight tone
+        own += (hash12(floor(q) + 3.0) - 0.5) * vec3f(0.006, 0.012, 0.012);
+    }
+    if (floor_) {
+        // light along the edges runs into the glass, and a fine print of dots keeps it from
+        // being slippery
+        let e = min(i.uv.x, 5.17 - i.uv.x) - 0.08;
+        own += vec3f(0.05, 0.55, 0.75) * (exp(-max(e, 0.0) / 0.10) * 0.55 + exp(-max(e, 0.0) / 0.5) * 0.10);
+        let g2 = i.uv / 0.045;
+        let odd = vec2f(0.5 * f32(i32(floor(g2.y)) & 1), 0.0);
+        let r2 = length(fract(g2 + odd) - 0.5);
+        let px = max(max(fwidth(g2.x), fwidth(g2.y)), 1e-3);
+        let dots = mix(1.0 - smoothstep(0.17 - px, 0.17 + px, r2), 0.09, smoothstep(0.25, 0.8, px));
+        own += vec3f(0.55, 0.68, 0.70) * dots * 0.16;
+        // the bright rings and the sea over one's head, as the floor mirrors them
+        let far = p + r * (3.2 / max(abs(r.y), 0.30));
+        let c = g.view_proj * vec4f(far, 1.0);
+        let at = vec2f(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
+        let on = smoothstep(vec2f(0.0), vec2f(0.12), at) * smoothstep(vec2f(1.0), vec2f(0.88), at);
+        if (c.w > 0.0 && ff) {
+            refl = mix(vec3f(0.05, 0.24, 0.30), textureSampleLevel(t_scene, s_clamp, at, 0.0).rgb, on.x * on.y);
+        }
+    }
+    if (fin) {
+        // light from its root shines on inside it, brightest at the ground edges
+        let grazing = pow(1.0 - cosv, 2.0);
+        own += vec3f(0.05, 0.42, 0.58) * (0.16 + 0.75 * grazing);
     }
     let edge = pow(1.0 - cosv, 3.0);
     let lightdir = 0.5 + 0.5 * clamp(-n.y * select(1.0, -1.0, ff), -1.0, 1.0);
     let hi = vec3f(0.7, 0.95, 1.0) * (glint * (0.35 + 0.65 * lightdir) * (0.25 + 0.75 * edge)) * 1.6;
 
-    let trans = (1.0 - F) * (1.0 - dirt * 0.12) * vec3f(0.95, 0.985, 1.0);
+    var trans = (1.0 - F) * (1.0 - dirt * 0.12) * vec3f(0.95, 0.985, 1.0);
+    // thick laminated glass is a little green
+    if (floor_) { trans *= vec3f(0.70, 0.86, 0.86); }
     let haze = vec3f(0.12, 0.30, 0.34) * dirt * 0.10;
-    let want = behind_r * trans + refl * F + hi + haze;
+    let want = behind_r * trans * (1.0 - 0.45 * seam) + refl * F + hi + haze + own;
     let a = clamp(F + 0.08 + dirt * 0.06 + glint * 0.2, 0.08, 0.95);
     // premultiplied blend: out + dst * (1 - a) == want + (dst - behind) * (1 - a)
     let rgb = want - behind * (1.0 - a);
