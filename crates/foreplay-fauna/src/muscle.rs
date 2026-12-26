@@ -409,6 +409,11 @@ impl Muscle {
         }
     }
 
+    /// From its origin to its insertion.
+    pub(crate) fn way(&self) -> Vec3 {
+        (self.line[NODES - 1].at - self.line[0].at).normalize_or(Vec3::Y)
+    }
+
     /// Where a point lies on it: how far along, to the side and outwards, in
     /// metres, and how far from its middle, where 1 is its skin.
     pub(crate) fn fibre(&self, p: Vec3) -> ([f32; 3], f32) {

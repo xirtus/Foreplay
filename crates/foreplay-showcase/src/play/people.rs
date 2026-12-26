@@ -149,9 +149,8 @@ impl Fitting {
 /// A piece of clothing for looking at from afar: a few of its own points, and triangles between them.
 struct CoarseCloth {
     points: Vec<u32>,
-    indices: Vec<u32>,
-    /// Points of the piece it was made of.
-    whole: usize,
+    /// Which of those stands for each point of the whole piece.
+    name: Vec<u32>,
 }
 
 impl CoarseCloth {
@@ -164,25 +163,20 @@ impl CoarseCloth {
         // One point stands for all in its cell that look the same way: the two sides of a cloth stay apart.
         let mut cells: HashMap<([i32; 3], [bool; 3], u8), u32> = HashMap::new();
         let mut points = Vec::new();
-        let mut worn = vec![false; d.at.len()];
-        d.tris.as_flattened().iter().for_each(|i| worn[*i as usize] = true);
-        let name: Vec<u32> = (0..d.at.len()).map(|i| {
-            if !worn[i] {
-                return 0;
-            }
+        let name = (0..d.at.len()).map(|i| {
             let cell = (d.at[i] / Self::CELL).floor().as_ivec3().to_array();
             *cells.entry((cell, d.normals[i].to_array().map(|x| x > 0.0), d.shiny[i])).or_insert_with(|| {
                 points.push(i as u32);
                 points.len() as u32 - 1
             })
         }).collect();
-        let mut seen = HashSet::new();
-        let indices = d.tris.iter().map(|t| t.map(|i| name[i as usize])).filter(|t| {
-            let mut key = *t;
-            key.sort_unstable();
-            key[0] != key[1] && key[1] != key[2] && seen.insert(key)
-        }).flatten().collect();
-        Self { points, indices, whole: d.at.len() }
+        Self { points, name }
+    }
+
+    /// Its triangles in this pose: which of them lie hidden changes as somebody moves.
+    fn indices(&self, d: &Draw) -> Vec<u32> {
+        let thin = d.tris.iter().map(|t| t.map(|i| self.name[i as usize]));
+        thin.filter(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0]).flatten().collect()
     }
 }
 
@@ -410,8 +404,8 @@ impl GamePerson {
             let one = |k: usize| {
                 let d = &draws[k];
                 let point = |i: usize| vertex(d.at[i], d.normals[i], d.colours[i].into(), if d.shiny[i] == 1 { mat::GLOSS_PAINT } else { mat::FABRIC });
-                let mesh = match coarse.get(k).filter(|c| afar && c.whole == d.at.len()) {
-                    Some(c) => Mesh { vertices: workers::list(c.points.len(), |i| point(c.points[i] as usize)), indices: c.indices.clone() },
+                let mesh = match coarse.get(k).filter(|c| afar && c.name.len() == d.at.len()) {
+                    Some(c) => Mesh { vertices: workers::list(c.points.len(), |i| point(c.points[i] as usize)), indices: c.indices(d) },
                     None => Mesh { vertices: workers::list(d.at.len(), point), indices: d.tris.as_flattened().to_vec() },
                 };
                 DynDraw { skin: None, mesh: Arc::new(mesh), model }
