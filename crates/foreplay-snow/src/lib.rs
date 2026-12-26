@@ -23,6 +23,8 @@ pub mod snow;
 /// Shared with the sand: [`foreplay_lattice::util`].
 pub use foreplay_lattice::util;
 pub mod volume;
+#[cfg(feature = "app")]
+pub mod window;
 
 pub use snow::{Detail, Hit, Ledger, Snow};
 pub use util::{V3, v3};

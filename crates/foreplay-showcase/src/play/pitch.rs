@@ -629,6 +629,7 @@ impl Game {
                     _ => footbag::Want::Keep,
                 };
                 g.led = Some((me, want));
+                g.going = gone.then_some(me);
                 guest.off = if wish.length() > 0.5 { guest.off + DT } else { 0.0 };
                 if guest.off > 0.35 {
                     guest.leaving.get_or_insert(-1.0);

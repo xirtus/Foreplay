@@ -129,6 +129,10 @@ struct Inst { @location(3) pr: vec4f, @location(4) q: vec4f, @location(5) s: vec
     let n = normalize(k * (v.n / vec3f(dot(k[0], k[0]), dot(k[1], k[1]), dot(k[2], k[2]))));
     return V(g.vp * w, w.xyz, n, v.p, v.n, vec4f(v.aux, m.tint.xy), v.aux.x);
 }
+// people: places come anew each picture, and every point has its own colour
+@vertex fn vs_folk(v: Vert, @location(6) bi: vec4u, @location(7) colour: vec4f) -> V {
+    return V(g.vp * vec4f(v.p, 1.), v.p, v.n, v.p, colour.rgb, vec4f(v.aux, 0., 0.), v.aux.x);
+}
 @vertex fn vs_inst(v: Vert, i: Inst) -> V {
     let w = i.pr.xyz + qrot(i.q, v.p * i.s.xyz) * i.pr.w;
     return V(g.vp * vec4f(w, 1.), w, qrot(i.q, normalize(v.n / i.s.xyz)), v.p * i.pr.w + i.s.w * 31., v.n, vec4f(v.aux.x, i.s.w, i.pr.w, 0.), v.aux.x);

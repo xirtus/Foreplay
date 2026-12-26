@@ -47,6 +47,9 @@ pub mod bailout;
 pub mod riders;
 pub mod people;
 pub mod wardrobe;
+pub mod gloves;
+#[cfg(feature = "snowfield")]
+pub mod snow_cast;
 pub mod skin;
 pub mod flesh;
 pub mod flora;
