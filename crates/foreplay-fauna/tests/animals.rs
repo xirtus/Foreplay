@@ -846,6 +846,52 @@ fn curling_up_and_getting_up_never_jerks() {
     assert!(!Walker::new(&Plan::lion(3), Vec3::ZERO, 0.0).curl_up(true));
 }
 
+/// A stretch goes smoothly from its bow to its end, also when it breaks off, over feet that
+/// stay on the ground, and leaves the animal on its four feet.
+#[test]
+fn stretching_never_jerks() {
+    let cat = Plan::house_cat(&(&foreplay_fauna::house::SHORTHAIR).into(), 3).with_jaws();
+    for plan in [cat, Plan::lynx(4), Plan::lion(3), Plan::puma(3), Plan::wolf(3), Plan::fox(3), Plan::labrador(3)] {
+        let mut w = Walker::new(&plan, Vec3::ZERO, 0.4);
+        let dt = 0.005;
+        let quick = (9.81 * plan.hip).sqrt();
+        let mut last: Option<(Vec<Vec3>, Vec<Vec3>)> = None;
+        let (mut low, mut back) = (f32::MAX, f32::MAX);
+        for i in 0..4400 {
+            if i == 200 || i == 2000 {
+                assert!(w.stretch(), "the {} stretches", plan.name);
+                assert!(!w.stretch(), "one at a time");
+            }
+            // The second one breaks off to walk away.
+            let go = if (2500..3400).contains(&i) { 0.5 * plan.hip } else { 0.0 };
+            w.step(dt, &Intent::go(go), |_| 0.0);
+            // How it sets off and walks is not judged here.
+            let walks = (2500..3700).contains(&i) && !w.stretching();
+            let pose = w.pose();
+            let ends: Vec<Vec3> = plan.bones.iter().zip(&pose.joints).map(|(b, (turn, at))| *at + *turn * (b.tail - b.head)).collect();
+            low = low.min(pose.joints[plan.legs[0].upper].1.y / plan.hip);
+            back = back.min(pose.joints[plan.legs[2].upper].1.y / plan.hip);
+            let mut speed = vec![Vec3::ZERO; ends.len()];
+            for (n, leg) in plan.legs.iter().enumerate() {
+                let off = ends[leg.foot].distance(w.hooves()[n]);
+                assert!(off < 0.12 * plan.hip, "foot {n} of the {} is {off} m off, step {i}", plan.name);
+            }
+            let legs = plan.legs.iter().flat_map(|l| [l.upper, l.lower, l.cannon, l.foot]);
+            for k in legs.chain([bone::LOIN, bone::PELVIS, bone::CHEST, bone::HEAD, bone::TAIL]) {
+                assert!(ends[k].y > -0.03 * plan.hip, "bone {k} of the {} is at {}, step {i}", plan.name, ends[k].y);
+                let Some((was, before)) = &last else { continue };
+                speed[k] = (ends[k] - was[k]) / dt;
+                let dv = speed[k].distance(before[k]);
+                assert!(i < 6 || walks || dv < 0.55 * quick, "{} bone {k} jumps by {dv} m/s, step {i}", plan.name);
+            }
+            last = Some((ends, speed));
+        }
+        assert!(!w.stretching() && w.standing() == [true; 4], "{} stands", plan.name);
+        println!("{} shoulders {low:.2} hips {back:.2}", plan.name);
+    }
+    assert!(!Walker::new(&Plan::cow(3), Vec3::ZERO, 0.0).stretch());
+}
+
 /// Its lips keep to the grass from bite to bite, lift a little to tear it off,
 /// and go on with it a step at a time.
 #[test]
@@ -1404,4 +1450,26 @@ fn every_foot_comes_along_as_it_turns_on_the_spot() {
     }
     println!("{worst:#?}");
     assert!(long < 1.08, "a leg is pulled out: {worst:#?}");
+}
+
+#[test]
+fn a_cat_puts_its_teeth_where_it_is_told() {
+    let cat = Plan::lioness(7).with_jaws();
+    let mut a = Walker::new(&cat, Vec3::ZERO, 0.0);
+    let at = vec3(0.0, 0.40, 0.80);
+    let paws = |a: &Walker| a.hooves()[..2].iter().sum::<Vec3>();
+    let mut stood = Vec3::ZERO;
+    for step in 0..1400 {
+        let time = step as f32 * 0.004;
+        let teeth = at + vec3(0.0, 0.10, -0.06) * (time * 2.0).sin().max(0.0);
+        a.feeds_so(at, teeth, 0.4);
+        a.step(0.004, &Intent::STAND, |_| 0.0);
+        if step == 700 {
+            stood = paws(&a);
+        }
+        if step > 700 {
+            assert!(a.bite_at().distance(teeth) < 0.02, "its teeth are {} m off", a.bite_at().distance(teeth));
+            assert!(paws(&a).distance(stood) < 0.02, "its paws go with its teeth");
+        }
+    }
 }
