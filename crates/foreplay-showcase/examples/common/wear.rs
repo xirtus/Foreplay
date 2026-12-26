@@ -47,6 +47,14 @@ impl Clothes {
         for g in &set {
             dressed.wear(&g.design, &g.fabric);
         }
+        // Trousers are closed round the boots while the legs are still apart, or one leg is tied to the other.
+        if let Some(i) = set.iter().position(|g| g.name == "ski pants") {
+            let still = person.pose(&Dressed::towards(first, 0.0)).expect("pose");
+            for _ in 0..60 {
+                dressed.step(&still, 1.0 / 60.0);
+            }
+            dressed.strap(i);
+        }
         // Slowly, or a sharp elbow goes through its sleeve.
         const SLOW: usize = 260;
         for k in 1..=SLOW {
@@ -75,6 +83,13 @@ impl Clothes {
             self.dressed.step(skin, dt);
         }
         self.last = skin.to_vec();
+    }
+
+    /// What pulls at the cloth in place of plain gravity, taken over by a share each step.
+    #[allow(dead_code)]
+    pub fn pull(&mut self, to: Vec3, share: f32) {
+        let g = &mut self.dressed.cloth.gravity;
+        *g += (to - *g) * share;
     }
 
     /// Moves every point of the cloth to where `to` says; one that is moved
