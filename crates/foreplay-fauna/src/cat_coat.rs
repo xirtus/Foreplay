@@ -502,9 +502,9 @@ impl Skin {
             let limb = p.on >= bone::LEGS;
             let low = smooth(0.460, 0.400, y);
             // Longer down the flanks, 25 to 30 millimetres at the belly.
-            hair += 0.004 * smooth(0.58, 0.46, y) + 0.014 * smooth(0.46, 0.40, y);
+            hair += 0.003 * smooth(0.58, 0.46, y) + 0.015 * smooth(0.415, 0.350, y);
             if limb {
-                hair = 0.010 - 0.004 * smooth(0.34, 0.12, q.y) + 0.010 * smooth(0.36, 0.52, q.y);
+                hair = 0.010 - 0.004 * smooth(0.34, 0.12, q.y) + 0.002 * smooth(0.36, 0.52, q.y);
                 blend(&mut c, white, smooth(0.10, 0.70, p.inside) * 0.9);
                 blend(&mut c, white, smooth(0.36, 0.14, q.y) * 0.60);
             } else {
@@ -521,7 +521,9 @@ impl Skin {
             let thigh = smooth(-0.24, -0.36, q.z) * smooth(0.22, 0.30, q.y);
             let blot = blots(at / 0.0265 + 300.5, self.seed + 5) + 0.05 * p.w;
             // A rose: four to six blots of their own sizes round a darker middle.
-            let (d, way, own) = rosette(vec2(at.x, at.y * 1.05) / 0.061 + 300.5, self.seed + 6);
+            // Their rows wander up and down the flank.
+            let row = at + 0.030 * vec2(noise(q * 7.0, self.seed + 8), noise(q * 7.0, self.seed + 9));
+            let (d, way, own) = rosette(vec2(row.x, row.y * 1.05) / 0.061 + 300.5, self.seed + 6);
             let full = std::f32::consts::TAU;
             let n = 4.0 + (own * 2.99).floor();
             let a = (way + own * 17.0).rem_euclid(full) * n / full;
@@ -538,6 +540,10 @@ impl Skin {
             );
             let grown = 0.055 + 0.050 * thigh - 0.07 * smooth(0.20, 0.06, q.y);
             let solid = smooth(0.07, -0.05, blot - grown);
+            // Under the belly the side runs in flat: there the blots are laid out in
+            // depth, single and round, with white between them.
+            let under = if limb || neck { 0.0 } else { smooth(0.440, 0.415, q.y) };
+            let solid = solid + (smooth(0.50, 0.40, spots(q, 0.043, self.seed + 10)) - solid) * under;
             blend(&mut c, BLACK, solid + (smooth(0.035, -0.025, rose) - solid) * flank);
         }
         Spot {
