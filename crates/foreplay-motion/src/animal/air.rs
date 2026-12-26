@@ -303,6 +303,17 @@ pub const EAGLE: Way = Way {
     ..CONDOR
 };
 
+/// The red-tailed hawk (1.05 kg, 1.28 m), its beats by [`beats`]: soars on
+/// wings held a little up, and flies off with a few stiff strokes and a glide.
+pub const HAWK: Way = Way {
+    beats: [4.0, 4.7],
+    vary: 0.02,
+    span: 1.28,
+    shake: 1.6,
+    still: [5.0, 1.0, 4.0],
+    ..CONDOR
+};
+
 /// The turkey vulture (1.55 kg, 2.99 beats a second): it glides with its wings
 /// held up in a V.
 pub const VULTURE: Way = Way {

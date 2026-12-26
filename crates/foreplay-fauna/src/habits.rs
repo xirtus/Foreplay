@@ -1,5 +1,5 @@
-//! What fowl do between walking and pecking: they scratch, crow, preen, sit
-//! and sleep.
+//! What fowl do between walking and pecking: they scratch, crow, preen, sit,
+//! sleep, drink, flap, stretch and bathe in dust.
 //!
 //! A hen scratches in a fixed row of four strokes, one foot, twice the other,
 //! once the first again, then steps back and looks at what lies bare (Liu 2026,
@@ -7,7 +7,11 @@
 //! crow has four parts, of which the last is the longest, 0.8 s in kept birds
 //! (Wright, Westander and Jensen 2025, doi:10.1098/rstb.2024.0199, CC BY 4.0).
 //! Not measured there, and so estimates: how long a stroke and the first three
-//! parts of a crow take, all angles of trunk and neck, and all of preening.
+//! parts of a crow take, all angles of trunk and neck, and all of preening,
+//! drinking, flapping, stretching and bathing.
+//!
+//! For those that open the wings, draw [`Kind::winged`](crate::seabird::Kind::winged)
+//! while [`Perch::opens`](crate::seabird_life::Perch::opens) says so.
 
 use crate::coat::smooth;
 use std::f32::consts::PI;
@@ -24,6 +28,15 @@ pub enum Habit {
     Sit,
     /// The same with its eyes shut.
     Sleep,
+    /// Dips its bill and lets the water run down its throat, three times.
+    Drink,
+    /// Rears up and beats its wings on the spot.
+    Flap,
+    /// One wing and the leg of that side, back and down.
+    Stretch,
+    /// Lies in the dust and shakes it up into its feathers, first on one side
+    /// and then on the other, until told otherwise.
+    Bathe,
 }
 
 /// Seconds of one stroke of a foot.
@@ -31,6 +44,8 @@ const STROKE: f32 = 0.30;
 const RAKED: f32 = 4.0 * STROKE;
 const BACK: f32 = 0.55;
 /// When the parts of a crow start, and when it ends.
+/// Seconds of one sip.
+const SIP: f32 = 2.2;
 const CROW: [f32; 5] = [0.45, 0.70, 0.92, 1.20, 2.00];
 
 impl Habit {
@@ -41,7 +56,10 @@ impl Habit {
             Self::Scratch => RAKED + BACK + 0.9,
             Self::Crow => CROW[4] + 0.35,
             Self::Preen => 6.0,
-            Self::Sit | Self::Sleep => f32::INFINITY,
+            Self::Drink => 3.0 * SIP,
+            Self::Flap => 2.4,
+            Self::Stretch => 3.8,
+            Self::Sit | Self::Sleep | Self::Bathe => f32::INFINITY,
         }
     }
 
@@ -100,6 +118,52 @@ impl Habit {
                 to.tilt = 0.50;
                 to.doze = 1.0;
             }
+            Self::Drink => {
+                let s = t % SIP;
+                let down = smooth(0.0, 0.35, s) * smooth(0.95, 0.65, s);
+                // Without a pump in its throat it has to lift the bill.
+                let up = smooth(0.80, 1.20, s) * smooth(SIP, SIP - 0.35, s);
+                to.dip = down;
+                to.stoop = -0.06 * up;
+                to.neck = -0.08 * up;
+                to.tilt = -0.62 * up;
+                to.gape = 0.16 * down + 0.05 * up * (0.5 + 0.5 * (s * 2.0 * PI * 3.0).sin());
+            }
+            Self::Flap => {
+                let up = smooth(0.0, 0.35, t) * smooth(self.lasts(), self.lasts() - 0.5, t);
+                let open = smooth(0.15, 0.32, t) * smooth(self.lasts(), self.lasts() - 0.35, t);
+                to.stoop = -0.40 * up;
+                to.neck = -0.10 * up;
+                to.tilt = 0.12 * up;
+                to.wings = [open; 2];
+                to.beat = smooth(0.25, 0.50, t) * smooth(self.lasts() - 0.35, self.lasts() - 0.7, t);
+            }
+            Self::Stretch => {
+                let on = smooth(0.0, 1.0, t) * smooth(self.lasts(), self.lasts() - 0.8, t);
+                let own = usize::from(!left);
+                to.lean = 0.10 * on * side;
+                to.stoop = 0.16 * on;
+                to.neck = 0.10 * on;
+                // The leg first, then the wing over it.
+                to.wings[own] = 0.62 * smooth(0.75, 1.10, t) * smooth(self.lasts(), self.lasts() - 0.4, t);
+                to.reach = Some((own, on));
+            }
+            Self::Bathe => {
+                to.sit = 1.0;
+                // Eight seconds on one side, then over to the other.
+                let turn = (t / 8.0) as u32 % 2 == 0;
+                let side = if turn { side } else { -side };
+                let s = t % 2.0;
+                // A burst of shaking, then a rest in which it lies and rubs.
+                let shakes = smooth(0.0, 0.2, s) * smooth(1.1, 0.8, s) * smooth(0.6, 1.4, t);
+                to.lean = side * (0.30 + 0.07 * (t * 2.0 * PI * 3.5).sin() * shakes);
+                to.neck = 0.35;
+                to.round = -side * 0.25 * (1.0 - shakes);
+                to.tilt = 0.10;
+                to.wings = if side > 0.0 { [0.42, 0.28] } else { [0.28, 0.42] }.map(|w| w * smooth(0.4, 1.2, t) * (0.6 + 0.4 * shakes));
+                to.beat = 0.45 * shakes;
+                to.doze = 0.35 * (1.0 - shakes);
+            }
         }
         to
     }
@@ -127,6 +191,13 @@ pub struct Hold {
     pub rake: Option<(usize, f32)>,
     /// How fast it goes, of its walk.
     pub pace: f32,
+    /// How far its left and right wing are open, 0..1, and how hard they beat.
+    pub wings: [f32; 2],
+    pub beat: f32,
+    /// The leg that is stretched back, and how far.
+    pub reach: Option<(usize, f32)>,
+    /// How far its bill is down in the water at its feet.
+    pub dip: f32,
 }
 
 impl Hold {
@@ -142,7 +213,11 @@ impl Hold {
         on(&mut self.gape, to.gape, (3.0 * k).min(1.0));
         on(&mut self.sit, to.sit, 0.35 * k);
         on(&mut self.doze, to.doze, 0.35 * k);
-        (self.rake, self.pace) = (to.rake, to.pace);
+        on(&mut self.wings[0], to.wings[0], k);
+        on(&mut self.wings[1], to.wings[1], k);
+        on(&mut self.beat, to.beat, k);
+        (self.rake, self.pace, self.reach) = (to.rake, to.pace, to.reach);
+        self.dip = to.dip;
     }
 }
 
@@ -160,6 +235,7 @@ pub fn raked(s: f32) -> [f32; 2] {
 mod tests {
     use super::*;
     use crate::seabird_life::Perch;
+    use crate::seabird::mid;
     use crate::{chick, hen};
     use bevy_math::{Vec3, vec3};
 
@@ -242,5 +318,66 @@ mod tests {
             assert!(far < 0.6, "chick {i} is {far} m off");
             assert!(brood[..i].iter().all(|o| o.at.distance(c.at) > 0.03), "chick {i}");
         }
+    }
+
+    #[test]
+    fn it_opens_its_wings_from_its_shoulders() {
+        for kind in [&hen::HEN, &crate::fowl::COCK, &chick::CHICK] {
+            // In the air they grow out of its flanks, under its back.
+            let trunk = kind.trunk(true);
+            let s = kind.arm.shoulder;
+            let long = trunk.long();
+            let near = (0..=200)
+                .map(|i| long * i as f32 / 200.0)
+                .min_by(|&a, &b| {
+                    let far = |a: f32| (mid(&trunk, a).z - s.z).abs();
+                    far(a).total_cmp(&far(b))
+                })
+                .unwrap();
+            let (top, low) = (trunk.at(near, 0.0).y, mid(&trunk, near).y);
+            assert!(s.y < top && s.y > low - 0.1 * (top - low), "{}: {s} {top} {low}", kind.name);
+        }
+        let kind = &hen::HEN;
+        let body = kind.winged([true; 2]);
+        let mut b = Perch::new(kind, Vec3::ZERO, 0.0, 0.0);
+        on(&mut b);
+        assert_eq!(b.opens(), [false; 2]);
+        b.act(Some(Habit::Flap));
+        let (mut wide, mut low, mut high) = (0.0f32, Vec3::MAX, Vec3::MIN);
+        while b.doing().is_some() {
+            on(&mut b);
+            let pose = b.pose_winged();
+            assert_eq!(pose.joints.len(), body.rest.len());
+            let n = pose.joints.len();
+            // Against its own back, which it holds upright.
+            let (up, from) = pose.joints[0];
+            let [l, r] = [n - 5, n - 1].map(|k| up.inverse() * (pose.joints[k].1 - from));
+
+            if b.hold.beat > 0.8 {
+                wide = wide.max(l.x - r.x);
+                (low, high) = (low.min(l), high.max(l));
+            }
+        }
+        assert!(wide > 0.3, "{wide}");
+        assert!((high - low).with_x(0.0).length() > 0.12, "{low} to {high}");
+        for _ in 0..60 {
+            on(&mut b);
+        }
+        assert_eq!(b.opens(), [false; 2]);
+    }
+
+    #[test]
+    fn it_lifts_its_bill_to_swallow() {
+        let mut b = Perch::new(&hen::HEN, Vec3::ZERO, 0.0, 0.0);
+        b.act(Some(Habit::Drink));
+        let mut seen = Vec::new();
+        for _ in 0..(SIP * 60.0) as usize {
+            on(&mut b);
+            let (q, p) = b.pose().joints[1];
+            seen.push((p.y, (q * Vec3::Z).y));
+        }
+        let down = seen.iter().copied().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        let up = seen.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        assert!(down.1 < -0.3 && up.1 > 0.2 && up.0 > 3.0 * down.0, "{down:?} {up:?}");
     }
 }

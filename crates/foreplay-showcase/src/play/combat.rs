@@ -627,7 +627,7 @@ impl Combat {
                     EnemyAct::Telegraph => self.telegraph = 0.6,
                     EnemyAct::Strike { from, facing, reach, damage } => {
                         let chest = player.pos + Vec3::Y * 1.2;
-                        if alive && !mtick.invulnerable && melee::in_arc(from, facing, chest, reach, 70.0, 0.35) {
+                        if alive && !mtick.invulnerable && melee::in_arc(from, facing, chest, reach, 70.0, 0.35) && raycast::line_of_sight(world, from + Vec3::Y * 1.2, chest, t) {
                             self.enemy_strike(i, damage, from, &mut ev);
                         }
                     }
@@ -895,7 +895,11 @@ impl Combat {
         }
     }
 
-    fn resolve_swing(&mut self, sw: melee::SwingQuery, origin: Vec3, facing: Vec3, ev: &mut CombatEvents, _world: &dyn WorldQuery) {
+    fn resolve_swing(&mut self, sw: melee::SwingQuery, origin: Vec3, facing: Vec3, ev: &mut CombatEvents, world: &dyn WorldQuery) {
+        // a wall stops the blade; over a low one it reaches
+        let shoulder = origin + Vec3::Y * 1.2;
+        let time = self.time;
+        let clear = |to: Vec3| raycast::line_of_sight(world, shoulder, to, time);
         self.swing_hits.retain(|(s, _)| *s == sw.serial);
         let data = melee::weapon_data(self.melee.arms, sw.id);
         for i in 0..self.enemies.len() {
@@ -907,7 +911,7 @@ impl Combat {
                 continue;
             }
             let radius = if e.kind == EnemyKind::Drone { 0.6 } else { 0.35 };
-            if !melee::in_arc(origin, facing, e.center(), sw.reach, sw.arc_deg, radius) {
+            if !melee::in_arc(origin, facing, e.center(), sw.reach, sw.arc_deg, radius) || !clear(e.center()) {
                 continue;
             }
             self.swing_hits.push((sw.serial, i));
@@ -956,7 +960,7 @@ impl Combat {
         // the blade rings the range plates too
         for i in 0..self.range.plates.len() {
             let c = self.range.plates[i].center(self.time);
-            if !self.swing_hits.contains(&(sw.serial, 10_000 + i)) && melee::in_arc(origin, facing, c, sw.reach, sw.arc_deg, 0.3) {
+            if !self.swing_hits.contains(&(sw.serial, 10_000 + i)) && melee::in_arc(origin, facing, c, sw.reach, sw.arc_deg, 0.3) && clear(c - facing * 0.1) {
                 self.swing_hits.push((sw.serial, 10_000 + i));
                 self.range.hit(PLATE_ID_BASE + i as u64, facing, 3.0, self.time);
                 self.mark(Marker::Hit);
@@ -1411,6 +1415,36 @@ mod tests {
         assert!(c.enemies[0].duel.hp < hp0);
         assert_eq!(kills, 1, "blade kills the raider");
         assert!(stops > 0.0, "hit-stop reported");
+    }
+
+    #[test]
+    fn a_wall_stops_blades_and_a_low_one_does_not() {
+        use foreplay_gameplay::testworld::{SolidBox, TestWorld};
+        // you at 0, a raider 1.8 m on, a wall 20 cm thick between, `high` metres
+        let hurt = |high: f32, striking: bool| {
+            let mut w = TestWorld::flat();
+            w.boxes.push(SolidBox { min: Vec3::new(-3.0, 0.0, 0.8), max: Vec3::new(3.0, high, 1.0) });
+            let at = Vec3::new(0.0, 0.0, 1.8);
+            let mut c = Combat::with_spawns(&[(EnemyKind::Raider, at)], range::Range::default());
+            c.weapon = WeaponKind::Blade;
+            let hp = c.enemies[0].duel.hp;
+            let mut taken = 0.0;
+            for i in 0..(120 * 4) {
+                c.enemies[0].pos = at;
+                c.enemies[0].yaw = std::f32::consts::PI;
+                c.enemies[0].alert = 8.0;
+                let input = PlayInput { fire: striking && i % 40 < 2, ..Default::default() };
+                let ev = c.step_120hz(&input, &body(Vec3::ZERO), Vec3::new(0.0, 1.7, -3.0), Vec3::Z, false, &w, i as f32 * DT);
+                taken += ev.player_damage;
+                c.stamina.current = 100.0;
+                c.player.hp = c.player.max_hp;
+            }
+            (hp - c.enemies[0].duel.hp, taken)
+        };
+        assert_eq!(hurt(3.0, true).0, 0.0, "your blade went through the wall");
+        assert_eq!(hurt(3.0, false).1, 0.0, "the raider's blade went through the wall");
+        assert!(hurt(0.7, true).0 > 0.0, "a low wall stopped your blade");
+        assert!(hurt(0.7, false).1 > 0.0, "a low wall stopped the raider");
     }
 
     #[test]
