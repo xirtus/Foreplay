@@ -157,6 +157,7 @@ impl Rider {
             tuck: wish.tuck,
             flies: s.air > 0.05,
             flight: if s.air > 0.0 { [s.air, s.lands] } else if s.leaves < 0.2 { [-s.leaves, 1.4] } else { [-9.0, 0.0] },
+            trick: wish.trick,
             // Bumps are skied with the feet together.
             close: f32::from(u8::from(s.skis == Skis::MOGUL)),
         };
@@ -260,6 +261,39 @@ mod tests {
         }
     }
 
+    /// Off a jump, a filmed backflip lasts as long as on film, and they ski on from it.
+    #[test]
+    fn a_filmed_trick_fits_the_jump() {
+        use foreplay_motion::trick::{BACK_FULL, IRON_CROSS};
+        for trick in [&BACK_FULL, &IRON_CROSS] {
+            let slope = Slope { kicker: Some(crate::slope::Kicker::booter(0.0, 9.0)), ..Slope::new(28.0, 1.2, 220.0) };
+            let mut cover = Cover::new(0.05);
+            let mut r = Rider::new(Build::plain(1.78), Skis::MOGUL, &slope, &cover, (0.0, 0.0), 0.0);
+            r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 6.0;
+            let hips = r.body.build().sk.find(&["Hips"]).expect("hips");
+            let (mut air, mut over) = (0.0f32, false);
+            for i in 0..(4.0 / DT) as usize {
+                let s = &r.skier;
+                let pop = if s.air > 0.0 || s.at.z > 9.4 {
+                    0.0
+                } else if s.at.z + 0.12 * s.velocity.z > 9.0 {
+                    1.0
+                } else if s.at.z > 5.0 {
+                    0.33
+                } else {
+                    0.0
+                };
+                r.step(DT, &Wish { pop, trick: Some((trick, false)), ..Wish::default() }, &slope, &mut cover);
+                air = air.max(r.skier.air);
+                over |= (r.now.body.rot[hips] * Vec3::Y).y < -0.8;
+                assert!(r.tumble.is_none(), "they fell at {:.2} s", i as f32 * DT);
+            }
+            println!("air {air:.2} s, on at {:.1} m/s", r.skier.speed());
+            assert!((1.45..1.85).contains(&air), "{air} s in the air");
+            assert!(over && (r.now.body.rot[hips] * Vec3::Y).y > 0.6 && r.skier.speed() > 8.0);
+        }
+    }
+
     #[test]
     fn who_falls_gets_up_and_skis_on() {
         for (rho, speed, when, slips) in [(110.0, 4.0, 40, 2.0), (110.0, 3.0, 50, 2.0), (95.0, 4.0, 40, 1.5), (130.0, 4.0, 30, 2.0)] {
@@ -276,7 +310,9 @@ mod tests {
         for i in 0..(16.0 / DT) as usize {
             let t = i as f32 * DT;
             let before = (r.tumble.is_some(), r.rise.as_ref().map(|r| r.clock));
-            r.step(DT, &Wish { turn: (t * std::f32::consts::TAU / 2.6).cos(), ..Wish::default() }, &slope, &mut cover);
+            // Back on their feet they let the skis run down the hill first, as anybody does, and then turn.
+            let turn = if up.is_some() && r.skier.speed() < 4.0 { (-2.0 * r.skier.yaw).clamp(-1.0, 1.0) } else { (t * std::f32::consts::TAU / 2.6).cos() };
+            r.step(DT, &Wish { turn, ..Wish::default() }, &slope, &mut cover);
             if i == when {
                 r.trip(DT, 0.0, slips);
             }

@@ -51,6 +51,8 @@ pub struct Body {
     pub muscles: Vec<Muscle>,
     /// Which muscles lie under each vertex of the skin.
     pub(crate) under: Vec<Column>,
+    /// The jaw, and how far each vertex of the skin stands up in folds with it wide open.
+    pub(crate) folds: Option<(usize, Vec<f32>)>,
     /// The eyes, to draw with `foreplay_eyes`.
     pub eyes: Vec<Eyeball>,
 }
@@ -170,6 +172,11 @@ pub(crate) struct Net {
 }
 
 impl Net {
+    /// A net over numbers that were measured elsewhere.
+    pub(crate) fn of(size: [usize; 3], low: Vec3, cell: f32, value: Vec<f32>) -> Self {
+        Self { size, low, cell, value }
+    }
+
     fn index(&self, x: usize, y: usize, z: usize) -> usize {
         x + self.size[0] * (y + self.size[1] * z)
     }
@@ -1345,6 +1352,9 @@ impl Body {
         for c in self.under.iter_mut().flatten() {
             c.1 *= k;
         }
+        for f in self.folds.iter_mut().flat_map(|f| &mut f.1) {
+            *f *= k;
+        }
         for e in &mut self.eyes {
             e.at *= k;
             e.radius *= k;
@@ -1378,7 +1388,11 @@ impl Body {
             .iter()
             .map(|m| m.state(&self.rest, pose))
             .collect();
-        let by: Vec<f32> = self.under.iter().map(|c| bulge(c, &states)).collect();
+        let mut by: Vec<f32> = self.under.iter().map(|c| bulge(c, &states)).collect();
+        if let Some((jaw, folds)) = &self.folds {
+            let wide = crate::jaws::wide(pose.joints[bone::HEAD].0.angle_between(pose.joints[*jaw].0));
+            by.iter_mut().zip(folds).for_each(|(b, f)| *b += f * wide);
+        }
         let mut at: Vec<Vec3> = all[..by.len()].iter().map(|v| v.0).collect();
         let mut normals: Vec<Vec3> = all[..by.len()].iter().map(|v| v.1).collect();
         swell(&mut at, &mut normals, &by, &self.indices);
