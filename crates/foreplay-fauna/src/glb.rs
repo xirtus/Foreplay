@@ -378,7 +378,7 @@ pub fn write(
         }
         films.push(format!(
             r#"{{"name":"{}","samplers":[{}],"channels":[{}],"extras":{{"metres_per_second":{:.3}}}}}"#,
-            clip.name,
+            text(clip.name),
             samplers.join(","),
             channels.join(","),
             clip.speed
@@ -390,6 +390,7 @@ pub fn write(
             .collect::<Vec<_>>()
             .join(",")
     };
+    let name = text(name);
     let mut nodes = vec![
         format!(r#"{{"name":"{name}","children":[{}]}}"#, children(2)),
         r#"{"name":"skin","mesh":0,"skin":0}"#.to_owned(),
@@ -438,6 +439,21 @@ pub fn write(
     out
 }
 
+/// A name as it may stand between the quotes of a JSON text.
+fn text(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            c if c < ' ' => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,6 +475,12 @@ mod tests {
             assert!(whole(&one.glb()), "{name}");
             assert_eq!(one.stands.len(), one.body.rest.len(), "{name}");
         }
+    }
+
+    #[test]
+    fn any_name_can_be_written() {
+        assert_eq!(text("a \"big\" cat\\\n"), r#"a \"big\" cat\\\u000a"#);
+        assert_eq!(text("honey-bee é"), "honey-bee é");
     }
 
     #[test]
