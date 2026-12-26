@@ -29,7 +29,7 @@ let mesh = dress(&building, &DressOptions::default());
   chimneys, worn steps and iron railings. `craft` has the joiner's shapes: swept curves, moulded
   tops, turned legs, balusters, the scroll handrail, dining and Windsor chairs.
 - Every piece is a closed solid with its own axes, look, colour, seed and owner, so a solid
-  Matsynth material runs through it and `HouseMesh::cut` can saw the house open.
+  MapSynth material runs through it and `HouseMesh::cut` can saw the house open.
 - The garden is real soil (`Look::Ground`, `Look::Bed`, `Look::Lawn`): dark topsoil, pale subsoil and
   stones at the right depth when the ground is cut.
 - `HouseMesh::stains` lists the edges rain drips from, `look::Frames::shade` weathers the walls

@@ -386,6 +386,7 @@ impl Skin {
         } else {
             let limb = p.on >= bone::LEGS;
             let fore = smooth(-0.10, 0.06, q.z);
+            let mut bib = 0.0;
             blend(
                 &mut c,
                 white,
@@ -395,9 +396,19 @@ impl Skin {
                     smooth(0.385, 0.320, y + 0.05 * noise(q * 22.0, self.seed + 12)) * 0.92
                 },
             );
+            // The breast between the forelegs is white as well.
+            if !limb {
+                let ragged = 0.04 * noise(q * 22.0, self.seed + 14);
+                let breast = smooth(0.330, 0.400, q.z) * smooth(0.520, 0.440, y + ragged);
+                // And runs up into the white of the throat.
+                let throat = smooth(0.300, 0.400, q.z) * smooth(0.0, 0.55, p.under + 6.0 * ragged);
+                bib = breast.max(throat);
+                blend(&mut c, white, bib * 0.92);
+                hair += 0.010 * bib;
+            }
             // On the back it is 8 to 18 millimetres long in summer, on the belly
             // 20 to 60: hides of the Caspian tiger.
-            hair += 0.016 * smooth(0.56, 0.42, y);
+            hair += 0.014 * smooth(0.56, 0.42, y) + 0.014 * smooth(0.40, 0.33, y);
             if limb {
                 hair = 0.013 - 0.006 * smooth(0.34, 0.12, q.y) + 0.008 * smooth(0.36, 0.50, q.y);
                 blend(&mut c, white, smooth(0.0, 0.60, p.inside) * 0.95);
@@ -424,6 +435,8 @@ impl Skin {
             if limb && q.z > -0.10 {
                 wide *= 0.15 + 0.85 * smooth(0.10, 0.60, p.inside);
             }
+            // Few and thin on the white of the breast.
+            wide *= 1.0 - 0.75 * bib;
             let step = 0.056 + 0.010 * fore;
             blend(&mut c, BLACK, stripe(run / step, wide, q.y * 5.0));
         }
@@ -612,7 +625,7 @@ impl Skin {
                 .lerp(skin, 0.90 * smooth(0.62 + wide, 0.22 + wide, hollow));
             let long = match who {
                 Cat::Lion => 0.030,
-                Cat::Lioness => 0.040,
+                Cat::Lioness => 0.052,
                 Cat::Bobcat | Cat::Lynx => 0.042,
                 Cat::House => 0.040,
                 _ => 0.028,
