@@ -158,8 +158,8 @@ pub static GARIBALDI: Plan = {
             c.colour = c
                 .colour
                 .lerp(gold, 0.6 * face.max(smooth(0.35, 0.10, s.up)));
-            // An old one wears a yellow mask, with dark freckles at its hem
-            // and white round the nostril.
+            // Lips and brow are a little yellower than the rest, as on most;
+            // few wear a clear yellow mask.
             let hem = [
                 [0.080, 0.175],
                 [0.146, 0.120],
@@ -169,16 +169,16 @@ pub static GARIBALDI: Plan = {
                 [0.100, -0.120],
             ];
             let from = -past(&hem, s.p) + 0.006 * soft_noise(s.p * 40.0);
-            let mask = smooth(-0.004, 0.012, from);
+            let mask = smooth(-0.020, 0.035, from);
             c.colour = c
                 .colour
-                .lerp(vec3(0.96, 0.60, 0.003) * (1.0 + 0.10 * fine), 0.92 * mask);
+                .lerp(vec3(0.96, 0.60, 0.003) * (1.0 + 0.10 * fine), 0.30 * mask);
             let (d, own) = grains(s.q * 420.0);
             let freckle = smooth(0.34, 0.20, d) * smooth(0.45, 0.6, own);
-            c.colour *= 1.0 - 0.55 * freckle * (-(from / 0.010).powi(2)).exp();
+            c.colour *= 1.0 - 0.20 * freckle * (-(from / 0.010).powi(2)).exp();
             let off = (s.p - vec2(0.072, 0.050)) * vec2(0.55, 1.0);
             let white = smooth(0.016, 0.005, off.length() + 0.004 * soft_noise(s.p * 110.0));
-            c.colour = c.colour.lerp(vec3(0.80, 0.74, 0.58), 0.75 * white);
+            c.colour = c.colour.lerp(vec3(0.80, 0.74, 0.58), 0.18 * white);
             c.rough = 0.46;
             // Its bare skin is wrinkled like leather.
             let head = smooth(0.0, -0.03, s.cover);

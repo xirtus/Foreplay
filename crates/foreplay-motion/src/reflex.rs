@@ -80,6 +80,9 @@ impl Startle {
     }
 }
 
+/// Hip to ankle with the knee folded as far as it goes in a sprint, about 125
+/// degrees, as a share of the leg.
+const TUCKED: f32 = 0.46;
 /// Toes in front of the ankle and heel behind it (`m`, body of 1.75 m).
 const TOES: f32 = 0.19;
 const HEEL: f32 = 0.055;
@@ -490,6 +493,16 @@ impl Reflex {
             }
             let mut at = flat.globals.pos[l.ankle] + f.shift + Vec3::Y * f.level;
             let hip = out.globals.pos[l.hip];
+            if f.up && f.level > self.level {
+                // On a steep way up a tucked heel goes no nearer to the hip
+                // than a knee folds.
+                let d = at - hip;
+                let (side, eases) = (d.with_y(0.0).length(), leg * TUCKED * 1.4);
+                let least = leg * TUCKED * (1.0 + 0.4 * (d.length() / eases).powi(2));
+                if d.length() < eases && side < least {
+                    at.y = at.y.min(hip.y - (least * least - side * side).sqrt());
+                }
+            }
             if !f.up {
                 let ball = turn * sk.offsets[l.toe];
                 let raise = heel_turn(ball, heel_up(hip, at, ball, leg * 0.985));

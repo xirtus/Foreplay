@@ -83,31 +83,100 @@ impl Flesh {
         }
         (round - r) * (v.length() / round)
     }
+
+    /// Which way is out of it, about.
+    fn out(&self, p: Vec3) -> Vec3 {
+        let ab = self.b - self.a;
+        let t = ((p - self.a).dot(ab) / ab.length_squared().max(1e-10)).clamp(0.0, 1.0);
+        let v = p - (self.a + ab * t);
+        vec3(v.x / (self.wide * self.wide), v.y, v.z).normalize_or_zero()
+    }
+}
+
+/// Which way is out of the skin: only worked out where parts melt.
+#[derive(Clone, Copy)]
+enum Out<'a> {
+    Of(&'a Flesh),
+    Mixed(Vec3),
+}
+
+/// The skin over some parts, seen from one point: how far it is, which way is
+/// out of it, and how far the parts under it are to lie flush, 0 to 1.
+#[derive(Clone, Copy)]
+struct Over<'a> {
+    far: f32,
+    out: Out<'a>,
+    flush: f32,
+}
+
+impl<'a> Over<'a> {
+    fn of(f: &'a Flesh, p: Vec3) -> Self {
+        Self { far: f.distance(p), out: Out::Of(f), flush: f32::from(u8::from(f.flush)) }
+    }
+
+    fn out(&self, p: Vec3) -> Vec3 {
+        match self.out {
+            Out::Of(f) => f.out(p),
+            Out::Mixed(v) => v.normalize_or_zero(),
+        }
+    }
+
+    /// Melted into another one, over `k`. A crease between them is filled over
+    /// the same length of skin however sharp it is. So where they lie flush, and
+    /// there is no crease, nothing is added.
+    fn melt(self, other: Self, k: f32, p: Vec3) -> Self {
+        // Which way is out turns over a little way even where nothing is melted.
+        // If it jumped, the next part melted on would leave pits in the skin.
+        let gap = self.far - other.far;
+        let turn = k.max(TURN);
+        if gap.abs() >= turn {
+            return if gap < 0.0 { self } else { other };
+        }
+        let on = 0.5 + 0.5 * gap / turn;
+        let flush = self.flush + (other.flush - self.flush) * on;
+        if flush == 0.0 {
+            // Nobody will ask which way is out.
+            let out = if gap < 0.0 { self.out } else { other.out };
+            return Self { far: smin(self.far, other.far, k), out, flush };
+        }
+        let (a, b) = (self.out(p), other.out(p));
+        // Twice the sine of half the angle between them.
+        let crease = 1.0 + ((a - b).length().min(1.0) - 1.0) * self.flush * other.flush;
+        Self { far: smin(self.far, other.far, k * crease), out: Out::Mixed(a.lerp(b, on)), flush }
+    }
 }
 
 /// How far a place is outside all of it. Pieces with a softness below 0 go on
 /// where the one before them ended: together they are one part, with no seam.
 pub(crate) fn field(flesh: &[Flesh], p: Vec3) -> f32 {
-    let (mut d, mut last) = (1.0f32, None::<(&Flesh, f32, f32)>);
+    let (mut d, mut last) = (None::<Over>, None::<(&Flesh, Over, f32)>);
     for f in flesh {
-        let (mut own, mut soft) = (f.distance(p), f.soft.abs());
+        let (mut own, mut soft) = (Over::of(f, p), f.soft.abs());
         // One that goes on where the last one ends is one part with it. Melted
         // into it like any other, it would swell where they meet, and a back
         // would run in waves.
         if let Some((was, far, melts)) = last {
             if f.soft < 0.0 && was.b == f.a {
-                let near = smooth(-0.02, 0.02, own - far);
+                let near = smooth(-0.02, 0.02, own.far - far.far);
                 soft += (melts - soft) * near;
-                // Short pieces of one curve have no corner to round.
-                own = smin(far, own, JOINT * smooth(0.020, 0.035, f.a.distance(f.b)));
+                // Short pieces of one curve have no corner to round, long ones a wide one.
+                let long = f.a.distance(f.b);
+                let joint = if f.flush { JOINT * (long / 0.1).max(1.0) } else { JOINT };
+                own = far.melt(own, joint * smooth(0.020, 0.035, long), p);
             } else {
-                d = smin(d, far, melts);
+                d = Some(d.map_or(far, |d| d.melt(far, melts, p)));
             }
         }
         last = Some((f, own, soft));
     }
-    last.map_or(d, |(_, own, soft)| smin(d, own, soft))
+    if let Some((_, own, soft)) = last {
+        d = Some(d.map_or(own, |d| d.melt(own, soft, p)));
+    }
+    d.map_or(1.0, |d| d.far.min(1.0))
 }
+
+/// Over how much of a difference in distance the way out turns, at least, in metres.
+const TURN: f32 = 0.010;
 
 /// How softly parts run on into each other that are one, in metres.
 const JOINT: f32 = 0.010;
@@ -730,7 +799,9 @@ impl Plan {
             "wildebeest" => (0.10, Some((0.55, 0.15))),
             "zebra" => (0.55, Some((0.36, 0.13))),
             // Broadest where it grows out of the head, and round at the tip.
-            _ if cat => (0.18, None),
+            // Those of the big ones stand out to the sides.
+            "lynx" | "bobcat" | "house cat" => (0.18, None),
+            _ if cat => (0.75, None),
             _ => (0.55, None),
         };
         let open = lie(vec3(side * out, 0.0, 1.0), up);
@@ -1094,7 +1165,7 @@ impl Plan {
         let fine = if boss { 1.0 } else { fine };
         let bark = self.skin.gnarled() > 0.0 && fine > 0.6;
         let rings = if ringed > 0.0 {
-            (ringed * 14.0 * fine) as usize
+            (ringed * 24.0 * fine) as usize
         } else if bark {
             last * 42
         } else {
@@ -1138,15 +1209,17 @@ impl Plan {
                     horn.colour *= (1.0 + 330.0 * h).clamp(0.35, 1.7);
                 }
                 if ringed > 0.0 {
-                    // Rings like a stack of cups, steep above, up to the smooth tip.
+                    // Rings like a stack of cups, with thin sharp rims, steep above, closer
+                    // together near the root, up to the smooth tip.
                     let on = smooth(0.80, 0.66, v) * smooth(0.0, 0.02, v);
-                    let own = 0.24 * noise(vec3(v * 31.0, 3.0, 0.0), self.seed + 57);
-                    let turn = (v * ringed + own + 0.03 * (u * std::f32::consts::TAU).cos()).fract();
-                    let up = smooth(0.30, 0.74, turn).powi(2) * smooth(1.0, 0.88, turn);
-                    let slope = if turn < 0.40 { 0.0 } else if turn < 0.74 { -0.55 } else if turn > 0.88 { 1.3 } else { 0.0 };
-                    horn.pos = c + d * r * (0.945 + 0.100 * up * on) * if v > 0.999 { 0.05 } else { 1.0 };
+                    let own = 0.24 * noise(vec3(v * 31.0, 3.0, 0.0), self.seed + 57) + 0.10 * noise(d * 2.2 + vec3(0.0, v * 40.0, 0.0), self.seed + 58);
+                    let turn = (ringed * v * (1.35 - 0.43 * v) + own + 0.05 * (u * std::f32::consts::TAU).cos()).fract();
+                    let up = (0.25 * smooth(0.10, 0.60, turn) + 0.75 * smooth(0.56, 0.86, turn)) * smooth(1.0, 0.92, turn);
+                    let slope = if turn < 0.56 { -0.10 } else if turn < 0.86 { -0.60 } else if turn > 0.92 { 1.3 } else { 0.0 };
+                    horn.pos = c + d * r * (0.935 + 0.125 * up * on) * if v > 0.999 { 0.05 } else { 1.0 };
                     horn.normal = (d + way(((v * last as f32) as usize).min(last - 1)) * slope * on).normalize_or(Vec3::Y);
-                    horn.colour *= 1.0 + on * (0.60 * up - 0.30);
+                    let under = smooth(0.90, 0.97, turn).max(smooth(0.14, 0.0, turn));
+                    horn.colour *= 1.0 + on * (0.22 * up - 0.08 - 0.50 * under);
                 }
                 if boss {
                     // The furrows catch the light.
