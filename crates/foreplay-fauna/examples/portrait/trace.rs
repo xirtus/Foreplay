@@ -660,6 +660,11 @@ impl<'a> Scene<'a> {
         })
     }
 
+    /// The picture that comes `i`th in a film.
+    pub fn frame(&mut self, _i: usize, lens: &Lens, size: (usize, usize), rays: usize) -> Vec<Vec3> {
+        self.picture(lens, size, rays)
+    }
+
     pub fn picture(&self, lens: &Lens, size: (usize, usize), rays: usize) -> Vec<Vec3> {
         if let Some(to) = std::env::var_os("DUMP") {
             self.dump(lens, &to);

@@ -16,6 +16,54 @@ const WATER: u16 = 62;
 const BOARD: u16 = 63;
 const SACK: u16 = 64;
 const IRON: u16 = 65;
+const RAIN: u16 = 66;
+
+/// The seconds that have passed, for rings on the water.
+static NOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub fn now(time: f32) {
+    NOW.store(time.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Drizzle: each drop drawn as long as it falls while a picture is taken.
+pub fn rain(tris: &mut Vec<Tri>, eye: Vec3, to: Vec3, time: f32) {
+    let mid = eye.lerp(to, 0.9);
+    let fall = vec3(0.35, -4.6, 0.15);
+    for i in 0..9000 {
+        let own = i as f32;
+        let h = 4.0;
+        let turn = time * -fall.y / h + hash(own, 1.0);
+        let k = turn.floor();
+        let from = mid + vec3((hash(own, k + 2.0) - 0.5) * 6.0, 0.5 * h - h * turn.fract(), (hash(k + 7.0, own) - 0.5) * 6.0);
+        if from.y < ground(vec2(from.x, from.z)) || from.distance(eye) < 0.35 {
+            continue;
+        }
+        let end = from + fall * 0.013;
+        let n = (eye - from).normalize_or(Vec3::Z);
+        let side = fall.cross(n).normalize_or(Vec3::X) * (0.00035 + 0.00035 * from.distance(eye));
+        tris.push(Tri { c: [corner(from - side, n, Vec3::ONE), corner(from + side, n, Vec3::ONE), corner(end, n, Vec3::ONE)], kind: RAIN });
+    }
+}
+
+/// Rings where drops have just fallen into it.
+fn rings(p: Vec2) -> Vec3 {
+    let time = f32::from_bits(NOW.load(std::sync::atomic::Ordering::Relaxed));
+    if time <= 0.0 {
+        return Vec3::ZERO;
+    }
+    let mut lean = Vec2::ZERO;
+    let c = (p * 7.0).floor();
+    for i in 0..9 {
+        let q = c + vec2((i % 3) as f32 - 1.0, (i / 3) as f32 - 1.0);
+        let t = time * 0.8 + hash(q.x, q.y + 3.0);
+        let k = t.floor();
+        let at = (q + vec2(hash(q.x + k, q.y), hash(q.y, q.x - k))) / 7.0;
+        let v = p - at;
+        let (r, far) = (v.length(), t.fract() * 0.20);
+        let wave = ((r - far) * 620.0).sin() * (-((r - far) / 0.010).powi(2)).exp() * (1.0 - t.fract()).powi(2);
+        lean += v.normalize_or(Vec2::X) * wave * 0.30;
+    }
+    vec3(lean.x, 0.0, lean.y)
+}
 
 /// How high water stands in the holes.
 const LEVEL: f32 = -0.075;
@@ -284,7 +332,7 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
             Matter { colour: dry * (1.35 - 0.75 * wet), rough: 0.80 - 0.26 * wet - 0.26 * film, gloss: 0.012 + 0.018 * film, n: (c.n + grain * (1.3 - 0.8 * film)).normalize(), ..flat }
         }
         WATER => {
-            let ring = vec3(noise(p * 23.0), 0.0, noise(p * 23.0 + 9.0)) * 0.010;
+            let ring = vec3(noise(p * 23.0), 0.0, noise(p * 23.0 + 9.0)) * 0.010 + rings(p);
             Matter { colour: vec3(0.024, 0.017, 0.011), rough: 0.03, gloss: 0.022, n: (Vec3::Y + ring).normalize(), ..flat }
         }
         BOARD => {
@@ -299,6 +347,14 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
             let mud = smooth(-0.9, 0.25, noise(vec2(c.p.x + 0.7 * c.p.y, c.p.z) * 6.0) + 0.5 * noise(vec2(c.p.x - c.p.y, c.p.z) * 27.0));
             let side = c.n.any_orthonormal_vector();
             Matter { colour: (c.colour * (1.0 + 0.30 * weave)).lerp(vec3(0.036, 0.025, 0.016), 0.93 * mud), n: (c.n + side * 0.25 * weave).normalize(), rough: 0.85, gloss: 0.012, ..flat }
+        }
+        RAIN => {
+            // Clear: only some of the rays meet it.
+            let luck = (c.p.x * 9719.7 + c.p.y * 6171.3 + c.p.z * 7733.1).sin() * 43758.547;
+            if luck - luck.floor() > 0.20 {
+                return None;
+            }
+            Matter { colour: Vec3::splat(0.70), through: Vec3::splat(0.55), rough: 0.5, ..flat }
         }
         IRON => Matter { colour: vec3(0.085, 0.045, 0.028), rough: 0.6, gloss: 0.03, ..flat },
         _ => return None,

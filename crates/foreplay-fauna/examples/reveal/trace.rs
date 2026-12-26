@@ -160,6 +160,8 @@ pub struct Peel {
     rest: Vec<Tri>,
     nodes: Vec<Node>,
     pub gone: Gone,
+    /// Where alone it is seen, if not everywhere.
+    pub only: Gone,
     /// What its cut face is made of, if it is solid.
     pub cut: Option<u16>,
 }
@@ -167,7 +169,7 @@ pub struct Peel {
 impl Peel {
     pub fn new(tris: Vec<Tri>, rest: Vec<Tri>, cut: Option<u16>) -> Self {
         assert!(rest.is_empty() || rest.len() == tris.len(), "every face has its place at rest");
-        let mut me = Self { tris, rest, nodes: Vec::new(), gone: Gone::Nothing, cut };
+        let mut me = Self { tris, rest, nodes: Vec::new(), gone: Gone::Nothing, only: Gone::Nothing, cut };
         me.sort();
         me
     }
@@ -242,6 +244,8 @@ pub struct Scene<'a> {
     pub only: Option<(Vec<bool>, Vec<Vec3>)>,
     /// Places along the animal where a line of light lies on it, and how bright.
     pub lines: Vec<(f32, Vec3)>,
+    /// Round edges that glow: middle, radius and light.
+    pub rings: Vec<(Vec3, f32, Vec3)>,
     /// Eyes that are not there now.
     pub blind: bool,
     /// Which rays: other ones for the second half of a picture.
@@ -366,7 +370,7 @@ impl<'a> Scene<'a> {
             lamps: Vec::new(),
             still: None,
             only: None,
-            lines: Vec::new(),
+            lines: Vec::new(), rings: Vec::new(),
             blind: false,
             turn: std::sync::atomic::AtomicU64::new(0),
             shot: 0,
@@ -444,7 +448,14 @@ impl<'a> Scene<'a> {
                 (_, None) => [(0.0, f32::INFINITY, false), none],
                 (_, Some((a, b))) => [(0.0, a, false), (b.max(0.0), f32::INFINITY, b > 0.0 && b.is_finite())],
             };
-            for (mut start, end, opened) in ways {
+            let only = match (l.only, l.only.cross(from, d)) {
+                (Gone::Nothing, _) => (0.0, f32::INFINITY),
+                (_, None) => continue,
+                (_, Some(o)) => o,
+            };
+            for (start, end, opened) in ways {
+                let opened = opened || only.0 > start;
+                let (mut start, end) = (start.max(only.0), end.min(only.1));
                 let b = start;
                 let mut fresh = opened;
                 for _ in 0..64 {
@@ -598,6 +609,11 @@ impl<'a> Scene<'a> {
                 }
             }
             if found.peel {
+                for (at, r, light) in &self.rings {
+                    if (0.0001..0.0010 + 0.35 * fine * found.t).contains(&(p.distance(*at) - r).abs()) && (p - *at).x > -0.55 * r {
+                        sum += left * *light;
+                    }
+                }
                 for (z, light) in &self.lines {
                     // On the surface beside the cut, not on the cut itself.
                     if (0.0001..0.0016 + 0.35 * fine * found.t).contains(&(p.z - z).abs()) {
@@ -884,6 +900,13 @@ impl<'a> Scene<'a> {
             }
         }
         (0..w * h).map(|i| light[i] * (guide[i].0 + 0.03)).collect()
+    }
+
+    /// The picture that comes `i`th in a film.
+    pub fn frame(&mut self, i: usize, lens: &Lens, size: (usize, usize), rays: usize) -> Vec<Vec3> {
+        self.shot = i as u64;
+        // Under an even sky there is little grain, and what is small stays sharp.
+        if std::env::var_os("RAW").is_some() { self.picture(lens, size, rays) } else { self.clean(lens, size, rays) }
     }
 
     pub fn picture(&self, lens: &Lens, size: (usize, usize), rays: usize) -> Vec<Vec3> {

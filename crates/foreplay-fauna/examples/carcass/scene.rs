@@ -522,12 +522,14 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
     let to = belly + ahead * aim[0] + Vec3::Y * aim[1] + out_way * aim[2];
     let far = eye.distance(to);
     let lens = Lens { eye, to, view: look[3] / far, open: 0.0, focus: far };
+    // `FRAMES`: file, seconds, eye out, up and ahead of the belly, what it looks at likewise, height seen.
+    let live = if front { std::env::var("FRAMES").ok() } else { None };
+    let mut colony = bugs::Colony::default();
     if front {
         let mouth = b.bite_at();
         let wounds: Vec<Vec3> = all.iter().filter(|t| (MEAT..=LINING).contains(&t.kind)).step_by(97).map(|t| t.c[0].p).collect();
-        bugs::lay(
+        let mut own = bugs::lay(
             &mut all,
-            eye,
             |t| {
                 let c = &t.c[0];
                 let (inner, skin) = ((MEAT..FLOOR).contains(&t.kind) && t.kind != VEIL, t.kind == beast::HIDE);
@@ -542,7 +544,11 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
             },
             &mut rng,
         );
-        bugs::swarm(&mut all, mid + out_way * 0.3, 45, &mut rng);
+        own.swarm(mid + out_way * 0.3, 60, &mut rng);
+        if live.is_none() {
+            all.extend(own.at(0.0, eye, 1.6));
+        }
+        colony = own;
         trench::lay(&mut all, eye, &mut rng);
     }
     let inside = |p: Vec3| {
@@ -582,7 +588,7 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
         }
     }
     // Hairs that no one sees cost the most memory.
-    all.retain(|t| t.kind != beast::HAIR || (t.c[0].n.dot((eye - t.c[0].p).normalize()) > -0.30 && inside(t.c[0].p)));
+    all.retain(|t| live.is_some() || t.kind != beast::HAIR || (t.c[0].n.dot((eye - t.c[0].p).normalize()) > -0.30 && inside(t.c[0].p)));
     println!("{} triangles, {:.1} s, loin at {mid}", all.len(), t0.elapsed().as_secs_f32());
     let borrowed = Beast::shell(&plan);
     let bare = |k: u16, c: &Corner, _: bool, fine: f32| if (40..60).contains(&k) { matter(k, c, fine) } else { borrowed.matter(k, c, fine) };
@@ -689,8 +695,30 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
         // An overcast noon.
         let sky = |d: Vec3| trench::FOG * (0.55 + 0.75 * d.y.max(0.0));
         let back = |_: Vec3| trench::FOG * 0.80;
-        let scene = Scene::new(all, &m, &sky, &back, (vec3(-0.3, 0.9, 0.35), vec3(0.62, 0.60, 0.56) * PI * 0.6, 0.35));
-        save(out, &scene.picture(&lens, size, rays), size.0, 3.1);
+        let mut scene = Scene::new(all, &m, &sky, &back, (vec3(-0.3, 0.9, 0.35), vec3(0.62, 0.60, 0.56) * PI * 0.6, 0.35));
+        let Some(live) = live else {
+            save(out, &scene.picture(&lens, size, rays), size.0, 3.1);
+            return;
+        };
+        let place = |v: &[f32]| belly + out_way * v[0] + Vec3::Y * v[1] + ahead * v[2];
+        for (i, l) in std::fs::read_to_string(live).expect("the frames").lines().filter(|l| !l.trim().is_empty()).enumerate() {
+            let mut w = l.split_whitespace();
+            let out = w.next().expect("a file");
+            let n: Vec<f32> = w.map(|v| v.parse().expect("a number")).collect();
+            if std::path::Path::new(out).exists() {
+                continue;
+            }
+            let (eye, to) = (place(&n[1..]), place(&n[4..]));
+            let far = eye.distance(to);
+            let lens = Lens { eye, to, view: n[7] / far, open: 0.0, focus: far };
+            trench::now(n[0]);
+            let mut moves = colony.at(n[0].max(1e-3), eye, 0.75);
+            trench::rain(&mut moves, eye, to, n[0]);
+            let part = moves.len().div_ceil(6).max(1);
+            scene.change(moves.chunks(part).map(<[Tri]>::to_vec).collect());
+            save(out, &scene.frame(i, &lens, size, rays), size.0, 3.1);
+            println!("{out} {:.1} s", t0.elapsed().as_secs_f32());
+        }
     } else if let Some(film) = film {
         let scene = lit(all, &m, (out_way, ahead));
         film.shoot(scene, (&lens, size, rays), 0.62, out);

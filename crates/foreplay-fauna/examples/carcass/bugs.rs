@@ -57,17 +57,20 @@ fn leg(tris: &mut Vec<Tri>, s: &Seat, way: [Vec3; 4], thick: f32) {
 }
 
 /// A maggot: blunt behind, pointed in front, ringed, and never straight.
-fn grub(tris: &mut Vec<Tri>, s: &Seat, long: f32, own: f32, fine: bool) {
+fn grub(tris: &mut Vec<Tri>, s: &Seat, long: f32, own: f32, fine: bool, time: f32) {
     let hue = vec3(0.40, 0.31, 0.19).lerp(vec3(0.17, 0.105, 0.060), smooth(-0.3, 0.6, noise(vec2(own, 3.0))));
     let bend = 1.6 * noise(vec2(own * 1.7, 8.0));
     let lift = 0.25 * noise(vec2(own * 2.3, 1.0));
+    // Each squirms at its own pace: a bend runs along it, and rings swell and shrink from tail to head.
+    let pace = time * (3.0 + 5.0 * noise(vec2(own * 0.9, 5.0)).abs()) + own * 7.0;
+    let squirm = if time > 0.0 { 1.0 } else { 0.0 };
     let (around, along) = if fine { (9, 26) } else { (5, 7) };
     let r = 0.125 * long;
     sheet(tris, GRUB, around, along, |u, v| {
         let t = v - 0.5;
-        let a = bend * t;
+        let a = bend * t + squirm * 0.95 * (pace - 3.4 * v).sin() * t;
         let mid = vec3(a.sin() * t * 0.5, r / long * 0.8 + lift * t * t, t) * long;
-        let thick = r * (smooth(0.0, 0.14, v) * (1.0 - v.powf(2.6))).max(0.0).sqrt() * (1.0 + if fine { 0.07 * (v * TAU * 11.0).sin() } else { 0.0 });
+        let thick = r * (smooth(0.0, 0.14, v) * (1.0 - v.powf(2.6))).max(0.0).sqrt() * (1.0 + if fine { 0.07 * (v * TAU * 11.0).sin() } else { 0.0 } + squirm * 0.13 * (1.7 * pace - 8.0 * v).sin());
         let d = vec3((u * TAU).cos(), (u * TAU).sin(), 0.0);
         Corner { p: s.put(mid + d * thick), n: s.turn * vec3(d.x, d.y, 0.5 * (2.0 * v - 1.0)).normalize(), colour: hue, uv: vec2(u, v) }
     });
@@ -114,10 +117,84 @@ fn beetle(tris: &mut Vec<Tri>, s: &Seat, long: f32) {
     }
 }
 
+/// All that crawls and flies here, to be drawn at any moment.
+#[derive(Default)]
+pub struct Colony {
+    grubs: Vec<(Seat, f32, f32)>,
+    flies: Vec<(Seat, f32, u64)>,
+    beetles: Vec<(Seat, f32, f32)>,
+    /// Those in the air: what they keep to, and their own luck.
+    air: Vec<(Vec3, f32)>,
+}
+
+impl Colony {
+    /// `time` 0 is all of them at rest.
+    pub fn at(&self, time: f32, eye: Vec3, near: f32) -> Vec<Tri> {
+        let threads = std::thread::available_parallelism().map_or(4, usize::from);
+        let part = self.grubs.len().div_ceil(threads).max(1);
+        let mut all: Vec<Tri> = std::thread::scope(|s| {
+            let hands: Vec<_> = self.grubs.chunks(part).map(|c| s.spawn(move || {
+                let mut out = Vec::new();
+                for &(seat, long, own) in c {
+                    let mut seat = seat;
+                    if time > 0.0 {
+                        // To and fro, and the whole heap heaves.
+                        let q = seat.at * 9.0;
+                        let heave = noise(vec2(q.x + 0.7 * q.y + 0.55 * time, q.z - 0.4 * time));
+                        seat.at += seat.turn * vec3(0.0, 0.0022 * heave, 0.0030 * (time * (1.1 + noise(vec2(own, 2.0))) + own).sin());
+                        seat.turn *= Quat::from_rotation_y(0.45 * noise(vec2(own * 3.1, time * 0.8)));
+                    }
+                    grub(&mut out, &seat, long, own, eye.distance(seat.at) < near, time);
+                }
+                out
+            })).collect();
+            hands.into_iter().flat_map(|h| h.join().expect("a thread stopped")).collect()
+        });
+        for &(seat, long, own) in &self.flies {
+            let mut seat = seat;
+            if time > 0.0 {
+                // It sits, turns with a jerk, runs a few steps, sits.
+                let k = own as f32 * 0.37;
+                let beat = time * 0.9 + k.fract() * 7.0;
+                let (n, go) = (beat.floor(), smooth(0.0, 0.16, beat.fract()));
+                let when = |n: f32| (noise(vec2(n * 1.7 + k, k)) * 2.6, noise(vec2(k, n * 2.3)) * 0.012);
+                let ((a, x), (b, y)) = (when(n), when(n + 1.0));
+                seat.turn *= Quat::from_rotation_y(a + (b - a) * go);
+                seat.at += seat.turn * Vec3::Z * (x + (y - x) * go);
+            }
+            fly(&mut all, &seat, long, false, &mut Rng(own));
+        }
+        for &(seat, long, own) in &self.beetles {
+            let mut seat = seat;
+            if time > 0.0 {
+                seat.at += seat.turn * Vec3::Z * 0.010 * noise(vec2(own, time * 0.6));
+                seat.turn *= Quat::from_rotation_y(0.5 * noise(vec2(time * 0.5, own)));
+            }
+            beetle(&mut all, &seat, long);
+        }
+        for &(mid, own) in &self.air {
+            let way = |t: f32| {
+                let n = |o: f32, k: f32| noise(vec2(own * 3.7 + o, t * k)) + 0.35 * noise(vec2(own * 1.9 - o, t * 3.1 * k + 9.0));
+                mid + vec3(1.1 * n(1.0, 0.75), 0.55 * n(4.0, 0.9), 1.3 * n(8.0, 0.7))
+            };
+            let (at, next) = (way(time), way(time + 0.03));
+            let v = (next - at) / 0.03;
+            let turn = Quat::from_rotation_arc(Vec3::Z, v.with_y(0.35 * v.y).normalize_or(Vec3::Z));
+            fly(&mut all, &Seat { at, turn }, 0.0125, true, &mut Rng(own.to_bits() as u64 * 31 + (time * 96.0) as u64 * 977 + 5));
+        }
+        all
+    }
+
+    /// And so many in the air over `mid`.
+    pub fn swarm(&mut self, mid: Vec3, many: usize, rng: &mut Rng) {
+        self.air.extend((0..many).map(|_| (mid + vec3(rng.next() - 0.5, 0.30 + 0.5 * rng.next(), rng.next() - 0.5) * vec3(1.2, 0.8, 1.9), rng.next() * 400.0)));
+    }
+}
+
 /// Lays them on what is there. `wet` says for a triangle how good a place it is
 /// for maggots, 0 to 1, and how good for flies.
-pub fn lay(all: &mut Vec<Tri>, eye: Vec3, wet: impl Fn(&Tri) -> [f32; 2], rng: &mut Rng) {
-    let mut new = Vec::new();
+pub fn lay(all: &mut Vec<Tri>, wet: impl Fn(&Tri) -> [f32; 2], rng: &mut Rng) -> Colony {
+    let (mut new, mut own) = (Vec::new(), Colony::default());
     let (mut grubs, mut flies, mut eggs, mut beetles) = (0, 0, 0, 0);
     let seen = all.len();
     for i in 0..seen {
@@ -143,12 +220,12 @@ pub fn lay(all: &mut Vec<Tri>, eye: Vec3, wet: impl Fn(&Tri) -> [f32; 2], rng: &
             let at = spot(rng);
             let lean = (n + vec3(rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5) * 0.9).normalize_or(n);
             let long = 0.0085 + 0.0075 * rng.next();
-            grub(&mut new, &Seat::new(at + n * 0.004 * rng.next() * good, lean, rng.next() * TAU), long, rng.next() * 900.0, eye.distance(at) < 1.6);
+            own.grubs.push((Seat::new(at + n * 0.004 * rng.next() * good, lean, rng.next() * TAU), long, rng.next() * 900.0));
             grubs += 1;
         }
         for _ in 0..some(area * 110.0 * fine, rng) {
             let at = spot(rng);
-            fly(&mut new, &Seat::new(at, n, rng.next() * TAU), 0.0105 + 0.0030 * rng.next(), false, rng);
+            own.flies.push((Seat::new(at, n, rng.next() * TAU), 0.0105 + 0.0030 * rng.next(), (rng.next() * 1.0e6) as u64 + 1));
             flies += 1;
         }
         // Clutches are laid at the edge of what is wet.
@@ -165,22 +242,13 @@ pub fn lay(all: &mut Vec<Tri>, eye: Vec3, wet: impl Fn(&Tri) -> [f32; 2], rng: &
         }
         for _ in 0..some(area * 9.0 * good, rng) {
             let at = spot(rng);
-            beetle(&mut new, &Seat::new(at + n * 0.003, n, rng.next() * TAU), 0.016 + 0.008 * rng.next());
+            own.beetles.push((Seat::new(at + n * 0.003, n, rng.next() * TAU), 0.016 + 0.008 * rng.next(), rng.next() * 90.0));
             beetles += 1;
         }
     }
     println!("{grubs} maggots, {flies} flies, {eggs} clutches of eggs, {beetles} beetles");
     all.append(&mut new);
-}
-
-/// Some in the air over `mid`.
-pub fn swarm(all: &mut Vec<Tri>, mid: Vec3, many: usize, rng: &mut Rng) {
-    for _ in 0..many {
-        let d = vec3(rng.next() - 0.5, 0.0, rng.next() - 0.5) * vec3(1.5, 0.0, 2.6);
-        let at = mid + d + Vec3::Y * (0.05 + 0.75 * rng.next().powi(2));
-        let up = vec3(rng.next() - 0.5, 1.6, rng.next() - 0.5);
-        fly(all, &Seat::new(at, up, rng.next() * TAU), 0.012, true, rng);
-    }
+    own
 }
 
 pub fn matter(kind: u16, c: &Corner) -> Option<Matter> {

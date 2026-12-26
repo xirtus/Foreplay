@@ -339,6 +339,11 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
     tuck(&mut inside.flesh, body, 0.0016);
     tuck(&mut inside.organs, body, 0.010);
     follow(&mut inside.organs, body);
+    let (hearts, others): (Vec<_>, Vec<_>) = std::mem::take(&mut inside.organs).into_iter().partition(|p| p.what == Tissue::Heart);
+    inside.organs = others;
+    for p in hearts.iter().flat_map(|h| &h.points).map(|p| p.pos).fold(None, |a: Option<(Vec3, Vec3)>, p| a.map_or(Some((p, p)), |(l, h)| Some((l.min(p), h.max(p))))).iter() {
+        println!("its heart lies from {:?} to {:?} at rest, loin at {:?}", p.0, p.1, inside.rest[bone::LOIN]);
+    }
     said("coat");
     let mut world = Vec::new();
     crate::stride::strip(&mut world, start.z - 6.0, end.z + 6.0, &mut rng);
@@ -427,6 +432,25 @@ pub fn go(what: &str, size: (usize, usize), rays: usize) {
             layer(&inside.organs, Tissue::CutMuscle, slab(3)),
             layer(&inside.flesh, Tissue::CutMuscle, bare),
         ];
+        scene.rings.clear();
+        if let Some([x, y, z, r @ ..]) = n.get(17..25) {
+            // A round lens: each layer has a smaller hole in it than the one above.
+            let at = base + vec3(*x, *y, *z);
+            let hole = |k: usize| if r[k] > 0.0 { Gone::Ball { at, r: r[k] } } else { Gone::Nothing };
+            let within = |k: usize| Gone::Ball { at, r: r[k].max(1e-4) };
+            scene.peels[0].gone = hole(0);
+            scene.peels[1].gone = hole(1);
+            (scene.peels[2].gone, scene.peels[2].only) = (hole(3), within(1));
+            let deep = if r[4] > 0.0 { Gone::Ball { at: at + vec3(-0.15, 0.0, 0.035), r: r[4] } } else { Gone::Nothing };
+            (scene.peels[3].gone, scene.peels[3].only) = (deep, within(1));
+            (scene.peels[4].gone, scene.peels[4].only) = (hole(2), within(1));
+            let glow = vec3(1.0, 0.93, 0.80) * number("LINE", 0.9);
+            scene.rings = r[..3].iter().filter(|r| **r > 0.0).map(|r| (at, *r, glow)).collect();
+        }
+        // The heart is seen through the hole in the lung.
+        let mut heart = layer(&hearts, Tissue::CutMuscle, slab(3));
+        heart.only = scene.peels[3].only;
+        scene.peels.push(heart);
         let far_off = Corner { p: Vec3::Y * -50.0, n: Vec3::Y, colour: Vec3::ZERO, uv: Vec2::ZERO };
         scene.change(vec![eyes, vec![Tri { c: [far_off; 3], kind: beast::EARTH }]]);
         let face = pose.joints[bone::HEAD].1.z + 0.2;
