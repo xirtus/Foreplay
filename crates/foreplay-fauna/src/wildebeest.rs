@@ -55,7 +55,7 @@ const TRUNK: &[Row] = &[
     (Mid(LOIN), [0.000, 1.190, 0.190], [0.000, 1.118, -0.290], 0.088, 0.065, 1.14, 0.060),
     (Mid(PELVIS), [0.000, 1.118, -0.290], [0.000, 1.075, -0.520], 0.066, 0.050, 1.32, 0.048),
     // Hip bones and pins.
-    (Side(PELVIS), [0.105, 1.108, -0.310], [0.138, 1.080, -0.340], 0.046, 0.040, 1.0, 0.08),
+    (Side(PELVIS), [0.100, 1.104, -0.310], [0.130, 1.076, -0.340], 0.040, 0.034, 1.0, 0.10),
     (Side(PELVIS), [0.066, 1.030, -0.550], [0.068, 1.000, -0.572], 0.042, 0.036, 1.0, 0.06),
     // The breast between the shoulders.
     (Mid(CHEST), [0.000, 0.860, 0.560], [0.000, 0.730, 0.420], 0.135, 0.100, 0.79, 0.050),
@@ -164,6 +164,9 @@ fn hair(seed: u64, skull: &Skull) -> Vec<Lock> {
         // Short and upright on the withers, long and falling over on the neck.
         let u = t / (ridge.len() - 1) as f32;
         let long = 0.150 + 0.300 * (1.0 - (2.0 * u - 0.9).powi(2)).max(0.0);
+        // Not down onto the shoulders: they move under it, and would swallow
+        // the middle of a lock and show its tip.
+        let long = long.min(0.20 + 0.90 * (at(1) - 0.45).max(0.0));
         let bone = match at(1) {
             z if z > 0.77 => NAPE,
             z if z > 0.60 => NECK,
