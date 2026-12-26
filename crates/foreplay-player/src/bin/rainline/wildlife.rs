@@ -640,6 +640,9 @@ struct Catch {
     down: f32,
     /// How often it has pulled at one that stays on its feet.
     pulls: f32,
+    /// The other one will go down: it bolts and whirls with the cat on it, and then
+    /// its feet give way.
+    goes: bool,
 }
 
 struct Beast {
@@ -1494,7 +1497,7 @@ impl Wildlife {
         let hard = share * h.goes().distance(d.goes());
         let by = h.walker.at;
         let d = &mut self.herd[i];
-        d.walker.grabbed(by, hard);
+        let goes = d.walker.grabbed(by, hard);
         (d.doing, d.since) = (Doing::Held, 0.0);
         d.way.clear();
         d.face = None;
@@ -1509,6 +1512,7 @@ impl Wildlife {
             since: 0.0,
             down: 0.0,
             pulls: 0.0,
+            goes,
         });
     }
 
@@ -1547,16 +1551,24 @@ impl Wildlife {
             // The heavier the cat beside the other one, the sooner it is down.
             let m = [k, i].map(|n| self.herd[n].plan.mass);
             let share = m[0] / (m[0] + m[1]);
-            // Out of the creek first, if that does not take too long.
-            let wet = catch.since < 9.0 && !self.ground.dry(self.herd[i].at());
+            // Out of the creek first, if that does not take too long, and away from the
+            // bank: it runs on for a second before it falls.
+            let d = &self.herd[i];
+            let there = d.at() + d.goes();
+            let wet = catch.since < 9.0 && !(self.ground.dry(d.at()) && self.ground.dry(there));
             let (by, d) = (self.herd[k].walker.at, &mut self.herd[i]);
-            if d.walker.upper().is_some() {
+            if d.walker.fallen() > 0.6 {
+                // Now the cat changes to the throat, and the kicking starts to run out.
                 catch.down += dt;
-            } else if catch.since > PULLS * (1.0 - share) * (catch.pulls + 1.0) && !wet {
+            } else if !catch.goes
+                && d.walker.upper().is_none()
+                && catch.since > PULLS * (1.0 - share) * (catch.pulls + 1.0)
+                && !wet
+            {
                 // It hangs on and pulls until the other one's legs give.
                 catch.pulls += 1.0;
                 let hard = (0.5 * share + 0.10 * catch.pulls) * (9.81 * d.plan.hip).sqrt();
-                d.walker.grabbed(by, hard);
+                catch.goes = d.walker.grabbed(by, hard);
             }
             self.herd[k].catch = Some(catch);
             let held = catch.kill.at(catch.down);
@@ -2125,12 +2137,14 @@ impl Wildlife {
             want = Intent::STAND;
             want.alarm = 1.0;
             if d.walker.upper().is_none() {
-                let to = |a: f32| at + Vec2::from_angle(a).rotate(ahead) * 2.0;
-                // Not into the water, but out of it on the shortest way.
+                let to = |a: f32, far| at + Vec2::from_angle(a).rotate(ahead) * far;
+                // Not into the water, but out of it on the shortest way. It bolts, so it
+                // has to see that early and turn hard.
                 let turns = [0.0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4, PI];
-                let way = turns.into_iter().find(|&a| ground.dry(to(a)));
+                let free = |far: f32| turns.into_iter().find(|&a| ground.dry(to(a, far)));
+                let way = [4.0, 2.0].into_iter().find_map(free);
                 // On the ground the angle runs the other way round than `yaw`.
-                want.turn = turn(0.0, -way.unwrap_or(0.0), 1.2);
+                want.turn = turn(0.0, -way.unwrap_or(0.0), 4.0);
                 want.speed = 0.9 * d.size * want.turn.cos().max(0.3);
             }
         } else if let Some(p) = seen
