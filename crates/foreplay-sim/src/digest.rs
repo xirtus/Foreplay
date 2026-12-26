@@ -2,7 +2,7 @@
 //!
 //! Entities are strictly sorted by [`StableSimId`] so digests are invariant to `bevy_ecs::Entity` slot allocation.
 
-use bevy_ecs::prelude::{Entity, World};
+use bevy_ecs::prelude::World;
 use foreplay_abilities::ModifierOp;
 use foreplay_rpg::building_survival::{
     BuildGridGraph, BuildMaterial, BuildPiece, BuildPieceKind, CardinalDir, EdgeAxis, SnapSlot,
@@ -228,20 +228,41 @@ pub fn compute_world_digest(world: &mut World) -> u64 {
         }
     }
 
-    // Collect and sort all entities by StableSimId.
-    let mut entities: Vec<(StableSimId, Entity)> = {
-        let mut q = world.query::<(Entity, &StableSimId)>();
-        q.iter(world).map(|(e, &id)| (id, e)).collect()
-    };
-    entities.sort_by_key(|(id, _)| *id);
+    // Gather entity + all component references in a single archetypal query tuple,
+    // sorted strictly by StableSimId (never raw Entity index).
+    #[allow(clippy::type_complexity)]
+    let mut q = world.query::<(
+        &StableSimId,
+        Option<&SimInventory>,
+        Option<&CraftingQueue>,
+        Option<&StatModifierStack>,
+        Option<&EffectiveStats>,
+        Option<&SurvivalMeters>,
+        Option<&ActiveStateEffects>,
+        Option<&PlacedStructure>,
+        Option<&CausalVitalsExposure>,
+    )>();
+    let mut entities: Vec<_> = q.iter(world).collect();
+    entities.sort_by_key(|(id, ..)| **id);
 
     h.write_u8(0x04);
     h.write_u32(entities.len() as u32);
 
-    for (stable_id, entity) in entities {
+    for (
+        &stable_id,
+        inv_opt,
+        queue_opt,
+        stack_opt,
+        eff_opt,
+        meters_opt,
+        effects_opt,
+        placed_opt,
+        exp_opt,
+    ) in entities
+    {
         h.write_u64(stable_id.0);
 
-        if let Some(inv) = world.get::<SimInventory>(entity) {
+        if let Some(inv) = inv_opt {
             h.write_u8(0x10);
             h.write_u32(inv.max_slots as u32);
             h.write_f64(inv.max_weight);
@@ -257,7 +278,7 @@ pub fn compute_world_digest(world: &mut World) -> u64 {
             }
         }
 
-        if let Some(queue) = world.get::<CraftingQueue>(entity) {
+        if let Some(queue) = queue_opt {
             h.write_u8(0x20);
             h.write_bool(queue.is_bench);
             h.write_u32(queue.station_id.map_or(u32::MAX, |s| s.0));
@@ -274,7 +295,7 @@ pub fn compute_world_digest(world: &mut World) -> u64 {
             }
         }
 
-        if let Some(stack) = world.get::<StatModifierStack>(entity) {
+        if let Some(stack) = stack_opt {
             h.write_u8(0x30);
             h.write_u32(stack.base_values.len() as u32);
             for &(stat, val) in &stack.base_values {
@@ -294,7 +315,7 @@ pub fn compute_world_digest(world: &mut World) -> u64 {
             }
         }
 
-        if let Some(eff) = world.get::<EffectiveStats>(entity) {
+        if let Some(eff) = eff_opt {
             h.write_u8(0x31);
             h.write_u32(eff.values.len() as u32);
             for &(stat, val) in &eff.values {
@@ -303,7 +324,7 @@ pub fn compute_world_digest(world: &mut World) -> u64 {
             }
         }
 
-        if let Some(meters) = world.get::<SurvivalMeters>(entity) {
+        if let Some(meters) = meters_opt {
             h.write_u8(0x40);
             h.write_u64(meters.disabled_mask);
             h.write_u32(meters.meters.len() as u32);
@@ -315,7 +336,7 @@ pub fn compute_world_digest(world: &mut World) -> u64 {
             }
         }
 
-        if let Some(effects) = world.get::<ActiveStateEffects>(entity) {
+        if let Some(effects) = effects_opt {
             h.write_u8(0x41);
             h.write_u32(effects.active.len() as u32);
             for e in &effects.active {
@@ -325,7 +346,7 @@ pub fn compute_world_digest(world: &mut World) -> u64 {
             }
         }
 
-        if let Some(placed) = world.get::<PlacedStructure>(entity) {
+        if let Some(placed) = placed_opt {
             h.write_u8(0x50);
             h.write_u64(placed.piece_id);
             h.write_u32(placed.blueprint.0);
@@ -335,7 +356,7 @@ pub fn compute_world_digest(world: &mut World) -> u64 {
             hash_facing(&mut h, placed.facing);
         }
 
-        if let Some(exp) = world.get::<CausalVitalsExposure>(entity) {
+        if let Some(exp) = exp_opt {
             h.write_u8(0x51);
             h.write_f32(exp.last_cell_temp_c);
             h.write_f32(exp.last_effective_temp_c);
@@ -404,24 +425,43 @@ impl SimSnapshot {
             .map(|g| g.pieces().cloned().collect())
             .unwrap_or_default();
 
-        let mut pairs: Vec<(StableSimId, Entity)> = {
-            let mut q = world.query::<(Entity, &StableSimId)>();
-            q.iter(world).map(|(e, &id)| (id, e)).collect()
-        };
-        pairs.sort_by_key(|(id, _)| *id);
+        #[allow(clippy::type_complexity)]
+        let mut q = world.query::<(
+            &StableSimId,
+            Option<&SimInventory>,
+            Option<&CraftingQueue>,
+            Option<&StatModifierStack>,
+            Option<&EffectiveStats>,
+            Option<&SurvivalMeters>,
+            Option<&ActiveStateEffects>,
+            Option<&PlacedStructure>,
+        )>();
+        let mut rows: Vec<_> = q.iter(world).collect();
+        rows.sort_by_key(|(id, ..)| **id);
 
-        let entities = pairs
+        let entities = rows
             .into_iter()
-            .map(|(stable_id, entity)| SimEntitySnapshot {
-                stable_id,
-                inventory: world.get::<SimInventory>(entity).cloned(),
-                crafting_queue: world.get::<CraftingQueue>(entity).cloned(),
-                stat_modifiers: world.get::<StatModifierStack>(entity).cloned(),
-                effective_stats: world.get::<EffectiveStats>(entity).cloned(),
-                survival_meters: world.get::<SurvivalMeters>(entity).cloned(),
-                active_effects: world.get::<ActiveStateEffects>(entity).cloned(),
-                placed_structure: world.get::<PlacedStructure>(entity).copied(),
-            })
+            .map(
+                |(
+                    &stable_id,
+                    inventory,
+                    crafting_queue,
+                    stat_modifiers,
+                    effective_stats,
+                    survival_meters,
+                    active_effects,
+                    placed_structure,
+                )| SimEntitySnapshot {
+                    stable_id,
+                    inventory: inventory.cloned(),
+                    crafting_queue: crafting_queue.cloned(),
+                    stat_modifiers: stat_modifiers.cloned(),
+                    effective_stats: effective_stats.cloned(),
+                    survival_meters: survival_meters.cloned(),
+                    active_effects: active_effects.cloned(),
+                    placed_structure: placed_structure.copied(),
+                },
+            )
             .collect();
 
         Self {

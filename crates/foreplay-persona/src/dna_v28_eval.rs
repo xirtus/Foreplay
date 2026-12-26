@@ -206,6 +206,144 @@ struct AnimatedMapPlan {
     intervals_remaining: Vec<u16>,
 }
 
+/// Reusable scratch and output buffers for zero-allocation repeated
+/// evaluations via [`DnaV28Evaluator::evaluate_lod_into`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DnaV28EvalScratch {
+    pub lod: u16,
+    pub controls: Vec<f32>,
+    pub rbf_input: Vec<f32>,
+    pub rbf_output_weights: Vec<f32>,
+    pub rbf_intermediate: Vec<f32>,
+    pub rbf_values: Vec<f32>,
+    pub psd_values: Vec<f32>,
+    pub joint_outputs: Vec<f32>,
+    pub has_joint_outputs: bool,
+    pub blend_shape_outputs: Vec<f32>,
+    pub has_blend_shape_outputs: bool,
+    pub animated_map_outputs: Vec<f32>,
+    pub has_animated_map_outputs: bool,
+    pub limitations: Vec<&'static str>,
+}
+
+impl DnaV28EvalScratch {
+    /// Creates an empty scratch buffer that grows lazily on first use and
+    /// reuses all internal allocations on subsequent evaluations.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Preallocates all internal scratch and output buffers for `evaluator`
+    /// so even the first [`DnaV28Evaluator::evaluate_lod_into`] call performs
+    /// zero steady-state heap allocations.
+    #[must_use]
+    pub fn for_evaluator(evaluator: &DnaV28Evaluator<'_>) -> Self {
+        let max_rbf_input = evaluator
+            .rbf_solvers
+            .iter()
+            .map(|s| s.raw_control_indices.len())
+            .max()
+            .unwrap_or(0);
+        let max_rbf_poses = evaluator
+            .rbf_solvers
+            .iter()
+            .map(|s| s.pose_indices.len())
+            .max()
+            .unwrap_or(0);
+        let max_rbf_interp = evaluator
+            .rbf_solvers
+            .iter()
+            .filter(|s| s.solver_type == 1)
+            .map(|s| s.pose_indices.len())
+            .max()
+            .unwrap_or(0);
+        Self {
+            lod: 0,
+            controls: Vec::with_capacity(evaluator.control_count),
+            rbf_input: Vec::with_capacity(max_rbf_input),
+            rbf_output_weights: Vec::with_capacity(max_rbf_poses),
+            rbf_intermediate: Vec::with_capacity(max_rbf_interp),
+            rbf_values: Vec::with_capacity(evaluator.rbf_control_count),
+            psd_values: Vec::with_capacity(evaluator.psd_control_count),
+            joint_outputs: Vec::with_capacity(if evaluator.joint_supported {
+                evaluator.joint_output_count
+            } else {
+                0
+            }),
+            has_joint_outputs: false,
+            blend_shape_outputs: Vec::with_capacity(if evaluator.blend_shape_supported {
+                evaluator.document.definition.blend_shape_channel_names.len()
+            } else {
+                0
+            }),
+            has_blend_shape_outputs: false,
+            animated_map_outputs: Vec::with_capacity(evaluator.animated_map_output_count),
+            has_animated_map_outputs: false,
+            limitations: Vec::new(),
+        }
+    }
+
+    /// Evaluated joint deltas from the last [`DnaV28Evaluator::evaluate_lod_into`].
+    #[must_use]
+    pub fn joint_outputs(&self) -> Option<&[f32]> {
+        self.has_joint_outputs
+            .then_some(self.joint_outputs.as_slice())
+    }
+
+    /// Evaluated blend-shape weights from the last [`DnaV28Evaluator::evaluate_lod_into`].
+    #[must_use]
+    pub fn blend_shape_outputs(&self) -> Option<&[f32]> {
+        self.has_blend_shape_outputs
+            .then_some(self.blend_shape_outputs.as_slice())
+    }
+
+    /// Evaluated animated-map outputs from the last [`DnaV28Evaluator::evaluate_lod_into`].
+    #[must_use]
+    pub fn animated_map_outputs(&self) -> Option<&[f32]> {
+        self.has_animated_map_outputs
+            .then_some(self.animated_map_outputs.as_slice())
+    }
+
+    /// Moves evaluated output buffers into an owned [`DnaV28Evaluation`] without copying.
+    #[must_use]
+    pub fn into_evaluation(self) -> DnaV28Evaluation {
+        DnaV28Evaluation {
+            lod: self.lod,
+            rbf_values: self.rbf_values,
+            psd_values: self.psd_values,
+            joint_outputs: self.has_joint_outputs.then_some(self.joint_outputs),
+            blend_shape_outputs: self
+                .has_blend_shape_outputs
+                .then_some(self.blend_shape_outputs),
+            animated_map_outputs: self
+                .has_animated_map_outputs
+                .then_some(self.animated_map_outputs),
+            limitations: self.limitations,
+        }
+    }
+}
+
+#[inline]
+fn ensure_zeroed(dst: &mut Vec<f32>, len: usize) {
+    if dst.len() != len {
+        dst.clear();
+        dst.resize(len, 0.0);
+    } else {
+        dst.fill(0.0);
+    }
+}
+
+#[inline]
+fn copy_slice_into(dst: &mut Vec<f32>, src: &[f32]) {
+    if dst.len() != src.len() {
+        dst.clear();
+        dst.extend_from_slice(src);
+    } else {
+        dst.copy_from_slice(src);
+    }
+}
+
 /// Result of evaluating one LOD.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DnaV28Evaluation {
@@ -454,11 +592,12 @@ impl<'a> DnaV28Evaluator<'a> {
         lod: u16,
     ) -> Result<Vec<f32>, DnaV28EvalError> {
         let lod_index = self.check_inputs(raw_controls, lod)?;
-        let mut controls = vec![0.0_f32; self.control_count];
-        controls[..self.raw_control_count].copy_from_slice(raw_controls);
-        self.compute_rbf_into(&mut controls, lod_index)?;
+        let mut scratch = DnaV28EvalScratch::new();
+        ensure_zeroed(&mut scratch.controls, self.control_count);
+        scratch.controls[..self.raw_control_count].copy_from_slice(raw_controls);
+        self.compute_rbf_into(&mut scratch, lod_index)?;
         let rbf_start = self.rbf_start();
-        Ok(controls[rbf_start..rbf_start + self.rbf_control_count].to_vec())
+        Ok(scratch.controls[rbf_start..rbf_start + self.rbf_control_count].to_vec())
     }
 
     fn rbf_start(&self) -> usize {
@@ -487,7 +626,7 @@ impl<'a> DnaV28Evaluator<'a> {
 
     fn compute_rbf_into(
         &self,
-        controls: &mut [f32],
+        scratch: &mut DnaV28EvalScratch,
         lod_index: usize,
     ) -> Result<(), DnaV28EvalError> {
         let Some(solver_indices) = self.rbf_solver_indices.get(lod_index) else {
@@ -505,18 +644,28 @@ impl<'a> DnaV28Evaluator<'a> {
                 continue;
             };
             for &output_index in &solver.output_control_indices {
-                if let Some(slot) = controls.get_mut(usize::from(output_index)) {
+                if let Some(slot) = scratch.controls.get_mut(usize::from(output_index)) {
                     *slot = 0.0;
                 }
             }
 
-            let mut input: Vec<f32> = solver
-                .raw_control_indices
-                .iter()
-                .map(|&index| controls.get(usize::from(index)).copied().unwrap_or(0.0))
-                .collect();
-            let mut output_weights = vec![0.0_f32; solver.pose_indices.len()];
-            solve_rbf_solver(solver, &mut input, &mut output_weights);
+            scratch.rbf_input.clear();
+            scratch.rbf_input.extend(
+                solver.raw_control_indices.iter().map(|&index| {
+                    scratch
+                        .controls
+                        .get(usize::from(index))
+                        .copied()
+                        .unwrap_or(0.0)
+                }),
+            );
+            ensure_zeroed(&mut scratch.rbf_output_weights, solver.pose_indices.len());
+            solve_rbf_solver(
+                solver,
+                &mut scratch.rbf_input,
+                &mut scratch.rbf_output_weights,
+                &mut scratch.rbf_intermediate,
+            );
 
             for (slot, &pose_index) in solver.pose_indices.iter().enumerate() {
                 let Some(ext) = pose_ext.get(usize::from(pose_index)) else {
@@ -524,18 +673,94 @@ impl<'a> DnaV28Evaluator<'a> {
                 };
                 let mut input_weight = 1.0_f32;
                 for &index in &ext.input_control_indices {
-                    input_weight *= controls.get(usize::from(index)).copied().unwrap_or(0.0);
+                    input_weight *= scratch
+                        .controls
+                        .get(usize::from(index))
+                        .copied()
+                        .unwrap_or(0.0);
                 }
-                let output_weight = output_weights[slot];
+                let output_weight = scratch.rbf_output_weights[slot];
                 for ci in 0..ext.output_control_indices.len() {
                     let output_index = usize::from(ext.output_control_indices[ci]);
                     let weight = ext.output_control_weights.get(ci).copied().unwrap_or(0.0);
-                    if let Some(slot) = controls.get_mut(output_index) {
+                    if let Some(slot) = scratch.controls.get_mut(output_index) {
                         *slot += weight * output_weight * input_weight;
                     }
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Evaluates every implemented stage for one LOD into reusable `scratch`
+    /// buffers, performing zero steady-state heap allocations once warmed or
+    /// created with [`DnaV28EvalScratch::for_evaluator`].
+    pub fn evaluate_lod_into(
+        &self,
+        raw_controls: &[f32],
+        lod: u16,
+        scratch: &mut DnaV28EvalScratch,
+    ) -> Result<(), DnaV28EvalError> {
+        let lod_index = self.check_inputs(raw_controls, lod)?;
+        scratch.lod = lod;
+        scratch.has_joint_outputs = false;
+        scratch.has_blend_shape_outputs = false;
+        scratch.has_animated_map_outputs = false;
+        ensure_zeroed(&mut scratch.controls, self.control_count);
+        scratch.controls[..self.raw_control_count].copy_from_slice(raw_controls);
+        self.compute_rbf_into(scratch, lod_index)?;
+        self.compute_psd_into(&mut scratch.controls, lod_index);
+
+        let rbf_start = self.rbf_start();
+        copy_slice_into(
+            &mut scratch.rbf_values,
+            &scratch.controls[rbf_start..rbf_start + self.rbf_control_count],
+        );
+        copy_slice_into(
+            &mut scratch.psd_values,
+            &scratch.controls[self.raw_control_count..self.raw_control_count + self.psd_control_count],
+        );
+
+        scratch.limitations.clear();
+        if self.rbf_solvers.is_empty() && self.rbf_control_count != 0 {
+            scratch
+                .limitations
+                .push("RBF layers are absent; RBF controls stay zero");
+        }
+        if self.ml_control_count != 0 {
+            scratch.limitations.push("ML layers are not evaluated");
+        }
+
+        if self.joint_supported {
+            self.evaluate_joints_into(&scratch.controls, lod_index, &mut scratch.joint_outputs)?;
+            scratch.has_joint_outputs = true;
+        } else {
+            scratch.joint_outputs.clear();
+            scratch.has_joint_outputs = false;
+            scratch.limitations.push(
+                "joint evaluation requires a decoded jbmd layer and a supported Euler rotation sequence",
+            );
+        }
+        if !self.blend_shape_supported {
+            scratch
+                .limitations
+                .push("blend-shape channel arrays do not fit this document");
+            scratch.blend_shape_outputs.clear();
+            scratch.has_blend_shape_outputs = false;
+        } else {
+            self.evaluate_blend_shapes_into(
+                &scratch.controls,
+                lod_index,
+                &mut scratch.blend_shape_outputs,
+            );
+            scratch.has_blend_shape_outputs = true;
+        }
+        self.compute_animated_maps_into(
+            &scratch.controls,
+            lod_index,
+            &mut scratch.animated_map_outputs,
+        );
+        scratch.has_animated_map_outputs = true;
         Ok(())
     }
 
@@ -552,53 +777,9 @@ impl<'a> DnaV28Evaluator<'a> {
         raw_controls: &[f32],
         lod: u16,
     ) -> Result<DnaV28Evaluation, DnaV28EvalError> {
-        let lod_index = self.check_inputs(raw_controls, lod)?;
-        let mut controls = vec![0.0_f32; self.control_count];
-        controls[..self.raw_control_count].copy_from_slice(raw_controls);
-        self.compute_rbf_into(&mut controls, lod_index)?;
-        self.compute_psd_into(&mut controls, lod_index);
-
-        let rbf_start = self.rbf_start();
-        let rbf_values = controls[rbf_start..rbf_start + self.rbf_control_count].to_vec();
-        let psd_values = controls
-            [self.raw_control_count..self.raw_control_count + self.psd_control_count]
-            .to_vec();
-
-        let mut limitations = Vec::new();
-        if self.rbf_solvers.is_empty() && self.rbf_control_count != 0 {
-            limitations.push("RBF layers are absent; RBF controls stay zero");
-        }
-        if self.ml_control_count != 0 {
-            limitations.push("ML layers are not evaluated");
-        }
-
-        let joint_outputs = if self.joint_supported {
-            Some(self.evaluate_joints(&controls, lod_index)?)
-        } else {
-            limitations
-                .push("joint evaluation requires a decoded jbmd layer and a supported Euler rotation sequence");
-            None
-        };
-        if !self.blend_shape_supported {
-            limitations.push("blend-shape channel arrays do not fit this document");
-        }
-
-        let blend_shape_outputs = if self.blend_shape_supported {
-            Some(self.evaluate_blend_shapes(&controls, lod_index))
-        } else {
-            None
-        };
-        let animated_map_outputs = Some(self.compute_animated_maps(&controls, lod_index));
-
-        Ok(DnaV28Evaluation {
-            lod,
-            rbf_values,
-            psd_values,
-            joint_outputs,
-            blend_shape_outputs,
-            animated_map_outputs,
-            limitations,
-        })
+        let mut scratch = DnaV28EvalScratch::new();
+        self.evaluate_lod_into(raw_controls, lod, &mut scratch)?;
+        Ok(scratch.into_evaluation())
     }
 
     fn check_inputs(&self, raw_controls: &[f32], lod: u16) -> Result<usize, DnaV28EvalError> {
@@ -619,9 +800,9 @@ impl<'a> DnaV28Evaluator<'a> {
         Ok(lod_index)
     }
 
-    fn compute_animated_maps(&self, controls: &[f32], lod_index: usize) -> Vec<f32> {
+    fn compute_animated_maps_into(&self, controls: &[f32], lod_index: usize, outputs: &mut Vec<f32>) {
         let plan = &self.animated_map_plan;
-        let mut outputs = vec![0.0_f32; self.animated_map_output_count];
+        ensure_zeroed(outputs, self.animated_map_output_count);
         let row_count = plan.input_indices.len();
         let requested = plan
             .lods
@@ -649,20 +830,20 @@ impl<'a> DnaV28Evaluator<'a> {
             }
             row += 1;
         }
-        for output in &mut outputs {
+        for output in outputs.iter_mut() {
             *output = output.clamp(0.0, 1.0);
         }
-        outputs
     }
 
     /// Computes BPCM joint output deltas from the fully populated control
-    /// buffer (raw + PSD + ML + RBF).
-    fn evaluate_joints(
+    /// buffer (raw + PSD + ML + RBF) into `outputs`.
+    fn evaluate_joints_into(
         &self,
         controls: &[f32],
         lod_index: usize,
-    ) -> Result<Vec<f32>, DnaV28EvalError> {
-        let mut outputs = vec![0.0_f32; self.joint_output_count];
+        outputs: &mut Vec<f32>,
+    ) -> Result<(), DnaV28EvalError> {
+        ensure_zeroed(outputs, self.joint_output_count);
         for group in &self.joint_groups {
             let input_count = group.input_counts[lod_index];
             let output_count = group.output_counts[lod_index];
@@ -670,14 +851,23 @@ impl<'a> DnaV28Evaluator<'a> {
                 continue;
             }
             let column_count = group.input_indices.len();
-            for row in 0..output_count.min(group.output_indices.len()) {
+            let active_cols = input_count.min(column_count);
+            let active_rows = output_count.min(group.output_indices.len());
+            let input_indices = &group.input_indices[..active_cols];
+            for row in 0..active_rows {
                 let mut sum = 0.0_f32;
                 let base = row * column_count;
-                for column in 0..input_count.min(column_count) {
-                    let value = group.values.get(base + column).copied().unwrap_or(0.0);
-                    let control = group.input_indices[column];
-                    let input = controls.get(usize::from(control)).copied().unwrap_or(0.0);
-                    sum += value * input;
+                if let Some(row_vals) = group.values.get(base..base + active_cols) {
+                    for (&value, &control) in row_vals.iter().zip(input_indices.iter()) {
+                        let input = controls.get(usize::from(control)).copied().unwrap_or(0.0);
+                        sum += value * input;
+                    }
+                } else {
+                    for (column, &control) in input_indices.iter().enumerate() {
+                        let value = group.values.get(base + column).copied().unwrap_or(0.0);
+                        let input = controls.get(usize::from(control)).copied().unwrap_or(0.0);
+                        sum += value * input;
+                    }
                 }
                 let output_index = usize::from(group.output_indices[row]);
                 if let Some(slot) = outputs.get_mut(output_index) {
@@ -776,7 +966,7 @@ impl<'a> DnaV28Evaluator<'a> {
                     let swing_output = quat_mul(inverse_twist, inverse_swing_fraction);
                     if let Some(&joint_index) = setup.swing_output_joint_indices.get(si) {
                         write_twist_output(
-                            &mut outputs,
+                            outputs,
                             joint_index,
                             swing_output,
                             self.joint_rotation_sign,
@@ -798,7 +988,7 @@ impl<'a> DnaV28Evaluator<'a> {
                 let twist_output = quat_slerp(inverse_twist, identity, weight);
                 if let Some(&joint_index) = setup.twist_output_joint_indices.get(ti) {
                     write_twist_output(
-                        &mut outputs,
+                        outputs,
                         joint_index,
                         twist_output,
                         self.joint_rotation_sign,
@@ -807,19 +997,28 @@ impl<'a> DnaV28Evaluator<'a> {
                 }
             }
         }
-        Ok(outputs)
+        Ok(())
     }
 
     /// Upstream `BlendShapesImpl::calculate`: zero the output, then for this
     /// LOD copy the first `lods[lod]` control inputs into their output slots.
-    /// The MC Tina references carry zero channel names, so this returns an
+    /// The MC Tina references carry zero channel names, so this writes an
     /// empty vector rather than inventing channels.
-    fn evaluate_blend_shapes(&self, controls: &[f32], lod_index: usize) -> Vec<f32> {
+    fn evaluate_blend_shapes_into(
+        &self,
+        controls: &[f32],
+        lod_index: usize,
+        outputs: &mut Vec<f32>,
+    ) {
         let Some(behavior) = self.document.behavior.as_ref() else {
-            return Vec::new();
+            outputs.clear();
+            return;
         };
         let channels = &behavior.blend_shape_channels;
-        let mut outputs = vec![0.0_f32; self.document.definition.blend_shape_channel_names.len()];
+        ensure_zeroed(
+            outputs,
+            self.document.definition.blend_shape_channel_names.len(),
+        );
         let count = usize::from(channels.lods.get(lod_index).copied().unwrap_or(0))
             .min(channels.input_indices.len())
             .min(channels.output_indices.len());
@@ -832,7 +1031,6 @@ impl<'a> DnaV28Evaluator<'a> {
                 *slot = value;
             }
         }
-        outputs
     }
 }
 
@@ -1391,17 +1589,22 @@ fn build_rbf_solver_plan(
     })
 }
 
-fn solve_rbf_solver(solver: &RbfSolverPlan, input: &mut [f32], output: &mut [f32]) {
+fn solve_rbf_solver(
+    solver: &RbfSolverPlan,
+    input: &mut [f32],
+    output: &mut [f32],
+    intermediate: &mut Vec<f32>,
+) {
     let n = solver.pose_indices.len();
     convert_rbf_input(solver.distance_method, solver.twist_axis, input);
     if solver.solver_type == 1 {
-        let mut intermediate = vec![0.0_f32; n];
+        ensure_zeroed(intermediate, n);
         rbf_distance_weight(
             solver.distance_method,
             solver.weight_function,
             &solver.distance_targets,
             input,
-            &mut intermediate,
+            &mut intermediate[..n],
             solver.radius,
         );
         for i in 0..n {
@@ -2974,5 +3177,242 @@ mod tests {
         assert_eq!(lod2.blend_shape_outputs, Some(vec![-0.5, 0.0, 1.0]));
         let lod3 = evaluator.evaluate_lod(&raw, 3).unwrap();
         assert_eq!(lod3.blend_shape_outputs, Some(vec![0.0, 0.0, 0.0]));
+    }
+
+    fn max_abs_diff_slice(a: &[f32], b: &[f32]) -> f32 {
+        assert_eq!(a.len(), b.len());
+        a.iter()
+            .zip(b.iter())
+            .fold(0.0_f32, |m, (x, y)| m.max((x - y).abs()))
+    }
+
+    fn max_abs_diff_opt(a: Option<&[f32]>, b: Option<&[f32]>) -> f32 {
+        match (a, b) {
+            (Some(x), Some(y)) => max_abs_diff_slice(x, y),
+            (None, None) => 0.0,
+            _ => f32::INFINITY,
+        }
+    }
+
+    fn bench_percentiles_us(samples: &mut [f64]) -> (f64, f64, f64) {
+        samples.sort_by(f64::total_cmp);
+        let n = samples.len();
+        (samples[0], samples[n / 2], samples[(n * 99) / 100])
+    }
+
+    fn reference_compute_rbf_alloc(
+        evaluator: &DnaV28Evaluator<'_>,
+        controls: &mut [f32],
+        lod_index: usize,
+    ) {
+        let Some(solver_indices) = evaluator.rbf_solver_indices.get(lod_index) else {
+            return;
+        };
+        let pose_ext = evaluator
+            .document
+            .rbf
+            .as_ref()
+            .map(|rbf| rbf.pose_ext.as_slice())
+            .unwrap_or(&[]);
+        for &solver_index in solver_indices {
+            let Some(solver) = evaluator.rbf_solvers.get(usize::from(solver_index)) else {
+                continue;
+            };
+            for &output_index in &solver.output_control_indices {
+                if let Some(slot) = controls.get_mut(usize::from(output_index)) {
+                    *slot = 0.0;
+                }
+            }
+            let mut input: Vec<f32> = solver
+                .raw_control_indices
+                .iter()
+                .map(|&index| controls.get(usize::from(index)).copied().unwrap_or(0.0))
+                .collect();
+            let mut output_weights = vec![0.0_f32; solver.pose_indices.len()];
+            let mut intermediate = Vec::new();
+            solve_rbf_solver(solver, &mut input, &mut output_weights, &mut intermediate);
+            for (slot, &pose_index) in solver.pose_indices.iter().enumerate() {
+                let Some(ext) = pose_ext.get(usize::from(pose_index)) else {
+                    continue;
+                };
+                let mut input_weight = 1.0_f32;
+                for &index in &ext.input_control_indices {
+                    input_weight *= controls.get(usize::from(index)).copied().unwrap_or(0.0);
+                }
+                let output_weight = output_weights[slot];
+                for ci in 0..ext.output_control_indices.len() {
+                    let output_index = usize::from(ext.output_control_indices[ci]);
+                    let weight = ext.output_control_weights.get(ci).copied().unwrap_or(0.0);
+                    if let Some(slot) = controls.get_mut(output_index) {
+                        *slot += weight * output_weight * input_weight;
+                    }
+                }
+            }
+        }
+    }
+
+    fn reference_evaluate_lod_alloc(
+        evaluator: &DnaV28Evaluator<'_>,
+        raw_controls: &[f32],
+        lod: u16,
+    ) -> DnaV28Evaluation {
+        let lod_index = evaluator.check_inputs(raw_controls, lod).unwrap();
+        let mut controls = vec![0.0_f32; evaluator.control_count];
+        controls[..evaluator.raw_control_count].copy_from_slice(raw_controls);
+        reference_compute_rbf_alloc(evaluator, &mut controls, lod_index);
+        evaluator.compute_psd_into(&mut controls, lod_index);
+        let rbf_start = evaluator.rbf_start();
+        let rbf_values = controls[rbf_start..rbf_start + evaluator.rbf_control_count].to_vec();
+        let psd_values = controls
+            [evaluator.raw_control_count..evaluator.raw_control_count + evaluator.psd_control_count]
+            .to_vec();
+        let mut limitations = Vec::new();
+        if evaluator.rbf_solvers.is_empty() && evaluator.rbf_control_count != 0 {
+            limitations.push("RBF layers are absent; RBF controls stay zero");
+        }
+        if evaluator.ml_control_count != 0 {
+            limitations.push("ML layers are not evaluated");
+        }
+        let joint_outputs = if evaluator.joint_supported {
+            let mut out = Vec::new();
+            evaluator
+                .evaluate_joints_into(&controls, lod_index, &mut out)
+                .unwrap();
+            Some(out)
+        } else {
+            limitations.push(
+                "joint evaluation requires a decoded jbmd layer and a supported Euler rotation sequence",
+            );
+            None
+        };
+        if !evaluator.blend_shape_supported {
+            limitations.push("blend-shape channel arrays do not fit this document");
+        }
+        let blend_shape_outputs = if evaluator.blend_shape_supported {
+            let mut out = Vec::new();
+            evaluator.evaluate_blend_shapes_into(&controls, lod_index, &mut out);
+            Some(out)
+        } else {
+            None
+        };
+        let mut animated_map_outputs = Vec::new();
+        evaluator.compute_animated_maps_into(&controls, lod_index, &mut animated_map_outputs);
+        DnaV28Evaluation {
+            lod,
+            rbf_values,
+            psd_values,
+            joint_outputs,
+            blend_shape_outputs,
+            animated_map_outputs: Some(animated_map_outputs),
+            limitations,
+        }
+    }
+
+    #[test]
+    fn scratch_reuse_matches_reference_zero_realloc_and_reports_perf() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let face_path = reference_face();
+        let body_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../port_mounts/persona-mc-tina-dna/SKM_NewMetaHumanCharacter_BodyMesh_DNA.dna",
+        );
+        let mut targets = Vec::new();
+        if let Some(p) = face_path {
+            targets.push(("face", p));
+        }
+        if body_path.is_file() {
+            targets.push(("body", body_path));
+        }
+        if targets.is_empty() {
+            eprintln!("skipping DNA 2.8 scratch bench: reference DNA files absent");
+            return;
+        }
+
+        for (label, path) in targets {
+            let bytes = std::fs::read(&path).unwrap();
+            let document = DnaV28Document::parse(&bytes).unwrap();
+            let evaluator = DnaV28Evaluator::new(&document).unwrap();
+            let raw = deterministic_raw(evaluator.raw_control_count);
+
+            let ref_eval = reference_evaluate_lod_alloc(&evaluator, &raw, 0);
+            let wrap_eval = evaluator.evaluate_lod(&raw, 0).unwrap();
+            let mut scratch = DnaV28EvalScratch::for_evaluator(&evaluator);
+            evaluator.evaluate_lod_into(&raw, 0, &mut scratch).unwrap();
+
+            let controls_ptr = scratch.controls.as_ptr();
+            let rbf_in_ptr = scratch.rbf_input.as_ptr();
+            let rbf_out_ptr = scratch.rbf_output_weights.as_ptr();
+            let rbf_int_ptr = scratch.rbf_intermediate.as_ptr();
+            let rbf_val_ptr = scratch.rbf_values.as_ptr();
+            let psd_val_ptr = scratch.psd_values.as_ptr();
+            let joints_ptr = scratch.joint_outputs.as_ptr();
+            let anim_ptr = scratch.animated_map_outputs.as_ptr();
+
+            let mut max_diff = 0.0_f32;
+            max_diff = max_diff.max(max_abs_diff_slice(&ref_eval.rbf_values, &scratch.rbf_values));
+            max_diff = max_diff.max(max_abs_diff_slice(&ref_eval.psd_values, &scratch.psd_values));
+            max_diff = max_diff.max(max_abs_diff_opt(
+                ref_eval.joint_outputs.as_deref(),
+                scratch.joint_outputs(),
+            ));
+            max_diff = max_diff.max(max_abs_diff_opt(
+                ref_eval.blend_shape_outputs.as_deref(),
+                scratch.blend_shape_outputs(),
+            ));
+            max_diff = max_diff.max(max_abs_diff_opt(
+                ref_eval.animated_map_outputs.as_deref(),
+                scratch.animated_map_outputs(),
+            ));
+            assert_eq!(wrap_eval, ref_eval, "{label}: wrapper must match reference");
+            assert_eq!(
+                scratch.limitations, ref_eval.limitations,
+                "{label}: limitations must match"
+            );
+            assert!(
+                max_diff <= 1e-6,
+                "{label}: scratch max diff exceeded 1e-6: {max_diff}"
+            );
+
+            let iters = 1000_usize;
+            let mut t_ref = Vec::with_capacity(iters);
+            let mut t_opt = Vec::with_capacity(iters);
+            for _ in 0..iters {
+                let t0 = Instant::now();
+                let res = reference_evaluate_lod_alloc(
+                    black_box(&evaluator),
+                    black_box(&raw),
+                    black_box(0),
+                );
+                black_box(res);
+                t_ref.push(t0.elapsed().as_secs_f64() * 1e6);
+
+                let t1 = Instant::now();
+                evaluator
+                    .evaluate_lod_into(black_box(&raw), black_box(0), black_box(&mut scratch))
+                    .unwrap();
+                t_opt.push(t1.elapsed().as_secs_f64() * 1e6);
+            }
+
+            // Confirm zero buffer reallocations across all 1,000 steady-state evaluations.
+            assert_eq!(scratch.controls.as_ptr(), controls_ptr);
+            assert_eq!(scratch.rbf_input.as_ptr(), rbf_in_ptr);
+            assert_eq!(scratch.rbf_output_weights.as_ptr(), rbf_out_ptr);
+            assert_eq!(scratch.rbf_intermediate.as_ptr(), rbf_int_ptr);
+            assert_eq!(scratch.rbf_values.as_ptr(), rbf_val_ptr);
+            assert_eq!(scratch.psd_values.as_ptr(), psd_val_ptr);
+            assert_eq!(scratch.joint_outputs.as_ptr(), joints_ptr);
+            assert_eq!(scratch.animated_map_outputs.as_ptr(), anim_ptr);
+            if scratch.limitations.is_empty() {
+                assert_eq!(scratch.limitations.capacity(), 0);
+            }
+
+            let (r_min, r_p50, r_p99) = bench_percentiles_us(&mut t_ref);
+            let (o_min, o_p50, o_p99) = bench_percentiles_us(&mut t_opt);
+            eprintln!(
+                "DNA28_BENCH {label}: ref min/p50/p99={r_min:.2}/{r_p50:.2}/{r_p99:.2}us -> opt={o_min:.2}/{o_p50:.2}/{o_p99:.2}us ({:.2}x) max_diff={max_diff:.3e}",
+                r_p50 / o_p50.max(1e-9)
+            );
+        }
     }
 }
