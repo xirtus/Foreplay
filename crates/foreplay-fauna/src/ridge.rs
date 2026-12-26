@@ -90,6 +90,7 @@ pub(crate) fn lift(plan: &Plan, skin: &[Vertex]) -> Option<Vec<f32>> {
         _ if !bellies.is_empty() => (Vec::new(), 1.0),
         _ => return None,
     };
+    let slabs = crate::brawn::slabs(plan.name);
     Some(crate::flesh::each(skin.len(), |i| {
         let v = &skin[i];
         let side = smooth(0.12, 0.55, v.normal.x.abs());
@@ -97,7 +98,9 @@ pub(crate) fn lift(plan: &Plan, skin: &[Vertex]) -> Option<Vec<f32>> {
             return 0.0;
         }
         let p = vec2(v.pos.y, v.pos.z);
-        let sum: f32 = all.iter().map(|r| r.1 * shape(r, p)).sum::<f32>() + swell(&bellies, p);
+        let sum: f32 = all.iter().map(|r| r.1 * shape(r, p)).sum::<f32>()
+            + swell(&bellies, p)
+            + crate::brawn::swell(&slabs, p);
         0.001 * thin * side * sum
     }))
 }

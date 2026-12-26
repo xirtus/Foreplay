@@ -439,7 +439,11 @@ fn beak(c: &mut Clay) {
             let (s, r) = spot(k);
             l.out(s.min(long - 1.0), r)
         };
+        let start = c.count();
         c.sheet(20, 32, &grid, out, [0.36, 0.0], |_| lone(SKULL));
+        if lower {
+            c.bill(start, slices[0].at);
+        }
     }
 }
 
