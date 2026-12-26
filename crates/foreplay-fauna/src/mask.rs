@@ -306,7 +306,7 @@ impl Mask {
             let mut at = Vec::new();
             let mut far = Vec::new();
             let (middle, own) = (self.middle(), std::ptr::eq(self.marks, &raw const LION_MARKS));
-            let maneless = std::ptr::eq(self.marks, &raw const LIONESS_MARKS);
+            let maneless = ![&raw const LION_MARKS, &raw const LYNX_MARKS, &raw const HOUSE_MARKS].iter().any(|m| std::ptr::eq(self.marks, *m));
             for p in LION_PLACES {
                 let throat = THROAT.iter().find(|t| maneless && t.0 == *p);
                 let p = Vec3::from_array(throat.map_or(*p, |t| t.1));

@@ -21,6 +21,8 @@ use On::{Mid, Side};
 pub(crate) struct Bare {
     /// How much larger it is than it is written down here.
     pub grown: f32,
+    /// How long its legs are under the elbow, against that.
+    pub leg: f32,
     /// How much thicker its trunk and its neck are than that makes them.
     pub stout: [f32; 2],
     /// The spine over the hips, behind the ribs, between the shoulders and in
@@ -64,7 +66,7 @@ const TRUNK: &[Row] = &[
     (Mid(CHEST), [0.0, 850.0, 350.0], [0.0, 890.0, 500.0], 44.0, 42.0, 0.60, 60.0),
     (Mid(NAPE), [0.0, 890.0, 500.0], [0.0, 908.0, 640.0], 42.0, 38.0, 0.70, 50.0),
     // The seat bones, and the big muscles that run down from them.
-    (On::Hind(1), [50.0, 725.0, -540.0], [92.0, 520.0, -440.0], 60.0, 62.0, 0.70, 80.0),
+    (On::Hind(1), [50.0, 700.0, -566.0], [90.0, 530.0, -460.0], 60.0, 64.0, 0.72, 80.0),
     // The breast between the points of the shoulders.
     (Mid(CHEST), [0.0, 640.0, 440.0], [0.0, 655.0, 535.0], 88.0, 52.0, 0.90, 50.0),
 ];
@@ -73,6 +75,7 @@ const TRUNK: &[Row] = &[
 /// of each leg bone is measured; how they are bent is that of a standing cat.
 pub(crate) const LIONESS: Bare = Bare {
     grown: 1.0,
+    leg: 1.0,
     stout: [1.0, 1.0],
     spine: [
         [0.0, 800.0, -330.0],
@@ -109,10 +112,54 @@ pub(crate) const LION: Bare = Bare {
     ..LIONESS
 };
 
+/// The others are the lioness's body at their own size: a cat of twice the
+/// weight is the same cat grown (Cuff and others 2016 weighed the muscles of
+/// nine kinds). Size and legs are set by the length from nose to tail and the
+/// height of the shoulder.
+pub(crate) const PUMA: Bare = Bare {
+    grown: 0.77,
+    leg: 1.0,
+    stout: [0.98, 0.96],
+    ..LIONESS
+};
+pub(crate) const LEOPARD: Bare = Bare {
+    grown: 0.77,
+    leg: 0.93,
+    stout: [0.98, 1.05],
+    ..LIONESS
+};
+pub(crate) const TIGER: Bare = Bare {
+    grown: 1.14,
+    leg: 0.93,
+    stout: [1.0, 1.08],
+    ..LIONESS
+};
+pub(crate) const BOBCAT: Bare = Bare {
+    grown: 0.425,
+    leg: 1.10,
+    stout: [0.95, 0.98],
+    ..LIONESS
+};
+
+/// The height of the elbow and the knee.
+const ELBOW: f32 = 440.0;
+
 impl Bare {
+    /// Longer or shorter legs under the same trunk.
+    fn stood(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
+        let y = if y < ELBOW { y * self.leg } else { y - ELBOW * (1.0 - self.leg) };
+        [x, y, z]
+    }
+
+    /// Where the back of the head is, up and ahead.
+    pub(crate) fn nape(&self, mm: f32) -> [f32; 2] {
+        let [_, y, z] = self.at([0.0, self.poll[0], self.poll[1]], mm);
+        [y, z]
+    }
+
     /// A place on it as the animal is drawn, at so much to the millimetre.
     pub(crate) fn at(&self, p: [f32; 3], mm: f32) -> [f32; 3] {
-        p.map(|x| x * self.grown * mm)
+        self.stood(p).map(|x| x * self.grown * mm)
     }
 
     pub(crate) fn rows(&self, mm: f32) -> Vec<Row> {
@@ -127,6 +174,9 @@ impl Bare {
             })
             .collect();
         rows.extend(legs_on(&self.fore, &self.hind, [&self.thick[0], &self.thick[1]]));
+        for r in &mut rows {
+            (r.1, r.2) = (self.stood(r.1), self.stood(r.2));
+        }
         // Pieces of two centimetres run on into each other without a ring.
         smoothed(&rows, mm * self.grown, 0.019 / (mm * self.grown))
     }

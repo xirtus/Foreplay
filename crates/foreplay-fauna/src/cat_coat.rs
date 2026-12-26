@@ -126,6 +126,9 @@ impl Cat {
     }
 }
 
+/// How much higher the withers of the lioness are drawn than those of the lion.
+const MALE_LOW: f32 = 1.11;
+
 impl Skin {
     /// Back from where the head is carried to millimetres of face.
     pub(crate) fn face_mm(q: Vec3, bones: &[Bone], size: f32, f: &Face) -> Vec3 {
@@ -264,8 +267,8 @@ impl Skin {
     /// from there down in front of the shoulder, whose blade stays bare. Seen
     /// on nine photographs from the side.
     fn mane_end(&self, p: &Place) -> f32 {
-        let q = p.q;
-        let line = [[0.44, 0.375], [0.55, 0.335], [0.65, 0.275], [0.73, 0.165], [0.80, 0.095]];
+        let q = p.q * MALE_LOW;
+        let line = [[0.44, 0.395], [0.54, 0.360], [0.62, 0.315], [0.70, 0.215], [0.77, 0.100]];
         let i = line.iter().rposition(|l| l[0] <= q.y).unwrap_or(0).min(line.len() - 2);
         let ([low, a], [high, b]) = (line[i], line[i + 1]);
         let edge = a + (b - a) * ((q.y - low) / (high - low)).clamp(0.0, 1.0);
@@ -280,7 +283,7 @@ impl Skin {
     pub(crate) fn mane_dark(&self, m: Vec3) -> f32 {
         let streak = noise(vec3(m.x / 16.0, m.y / 46.0, m.z / 46.0), self.seed + 9)
             + 0.7 * noise(vec3(m.x / 8.0, m.y / 22.0, m.z / 22.0), self.seed + 10);
-        smooth(-185.0, -520.0, m.y + 0.42 * m.z.min(0.0) + 62.0 * streak)
+        smooth(-170.0, -430.0, m.y + 0.42 * m.z.min(0.0) + 62.0 * streak)
     }
 
     /// From gold round the face over russet to nearly black.
@@ -298,7 +301,9 @@ impl Skin {
         let pale = vec3(0.620, 0.510, 0.375);
         let mut c = sand * (1.0 + 0.5 * p.mottle);
         let mut hair = 0.007;
-        let y = p.q.y + p.w * 0.012;
+        // He is drawn a tenth lower than she is.
+        let q = p.q * if male { MALE_LOW } else { 1.0 };
+        let y = q.y + p.w * 0.012;
         if in_tail(p.on) {
             // A black tuft on a thin tail.
             let tuft = smooth(-0.86, -0.94, p.q.z - 0.6 * (p.q.y - 0.10) + p.w * 0.02);
@@ -316,7 +321,7 @@ impl Skin {
                 },
             );
             if p.on >= bone::LEGS {
-                hair = 0.007 - 0.002 * smooth(0.34, 0.12, p.q.y);
+                hair = 0.007 - 0.002 * smooth(0.34, 0.12, q.y);
                 blend(&mut c, pale, smooth(0.05, 0.70, p.inside) * 0.85);
             }
         }
@@ -325,10 +330,10 @@ impl Skin {
             let far = self.mane_dark(m);
             blend(&mut c, self.mane_tone(m, far), smooth(0.0, 0.55, mane));
             // A black tuft behind each elbow.
-            let tuft = smooth(0.040, 0.012, vec3(0.75 * (p.q.x.abs() - 0.075), p.q.y - 0.425, p.q.z - 0.185).length() + 0.010 * p.w);
+            let tuft = smooth(0.040, 0.012, vec3(0.75 * (q.x.abs() - 0.080), q.y - 0.378, q.z - 0.180).length() + 0.010 * p.w);
             blend(&mut c, BLACK * 2.0, tuft * 0.85);
             hair += 0.022 * tuft;
-            hair += (0.055 + 0.050 * far) * mane;
+            hair += (0.055 + 0.030 * far) * mane;
         }
         Spot {
             colour: c,
