@@ -15,7 +15,7 @@ use foreplay_fauna::seabird::{COVERT, DOWNY, Kind, MANTLE, QUILL, TAIL, TERTIAL,
 use foreplay_fauna::seabird_life::Perch;
 use foreplay_fauna::webfoot::{Fine, Part, Piece};
 use foreplay_fauna::wing::{Held, RUDDER, SKULL, TRUNK, Wing};
-use foreplay_fauna::{Feather3, Loft, cormorant, eagle, fowl, frigatebird, griffon, gull, pelican, penguin, tern, vulture};
+use foreplay_fauna::{Feather3, Loft, cormorant, eagle, fowl, frigatebird, griffon, gull, chick, hen, pelican, penguin, tern, vulture};
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
@@ -52,6 +52,8 @@ pub fn called(what: &str) -> Option<&'static Kind> {
         ("king", &penguin::KING),
         ("african", &penguin::AFRICAN),
         ("rooster", &fowl::COCK),
+        ("hen", &hen::HEN),
+        ("chick", &chick::CHICK),
     ]
     .into_iter()
     .find_map(|(name, kind)| who.starts_with(name).then_some(kind))
@@ -622,7 +624,10 @@ impl Bird {
         if matches!(f.kind, DOWNY | THIGH) {
             let size = self.kind.shut.long / 304.0;
             // A penguin has so many feathers that each needs only a few barbs.
-            let (many, thick) = if self.kind.flipper.is_some() {
+            let down = self.kind.fowl.is_some_and(|fowl| fowl.train.is_empty());
+            let (many, thick) = if down {
+                (9, 0.46 / size)
+            } else if self.kind.flipper.is_some() {
                 (6, 1.7)
             } else {
                 ((20.0 + 2.0 * f.vane.long / size) as usize, 1.0)
@@ -637,6 +642,10 @@ impl Bird {
             let hang = if f.kind == THIGH { -1.0e4 } else { f.root.x };
             for c in self.tris[from..].iter_mut().flat_map(|t| &mut t.c) {
                 c.uv.x = hang;
+            }
+            if down {
+                // A chick has no feathers under it.
+                return;
             }
             f.rise[0] -= 0.1;
             f.rise[1] *= 0.6;
@@ -882,7 +891,8 @@ impl Bird {
             let along = c.n.cross(c.colour).normalize_or(Vec3::Y);
             let n = (c.n + c.colour * b.lean.x + along * b.lean.y).normalize();
             let (rough, gloss) = match f.kind {
-                _ if big && k.fowl.is_some() => (0.36, 0.030),
+                _ if big && k.fowl.is_some() && k.face.sheen > 0.5 => (0.36, 0.030),
+                _ if big && k.fowl.is_some() => (0.62, 0.016),
                 _ if big => (0.46, 0.036),
                 MANTLE if k.fowl.is_some() => (0.50, 0.012),
                 COVERT | MANTLE | UPPER_COVERT => (0.58, 0.024),
@@ -1233,7 +1243,9 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
         for p in kind.train(false).iter().map(|one| one.way.at(one.feather.vane.long, 0.0)) {
             (low, high) = (low.min(p), high.max(p));
         }
-        let top = high.y.max(line[0][0] + 75.0) + 12.0;
+        let top = high.y.max(line[0][0] + if kind.train(false).is_empty() { 18.0 } else { 75.0 }) + if kind.train(false).is_empty() { 4.0 } else { 12.0 };
+        // One without a tail ends at its back.
+        low.z = low.z.min(line[line.len() / 2][1] - line[line.len() / 2][2]);
         let all = vec3(0.0, 0.5 * (top + feet), 0.5 * (nose.z + low.z));
         ((nose.z - low.z).max(1.36 * (top - feet)), all)
     } else {

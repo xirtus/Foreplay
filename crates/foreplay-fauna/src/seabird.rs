@@ -821,12 +821,17 @@ impl Kind {
                 let loose = if scaly { 0.25 } else { 0.9 - 0.45 * stiff };
                 let mut f = vane(long * 1.2, long * slim, loose);
                 f.point = hackle;
+                let fowl_down = self.fowl.is_some_and(|f| f.train.is_empty());
                 let hackle_ = self.fowl.and_then(|fowl| (fowl.cut)(q, r));
                 let kind = if let Some(cut) = hackle_ {
                     // No two of them end at one height.
                     let uneven = 0.80 + 0.34 * own(seed ^ 0x5d);
                     f = vane(cut.long * near.min(1.0) * uneven, cut.half, cut.loose);
                     f.point = cut.point;
+                    if cut.loose >= 1.0 && fowl_down {
+                        // Down has no vane: barbs that run on to the tip.
+                        (f.down, f.slant, f.shaft) = (2.0, 2.6, 0.03);
+                    }
                     if cut.loose < 0.8 { MANTLE } else { DOWNY }
                 } else {
                     kind
@@ -2250,6 +2255,7 @@ mod tests {
             &vulture::TURKEY,
             &griffon::WHITE_BACKED,
             &fowl::COCK,
+            &crate::hen::HEN,
         ] {
             for flying in [false, true] {
                 let body = kind.trunk(flying);

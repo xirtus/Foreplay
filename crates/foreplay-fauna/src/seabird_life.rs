@@ -1049,7 +1049,7 @@ mod tests {
 
     #[test]
     fn they_walk_without_sliding_and_get_there() {
-        for kind in ALL.into_iter().chain([&fowl::COCK]) {
+        for kind in ALL.into_iter().chain([&fowl::COCK, &crate::hen::HEN]) {
             let mut bird = Perch::new(kind, Vec3::ZERO, 1.0, 0.0);
             let goal = vec3(0.0, 0.0, 3.0);
             bird.goal = Some(goal);
@@ -1075,7 +1075,7 @@ mod tests {
 
     #[test]
     fn they_pick_from_the_ground() {
-        for kind in ALL.into_iter().chain([&fowl::COCK]) {
+        for kind in ALL.into_iter().chain([&fowl::COCK, &crate::hen::HEN]) {
             let mut bird = Perch::new(kind, vec3(1.0, 2.0, 3.0), 0.4, 0.0);
             bird.pick(2);
             let mut lowest = f32::MAX;

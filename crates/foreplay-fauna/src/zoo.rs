@@ -734,6 +734,7 @@ pub static ALL: &[Entry] = &[
     is("turkey-vulture", "turkey vulture in flight", "Cathartes aura", Air, Ready, Own(|_| flies(&vulture::TURKEY))),
     is("white-backed-vulture", "white-backed vulture in flight", "Gyps africanus", Air, Ready, Own(|_| flies(&griffon::WHITE_BACKED))),
     is("rooster", "rooster", "Gallus gallus domesticus", Land, Ready, Own(|_| perches(&fowl::COCK))),
+    is("hen", "hen", "Gallus gallus domesticus", Land, Ready, Own(|_| perches(&hen::HEN))),
     is("rooster-flying", "rooster in flight", "Gallus gallus domesticus", Land, Ready, Own(|_| flies(&fowl::COCK))),
     is("hummingbird", "ruby-throated hummingbird", "Archilochus colubris", Air, Ready, Own(|_| hummingbird_(hummingbird::Kind::Ruby))),
     is("annas-hummingbird", "Anna's hummingbird", "Calypte anna", Air, Ready, Own(|_| hummingbird_(hummingbird::Kind::Anna))),
