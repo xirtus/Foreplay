@@ -328,8 +328,8 @@ impl Skin {
     pub(crate) fn mane_tone(&self, m: Vec3, far: f32) -> Vec3 {
         let lock = noise(vec3(m.x / 9.0, m.y / 30.0, m.z / 30.0), self.seed + 9);
         let gold = vec3(0.560, 0.360, 0.195).lerp(vec3(0.500, 0.345, 0.205), self.tint);
-        let brown = vec3(0.150, 0.088, 0.050);
-        gold.lerp(brown, smooth(0.0, 0.42, far)).lerp(vec3(0.040, 0.026, 0.018), smooth(0.45, 1.0, far) * (0.84 + 0.16 * lock)) * (1.0 + 0.35 * lock)
+        let brown = vec3(0.185, 0.100, 0.052);
+        gold.lerp(brown, smooth(0.0, 0.54, far)).lerp(vec3(0.040, 0.026, 0.018), smooth(0.45, 1.0, far) * (0.84 + 0.16 * lock)) * (1.0 + 0.35 * lock)
     }
 
     /// Sand with a paler belly. The male has a mane, blond round the face and
