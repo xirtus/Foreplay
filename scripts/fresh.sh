@@ -211,7 +211,7 @@ if ! trial="$(git merge-tree --write-tree --name-only --no-messages HEAD "$new" 
     echo "Do it with: git merge $new" >&2
     exit 2
 fi
-if ! said="$(git merge --no-edit "$new" 2>&1)"; then
+if ! said="$(git -c merge.autostash=false merge --no-edit "$new" 2>&1)"; then
     # Git refuses by itself, before it changes anything, when a file with
     # unsaved work would be overwritten.
     echo "$said" >&2
