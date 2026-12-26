@@ -95,6 +95,13 @@ fn mountain() -> Mountain {
     Mountain::new(rock, n, size / (n - 1) as f32, bevy_math::Vec2::ZERO, Winter::default())
 }
 
+/// What one of the others goes by: a line down the mountain, or a trough between two columns of bumps and a
+/// speed for it.
+enum Lane {
+    Line(Pilot),
+    Bumps(f32, f32),
+}
+
 struct Run {
     /// The way down where they start, and what stands there.
     yaw: f32,
@@ -104,7 +111,7 @@ struct Run {
     cover: Cover,
     rider: Rider,
     /// The others who ski there, uphill of the first at the start.
-    crew: Vec<(Rider, Pilot)>,
+    crew: Vec<(Rider, Lane)>,
     spray: Spray,
     scene: String,
 }
@@ -141,7 +148,7 @@ impl Run {
                 r.skier.velocity = way.normalize() * 7.0;
                 let mut p = Pilot::new(line.clone(), pilot.fast + 0.4 * k as f32, pilot.beat - 0.17 * k as f32);
                 p.shun.clone_from(&pilot.shun);
-                (r, p)
+                (r, Lane::Line(p))
             }).collect();
             return Self { crew: others, yaw, pilot: Some(pilot), trees, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), scene: scene.into() };
         }
@@ -160,7 +167,15 @@ impl Run {
             rider.skier.at = Vec3::new(0.0, slope.column(0.0, 6.0).top() + 5.0, 4.6);
             rider.skier.velocity = Vec3::Z * 1.6;
         }
-        Self { crew: vec![], yaw: 0.0, pilot: None, trees: vec![], slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
+        // In the bumps everybody has a trough of their own, now on one side of the first and now on the other.
+        let others = crew.iter().enumerate().skip(1).filter(|_| scene == "moguls").map(|(k, w)| {
+            let side = if k % 2 == 1 { 1.0 } else { -1.0 };
+            let home = from.0 + side * Moguls::FIELD.wide * k.div_ceil(2) as f32;
+            let mut r = Rider::new(w.me.build().clone(), skis, &slope, &cover, (home, from.1 - 2.3 * k as f32), 0.0);
+            r.skier.velocity = rider.skier.velocity;
+            (r, Lane::Bumps(home, 7.5 + 0.25 * side))
+        }).collect();
+        Self { crew: others, yaw: 0.0, pilot: None, trees: vec![], slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
     }
 
     /// Whoever skis there, the first one first.
@@ -175,8 +190,13 @@ impl Run {
             p.mates = but(0);
         }
         for (k, (r, p)) in self.crew.iter_mut().enumerate() {
-            p.mates = but(k + 1);
-            let wish = p.step(DT, &r.skier);
+            let wish = match p {
+                Lane::Line(p) => {
+                    p.mates = but(k + 1);
+                    p.step(DT, &r.skier)
+                }
+                Lane::Bumps(home, fast) => Moguls::FIELD.ride(&r.skier, *home, *fast, 0.0),
+            };
             r.step(DT, &wish, &self.slope, &mut self.cover);
             self.spray.throw(&r.skier, num("PUFF", 0.0003));
             let (cover, slope) = (&self.cover, &self.slope);
