@@ -817,12 +817,12 @@ impl Skin {
                 vec3(0.66, 0.60, 0.48),
             ],
             Some(Kind::Bison) => [
-                vec3(0.110, 0.102, 0.094),
-                vec3(0.150, 0.147, 0.146),
+                vec3(0.085, 0.078, 0.072),
+                vec3(0.108, 0.106, 0.106),
                 vec3(0.022, 0.019, 0.018),
             ],
             Some(Kind::Buffalo) => [
-                vec3(0.200, 0.192, 0.180),
+                vec3(0.165, 0.158, 0.148),
                 vec3(0.040, 0.042, 0.047),
                 vec3(0.018, 0.018, 0.019),
             ],
@@ -1025,13 +1025,13 @@ impl Skin {
         let edge = 0.05 * p.w + 0.02 * noise(q * 50.0, self.seed + 4);
         let (mut c, mut hair);
         if bison {
-            let bare = vec3(0.250, 0.225, 0.212);
+            let bare = vec3(0.092, 0.081, 0.075);
             let dark = vec3(0.086, 0.074, 0.069);
             let cape = vec3(0.115, 0.093, 0.080)
                 .lerp(vec3(0.170, 0.108, 0.064), 0.7 * dice(self.seed, 83));
             // The cape ends in a line behind the shoulder.
-            let front = smooth(0.02, 0.16, q.z + edge - 0.12 * (q.y - 1.0));
-            c = bare * (1.0 + 2.0 * p.mottle);
+            let front = smooth(-0.12, 0.18, q.z + edge - 0.12 * (q.y - 1.0));
+            c = bare * (1.0 + 1.2 * p.mottle);
             // The wool itself grows shorter little by little, or it would end in
             // a step.
             let wool = smooth(-0.34, 0.24, q.z + edge - 0.12 * (q.y - 1.0));
@@ -1058,7 +1058,7 @@ impl Skin {
                 let eye = (m - vec3(130.0, 118.0, -268.0)).length();
                 hair *= 0.06 + 0.94 * smooth(40.0, 88.0, eye);
                 // Bare grey lids stand out of the black wool.
-                blend(&mut c, vec3(0.150, 0.126, 0.112), 0.6 * smooth(46.0, 26.0, eye));
+                blend(&mut c, vec3(0.082, 0.070, 0.063), 0.6 * smooth(46.0, 26.0, eye));
             }
         } else {
             c = vec3(0.064, 0.061, 0.062) * (1.0 + 1.6 * p.mottle) * if face { 0.72 } else { 1.0 };

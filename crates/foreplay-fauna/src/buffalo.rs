@@ -193,13 +193,13 @@ pub(crate) fn ridges(wool: bool) -> Vec<Ridge> {
     ];
     let mut all = crate::cattle::ridges();
     all.retain(|(line, ..)| !wool || line[0][1] < 0.10 || line[0][0] < 0.5);
-    if !wool {
-        // A bull's rump is round where a dairy cow's has hollows.
-        for (line, high, _) in &mut all {
-            if line[0][1] < -0.45 && line[0][0] > 1.0 {
-                *high *= 0.4;
-            }
+    // A bull's rump is round where a dairy cow's has hollows.
+    for (line, high, _) in &mut all {
+        if line[0][1] < -0.45 && line[0][0] > 1.0 {
+            *high *= 0.4;
         }
+    }
+    if !wool {
         // Loose skin hangs in upright folds down the neck of an old bull.
         for (i, low) in [1.02, 0.96, 0.93, 0.97, 1.03].into_iter().enumerate() {
             let z = 0.660 + 0.062 * i as f32;
