@@ -730,7 +730,9 @@ impl Plan {
             "wildebeest" => (0.10, Some((0.55, 0.15))),
             "zebra" => (0.55, Some((0.36, 0.13))),
             // Broadest where it grows out of the head, and round at the tip.
-            _ if cat => (0.18, None),
+            // Those of the big ones stand out to the sides.
+            "lynx" | "bobcat" | "house cat" => (0.18, None),
+            _ if cat => (0.75, None),
             _ => (0.55, None),
         };
         let open = lie(vec3(side * out, 0.0, 1.0), up);
@@ -1094,7 +1096,7 @@ impl Plan {
         let fine = if boss { 1.0 } else { fine };
         let bark = self.skin.gnarled() > 0.0 && fine > 0.6;
         let rings = if ringed > 0.0 {
-            (ringed * 14.0 * fine) as usize
+            (ringed * 24.0 * fine) as usize
         } else if bark {
             last * 42
         } else {
@@ -1138,15 +1140,17 @@ impl Plan {
                     horn.colour *= (1.0 + 330.0 * h).clamp(0.35, 1.7);
                 }
                 if ringed > 0.0 {
-                    // Rings like a stack of cups, steep above, up to the smooth tip.
+                    // Rings like a stack of cups, with thin sharp rims, steep above, closer
+                    // together near the root, up to the smooth tip.
                     let on = smooth(0.80, 0.66, v) * smooth(0.0, 0.02, v);
-                    let own = 0.24 * noise(vec3(v * 31.0, 3.0, 0.0), self.seed + 57);
-                    let turn = (v * ringed + own + 0.03 * (u * std::f32::consts::TAU).cos()).fract();
-                    let up = smooth(0.30, 0.74, turn).powi(2) * smooth(1.0, 0.88, turn);
-                    let slope = if turn < 0.40 { 0.0 } else if turn < 0.74 { -0.55 } else if turn > 0.88 { 1.3 } else { 0.0 };
-                    horn.pos = c + d * r * (0.945 + 0.100 * up * on) * if v > 0.999 { 0.05 } else { 1.0 };
+                    let own = 0.24 * noise(vec3(v * 31.0, 3.0, 0.0), self.seed + 57) + 0.10 * noise(d * 2.2 + vec3(0.0, v * 40.0, 0.0), self.seed + 58);
+                    let turn = (ringed * v * (1.35 - 0.43 * v) + own + 0.05 * (u * std::f32::consts::TAU).cos()).fract();
+                    let up = (0.25 * smooth(0.10, 0.60, turn) + 0.75 * smooth(0.56, 0.86, turn)) * smooth(1.0, 0.92, turn);
+                    let slope = if turn < 0.56 { -0.10 } else if turn < 0.86 { -0.60 } else if turn > 0.92 { 1.3 } else { 0.0 };
+                    horn.pos = c + d * r * (0.935 + 0.125 * up * on) * if v > 0.999 { 0.05 } else { 1.0 };
                     horn.normal = (d + way(((v * last as f32) as usize).min(last - 1)) * slope * on).normalize_or(Vec3::Y);
-                    horn.colour *= 1.0 + on * (0.60 * up - 0.30);
+                    let under = smooth(0.90, 0.97, turn).max(smooth(0.14, 0.0, turn));
+                    horn.colour *= 1.0 + on * (0.22 * up - 0.08 - 0.50 * under);
                 }
                 if boss {
                     // The furrows catch the light.
