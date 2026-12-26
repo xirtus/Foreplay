@@ -587,7 +587,7 @@ impl Fin {
         let mut between = (k - k.floor() - 0.5).abs() * 2.0;
         if plan.dress.trap.is_some() {
             // It hangs there in round bays.
-            between *= between;
+            between = 1.0 - (1.0 - between * between) * (0.35 + 1.1 * hash(vec2(k.floor(), 5.0)));
         }
         // Skin hangs between the tips of spines and frays between soft rays.
         let mut frayed = 0.005 + 0.012 * hash(vec2(k.floor(), 7.0));
