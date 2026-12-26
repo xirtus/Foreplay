@@ -11,7 +11,7 @@ use crate::wild_coat::{Place, blend};
 use bevy_math::{Vec3, vec3};
 
 #[rustfmt::skip]
-static STRIPES: [Stroke; 54] = [
+static STRIPES: [Stroke; 55] = [
     // Forehead, round the eye, cheek and pads.
     (1.5, &[[44.5, -199.6, 209.0], [29.2, -197.6, 211.8], [5.0, -190.7, 211.9], [0.8, -189.3, 211.5]]),
     (2.4, &[[51.1, -189.5, 202.7], [40.3, -186.7, 205.5], [30.1, -184.0, 206.8], [13.1, -181.8, 207.9]]),
@@ -61,7 +61,9 @@ static STRIPES: [Stroke; 54] = [
     (3.0, &[[6.0, -224.0, 233.0], [30.0, -217.0, 228.0], [66.0, -205.0, 203.0]]),
     (3.2, &[[4.0, -250.0, 230.0], [32.0, -242.0, 226.0], [70.0, -226.0, 200.0]]),
     (3.0, &[[5.0, -276.0, 216.0], [36.0, -268.0, 214.0], [76.0, -248.0, 192.0]]),
-    (5.4, &[[112.0, -246.0, 150.0], [132.0, -258.0, 100.0], [134.0, -246.0, 40.0], [122.0, -220.0, -10.0]]),
+    // The long one from the front of the ear down to the jaw, off a side photograph.
+    (6.0, &[[103.0, -194.0, 172.0], [120.0, -210.0, 118.0], [128.0, -214.0, 60.0], [119.0, -196.0, 8.0]]),
+    (7.0, &[[112.0, -246.0, 150.0], [132.0, -258.0, 100.0], [134.0, -246.0, 40.0], [122.0, -220.0, -10.0]]),
     (4.6, &[[116.0, -186.0, 18.0], [106.0, -172.0, -16.0], [86.0, -160.0, -36.0]]),
     (4.0, &[[104.0, -214.0, -10.0], [92.0, -204.0, -40.0], [66.0, -190.0, -60.0]]),
     (3.4, &[[119.0, -178.0, 54.0], [113.0, -169.0, 22.0], [99.0, -151.0, -4.0]]),
@@ -130,10 +132,12 @@ impl Skin {
         // White below, black at the corner of the mouth.
         let chin = smooth(12.0, 0.0, m.x - 47.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
         blend(&mut c, white, chin.max(smooth(-14.0, -30.0, m.z + ragged) * smooth(-260.0, -200.0, m.y) * (0.8 - 0.35 * smooth(44.0, 54.0, m.x)) * (1.0 - stripe)));
+        // The cheek behind the corner of the mouth and along the jaw is white too.
+        blend(&mut c, white, smooth(34.0, 12.0, m.z + ragged) * smooth(-58.0, -78.0, m.y) * smooth(-330.0, -270.0, m.y) * (1.0 - stripe) * 0.92);
         let corner = near(vec3(own.x, 0.0, own.z), &[[37.0, 0.0, -6.0], [43.0, 0.0, -13.0]]) + 9.0 * smooth(-80.0, -96.0, own.y);
         blend(&mut c, BLACK * 1.2, smooth(5.5, 3.0, corner + 0.9 * ragged) * 0.92);
         blend(&mut c, BLACK * 1.5, crate::lion_coat::chin_dust(crate::cat_coat::Cat::Tiger, m, p.w) * 0.40);
-        c *= 1.0 - 0.62 * crate::lion_coat::chin_fold(m, 47.0);
+        c *= 1.0 - 0.40 * crate::lion_coat::chin_fold(m, 47.0);
         hair += chin * (3.0 + 11.0 * smooth(-22.0, -48.0, m.z));
 
         let [lips, groove, under] = crate::lion_coat::mouth(crate::cat_coat::Cat::Tiger, m, p.w, nose, 52.0);
