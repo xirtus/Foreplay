@@ -3,7 +3,7 @@
 
 use crate::body_mhr::PersonaBodyParams;
 use crate::rig_eval::{PersonaRigOutput, PersonaRigSolver, RAW_EXPRESSION_COUNT};
-use crate::skin_optics::SkinComplexionParams;
+use crate::skin_optics::{PhysiologicalSkinState, SkinComplexionParams};
 use bevy_ecs::prelude::{Component, Query};
 use foreplay_core::metahuman_contextual::{
     FacsControl, PhonemeToken, PhonemeVisemeCoarticulator, TimedPhoneme,
@@ -100,6 +100,79 @@ pub struct PersonaArchetype {
     pub identity_hash: u64,
 }
 
+/// Live autonomic and respiratory physiology state for a Persona entity.
+///
+/// Drives cardiac pulse-wave hemoglobin flush, exertion sweating, blinking,
+/// pupil dilation, and chest/ribcage respiratory expansion.
+#[derive(Debug, Clone, Copy, PartialEq, Component, Serialize, Deserialize)]
+pub struct PersonaPhysiologyState {
+    /// Optical skin & eye physiological state (HR, adrenaline, sweat, blush, blink, pupil).
+    pub skin: PhysiologicalSkinState,
+    /// Respiratory rate in breaths per minute (typically `8.0..=45.0`).
+    pub respiration_bpm: f32,
+    /// Current respiratory cycle phase in radians.
+    pub breath_phase_rad: f32,
+    /// Normalized tidal breath depth in `[0.0, 1.0]`.
+    pub breath_depth: f32,
+    /// Accumulated physiological simulation clock in seconds.
+    pub time_s: f32,
+}
+
+impl Default for PersonaPhysiologyState {
+    fn default() -> Self {
+        Self {
+            skin: PhysiologicalSkinState::default(),
+            respiration_bpm: 14.0,
+            breath_phase_rad: 0.0,
+            breath_depth: 0.35,
+            time_s: 0.0,
+        }
+    }
+}
+
+impl PersonaPhysiologyState {
+    /// Advances the physiological clock and respiratory phase by `dt` seconds.
+    pub fn step(&mut self, dt: f32) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let safe_dt = dt.min(0.25);
+        self.time_s += safe_dt;
+        self.skin = self.skin.clamped();
+        let bpm = if self.respiration_bpm.is_finite() {
+            self.respiration_bpm.clamp(4.0, 60.0)
+        } else {
+            14.0
+        };
+        let freq_hz = bpm / 60.0;
+        self.breath_phase_rad =
+            (self.breath_phase_rad + std::f32::consts::TAU * freq_hz * safe_dt)
+                .rem_euclid(std::f32::consts::TAU);
+    }
+
+    /// Returns normalized chest/ribcage expansion in `[0.0, 1.0]` for respiratory motion.
+    #[must_use]
+    pub fn chest_expansion_01(&self) -> f32 {
+        let base_depth = if self.breath_depth.is_finite() {
+            self.breath_depth.clamp(0.0, 1.0)
+        } else {
+            0.35
+        };
+        let drive = (base_depth
+            + 0.35 * self.skin.exertion_sweat.clamp(0.0, 1.0)
+            + 0.25 * self.skin.adrenaline.clamp(0.0, 1.0))
+        .clamp(0.0, 1.0);
+        let cycle = 0.5 - 0.5 * self.breath_phase_rad.cos();
+        (drive * cycle).clamp(0.0, 1.0)
+    }
+
+    /// Modulates `base` skin complexion using the current autonomic state and clock.
+    #[must_use]
+    pub fn modulated_complexion(&self, base: &SkinComplexionParams) -> SkinComplexionParams {
+        self.skin.modulate_complexion(base, self.time_s)
+    }
+}
+
 /// High-level commands emitted by MCP tools or Foreplay Canvas to mutate a Persona.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum PersonaToolCommand {
@@ -113,6 +186,14 @@ pub enum PersonaToolCommand {
     SetBodyMeasurement { height_cm: f32, waist_cm: f32 },
     /// Updates skin complexion melanin and vascular flush.
     SetComplexion { melanin: f32, flush: f32 },
+    /// Updates autonomic and respiratory physiology parameters.
+    SetPhysiology {
+        heart_rate_bpm: f32,
+        adrenaline: f32,
+        exertion_sweat: f32,
+        blush_intensity: f32,
+        respiration_bpm: f32,
+    },
     /// Triggers strand-to-card hair atlas baking with the requested grid dimensions.
     BakeHairCards { atlas_cols: u32, atlas_rows: u32 },
 }
@@ -206,6 +287,21 @@ pub fn evaluate_dirty_personas_system(
         }
         *output = solver.evaluate(&expr.raw_expressions);
         dirty.expression_dirty = false;
+    }
+}
+
+/// Advances all [`PersonaPhysiologyState`] components in `world` by `dt` seconds
+/// and marks [`PersonaDirtyFlags::skin_dirty`] so skin optics update cleanly.
+pub fn step_persona_physiology_world(world: &mut bevy_ecs::world::World, dt: f32) {
+    if !dt.is_finite() || dt <= 0.0 {
+        return;
+    }
+    let mut query = world.query::<(&mut PersonaPhysiologyState, Option<&mut PersonaDirtyFlags>)>();
+    for (mut phys, dirty) in query.iter_mut(world) {
+        phys.step(dt);
+        if let Some(mut flags) = dirty {
+            flags.skin_dirty = true;
+        }
     }
 }
 
@@ -363,5 +459,50 @@ mod tests {
             expr_ou.raw_expressions[FacsControl::MouthFunnel.index()] > 0.2,
             "OU phoneme should drive MouthFunnel raw expression"
         );
+    }
+
+    #[test]
+    fn physiology_state_steps_respiration_and_modulates_skin() {
+        let mut world = World::new();
+        let entity = world
+            .spawn((
+                PersonaPhysiologyState {
+                    skin: PhysiologicalSkinState {
+                        heart_rate_bpm: 132.0,
+                        adrenaline: 0.6,
+                        exertion_sweat: 0.7,
+                        blush_intensity: 0.4,
+                        ..PhysiologicalSkinState::default()
+                    },
+                    respiration_bpm: 30.0,
+                    breath_phase_rad: 0.0,
+                    breath_depth: 0.5,
+                    time_s: 0.0,
+                },
+                PersonaDirtyFlags::clean(),
+            ))
+            .id();
+
+        // Half a breath at 30 bpm (1s) reaches peak inhalation.
+        for _ in 0..10 {
+            step_persona_physiology_world(&mut world, 0.1);
+        }
+
+        let phys = world.get::<PersonaPhysiologyState>(entity).unwrap();
+        assert!((phys.time_s - 1.0).abs() < 1e-4);
+        assert!(
+            phys.chest_expansion_01() > 0.7,
+            "half-cycle at 30 bpm should be near peak chest expansion, got {}",
+            phys.chest_expansion_01()
+        );
+        assert!(
+            world.get::<PersonaDirtyFlags>(entity).unwrap().skin_dirty,
+            "stepping physiology should mark skin_dirty"
+        );
+
+        let base = SkinComplexionParams::default();
+        let modulated = phys.modulated_complexion(&base);
+        assert!(modulated.sweat_amount > base.sweat_amount);
+        assert!(modulated.hemoglobin_flush > base.hemoglobin_flush);
     }
 }

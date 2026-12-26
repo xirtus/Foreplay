@@ -148,6 +148,121 @@ impl SceneDirtyState {
     }
 }
 
+/// Compute a deterministic 64-bit FNV-1a content hash over raw vertex position
+/// and index bit patterns for content-addressed BLAS cache reuse.
+#[inline]
+#[must_use]
+pub fn compute_mesh_geometry_hash(positions: &[[f32; 3]], indices: &[u32]) -> u64 {
+    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+    #[inline]
+    fn fnv1a_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+        for &b in bytes {
+            hash ^= b as u64;
+            hash = hash.wrapping_mul(FNV_PRIME);
+        }
+        hash
+    }
+
+    let mut hash = FNV_OFFSET_BASIS;
+    hash = fnv1a_bytes(hash, &(positions.len() as u64).to_le_bytes());
+    for pos in positions {
+        hash = fnv1a_bytes(hash, &pos[0].to_bits().to_le_bytes());
+        hash = fnv1a_bytes(hash, &pos[1].to_bits().to_le_bytes());
+        hash = fnv1a_bytes(hash, &pos[2].to_bits().to_le_bytes());
+    }
+    hash = fnv1a_bytes(hash, &[0xFF]);
+    hash = fnv1a_bytes(hash, &(indices.len() as u64).to_le_bytes());
+    for &idx in indices {
+        hash = fnv1a_bytes(hash, &idx.to_le_bytes());
+    }
+    hash
+}
+
+/// Telemetry snapshot emitted by [`DualRateTlasState::stats`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DualRateTlasStats {
+    pub static_dirty: bool,
+    pub dirty_dynamic_count: u32,
+    pub static_slots_touched: u32,
+    pub last_dirty_dynamic_count: u32,
+    pub total_dynamic_marks: u64,
+    pub total_static_marks: u64,
+    pub total_flushes: u64,
+}
+
+/// Dual-rate TLAS dirty tracker separating infrequent static geometry rebuilds
+/// from per-frame dynamic instance transform updates (`dirty_dynamic_slots`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DualRateTlasState {
+    /// Sorted, deduplicated dense instance slots whose dynamic transforms changed this frame.
+    pub dirty_dynamic_slots: Vec<u32>,
+    /// True when at least one static instance or BLAS topology edit occurred this frame.
+    pub static_dirty: bool,
+    static_slots_touched: u32,
+    last_dirty_dynamic_count: u32,
+    total_dynamic_marks: u64,
+    total_static_marks: u64,
+    total_flushes: u64,
+}
+
+impl DualRateTlasState {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record that TLAS instance `slot` changed this frame.
+    ///
+    /// Static edits set [`Self::static_dirty`] so the caller triggers a full/static rebuild;
+    /// dynamic edits insert `slot` into [`Self::dirty_dynamic_slots`] in sorted, deduplicated
+    /// order so only moving instances need transform patching.
+    pub fn mark_instance_dirty(&mut self, slot: u32, is_static: bool) {
+        if is_static {
+            self.static_dirty = true;
+            self.static_slots_touched = self.static_slots_touched.saturating_add(1);
+            self.total_static_marks = self.total_static_marks.saturating_add(1);
+        } else {
+            if let Err(insert_idx) = self.dirty_dynamic_slots.binary_search(&slot) {
+                self.dirty_dynamic_slots.insert(insert_idx, slot);
+            }
+            self.total_dynamic_marks = self.total_dynamic_marks.saturating_add(1);
+        }
+    }
+
+    /// True if either static topology or any dynamic instance slot is dirty.
+    #[inline]
+    #[must_use]
+    pub fn needs_tlas_update(&self) -> bool {
+        self.static_dirty || !self.dirty_dynamic_slots.is_empty()
+    }
+
+    /// Clear per-frame dirty tracking after flushing TLAS updates to the GPU.
+    pub fn clear_frame_dirty(&mut self) {
+        self.last_dirty_dynamic_count = self.dirty_dynamic_slots.len() as u32;
+        self.dirty_dynamic_slots.clear();
+        self.static_dirty = false;
+        self.static_slots_touched = 0;
+        self.total_flushes = self.total_flushes.saturating_add(1);
+    }
+
+    /// Return current and cumulative dual-rate TLAS dirty telemetry.
+    #[inline]
+    #[must_use]
+    pub fn stats(&self) -> DualRateTlasStats {
+        DualRateTlasStats {
+            static_dirty: self.static_dirty,
+            dirty_dynamic_count: self.dirty_dynamic_slots.len() as u32,
+            static_slots_touched: self.static_slots_touched,
+            last_dirty_dynamic_count: self.last_dirty_dynamic_count,
+            total_dynamic_marks: self.total_dynamic_marks,
+            total_static_marks: self.total_static_marks,
+            total_flushes: self.total_flushes,
+        }
+    }
+}
+
 /// Evaluates whether an instance's motion invalidates temporal shadow reservoirs.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InstanceMotionPolicy;
@@ -1165,6 +1280,7 @@ pub struct MeshBufferSlice {
     pub splat_or_prism_offset: u32,
     pub splat_or_prism_count: u32,
     pub has_cutout_omm: bool,
+    pub geometry_hash: u64,
 }
 
 /// Decoupled GPU Scene Contract managing stable IDs, dirty versions, `LightRemap`,
@@ -1548,6 +1664,7 @@ impl GpuSceneContract {
                 splat_or_prism_offset,
                 splat_or_prism_count,
                 has_cutout_omm,
+                geometry_hash: mesh.geometry_hash,
             });
         }
 

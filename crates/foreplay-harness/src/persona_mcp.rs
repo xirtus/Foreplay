@@ -192,6 +192,37 @@ impl PersonaMcpSession {
                     "updated complexion: melanin={melanin_clamped:.3}, flush={flush_clamped:.3}"
                 ))
             }
+            PersonaToolCommand::SetPhysiology {
+                heart_rate_bpm,
+                adrenaline,
+                exertion_sweat,
+                blush_intensity,
+                respiration_bpm,
+            } => {
+                if !heart_rate_bpm.is_finite()
+                    || !adrenaline.is_finite()
+                    || !exertion_sweat.is_finite()
+                    || !blush_intensity.is_finite()
+                    || !respiration_bpm.is_finite()
+                {
+                    return Err("physiology parameters must be finite".to_string());
+                }
+                let phys = foreplay_persona::PhysiologicalSkinState {
+                    heart_rate_bpm,
+                    adrenaline,
+                    exertion_sweat,
+                    blush_intensity,
+                    ..foreplay_persona::PhysiologicalSkinState::default()
+                }
+                .clamped();
+                let resp = respiration_bpm.clamp(4.0, 60.0);
+                self.push_undo_snapshot(cmd);
+                self.archetype.skin = phys.modulate_complexion(&self.archetype.skin, 0.0);
+                Ok(format!(
+                    "updated physiology: hr={:.1}bpm, resp={resp:.1}bpm, sweat={:.2}, blush={:.2}",
+                    phys.heart_rate_bpm, phys.exertion_sweat, phys.blush_intensity
+                ))
+            }
             PersonaToolCommand::BakeHairCards {
                 atlas_cols,
                 atlas_rows,

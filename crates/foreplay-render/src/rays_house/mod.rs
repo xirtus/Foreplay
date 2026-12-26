@@ -5,11 +5,24 @@
 pub mod backend;
 pub mod causal_matsynth;
 pub mod denoiser;
+pub mod gpu_hploc;
 pub mod haar_nrc;
+pub mod handle_table;
 pub mod light_tree;
+pub mod pathtracing_turbo;
 pub mod pipeline;
 pub mod reference_pt;
+pub mod sasos_world_slab;
 pub mod scene_contract;
+pub mod sms_caustics;
+pub mod soma_fwht_kivi;
+pub mod soma_had8_nrc;
+pub mod soma_hologram_rt;
+pub mod soma_jepa_causal;
+pub mod soma_looped_cfg_denoise;
+pub mod soma_procrustes_delta;
+pub mod soma_xnor_cull;
+pub mod volumetric_plumes;
 
 use bytemuck::{Pod, Zeroable};
 

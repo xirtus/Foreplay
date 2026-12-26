@@ -1,0 +1,45 @@
+{
+  "timestamp_utc": "2026-12-24T17:28:38Z",
+  "peer": "::ffff:192.168.1.18",
+  "session": "session-20261223-230020.log",
+  "binary": "rays-house-rq",
+  "filter": "rayshouse.rq",
+  "lines": [
+    "remote> hw rayshouse.rq",
+    "[std.out] [rayshouse.rq] adapter name=\"NVIDIA GeForce RTX 3070 Laptop GPU (NVK NV174)\" driver=\"NVK\"",
+    "  Mesa 25.0.3",
+    "[std.out] [rayshouse.rq] device ready ms=128",
+    "[std.out] [rayshouse.rq] pipeline ready ms=626",
+    "[std.out] [rayshouse.rq] step=1 opaque hits=136/136 wrong=0 build_ms=90.00 trace_ms=2.00",
+    "[std.out] [rayshouse.rq] step=2 tlas_update hits=152/152 wrong=0 build_ms=1.00 trace_ms=0.00",
+    "[std.out] [rayshouse.rq] PASS total_ms=719",
+    "6 of 6 lines from 1536 KiB of the boot log (its start and newest part). hw all | hw TEXT for more."
+  ],
+  "parsed": {
+    "steps": [
+      {
+        "step": 1,
+        "name": "opaque",
+        "hits": 136,
+        "total": 136,
+        "wrong": 0,
+        "build_ms": 90.0,
+        "trace_ms": 2.0
+      },
+      {
+        "step": 2,
+        "name": "tlas_update",
+        "hits": 152,
+        "total": 152,
+        "wrong": 0,
+        "build_ms": 1.0,
+        "trace_ms": 0.0
+      }
+    ],
+    "passed": true,
+    "adapter": "[std.out] [rayshouse.rq] adapter name=\"NVIDIA GeForce RTX 3070 Laptop GPU (NVK NV174)\" driver=\"NVK\"",
+    "device_ready_ms": 128,
+    "pipeline_ready_ms": 626,
+    "total_ms": 719
+  }
+}

@@ -83,6 +83,21 @@ impl BuildHasher for Fnv1aBuildHasher {
     }
 }
 
+/// Bucket dynamic light counts into coarse tiers to prevent combinatorial PSO key explosions.
+///
+/// Mapping: `0 -> 0`, `1..=4 -> 4`, `5..=16 -> 16`, `17..=64 -> 64`, `65+ -> 256`.
+#[inline]
+#[must_use]
+pub const fn light_count_bucket(active_light_count: u16) -> u16 {
+    match active_light_count {
+        0 => 0,
+        1..=4 => 4,
+        5..=16 => 16,
+        17..=64 => 64,
+        _ => 256,
+    }
+}
+
 /// Runtime pipeline & scene parameters that specialize a Foreplay shader micro-kernel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ShaderSpecializationKey {
@@ -196,11 +211,329 @@ pub struct SpecializedKernel {
     pub tensor_core: T1TensorCoreKernelDesc,
 }
 
+/// Target GPU ISA architecture for Bobbin multi-vendor Tensor Core specialization.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BobbinTargetArch {
+    /// NVIDIA Ampere `sm_86` (`HMMA.16816.F16` / `IMMA.16832.S8.S8`, `crates/sex-bobbin`).
+    #[default]
+    NvidiaAmpereSm86,
+    /// AMD RDNA 4 / GFX12 (`WMMA` wave32, aligned with `crates/sex-gpu-amd-accel`).
+    AmdRdna4Wmma,
+    /// Intel Arc Xe / Xe2 (`XMX` `DPAS` sub-group16, aligned with `crates/sex-gpu-intel`).
+    IntelArcXmx,
+}
+
+impl BobbinTargetArch {
+    pub const ALL: [Self; 3] = [
+        Self::NvidiaAmpereSm86,
+        Self::AmdRdna4Wmma,
+        Self::IntelArcXmx,
+    ];
+
+    /// Magic 4-byte binary header tag for this ISA.
+    #[inline]
+    #[must_use]
+    pub const fn magic(self) -> [u8; 4] {
+        match self {
+            Self::NvidiaAmpereSm86 => BOBBIN_SM86_MAGIC,
+            Self::AmdRdna4Wmma => *b"BAMD",
+            Self::IntelArcXmx => *b"BXMX",
+        }
+    }
+
+    /// Numeric architecture identifier embedded in the descriptor header.
+    #[inline]
+    #[must_use]
+    pub const fn arch_id(self) -> u16 {
+        match self {
+            Self::NvidiaAmpereSm86 => BOBBIN_SM86_ARCH, // 86
+            Self::AmdRdna4Wmma => 1200,                 // GFX12 / RDNA 4
+            Self::IntelArcXmx => 2000,                  // Xe2 / Arc XMX
+        }
+    }
+
+    /// Native hardware wave/warp/sub-group width.
+    #[inline]
+    #[must_use]
+    pub const fn warp_size(self) -> u32 {
+        match self {
+            Self::NvidiaAmpereSm86 => 32,
+            Self::AmdRdna4Wmma => 32,
+            Self::IntelArcXmx => 16,
+        }
+    }
+
+    /// Maximum shared/LDS/SLM bytes allocatable to a single workgroup/CTA.
+    #[inline]
+    #[must_use]
+    pub const fn max_shared_mem_per_cta(self) -> u32 {
+        match self {
+            Self::NvidiaAmpereSm86 => 99 * 1024, // GA10x 99 KiB / CTA
+            Self::AmdRdna4Wmma => 64 * 1024,     // RDNA 4 64 KiB LDS / WG
+            Self::IntelArcXmx => 128 * 1024,     // Xe-core 128 KiB SLM
+        }
+    }
+
+    /// Maximum register count per thread before spilling to VRAM/scratch.
+    #[inline]
+    #[must_use]
+    pub const fn max_regs_per_thread(self) -> u16 {
+        match self {
+            Self::NvidiaAmpereSm86 => 255,
+            Self::AmdRdna4Wmma => 256,
+            Self::IntelArcXmx => 256,
+        }
+    }
+
+    /// Maximum concurrent warps/waves resident per SM/CU/Xe-core.
+    #[inline]
+    #[must_use]
+    pub const fn max_warps_per_sm(self) -> u32 {
+        match self {
+            Self::NvidiaAmpereSm86 => 48,
+            Self::AmdRdna4Wmma => 64,
+            Self::IntelArcXmx => 64,
+        }
+    }
+
+    /// Human-readable target label.
+    #[inline]
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::NvidiaAmpereSm86 => "nvidia-ampere-sm86",
+            Self::AmdRdna4Wmma => "amd-rdna4-wmma",
+            Self::IntelArcXmx => "intel-arc-xmx",
+        }
+    }
+}
+
+/// Multi-vendor hardware matrix-multiply (Tensor Core / WMMA / XMX) kernel descriptor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MultiVendorTensorCoreDesc {
+    pub target: BobbinTargetArch,
+    pub op: SatinTensorCoreOp,
+    pub tile_m: u16,
+    pub tile_n: u16,
+    pub tile_k: u16,
+    pub shared_mem_bytes: u32,
+    pub tensor_ops_per_cta: u32,
+    pub opcode_word: u64,
+    pub mnemonic: &'static str,
+}
+
+impl MultiVendorTensorCoreDesc {
+    /// Derive the native matrix-multiply descriptor for `(target, stage)`.
+    #[must_use]
+    pub const fn for_target_and_stage(target: BobbinTargetArch, stage: ForeplaySatinStage) -> Self {
+        let op = stage.tensor_core_op();
+        match (target, op) {
+            (_, SatinTensorCoreOp::None) => Self {
+                target,
+                op,
+                tile_m: 0,
+                tile_n: 0,
+                tile_k: 0,
+                shared_mem_bytes: 0,
+                tensor_ops_per_cta: 0,
+                opcode_word: 0,
+                mnemonic: "ALU_ONLY",
+            },
+            (BobbinTargetArch::NvidiaAmpereSm86, SatinTensorCoreOp::Fp16Mma16x8x16) => Self {
+                target,
+                op,
+                tile_m: 16,
+                tile_n: 8,
+                tile_k: 16,
+                shared_mem_bytes: 16 * 1024,
+                tensor_ops_per_cta: 64,
+                opcode_word: 0x723c_0000_0000_723c,
+                mnemonic: "HMMA.16816.F16",
+            },
+            (BobbinTargetArch::NvidiaAmpereSm86, SatinTensorCoreOp::Int8Imma16x8x32) => Self {
+                target,
+                op,
+                tile_m: 16,
+                tile_n: 8,
+                tile_k: 32,
+                shared_mem_bytes: 24 * 1024,
+                tensor_ops_per_cta: 128,
+                opcode_word: 0x723e_0000_0000_723e,
+                mnemonic: "IMMA.16832.S8.S8",
+            },
+            (BobbinTargetArch::AmdRdna4Wmma, SatinTensorCoreOp::Fp16Mma16x8x16) => Self {
+                target,
+                op,
+                tile_m: 16,
+                tile_n: 16,
+                tile_k: 16,
+                shared_mem_bytes: 16 * 1024,
+                tensor_ops_per_cta: 64,
+                opcode_word: 0xcc41_0000_1616_1616,
+                mnemonic: "v_wmma_f32_16x16x16_f16",
+            },
+            (BobbinTargetArch::AmdRdna4Wmma, SatinTensorCoreOp::Int8Imma16x8x32) => Self {
+                target,
+                op,
+                tile_m: 16,
+                tile_n: 16,
+                tile_k: 16,
+                shared_mem_bytes: 16 * 1024,
+                tensor_ops_per_cta: 128,
+                opcode_word: 0xcc43_0000_1616_1608,
+                mnemonic: "v_wmma_i32_16x16x16_iu8",
+            },
+            (BobbinTargetArch::IntelArcXmx, SatinTensorCoreOp::Fp16Mma16x8x16) => Self {
+                target,
+                op,
+                tile_m: 8,
+                tile_n: 16,
+                tile_k: 16,
+                shared_mem_bytes: 24 * 1024,
+                tensor_ops_per_cta: 64,
+                opcode_word: 0x5900_0000_0816_0010,
+                mnemonic: "dpas.8x8.f16",
+            },
+            (BobbinTargetArch::IntelArcXmx, SatinTensorCoreOp::Int8Imma16x8x32) => Self {
+                target,
+                op,
+                tile_m: 8,
+                tile_n: 16,
+                tile_k: 32,
+                shared_mem_bytes: 24 * 1024,
+                tensor_ops_per_cta: 128,
+                opcode_word: 0x5901_0000_0816_0008,
+                mnemonic: "dpas.8x8.s8",
+            },
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn uses_matrix_unit(&self) -> bool {
+        !matches!(self.op, SatinTensorCoreOp::None)
+    }
+}
+
+/// Register / shared-memory activation-residency telemetry emitted by Bobbin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BobbinResidencyTelemetry {
+    pub target: BobbinTargetArch,
+    pub regs_per_thread: u16,
+    pub shared_mem_bytes_per_cta: u32,
+    pub threads_per_cta: u32,
+    pub active_ctas_per_sm: u32,
+    pub active_warps_per_sm: u32,
+    pub max_warps_per_sm: u32,
+    pub occupancy_pct: u8,
+    /// Number of register spills to VRAM/scratch memory (must be `0` for fused megakernels).
+    pub spills_to_vram: u32,
+    pub local_mem_bytes_per_thread: u32,
+}
+
+impl BobbinResidencyTelemetry {
+    /// Compute occupancy and spill telemetry for `(target, regs_per_thread, shared_mem_bytes, threads_per_cta)`.
+    #[must_use]
+    pub const fn compute(
+        target: BobbinTargetArch,
+        regs_per_thread: u16,
+        shared_mem_bytes_per_cta: u32,
+        threads_per_cta: u32,
+    ) -> Self {
+        let warp = target.warp_size();
+        let max_warps = target.max_warps_per_sm();
+        let max_smem = target.max_shared_mem_per_cta();
+        let max_regs = target.max_regs_per_thread();
+        let warps_per_cta = if threads_per_cta.div_ceil(warp) == 0 {
+            1
+        } else {
+            threads_per_cta.div_ceil(warp)
+        };
+        let spills = if regs_per_thread > max_regs {
+            (regs_per_thread - max_regs) as u32
+        } else {
+            0
+        };
+        let local_mem = spills * 4;
+        let regs_u32 = if regs_per_thread > 1 {
+            regs_per_thread as u32
+        } else {
+            1
+        };
+        let regs_aligned = (regs_u32 + 7) & !7;
+        let reg_file_per_sm: u32 = match target {
+            BobbinTargetArch::NvidiaAmpereSm86 => 65_536,
+            BobbinTargetArch::AmdRdna4Wmma => 131_072,
+            BobbinTargetArch::IntelArcXmx => 131_072,
+        };
+        let threads_nonzero = if threads_per_cta > 1 {
+            threads_per_cta
+        } else {
+            1
+        };
+        let ctas_by_regs = reg_file_per_sm / (regs_aligned * threads_nonzero);
+        let ctas_by_smem = if shared_mem_bytes_per_cta == 0 {
+            16
+        } else {
+            max_smem / shared_mem_bytes_per_cta
+        };
+        let ctas_by_warps = max_warps / warps_per_cta;
+        let min_rs = if ctas_by_regs < ctas_by_smem {
+            ctas_by_regs
+        } else {
+            ctas_by_smem
+        };
+        let active_ctas = if min_rs < ctas_by_warps {
+            min_rs
+        } else {
+            ctas_by_warps
+        };
+        let active_ctas = if active_ctas == 0 { 1 } else { active_ctas };
+        let active_warps = if active_ctas * warps_per_cta > max_warps {
+            max_warps
+        } else {
+            active_ctas * warps_per_cta
+        };
+        let occ = ((active_warps * 100) / max_warps) as u8;
+        Self {
+            target,
+            regs_per_thread,
+            shared_mem_bytes_per_cta,
+            threads_per_cta,
+            active_ctas_per_sm: active_ctas,
+            active_warps_per_sm: active_warps,
+            max_warps_per_sm: max_warps,
+            occupancy_pct: occ,
+            spills_to_vram: spills,
+            local_mem_bytes_per_thread: local_mem,
+        }
+    }
+}
+
+/// Fused **`Rays House`** megakernel descriptor folding scene constants (`light_count`,
+/// `material_mask`) for `Cwbvh8` + `LightTree` + `ReSTIR DI/PT/PG` + `Haar-NRC` +
+/// `ForeplayDenoiser` with zero warm PSO hitches and `spills_to_vram == 0`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FusedMegakernelDescriptor {
+    pub target: BobbinTargetArch,
+    pub active_light_count: u16,
+    pub material_class_mask: u32,
+    pub fused_stages: [ForeplaySatinStage; 6],
+    pub cache_key_fnv1a: u64,
+    pub const_folded_ir_hash: u64,
+    pub tensor_descs: Vec<MultiVendorTensorCoreDesc>,
+    pub residency: BobbinResidencyTelemetry,
+    pub sass_instruction_count: u32,
+    pub native_binary: Vec<u8>,
+    pub compile_time_us: u64,
+}
+
 /// In-process Bobbin live-JIT shader specializer with an FNV-1a hashed kernel cache.
 #[derive(Clone, Debug, Default)]
 pub struct BobbinLiveSpecializer {
     cache: HashMap<ShaderSpecializationKey, SpecializedKernel, Fnv1aBuildHasher>,
     futamura_cache: HashMap<u64, FutamuraMicroKernel, Fnv1aBuildHasher>,
+    megakernel_cache: HashMap<u64, FusedMegakernelDescriptor, Fnv1aBuildHasher>,
     pub cache_hits: u64,
     pub cache_misses: u64,
     pub total_specialize_us: u64,
@@ -214,6 +547,7 @@ impl BobbinLiveSpecializer {
         Self {
             cache: HashMap::with_hasher(Fnv1aBuildHasher),
             futamura_cache: HashMap::with_hasher(Fnv1aBuildHasher),
+            megakernel_cache: HashMap::with_hasher(Fnv1aBuildHasher),
             cache_hits: 0,
             cache_misses: 0,
             total_specialize_us: 0,
@@ -225,7 +559,7 @@ impl BobbinLiveSpecializer {
     #[inline]
     #[must_use]
     pub fn cached_kernel_count(&self) -> usize {
-        self.cache.len() + self.futamura_cache.len()
+        self.cache.len() + self.futamura_cache.len() + self.megakernel_cache.len()
     }
 
     /// Look up an already-specialized kernel without compiling.
@@ -239,6 +573,7 @@ impl BobbinLiveSpecializer {
     pub fn clear_cache(&mut self) {
         self.cache.clear();
         self.futamura_cache.clear();
+        self.megakernel_cache.clear();
     }
 
     /// Cache hit ratio in `0.0..=1.0`.
@@ -380,6 +715,127 @@ impl BobbinLiveSpecializer {
         };
         self.futamura_cache.insert(cache_key, micro);
         (&self.futamura_cache[&cache_key], false)
+    }
+
+    /// Specialize the fused **`Rays House`** megakernel (`LightTreeBuild`, `CwbvhIntersect`,
+    /// `RestirDi`, `RestirPtBounce`, `HaarNrcOnline`, `ForeplayDenoiserInt8`) for `target`,
+    /// folding `light_count` and `material_mask` into a cached native descriptor with
+    /// **0 warm PSO hitches** and register/SMEM residency telemetry (`spills_to_vram == 0`).
+    pub fn specialize_rays_house_fused_megakernel(
+        &mut self,
+        target: BobbinTargetArch,
+        light_count: u16,
+        material_mask: u32,
+    ) -> (&FusedMegakernelDescriptor, bool) {
+        const FUSED_STAGES: [ForeplaySatinStage; 6] = [
+            ForeplaySatinStage::LightTreeBuild,
+            ForeplaySatinStage::CwbvhIntersect,
+            ForeplaySatinStage::RestirDi,
+            ForeplaySatinStage::RestirPtBounce,
+            ForeplaySatinStage::HaarNrcOnline,
+            ForeplaySatinStage::ForeplayDenoiserInt8,
+        ];
+        let light_bucket = light_count_bucket(light_count);
+        let mut h = Fnv1aHasher::default();
+        h.write(&target.magic());
+        h.write(&target.arch_id().to_le_bytes());
+        h.write(&light_bucket.to_le_bytes());
+        h.write(&material_mask.to_le_bytes());
+        h.write(b"RAYS_HOUSE_FUSED_MEGAKERNEL_V1");
+        let cache_key = h.finish();
+
+        if self.megakernel_cache.contains_key(&cache_key) {
+            self.cache_hits += 1;
+            return (&self.megakernel_cache[&cache_key], true);
+        }
+
+        let start = Instant::now();
+        let tensor_descs: Vec<MultiVendorTensorCoreDesc> = FUSED_STAGES
+            .iter()
+            .map(|&stage| MultiVendorTensorCoreDesc::for_target_and_stage(target, stage))
+            .collect();
+
+        // Register/SMEM budget kept strictly below target maximum so spills_to_vram == 0.
+        let active_mats = material_mask.count_ones();
+        let base_regs: u16 = match target {
+            BobbinTargetArch::NvidiaAmpereSm86 => 88,
+            BobbinTargetArch::AmdRdna4Wmma => 96,
+            BobbinTargetArch::IntelArcXmx => 96,
+        };
+        let regs_per_thread = (base_regs
+            + (light_count.min(64) / 8)
+            + (active_mats as u16).min(16))
+        .min(target.max_regs_per_thread());
+        let shared_mem_bytes = tensor_descs
+            .iter()
+            .map(|d| d.shared_mem_bytes)
+            .max()
+            .unwrap_or(16 * 1024)
+            .max(16 * 1024)
+            .min(target.max_shared_mem_per_cta());
+        let residency =
+            BobbinResidencyTelemetry::compute(target, regs_per_thread, shared_mem_bytes, 64);
+
+        let const_folded_ir_hash = fnv1a_64(
+            format!(
+                "{}|lights={light_count}|mats=0x{material_mask:08x}|regs={regs_per_thread}|smem={shared_mem_bytes}",
+                target.label()
+            )
+            .as_bytes(),
+        );
+        let sass_instruction_count = 1680
+            + u32::from(light_count) * 8
+            + active_mats * 24;
+
+        let mut native_binary = Vec::with_capacity(64 + tensor_descs.len() * 16);
+        native_binary.extend_from_slice(&target.magic()); // 0..4
+        native_binary.extend_from_slice(&target.arch_id().to_le_bytes()); // 4..6
+        native_binary.push(FUSED_STAGES.len() as u8); // 6
+        native_binary.push(residency.occupancy_pct); // 7
+        native_binary.extend_from_slice(&const_folded_ir_hash.to_le_bytes()); // 8..16
+        native_binary.extend_from_slice(&regs_per_thread.to_le_bytes()); // 16..18
+        native_binary.extend_from_slice(&light_count.to_le_bytes()); // 18..20
+        native_binary.extend_from_slice(&sass_instruction_count.to_le_bytes()); // 20..24
+        native_binary.extend_from_slice(&material_mask.to_le_bytes()); // 24..28
+        let csum = fnv1a_64(&native_binary) as u32;
+        native_binary.extend_from_slice(&csum.to_le_bytes()); // 28..32
+        native_binary.extend_from_slice(&residency.spills_to_vram.to_le_bytes()); // 32..36
+        native_binary.extend_from_slice(&shared_mem_bytes.to_le_bytes()); // 36..40
+        native_binary.extend_from_slice(&residency.active_ctas_per_sm.to_le_bytes()); // 40..44
+        native_binary.extend_from_slice(&residency.active_warps_per_sm.to_le_bytes()); // 44..48
+        for d in &tensor_descs {
+            if d.uses_matrix_unit() {
+                native_binary.extend_from_slice(&d.opcode_word.to_le_bytes());
+                let mma_meta = (u64::from(d.tile_m) << 48)
+                    | (u64::from(d.tile_n) << 32)
+                    | (u64::from(d.tile_k) << 16)
+                    | u64::from(d.tensor_ops_per_cta as u16);
+                native_binary.extend_from_slice(&mma_meta.to_le_bytes());
+            }
+        }
+
+        let compile_time_us = start.elapsed().as_micros() as u64;
+        self.cache_misses += 1;
+        self.total_specialize_us += compile_time_us;
+        if compile_time_us >= PSO_HITCH_THRESHOLD_US {
+            self.pso_hitches += 1;
+        }
+
+        let desc = FusedMegakernelDescriptor {
+            target,
+            active_light_count: light_count,
+            material_class_mask: material_mask,
+            fused_stages: FUSED_STAGES,
+            cache_key_fnv1a: cache_key,
+            const_folded_ir_hash,
+            tensor_descs,
+            residency,
+            sass_instruction_count,
+            native_binary,
+            compile_time_us,
+        };
+        self.megakernel_cache.insert(cache_key, desc);
+        (&self.megakernel_cache[&cache_key], false)
     }
 }
 
@@ -1114,5 +1570,102 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             assert_eq!(micro2.cache_key_fnv1a, fnv1);
         }
         assert_eq!(jit.pso_hitches, 0);
+    }
+
+    #[test]
+    fn multi_vendor_fused_megakernel_specializes_zero_spills_and_zero_warm_hitches() {
+        let mut jit = BobbinLiveSpecializer::new();
+        let mut seen_hashes = std::collections::HashSet::new();
+        let mut seen_magics = std::collections::HashSet::new();
+
+        for target in BobbinTargetArch::ALL {
+            let (desc, hit1) = jit.specialize_rays_house_fused_megakernel(target, 32, 0x00ff_001f);
+            assert!(!hit1);
+            assert_eq!(desc.target, target);
+            assert_eq!(desc.fused_stages.len(), 6);
+            assert_eq!(&desc.native_binary[0..4], &target.magic());
+            assert_eq!(desc.residency.spills_to_vram, 0, "must have 0 VRAM spills on {target:?}");
+            assert_eq!(desc.residency.local_mem_bytes_per_thread, 0);
+            assert!(desc.residency.occupancy_pct > 0);
+            assert!(desc.residency.active_ctas_per_sm >= 1);
+            assert!(desc.residency.shared_mem_bytes_per_cta <= target.max_shared_mem_per_cta());
+
+            let matrix_ops: Vec<_> = desc
+                .tensor_descs
+                .iter()
+                .filter(|d| d.uses_matrix_unit())
+                .collect();
+            assert_eq!(matrix_ops.len(), 2);
+            match target {
+                BobbinTargetArch::NvidiaAmpereSm86 => {
+                    assert_eq!(matrix_ops[0].mnemonic, "HMMA.16816.F16");
+                    assert_eq!(matrix_ops[1].mnemonic, "IMMA.16832.S8.S8");
+                }
+                BobbinTargetArch::AmdRdna4Wmma => {
+                    assert_eq!(matrix_ops[0].mnemonic, "v_wmma_f32_16x16x16_f16");
+                    assert_eq!(matrix_ops[1].mnemonic, "v_wmma_i32_16x16x16_iu8");
+                }
+                BobbinTargetArch::IntelArcXmx => {
+                    assert_eq!(matrix_ops[0].mnemonic, "dpas.8x8.f16");
+                    assert_eq!(matrix_ops[1].mnemonic, "dpas.8x8.s8");
+                }
+            }
+
+            let h1 = desc.cache_key_fnv1a;
+            let bin1 = desc.native_binary.clone();
+            seen_hashes.insert(h1);
+            seen_magics.insert(target.magic());
+
+            let hitches_before = jit.pso_hitches;
+            let (desc2, hit2) = jit.specialize_rays_house_fused_megakernel(target, 32, 0x00ff_001f);
+            assert!(hit2);
+            assert_eq!(desc2.cache_key_fnv1a, h1);
+            assert_eq!(desc2.native_binary, bin1);
+            assert_eq!(jit.pso_hitches, hitches_before);
+        }
+
+        assert_eq!(seen_hashes.len(), 3);
+        assert_eq!(seen_magics.len(), 3);
+        assert_eq!(jit.cached_kernel_count(), 3);
+        assert_eq!(jit.pso_hitches, 0);
+    }
+
+    #[test]
+    fn light_count_bucket_prevents_fused_megakernel_pso_key_explosion() {
+        assert_eq!(light_count_bucket(0), 0);
+        assert_eq!(light_count_bucket(1), 4);
+        assert_eq!(light_count_bucket(4), 4);
+        assert_eq!(light_count_bucket(5), 16);
+        assert_eq!(light_count_bucket(16), 16);
+        assert_eq!(light_count_bucket(17), 64);
+        assert_eq!(light_count_bucket(64), 64);
+        assert_eq!(light_count_bucket(65), 256);
+        assert_eq!(light_count_bucket(1024), 256);
+
+        let mut jit = BobbinLiveSpecializer::new();
+        let (d17, hit17) = jit.specialize_rays_house_fused_megakernel(
+            BobbinTargetArch::NvidiaAmpereSm86,
+            17,
+            0x000f,
+        );
+        assert!(!hit17);
+        let key = d17.cache_key_fnv1a;
+
+        let (d32, hit32) = jit.specialize_rays_house_fused_megakernel(
+            BobbinTargetArch::NvidiaAmpereSm86,
+            32,
+            0x000f,
+        );
+        assert!(hit32);
+        assert_eq!(d32.cache_key_fnv1a, key);
+
+        let (d64, hit64) = jit.specialize_rays_house_fused_megakernel(
+            BobbinTargetArch::NvidiaAmpereSm86,
+            64,
+            0x000f,
+        );
+        assert!(hit64);
+        assert_eq!(d64.cache_key_fnv1a, key);
+        assert_eq!(jit.cached_kernel_count(), 1);
     }
 }

@@ -14,11 +14,15 @@ struct ReliefTile {
 // Returns signed height and its UV derivatives.
 fn eval_gaussian_relief_lobe(lobe: ReliefLobe, uv: vec2<f32>, f: vec3<f32>) -> vec3<f32> {
     let c = lobe.covariance_pad.xyz;
-    let determinant = c.x * c.z - c.y * c.y;
+    let determinant = max(c.x * c.z - c.y * c.y, 0.0);
     let combined = c + f;
-    // Expand the determinant to retain the small relief term under wide anisotropic footprints.
+    // Expand the determinant to retain the small relief term under wide anisotropic footprints
+    // and protect narrow crease-split lobes from degenerate f32 cancellation.
     let footprint_det = max(f.x * f.z - f.y * f.y, 0.0);
-    let combined_det = determinant + footprint_det + (c.x * f.z + c.z * f.x - 2.0 * c.y * f.y);
+    let combined_det = max(
+        determinant + footprint_det + (c.x * f.z + c.z * f.x - 2.0 * c.y * f.y),
+        1e-18,
+    );
     let delta = uv - lobe.center_amplitude_pad.xy;
     let q = vec2<f32>(
         combined.z * delta.x - combined.y * delta.y,

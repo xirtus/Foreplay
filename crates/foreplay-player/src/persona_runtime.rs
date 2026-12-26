@@ -22,9 +22,9 @@ use foreplay_persona::{
     DnaDefinitionData, DnaGeometryData, DnaJointDrive, DnaPsdEntry, DnaV28Character, DnaV28Rig,
     DnaWrinkleCurveMapping, DnaWriter, ExtremityProfile, GarmentBakeCache, GarmentDrapeSolver,
     HairCardAtlas, HairCardQuad, HairLockCluster, HairStrand, PatternPanel2D, PersonaBodyParams,
-    PersonaDirtyFlags, PersonaExpressionState, PersonaLodTier, PersonaRigOutput,
-    PersonaSpeechAudioBridge, RAW_EXPRESSION_COUNT, SeamEdge, SkinComplexionParams,
-    SkinOpticsVertex, StrandToCardBaker, pack_skin_optics_vertices,
+    PersonaDirtyFlags, PersonaExpressionState, PersonaLodTier, PersonaPhysiologyState,
+    PersonaRigOutput, PersonaSpeechAudioBridge, PhysiologicalSkinState, RAW_EXPRESSION_COUNT,
+    SeamEdge, SkinComplexionParams, SkinOpticsVertex, StrandToCardBaker, pack_skin_optics_vertices,
 };
 use foreplay_physics::persona_cloth::{PersonaBodyCapsule, PersonaClothRig};
 use foreplay_render::persona_gpu::{PersonaGpuFrameDispatch, PersonaLodBudget};
@@ -96,6 +96,10 @@ pub struct PersonaResidentSlot {
     /// evaluation routes through [`DnaV28Rig::evaluate_for_tier`] instead of
     /// the legacy 263→808 pack rig solver. `None` keeps the legacy path.
     pub dna_v28: Option<DnaV28Rig>,
+    /// Live autonomic and respiratory physiology state (heart rate, sweat, blush, breathing).
+    pub physiology: PersonaPhysiologyState,
+    /// Opt-in flag enabling live physiological modulation of skin optics in `build_frame_dispatch`.
+    pub physiology_active: bool,
 }
 
 impl PersonaResidentSlot {
@@ -143,6 +147,8 @@ impl PersonaResidentSlot {
             cloth,
             lod: PersonaLodTier::HeroLod0,
             dna_v28: None,
+            physiology: PersonaPhysiologyState::default(),
+            physiology_active: false,
         };
         if let Some(bytes) = dna_bytes {
             slot.attach_dna_v28(&bytes)?;
@@ -240,6 +246,26 @@ impl PersonaPlayerManager {
         slot.attach_dna_v28(dna_bytes)
     }
 
+    /// Updates the autonomic and respiratory physiology state of registered resident `id`.
+    pub fn set_physiology(
+        &mut self,
+        id: &str,
+        skin: PhysiologicalSkinState,
+        respiration_bpm: f32,
+    ) -> Result<(), String> {
+        let slot = self
+            .residents
+            .get_mut(id)
+            .ok_or_else(|| format!("unknown Persona resident '{id}'"))?;
+        slot.physiology.skin = skin.clamped();
+        if respiration_bpm.is_finite() {
+            slot.physiology.respiration_bpm = respiration_bpm.clamp(4.0, 60.0);
+        }
+        slot.physiology_active = true;
+        slot.dirty.skin_dirty = true;
+        Ok(())
+    }
+
     /// Advances a registered resident by `dt` seconds at `camera_dist_m`:
     /// 1. Selects [`PersonaLodTier`] from `camera_dist_m`.
     /// 2. Applies optional `phoneme_id` + `amplitude` speech coarticulation, marking `expression_dirty`.
@@ -308,6 +334,11 @@ impl PersonaPlayerManager {
             }
         }
 
+        // 4b. Step autonomic & respiratory physiology (pulse flush, sweat, breathing).
+        if slot.physiology_active {
+            slot.physiology.step(dt);
+        }
+
         // 5. Emit GPU frame dispatch and clear surface/groom dirty flags if serviced.
         let dispatch = build_frame_dispatch(slot);
         slot.dirty.skin_dirty = false;
@@ -346,11 +377,18 @@ fn build_frame_dispatch(slot: &PersonaResidentSlot) -> PersonaGpuFrameDispatch {
         PersonaLodTier::ImpostorLod3 => 0,
     };
 
+    let modulated_complexion = if slot.physiology_active {
+        slot.physiology
+            .modulated_complexion(&slot.pack.skin_complexion)
+    } else {
+        slot.pack.skin_complexion
+    };
+
     let skin_verts = if active_vert_count == 0 {
         Vec::new()
     } else {
         build_skin_optics_samples(
-            &slot.pack.skin_complexion,
+            &modulated_complexion,
             slot.pack.identity_hash,
             active_vert_count,
         )
@@ -379,7 +417,7 @@ fn build_frame_dispatch(slot: &PersonaResidentSlot) -> PersonaGpuFrameDispatch {
     };
 
     PersonaGpuFrameDispatch::from_persona(
-        &slot.pack.skin_complexion,
+        &modulated_complexion,
         slot.lod,
         &skin_verts,
         hair_quads,
@@ -1656,5 +1694,45 @@ mod tests {
         let mut bad = pack.clone();
         bad.dna_v28 = Some(b"not dna".to_vec());
         assert!(PersonaResidentSlot::try_from_pack("2855", bad).is_err());
+    }
+
+    #[test]
+    fn resident_physiology_steps_and_modulates_gpu_dispatch() {
+        let mut manager = PersonaPlayerManager::from_fernbank_or_synthetic();
+        let baseline = manager
+            .update_resident("actor_female", 2.0, None, 0.0, 1.0 / 60.0)
+            .expect("actor_female exists");
+
+        manager
+            .set_physiology(
+                "actor_female",
+                PhysiologicalSkinState {
+                    heart_rate_bpm: 145.0,
+                    adrenaline: 0.75,
+                    exertion_sweat: 0.85,
+                    blush_intensity: 0.55,
+                    ..PhysiologicalSkinState::default()
+                },
+                28.0,
+            )
+            .unwrap();
+
+        let exerted = manager
+            .update_resident("actor_female", 2.0, None, 0.0, 0.5)
+            .expect("actor_female exists");
+
+        assert!(
+            exerted.uniforms.pigment_scatter[1]
+                > baseline.uniforms.pigment_scatter[1],
+            "exertion + blush must elevate hemoglobin flush in GPU uniforms"
+        );
+        assert!(
+            exerted.uniforms.surface_optics[1]
+                > baseline.uniforms.surface_optics[1],
+            "exertion sweat must elevate sweat_amount in GPU uniforms"
+        );
+        let slot = manager.resident("actor_female").unwrap();
+        assert!(slot.physiology.time_s >= 0.25);
+        assert!(slot.physiology.chest_expansion_01() > 0.0);
     }
 }

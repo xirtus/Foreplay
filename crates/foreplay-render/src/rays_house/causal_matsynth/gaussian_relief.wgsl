@@ -18,10 +18,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let f = query.footprint_pad.xyz;
     var height_m = tile.size_height_pad.y;
     var slope_uv = vec2<f32>(0.0);
-    for (var i = 0u; i < min(tile.lobe_count_pad.x, 64u); i += 1u) {
+    let count = min(tile.lobe_count_pad.x, 64u);
+    for (var i = 0u; i < count; i += 1u) {
         let contribution = eval_gaussian_relief_lobe(tile.lobes[i], query.uv_pad.xy, f);
         height_m += contribution.x;
         slope_uv += contribution.yz;
     }
-    results[id.x] = vec4<f32>(height_m, slope_uv / tile.size_height_pad.x, 0.0);
+    let inv_size = 1.0 / max(tile.size_height_pad.x, 1e-6);
+    results[id.x] = vec4<f32>(height_m, slope_uv * inv_size, 0.0);
 }

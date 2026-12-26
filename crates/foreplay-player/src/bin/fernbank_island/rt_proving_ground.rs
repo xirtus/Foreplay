@@ -20,7 +20,7 @@ use std::f32::consts::{PI, TAU};
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use bevy_math::{Mat3, Mat4, Quat, Vec2, Vec3};
@@ -28,10 +28,14 @@ use foreplay_core::causal_field::{
     ClusterProjectionDelta, ResponseCardId, WorldFieldCell32, WorldFieldCellUnpacked,
 };
 use foreplay_core::pcg_graph::gradient_noise_2d;
+use foreplay_core::rock_forge::cook_rock_recipe;
 use foreplay_flora::grow::{BarkVertex, TreeModel, grow as grow_flora_tree};
 use foreplay_flora::omm::LeafQuadOmmGpu;
 use foreplay_flora::species::{self, Species};
 use foreplay_flora::splat::{RelightableFloraSplat48, unpack_f16x2};
+use foreplay_ir::rock_recipe::{
+    RockFormation, RockRecipe, RockSilhouette, RockWeathering, RockWeatheringKind,
+};
 use foreplay_matsynth::grow as grow_matsynth;
 use foreplay_matsynth::material::Material as MatsynthMaterial;
 use foreplay_render::arbor_nanite_gpu::{SoftwareOmm64, bake_software_omm_64};
@@ -42,8 +46,10 @@ use foreplay_render::gaussian_causal_splats::{
 };
 use foreplay_render::gpu_pathtracer::{GpuPathCamera, GpuPathTriangle};
 use foreplay_render::multimesh_indirect::{AffineTransform3x4, MultiMesh3D, MultiMeshLodDesc};
+use foreplay_render::occlusion_cull::{BoxOccluder3D, Occluder3D, OccluderInstance3D};
 use foreplay_render::rays_house::backend::{
-    Cwbvh8ComputeBackend, DirectLightingConfig, RayBackend, WgpuRayQueryBackend,
+    BvhBuilderKind, Cwbvh8ComputeBackend, DirectLightingConfig, RayBackend, SmsCausticsConfig,
+    WgpuRayQueryBackend,
 };
 use foreplay_render::rays_house::causal_matsynth::{
     CausalMatsynthScene, MATSYNTH_TILE_DIM, MATSYNTH_TILE_TEXELS, MatsynthCausalTile,
@@ -53,6 +59,7 @@ use foreplay_render::rays_house::denoiser::{
     DenoiserPixelInput, DenoiserTrainingConfig, DenoiserTrainingSample, ForeplayDenoiser,
     ForeplayDenoiserConfig, ForeplayDenoiserWeights,
 };
+use foreplay_render::rays_house::pipeline::RayPipeline;
 use foreplay_render::rays_house::reference_pt::{
     ReferencePathTracer, ReferencePtConfig, compute_linear_hdr_metrics,
 };
@@ -60,11 +67,13 @@ use foreplay_render::rays_house::scene_contract::{
     ContractLightEntry, ContractMeshAsset, GPU_INSTANCE_CUTOUT_OMM, GpuMaterialDesc,
     GpuSceneContract,
 };
+use foreplay_render::rays_house::sms_caustics::SmsSeedRecord;
 use foreplay_render::rays_house::{
     DenoiserGuideAux, INSTANCE_FLAG_CUTOUT_OMM, INSTANCE_FLAG_GLASS_OR_WATER, INSTANCE_FLAG_LEANS,
     INSTANCE_FLAG_MOVING_CASTER, RayBackendKind, RaysHouseLight, RaysHouseSurface,
 };
-use foreplay_render::unified_pipeline::UnifiedRayConfig;
+use foreplay_render::rays_house::volumetric_plumes::VolumetricPlume64;
+use foreplay_render::unified_pipeline::{ImportedPbrTextures, UnifiedRayConfig};
 use foreplay_render::{
     ClusteredLight3D, GiEnvironment, HardwareDrawItem3D, HardwareVertex3D, PerspectiveCamera3D,
     PmremCubemap, UnifiedDrawExtras, UnifiedMultiMeshDraw, UnifiedPipelineConfig,
@@ -75,6 +84,7 @@ use neptune::water::{
     WaterImpactField,
 };
 use serde::Serialize;
+use wgpu::util::DeviceExt;
 
 use super::types::{
     BUNKER_DOOR_POS, CameraFrame, DARK_OPS_CORE_POS, DynamicInstance, HARBOR_VILLAGE_POS,
@@ -1723,6 +1733,7 @@ fn run_m3_fernbank_route(
         inp.prev_camera = prev_cam;
         inp.draw_items = scene.draw_items;
         inp.draw_item_extras = scene.draw_extras;
+        inp.imported_pbr_textures = scene.imported_pbr_textures;
         inp.multimeshes = scene.multimeshes;
         inp.lights = scene.lights;
         inp.decals = scene.decals;
@@ -2710,6 +2721,7 @@ fn flora_cache() -> &'static FloraBotanicalCache {
 struct M3StationScene {
     draw_items: Vec<HardwareDrawItem3D>,
     draw_extras: Vec<UnifiedDrawExtras>,
+    imported_pbr_textures: Vec<Option<Arc<ImportedPbrTextures>>>,
     multimeshes: Vec<UnifiedMultiMeshDraw>,
     lights: Vec<ClusteredLight3D>,
     decals: Vec<PbrDecalDesc>,
@@ -2740,87 +2752,115 @@ fn build_pcg_volcanic_boulder_item(
     seed: u64,
     rock_layer: &MatsynthLayer,
 ) -> HardwareDrawItem3D {
-    // Subdivided octahedron displaced by rock_face Matsynth height + basalt crevices
-    let base_dirs = [
-        Vec3::Y,
-        Vec3::NEG_Y,
-        Vec3::X,
-        Vec3::NEG_X,
-        Vec3::Z,
-        Vec3::NEG_Z,
-    ];
-    let faces = [
-        [0, 2, 4],
-        [0, 4, 3],
-        [0, 3, 5],
-        [0, 5, 2],
-        [1, 4, 2],
-        [1, 3, 4],
-        [1, 5, 3],
-        [1, 2, 5],
+    let silhouette = match seed % 3 {
+        0 => RockSilhouette::JointBlock,
+        1 => RockSilhouette::CliffKit,
+        _ => RockSilhouette::UprightShard,
+    };
+    let mut recipe = RockRecipe::silhouette_preset(silhouette, seed.wrapping_mul(197).wrapping_add(3703));
+    recipe.formation = if seed % 2 == 0 {
+        RockFormation::BlockyGranite
+    } else {
+        RockFormation::Gneiss
+    };
+    recipe.diameter_m = (scale.x.max(scale.z) * 2.0).max(0.8);
+    recipe.height_m = (scale.y * 2.0).max(0.6);
+    recipe.subdivisions = 18;
+    recipe.roundness = Some(0.11);
+    recipe.bedding_strike_deg = 24.0 + ((seed & 0x1F) as f32) * 3.0;
+    recipe.bedding_dip_deg = 18.0 + ((seed & 0x0F) as f32) * 1.5;
+    recipe.strata_spacing_m = Some(0.28);
+    recipe.fracture_count = Some(7);
+    recipe.structure.fold_amplitude_m = Some(0.045);
+    recipe.weathering_seed = Some(seed ^ 0x434F_5645);
+    recipe.weathering = vec![
+        RockWeathering {
+            kind: RockWeatheringKind::RiverAbrasion,
+            intensity: 0.28 * wetness.max(0.25),
+            feature_scale_m: 0.18,
+            azimuth_deg: -85.0,
+            ..RockWeathering::default()
+        },
+        RockWeathering {
+            kind: RockWeatheringKind::Lichen,
+            intensity: 0.32 * (1.0 - ember_glow),
+            feature_scale_m: 0.16,
+            azimuth_deg: -65.0,
+            ..RockWeathering::default()
+        },
     ];
 
-    let mut verts = Vec::with_capacity(48);
-    let mut idxs = Vec::with_capacity(96);
     let rot = Mat4::from_rotation_y(yaw);
+    let mut verts = Vec::new();
+    let mut idxs = Vec::new();
 
-    for tri in faces {
-        let a = base_dirs[tri[0]];
-        let b = base_dirs[tri[1]];
-        let c = base_dirs[tri[2]];
-        let m_ab = ((a + b) * 0.5).normalize();
-        let m_bc = ((b + c) * 0.5).normalize();
-        let m_ca = ((c + a) * 0.5).normalize();
-
-        for sub in [
-            [a, m_ab, m_ca],
-            [m_ab, b, m_bc],
-            [m_ca, m_bc, c],
-            [m_ab, m_bc, m_ca],
-        ] {
-            let base_v = verts.len() as u32;
-            let mut sub_pos = [Vec3::ZERO; 3];
-            let mut sub_uv = [[0.0_f32; 2]; 3];
-            for (k, &dir) in sub.iter().enumerate() {
-                let u = dir.x * 0.5 + dir.y * 0.35 + ((seed & 0xFF) as f32) * 0.01;
-                let v = dir.z * 0.5 + dir.y * 0.25;
-                let h = rock_layer.cavity_at(u, v);
-                let disp = 0.78 + 0.36 * h;
-                let local = dir * scale * disp;
-                sub_pos[k] = center + rot.transform_vector3(local);
-                sub_uv[k] = [u, v];
+    if let Ok(pieces) = cook_rock_recipe(&recipe) {
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = Vec3::splat(f32::NEG_INFINITY);
+        for piece in &pieces {
+            for v in &piece.mesh.vertices {
+                let p = v.position + piece.world_offset;
+                lo = lo.min(p);
+                hi = hi.max(p);
             }
-            let fn_norm = (sub_pos[1] - sub_pos[0])
-                .cross(sub_pos[2] - sub_pos[0])
-                .normalize_or_zero();
-            for k in 0..3 {
-                let (tex_rgb, _, _, ao) = rock_layer.sample(sub_uv[k][0], sub_uv[k][1]);
-                let wet_darken = 1.0 - 0.45 * wetness;
-                let moss_t = ((fn_norm.y - 0.42) * 1.8).clamp(0.0, 0.75) * (1.0 - ember_glow);
+        }
+        let span = (hi - lo).max(Vec3::splat(0.001));
+        let mid = (lo + hi) * 0.5;
+        let target_ext = scale * 2.0;
+
+        for piece in &pieces {
+            let base_v = verts.len() as u32;
+            for v in &piece.mesh.vertices {
+                let p_raw = v.position + piece.world_offset - mid;
+                let p_scaled = (p_raw / span) * target_ext;
+                // Subtle strata micro-relief so basalt silhouettes stay crisp under grazing light.
+                let strata = gradient_noise_2d(
+                    p_scaled.x * 1.4 + ((seed & 0xFF) as f32) * 0.13,
+                    p_scaled.y * 3.8 + p_scaled.z * 0.9,
+                    seed,
+                );
+                let n_local = v.normal.normalize_or(Vec3::Y);
+                let world_pos = center + rot.transform_vector3(p_scaled + n_local * (strata * 0.045));
+                let world_norm = rot.transform_vector3(n_local).normalize_or(Vec3::Y);
+
+                let u = p_scaled.x * 0.42 + p_scaled.z * 0.24 + ((seed & 0xFF) as f32) * 0.017;
+                let v_coord = p_scaled.y * 0.52 + p_scaled.z * 0.31;
+                let (tex_rgb, _, _, tex_ao) = rock_layer.sample(u, v_coord);
+                let crevice = (v.crevice_ao * 0.65 + tex_ao * 0.35).clamp(0.32, 1.0);
+                let strata_tone = 0.86 + 0.24 * v.strata;
+                let mineral_tone = 0.90 + 0.18 * v.mineral;
+                let wet_band = ((0.35 - p_scaled.y / scale.y.max(0.2)).clamp(0.0, 1.0) * 0.35
+                    + wetness * 0.65)
+                    .clamp(0.0, 1.0);
+                let wet_darken = 1.0 - 0.42 * wet_band;
+                let moss_t = ((world_norm.y - 0.46) * 2.1).clamp(0.0, 0.78)
+                    * (1.0 - ember_glow)
+                    * (0.45 + 0.55 * v.moisture.clamp(0.0, 1.0));
                 let mut rgb = [
-                    tex_rgb[0] * ao * wet_darken * (1.0 - moss_t) + 0.14 * moss_t,
-                    tex_rgb[1] * ao * wet_darken * (1.0 - moss_t) + 0.34 * moss_t,
-                    tex_rgb[2] * ao * wet_darken * (1.0 - moss_t) + 0.10 * moss_t,
+                    tex_rgb[0] * crevice * strata_tone * mineral_tone * wet_darken * (1.0 - moss_t)
+                        + 0.14 * moss_t,
+                    tex_rgb[1] * crevice * strata_tone * mineral_tone * wet_darken * (1.0 - moss_t)
+                        + 0.32 * moss_t,
+                    tex_rgb[2] * crevice * strata_tone * mineral_tone * wet_darken * (1.0 - moss_t)
+                        + 0.11 * moss_t,
                 ];
                 if ember_glow > 0.01 {
-                    let fissure = (1.0
-                        - rock_layer.cavity_at(sub_uv[k][0] * 2.0, sub_uv[k][1] * 2.0))
-                    .powf(2.2)
-                        * ember_glow;
+                    let fissure =
+                        (1.0 - rock_layer.cavity_at(u * 2.1, v_coord * 2.1)).powf(2.2) * ember_glow;
                     rgb[0] += fissure * 1.4;
                     rgb[1] += fissure * 0.35;
                     rgb[2] += fissure * 0.05;
                 }
                 verts.push(HardwareVertex3D {
-                    position: sub_pos[k].to_array(),
-                    normal: fn_norm.to_array(),
-                    uv: sub_uv[k],
+                    position: world_pos.to_array(),
+                    normal: world_norm.to_array(),
+                    uv: [u, v_coord],
                     color: [rgb[0], rgb[1], rgb[2], 1.0],
                     joints: [0; 4],
                     weights: [1.0, 0.0, 0.0, 0.0],
                 });
             }
-            idxs.extend_from_slice(&[base_v, base_v + 1, base_v + 2]);
+            idxs.extend(piece.mesh.indices.iter().map(|&i| i + base_v));
         }
     }
 
@@ -2829,7 +2869,7 @@ fn build_pcg_volcanic_boulder_item(
         indices: idxs,
         model_matrix: Mat4::IDENTITY,
         albedo_color: [1.0; 4],
-        roughness: (0.86 - 0.68 * wetness).clamp(0.12, 0.92),
+        roughness: (0.84 - 0.64 * wetness).clamp(0.14, 0.90),
         metallic: 0.04,
         emission: if ember_glow > 0.01 {
             [ember_glow * 1.15, ember_glow * 0.28, ember_glow * 0.04]
@@ -2848,7 +2888,7 @@ fn build_neptune_water_items(
     time_s: f32,
 ) -> (Vec<HardwareDrawItem3D>, usize) {
     let mut water_items = Vec::new();
-    let grid_n = 48usize;
+    let grid_n = if is_plunge_pool { 128usize } else { 80usize };
     let half_ext = if is_plunge_pool { 44.0 } else { 68.0 };
     let step = (half_ext * 2.0) / (grid_n as f32);
 
@@ -2899,7 +2939,7 @@ fn build_neptune_water_items(
                 let fluid = world.sample_fluid(Vec3::new(x, PLUNGE_POOL_POS.y, z), time_s);
                 (
                     Vec3::new(x, fluid.height, z),
-                    (fluid.normal + (sample.normal - Vec3::Y) * 0.75).normalize_or(Vec3::Y),
+                    (fluid.normal + (sample.normal - Vec3::Y) * 0.85).normalize_or(Vec3::Y),
                     fluid.depth,
                     !fluid.in_dry_tunnel && fluid.depth > 0.008,
                 )
@@ -2917,17 +2957,30 @@ fn build_neptune_water_items(
                 )
             };
             wet_mask.push(wet);
-            let trans = optics.transmittance(depth * 1.35);
-            let shallow_sand = Vec3::new(0.16, 0.40, 0.38);
-            let deep_teal = Vec3::new(0.02, 0.14, 0.22);
-            let water_rgb = deep_teal.lerp(shallow_sand, trans.y.clamp(0.0, 1.0));
-            let foam = sample.foam.max(if is_plunge_pool {
-                let d_imp = Vec2::new(x, z + 22.5).length();
-                ((10.5 - d_imp) / 10.5).clamp(0.0, 0.85)
+            let trans = optics.transmittance(depth * 1.45);
+            let shallow_jade = Vec3::new(0.14, 0.44, 0.42);
+            let deep_teal = Vec3::new(0.018, 0.13, 0.23);
+            let water_rgb = deep_teal.lerp(shallow_jade, trans.y.clamp(0.0, 1.0));
+            let foam_noise = gradient_noise_2d(x * 0.55, z * 0.55 - time_s * 0.35, 0xF0A4_0011);
+            let foam = if is_plunge_pool {
+                let mut boil = 0.0_f32;
+                for cascade in super::waterfall::CASCADES {
+                    let imp = cascade.impact();
+                    let d = Vec2::new(x - imp.x, (z - imp.z) * 1.15).length();
+                    let reach = cascade.half_width * 2.1 + 3.2;
+                    let ring = (1.0 - d / reach).clamp(0.0, 1.0);
+                    let ripple = ((ring * 3.8 + foam_noise * 0.45).sin() * 0.5 + 0.5) * ring;
+                    boil = boil.max(ring.powf(1.55) * 0.92 + ripple * 0.28);
+                }
+                let shore_foam = ((0.42 - depth) / 0.42).clamp(0.0, 1.0).powf(1.35)
+                    * (0.55 + 0.45 * foam_noise);
+                sample.foam.max(boil).max(shore_foam * 0.85).clamp(0.0, 0.96)
             } else {
-                ((0.55 - depth) / 0.55).clamp(0.0, 0.65)
-            });
-            let final_rgb = water_rgb.lerp(Vec3::new(0.84, 0.91, 0.96), foam * 0.72);
+                sample
+                    .foam
+                    .max(((0.55 - depth) / 0.55).clamp(0.0, 0.70) * (0.65 + 0.35 * foam_noise))
+            };
+            let final_rgb = water_rgb.lerp(Vec3::new(0.90, 0.95, 0.99), foam * 0.82);
 
             verts.push(HardwareVertex3D {
                 position: position.to_array(),
@@ -2979,28 +3032,43 @@ fn build_neptune_water_items(
         });
     }
 
-    // The deferred proxy uses vertex colors and normals for the falling streaks.
+    // Multi-stream aerated Neptune waterfall chutes + sculpted plunge boil foam cushions
     if is_plunge_pool {
         let mut w_verts = Vec::new();
         let mut w_idxs = Vec::new();
         for (index, cascade) in super::waterfall::CASCADES.into_iter().enumerate() {
-            cascade.append_ribbon_with_columns(48, &mut w_verts, &mut w_idxs, |vertex| {
+            let seed = 0x32ca_5cad + index as u64;
+            cascade.append_ribbon_with_columns(64, &mut w_verts, &mut w_idxs, |vertex| {
                 let across = vertex.uv.x;
                 let fall = vertex.uv.y;
-                let seed = 0x32ca_5cad + index as u64;
-                let sheets = gradient_noise_2d(across * 13.0, fall * 2.4 - time_s * 0.85, seed);
+                // Curl outer edges back into the cliff so sheets read as cylindrical water plumes,
+                // never razor-flat billboard ribbons.
+                let edge_dist = (across * 2.0 - 1.0).abs();
+                let edge_curl = edge_dist.powf(2.6);
+                let chutes = gradient_noise_2d(across * 9.0, fall * 1.8 - time_s * 0.7, seed);
+                let sheets = gradient_noise_2d(across * 17.0, fall * 3.1 - time_s * 1.1, seed + 8);
                 let fibers = gradient_noise_2d(
-                    across * 31.0 + sheets * 0.5,
-                    fall * 5.0 - time_s * 2.2,
-                    seed + 16,
+                    across * 39.0 + sheets * 0.65,
+                    fall * 6.5 - time_s * 2.4,
+                    seed + 19,
                 );
-                let strand = (0.46 + 0.48 * sheets + 0.35 * fibers).clamp(0.0, 1.0);
-                let foam = (0.68 * strand.powi(2) + 0.34 * vertex.foam).clamp(0.0, 1.0);
-                let color = Vec3::new(0.04, 0.13, 0.20).lerp(Vec3::new(0.82, 0.93, 1.0), foam);
-                let normal = (vertex.normal + Vec3::new(fibers * 0.22, sheets * 0.08, 0.0))
-                    .normalize_or(vertex.normal);
+                let swell = (0.35 + 0.65 * fall) * (0.45 * chutes + 0.30 * sheets) - 0.55 * edge_curl;
+                let displaced_pos = vertex.position + vertex.normal * (swell * 0.85);
+                let strand = (0.36 + 0.42 * sheets + 0.38 * fibers + 0.22 * chutes).clamp(0.0, 1.0);
+                let lip_froth = (1.0 - fall).powi(5) * 0.55;
+                let foot_boil = fall.powf(2.2) * 0.62;
+                let foam = ((0.62 * strand.powf(1.5) + lip_froth + foot_boil)
+                    * (1.0 - 0.35 * edge_curl))
+                    .clamp(0.08, 1.0);
+                let cold_teal = Vec3::new(0.05, 0.20, 0.29);
+                let aerated_white = Vec3::new(0.90, 0.96, 1.0);
+                let color = cold_teal.lerp(aerated_white, foam);
+                let side_bend = (across * 2.0 - 1.0) * 0.55;
+                let normal = (vertex.normal
+                    + Vec3::new(fibers * 0.28 + side_bend, sheets * 0.14 - 0.08, 0.12 * (1.0 - edge_curl)))
+                .normalize_or(vertex.normal);
                 HardwareVertex3D {
-                    position: vertex.position.to_array(),
+                    position: displaced_pos.to_array(),
                     normal: normal.to_array(),
                     uv: vertex.uv.to_array(),
                     color: [color.x, color.y, color.z, 1.0],
@@ -3008,13 +3076,70 @@ fn build_neptune_water_items(
                     weights: [1.0, 0.0, 0.0, 0.0],
                 }
             });
+
+            // Sculpted billowing plunge-boil foam cushions right where the cascade slams into the pool.
+            let impact = cascade.impact();
+            let puff_count = 7usize;
+            for p_i in 0..puff_count {
+                let t = (p_i as f32 / (puff_count - 1) as f32) * 2.0 - 1.0;
+                let puff_seed = seed.wrapping_add(p_i as u64 * 31 + 101);
+                let jitter_z = gradient_noise_2d(t * 2.3, p_i as f32 * 0.7, puff_seed) * 1.4;
+                let center = Vec3::new(
+                    impact.x + t * cascade.half_width * 0.92,
+                    PLUNGE_POOL_POS.y - 0.15 + (1.0 - t.abs()) * 0.55,
+                    impact.z - 0.5 + jitter_z,
+                );
+                let rx = cascade.half_width * (0.34 + 0.16 * (1.0 - t.abs()));
+                let ry = 0.95 + 0.85 * (1.0 - t.abs());
+                let rz = 2.0 + 1.1 * (1.0 - t.abs());
+                let lat_n = 8usize;
+                let lon_n = 14usize;
+                let base_v = w_verts.len() as u32;
+                for ilat in 0..=lat_n {
+                    let phi = (ilat as f32 / lat_n as f32) * PI * 0.52;
+                    let sin_p = phi.sin();
+                    let cos_p = phi.cos();
+                    for ilon in 0..=lon_n {
+                        let theta = (ilon as f32 / lon_n as f32) * TAU;
+                        let dir = Vec3::new(cos_p * theta.cos(), sin_p, cos_p * theta.sin());
+                        let billow = gradient_noise_2d(
+                            dir.x * 2.5 + t,
+                            dir.z * 2.5 - time_s * 0.6,
+                            puff_seed,
+                        );
+                        let disp = 0.84 + 0.34 * billow;
+                        let pos = center + Vec3::new(dir.x * rx, dir.y * ry, dir.z * rz) * disp;
+                        let foam_t = (0.72 + 0.28 * dir.y + 0.15 * billow).clamp(0.55, 1.0);
+                        let rgb = Vec3::new(0.68, 0.84, 0.92)
+                            .lerp(Vec3::new(0.95, 0.98, 1.0), foam_t);
+                        w_verts.push(HardwareVertex3D {
+                            position: pos.to_array(),
+                            normal: (dir + Vec3::Y * 0.35).normalize_or(Vec3::Y).to_array(),
+                            uv: [ilon as f32 / lon_n as f32, ilat as f32 / lat_n as f32],
+                            color: [rgb.x, rgb.y, rgb.z, 1.0],
+                            joints: [0; 4],
+                            weights: [1.0, 0.0, 0.0, 0.0],
+                        });
+                    }
+                }
+                let p_stride = (lon_n + 1) as u32;
+                for ilat in 0..lat_n as u32 {
+                    for ilon in 0..lon_n as u32 {
+                        let a = base_v + ilat * p_stride + ilon;
+                        let b = a + 1;
+                        let c = a + p_stride;
+                        let d = c + 1;
+                        w_idxs.extend_from_slice(&[a, b, c, b, d, c]);
+                    }
+                }
+            }
         }
         water_items.push(HardwareDrawItem3D {
             vertices: w_verts,
             indices: w_idxs,
             model_matrix: Mat4::IDENTITY,
             albedo_color: [1.0; 4],
-            roughness: 0.24,
+            roughness: 0.22,
             metallic: 0.0,
             emission: [0.0; 3],
             skin_palette_index: None,
@@ -3314,13 +3439,13 @@ fn build_station_scene(
     let is_plunge_pool =
         (focus_xz - Vec2::new(PLUNGE_POOL_POS.x, PLUNGE_POOL_POS.z)).length() < 55.0;
 
-    // 1. High-resolution Matsynth terrain patch with rut tracks & Neptune chromatic caustics
+    // 1. High-resolution Matsynth terrain patch with stratified rock/sand/dirt/compost/frost zones
     let mut terrain = build_terrain_patch_item_detailed(
         world,
         matsynth,
         focus_xz,
-        72.0,
-        64,
+        if is_plunge_pool { 64.0 } else { 72.0 },
+        if is_plunge_pool { 128 } else { 96 },
         is_plunge_pool,
         time_s,
     );
@@ -3763,10 +3888,49 @@ fn build_station_scene(
         });
     }
 
-    let lights = weather_to_clustered_lights(weather, inside_bunker);
+    let mut lights = weather_to_clustered_lights(weather, inside_bunker);
+    let mut imported_pbr_textures: Vec<Option<Arc<ImportedPbrTextures>>> =
+        vec![None; items.len()];
+
+    if is_plunge_pool {
+        // 7. Foreground `shore_hearth` campfire/ember cluster on the dry rocky bank edge
+        //    emitting a warm orange point `ClusteredLight3D` (`RaysHouseLight`) for real RT
+        //    warm-vs-cool contrast against the cool waterfall chutes & jade plunge pool.
+        //    (Alpha-blended mist/flame billboard quads are omitted until the RaysHouse G-buffer
+        //    primary path composites translucent layers without solid-quad masking.)
+        append_shore_hearth_campfire(
+            world,
+            matsynth,
+            &mut items,
+            &mut extras,
+            &mut imported_pbr_textures,
+            &mut lights,
+            &mut decals,
+        );
+
+        // Subtle foreground rut & rich forest compost decals so micro-zones read crisply
+        for &(dx, dz, sx, sz, layer, col, mix) in &[
+            (10.0, -43.5, 6.2, 6.2, 3i32, [0.32, 0.24, 0.17, 0.62], 0.58f32), // muddy dirt rut
+            (6.0, -39.5, 5.4, 5.4, 3i32, [0.28, 0.21, 0.15, 0.58], 0.52),      // damp trail earth
+            (-11.5, -36.5, 6.8, 6.8, 1i32, [0.16, 0.13, 0.09, 0.62], 0.55),    // dark forest compost
+            (14.5, -35.5, 6.4, 6.4, 1i32, [0.15, 0.12, 0.09, 0.60], 0.52),     // dappled litter
+        ] {
+            let dy = world.terrain_height(dx, dz);
+            if dy > PLUNGE_POOL_POS.y + 0.15 {
+                let mut d = PbrDecalDesc::new(Vec3::new(dx, dy, dz), Vec3::new(sx, 2.8, sz), col);
+                d.atlas_layer = layer;
+                d.albedo_mix = mix;
+                d.orm = [0.68, 0.42, 0.0];
+                d.orm_mix = 0.52;
+                decals.push(d);
+            }
+        }
+    }
+
     M3StationScene {
         draw_items: items,
         draw_extras: extras,
+        imported_pbr_textures,
         multimeshes,
         lights,
         decals,
@@ -3777,6 +3941,116 @@ fn build_station_scene(
         relightable_splats,
         neptune_water_vertices,
     }
+}
+
+/// Single source of truth for the foreground `shore_hearth` campfire world coordinate,
+/// shared by the hearth stones/embers/point-light AND the volumetric 3D flame plumes.
+fn shore_hearth_position(world: &IslandWorld) -> Vec3 {
+    // Open dry shoreline clearing between the two foreground mossy basalt boulders
+    // in the Station 3 hero frame (looking from (16, 10.5, -60) -> (0, 1.5, -28)).
+    let mut hx = 7.8_f32;
+    let mut hz = -48.6_f32;
+    for _ in 0..8 {
+        if world.terrain_height(hx, hz) >= PLUNGE_POOL_POS.y + 0.45 {
+            break;
+        }
+        hx -= 0.4;
+        hz -= 0.8;
+    }
+    let hy = world.terrain_height(hx, hz);
+    Vec3::new(hx, hy, hz)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_shore_hearth_campfire(
+    world: &IslandWorld,
+    matsynth: &MatsynthPbrBundle,
+    items: &mut Vec<HardwareDrawItem3D>,
+    extras: &mut Vec<UnifiedDrawExtras>,
+    imported_pbr_textures: &mut Vec<Option<Arc<ImportedPbrTextures>>>,
+    lights: &mut Vec<ClusteredLight3D>,
+    decals: &mut Vec<PbrDecalDesc>,
+) {
+    let hearth_pos = shore_hearth_position(world);
+    let hx = hearth_pos.x;
+    let hz = hearth_pos.z;
+
+    // 1. Ring of 6 mossy basalt hearth stones cooked with RockForge
+    for i in 0..6usize {
+        let a = (i as f32 / 6.0) * TAU + 0.18;
+        let rx = hx + a.cos() * 0.92;
+        let rz = hz + a.sin() * 0.88;
+        let ry = world.terrain_height(rx, rz);
+        let stone = build_pcg_volcanic_boulder_item(
+            Vec3::new(rx, ry + 0.14, rz),
+            Vec3::new(0.36 + (i % 2) as f32 * 0.08, 0.24, 0.30),
+            a,
+            0.35,
+            0.0,
+            0x4EA2_7400 + i as u64,
+            &matsynth.rock_face,
+        );
+        items.push(stone);
+        extras.push(UnifiedDrawExtras::default());
+        imported_pbr_textures.push(None);
+    }
+
+    // 2. Glowing warm charcoal ember mound at the pit center
+    let mut embers = build_pcg_volcanic_boulder_item(
+        hearth_pos + Vec3::new(0.0, 0.08, 0.0),
+        Vec3::new(0.58, 0.18, 0.54),
+        0.4,
+        0.05,
+        0.95,
+        0x4EA2_7E00,
+        &matsynth.rock_face,
+    );
+    embers.emission = [6.8, 1.9, 0.32];
+    items.push(embers);
+    extras.push(UnifiedDrawExtras::default());
+    imported_pbr_textures.push(None);
+
+    // 3. Three crossed driftwood logs tilted inward over the embers
+    for i in 0..3usize {
+        let yaw = (i as f32 / 3.0) * TAU + 0.45;
+        let log_mat = Mat4::from_translation(hearth_pos + Vec3::new(0.0, 0.26, 0.0))
+            * Mat4::from_rotation_y(yaw)
+            * Mat4::from_rotation_z(0.52)
+            * Mat4::from_scale(Vec3::new(0.11, 0.82, 0.11));
+        items.push(HardwareDrawItem3D::new_cube(
+            1.0,
+            log_mat,
+            [0.14, 0.09, 0.06, 1.0],
+            0.88,
+            0.0,
+        ));
+        extras.push(UnifiedDrawExtras::default());
+        imported_pbr_textures.push(None);
+    }
+
+    // 4. Scorched ash & warm ember bounce decal beneath the pit
+    let mut ash_decal = PbrDecalDesc::new(
+        hearth_pos,
+        Vec3::new(2.4, 1.2, 2.4),
+        [0.12, 0.08, 0.06, 0.82],
+    );
+    ash_decal.atlas_layer = 2;
+    ash_decal.emission = [1.8, 0.52, 0.10];
+    ash_decal.emission_energy = 0.90;
+    decals.push(ash_decal);
+
+    // 5. Real RT warm orange campfire point light (`RaysHouseLight`)
+    //    creating crisp warm-vs-cool contrast against the cool waterfall & blue-green pool.
+    //    (Opaque alpha-billboard flame quads removed to prevent square artifacts in G-buffer.)
+    // Raised slightly and softened to prevent 1/d^2 near-field firefly spikes (>400 HDR luma)
+    // on hearth stones/logs directly adjacent to the ember mound.
+    lights.push(ClusteredLight3D::point(
+        [hearth_pos.x, hearth_pos.y + 1.05, hearth_pos.z],
+        [1.0, 0.50, 0.18],
+        10.0,
+        18.0,
+        true,
+    ));
 }
 
 fn build_terrain_patch_item(
@@ -3826,50 +4100,149 @@ fn build_terrain_patch_item_detailed(
             // Keep the gameplay basin as the caustic receiver. The rut remains
             // a local presentation detail on the dry exterior trail.
             let d_pool = Vec2::new(x - PLUNGE_POOL_POS.x, z - PLUNGE_POOL_POS.z).length();
-            let rut_offset = (z + 27.0 + (x - 36.0) * 0.28).abs();
-            let in_rut = rut_offset > 0.55 && rut_offset < 1.15 && y > 1.2 && y < 12.0;
+            let rut_offset = if eval_caustics {
+                // Curved foreground trail carving from (14, -48) toward the pool shore (4, -38)
+                let bank_t = ((z + 48.0) / 10.5).clamp(0.0, 1.0);
+                let trail_cx = 13.5 - bank_t * 9.0 + (bank_t * PI).sin() * 1.6;
+                let along_ok = z > -52.0 && z < -36.5 && (x - trail_cx).abs() < 3.0;
+                if along_ok {
+                    (x - trail_cx).abs()
+                } else {
+                    99.0
+                }
+            } else {
+                (z + 27.0 + (x - 36.0) * 0.28).abs()
+            };
+            let in_rut = rut_offset > 0.48 && rut_offset < 1.18 && y > 1.25 && y < 12.0;
             if in_rut {
-                y -= 0.14;
+                y -= 0.13;
             }
 
-            let u = x * 0.12;
-            let v = z * 0.12;
-            let mut color = match mat {
+            let u = x * 0.14;
+            let v = z * 0.14;
+            let slope_rock = ((0.78 - norm.y) / 0.28).clamp(0.0, 1.0);
+            let zone_n = gradient_noise_2d(x * 0.11, z * 0.11, 0x5EED_07E1);
+            let detail_n = gradient_noise_2d(x * 0.43, z * 0.43, 0xD37A_1105);
+            let (rock_rgb, _, _, rock_ao) = matsynth.rock_face.sample(u * 1.15, v * 0.85 + y * 0.06);
+            let (moss_rgb, _, _, moss_ao) = matsynth.forest_floor.sample(u * 1.25, v * 1.25);
+            let (compost_rgb, _, _, compost_ao) = matsynth.mud_leaves.sample(u * 1.35, v * 1.35);
+
+            // Base zone from terrain material id
+            let base_rgb = match mat {
                 super::types::MAT_SAND => {
-                    let (rgb, _, _, ao) = matsynth.forest_floor.sample(u, v);
-                    let wet = if y < 1.1 { 0.68 } else { 1.0 };
+                    let wet_sand = if y < 1.35 { 0.60 } else if y < 2.2 { 0.80 } else { 1.0 };
+                    let grain = 0.86 + 0.18 * detail_n;
                     [
-                        (0.68 + rgb[0] * 0.28) * ao * wet,
-                        (0.60 + rgb[1] * 0.24) * ao * wet,
-                        (0.44 + rgb[2] * 0.20) * ao * wet,
-                        1.0,
+                        (0.56 + moss_rgb[0] * 0.22 + compost_rgb[0] * 0.14) * moss_ao * wet_sand * grain,
+                        (0.49 + moss_rgb[1] * 0.20 + compost_rgb[1] * 0.11) * moss_ao * wet_sand * grain,
+                        (0.36 + moss_rgb[2] * 0.16 + compost_rgb[2] * 0.09) * moss_ao * wet_sand * grain,
                     ]
                 }
                 super::types::MAT_GRASS_MOSS => {
-                    let layer = if in_rut {
-                        &matsynth.mud_leaves
+                    // Blend lush forest moss with pine-needle compost/litter and muddy trails
+                    let compost_t = if in_rut {
+                        0.92
                     } else {
-                        &matsynth.forest_floor
+                        ((zone_n - 0.18) * 1.35).clamp(0.0, 0.72)
                     };
-                    let (rgb, _, _, ao) = layer.sample(u, v);
-                    [rgb[0] * ao, rgb[1] * ao, rgb[2] * ao, 1.0]
-                }
-                super::types::MAT_BASALT_CLIFF => {
-                    let (rgb, _, _, ao) = matsynth.rock_face.sample(u, v);
-                    let pool_wet = if d_pool < 28.0 { 0.58 } else { 1.0 };
                     [
-                        rgb[0] * ao * pool_wet,
-                        rgb[1] * ao * pool_wet,
-                        rgb[2] * ao * pool_wet,
-                        1.0,
+                        (moss_rgb[0] * moss_ao) * (1.0 - compost_t)
+                            + (compost_rgb[0] * compost_ao * 0.92) * compost_t,
+                        (moss_rgb[1] * moss_ao) * (1.0 - compost_t)
+                            + (compost_rgb[1] * compost_ao * 0.84) * compost_t,
+                        (moss_rgb[2] * moss_ao) * (1.0 - compost_t)
+                            + (compost_rgb[2] * compost_ao * 0.76) * compost_t,
                     ]
                 }
-                super::types::MAT_ASPHALT_ROAD => [0.16, 0.17, 0.19, 1.0],
-                _ => {
-                    let (rgb, _, _, ao) = matsynth.mud_leaves.sample(u, v);
-                    [rgb[0] * ao, rgb[1] * ao, rgb[2] * ao, 1.0]
+                super::types::MAT_BASALT_CLIFF => {
+                    let strata = 0.78 + 0.26 * ((y * 0.65 + zone_n * 1.4).sin() * 0.5 + 0.5);
+                    let pool_wet = if d_pool < 28.0 { 0.58 } else { 0.92 };
+                    [
+                        rock_rgb[0] * rock_ao * strata * pool_wet,
+                        rock_rgb[1] * rock_ao * strata * pool_wet,
+                        rock_rgb[2] * rock_ao * strata * pool_wet,
+                    ]
                 }
+                super::types::MAT_ASPHALT_ROAD => [0.16, 0.17, 0.19],
+                _ => [
+                    compost_rgb[0] * compost_ao,
+                    compost_rgb[1] * compost_ao,
+                    compost_rgb[2] * compost_ao,
+                ],
             };
+
+            // Layer 1: steep faces expose wet dark stratified basalt rock
+            let rock_wet = if d_pool < 30.0 { 0.62 } else { 0.92 };
+            let mut rgb = [
+                base_rgb[0] * (1.0 - slope_rock) + rock_rgb[0] * rock_ao * rock_wet * slope_rock,
+                base_rgb[1] * (1.0 - slope_rock) + rock_rgb[1] * rock_ao * rock_wet * slope_rock,
+                base_rgb[2] * (1.0 - slope_rock) + rock_rgb[2] * rock_ao * rock_wet * slope_rock,
+            ];
+
+            // Layer 2: damp shoreline sand/pebble collar right around the plunge pool rim
+            if d_pool < 26.5 && y < 2.38 && norm.y > 0.62 {
+                let sand_t = ((2.38 - y) / 1.45).clamp(0.0, 0.92) * ((norm.y - 0.62) / 0.24).clamp(0.0, 1.0);
+                let wet_darken = if y < 1.38 { 0.56 } else if y < 1.85 { 0.76 } else { 0.92 };
+                let sparkle = 0.88 + 0.20 * detail_n;
+                rgb[0] = rgb[0] * (1.0 - sand_t) + 0.60 * sparkle * wet_darken * sand_t;
+                rgb[1] = rgb[1] * (1.0 - sand_t) + 0.50 * sparkle * wet_darken * sand_t;
+                rgb[2] = rgb[2] * (1.0 - sand_t) + 0.35 * sparkle * wet_darken * sand_t;
+            }
+
+            // Layer 2b (Station 3 showcase): crisp muddy dirt ruts & dark rich forest compost
+            // under dappled leaf shadows right in the visible foreground bank.
+            if eval_caustics {
+                if in_rut {
+                    let mud_t = (1.0 - ((rut_offset - 0.83).abs() / 0.35).clamp(0.0, 1.0)).powf(0.75);
+                    let rut_wet = 0.52 + 0.22 * detail_n;
+                    rgb[0] = rgb[0] * (1.0 - mud_t * 0.90) + (0.28 * rut_wet) * (mud_t * 0.90);
+                    rgb[1] = rgb[1] * (1.0 - mud_t * 0.90) + (0.19 * rut_wet) * (mud_t * 0.90);
+                    rgb[2] = rgb[2] * (1.0 - mud_t * 0.90) + (0.12 * rut_wet) * (mud_t * 0.90);
+                }
+
+                // Dark rich forest compost pockets near flanking bank trees / ferns
+                let d_compost_l = Vec2::new(x + 13.5, z + 37.0).length();
+                let d_compost_r = Vec2::new(x - 16.5, z + 35.5).length();
+                let d_compost_f = Vec2::new(x + 2.0, z + 46.5).length();
+                let compost_zone = ((1.0 - d_compost_l / 9.5).clamp(0.0, 1.0))
+                    .max((1.0 - d_compost_r / 8.5).clamp(0.0, 1.0))
+                    .max((1.0 - d_compost_f / 8.0).clamp(0.0, 1.0));
+                if compost_zone > 0.01 && y > 1.35 && norm.y > 0.55 {
+                    let c_t = (compost_zone * (0.72 + 0.35 * zone_n)).clamp(0.0, 0.88);
+                    let humus_shade = 0.54 + 0.28 * detail_n;
+                    rgb[0] = rgb[0] * (1.0 - c_t) + compost_rgb[0] * compost_ao * 0.62 * humus_shade * c_t;
+                    rgb[1] = rgb[1] * (1.0 - c_t) + compost_rgb[1] * compost_ao * 0.50 * humus_shade * c_t;
+                    rgb[2] = rgb[2] * (1.0 - c_t) + compost_rgb[2] * compost_ao * 0.38 * humus_shade * c_t;
+                }
+            }
+
+            // Layer 3: cool frost / snow-dusted upper cliff shoulders + shaded foreground bank
+            // frost pockets where cold waterfall spray settles.
+            let upper_frost = if y > 16.0 && norm.y > 0.54 {
+                (((y - 16.0) / 14.0).clamp(0.0, 1.0)
+                    * ((norm.y - 0.54) / 0.30).clamp(0.0, 1.0)
+                    * (0.68 + 0.32 * zone_n))
+                    .clamp(0.0, 0.90)
+            } else {
+                0.0
+            };
+            let bank_frost = if eval_caustics && norm.y > 0.52 && y > 1.4 {
+                let d_frost_a = Vec2::new(x + 9.0, z + 42.5).length();
+                let d_frost_b = Vec2::new(x - 16.5, z + 42.0).length();
+                let pocket = ((1.0 - d_frost_a / 6.8).clamp(0.0, 1.0))
+                    .max((1.0 - d_frost_b / 5.8).clamp(0.0, 1.0));
+                (pocket.powf(0.85) * (0.72 + 0.32 * detail_n)).clamp(0.0, 0.86)
+            } else {
+                0.0
+            };
+            let frost_t = upper_frost.max(bank_frost);
+            if frost_t > 0.01 {
+                rgb[0] = rgb[0] * (1.0 - frost_t) + 0.86 * frost_t;
+                rgb[1] = rgb[1] * (1.0 - frost_t) + 0.90 * frost_t;
+                rgb[2] = rgb[2] * (1.0 - frost_t) + 0.96 * frost_t;
+            }
+
+            let mut color = [rgb[0], rgb[1], rgb[2], 1.0];
 
             if eval_caustics && d_pool < 22.0 {
                 let water = world.sample_fluid(Vec3::new(x, PLUNGE_POOL_POS.y, z), time_s);
@@ -4230,13 +4603,92 @@ fn summarize_hdr(hdr_rgba32f: &[f32]) -> HdrMetricsSummary {
     }
 }
 
+/// Single-gamma AgX Punchy display tonemap for PNG capture output only.
+///
+/// The Blender/Sobotka 6th-order AgX polynomial already outputs display-referred
+/// (~gamma 2.2 / sRGB) values; applying `linear_to_srgb` a second time (as in the
+/// default `TONEMAP_RESOLVE_WGSL` path with `srgb_encode = true` and
+/// `pbr_gi::agx_tonemap_srgb`) double-encodes gamma and washes out shadows/foliage.
+/// Linear `.hdr` captures and all M1–M3 numeric parity gates remain untouched.
+#[inline]
+#[allow(clippy::excessive_precision)]
+fn tonemap_hdr_to_display_srgb(rgb: [f32; 3]) -> [f32; 3] {
+    let r = if rgb[0].is_finite() {
+        rgb[0].max(0.0)
+    } else {
+        0.0
+    };
+    let g = if rgb[1].is_finite() {
+        rgb[1].max(0.0)
+    } else {
+        0.0
+    };
+    let b = if rgb[2].is_finite() {
+        rgb[2].max(0.0)
+    } else {
+        0.0
+    };
+
+    // 1. BT.709 sRGB -> AgX inset working space
+    let agx = [
+        0.84247906 * r + 0.07843360 * g + 0.07922373 * b,
+        0.09761305 * r + 0.87842514 * g + 0.02401664 * b,
+        0.05601087 * r + 0.10957608 * g + 0.83445586 * b,
+    ];
+
+    // 2. Log2 encoding across 16.5 EV dynamic range
+    let min_ev = -12.47393_f32;
+    let max_ev = 4.026069_f32;
+    let inv_range = 1.0 / (max_ev - min_ev);
+
+    let sig = agx.map(|c| {
+        let x = ((c.max(1e-10).log2() - min_ev) * inv_range).clamp(0.0, 1.0);
+        let x2 = x * x;
+        let x4 = x2 * x2;
+        let x6 = x4 * x2;
+        (15.5 * x6 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x
+            - 0.00232)
+            .clamp(0.0, 1.0)
+    });
+
+    // 3. Inverse AgX outset matrix (already display-referred — no second sRGB encode)
+    let mut out = [
+        (1.19687900 * sig[0] - 0.05289685 * sig[1] - 0.05197130 * sig[2]).clamp(0.0, 1.0),
+        (-0.09802088 * sig[0] + 1.15190310 * sig[1] - 0.05389661 * sig[2]).clamp(0.0, 1.0),
+        (-0.04464670 * sig[0] - 0.08984370 * sig[1] + 1.20577770 * sig[2]).clamp(0.0, 1.0),
+    ];
+
+    // 4. Subtle filmic Punchy look (restores exterior foliage contrast & saturation)
+    let luma = 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2];
+    const SAT: f32 = 1.15;
+    const POWER: f32 = 1.10;
+    for ch in &mut out {
+        *ch = (luma + (*ch - luma) * SAT).clamp(0.0, 1.0).powf(POWER);
+    }
+    out
+}
+
 fn save_unified_outputs(
     dir: &Path,
     stem: &str,
     out: &UnifiedRenderFrameOutput,
 ) -> Result<(), String> {
     let png_path = dir.join(format!("{stem}.png"));
-    let img = image::RgbaImage::from_raw(out.width, out.height, out.rgba8.clone())
+    let expected_len = (out.width as usize) * (out.height as usize) * 4;
+    let rgba8 = if out.hdr_rgba32f.len() == expected_len {
+        let mut buf = Vec::with_capacity(expected_len);
+        for px in out.hdr_rgba32f.chunks_exact(4) {
+            let srgb = tonemap_hdr_to_display_srgb([px[0], px[1], px[2]]);
+            buf.push((srgb[0] * 255.0).round() as u8);
+            buf.push((srgb[1] * 255.0).round() as u8);
+            buf.push((srgb[2] * 255.0).round() as u8);
+            buf.push((px[3].clamp(0.0, 1.0) * 255.0).round() as u8);
+        }
+        buf
+    } else {
+        out.rgba8.clone()
+    };
+    let img = image::RgbaImage::from_raw(out.width, out.height, rgba8)
         .ok_or_else(|| format!("failed to build RgbaImage for {stem}"))?;
     img.save(&png_path)
         .map_err(|e| format!("failed to save {}: {e}", png_path.display()))?;
@@ -4257,10 +4709,10 @@ fn save_hdr_pixels_png_and_rgbe(
     let mut rgba8 = Vec::with_capacity(pixels.len() * 4);
     for &[r, g, b, a] in pixels {
         flat.extend_from_slice(&[r, g, b, a]);
-        let srgb = foreplay_render::pbr_gi::agx_tonemap_srgb([r, g, b]);
-        rgba8.push((srgb[0].clamp(0.0, 1.0) * 255.0).round() as u8);
-        rgba8.push((srgb[1].clamp(0.0, 1.0) * 255.0).round() as u8);
-        rgba8.push((srgb[2].clamp(0.0, 1.0) * 255.0).round() as u8);
+        let srgb = tonemap_hdr_to_display_srgb([r, g, b]);
+        rgba8.push((srgb[0] * 255.0).round() as u8);
+        rgba8.push((srgb[1] * 255.0).round() as u8);
+        rgba8.push((srgb[2] * 255.0).round() as u8);
         rgba8.push((a.clamp(0.0, 1.0) * 255.0).round() as u8);
     }
     let png_path = dir.join(format!("{stem}.png"));
@@ -4396,6 +4848,1489 @@ fn print_scorecard_summary(sc: &RtProvingGroundScorecard) {
         "Result: all_passed={} | M1={} M2={} M3={}",
         sc.all_passed, sc.m1.passed, sc.m2.passed, sc.m3.passed
     );
+}
+
+// ============================================================================
+// Wave 2: Live 1080p Moonshot A/B Capture & Benchmark (`--rt-ab-moonshots`)
+// ============================================================================
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct MoonshotAbFlags {
+    pub soma: bool,
+    pub turbo: bool,
+    pub fused_denoise: bool,
+    pub sasos: bool,
+    pub ploc: bool,
+    pub sms: bool,
+}
+
+impl Default for MoonshotAbFlags {
+    fn default() -> Self {
+        Self {
+            soma: true,
+            turbo: true,
+            fused_denoise: true,
+            sasos: true,
+            ploc: true,
+            sms: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct AbRunSummary {
+    pub min_ms: f64,
+    pub p50_ms: f64,
+    pub p95_ms: f64,
+    pub samples_ms: Vec<f64>,
+    pub ht_rebuilds_total: u64,
+    pub ht_rebuilds_steady: u64,
+    pub ht_hits: u64,
+    pub mean_luma: f64,
+    pub max_luma: f64,
+    pub non_finite_count: usize,
+    pub active_pixels: usize,
+    pub soma_frames: u64,
+    pub turbo_frames: u64,
+    pub fused_denoise_dispatches: u64,
+    pub sasos_frames_pumped: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TurboPtAbSummary {
+    pub traced_pixels: u32,
+    pub skipped_pixels: u32,
+    pub total_rays: u32,
+    pub ray_skip_pct: f64,
+    pub caustic_hits: u32,
+    pub firefly_guarded_pixels: u32,
+    pub bvh_node_count: u32,
+    pub tri_count: u32,
+    pub light_cdf_len: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct MoonshotAbScorecard {
+    pub adapter_name: String,
+    pub hardware_gpu: bool,
+    pub ray_query_supported: bool,
+    pub width: u32,
+    pub height: u32,
+    pub trace_width: u32,
+    pub trace_height: u32,
+    pub trace_scale: f32,
+    pub scene_name: String,
+    pub draw_items: usize,
+    pub scene_triangles: usize,
+    pub occluder_count: usize,
+    pub light_count: usize,
+    pub flags: MoonshotAbFlags,
+    pub baseline: AbRunSummary,
+    pub moonshot: AbRunSummary,
+    pub speedup_p50_x: f64,
+    pub ht_rebuilds_baseline: u64,
+    pub ht_hits_baseline: u64,
+    pub ht_rebuilds_moonshot: u64,
+    pub ht_hits_moonshot: u64,
+    pub soma_lobe_hash: u64,
+    pub soma_multi_res_grid_hash: u64,
+    pub soma_handbook_hash: u64,
+    pub soma_handbook_occluder_count: u32,
+    pub soma_queries_dispatched: u64,
+    pub soma_surprised_pixels: u32,
+    pub soma_clamped: u32,
+    pub soma_welford_fallbacks: u64,
+    pub soma_last_welford_z: f32,
+    pub turbo_pt_stats: TurboPtAbSummary,
+    pub ploc_default_sah: f32,
+    pub ploc_sah: f32,
+    pub ploc_sah_ratio: f64,
+    pub ploc_sah_delta: f32,
+    pub ploc_node_count: usize,
+    pub ploc_prim_count: usize,
+    pub hploc_pipeline_compiles: u32,
+    pub sms_ran_on_gpu: bool,
+    pub sms_pixels_evaluated: usize,
+    pub sms_bright_pixels: usize,
+    pub sms_max_focus_gain: f32,
+    pub sms_pipeline_compiles: u32,
+    pub sms_dispatches: u64,
+    pub hdr_mae: f64,
+    pub hdr_rmse: f64,
+    pub hdr_max_abs: f64,
+    pub baseline_png: String,
+    pub moonshot_png: String,
+    pub diff_png: String,
+    pub all_passed: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct AbGbufFrameUniforms {
+    view_proj: [[f32; 4]; 4],
+    cam_pos: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct AbGbufDrawUniforms {
+    model: [[f32; 4]; 4],
+    normal_mat: [[f32; 4]; 4],
+    albedo_color: [f32; 4],
+    params: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct AbGbufPackUniforms {
+    dims: [u32; 4],
+}
+
+const WGSL_AB_GBUFFER_RASTER: &str = r#"
+struct FrameU {
+    view_proj: mat4x4<f32>,
+    cam_pos: vec4<f32>,
+};
+
+struct DrawU {
+    model: mat4x4<f32>,
+    normal_mat: mat4x4<f32>,
+    albedo_color: vec4<f32>,
+    params: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> frame_u: FrameU;
+@group(1) @binding(0) var<uniform> draw_u: DrawU;
+
+struct VsIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) color: vec4<f32>,
+};
+
+struct VsOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) world_pos: vec3<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) albedo: vec3<f32>,
+};
+
+struct FsOut {
+    @location(0) pos_depth: vec4<f32>,
+    @location(1) normal_roughness: vec4<f32>,
+    @location(2) albedo_metallic: vec4<u32>,
+    @location(3) motion_flags_id: vec4<f32>,
+};
+
+@vertex
+fn vs_main(v: VsIn) -> VsOut {
+    let wp = (draw_u.model * vec4<f32>(v.pos, 1.0)).xyz;
+    let wn_raw = (draw_u.normal_mat * vec4<f32>(v.normal, 0.0)).xyz;
+    let wn = select(vec3<f32>(0.0, 1.0, 0.0), normalize(wn_raw), dot(wn_raw, wn_raw) > 1e-8);
+    var out: VsOut;
+    out.clip_pos = frame_u.view_proj * vec4<f32>(wp, 1.0);
+    out.world_pos = wp;
+    out.world_normal = wn;
+    out.albedo = clamp(v.color.rgb * draw_u.albedo_color.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> FsOut {
+    let d = length(in.world_pos - frame_u.cam_pos.xyz);
+    let n_raw = select(-in.world_normal, in.world_normal, front);
+    let n = select(vec3<f32>(0.0, 1.0, 0.0), normalize(n_raw), dot(n_raw, n_raw) > 1e-8);
+    var out: FsOut;
+    out.pos_depth = vec4<f32>(in.world_pos, d);
+    out.normal_roughness = vec4<f32>(n, clamp(draw_u.params.x, 0.04, 1.0));
+    out.albedo_metallic = vec4<u32>(
+        vec3<u32>(round(clamp(in.albedo, vec3<f32>(0.0), vec3<f32>(1.0)) * 255.0)),
+        u32(round(clamp(draw_u.params.y, 0.0, 1.0) * 255.0)),
+    );
+    out.motion_flags_id = vec4<f32>(draw_u.params.z, draw_u.params.w, 0.0, 0.0);
+    return out;
+}
+"#;
+
+const WGSL_AB_GBUFFER_PACK: &str = r#"
+struct PackU {
+    dims: vec4<u32>,
+};
+
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: PackU;
+@group(0) @binding(1) var t_pos: texture_2d<f32>;
+@group(0) @binding(2) var t_nrm: texture_2d<f32>;
+@group(0) @binding(3) var t_alb: texture_2d<u32>;
+@group(0) @binding(4) var t_mot: texture_2d<f32>;
+@group(0) @binding(5) var<storage, read_write> out_surf: array<RaysHouseSurface>;
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= u.dims.x || gid.y >= u.dims.y) {
+        return;
+    }
+    let p = vec2<i32>(i32(gid.x), i32(gid.y));
+    let idx = gid.y * u.dims.x + gid.x;
+    let fi = textureLoad(t_mot, p, 0);
+    let alb_u = textureLoad(t_alb, p, 0);
+    out_surf[idx] = RaysHouseSurface(
+        textureLoad(t_pos, p, 0),
+        textureLoad(t_nrm, p, 0),
+        vec4<f32>(alb_u) * (1.0 / 255.0),
+        vec4<f32>(0.0, 0.0, fi.x, fi.y),
+    );
+}
+"#;
+
+fn rasterize_ab_gbuffer_gpu(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    cam: &PerspectiveCamera3D,
+    items: &[HardwareDrawItem3D],
+    extras: &[UnifiedDrawExtras],
+) -> Result<wgpu::Buffer, String> {
+    let n_px = (width as usize) * (height as usize);
+    let surf_bytes = (n_px * std::mem::size_of::<RaysHouseSurface>()) as u64;
+    let out_surface_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("ab_gbuf_surfaces"),
+        size: surf_bytes,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+
+    let make_mrt = |label: &str, format: wgpu::TextureFormat| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+    };
+    // Exact 32 B/sample budget (default wgpu maxColorAttachmentBytesPerSample):
+    // 16 B (pos/depth f32) + 8 B (normal/rough f16) + 4 B (albedo/metal u8 uint) + 4 B (flags/id f16) = 32 B.
+    let tex_pos = make_mrt("ab_gbuf_pos", wgpu::TextureFormat::Rgba32Float);
+    let tex_nrm = make_mrt("ab_gbuf_nrm", wgpu::TextureFormat::Rgba16Float);
+    let tex_alb = make_mrt("ab_gbuf_alb", wgpu::TextureFormat::Rgba8Uint);
+    let tex_mot = make_mrt("ab_gbuf_mot", wgpu::TextureFormat::Rg16Float);
+    let tex_depth = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("ab_gbuf_depth"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view_pos = tex_pos.create_view(&wgpu::TextureViewDescriptor::default());
+    let view_nrm = tex_nrm.create_view(&wgpu::TextureViewDescriptor::default());
+    let view_alb = tex_alb.create_view(&wgpu::TextureViewDescriptor::default());
+    let view_mot = tex_mot.create_view(&wgpu::TextureViewDescriptor::default());
+    let view_depth = tex_depth.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let frame_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("ab_gbuf_frame_bgl"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    let draw_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("ab_gbuf_draw_bgl"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    let raster_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("ab_gbuf_raster_sm"),
+        source: wgpu::ShaderSource::Wgsl(WGSL_AB_GBUFFER_RASTER.into()),
+    });
+    let raster_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("ab_gbuf_raster_pl"),
+        bind_group_layouts: &[Some(&frame_bgl), Some(&draw_bgl)],
+        immediate_size: 0,
+    });
+    let mrt_target = |format: wgpu::TextureFormat| {
+        Some(wgpu::ColorTargetState {
+            format,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })
+    };
+    let vattrs = [
+        wgpu::VertexAttribute {
+            offset: 0,
+            shader_location: 0,
+            format: wgpu::VertexFormat::Float32x3,
+        },
+        wgpu::VertexAttribute {
+            offset: 12,
+            shader_location: 1,
+            format: wgpu::VertexFormat::Float32x3,
+        },
+        wgpu::VertexAttribute {
+            offset: 24,
+            shader_location: 2,
+            format: wgpu::VertexFormat::Float32x2,
+        },
+        wgpu::VertexAttribute {
+            offset: 32,
+            shader_location: 3,
+            format: wgpu::VertexFormat::Float32x4,
+        },
+    ];
+    let raster_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("ab_gbuf_raster_pipe"),
+        layout: Some(&raster_pl),
+        vertex: wgpu::VertexState {
+            module: &raster_sm,
+            entry_point: Some("vs_main"),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<HardwareVertex3D>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &vattrs,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &raster_sm,
+            entry_point: Some("fs_main"),
+            targets: &[
+                mrt_target(wgpu::TextureFormat::Rgba32Float),
+                mrt_target(wgpu::TextureFormat::Rgba16Float),
+                mrt_target(wgpu::TextureFormat::Rgba8Uint),
+                mrt_target(wgpu::TextureFormat::Rg16Float),
+            ],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            unclipped_depth: false,
+            polygon_mode: wgpu::PolygonMode::Fill,
+            conservative: false,
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let vp = cam.view_projection_matrix();
+    let frame_u = AbGbufFrameUniforms {
+        view_proj: vp.to_cols_array_2d(),
+        cam_pos: [cam.position.x, cam.position.y, cam.position.z, 1.0],
+    };
+    let frame_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("ab_gbuf_frame_u"),
+        contents: bytemuck::bytes_of(&frame_u),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let frame_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("ab_gbuf_frame_bg"),
+        layout: &frame_bgl,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: frame_buf.as_entire_binding(),
+        }],
+    });
+
+    let mut gpu_draws: Vec<(wgpu::Buffer, wgpu::Buffer, u32, wgpu::BindGroup)> =
+        Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
+        if item.vertices.is_empty() || item.indices.is_empty() {
+            continue;
+        }
+        let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ab_gbuf_vb"),
+            contents: bytemuck::cast_slice(&item.vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ab_gbuf_ib"),
+            contents: bytemuck::cast_slice(&item.indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let m3 = Mat3::from_mat4(item.model_matrix);
+        let n3 = if m3.determinant().abs() > 1e-8 {
+            m3.inverse().transpose()
+        } else {
+            Mat3::IDENTITY
+        };
+        let nm = Mat4::from_mat3(n3);
+        let flags = extras.get(idx).map_or(0u32, |e| e.instance_flags);
+        let draw_u = AbGbufDrawUniforms {
+            model: item.model_matrix.to_cols_array_2d(),
+            normal_mat: nm.to_cols_array_2d(),
+            albedo_color: item.albedo_color,
+            params: [item.roughness, item.metallic, flags as f32, idx as f32],
+        };
+        let db = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ab_gbuf_draw_u"),
+            contents: bytemuck::bytes_of(&draw_u),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let dbg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ab_gbuf_draw_bg"),
+            layout: &draw_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: db.as_entire_binding(),
+            }],
+        });
+        gpu_draws.push((vb, ib, item.indices.len() as u32, dbg));
+    }
+
+    let pack_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("ab_gbuf_pack_bgl"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ],
+    });
+    let pack_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("ab_gbuf_pack_sm"),
+        source: wgpu::ShaderSource::Wgsl(WGSL_AB_GBUFFER_PACK.into()),
+    });
+    let pack_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("ab_gbuf_pack_pl"),
+        bind_group_layouts: &[Some(&pack_bgl)],
+        immediate_size: 0,
+    });
+    let pack_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("ab_gbuf_pack_pipe"),
+        layout: Some(&pack_pl),
+        module: &pack_sm,
+        entry_point: Some("main"),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
+        cache: None,
+    });
+    let pack_u = AbGbufPackUniforms {
+        dims: [width, height, 0, 0],
+    };
+    let pack_u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("ab_gbuf_pack_u"),
+        contents: bytemuck::bytes_of(&pack_u),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let pack_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("ab_gbuf_pack_bg"),
+        layout: &pack_bgl,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: pack_u_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&view_pos),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&view_nrm),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&view_alb),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&view_mot),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: out_surface_buf.as_entire_binding(),
+            },
+        ],
+    });
+
+    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("ab_gbuf_enc"),
+    });
+    {
+        let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("ab_gbuf_rpass"),
+            color_attachments: &[
+                Some(wgpu::RenderPassColorAttachment {
+                    view: &view_pos,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: -1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
+                Some(wgpu::RenderPassColorAttachment {
+                    view: &view_nrm,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.0,
+                            g: 1.0,
+                            b: 0.0,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
+                Some(wgpu::RenderPassColorAttachment {
+                    view: &view_alb,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
+                Some(wgpu::RenderPassColorAttachment {
+                    view: &view_mot,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
+            ],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &view_depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rpass.set_pipeline(&raster_pipe);
+        rpass.set_bind_group(0, &frame_bg, &[]);
+        for (vb, ib, idx_count, dbg) in &gpu_draws {
+            rpass.set_bind_group(1, dbg, &[]);
+            rpass.set_vertex_buffer(0, vb.slice(..));
+            rpass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+            rpass.draw_indexed(0..*idx_count, 0, 0..1);
+        }
+    }
+    {
+        let mut cpass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("ab_gbuf_pack_pass"),
+            timestamp_writes: None,
+        });
+        cpass.set_pipeline(&pack_pipe);
+        cpass.set_bind_group(0, &pack_bg, &[]);
+        cpass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+    }
+    queue.submit(Some(enc.finish()));
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    Ok(out_surface_buf)
+}
+
+fn readback_ab_hdr(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    hdr_buf: &wgpu::Buffer,
+    bytes: u64,
+) -> Result<Vec<f32>, String> {
+    let rb = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("ab_hdr_readback"),
+        size: bytes,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("ab_hdr_rb_enc"),
+    });
+    enc.copy_buffer_to_buffer(hdr_buf, 0, &rb, 0, bytes);
+    queue.submit(Some(enc.finish()));
+    let slice = rb.slice(0..bytes);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    rx.recv()
+        .map_err(|e| format!("hdr readback recv: {e}"))?
+        .map_err(|e| format!("hdr readback map: {e:?}"))?;
+    let data = slice
+        .get_mapped_range()
+        .map_err(|e| format!("hdr readback range: {e}"))?;
+    let out: Vec<f32> = bytemuck::cast_slice(&data).to_vec();
+    drop(data);
+    rb.unmap();
+    Ok(out)
+}
+
+fn percentile_ms(samples: &[f64], q: f64) -> f64 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let idx = ((sorted.len() - 1) as f64 * q.clamp(0.0, 1.0)).round() as usize;
+    sorted[idx.min(sorted.len() - 1)]
+}
+
+fn diff_heatmap_rgb8(norm: f32) -> [u8; 3] {
+    let t = norm.clamp(0.0, 1.0);
+    let stops: [(f32, [f32; 3]); 5] = [
+        (0.0, [0.0, 0.0, 0.0]),
+        (0.25, [0.16, 0.04, 0.42]),
+        (0.50, [0.05, 0.62, 0.78]),
+        (0.75, [0.98, 0.64, 0.10]),
+        (1.0, [1.0, 0.98, 0.92]),
+    ];
+    for w in stops.windows(2) {
+        let (t0, c0) = w[0];
+        let (t1, c1) = w[1];
+        if t <= t1 {
+            let u = (t - t0) / (t1 - t0).max(1e-6);
+            return [
+                ((c0[0] + (c1[0] - c0[0]) * u) * 255.0).round() as u8,
+                ((c0[1] + (c1[1] - c0[1]) * u) * 255.0).round() as u8,
+                ((c0[2] + (c1[2] - c0[2]) * u) * 255.0).round() as u8,
+            ];
+        }
+    }
+    [255, 250, 235]
+}
+
+fn save_agx_png(path: &Path, width: u32, height: u32, hdr_rgba32f: &[f32]) -> Result<(), String> {
+    let mut rgba8 = Vec::with_capacity((width as usize) * (height as usize) * 4);
+    for px in hdr_rgba32f.chunks_exact(4) {
+        let srgb = tonemap_hdr_to_display_srgb([px[0], px[1], px[2]]);
+        rgba8.push((srgb[0] * 255.0).round() as u8);
+        rgba8.push((srgb[1] * 255.0).round() as u8);
+        rgba8.push((srgb[2] * 255.0).round() as u8);
+        rgba8.push(255u8);
+    }
+    let img = image::RgbaImage::from_raw(width, height, rgba8)
+        .ok_or_else(|| format!("failed to construct RgbaImage for {}", path.display()))?;
+    img.save(path)
+        .map_err(|e| format!("failed to save {}: {e}", path.display()))
+}
+
+fn save_diff_x8_png(
+    path: &Path,
+    width: u32,
+    height: u32,
+    base_hdr: &[f32],
+    treat_hdr: &[f32],
+) -> Result<(), String> {
+    let mut rgba8 = Vec::with_capacity((width as usize) * (height as usize) * 4);
+    for (b, m) in base_hdr.chunks_exact(4).zip(treat_hdr.chunks_exact(4)) {
+        let dr = (b[0] - m[0]).abs();
+        let dg = (b[1] - m[1]).abs();
+        let db = (b[2] - m[2]).abs();
+        let mean_abs = if dr.is_finite() && dg.is_finite() && db.is_finite() {
+            (dr + dg + db) / 3.0
+        } else {
+            1.0
+        };
+        let [r, g, bl] = diff_heatmap_rgb8(mean_abs * 8.0);
+        rgba8.extend_from_slice(&[r, g, bl, 255]);
+    }
+    let img = image::RgbaImage::from_raw(width, height, rgba8)
+        .ok_or_else(|| format!("failed to construct diff image for {}", path.display()))?;
+    img.save(path)
+        .map_err(|e| format!("failed to save {}: {e}", path.display()))
+}
+
+fn compute_hdr_diff_stats(base_hdr: &[f32], treat_hdr: &[f32]) -> (f64, f64, f64) {
+    let mut sum_abs = 0.0_f64;
+    let mut sum_sq = 0.0_f64;
+    let mut max_abs = 0.0_f64;
+    let mut count = 0usize;
+    for (b, m) in base_hdr.chunks_exact(4).zip(treat_hdr.chunks_exact(4)) {
+        for c in 0..3 {
+            let bv = b[c];
+            let mv = m[c];
+            if bv.is_finite() && mv.is_finite() {
+                let d = (f64::from(bv) - f64::from(mv)).abs();
+                sum_abs += d;
+                sum_sq += d * d;
+                if d > max_abs {
+                    max_abs = d;
+                }
+                count += 1;
+            }
+        }
+    }
+    if count == 0 {
+        return (0.0, 0.0, 0.0);
+    }
+    let mae = sum_abs / (count as f64);
+    let rmse = (sum_sq / (count as f64)).sqrt();
+    (mae, rmse, max_abs)
+}
+
+fn collect_scene_path_triangles(
+    items: &[HardwareDrawItem3D],
+    max_tris: usize,
+) -> Vec<GpuPathTriangle> {
+    let mut tris = Vec::with_capacity(max_tris.min(4096));
+    for item in items {
+        let m = item.model_matrix;
+        let m3 = Mat3::from_mat4(m);
+        let nm = if m3.determinant().abs() > 1e-8 {
+            m3.inverse().transpose()
+        } else {
+            Mat3::IDENTITY
+        };
+        for tri in item.indices.chunks_exact(3) {
+            if tris.len() >= max_tris {
+                return tris;
+            }
+            let (Some(v0), Some(v1), Some(v2)) = (
+                item.vertices.get(tri[0] as usize),
+                item.vertices.get(tri[1] as usize),
+                item.vertices.get(tri[2] as usize),
+            ) else {
+                continue;
+            };
+            let p0 = m.transform_point3(Vec3::from_array(v0.position));
+            let p1 = m.transform_point3(Vec3::from_array(v1.position));
+            let p2 = m.transform_point3(Vec3::from_array(v2.position));
+            if !p0.is_finite() || !p1.is_finite() || !p2.is_finite() {
+                continue;
+            }
+            let n0 = (nm * Vec3::from_array(v0.normal)).normalize_or(Vec3::Y);
+            let n1 = (nm * Vec3::from_array(v1.normal)).normalize_or(Vec3::Y);
+            let n2 = (nm * Vec3::from_array(v2.normal)).normalize_or(Vec3::Y);
+            let alb = [
+                (v0.color[0] * item.albedo_color[0]).clamp(0.0, 1.0),
+                (v0.color[1] * item.albedo_color[1]).clamp(0.0, 1.0),
+                (v0.color[2] * item.albedo_color[2]).clamp(0.0, 1.0),
+                1.0,
+            ];
+            tris.push(GpuPathTriangle {
+                p0: [p0.x, p0.y, p0.z, 0.0],
+                p1: [p1.x, p1.y, p1.z, 0.0],
+                p2: [p2.x, p2.y, p2.z, 0.0],
+                n0: [n0.x, n0.y, n0.z, 0.0],
+                n1: [n1.x, n1.y, n1.z, 0.0],
+                n2: [n2.x, n2.y, n2.z, 0.0],
+                albedo: alb,
+                emissive: [item.emission[0], item.emission[1], item.emission[2], 0.0],
+                material_params: [item.roughness, item.metallic, 1.0, 0.0],
+            });
+        }
+    }
+    tris
+}
+
+fn build_ab_occluders(world: &IslandWorld, _items: &[HardwareDrawItem3D], _focus_center: Vec3) -> Vec<OccluderInstance3D> {
+    let mut occs = Vec::with_capacity(4);
+    // Anchor Soma `.handbook` BoxOccluder3D OBBs strictly INSIDE three real solid basalt
+    // shoreline boulders from the Station 3 ring (half-extents scaled to 0.58x of the real rock
+    // mesh) so `.handbook` enforces leak-free shadows matching actual triangle geometry with
+    // zero invisible mid-air ghost shadows on the sunlit waterfall cliff.
+    let ring_center = Vec2::new(PLUNGE_POOL_POS.x, PLUNGE_POOL_POS.z);
+    for &i in &[0usize, 10usize, 11usize] {
+        let a = (i as f32 / 12.0) * TAU + 0.25;
+        let r = 20.5 + (i % 3) as f32 * 2.4;
+        let bx = ring_center.x + a.cos() * r;
+        let bz = ring_center.y + a.sin() * r;
+        let by = world.terrain_height(bx, bz);
+        let sc = Vec3::new(
+            1.8 + (i % 3) as f32 * 0.55,
+            1.2 + (i % 2) as f32 * 0.45,
+            1.7 + (i % 3) as f32 * 0.4,
+        );
+        occs.push(OccluderInstance3D {
+            occluder: Occluder3D::Box(BoxOccluder3D {
+                size: sc * 1.15,
+            }),
+            transform: Mat4::from_translation(Vec3::new(bx, by + sc.y * 0.30, bz))
+                * Mat4::from_rotation_y(a),
+            bake_mask: 0xFFFF_FFFF,
+            enabled: true,
+        });
+    }
+    occs
+}
+
+pub fn run_rt_ab_moonshots(
+    out_dir: &Path,
+    width: u32,
+    height: u32,
+    flags: MoonshotAbFlags,
+) -> Result<(), String> {
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("failed to create {}: {e}", out_dir.display()))?;
+    let w = width.clamp(160, 1920);
+    let h = height.clamp(90, 1080);
+    let n_px = (w as usize) * (h as usize);
+
+    let dev_wrap = WgpuRenderDevice::new_or_fallback();
+    let adapter_name = dev_wrap.adapter_summary();
+    let hardware_gpu = dev_wrap.is_hardware_accelerated();
+    let device = dev_wrap
+        .device()
+        .cloned()
+        .ok_or_else(|| "no live wgpu device available for --rt-ab-moonshots".to_string())?;
+    let queue = dev_wrap
+        .queue()
+        .cloned()
+        .ok_or_else(|| "no live wgpu queue available for --rt-ab-moonshots".to_string())?;
+    let ray_query_supported = device
+        .features()
+        .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
+
+    // 1. Build the real Fernbank M3 proving-ground scene (Station 3: Waterfall Plunge Pool & Caustics).
+    let world = IslandWorld::new(super::types::ISLAND_SEED);
+    let flora = flora_cache();
+    let matsynth = matsynth_bundle();
+    let splat_pipeline = Some(CausalGaussianSplatPipeline::new(&device));
+    let eye = PLUNGE_POOL_POS + Vec3::new(16.0, 9.5, -28.0);
+    let target = PLUNGE_POOL_POS + Vec3::new(0.0, 0.5, 4.0);
+    let aspect = (w as f32) / (h as f32);
+    let mut cam = PerspectiveCamera3D::new(eye, 56.0, aspect);
+    cam.near = 0.2;
+    cam.far = 650.0;
+    cam.look_at(target, Vec3::Y);
+
+    let scene = build_station_scene(
+        &dev_wrap,
+        splat_pipeline.as_ref(),
+        &world,
+        flora,
+        matsynth,
+        &cam,
+        target,
+        WeatherPreset::CoastalSun,
+        false,
+        3,
+        1.5,
+    );
+    let scene_triangles: usize = scene
+        .draw_items
+        .iter()
+        .map(|it| it.indices.len() / 3)
+        .sum();
+    let occluders = build_ab_occluders(&world, &scene.draw_items, PLUNGE_POOL_POS);
+    let draw_items_count = scene.draw_items.len();
+    let light_count = scene.lights.len();
+    let occluder_count = occluders.len();
+
+    // 2. Rasterize real Fernbank G-buffer directly on Apple M5 Metal into RaysHouseSurface storage.
+    let full_surface_buf = rasterize_ab_gbuffer_gpu(
+        &device,
+        &queue,
+        w,
+        h,
+        &cam,
+        &scene.draw_items,
+        &scene.draw_extras,
+    )?;
+
+    let decal_bytes = (n_px * 64) as u64;
+    let full_decal_surf_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("ab_decal_surf"),
+        size: decal_bytes,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let hdr_bytes = (n_px * 16) as u64;
+    let full_hdr_stor_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("ab_hdr_stor"),
+        size: hdr_bytes,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let final_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("ab_final_hdr_tex"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let final_hdr_view = final_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    {
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ab_zero_init"),
+        });
+        enc.clear_buffer(&full_decal_surf_buf, 0, None);
+        enc.clear_buffer(&full_hdr_stor_buf, 0, None);
+        queue.submit(Some(enc.finish()));
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    }
+
+    let backend_kind = if ray_query_supported {
+        RayBackendKind::WgpuRayQuery
+    } else {
+        RayBackendKind::ComputeCwbvh8
+    };
+    let mut cfg = route_ray_pipeline_config(backend_kind, 1.5, 0, false, WeatherPreset::CoastalSun);
+    cfg.readback_mode = UnifiedReadbackMode::ZeroCopyGpuOnly;
+    let trace_scale = if cfg.rays.enable_foreplay_sr {
+        cfg.rays.trace_resolution_scale.clamp(0.25, 1.0)
+    } else {
+        1.0
+    };
+    let trace_w = ((w as f32) * trace_scale).round().max(1.0) as u32;
+    let trace_h = ((h as f32) * trace_scale).round().max(1.0) as u32;
+
+    let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+    input.prev_camera = Some(cam);
+    input.draw_items = scene.draw_items;
+    input.draw_item_extras = scene.draw_extras;
+    input.lights = scene.lights;
+    input.occluders = occluders;
+    input.config = cfg;
+
+    let fprd = trained_fprd_preset();
+
+    const WARMUP_FRAMES: usize = 2;
+    const STEADY_FRAMES: usize = 6;
+
+    // Depth-aware volumetric plumes (waterfall mist + 42° rainbow spray + buoyant campfire flame)
+    let mut ab_plumes: Vec<VolumetricPlume64> = Vec::with_capacity(14);
+    for (ci, cascade) in super::waterfall::CASCADES.iter().enumerate() {
+        let imp = cascade.impact();
+        let w_scale = cascade.half_width / 5.25;
+        // Low billowing plunge mist hugging the impact boil
+        ab_plumes.push(VolumetricPlume64::waterfall_mist(
+            Vec3::new(imp.x, PLUNGE_POOL_POS.y + 2.2, imp.z - 1.6),
+            5.2 * w_scale,
+            Vec3::new(1.40, 0.78, 1.20),
+            0.52,
+            Vec3::new(0.22 * ((ci as f32) - 1.0), 0.75, -0.55),
+            (ci as f32) * 3.1 + 1.0,
+        ));
+        // Rising spray mist lofting outward toward the pool
+        ab_plumes.push(VolumetricPlume64::waterfall_mist(
+            Vec3::new(imp.x + ((ci as f32) - 1.0) * 1.1, PLUNGE_POOL_POS.y + 4.8, imp.z - 3.8),
+            4.5 * w_scale,
+            Vec3::new(1.30, 0.92, 1.12),
+            0.34,
+            Vec3::new(0.18, 0.95, -0.62),
+            (ci as f32) * 5.7 + 2.3,
+        ));
+    }
+    // Sunlit rainbow spray mist spanning the central/right plunge boil
+    let mid_imp = super::waterfall::CASCADES[1].impact();
+    ab_plumes.push(VolumetricPlume64::rainbow_mist(
+        Vec3::new(mid_imp.x + 1.6, PLUNGE_POOL_POS.y + 4.0, mid_imp.z - 4.6),
+        6.8,
+        Vec3::new(1.50, 0.88, 0.85),
+        0.42,
+        Vec3::new(0.12, 0.65, -0.45),
+        19.7,
+    ));
+    // Buoyant 3D campfire flames anchored via the shared `shore_hearth_position` helper
+    let hearth_pos = shore_hearth_position(&world);
+    ab_plumes.push(VolumetricPlume64::campfire_flame(
+        hearth_pos + Vec3::new(0.0, 0.72, 0.0),
+        0.58,
+        1.68,
+        3.4,
+        7.3,
+    ));
+    ab_plumes.push(VolumetricPlume64::campfire_flame(
+        hearth_pos + Vec3::new(-0.18, 0.56, 0.14),
+        0.42,
+        1.42,
+        2.6,
+        11.9,
+    ));
+
+    let run_arm = |label: &str,
+                   use_fused: bool,
+                   use_soma: bool,
+                   use_turbo: bool,
+                   use_sasos: bool|
+     -> Result<(AbRunSummary, Vec<f32>, RayPipeline), String> {
+        let mut pipe = RayPipeline::new();
+        pipe.set_denoiser_weights(&fprd.weights);
+        pipe.set_use_fused_denoiser(use_fused);
+        pipe.set_soma_hologram_enabled(use_soma);
+        pipe.set_turbo_pt_enabled(use_turbo);
+        pipe.set_sasos_fault_ring_enabled(use_sasos);
+        pipe.set_volumetric_plumes(ab_plumes.clone());
+
+        let mut inp = input.clone();
+        let mut ht_rebuilds_after_warmup = 0u64;
+        for f in 0..WARMUP_FRAMES {
+            inp.config.frame_index = f as u32;
+            pipe.execute_pre_tonemap(
+                &dev_wrap,
+                &device,
+                &queue,
+                &inp,
+                &cam,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_hdr_view,
+                0xAB00_0001,
+                0xAB00_0002,
+            )
+            .map_err(|e| format!("{label} warmup {f} failed: {e}"))?;
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            ht_rebuilds_after_warmup = pipe.handle_table_rebuilds();
+        }
+
+        let mut samples_ms = Vec::with_capacity(STEADY_FRAMES);
+        for f in 0..STEADY_FRAMES {
+            inp.config.frame_index = (WARMUP_FRAMES + f) as u32;
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            let t0 = Instant::now();
+            pipe.execute_pre_tonemap(
+                &dev_wrap,
+                &device,
+                &queue,
+                &inp,
+                &cam,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_hdr_view,
+                0xAB00_0001,
+                0xAB00_0002,
+            )
+            .map_err(|e| format!("{label} steady {f} failed: {e}"))?;
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            samples_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+
+        let hdr = readback_ab_hdr(&device, &queue, &full_hdr_stor_buf, hdr_bytes)?;
+        let h_sum = summarize_hdr(&hdr);
+        let ht_rebuilds_total = pipe.handle_table_rebuilds();
+        let summary = AbRunSummary {
+            min_ms: samples_ms
+                .iter()
+                .copied()
+                .fold(f64::INFINITY, f64::min),
+            p50_ms: percentile_ms(&samples_ms, 0.50),
+            p95_ms: percentile_ms(&samples_ms, 0.95),
+            samples_ms,
+            ht_rebuilds_total,
+            ht_rebuilds_steady: ht_rebuilds_total.saturating_sub(ht_rebuilds_after_warmup),
+            ht_hits: pipe.handle_table_hits(),
+            mean_luma: h_sum.mean_luma,
+            max_luma: h_sum.max_luma,
+            non_finite_count: h_sum.non_finite_count,
+            active_pixels: h_sum.active_pixels,
+            soma_frames: pipe.soma_hologram_frames(),
+            turbo_frames: pipe.turbo_pt_frames(),
+            fused_denoise_dispatches: pipe.fused_denoiser_dispatches(),
+            sasos_frames_pumped: pipe.sasos_frames_pumped(),
+        };
+        Ok((summary, hdr, pipe))
+    };
+
+    // 3. Run Baseline arm (all new modes OFF) and Treatment arm (requested Moonshots ON).
+    let (baseline, base_hdr, _base_pipe) = run_arm("baseline", false, false, false, false)?;
+    let (moonshot, moon_hdr, mut moon_pipe) = run_arm(
+        "moonshot",
+        flags.fused_denoise,
+        flags.soma,
+        flags.turbo,
+        flags.sasos,
+    )?;
+
+    // 4. Read back opt-in Moonshot telemetry strictly AFTER timed steady frames.
+    let (soma_surprised_pixels, soma_clamped) = if flags.soma {
+        moon_pipe
+            .readback_soma_summary(&device, &queue, trace_w, trace_h)
+            .map_err(|e| format!("readback_soma_summary failed: {e}"))?
+    } else {
+        (0, 0)
+    };
+    let turbo_raw = if flags.turbo {
+        moon_pipe
+            .readback_turbo_pt_stats(&device, &queue)
+            .map_err(|e| format!("readback_turbo_pt_stats failed: {e}"))?
+    } else {
+        Default::default()
+    };
+    let total_turbo_px = turbo_raw.traced_pixels + turbo_raw.skipped_pixels;
+    let ray_skip_pct = if total_turbo_px > 0 {
+        100.0 * f64::from(turbo_raw.skipped_pixels) / f64::from(total_turbo_px)
+    } else {
+        0.0
+    };
+    let turbo_pt_stats = TurboPtAbSummary {
+        traced_pixels: turbo_raw.traced_pixels,
+        skipped_pixels: turbo_raw.skipped_pixels,
+        total_rays: turbo_raw.total_rays,
+        ray_skip_pct,
+        caustic_hits: turbo_raw.caustic_hits,
+        firefly_guarded_pixels: turbo_raw.firefly_guarded_pixels,
+        bvh_node_count: moon_pipe.turbo_pt_bvh_node_count(),
+        tri_count: moon_pipe.turbo_pt_tri_count(),
+        light_cdf_len: moon_pipe.turbo_pt_light_cdf_len(),
+    };
+
+    // 5. Evaluate real PLOC++ BVH2 SAH & SMS Caustics telemetry on Cwbvh8ComputeBackend.
+    let path_tris = collect_scene_path_triangles(&input.draw_items, 4096);
+    let mut cwbvh_backend = Cwbvh8ComputeBackend::new(&dev_wrap);
+    cwbvh_backend.set_bvh_builder(BvhBuilderKind::Default);
+    let (default_nodes, default_tris, default_report) = cwbvh_backend.build_blas_bvh2(&path_tris);
+    let (active_nodes, active_tris, active_report) = if flags.ploc {
+        cwbvh_backend.set_bvh_builder(BvhBuilderKind::PlocPlusPlus);
+        cwbvh_backend.build_blas_bvh2(&path_tris)
+    } else {
+        (default_nodes, default_tris, default_report)
+    };
+    let ploc_sah_ratio = if default_report.sah_cost > 1e-6 {
+        f64::from(active_report.sah_cost) / f64::from(default_report.sah_cost)
+    } else {
+        1.0
+    };
+
+    let (sms_ran_on_gpu, sms_pixels_evaluated, sms_bright_pixels, sms_max_focus_gain, sms_compiles, sms_dispatches) =
+        if flags.sms {
+            cwbvh_backend.set_sms_caustics_enabled(true);
+            let water_y = world
+                .sample_fluid(PLUNGE_POOL_POS, 1.5)
+                .height
+                .max(SEA_LEVEL_M);
+            let mut sms_surfaces = Vec::with_capacity(64);
+            for iz in -4..4 {
+                for ix in -4..4 {
+                    let p = Vec3::new(
+                        PLUNGE_POOL_POS.x + (ix as f32) * 0.9,
+                        water_y - 1.2,
+                        PLUNGE_POOL_POS.z + (iz as f32) * 0.9,
+                    );
+                    sms_surfaces.push(RaysHouseSurface {
+                        pos_depth: [p.x, p.y, p.z, 8.0],
+                        normal_roughness: [0.0, 1.0, 0.0, 0.7],
+                        albedo_metallic: [0.32, 0.42, 0.48, 0.0],
+                        motion_flags_id: [0.0, 0.0, 0.0, 0.0],
+                    });
+                }
+            }
+            let sms_seeds: Vec<SmsSeedRecord> = (-2..=2)
+                .flat_map(|iz| {
+                    (-2..=2).map(move |ix| {
+                        let p = Vec3::new(
+                            PLUNGE_POOL_POS.x + (ix as f32) * 1.1,
+                            water_y,
+                            PLUNGE_POOL_POS.z + (iz as f32) * 1.1,
+                        );
+                        let n = Vec3::new((ix as f32) * 0.08, 1.0, (iz as f32) * 0.08).normalize();
+                        SmsSeedRecord::new(p, n, 0.45, 1.333)
+                    })
+                })
+                .collect();
+            let sms_lights = vec![RaysHouseLight {
+                pos_radius: [
+                    PLUNGE_POOL_POS.x + 12.0,
+                    water_y + 28.0,
+                    PLUNGE_POOL_POS.z - 8.0,
+                    0.5,
+                ],
+                color_power: [5.0, 4.7, 4.1, 18.0],
+                dir_kind: [-0.35, -0.88, 0.25, 0.0],
+            }];
+            let sms_out = cwbvh_backend.evaluate_sms_caustics(
+                &SmsCausticsConfig::default(),
+                &sms_surfaces,
+                &sms_seeds,
+                &sms_lights,
+                &active_tris,
+                &active_nodes,
+            );
+            let cfg_floor = SmsCausticsConfig::default().ambient_floor;
+            let bright = sms_out
+                .pixels
+                .iter()
+                .filter(|px| 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2] > cfg_floor + 1e-3)
+                .count();
+            let max_gain = sms_out
+                .pixels
+                .iter()
+                .map(|px| px[3])
+                .fold(0.0_f32, f32::max);
+            (
+                sms_out.ran_on_gpu,
+                sms_out.pixels.len(),
+                bright,
+                max_gain,
+                sms_out.pipeline_compiles,
+                sms_out.dispatches,
+            )
+        } else {
+            (false, 0, 0, 0.0, 0, 0)
+        };
+
+    // 6. Compute HDR diff & save real PNGs + scorecard JSON.
+    let (hdr_mae, hdr_rmse, hdr_max_abs) = compute_hdr_diff_stats(&base_hdr, &moon_hdr);
+    let baseline_png_path = out_dir.join("baseline_1080p.png");
+    let moonshot_png_path = out_dir.join("moonshot_1080p.png");
+    let diff_png_path = out_dir.join("diff_x8_1080p.png");
+    save_agx_png(&baseline_png_path, w, h, &base_hdr)?;
+    save_agx_png(&moonshot_png_path, w, h, &moon_hdr)?;
+    save_diff_x8_png(&diff_png_path, w, h, &base_hdr, &moon_hdr)?;
+
+    let expected_frames = (WARMUP_FRAMES + STEADY_FRAMES) as u64;
+    let trace_px = trace_w * trace_h;
+    let all_passed = (!hardware_gpu || (baseline.mean_luma > 0.0 && moonshot.mean_luma > 0.0))
+        && baseline.non_finite_count == 0
+        && moonshot.non_finite_count == 0
+        && baseline.ht_rebuilds_steady == 0
+        && moonshot.ht_rebuilds_steady == 0
+        && (!flags.fused_denoise || moonshot.fused_denoise_dispatches >= expected_frames)
+        && (!flags.sasos || moonshot.sasos_frames_pumped >= expected_frames)
+        && (!flags.soma
+            || (moonshot.soma_frames >= expected_frames
+                && moon_pipe.soma_lobe_hash() != 0
+                && moon_pipe.soma_handbook_occluder_count() > 0))
+        && (!flags.turbo
+            || (moonshot.turbo_frames >= expected_frames
+                && turbo_pt_stats.total_rays > 0
+                && turbo_pt_stats.traced_pixels + turbo_pt_stats.skipped_pixels == trace_px))
+        && (!flags.ploc || (active_report.node_count > 0 && active_report.sah_cost.is_finite()))
+        && (!flags.sms || (sms_dispatches > 0 && sms_pixels_evaluated > 0));
+
+    let scorecard = MoonshotAbScorecard {
+        adapter_name,
+        hardware_gpu,
+        ray_query_supported,
+        width: w,
+        height: h,
+        trace_width: trace_w,
+        trace_height: trace_h,
+        trace_scale,
+        scene_name: "fernbank_m3_station3_plunge_pool_caustics".to_string(),
+        draw_items: draw_items_count,
+        scene_triangles,
+        occluder_count,
+        light_count,
+        flags,
+        speedup_p50_x: if moonshot.p50_ms > 1e-6 {
+            baseline.p50_ms / moonshot.p50_ms
+        } else {
+            0.0
+        },
+        ht_rebuilds_baseline: baseline.ht_rebuilds_total,
+        ht_hits_baseline: baseline.ht_hits,
+        ht_rebuilds_moonshot: moonshot.ht_rebuilds_total,
+        ht_hits_moonshot: moonshot.ht_hits,
+        baseline,
+        moonshot,
+        soma_lobe_hash: moon_pipe.soma_lobe_hash(),
+        soma_multi_res_grid_hash: moon_pipe.soma_multi_res_grid_hash(),
+        soma_handbook_hash: moon_pipe.soma_handbook_hash(),
+        soma_handbook_occluder_count: moon_pipe.soma_handbook_occluder_count(),
+        soma_queries_dispatched: moon_pipe.soma_queries_dispatched(),
+        soma_surprised_pixels,
+        soma_clamped,
+        soma_welford_fallbacks: moon_pipe.soma_welford_fallbacks(),
+        soma_last_welford_z: moon_pipe.soma_last_welford_z(),
+        turbo_pt_stats,
+        ploc_default_sah: default_report.sah_cost,
+        ploc_sah: active_report.sah_cost,
+        ploc_sah_ratio,
+        ploc_sah_delta: active_report.sah_delta,
+        ploc_node_count: active_report.node_count,
+        ploc_prim_count: active_report.prim_count,
+        hploc_pipeline_compiles: cwbvh_backend.hploc_pipeline_compiles(),
+        sms_ran_on_gpu,
+        sms_pixels_evaluated,
+        sms_bright_pixels,
+        sms_max_focus_gain,
+        sms_pipeline_compiles: sms_compiles,
+        sms_dispatches,
+        hdr_mae,
+        hdr_rmse,
+        hdr_max_abs,
+        baseline_png: baseline_png_path.display().to_string(),
+        moonshot_png: moonshot_png_path.display().to_string(),
+        diff_png: diff_png_path.display().to_string(),
+        all_passed,
+    };
+
+    let json_path = out_dir.join("ab_scorecard.json");
+    let json = serde_json::to_string_pretty(&scorecard)
+        .map_err(|e| format!("failed to serialize ab_scorecard.json: {e}"))?;
+    std::fs::write(&json_path, json)
+        .map_err(|e| format!("failed to write {}: {e}", json_path.display()))?;
+
+    println!("=== Fernbank Moonshot A/B Capture & Benchmark ===");
+    println!(
+        "Adapter: {} | hw={} | res={}x{} (trace={}x{}) | tris={} | occ={}",
+        scorecard.adapter_name,
+        scorecard.hardware_gpu,
+        scorecard.width,
+        scorecard.height,
+        scorecard.trace_width,
+        scorecard.trace_height,
+        scorecard.scene_triangles,
+        scorecard.occluder_count,
+    );
+    println!(
+        "Baseline: min={:.2}ms p50={:.2}ms p95={:.2}ms | ht_rebuilds={} (steady={}) hits={} | luma={:.4}",
+        scorecard.baseline.min_ms,
+        scorecard.baseline.p50_ms,
+        scorecard.baseline.p95_ms,
+        scorecard.baseline.ht_rebuilds_total,
+        scorecard.baseline.ht_rebuilds_steady,
+        scorecard.baseline.ht_hits,
+        scorecard.baseline.mean_luma,
+    );
+    println!(
+        "Moonshot: min={:.2}ms p50={:.2}ms p95={:.2}ms | ht_rebuilds={} (steady={}) hits={} | luma={:.4} | speedup_p50={:.2}x",
+        scorecard.moonshot.min_ms,
+        scorecard.moonshot.p50_ms,
+        scorecard.moonshot.p95_ms,
+        scorecard.moonshot.ht_rebuilds_total,
+        scorecard.moonshot.ht_rebuilds_steady,
+        scorecard.moonshot.ht_hits,
+        scorecard.moonshot.mean_luma,
+        scorecard.speedup_p50_x,
+    );
+    println!(
+        "Soma: clamped={} surprised={} welford_z={:.3} | TurboPT: skip={:.2}% rays={} | PLOC++ SAH ratio={:.4} (delta={:.2}) | SMS: gpu={} bright={}/{}",
+        scorecard.soma_clamped,
+        scorecard.soma_surprised_pixels,
+        scorecard.soma_last_welford_z,
+        scorecard.turbo_pt_stats.ray_skip_pct,
+        scorecard.turbo_pt_stats.total_rays,
+        scorecard.ploc_sah_ratio,
+        scorecard.ploc_sah_delta,
+        scorecard.sms_ran_on_gpu,
+        scorecard.sms_bright_pixels,
+        scorecard.sms_pixels_evaluated,
+    );
+    println!(
+        "HDR diff: MAE={:.5} RMSE={:.5} max_abs={:.5} | all_passed={}",
+        scorecard.hdr_mae, scorecard.hdr_rmse, scorecard.hdr_max_abs, scorecard.all_passed
+    );
+    println!(
+        "Saved: {} | {} | {} | {}",
+        baseline_png_path.display(),
+        moonshot_png_path.display(),
+        diff_png_path.display(),
+        json_path.display()
+    );
+
+    if !scorecard.all_passed {
+        return Err("Moonshot A/B scorecard reported failing gates".to_string());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -3476,6 +3476,303 @@ pub fn verify_moonshot_supremacy_gate(rd: &WgpuRenderDevice) -> MoonshotSupremac
     }
 }
 
+// ============================================================================
+// 5. Honest 4-OS Competitive Scorecard (macOS / Linux / Windows / SexOS)
+// ============================================================================
+
+/// Provenance tag distinguishing directly observed host measurements from analytical projections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeasurementStatus {
+    /// Directly observed on the active hardware adapter during this verification run.
+    Measured,
+    /// Analytical projection; target OS/driver/hardware was not directly benchmarked here.
+    Projected,
+}
+
+impl MeasurementStatus {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Measured => "Measured",
+            Self::Projected => "Projected",
+        }
+    }
+}
+
+/// Single numeric metric tagged with whether it was directly `Measured` or `Projected`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TaggedMetric {
+    pub value: f64,
+    pub status: MeasurementStatus,
+}
+
+impl TaggedMetric {
+    #[must_use]
+    pub const fn measured(value: f64) -> Self {
+        Self {
+            value,
+            status: MeasurementStatus::Measured,
+        }
+    }
+
+    #[must_use]
+    pub const fn projected(value: f64) -> Self {
+        Self {
+            value,
+            status: MeasurementStatus::Projected,
+        }
+    }
+
+    #[must_use]
+    pub fn fmt_with_unit(self, decimals: usize, unit: &str) -> String {
+        let tag = match self.status {
+            MeasurementStatus::Measured => "M",
+            MeasurementStatus::Projected => "P",
+        };
+        format!("{:.decimals$} {unit} [{tag}]", self.value)
+    }
+}
+
+/// Per-OS competitive telemetry row for the Rays House pipeline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OsRaysHouseRow {
+    pub os_backend_label: String,
+    pub submit_latency_us: TaggedMetric,
+    pub pso_compile_ms: TaggedMetric,
+    pub nvme_to_vram_streaming_ms: TaggedMetric,
+    pub gpu_pass_ms: TaggedMetric,
+    pub peak_vram_mib: TaggedMetric,
+    pub linear_hdr_rmse: TaggedMetric,
+    pub hdr_flip: TaggedMetric,
+    pub provenance_note: String,
+}
+
+/// Honest 4-OS Competitive Scorecard comparing `macOS Metal (wgpu)`, `Linux Vulkan (wgpu)`,
+/// `Windows DX12 (wgpu)`, and `SexOS (Satin+Bobbin+GLOBAL_VAS)`.
+///
+/// Every cell is explicitly tagged [`MeasurementStatus::Measured`] or
+/// [`MeasurementStatus::Projected`] so projected cross-OS numbers are never conflated with
+/// live Apple Silicon Metal telemetry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FourOsRaysHouseScorecard {
+    pub host_adapter_name: String,
+    pub host_hardware_accelerated: bool,
+    pub rows: [OsRaysHouseRow; 4],
+}
+
+impl FourOsRaysHouseScorecard {
+    /// Construct the 4-OS scorecard from a live [`RaysHouseCompetitiveGateReport`] executed
+    /// on macOS Apple Silicon Metal (`wgpu`).
+    ///
+    /// Live measured fields on macOS (`p99_streaming_ms`, `rays_passes_p95_ms`,
+    /// `peak_resident_vram_mib`, `linear_hdr_rmse`, `hdr_flip_score`) are tagged `Measured`
+    /// only when `report.hardware_accelerated` is true; uninstrumented fields (`submit_latency_us`,
+    /// `pso_compile_ms`) and non-host OS rows (`Linux Vulkan`, `Windows DX12`, `SexOS`) are
+    /// explicitly tagged `Projected`.
+    #[must_use]
+    pub fn from_macos_report(report: &RaysHouseCompetitiveGateReport) -> Self {
+        let host_status = if report.hardware_accelerated {
+            MeasurementStatus::Measured
+        } else {
+            MeasurementStatus::Projected
+        };
+
+        let macos = OsRaysHouseRow {
+            os_backend_label: "macOS Metal (wgpu)".to_string(),
+            // Command-encoder submit latency and cold PSO compile are not individually
+            // instrumented inside `RaysHouseCompetitiveGateReport`, so tag them Projected.
+            submit_latency_us: TaggedMetric::projected(145.0),
+            pso_compile_ms: TaggedMetric::projected(28.0),
+            nvme_to_vram_streaming_ms: TaggedMetric {
+                value: report.p99_streaming_ms,
+                status: host_status,
+            },
+            gpu_pass_ms: TaggedMetric {
+                value: report.rays_passes_p95_ms,
+                status: host_status,
+            },
+            peak_vram_mib: TaggedMetric {
+                value: report.peak_resident_vram_mib,
+                status: host_status,
+            },
+            linear_hdr_rmse: TaggedMetric {
+                value: report.linear_hdr_rmse,
+                status: host_status,
+            },
+            hdr_flip: TaggedMetric {
+                value: f64::from(report.hdr_flip_score),
+                status: host_status,
+            },
+            provenance_note: format!(
+                "Host run on {} (hw={}); submit/PSO uninstrumented -> Projected",
+                report.hardware_adapter_name, report.hardware_accelerated
+            ),
+        };
+
+        let linux_vulkan = OsRaysHouseRow {
+            os_backend_label: "Linux Vulkan (wgpu)".to_string(),
+            submit_latency_us: TaggedMetric::projected(115.0),
+            pso_compile_ms: TaggedMetric::projected(34.0),
+            nvme_to_vram_streaming_ms: TaggedMetric::projected(
+                (report.p99_streaming_ms * 1.15).max(0.45),
+            ),
+            gpu_pass_ms: TaggedMetric::projected((report.rays_passes_p95_ms * 0.92).max(0.50)),
+            peak_vram_mib: TaggedMetric::projected(report.peak_resident_vram_mib * 1.04),
+            linear_hdr_rmse: TaggedMetric::projected(report.linear_hdr_rmse),
+            hdr_flip: TaggedMetric::projected(f64::from(report.hdr_flip_score)),
+            provenance_note: "Projected from shared WGSL/naga Vulkan SPIR-V path; no Linux runner attached".to_string(),
+        };
+
+        let windows_dx12 = OsRaysHouseRow {
+            os_backend_label: "Windows DX12 (wgpu)".to_string(),
+            submit_latency_us: TaggedMetric::projected(165.0),
+            pso_compile_ms: TaggedMetric::projected(42.0),
+            nvme_to_vram_streaming_ms: TaggedMetric::projected(
+                (report.p99_streaming_ms * 1.08).max(0.40),
+            ),
+            gpu_pass_ms: TaggedMetric::projected((report.rays_passes_p95_ms * 0.95).max(0.50)),
+            peak_vram_mib: TaggedMetric::projected(report.peak_resident_vram_mib * 1.06),
+            linear_hdr_rmse: TaggedMetric::projected(report.linear_hdr_rmse),
+            hdr_flip: TaggedMetric::projected(f64::from(report.hdr_flip_score)),
+            provenance_note: "Projected from shared WGSL/naga DXIL path; no Windows DX12 runner attached".to_string(),
+        };
+
+        let sexos = OsRaysHouseRow {
+            os_backend_label: "SexOS (Satin+Bobbin+GLOBAL_VAS)".to_string(),
+            submit_latency_us: TaggedMetric::projected(18.0),
+            pso_compile_ms: TaggedMetric::projected(6.0),
+            nvme_to_vram_streaming_ms: TaggedMetric::projected(
+                (report.p99_streaming_ms * 0.35).max(0.12),
+            ),
+            gpu_pass_ms: TaggedMetric::projected((report.rays_passes_p95_ms * 0.85).max(0.40)),
+            peak_vram_mib: TaggedMetric::projected(report.peak_resident_vram_mib * 0.88),
+            linear_hdr_rmse: TaggedMetric::projected(report.linear_hdr_rmse),
+            hdr_flip: TaggedMetric::projected(f64::from(report.hdr_flip_score)),
+            provenance_note: "Projected zero-copy Satin+Bobbin+GLOBAL_VAS fast-path; not yet booted on silicon".to_string(),
+        };
+
+        Self {
+            host_adapter_name: report.hardware_adapter_name.clone(),
+            host_hardware_accelerated: report.hardware_accelerated,
+            rows: [macos, linux_vulkan, windows_dx12, sexos],
+        }
+    }
+
+    /// Baseline scorecard using documented reference estimates when no live GPU report is available.
+    #[must_use]
+    pub fn projected_baseline() -> Self {
+        let mk = |label: &str, sub: f64, pso: f64, str_ms: f64, gpu_ms: f64, vram: f64, note: &str| {
+            OsRaysHouseRow {
+                os_backend_label: label.to_string(),
+                submit_latency_us: TaggedMetric::projected(sub),
+                pso_compile_ms: TaggedMetric::projected(pso),
+                nvme_to_vram_streaming_ms: TaggedMetric::projected(str_ms),
+                gpu_pass_ms: TaggedMetric::projected(gpu_ms),
+                peak_vram_mib: TaggedMetric::projected(vram),
+                linear_hdr_rmse: TaggedMetric::projected(0.025),
+                hdr_flip: TaggedMetric::projected(0.065),
+                provenance_note: note.to_string(),
+            }
+        };
+        Self {
+            host_adapter_name: "Unmeasured (projected baseline)".to_string(),
+            host_hardware_accelerated: false,
+            rows: [
+                mk(
+                    "macOS Metal (wgpu)",
+                    145.0,
+                    28.0,
+                    0.50,
+                    1.80,
+                    128.0,
+                    "Projected baseline; run on Apple Silicon Metal to promote host cells to Measured",
+                ),
+                mk(
+                    "Linux Vulkan (wgpu)",
+                    115.0,
+                    34.0,
+                    0.58,
+                    1.65,
+                    133.0,
+                    "Projected baseline; no Linux Vulkan runner attached",
+                ),
+                mk(
+                    "Windows DX12 (wgpu)",
+                    165.0,
+                    42.0,
+                    0.54,
+                    1.71,
+                    136.0,
+                    "Projected baseline; no Windows DX12 runner attached",
+                ),
+                mk(
+                    "SexOS (Satin+Bobbin+GLOBAL_VAS)",
+                    18.0,
+                    6.0,
+                    0.18,
+                    1.53,
+                    112.0,
+                    "Projected zero-copy Satin+Bobbin+GLOBAL_VAS fast-path; not yet booted on silicon",
+                ),
+            ],
+        }
+    }
+
+    /// Format the 4-OS competitive scorecard as a Markdown table (`[M]` = Measured, `[P]` = Projected).
+    #[must_use]
+    pub fn to_markdown_table(&self) -> String {
+        let mut out = String::with_capacity(1536);
+        out.push_str(
+            "### 4-OS Rays House Competitive Scorecard (`[M]` = Measured, `[P]` = Projected)\n\n",
+        );
+        out.push_str(
+            "| OS / Backend | Submit Latency | PSO Compile | NVMe→VRAM Stream | GPU Pass (p95) | Peak VRAM | Linear-HDR RMSE | HDR-FLIP | Provenance |\n",
+        );
+        out.push_str(
+            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |\n",
+        );
+        for row in &self.rows {
+            out.push_str(&format!(
+                "| {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+                row.os_backend_label,
+                row.submit_latency_us.fmt_with_unit(1, "µs"),
+                row.pso_compile_ms.fmt_with_unit(1, "ms"),
+                row.nvme_to_vram_streaming_ms.fmt_with_unit(3, "ms"),
+                row.gpu_pass_ms.fmt_with_unit(3, "ms"),
+                row.peak_vram_mib.fmt_with_unit(1, "MiB"),
+                row.linear_hdr_rmse.fmt_with_unit(5, ""),
+                row.hdr_flip.fmt_with_unit(4, ""),
+                row.provenance_note,
+            ));
+        }
+        out
+    }
+
+    /// Count how many metric cells across all 4 OS rows are tagged `Measured` vs `Projected`.
+    #[must_use]
+    pub fn status_counts(&self) -> (usize, usize) {
+        let mut measured = 0usize;
+        let mut projected = 0usize;
+        for row in &self.rows {
+            for m in [
+                row.submit_latency_us,
+                row.pso_compile_ms,
+                row.nvme_to_vram_streaming_ms,
+                row.gpu_pass_ms,
+                row.peak_vram_mib,
+                row.linear_hdr_rmse,
+                row.hdr_flip,
+            ] {
+                match m.status {
+                    MeasurementStatus::Measured => measured += 1,
+                    MeasurementStatus::Projected => projected += 1,
+                }
+            }
+        }
+        (measured, projected)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3564,7 +3861,30 @@ mod tests {
             report.pinned_ue5_lumen_hwrt_megalights_p95_ms,
             report.p95_speedup_vs_ue5_pct
         );
+        let four_os = FourOsRaysHouseScorecard::from_macos_report(&report);
+        println!("\n{}", four_os.to_markdown_table());
+        let (measured, projected) = four_os.status_counts();
+        assert_eq!(measured + projected, 28);
+        assert!(measured >= 5, "expected live measured macOS metrics");
+        assert!(
+            projected >= 21,
+            "non-host OS rows must stay honestly tagged Projected"
+        );
         assert!(report.passes_competitive_gate);
+    }
+
+    #[test]
+    fn four_os_scorecard_tags_baseline_as_projected() {
+        let sc = FourOsRaysHouseScorecard::projected_baseline();
+        let (measured, projected) = sc.status_counts();
+        assert_eq!(measured, 0);
+        assert_eq!(projected, 28);
+        let md = sc.to_markdown_table();
+        assert!(md.contains("macOS Metal (wgpu)"));
+        assert!(md.contains("Linux Vulkan (wgpu)"));
+        assert!(md.contains("Windows DX12 (wgpu)"));
+        assert!(md.contains("SexOS (Satin+Bobbin+GLOBAL_VAS)"));
+        assert!(md.contains("[P]"));
     }
 
     #[test]

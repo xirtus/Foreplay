@@ -3,6 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::rays_house::sasos_world_slab::{
+    DemandPagedRayFaultRing, RayFaultReason, RayFaultToken32,
+};
 use bevy_math::Vec3;
 use foreplay_core::causal_field::{
     FIELD_CHUNK_X, FIELD_CHUNK_Y, FIELD_CHUNK_Z, FieldCellCoord, FieldChunkCoord, WorldField,
@@ -301,6 +304,64 @@ fn intersect_page(demand: CellRange, chunk: FieldChunkCoord) -> CellRange {
     }
 }
 
+/// A `DgfBlock128` causal-page invalidation descriptor routed into [`DemandPagedRayFaultRing`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DgfCausalPageFault {
+    pub page: CausalResponsePageKey,
+    pub dgf_block_index: u32,
+    pub epoch: u32,
+    pub nvme_lba_start: u64,
+    pub byte_len: u32,
+}
+
+/// Deterministic 64-bit fault page ID combining a [`CausalResponsePageKey`] and `dgf_block_index`.
+#[inline]
+#[must_use]
+pub fn causal_dgf_fault_page_id(page: CausalResponsePageKey, dgf_block_index: u32) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for word in [
+        page.surface_id,
+        page.chunk.x as u32 as u64,
+        page.chunk.y as u32 as u64,
+        page.chunk.z as u32 as u64,
+        dgf_block_index as u64,
+    ] {
+        h ^= word;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// Invalidate a single `DgfBlock128` causal page in `certificates` and emit a non-blocking
+/// [`RayFaultToken32`] (`RayFaultReason::DgfBlockInvalidated`) into `fault_ring`.
+///
+/// Unrelated page certificates remain untouched and frame pacing never stalls.
+/// Returns `Ok(true)` if an existing certificate was removed, `Ok(false)` if the page was
+/// already uncertified (a dirty fault token is still emitted).
+pub fn invalidate_dgf_block_page(
+    certificates: &mut BTreeMap<CausalResponsePageKey, CausalGripCertificate>,
+    fault_ring: &mut DemandPagedRayFaultRing,
+    fault: DgfCausalPageFault,
+) -> Result<bool, CausalPageError> {
+    if fault.byte_len == 0 {
+        return Err(CausalPageError::InvalidInput);
+    }
+    let removed = certificates.remove(&fault.page).is_some();
+    let page_id = causal_dgf_fault_page_id(fault.page, fault.dgf_block_index);
+    let token = RayFaultToken32::new(
+        page_id,
+        fault.nvme_lba_start,
+        fault.byte_len,
+        RayFaultReason::DgfBlockInvalidated,
+        fault.epoch,
+        100,
+    );
+    if !fault_ring.push_fault(token) {
+        return Err(CausalPageError::TooManyPages);
+    }
+    Ok(removed)
+}
+
 fn nonnegative_finite(value: f32) -> bool {
     value.is_finite() && value >= 0.0
 }
@@ -514,5 +575,68 @@ mod tests {
             matches!(plan_causal_grip_footprint(&field, &certs, SCOPE, above, QUERY).unwrap(),
             CausalFootprintPlan::Fine { requests } if requests.len() == 4)
         );
+    }
+
+    #[test]
+    fn tessera_dgf_invalidation_emits_fault_token_without_touching_unrelated_pages() {
+        let field = road();
+        let mut certs = dry_certificates(&field);
+        let mut fault_ring = DemandPagedRayFaultRing::default();
+
+        let dirty_page = page(0, ROAD);
+        let clean_page = page(-1, ROAD);
+        assert!(certs.contains_key(&dirty_page));
+        assert!(certs.contains_key(&clean_page));
+
+        let removed = invalidate_dgf_block_page(
+            &mut certs,
+            &mut fault_ring,
+            DgfCausalPageFault {
+                page: dirty_page,
+                dgf_block_index: 17,
+                epoch: 9,
+                nvme_lba_start: 4096,
+                byte_len: 16 * 1024,
+            },
+        )
+        .unwrap();
+        assert!(removed);
+        assert!(!certs.contains_key(&dirty_page));
+        assert!(certs.contains_key(&clean_page));
+        assert_eq!(fault_ring.len(), 1);
+
+        // Query touching ONLY the unrelated clean page stays Coarse.
+        let clean_actor = CausalSweptFootprint {
+            actor_id: 9,
+            surface_id: ROAD,
+            start: Vec3::new(-0.5, 0.05, 0.3),
+            end: Vec3::new(-0.2, 0.05, 0.3),
+            half_extent_m: Vec3::new(0.02, 0.0, 0.02),
+        };
+        assert!(matches!(
+            plan_causal_grip_footprint(&field, &certs, SCOPE, clean_actor, QUERY).unwrap(),
+            CausalFootprintPlan::Coarse { .. }
+        ));
+
+        // Query touching the invalidated page falls back to Fine.
+        let dirty_actor = CausalSweptFootprint {
+            actor_id: 10,
+            surface_id: ROAD,
+            start: Vec3::new(0.2, 0.05, 0.3),
+            end: Vec3::new(0.5, 0.05, 0.3),
+            half_extent_m: Vec3::new(0.02, 0.0, 0.02),
+        };
+        assert!(matches!(
+            plan_causal_grip_footprint(&field, &certs, SCOPE, dirty_actor, QUERY).unwrap(),
+            CausalFootprintPlan::Fine { requests } if requests.len() == 1 && requests[0].page == dirty_page
+        ));
+
+        // Pumping the fault ring publishes the invalidated DGF block inside the < 2 ms budget.
+        let receipt = fault_ring.pump_frame(1, true);
+        assert_eq!(receipt.pages_published, 1);
+        assert_eq!(receipt.cpu_bounce_bytes, 0);
+        assert!(receipt.elapsed_us < 2_000);
+        let page_id = causal_dgf_fault_page_id(dirty_page, 17);
+        assert!(fault_ring.page_record(page_id).is_some());
     }
 }

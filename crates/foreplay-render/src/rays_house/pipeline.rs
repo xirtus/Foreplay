@@ -30,7 +30,7 @@ use crate::PerspectiveCamera3D;
 use crate::arbor_nanite_gpu::SoftwareOmm64;
 use crate::clustered_lighting::ClusteredLight3D;
 use crate::gaussian_causal_splats::RelightableCausalSplat48;
-use crate::gpu_pathtracer::GpuPathTriangle;
+use crate::gpu_pathtracer::{GpuPathCamera, GpuPathTriangle};
 use crate::gpu_scratch::{
     ComputeBinding, FNV1A_64_OFFSET, GpuAllocMetrics, GpuBufferPool, bgl_buffer,
     create_compute_bgl, fnv1a_bytes, fnv1a_mix_u64,
@@ -41,7 +41,7 @@ use crate::lumen_zero::{LumenZeroConfig, RadianceCascadeTier};
 use crate::neural_wavelet_gi::WaveletShCoeff16;
 use crate::occlusion_cull::Occluder3D;
 use crate::sexos_gpu::Cwbvh8Node;
-use crate::unified_pipeline::UnifiedRenderFrameInput;
+use crate::unified_pipeline::{UnifiedRayConfig, UnifiedRenderFrameInput};
 use crate::wavefront_restir::{CompactRestirReservoir16, RESTIR_PG_GRID_CELLS, RestirPgCell};
 use crate::wgpu_backend::{HardwareLightType, RenderHardwareError, WgpuRenderDevice};
 
@@ -58,24 +58,50 @@ use super::denoiser::{
     C_FACTOR_FLOOR, DEFAULT_FAST_FRAMES_COUNT, DEFAULT_JITTER_STILLNESS_PX,
     DEFAULT_MAX_HISTORY_LENGTH, DenoiserPixelInput, ForeplayDenoiserUniforms,
     ForeplayDenoiserWeights, QuantizedConv3x3UniformWeights, ReflectanceTable16x16,
-    ShortLongLayerState, TemporalMemory8Ch, WGSL_FOREPLAY_DENOISER_TEMPORAL_COMPUTE,
-    WGSL_FOREPLAY_DENOISER_UNET_COMPUTE,
+    ShortLongLayerState, TemporalMemory8Ch, WGSL_FOREPLAY_DENOISER_FUSED_TEMP_SPATIAL,
+    WGSL_FOREPLAY_DENOISER_TEMPORAL_COMPUTE, WGSL_FOREPLAY_DENOISER_UNET_COMPUTE,
 };
 use super::haar_nrc::{
     HaarNrcEngine, HaarNrcUniforms, NRC_LEVEL_CAPACITY, NrcQueryVertex, NrcTrainingSample,
     WGSL_HAAR_NRC_INFER_COMPUTE, WGSL_HAAR_NRC_TRAIN_COMPUTE, pack_mlp_fp16,
 };
+use super::handle_table::{GpuHandle, PersistentBindTable, ResourceKind};
 use super::light_tree::{
     LightTree, LightTreeNode, WGSL_LIGHT_TREE_LEAVES_COMPUTE, WGSL_LIGHT_TREE_LEVELS_COMPUTE,
 };
+use super::pathtracing_turbo::{
+    PathTracingTurbo, TurboPtConfig, TurboPtIndirectBuffers, TurboPtIndirectCompactor,
+    TurboPtStats, WGSL_TURBO_PT_TRACE_COMPUTE, build_turbo_bvh2, build_turbo_light_cdf,
+};
+use super::sasos_world_slab::DemandPagedRayFaultRing;
 use super::scene_contract::{
     ContractLightEntry, ContractMeshAsset, GPU_INSTANCE_MOVING_CASTER, GpuInstanceRecord,
     GpuMaterialDesc, GpuSceneContract, GpuSceneSnapshot, INVALID_LIGHT_SLOT, InstanceId, LightId,
     MaterialId, MeshId, SceneDirtyState,
 };
+use super::soma_fwht_kivi::temporal_surface_memory_bytes;
+use super::soma_had8_nrc::{Had8BasisAtom, Had8ZoState, step_adasign_had8_cpu};
+use super::soma_hologram_rt::{
+    DEFAULT_HOLO_CELL_SIZE_M, HandbookOccluder, HoloBakeSample, HoloRecallResult,
+    HolographicEgmLobe16KPackedF16, ShadowHandbookTable, SurpriseGateCritic,
+};
+use super::soma_jepa_causal::{
+    MULTI_RES_V2_CELL_SIZES_M, MultiResHoloGrid16K, MultiResHoloGridSample, WelfordSurpriseGate,
+};
+use super::soma_looped_cfg_denoise::{
+    LOOPED_CFG_DEFAULT_HDR_CAP, LOOPED_CFG_DEFAULT_NORMAL_POW, LOOPED_CFG_DEFAULT_PLANE_SIGMA,
+    LOOPED_CFG_WORKGROUP_SHARED_BYTES, LoopedCfgUniforms,
+};
+use super::soma_procrustes_delta::{
+    PROCRUSTES_DELTA_TILE44_BYTES, ProcrustesGauge8, fit_procrustes_gauge8, procrustes_4k_bytes,
+};
+use super::soma_xnor_cull::{XnorDesc32, xnor_prefilter_top_k_32};
+use super::volumetric_plumes::{
+    VolumetricPlume64, VolumetricPlumeCompositor, VolumetricPlumeUniforms,
+};
 use super::{
-    DenoiserGuideAux, INSTANCE_FLAG_LEANS, INSTANCE_FLAG_NONE, RayBackendKind, RaysHouseLight,
-    RaysHouseSurface,
+    DenoiserGuideAux, INSTANCE_FLAG_GLASS_OR_WATER, INSTANCE_FLAG_LEANS, INSTANCE_FLAG_NONE,
+    RayBackendKind, RaysHouseLight, RaysHouseSurface,
 };
 
 #[repr(C)]
@@ -94,6 +120,226 @@ struct RayQueryInstanceMeta {
 // ============================================================================
 // Public Telemetry & Step Output
 // ============================================================================
+
+/// Default translation distance threshold (meters) for automatic camera-cut invalidation.
+pub const DEFAULT_CAMERA_CUT_DIST_M: f32 = 2.0;
+/// Default cosine-angle threshold for automatic camera-cut invalidation (`~45 deg`).
+pub const DEFAULT_CAMERA_CUT_COS_ANGLE: f32 = 0.707_106_77;
+
+/// Detect a hard camera cut (teleport or snap turn) between consecutive frames.
+///
+/// Returns `true` when either the camera origin jumps by at least `dist_thresh_m`,
+/// the camera forward direction turns past `cos_angle_thresh`, or any camera component
+/// is non-finite.
+#[must_use]
+pub fn detect_camera_cut(
+    prev: &PerspectiveCamera3D,
+    curr: &PerspectiveCamera3D,
+    dist_thresh_m: f32,
+    cos_angle_thresh: f32,
+) -> bool {
+    if !prev.position.is_finite() || !curr.position.is_finite() {
+        return true;
+    }
+    let dist_thresh = dist_thresh_m.max(0.0);
+    if prev.position.distance_squared(curr.position) >= dist_thresh * dist_thresh {
+        return true;
+    }
+    let prev_fwd = (prev.rotation * Vec3::NEG_Z).normalize_or_zero();
+    let curr_fwd = (curr.rotation * Vec3::NEG_Z).normalize_or_zero();
+    if prev_fwd.length_squared() < 1e-6 || curr_fwd.length_squared() < 1e-6 {
+        return true;
+    }
+    prev_fwd.dot(curr_fwd) < cos_angle_thresh
+}
+
+/// Exact 0-frame multiplicative dimmer/switch reweighting for temporal GI/lighting history.
+///
+/// Scales accumulated history radiance `history_rgb` by the analytic light-luminance ratio
+/// weighted by `dominant_share` (`r` clamped to `[0, 1]`):
+/// `H' = H * ((1 - r) + r * E_t / max(E_{t-1}, eps))`
+///
+/// Non-finite inputs are sanitized and outputs are clamped to finite non-negative values so
+/// dimmer snaps, light switches, or near-zero previous luminances never inject NaN/Inf.
+#[must_use]
+pub fn analytic_light_ratio_reweight(
+    history_rgb: [f32; 3],
+    prev_light_luma: f32,
+    curr_light_luma: f32,
+    dominant_share: f32,
+) -> [f32; 3] {
+    const EPS: f32 = 1e-6;
+    const MAX_RATIO: f32 = 1_000.0;
+
+    let r = if dominant_share.is_finite() {
+        dominant_share.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let prev_e = if prev_light_luma.is_finite() {
+        prev_light_luma.max(EPS)
+    } else {
+        EPS
+    };
+    let curr_e = if curr_light_luma.is_finite() {
+        curr_light_luma.max(0.0)
+    } else {
+        0.0
+    };
+    let ratio = (curr_e / prev_e).clamp(0.0, MAX_RATIO);
+    let scale = ((1.0 - r) + r * ratio).max(0.0);
+
+    let scale_ch = |c: f32| -> f32 {
+        if c.is_finite() {
+            let v = c.max(0.0) * scale;
+            if v.is_finite() { v } else { 0.0 }
+        } else {
+            0.0
+        }
+    };
+
+    [
+        scale_ch(history_rgb[0]),
+        scale_ch(history_rgb[1]),
+        scale_ch(history_rgb[2]),
+    ]
+}
+
+/// Compact 16-byte previous-frame surface record for ReSTIR DI temporal reuse.
+///
+/// Replaces a full 64-byte [`RaysHouseSurface`] copy per pixel (`4x` VRAM and write-BW reduction):
+/// temporal validation only reads linear depth, surface normal (octahedral `snorm16x2`), and
+/// instance ID.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct PackedPrevSurface16 {
+    pub depth: f32,
+    pub normal_oct: u32,
+    pub instance_id: f32,
+    pub pad: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<PackedPrevSurface16>() == 16);
+
+/// Compact 32-byte 1-bounce GI hit record replacing 64-byte [`RayHitResult`] inside `pipeline.rs`.
+///
+/// Preserves exact `f32` world hit position & distance `t`, octahedral `snorm16x2` normal,
+/// `fp16` albedo & roughness, and shared-exponent `rgb9e5` HDR emissive radiance (`[0, 65408]`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct PackedBounceHit32 {
+    pub pos_t: [f32; 4],
+    pub normal_oct: u32,
+    pub albedo_rg: u32,
+    pub albedo_b_rough: u32,
+    pub emissive_rgb9e5: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<PackedBounceHit32>() == 32);
+
+/// Exact per-buffer and aggregate trace-resolution VRAM budget for [`RayPipeline`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RaysHouseVramReport {
+    pub output_width: u32,
+    pub output_height: u32,
+    pub trace_width: u32,
+    pub trace_height: u32,
+    pub effective_scale: f32,
+    pub auto_clamped_to_128mib: bool,
+    pub use_sr: bool,
+    pub trace_surf_bytes: u64,
+    pub prev_surf_bytes: u64,
+    pub trace_mv_bytes: u64,
+    pub denoiser_guide_bytes: u64,
+    pub denoiser_in_bytes: u64,
+    pub trace_hdr_bytes: u64,
+    pub di_reservoirs_bytes: u64,
+    pub denoiser_mem8_bytes: u64,
+    pub denoiser_state_bytes: u64,
+    pub nrc_out_bytes: u64,
+    pub nrc_samples_bytes: u64,
+    /// Shared transient slot `rh_scratch_a` (`bounce_hits` / `denoised_fp16` / `soma_queries`).
+    pub scratch_a_bytes: u64,
+    /// Shared transient slot `rh_scratch_b` (`nrc_queries` / `react_detail` / `turbo_fallback`).
+    pub scratch_b_bytes: u64,
+    pub soma_aux_bytes: u64,
+    pub total_bytes: u64,
+    pub max_single_binding_bytes: u64,
+    pub baseline_unoptimized_bytes: u64,
+    pub fits_128mib_per_binding: bool,
+}
+
+impl RaysHouseVramReport {
+    /// Total allocated trace-resolution VRAM in MiB (`bytes / 1024^2`).
+    #[must_use]
+    pub fn total_mb(&self) -> f64 {
+        (self.total_bytes as f64) / (1024.0 * 1024.0)
+    }
+
+    /// Baseline unoptimized trace-resolution VRAM in MiB (`bytes / 1024^2`).
+    #[must_use]
+    pub fn baseline_mb(&self) -> f64 {
+        (self.baseline_unoptimized_bytes as f64) / (1024.0 * 1024.0)
+    }
+
+    /// Exact byte savings compared to the unoptimized independent-buffer layout.
+    #[must_use]
+    pub fn savings_bytes(&self) -> u64 {
+        self.baseline_unoptimized_bytes
+            .saturating_sub(self.total_bytes)
+    }
+
+    /// Percentage reduction compared to the unoptimized independent-buffer layout.
+    #[must_use]
+    pub fn savings_pct(&self) -> f64 {
+        if self.baseline_unoptimized_bytes == 0 {
+            0.0
+        } else {
+            (self.savings_bytes() as f64) * 100.0 / (self.baseline_unoptimized_bytes as f64)
+        }
+    }
+}
+
+/// Compute safe `(trace_w, trace_h, effective_scale, auto_clamped)` guaranteeing
+/// `trace_w * trace_h * size_of::<RaysHouseSurface>() <= MAX_SAFE_STORAGE_BINDING_BYTES`.
+#[must_use]
+pub fn clamp_trace_dims_to_storage_limit(
+    width: u32,
+    height: u32,
+    requested_scale: f32,
+    enable_sr: bool,
+) -> (u32, u32, f32, bool) {
+    let w = width.max(1);
+    let h = height.max(1);
+    let base_scale = if enable_sr {
+        requested_scale.clamp(0.25, 1.0)
+    } else {
+        1.0
+    };
+    let max_pixels =
+        (MAX_SAFE_STORAGE_BINDING_BYTES / (std::mem::size_of::<RaysHouseSurface>() as u64)).max(1);
+    let mut tw = ((w as f32) * base_scale).round().max(1.0) as u32;
+    let mut th = ((h as f32) * base_scale).round().max(1.0) as u32;
+    let raw_pixels = (tw as u64) * (th as u64);
+    if raw_pixels <= max_pixels {
+        return (tw, th, base_scale, false);
+    }
+    let ratio = ((max_pixels as f64) / (raw_pixels as f64)).sqrt();
+    let eff_scale = (base_scale * (ratio as f32)).clamp(0.125, 1.0);
+    tw = ((w as f32) * eff_scale).floor().max(1.0) as u32;
+    th = ((h as f32) * eff_scale).floor().max(1.0) as u32;
+    while (tw as u64) * (th as u64) > max_pixels {
+        if tw >= th && tw > 1 {
+            tw -= 1;
+        } else if th > 1 {
+            th -= 1;
+        } else {
+            break;
+        }
+    }
+    let final_scale = ((tw as f32) / (w as f32)).min((th as f32) / (h as f32));
+    (tw, th, final_scale, true)
+}
 
 /// Result emitted by [`RayPipeline::execute_pre_tonemap`] for [`UnifiedRenderFrameOutput`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -146,6 +392,587 @@ struct RelightSplatPassUniforms {
     cam_right_aspect: [f32; 4],
     cam_up_pad: [f32; 4],
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct HandleTableFrameIds {
+    geo_slot: u32,
+    aux_slot: u32,
+    out_slot: u32,
+    element_count: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct SomaFusedUniforms {
+    /// `[trace_w, trace_h, frame_index, handbook_occ_count]`
+    dims_frame_occ: [u32; 4],
+    /// `[cell_size_m, inv_cell_size_m, max_t, 0.0]`
+    cell_params: [f32; 4],
+    /// Surprise critic weights `[grad, temporal, handbook_conflict, bank_var]`
+    surprise_weights: [f32; 4],
+    /// `[surprise_threshold, temporal_deadzone, variance_deadzone, 0.0]`
+    surprise_thresholds: [f32; 4],
+    /// `xyz` = normalized direction toward primary light, `w` = `f32::from_bits(light_id)`
+    light_dir_id: [f32; 4],
+    /// `xyz` = linear ambient GI color (`ambient_color * ambient_energy`), `w` = fill weight
+    ambient_fill: [f32; 4],
+    /// `xyz` = warm 1-bounce primary light indirect estimate, `w` = `0.0`
+    bounce_fill: [f32; 4],
+}
+
+/// Single fused `MultiResHoloGrid16K v2 eval + .handbook clamp + hysteretic surprise + HDR apply`
+/// compute kernel (`16` px/thread = `1024` px/WG) with sky-only workgroup early-out.
+///
+/// Eliminates:
+/// - `rh_scratch_a` full-res `64 B/px` query buffer R+W (`265.4 MiB` saved at 1080p)
+/// - `rh_soma_metrics` full-res `16 B/px` buffer R+W (`66.4 MiB` saved at 1080p; replaced by
+///   per-workgroup `atomic<u32>` count -> `8.1 KiB` total write at 1080p)
+/// - Duplicate `rh_trace_surf` read (`132.7 MiB` saved at 1080p)
+/// - Duplicate `rh_soma_out_rad` read (`33.2 MiB` saved at 1080p)
+/// - 16 KiB SRAM reload on sky-only workgroups (`wg_has_geo` early-out)
+/// - 2 inter-pass barriers and separate `queue.submit()`.
+const WGSL_SOMA_FUSED_PACK_EVAL_APPLY: &str = r#"
+struct SomaFusedUniforms {
+    dims_frame_occ: vec4<u32>,
+    cell_params: vec4<f32>,
+    surprise_weights: vec4<f32>,
+    surprise_thresholds: vec4<f32>,
+    light_dir_id: vec4<f32>,
+    ambient_fill: vec4<f32>,
+    bounce_fill: vec4<f32>,
+};
+
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+
+struct HandbookOccluder {
+    center_flags: vec4<f32>,
+    half_extents_kind: vec4<f32>,
+    axis_x_pad: vec4<f32>,
+    axis_z_pad: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: SomaFusedUniforms;
+@group(0) @binding(1) var<storage, read> grid_words: array<u32, 4096>;
+@group(0) @binding(2) var<storage, read> handbook: array<HandbookOccluder>;
+@group(0) @binding(3) var<storage, read> surfaces: array<RaysHouseSurface>;
+@group(0) @binding(4) var<storage, read_write> hdr_io: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> out_radiance: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read_write> out_surprise: array<u32>;
+@group(0) @binding(7) var<storage, read_write> out_wg_clamped: array<u32>;
+
+// Exact 16 KiB workgroup-resident MultiResHoloGrid16K v2 (8,192 x f16 in 4,096 x u32).
+var<workgroup> wg_grid: array<u32, 4096>;
+var<workgroup> wg_clamped_count: atomic<u32>;
+var<workgroup> wg_has_geo: atomic<u32>;
+
+const OFF_VIS_SPATIAL: u32 = 0u;
+const OFF_VIS_OCT: u32 = 3712u;
+const OFF_GI_Y: u32 = 4048u;
+const OFF_GI_CO: u32 = 5968u;
+const OFF_GI_CG: u32 = 6864u;
+const OFF_ROOM_TINT: u32 = 7760u;
+const OFF_META: u32 = 8144u;
+const META_VIS_K: u32 = 10u;
+const META_VIS_LO: u32 = 11u;
+const META_VIS_HI: u32 = 12u;
+const META_CHROMA_EN: u32 = 13u;
+
+fn soma_mix_u32(val: u32) -> u32 {
+    var x = val;
+    x = x ^ (x >> 16u);
+    x = x * 0x7feb352du;
+    x = x ^ (x >> 15u);
+    x = x * 0x846ca68bu;
+    x = x ^ (x >> 16u);
+    return x;
+}
+
+fn is_finite_f32(x: f32) -> bool {
+    return (bitcast<u32>(x) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn sigmoid(x: f32) -> f32 {
+    return 1.0 / (1.0 + exp(-clamp(x, -30.0, 30.0)));
+}
+
+fn read_wg_f16(slot: u32) -> f32 {
+    if (slot >= 8192u) {
+        return 0.0;
+    }
+    let packed = wg_grid[slot >> 1u];
+    let pair = unpack2x16float(packed);
+    let v = select(pair.x, pair.y, (slot & 1u) != 0u);
+    return select(0.0, v, is_finite_f32(v));
+}
+
+fn read_cell_size(meta_offset: u32, idx: u32) -> f32 {
+    var def = 0.5;
+    if (idx == 0u) { def = 4.0; }
+    else if (idx == 1u) { def = 2.0; }
+    else if (idx == 2u) { def = 1.0; }
+    let v = read_wg_f16(OFF_META + meta_offset + idx);
+    if (is_finite_f32(v) && v >= 0.05) {
+        return v;
+    }
+    return def;
+}
+
+fn multi_res_grid_hash3(ix: i32, iy: i32, iz: i32, mask: u32, salt: u32) -> u32 {
+    let h = soma_mix_u32(
+        (bitcast<u32>(ix) * 73856093u)
+        ^ (bitcast<u32>(iy) * 19349663u)
+        ^ (bitcast<u32>(iz) * 83492791u)
+        ^ salt
+    );
+    return h & mask;
+}
+
+fn multi_res_room_hash(room_id: u32) -> u32 {
+    let h = soma_mix_u32((room_id * 0x9e3779b9u) ^ 0xa1b2c3d4u);
+    return h & 127u;
+}
+
+fn eval_spatial_pyramid(pos: vec3<f32>, base_off: u32, meta_off: u32, is_gi: bool) -> f32 {
+    let vis_sizes = array<u32, 4>(128u, 512u, 1024u, 2048u);
+    let gi_sizes = array<u32, 4>(128u, 256u, 512u, 1024u);
+    let vis_salts = array<u32, 4>(0x1011a1u, 0x2022b2u, 0x3033c3u, 0x4044d4u);
+    let gi_salts = array<u32, 4>(0x7077e7u, 0x8088f8u, 0x909909u, 0xa0aa1au);
+
+    var acc = 0.0;
+    var table_off = base_off;
+    for (var lvl = 0u; lvl < 4u; lvl = lvl + 1u) {
+        let cell = max(read_cell_size(meta_off, lvl), 0.05);
+        let gx = clamp(pos.x / cell, -1.0e6, 1.0e6);
+        let gy = clamp(pos.y / cell, -1.0e6, 1.0e6);
+        let gz = clamp(pos.z / cell, -1.0e6, 1.0e6);
+        let bx = i32(floor(gx));
+        let by = i32(floor(gy));
+        let bz = i32(floor(gz));
+        let fx = clamp(gx - f32(bx), 0.0, 1.0);
+        let fy = clamp(gy - f32(by), 0.0, 1.0);
+        let fz = clamp(gz - f32(bz), 0.0, 1.0);
+
+        let table_sz = select(vis_sizes[lvl], gi_sizes[lvl], is_gi);
+        let mask = table_sz - 1u;
+        let salt = select(vis_salts[lvl], gi_salts[lvl], is_gi);
+        for (var dz = 0i; dz <= 1i; dz = dz + 1i) {
+            let wz = select(fz, 1.0 - fz, dz == 0i);
+            for (var dy = 0i; dy <= 1i; dy = dy + 1i) {
+                let wyz = select(fy, 1.0 - fy, dy == 0i) * wz;
+                for (var dx = 0i; dx <= 1i; dx = dx + 1i) {
+                    let wx = select(fx, 1.0 - fx, dx == 0i);
+                    let slot = table_off + multi_res_grid_hash3(bx + dx, by + dy, bz + dz, mask, salt);
+                    acc = acc + read_wg_f16(slot) * (wx * wyz);
+                }
+            }
+        }
+        table_off = table_off + table_sz;
+    }
+    return acc;
+}
+
+fn eval_chroma_pair(pos: vec3<f32>, meta_off: u32) -> vec2<f32> {
+    let sizes = array<u32, 3>(128u, 256u, 512u);
+    let salts = array<u32, 3>(0xb0bb2bu, 0xc0cc3cu, 0xd0dd4du);
+    var co = 0.0;
+    var cg = 0.0;
+    var rel_off = 0u;
+    for (var lvl = 0u; lvl < 3u; lvl = lvl + 1u) {
+        let cell = max(read_cell_size(meta_off, lvl), 0.05);
+        let gx = clamp(pos.x / cell, -1.0e6, 1.0e6);
+        let gy = clamp(pos.y / cell, -1.0e6, 1.0e6);
+        let gz = clamp(pos.z / cell, -1.0e6, 1.0e6);
+        let bx = i32(floor(gx));
+        let by = i32(floor(gy));
+        let bz = i32(floor(gz));
+        let fx = clamp(gx - f32(bx), 0.0, 1.0);
+        let fy = clamp(gy - f32(by), 0.0, 1.0);
+        let fz = clamp(gz - f32(bz), 0.0, 1.0);
+
+        let table_sz = sizes[lvl];
+        let mask = table_sz - 1u;
+        let salt = salts[lvl];
+        for (var dz = 0i; dz <= 1i; dz = dz + 1i) {
+            let wz = select(fz, 1.0 - fz, dz == 0i);
+            for (var dy = 0i; dy <= 1i; dy = dy + 1i) {
+                let wyz = select(fy, 1.0 - fy, dy == 0i) * wz;
+                for (var dx = 0i; dx <= 1i; dx = dx + 1i) {
+                    let wx = select(fx, 1.0 - fx, dx == 0i);
+                    let w = wx * wyz;
+                    let h_slot = rel_off + multi_res_grid_hash3(bx + dx, by + dy, bz + dz, mask, salt);
+                    co = co + read_wg_f16(OFF_GI_CO + h_slot) * w;
+                    cg = cg + read_wg_f16(OFF_GI_CG + h_slot) * w;
+                }
+            }
+        }
+        rel_off = rel_off + table_sz;
+    }
+    return vec2<f32>(co, cg);
+}
+
+fn eval_oct_pyramid(normal: vec3<f32>) -> f32 {
+    let l1 = max(abs(normal.x) + abs(normal.y) + abs(normal.z), 1e-6);
+    var ox = normal.x / l1;
+    var oy = normal.y / l1;
+    if (normal.z < 0.0) {
+        let sx = select(-1.0, 1.0, ox >= 0.0);
+        let sy = select(-1.0, 1.0, oy >= 0.0);
+        let tx = (1.0 - abs(oy)) * sx;
+        let ty = (1.0 - abs(ox)) * sy;
+        ox = tx;
+        oy = ty;
+    }
+    let u_oct = clamp(ox * 0.5 + 0.5, 0.0, 1.0);
+    let v_oct = clamp(oy * 0.5 + 0.5, 0.0, 1.0);
+
+    let ress = array<u32, 3>(4u, 8u, 16u);
+    var acc = 0.0;
+    var table_off = OFF_VIS_OCT;
+    for (var lvl = 0u; lvl < 3u; lvl = lvl + 1u) {
+        let res = ress[lvl];
+        let res_m1 = f32(res - 1u);
+        let max_c = res_m1 - 1e-4;
+        let gx = clamp(u_oct * res_m1, 0.0, max_c);
+        let gy = clamp(v_oct * res_m1, 0.0, max_c);
+        let x0 = u32(floor(gx));
+        let y0 = u32(floor(gy));
+        let fx = gx - f32(x0);
+        let fy = gy - f32(y0);
+        let x1 = min(x0 + 1u, res - 1u);
+        let y1 = min(y0 + 1u, res - 1u);
+
+        let i00 = table_off + y0 * res + x0;
+        let i10 = table_off + y0 * res + x1;
+        let i01 = table_off + y1 * res + x0;
+        let i11 = table_off + y1 * res + x1;
+        acc = acc
+            + read_wg_f16(i00) * ((1.0 - fx) * (1.0 - fy))
+            + read_wg_f16(i10) * (fx * (1.0 - fy))
+            + read_wg_f16(i01) * ((1.0 - fx) * fy)
+            + read_wg_f16(i11) * (fx * fy);
+        table_off = table_off + res * res;
+    }
+    return acc;
+}
+
+fn intersects_occluder(occ: HandbookOccluder, origin: vec3<f32>, dir: vec3<f32>, max_t: f32) -> bool {
+    let flags = bitcast<u32>(occ.center_flags.w);
+    if ((flags & 1u) == 0u) {
+        return false;
+    }
+    let kind = bitcast<u32>(occ.half_extents_kind.w);
+    let center = occ.center_flags.xyz;
+    let half = occ.half_extents_kind.xyz;
+    var ro = origin - center;
+    var rd = dir;
+    if (kind == 1u) {
+        let ax = occ.axis_x_pad.xyz;
+        let az = occ.axis_z_pad.xyz;
+        let ay_raw = cross(az, ax);
+        let ay_len = length(ay_raw);
+        let ay = select(vec3<f32>(0.0, 1.0, 0.0), ay_raw / ay_len, ay_len > 1e-6);
+        let d = origin - center;
+        ro = vec3<f32>(dot(d, ax), dot(d, ay), dot(d, az));
+        rd = vec3<f32>(dot(dir, ax), dot(dir, ay), dot(dir, az));
+    }
+
+    var tmin = 0.001;
+    var tmax = max_t;
+    for (var axis: u32 = 0u; axis < 3u; axis = axis + 1u) {
+        let o = ro[axis];
+        let d = rd[axis];
+        let h = half[axis];
+        if (abs(d) < 1e-7) {
+            if (o < -h || o > h) {
+                return false;
+            }
+        } else {
+            let inv_d = 1.0 / d;
+            var t1 = (-h - o) * inv_d;
+            var t2 = (h - o) * inv_d;
+            if (t1 > t2) {
+                let tmp = t1;
+                t1 = t2;
+                t2 = tmp;
+            }
+            tmin = max(tmin, t1);
+            tmax = min(tmax, t2);
+            if (tmin > tmax) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn main(
+    @builtin(workgroup_id) wg_id: vec3<u32>,
+    @builtin(local_invocation_index) local_idx: u32,
+) {
+    let w = u.dims_frame_occ.x;
+    let h = u.dims_frame_occ.y;
+    let total_px = w * h;
+    let linear_wg = wg_id.y * 256u + wg_id.x;
+    let base_idx = linear_wg * 1024u;
+
+    if (local_idx == 0u) {
+        atomicStore(&wg_has_geo, 0u);
+        atomicStore(&wg_clamped_count, 0u);
+    }
+    workgroupBarrier();
+
+    // Sky-only workgroup early-out: skip loading all 4,096 x u32 (16 KiB) into SRAM on pure-sky tiles.
+    var local_has_geo: u32 = 0u;
+    for (var item: u32 = 0u; item < 16u; item = item + 1u) {
+        let idx = base_idx + item * 64u + local_idx;
+        if (idx >= total_px) {
+            break;
+        }
+        if (surfaces[idx].pos_depth.w >= 0.0) {
+            local_has_geo = 1u;
+            break;
+        }
+    }
+    if (local_has_geo != 0u) {
+        atomicOr(&wg_has_geo, 1u);
+    }
+    workgroupBarrier();
+
+    let has_geo = atomicLoad(&wg_has_geo);
+    if (has_geo != 0u) {
+        for (var i: u32 = local_idx; i < 4096u; i = i + 64u) {
+            wg_grid[i] = grid_words[i];
+        }
+    }
+    workgroupBarrier();
+
+    if (has_geo == 0u) {
+        for (var item: u32 = 0u; item < 16u; item = item + 1u) {
+            let idx = base_idx + item * 64u + local_idx;
+            if (idx >= total_px) {
+                break;
+            }
+            out_radiance[idx] = vec4<f32>(0.0);
+            out_surprise[idx] = 0u;
+        }
+        if (local_idx == 0u) {
+            out_wg_clamped[linear_wg] = 0u;
+        }
+    } else {
+        let frame_idx = u.dims_frame_occ.z;
+        let occ_count = u.dims_frame_occ.w;
+        let l_dir = u.light_dir_id.xyz;
+        let l_len = length(l_dir);
+        let l_unit = select(vec3<f32>(0.0), l_dir / l_len, l_len > 1e-6);
+        var local_clamped: u32 = 0u;
+
+        for (var item: u32 = 0u; item < 16u; item = item + 1u) {
+            let idx = base_idx + item * 64u + local_idx;
+            if (idx >= total_px) {
+                break;
+            }
+
+            let surf = surfaces[idx];
+            // Fast sky early-out within mixed workgroups: zero pyramid/handbook/HDR traffic.
+            if (surf.pos_depth.w < 0.0) {
+                out_radiance[idx] = vec4<f32>(0.0);
+                out_surprise[idx] = 0u;
+                continue;
+            }
+
+            let pos = surf.pos_depth.xyz;
+            let safe_pos = select(
+                vec3<f32>(0.0),
+                pos,
+                is_finite_f32(pos.x) && is_finite_f32(pos.y) && is_finite_f32(pos.z),
+            );
+            let normal = surf.normal_roughness.xyz;
+            let n_len = length(normal);
+            let n_unit = select(vec3<f32>(0.0), normal / n_len, n_len > 1e-6);
+
+            let curr = hdr_io[idx];
+            let py = idx / w;
+            let px = idx - py * w;
+            let rx = min(px + 1u, w - 1u);
+            let dy = min(py + 1u, h - 1u);
+            let s_r = surfaces[py * w + rx];
+            let s_d = surfaces[dy * w + px];
+            // Strictly read-only geometric depth+normal gradient (zero cross-workgroup HDR race).
+            let gx = abs(max(s_r.pos_depth.w, 0.0) - surf.pos_depth.w)
+                + length(s_r.normal_roughness.xyz - normal);
+            let gy = abs(max(s_d.pos_depth.w, 0.0) - surf.pos_depth.w)
+                + length(s_d.normal_roughness.xyz - normal);
+            let grad = gx + gy;
+
+            let prev = select(vec4<f32>(0.0, 0.0, 0.0, -1.0), out_radiance[idx], frame_idx > 0u);
+
+            // MultiResHoloGrid16K v2 evaluation (4-level trilinear spatial vis + 3-level dense oct normal
+            // + dual-logistic sharp-edge readout + 4-level GI_Y + 3-level Co/Cg chroma + room_id tint).
+            let raw_id_f = surf.motion_flags_id.w;
+            let room_id = select(
+                0u,
+                u32(max(raw_id_f, 0.0)) & 0x7fu,
+                is_finite_f32(raw_id_f) && raw_id_f >= 0.0,
+            );
+            let vis_sp = eval_spatial_pyramid(safe_pos, OFF_VIS_SPATIAL, 2u, false);
+            let vis_nr = eval_oct_pyramid(n_unit);
+            let vis_k = read_wg_f16(OFF_META + META_VIS_K);
+            var holo_vis = 0.0;
+            if (vis_k > 0.0) {
+                let vis_lo = read_wg_f16(OFF_META + META_VIS_LO);
+                let vis_hi = read_wg_f16(OFF_META + META_VIS_HI);
+                let p_sp = sigmoid(vis_k * vis_sp);
+                var dir_v = vis_hi;
+                if (vis_hi - vis_lo >= 0.05) {
+                    dir_v = vis_lo + (vis_hi - vis_lo) * sigmoid(vis_nr);
+                }
+                holo_vis = clamp(p_sp * dir_v, 0.0, 1.0);
+            } else {
+                holo_vis = clamp(vis_sp * vis_nr, 0.0, 1.0);
+            }
+
+            let gi_sp = eval_spatial_pyramid(safe_pos, OFF_GI_Y, 6u, true);
+            let c0 = read_wg_f16(OFF_META);
+            let c1 = read_wg_f16(OFF_META + 1u);
+            let vm = c0 + c1 * holo_vis;
+            let scale = gi_sp * vm;
+            let r_base = OFF_ROOM_TINT + multi_res_room_hash(room_id) * 3u;
+            var tr = read_wg_f16(r_base);
+            var tg = read_wg_f16(r_base + 1u);
+            var tb = read_wg_f16(r_base + 2u);
+            if (tr + tg + tb < 1e-5) {
+                let r0 = OFF_ROOM_TINT + multi_res_room_hash(0u) * 3u;
+                tr = read_wg_f16(r0);
+                tg = read_wg_f16(r0 + 1u);
+                tb = read_wg_f16(r0 + 2u);
+            }
+            var diff_r = tr * scale;
+            var diff_g = tg * scale;
+            var diff_b = tb * scale;
+            if (read_wg_f16(OFF_META + META_CHROMA_EN) > 0.5) {
+                let cc = eval_chroma_pair(safe_pos, 6u);
+                let vm_c = max(vm, 0.05);
+                let co = cc.x * vm_c;
+                let cg = cc.y * vm_c;
+                diff_r = diff_r + 0.5 * co - (1.0 / 3.0) * cg;
+                diff_g = diff_g + (2.0 / 3.0) * cg;
+                diff_b = diff_b - 0.5 * co - (1.0 / 3.0) * cg;
+            }
+            diff_r = max(diff_r, 0.0);
+            diff_g = max(diff_g, 0.0);
+            diff_b = max(diff_b, 0.0);
+            // Smooth shadow-transition epistemic proxy peaking at holo_vis = 0.5.
+            let edge_unc = 4.0 * holo_vis * (1.0 - holo_vis);
+            let bank_var = max(edge_unc * 0.25, 0.0);
+
+            // Tier 2: ShadowHandbookTable exact hard occlusion clamp (E_hard = infinity).
+            var handbook_hit = false;
+            let origin = safe_pos + n_unit * 0.01;
+            for (var oi: u32 = 0u; oi < occ_count; oi = oi + 1u) {
+                if (intersects_occluder(handbook[oi], origin, l_unit, u.cell_params.z)) {
+                    handbook_hit = true;
+                    break;
+                }
+            }
+            let clamped_vis = select(holo_vis, 0.0, handbook_hit);
+            let clamped_r = select(diff_r, 0.0, handbook_hit);
+            let clamped_g = select(diff_g, 0.0, handbook_hit);
+            let clamped_b = select(diff_b, 0.0, handbook_hit);
+
+            // Tier 3: EMA-free LeJEPA SurpriseGateCritic with Schmitt-trigger hysteresis
+            // (`enter = surprise_thresholds.x`, `exit = surprise_thresholds.w = cfg.theta_off`).
+            // Cold-start `frame_idx == 0` uses `temporal_delta = 0.0` so we never latch all pixels ON;
+            // comparing `clamped_*` to `prev` (`out_radiance`) avoids pinning `.handbook`-clamped pixels.
+            var temporal_delta = 0.0;
+            if (prev.w >= 0.0) {
+                let dr = abs(clamped_r - prev.x);
+                let dg = abs(clamped_g - prev.y);
+                let db = abs(clamped_b - prev.z);
+                let dv = abs(clamped_vis - prev.w);
+                let raw = (dr + dg + db) * 0.33333334 + dv;
+                temporal_delta = max(raw - u.surprise_thresholds.y, 0.0);
+            }
+            let handbook_conflict = select(0.0, abs(holo_vis - clamped_vis), handbook_hit);
+            let gated_var = max(bank_var - u.surprise_thresholds.z, 0.0);
+            let surprise = u.surprise_weights.x * max(grad, 0.0)
+                + u.surprise_weights.y * temporal_delta
+                + u.surprise_weights.z * handbook_conflict
+                + u.surprise_weights.w * gated_var;
+            let prev_fire = select(0u, out_surprise[idx] & 1u, frame_idx > 0u);
+            let enter_thresh = u.surprise_thresholds.x;
+            let exit_thresh = select(
+                enter_thresh,
+                min(u.surprise_thresholds.w, enter_thresh),
+                u.surprise_thresholds.w > 0.0,
+            );
+            let active_thresh = select(enter_thresh, exit_thresh, prev_fire != 0u);
+            let fire = select(0u, 1u, surprise >= active_thresh);
+
+            out_radiance[idx] = vec4<f32>(clamped_r, clamped_g, clamped_b, clamped_vis);
+            out_surprise[idx] = fire;
+
+            let albedo = max(surf.albedo_metallic.rgb, vec3<f32>(0.0));
+            let metallic = clamp(surf.albedo_metallic.a, 0.0, 1.0);
+            let roughness = clamp(surf.normal_roughness.w, 0.04, 1.0);
+            let hemi = 0.35 + 0.65 * clamp(n_unit.y * 0.5 + 0.5, 0.0, 1.0);
+            if (handbook_hit) {
+                local_clamped = local_clamped + 1u;
+                // Woodshop direct-only clamp: zero leaked sun/direct holographic bounce while
+                // preserving ambient, sky, and specular reflections already seeded in `curr.rgb`
+                // (`rh_m1`/`rh_m2_spatial` already add `u.ambient_gi.rgb * albedo * (1.0 - metallic)`).
+                hdr_io[idx] = vec4<f32>(max(curr.rgb, vec3<f32>(0.0)), curr.a);
+            } else {
+                // Incremental 1-bounce diffuse + specular indirect fill only: `rh_m1` /
+                // `rh_m2_spatial` already seed `u.ambient_gi.rgb * albedo * (1.0 - metallic)`
+                // into `curr.rgb`, so never re-add `u.ambient_fill.rgb * hemi`.
+                // On sparse island bakes (`cell_params.w < 1024`), apply MultiResHoloGrid16K v2 as
+                // a bounded energy-preserving ratio modulation around `bounce_fill` so unbaked hash
+                // buckets never stamp dark voxel blotches over waterfalls, plunge pools, cliffs, or
+                // foliage; on dense bakes subtract the already-seeded ambient term cleanly.
+                let sun_wrap = clamp(dot(n_unit, l_unit) * 0.5 + 0.5, 0.15, 1.0);
+                let bounce_fill = u.bounce_fill.rgb * (0.45 + 0.55 * sun_wrap);
+                let holo_rgb = vec3<f32>(clamped_r, clamped_g, clamped_b);
+                let holo_lum = dot(holo_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+                let bounce_lum = max(dot(bounce_fill, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-3);
+                let var_conf = clamp(1.0 - edge_unc * 0.5, 0.0, 1.0);
+                let energy_conf = smoothstep(0.002, 0.04, holo_lum);
+                let dense_mode = u.cell_params.w >= 1024.0;
+                var indirect_in = bounce_fill;
+                if (dense_mode) {
+                    let holo_conf = var_conf * energy_conf;
+                    let holo_bounce = max(holo_rgb - u.ambient_fill.rgb * hemi, vec3<f32>(0.0));
+                    indirect_in = mix(bounce_fill, holo_bounce, holo_conf);
+                } else {
+                    let mod_ratio = clamp(holo_lum / bounce_lum, 0.85, 1.18);
+                    let sparse_w = 0.25 * var_conf * energy_conf;
+                    indirect_in = bounce_fill * mix(1.0, mod_ratio, sparse_w);
+                }
+                let diff_gi = indirect_in * albedo * (1.0 - metallic);
+                let spec_gi = indirect_in
+                    * mix(vec3<f32>(0.04), albedo, metallic)
+                    * (1.0 - roughness * 0.75);
+                let indirect = diff_gi + spec_gi;
+                hdr_io[idx] = vec4<f32>(max(curr.rgb + indirect, vec3<f32>(0.0)), curr.a);
+            }
+        }
+
+        if (local_clamped > 0u) {
+            atomicAdd(&wg_clamped_count, local_clamped);
+        }
+    }
+    workgroupBarrier();
+    if (has_geo != 0u && local_idx == 0u) {
+        out_wg_clamped[linear_wg] = atomicLoad(&wg_clamped_count);
+    }
+}
+"#;
 
 // ============================================================================
 // WGSL Shaders (Clean-Room, <= 8 Storage Buffers Per Stage)
@@ -272,11 +1099,19 @@ struct DenoiserGuideAux {
     specular_factor_glass: vec4<f32>,
 };
 
-struct RayHitResult {
+struct PackedPrevSurface16 {
+    depth: f32,
+    normal_oct: u32,
+    instance_id: f32,
+    pad: u32,
+};
+
+struct PackedBounceHit32 {
     pos_t: vec4<f32>,
-    normal_inst: vec4<f32>,
-    bary_prim_leaf: vec4<f32>,
-    albedo_roughness: vec4<f32>,
+    normal_oct: u32,
+    albedo_rg: u32,
+    albedo_b_rough: u32,
+    emissive_rgb9e5: u32,
 };
 
 struct NrcTrainingSample {
@@ -289,6 +1124,62 @@ struct NrcQueryVertex {
     pos_depth: vec4<f32>,
     normal_roughness: vec4<f32>,
 };
+
+fn oct_sign_not_zero(v: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(
+        select(-1.0, 1.0, v.x >= 0.0),
+        select(-1.0, 1.0, v.y >= 0.0),
+    );
+}
+
+fn pack_oct_snorm16x2(n_in: vec3<f32>) -> u32 {
+    let len = length(n_in);
+    let n = select(vec3<f32>(0.0, 1.0, 0.0), n_in / len, len > 1e-6);
+    let l1 = abs(n.x) + abs(n.y) + abs(n.z);
+    var p = n.xy / max(l1, 1e-6);
+    if (n.z < 0.0) {
+        p = (1.0 - abs(p.yx)) * oct_sign_not_zero(p);
+    }
+    return pack2x16snorm(clamp(p, vec2<f32>(-1.0), vec2<f32>(1.0)));
+}
+
+fn unpack_oct_snorm16x2(packed: u32) -> vec3<f32> {
+    let p = unpack2x16snorm(packed);
+    var v = vec3<f32>(p.x, p.y, 1.0 - abs(p.x) - abs(p.y));
+    if (v.z < 0.0) {
+        let folded = (1.0 - abs(v.yx)) * oct_sign_not_zero(v.xy);
+        v.x = folded.x;
+        v.y = folded.y;
+    }
+    return normalize(v);
+}
+
+fn pack_rgb9e5(rgb_in: vec3<f32>) -> u32 {
+    let c = clamp(rgb_in, vec3<f32>(0.0), vec3<f32>(65408.0));
+    let max_c = max(max(c.r, c.g), c.b);
+    if (max_c < 1.5258789e-5) {
+        return 0u;
+    }
+    let exp_raw = i32(floor(log2(max_c))) + 15 + 1;
+    let exp_biased = clamp(exp_raw, 0, 31);
+    let denom = exp2(f32(exp_biased - 15 - 9));
+    let max_m = max_c / denom;
+    let exp_final = select(exp_biased, min(exp_biased + 1, 31), max_m >= 512.0);
+    let scale = 1.0 / exp2(f32(exp_final - 15 - 9));
+    let r = min(u32(floor(c.r * scale + 0.5)), 511u);
+    let g = min(u32(floor(c.g * scale + 0.5)), 511u);
+    let b = min(u32(floor(c.b * scale + 0.5)), 511u);
+    return r | (g << 9u) | (b << 18u) | (u32(exp_final) << 27u);
+}
+
+fn unpack_rgb9e5(packed: u32) -> vec3<f32> {
+    let exp_biased = i32((packed >> 27u) & 31u);
+    let scale = exp2(f32(exp_biased - 15 - 9));
+    let r = f32(packed & 511u) * scale;
+    let g = f32((packed >> 9u) & 511u) * scale;
+    let b = f32((packed >> 18u) & 511u) * scale;
+    return vec3<f32>(r, g, b);
+}
 
 fn pcg_hash(v_in: u32) -> u32 {
     var s = v_in * 747796405u + 2891336453u;
@@ -529,11 +1420,57 @@ fn trace_cwbvh8(world_ro: vec3<f32>, world_rd: vec3<f32>, t_min: f32, t_max: f32
     let total_nodes = u.flags_and_bvh.y;
     let total_tris = u.flags_and_bvh.z;
     let total_omm = u.flags_and_bvh.w;
+    let world_inv_rd =
+        1.0 / select(world_rd, vec3<f32>(1e-6), abs(world_rd) < vec3<f32>(1e-6));
 
     for (var ii: u32 = 0u; ii < inst_count; ii = ii + 1u) {
         let inst = instances[ii];
         if (inst.blas_node_count == 0u || inst.tri_count == 0u) {
             continue;
+        }
+        // Conservative world-space AABB slab cull via Arvo transform of BLAS root bounds.
+        if (inst.blas_node_offset < total_nodes) {
+            let root = cwbvh_nodes[inst.blas_node_offset];
+            let rp = vec3<f32>(root.p_x, root.p_y, root.p_z);
+            let rstep = vec3<f32>(
+                bitcast<f32>((root.e_imask & 0xFFu) << 23u),
+                bitcast<f32>(((root.e_imask >> 8u) & 0xFFu) << 23u),
+                bitcast<f32>(((root.e_imask >> 16u) & 0xFFu) << 23u),
+            );
+            var lmin = rp + rstep * 255.0;
+            var lmax = rp;
+            var any_child = false;
+            for (var cs: u32 = 0u; cs < 8u; cs = cs + 1u) {
+                if (extract_byte8(root.meta_0, root.meta_1, cs) == 0u) { continue; }
+                let qlo = vec3<f32>(
+                    f32(extract_byte8(root.qlo_x0, root.qlo_x1, cs)),
+                    f32(extract_byte8(root.qlo_y0, root.qlo_y1, cs)),
+                    f32(extract_byte8(root.qlo_z0, root.qlo_z1, cs)),
+                );
+                let qhi = vec3<f32>(
+                    f32(extract_byte8(root.qhi_x0, root.qhi_x1, cs)),
+                    f32(extract_byte8(root.qhi_y0, root.qhi_y1, cs)),
+                    f32(extract_byte8(root.qhi_z0, root.qhi_z1, cs)),
+                );
+                lmin = min(lmin, rp + qlo * rstep);
+                lmax = max(lmax, rp + qhi * rstep);
+                any_child = true;
+            }
+            if (any_child) {
+                let lc = (lmin + lmax) * 0.5;
+                let le = (lmax - lmin) * 0.5;
+                let m = inst.local_to_world;
+                let wc = xf_point(m, lc);
+                let we = vec3<f32>(
+                    dot(abs(m.row0.xyz), le),
+                    dot(abs(m.row1.xyz), le),
+                    dot(abs(m.row2.xyz), le),
+                ) + vec3<f32>(1e-4);
+                let w_hit = intersect_aabb_ray(world_ro, world_inv_rd, wc - we, wc + we, t_min, best_t);
+                if (w_hit.y < w_hit.x) {
+                    continue;
+                }
+            }
         }
         let local_ro = xf_point(inst.world_to_local, world_ro);
         let local_rd = xf_vector(inst.world_to_local, world_rd);
@@ -663,7 +1600,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var surf = full_surf[fidx];
     let scale_x = f32(tw) / f32(max(fw, 1u));
     let scale_y = f32(th) / f32(max(fh, 1u));
-    trace_mv[tidx] = vec2<f32>(-surf.motion_flags_id.x * scale_x, -surf.motion_flags_id.y * scale_y);
+    if ((u.flags_and_bvh.x & 16u) != 0u && tidx < arrayLength(&trace_mv)) {
+        trace_mv[tidx] = vec2<f32>(-surf.motion_flags_id.x * scale_x, -surf.motion_flags_id.y * scale_y);
+    }
 
     if (surf.pos_depth.w < 0.0) {
         trace_surf[tidx] = surf;
@@ -806,7 +1745,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 const WGSL_PIPE_M2_SAMPLE_TEMPORAL: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
 @group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
-@group(0) @binding(2) var<storage, read> prev_surf: array<RaysHouseSurface>;
+@group(0) @binding(2) var<storage, read> prev_surf: array<PackedPrevSurface16>;
 @group(0) @binding(3) var<storage, read> lights: array<RaysHouseLight>;
 @group(0) @binding(4) var<storage, read> light_tree: array<LightTreeNode>;
 @group(0) @binding(5) var<storage, read> light_remap: array<u32>;
@@ -929,9 +1868,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let pidx = clamp(u32(floor(py)), 0u, th - 1u) * tw + clamp(u32(floor(px)), 0u, tw - 1u);
             let psurf = prev_surf[pidx];
             let pres = prev_res[pidx];
-            let depth_rel = abs(psurf.pos_depth.w - surf.pos_depth.w) / max(surf.pos_depth.w, 1e-3);
-            let n_dot = dot(normalize(psurf.normal_roughness.xyz), normalize(surf.normal_roughness.xyz));
-            if (psurf.pos_depth.w >= 0.0 && depth_rel < 0.12 && n_dot > 0.90 && pres.light_idx != INVALID_LIGHT_SLOT) {
+            let depth_rel = abs(psurf.depth - surf.pos_depth.w) / max(surf.pos_depth.w, 1e-3);
+            let n_dot = dot(unpack_oct_snorm16x2(psurf.normal_oct), normalize(surf.normal_roughness.xyz));
+            let same_inst = abs(psurf.instance_id - surf.motion_flags_id.w) < 0.5;
+            if (psurf.depth >= 0.0 && same_inst && depth_rel < 0.12 && n_dot > 0.90 && pres.light_idx != INVALID_LIGHT_SLOT) {
                 var mapped_light = pres.light_idx;
                 if (pres.light_idx < arrayLength(&light_remap)) {
                     mapped_light = light_remap[pres.light_idx];
@@ -1140,7 +2080,7 @@ const WGSL_PIPE_M3_BOUNCE_CWBVH8: &str = r#"
 @group(0) @binding(4) var<storage, read> tris: array<GpuPathTriangle>;
 @group(0) @binding(5) var<storage, read> omm_masks: array<vec2<u32>>;
 @group(0) @binding(6) var<storage, read> pg_cells: array<RestirPgCell>;
-@group(0) @binding(7) var<storage, read_write> bounce_hits: array<RayHitResult>;
+@group(0) @binding(7) var<storage, read_write> bounce_hits: array<PackedBounceHit32>;
 "#;
 
 const WGSL_PIPE_M3_BOUNCE_RQ: &str = r#"
@@ -1151,7 +2091,7 @@ const WGSL_PIPE_M3_BOUNCE_RQ: &str = r#"
 @group(0) @binding(4) var<storage, read> raw_tris: array<GpuPathTriangle>;
 @group(0) @binding(5) var<storage, read> raw_omm: array<vec2<u32>>;
 @group(0) @binding(6) var<storage, read> pg_cells: array<RestirPgCell>;
-@group(0) @binding(7) var<storage, read_write> bounce_hits: array<RayHitResult>;
+@group(0) @binding(7) var<storage, read_write> bounce_hits: array<PackedBounceHit32>;
 "#;
 
 const WGSL_PIPE_M3_BOUNCE_BODY: &str = r#"
@@ -1163,7 +2103,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tidx = gid.y * tw + gid.x;
     let surf = trace_surf[tidx];
     if (surf.pos_depth.w < 0.0) {
-        bounce_hits[tidx] = RayHitResult(vec4<f32>(0.0, 0.0, 0.0, -1.0), vec4<f32>(0.0, 1.0, 0.0, 0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+        bounce_hits[tidx] = PackedBounceHit32(vec4<f32>(0.0, 0.0, 0.0, -1.0), 0u, 0u, 0u, 0u);
         return;
     }
 
@@ -1207,30 +2147,31 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let hit = trace_closest_bounce(pos + n * bias, dir, bias, 1e4);
     if (hit.t < 0.0) {
-        // Pack sampled direction in normal_inst.xyz so shade pass can evaluate sky/cascade
-        bounce_hits[tidx] = RayHitResult(
+        bounce_hits[tidx] = PackedBounceHit32(
             vec4<f32>(dir, -1.0),
-            vec4<f32>(n, 0.0),
-            vec4<f32>(0.0),
-            vec4<f32>(0.0, 0.0, 0.0, 1.0),
+            pack_oct_snorm16x2(n),
+            0u,
+            pack2x16float(vec2<f32>(0.0, 1.0)),
+            0u,
         );
         return;
     }
     let hp = pos + n * bias + dir * hit.t;
     var hn = hit.world_n;
     if (dot(hn, -dir) < 0.0) { hn = -hn; }
-    bounce_hits[tidx] = RayHitResult(
+    bounce_hits[tidx] = PackedBounceHit32(
         vec4<f32>(hp, hit.t),
-        vec4<f32>(hn, bitcast<f32>(hit.inst_slot)),
-        vec4<f32>(hit.emissive, bitcast<f32>(hit.mat_slot)),
-        vec4<f32>(hit.albedo, hit.roughness),
+        pack_oct_snorm16x2(hn),
+        pack2x16float(max(hit.albedo.rg, vec2<f32>(0.0))),
+        pack2x16float(vec2<f32>(max(hit.albedo.b, 0.0), clamp(hit.roughness, 0.02, 1.0))),
+        pack_rgb9e5(max(hit.emissive, vec3<f32>(0.0))),
     );
 }
 "#;
 
 const WGSL_PIPE_M3_SHADE_CWBVH8: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
-@group(0) @binding(1) var<storage, read> bounce_hits: array<RayHitResult>;
+@group(0) @binding(1) var<storage, read> bounce_hits: array<PackedBounceHit32>;
 @group(0) @binding(2) var<storage, read> lights: array<RaysHouseLight>;
 @group(0) @binding(3) var<storage, read> instances: array<GpuInstanceRecord>;
 @group(0) @binding(4) var<storage, read> cwbvh_nodes: array<Cwbvh8NodeGpu>;
@@ -1243,7 +2184,7 @@ const WGSL_PIPE_M3_SHADE_CWBVH8: &str = r#"
 const WGSL_PIPE_M3_SHADE_RQ: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
 @group(0) @binding(1) var tlas: acceleration_structure;
-@group(0) @binding(2) var<storage, read> bounce_hits: array<RayHitResult>;
+@group(0) @binding(2) var<storage, read> bounce_hits: array<PackedBounceHit32>;
 @group(0) @binding(3) var<storage, read> lights: array<RaysHouseLight>;
 @group(0) @binding(4) var<storage, read> inst_meta: array<RayQueryInstanceMeta>;
 @group(0) @binding(5) var<storage, read> raw_omm: array<vec2<u32>>;
@@ -1268,9 +2209,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let hp = bh.pos_t.xyz;
-    let hn = normalize(bh.normal_inst.xyz);
-    let h_albedo = max(bh.albedo_roughness.rgb, vec3<f32>(0.0));
-    let h_emissive = max(bh.bary_prim_leaf.xyz, vec3<f32>(0.0));
+    let hn = unpack_oct_snorm16x2(bh.normal_oct);
+    let alb_rg = unpack2x16float(bh.albedo_rg);
+    let alb_b_r = unpack2x16float(bh.albedo_b_rough);
+    let h_albedo = max(vec3<f32>(alb_rg.x, alb_rg.y, alb_b_r.x), vec3<f32>(0.0));
+    let h_rough = clamp(alb_b_r.y, 0.02, 1.0);
+    let h_emissive = max(unpack_rgb9e5(bh.emissive_rgb9e5), vec3<f32>(0.0));
     let bias = max(u.cam_pos_bias.w, 1e-3);
 
     var rad_in = h_emissive + h_albedo * u.ambient_gi.rgb;
@@ -1291,10 +2235,31 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (tidx < arrayLength(&nrc_samples)) {
         nrc_samples[tidx] = NrcTrainingSample(
             vec4<f32>(hp, 1.0),
-            vec4<f32>(hn, clamp(bh.albedo_roughness.a, 0.02, 1.0)),
+            vec4<f32>(hn, h_rough),
             vec4<f32>(rad_in, 0.0),
         );
     }
+}
+"#;
+
+const WGSL_PIPE_PACK_PREV_SURF: &str = r#"
+@group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
+@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(2) var<storage, read_write> prev_surf: array<PackedPrevSurface16>;
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let tw = u.dims.z;
+    let th = u.dims.w;
+    if (gid.x >= tw || gid.y >= th) { return; }
+    let tidx = gid.y * tw + gid.x;
+    let surf = trace_surf[tidx];
+    prev_surf[tidx] = PackedPrevSurface16(
+        surf.pos_depth.w,
+        pack_oct_snorm16x2(surf.normal_roughness.xyz),
+        surf.motion_flags_id.w,
+        0u,
+    );
 }
 "#;
 
@@ -1317,7 +2282,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 const WGSL_PIPE_COMBINE_GI: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
 @group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
-@group(0) @binding(2) var<storage, read> bounce_hits: array<RayHitResult>;
+@group(0) @binding(2) var<storage, read> bounce_hits: array<PackedBounceHit32>;
 @group(0) @binding(3) var<storage, read> bounce_gi: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read> nrc_out: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read> rc_out_gi: array<vec4<f32>>;
@@ -2043,7 +3008,7 @@ const WGSL_PIPE_RELIGHT_SPLAT_BOUNCE: &str = r#"
 @group(0) @binding(2) var<storage, read> lights: array<RaysHouseLight>;
 @group(0) @binding(3) var<storage, read> relight_splats: array<RelightableCausalSplat48>;
 @group(0) @binding(4) var<storage, read> relight_splat_bvh_nodes: array<Cwbvh8NodeGpu>;
-@group(0) @binding(5) var<storage, read> bounce_hits: array<RayHitResult>;
+@group(0) @binding(5) var<storage, read> bounce_hits: array<PackedBounceHit32>;
 @group(0) @binding(6) var<storage, read_write> bounce_gi: array<vec4<f32>>;
 
 struct BounceSplatComposite {
@@ -2189,6 +3154,7 @@ struct RayPipelineGpuLayouts {
     blit_final_bgl: wgpu::BindGroupLayout,
     relight_splat_direct_bgl: wgpu::BindGroupLayout,
     relight_splat_bounce_bgl: wgpu::BindGroupLayout,
+    pack_prev_surf_bgl: wgpu::BindGroupLayout,
 }
 
 #[derive(Debug)]
@@ -2220,6 +3186,7 @@ struct RayPipelineGpuShaders {
     blit_final: wgpu::ComputePipeline,
     relight_splat_direct: wgpu::ComputePipeline,
     relight_splat_bounce: wgpu::ComputePipeline,
+    pack_prev_surf: wgpu::ComputePipeline,
 }
 
 impl RayPipelineGpuShaders {
@@ -2587,6 +3554,11 @@ impl RayPipelineGpuShaders {
                 CB::StorageRw,
             ],
         );
+        let pack_prev_surf_bgl = create_compute_bgl(
+            device,
+            "rh_pack_prev_surf_bgl",
+            &[CB::Uniform, CB::StorageRo, CB::StorageRw],
+        );
 
         let prep_cwbvh8 = make_pipe(
             "rh_prep_cwbvh8",
@@ -2699,6 +3671,11 @@ impl RayPipelineGpuShaders {
                 "{WGSL_PIPE_COMMON}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_RELIGHT_SPLAT_LIB}\n{WGSL_PIPE_RELIGHT_SPLAT_BOUNCE}"
             ),
         );
+        let pack_prev_surf = make_pipe(
+            "rh_pack_prev_surf",
+            &pack_prev_surf_bgl,
+            &format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_PACK_PREV_SURF}"),
+        );
 
         let (prep_rq, m1_rq, m2_vis_rq, m3_bounce_rq, m3_shade_rq) = if ray_query_supported {
             (
@@ -2770,6 +3747,7 @@ impl RayPipelineGpuShaders {
                 blit_final_bgl,
                 relight_splat_direct_bgl,
                 relight_splat_bounce_bgl,
+                pack_prev_surf_bgl,
             },
             prep_cwbvh8,
             prep_rq,
@@ -2797,6 +3775,7 @@ impl RayPipelineGpuShaders {
             blit_final,
             relight_splat_direct,
             relight_splat_bounce,
+            pack_prev_surf,
         }
     }
 }
@@ -2872,6 +3851,8 @@ pub struct RayPipeline {
     ray_frame_index: u32,
     prev_cam: Option<PerspectiveCamera3D>,
     prev_jitter: [f32; 2],
+    prev_dominant_light_luma: Option<f32>,
+    last_light_reweight_ratio: f32,
     last_dgf_cluster_count: u32,
     last_blas_rebuilt: bool,
     last_tlas_updated: bool,
@@ -2881,6 +3862,52 @@ pub struct RayPipeline {
     rc_dummy_initialized: bool,
     scene_placeholders_initialized: bool,
     nrc_uniforms_ready: bool,
+    // Persistent bindless handle table with epoch-gated bind-group caching (0 steady-state rebuilds)
+    handle_table: PersistentBindTable,
+    ht_cached_bg: Option<wgpu::BindGroup>,
+    ht_handles: [GpuHandle; 4],
+    ht_tracked_keys: [(u64, u64); 4],
+    // Opt-in live moonshot mode toggles & execution telemetry (default false to preserve M1-M3 baseline)
+    soma_hologram_enabled: bool,
+    soma_hologram_frames: u64,
+    soma_lobe: HolographicEgmLobe16KPackedF16,
+    soma_multi_res_grid: MultiResHoloGrid16K,
+    soma_multi_res_grid_hash: u64,
+    soma_multi_res_sample_count: u32,
+    soma_surprise_gate: WelfordSurpriseGate,
+    soma_last_cam_energy: f32,
+    soma_last_welford_z: f32,
+    soma_last_welford_fallback: bool,
+    soma_welford_fallbacks: u64,
+    soma_handbook: ShadowHandbookTable,
+    soma_critic: SurpriseGateCritic,
+    soma_lobe_hash: u64,
+    soma_handbook_hash: u64,
+    soma_synced_versions: SceneDirtyState,
+    soma_fused_pipe: Option<wgpu::ComputePipeline>,
+    soma_fused_bgl: Option<wgpu::BindGroupLayout>,
+    soma_queries_dispatched: u64,
+    soma_handbook_occluder_count: u32,
+    turbo_pt_enabled: bool,
+    turbo_pt_frames: u64,
+    turbo_pt_pipe: Option<wgpu::ComputePipeline>,
+    turbo_pt_bgl: Option<wgpu::BindGroupLayout>,
+    turbo_pt_compactor: TurboPtIndirectCompactor,
+    turbo_synced_versions: SceneDirtyState,
+    turbo_bvh_node_count: u32,
+    turbo_tri_count: u32,
+    turbo_light_count: u32,
+    turbo_light_cdf_len: usize,
+    turbo_mask_ones_cap: usize,
+    turbo_last_stats: TurboPtStats,
+    sasos_fault_ring_enabled: bool,
+    sasos_fault_ring: DemandPagedRayFaultRing,
+    sasos_frames_pumped: u64,
+    use_fused_denoiser: bool,
+    fused_den_pipe: Option<wgpu::ComputePipeline>,
+    fused_denoiser_dispatches: u64,
+    volumetric_plumes: Vec<VolumetricPlume64>,
+    volumetric_compositor: VolumetricPlumeCompositor,
 }
 
 impl Default for RayPipeline {
@@ -2938,6 +3965,8 @@ impl RayPipeline {
             ray_frame_index: 0,
             prev_cam: None,
             prev_jitter: [0.0, 0.0],
+            prev_dominant_light_luma: None,
+            last_light_reweight_ratio: 1.0,
             last_dgf_cluster_count: 0,
             last_blas_rebuilt: false,
             last_tlas_updated: false,
@@ -2947,7 +3976,752 @@ impl RayPipeline {
             rc_dummy_initialized: false,
             scene_placeholders_initialized: false,
             nrc_uniforms_ready: false,
+            handle_table: PersistentBindTable::with_capacity(4),
+            ht_cached_bg: None,
+            ht_handles: [GpuHandle::INVALID; 4],
+            ht_tracked_keys: [(0, 0); 4],
+            soma_hologram_enabled: false,
+            soma_hologram_frames: 0,
+            soma_lobe: HolographicEgmLobe16KPackedF16::zeroed(),
+            soma_multi_res_grid: MultiResHoloGrid16K::zeroed(),
+            soma_multi_res_grid_hash: 0,
+            soma_multi_res_sample_count: 0,
+            soma_surprise_gate: WelfordSurpriseGate::new(2.5, 0.02),
+            soma_last_cam_energy: -1.0,
+            soma_last_welford_z: 0.0,
+            soma_last_welford_fallback: false,
+            soma_welford_fallbacks: 0,
+            soma_handbook: ShadowHandbookTable::new(),
+            soma_critic: SurpriseGateCritic::default(),
+            soma_lobe_hash: 0,
+            soma_handbook_hash: 0,
+            soma_synced_versions: SceneDirtyState::default(),
+            soma_fused_pipe: None,
+            soma_fused_bgl: None,
+            soma_queries_dispatched: 0,
+            soma_handbook_occluder_count: 0,
+            turbo_pt_enabled: false,
+            turbo_pt_frames: 0,
+            turbo_pt_pipe: None,
+            turbo_pt_bgl: None,
+            turbo_pt_compactor: TurboPtIndirectCompactor::new(),
+            turbo_synced_versions: SceneDirtyState::default(),
+            turbo_bvh_node_count: 0,
+            turbo_tri_count: 0,
+            turbo_light_count: 0,
+            turbo_light_cdf_len: 0,
+            turbo_mask_ones_cap: 0,
+            turbo_last_stats: TurboPtStats::default(),
+            sasos_fault_ring_enabled: false,
+            sasos_fault_ring: DemandPagedRayFaultRing::default(),
+            sasos_frames_pumped: 0,
+            use_fused_denoiser: false,
+            fused_den_pipe: None,
+            fused_denoiser_dispatches: 0,
+            volumetric_plumes: Vec::new(),
+            volumetric_compositor: VolumetricPlumeCompositor::new(),
         }
+    }
+
+    /// Borrow the live [`PersistentBindTable`] backing steady-state slab handles.
+    #[inline]
+    #[must_use]
+    pub const fn handle_table(&self) -> &PersistentBindTable {
+        &self.handle_table
+    }
+
+    /// Mutably borrow the live [`PersistentBindTable`] (e.g. to register additional slots).
+    #[inline]
+    pub fn handle_table_mut(&mut self) -> &mut PersistentBindTable {
+        &mut self.handle_table
+    }
+
+    /// Cached persistent bind group referencing `(table, geo, aux, out, frame_ids)`.
+    #[inline]
+    #[must_use]
+    pub fn handle_table_bind_group(&self) -> Option<&wgpu::BindGroup> {
+        self.ht_cached_bg
+            .as_ref()
+            .or_else(|| self.handle_table.cached_bind_group())
+    }
+
+    /// Total bind-group rebuilds performed by [`PersistentBindTable`] (should remain constant in steady state).
+    #[inline]
+    #[must_use]
+    pub const fn handle_table_rebuilds(&self) -> u64 {
+        self.handle_table.rebuild_count()
+    }
+
+    /// Replace the active post-G-buffer [`VolumetricPlume64`] list (waterfall mist, rainbow
+    /// spray, campfire flames) composited depth-aware in-place over `rh_trace_hdr`.
+    pub fn set_volumetric_plumes(&mut self, plumes: Vec<VolumetricPlume64>) {
+        self.volumetric_plumes = plumes;
+    }
+
+    /// Number of active [`VolumetricPlume64`] volumes queued for depth-aware compositing.
+    #[inline]
+    #[must_use]
+    pub fn volumetric_plume_count(&self) -> usize {
+        self.volumetric_plumes.len()
+    }
+
+    /// Total steady-state cache hits served by [`PersistentBindTable`] with zero rebuilds.
+    #[inline]
+    #[must_use]
+    pub const fn handle_table_hits(&self) -> u64 {
+        self.handle_table.hit_count()
+    }
+
+    /// Number of currently live handles registered in [`PersistentBindTable`].
+    #[inline]
+    #[must_use]
+    pub const fn handle_table_live_entries(&self) -> u32 {
+        self.handle_table.live_count()
+    }
+
+    /// FNV-1a content hash of the active packed `f16x2` Soma Hologram lobe (`0` until baked).
+    #[inline]
+    #[must_use]
+    pub const fn soma_lobe_hash(&self) -> u64 {
+        self.soma_lobe_hash
+    }
+
+    /// FNV-1a content hash of the active `16 KiB` [`MultiResHoloGrid16K`] (`0` until baked).
+    #[inline]
+    #[must_use]
+    pub const fn soma_multi_res_grid_hash(&self) -> u64 {
+        self.soma_multi_res_grid_hash
+    }
+
+    /// Total frames where [`WelfordSurpriseGate`] signaled an epistemic surprise fallback.
+    #[inline]
+    #[must_use]
+    pub const fn soma_welford_fallbacks(&self) -> u64 {
+        self.soma_welford_fallbacks
+    }
+
+    /// Most recent z-score emitted by [`WelfordSurpriseGate`].
+    #[inline]
+    #[must_use]
+    pub const fn soma_last_welford_z(&self) -> f32 {
+        self.soma_last_welford_z
+    }
+
+    /// Whether the most recent frame triggered a [`WelfordSurpriseGate`] fallback.
+    #[inline]
+    #[must_use]
+    pub const fn soma_last_welford_fallback(&self) -> bool {
+        self.soma_last_welford_fallback
+    }
+
+    /// Query the baked [`MultiResHoloGrid16K`] trilinear indirect GI cache.
+    #[inline]
+    #[must_use]
+    pub fn soma_multi_res_query(
+        &self,
+        pos: Vec3,
+        normal: Vec3,
+        room_id: u32,
+    ) -> HoloRecallResult {
+        self.soma_multi_res_grid.query_trilinear(pos, normal, room_id)
+    }
+
+    /// FNV-1a content hash of the active `ShadowHandbookTable` (`0` until synced).
+    #[inline]
+    #[must_use]
+    pub const fn soma_handbook_hash(&self) -> u64 {
+        self.soma_handbook_hash
+    }
+
+    /// Number of real `.handbook` occluders uploaded for Soma hard-occlusion clamping.
+    #[inline]
+    #[must_use]
+    pub const fn soma_handbook_occluder_count(&self) -> u32 {
+        self.soma_handbook_occluder_count
+    }
+
+    /// Total pixel queries evaluated on GPU by `WGSL_SOMA_HOLOGRAM_F16X2_EVAL`.
+    #[inline]
+    #[must_use]
+    pub const fn soma_queries_dispatched(&self) -> u64 {
+        self.soma_queries_dispatched
+    }
+
+    /// Number of BVH2 nodes compiled by `build_turbo_bvh2` for `PathTracingTurbo`.
+    #[inline]
+    #[must_use]
+    pub const fn turbo_pt_bvh_node_count(&self) -> u32 {
+        self.turbo_bvh_node_count
+    }
+
+    /// Number of triangles uploaded to `PathTracingTurbo`.
+    #[inline]
+    #[must_use]
+    pub const fn turbo_pt_tri_count(&self) -> u32 {
+        self.turbo_tri_count
+    }
+
+    /// Length of the power-weighted light CDF compiled by `build_turbo_light_cdf`.
+    #[inline]
+    #[must_use]
+    pub const fn turbo_pt_light_cdf_len(&self) -> usize {
+        self.turbo_light_cdf_len
+    }
+
+    /// Last read-back [`TurboPtStats`] snapshot (updated only via [`Self::readback_turbo_pt_stats`]).
+    #[inline]
+    #[must_use]
+    pub const fn turbo_pt_last_stats(&self) -> TurboPtStats {
+        self.turbo_last_stats
+    }
+
+    /// Explicit blocking readback of GPU atomic [`TurboPtStats`] (for tests/tools only;
+    /// never called inside [`Self::execute_pre_tonemap`]).
+    pub fn readback_turbo_pt_stats(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<TurboPtStats, RenderHardwareError> {
+        let bytes = std::mem::size_of::<TurboPtStats>() as u64;
+        self.pool.ensure_readback(device, "rh_turbo_stats_rb", bytes);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("rh_turbo_stats_rb_enc"),
+        });
+        enc.copy_buffer_to_buffer(
+            self.pool.buffer("rh_turbo_stats"),
+            0,
+            self.pool.buffer("rh_turbo_stats_rb"),
+            0,
+            bytes,
+        );
+        queue.submit(Some(enc.finish()));
+        let rb = self.pool.buffer("rh_turbo_stats_rb");
+        let slice = rb.slice(0..bytes);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv()
+            .map_err(|e| RenderHardwareError::Execution(format!("turbo stats recv: {e}")))?
+            .map_err(|e| RenderHardwareError::Execution(format!("turbo stats map: {e:?}")))?;
+        let data = slice
+            .get_mapped_range()
+            .map_err(|e| RenderHardwareError::Execution(format!("turbo stats range: {e}")))?;
+        let stats = *bytemuck::from_bytes::<TurboPtStats>(&data[..bytes as usize]);
+        drop(data);
+        rb.unmap();
+        self.turbo_last_stats = stats;
+        Ok(stats)
+    }
+
+    /// Explicit blocking readback returning `(surprised_pixels, handbook_clamped_pixels)` from
+    /// the last Soma Hologram GPU dispatch (for tests/tools only; never called inside
+    /// [`Self::execute_pre_tonemap`]).
+    pub fn readback_soma_summary(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        tw: u32,
+        th: u32,
+    ) -> Result<(u32, u32), RenderHardwareError> {
+        let count = (tw as usize) * (th as usize);
+        let wg_count = (count as u32).div_ceil(1024).max(1) as usize;
+        let mask_bytes = (count * std::mem::size_of::<u32>()) as u64;
+        let wg_bytes = (wg_count * std::mem::size_of::<u32>()).max(16) as u64;
+        self.pool
+            .ensure_readback(device, "rh_soma_mask_rb", mask_bytes);
+        self.pool
+            .ensure_readback(device, "rh_soma_wg_clamped_rb", wg_bytes);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("rh_soma_summary_rb_enc"),
+        });
+        enc.copy_buffer_to_buffer(
+            self.pool.buffer("rh_soma_surprise_mask"),
+            0,
+            self.pool.buffer("rh_soma_mask_rb"),
+            0,
+            mask_bytes,
+        );
+        enc.copy_buffer_to_buffer(
+            self.pool.buffer("rh_soma_wg_clamped"),
+            0,
+            self.pool.buffer("rh_soma_wg_clamped_rb"),
+            0,
+            wg_bytes,
+        );
+        queue.submit(Some(enc.finish()));
+
+        let read_buf = |key: &str, len: u64| -> Result<Vec<u8>, RenderHardwareError> {
+            let rb = self.pool.buffer(key);
+            let slice = rb.slice(0..len);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv()
+                .map_err(|e| RenderHardwareError::Execution(format!("soma rb recv: {e}")))?
+                .map_err(|e| RenderHardwareError::Execution(format!("soma rb map: {e:?}")))?;
+            let data = slice
+                .get_mapped_range()
+                .map_err(|e| RenderHardwareError::Execution(format!("soma rb range: {e}")))?;
+            let out = data[..len as usize].to_vec();
+            drop(data);
+            rb.unmap();
+            Ok(out)
+        };
+
+        let mask_raw = read_buf("rh_soma_mask_rb", mask_bytes)?;
+        let wg_raw = read_buf("rh_soma_wg_clamped_rb", wg_bytes)?;
+        let mask: &[u32] = bytemuck::cast_slice(&mask_raw);
+        let wg_counts: &[u32] = bytemuck::cast_slice(&wg_raw);
+        let surprised = mask.iter().filter(|&&v| v != 0).count() as u32;
+        let clamped: u32 = wg_counts[..wg_count].iter().copied().sum();
+        Ok((surprised, clamped))
+    }
+
+    /// Whether the opt-in Soma Hologram live mode is enabled (defaults to `false`).
+    #[inline]
+    #[must_use]
+    pub const fn soma_hologram_enabled(&self) -> bool {
+        self.soma_hologram_enabled
+    }
+
+    /// Enable or disable the opt-in Soma Hologram live mode.
+    #[inline]
+    pub fn set_soma_hologram_enabled(&mut self, enabled: bool) {
+        self.soma_hologram_enabled = enabled;
+    }
+
+    /// Compute the exact trace-resolution VRAM budget for `(width, height)` and `ray_cfg`
+    /// with default optional mode toggles (`use_fused_denoiser = false`,
+    /// `soma_hologram_enabled = false`, `turbo_pt_enabled = false`).
+    #[must_use]
+    pub fn estimate_trace_vram_bytes(
+        width: u32,
+        height: u32,
+        ray_cfg: &UnifiedRayConfig,
+    ) -> RaysHouseVramReport {
+        Self::estimate_trace_vram_bytes_with_modes(width, height, ray_cfg, false, false, false, false)
+    }
+
+    /// Compute the exact trace-resolution VRAM budget including optional mode toggles and splats.
+    #[must_use]
+    pub fn estimate_trace_vram_bytes_with_modes(
+        width: u32,
+        height: u32,
+        ray_cfg: &UnifiedRayConfig,
+        use_fused_denoiser: bool,
+        soma_hologram_enabled: bool,
+        turbo_pt_enabled: bool,
+        has_relight_splats: bool,
+    ) -> RaysHouseVramReport {
+        let (tw, th, eff_scale, auto_clamped) = clamp_trace_dims_to_storage_limit(
+            width,
+            height,
+            ray_cfg.trace_resolution_scale,
+            ray_cfg.enable_foreplay_sr,
+        );
+        let trace_pixels = (tw as usize) * (th as usize);
+        let use_sr = (ray_cfg.enable_foreplay_sr || auto_clamped) && (tw != width || th != height);
+
+        let gi_active =
+            ray_cfg.enable_rt_gi_bounce || ray_cfg.enable_haar_nrc || ray_cfg.enable_restir_pg;
+        let need_m2 = ray_cfg.enable_restir_di;
+        let need_den = ray_cfg.enable_foreplay_denoiser;
+        let need_nrc = ray_cfg.enable_haar_nrc;
+
+        let trace_surf_bytes =
+            (trace_pixels * std::mem::size_of::<RaysHouseSurface>()).max(64) as u64;
+        let prev_surf_bytes = if need_m2 {
+            (trace_pixels * std::mem::size_of::<PackedPrevSurface16>()).max(64) as u64
+        } else {
+            64
+        };
+        let trace_mv_bytes = if use_sr {
+            (trace_pixels * std::mem::size_of::<[f32; 2]>()).max(16) as u64
+        } else {
+            64
+        };
+        let denoiser_guide_bytes = if need_den || has_relight_splats {
+            (trace_pixels * std::mem::size_of::<DenoiserGuideAux>()).max(32) as u64
+        } else {
+            64
+        };
+        let denoiser_in_bytes =
+            (trace_pixels * std::mem::size_of::<DenoiserPixelInput>()).max(48) as u64;
+        let trace_hdr_bytes = (trace_pixels * std::mem::size_of::<[f32; 4]>()).max(16) as u64;
+        let res_each = if need_m2 {
+            (trace_pixels * std::mem::size_of::<CompactRestirReservoir16>()).max(32) as u64
+        } else {
+            64
+        };
+        let mem8_each = if need_den {
+            (trace_pixels * std::mem::size_of::<TemporalMemory8Ch>()).max(32) as u64
+        } else {
+            64
+        };
+        let state_each = if need_den {
+            (trace_pixels * std::mem::size_of::<ShortLongLayerState>()).max(16) as u64
+        } else {
+            64
+        };
+        let nrc_out_bytes = if need_nrc { trace_hdr_bytes } else { 64 };
+        let nrc_samp_count = trace_pixels.min(1024);
+        let nrc_samples_bytes = if need_nrc {
+            (nrc_samp_count * std::mem::size_of::<NrcTrainingSample>()).max(48) as u64
+        } else {
+            64
+        };
+
+        // Transient slot `rh_scratch_a`: strictly disjoint across Encoder 2 -> Encoder 3 -> Encoder 3b.
+        //   Encoder 2: `bounce_hits` (`PackedBounceHit32`, 32 B/px)
+        //   Encoder 3: `denoised_fp16` (8 B/px)
+        //   Encoder 3b: `soma_queries` (`SomaPixelQuery`, 64 B/px)
+        let hit_req = if gi_active {
+            (trace_pixels * std::mem::size_of::<PackedBounceHit32>()).max(64) as u64
+        } else {
+            64
+        };
+        let den_fp16_req = if need_den {
+            (trace_pixels * 8).max(16) as u64
+        } else {
+            64
+        };
+        let soma_q_req = 64u64;
+        let scratch_a_bytes = hit_req.max(den_fp16_req).max(soma_q_req).max(64);
+
+        // Transient slot `rh_scratch_b`: strictly disjoint across Encoder 2 -> Encoder 3/4 -> Encoder 3c.
+        //   Encoder 2: `nrc_queries` (`NrcQueryVertex`, 32 B/px)
+        //   Encoder 3/4: `react_detail` (8 B/px, only when non-fused denoiser + ForeplaySR)
+        //   Encoder 3c: `turbo_fallback_dummy` (16 B/px, only when Turbo PT runs without Soma)
+        let nrc_q_req = if need_nrc {
+            (trace_pixels * std::mem::size_of::<NrcQueryVertex>()).max(32) as u64
+        } else {
+            64
+        };
+        let react_req = if need_den && !use_fused_denoiser && use_sr {
+            (trace_pixels * 8).max(16) as u64
+        } else {
+            64
+        };
+        let turbo_fb_req = if turbo_pt_enabled && !soma_hologram_enabled {
+            (trace_pixels * 16).max(16) as u64
+        } else {
+            64
+        };
+        let scratch_b_bytes = nrc_q_req.max(react_req).max(turbo_fb_req).max(64);
+
+        let soma_aux_bytes = if soma_hologram_enabled {
+            let rad_bytes = (trace_pixels * 16).max(16) as u64;
+            let mask_bytes = (trace_pixels * 4).max(16) as u64;
+            let wg_bytes = ((trace_pixels as u32).div_ceil(1024).max(1) as u64 * 4).max(16);
+            rad_bytes + mask_bytes + wg_bytes
+        } else {
+            0
+        };
+
+        let di_reservoirs_bytes = res_each * 2;
+        let denoiser_mem8_bytes = mem8_each * 2;
+        let denoiser_state_bytes = state_each * 2;
+        let total_bytes = trace_surf_bytes
+            + prev_surf_bytes
+            + trace_mv_bytes
+            + denoiser_guide_bytes
+            + denoiser_in_bytes
+            + trace_hdr_bytes
+            + di_reservoirs_bytes
+            + denoiser_mem8_bytes
+            + denoiser_state_bytes
+            + nrc_out_bytes
+            + nrc_samples_bytes
+            + scratch_a_bytes
+            + scratch_b_bytes
+            + soma_aux_bytes;
+
+        let mut max_single = trace_surf_bytes
+            .max(prev_surf_bytes)
+            .max(trace_mv_bytes)
+            .max(denoiser_guide_bytes)
+            .max(denoiser_in_bytes)
+            .max(trace_hdr_bytes)
+            .max(res_each)
+            .max(mem8_each)
+            .max(state_each)
+            .max(nrc_out_bytes)
+            .max(nrc_samples_bytes)
+            .max(scratch_a_bytes)
+            .max(scratch_b_bytes);
+        if soma_hologram_enabled {
+            max_single = max_single.max((trace_pixels * 16).max(16) as u64);
+        }
+
+        // Baseline unoptimized formula (raw requested trace dims, 19+ independent buffers, no packing/aliasing)
+        let base_scale = if ray_cfg.enable_foreplay_sr {
+            ray_cfg.trace_resolution_scale.clamp(0.25, 1.0)
+        } else {
+            1.0
+        };
+        let raw_tw = ((width.max(1) as f32) * base_scale).round().max(1.0) as usize;
+        let raw_th = ((height.max(1) as f32) * base_scale).round().max(1.0) as usize;
+        let raw_px = raw_tw * raw_th;
+        let b_surf = (raw_px * std::mem::size_of::<RaysHouseSurface>()).max(64) as u64;
+        let b_prev = if need_m2 { b_surf } else { 64 };
+        let b_mv = (raw_px * std::mem::size_of::<[f32; 2]>()).max(16) as u64;
+        let b_guide = if need_den || has_relight_splats {
+            (raw_px * std::mem::size_of::<DenoiserGuideAux>()).max(32) as u64
+        } else {
+            64
+        };
+        let b_din = (raw_px * std::mem::size_of::<DenoiserPixelInput>()).max(48) as u64;
+        let b_hdr = (raw_px * std::mem::size_of::<[f32; 4]>()).max(16) as u64;
+        let b_res = if need_m2 {
+            (raw_px * std::mem::size_of::<CompactRestirReservoir16>()).max(32) as u64 * 2
+        } else {
+            128
+        };
+        let b_mem8 = if need_den {
+            (raw_px * std::mem::size_of::<TemporalMemory8Ch>()).max(32) as u64 * 2
+        } else {
+            128
+        };
+        let b_state = if need_den {
+            (raw_px * std::mem::size_of::<ShortLongLayerState>()).max(16) as u64 * 2
+        } else {
+            128
+        };
+        let b_rd = if need_den {
+            (raw_px * 8).max(16) as u64 * 2
+        } else {
+            128
+        };
+        let b_hit = if gi_active {
+            (raw_px * std::mem::size_of::<RayHitResult>()).max(64) as u64
+        } else {
+            64
+        };
+        let b_bgi = if gi_active { b_hdr } else { 64 };
+        let b_nrc_q = if need_nrc {
+            (raw_px * std::mem::size_of::<NrcQueryVertex>()).max(32) as u64
+        } else {
+            64
+        };
+        let b_nrc_out = if need_nrc { b_hdr } else { 64 };
+        let b_nrc_s = if need_nrc {
+            (raw_px.min(1024) * std::mem::size_of::<NrcTrainingSample>()).max(48) as u64
+        } else {
+            64
+        };
+        let b_soma = if soma_hologram_enabled {
+            (raw_px * 64).max(64) as u64
+                + (raw_px * 16).max(16) as u64 * 2
+                + (raw_px * 4).max(16) as u64
+        } else {
+            0
+        };
+        let b_turbo_fb = if turbo_pt_enabled && !soma_hologram_enabled {
+            (raw_px * 16).max(16) as u64
+        } else {
+            0
+        };
+        let baseline_unoptimized_bytes = b_surf
+            + b_prev
+            + b_mv
+            + b_guide
+            + b_din
+            + b_hdr
+            + b_res
+            + b_mem8
+            + b_state
+            + b_rd
+            + b_hit
+            + b_bgi
+            + b_nrc_q
+            + b_nrc_out
+            + b_nrc_s
+            + b_soma
+            + b_turbo_fb;
+
+        RaysHouseVramReport {
+            output_width: width,
+            output_height: height,
+            trace_width: tw,
+            trace_height: th,
+            effective_scale: eff_scale,
+            auto_clamped_to_128mib: auto_clamped,
+            use_sr,
+            trace_surf_bytes,
+            prev_surf_bytes,
+            trace_mv_bytes,
+            denoiser_guide_bytes,
+            denoiser_in_bytes,
+            trace_hdr_bytes,
+            di_reservoirs_bytes,
+            denoiser_mem8_bytes,
+            denoiser_state_bytes,
+            nrc_out_bytes,
+            nrc_samples_bytes,
+            scratch_a_bytes,
+            scratch_b_bytes,
+            soma_aux_bytes,
+            total_bytes,
+            max_single_binding_bytes: max_single,
+            baseline_unoptimized_bytes,
+            fits_128mib_per_binding: max_single <= MAX_SAFE_STORAGE_BINDING_BYTES,
+        }
+    }
+
+    /// Number of `execute_pre_tonemap` frames executed with Soma Hologram mode enabled.
+    #[inline]
+    #[must_use]
+    pub const fn soma_hologram_frames(&self) -> u64 {
+        self.soma_hologram_frames
+    }
+
+    /// Whether the opt-in Turbo Path Tracing live mode is enabled (defaults to `false`).
+    #[inline]
+    #[must_use]
+    pub const fn turbo_pt_enabled(&self) -> bool {
+        self.turbo_pt_enabled
+    }
+
+    /// Enable or disable the opt-in Turbo Path Tracing live mode.
+    #[inline]
+    pub fn set_turbo_pt_enabled(&mut self, enabled: bool) {
+        self.turbo_pt_enabled = enabled;
+    }
+
+    /// Number of `execute_pre_tonemap` frames executed with Turbo Path Tracing mode enabled.
+    #[inline]
+    #[must_use]
+    pub const fn turbo_pt_frames(&self) -> u64 {
+        self.turbo_pt_frames
+    }
+
+    /// Whether the opt-in SASOS Fault Ring live mode is enabled (defaults to `false`).
+    #[inline]
+    #[must_use]
+    pub const fn sasos_fault_ring_enabled(&self) -> bool {
+        self.sasos_fault_ring_enabled
+    }
+
+    /// Enable or disable the opt-in SASOS Fault Ring live mode.
+    #[inline]
+    pub fn set_sasos_fault_ring_enabled(&mut self, enabled: bool) {
+        self.sasos_fault_ring_enabled = enabled;
+    }
+
+    /// Number of frames pumped through [`DemandPagedRayFaultRing::pump_frame`].
+    #[inline]
+    #[must_use]
+    pub const fn sasos_frames_pumped(&self) -> u64 {
+        self.sasos_frames_pumped
+    }
+
+    /// Borrow the live [`DemandPagedRayFaultRing`] owned by this pipeline.
+    #[inline]
+    #[must_use]
+    pub const fn sasos_fault_ring(&self) -> &DemandPagedRayFaultRing {
+        &self.sasos_fault_ring
+    }
+
+    /// Mutably borrow the live [`DemandPagedRayFaultRing`] to enqueue demand-paged fault tokens.
+    #[inline]
+    pub fn sasos_fault_ring_mut(&mut self) -> &mut DemandPagedRayFaultRing {
+        &mut self.sasos_fault_ring
+    }
+
+    /// Compare uncompressed `TemporalMemory8Ch` (`32 B/px`) against `FWHT-64` + 4 FP16 anchor
+    /// Q4 tile storage (`6.5 B/px`, keeping native `4K` under the `128 MiB` binding wall).
+    #[inline]
+    #[must_use]
+    pub const fn fwht64_temporal_memory_budget(&self, width: u32, height: u32) -> (u64, u64) {
+        temporal_surface_memory_bytes(width, height)
+    }
+
+    /// Compare uncompressed `TemporalMemory8Ch` (`32 B/px`) against `ProcrustesDeltaTile44`
+    /// (`44 B / 8 px = 5.5 B/px`, `43.51 MiB` @ `4K`) gauge-aligned temporal compression.
+    #[inline]
+    #[must_use]
+    pub const fn procrustes_temporal_memory_budget(&self, width: u32, height: u32) -> (u64, u64) {
+        let _ = PROCRUSTES_DELTA_TILE44_BYTES;
+        procrustes_4k_bytes(width, height)
+    }
+
+    /// Fit an `SO(8)` centered scaled Procrustes gauge aligning `src` probe vectors to `dst`.
+    #[inline]
+    #[must_use]
+    pub fn fit_temporal_procrustes_gauge(
+        &self,
+        src: &[[f32; 8]],
+        dst: &[[f32; 8]],
+    ) -> (ProcrustesGauge8, f32) {
+        fit_procrustes_gauge8(src, dst)
+    }
+
+    /// Apply one zero-backprop `AdaSign-Newton-Had8 ZO` step to a `1.00-bit` NRC coordinate state.
+    #[inline]
+    pub fn step_had8_nrc_zo(
+        &self,
+        state: &mut Had8ZoState,
+        loss_pairs: &[[f32; 2]; 8],
+        eps: f32,
+        lr: f32,
+        beta2: f32,
+    ) {
+        let _ = size_of::<Had8BasisAtom>();
+        step_adasign_had8_cpu(state, loss_pairs, eps, lr, beta2);
+    }
+
+    /// Build sanitized uniforms for the `Looped-Organ K=3` + `CFG-Spectral` denoiser
+    /// (`0` extra G-buffer VRAM, `LOOPED_CFG_WORKGROUP_SHARED_BYTES = 6,400 B`).
+    #[inline]
+    #[must_use]
+    pub fn looped_cfg_denoise_uniforms(&self, w: u32, h: u32, k: u32, lambda: f32) -> LoopedCfgUniforms {
+        let _ = LOOPED_CFG_WORKGROUP_SHARED_BYTES;
+        LoopedCfgUniforms::new(
+            w,
+            h,
+            k,
+            lambda,
+            LOOPED_CFG_DEFAULT_PLANE_SIGMA,
+            LOOPED_CFG_DEFAULT_NORMAL_POW,
+            LOOPED_CFG_DEFAULT_HDR_CAP,
+        )
+    }
+
+    /// Pre-filter 32-D signed surface/light/probe descriptors via 1-bit `XNOR-POPCNT` Hamming
+    /// retrieval (`LK-M17-r001`) before exact cosine/BRDF evaluation.
+    #[inline]
+    #[must_use]
+    pub fn xnor_prefilter_top_k(
+        &self,
+        query: XnorDesc32,
+        candidates: &[XnorDesc32],
+        top_k: usize,
+    ) -> Vec<u32> {
+        xnor_prefilter_top_k_32(query, candidates, top_k)
+    }
+
+    /// Whether the single-pass fused temporal-spatial denoiser is enabled (defaults to `false`).
+    #[inline]
+    #[must_use]
+    pub const fn use_fused_denoiser(&self) -> bool {
+        self.use_fused_denoiser
+    }
+
+    /// Enable or disable the single-pass fused temporal-spatial denoiser (`WGSL_FOREPLAY_DENOISER_FUSED_TEMP_SPATIAL`).
+    #[inline]
+    pub fn set_use_fused_denoiser(&mut self, enabled: bool) {
+        self.use_fused_denoiser = enabled;
+    }
+
+    /// Number of single-pass fused denoiser compute dispatches executed by this pipeline.
+    #[inline]
+    #[must_use]
+    pub const fn fused_denoiser_dispatches(&self) -> u64 {
+        self.fused_denoiser_dispatches
     }
 
     /// Borrow the underlying incremental [`GpuSceneContract`].
@@ -3061,6 +4835,14 @@ impl RayPipeline {
     #[must_use]
     pub const fn last_combustion_light_count(&self) -> u32 {
         self.last_combustion_light_count
+    }
+
+    /// Most recent analytic dimmer/switch history reweight ratio applied when lighting changed
+    /// without a camera cut (`1.0` when unchanged or reset).
+    #[inline]
+    #[must_use]
+    pub const fn last_light_reweight_ratio(&self) -> f32 {
+        self.last_light_reweight_ratio
     }
 
     /// Explicit blocking readback of GPU-resident [`WorldFieldCell32`] and [`CausalEcoFeedback`]
@@ -3180,6 +4962,8 @@ impl RayPipeline {
         self.ray_frame_index = 0;
         self.prev_cam = None;
         self.prev_jitter = [0.0, 0.0];
+        self.prev_dominant_light_luma = None;
+        self.last_light_reweight_ratio = 1.0;
         if let Some(sr) = &mut self.sr_upscaler {
             sr.reset_history();
         }
@@ -3202,10 +4986,20 @@ impl RayPipeline {
                 .stable_instance_id
                 .unwrap_or_else(|| 0x1000_0000_u64.wrapping_add(idx as u64));
 
-            // Hash local mesh geometry so identical meshes reuse 1 BLAS
+            let item_ior: f32 = if (extra.instance_flags & INSTANCE_FLAG_GLASS_OR_WATER) != 0 {
+                1.33
+            } else if item.albedo_color[3] < 0.9 {
+                1.5
+            } else {
+                0.0
+            };
+
+            // Hash local mesh geometry (+ dielectric IOR) so identical meshes reuse 1 BLAS
+            // without aliasing opaque geometry against glass/water casters.
             let mut m_hash = FNV1A_64_OFFSET;
             fnv1a_mix_u64(&mut m_hash, item.vertices.len() as u64);
             fnv1a_mix_u64(&mut m_hash, item.indices.len() as u64);
+            fnv1a_mix_u64(&mut m_hash, u64::from(item_ior.to_bits()));
             for v in &item.vertices {
                 for f in v.position {
                     fnv1a_mix_u64(&mut m_hash, u64::from(f.to_bits()));
@@ -3225,6 +5019,7 @@ impl RayPipeline {
                         item.emission,
                         item.roughness,
                         item.metallic,
+                        item_ior,
                     );
                     let asset = ContractMeshAsset::from_triangles(id, tris, None);
                     self.contract.upsert_mesh(asset);
@@ -3243,6 +5038,7 @@ impl RayPipeline {
             }
             fnv1a_mix_u64(&mut mat_h, u64::from(item.roughness.to_bits()));
             fnv1a_mix_u64(&mut mat_h, u64::from(item.metallic.to_bits()));
+            fnv1a_mix_u64(&mut mat_h, u64::from(item_ior.to_bits()));
             let mat_id = match self.mat_by_hash.get(&mat_h).copied() {
                 Some(id) => id,
                 None => {
@@ -3254,7 +5050,7 @@ impl RayPipeline {
                     desc.pbr_params = [
                         item.roughness.clamp(0.02, 1.0),
                         item.metallic.clamp(0.0, 1.0),
-                        1.5,
+                        if item_ior > 0.0 { item_ior } else { 1.5 },
                         0.0,
                     ];
                     self.contract.upsert_material(id, desc);
@@ -3350,6 +5146,7 @@ impl RayPipeline {
                         mm_draw.emission,
                         mm_draw.roughness,
                         mm_draw.metallic,
+                        0.0,
                     );
                     self.contract
                         .upsert_mesh(ContractMeshAsset::from_triangles(id, tris, None));
@@ -3566,12 +5363,67 @@ impl RayPipeline {
         // Ensure fallback scene buffers exist once before any snapshot upload
         self.ensure_scene_placeholder_buffers(device, queue);
 
+        // Pump live SASOS demand-paged ray fault ring
+        if self.sasos_fault_ring_enabled {
+            let _receipt = self.sasos_fault_ring.pump_frame(self.ray_frame_index, true);
+            self.sasos_frames_pumped = self.sasos_frames_pumped.saturating_add(1);
+        }
+
         // 1. Incremental GpuSceneContract sync (zero duplicate scene copies)
         let versions = self.sync_scene_from_unified(input);
         let struct_changed = versions.needs_structure_rebuild(self.last_synced_versions);
         let xf_changed = versions.needs_transform_update(self.last_synced_versions);
         let mat_changed = versions.needs_material_update(self.last_synced_versions);
         let light_changed = versions.needs_light_rebuild(self.last_synced_versions);
+
+        // 1b. Automatic camera-cut broadcast: hard teleports/snap-turns invalidate temporal
+        //     history across denoiser, ReSTIR, and ForeplaySR on frame 0 (no cross-shot smears).
+        let camera_cut = self.prev_cam.is_some_and(|prev| {
+            detect_camera_cut(
+                &prev,
+                active_cam,
+                DEFAULT_CAMERA_CUT_DIST_M,
+                DEFAULT_CAMERA_CUT_COS_ANGLE,
+            )
+        });
+        if camera_cut {
+            self.reset_temporal_history();
+        }
+        // Track dominant light dimmer/switch steps without a camera cut via exact 0-frame
+        // multiplicative analytic ratio reweighting.
+        let mut curr_dominant_light_luma = 0.0_f32;
+        let mut total_light_luma = 0.0_f32;
+        for l in &input.lights {
+            let luma = (0.2126 * l.color[0] + 0.7152 * l.color[1] + 0.0722 * l.color[2]).max(0.0)
+                * l.energy.max(0.0);
+            if luma.is_finite() {
+                curr_dominant_light_luma = curr_dominant_light_luma.max(luma);
+                total_light_luma += luma;
+            }
+        }
+        if !camera_cut && light_changed {
+            if let Some(prev_luma) = self.prev_dominant_light_luma
+                && prev_luma > 0.0
+            {
+                let dominant_share = if total_light_luma > 0.0 {
+                    (curr_dominant_light_luma / total_light_luma).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                self.last_light_reweight_ratio = analytic_light_ratio_reweight(
+                    [1.0, 1.0, 1.0],
+                    prev_luma,
+                    curr_dominant_light_luma,
+                    dominant_share,
+                )[0];
+            } else {
+                self.last_light_reweight_ratio = 1.0;
+            }
+        } else {
+            self.last_light_reweight_ratio = 1.0;
+        }
+        self.prev_dominant_light_luma = Some(curr_dominant_light_luma);
+        let invalidate_history = self.has_moving_caster || light_changed || camera_cut;
 
         if versions != self.last_synced_versions {
             self.cached_snapshot = self.contract.compile_snapshot();
@@ -3619,18 +5471,23 @@ impl RayPipeline {
             .map(|m| m.dgf_clusters.len() as u32)
             .sum();
 
-        // 2. Trace resolution & ForeplaySR config
-        let scale = if ray_cfg.enable_foreplay_sr {
-            ray_cfg.trace_resolution_scale.clamp(0.25, 1.0)
-        } else {
-            1.0
-        };
-        let tw = ((w as f32) * scale).round().max(1.0) as u32;
-        let th = ((h as f32) * scale).round().max(1.0) as u32;
+        // 2. Trace resolution & ForeplaySR config (auto-clamped to <= 128 MiB per storage binding)
+        let vram_report = Self::estimate_trace_vram_bytes_with_modes(
+            w,
+            h,
+            ray_cfg,
+            self.use_fused_denoiser,
+            self.soma_hologram_enabled,
+            self.turbo_pt_enabled,
+            self.relight_splat_count > 0,
+        );
+        let tw = vram_report.trace_width;
+        let th = vram_report.trace_height;
+        let scale = vram_report.effective_scale;
         let trace_pixels = (tw as usize) * (th as usize);
         let full_pixels = (w as usize) * (h as usize);
 
-        let use_sr = ray_cfg.enable_foreplay_sr && (tw != w || th != h);
+        let use_sr = vram_report.use_sr;
         if use_sr {
             let needs_sr = self.sr_upscaler.as_ref().is_none_or(|sr| {
                 sr.config().output_width != w
@@ -3644,67 +5501,34 @@ impl RayPipeline {
             }
         }
 
-        // 3. Ensure persistent feature-gated trace-resolution buffers in GpuBufferPool (4K-safe <= 128 MiB)
-        let gi_active =
-            ray_cfg.enable_rt_gi_bounce || ray_cfg.enable_haar_nrc || ray_cfg.enable_restir_pg;
+        // 3. Ensure persistent feature-gated & lifetime-aliased trace buffers in GpuBufferPool.
+        // Work-substitution: when Soma-Hologram RT is active, its 16 KiB packed f16x2 lobe +
+        // .handbook hard-occlusion clamp substitutes for the redundant M3 RT GI / NRC / PG bounce.
+        let gi_active = !self.soma_hologram_enabled
+            && (ray_cfg.enable_rt_gi_bounce || ray_cfg.enable_haar_nrc || ray_cfg.enable_restir_pg);
         let need_m2 = ray_cfg.enable_restir_di;
         let need_den = ray_cfg.enable_foreplay_denoiser;
-        let need_nrc = ray_cfg.enable_haar_nrc;
-
-        let surf_bytes = (trace_pixels * std::mem::size_of::<RaysHouseSurface>()).max(64) as u64;
-        let mv_bytes = (trace_pixels * std::mem::size_of::<[f32; 2]>()).max(16) as u64;
-        let res_bytes = if need_m2 {
-            (trace_pixels * std::mem::size_of::<CompactRestirReservoir16>()).max(32) as u64
-        } else {
-            64
-        };
-        let prev_surf_bytes = if need_m2 { surf_bytes } else { 64 };
-        let guide_bytes = if need_den || self.relight_splat_count > 0 {
-            (trace_pixels * std::mem::size_of::<DenoiserGuideAux>()).max(32) as u64
-        } else {
-            64
-        };
-        let din_bytes = (trace_pixels * std::mem::size_of::<DenoiserPixelInput>()).max(48) as u64;
-        let mem8_bytes = if need_den {
-            (trace_pixels * std::mem::size_of::<TemporalMemory8Ch>()).max(32) as u64
-        } else {
-            64
-        };
-        let state_bytes = if need_den {
-            (trace_pixels * std::mem::size_of::<ShortLongLayerState>()).max(16) as u64
-        } else {
-            64
-        };
-        let rd_bytes = if need_den {
-            (trace_pixels * 8).max(16) as u64
-        } else {
-            64
-        };
-        let trace_hdr_bytes = (trace_pixels * std::mem::size_of::<[f32; 4]>()).max(16) as u64;
-        let hit_bytes = if gi_active {
-            (trace_pixels * std::mem::size_of::<RayHitResult>()).max(64) as u64
-        } else {
-            64
-        };
-        let bounce_gi_bytes = if gi_active { trace_hdr_bytes } else { 64 };
-        let nrc_q_bytes = if need_nrc {
-            (trace_pixels * std::mem::size_of::<NrcQueryVertex>()).max(32) as u64
-        } else {
-            64
-        };
-        let nrc_out_bytes = if need_nrc { trace_hdr_bytes } else { 64 };
         let nrc_samp_count = trace_pixels.min(1024);
-        let nrc_s_bytes = if need_nrc {
-            (nrc_samp_count * std::mem::size_of::<NrcTrainingSample>()).max(48) as u64
-        } else {
-            64
-        };
 
-        if surf_bytes > MAX_SAFE_STORAGE_BINDING_BYTES {
-            return Err(RenderHardwareError::Execution(format!(
-                "Rays House trace surface buffer {surf_bytes} B exceeds 128 MiB limit"
-            )));
-        }
+        let surf_bytes = vram_report.trace_surf_bytes;
+        let prev_surf_bytes = vram_report.prev_surf_bytes;
+        let mv_bytes = vram_report.trace_mv_bytes;
+        let res_bytes = vram_report.di_reservoirs_bytes / 2;
+        let guide_bytes = vram_report.denoiser_guide_bytes;
+        let din_bytes = vram_report.denoiser_in_bytes;
+        let mem8_bytes = vram_report.denoiser_mem8_bytes / 2;
+        let state_bytes = vram_report.denoiser_state_bytes / 2;
+        let trace_hdr_bytes = vram_report.trace_hdr_bytes;
+        let nrc_out_bytes = vram_report.nrc_out_bytes;
+        let nrc_s_bytes = vram_report.nrc_samples_bytes;
+        let scratch_a_bytes = vram_report.scratch_a_bytes;
+        let scratch_b_bytes = vram_report.scratch_b_bytes;
+
+        debug_assert!(
+            vram_report.fits_128mib_per_binding,
+            "Rays House trace binding {} B exceeds 128 MiB limit",
+            vram_report.max_single_binding_bytes
+        );
 
         self.pool.ensure_storage(
             device,
@@ -3716,7 +5540,7 @@ impl RayPipeline {
             device,
             "rh_prev_surf",
             prev_surf_bytes,
-            wgpu::BufferUsages::COPY_DST,
+            wgpu::BufferUsages::empty(),
         );
         self.pool
             .ensure_storage(device, "rh_trace_mv", mv_bytes, wgpu::BufferUsages::empty());
@@ -3768,32 +5592,14 @@ impl RayPipeline {
         );
         self.pool.ensure_storage(
             device,
-            "rh_react_detail",
-            rd_bytes,
+            "rh_scratch_a",
+            scratch_a_bytes,
             wgpu::BufferUsages::empty(),
         );
         self.pool.ensure_storage(
             device,
-            "rh_denoised_fp16",
-            rd_bytes,
-            wgpu::BufferUsages::empty(),
-        );
-        self.pool.ensure_storage(
-            device,
-            "rh_bounce_hits",
-            hit_bytes,
-            wgpu::BufferUsages::empty(),
-        );
-        self.pool.ensure_storage(
-            device,
-            "rh_bounce_gi",
-            bounce_gi_bytes,
-            wgpu::BufferUsages::empty(),
-        );
-        self.pool.ensure_storage(
-            device,
-            "rh_nrc_queries",
-            nrc_q_bytes,
+            "rh_scratch_b",
+            scratch_b_bytes,
             wgpu::BufferUsages::empty(),
         );
         self.pool.ensure_storage(
@@ -3925,7 +5731,7 @@ impl RayPipeline {
             | (u32::from(ray_cfg.enable_restir_di) << 1)
             | (u32::from(ray_cfg.enable_rt_gi_bounce) << 2)
             | (u32::from(ray_cfg.enable_foreplay_denoiser) << 3)
-            | (u32::from(ray_cfg.enable_foreplay_sr) << 4)
+            | (u32::from(use_sr) << 4)
             | (u32::from(ray_cfg.enable_haar_nrc) << 5)
             | (u32::from(ray_cfg.enable_restir_pg) << 6)
             | (u32::from(!input.occluders.is_empty()) << 7);
@@ -3954,7 +5760,7 @@ impl RayPipeline {
             restir_params: [
                 if ray_cfg.enable_restir_pg { 0.55 } else { 0.0 },
                 20.0,
-                if self.has_moving_caster { 1.0 } else { 0.0 },
+                if invalidate_history { 1.0 } else { 0.0 },
                 if ray_cfg.enable_foreplay_denoiser {
                     1.0
                 } else {
@@ -3972,12 +5778,7 @@ impl RayPipeline {
         let pfwd = (-prev_view_inv.z_axis.truncate()).normalize_or_zero();
         let pfov = (prev_cam.fov_y_radians * 0.5).tan().max(0.1);
         let den_u = ForeplayDenoiserUniforms {
-            dims: [
-                tw,
-                th,
-                self.ray_frame_index,
-                u32::from(self.has_moving_caster || light_changed),
-            ],
+            dims: [tw, th, self.ray_frame_index, u32::from(invalidate_history)],
             jitter_xy: [
                 jitter_px[0],
                 jitter_px[1],
@@ -4165,7 +5966,7 @@ impl RayPipeline {
             self.rc_dummy_initialized = true;
         }
 
-        // 6. Ensure cached BindGroups (0 steady-state allocs)
+        // 6. Ensure cached BindGroups (0 steady-state allocs) + sync PersistentBindTable
         self.ensure_pipeline_bind_groups(
             device,
             resolved_backend,
@@ -4174,6 +5975,7 @@ impl RayPipeline {
             full_hdr_stor_buf,
             surface_buf_tag,
         );
+        self.sync_persistent_handle_table(device, queue, tw * th);
 
         let cm_sun_dir = input
             .lights
@@ -4263,10 +6065,71 @@ impl RayPipeline {
                     "rh_lights",
                     "rh_relight_splats",
                     "rh_relight_splat_bvh",
-                    "rh_bounce_hits",
-                    "rh_bounce_gi",
+                    "rh_scratch_a",
+                    "rh_trace_hdr",
                 ],
             );
+        }
+
+        if self.use_fused_denoiser && need_den {
+            let dt_bgl = &self.shaders.as_ref().unwrap().layouts.denoiser_temp_bgl;
+            if self.fused_den_pipe.is_none() {
+                let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("rh_denoiser_fused_sm"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        WGSL_FOREPLAY_DENOISER_FUSED_TEMP_SPATIAL.into(),
+                    ),
+                });
+                let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("rh_denoiser_fused_pl"),
+                    bind_group_layouts: &[Some(dt_bgl)],
+                    immediate_size: 0,
+                });
+                self.fused_den_pipe = Some(device.create_compute_pipeline(
+                    &wgpu::ComputePipelineDescriptor {
+                        label: Some("rh_denoiser_fused_pipe"),
+                        layout: Some(&pl),
+                        module: &sm,
+                        entry_point: Some("main"),
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                        cache: None,
+                    },
+                ));
+            }
+            for (bg_df, pm, cm, ps, cs_k) in [
+                (
+                    "bg_rh_den_fused_a",
+                    "rh_mem8_b",
+                    "rh_mem8_a",
+                    "rh_state_b",
+                    "rh_state_a",
+                ),
+                (
+                    "bg_rh_den_fused_b",
+                    "rh_mem8_a",
+                    "rh_mem8_b",
+                    "rh_state_a",
+                    "rh_state_b",
+                ),
+            ] {
+                let _ = self.pool.ensure_buffer_bind_group(
+                    device,
+                    bg_df,
+                    dt_bgl,
+                    &[
+                        "rh_den_u",
+                        "rh_den_lut",
+                        "rh_trace_surf",
+                        "rh_denoiser_guide",
+                        "rh_denoiser_in",
+                        pm,
+                        cm,
+                        ps,
+                        cs_k,
+                        "rh_scratch_a",
+                    ],
+                );
+            }
         }
 
         let even = (self.ray_frame_index & 1) == 0;
@@ -4286,121 +6149,118 @@ impl RayPipeline {
         let mut rt_gi_pass_ms = 0.0_f64;
         let mut denoiser_ms = 0.0_f64;
 
-        // 7. Submit Prep + M1/M2 Direct RT Pass
+        // 7 + 8 + 9: Single fused command encoder for Prep + M1/M2 + M3 GI + Denoise/Resolve
+        // + Soma + TurboPT + Volumetrics (+ Blit when `!use_sr`), collapsing 4 -> 1 GPU submit
+        // on the common path (`2` textual `queue.submit()` sites when `use_sr` invokes SR's submit).
+        // Safe because every `queue.write_buffer`/`pool.write_*` inside RC, CS, Soma, TurboPT, and
+        // Volumetrics targets buffers private to those passes (never read by an earlier pass).
         let t_shadow = Instant::now();
+        let scope = cfg!(debug_assertions)
+            .then(|| device.push_error_scope(wgpu::ErrorFilter::Validation));
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("rh_frame_encoder"),
+        });
         {
-            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rh_m1_m2_encoder"),
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rh_prep_guide_pass"),
+                timestamp_writes: None,
             });
-            {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_prep_guide_pass"),
-                    timestamp_writes: None,
-                });
-                if use_rq {
-                    pass.set_pipeline(shaders.prep_rq.as_ref().unwrap());
-                    pass.set_bind_group(0, self.pool.bind_group("bg_rh_prep_rq"), &[]);
-                } else {
-                    pass.set_pipeline(&shaders.prep_cwbvh8);
-                    pass.set_bind_group(0, self.pool.bind_group("bg_rh_prep_cwbvh8"), &[]);
-                }
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-            }
-
-            if self.causal_matsynth.is_active() {
-                self.causal_matsynth
-                    .encode_eval_pass(&mut enc, &self.pool, tw, th);
-            }
-
-            if need_den {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_guide_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.build_guide);
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_guide"), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-            }
-
-            if ray_cfg.enable_restir_di {
-                let bg_init_key = if even {
-                    "bg_rh_m2_init_a"
-                } else {
-                    "bg_rh_m2_init_b"
-                };
-                let bg_vis_key = if use_rq {
-                    if even {
-                        "bg_rh_m2_vis_rq_a"
-                    } else {
-                        "bg_rh_m2_vis_rq_b"
-                    }
-                } else if even {
-                    "bg_rh_m2_vis_cwbvh8_a"
-                } else {
-                    "bg_rh_m2_vis_cwbvh8_b"
-                };
-                let bg_spat_key = if even {
-                    "bg_rh_m2_spat_a"
-                } else {
-                    "bg_rh_m2_spat_b"
-                };
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_m2_restir_di_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.m2_init);
-                pass.set_bind_group(0, self.pool.bind_group(bg_init_key), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-
-                if use_rq {
-                    pass.set_pipeline(shaders.m2_vis_rq.as_ref().unwrap());
-                } else {
-                    pass.set_pipeline(&shaders.m2_vis_cwbvh8);
-                }
-                pass.set_bind_group(0, self.pool.bind_group(bg_vis_key), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-
-                pass.set_pipeline(&shaders.m2_spatial);
-                pass.set_bind_group(0, self.pool.bind_group(bg_spat_key), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-            } else if ray_cfg.enable_rt_shadows {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_m1_rt_shadows_pass"),
-                    timestamp_writes: None,
-                });
-                if use_rq {
-                    pass.set_pipeline(shaders.m1_rq.as_ref().unwrap());
-                    pass.set_bind_group(0, self.pool.bind_group("bg_rh_m1_rq"), &[]);
-                } else {
-                    pass.set_pipeline(&shaders.m1_cwbvh8);
-                    pass.set_bind_group(0, self.pool.bind_group("bg_rh_m1_cwbvh8"), &[]);
-                }
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
+            if use_rq {
+                pass.set_pipeline(shaders.prep_rq.as_ref().unwrap());
+                pass.set_bind_group(0, self.pool.bind_group("bg_rh_prep_rq"), &[]);
             } else {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_seed_denoiser_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.seed_hdr);
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_seed_hdr"), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
+                pass.set_pipeline(&shaders.prep_cwbvh8);
+                pass.set_bind_group(0, self.pool.bind_group("bg_rh_prep_cwbvh8"), &[]);
             }
-            if has_relight_splats {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_relight_splat_direct_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&shaders.relight_splat_direct);
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_splat_direct"), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
+        }
+
+        if self.causal_matsynth.is_active() {
+            self.causal_matsynth
+                .encode_eval_pass(&mut enc, &self.pool, tw, th);
+        }
+
+        if need_den {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rh_guide_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&shaders.build_guide);
+            pass.set_bind_group(0, self.pool.bind_group("bg_rh_guide"), &[]);
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
+        }
+
+        if ray_cfg.enable_restir_di {
+            let bg_init_key = if even {
+                "bg_rh_m2_init_a"
+            } else {
+                "bg_rh_m2_init_b"
+            };
+            let bg_vis_key = if use_rq {
+                if even {
+                    "bg_rh_m2_vis_rq_a"
+                } else {
+                    "bg_rh_m2_vis_rq_b"
+                }
+            } else if even {
+                "bg_rh_m2_vis_cwbvh8_a"
+            } else {
+                "bg_rh_m2_vis_cwbvh8_b"
+            };
+            let bg_spat_key = if even {
+                "bg_rh_m2_spat_a"
+            } else {
+                "bg_rh_m2_spat_b"
+            };
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rh_m2_restir_di_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&shaders.m2_init);
+            pass.set_bind_group(0, self.pool.bind_group(bg_init_key), &[]);
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
+
+            if use_rq {
+                pass.set_pipeline(shaders.m2_vis_rq.as_ref().unwrap());
+            } else {
+                pass.set_pipeline(&shaders.m2_vis_cwbvh8);
             }
-            queue.submit(Some(enc.finish()));
-            if let Some(err) = pollster::block_on(scope.pop()) {
-                return Err(RenderHardwareError::Execution(format!(
-                    "Rays House M1/M2 validation error: {err}"
-                )));
+            pass.set_bind_group(0, self.pool.bind_group(bg_vis_key), &[]);
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
+
+            pass.set_pipeline(&shaders.m2_spatial);
+            pass.set_bind_group(0, self.pool.bind_group(bg_spat_key), &[]);
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
+        } else if ray_cfg.enable_rt_shadows {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rh_m1_rt_shadows_pass"),
+                timestamp_writes: None,
+            });
+            if use_rq {
+                pass.set_pipeline(shaders.m1_rq.as_ref().unwrap());
+                pass.set_bind_group(0, self.pool.bind_group("bg_rh_m1_rq"), &[]);
+            } else {
+                pass.set_pipeline(&shaders.m1_cwbvh8);
+                pass.set_bind_group(0, self.pool.bind_group("bg_rh_m1_cwbvh8"), &[]);
             }
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
+        } else {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rh_seed_denoiser_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&shaders.seed_hdr);
+            pass.set_bind_group(0, self.pool.bind_group("bg_rh_seed_hdr"), &[]);
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
+        }
+        if has_relight_splats {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rh_relight_splat_direct_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&shaders.relight_splat_direct);
+            pass.set_bind_group(0, self.pool.bind_group("bg_rh_splat_direct"), &[]);
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
         }
         if ray_cfg.enable_rt_shadows || ray_cfg.enable_restir_di {
             rt_shadow_pass_ms = t_shadow.elapsed().as_secs_f64() * 1000.0;
@@ -4409,10 +6269,6 @@ impl RayPipeline {
         // 8. Milestone 3: 1-Bounce RT GI + ReSTIR PG + Haar-NRC + RadianceCascadeTier + ContactShadowSdfPass
         if gi_active {
             let t_gi = Instant::now();
-            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rh_m3_gi_encoder"),
-            });
             {
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("rh_m3_bounce_shade_pass"),
@@ -4514,27 +6370,32 @@ impl RayPipeline {
                 pass.set_bind_group(0, self.pool.bind_group("bg_rh_combine_gi"), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
             }
-            queue.submit(Some(enc.finish()));
-            if let Some(err) = pollster::block_on(scope.pop()) {
-                return Err(RenderHardwareError::Execution(format!(
-                    "Rays House M3 GI validation error: {err}"
-                )));
-            }
             rt_gi_pass_ms = t_gi.elapsed().as_secs_f64() * 1000.0;
         }
 
         // 9. Causal Matsynth Shade + ForeplayDenoiser + Resolve + Radiative Drying Feedback + ForeplaySR + Blit
         let t_den = Instant::now();
-        {
-            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rh_denoise_resolve_encoder"),
-            });
-            if self.causal_matsynth.is_active() {
-                self.causal_matsynth
-                    .encode_shade_pass(&mut enc, &self.pool, tw, th);
-            }
-            if ray_cfg.enable_foreplay_denoiser {
+        if self.causal_matsynth.is_active() {
+            self.causal_matsynth
+                .encode_shade_pass(&mut enc, &self.pool, tw, th);
+        }
+        if ray_cfg.enable_foreplay_denoiser {
+            if self.use_fused_denoiser {
+                let bg_df = if even {
+                    "bg_rh_den_fused_a"
+                } else {
+                    "bg_rh_den_fused_b"
+                };
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rh_foreplay_denoiser_fused_pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(self.fused_den_pipe.as_ref().expect("fused_den_pipe"));
+                pass.set_bind_group(0, self.pool.bind_group(bg_df), &[]);
+                pass.dispatch_workgroups(wg_x, wg_y, 1);
+                self.fused_denoiser_dispatches =
+                    self.fused_denoiser_dispatches.saturating_add(1);
+            } else {
                 let bg_dt = if even {
                     "bg_rh_den_temp_a"
                 } else {
@@ -4557,46 +6418,149 @@ impl RayPipeline {
                 pass.set_bind_group(0, self.pool.bind_group(bg_du), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
             }
-            {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rh_resolve_trace_hdr_pass"),
-                    timestamp_writes: None,
+        }
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rh_resolve_trace_hdr_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&shaders.resolve_hdr);
+            pass.set_bind_group(0, self.pool.bind_group("bg_rh_resolve_hdr"), &[]);
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
+        }
+        if self.causal_matsynth.is_active() {
+            self.causal_matsynth
+                .encode_radiative_feedback_pass(&mut enc, &self.pool, tw, th);
+        }
+        if need_m2 {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rh_pack_prev_surf_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&shaders.pack_prev_surf);
+            pass.set_bind_group(0, self.pool.bind_group("bg_rh_pack_prev_surf"), &[]);
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
+        }
+        // 9b. Real opt-in GPU Soma-Hologram RT (MultiResHoloGrid16K v2 + .handbook direct-only clamp
+        //     + hysteretic surprise gate) encoded directly into `rh_frame_encoder`.
+        if self.soma_hologram_enabled {
+            self.execute_soma_hologram_pass(device, queue, &mut enc, input, versions, tw, th)?;
+        }
+        // 9c. Real opt-in GPU PathTracingTurbo (BVH2 + HeroWavelength4 + power-weighted CDF +
+        //     optional Soma surprise-mask fusion + firefly roll-off) folded into the same encoder.
+        if self.turbo_pt_enabled {
+            self.execute_turbo_pt_pass(
+                device, queue, &mut enc, input, active_cam, versions, tw, th,
+            )?;
+        }
+        // 9d. Depth-aware volumetric plume compositor (waterfall mist, 42° rainbow spray,
+        //     3D buoyant campfire flames) folded into the same encoder — zero extra `queue.submit()`.
+        if !self.volumetric_plumes.is_empty() {
+            let fwd = (active_cam.rotation * Vec3::NEG_Z).normalize_or(Vec3::NEG_Z);
+            let up = (active_cam.rotation * Vec3::Y).normalize_or(Vec3::Y);
+            let right = fwd.cross(up).normalize_or(Vec3::X);
+            let tan_half = (active_cam.fov_y_radians * 0.5).tan().max(1e-3);
+            let sun_dir = input
+                .lights
+                .first()
+                .map_or(Vec3::new(0.45, 0.78, 0.42).normalize(), |l| {
+                    if l.light_type == HardwareLightType::Directional {
+                        (-Vec3::from_array(l.direction)).normalize_or(Vec3::Y)
+                    } else {
+                        Vec3::from_array(l.position).normalize_or(Vec3::Y)
+                    }
                 });
-                pass.set_pipeline(&shaders.resolve_hdr);
-                pass.set_bind_group(0, self.pool.bind_group("bg_rh_resolve_hdr"), &[]);
-                pass.dispatch_workgroups(wg_x, wg_y, 1);
-            }
-            if self.causal_matsynth.is_active() {
-                self.causal_matsynth
-                    .encode_radiative_feedback_pass(&mut enc, &self.pool, tw, th);
-            }
-            if need_m2 {
-                enc.copy_buffer_to_buffer(
-                    self.pool.buffer("rh_trace_surf"),
-                    0,
-                    self.pool.buffer("rh_prev_surf"),
-                    0,
-                    surf_bytes,
-                );
-            }
-            queue.submit(Some(enc.finish()));
-            if let Some(err) = pollster::block_on(scope.pop()) {
-                return Err(RenderHardwareError::Execution(format!(
-                    "Rays House denoiser/resolve validation error: {err}"
-                )));
-            }
+            let vol_u = VolumetricPlumeUniforms {
+                cam_origin_time: [
+                    active_cam.position.x,
+                    active_cam.position.y,
+                    active_cam.position.z,
+                    (self.ray_frame_index as f32) / 60.0,
+                ],
+                cam_forward_tan_half: [fwd.x, fwd.y, fwd.z, tan_half],
+                cam_right_aspect: [right.x, right.y, right.z, (tw as f32) / (th.max(1) as f32)],
+                cam_up_pad: [up.x, up.y, up.z, 0.0],
+                sun_dir_g: [sun_dir.x, sun_dir.y, sun_dir.z, 0.55],
+                dims_count: [tw, th, self.volumetric_plumes.len() as u32, self.ray_frame_index],
+            };
+            self.volumetric_compositor.encode_composite(
+                device,
+                queue,
+                &mut self.pool,
+                &mut enc,
+                &vol_u,
+                &self.volumetric_plumes,
+            );
+        }
+        // 9e. When SR is off, fold `blit_final` directly into `rh_frame_encoder` (1 submit/frame).
+        if !use_sr {
+            let blit_bgl = &self.shaders.as_ref().unwrap().layouts.blit_final_bgl;
+            let blit_gen = self.pool.generation_hash(
+                &["rh_u", "rh_trace_hdr"],
+                &[],
+                &[0, final_hdr_tex_tag, full_hdr_stor_buf.size()],
+            );
+            let _ = self
+                .pool
+                .ensure_bind_group_with("bg_rh_blit_direct", blit_gen, |v| {
+                    build_blit_bind_group(
+                        device,
+                        "bg_rh_blit_direct",
+                        blit_bgl,
+                        v.buf("rh_u"),
+                        v.buf("rh_trace_hdr"),
+                        full_hdr_stor_buf,
+                        final_hdr_tex_view,
+                    )
+                });
+            let shaders = self.shaders.as_ref().unwrap();
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rh_blit_final_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&shaders.blit_final);
+            pass.set_bind_group(0, self.pool.bind_group("bg_rh_blit_direct"), &[]);
+            pass.dispatch_workgroups(full_wg_x, full_wg_y, 1);
+        }
+        queue.submit(Some(enc.finish()));
+        if let Some(scope) = scope
+            && let Some(err) = pollster::block_on(scope.pop())
+        {
+            return Err(RenderHardwareError::Execution(format!(
+                "Rays House frame validation error: {err}"
+            )));
         }
 
         // Upscale via ForeplaySR if trace_resolution_scale < 1.0, then blit straight to u_final_hdr
-        let sr_tag = if use_sr {
+        if use_sr {
+            let blit_bgl = &self.shaders.as_ref().unwrap().layouts.blit_final_bgl;
             let sr = self.sr_upscaler.as_mut().expect("sr_upscaler");
             let trace_hdr_buf = self.pool.buffer("rh_trace_hdr");
             let trace_mv_buf = self.pool.buffer("rh_trace_mv");
-            let sr_in_tag = self
-                .pool
-                .generation_hash(&["rh_trace_hdr", "rh_trace_mv"], &[], &[]);
-            let sr_res =
-                sr.upscale_resident_buffers(device, queue, trace_hdr_buf, trace_mv_buf, sr_in_tag)?;
+            let pass_react = need_den && !self.use_fused_denoiser;
+            let reactive_detail_buf = if pass_react {
+                Some(self.pool.buffer("rh_scratch_b"))
+            } else {
+                None
+            };
+            let sr_in_tag = if pass_react {
+                self.pool.generation_hash(
+                    &["rh_trace_hdr", "rh_trace_mv", "rh_scratch_b"],
+                    &[],
+                    &[1],
+                )
+            } else {
+                self.pool
+                    .generation_hash(&["rh_trace_hdr", "rh_trace_mv"], &[], &[0])
+            };
+            let sr_res = sr.upscale_resident_buffers_with_reactive(
+                device,
+                queue,
+                trace_hdr_buf,
+                trace_mv_buf,
+                reactive_detail_buf,
+                sr_in_tag,
+            )?;
             let sr_final_buf = sr_res.final_hdr_buf;
             let blit_gen = self.pool.generation_hash(
                 &["rh_u"],
@@ -4608,72 +6572,19 @@ impl RayPipeline {
                     full_hdr_stor_buf.size(),
                 ],
             );
-            let bgl = &self.shaders.as_ref().unwrap().layouts.blit_final_bgl;
             let _ = self
                 .pool
                 .ensure_bind_group_with("bg_rh_blit_sr", blit_gen, |v| {
-                    device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("bg_rh_blit_sr"),
-                        layout: bgl,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: v.buf("rh_u").as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: sr_final_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: full_hdr_stor_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 3,
-                                resource: wgpu::BindingResource::TextureView(final_hdr_tex_view),
-                            },
-                        ],
-                    })
+                    build_blit_bind_group(
+                        device,
+                        "bg_rh_blit_sr",
+                        blit_bgl,
+                        v.buf("rh_u"),
+                        sr_final_buf,
+                        full_hdr_stor_buf,
+                        final_hdr_tex_view,
+                    )
                 });
-            Some("bg_rh_blit_sr")
-        } else {
-            let blit_gen = self.pool.generation_hash(
-                &["rh_u", "rh_trace_hdr"],
-                &[],
-                &[0, final_hdr_tex_tag, full_hdr_stor_buf.size()],
-            );
-            let bgl = &self.shaders.as_ref().unwrap().layouts.blit_final_bgl;
-            let _ = self
-                .pool
-                .ensure_bind_group_with("bg_rh_blit_direct", blit_gen, |v| {
-                    device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("bg_rh_blit_direct"),
-                        layout: bgl,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: v.buf("rh_u").as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: v.buf("rh_trace_hdr").as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: full_hdr_stor_buf.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 3,
-                                resource: wgpu::BindingResource::TextureView(final_hdr_tex_view),
-                            },
-                        ],
-                    })
-                });
-            None
-        };
-
-        {
-            let blit_key = sr_tag.unwrap_or("bg_rh_blit_direct");
             let shaders = self.shaders.as_ref().unwrap();
             let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("rh_blit_final_encoder"),
@@ -4684,7 +6595,7 @@ impl RayPipeline {
                     timestamp_writes: None,
                 });
                 pass.set_pipeline(&shaders.blit_final);
-                pass.set_bind_group(0, self.pool.bind_group(blit_key), &[]);
+                pass.set_bind_group(0, self.pool.bind_group("bg_rh_blit_sr"), &[]);
                 pass.dispatch_workgroups(full_wg_x, full_wg_y, 1);
             }
             queue.submit(Some(enc.finish()));
@@ -4706,21 +6617,7 @@ impl RayPipeline {
             st_curr_key,
         );
 
-        let live_trace_bytes = surf_bytes
-            + prev_surf_bytes
-            + mv_bytes
-            + guide_bytes
-            + din_bytes
-            + trace_hdr_bytes
-            + res_bytes * 2
-            + mem8_bytes * 2
-            + state_bytes * 2
-            + rd_bytes * 2
-            + hit_bytes
-            + bounce_gi_bytes
-            + nrc_q_bytes
-            + nrc_out_bytes
-            + nrc_s_bytes;
+        let live_trace_bytes = vram_report.total_bytes;
         let live_scene_bytes = [
             "rh_instances",
             "rh_materials",
@@ -5761,7 +7658,7 @@ impl RayPipeline {
                         "rh_raw_tris",
                         "rh_raw_omm",
                         "rh_pg_cells",
-                        "rh_bounce_hits",
+                        "rh_scratch_a",
                     ],
                     &[],
                     &[self.rq_tlas_gen],
@@ -5804,7 +7701,7 @@ impl RayPipeline {
                                 },
                                 wgpu::BindGroupEntry {
                                     binding: 7,
-                                    resource: v.buf("rh_bounce_hits").as_entire_binding(),
+                                    resource: v.buf("rh_scratch_a").as_entire_binding(),
                                 },
                             ],
                         })
@@ -5812,11 +7709,11 @@ impl RayPipeline {
                 let bg_s = self.pool.generation_hash(
                     &[
                         "rh_u",
-                        "rh_bounce_hits",
+                        "rh_scratch_a",
                         "rh_lights",
                         "rh_inst_meta",
                         "rh_raw_omm",
-                        "rh_bounce_gi",
+                        "rh_trace_hdr",
                         "rh_nrc_samples",
                     ],
                     &[],
@@ -5840,7 +7737,7 @@ impl RayPipeline {
                                 },
                                 wgpu::BindGroupEntry {
                                     binding: 2,
-                                    resource: v.buf("rh_bounce_hits").as_entire_binding(),
+                                    resource: v.buf("rh_scratch_a").as_entire_binding(),
                                 },
                                 wgpu::BindGroupEntry {
                                     binding: 3,
@@ -5856,7 +7753,7 @@ impl RayPipeline {
                                 },
                                 wgpu::BindGroupEntry {
                                     binding: 6,
-                                    resource: v.buf("rh_bounce_gi").as_entire_binding(),
+                                    resource: v.buf("rh_trace_hdr").as_entire_binding(),
                                 },
                                 wgpu::BindGroupEntry {
                                     binding: 7,
@@ -5880,7 +7777,7 @@ impl RayPipeline {
                     "rh_cwbvh_tris",
                     "rh_cwbvh_omm",
                     "rh_pg_cells",
-                    "rh_bounce_hits",
+                    "rh_scratch_a",
                 ],
             );
             let s_bgl = &self.shaders.as_ref().unwrap().layouts.m3_shade_cwbvh8_bgl;
@@ -5890,13 +7787,13 @@ impl RayPipeline {
                 s_bgl,
                 &[
                     "rh_u",
-                    "rh_bounce_hits",
+                    "rh_scratch_a",
                     "rh_lights",
                     "rh_instances",
                     "rh_cwbvh_nodes",
                     "rh_cwbvh_tris",
                     "rh_cwbvh_omm",
-                    "rh_bounce_gi",
+                    "rh_trace_hdr",
                     "rh_nrc_samples",
                 ],
             );
@@ -5908,7 +7805,7 @@ impl RayPipeline {
                 device,
                 "bg_rh_nrc_prep",
                 nrc_prep_bgl,
-                &["rh_u", "rh_trace_surf", "rh_nrc_queries"],
+                &["rh_u", "rh_trace_surf", "rh_scratch_b"],
             );
             let nrc_train_bgl = &self.shaders.as_ref().unwrap().layouts.nrc_train_bgl;
             let _ = self.pool.ensure_buffer_bind_group(
@@ -5930,7 +7827,7 @@ impl RayPipeline {
                 nrc_infer_bgl,
                 &[
                     "rh_nrc_infer_u",
-                    "rh_nrc_queries",
+                    "rh_scratch_b",
                     "rh_nrc_cells",
                     "rh_nrc_w_ema",
                     "rh_nrc_wavelet",
@@ -5952,8 +7849,8 @@ impl RayPipeline {
             &[
                 "rh_u",
                 "rh_trace_surf",
-                "rh_bounce_hits",
-                "rh_bounce_gi",
+                "rh_scratch_a",
+                "rh_trace_hdr",
                 "rh_nrc_out",
                 "rh_pg_cells",
                 "rh_denoiser_in",
@@ -5981,11 +7878,11 @@ impl RayPipeline {
                         },
                         wgpu::BindGroupEntry {
                             binding: 2,
-                            resource: v.buf("rh_bounce_hits").as_entire_binding(),
+                            resource: v.buf("rh_scratch_a").as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
                             binding: 3,
-                            resource: v.buf("rh_bounce_gi").as_entire_binding(),
+                            resource: v.buf("rh_trace_hdr").as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
                             binding: 4,
@@ -6045,7 +7942,7 @@ impl RayPipeline {
                     cm,
                     ps,
                     cs_k,
-                    "rh_react_detail",
+                    "rh_scratch_b",
                 ],
             );
             let du_bgl = &self.shaders.as_ref().unwrap().layouts.denoiser_unet_bgl;
@@ -6061,7 +7958,7 @@ impl RayPipeline {
                     "rh_denoiser_guide",
                     "rh_denoiser_in",
                     cm,
-                    "rh_denoised_fp16",
+                    "rh_scratch_a",
                 ],
             );
         }
@@ -6072,7 +7969,7 @@ impl RayPipeline {
                 "rh_u",
                 "rh_trace_surf",
                 "rh_denoiser_in",
-                "rh_denoised_fp16",
+                "rh_scratch_a",
                 "rh_trace_hdr",
             ],
             &[],
@@ -6100,7 +7997,7 @@ impl RayPipeline {
                         },
                         wgpu::BindGroupEntry {
                             binding: 3,
-                            resource: v.buf("rh_denoised_fp16").as_entire_binding(),
+                            resource: v.buf("rh_scratch_a").as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
                             binding: 4,
@@ -6113,7 +8010,856 @@ impl RayPipeline {
                     ],
                 })
             });
+
+        // Compact PackedPrevSurface16 update (replaces full 64 B/px copy)
+        let pack_prev_bgl = &self.shaders.as_ref().unwrap().layouts.pack_prev_surf_bgl;
+        let _ = self.pool.ensure_buffer_bind_group(
+            device,
+            "bg_rh_pack_prev_surf",
+            pack_prev_bgl,
+            &["rh_u", "rh_trace_surf", "rh_prev_surf"],
+        );
     }
+
+    fn sync_persistent_handle_table(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        element_count: u32,
+    ) {
+        const SLOTS: [(&str, ResourceKind); 4] = [
+            ("rh_instances", ResourceKind::GeoSlab),
+            ("rh_denoiser_guide", ResourceKind::AuxSlab),
+            ("rh_trace_hdr", ResourceKind::OutSlab),
+            ("rh_u", ResourceKind::Uniform),
+        ];
+
+        let mut changed = false;
+        for (idx, (buf_key, kind)) in SLOTS.iter().enumerate() {
+            let gen_hash = self.pool.generation_hash(&[buf_key], &[], &[]);
+            let size_bytes = self.pool.buffer(buf_key).size();
+            let tracked = (gen_hash, size_bytes);
+            if !self.ht_handles[idx].is_valid() || self.ht_tracked_keys[idx] != tracked {
+                if self.ht_handles[idx].is_valid() {
+                    self.handle_table.free(self.ht_handles[idx]);
+                }
+                let size_u32 = size_bytes.min(u32::MAX as u64) as u32;
+                self.ht_handles[idx] = self.handle_table.register(0, size_u32, *kind);
+                self.ht_tracked_keys[idx] = tracked;
+                changed = true;
+            }
+        }
+
+        // Size `rh_ht_table` dynamically from `slot_count().max(4) * 16` so registering
+        // a 5th+ slot grows the pool buffer instead of overflowing `table_buf`.
+        let required_table_bytes = self.handle_table.required_table_bytes();
+        let prev_table_gen = self.pool.generation_hash(&["rh_ht_table"], &[], &[]);
+        self.pool.ensure_storage(
+            device,
+            "rh_ht_table",
+            required_table_bytes,
+            wgpu::BufferUsages::COPY_DST,
+        );
+        let new_table_gen = self.pool.generation_hash(&["rh_ht_table"], &[], &[]);
+        if new_table_gen != prev_table_gen && !self.handle_table.needs_rebuild() {
+            self.handle_table.invalidate_bind_group();
+        }
+        self.pool.ensure_buffer(
+            device,
+            "rh_ht_frame_ids",
+            std::mem::size_of::<HandleTableFrameIds>() as u64,
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        );
+
+        let needs_rebuild = changed || self.handle_table.needs_rebuild();
+        if needs_rebuild {
+            let frame_ids = HandleTableFrameIds {
+                geo_slot: self.ht_handles[0].slot,
+                aux_slot: self.ht_handles[1].slot,
+                out_slot: self.ht_handles[2].slot,
+                element_count,
+            };
+            queue.write_buffer(
+                self.pool.buffer("rh_ht_frame_ids"),
+                0,
+                bytemuck::bytes_of(&frame_ids),
+            );
+        }
+
+        let table_buf = self.pool.buffer("rh_ht_table");
+        let geo_buf = self.pool.buffer("rh_instances");
+        let aux_buf = self.pool.buffer("rh_denoiser_guide");
+        let out_buf = self.pool.buffer("rh_trace_hdr");
+        let frame_ids_buf = self.pool.buffer("rh_ht_frame_ids");
+        let rebuilt = self.handle_table.needs_rebuild();
+        let cached_bg = self.handle_table.ensure_bind_group(
+            device,
+            queue,
+            table_buf,
+            geo_buf,
+            aux_buf,
+            out_buf,
+            frame_ids_buf,
+        );
+        if rebuilt || self.ht_cached_bg.is_none() {
+            self.ht_cached_bg = Some(cached_bg.clone());
+        }
+    }
+
+    fn execute_soma_hologram_pass(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        enc: &mut wgpu::CommandEncoder,
+        input: &UnifiedRenderFrameInput,
+        versions: SceneDirtyState,
+        tw: u32,
+        th: u32,
+    ) -> Result<(), RenderHardwareError> {
+        let n_px = (tw as usize) * (th as usize);
+        let rad_bytes = (n_px * 16).max(16) as u64;
+        let mask_bytes = (n_px * 4).max(16) as u64;
+        let total_wg = (n_px as u32).div_ceil(1024).max(1);
+        let wg_clamped_bytes = (total_wg as u64 * 4).max(16);
+
+        // 1. Lazily compile single fused Soma Hologram pack+eval+apply compute pipeline (once).
+        if self.soma_fused_pipe.is_none() {
+            let bgl = create_compute_bgl(
+                device,
+                "rh_soma_fused_bgl",
+                &[
+                    ComputeBinding::Uniform,
+                    ComputeBinding::StorageRo,
+                    ComputeBinding::StorageRo,
+                    ComputeBinding::StorageRo,
+                    ComputeBinding::StorageRw,
+                    ComputeBinding::StorageRw,
+                    ComputeBinding::StorageRw,
+                    ComputeBinding::StorageRw,
+                ],
+            );
+            let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("rh_soma_fused_sm"),
+                source: wgpu::ShaderSource::Wgsl(WGSL_SOMA_FUSED_PACK_EVAL_APPLY.into()),
+            });
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("rh_soma_fused_pl"),
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            });
+            self.soma_fused_pipe = Some(device.create_compute_pipeline(
+                &wgpu::ComputePipelineDescriptor {
+                    label: Some("rh_soma_fused_pipe"),
+                    layout: Some(&pl),
+                    module: &sm,
+                    entry_point: Some("main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    cache: None,
+                },
+            ));
+            self.soma_fused_bgl = Some(bgl);
+        }
+
+        // Primary light direction toward the light source for hashing + handbook checks.
+        let (primary_dir, primary_rgb) = input
+            .lights
+            .first()
+            .map_or((Vec3::new(0.0, 1.0, 0.0), [1.0, 1.0, 1.0]), |l| {
+                let d = if l.light_type == HardwareLightType::Directional {
+                    (-Vec3::from_array(l.direction)).normalize_or(Vec3::Y)
+                } else {
+                    Vec3::from_array(l.position).normalize_or(Vec3::Y)
+                };
+                let e = l.energy.clamp(0.0, 8.0);
+                (d, [l.color[0] * e, l.color[1] * e, l.color[2] * e])
+            });
+
+        // 2. Bake real 16 KiB packed f16x2 lobe + MultiResHoloGrid16K + ShadowHandbookTable when scene changes or unbaked.
+        let mut rebaked_grid_rmse = 0.0_f32;
+        if self.soma_multi_res_grid_hash == 0 || self.soma_synced_versions != versions {
+            let mut handbook = ShadowHandbookTable::new();
+            for occ in input.occluders.iter().take(64) {
+                let center = occ.transform.w_axis.truncate();
+                let col_x = occ.transform.x_axis.truncate();
+                let col_y = occ.transform.y_axis.truncate();
+                let col_z = occ.transform.z_axis.truncate();
+                let sx = col_x.length();
+                let sy = col_y.length();
+                let sz = col_z.length();
+                let base_he = match occ.occluder {
+                    Occluder3D::Box(ref b) => b.size * 0.5,
+                    Occluder3D::Sphere(ref s) => Vec3::splat(s.radius),
+                    Occluder3D::Quad(ref q) => Vec3::new(q.size.x * 0.5, q.size.y * 0.5, 0.1),
+                    Occluder3D::Polygon(_) | Occluder3D::Array(_) => Vec3::splat(0.5),
+                };
+                let he = Vec3::new(
+                    base_he.x * sx.max(1e-4),
+                    base_he.y * sy.max(1e-4),
+                    base_he.z * sz.max(1e-4),
+                )
+                .max(Vec3::splat(0.05));
+                let ax = if sx > 1e-5 { col_x / sx } else { Vec3::X };
+                let mut az = if sz > 1e-5 { col_z / sz } else { Vec3::Z };
+                if az.cross(ax).dot(col_y) < 0.0 {
+                    az = -az;
+                }
+                let is_axis_aligned = ax.dot(Vec3::X) > 0.9999
+                    && az.dot(Vec3::Z) > 0.9999
+                    && az.cross(ax).dot(Vec3::Y) > 0.9999;
+                let entry = if is_axis_aligned {
+                    HandbookOccluder::aabb(center, he, true)
+                } else {
+                    HandbookOccluder::obb(center, he, ax, az, false, true)
+                };
+                handbook.push(entry);
+            }
+            let real_occ_count = handbook.occluders.len() as u32;
+            let upload_occs: Vec<HandbookOccluder> = if handbook.occluders.is_empty() {
+                vec![HandbookOccluder::aabb(
+                    Vec3::new(0.0, -1000.0, 0.0),
+                    Vec3::splat(0.05),
+                    false,
+                )]
+            } else {
+                handbook.occluders.clone()
+            };
+
+            let sample_cap = input.draw_items.len().clamp(1, 16) * 9;
+            let mut samples = Vec::with_capacity(sample_cap);
+            let mut grid_samples = Vec::with_capacity(sample_cap);
+            let amb = [
+                (input.config.scene.gi.ambient_color[0] * input.config.scene.gi.ambient_energy)
+                    .max(0.04),
+                (input.config.scene.gi.ambient_color[1] * input.config.scene.gi.ambient_energy)
+                    .max(0.04),
+                (input.config.scene.gi.ambient_color[2] * input.config.scene.gi.ambient_energy)
+                    .max(0.04),
+            ];
+            let base_indirect = [
+                (amb[0] + primary_rgb[0] * 0.08).min(2.0),
+                (amb[1] + primary_rgb[1] * 0.08).min(2.0),
+                (amb[2] + primary_rgb[2] * 0.08).min(2.0),
+            ];
+            for item in input.draw_items.iter().take(16) {
+                let c = item.model_matrix.w_axis.truncate();
+                for iz in -1..=1 {
+                    for ix in -1..=1 {
+                        let p = Vec3::new(
+                            c.x + (ix as f32) * DEFAULT_HOLO_CELL_SIZE_M,
+                            c.y + 0.1,
+                            c.z + (iz as f32) * DEFAULT_HOLO_CELL_SIZE_M,
+                        );
+                        let vis = if handbook.is_occluded(p + Vec3::Y * 0.02, primary_dir, 64.0) {
+                            0.0
+                        } else {
+                            1.0
+                        };
+                        let rgb = [
+                            base_indirect[0] * vis + amb[0] * 0.5,
+                            base_indirect[1] * vis + amb[1] * 0.5,
+                            base_indirect[2] * vis + amb[2] * 0.5,
+                        ];
+                        samples.push(HoloBakeSample::new(p, Vec3::Y, primary_dir, 0, vis, rgb));
+                        grid_samples.push(MultiResHoloGridSample::new(p, Vec3::Y, 0, vis, rgb));
+                    }
+                }
+            }
+            if samples.is_empty() {
+                samples.push(HoloBakeSample::new(
+                    Vec3::ZERO,
+                    Vec3::Y,
+                    primary_dir,
+                    0,
+                    1.0,
+                    base_indirect,
+                ));
+                grid_samples.push(MultiResHoloGridSample::new(
+                    Vec3::ZERO,
+                    Vec3::Y,
+                    0,
+                    1.0,
+                    base_indirect,
+                ));
+            }
+
+            let (multi_res_grid, grid_rmse) = MultiResHoloGrid16K::bake_from_samples(
+                &grid_samples,
+                MULTI_RES_V2_CELL_SIZES_M,
+                2,
+            );
+            rebaked_grid_rmse = grid_rmse;
+            self.soma_multi_res_sample_count = grid_samples.len() as u32;
+            for (s, gs) in samples.iter_mut().zip(grid_samples.iter()) {
+                let smooth = multi_res_grid.query_trilinear(gs.pos, gs.normal, gs.room_id);
+                s.indirect_rgb = [
+                    (0.5 * s.indirect_rgb[0] + 0.5 * smooth.indirect_rgb[0]).clamp(0.0, 4.0),
+                    (0.5 * s.indirect_rgb[1] + 0.5 * smooth.indirect_rgb[1]).clamp(0.0, 4.0),
+                    (0.5 * s.indirect_rgb[2] + 0.5 * smooth.indirect_rgb[2]).clamp(0.0, 4.0),
+                ];
+            }
+
+            let (lobe, _rmse) = HolographicEgmLobe16KPackedF16::pack_from_samples(
+                &samples,
+                DEFAULT_HOLO_CELL_SIZE_M,
+                4,
+            );
+            self.soma_lobe_hash = lobe.content_hash_fnv1a();
+            self.soma_multi_res_grid_hash = multi_res_grid.content_hash_fnv1a();
+            self.soma_handbook_hash = handbook.content_hash_fnv1a();
+            self.soma_handbook_occluder_count = real_occ_count;
+            self.soma_lobe = lobe;
+            self.soma_multi_res_grid = multi_res_grid;
+            self.soma_handbook = handbook;
+            self.soma_synced_versions = versions;
+
+            self.pool.write_slice(
+                device,
+                queue,
+                "rh_soma_multi_res_grid",
+                &self.soma_multi_res_grid.words,
+                wgpu::BufferUsages::STORAGE,
+            );
+            self.pool.write_slice(
+                device,
+                queue,
+                "rh_soma_handbook",
+                &upload_occs,
+                wgpu::BufferUsages::STORAGE,
+            );
+        }
+
+        // Update Welford epistemic surprise gate from live MultiResHoloGrid16K recall (zero readback, zero alloc).
+        let cam_recall = self
+            .soma_multi_res_grid
+            .query_trilinear(input.camera.position, Vec3::Y, 0);
+        let energy_delta = if self.soma_last_cam_energy >= 0.0 {
+            (cam_recall.energy - self.soma_last_cam_energy).abs()
+        } else {
+            0.0
+        };
+        self.soma_last_cam_energy = cam_recall.energy;
+        let (welford_z, welford_fallback) = self
+            .soma_surprise_gate
+            .observe_and_gate(energy_delta + rebaked_grid_rmse);
+        self.soma_last_welford_z = welford_z;
+        self.soma_last_welford_fallback = welford_fallback;
+        if welford_fallback {
+            self.soma_welford_fallbacks = self.soma_welford_fallbacks.saturating_add(1);
+        }
+
+        // 3. Ensure per-pixel Soma aux buffers (no `rh_scratch_a`, no full-res `rh_soma_metrics`).
+        self.pool.ensure_storage(
+            device,
+            "rh_soma_out_rad",
+            rad_bytes,
+            wgpu::BufferUsages::COPY_SRC,
+        );
+        self.pool.ensure_storage(
+            device,
+            "rh_soma_surprise_mask",
+            mask_bytes,
+            wgpu::BufferUsages::COPY_SRC,
+        );
+        self.pool.ensure_storage(
+            device,
+            "rh_soma_wg_clamped",
+            wg_clamped_bytes,
+            wgpu::BufferUsages::COPY_SRC,
+        );
+
+        let amb_raw = [
+            (input.config.scene.gi.ambient_color[0] * input.config.scene.gi.ambient_energy)
+                .max(0.0),
+            (input.config.scene.gi.ambient_color[1] * input.config.scene.gi.ambient_energy)
+                .max(0.0),
+            (input.config.scene.gi.ambient_color[2] * input.config.scene.gi.ambient_energy)
+                .max(0.0),
+        ];
+        // Analytic 1-bounce primary light indirect fill matching M3's `h_albedo / PI * ndotl * le`.
+        let bounce_fill = [
+            (primary_rgb[0] * 0.08).min(2.0),
+            (primary_rgb[1] * 0.08).min(2.0),
+            (primary_rgb[2] * 0.08).min(2.0),
+        ];
+        let cfg = &self.soma_critic.config;
+        let fused_u = SomaFusedUniforms {
+            dims_frame_occ: [
+                tw,
+                th,
+                self.ray_frame_index,
+                self.soma_handbook_occluder_count,
+            ],
+            cell_params: [
+                DEFAULT_HOLO_CELL_SIZE_M,
+                1.0 / DEFAULT_HOLO_CELL_SIZE_M,
+                64.0,
+                self.soma_multi_res_sample_count as f32,
+            ],
+            surprise_weights: cfg.weights,
+            surprise_thresholds: [
+                cfg.surprise_threshold,
+                cfg.temporal_deadzone,
+                cfg.variance_deadzone,
+                cfg.effective_theta_off(),
+            ],
+            light_dir_id: [
+                primary_dir.x,
+                primary_dir.y,
+                primary_dir.z,
+                f32::from_bits(0u32),
+            ],
+            ambient_fill: [amb_raw[0], amb_raw[1], amb_raw[2], 1.0],
+            bounce_fill: [bounce_fill[0], bounce_fill[1], bounce_fill[2], 0.0],
+        };
+        self.pool.write_pod(
+            device,
+            queue,
+            "rh_soma_fused_u",
+            &fused_u,
+            wgpu::BufferUsages::UNIFORM,
+        );
+
+        let bg = self.pool.ensure_buffer_bind_group(
+            device,
+            "bg_rh_soma_fused",
+            self.soma_fused_bgl.as_ref().expect("soma_fused_bgl"),
+            &[
+                "rh_soma_fused_u",
+                "rh_soma_multi_res_grid",
+                "rh_soma_handbook",
+                "rh_trace_surf",
+                "rh_trace_hdr",
+                "rh_soma_out_rad",
+                "rh_soma_surprise_mask",
+                "rh_soma_wg_clamped",
+            ],
+        );
+
+        // 4. Encode single fused MultiResHoloGrid16K v2 16 KiB workgroup eval -> HDR apply into caller's encoder.
+        let eval_wg_x = total_wg.min(256);
+        let eval_wg_y = total_wg.div_ceil(256);
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rh_soma_fused_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(self.soma_fused_pipe.as_ref().expect("soma_fused_pipe"));
+            pass.set_bind_group(0, bg, &[]);
+            pass.dispatch_workgroups(eval_wg_x, eval_wg_y, 1);
+        }
+
+        self.soma_hologram_frames = self.soma_hologram_frames.saturating_add(1);
+        self.soma_queries_dispatched = self.soma_queries_dispatched.saturating_add(n_px as u64);
+        Ok(())
+    }
+
+    fn execute_turbo_pt_pass(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        enc: &mut wgpu::CommandEncoder,
+        input: &UnifiedRenderFrameInput,
+        active_cam: &PerspectiveCamera3D,
+        versions: SceneDirtyState,
+        tw: u32,
+        th: u32,
+    ) -> Result<(), RenderHardwareError> {
+        let n_px = (tw as usize) * (th as usize);
+
+        // 1. Lazily compile PathTracingTurbo WGSL compute pipeline (once).
+        if self.turbo_pt_pipe.is_none() {
+            let bgl = create_compute_bgl(
+                device,
+                "rh_turbo_pt_bgl",
+                &[
+                    ComputeBinding::Uniform,
+                    ComputeBinding::StorageRo,
+                    ComputeBinding::StorageRo,
+                    ComputeBinding::StorageRo,
+                    ComputeBinding::StorageRo,
+                    ComputeBinding::StorageRw,
+                    ComputeBinding::StorageRw,
+                    ComputeBinding::StorageRo,
+                    ComputeBinding::StorageRo,
+                ],
+            );
+            let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("rh_turbo_pt_sm"),
+                source: wgpu::ShaderSource::Wgsl(WGSL_TURBO_PT_TRACE_COMPUTE.into()),
+            });
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("rh_turbo_pt_pl"),
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            });
+            self.turbo_pt_pipe = Some(device.create_compute_pipeline(
+                &wgpu::ComputePipelineDescriptor {
+                    label: Some("rh_turbo_pt_pipe"),
+                    layout: Some(&pl),
+                    module: &sm,
+                    entry_point: Some("main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    cache: None,
+                },
+            ));
+            self.turbo_pt_bgl = Some(bgl);
+        }
+
+        // 2. Build world-space BVH2 + power-weighted light CDF when scene changes or unbuilt.
+        if self.turbo_bvh_node_count == 0 || self.turbo_synced_versions != versions {
+            // `GpuPathTriangle` is 144 B (9 x vec4<f32>): 128 MiB / 144 B = 932,067 tris;
+            // cap at 524,288 tris (72.0 MiB tris, <= 32.0 MiB worst-case BVH2 at 32 B/node)
+            // so 367,883 Fernbank tris fit 100% under the safe WebGPU storage binding limit.
+            const MAX_TURBO_TRIS_BY_BYTES: usize =
+                MAX_SAFE_STORAGE_BINDING_BYTES as usize / std::mem::size_of::<GpuPathTriangle>();
+            const MAX_TURBO_TRIS_SAFE: usize = if MAX_TURBO_TRIS_BY_BYTES < 524_288 {
+                MAX_TURBO_TRIS_BY_BYTES
+            } else {
+                524_288
+            };
+            let max_storage_bytes = MAX_SAFE_STORAGE_BINDING_BYTES
+                .min(device.limits().max_storage_buffer_binding_size);
+            let turbo_tri_cap = (max_storage_bytes as usize
+                / std::mem::size_of::<GpuPathTriangle>())
+            .min(MAX_TURBO_TRIS_SAFE)
+            .max(1);
+            let snap = &self.cached_snapshot;
+            let mut world_tris: Vec<GpuPathTriangle> = Vec::new();
+            'collect_tris: for inst in &snap.instances {
+                let Some(slice) = snap.mesh_slices.get(inst.mesh_slot as usize) else {
+                    continue;
+                };
+                let start = slice.raw_tri_offset as usize;
+                let end = start.saturating_add(slice.raw_tri_count as usize);
+                if end > snap.raw_tris.len() {
+                    continue;
+                }
+                let xf = inst.local_to_world;
+                let m4 = xf.to_mat4();
+                let m3 = bevy_math::Mat3::from_cols(
+                    m4.x_axis.truncate(),
+                    m4.y_axis.truncate(),
+                    m4.z_axis.truncate(),
+                );
+                let normal_xf = if m3.determinant().abs() > 1e-10 {
+                    m3.inverse().transpose()
+                } else {
+                    m3
+                };
+                let inst_mat = snap.materials.get(inst.material_slot as usize);
+                let inst_ior = if (inst.flags & INSTANCE_FLAG_GLASS_OR_WATER) != 0 {
+                    inst_mat
+                        .map(|m| m.pbr_params[2])
+                        .filter(|&ior| ior > 1.01)
+                        .unwrap_or(1.33)
+                } else if let Some(m) = inst_mat {
+                    if m.albedo_opacity[3] < 0.9 || m.pbr_params[3] > 0.0 {
+                        m.pbr_params[2].max(1.33)
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                };
+                for tri in &snap.raw_tris[start..end] {
+                    if world_tris.len() >= turbo_tri_cap {
+                        break 'collect_tris;
+                    }
+                    let p0 = xf.transform_point(Vec3::new(tri.p0[0], tri.p0[1], tri.p0[2]));
+                    let p1 = xf.transform_point(Vec3::new(tri.p1[0], tri.p1[1], tri.p1[2]));
+                    let p2 = xf.transform_point(Vec3::new(tri.p2[0], tri.p2[1], tri.p2[2]));
+                    let n0 = (normal_xf * Vec3::new(tri.n0[0], tri.n0[1], tri.n0[2]))
+                        .normalize_or(Vec3::Y);
+                    let n1 = (normal_xf * Vec3::new(tri.n1[0], tri.n1[1], tri.n1[2]))
+                        .normalize_or(Vec3::Y);
+                    let n2 = (normal_xf * Vec3::new(tri.n2[0], tri.n2[1], tri.n2[2]))
+                        .normalize_or(Vec3::Y);
+                    let mut material_params = tri.material_params;
+                    if material_params[2] <= 1.01 && inst_ior > 1.01 {
+                        material_params[2] = inst_ior;
+                    }
+                    world_tris.push(GpuPathTriangle {
+                        p0: [p0.x, p0.y, p0.z, 1.0],
+                        p1: [p1.x, p1.y, p1.z, 1.0],
+                        p2: [p2.x, p2.y, p2.z, 1.0],
+                        n0: [n0.x, n0.y, n0.z, 0.0],
+                        n1: [n1.x, n1.y, n1.z, 0.0],
+                        n2: [n2.x, n2.y, n2.z, 0.0],
+                        albedo: tri.albedo,
+                        emissive: tri.emissive,
+                        material_params,
+                    });
+                }
+            }
+            if world_tris.is_empty() {
+                world_tris.push(GpuPathTriangle {
+                    p0: [-1.0, -1000.0, -1.0, 1.0],
+                    p1: [1.0, -1000.0, -1.0, 1.0],
+                    p2: [0.0, -1000.0, 1.0, 1.0],
+                    n0: [0.0, 1.0, 0.0, 0.0],
+                    n1: [0.0, 1.0, 0.0, 0.0],
+                    n2: [0.0, 1.0, 0.0, 0.0],
+                    albedo: [0.0, 0.0, 0.0, 1.0],
+                    emissive: [0.0, 0.0, 0.0, 0.0],
+                    material_params: [0.5, 0.0, 1.0, 0.0],
+                });
+            }
+            let (bvh_nodes, reordered_tris) = build_turbo_bvh2(&world_tris);
+            let tris_bytes = std::mem::size_of_val(reordered_tris.as_slice()) as u64;
+            let bvh_bytes = std::mem::size_of_val(bvh_nodes.as_slice()) as u64;
+            if tris_bytes > max_storage_bytes || bvh_bytes > max_storage_bytes {
+                return Err(RenderHardwareError::Execution(format!(
+                    "TurboPT buffers exceed safe storage binding limit: tris={tris_bytes}B bvh={bvh_bytes}B limit={max_storage_bytes}B"
+                )));
+            }
+
+            // Convert directional lights to distant point lights with distance-squared compensation.
+            let mut turbo_lights: Vec<RaysHouseLight> = snap
+                .lights
+                .iter()
+                .map(|l| {
+                    if (l.dir_kind[3] - 1.0).abs() < 0.25 {
+                        let toward = (-Vec3::new(l.dir_kind[0], l.dir_kind[1], l.dir_kind[2]))
+                            .normalize_or(Vec3::Y);
+                        let dist = 100.0_f32;
+                        let scale = dist * dist;
+                        RaysHouseLight {
+                            pos_radius: [toward.x * dist, toward.y * dist, toward.z * dist, 1.0],
+                            color_power: [
+                                l.color_power[0] * scale,
+                                l.color_power[1] * scale,
+                                l.color_power[2] * scale,
+                                l.color_power[3],
+                            ],
+                            dir_kind: l.dir_kind,
+                        }
+                    } else {
+                        *l
+                    }
+                })
+                .collect();
+            let light_cdf = build_turbo_light_cdf(&turbo_lights);
+            let upload_lights = if turbo_lights.is_empty() {
+                turbo_lights.push(RaysHouseLight::default());
+                0u32
+            } else {
+                turbo_lights.len() as u32
+            };
+            let upload_cdf = if light_cdf.is_empty() {
+                vec![1.0_f32]
+            } else {
+                light_cdf.clone()
+            };
+
+            self.turbo_bvh_node_count = bvh_nodes.len() as u32;
+            self.turbo_tri_count = reordered_tris.len() as u32;
+            self.turbo_light_count = upload_lights;
+            self.turbo_light_cdf_len = light_cdf.len();
+            self.turbo_synced_versions = versions;
+
+            self.pool.write_slice(
+                device,
+                queue,
+                "rh_turbo_tris",
+                &reordered_tris,
+                wgpu::BufferUsages::STORAGE,
+            );
+            self.pool.write_slice(
+                device,
+                queue,
+                "rh_turbo_bvh",
+                &bvh_nodes,
+                wgpu::BufferUsages::STORAGE,
+            );
+            self.pool.write_slice(
+                device,
+                queue,
+                "rh_turbo_lights",
+                &turbo_lights,
+                wgpu::BufferUsages::STORAGE,
+            );
+            self.pool.write_slice(
+                device,
+                queue,
+                "rh_turbo_light_cdf",
+                &upload_cdf,
+                wgpu::BufferUsages::STORAGE,
+            );
+        }
+
+        // 3. Ensure stats buffer (reset atomics each frame) and standalone fallback buffers if Soma off.
+        let stats_bytes = std::mem::size_of::<TurboPtStats>() as u64;
+        self.pool.ensure_storage(
+            device,
+            "rh_turbo_stats",
+            stats_bytes,
+            wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+        );
+        queue.write_buffer(
+            self.pool.buffer("rh_turbo_stats"),
+            0,
+            bytemuck::bytes_of(&TurboPtStats::default()),
+        );
+
+        let use_soma_gate = self.soma_hologram_enabled;
+        let (bg_key, mask_key, fallback_key) = if use_soma_gate {
+            (
+                "bg_rh_turbo_pt_soma",
+                "rh_soma_surprise_mask",
+                "rh_soma_out_rad",
+            )
+        } else {
+            if self.turbo_mask_ones_cap != n_px.max(1) {
+                let ones = vec![1u32; n_px.max(1)];
+                self.pool.write_slice(
+                    device,
+                    queue,
+                    "rh_turbo_mask_ones",
+                    &ones,
+                    wgpu::BufferUsages::STORAGE,
+                );
+                self.turbo_mask_ones_cap = n_px.max(1);
+            }
+            (
+                "bg_rh_turbo_pt_full",
+                "rh_turbo_mask_ones",
+                "rh_scratch_b",
+            )
+        };
+
+        let fwd = (active_cam.rotation * Vec3::NEG_Z).normalize_or(Vec3::NEG_Z);
+        let up = (active_cam.rotation * Vec3::Y).normalize_or(Vec3::Y);
+        let amb = [
+            (input.config.scene.gi.ambient_color[0] * input.config.scene.gi.ambient_energy)
+                .max(0.02),
+            (input.config.scene.gi.ambient_color[1] * input.config.scene.gi.ambient_energy)
+                .max(0.02),
+            (input.config.scene.gi.ambient_color[2] * input.config.scene.gi.ambient_energy)
+                .max(0.02),
+        ];
+        let pt_cfg = TurboPtConfig {
+            camera: GpuPathCamera {
+                origin: active_cam.position,
+                target: active_cam.position + fwd,
+                up,
+                fov_y_radians: active_cam.fov_y_radians,
+                aspect_ratio: (tw as f32) / (th.max(1) as f32),
+                aperture: 0.0,
+                focus_dist: 1.0,
+            },
+            width: tw,
+            height: th,
+            frame_index: self.ray_frame_index,
+            max_bounces: 2,
+            spp: 1,
+            sky_radiance: amb,
+            firefly_threshold: 32.0,
+            use_caustics: true,
+            use_surprise_mask: use_soma_gate,
+            residual_blend_weight: 1.0,
+            ..TurboPtConfig::default()
+        };
+        let mut uniforms =
+            PathTracingTurbo::build_uniforms(&pt_cfg, self.turbo_tri_count, self.turbo_light_count);
+        // Preserve-direct composite mode: keep denoised direct-lit `rh_trace_hdr` intact on
+        // skipped pixels and blend PT indirect/caustic residual additively on traced pixels.
+        uniforms.blend_params[3] = 1.0;
+        self.pool.write_pod(
+            device,
+            queue,
+            "rh_turbo_u",
+            &uniforms,
+            wgpu::BufferUsages::UNIFORM,
+        );
+
+        if use_soma_gate {
+            // 2-pass LK-M5/LK-M14-r003 indirect-dispatch worklist compaction:
+            // compact surprised pixels into a tight worklist and dispatch ONLY active WGs
+            // (eliminating ~93.8% dead threads at 1080p!).
+            self.turbo_pt_compactor.encode_compact_and_trace(
+                device,
+                queue,
+                enc,
+                tw,
+                th,
+                true,
+                true,
+                false,
+                TurboPtIndirectBuffers {
+                    uniforms: self.pool.buffer("rh_turbo_u"),
+                    triangles: self.pool.buffer("rh_turbo_tris"),
+                    lights: self.pool.buffer("rh_turbo_lights"),
+                    surprise_mask: self.pool.buffer(mask_key),
+                    hologram_fallback: self.pool.buffer(fallback_key),
+                    out_hdr: self.pool.buffer("rh_trace_hdr"),
+                    stats: self.pool.buffer("rh_turbo_stats"),
+                    bvh_nodes: self.pool.buffer("rh_turbo_bvh"),
+                    light_cdf: self.pool.buffer("rh_turbo_light_cdf"),
+                },
+            );
+        } else {
+            let bg = self.pool.ensure_buffer_bind_group(
+                device,
+                bg_key,
+                self.turbo_pt_bgl.as_ref().expect("turbo_pt_bgl"),
+                &[
+                    "rh_turbo_u",
+                    "rh_turbo_tris",
+                    "rh_turbo_lights",
+                    mask_key,
+                    fallback_key,
+                    "rh_trace_hdr",
+                    "rh_turbo_stats",
+                    "rh_turbo_bvh",
+                    "rh_turbo_light_cdf",
+                ],
+            );
+
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rh_turbo_pt_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(self.turbo_pt_pipe.as_ref().expect("turbo_pt_pipe"));
+            pass.set_bind_group(0, bg, &[]);
+            pass.dispatch_workgroups(tw.div_ceil(8), th.div_ceil(8), 1);
+        }
+
+        self.turbo_pt_frames = self.turbo_pt_frames.saturating_add(1);
+        Ok(())
+    }
+}
+
+fn build_blit_bind_group(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::BindGroupLayout,
+    u_buf: &wgpu::Buffer,
+    src_hdr_buf: &wgpu::Buffer,
+    dst_hdr_buf: &wgpu::Buffer,
+    dst_view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: u_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: src_hdr_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: dst_hdr_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(dst_view),
+            },
+        ],
+    })
 }
 
 fn build_path_tris_from_indexed(
@@ -6123,8 +8869,10 @@ fn build_path_tris_from_indexed(
     emission: [f32; 3],
     roughness: f32,
     metallic: f32,
+    ior: f32,
 ) -> Vec<GpuPathTriangle> {
     let mut out = Vec::with_capacity(indices.len() / 3);
+    let safe_ior = if ior.is_finite() { ior.max(0.0) } else { 0.0 };
     for tri in indices.chunks_exact(3) {
         let (Some(v0), Some(v1), Some(v2)) = (
             vertices.get(tri[0] as usize),
@@ -6151,7 +8899,7 @@ fn build_path_tris_from_indexed(
             material_params: [
                 roughness.clamp(0.02, 1.0),
                 metallic.clamp(0.0, 1.0),
-                0.0,
+                safe_ior,
                 0.0,
             ],
         });
@@ -7036,22 +9784,22 @@ mod tests {
         let crack_wet = aux_wet[32 * 64 + 32];
         let crest_wet = aux_wet[22 * 64 + 22];
         let crack_dry = aux_dry[32 * 64 + 32];
-        assert!(crack_wet.cheb_shadow_irid[3] > 0.5 && crest_wet.cheb_shadow_irid[3] > 0.5);
+        assert!(crack_wet.cheb_shadow_irid()[3] > 0.5 && crest_wet.cheb_shadow_irid()[3] > 0.5);
         assert!(
-            crack_wet.clearcoat_sheen[0] > 0.85 && crack_wet.clearcoat_sheen[1] < 0.05,
+            crack_wet.clearcoat_sheen()[0] > 0.85 && crack_wet.clearcoat_sheen()[1] < 0.05,
             "Wet fissure must saturate clearcoat_strength->1.0 & roughness->0.02: {:?}",
-            crack_wet.clearcoat_sheen
+            crack_wet.clearcoat_sheen()
         );
         assert!(
-            crest_wet.clearcoat_sheen[0] < 0.15,
+            crest_wet.clearcoat_sheen()[0] < 0.15,
             "Raised stone crest must remain dry & porous: {:?}",
-            crest_wet.clearcoat_sheen
+            crest_wet.clearcoat_sheen()
         );
         assert!(
-            crack_wet.diffuse_ao[0] < crack_dry.diffuse_ao[0] * 0.72,
+            crack_wet.diffuse_ao()[0] < crack_dry.diffuse_ao()[0] * 0.72,
             "Porosity darkening must darken wet fissure ({:?}) vs dry ({:?})",
-            crack_wet.diffuse_ao,
-            crack_dry.diffuse_ao
+            crack_wet.diffuse_ao(),
+            crack_dry.diffuse_ao()
         );
     }
 
@@ -7131,12 +9879,12 @@ mod tests {
 
         // Burning bark tile itself must emit blackbody crack glow & char diffuse albedo
         let bark_px = aux_burn[44 * 64 + 32];
-        assert!(bark_px.cheb_shadow_irid[3] > 0.5);
+        assert!(bark_px.cheb_shadow_irid()[3] > 0.5);
         assert!(
-            bark_px.emissive_aniso_r[0] > 0.5
-                && bark_px.emissive_aniso_r[0] > bark_px.emissive_aniso_r[2] * 2.0,
+            bark_px.emissive_aniso_r()[0] > 0.5
+                && bark_px.emissive_aniso_r()[0] > bark_px.emissive_aniso_r()[2] * 2.0,
             "Burning bark tile must emit orange-red blackbody glow: {:?}",
-            bark_px.emissive_aniso_r
+            bark_px.emissive_aniso_r()
         );
     }
 
@@ -7219,9 +9967,9 @@ mod tests {
             execute_causal_pipeline_and_readback(&dev, &mut pipe_t, &input_top, 1);
 
         // Valley near center (u~0.5 => x=32, y=36) vs left ridge crest (u~0.02 => x=9, y=36)
-        let valley_grazing = aux_g[36 * 64 + 32].cheb_shadow_irid[1];
-        let crest_grazing = aux_g[36 * 64 + 9].cheb_shadow_irid[1];
-        let valley_top = aux_t[36 * 64 + 32].cheb_shadow_irid[1];
+        let valley_grazing = aux_g[36 * 64 + 32].cheb_shadow_irid()[1];
+        let crest_grazing = aux_g[36 * 64 + 9].cheb_shadow_irid()[1];
+        let valley_top = aux_t[36 * 64 + 32].cheb_shadow_irid()[1];
         assert!(
             valley_top > 0.85 && crest_grazing > 0.85 && valley_grazing < crest_grazing * 0.25,
             "HoloPrism Halley self-shadowing must darken valley under grazing sun: valley_top={valley_top}, crest_grazing={crest_grazing}, valley_grazing={valley_grazing}"
@@ -7431,11 +10179,11 @@ mod tests {
         // Left pixel (x=18, y=36) in compacted sheared rut vs right pixel (x=46, y=36) in loose edge
         let rut_aux = aux[36 * 64 + 18];
         let loose_aux = aux[36 * 64 + 46];
-        assert!(rut_aux.cheb_shadow_irid[3] > 0.5 && loose_aux.cheb_shadow_irid[3] > 0.5);
+        assert!(rut_aux.cheb_shadow_irid()[3] > 0.5 && loose_aux.cheb_shadow_irid()[3] > 0.5);
 
-        let rut_rx = rut_aux.cheb_shadow_irid[2];
-        let rut_ry = rut_aux.emissive_aniso_r[3];
-        let loose_rx = loose_aux.cheb_shadow_irid[2];
+        let rut_rx = rut_aux.cheb_shadow_irid()[2];
+        let rut_ry = rut_aux.emissive_aniso_r()[3];
+        let loose_rx = loose_aux.cheb_shadow_irid()[2];
         assert!(
             rut_rx < loose_rx * 0.65 && (rut_rx - rut_ry).abs() > 0.03,
             "Compacted F-sheared rut must be glossier & anisotropic: rut=({rut_rx}, {rut_ry}) vs loose_rx={loose_rx}"
@@ -7531,7 +10279,7 @@ mod tests {
 
         let px_plain = avg_hdr_box(&hdr_plain, 64, 24, 24, 40, 40);
         let px_irid = avg_hdr_box(&hdr_irid, 64, 24, 24, 40, 40);
-        let any_glint = aux_plain.iter().any(|a| a.aniso_t_glint[3] > 0.05);
+        let any_glint = aux_plain.iter().any(|a| a.aniso_t_glint()[3] > 0.05);
         assert!(
             any_glint,
             "Stochastic micro-facet glints must fire on SilkSatin patch"
@@ -7873,5 +10621,863 @@ mod tests {
             refl_px[0] > base_refl[0] + 0.05 && refl_px[0] > refl_px[2] * 1.4,
             "Glossy floor bounce must reflect glowing red RelightableCausalSplat48: refl={refl_px:?} vs base={base_refl:?}"
         );
+    }
+
+    #[test]
+    fn detect_camera_cut_triggers_on_teleport_or_snap_turn() {
+        let base = PerspectiveCamera3D {
+            position: Vec3::new(0.0, 2.0, 5.0),
+            rotation: bevy_math::Quat::IDENTITY,
+            fov_y_radians: 60.0_f32.to_radians(),
+            aspect_ratio: 16.0 / 9.0,
+            near: 0.1,
+            far: 1000.0,
+        };
+
+        // Small smooth motion should NOT trigger a camera cut.
+        let smooth_move = PerspectiveCamera3D {
+            position: base.position + Vec3::new(0.25, 0.0, -0.1),
+            rotation: bevy_math::Quat::from_rotation_y(5.0_f32.to_radians()),
+            ..base
+        };
+        assert!(!detect_camera_cut(
+            &base,
+            &smooth_move,
+            DEFAULT_CAMERA_CUT_DIST_M,
+            DEFAULT_CAMERA_CUT_COS_ANGLE
+        ));
+
+        // Teleport beyond distance threshold MUST trigger a cut.
+        let teleport = PerspectiveCamera3D {
+            position: base.position + Vec3::new(3.5, 0.0, 0.0),
+            ..base
+        };
+        assert!(detect_camera_cut(
+            &base,
+            &teleport,
+            DEFAULT_CAMERA_CUT_DIST_M,
+            DEFAULT_CAMERA_CUT_COS_ANGLE
+        ));
+
+        // Snap turn beyond angle threshold MUST trigger a cut.
+        let snap_turn = PerspectiveCamera3D {
+            rotation: bevy_math::Quat::from_rotation_y(75.0_f32.to_radians()),
+            ..base
+        };
+        assert!(detect_camera_cut(
+            &base,
+            &snap_turn,
+            DEFAULT_CAMERA_CUT_DIST_M,
+            DEFAULT_CAMERA_CUT_COS_ANGLE
+        ));
+
+        // Non-finite camera position MUST trigger a cut.
+        let nan_cam = PerspectiveCamera3D {
+            position: Vec3::new(f32::NAN, 0.0, 0.0),
+            ..base
+        };
+        assert!(detect_camera_cut(
+            &base,
+            &nan_cam,
+            DEFAULT_CAMERA_CUT_DIST_M,
+            DEFAULT_CAMERA_CUT_COS_ANGLE
+        ));
+    }
+
+    #[test]
+    fn analytic_light_ratio_reweight_scales_dimmer_step_in_zero_frames() {
+        let history = [4.0_f32, 2.5, 1.0];
+
+        // 10x step-dim on dominant light (r = 1.0) must match 0.1x within < 1% relative error.
+        let dimmed = analytic_light_ratio_reweight(history, 10.0, 1.0, 1.0);
+        for (actual, orig) in dimmed.iter().zip(history.iter()) {
+            let expected = orig * 0.1;
+            let rel_err = (actual - expected).abs() / expected;
+            assert!(
+                rel_err < 0.01,
+                "10x step-dim exceeded 1% error: actual={actual} expected={expected} rel_err={rel_err}"
+            );
+        }
+
+        // Untouched lights (dominant_share = 0.0) must remain unchanged.
+        let untouched = analytic_light_ratio_reweight(history, 10.0, 1.0, 0.0);
+        assert_eq!(untouched, history);
+
+        // Partial dominance (r = 0.5) blends untouched and dimmed contributions linearly.
+        let partial = analytic_light_ratio_reweight(history, 10.0, 1.0, 0.5);
+        for (actual, orig) in partial.iter().zip(history.iter()) {
+            let expected = orig * 0.55;
+            let rel_err = (actual - expected).abs() / expected;
+            assert!(
+                rel_err < 0.01,
+                "partial dimmer blend exceeded 1% error: actual={actual} expected={expected} rel_err={rel_err}"
+            );
+        }
+
+        // Hard switch-off (curr = 0.0) clears dominant history in 0 frames.
+        assert_eq!(
+            analytic_light_ratio_reweight(history, 10.0, 0.0, 1.0),
+            [0.0, 0.0, 0.0]
+        );
+
+        // Non-finite and negative inputs must be safely clamped to finite non-negative outputs.
+        let safe = analytic_light_ratio_reweight([f32::NAN, -3.0, f32::INFINITY], 0.0, 5.0, 1.0);
+        for ch in safe {
+            assert!(
+                ch.is_finite() && ch >= 0.0,
+                "expected finite non-negative output, got {ch}"
+            );
+        }
+    }
+
+    #[test]
+    fn live_moonshot_toggles_default_false_and_roundtrip() {
+        let mut pipe = RayPipeline::new();
+        assert!(!pipe.soma_hologram_enabled());
+        assert!(!pipe.turbo_pt_enabled());
+        assert!(!pipe.sasos_fault_ring_enabled());
+
+        pipe.set_soma_hologram_enabled(true);
+        assert!(pipe.soma_hologram_enabled());
+        assert!(!pipe.turbo_pt_enabled());
+        assert!(!pipe.sasos_fault_ring_enabled());
+
+        pipe.set_turbo_pt_enabled(true);
+        assert!(pipe.turbo_pt_enabled());
+
+        pipe.set_sasos_fault_ring_enabled(true);
+        assert!(pipe.sasos_fault_ring_enabled());
+
+        pipe.set_soma_hologram_enabled(false);
+        pipe.set_turbo_pt_enabled(false);
+        pipe.set_sasos_fault_ring_enabled(false);
+        assert!(!pipe.soma_hologram_enabled());
+        assert!(!pipe.turbo_pt_enabled());
+        assert!(!pipe.sasos_fault_ring_enabled());
+        assert!(!pipe.use_fused_denoiser());
+        assert_eq!(pipe.soma_hologram_frames(), 0);
+        assert_eq!(pipe.turbo_pt_frames(), 0);
+        assert_eq!(pipe.sasos_frames_pumped(), 0);
+        assert_eq!(pipe.fused_denoiser_dispatches(), 0);
+        assert_eq!(pipe.handle_table_rebuilds(), 0);
+        assert_eq!(pipe.handle_table_hits(), 0);
+        assert_eq!(pipe.handle_table_live_entries(), 0);
+        assert_eq!(pipe.soma_lobe_hash(), 0);
+        assert_eq!(pipe.soma_queries_dispatched(), 0);
+        assert_eq!(pipe.turbo_pt_bvh_node_count(), 0);
+        assert_eq!(pipe.turbo_pt_tri_count(), 0);
+        assert_eq!(pipe.turbo_pt_light_cdf_len(), 0);
+
+        pipe.set_use_fused_denoiser(true);
+        assert!(pipe.use_fused_denoiser());
+        pipe.set_use_fused_denoiser(false);
+        assert!(!pipe.use_fused_denoiser());
+    }
+
+    #[test]
+    fn cynic_live_wiring_fused_denoiser_and_sasos_ring_execute_in_pipeline() {
+        use crate::occlusion_cull::{BoxOccluder3D, OccluderInstance3D};
+        use crate::unified_pipeline::{UnifiedPipelineConfig, UnifiedRayConfig};
+        use wgpu::util::DeviceExt;
+
+        let dev = WgpuRenderDevice::new_or_fallback();
+        if !dev.is_hardware_accelerated() {
+            return;
+        }
+        let device = dev.device().unwrap();
+        let queue = dev.queue().unwrap();
+
+        let w = 64u32;
+        let h = 64u32;
+        let n_px = (w as usize) * (h as usize);
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 1.8, 3.0), 50.0, 1.0);
+        cam.look_at(Vec3::new(0.0, 0.0, 0.0), Vec3::Y);
+
+        let floor = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(0.0, -0.1, 0.0))
+                * Mat4::from_scale(Vec3::new(4.0, 0.2, 4.0)),
+            [0.85, 0.85, 0.85, 1.0],
+            0.25,
+            0.0,
+        );
+        let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+        input.draw_items = vec![floor];
+        input.lights = vec![ClusteredLight3D::directional(
+            [0.0, -1.0, 0.0],
+            [1.0, 0.98, 0.95],
+            5.0,
+            false,
+        )];
+        let mut cfg = UnifiedPipelineConfig::default();
+        cfg.scene.gi.ambient_energy = 0.05;
+        cfg.rays = UnifiedRayConfig {
+            enable_rt_shadows: true,
+            enable_rt_gi_bounce: true,
+            enable_foreplay_denoiser: true,
+            ..Default::default()
+        };
+        input.config = cfg;
+
+        let surfaces = build_raycast_surfaces_for_items(&cam, w, h, &input.draw_items);
+        let full_surface_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("cynic_fused_surf"),
+            contents: bytemuck::cast_slice(&surfaces),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let full_decal_surf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("cynic_fused_decal"),
+            contents: &vec![0u8; n_px * 64],
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let hdr_bytes = (n_px * 16) as u64;
+        let full_hdr_stor_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cynic_fused_hdr"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let final_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cynic_fused_final_tex"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let final_view = final_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cynic_fused_hdr_rb"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let read_hdr = |device: &wgpu::Device, queue: &wgpu::Queue| -> Vec<f32> {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("cynic_fused_rb_enc"),
+            });
+            enc.copy_buffer_to_buffer(&full_hdr_stor_buf, 0, &rb, 0, hdr_bytes);
+            queue.submit(Some(enc.finish()));
+            let slice = rb.slice(0..hdr_bytes);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().unwrap().unwrap();
+            let hdr_range = slice.get_mapped_range().unwrap();
+            let out: Vec<f32> = bytemuck::cast_slice(&hdr_range).to_vec();
+            drop(hdr_range);
+            rb.unmap();
+            out
+        };
+
+        // 1. Baseline disabled (fused + sasos only) + PersistentBindTable steady-state check.
+        let mut base_pipe = RayPipeline::new();
+        base_pipe.set_use_fused_denoiser(true);
+        base_pipe.set_sasos_fault_ring_enabled(true);
+        base_pipe
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input,
+                &input.camera,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0xC1C0_0001,
+                0xC1C0_0002,
+            )
+            .expect("baseline frame 0");
+        let ht_rebuilds_f0 = base_pipe.handle_table_rebuilds();
+        let bg_created_f0 = base_pipe.metrics().bind_groups_created;
+        assert_eq!(base_pipe.handle_table_live_entries(), 4);
+        assert_eq!(ht_rebuilds_f0, 1, "initial frame must build handle table once");
+
+        base_pipe
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input,
+                &input.camera,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0xC1C0_0001,
+                0xC1C0_0002,
+            )
+            .expect("baseline frame 1");
+        assert_eq!(
+            base_pipe.handle_table_rebuilds(),
+            ht_rebuilds_f0,
+            "steady frame must perform 0 PersistentBindTable rebuilds"
+        );
+        assert!(
+            base_pipe.handle_table_hits() >= 1,
+            "steady frame must record PersistentBindTable cache hits"
+        );
+        assert_eq!(
+            base_pipe.metrics().bind_groups_created,
+            bg_created_f0,
+            "steady frame must create 0 new pool bind groups"
+        );
+        assert_eq!(base_pipe.soma_hologram_frames(), 0);
+        assert_eq!(base_pipe.turbo_pt_frames(), 0);
+        let hdr_base = read_hdr(device, queue);
+
+        // 2. Real Soma-Hologram RT alone (with a .handbook occluder casting hard shadow strip).
+        let mut soma_input = input.clone();
+        soma_input.occluders = vec![OccluderInstance3D {
+            occluder: Occluder3D::Box(BoxOccluder3D {
+                size: Vec3::new(0.8, 0.4, 0.8),
+            }),
+            transform: Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0)),
+            bake_mask: 0xFFFF_FFFF,
+            enabled: true,
+        }];
+        let mut soma_pipe = RayPipeline::new();
+        soma_pipe.set_use_fused_denoiser(true);
+        soma_pipe.set_soma_hologram_enabled(true);
+        for _ in 0..2 {
+            soma_pipe
+                .execute_pre_tonemap(
+                    &dev,
+                    device,
+                    queue,
+                    &soma_input,
+                    &soma_input.camera,
+                    [0.0, 0.0],
+                    &full_surface_buf,
+                    &full_decal_surf_buf,
+                    &full_hdr_stor_buf,
+                    &final_view,
+                    0xC1C0_0001,
+                    0xC1C0_0002,
+                )
+                .expect("soma frame");
+        }
+        assert_eq!(soma_pipe.soma_hologram_frames(), 2);
+        assert_ne!(soma_pipe.soma_lobe_hash(), 0, "Soma 16 KiB lobe must be baked");
+        assert_eq!(soma_pipe.soma_handbook_occluder_count(), 1);
+        assert_ne!(soma_pipe.soma_handbook_hash(), 0);
+        assert_eq!(soma_pipe.soma_queries_dispatched(), (2 * n_px) as u64);
+        let (_soma_surprised, soma_clamped) = soma_pipe
+            .readback_soma_summary(device, queue, w, h)
+            .expect("readback_soma_summary");
+        assert!(
+            soma_clamped > 0,
+            "Soma .handbook occluder above floor must hard-clamp at least 1 pixel, got 0"
+        );
+        let hdr_soma = read_hdr(device, queue);
+        let soma_diff: f32 = hdr_soma
+            .iter()
+            .zip(hdr_base.iter())
+            .map(|(a, b)| (a - b).abs())
+            .sum();
+        assert!(
+            soma_diff > 1.0,
+            "Soma-Hologram RT must measurably modulate HDR output vs disabled baseline, diff={soma_diff}"
+        );
+
+        // 3. Combined live wiring: fused denoiser + SASOS ring + Soma-Hologram RT + PathTracingTurbo.
+        let mut pipe = RayPipeline::new();
+        pipe.set_use_fused_denoiser(true);
+        pipe.set_sasos_fault_ring_enabled(true);
+        pipe.set_soma_hologram_enabled(true);
+        pipe.set_turbo_pt_enabled(true);
+
+        for _ in 0..2 {
+            pipe.execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input,
+                &input.camera,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0xC1C0_0001,
+                0xC1C0_0002,
+            )
+            .expect("execute_pre_tonemap fused + sasos + soma + turbo");
+        }
+
+        assert_eq!(pipe.fused_denoiser_dispatches(), 2);
+        assert_eq!(pipe.sasos_frames_pumped(), 2);
+        assert_eq!(pipe.soma_hologram_frames(), 2);
+        assert_eq!(pipe.turbo_pt_frames(), 2);
+        assert_eq!(pipe.handle_table_rebuilds(), 1);
+        assert!(pipe.handle_table_hits() >= 1);
+        assert!(pipe.turbo_pt_bvh_node_count() > 0);
+        assert!(pipe.turbo_pt_tri_count() > 0);
+        assert_eq!(pipe.turbo_pt_light_cdf_len(), input.lights.len());
+        let pt_stats = pipe
+            .readback_turbo_pt_stats(device, queue)
+            .expect("readback_turbo_pt_stats");
+        assert_eq!(
+            pt_stats.traced_pixels + pt_stats.skipped_pixels,
+            n_px as u32,
+            "TurboPT stats must account for every pixel: {pt_stats:?}"
+        );
+        assert!(
+            pt_stats.total_rays > 0,
+            "TurboPT must actually trace rays on GPU: {pt_stats:?}"
+        );
+
+        let hdr = read_hdr(device, queue);
+        assert_eq!(hdr.len(), n_px * 4);
+        for (i, &v) in hdr.iter().enumerate() {
+            assert!(
+                v.is_finite() && v >= 0.0,
+                "combined pipeline HDR output non-finite or negative at float {i}: {v}"
+            );
+        }
+        let turbo_diff: f32 = hdr
+            .iter()
+            .zip(hdr_base.iter())
+            .map(|(a, b)| (a - b).abs())
+            .sum();
+        assert!(
+            turbo_diff > 1.0,
+            "TurboPT + Soma must measurably differ from disabled baseline, diff={turbo_diff}"
+        );
+        let center = avg_hdr_box(&hdr, w, 28, 28, 36, 36);
+        let center_luma = 0.2126 * center[0] + 0.7152 * center[1] + 0.0722 * center[2];
+        assert!(
+            center_luma > 0.01,
+            "combined pipeline lit floor center luminance should be positive, got {center_luma} ({center:?})"
+        );
+
+        // 4. Standalone PathTracingTurbo (soma=false) traces 100% of pixels with BVH2 + light CDF.
+        let mut turbo_only = RayPipeline::new();
+        turbo_only.set_turbo_pt_enabled(true);
+        turbo_only
+            .execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input,
+                &input.camera,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0xC1C0_0001,
+                0xC1C0_0002,
+            )
+            .expect("turbo only frame 0");
+        let solo_stats = turbo_only
+            .readback_turbo_pt_stats(device, queue)
+            .expect("solo turbo stats");
+        assert_eq!(solo_stats.traced_pixels, n_px as u32);
+        assert_eq!(solo_stats.skipped_pixels, 0);
+        assert!(solo_stats.total_rays >= n_px as u32);
+        let hdr_turbo = read_hdr(device, queue);
+        let solo_diff: f32 = hdr_turbo
+            .iter()
+            .zip(hdr_base.iter())
+            .map(|(a, b)| (a - b).abs())
+            .sum();
+        assert!(
+            solo_diff > 1.0,
+            "Standalone TurboPT must measurably differ from baseline, diff={solo_diff}"
+        );
+        println!(
+            "S2 live proof: ht_rebuilds={} ht_hits={} soma_clamped={} soma_diff={soma_diff:.2} turbo_diff={turbo_diff:.2} solo_diff={solo_diff:.2} pt_stats={pt_stats:?} solo_stats={solo_stats:?}",
+            pipe.handle_table_rebuilds(),
+            pipe.handle_table_hits(),
+            soma_clamped
+        );
+    }
+
+    #[test]
+    fn handle_table_grows_beyond_four_slots_without_panic_or_steady_rebuilds() {
+        use crate::unified_pipeline::{UnifiedPipelineConfig, UnifiedRayConfig};
+        use wgpu::util::DeviceExt;
+
+        let dev = WgpuRenderDevice::new_or_fallback();
+        if !dev.is_hardware_accelerated() {
+            return;
+        }
+        let device = dev.device().unwrap();
+        let queue = dev.queue().unwrap();
+
+        let w = 16u32;
+        let h = 16u32;
+        let n_px = (w as usize) * (h as usize);
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 1.5, 2.5), 50.0, 1.0);
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+        input.draw_items = vec![HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::IDENTITY,
+            [0.8, 0.8, 0.8, 1.0],
+            0.3,
+            0.0,
+        )];
+        input.lights = vec![ClusteredLight3D::directional(
+            [0.0, -1.0, 0.0],
+            [1.0, 1.0, 1.0],
+            3.0,
+            false,
+        )];
+        let mut cfg = UnifiedPipelineConfig::default();
+        cfg.rays = UnifiedRayConfig {
+            enable_rt_shadows: true,
+            ..Default::default()
+        };
+        input.config = cfg;
+
+        let surfaces = build_raycast_surfaces_for_items(&cam, w, h, &input.draw_items);
+        let full_surface_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ht_grow_surf"),
+            contents: bytemuck::cast_slice(&surfaces),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let full_decal_surf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ht_grow_decal"),
+            contents: &vec![0u8; n_px * 64],
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let full_hdr_stor_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ht_grow_hdr"),
+            size: (n_px * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let final_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ht_grow_final"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let final_view = final_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut pipe = RayPipeline::new();
+        // Pre-register 6 extra slots so total live slots after sync is >= 10 (> 4 / > 64 B).
+        for i in 0..6u64 {
+            let h_extra = pipe
+                .handle_table_mut()
+                .register(i * 16, 16, ResourceKind::GeoSlab);
+            assert!(h_extra.is_valid());
+        }
+        assert_eq!(pipe.handle_table().slot_count(), 6);
+
+        pipe.execute_pre_tonemap(
+            &dev,
+            device,
+            queue,
+            &input,
+            &input.camera,
+            [0.0, 0.0],
+            &full_surface_buf,
+            &full_decal_surf_buf,
+            &full_hdr_stor_buf,
+            &final_view,
+            0x0A0B_0001,
+            0x0A0B_0002,
+        )
+        .expect("frame 0 with 10 handle slots must not panic");
+
+        assert!(pipe.handle_table().slot_count() >= 10);
+        assert!(pipe.handle_table_live_entries() >= 10);
+        assert!(pipe.handle_table_bind_group().is_some());
+        let rebuilds_after_grow = pipe.handle_table_rebuilds();
+        let hits_before_steady = pipe.handle_table_hits();
+
+        // Register 2 more slots (12 total) to verify dynamic growth of rh_ht_table mid-run.
+        for i in 0..2u64 {
+            pipe.handle_table_mut()
+                .register((10 + i) * 16, 16, ResourceKind::AuxSlab);
+        }
+        pipe.execute_pre_tonemap(
+            &dev,
+            device,
+            queue,
+            &input,
+            &input.camera,
+            [0.0, 0.0],
+            &full_surface_buf,
+            &full_decal_surf_buf,
+            &full_hdr_stor_buf,
+            &final_view,
+            0x0A0B_0001,
+            0x0A0B_0002,
+        )
+        .expect("frame 1 after dynamic growth to 12 slots must not panic");
+        assert!(pipe.handle_table_rebuilds() > rebuilds_after_grow);
+        let rebuilds_settled = pipe.handle_table_rebuilds();
+
+        // Steady-state frame must perform 0 rebuilds and bump cache hit counter.
+        pipe.execute_pre_tonemap(
+            &dev,
+            device,
+            queue,
+            &input,
+            &input.camera,
+            [0.0, 0.0],
+            &full_surface_buf,
+            &full_decal_surf_buf,
+            &full_hdr_stor_buf,
+            &final_view,
+            0x0A0B_0001,
+            0x0A0B_0002,
+        )
+        .expect("frame 2 steady state");
+        assert_eq!(
+            pipe.handle_table_rebuilds(),
+            rebuilds_settled,
+            "steady-state frame with >= 12 slots must do 0 handle-table rebuilds"
+        );
+        assert!(pipe.handle_table_hits() > hits_before_steady);
+        assert!(pipe.handle_table_bind_group().is_some());
+    }
+
+    #[test]
+    fn soma_jepa_causal_grid_and_obb_occluder_wire_in_pipeline() {
+        use crate::occlusion_cull::{BoxOccluder3D, OccluderInstance3D};
+        use crate::unified_pipeline::{UnifiedPipelineConfig, UnifiedRayConfig};
+        use wgpu::util::DeviceExt;
+
+        let dev = WgpuRenderDevice::new_or_fallback();
+        if !dev.is_hardware_accelerated() {
+            return;
+        }
+        let device = dev.device().unwrap();
+        let queue = dev.queue().unwrap();
+
+        let w = 32u32;
+        let h = 32u32;
+        let n_px = (w as usize) * (h as usize);
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 1.8, 3.0), 50.0, 1.0);
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+        input.draw_items = vec![HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(0.0, -0.1, 0.0))
+                * Mat4::from_scale(Vec3::new(4.0, 0.2, 4.0)),
+            [0.8, 0.8, 0.8, 1.0],
+            0.3,
+            0.0,
+        )];
+        input.lights = vec![ClusteredLight3D::directional(
+            [0.0, -1.0, 0.0],
+            [1.0, 0.95, 0.9],
+            4.0,
+            false,
+        )];
+        // 45-degree rotated box occluder above floor must emit HandbookOccluder::obb.
+        input.occluders = vec![OccluderInstance3D {
+            occluder: Occluder3D::Box(BoxOccluder3D {
+                size: Vec3::new(1.2, 0.3, 0.4),
+            }),
+            transform: Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0))
+                * Mat4::from_rotation_y(std::f32::consts::FRAC_PI_4),
+            bake_mask: 0xFFFF_FFFF,
+            enabled: true,
+        }];
+        let mut cfg = UnifiedPipelineConfig::default();
+        cfg.rays = UnifiedRayConfig {
+            enable_rt_shadows: true,
+            ..Default::default()
+        };
+        input.config = cfg;
+
+        let surfaces = build_raycast_surfaces_for_items(&cam, w, h, &input.draw_items);
+        let full_surface_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sj_surf"),
+            contents: bytemuck::cast_slice(&surfaces),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let full_decal_surf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sj_decal"),
+            contents: &vec![0u8; n_px * 64],
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let full_hdr_stor_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sj_hdr"),
+            size: (n_px * 16) as u64,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let final_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sj_final"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let final_view = final_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut pipe = RayPipeline::new();
+        pipe.set_soma_hologram_enabled(true);
+        pipe.execute_pre_tonemap(
+            &dev,
+            device,
+            queue,
+            &input,
+            &input.camera,
+            [0.0, 0.0],
+            &full_surface_buf,
+            &full_decal_surf_buf,
+            &full_hdr_stor_buf,
+            &final_view,
+            0x5A11_0001,
+            0x5A11_0002,
+        )
+        .expect("soma_jepa_causal frame 0");
+
+        assert_ne!(pipe.soma_multi_res_grid_hash(), 0);
+        let q = pipe.soma_multi_res_query(Vec3::new(0.0, 0.1, 0.0), Vec3::Y, 0);
+        assert!(q.visibility.is_finite() && (0.0..=1.0).contains(&q.visibility));
+        assert!(pipe.soma_last_welford_z().is_finite());
+        assert_eq!(pipe.soma_handbook_occluder_count(), 1);
+        assert_eq!(
+            pipe.soma_handbook.occluders[0].kind(),
+            super::super::soma_hologram_rt::HANDBOOK_KIND_OBB,
+            "45-degree rotated occluder must be stored as HandbookOccluder::obb"
+        );
+        let (_surprised, clamped) = pipe
+            .readback_soma_summary(device, queue, w, h)
+            .expect("soma summary");
+        assert!(clamped > 0, "rotated OBB occluder must hard-clamp pixels");
+    }
+
+    #[test]
+    fn pipeline_vram_1080p_and_4k_budget_proof() {
+        use crate::unified_pipeline::UnifiedRayConfig;
+
+        let all_on = UnifiedRayConfig {
+            enable_rt_shadows: true,
+            enable_restir_di: true,
+            enable_rt_gi_bounce: true,
+            enable_restir_pg: true,
+            enable_haar_nrc: true,
+            enable_foreplay_denoiser: true,
+            enable_foreplay_sr: true,
+            trace_resolution_scale: 1.0,
+            ..Default::default()
+        };
+
+        let r1080 = RayPipeline::estimate_trace_vram_bytes(1920, 1080, &all_on);
+        let r1080_soma = RayPipeline::estimate_trace_vram_bytes_with_modes(
+            1920, 1080, &all_on, true, true, true, false,
+        );
+        let r1440 = RayPipeline::estimate_trace_vram_bytes(2560, 1440, &all_on);
+        let r4k = RayPipeline::estimate_trace_vram_bytes(3840, 2160, &all_on);
+        let mut sr_half = all_on;
+        sr_half.trace_resolution_scale = 0.5;
+        let r4k_sr = RayPipeline::estimate_trace_vram_bytes(3840, 2160, &sr_half);
+
+        println!(
+            "VRAM 1080p (M1-M3 ALL ON): {:.2} MiB -> {:.2} MiB (saved {:.2} MiB / {:.1}%, max_binding={:.2} MiB, fits={})",
+            r1080.baseline_mb(),
+            r1080.total_mb(),
+            (r1080.savings_bytes() as f64) / (1024.0 * 1024.0),
+            r1080.savings_pct(),
+            (r1080.max_single_binding_bytes as f64) / (1024.0 * 1024.0),
+            r1080.fits_128mib_per_binding
+        );
+        println!(
+            "VRAM 1080p (ALL ON + Fused+Soma+Turbo): {:.2} MiB -> {:.2} MiB (saved {:.2} MiB / {:.1}%, max_binding={:.2} MiB)",
+            r1080_soma.baseline_mb(),
+            r1080_soma.total_mb(),
+            (r1080_soma.savings_bytes() as f64) / (1024.0 * 1024.0),
+            r1080_soma.savings_pct(),
+            (r1080_soma.max_single_binding_bytes as f64) / (1024.0 * 1024.0),
+        );
+        println!(
+            "VRAM 1440p (auto-clamped {}x{} scale={:.3}): {:.2} MiB -> {:.2} MiB (saved {:.1}%, max_binding={:.2} MiB, fits={})",
+            r1440.trace_width,
+            r1440.trace_height,
+            r1440.effective_scale,
+            r1440.baseline_mb(),
+            r1440.total_mb(),
+            r1440.savings_pct(),
+            (r1440.max_single_binding_bytes as f64) / (1024.0 * 1024.0),
+            r1440.fits_128mib_per_binding
+        );
+        println!(
+            "VRAM 4K (auto-clamped {}x{} scale={:.3}): {:.2} MiB -> {:.2} MiB (saved {:.1}%, max_binding={:.2} MiB, fits={})",
+            r4k.trace_width,
+            r4k.trace_height,
+            r4k.effective_scale,
+            r4k.baseline_mb(),
+            r4k.total_mb(),
+            r4k.savings_pct(),
+            (r4k.max_single_binding_bytes as f64) / (1024.0 * 1024.0),
+            r4k.fits_128mib_per_binding
+        );
+        println!(
+            "VRAM 4K SR 0.5x ({}x{}): {:.2} MiB -> {:.2} MiB (saved {:.1}%, max_binding={:.2} MiB, fits={})",
+            r4k_sr.trace_width,
+            r4k_sr.trace_height,
+            r4k_sr.baseline_mb(),
+            r4k_sr.total_mb(),
+            r4k_sr.savings_pct(),
+            (r4k_sr.max_single_binding_bytes as f64) / (1024.0 * 1024.0),
+            r4k_sr.fits_128mib_per_binding
+        );
+
+        // Exact struct size invariants
+        assert_eq!(std::mem::size_of::<PackedPrevSurface16>(), 16);
+        assert_eq!(std::mem::size_of::<PackedBounceHit32>(), 32);
+
+        // >= 20% real cut at native 1080p (all M1-M3 features ON)
+        assert!(r1080.savings_pct() >= 20.0, "expected >= 20% cut at 1080p, got {:.2}%", r1080.savings_pct());
+        assert!(r1080_soma.savings_pct() >= 24.0, "expected >= 24% cut at 1080p+Soma, got {:.2}%", r1080_soma.savings_pct());
+
+        // Strict <= 128 MiB per-binding guarantee across 1080p, 1440p, 4K, and 4K SR
+        assert!(r1080.fits_128mib_per_binding && !r1080.auto_clamped_to_128mib);
+        assert!(r1080_soma.fits_128mib_per_binding);
+        assert!(r1440.fits_128mib_per_binding && r1440.auto_clamped_to_128mib && r1440.use_sr);
+        assert!(r4k.fits_128mib_per_binding && r4k.auto_clamped_to_128mib && r4k.use_sr);
+        assert!(r4k_sr.fits_128mib_per_binding && !r4k_sr.auto_clamped_to_128mib && r4k_sr.use_sr);
+
+        // Disabled features stay lazy (~64 B placeholders)
+        let minimal = RayPipeline::estimate_trace_vram_bytes(1920, 1080, &UnifiedRayConfig::default());
+        assert_eq!(minimal.prev_surf_bytes, 64);
+        assert_eq!(minimal.di_reservoirs_bytes, 128);
+        assert_eq!(minimal.denoiser_mem8_bytes, 128);
+        assert_eq!(minimal.scratch_a_bytes, 64);
+        assert_eq!(minimal.scratch_b_bytes, 64);
+        assert_eq!(minimal.trace_mv_bytes, 64);
     }
 }

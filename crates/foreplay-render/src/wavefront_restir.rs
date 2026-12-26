@@ -370,10 +370,12 @@ impl PathReservoir {
         .normalize_or_zero();
         let to_rc = rc_pos - curr_hit_pos;
         let dist_sq = to_rc.length_squared();
-        // Hybrid shift threshold: require minimum reconnection distance and rough diffuse/glossy lobe.
-        if dist_sq < 0.02 || curr_roughness < 0.08 {
+        // Hybrid shift threshold: require minimum reconnection distance and smooth roughness ramp (0.04..0.16).
+        if dist_sq < 0.02 || curr_roughness < 0.04 {
             return false;
         }
+        let rough_t = ((curr_roughness - 0.04) / (0.16 - 0.04)).clamp(0.0, 1.0);
+        let rough_weight = rough_t * rough_t * (3.0 - 2.0 * rough_t);
         let dir_to_rc = to_rc * dist_sq.sqrt().recip();
         let cos_curr = curr_hit_normal.dot(dir_to_rc).max(0.0);
         let cos_rc = rc_normal.dot(-dir_to_rc).max(0.0);
@@ -388,9 +390,43 @@ impl PathReservoir {
             .max(1e-5);
         let p_hat_shifted = luma * cos_curr;
         let clamped_m = other_m.min(max_m);
-        let w = p_hat_shifted * jacobian * other.weight * (clamped_m as f32);
         let old_m = self.m_count();
-        let total_m = old_m.saturating_add(clamped_m).min(0xFFFF);
+        let p_hat_canon = self.suffix_rad_pdf[3];
+        let canon_eff_weight = if self.weight > 0.0 {
+            self.weight
+        } else if old_m > 0 && p_hat_canon > 1e-8 && self.w_sum.is_finite() {
+            (self.w_sum / (old_m as f32)) / p_hat_canon
+        } else {
+            0.0
+        };
+        // Pairwise-MIS-bounded GRIS weighting: balance heuristic + canonical weight ratio cap
+        // so correlated high-weight neighbors cannot trigger M-inflation fireflies.
+        let raw_w = p_hat_shifted * jacobian * other.weight * (clamped_m as f32) * rough_weight;
+        let w = if old_m > 0 && p_hat_canon > 1e-8 && canon_eff_weight > 0.0 {
+            let canon_m_f = old_m.max(1) as f32;
+            let other_m_f = clamped_m as f32;
+            let canon_term = canon_m_f * p_hat_canon;
+            let other_term = other_m_f * p_hat_shifted;
+            let pairwise_mis = other_term / (canon_term + other_term).max(1e-8);
+            let canon_w_cap = p_hat_canon * canon_eff_weight * canon_m_f * 4.0;
+            (raw_w * pairwise_mis).min(canon_w_cap)
+        } else {
+            raw_w
+        };
+        if !w.is_finite() || w < 0.0 {
+            return false;
+        }
+        let total_m = if w > 0.0 {
+            let m_scale = if raw_w > 1e-8 {
+                (w / raw_w).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let m_added = ((clamped_m as f32) * m_scale).round() as u32;
+            old_m.saturating_add(m_added.max(1)).min(0xFFFF)
+        } else {
+            old_m
+        };
         self.w_sum += w;
         self.m_depth_flags = (self.m_depth_flags & !0xFFFF) | total_m;
         if w > 0.0 && rand01 * self.w_sum < w {
@@ -407,6 +443,24 @@ impl PathReservoir {
             return true;
         }
         false
+    }
+
+    /// Revalidate visibility along the reconnection segment `x_1 -> x_2` after geometry changes.
+    ///
+    /// When an occluder or door closes across the reconnection segment (`is_visible == false`),
+    /// zeroes `weight`, `w_sum`, and `target_pdf` (`suffix_rad_pdf[3]`), clears the valid flag bit,
+    /// and resets `m_count = 1` so indirect light leaks clear in **1 frame** without stale `M`
+    /// poisoning future temporal reuse.
+    #[inline]
+    pub fn revalidate_reconnection_visibility(&mut self, is_visible: bool) -> bool {
+        if !is_visible {
+            self.weight = 0.0;
+            self.w_sum = 0.0;
+            self.suffix_rad_pdf[3] = 0.0;
+            let depth_bits = self.m_depth_flags & (0xFF << 16);
+            self.m_depth_flags = depth_bits | 1;
+        }
+        is_visible
     }
 
     pub fn finalize(&mut self) {
@@ -959,6 +1013,10 @@ fn trace_shadow_cwbvh8_omm(
         return false;
     }
     let inv_rd = 1.0 / select(rd, vec3<f32>(1e-6), abs(rd) < vec3<f32>(1e-6));
+    let ray_octant: u32 = select(0u, 1u, rd.x < 0.0)
+        | select(0u, 2u, rd.y < 0.0)
+        | select(0u, 4u, rd.z < 0.0);
+    // 32-entry CWBVH8 traversal stack with explicit overflow guard.
     var stack: array<u32, 32>;
     var sp: u32 = 1u;
     stack[0] = 0u;
@@ -978,7 +1036,9 @@ fn trace_shadow_cwbvh8_omm(
         );
         let imask = (node.e_imask >> 24u) & 0xFFu;
 
-        for (var s: u32 = 0u; s < 8u; s = s + 1u) {
+        // Octant-aware child traversal ordering (push far-to-near for LIFO stack).
+        for (var i: u32 = 0u; i < 8u; i = i + 1u) {
+            let s = (7u - i) ^ ray_octant;
             let meta_b = extract_byte8(node.meta_0, node.meta_1, s);
             if (meta_b == 0u) {
                 continue;
@@ -1184,6 +1244,10 @@ fn main(
 
     if (node_count > 0u && tri_count > 0u) {{
         let inv_rd = 1.0 / select(rd, vec3<f32>(1e-6), abs(rd) < vec3<f32>(1e-6));
+        let ray_octant: u32 = select(0u, 1u, rd.x < 0.0)
+            | select(0u, 2u, rd.y < 0.0)
+            | select(0u, 4u, rd.z < 0.0);
+        // 32-entry CWBVH8 traversal stack with explicit overflow guard.
         var stack: array<u32, 32>;
         var sp: u32 = 1u;
         stack[0] = 0u;
@@ -1203,7 +1267,9 @@ fn main(
             );
             let imask = (node.e_imask >> 24u) & 0xFFu;
 
-            for (var s: u32 = 0u; s < 8u; s = s + 1u) {{
+            // Octant-aware child traversal ordering (push far-to-near for LIFO stack).
+            for (var i: u32 = 0u; i < 8u; i = i + 1u) {{
+                let s = (7u - i) ^ ray_octant;
                 let meta_b = extract_byte8(node.meta_0, node.meta_1, s);
                 if (meta_b == 0u) {{
                     continue;
@@ -1580,6 +1646,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     if (occluded) {{
         res.weight = 0.0;
         res.target_pdf = 0.0;
+        res.m_count_flags = (res.m_count_flags & 0xFFFF0000u) | 1u;
         curr_res[full_px] = res;
     }}
 }}
@@ -1605,8 +1672,9 @@ pub fn wgsl_restir_di_spatial_resolve_source() -> String {
 @group(0) @binding(7) var<storage, read> cwbvh_nodes: array<Cwbvh8NodeGpu>;
 @group(0) @binding(8) var<storage, read> omm_masks: array<vec2<u32>>;
 @group(0) @binding(9) var<storage, read_write> out_rgba: array<u32>;
+@group(0) @binding(10) var hdr_accum: texture_storage_2d<rgba16float, write>;
 
-fn agx_tonemap(x: vec3<f32>) -> vec3<f32> {{
+fn aces_tonemap_srgb(x: vec3<f32>) -> vec3<f32> {{
     let c = max(x, vec3<f32>(0.0));
     let mapped = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
     return pow(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
@@ -1634,7 +1702,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     if (hit.pos_t.w < 0.0) {{
         let t = f32(gy) / f32(max(h, 1u));
         let sky = mix(vec3<f32>(0.05, 0.07, 0.12), vec3<f32>(0.02, 0.025, 0.045), t);
-        let srgb = agx_tonemap(sky);
+        textureStore(hdr_accum, vec2<i32>(i32(gx), i32(gy)), vec4<f32>(sky, 1.0));
+        let srgb = aces_tonemap_srgb(sky);
         let r = u32(clamp(srgb.x * 255.0, 0.0, 255.0));
         let g = u32(clamp(srgb.y * 255.0, 0.0, 255.0));
         let b = u32(clamp(srgb.z * 255.0, 0.0, 255.0));
@@ -1724,7 +1793,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         }}
     }}
 
-    let srgb = agx_tonemap(radiance);
+    textureStore(hdr_accum, vec2<i32>(i32(gx), i32(gy)), vec4<f32>(radiance, 1.0));
+    let srgb = aces_tonemap_srgb(radiance);
     let r = u32(clamp(srgb.x * 255.0, 0.0, 255.0));
     let g = u32(clamp(srgb.y * 255.0, 0.0, 255.0));
     let b = u32(clamp(srgb.z * 255.0, 0.0, 255.0));
@@ -1799,8 +1869,7 @@ struct RestirPgCell {
 @group(0) @binding(4) var<storage, read_write> bounce_rays: array<WavefrontRay>;
 @group(0) @binding(5) var<storage, read_write> morton_keys: array<BounceMortonKey>;
 
-var<workgroup> wg_keys: array<u32, 64>;
-var<workgroup> wg_orig_idx: array<u32, 64>;
+var<workgroup> wg_pairs: array<vec2<u32>, 64>;
 var<workgroup> wg_rays: array<WavefrontRay, 64>;
 
 fn pcg_hash(v: u32) -> u32 {
@@ -1923,28 +1992,22 @@ fn main(
         }
     }
 
-    wg_keys[lid.x] = key;
-    wg_orig_idx[lid.x] = idx;
+    wg_pairs[lid.x] = vec2<u32>(key, lid.x);
     wg_rays[lid.x] = ray;
     workgroupBarrier();
 
-    // Workgroup-local 64-element Bitonic Sort by 30-bit Morton Z-order key
+    // Workgroup-local 64-element Bitonic Sort on compact (morton_key, local_slot) pairs
+    // (8 B per compare-swap); full 48 B WavefrontRay payloads are gathered once after sorting.
     for (var k: u32 = 2u; k <= 64u; k = k * 2u) {
         for (var j: u32 = k / 2u; j > 0u; j = j / 2u) {
             let ixj = lid.x ^ j;
             if (ixj > lid.x) {
                 let asc = ((lid.x & k) == 0u);
-                let a = wg_keys[lid.x];
-                let b = wg_keys[ixj];
-                if ((asc && a > b) || (!asc && a < b)) {
-                    wg_keys[lid.x] = b;
-                    wg_keys[ixj] = a;
-                    let tmp_idx = wg_orig_idx[lid.x];
-                    wg_orig_idx[lid.x] = wg_orig_idx[ixj];
-                    wg_orig_idx[ixj] = tmp_idx;
-                    let tmp_ray = wg_rays[lid.x];
-                    wg_rays[lid.x] = wg_rays[ixj];
-                    wg_rays[ixj] = tmp_ray;
+                let a = wg_pairs[lid.x];
+                let b = wg_pairs[ixj];
+                if ((asc && a.x > b.x) || (!asc && a.x < b.x)) {
+                    wg_pairs[lid.x] = b;
+                    wg_pairs[ixj] = a;
                 }
             }
             workgroupBarrier();
@@ -1952,8 +2015,10 @@ fn main(
     }
 
     if (idx < total) {
-        bounce_rays[idx] = wg_rays[lid.x];
-        morton_keys[idx] = BounceMortonKey(wg_keys[lid.x], wg_orig_idx[lid.x]);
+        let sorted_pair = wg_pairs[lid.x];
+        let sorted_slot = sorted_pair.y;
+        bounce_rays[idx] = wg_rays[sorted_slot];
+        morton_keys[idx] = BounceMortonKey(sorted_pair.x, wg_linear * 64u + sorted_slot);
     }
 }
 "#;
@@ -1990,6 +2055,7 @@ struct BounceMortonKey {{
 @group(0) @binding(6) var<storage, read_write> pg_cells: array<RestirPgCell>;
 @group(0) @binding(7) var<storage, read_write> out_rgba: array<u32>;
 @group(0) @binding(8) var<storage, read> morton_keys: array<BounceMortonKey>;
+@group(0) @binding(9) var hdr_accum: texture_2d<f32>;
 
 fn hash_pg_cell(pos: vec3<f32>, cell_count: u32) -> u32 {{
     let ix = bitcast<u32>(i32(floor(pos.x * 0.5)));
@@ -2083,20 +2149,31 @@ fn main(
         }}
     }}
 
-    // Composite indirect ReSTIR PT radiance into linear/sRGB output
+    // Composite indirect ReSTIR PT radiance cleanly against Stage 4's linear HDR buffer
     let tile_w = tu.tile_rect.z;
     let lx = orig_px % tile_w;
     let ly = orig_px / tile_w;
-    let full_px = (tu.tile_rect.y + ly) * u.dims.x + (tu.tile_rect.x + lx);
+    let gx = tu.tile_rect.x + lx;
+    let gy = tu.tile_rect.y + ly;
+    let full_px = gy * u.dims.x + gx;
     if (full_px < arrayLength(&out_rgba) && pr.weight > 0.0) {{
-        let indirect = clamp((p_hit.albedo_roughness.xyz / 3.14159265) * pr.suffix_rad_pdf.xyz * pr.weight * 0.25, vec3<f32>(0.0), vec3<f32>(1.0));
-        let packed = out_rgba[full_px];
-        let r0 = f32(packed & 0xFFu) / 255.0;
-        let g0 = f32((packed >> 8u) & 0xFFu) / 255.0;
-        let b0 = f32((packed >> 16u) & 0xFFu) / 255.0;
-        let r = u32(clamp((r0 + pow(indirect.x, 1.0 / 2.2)) * 255.0, 0.0, 255.0));
-        let g = u32(clamp((g0 + pow(indirect.y, 1.0 / 2.2)) * 255.0, 0.0, 255.0));
-        let b = u32(clamp((b0 + pow(indirect.z, 1.0 / 2.2)) * 255.0, 0.0, 255.0));
+        // Accumulate indirect radiance directly into linear HDR (no 8-bit curve inversion or clamping),
+        // then apply the exact same ACES filmic + gamma 1/2.2 curve as Stage 4.
+        let indirect = max(
+            (p_hit.albedo_roughness.xyz / 3.14159265) * pr.suffix_rad_pdf.xyz * pr.weight,
+            vec3<f32>(0.0),
+        );
+        let base_hdr = max(
+            textureLoad(hdr_accum, vec2<i32>(i32(gx), i32(gy)), 0).xyz,
+            vec3<f32>(0.0),
+        );
+        let total_hdr = base_hdr + indirect;
+        let mapped_out = (total_hdr * (2.51 * total_hdr + 0.03))
+            / (total_hdr * (2.43 * total_hdr + 0.59) + 0.14);
+        let srgb_out = pow(clamp(mapped_out, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
+        let r = u32(clamp(srgb_out.x * 255.0, 0.0, 255.0));
+        let g = u32(clamp(srgb_out.y * 255.0, 0.0, 255.0));
+        let b = u32(clamp(srgb_out.z * 255.0, 0.0, 255.0));
         out_rgba[full_px] = r | (g << 8u) | (b << 16u) | (255u << 24u);
     }}
 }}
@@ -2151,6 +2228,8 @@ pub struct ResidentWavefrontState {
     surf_ping_buf: wgpu::Buffer,
     surf_pong_buf: wgpu::Buffer,
     out_rgba_buf: wgpu::Buffer,
+    _hdr_accum_tex: wgpu::Texture,
+    _hdr_accum_view: wgpu::TextureView,
     // Pre-built Bind Groups (ping vs pong)
     bg_raygen: wgpu::BindGroup,
     bg_intersect_ping: wgpu::BindGroup,
@@ -2346,6 +2425,21 @@ impl ResidentWavefrontState {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
+        let hdr_accum_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("wf_res_hdr_accum"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let hdr_accum_view = hdr_accum_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
         let make_pipeline = |label: &str, src: &str| {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -2602,6 +2696,10 @@ impl ResidentWavefrontState {
                         binding: 9,
                         resource: out_rgba_buf.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 10,
+                        resource: wgpu::BindingResource::TextureView(&hdr_accum_view),
+                    },
                 ],
             })
         };
@@ -2679,6 +2777,10 @@ impl ResidentWavefrontState {
                     binding: 8,
                     resource: morton_key_buf.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(&hdr_accum_view),
+                },
             ],
         });
 
@@ -2717,6 +2819,8 @@ impl ResidentWavefrontState {
             surf_ping_buf,
             surf_pong_buf,
             out_rgba_buf,
+            _hdr_accum_tex: hdr_accum_tex,
+            _hdr_accum_view: hdr_accum_view,
             bg_raygen,
             bg_intersect_ping,
             bg_intersect_pong,
@@ -3006,6 +3110,7 @@ impl ResidentWavefrontState {
             + self.surf_ping_buf.size()
             + self.surf_pong_buf.size()
             + self.out_rgba_buf.size()
+            + (self.width as u64) * (self.height as u64) * 8
             + staging
     }
 
@@ -3176,6 +3281,7 @@ impl WavefrontRestirEngine {
                     &[width, height, light_count, frame_index],
                     scene_buffers,
                 ),
+                qmd: None,
             })
             .collect();
 
@@ -4221,5 +4327,115 @@ mod tests {
             pdf[best_bin] > pdf[0],
             "ReSTIR PG must concentrate PDF toward accepted bounce paths"
         );
+    }
+
+    #[test]
+    fn gris_pairwise_mis_suppresses_m_inflation_firefly() {
+        let hit_pos = Vec3::new(0.0, 0.0, -2.0);
+        let hit_n = Vec3::Y;
+        let rc_pos = Vec3::new(0.0, 1.5, -2.0);
+        let rc_n = Vec3::NEG_Y;
+
+        // Canonical reservoir with modest, well-converged energy.
+        let mut canon = PathReservoir::empty();
+        canon.update_sample(rc_pos, rc_n, Vec3::new(1.5, 1.4, 1.2), 1.4, 1.0, 2, 7, 0.1);
+        canon.finalize();
+        let base_weight = canon.weight;
+        assert!(base_weight > 0.0);
+
+        // Correlated high-weight neighbor simulating an M-inflation firefly.
+        let mut firefly = PathReservoir::empty();
+        firefly.update_sample(
+            rc_pos,
+            rc_n,
+            Vec3::new(80.0, 75.0, 70.0),
+            75.0,
+            0.05,
+            2,
+            99,
+            0.1,
+        );
+        firefly.weight = 400.0;
+        firefly.m_depth_flags = (firefly.m_depth_flags & !0xFFFF) | 64;
+
+        let mut bounded = canon;
+        let _ = bounded.shift_and_merge(&firefly, hit_pos, hit_n, 0.6, 0.99, 20);
+        bounded.finalize();
+
+        // Naive un-bounded merge would blow up w_sum to > 100_000.
+        assert!(
+            bounded.w_sum < canon.w_sum + base_weight * 1.4 * 5.0,
+            "Pairwise-MIS GRIS must cap firefly contribution: w_sum={} vs canon={}",
+            bounded.w_sum,
+            canon.w_sum
+        );
+        assert!(
+            bounded.weight.is_finite() && bounded.weight < 5.0,
+            "Finalized reservoir weight must remain bounded: {}",
+            bounded.weight
+        );
+
+        // Verify smooth roughness ramp: < 0.04 rejected, 0.10 partially accepted, >= 0.16 full.
+        let mut too_smooth = PathReservoir::empty();
+        assert!(!too_smooth.shift_and_merge(&canon, hit_pos, hit_n, 0.03, 0.0, 20));
+
+        let mut glossy = PathReservoir::empty();
+        let mut rough = PathReservoir::empty();
+        assert!(glossy.shift_and_merge(&canon, hit_pos, hit_n, 0.10, 0.0, 20));
+        assert!(rough.shift_and_merge(&canon, hit_pos, hit_n, 0.40, 0.0, 20));
+        assert!(
+            glossy.w_sum > 0.0 && glossy.w_sum < rough.w_sum,
+            "Smooth roughness ramp (0.04..0.16) must softly attenuate glossy reuse: glossy={} rough={}",
+            glossy.w_sum,
+            rough.w_sum
+        );
+    }
+
+    #[test]
+    fn reconnection_visibility_revalidation_clears_stale_indirect_leak_in_one_frame() {
+        let hit_pos = Vec3::new(0.0, 0.0, -2.0);
+        let hit_n = Vec3::Y;
+        let rc_pos = Vec3::new(0.0, 1.5, -2.0);
+        let rc_n = Vec3::NEG_Y;
+
+        let mut res = PathReservoir::empty();
+        assert!(res.update_sample(
+            rc_pos,
+            rc_n,
+            Vec3::new(4.0, 3.0, 2.0),
+            3.0,
+            0.5,
+            2,
+            1337,
+            0.1,
+        ));
+        // Simulate heavily converged history across 32 frames before a door closes.
+        res.m_depth_flags = (res.m_depth_flags & !0xFFFF) | 32;
+        res.finalize();
+        let prev_weight = res.weight;
+        let prev_w_sum = res.w_sum;
+        let prev_target_pdf = res.suffix_rad_pdf[3];
+        assert!(prev_weight > 0.0 && prev_w_sum > 0.0 && prev_target_pdf > 0.0);
+
+        // Visible reconnection segment keeps the reservoir completely intact.
+        assert!(res.revalidate_reconnection_visibility(true));
+        assert_eq!(res.weight, prev_weight);
+        assert_eq!(res.w_sum, prev_w_sum);
+        assert_eq!(res.suffix_rad_pdf[3], prev_target_pdf);
+        assert_eq!(res.m_count(), 32);
+
+        // Occluder/door closing across the reconnection segment clears it in 1 frame.
+        assert!(!res.revalidate_reconnection_visibility(false));
+        assert_eq!(res.weight, 0.0);
+        assert_eq!(res.w_sum, 0.0);
+        assert_eq!(res.suffix_rad_pdf[3], 0.0);
+        assert_eq!(res.m_count(), 1);
+        assert_eq!(res.bounce_depth(), 2);
+
+        // Finalizing keeps weight zeroed and blocks neighbor reuse of the stale leak.
+        res.finalize();
+        assert_eq!(res.weight, 0.0);
+        let mut neighbor = PathReservoir::empty();
+        assert!(!neighbor.shift_and_merge(&res, hit_pos, hit_n, 0.8, 0.0, 20));
     }
 }

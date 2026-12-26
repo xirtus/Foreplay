@@ -395,6 +395,7 @@ impl<T: SatinDoorbellTransport> OneDrawVisBufPipeline<T> {
                         (pushbuf_gpu_va.saturating_add(0x8_0000), fb_bytes),
                     ],
                 ),
+                qmd: None,
             });
         }
 

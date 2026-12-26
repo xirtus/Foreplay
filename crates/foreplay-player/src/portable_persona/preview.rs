@@ -40,14 +40,14 @@ impl PersonaClipPreview {
                 .map(|path| load_take(path, node))
                 .transpose()?
                 .flatten();
-            stage_instance(node, 0, BTreeMap::new(), &bytes, None, take, None)?
+            stage_instance(node, 0, BTreeMap::new(), &bytes, None, take, None, None)?
         };
         Self::from_instance(node, instance)
     }
 
     /// Preview a transient GLB draft without publishing a character revision.
     pub fn open_glb_bytes(bytes: &[u8], node: &IrNode) -> Result<Self, String> {
-        let instance = stage_instance(node, 0, BTreeMap::new(), bytes, None, None, None)?;
+        let instance = stage_instance(node, 0, BTreeMap::new(), bytes, None, None, None, None)?;
         Self::from_instance(node, instance)
     }
 

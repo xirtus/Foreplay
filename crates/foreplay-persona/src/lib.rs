@@ -102,7 +102,8 @@ pub use dna_v28_skin::{
 };
 pub use ecs_components::{
     PersonaArchetype, PersonaDirtyFlags, PersonaExpressionState, PersonaLodTier,
-    PersonaSpeechAudioBridge, PersonaToolCommand, evaluate_dirty_personas_system,
+    PersonaPhysiologyState, PersonaSpeechAudioBridge, PersonaToolCommand,
+    evaluate_dirty_personas_system, step_persona_physiology_world,
 };
 pub use garment_cloth::{
     CacheProvenance, GarmentBakeCache, GarmentDrapeSolver, ParametricPatternGrader, PatternPanel2D,

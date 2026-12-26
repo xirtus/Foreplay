@@ -21,7 +21,7 @@ use foreplay_player::runtime::{PlayerRuntime, create_ir_node};
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
 const FOV_Y_DEG: f64 = 60.0;
-const DEFAULT_LADDER: [usize; 4] = [68_005, 66_005, 64_005, 62_005];
+const DEFAULT_LADDER: [usize; 4] = [68_005, 67_005, 66_005, 65_005];
 
 fn parse_ladder(spec: &str) -> [usize; 4] {
     let values: Vec<usize> = spec

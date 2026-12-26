@@ -3896,6 +3896,7 @@ pub const FOREPLAY_SR_WGSL: &str = r#"
 struct ForeplaySrUniforms {
     dims: vec4<u32>,
     params: vec4<f32>,
+    reactive_params: vec4<f32>,
 };
 
 struct SrStatsAtomic {
@@ -3911,6 +3912,7 @@ struct SrStatsAtomic {
 @group(0) @binding(3) var<storage, read> in_history_hdr: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read_write> out_taau_hdr: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read_write> out_sr_stats: SrStatsAtomic;
+@group(0) @binding(6) var<storage, read> in_reactive_detail: array<vec2<f32>>;
 
 const SR_PI: f32 = 3.14159265359;
 
@@ -4050,9 +4052,6 @@ fn cs_foreplay_sr_taau(@builtin(global_invocation_id) gid: vec3<u32>) {
     m1 /= 9.0;
     m2 /= 9.0;
     let sigma = sqrt(max(m2 - m1 * m1, vec3<f32>(0.0)));
-    let gamma = u_sr.params.z;
-    let clip_min = max(aabb_min, m1 - gamma * sigma);
-    let clip_max = min(aabb_max, m1 + gamma * sigma);
 
     let out_idx = gid.y * ow + gid.x;
     let history_valid = u_sr.params.w > 0.5;
@@ -4075,6 +4074,22 @@ fn cs_foreplay_sr_taau(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
+    // Optional ForeplayDenoiser (reactive_mask, jitter_band_detail) modulation.
+    var reactive = 0.0;
+    var jitter_detail = 0.0;
+    if (u_sr.reactive_params.x > 0.5) {
+        let rd = in_reactive_detail[mv_ry * rw + mv_rx];
+        reactive = clamp(rd.x, 0.0, 1.0) * clamp(u_sr.reactive_params.y, 0.0, 2.0);
+        jitter_detail = clamp(rd.y, 0.0, 1.0) * clamp(u_sr.reactive_params.z, 0.0, 2.0);
+    }
+
+    // Tighten variance AABB on moving silhouettes/speculars (reactive) to crush ghosting;
+    // gently widen on jitter-band foliage detail to prevent false rejection shimmer.
+    let base_gamma = u_sr.params.z;
+    let gamma_eff = clamp(base_gamma * (1.0 - 0.55 * reactive + 0.25 * jitter_detail), 0.35, 3.0);
+    let clip_min = max(aabb_min, m1 - gamma_eff * sigma);
+    let clip_max = min(aabb_max, m1 + gamma_eff * sigma);
+
     let hist_tm = karis_tonemap(sample_history_bilinear(prev_x, prev_y, ow, oh));
     let hist_ycc = rgb_to_ycocg_wgsl(hist_tm);
     let clipped_ycc = clamp(clip_aabb_ycocg(clip_min, clip_max, m1, hist_ycc), clip_min, clip_max);
@@ -4083,7 +4098,9 @@ fn cs_foreplay_sr_taau(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let clipped_tm = clamp(ycocg_to_rgb_wgsl(clipped_ycc), vec3<f32>(0.0), vec3<f32>(0.999));
-    let alpha = clamp(0.12 + min(length(mv_low) * 0.02, 0.25), 0.08, 0.45);
+    let base_alpha = clamp(0.12 + min(length(mv_low) * 0.02, 0.25), 0.08, 0.45);
+    let reactive_eff = clamp(reactive * (1.0 - 0.3 * jitter_detail), 0.0, 1.0);
+    let alpha = clamp(mix(base_alpha, 0.85, reactive_eff), 0.08, 0.90);
     let accum_tm = mix(clipped_tm, upsampled_tm, alpha);
     out_taau_hdr[out_idx] = vec4<f32>(karis_untonemap(accum_tm), 1.0);
 }
@@ -4160,6 +4177,7 @@ struct ForeplaySrResidentMeta {
 struct SrUniforms {
     dims: [u32; 4],
     params: [f32; 4],
+    reactive_params: [f32; 4],
 }
 
 #[repr(C)]
@@ -4267,6 +4285,7 @@ impl ForeplaySrUpscaler {
                 bgl_storage(3, wgpu::ShaderStages::COMPUTE, true),
                 bgl_storage(4, wgpu::ShaderStages::COMPUTE, false),
                 bgl_storage(5, wgpu::ShaderStages::COMPUTE, false),
+                bgl_storage(6, wgpu::ShaderStages::COMPUTE, true),
             ],
         });
         let taau_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -4408,10 +4427,49 @@ impl ForeplaySrUpscaler {
         motion_vectors_buf: &wgpu::Buffer,
         inputs_tag: u64,
     ) -> Result<ForeplaySrResidentOutput<'_>, RenderHardwareError> {
+        self.upscale_resident_buffers_with_reactive(
+            device,
+            queue,
+            lowres_hdr_buf,
+            motion_vectors_buf,
+            None,
+            inputs_tag,
+        )
+    }
+
+    /// Execute `ForeplaySR` TAAU + RCAS directly from caller-owned GPU-resident buffers,
+    /// optionally binding `reactive_detail_buf` (`array<vec2<f32>>` = `(reactive_mask,
+    /// jitter_band_detail)` produced by `ForeplayDenoiser`) to tighten anti-ghosting AABB
+    /// clamping and boost history blend weight on moving silhouettes and glossy speculars.
+    pub fn upscale_resident_buffers_with_reactive(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        lowres_hdr_buf: &wgpu::Buffer,
+        motion_vectors_buf: &wgpu::Buffer,
+        reactive_detail_buf: Option<&wgpu::Buffer>,
+        inputs_tag: u64,
+    ) -> Result<ForeplaySrResidentOutput<'_>, RenderHardwareError> {
+        if let Some(buf) = reactive_detail_buf {
+            let rw = self.config.render_width;
+            let rh = self.config.render_height;
+            let expected_bytes = (rw as u64) * (rh as u64) * 8;
+            debug_assert!(
+                buf.size() >= expected_bytes,
+                "reactive_detail_buf too small: got {} bytes, expected >= {} bytes ({rw}x{rh} array<vec2<f32>>)",
+                buf.size(),
+                expected_bytes,
+            );
+        }
         self.upscale_resident_impl(
             device,
             queue,
-            Some((lowres_hdr_buf, motion_vectors_buf, inputs_tag)),
+            Some((
+                lowres_hdr_buf,
+                motion_vectors_buf,
+                reactive_detail_buf,
+                inputs_tag,
+            )),
         )
     }
 
@@ -4419,7 +4477,7 @@ impl ForeplaySrUpscaler {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        ext_inputs: Option<(&wgpu::Buffer, &wgpu::Buffer, u64)>,
+        ext_inputs: Option<(&wgpu::Buffer, &wgpu::Buffer, Option<&wgpu::Buffer>, u64)>,
     ) -> Result<ForeplaySrResidentOutput<'_>, RenderHardwareError> {
         self.ensure_gpu_pipelines(device);
 
@@ -4430,6 +4488,7 @@ impl ForeplaySrUpscaler {
         let out_len = (ow as usize) * (oh as usize);
         let out_bytes = (out_len * std::mem::size_of::<[f32; 4]>()) as u64;
         let jitter = self.next_jitter();
+        let has_reactive = ext_inputs.and_then(|(_, _, rd, _)| rd).is_some();
 
         let u_taau = SrUniforms {
             dims: [rw, rh, ow, oh],
@@ -4439,10 +4498,12 @@ impl ForeplaySrUpscaler {
                 self.config.variance_clip_gamma,
                 if self.history.valid { 1.0 } else { 0.0 },
             ],
+            reactive_params: [if has_reactive { 1.0 } else { 0.0 }, 1.0, 1.0, 0.0],
         };
         let u_rcas = SrUniforms {
             dims: [rw, rh, ow, oh],
             params: [self.config.rcas_sharpness, 0.0, 0.0, 0.0],
+            reactive_params: [0.0; 4],
         };
 
         let even = self.history.frame_index % 2 == 0;
@@ -4505,15 +4566,33 @@ impl ForeplaySrUpscaler {
             &SrStats::default(),
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         );
+        self.pool.ensure_storage(
+            device,
+            "sr_reactive_fallback",
+            16,
+            wgpu::BufferUsages::empty(),
+        );
 
         let taau_bgl = self.taau_bgl.as_ref().expect("taau_bgl");
         let rcas_bgl = self.rcas_bgl.as_ref().expect("rcas_bgl");
 
         let taau_gen = match ext_inputs {
-            Some((low_b, mv_b, tag)) => self.pool.generation_hash(
-                &["sr_u_taau", hist_read_key, hist_write_key, "sr_stats"],
+            Some((low_b, mv_b, rd_opt, tag)) => self.pool.generation_hash(
+                &[
+                    "sr_u_taau",
+                    hist_read_key,
+                    hist_write_key,
+                    "sr_stats",
+                    "sr_reactive_fallback",
+                ],
                 &[],
-                &[tag, low_b.size(), mv_b.size()],
+                &[
+                    tag,
+                    low_b.size(),
+                    mv_b.size(),
+                    rd_opt.map_or(0, wgpu::Buffer::size),
+                    u64::from(rd_opt.is_some()),
+                ],
             ),
             None => self.pool.generation_hash(
                 &[
@@ -4523,6 +4602,7 @@ impl ForeplaySrUpscaler {
                     hist_read_key,
                     hist_write_key,
                     "sr_stats",
+                    "sr_reactive_fallback",
                 ],
                 &[],
                 &[],
@@ -4531,11 +4611,18 @@ impl ForeplaySrUpscaler {
         let _ = self
             .pool
             .ensure_bind_group_with(taau_bg_key, taau_gen, |v| {
-                let (low_res, mv_res) = match ext_inputs {
-                    Some((low_b, mv_b, _)) => (low_b.as_entire_binding(), mv_b.as_entire_binding()),
+                let (low_res, mv_res, rd_res) = match ext_inputs {
+                    Some((low_b, mv_b, rd_opt, _)) => (
+                        low_b.as_entire_binding(),
+                        mv_b.as_entire_binding(),
+                        rd_opt
+                            .unwrap_or_else(|| v.buf("sr_reactive_fallback"))
+                            .as_entire_binding(),
+                    ),
                     None => (
                         v.buf("sr_low_hdr").as_entire_binding(),
                         v.buf("sr_mv").as_entire_binding(),
+                        v.buf("sr_reactive_fallback").as_entire_binding(),
                     ),
                 };
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -4565,6 +4652,10 @@ impl ForeplaySrUpscaler {
                         wgpu::BindGroupEntry {
                             binding: 5,
                             resource: v.buf("sr_stats").as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: rd_res,
                         },
                     ],
                 })

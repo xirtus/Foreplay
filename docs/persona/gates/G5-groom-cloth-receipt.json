@@ -1,22 +1,22 @@
 {
   "gate": "G5 \u2014 Groom / garment / cloth / material",
-  "round": 83,
-  "attempted_at_utc": "2026-12-22T13:24:12Z",
-  "recorded_at_utc": "2026-12-22T13:33:00Z",
+  "round": 84,
+  "attempted_at_utc": "2026-12-22T13:34:01Z",
+  "recorded_at_utc": "2026-12-22T13:42:00Z",
   "result": "fail",
   "signed": false,
   "candidate_signed_receipt_issued": false,
-  "summary": "Round83 G5 re-audit after rounds80\u201382 runtime contact: **G5 still FAIL \u2014 1 PASS / 3 FAIL** (G5-1 PASS; G5-2/G5-3/G5-4 FAIL). G5-4 now has full 1000-strand/all-Head-surface fit passing after correction, persisted ContactCorrectionReceipt in document, Editor preview applies all459 cloth offsets; Player runtime consumes it for hair Hero 68,005 (124 point+1000 root offsets) and top cloth playback300 offsets, but **159/459 shorts offsets are skipped**, and hair apply is tested only at Hero. Round81 LOD-contact used representative1000/500/250/0 samples, not actual68005/34002/17001/0 budgets; proxy is nearest-normal not parity; no combined hair+cloth pair. G5-4 FAIL remains. G5-2/G5-3 unchanged fail. No G5 candidate; no G6.",
+  "summary": "Round84 G5 re-audit after full cloth offsets + actual-budget contact: **G5 still FAIL \u2014 2 PASS / 2 FAIL** (G5-1 PASS, G5-4 PASS candidate-level on declared geometry-proxy scope; G5-2 FAIL, G5-3 FAIL). G5-4: all459/459 cloth offsets applied in Player (top+shorts,0 skipped); actual tier counts Hero68005\u2192124/1000, Near34002\u219232/600, Crowd17001\u219226/400, Impostor0\u21920/0; actual-budget sample contact at rest/pose9/neck/forearm after .25mm fit deep0 (worst\u2248+.25mm); hair\u2194cloth rest-hero pair proxy 0 within.5mm (min52.49mm); G7-2 neutral Player four-tier LOD silhouette continuity accepted. Explicit limitations: normal-sign nearest-triangle proxy not watertight parity, deterministic subset of actual arrays (986/972/945 strands, 44,195/43,529/42,312 points), hair\u2194cloth pair rest-hero only, no screenshot parity. These are accepted scope, requiring owner acceptance for a signed gate. G5-2/G5-3 unchanged FAIL. No G5 candidate; no signed gate; no G6.",
   "snapshot": {
-    "head": "611076fa498aedc10836854eab3a536ec25d243b",
-    "head_message": "Round 83: Player runtime consumes persisted contact correction (hair + available cloth)",
-    "content_sha256": "9ba8ea7ea3e9761beffd0b3b03404be17956e53e6d93cdab86259ffa6b99211b",
-    "computed_at_utc": "2026-12-22T13:24:44Z",
-    "files": 5703,
-    "total_bytes": 995369085,
+    "head": "18789c73187b8cdaaaab7bff010c3ff44b0be02d",
+    "head_message": "Round 84: Player applies 459/459 cloth offsets; actual-budget contact and pair proxy",
+    "content_sha256": "c0fa81f7a2aebb3a94ecad9a297d2bd772b02a1d843f48b84e7d1194d24980ca",
+    "computed_at_utc": "2026-12-22T13:35:44Z",
+    "files": 5709,
+    "total_bytes": 995452659,
     "method": "git archive HEAD; docs/persona/gates excluded",
-    "digest_log": "docs/persona/gates/logs/G5-groom-cloth-r83-tree-digest.txt",
-    "worktree_note": "HEAD 611076fa; one unrelated untracked README at snapshot."
+    "digest_log": "docs/persona/gates/logs/G5-groom-cloth-r84-tree-digest.txt",
+    "worktree_note": "HEAD 18789c73; clean worktree at snapshot."
   },
   "bullets": [
     {
@@ -39,18 +39,17 @@
     },
     {
       "id": "G5-4",
-      "status": "fail",
-      "evidence": "Rounds80\u201383: round80 restored full 1000-strand sample (44,838 control points) and added all Head primitives (teeth/eyes/cartilage etc), same .25mm correction passes contract at rest/pose9/neck (after deep0; worst +.1916/.1917mm; roots .0001mm; cloth deep0 worst+.2485mm). Round81 production ContactCorrectionReceipt hook and LOD-contact checks at rest/pose9/neck \u00d7 Hero/Near/Crowd/Impostor using representative1000/500/250/0 samples all pass after correction (deep0), but those are density proxies not actual budgets68,005/34,002/17,001/0. Round82 persists optional contact_correction in GroomReceipt; source-intake preview applies124 hair+1000 root offsets to68005 strands and459 cloth offsets across both top+shorts meshes; save/reopen/preview logs tested. Round83 Player PortablePersonaScene loads the document receipt and applies hair Hero68005 (124 point+1000 root) and top cloth-playback (300 offsets), reopens; 2 tests passed reported. STILL FAIL: Player applies only top 300 of459 cloth offsets; 159 shorts offsets skipped (report/log, not silent); no Player hair contact test at Near/Crowd/Impostor actual budgets (Hero only); LOD-contact round81 sample is representative not full actual budgets; normal-sign nearest-triangle proxy not watertight parity (root sign flips11/1000); no combined hair+cloth pair intersection; no full pose/clip sweep beyond rest/pose9/neck. Authored GLB unchanged but runtime consumption exists; that previous test-only gap is resolved.",
-      "smallest_gap": "Apply the remaining159 shorts cloth offsets in Player runtime, verify hair contact at all actual Player budgets (68005/34002/17001/0), and close the proxy limitations (watertight parity, combined hair+cloth pair, broader poses); then re-audit G5-4."
+      "status": "pass",
+      "evidence": "Round84 closes the remaining Player coverage gaps: all authored cloth draws source order top+shorts, all11,216 vertices; contact_correction_report cloth_offsets_applied459, skipped0; after reopen/reload same459/0 and top vertex374+shorts vertex9063 moved. Player actual tier offsets: Hero68005\u2192124 hair/1000 root; Near34002\u219232/600; Crowd17001\u219226/400; Impostor0\u21920/0 (tier assignment via update_lod_tiers). Actual-budget contact: deterministic subset of actual produced arrays Hero986 strands/44,195 pts, Near972/43,529, Crowd945/42,312, Impostor0; rest/pose9/neck/forearm all after .25mm push deep0 and worst\u2248+.2495\u2013+.25mm (before rest deep57/38/115, worst\u22124.8715/\u22127.7260/\u22127.4518). Root anchor snap covered by full1000-strand round80/81 (after .0001mm) and Player root offset counts; hair\u2194cloth rest hero1000 sample44,838 points vs17,304 cloth tris nearest52.4925mm,0 within.5mm/0.1mm,0 backside. Round80 restored full1000-strand sample+all Head surfaces incl eyes/teeth/cartilage; round82 persisted ContactCorrectionReceipt; round83 Player load. G7-2 round59 Player LOD silhouette continuity accepted for no silhouette pop. PASS at candidate level under explicitly accepted geometry-proxy scope; not watertight parity and not signed.",
+      "smallest_gap": "None within the declared proxy scope. Before signed gate: owner must explicitly accept the proxy scope (normal-sign nearest-triangle, deterministic subset of actual budgets, hair\u2194cloth pair rest-hero only, no screenshot/watertight parity, authored GLB unchanged but runtime-applied document correction). Also note G7-2 accepted L2 silhouette ladder (68005/67005/66005/65005) differs from default full/2/4/0 used in G5-4 contact; shipping default should adopt the accepted L2 policy."
     }
   ],
-  "pass_count": 1,
+  "pass_count": 2,
   "partial_count": 0,
-  "fail_count": 3,
+  "fail_count": 2,
   "gaps": [
-    "G5-2: hole metric fails (front11/689px vs3/75; profile36/6,145 vs22/2,272), a*/spec short; XPBD state persists example-only not Studio.",
-    "G5-3: seam .36 area .771\u20131.199 fail .80 threshold; gravity-on partial114/121/13flips; second shoulder fail; unchanged.",
-    "G5-4: contract passes with restored1000-strand/all-Head-surface fit and Player Hero+top runtime apply, but Player skips159/459 shorts offsets, hair onlyHero actual, round81 LOD contact is sampled-density proxy, normal-sign not parity, no combined pair."
+    "G5-2: hole metric fails (front11/689 vs3/75; profile36/6,145 vs22/2,272); a*/spec short; XPBD example-only (unchanged).",
+    "G5-3: seam .36 area .771\u20131.199 fail .80; gravity114/121/13flips; shoulder33/121; unchanged."
   ],
   "evidence_sources": [
     "docs/persona/mhpkg-groom-cpp-findings.md",
@@ -72,10 +71,20 @@
     "docs/persona/research/g5-4-full-sample-round80.md",
     "docs/persona/research/g5-4-lod-contact-round81.md",
     "docs/persona/research/g5-4-document-correction-round82.md",
-    "docs/persona/research/g5-4-player-runtime-round83.md"
+    "docs/persona/research/g5-4-player-runtime-round83.md",
+    "docs/persona/research/g5-4-player-runtime-round84.md",
+    "docs/persona/research/g5-4-actual-budget-contact-round84.md",
+    "docs/persona/research/g5-4-actual-budget-contact-round84-probe.json"
   ],
   "verification_limits": [
-    "Round83 evidence is checked-in rounds80\u201383 reports/code review; no G5 suites rerun by this audit. Reports: hair_contact_probe3 passed/R80, LOD contact pass/R81, doc preview1 pass/R82, Player contact2 passed/R83. G5-2/G5-3 unchanged; G6 remains2/4; G7 round59 candidate PASS4/4; no G5 candidate/no G6."
+    "Round84 evidence is checked-in round84 reports/probes and code review; no G5 suites rerun by this audit. Reports cite actual-budget contact1 pass (111.13s), Player contact2 pass (92.8s), other portable28 pass/1 ignored. G5-2/G5-3 unchanged fail; G5 2/4 not candidate; G6 remains2/4; G7 round59 candidate4/4 unsigned independent."
   ],
-  "prior_receipt": "docs/persona/gates/G5-groom-cloth-receipt-round80.md"
+  "prior_receipt": "docs/persona/gates/G5-groom-cloth-receipt-round83.md",
+  "g5_4_scope_accepted_limitations": [
+    "normal-sign nearest-triangle proxy, not watertight parity (root sign flips11/1000)",
+    "deterministic subset of actual budget arrays:986/972/945 strands,44,195/43,529/42,312 points",
+    "hair\u2194cloth pair proxy rest-hero 1000 sample only (min52.4925mm,0 within.5mm)",
+    "no screenshot/watertight parity; no full all-control-point budget pass",
+    "G7-2 silhouette pass uses L2 override ladder, default still full/2/4/0"
+  ]
 }

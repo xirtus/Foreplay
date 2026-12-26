@@ -72,8 +72,8 @@ mod causal_pages;
 pub use causal_pages::{
     CausalActorPageRequest, CausalFineGripBound, CausalFootprintPlan, CausalGripCertificate,
     CausalGripDecision, CausalGripQuery, CausalPageError, CausalResponsePageKey,
-    CausalResponseScope, CausalSweptFootprint, build_causal_grip_certificate,
-    plan_causal_grip_footprint,
+    CausalResponseScope, CausalSweptFootprint, DgfCausalPageFault, build_causal_grip_certificate,
+    causal_dgf_fault_page_id, invalidate_dgf_block_page, plan_causal_grip_footprint,
 };
 
 // ============================================================================

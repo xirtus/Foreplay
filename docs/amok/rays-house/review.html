@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AMOK Project Review — Rays House (150% Zero-Gap Sign-Off)</title>
+  <style>
+    :root {
+      --bg: #0a0b0f;
+      --surface: #12141c;
+      --surface-2: #181b26;
+      --border: #262a3a;
+      --text: #eef0f6;
+      --muted: #98a0b8;
+      --gold: #e5b85b;
+      --gold-dim: rgba(229, 184, 91, 0.14);
+      --cyan: #5ce1e6;
+      --cyan-dim: rgba(92, 225, 230, 0.12);
+      --green: #4ade80;
+      --amber: #f59e0b;
+      --radius: 14px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background:
+        radial-gradient(900px 420px at 12% -5%, rgba(229,184,91,0.12), transparent 60%),
+        radial-gradient(760px 400px at 90% 0%, rgba(92,225,230,0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1220px; margin: 0 auto; padding: 36px 24px 80px; }
+    .hero {
+      padding: 40px 36px;
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      background: linear-gradient(145deg, rgba(24,27,38,0.94), rgba(14,16,23,0.98));
+      box-shadow: 0 24px 70px rgba(0,0,0,0.45);
+      margin-bottom: 28px;
+    }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 4px 12px; border-radius: 999px;
+      font: 600 12px/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--gold); background: var(--gold-dim);
+      border: 1px solid rgba(229,184,91,0.35); margin-bottom: 16px;
+    }
+    h1 { margin: 0 0 10px; font-size: clamp(28px, 4.4vw, 46px); letter-spacing: -0.025em; line-height: 1.1; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 17px; max-width: 76ch; }
+    .nav {
+      display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px;
+      padding-top: 20px; border-top: 1px solid var(--border);
+    }
+    .nav a {
+      padding: 6px 12px; border-radius: 8px; font-size: 13px; color: var(--text);
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .nav a:hover { border-color: var(--gold); color: var(--gold); text-decoration: none; }
+    .kpis {
+      display: grid; gap: 14px;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      margin-bottom: 32px;
+    }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }
+    .kpi .label { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .kpi .val { font-size: 28px; font-weight: 700; margin: 10px 0 4px; letter-spacing: -0.02em; }
+    .kpi .val.gold { color: var(--gold); }
+    .kpi .val.cyan { color: var(--cyan); }
+    .kpi .val.green { color: var(--green); }
+    .kpi .note { font-size: 12.5px; color: var(--muted); }
+    section { margin-bottom: 40px; }
+    h2 { display: flex; align-items: center; gap: 10px; font-size: 22px; margin: 0 0 14px; letter-spacing: -0.015em; }
+    h2 .tag {
+      font: 600 11px/1 var(--mono); padding: 4px 8px; border-radius: 6px;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--gold);
+    }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; }
+    .wave {
+      display: grid; grid-template-columns: 170px 1fr 90px; gap: 14px; align-items: center;
+      padding: 12px 0; border-bottom: 1px solid rgba(38,42,58,0.65);
+    }
+    .wave:last-child { border-bottom: none; }
+    .wave-name { font: 600 13px/1.3 var(--mono); color: var(--text); }
+    .wave-track { display: flex; gap: 6px; background: var(--surface-2); border-radius: 8px; padding: 6px; min-height: 36px; align-items: center; flex-wrap: wrap; }
+    .lane {
+      flex: 1; min-width: 110px; padding: 5px 10px; border-radius: 6px; font: 600 11.5px/1.2 var(--mono);
+      background: rgba(92,225,230,0.16); color: var(--cyan);
+      border: 1px solid rgba(92,225,230,0.35); text-align: center;
+    }
+    .lane.spine { background: var(--gold-dim); color: var(--gold); border-color: rgba(229,184,91,0.4); }
+    .wave-meta { font: 500 12px/1 var(--mono); color: var(--muted); text-align: right; }
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .btn {
+      cursor: pointer; font: 600 12px/1 var(--mono); padding: 8px 12px;
+      border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--muted);
+    }
+    .btn.active, .btn:hover { color: var(--gold); border-color: var(--gold); background: var(--gold-dim); }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font: 600 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 2px 6px; border-radius: 5px; }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font: 700 11px/1 var(--mono); text-transform: uppercase; }
+    .badge.pass { background: rgba(74,222,128,0.14); color: var(--green); border: 1px solid rgba(74,222,128,0.35); }
+    .badge.gold { background: var(--gold-dim); color: var(--gold); border: 1px solid rgba(229,184,91,0.4); }
+    .badge.cyan { background: var(--cyan-dim); color: var(--cyan); border: 1px solid rgba(92,225,230,0.35); }
+    .badge.warn { background: rgba(245,158,11,0.14); color: var(--amber); border: 1px solid rgba(245,158,11,0.35); }
+    .grid-2 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+    .grid-3 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+    .highlight { border-left: 3px solid var(--gold); }
+    .highlight.cyan { border-left-color: var(--cyan); }
+    .highlight h3 { margin: 0 0 6px; font-size: 16px; }
+    .highlight p { margin: 0; color: var(--muted); font-size: 13.5px; }
+    .gallery { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+    figure {
+      margin: 0; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); overflow: hidden; cursor: zoom-in;
+      transition: transform 140ms ease, border-color 140ms ease;
+    }
+    figure:hover { transform: translateY(-2px); border-color: var(--gold); }
+    figure img { width: 100%; height: 220px; object-fit: cover; display: block; background: #07080b; }
+    figcaption { padding: 12px 14px; font-size: 13px; color: var(--muted); }
+    figcaption strong { color: var(--text); display: block; margin-bottom: 2px; }
+    .lightbox {
+      position: fixed; inset: 0; background: rgba(5,6,10,0.92);
+      display: none; align-items: center; justify-content: center; flex-direction: column;
+      padding: 24px; z-index: 999; cursor: zoom-out;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 94vw; max-height: 82vh; border-radius: 12px; border: 1px solid var(--border); }
+    .lightbox p { color: var(--muted); margin-top: 12px; font-size: 14px; max-width: 72ch; text-align: center; }
+    footer {
+      border-top: 1px solid var(--border); padding-top: 22px; margin-top: 40px;
+      color: var(--muted); font: 500 12.5px/1.5 var(--mono);
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+    }
+    @media (max-width: 680px) {
+      .hero { padding: 28px 20px; }
+      .wave { grid-template-columns: 1fr; }
+      .wave-meta { text-align: left; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="eyebrow">AMOK Orchestrator &bull; 150% Review &bull; 2026-12-24</div>
+      <h1>Rays House &amp; Kintsugi Moonshot Campaign</h1>
+      <p class="subtitle">
+        Six parallel waves of Kintsugi-gold repairs, Moonshot Stardust inventions (137 researched across 4 Soma risks + 6 RT/PT system cracks),
+        real <code>--release</code> Apple M5 Metal benchmarks, double-gamma AgX Punchy capture repair, and fresh zero-shared-history
+        <code>GAP_AUDITOR</code> sign-off.
+      </p>
+      <nav class="nav">
+        <a href="#waves">Amdahl Waves</a>
+        <a href="#slices">Wave 6 Slices</a>
+        <a href="#perf">1080p Metal Perf</a>
+        <a href="#gaps">Zero-Gap Audit</a>
+        <a href="#beyond">150% Beyond Gaps</a>
+        <a href="#gallery">Visual Proof</a>
+        <a href="#parking">Parking Lot</a>
+      </nav>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi"><div class="label">Release Metal Suite</div><div class="val green">134 / 134</div><div class="note">0 failed, 0 warnings (<code>foreplay-render</code>)</div></div>
+      <div class="kpi"><div class="label">Open P0 / P1 / P2</div><div class="val green">0 / 0 / 0</div><div class="note">Fresh <code>GAP_AUDITOR</code> sign-off</div></div>
+      <div class="kpi"><div class="label">1080p RT+GI+Denoise</div><div class="val cyan">0.37 ms</div><div class="note">Plunge Pool Caustics (<code>WgpuRayQuery</code>)</div></div>
+      <div class="kpi"><div class="label">Debug → Release</div><div class="val gold">36.7&times;</div><div class="note">745.8s → 20.3s full M1–M3 run</div></div>
+      <div class="kpi"><div class="label">Moonshots Logged</div><div class="val">137</div><div class="note">55 Soma + 82 Kintsugi inventions</div></div>
+    </section>
+
+    <section id="waves">
+      <h2><span class="tag">AMDAHL</span> Execution Waves &amp; Critical Path</h2>
+      <div class="card">
+        <div class="wave">
+          <div class="wave-name">Research &bull; Blitz</div>
+          <div class="wave-track">
+            <div class="lane spine">4x Soma Risk Scouts (55)</div>
+            <div class="lane">6x Kintsugi Crack Scouts (82)</div>
+          </div>
+          <div class="wave-meta">N = 10</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Waves 1–2 &bull; Gold</div>
+          <div class="wave-track">
+            <div class="lane">CWBVH8 / TLAS</div>
+            <div class="lane">Soma / Turbo PT</div>
+            <div class="lane">Denoiser / NRC</div>
+            <div class="lane">SASOS / Relief</div>
+            <div class="lane">ReSTIR / Pipeline</div>
+          </div>
+          <div class="wave-meta">92 → 88 OK</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Waves 3–4 &bull; Audit</div>
+          <div class="wave-track">
+            <div class="lane spine">Fresh Gap Auditor</div>
+            <div class="lane">5x Closure Agents</div>
+            <div class="lane spine">126/126 · 0 Warn</div>
+          </div>
+          <div class="wave-meta">N = 5</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 5 &bull; Release</div>
+          <div class="wave-track">
+            <div class="lane">Turbo BVH2 + CDF</div>
+            <div class="lane">Reactive SR</div>
+            <div class="lane">TlasBvh2</div>
+            <div class="lane">Fused Denoiser</div>
+            <div class="lane spine">Gate 2 Benches</div>
+          </div>
+          <div class="wave-meta">133/133 OK</div>
+        </div>
+        <div class="wave">
+          <div class="wave-name">Wave 6 &bull; AMOK</div>
+          <div class="wave-track">
+            <div class="lane">S1: TLAS Cap</div>
+            <div class="lane">S2: CDF + Firefly</div>
+            <div class="lane">S3: SR Assert</div>
+            <div class="lane spine">S4: AgX Single-Gamma</div>
+          </div>
+          <div class="wave-meta">SIGN-OFF</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="slices">
+      <h2><span class="tag">MATRIX</span> Wave 6 Slices &amp; Verifiers</h2>
+      <div class="filters">
+        <button class="btn active" data-filter="all">All</button>
+        <button class="btn" data-filter="pass">Verified</button>
+        <button class="btn" data-filter="gold">Visual Fix</button>
+      </div>
+      <div class="card" style="overflow-x:auto">
+        <table id="slice-table">
+          <thead><tr><th>ID</th><th>Slice</th><th>Owned Paths</th><th>Verifier</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr data-status="pass">
+              <td><code>S1</code></td><td><strong>Depth-Capped <code>TlasBvh2</code> Builder</strong><br /><span style="color:var(--muted)">Remaining-budget median split enforces <code>max_depth &le; 60</code> (<code>sp &le; 62 &lt; 64</code>) for all <code>N &le; 2<sup>60</sup></code>.</span></td>
+              <td><code>rays_house/backend.rs</code></td><td><code>tlas_bvh2_degenerate_128_chain_never_overflows_stack</code></td><td><span class="badge pass">PASS</span></td>
+            </tr>
+            <tr data-status="pass">
+              <td><code>S2</code></td><td><strong><code>light_cdf</code> Zero-Power Fix &amp; Single GPU Firefly Roll-Off</strong><br /><span style="color:var(--muted)"><code>&lt;=</code> advances past leading zero-power lights; skips redundant CPU firefly guard after GPU readback.</span></td>
+              <td><code>rays_house/pathtracing_turbo.rs</code></td><td><code>turbo_bvh2_matches_bruteforce...</code> &amp; <code>gpu_pathtracing_turbo...</code></td><td><span class="badge pass">PASS</span></td>
+            </tr>
+            <tr data-status="pass">
+              <td><code>S3</code></td><td><strong>Reactive SR Buffer Bounds Guard</strong><br /><span style="color:var(--muted)">Added <code>debug_assert!</code> verifying <code>buf.size() &ge; rw * rh * 8</code> for <code>array&lt;vec2&lt;f32&gt;&gt;</code>.</span></td>
+              <td><code>gpu_visbuf_3dgs_sr.rs</code></td><td><code>cargo test --release</code> + fresh <code>GAP_AUDITOR</code></td><td><span class="badge pass">PASS</span></td>
+            </tr>
+            <tr data-status="gold">
+              <td><code>S4</code></td><td><strong>Single-Gamma AgX Punchy Display PNG Fix</strong><br /><span style="color:var(--muted)">Eliminated double gamma lifting mid-gray <code>0.18</code> to <code>0.733/0.830</code> → true <code>0.515</code>.</span></td>
+              <td><code>fernbank_island/rt_proving_ground.rs</code></td><td><code>fernbank_island --rt-verify --rt-capture</code> (<code>M1/M2/M3=true</code>)</td><td><span class="badge gold">FIXED</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="perf">
+      <h2><span class="tag">METAL</span> 1920&times;1080 <code>--release</code> Frame Times (Apple M5 <code>WgpuRayQuery</code>)</h2>
+      <div class="card">
+        <svg viewBox="0 0 820 260" width="100%" role="img" aria-label="1080p M3 station GPU times in milliseconds">
+          <rect width="820" height="260" fill="#12141c" rx="10" />
+          <g font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#98a0b8">
+            <text x="16" y="26" fill="#eef0f6" font-weight="700">M3 Station GPU Pass Times (ms, lower is better) — Shadow (gold) + GI (cyan) + Denoise (green)</text>
+            <text x="16" y="62">S0 dark_ops_interior</text>
+            <rect x="230" y="49" width="46" height="18" fill="#e5b85b" rx="3" />
+            <rect x="278" y="49" width="24" height="18" fill="#5ce1e6" rx="3" />
+            <rect x="304" y="49" width="202" height="18" fill="#4ade80" rx="3" />
+            <text x="514" y="62" fill="#eef0f6">1.82 ms (0.31 + 0.16 + 1.35)</text>
+
+            <text x="16" y="96">S1 cave_bunker_threshold</text>
+            <rect x="230" y="83" width="34" height="18" fill="#e5b85b" rx="3" />
+            <rect x="266" y="83" width="28" height="18" fill="#5ce1e6" rx="3" />
+            <rect x="296" y="83" width="63" height="18" fill="#4ade80" rx="3" />
+            <text x="367" y="96" fill="#eef0f6">0.84 ms (0.23 + 0.19 + 0.42)</text>
+
+            <text x="16" y="130">S2 sunlit_exterior_foliage</text>
+            <rect x="230" y="117" width="462" height="18" fill="#e5b85b" rx="3" />
+            <rect x="694" y="117" width="31" height="18" fill="#5ce1e6" rx="3" />
+            <rect x="727" y="117" width="30" height="18" fill="#4ade80" rx="3" />
+            <text x="763" y="130" fill="#eef0f6">3.49 ms</text>
+
+            <text x="16" y="164">S3 plunge_pool_caustics</text>
+            <rect x="230" y="151" width="19" height="18" fill="#e5b85b" rx="3" />
+            <rect x="251" y="151" width="16" height="18" fill="#5ce1e6" rx="3" />
+            <rect x="269" y="151" width="19" height="18" fill="#4ade80" rx="3" />
+            <text x="296" y="164" fill="#4ade80" font-weight="700">0.37 ms (0.13 + 0.11 + 0.13)</text>
+
+            <text x="16" y="198">S4 streaming_boundary_cove</text>
+            <rect x="230" y="185" width="25" height="18" fill="#e5b85b" rx="3" />
+            <rect x="257" y="185" width="28" height="18" fill="#5ce1e6" rx="3" />
+            <rect x="287" y="185" width="49" height="18" fill="#4ade80" rx="3" />
+            <text x="344" y="198" fill="#eef0f6">0.69 ms (0.17 + 0.19 + 0.33)</text>
+
+            <text x="16" y="232">S5 harbor_golden_hour</text>
+            <rect x="230" y="219" width="51" height="18" fill="#e5b85b" rx="3" />
+            <rect x="283" y="219" width="34" height="18" fill="#5ce1e6" rx="3" />
+            <rect x="319" y="219" width="45" height="18" fill="#4ade80" rx="3" />
+            <text x="372" y="232" fill="#eef0f6">0.87 ms (0.34 + 0.23 + 0.30)</text>
+          </g>
+        </svg>
+      </div>
+    </section>
+
+    <section id="gaps">
+      <h2><span class="tag">AUDIT</span> Zero-Gap Ledger (All Closed)</h2>
+      <div class="card" style="overflow-x:auto">
+        <table>
+          <thead><tr><th>ID</th><th>Severity</th><th>Gap Found</th><th>Fix Applied</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr><td><code>G1</code></td><td><span class="badge gold">P2</span></td><td><code>backend.rs:344</code> unbounded <code>TlasBvh2</code> recursion</td><td><code>MAX_TLAS_BVH2_DEPTH=60</code> + remaining-budget median split</td><td><span class="badge pass">CLOSED</span></td></tr>
+            <tr><td><code>G2</code></td><td><span class="badge gold">P2</span></td><td><code>pathtracing_turbo.rs:1760</code> zero-power light-0 NEE skip</td><td>Changed binary search <code>&lt;</code> → <code>&lt;=</code></td><td><span class="badge pass">CLOSED</span></td></tr>
+            <tr><td><code>G3</code></td><td><span class="badge gold">P2</span></td><td><code>pathtracing_turbo.rs:2443</code> double firefly guard</td><td>Removed CPU re-guard after GPU soft roll-off</td><td><span class="badge pass">CLOSED</span></td></tr>
+            <tr><td><code>G4</code></td><td><span class="badge gold">P2</span></td><td><code>gpu_visbuf_3dgs_sr.rs:4496</code> unchecked reactive buffer size</td><td>Added <code>debug_assert!(buf.size() &gt;= rw*rh*8)</code></td><td><span class="badge pass">CLOSED</span></td></tr>
+            <tr><td><code>G5</code></td><td><span class="badge gold">P2</span></td><td><code>rt_proving_ground.rs</code> double gamma washing out PNGs</td><td>Single-gamma AgX Punchy display encoder</td><td><span class="badge pass">CLOSED</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="beyond">
+      <h2><span class="tag">150%</span> Beyond Gaps — Gate 2 Measured Wins</h2>
+      <div class="grid-2">
+        <div class="card highlight">
+          <h3><code>Soma-Hologram RT</code> Packed <code>f16x2</code> (<code>16 KiB</code>)</h3>
+          <p>Doubles slot capacity from <code>4,096</code> to <code>8,192</code> inside exact <code>16 KiB</code> <code>var&lt;workgroup&gt;</code> SRAM.
+            <strong>Measured (<code>N=640</code>):</strong> <code>14.47 Mqueries/s</code>, <code>rmse=0.24035</code> (<strong>2.33&times; lower error</strong> vs <code>0.56060</code>), <code>p50=42.46 &micro;s</code> (<strong>1.74&times; faster</strong>).</p>
+        </div>
+        <div class="card highlight cyan">
+          <h3><code>SasosWorldSlab</code> <code>O(1)</code> Streaming Ring</h3>
+          <p>BAR1 freelist reuse + 3 FIFO priority buckets + Clock eviction + <code>FaultDedupBitmap</code>.
+            <strong>Measured (100 frames):</strong> <code>p50=6.21 &micro;s</code> / <code>p99=46.83 &micro;s/frame</code> (<strong>42&times; under 2 ms budget</strong>), <code>11,200</code> coalesced, <code>0</code> dropped.</p>
+        </div>
+        <div class="card highlight cyan">
+          <h3><code>LightTree</code> BRDF-Cone &amp; Dual-Timescale Vis</h3>
+          <p>Online EMA visibility tracking with 1-frame neutral prior reset on doorway events.
+            <strong>Measured:</strong> <code>90.57 Mnodes/s</code>, <code>export_gpu_entries(512)</code> in <code>0.54 &micro;s</code> p50, <strong>2.73&times; fewer wasted occluded rays</strong>.</p>
+        </div>
+        <div class="card highlight">
+          <h3><code>M2d</code> Windblown Foliage Stability</h3>
+          <p><code>INSTANCE_FLAG_LEANS</code> immunity + soft-knee <code>FastFrames</code> + <code>source_manifold</code> flag.
+            <strong>Measured (<code>1080p</code>):</strong> <code>peak_delta=0.001</code> (down from <code>0.027</code> — <strong>27&times; cleaner</strong>!), <code>0</code> frames settle.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="gallery">
+      <h2><span class="tag">PROOF</span> Real 1920&times;1080 Apple M5 Metal Captures (Single-Gamma AgX Punchy)</h2>
+      <div class="gallery">
+        <figure data-caption="Station 2 — Sunlit Exterior Foliage (1920x1080, WgpuRayQuery): shadow=3.08ms, gi=0.21ms, denoise=0.20ms, 8 trees, 6,838 leaves, 216 splats, 248 water verts.">
+          <img src="./assets/captures/m3/station_02_sunlit_exterior_foliage.png" alt="Station 2 Sunlit Exterior Foliage" />
+          <figcaption><strong>Station 2 — Sunlit Exterior Foliage</strong>3.49 ms RT+GI+Denoise &bull; Single-gamma AgX Punchy</figcaption>
+        </figure>
+        <figure data-caption="Station 3 — Plunge Pool Caustics (1920x1080, WgpuRayQuery): shadow=0.13ms, gi=0.11ms, denoise=0.13ms (0.37ms total!), 6 trees, 7,400 leaves, 216 splats, 589 water verts.">
+          <img src="./assets/captures/m3/station_03_plunge_pool_caustics.png" alt="Station 3 Plunge Pool Caustics" />
+          <figcaption><strong>Station 3 — Plunge Pool Caustics</strong>0.37 ms RT+GI+Denoise &bull; Live Neptune waterfalls</figcaption>
+        </figure>
+        <figure data-caption="Station 5 — Harbor Golden Hour (1920x1080, WgpuRayQuery): shadow=0.34ms, gi=0.23ms, denoise=0.30ms (0.87ms total!), 5 trees, 3,130 leaves, 96 splats, 914 water verts.">
+          <img src="./assets/captures/m3/station_05_harbor_golden_hour.png" alt="Station 5 Harbor Golden Hour" />
+          <figcaption><strong>Station 5 — Harbor Golden Hour</strong>0.87 ms RT+GI+Denoise &bull; Warm AgX tone curve</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="parking">
+      <h2><span class="tag">HONEST</span> Parking Lot &amp; Next Frontier</h2>
+      <div class="card">
+        <ul style="margin:0;padding-left:18px;color:var(--muted)">
+          <li><strong>Multi-OS Hardware Runs:</strong> macOS Apple M5 Metal is <strong>Measured</strong>; Windows D3D12, Linux Vulkan, and bare-metal SexOS <code>sex-satin</code> remain <strong>Projected</strong> until run on real hardware.</li>
+          <li><strong>Next 3&times;–12&times; Frontier:</strong> Persistent Bindless BDA / Metal Argument Buffers, GPU H-PLOC / PLOC++ CWBVH8 builder, and GPU Specular Manifold Sampling (SMS) caustics.</li>
+          <li><strong>Fernbank Geometry Polish:</strong> Higher-subdivision waterfall ribbons and smoother plunge-pool shoreline geometry.</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer>
+      <span>Generated by <strong>AMOK Orchestrator</strong> &bull; Offline self-contained HTML</span>
+      <span>Run: <code>docs/amok/rays-house/review.html</code></span>
+    </footer>
+  </div>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true">
+    <img id="lb-img" alt="" />
+    <p id="lb-cap"></p>
+  </div>
+
+  <script>
+    const buttons = document.querySelectorAll('.btn[data-filter]');
+    const rows = document.querySelectorAll('#slice-table tbody tr');
+    buttons.forEach(btn => btn.addEventListener('click', () => {
+      buttons.forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const f = btn.dataset.filter;
+      rows.forEach(r => { r.style.display = (f === 'all' || r.dataset.status === f) ? '' : 'none'; });
+    }));
+    const lb = document.getElementById('lightbox');
+    const lbImg = document.getElementById('lb-img');
+    const lbCap = document.getElementById('lb-cap');
+    document.querySelectorAll('.gallery figure').forEach(fig => {
+      fig.addEventListener('click', () => {
+        const img = fig.querySelector('img');
+        lbImg.src = img.src;
+        lbImg.alt = img.alt;
+        lbCap.textContent = fig.dataset.caption || img.alt;
+        lb.classList.add('open');
+      });
+    });
+    lb.addEventListener('click', () => lb.classList.remove('open'));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') lb.classList.remove('open'); });
+  </script>
+</body>
+</html>

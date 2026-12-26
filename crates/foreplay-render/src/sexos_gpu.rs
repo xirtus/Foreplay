@@ -2009,14 +2009,44 @@ impl TlasBlasCache {
 // 3. SexOS Native Zero-Syscall Satin GPFIFO Frame Batcher (`crates/sex-satin`)
 // ============================================================================
 
-/// USERD control offsets matching `sex_satin::ring` (`Nvc56fControl`).
+/// RM classes for compute on GA10x matching `sex_satin::push`.
+pub const AMPERE_CHANNEL_GPFIFO_A: u32 = 0xc56f;
+pub const AMPERE_COMPUTE_B: u32 = 0xc7c0;
+pub const AMPERE_DMA_COPY_B: u32 = 0xc7b5;
+pub const VOLTA_USERMODE_A: u32 = 0xc361;
+
+/// USERD control offsets matching `sex_satin::ring` (`Nvc56fControl`, `clc56f.h`).
 pub const USERD_GP_GET: usize = 0x88;
 pub const USERD_GP_PUT: usize = 0x8c;
-/// `VOLTA_USERMODE_A.NOTIFY_CHANNEL_PENDING` MMIO doorbell offset.
+/// `VOLTA_USERMODE_A.NOTIFY_CHANNEL_PENDING` MMIO doorbell offset (`clc361.h`).
 pub const VOLTA_USERMODE_DOORBELL: u32 = 0x90;
-/// Compute subchannel index matching `sex_satin::push::SUBC_COMPUTE`.
+/// Compute & copy subchannel indices matching `sex_satin::push`.
 pub const SUBC_COMPUTE: u32 = 1;
+pub const SUBC_COPY: u32 = 4;
 
+/// NVK/SexOS shared- and local-memory generic VA windows matching `sex_satin::push`.
+pub const SATIN_SHARED_WINDOW: u64 = 0xfe00_0000;
+pub const SATIN_LOCAL_WINDOW: u64 = 0xff00_0000;
+
+/// Exact `sex_bobbin::abi` / `sex_satin::root` constant-buffer 0 offsets.
+pub const SATIN_ROOT_NUM_GROUPS_OFFSET: usize = 0x000;
+pub const SATIN_ROOT_PUSH_OFFSET: usize = 0x010;
+pub const SATIN_ROOT_PUSH_MAX_BYTES: usize = 128;
+pub const SATIN_ROOT_BUFFERS_OFFSET: usize = 0x100;
+pub const SATIN_ROOT_MAX_BINDINGS: usize = 32;
+pub const SATIN_ROOT_BUFFER_SIZES_OFFSET: usize = 0x200;
+pub const SATIN_ROOT_SIZE_BYTES: usize = 0x280;
+pub const SATIN_ROOT_WORDS: usize = SATIN_ROOT_SIZE_BYTES / 4;
+
+/// Exact `sex_satin::qmd` constants for QMD v03_00 (`clc7c0qmd.h`, 256 bytes).
+pub const SATIN_QMD_BYTES: usize = 256;
+pub const SATIN_QMD_WORDS: usize = SATIN_QMD_BYTES / 4;
+pub const SATIN_QMD_MAX_SHARED_BYTES: u32 = 99 * 1024;
+
+/// `clc7c0.h` method offsets retained for reference parity:
+/// `SET_OBJECT = 0x0000`, `LINE_COUNT = 0x0184`, `OFFSET_OUT_UPPER = 0x0188`,
+/// `OFFSET_OUT = 0x018c`, `SET_SHADER_SHARED_MEMORY_WINDOW_A = 0x02a0`,
+/// `SET_SHADER_LOCAL_MEMORY_WINDOW_A = 0x07b0`.
 mod nv_method {
     pub const LINE_LENGTH_IN: u32 = 0x0180;
     pub const LAUNCH_DMA: u32 = 0x01b0;
@@ -2032,6 +2062,272 @@ mod nv_method {
     pub const INVALIDATE_NO_WFI_ALL: u32 = 0x1011;
     pub const LAUNCH_DMA_PITCH_ONE_WORD: u32 = 0x1 | (1 << 12);
     pub const REPORT_SEMAPHORE_D_ONE_WORD: u32 = 1 << 28;
+}
+
+/// Bitfield descriptor `(name, hi_bit, lo_bit)` matching `sex_satin::qmd::Field`.
+pub type SatinQmdField = (&'static str, u32, u32);
+
+/// Bit-exact QMD v03_00 (`clc7c0qmd.h`) field definitions mirroring `sex_satin::qmd`.
+pub mod satin_qmd_fields {
+    use super::SatinQmdField;
+    pub const QMD_GROUP_ID: SatinQmdField = ("QMD_GROUP_ID", 133, 128);
+    pub const SM_GLOBAL_CACHING_ENABLE: SatinQmdField = ("SM_GLOBAL_CACHING_ENABLE", 134, 134);
+    pub const INVALIDATE_TEXTURE_HEADER_CACHE: SatinQmdField =
+        ("INVALIDATE_TEXTURE_HEADER_CACHE", 186, 186);
+    pub const INVALIDATE_TEXTURE_SAMPLER_CACHE: SatinQmdField =
+        ("INVALIDATE_TEXTURE_SAMPLER_CACHE", 187, 187);
+    pub const INVALIDATE_TEXTURE_DATA_CACHE: SatinQmdField =
+        ("INVALIDATE_TEXTURE_DATA_CACHE", 188, 188);
+    pub const INVALIDATE_SHADER_DATA_CACHE: SatinQmdField =
+        ("INVALIDATE_SHADER_DATA_CACHE", 189, 189);
+    pub const INVALIDATE_INSTRUCTION_CACHE: SatinQmdField =
+        ("INVALIDATE_INSTRUCTION_CACHE", 190, 190);
+    pub const INVALIDATE_SHADER_CONSTANT_CACHE: SatinQmdField =
+        ("INVALIDATE_SHADER_CONSTANT_CACHE", 191, 191);
+    pub const API_VISIBLE_CALL_LIMIT: SatinQmdField = ("API_VISIBLE_CALL_LIMIT", 378, 378);
+    pub const SAMPLER_INDEX: SatinQmdField = ("SAMPLER_INDEX", 382, 382);
+    pub const CTA_RASTER_WIDTH: SatinQmdField = ("CTA_RASTER_WIDTH", 415, 384);
+    pub const CTA_RASTER_HEIGHT: SatinQmdField = ("CTA_RASTER_HEIGHT", 431, 416);
+    pub const CTA_RASTER_DEPTH: SatinQmdField = ("CTA_RASTER_DEPTH", 463, 448);
+    pub const SHARED_MEMORY_SIZE: SatinQmdField = ("SHARED_MEMORY_SIZE", 561, 544);
+    pub const MIN_SM_CONFIG_SHARED_MEM_SIZE: SatinQmdField =
+        ("MIN_SM_CONFIG_SHARED_MEM_SIZE", 567, 562);
+    pub const MAX_SM_CONFIG_SHARED_MEM_SIZE: SatinQmdField =
+        ("MAX_SM_CONFIG_SHARED_MEM_SIZE", 574, 569);
+    pub const QMD_VERSION: SatinQmdField = ("QMD_VERSION", 579, 576);
+    pub const QMD_MAJOR_VERSION: SatinQmdField = ("QMD_MAJOR_VERSION", 583, 580);
+    pub const CTA_THREAD_DIMENSION0: SatinQmdField = ("CTA_THREAD_DIMENSION0", 607, 592);
+    pub const CTA_THREAD_DIMENSION1: SatinQmdField = ("CTA_THREAD_DIMENSION1", 623, 608);
+    pub const CTA_THREAD_DIMENSION2: SatinQmdField = ("CTA_THREAD_DIMENSION2", 639, 624);
+    pub const REGISTER_COUNT_V: SatinQmdField = ("REGISTER_COUNT_V", 656, 648);
+    pub const TARGET_SM_CONFIG_SHARED_MEM_SIZE: SatinQmdField =
+        ("TARGET_SM_CONFIG_SHARED_MEM_SIZE", 662, 657);
+    pub const BARRIER_COUNT: SatinQmdField = ("BARRIER_COUNT", 767, 763);
+    pub const RELEASE0_ADDRESS_LOWER: SatinQmdField = ("RELEASE0_ADDRESS_LOWER", 799, 768);
+    pub const RELEASE0_ADDRESS_UPPER: SatinQmdField = ("RELEASE0_ADDRESS_UPPER", 807, 800);
+    pub const RELEASE0_MEMBAR_TYPE: SatinQmdField = ("RELEASE0_MEMBAR_TYPE", 819, 819);
+    pub const RELEASE0_ENABLE: SatinQmdField = ("RELEASE0_ENABLE", 823, 823);
+    pub const RELEASE0_STRUCTURE_SIZE: SatinQmdField = ("RELEASE0_STRUCTURE_SIZE", 831, 830);
+    pub const RELEASE0_PAYLOAD_LOWER: SatinQmdField = ("RELEASE0_PAYLOAD_LOWER", 863, 832);
+    pub const PROGRAM_ADDRESS_LOWER: SatinQmdField = ("PROGRAM_ADDRESS_LOWER", 1567, 1536);
+    pub const PROGRAM_ADDRESS_UPPER: SatinQmdField = ("PROGRAM_ADDRESS_UPPER", 1584, 1568);
+    pub const SASS_VERSION: SatinQmdField = ("SASS_VERSION", 1663, 1656);
+
+    #[inline]
+    #[must_use]
+    pub const fn cb_valid(i: u32) -> SatinQmdField {
+        ("CONSTANT_BUFFER_VALID", 640 + i, 640 + i)
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn cb_addr_lower(i: u32) -> SatinQmdField {
+        ("CONSTANT_BUFFER_ADDR_LOWER", 1055 + i * 64, 1024 + i * 64)
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn cb_addr_upper(i: u32) -> SatinQmdField {
+        ("CONSTANT_BUFFER_ADDR_UPPER", 1072 + i * 64, 1056 + i * 64)
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn cb_size_shifted4(i: u32) -> SatinQmdField {
+        ("CONSTANT_BUFFER_SIZE_SHIFTED4", 1087 + i * 64, 1075 + i * 64)
+    }
+}
+
+/// `gv100_sm_config_smem_size` encoding matching `sex_satin::qmd::sm_config_smem`.
+#[inline]
+#[must_use]
+pub const fn satin_sm_config_smem(bytes: u32) -> u32 {
+    let kb = if bytes > 64 * 1024 {
+        100
+    } else if bytes > 32 * 1024 {
+        64
+    } else if bytes > 16 * 1024 {
+        32
+    } else if bytes > 8 * 1024 {
+        16
+    } else {
+        8
+    };
+    kb / 4 + 1
+}
+
+/// Launch parameters for a single 256-byte [`SatinQmdV0300`] matching `sex_satin::qmd::Launch`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SatinQmdLaunch {
+    pub program: u64,
+    pub regs: u32,
+    pub local_size: [u32; 3],
+    pub groups: [u32; 3],
+    pub shared_bytes: u32,
+    pub barriers: u32,
+    /// Constant buffer 0: Satin's `0x280`-byte root table (256-byte aligned GPU VA).
+    pub root: u64,
+    pub root_bytes: u32,
+    /// Optional end-of-grid semaphore release `(gpu_va, payload)`.
+    pub release: Option<(u64, u32)>,
+}
+
+/// Bit-exact 256-byte Queue Meta Data v03_00 (`clc7c0qmd.h`) mirroring `sex_satin::qmd::Qmd`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SatinQmdV0300(pub [u32; SATIN_QMD_WORDS]);
+
+impl Default for SatinQmdV0300 {
+    fn default() -> Self {
+        Self([0u32; SATIN_QMD_WORDS])
+    }
+}
+
+impl SatinQmdV0300 {
+    /// Set a bitfield in the 2048-bit QMD.
+    pub fn set(&mut self, field: SatinQmdField, value: u64) -> Result<(), &'static str> {
+        let (_, hi, lo) = field;
+        let width = hi - lo + 1;
+        if width < 64 && (value >> width) != 0 {
+            return Err("QMD field overflow");
+        }
+        for b in 0..width {
+            let bit = lo + b;
+            let w = &mut self.0[(bit / 32) as usize];
+            let m = 1u32 << (bit % 32);
+            if ((value >> b) & 1) == 1 {
+                *w |= m;
+            } else {
+                *w &= !m;
+            }
+        }
+        Ok(())
+    }
+
+    /// Read back a bitfield from the 2048-bit QMD.
+    #[must_use]
+    pub fn get(&self, field: SatinQmdField) -> u64 {
+        let (_, hi, lo) = field;
+        let mut v = 0u64;
+        for b in 0..=(hi - lo) {
+            let bit = lo + b;
+            if ((self.0[(bit / 32) as usize] >> (bit % 32)) & 1) == 1 {
+                v |= 1u64 << b;
+            }
+        }
+        v
+    }
+
+    /// Build a bit-exact QMD v03_00 matching `sex_satin::qmd::build`.
+    pub fn build(launch: &SatinQmdLaunch) -> Result<Self, &'static str> {
+        use satin_qmd_fields::*;
+        if launch.program % 256 != 0 {
+            return Err("QMD program address must be 256-byte aligned");
+        }
+        if launch.root % 256 != 0 {
+            return Err("QMD root table address must be 256-byte aligned");
+        }
+        if launch.shared_bytes > SATIN_QMD_MAX_SHARED_BYTES {
+            return Err("QMD shared_bytes exceeds GA10x 99 KiB limit");
+        }
+        let threads = launch.local_size[0] as u64
+            * launch.local_size[1] as u64
+            * launch.local_size[2] as u64;
+        if threads == 0 || threads > 1024 {
+            return Err("QMD CTA thread count must be in 1..=1024");
+        }
+        let mut q = Self::default();
+        q.set(QMD_GROUP_ID, 0x3f)?;
+        q.set(SM_GLOBAL_CACHING_ENABLE, 1)?;
+        q.set(INVALIDATE_TEXTURE_HEADER_CACHE, 1)?;
+        q.set(INVALIDATE_TEXTURE_SAMPLER_CACHE, 1)?;
+        q.set(INVALIDATE_TEXTURE_DATA_CACHE, 1)?;
+        q.set(INVALIDATE_SHADER_DATA_CACHE, 1)?;
+        q.set(INVALIDATE_INSTRUCTION_CACHE, 1)?;
+        q.set(INVALIDATE_SHADER_CONSTANT_CACHE, 1)?;
+        q.set(API_VISIBLE_CALL_LIMIT, 1)?; // NO_CHECK
+        q.set(SAMPLER_INDEX, 1)?; // VIA_HEADER_INDEX
+        q.set(CTA_RASTER_WIDTH, launch.groups[0] as u64)?;
+        q.set(CTA_RASTER_HEIGHT, launch.groups[1] as u64)?;
+        q.set(CTA_RASTER_DEPTH, launch.groups[2] as u64)?;
+        let smem = (launch.shared_bytes + 0xff) & !0xff;
+        q.set(SHARED_MEMORY_SIZE, smem as u64)?;
+        q.set(MIN_SM_CONFIG_SHARED_MEM_SIZE, satin_sm_config_smem(8 * 1024) as u64)?;
+        q.set(
+            MAX_SM_CONFIG_SHARED_MEM_SIZE,
+            satin_sm_config_smem(SATIN_QMD_MAX_SHARED_BYTES + 1024) as u64,
+        )?;
+        q.set(TARGET_SM_CONFIG_SHARED_MEM_SIZE, satin_sm_config_smem(smem) as u64)?;
+        q.set(QMD_VERSION, 0)?;
+        q.set(QMD_MAJOR_VERSION, 3)?;
+        q.set(CTA_THREAD_DIMENSION0, launch.local_size[0] as u64)?;
+        q.set(CTA_THREAD_DIMENSION1, launch.local_size[1] as u64)?;
+        q.set(CTA_THREAD_DIMENSION2, launch.local_size[2] as u64)?;
+        q.set(REGISTER_COUNT_V, launch.regs as u64)?;
+        q.set(BARRIER_COUNT, launch.barriers as u64)?;
+        q.set(cb_valid(0), 1)?;
+        q.set(cb_addr_lower(0), launch.root & 0xffff_ffff)?;
+        q.set(cb_addr_upper(0), launch.root >> 32)?;
+        q.set(cb_size_shifted4(0), ((launch.root_bytes + 15) >> 4) as u64)?;
+        q.set(PROGRAM_ADDRESS_LOWER, launch.program & 0xffff_ffff)?;
+        q.set(PROGRAM_ADDRESS_UPPER, launch.program >> 32)?;
+        q.set(SASS_VERSION, 0x86)?;
+        if let Some((addr, payload)) = launch.release {
+            if addr % 4 != 0 {
+                return Err("QMD release address must be 4-byte aligned");
+            }
+            q.set(RELEASE0_ADDRESS_LOWER, addr & 0xffff_ffff)?;
+            q.set(RELEASE0_ADDRESS_UPPER, addr >> 32)?;
+            q.set(RELEASE0_PAYLOAD_LOWER, payload as u64)?;
+            q.set(RELEASE0_STRUCTURE_SIZE, 1)?; // ONE_WORD
+            q.set(RELEASE0_MEMBAR_TYPE, 1)?; // FE_SYSMEMBAR
+            q.set(RELEASE0_ENABLE, 1)?;
+        }
+        Ok(q)
+    }
+
+    /// Serialize to exact little-endian 256-byte wire image.
+    #[must_use]
+    pub fn to_le_bytes(&self) -> [u8; SATIN_QMD_BYTES] {
+        let mut out = [0u8; SATIN_QMD_BYTES];
+        for (i, w) in self.0.iter().enumerate() {
+            out[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        out
+    }
+}
+
+/// CPU-side timeline semaphore matching `sex_satin::ring::Timeline`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SatinTimeline {
+    pub address: u64,
+    next: u32,
+}
+
+impl SatinTimeline {
+    #[must_use]
+    pub const fn new(address: u64) -> Self {
+        Self { address, next: 1 }
+    }
+
+    #[must_use]
+    pub fn advance(&mut self) -> u32 {
+        let v = self.next;
+        self.next = self.next.wrapping_add(1);
+        v
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn peek(&self) -> u32 {
+        self.next
+    }
+
+    /// Wrapping comparison matching `sex_satin::ring::Timeline::reached`.
+    #[inline]
+    #[must_use]
+    pub const fn reached(current: u32, point: u32) -> bool {
+        current.wrapping_sub(point) as i32 >= 0
+    }
 }
 
 #[inline]
@@ -2051,8 +2347,19 @@ pub const fn encode_gp_entry(addr: u64, words: u32) -> u64 {
 /// Exact `0x280`-byte Satin root table ABI (`160` u32 words, matches `sex_bobbin::abi::ROOT_SIZE`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SatinRootTable {
-    pub words: [u32; 160],
+    pub words: [u32; SATIN_ROOT_WORDS],
     pub workgroups: [u32; 3],
+}
+
+const _: () = assert!(std::mem::size_of::<[u32; SATIN_ROOT_WORDS]>() == SATIN_ROOT_SIZE_BYTES);
+
+impl Default for SatinRootTable {
+    fn default() -> Self {
+        Self {
+            words: [0u32; SATIN_ROOT_WORDS],
+            workgroups: [0; 3],
+        }
+    }
 }
 
 impl SatinRootTable {
@@ -2060,32 +2367,72 @@ impl SatinRootTable {
     /// 64-bit storage-buffer GPU virtual addresses + byte lengths.
     #[must_use]
     pub fn encode(workgroups: [u32; 3], push_constants: &[u32], buffers: &[(u64, u32)]) -> Self {
-        let mut words = [0u32; 160];
-        words[0] = workgroups[0];
-        words[1] = workgroups[1];
-        words[2] = workgroups[2];
-
+        let mut t = Self::default();
+        t.set_groups(workgroups);
         for (i, &pc) in push_constants.iter().take(32).enumerate() {
-            words[4 + i] = pc;
+            t.words[SATIN_ROOT_PUSH_OFFSET / 4 + i] = pc;
         }
-        for (i, &(va, size)) in buffers.iter().take(32).enumerate() {
-            words[64 + i * 2] = va as u32;
-            words[64 + i * 2 + 1] = (va >> 32) as u32;
-            words[128 + i] = size;
+        for (i, &(va, size)) in buffers.iter().take(SATIN_ROOT_MAX_BINDINGS).enumerate() {
+            let o = (SATIN_ROOT_BUFFERS_OFFSET + 8 * i) / 4;
+            t.words[o] = va as u32;
+            t.words[o + 1] = (va >> 32) as u32;
+            t.words[SATIN_ROOT_BUFFER_SIZES_OFFSET / 4 + i] = size;
         }
-        Self { words, workgroups }
+        t
+    }
+
+    /// Set `gl_NumWorkGroups` at offset `0x000`.
+    pub fn set_groups(&mut self, groups: [u32; 3]) {
+        self.workgroups = groups;
+        let o = SATIN_ROOT_NUM_GROUPS_OFFSET / 4;
+        self.words[o..o + 3].copy_from_slice(&groups);
+    }
+
+    /// Bind a 16-byte-aligned storage buffer matching `sex_satin::root::Root::set_buffer`.
+    pub fn set_buffer(&mut self, binding: u32, address: u64, bytes: u32) -> Result<(), &'static str> {
+        if binding as usize >= SATIN_ROOT_MAX_BINDINGS {
+            return Err("SatinRootTable binding index out of range (max 32)");
+        }
+        if address % 16 != 0 {
+            return Err("SatinRootTable buffer address must be 16-byte aligned");
+        }
+        let o = (SATIN_ROOT_BUFFERS_OFFSET + 8 * binding as usize) / 4;
+        self.words[o] = address as u32;
+        self.words[o + 1] = (address >> 32) as u32;
+        self.words[SATIN_ROOT_BUFFER_SIZES_OFFSET / 4 + binding as usize] = bytes;
+        Ok(())
+    }
+
+    /// Write push constants at offset `0x010 + offset` matching `sex_satin::root::Root::set_push`.
+    pub fn set_push(&mut self, offset: u32, data: &[u32]) -> Result<(), &'static str> {
+        if offset % 4 != 0 || offset as usize + data.len() * 4 > SATIN_ROOT_PUSH_MAX_BYTES {
+            return Err("SatinRootTable push constants exceed 128-byte limit");
+        }
+        let o = (SATIN_ROOT_PUSH_OFFSET + offset as usize) / 4;
+        self.words[o..o + data.len()].copy_from_slice(data);
+        Ok(())
     }
 
     #[must_use]
     pub const fn buffer_va(&self, slot: usize) -> u64 {
-        let lo = self.words[64 + slot * 2] as u64;
-        let hi = self.words[64 + slot * 2 + 1] as u64;
+        let lo = self.words[SATIN_ROOT_BUFFERS_OFFSET / 4 + slot * 2] as u64;
+        let hi = self.words[SATIN_ROOT_BUFFERS_OFFSET / 4 + slot * 2 + 1] as u64;
         lo | (hi << 32)
     }
 
     #[must_use]
     pub const fn buffer_size(&self, slot: usize) -> u32 {
-        self.words[128 + slot]
+        self.words[SATIN_ROOT_BUFFER_SIZES_OFFSET / 4 + slot]
+    }
+
+    /// Serialize to exact little-endian `0x280`-byte wire image.
+    #[must_use]
+    pub fn to_le_bytes(&self) -> [u8; SATIN_ROOT_SIZE_BYTES] {
+        let mut out = [0u8; SATIN_ROOT_SIZE_BYTES];
+        for (i, w) in self.words.iter().enumerate() {
+            out[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        out
     }
 }
 
@@ -2217,6 +2564,9 @@ pub struct SatinStageDispatch {
     pub qmd_gpu_va: u64,
     pub root_gpu_va: u64,
     pub root_table: SatinRootTable,
+    /// Optional bit-exact 256-byte QMD v03_00 uploaded inline before `SEND_PCAS_A`
+    /// (mirrors `sex_satin::dispatch::record`).
+    pub qmd: Option<SatinQmdV0300>,
 }
 
 /// Encoded Ampere pushbuffer batching an entire multi-stage Foreplay frame into
@@ -2230,14 +2580,15 @@ pub struct SatinFrameBatch {
 }
 
 impl SatinFrameBatch {
-    /// Encode all stages + inline root-table DMA uploads + end-of-frame semaphore release.
+    /// Encode all stages + inline root-table DMA uploads + optional inline 256-byte QMD v03_00
+    /// uploads + end-of-frame semaphore release (exact `sex_satin::dispatch::record` sequence).
     #[must_use]
     pub fn build(
         dispatches: Vec<SatinStageDispatch>,
         semaphore_gpu_va: u64,
         fence_value: u32,
     ) -> Self {
-        let mut words = Vec::with_capacity(dispatches.len() * 180 + 16);
+        let mut words = Vec::with_capacity(dispatches.len() * 256 + 16);
 
         // Invalidate shader caches once before the batched frame
         words.push(nv_header(
@@ -2249,14 +2600,14 @@ impl SatinFrameBatch {
         words.push(nv_method::INVALIDATE_NO_WFI_ALL);
 
         for d in &dispatches {
-            // Upload 0x280-byte SatinRootTable inline to `d.root_gpu_va`
+            // 1. Upload 0x280-byte SatinRootTable inline to `d.root_gpu_va`
             words.push(nv_header(
                 nv_method::SEC_OP_INC_METHOD,
                 SUBC_COMPUTE,
                 nv_method::LINE_LENGTH_IN,
                 4,
             ));
-            words.push(0x280);
+            words.push(SATIN_ROOT_SIZE_BYTES as u32);
             words.push(1);
             words.push((d.root_gpu_va >> 32) as u32);
             words.push(d.root_gpu_va as u32);
@@ -2273,11 +2624,41 @@ impl SatinFrameBatch {
                 nv_method::SEC_OP_NON_INC_METHOD,
                 SUBC_COMPUTE,
                 nv_method::LOAD_INLINE_DATA,
-                160,
+                SATIN_ROOT_WORDS as u32,
             ));
             words.extend_from_slice(&d.root_table.words);
 
-            // Schedule QMD via SEND_PCAS_A + SEND_SIGNALING_PCAS2_B
+            // 2. If present, upload 256-byte QMD v03_00 inline to `d.qmd_gpu_va`
+            if let Some(qmd) = &d.qmd {
+                words.push(nv_header(
+                    nv_method::SEC_OP_INC_METHOD,
+                    SUBC_COMPUTE,
+                    nv_method::LINE_LENGTH_IN,
+                    4,
+                ));
+                words.push(SATIN_QMD_BYTES as u32);
+                words.push(1);
+                words.push((d.qmd_gpu_va >> 32) as u32);
+                words.push(d.qmd_gpu_va as u32);
+
+                words.push(nv_header(
+                    nv_method::SEC_OP_INC_METHOD,
+                    SUBC_COMPUTE,
+                    nv_method::LAUNCH_DMA,
+                    1,
+                ));
+                words.push(nv_method::LAUNCH_DMA_PITCH_ONE_WORD);
+
+                words.push(nv_header(
+                    nv_method::SEC_OP_NON_INC_METHOD,
+                    SUBC_COMPUTE,
+                    nv_method::LOAD_INLINE_DATA,
+                    SATIN_QMD_WORDS as u32,
+                ));
+                words.extend_from_slice(&qmd.0);
+            }
+
+            // 3. Schedule QMD via SEND_PCAS_A + SEND_SIGNALING_PCAS2_B
             words.push(nv_header(
                 nv_method::SEC_OP_INC_METHOD,
                 SUBC_COMPUTE,
@@ -2354,10 +2735,105 @@ impl SatinFrameBatch {
                         &[width, height, i as u32, fence_value, tensor_mode],
                         shared_buffers,
                     ),
+                    qmd: None,
                 }
             })
             .collect();
         Self::build(dispatches, semaphore_gpu_va, fence_value)
+    }
+
+    /// Encode the **`Satin-Persistent`** GPFIFO megakernel queue with bit-exact inline
+    /// 256-byte [`SatinQmdV0300`] descriptors and `0x280`-byte [`SatinRootTable`]s sharing
+    /// tiles via L2/SMEM with `GLOBAL_VAS` pointers (`Cwbvh8`, `LightTree`, `ReSTIR DI/PT/PG`,
+    /// `Haar-NRC`, `ForeplayDenoiserInt8`).
+    pub fn build_persistent_megakernel(
+        width: u32,
+        height: u32,
+        base_program_gpu_va: u64,
+        base_qmd_gpu_va: u64,
+        base_root_gpu_va: u64,
+        shared_global_vas: &[(u64, u32)],
+        semaphore_gpu_va: u64,
+        fence_value: u32,
+    ) -> Result<Self, &'static str> {
+        const PERSISTENT_STAGES: [ForeplaySatinStage; 6] = [
+            ForeplaySatinStage::LightTreeBuild,
+            ForeplaySatinStage::CwbvhIntersect,
+            ForeplaySatinStage::RestirDi,
+            ForeplaySatinStage::RestirPtBounce,
+            ForeplaySatinStage::HaarNrcOnline,
+            ForeplaySatinStage::ForeplayDenoiserInt8,
+        ];
+        if base_program_gpu_va % 256 != 0
+            || base_qmd_gpu_va % 256 != 0
+            || base_root_gpu_va % 256 != 0
+        {
+            return Err("Satin-Persistent program/QMD/root VAs must be 256-byte aligned");
+        }
+        let wg_2d = [width.div_ceil(8).max(1), height.div_ceil(8).max(1), 1];
+        let wg_1d = [(width.max(1) * height.max(1)).div_ceil(64), 1, 1];
+        let mut dispatches = Vec::with_capacity(PERSISTENT_STAGES.len());
+        for (i, &stage) in PERSISTENT_STAGES.iter().enumerate() {
+            let is_1d = matches!(
+                stage,
+                ForeplaySatinStage::LightTreeBuild | ForeplaySatinStage::CwbvhIntersect
+            );
+            let groups = if is_1d { wg_1d } else { wg_2d };
+            let local_size = if is_1d { [64, 1, 1] } else { [8, 8, 1] };
+            let (regs, shared_bytes, barriers) = match stage {
+                ForeplaySatinStage::LightTreeBuild => (40, 8 * 1024, 1),
+                ForeplaySatinStage::CwbvhIntersect => (56, 16 * 1024, 2),
+                ForeplaySatinStage::RestirDi => (64, 16 * 1024, 2),
+                ForeplaySatinStage::RestirPtBounce => (72, 24 * 1024, 2),
+                ForeplaySatinStage::HaarNrcOnline => (80, 16 * 1024, 2),
+                ForeplaySatinStage::ForeplayDenoiserInt8 => (64, 24 * 1024, 2),
+                _ => (48, 8 * 1024, 1),
+            };
+            let qmd_gpu_va = base_qmd_gpu_va + (i as u64) * 0x100;
+            let root_gpu_va = base_root_gpu_va + (i as u64) * 0x400;
+            let program_gpu_va = base_program_gpu_va + (i as u64) * 0x1000;
+            let is_last = i + 1 == PERSISTENT_STAGES.len();
+            let qmd = SatinQmdV0300::build(&SatinQmdLaunch {
+                program: program_gpu_va,
+                regs,
+                local_size,
+                groups,
+                shared_bytes,
+                barriers,
+                root: root_gpu_va,
+                root_bytes: SATIN_ROOT_SIZE_BYTES as u32,
+                release: if is_last {
+                    Some((semaphore_gpu_va, fence_value))
+                } else {
+                    None
+                },
+            })?;
+            let tensor_mode = match stage.tensor_core_op() {
+                SatinTensorCoreOp::None => 0u32,
+                SatinTensorCoreOp::Fp16Mma16x8x16 => 1u32,
+                SatinTensorCoreOp::Int8Imma16x8x32 => 2u32,
+            };
+            let root_table = SatinRootTable::encode(
+                groups,
+                &[
+                    width,
+                    height,
+                    i as u32,
+                    fence_value,
+                    tensor_mode,
+                    1u32, // L2/SMEM tile-sharing persistent flag
+                ],
+                shared_global_vas,
+            );
+            dispatches.push(SatinStageDispatch {
+                stage,
+                qmd_gpu_va,
+                root_gpu_va,
+                root_table,
+                qmd: Some(qmd),
+            });
+        }
+        Ok(Self::build(dispatches, semaphore_gpu_va, fence_value))
     }
 
     /// Return structured per-stage receipts including T1 Tensor Core modes.
@@ -2403,6 +2879,28 @@ impl UsermodeSubmitRing {
         }
     }
 
+    /// Number of unconsumed entries currently in flight (`sex_satin::ring::Ring::in_flight`).
+    #[inline]
+    #[must_use]
+    pub fn in_flight(&self) -> u32 {
+        let entries = self.gpfifo_entries.len() as u32;
+        (self.gp_put + entries - self.gp_get) % entries
+    }
+
+    /// Free slots available before `USERD.GPGet` advances (`sex_satin::ring::Ring::space`).
+    #[inline]
+    #[must_use]
+    pub fn space(&self) -> u32 {
+        let entries = self.gpfifo_entries.len() as u32;
+        entries - 1 - self.in_flight()
+    }
+
+    /// Refresh cached `GPGet` from USERD (`sex_satin::ring::Ring::refresh`).
+    #[inline]
+    pub fn refresh_gp_get(&mut self, gp_get: u32) {
+        self.gp_get = gp_get % (self.gpfifo_entries.len() as u32);
+    }
+
     /// Submit a batched frame directly from user space (0 syscalls).
     pub fn submit_batch(&mut self, pushbuf_gpu_va: u64, batch: &SatinFrameBatch) -> u64 {
         let entry = encode_gp_entry(pushbuf_gpu_va, batch.pushbuf_words.len() as u32);
@@ -2412,6 +2910,18 @@ impl UsermodeSubmitRing {
         self.gp_put = ((self.gp_put as usize + 1) & mask) as u32;
         self.doorbell_rings += 1;
         entry
+    }
+
+    /// Ring-checked submit mirroring `sex_satin::ring::Ring::submit` (keeps 1 slot empty).
+    pub fn submit_batch_exact(
+        &mut self,
+        pushbuf_gpu_va: u64,
+        batch: &SatinFrameBatch,
+    ) -> Result<UsermodeSubmitReceipt, &'static str> {
+        if self.space() == 0 {
+            return Err("Satin GPFIFO ring full");
+        }
+        Ok(self.submit_batch_with_receipt(pushbuf_gpu_va, batch))
     }
 
     /// Submit a batched frame directly from user space and return a zero-syscall [`UsermodeSubmitReceipt`].
@@ -2436,6 +2946,64 @@ impl UsermodeSubmitRing {
             doorbell_rings: self.doorbell_rings,
             syscalls_invoked: self.syscalls_invoked,
         }
+    }
+}
+
+/// Persistent **`Satin-Persistent`** GPFIFO queue holding the `GLOBAL_VAS` descriptor table,
+/// [`UsermodeSubmitRing`], and [`SatinTimeline`] semaphore across frames (0 syscalls per submit).
+#[derive(Clone, Debug)]
+pub struct SatinPersistentQueueState {
+    pub ring: UsermodeSubmitRing,
+    pub timeline: SatinTimeline,
+    pub program_base_gpu_va: u64,
+    pub qmd_base_gpu_va: u64,
+    pub root_base_gpu_va: u64,
+    pub pushbuf_base_gpu_va: u64,
+    pub global_vas_bindings: Vec<(u64, u32)>,
+}
+
+impl SatinPersistentQueueState {
+    #[must_use]
+    pub fn new(global_vas_base: u64, work_submit_token: u32) -> Self {
+        let aligned_base = (global_vas_base + 0xff) & !0xff;
+        Self {
+            ring: UsermodeSubmitRing::new(64, work_submit_token),
+            timeline: SatinTimeline::new(aligned_base + 0x0000_1000),
+            program_base_gpu_va: aligned_base + 0x0001_0000,
+            qmd_base_gpu_va: aligned_base + 0x0002_0000,
+            root_base_gpu_va: aligned_base + 0x0003_0000,
+            pushbuf_base_gpu_va: aligned_base + 0x0004_0000,
+            global_vas_bindings: Vec::new(),
+        }
+    }
+
+    /// Encode and submit one persistent megakernel frame with **0 syscalls**.
+    pub fn submit_persistent_frame(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<(SatinFrameBatch, UsermodeSubmitReceipt), &'static str> {
+        // Retire previously completed slot in the ring simulation so long runs never stall
+        if self.ring.space() == 0 {
+            self.ring.refresh_gp_get(self.ring.gp_put);
+        }
+        let fence = self.timeline.advance();
+        let batch = SatinFrameBatch::build_persistent_megakernel(
+            width,
+            height,
+            self.program_base_gpu_va,
+            self.qmd_base_gpu_va,
+            self.root_base_gpu_va,
+            &self.global_vas_bindings,
+            self.timeline.address,
+            fence,
+        )?;
+        let receipt = self
+            .ring
+            .submit_batch_exact(self.pushbuf_base_gpu_va, &batch)?;
+        // Advance GPGet on simulation ring (hardware GPU advances USERD.GPGet asynchronously)
+        self.ring.refresh_gp_get(self.ring.gp_put);
+        Ok((batch, receipt))
     }
 }
 
@@ -2785,6 +3353,7 @@ mod tests {
                     &[1920, 1080, i as u32],
                     &[(0x0040_0000, 1024 * 1024)],
                 ),
+                qmd: None,
             })
             .collect();
 
@@ -2849,6 +3418,7 @@ mod tests {
                     &[1920, 1080, i as u32, fence_value],
                     &[(0x0040_0000, 1024 * 1024)],
                 ),
+                qmd: None,
             })
             .collect();
         SatinFrameBatch::build(dispatches, 0x0080_0000, fence_value)
@@ -3217,5 +3787,98 @@ mod tests {
         assert_eq!(receipt.tensor_core_dispatches, 2);
         assert_eq!(receipt.fence_value, 512);
         assert_ne!(receipt.gpfifo_entry, 0);
+    }
+
+    #[test]
+    fn satin_qmd_v0300_matches_clc7c0qmd_bit_layout() {
+        use satin_qmd_fields::*;
+        let qmd = SatinQmdV0300::build(&SatinQmdLaunch {
+            program: 0x0001_2300,
+            regs: 64,
+            local_size: [8, 8, 1],
+            groups: [240, 135, 1],
+            shared_bytes: 16 * 1024,
+            barriers: 2,
+            root: 0x0002_3400,
+            root_bytes: SATIN_ROOT_SIZE_BYTES as u32,
+            release: Some((0x0003_4500, 99)),
+        })
+        .expect("valid QMD v03_00");
+        assert_eq!(qmd.get(QMD_GROUP_ID), 0x3f);
+        assert_eq!(qmd.get(QMD_VERSION), 0);
+        assert_eq!(qmd.get(QMD_MAJOR_VERSION), 3);
+        assert_eq!(qmd.get(SASS_VERSION), 0x86);
+        assert_eq!(qmd.get(CTA_RASTER_WIDTH), 240);
+        assert_eq!(qmd.get(CTA_RASTER_HEIGHT), 135);
+        assert_eq!(qmd.get(CTA_RASTER_DEPTH), 1);
+        assert_eq!(qmd.get(CTA_THREAD_DIMENSION0), 8);
+        assert_eq!(qmd.get(CTA_THREAD_DIMENSION1), 8);
+        assert_eq!(qmd.get(CTA_THREAD_DIMENSION2), 1);
+        assert_eq!(qmd.get(REGISTER_COUNT_V), 64);
+        assert_eq!(qmd.get(BARRIER_COUNT), 2);
+        assert_eq!(qmd.get(cb_valid(0)), 1);
+        assert_eq!(
+            qmd.get(cb_addr_lower(0)) | (qmd.get(cb_addr_upper(0)) << 32),
+            0x0002_3400
+        );
+        assert_eq!(qmd.get(cb_size_shifted4(0)), (0x280 + 15) >> 4);
+        assert_eq!(
+            qmd.get(PROGRAM_ADDRESS_LOWER) | (qmd.get(PROGRAM_ADDRESS_UPPER) << 32),
+            0x0001_2300
+        );
+        assert_eq!(qmd.get(RELEASE0_ENABLE), 1);
+        assert_eq!(qmd.get(RELEASE0_PAYLOAD_LOWER), 99);
+        assert_eq!(qmd.get(RELEASE0_STRUCTURE_SIZE), 1);
+        assert_eq!(qmd.get(RELEASE0_MEMBAR_TYPE), 1);
+        assert_eq!(qmd.to_le_bytes().len(), 256);
+
+        // Unaligned program / root must fail cleanly
+        assert!(
+            SatinQmdV0300::build(&SatinQmdLaunch {
+                program: 0x0001_2304,
+                regs: 32,
+                local_size: [64, 1, 1],
+                groups: [1, 1, 1],
+                shared_bytes: 0,
+                barriers: 0,
+                root: 0x0002_3400,
+                root_bytes: 0x280,
+                release: None,
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn satin_root_table_and_persistent_queue_enforce_abi_and_zero_syscalls() {
+        let mut root = SatinRootTable::default();
+        root.set_groups([16, 8, 1]);
+        assert!(root.set_buffer(0, 0x1000_0000, 4096).is_ok());
+        assert!(root.set_buffer(1, 0x1000_0008, 4096).is_err()); // not 16B aligned
+        assert!(root.set_buffer(32, 0x1000_0000, 4096).is_err()); // binding >= 32
+        assert!(root.set_push(0, &[1, 2, 3, 4]).is_ok());
+        assert!(root.set_push(128, &[1]).is_err()); // exceeds 128B push max
+        assert_eq!(root.buffer_va(0), 0x1000_0000);
+        assert_eq!(root.buffer_size(0), 4096);
+        assert_eq!(root.to_le_bytes().len(), 0x280);
+
+        // Timeline wrapping compare
+        assert!(SatinTimeline::reached(5, 5));
+        assert!(SatinTimeline::reached(6, 5));
+        assert!(!SatinTimeline::reached(4, 5));
+        assert!(SatinTimeline::reached(1, u32::MAX));
+
+        // Persistent queue submits 6 fused megakernel stages with inline QMDs and 0 syscalls
+        let mut pq = SatinPersistentQueueState::new(0x0000_0001_0000_0000, 0xCAFE);
+        pq.global_vas_bindings.push((0x0000_0001_1000_0000, 65536));
+        pq.global_vas_bindings.push((0x0000_0001_2000_0000, 131072));
+        let (batch, receipt) = pq.submit_persistent_frame(1280, 720).unwrap();
+        assert_eq!(batch.dispatches.len(), 6);
+        assert!(batch.dispatches.iter().all(|d| d.qmd.is_some()));
+        assert_eq!(receipt.syscalls_invoked, 0);
+        assert_eq!(receipt.tensor_core_dispatches, 2);
+        assert_eq!(receipt.doorbell_rings, 1);
+        assert_eq!(pq.ring.in_flight(), 0);
+        assert_eq!(pq.ring.space(), 63);
     }
 }

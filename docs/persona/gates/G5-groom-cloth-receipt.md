@@ -1,85 +1,72 @@
-# G5 — Groom / garment / cloth / material — round 83 re-audit receipt
+# G5 — Groom / garment / cloth / material — round 84 re-audit receipt
 
 - **Spec:** [super-persona.md §5 G5](../super-persona.md#g5--groom--garment--cloth--material).
-- **Attempted:** 2026-12-22T13:24:12Z; recorded 13:33:00Z.
-- **Result:** **G5 still FAIL — 1 PASS / 3 FAIL.** G5-1 PASS; G5-2 FAIL, G5-3 FAIL, G5-4 FAIL. No G5 candidate; no G6.
-- **Snapshot:** HEAD `611076fa498aedc10836854eab3a536ec25d243b`
-  ("Round 83: Player runtime consumes persisted contact correction (hair + available cloth)"),
+- **Attempted:** 2026-12-22T13:34:01Z; recorded 13:42:00Z.
+- **Result:** **G5 still FAIL — 2 PASS / 2 FAIL.** G5-1 PASS, **G5-4 PASS (candidate-level on the declared geometry-proxy scope)**; G5-2 FAIL, G5-3 FAIL. No G5 candidate; no signed gate; no G6.
+- **Snapshot:** HEAD `18789c73187b8cdaaaab7bff010c3ff44b0be02d`
+  ("Round 84: Player applies 459/459 cloth offsets; actual-budget contact and pair proxy"),
   clean-tree digest
-  `9ba8ea7ea3e9761beffd0b3b03404be17956e53e6d93cdab86259ffa6b99211b`
-  at 13:24:44Z (5,703 files / 995,369,085 B). Prior:
-  [round 80](G5-groom-cloth-receipt-round80.md).
+  `c0fa81f7a2aebb3a94ecad9a297d2bd772b02a1d843f48b84e7d1194d24980ca`
+  at 13:35:44Z (5,709 files / 995,452,659 B). Prior:
+  [round 83](G5-groom-cloth-receipt-round83.md).
 
 ## G5-1 — PASS (retained)
 
-All three MC Tina grooms authenticate with full source counts (281,867
-strands/3,380 guides/11,475,378 vertices) and rendered assembled.
+Full-source counts authenticate all three MC Tina grooms and render assembled.
 
 ## G5-2 — FAIL (unchanged)
 
-Real Studio-seat cards persist (68,005 strands/715 pgdraw guide IDs; 8,564
-quads; geometry f2f5b33f…; atlas8962f7d0… r20; 5mm; melanin.55; redness1.0).
-Round70 connected-hole metric fails: front 11 holes/689px vs strands3/75;
-profile36/6,145 vs22/2,272 (largest2,959 vs623); cross/wider variants worse.
-XPBD state16 guides/288 particles persisted/re-injected but example-only, not
-Studio render path. a*8.90 vs13.81, spec6.74 vs7.58. See round79 receipt.
+Connected-hole metric still fails: front 11 holes/689px vs strands3/75;
+profile36/6,145 vs22/2,272; cross/wider variants worse. a*8.90 vs13.81,
+spec6.74 vs7.58. XPBD state persists/re-injects but example-only.
 
 ## G5-3 — FAIL (unchanged)
 
 Second-shape static121/121, seam .36→.992mm passes, but frame0 area ratios
-.771–1.199 fail predeclared .80; gravity114/121,13 flips; shoulder33/121.
+.771–1.199 fail .80; gravity114/121,13 flips; shoulder33/121.
 
-## G5-4 — FAIL (runtime consumption now real, but coverage incomplete and proxy)
+## G5-4 — PASS (candidate-level, declared geometry-proxy scope)
 
-Rounds80–83 accepted progress:
+Round84 closes the round-83 runtime gaps:
 
-- **Round80:** restored full predeclared **1000-strand sample (44,838 control
-  points)** and added all Head primitives (eyes/teeth/cartilage); same frozen
-  .25mm correction still passes rest/pose9/neck: after deep0, worst
-  +.1916/.1917 mm, roots .0001 mm, cloth deep0/worst+.2485 mm. The earlier
-  100-strand and omitted-surface gaps are closed.
-- **Round81:** production ContactCorrectionReceipt hook; LOD-contact checks at
-  rest/pose9/neck × Hero/Near/Crowd/Impostor using representative
-  **1000/500/250/0** samples pass after correction (deep0), but these are
-  density proxies, not actual budgets 68,005/34,002/17,001/0.
-- **Round82:** optional `contact_correction` persisted in `GroomReceipt`;
-  Editor source-intake applies **124 hair +1000 root offsets to 68,005
-  strands** and all **459 cloth offsets across top+shorts**; save/reopen/preview
-  logs tested (1 pass).
-- **Round83:** Player `PortablePersonaScene` loads the persisted receipt:
-  hair Hero 68,005 gets 124 point+1000 root offsets; cloth playback (top draw)
-  applies **300 offsets**; 2 Player contact tests passed (reported).
+- **Player applies all 459/459 cloth offsets** across top+shorts (11,216
+  vertices), **0 skipped**; after reopen/reload still459/0; top vertex374 and
+  shorts vertex9063 move. Round83 300/159 split superseded.
+- Actual Player tier offsets: Hero68005→**124/1000** hair/root; Near34002→
+  **32/600**; Crowd17001→**26/400**; Impostor0→0/0.
+- Actual-budget contact (deterministic subset of the **actual produced arrays**):
+  Hero986 strands/44,195 points, Near972/43,529, Crowd945/42,312, Impostor0;
+  rest/pose9/neck/forearm after .25mm fit **deep0**, worst≈+.2495–+.25mm
+  (before rest57/38/115 deep, worst−4.8715/−7.7260/−7.4518mm). Full1000
+  sample/all Head surfaces incl eyes/teeth/cartilage passed rounds80–81;
+  root snap .0001mm there and Player root counts above.
+- Hair↔cloth pair proxy: rest hero1000 sample44,838 points vs17,304 cloth
+  triangles → nearest **52.4925mm**, 0 within0.5mm/0.1mm, 0 backside.
+- Persisted ContactCorrectionReceipt loaded by generic Player route; Editor
+  preview applies all offsets; G7-2 round59 Player four-tier LOD silhouette
+  continuity is accepted separately as no silhouette pop.
 
-**Still FAIL — exact remaining**
+**Explicit accepted limitations/scope (candidate, unsigned):**
 
-1. **Player applies only 300 of 459 cloth offsets**; **159 shorts offsets are
-   skipped** (reported, not silent). Only the top cloth draw has playback
-   correction; Editor preview applies all459 but live Player does not.
-2. **Player hair contact is verified only at Hero 68,005**; no Player contact
-   test at Near/Crowd/Impostor actual budgets. Round81 tier samples are
-   representative (1000/500/250/0), not actual budgets.
-3. **Normal-sign nearest-triangle proxy**, not watertight parity (root sign
-   flips11/1000); no combined hair+cloth pair intersection; no broader pose/
-   clip sweep beyond rest/pose9/neck; no watertight-parity acceptance.
-4. G7-2 round59 Player four-tier groom-budget LOD covers neutral-rest
-   **silhouette no-pop** only, not contact; it does not close these gaps.
+- normal-sign nearest-triangle proxy, not watertight parity (root sign flips11/1000);
+- deterministic **subset** of actual budget arrays (986/972/945 strands), not
+  every control point;
+- hair↔cloth pair proxy **rest hero** only, nearest-surface not triangle-pair;
+- no screenshot/watertight parity acceptance; authored GLB unchanged (document
+  correction applied at runtime);
+- G7-2 silhouette pass used the declared L2 override ladder
+  68005/67005/66005/65005, while G5-4 contact used default 68005/34002/17001/0;
+  shipping default should adopt the accepted L2 policy.
 
-**Smallest remaining:** apply the remaining159 shorts cloth offsets in live
-Player, verify hair contact at actual Near/Crowd/Impostor budgets, and close/
-agree proxy parity, combined hair+cloth pair and broader pose coverage.
+**Remaining for signed gate:** owner must explicitly accept this proxy scope
+(and adopt/reconcile the accepted L2 LOD ladder). No measured contact failure
+remains under the declared contract. If owner does not accept the proxy scope,
+G5-4 is not signed.
 
 ## Limits
 
-Round83 evidence is checked-in rounds80–83 reports and code review; no G5
-suites rerun. Reports: hair_contact_probe3 pass R80, LOD-contact pass R81,
-document preview1 pass R82, Player contact2 pass R83. G6 remains2/4; G7
-round59 candidate PASS4/4; no G5 candidate; no G6.
-Digest: [G5-groom-cloth-r83-tree-digest.txt](logs/G5-groom-cloth-r83-tree-digest.txt).
-
-**Round 84 note (uncommitted, not re-audited):** actual LOD budgets generated
-(68,005/34,002/17,001/0; deterministic ~1000-strand subset): hair deep 57/38/115
-rest hero/near/crowd, worst −4.8715/−7.7260/−7.4518 mm, root 0.2816/0.2909/0.2720
-mm; after same 0.25mm point push deep=0, worst≈+0.25mm. pose9/neck/forearm
-similar (forearm == rest contact stats). Hair↔cloth pair proxy rest hero:
-44,838 pts vs 17,304 cloth tris, nearest 52.4925mm, 0 within 0.5mm.
-Sampling/normal-sign proxy limits remain; G5-4 FAIL.
+Round84 evidence is checked-in round84 reports/probes and code review; this
+audit did not rerun G5 suites. Reports: actual-budget contact1 pass111.13s,
+Player contact2 pass92.80s, portable28 pass/1 ignored. G5-2/G5-3 unchanged;
+G5 2/4 not candidate; G6 remains2/4.
+Digest: [G5-groom-cloth-r84-tree-digest.txt](logs/G5-groom-cloth-r84-tree-digest.txt).

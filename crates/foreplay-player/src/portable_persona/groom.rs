@@ -134,10 +134,10 @@ impl PortableGroom {
             source.curve_count(),
         );
         let lod_budgets = [
-            strand_budget,
-            strand_budget / 2,
-            strand_budget / 4,
-            0,
+            strand_budget_for_lod(strand_budget, PersonaLodTier::HeroLod0),
+            strand_budget_for_lod(strand_budget, PersonaLodTier::NearLod1),
+            strand_budget_for_lod(strand_budget, PersonaLodTier::CrowdLod2),
+            strand_budget_for_lod(strand_budget, PersonaLodTier::ImpostorLod3),
         ];
         Ok(Self {
             source,
@@ -339,12 +339,28 @@ impl PortableGroom {
     }
 }
 
-pub(super) fn strand_budget_for_lod(full_budget: usize, tier: PersonaLodTier) -> usize {
-    match tier {
-        PersonaLodTier::HeroLod0 => full_budget,
-        PersonaLodTier::NearLod1 => full_budget / 2,
-        PersonaLodTier::CrowdLod2 => full_budget / 4,
-        PersonaLodTier::ImpostorLod3 => 0,
+/// Round-59 G7-2 L2 smooth ladder adopted as the Player default: for the
+/// shipping 68,005-curve Tina groom this is 68,005 → 67,005 → 66,005 → 65,005
+/// (1,000-curve steps). The round-57 contract ladder was chosen after the
+/// round-58 boundary-pop failure; this is the same ladder the G7-2 capture
+/// harness now uses without an override. Small fixture grooms (< 4,000 curves)
+/// keep the previous fractional ladder so every tier still changes.
+pub(super) const fn strand_budget_for_lod(full_budget: usize, tier: PersonaLodTier) -> usize {
+    let steps = match tier {
+        PersonaLodTier::HeroLod0 => 0,
+        PersonaLodTier::NearLod1 => 1,
+        PersonaLodTier::CrowdLod2 => 2,
+        PersonaLodTier::ImpostorLod3 => 3,
+    };
+    if full_budget >= 4_000 {
+        full_budget.saturating_sub(1_000usize.saturating_mul(steps))
+    } else {
+        match tier {
+            PersonaLodTier::HeroLod0 => full_budget,
+            PersonaLodTier::NearLod1 => full_budget / 2,
+            PersonaLodTier::CrowdLod2 => full_budget / 4,
+            PersonaLodTier::ImpostorLod3 => 0,
+        }
     }
 }
 

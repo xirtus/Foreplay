@@ -110,13 +110,22 @@ impl ContactCorrectionReceipt {
     }
 
     /// Applies hair/root offsets when the preview sampled a different strand
-    /// budget than the receipt's 1000-strand probe (Hero 68005, Near 34002,
-    /// Crowd 17001, Impostor 0). Offset `strand` indices are in the receipt
-    /// sample basis: source curve index = `strand * curve_count / sample_count`.
-    /// That source curve is found in the current rendered budget by the same
+    /// budget than the receipt's 1000-strand probe (for example the round-59
+    /// L2 ladder: Hero 68005, Near 67005, Crowd 66005, Impostor 65005).
+    /// Offset `strand` indices are in the receipt sample basis: source curve
+    /// index = `strand * curve_count / sample_count`. That source curve is
+    /// found in the current rendered budget by the same
     /// `index * curve_count / rendered_count` sampling rule as
-    /// `AuthoredGroom::strands_at_pose`. Returns (hair point offsets, root
-    /// offsets) actually applied; curves not present in this budget are skipped.
+    /// `AuthoredGroom::strands_at_pose`.
+    ///
+    /// Near-complete budgets (for example the 67,005/66,005/65,005 L2 tiers)
+    /// have a sparse sampling grid: the exact `by_curve` intersection can be
+    /// tiny (0 hair / 5 roots at L2) even though ~98.5% of source curves are
+    /// present. When `rendered_count >= sample_count` and the exact index is
+    /// absent, this maps to the nearest rendered source curve by binary
+    /// search, keeping the receipt contact applied at those budgets. Lower
+    /// budgets (< sample_count) keep the original exact-match-only behavior.
+    /// Returns (hair point offsets, root offsets) actually applied.
     pub fn apply_to_sampled_strands(
         &self,
         strands: &mut [HairStrand],
@@ -130,16 +139,46 @@ impl ContactCorrectionReceipt {
         }
         let rendered_count = strands.len();
         let mut by_curve = std::collections::HashMap::with_capacity(rendered_count);
+        let mut sorted_curves = Vec::with_capacity(rendered_count);
         for rendered_index in 0..rendered_count {
             let curve_index =
                 (rendered_index as u64 * curve_count as u64 / rendered_count as u64) as usize;
             by_curve.insert(curve_index, rendered_index);
+            sorted_curves.push(curve_index);
         }
+        let rendered_index_for = |curve_index: usize| -> Option<usize> {
+            if let Some(&rendered_index) = by_curve.get(&curve_index) {
+                return Some(rendered_index);
+            }
+            if rendered_count < sample_count {
+                return None;
+            }
+            match sorted_curves.binary_search(&curve_index) {
+                Ok(position) => Some(position),
+                Err(position) => {
+                    let left = position.checked_sub(1).map(|i| (curve_index - sorted_curves[i], i));
+                    let right = sorted_curves
+                        .get(position)
+                        .map(|&curve| (curve - curve_index, position));
+                    match (left, right) {
+                        (Some((left_distance, left_index)), Some((right_distance, right_index))) => {
+                            if left_distance <= right_distance {
+                                Some(left_index)
+                            } else {
+                                Some(right_index)
+                            }
+                        }
+                        (Some((_, index)), None) | (None, Some((_, index))) => Some(index),
+                        (None, None) => None,
+                    }
+                }
+            }
+        };
         let mut hair_applied = 0usize;
         let mut root_applied = 0usize;
         for offset in &self.hair_offsets {
             let curve_index = (offset.strand as u64 * curve_count as u64 / sample_count as u64) as usize;
-            let Some(&rendered_index) = by_curve.get(&curve_index) else { continue };
+            let Some(rendered_index) = rendered_index_for(curve_index) else { continue };
             let point = strands[rendered_index]
                 .control_points
                 .get_mut(offset.point)
@@ -149,7 +188,7 @@ impl ContactCorrectionReceipt {
         }
         for offset in &self.root_offsets {
             let curve_index = (offset.strand as u64 * curve_count as u64 / sample_count as u64) as usize;
-            let Some(&rendered_index) = by_curve.get(&curve_index) else { continue };
+            let Some(rendered_index) = rendered_index_for(curve_index) else { continue };
             strands[rendered_index].root_pos += Vec3::from_array(offset.offset_m);
             root_applied += 1;
         }

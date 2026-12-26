@@ -931,6 +931,13 @@ fn main() {
     let mut rt_verify = false;
     let mut rt_benchmark = false;
     let mut rt_capture_dir: Option<PathBuf> = None;
+    let mut rt_ab_moonshots_dir: Option<PathBuf> = None;
+    let mut rt_soma = false;
+    let mut rt_turbo = false;
+    let mut rt_fused_denoise = false;
+    let mut rt_sasos = false;
+    let mut rt_ploc = false;
+    let mut rt_sms = false;
     let mut rt_gaussian_relief_dir: Option<PathBuf> = None;
     let mut terrain_benchmark_dir: Option<PathBuf> = None;
     let mut terrain_recipe_path: Option<PathBuf> = None;
@@ -959,6 +966,20 @@ fn main() {
             }
             "--rt-verify" => rt_verify = true,
             "--rt-benchmark" => rt_benchmark = true,
+            "--rt-soma" => rt_soma = true,
+            "--rt-turbo" => rt_turbo = true,
+            "--rt-fused-denoise" => rt_fused_denoise = true,
+            "--rt-sasos" => rt_sasos = true,
+            "--rt-ploc" => rt_ploc = true,
+            "--rt-sms" => rt_sms = true,
+            "--rt-ab-moonshots" => {
+                let Some(dir) = args.get(i + 1).filter(|dir| !dir.starts_with("--")) else {
+                    eprintln!("Usage: fernbank_island --rt-ab-moonshots <DIR>");
+                    std::process::exit(2);
+                };
+                rt_ab_moonshots_dir = Some(PathBuf::from(dir));
+                i += 1;
+            }
             "--terrain-benchmark"
             | "--terrain-recipe"
             | "--terrain-live"
@@ -1056,6 +1077,28 @@ fn main() {
     {
         eprintln!("--terrain-recipe applies to the native island renderer and vehicle simulation");
         std::process::exit(2);
+    }
+
+    if let Some(dir) = rt_ab_moonshots_dir {
+        let any_toggle =
+            rt_soma || rt_turbo || rt_fused_denoise || rt_sasos || rt_ploc || rt_sms;
+        let flags = if any_toggle {
+            rt_proving_ground::MoonshotAbFlags {
+                soma: rt_soma,
+                turbo: rt_turbo,
+                fused_denoise: rt_fused_denoise,
+                sasos: rt_sasos,
+                ploc: rt_ploc,
+                sms: rt_sms,
+            }
+        } else {
+            rt_proving_ground::MoonshotAbFlags::default()
+        };
+        if let Err(err) = rt_proving_ground::run_rt_ab_moonshots(&dir, width, height, flags) {
+            eprintln!("RT AB MOONSHOTS FAILED: {err}");
+            std::process::exit(1);
+        }
+        return;
     }
 
     if let Some(dir) = rt_gaussian_relief_dir {

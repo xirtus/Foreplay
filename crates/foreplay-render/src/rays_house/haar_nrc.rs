@@ -27,7 +27,7 @@ use crate::arbor_nanite_gpu::{
 use crate::gen2_moonshots::{
     HolographicCascadeConfig, PenumbraHologramResult, PenumbraHologramSolver, SdfOccluderEmitter,
 };
-use crate::neural_wavelet_gi::{ShL1Probe, SparseWaveletGiVolume, WaveletShCoeff16, eval_haar_1d};
+use crate::neural_wavelet_gi::{ShL1Probe, SparseWaveletGiVolume, WaveletShCoeff16};
 
 /// MLP layer dimensions (`16 -> 32 -> 32 -> 3`).
 pub const NRC_INPUT_DIM: usize = 16;
@@ -169,22 +169,30 @@ impl MultiResRadianceHash {
         }
     }
 
-    /// Update all 4 spatial hash levels via EMA from a sparse path-tail sample.
+    /// Update all 4 spatial hash levels via surprise-accelerated EMA from a sparse path-tail sample.
+    ///
+    /// When `rel_residual = |tgt_luma - prev_luma| / (prev_luma + 0.05) > 0.6`, that cell's blend
+    /// weight snaps to `1.0` so sudden indirect GI jumps converge in 1–2 frames instead of 9–16.
     pub fn deposit_sample(&mut self, pos: Vec3, normal: Vec3, rgb: Vec3, ema_alpha: f32) {
-        let a = ema_alpha.clamp(0.02, 0.5);
+        let base_a = ema_alpha.clamp(0.02, 0.5);
         let n = normal.normalize_or_zero();
-        let luma = 0.2126 * rgb.x + 0.7152 * rgb.y + 0.0722 * rgb.z;
+        let tgt_luma = 0.2126 * rgb.x + 0.7152 * rgb.y + 0.0722 * rgb.z;
         for grid in &mut self.levels {
             let idx = grid.hash_world_pos(pos);
             let cell = &mut grid.cells[idx];
+            let prev_luma = 0.2126 * cell.sh_dc_rgb_age[0]
+                + 0.7152 * cell.sh_dc_rgb_age[1]
+                + 0.0722 * cell.sh_dc_rgb_age[2];
+            let rel_residual = (tgt_luma - prev_luma).abs() / (prev_luma + 0.05);
+            let a = if rel_residual > 0.6 { 1.0 } else { base_a };
             cell.sh_dc_rgb_age[0] = cell.sh_dc_rgb_age[0] * (1.0 - a) + rgb.x * a;
             cell.sh_dc_rgb_age[1] = cell.sh_dc_rgb_age[1] * (1.0 - a) + rgb.y * a;
             cell.sh_dc_rgb_age[2] = cell.sh_dc_rgb_age[2] * (1.0 - a) + rgb.z * a;
             cell.sh_dc_rgb_age[3] = (cell.sh_dc_rgb_age[3] + 1.0).min(64.0);
-            cell.sh_l1_x_y_z_lum[0] = cell.sh_l1_x_y_z_lum[0] * (1.0 - a) + n.x * luma * a;
-            cell.sh_l1_x_y_z_lum[1] = cell.sh_l1_x_y_z_lum[1] * (1.0 - a) + n.y * luma * a;
-            cell.sh_l1_x_y_z_lum[2] = cell.sh_l1_x_y_z_lum[2] * (1.0 - a) + n.z * luma * a;
-            cell.sh_l1_x_y_z_lum[3] = cell.sh_l1_x_y_z_lum[3] * (1.0 - a) + luma * a;
+            cell.sh_l1_x_y_z_lum[0] = cell.sh_l1_x_y_z_lum[0] * (1.0 - a) + n.x * tgt_luma * a;
+            cell.sh_l1_x_y_z_lum[1] = cell.sh_l1_x_y_z_lum[1] * (1.0 - a) + n.y * tgt_luma * a;
+            cell.sh_l1_x_y_z_lum[2] = cell.sh_l1_x_y_z_lum[2] * (1.0 - a) + n.z * tgt_luma * a;
+            cell.sh_l1_x_y_z_lum[3] = cell.sh_l1_x_y_z_lum[3] * (1.0 - a) + tgt_luma * a;
         }
     }
 }
@@ -312,9 +320,11 @@ struct ShRadianceCellGpu {
 @group(0) @binding(3) var<storage, read_write> weights_sgd_fp16: array<u32>;
 @group(0) @binding(4) var<storage, read_write> weights_ema_fp16: array<u32>;
 
-// 1699 * 4 B = 6,796 B each -> 13,592 B <= 16,384 B workgroup limit
+// 1699 * 4 B = 6,796 B each + 64 * 4 B (256 B) + 64 * 16 B (1,024 B) = 14,872 B <= 16,384 B workgroup limit
 var<workgroup> wg_w: array<f32, 1699>;
 var<workgroup> wg_grad_q16: array<atomic<i32>, 1699>;
+var<workgroup> wg_cidx: array<u32, 64>;
+var<workgroup> wg_tgt: array<vec4<f32>, 64>;
 
 const W1_OFF: u32 = 0u;
 const B1_OFF: u32 = 512u;
@@ -341,6 +351,10 @@ fn read_w_fp16(idx: u32) -> f32 {
     return select(pair.x, pair.y, (idx & 1u) != 0u);
 }
 
+fn quantize_grad_i32(g: f32) -> i32 {
+    return i32(clamp(g * 4096.0, -1.0e6, 1.0e6));
+}
+
 @compute @workgroup_size(64, 1, 1)
 fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
     let tid = lid.x;
@@ -355,19 +369,55 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
     let ema_a = clamp(u.train_params.y, 0.01, 0.5);
     var cell_sizes = array<f32, 4>(0.25, 0.75, 2.25, 6.75);
 
-    // Phase 1: Update multi-resolution spatial hash cells cleanly (strided over samples)
-    for (var s: u32 = tid; s < sample_count; s = s + 64u) {
-        let samp = samples[s];
-        if (samp.pos_weight.w > 0.0) {
-            let p = samp.pos_weight.xyz;
-            let tgt = clamp(samp.target_radiance.xyz, vec3<f32>(0.0), vec3<f32>(32.0));
-            for (var lvl: u32 = 0u; lvl < 4u; lvl = lvl + 1u) {
-                let cidx = hash_cell_idx(p, cell_sizes[lvl], lvl, cap);
-                let prev = hash_cells[cidx].sh_dc_rgb_age;
-                let n_age = min(prev.w + 1.0, 64.0);
-                let mixed = mix(prev.xyz, tgt, ema_a);
-                hash_cells[cidx].sh_dc_rgb_age = vec4<f32>(mixed, n_age);
+    // Phase 1: Parallel 64-thread multi-resolution spatial hash update with
+    // zero-race lowest-index cell ownership and surprise-accelerated per-cell EMA snapping.
+    // All 64 threads load/hash strided batches (s = base + tid) in lockstep;
+    // when multiple threads in a batch collide on the same cell, the lowest-index
+    // owner applies their updates sequentially in deterministic sample order.
+    let luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
+    for (var base: u32 = 0u; base < sample_count; base = base + 64u) {
+        let s = base + tid;
+        var valid = false;
+        var p = vec3<f32>(0.0);
+        var tgt = vec3<f32>(0.0);
+        if (s < sample_count) {
+            let samp = samples[s];
+            if (samp.pos_weight.w > 0.0) {
+                valid = true;
+                p = samp.pos_weight.xyz;
+                tgt = clamp(samp.target_radiance.xyz, vec3<f32>(0.0), vec3<f32>(32.0));
             }
+        }
+        wg_tgt[tid] = vec4<f32>(tgt, select(0.0, 1.0, valid));
+        for (var lvl: u32 = 0u; lvl < 4u; lvl = lvl + 1u) {
+            let my_cidx = select(0xffffffffu, hash_cell_idx(p, cell_sizes[lvl], lvl, cap), valid);
+            wg_cidx[tid] = my_cidx;
+            workgroupBarrier();
+            if (valid) {
+                var is_owner = true;
+                for (var k: u32 = 0u; k < tid; k = k + 1u) {
+                    if (wg_cidx[k] == my_cidx) {
+                        is_owner = false;
+                        break;
+                    }
+                }
+                if (is_owner) {
+                    var prev = hash_cells[my_cidx].sh_dc_rgb_age;
+                    for (var m: u32 = tid; m < 64u; m = m + 1u) {
+                        if (wg_cidx[m] == my_cidx) {
+                            let t_val = wg_tgt[m].xyz;
+                            let t_luma = dot(t_val, luma_w);
+                            let p_luma = dot(prev.xyz, luma_w);
+                            let rel_residual = abs(t_luma - p_luma) / (p_luma + 0.05);
+                            let cell_ema = select(ema_a, 1.0, rel_residual > 0.6);
+                            let n_age = min(prev.w + 1.0, 64.0);
+                            prev = vec4<f32>(mix(prev.xyz, t_val, cell_ema), n_age);
+                        }
+                    }
+                    hash_cells[my_cidx].sh_dc_rgb_age = prev;
+                }
+            }
+            workgroupBarrier();
         }
     }
     workgroupBarrier();
@@ -438,10 +488,10 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
         }
         for (var k: u32 = 0u; k < 3u; k = k + 1u) {
             let dk = d_out[k];
-            atomicAdd(&wg_grad_q16[B3_OFF + k], i32(dk * 4096.0));
+            atomicAdd(&wg_grad_q16[B3_OFF + k], quantize_grad_i32(dk));
             for (var i: u32 = 0u; i < 32u; i = i + 1u) {
                 let wi = W3_OFF + k * 32u + i;
-                atomicAdd(&wg_grad_q16[wi], i32(dk * h2[i] * 4096.0));
+                atomicAdd(&wg_grad_q16[wi], quantize_grad_i32(dk * h2[i]));
                 d_h2[i] = d_h2[i] + dk * wg_w[wi];
             }
         }
@@ -453,10 +503,10 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
         }
         for (var j: u32 = 0u; j < 32u; j = j + 1u) {
             let dz2 = d_h2[j] * select(LEAKY, 1.0, z2[j] >= 0.0);
-            atomicAdd(&wg_grad_q16[B2_OFF + j], i32(dz2 * 4096.0));
+            atomicAdd(&wg_grad_q16[B2_OFF + j], quantize_grad_i32(dz2));
             for (var i: u32 = 0u; i < 32u; i = i + 1u) {
                 let wi = W2_OFF + j * 32u + i;
-                atomicAdd(&wg_grad_q16[wi], i32(dz2 * h1[i] * 4096.0));
+                atomicAdd(&wg_grad_q16[wi], quantize_grad_i32(dz2 * h1[i]));
                 d_h1[i] = d_h1[i] + dz2 * wg_w[wi];
             }
         }
@@ -464,10 +514,10 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
         // Backprop Layer 1
         for (var j: u32 = 0u; j < 32u; j = j + 1u) {
             let dz1 = d_h1[j] * select(LEAKY, 1.0, z1[j] >= 0.0);
-            atomicAdd(&wg_grad_q16[B1_OFF + j], i32(dz1 * 4096.0));
+            atomicAdd(&wg_grad_q16[B1_OFF + j], quantize_grad_i32(dz1));
             for (var i: u32 = 0u; i < 16u; i = i + 1u) {
                 let wi = W1_OFF + j * 16u + i;
-                atomicAdd(&wg_grad_q16[wi], i32(dz1 * x[i] * 4096.0));
+                atomicAdd(&wg_grad_q16[wi], quantize_grad_i32(dz1 * x[i]));
             }
         }
     }
@@ -1354,9 +1404,96 @@ impl HaarNrcEngine {
     }
 }
 
-#[allow(dead_code)]
-fn _keep_haar_helper_imported() -> f32 {
-    eval_haar_1d(0, 0, 4)
+/// Output of the Zero-Variance Control-Variate (ZVCV) residual estimator:
+/// $\hat{L} = I_H + \frac{1}{N} \sum_{i=1}^{N} (L_i - H_i)$.
+///
+/// When the analytic/cached control variate $H$ (whose exact integral $I_H = \int H$ is known)
+/// captures most of the Monte Carlo integrand $L$, the estimator remains mathematically
+/// unbiased ($\mathbb{E}[\hat{L}] = \mathbb{E}[L]$) while collapsing variance to the residual
+/// variance $\mathrm{Var}(L - H)$.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ZvcvEstimate {
+    /// Raw Monte Carlo sample mean $\bar{L} = \frac{1}{N}\sum L_i$.
+    pub raw_mc_mean: f32,
+    /// Unbiased ZVCV estimate $\hat{L} = I_H + \frac{1}{N}\sum (L_i - H_i)$.
+    pub zvcv_mean: f32,
+    /// Mean residual $\frac{1}{N}\sum (L_i - H_i)$.
+    pub residual_mean: f32,
+    /// Sample variance of raw MC samples $L_i$ (Bessel-corrected for `N > 1`).
+    pub raw_mc_variance: f32,
+    /// Sample variance of residuals $(L_i - H_i)$ (Bessel-corrected for `N > 1`).
+    pub zvcv_variance: f32,
+    /// Ratio `raw_mc_variance / zvcv_variance` (`f32::INFINITY` if residual variance is 0 and raw > 0).
+    pub variance_reduction_factor: f32,
+    /// Number of paired samples evaluated (`mc_samples.len().min(control_samples.len())`).
+    pub sample_count: usize,
+}
+
+/// Evaluate the mathematically unbiased Zero-Variance Control-Variate (ZVCV) residual estimator:
+/// $$\hat{L} = I_H + \frac{1}{N} \sum_{i=1}^{N} (L_i - H_i)$$
+///
+/// Accumulates means and sample variances in `f64` for numerical stability. When `N == 0`,
+/// returns `zvcv_mean = analytic_control_integral` and `variance_reduction_factor = 1.0`.
+#[must_use]
+pub fn eval_zvcv_residual_estimator(
+    analytic_control_integral: f32,
+    mc_samples: &[f32],
+    control_samples: &[f32],
+) -> ZvcvEstimate {
+    let n = mc_samples.len().min(control_samples.len());
+    if n == 0 {
+        return ZvcvEstimate {
+            zvcv_mean: analytic_control_integral,
+            variance_reduction_factor: 1.0,
+            ..Default::default()
+        };
+    }
+
+    let n_f = n as f64;
+    let mut sum_l = 0.0_f64;
+    let mut sum_r = 0.0_f64;
+    for i in 0..n {
+        let l = f64::from(mc_samples[i]);
+        let h = f64::from(control_samples[i]);
+        sum_l += l;
+        sum_r += l - h;
+    }
+    let mean_l = sum_l / n_f;
+    let mean_r = sum_r / n_f;
+    let zvcv_mean = f64::from(analytic_control_integral) + mean_r;
+
+    let (raw_var, zvcv_var) = if n > 1 {
+        let mut s2_l = 0.0_f64;
+        let mut s2_r = 0.0_f64;
+        for i in 0..n {
+            let l = f64::from(mc_samples[i]);
+            let r = l - f64::from(control_samples[i]);
+            let dl = l - mean_l;
+            let dr = r - mean_r;
+            s2_l += dl * dl;
+            s2_r += dr * dr;
+        }
+        let denom = (n - 1) as f64;
+        (s2_l / denom, s2_r / denom)
+    } else {
+        (0.0, 0.0)
+    };
+
+    let variance_reduction_factor = if zvcv_var <= 0.0 {
+        if raw_var > 0.0 { f64::INFINITY } else { 1.0 }
+    } else {
+        raw_var / zvcv_var
+    };
+
+    ZvcvEstimate {
+        raw_mc_mean: mean_l as f32,
+        zvcv_mean: zvcv_mean as f32,
+        residual_mean: mean_r as f32,
+        raw_mc_variance: raw_var as f32,
+        zvcv_variance: zvcv_var as f32,
+        variance_reduction_factor: variance_reduction_factor as f32,
+        sample_count: n,
+    }
 }
 
 #[cfg(test)]
@@ -1422,6 +1559,109 @@ mod tests {
             inf[1][3] < 0.05 && inf[1][2] > 0.05,
             "Unseen region smooth fallback: {:?}",
             inf[1]
+        );
+    }
+
+    #[test]
+    fn haar_nrc_surprise_ema_snaps_step_change_in_two_frames() {
+        let mut engine = HaarNrcEngine::default_with_ambient([0.1, 0.1, 0.1]);
+        let dev = WgpuRenderDevice::new_or_fallback();
+        let pos = Vec3::new(1.0, 0.5, -1.0);
+        let dark = NrcTrainingSample {
+            pos_weight: [pos.x, pos.y, pos.z, 1.0],
+            normal_roughness: [0.0, 1.0, 0.0, 0.6],
+            target_radiance: [0.2, 0.2, 0.2, 1.0],
+        };
+        let bright = NrcTrainingSample {
+            pos_weight: [pos.x, pos.y, pos.z, 1.0],
+            normal_roughness: [0.0, 1.0, 0.0, 0.6],
+            target_radiance: [4.0, 3.6, 3.2, 1.0],
+        };
+
+        // Prime cell at low steady state
+        for _ in 0..4 {
+            let _ = engine.train_online_frame(&dev, &[dark]);
+        }
+        // Sudden GI step change (> 0.6 rel_residual) must snap cell EMA in <= 2 frames
+        let _ = engine.train_online_frame(&dev, &[bright]);
+        let _ = engine.train_online_frame(&dev, &[bright]);
+
+        for (lvl_i, grid) in engine.hash_grid.levels.iter().enumerate() {
+            let idx = grid.hash_world_pos(pos);
+            let dc = grid.cells[idx].sh_dc_rgb_age;
+            assert!(
+                (dc[0] - 4.0).abs() < 0.05 && (dc[1] - 3.6).abs() < 0.05,
+                "Level {lvl_i} hash cell did not snap within 2 frames: {dc:?}"
+            );
+        }
+
+        // Also verify small jitter stays on slow base ema_alpha (no spurious snap)
+        let mut grid = MultiResRadianceHash::new(128);
+        grid.deposit_sample(pos, Vec3::Y, Vec3::splat(1.0), 0.25);
+        grid.deposit_sample(pos, Vec3::Y, Vec3::splat(1.2), 0.25);
+        let idx = grid.levels[0].hash_world_pos(pos);
+        let smoothed = grid.levels[0].cells[idx].sh_dc_rgb_age[0];
+        assert!(
+            (smoothed - 1.05).abs() < 1e-4,
+            "Sub-threshold delta must use base EMA 0.25 (expected 1.05, got {smoothed})"
+        );
+    }
+
+    #[test]
+    fn zvcv_residual_estimator_collapses_variance_and_stays_unbiased() {
+        // Control variate H(x) has known exact analytic integral I_H = 2.0,
+        // and captures ~95% of the GI integrand L(x) = H(x) + b + eps(x), where b = 0.35
+        // is a deterministic unmodeled indirect bounce and eps is small zero-mean residual noise.
+        let n = 256usize;
+        let analytic_control_integral = 2.0_f32;
+        let true_residual_bias = 0.35_f32;
+        let expected_true_integral = analytic_control_integral + true_residual_bias;
+
+        let mut control_samples = Vec::with_capacity(n);
+        let mut mc_samples = Vec::with_capacity(n);
+        // Zero-mean paired symmetric oscillations so sample mean of H == I_H and sample mean of eps == 0.
+        for i in 0..n {
+            let phase = ((i as f32 + 0.5) / n as f32) * std::f32::consts::TAU;
+            let h_dev = 1.4 * phase.sin() + 0.6 * (3.0 * phase).cos();
+            let h_i = analytic_control_integral + h_dev;
+            let eps_i = 0.08 * (5.0 * phase).sin();
+            let l_i = h_i + true_residual_bias + eps_i;
+            control_samples.push(h_i);
+            mc_samples.push(l_i);
+        }
+
+        let est =
+            eval_zvcv_residual_estimator(analytic_control_integral, &mc_samples, &control_samples);
+
+        assert_eq!(est.sample_count, n);
+        assert!(
+            (est.zvcv_mean - expected_true_integral).abs() < 1e-5,
+            "ZVCV estimate must be unbiased (expected {expected_true_integral}, got {})",
+            est.zvcv_mean
+        );
+        assert!(
+            (est.zvcv_mean - est.raw_mc_mean).abs() < 1e-5,
+            "with exact control mean, ZVCV mean ({}) must match raw MC mean ({})",
+            est.zvcv_mean,
+            est.raw_mc_mean
+        );
+        assert!(
+            (est.residual_mean - true_residual_bias).abs() < 1e-5,
+            "residual mean must recover unmodeled bias (expected {true_residual_bias}, got {})",
+            est.residual_mean
+        );
+        assert!(
+            est.zvcv_variance < est.raw_mc_variance,
+            "ZVCV variance ({}) must be strictly smaller than raw MC variance ({})",
+            est.zvcv_variance,
+            est.raw_mc_variance
+        );
+        assert!(
+            est.variance_reduction_factor >= 5.0,
+            "expected >= 5x variance reduction, got {:.2}x (raw_var={:.5}, zvcv_var={:.5})",
+            est.variance_reduction_factor,
+            est.raw_mc_variance,
+            est.zvcv_variance
         );
     }
 }

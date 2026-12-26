@@ -49,7 +49,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::fabric_optics::{FabricWeavePreset, charlie_directional_albedo};
 use crate::gen2_moonshots::HoloPrismFace64;
-use crate::gpu_scratch::{ComputeBinding, GpuBufferPool, create_compute_bgl};
+use crate::gpu_scratch::{
+    ComputeBinding, GpuBufferPool, create_compute_bgl, f16_bits_to_f32, f32_to_f16_bits,
+};
 use crate::neural_wavelet_gi::ChebyshevBrdf64;
 use crate::rays_house::RaysHouseLight;
 use crate::rays_house::backend::{compute_2d_dispatch_dims, compute_image_dispatch_dims};
@@ -136,25 +138,143 @@ impl Default for MatsynthCausalTile {
     }
 }
 
-/// Per-pixel GPU evaluation auxiliary buffer written by [`WGSL_CAUSAL_MATSYNTH_EVAL`]
-/// and consumed by [`WGSL_CAUSAL_MATSYNTH_SHADE`] (`80 B`).
-#[repr(C, align(16))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct CausalSurfaceEvalAux {
-    /// `[diffuse_r, diffuse_g, diffuse_b, holoprism_ao]`
-    pub diffuse_ao: [f32; 4],
-    /// `[clearcoat_strength, clearcoat_roughness, charlie_sheen_weight, charlie_roughness]`
-    pub clearcoat_sheen: [f32; 4],
-    /// `[sheared_tx, sheared_ty, sheared_tz, glint_factor]`
-    pub aniso_t_glint: [f32; 4],
-    /// `[blackbody_r, blackbody_g, blackbody_b, aniso_rough_y]`
-    pub emissive_aniso_r: [f32; 4],
-    /// `[cheb_spec_scale, holoprism_dir_shadow, aniso_rough_x, tile_hit_mask]`
-    pub cheb_shadow_irid: [f32; 4],
+/// Pack two `f32` scalars into a single IEEE 754 binary16 pair matching WGSL `pack2x16float`.
+#[inline]
+#[must_use]
+fn pack_f16x2(lo: f32, hi: f32) -> u32 {
+    u32::from(f32_to_f16_bits(lo)) | (u32::from(f32_to_f16_bits(hi)) << 16)
 }
 
-const _: () = assert!(std::mem::size_of::<CausalSurfaceEvalAux>() == 80);
+/// Unpack a single IEEE 754 binary16 pair matching WGSL `unpack2x16float`.
+#[inline]
+#[must_use]
+fn unpack_f16x2(word: u32) -> [f32; 2] {
+    [
+        f16_bits_to_f32((word & 0xFFFF) as u16),
+        f16_bits_to_f32((word >> 16) as u16),
+    ]
+}
+
+/// Per-pixel GPU evaluation auxiliary buffer written by [`WGSL_CAUSAL_MATSYNTH_EVAL`]
+/// and consumed by [`WGSL_CAUSAL_MATSYNTH_SHADE`] (`48 B`, `94.92 MiB` at `1080p`).
+///
+/// Layout (`3 × vec4<u32>`, exact IEEE 754 `f16` parity with WGSL `pack2x16float` /
+/// `unpack2x16float`, exact `f32` sheared tangent, exact `u32` tile id + 1):
+/// - `w0`: `[pack2x16f(diff_r, diff_g), pack2x16f(diff_b, holo_ao), pack2x16f(clearcoat_s, clearcoat_r), pack2x16f(charlie_w, charlie_r)]`
+/// - `w1`: `[pack2x16f(bb_r, bb_g), pack2x16f(bb_b, glint), pack2x16f(aniso_rx, aniso_ry), pack2x16f(cheb_spec, holo_dir_shadow)]`
+/// - `w2`: `[onb_t.x.to_bits(), onb_t.y.to_bits(), onb_t.z.to_bits(), tile_id_p1]`
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct CausalSurfaceEvalAux {
+    pub w0: [u32; 4],
+    pub w1: [u32; 4],
+    pub w2: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<CausalSurfaceEvalAux>() == 48);
+const _: () = assert!(std::mem::size_of::<CausalSurfaceEvalAux>() <= 64);
 const _: () = assert!(std::mem::align_of::<CausalSurfaceEvalAux>() == 16);
+
+impl CausalSurfaceEvalAux {
+    /// Pack unpacked surface-evaluation attributes into the `48 B` GPU representation.
+    #[inline]
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn pack(
+        diff_albedo: [f32; 3],
+        holoprism_ao: f32,
+        clearcoat_strength: f32,
+        clearcoat_roughness: f32,
+        charlie_sheen_weight: f32,
+        charlie_roughness: f32,
+        onb_t: [f32; 3],
+        glint_factor: f32,
+        bb_emissive: [f32; 3],
+        aniso_rx: f32,
+        aniso_ry: f32,
+        cheb_spec: f32,
+        holo_dir_shadow: f32,
+        tile_id_p1: u32,
+    ) -> Self {
+        Self {
+            w0: [
+                pack_f16x2(diff_albedo[0], diff_albedo[1]),
+                pack_f16x2(diff_albedo[2], holoprism_ao),
+                pack_f16x2(clearcoat_strength, clearcoat_roughness),
+                pack_f16x2(charlie_sheen_weight, charlie_roughness),
+            ],
+            w1: [
+                pack_f16x2(bb_emissive[0], bb_emissive[1]),
+                pack_f16x2(bb_emissive[2], glint_factor),
+                pack_f16x2(aniso_rx, aniso_ry),
+                pack_f16x2(cheb_spec, holo_dir_shadow),
+            ],
+            w2: [
+                onb_t[0].to_bits(),
+                onb_t[1].to_bits(),
+                onb_t[2].to_bits(),
+                tile_id_p1,
+            ],
+        }
+    }
+
+    /// Unpack `[diffuse_r, diffuse_g, diffuse_b, holoprism_ao]`.
+    #[inline]
+    #[must_use]
+    pub fn diffuse_ao(self) -> [f32; 4] {
+        let rg = unpack_f16x2(self.w0[0]);
+        let ba = unpack_f16x2(self.w0[1]);
+        [rg[0], rg[1], ba[0], ba[1]]
+    }
+
+    /// Unpack `[clearcoat_strength, clearcoat_roughness, charlie_sheen_weight, charlie_roughness]`.
+    #[inline]
+    #[must_use]
+    pub fn clearcoat_sheen(self) -> [f32; 4] {
+        let cc = unpack_f16x2(self.w0[2]);
+        let ch = unpack_f16x2(self.w0[3]);
+        [cc[0], cc[1], ch[0], ch[1]]
+    }
+
+    /// Unpack `[sheared_tx, sheared_ty, sheared_tz, glint_factor]`.
+    #[inline]
+    #[must_use]
+    pub fn aniso_t_glint(self) -> [f32; 4] {
+        let bg = unpack_f16x2(self.w1[1]);
+        [
+            f32::from_bits(self.w2[0]),
+            f32::from_bits(self.w2[1]),
+            f32::from_bits(self.w2[2]),
+            bg[1],
+        ]
+    }
+
+    /// Unpack `[blackbody_r, blackbody_g, blackbody_b, aniso_rough_y]`.
+    #[inline]
+    #[must_use]
+    pub fn emissive_aniso_r(self) -> [f32; 4] {
+        let rg = unpack_f16x2(self.w1[0]);
+        let bg = unpack_f16x2(self.w1[1]);
+        let ar = unpack_f16x2(self.w1[2]);
+        [rg[0], rg[1], bg[0], ar[1]]
+    }
+
+    /// Unpack `[cheb_spec_scale, holoprism_dir_shadow, aniso_rough_x, tile_hit_mask]`.
+    #[inline]
+    #[must_use]
+    pub fn cheb_shadow_irid(self) -> [f32; 4] {
+        let ar = unpack_f16x2(self.w1[2]);
+        let cs = unpack_f16x2(self.w1[3]);
+        [cs[0], cs[1], ar[0], self.w2[3] as f32]
+    }
+
+    /// Exact `tile_index + 1` hit id (`0` = miss).
+    #[inline]
+    #[must_use]
+    pub const fn tile_id_p1(self) -> u32 {
+        self.w2[3]
+    }
+}
 
 /// GPU uniform block for Causal Matsynth & Radiative Drying passes (`64 B`).
 #[repr(C, align(16))]
@@ -253,6 +373,65 @@ pub fn compile_matsynth_height_to_holoprism(
     HoloPrismFace64::compile_from_patch(
         origin, tangent_u, tangent_v, heights_m, grid_w, grid_h, roughness, metallic, palette_id,
     )
+}
+
+#[inline]
+fn pcg2d_hash_cpu(px: u32, py: u32) -> u32 {
+    let mut v = px
+        .wrapping_mul(1_664_525)
+        .wrapping_add(py.wrapping_mul(1_013_904_223))
+        .wrapping_add(374_761_393);
+    v = (v ^ (v >> 16)).wrapping_mul(2_246_822_519);
+    v ^ (v >> 13)
+}
+
+/// Ray-differential footprint-filtered P-NDF micro-glint evaluation matching the WGSL
+/// `eval_micro_glint_ndf_filtered` helper.
+///
+/// Smoothly blends crisp close-up discrete sparkles (`footprint_uv` small) on the `uv * 96.0`
+/// micro-facet lattice into an energy-conserving smooth GGX lobe at far footprints, suppressing
+/// aliasing fireflies without altering the existing unfiltered `eval_micro_glint_ndf`.
+#[inline]
+#[must_use]
+pub fn eval_micro_glint_ndf_filtered(
+    uv: [f32; 2],
+    footprint_uv: f32,
+    half_vec_align: f32,
+    density: f32,
+    roughness: f32,
+) -> f32 {
+    if density <= 1e-4 || half_vec_align <= 0.0 {
+        return 0.0;
+    }
+    let r = roughness.clamp(0.04, 1.0);
+    let ndh = half_vec_align.clamp(0.0, 1.0);
+    let cells_across = footprint_uv.max(0.0) * 96.0;
+    let footprint_area = cells_across * cells_across;
+    let blend = (footprint_area / (footprint_area + 1.0)).clamp(0.0, 1.0);
+
+    let mut discrete = 0.0_f32;
+    if blend < 0.999 {
+        let cx = ((uv[0] * 96.0).floor() as i32 + 1024) as u32;
+        let cy = ((uv[1] * 96.0).floor() as i32 + 1024) as u32;
+        let h0 = pcg2d_hash_cpu(cx, cy);
+        let h1 = pcg2d_hash_cpu(cx ^ 0x9E37, cy ^ 0x85EB);
+        let gate = (h0 & 1023) as f32 / 1023.0;
+        if gate <= density {
+            let slope_std = (r * 0.5).max(0.06);
+            let j0 = ((h0 >> 10) & 1023) as f32 / 1023.0;
+            let j1 = ((h1 >> 10) & 1023) as f32 / 1023.0;
+            let jitter = (j0 + j1 - 1.0) * slope_std * 0.5;
+            let facet_align = ((ndh.acos() + jitter).max(0.0).cos()).clamp(0.0, 1.0);
+            discrete = facet_align.powf(192.0) * (1.2 + 2.5 * density);
+        }
+    }
+
+    let alpha = (r * r).max(0.0016);
+    let a2 = alpha * alpha;
+    let denom = ndh * ndh * (a2 - 1.0) + 1.0;
+    let ggx_d = a2 / (PI * denom * denom).max(1e-6);
+    let smooth_lobe = ggx_d * density * 0.5;
+    discrete * (1.0 - blend) + smooth_lobe * blend
 }
 
 /// Extract directional slope variance, grain orientation, and `FabricOptics` `Charlie` sheen /
@@ -1010,12 +1189,51 @@ struct ClusterProjectionDeltaGpu {
 };
 
 struct CausalSurfaceEvalAux {
-    diffuse_ao: vec4<f32>,
-    clearcoat_sheen: vec4<f32>,
-    aniso_t_glint: vec4<f32>,
-    emissive_aniso_r: vec4<f32>,
-    cheb_shadow_irid: vec4<f32>,
+    w0: vec4<u32>,
+    w1: vec4<u32>,
+    w2: vec4<u32>,
 };
+
+fn zero_causal_surface_aux() -> CausalSurfaceEvalAux {
+    return CausalSurfaceEvalAux(vec4<u32>(0u), vec4<u32>(0u), vec4<u32>(0u));
+}
+
+fn pack_causal_surface_aux(
+    diff_albedo: vec3<f32>,
+    holoprism_ao: f32,
+    clearcoat_strength: f32,
+    clearcoat_roughness: f32,
+    charlie_w: f32,
+    charlie_r: f32,
+    onb_t: vec3<f32>,
+    glint: f32,
+    bb_emissive: vec3<f32>,
+    aniso_rx: f32,
+    aniso_ry: f32,
+    cheb_spec: f32,
+    holo_dir_shadow: f32,
+    tile_id_p1: u32,
+) -> CausalSurfaceEvalAux {
+    let w0 = vec4<u32>(
+        pack2x16float(vec2<f32>(diff_albedo.x, diff_albedo.y)),
+        pack2x16float(vec2<f32>(diff_albedo.z, holoprism_ao)),
+        pack2x16float(vec2<f32>(clearcoat_strength, clearcoat_roughness)),
+        pack2x16float(vec2<f32>(charlie_w, charlie_r)),
+    );
+    let w1 = vec4<u32>(
+        pack2x16float(vec2<f32>(bb_emissive.x, bb_emissive.y)),
+        pack2x16float(vec2<f32>(bb_emissive.z, glint)),
+        pack2x16float(vec2<f32>(aniso_rx, aniso_ry)),
+        pack2x16float(vec2<f32>(cheb_spec, holo_dir_shadow)),
+    );
+    let w2 = vec4<u32>(
+        bitcast<u32>(onb_t.x),
+        bitcast<u32>(onb_t.y),
+        bitcast<u32>(onb_t.z),
+        tile_id_p1,
+    );
+    return CausalSurfaceEvalAux(w0, w1, w2);
+}
 
 fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     let l2 = dot(v, v);
@@ -1211,6 +1429,38 @@ fn eval_micro_glint_ndf(uv: vec2<f32>, v_tan: vec3<f32>, l_tan: vec3<f32>, slope
     let align = max(dot(facet_n, h), 0.0);
     return pow(align, 192.0) * (1.2 + 2.5 * density);
 }
+
+fn eval_micro_glint_ndf_filtered(uv: vec2<f32>, footprint_uv: f32, half_vec_align: f32, density: f32, roughness: f32) -> f32 {
+    if (density <= 1e-4 || half_vec_align <= 0.0) { return 0.0; }
+    let r = clamp(roughness, 0.04, 1.0);
+    let ndh = clamp(half_vec_align, 0.0, 1.0);
+    let cells_across = max(footprint_uv, 0.0) * 96.0;
+    let footprint_area = cells_across * cells_across;
+    let blend = clamp(footprint_area / (footprint_area + 1.0), 0.0, 1.0);
+
+    // Discrete close-up glint cell evaluation (matches uv * 96.0 lattice).
+    var discrete = 0.0;
+    if (blend < 0.999) {
+        let cell = vec2<u32>(vec2<i32>(floor(uv * 96.0)) + vec2<i32>(1024));
+        let h0 = pcg2d_hash(cell);
+        let h1 = pcg2d_hash(cell ^ vec2<u32>(0x9E37u, 0x85EBu));
+        let gate = f32(h0 & 1023u) / 1023.0;
+        if (gate <= density) {
+            let slope_std = max(r * 0.5, 0.06);
+            let jitter = ((f32((h0 >> 10u) & 1023u) / 1023.0) + (f32((h1 >> 10u) & 1023u) / 1023.0) - 1.0) * slope_std * 0.5;
+            let facet_align = clamp(cos(max(acos(ndh) + jitter, 0.0)), 0.0, 1.0);
+            discrete = pow(facet_align, 192.0) * (1.2 + 2.5 * density);
+        }
+    }
+
+    // Energy-conserving smooth GGX limit at far footprints (eliminates sparkle aliasing).
+    let alpha = max(r * r, 0.0016);
+    let a2 = alpha * alpha;
+    let denom = ndh * ndh * (a2 - 1.0) + 1.0;
+    let ggx_d = a2 / max(PI * denom * denom, 1e-6);
+    let smooth_lobe = ggx_d * density * 0.5;
+    return mix(discrete, smooth_lobe, blend);
+}
 "#;
 
 /// Stage 1: GPU Causal Matsynth evaluation (`WGSL_CAUSAL_MATSYNTH_EVAL`).
@@ -1255,7 +1505,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     clear_gaussian_debug(tidx);
     var surf = trace_surf[tidx];
     if (surf.pos_depth.w < 0.0 || tile_count == 0u) {
-        surface_aux[tidx] = CausalSurfaceEvalAux(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+        surface_aux[tidx] = zero_causal_surface_aux();
         return;
     }
 
@@ -1308,7 +1558,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     if (hit_tile < 0) {
-        surface_aux[tidx] = CausalSurfaceEvalAux(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0, 0.0, 0.0, 0.0));
+        surface_aux[tidx] = zero_causal_surface_aux();
         return;
     }
 
@@ -1591,12 +1841,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let charlie_r = clamp(tile.chebyshev_brdf.params.y, 0.08, 0.95);
 
     let onb_t = t_proj;
-    let onb_b = b_proj;
-    let v_tan = vec3<f32>(dot(v_world, onb_t), dot(v_world, onb_b), dot(v_world, n_world));
-    let l_tan = vec3<f32>(dot(sun_dir, onb_t), dot(sun_dir, onb_b), dot(sun_dir, n_world));
+    // Derive pixel UV footprint from hit distance, vertical trace resolution (~60 deg vFOV), and tile size.
+    let pixel_world_m = coarse_distance * (1.1547 / max(f32(u.dims.y), 1.0));
+    let glint_footprint_uv = pixel_world_m / (size_m * max(ndv, 0.25));
     let glint = select(
         0.0,
-        eval_micro_glint_ndf(uv_eval, v_tan, l_tan, tile.glint_structural.xy, tile.glint_structural.z),
+        eval_micro_glint_ndf_filtered(uv_eval, glint_footprint_uv, ndh, tile.glint_structural.z, eff_rough),
         (flags & TILE_FLAG_MICRO_GLINTS) != 0u,
     );
 
@@ -1605,12 +1855,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     surf.albedo_metallic = vec4<f32>(diff_albedo, surf.albedo_metallic.a);
     trace_surf[tidx] = surf;
 
-    surface_aux[tidx] = CausalSurfaceEvalAux(
-        vec4<f32>(diff_albedo, holoprism_ao),
-        vec4<f32>(clearcoat_strength, clearcoat_roughness, charlie_w, charlie_r),
-        vec4<f32>(onb_t, glint),
-        vec4<f32>(bb_emissive, aniso_ry),
-        vec4<f32>(cheb_spec, holo_dir_shadow, aniso_rx, f32(ti + 1u)),
+    surface_aux[tidx] = pack_causal_surface_aux(
+        diff_albedo,
+        holoprism_ao,
+        clearcoat_strength,
+        clearcoat_roughness,
+        charlie_w,
+        charlie_r,
+        onb_t,
+        glint,
+        bb_emissive,
+        aniso_rx,
+        aniso_ry,
+        cheb_spec,
+        holo_dir_shadow,
+        ti + 1u,
     );
 }
 "#;
@@ -1671,25 +1930,38 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= tw || gid.y >= th) { return; }
     let tidx = gid.y * tw + gid.x;
     let aux = surface_aux[tidx];
-    if (aux.cheb_shadow_irid.w < 0.5) { return; }
+    let tile_id_p1 = aux.w2.w;
+    if (tile_id_p1 == 0u) { return; }
 
     let surf = trace_surf[tidx];
     if (surf.pos_depth.w < 0.0) { return; }
 
+    let aux_diff_rg = unpack2x16float(aux.w0.x);
+    let aux_diff_b_ao = unpack2x16float(aux.w0.y);
+    let aux_cc = unpack2x16float(aux.w0.z);
+    let aux_ch = unpack2x16float(aux.w0.w);
+    let aux_bb_rg = unpack2x16float(aux.w1.x);
+    let aux_bb_b_glint = unpack2x16float(aux.w1.y);
+    let aux_aniso_r = unpack2x16float(aux.w1.z);
+    let aux_cheb_sh = unpack2x16float(aux.w1.w);
+    let aux_diff_rgb = vec3<f32>(aux_diff_rg.x, aux_diff_rg.y, aux_diff_b_ao.x);
+    let aux_bb_rgb = vec3<f32>(aux_bb_rg.x, aux_bb_rg.y, aux_bb_b_glint.x);
+    let aux_t = vec3<f32>(bitcast<f32>(aux.w2.x), bitcast<f32>(aux.w2.y), bitcast<f32>(aux.w2.z));
+
     let n = safe_normalize(surf.normal_roughness.xyz, vec3<f32>(0.0, 1.0, 0.0));
     let v = safe_normalize(u.cam_pos_dt.xyz - surf.pos_depth.xyz, vec3<f32>(0.0, 1.0, 0.0));
     let l = safe_normalize(u.sun_dir_ambient.xyz, vec3<f32>(0.4, 0.85, 0.3));
-    let t = safe_normalize(aux.aniso_t_glint.xyz, vec3<f32>(1.0, 0.0, 0.0));
+    let t = safe_normalize(aux_t, vec3<f32>(1.0, 0.0, 0.0));
     let b = safe_normalize(cross(n, t), vec3<f32>(0.0, 0.0, 1.0));
 
-    let holo_ao = aux.diffuse_ao.w;
-    let holo_dir_shadow = aux.cheb_shadow_irid.y;
-    let clearcoat_s = aux.clearcoat_sheen.x;
-    let clearcoat_r = aux.clearcoat_sheen.y;
-    let charlie_w = aux.clearcoat_sheen.z;
-    let charlie_r = aux.clearcoat_sheen.w;
-    let ax = max(aux.cheb_shadow_irid.z * aux.cheb_shadow_irid.z, 0.002);
-    let ay = max(aux.emissive_aniso_r.w * aux.emissive_aniso_r.w, 0.002);
+    let holo_ao = aux_diff_b_ao.y;
+    let holo_dir_shadow = aux_cheb_sh.y;
+    let clearcoat_s = aux_cc.x;
+    let clearcoat_r = aux_cc.y;
+    let charlie_w = aux_ch.x;
+    let charlie_r = aux_ch.y;
+    let ax = max(aux_aniso_r.x * aux_aniso_r.x, 0.002);
+    let ay = max(aux_aniso_r.y * aux_aniso_r.y, 0.002);
 
     var inp = denoiser_in[tidx];
     let shadow_mod = mix(0.22, 1.0, holo_dir_shadow) * holo_ao;
@@ -1702,11 +1974,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let h = safe_normalize(v + l, n);
     let ndh = max(dot(n, h), 0.0);
     let aniso_spec = eval_ggx_aniso(n, t, b, v, l, ax, ay);
-    let cheb_boost = 0.35 + 0.65 * aux.cheb_shadow_irid.x;
+    let cheb_boost = 0.35 + 0.65 * aux_cheb_sh.x;
 
     var irid_tint = vec3<f32>(1.0);
-    let tile_id_p1 = u32(round(aux.cheb_shadow_irid.w));
-    if (tile_id_p1 > 0u && (tile_id_p1 - 1u) < u.dims.z) {
+    if ((tile_id_p1 - 1u) < u.dims.z) {
         let hit_t = tiles[tile_id_p1 - 1u];
         let film_nm = hit_t.glint_structural.w;
         let flags_t = hit_t.cell_card_delta_flags.w & 0xFFu;
@@ -1715,16 +1986,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
-    let glint_rad = vec3<f32>(aux.aniso_t_glint.w * ndl) * irid_tint;
+    let glint_rad = vec3<f32>(aux_bb_b_glint.y * ndl) * irid_tint;
     let clearcoat_lobe = eval_ggx_iso(n, v, l, clearcoat_r) * clearcoat_s * 1.35;
     let charlie_lobe = eval_charlie_ndf(charlie_r, ndh) * eval_charlie_vis(charlie_r, ndv, ndl) * ndl * charlie_w;
 
     spec_rgb = spec_rgb + (vec3<f32>(aniso_spec * 0.14 * cheb_boost) * irid_tint + vec3<f32>(clearcoat_lobe) + glint_rad) * holo_dir_shadow;
-    diff_rgb = diff_rgb + vec3<f32>(charlie_lobe) * mix(vec3<f32>(1.0), aux.diffuse_ao.rgb, 0.25) * holo_dir_shadow;
+    diff_rgb = diff_rgb + vec3<f32>(charlie_lobe) * mix(vec3<f32>(1.0), aux_diff_rgb, 0.25) * holo_dir_shadow;
 
     inp.diffuse_rgb_refl_dist = vec4<f32>(diff_rgb, inp.diffuse_rgb_refl_dist.w);
     inp.specular_rgb_reactive = vec4<f32>(spec_rgb, inp.specular_rgb_reactive.w);
-    inp.emissive_pad = vec4<f32>(inp.emissive_pad.rgb + aux.emissive_aniso_r.rgb, inp.emissive_pad.w);
+    inp.emissive_pad = vec4<f32>(inp.emissive_pad.rgb + aux_bb_rgb, inp.emissive_pad.w);
     denoiser_in[tidx] = inp;
 }
 "#;
@@ -2261,7 +2532,7 @@ impl CausalMatsynthPipeline {
             );
             self.gaussian_debug_dimensions = [tw, th];
         }
-        let aux_bytes = (trace_pixels * std::mem::size_of::<CausalSurfaceEvalAux>()).max(80) as u64;
+        let aux_bytes = (trace_pixels * std::mem::size_of::<CausalSurfaceEvalAux>()).max(48) as u64;
         let accum_bytes =
             ((cell_count as usize) * std::mem::size_of::<CausalCellAccum16>()).max(16) as u64;
         let eco_bytes =
@@ -2759,5 +3030,122 @@ mod tests {
         assert_eq!(lights.len(), 1);
         assert!(lights[0].color_power[0] > lights[0].color_power[2]);
         assert!(lights[0].color_power[3] > 1.0);
+    }
+
+    #[test]
+    fn footprint_filtered_glint_ndf_suppresses_far_variance_and_preserves_closeup() {
+        let density = 0.45_f32;
+        let roughness = 0.25_f32;
+        let half_vec_align = 0.998_f32;
+
+        // Zero-density and back-facing inputs evaluate cleanly to 0.
+        assert_eq!(
+            eval_micro_glint_ndf_filtered([0.25, 0.75], 0.0, half_vec_align, 0.0, roughness),
+            0.0
+        );
+        assert_eq!(
+            eval_micro_glint_ndf_filtered([0.25, 0.75], 0.01, 0.0, density, roughness),
+            0.0
+        );
+
+        let sample_variance = |footprint_uv: f32| -> (f64, f64) {
+            const N: usize = 32;
+            let mut vals = Vec::with_capacity(N * N);
+            for y in 0..N {
+                for x in 0..N {
+                    let uv = [(x as f32 + 0.5) / N as f32, (y as f32 + 0.5) / N as f32];
+                    let v = eval_micro_glint_ndf_filtered(
+                        uv,
+                        footprint_uv,
+                        half_vec_align,
+                        density,
+                        roughness,
+                    );
+                    assert!(v.is_finite() && v >= 0.0);
+                    vals.push(f64::from(v));
+                }
+            }
+            let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+            let var = vals.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / vals.len() as f64;
+            (mean, var)
+        };
+
+        let (near_mean, near_var) = sample_variance(0.0005);
+        let (_mid_mean, mid_var) = sample_variance(0.02);
+        let (far_mean, far_var) = sample_variance(0.08);
+
+        assert!(
+            near_mean > 0.0 && near_var > 0.0,
+            "close-up should exhibit crisp sparkles"
+        );
+        assert!(
+            mid_var < near_var,
+            "mid footprint must damp sparkle variance"
+        );
+        assert!(
+            far_mean > 0.0,
+            "far footprint must preserve energy-conserving GGX lobe"
+        );
+        let variance_ratio = near_var / far_var.max(1e-12);
+        assert!(
+            variance_ratio >= 5.0,
+            "expected >= 5x lower spatial variance at far footprint, got {variance_ratio:.2}x (near_var={near_var:.6}, far_var={far_var:.6})"
+        );
+
+        // Near footprint converges cleanly to the zero-footprint discrete glint.
+        let mut max_diff = 0.0_f32;
+        for i in 0..16 {
+            let uv = [i as f32 * 0.061, i as f32 * 0.043];
+            let g0 = eval_micro_glint_ndf_filtered(uv, 0.0, half_vec_align, density, roughness);
+            let gn = eval_micro_glint_ndf_filtered(uv, 1e-4, half_vec_align, density, roughness);
+            max_diff = max_diff.max((g0 - gn).abs());
+        }
+        assert!(
+            max_diff < 1e-3,
+            "tiny footprint must converge to close-up discrete glint, max_diff={max_diff}"
+        );
+    }
+
+    #[test]
+    fn causal_surface_eval_aux_48b_roundtrip_and_bounds() {
+        assert_eq!(std::mem::size_of::<CausalSurfaceEvalAux>(), 48);
+        assert_eq!(std::mem::align_of::<CausalSurfaceEvalAux>(), 16);
+        let at_1080p = 1920usize * 1080 * std::mem::size_of::<CausalSurfaceEvalAux>();
+        assert!(at_1080p < 128 * 1024 * 1024);
+
+        let packed = CausalSurfaceEvalAux::pack(
+            [0.25, 0.5, 0.75],
+            0.875,
+            0.9375,
+            0.03125,
+            1.25,
+            0.42,
+            [-0.6, 0.8, 0.0],
+            3.5,
+            [4.25, 1.5, 0.125],
+            0.125,
+            0.375,
+            1.75,
+            0.625,
+            42,
+        );
+        let d = packed.diffuse_ao();
+        assert!((d[0] - 0.25).abs() < 1e-3 && (d[1] - 0.5).abs() < 1e-3);
+        assert!((d[2] - 0.75).abs() < 1e-3 && (d[3] - 0.875).abs() < 1e-3);
+        let cc = packed.clearcoat_sheen();
+        assert!((cc[0] - 0.9375).abs() < 1e-3 && (cc[1] - 0.03125).abs() < 1e-3);
+        assert!((cc[2] - 1.25).abs() < 1e-3 && (cc[3] - 0.42).abs() < 1e-3);
+        let tg = packed.aniso_t_glint();
+        assert_eq!(tg[0].to_bits(), (-0.6_f32).to_bits());
+        assert_eq!(tg[1].to_bits(), 0.8_f32.to_bits());
+        assert_eq!(tg[2].to_bits(), 0.0_f32.to_bits());
+        assert!((tg[3] - 3.5).abs() < 1e-3);
+        let ea = packed.emissive_aniso_r();
+        assert!((ea[0] - 4.25).abs() < 1e-2 && (ea[1] - 1.5).abs() < 1e-2);
+        assert!((ea[2] - 0.125).abs() < 1e-3 && (ea[3] - 0.375).abs() < 1e-3);
+        let cs = packed.cheb_shadow_irid();
+        assert!((cs[0] - 1.75).abs() < 1e-3 && (cs[1] - 0.625).abs() < 1e-3);
+        assert!((cs[2] - 0.125).abs() < 1e-3 && cs[3] == 42.0);
+        assert_eq!(packed.tile_id_p1(), 42);
     }
 }

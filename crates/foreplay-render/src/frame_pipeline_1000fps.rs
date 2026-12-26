@@ -83,22 +83,33 @@ mod nv_push {
 }
 
 /// Encode `batch.dispatches` into `batch.pushbuf_words` in place without reallocating,
-/// matching [`SatinFrameBatch::build`] bit-for-bit.
-fn encode_batch_in_place(batch: &mut SatinFrameBatch, semaphore_gpu_va: u64, fence_value: u32) {
+/// matching [`SatinFrameBatch::build`] bit-for-bit when `shader_cache_dirty` is set.
+///
+/// Only emits `INVALIDATE_SHADER_CACHES_NO_WFI` when `shader_cache_dirty` is `true`
+/// (program change / warm-up / explicit invalidation) so steady-state frames avoid
+/// flushing GPU shader caches unconditionally.
+fn encode_batch_in_place(
+    batch: &mut SatinFrameBatch,
+    semaphore_gpu_va: u64,
+    fence_value: u32,
+    shader_cache_dirty: bool,
+) {
     batch.semaphore_gpu_va = semaphore_gpu_va;
     batch.fence_value = fence_value;
 
     let words = &mut batch.pushbuf_words;
     words.clear();
 
-    // Invalidate shader caches once before the batched frame
-    words.push(nv_push::header(
-        nv_push::SEC_OP_INC_METHOD,
-        SUBC_COMPUTE,
-        nv_push::INVALIDATE_SHADER_CACHES_NO_WFI,
-        1,
-    ));
-    words.push(nv_push::INVALIDATE_NO_WFI_ALL);
+    if shader_cache_dirty {
+        // Invalidate shader caches only when programs or specialization keys changed.
+        words.push(nv_push::header(
+            nv_push::SEC_OP_INC_METHOD,
+            SUBC_COMPUTE,
+            nv_push::INVALIDATE_SHADER_CACHES_NO_WFI,
+            1,
+        ));
+        words.push(nv_push::INVALIDATE_NO_WFI_ALL);
+    }
 
     for d in &batch.dispatches {
         // Upload 0x280-byte SatinRootTable inline to `d.root_gpu_va`
@@ -537,6 +548,8 @@ pub struct FrameBudget1000FpsEngine<T: SatinDoorbellTransport> {
     arena: PipelinedFrameArena,
     camera: LateLatchCamera,
     stage_keys: [ShaderSpecializationKey; FULL_FRAME_STAGE_COUNT],
+    last_kernel_hashes: [u64; FULL_FRAME_STAGE_COUNT],
+    shader_cache_dirty: bool,
     warmed: bool,
     viewport_width: u32,
     viewport_height: u32,
@@ -577,6 +590,8 @@ impl<T: SatinDoorbellTransport> FrameBudget1000FpsEngine<T> {
             arena: PipelinedFrameArena::new(max_instances),
             camera: LateLatchCamera::default(),
             stage_keys,
+            last_kernel_hashes: [0; FULL_FRAME_STAGE_COUNT],
+            shader_cache_dirty: true,
             warmed: false,
             viewport_width: 1920,
             viewport_height: 1080,
@@ -632,6 +647,7 @@ impl<T: SatinDoorbellTransport> FrameBudget1000FpsEngine<T> {
     /// until [`Self::warm_all_stages`] is called again).
     pub fn set_stage_keys(&mut self, keys: [ShaderSpecializationKey; FULL_FRAME_STAGE_COUNT]) {
         self.stage_keys = keys;
+        self.shader_cache_dirty = true;
         self.warmed = false;
     }
 
@@ -641,6 +657,7 @@ impl<T: SatinDoorbellTransport> FrameBudget1000FpsEngine<T> {
         for key in self.stage_keys {
             let _ = self.specializer.specialize_or_get(key, base_wgsl);
         }
+        self.shader_cache_dirty = true;
         self.warmed = true;
         FULL_FRAME_STAGE_COUNT
     }
@@ -681,6 +698,10 @@ impl<T: SatinDoorbellTransport> FrameBudget1000FpsEngine<T> {
             kernel_hashes[i] = kernel.const_folded_ir_hash;
         }
         let pso_hitches = self.specializer.pso_hitches - pso_hitches_before;
+        if pso_hitches > 0 || kernel_hashes != self.last_kernel_hashes {
+            self.shader_cache_dirty = true;
+            self.last_kernel_hashes = kernel_hashes;
+        }
 
         // 2. Advance SoA instance transforms in the current triple-buffered slot (0 heap allocs).
         let slot = self.arena.current_slot_mut();
@@ -688,15 +709,32 @@ impl<T: SatinDoorbellTransport> FrameBudget1000FpsEngine<T> {
         slot.frame_index = frame_index;
         slot.active_instances = instances_updated;
 
-        // 3. Populate reusable SatinRootTable + late-latch camera + 8 dispatches without allocating.
+        // 3. Populate / dirty-patch reusable per-stage dispatches in place without cloning
+        //    the 640-byte SatinRootTable 8x per frame (0 heap allocs, 0 full-struct copies).
         let wg_x = self.viewport_width.div_ceil(8);
         let wg_y = self.viewport_height.div_ceil(8);
         let inst_bytes = (instances_updated * 32) as u32;
         let slot_va_stride = (pipeline_slot as u64) * 0x4000;
+        let inst_va = self.instance_buffer_gpu_va + slot_va_stride;
 
-        slot.batch.dispatches.clear();
-        for (i, &stage) in ForeplaySatinStage::FULL_FRAME.iter().enumerate() {
-            let root = &mut slot.root_table;
+        if slot.batch.dispatches.len() != FULL_FRAME_STAGE_COUNT {
+            slot.batch.dispatches.clear();
+            for (i, &stage) in ForeplaySatinStage::FULL_FRAME.iter().enumerate() {
+                slot.batch.dispatches.push(SatinStageDispatch {
+                    stage,
+                    qmd_gpu_va: self.base_qmd_gpu_va + (i as u64) * 0x100,
+                    root_gpu_va: self.base_root_gpu_va + slot_va_stride + (i as u64) * 0x400,
+                    root_table: SatinRootTable {
+                        workgroups: [0, 0, 1],
+                        words: [0; 160],
+                    },
+                    qmd: None,
+                });
+            }
+        }
+
+        for (i, dispatch) in slot.batch.dispatches.iter_mut().enumerate() {
+            let root = &mut dispatch.root_table;
             root.workgroups = [wg_x, wg_y, 1];
             root.words[0] = wg_x;
             root.words[1] = wg_y;
@@ -710,24 +748,23 @@ impl<T: SatinDoorbellTransport> FrameBudget1000FpsEngine<T> {
             root.words[10] = (kernel_hashes[i] >> 32) as u32;
 
             // Bind per-slot SoA instance buffer GPU VA at buffer slot 0
-            let inst_va = self.instance_buffer_gpu_va + slot_va_stride;
             root.words[64] = inst_va as u32;
             root.words[65] = (inst_va >> 32) as u32;
             root.words[128] = inst_bytes;
 
             // Late-latch the freshest HID camera pose right into the inline 0x280 B root table.
             self.camera.patch_root_table(root);
-
-            slot.batch.dispatches.push(SatinStageDispatch {
-                stage,
-                qmd_gpu_va: self.base_qmd_gpu_va + (i as u64) * 0x100,
-                root_gpu_va: self.base_root_gpu_va + slot_va_stride + (i as u64) * 0x400,
-                root_table: root.clone(),
-            });
         }
 
         // Encode Ampere pushbuffer directly into the pre-allocated Vec<u32> (0 heap allocs).
-        encode_batch_in_place(&mut slot.batch, self.semaphore_gpu_va, fence_value);
+        let flush_shader_caches = self.shader_cache_dirty;
+        encode_batch_in_place(
+            &mut slot.batch,
+            self.semaphore_gpu_va,
+            fence_value,
+            flush_shader_caches,
+        );
+        self.shader_cache_dirty = false;
         let cpu_prep_us = frame_start.elapsed().as_secs_f64() * 1_000_000.0;
 
         // 4. Submit 8-stage frame batch via SatinPlatformBridge (0 syscalls on SexOS).

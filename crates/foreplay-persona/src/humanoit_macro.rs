@@ -604,6 +604,84 @@ impl HumanoitMacroState {
         self.values.clear();
     }
 
+    /// Maps a calibrated [`crate::body_mhr::PersonaBodyPreset`] to a valid
+    /// [`HumanoitMacroState`] spanning stature, frame, fullness, muscle, and
+    /// torso/hip/shoulder proportions.
+    #[must_use]
+    pub fn from_body_preset(preset: crate::body_mhr::PersonaBodyPreset) -> Self {
+        let m = preset.measurements();
+        let p = preset.phenotype();
+        Self::from_measurements(&m, &p)
+    }
+
+    /// Maps anthropometric [`crate::body_mhr::BodyMeasurements`] and
+    /// [`crate::anatomy_phenotype::AnatomicalPhenotypeParams`] into a bounded
+    /// [`HumanoitMacroState`].
+    #[must_use]
+    pub fn from_measurements(
+        measurements: &crate::body_mhr::BodyMeasurements,
+        phenotype: &crate::anatomy_phenotype::AnatomicalPhenotypeParams,
+    ) -> Self {
+        let mut state = Self::new();
+        let mut set_clamped = |id: HumanoitMacroId, raw: f32| {
+            let spec = id.spec();
+            let clamped = if raw.is_finite() {
+                raw.clamp(spec.min, spec.max)
+            } else {
+                spec.default
+            };
+            let _ = state.set(id, clamped);
+        };
+
+        set_clamped(HumanoitMacroId::Height, measurements.height_cm);
+        set_clamped(
+            HumanoitMacroId::Frame,
+            (phenotype.bone_frame_robustness - 0.5) * 140.0,
+        );
+        set_clamped(
+            HumanoitMacroId::Fullness,
+            (phenotype.body_fat - 0.25) * 160.0,
+        );
+        set_clamped(
+            HumanoitMacroId::Muscle,
+            (phenotype.muscle_mass - 0.35) * 150.0,
+        );
+        set_clamped(
+            HumanoitMacroId::Shoulders,
+            (measurements.shoulder_width_cm - 42.0) * 5.0,
+        );
+        set_clamped(
+            HumanoitMacroId::Chest,
+            (measurements.chest_cm - 94.0) * 2.5,
+        );
+        set_clamped(
+            HumanoitMacroId::Bust,
+            (1.0 - phenotype.sex_spectrum) * ((measurements.chest_cm - 88.0) * 2.0),
+        );
+        set_clamped(
+            HumanoitMacroId::Waist,
+            (measurements.waist_cm - 76.0) * 2.5,
+        );
+        set_clamped(
+            HumanoitMacroId::Hips,
+            (measurements.hips_cm - 96.0) * 2.5,
+        );
+        set_clamped(
+            HumanoitMacroId::LegLength,
+            (measurements.inseam_cm - 79.0) * 4.0,
+        );
+        set_clamped(
+            HumanoitMacroId::ArmLength,
+            (measurements.arm_length_cm - 60.0) * 4.5,
+        );
+        set_clamped(
+            HumanoitMacroId::Depth,
+            (phenotype.ribcage_depth - 1.0) * 120.0,
+        );
+
+        state
+    }
+
     /// Humanoit's `normalized()`: `height` stays in cm; every other value is
     /// multiplied by 0.01. Values are already range-validated.
     #[must_use]
@@ -1010,5 +1088,24 @@ mod tests {
                     || !row["max_vertex_delta_mm_at_min"].as_f64().unwrap().eq(&0.0)
             );
         }
+    }
+
+    #[test]
+    fn from_body_preset_produces_valid_diverse_macro_states() {
+        use crate::body_mhr::PersonaBodyPreset;
+        let petite = HumanoitMacroState::from_body_preset(PersonaBodyPreset::FemalePetiteSlender);
+        let muscular =
+            HumanoitMacroState::from_body_preset(PersonaBodyPreset::MaleAthleticMuscular);
+        let curvy = HumanoitMacroState::from_body_preset(PersonaBodyPreset::FemaleCurvyHeavy);
+
+        for preset in PersonaBodyPreset::ALL {
+            let state = HumanoitMacroState::from_body_preset(preset);
+            assert!(state.validate().is_ok(), "preset {preset:?} must validate");
+        }
+
+        assert!(petite.value(HumanoitMacroId::Height) < muscular.value(HumanoitMacroId::Height));
+        assert!(muscular.value(HumanoitMacroId::Muscle) > petite.value(HumanoitMacroId::Muscle));
+        assert!(curvy.value(HumanoitMacroId::Fullness) > petite.value(HumanoitMacroId::Fullness));
+        assert!(curvy.value(HumanoitMacroId::Hips) > petite.value(HumanoitMacroId::Hips));
     }
 }

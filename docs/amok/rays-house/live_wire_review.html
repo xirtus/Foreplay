@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RaysHouse × Soma v2 — Wave 7 Grand-Slam Review (MAE 0.0212 · 5,948 Caustic Hits · 21/21 Wired)</title>
+<style>
+  :root{--bg:#0b0e14;--card:#131823;--border:#232b3d;--text:#e6ecf5;--muted:#90a0b8;--gold:#f4c152;--green:#3dd68c;--cyan:#4cc9f0}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;padding:28px}
+  .wrap{max-width:1240px;margin:0 auto}
+  header{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;border-bottom:1px solid var(--border);padding-bottom:18px;margin-bottom:24px}
+  h1{margin:0;font-size:28px;letter-spacing:-.02em}h2{margin:28px 0 12px;font-size:18px;color:var(--gold)}
+  .badge{display:inline-block;padding:4px 10px;border-radius:999px;font-weight:700;font-size:12px;background:#102a1f;color:var(--green);border:1px solid #1f6b47}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px}
+  .kpi .v{font-size:26px;font-weight:800;color:var(--cyan);margin-top:4px}.kpi .l{font-size:12px;color:var(--muted)}
+  .gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+  .gallery figure{margin:0;background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+  .gallery img{width:100%;display:block;aspect-ratio:16/9;object-fit:cover;background:#000}
+  .gallery figcaption{padding:10px 12px;font-size:12px;color:var(--muted)}
+  .gallery figcaption strong{color:var(--text)}
+  .notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:14px}
+  .notes h3{margin:0 0 6px;font-size:14px;color:var(--cyan)}
+  .notes p{margin:0;color:var(--muted);font-size:13px}
+  code{background:#0e1420;padding:2px 6px;border-radius:4px;color:#b8d4ff;font-size:12px}
+  footer{margin-top:32px;color:var(--muted);font-size:12px;border-top:1px solid var(--border);padding-top:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>RaysHouse × Soma v2 — Wave 7 Grand-Slam Review</h1>
+      <div style="color:var(--muted);margin-top:6px">Apple M5 Metal (<code>--release</code>, <code>1920×1080</code>, <code>367,883</code> tris) · <strong><code>21/21</code> wired</strong> (<code>60,258</code> LOC) · <strong><code>134/134</code> tests</strong> · <code>queue.submit()=2</code></div>
+    </div>
+    <span class="badge">MAE 0.0212 (-32.6%) · 5,948 CAUSTIC HITS · 21/21</span>
+  </header>
+
+  <section class="kpis">
+    <div class="card kpi"><div class="l">HDR Mean Abs Error</div><div class="v" style="color:var(--green)">0.02117</div><div class="l"><strong>-32.6%</strong> drop vs W6 (0.03141) · RMSE=<strong>0.08267</strong></div></div>
+    <div class="card kpi"><div class="l">Real Water Caustic Hits</div><div class="v" style="color:var(--gold)">5,948</div><div class="l">up from <strong>0</strong> (dielectric IOR 1.33/1.5 wired!)</div></div>
+    <div class="card kpi"><div class="l">Mean Luma Parity</div><div class="v" style="color:var(--green)">0.1491</div><div class="l">vs 0.1538 baseline (-3.1%, fixed +18.4% double ambient!)</div></div>
+    <div class="card kpi"><div class="l">Procrustes 4K Delta Tile</div><div class="v" style="color:var(--cyan)">43.5 MiB</div><div class="l">5.5 B/px (5.82× vs raw 253.1 MiB, std_ratio=0.545)</div></div>
+    <div class="card kpi"><div class="l">Tests &amp; Wiring Gate</div><div class="v" style="color:var(--green)">134 / 134</div><div class="l">21/21 WIRED · 0 islands · 1.84× faster p50</div></div>
+  </section>
+
+  <h2>Real 1920×1080 Fernbank Showcase — Wave 7 (Energy Parity + Live Water Caustics)</h2>
+  <div class="gallery">
+    <figure>
+      <img src="./assets/captures/wave7_amok/baseline_1080p.png" alt="Baseline 1080p Wave 7">
+      <figcaption><strong>Baseline + Volumetrics:</strong> <code>p50=136.27ms</code>, <code>luma=0.1538</code>, <code>367,883</code> tris.</figcaption>
+    </figure>
+    <figure>
+      <img src="./assets/captures/wave7_amok/moonshot_1080p.png" alt="Moonshot 1080p Wave 7">
+      <figcaption><strong style="color:var(--green)">Moonshot Wave 7 (All 6 ON + 100% Tris + Caustics):</strong> <code>p50=74.16ms</code> (<strong>1.84× faster</strong>), <code>luma=0.1491</code>, <code>skip=93.82%</code>, <code>caustic_hits=5,948</code>, <code>rays=238,763</code>.</figcaption>
+    </figure>
+    <figure>
+      <img src="./assets/captures/wave7_amok/diff_x8_1080p.png" alt="8x diff heatmap Wave 7">
+      <figcaption><strong>8× Diff Heatmap:</strong> Bright waterfall bias vanished! <code>MAE=0.02117</code> (<strong>-32.6%</strong>), <code>RMSE=0.08267</code>, <code>all_passed=true</code>.</figcaption>
+    </figure>
+  </div>
+
+  <h2>3 Brand-New Soma-v2 Moonshots Verified Live on Apple M5 Metal</h2>
+  <div class="notes">
+    <div class="card">
+      <h3><code>soma_had8_nrc.rs</code> (<code>tc15</code> + <code>M6_r003</code>)</h3>
+      <p>12 frozen <code>1.00-bit</code> pure-sign L2 basis atoms (<code>224 B</code> each, <strong>0 float muls</strong> in inner dots) + 8-WG parallel <code>AdaSign-Newton-Had8 ZO</code> (<code>3,552 B</code> shared mem = <strong>4.19×</strong> smaller than <code>haar_nrc</code>) + <code>v4.2</code> error-feedback fold. Live Metal parity: <strong>PASS</strong> (<code>620×</code> loss drop in 45 steps).</p>
+    </div>
+    <div class="card">
+      <h3><code>soma_looped_cfg_denoise.rs</code> (<code>M9_r001</code> + <code>tc19</code>)</h3>
+      <p>Reuses ONE <code>128 B</code> bilateral block <code>K=3</code> times in-workgroup (<code>6,400 B</code> shared mem, <strong>0 extra G-buffer VRAM</strong>) + zero-train <code>CFG-Spectral</code> (<code>λ∈[0,0.5]</code>). Clears kill gate: <strong>+2.59 dB</strong> (<code>λ=0</code>) / <strong>+0.89 dB</strong> (<code>λ=0.25</code>). Live Metal parity: <strong>PASS</strong>.</p>
+    </div>
+    <div class="card">
+      <h3><code>soma_procrustes_delta.rs</code> (<code>proof_d</code>)</h3>
+      <p>Gauge-invariant <code>SO(8)</code> Procrustes + Cayley retraction packing temporal tiles into <strong><code>44 B / 8 px = 5.5 B/px</code> (<code>43.51 MiB</code> @ 4K)</strong> — <code>-15.4%</code> vs <code>FWHT-64</code> and <code>5.82×</code> vs raw <code>32 B/px</code>. <code>std_ratio=0.5450</code> (beats <code>&lt;0.76</code>), 64-step drift <code>0.00108</code>. Live Metal parity: <strong>PASS</strong>.</p>
+    </div>
+    <div class="card">
+      <h3>Kintsugi Parity &amp; Caustics Fixes</h3>
+      <p>Removed double-counted <code>ambient_fill * hemi</code> in <code>WGSL_SOMA_FUSED_PACK_EVAL_APPLY</code> (<code>luma 0.1821 → 0.1491</code>, <code>MAE 0.03141 → 0.02117</code>). Propagated dielectric IOR (<code>1.33</code> water / <code>1.5</code> glass) into <code>GpuPathTriangle</code> (<code>caustic_hits: 0 → 5,948</code>!).</p>
+    </div>
+  </div>
+
+  <footer>
+    <code>fernbank_island --rt-ab-moonshots docs/amok/rays-house/assets/captures/wave7_amok</code>: <strong>all_passed=true</strong> · <code>check_rayshouse_wiring.py --strict</code>: <strong>PASS (21/21, 60,258 LOC)</strong> · <code>MultiResHoloGrid16K</code> v2: <strong>11.42 Mqueries/s</strong>.
+  </footer>
+</div>
+</body>
+</html>

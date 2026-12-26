@@ -12,6 +12,9 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use crate::gpu_pathtracer::GpuPathTriangle;
+use crate::rays_house::backend::{
+    TlasBvh2Node, build_tlas_bvh2_from_bounds_into, traverse_tlas_bvh2,
+};
 use crate::sexos_gpu::{Cwbvh8Node, TlasBlasCache};
 use crate::{RenderHardwareError, WgpuRenderDevice};
 
@@ -168,11 +171,11 @@ pub struct AcousticProbeSnapshot {
 
 /// Pre-allocated batch raycaster operating over [`TlasBlasCache`] (`Cwbvh8` BLASes + `SoftwareOmm64`).
 ///
-/// Reuses its internal `hits`, `caustic_samples`, and scratch buffers across calls so
-/// per-frame batches incur zero heap allocations once warmed up.
-#[derive(Clone, Debug, Default)]
+/// Reuses its internal `hits`, `caustic_samples`, `tlas_bvh2_nodes`, and scratch buffers across calls
+/// so per-frame batches incur zero heap allocations once warmed up.
+#[derive(Clone, Debug)]
 pub struct CwbvhBatchRaycaster {
-    /// Reusable output buffer populated by [`Self::cast_batch_tlas`].
+    /// Reusable output buffer populated by [`Self::cast_batch_tlas`] and [`Self::cast_batch_tlas_bvh2`].
     pub hits: Vec<BatchRayHit>,
     /// Reusable output buffer populated for [`BatchRayKind::CausticRefraction`] rays.
     pub caustic_samples: Vec<CausticTransmittanceSample>,
@@ -180,6 +183,27 @@ pub struct CwbvhBatchRaycaster {
     probe_rays: Vec<BatchRayDesc>,
     /// Reusable scratch buffer for multi-bounce acoustic reflection taps.
     bounce_taps: Vec<(f32, f32)>,
+    /// Cached hierarchical `TlasBvh2` built from `TlasBlasCache` instance world AABBs.
+    tlas_bvh2_nodes: Vec<TlasBvh2Node>,
+    /// Reusable scratch buffer holding flattened instance world bounds `[min, max]`.
+    tlas_bvh2_bounds: Vec<[[f32; 3]; 2]>,
+    tlas_bvh2_structure_version: u64,
+    tlas_bvh2_transform_version: u64,
+}
+
+impl Default for CwbvhBatchRaycaster {
+    fn default() -> Self {
+        Self {
+            hits: Vec::new(),
+            caustic_samples: Vec::new(),
+            probe_rays: Vec::new(),
+            bounce_taps: Vec::new(),
+            tlas_bvh2_nodes: Vec::new(),
+            tlas_bvh2_bounds: Vec::new(),
+            tlas_bvh2_structure_version: u64::MAX,
+            tlas_bvh2_transform_version: u64::MAX,
+        }
+    }
 }
 
 impl CwbvhBatchRaycaster {
@@ -197,6 +221,10 @@ impl CwbvhBatchRaycaster {
             caustic_samples: Vec::with_capacity(capacity.min(1024)),
             probe_rays: Vec::with_capacity(capacity.min(256)),
             bounce_taps: Vec::with_capacity(256),
+            tlas_bvh2_nodes: Vec::new(),
+            tlas_bvh2_bounds: Vec::new(),
+            tlas_bvh2_structure_version: u64::MAX,
+            tlas_bvh2_transform_version: u64::MAX,
         }
     }
 
@@ -231,6 +259,122 @@ impl CwbvhBatchRaycaster {
         rays: &[BatchRayDesc],
     ) -> BatchRayReceipt {
         cast_slice_into_hits(cache, rays, &mut self.hits)
+    }
+
+    /// Cast a slice of world-space rays against `cache` accelerated by a cached hierarchical
+    /// [`TlasBvh2Node`] tree, replacing linear `O(N_inst)` instance scans while preserving exact
+    /// hit parity and zero reallocations on `self.hits` whenever `self.hits.capacity() >= rays.len()`.
+    pub fn cast_batch_tlas_bvh2(
+        &mut self,
+        cache: &TlasBlasCache,
+        rays: &[BatchRayDesc],
+    ) -> BatchRayReceipt {
+        let start = Instant::now();
+        self.sync_tlas_bvh2(cache);
+        self.hits.clear();
+        if self.hits.capacity() < rays.len() {
+            self.hits.reserve(rays.len() - self.hits.len());
+        }
+
+        let mut hits_found = 0usize;
+        for ray in rays {
+            let len_sq = ray.direction.length_squared();
+            let result = if len_sq > 1e-12 && ray.t_max > 0.0 && !self.tlas_bvh2_nodes.is_empty() {
+                let dir = ray.direction / len_sq.sqrt();
+                let mut best_t = ray.t_max;
+                let mut best_hit: Option<(f32, u32, usize)> = None;
+                let _ = traverse_tlas_bvh2(
+                    &self.tlas_bvh2_nodes,
+                    ray.origin.to_array(),
+                    dir.to_array(),
+                    ray.t_max,
+                    |inst_idx, cur_t| {
+                        let Some(inst) = cache.instances.get(inst_idx as usize) else {
+                            return best_t;
+                        };
+                        let Some(blas) = cache.get_blas(inst.mesh_id) else {
+                            return best_t;
+                        };
+                        let local_origin = inst.world_to_local.transform_point3(ray.origin);
+                        let local_dir = inst.world_to_local.transform_vector3(dir);
+                        if let Some(hit) =
+                            blas.cwbvh
+                                .intersect_ray_heterogeneous(local_origin, local_dir, cur_t)
+                            && hit.t < best_t
+                        {
+                            best_t = hit.t;
+                            best_hit = Some((hit.t, inst.instance_id, hit.prim_index));
+                        }
+                        best_t
+                    },
+                );
+                best_hit
+            } else {
+                None
+            };
+
+            match result {
+                Some((t, instance_id, tri_idx)) => {
+                    hits_found += 1;
+                    self.hits.push(BatchRayHit {
+                        hit: true,
+                        t,
+                        entity_id: u64::from(instance_id),
+                        tri_index: tri_idx as u32,
+                        user_tag: ray.user_tag,
+                    });
+                }
+                None => {
+                    self.hits.push(BatchRayHit {
+                        hit: false,
+                        t: ray.t_max,
+                        entity_id: 0,
+                        tri_index: 0,
+                        user_tag: ray.user_tag,
+                    });
+                }
+            }
+        }
+
+        let elapsed = start.elapsed();
+        let elapsed_us = elapsed.as_micros() as u64;
+        let elapsed_secs = elapsed.as_secs_f64();
+        let rays_per_sec = if elapsed_secs > 0.0 {
+            rays.len() as f64 / elapsed_secs
+        } else {
+            0.0
+        };
+
+        BatchRayReceipt {
+            rays_cast: rays.len(),
+            hits_found,
+            elapsed_us,
+            rays_per_sec,
+        }
+    }
+
+    /// Rebuild the cached CPU `TlasBvh2` only when `TlasBlasCache` structure or transforms change.
+    fn sync_tlas_bvh2(&mut self, cache: &TlasBlasCache) {
+        let needs_rebuild = (self.tlas_bvh2_nodes.is_empty() && !cache.instances.is_empty())
+            || self.tlas_bvh2_structure_version != cache.structure_version()
+            || self.tlas_bvh2_transform_version != cache.transform_version();
+        if !needs_rebuild {
+            return;
+        }
+        self.tlas_bvh2_bounds.clear();
+        if self.tlas_bvh2_bounds.capacity() < cache.instances.len() {
+            self.tlas_bvh2_bounds
+                .reserve(cache.instances.len() - self.tlas_bvh2_bounds.capacity());
+        }
+        for inst in &cache.instances {
+            self.tlas_bvh2_bounds.push([
+                inst.world_bounds.min.to_array(),
+                inst.world_bounds.max.to_array(),
+            ]);
+        }
+        build_tlas_bvh2_from_bounds_into(&self.tlas_bvh2_bounds, &mut self.tlas_bvh2_nodes);
+        self.tlas_bvh2_structure_version = cache.structure_version();
+        self.tlas_bvh2_transform_version = cache.transform_version();
     }
 
     /// Cast Neptune underwater/caustic refraction rays (`BatchRayKind::CausticRefraction`)
@@ -858,6 +1002,8 @@ fn refract_snell(incident: vec3<f32>, normal: vec3<f32>, eta: f32) -> vec3<f32> 
     return normalize(i * eta + n * (eta * cos_i - sqrt(k)));
 }
 
+const CWBVH8_STACK_SIZE: u32 = 32u;
+
 @compute @workgroup_size(64, 1, 1)
 fn cs_cwbvh_batch_ray(@builtin(global_invocation_id) gid: vec3<u32>) {
     let stride = u.counts_and_dispatch.z * 64u;
@@ -927,15 +1073,23 @@ fn cs_cwbvh_batch_ray(@builtin(global_invocation_id) gid: vec3<u32>) {
         let local_o = (inst.world_to_local * vec4<f32>(trace_o, 1.0)).xyz;
         let local_d = (inst.world_to_local * vec4<f32>(trace_d, 0.0)).xyz;
         let inv_local_d = 1.0 / select(local_d, vec3<f32>(1e-6), abs(local_d) < vec3<f32>(1e-6));
+        let octant: u32 = select(0u, 1u, inv_local_d.x < 0.0)
+            | select(0u, 2u, inv_local_d.y < 0.0)
+            | select(0u, 4u, inv_local_d.z < 0.0);
 
         var stack: array<u32, 32>;
-        var sp: u32 = 1u;
-        stack[0] = 0u;
+        var sp: u32 = 0u;
+        var has_node: bool = true;
+        var local_node_idx: u32 = 0u;
 
-        while (sp > 0u) {
-            sp = sp - 1u;
-            let local_node_idx = stack[sp];
+        while (has_node) {
             if (local_node_idx >= node_count) {
+                if (sp > 0u) {
+                    sp = sp - 1u;
+                    local_node_idx = stack[sp];
+                } else {
+                    has_node = false;
+                }
                 continue;
             }
             let node = blas_nodes[node_base + local_node_idx];
@@ -946,8 +1100,12 @@ fn cs_cwbvh_batch_ray(@builtin(global_invocation_id) gid: vec3<u32>) {
                 bitcast<f32>(((node.e_imask >> 16u) & 0xFFu) << 23u),
             );
             let imask = (node.e_imask >> 24u) & 0xFFu;
+            var near_t: f32 = 1e30;
+            var near_child: u32 = 0u;
+            var has_near: bool = false;
 
-            for (var s: u32 = 0u; s < 8u; s = s + 1u) {
+            for (var raw_s: u32 = 0u; raw_s < 8u; raw_s = raw_s + 1u) {
+                let s = raw_s ^ octant;
                 let meta_b = extract_byte8(node.meta_0, node.meta_1, s);
                 if (meta_b == 0u) {
                     continue;
@@ -970,13 +1128,24 @@ fn cs_cwbvh_batch_ray(@builtin(global_invocation_id) gid: vec3<u32>) {
                 }
 
                 if ((imask & (1u << s)) != 0u) {
-                    let inner_slot = meta_b & 0x1Fu;
-                    if (sp < 32u) {
-                        stack[sp] = node.child_base_idx + inner_slot;
+                    let child_idx = node.child_base_idx + (meta_b & 0x1Fu);
+                    if (!has_near) {
+                        near_child = child_idx;
+                        near_t = bhit.x;
+                        has_near = true;
+                    } else if (bhit.x < near_t) {
+                        if (sp < CWBVH8_STACK_SIZE) {
+                            stack[sp] = near_child;
+                            sp = sp + 1u;
+                        }
+                        near_child = child_idx;
+                        near_t = bhit.x;
+                    } else if (sp < CWBVH8_STACK_SIZE) {
+                        stack[sp] = child_idx;
                         sp = sp + 1u;
                     }
                 } else if ((meta_b & 0x80u) == 0u) {
-                    let leaf_tris = (meta_b >> 5u) & 0x03u;
+                    let leaf_tris = (meta_b >> 5u) & 0x07u;
                     let leaf_off = meta_b & 0x1Fu;
                     let start_tri = node.tri_base_idx + leaf_off;
                     for (var k: u32 = 0u; k < leaf_tris; k = k + 1u) {
@@ -1018,6 +1187,15 @@ fn cs_cwbvh_batch_ray(@builtin(global_invocation_id) gid: vec3<u32>) {
                         }
                     }
                 }
+            }
+
+            if (has_near && near_t <= best_t) {
+                local_node_idx = near_child;
+            } else if (sp > 0u) {
+                sp = sp - 1u;
+                local_node_idx = stack[sp];
+            } else {
+                has_node = false;
             }
         }
     }
@@ -1785,6 +1963,22 @@ mod tests {
         assert_eq!(receipt_b.hits_found, receipt_a.hits_found);
         assert_eq!(raycaster.capacity(), initial_cap);
         assert_eq!(raycaster.hits.as_ptr(), initial_ptr);
+
+        // Snapshot linear hits, then verify hierarchical TlasBvh2 path has exact hit parity & zero realloc
+        let linear_hits = raycaster.hits().to_vec();
+        let receipt_bvh2 = raycaster.cast_batch_tlas_bvh2(&cache, &rays);
+        assert_eq!(receipt_bvh2.rays_cast, RAY_COUNT);
+        assert_eq!(receipt_bvh2.hits_found, receipt_a.hits_found);
+        assert_eq!(raycaster.capacity(), initial_cap);
+        assert_eq!(raycaster.hits.as_ptr(), initial_ptr);
+        assert_eq!(raycaster.hits(), linear_hits.as_slice());
+
+        // Second TlasBvh2 cast reuses both cached BVH2 and hit allocation with zero reallocations
+        let bvh2_nodes_ptr = raycaster.tlas_bvh2_nodes.as_ptr();
+        let receipt_bvh2_second = raycaster.cast_batch_tlas_bvh2(&cache, &rays);
+        assert_eq!(receipt_bvh2_second.hits_found, receipt_a.hits_found);
+        assert_eq!(raycaster.hits.as_ptr(), initial_ptr);
+        assert_eq!(raycaster.tlas_bvh2_nodes.as_ptr(), bvh2_nodes_ptr);
 
         // Verify tagged hit metadata
         assert!(raycaster.hits()[0].hit);
