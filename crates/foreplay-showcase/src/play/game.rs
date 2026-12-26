@@ -2288,6 +2288,17 @@ impl Game for IslandGame {
             Some(((at, ahead), far)) => (at + (ahead * 0.6 + Vec3::new(ahead.z, 0.25, -ahead.x)).normalize() * far, at),
             None => (eye, target),
         };
+        // FP_WATCH_LIFE=who,metres,degrees[;…]: the same for passers-by; who is a number, or what
+        // somebody uses, as "cafe table", "bench" or "chat". 0 degrees is from their front.
+        static LIFE: std::sync::LazyLock<Vec<(String, f32, f32)>> = std::sync::LazyLock::new(|| {
+            let v = std::env::var("FP_WATCH_LIFE").unwrap_or_default();
+            v.split(';').filter_map(|b| b.split(',').collect::<Vec<_>>().try_into().ok()).filter_map(|[w, far, a]: [&str; 3]| Some((w.into(), far.parse().ok()?, a.parse().ok()?))).collect()
+        });
+        let watched = LIFE.get((t * 2.0) as usize % LIFE.len().max(1));
+        let (eye, target) = match watched.and_then(|(who, far, a)| Some((self.alive.crowd.as_ref()?.whereabouts(who)?, *far, a.to_radians()))) {
+            Some(((at, yaw), far, a)) => (at + Vec3::new((yaw + a).sin() * far, 1.25 + 0.12 * far, (yaw + a).cos() * far), at + Vec3::Y * 0.95),
+            None => (eye, target),
+        };
         let finds = &crate::play::rpg::pickups::WATCHED;
         let (eye, target) = match finds.get((t * 2.0) as usize % finds.len().max(1)).and_then(|(n, far)| Some((self.rpg.pickup_at(*n)?, *far))) {
             Some((at, far)) => (at + Vec3::new(0.55, 0.6, 0.75).normalize() * far, at + Vec3::Y * far * 0.12),

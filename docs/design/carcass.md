@@ -71,6 +71,11 @@ They have weight, no stiffness, and squeeze through a hole half as wide as thems
 1/24 s takes about 60 to 250 ms. How well they stick to each other was set by eye. The view
 `hauls` of the example shows a lioness that pulls a loop out and lets it go.
 
+View `hunt` is a film of what comes before: a lioness runs a zebra down, and where her fangs go
+in, a patch of skin that follows the moving neck bleeds (`examples/carcass/hunt.rs`, `Wound`).
+`TRY=1` only prints the movement in numbers, `ROUGH=1` leaves the coats out. How hard a fang's
+hole bleeds is a guess. The ground is blurred by the camera's own movement (`Scene::passes`).
+
 How whole skin is bitten open, bite by bite and bleeding, is in
 [breaking-skin.md](breaking-skin.md): view `first`.
 

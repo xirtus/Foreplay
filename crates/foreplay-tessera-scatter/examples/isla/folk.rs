@@ -143,9 +143,12 @@ impl Folk {
         self.person.set_face(&self.person.resting.still());
         let mut f = self.part(&now, &self.front, self.edge());
         let n = &self.looks.face.normals;
-        let moved: Vec<_> = self.eyes.with(&now, m).collect();
+        let moved = self.eyes.with(&now, m);
         let (points, triangles) = &self.brows;
-        f.join(points.iter().map(|&i| i as usize).map(|i| part(moved[i].0, n[i], moved[i].1.to_array(), Of::Hair)), triangles.iter().copied());
+        f.join(points.iter().map(|&i| i as usize).map(|i| {
+            let (place, colour) = moved(i);
+            part(place, n[i], colour.to_array(), Of::Hair)
+        }), triangles.iter().copied());
         f
     }
 

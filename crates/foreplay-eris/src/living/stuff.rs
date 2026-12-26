@@ -1106,8 +1106,11 @@ impl World {
             if at == 0 {
                 break;
             }
-            if self.is_person(v.who) && v.who != owner {
-                self.holds_it_against(owner, Some(v.who), 0.45, e);
+            if self.is_person(v.who) {
+                // Whoever spilled it themselves has nobody else to blame.
+                if v.who != owner {
+                    self.holds_it_against(owner, Some(v.who), 0.45, e);
+                }
                 break;
             }
             at = v.cause;

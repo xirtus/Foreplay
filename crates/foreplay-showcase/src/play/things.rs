@@ -641,8 +641,25 @@ pub fn item(s: &mut impl Build, name: &str, l: &Lies) {
                     Stuff::Metal { rough: 0.2 },
                 );
             }
+            "cup" => cup(s, l.at, l.turn),
             _ => glass(s, l.at, l.turn, 0.100),
         }
+}
+
+/// A small white cup of black coffee, its ear to the right hand.
+pub fn cup(s: &mut impl Build, at: Vec3, turn: Quat) {
+    let glaze = Stuff::Solid { rough: 0.18, coat: 0.9 };
+    let china = v(0.86, 0.84, 0.79);
+    let wall = [(0.0, 0.0), (0.020, 0.0), (0.022, 0.006), (0.033, 0.030), (0.0385, 0.078), (0.0360, 0.078), (0.0300, 0.030), (0.0, 0.010)];
+    s.turned(at, turn, [1.0; 2], &wall, 0.0012, china, glaze);
+    s.turned(at + turn * v(0.0, 0.060, 0.0), turn, [1.0; 2], &[(0.0, 0.0), (0.0345, 0.0), (0.0, 0.0008)], 0.0004, v(0.035, 0.016, 0.007), Stuff::Solid { rough: 0.1, coat: 1.0 });
+    let ear: Vec<Vec3> = (0..=8)
+        .map(|i| {
+            let a = -1.25 + 2.5 * i as f32 / 8.0;
+            at + turn * v(-0.034 - 0.017 * a.cos(), 0.044 + 0.021 * a.sin(), 0.012)
+        })
+        .collect();
+    s.pipe(&ear, 0.0034, china, glaze);
 }
 
 const fn matt(rough: f32) -> Stuff {
