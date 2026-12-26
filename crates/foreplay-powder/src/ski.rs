@@ -390,7 +390,8 @@ impl Skier {
         // Up to a third they only stand against the jump, above it they spring.
         let springs = if braced > 0.0 { ((wish.pop - 0.33) / 0.67).clamp(0.0, 1.0) } else { wish.pop };
         // Legs: rest longer or shorter, swallow what comes, and push only as hard as legs can.
-        let rest = (0.88 - 0.17 * wish.tuck - 0.06 * wish.brake + 0.13 * springs) * size;
+        // In a tuck the knees are bent by 100 degrees, as on film.
+        let rest = (0.88 - 0.21 * wish.tuck - 0.06 * wish.brake + 0.13 * springs) * size;
         let crouch = f32::from(u8::from(self.leaves < 0.8)) * (1.0 - wish.pop.max(braced));
         self.crouch += (crouch - self.crouch) * (1.0 - (-(if crouch > self.crouch { 5.0 } else { 12.0 }) * dt).exp());
         let rest = rest - 0.17 * self.crouch * size;

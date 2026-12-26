@@ -968,6 +968,8 @@ fn crag(s: &mut Set, slope: &Slope) {
         })
     });
     // Big ones carry the edge, small ones lie at the foot and stick out above.
+    // They reach up to the bank of snow, so that no bare wall shows over them.
+    let tall = (high + 1.6) / (1.1 * high);
     let mut x = -34.0;
     let mut i = 0usize;
     while x < 34.0 {
@@ -977,16 +979,22 @@ fn crag(s: &mut Set, slope: &Slope) {
         let foot = slope.column(x, z + 1.7).top();
         // Where they jump the rock stays under the snow.
         let calm = (1.0 - (x / 3.0).powi(2)).max(0.0);
-        let size = 0.86 + 0.42 * pick(1.0) * (1.0 - calm);
+        let grown = 1.0 + (tall - 1.0) * ((x.abs() - 2.2) / 2.5).clamp(0.0, 1.0);
+        let size = grown * (0.86 + 0.42 * pick(1.0) * (1.0 - calm));
         let turn = Quat::from_rotation_y(0.9 * (pick(2.0) - 0.5) + if i % 2 == 0 { 0.0 } else { std::f32::consts::PI });
         s.scene.stands.push(Stand { of: kinds[(i * 5 + i / 6) % 4].clone(), at: v(x, foot - 0.5, z + 0.5 + 0.8 * (pick(3.0) - 0.5)), turn, size });
+        // Where they jump a second row, set back, takes the wall up to the snow.
+        if grown < tall {
+            let turn = turn * Quat::from_rotation_y(std::f32::consts::PI);
+            s.scene.stands.push(Stand { of: kinds[(i * 3 + 1) % 4].clone(), at: v(x + 0.2 * high, foot + 0.62 * high, z - 0.40), turn, size: 0.84 });
+        }
         if pick(4.0) > 0.45 {
             let (x, z) = (x + 3.0 * (pick(5.0) - 0.5), z + 2.4 + 2.5 * pick(6.0));
             if x.abs() > 2.0 {
                 s.scene.stands.push(Stand { of: kinds[4 + i % 2].clone(), at: v(x, slope.column(x, z).top() - 0.3, z), turn: Quat::from_rotation_y(e * 2.4), size: 0.6 + 0.8 * pick(7.0) });
             }
         }
-        x += high * (0.42 + 0.30 * pick(8.0));
+        x += grown * high * (0.42 + 0.30 * pick(8.0));
         i += 1;
     }
 }
