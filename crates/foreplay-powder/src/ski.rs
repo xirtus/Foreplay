@@ -525,7 +525,7 @@ impl Skier {
             * self.sunk.min(0.6)
             * (2.0 * self.skis.waist * 0.25 + 0.9 * self.skis.length * slips);
         let wind = 0.5 * AIR * speed * speed * (0.52 - 0.33 * wish.tuck) * size * size;
-        // Whoever is in it to the hips wades.
+        // Whoever is in it to the hips wades: 0.7 m2 of body with the drag of a plate, in snow as heavy as it is.
         let body = cover.column(land, self.at.x, self.at.z);
         // Beside them, for right under them is the hole they made.
         let beside = [1.0, -1.0].map(|k| cover.column(land, self.at.x + cos * 0.45 * k, self.at.z - sin * 0.45 * k).top());
@@ -537,7 +537,7 @@ impl Skier {
         };
         let wades = inside
             * (0.55 * size * size)
-            * (0.9 * body.rho * speed * speed + 500.0 * strength(body.rho.min(150.0)));
+            * (0.24 * body.rho * speed * speed + 500.0 * strength(body.rho.min(150.0)));
         // Legs that stand deep push against a wall of snow, as high as it still is before them.
         let before = cover.column(land, x + 0.6 * size * sin, z + 0.6 * size * cos).top() - self.feet().y;
         let wall = 0.35
