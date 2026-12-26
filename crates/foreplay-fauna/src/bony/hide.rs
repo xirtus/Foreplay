@@ -485,9 +485,12 @@ impl Hide {
         }
         let e = self.eye(p, plan.dress.flat.is_some() && side < 0.0) / plan.eye.open;
         if let Some(flat) = plan.dress.flat {
-            if side > 0.0 {
-                lift += flat.hill(p);
-            }
+            let over = if side < 0.0 {
+                along(plan.back, x) - y
+            } else {
+                0.0
+            };
+            lift += flat.hill(p, over);
         }
         lift += plan.eye.open
             * ((0.045 + 0.03 * noise(p * 1.1 / plan.eye.open))
@@ -561,11 +564,14 @@ fn tile(q: Vec2) -> (f32, Vec2, Vec2) {
 }
 
 impl Flat {
-    /// How high the skin stands there on the hills that carry its eyes.
+    /// How high the skin stands there on the hills that carry its eyes: on
+    /// the blind side as far below the back as `over`.
     #[must_use]
-    pub fn hill(&self, p: Vec2) -> f32 {
-        let d = self.hills.map(|h| p.distance(h) / self.wide);
-        let d = d[0].min(d[1]);
+    pub fn hill(&self, p: Vec2, over: f32) -> f32 {
+        let p = p + Vec2::Y * 2.0 * over;
+        let [stayed, moved] = self.hills.map(|h| (p - h) / self.wide);
+        // The one that has moved is lower than long.
+        let d = stayed.length().min((moved * vec2(1.0, 1.3)).length());
         self.rise * (1.0 - (d / 1.12).min(1.0).powi(2)).powf(0.75)
     }
 }
