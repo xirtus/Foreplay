@@ -517,11 +517,11 @@ impl Skin {
         }
         if p.on == bone::HEAD {
             // Short on the nose, long on the cheeks.
-            hair = 0.012 + 0.024 * smooth(-1.5, -9.0, m.z) + 0.040 * smooth(-9.0, -19.0, m.z);
+            hair = 0.010 + 0.022 * smooth(-1.5, -9.0, m.z) + 0.040 * smooth(-9.0, -19.0, m.z);
             // Pink skin shows through the thinner fur of the whisker pads; the
             // end of the snout is furred like the bridge, only paler.
             let pad = vec3(m.x, m.y, m.z).distance(vec3(2.0, 0.0, -3.6));
-            hair = hair.max(0.030 * smooth(4.6, 3.0, pad));
+            hair = hair.max(0.017 * smooth(4.6, 3.0, pad));
             blend(
                 &mut c,
                 vec3(0.265, 0.128, 0.116),

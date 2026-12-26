@@ -627,19 +627,26 @@ impl Plan {
             });
         };
         for s in [1.0f32, -1.0] {
-            // A comma: wide and round below, a narrow slit above, and the way in.
-            let rim = |t: f32, u: f32, ahead: f32| {
-                let way = vec3(s, 0.0, 0.0) + down * ahead + brow * 0.45;
-                surface(&skull, h(0.015 * s, t, u), way)
-            };
-            let (top, mid, low) = (
-                rim(0.468, 0.022, 0.0),
-                rim(0.488, 0.019, 0.10),
-                rim(0.510, 0.008, 0.45),
-            );
-            carve(top, mid, 0.0080, 0.0135, 0.005);
-            carve(mid, low, 0.0130, 0.0195, 0.004);
-            carve(low, h(0.022 * s, 0.470, 0.004), 0.0165, 0.0120, 0.004);
+            // Drawn from a photograph: a shallow oval, in it from the front the
+            // fold of the inner wing, and round that behind the way in, a slit
+            // above and wide below.
+            let way = |ahead: f32| vec3(s, 0.0, 0.0) + down * ahead + brow * 0.45;
+            let rim = |t: f32, u: f32, ahead: f32| surface(&skull, h(0.015 * s, t, u), way(ahead));
+            let middle = rim(0.490, 0.006, 0.15) + way(0.15).normalize() * 0.0215;
+            carve(middle, middle, 0.0270, 0.0270, 0.006);
+            let bow = [
+                (0.463, 0.024, 0.0034),
+                (0.470, 0.009, 0.0060),
+                (0.481, -0.004, 0.0082),
+                (0.494, -0.008, 0.0100),
+                (0.507, -0.006, 0.0078),
+            ];
+            for w in bow.windows(2) {
+                let [a, b] = [w[0], w[1]];
+                carve(rim(a.0, a.1, 0.10), rim(b.0, b.1, 0.10), a.2, b.2, 0.003);
+            }
+            let deep = rim(0.494, -0.007, 0.10);
+            carve(deep, h(0.020 * s, 0.470, 0.002), 0.0120, 0.0100, 0.005);
         }
         // From corner to corner round the front of the lips.
         let lip: Vec<Vec3> = (-12..=12)

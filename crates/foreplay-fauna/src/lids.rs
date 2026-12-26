@@ -748,7 +748,13 @@ impl Plan {
             let out = away / ((edge + reach(turn)) * r);
             // The brow of a boar comes down over the upper lid.
             let over = if boar { smooth(-0.15, 0.30, turn.sin()) } else { 0.0 };
-            let bald = if boar { [0.66 - 0.20 * over, 0.80 - 0.22 * over] } else { [0.86, 1.0] };
+            let bald = if boar {
+                [0.66 - 0.20 * over, 0.80 - 0.22 * over]
+            } else if self.sight == AnimalEye::Mouse {
+                [0.78, 0.90]
+            } else {
+                [0.86, 1.0]
+            };
             let dive = slit.dive - 0.36 * over;
             v.hair *= smooth(bald[0], bald[1], out);
             if boar {
@@ -912,13 +918,19 @@ impl Plan {
             // Hair begins behind the rim and ends under the coat.
             skin.hair *= if male {
                 smooth(0.02, 0.12, s)
-            } else if wolf || boar || self.sight == AnimalEye::Mouse {
+            } else if self.sight == AnimalEye::Mouse {
+                smooth(0.0, 0.12, s)
+            } else if wolf || boar {
                 smooth(0.04, 0.26, s)
             } else {
                 smooth(0.08, 0.45, s)
             };
             skin.hair *= smooth(1.0, 0.95, s);
-            skin.hair *= (1.0 - if self.name == "giraffe" { 1.0 } else { 0.85 } * dark) * short(pos);
+            skin.hair *= (1.0 - match self.name {
+                "giraffe" => 1.0,
+                "house mouse" => 0.55,
+                _ => 0.85,
+            } * dark) * short(pos);
             skin.rough += (if fox { 0.42 } else { 0.80 } - skin.rough) * dark;
             // The edge itself is wet.
             let wet = if male { 0.75 } else { 0.16 };
@@ -1552,13 +1564,16 @@ impl Plan {
                 nose: 1.0,
                 ..round
             },
-            // A bead that stands out of the fur, all pupil, in a thin dark rim.
+            // A bead, all pupil, in an almond that points down to the nose. The
+            // edge of the lids is dark, and dark short hair stands on it.
             (AnimalEye::Mouse, _) => Slit {
-                up: 0.80,
-                low: 0.80,
-                ends: [1.24, 1.14],
-                level: 0.12,
-                dark: [0.12, 0.24, 0.14],
+                up: 0.70,
+                low: 0.66,
+                ends: [1.36, 1.10],
+                level: 0.0,
+                dark: [0.40, 0.62, 0.62],
+                sharp: 0.45,
+                skin: vec3(0.016, 0.011, 0.010),
                 dive: 0.32,
                 reach: 0.42,
                 sink: 0.70,
