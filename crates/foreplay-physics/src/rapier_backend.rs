@@ -1850,11 +1850,12 @@ fn point_gravity_vec<V: PhysVec>(center_w: V, world_pos: V, gravity: f32, unit_d
 
 /// Generic reusable scratch buffers owned by [`RapierSpace3D`] and [`RapierSpace2D`] for zero-alloc `step()`.
 struct StepScratch<Rbh, Ch, Aabb, RVec, V, A> {
-    temp_restores: Vec<(Rbh, f32, f32, f32, RVec)>,
-    sorted_areas: Vec<(NodeId, Aabb)>,
+    temp_restores: Vec<AreaTempRestore<Rbh, RVec>>,
+    sorted_areas: Vec<SortedArea<Ch, Aabb>>,
     body_entries: Vec<AreaBodyEntry<Rbh, Ch, Aabb, V, A>>,
     body_updates: Vec<AreaBodyUpdate<Rbh, V, A>>,
     overlapping: Vec<NodeId>,
+    area_pair_hits: Vec<(NodeId, usize)>,
 }
 
 impl<Rbh, Ch, Aabb, RVec, V, A> Default for StepScratch<Rbh, Ch, Aabb, RVec, V, A> {
@@ -1865,8 +1866,25 @@ impl<Rbh, Ch, Aabb, RVec, V, A> Default for StepScratch<Rbh, Ch, Aabb, RVec, V, 
             body_entries: Vec::new(),
             body_updates: Vec::new(),
             overlapping: Vec::new(),
+            area_pair_hits: Vec::new(),
         }
     }
+}
+
+struct SortedArea<Ch, Aabb> {
+    area_id: NodeId,
+    collider_handle: Ch,
+    aabb: Aabb,
+    priority: i32,
+    collision_mask: u32,
+}
+
+struct AreaTempRestore<Rbh, RVec> {
+    rb_handle: Rbh,
+    restore_grav_scale: Option<f32>,
+    restore_lin_damp: Option<f32>,
+    restore_ang_damp: Option<f32>,
+    undo_force: Option<RVec>,
 }
 
 struct AreaBodyEntry<Rbh, Ch, Aabb, V, A> {
@@ -1880,6 +1898,8 @@ struct AreaBodyEntry<Rbh, Ch, Aabb, V, A> {
     grav_scale: f32,
     linvel: V,
     angvel: A,
+    lin_damp: f32,
+    ang_damp: f32,
     col_layer: u32,
 }
 
@@ -1887,9 +1907,37 @@ struct AreaBodyUpdate<Rbh, V, A> {
     rb_handle: Rbh,
     override_grav: bool,
     added_force: V,
+    orig_lv: V,
     new_lv: V,
+    orig_av: A,
     new_av: A,
+    orig_ld: f32,
+    orig_ad: f32,
     damp_override: Option<(f32, f32)>,
+}
+
+#[inline]
+fn merge_aabb_3d(dst: &mut r3d::Aabb, src: &r3d::Aabb) {
+    dst.mins = dst.mins.min(src.mins);
+    dst.maxs = dst.maxs.max(src.maxs);
+}
+#[inline]
+fn merge_aabb_2d(dst: &mut r2d::Aabb, src: &r2d::Aabb) {
+    dst.mins = dst.mins.min(src.mins);
+    dst.maxs = dst.maxs.max(src.maxs);
+}
+#[inline]
+fn aabb_contains_pt_3d(a: &r3d::Aabb, p: r3d::Vector) -> bool {
+    p.x >= a.mins.x
+        && p.x <= a.maxs.x
+        && p.y >= a.mins.y
+        && p.y <= a.maxs.y
+        && p.z >= a.mins.z
+        && p.z <= a.maxs.z
+}
+#[inline]
+fn aabb_contains_pt_2d(a: &r2d::Aabb, p: r2d::Vector) -> bool {
+    p.x >= a.mins.x && p.x <= a.maxs.x && p.y >= a.mins.y && p.y <= a.maxs.y
 }
 
 type StepScratch3D =
@@ -2118,6 +2166,8 @@ macro_rules! impl_rapier_space_shared {
         from_angvel: $from_angvel:expr,
         angvel_changed: $angvel_changed:path,
         aabb_vol: $aabb_vol:path,
+        merge_aabb: $merge_aabb:path,
+        aabb_contains_pt: $aabb_contains_pt:path,
         to_pose: $to_pose:path,
         rotate_area_pt: $rotate_area_pt:path,
         safe_unit: $safe_unit:path
@@ -2173,211 +2223,493 @@ macro_rules! impl_rapier_space_shared {
                 scratch.sorted_areas.clear();
                 scratch.body_entries.clear();
                 scratch.body_updates.clear();
+                scratch.area_pair_hits.clear();
 
                 if !self.areas.is_empty() {
-                    for (&area_id, area) in &self.areas {
-                        let aabb = self
-                            .colliders
-                            .get(area.collider_handle)
-                            .map($r::Collider::compute_aabb)
-                            .unwrap_or_else($r::Aabb::new_invalid);
-                        scratch.sorted_areas.push((area_id, aabb));
-                    }
-                    scratch.sorted_areas.sort_by(|a, b| {
-                        let pa = self.areas.get(&a.0).map_or(0, |x| x.config.priority);
-                        let pb = self.areas.get(&b.0).map_or(0, |x| x.config.priority);
-                        pb.cmp(&pa).then_with(|| a.0.cmp(&b.0))
-                    });
-
-                    for (&node_id, &rb_handle) in &self.node_to_body {
-                        let Some(rb) = self.bodies.get(rb_handle) else {
-                            continue;
-                        };
-                        if !rb.is_dynamic() {
-                            continue;
-                        }
-                        let ch = self.node_to_collider.get(&node_id).copied();
-                        let (aabb, vol, col_layer) = if let Some(ch_h) = ch
-                            && let Some(co) = self.colliders.get(ch_h)
-                        {
-                            let a = co.compute_aabb();
-                            let raw_vol = co.shape().mass_properties(1.0).mass();
-                            let v = if raw_vol.is_finite() && raw_vol > 1e-6 {
-                                raw_vol
-                            } else {
-                                $aabb_vol(&a)
-                            };
-                            (Some(a), v, co.collision_groups().memberships.bits())
-                        } else {
-                            (None, 0.5, 1)
-                        };
-                        scratch.body_entries.push(AreaBodyEntry {
-                            node_id,
-                            rb_handle,
-                            body_ch: ch,
-                            pos: $from_rvec(rb.translation()),
-                            body_aabb: aabb,
-                            vol,
-                            mass: rb.mass().max(1e-4),
-                            grav_scale: rb.gravity_scale(),
-                            linvel: $from_rvec(rb.linvel()),
-                            angvel: ($from_angvel)(rb.angvel()),
-                            col_layer,
+                    if self.areas_dirty {
+                        // An area acts on every body whose layer is in the area's mask, whatever
+                        // the body itself looks for. Rapier's intersection graph needs both sides
+                        // to match, so bodies that do not look for an area need the full test.
+                        self.one_sided_area_filters = self.areas.values().any(|area| {
+                            self.node_to_collider.values().any(|&ch| {
+                                self.colliders.get(ch).is_some_and(|co| {
+                                    let groups = co.collision_groups();
+                                    (area.config.collision_mask & groups.memberships.bits()) != 0
+                                        && (groups.filter.bits() & area.config.collision_layer) == 0
+                                })
+                            })
                         });
                     }
+                    let test_every_body = self.areas_dirty || self.one_sided_area_filters;
+                    let need_area_aabbs = test_every_body || !self.colliderless_dynamics.is_empty();
+                    for (&area_id, area) in &self.areas {
+                        let aabb = if need_area_aabbs {
+                            self.colliders
+                                .get(area.collider_handle)
+                                .map($r::Collider::compute_aabb)
+                                .unwrap_or_else($r::Aabb::new_invalid)
+                        } else {
+                            $r::Aabb::new_invalid()
+                        };
+                        scratch.sorted_areas.push(SortedArea {
+                            area_id,
+                            collider_handle: area.collider_handle,
+                            aabb,
+                            priority: area.config.priority,
+                            collision_mask: area.config.collision_mask,
+                        });
+                    }
+                    scratch.sorted_areas.sort_by(|a, b| {
+                        b.priority
+                            .cmp(&a.priority)
+                            .then_with(|| a.area_id.cmp(&b.area_id))
+                    });
 
-                    let dispatcher = self.narrow_phase.query_dispatcher();
-                    for entry in &scratch.body_entries {
-                        let (base_ld, base_ad) = self
-                            .body_base_damping
-                            .get(&entry.node_id)
-                            .copied()
-                            .unwrap_or_else(|| {
-                                self.bodies.get(entry.rb_handle).map_or((0.0, 0.0), |b| {
-                                    (b.linear_damping(), b.angular_damping())
-                                })
-                            });
+                    let mut union_aabb = scratch.sorted_areas[0].aabb;
+                    if need_area_aabbs {
+                        for sa in &scratch.sorted_areas[1..] {
+                            $merge_aabb(&mut union_aabb, &sa.aabb);
+                        }
+                    }
 
-                        scratch.overlapping.clear();
-                        for &(area_id, area_aabb) in &scratch.sorted_areas {
-                            let Some(area) = self.areas.get(&area_id) else {
+                    let wake_on_area_update = self.areas_dirty;
+                    if test_every_body {
+                        for (&node_id, &rb_handle) in &self.node_to_body {
+                            let Some(rb) = self.bodies.get(rb_handle) else {
                                 continue;
                             };
-                            if (area.config.collision_mask & entry.col_layer) == 0 {
+                            // On dirty ticks (area/body mutation), include sleeping bodies so
+                            // newly spawned wind/gravity areas wake them on the next step().
+                            if !rb.is_dynamic() || (rb.is_sleeping() && !self.areas_dirty) {
                                 continue;
                             }
-                            let Some(area_co) = self.colliders.get(area.collider_handle) else {
-                                continue;
+                            let ch = self.node_to_collider.get(&node_id).copied();
+                            let pos = $from_rvec(rb.translation());
+                            let (aabb, vol, col_layer) = if let Some(ch_h) = ch
+                                && let Some(co) = self.colliders.get(ch_h)
+                            {
+                                let a = co.compute_aabb();
+                                if !union_aabb.intersects(&a) {
+                                    continue;
+                                }
+                                let v = self.collider_volumes.get(&ch_h).copied().unwrap_or_else(|| {
+                                    let raw_vol = co.shape().mass_properties(1.0).mass();
+                                    let computed = if raw_vol.is_finite() && raw_vol > 1e-6 {
+                                        raw_vol
+                                    } else {
+                                        $aabb_vol(&a)
+                                    };
+                                    self.collider_volumes.insert(ch_h, computed);
+                                    computed
+                                });
+                                (Some(a), v, co.collision_groups().memberships.bits())
+                            } else {
+                                if !$aabb_contains_pt(&union_aabb, $to_rvec(pos)) {
+                                    continue;
+                                }
+                                (None, 0.5, 1)
                             };
-                            let overlaps = if let Some(bch) = entry.body_ch {
-                                if self
-                                    .narrow_phase
-                                    .intersection_pair(area.collider_handle, bch)
-                                    == Some(true)
-                                {
-                                    true
-                                } else if let Some(b_co) = self.colliders.get(bch) {
-                                    let b_aabb =
-                                        entry.body_aabb.unwrap_or_else(|| b_co.compute_aabb());
-                                    if area_aabb.intersects(&b_aabb) {
-                                        let pos12 = area_co.position().inv_mul(b_co.position());
-                                        dispatcher
-                                            .intersection_test(
-                                                &pos12,
-                                                area_co.shape(),
-                                                b_co.shape(),
-                                            )
-                                            .is_ok_and(|hit| hit.intersecting)
+                            scratch.body_entries.push(AreaBodyEntry {
+                                node_id,
+                                rb_handle,
+                                body_ch: ch,
+                                pos,
+                                body_aabb: aabb,
+                                vol,
+                                mass: rb.mass().max(1e-4),
+                                grav_scale: rb.gravity_scale(),
+                                linvel: $from_rvec(rb.linvel()),
+                                angvel: ($from_angvel)(rb.angvel()),
+                                lin_damp: rb.linear_damping(),
+                                ang_damp: rb.angular_damping(),
+                                col_layer,
+                            });
+                        }
+
+                        let dispatcher = self.narrow_phase.query_dispatcher();
+                        for entry in &scratch.body_entries {
+                            scratch.overlapping.clear();
+                            for sa in &scratch.sorted_areas {
+                                if (sa.collision_mask & entry.col_layer) == 0 {
+                                    continue;
+                                }
+                                let Some(area) = self.areas.get(&sa.area_id) else {
+                                    continue;
+                                };
+                                let Some(area_co) = self.colliders.get(area.collider_handle) else {
+                                    continue;
+                                };
+                                let overlaps = if let Some(bch) = entry.body_ch {
+                                    if let Some(b_co) = self.colliders.get(bch) {
+                                        let b_aabb =
+                                            entry.body_aabb.unwrap_or_else(|| b_co.compute_aabb());
+                                        if sa.aabb.intersects(&b_aabb) {
+                                            if self
+                                                .narrow_phase
+                                                .intersection_pair(area.collider_handle, bch)
+                                                == Some(true)
+                                            {
+                                                true
+                                            } else {
+                                                let pos12 =
+                                                    area_co.position().inv_mul(b_co.position());
+                                                dispatcher
+                                                    .intersection_test(
+                                                        &pos12,
+                                                        area_co.shape(),
+                                                        b_co.shape(),
+                                                    )
+                                                    .is_ok_and(|hit| hit.intersecting)
+                                            }
+                                        } else {
+                                            false
+                                        }
                                     } else {
                                         false
                                     }
                                 } else {
-                                    false
-                                }
-                            } else {
-                                area_co
-                                    .shape()
-                                    .contains_point(area_co.position(), $to_rvec(entry.pos))
-                            };
-                            if overlaps {
-                                scratch.overlapping.push(area_id);
-                            }
-                        }
-
-                        if scratch.overlapping.is_empty() {
-                            continue;
-                        }
-
-                        let sample = self.evaluate_area_overrides(
-                            &scratch.overlapping,
-                            entry.pos,
-                            base_ld,
-                            base_ad,
-                            entry.node_id.index as f32,
-                        );
-
-                        let mut added_force = <$V as PhysVec>::ZERO;
-                        let mut new_lv = entry.linvel;
-                        let mut new_av = entry.angvel;
-
-                        if sample.has_gravity_override {
-                            added_force = added_force
-                                .add(sample.gravity.scale(entry.grav_scale * entry.mass));
-                        }
-                        if sample.wind_acceleration.len_sq() > 1e-10 {
-                            added_force =
-                                added_force.add(sample.wind_acceleration.scale(entry.mass));
-                        }
-                        if let Some(buoy) = sample.buoyancy {
-                            let (min_y, max_y) = entry
-                                .body_aabb
-                                .map_or((entry.pos.y() - 0.5, entry.pos.y() + 0.5), |a| {
-                                    (a.mins.y, a.maxs.y)
-                                });
-                            let submerged_frac = ((buoy.surface_y - min_y)
-                                / (max_y - min_y).max(0.05))
-                            .clamp(0.0, 1.0);
-                            if submerged_frac > 0.0 {
-                                let eff_g = if sample.has_gravity_override {
-                                    sample.gravity
-                                } else {
-                                    self.gravity
+                                    let pt = $to_rvec(entry.pos);
+                                    $aabb_contains_pt(&sa.aabb, pt)
+                                        && area_co.shape().contains_point(area_co.position(), pt)
                                 };
-                                let g_mag = eff_g.len().max(9.81);
-                                let up_dir = eff_g.neg().safe_unit_normal();
-                                added_force = added_force.add(up_dir.scale(
-                                    buoy.fluid_density * entry.vol * submerged_frac * g_mag,
-                                ));
-
-                                let lin_drag = (buoy.linear_drag * submerged_frac * dt_seconds)
-                                    .clamp(0.0, 0.95);
-                                new_lv = new_lv.add(buoy.flow_velocity.sub(new_lv).scale(lin_drag));
-                                new_av *= (1.0 - buoy.angular_drag * submerged_frac * dt_seconds)
-                                    .clamp(0.05, 1.0);
+                                if overlaps {
+                                    scratch.overlapping.push(sa.area_id);
+                                }
                             }
-                        }
 
-                        let damp_override = (sample.has_linear_damp_override
-                            || sample.has_angular_damp_override)
-                            .then_some((sample.linear_damping, sample.angular_damping));
+                            if scratch.overlapping.is_empty() {
+                                continue;
+                            }
 
-                        if sample.has_gravity_override
-                            || added_force.len_sq() > 1e-12
-                            || new_lv.sub(entry.linvel).len_sq() > 1e-12
-                            || $angvel_changed(new_av, entry.angvel)
-                            || damp_override.is_some()
-                        {
-                            scratch.body_updates.push(AreaBodyUpdate {
-                                rb_handle: entry.rb_handle,
-                                override_grav: sample.has_gravity_override,
-                                added_force,
-                                new_lv,
-                                new_av,
-                                damp_override,
-                            });
-                            scratch.temp_restores.push((
-                                entry.rb_handle,
-                                entry.grav_scale,
+                            let (base_ld, base_ad) = self
+                                .body_base_damping
+                                .get(&entry.node_id)
+                                .copied()
+                                .unwrap_or((entry.lin_damp, entry.ang_damp));
+                            let sample = self.evaluate_area_overrides(
+                                &scratch.overlapping,
+                                entry.pos,
                                 base_ld,
                                 base_ad,
-                                $to_rvec(added_force),
-                            ));
+                                entry.node_id.index as f32,
+                            );
+                            let override_grav = sample.has_gravity_override
+                                && sample.gravity.sub(self.gravity).len_sq() > 1e-12;
+                            let mut added_force = <$V as PhysVec>::ZERO;
+                            let mut new_lv = entry.linvel;
+                            let mut new_av = entry.angvel;
+
+                            if override_grav {
+                                added_force = added_force
+                                    .add(sample.gravity.scale(entry.grav_scale * entry.mass));
+                            }
+                            if sample.wind_acceleration.len_sq() > 1e-10 {
+                                added_force =
+                                    added_force.add(sample.wind_acceleration.scale(entry.mass));
+                            }
+                            if let Some(buoy) = sample.buoyancy {
+                                let (min_y, max_y) = entry
+                                    .body_aabb
+                                    .map_or((entry.pos.y() - 0.5, entry.pos.y() + 0.5), |a| {
+                                        (a.mins.y, a.maxs.y)
+                                    });
+                                let submerged_frac = ((buoy.surface_y - min_y)
+                                    / (max_y - min_y).max(0.05))
+                                .clamp(0.0, 1.0);
+                                if submerged_frac > 0.0 {
+                                    let eff_g = if sample.has_gravity_override {
+                                        sample.gravity
+                                    } else {
+                                        self.gravity
+                                    };
+                                    let g_mag = eff_g.len().max(9.81);
+                                    let up_dir = eff_g.neg().safe_unit_normal();
+                                    added_force = added_force.add(up_dir.scale(
+                                        buoy.fluid_density * entry.vol * submerged_frac * g_mag,
+                                    ));
+                                    let lin_drag = (buoy.linear_drag * submerged_frac * dt_seconds)
+                                        .clamp(0.0, 0.95);
+                                    new_lv =
+                                        new_lv.add(buoy.flow_velocity.sub(new_lv).scale(lin_drag));
+                                    new_av *= (1.0 - buoy.angular_drag * submerged_frac * dt_seconds)
+                                        .clamp(0.05, 1.0);
+                                }
+                            }
+                            let damp_override = (sample.has_linear_damp_override
+                                || sample.has_angular_damp_override)
+                                .then_some((sample.linear_damping, sample.angular_damping))
+                                .filter(|&(ld, ad)| ld != entry.lin_damp || ad != entry.ang_damp);
+
+                            if override_grav
+                                || added_force.len_sq() > 1e-12
+                                || new_lv.sub(entry.linvel).len_sq() > 1e-12
+                                || $angvel_changed(new_av, entry.angvel)
+                                || damp_override.is_some()
+                            {
+                                scratch.body_updates.push(AreaBodyUpdate {
+                                    rb_handle: entry.rb_handle,
+                                    override_grav,
+                                    added_force,
+                                    orig_lv: entry.linvel,
+                                    new_lv,
+                                    orig_av: entry.angvel,
+                                    new_av,
+                                    orig_ld: entry.lin_damp,
+                                    orig_ad: entry.ang_damp,
+                                    damp_override,
+                                });
+                            }
+                        }
+                    } else {
+                        // Steady state: query Rapier's BVH-maintained narrow_phase intersection graph O(A + K log K).
+                        for (area_idx, sa) in scratch.sorted_areas.iter().enumerate() {
+                            for (c1, c2, intersecting) in
+                                self.narrow_phase.intersection_pairs_with(sa.collider_handle)
+                            {
+                                if !intersecting {
+                                    continue;
+                                }
+                                let other_ch = if c1 == sa.collider_handle { c2 } else { c1 };
+                                let Some(&node_id) = self.collider_to_node.get(&other_ch) else {
+                                    continue;
+                                };
+                                let Some(&rb_handle) = self.node_to_body.get(&node_id) else {
+                                    continue;
+                                };
+                                let Some(rb) = self.bodies.get(rb_handle) else {
+                                    continue;
+                                };
+                                if !rb.is_dynamic() || rb.is_sleeping() {
+                                    continue;
+                                }
+                                let Some(b_co) = self.colliders.get(other_ch) else {
+                                    continue;
+                                };
+                                let col_layer = b_co.collision_groups().memberships.bits();
+                                if (sa.collision_mask & col_layer) == 0 {
+                                    continue;
+                                }
+                                scratch.area_pair_hits.push((node_id, area_idx));
+                            }
+                        }
+                        if !self.colliderless_dynamics.is_empty() {
+                            for &node_id in &self.colliderless_dynamics {
+                                let Some(&rb_handle) = self.node_to_body.get(&node_id) else {
+                                    continue;
+                                };
+                                let Some(rb) = self.bodies.get(rb_handle) else {
+                                    continue;
+                                };
+                                if !rb.is_dynamic() || rb.is_sleeping() {
+                                    continue;
+                                }
+                                let pos = $to_rvec($from_rvec(rb.translation()));
+                                if !$aabb_contains_pt(&union_aabb, pos) {
+                                    continue;
+                                }
+                                for (area_idx, sa) in scratch.sorted_areas.iter().enumerate() {
+                                    if (sa.collision_mask & 1) == 0 {
+                                        continue;
+                                    }
+                                    if !$aabb_contains_pt(&sa.aabb, pos) {
+                                        continue;
+                                    }
+                                    if let Some(area_co) = self.colliders.get(sa.collider_handle)
+                                        && area_co.shape().contains_point(area_co.position(), pos)
+                                    {
+                                        scratch.area_pair_hits.push((node_id, area_idx));
+                                    }
+                                }
+                            }
+                        }
+
+                        if !scratch.area_pair_hits.is_empty() {
+                            scratch
+                                .area_pair_hits
+                                .sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+                            scratch.area_pair_hits.dedup();
+
+                            let mut idx = 0usize;
+                            while idx < scratch.area_pair_hits.len() {
+                                let node_id = scratch.area_pair_hits[idx].0;
+                                scratch.overlapping.clear();
+                                while idx < scratch.area_pair_hits.len()
+                                    && scratch.area_pair_hits[idx].0 == node_id
+                                {
+                                    let area_idx = scratch.area_pair_hits[idx].1;
+                                    scratch
+                                        .overlapping
+                                        .push(scratch.sorted_areas[area_idx].area_id);
+                                    idx += 1;
+                                }
+                                let Some(&rb_handle) = self.node_to_body.get(&node_id) else {
+                                    continue;
+                                };
+                                let Some(rb) = self.bodies.get(rb_handle) else {
+                                    continue;
+                                };
+                                let pos = $from_rvec(rb.translation());
+                                let linvel = $from_rvec(rb.linvel());
+                                let angvel = ($from_angvel)(rb.angvel());
+                                let mass = rb.mass().max(1e-4);
+                                let grav_scale = rb.gravity_scale();
+                                let lin_damp = rb.linear_damping();
+                                let ang_damp = rb.angular_damping();
+                                let (base_ld, base_ad) = self
+                                    .body_base_damping
+                                    .get(&node_id)
+                                    .copied()
+                                    .unwrap_or((lin_damp, ang_damp));
+                                let sample = self.evaluate_area_overrides(
+                                    &scratch.overlapping,
+                                    pos,
+                                    base_ld,
+                                    base_ad,
+                                    node_id.index as f32,
+                                );
+                                let override_grav = sample.has_gravity_override
+                                    && sample.gravity.sub(self.gravity).len_sq() > 1e-12;
+                                let mut added_force = <$V as PhysVec>::ZERO;
+                                let mut new_lv = linvel;
+                                let mut new_av = angvel;
+
+                                if override_grav {
+                                    added_force =
+                                        added_force.add(sample.gravity.scale(grav_scale * mass));
+                                }
+                                if sample.wind_acceleration.len_sq() > 1e-10 {
+                                    added_force =
+                                        added_force.add(sample.wind_acceleration.scale(mass));
+                                }
+                                if let Some(buoy) = sample.buoyancy {
+                                    let ch = self.node_to_collider.get(&node_id).copied();
+                                    let (body_aabb, vol) = if let Some(ch_h) = ch
+                                        && let Some(co) = self.colliders.get(ch_h)
+                                    {
+                                        let a = co.compute_aabb();
+                                        let v =
+                                            self.collider_volumes.get(&ch_h).copied().unwrap_or_else(
+                                                || {
+                                                    let raw_vol =
+                                                        co.shape().mass_properties(1.0).mass();
+                                                    let computed =
+                                                        if raw_vol.is_finite() && raw_vol > 1e-6 {
+                                                            raw_vol
+                                                        } else {
+                                                            $aabb_vol(&a)
+                                                        };
+                                                    self.collider_volumes.insert(ch_h, computed);
+                                                    computed
+                                                },
+                                            );
+                                        (Some(a), v)
+                                    } else {
+                                        (None, 0.5)
+                                    };
+                                    let (min_y, max_y) = body_aabb
+                                        .map_or((pos.y() - 0.5, pos.y() + 0.5), |a| {
+                                            (a.mins.y, a.maxs.y)
+                                        });
+                                    let submerged_frac = ((buoy.surface_y - min_y)
+                                        / (max_y - min_y).max(0.05))
+                                    .clamp(0.0, 1.0);
+                                    if submerged_frac > 0.0 {
+                                        let eff_g = if sample.has_gravity_override {
+                                            sample.gravity
+                                        } else {
+                                            self.gravity
+                                        };
+                                        let g_mag = eff_g.len().max(9.81);
+                                        let up_dir = eff_g.neg().safe_unit_normal();
+                                        added_force = added_force.add(up_dir.scale(
+                                            buoy.fluid_density * vol * submerged_frac * g_mag,
+                                        ));
+                                        let lin_drag = (buoy.linear_drag
+                                            * submerged_frac
+                                            * dt_seconds)
+                                            .clamp(0.0, 0.95);
+                                        new_lv = new_lv
+                                            .add(buoy.flow_velocity.sub(new_lv).scale(lin_drag));
+                                        new_av *= (1.0
+                                            - buoy.angular_drag * submerged_frac * dt_seconds)
+                                            .clamp(0.05, 1.0);
+                                    }
+                                }
+                                let damp_override = (sample.has_linear_damp_override
+                                    || sample.has_angular_damp_override)
+                                    .then_some((sample.linear_damping, sample.angular_damping))
+                                    .filter(|&(ld, ad)| ld != lin_damp || ad != ang_damp);
+
+                                if override_grav
+                                    || added_force.len_sq() > 1e-12
+                                    || new_lv.sub(linvel).len_sq() > 1e-12
+                                    || $angvel_changed(new_av, angvel)
+                                    || damp_override.is_some()
+                                {
+                                    scratch.body_updates.push(AreaBodyUpdate {
+                                        rb_handle,
+                                        override_grav,
+                                        added_force,
+                                        orig_lv: linvel,
+                                        new_lv,
+                                        orig_av: angvel,
+                                        new_av,
+                                        orig_ld: lin_damp,
+                                        orig_ad: ang_damp,
+                                        damp_override,
+                                    });
+                                }
+                            }
                         }
                     }
 
                     for u in &scratch.body_updates {
                         if let Some(rb) = self.bodies.get_mut(u.rb_handle) {
+                            let mut restore_grav_scale = None;
+                            let mut restore_lin_damp = None;
+                            let mut restore_ang_damp = None;
+                            let mut undo_force = None;
+
                             if u.override_grav {
-                                rb.set_gravity_scale(0.0, true);
+                                let gs = rb.gravity_scale();
+                                if gs != 0.0 {
+                                    rb.set_gravity_scale(0.0, wake_on_area_update);
+                                    restore_grav_scale = Some(gs);
+                                }
                             }
                             if u.added_force.len_sq() > 1e-12 {
-                                rb.add_force($to_rvec(u.added_force), true);
+                                let f = $to_rvec(u.added_force);
+                                rb.add_force(f, wake_on_area_update);
+                                undo_force = Some(-f);
                             }
-                            rb.set_linvel($to_rvec(u.new_lv), true);
-                            rb.set_angvel(($to_angvel)(u.new_av), true);
+                            if u.new_lv.sub(u.orig_lv).len_sq() > 1e-12 {
+                                rb.set_linvel($to_rvec(u.new_lv), wake_on_area_update);
+                            }
+                            if $angvel_changed(u.new_av, u.orig_av) {
+                                rb.set_angvel(($to_angvel)(u.new_av), wake_on_area_update);
+                            }
                             if let Some((ld, ad)) = u.damp_override {
-                                rb.set_linear_damping(ld);
-                                rb.set_angular_damping(ad);
+                                if ld != u.orig_ld {
+                                    rb.set_linear_damping(ld);
+                                    restore_lin_damp = Some(u.orig_ld);
+                                }
+                                if ad != u.orig_ad {
+                                    rb.set_angular_damping(ad);
+                                    restore_ang_damp = Some(u.orig_ad);
+                                }
+                            }
+                            if restore_grav_scale.is_some()
+                                || restore_lin_damp.is_some()
+                                || restore_ang_damp.is_some()
+                                || undo_force.is_some()
+                            {
+                                scratch.temp_restores.push(AreaTempRestore {
+                                    rb_handle: u.rb_handle,
+                                    restore_grav_scale,
+                                    restore_lin_damp,
+                                    restore_ang_damp,
+                                    undo_force,
+                                });
                             }
                         }
                     }
@@ -2413,17 +2745,24 @@ macro_rules! impl_rapier_space_shared {
                     &event_handler,
                 );
 
-                // 3. Restore base gravity_scale, damping, and subtract temporary Area forces.
-                for &(rb_handle, base_gs, base_ld, base_ad, added_force) in &scratch.temp_restores {
-                    if let Some(rb) = self.bodies.get_mut(rb_handle) {
-                        rb.set_gravity_scale(base_gs, false);
-                        rb.set_linear_damping(base_ld);
-                        rb.set_angular_damping(base_ad);
-                        if added_force.length_squared() > 1e-12 {
-                            rb.add_force(-added_force, false);
+                // 3. Restore only modified gravity_scale, damping, and subtract temporary Area forces.
+                for r in &scratch.temp_restores {
+                    if let Some(rb) = self.bodies.get_mut(r.rb_handle) {
+                        if let Some(gs) = r.restore_grav_scale {
+                            rb.set_gravity_scale(gs, false);
+                        }
+                        if let Some(ld) = r.restore_lin_damp {
+                            rb.set_linear_damping(ld);
+                        }
+                        if let Some(ad) = r.restore_ang_damp {
+                            rb.set_angular_damping(ad);
+                        }
+                        if let Some(f) = r.undo_force {
+                            rb.add_force(f, false);
                         }
                     }
                 }
+                self.areas_dirty = false;
                 self.step_scratch = scratch;
 
                 // 4. Restore collected contact & area lifecycle event buffers in-place.
@@ -2610,15 +2949,42 @@ macro_rules! impl_rapier_space_shared {
                     body_handle,
                     &mut self.bodies,
                 );
+                // Rapier adds the body's own mass to its colliders' only at the next step, but areas
+                // turn wind and gravity into forces before that.
+                self.bodies[body_handle].recompute_mass_properties_from_colliders(&self.colliders);
                 let aabb = self.colliders[collider_handle].compute_aabb();
+                let raw_vol = self.colliders[collider_handle]
+                    .shape()
+                    .mass_properties(1.0)
+                    .mass();
+                let vol = if raw_vol.is_finite() && raw_vol > 1e-6 {
+                    raw_vol
+                } else {
+                    $aabb_vol(&aabb)
+                };
+                self.collider_volumes.insert(collider_handle, vol);
                 self.broad_phase
                     .set_aabb(&self.integration_parameters, collider_handle, aabb);
+
+                if !self.colliderless_dynamics.is_empty() {
+                    self.colliderless_dynamics.retain(|&nid| nid != body_id);
+                }
+                if !self.areas.is_empty() {
+                    self.areas_dirty = true;
+                }
 
                 if let Some(first_ray) = rays.first().copied() {
                     self.separation_ray_colliders
                         .insert(collider_handle, first_ray);
                 }
-                self.node_to_collider.insert(body_id, collider_handle);
+                // `node_to_collider` tracks the latest/primary collider for `body_id`. If overwritten,
+                // evict the stale handle from `collider_volumes` (multi-collider bodies remain safe
+                // via the cold cache-miss fallback in `step`).
+                if let Some(prev_ch) = self.node_to_collider.insert(body_id, collider_handle)
+                    && prev_ch != collider_handle
+                {
+                    self.collider_volumes.remove(&prev_ch);
+                }
                 self.collider_to_node.insert(collider_handle, body_id);
                 Some(collider_handle)
             }
@@ -2664,6 +3030,7 @@ macro_rules! impl_rapier_space_shared {
                 let aabb = self.colliders[collider_handle].compute_aabb();
                 self.broad_phase
                     .set_aabb(&self.integration_parameters, collider_handle, aabb);
+                self.areas_dirty = true;
                 self.area_colliders.insert(collider_handle, area_id);
                 self.areas.insert(
                     area_id,
@@ -2682,6 +3049,7 @@ macro_rules! impl_rapier_space_shared {
                 let Some(area) = self.areas.remove(&area_id) else {
                     return false;
                 };
+                self.areas_dirty = true;
                 self.area_colliders.remove(&area.collider_handle);
                 self.colliders.remove(
                     area.collider_handle,
@@ -2723,6 +3091,12 @@ macro_rules! impl_rapier_space_shared {
                 self.body_base_damping.remove(&id);
                 self.prev_body_poses.remove(&id);
                 self.kinematic_frame_velocities.remove(&id);
+                if !self.kinematic_handles.is_empty() {
+                    self.kinematic_handles.retain(|&(nid, _)| nid != id);
+                }
+                if !self.colliderless_dynamics.is_empty() {
+                    self.colliderless_dynamics.retain(|&nid| nid != id);
+                }
                 self.collision_exceptions
                     .retain(|&(a, b)| a != id && b != id);
 
@@ -2739,6 +3113,7 @@ macro_rules! impl_rapier_space_shared {
                 for &ch in slice {
                     self.one_way_colliders.remove(&ch);
                     self.separation_ray_colliders.remove(&ch);
+                    self.collider_volumes.remove(&ch);
                     if let Some(nid) = self.collider_to_node.remove(&ch) {
                         self.node_to_collider.remove(&nid);
                     }
@@ -3105,6 +3480,11 @@ pub struct RapierSpace3D {
     pub last_dt: f32,
     prev_body_poses: HashMap<NodeId, (Vec3, Quat)>,
     kinematic_frame_velocities: HashMap<NodeId, (Vec3, Vec3)>,
+    collider_volumes: HashMap<r3d::ColliderHandle, f32>,
+    kinematic_handles: Vec<(NodeId, r3d::RigidBodyHandle)>,
+    colliderless_dynamics: Vec<NodeId>,
+    areas_dirty: bool,
+    one_sided_area_filters: bool,
     step_scratch: StepScratch3D,
     pub(crate) char_scratch: CharacterScratch,
     pub(crate) soft_body_scratch: SoftBodyScratch,
@@ -3133,6 +3513,8 @@ impl_rapier_space_shared!(
     from_angvel: from_rvec3,
     angvel_changed: angvel_changed_3d,
     aabb_vol: aabb_vol_3d,
+    merge_aabb: merge_aabb_3d,
+    aabb_contains_pt: aabb_contains_pt_3d,
     to_pose: to_rapier_pose_3d,
     rotate_area_pt: rotate_area_pt_3d,
     safe_unit: safe_unit_normal_3d
@@ -3172,6 +3554,11 @@ impl RapierSpace3D {
             last_dt: 1.0 / 60.0,
             prev_body_poses: HashMap::new(),
             kinematic_frame_velocities: HashMap::new(),
+            collider_volumes: HashMap::new(),
+            kinematic_handles: Vec::new(),
+            colliderless_dynamics: Vec::new(),
+            areas_dirty: false,
+            one_sided_area_filters: false,
             step_scratch: StepScratch3D::default(),
             char_scratch: CharacterScratch::default(),
             soft_body_scratch: SoftBodyScratch::default(),
@@ -3250,7 +3637,10 @@ impl RapierSpace3D {
     }
 
     fn update_kinematic_frame_velocities(&mut self, dt_seconds: f32) {
-        for (&node_id, &rb_handle) in &self.node_to_body {
+        if self.kinematic_handles.is_empty() {
+            return;
+        }
+        for &(node_id, rb_handle) in &self.kinematic_handles {
             if let Some(rb) = self.bodies.get(rb_handle)
                 && rb.is_kinematic()
             {
@@ -3400,6 +3790,7 @@ impl RapierSpace3D {
         }
 
         let handle = self.bodies.insert(builder);
+        self.bodies[handle].recompute_mass_properties_from_colliders(&self.colliders);
         self.node_to_body.insert(id, handle);
         self.body_to_node.insert(handle, id);
         self.body_masses.insert(id, config.mass);
@@ -3407,6 +3798,18 @@ impl RapierSpace3D {
             .insert(id, (config.linear_damping, config.angular_damping));
         self.prev_body_poses
             .insert(id, (config.position, config.rotation.normalize()));
+        match config.body_type {
+            BodyType::KinematicPositionBased | BodyType::KinematicVelocityBased => {
+                self.kinematic_handles.push((id, handle));
+            }
+            BodyType::Dynamic => {
+                self.colliderless_dynamics.push(id);
+            }
+            BodyType::Fixed => {}
+        }
+        if !self.areas.is_empty() {
+            self.areas_dirty = true;
+        }
         handle
     }
 
@@ -3428,6 +3831,7 @@ impl RapierSpace3D {
             });
         }
         area.config = config;
+        self.areas_dirty = true;
         true
     }
 
@@ -3444,6 +3848,7 @@ impl RapierSpace3D {
                 self.broad_phase
                     .set_aabb(&self.integration_parameters, ch, aabb);
             }
+            self.areas_dirty = true;
         }
     }
 
@@ -3523,6 +3928,9 @@ impl RapierSpace3D {
                 rb.set_position(to_rapier_pose_3d(pos, rot), true);
             }
             self.sync_body_aabbs(handle);
+            if !self.areas.is_empty() {
+                self.areas_dirty = true;
+            }
         }
     }
 
@@ -3587,6 +3995,9 @@ impl RapierSpace3D {
                 );
             }
             self.sync_body_aabbs(handle);
+            if !self.areas.is_empty() {
+                self.areas_dirty = true;
+            }
         }
     }
 
@@ -3719,6 +4130,11 @@ pub struct RapierSpace2D {
     pub last_dt: f32,
     prev_body_poses: HashMap<NodeId, ([f32; 2], f32)>,
     kinematic_frame_velocities: HashMap<NodeId, ([f32; 2], f32)>,
+    collider_volumes: HashMap<r2d::ColliderHandle, f32>,
+    kinematic_handles: Vec<(NodeId, r2d::RigidBodyHandle)>,
+    colliderless_dynamics: Vec<NodeId>,
+    areas_dirty: bool,
+    one_sided_area_filters: bool,
     step_scratch: StepScratch2D,
     pub(crate) char_scratch: CharacterScratch2D,
 }
@@ -3746,6 +4162,8 @@ impl_rapier_space_shared!(
     from_angvel: |a: f32| a,
     angvel_changed: angvel_changed_2d,
     aabb_vol: aabb_vol_2d,
+    merge_aabb: merge_aabb_2d,
+    aabb_contains_pt: aabb_contains_pt_2d,
     to_pose: to_rapier_pose_2d,
     rotate_area_pt: rotate_area_pt_2d,
     safe_unit: safe_unit_normal_2d
@@ -3785,6 +4203,11 @@ impl RapierSpace2D {
             last_dt: 1.0 / 60.0,
             prev_body_poses: HashMap::new(),
             kinematic_frame_velocities: HashMap::new(),
+            collider_volumes: HashMap::new(),
+            kinematic_handles: Vec::new(),
+            colliderless_dynamics: Vec::new(),
+            areas_dirty: false,
+            one_sided_area_filters: false,
             step_scratch: StepScratch2D::default(),
             char_scratch: CharacterScratch2D::default(),
         }
@@ -3799,7 +4222,10 @@ impl RapierSpace2D {
     }
 
     fn update_kinematic_frame_velocities(&mut self, dt_seconds: f32) {
-        for (&node_id, &rb_handle) in &self.node_to_body {
+        if self.kinematic_handles.is_empty() {
+            return;
+        }
+        for &(node_id, rb_handle) in &self.kinematic_handles {
             if let Some(rb) = self.bodies.get(rb_handle)
                 && rb.is_kinematic()
             {
@@ -3864,6 +4290,7 @@ impl RapierSpace2D {
         }
 
         let handle = self.bodies.insert(builder);
+        self.bodies[handle].recompute_mass_properties_from_colliders(&self.colliders);
         self.node_to_body.insert(id, handle);
         self.body_to_node.insert(handle, id);
         self.body_masses.insert(id, config.mass);
@@ -3871,6 +4298,18 @@ impl RapierSpace2D {
             .insert(id, (config.linear_damping, config.angular_damping));
         self.prev_body_poses
             .insert(id, (config.position, config.rotation));
+        match config.body_type {
+            BodyType::KinematicPositionBased | BodyType::KinematicVelocityBased => {
+                self.kinematic_handles.push((id, handle));
+            }
+            BodyType::Dynamic => {
+                self.colliderless_dynamics.push(id);
+            }
+            BodyType::Fixed => {}
+        }
+        if !self.areas.is_empty() {
+            self.areas_dirty = true;
+        }
         handle
     }
 
@@ -3995,6 +4434,9 @@ impl RapierSpace2D {
                 );
             }
             self.sync_body_aabbs(handle);
+            if !self.areas.is_empty() {
+                self.areas_dirty = true;
+            }
         }
     }
 
@@ -4276,6 +4718,64 @@ impl HotswapPhysicsBridge3D {
         Self::restore_world_state(&snapshot, world);
     }
 
+    /// Zero-intermediate-allocation direct sync from `RapierSpace3D` into `PhysicsWorldState`.
+    fn sync_rapier_to_world_state(space: &RapierSpace3D, world: &mut PhysicsWorldState) {
+        world.gravity = space.gravity;
+        world.time_elapsed = space.time_elapsed;
+
+        for (&node_id, &handle) in &space.node_to_body {
+            let Some(rb) = space.bodies.get(handle) else {
+                continue;
+            };
+            let trans = rb.translation();
+            let linvel = rb.linvel();
+            let angvel = rb.angvel();
+            let pos = Vec3::new(trans.x, trans.y, trans.z);
+            let vel = Vec3::new(linvel.x, linvel.y, linvel.z);
+            let ang = Vec3::new(angvel.x, angvel.y, angvel.z);
+            let grounded = rb.is_sleeping();
+            let final_mass = if rb.mass() > 0.0 {
+                rb.mass()
+            } else {
+                space.body_masses.get(&node_id).copied().unwrap_or(1.0)
+            };
+
+            let (col_layer, col_mask, rest) = space
+                .node_to_collider
+                .get(&node_id)
+                .and_then(|&ch| space.colliders.get(ch))
+                .map_or((1, 1, 0.0), |c| {
+                    (
+                        c.collision_groups().memberships.bits(),
+                        c.collision_groups().filter.bits(),
+                        c.restitution(),
+                    )
+                });
+
+            if let Some(b) = world.get_body_mut(node_id) {
+                b.position = pos;
+                b.velocity = vel;
+                b.angular_velocity = ang;
+                b.grounded = grounded;
+                b.mass = final_mass;
+                b.restitution = rest;
+                b.collision_layer = col_layer;
+                b.collision_mask = col_mask;
+            } else {
+                let mut new_body =
+                    PhysicsBody3D::new(node_id, pos, Collider3D::Sphere { radius: 0.5 });
+                new_body.velocity = vel;
+                new_body.angular_velocity = ang;
+                new_body.grounded = grounded;
+                new_body.mass = final_mass;
+                new_body.restitution = rest;
+                new_body.collision_layer = col_layer;
+                new_body.collision_mask = col_mask;
+                world.add_body(new_body);
+            }
+        }
+    }
+
     /// Live lossless hotswap from `PhysicsWorldState` (PortFaithful) to `RapierSpace3D`.
     pub fn swap_to_rapier(world: &PhysicsWorldState, space: &mut RapierSpace3D) {
         let snapshot = Self::snapshot_world_state(world);
@@ -4317,7 +4817,10 @@ impl PhysicsBackend for RapierBackend3D {
         let mut space = self.space.write().unwrap();
         space.step(dt_seconds);
         let mut world = self.world_state.write().unwrap();
-        HotswapPhysicsBridge3D::swap_to_port_faithful(&space, &mut world);
+        // NOTE: Lazy dirty-flag skip is NOT safe while `PhysicsServer3D::get_body` /
+        // `extract_state` / `hotswap_preserving_bodies` in `lib.rs` read `world_state` directly.
+        // Use direct zero-alloc sync instead of allocating `PhysicsStateSnapshot3D`.
+        HotswapPhysicsBridge3D::sync_rapier_to_world_state(&space, &mut world);
     }
 }
 
@@ -4325,7 +4828,7 @@ impl StatefulPhysicsBackend for RapierBackend3D {
     fn extract_state(&self) -> PhysicsWorldState {
         let space = self.space.read().unwrap();
         let mut world = self.world_state.read().unwrap().clone();
-        HotswapPhysicsBridge3D::swap_to_port_faithful(&space, &mut world);
+        HotswapPhysicsBridge3D::sync_rapier_to_world_state(&space, &mut world);
         world
     }
 
@@ -5704,6 +6207,404 @@ mod tests {
                 .drain_contact_events()
                 .iter()
                 .any(|e| matches!(e, PhysicsContactEvent2D::ContactStarted { .. }))
+        );
+    }
+
+    #[test]
+    fn rapier3d_area_acts_on_every_body_its_mask_names() {
+        let mut space = RapierSpace3D::new();
+        // The area looks for bodies on layer 2.
+        let area_a = NodeId::new(9700, 1).unwrap();
+        space.add_area_3d(
+            area_a,
+            Vec3::ZERO,
+            Quat::IDENTITY,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::splat(4.0),
+            },
+            Area3DOverrideConfig {
+                collision_layer: 1,
+                collision_mask: 2,
+                gravity_space_override: SpaceOverrideMode::Replace,
+                gravity: 0.0,
+                wind: Some(AreaWindZone3D {
+                    direction: Vec3::X,
+                    force_magnitude: 20.0,
+                    attenuation_factor: 0.0,
+                    turbulence_amplitude: 0.0,
+                    turbulence_frequency: 1.0,
+                }),
+                ..Default::default()
+            },
+        );
+        // On another layer, so the area leaves it alone, though the body looks for the area.
+        let ignored_body = NodeId::new(9701, 1).unwrap();
+        space.add_rigid_body(
+            ignored_body,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(-1.0, 0.0, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            ignored_body,
+            ShapeConfig3D::Ball { radius: 0.3 },
+            0.0,
+            0.0,
+            4,
+            1,
+        );
+        // On layer 2 but looking for nothing itself: the area still acts on it, on every tick.
+        let one_sided_body = NodeId::new(9703, 1).unwrap();
+        space.add_rigid_body(
+            one_sided_body,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(0.0, 2.0, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            one_sided_body,
+            ShapeConfig3D::Ball { radius: 0.3 },
+            0.0,
+            0.0,
+            2,
+            0,
+        );
+        // On layer 2 and looking for the area.
+        let matched_body = NodeId::new(9702, 1).unwrap();
+        space.add_rigid_body(
+            matched_body,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(1.0, 0.0, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            matched_body,
+            ShapeConfig3D::Ball { radius: 0.3 },
+            0.0,
+            0.0,
+            2,
+            1,
+        );
+
+        let mut prev_matched_vx = 0.0_f32;
+        for tick in 0..6 {
+            space.step(1.0 / 60.0);
+            let iv = space.get_body_velocity(ignored_body).unwrap();
+            let mv = space.get_body_velocity(matched_body).unwrap();
+            let ov = space.get_body_velocity(one_sided_body).unwrap();
+            assert!(
+                (ov - mv).length() < 1e-4,
+                "tick {tick}: both bodies on layer 2 feel the same area, got {ov} and {mv}"
+            );
+            assert!(
+                iv.x.abs() < 1e-5,
+                "tick {tick}: body on another layer must not receive wind, got vx={}",
+                iv.x
+            );
+            assert!(
+                iv.y < -0.1 * (tick + 1) as f32,
+                "tick {tick}: body on another layer must still fall under world gravity, got vy={}",
+                iv.y
+            );
+            assert!(
+                mv.x > prev_matched_vx + 0.1,
+                "tick {tick}: body on layer 2 must accelerate +X under wind, got vx={} prev={}",
+                mv.x,
+                prev_matched_vx
+            );
+            assert!(
+                mv.y.abs() < 1e-4,
+                "tick {tick}: body on layer 2 must stay in zero-G, got vy={}",
+                mv.y
+            );
+            prev_matched_vx = mv.x;
+        }
+    }
+
+    #[test]
+    fn rapier3d_area_wakes_sleeping_body_on_dirty_tick() {
+        let mut space = RapierSpace3D::new();
+        let body_id = NodeId::new(9710, 1).unwrap();
+        space.add_rigid_body(
+            body_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Dynamic,
+                position: Vec3::new(0.0, 2.0, 0.0),
+                sleeping: true,
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            body_id,
+            ShapeConfig3D::Ball { radius: 0.3 },
+            0.0,
+            0.0,
+            1,
+            1,
+        );
+        let rb_h = space.node_to_body[&body_id];
+        assert!(space.bodies[rb_h].is_sleeping());
+
+        let area_id = NodeId::new(9711, 1).unwrap();
+        space.add_area_3d(
+            area_id,
+            Vec3::new(0.0, 2.0, 0.0),
+            Quat::IDENTITY,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::splat(3.0),
+            },
+            Area3DOverrideConfig {
+                wind: Some(AreaWindZone3D {
+                    direction: Vec3::X,
+                    force_magnitude: 15.0,
+                    attenuation_factor: 0.0,
+                    turbulence_amplitude: 0.0,
+                    turbulence_frequency: 1.0,
+                }),
+                ..Default::default()
+            },
+        );
+
+        space.step(1.0 / 60.0);
+        assert!(
+            !space.bodies[rb_h].is_sleeping(),
+            "newly spawned wind area must wake overlapping sleeping body on dirty tick"
+        );
+        let v = space.get_body_velocity(body_id).unwrap();
+        assert!(
+            v.x > 0.1,
+            "woken body should accelerate under wind on dirty tick, got vx={}",
+            v.x
+        );
+    }
+
+    fn build_256_box_8_area_space(overlap_boxes: bool) -> (RapierSpace3D, Vec<NodeId>) {
+        let mut space = RapierSpace3D::new();
+        let floor_id = NodeId::new(9000, 1).unwrap();
+        space.add_rigid_body(
+            floor_id,
+            &RigidBodyConfig3D {
+                body_type: BodyType::Fixed,
+                position: Vec3::new(0.0, -0.5, 0.0),
+                ..Default::default()
+            },
+        );
+        space.add_collider(
+            floor_id,
+            ShapeConfig3D::Cuboid {
+                half_extents: Vec3::new(40.0, 0.5, 40.0),
+            },
+            0.1,
+            0.6,
+            1,
+            1,
+        );
+
+        let area_x_offset = if overlap_boxes { 0.0 } else { 500.0 };
+        for a in 0..8usize {
+            let ax = area_x_offset + ((a % 4) as f32 - 1.5) * 6.0;
+            let az = area_x_offset + ((a / 4) as f32 - 0.5) * 8.0;
+            let area_id = NodeId::new(9100 + a as u32, 1).unwrap();
+            let cfg = match a % 4 {
+                0 => Area3DOverrideConfig {
+                    priority: 1,
+                    gravity_space_override: SpaceOverrideMode::Combine,
+                    gravity_direction: Vec3::Y,
+                    gravity: 2.0,
+                    ..Default::default()
+                },
+                1 => Area3DOverrideConfig {
+                    priority: 2,
+                    wind: Some(AreaWindZone3D {
+                        direction: Vec3::X,
+                        force_magnitude: 2.5,
+                        attenuation_factor: 0.0,
+                        turbulence_amplitude: 0.0,
+                        turbulence_frequency: 1.0,
+                    }),
+                    ..Default::default()
+                },
+                2 => Area3DOverrideConfig {
+                    priority: 1,
+                    buoyancy: Some(AreaBuoyancyZone3D {
+                        fluid_density: 300.0,
+                        surface_y: 2.0,
+                        linear_drag: 1.5,
+                        angular_drag: 1.0,
+                        flow_velocity: Vec3::ZERO,
+                    }),
+                    ..Default::default()
+                },
+                _ => Area3DOverrideConfig {
+                    priority: 1,
+                    linear_damp_space_override: SpaceOverrideMode::Replace,
+                    linear_damp: 0.8,
+                    angular_damp_space_override: SpaceOverrideMode::Replace,
+                    angular_damp: 0.5,
+                    ..Default::default()
+                },
+            };
+            space.add_area_3d(
+                area_id,
+                Vec3::new(ax, 1.5, az),
+                Quat::IDENTITY,
+                ShapeConfig3D::Cuboid {
+                    half_extents: Vec3::new(2.5, 2.5, 3.0),
+                },
+                cfg,
+            );
+        }
+
+        let mut bodies = Vec::with_capacity(256);
+        for i in 0..256usize {
+            let ix = i % 8;
+            let iz = (i / 8) % 8;
+            let iy = i / 64;
+            let pos = Vec3::new(
+                (ix as f32 - 3.5) * 2.4,
+                0.8 + iy as f32 * 1.4,
+                (iz as f32 - 3.5) * 2.4,
+            );
+            let id = NodeId::new(9200 + i as u32, 1).unwrap();
+            space.add_rigid_body(
+                id,
+                &RigidBodyConfig3D {
+                    body_type: BodyType::Dynamic,
+                    position: pos,
+                    mass: 5.0 + (i % 5) as f32 * 2.0,
+                    ..Default::default()
+                },
+            );
+            space.add_collider(
+                id,
+                ShapeConfig3D::Cuboid {
+                    half_extents: Vec3::splat(0.4),
+                },
+                0.15,
+                0.5,
+                1,
+                1,
+            );
+            bodies.push(id);
+        }
+        (space, bodies)
+    }
+
+    #[test]
+    #[ignore = "explicit release timing benchmark"]
+    fn bench_256_boxes_8_areas_step_us() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        for (label, overlap) in [("overlap", true), ("sparse_distant", false)] {
+            let mut run_p50s = Vec::with_capacity(3);
+            let mut run_mins = Vec::with_capacity(3);
+            let mut run_p99s = Vec::with_capacity(3);
+            let mut last_digest = 0u64;
+            for _ in 0..3 {
+                let (mut space, bodies) = build_256_box_8_area_space(overlap);
+                let mut ticks = Vec::with_capacity(300);
+                for _ in 0..300 {
+                    let t0 = Instant::now();
+                    space.step(black_box(1.0 / 60.0));
+                    ticks.push(t0.elapsed().as_secs_f64() * 1_000_000.0);
+                }
+                ticks.sort_by(|a, b| a.total_cmp(b));
+                run_mins.push(ticks[0]);
+                run_p50s.push(ticks[ticks.len() / 2]);
+                run_p99s.push(ticks[(ticks.len() * 99) / 100]);
+                let mut d = 0xcbf29ce484222325_u64;
+                for id in bodies {
+                    let p = space.get_body_position(id).unwrap();
+                    for c in [p.x, p.y, p.z] {
+                        d ^= c.to_bits() as u64;
+                        d = d.wrapping_mul(0x100000001b3);
+                    }
+                }
+                last_digest = black_box(d);
+            }
+            run_mins.sort_by(|a, b| a.total_cmp(b));
+            run_p50s.sort_by(|a, b| a.total_cmp(b));
+            run_p99s.sort_by(|a, b| a.total_cmp(b));
+            println!(
+                "BENCH_256_8[{label}] min={:.1}us p50={:.1}us p99={:.1}us digest=0x{last_digest:016x}",
+                run_mins[1], run_p50s[1], run_p99s[1]
+            );
+        }
+
+        // Also benchmark RapierBackend3D::step (includes world_state sync) on 64 boxes.
+        let mut backend_p50s = Vec::with_capacity(3);
+        let mut backend_mins = Vec::with_capacity(3);
+        let mut backend_p99s = Vec::with_capacity(3);
+        for _ in 0..3 {
+            let mut space = RapierSpace3D::new();
+            let floor_id = NodeId::new(9500, 1).unwrap();
+            space.add_rigid_body(
+                floor_id,
+                &RigidBodyConfig3D {
+                    body_type: BodyType::Fixed,
+                    position: Vec3::new(0.0, -0.5, 0.0),
+                    ..Default::default()
+                },
+            );
+            space.add_collider(
+                floor_id,
+                ShapeConfig3D::Cuboid {
+                    half_extents: Vec3::new(20.0, 0.5, 20.0),
+                },
+                0.1,
+                0.5,
+                1,
+                1,
+            );
+            for i in 0..64u32 {
+                let id = NodeId::new(9600 + i, 1).unwrap();
+                space.add_rigid_body(
+                    id,
+                    &RigidBodyConfig3D {
+                        body_type: BodyType::Dynamic,
+                        position: Vec3::new((i % 8) as f32 * 1.5 - 5.0, 1.0 + (i / 8) as f32, 0.0),
+                        ..Default::default()
+                    },
+                );
+                space.add_collider(
+                    id,
+                    ShapeConfig3D::Cuboid {
+                        half_extents: Vec3::splat(0.4),
+                    },
+                    0.1,
+                    0.5,
+                    1,
+                    1,
+                );
+            }
+            let mut backend = RapierBackend3D::new(
+                Arc::new(RwLock::new(space)),
+                Arc::new(RwLock::new(PhysicsWorldState::new())),
+            );
+            let mut ticks = Vec::with_capacity(120);
+            for _ in 0..120 {
+                let t0 = Instant::now();
+                backend.step(black_box(1.0 / 60.0));
+                ticks.push(t0.elapsed().as_secs_f64() * 1_000_000.0);
+            }
+            ticks.sort_by(|a, b| a.total_cmp(b));
+            backend_mins.push(ticks[0]);
+            backend_p50s.push(ticks[ticks.len() / 2]);
+            backend_p99s.push(ticks[(ticks.len() * 99) / 100]);
+        }
+        backend_mins.sort_by(|a, b| a.total_cmp(b));
+        backend_p50s.sort_by(|a, b| a.total_cmp(b));
+        backend_p99s.sort_by(|a, b| a.total_cmp(b));
+        println!(
+            "BENCH_BACKEND_64 min={:.1}us p50={:.1}us p99={:.1}us",
+            backend_mins[1], backend_p50s[1], backend_p99s[1]
         );
     }
 }
