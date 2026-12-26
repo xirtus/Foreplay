@@ -8,6 +8,7 @@
 //! Guessed: how far a step to catch itself goes, how fast its legs give, how it
 //! kicks, how far behind its paws a cat hangs, and how often one that eats pulls.
 
+use super::solid::{Ball, Of};
 use super::*;
 
 const G: f32 = 9.81;
@@ -69,7 +70,18 @@ pub(super) fn spots(plan: &Plan) -> Spots {
     })
 }
 
+/// A leg that stands there.
+fn shank(foot: Vec3, h: f32) -> impl Iterator<Item = Ball> + Clone {
+    [0.06, 0.18, 0.32].into_iter().map(move |up| Ball { at: foot + Vec3::Y * up * h, wide: 0.055 * h, of: Of::Shank })
+}
+
 impl Trunk {
+    /// The balls of what does not give way: the trunk and the thighs, and the `neck` of one
+    /// that is not dragged by it.
+    fn solid(&self, neck: bool) -> solid::Bulk {
+        self.bulk.map(|b| if matches!(b.of, Of::Trunk | Of::Limb) || neck && b.of == Of::Neck { b } else { Ball::default() })
+    }
+
     /// Where to go instead of `goal`, so that the balls of a body that goes along are not in
     /// this trunk. It gives way to the side where it is, or over it, never under it.
     fn clears<const N: usize>(&self, mut goal: Vec3, now: Vec3, own: impl Fn(Vec3) -> [(Vec3, f32); N]) -> Vec3 {
@@ -117,6 +129,8 @@ pub struct Trunk {
     pub back: Vec3,
     /// What it weighs, in kilograms.
     pub mass: f32,
+    /// All of its body.
+    pub(super) bulk: solid::Bulk,
 }
 
 /// What an animal holds on to.
@@ -130,6 +144,8 @@ pub(super) struct Grip {
     pub told: f32,
     pub since: f32,
     eats: bool,
+    /// Which way it came to its meal: it stays there and does not wander round it.
+    away: Vec3,
     tear: Option<Tear>,
     /// Where its teeth are and how far its head tips, when it is told.
     teeth: Option<(Vec3, f32)>,
@@ -262,6 +278,8 @@ pub(super) struct Fall {
     tow: Vec3,
     /// How high it hangs off the ground, in its own leg lengths.
     raise: f32,
+    /// How fast it swings aside, out of the way of the legs of the one that drags it.
+    swings: f32,
     /// How far it still is from the teeth that took hold of it.
     slip: Vec3,
 }
@@ -342,6 +360,29 @@ impl Walker {
         at + turn * p
     }
 
+    /// Where a cat of that hip height, on its left with `side` above 0, puts its forepaws and
+    /// its teeth on it: for [`Walker::hold`], every step. The nape of a small one, which
+    /// is pinned along its whole length; the throat of a big one once it is down. The
+    /// side of the throat is measured, the paws are a guess.
+    pub fn held_at(&self, side: f32, hip: f32) -> ([Vec3; 2], Vec3) {
+        let up = self.upper().filter(|_| self.fallen() > 0.6);
+        let at = |part: [Part; 3], side: f32| {
+            let [a, b, bite] = part.map(|p| self.on(p, side));
+            ([a, b], bite)
+        };
+        // Round one that is much taller no arm reaches, and its nape is too high.
+        let tall = self.plan.hip > 1.6 * hip;
+        match up {
+            up if self.plan.hip < 0.5 * hip => at([Part::Shoulder, Part::Flank, Part::Nape], up.unwrap_or(side)),
+            Some(up) => at([Part::Neck, Part::Shoulder, Part::Throat], up),
+            None if tall => at([Part::Shoulder, Part::Withers, Part::Neck], side),
+            None => {
+                let (paws, bite) = at([Part::Shoulder, Part::Withers, Part::Nape], side);
+                ([paws[0], self.on(Part::Withers, -side)], bite)
+            }
+        }
+    }
+
     /// Leap at somebody: like [`Walker::leap`], so that these two places are in
     /// reach of its forepaws as it comes down. Then [`Walker::hold`] them.
     pub fn leap_on(&mut self, paws: [Vec3; 2]) -> bool {
@@ -376,14 +417,29 @@ impl Walker {
     pub fn feeds(&mut self, at: Vec3) {
         let h = self.plan.hip;
         let ground = self.at.y;
-        let away = (at - self.at).with_y(0.0).normalize_or(Vec3::Z);
+        let away = self.eats_from(at);
         let aside = Vec3::Y.cross(away);
         // Its paws lie before it, not in what it eats.
         let paws = [1.0, -1.0].map(|s| (at - away * 0.16 * h + aside * s * 0.20 * h).with_y(ground + 0.5 * (at.y - ground)));
+        let paws = self.paws_on(paws);
         self.takes(paws, at, true);
         if let Some(g) = &mut self.grip {
             g.tear = None;
         }
+    }
+
+    /// Which way it faces what it eats at `at`.
+    fn eats_from(&self, at: Vec3) -> Vec3 {
+        self.grip.filter(|g| g.eats).map_or_else(|| (at - self.at).with_y(0.0).normalize_or(Vec3::Z), |g| g.away)
+    }
+
+    /// Forepaws that press against the body it eats from, and not into it.
+    fn paws_on(&self, paws: [Vec3; 2]) -> [Vec3; 2] {
+        let Some((t, _)) = &self.near else { return paws };
+        paws.map(|at| {
+            let paw = Ball { at, wide: 0.05 * self.plan.hip, of: Of::Shank };
+            at + solid::clears(std::iter::once(paw), &t.solid(true), t.ends[1] - t.ends[0])
+        })
     }
 
     /// Eat there, but with its teeth at `teeth` and its head tipped aside by `tips`
@@ -401,10 +457,11 @@ impl Walker {
     /// every step, as with [`Walker::feeds`].
     pub fn tears(&mut self, at: Vec3, way: Vec3) {
         let h = self.plan.hip;
-        let away = (at - self.at).with_y(0.0).normalize_or(Vec3::Z);
+        let away = self.eats_from(at);
         let aside = Vec3::Y.cross(away);
         // It holds the rest down with its paws.
         let paws = [1.0, -1.0].map(|s| (at - away * 0.10 * h + aside * s * 0.21 * h).with_y(self.at.y + 0.8 * (at.y - self.at.y)));
+        let paws = self.paws_on(paws);
         self.takes(paws, at, true);
         let way = way.normalize_or(Vec3::Y);
         if let Some(g) = &mut self.grip {
@@ -474,6 +531,7 @@ impl Walker {
         // The ground holds its body back, so that it turns to where it is pulled.
         let turn = d.dot(vec3(arm.z, 0.0, -arm.x)) / long / (long + 0.35 * h);
         // Those legs push it aside.
+        let swings = f.swings;
         let own = self.trunk_of();
         let line = of.ends[1] - of.ends[0];
         let along = line.with_y(0.0).normalize_or(Vec3::Z);
@@ -488,7 +546,32 @@ impl Walker {
             let by = deep.max(0.0) * by.clamp(-3.0, 3.0);
             if by.abs() > push.abs() { push = by }
         }
-        let turn = turn + (15.0 * push).clamp(-2.0, 2.0) * dt;
+        // And its trunk keeps out of each of the legs that walk beside it, but it trails
+        // behind and is not pushed along ahead.
+        let trails = (own.ends[0] - held).with_y(0.0).normalize_or(-along);
+        let out = trails.dot(-along).clamp(-1.0, 1.0).acos();
+        let opens = Vec3::Y.cross(trails).dot(-along).signum() * -1.0;
+        for a in own.bulk.iter().filter(|a| a.of == Of::Trunk) {
+            for l in of.bulk.iter().filter(|l| matches!(l.of, Of::Limb | Of::Shank)) {
+                let d = a.at - l.at;
+                let need = a.wide + 1.2 * l.wide;
+                if d.length_squared() >= need * need {
+                    continue;
+                }
+                let way = d.with_y(0.0).normalize_or(away);
+                let deep = (need * need - d.y * d.y).max(0.0).sqrt() - d.with_y(0.0).length();
+                let lever = (a.at - held).with_y(0.0);
+                let by = deep * (way.dot(vec3(lever.z, 0.0, -lever.x)) / lever.length_squared().max(0.03)).clamp(-3.0, 3.0);
+                let by = if by * opens > 0.0 { by * (1.0 - (out - 0.85) / 0.25).clamp(0.0, 1.0) } else { by };
+                if by.abs() > push.abs() { push = by }
+            }
+        }
+        let quick = (0.85 / h).max(1.0).sqrt();
+        let swings = swings + ((24.0 * push).clamp(-2.0, 2.0) - swings) * (14.0 * quick * dt).min(1.0);
+        if let Some(f) = &mut self.fall {
+            f.swings = swings;
+        }
+        let turn = turn + swings * dt;
         self.yaw += turn;
         let at = to - Quat::from_rotation_y(turn) * arm;
         self.at = vec3(at.x, self.at.y, at.z);
@@ -500,7 +583,7 @@ impl Walker {
         let h = self.plan.hip;
         l.told += dt;
         // Low and to the side, so that it does not walk on what it drags.
-        let goal = vec3(0.42 * l.side, l.high, 0.92) * h;
+        let goal = vec3(0.52 * l.side, l.high, 0.88) * h;
         let w = 4.0 * (0.75 / h).max(1.0).sqrt();
         l.off[1] += ((goal - l.off[0]) * w * w - l.off[1] * 2.0 * w) * dt;
         l.off[0] += l.off[1] * dt;
@@ -521,6 +604,66 @@ impl Walker {
         want.turn = want.turn.clamp(-0.6, 0.6);
         want.low = want.low.max(0.35);
         want.head = Head::Easy;
+        // Where its hind end would swing into the other one it turns the other way round.
+        if let Some((t, _)) = self.near {
+            let own = self.bulk_in(&self.pose().joints);
+            let deep = |turn: f32| {
+                let turn = Quat::from_rotation_y(turn);
+                let own = own.iter().filter(|b| b.of != Of::None && b.of != Of::Neck).map(|b| Ball { at: self.at + turn * (b.at - self.at), ..*b });
+                solid::beside(own, &t.solid(self.load.is_none()), t.ends[1] - t.ends[0], Vec3::ZERO).length()
+            };
+            let now = deep(0.0);
+            let [on, back] = [1.0, -1.0].map(|s| deep(s * 0.35 * want.turn.signum()));
+            if want.turn.abs() > 0.05 && on > now + 0.03 * h && back < on {
+                want.turn = -0.6 * want.turn.signum();
+            }
+        }
+    }
+
+    /// One that walks beside another one's body does not walk into it.
+    pub(super) fn goes_beside(&mut self, dt: f32) {
+        let Some((t, _)) = self.near.filter(|_| self.leap.is_none()) else { return };
+        let h = self.plan.hip;
+        let own = self.bulk_in(&self.pose().joints);
+        let own = own.iter().filter(|b| b.of != Of::None && b.of != Of::Neck).copied();
+        let off = solid::beside(own, &t.solid(self.load.is_none()), t.ends[1] - t.ends[0], Vec3::ZERO);
+        self.at += (off * (10.0 * dt).min(1.0)).clamp_length_max(1.5 * h * dt);
+    }
+
+    /// No leg from the one at `first` on goes through the other one's body: a foot on the
+    /// ground is shoved aside, one in the air goes over it.
+    pub(super) fn feet_beside(&mut self, dt: f32, first: usize, ground: &impl Fn(Vec2) -> f32) {
+        let near = self.near.filter(|_| self.leap.is_none());
+        if near.is_none() && self.feet.iter().all(|f| f.aside == [Vec3::ZERO; 2]) {
+            return;
+        }
+        let h = self.plan.hip;
+        let quick = (0.85 / h).max(1.0).sqrt();
+        let joints = near.map(|_| self.pose().joints);
+        let free = self.load.is_none();
+        for (i, f) in self.feet.iter_mut().enumerate().skip(first) {
+            let need = near.zip(joints.as_ref()).map_or(Vec3::ZERO, |((t, _), joints)| {
+                let toe = f.toe + f.late.off[0];
+                let root = joints[self.plan.legs[i].lower].1;
+                let own = [0.04, 0.25, 0.5, 0.75].into_iter().map(|k| Ball { at: toe.lerp(root, k), wide: 0.06 * h, of: Of::Shank });
+                let off = if f.air.is_some() { solid::clears(own, &t.solid(free), t.ends[1] - t.ends[0]) } else { solid::beside(own, &t.solid(free), t.ends[1] - t.ends[0], f.aside[0]) };
+                let off = off.clamp_length_max(0.6 * h);
+                let to = toe + off;
+                off.with_y(off.y + (ground(vec2(to.x, to.z)) - to.y).max(0.0))
+            });
+            let [x, v] = &mut f.aside;
+            settles(x, v, need, 36.0 * quick, dt);
+            if near.is_none() && x.length() < 1e-4 {
+                f.aside = [Vec3::ZERO; 2];
+            }
+        }
+    }
+
+    /// Where a foot comes down beside the other one's body, when it would be in it.
+    pub(super) fn foot_beside(&self, to: Vec3, ground: &impl Fn(Vec2) -> f32) -> Vec3 {
+        let Some((t, _)) = self.near else { return to };
+        let to = to + solid::beside(shank(to, self.plan.hip), &t.solid(self.load.is_none()), t.ends[1] - t.ends[0], Vec3::ZERO).clamp_length_max(0.5 * self.plan.hip);
+        to.with_y(ground(vec2(to.x, to.z)))
     }
 
     fn takes(&mut self, paws: [Vec3; 2], bite: Vec3, eats: bool) {
@@ -538,17 +681,22 @@ impl Walker {
                     }
                 }
             }
+            if eats && !g.eats {
+                g.away = (bite - self.at).with_y(0.0).normalize_or(Vec3::Z);
+            }
             (g.paws, g.bite, g.told, g.eats, g.teeth) = (paws, bite, 0.0, eats, None);
         } else {
-            self.grip = Some(Grip { paws, bite, drift: Vec3::ZERO, told: 0.0, since: 0.0, eats, tear: None, teeth: None, last: bite, lag: [Vec3::ZERO; 2], neck: None, hind: [Vec3::ZERO; 2], trunk: None, speed: [Vec3::ZERO; 2], off: [[Vec3::ZERO; 2]; 2] });
+            self.grip = Some(Grip { paws, bite, drift: Vec3::ZERO, told: 0.0, since: 0.0, eats, away: (bite - self.at).with_y(0.0).normalize_or(Vec3::Z), tear: None, teeth: None, last: bite, lag: [Vec3::ZERO; 2], neck: None, hind: [Vec3::ZERO; 2], trunk: None, speed: [Vec3::ZERO; 2], off: [[Vec3::ZERO; 2]; 2] });
         }
     }
 
-    /// The body of the one it holds, see [`Walker::trunk_of`]: its own body stays beside it.
+    /// The body of the one it holds, drags or walks round, see [`Walker::trunk_of`]: its own
+    /// body stays beside it. Tell it every step.
     pub fn beside(&mut self, trunk: Trunk) {
         if let Some(g) = &mut self.grip {
             g.trunk = Some(trunk);
         }
+        self.near = Some((trunk, 0.0));
     }
 
     /// Its trunk, for one that holds it.
@@ -558,7 +706,7 @@ impl Walker {
         let back = (pose.joints[bone::LOIN].0 * Vec3::Y).with_y(0.0);
         let [side, top] = [Part::Flank, Part::Withers].map(|p| self.spots[p as usize][0].1);
         let down = back.length().min(1.0);
-        Trunk { ends, thick: side.x.abs() + (top.y.abs().max(side.x.abs()) - side.x.abs()) * down, back, mass: self.plan.mass }
+        Trunk { ends, thick: side.x.abs() + (top.y.abs().max(side.x.abs()) - side.x.abs()) * down, back, mass: self.plan.mass, bulk: self.bulk_in(&pose.joints) }
     }
 
     /// Where its mouth is.
@@ -646,7 +794,7 @@ impl Walker {
     fn hit(&mut self, from: Vec3, how_hard: f32, hangs: bool) -> bool {
         let h = self.plan.hip;
         let push = (self.at - from).with_y(0.0).normalize_or(Vec3::X) * how_hard;
-        let mut fall = self.fall.unwrap_or(Fall { push: Vec3::ZERO, side: 1.0, pull: 0.0, falls: false, over: [0.0; 2], time: 0.0, fights: 1.0, free: [(Vec3::ZERO, Vec3::ZERO); 4], held: false, keeps: None, since: 0.0, told: 0.0, fury: 0.0, hang: 0.0, towed: 9.0, last: self.at, tow: Vec3::ZERO, slip: Vec3::ZERO, raise: 0.0 });
+        let mut fall = self.fall.unwrap_or(Fall { push: Vec3::ZERO, side: 1.0, pull: 0.0, falls: false, over: [0.0; 2], time: 0.0, fights: 1.0, free: [(Vec3::ZERO, Vec3::ZERO); 4], held: false, keeps: None, since: 0.0, told: 0.0, fury: 0.0, hang: 0.0, towed: 9.0, last: self.at, tow: Vec3::ZERO, slip: Vec3::ZERO, raise: 0.0, swings: 0.0 });
         fall.push += push;
         if !fall.falls {
             let own = Quat::from_rotation_y(-self.yaw) * fall.push;
@@ -686,7 +834,7 @@ impl Walker {
         fall.over[1] = fall.over[1].max(rate);
         let was = self.at + Vec3::Y * self.dip.0;
         for (free, f) in fall.free.iter_mut().zip(&mut self.feet) {
-            f.toe = f.shown();
+            (f.toe, f.aside) = (f.shown(), [Vec3::ZERO; 2]);
             f.late = Late::default();
             *free = (f.toe - was, f.seen.1 - vec3(self.yaw.sin(), 0.0, self.yaw.cos()) * self.speed);
         }
@@ -941,6 +1089,16 @@ impl Walker {
             let w = (9.0 + 8.0 * fight) * quick;
             *vel += ((goal - *rel) * w * w - *vel * 2.0 * w) * dt;
             *rel += *vel * dt;
+            // Limp or not, it gives way to the legs of the one over it.
+            if let Some((t, _)) = &self.near {
+                let leg = self.plan.legs[i];
+                let root = spot + lies * (self.plan.bones[leg.upper].tail - mid);
+                let toe = spot + *rel;
+                let own = [0.0, 0.25, 0.5, 0.75].into_iter().map(|k| Ball { at: toe.lerp(root, k), wide: 0.05 * h, of: Of::Shank });
+                let legs = t.bulk.map(|b| if matches!(b.of, Of::Limb | Of::Shank) { b } else { Ball::default() });
+                let off = solid::beside(own, &legs, t.ends[1] - t.ends[0], Vec3::ZERO).clamp_length_max(0.3 * h);
+                *vel += off * (20.0 * quick).powi(2) * dt;
+            }
             f.toe = spot + *rel;
             let least = under(f.toe) + 0.03 * h;
             if f.toe.y < least {
@@ -1055,7 +1213,7 @@ impl Walker {
                 grip.off[i] = [self.feet[i].shown() - grip.paws[i], self.feet[i].seen.1 - grip.drift];
             }
             for f in &mut self.feet {
-                f.toe = f.shown();
+                (f.toe, f.aside) = (f.shown(), [Vec3::ZERO; 2]);
                 f.from = f.toe;
                 f.late = Late::default();
             }
@@ -1082,6 +1240,11 @@ impl Walker {
             bite += Vec3::Y * (0.012 * gnaws + 0.10 * pulls) * h + back * 0.09 * pulls * h;
             pulls
         };
+
+        if let Some(t) = grip.trunk.as_mut().filter(|_| grip.eats) {
+            // It eats on the side where it stands, not behind the back.
+            t.back = Vec3::ZERO;
+        }
 
         let b = &self.plan.bones;
         let leg = self.plan.legs[0];
@@ -1131,7 +1294,7 @@ impl Walker {
         let s = if p.x < n.x { p } else { n };
         let mut shoulder = paws + way * s.x.min(-0.25 * r) + Vec3::Y * s.y;
         shoulder.y = shoulder.y.clamp(floor + if grip.eats { 0.62 } else { 0.47 } * h, floor + 1.88 * h);
-        if let Some(Trunk { ends: [a, b], thick, .. }) = grip.trunk.filter(|t| t.back.length() < 0.5) {
+        if let Some(Trunk { ends: [a, b], thick, .. }) = grip.trunk.filter(|t| t.back.length() < 0.5 && !grip.eats) {
             // Against the flank of one that is taller than it, not in it.
             let away = Vec3::Y.cross((b - a).with_y(0.0).normalize_or(Vec3::Z));
             let out = (shoulder - a).dot(away);
@@ -1168,7 +1331,13 @@ impl Walker {
         // One body is not in the other.
         let own = 1.15 * self.spots[Part::Flank as usize][0].1.x.abs();
         let own = |at: Vec3| [0.0, 0.25, 0.5, 0.75, 1.0].map(|k| (at + face * mid + turned * (hip.lerp(sh, k) - mid), own));
-        let clear = |at: Vec3| grip.trunk.map_or(at, |t| t.clears(at, spot + face * mid.with_y(0.0) + turned * (0.5 * (hip + sh) - mid), own));
+        let clear = |at: Vec3| grip.trunk.map_or(at, |t| {
+            let at = t.clears(at, spot + face * mid.with_y(0.0) + turned * (0.5 * (hip + sh) - mid), own);
+            // And as it really is, thighs and all.
+            let own = self.bulk.iter().filter(|(k, ball)| ball.of == Of::Trunk || ball.of == Of::Limb && *k != self.plan.legs[0].upper && *k != self.plan.legs[1].upper);
+            let own = own.map(|(k, ball)| Ball { at: at + face * mid + turned * (b[*k].head + ball.at - mid), ..*ball });
+            at + solid::clears(own, &t.bulk, t.ends[1] - t.ends[0])
+        });
         let goal = clear(goal);
         let w = 10.0 * quick;
         grip.speed[0] += ((goal - spot) * w * w - (grip.speed[0] - grip.drift) * 2.0 * w) * dt;
@@ -1177,6 +1346,14 @@ impl Walker {
         let hard = 10.0 * quick;
         grip.speed[0] += shoved * hard * hard * dt;
         let mut spot = spot + grip.speed[0] * dt;
+        // Far in it, it comes out at once.
+        let off = clear(spot) - spot;
+        let far = (off.length() / (0.05 * h) - 1.0).clamp(0.0, 1.0);
+        if far > 0.0 {
+            let way = off.normalize();
+            spot += off * (far * 12.0 * quick * dt).min(1.0);
+            grip.speed[0] -= way * (grip.speed[0] - grip.drift).dot(way).min(0.0) * (far * 30.0 * quick * dt).min(1.0);
+        }
         // It comes down on its haunches, not through the ground.
         let low = floor + 0.76 * hip.y - (spot.y + (turned * (hip - mid)).y + mid.y);
         if low > 0.0 {
@@ -1213,6 +1390,9 @@ impl Walker {
             // Well under its hips, also those of one that stands with its legs behind it.
             let z = home.z.max(hip.z + 0.20 * h) + 0.10 * h;
             let to = self.at + face * vec3(home.x * wide, 0.0, z) + ahead;
+            let to = to.with_y(under(to));
+            // Beside the other one, not in it.
+            let to = to + grip.trunk.map_or(Vec3::ZERO, |t| solid::beside(shank(to, h), &t.solid(self.load.is_none()), t.ends[1] - t.ends[0], Vec3::ZERO));
             to.with_y(under(to))
         });
         // Pulled along fast, it takes quick short steps.
@@ -1258,8 +1438,9 @@ impl Walker {
                 }
             }
         }
+        self.feet_beside(dt, 2, ground);
         for f in &mut self.feet {
-            f.seen = (f.toe, (f.toe - f.seen.0) / dt.max(1e-6));
+            f.seen = (f.shown(), (f.shown() - f.seen.0) / dt.max(1e-6));
         }
         if (bite - grip.last - grip.drift * dt).length() > 0.05 * h && grip.since > 2.0 * dt {
             // Teeth do not jump to another place either.

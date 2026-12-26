@@ -89,7 +89,7 @@ const WOLF: Kind = kind(Species::Wolf, Plan::wolf, 0.007, [15.0, 1.3, 9.5], 58_0
 // The cats open their mouths.
 const LYNX: Kind = kind(
     Species::Lynx,
-    |seed| Plan::lynx(seed).with_jaws(),
+    |seed| Plan::lynx(seed).with_jaws().with_toes(),
     0.007,
     [17.0, 0.79, 8.0],
     54_000,
@@ -143,14 +143,14 @@ const COYOTE: Kind = kind(
 const FOX: Kind = kind(Species::Fox, Plan::fox, 0.0042, [13.0, 0.95, 9.0], 46_000);
 const PUMA: Kind = kind(
     Species::Puma,
-    |seed| Plan::puma(seed).with_jaws(),
+    |seed| Plan::puma(seed).with_jaws().with_toes(),
     0.007,
     [18.0, 0.75, 7.0],
     56_000,
 );
 const BOBCAT: Kind = kind(
     Species::Bobcat,
-    |seed| Plan::bobcat(seed).with_jaws(),
+    |seed| Plan::bobcat(seed).with_jaws().with_toes(),
     0.005,
     [16.0, 0.79, 7.5],
     48_000,
@@ -771,36 +771,6 @@ impl Beast {
         self.walker.speed * Vec2::new(self.walker.yaw.sin(), self.walker.yaw.cos())
     }
 
-    /// Where a cat of that hip height, on that side of it, puts its forepaws and its
-    /// teeth. The side of the throat is measured, the paws are a guess.
-    fn held_at(&self, side: f32, hip: f32) -> ([Vec3; 2], Vec3) {
-        let w = &self.walker;
-        let small = self.plan.hip < 0.5 * hip;
-        match w.upper().filter(|_| w.fallen() > 0.6) {
-            // A small one is pinned along its whole length.
-            up if small => {
-                let up = up.unwrap_or(side);
-                (
-                    [w.on(Part::Shoulder, up), w.on(Part::Flank, up)],
-                    w.on(Part::Nape, up),
-                )
-            }
-            Some(up) => (
-                [w.on(Part::Neck, up), w.on(Part::Shoulder, up)],
-                w.on(Part::Throat, up),
-            ),
-            None => {
-                // An elk's nape is too high for a puma that hangs on its shoulder.
-                let high = self.plan.hip > 1.6 * hip;
-                let bite = if high { Part::Neck } else { Part::Nape };
-                (
-                    [w.on(Part::Shoulder, side), w.on(Part::Withers, -side)],
-                    w.on(bite, side),
-                )
-            }
-        }
-    }
-
     /// Where it will be in `t` seconds if it runs on at up to `most`.
     fn soon(&self, t: f32, most: f32) -> Vec2 {
         // It gets up to speed as a frightened one does in `Walker`.
@@ -1220,6 +1190,7 @@ impl Wildlife {
             let step = left.min(1.0 / 60.0);
             left -= step;
             self.catches(step);
+            self.keeps_apart();
             // Whoever is dragged comes after the one that drags it.
             let towed = |d: &Beast| d.tows().map(|c| c.prey);
             let last: Vec<usize> = self.herd.iter().filter_map(towed).collect();
@@ -1508,7 +1479,7 @@ impl Wildlife {
         let small = d.plan.hip < 0.6 * h.plan.hip;
         let to = if hunt.wins() {
             // Its paws come down where the other one's shoulders will be by then.
-            let (paws, _) = d.held_at(side, h.plan.hip);
+            let (paws, _) = d.walker.held_at(side, h.plan.hip);
             let most = if flees { self.runs(i) } else { d.walker.speed };
             let mut then = paws;
             for _ in 0..4 {
@@ -1647,14 +1618,33 @@ impl Wildlife {
         }
     }
 
+    /// Neither a cat nor its prey is in the other one, from the leap to the meal.
+    fn keeps_apart(&mut self) {
+        for k in 0..self.herd.len() {
+            let h = &self.herd[k];
+            let leaps = h.leaps.and(h.hunt).map(|(i, ..)| i);
+            let Some(i) = h.catch.map(|c| c.prey).or(leaps) else {
+                continue;
+            };
+            let (at, one, two) = (
+                h.walker.at,
+                h.walker.trunk_of(),
+                self.herd[i].walker.trunk_of(),
+            );
+            self.herd[k].walker.beside(two);
+            let d = &mut self.herd[i];
+            d.walker.beside(one);
+            if d.doing == Doing::Held {
+                d.walker.held_from(at);
+            }
+        }
+    }
+
     /// The one at `k` is told where the one at `i` is to be held.
     fn grips(&mut self, k: usize, i: usize, side: f32) {
         let d = &self.herd[i];
-        let (paws, bite) = d.held_at(side, self.herd[k].plan.hip);
-        let trunk = d.walker.trunk_of();
-        let w = &mut self.herd[k].walker;
-        w.hold(paws, bite);
-        w.beside(trunk);
+        let (paws, bite) = d.walker.held_at(side, self.herd[k].plan.hip);
+        self.herd[k].walker.hold(paws, bite);
     }
 
     /// It takes its prey by the nape and drags it to cover, and eats there.
@@ -1679,13 +1669,11 @@ impl Wildlife {
         let up = d.walker.upper().unwrap_or(1.0);
         let [neck, shoulder, nape] =
             [Part::Neck, Part::Shoulder, Part::Nape].map(|p| d.walker.on(p, up));
-        let trunk = d.walker.trunk_of();
         let w = &mut self.herd[k].walker;
         if catch.tows() {
             w.drags(nape);
         } else {
             w.hold([neck, shoulder], nape);
-            w.beside(trunk);
         }
     }
 
