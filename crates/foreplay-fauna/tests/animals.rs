@@ -1448,13 +1448,15 @@ fn lids_meet_over_every_eye() {
         for plan in &all {
             each.spawn(move || {
                 let lids = plan.with_lids();
-                let body = lids.grow(0.017 * plan.hip.min(1.0));
+                // As fine as an eye needs: an elephant's is small on so large a body.
+                let cell = 0.017 * plan.hip.min(if plan.name == "elephant" { 0.6 } else { 1.0 });
+                let body = lids.grow(cell);
                 let mut it = Walker::new(&lids, Vec3::ZERO, 0.0);
                 it.holds_eyes(Some(Glance::default()));
                 let open = it.pose();
                 assert!(body.eyes.iter().all(|e| lids.bones[e.bone].head.distance(e.at) < 1e-5), "{}: each ball on a bone of its own", plan.name);
                 if plan.jaw().is_none() {
-                    let was = plan.grow(0.017 * plan.hip.min(1.0));
+                    let was = plan.grow(cell);
                     let before = was.posed(&Walker::new(plan, Vec3::ZERO, 0.0).pose());
                     // (But for the balls: those of grazing animals roll to stay level.)
                     let balls: std::collections::HashSet<u32> = body.eyes.iter().flat_map(|e| body.indices[e.indices.clone()].iter().copied()).collect();
@@ -1471,9 +1473,8 @@ fn lids_meet_over_every_eye() {
                 wide.holds_eyes(Some(Glance::default()));
                 let (before, after) = (seen(&open, &wide.pose()), seen(&shut, &it.pose()));
                 println!("{}: {before} spots of its eye show open, {after} shut", plan.name);
-                // (So coarse a skin has gaps of its own round a small eye, and few spots of an
-                // elephant's show at all.)
-                assert!(before > 20 && 6 * after <= before, "{}: {before} spots of its eye show open, {after} shut", plan.name);
+                // (So coarse a skin has gaps of its own round a small eye.)
+                assert!(before > 60 && 6 * after <= before, "{}: {before} spots of its eye show open, {after} shut", plan.name);
             });
         }
     });
