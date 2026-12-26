@@ -21,7 +21,7 @@ use foreplay_showcase::mesh::mat;
 use foreplay_showcase::play::people::GamePerson;
 use foreplay_showcase::play::skis::{self, Head, SkiLook};
 use foreplay_snow::cover::{Column, Cover, Land, Plank};
-use foreplay_fauna::{Body, Head as Neck, Intent, Plan, Walker};
+use foreplay_fauna::{Head as Neck, Intent, Plan, Walker};
 use foreplay_flora::{grow, species};
 use foreplay_terrain::landform::{MapConfig, MapPlace};
 use std::f32::consts::TAU;
@@ -33,6 +33,25 @@ mod photo;
 mod set;
 #[path = "common/wear.rs"]
 mod wear;
+/// The coat of the elk, hair by hair, from the pictures of `foreplay-fauna`.
+#[allow(dead_code)]
+#[path = "../../foreplay-fauna/examples/portrait/beast.rs"]
+mod beast;
+#[allow(dead_code)]
+#[path = "../../foreplay-fauna/examples/portrait/eye.rs"]
+mod eye;
+#[allow(dead_code)]
+#[path = "../../foreplay-fauna/examples/portrait/floor.rs"]
+mod floor;
+#[allow(dead_code)]
+#[path = "../../foreplay-fauna/examples/carcass/macaw.rs"]
+mod macaw;
+#[allow(dead_code)]
+#[path = "../../foreplay-fauna/examples/portrait/trace.rs"]
+mod trace;
+#[path = "common/sheets.rs"]
+mod sheets;
+use sheets::{bent, corner, sheet, smooth};
 use photo::{Camera, Haze, Scene, Stand, Stuff, noise};
 use set::*;
 use wear::Clothes;
@@ -177,30 +196,44 @@ impl Herd {
     }
 }
 
-/// Every elk in its winter coat, with what snow lies on its back.
-fn elk(s: &mut Set, herd: &Herd, fine: bool) {
-    static GROWN: [std::sync::OnceLock<(Body, Vec<Vec3>)>; 3] = [const { std::sync::OnceLock::new() }; 3];
-    std::thread::scope(|on| {
-        for e in &herd.elk {
-            on.spawn(move || GROWN[e.kind].get_or_init(|| {
-                let body = Herd::plan(e.kind).grow(if fine { 0.008 } else { 0.014 }).furred(if fine { 260_000 } else { 60_000 });
-                let c = body.vertices.iter().map(|q| {
+/// Every elk in its winter coat, hair by hair, with what snow lies on its back.
+fn elk(s: &mut Set, herd: &Herd, eye: Vec3, fine: bool) {
+    let coats: Vec<_> = std::thread::scope(|on| {
+        let all: Vec<_> = herd.elk.iter().enumerate().map(|(k, e)| {
+            on.spawn(move || {
+                let plan = Herd::plan(e.kind);
+                let mut body = plan.grow(if fine { 0.008 } else { 0.014 });
+                for q in body.vertices.iter_mut().filter(|q| q.hair > 0.004) {
                     let lies = ((q.normal.y - 0.62) * 3.0).clamp(0.0, 1.0) * ((noise(q.pos * 9.0) + 0.6 * noise(q.pos * 41.0) - 0.86) * 4.0).clamp(0.0, 1.0);
-                    q.colour.lerp(v(0.80, 0.84, 0.90), 0.85 * lies * f32::from(u8::from(q.hair != 0.0)))
-                }).collect();
-                (body, c)
-            }));
-        }
+                    q.colour = q.colour.lerp(v(0.80, 0.84, 0.90), 0.85 * lies);
+                }
+                let pose = e.walker.pose();
+                // As many hairs as can be told apart from there.
+                let far = (e.walker.at.distance(eye) / 6.0).clamp(1.0, 4.0);
+                let hairs = (if fine { 900_000.0 } else { 250_000.0 }) / far;
+                let mut tris = beast::Beast::coated_afar(&plan, &body, &pose, (hairs as usize, (2_400_000.0 / hairs).sqrt()), &mut trace::Rng(3 + k as u64));
+                // The eye stands there as one triangle that is never drawn: ours are plain wet balls.
+                tris.retain(|t| t.kind != eye::SIGHT);
+                (body, pose, tris)
+            })
+        }).collect();
+        all.into_iter().map(|t| t.join().expect("a coat")).collect()
     });
-    for e in &herd.elk {
-        let (body, c) = GROWN[e.kind].get().expect("an elk");
-        let posed = body.posed(&e.walker.pose());
-        let at: Vec<Vec3> = posed.iter().map(|p| p.0).collect();
-        let n: Vec<Vec3> = posed.iter().map(|p| p.1).collect();
-        s.scene.add(&at, &n, c, body.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]), |i| {
-            let rough = body.vertices[i as usize].rough;
-            Stuff::Solid { rough, coat: if rough < 0.2 { 1.0 } else { 0.25 } }
-        });
+    // A coat is as bright as `r` when each of its hairs, in the shade of the others, sends on this
+    // much of the light it gets (two streams of light in a deep layer).
+    let hair_of = |c: Vec3| c.to_array().map(|r| 1.0 - ((1.0 - r) / (1.0 + r)).powi(2));
+    for (body, pose, tris) in coats {
+        for t in &tris {
+            let hair = t.kind == beast::HAIR;
+            let rough = if hair { 0.55 } else { t.c[0].uv.x };
+            s.scene.add(&t.c.map(|c| c.p), &t.c.map(|c| c.n), &t.c.map(|c| if hair { hair_of(c.colour.clamp(Vec3::ZERO, Vec3::ONE)).into() } else { c.colour }), std::iter::once([0, 1, 2]), |_| Stuff::Solid { rough, coat: if hair { 0.15 } else { 0.25 } });
+        }
+        let posed = body.posed(&pose);
+        let (at, n): (Vec<Vec3>, Vec<Vec3>) = posed.iter().map(|p| (p.0, p.1)).unzip();
+        let dark = vec![v(0.010, 0.007, 0.005); at.len()];
+        for e in &body.eyes {
+            s.scene.add(&at, &n, &dark, body.indices[e.indices.clone()].chunks_exact(3).map(|t| [t[0], t[1], t[2]]), |_| Stuff::Solid { rough: 0.08, coat: 1.0 });
+        }
     }
 }
 
@@ -297,6 +330,7 @@ impl Run {
             "carve" => (Slope::groomed(num("FALL", 20.0)), Skis::PISTE, num("FAST", 17.0)),
             "moguls" => (Slope::moguls(28.0), Skis::MOGUL, 6.0),
             "drop" => (Slope { cliff: Some([12.0, num("CLIFF", 5.0)]), ..Slope::new(num("FALL", 34.0), 2.6, num("RHO", 70.0)) }, Skis::POWDER, 8.5),
+            "shelf" => (Slope { cliff: Some([num("EDGE", 1.8), num("CLIFF", 2.0)]), ..Slope::new(num("FALL", 34.0), 2.6, num("RHO", 70.0)) }, Skis::POWDER, num("FAST", 3.2)),
             "jump" => (Slope { kicker: Some(Kicker::booter(0.0, 9.0)), ..Slope::new(num("FALL", 28.0), 1.2, num("RHO", 220.0)) }, Skis::MOGUL, num("FAST", 6.0)),
             "fall" => (Slope { pit: Some([0.0, 6.0, 2.2, 5.0]), ..Slope::new(20.0, 1.4, 110.0) }, Skis::POWDER, 0.0),
             _ => (Slope::new(num("FALL", 26.0), 2.4, num("RHO", 55.0)), Skis::POWDER, 7.0),
@@ -360,7 +394,7 @@ impl Run {
                 Wish { turn: num("OVER", 1.7) * self.swing, ..Wish::default() }
             }
             "moguls" => Moguls::FIELD.ride(s, Moguls::FIELD.line(0.1), 7.5, 0.0),
-            "fall" => Wish::default(),
+            "fall" | "shelf" => Wish::default(),
             "jump" => Wish { turn: if t > 4.0 { ((t - 4.0) * TAU / 1.8).sin() } else { 0.0 }, pop: if s.air > 0.0 || s.at.z > 9.4 { 0.0 } else if s.at.z + 0.12 * s.velocity.z > 9.0 { 1.0 } else if s.at.z > 5.0 { 0.33 } else { 0.0 }, ..Wish::default() },
             "drop" => Wish { turn: if t > 3.2 { (0.7 * ((t - 3.2) * TAU / 2.8).sin()).clamp(-0.8, 0.8) } else { 0.0 }, ..Wish::default() },
             _ => Wish { turn: (t * TAU / num("BEAT", 2.6)).cos(), ..Wish::default() },
@@ -1216,7 +1250,7 @@ fn picture(run: &Run, crew: &mut [Who], camera: &Camera, (w, h, rays): (usize, u
         person(&mut s, rider, who, fine);
     }
     if let Some(herd) = &run.herd {
-        elk(&mut s, herd, fine);
+        elk(&mut s, herd, camera.eye, fine);
     }
     snow(&mut s, run, if std::env::var("AT_HERD").is_ok() || std::env::var("OVER").is_ok() { camera.target } else { run.rider.skier.at });
     flying(&mut s, run, run.rider.skier.at);
