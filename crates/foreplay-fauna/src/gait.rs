@@ -812,10 +812,13 @@ impl Walker {
         self.push = toward(self.push, gain, 7.0 * quick, dt);
         self.curl[1] = toward(self.curl[1], self.bent(want.turn), 4.0 * quick, dt);
         self.curl[0] = toward(self.curl[0], self.curl[1], 4.0 * quick, dt);
-        // Down as soon as a leg needs it; up again without haste when it goes slow.
+        // Down as soon as a leg needs it. At a walk it stays about as low as its
+        // longest reach asks, stride after stride, and does not fall into each step.
         let need = self.short().max(self.deep());
-        let rises = if need < self.drop { (self.speed / (0.8 * h)).clamp(0.2, 1.0) } else { 1.0 };
-        self.drop = toward(self.drop, need, 32.0 * rises * quick, dt);
+        let comes = 32.0 * quick;
+        let rises = comes * (self.speed / (0.8 * h)).clamp(0.2, 1.0);
+        let rises = if moving { rises.min(1.2 * rate) + (rises - rises.min(1.2 * rate)) * self.gait.min(1.0) } else { rises };
+        self.drop = toward(self.drop, need, if need < self.drop { rises } else { comes }, dt);
         let bow = if matches!(want.head, Head::Ground | Head::Graze) {
             self.plan.bow
         } else {
@@ -948,9 +951,11 @@ impl Walker {
         for i in 0..4 {
             let mut home = self.plan.bones[self.plan.legs[i].foot].tail;
             if i >= 2 && matches!(self.plan.skin.wild, Some(crate::wild_coat::Wild::Cat(_))) {
-                // A cat stands with its hocks behind it, and walks with its
-                // hind feet under its hips.
-                home.z += 0.12 * h * (self.speed / (0.6 * h)).min(1.0);
+                // A cat that stands with its hind feet behind it walks with them
+                // under its hips, and no further ahead: there a leg is too short
+                // for its stride, and the body would drop at every step.
+                let hip = self.plan.bones[self.plan.legs[i].upper].head.z;
+                home.z += (hip + 0.05 * h - home.z).clamp(0.0, 0.12 * h) * (self.speed / (0.6 * h)).min(1.0);
             }
             let mut lands = self.between(|g| g.lands[i]);
             if i < 2 && self.even > 0.0 {
@@ -2016,6 +2021,34 @@ impl Walker {
         for i in 0..4 {
             pose[chain[i]] = (turns[i], at);
             at += turns[i] * bones[i];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nobody we know of has measured the trunk of a big cat; that of a walking
+    /// horse moves by some 3 % of its height.
+    #[test]
+    fn no_trunk_drops_into_its_steps() {
+        let horned = Plan::bull(1, crate::Breed::Holstein);
+        for plan in [Plan::tiger(1), Plan::lioness(1), Plan::lion(1), Plan::leopard(1), Plan::puma(1), Plan::lynx(1), Plan::bobcat(1), Plan::cow(1), Plan::pig(1), horned] {
+            for speed in [0.5, 0.8, 1.2] {
+                let mut walker = Walker::new(&plan, Vec3::ZERO, 0.0);
+                let mut high = Vec::new();
+                for k in 0..960 {
+                    walker.step(1.0 / 120.0, &Intent::go(speed), |_| 0.0);
+                    if k >= 360 {
+                        let joints = walker.pose().joints;
+                        high.push(0.5 * (joints[bone::CHEST].1.y + joints[bone::PELVIS].1.y));
+                    }
+                }
+                let (low, top) = high.iter().fold((f32::MAX, f32::MIN), |a, y| (a.0.min(*y), a.1.max(*y)));
+                let share = (top - low) / plan.hip;
+                assert!(share < 0.035, "{} at {speed} m/s: {:.0} mm up and down", plan.name, (top - low) * 1e3);
+            }
         }
     }
 }
