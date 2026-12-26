@@ -26,7 +26,7 @@
     "dive::harpoon::Harpoon",
     "dive::finds::Finds"
   ],
-  "used_by": ["suprasurfer-island"],
+  "used_by": ["crates/foreplay-showcase"],
   "controls": {
     "Up / Down": "climb or drop down the face; spin in the air; Up swims to the surface",
     "Right / Left": "faster, or slow down into the tube",
