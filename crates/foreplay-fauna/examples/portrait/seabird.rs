@@ -1448,10 +1448,10 @@ fn film(out: &str, (w, h): (usize, usize), rays: usize) {
     let ground = |p: Vec3| high(p * 1000.0) * 0.001;
     let bodies = [COCK.standing(), HEN.standing(), CHICK.standing()];
     let mut cock = Perch::new(&COCK, vec3(0.60, 0.0, -0.50), -1.15, 0.0);
-    let mut hen = Perch::new(&HEN, vec3(-1.25, 0.0, -0.10), 1.45, 0.0);
+    let mut hen = Perch::new(&HEN, vec3(-0.85, 0.0, -0.10), 1.45, 0.0);
     let mut brood: Vec<_> = (0..6)
         .map(|i| {
-            let at = vec3(-1.50 - 0.13 * (i / 2) as f32, 0.0, 0.16 * (i % 2) as f32 - 0.12);
+            let at = vec3(-1.08 - 0.13 * (i / 2) as f32, 0.0, 0.16 * (i % 2) as f32 - 0.12);
             Perch::new(&CHICK, at, 1.2 + 0.2 * i as f32, 0.31 * i as f32)
         })
         .collect();
@@ -1497,12 +1497,12 @@ fn film(out: &str, (w, h): (usize, usize), rays: usize) {
         let t = i as f32 / 24.0;
         for k in 0..4 {
             let now = |at: f32| i == (at * 24.0) as usize && k == 0;
-            for at in [4.6, 9.4] {
+            for at in [3.4, 8.8] {
                 if now(at) {
                     hen.act(Some(Habit::Scratch));
                 }
             }
-            for at in [7.3, 12.2] {
+            for at in [6.4, 11.6] {
                 if now(at) {
                     hen.pick(3);
                 }
@@ -1512,7 +1512,7 @@ fn film(out: &str, (w, h): (usize, usize), rays: usize) {
                     cock.act(Some(Habit::Crow));
                 }
             }
-            if now(11.0) {
+            if now(10.6) {
                 cock.act(Some(Habit::Preen));
             }
             for one in &mut brood {
@@ -1553,7 +1553,8 @@ fn film(out: &str, (w, h): (usize, usize), rays: usize) {
         let mut drawn = vec![false; w * h];
         let cell = (w / 160).max(1);
         for p in parts.iter().flatten().flat_map(|t: &Tri| t.c.map(|c| c.p)) {
-            for q in [p, p - sun.0 * (p.y / sun.0.y)] {
+            let falls = |low: f32| p - sun.0 * ((p.y - low) / sun.0.y);
+            for q in [p, falls(ground(falls(0.0)))] {
                 let (x, y) = pixel(q);
                 let (x, y) = (x as isize / cell as isize, y as isize / cell as isize);
                 if drawn.get((y.max(0) as usize * w + x.max(0) as usize) * cell) == Some(&true) {
