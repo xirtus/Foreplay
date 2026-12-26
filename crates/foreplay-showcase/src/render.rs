@@ -3127,6 +3127,10 @@ impl Renderer {
             gt.mark(&mut enc, "copies");
         }
         // ---- glass, falls, mist
+        // Under water the glass waits until the sea's haze is drawn: haze goes by the depth of what
+        // lies behind the glass, so it would cover the reflections and leave the outlines of near
+        // things standing where the pane has moved them away.
+        let under = view.eye.y <= 0.2;
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("transparent"),
@@ -3144,8 +3148,10 @@ impl Renderer {
                 ..Default::default()
             });
             rp.set_bind_group(0, &t.bg_main, &[]);
-            rp.set_pipeline(&this.p_glass);
-            draw1(&mut rp, &this.glass);
+            if !under {
+                rp.set_pipeline(&this.p_glass);
+                draw1(&mut rp, &this.glass);
+            }
             if has_tex && textured.iter().any(|d| d.blend) {
                 rp.set_pipeline(&this.p_tex_blend);
                 this.draw_tex(&mut rp, textured, Some(true), |_| true);
@@ -3219,6 +3225,30 @@ impl Renderer {
         fullscreen(&mut enc, &t.v_hdr, &this.p_medium, &t.bg_main, &t.bg_med);
         if let Some(gt) = &this.gpu_timer {
             gt.mark(&mut enc, "medium");
+        }
+        if under {
+            copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("glass under water"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &t.v_hdr,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &t.v_depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            rp.set_bind_group(0, &t.bg_main, &[]);
+            rp.set_pipeline(&this.p_glass);
+            draw1(&mut rp, &this.glass);
+        }
+        if let Some(gt) = &this.gpu_timer {
+            gt.mark(&mut enc, "glass");
         }
         // ---- bloom
         fullscreen(&mut enc, &t.v_b1, &this.p_bright, &t.bg_main, &t.bg_br);

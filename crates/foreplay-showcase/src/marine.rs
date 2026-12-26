@@ -634,42 +634,27 @@ impl Site {
 
 #[derive(Debug)]
 struct TubeProfile {
+    /// The tube all round, and the floor from wall to wall.
     glass: Strip,
-    shell: Vec<Strip>,
-    deck: Strip,
-    cap_r: Vec<Vec2>,
-    k: f32,
+    floor: Strip,
+    /// Lines of light along both edges of the floor.
+    lights: [Strip; 2],
 }
+
+/// Half the width of the glass floor, and how high it lies, at size 1.
+const PANE: Vec2 = Vec2::new(2.585, -2.2);
 
 fn tube_profile(k: f32) -> TubeProfile {
-    let v = |x: f32, y: f32| Vec2::new(x, y) * k;
-    let glass = Strip::arc(Vec2::ZERO, 3.4 * k, -127.0, 127.0, 54, true, pnt(mat::GLASS_CLEAR, GLASS_TINT).aux(1.0));
-    let inw = Vec2::new(-1.0, 0.0);
-    // dark recessed backing behind the bench / plinth modules (only seen in the
-    // module joints), and a short ledge from it to the glass above the modules
-    let back = Strip::flat(v(2.02, -2.2), v(2.02, -1.70), inw, pnt(mat::METAL, KICK)).ao(&[0.35, 0.6]);
-    let ledge_a = v(2.02, -1.70);
-    let ledge_b = v(2.88, -1.76);
-    let dn = (ledge_b - ledge_a).normalize();
-    let ledge = Strip::flat(ledge_a, ledge_b, Vec2::new(-dn.y, dn.x), pnt(mat::METAL, KICK)).ao(&[0.5, 0.5]);
-    let mut keel = Strip::arc(Vec2::ZERO, 3.48 * k, 125.0, 235.0, 20, true, pnt(mat::METAL, GUNMETAL_D));
-    let nk = keel.pts.len();
-    keel.ao = (0..nk).map(|i| 0.9 - 0.4 * (PI * i as f32 / (nk - 1) as f32).sin()).collect();
-    let a125 = 125.0f32.to_radians();
-    let lip = Strip::flat(ang(125.0) * 3.37 * k, ang(125.0) * 3.50 * k, Vec2::new(-a125.cos(), a125.sin()), pnt(mat::METAL, GUNMETAL));
-    let mut shell = Vec::new();
-    for s in [back, ledge, lip] {
-        shell.push(s.mirror());
-        shell.push(s);
+    let clear = |aux: f32| pnt(mat::GLASS_CLEAR, GLASS_TINT).aux(aux);
+    let edge = |x: f32| rrect_strip((x - 0.022) * k, (x + 0.022) * k, (PANE.y + 0.004) * k, (PANE.y + 0.030) * k, 0.008, 2, pnt(mat::EMISSIVE, CYAN_LED));
+    TubeProfile {
+        glass: Strip::arc(Vec2::ZERO, 3.4 * k, -180.0, 180.0, 80, true, clear(1.0)),
+        floor: Strip::flat(Vec2::new(-PANE.x, PANE.y) * k, PANE * k, Vec2::Y, clear(1.25)),
+        lights: [edge(-2.50), edge(2.50)],
     }
-    shell.push(keel);
-    // polished dark stone walkway: uv.x = lateral metres from the left edge
-    let deck = Strip::new(vec![v(-2.02, -2.2), v(-1.0, -2.2), v(1.0, -2.2), v(2.02, -2.2)], vec![Vec2::Y; 4], pnt(mat::METAL, FLOOR_STONE).aux(2.0)).ao(&[0.8, 1.0, 1.0, 0.8]);
-    let cap_r = vec![v(2.02, -2.2), v(2.02, -1.70), v(2.45, -1.73), ledge_b, v(2.76, -2.2)];
-    TubeProfile { glass, shell, deck, cap_r, k }
 }
 
-/// Spacing of the arch frames along the tube (metres of arc length); ribs sit
+/// Spacing of the glass rings along the tube (metres of arc length); they sit
 /// on multiples of it so the glass shader can find the panel joints.
 const RIB_STEP: f32 = 5.0;
 
@@ -687,16 +672,9 @@ fn interp(fr: &[Frame], d: f32) -> Frame {
 
 fn tube_piece(c: &mut Content, fg: &[Frame], fd: &[Frame], pr: &TubeProfile) {
     sweep(&mut c.glass, fg, &pr.glass, None);
-    for s in &pr.shell {
-        sweep(&mut c.opaque, fg, s, None);
-    }
-    sweep(&mut c.opaque, fd, &pr.deck, None);
-    let cap_paint = pnt(mat::METAL, GUNMETAL);
-    for (f, sg) in [(fg[0], -1.0f32), (*fg.last().unwrap(), 1.0)] {
-        for side in [1.0f32, -1.0] {
-            let pts: Vec<Vec3> = pr.cap_r.iter().map(|q| f.at(Vec2::new(q.x * side, q.y))).collect();
-            cap(&mut c.opaque, &pts, f.t * sg, &cap_paint);
-        }
+    sweep(&mut c.glass, fd, &pr.floor, None);
+    for s in &pr.lights {
+        sweep(&mut c.opaque, fd, s, None);
     }
 }
 
@@ -707,7 +685,6 @@ fn yaw_of(d: Vec3) -> f32 {
 #[derive(Debug, Default)]
 struct TubeSets {
     ribs: Vec<Instance>,
-    benches: Vec<Instance>,
     collars: Vec<Instance>,
     saddles: Vec<Instance>,
     footings: Vec<Instance>,
@@ -715,24 +692,10 @@ struct TubeSets {
 }
 
 impl TubeSets {
-    /// Arch frames on multiples of `RIB_STEP` between `a` and `b`, two bench
-    /// modules per bay, supports under every other bay.
+    /// Glass rings on multiples of `RIB_STEP` between `a` and `b`, supports under every other bay.
     fn along(&mut self, lay: &Layout, f: &dyn Fn(f32) -> Frame, a: f32, b: f32, axis_y: f32, k: f32) {
         if b - a < 3.0 {
             return;
-        }
-        let half = RIB_STEP * 0.25;
-        let mut m = ((a + 0.4) / (RIB_STEP * 0.5)).floor() as i64;
-        loop {
-            let c = m as f32 * RIB_STEP * 0.5 + half;
-            if c + half > b - 0.4 {
-                break;
-            }
-            if c - half >= a + 0.4 {
-                let fr = f(c);
-                self.benches.push(Instance::new(fr.p, yaw_of(fr.t), 1.0));
-            }
-            m += 1;
         }
         let mut i = ((a + 1.2) / RIB_STEP).ceil() as i64;
         while (i as f32) * RIB_STEP <= b - 1.2 {
@@ -855,11 +818,19 @@ fn build_tunnel(c: &mut Content, lay: &Layout, site: &Site) {
     build_portal(c, lay, hub3 + sd * sl, sd, site);
     crate::sea_door::SeaDoor::new(lay, GALLERY).draw(&mut c.opaque);
 
+    let pane = &crate::riviera::ready_with("tube.fin", &[("size", k), ("fine", 0.0)]).water;
+    let from = c.glass.vertices.len();
+    for i in &sets.ribs {
+        c.glass.append(pane, Mat4::from_translation(i.pos) * Mat4::from_rotation_y(i.yaw));
+    }
+    for v in &mut c.glass.vertices[from..] {
+        v.aux = 1.4;
+    }
+
     let mk = |name: &str, mesh: Mesh, inst: Vec<Instance>| InstancedSet { name: name.to_string(), mesh, instances: inst, casts_shadow: true, ..InstancedSet::default() };
     // a name, a role in data/riviera.json, and from how many metres on it is made simpler
     for (name, role, from, instances) in [
-        ("tunnel_ribs", "tube.rib", [9.0, 28.0], sets.ribs),
-        ("tunnel_benches", "tube.bench", [6.0, 22.0], sets.benches),
+        ("tunnel_rings", "tube.fin", [12.0, 40.0], sets.ribs),
         ("tunnel_collars", "tube.collar", [18.0, 60.0], sets.collars),
         ("tunnel_saddles", "tube.saddle", [16.0, 50.0], sets.saddles),
     ] {
@@ -1136,7 +1107,8 @@ fn build_portal(c: &mut Content, lay: &Layout, p0: Vec3, d: Vec3, site: &Site) {
                 let lx = (ctr - p0).dot(fx);
                 let ly = ctr.y;
                 let skip = if hole == 0 {
-                    Vec2::new(lx, ly - site.axis_y).length() < 4.2
+                    // the wall goes on under the glass floor
+                    Vec2::new(lx, ly - site.axis_y).length() < 4.2 && ly > deck_y - 0.1
                 } else {
                     lx.abs() < gal_hw && ly > deck_y && ly < gal_top
                 };
@@ -1947,14 +1919,10 @@ mod tests {
     }
 
     #[test]
-    fn tube_profile_is_sealed() {
+    fn the_glass_floor_meets_the_glass_wall() {
         let pr = tube_profile(1.0);
-        // console top meets the glass
-        let end = pr.cap_r[3];
-        assert!((end.length() - 3.4).abs() < 0.08, "{end:?}");
-        // glass bottom tucks under the keel lip
-        let g = *pr.glass.pts.last().unwrap();
-        assert!(g.y < (125.0f32).to_radians().cos() * 3.4);
+        assert!(pr.floor.pts.iter().all(|p| (p.length() - 3.4).abs() < 0.02), "{:?}", pr.floor.pts);
+        assert!(pr.glass.pts[0].distance(*pr.glass.pts.last().unwrap()) < 1e-4);
     }
 
     /// Debug preview: `cargo test --release marine::tests::preview -- --ignored --nocapture`
