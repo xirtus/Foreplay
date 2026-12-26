@@ -61,6 +61,8 @@ pub struct Parcel {
     /// Down the slope there, and how many steps ago it last looked.
     down: Vec3,
     looked: u8,
+    /// It falls, over an edge.
+    pub falls: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -112,8 +114,8 @@ impl Sluff {
             let spot = Plank { x: at.x, z: at.z, along: (way.x, way.z), half: 0.5 * WIDE, wide: 0.5 * WIDE };
             let kg = cover.scrape(land, &spot, 0.10, 1.0, 1.0);
             self.took += kg;
-            if kg > 0.2 {
-                self.parcels.push(Parcel { at, velocity: s.velocity * 0.35, kg, down, looked: (self.dice >> 8) as u8 % LOOKS });
+            if kg > 0.0 {
+                self.parcels.push(Parcel { at, velocity: s.velocity * 0.35, kg, down, looked: (self.dice >> 8) as u8 % LOOKS, falls: false });
             }
         }
     }
@@ -122,7 +124,7 @@ impl Sluff {
     pub fn step(&mut self, dt: f32, land: &impl Land, cover: &mut Cover, spray: &mut Spray, per: f32) {
         let cell = |p: Vec3| ((p.x / WIDE).floor() as i32, (p.z / WIDE).floor() as i32);
         let mut on: HashMap<(i32, i32), f32> = HashMap::new();
-        for p in &self.parcels {
+        for p in self.parcels.iter().filter(|p| !p.falls) {
             *on.entry(cell(p.at)).or_default() += p.kg;
         }
         let thick = |c: (i32, i32)| on.get(&c).copied().unwrap_or(0.0) / (WIDE * WIDE * RUNS);
@@ -132,12 +134,13 @@ impl Sluff {
         parcels.retain_mut(|p| {
             let here = cover.column(land, p.at.x, p.at.z);
             let high = p.at.y - here.top();
-            if high > 0.25 {
+            p.falls = high > 0.25;
+            if p.falls {
                 // Over an edge it falls, and comes apart.
                 p.velocity.y -= GRAVITY * dt;
                 p.at += p.velocity * dt;
                 self.dust(p, 0.15 * dt, 0.5, spray, per);
-                return p.kg > 0.05;
+                return true;
             }
             p.looked = (p.looked + 1) % LOOKS;
             if p.looked == 0 {
@@ -154,7 +157,8 @@ impl Sluff {
             let slow = (RUBS * GRAVITY * n.y + GRAVITY * fast * fast / (SLOWS * thick(c).max(0.05))) * dt;
             v *= 1.0 - (slow / fast.max(1e-4)).min(1.0);
             let fast = v.length();
-            if fast < 0.25 && down.length() < STEEP {
+            // A handful does not run on by itself.
+            if p.kg < 0.05 || fast < 0.25 && down.length() < STEEP {
                 let spot = Plank { x: p.at.x, z: p.at.z, along: (0.0, 1.0), half: 0.6 * WIDE, wide: 0.6 * WIDE };
                 cover.lay(land, &spot, p.kg, 200.0);
                 self.laid += p.kg;
@@ -183,17 +187,17 @@ impl Sluff {
                 let aside = Vec3::Y.cross(v).normalize_or(Vec3::X) * (WIDE * (self.roll() - 0.5) * 2.0);
                 more.push(Parcel { at: p.at + aside, velocity: v + aside * (WIDENS / WIDE), looked: (p.looked + 1) % LOOKS, ..*p });
             }
-            p.kg > 0.05
+            true
         });
         parcels.append(&mut more);
         self.parcels = parcels;
     }
 
-    /// How thick the moving snow lies, in metres: ask the result at any place.
+    /// How thick the moving snow lies, in metres: ask the result at any place. What falls is not in it.
     #[must_use]
     pub fn sheet(&self) -> Sheet {
         let mut on: HashMap<(i32, i32), f32> = HashMap::new();
-        for p in &self.parcels {
+        for p in self.parcels.iter().filter(|p| !p.falls) {
             // Its snow is spread over the four corners round it.
             let (x, z) = (p.at.x / WIDE, p.at.z / WIDE);
             let (i, k) = (x.floor(), z.floor());
@@ -254,7 +258,7 @@ mod tests {
         let wide = x.iter().copied().fold(f32::MIN, f32::max) - x.iter().copied().fold(f32::MAX, f32::min);
         let kg: f32 = sluff.parcels.iter().map(|p| p.kg).sum();
         println!("{degrees} degrees: {n} parcels, {kg:.0} kg on their way of {:.0} taken, {:.1} flew, {:.0} laid, {fast:.1} m/s, {wide:.1} m wide; the skier {:.1} m/s", sluff.took, sluff.flew, sluff.laid, r.skier.speed());
-        assert!((sluff.took - kg - sluff.flew - sluff.laid).abs() < 0.02 * sluff.took + 1.0, "no snow comes from nowhere");
+        assert!((sluff.took - kg - sluff.flew - sluff.laid).abs() < 1e-3 * sluff.took + 1e-3, "no snow comes from nowhere");
         (sluff, kg, fast, wide)
     }
 

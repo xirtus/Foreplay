@@ -1819,6 +1819,11 @@ fn flying(s: &mut Set, run: &Run, near: Vec3, eye: Vec3) {
             knob(q.at + off, turn, q.size, 1.0, e);
         }
     }
+    // What of a slide falls over a rock comes apart into a cloud, as bits of a millimetre.
+    for p in run.sluff.parcels.iter().filter(|p| p.falls) {
+        let dark = foreplay_powder::spray::Clump { at: p.at, velocity: p.velocity, size: 0.001, mass: p.kg / around.len() as f32 }.shadow();
+        around.iter().for_each(|o| haze.put(p.at + *o * 0.35, dark));
+    }
     s.scene.haze = Some(haze);
     if !at.is_empty() {
         s.scene.add(&at, &n, &c, tris.into_iter(), |_| Stuff::Solid { rough: 0.95, coat: 0.2 });
