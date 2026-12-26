@@ -53,8 +53,9 @@ enum Group {
     Fx = 2,
 }
 
+/// How a splat looks over its life.
 #[derive(Clone, Copy, Debug)]
-struct Meta {
+pub struct Meta {
     max_age: f32,
     base_opacity: f32,
     /// Scale multiplier reached at end of life.
@@ -733,40 +734,72 @@ impl CausalFields {
 
     /// Back-to-front sorted GPU instances as seen from `cam`.
     pub fn instances(&mut self, cam: Vec3, view_proj: Mat4) -> Vec<SplatInstance> {
-        self.scratch.clear();
-        for p in &self.pools {
-            for (s, m) in p.splats.iter().zip(&p.meta) {
-                let pos = s.position();
-                // frustum reject with a generous margin
-                let c = view_proj * pos.extend(1.0);
-                let r = s.scale().max_element() * m.grow * 3.0;
-                if c.w < -r || c.x.abs() > c.w + r * 2.0 + 2.0 || c.y.abs() > c.w + r * 2.0 + 2.0 {
-                    continue;
-                }
-                let k = (s.age() / m.max_age).clamp(0.0, 1.0);
-                let fade_in = (k / 0.08).min(1.0);
-                let fade_out = 1.0 - k * k;
-                let opacity = m.base_opacity * fade_in * fade_out;
-                if opacity < 0.003 {
-                    continue;
-                }
-                let grow = 1.0 + (m.grow - 1.0) * (1.0 - (1.0 - k) * (1.0 - k));
-                let sc = s.scale() * grow;
-                let rm = Mat3::from_quat(s.rotation());
-                let sig = rm * Mat3::from_diagonal(sc * sc) * rm.transpose();
-                let col = s.color_rgb();
-                let inst = SplatInstance {
-                    center_opacity: [pos.x, pos.y, pos.z, opacity],
-                    cov_a: [sig.x_axis.x, sig.y_axis.x, sig.z_axis.x, sig.y_axis.y],
-                    cov_b: [sig.z_axis.y, sig.z_axis.z, m.emissive, m.phase_g],
-                    color: [col[0], col[1], col[2], sc.max_element()],
-                };
-                self.scratch.push((pos.distance_squared(cam), inst));
-            }
-        }
-        self.scratch.sort_by(|a, b| b.0.total_cmp(&a.0));
-        self.scratch.iter().map(|x| x.1).collect()
+        let all = self.pools.iter().flat_map(|p| p.splats.iter().zip(&p.meta));
+        instances(all, &mut self.scratch, cam, view_proj)
     }
+
+    /// Gives away the part that draws ([`SplatPainter`]), so that another thread can do it while
+    /// this one goes on; `None` before [`OverlayPass::prepare`] and the second time.
+    pub fn painter(&mut self) -> Option<SplatPainter> {
+        self.gpu.take().map(|gpu| SplatPainter { gpu, sun: self.sun, splats: Vec::new(), scratch: Vec::new() })
+    }
+
+    /// All splats as they are now, for a [`SplatPainter`].
+    pub fn splats_now(&self) -> Vec<(CausalGaussianSplat, Meta)> {
+        self.pools.iter().flat_map(|p| p.splats.iter().copied().zip(p.meta.iter().copied())).collect()
+    }
+}
+
+/// Draws the splats it was given last.
+pub struct SplatPainter {
+    gpu: gpu::SplatGpu,
+    sun: Vec3,
+    pub splats: Vec<(CausalGaussianSplat, Meta)>,
+    scratch: Vec<(f32, SplatInstance)>,
+}
+
+impl OverlayPass for SplatPainter {
+    /// It comes ready from [`CausalFields::painter`].
+    fn prepare(&mut self, _: &wgpu::Device, _: &wgpu::Queue, _: wgpu::TextureFormat) {}
+
+    fn record(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, hdr: &wgpu::TextureView, depth: &wgpu::TextureView, view_proj: Mat4, cam_pos: Vec3, time: f32) {
+        let inst = instances(self.splats.iter().map(|(s, m)| (s, m)), &mut self.scratch, cam_pos, view_proj);
+        self.gpu.record(device, queue, encoder, hdr, depth, view_proj, cam_pos, time, self.sun, &inst);
+    }
+}
+
+fn instances<'a>(all: impl Iterator<Item = (&'a CausalGaussianSplat, &'a Meta)>, scratch: &mut Vec<(f32, SplatInstance)>, cam: Vec3, view_proj: Mat4) -> Vec<SplatInstance> {
+    scratch.clear();
+    for (s, m) in all {
+        let pos = s.position();
+        // frustum reject with a generous margin
+        let c = view_proj * pos.extend(1.0);
+        let r = s.scale().max_element() * m.grow * 3.0;
+        if c.w < -r || c.x.abs() > c.w + r * 2.0 + 2.0 || c.y.abs() > c.w + r * 2.0 + 2.0 {
+            continue;
+        }
+        let k = (s.age() / m.max_age).clamp(0.0, 1.0);
+        let fade_in = (k / 0.08).min(1.0);
+        let fade_out = 1.0 - k * k;
+        let opacity = m.base_opacity * fade_in * fade_out;
+        if opacity < 0.003 {
+            continue;
+        }
+        let grow = 1.0 + (m.grow - 1.0) * (1.0 - (1.0 - k) * (1.0 - k));
+        let sc = s.scale() * grow;
+        let rm = Mat3::from_quat(s.rotation());
+        let sig = rm * Mat3::from_diagonal(sc * sc) * rm.transpose();
+        let col = s.color_rgb();
+        let inst = SplatInstance {
+            center_opacity: [pos.x, pos.y, pos.z, opacity],
+            cov_a: [sig.x_axis.x, sig.y_axis.x, sig.z_axis.x, sig.y_axis.y],
+            cov_b: [sig.z_axis.y, sig.z_axis.z, m.emissive, m.phase_g],
+            color: [col[0], col[1], col[2], sc.max_element()],
+        };
+        scratch.push((pos.distance_squared(cam), inst));
+    }
+    scratch.sort_by(|a, b| b.0.total_cmp(&a.0));
+    scratch.iter().map(|x| x.1).collect()
 }
 
 impl OverlayPass for CausalFields {

@@ -2135,6 +2135,7 @@ dependencies = [
  "foreplay-eyes",
  "foreplay-motion",
  "foreplay-people",
+ "foreplay-rive",
  "image",
  "naga",
 ]
@@ -2756,6 +2757,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "foreplay-rive"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+]
+
+[[package]]
 name = "foreplay-riviera"
 version = "1.1.0"
 dependencies = [
@@ -2812,6 +2820,7 @@ dependencies = [
  "foreplay-anatomy",
  "foreplay-fauna",
  "foreplay-ground",
+ "foreplay-iguazu",
  "foreplay-lattice",
  "foreplay-motion",
  "foreplay-people",

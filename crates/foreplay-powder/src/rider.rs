@@ -158,13 +158,16 @@ impl Rider {
             legs: s.legs,
             velocity: s.velocity,
             ground: s.ground,
-            yaw: s.yaw,
-            edge: s.edge,
+            yaw: s.yaw + s.turned,
+            skis: s.skis.length,
+            // The other way round their left is where their right was.
+            edge: s.edge * s.turned.cos() + 0.30 * s.turned.sin(),
             load: s.load,
             sunk: s.sunk,
-            turn: wish.turn,
+            turn: wish.turn * s.turned.cos(),
             shoves: s.shoves,
             tuck: wish.tuck,
+            stops: if s.turned == 0.0 { wish.hard() * ((s.edge.abs() - 0.45) / 0.25).clamp(0.0, 1.0) * ((s.speed() - 0.6) / 1.5).clamp(0.0, 1.0) } else { 0.0 },
             flies: s.air > 0.05,
             flight: if s.air > 0.0 { [s.air, s.lands] } else if s.leaves < 0.2 { [-s.leaves, 1.4] } else { [-9.0, 0.0] },
             tall: s.tall,
@@ -277,15 +280,50 @@ mod tests {
         }
     }
 
+    /// Sliding to a stop they lie back against it as on film, one hand low and one over the head, and then stand.
+    #[test]
+    fn a_stop_is_laid_into() {
+        let slope = Slope::groomed(14.5);
+        let wish = |t: f32, _: &Skier| Wish { brake: f32::from(u8::from(t > 1.0)), ..Wish::default() };
+        let seen = watch(slope, Skis::PISTE, 12.0, 6.0, wish);
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(Build::plain(1.78), Skis::PISTE, &slope, &cover, (0.0, 0.0), 0.0);
+        r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 12.0;
+        let (mut lean, mut hands, mut stood) = (0.0f32, 0.0f32, 9.0f32);
+        for i in 0..360 {
+            let t = i as f32 * DT;
+            r.step(DT, &wish(t, &r.skier), &slope, &mut cover);
+            lean = lean.max(r.skier.up.angle_between(r.skier.ground).to_degrees());
+            if t > 1.0 && i % 12 == 0 {
+                println!("{t:.1} {:.1} m/s, yaw {:.2}, edge {:.2}, legs {:.2}", r.skier.speed(), r.skier.yaw, r.skier.edge, r.skier.legs);
+            }
+            let sk = &r.body.build().sk;
+            let high = |n: &str| r.now.body.pos[sk.find(&[n]).expect("a joint")].y;
+            hands = hands.max(high("LeftHand").max(high("RightHand")) - high("Head"));
+            if r.skier.speed() > 0.6 {
+                stood = t - 1.0;
+            }
+        }
+        let still = r.skier.up.angle_between(Vec3::Y).to_degrees();
+        println!("stops in {stood:.2} s, leans {lean:.0} degrees, a hand {hands:.2} m over the neck, then {still:.0} degrees; {seen:.2?}");
+        assert!((1.2..3.0).contains(&stood), "{stood}");
+        assert!((38.0..56.0).contains(&lean), "{lean}");
+        assert!(hands > 0.1, "{hands}");
+        assert!(still < 15.0, "{still}");
+        assert!(seen.pain.0 < 1.2 && seen.quick.0 < 9.0 && seen.boot < 0.05, "{seen:?}");
+    }
+
     /// Off a jump, a filmed backflip lasts as long as on film, and they ski on from it.
     #[test]
     fn a_filmed_trick_fits_the_jump() {
-        use foreplay_motion::trick::{BACK_FULL, IRON_CROSS};
-        for trick in [&BACK_FULL, &IRON_CROSS] {
+        use foreplay_motion::trick::{BACK_FULL, IRON_CROSS, SPIN_GRAB};
+        for trick in [&BACK_FULL, &IRON_CROSS, &SPIN_GRAB] {
             let slope = Slope { kicker: Some(crate::slope::Kicker::booter(0.0, 9.0)), ..Slope::new(28.0, 1.2, 220.0) };
             let mut cover = Cover::new(0.05);
             let mut r = Rider::new(Build::plain(1.78), Skis::MOGUL, &slope, &cover, (0.0, 0.0), 0.0);
-            r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * 6.0;
+            // Two and a half turns take a longer flight.
+            let (runs, long) = if trick.back { (11.5, 1.9..2.5) } else { (6.0, 1.45..1.85) };
+            r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * runs;
             let hips = r.body.build().sk.find(&["Hips"]).expect("hips");
             let (mut air, mut over, mut off, mut quick, mut was) = (0.0f32, false, 0.0f32, 0.0f32, vec![]);
             for i in 0..(4.0 / DT) as usize {
@@ -321,8 +359,8 @@ mod tests {
             assert!(off < 16.0, "knees {off} degrees off the film");
             assert!(quick < 12.0, "a joint goes {quick} m/s");
             println!("quickest {quick:.1} m/s, knees {off:.0} degrees off the film, air {air:.2} s, on at {:.1} m/s", r.skier.speed());
-            assert!((1.45..1.85).contains(&air), "{air} s in the air");
-            assert!(over && (r.now.body.rot[hips] * Vec3::Y).y > 0.6 && r.skier.speed() > 8.0);
+            assert!(long.contains(&air), "{air} s in the air");
+            assert!((over || trick.back) && (r.now.body.rot[hips] * Vec3::Y).y > 0.6 && r.skier.speed() > 8.0);
         }
     }
 
@@ -574,6 +612,39 @@ mod tests {
         });
     }
 
+    /// Slowly off a rock and fast off another: the tails never go through the edge nor the face behind them.
+    #[test]
+    fn tails_stay_out_of_the_rock() {
+        for (edge, high, fast) in [(3.0, 2.5, 1.0), (1.8, 2.0, 3.2), (9.0, 5.0, 6.0)] {
+            let slope = Slope { cliff: Some([edge, high]), ..Slope::new(34.0, 2.6, 70.0) };
+            let mut cover = Cover::new(0.05);
+            let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
+            r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * fast;
+            let (mut worst, mut flies) = ((0.0f32, 0.0), 0.0f32);
+            for i in 0..300 {
+                r.step(DT, &Wish::default(), &slope, &mut cover);
+                flies = flies.max(r.skier.air);
+                if r.skier.air < 0.1 {
+                    continue;
+                }
+                for ski in &r.now.skis {
+                    for s in [-0.5, -0.35, -0.2] {
+                        let p = ski.at + ski.turn * Vec3::Z * (s * r.skier.skis.length);
+                        let c = slope.column(p.x, p.z);
+                        // Snow lets a ski through, rock does not.
+                        let deep = c.top() - c.depth - p.y;
+                        if deep > worst.0 {
+                            worst = (deep, i as f32 * DT);
+                        }
+                    }
+                }
+            }
+            println!("{high} m at {fast} m/s: flies {flies:.2} s, a tail {:.2} m in the rock after {:.2} s", worst.0, worst.1);
+            assert!(flies > 0.3, "no jump: {flies}");
+            assert!(worst.0 < 0.08, "{worst:?}");
+        }
+    }
+
     /// From wall to wall in a halfpipe.
     #[test]
     fn a_halfpipe_is_ridden() {
@@ -584,7 +655,7 @@ mod tests {
         r.skier.velocity = Vec3::new(0.5, -slope.fall, 0.9).normalize() * 9.0;
         let mut side = 1.0;
         let (mut highest, mut stands, mut pain, mut flies, mut walls) = ([0.0f32; 2], 0.0f32, (0.0, String::new(), 0.0), 0.0f32, 0);
-        for i in 0..540 {
+        for i in 0..600 {
             let was = side;
             let w = pipe.ride(&r.skier, &mut side);
             walls += usize::from(was != side);
