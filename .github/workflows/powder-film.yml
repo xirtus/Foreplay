@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       # Others need machines too.
-      max-parallel: 4
+      max-parallel: 5
       matrix:
         shot: ${{ fromJSON(needs.pick.outputs.shots) }}
     steps:
@@ -39,7 +39,7 @@ jobs:
         with:
           key: powder-film
       - run: pip install oidn==0.2.1 numpy pillow
-      - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev
+      - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev libtbb12
       - run: cargo build --release -p foreplay-showcase --example ski_stills
       - run: crates/foreplay-showcase/film/powder.sh ${{ matrix.shot }} film
       - uses: actions/upload-artifact@v4
@@ -50,3 +50,10 @@ jobs:
             film/*.mp4
             film/${{ matrix.shot }}/*.png
           retention-days: 14
+      # Hours of drawing are not lost when something after it goes wrong.
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: raw-${{ matrix.shot }}
+          path: film/${{ matrix.shot }}
+          retention-days: 3

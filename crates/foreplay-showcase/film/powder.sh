@@ -3,6 +3,9 @@
 # SIZE=1280x720 RAYS=3 EVERY=1 SKI_STILLS=target/release/examples/ski_stills
 # FILM is where the camera stands: degrees from the way down, metres away, share of the picture a skier fills, height.
 set -euo pipefail
+# Before hours of drawing: is there all that comes after it?
+python3 -c "import oidn, numpy, PIL"
+command -v ffmpeg > /dev/null
 shot=$1 out=$2 here=$(cd "$(dirname "$0")" && pwd)
 size=${SIZE:-1280x720} rays=${RAYS:-3} bin=${SKI_STILLS:-target/release/examples/ski_stills}
 forest="SEED=11 SIZE=1400 OPEN=6.5"
