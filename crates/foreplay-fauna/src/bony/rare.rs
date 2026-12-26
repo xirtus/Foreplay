@@ -588,6 +588,8 @@ static CABEZON_SKULL: Skull = Skull {
     ring: (1.42, vec3(0.26, 0.075, 0.04)),
     spines: &[[0.262, -0.03, 0.1, 0.022, 0.007]],
     edges: [0.55, 0.25],
+    soft: 0.0,
+    rays: 0.0,
 };
 
 /// Banded like weed: dark clouds, pale rays, a warm hem.
