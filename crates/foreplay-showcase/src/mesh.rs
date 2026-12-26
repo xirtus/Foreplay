@@ -125,6 +125,9 @@ pub mod mat {
     /// Basalt columns (`foreplay_quarry::columns`): uv = a number for each column, how fresh its
     /// skin is; aux = `ao` = open sky; colour = tint.
     pub const BASALT: u32 = 45;
+    /// Feathers, horn and skin of a bird (`play/birds.rs`), in its own colours; colour alpha = how
+    /// rough; aux = 1 thin, lets light through, 2 its eye.
+    pub const PLUMAGE: u32 = 46;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

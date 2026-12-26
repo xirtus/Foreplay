@@ -2223,6 +2223,15 @@ impl Game for IslandGame {
             Some(e) => (e.pos + e.forward() * 1.5 + Vec3::new(e.forward().z, 0.0, -e.forward().x) * 0.8 - Vec3::Y * 0.15, e.pos),
             None => (eye, target),
         };
+        // FP_WATCH_BIRD=n,metres[;n,metres…]: the same for birds, each for half a second in turn
+        static BIRD: std::sync::LazyLock<Vec<(usize, f32)>> = std::sync::LazyLock::new(|| {
+            let v = std::env::var("FP_WATCH_BIRD").unwrap_or_default();
+            v.split(';').filter_map(|b| b.split_once(',')).filter_map(|(n, far)| Some((n.parse().ok()?, far.parse().ok()?))).collect()
+        });
+        let (eye, target) = match BIRD.get((t * 2.0) as usize % BIRD.len().max(1)).and_then(|(n, far)| Some((self.alive.birds.whereabouts(*n)?, *far))) {
+            Some(((at, ahead), far)) => (at + (ahead * 0.6 + Vec3::new(ahead.z, 0.25, -ahead.x)).normalize() * far, at),
+            None => (eye, target),
+        };
         let view = View { name: if at_wheel { crate::render::AT_THE_WHEEL } else if first && !self.combat.holstered { crate::render::IN_HAND } else { "play" }.into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 * self.dusk };
 
         // the plaza skate spot (our own geometry, drawn when near)

@@ -44,6 +44,7 @@ pub mod skis;
 pub mod sports;
 pub mod hockey_kit;
 pub mod bailout;
+pub mod birds;
 pub mod riders;
 pub mod people;
 pub mod wardrobe;
