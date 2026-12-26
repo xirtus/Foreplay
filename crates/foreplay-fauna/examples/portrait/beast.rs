@@ -58,7 +58,7 @@ pub fn grazes(name: &str) -> bool {
 /// measured length on a body built bare: see [`pelt`]. An animal joins once
 /// the flesh of its plan is that of a shorn one, and no more its fur's.
 fn layered(name: &str) -> bool {
-    matches!(name, "brown bear" | "house mouse" | "lynx" | "bobcat" | "house cat" | "bull elk" | "cow elk")
+    matches!(name, "brown bear" | "house mouse" | "lynx" | "bobcat" | "house cat" | "leopard" | "tiger" | "bull elk" | "cow elk")
 }
 
 pub struct Beast {
@@ -534,14 +534,14 @@ impl Beast {
                     && long > 0.012;
                 let on = usize::from(grown.vertices[ids[0]].bones[0]);
                 let bear = plan.name == "brown bear";
-                if layered(plan.name) && long > if bear { 0.005 } else if on == bone::HEAD && matches!(plan.name, "lynx" | "bobcat") { 0.002 } else { 0.013 * fine } {
+                if layered(plan.name) && long > if bear { 0.005 } else if on == bone::HEAD && matches!(plan.name, "lynx" | "bobcat") { 0.002 } else if matches!(plan.name, "leopard" | "tiger") { 0.0105 } else { 0.013 * fine } {
                     let fall = if bear {
                         // A bear's is long enough to fall under its own weight.
                         // On crown and cheeks it stands out, and closes the step to
                         // the ruff behind.
                         let rim = if on == bone::HEAD { smooth(0.030, 0.060, long) } else { 0.0 };
                         Fall { stand: 0.62 + 0.95 * rim, salt: 1.0, hang: smooth(0.030, 0.075, long) * (1.0 - 0.65 * rim), tufted: false, sleek: 0.0 }
-                    } else if !matches!(plan.name, "lynx" | "bobcat" | "house cat") {
+                    } else if !matches!(plan.name, "lynx" | "bobcat" | "house cat" | "leopard" | "tiger") {
                         // A ruff hangs; it does not bristle.
                         let stand = if matches!(on, bone::HEAD | bone::NAPE | bone::NECK) { 0.55 } else { STAND };
                         Fall { stand, salt: 1.0, hang: 0.0, tufted: false, sleek: 0.0 }
@@ -556,17 +556,19 @@ impl Beast {
                             // Dense and soft: its tufts hardly part.
                             _ => (STAND, 0.25),
                         };
-                        if plan.name == "house cat" {
+                        if matches!(plan.name, "house cat" | "leopard" | "tiger") {
                             // Smooth on a shorthair, looser the longer it grows.
                             let sleek = smooth(0.060, 0.032, long);
                             // Hairs of a tabby's ground are banded and end black; one
                             // colour all along is what a plain coat has.
                             let banded = smooth(1.15, 1.35, colour.x / colour.z.max(0.01)) * smooth(3.2, 2.4, colour.x / colour.z.max(0.01)) * smooth(0.46, 0.38, colour.x);
-                            Fall { stand: stand.min(0.85) + 0.15 * (1.0 - sleek), salt: 0.10 + 0.32 * banded, hang: 0.35 * (1.0 - sleek), tufted: true, sleek }
+                            Fall { stand: stand.min(0.85) + 0.15 * (1.0 - sleek), salt: if plan.name == "house cat" { 0.10 + 0.32 * banded } else { 0.05 }, hang: 0.35 * (1.0 - sleek), tufted: true, sleek }
                         } else {
                             Fall { stand, salt, hang: 0.0, tufted: true, sleek: 0.0 }
                         }
                     };
+                    // Its wool is painted dark; that of a short bright coat hardly shows.
+                    let colour = if matches!(plan.name, "leopard" | "tiger") { colour * 1.18 } else { colour };
                     pelt(&mut tris, (root, n, lie), (long, fall), colour, (fine, thick), rng);
                     continue;
                 }

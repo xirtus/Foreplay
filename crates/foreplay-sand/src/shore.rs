@@ -551,9 +551,7 @@ impl Shore {
             while i < self.b[bi].p.len() {
                 let p = self.b[bi].p[i];
                 let near = p.x.y < self.f.surf(p.x.x, p.x.z) + dx * 3.0;
-                if !self.b[bi].holds(p.x)
-                    && self.d.grain(p.x, p.v, 0.0025, p.kg, p.m.s, 6.0, Kind::Sand)
-                {
+                if !self.b[bi].holds(p.x) && self.d.carry_on(&p, 0.0025) {
                     self.b[bi].p.swap_remove(i); // flew out of the solver's box: carries on as a loose grain
                     continue;
                 }
@@ -565,7 +563,7 @@ impl Shore {
                         let r = (dx * 0.62).max(CELL * 0.9);
                         self.f
                             .deposit(p.x.x, p.x.z, p.kg, r, r, 0.0, p.m.s, 0.7, 0.4);
-                    } else if !self.d.grain(p.x, p.v, 0.003, p.kg, p.m.s, 6.0, Kind::Sand) {
+                    } else if !self.d.carry_on(&p, 0.003) {
                         self.settle(p.x.x, p.x.z, p.kg, 0.05, p.m.s);
                     }
                     continue;
@@ -964,7 +962,7 @@ impl Shore {
             .unwrap_or_else(|| if g.b[0].age > g.b[1].age { 0 } else { 1 });
         let ps = std::mem::take(&mut g.b[i].p);
         for p in &ps {
-            if !g.d.grain(p.x, p.v, 0.003, p.kg, p.m.s, 6.0, Kind::Sand) {
+            if !g.d.carry_on(p, 0.003) {
                 g.f.deposit(p.x.x, p.x.z, p.kg, 0.04, 0.04, 0.0, p.m.s, 0.9, 0.3);
             }
         }

@@ -294,10 +294,14 @@ impl Skin {
             let wave = 0.030 * noise(vec3(q.z * 8.0, q.y * 7.0, 0.3), self.seed + 2) + 0.18 * (q.y - 0.55);
             // They are thin on the flank, broken into bars and grizzled, and broad
             // and black only from the thighs down.
-            let wide = 0.19 + 0.20 * noise(vec3(q.z * 16.0, q.y * 15.0, q.x.abs() * 9.0), self.seed + 3);
+            let wide = 0.17 + 0.17 * noise(vec3(q.z * 16.0, q.y * 15.0, q.x.abs() * 9.0), self.seed + 3);
             let grizzled = (0.92 + 0.5 * p.mottle + 0.25 * noise(q * 90.0, self.seed + 13)).clamp(0.60, 0.97);
             let thigh = smooth(-0.24, -0.36, q.z) * smooth(0.60, 0.42, q.y);
-            blend(&mut c, dark, stripe((q.z + wave) / 0.054, wide, q.y * 6.0) * smooth(0.42, 0.50, q.y) * (grizzled + (0.88 - grizzled) * thigh) * pale);
+            // Each is broken by itself into bars and spots, but not on the thighs.
+            let run = (q.z + wave) / 0.054;
+            let torn = noise(vec3(run.round() * 5.3, q.y * 17.0, 1.7), self.seed + 14) + 0.10 * p.w;
+            let kept = smooth(-0.44, -0.16, torn).max(thigh);
+            blend(&mut c, dark, stripe(run, wide, q.y * 6.0) * kept * smooth(0.42, 0.50, q.y) * (grizzled + (0.88 - grizzled) * thigh) * pale);
             // The throat is pale.
             hair *= 1.0 - 0.25 * smooth(0.26, 0.38, q.z) * p.under.clamp(0.0, 1.0);
             blend(&mut c, white * 0.75, smooth(0.1, 0.7, p.under) * smooth(0.30, 0.50, q.z) * 0.55 * pale);
