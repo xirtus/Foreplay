@@ -530,7 +530,7 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
         let sky = |d: Vec3| trench::FOG * (0.55 + 0.75 * d.y.max(0.0));
         let back = |_: Vec3| trench::FOG * 0.80;
         let scene = Scene::new(all, &m, &sky, &back, (vec3(-0.3, 0.9, 0.35), vec3(0.62, 0.60, 0.56) * PI * 0.6, 0.35));
-        save(out, &scene.picture(&lens, size, rays), size.0, 1.40);
+        save(out, &scene.picture(&lens, size, rays), size.0, 2.3);
     } else {
         save_scene(all, &m, if view == "puma" { 0.80 } else { 0.62 }, (&lens, size, rays), (out_way, ahead), out);
     }

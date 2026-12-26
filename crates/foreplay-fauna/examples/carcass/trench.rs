@@ -9,7 +9,7 @@ use crate::macaw::{hash, noise, tube};
 use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{corner, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 const MUD: u16 = 61;
 const WATER: u16 = 62;
@@ -83,9 +83,14 @@ pub fn lay(tris: &mut Vec<Tri>, eye: Vec3, rng: &mut Rng) {
         corner(vec3(p.x, top(p), p.y), vec3(-lean.x, 1.0, -lean.y).normalize(), Vec3::ONE)
     });
     // Water in the holes, and lower down in the trench.
-    for [x, z, r, _] in CRATERS.into_iter().chain([[0.0, 0.0, 7.0, 0.0]]) {
-        sheet(tris, WATER, 6, 6, |u, v| corner(vec3(x + (u - 0.5) * 2.6 * r, LEVEL - if r > 6.0 { 0.035 } else { 0.0 }, z + (v - 0.5) * 2.6 * r), Vec3::Y, Vec3::ONE));
-    }
+    // One level everywhere, but not over the trench, which has drained itself.
+    let mut pools = Vec::new();
+    sheet(&mut pools, WATER, 220, 220, |u, v| {
+        let p = vec2(-38.0 + 50.0 * u, -25.0 + 50.0 * v);
+        corner(vec3(p.x, LEVEL - 0.030 * smooth(5.0, 2.0, p.length()), p.y), Vec3::Y, Vec3::ONE)
+    });
+    pools.retain(|t| t.c.iter().all(|c| across(vec2(c.p.x, c.p.z)).abs() > 1.08));
+    tris.extend(pools);
     for i in 0..60 {
         let z = -20.0 + i as f32 * 0.7;
         sheet(tris, WATER, 1, 1, |u, v| {
@@ -195,15 +200,23 @@ fn sack(tris: &mut Vec<Tri>, at: Vec3, turn: Quat, own: f32) {
     let size = vec3(0.165, 0.066, 0.300) * (0.94 + 0.12 * hash(own, 2.0));
     let shape = |u: f32, v: f32| {
         let (a, t) = (u * TAU, 2.0 * v - 1.0);
-        // A pillow: full in the middle, pinched and tied at one end.
-        let full = (1.0 - t.abs().powf(3.6)).max(0.0).sqrt();
-        let full = full * (1.0 - 0.45 * smooth(0.72, 0.90, t)) + 0.16 * smooth(0.93, 1.0, t);
-        let sq = |x: f32| x.signum() * x.abs().powf(0.58);
-        let sag = 1.0 + 0.10 * noise(vec2(a.cos() * 1.4 + own, t * 2.2)) + 0.05 * noise(vec2(a.sin() * 4.0 + own, t * 6.0));
-        let fold = 1.0 - 0.05 * smooth(0.55, 0.85, t) * (a * 9.0 + own).sin();
-        at + turn * (vec3(sq(a.cos()) * full * sag * fold, sq(a.sin()) * full * sag * fold, t) * size)
+        // Half full of earth and beaten flat, with loose cloth at both ends.
+        let full = (1.0 - t.abs().powf(5.0)).max(0.0).powf(0.42);
+        let full = full * (1.0 - 0.50 * smooth(0.74, 0.90, t)) + 0.20 * smooth(0.92, 1.0, t);
+        let sq = |x: f32| x.signum() * x.abs().powf(0.52);
+        let (c, d) = (a.cos(), a.sin());
+        let sag = 1.0 + 0.13 * noise(vec2(c * 1.4 + own, t * 2.2 + d)) + 0.07 * noise(vec2(d * 3.0 + own, t * 5.0 + c));
+        // Creases run from the ends into the bag, and across where it bends.
+        let ends = smooth(0.25, 0.85, t.abs());
+        let long = (1.0 - (2.2 * noise(vec2(a * 2.6 + own, t * 1.3))).abs()).max(0.0).powi(2);
+        let wide = (1.0 - (2.4 * noise(vec2(t * 6.5 + 0.8 * d + own, c * 1.2))).abs()).max(0.0).powi(3);
+        let crease = 1.0 - 0.11 * ends * long - 0.06 * (1.0 - ends) * wide;
+        // The seam stands out along one side.
+        let seam = 0.007 * (-((a - PI) / 0.05).powi(2)).exp() * smooth(1.0, 0.9, t.abs());
+        let bend = -0.012 * t * t + 0.010 * noise(vec2(t * 1.6, own + 4.0));
+        at + turn * (vec3(sq(c) * full * sag * crease, sq(d) * full * sag * crease, t) * size + vec3(-seam, bend, 0.0))
     };
-    sheet(tris, SACK, 40, 40, |u, v| Corner { p: shape(u, v), n: crate::bent(|a, b| shape(a, b.clamp(0.004, 0.996)), u, v.clamp(0.01, 0.99)) * -1.0, colour: hue, uv: vec2(u * 0.72, v * 0.62) });
+    sheet(tris, SACK, 110, 90, |u, v| Corner { p: shape(u, v), n: crate::bent(|a, b| shape(a, b.clamp(0.004, 0.996)), u, v.clamp(0.01, 0.99)) * -1.0, colour: hue, uv: vec2(u * 0.72, v * 0.62) });
 }
 
 fn wire(tris: &mut Vec<Tri>, rng: &mut Rng) {
@@ -265,10 +278,16 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
     Some(match kind {
         MUD => {
             // Wet through: darker and shinier the lower it lies.
-            let wet = smooth(0.10, -0.06, c.p.y - 0.03 * noise(p * 6.0));
+            let wet = smooth(0.24, -0.05, c.p.y - 0.06 * noise(p * 2.1) - 0.04 * noise(p * 6.0));
             let close = smooth(0.004, 0.0008, fine);
             let grain = vec3(noise(p * 330.0), 0.0, noise(p * 330.0 + 40.0)) * 0.30 * close + vec3(noise(p * 95.0), 0.0, noise(p * 95.0 + 17.0)) * 0.20;
             let dry = vec3(0.100, 0.074, 0.050) * (1.0 + 0.22 * noise(p * 2.3) + 0.15 * noise(p * 17.0));
+            // The walls of the trench are too steep to shine: water runs off them.
+            let steep = across(p).abs();
+            if steep < 1.02 && c.p.y < -0.10 && c.p.y > -DEEP + 0.1 {
+                let side = vec3(-across(p).signum(), 0.25, 0.0) + grain;
+                return Some(Matter { colour: dry * 0.55, rough: 0.95, gloss: 0.004, n: side.normalize(), ..flat });
+            }
             Matter { colour: dry * (1.0 - 0.52 * wet), rough: 0.62 - 0.36 * wet, gloss: 0.022 + 0.012 * wet, n: (c.n + grain * (1.0 - 0.6 * wet)).normalize(), ..flat }
         }
         WATER => {
@@ -283,7 +302,7 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
         }
         SACK => {
             let q = c.uv * 520.0;
-            let weave = (q.x.sin() * q.y.sin()) * smooth(0.0016, 0.0005, fine);
+            let weave = (q.x.sin() * q.y.sin()) * smooth(0.0016, 0.0005, fine) + 0.6 * noise(c.uv * vec2(420.0, 60.0)) + 0.6 * noise(c.uv * vec2(60.0, 420.0));
             let mud = smooth(-0.1, 0.6, noise(vec2(c.p.x + 0.7 * c.p.y, c.p.z) * 6.0) + 0.5 * noise(vec2(c.p.x - c.p.y, c.p.z) * 27.0));
             let side = c.n.any_orthonormal_vector();
             Matter { colour: (c.colour * (1.0 + 0.30 * weave)).lerp(vec3(0.075, 0.053, 0.035), 0.8 * mud), n: (c.n + side * 0.25 * weave).normalize(), rough: 0.85, gloss: 0.012, ..flat }
