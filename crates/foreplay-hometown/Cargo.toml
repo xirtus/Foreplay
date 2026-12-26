@@ -47,7 +47,7 @@ egui = { workspace = true, optional = true }
 egui-wgpu = { workspace = true, optional = true }
 egui-winit = { version = "0.36", optional = true }
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter", optional = true }
-matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "b2a2a9a", optional = true }
+matsynth = { workspace = true, optional = true }
 foreplay-iguazu = { path = "../foreplay-iguazu", optional = true }
 # Drives the cars.
 foreplay-gameplay = { path = "../foreplay-gameplay", optional = true }
