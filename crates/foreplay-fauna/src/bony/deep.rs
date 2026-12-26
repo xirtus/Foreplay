@@ -152,7 +152,10 @@ fn hide(s: &Spot) -> Coat {
     let red = smooth(-0.30, -0.46, p.y) * smooth(0.18, 0.30, p.x);
     c = c.lerp(c * vec3(2.4, 1.9, 1.9), red);
     // The root of the tail is dark, as the skin on its rays is.
-    c = c.lerp(vec3(0.034, 0.016, 0.026), 0.85 * smooth(0.90, 0.99, p.x));
+    c = c.lerp(
+        vec3(0.034, 0.016, 0.026),
+        0.85 * smooth(0.90, 0.99, p.x + 0.035 * soft_noise(p * vec2(9.0, 38.0))),
+    );
     // Small warts with which it feels the water, white, each its own size.
     let mut on = 0.0f32;
     for (size, many, turn) in [(0.028, 0.82, 0.5), (0.015, 0.93, -1.1)] {
@@ -210,7 +213,7 @@ fn swell(p: Vec2, _: f32) -> [f32; 2] {
     let loose = smooth(-0.10, -0.30, p.y) * smooth(0.35, 0.50, p.x);
     let bag = soft_noise(p * vec2(9.0, 14.0));
     [
-        0.016 * arm - 0.034 * gill - 0.024 * fold + 0.009 * loose * bag,
+        0.016 * arm - 0.034 * gill - 0.011 * fold + 0.009 * loose * bag,
         gill.max(0.9 * fold),
     ]
 }

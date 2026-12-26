@@ -358,15 +358,15 @@ pub fn touch(cover: Cover, s: &Spot) -> Touch {
             o.shade *= 1.0 + (0.65 * noise(q) + 0.35 * noise(q * 2.7 + 3.0) - 0.5);
             // Everything finer is drawn out along the lie, and wavers.
             let sway = vec3(noise(s.p * 210.0), noise(s.p * 210.0 + 7.0), noise(s.p * 210.0 + 13.0));
-            let q = s.p - lie * (0.72 * s.p.dot(lie)) + 0.0013 * sway;
+            let q = s.p - lie * (0.60 * s.p.dot(lie)) + 0.0013 * sway;
             // Where the threads lie close, and where the dark hide shows.
             let close = noise(s.p * 330.0 + 21.0);
             let k = seen(0.0012);
             if k > 0.0 {
-                let a = 0.6 * noise(q / 0.00090) + 0.4 * noise(q / 0.00042 + 3.0);
+                let a = 0.6 * noise(q / 0.00060) + 0.4 * noise(q / 0.00028 + 3.0);
                 let fold = lines(q / 0.0030, b, 2.2);
-                o.n = (n - b * (0.13 * k * fold)).normalize();
-                o.shade *= 1.0 + k * (1.5 * (a - 0.5) - 0.10 * ease(0.2, 1.2, -fold));
+                o.n = (n - b * (0.08 * k * fold)).normalize();
+                o.shade *= 1.0 + k * (0.75 * (a - 0.5) - 0.06 * ease(0.2, 1.2, -fold));
             }
             let k = seen(0.00055);
             if k > 0.0 {
