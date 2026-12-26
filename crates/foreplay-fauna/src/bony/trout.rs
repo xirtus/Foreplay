@@ -436,7 +436,7 @@ fn paint(s: &Spot) -> Coat {
         );
         // Dusk and pale brass in patches, as crystals lie under it unevenly.
         let torn = |f: f32, o: f32| soft_noise(p * f + o + 0.6 * soft_noise(p * 40.0 + o));
-        h.colour *= 1.0 + 0.55 * torn(38.0, 3.0);
+        h.colour *= (1.0 + 0.75 * torn(38.0, 3.0) + 0.45 * torn(95.0, 17.0)).max(0.2);
         h.silver = (h.silver + 0.35 * torn(46.0, 11.0)).clamp(0.05, 0.9);
         // Rose on the plate over the gills, and before its ridge.
         let on = |x: f32, y: f32, a: f32, b: f32| {
@@ -464,7 +464,7 @@ fn paint(s: &Spot) -> Coat {
                 rough: 0.25,
                 lift: 0.0,
             },
-            0.80 * rose,
+            0.80 * rose * smooth(-0.55, 0.15, torn(70.0, 63.0)),
         );
         // Patches of gold behind and over the eye, a blue one on the jaw.
         let patch = smooth(0.05, 0.45, soft_noise(p * 55.0 + 4.0));
@@ -490,7 +490,7 @@ fn paint(s: &Spot) -> Coat {
                 rough: 0.28,
                 lift: 0.0,
             },
-            0.65 * on(0.128, -0.058, 0.024, 0.018),
+            0.65 * on(0.128, -0.058, 0.018, 0.014),
         );
         // White under the jaw.
         h = h.over(
