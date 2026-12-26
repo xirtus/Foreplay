@@ -11,6 +11,7 @@ one stuff, that come apart like any landmark.
 | `riviera.quay` | bays of quay for a level to bend along its shore: slabs, coping, sea wall, water steps, ropes and nets | bay, length, height |
 | `riviera.paving` | a square with a sun of green stone, a lane, limewashed square and treads | what, radius, length, width |
 | `riviera.beach` | surf hut with its cafe, watchtower, board rack, lounger, towel | what, size, paint |
+| `riviera.hall` | a round hall all of glass where tunnels meet: dome or drum, glass floor, necks cut to the curve, rings of light, benches | roof, radius, three tunnels |
 | `riviera.tube` | glass rings with light at their root, steel frames, benches, collar, cradle and pillar of a glass tunnel | part, size |
 | `riviera.sea_door` | the way down to it: a house of timber and steel over a stair, and a vaulted passage | part, long, low |
 

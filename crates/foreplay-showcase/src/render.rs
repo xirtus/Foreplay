@@ -429,6 +429,7 @@ struct Targets {
     v_hdr2: wgpu::TextureView,
     v_depth: wgpu::TextureView,
     v_scene_c: wgpu::TextureView,
+    v_opaque_d: wgpu::TextureView,
     v_b1: wgpu::TextureView,
     v_b2: wgpu::TextureView,
     bg_shadowpass: wgpu::BindGroup,
@@ -450,7 +451,7 @@ impl Targets {
         let depth = r.tex2d("depth", iw, ih, DEPTH, usage_rt);
         let scene_c = r.tex2d("scene copy", iw, ih, HDR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
         let scene_d = r.tex2d("scene depth copy", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT);
-        let opaque_d = r.tex2d("opaque depth", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+        let opaque_d = r.tex2d("opaque depth", iw, ih, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT);
         let (bw, bh) = ((iw / 4).max(1), (ih / 4).max(1));
         let bloom1 = r.tex2d("bloom1", bw, bh, HDR, usage_rt);
         let bloom2 = r.tex2d("bloom2", bw, bh, HDR, usage_rt);
@@ -480,6 +481,7 @@ impl Targets {
             v_hdr2,
             v_depth,
             v_scene_c,
+            v_opaque_d,
             v_b1,
             v_b2,
         }
@@ -638,6 +640,8 @@ pub struct Renderer {
     /// CPU mirror of the sea surface (boats, buoys).
     sea: &'static ocean::SeaSurface,
     p_glass: wgpu::RenderPipeline,
+    p_glass_under: wgpu::RenderPipeline,
+    p_glass_over: wgpu::RenderPipeline,
     p_medium: wgpu::RenderPipeline,
     p_ao: wgpu::RenderPipeline,
     p_bright: wgpu::RenderPipeline,
@@ -1413,6 +1417,9 @@ impl Renderer {
         });
         let tex_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("textured"), source: wgpu::ShaderSource::Wgsl(shader_src("textured", lay).into()) });
         let pl_tex = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("textured"), bind_group_layouts: &[Some(&bgl), Some(&tex_bgl)], immediate_size: 0 });
+        let glass_part = |part: f64, label: &str| mk_with(&[("GLASS_PART", part)], label, &pl_main, &water_mod, "vs_glass", Some("fs_glass"), &[Some(vlayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
+        let p_glass_under = glass_part(1.0, "glass under the sea");
+        let p_glass_over = glass_part(2.0, "glass over the sea");
         let p_tex = mk("textured", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured"), &[Some(vlayout()), Some(ilayout())], Some(HDR), None, Some(depth_rev(true)));
         let p_tex_shadow = mk("textured shadow", &pl_tex, &tex_mod, "vs_textured_shadow", Some("fs_textured_shadow"), &[Some(vlayout()), Some(ilayout())], None, None, Some(depth_shadow.clone()));
         let p_tex_blend = mk("textured blend", &pl_tex, &tex_mod, "vs_textured", Some("fs_textured_blend"), &[Some(vlayout()), Some(ilayout())], Some(HDR), Some(blend_alpha), Some(depth_rev(false)));
@@ -1728,6 +1735,8 @@ impl Renderer {
             ocean: sea_ocean,
             sea: ocean::sea_surface(lay),
             p_glass,
+            p_glass_under,
+            p_glass_over,
             p_medium,
             p_ao,
             p_bright,
@@ -3149,7 +3158,7 @@ impl Renderer {
             });
             rp.set_bind_group(0, &t.bg_main, &[]);
             if !under {
-                rp.set_pipeline(&this.p_glass);
+                rp.set_pipeline(&this.p_glass_under);
                 draw1(&mut rp, &this.glass);
             }
             if has_tex && textured.iter().any(|d| d.blend) {
@@ -3190,6 +3199,11 @@ impl Renderer {
         if let Some(gt) = &this.gpu_timer {
             gt.mark(&mut enc, "water");
         }
+        if !under {
+            // the tops of the domes stand before the sea: drawn earlier, the sea would cover them
+            copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
+            clear_glass(&mut enc, &t, &t.v_depth, &this.p_glass_over, &this.glass);
+        }
         // ---- FluidFlux falls: glassy nappe, droplet streaks, spray volume (after the
         // water so the pool surface occludes what is under it and splashes sit on top)
         if let Some((fx, ff)) = &falls_frame {
@@ -3228,24 +3242,9 @@ impl Renderer {
         }
         if under {
             copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
-            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("glass under water"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &t.v_hdr,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &t.v_depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            rp.set_bind_group(0, &t.bg_main, &[]);
-            rp.set_pipeline(&this.p_glass);
-            draw1(&mut rp, &this.glass);
+            // against what stood there before the sea's surface: a dome comes up through it
+            copy_tex(&mut enc, &t.opaque_d, &t.scene_d, iw, ih);
+            clear_glass(&mut enc, &t, &t.v_opaque_d, &this.p_glass, &this.glass);
         }
         if let Some(gt) = &this.gpu_timer {
             gt.mark(&mut enc, "glass");
@@ -3606,6 +3605,19 @@ fn draw1(rp: &mut wgpu::RenderPass, m: &GpuMesh) {
     rp.set_vertex_buffer(0, m.vb.slice(..));
     rp.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
     rp.draw_indexed(0..m.count, 0, 0..1);
+}
+
+/// Clear glass over the picture so far, which `scene_c` holds a copy of.
+fn clear_glass(enc: &mut wgpu::CommandEncoder, t: &Targets, depth: &wgpu::TextureView, p: &wgpu::RenderPipeline, glass: &GpuMesh) {
+    let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("clear glass"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &t.v_hdr, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), stencil_ops: None }),
+        ..Default::default()
+    });
+    rp.set_bind_group(0, &t.bg_main, &[]);
+    rp.set_pipeline(p);
+    draw1(&mut rp, glass);
 }
 
 fn copy_tex(enc: &mut wgpu::CommandEncoder, a: &wgpu::Texture, b: &wgpu::Texture, w: u32, h: u32) {
