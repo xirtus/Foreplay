@@ -750,6 +750,7 @@ impl Game {
                 if let Some(who) = f.who.here() {
                     f.seen = who.seen.take().or(f.seen.take());
                     if due {
+                        who.body.from = d;
                         let shields = shields.to_vec();
                         match play.now(i) {
                             Now::Ground(now) => {
@@ -765,6 +766,7 @@ impl Game {
                 }
             } else if due {
                 let who = f.who.wait();
+                who.body.from = d;
                 who.pose(play.now(i), shields, world, at, t, near);
                 f.seen = who.seen.take();
             }

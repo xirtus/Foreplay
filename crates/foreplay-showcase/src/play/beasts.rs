@@ -39,6 +39,7 @@ const LOOKS: usize = 2600;
 
 /// What animals of one kind have in common.
 struct Kind {
+    called: &'static str,
     species: Species,
     plan: fn() -> Plan,
     /// Its smallest detail (m), and locks of fur.
@@ -51,14 +52,14 @@ struct Kind {
 }
 
 const KINDS: [Kind; 8] = [
-    Kind { species: Species::Deer, plan: || Plan::deer(3), fine: 0.007, locks: 0, shy: 14.0, walk: 1.15, run: 8.0 },
-    Kind { species: Species::Deer, plan: || Plan::buck(5), fine: 0.007, locks: 0, shy: 16.0, walk: 1.15, run: 8.0 },
-    Kind { species: Species::Rabbit, plan: || Plan::hare(7, 0.0), fine: 0.0024, locks: 14_000, shy: 7.0, walk: 0.6, run: 7.0 },
-    Kind { species: Species::Fox, plan: || Plan::fox(4), fine: 0.0045, locks: 34_000, shy: 13.0, walk: 0.95, run: 9.0 },
-    cat(|| Plan::house_cat(&(&house::SHORTHAIR).into(), 11)),
-    cat(|| Plan::house_cat(&(&house::RED_TABBY).into(), 12)),
-    cat(|| Plan::house_cat(&(&house::CALICO).into(), 13)),
-    cat(|| Plan::house_cat(&(&house::TUXEDO).into(), 14)),
+    Kind { called: "doe", species: Species::Deer, plan: || Plan::deer(3), fine: 0.007, locks: 0, shy: 14.0, walk: 1.15, run: 8.0 },
+    Kind { called: "buck", species: Species::Deer, plan: || Plan::buck(5), fine: 0.007, locks: 0, shy: 16.0, walk: 1.15, run: 8.0 },
+    Kind { called: "hare", species: Species::Rabbit, plan: || Plan::hare(7, 0.0), fine: 0.0024, locks: 14_000, shy: 7.0, walk: 0.6, run: 7.0 },
+    Kind { called: "fox", species: Species::Fox, plan: || Plan::fox(4), fine: 0.0045, locks: 34_000, shy: 13.0, walk: 0.95, run: 9.0 },
+    cat("shorthair cat", || Plan::house_cat(&(&house::SHORTHAIR).into(), 11)),
+    cat("red tabby cat", || Plan::house_cat(&(&house::RED_TABBY).into(), 12)),
+    cat("calico cat", || Plan::house_cat(&(&house::CALICO).into(), 13)),
+    cat("tuxedo cat", || Plan::house_cat(&(&house::TUXEDO).into(), 14)),
 ];
 const DOE: usize = 0;
 const BUCK: usize = 1;
@@ -66,9 +67,9 @@ const HARE: usize = 2;
 const FOX: usize = 3;
 const CATS: [usize; 4] = [4, 5, 6, 7];
 
-const fn cat(plan: fn() -> Plan) -> Kind {
+const fn cat(called: &'static str, plan: fn() -> Plan) -> Kind {
     // they know people, and only make way
-    Kind { species: Species::Cat, plan, fine: 0.0032, locks: 26_000, shy: 1.3, walk: 0.62, run: 4.2 }
+    Kind { called, species: Species::Cat, plan, fine: 0.0032, locks: 26_000, shy: 1.3, walk: 0.62, run: 4.2 }
 }
 
 fn plans() -> &'static [Plan] {
@@ -91,13 +92,18 @@ static BODIES: [OnceLock<Wardrobe>; KINDS.len()] = [const { OnceLock::new() }; K
 fn grow_all() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let work = || {
-            for (k, plan) in plans().iter().enumerate() {
-                BODIES[k].get_or_init(|| grown(k, plan));
-            }
+        let waits = std::env::var_os("FP_WAIT_MODELS").is_some();
+        let work = move || {
+            let all = || {
+                for (k, plan) in plans().iter().enumerate() {
+                    BODIES[k].get_or_init(|| grown(k, plan));
+                }
+            };
+            // the other cores belong to the game, unless it stands and waits
+            if waits { all() } else { foreplay_fauna::on_cores(2, all) }
         };
         let thread = std::thread::Builder::new().name("animals".into()).spawn(work);
-        if std::env::var_os("FP_WAIT_MODELS").is_some() {
+        if waits {
             if let Ok(t) = thread {
                 let _ = t.join();
             }
@@ -126,7 +132,7 @@ fn grown(k: usize, plan: &Plan) -> Wardrobe {
     let skin = plan.grow(kind.fine);
     let furry = if kind.locks > 0 { skin.furred(kind.locks) } else { skin.clone() };
     let all = [furry, skin, plan.grow(kind.fine * 2.6)].map(|b| Dress::new(&b));
-    crate::load_log::note(&format!("[animals] {} grown in {:.1} s", plan.name, t.elapsed().as_secs_f32()));
+    crate::load_log::note(&format!("[animals] {} grown in {:.1} s", kind.called, t.elapsed().as_secs_f32()));
     if let Some(Err(e)) = path.map(|p| file::write(&p, &name, &pack(&all))) {
         crate::load_log::note(&format!("[animals] not kept: {e}"));
     }

@@ -8,6 +8,7 @@ use crate::coat::smooth;
 use crate::flesh::Body;
 use crate::garibaldi::{along, noise};
 use crate::lids::Orbit;
+use crate::sight::{CARRIED, Lids};
 use crate::swim::{Stroke, Swimmer, spine_held, water};
 use crate::whale::{Line, curve};
 use crate::wing::{Clay, Held, Seam, settle};
@@ -1632,6 +1633,34 @@ impl Plan {
         all
     }
 
+    /// One of its eyes with what is round it.
+    fn orbit(&self, at: Vec3, side: f32) -> Orbit {
+        let gaze = vec3(-0.12, 0.0, side).normalize() * self.ball;
+        let far = |d: Vec3| self.set(at + d) - self.set(at);
+                Orbit {
+            who: self.sight(),
+            bone: 0,
+            at: self.set(at),
+            gaze: far(gaze),
+            nose: far(Vec3::NEG_X),
+            clear: 0.74,
+            open: vec2(0.92, 0.70),
+            oval: false,
+            // Short of the white patch over an orca's eye.
+            reach: if self.coat == Coat::Orca { 0.62 } else { 1.00 },
+            dark: 0.30,
+            edge: Vec3::splat(0.012),
+        }
+    }
+
+    /// The same with eyes that look about and shut.
+    #[must_use]
+    pub fn grow_seeing(&self) -> (Body, Lids) {
+        let mut body = self.grow();
+        let lids = self.orbit(self.eyes()[0], 1.0).moves(&mut body, CARRIED, false);
+        (body, lids)
+    }
+
     /// The body for a game, in metres.
     #[must_use]
     pub fn grow(&self) -> Body {
@@ -1742,23 +1771,7 @@ impl Plan {
             }
         }
         for (at, side) in self.eyes().into_iter().zip([1.0f32, -1.0]) {
-            let gaze = vec3(-0.12, 0.0, side).normalize() * self.ball;
-            let far = |d: Vec3| self.set(at + d) - self.set(at);
-            Orbit {
-                who: self.sight(),
-                bone: 0,
-                at: self.set(at),
-                gaze: far(gaze),
-                nose: far(Vec3::NEG_X),
-                clear: 0.74,
-                open: vec2(0.92, 0.70),
-                oval: false,
-                // Short of the white patch over an orca's eye.
-                reach: if self.coat == Coat::Orca { 0.62 } else { 1.00 },
-                dark: 0.30,
-                edge: Vec3::splat(0.012),
-            }
-            .fit(&mut c);
+            self.orbit(at, side).fit(&mut c);
         }
         c.done(&self.bones())
     }

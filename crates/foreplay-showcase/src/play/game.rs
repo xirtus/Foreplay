@@ -2323,7 +2323,7 @@ impl Game for IslandGame {
             }
         }
         self.react.draws(eye, &mut draws);
-        let (car_draws, car_tex) = self.garage.draws_all();
+        let (car_draws, car_tex) = self.garage.draws_all(Some((eye, self.fov)));
         draws.extend(car_draws);
         textured.extend(car_tex);
         if let Some(tr) = &self.train {

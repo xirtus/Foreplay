@@ -61,7 +61,7 @@ pub struct Alive {
     walker_gait: Vec<f32>,
     wheel_marks: Vec<[Vec3; 4]>,
     thunder: Vec<(f32, f32)>,
-    eye: Vec3,
+    pub(crate) eye: Vec3,
     look: Vec3,
     prev_eye: Option<Vec3>,
     amb_t: f32,
