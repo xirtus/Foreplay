@@ -566,11 +566,13 @@ impl Plan {
         } else {
             way
         };
-        let Spot {
-            colour,
-            hair,
-            rough,
-        } = self.skin.at(pos, normal, on.1, &self.bones);
+        let mut spot = self.skin.at(pos, normal, on.1, &self.bones);
+        if let Some(pad) = self.sole_of(on.1, pos, normal) {
+            spot.colour = spot.colour.lerp(vec3(0.050, 0.036, 0.032), pad);
+            spot.hair *= 1.0 - pad;
+            spot.rough += (0.75 - spot.rough) * pad;
+        }
+        let Spot { colour, hair, rough } = spot;
         Vertex {
             pos,
             normal,
