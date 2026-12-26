@@ -102,6 +102,9 @@ impl Land for Clearing {
     }
 }
 
+/// The way to the sun over the ground, for `SUN=80`.
+const SUN: (f32, f32) = (0.985, 0.174);
+
 fn trees(land: &Clearing) -> Vec<Tree> {
     let mut out = vec![];
     let gap = 4.6;
@@ -111,13 +114,23 @@ fn trees(land: &Clearing) -> Vec<Tree> {
             let (x, z) = ((i as f32 + d(1.0)) * gap, (j as f32 + d(2.0)) * gap);
             let r = (x * x + z * z).sqrt();
             let group = 0.5 + 0.5 * (x * 0.09 + 2.0 * (z * 0.05).sin()).sin() * (z * 0.08 + 1.0).cos();
-            if r < 10.5 + 5.0 * d(5.0) || (x - path(z)).abs() < 2.4 || d(3.0) > 0.40 + 0.5 * group {
+            // Where they fight, the forest is open to the sun.
+            let open = land.wall.is_some() && r < 30.0 && (x * SUN.0 + z * SUN.1) / r.max(1e-3) > 0.72;
+            if open || r < 10.5 + 5.0 * d(5.0) || (x - path(z)).abs() < 2.4 || d(3.0) > 0.40 + 0.5 * group {
                 continue;
             }
             out.push(Tree { at: Vec3::new(x, land.column(x, z).bed, z), size: 0.35 + 0.65 * d(4.0), kind: (d(6.0) * 1000.0) as u32 });
         }
     }
     out
+}
+
+/// Snow on a jacket: on which garment and which of its triangles, where in it, and how big.
+struct Crumb {
+    on: usize,
+    tri: usize,
+    at: Vec3,
+    size: f32,
 }
 
 /// Somebody and all that belongs to them.
@@ -131,8 +144,8 @@ struct Who {
     collar: f32,
     clothes: Option<(Clothes, Vec3)>,
     pose: PoseSpec,
-    /// Snow that sticks to them: which garment, which of its points, how big.
-    stuck: Vec<(usize, usize, f32)>,
+    /// Snow that sticks to them.
+    stuck: Vec<Crumb>,
 }
 
 /// The same pose elsewhere.
@@ -219,20 +232,24 @@ impl Who {
 impl Who {
     /// What is left of a ball on a jacket: crumbs that stay where they stuck.
     fn sticks(&mut self, s: &mut Set, worn: &[wear::Cloth], hits: &[Vec3]) {
-        const EACH: usize = 90;
+        const EACH: usize = 160;
         for (h, hit) in hits.iter().enumerate().skip(self.stuck.len() / EACH) {
             for k in 0..EACH {
                 let e = (h * EACH + k) as f32;
                 let dice = |o: f32| noise(Vec3::new(e * 3.7 + o, o * 5.1, e * 1.3)) + noise(Vec3::new(o, e * 7.7, 0.4)) - 1.0;
                 let spot = *hit + v(dice(0.1), dice(1.3), dice(2.9)) * 0.13;
-                let near = worn.iter().enumerate().flat_map(|(g, c)| c.at.iter().enumerate().map(move |(i, p)| (g, i, p.distance_squared(spot)))).min_by(|a, b| a.2.total_cmp(&b.2));
-                let (g, i, _) = near.unwrap_or((usize::MAX, 0, 0.0));
-                self.stuck.push((g, i, 0.003 + 0.010 * noise(Vec3::splat(e * 2.3)).powi(2)));
+                let mid = |c: &wear::Cloth, t: &[u32; 3]| t.iter().map(|i| c.at[*i as usize]).sum::<Vec3>() / 3.0;
+                let near = worn.iter().enumerate().flat_map(|(g, c)| c.tris.iter().enumerate().map(move |(i, t)| (g, i, mid(c, t).distance_squared(spot)))).min_by(|a, b| a.2.total_cmp(&b.2));
+                let (on, tri, _) = near.unwrap_or((usize::MAX, 0, 0.0));
+                let (a, b) = ((dice(4.4) * 0.8 + 0.5).clamp(0.0, 1.0), (dice(6.1) * 0.8 + 0.5).clamp(0.0, 1.0));
+                let (a, b) = if a + b > 1.0 { (1.0 - a, 1.0 - b) } else { (a, b) };
+                self.stuck.push(Crumb { on, tri, at: v(a, b, 1.0 - a - b), size: 0.002 + 0.016 * noise(Vec3::splat(e * 2.3)).powi(3) });
             }
         }
-        for (n, (g, i, r)) in self.stuck.iter().enumerate() {
-            if let Some(p) = worn.get(*g).and_then(|c| c.at.get(*i)) {
-                snowball(s, *p, Quat::from_rotation_y(n as f32), *r, 1.0);
+        for (n, q) in self.stuck.iter().enumerate() {
+            if let Some(c) = worn.get(q.on) {
+                let t = c.tris[q.tri].map(|i| c.at[i as usize]);
+                snowball(s, t[0] * q.at.x + t[1] * q.at.y + t[2] * q.at.z, Quat::from_rotation_y(n as f32), q.size, 1.0);
             }
         }
     }
@@ -295,6 +312,8 @@ struct Run {
     /// Who was hit, at which joint and where from it.
     hits: Vec<(usize, usize, Vec3)>,
     plan: Vec<(f32, usize, Order)>,
+    /// How far beside the other's chest each of them aims.
+    off: [Vec3; 2],
     fight: bool,
     t: f32,
     dice: u32,
@@ -306,7 +325,8 @@ fn plan() -> Vec<(f32, usize, Order)> {
     // So far from the other's chest; where that is comes later.
     let throw = Throw(Vec3::ZERO);
     let low = Throw(Vec3::new(0.12, -0.72, 0.0));
-    vec![(0.3, 1, Scoop), (0.9, 0, Scoop), (5.0, 0, Hide), (5.3, 1, low), (7.4, 1, Scoop), (7.6, 0, Rise), (8.9, 0, throw), (11.6, 1, throw), (12.5, 0, Duck)]
+    let chest = Throw(Vec3::new(-0.12, -0.02, 0.0));
+    vec![(0.3, 1, Scoop), (0.9, 0, Scoop), (5.0, 0, Hide), (5.3, 1, low), (7.3, 1, Scoop), (8.2, 0, Rise), (10.0, 0, chest), (13.0, 1, throw), (14.3, 0, Duck)]
 }
 
 impl Run {
@@ -328,7 +348,7 @@ impl Run {
                 (w, Playing::default())
             })
             .collect();
-        Self { land, cover, spray: Spray::new(60_000), folk, balls: vec![], hits: vec![], plan: if fight { plan() } else { vec![] }, fight, t: 0.0, dice: 5 }
+        Self { land, cover, spray: Spray::new(60_000), folk, balls: vec![], hits: vec![], plan: if fight { plan() } else { vec![] }, off: [Vec3::ZERO; 2], fight, t: 0.0, dice: 5 }
     }
 
     fn roll(&mut self) -> f32 {
@@ -361,23 +381,23 @@ impl Run {
     }
 
     fn chest(&self, i: usize) -> Vec3 {
-        self.joint(i, "Spine2")
+        self.joint(i, "Chest")
     }
 
     fn step(&mut self) {
         self.t += DT;
         while let Some((_, i, order)) = self.plan.first().copied().filter(|p| p.0 <= self.t) {
             self.plan.remove(0);
-            let order = match order {
-                Order::Throw(off) => {
-                    // The air holds the ball back; who throws knows, and aims higher.
-                    let (from, to) = (self.chest(i), self.chest(1 - i) + off);
-                    let far = (to - from).with_y(0.0).length();
-                    Order::Throw(to + Vec3::Y * (0.5 * 9.81 * (far / 10.0).powi(2) * 0.013 * far))
-                }
-                o => o,
-            };
+            if let Order::Throw(off) = order {
+                self.off[i] = off;
+            }
             self.folk[i].0.order(order);
+        }
+        for i in 0..if self.fight { 2 } else { 0 } {
+            // The air holds the ball back; who throws knows, and aims higher.
+            let (from, to) = (self.chest(i), self.chest(1 - i) + self.off[i]);
+            let far = (to - from).with_y(0.0).length();
+            self.folk[i].0.aim(to + Vec3::Y * (0.5 * 9.81 * (far / 10.0).powi(2) * 0.013 * far));
         }
         for i in 0..self.folk.len() {
             let wish = self.wish(i);

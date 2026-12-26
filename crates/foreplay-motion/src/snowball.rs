@@ -262,6 +262,15 @@ impl Thrower {
         });
     }
 
+    /// Where to throw, as long as the ball has not left the hand: whoever is aimed at moves.
+    pub fn aim(&mut self, at: Vec3) {
+        match (&mut self.act, &mut self.next) {
+            (Act::Throw { to, .. }, _) if self.ball.is_some() => *to = at,
+            (_, Some(Order::Throw(to))) => *to = at,
+            _ => {}
+        }
+    }
+
     /// A ball has hit them: the way it flew, and where.
     pub fn struck(&mut self, velocity: Vec3, at: Vec3) {
         let way = Quat::from_rotation_y(-self.legs.yaw) * velocity.normalize_or(Vec3::NEG_Z);
