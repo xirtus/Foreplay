@@ -84,6 +84,8 @@ struct Foot {
     /// How much sooner than its stride has it, as a share of the stride: as
     /// it sets off, a foot already stands under the body.
     sooner: f32,
+    /// How far down its leg last asked the body to come.
+    asks: f32,
     /// How far the hoof is rolled over its tip.
     roll: f32,
     /// How it holds its toes, if they move, and how firmly they stand.
@@ -318,6 +320,7 @@ impl Walker {
                 from: toe,
                 air: None,
                 sooner: 0.0,
+                asks: 0.0,
                 roll: 0.0,
                 toes: Toes::default(),
                 flat: 1.0,
@@ -1085,15 +1088,22 @@ impl Walker {
     }
 
     /// How far the body must sink for every standing leg to reach its foot.
-    fn short(&self) -> f32 {
+    fn short(&mut self) -> f32 {
         let mut need = 0.0f32;
-        for (leg, f) in self.plan.legs.iter().zip(&self.feet) {
-            // One in the air still asks as it goes, and again before it comes,
-            // so that the body knows of no footfall at once.
-            let stands = f.air.map_or(1.0, |s| ease((1.0 - s / LETS).max((s - 1.0) / LETS + 1.0).clamp(0.0, 1.0)));
-            if stands == 0.0 {
-                continue;
-            }
+        for i in 0..4 {
+            let (leg, f) = (self.plan.legs[i], self.feet[i]);
+            // One in the air lets go of the body little by little, and asks
+            // again before it comes, so that no footfall jerks it.
+            let part = match f.air {
+                Some(s) if s < LETS => {
+                    need = need.max(f.asks * ease(1.0 - s / LETS));
+                    continue;
+                }
+                // Faster than a walk a leg folds under the body until it lands.
+                Some(s) if s <= 1.0 - LETS || self.gait >= 1.0 => continue,
+                Some(s) => ease(((s - 1.0) / LETS + 1.0).min(1.0)) * (1.0 - self.gait),
+                None => 1.0,
+            };
             let b = &self.plan.bones;
             let top = b[leg.upper].head;
             let p = flat(self.yaw, top.x, top.z) + vec2(self.at.x, self.at.z);
@@ -1115,7 +1125,9 @@ impl Walker {
             let can = f.shown().y + (reach * reach - out * out).max(0.0).sqrt();
             // One that is still on its way down asks for less.
             let there = 1.0 - (f.late.off[0].length() / (0.15 * self.plan.hip)).min(1.0);
-            need = need.max((self.at.y + top.y - can) * there * stands);
+            let asks = (self.at.y + top.y - can) * there * part;
+            self.feet[i].asks = asks;
+            need = need.max(asks);
         }
         need.clamp(0.0, 0.3 * self.plan.hip)
     }
