@@ -121,14 +121,15 @@
     "id": "armory",
     "name": "Armory",
     "category": "gameplay",
-    "summary": "Weapons grown from code, part by part, of our own design: carbine with a see-through reflex sight, pistol, pump shotgun, marksman rifle with a hollow scope, coil gun, seven blades and poles, gloved hands for a first-person view, and a hunting drone with four ducted rotors, an eye and a gun. Also things to find and to see in a town: jerrycan, cable reel, spark plug, scrap steel, dive watch, sea glass, ribbon pole, outdoor air conditioner in three steps of detail, and washing lines with shirts, trousers, socks, towels, pegs and hooks. Each gun comes with its muzzle, sight, ejection port and left-hand point, all in one grip frame. Fernbank's player and raiders carry them, and in first person the player's own arms hold them.",
+    "summary": "Weapons grown from code, part by part, of our own design: carbine with a see-through reflex sight, pistol, pump shotgun, marksman rifle with a hollow scope, coil gun, seven blades and poles, gloved hands for a first-person view, and a hunting drone with four ducted rotors, an eye and a gun. Also things to find and to see in a town: jerrycan, cable reel, spark plug, scrap steel, dive watch, sea glass, ribbon pole, outdoor air conditioner in three steps of detail, washing lines with shirts, trousers, socks, towels, pegs and hooks, and things to smash that come apart into the very boards, trays and bolts they are made of: cone, oil drum, bin, crate, fence, bent lamp post, market stall with its fruit. For a skate spot: a cast ledge with steel edges, a flat bar and a plywood kicker. Each gun comes with its muzzle, sight, ejection port and left-hand point, all in one grip frame. Fernbank's player and raiders carry them, and in first person the player's own arms hold them.",
     "status": "shipping",
     "crate": "foreplay-armory",
     "paths": [
       "crates/foreplay-armory",
       "crates/foreplay-showcase/src/play/combat/guns.rs",
       "crates/foreplay-showcase/src/play/rpg/pickups.rs",
-      "crates/foreplay-showcase/src/townlife.rs"
+      "crates/foreplay-showcase/src/townlife.rs",
+      "crates/foreplay-showcase/src/play/smash.rs"
     ],
     "entry": [
       "gun",
@@ -138,7 +139,11 @@
       "drone",
       "rotor",
       "find",
-      "wash"
+      "wash",
+      "smashable",
+      "ledge",
+      "flat_bar",
+      "kicker"
     ],
     "used_by": [
       "crates/foreplay-showcase"
@@ -157,7 +162,7 @@
       "crates/foreplay-armory/README.md"
     ],
     "repo": "",
-    "notes": "Pictures in seconds without a graphics card: cargo run --release -p foreplay-riviera --example coastshot -- OUT.png --what guns (or blades, hands, drone, finds, laundry)."
+    "notes": "Pictures in seconds without a graphics card: cargo run --release -p foreplay-riviera --example coastshot -- OUT.png --what guns (or blades, hands, drone, finds, laundry, smash, spot)."
   },
   {
     "id": "athenaion-level",
@@ -1020,7 +1025,7 @@
     "id": "fernbank-island",
     "name": "Fernbank Island level",
     "category": "world",
-    "summary": "The showcase island: radial hill town with streets and plaza, harbour, basalt escarpment with triple falls and boulder cascade, glass underwater tunnel, reef and marine life, sea birds, vegetation, ground and wall textures, camera views and the map.",
+    "summary": "The showcase island: radial hill town with streets and plaza, harbour, basalt escarpment with triple falls and boulder cascade, glass underwater tunnel, reef and marine life, sea birds, deer, hares, a fox and cats that live their own days (Fauna's bodies, Instinct's steps, Eris's wishes), vegetation, ground and wall textures, camera views and the map.",
     "status": "shipping",
     "crate": "foreplay-showcase",
     "paths": [
@@ -1048,7 +1053,10 @@
       "crates/foreplay-showcase/src/noise.rs",
       "crates/foreplay-showcase/src/mesh.rs",
       "crates/foreplay-showcase/src/play/world.rs",
-      "crates/foreplay-showcase/src/play/birds.rs"
+      "crates/foreplay-showcase/src/play/birds.rs",
+      "crates/foreplay-showcase/src/play/beasts.rs",
+      "crates/foreplay-showcase/src/play/screen.rs",
+      "crates/foreplay-showcase/src/play/parked.rs"
     ],
     "entry": [
       "Scene",
@@ -3276,7 +3284,7 @@
     "id": "riviera",
     "name": "Riviera harbour set",
     "category": "world",
-    "summary": "The Mediterranean harbour set of Fernbank Island, grown piece by piece with Polymour's kits and placed from Bouquet's shelf: carved stone fountains with dolphins or a leafy column, shell bowls, tile floors and falling water; clay pots, oil jars and window troughs; houses, churches, windmills, lighthouse and walls; boats from a rowing boat to a motor yacht, jetties, a boathouse, a stone quay in bays that bend along any shore, squares and stepped lanes, a surf hut, a watchtower and beach things; harbour buoys; and the glass rings, frames, benches, collars and pillars of a glass tunnel under the sea, with round halls and domes all of glass where tunnels meet, with a roofed stair and a passage down to it from the beach. Includes a baker that turns any building model into one mesh with the light its corners lose, and a processor-only preview. A level names a role, and a data file names the builder and its settings.",
+    "summary": "The Mediterranean harbour set of Fernbank Island, grown piece by piece with Polymour's kits and placed from Bouquet's shelf: carved stone fountains with dolphins or a leafy column, shell bowls, tile floors and falling water; clay pots, oil jars and window troughs; houses, churches, windmills, lighthouse and walls; boats from a rowing boat to a motor yacht, jetties, a boathouse, a stone quay in bays that bend along any shore, squares and stepped lanes, a surf hut, a watchtower and beach things; the cast iron frames, hanging lanterns and double benches of a railway platform; harbour buoys; and the glass rings, frames, benches, collars and pillars of a glass tunnel under the sea, with round halls and domes all of glass where tunnels meet, with a roofed stair and a passage down to it from the beach. Includes a baker that turns any building model into one mesh with the light its corners lose, and a processor-only preview. A level names a role, and a data file names the builder and its settings.",
     "status": "shipping",
     "crate": "foreplay-riviera",
     "paths": [

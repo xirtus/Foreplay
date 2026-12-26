@@ -18,6 +18,7 @@ fn keep(w: TestWorld) -> &'static TestWorld {
 fn flat_spot(rails: Vec<GrindRail>) -> Arc<SkateSpot> {
     let n = rails.len();
     Arc::new(SkateSpot {
+        stands: bevy_math::Mat4::IDENTITY,
         center: Vec3::ZERO,
         run: Vec2::Y,
         ledges: Vec::new(),

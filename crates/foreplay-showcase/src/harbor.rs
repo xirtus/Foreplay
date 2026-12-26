@@ -31,6 +31,18 @@ fn v2(p: Vec3) -> Vec2 {
 }
 
 /// Yaw that turns local +Z onto the 2D direction `d` (x, z).
+/// Radius of the paved square behind the quay (m).
+pub const SQUARE: f32 = 15.8;
+
+/// Whether `p` is on the square's flags or on the paved lane from it to the quay.
+#[must_use]
+pub fn on_flags(lay: &Layout, p: Vec2) -> bool {
+    let pl = v2(lay.harbor.plaza);
+    let quay = lay.harbor.boardwalk.get(lay.harbor.boardwalk.len() / 2).map_or(pl, |q| v2(*q));
+    let t = ((p - pl).dot(quay - pl) / (quay - pl).length_squared().max(1e-6)).clamp(0.0, 1.0);
+    p.distance(pl) < SQUARE || p.distance(pl + (quay - pl) * t) < 2.6
+}
+
 fn yaw_of(d: Vec2) -> f32 {
     d.x.atan2(d.y)
 }
@@ -705,7 +717,7 @@ impl Harbour {
         let ground = |q: Vec2| lay.h(q.x, q.y).max(self.deck_y - 0.02) + 0.04;
         let mid = self.at(self.len() * 0.5).0;
         let lane_a = mid - (self.bay - mid).normalize() * (BW_HALF + crate::layout::QUAY_PROMENADE - 0.05);
-        let radius = 15.8;
+        let radius = SQUARE;
         crate::riviera::bend(&mut b.m, "harbour.square", &[("radius", radius)], self.deck_y, |p| {
             let q = pl + Vec2::new(p.x, p.z);
             (Vec3::new(q.x, ground(q) + p.y, q.y), 0.0)
@@ -1057,6 +1069,11 @@ fn off_road(lay: &Layout, p: Vec2) -> f32 {
     best
 }
 
+/// Whether the railway, if there is one, passes further than `reach` metres from `p`.
+fn off_rails(lay: &Layout, p: Vec2, reach: f32) -> bool {
+    lay.railway.as_ref().is_none_or(|r| r.beside(p, reach).is_none())
+}
+
 /// Where the surf hut stands: the most level spot behind the beach that is clear of the roads, so
 /// that it needs no tall legs.
 pub fn hut_site(lay: &Layout) -> Vec2 {
@@ -1067,12 +1084,14 @@ pub fn hut_site(lay: &Layout) -> Vec2 {
     for i in 0..=12 {
         for k in -10i32..=10 {
             let c = v2(lay.surf_beach) + inl * (27.0 + 1.5 * i as f32) + tan * (1.5 * k as f32);
+            // no train through the kitchen
+            let rails = if off_rails(lay, c, 13.0) { 0.0 } else { 40.0 };
             // hut, deck and the foot of its stairs
             let hs = (0..=4).flat_map(|x| (0..=5).map(move |z| (x as f32 * 2.4 - 4.8, z as f32 * 2.2 - 3.6))).map(|(x, z)| lay.h(c.x + tan.x * x - inl.x * z, c.y + tan.y * x - inl.y * z));
             let (lo, hi) = hs.fold((f32::MAX, f32::MIN), |a, h| (a.0.min(h), a.1.max(h)));
             // the hut and its stairs reach 6.5 m from their middle; a car needs its verge
             let near = (8.5 - off_road(lay, c + sea * 1.9)).max(0.0);
-            let cost = hi - lo + if lo < 1.4 { 10.0 } else { 0.0 } + 0.01 * k.abs() as f32 + 5.0 * near;
+            let cost = hi - lo + if lo < 1.4 { 10.0 } else { 0.0 } + 0.01 * k.abs() as f32 + 5.0 * near + rails;
             if cost < best.0 {
                 best = (cost, c);
             }
@@ -1133,7 +1152,7 @@ fn surf_beach(b: &mut B, lay: &Layout) {
         if !(0.5..4.5).contains(&g) || placed.iter().any(|q| q.distance(p) < 6.0) || coast_s(p.x, p.y) < 0.01 {
             continue;
         }
-        if lay.masks(p.x, p.y).road > 0.2 {
+        if lay.masks(p.x, p.y).road > 0.2 || !off_rails(lay, p, 5.5) {
             continue;
         }
         let k = placed.len() % 3;
@@ -1160,7 +1179,7 @@ fn surf_beach(b: &mut B, lay: &Layout) {
         }
     }
     // ---- lifeguard tower
-    let lp = wl + inl * 12.0 + tan * 22.0;
+    let lp = (0..12).map(|k| wl + inl * (12.0 - 0.5 * k as f32) + tan * 22.0).find(|p| off_rails(lay, *p, 7.5)).unwrap_or(wl + inl * 12.0 + tan * 22.0);
     let lg = ground(lp);
     let lf = Fr::new(Vec3::new(lp.x, lg, lp.y), yaw);
     b.gy = lg;
