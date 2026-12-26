@@ -9,7 +9,8 @@
     "crates/foreplay-showcase/src/late_look.rs",
     "crates/foreplay-showcase/src/late_look",
     "crates/foreplay-showcase/src/shaders/late_look.wgsl",
-    "crates/foreplay-showcase/src/show.rs"
+    "crates/foreplay-showcase/src/show.rs",
+    "crates/foreplay-showcase/src/draw_aside.rs"
   ],
   "entry": [
     "LateLook",
@@ -28,5 +29,5 @@
   "license": "GPL-3.0-only",
   "docs": [],
   "repo": "",
-  "notes": "Vulkan only. A host turns it on with HostSession::late_look, passes HostSession::late_pointer and keeps writing the input page; elsewhere the frame is shown as drawn. HostSession::show_on_thread gives each picture to the host the moment the GPU is done with it, on a thread of its own, so the frame loop never waits."
+  "notes": "Vulkan only. A host turns it on with HostSession::late_look, passes HostSession::late_pointer and keeps writing the input page; elsewhere the frame is shown as drawn. HostSession::show_on_thread gives each picture to the host the moment the GPU is done with it, on a thread of its own, so the frame loop never waits; each frame is recorded there while the game works out the next (FP_SIDE_BY_SIDE=0: one after the other)."
 }
