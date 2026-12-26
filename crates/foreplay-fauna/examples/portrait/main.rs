@@ -1594,6 +1594,8 @@ fn beast_of(what: &str) -> Option<Plan> {
         "bull" => Plan::bull(5, breed),
         "wolf" | "wolf_female" => Plan::wolf_female(3),
         "wolf_male" => Plan::wolf_male(3),
+        "wolf_lean" => Plan::wolf_lean(3, false),
+        "wolf_lean_male" => Plan::wolf_lean(3, true),
         "labrador" => Plan::labrador(3),
         "shepherd" => Plan::german_shepherd(3),
         "coyote" => Plan::coyote(3),
