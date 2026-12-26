@@ -64,6 +64,13 @@ grown once and go with the skin (`examples/carcass/moving.rs`).
 `CATS=lioness,lioness` puts eaters at it, `LOOK=out,up,along,height` moves the camera,
 `CELL`, `HAIRS` and `DRAFT=1` trade detail for time.
 
+Guts that move are `Plan::guts` (`src/unlace/guts.rs`): they lie still in the closed belly, and
+every picture `Guts::step` takes the time that went by, what holds them, where skin and wall are
+gone, and the ground. `Guts::grip` finds what teeth can take hold of; `Guts::layers` draws them.
+They have weight, no stiffness, and squeeze through a hole half as wide as themselves; a step of
+1/24 s takes about 60 to 250 ms. How well they stick to each other was set by eye. The view
+`hauls` of the example shows a lioness that pulls a loop out and lets it go.
+
 How whole skin is bitten open, bite by bite and bleeding, is in
 [breaking-skin.md](breaking-skin.md): view `first`.
 
