@@ -233,10 +233,10 @@ impl Cradle {
             let out = turn * Vec3::X * if k == 0 { 1.0 } else { -1.0 };
             let (up, ahead) = (turn * Vec3::Y, turn * Vec3::Z);
             let (upper, lower) = (sk.offsets[fore].length(), sk.offsets[hand].length());
-            // The upper arm hangs, the forearm lies across the belly.
-            let wrist = g.pos[arm] - up * upper * 0.88 + ahead * lower * 0.62 - out * lower * 0.62;
+            // The upper arm hangs, the forearm goes round the side of the trunk and not through it.
+            let wrist = g.pos[arm] - up * upper * 0.86 + ahead * lower * 0.82 - out * lower * 0.42;
             let mut there = g.clone();
-            crate::ik::limb(sk, &mut there, [arm, fore, hand], wrist, out * 0.45 - up * 0.6 - ahead * 0.7);
+            crate::ik::limb(sk, &mut there, [arm, fore, hand], wrist, out * 0.9 - up * 0.3 - ahead * 0.35);
             for j in [arm, fore] {
                 // The shorter way round.
                 let by = there.rot[j] * g.rot[j].inverse();
@@ -967,6 +967,11 @@ mod tests {
                 if i as f32 * dt > 6.0 {
                     (lo, hi) = (lo.min(at), hi.max(at));
                     bent = (g.pos[fore] - g.pos[arm]).angle_between(g.pos[hand] - g.pos[fore]).to_degrees();
+                    // A trunk of 32 by 24 cm: the forearm is outside of it.
+                    for t in [0.25, 0.5, 0.75, 1.0] {
+                        let q = g.rot[chest].inverse() * (g.pos[fore].lerp(g.pos[hand], t) - g.pos[chest]);
+                        assert!((q.x / 0.16).hypot(q.z / 0.12) > 1.0, "the forearm is in the belly: {q} at {t}");
+                    }
                     assert!(g.pos[hand].y > g.pos[hips].y - 0.02, "the hand is on the belly, not under it");
                 }
             }
