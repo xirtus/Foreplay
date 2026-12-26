@@ -553,3 +553,56 @@ fn a_ball_in_the_hand_melts() {
     assert!(r > 0.02 && p.arms.r < r - 0.003 && p.arms.kg < kg * 0.8);
     assert!((p.drift() - d).abs() < 0.02);
 }
+
+/// Bodies without looks.
+struct Plain;
+impl folk::Cast for Plain {
+    fn build(&self, who: usize) -> Option<(foreplay_motion::duo::Build, &'static str)> {
+        Some((foreplay_motion::duo::Build::plain([1.68, 1.80, 1.74][who]), ["Signe", "Kenji", "Imani"][who]))
+    }
+    fn draw(&mut self, _: usize, _: &foreplay_motion::snowball::Playing, _: f32) -> Vec<folk::Surface> {
+        vec![]
+    }
+}
+
+/// Three rivals with bodies moved by `foreplay_motion` fight each other: they scoop real snow, throw
+/// it by hand and hit, nobody jumps or gets hurt, and no snow is lost.
+#[test]
+fn rivals_with_their_own_bodies_fight() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    p.invite(Box::new(Plain));
+    p.set_fight(Some(fight::Level::Normal));
+    p.fight.demo = true;
+    p.fight.goal = 99;
+    assert_eq!(p.fight.rivals[1].name, "Kenji");
+    let start = p.drift();
+    let (mut threw, mut struck, mut fast, mut pain, mut far) = (0, 0, 0.0f32, (0.0f32, String::new()), 0.0f32);
+    let mut last: Vec<Vec3> = vec![];
+    for n in 0..60 * 60 {
+        p.update(1.0 / 60.0, &Input::default());
+        for e in &p.events {
+            match e {
+                Event::Throw(_) => threw += 1,
+                Event::Struck { .. } => struck += 1,
+                _ => {}
+            }
+        }
+        let now: Vec<Vec3> = p.fight.rivals.iter().flat_map(|f| f.body.joints.into_iter().take(3).chain(f.body.hands)).collect();
+        for (a, b) in last.iter().zip(&now) {
+            fast = fast.max(a.distance(*b) * 60.0);
+        }
+        last = now;
+        for f in &p.fight.rivals {
+            let a = f.actor.as_ref().unwrap();
+            let s = a.me.legs.strain(&a.now.wading.body);
+            if n > 5 && s.0 > pain.0 {
+                pain = s;
+            }
+            far = far.max(f.body.pos.length());
+        }
+    }
+    println!("{threw} thrown, {struck} hit somebody, fastest part {fast:.1} m/s, strain {pain:.2?}, furthest out {far:.1} m, snow lost {:.4} kg", p.drift() - start);
+    assert!(threw >= 9 && struck >= 2, "{threw} {struck}");
+    assert!(fast < 14.0 && pain.0 <= 1.05 && far < 16.0, "{fast} {pain:?} {far}");
+    assert!((p.drift() - start).abs() < 0.05, "{}", p.drift() - start);
+}

@@ -1,0 +1,120 @@
+//! Rivals with a body of their own: [`foreplay_motion::snowball::Thrower`] moves them through the
+//! snow that is really there, and a [`Cast`] says how they are built and what they look like. A
+//! program that has finished people hands their cast to [`super::Play::invite`]; without one the
+//! rivals keep the drawn figure of [`super::body`].
+use super::body::Body;
+use super::{Event, c3};
+use crate::field::rho_for_pressure;
+use crate::{Snow, v3};
+use bevy_math::{Quat, Vec2, Vec3};
+use foreplay_motion::duo::Build;
+use foreplay_motion::snowball::{Playing, Thrower};
+use foreplay_motion::wade::Wish;
+
+/// Under one boot that carries everything, kPa.
+const BOOT: f32 = 42.0;
+
+/// What a surface of somebody is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Made {
+    Cloth,
+    /// leather, metal and eyes
+    Shiny,
+    Skin,
+    Hair,
+}
+/// A surface of somebody at this moment, in the world.
+#[derive(Clone, Debug, Default)]
+pub struct Surface {
+    /// place, way out, colour (linear)
+    pub points: Vec<[Vec3; 3]>,
+    pub made: Vec<u8>,
+    pub tris: Vec<u32>,
+}
+impl Surface {
+    pub fn point(&mut self, at: Vec3, out: Vec3, colour: Vec3, made: Made) {
+        self.points.push([at, out, colour]);
+        self.made.push(made as u8);
+    }
+}
+/// The people who play the rivals.
+pub trait Cast {
+    /// How rival `who` is built, and what they are called.
+    fn build(&self, who: usize) -> Option<(Build, &'static str)>;
+    /// Everything there is to see of them, `dt` seconds after the last time.
+    fn draw(&mut self, who: usize, now: &Playing, dt: f32) -> Vec<Surface>;
+}
+
+/// The body of one rival.
+pub struct Actor {
+    pub me: Thrower,
+    pub now: Playing,
+    boots: [Vec3; 2],
+}
+impl std::fmt::Debug for Actor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Actor").field("at", &self.me.legs.place().0).finish_non_exhaustive()
+    }
+}
+
+/// How high a boot stands that carries `load` of its owner: snow gives way until it is dense enough.
+fn under(s: &Snow, x: f32, z: f32, load: f32) -> f32 {
+    let top = s.f.surf(x, z);
+    if load <= 0.0 {
+        return top;
+    }
+    let left = (s.f.density(x, z) / rho_for_pressure(BOOT * load)).min(1.0);
+    top - s.f.depth(x, z) * (1.0 - left)
+}
+
+impl Actor {
+    pub fn new(build: Build, at: Vec2, yaw: f32, s: &Snow, seed: u32) -> Actor {
+        let me = Thrower::new(build, Vec3::new(at.x, 0.0, at.y), yaw, &|x, z, l| under(s, x, z, l), seed);
+        Actor {
+            me,
+            now: Playing::default(),
+            boots: [Vec3::ZERO; 2],
+        }
+    }
+    /// Move on, and do to the snow what boots and shins do.
+    pub fn step(&mut self, s: &mut Snow, wish: &Wish, dt: f32, out: &mut Vec<Event>) {
+        self.me.step(dt, wish, &|x, z, l| under(s, x, z, l), &mut self.now);
+        for (t, was) in self.now.wading.treads.into_iter().zip(&mut self.boots) {
+            if t.lands {
+                let seed = (s.d.rng.f() * 1e6) as u32;
+                let r = s.stamp_foot(t.at.x, t.at.z, t.yaw, 0.31, 0.115, BOOT, seed);
+                out.push(Event::Step {
+                    sink: r.sink,
+                    crust: r.broke,
+                });
+            } else if t.swings && s.f.surf(t.at.x, t.at.z) > t.at.y + 0.02 && was.distance(t.at) < 0.3 {
+                // the boot drags the lip of the last print with it
+                s.plough((was.x, was.z), (t.at.x + 1e-4, t.at.z), 0.075, t.at.y, 0.45, 0.32, 0.9, dt.max(0.008));
+            }
+            *was = t.at;
+        }
+    }
+    /// Where things are, for whoever aims at them, pushes snow or hits them.
+    pub fn show_in(&self, b: &mut Body, dt: f32) {
+        let (at, yaw, _) = self.me.legs.place();
+        let to = Vec2::new(at.x, at.z);
+        b.vel = (to - b.pos) / dt.max(1e-4);
+        (b.pos, b.yaw) = (to, yaw);
+        let g = &self.now.wading.body;
+        let sk = &self.me.build().sk;
+        let find = |n: &str| sk.find(&[n]).and_then(|j| g.pos.get(j)).copied().unwrap_or(at + Vec3::Y);
+        b.joints = ["Hips", "Chest", "Head", "RightShin", "LeftShin", "RightFoot", "LeftFoot"].map(find);
+        b.hands = ["RightHand", "LeftHand"].map(find);
+    }
+    /// Snow comes off the ground between both hands: what of it they keep, kg.
+    pub fn take_up(&self, s: &mut Snow, p: Vec3) -> f32 {
+        let y = s.f.surf(p.x, p.z);
+        let kg = s.f.carve(p.x, y + 0.015, p.z, 0.10, 0.10, 0.09, 0.0, 0.8);
+        let keeps = kg.min(0.16);
+        if kg > keeps {
+            let fwd = Quat::from_rotation_y(self.me.legs.place().1) * Vec3::Z;
+            s.burst(v3(p.x, y + 0.05, p.z), c3(Vec3::Y * 0.9 - fwd * 0.3), kg - keeps, 0.07, 0.7, 190.0, c3(Vec3::Y));
+        }
+        keeps
+    }
+}

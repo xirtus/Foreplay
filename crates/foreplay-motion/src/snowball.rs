@@ -180,6 +180,12 @@ struct Ride {
 
 /// Where a palm takes hold and where it lets go.
 const HOLD: [f32; 2] = [0.30, 1.20];
+impl std::fmt::Debug for Thrower {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?} for {:.2} s, next {:?}", self.act, self.t, self.next)
+    }
+}
+
 /// Seconds from the belly to where it goes.
 const PLACES: f32 = 1.35;
 /// Seconds from there back down.
@@ -310,6 +316,11 @@ impl Thrower {
         (self.act == Act::Push).then(|| at + Quat::from_rotation_y(yaw) * Vec3::Z * far)
     }
 
+    /// The ball falls out of their hand.
+    pub fn drop_ball(&mut self) -> Option<Held> {
+        self.ball.take()
+    }
+
     /// Where to throw, as long as the ball has not left the hand: whoever is aimed at moves.
     pub fn aim(&mut self, at: Vec3) {
         match (&mut self.act, &mut self.next) {
@@ -401,7 +412,7 @@ impl Thrower {
         self.waits += dt;
         let ready = matches!(self.act, Act::Free | Act::Hide);
         // Nobody waits for the feet when a ball comes.
-        let stands = self.legs.stands() && self.waits > 0.12;
+        let stands = self.waits > 0.12 && (self.legs.ready() || self.legs.stands() && self.waits > 2.5);
         match order {
             Order::Duck if ready && (self.legs.lands() || self.waits > 0.35) => self.begin(Act::Duck),
             Order::Hide if ready && stands => self.begin(Act::Hide),

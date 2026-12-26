@@ -2959,6 +2959,7 @@ dependencies = [
  "cpal",
  "foreplay-gameplay",
  "foreplay-lattice",
+ "foreplay-motion",
  "glam 0.33.12",
  "image",
  "libm",

@@ -16,6 +16,7 @@ pub mod cat;
 pub mod env;
 pub mod fight;
 pub mod foley;
+pub mod folk;
 pub mod glove;
 pub mod ground;
 pub mod human;
@@ -141,6 +142,7 @@ struct Shown {
     /// the snowcat: body, blade, track cleats
     cat: [MeshId; 4],
     rival_ball: MeshId,
+    folk: Vec<Vec<MeshId>>,
     bricks: HashMap<usize, MeshId>,
     flying: HashMap<u32, MeshId>,
     spare: Vec<MeshId>,
@@ -169,6 +171,8 @@ pub struct Play {
     pub cat: Cat,
     /// the snowball fight and its rivals
     pub fight: Fight,
+    /// who plays the rivals, if not the drawn figures
+    cast: Guests,
     /// laying igloo blocks
     pub icing: bool,
     igloo_gen: u32,
@@ -200,7 +204,28 @@ pub struct Play {
     /// the built snow was thrown away: drop its meshes at the next frame
     wipe: bool,
 }
+/// Who plays the rivals, and when each was drawn last.
+#[derive(Default)]
+struct Guests {
+    who: Option<Box<dyn folk::Cast>>,
+    drawn: [f32; 3],
+}
+impl std::fmt::Debug for Guests {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Guests({})", self.who.is_some())
+    }
+}
 impl Play {
+    /// These people play the rivals from now on, moved by [`foreplay_motion::snowball`].
+    pub fn invite(&mut self, cast: Box<dyn folk::Cast>) {
+        for (k, f) in self.fight.rivals.iter_mut().enumerate() {
+            f.build = cast.build(k).map(|(build, name)| {
+                f.name = name;
+                build
+            });
+        }
+        self.cast.who = Some(cast);
+    }
     /// The clearing at `temp` degrees, with six low walls to hide behind.
     pub fn new(q: Detail, temp: f32) -> Play {
         let mut snow = Snow::new(q);
@@ -214,6 +239,7 @@ impl Play {
             igloo: None,
             cat: Cat::new(),
             fight: Fight::new(),
+            cast: Guests::default(),
             icing: false,
             igloo_gen: 0,
             env,
@@ -966,6 +992,7 @@ impl Play {
                 r.mesh(&self.cat.cabin),
             ],
             rival_ball: r.mesh(&self.fight.ball),
+            folk: vec![],
             bricks: HashMap::new(),
             flying: HashMap::new(),
             spare: vec![],
@@ -1215,7 +1242,37 @@ impl Play {
         }
         // the rivals and the balls in their hands
         if self.fight.on {
-            for fr in &self.fight.rivals {
+            for (k, fr) in self.fight.rivals.iter().enumerate() {
+                if let (Some(a), Some(cast)) = (&fr.actor, &mut self.cast.who) {
+                    let dt = self.time - self.cast.drawn[k];
+                    self.cast.drawn[k] = self.time;
+                    sh.folk.resize_with(sh.folk.len().max(k + 1), Vec::new);
+                    for (n, one) in cast.draw(k, &a.now, dt).iter().enumerate() {
+                        if sh.folk[k].len() == n {
+                            sh.folk[k].push(r.mesh(&Mesh::default()));
+                        }
+                        let v: Vec<f32> = one.points.iter().zip(&one.made).flat_map(|([p, n, _], m)| [p.x, p.y, p.z, n.x, n.y, n.z, f32::from(*m), 0.0]).collect();
+                        let colours: Vec<[f32; 3]> = one.points.iter().map(|p| p[2].to_array()).collect();
+                        r.folk(sh.folk[k][n], &v, &one.tris, &colours);
+                        f.draws.push(Draw {
+                            mesh: sh.folk[k][n],
+                            paint: Paint::Folk,
+                            mat: Mat::stuff(0.0, Vec3::ONE, Vec3::ONE),
+                            cast: true,
+                            show: true,
+                        });
+                    }
+                    if let Some(b) = a.now.ball {
+                        f.draws.push(Draw {
+                            mesh: sh.rival_ball,
+                            paint: Paint::Snow,
+                            mat: Mat::snow(0.15 + 0.2 * b.pressed, 0.16, 1.0, 0.0).at(b.at, b.turn, b.radius / 0.05),
+                            cast: true,
+                            show: true,
+                        });
+                    }
+                    continue;
+                }
                 let mut mat = Mat::stuff(-2.0, fr.coat, fr.knit);
                 mat.cake.w = 0.5;
                 mat.tint.z = f.bones.len() as f32;

@@ -119,6 +119,9 @@ pub struct Wader {
     velocity: Vec3,
     /// How fast they turn to the left.
     spin: f32,
+    /// What is left of a turn, and how they faced when their feet were last free to turn with them.
+    left: f32,
+    fixed: f32,
     /// The speed they are after.
     after: Vec3,
     feet: [Foot; 2],
@@ -176,6 +179,8 @@ impl Wader {
             yaw,
             velocity: Vec3::ZERO,
             spin: 0.0,
+            left: 0.0,
+            fixed: yaw,
             after: Vec3::ZERO,
             feet,
             last: 0,
@@ -209,7 +214,21 @@ impl Wader {
     /// Both feet are down and stay there.
     #[must_use]
     pub fn stands(&self) -> bool {
-        self.going < 0.15 && self.lands()
+        self.going < 0.15 && self.lands() && self.left.abs() < 0.20
+    }
+
+    /// And they are where this stance wants them.
+    pub(crate) fn ready(&self) -> bool {
+        self.stands() && self.astray(Quat::from_rotation_y(self.yaw)).into_iter().all(|off| off < 0.15)
+    }
+
+    /// How far each foot is from where it belongs, in body sizes.
+    fn astray(&self, heading: Quat) -> [f32; 2] {
+        [0, 1].map(|f| {
+            let home = self.home(f, self.at, heading);
+            let s = self.toes(f);
+            (home - self.feet[f].at).with_y(0.0).length() / self.one.build.size + 0.25 * wrap_pi(self.feet[f].yaw - self.yaw - s).abs()
+        })
     }
 
     /// No foot is on its way.
@@ -240,7 +259,14 @@ impl Wader {
         let k = (self.deep / 0.40).clamp(0.0, 1.0);
         let asked = wish.velocity.with_y(0.0);
         let face = wish.face.unwrap_or(if asked.length() > 0.05 { asked.x.atan2(asked.z) } else { self.yaw });
-        let turn = wrap_pi(face - self.yaw);
+        let mut turn = wrap_pi(face - self.yaw);
+        self.left = turn;
+        if self.planted {
+            // Feet that stay where they are only let the hips turn so far.
+            turn = wrap_pi(self.fixed - self.yaw) + wrap_pi(face - self.fixed).clamp(-0.12, 0.12);
+        } else {
+            self.fixed = self.yaw;
+        }
         let quick = if self.going > 0.2 { mix(1.5, 0.85, k).min(1.3 / self.velocity.length().max(0.1)) } else { 1.8 };
         let spin = (turn * 4.0).clamp(-quick, quick);
         self.spin += (spin - self.spin) * near(9.0);
@@ -330,11 +356,7 @@ impl Wader {
             return;
         }
         let size = self.one.build.size;
-        let off = [0, 1].map(|f| {
-            let home = self.home(f, self.at, heading);
-            let s = self.toes(f);
-            (home - self.feet[f].at).with_y(0.0).length() / size + 0.25 * wrap_pi(self.feet[f].yaw - self.yaw - s).abs()
-        });
+        let off = self.astray(heading);
         let next = if self.since < 2.0 * double + 0.1 { 1 - self.last } else if off[0] > off[1] + 0.02 { 0 } else if off[1] > off[0] + 0.02 { 1 } else { 1 - self.last };
         // A leg that is stretched behind already does not wait for the whole weight to leave it.
         let waits = double * (1.0 - 0.75 * smooth((self.feet[next].heel - 0.52) / 0.15));
@@ -584,10 +606,11 @@ impl Wader {
         })
     }
 
-    /// Under both feet: the middle, at the height of the lower sole.
+    /// Under both feet: the middle, near the height of the lower sole. On a bank the leg uphill is
+    /// the one that has to fold, so it gets a little more room.
     pub(crate) fn between(&self) -> Vec3 {
         let [a, b] = self.feet.map(|f| f.at);
-        a.midpoint(b).with_y(a.y.min(b.y))
+        a.midpoint(b).with_y(a.y.min(b.y) + 0.35 * (a.y - b.y).abs())
     }
 
     /// Arms are told roughly; the shoulders make it easy.
