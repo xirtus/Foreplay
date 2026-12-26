@@ -552,7 +552,9 @@ impl Run {
             for _ in 0..(fly / own).ceil() as usize {
                 let r: [f32; 7] = std::array::from_fn(|_| self.roll());
                 let size = if r[0] < 0.4 { 0.0006 * 4.0f32.powf(r[0] / 0.4) } else { 0.0025 * 9.0f32.powf((r[0] - 0.4) / 0.6) };
-                let at = t.at + Quat::from_rotation_y(t.yaw) * Vec3::new((r[1] - 0.5) * 0.16, 0.03 + 0.14 * r[2], (r[3] - 0.4) * 0.34);
+                // Thickest at the boot, less and less away from it.
+                let (off, round) = ((-2.0 * (1.0 - 0.98 * r[1]).ln()).sqrt(), r[3] * std::f32::consts::TAU);
+                let at = t.at + Quat::from_rotation_y(t.yaw) * Vec3::new(0.045 * off * round.sin(), 0.02 + 0.05 * -(1.0 - 0.95 * r[2]).ln(), 0.03 + 0.09 * off * round.cos());
                 let at = at.with_y(at.y.max(self.cover.top(&self.land, at.x, at.z) + 0.01));
                 let velocity = v * (0.35 + 0.5 * r[4]) + Vec3::new(r[5] - 0.5, 0.5 * r[2], r[6] - 0.5) * if t.lands { 2.0 } else { 0.7 };
                 self.spray.clumps.push(Clump { at, velocity, size, mass: fly / (fly / own).ceil() });
@@ -606,7 +608,7 @@ fn main() {
     let mut made = 0;
     for i in 0..=(last / DT).round() as usize {
         run.step();
-        if (i as f32) * DT < t - SETTLE {
+        if (i as f32) * DT < num("FROM", t - SETTLE) {
             continue;
         }
         for (one, (_, now)) in people.iter_mut().zip(&run.folk) {
