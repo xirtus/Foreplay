@@ -811,7 +811,7 @@ impl Plan {
             // Broadest where it grows out of the head, and round at the tip.
             // Those of the big ones stand out to the sides.
             "lynx" | "bobcat" | "house cat" => (0.18, None),
-            _ if cat => (0.75, None),
+            _ if cat => (1.10, None),
             _ => (0.55, None),
         };
         let open = lie(vec3(side * out, 0.0, 1.0), up);
@@ -922,13 +922,28 @@ impl Plan {
                     (1.0 - ((t - 0.5) / 0.5).max(0.0).powi(2)).max(0.0).sqrt()
                 };
                 let half = self.ear[0] * tall * round * (foot + (1.0 - foot) * smooth(0.0, 0.5, t));
-                let deep = self.ear[1] * half * (1.0 - v * v) * (1.0 - 0.75 * t * t);
-                // The outer edge turns in where it meets the head.
-                let turned = 0.62 * half * smooth(0.35, 1.0, v * side) * smooth(0.34, 0.0, t).powf(1.4);
+                // A big cat's is a deep cup, on a cushion of muscle and fur that
+                // its back grows out of. The skin of the head goes over into it.
+                let big = !matches!(self.name, "bobcat" | "lynx" | "house cat");
+                let foot = if big { smooth(0.42, 0.0, t) } else { 0.0 };
+                let cup = if big { 1.45 } else { 1.0 };
+                let deep = cup * self.ear[1] * half * (1.0 - v * v) * (1.0 - 0.75 * t * t);
+                let thick = thick * (1.0 + 1.2 * foot) + if thick > 0.0 { 0.17 * tall * foot * smooth(0.0, 0.16, t) * (1.0 - v.powi(4)) } else { 0.0 };
+                // Below, its inner edge comes round to the front as well.
+                let inside = if big { 0.34 * half * smooth(0.45, 1.0, -v * side) * smooth(0.40, 0.0, t) } else { 0.0 };
+                // The outer edge comes in to a notch at the bottom.
+                let narrow = if big { 1.0 - 0.88 * smooth(0.0, 0.8, v * side) * smooth(0.66, 0.02, t) } else { 1.0 };
+                // The inner one slants down into the hair of the crown.
+                let narrow = if big { narrow + 0.42 * smooth(0.0, 0.9, -v * side) * smooth(0.90, 0.35, t) } else { narrow };
+                // It turns in where it meets the head.
+                let turned = if big { 0.12 } else { 0.62 } * half * smooth(0.35, 1.0, v * side) * smooth(0.34, 0.0, t).powf(1.4);
+                // The foot of a big one runs into the side of the head.
+                let sunk = if big { side * 0.26 * tall * smooth(0.42, 0.0, t) } else { 0.0 };
                 return b.head
                     + up * tall * t
-                    + across * (v * half - side * turned)
-                    + open * (turned - deep - thick);
+                    - Vec3::X * sunk
+                    + across * (v * half * narrow - side * (turned - 0.5 * inside))
+                    + open * (turned + inside - deep - thick);
             }
             if shell {
                 // A round shell on a narrow foot. Its rim is rolled in at the

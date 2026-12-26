@@ -360,7 +360,9 @@ impl Downhill {
             // Each on its own piece of the slope.
             let own = (snow(at.x, at.z) - level) - (at.y - foot.y);
             // In deep snow both stand on what they have packed, and the wall of the trench is no slope.
-            let own = own.clamp(-0.12, 0.12) * (1.0 - 0.7 * ride.close) * size * (1.0 - self.air) * (1.3 - ride.sunk / 0.15).clamp(0.0, 1.0);
+            let own = own.clamp(-0.12, 0.12) * (1.0 - 0.7 * ride.close) * size;
+            // On a crest or in a hollow the snow under the boot is not where the whole ski is on average.
+            let own = (own + (level - foot.y).clamp(-0.05, 0.05)) * (1.0 - self.air) * (1.3 - ride.sunk / 0.15).clamp(0.0, 1.0);
             // A foot follows as fast as a leg can.
             self.own[k] += ((own - self.own[k]) * near(35.0)).clamp(-2.5 * dt, 2.5 * dt);
             let at = at + Vec3::Y * self.own[k];

@@ -189,7 +189,7 @@ pub use coat::Skin;
 pub use creature::{Act, Creature};
 pub use flesh::{Body, Vertex};
 pub use foreplay_eyes::AnimalEye;
-pub use gait::{Effort, Head, Intent, Part, Pose, Pull, Trunk, Walker};
+pub use gait::{Effort, Glance, Head, Intent, Part, Pose, Pull, Trunk, Walker};
 pub use hide::Hide;
 pub use horse_coat::Paint;
 pub use lids::Eyeball;

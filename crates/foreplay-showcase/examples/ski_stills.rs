@@ -395,7 +395,7 @@ impl Run {
             r.skier.velocity = rider.skier.velocity;
             (r, Lane::Bumps(home, 7.5 + 0.25 * side))
         }).collect();
-        Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, stage: None, seen: Vec3::ZERO, crew: others, yaw: 0.0, pilot: None, trees: if let "groomed" | "carve" | "rollers" | "moguls" | "drop" | "pipe" | "jump" | "fall" | "tumble" | "cross" | "friends" = scene { beside(&slope) } else { vec![] }, slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
+        Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, stage: None, seen: Vec3::ZERO, crew: others, yaw: 0.0, pilot: None, trees: if let "groomed" | "carve" | "rollers" | "moguls" | "drop" | "pipe" | "jump" | "fall" | "tumble" | "cross" | "friends" | "powder" = scene { beside(&slope) } else { vec![] }, slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), scene: scene.into() }
     }
 
     /// Whoever skis there, the first one first.
@@ -431,6 +431,7 @@ impl Run {
             };
             r.step(DT, &wish, &self.slope, &mut self.cover);
             self.spray.throw(&r.skier, num("PUFF", 0.0003));
+            self.spray.wade(&r.cuts, 0.0006);
             let (cover, slope) = (&self.cover, &self.slope);
             self.spray.splash(&r.skier, 0.0015, |x, z| cover.top(slope, x, z));
         }
@@ -481,11 +482,13 @@ impl Run {
             self.spray.plough(DT, &tumble.hits, self.rider.skier.snow, 0.0008);
         }
         self.spray.throw(&self.rider.skier, num("PUFF", 0.0003));
+        self.spray.wade(&self.rider.cuts, 0.0006);
         if self.rider.skier.buried > 0.0 {
             self.cover.settle(&self.slope);
         }
         let (cover, slope) = (&self.cover, &self.slope);
         self.spray.splash(&self.rider.skier, 0.0015, |x, z| cover.top(slope, x, z));
+        self.spray.limbs = std::iter::once(&self.rider).chain(self.crew.iter().map(|c| &c.0)).flat_map(Rider::limbs).collect();
         let down = self.spray.step(DT, |x, z| cover.top(slope, x, z));
         for c in down {
             let spot = Plank { x: c.at.x, z: c.at.z, along: (0.0, 1.0), half: c.size.max(0.05), wide: c.size.max(0.05) };
@@ -766,8 +769,9 @@ fn main() {
                 at.extend([at[10] + now.skis[0].turn * Vec3::Z * 0.2, at[11] + now.skis[1].turn * Vec3::Z * 0.2]);
                 writeln!(f, "{}", at.iter().map(|p| format!("{:.4},{:.4},{:.4}", p.x, p.y, p.z)).collect::<Vec<_>>().join(",")).unwrap();
             }
-            // `POKES=1`: how far each ski is clear of the rock and snow as they are drawn, from tail to tip.
-            if std::env::var("POKES").is_ok() && run.rider.skier.air > 0.1 && i % 3 == 0 {
+            // `POKES=1`: how far each ski is clear of the rock and snow as they are drawn, from tail to tip; 2 on the
+            // snow too, which is slow.
+            if std::env::var("POKES").is_ok() && (run.rider.skier.air > 0.1 || std::env::var("POKES").is_ok_and(|p| p == "2")) && i % 3 == 0 {
                 pokes(&run, now);
             }
             if i % 10 == 0 {
@@ -946,6 +950,21 @@ fn plan(run: &mut Run, scout: &mut Run, t: f32, frames: usize, gap: f32, [from, 
                 }
             }
         }
+    }
+    // `ALONG=metres ahead,to the left,above the hips,degrees high`: it goes down with them, as on a stick held out.
+    if let Ok(f) = std::env::var("ALONG") {
+        let f: Vec<f32> = f.split(',').map(|x| x.parse().expect("ALONG=1.9,0.3,0.1,55")).collect();
+        let calm = even(&first, 0.30);
+        let (n, back) = (calm.len() - 1, (0.35 / gap) as usize);
+        let ways: Vec<Vec3> = (0..=n).map(|k| (calm[(k + back).min(n)] - calm[k.saturating_sub(back)]).with_y(0.0).normalize_or(Vec3::Z)).collect();
+        let ways = even(&ways, 0.35);
+        run.seen = ways[n / 2];
+        return (MORE..MORE + frames).map(|k| {
+            let way = ways[k].normalize();
+            let mut eye = calm[k] + way * f[0] + Vec3::Y.cross(way) * f[1] + Vec3::Y * f[2];
+            eye.y = eye.y.max(scout.cover.top(&scout.slope, eye.x, eye.z) + 0.35);
+            Camera { eye, target: calm[k].lerp(aim[k], 0.5) + Vec3::Y * 0.12, fov: f[3].to_radians(), lens: 0.002 }
+        }).collect();
     }
     let eye = best.1;
     run.seen = eye - middle;
@@ -1823,12 +1842,17 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool) {
     let [_, _, shell, helmet] = kit.look.wear.map(Vec3::from);
     for (at, turn, knee) in feet {
         let first = s.scene_len();
-        // They bend with the ground: in a dip it pushes tip and tail up.
+        // They bend with the ground: in a dip it pushes tip and tail up, and nowhere does it lie over them.
         let deep = (0.10 * rider.skier.sunk).min(0.05);
-        let bow = [-0.46f32, 0.46].map(|u| {
-            let end = at + turn * Vec3::Z * (u * kit.ski.length);
-            let up = run.cover.top(&run.slope, end.x, end.z) - end.y;
-            if rider.skier.air > 0.0 || deep > 0.004 { deep } else { (1.2 * up).clamp(0.0, 0.16) }
+        let bow = [-1.0f32, 1.0].map(|way| {
+            if rider.skier.air > 0.0 || deep > 0.004 {
+                return deep;
+            }
+            let needs = |share: f32| {
+                let p = at + turn * Vec3::Z * (way * 0.5 * share * kit.ski.length);
+                (run.cover.top(&run.slope, p.x, p.z) - p.y) / (share * share)
+            };
+            [0.45, 0.65, 0.92].map(needs).into_iter().fold(0.0, f32::max).min(0.16)
         });
         skis::ski(s, &kit.ski, bow);
         skis::boot(s, size, knee, shell, kit.look.paint[1].into());

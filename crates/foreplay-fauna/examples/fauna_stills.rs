@@ -7,7 +7,7 @@ use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::optics::{EyeLight, OpenStudio, Surroundings};
 use foreplay_eyes::{Eye, EyeRecipe};
 use foreplay_fauna::{
-    Act, AnimalEye, Body, Creature, Effort, Head, Intent, Part, Plan, Pose, Vertex, Walker, bone,
+    Act, AnimalEye, Body, Creature, Effort, Glance, Head, Intent, Part, Plan, Pose, Vertex, Walker, bone,
 };
 
 const SS: usize = 2;
@@ -528,7 +528,7 @@ fn creature(it: &Creature, get: &dyn Fn(usize, &str) -> String) {
     let who = body.eyes.first().map_or(AnimalEye::Mouse, |e| e.who);
     let recipe = EyeRecipe::animal(who, it.seed as u32);
     let eye = Eye::new(recipe.anatomy, &recipe.iris, &recipe.sclera);
-    let (w, h) = if frames > 1 { (430, 400) } else { (1200, 900) };
+    let (w, h) = if frames > 1 && matches!(view.as_str(), "eye" | "face" | "head") { (600, 450) } else if frames > 1 { (430, 400) } else { (1200, 900) };
     let columns = frames.min(4);
     let rows = frames.div_ceil(columns);
     let mut sheet = image::RgbImage::new((w * columns) as u32, (h * rows) as u32);
@@ -950,7 +950,7 @@ fn main() {
     }
     // `gape`: a cat with its jaws wide open.
     let gapes = what == "gape";
-    let plan = if gapes || matches!(what.as_str(), "curl" | "wash" | "stretch" | "howl") || std::env::var_os("JAWS").is_some() { plan.with_jaws().with_lids() } else { plan };
+    let plan = if gapes || matches!(what.as_str(), "curl" | "wash" | "stretch" | "howl") || ["JAWS", "EYES"].iter().any(|k| std::env::var_os(k).is_some()) { plan.with_jaws().with_lids() } else { plan };
     let plan = if std::env::var_os("STIFF").is_some() { plan } else { plan.with_toes() };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
     // Nose and lids are lost there as well, where a head is seen from close by.
@@ -990,7 +990,7 @@ fn main() {
         }
         all.body
     });
-    let recipe = EyeRecipe::animal(plan.sight, plan.seed as u32);
+    let recipe = EyeRecipe::animal(body.eyes.first().map_or(plan.sight, |e| e.who), plan.seed as u32);
     let eye = Eye::new(recipe.anatomy, &recipe.iris, &recipe.sclera);
     let hill = view == "hill";
     let ground = move |p: Vec2| {
@@ -1122,11 +1122,23 @@ fn main() {
         }
         println!("in {takes:.2} s");
     }
-    let (w, h) = if frames > 1 { (430, 400) } else { (1200, 900) };
+    let (w, h) = if frames > 1 && matches!(view.as_str(), "eye" | "face" | "head") { (600, 450) } else if frames > 1 { (430, 400) } else { (1200, 900) };
     let columns = frames.min(4);
     let rows = frames.div_ceil(columns);
     let mut sheet = image::RgbImage::new((w * columns) as u32, (h * rows) as u32);
+    // `EYES="0 1 0.2 0.1 0 0;..."`: in each picture left and right that far shut, looking that
+    // far to its left and up, brow and fright that far.
+    let eyes: Vec<Glance> = std::env::var("EYES").map_or(Vec::new(), |all| {
+        let glance = |one: &str| {
+            let e: Vec<f32> = one.split(' ').map(|n| n.parse().expect("EYES are six numbers each")).collect();
+            Glance { shut: [e[0], e[1]], looks: vec2(e[2], e[3]), brow: e[4], wide: e[5] }
+        };
+        all.split(';').map(glance).collect()
+    });
     for f in 0..frames {
+        if !eyes.is_empty() {
+            walker.holds_eyes(Some(eyes[f % eyes.len()]));
+        }
         // With all of its tail in the picture, if it has one worth the name.
         let nose = plan.bones[5].tail.z;
         let end = plan.bones.iter().map(|b| b.tail.z).fold(f32::MAX, f32::min);
@@ -1172,9 +1184,12 @@ fn main() {
                 Camera::new(at + from * 4.0 * long, at, 2.9)
             }
             "eye" => {
-                let (at, turn) = body.eyes[0].posed(&body.rest, &walker.pose());
-                let from = turn * vec3(0.0, 0.10, 1.0) + vec3(0.0, 0.0, 0.25);
-                Camera::new(at + from * 0.45 * k, at, 3.4)
+                // (Not from where the ball looks: that moves in its socket.)
+                let (turn, start) = walker.pose().joints[5];
+                let ball = &body.eyes[0];
+                let at = start + turn * (ball.at - plan.bones[5].head);
+                let out = turn * ball.gaze + vec3(0.0, 0.05, 0.25);
+                Camera::new(at + out * 26.0 * ball.radius, at, 5.0)
             }
             "top" => Camera::new(c + turned * vec3(1.2, 4.0, 0.2) * k, c, 2.0),
             // The near forepaw or hind paw, from outside and a little ahead.

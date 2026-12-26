@@ -3,7 +3,7 @@
 
   scripts/roll.py                 list every one, with how many versions are used
   scripts/roll.py --check         fail when one is used in two versions at once
-  scripts/roll.py --to matsynth   move every use of it to its newest version
+  scripts/roll.py --to mapsynth   move every use of it to its newest version
 
 One repository, one version: two versions of the same one in a game are built
 twice, and a person's skin then doesn't get what the island's rock already has.
