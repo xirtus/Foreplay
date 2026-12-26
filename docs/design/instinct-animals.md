@@ -363,13 +363,21 @@ measured and what is guessed, stands at the head of `gait/eyes.rs`.
 - The lids meet all along the slit at once: each part of a lid goes as far as the two are
   apart there. One bone would drag the skin through the ball on so long a turn, so the
   upper lid has a second that goes half as far.
-- Not yet: elephants, hippos, crocodiles and alligators, whose heads are grown another way.
+- The lids of elephants and hippos lie in the shape of the head itself and are far longer
+  than the ball is wide. `slits.rs` measures them there; they slide over the ball more than
+  they roll, and the flesh in the corners sinks in with it. That they blink like horses is a
+  guess: we found nobody who counted.
+- Apes and monkeys have no `Walker` yet. `primate::game::Rig::poses(&stance, &glance)` sets
+  their eyes, lids and brows, and a `Blinker::ape(name, seed)` stepped with the world gives
+  that glance: each kind blinks as often and as long as Tada and others counted in 2013
+  (10.1371/journal.pone.0066018), and looks elsewhere with as many of its blinks.
+- Not yet: crocodiles and alligators, which shut the eye from below.
 
 Seen close, an eye wants a fine skin (a cell of 4 mm or less on a puma); a coarser one opens
 gaps above the shut lid.
 
 Look: `EYES="0 0 0 0 0 0;1.08 1.08 0 0 0 0;0 0 0.2 0.1 0 0;0 0 0 0 1 0" fauna_stills OUT.png
-labrador stand 4 eye 0 skin 0.0045` (left and right shut, looking left and up, brow, fright).
+labrador stand 4 eye 0 skin 0.0045` (left and right shut, looking left and up, brow, fright). For an ape: `game chimpanzee eye 0 20000 0.6`.
 
 ## Stretching
 

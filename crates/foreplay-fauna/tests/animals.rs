@@ -1,5 +1,5 @@
 use bevy_math::{Quat, Vec2, Vec3, vec3};
-use foreplay_fauna::{Glance, Body, Breed, Effort, Head, Intent, Part, Plan, Pose, Walker, bone};
+use foreplay_fauna::{Body, Breed, Effort, Glance, Head, Intent, Part, Plan, Pose, Walker, bone};
 use std::collections::HashMap;
 
 /// Every kind there is.
@@ -1401,11 +1401,51 @@ fn dogs_shut_their_eyes_to_sleep() {
     assert!(croc.with_lids().bones.len() == croc.bones.len(), "its head is grown another way");
 }
 
+/// How many spots on the front of its left ball can be seen along its gaze, of some 300.
+/// What lies `over` the ball by so much of its radius hides it.
+fn spots(body: &Body, (head, over): (usize, f32), now: &[(Vec3, Vec3, Vec3)], pose: &Pose) -> usize {
+    let ball = &body.eyes[0];
+    let (turn, start) = pose.joints[head];
+    let at = start + turn * (ball.at - body.rest[head]);
+    let gaze = turn * ball.gaze;
+    let side = gaze.any_orthonormal_vector();
+    let up = gaze.cross(side);
+    // Every face near by that is not the ball itself.
+    let near: Vec<[Vec3; 3]> = body.indices.chunks_exact(3).enumerate().filter(|(k, _)| !ball.indices.contains(&(3 * k))).map(|(_, t)| [0, 1, 2].map(|i| now[t[i] as usize].0)).filter(|t| t[0].distance(at) < 4.0 * ball.radius).collect();
+    let mut free = 0;
+    for i in 0..21 {
+        for k in 0..21 {
+            let (x, y) = (0.08 * (i as f32 - 10.0), 0.08 * (k as f32 - 10.0));
+            if x.hypot(y) > 0.8 {
+                continue;
+            }
+            let from = at + (side * x + up * y) * ball.radius;
+            let rise = (1.0 - x * x - y * y).sqrt() * ball.radius;
+            let hidden = near.iter().any(|[a, b, c]| {
+                // Where a ray along the gaze goes through the face.
+                let (e, f) = (*b - *a, *c - *a);
+                let p = gaze.cross(f);
+                let det = e.dot(p);
+                if det.abs() < 1e-14 {
+                    return false;
+                }
+                let t = from - *a;
+                let u = t.dot(p) / det;
+                let q = t.cross(e);
+                let v = gaze.dot(q) / det;
+                u >= 0.0 && v >= 0.0 && u + v <= 1.0 && f.dot(q) / det > rise + over * ball.radius
+            });
+            free += usize::from(!hidden);
+        }
+    }
+    free
+}
+
 /// Lids that move leave every kind's skin where it was as long as its eyes are open. Shut,
 /// they meet all along the slit: nothing of the front of the ball looks out between them.
 #[test]
 fn lids_meet_over_every_eye() {
-    let all: Vec<Plan> = vec![Plan::horse(3), Plan::deer(3), Plan::cow(3), Plan::bear(3), Plan::hare(3, 0.0), Plan::wolf(3), Plan::labrador(3), Plan::puma(3).with_jaws()];
+    let all: Vec<Plan> = vec![Plan::horse(3), Plan::deer(3), Plan::cow(3), Plan::bear(3), Plan::hare(3, 0.0), Plan::wolf(3), Plan::labrador(3), Plan::hippo(3), Plan::elephant(3), Plan::puma(3).with_jaws()];
     std::thread::scope(|each| {
         for plan in &all {
             each.spawn(move || {
@@ -1428,43 +1468,7 @@ fn lids_meet_over_every_eye() {
                 it.holds_eyes(Some(Glance { shut: [1.08; 2], ..Glance::default() }));
                 let shut = body.posed(&it.pose());
                 let open = body.posed(&open);
-                let seen = |now: &[(Vec3, Vec3, Vec3)], pose: &foreplay_fauna::Pose| {
-                    let ball = &body.eyes[0];
-                    let (turn, start) = pose.joints[bone::HEAD];
-                    let at = start + turn * (ball.at - body.rest[bone::HEAD]);
-                    let gaze = turn * ball.gaze;
-                    let side = gaze.any_orthonormal_vector();
-                    let up = gaze.cross(side);
-                    // Every face near by that is not the ball itself.
-                    let near: Vec<[Vec3; 3]> = body.indices.chunks_exact(3).enumerate().filter(|(k, _)| !ball.indices.contains(&(3 * k))).map(|(_, t)| [0, 1, 2].map(|i| now[t[i] as usize].0)).filter(|t| t[0].distance(at) < 4.0 * ball.radius).collect();
-                    let mut free = 0;
-                    for i in 0..21 {
-                        for k in 0..21 {
-                            let (x, y) = (0.08 * (i as f32 - 10.0), 0.08 * (k as f32 - 10.0));
-                            if x.hypot(y) > 0.8 {
-                                continue;
-                            }
-                            let from = at + (side * x + up * y) * ball.radius;
-                            let rise = (1.0 - x * x - y * y).sqrt() * ball.radius;
-                            let hidden = near.iter().any(|[a, b, c]| {
-                                // Where a ray along the gaze goes through the face.
-                                let (e, f) = (*b - *a, *c - *a);
-                                let p = gaze.cross(f);
-                                let det = e.dot(p);
-                                if det.abs() < 1e-14 {
-                                    return false;
-                                }
-                                let t = from - *a;
-                                let u = t.dot(p) / det;
-                                let q = t.cross(e);
-                                let v = gaze.dot(q) / det;
-                                u >= 0.0 && v >= 0.0 && u + v <= 1.0 && f.dot(q) / det > rise - 0.1 * ball.radius
-                            });
-                            free += usize::from(!hidden);
-                        }
-                    }
-                    free
-                };
+                let seen = |now: &[(Vec3, Vec3, Vec3)], pose: &Pose| spots(&body, (bone::HEAD, -0.1), now, pose);
                 let mut wide = Walker::new(&lids, Vec3::ZERO, 0.0);
                 wide.holds_eyes(Some(Glance::default()));
                 let (before, after) = (seen(&open, &wide.pose()), seen(&shut, &it.pose()));
@@ -1474,6 +1478,57 @@ fn lids_meet_over_every_eye() {
             });
         }
     });
+}
+
+/// The same for apes and monkeys, and a brow that goes up takes the eye along.
+#[test]
+fn lids_meet_over_the_eyes_of_apes_and_monkeys() {
+    use foreplay_fauna::primate::{ALL, game};
+    std::thread::scope(|each| {
+        for kind in ALL {
+            each.spawn(move || {
+                let rig = game::Rig::new(kind);
+                let body = kind.grow(0.5, 0);
+                let stance = (kind.stands)(&rig.build);
+                let see = |glance: Glance| {
+                    let pose = rig.poses(&stance, &glance);
+                    assert_eq!(pose.joints.len(), body.rest.len(), "{}", kind.name);
+                    let now = body.posed(&pose);
+                    // (Tears fill the slit up to the ball itself.)
+                    (spots(&body, (game::HEAD, 0.03), &now, &pose), now)
+                };
+                let (open, was) = see(Glance::default());
+                let (shut, _) = see(Glance { shut: [1.08; 2], ..Glance::default() });
+                println!("{}: {open} spots of its eye show open, {shut} shut", kind.name);
+                assert!(open > 20 && 6 * shut <= open, "{}: {open} spots of its eye show open, {shut} shut", kind.name);
+                // One eye alone leaves the other where it was.
+                let (_, winks) = see(Glance { shut: [0.0, 1.08], ..Glance::default() });
+                let left = body.rest[body.rest.len() - 10];
+                let near = |i: &usize| body.vertices[*i].pos.distance(left) < 1.3 * body.eyes[0].radius;
+                let most = (0..was.len()).filter(near).map(|i| was[i].0.distance(winks[i].0)).fold(0.0, f32::max);
+                assert!(most < 1e-5, "{}: the open eye moves {most} m", kind.name);
+            });
+        }
+    });
+}
+
+/// Apes and monkeys blink as often as was counted in zoos.
+#[test]
+fn apes_blink_as_often_as_counted() {
+    for (name, often) in [("gorilla", 29.4), ("chimpanzee", 19.4), ("orangutan", 6.8), ("gibbon", 8.5), ("mandrill", 11.1), ("macaque", 15.1), ("capuchin", 8.5)] {
+        let mut it = foreplay_fauna::Blinker::ape(name, 5).expect("a kind we have");
+        let (mut blinks, mut last) = (0, 0.0);
+        for _ in 0..60 * 60 * 50 {
+            it.step(0.02, 0.0, false);
+            let now = it.glance().shut[0];
+            blinks += usize::from(last == 0.0 && now > 0.0);
+            last = now;
+        }
+        println!("{name}: {:.1} a minute", blinks as f32 / 60.0);
+        assert!((blinks as f32 / 60.0 / often - 1.0).abs() < 0.15, "{name} blinks {blinks} times in an hour");
+        (0..100).for_each(|_| it.step(0.02, 0.0, true));
+        assert!(it.glance().shut[0] >= 1.0, "it shuts its eyes to sleep");
+    }
 }
 
 /// Horses blink some 19 times a minute, a quarter of that with one eye; dogs lift their

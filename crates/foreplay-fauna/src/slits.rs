@@ -6,6 +6,7 @@ use crate::Plan;
 use crate::coat::smooth;
 use crate::croc::Croc;
 use crate::jaws::{ALONG, Apart};
+use crate::sight::Beside;
 use bevy_math::{Quat, Vec3, vec2, vec3};
 
 /// To here from the middle of the ball, in its radii, the corners of the slit may lie.
@@ -101,7 +102,7 @@ impl Own {
     /// How much such a place belongs to the flesh between the lids, which sinks in with the
     /// ball.
     pub(crate) fn within(self, x: f32, y: f32) -> f32 {
-        smooth(-0.06, -0.28, self.slit(self.at(x, y)) / self.ball())
+        within(self.slit(self.at(x, y)) / self.ball())
     }
 
     /// How far the skin of the standing animal is, inside less than 0.
@@ -117,32 +118,41 @@ impl Own {
     pub(crate) fn apart(self, plan: &Plan) -> Apart {
         let [nose, up, out] = self.axes(1.0);
         let (eye, ball) = (plan.eyes[0] / plan.skin.size, plan.eye_radius / plan.skin.size);
-        // How far the edge of a lid lies out before the middle of the ball.
-        let deep = |x: f32, y: f32| {
-            let at = |z: f32| eye + (nose * x + up * y + out * z) * ball;
-            (0..=80).map(|k| 2.0 - k as f32 / 40.0).find(|&z| self.far(at(z)) < 0.0).unwrap_or(0.0).max(DEEP)
-        };
-        let mut apart = [[f32::NAN; 2]; ALONG];
-        for (i, at) in apart.iter_mut().enumerate() {
-            let x = (2.0 * i as f32 / (ALONG - 1) as f32 - 1.0) * REACHES;
-            let open = (-90..=90).map(|k| k as f32 / 60.0).filter(|&y| self.beside(x, y) < 0.0);
-            let [low, high] = open.fold([f32::MAX, f32::MIN], |[a, b], y| [a.min(y), b.max(y)]);
-            if low < high {
-                *at = [(low, low - EDGE), (high, high + EDGE)].map(|(y, over)| f32::atan2(y, deep(x, over)));
-            }
-        }
-        // Beyond the corners they lie on each other.
-        let is = |i: &usize| !apart[*i][0].is_nan();
-        let ends = [(0..ALONG).find(is), (0..ALONG).rev().find(is)].map(Option::unwrap_or_default);
-        let shut = ends.map(|i| 0.5 * (apart[i][0] + apart[i][1]));
-        // The skin beside the corners goes along with them, less and less.
-        let last = ends.map(|i| 0.5 * (apart[i][1] - apart[i][0]));
-        for (i, at) in apart.iter_mut().enumerate() {
-            for (k, by) in [ends[0].saturating_sub(i), i.saturating_sub(ends[1])].into_iter().enumerate().filter(|(_, by)| *by > 0) {
-                let half = last[k] * (1.0 - by as f32 / BESIDE).max(0.0);
-                *at = [shut[k] - half, shut[k] + half];
-            }
-        }
-        apart
+        apart(&|x, y| self.beside(x, y), &|d| self.far(eye + (nose * d.x + up * d.y + out * d.z) * ball))
     }
+}
+
+/// How much of a place so far beside the slit is flesh between the lids.
+pub(crate) fn within(beside: f32) -> f32 {
+    smooth(-0.06, -0.28, beside)
+}
+
+/// How far apart the lids of a head are that lie in its own shape, from the outer corner to
+/// the inner one: `beside` as in [`Beside`], and `far` how far the skin is from a place, inside
+/// less than 0. Both count from the middle of the ball in its radii.
+pub(crate) fn apart(beside: Beside, far: &dyn Fn(Vec3) -> f32) -> Apart {
+    // How far the edge of a lid lies out before the middle of the ball.
+    let deep = |x: f32, y: f32| (0..=80).map(|k| 2.0 - k as f32 / 40.0).find(|&z| far(vec3(x, y, z)) < 0.0).unwrap_or(0.0).max(DEEP);
+    let mut apart = [[f32::NAN; 2]; ALONG];
+    for (i, at) in apart.iter_mut().enumerate() {
+        let x = (2.0 * i as f32 / (ALONG - 1) as f32 - 1.0) * REACHES;
+        let open = (-90..=90).map(|k| k as f32 / 60.0).filter(|&y| beside(x, y) < 0.0);
+        let [low, high] = open.fold([f32::MAX, f32::MIN], |[a, b], y| [a.min(y), b.max(y)]);
+        if low < high {
+            *at = [(low, low - EDGE), (high, high + EDGE)].map(|(y, over)| f32::atan2(y, deep(x, over)));
+        }
+    }
+    // Beyond the corners they lie on each other.
+    let is = |i: &usize| !apart[*i][0].is_nan();
+    let ends = [(0..ALONG).find(is), (0..ALONG).rev().find(is)].map(Option::unwrap_or_default);
+    let shut = ends.map(|i| 0.5 * (apart[i][0] + apart[i][1]));
+    // The skin beside the corners goes along with them, less and less.
+    let last = ends.map(|i| 0.5 * (apart[i][1] - apart[i][0]));
+    for (i, at) in apart.iter_mut().enumerate() {
+        for (k, by) in [ends[0].saturating_sub(i), i.saturating_sub(ends[1])].into_iter().enumerate().filter(|(_, by)| *by > 0) {
+            let half = last[k] * (1.0 - by as f32 / BESIDE).max(0.0);
+            *at = [shut[k] - half, shut[k] + half];
+        }
+    }
+    apart
 }

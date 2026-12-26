@@ -18,7 +18,12 @@
 //! - An upper lid goes up and down with the eye, by the same angle (Becker and Fuchs 1988,
 //!   10.1152/jn.1988.60.4.1227, people and monkeys; cats have such lid saccades too).
 //!
-//! Guessed: that all wild dogs, bears and raccoons blink like dogs, all hoofed animals like
+//! - Apes and monkeys: how often, how long, and how many of their blinks go with a look
+//!   elsewhere, each kind as counted in zoos (Tada and others 2013, 71 species,
+//!   10.1371/journal.pone.0066018).
+//!
+//! Guessed: that elephants and hippos blink like horses, a mandrill like a drill; that apes
+//! and monkeys shut the eye in a third of the time and always all the way; that all wild dogs, bears and raccoons blink like dogs, all hoofed animals like
 //! horses, and small prey as seldom as cats; how fast dogs blink; how often and how far they
 //! all look about; how long a brow stays up and how far it goes.
 
@@ -30,17 +35,36 @@ use foreplay_motion::animal::land;
 /// How a kind blinks: how often a minute, and which share of that hardly begins, goes half way
 /// and shuts the eye (what is left squeezes it). How many are of one eye alone. Seconds to
 /// shut and to open, and the share of the way up that goes as quickly as it came down.
+#[derive(Clone, Copy, Debug)]
 struct Blinks {
     often: f32,
     kinds: [f32; 3],
     alone: f32,
     takes: [f32; 2],
     springs: f32,
+    /// How many of them go with a look elsewhere.
+    looks: f32,
 }
 
-const HORSE: Blinks = Blinks { often: 18.9, kinds: [0.297, 0.335, 0.308], alone: 0.226, takes: [0.162, 0.316], springs: 0.0 };
-const DOG: Blinks = Blinks { often: 22.0, kinds: [0.44, 0.44, 0.12], alone: 0.0, takes: [0.08, 0.20], springs: 0.2 };
-const CAT: Blinks = Blinks { often: 0.35, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [0.018, 0.33], springs: 0.45 };
+const HORSE: Blinks = Blinks { often: 18.9, kinds: [0.297, 0.335, 0.308], alone: 0.226, takes: [0.162, 0.316], springs: 0.0, looks: 0.0 };
+const DOG: Blinks = Blinks { often: 22.0, kinds: [0.44, 0.44, 0.12], alone: 0.0, takes: [0.08, 0.20], springs: 0.2, looks: 0.0 };
+const CAT: Blinks = Blinks { often: 0.35, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [0.018, 0.33], springs: 0.45, looks: 0.0 };
+
+/// An ape or a monkey: how often a minute, for how long, and how many with a look elsewhere.
+const fn ape(often: f32, long: f32, looks: f32) -> Blinks {
+    // Whole ones, the last of the way up slow.
+    Blinks { often, kinds: [0.0, 0.0, 1.0], alone: 0.0, takes: [long / 3.0, long / 2.25], springs: 0.0, looks }
+}
+
+const APES: [(&str, Blinks); 7] = [
+    ("gorilla", ape(29.4, 0.335, 0.392)),
+    ("chimpanzee", ape(19.4, 0.272, 0.457)),
+    ("orangutan", ape(6.8, 0.276, 0.508)),
+    ("gibbon", ape(8.5, 0.244, 0.824)),
+    ("mandrill", ape(11.1, 0.223, 0.684)),
+    ("macaque", ape(15.1, 0.234, 0.387)),
+    ("capuchin", ape(8.5, 0.315, 0.512)),
+];
 
 /// Seconds a brow takes up, stays and takes down.
 const BROW: [f32; 3] = [0.18, 0.55, 0.40];
@@ -78,12 +102,171 @@ pub struct Glance {
     pub wide: f32,
 }
 
+/// What makes one animal's eyes go, besides chance.
+struct Mood {
+    blinks: Blinks,
+    /// How often a minute it lifts its brow, and how high at most.
+    brows: (f32, f32),
+    seed: u64,
+    sleeps: bool,
+    alarm: f32,
+    /// Where it has to look: ahead round a bend, or straight on.
+    bend: f32,
+    still: bool,
+}
+
+/// A throw of the dice from 0 to 1, the same for the same animal each time.
+fn throw(seed: u64, what: u32, count: u32) -> f32 {
+    let mut x = seed ^ (u64::from(what) << 40) ^ (u64::from(count) << 8);
+    for _ in 0..2 {
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^= x >> 31;
+    }
+    (x >> 40) as f32 / (1u64 << 24) as f32
+}
+
+impl Eyes {
+    /// Whether it is time again for the `what`th of these; they come at random, so often a
+    /// minute.
+    fn comes(&mut self, seed: u64, what: usize, dt: f32, often: f32) -> Option<u32> {
+        let (left, count) = self.until[what];
+        // The first throw only says when to begin.
+        if count > 0 && left > 0.0 {
+            self.until[what].0 = left - dt * often / 60.0;
+            return None;
+        }
+        // Counted in blinks and not in seconds, so that the wait changes with how often.
+        let wait = 0.15 - 0.924 * (1.0 - 0.98 * throw(seed, what as u32, count)).ln();
+        self.until[what] = (wait, count + 1);
+        (count > 0).then_some(count)
+    }
+
+    fn step(&mut self, dt: f32, mood: &Mood) {
+        let Mood { blinks, seed, sleeps, .. } = *mood;
+        // One that is startled keeps its eyes open.
+        let often = blinks.often * (1.0 - 0.45 * mood.alarm);
+        let lasts = blinks.takes[0] + 1.5 * blinks.takes[1];
+        // Counted from the end of the last one.
+        let often = often / (1.0 - often * lasts / 60.0);
+        let mut away = false;
+        if self.blink > 0.0 {
+            self.blink += dt;
+            if self.blink > lasts {
+                self.blink = 0.0;
+            }
+        } else if let Some(n) = self.comes(seed, 0, dt, often)
+            && !sleeps
+        {
+            let kind = throw(seed, 10, n);
+            let [least, half, whole] = blinks.kinds;
+            let far = if kind < least {
+                0.25
+            } else if kind < least + half {
+                0.55
+            } else if kind < least + half + whole {
+                1.08
+            } else {
+                1.15
+            };
+            let alone = throw(seed, 11, n) / blinks.alone.max(1e-6);
+            self.how = if alone < 0.5 {
+                [far, 0.0]
+            } else if alone < 1.0 {
+                [0.0, far]
+            } else {
+                [far; 2]
+            };
+            self.blink = f32::MIN_POSITIVE;
+            away = throw(seed, 12, n) < blinks.looks;
+        }
+        if away {
+            self.until[1].0 = 0.0;
+        }
+        if let Some(n) = self.comes(seed, 1, dt, 24.0) {
+            // Back to the middle every other time.
+            let far = if n % 2 == 0 { 0.0 } else { 1.0 };
+            self.aim = far * vec2(0.24 * (2.0 * throw(seed, 20, n) - 1.0), 0.14 * (2.0 * throw(seed, 21, n) - 1.0));
+        }
+        // The eyes are round a bend before the head is.
+        let ahead = if mood.still || sleeps { Vec2::ZERO } else { self.aim + vec2((0.12 * mood.bend).clamp(-0.20, 0.20), 0.0) };
+        // At 200 degrees a second, as such small looks go.
+        self.looks += (ahead - self.looks).clamp_length_max(3.5 * dt);
+        let (often, most) = mood.brows;
+        if self.brow > 0.0 {
+            self.brow += dt;
+            if self.brow > BROW.iter().sum() {
+                self.brow = 0.0;
+            }
+        } else if let Some(n) = self.comes(seed, 2, dt, often)
+            && !sleeps
+        {
+            self.high = most * (0.3 + 0.7 * throw(seed, 30, n));
+            self.brow = f32::MIN_POSITIVE;
+        }
+        self.wide = toward(self.wide, mood.alarm, 6.0, dt);
+    }
+
+    /// How they stand now; `sleeps` is how far sleep has shut them.
+    fn glance(&self, b: &Blinks, sleeps: f32) -> Glance {
+        if let Some(so) = self.held {
+            return so;
+        }
+        let [shuts, opens] = b.takes;
+        let blink = if self.blink <= 0.0 {
+            0.0
+        } else if self.blink < shuts {
+            ease(self.blink / shuts)
+        } else {
+            let t = self.blink - shuts;
+            let quick = b.springs * smooth(0.0, 2.0 * shuts, t);
+            // It runs out slowly, and is all but over when the time is.
+            (1.0 - quick) * (1.0 - smooth(0.0, 1.0, (t / (1.5 * opens)).sqrt()))
+        };
+        let [up, stays, down] = BROW;
+        let brow = if self.brow <= 0.0 { 0.0 } else { self.high * smooth(0.0, up, self.brow) * smooth(up + stays + down, up + stays, self.brow) };
+        let awake = 1.0 - sleeps.min(1.0);
+        Glance { shut: self.how.map(|far| sleeps.max(far * blink)), looks: self.looks * awake, brow, wide: self.wide * awake }
+    }
+}
+
+/// The eyes of one that has no [`Walker`]: it blinks and looks about as its kind does. Step it
+/// with the world and hand its [`Glance`] to the body.
+#[derive(Clone, Debug)]
+pub struct Blinker {
+    eyes: Eyes,
+    blinks: Blinks,
+    seed: u64,
+    shuts: f32,
+}
+
+impl Blinker {
+    /// For an ape or a monkey of that [name](crate::primate::Kind::name).
+    #[must_use]
+    pub fn ape(name: &str, seed: u64) -> Option<Self> {
+        let blinks = APES.iter().find(|a| a.0 == name)?.1;
+        Some(Self { eyes: Eyes::default(), blinks, seed, shuts: 0.0 })
+    }
+
+    /// `alarm` 0 to 1 is how frightened it is.
+    pub fn step(&mut self, dt: f32, alarm: f32, asleep: bool) {
+        self.shuts = toward(self.shuts, if asleep { 1.08 } else { 0.0 }, 2.0, dt);
+        let mood = Mood { blinks: self.blinks, brows: (0.0, 0.0), seed: self.seed, sleeps: self.shuts > 0.5, alarm: alarm.clamp(0.0, 1.0), bend: 0.0, still: false };
+        self.eyes.step(dt, &mood);
+    }
+
+    #[must_use]
+    pub fn glance(&self) -> Glance {
+        self.eyes.glance(&self.blinks, self.shuts)
+    }
+}
+
 impl Walker {
-    fn blinks(&self) -> &'static Blinks {
+    fn blinks(&self) -> Blinks {
         match self.way {
-            Some(land::HORSE | land::DEER | land::OX | land::CAMEL | land::GIRAFFE | land::PIG | land::HIPPO | land::ELEPHANT) => &HORSE,
-            Some(land::DOG | land::BEAR | land::RACCOON) => &DOG,
-            _ => &CAT,
+            Some(land::HORSE | land::DEER | land::OX | land::CAMEL | land::GIRAFFE | land::PIG | land::HIPPO | land::ELEPHANT) => HORSE,
+            Some(land::DOG | land::BEAR | land::RACCOON) => DOG,
+            _ => CAT,
         }
     }
 
@@ -99,94 +282,20 @@ impl Walker {
         }
     }
 
-    /// A throw of the dice from 0 to 1, the same for the same animal each time.
-    fn throw(&self, what: u32, count: u32) -> f32 {
-        let mut x = self.plan.seed ^ (u64::from(what) << 40) ^ (u64::from(count) << 8);
-        for _ in 0..2 {
-            x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            x ^= x >> 31;
-        }
-        (x >> 40) as f32 / (1u64 << 24) as f32
-    }
-
-    /// Whether it is time again for the `what`th of these; they come at random, so often a
-    /// minute.
-    fn comes(&mut self, what: usize, dt: f32, often: f32) -> Option<u32> {
-        let (left, count) = self.eyes.until[what];
-        // The first throw only says when to begin.
-        if count > 0 && left > 0.0 {
-            self.eyes.until[what].0 = left - dt * often / 60.0;
-            return None;
-        }
-        // Counted in blinks and not in seconds, so that the wait changes with how often.
-        let wait = 0.15 - 0.924 * (1.0 - 0.98 * self.throw(what as u32, count)).ln();
-        self.eyes.until[what] = (wait, count + 1);
-        (count > 0).then_some(count)
-    }
-
     pub(super) fn glances(&mut self, dt: f32, want: &Intent) {
-        if !self.plan.first_socket().is_some() {
+        if self.plan.first_socket().is_none() {
             return;
         }
-        let blinks = self.blinks();
-        let sleeps = self.shuts() > 0.5;
-        // One that is startled keeps its eyes open.
-        let often = blinks.often * (1.0 - 0.45 * want.alarm.clamp(0.0, 1.0));
-        let lasts = blinks.takes[0] + 1.5 * blinks.takes[1];
-        // Counted from the end of the last one.
-        let often = often / (1.0 - often * lasts / 60.0);
-        if self.eyes.blink > 0.0 {
-            self.eyes.blink += dt;
-            if self.eyes.blink > lasts {
-                self.eyes.blink = 0.0;
-            }
-        } else if let Some(n) = self.comes(0, dt, often)
-            && !sleeps
-        {
-            let kind = self.throw(10, n);
-            let [least, half, whole] = blinks.kinds;
-            let far = if kind < least {
-                0.25
-            } else if kind < least + half {
-                0.55
-            } else if kind < least + half + whole {
-                1.08
-            } else {
-                1.15
-            };
-            let alone = self.throw(11, n) / blinks.alone.max(1e-6);
-            self.eyes.how = if alone < 0.5 {
-                [far, 0.0]
-            } else if alone < 1.0 {
-                [0.0, far]
-            } else {
-                [far; 2]
-            };
-            self.eyes.blink = f32::MIN_POSITIVE;
-        }
-        if let Some(n) = self.comes(1, dt, 24.0) {
-            // Back to the middle every other time.
-            let far = if n % 2 == 0 { 0.0 } else { 1.0 };
-            self.eyes.aim = far * vec2(0.24 * (2.0 * self.throw(20, n) - 1.0), 0.14 * (2.0 * self.throw(21, n) - 1.0));
-        }
-        // The eyes are round a bend before the head is.
-        let ahead = if matches!(want.head, Head::Howl) || sleeps { Vec2::ZERO } else { self.eyes.aim + vec2((0.12 * want.turn).clamp(-0.20, 0.20), 0.0) };
-        // At 200 degrees a second, as such small looks go.
-        self.eyes.looks += (ahead - self.eyes.looks).clamp_length_max(3.5 * dt);
-        let (often, most) = self.brows();
-        if self.eyes.brow > 0.0 {
-            self.eyes.brow += dt;
-            if self.eyes.brow > BROW.iter().sum() {
-                self.eyes.brow = 0.0;
-            }
-        } else if let Some(n) = self.comes(2, dt, often)
-            && !sleeps
-        {
-            self.eyes.high = most * (0.3 + 0.7 * self.throw(30, n));
-            self.eyes.brow = f32::MIN_POSITIVE;
-        }
-        self.eyes.wide = toward(self.eyes.wide, want.alarm.clamp(0.0, 1.0), 6.0, dt);
+        let mood = Mood {
+            blinks: self.blinks(),
+            brows: self.brows(),
+            seed: self.plan.seed,
+            sleeps: self.shuts() > 0.5,
+            alarm: want.alarm.clamp(0.0, 1.0),
+            bend: want.turn,
+            still: matches!(want.head, Head::Howl),
+        };
+        self.eyes.step(dt, &mood);
     }
 
     /// Hold its eyes so, for a scene or a picture, or let them go their own way with `None`.
@@ -197,25 +306,6 @@ impl Walker {
 
     /// How its eyes stand now.
     pub fn glance(&self) -> Glance {
-        if let Some(so) = self.eyes.held {
-            return so;
-        }
-        let e = &self.eyes;
-        let b = self.blinks();
-        let [shuts, opens] = b.takes;
-        let blink = if e.blink <= 0.0 {
-            0.0
-        } else if e.blink < shuts {
-            ease(e.blink / shuts)
-        } else {
-            let t = e.blink - shuts;
-            let quick = b.springs * smooth(0.0, 2.0 * shuts, t);
-            // It runs out slowly, and is all but over when the time is.
-            (1.0 - quick) * (1.0 - smooth(0.0, 1.0, (t / (1.5 * opens)).sqrt()))
-        };
-        let [up, stays, down] = BROW;
-        let brow = if e.brow <= 0.0 { 0.0 } else { e.high * smooth(0.0, up, e.brow) * smooth(up + stays + down, up + stays, e.brow) };
-        let sleeps = self.shuts();
-        Glance { shut: e.how.map(|far| sleeps.max(far * blink)), looks: e.looks * (1.0 - sleeps.min(1.0)), brow, wide: e.wide * (1.0 - sleeps.min(1.0)) }
+        self.eyes.glance(&self.blinks(), self.shuts())
     }
 }

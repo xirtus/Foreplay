@@ -1,0 +1,251 @@
+//! Lids and balls that move: what every head has in common, whichever way it is grown. The
+//! four-legged animals hang them on their [`Plan`](crate::Plan::with_lids), all others wear
+//! [`Lids`].
+
+use crate::coat::smooth;
+use crate::flesh::{Body, Vertex};
+use crate::gait::Glance;
+use crate::jaws::{ALONG, Apart};
+use crate::slits::{REACHES, within};
+use bevy_math::{Quat, Vec3, vec3};
+
+/// Bones for each eye's lids: the upper, the lower, and one that goes half as far as the one
+/// that goes furthest. Skin that is blended between two places far apart would cut through
+/// the ball.
+pub(crate) const LIDS: usize = 3;
+
+/// Bones for the two balls and what is over them: the left and the right ball, then the left
+/// and the right brow. The lids come right after.
+pub(crate) const SOCKETS: usize = 4;
+
+/// How much of the way to each other the upper and the lower lid goes: in mammals the upper
+/// one does most of it.
+pub(crate) const MAMMAL: [f32; 2] = [0.75, 0.25];
+
+/// How far the ball sinks into its socket behind shut lids, in its radii: thin lids, thick
+/// ones.
+const SINKS: [f32; 2] = [0.05, 0.35];
+
+/// How much of the way of a thick lid over the ball is a roll.
+const ROLLS: f32 = 0.35;
+
+/// How far out over the ball the edges of the lids of an elephant or a hippopotamus slide, and
+/// those of finer ones.
+pub(crate) const HEAVY: f32 = 1.45;
+const FINE: f32 = 1.12;
+
+/// How far the upper lid goes up in fright, and with a brow at its highest.
+const STARE: f32 = 0.16;
+const LIFTS: f32 = 0.14;
+
+/// How far the inner end of the upper lid goes up with the brow.
+const SLANTS: f32 = 0.45;
+
+/// How much of the way of the eye the lower lid goes along up and down.
+const FOLLOWS: f32 = 0.4;
+
+/// How far the lids are drawn together over an open mouth, at its widest.
+const SQUINT: [f32; 2] = [0.50, 0.30];
+
+/// How far the skin over the ball goes along with the lids, in radii of the ball.
+const LIDS_WIDE: f32 = 2.6;
+
+/// The lids of a head whose slit is far longer than the ball is wide lie in its own shape;
+/// this says how far beside the slit a place is, along it and across, in radii of the ball.
+pub(crate) type Beside<'a> = &'a dyn Fn(f32, f32) -> f32;
+
+/// Beyond this from the slit the skin of an elephant or of finer lids stays where it is.
+pub(crate) const FAR: [f32; 2] = [2.2, 1.35];
+
+/// How much of the skin at `d` goes with each bone of the lids over it. `d` is from the
+/// middle of the ball, in its radii: along the slit to the nose, across it, and out. `apart`
+/// tells how far apart the lids are, `most` how far at most.
+pub(crate) fn shares(d: Vec3, apart: &Apart, most: f32, parts: [f32; 2], beside: Option<(Beside, f32)>) -> [f32; LIDS] {
+    let near = beside.map_or_else(|| smooth(LIDS_WIDE, 1.15, d.length()), |(beside, wide)| smooth(wide, 0.35, beside(d.x, d.y)));
+    let reach = if beside.is_some() { REACHES * 1.6 } else { LIDS_WIDE };
+    if d.z <= -0.3 || d.length() >= reach || near <= 0.0 {
+        return [0.0; LIDS];
+    }
+    let along = if beside.is_some() { (d.x / REACHES).clamp(-1.0, 1.0) } else { d.normalize_or(Vec3::Z).x };
+    let (at, last) = ((0.5 + 0.5 * along) * (ALONG - 1) as f32, ALONG - 2);
+    let i = (at as usize).min(last);
+    let [low, high] = [0, 1].map(|n| apart[i][n] + (apart[i + 1][n] - apart[i][n]) * (at - i as f32));
+    // The lids are further apart in the middle than at the corners, and meet everywhere at
+    // once. All of that at the slit, less and less where they go over into brow and cheek.
+    let turn = f32::atan2(d.y, d.z);
+    let above = turn > 0.5 * (low + high);
+    let mut far = (high - low) / most * near;
+    if beside.is_some() {
+        // What lies between the lids does not go beyond the line on which they meet.
+        let meet = low + parts[1] * (high - low);
+        let (part, way) = if above { (parts[0], turn - meet) } else { (parts[1], meet - turn) };
+        far = far.min((way / (part * most)).max(0.0));
+    }
+    let (own, long) = if above { (0, parts[0] >= parts[1]) } else { (1, parts[1] > parts[0]) };
+    let mut all = [0.0; LIDS];
+    if !long {
+        all[own] = far;
+    } else if far > 0.5 {
+        (all[own], all[2]) = (2.0 * far - 1.0, 2.0 - 2.0 * far);
+    } else {
+        all[2] = 2.0 * far;
+    }
+    all
+}
+
+/// One eye, as far as it moves.
+pub(crate) struct Sight {
+    /// Along the slit to the nose, across it, and out, on the resting head.
+    pub axes: [Vec3; 3],
+    pub radius: f32,
+    /// How far apart its lids are at most, in radians.
+    pub slit: f32,
+    pub parts: [f32; 2],
+    /// For lids that lie in the shape of the head itself: how far out over the ball their
+    /// edge slides, in its radii.
+    pub thick: Option<f32>,
+    /// Whether the brow goes up at its inner end only, as in dogs, or all of it.
+    pub inner: bool,
+}
+
+impl Sight {
+    /// How the ball and the three bones of its lids stand: a turn, and how far each is moved,
+    /// in the space of the resting head. `side` is 1 on the left and -1 on the right, `wide`
+    /// how far the mouth is open, `level` how far the ball rolls about its gaze.
+    pub(crate) fn moves(&self, side: f32, glance: &Glance, wide: f32, level: f32) -> [(Quat, Vec3); 1 + LIDS] {
+        let [nose, up, gaze] = self.axes;
+        let across = nose * side;
+        let shut = glance.shut[usize::from(side < 0.0)];
+        let sinks = SINKS[usize::from(self.thick.is_some())] * self.radius * shut.min(1.0);
+        let ball = Quat::from_axis_angle(up, glance.looks.x) * Quat::from_axis_angle(across, glance.looks.y) * Quat::from_axis_angle(gaze, level);
+        // The upper lid goes up and down with the ball as long as it is open.
+        let open = 1.0 - shut.min(1.0);
+        let [part, other] = self.parts;
+        let upper = -(part * self.slit * shut).max(SQUINT[0] * wide) + open * (glance.looks.y + STARE * glance.wide + LIFTS * glance.brow);
+        let lower = (other * self.slit * shut).max(SQUINT[1] * wide) + open * FOLLOWS * glance.looks.y;
+        let high = part >= other;
+        let lid = |by: f32, top: bool| {
+            // The inner part of the upper lid goes up with the brow.
+            let askew = if top && self.inner { -side * SLANTS * open * glance.brow } else { 0.0 };
+            // Thick lids slide over the ball more than they roll: turned as far as they go
+            // they would show their undersides.
+            let (rolls, thick) = self.thick.map_or((1.0, 1.0), |t| (ROLLS, t));
+            let edge = Quat::from_axis_angle(across, if top { 0.5 } else { -0.5 } * self.slit) * gaze * thick * self.radius;
+            let slides = Quat::from_axis_angle(across, by) * edge - Quat::from_axis_angle(across, by * rolls) * edge;
+            (Quat::from_axis_angle(gaze, askew) * Quat::from_axis_angle(across, by * rolls), slides)
+        };
+        [(ball, -gaze * sinks), lid(upper, true), lid(lower, false), lid(0.5 * if high { upper } else { lower }, high)]
+    }
+}
+
+/// Eyes that move in a head of any kind: the last ten bones of its body.
+#[derive(Clone, Debug)]
+pub struct Lids {
+    head: usize,
+    first: usize,
+    eyes: [Eye; 2],
+    parts: [f32; 2],
+    apart: Apart,
+    slit: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Eye {
+    at: Vec3,
+    axes: [Vec3; 3],
+    radius: f32,
+}
+
+impl Lids {
+    /// For the head on bone `head`, after `first` other bones. The left eye: its middle, its
+    /// axes as in [`Sight`] and its radius; the right one is `mirrored`. `beside` as above,
+    /// and `far` how far the skin of the resting body is, inside less than 0.
+    pub(crate) fn new([head, first]: [usize; 2], (at, axes, radius): (Vec3, [Vec3; 3], f32), mirrored: impl Fn(Vec3) -> Vec3, parts: [f32; 2], beside: Beside, far: &dyn Fn(Vec3) -> f32) -> Self {
+        let left = Eye { at, axes, radius };
+        let zero = mirrored(Vec3::ZERO);
+        let right = Eye { at: mirrored(at), axes: axes.map(|a| mirrored(a) - zero), radius };
+        let [nose, up, out] = axes;
+        let apart = crate::slits::apart(beside, &|d| far(at + (nose * d.x + up * d.y + out * d.z) * radius));
+        let slit = apart.iter().map(|e| e[1] - e[0]).fold(0.0, f32::max);
+        Self { head, first, eyes: [left, right], parts, apart, slit }
+    }
+
+    /// The bone of the left or the right ball.
+    pub(crate) fn ball(&self, right: bool) -> usize {
+        self.first + usize::from(right)
+    }
+
+    /// Hands the skin round the eyes to them: `body` has its skin and nothing else yet.
+    pub(crate) fn wear(&self, body: &mut Body, beside: Beside) {
+        body.vertices.iter_mut().for_each(|v| self.held(v, beside));
+    }
+
+    fn held(&self, v: &mut Vertex, beside: Beside) {
+        let k = usize::from(v.pos.distance(self.eyes[1].at) < v.pos.distance(self.eyes[0].at));
+        let Eye { at, axes: [nose, up, out], radius } = self.eyes[k];
+        let d = (v.pos - at) / radius;
+        if d.length() > 6.0 {
+            return;
+        }
+        let d = vec3(d.dot(nose), d.dot(up), d.dot(out));
+        let much = shares(d, &self.apart, self.slit, self.parts, Some((beside, FAR[1])));
+        let sinks = if d.z > 0.0 && d.length() < REACHES { within(beside(d.x, d.y)) } else { 0.0 };
+        let much = much.map(|w| w * (1.0 - sinks));
+        let sum = much.iter().sum::<f32>() + sinks;
+        // Both sides' brows leave the middle of the forehead where it is.
+        let [l, r] = [self.eyes[0].at, self.eyes[1].at];
+        let off = (v.pos - 0.5 * (l + r)).dot((l - r).normalize_or_zero()).abs() / radius;
+        let brow = brows(d + Vec3::X * BROW[0]) * smooth(0.0, 0.7, off) * (1.0 - sum);
+        let sum = sum + brow;
+        let skull: f32 = v.bones.iter().zip(v.weights).filter(|(b, _)| usize::from(**b) == self.head).map(|(_, w)| w).sum();
+        if sum <= 0.0 || skull <= 0.0 {
+            return;
+        }
+        let mut all: Vec<(u8, f32)> = v.bones.iter().zip(v.weights).map(|(&b, w)| (b, if usize::from(b) == self.head { w * (1.0 - sum) } else { w })).collect();
+        all.extend(much.iter().enumerate().map(|(n, w)| ((self.first + SOCKETS + LIDS * k + n) as u8, skull * w)));
+        all.extend([((self.first + 2 + k) as u8, skull * brow), (self.ball(k == 1) as u8, skull * sinks)]);
+        v.held(all);
+    }
+
+    /// Where its bones start on the resting body.
+    pub(crate) fn rest(&self) -> [Vec3; SOCKETS + 2 * LIDS] {
+        let [l, r] = [self.eyes[0].at, self.eyes[1].at];
+        [l, r, l, r, l, l, l, r, r, r]
+    }
+
+    /// Adds them to a pose of all the other bones; `rest` is where the head starts at rest.
+    pub(crate) fn sees(&self, joints: &mut Vec<(Quat, Vec3)>, rest: Vec3, glance: &Glance) {
+        let (turn, start) = joints[self.head];
+        joints.truncate(self.first);
+        joints.resize(self.first + SOCKETS + 2 * LIDS, (turn, start));
+        for (k, (eye, side)) in self.eyes.iter().zip([1.0, -1.0]).enumerate() {
+            let sight = Sight { axes: eye.axes, radius: eye.radius, slit: self.slit, parts: self.parts, thick: Some(FINE), inner: false };
+            let place = |by: Vec3| start + turn * (eye.at - rest + by);
+            let [ball, lids @ ..] = sight.moves(side, glance, 0.0, 0.0);
+            joints[self.first + k] = (turn * ball.0, place(ball.1));
+            let [_, up, out] = eye.axes;
+            joints[self.first + 2 + k] = (turn, place((up + 0.45 * out) * 0.8 * eye.radius * glance.brow));
+            for (n, (by, to)) in lids.into_iter().enumerate() {
+                joints[self.first + SOCKETS + LIDS * k + n] = (turn * by, place(to));
+            }
+        }
+    }
+}
+
+/// Where the brow's muscle takes hold, how wide it reaches along, up and down, and how far it
+/// goes, all in radii of the ball: to the nose, up, and out.
+pub(crate) const BROW: [f32; 2] = [0.55, 1.75];
+const BROW_WIDE: Vec3 = vec3(2.0, 2.8, 2.0);
+pub(crate) const BROW_GOES: Vec3 = vec3(0.25, 1.1, 0.7);
+
+/// How far the skin at a place goes with the brow over an eye: most over the inner corner, and
+/// on into the forehead further than sideways.
+pub(crate) fn brows(d: Vec3) -> f32 {
+    if d.z < -1.5 || d.length() > 5.0 {
+        return 0.0;
+    }
+    let (x, y) = (d.x - BROW[0], d.y - BROW[1]);
+    let wide = if y > 0.0 { BROW_WIDE.y } else { BROW_WIDE.z };
+    let far = (x / BROW_WIDE.x).hypot(y / wide);
+    smooth(1.0, 0.0, far) * smooth(0.0, 0.8, d.y)
+}
