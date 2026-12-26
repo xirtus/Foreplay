@@ -9,6 +9,11 @@ use crate::living::nature::Season;
 use crate::living::story::What;
 use crate::living::world::{Purse, World};
 
+/// Which three hours of the day.
+fn part_of_day(at: Time) -> usize {
+    (at / (3 * HOUR) % 8) as usize
+}
+
 impl World {
     pub(crate) fn species(&self, id: Id) -> Species {
         match self.beings[id as usize].soul {
@@ -25,7 +30,48 @@ impl World {
             .map_or(0.0, |f| f.1)
     }
 
+    /// What this animal has learned to expect of a water at an hour, 0 to 1.
+    pub(crate) fn expects_harm(&self, id: Id, place: PlaceId, at: Time) -> f32 {
+        self.beings[id as usize]
+            .bad_hours
+            .iter()
+            .find(|h| h.0 == place)
+            .map_or(0.0, |h| f32::from(h.1[part_of_day(at)]) / 255.0)
+    }
+
+    /// How it went at a water at this hour. One bad time is learned nearly at once, and it
+    /// takes many quiet ones to forget it. Hunters that change their hours are learned anew.
+    fn learns_hour(&mut self, id: Id, place: PlaceId, harm: f32) {
+        if self.is_person(id) || self.kind(place) != PlaceKind::Waterhole {
+            return;
+        }
+        let part = part_of_day(self.now);
+        let all = &mut self.beings[id as usize].bad_hours;
+        let i = match all.iter().position(|h| h.0 == place) {
+            Some(i) => i,
+            None if harm > 0.0 => {
+                all.push((place, [0; 8]));
+                all.len() - 1
+            }
+            None => return,
+        };
+        let was = f32::from(all[i].1[part]) / 255.0;
+        let now = if harm > 0.0 {
+            was + 0.9 * (harm - was).max(0.0)
+        } else {
+            0.95 * was - 0.004
+        };
+        all[i].1[part] = (now.clamp(0.0, 1.0) * 255.0) as u8;
+        if all[i].1 == [0; 8] {
+            all.swap_remove(i);
+        }
+    }
+
     pub(crate) fn frighten(&mut self, id: Id, place: PlaceId, by: f32) {
+        // A quarrel at the water is no reason to change one's hours, a hunter is.
+        if by >= 0.5 {
+            self.learns_hour(id, place, (by * 1.4).min(1.0));
+        }
         let fear = &mut self.beings[id as usize].fear;
         match fear.iter_mut().find(|f| f.0 == place) {
             Some(f) => f.1 = (f.1 + by).min(1.0),
@@ -126,6 +172,7 @@ impl World {
 
         for w in wild(&[PlaceKind::Waterhole]) {
             let fear = self.fear_of(id, w);
+            let fear = fear.max(self.expects_harm(id, w, now));
             add(
                 t.drink,
                 Act::Drink,
@@ -517,8 +564,12 @@ impl World {
         let weak = 1.4 - 0.4 * self.beings[prey as usize].health;
         // The last ones left have the best hiding places.
         let town = self.beings[prey as usize].town;
-        let few =
-            (self.count(town, p) as f32 / (self.carries(town, p) as f32 * 0.45)).clamp(0.15, 1.0);
+        let cap = self.carries(town, p) as f32;
+        let few = if cap > 0.0 {
+            (self.count(town, p) as f32 / (cap * 0.45)).clamp(0.15, 1.0)
+        } else {
+            1.0
+        };
         let pack = 1.0 + 0.3 * self.packmates(hunter, here).min(2) as f32;
         let chance =
             1.15 * pack * few * base * guard * night * weak * (1.0 + self.kind(here).cover())
@@ -660,6 +711,7 @@ impl World {
         match act {
             Act::Drink => {
                 self.beings[id as usize].thirst = 0.0;
+                self.learns_hour(id, at, 0.0);
                 self.tally.drinks += 1;
             }
             Act::Graze => {
@@ -782,7 +834,12 @@ impl World {
         let (at, town) = (b.at, b.town);
         let count = self.count(town, s);
         // A full country raises fewer young.
-        let room = 1.0 - count as f32 / (self.carries(town, s) as f32 * 1.7);
+        let cap = self.carries(town, s) as f32;
+        let room = if cap > 0.0 {
+            1.0 - count as f32 / (cap * 1.7)
+        } else {
+            -1.0
+        };
         self.beings[id as usize].bred = self.now;
         if count < 2 || room <= 0.0 {
             return;
@@ -810,7 +867,12 @@ impl World {
         for s in Species::ALL {
             let n = s.nature();
             let count = self.count(town, s);
-            let gap = 1.0 - count as f32 / self.carries(town, s) as f32;
+            let cap = self.carries(town, s) as f32;
+            let gap = if cap > 0.0 {
+                1.0 - count as f32 / cap
+            } else {
+                0.0
+            };
             if gap > 0.25 && self.rng.chance(gap * if count == 0 { 0.02 } else { 0.1 }) {
                 let dens: Vec<PlaceId> = self.land.in_town(town, n.den).collect();
                 if let Some(&den) = dens.get(self.rng.below(dens.len())) {
@@ -836,5 +898,84 @@ impl World {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Shooting starts at dusk, then the hunters come at dawn instead. How much of the
+    /// drinking is done while they are there, in percent, for both.
+    fn hunted(seed: u64, learns: bool) -> [f32; 2] {
+        let mut w = World::small(seed);
+        w.rules.closed = true;
+        w.advance(5 * DAY);
+        let (mut there, mut all) = ([0.0; 2], [0.0; 2]);
+        let mut was = vec![false; w.beings.len()];
+        let mut dice = crate::living::rng::Rng::new(seed ^ 99);
+        for day in 0..40 {
+            let k = day / 20;
+            for _ in 0..24 * 30 {
+                w.advance(2 * MINUTE);
+                for id in 0..was.len() as Id {
+                    let b = &w.beings[id as usize];
+                    let drinks = b.alive && b.trip.is_none() && b.act == Act::Drink;
+                    let wild = matches!(b.soul, Soul::Animal(s) if s.nature().grazes);
+                    if std::mem::replace(&mut was[id as usize], drinks) || !drinks || !wild {
+                        continue;
+                    }
+                    all[k] += 1.0;
+                    if part_of_day(w.now) == [6, 2][k] {
+                        there[k] += 1.0;
+                        if dice.chance(0.5) {
+                            let here = w.beings[id as usize].at;
+                            w.frighten(id, here, 0.7);
+                            w.flee(id, here);
+                        }
+                    }
+                    if !learns {
+                        w.beings[id as usize].bad_hours.clear();
+                    }
+                }
+            }
+        }
+        [100.0 * there[0] / all[0], 100.0 * there[1] / all[1]]
+    }
+
+    #[test]
+    fn animals_learn_the_hunters_hours_and_learn_anew() {
+        let mean = |learns| {
+            let all: Vec<_> = (1..5).map(|s| hunted(s, learns)).collect();
+            [0, 1].map(|k| all.iter().map(|r| r[k]).sum::<f32>() / all.len() as f32)
+        };
+        let (dull, wise) = (mean(false), mean(true));
+        println!("drinks while the hunters are there: {dull:.1?} %, having learned {wise:.1?} %");
+        assert!(wise[0] < dull[0] * 0.8 && wise[1] < dull[1] * 0.8);
+    }
+
+    #[test]
+    fn carries_zero_never_produces_nan() {
+        let mut w = World::small(1);
+        w.carries[0] = [0; Species::ALL.len()];
+        let before = w.beings.len();
+        w.wander_in(0);
+        assert_eq!(w.beings.len(), before);
+        let deer = (0..w.beings.len() as Id)
+            .find(|&i| w.beings[i as usize].soul == Soul::Animal(Species::Deer))
+            .unwrap();
+        let puma = (0..w.beings.len() as Id)
+            .find(|&i| w.beings[i as usize].soul == Soul::Animal(Species::Puma))
+            .unwrap();
+        let at = w.beings[deer as usize].at;
+        w.beings[puma as usize].at = at;
+        w.beings[deer as usize].hunger = 0.0;
+        w.beings[deer as usize].health = 1.0;
+        w.now = 400 * DAY;
+        w.maybe_breed(deer, Species::Deer);
+        assert_eq!(w.beings.len(), before);
+        w.try_kill(puma, deer, at);
+        assert!(w.beings[puma as usize].hunger.is_finite());
+        assert!(w.beings[deer as usize].health.is_finite());
     }
 }

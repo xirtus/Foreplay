@@ -52,6 +52,7 @@ pub struct View {
 /// Somebody who leaves one quarter for another.
 #[derive(Clone, Debug)]
 struct Mover {
+    id: Id,
     name: String,
     person: Person,
 }
@@ -151,6 +152,7 @@ impl World {
             }
             self.settle_work(x);
             house.movers.push(Mover {
+                id: x,
                 name: self.beings[x as usize].name.clone(),
                 person: self.who(x).clone(),
             });
@@ -184,10 +186,12 @@ impl World {
         self.pass_on_pets(id, None);
         let at = self.beings[id as usize].at;
         if self.beings[id as usize].trip.take().is_some() {
+            self.travelling.retain(|&o| o != id);
             self.off_the_road(id);
         } else {
             self.land.places[at as usize].here.retain(|&o| o != id);
         }
+        self.people.retain(|&o| o != id);
         let p = self.who_mut(id);
         (p.home, p.car, p.heart.partner, p.heart.date) = (None, None, None, None);
         let b = &mut self.beings[id as usize];
@@ -195,30 +199,115 @@ impl World {
         b.stamp += 1;
     }
 
-    /// A family from another quarter, with what they own and what they can.
+    /// A family from another quarter, with what they own, what they can, and
+    /// every relationship and personal history that remains valid here.
     fn comes_in(&mut self, h: Household) {
-        let mut ids = Vec::new();
+        use crate::living::trust::Pledge;
+        let now = self.now;
+        let now_f = f64::from(now);
+        let mut movers = Vec::with_capacity(h.movers.len());
+        let mut remap = Vec::with_capacity(h.movers.len());
         let n = i64::from(h.from) * 4 + h.push as i64;
         for m in h.movers {
             let id = self.person(0, None);
             self.beings[id as usize].name = m.name;
+            remap.push((m.id, id));
+            movers.push((id, m.person));
+        }
+        let map_id = |old: Id| remap.iter().find(|&&(o, _)| o == old).map(|&(_, n)| n);
+        let ids: Vec<Id> = movers.iter().map(|&(id, _)| id).collect();
+        for (id, was) in movers {
             // The money they were drawn with stays where it came from.
             let drawn = self.who(id).money;
             self.pay(Purse::Person(id), Purse::Outside, drawn);
-            let was = m.person;
             let p = self.who_mut(id);
-            // Who they are comes along. Whom and what they knew does not.
             (p.age, p.nature, p.skill, p.wheel) = (was.age, was.nature, was.skill, was.wheel);
             (p.pension, p.record, p.bills) = (was.pension, was.record, was.bills);
             (p.prone, p.cravings, p.values) = (was.prone, was.cravings, was.values);
             (p.strain, p.larder, p.heart) = (was.strain, 0, was.heart);
+            (p.drunk, p.grime, p.urge) = (was.drunk, was.grime, was.urge);
+            (p.lonely, p.bored) = (was.lonely, was.bored);
+            p.broke = was.broke.min(now);
+            p.eased = was.eased.min(now);
+            p.hosted = was.hosted.min(now);
+            p.shut_in = if was.shut_in > now { was.shut_in } else { 0 };
             for c in &mut p.cravings {
                 c.because = 0;
+                c.last = c.last.min(now);
+                c.quit = c.quit.min(now);
             }
             (p.heart.partner, p.heart.date, p.heart.over) = (None, None, 0);
+            p.heart.since = p.heart.since.min(now);
+            p.heart.sulked = p.heart.sulked.min(now);
             p.car = was.car;
+            // Preserve ties to co-moving household members (remapped to new IDs).
+            // External IDs cannot be kept in `p.ties` because they would alias
+            // unrelated beings (or animals) in this quarter.
+            p.ties = was
+                .ties
+                .into_iter()
+                .filter_map(|mut t| {
+                    t.who = map_id(t.who)?;
+                    t.sore = 0;
+                    t.because = 0;
+                    t.met = t.met.min(now);
+                    t.fought = t.fought.min(now);
+                    Some(t)
+                })
+                .collect();
+            p.parents = was
+                .parents
+                .and_then(|[a, b]| Some([map_id(a)?, map_id(b)?]));
+            // Bodily injuries carry no quarter-local IDs; clear old event link.
+            p.injuries = was
+                .injuries
+                .into_iter()
+                .map(|mut i| {
+                    i.event = 0;
+                    i
+                })
+                .collect();
+            // Keep emotional memories (without stale chronicle EventIds); drop
+            // negative marks because `it_comes_back` compares `events[0].who` (0).
+            p.memories.list = was
+                .memories
+                .list
+                .into_iter()
+                .map(|mut m| {
+                    m.event = 0;
+                    m.when = m.when.min(now_f);
+                    m
+                })
+                .collect();
+            p.memories.marks = was
+                .memories
+                .marks
+                .into_iter()
+                .filter(|m| m.feel >= 0.0)
+                .map(|mut m| {
+                    m.event = 0;
+                    m.when = m.when.min(now_f);
+                    m.back = m.back.min(now_f);
+                    m
+                })
+                .collect();
+            // Keep payback vows between co-moving members; drop place-bound vows
+            // (`Pledge::Meet`) and vows owed to people left behind.
+            p.vows = was
+                .vows
+                .into_iter()
+                .filter_map(|mut v| {
+                    if !matches!(v.what, Pledge::PayBack) {
+                        return None;
+                    }
+                    v.to = map_id(v.to)?;
+                    v.said = 0;
+                    Some(v)
+                })
+                .collect();
+            // `hearsay`, `habits`, `circles`, and `secrets` carry old-quarter
+            // EventIds, PlaceIds, or circle indices that are invalid here.
             self.pay(Purse::Outside, Purse::Person(id), was.money);
-            ids.push(id);
         }
         let Some(&id) = ids.first() else { return };
         let mate = ids.get(1).copied();
@@ -540,7 +629,11 @@ impl City {
                     to: b.trip.as_ref().map_or(at, |t| t.to),
                     feels: w.feels(id),
                     made_up: [false, true].map(|man| w.made_up(id, man)),
-                    nature: if w.is_person(id) { w.who(id).nature } else { Nature5::default() },
+                    nature: if w.is_person(id) {
+                        w.who(id).nature
+                    } else {
+                        Nature5::default()
+                    },
                 });
             }
         }
@@ -657,5 +750,155 @@ impl City {
         (0..self.quarters.len())
             .map(|i| self.read(i).all_money())
             .sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inner::{Habit, Mark, Memory, Source, Word};
+    use crate::living::circles::Secret;
+    use crate::living::trust::{Pledge, Vow};
+    use crate::living::ways::{Injury, Part};
+
+    #[test]
+    fn comes_in_preserves_valid_identity_and_drops_invalid_refs() {
+        let mut w0 = World::small(1);
+        let mut w1 = World::small(2);
+        w0.advance(2 * DAY);
+        w1.advance(2 * DAY);
+        let money_before = w0.all_money() + w1.all_money();
+        let (a, b) = w0.couples()[0];
+        let home = w0.who(a).home;
+        w0.who_mut(b).home = home;
+        let outsider = (0..w0.beings.len() as Id)
+            .find(|&i| i != a && i != b && w0.is_person(i))
+            .unwrap();
+        let now = w0.now;
+        {
+            let p = w0.who_mut(a);
+            p.ties.clear();
+            p.ties.push(Tie {
+                who: b,
+                like: 0.87,
+                known: 0.95,
+                spark: 0.8,
+                friends: true,
+                trust: 0.91,
+                owes: 1234,
+                sore: 5,
+                because: 7,
+                met: now,
+                fought: 0,
+                ..Tie::default()
+            });
+            p.ties.push(Tie {
+                who: outsider,
+                like: 0.5,
+                ..Tie::default()
+            });
+            p.injuries.push(Injury {
+                part: Part::Leg,
+                bad: 0.4,
+                stays: 0.4,
+                event: 9,
+            });
+            p.memories.list.push(Memory {
+                event: 9,
+                feel: -0.7,
+                strength: 0.79,
+                when: now as f64,
+            });
+            p.memories.marks.push(Mark {
+                event: 9,
+                feel: 0.8,
+                when: now as f64,
+                back: now as f64,
+            });
+            p.memories.marks.push(Mark {
+                event: 9,
+                feel: -0.8,
+                when: now as f64,
+                back: now as f64,
+            });
+            p.vows.clear();
+            p.vows.push(Vow {
+                to: b,
+                what: Pledge::PayBack,
+                by: now + DAY,
+                came: false,
+                said: 9,
+            });
+            p.vows.push(Vow {
+                to: b,
+                what: Pledge::Meet(0),
+                by: now + DAY,
+                came: false,
+                said: 9,
+            });
+            p.hearsay.list.push(Word {
+                event: 9,
+                about: b,
+                worth: 0.5,
+                source: Source::Saw,
+                passed: 0,
+                when: now as f64,
+            });
+            p.habits.list.push(Habit {
+                part: 0,
+                task: 1,
+                place: 2,
+                worth: 0.8,
+                times: 5,
+            });
+            p.circles.push(0);
+            p.secrets.push(Secret { event: 9, of: b });
+        }
+        let prev_len = w1.beings.len() as Id;
+        w0.move_out(a, 1, Push::Up, 0);
+        let house = w0.leaving.pop().expect("household left");
+        w1.comes_in(house);
+        let (a2, b2) = (prev_len, prev_len + 1);
+        assert_eq!(w1.partner(a2), Some(b2));
+        assert_eq!(w1.partner(b2), Some(a2));
+        let p = w1.who(a2);
+        assert_eq!(p.ties.len(), 1);
+        let t = p.ties[0];
+        assert_eq!(t.who, b2);
+        assert!((t.like - 0.87).abs() < 1e-6);
+        assert!((t.trust - 0.91).abs() < 1e-6);
+        assert!(t.friends);
+        assert_eq!((t.owes, t.sore, t.because), (1234, 0, 0));
+        assert_eq!(p.injuries.len(), 1);
+        assert_eq!((p.injuries[0].part, p.injuries[0].event), (Part::Leg, 0));
+        assert!(
+            p.memories
+                .list
+                .iter()
+                .any(|m| m.event == 0 && (m.feel - -0.7).abs() < 1e-6)
+        );
+        assert_eq!(p.memories.marks.len(), 1);
+        assert!(p.memories.marks[0].feel > 0.0 && p.memories.marks[0].event == 0);
+        assert_eq!(p.vows.len(), 1);
+        assert_eq!(
+            (p.vows[0].to, p.vows[0].what, p.vows[0].said),
+            (b2, Pledge::PayBack, 0)
+        );
+        assert!(p.hearsay.list.is_empty());
+        assert!(p.habits.list.is_empty());
+        assert!(p.circles.is_empty());
+        assert!(p.secrets.is_empty());
+        // Migrated event==0 memory timestamp survives fold/unfold.
+        let land1 = w1.land.clone();
+        let unfolded = World::unfold(land1, &w1.clone().fold());
+        let mem = unfolded
+            .who(a2)
+            .memories
+            .list
+            .iter()
+            .find(|m| m.event == 0)
+            .expect("kept");
+        assert!(mem.when > 0.0);
+        assert_eq!(w0.all_money() + w1.all_money(), money_before);
     }
 }

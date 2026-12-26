@@ -97,9 +97,10 @@ repository = "https://github.com/xirtus/Foreplay"
 homepage = "https://sexos.dev"
 
 [workspace.dependencies]
-# One Matsynth for the whole engine. scripts/roll.py moves these to its newest version.
-foreplay-matsynth = { package = "matsynth", git = "https://github.com/xirtus/Matsynth", rev = "5a34614fb7f1a9ef6c55a04848bae5c9c2a77e18" }
-matsynth = { git = "https://github.com/xirtus/Matsynth", rev = "5a34614fb7f1a9ef6c55a04848bae5c9c2a77e18" }
+# One MapSynth for the whole engine. scripts/roll.py moves these to its newest version.
+# It was called Matsynth until 2026-12-26; in our code it keeps that name.
+foreplay-matsynth = { package = "mapsynth", git = "https://github.com/xirtus/Matsynth", rev = "758c3d01eb189a45f954a0d6c4a293e6d80fcc4f" }
+matsynth = { package = "mapsynth", git = "https://github.com/xirtus/Matsynth", rev = "758c3d01eb189a45f954a0d6c4a293e6d80fcc4f" }
 # Principle #1 (from 3JSE): Bevy is an upgradable modular substrate, NEVER a fork.
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std", "bevy_reflect"] }
 bevy_reflect = { version = "0.20.1", default-features = false, features = ["std"] }

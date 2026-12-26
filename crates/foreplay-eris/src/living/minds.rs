@@ -20,7 +20,7 @@ table! {
     diligent, honest, bold, social, hot,
     evening, dark, awake,
     // Of one offer.
-    bare, broke, heard, temptation, habit, liking, love,
+    bare, broke, heard, temptation, habit, outdoors, liking, love,
     fear, urge, grime, craves,
 }
 
@@ -68,6 +68,7 @@ pub fn town() -> &'static Town {
             heard: m.fact("heard of a place"),
             temptation: m.fact("temptation"),
             habit: m.fact("habit"),
+            outdoors: m.fact("outdoors"),
             liking: m.fact("liking for it"),
             love: m.fact("in love"),
             urge: m.fact("needs to go"),
@@ -114,6 +115,7 @@ pub fn town() -> &'static Town {
                     .pull(0.25, f.bored, line())
                     .pull(0.1, f.social, line())
                     .pull(0.1, f.habit, line())
+                    .pull(0.55, f.outdoors, line())
                     .gate(f.hunger, hungry())
                     .setback(HOUR),
             ),
@@ -288,6 +290,7 @@ pub fn town() -> &'static Town {
                     .pull(0.62, f.bored, longing())
                     .pull(0.2, f.lonely, longing())
                     .pull(0.1, f.habit, line())
+                    .pull(0.3, f.outdoors, line())
                     .gate(f.awake, line())
                     .tiring(0.12, 0, 30.0 * HOUR),
             ),
