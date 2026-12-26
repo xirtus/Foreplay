@@ -10,7 +10,7 @@ use crate::wardrobe::Dressed;
 use bevy_math::{Vec2, Vec3};
 use foreplay_drape::shoe::{Close as Lacing, Panel, Shod, Shoe, Sole, Toe};
 use foreplay_drape::trim::{Lay, Piece, Stuff, normals, strap};
-use foreplay_drape::{Arms, Design, Elastic, Fabric, Line, Lower, Top};
+use foreplay_drape::{Arms, Design, Elastic, Fabric, Line, Lower, Sewn, Top};
 
 /// What is sewn on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,6 +59,9 @@ pub enum Print {
     Stripes(f32, [f32; 3], f32),
     /// Two-way checks.
     Check(f32, [f32; 3]),
+    /// Rings round the hem and the cuffs of a team's kit: how far from the edge, how wide, and
+    /// their colour. Only [`Garment::dyes`] knows where the edges are.
+    Rings(f32, f32, [f32; 3]),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -72,6 +75,8 @@ pub struct Garment {
     pub dye: [[f32; 3]; 2],
     pub print: Print,
     pub trims: &'static [Trim],
+    /// Sewn on the back, in the second colour.
+    pub number: Option<u8>,
     /// 0 for the sofa, 1 for a night out.
     pub dressy: f32,
 }
@@ -110,7 +115,7 @@ const CHARCOAL: [f32; 3] = [0.040, 0.042, 0.047];
 const INDIGO: [[f32; 3]; 2] = [[0.030, 0.055, 0.125], [0.58, 0.57, 0.53]];
 
 const fn made(name: &'static str, design: Design, fabric: Fabric, cloth: &'static str, dye: [[f32; 3]; 2], trims: &'static [Trim], dressy: f32) -> Garment {
-    Garment { name, design, fabric, cloth, dye, print: Print::Plain, trims, dressy }
+    Garment { name, design, fabric, cloth, dye, print: Print::Plain, trims, number: None, dressy }
 }
 const VEE: Top = Top::Neck { line: Line::Vee, wide: 0.085, front: 0.165, back: 0.016 };
 const SHIRT_NECK: Top = Top::Neck { line: Line::Round, wide: 0.076, front: 0.075, back: 0.012 };
@@ -189,6 +194,14 @@ pub const SNOW_WEAR: [Garment; 2] = [
     made("ski jacket", Design { elastic: Elastic { hem: 0.94, cuff: 0.70, deep: 0.045, ..NONE }, ..top(Top::Neck { line: Line::Round, wide: 0.088, front: 0.070, back: 0.012 }, sleeve(1.0, 0.16), 0.0, 0.27, hem(0.62, 0.02)) }, Fabric::TWILL, "canvas", same(NEON[3].1), &[Trim::Hood(0.24), Trim::Zip, Trim::SidePockets], 0.3),
 ];
 
+/// What hockey is played in, over the pads: socks, then the short pants, then the jersey. Like
+/// [`SNOW_WEAR`], no everyday clothes.
+pub const HOCKEY_WEAR: [Garment; 3] = [
+    Garment { print: Print::Rings(0.170, 0.085, WHITE), ..made("hockey socks", Design { elastic: Elastic { waist: 0.9, hem: 0.80, deep: 0.03, ..NONE }, ..bottom(-0.01, 0.6, 0.03, legs(2.90, 0.55, 0.085, 0.0)) }, Fabric::JERSEY, "rib knit", same(NEON[3].1), &[], 0.1) },
+    made("hockey pants", Design { elastic: Elastic { waist: 0.9, deep: 0.04, ..NONE }, ..bottom(0.03, 0.05, 0.17, legs(1.76, 0.05, 0.22, 0.01)) }, Fabric::TWILL, "canvas", same(CHARCOAL), &[], 0.1),
+    Garment { print: Print::Rings(0.055, 0.075, WHITE), ..made("hockey jersey", top(Top::Neck { line: Line::Vee, wide: 0.094, front: 0.125, back: 0.014 }, sleeve(1.0, 0.20), 0.0, 0.36, hem(0.66, 0.02)), Fabric::JERSEY, "jersey", same(NEON[3].1), &[Trim::Neckband(0.024)], 0.2) },
+];
+
 /// A number from 0 to 1 out of three whole ones.
 fn chance(i: i32, j: i32, k: u32) -> f32 {
     let mut h = (i as u32).wrapping_mul(0x9E37_79B1) ^ (j as u32).wrapping_mul(0x85EB_CA77) ^ k.wrapping_mul(0xC2B2_AE3D);
@@ -242,7 +255,7 @@ impl Print {
     #[must_use]
     pub fn dye(&self, p: Vec2, ground: Vec3, px: f32) -> Vec3 {
         match *self {
-            Self::Plain => ground,
+            Self::Plain | Self::Rings(..) => ground,
             Self::Stripes(wide, c, gap) => {
                 let step = wide * gap;
                 let y = p.y.rem_euclid(step);
@@ -309,7 +322,7 @@ impl Print {
 /// A garment by name.
 #[must_use]
 pub fn garment(name: &str) -> Option<&'static Garment> {
-    CLOSET.iter().chain(&SNOW_WEAR).find(|g| g.name == name)
+    CLOSET.iter().chain(&SNOW_WEAR).chain(&HOCKEY_WEAR).find(|g| g.name == name)
 }
 
 /// Something that sits on the skin: a cut of [`crate::fitted`] in a cloth and a colour.
@@ -560,6 +573,10 @@ impl Garment {
         // a pocket with a pointed foot, its top at `y`
         let pocket = |x: f32, y: f32, w: f32| vec![Vec2::new(x - w * 0.5, y), Vec2::new(x - w * 0.47, y - w * 0.95), Vec2::new(x, y - w * 1.18), Vec2::new(x + w * 0.47, y - w * 0.95), Vec2::new(x + w * 0.5, y)];
         let thick = self.fabric.thick;
+        if let Some(n) = self.number {
+            let mid = Vec2::new(0.0, m.joints[0].y - 0.255);
+            out.extend(Self::numerals(n, mid, 0.27).iter().filter_map(|b| lay.patch(b, true, thick + 0.0045, 0.0, 0.016, Stuff::Numeral)));
+        }
         for t in self.trims {
             match *t {
                 Trim::Neckband(h) => out.extend(lay.neckband(h, thick.max(0.0014))),
@@ -750,6 +767,68 @@ pub const DYES: [[f32; 3]; 16] = [
 ];
 
 impl Garment {
+    /// The second colour: of the print, or the weft.
+    #[must_use]
+    pub fn colour2(&self) -> [f32; 3] {
+        match self.print {
+            Print::Plain => self.dye[1],
+            Print::Aloha([_, c, _]) | Print::Stripes(_, c, _) | Print::Check(_, c) | Print::Rings(_, _, c) => c,
+        }
+    }
+
+    /// The dye of each point of the garment as it is sewn, with its print, where the cloth is dyed
+    /// `ground`; `px` is how far the points are apart.
+    #[must_use]
+    pub fn dyes(&self, sewn: &Sewn, ground: Vec3, px: f32) -> Vec<Vec3> {
+        let mut out = vec![ground; sewn.at.len()];
+        for (t, q) in sewn.tris.iter().zip(&sewn.flat) {
+            for (i, p) in t.iter().zip(q) {
+                out[*i as usize] = match self.print {
+                    Print::Rings(from, wide, c) => {
+                        let far = sewn.edge[*i as usize][0];
+                        // The neck is an edge too, but wears no rings.
+                        let neck = sewn.arm.is_some_and(|[tip, pit, _]| p.y > pit.y && p.x.abs() < tip.x.max(pit.x));
+                        let on = if neck { 0.0 } else { ink(0.5 * wide - (far - from - 0.5 * wide).abs(), px) };
+                        over(ground, c.into(), on)
+                    }
+                    print => print.dye(*p, ground, px),
+                };
+            }
+        }
+        out
+    }
+
+    /// The strokes of the number on the back, its middle at `at` on the pattern: block numerals
+    /// `high` metres high. Right and left change places on a back.
+    fn numerals(number: u8, at: Vec2, high: f32) -> Vec<Vec<Vec2>> {
+        let (w, h, s) = (0.29 * high, 0.5 * high, 0.165 * high);
+        // As a clock shows them: top, upper right, lower right, bottom, lower left, upper left, middle.
+        const ON: [u8; 10] = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F];
+        let cut = 0.42 * s;
+        let p = Vec2::new;
+        let all = |digit: u8, x: f32| -> Vec<Vec<Vec2>> {
+            let bars = [
+                vec![p(-w + s, h - s), p(w - s, h - s), p(w - 0.5 * cut, h - 0.5 * cut), p(w - cut, h), p(cut - w, h), p(0.5 * cut - w, h - 0.5 * cut)],
+                vec![p(w - s, 0.5 * s), p(w - 0.5 * s, 0.0), p(w, 0.5 * s), p(w, h - cut), p(w - 0.5 * cut, h - 0.5 * cut), p(w - s, h - s)],
+                vec![p(w - s, s - h), p(w - 0.5 * cut, 0.5 * cut - h), p(w, cut - h), p(w, -0.5 * s), p(w - 0.5 * s, 0.0), p(w - s, -0.5 * s)],
+                vec![p(cut - w, -h), p(w - cut, -h), p(w - 0.5 * cut, 0.5 * cut - h), p(w - s, s - h), p(s - w, s - h), p(0.5 * cut - w, 0.5 * cut - h)],
+                vec![p(-w, cut - h), p(0.5 * cut - w, 0.5 * cut - h), p(s - w, s - h), p(s - w, -0.5 * s), p(0.5 * s - w, 0.0), p(-w, -0.5 * s)],
+                vec![p(-w, 0.5 * s), p(0.5 * s - w, 0.0), p(s - w, 0.5 * s), p(s - w, h - s), p(0.5 * cut - w, h - 0.5 * cut), p(-w, h - cut)],
+                vec![p(0.5 * s - w, 0.0), p(s - w, -0.5 * s), p(w - s, -0.5 * s), p(w - 0.5 * s, 0.0), p(w - s, 0.5 * s), p(s - w, 0.5 * s)],
+            ];
+            let one = vec![vec![p(-0.5 * s, -h), p(0.5 * s, -h), p(0.5 * s, h), p(-0.2 * s, h), p(-1.2 * s, h - 0.9 * s), p(-1.2 * s, h - 1.6 * s), p(-0.5 * s, h - 1.2 * s)]];
+            let mine = if digit == 1 { one } else { bars.into_iter().enumerate().filter(|(k, _)| ON[digit as usize] >> k & 1 == 1).map(|b| b.1).collect() };
+            mine.into_iter().map(|b| b.into_iter().rev().map(|q| at + p(-(q.x + x), q.y)).collect()).collect()
+        };
+        if number < 10 {
+            return all(number, 0.0);
+        }
+        let step = w + 0.30 * s;
+        let mut out = all(number / 10 % 10, -step);
+        out.extend(all(number % 10, step));
+        out
+    }
+
     /// Cut from cloth of another colour. Prints lose their ground colour only, a net of silver
     /// stays as it is.
     #[must_use]

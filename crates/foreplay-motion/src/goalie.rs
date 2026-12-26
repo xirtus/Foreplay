@@ -132,6 +132,8 @@ pub struct Goalie {
     pub saves: u32,
     /// When they last had to do with the puck.
     last: f32,
+    /// When a shot last came at them.
+    shot: f32,
     skill: f32,
     seed: u32,
     n: u32,
@@ -173,6 +175,7 @@ impl Goalie {
             over: 0.0,
             saves: 0,
             last: -9.0,
+            shot: -9.0,
             skill,
             seed,
             n: 0,
@@ -285,6 +288,7 @@ impl Goalie {
             self.off = Vec3::new(self.dice(), 0.6 * self.dice(), 0.0) * (0.35 * far);
         }
         self.seen += dt;
+        self.shot = self.clock;
         if self.seen < SEES {
             return;
         }
@@ -344,7 +348,8 @@ impl Goalie {
         }
         let low = smooth(self.down);
         // Heading.
-        let face = if away.length() > 0.4 { away.x.atan2(away.z) } else { self.yaw };
+        // Who has the puck, or goes to it, does not turn after it.
+        let face = if self.held.is_some() { g.out.x.atan2(g.out.z) } else if self.comes.is_some() && away.length() < 1.6 { self.yaw } else if away.length() > 0.4 { away.x.atan2(away.z) } else { self.yaw };
         let ahead = g.out.x.atan2(g.out.z);
         let face = ahead + wrap_pi(face - ahead).clamp(-1.25, 1.25);
         self.yaw = wrap_pi(self.yaw + wrap_pi(face - self.yaw).clamp(-5.0 * dt, 5.0 * dt) * (1.0 - 0.5 * low));
@@ -637,7 +642,7 @@ impl Goalie {
 
     /// One more shot stopped; what comes off them and back is the same one.
     fn count(&mut self) {
-        if self.seen > 0.0 && self.clock - self.last > 1.0 {
+        if self.clock - self.shot < 0.5 && self.clock - self.last > 1.0 {
             self.saves += 1;
         }
         self.last = self.clock;

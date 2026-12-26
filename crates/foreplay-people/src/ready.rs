@@ -635,7 +635,9 @@ impl ReadyCloth {
             let fits = |j: usize| arms || !arm[j];
             nearest(body, fitted[i], |j| fits(j) && faces[j].dot(outs[i]) > 0.2).filter(|h| h.0 < 0.30).or_else(|| nearest(body, fitted[i], fits))
         };
-        let mut lies: Vec<_> = (0..fitted.len()).map(|i| on(i, true)).collect();
+        // What ends below the shoulders has no sleeves: wide pants beside a hand are not on it.
+        let sleeves = fitted.iter().any(|p| p.y > shoulder - 0.15);
+        let mut lies: Vec<_> = (0..fitted.len()).map(|i| on(i, sleeves)).collect();
         let on_arm: Vec<usize> = (0..fitted.len()).filter(|i| lies[*i].is_some_and(|h| arm[h.1 as usize])).collect();
         for i in &on_arm {
             let (p, out) = (fitted[*i], outs[*i]);
