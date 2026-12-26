@@ -3817,7 +3817,7 @@
       "dive::finds::Finds"
     ],
     "used_by": [
-      "suprasurfer-island"
+      "crates/foreplay-showcase"
     ],
     "controls": {
       "C": "follow, eyes, drone, boat view",
