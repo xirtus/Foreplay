@@ -332,6 +332,15 @@ struct Run {
     herd: Option<Herd>,
 }
 
+/// Where racers stand in the gate, metres down the course.
+const START: f32 = -1.5;
+
+/// Hands on the posts of the start hold a racer back until the gate falls.
+fn hold(r: &mut Rider) {
+    r.skier.at.z = START;
+    r.skier.velocity.z = 0.0;
+}
+
 impl Run {
     fn new(scene: &str, crew: &[Who]) -> Self {
         let me = &crew[0].me;
@@ -420,7 +429,7 @@ impl Run {
             _ => (Slope::new(num("FALL", 26.0), 2.4, num("RHO", 55.0)), Skis::POWDER, 7.0),
         };
         let cover = Cover::new(0.05);
-        let from = match scene { "moguls" => (Moguls::FIELD.line(0.1), 14.0), "cross" => (LANES[0], -1.5), _ => (0.0, 0.0) };
+        let from = match scene { "moguls" => (Moguls::FIELD.line(0.1), 14.0), "cross" => (LANES[0], START), _ => (0.0, 0.0) };
         let mut rider = Rider::new(me.build().clone(), skis, &slope, &cover, from, 0.0);
         rider.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * speed;
         if scene == "fall" {
@@ -435,7 +444,7 @@ impl Run {
             }
             if scene == "cross" {
                 // How long each of them takes to see the gate fall: a few hundredths apart, as on a results list.
-                let r = Rider::new(w.me.build().clone(), skis, &slope, &cover, (LANES[k % 4], -1.5), 0.0);
+                let r = Rider::new(w.me.build().clone(), skis, &slope, &cover, (LANES[k % 4], START), 0.0);
                 return (r, Lane::Cross(LANES[k % 4], [0.0, 0.04, 0.11, 0.06][k % 4]));
             }
             let side = if k % 2 == 1 { 1.0 } else { -1.0 };
@@ -475,6 +484,7 @@ impl Run {
             Some(Waits { looks: all[to].0 + Vec3::Y * 0.72, talks: speaker == k })
         };
         for (k, (r, p)) in self.crew.iter_mut().enumerate() {
+            let waits = if let Lane::Cross(_, late) = &p { 0.7 + *late } else { 0.0 };
             let wish = match p {
                 Lane::Stand => Wish { brake: 1.0, waits: chat(k + 1), ..Wish::default() },
                 Lane::Line(p) => {
@@ -486,6 +496,9 @@ impl Run {
                 Lane::Race(tuck) => Wish { tuck: *tuck, ..Wish::default() },
             };
             r.step(DT, &wish, &self.slope, &mut self.cover);
+            if waits > t {
+                hold(r);
+            }
             self.spray.throw(&r.skier, num("PUFF", 0.0003));
             self.spray.wade(&r.cuts, 0.0006);
             let (cover, slope) = (&self.cover, &self.slope);
@@ -527,6 +540,9 @@ impl Run {
             _ => wish,
         };
         self.rider.step(DT, &wish, &self.slope, &mut self.cover);
+        if self.scene == "cross" && t < 0.7 {
+            hold(&mut self.rider);
+        }
         if let Some(herd) = &mut self.herd {
             herd.step(self.rider.skier.at, &self.slope, &mut self.cover);
         }

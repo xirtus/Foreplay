@@ -25,8 +25,8 @@ case $shot in
     face) set -- powder 2.5 96 MORE=7 FALL=36 RHO=58 AS=1 LIGHT=0.55 FILM=12,2.6,0.8,1.3 ALONG=1.9,0.35,-0.30,60 ;;
     steep) set -- steep 4.6 150 LONG=200 AS=0 LIGHT=0.40 SUN=-100 HIGH=0.42 FILM=20,120,0.075,50 ;;
     drop) set -- drop 0.6 84 AS=1 LIGHT=0.55 FILM=25,15,0.32,2.2 ;;
-    gate) set -- cross 0.5 84 CREW=4 AS=0 LIGHT=0.55 FILM=30,10,0.32,1.6 ;;
-    race) set -- cross 7.0 100 CREW=4 AS=0 LIGHT=0.55 FILM=28,15,0.27,2.0 ;;
+    gate) set -- cross 0.5 96 MORE=4 CREW=4 AS=0 LIGHT=0.55 FILM=30,10,0.32,1.6 ;;
+    race) set -- cross 7.4 100 MORE=4 CREW=4 AS=0 LIGHT=0.55 FILM=28,15,0.22,2.0 ;;
     pipe) set -- pipe 4.4 96 AS=0 LIGHT=0.5 FILM=15,14,0.36,0.8 ;;
     *) echo "no shot called $shot" >&2; exit 1 ;;
 esac
