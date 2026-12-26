@@ -568,3 +568,30 @@ fn roads_have_no_steps() {
     println!("{steps} of {n} steps over 3 cm, worst {:.3} m at {}", worst.0, worst.1);
     assert!(n > 5000 && steps * 500 < n, "{steps} of {n}");
 }
+
+#[test]
+fn one_walks_from_the_beach_into_the_glass_tunnel() {
+    let lay = lay();
+    let w = IslandWorld::new(lay);
+    let door = crate::sea_door::SeaDoor::new(lay, 0.0);
+    let (_, spur) = crate::sea_door::SeaDoor::spur(lay);
+    // over the land, up the steps, down the stair and through the passage
+    let from = door.at(0.0, -12.0);
+    let n = (from.distance(spur + door.ahead * 6.0) / 0.1) as i32;
+    let mut feet = Vec3::new(from.x, w.ground_below(Vec3::new(from.x, 8.0, from.y)), from.y);
+    for k in 0..n {
+        let p = from + door.ahead * (k as f32 * 0.1);
+        let y = w.ground_below(Vec3::new(p.x, feet.y + 0.4, p.y));
+        let at = Vec3::new(p.x, y, p.y);
+        assert!((y - feet.y).abs() < 0.4, "a step of {} m at {k}, {at}", y - feet.y);
+        assert!(!w.blocked(at, 0.33), "stopped at {k}, {at}");
+        assert!(w.water_at(at + Vec3::Y * 0.9, 0.0).is_none(), "wet at {k}, {at}");
+        feet = at;
+    }
+    assert!(feet.y < lay.tunnel.y, "ends at {feet}");
+    // the rail holds, and beside the stair one stands on the terrace
+    let q = door.at(2.6, 0.0);
+    assert!((w.ground_below(Vec3::new(q.x, 4.0, q.y)) - door.terrace()).abs() < 0.02);
+    let r = door.at(foreplay_riviera::sea_door::WAY as f32 + 0.2, 0.0);
+    assert!(w.blocked(Vec3::new(r.x, door.terrace(), r.y), 0.33));
+}
