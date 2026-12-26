@@ -727,6 +727,7 @@ pub static ALL: &[Entry] = &[
     is("lion", "lion", "Panthera leo", Land, Growing, Walks(Plan::lion)).furry(),
     is("lioness", "lioness", "Panthera leo", Land, Growing, Walks(Plan::lioness)).furry(),
     is("tiger", "tiger", "Panthera tigris", Land, Growing, Walks(Plan::tiger)).furry(),
+    is("white-tiger", "white tiger", "Panthera tigris", Land, Growing, Walks(Plan::white_tiger)).furry(),
     is("leopard", "leopard", "Panthera pardus", Land, Growing, Walks(Plan::leopard)).furry(),
     is("puma", "mountain lion", "Puma concolor", Land, Growing, Walks(Plan::puma)).furry(),
     is("lynx", "Canada lynx", "Lynx canadensis", Land, Growing, Walks(Plan::lynx)).furry(),

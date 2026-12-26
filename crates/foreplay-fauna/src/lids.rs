@@ -1568,7 +1568,7 @@ impl Plan {
                 fold: 0.12,
                 ..round
             },
-            (AnimalEye::Tiger, _) => Slit {
+            (AnimalEye::Tiger | AnimalEye::WhiteTiger, _) => Slit {
                 up: 0.50,
                 low: 0.64,
                 ends: [1.36, 1.12],
