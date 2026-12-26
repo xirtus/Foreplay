@@ -5,20 +5,26 @@
 //! eye shut in a blink stays shut in a squint.
 //!
 //! How far an ear turns and a jaw drops at a number of 1 is by eye. No bones for them yet, so
-//! nothing shows of them: the tongue, licking, panting and sniffing.
+//! nothing shows of them: the tongue, licking, panting and sniffing, whiskers and nostrils, and the
+//! lips of all but the wolves.
 
 use super::{Glance, Walker, hunt::WIDE};
 use crate::mien::{self, Mien, Mood, Visage};
 use crate::muzzle::Grin;
+use crate::plan::Plan;
 use bevy_math::Quat;
 
 /// How far the jaw drops when it only hangs open, in radians.
 const DROPS: f32 = 0.55;
 
-/// The face of the kind that goes by this name.
-fn visage(name: &str) -> Option<&'static Visage> {
-    Some(match name {
+/// The face of its kind.
+fn visage(plan: &Plan) -> Option<&'static Visage> {
+    Some(match plan.name {
+        _ if plan.has_mask() => &mien::CAT,
         "grey wolf" | "male grey wolf" => &mien::WOLF,
+        "dog" => &mien::DOG,
+        "house cat" => &mien::CAT,
+        "riding horse" | "zebra" => &mien::HORSE,
         _ => return None,
     })
 }
@@ -61,7 +67,7 @@ impl Face {
         Glance {
             shut: [own.shut[0].max(shut[0]), own.shut[1].max(shut[1])],
             brow: own.brow.max(more(mien::BROW)),
-            wide: own.wide.max(more(mien::LID)),
+            wide: own.wide.max(more(mien::LID)).max(more(mien::EYE_WHITE)),
             ..own
         }
     }
@@ -93,7 +99,7 @@ impl Walker {
     /// assert!(wolf.feels(Some(Mood::of(Feeling::Threat, 1.0))));
     /// ```
     pub fn feels(&mut self, mood: Option<Mood>) -> bool {
-        let Some(visage) = visage(self.plan.name) else { return false };
+        let Some(visage) = visage(&self.plan) else { return false };
         match (mood, &mut self.face) {
             (Some(mood), Some(face)) => face.mood = mood,
             (Some(mood), none) => *none = Some(Face { mien: Mien::new(visage, self.plan.seed), mood }),
@@ -127,7 +133,7 @@ mod tests {
     use super::*;
     use crate::mien::Feeling;
     use crate::plan::bone;
-    use crate::{Intent, Plan};
+    use crate::Intent;
     use bevy_math::Vec3;
 
     const DT: f32 = 1.0 / 120.0;

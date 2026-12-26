@@ -17,6 +17,8 @@
     "Body",
     "Soft",
     "Walker",
+    "Walker::feels",
+    "mien::Mien",
     "Intent",
     "Paint",
     "Muscle",
