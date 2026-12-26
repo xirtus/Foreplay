@@ -663,7 +663,7 @@ fn main() {
                         }
                         let (at, turn) = who.me.skull();
                         who.one.let_hair_fall(turn);
-                        let mut laid = who.one.lay(&who.pose, at, turn).expect("a pose");
+                        let mut laid = who.one.lay(&who.pose, at - who.base, turn).expect("a pose");
                         who.skin.clone_from(&laid.skin);
                         if goalie {
                             sizes.hide_hand(&mut laid.skin, true);
