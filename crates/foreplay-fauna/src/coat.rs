@@ -210,8 +210,12 @@ impl Skin {
         }
         let patch = 0.75 * noise(q * vec3(6.0, 8.0, 6.0), self.seed + 8)
             + 0.55 * noise(q * vec3(24.0, 30.0, 11.0), self.seed + 9);
-        let first = 0.8 * smooth(0.84, 0.93, q.y) + if on == bone::HEAD { 0.9 } else { 0.0 };
-        smooth(-0.50, 0.50, 3.0 * self.winter - 1.8 + patch + first)
+        let first = 0.8 * smooth(0.84, 0.93, q.y) + match on {
+                bone::HEAD => 0.9,
+                bone::NECK | bone::NAPE => -0.45,
+                _ => 0.0,
+            };
+        smooth(-0.85, 0.85, 3.0 * self.winter - 1.8 + patch + first)
     }
 
     /// The colour of one hair of a moulting deer, where the coat has `colour`:
@@ -295,7 +299,7 @@ impl Skin {
         // White round the eye, most above and before it, and a black rim.
         let d = m - PUPIL;
         let ring = vec3(d.x * 0.5, d.y, d.z * 0.72).length() + 2.5 * w;
-        blend(&mut c, white * 0.92, smooth(33.0, 20.0, ring) * 0.84);
+        blend(&mut c, white * 0.88, smooth(30.0, 18.0, ring) * (0.68 + 0.10 * smooth(-10.0, 10.0, d.y)));
         blend(&mut c, dark, smooth(16.5, 13.5, ring) * 0.85);
         // The gland before the eye, where the tears run.
         let tear = smooth(4.0, 1.5, (d.y + 0.50 * d.z.max(0.0) + 2.0).abs())

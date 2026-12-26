@@ -470,7 +470,11 @@ impl Beast {
                 // the hair stands on the skin as it is, or it would grow inwards.
                 let c = &tris[k].c;
                 let flat = (c[1].p - c[0].p).cross(c[2].p - c[0].p).normalize_or(n);
-                let flat = if flat.dot(n) < 0.0 { -flat } else { flat };
+                // Which side of it is out is known from the animal at rest: in a
+                // deep fold the normals themselves may have turned inwards.
+                let r = ids.map(|i| &grown.vertices[i]);
+                let out = (r[1].pos - r[0].pos).cross(r[2].pos - r[0].pos).dot(r[0].normal + r[1].normal + r[2].normal) >= 0.0;
+                let flat = if out { flat } else { -flat };
                 let n = n
                     .lerp(flat, smooth(0.96, 0.80, flat.dot(n)))
                     .normalize_or(n);
@@ -602,8 +606,23 @@ impl Beast {
                 }
                 if (deer(plan.name) || plan.name == "riding horse") && !(bone::EAR_L..=bone::EAR_R).contains(&on) && on != bone::TAIL && !(on == bone::HEAD && deer(plan.name)) {
                     let banded = if deer(plan.name) { Some(plan.skin.winter) } else { None };
-                    let loose = if matches!(on, bone::NECK | bone::NAPE) { 0.60 } else { 0.25 };
-                    laid(&mut tris, (root, n, lie), long, colour, (banded, loose, thick), rng);
+                    let loose = if matches!(on, bone::NECK | bone::NAPE) {
+                        0.60
+                    } else if deer(plan.name) {
+                        // Down the flank and behind the shoulder it parts here and there.
+                        0.25 + (0.45 + 0.30 * smooth(1.0, 0.6, plan.skin.winter) * smooth(0.0, 0.4, plan.skin.winter)) * smooth(-0.15, 0.45, flow(root * 3.3).z)
+                    } else {
+                        0.25
+                    };
+                    // Where the skin rises before it, as on a neck that runs up on the
+                    // shoulder, hair is lifted by it and does not grow through.
+                    let [a, b, c] = ids.map(|i| posed[i]);
+                    let (e, f) = (b.0 - a.0, c.0 - a.0);
+                    let (ee, ff, ef, el, fl) = (e.dot(e), f.dot(f), e.dot(f), e.dot(lie), f.dot(lie));
+                    let det = (ee * ff - ef * ef).max(1e-16);
+                    let (u, v) = ((el * ff - fl * ef) / det, (fl * ee - el * ef) / det);
+                    let rise = (-((b.1 - a.1) * u + (c.1 - a.1) * v).dot(lie)).clamp(0.0, 90.0);
+                    laid(&mut tris, (root, n, lie), long, colour, (banded, loose, thick, rise), rng);
                     continue;
                 }
                 hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine * thick, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }), rng);
@@ -928,13 +947,16 @@ fn hair(
 /// One hair of a coat that lies close, as on deer and horses. Little of it is
 /// seen but the last centimetre. On a deer (`banded`, how far it is winter) that
 /// is a tan band and a dark tip, on a horse one colour. `loose` is how far the
-/// hairs keep to locks, as they do down a deer's neck.
-fn laid(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), long: f32, colour: Vec3, (banded, loose, thick): (Option<f32>, f32, f32), rng: &mut Rng) {
+/// hairs keep to locks, as they do down a deer's neck, and `rise` how much the
+/// skin bends up before it, one over the radius.
+fn laid(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), long: f32, colour: Vec3, (banded, loose, thick, rise): (Option<f32>, f32, f32, f32), rng: &mut Rng) {
     let flat = |v: Vec3| v - n * v.dot(n);
     let deep = smooth(0.012, 0.045, long);
     // Locks as wide as a finger, by the end of the hair and not by its root.
     let size = 0.0035 + 0.16 * long;
-    let q = root + lie * 0.8 * long;
+    // They are longer than wide, along the body.
+    let slim = vec3(1.0, 1.0, 0.45);
+    let q = (root + lie * 0.8 * long) * slim;
     let cell = (q / size).floor();
     let mut lock = (f32::MAX, Vec3::ZERO, 0.0);
     for k in 0..27 {
@@ -955,12 +977,12 @@ fn laid(tris: &mut Vec<Tri>, (root, n, lie): (Vec3, Vec3, Vec3), long: f32, colo
     let flatly = 0.45 + 0.55 * deep;
     let start = (way + n * flatly * (0.20 + 0.12 * lift + 0.10 * rng.next()) + own * flatly * (0.16 + 0.10 * lift)).normalize();
     let droop = Vec3::NEG_Y * 0.07 * deep - n * 0.10;
-    let close = flat(lock.1 - q) * (0.10 + 0.34 * loose);
+    let close = flat((lock.1 - q) / slim) * (0.10 + 0.34 * loose);
     let side = start.cross(n).normalize_or(Vec3::X);
     let phase = 6.0 * rng.next();
     // A deer's is crinkled like a drawn wire.
     let crinkle = if banded.is_some() { 0.000_35 * deep } else { 0.0 };
-    let at = |t: f32| root + (start * t + droop * t * t) * long + close * t * t + side * crinkle * ((24.0 * t + phase).sin() - phase.sin());
+    let at = |t: f32| root + (start * t + droop * t * t) * long + close * t * t + n * 0.5 * rise * (t * long).powi(2) + side * crinkle * ((24.0 * t + phase).sin() - phase.sin());
     let half = if banded.is_some() { 0.000_10 + 0.000_05 * deep } else { 0.000_085 } * thick * (0.8 + 0.4 * rng.next());
     let face = (side.cross(start) * 0.5 + n + own * 0.5).normalize_or(n);
     let shade = (0.86 + 0.28 * rng.next()) * (1.0 + (0.10 + 0.16 * loose) * (lock.2 - 0.5)) * (1.0 + 0.10 * flow(root * 9.0).x);
