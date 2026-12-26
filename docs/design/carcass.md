@@ -42,6 +42,8 @@ stages beforehand and swaps them as the animal is eaten.
 
 - How a horse's gut is shared out between small gut, caecum and colons (the total is
   measured), and how much of a deer is rumen (80 kg to the ton).
+- How long and how full the gut of a deer is: 15 m of small gut and 7 m of colon in a
+  doe. No measurement that is free to read was found.
 - How far skin draws back from a tear, and how fast ribs give way.
 - Decay of a horse: the stages are those of boars; no study of horses was found.
 - How many flies, maggots and beetles there are, and how far a rotten gut falls in.
