@@ -9,6 +9,9 @@ them works.
 - `gun(Gun::Carbine)` gives a `BuildingModel` and `Marks` (muzzle, sight, ejection port, left hand).
 - `blade(Blade::Spear)` gives a `BuildingModel`.
 - `drone::drone()` and `drone::rotor(back)` give a flying enemy and its rotors, made apart so they spin.
+- `finds::find(Find::Jerrycan, seed, step)` gives a thing to find: jerrycan, cable reel, spark plug, scrap,
+  watch, sea glass, ribbon pole, or an outdoor air conditioner (three steps of detail).
+- `laundry::wash(Wash::Shirt, seed, step)` gives washing and its width; `peg`, `hook` and `cord` hang it up.
 - `colour(stuff, tint)` gives the colour and finish of each part.
 
 The grip frame: the palm at the origin, +Z along the barrel or blade, +Y up, the gun's right at -X.
@@ -17,5 +20,5 @@ Long guns share the fore-end `FORE` and the grip's axis `RAKE`, so one pose of t
 Pictures in seconds, without a graphics card:
 
 ```sh
-cargo run --release -p foreplay-riviera --example coastshot -- OUT.png --what guns   # or blades, hands, drone
+cargo run --release -p foreplay-riviera --example coastshot -- OUT.png --what guns   # or blades, hands, drone, finds, laundry
 ```

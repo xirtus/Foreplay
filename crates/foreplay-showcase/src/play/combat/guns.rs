@@ -23,7 +23,8 @@ pub struct Made {
 /// The bake's finest steps suit houses, so guns go through it this much larger.
 const LARGER: f32 = 10.0;
 
-fn lit(mut model: BuildingModel) -> Mesh {
+/// A model of the armory with its light and looks.
+pub fn lit(mut model: BuildingModel) -> Mesh {
     for p in &mut model.pieces {
         p.m.iter_mut().flatten().for_each(|v| *v *= LARGER);
         // clear of the ground, which would shade it
@@ -39,6 +40,7 @@ fn lit(mut model: BuildingModel) -> Mesh {
             Finish::Matt => paint(1.0, mat::GUN, 1.0),
             Finish::Woven => paint(1.0, mat::FABRIC, 0.0),
             Finish::Lacquer => paint(1.0, mat::GUN, 2.0),
+            Finish::Rusted => paint(1.0, mat::GUN, 4.0),
             Finish::Wood => paint(1.0, mat::GUN, 3.0),
             Finish::Glass => paint(1.0, mat::GLASS_DARK, 0.0),
             Finish::Glows => paint(3.0, mat::EMISSIVE, 0.0),
