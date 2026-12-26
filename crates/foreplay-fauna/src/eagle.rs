@@ -436,6 +436,7 @@ pub static GOLDEN: Kind = Kind {
         arm: 408.0,
         lance: 0.45,
         small: 0.52,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[

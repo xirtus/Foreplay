@@ -1548,6 +1548,36 @@ impl Body {
         }
     }
 
+    /// Only the skin where `inside` says so, without hair or eyes. It moves as the whole does.
+    pub(crate) fn part(&self, inside: impl Fn(Vec3) -> bool) -> Self {
+        let skin = self.locks.iter().map(|l| l.start as usize).min().unwrap_or(self.vertices.len());
+        let mut new = vec![u32::MAX; skin];
+        let mut part = Self {
+            rest: self.rest.clone(),
+            muscles: self.muscles.clone(),
+            folds: self.folds.as_ref().map(|f| (f.0, Vec::new())),
+            ..Self::default()
+        };
+        for t in self.indices.chunks(3) {
+            if t.iter().any(|&i| i as usize >= skin || !inside(self.vertices[i as usize].pos)) {
+                continue;
+            }
+            for &i in t {
+                let i = i as usize;
+                if new[i] == u32::MAX {
+                    new[i] = part.vertices.len() as u32;
+                    part.vertices.push(self.vertices[i]);
+                    part.under.extend(self.under.get(i).copied());
+                    if let (Some(to), Some(from)) = (&mut part.folds, &self.folds) {
+                        to.1.push(from.1.get(i).copied().unwrap_or(0.0));
+                    }
+                }
+                part.indices.push(new[i]);
+            }
+        }
+        part
+    }
+
     /// The same animal, bigger or smaller, as [`Plan::scale`] does it.
     pub fn scale(&mut self, k: f32) {
         for v in &mut self.vertices {
