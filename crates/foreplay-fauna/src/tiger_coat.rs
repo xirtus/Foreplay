@@ -130,10 +130,12 @@ impl Skin {
         // White below, black at the corner of the mouth.
         let chin = smooth(12.0, 0.0, m.x - 47.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
         blend(&mut c, white, chin.max(smooth(-14.0, -30.0, m.z + ragged) * smooth(-260.0, -200.0, m.y) * (0.8 - 0.35 * smooth(44.0, 54.0, m.x)) * (1.0 - stripe)));
+        // The cheek behind the corner of the mouth and along the jaw is white too.
+        blend(&mut c, white, smooth(24.0, 6.0, m.z + ragged) * smooth(-58.0, -78.0, m.y) * smooth(-260.0, -200.0, m.y) * (1.0 - stripe) * 0.92);
         let corner = near(vec3(own.x, 0.0, own.z), &[[37.0, 0.0, -6.0], [43.0, 0.0, -13.0]]) + 9.0 * smooth(-80.0, -96.0, own.y);
         blend(&mut c, BLACK * 1.2, smooth(5.5, 3.0, corner + 0.9 * ragged) * 0.92);
         blend(&mut c, BLACK * 1.5, crate::lion_coat::chin_dust(crate::cat_coat::Cat::Tiger, m, p.w) * 0.40);
-        c *= 1.0 - 0.62 * crate::lion_coat::chin_fold(m, 47.0);
+        c *= 1.0 - 0.40 * crate::lion_coat::chin_fold(m, 47.0);
         hair += chin * (3.0 + 11.0 * smooth(-22.0, -48.0, m.z));
 
         let [lips, groove, under] = crate::lion_coat::mouth(crate::cat_coat::Cat::Tiger, m, p.w, nose, 52.0);

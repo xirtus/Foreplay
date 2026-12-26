@@ -640,10 +640,20 @@ impl Skin {
                 _ => vec3(0.045, 0.026, 0.018),
             };
             // The hollow of a tiger's and a leopard's shows further out.
-            let wide = if matches!(who, Cat::Tiger | Cat::Leopard) { 0.20 } else { 0.0 };
+            let wide = match who {
+                Cat::Tiger => 0.06,
+                Cat::Leopard => 0.10,
+                _ => 0.0,
+            };
             // A bobcat's white hair reaches across most of the ear.
-            let (from, to) = if matches!(who, Cat::Bobcat | Cat::Lynx) { (-0.45, 0.15) } else { (-0.15, 0.45) };
-            let tuft = smooth(from, to, across) * smooth(0.80, 0.40, up);
+            let (from, to) = match who {
+                Cat::Bobcat | Cat::Lynx => (-0.45, 0.15),
+                Cat::Tiger => (-0.35, 0.20),
+                Cat::Leopard | Cat::Puma => (-0.25, 0.30),
+                _ => (-0.15, 0.45),
+            };
+            let top = if who == Cat::Tiger { 0.92 } else { 0.80 };
+            let tuft = smooth(from, to, across) * smooth(top, 0.45, up);
             let white = match who {
                 Cat::Bobcat => 0.85,
                 Cat::Lynx => 0.55,
@@ -659,7 +669,8 @@ impl Skin {
                 Cat::Lioness => 0.052,
                 Cat::Bobcat | Cat::Lynx => 0.042,
                 Cat::House => 0.040,
-                _ => 0.028,
+                Cat::Tiger => 0.052,
+                Cat::Leopard | Cat::Puma => 0.042,
             };
             let rim = match who {
                 Cat::Tiger => BLACK * 1.8,
