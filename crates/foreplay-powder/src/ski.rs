@@ -666,11 +666,11 @@ impl Skier {
         // Snow holds what goes through it, not legs that straighten, unless it is over the hips.
         let free = (1.0 - self.buried / (0.3 * size)).clamp(0.0, 1.0);
         let goes = self.velocity - n * (self.velocity.dot(n).max(0.0) * free);
-        let slow = |f: f32| goes.normalize_or(Vec3::ZERO) * f.min(mass * goes.length() / dt);
-        let drag = slow(
+        let slow = |goes: Vec3, f: f32| goes.normalize_or(Vec3::ZERO) * f.min(mass * goes.length() / dt);
+        let drag = slow(self.velocity, wind) + slow(
+            goes,
             rubs + works * f32::from(u8::from(!floats))
                 + if floats { 0.0 } else { ploughs }
-                + wind
                 + wades,
         );
 

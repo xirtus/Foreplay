@@ -685,7 +685,7 @@ fn main() {
     let plain = std::env::var("PLAIN").is_ok();
     let who: usize = std::env::var("AS").ok().and_then(|x| x.parse().ok()).unwrap_or(0);
     // `CREW=3`: that many of the cast on one run.
-    let mut crew: Vec<Who> = (who..who + num_env("CREW", 1.0) as usize).map(|k| Who::new(&LOOKS[k % LOOKS.len()], if scene == "groomed" || scene == "carve" { Skis::PISTE } else if scene == "moguls" { Skis::MOGUL } else { Skis::POWDER })).collect();
+    let mut crew: Vec<Who> = (who..who + num_env("CREW", 1.0) as usize).map(|k| Who::new(&LOOKS[k % LOOKS.len()], match scene.as_str() { "groomed" | "carve" | "rollers" | "pipe" => Skis::PISTE, "moguls" | "jump" => Skis::MOGUL, _ => Skis::POWDER })).collect();
     let mut run = Run::new(&scene, &crew);
     let clock = std::time::Instant::now();
     // `FILM=degrees from the way down,metres away,share of the picture a skier fills,height of the camera`: a shot.

@@ -584,7 +584,7 @@ mod tests {
         r.skier.velocity = Vec3::new(0.5, -slope.fall, 0.9).normalize() * 9.0;
         let mut side = 1.0;
         let (mut highest, mut stands, mut pain, mut flies, mut walls) = ([0.0f32; 2], 0.0f32, (0.0, String::new(), 0.0), 0.0f32, 0);
-        for i in 0..540 {
+        for i in 0..600 {
             let was = side;
             let w = pipe.ride(&r.skier, &mut side);
             walls += usize::from(was != side);
