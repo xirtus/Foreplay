@@ -654,6 +654,33 @@ In the showcase the passers-by go by it (`play/crowd.rs`): the bar, the ball, an
 company come and dance on the next bar; clear it and they finish, bow and part. The band on
 the plaza sets it while it plays. The player still changes kind by the game's own modes.
 
+### Something new (`invent.rs`, `reach.rs`)
+
+`invent` answers two questions about a situation nobody recorded.
+
+*What to do.* A situation is a few numbers, and every response (duck, catch, turn away) has soft
+bells in that space that say how much it is called for. `Reacts` lets the responses compete for the
+parts of the body they need. Those that want the same part push each other out, and what is going on
+stays until something pulls 1.35 times as hard; those that do not get in each other's way go on
+together. How fast a response comes up (a quarter of a second) and how much people differ in taste
+(12 %) are our own choice.
+
+*How to do it.* A `Family` holds takes of one kind of movement, each with the situation it was done
+in, and makes a new one by [kriging](https://doi.org/10.1145/1073204.1073313): the nearest takes
+count most, and time is mixed piece by piece so that the moment of touch stays the moment of touch.
+
+`reach` is the first family: 60 reaches of one person who stood still, with either hand, from 0.3 to
+1.7 m high (CMU motion capture, subject 144, takes 22 to 25; mocap.cs.cmu.edu, funded by NSF
+EIA-0196217). Each left out and made anew from the others:
+
+| | made against real | two real ones for places less than 5 cm apart |
+|---|---|---|
+| hand, before it is corrected | 1.7 cm (half), 4.8 cm (nine of ten) | |
+| turn of a joint | 7.3 degrees (half) | 9.4 degrees (half of 8 pairs) |
+
+The hand is then brought to the very place by back and arm together. Things nearer than about 0.6 m
+were not recorded: there the elbow bends more than a person may do it.
+
 ### Measured on a Genny person
 
 Same 19 s wish script, same 28 recorded clips (with mirrors), slide measured
