@@ -975,7 +975,10 @@ for round in 0..PULLS {
         self.laps = under.iter().enumerate().map(|(u, c)| {
             let mut own: Vec<u32> = self.rests.iter().filter(|r| r.under as usize == u + 1).map(|r| r.knot).collect();
             own.dedup();
-            let near = |p: Vec3| own.iter().any(|k| self.fitted[*k as usize].distance_squared(p) < (OVER + 0.05).max(if own.iter().any(|k| { let p = self.fitted[*k as usize]; c.fitted.iter().all(|q| q.distance(p) > OVER) }) { 0.40 } else { 0.0 }).powi(2));
+            // A hem that hangs clear of the cloth below may come down on it far from here.
+            let clear = own.iter().any(|k| c.fitted.iter().all(|q| q.distance(self.fitted[*k as usize]) > OVER));
+            let reach = if clear { 0.40 } else { OVER + 0.05 };
+            let near = |p: Vec3| own.iter().any(|k| self.fitted[*k as usize].distance(p) < reach);
             let theirs = (0..c.fitted.len() as u32).filter(|k| near(c.fitted[*k as usize])).collect();
             Lap { own, theirs }
         }).collect();
