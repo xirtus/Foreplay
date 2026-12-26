@@ -747,7 +747,7 @@ impl Thrower {
         let lacks = (shoulder.distance(mid) - 0.44 * size) / size;
         self.bows += ((4.0 * lacks).clamp(-0.9, 0.9) - self.bows) * (1.0 - (-9.0 * dt).exp());
         self.legs.over = (self.legs.over + self.bows * dt).clamp(0.0, 0.95);
-        let low = 0.09 * size * smooth(self.legs.over / 0.7);
+        let low = 0.17 * size * smooth(self.legs.over / 0.95);
         self.legs.low += (low - self.legs.low) * (1.0 - (-3.0 * dt).exp());
         Some(out)
     }
