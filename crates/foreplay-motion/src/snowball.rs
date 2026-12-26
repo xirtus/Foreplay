@@ -533,6 +533,14 @@ impl Thrower {
             wish.face = Some(yaw + if on { off.clamp(-BENDS, BENDS) } else { 0.0 });
             let fast = if on { go.length().min(keeps_up(r) * r) * off.cos().max(0.0) } else { 0.0 };
             wish.velocity = Quat::from_rotation_y(yaw) * Vec3::Z * fast;
+            if !on {
+                // First they turn to it and step up, or back, to where the arms reach it well.
+                let d = (at - self.legs.place().0).with_y(0.0);
+                let off = wrap_pi(d.x.atan2(d.z) - yaw);
+                let lacks = d.length() - (self.before(r) - self.legs.place().0).with_y(0.0).length();
+                wish.face = Some(yaw + off);
+                wish.velocity = if lacks.abs() > 0.05 { d.normalize_or_zero() * (2.0 * lacks).clamp(-0.4, 0.4) } else { Vec3::ZERO };
+            }
         }
         let aims = match (self.act, self.next) {
             (Act::Throw { to, .. }, _) | (_, Some(Order::Throw(to))) => Some(to),
@@ -1165,6 +1173,9 @@ impl Thrower {
         // They bend until the arms are neither stretched nor folded up.
         let mid = at + heading * on_back(0.5 * (low + high), 0.0) * r;
         let lacks = (shoulder.distance(mid) - 0.44 * size) / size;
+        // Not before they have turned to it: nobody turns about bent down like that.
+        let aside = wrap_pi((at - self.legs.at).x.atan2((at - self.legs.at).z) - self.legs.yaw).abs();
+        let lacks = if self.there || aside < 0.25 { lacks } else { -0.25 * self.legs.over };
         self.bows += ((4.0 * lacks).clamp(-0.9, 0.9) - self.bows) * (1.0 - (-9.0 * dt).exp());
         let small = small(r);
         let most = 1.10 + 0.10 * small;

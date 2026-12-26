@@ -840,3 +840,50 @@ fn hands_push_the_ball_they_roll() {
     assert!(sum / (held as f32) < 0.008 && worst.0 < 0.025, "palms off the ball: {worst:?}");
     assert!(slid / (held as f32) < 0.25, "palms slide: {}", slid / held as f32);
 }
+
+/// With a body of their own the whole snowman is made by hand: each ball is rolled, lifted, carried over
+/// and set on the one below. None jumps there by itself.
+#[test]
+fn the_walker_builds_a_snowman_by_hand() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    p.invite(Box::new(Plain));
+    let mut s = show::Show::default();
+    s.go(&mut p, 4);
+    let dt = 1.0 / 60.0;
+    let (mut was, mut fast, mut off, mut pain): (Option<Vec3>, f32, f32, f32) = (None, 0.0, 0.0, 0.0);
+    let (mut set, mut r) = (vec![], 0.0);
+    for _ in 0..60 * 90 {
+        let i = s.step(&mut p, dt);
+        if s.act != 4 {
+            break;
+        }
+        p.update(dt, &i);
+        let you = p.cast.you.as_ref().unwrap();
+        let (g, b) = (&you.now.wading.body, you.me.build());
+        pain = pain.max(you.me.legs.strain(g).0);
+        if let Some(l) = you.now.load.filter(|_| p.stacks()) {
+            for (k, name) in ["LeftHand", "RightHand"].into_iter().enumerate() {
+                let j = b.sk.find(&[name]).unwrap();
+                off = off.max(((g.pos[j] + g.rot[j] * b.palms[k].at).distance(p.roller.p) - l.radius).abs());
+            }
+        }
+        match (p.roller.on, was) {
+            (true, Some(w)) => fast = fast.max(w.distance(p.roller.p) / dt),
+            (false, Some(w)) => {
+                fast = fast.max(w.distance(p.roller.p) / dt);
+                set.push((p.roller.p, r));
+            }
+            _ => {}
+        }
+        was = p.roller.on.then_some(p.roller.p);
+        r = p.roller.r;
+    }
+    println!("{set:.2?}, a ball goes at most {fast:.1} m/s, palms off by up to {off:.3}, strain {pain:.2}");
+    assert_eq!(set.len(), 3, "{set:?}");
+    for w in set.windows(2) {
+        let ((a, _), (b, r)) = (w[0], w[1]);
+        assert!(b.y > a.y + r && (b - a).with_y(0.0).length() < 0.12, "{b} is not on {a}");
+    }
+    assert!(set[0].1 > set[1].1 && set[1].1 > set[2].1, "each smaller than the one below: {set:?}");
+    assert!(fast < 4.0 && off < 0.08 && pain < 2.0, "{fast} {off} {pain}");
+}
