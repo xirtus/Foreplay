@@ -4,13 +4,16 @@
 //! `carcass FOLDER first WIDTH RAYS HEIGHT`. Skin, wall and blood are
 //! [`foreplay_rive`]; `ROUGH=1` leaves out coats and grass, `SHOTS=from,to,step`
 //! picks the pictures.
+//!
+//! View `hauls`: the hole is wide already; she takes hold of the gut under it, hauls a loop
+//! out and lets go, and it slides down over the belly by its own weight.
 
 use crate::beast::{self, Beast};
 use crate::scene::{self, FAT, HIDE, LINING, MEAT, cloud};
 use crate::trace::{Corner, Lens, Rng, Tri};
 use crate::{save, smooth};
 use bevy_math::{IVec2, Quat, Vec2, Vec3, ivec2, vec2, vec3};
-use foreplay_fauna::unlace::{Bite, Opening, Place};
+use foreplay_fauna::unlace::{self, Bite, Guts, Opening, Place};
 use foreplay_fauna::{Body, Intent, Part, Plan, Pose, Walker, bone};
 use foreplay_rive::{Blood, Hold, Rive, Sheet, Stuff};
 use std::collections::HashMap;
@@ -140,7 +143,96 @@ const SHUTS: f32 = 0.10;
 const SHEARS: f32 = 0.16;
 const CHEWS: f32 = 1.3;
 
+/// The guts in the zebra as it lies.
+#[derive(Clone)]
+struct Inside {
+    guts: Guts,
+    /// Its loin at rest, and how it lies now.
+    loin: Vec3,
+    turn: Quat,
+    start: Vec3,
+}
+
+impl Inside {
+    fn lies(&self, p: Vec3) -> Vec3 {
+        self.start + self.turn * (p - self.loin)
+    }
+
+    fn rest(&self, p: Vec3) -> Vec3 {
+        self.loin + self.turn.inverse() * (p - self.start)
+    }
+
+    fn above(&self) -> impl Fn(Vec3) -> f32 + Sync + '_ {
+        |p| {
+            let q = self.lies(p);
+            q.y - beast::ground(vec2(q.x, q.z))
+        }
+    }
+}
+
+/// Where neither skin nor wall lies over a place: metres from the edge, below 0 where one does.
+#[derive(Clone)]
+struct Gap {
+    n: usize,
+    far: std::sync::Arc<[f32]>,
+}
+
+impl Gap {
+    const FINE: f32 = 0.008;
+
+    fn new(rive: &Rive, lying: &Lying) -> Self {
+        let n = (2.0 * MOVES / Self::FINE) as usize + 1;
+        let mut shut = vec![false; n * n];
+        for s in &rive.sheets {
+            for t in &s.faces {
+                let on = lying.on(t.iter().map(|&i| s.at[i as usize]).sum::<Vec3>() / 3.0);
+                let at = (on.truncate() + Vec2::splat(MOVES)) / Self::FINE;
+                // What stands up from the edge is pushed aside.
+                let low = lying.over(on.truncate()).is_some_and(|h| on.z < h.2 + 0.015);
+                if low && at.min_element() >= 0.0 && at.max_element() < n as f32 {
+                    shut[at.y as usize * n + at.x as usize] = true;
+                }
+            }
+        }
+        let all = |want: bool| -> Vec<Vec2> { (0..n * n).filter(|&i| shut[i] == want).map(|i| vec2((i % n) as f32, (i / n) as f32)).collect() };
+        let (shuts, opens) = (all(true), all(false));
+        let far = (0..n * n)
+            .map(|i| {
+                let p = vec2((i % n) as f32, (i / n) as f32);
+                let to = |v: &[Vec2]| v.iter().map(|q| q.distance_squared(p)).fold(f32::MAX, f32::min).sqrt().min(60.0) * Self::FINE;
+                if shut[i] { -to(&opens) } else { to(&shuts) }
+            })
+            .collect();
+        Self { n, far }
+    }
+
+    fn at(&self, on: Vec2) -> f32 {
+        let p = (on + Vec2::splat(MOVES)) / Self::FINE;
+        if p.min_element() < 0.0 || p.max_element() >= self.n as f32 - 1.0 {
+            return -0.1;
+        }
+        let (x, y) = (p.x as usize, p.y as usize);
+        let k = |x: usize, y: usize| self.far[y * self.n + x];
+        let row = |y| k(x, y) * (1.0 - p.x.fract()) + k(x + 1, y) * p.x.fract();
+        row(y) * (1.0 - p.y.fract()) + row(y + 1) * p.y.fract()
+    }
+
+    /// How far a place of the resting zebra is inside the hole.
+    fn gone<'a>(&'a self, inside: &'a Inside, lying: &'a Lying) -> impl Fn(Vec3) -> f32 + Sync + 'a {
+        move |p| {
+            let on = lying.on(inside.lies(p));
+            let side = self.at(on.truncate());
+            if side < -0.05 {
+                return side;
+            }
+            let deep = lying.over(on.truncate()).map_or(1.0, |h| (h.2 - on.z - 0.03).abs());
+            side.min(0.11 - deep)
+        }
+    }
+}
+
 struct Shot {
+    inside: Option<(Inside, Gap)>,
     pose: Pose,
     mouth: Vec3,
     rive: Rive,
@@ -150,11 +242,13 @@ struct Shot {
 /// The film's course, worked out before anything is drawn.
 struct Course {
     shots: Vec<Shot>,
+    /// The skin before anything broke it.
+    whole: Sheet,
     frame: [Vec3; 3],
     back: f32,
 }
 
-fn act(cat: &Plan, lying: &Lying, back: Vec3) -> Course {
+fn act(cat: &Plan, lying: &Lying, back: Vec3, mut inside: Option<Inside>) -> Course {
     let frame = lying.frame;
     let side = frame[1].cross(frame[2]);
     let to_back = side.dot(back).signum();
@@ -179,6 +273,20 @@ fn act(cat: &Plan, lying: &Lying, back: Vec3) -> Course {
     rive.broke();
     // It died a minute ago: what is in the vessels still runs out.
     let mut blood = Blood::new(0.20);
+    let untouched = rive.sheets[0].clone();
+    if inside.is_some() {
+        // More bites made the hole wide.
+        for (k, half, from) in [(0, vec2(0.135, 0.115), 3.0), (1, vec2(0.112, 0.096), 7.0)] {
+            rive.sever(k, |on| {
+                let off = 0.20 * cloud(vec3(on.x, on.y, from) * 20.0) + 0.10 * cloud(vec3(on.x, on.y, from) * 80.0);
+                ((on - vec2(0.0, 0.015 * to_back)) / half).length() < 1.0 + off
+            });
+            let s = &rive.sheets[k];
+            let i = (0..s.at.len()).min_by(|&i, &j| s.rest[s.root[i] as usize].2.length().total_cmp(&s.rest[s.root[j] as usize].2.length())).unwrap_or(0);
+            rive.eat(k, i as u32);
+        }
+        rive.crumbs((0.004 / (cell() * cell())) as usize);
+    }
     let start = place(Vec2::ZERO);
     let mut a = Walker::new(cat, (start + back * 0.78 * (cat.hip / 0.61)).with_y(0.0), (-back.x).atan2(-back.z));
     let dt = 1.0 / STEPS as f32;
@@ -216,7 +324,8 @@ fn act(cat: &Plan, lying: &Lying, back: Vec3) -> Course {
     let mut shots = Vec::new();
     let mut teeth = before;
     let mut step = 0usize;
-    let mut tell = |a: &mut Walker, rive: &mut Rive, blood: &mut Blood, teeth: Vec3, tips: f32, gape: f32, grip: Option<&(usize, Vec<(u32, Vec3)>, Quat)>| {
+    let mut gap: Option<Gap> = None;
+    let mut tell = |a: &mut Walker, rive: &mut Rive, blood: &mut Blood, inside: &mut Option<Inside>, hauled: Option<(unlace::Hold, Vec3)>, teeth: Vec3, tips: f32, gape: f32, grip: Option<&(usize, Vec<(u32, Vec3)>, Quat)>| {
         a.feeds_so(start, teeth, tips);
         a.opens(gape.max(0.02));
         a.step(dt, &Intent::STAND, beast::ground);
@@ -229,7 +338,16 @@ fn act(cat: &Plan, lying: &Lying, back: Vec3) -> Course {
         }
         if step % (STEPS / FPS) == 0 {
             rive.crumbs((0.0020 / (cell() * cell())) as usize);
-            shots.push(Shot { pose: a.pose(), mouth, rive: rive.clone(), blood: blood.clone() });
+            if let Some(own) = inside {
+                if gap.is_none() || shots.len() % 4 == 0 {
+                    gap = Some(Gap::new(rive, lying));
+                }
+                let open = gap.as_ref().expect("just made");
+                let was = own.clone();
+                let held: Vec<_> = hauled.iter().map(|&(h, off)| (h, was.rest(mouth + off))).collect();
+                own.guts.step(1.0 / FPS as f32, &held, &open.gone(&was, lying), &was.above());
+            }
+            shots.push(Shot { inside: inside.clone().zip(gap.clone()), pose: a.pose(), mouth, rive: rive.clone(), blood: blood.clone() });
         }
         step += 1;
     };
@@ -237,9 +355,10 @@ fn act(cat: &Plan, lying: &Lying, back: Vec3) -> Course {
     // `PEEK=1` looks at what lies under the skin there.
     let peek = std::env::var_os("PEEK").is_some();
     if peek {
-        tell(&mut a, &mut rive, &mut blood, before, 0.0, 0.0, None);
+        tell(&mut a, &mut rive, &mut blood, &mut inside, None, before, 0.0, 0.0, None);
     }
-    for b in BITES.iter().filter(|_| !peek) {
+    let whole = inside.is_none();
+    for b in BITES.iter().filter(|_| !peek && whole) {
         // Where that place is now, on the skin as it hangs.
         let spot = {
             let on = vec2(b.at.x, b.at.y * to_back);
@@ -253,11 +372,11 @@ fn act(cat: &Plan, lying: &Lying, back: Vec3) -> Course {
             let t = k as f32 / steps(REACHES) as f32;
             goal = rive.sheets[b.sheet].at[spot];
             teeth = from.lerp(goal, smooth(0.0, 1.0, t)) + Vec3::Y * 0.05 * (PI * t).sin() * (1.0 - t);
-            tell(&mut a, &mut rive, &mut blood, teeth, b.tips * t, 0.62 * smooth(0.0, 0.6, t), None);
+            tell(&mut a, &mut rive, &mut blood, &mut inside, None, teeth, b.tips * t, 0.62 * smooth(0.0, 0.6, t), None);
         }
         for _ in 0..steps(SHUTS) {
             goal = rive.sheets[b.sheet].at[spot];
-            tell(&mut a, &mut rive, &mut blood, goal, b.tips, 0.10, None);
+            tell(&mut a, &mut rive, &mut blood, &mut inside, None, goal, b.tips, 0.10, None);
         }
         let (mouth, head) = (a.bite_at(), a.pose().joints[bone::HEAD].0);
         let s = &rive.sheets[b.sheet];
@@ -271,7 +390,7 @@ fn act(cat: &Plan, lying: &Lying, back: Vec3) -> Course {
             // In surges, and the head shakes a little.
             let shake = frame[2] * 0.012 * smooth(0.3, 0.6, t) * (2.0 * PI * 3.0 * b.time * t).sin();
             teeth = goal + way * smooth(0.0, 0.85, t) + shake;
-            tell(&mut a, &mut rive, &mut blood, teeth, b.tips, 0.10, Some(&grip));
+            tell(&mut a, &mut rive, &mut blood, &mut inside, None, teeth, b.tips, 0.10, Some(&grip));
         }
         let n = steps(SHEARS) / b.cuts.len().max(1);
         for c in b.cuts {
@@ -279,13 +398,13 @@ fn act(cat: &Plan, lying: &Lying, back: Vec3) -> Course {
             let cut = rive.shear_on(b.sheet, on[0], on[1]);
             println!("  sheared: {cut} points");
             for _ in 0..n {
-                tell(&mut a, &mut rive, &mut blood, teeth, b.tips, 0.03, Some(&grip));
+                tell(&mut a, &mut rive, &mut blood, &mut inside, None, teeth, b.tips, 0.03, Some(&grip));
             }
         }
         if let Some([along, low, high]) = b.off {
             let n = steps(SHEARS);
             for _ in 0..n {
-                tell(&mut a, &mut rive, &mut blood, teeth, b.tips, 0.03, Some(&grip));
+                tell(&mut a, &mut rive, &mut blood, &mut inside, None, teeth, b.tips, 0.03, Some(&grip));
             }
             // A bite's edge is ragged.
             let apart = rive.sever(b.sheet, |on| {
@@ -327,13 +446,62 @@ fn act(cat: &Plan, lying: &Lying, back: Vec3) -> Course {
                     let own: Vec<(u32, Vec3)> = (0..whole.len()).filter(|&i| whole[i] && (s.at[i].distance(mouth) < 0.012 + 0.03 * goes_in || tips.contains(&(i as u32)))).map(|i| (i as u32, (s.at[i] - mouth) * 0.965)).collect();
                     hangs = (b.sheet, own, now);
                 }
-                tell(&mut a, &mut rive, &mut blood, teeth, b.tips * (1.0 - t), 0.05 + 0.28 * chews, Some(&hangs));
+                tell(&mut a, &mut rive, &mut blood, &mut inside, None, teeth, b.tips * (1.0 - t), 0.05 + 0.28 * chews, Some(&hangs));
             }
             let eaten = tips.iter().filter(|&&t| rive.eat(b.sheet, t)).count();
             println!("  eaten: {eaten}");
         }
         let bits = rive.sheets.iter().map(|s| s.open().len()).collect::<Vec<_>>();
         println!("  open sides {bits:?}, webs left {}, blood {:.1} ml", rive.sheets[0].tied.iter().filter(|t| **t).count(), blood.lost * 1e6);
+    }
+    if !whole {
+        let n = steps(0.8);
+        for k in 0..n {
+            tell(&mut a, &mut rive, &mut blood, &mut inside, None, before, 0.0, 0.10 * smooth(0.5, 1.0, k as f32 / n as f32), None);
+        }
+        // It takes hold of what lies nearest under the hole.
+        let own = inside.as_ref().expect("it has guts");
+        let hold = own.guts.grip(own.rest(start - frame[1] * 0.02), 0.2).expect("a gut under the hole");
+        let (what, thick) = own.guts.what(hold);
+        let place = |i: &Option<Inside>| i.as_ref().map_or(start, |i| i.lies(i.guts.at(hold)));
+        println!("it takes hold of the {what}, {:.3} m thick, {:.3} m from the middle", 2.0 * thick, place(&inside).distance(start));
+        let out = (frame[1] + Vec3::Y).normalize();
+        let on = |i: &Option<Inside>| place(i) + out * 0.85 * thick;
+        let n = steps(0.45);
+        for k in 0..n {
+            let t = k as f32 / n as f32;
+            teeth = before.lerp(on(&inside), smooth(0.0, 1.0, t));
+            tell(&mut a, &mut rive, &mut blood, &mut inside, None, teeth, 0.2 * t, 0.62 * smooth(0.0, 0.6, t), None);
+        }
+        for _ in 0..steps(SHUTS) {
+            teeth = on(&inside);
+            tell(&mut a, &mut rive, &mut blood, &mut inside, None, teeth, 0.2, 0.12, None);
+        }
+        let held = Some((hold, place(&inside) - a.bite_at()));
+        let from = teeth;
+        // Out in three surges, and over the back of the hole.
+        for (time, to) in [(0.55, Vec3::Y * 0.10 + back * 0.02), (0.55, Vec3::Y * 0.20 + back * 0.07), (0.9, Vec3::Y * 0.27 + back * 0.14)] {
+            let was = teeth;
+            let n = steps(time);
+            for k in 0..n {
+                let t = k as f32 / n as f32;
+                let shake = frame[2] * 0.015 * (PI * t).sin() * (2.0 * PI * 2.5 * time * t).sin();
+                teeth = was.lerp(from + to, smooth(0.0, 0.7, t)) + shake;
+                tell(&mut a, &mut rive, &mut blood, &mut inside, held, teeth, 0.2, 0.10, None);
+            }
+        }
+        let i = inside.as_ref().expect("it has guts");
+        println!("hauled {:.3} m, drawn {:.2} times as long there", place(&inside).distance(from), i.guts.drawn(hold));
+        // It lets go: the loop sinks down.
+        let n = steps(3.0);
+        for k in 0..n {
+            let t = k as f32 / n as f32;
+            let lifted = teeth.lerp(from + Vec3::Y * 0.30 + back * 0.16, 0.01);
+            teeth = lifted;
+            tell(&mut a, &mut rive, &mut blood, &mut inside, None, teeth, 0.2 * (1.0 - t), 0.30 * smooth(0.0, 0.08, t) * smooth(0.6, 0.3, t) + 0.05, None);
+        }
+        let i = inside.as_ref().expect("it has guts");
+        println!("the loop lies {:.3} m from where it was held", i.lies(i.guts.at(hold)).distance(from));
     }
     // How smoothly it goes: the teeth and the skin, metres from picture to picture.
     if std::env::var_os("TRY").is_some() {
@@ -358,11 +526,32 @@ fn act(cat: &Plan, lying: &Lying, back: Vec3) -> Course {
                     }
                 }
             }
+            if let [Some((a, _)), Some((b, _))] = [&two[0].inside, &two[1].inside] {
+                let mut far: Vec<f32> = a.guts.points().zip(b.guts.points()).map(|(a, b)| a.distance(b)).collect();
+                far.sort_by(f32::total_cmp);
+                println!("GUTS {i} most {:.4}, 1 in 100 {:.4}, moving {}", far[far.len() - 1], far[far.len() * 99 / 100], far.iter().filter(|f| **f > 0.002).count());
+            }
             println!("MOVES {i} mouth {:.4} {:.4} skin {:.4} wall {:.4}", n.distance(m), n.y, far(0), far(1));
         }
     }
+    if std::env::var_os("TRY").is_some() && !whole {
+        // How much of what the guts do is only to and fro.
+        let at: Vec<Vec<Vec3>> = shots.iter().filter_map(|s| s.inside.as_ref()).map(|i| i.0.guts.points().collect()).collect();
+        for w in at.windows(13).step_by(12) {
+            let mut all: Vec<(f32, f32)> = (0..w[0].len()).map(|i| (w.windows(2).map(|t| t[0][i].distance(t[1][i])).sum::<f32>(), w[0][i].distance(w[12][i]))).collect();
+            all.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let few = &all[..60];
+            println!("TOP {:.3} LOW {:.3}", w[12].iter().map(|p| shots[0].inside.as_ref().map_or(0.0, |i| i.0.lies(*p).y)).fold(0.0, f32::max), {
+                let start = shots[0].inside.as_ref().expect("guts").0.clone();
+                let mut out: Vec<f32> = w[12].iter().map(|p| start.lies(*p)).filter(|p| lying.over(lying.on(*p).truncate()).is_none_or(|h| lying.on(*p).z > h.2)).map(|p| p.y).collect();
+                out.sort_by(f32::total_cmp);
+                out.first().copied().unwrap_or(0.0)
+            });
+            println!("WAY {:.3} m, went {:.3} m", few.iter().map(|f| f.0).sum::<f32>() / 60.0, few.iter().map(|f| f.1).sum::<f32>() / 60.0);
+        }
+    }
     println!("{} pictures, {:.1} s", shots.len(), t0.elapsed().as_secs_f32());
-    Course { shots, frame, back: to_back }
+    Course { shots, whole: untouched, frame, back: to_back }
 }
 
 /// Where blood is on a layer, as a map of the patch when it lay whole: how thick, metres.
@@ -806,7 +995,8 @@ fn drop(all: &mut Vec<Tri>, d: &foreplay_rive::Drop) {
     }
 }
 
-pub fn draw(out: &str, size: (usize, usize), rays: usize) {
+/// `hauls`: the hole is wide already, and it hauls a gut out of it.
+pub fn draw(out: &str, size: (usize, usize), rays: usize, hauls: bool) {
     let rough = std::env::var_os("ROUGH").is_some();
     let t0 = std::time::Instant::now();
     let number = |name: &str, or: usize| std::env::var(name).map_or(or, |s| s.parse().expect("a number"));
@@ -829,7 +1019,11 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize) {
     println!("bites at {:.2}, facing {:.2}; back {back:.2}, ahead {ahead:.2}", frame[0], frame[1]);
     let lying = Lying::new(&body, &pose, frame);
     let cat = Plan::lioness(7).with_jaws();
-    let course = act(&cat, &lying, back);
+    let inside = hauls.then(|| {
+        let guts = plan.guts(turn.inverse() * Vec3::NEG_Y).expect("a zebra has guts");
+        Inside { guts, loin: plan.bones[bone::LOIN].head, turn, start }
+    });
+    let course = act(&cat, &lying, back, inside);
     println!("{} {}", course.back, course.shots.len());
     let look: Vec<f32> = std::env::var("LOOK").ok().map(|s| s.split(',').map(|v| v.parse().expect("a number")).collect()).unwrap_or(vec![1.35, 0.85, 0.40, 0.50]);
     let eye = frame[0] - back * look[0] + Vec3::Y * look[1] + ahead * look[2];
@@ -847,7 +1041,7 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize) {
         let spot = turn.inverse() * (frame[0] - start) + rest[bone::LOIN];
         let how = Opening {
             bites: vec![Bite { at: Place::At(spot), half: [0.19, 0.19, 0.19], deep: 0.12 }],
-            gone: vec![],
+            gone: if hauls { vec!["guts"] } else { vec![] },
             dragged: vec![],
             down: turn.inverse() * Vec3::NEG_Y,
             scraps: 0.012,
@@ -876,7 +1070,7 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize) {
     let skin = body.indices.len() / 3;
     let hairs = if rough { 1000 } else { number("HAIRS", 2_000_000) };
     let mut coat = Beast::coated(&plan, &body, &pose, hairs, &mut rng).0;
-    let first = &course.shots[0].rive.sheets[0];
+    let first = &course.whole;
     let own = Coat::new(&mut coat, skin, &lying, first);
     all.extend(coat);
     if !rough {
@@ -902,12 +1096,17 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize) {
             return vec![inner.clone()];
         }
         let shot = &course.shots[i];
-        let mut cat = worn.at(&shot.pose, smooth(0.8, 9.0, i as f32 / FPS as f32));
+        let mut cat = worn.at(&shot.pose, if hauls { 0.75 + 0.25 * smooth(1.0, 4.0, i as f32 / FPS as f32) } else { smooth(0.8, 9.0, i as f32 / FPS as f32) });
         cat.retain(|t| t.kind != beast::HAIR || seen(t.c[0].p));
         let hind = cat.split_off(cat.len() / 2);
         // Once the wall is open, blood runs over what lies under it.
-        let much = smooth(6.6, 9.0, i as f32 / FPS as f32);
+        let much = if hauls { 0.6 } else { smooth(6.6, 9.0, i as f32 / FPS as f32) };
         let mut inner = inner.clone();
+        if let Some((own, gap)) = &shot.inside {
+            let layers = own.guts.layers(0.006, &gap.gone(own, &lying), &own.above());
+            let rest: Vec<Vec3> = plan.bones.iter().map(|b| b.head).collect();
+            inner.extend(scene::posed(&layers, &rest, &pose).into_iter().filter(|t| lying.on(t.c[0].p).truncate().length() < 0.5));
+        }
         for c in inner.iter_mut().flat_map(|t| &mut t.c) {
             let q = lying.on(c.p);
             let runs = cloud(vec3(q.x * 34.0, q.y * 7.0, q.z * 20.0)) + 0.5 * cloud(q * 80.0) + 0.3 * cloud(q * 210.0);

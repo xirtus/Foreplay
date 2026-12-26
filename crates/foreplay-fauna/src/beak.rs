@@ -58,7 +58,7 @@ pub struct Bill {
 }
 
 /// The rim of the eye.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Lid {
     /// Its colour, and that of the beads on it.
     pub ring: Vec3,

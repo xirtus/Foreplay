@@ -57,8 +57,8 @@ impl Paint {
         ..Self::PLAIN
     };
     pub const PALOMINO: Self = Self {
-        body: vec3(0.430, 0.225, 0.080),
-        points: vec3(0.400, 0.220, 0.090),
+        body: vec3(0.375, 0.194, 0.107),
+        points: vec3(0.390, 0.210, 0.115),
         mane: vec3(0.720, 0.640, 0.500),
         ..Self::PLAIN
     };
@@ -134,7 +134,9 @@ impl Skin {
         let w = noise(q * 14.0, self.seed + 1);
         let mottle = noise(q * 7.0, self.seed) * 0.07 + noise(q * 26.0, self.seed) * 0.05;
         let mut c = paint.body * (1.0 + mottle);
-        let mut hair = 0.0055;
+        // 12 mm in summer on the neck (PMC5900864, British horses,
+        // winter 47); shorter down the legs.
+        let mut hair = 0.012 - 0.006 * smooth(0.75, 0.45, q.y);
         let blend = |c: &mut Vec3, to: Vec3, k: f32| *c = c.lerp(to, k.clamp(0.0, 1.0));
         if on <= bone::NAPE || on >= bone::LEGS {
             // Lighter in the flank and under the belly, darker along the back.
@@ -195,7 +197,7 @@ impl Skin {
             let velvet = smooth(0.39, 0.475, t - up * 0.02 + w * 0.012);
             let grey = vec3(0.058, 0.050, 0.048).lerp(paint.body * 0.4, 0.15);
             blend(&mut c, grey * (1.0 + 2.0 * mottle), velvet * 0.95);
-            hair *= 1.0 - 0.72 * velvet;
+            hair *= 0.55 * (1.0 - 0.72 * velvet);
             let eye = vec3(q.x.abs(), q.y, q.z) - vec3(0.0935, 1.724, 1.207);
             let d = eye.length();
             blend(&mut c, BARE, smooth(0.033, 0.024, d + w * 0.004) * 0.7);

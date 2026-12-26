@@ -728,6 +728,7 @@ pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScr
         if !numbers(t) {
             frame.hud.clear();
             frame.rects.clear();
+            frame.marks.clear();
         }
         panel.draw(&mut frame);
         renderer.set_graphics(panel.settings);

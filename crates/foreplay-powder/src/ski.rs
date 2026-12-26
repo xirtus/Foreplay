@@ -146,6 +146,8 @@ pub struct Skier {
     pub spray: (f32, Vec3),
     /// Snow that bursts out all round where they come down into it, kg, and how fast, m/s.
     pub burst: (f32, f32),
+    /// How dense the snow is that they go through, kg/m3: it decides what pieces it breaks into.
+    pub snow: f32,
     /// How deep the hips are under the snow around them; above 0 they are in it.
     pub buried: f32,
     /// Seconds since the skis last carried anything.
@@ -220,6 +222,7 @@ impl Skier {
             skid: 0.0,
             spray: (0.0, Vec3::ZERO),
             burst: (0.0, 0.0),
+            snow: 100.0,
             buried: -legs,
             air: 0.0,
             lands: 0.0,
@@ -616,6 +619,7 @@ impl Skier {
         let set = (set + stop).clamp(-1.24, 1.24);
         self.edge += (set - self.edge) * (1.0 - (-11.0 * dt).exp());
         let packed = spots[2].rho.max(fresh.rho);
+        self.snow = fresh.rho;
         // Soft snow gives way under a tilted ski until the whole base lies on a bank it has pressed itself, and
         // then pushes back square to the base. Hard snow lets in no more than the edge.
         let gives = (1.0 - (packed - 200.0) / 200.0).clamp(0.0, 1.0);

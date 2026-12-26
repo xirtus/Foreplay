@@ -1142,12 +1142,21 @@ impl Walker {
         let homes = [2, 3].map(|i| {
             let home = b[self.plan.legs[i].foot].tail;
             let wide = if grip.eats { 1.1 } else { 1.35 };
-            let to = self.at + face * (vec3(home.x * wide, 0.0, home.z + 0.10 * h)) + ahead;
+            // Well under its hips, also those of one that stands with its legs behind it.
+            let z = home.z.max(hip.z + 0.20 * h) + 0.10 * h;
+            let to = self.at + face * vec3(home.x * wide, 0.0, z) + ahead;
             to.with_y(under(to))
         });
         // Pulled along fast, it takes quick short steps.
         let pace = grip.speed[0].with_y(0.0).length() / (G * h).sqrt();
         let takes = 0.17 * (h / 0.75).sqrt() / (1.0 + 0.5 * pace);
+        // The joints of its hips, and how long the legs are that hang from them.
+        let place = self.at + Vec3::Y * self.dip.0 + face * mid;
+        let hung = [2, 3].map(|i| {
+            let leg = self.plan.legs[i];
+            let long: f32 = [leg.upper, leg.lower, leg.cannon, leg.foot].iter().map(|&k| b[k].head.distance(b[k].tail)).sum();
+            (place + face * Quat::from_rotation_x(self.tilt[0]) * (b[leg.upper].head - mid), long)
+        });
         for k in 0..2 {
             let other = self.feet[3 - k].air;
             let f = &mut self.feet[2 + k];
@@ -1168,6 +1177,12 @@ impl Walker {
                     let up = s.clamp(0.0, 1.0);
                     let on = (grip.hind[k] * takes).clamp_length_max(1.5 * h) * up * (1.0 - up) * (1.0 - up);
                     f.toe = f.from.lerp(homes[k], ease(up)) + on + Vec3::Y * 0.07 * h * (PI * up).sin();
+                    // In the air it goes along with the hip, and is not left behind.
+                    let (joint, long) = hung[k];
+                    let (off, soft) = ((f.toe - joint).length() / long, 0.10);
+                    if off > 1.0 - soft {
+                        f.toe = joint + (f.toe - joint) * (1.0 - soft * ((1.0 - soft - off) / soft).exp()) / off;
+                    }
                     f.toe.y = f.toe.y.max(under(f.toe));
                     f.roll = toward(f.roll, 0.6 * (PI * up).sin(), 24.0 * quick, dt);
                     (f.hold, f.swing) = (toward(f.hold, 0.0, 20.0 * quick, dt), toward(f.swing, 0.8, 20.0 * quick, dt));

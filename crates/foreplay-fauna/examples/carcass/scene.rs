@@ -796,8 +796,8 @@ pub fn draw(out: &str, what: &str, size: (usize, usize), rays: usize) {
     if matches!(view, "meal" | "clip" | "last" | "trench" | "puma") {
         return opened(view, words.next(), size, rays, out);
     }
-    if view == "first" {
-        return first::draw(out, size, rays);
+    if view == "first" || view == "hauls" {
+        return first::draw(out, size, rays, view == "hauls");
     }
     if view == "ditch" {
         // The trench alone, to look at quickly.

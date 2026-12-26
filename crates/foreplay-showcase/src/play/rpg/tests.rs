@@ -277,5 +277,8 @@ fn townsfolk_face_a_nearby_player() {
     let fwd = Vec2::new(s.yaw.sin(), s.yaw.cos());
     assert!(fwd.dot(to) > 0.9, "Yannis turns to the player");
     assert!(s.look_at.is_some());
-    assert!(r.hud().iter().any(|h| h.text.contains("E  Talk")));
+    let mut s = crate::play::screen::Screen::default();
+    r.show(&mut s);
+    let said = |t: &str| s.marks.iter().any(|m| matches!(&m.shape, crate::play::screen::Shape::Text { text, .. } if text.contains(t)));
+    assert!(said("E") && said("Talk to Yannis"));
 }
