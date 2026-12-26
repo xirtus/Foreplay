@@ -27,7 +27,7 @@ use crate::tailored::{Finished, Outfit};
 use crate::wardrobe::Dressed;
 
 /// Another number whenever clothes made by older code should be made again.
-const MADE: u32 = 11;
+const MADE: u32 = 12;
 
 /// How far skin gives way `hem` metres in from the edge of a cloth: a little at once, so that the
 /// edge is not lost in it, and most where a bent knee stretches the cloth.
@@ -307,7 +307,8 @@ impl Attire {
         let all: Vec<usize> = (0..sewn + shoes + self.close.len()).collect();
         each(&all, |&k| {
             if k < sewn {
-                let (at, normals) = self.ready.cloths[k].mesh();
+                let (mut at, normals) = self.ready.cloths[k].mesh();
+                self.ready.tuck(k, &mut at);
                 return self.sewn[k].draw(at, normals);
             }
             if let Some((r, dyed)) = self.shoes.get(k - sewn) {
@@ -513,8 +514,8 @@ mod tests {
             let k = (i as f32 / 30.0).min(1.0);
             let k = k * k * (3.0 - 2.0 * k);
             let mut pose = stands.clone();
-            pose.rotate_sym("femur", [1.0, 0.0, 0.0], -85.0 * k);
-            pose.rotate_sym("tibia", [1.0, 0.0, 0.0], 50.0 * k);
+            pose.rotate_sym("femur", [1.0, 0.0, 0.0], -100.0 * k);
+            pose.rotate_sym("tibia", [1.0, 0.0, 0.0], 70.0 * k);
             for b in ["lumbar_3", "lumbar_1", "thoracic_9", "thoracic_4"] {
                 pose.rotate(b, [1.0, 0.0, 0.0], 11.0 * k);
             }
@@ -545,8 +546,8 @@ mod tests {
         let shake: f32 = held.windows(3).flat_map(|w| (0..w[0].len()).map(|i| (w[0][i] + w[2][i] - w[1][i] * 2.0).length())).sum::<f32>() / ((held.len() - 2) * held[0].len()) as f32;
         let share = sum as f32 / looks as f32;
         println!("{:.2} % of {looks} under the trousers, trembles by {:.2} mm", share * 100.0, shake * 1000.0);
-        assert!(share < 0.008, "{:.2} % of the jacket is under the trousers", share * 100.0);
-        assert!(shake < 0.0005, "trembles by {:.2} mm", shake * 1000.0);
+        assert!(share < 0.0095, "{:.2} % of the jacket is under the trousers", share * 100.0);
+        assert!(shake < 0.0003, "trembles by {:.2} mm", shake * 1000.0);
     }
 
     /// A wide cuff goes with the leg inside it, however near the other one comes.
