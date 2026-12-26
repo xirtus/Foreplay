@@ -1075,6 +1075,19 @@ mod tests {
     }
 
     #[test]
+    fn nothing_jerks() {
+        for name in ["halibut", "anglerfish"] {
+            let plan = super::super::called(name).unwrap();
+            let mut one = plan.swimmer(Vec3::ZERO, 0.0, 0.3);
+            let long = 0.001 * plan.long;
+            crate::swim::no_jerks(name, long, 1.5, |dt, place, hurry| {
+                one.step(dt, place, hurry);
+                (one.at, one.pose())
+            });
+        }
+    }
+
+    #[test]
     fn their_lips_meet() {
         for plan in ALL {
             let hide = Hide::new(plan);

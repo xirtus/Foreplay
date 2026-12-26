@@ -9,6 +9,7 @@ use foreplay_bouquet::{
     Vertex,
 };
 
+use crate::columns::{Column, ColumnSpec, Shape};
 use crate::noise::Rng;
 use crate::{GroundGrid, Lithology, StoneSpec, quarry};
 
@@ -91,6 +92,166 @@ const STONES: [About; 8] = [
 pub fn stock(shelf: &mut Shelf) {
     for a in STONES {
         shelf.add(Stone::new(&a));
+    }
+    shelf.add(Basalt::new(false));
+    shelf.add(Basalt::new(true));
+}
+
+/// Basalt columns: the face of a cliff, or a stack that stands by itself.
+struct Basalt {
+    card: Card,
+    settings: Vec<Setting>,
+    stack: bool,
+}
+
+impl Basalt {
+    fn new(stack: bool) -> Self {
+        let dial = Setting::dial;
+        let (id, name, words) = if stack {
+            (
+                "rock.column_stack",
+                "Basalt column stack",
+                "stone sea island lava pillar",
+            )
+        } else {
+            (
+                "rock.columns",
+                "Basalt column wall",
+                "stone cliff lava organ pipes",
+            )
+        };
+        let [wide, tall] = if stack { [14.0, 18.0] } else { [10.0, 12.0] };
+        let settings = vec![
+            dial(
+                "wide",
+                "Width",
+                "from one side to the other",
+                [2.0, 40.0],
+                wide,
+                "m",
+            )
+            .front(),
+            dial(
+                "tall",
+                "Height",
+                "over the ground",
+                [0.5, 60.0],
+                tall,
+                "m",
+            )
+            .front(),
+            dial(
+                "broken",
+                "Broken",
+                "whole columns, or broken down in steps",
+                [0.0, 1.0],
+                0.4,
+                "",
+            )
+            .front(),
+            Setting::colour("colour", "Colour", "any colour you like"),
+            dial(
+                "across",
+                "Columns",
+                "how wide each column is",
+                [0.25, 2.5],
+                0.8,
+                "m",
+            ),
+            dial(
+                "deep",
+                "Depth",
+                "how far a wall goes back into the hill",
+                [1.0, 12.0],
+                3.0,
+                "m",
+            ),
+            dial(
+                "sunk",
+                "Sunk",
+                "how far it goes on under the ground",
+                [0.0, 40.0],
+                1.0,
+                "m",
+            ),
+        ];
+        Self {
+            card: Card {
+                id: id.into(),
+                name: name.into(),
+                family: Family::Rocks,
+                words: words.into(),
+            },
+            settings,
+            stack,
+        }
+    }
+
+    fn spec(&self, settings: &Settings, seed: u64) -> ColumnSpec {
+        let of = |key| settings.number(&self.settings, key);
+        ColumnSpec {
+            shape: if self.stack {
+                Shape::Stack {
+                    radius: 0.5 * of("wide"),
+                }
+            } else {
+                Shape::Face {
+                    long: of("wide"),
+                    deep: of("deep"),
+                }
+            },
+            high: of("tall"),
+            sunk: of("sunk"),
+            // a thing of two columns is no wall
+            across: of("across").min(0.25 * of("wide")),
+            broken: of("broken"),
+            seed,
+        }
+    }
+}
+
+/// Where each column of a wall or stack stands, for a game to walk on; `None` for other cards.
+#[must_use]
+pub fn columns(id: &str, settings: &Settings, seed: u64) -> Option<Vec<Column>> {
+    let kind = [false, true]
+        .map(Basalt::new)
+        .into_iter()
+        .find(|b| b.card.id == id)?;
+    Some(kind.spec(settings, seed).columns())
+}
+
+impl Kind for Basalt {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+
+    fn habits(&self, settings: &Settings) -> Habits {
+        Habits {
+            slope: [0.0, 40.0],
+            depth: [f32::NEG_INFINITY, f32::INFINITY],
+            spacing: 1.1 * settings.number(&self.settings, "wide"),
+            size: [0.8, 1.2],
+            tilt: 0.0,
+            clump: 0.3,
+            variants: 4,
+            rank: 10,
+            ..Habits::default()
+        }
+    }
+
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let mut lods = self.spec(ask.settings, ask.seed).grow();
+        if ask.draft {
+            lods.remove(0);
+        }
+        let skin = Skin::new("rock", Lithology::Basalt as u32).dyed("colour");
+        let part = Part::once(lods.iter().map(lod).collect(), skin);
+        let foot = 0.5 * ask.settings.number(&self.settings, "wide");
+        Ok(Grown::of(vec![part], foot))
     }
 }
 
@@ -290,7 +451,7 @@ mod tests {
     fn every_stone_grows_and_takes_its_dials() {
         let mut shelf = Shelf::default();
         stock(&mut shelf);
-        assert_eq!(shelf.iter().count(), STONES.len());
+        assert_eq!(shelf.iter().count(), STONES.len() + 2);
         for k in shelf.iter() {
             let mut turned = Settings::default();
             let first = k.grow(&Ask {

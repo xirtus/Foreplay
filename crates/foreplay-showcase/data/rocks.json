@@ -8,5 +8,10 @@
   "boulder_cube": { "seed": 107, "stone": "rock.granite", "dials": { "fine": 0.72, "size": 2.1, "round": 0.45, "tall": 0.95, "deep": 1.0, "sunk": 0.32, "steps": 3 }, "fit": [1.0, 0.76, 1.05] },
   "boulder_pebble_a": { "seed": 108, "stone": "rock.granite", "dials": { "fine": 0.7, "size": 0.48, "round": 0.6, "tall": 0.75, "deep": 0.9, "sunk": 0.34 }, "fit": [1.0, 0.55, 0.9] },
   "boulder_pebble_b": { "seed": 109, "stone": "rock.gneiss", "dials": { "fine": 0.7, "size": 0.48, "round": 0.4, "tall": 0.5, "deep": 0.84, "sunk": 0.34 }, "fit": [1.2, 0.4, 1.0] },
-  "boulder_pebble_c": { "seed": 110, "stone": "rock.granite", "dials": { "fine": 0.7, "size": 0.48, "round": 0.3, "tall": 1.0, "deep": 1.0, "sunk": 0.32 }, "fit": [0.9, 0.72, 1.0] }
+  "boulder_pebble_c": { "seed": 110, "stone": "rock.granite", "dials": { "fine": 0.7, "size": 0.48, "round": 0.3, "tall": 1.0, "deep": 1.0, "sunk": 0.32 }, "fit": [0.9, 0.72, 1.0] },
+  "columns_stack_0": { "seed": 500, "stone": "rock.column_stack", "dials": { "wide": 18, "tall": 26, "across": 1.0, "broken": 0.75, "sunk": 14 } },
+  "columns_stack_1": { "seed": 501, "stone": "rock.column_stack", "dials": { "wide": 12, "tall": 18, "across": 0.9, "broken": 0.7, "sunk": 14 } },
+  "columns_stack_2": { "seed": 502, "stone": "rock.column_stack", "dials": { "wide": 20, "tall": 30, "across": 1.1, "broken": 0.75, "sunk": 14 } },
+  "columns_stack_3": { "seed": 503, "stone": "rock.column_stack", "dials": { "wide": 12, "tall": 16, "across": 0.8, "broken": 0.9, "sunk": 14 } },
+  "columns_stack_4": { "seed": 504, "stone": "rock.column_stack", "dials": { "wide": 16, "tall": 22, "across": 0.95, "broken": 0.85, "sunk": 14 } }
 }
