@@ -1,6 +1,8 @@
 //! An animal that walks, in plain grey under low light, to judge how muscle and
-//! fat move: `soft_walk DIR [pig|cow|bull [speed [seconds]]]`. On the left only the bones move
-//! it, on the right muscles and [`Soft`] as well. Pictures at 30 a second.
+//! fat move: `soft_walk DIR [ANIMAL [speed [seconds [locks]]]]`, with a pig, cow, bull,
+//! tiger, lion, lioness, leopard or puma. On the left only the bones move it, on
+//! the right muscles and [`Soft`] as well. With a number of `locks` it wears its
+//! fur, in its own colours. Pictures at 30 a second.
 
 use bevy_math::{Vec3, vec3};
 use foreplay_fauna::{Breed, Intent, Plan, Soft, Sty, Walker, bone};
@@ -20,11 +22,19 @@ fn main() {
         "pig" => Plan::pig_of(5, Sty::LargeWhite),
         "cow" => Plan::cow(5),
         "bull" => Plan::bull(5, Breed::Holstein),
+        "tiger" => Plan::tiger(5),
+        "lion" => Plan::lion(5),
+        "lioness" => Plan::lioness(5),
+        "leopard" => Plan::leopard(5),
+        "puma" => Plan::puma(5),
         other => panic!("no soft parts are written down for {other}"),
     };
     // As fine for the size of each.
     let body = plan.grow(if plan.name == "pig" { 0.007 } else { 0.012 });
-    // Skin, claws, eyes; no hair.
+    let locks = number(5, 0.0) as usize;
+    let body = if locks > 0 { body.furred(locks) } else { body };
+    let colours: Vec<Vec3> = body.vertices.iter().map(|v| if locks > 0 { v.colour * 1.9 } else { Vec3::ONE }).collect();
+    // Skin, claws, eyes, and the locks if it has them.
     let skin: Vec<[usize; 3]> = body
         .indices
         .chunks_exact(3)
@@ -63,11 +73,11 @@ fn main() {
             frames.push(((k - before) / 4, along, [hung, now]));
         }
         if frames.len() == 8 {
-            draw(dir, view, &skin, &frames);
+            draw(dir, view, (&skin, &colours), &frames);
             frames.clear();
         }
     }
-    draw(dir, view, &skin, &frames);
+    draw(dir, view, (&skin, &colours), &frames);
 }
 
 /// Where the picture is taken: its middle, ahead of the point that goes along,
@@ -80,7 +90,7 @@ struct View {
 
 type Frame = (usize, f32, [Vec<(Vec3, Vec3)>; 2]);
 
-fn draw(dir: &str, view: View, skin: &[[usize; 3]], frames: &[Frame]) {
+fn draw(dir: &str, view: View, skin: (&[[usize; 3]], &[Vec3]), frames: &[Frame]) {
     std::thread::scope(|s| {
         for part in frames.chunks(2) {
             s.spawn(move || {
@@ -97,7 +107,7 @@ fn draw(dir: &str, view: View, skin: &[[usize; 3]], frames: &[Frame]) {
     });
 }
 
-fn panel(pic: &mut [u8], side: usize, skin: &[[usize; 3]], at: &[(Vec3, Vec3)], mid: Vec3, wide: f32) {
+fn panel(pic: &mut [u8], side: usize, (skin, colours): (&[[usize; 3]], &[Vec3]), at: &[(Vec3, Vec3)], mid: Vec3, wide: f32) {
     let (w, h) = (WIDE * FINE, HIGH * FINE);
     let to = vec3(1.0, 0.10, 0.30).normalize();
     let right = Vec3::Y.cross(to).normalize();
@@ -107,7 +117,7 @@ fn panel(pic: &mut [u8], side: usize, skin: &[[usize; 3]], at: &[(Vec3, Vec3)], 
     let sun = (to * 0.28 + up * 0.75 + right * 0.62).normalize();
     let fill = (to * 0.8 - right * 0.6).normalize();
     let mut depth = vec![f32::MIN; w * h];
-    let mut shade = vec![0.10f32; w * h];
+    let mut shade = vec![Vec3::splat(0.10); w * h];
     for t in skin {
         let q = t.map(|i| {
             let d = at[i].0 - mid;
@@ -131,17 +141,18 @@ fn panel(pic: &mut [u8], side: usize, skin: &[[usize; 3]], at: &[(Vec3, Vec3)], 
                 if z > depth[i] {
                     depth[i] = z;
                     let n = (at[t[0]].1 * k[0] + at[t[1]].1 * k[1] + at[t[2]].1 * k[2]).normalize_or(to);
-                    shade[i] = 0.06 + 0.62 * n.dot(sun).max(0.0) + 0.10 * n.dot(fill).max(0.0) + 0.05 * (0.5 + 0.5 * n.y);
+                    let colour = colours[t[0]] * k[0] + colours[t[1]] * k[1] + colours[t[2]] * k[2];
+                    shade[i] = colour * (0.06 + 0.62 * n.dot(sun).max(0.0) + 0.10 * n.dot(fill).max(0.0) + 0.05 * (0.5 + 0.5 * n.y));
                 }
             }
         }
     }
     for y in 0..HIGH {
         for x in 0..WIDE {
-            let sum: f32 = (0..FINE * FINE).map(|k| shade[(y * FINE + k / FINE) * w + x * FINE + k % FINE]).sum();
-            let c = (sum / (FINE * FINE) as f32).clamp(0.0, 1.0).powf(1.0 / 2.2);
+            let sum: Vec3 = (0..FINE * FINE).map(|k| shade[(y * FINE + k / FINE) * w + x * FINE + k % FINE]).sum();
+            let c = (sum / (FINE * FINE) as f32).clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 255.0;
             let i = (y * 2 * WIDE + side * WIDE + x) * 3;
-            pic[i..i + 3].fill((c * 255.0) as u8);
+            pic[i..i + 3].copy_from_slice(&c.to_array().map(|c| c as u8));
         }
     }
 }
