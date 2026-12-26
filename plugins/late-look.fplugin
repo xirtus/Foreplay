@@ -10,7 +10,8 @@
     "crates/foreplay-showcase/src/late_look",
     "crates/foreplay-showcase/src/shaders/late_look.wgsl",
     "crates/foreplay-showcase/src/show.rs",
-    "crates/foreplay-showcase/src/draw_aside.rs"
+    "crates/foreplay-showcase/src/draw_aside.rs",
+    "crates/foreplay-showcase/src/staging.rs"
   ],
   "entry": [
     "LateLook",

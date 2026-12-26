@@ -83,7 +83,11 @@ fn sea_swells_and_the_surf_beach_breaks() {
         let s = w.water(at.x, at.y, k as f32 * 0.05).expect("sea at the break");
         lo = lo.min(s.height);
         hi = hi.max(s.height);
-        brk = brk.max(s.breaking);
+        // the lip comes down a few metres in from where the wave stands up
+        for on in [0.0, 7.0, 11.0, 15.0] {
+            let q = at - p.dir * on;
+            brk = brk.max(w.water(q.x, q.y, k as f32 * 0.05).map_or(0.0, |s| s.breaking));
+        }
     }
     assert!(hi - lo > 1.2 && hi - lo < 3.5, "face {}", hi - lo);
     assert!(brk > 0.3, "never breaks ({brk})");

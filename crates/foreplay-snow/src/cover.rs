@@ -283,6 +283,25 @@ impl Cover {
         }
     }
 
+    /// Treads the snow under a plank down to a plane: how high it is at the plank's middle, and how much it
+    /// rises for each metre of x and of z. Where the snow lies lower already it stays.
+    pub fn tread(&mut self, land: &impl Land, p: &Plank, high: f32, (rx, rz): (f32, f32)) {
+        let cell = self.cell;
+        for (i, j, share, _) in self.under(p) {
+            let plane = high + rx * (i as f32 * cell - p.x) + rz * (j as f32 * cell - p.z);
+            self.edit(land, i, j, |c| {
+                // Nobody treads snow harder than old firn.
+                let least = c.bed + c.depth * (c.rho / 550.0).min(1.0);
+                let to = lerp(c.top(), plane.max(least).min(c.top()), share) - c.bed;
+                if to < c.depth - 1e-5 && to > 1e-4 {
+                    c.rho *= c.depth / to;
+                    c.depth = to;
+                    c.loose *= 1.0 - 0.7 * share;
+                }
+            });
+        }
+    }
+
     /// Scrape `deep` metres off under a plank that slides sideways, to its left if `left` is above 0. Of the
     /// snow that comes off, `thrown` is given back in kg for the caller to let fly, and the rest is heaped
     /// up beside the plank.
