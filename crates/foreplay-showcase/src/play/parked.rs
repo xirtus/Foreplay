@@ -145,4 +145,19 @@ mod tests {
         let far = ray(&hulls, o, -(c.rot * Vec3::X), 8.0).expect("met");
         assert!((far - (4.0 - c.spec.half_extents[0])).abs() < 0.45, "{far}");
     }
+
+    #[test]
+    fn a_pickup_of_parts_has_a_bonnet_a_cab_and_a_bed() {
+        let car = foreplay_crumple::CARS.iter().find(|c| c.name == "corduroy").expect("the pickup");
+        let c = Vehicle::from_parts(Arc::new(foreplay_crumple::live::Pattern::new(car)), Vec3::ZERO, 0.0, &FlatWorld::new(0.0));
+        let hulls = Outlines::default().near([&c].into_iter(), Vec3::ZERO, 20.0);
+        let h = &hulls[0];
+        let over = |z: f32| h.floor_below(c.pos + c.rot * Vec3::new(0.0, 4.0, z * c.spec.half_extents[2])).expect("over the car");
+        let (bonnet, cab, bed) = (over(0.75), over(0.0), over(-0.6));
+        println!("bonnet {bonnet}, cab {cab}, bed {bed}");
+        assert!((0.8..1.4).contains(&bonnet) && (1.5..2.2).contains(&cab) && bed < cab - 0.3, "{bonnet} {cab} {bed}");
+        let beside = c.pos.with_y(0.0) + c.rot * Vec3::X * (c.spec.half_extents[0] + 0.1);
+        assert!(h.push_out(beside, 0.3).length() > 0.15, "nobody walks through its side");
+        assert_eq!(h.push_out(c.exit_point().with_y(0.0), 0.3), Vec2::ZERO, "who gets out stands free");
+    }
 }
