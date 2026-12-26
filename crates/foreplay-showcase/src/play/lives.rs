@@ -10,6 +10,7 @@
 
 use super::brawl::{ROOM, STANCE};
 use super::footpaths::Footpaths;
+use super::marks::{self, Mark};
 use super::rpg::nav::NavGraph;
 use super::stands::{Spot, Stands};
 use crate::layout::Layout;
@@ -19,7 +20,8 @@ use foreplay_eris::cast::Who;
 use foreplay_eris::living::land::{PlaceId, PlaceKind};
 use foreplay_eris::living::life::{Act, DAY, HOUR, Id, Mode, Time};
 use foreplay_eris::living::plan::{Lot, Plan, Way};
-use foreplay_eris::living::ways::Part;
+use foreplay_eris::living::wounds::{Blow, How, Site};
+use foreplay_motion::reflex::Aches;
 use foreplay_eris::living::World;
 use foreplay_gameplay::WorldQuery;
 use foreplay_motion::duo::Place;
@@ -210,14 +212,11 @@ impl Lives {
         town.found(0);
         town.advance(BEFORE + (hour.rem_euclid(24.0) * HOUR as f32) as Time);
         let who = Self::a_circle(&town, n);
-        // For pictures: so many of them have been beaten up lately.
+        // For pictures: so many of them have had an accident lately.
         if let Some(hurt) = std::env::var("FP_HURT").ok().and_then(|s| s.parse::<usize>().ok()) {
-            for k in 0..hurt.min(n / 2) {
-                for _ in 0..12 {
-                    if town.beings[who[2 * k] as usize].health > 0.45 && town.beings[who[2 * k + 1] as usize].health > 0.45 {
-                        town.attacks(who[2 * k], who[2 * k + 1]);
-                    }
-                }
+            for (k, id) in who.iter().take(hurt).enumerate() {
+                let (spot, hard) = [(Site::Shin, 0.55), (Site::Chest, 0.6), (Site::Shoulder, 0.52), (Site::Mouth, 0.5)][k % 4];
+                town.accident(*id, Blow { how: How::RunOver, spot: Some(spot), hard });
             }
             town.advance(2 * HOUR);
         }
@@ -338,21 +337,38 @@ impl Lives {
         (strong.clamp(0.0, 1.0), (0.5 * p.nature.bold + 0.5 * p.nature.hot + 0.3 * p.drunk).clamp(0.0, 1.0))
     }
 
-    /// How much the left and the right leg, or arm, of walker `i` hurt, 0 to 1.
-    pub fn sore(&self, i: usize, part: Part) -> [f32; 2] {
-        let mut sore = [0.0f32; 2];
-        for j in self.world.who(self.who[i]).injuries.iter().filter(|j| j.part == part) {
-            // Eris does not say which side it is; it stays the same one.
-            let k = j.event as usize % 2;
-            sore[k] = sore[k].max(j.bad);
+    /// Where it hurts walker `i`, and how much.
+    pub fn aches(&self, i: usize) -> Aches {
+        let mut a = Aches::default();
+        for j in &self.world.who(self.who[i]).injuries {
+            let k = usize::from(!j.left);
+            let to = match j.what.facts().spot {
+                Site::Thigh => &mut a.hip[k],
+                Site::Knee => &mut a.knee[k],
+                Site::Shin | Site::Foot => &mut a.foot[k],
+                Site::Shoulder => &mut a.shoulder[k],
+                Site::Hand => &mut a.hand[k],
+                Site::Chest => &mut a.ribs[k],
+                Site::Back | Site::Belly => &mut a.back,
+                Site::Eye | Site::Nose | Site::Mouth | Site::Head => continue,
+            };
+            *to = to.max(j.bad);
         }
-        sore
+        a
     }
 
     /// Walker `i` lies in a clinic until they are well.
     pub fn is_healing(&self, i: usize) -> bool {
         let (act, place, mode) = self.doing(i);
         mode.is_none() && act == Act::Heal && self.world.kind(place) == PlaceKind::Clinic
+    }
+
+    /// What can be seen of their injuries. Days pass in quarters, so that nothing is worked out anew
+    /// for every picture.
+    pub fn marks(&self, i: usize) -> Vec<Mark> {
+        let now = self.world.now;
+        let all = self.world.who(self.who[i]).injuries.iter().flat_map(|j| marks::seen(j, now));
+        all.map(|m| Mark { days: if m.days < 0.5 { (m.days * 24.0).floor() / 24.0 } else { (m.days * 4.0).floor() / 4.0 }, ..m }).collect()
     }
 
     /// How ill or hurt walker `i` looks, 0 to 1.
@@ -362,8 +378,16 @@ impl Lives {
     }
 
     /// Walker `won` has beaten `lost`; what it cost each of their health.
-    pub fn fought(&mut self, won: usize, lost: usize, hurts: [f32; 2]) {
-        self.world.fought(self.who[won], self.who[lost], hurts);
+    /// `blows` are those that landed, on which walker.
+    pub fn fought(&mut self, won: usize, lost: usize, hurts: [f32; 2], blows: &[(usize, Blow)]) {
+        let mut felt = Vec::new();
+        for w in [won, lost] {
+            // The three hardest are what is left of it the next day.
+            let mut on: Vec<Blow> = blows.iter().filter(|b| b.0 == w).map(|b| b.1).collect();
+            on.sort_by(|a, b| b.hard.total_cmp(&a.hard));
+            felt.extend(on.into_iter().take(3).map(|b| (self.who[w], b)));
+        }
+        self.world.fought(self.who[won], self.who[lost], hurts, &felt);
     }
 
     /// `n` grown people with work who know each other and live near each other.

@@ -6,12 +6,14 @@
 //! folding cost about 10 ms: a frame takes the newest finished skin, one or
 //! two frames old, and lays it on the body it draws.
 
+use super::marks::{self, Mark};
 use crate::mesh::{mat, Vertex};
 use crate::workers;
 use bevy_math::Vec3;
 use foreplay_gameplay::{AnimState, AvatarMode};
 use foreplay_persona::aging::CreaseTable;
 use foreplay_people::living::{SkinControls, SkinVertex};
+use foreplay_people::basis::Basis;
 use foreplay_people::{LivingSkin, Person, PersonMesh, Region};
 use foreplay_skin::wrinkle::Fold;
 use foreplay_skin::{Drive, Surroundings, Vitals};
@@ -219,6 +221,9 @@ pub struct SkinCoat {
     source: Vec<u32>,
     /// Pigment, 0 fair .. 1 deep.
     melanin: f32,
+    /// How each drawn vertex was before [`Self::marked`] changed it, and how far it stands out now.
+    whole: Vec<(u32, Packed)>,
+    swollen: Vec<f32>,
     /// How much blood shows when no [`GameSkin`] says it, -1 drained .. 3 deep.
     pub blood: f32,
 }
@@ -254,7 +259,50 @@ impl SkinCoat {
                 p
             })
             .collect();
-        Self { rest: rest.iter().map(|p| Vec3::from(*p)).collect(), drawn: m.positions.iter().map(|p| Vec3::from(*p)).collect(), cloth, fixed, source: m.source, melanin, blood: ROSY }
+        Self { rest: rest.iter().map(|p| Vec3::from(*p)).collect(), drawn: m.positions.iter().map(|p| Vec3::from(*p)).collect(), cloth, fixed, source: m.source, melanin, whole: Vec::new(), swollen: Vec::new(), blood: ROSY }
+    }
+
+    /// Shows `marks` on the bare skin from now on, instead of those before.
+    pub fn marked(&mut self, marks: &[Mark]) {
+        for (i, was) in self.whole.drain(..).rev() {
+            // The other words may have changed since.
+            for k in [5, 6, 7] {
+                self.fixed[i as usize].0[k] = was.0[k];
+            }
+        }
+        self.swollen.clear();
+        if marks.is_empty() {
+            return;
+        }
+        let shared = &Basis::builtin().base;
+        // Hands have more points than the shared body: theirs lie beside the one they go with.
+        let on: Vec<Vec3> = self.source.iter().zip(&self.drawn).map(|(&v, p)| Vec3::from(shared[v as usize]) + *p - self.rest[v as usize]).collect();
+        self.swollen = vec![0.0; on.len()];
+        let covers = marks.iter().any(|m| matches!(m.kind, marks::Kind::Dressing | marks::Kind::Plaster));
+        for (i, t) in marks::touches(marks, &on).into_iter().enumerate() {
+            let cloth = self.cloth[self.source[i] as usize];
+            if covers && cloth < 0.01 && t.cover <= 0.01 {
+                // The colour of the shirt must not run into the edge of the plaster.
+                self.whole.push((i as u32, self.fixed[i]));
+                self.fixed[i].0[7] &= !0xff_ffff;
+                self.fixed[i].colour(1, marks::Touch::COVER);
+            }
+            if t.is_nothing() || cloth > 0.4 {
+                continue;
+            }
+            self.swollen[i] = t.out;
+            let p = &mut self.fixed[i];
+            self.whole.push((i as u32, *p));
+            let colour = t.on(p.colour_of(0).into()).to_array();
+            p.0[6] &= !0xff_ffff;
+            p.colour(0, colour);
+            if t.cover > 0.01 {
+                p.0[5] &= !0x3ff;
+                p.cloth(t.cover, 0.0);
+                p.0[7] &= !0xff_ffff;
+                p.colour(1, marks::Touch::COVER);
+            }
+        }
     }
 
     /// Draws the wrinkles in place `who` ([`Wrinkled::who`]) on this skin; 0 for none.
@@ -267,7 +315,10 @@ impl SkinCoat {
     /// `positions` and `normals` ([`Person::surface`]) ready for the shader, with what `skin` shows now. `indices` are the
     /// triangles to draw; folded ones get vertices of their own.
     pub fn dress(&self, (positions, normals): (&[[f32; 3]], &[[f32; 3]]), indices: &[u32], skin: Option<&GameSkin>) -> (Vec<Vertex>, Vec<u32>) {
-        let place = |i: usize, p: &Packed| p.vertex(positions[i], normals[i]);
+        let place = |i: usize, p: &Packed| {
+            let out = self.swollen.get(i).copied().unwrap_or(0.0);
+            p.vertex((Vec3::from(positions[i]) + Vec3::from(normals[i]) * out).to_array(), normals[i])
+        };
         let Some(now) = skin.map(|s| &s.now).filter(|n| !n.folds.is_empty()) else {
             let mut calm = Packed::default();
             calm.look(self.blood, &SkinVertex::default());
@@ -405,6 +456,10 @@ impl Packed {
         for (i, x) in c.into_iter().enumerate() {
             self.put(6 + k, 8 * i as u32, 8, x.max(0.0).sqrt());
         }
+    }
+
+    fn colour_of(&self, k: usize) -> [f32; 3] {
+        std::array::from_fn(|i| ((self.0[6 + k] >> (8 * i) & 0xff) as f32 / 255.0).powi(2))
     }
 
     fn and(&self, o: &Self) -> Self {

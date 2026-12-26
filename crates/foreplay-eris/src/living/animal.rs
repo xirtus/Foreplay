@@ -8,6 +8,7 @@ use crate::living::minds::{Wild, wild};
 use crate::living::nature::Season;
 use crate::living::story::What;
 use crate::living::world::{Purse, World};
+use crate::living::wounds::{Blow, How};
 
 /// Which three hours of the day.
 fn part_of_day(at: Time) -> usize {
@@ -660,7 +661,7 @@ impl World {
             if self.rng.chance(0.12) {
                 let e = self.note(What::Mauled, id, Some(person), Some(here), why, 0);
                 let hit = self.rng.range(0.2, 0.6);
-                self.hurt(person, hit, Some(id), e);
+                self.struck(person, Blow::new(How::Teeth, hit), Some(id), e);
             } else {
                 self.note(What::Scared, person, Some(id), Some(here), why, 0);
             }
@@ -677,7 +678,7 @@ impl World {
             {
                 let e = self.note(What::Mauled, id, Some(person), Some(here), 0, 0);
                 let hit = self.rng.range(0.3, 0.8);
-                self.hurt(person, hit, Some(id), e);
+                self.struck(person, Blow::new(How::Teeth, hit), Some(id), e);
                 self.frighten(id, here, 1.0);
                 if self.beings[person as usize].alive {
                     let around: Vec<Id> = self.land.places[here as usize]

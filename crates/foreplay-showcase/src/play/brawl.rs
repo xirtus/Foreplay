@@ -15,6 +15,7 @@ use super::people::GamePerson;
 use super::ragdoll::{Hit, Physique, Zone};
 use super::DynDraw;
 use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec3Swizzles as _};
+use foreplay_eris::living::wounds::{Blow, How, Site};
 use foreplay_gameplay::{Surface, WaterSample, WorldQuery};
 use foreplay_motion::combat::Arms;
 
@@ -119,6 +120,9 @@ pub struct Brawl {
     ended: Option<(Outcome, f32)>,
     /// Blows that landed on each.
     pub landed: [u32; 2],
+    /// Those that count, whom of the two they hit and where: what is hurt afterwards comes
+    /// from them.
+    pub blows: Vec<(usize, Blow)>,
     rng: u32,
 }
 
@@ -155,6 +159,7 @@ impl Brawl {
             backs: [0.0; 2],
             ended: None,
             landed: [0; 2],
+            blows: Vec::new(),
             rng: seed as u32 | 1,
         }
     }
@@ -233,6 +238,13 @@ impl Brawl {
             self.landed[1 - k] += 1;
             // Some blows glance off.
             let power = self.chance();
+            // Where it lands, and what the other's face does to the hand.
+            let spot = How::Fist.lands_at(self.chance());
+            self.blows.push((1 - k, Blow { how: How::Fist, spot: Some(spot), hard: 0.08 + 0.36 * power }));
+            if matches!(spot, Site::Eye | Site::Nose | Site::Mouth | Site::Head) && power > 0.5 {
+                let hard = 0.3 * self.chance();
+                self.blows.push((k, Blow { how: How::Fist, spot: Some(Site::Hand), hard }));
+            }
             let o = &mut self.two[1 - k];
             let damage = 9.0 + 16.0 * power;
             let left = o.duel.hp - f64::from(damage);
@@ -243,8 +255,10 @@ impl Brawl {
             }
             o.duel.hp = left.max(0.0);
             o.vel = Vec3::ZERO;
-            // The head goes back, the knees give.
+            // The head goes back, the knees give, and the pavement is hard.
             let at = o.pos + Vec3::Y * 1.5;
+            let (hard, spot) = (0.34 * self.chance(), How::Fall.lands_at(self.chance()));
+            self.blows.push((1 - k, Blow { how: How::Fall, spot: Some(spot), hard }));
             self.phys[1 - k].hit(Hit { point: at, impulse: facing.with_y(0.1).normalize_or(Vec3::Z) * 55.0, zone: Zone::Head, knockdown: true });
             self.decide(k);
         }

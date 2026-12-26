@@ -55,6 +55,8 @@ pub struct Rules {
     /// How much of life goes on out of doors: 0 is usual, 1 a warm town where people eat, sit
     /// and talk on the square.
     pub outdoors: f32,
+    /// A machine can take a whole arm. Without this it breaks it; a finger can always go.
+    pub lost_limbs: bool,
 }
 
 impl Default for Rules {
@@ -65,6 +67,7 @@ impl Default for Rules {
             keeps: None,
             closed: false,
             outdoors: 0.0,
+            lost_limbs: false,
         }
     }
 }

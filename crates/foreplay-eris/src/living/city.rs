@@ -184,6 +184,7 @@ impl World {
             self.who_mut(o).heart.partner = None;
         }
         self.pass_on_pets(id, None);
+        self.pass_on(id, None, self.beings[id as usize].town);
         let at = self.beings[id as usize].at;
         if self.beings[id as usize].trip.take().is_some() {
             self.travelling.retain(|&o| o != id);
@@ -264,6 +265,7 @@ impl World {
                 .into_iter()
                 .map(|mut i| {
                     i.event = 0;
+                    i.since = i.since.min(now);
                     i
                 })
                 .collect();
@@ -759,7 +761,7 @@ mod tests {
     use crate::inner::{Habit, Mark, Memory, Source, Word};
     use crate::living::circles::Secret;
     use crate::living::trust::{Pledge, Vow};
-    use crate::living::ways::{Injury, Part};
+    use crate::living::ways::{Injury, Wound};
 
     #[test]
     fn comes_in_preserves_valid_identity_and_drops_invalid_refs() {
@@ -798,10 +800,9 @@ mod tests {
                 ..Tie::default()
             });
             p.injuries.push(Injury {
-                part: Part::Leg,
                 bad: 0.4,
                 stays: 0.4,
-                event: 9,
+                ..Injury::new(Wound::BrokenAnkle, true, now, 9)
             });
             p.memories.list.push(Memory {
                 event: 9,
@@ -870,7 +871,10 @@ mod tests {
         assert!(t.friends);
         assert_eq!((t.owes, t.sore, t.because), (1234, 0, 0));
         assert_eq!(p.injuries.len(), 1);
-        assert_eq!((p.injuries[0].part, p.injuries[0].event), (Part::Leg, 0));
+        assert_eq!(
+            (p.injuries[0].what, p.injuries[0].event),
+            (Wound::BrokenAnkle, 0)
+        );
         assert!(
             p.memories
                 .list

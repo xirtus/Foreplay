@@ -2344,7 +2344,10 @@ impl Game for IslandGame {
         }
         self.causal.set_camera(eye);
         self.causal.step(dt.max(1.0 / 120.0), t, Vec3::new(2.6, 0.0, -2.2));
-        let (screen, hud, numbers) = self.hud(t);
+        let (mut screen, hud, numbers) = self.hud(t);
+        if !self.in_dialogue && self.driving.is_none() && let Some(them) = self.alive.crowd.as_ref().and_then(|c| c.read(eye, target - eye)) {
+            screen.somebody(&them.0, &them.1, &them.2);
+        }
         let mut frame = PlayFrame { view, draws, hud, rects: Vec::new(), marks: screen.marks, numbers, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))), env: Default::default(), ground_stamps: Vec::new(), veins: self.hero.veins(), wrinkles: self.hero.wrinkles().into_iter().collect() };
         super::weather_fx::Alive::frame(self, &mut frame, dt, t);
         if self.in_train() && self.view_mode == ViewMode::First {

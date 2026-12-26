@@ -66,5 +66,6 @@ pub mod trust;
 pub mod ways;
 pub mod web;
 pub mod world;
+pub mod wounds;
 
 pub use world::{Purse, World};

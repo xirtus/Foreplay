@@ -28,6 +28,7 @@ use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::story::EventId;
 use crate::living::world::World;
+use crate::living::wounds::Blow;
 
 /// How long the world waits for a body that does not come: so many times the walk, and
 /// this much more. After that they count as arrived, wherever the body got stuck.
@@ -110,7 +111,10 @@ impl World {
 
     /// The bodies of `won` and `lost` have fought it out. `hurts` is how much health each
     /// lost by it, from 0 to 1, the winner's first.
-    pub fn fought(&mut self, won: Id, lost: Id, hurts: [f32; 2]) {
+    ///
+    /// `blows` are the ones that somebody saw land, and whom each of them hit: they decide what
+    /// is broken and what is only blue. Without any the world works out some of its own.
+    pub fn fought(&mut self, won: Id, lost: Id, hurts: [f32; 2], blows: &[(Id, Blow)]) {
         let is = |b: &Brawl| b.two == [won, lost] || b.two == [lost, won];
         let Some(i) = self.brawls.iter().position(is) else {
             return;
@@ -122,7 +126,11 @@ impl World {
         if b.two.iter().all(|&id| self.beings[id as usize].alive) {
             self.own_dice(b.two[0].into());
             let hurts = hurts.map(|h| h.clamp(0.0, 1.0));
-            self.after_fight(b.two, won, hurts, b.place, b.why);
+            let mut all = blows.to_vec();
+            if all.is_empty() {
+                all = self.blows_of(won, lost, hurts);
+            }
+            self.after_fight(b.two, won, hurts, &all, b.place, b.why);
         }
         self.let_go(b.two);
     }
@@ -227,7 +235,7 @@ mod tests {
         assert!(health(&w).iter().zip(was).all(|(n, h)| *n >= h));
         assert_eq!(w.beings[a as usize].act, act, "nothing else meanwhile");
         // The one who was attacked wins.
-        w.fought(b, a, [0.05, 0.3]);
+        w.fought(b, a, [0.05, 0.3], &[]);
         assert!(w.brawls().is_empty());
         let now = health(&w);
         assert!(now[0] < was[0] - 0.2 && now[1] > was[1] - 0.1, "{now:?}");

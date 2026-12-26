@@ -19,7 +19,7 @@ use crate::living::nature::YEAR;
 use crate::living::story::{Chronicle, Event, EventId, Events, What};
 use crate::living::stuff::{Smear, Stuff};
 use crate::living::trust::{Pledge, Vow};
-use crate::living::ways::{Injury, Part};
+use crate::living::ways::{Against, Care, Injury, Wound};
 use crate::living::world::{FIRST, LAST, World};
 use foreplay_ai::brain::{Doing, Kept, TaskId};
 use std::collections::HashSet;
@@ -887,19 +887,35 @@ fn person(s: &mut Press, p: &mut Person) {
         }
     }
     if f[2] {
-        let blank = Injury {
-            part: Part::Leg,
-            bad: 0.0,
-            stays: 0.0,
-            event: 0,
-        };
+        let blank = Injury::new(Wound::BlackEye, false, 0, 0);
         s.list(&mut p.injuries, blank, |s, i| {
-            let mut b = i.part as u8;
+            let mut b = i.what as u8;
             s.byte(&mut b);
-            i.part = Part::ALL[b as usize];
+            i.what = Wound::ALL[b as usize];
+            let (refused, why) = match i.care {
+                Care::Refused(w) => (true, w as u8),
+                _ => (false, 0),
+            };
+            let f = s.flags([
+                i.left,
+                i.care == Care::Treated,
+                refused,
+                why & 1 > 0,
+                why & 2 > 0,
+                false,
+                false,
+                false,
+            ]);
+            i.left = f[0];
+            i.care = match (f[1], f[2]) {
+                (true, _) => Care::Treated,
+                (_, true) => Care::Refused(Against::ALL[usize::from(f[3]) + 2 * usize::from(f[4])]),
+                _ => Care::None,
+            };
             s.share(&mut i.stays);
             s.share(&mut i.bad);
             i.bad = i.bad.max(i.stays);
+            s.past(&mut i.since);
             s.event(&mut i.event);
         });
     }

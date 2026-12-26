@@ -3,6 +3,7 @@
 //! lashes, brows and hair strands that rides on the skull.
 
 use super::flesh::GameFlesh;
+use super::marks::Mark;
 use super::skin::{GameSkin, SkinCoat, Wrinkled, ROSY};
 use super::DynDraw;
 use crate::mesh::{mat, Mesh, Vertex};
@@ -54,6 +55,7 @@ pub struct GamePerson {
     pub wrinkles: Option<Wrinkled>,
     creases: Option<Arc<CreaseTable>>,
     coat: SkinCoat,
+    marks: Vec<Mark>,
     /// Skin triangles, without the ones that close the eyes.
     indices: Vec<u32>,
     /// The skull's joint at rest.
@@ -261,7 +263,7 @@ impl GamePerson {
         let parts = done.live_face(&person, looks);
         let heart = Heart::new(person.recipe.seed).with(Manner::own(person.recipe.seed));
         let cheeks = Cheeks::new(&person);
-        Some(Self { remembers: false, last: None, comes_from: None, now: None, attire: None, keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, hair: Tresses { combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, mesh: Arc::new(hair) }, fuller: None, full: false, face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        Some(Self { remembers: false, last: None, comes_from: None, now: None, attire: None, keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, marks: Vec::new(), hair: Tresses { combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, mesh: Arc::new(hair) }, fuller: None, full: false, face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// Shows this person's wrinkles, in place `who` of the renderer
@@ -345,7 +347,9 @@ impl GamePerson {
         let outfit = self.person.outfit;
         self.person.set_outfit(c.outfit);
         let attire = self.attire.replace((c.attire, None));
-        let coat = std::mem::replace(&mut self.coat, c.coat);
+        let mut coat = std::mem::replace(&mut self.coat, c.coat);
+        coat.marked(&[]);
+        self.coat.marked(&self.marks);
         let indices = std::mem::replace(&mut self.indices, c.indices);
         self.coat.wrinkle(self.wrinkles.as_ref().map_or(0, |w| w.who));
         attire.map(|(attire, _)| Clothed { attire, coat, indices, outfit })
@@ -409,6 +413,14 @@ impl GamePerson {
     /// The blood leaves their skin, 0 to 1: they are hurt or ill.
     pub fn pales(&mut self, much: f32) {
         self.coat.blood = ROSY + (-0.6 - ROSY) * much.clamp(0.0, 1.0);
+    }
+
+    /// What injuries leave on their skin now.
+    pub fn marked(&mut self, marks: &[Mark]) {
+        if self.marks != marks {
+            self.marks = marks.to_vec();
+            self.coat.marked(marks);
+        }
     }
 
     /// Lets the hair hang down from a skull turned by `turn` from rest, for

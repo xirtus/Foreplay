@@ -19,6 +19,7 @@ use crate::living::nature::YEAR;
 use crate::living::story::{EventId, What};
 use crate::living::stuff::{Spot, Stuff};
 use crate::living::world::{Purse, World};
+use crate::living::wounds::{Blow, How};
 use serde::{Deserialize, Serialize};
 
 /// What a street has seen.
@@ -434,7 +435,7 @@ impl World {
         if let Some(o) = somebody.filter(|_| self.rng.chance(blind)) {
             let e = self.note(What::ShotByMistake, id, Some(o), Some(at), why, 0);
             let hit = self.rng.range(0.25, 0.8);
-            self.hurt(o, hit, Some(id), e);
+            self.struck(o, Blow::new(How::Shot, hit), Some(id), e);
             self.spill(Spot::At(at), Stuff::Blood, 300.0, e, Some(id));
             self.beings[id as usize].threads.law = e;
             if self.beings[o as usize].alive {

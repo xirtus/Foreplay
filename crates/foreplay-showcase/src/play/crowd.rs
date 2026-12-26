@@ -24,6 +24,7 @@ use super::dancers::Couple;
 use super::hero::build::Detail;
 use super::hero::Hero;
 use super::lives::{Aim, Lives};
+use super::marks::Mark;
 use super::people::{Clothed, GamePerson, Tresses, FAR_HAIR, HAIR, TOWN};
 use super::wardrobe;
 use super::rpg::content::{roster, Place};
@@ -36,12 +37,11 @@ use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_people::{FaceMuscles, MotionLibrary, Mover, Partner, Person, PersonRecipe, Style};
 use foreplay_eris::cast::Who;
 use foreplay_eris::living::land::PlaceId;
-use foreplay_eris::living::ways::Part;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use foreplay_motion::database::Database;
 use foreplay_motion::choice::{Chooser, Move, Senses, Word};
 use foreplay_motion::mood::Bearing;
-use foreplay_motion::reflex::{Limp, Wits};
+use foreplay_motion::reflex::{Aches, Wits};
 use std::sync::{mpsc, Arc};
 
 /// Walkers at once.
@@ -88,12 +88,12 @@ pub struct Walker {
     /// What the living town has them do, and what their route leads to.
     aim: Option<Aim>,
     goal: Option<Aim>,
-    /// How much their legs hurt to stand on: they limp.
-    sore: [f32; 2],
-    /// And how much their arms: they hold them.
-    sore_arms: [f32; 2],
+    /// Where it hurts: they limp, and hold what is sore.
+    aches: Aches,
     /// How badly they are, 0 to 1: it drains the colour from them.
     pale: f32,
+    /// What their injuries leave on their skin.
+    marks: Vec<Mark>,
     /// Behind the door of this place, where nobody sees them.
     pub inside: Option<PlaceId>,
     /// While they are inside a clinic: the bed of the hospital they lie in, and since when.
@@ -286,7 +286,7 @@ impl Crowd {
         let mut stands = Stands::in_town(&places, world, &streets(lay), &crate::town::plaza_furniture(lay));
         let mut walkers = Vec::new();
         for i in 0..CROWD {
-            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, stuck: 0.0, tries: 0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None, body: Chooser::default(), lies: None, aim: None, goal: None, inside: None, sore: [0.0; 2], sore_arms: [0.0; 2], pale: 0.0, bed: None };
+            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, stuck: 0.0, tries: 0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None, body: Chooser::default(), lies: None, aim: None, goal: None, inside: None, aches: Aches::default(), pale: 0.0, marks: Vec::new(), bed: None };
             let start = Self::destination(&places, &mut w);
             let p = start + Vec2::new(w.rand() - 0.5, w.rand() - 0.5) * 6.0;
             w.pos = Vec3::new(p.x, nav.stand_height(world, p), p.y);
@@ -442,6 +442,22 @@ impl Crowd {
         self.walkers.iter().filter(|w| w.inside.is_none()).map(|w| w.pos).collect()
     }
 
+    /// Who of the living town stands in the middle of the view, up to 7 metres away: their name and
+    /// age, what they do now, and everything that is wrong with them, the worst first.
+    pub fn read(&self, eye: Vec3, look: Vec3) -> Option<(String, String, Vec<String>)> {
+        let lives = self.lives.as_ref()?;
+        let off = |i: usize| {
+            let w = &self.walkers[i];
+            let at = w.bed.map_or(w.pos + Vec3::Y * 1.2, |(s, _)| s.at + Vec3::Y * 0.3);
+            let to = at - eye;
+            (w.bed.is_some() || w.inside.is_none()).then(|| (to.length(), to.angle_between(look))).filter(|(far, _)| (0.3..7.0).contains(far))
+        };
+        let (i, _) = (0..self.walkers.len().min(lives.who.len())).filter_map(|i| Some((i, off(i)?.1))).filter(|n| n.1 < 0.22).min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let id = lives.who[i];
+        let town = &lives.world;
+        Some((format!("{}, {}", town.name(id), town.who(id).age), town.thinking(id), town.ails(id)))
+    }
+
     /// Place and facing of walker number `who`, or of the first who uses the thing of that name.
     pub fn whereabouts(&self, who: &str) -> Option<(Vec3, f32)> {
         if who == "bed" {
@@ -587,7 +603,7 @@ impl Crowd {
                     blocked_ahead = true;
                 }
             }
-            let target_speed = if blocked_ahead { 0.0 } else { w.pace * Bearing::of(&self.stands.mood(w.who).all()).pace * Limp::pace(w.sore) };
+            let target_speed = if blocked_ahead { 0.0 } else { w.pace * Bearing::of(&self.stands.mood(w.who).all()).pace * w.aches.pace() };
             w.speed += (target_speed - w.speed) * (1.0 - (-4.0 * dt).exp());
             // Who stands in a doorway can leave it.
             let leaves = self.lives.is_some() && (w.tries > 3 || world.blocked(w.pos, 0.25));
@@ -769,8 +785,9 @@ impl Crowd {
             }
             let aim = lives.aim(i, w.pos, &mut self.stands);
             w.aim = Some(aim);
-            (w.sore, w.sore_arms) = (lives.sore(i, Part::Leg), lives.sore(i, Part::Arm));
+            w.aches = lives.aches(i);
             w.pale = lives.pale(i);
+            w.marks = lives.marks(i);
             self.stands.days.insert(w.who, lives.world.feels(lives.who[i]));
             if aim != Aim::Out && let Some(l) = self.stands.cast.get_mut(w.who).life.as_mut() {
                 // Nothing on the plaza is for them now.
@@ -865,7 +882,8 @@ impl Crowd {
             f.brawl.step(dt, world, avoid);
             if let (false, Some(o)) = (f.told, f.brawl.outcome()) {
                 f.told = true;
-                lives.fought(f.who[o.won], f.who[1 - o.won], o.hurts);
+                let blows: Vec<_> = f.brawl.blows.iter().map(|b| (f.who[b.0], b.1)).collect();
+                lives.fought(f.who[o.won], f.who[1 - o.won], o.hurts, &blows);
             }
             for k in 0..2 {
                 if !f.in_it[k] {
@@ -1308,8 +1326,9 @@ impl PersonBody {
             self.mover.may_fall(true);
             let ground = |p: [f32; 3]| world.ground_below(p.into());
             self.mover.carries_mood(stands.mood(w.who).all());
-            self.mover.carries_hurts(w.sore, w.sore_arms);
+            self.mover.aches(w.aches);
             self.body.pales(w.pale);
+            self.body.marked(&w.marks);
             if let Some(s) = self.mover.follow_on(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt, wits, &ground) {
                 self.body.caught(s.strength, s.toward(a.pos, a.yaw, a.velocity, 1.6));
             }
@@ -1368,6 +1387,7 @@ mod tests {
     use crate::play::dancers;
     use foreplay_eris::living::land::PlaceKind;
     use foreplay_eris::living::life::Act;
+    use foreplay_eris::living::wounds::{Blow, How, Site};
     use crate::play::world::{test_layout, IslandWorld};
 
     #[test]
@@ -1465,7 +1485,9 @@ mod tests {
         let l = c.lives.as_mut().unwrap();
         let (a, b) = (l.who[2], l.who[3]);
         l.world.attacks(a, b);
-        l.fought(2, 3, [0.05, 0.62]);
+        // Down on the pavement, the arm broken: that needs a bed for a day.
+        let fall = Blow { how: How::Fall, spot: Some(Site::Shoulder), hard: 0.55 };
+        l.fought(2, 3, [0.05, 0.62], &[(3, fall)]);
         let name = l.world.name(b).to_string();
         let (mut slept, mut left) = (None, None);
         let dt = 1.0 / 20.0;
@@ -1485,7 +1507,10 @@ mod tests {
                 }
                 (Some(_), None) => {
                     println!("{name} leaves after {t:.1} hours, health {health:.2}");
-                    assert!(health > 0.72, "{health}");
+                    let ails = c.lives.as_ref().unwrap().world.ails(b);
+                    println!("{ails:?}");
+                    // Set, and still weeks from healed.
+                    assert!(health > 0.6 && ails[0].contains("at the clinic") && ails[0].contains("more days"), "{health}");
                     left = Some(t);
                     break;
                 }
@@ -1729,10 +1754,13 @@ mod tests {
         c.use_persona_people(7);
         // wait for the worker
         let rx = c.people_rx.take().unwrap();
-        for _ in 0..CROWD {
-            let (i, p) = rx.recv().unwrap();
-            let Comes::Body(p) = p else { panic!("clothes first") };
-            c.people[i] = Some(*p);
+        // Everybody's body comes before anybody's clothes.
+        while c.people.iter().filter(|p| p.is_some()).count() < CROWD {
+            match rx.recv().unwrap() {
+                (i, Comes::Body(p)) => c.people[i] = Some(*p),
+                (_, Comes::Moves(_) | Comes::Hair(_)) => {}
+                (_, Comes::Clothes(_)) => panic!("clothes first"),
+            }
         }
         for _ in 0..240 {
             c.step(1.0 / 120.0, &world, &[]);

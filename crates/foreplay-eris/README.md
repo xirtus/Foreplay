@@ -310,8 +310,15 @@ rely on.
 - **Drink and cards.** Some get hooked, sooner when life is hard. It costs them
   money and quarrels at home, until something shakes them and they swear to
   stop. Many start again, some come free of it.
-- **Injuries.** A hard blow can hurt a leg, arm, back, eye or face. Most heal in
-  weeks. Some leave a limp, slower work by hand, or worse driving for life.
+- **Injuries** (`living::wounds`). The blow decides what gives: how it came, where it
+  landed and how hard. Bare fists mostly bruise; people who trained, cars, ski slopes
+  and machines break bones, each in its own way. Every injury has a name, a place, a
+  side and a healing time from medical records. Shoulders and fingers go out of joint
+  and stay out until somebody puts them back. People choose: some go to the clinic,
+  some do not, out of pride, for money, for a shift or because of the police, and what
+  nobody looked after heals badly. A lost arm needs `Rules::lost_limbs`. A game calls
+  `World::accident` when something hits somebody, and `World::ails` says what is wrong
+  with them in words.
 - **Parties.** Whoever has something to celebrate asks friends over. Guests meet
   each other, and somebody who was not asked hears about it.
 - **Company.** A friend comes along with the player for a few hours

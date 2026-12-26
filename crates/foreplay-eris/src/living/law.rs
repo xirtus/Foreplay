@@ -6,6 +6,7 @@ use crate::living::life::*;
 use crate::living::story::{EventId, What};
 use crate::living::stuff::{Spot, Stuff};
 use crate::living::world::{Purse, World};
+use crate::living::wounds::{Blow, How, Site};
 use bevy_math::Vec2;
 
 impl World {
@@ -31,17 +32,6 @@ impl World {
         (1.0 - dark(self.now) * 0.55) * (1.0 - self.kind(here).cover())
     }
 
-    pub(crate) fn hurt(&mut self, id: Id, by: f32, from: Option<Id>, cause: EventId) {
-        let b = &mut self.beings[id as usize];
-        b.health -= by;
-        b.threads.body = cause;
-        if b.health <= 0.02 {
-            self.die(id, from, cause);
-        } else {
-            self.injure(id, by, from, cause);
-        }
-    }
-
     pub(crate) fn fight(&mut self, a: Id, b: Id, here: PlaceId, why: EventId) {
         if !self.fight_it_out(a, b, here, why) {
             self.settle_fight(a, b, here, why);
@@ -58,7 +48,43 @@ impl World {
         let edge = strong(self, a) - strong(self, b) + self.rng.range(-0.5, 0.5);
         let won = if edge > 0.0 { a } else { b };
         let (bad, small) = (self.rng.range(0.12, 0.48), self.rng.range(0.0, 0.16));
-        self.after_fight([a, b], won, [small, bad], here, why);
+        let blows = self.blows_of(won, if won == a { b } else { a }, [small, bad]);
+        self.after_fight([a, b], won, [small, bad], &blows, here, why);
+    }
+
+    /// The blows that count in a fight that nobody saw, and whom each of them hit.
+    ///
+    /// The worst of it is often the pavement.
+    pub(crate) fn blows_of(
+        &mut self,
+        won: Id,
+        lost: Id,
+        [small, bad]: [f32; 2],
+    ) -> Vec<(Id, Blow)> {
+        let fist = |spot, hard| Blow {
+            how: How::Fist,
+            spot: Some(spot),
+            hard,
+        };
+        let spot = self.lands(How::Fist);
+        let mut blows = vec![(lost, fist(spot, bad))];
+        if bad > 0.25 {
+            blows.push((lost, fist(self.lands(How::Fist), 0.5 * bad)));
+        }
+        if small > 0.04 {
+            blows.push((won, fist(self.lands(How::Fist), small)));
+        }
+        // A face is harder than a hand.
+        if matches!(spot, Site::Eye | Site::Nose | Site::Mouth | Site::Head) {
+            let hand = bad * self.rng.range(0.2, 0.65);
+            blows.push((won, fist(Site::Hand, hand)));
+        }
+        // Whoever goes down does so on stone, and mostly gets the hands out.
+        if bad > 0.36 {
+            let hard = self.rng.range(0.0, 0.36);
+            blows.push((lost, Blow::new(How::Fall, hard)));
+        }
+        blows
     }
 
     /// What comes of a fight that `won` has won. `hurts`: theirs, and the other's.
@@ -67,13 +93,20 @@ impl World {
         [a, b]: [Id; 2],
         won: Id,
         [small, bad]: [f32; 2],
+        blows: &[(Id, Blow)],
         here: PlaceId,
         why: EventId,
     ) {
         let lost = if won == a { b } else { a };
         let e = self.note(What::Fought, a, Some(b), Some(here), why, 0);
-        self.hurt(lost, bad, Some(won), e);
-        self.hurt(won, small, Some(lost), e);
+        for (id, from, by) in [(lost, won, bad), (won, lost, small)] {
+            self.weakens(id, by, Some(from), e);
+            for (_, blow) in blows.iter().filter(|b| b.0 == id) {
+                if self.beings[id as usize].alive {
+                    self.wounds(id, *blow, Some(from), e);
+                }
+            }
+        }
         for (x, y) in [(a, b), (b, a)] {
             if self.beings[x as usize].alive {
                 self.warm(x, y, -0.2, e);
@@ -120,17 +153,25 @@ impl World {
         } else {
             let e = self.note(What::LeftLying, id, None, Some(here), cause, 0);
             let worse = self.rng.range(0.0, 0.22);
-            self.hurt(id, worse, None, e);
+            self.weakens(id, worse, None, e);
             if !self.beings[id as usize].alive {
                 return;
             }
         }
+        // A friend at their side speaks for it. Somebody half dead is not asked.
+        let urged = if helper.is_some() { 0.35 } else { 0.1 };
+        let faint = self.beings[id as usize].health < 0.25;
+        let lasts = match self.minds_wound(id, urged) {
+            Some(hours) => hours,
+            None if faint => 22 * HOUR,
+            None => return,
+        };
         self.interrupt(
             id,
             Plan {
                 act: Act::Heal,
                 place: clinic,
-                lasts: 22 * HOUR,
+                lasts,
                 why: vec![Why::Hurt],
             },
         );
@@ -271,7 +312,7 @@ impl World {
             self.beings[id as usize].threads.law = e;
             self.warm(victim, id, -0.7, e);
             let hit = self.rng.range(0.1, 0.45);
-            self.hurt(id, hit, Some(victim), e);
+            self.struck(id, Blow::new(How::Fist, hit), Some(victim), e);
             let known = self.rng.unit() < 0.4 + self.sight(here);
             self.report(victim, e, here, id, known, 4.0, 20_000);
         } else {
@@ -286,7 +327,7 @@ impl World {
             self.beings[victim as usize].threads.money = e;
             if self.rng.chance(0.25) {
                 let hit = self.rng.range(0.1, 0.5);
-                self.hurt(victim, hit, Some(id), e);
+                self.struck(victim, Blow::new(How::Fist, hit), Some(id), e);
             }
             if self.beings[victim as usize].alive {
                 let known = self.rng.unit()
@@ -704,7 +745,7 @@ impl World {
             if speed > 6.0 {
                 self.who_mut(x).car_broken = true;
             }
-            self.hurt(x, hit, None, e);
+            self.struck(x, Blow::new(How::Car, hit), None, e);
             if self.beings[x as usize].alive {
                 self.start(x, Act::Idle, 35 * MINUTE);
             }
@@ -824,7 +865,7 @@ impl World {
         };
         if s == Species::Deer {
             let hit = self.rng.range(0.0, 0.3);
-            self.hurt(driver, hit, None, e);
+            self.struck(driver, Blow::new(How::Car, hit), None, e);
             self.who_mut(driver).car_broken = true;
             self.mend_cars(driver, None);
         }

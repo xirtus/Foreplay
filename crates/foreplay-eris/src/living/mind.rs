@@ -145,6 +145,19 @@ impl World {
         } = town();
         let now = self.now;
         let h = hour(now);
+        // A wound that somebody should look at, or an illness without one.
+        let open = self.who(id).worst_open().map(|i| i.bad);
+        let care = match open {
+            Some(_) => self.minds_wound(id, 0.0),
+            None if self.beings[id as usize].health < 0.62 && self.who(id).injuries.is_empty() => {
+                Some(9 * HOUR)
+            }
+            None if self.beings[id as usize].health < 0.3 => Some(22 * HOUR),
+            None => None,
+        };
+        let sore = open
+            .filter(|_| care.is_some())
+            .map_or(0.0, |s| 0.4 + 0.6 * s);
         let b = &self.beings[id as usize];
         let (at, town, hunger, tired, health) = (b.at, b.town, b.hunger, b.tired, b.health);
         let p = self.who(id);
@@ -164,7 +177,7 @@ impl World {
         let known = [
             (f.hunger, hunger),
             (f.tired, tired),
-            (f.unwell, 1.0 - health),
+            (f.unwell, (1.0 - health).max(sore)),
             (f.lonely, p.lonely),
             (f.bored, p.bored),
             (f.drunk, p.drunk),
@@ -204,15 +217,9 @@ impl World {
         }
 
         // ---- the body ----
-        if health < 0.62 {
-            w.add(
-                t.heal,
-                Act::Heal,
-                near(PlaceKind::Clinic),
-                9 * HOUR,
-                &[Why::Hurt],
-                &[],
-            );
+        if let Some(lasts) = care {
+            let why = [Why::Hurt];
+            w.add(t.heal, Act::Heal, near(PlaceKind::Clinic), lasts, &why, &[]);
         }
         let bed = home.or_else(|| {
             if self.sleepers(near(PlaceKind::Chapel)) < 12 {
@@ -1589,10 +1596,18 @@ impl World {
                     self.note(What::FoundHome, id, None, Some(at), why, 0);
                 }
             }
+            Act::Heal if self.who(id).worst_open().is_some() => {
+                self.treated(id, at);
+                self.fed(id, 0.7);
+            }
             Act::Heal => {
                 let why = self.beings[id as usize].threads.body;
                 if self.beings[id as usize].health > 0.6
-                    && (why == 0 || self.book.events[why as usize].what != What::Recovered)
+                    && (why == 0
+                        || !matches!(
+                            self.book.events[why as usize].what,
+                            What::Recovered | What::Treated
+                        ))
                 {
                     let e = self.note(What::Recovered, id, None, Some(at), why, 0);
                     self.beings[id as usize].threads.body = e;
@@ -1826,6 +1841,10 @@ impl World {
         let town = self.land.places[place as usize].town;
         let worked = std::mem::take(&mut self.who_mut(id).worked).min(hours * HOUR + HOUR);
         let share = worked as f32 / (hours * HOUR) as f32;
+        self.works_safely(id, trade, worked as f32 / HOUR as f32);
+        if !self.beings[id as usize].alive {
+            return;
+        }
         let wage = self.wage(town, trade) * i64::from(worked) / i64::from(HOUR);
         let wage = (wage as f32 * (1.0 + self.firms[firm].raise)) as i64;
         if trade == Trade::Hand {
