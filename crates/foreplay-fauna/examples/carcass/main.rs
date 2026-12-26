@@ -10,6 +10,7 @@ mod eye;
 #[path = "../portrait/floor.rs"]
 mod floor;
 /// The little that fur and floor need of the bird's file.
+mod bite;
 mod bugs;
 mod first;
 mod haunch;

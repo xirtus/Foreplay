@@ -459,6 +459,7 @@ pub static RED_TAILED: Kind = Kind {
         arm: 195.0,
         lance: 0.45,
         small: 0.62,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[

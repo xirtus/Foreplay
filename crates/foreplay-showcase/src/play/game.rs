@@ -2095,9 +2095,9 @@ impl Game for IslandGame {
         // Everybody takes their pose at the same time as the player. How near they are is judged from
         // the last frame's eye; this one's hangs on the player's pose.
         let from = self.posed_from;
-        let (combat, alive, hero, phys) = (&mut self.combat, &mut self.alive, &mut self.hero, &mut self.phys);
+        let (combat, alive, hero, phys, garage) = (&mut self.combat, &mut self.alive, &mut self.hero, &mut self.phys, &self.garage);
         let (body, mut raiders) = crate::workers::both(|| if phys.active() && self.driving.is_none() { hero.pose_with(&anim, &feet_ground, t, Some(phys)) } else { hero.pose(&anim, &feet_ground, t) }, || {
-            crate::workers::both(|| combat.draw_people(from, &world, t), || alive.pose_people(from, &world, t)).0
+            crate::workers::both(|| combat.draw_people(from, &world, t), || alive.pose_people(from, &world, garage, t)).0
         });
         let body = match (&self.at_thing, &mut self.own_hands, &self.alive.crowd) {
             (Some(AtThing { spot, at_it: Some((since, _)), .. }), Some(hands), Some(crowd)) => {
@@ -2287,7 +2287,7 @@ impl Game for IslandGame {
         // the camera was somewhere else (at the start, or after a jump across the island)
         if eye.distance(from) > 8.0 {
             raiders = self.combat.draw_people(eye, &world, t);
-            self.alive.pose_people(eye, &world, t);
+            self.alive.pose_people(eye, &world, &self.garage, t);
         }
         self.posed_from = eye;
         // FP_WATCH_FOE=n: a picture of hostile n from its front left, for a look at it in play

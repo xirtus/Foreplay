@@ -359,6 +359,7 @@ pub static WESTERN: Kind = Kind {
         arm: 215.0,
         lance: 0.0,
         small: 1.0,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[
