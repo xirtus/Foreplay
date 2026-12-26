@@ -191,7 +191,7 @@ pub const CLOSET: [Garment; 58] = [
 /// they are not in [`CLOSET`]; [`garment`] finds them.
 pub const SNOW_WEAR: [Garment; 2] = [
     made("ski pants", Design { elastic: Elastic { waist: 0.9, deep: 0.04, ..NONE }, ..bottom(0.02, 0.15, 0.09, legs(2.92, 0.05, 0.17, 0.05)) }, Fabric::TWILL, "canvas", same(NEON[1].1), &[Trim::Cargo], 0.2),
-    made("ski jacket", Design { elastic: Elastic { hem: 0.94, cuff: 0.70, deep: 0.045, ..NONE }, ..top(Top::Neck { line: Line::Round, wide: 0.088, front: 0.070, back: 0.012 }, sleeve(1.0, 0.145), 0.12, 0.19, hem(0.62, 0.02)) }, Fabric::TWILL, "canvas", same(NEON[3].1), &[Trim::Hood(0.17), Trim::Neckband(0.055), Trim::Zip, Trim::SidePockets], 0.3),
+    made("ski jacket", Design { elastic: Elastic { hem: 0.94, cuff: 0.70, deep: 0.045, ..NONE }, ..top(Top::Neck { line: Line::Round, wide: 0.088, front: 0.070, back: 0.012 }, sleeve(1.0, 0.145), 0.12, 0.19, hem(0.62, 0.02)) }, Fabric::SHELL, "canvas", same(NEON[3].1), &[Trim::Hood(0.17), Trim::Neckband(0.055), Trim::Zip, Trim::SidePockets], 0.3),
 ];
 
 /// What hockey is played in, over the pads: socks, then the short pants, then the jersey. Like

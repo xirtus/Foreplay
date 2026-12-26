@@ -34,6 +34,8 @@ impl Fabric {
     pub const LINEN: Self = Self { weight: 0.19, pull: [1500.0, 1500.0, 25.0], bend: 1.6e-5, thick: 0.0010, rub: [0.3, 0.35], crease: [45.0, 0.65] };
     /// Cotton twill of work trousers.
     pub const TWILL: Self = Self { weight: 0.28, pull: [2500.0, 3000.0, 60.0], bend: 3.2e-5, thick: 0.0014, rub: [0.35, 0.4], crease: [90.0, 0.45] };
+    /// Padded shell of a jacket for the snow.
+    pub const SHELL: Self = Self { weight: 0.40, pull: [1500.0, 1800.0, 60.0], bend: 9.0e-5, thick: 0.0045, rub: [0.25, 0.35], crease: [300.0, 0.2] };
     /// Silk satin: light, limp and slippery.
     pub const SATIN: Self = Self { weight: 0.09, pull: [1200.0, 1500.0, 8.0], bend: 1.5e-6, thick: 0.0006, rub: [0.15, 0.15], crease: [300.0, 0.15] };
     /// Milled wool, near to felt.

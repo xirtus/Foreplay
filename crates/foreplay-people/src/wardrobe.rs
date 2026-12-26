@@ -311,7 +311,10 @@ impl Dressed {
             let legs = matches!(w.cut, Cut::Trousers | Cut::Made(Top::Waist { .. } | Top::Bib { .. }));
             let low = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MAX, f32::min);
             let ends = |p: Vec2, open: f32| open < 0.02 && if legs { p.y < low + 0.06 } else { true };
-            let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).flat_map(|(t, q)| (0..3).filter(|k| ends(q[*k], w.sewn.edge[t[*k] as usize][0])).map(|k| t[k] + w.point as u32)).collect();
+            // Sleeves for sport are shaped at the elbow: behind it the cloth stays with the joint, however sharply it folds.
+            let elbow = self.measures.joints[1];
+            let bends = |p: Vec2, back: bool| !legs && back && Vec2::new(p.x.abs(), p.y).distance(Vec2::new(elbow.x.abs(), elbow.y)) < 0.045;
+            let mut band: Vec<u32> = w.sewn.tris.iter().zip(&w.sewn.flat).zip(&w.sewn.back).flat_map(|((t, q), b)| (0..3).filter(|k| ends(q[*k], w.sewn.edge[t[*k] as usize][0]) || bends(q[*k], *b)).map(|k| t[k] + w.point as u32)).collect();
             band.sort_unstable();
             band.dedup();
             self.cloth.strap(band.into_iter(), &self.body);
