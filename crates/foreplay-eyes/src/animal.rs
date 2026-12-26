@@ -965,9 +965,9 @@ impl AnimalEye {
                 ..look(0.585, 0.44, round, [0.255, 0.115, 0.026], [0.200, 0.085, 0.020], RUFF)
             },
             Self::Hyena => Look {
-                white: Vec3::new(0.045, 0.030, 0.022),
+                white: Vec3::new(0.012, 0.007, 0.005),
                 zone: 0.44,
-                ..look(0.72, 0.36, round, [0.0070, 0.0038, 0.0024], [0.0045, 0.0028, 0.0020], RUFF)
+                ..look(0.72, 0.36, round, [0.0030, 0.0019, 0.0014], [0.0022, 0.0016, 0.0013], RUFF)
             },
             Self::Coyote => {
                 let mut its = Self::Wolf.look();

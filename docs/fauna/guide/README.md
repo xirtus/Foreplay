@@ -317,6 +317,8 @@ These studies measured real animals and printed the numbers. We used the numbers
 | **Nile crocodile** | Heads of 322 wild ones | [Warner 2015, University of KwaZulu-Natal](https://researchspace.ukzn.ac.za/handle/10413/13305) |
 | **Dolphins, manatee, hammerhead** | Beat and width of the tail; why a hammerhead swims on its side | [Fish 1998](https://doi.org/10.1242/jeb.201.20.2867); [Kojeszewski and Fish 2007](https://doi.org/10.1242/jeb.02790); [Payne et al. 2016](https://doi.org/10.1038/ncomms12289) |
 | **Hummingbird, honey bee, pelican** | The stroke and the beat of the wing | [Tobalske et al. 2007](https://doi.org/10.1242/jeb.005686); [Altshuler et al. 2005](https://doi.org/10.1073/pnas.0506590102); [Hainsworth 1988](https://doi.org/10.1242/jeb.135.1.431) |
+| **Wild boar** | Weight, height, chest and length of grown ones: ours was 169 kg and is now 123 | [Šprem et al. 2011](https://hrcak.srce.hr/file/112087); [Drimaj et al. 2019](https://actavet.vfu.cz/media/pdf/actavet_2019088040401.pdf) |
+| **Pig and cow, their fat** | How deep the fat lies on a ham, a rump and a flank | [Cecchinato et al.](https://hrcak.srce.hr/file/157606); [29 Holsteins under ultrasound](https://www.openagrar.de/receive/openagrar_mods_00021484) |
 | **Any four-legged animal** | Its weight from two bones | [Campione and Evans 2012](https://doi.org/10.1186/1741-7007-10-60) |
 
 ## What else we looked at
