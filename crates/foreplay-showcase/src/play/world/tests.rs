@@ -599,3 +599,33 @@ fn one_walks_from_the_beach_into_the_glass_tunnel() {
     let r = door.at(foreplay_riviera::sea_door::WAY as f32 + 0.2, 0.0);
     assert!(w.blocked(Vec3::new(r.x, door.terrace(), r.y), 0.33));
 }
+
+/// In at the door of the hospital and into every room, on foot.
+#[test]
+fn a_player_walks_through_the_hospital() {
+    let lay = crate::wild::layout(1);
+    let w = IslandWorld::apart(&lay);
+    let c = lay.clinic.expect("no hospital");
+    let s = c.spots();
+    for (name, way) in [("doctor", &s.to_care), ("ward", &s.to_ward), ("theatre", &s.to_theatre), ("staff", &s.to_staff), ("porch", &s.to_porch)] {
+        let mut a = Avatar::new(c.point(s.into[0]), 0.0);
+        let mut tick = 0;
+        for goal in s.into[1..].iter().chain(way) {
+            let goal = c.point(*goal);
+            let from = tick;
+            loop {
+                let d = Vec2::new(goal.x - a.pos.x, goal.z - a.pos.z);
+                if d.length() < 0.25 {
+                    break;
+                }
+                assert!(tick - from < 120 * 12, "{name}: stuck at {:?} before {goal}", c.within(Vec2::new(a.pos.x, a.pos.z)));
+                a.step_120hz(&AvatarInput { mv: d.normalize_or_zero() * 0.4, ..Default::default() }, &w, tick as f32 * SIM_DT);
+                tick += 1;
+            }
+            assert!((a.pos.y - c.at.y).abs() < 0.2, "{name}: feet at {:.2} m over the floor", a.pos.y - c.at.y);
+        }
+    }
+    // and its walls hold
+    let wall = c.out(-8.32, -6.0);
+    assert!(w.blocked(Vec3::new(wall.x, c.at.y + 1.0, wall.y), 0.2));
+}
