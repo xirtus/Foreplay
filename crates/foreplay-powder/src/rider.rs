@@ -48,6 +48,13 @@ fn soft(land: &impl Land, cover: &Cover, p: Vec3) -> Soft {
     Soft { top: c.top(), out, rho: c.rho, bears: c.push(p.y.min(c.top() - 0.01)), yields: 0.5 * strength(c.rho) }
 }
 
+/// The way out of the slope at large, not of a hole somebody made in it.
+fn at_large(land: &impl Land, p: Vec3) -> Vec3 {
+    const E: f32 = 0.8;
+    let top = |x: f32, z: f32| land.column(x, z).top();
+    Vec3::new(top(p.x - E, p.z) - top(p.x + E, p.z), 2.0 * E, top(p.x, p.z - E) - top(p.x, p.z + E)).normalize()
+}
+
 impl Rider {
     /// Standing on the snow at a place, facing `yaw`, on these skis.
     pub fn new(build: Build, skis: Skis, land: &impl Land, cover: &Cover, (x, z): (f32, f32), yaw: f32) -> Self {
@@ -74,20 +81,18 @@ impl Rider {
             t.show(&mut self.now);
             // Lying still, with both skis on, they get up after a moment.
             if t.still > 1.0 && t.worn() == [true; 2] {
-                let out = soft(land, cover, self.now.body.pos[0]).out;
-                self.rise = Some(Rise::new(self.body.build(), &self.now, out));
+                let r = Rise::new(self.body.build(), &self.now, at_large(land, self.now.body.pos[0]));
+                // Somebody who moves about in a hole breaks its edges, and they fill it up.
+                let way = Vec3::new(r.yaw.sin(), 0.0, r.yaw.cos());
+                cover.loosen(land, &Plank { x: r.feet.x, z: r.feet.z, along: (way.x, way.z), half: 1.4, wide: 1.1 }, 1.0);
+                self.rise = Some(r);
                 self.tumble = None;
             }
             return;
         }
         if let Some(r) = &mut self.rise {
-            let out = {
-                // The slope at large, not the hole they made.
-                const E: f32 = 0.8;
-                let top = |x: f32, z: f32| land.column(x, z).top();
-                let p = r.feet;
-                Vec3::new(top(p.x - E, p.z) - top(p.x + E, p.z), 2.0 * E, top(p.x, p.z - E) - top(p.x, p.z + E)).normalize()
-            };
+            let out = at_large(land, r.feet);
+            cover.settle(land);
             // They tread it down where they stand, and it bears a hip and a hand the less it is trodden.
             r.step(dt, out, |x, z| cover.column(land, x, z).under(4.0), &mut self.now);
             for ski in &self.now.skis {
@@ -334,16 +339,20 @@ mod tests {
         let mut cover = Cover::new(0.05);
         let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
         r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * speed;
+        let mut rolled = false;
         let (mut was, mut pain, mut quick, mut boot, mut up) = (vec![], (0.0, String::new(), 0.0), (0.0f32, String::new(), 0.0), 0.0f32, None);
         for i in 0..(16.0 / DT) as usize {
             let t = i as f32 * DT;
             let before = (r.tumble.is_some(), r.rise.as_ref().map(|r| r.clock));
             // Back on their feet they let the skis run down the hill first, as anybody does, and then turn.
             let turn = if up.is_some() && r.skier.speed() < 4.0 { (-2.0 * r.skier.yaw).clamp(-1.0, 1.0) } else { (t * std::f32::consts::TAU / 2.6).cos() };
-            r.step(DT, &Wish { turn, ..Wish::default() }, &slope, &mut cover);
+            // Out of the hole they made they push themselves.
+            let shove = f32::from(u8::from(up.is_some() && r.skier.speed() < 2.0));
+            r.step(DT, &Wish { turn, shove, ..Wish::default() }, &slope, &mut cover);
             if i == when {
                 r.trip(DT, 0.0, slips);
             }
+            rolled |= r.rise.as_ref().is_some_and(Rise::rolls);
             if r.tumble.as_ref().is_some_and(|t| t.worn() != [true; 2]) {
                 // A binding that opens may do so; that is another story.
                 println!("lost a ski");
@@ -369,7 +378,7 @@ mod tests {
             }
             was = r.now.body.pos.clone();
         }
-        println!("up at {up:?}, hurts {pain:.2?}, fastest {quick:.1?}, out of the boot {boot:.3}, on at {:.1} m/s", r.skier.speed());
+        println!("{} up at {up:?}, hurts {pain:.2?}, fastest {quick:.1?}, out of the boot {boot:.3}, on at {:.1} m/s", if rolled { "rolled" } else { "sat" }, r.skier.speed());
         assert!(up.is_some() && r.skier.speed() > 5.0, "they stay down");
         assert!(quick.0 < most, "jerks: {quick:?}");
         assert!(pain.0 < 1.4, "hurts: {pain:?}");

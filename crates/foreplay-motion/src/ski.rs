@@ -186,6 +186,8 @@ pub struct Downhill {
     tilts: f32,
     /// How much they lie over the snow with a hand in it.
     low: f32,
+    /// How much the free arm goes up because they are nearly down.
+    waves: f32,
     eyes: Vec3,
     clock: f32,
 }
@@ -228,7 +230,7 @@ impl Downhill {
             twists: [0.0; 2],
             turning: Turning::new(who),
             tilts: 0.0,
-            low: 0.0,
+            low: 0.0, waves: 0.0,
             eyes: Quat::from_rotation_y(yaw) * Vec3::Z * 10.0,
             clock: 0.0,
         }
@@ -378,6 +380,9 @@ impl Downhill {
         // Somebody laid over 60 degrees does not hold the trunk up any more: it follows the legs.
         let low = smooth((side.abs() - 0.78) / 0.22) * turns;
         self.low += (low - self.low) * near(9.0);
+        // Another filmed one lies at 70 degrees and more, a hand on the snow, and the free arm goes straight up.
+        let waves = smooth((side.abs() - 1.02) / 0.26) * turns;
+        self.waves += (waves - self.waves) * near(6.0);
         let to = to + (0.87 * side - to) * self.low;
         self.tilts += (to - self.tilts) * near(16.0);
         if turns > 0.01 {
@@ -604,7 +609,7 @@ impl Downhill {
         let quiet = quiet.lerp(Vec3::new(film.x * s, film.y, film.z), turns);
         // Laid right over, the inner hand drags through the snow and the outer one balances it, off film.
         let inner = s * self.turning.way > 0.0;
-        let quiet = quiet.lerp(if inner { Vec3::new(0.04 * s, -0.52, 0.0) } else { Vec3::new(0.53 * s, 0.06, -0.03) }, self.low);
+        let quiet = quiet.lerp(if inner { Vec3::new(0.04 * s, -0.52, 0.0) } else { Vec3::new(0.53 * s, 0.06, -0.03).lerp(Vec3::new(0.26 * s, 0.46, -0.05), self.waves) }, self.low);
         let goal = quiet.lerp(open, 0.8 * air).lerp(egg, tuck).lerp(reach, 0.8 * w);
         let wild = self.soars.moment().hands[usize::from(s * self.soars.high < 0.0)];
         let goal = goal.lerp(Vec3::new(wild.x * s, wild.y, wild.z), self.soars.big);
