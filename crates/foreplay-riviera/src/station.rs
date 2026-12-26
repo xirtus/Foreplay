@@ -43,7 +43,7 @@ fn bar(path: &[DVec3], side: DVec3, wide: f64, deep: impl Fn(f64) -> f64) -> Pie
 }
 
 /// A round bar that bends smoothly through `p`.
-fn bent(p: &[DVec3], thick: f64, sides: usize) -> PieceMesh {
+pub(crate) fn bent(p: &[DVec3], thick: f64, sides: usize) -> PieceMesh {
     let at = |i: usize| p[i.min(p.len() - 1)];
     let mut way = vec![p[0]];
     for i in 0..p.len() - 1 {

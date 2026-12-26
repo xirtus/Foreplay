@@ -289,6 +289,10 @@ fn build_inner(lay: &Layout) -> (Content, Stats) {
     let h = Harbour::new(lay);
     let light = lighthouse_site(lay, &h);
     occ.push((light, 14.0));
+    if let Some(c) = &lay.clinic {
+        crate::riviera::place_kept(&mut b.m, &mut b.g, "harbour.hospital", c.at, c.yaw);
+        occ.extend(c.lot());
+    }
     h.quay(&mut b, lay);
     h.piers(&mut b, lay, &mut occ);
     h.piazza(&mut b, lay, &mut occ);
@@ -1336,8 +1340,8 @@ mod tests {
         }
         // the carved fountain alone is some 625,000; the clusters thin it out with distance
         // and quay, jetties, square, white lanes and beach, stone by stone, another half million
-        // the grown plants of the harbour town, all as they are from afar, 0.6 million more
-        assert!(total <= 4_100_000, "triangle budget exceeded: {total}");
+        // the grown plants of the harbour town, all as they are from afar, 0.6 million more; the hospital with all its rooms is 0.23 million
+        assert!(total <= 4_350_000, "triangle budget exceeded: {total}");
         assert!((40..=110).contains(&st.houses), "house count {}", st.houses);
         // finite, inside the world, sane AO
         for m in std::iter::once(&c.opaque).chain(std::iter::once(&c.glass)) {

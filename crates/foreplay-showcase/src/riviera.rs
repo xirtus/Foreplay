@@ -7,11 +7,12 @@
 
 use crate::mesh::{Mesh, Paint, mat};
 use bevy_math::{Mat4, Vec2, Vec3};
-use foreplay_bouquet::{Ask, Grown, Pick, SettingKind, Shelf, Value};
+use foreplay_bouquet::{Ask, Grown, Pick, SettingKind, Settings, Shelf, Value};
 use foreplay_riviera::bake::{Baked, Care, bake, bake_with};
 use foreplay_riviera::church::Structure;
-use foreplay_riviera::house::House;
-use foreplay_riviera::kinds::{CLEAR, DECK, EDGE, GLOW, ICE, LAMP, PANE, SIGNAL, plain_colour};
+use foreplay_riviera::house::{House, Opening};
+use foreplay_riviera::kinds::{CLEAR, DECK, EDGE, GLOW, ICE, LAMP, PANE, SIGNAL, house_spec, plain_colour};
+use foreplay_riviera::street::{StreetSpec, Thing};
 use foreplay_riviera::{BuildingModel, Fountain, Stuff};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -103,11 +104,49 @@ pub fn prop(solid: &mut Mesh, role: &str, own: &[(&str, f32)], seed: u64, at: Ve
     place_with(solid, &mut Mesh::new(), role, &own, at, yaw);
 }
 
+/// The chairs of a café table that [`prop`] puts at `at`: their places in the world, and the way
+/// whoever sits there looks.
+pub fn cafe_chairs(role: &str, seed: u64, at: Vec3, yaw: f32) -> Vec<(Vec3, f32)> {
+    let spec = StreetSpec { seed: ROLES[role].seed + seed % 5, ..StreetSpec::new(Thing::ShadedCafe) };
+    let turn = bevy_math::Quat::from_rotation_y(yaw);
+    foreplay_riviera::street::cafe_chairs(&spec).iter().map(|c| (at + turn * c.at.as_vec3(), yaw + c.yaw as f32)).collect()
+}
+
 /// Puts one of a few alike small things on sloping ground, whose upward side is `up`.
 pub fn lay_down(solid: &mut Mesh, role: &str, seed: u64, at: Vec3, up: Vec3, yaw: f32) {
     let r = ready_with(role, &[("seed", (seed % 5) as f32)]);
     let turn = bevy_math::Quat::from_rotation_arc(Vec3::Y, up.normalize()) * bevy_math::Quat::from_rotation_y(yaw);
     solid.append(&r.solid, Mat4::from_rotation_translation(turn, at));
+}
+
+/// The foot (as plaster's `aux` has it) of a wall that is painted every spring: the damp is far
+/// under it, and of the levels there it is the one whose throw (`wall_heights` in scene.wgsl)
+/// lets least plaster fall.
+fn painted(foot: f32) -> f32 {
+    let throw = |step: f32| {
+        let f = |v: f32| (v * 0.1031).rem_euclid(1.0);
+        let q = Vec3::new(f(step), f(17.0), f(step));
+        let q = q + q.dot(Vec3::new(q.y, q.z, q.x) + 33.33);
+        ((q.x + q.y) * q.z).rem_euclid(1.0)
+    };
+    let low = ((foot - 2.0) * 64.0).floor();
+    let step = (0..40).map(|i| low - i as f32).min_by(|a, b| throw(*a).total_cmp(&throw(*b))).unwrap_or(low);
+    (step + 0.5) / 64.0 + 1000.0
+}
+
+/// [`place`] for a house that is looked after: whole plaster, freshly painted.
+pub fn place_kept(solid: &mut Mesh, water: &mut Mesh, role: &str, at: Vec3, yaw: f32) -> f32 {
+    let first = solid.vertices.len();
+    let foot = place(solid, water, role, at, yaw);
+    let damp = painted(at.y);
+    for v in &mut solid.vertices[first..] {
+        if v.mat == mat::PLASTER {
+            v.aux = damp;
+        }
+        // white rooms throw the light about
+        v.ao = v.ao.max(0.35 + 0.65 * v.ao);
+    }
+    foot
 }
 
 /// Bends a role along a way: `way` tells where a point goes, and how far it is turned there.
@@ -116,17 +155,8 @@ pub fn bend(solid: &mut Mesh, role: &str, own: &[(&str, f32)], wet: f32, way: im
     let r = ready_with(role, own);
     let first = solid.vertices.len();
     solid.append(&r.solid, Mat4::IDENTITY);
-    // limewash on the ground is painted every spring: the damp is far under it, and of the
-    // levels there the one whose throw (`wall_heights` in scene.wgsl) lets least plaster fall
-    let throw = |step: f32| {
-        let f = |v: f32| (v * 0.1031).rem_euclid(1.0);
-        let q = Vec3::new(f(step), f(17.0), f(step));
-        let q = q + q.dot(Vec3::new(q.y, q.z, q.x) + 33.33);
-        ((q.x + q.y) * q.z).rem_euclid(1.0)
-    };
-    let low = ((wet - 2.0) * 64.0).floor();
-    let step = (0..40).map(|i| low - i as f32).min_by(|a, b| throw(*a).total_cmp(&throw(*b))).unwrap_or(low);
-    let damp = (step + 0.5) / 64.0 + 1000.0;
+    // limewash on the ground is painted every spring
+    let damp = painted(wet);
     for v in &mut solid.vertices[first..] {
         let (p, yaw) = way(Vec3::from(v.pos));
         v.pos = p.to_array();
@@ -304,6 +334,14 @@ pub struct Lot {
 pub fn house(role: &str, seed: u64, lot: &Lot) -> Arc<House> {
     let r = ROLES.get(role).unwrap_or_else(|| panic!("no role {role} in data/riviera.json"));
     let kind = SHELF.get(&r.pick.kind).unwrap_or_else(|| panic!("no builder {}", r.pick.kind));
+    let settings = settings(role, lot);
+    let grown = kind.grow(&Ask::new(&settings, r.seed ^ seed)).unwrap_or_else(|e| panic!("{role}: {e}"));
+    grown.native.and_then(|n| n.downcast::<House>().ok()).unwrap_or_else(|| panic!("{} grows no houses", r.pick.kind))
+}
+
+/// The settings of [`house`] on a lot.
+fn settings(role: &str, lot: &Lot) -> Settings {
+    let r = ROLES.get(role).unwrap_or_else(|| panic!("no role {role} in data/riviera.json"));
     let mut settings = r.pick.settings.clone();
     let mut say = |key: &str, v: Value| {
         settings.0.insert(key.into(), v);
@@ -320,8 +358,13 @@ pub fn house(role: &str, seed: u64, lot: &Lot) -> Arc<House> {
         say("stair", Value::Choice(if left { "left" } else { "right" }.into()));
         say("street", Value::Number(street));
     }
-    let grown = kind.grow(&Ask::new(&settings, r.seed ^ seed)).unwrap_or_else(|e| panic!("{role}: {e}"));
-    grown.native.and_then(|n| n.downcast::<House>().ok()).unwrap_or_else(|| panic!("{} grows no houses", r.pick.kind))
+    settings
+}
+
+/// The openings in the front of [`house`], quickly: the house itself is not built.
+#[must_use]
+pub fn front(role: &str, seed: u64, lot: &Lot) -> Vec<Opening> {
+    foreplay_riviera::house::front(&house_spec(&settings(role, lot), ROLES[role].seed ^ seed))
 }
 
 /// Paints of a house.

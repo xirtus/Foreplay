@@ -231,6 +231,7 @@ pub struct Street {
     pub player: Option<Vec2>,
     /// Seconds of real movement since the watch began.
     pub time: f32,
+    tick: u64,
     look: f32,
     walkers: Vec<Id>,
 }
@@ -457,7 +458,10 @@ impl World {
         self.street.look -= left;
         if self.street.look <= 0.0 {
             self.street.look = 1.0;
-            self.street.walkers = (0..self.beings.len() as Id)
+            self.street.walkers = self
+                .travelling
+                .iter()
+                .copied()
                 .filter(|&i| {
                     let b = &self.beings[i as usize];
                     b.alive
@@ -483,6 +487,10 @@ impl World {
 
     fn drive_step(&mut self, dt: f32) {
         self.street.time += dt;
+        self.street.tick = self.street.tick.wrapping_add(1);
+        let mut rng = crate::living::rng::Rng::new(
+            self.seed ^ 0x57ae_e700 ^ self.street.tick.wrapping_mul(0xa24b_aed4_963e_e407),
+        );
         let time = self.street.time;
         self.street.blocks.retain(|b| b.until > time);
         let n = self.street.cars.len();
@@ -541,7 +549,7 @@ impl World {
         for i in 0..n {
             let mut roll = [0.0; 2];
             for r in &mut roll {
-                *r = self.rng.unit();
+                *r = rng.unit();
             }
             let land = &self.land;
             let c = &mut self.street.cars[i];
@@ -792,5 +800,36 @@ impl World {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::living::land::PlaceKind;
+
+    #[test]
+    fn drive_step_uses_isolated_rng() {
+        let mut w = World::small(7);
+        w.rules.mishaps = 0.0;
+        let bar = w.land.in_town(0, PlaceKind::Bar).next().unwrap();
+        let spot = w.land.places[bar as usize].pos;
+        w.watch(Some((spot, 700.0)));
+        w.advance(7 * HOUR);
+        let mut found = false;
+        for _ in 0..1800 {
+            w.advance(1);
+            if !w.street.cars.is_empty() {
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "expected at least one watched car");
+        let events_before = w.book.events.len();
+        let mut probe = w.rng.clone();
+        let expected = probe.bits();
+        w.drive_step(STEP);
+        assert_eq!(w.book.events.len(), events_before, "no crash expected");
+        assert_eq!(w.rng.bits(), expected, "drive_step leaked world rng");
     }
 }
