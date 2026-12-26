@@ -1261,7 +1261,8 @@ impl Play {
             Vec3::new(1.0, 0.50, 0.17),
         );
         self.env.draw(r, &mut self.snow, &mut f);
-        // built snow: bricks that changed are meshed again, at most eight a frame once things are running
+        // built snow: bricks that changed are meshed again, at most 32 a frame once things are running: a ball
+        // set down is all there at once
         let built = Mat::snow(0.31, 0.06, 1.0, 0.16);
         if std::mem::take(&mut self.wipe) {
             for (_, m) in sh.bricks.drain() {
@@ -1272,7 +1273,7 @@ impl Play {
                 sh.spare.push(m);
             }
         }
-        for _ in 0..if sh.bricks.is_empty() { 4096 } else { 8 } {
+        for _ in 0..if sh.bricks.is_empty() { 4096 } else { 32 } {
             let id = self.snow.w.next_mesh();
             if id < 0 {
                 break;
