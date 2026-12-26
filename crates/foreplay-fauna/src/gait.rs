@@ -1556,7 +1556,12 @@ impl Walker {
         }
         // The tail hangs and flicks; in alarm it goes up like a flag.
         let beat = self.time * 0.31 + self.plan.seed as f32 * 0.61;
-        let flick = (1.0 - (beat.fract() * 6.0 - 1.0).abs()).max(0.0) * (self.time * 26.0).sin();
+        // A wild dog does not flick at flies: its tail only sways a little.
+        let flick = if self.plan.is_dog() {
+            0.22 * (self.time * 1.7 + self.plan.seed as f32).sin()
+        } else {
+            (1.0 - (beat.fract() * 6.0 - 1.0).abs()).max(0.0) * (self.time * 26.0).sin()
+        };
         let wag = 0.35 * flick * (1.0 - self.alarm) + 0.3 * self.alarm * (TAU * self.phase).sin();
         self.joint(
             &mut pose,

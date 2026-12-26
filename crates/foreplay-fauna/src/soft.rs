@@ -47,6 +47,8 @@ const REACH: f32 = 0.7;
 const EVEN: f32 = 0.02;
 /// Bones change speed no faster than this, m/s^2. GUESS.
 const HARDEST: f32 = 60.0;
+/// How much stiffer than a rope the muscles of a tail hold it. GUESS.
+const TAIL: f32 = 2.5;
 /// How much of the skin's gathering stands out as a bulge. GUESS.
 const GATHERS: f32 = 0.7;
 /// The forelegs' share of the load of a walking pig, measured (Thorup 2007,
@@ -135,8 +137,11 @@ impl Swing {
         // A pad that runs along the body hangs from its upper edge; a fold that
         // runs up the body is held along its inner side.
         let hangs = along.y.abs() < 0.7 || slack > 0.0;
-        let long = if hangs { 2.0 * pad.half.y } else { 2.0 * pad.deep };
-        let top = pad.centre.y + pad.half.y;
+        // What hangs straight down, as a tail does, hangs by its whole length.
+        let steep = slack > 0.9 && along.y.abs() > 0.7;
+        let high = if steep { pad.half.x * along.y.abs() } else { pad.half.y };
+        let long = if hangs { 2.0 * high } else { 2.0 * pad.deep };
+        let top = pad.centre.y + high;
         let skin: Vec<_> = body
             .vertices
             .iter()
@@ -146,8 +151,11 @@ impl Swing {
             .filter_map(|(i, v)| {
                 let d = own * (v.pos - pad.centre) / pad.half;
                 let rides = smooth(1.7, 0.8, d.length());
+                // A tail does not take the rump along.
+                let own = |b: usize| v.bones.iter().zip(v.weights).filter(|(k, _)| usize::from(**k) == b).map(|(_, w)| w).sum::<f32>();
+                let rides = if steep { rides * own(pad.bones[0]) } else { rides };
                 // The free edge swings, the root stays.
-                let free = if hangs { smooth(-0.1, 0.8, (top - v.pos.y) / (2.0 * pad.half.y)) } else { 1.0 };
+                let free = if hangs { smooth(-0.1, 0.8, (top - v.pos.y) / (2.0 * high)) } else { 1.0 };
                 (rides > 0.0).then_some((i as u32, rides * free, rides))
             })
             .collect();
@@ -166,7 +174,8 @@ impl Swing {
         let out = if pad.both_sides { Vec3::X * side } else { Vec3::NEG_Y };
         let stiff = (std::f32::consts::FRAC_PI_2 / long.max(1e-4)).powi(2) * FAT * LARGE;
         // A bag of skin swings like a rod of its height.
-        let stiff = stiff + (1.5 * GRAVITY / long.max(1e-4) - stiff).min(0.0) * slack;
+        let rod = 1.5 * GRAVITY / long.max(1e-4);
+        let stiff = if steep { TAIL * rod } else { stiff + (rod - stiff).min(0.0) * slack };
         let still = Vec3::ZERO;
         Self { pad, skin, faces, area, hangs, stiff, out, at: still, speed: still, pace: still, off: still, vel: still, swells: 0.0 }
     }
@@ -207,7 +216,7 @@ impl Soft {
     pub fn new(plan: &Plan, body: &Body) -> Self {
         let mut swings = Vec::new();
         for pad in plan.soft_parts() {
-            let slack = crate::cat_pads::slack(plan, &pad);
+            let slack = crate::loose_skin::slack(plan, &pad);
             swings.push(Swing::new(pad, slack, 1.0, body));
             if pad.both_sides {
                 swings.push(Swing::new(pad, slack, -1.0, body));
@@ -220,7 +229,7 @@ impl Soft {
             let share = 1.0 / sum[v.0 as usize].max(1.0);
             (v.1, v.2) = (v.1 * share, v.2 * share);
         }
-        Self { swings, hair: sway::Sway::new(body), amount: 1.0, hold: [STANDS; 4], swing: [0.0; 4], trunk: Vec3::ZERO, left: 0.0, started: false }
+        Self { swings, hair: sway::Sway::new(plan.name, body), amount: 1.0, hold: [STANDS; 4], swing: [0.0; 4], trunk: Vec3::ZERO, left: 0.0, started: false }
     }
 
     /// Starts over, for a cut or an animal that is put somewhere else.

@@ -57,10 +57,10 @@ pub struct Pad {
 }
 
 impl Plan {
-    /// The pads of fat and the loose skin of the pig, the cow, the bull and the
-    /// big cats; nobody else's are written down so far.
+    /// The pads of fat and the loose skin of the pig, the cow, the bull, the
+    /// big cats and the wolves; nobody else's are written down so far.
     pub fn soft_parts(&self) -> Vec<Pad> {
-        if let Some(all) = crate::cat_pads::pads(self) {
+        if let Some(all) = crate::loose_skin::pads(self) {
             return all;
         }
         let all = match self.name {

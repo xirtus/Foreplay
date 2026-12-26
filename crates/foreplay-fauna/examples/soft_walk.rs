@@ -1,8 +1,9 @@
 //! An animal that walks, in plain grey under low light, to judge how muscle and
 //! fat move: `soft_walk DIR [ANIMAL [speed [seconds [locks]]]]`, with a pig, cow, bull,
-//! tiger, lion, lioness, leopard or puma. On the left only the bones move it, on
-//! the right muscles and [`Soft`] as well. With a number of `locks` it wears its
-//! fur, in its own colours. Pictures at 30 a second.
+//! tiger, lion, lioness, leopard, puma, wolf, wolf_male, wolf_lean or
+//! wolf_lean_male. On the left only the bones move it, on the right muscles and
+//! [`Soft`] as well. With a number of `locks` it wears its fur, in its own
+//! colours. Pictures at 30 a second.
 
 use bevy_math::{Vec3, vec3};
 use foreplay_fauna::{Breed, Intent, Plan, Soft, Sty, Walker, bone};
@@ -27,6 +28,10 @@ fn main() {
         "lioness" => Plan::lioness(5),
         "leopard" => Plan::leopard(5),
         "puma" => Plan::puma(5),
+        "wolf" => Plan::wolf(5),
+        "wolf_male" => Plan::wolf_male(5),
+        "wolf_lean" => Plan::wolf_lean(5, false),
+        "wolf_lean_male" => Plan::wolf_lean(5, true),
         other => panic!("no soft parts are written down for {other}"),
     };
     // As fine for the size of each.
