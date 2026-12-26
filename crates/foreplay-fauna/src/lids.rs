@@ -728,7 +728,7 @@ impl Plan {
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
             0.85 * smooth(0.05, -0.09, from_edge(&HYENA_BAND, q) + 0.03 * noise(p * 600.0, self.seed + 75))
         };
-        let blue = vec3(0.040, 0.045, 0.057);
+        let blue = vec3(0.062, 0.068, 0.082);
         // The hollow before the corner at its nose, or the head would hide it.
         let hollow = |p: Vec3| {
             if !hyena {
@@ -737,7 +737,7 @@ impl Plan {
             let q = vec2((p - at).dot(nose), (p - at).dot(up)) / r;
             0.45 * r * smooth(1.0, 0.25, ((q - vec2(1.25, -0.10)) / vec2(1.25, 0.95)).length())
         };
-        let corner = if fox { vec3(0.040, 0.029, 0.033) } else { vec3(0.009, 0.007, 0.0065) };
+        let corner = if fox { vec3(0.040, 0.029, 0.033) } else if hyena { vec3(0.020, 0.018, 0.018) } else { vec3(0.009, 0.007, 0.0065) };
         // The skin of the head goes in under the lids.
         for v in &mut body.vertices[..skin] {
             let bulge = heavy(v.pos);

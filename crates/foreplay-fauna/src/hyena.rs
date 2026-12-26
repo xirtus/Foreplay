@@ -247,7 +247,7 @@ impl Skin {
             nose.colour = vec3(0.015, 0.015, 0.017) * (1.0 + p.mottle);
             return nose;
         }
-        let sand = vec3(0.262, 0.222, 0.172).lerp(vec3(0.238, 0.192, 0.140), self.tint);
+        let sand = vec3(0.280, 0.220, 0.150).lerp(vec3(0.250, 0.190, 0.122), self.tint);
         let pale = vec3(0.440, 0.374, 0.288);
         let soot = vec3(0.030, 0.027, 0.028);
         let brown = vec3(0.060, 0.038, 0.026);
@@ -287,7 +287,7 @@ impl Skin {
             let ring = smooth(31.0, 15.0, eye + 0.5 * w);
             blend(
                 &mut c,
-                vec3(0.120, 0.109, 0.102).lerp(vec3(0.050, 0.046, 0.046), smooth(-88.0, -18.0, m.z)) * (1.0 + 2.0 * p.mottle),
+                vec3(0.170, 0.157, 0.148).lerp(vec3(0.052, 0.049, 0.050), smooth(-84.0, -14.0, m.z)) * (1.0 + 2.0 * p.mottle),
                 0.92 * front.max(0.80 * ring),
             );
             // It runs on as a soft streak up the middle of the forehead.
@@ -312,7 +312,7 @@ impl Skin {
             // outside and dark in its bed.
             let fold = m.x - 45.0 + 16.0 * smooth(24.0, -2.0, m.y) + 0.6 * w;
             let runs = smooth(-116.0, -100.0, m.z) * smooth(-34.0, -50.0, m.z) * smooth(62.0, 48.0, m.y) * smooth(-8.0, 2.0, m.y);
-            blend(&mut c, vec3(0.360, 0.330, 0.290), 0.40 * runs * smooth(-4.0, 3.0, fold) * smooth(11.0, 4.0, fold));
+            blend(&mut c, vec3(0.360, 0.330, 0.290), 0.58 * runs * smooth(-3.0, 3.0, fold) * smooth(11.0, 4.0, fold));
             c *= 1.0 - 0.25 * runs * smooth(4.0, 0.4, (fold + 1.6).abs());
             let salt = noise(p.q * vec3(300.0, 300.0, 170.0), self.seed + 11);
             c *= 1.0 + 0.45 * salt * (1.0 - front);
