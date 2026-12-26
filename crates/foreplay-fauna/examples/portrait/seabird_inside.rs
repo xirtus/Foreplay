@@ -251,7 +251,7 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
         body,
         map: &map,
         k: 0.96 * k,
-        front: 0.86,
+        front: if kind.fowl.is_some() { 1.0 } else { 0.86 },
         wings,
         paddles: wings.is_some(),
         neck: match kind.name {
@@ -267,6 +267,32 @@ pub fn build(tris: &mut Vec<Tri>, kind: &Kind, body: &Loft, eyes: [Vec3; 2], dee
         [kind.legs.hock * flip, sole * flip]
     });
     below(tris, &frame, legs, deep, [false, true]);
+    if kind.fowl.is_some() {
+        // A fowl is bred for its breast: thick slips fill it to the skin, over
+        // the thin fan that a sea bird has there.
+        let mut c = Clay { tris, mm: frame.k };
+        for side in [1.0f32, -1.0] {
+            if deep && side > 0.0 {
+                continue;
+            }
+            for k in 0..15 {
+                let t = k as f32 / 14.0;
+                let a = 104.0 + 92.0 * t;
+                let low = -0.93 + 0.26 * smooth(0.45, 1.0, t);
+                let shade = 0.94 + 0.12 * ((k * 7) % 5) as f32 / 4.0;
+                c.meat(
+                    RED * shade,
+                    &[
+                        frame.at(a, low, 0.05 * side),
+                        frame.at(a * 0.93 + 7.0, 0.80 * low, (0.62 - 0.10 * t) * side),
+                        frame.at(a * 0.62 + 43.0, -0.36 - 0.04 * t, (0.88 - 0.12 * t) * side),
+                        frame.at(112.0 + 7.0 * t, 0.05, 0.78 * side),
+                    ],
+                    13.5 - 3.0 * t,
+                );
+            }
+        }
+    }
     if kind.fowl.is_some() && deep {
         // The crop: a sack of the gullet before the breast, a little to its
         // right, where grain waits and swells.
