@@ -136,6 +136,8 @@ pub struct Wader {
     /// Where the feet stand when they are not under the hips: to the left and
     /// ahead of the middle, and turned, left and right.
     pub(crate) stance: Option<[(Vec3, f32); 2]>,
+    /// They stay where they stand, whatever the body does.
+    pub(crate) planted: bool,
     /// More bend in the knees than walking asks for, metres.
     pub(crate) low: f32,
     seed: u32,
@@ -183,6 +185,7 @@ impl Wader {
             sway: [0.0; 2],
             eyes: Quat::from_rotation_y(yaw) * Vec3::new(0.0, 0.8, 5.0),
             stance: None,
+            planted: false,
             low: 0.0,
             seed,
             clock: seed as f32 * 0.7,
@@ -203,7 +206,12 @@ impl Wader {
     /// Both feet are down and stay there.
     #[must_use]
     pub fn stands(&self) -> bool {
-        self.going < 0.15 && self.feet.iter().all(|f| f.air.is_none())
+        self.going < 0.15 && self.lands()
+    }
+
+    /// No foot is on its way.
+    pub(crate) fn lands(&self) -> bool {
+        self.feet.iter().all(|f| f.air.is_none())
     }
 
     fn dice(&mut self) -> f32 {
@@ -315,7 +323,7 @@ impl Wader {
 
     /// Picks up a foot when it is time.
     fn lift(&mut self, moves: bool, heading: Quat, (stride, duty, swing, double): (f32, f32, f32, f32), snow: Snow) {
-        if self.feet.iter().any(|f| f.air.is_some()) {
+        if self.planted || !self.lands() {
             return;
         }
         let size = self.one.build.size;
@@ -707,11 +715,6 @@ mod tests {
                 }
                 let ankle = now.body.pos[me.one.joints.legs[f][2]];
                 off = off.max(ankle.distance(me.sole(f).ankle));
-            }
-            if std::env::var("LOG").is_ok_and(|l| l.parse() == Ok(sinks)) && (std::env::var("FROM").map_or(400, |f| f.parse().unwrap_or(0))..).take(60).any(|n| n == i) {
-                let g = &now.body;
-                let l = &me.one.joints.legs;
-                println!("{i} last {} since {:.2} hips {:.3} {:.3} {:.3} | {}", me.last, me.since, g.pos[hips].x, g.pos[hips].y, g.pos[hips].z - me.at.z, [0, 1].map(|f| format!("{} y {:.3} z {:.3} heel {:.2} load {:.2} off {:.3} hand {:.2} ", if me.feet[f].air.is_some() { "air" } else { "   " }, me.feet[f].at.y, me.feet[f].at.z - me.at.z, me.feet[f].heel, me.feet[f].load, g.pos[l[f][2]].distance(me.sole(f).ankle), g.pos[me.one.joints.arms[f][3]] - me.at)).join("|"));
             }
             if i == 60 * 9 {
                 straight = me.at.z;
