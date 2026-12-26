@@ -875,7 +875,7 @@ impl Walker {
         let off = [0, 1, 2, 3].map(|i| {
             let home = self.plan.bones[self.plan.legs[i].foot].tail;
             let p = flat(self.yaw, home.x, home.z + ahead[i]) + vec2(self.at.x, self.at.z);
-            p.distance(vec2(self.feet[i].toe.x, self.feet[i].toe.z))
+            vec3(p.x, ground(p), p.y).distance(self.feet[i].toe)
         });
         let furthest = off.into_iter().fold(0.0, f32::max);
         // In a quick turn, with feet far off, its steps come quicker. (How much is a guess.)
@@ -929,7 +929,7 @@ impl Walker {
                 }
             } else if let Some(s) = f.air {
                 f.air = Some(s + hastes * dt / (0.37 * h.sqrt())).filter(|&s| s < 1.0);
-            } else if free && self.rest.down() == 0.0 && off[i] >= furthest && f.toe.distance(land) > 0.05 * h {
+            } else if free && self.rest.down() == 0.0 && off[i] >= furthest && off[i] > 0.05 * h {
                 // Standing badly: put one foot right at a time, the worst one first.
                 f.air = Some(0.0);
                 free = false;
