@@ -88,9 +88,10 @@ pub fn nets(low: Vec3, high: Vec3, cell: f32, far: &(dyn Fn(Vec3) -> f32 + Sync)
     );
     let mut field = vec![0.0f32; nx * ny * nz];
     // Coarse first: far from the skin nothing need be asked twice.
+    let share = nz.div_ceil(crate::flesh::hands().min(8));
     std::thread::scope(|s| {
-        for (part, slab) in field.chunks_mut(nx * ny * nz.div_ceil(8)).enumerate() {
-            let first = part * nz.div_ceil(8);
+        for (part, slab) in field.chunks_mut(nx * ny * share).enumerate() {
+            let first = part * share;
             s.spawn(move || {
                 for (i, row) in slab.chunks_mut(nx).enumerate() {
                     let (y, z) = (i % ny, first + i / ny);

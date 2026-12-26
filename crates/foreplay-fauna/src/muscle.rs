@@ -9,7 +9,7 @@
 //! listed once, by where each one starts and ends, and laid under the skin of
 //! the animal at hand.
 
-use crate::flesh::{Vertex, field, lie, slope};
+use crate::flesh::{Around, Vertex, field, lie, slope};
 use crate::gait::Pose;
 use crate::plan::{Bone, Flesh, Plan, bone};
 use foreplay_eyes::AnimalEye;
@@ -356,14 +356,16 @@ impl Muscle {
             let end = 0.10 + 0.12 * (wide - 1.0).clamp(0.0, 1.0);
             let half = radius * wide * (end + (1.0 - end) * red);
             let thick = radius * (0.16 + 1.5 * red);
+            let ring = Around::new(flesh, c, half + thick + 0.06, 0.02);
             for i in 0..=ROUND {
                 let (y, x) = (i as f32 / ROUND as f32 * TAU).sin_cos();
                 // It lies along the inside of the skin, however that curves.
                 let mut p = c + axes[2] * x * half;
                 let deep = 0.004 * unit + thick * 0.5 * (1.0 - y);
+                let near = ring.closer(p, 0.04);
                 for _ in 0..3 {
-                    let n = slope(flesh, p);
-                    p -= n * (field(flesh, p) + deep) / n.length_squared().max(0.25);
+                    let n = near.slope(p);
+                    p -= n * (near.field(p) + deep) / n.length_squared().max(0.25);
                 }
                 let d = p - c;
                 let d = d.clamp_length_max(half + thick);

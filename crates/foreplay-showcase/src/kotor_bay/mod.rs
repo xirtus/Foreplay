@@ -779,7 +779,7 @@ impl Game for BayGame {
         let (mut draws, mut textured) = if indoor {
             (Vec::new(), Vec::new())
         } else {
-            self.garage.draws_all()
+            self.garage.draws_all(Some((view.eye, view.fov_deg)))
         };
         let on_foot = self.active_car.is_none() && !self.harbour.is_aboard();
         if on_foot {

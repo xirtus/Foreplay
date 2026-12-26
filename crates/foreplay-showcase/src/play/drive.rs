@@ -93,6 +93,8 @@ pub struct Garage {
     skins: Mutex<Vec<Option<CarSkin>>>,
     /// Meshes of the cars made of parts, by car index.
     parts: Mutex<HashMap<usize, parts::PartsSkin>>,
+    /// Lighter ones of those for looking at from further off.
+    afar: parts::Shelf,
     /// Such cars that are still being worked out.
     coming: Option<parts::Coming>,
     /// Shattered glass tumbling on the ground.
@@ -213,7 +215,7 @@ impl Garage {
     /// An empty garage (add cars with [`Garage::push`]).
     #[must_use]
     pub fn new() -> Self {
-        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), parts: Mutex::default(), coming: None, shards: Vec::new(), held: 0, rests: Vec::new(), ticks: 0, autopilot: HashMap::new(), head_on: None }
+        Self { cars: Vec::new(), liveries: Vec::new(), cache: Mutex::new(HashMap::new()), skins: Mutex::new(Vec::new()), parts: Mutex::default(), afar: parts::Shelf::default(), coming: None, shards: Vec::new(), held: 0, rests: Vec::new(), ticks: 0, autopilot: HashMap::new(), head_on: None }
     }
 
     pub fn push(&mut self, car: Vehicle, livery: [f32; 4]) -> usize {
@@ -743,12 +745,13 @@ impl Garage {
     /// textured pieces are dropped: use [`Garage::draws_all`]).
     #[must_use]
     pub fn draws(&self) -> Vec<DynDraw> {
-        self.draws_all().0
+        self.draws_all(None).0
     }
 
-    /// Island meshes and textured meshes for every car, debris piece and shard.
+    /// Island meshes and textured meshes for every car, debris piece and shard, as seen from
+    /// here through a lens of so many degrees; without it everything is drawn whole.
     #[must_use]
-    pub fn draws_all(&self) -> (Vec<DynDraw>, Vec<TexturedDraw>) {
+    pub fn draws_all(&self, eye: Option<(Vec3, f32)>) -> (Vec<DynDraw>, Vec<TexturedDraw>) {
         let mut cache = self.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut skins = self.skins.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = Vec::new();
@@ -764,7 +767,7 @@ impl Garage {
             }
             if let Some(shell) = car.shell() {
                 let waits = turn != Some(i) && behind(&parts, i).is_some();
-                parts.entry(i).or_default().draws(car, shell, waits, &mut tex);
+                parts.entry(i).or_default().draws(car, shell, waits, eye.map_or(0.0, |(at, fov)| parts::looks(at.distance(car.pos), fov)), &self.afar, &mut tex);
                 continue;
             }
             for part in car.render_parts() {
