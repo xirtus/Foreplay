@@ -638,7 +638,7 @@ impl Skin {
                 Cat::Leopard => vec3(0.600, 0.430, 0.250),
                 Cat::Bobcat => vec3(0.460, 0.400, 0.330),
                 Cat::Lynx => vec3(0.330, 0.285, 0.240),
-                Cat::Puma => vec3(0.500, 0.440, 0.365),
+                Cat::Puma => vec3(0.330, 0.262, 0.200),
                 Cat::House => self.house_ear().lerp(self.fur.unwrap_or(crate::house_coat::BROWN).white, 0.55),
                 _ => vec3(0.56, 0.47, 0.37),
             };
@@ -655,14 +655,15 @@ impl Skin {
             // The hollow of a tiger's and a leopard's shows further out.
             let wide = match who {
                 Cat::Tiger => 0.06,
-                Cat::Leopard => 0.10,
+                Cat::Leopard | Cat::Puma => 0.10,
                 _ => 0.0,
             };
             // A bobcat's white hair reaches across most of the ear.
             let (from, to) = match who {
                 Cat::Bobcat | Cat::Lynx => (-0.45, 0.15),
                 Cat::Tiger => (-0.35, 0.20),
-                Cat::Leopard | Cat::Puma => (-0.25, 0.30),
+                Cat::Leopard => (-0.25, 0.30),
+                Cat::Puma => (-0.05, 0.40),
                 _ => (-0.15, 0.45),
             };
             let top = if who == Cat::Tiger { 0.92 } else { 0.80 };

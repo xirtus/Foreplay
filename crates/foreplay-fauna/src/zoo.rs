@@ -719,6 +719,7 @@ pub static ALL: &[Entry] = &[
     is("squirrel", "American red squirrel", "Tamiasciurus hudsonicus", Land, Ready, Walks(Plan::squirrel)).furry(),
     is("camel", "dromedary", "Camelus dromedarius", Land, Growing, Walks(Plan::camel)).furry(),
     is("wolf", "grey wolf", "Canis lupus", Land, Growing, Walks(Plan::wolf)).furry(),
+    is("lean-wolf", "lean grey wolf", "Canis lupus", Land, Growing, Walks(|s| Plan::wolf_lean(s, false))).furry(),
     is("fox", "red fox", "Vulpes vulpes", Land, Growing, Walks(Plan::fox)).furry(),
     is("coyote", "coyote", "Canis latrans", Land, Growing, Walks(Plan::coyote)).furry(),
     is("hyena", "spotted hyena", "Crocuta crocuta", Land, Growing, Walks(Plan::hyena)).furry(),
