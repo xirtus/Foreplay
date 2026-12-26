@@ -449,7 +449,7 @@ impl Yard<'_> {
 
 /// Two leaves with three panes each, or one light under an arch. Origin in the middle of the sill,
 /// the outside at z = 0.
-fn casement(w: f64, h: f64, head: OpeningHead) -> Vec<(Stuff, f32, PieceMesh)> {
+pub(crate) fn casement(w: f64, h: f64, head: OpeningHead) -> Vec<(Stuff, f32, PieceMesh)> {
     let (mut wood, mut glass) = (PieceMesh::default(), PieceMesh::default());
     let o = opening_outline(0.0, 0.0, w, h, head, 14);
     join(&mut wood, &frame_ring(&o, 0.055, -0.09, 0.0, 0.012));
@@ -518,7 +518,7 @@ fn slab(m: &mut PieceMesh, lo: DVec2, hi: DVec2, z: [f64; 2], e: f64) {
 
 /// A louvred leaf hung on its left edge: x from 0 to `w`, its back at z = 0. The lowest third can
 /// be a solid panel.
-fn shutter(w: f64, h: f64, solid: bool) -> Vec<(Stuff, f32, PieceMesh)> {
+pub(crate) fn shutter(w: f64, h: f64, solid: bool) -> Vec<(Stuff, f32, PieceMesh)> {
     let mut m = PieceMesh::default();
     let (stile, t) = (0.062, 0.038);
     let mut b = |lo: DVec2, hi: DVec2, z: [f64; 2], _: f64| board(&mut m, lo, hi, z);
@@ -553,14 +553,14 @@ fn shutter(w: f64, h: f64, solid: bool) -> Vec<(Stuff, f32, PieceMesh)> {
 }
 
 /// A moulding up one side of an opening, over it and down again.
-fn architrave(w: f64, h: f64, head: OpeningHead, profile: &[DVec2]) -> PieceMesh {
+pub(crate) fn architrave(w: f64, h: f64, head: OpeningHead, profile: &[DVec2]) -> PieceMesh {
     let o = opening_outline(0.0, 0.0, w, h, head, 14);
     let path: Vec<DVec3> = o[1..].iter().chain(&o[..1]).map(|p| p.extend(0.0)).collect();
     sweep(profile, &path, DVec3::Z, false)
 }
 
 /// Moulded frame, `(out, up)` from its outer edge to the opening.
-fn frame_profile(w: f64, up: f64) -> Vec<DVec2> {
+pub(crate) fn frame_profile(w: f64, up: f64) -> Vec<DVec2> {
     [(1.0, -0.4), (1.0, 0.85), (0.97, 1.0), (0.80, 1.0), (0.74, 0.86), (0.70, 0.66), (0.42, 0.62), (0.40, 0.46), (0.10, 0.42), (0.04, 0.34), (0.0, 0.2), (0.0, -0.4)]
         .iter()
         .map(|p| v2(p.0 * w, p.1 * up))
@@ -568,7 +568,7 @@ fn frame_profile(w: f64, up: f64) -> Vec<DVec2> {
 }
 
 /// Cornice over an opening on two scrolls; with `gable` a small pediment stands on it.
-fn hood(w: f64, gable: bool) -> PieceMesh {
+pub(crate) fn hood(w: f64, gable: bool) -> PieceMesh {
     let half = w * 0.5;
     let mut m = PieceMesh::default();
     let profile = cornice_profile(0.17, 0.17);
