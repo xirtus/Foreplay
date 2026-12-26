@@ -1,5 +1,6 @@
 //! Foreplay Editor (`foreplay-editor`) — Godot-parity dockable workspaces built over `HarnessSession`.
 
+pub mod feel_hub_panel;
 pub mod bottom_panel;
 pub mod camera;
 pub mod continuum_scene_node;
@@ -169,6 +170,9 @@ pub struct ForeplayEditorApp {
     pub(crate) rock_cave: crate::tabs::rock_cave::RockCaveAuthoring,
     pub(crate) terrain_brush: crate::tabs::terrain_brush::TerrainBrushTool,
     viewport_history_revision: u64,
+
+    // Live Feel Hub (F8) game-feel tuning panel
+    pub feel_hub_state: crate::feel_hub_panel::FeelHubState,
 }
 
 impl std::fmt::Debug for ForeplayEditorApp {
@@ -305,6 +309,7 @@ func _physics_process(delta: float) -> void:
             rock_cave: Default::default(),
             terrain_brush: Default::default(),
             viewport_history_revision: 0,
+            feel_hub_state: crate::feel_hub_panel::FeelHubState::default(),
         };
 
         let summary = app.adapter_summary();
@@ -1177,6 +1182,7 @@ func _physics_process(delta: float) -> void:
                 self.redo();
             }
         }
+        crate::feel_hub_panel::handle_hotkeys(self, &input);
 
         match self.worldcraft.shell {
             worldcraft::WorkspaceShell::Worldcraft => {
@@ -1210,6 +1216,10 @@ func _physics_process(delta: float) -> void:
 
         // Active Modal Dialog (if any)
         crate::modals::render_active_modal(self, ui);
+
+        // Live Feel Hub (F8) floats above everything, including PIE.
+        let ctx = ui.ctx().clone();
+        crate::feel_hub_panel::render(self, &ctx);
     }
 
     /// Headless smoke verification pass executing `egui::Context::run_ui` without a window server.
