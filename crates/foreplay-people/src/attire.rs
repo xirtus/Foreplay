@@ -321,8 +321,7 @@ impl Attire {
         let all: Vec<usize> = (0..sewn + shoes + self.close.len()).collect();
         each(&all, |&k| {
             if k < sewn {
-                let (mut at, normals) = self.ready.cloths[k].mesh();
-                let gone = self.ready.tuck(k, &mut at, &normals);
+                let (at, normals, gone) = self.ready.drawn(k);
                 let mut d = self.sewn[k].draw(at, normals);
                 d.leave_out(&gone);
                 return d;
