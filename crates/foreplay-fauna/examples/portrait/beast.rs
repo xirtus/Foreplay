@@ -8,11 +8,11 @@ use crate::trace::{Corner, Matter, Rng, Tri};
 use crate::{bent, corner, sheet, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 
-use foreplay_fauna::{Head, Intent, Plan, Soft, Walker, Wild, bone};
+use foreplay_fauna::{Body, Head, Intent, Plan, Pose, Soft, Walker, Wild, bone};
 use std::f32::consts::{PI, TAU};
 
-const HIDE: u16 = 0;
-const HAIR: u16 = 1;
+pub const HIDE: u16 = 0;
+pub const HAIR: u16 = 1;
 pub const SNOW: u16 = 2;
 const BLADE: u16 = 3;
 const SOIL: u16 = 4;
@@ -45,7 +45,7 @@ fn flow(p: Vec3) -> Vec3 {
     vec3(one(1.0), one(13.0), one(29.0))
 }
 
-fn ground(p: Vec2) -> f32 {
+pub fn ground(p: Vec2) -> f32 {
     0.045 * noise(p * 0.55) + 0.016 * noise(p * 1.7 + 3.0)
 }
 
@@ -81,6 +81,20 @@ pub struct Beast {
     pub cobbled: bool,
     /// Bare skin with pores and fine wrinkles shows between thin hair.
     pub rind: bool,
+}
+
+/// How thick its hairs are beside those of a wolf.
+fn fine_of(plan: &Plan) -> f32 {
+    match plan.name {
+        "snowshoe hare" => 0.26,
+        "red squirrel" => 0.15,
+        "house mouse" => 0.11,
+        "coyote" => 0.86,
+        "house cat" => 0.62,
+        "red fox" => 0.56,
+        "cartoon fox" => 0.66,
+        _ => 1.0,
+    }
 }
 
 impl Beast {
@@ -193,6 +207,76 @@ impl Beast {
             Some(mut s) => s.posed(&grown, &pose, walker.standing(), 1.0 / 120.0),
             None => grown.posed(&pose),
         };
+        let (mut tris, eye) = Self::covered(plan, &grown, &pose, &posed, (hairs, near.is_nan()), rng);
+        let ahead = pose.joints[bone::HEAD].0 * (plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head);
+        let (turn, start) = pose.joints[bone::HEAD];
+        let nose = plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head;
+        let head = start + turn * nose * 0.45;
+        let body = pose.joints[bone::LOIN].1;
+        let paw = {
+            let on = |i: &usize| usize::from(grown.vertices[*i].bones[0]) == plan.legs[0].foot;
+            let all: Vec<Vec3> = (0..posed.len()).filter(on).map(|i| posed[i].0).collect();
+            all.iter().sum::<Vec3>() / all.len().max(1) as f32
+        };
+        let fine = fine_of(plan);
+        if farm && !savanna(plan.name) {
+            let from = if near > -5.0 { 700_000 } else { 1_600_000 };
+            meadow(&mut tris, body, &walker.hooves(), from, rng);
+        } else if savanna(plan.name) {
+            plain(&mut tris, body, rng);
+        } else {
+            // It carries a hare on its broad feet.
+            let short = plan.name == "dog" && plan.hip < 0.35;
+            let deep = if fine < 0.5 || still || short { 0.15 } else { fine };
+            if summer {
+                crate::floor::lay(&mut tris, body, ground, rng);
+            } else {
+                snow(&mut tris, body, &prints, deep);
+            }
+            woods(&mut tris, body, rng);
+        }
+        Self {
+            tris,
+            head,
+            body,
+            paw,
+            eye,
+            ahead: ahead.normalize(),
+            mane: plan.has_mask(),
+            wet: plan.name.ends_with("elk"),
+            cobbled: plan.name == "male grey wolf",
+            rind: plan.name == "pig",
+            posed: (turn, start - turn * plan.bones[bone::HEAD].head),
+        }
+    }
+
+    /// Nothing of it but how it looks: see [`Beast::matter`].
+    pub fn shell(plan: &Plan) -> Self {
+        Self {
+            tris: Vec::new(),
+            head: Vec3::ZERO,
+            body: Vec3::ZERO,
+            paw: Vec3::ZERO,
+            eye: Vec3::ZERO,
+            ahead: Vec3::Z,
+            mane: plan.has_mask(),
+            wet: false,
+            cobbled: false,
+            rind: false,
+            posed: (Quat::IDENTITY, Vec3::ZERO),
+        }
+    }
+
+    /// Its skin in this pose with every hair of its coat and its eyes, and
+    /// where the left eye is.
+    pub fn coated(plan: &Plan, grown: &Body, pose: &Pose, hairs: usize, rng: &mut Rng) -> (Vec<Tri>, Vec3) {
+        Self::covered(plan, grown, pose, &grown.posed(pose), (hairs, false), rng)
+    }
+
+    /// The same, where its skin has been moved to these places; `bald` leaves
+    /// the head without hair.
+    fn covered(plan: &Plan, grown: &Body, pose: &Pose, posed: &[(Vec3, Vec3, Vec3)], (hairs, bald): (usize, bool), rng: &mut Rng) -> (Vec<Tri>, Vec3) {
+        let farm = grazes(plan.name);
         let sparse = plan.skin.sparse();
         let shade = if sparse {
             0.0
@@ -265,27 +349,8 @@ impl Beast {
                 |p| p,
             );
         }
-        let (turn, start) = pose.joints[bone::HEAD];
-        let nose = plan.bones[bone::HEAD].tail - plan.bones[bone::HEAD].head;
-        let head = start + turn * nose * 0.45;
-        let body = pose.joints[bone::LOIN].1;
-        let paw = {
-            let on = |i: &usize| usize::from(grown.vertices[*i].bones[0]) == plan.legs[0].foot;
-            let all: Vec<Vec3> = (0..posed.len()).filter(on).map(|i| posed[i].0).collect();
-            all.iter().sum::<Vec3>() / all.len().max(1) as f32
-        };
-
         // The hair of a hare is a third as thick as a wolf's.
-        let fine = match plan.name {
-            "snowshoe hare" => 0.26,
-            "red squirrel" => 0.15,
-            "house mouse" => 0.11,
-            "coyote" => 0.86,
-            "house cat" => 0.62,
-            "red fox" => 0.56,
-            "cartoon fox" => 0.66,
-            _ => 1.0,
-        };
+        let fine = fine_of(plan);
         let male = plan.drawn_lids();
         let lion = plan.name == "lion";
         let small = matches!(plan.name, "coyote" | "red fox" | "cartoon fox");
@@ -307,7 +372,7 @@ impl Beast {
             .enumerate()
             .filter(|(_, t)| {
                 let furry = |i: &u32| grown.vertices[*i as usize].hair > 0.001 * fine;
-                if near.is_nan() && usize::from(grown.vertices[t[0] as usize].bones[0]) == bone::HEAD {
+                if bald && usize::from(grown.vertices[t[0] as usize].bones[0]) == bone::HEAD {
                     return false;
                 }
                 // On a painted face every hair is asked by itself.
@@ -480,37 +545,8 @@ impl Beast {
                 hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }), rng);
             }
         }
-        if farm && !savanna(plan.name) {
-            let from = if near > -5.0 { 700_000 } else { 1_600_000 };
-            meadow(&mut tris, body, &walker.hooves(), from, rng);
-        } else if savanna(plan.name) {
-            plain(&mut tris, body, rng);
-        } else {
-            // It carries a hare on its broad feet.
-            let short = plan.name == "dog" && plan.hip < 0.35;
-            let deep = if fine < 0.5 || still || short { 0.15 } else { fine };
-            if summer {
-                crate::floor::lay(&mut tris, body, ground, rng);
-            } else {
-                snow(&mut tris, body, &prints, deep);
-            }
-            woods(&mut tris, body, rng);
-        }
         let e = &grown.eyes[0];
-        let eye = e.posed(&grown.rest, &pose).0;
-        Self {
-            tris,
-            head,
-            body,
-            paw,
-            eye,
-            ahead: ahead.normalize(),
-            mane: solved,
-            wet: plan.name.ends_with("elk"),
-            cobbled: plan.name == "male grey wolf",
-            rind: plan.name == "pig",
-            posed: (turn, start - turn * plan.bones[bone::HEAD].head),
-        }
+        (tris, e.posed(&grown.rest, pose).0)
     }
 
     pub fn matter(&self, kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
@@ -1044,7 +1080,7 @@ pub fn savanna(name: &str) -> bool {
 
 /// Bare trodden earth, and dry grass in tufts: short where the animal goes,
 /// higher all round it.
-fn plain(tris: &mut Vec<Tri>, body: Vec3, rng: &mut Rng) {
+pub fn plain(tris: &mut Vec<Tri>, body: Vec3, rng: &mut Rng) {
     let draft = std::env::var_os("DRAFT").is_some();
     let top = |p: Vec2| ground(p) + 0.006 * noise(p * 7.0) + 0.0022 * noise(p * 41.0);
     let mid = vec2(body.x, body.z);
@@ -1096,7 +1132,7 @@ fn plain(tris: &mut Vec<Tri>, body: Vec3, rng: &mut Rng) {
 }
 
 /// Trunks of a winter wood, behind the animal.
-fn woods(tris: &mut Vec<Tri>, body: Vec3, rng: &mut Rng) {
+pub fn woods(tris: &mut Vec<Tri>, body: Vec3, rng: &mut Rng) {
     for _ in 0..if std::env::var_os("DRAFT").is_some() { 12 } else { 70 } {
         let p = vec2(
             body.x - 5.0 - 17.0 * rng.next(),
