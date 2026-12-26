@@ -159,12 +159,14 @@ pub(crate) struct Rest {
     mean: Vec<Vec3>,
     last: Vec<Vec3>,
     gives: Vec<f32>,
+    /// Steps since something last pulled.
+    alone: u32,
 }
 
 impl Rest {
     /// All of them lie still.
     pub fn new(at: &[Vec3], wall: impl Fn(Vec3) -> f32) -> Self {
-        Self { still: vec![true; at.len()], from: at.to_vec(), since: vec![0; at.len()], room: at.iter().map(|p| wall(*p)).collect(), mean: at.to_vec(), last: vec![Vec3::ZERO; at.len()], gives: vec![1.0; at.len()] }
+        Self { still: vec![true; at.len()], from: at.to_vec(), since: vec![0; at.len()], room: at.iter().map(|p| wall(*p)).collect(), mean: at.to_vec(), last: vec![Vec3::ZERO; at.len()], gives: vec![1.0; at.len()], alone: 0 }
     }
 
     fn wake(&mut self, i: usize, at: Vec3) {
@@ -336,13 +338,16 @@ pub(crate) fn fall(ropes: &mut [Rope], was: &mut [Vec3], round: &Around, ties: &
                     was[i] = at[i] - 0.5 * gone.clamp_length_max(own);
                 }
             }
+            rest.alone = if held.is_empty() { rest.alone + 1 } else { 0 };
+            // The longer they lie on each other, the better they stick.
+            let creeps = CREEPS * (1.0 + rest.alone as f32 / STEPS);
             held.iter().for_each(|h| rest.wake(h.0, at[h.0]));
             for i in 0..n {
                 let (k, me) = owner[i];
                 if !rest.still[i] {
                     // A pull goes on along it.
                     for j in [(me > 0).then(|| i - 1), (me + 1 < ropes[k].at.len()).then_some(i + 1)].into_iter().flatten() {
-                        if rest.still[j] && at[j].distance(at[i]) > 1.06 * ropes[k].step {
+                        if rest.still[j] && at[j].distance(at[i]) > (1.0 + 3.0 * creeps) * ropes[k].step {
                             rest.wake(j, at[j]);
                         }
                     }
@@ -355,7 +360,7 @@ pub(crate) fn fall(ropes: &mut [Rope], was: &mut [Vec3], round: &Around, ties: &
                     continue;
                 }
                 rest.mean[i] = rest.mean[i].lerp(at[i], 0.12);
-                if rest.mean[i].distance(rest.from[i]) > CREEPS {
+                if rest.mean[i].distance(rest.from[i]) > creeps {
                     // It went somewhere: what lay against it, and what hangs on it, may follow.
                     let kin = [(me > 0).then(|| i - 1), (me + 1 < ropes[k].at.len()).then_some(i + 1)];
                     let by = lists[i].0.iter().map(|&j| j as usize).filter(|&j| at[j].distance(at[i]) < 1.15 * (r[i] + r[j]));
