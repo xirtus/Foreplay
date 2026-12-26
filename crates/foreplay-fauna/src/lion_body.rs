@@ -123,7 +123,9 @@ const TIGER_TRUNK: &[Row] = &[
     (Mid(CHEST), [0.0, 640.0, 400.0], [0.0, 675.0, 485.0], 88.0, 62.0, 0.90, 50.0),
     // It hangs deep between the forelegs, and the strap of the neck runs over
     // the shoulder, so that no ball stands out there.
-    (Mid(CHEST), [0.0, 545.0, 380.0], [0.0, 610.0, 470.0], 92.0, 84.0, 1.05, 60.0),
+    (Mid(CHEST), [0.0, 530.0, 382.0], [0.0, 605.0, 482.0], 94.0, 88.0, 1.05, 60.0),
+    // From the breast up into the throat in one line, without a notch.
+    (Mid(NECK), [0.0, 605.0, 482.0], [0.0, 738.0, 575.0], 84.0, 66.0, 0.90, 80.0),
     (Side(CHEST), [62.0, 800.0, 560.0], [92.0, 640.0, 415.0], 62.0, 58.0, 0.70, 70.0),
 ];
 
