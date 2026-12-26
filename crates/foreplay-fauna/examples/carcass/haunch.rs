@@ -19,7 +19,7 @@ use std::f32::consts::PI;
 const STEPS: usize = 240;
 const FPS: usize = 24;
 /// Raw meat whose fibres show: `uv` says where a place is across them.
-const RAW: u16 = 59;
+pub const RAW: u16 = 59;
 /// Half of the piece of thigh that can break, metres: along the zebra, out of it, across.
 const HALF: Vec3 = vec3(0.155, 0.165, 0.155);
 
@@ -90,7 +90,7 @@ fn each<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
 
 /// Raw meat close by: bundles of fibres, each of finer ones, with thin pale sheets between them.
 /// Along the fibres that shows as lines, across them as a mosaic.
-fn raw_matter(c: &Corner, fine: f32, fibre: Vec3) -> Matter {
+pub fn raw_matter(c: &Corner, fine: f32, fibre: Vec3) -> Matter {
     let on = |k: f32, z: f32| cloud(vec3(c.uv.x * k, c.uv.y * k, z + c.p.dot(fibre) * 9.0));
     let close = smooth(0.0012, 0.0003, fine);
     let meat = smooth(1.6, 3.2, c.colour.x / c.colour.y.max(1e-3));

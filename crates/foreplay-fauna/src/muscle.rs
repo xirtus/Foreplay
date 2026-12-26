@@ -435,6 +435,16 @@ impl Muscle {
         best
     }
 
+    /// Metres to its middle line.
+    pub(crate) fn off(&self, p: Vec3) -> f32 {
+        let one = |w: &[Node]| {
+            let ab = w[1].at - w[0].at;
+            let t = ((p - w[0].at).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+            p.distance(w[0].at + ab * t)
+        };
+        self.line.windows(2).map(one).fold(f32::MAX, f32::min)
+    }
+
     /// How much of its belly is under a point of the skin.
     fn under(&self, p: Vec3, n: Vec3) -> f32 {
         let mut best = 0.0f32;

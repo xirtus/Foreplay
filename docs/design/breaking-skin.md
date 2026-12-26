@@ -52,6 +52,38 @@ to a mouth, `sever` takes a piece out as the flesh was at rest.
 What lies where in a zebra, horse, deer or cow says `foreplay_fauna::unlace::Under`
 ([carcass.md](carcass.md)).
 
+## A bite anywhere on any animal
+
+`foreplay_fauna::wound::Wound` puts skin, flesh and blood together on any four-legged animal, at any
+place, while it stands, runs or is dragged. Everything is worked out on the body at rest and drawn
+where its bones and its drawn skin are now.
+
+```rust
+// Once per animal, beforehand:
+let (under, body) = (plan.under(), plan.grow(0.012));
+// Where the teeth close; on a thread of its own, it takes about a second:
+let mut wound = Wound::at(&plan, &under, &body, &pose, teeth, jaw, 4.0 * jaw, Detail::GAME);
+wound.bites(teeth, head_turn);            // or `holds`: fangs only, holes that bleed
+// Every picture:
+wound.step(time, &pose, Some((teeth, head_turn)), &ground);
+let layers = wound.layers();              // triangles by tissue, with colour and wetness
+// Pulled about three jaws away, the piece is off:
+if wound.loose() { let grams = wound.eats(); } else { wound.lets_go(); }
+```
+
+- The first bite takes skin: most of the way round when it is strained, the rest further out. The
+  next at the same place takes flesh. `jaw` is the width of the mouth in metres.
+- Leave the vertices in `covered()` out of the whole animal: the wound draws them.
+- `Detail::GAME` has about 700 points of skin and up to 800 of flesh. On two threads of a cloud
+  computer without a graphics card it takes 10 to 20 ms to move and mostly 5 to 10 ms to draw (25 ms
+  on the thin top of a zebra's neck). `Detail::FILM` takes about half a second.
+- `tests/wound.rs` bites a deer, a zebra, a boar, a wolf and a cow at belly, throat, nape, haunch and
+  shoulder. Pictures: `--example carcass -- OUT.png bite-deer-haunch 720 10 540`.
+
+Guesses: skin is as thick for an animal's size as a zebra's, and peels off more easily where it is
+thin. Animals with paws have rods for bones. Hoofed ones have a horse's, moved inwards until 9 parts
+in 100 of the thigh bone's length of muscle cover it, 5 for the upper arm.
+
 ## In a scene
 
 `foreplay-fauna`, `cargo run --release -p foreplay-fauna --example carcass -- FOLDER first 1120 12 630`:
@@ -81,7 +113,8 @@ that fades. No free measurement was found.
 
 ## Limits
 
-- The body under a patch has to lie still. Following a moving one is next.
+- A patch of its own (`Rive` alone) has to lie still. `Wound` follows a moving animal.
+- Loose pieces keep out of a barrel in place of the body, so they may sink in a little.
 - Two layers of about 4,000 moving points each run ten times slower than real time. A game uses
   a patch of some hundred points, or works the scene out beforehand.
 - No clotting beyond the fading of the flow, no scabs, bruises or healing.

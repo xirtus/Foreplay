@@ -434,6 +434,7 @@ pub static CALIFORNIAN: Kind = Kind {
         arm: 270.0,
         lance: 1.0,
         small: 1.0,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[

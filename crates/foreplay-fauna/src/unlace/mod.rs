@@ -796,7 +796,7 @@ fn winding(way: &[Vec3], long: f32, bend: f32, seed: u64) -> Vec<Vec3> {
 
 impl Plan {
     /// Bones and weights of anything in the flesh here.
-    fn hung_on(&self, p: Vec3) -> ([u8; 4], [f32; 4]) {
+    pub(crate) fn hung_on(&self, p: Vec3) -> ([u8; 4], [f32; 4]) {
         let v = self.dress(p, Vec3::Y);
         (v.bones, v.weights)
     }
