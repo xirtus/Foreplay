@@ -35,6 +35,7 @@ pub mod bony;
 pub mod breed;
 pub mod butterfly;
 mod camel;
+mod brawn;
 mod buffalo;
 mod cattle;
 mod cat_coat;
