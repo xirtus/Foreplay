@@ -207,7 +207,7 @@ pub struct Mix {
 /// Takes of one kind of movement.
 #[derive(Clone, Debug)]
 pub struct Family<const N: usize> {
-    pub(crate) takes: Vec<Take<N>>,
+    takes: Vec<Take<N>>,
     wide: [f32; N],
     loose: f32,
     /// Numbers of the situation along which the takes differ enough to follow a slope.

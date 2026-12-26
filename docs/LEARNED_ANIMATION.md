@@ -679,7 +679,13 @@ EIA-0196217). Each left out and made anew from the others:
 | turn of a joint | 7.3 degrees (half) | 9.4 degrees (half of 8 pairs) |
 
 The hand is then brought to the very place by back and arm together. Things nearer than about 0.6 m
-were not recorded: there the elbow bends more than a person may do it.
+were not recorded: there the elbow bends more than a person may do it. Nobody in the takes crouches
+for a thing less than 1.47 arms' lengths from the shoulder, so neither does one who reaches so.
+
+From one thing straight to the next (`Reach::enter`, then every picture through `Flow`), five in a
+row between 0.3 and 1.6 m high: the weight stays over the feet at every moment, and chest and head
+change their speed by at most 1.9 rad/s from one picture to the next (a skater doing tricks: 1.7).
+`Flow` turns hips, back and neck over to the next thing no faster than the fastest of the 60.
 
 ### Measured on a Genny person
 

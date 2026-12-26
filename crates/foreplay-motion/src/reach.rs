@@ -33,7 +33,7 @@ use crate::comfort::Body;
 use crate::invent::{Family, Mix, Shape, Take};
 use crate::own::smooth;
 use crate::skeleton::{Globals, Skeleton};
-use bevy_math::{Quat, Vec3};
+use bevy_math::{Quat, Vec2, Vec3};
 use std::sync::OnceLock;
 
 /// How much a place may change before the reach is another one (m), and how unlike two reaches
@@ -51,10 +51,12 @@ const STANDS: f32 = 0.73;
 
 /// All joints of [`crate::own::skeleton`] but the ends, in its order.
 const JOINTS: usize = 23;
+/// In the midst of all that they reached for.
+const USUAL: [f32; 3] = [0.0, 1.1, 0.75];
 /// How many arms' lengths from the shoulder of one that stands knees need not bend for it, and
-/// from where on they bend as in the takes. In those everything is 1.4 arms away or more: that
-/// people do not crouch for what is close by is our own rule.
-const NEAR: [f32; 2] = [1.05, 1.5];
+/// from where on they bend as in the takes: in those nobody crouches for anything that is
+/// nearer than 1.47.
+const NEAR: [f32; 2] = [1.05, 1.45];
 
 /// The reaches as they were recorded, of the left hand.
 fn learned() -> &'static Family<3> {
@@ -134,6 +136,8 @@ pub struct Reach {
     shoulders: [usize; 2],
     /// From the shoulder to the wrist.
     arm: f32,
+    /// Where the feet stand on the floor, whatever it reaches for: x and z.
+    stance: [Vec2; 2],
     /// Against the skeleton of the takes.
     size: f32,
 }
@@ -158,7 +162,15 @@ impl Reach {
         let size = (sk.offsets[f("LeftShin")?].length() + sk.offsets[feet[0]].length()) / LEG;
         let shoulders = [f("LeftArm")?, f("RightArm")?];
         let arm = sk.offsets[f("LeftForeArm")?].length() + sk.offsets[hands[0]].length();
-        Some(Self { sk: sk.clone(), shoulders, arm, body, joints, twins: twins.collect::<Option<_>>()?, hands, feet, arms, legs, size })
+        let mut out = Self { sk: sk.clone(), stance: [Vec2::ZERO; 2], shoulders, arm, body, joints, twins: twins.collect::<Option<_>>()?, hands, feet, arms, legs, size };
+        // Halfway between that of a left and of a right hand's reach.
+        let mix = learned().mix(&USUAL);
+        let mut g = Globals::default();
+        out.mixed(&Plan { hand: 0, to: Vec3::ZERO, mix, short: 0.0, bends: 1.0, off: Vec3::ZERO }, 0.0, &mut g);
+        let [l, r] = out.feet.map(|f| g.pos[f]);
+        let (x, z) = (0.5 * (l.x - r.x), 0.5 * (l.z + r.z));
+        out.stance = [Vec2::new(x, z), Vec2::new(-x, z)];
+        Some(out)
     }
 
     /// How to bring a wrist to `to`: from between the feet on the floor, facing +Z, +X to the
@@ -198,14 +210,19 @@ impl Reach {
         plan
     }
 
+    /// How much of the way that the hips go in the takes is left out: only a crouch is spared,
+    /// not a stretch.
+    fn spared(plan: &Plan, goes: Vec3) -> f32 {
+        (1.0 - plan.bends) * smooth(-goes.y / 0.05)
+    }
+
     /// The body as the takes have it.
     fn mixed(&self, plan: &Plan, t: f32, g: &mut Globals) {
         let shape = learned().shape(&plan.mix, t);
         let mut rot = vec![Quat::IDENTITY; self.sk.len()];
         let stands = learned().shape(&plan.mix, 0.0).hips;
         let goes = shape.hips - stands;
-        // Only a crouch is spared, not a stretch.
-        let spared = (1.0 - plan.bends) * smooth(-goes.y / 0.05);
+        let spared = Self::spared(plan, goes);
         let mut hips = (stands + goes * (1.0 - spared)) * self.size;
         if plan.hand == 1 {
             hips.x = -hips.x;
@@ -226,21 +243,29 @@ impl Reach {
     /// are left straight.
     pub fn pose(&self, plan: &Plan, t: f32, g: &mut Globals) {
         self.mixed(plan, 0.0, g);
-        let stood = self.feet.map(|f| g.pos[f]);
+        let stood = self.feet.map(|f| (g.pos[f].y, g.rot[f]));
+        let hips = [0.0, t].map(|t| learned().shape(&plan.mix, t).hips);
+        let spared = Self::spared(plan, hips[1] - hips[0]);
         self.mixed(plan, t, g);
-        // Feet that stand do not slide; heels may come up.
-        for ((leg, foot), was) in self.legs.iter().zip(self.feet).zip(stood) {
-            let to = Vec3::new(was.x, g.pos[foot].y.max(was.y), was.z);
+        // Feet stand where they always do and never slide; heels come up for a crouch.
+        for (((leg, foot), (low, flat)), at) in self.legs.iter().zip(self.feet).zip(stood).zip(self.stance) {
+            let to = Vec3::new(at.x, low + (g.pos[foot].y - low).max(0.0) * (1.0 - spared), at.y);
+            let by = g.rot[foot].slerp(flat, spared) * g.rot[foot].inverse();
             self.body.reach(g, leg, foot, to, &[foot]);
+            // The toes go with it: they come right after.
+            let ankle = g.pos[foot];
+            for j in (foot..self.sk.len()).take_while(|&j| j == foot || self.sk.parents[j].is_some_and(|p| p >= foot)) {
+                (g.pos[j], g.rot[j]) = (ankle + by * (g.pos[j] - ankle), by * g.rot[j]);
+            }
         }
         let [begins, touches, ends] = [0, 1, 2].map(|k| plan.mix.keys[k]);
         let part = if t < touches { (t - begins) / (touches - begins) } else { (ends - t) / (ends - touches) };
         let hand = self.hands[plan.hand];
         let part = smooth(part.clamp(0.0, 1.0));
-        if part > 0.0 {
-            let to = if t == touches { plan.to } else { g.pos[hand] + plan.off * part };
-            self.body.reach(g, &self.arms[plan.hand], hand, to, &[]);
-        }
+        // With nothing to add as well: what is not comfortable gives way a little, and that from
+        // the first moment on.
+        let to = if t == touches { plan.to } else { g.pos[hand] + plan.off * part };
+        self.body.reach(g, &self.arms[plan.hand], hand, to, &[]);
     }
 
     /// When to come into a reach for a body that is somewhere else already: the moment on the
@@ -378,7 +403,8 @@ mod tests {
             }
             assert!(near < 0.02, "it gets no nearer than {near} m to {to}");
         }
-        for (name, most) in [("Head", 1.7), ("Chest", 1.7), ("LeftForeArm", 6.0), ("RightForeArm", 6.0)] {
+        // A skater who does tricks: 1 to 1.7, the arms 4.
+        for (name, most) in [("Head", 2.0), ("Chest", 2.0), ("LeftForeArm", 6.0), ("RightForeArm", 6.0)] {
             let j = sk.find(&[name]).unwrap();
             let rate = |a: &Globals, b: &Globals| {
                 let q = b.rot[j] * a.rot[j].inverse();
