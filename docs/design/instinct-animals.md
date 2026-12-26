@@ -305,6 +305,27 @@ Sources: Ballerini and others 2008 (two papers), Cavagna and others 2010,
 Attanasi and others 2014 (starlings), Katz and others 2011 (shiners), Gerlotto
 and others 2006 (anchovies), Portugal and others 2014 (ibis).
 
+## Sitting, howling, washing (`animal::sit`)
+
+`Walker::sit(true)` sets a dog, wolf, fox or cat down on its haunches, `sit(false)` gets
+it up; other kinds answer `false`. The hind feet come up under it in two steps each, the
+rump goes down until its flesh is on the ground, the heels lie flat and the forefeet stay.
+`Walker::washes(true)` lets a sitting cat lick a forepaw and wipe its face with it.
+`Head::Howl` puts the muzzle to the sky, sitting or standing. Dogs have no lower jaw that
+opens yet, so theirs stays shut.
+
+| | Measured | Ours |
+| --- | --- | --- |
+| Back from the withers to the loin, cat and fox | 25 to 27° up | 23 to 49°, by kind |
+| Hind toes behind the front ones, in shoulder heights | 0.13 to 0.23 | 0.11 to 0.20 |
+| Licks a second | 1.4 ± 0.6 | 1.4 |
+| One howl, wolves of the Mackenzie valley | 4.14 s | 4.14 s |
+
+The angles are our own, from two photographs, so they are few. The seconds of sitting
+down, the number of licks and wipes, and the breath between two howls are guesses.
+Sources are at the top of `sit.rs`. Look at it with
+`fauna_stills OUT.png wolf sit 8`, `cat wash 8 front` or `wolf howl`.
+
 ## Lying down and getting up (`animal::rest`)
 
 `Walker::rest(true)` lays a four-legged animal down, `rest(false)` gets it up.

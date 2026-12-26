@@ -1,6 +1,6 @@
 //! Look at an animal without a graphics card.
 //!
-//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie|rise [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|clay|muscles|bones|organs|game40000]`
+//! `cargo run --release -p foreplay-fauna --example fauna_stills -- OUT.png buck stand|walk|trot|gallop|turn|spin|start|stop|graze|alert|lie|rise|sit|howl|wash [frames] [side|front|back|top|head|eye|legs|hill|face|profile] [seed] [skin|clay|muscles|bones|organs|game40000]`
 //! `clay` is bare and grey: a coat hides what is wrong with a shape.
 
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -1008,6 +1008,7 @@ fn main() {
         "creep" => (0.7, Head::Look(vec3(0.0, 0.5, 40.0))),
         "wait" | "pounce" => (0.0, Head::Look(vec3(0.0, 0.5, 8.0))),
         "leap" => (7.0, Head::Easy),
+        "howl" => (0.0, Head::Howl),
         "alert" => (0.0, Head::Look(vec3(4.0, 1.0, 5.0))),
         _ => (0.0, Head::Easy),
     };
@@ -1065,6 +1066,16 @@ fn main() {
         walker.settle();
         walker.step(0.005, &want, ground);
     }
+    if matches!(what.as_str(), "sit" | "howl" | "wash") {
+        if frames == 1 || what != "sit" {
+            walker.seated();
+        }
+        assert!(walker.sit(true), "{who} does not sit");
+        assert!(walker.washes(what == "wash"), "{who} does not wash");
+        for _ in 0..if frames == 1 || what != "sit" { 600 } else { 0 } {
+            walker.step(0.005, &want, ground);
+        }
+    }
     if what == "rise" {
         walker.settle();
         for _ in 0..600 {
@@ -1073,7 +1084,7 @@ fn main() {
         walker.rest(false);
     }
     // Lying down and getting up take as long as they take.
-    let mut takes = frames as f32;
+    let mut takes = if what == "wash" { 6.0 } else { frames as f32 };
     if frames > 1 && matches!(what.as_str(), "lie" | "rise") {
         let (mut first, to) = (walker.clone(), if lies { 1.0 } else { 0.0 });
         takes = 0.0;
