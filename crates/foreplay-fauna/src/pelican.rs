@@ -512,7 +512,7 @@ pub static CALIFORNIAN: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 440.0,
-        boots: false,
+        boots: 0.0,
     },
     paint,
     manner: Manner {
