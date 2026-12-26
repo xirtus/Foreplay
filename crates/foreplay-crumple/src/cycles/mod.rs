@@ -69,6 +69,16 @@ pub enum Goes {
 impl Goes {
     pub const ALL: [Self; 10] = [Self::Frame, Self::Bars, Self::FrontWheel, Self::FrontSpin, Self::FrontArm, Self::RearWheel, Self::RearSpin, Self::Cranks, Self::PedalLeft, Self::PedalRight];
 
+    /// Is it one of the pedals, and the left one?
+    #[must_use]
+    pub fn pedal(self) -> Option<bool> {
+        match self {
+            Self::PedalLeft => Some(true),
+            Self::PedalRight => Some(false),
+            _ => None,
+        }
+    }
+
     /// Which of them the part `name` goes with, seen at `x` (left positive).
     #[must_use]
     pub fn of(name: &str, x: f32) -> Self {

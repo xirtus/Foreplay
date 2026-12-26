@@ -4,7 +4,7 @@
 //! pupil of the animal.
 
 use crate::coat::{noise, smooth};
-use crate::flesh::{Body, Vertex, field, lie, slope};
+use crate::flesh::{Around, Body, Vertex, field, lie, slope};
 use crate::gait::Pose;
 use crate::jaws::{ALONG, Apart};
 use crate::sight::{Lids, Opening, RING};
@@ -942,6 +942,7 @@ impl Plan {
             indices: first..body.indices.len(),
         });
 
+        let around = Around::new(&self.flesh, at, 5.0 * r, 2.0 * r);
         // The lid: out of the eye over its wet rim, then back onto the head.
         let place = |a: f32, v: f32| {
             let edge = slit.rim(a);
@@ -953,10 +954,11 @@ impl Plan {
             let base = at + round(a) * r * ((1.0 + slit.thick) * edge.sin() + reach(a) * s);
             // Where the skin of the head is, straight out from there.
             let mut skin = base + gaze * r;
+            let around = around.closer(skin, r);
             // It takes longer to find on a brow as steep as a boar's.
             for _ in 0..if self.name == "boar" { 48 } else { 10 } {
-                let lean = slope(&self.flesh, skin).dot(gaze).max(0.35);
-                skin -= gaze * field(&self.flesh, skin) / lean;
+                let lean = around.slope(skin).dot(gaze).max(0.35);
+                skin -= gaze * around.field(skin) / lean;
             }
             let far = (skin - base).dot(gaze) - hollow(skin)
                 + lift(skin)
@@ -989,7 +991,7 @@ impl Plan {
             };
             let s = (v - RIM) / (1.0 - RIM);
             // Further out it takes the light just as the head under it does.
-            let under = slope(&self.flesh, pos).normalize_or(normal);
+            let under = around.slope(pos).normalize_or(normal);
             let normal = normal
                 .lerp(under, smooth(0.40, 0.75, s))
                 .normalize_or(normal);

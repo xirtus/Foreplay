@@ -216,7 +216,7 @@ mod tests {
             assert!(car.wheels.iter().all(|pieces| !pieces.is_empty()));
             assert!((2.0 * car.spec.wheelbase_half_z - wheelbase).abs() < 0.01);
         }
-        let (_, textured) = garage.draws_all();
+        let (_, textured) = garage.draws_all(None);
         assert!(textured.iter().any(|draw| {
             draw.blend
                 && draw
