@@ -18,7 +18,6 @@ use foreplay_powder::ski::{Skis, Wish};
 use foreplay_powder::slope::{Pipe, Kicker, Moguls, Slope};
 use foreplay_powder::race::Cross;
 use foreplay_powder::spray::{DUST, Spray};
-use foreplay_showcase::mesh::mat;
 use foreplay_showcase::play::people::GamePerson;
 use foreplay_showcase::play::skis::{self, Head, SkiLook};
 use foreplay_snow::cover::{Column, Cover, Land, Plank};
