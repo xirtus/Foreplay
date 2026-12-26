@@ -540,7 +540,21 @@ impl Plan {
         };
         let knuckle = b.head;
         // From the long bones over the knuckles, with the skin between the toes.
-        put(knuckle - vec3(0.0, 2.0, 6.0) * mm, knuckle + vec3(0.0, -5.0, 17.0) * mm, 12.0, 8.0, 1.75, 6.0);
+        put(knuckle - vec3(0.0, 2.0, 6.0) * mm, knuckle + vec3(0.0, -6.5, 22.0) * mm, 12.0, 8.2, 1.95, 7.0);
+        // The four long bones fan out towards the toes, so that the leg widens
+        // into the paw.
+        let cannon = self.legs[leg].cannon;
+        let top = self.bones[cannon].head;
+        let from = top.lerp(knuckle, if leg < 2 { 0.20 } else { 0.52 });
+        for (a, b, ra, rb, wide) in [
+            (from, from.lerp(knuckle, 0.55), 8.5, 10.5, 1.55),
+            (from.lerp(knuckle, 0.55), knuckle, 10.5, 12.5, 1.95),
+        ] {
+            self.flesh.push(Flesh { bone: cannon, a, b, ra: ra * mm, rb: rb * mm, wide, soft: 9.0 * mm, flush: false });
+        }
+        let mut put = |a: Vec3, b: Vec3, ra: f32, rb: f32, wide: f32, soft: f32| {
+            self.flesh.push(Flesh { bone: foot, a, b, ra: ra * mm, rb: rb * mm, wide, soft: soft * mm, flush: false });
+        };
         // The pad in three lobes.
         for x in [-9.0, 0.0, 9.0f32] {
             let at = vec3(knuckle.x + x * mm, 8.5 * mm, knuckle.z + (1.0 - 0.45 * x.abs()) * mm);
