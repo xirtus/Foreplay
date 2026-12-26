@@ -341,9 +341,30 @@ mod tests {
                 assert!(Vec3::from(now).distance(from.lerp(there.transform_point3(from), k)) < 1e-3);
             }
         }
-        let here = p.wears(laid, 0.0, Mat4::IDENTITY);
+        let here = p.wears(laid.clone(), 0.0, Mat4::IDENTITY);
         let gone = p.wears(moved, 0.0, Mat4::IDENTITY);
         let skin = here.len() - 3;
+        // from afar fewer triangles cover the same: seen from the front, every spot that had cloth has it
+        p.from = 60.0;
+        let light = p.wears(laid, 0.0, Mat4::IDENTITY);
+        let cover = |draws: &[crate::play::DynDraw]| {
+            let mut on = std::collections::HashSet::new();
+            for m in draws.iter().map(|d| &d.mesh) {
+                for t in m.indices.chunks_exact(3) {
+                    let c = [0, 1, 2].map(|k| Vec3::from(m.vertices[t[k] as usize].pos));
+                    for (u, v) in (0..=8).flat_map(|i| (0..=8 - i).map(move |k| (i as f32 / 8.0, k as f32 / 8.0))) {
+                        let q = (c[0] + (c[1] - c[0]) * u + (c[2] - c[0]) * v) / 0.02;
+                        on.insert((q.x.floor() as i32, q.y.floor() as i32));
+                    }
+                }
+            }
+            on
+        };
+        let (many, few) = [&here, &light].map(|d| d[..skin].iter().map(|d| d.mesh.indices.len() / 3).sum::<usize>()).into();
+        let (whole, thin) = (cover(&here[..skin]), cover(&light[..skin]));
+        let lost = whole.difference(&thin).count() as f32 / whole.len() as f32;
+        println!("{few} of {many} triangles, {lost:.3} of the cloth not covered");
+        assert!(few * 5 < many * 2 && lost < 0.02, "{few} of {many}, {lost}");
         assert!(skin >= 3 && here[skin].mesh.indices.len() < bare * 9 / 10, "{skin} {bare}");
         for (a, b) in here[..skin].iter().zip(&gone) {
             for (v, w) in a.mesh.vertices.iter().zip(&b.mesh.vertices).step_by(50) {
