@@ -60,12 +60,14 @@ fn main() {
             let now: Vec<_> = now.into_iter().map(|v| (v.0, v.1)).collect();
             // The eye goes along at an even pace.
             let along = 0.5 * (pose.joints[bone::CHEST].1.z + pose.joints[bone::PELVIS].1.z);
-            frames.push((frames.len(), along, [hung, now]));
+            frames.push(((k - before) / 4, along, [hung, now]));
         }
         if frames.len() == 8 {
-            draw(dir, view, &skin, &std::mem::take(&mut frames).into_iter().enumerate().map(|(i, f)| ((k - before) / 4 + 1 - 8 + i, f.1, f.2)).collect::<Vec<_>>());
+            draw(dir, view, &skin, &frames);
+            frames.clear();
         }
     }
+    draw(dir, view, &skin, &frames);
 }
 
 /// Where the picture is taken: its middle, ahead of the point that goes along,
