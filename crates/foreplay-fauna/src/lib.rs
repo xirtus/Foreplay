@@ -39,6 +39,7 @@ mod buffalo;
 mod cattle;
 mod cat_coat;
 mod cat_skull;
+mod cat_pads;
 mod cats;
 mod coat;
 pub mod condor;
