@@ -162,6 +162,8 @@ pub struct Flow {
     hips: Eased,
     weighs: Option<Weighs>,
     shift: Vec3,
+    /// Where the weight of the shown body was.
+    shown: Option<Vec2>,
     margin: f32,
     /// How firmly each hand holds and how much it stands by now: nothing lets go at once.
     firm: [f32; 2],
@@ -217,6 +219,7 @@ impl Flow {
             hips: Eased::default(),
             weighs: None,
             shift: Vec3::ZERO,
+            shown: None,
             margin: 0.0,
             firm: [0.0; 2],
             stands: 1.0,
@@ -227,13 +230,14 @@ impl Flow {
     pub fn reset(&mut self) {
         self.was = None;
         self.weighs = None;
+        self.shown = None;
         self.shift = Vec3::ZERO;
         self.hips = Eased::default();
         self.turns.fill(Eased::default());
     }
 
-    /// How far, on the ground, its weight with the speed it has is inside its feet (m). Below 0
-    /// it cannot stay up without a step.
+    /// How far, on the ground, the weight of the body as it is shown is inside its feet, with the
+    /// speed it has (m). Below 0 it could not stay up without a step.
     #[must_use]
     pub fn margin(&self) -> f32 {
         self.margin
@@ -264,6 +268,7 @@ impl Flow {
         }
         self.reaches(sk, holds, &asked, g);
         self.balances(sk, dt, holds, &asked, g);
+        self.measures(sk, dt, holds, g);
     }
 
     /// Feet, and hands that hold something, go back to where they were asked to be.
@@ -321,11 +326,7 @@ impl Flow {
 
     fn balances(&mut self, sk: &Skeleton, dt: f32, holds: &Holds, asked: &Globals, g: &mut Globals) {
         let Some(weight) = &self.weight else { return };
-        let heavy = |g: &Globals| {
-            let own = weight.middle(g);
-            holds.load.map_or(own, |(at, much)| (own + at * much) / (1.0 + much))
-        };
-        let c = heavy(g);
+        let c = Self::heavy(weight, holds, g);
         let ground = Vec2::new(c.x, c.z);
         let soles = self.soles(sk, holds, asked);
         let was = *self.weighs.get_or_insert(Weighs { at: ground, rate: Vec2::ZERO, asked: ground });
@@ -334,7 +335,6 @@ impl Flow {
             // On its way it goes where it goes, and has that speed when it stops.
             self.weighs = Some(Weighs { at: ground, rate: speed, asked: ground });
             self.shift *= (-8.0 * dt).exp();
-            self.margin = 0.0;
         } else {
             let low = self.legs.iter().map(|l| asked.pos[l[2]].y).fold(f32::MAX, f32::min);
             let quick = (GRAVITY / (c.y - low).max(0.3)).sqrt();
@@ -356,9 +356,6 @@ impl Flow {
                 let over = nearest(&soles, ahead) - ahead;
                 rate += over * quick;
             }
-            let ahead = at + rate / quick;
-            let edge = nearest(&soles, ahead);
-            self.margin = if edge.distance(ahead) > 1e-4 { -edge.distance(ahead) } else { depth(&soles, ahead) };
             // Not to be saved by standing still.
             let far = (at - ground).clamp_length_max(0.16 * self.size);
             self.weighs = Some(Weighs { at: ground + far, rate, asked: ground });
@@ -398,6 +395,28 @@ impl Flow {
             g.pos[leg[0]] = g.pos[0] + g.rot[0] * sk.offsets[leg[0]];
         }
         self.reaches(sk, holds, asked, g);
+    }
+
+    /// Where the weight with a load is.
+    fn heavy(weight: &Weight, holds: &Holds, g: &Globals) -> Vec3 {
+        let own = weight.middle(g);
+        holds.load.map_or(own, |(at, much)| (own + at * much) / (1.0 + much))
+    }
+
+    fn measures(&mut self, sk: &Skeleton, dt: f32, holds: &Holds, g: &Globals) {
+        let Some(weight) = &self.weight else { return };
+        let c = Self::heavy(weight, holds, g);
+        let at = Vec2::new(c.x, c.z);
+        let was = self.shown.replace(at).unwrap_or(at);
+        let soles = self.soles(sk, holds, g);
+        if soles.len() < 3 {
+            self.margin = 0.0;
+            return;
+        }
+        let low = self.legs.iter().map(|l| g.pos[l[2]].y).fold(f32::MAX, f32::min);
+        let ahead = at + (at - was) / dt * ((c.y - low).max(0.3) / GRAVITY).sqrt();
+        let far = edge(&soles, ahead).distance(ahead);
+        self.margin = if inside(&soles, ahead) { far } else { -far };
     }
 
     /// Which way it faces, by what was asked last.
@@ -482,10 +501,6 @@ fn edge(corners: &[Vec2], p: Vec2) -> Vec2 {
 /// Itself inside, else the nearest place on the edge.
 fn nearest(corners: &[Vec2], p: Vec2) -> Vec2 {
     if inside(corners, p) { p } else { edge(corners, p) }
-}
-
-fn depth(corners: &[Vec2], p: Vec2) -> f32 {
-    edge(corners, p).distance(p)
 }
 
 #[cfg(test)]
@@ -586,6 +601,19 @@ mod tests {
             back.push(-g.pos[0].z);
         }
         assert!(back[0] > 0.02 && back[1] > back[0] + 0.02, "{back:?}");
+    }
+
+    /// Nobody holds that: far too much, far too far ahead.
+    #[test]
+    fn it_says_when_it_would_fall() {
+        let sk = own::skeleton();
+        let mut flow = Flow::new(&sk).unwrap();
+        for _ in 0..120 {
+            let mut g = stands(&sk, 0.0, 0.0);
+            flow.step(&sk, DT, &Holds { load: Some((Vec3::new(0.0, 1.0, 1.5), 0.5)), ..Holds::default() }, &mut g);
+        }
+        println!("margin {}", flow.margin());
+        assert!(flow.margin() < -0.05, "{}", flow.margin());
     }
 
     /// Hands that hold something stay on it whatever the body does, and let go without a jerk.
