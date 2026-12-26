@@ -578,18 +578,21 @@ impl Plan {
     }
 
     /// The face as its jaws open, 0 shut and 1 as wide as they go: the cheeks spread, the
-    /// pads are drawn up, the eyes squint.
-    pub(crate) fn opens(&self, pose: &mut [(Quat, Vec3)], wide: f32) {
+    /// pads are drawn up, the eyes squint. `shut` of the way its eyes are closed.
+    pub(crate) fn opens(&self, pose: &mut [(Quat, Vec3)], wide: f32, shut: f32) {
         let Some(first) = self.first_look() else { return };
         let (turn, start) = pose[bone::HEAD];
         let rest = self.bones[bone::HEAD].head;
+        // The upper lid does most of it.
+        let slit = self.gapes_by();
+        let lids = [0.75, 0.25].map(|part| part * slit * shut);
         for k in 0..LOOKS {
             let b = self.bones[first + k];
             let at = start + turn * (b.head - rest);
             let way = b.tail - b.head;
             pose[first + k] = match k % 4 {
                 0 | 1 => (turn, at + turn * way * wide),
-                lid => (turn * Quat::from_axis_angle(way.normalize(), if lid == 2 { -SQUINT[0] } else { SQUINT[1] } * wide), at),
+                lid => (turn * Quat::from_axis_angle(way.normalize(), if lid == 2 { -lids[0].max(SQUINT[0] * wide) } else { lids[1].max(SQUINT[1] * wide) }), at),
             };
         }
     }
