@@ -425,9 +425,10 @@ impl Ready {
         c.parts.iter().flat_map(|p| p.tris.iter().flatten().map(|i| (p.from + i) as usize)).for_each(|i| drawn[i] = true);
         for over in &self.cloths[which + 1..] {
             let Some(lap) = over.laps.get(which) else { continue };
-            let middle: Vec<(Vec3, u32)> = lap.own.iter().map(|k| (over.at[*k as usize], *k)).collect();
-            let low = middle.iter().fold(Vec3::MAX, |a, m| a.min(m.0)) - 0.08;
-            let high = middle.iter().fold(Vec3::MIN, |a, m| a.max(m.0)) + 0.08;
+            let low = lap.own.iter().fold(Vec3::MAX, |a, k| a.min(over.at[*k as usize])) - 0.08;
+            let high = lap.own.iter().fold(Vec3::MIN, |a, k| a.max(over.at[*k as usize])) + 0.08;
+            // All of it that is there, also where it hangs clear of the cloth below.
+            let middle: Vec<(Vec3, u32)> = over.at.iter().copied().zip(0..).filter(|(p, _)| p.cmpge(low).all() && p.cmple(high).all()).collect();
             let mut near = vec![u32::MAX; c.at.len()];
             for k in &lap.theirs {
                 let p = c.at[*k as usize];
@@ -462,7 +463,12 @@ impl Ready {
                 ((q[1] - q[0]).cross(q[2] - q[0]).normalize_or_zero(), mid, wide, t.iter().all(|i| over.hem[knot(*i)] > 0.02))
             }).collect();
             let mut outs = vec![Vec3::ZERO; over.at.len()];
-            lap.own.iter().for_each(|j| outs[*j as usize] = over.net.out(&over.at, *j));
+            middle.iter().for_each(|(_, j)| outs[*j as usize] = over.net.out(&over.at, *j));
+            // The points of the cloth as drawn, each with its knot.
+            let mut points: Vec<(Vec3, u32)> = tris.iter().flatten().map(|i| (shown[*i as usize], *i)).filter(|(p, _)| p.cmpge(low).all() && p.cmple(high).all()).collect();
+            points.sort_unstable_by_key(|m| m.1);
+            points.dedup_by_key(|m| m.1);
+            points.iter_mut().for_each(|m| m.1 = knot(m.1) as u32);
             let mut round = vec![Vec::new(); over.at.len()];
             for j in near.iter().filter(|j| **j != u32::MAX) {
                 let of = &mut round[*j as usize];
@@ -482,25 +488,43 @@ impl Ready {
                     return None;
                 }
                 let deep = (p - over.at[j as usize]).dot(outs[j as usize]) < -0.02;
-                let (mut best, mut far, mut steep) = ((0.07f32.powi(2), None), 0.07, 0.0);
-                for t in &round[j as usize] {
+                let mut found: ((f32, Option<Vec3>), f32, f32) = ((0.07f32.powi(2), None), 0.07, 0.0);
+                let look = |(best, far, steep): &mut ((f32, Option<Vec3>), f32, f32), t: &u32| {
                     let (out, mid, wide, clear) = faces[*t as usize];
                     let high = (p - mid).dot(out);
-                    if p.distance_squared(mid) >= (wide + far) * (wide + far) || high * high >= best.0 || out.dot(normals[i]) < AWAY {
-                        continue;
+                    if p.distance_squared(mid) >= (wide + *far) * (wide + *far) || high * high >= best.0 || out.dot(normals[i]) < AWAY {
+                        return;
                     }
                     let beside = within(p - out * high, tris[*t as usize].map(|i| shown[i as usize])).1;
                     // Two that meet in a crease are as near as each other there: the one that faces the point
                     // more squarely knows on which side of the cloth it is.
                     let off = high * high + beside;
-                    if off < best.0 - 1e-7 || (off < best.0 + 1e-7 && high.abs() > steep) {
-                        steep = high.abs();
+                    if off < best.0 - 1e-7 || (off < best.0 + 1e-7 && high.abs() > *steep) {
+                        *steep = high.abs();
                         // Beyond the hem it may look out.
                         let covered = beside < 0.003 * 0.003 || (clear && beside < 0.03 * 0.03);
-                        best = (off, covered.then(|| out * (high + TUCKED).max(0.0)));
-                        far = best.0.sqrt();
+                        *best = (off, covered.then(|| out * (high + TUCKED).max(0.0)));
+                        *far = best.0.sqrt();
+                    }
+                };
+                round[j as usize].iter().for_each(|t| look(&mut found, t));
+                // In a sharp fold the cloth there may be drawn elsewhere: then what is drawn nearest, if that
+                // takes no more than a small push.
+                if found.0.1.is_none() && !deep {
+                    let (mut least, mut nearest) = (0.04f32.powi(2), None);
+                    for (q, k) in &points {
+                        let d = q.distance_squared(p);
+                        if d < least {
+                            (least, nearest) = (d, Some(*k as usize));
+                        }
+                    }
+                    let mut there = found;
+                    nearest.iter().flat_map(|k| &fan[*k]).for_each(|t| look(&mut there, t));
+                    if there.0.1.is_some_and(|m| m.length() < 0.02) {
+                        found = there;
                     }
                 }
+                let best = found.0;
                 // Behind its knot already: it may stand out a little, but no more than that.
                 if deep { best.1.filter(|m: &Vec3| m.length() < TUCKED + 0.005).or(Some(Vec3::ZERO)) } else { best.1 }
             };
