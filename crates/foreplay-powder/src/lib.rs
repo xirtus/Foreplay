@@ -11,13 +11,17 @@
 //! | [`ski`] | two skis, a pair of legs and a weight above them |
 //! | [`rider`] | the same with a body on it, by Instinct |
 //! | [`spray`] | what they throw up flies and lands |
+//! | [`sluff`] | what they set loose on a steep face runs down beside them |
 //! | [`mountain`] | a winter on a TerrainForge mountain, lines down it and the forest beside them |
 //! | [`pilot`] | whoever skis by themselves: linked turns down a line, round the trees |
+//! | [`race`] | a ski cross course, and racing down it in a pack |
 //! | [`slope`] | plain slopes, moguls and soft pits to try them on |
 
 pub mod mountain;
 pub mod pilot;
+pub mod race;
 pub mod rider;
 pub mod ski;
 pub mod slope;
+pub mod sluff;
 pub mod spray;

@@ -242,7 +242,7 @@ fn main() {
     r.live_ocean = false;
     for f in frames {
         let view = View { name: f.name.clone(), eye: f.eye, target: f.focus, fov_deg: f.fov, time: 15.5, shadow_center: f.focus, shadow_radius: 10.0, exposure: 0.78 };
-        let frame = PlayFrame { view, draws: Vec::new(), hud: Vec::new(), rects: Vec::new(), textured: f.tex, trample: Vec::new(), env: Default::default(), ground_stamps: Vec::new(), veins: None, wrinkles: Vec::new() };
+        let frame = PlayFrame { view, draws: Vec::new(), hud: Vec::new(), rects: Vec::new(), marks: Vec::new(), numbers: Default::default(), textured: f.tex, trample: Vec::new(), env: Default::default(), ground_stamps: Vec::new(), veins: None, wrinkles: Vec::new() };
         let _ = r.render_play_image(&frame, &mut [], 960, 540, 1.0);
         let img = r.render_play_image(&frame, &mut [], 960, 540, 1.0);
         let p = dir.join(format!("{}.png", f.name));

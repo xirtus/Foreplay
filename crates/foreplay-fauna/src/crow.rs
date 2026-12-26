@@ -709,7 +709,12 @@ fn face(c: &mut Clay, body: &Loft) {
             let mid = vec3(0.0, along_mouth(grid[k].0.z), grid[k].0.z);
             if n.dot(grid[k].0 - mid) < 0.0 { -n } else { n }
         };
+        let start = c.count();
         c.sheet(16, 18, &grid, out, [0.34, 0.0], |_| only(SKULL));
+        c.palate(16, 18, &grid, upper, 0.16);
+        if !upper {
+            c.bill(start, grid[0].0.with_x(0.0));
+        }
     }
     let l = hood();
     let coat: Vec<Feather3> = bristles(&l)

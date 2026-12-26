@@ -16,11 +16,14 @@ use foreplay_motion::animal::sit::{Sit, Wash};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 mod curls;
+mod eyes;
 mod hunt;
 pub use hunt::{Part, Pull, Trunk};
 pub(crate) use hunt::WIDE;
 mod sits;
 mod stretches;
+
+pub use eyes::Glance;
 
 /// What the head is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -199,6 +202,7 @@ pub struct Walker {
     curls: bool,
     ring: (f32, f32),
     stretch: stretches::Stretch,
+    eyes: eyes::Eyes,
     /// How far its back tips and sinks and its rump tucks under for that.
     bed: [f32; 3],
     /// Seconds into its howling.
@@ -415,6 +419,7 @@ impl Walker {
             curls: false,
             ring: (0.0, 0.0),
             stretch: stretches::Stretch::default(),
+            eyes: eyes::Eyes::default(),
             bed: [0.0; 3],
             howl: 0.0,
             set: false,
@@ -595,6 +600,7 @@ impl Walker {
             self.toes(dt / parts);
             self.reins(dt / parts);
         }
+        self.glances(dt, want);
         // It is told every step how far to open its jaws.
         self.gape[2] = 0.0;
     }
@@ -1616,9 +1622,9 @@ impl Walker {
         }
         if let Some(jaw) = self.plan.jaw() {
             self.joint(&mut pose, jaw, Quat::from_rotation_x(self.gape[0]));
-            self.plan.opens(&mut pose, crate::jaws::wide(self.gape[0]), self.shuts());
+            self.plan.opens(&mut pose, crate::jaws::wide(self.gape[0]));
         }
-        self.plan.shuts(&mut pose, self.shuts());
+        self.plan.sees(&mut pose, crate::jaws::wide(self.gape[0]), &self.glance());
         for i in 0..4 {
             self.leg(&mut pose, i);
             if i == 0 && self.wash.up.part > 0.0 {

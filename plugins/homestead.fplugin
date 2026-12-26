@@ -2,7 +2,7 @@
   "id": "homestead",
   "name": "Homestead (whole American houses and shops, inside and out)",
   "category": "world",
-  "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces, or an 1890s main street shop (hardware, drugs, groceries, dry goods, books) with show windows, tin ceiling, stocked shelves, hand-lettered signs and a flat above; furnished rooms, turned stairs with a scroll handrail, kitchens, hand-laid brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own Matsynth material, seed and owner.",
+  "summary": "Suburban houses grown from a short brief: colonial or ranch plans with a garage, or a Queen Anne Victorian with corner tower, wraparound porch, patterned slates and fireplaces, or an 1890s main street shop (hardware, drugs, groceries, dry goods, books) with show windows, tin ceiling, stocked shelves, hand-lettered signs and a flat above; furnished rooms, turned stairs with a scroll handrail, kitchens, hand-laid brick in Flemish bond with wedge-brick arches or lapped boards, chimneys, porches, sloping gardens. The plan is a Hometown building, so rooms can be edited and walls smashed. Every board, brick and chair leg is one closed solid with its own MapSynth material, seed and owner.",
   "status": "experimental",
   "crate": "foreplay-homestead",
   "paths": [

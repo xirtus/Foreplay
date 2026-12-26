@@ -262,7 +262,8 @@ cargo run --release -p foreplay-showcase --example together_stills -- OUT_DIR hu
 A thing carries a `Knack`: where to stand, and beat by beat where hips, feet, palms, lips and eyes
 go. These are places on the thing, never joint angles, so one knack fits every body and a new thing
 is a page of numbers, not an animation. `knacks` has a drinking fountain, a bar with stools and a
-glass, and a smoke break (adults only: who may is for the game to say).
+glass, a smoke break (adults only: who may is for the game to say), a café table with any number of
+chairs, a bench, and two who stand and talk by turns (`chat`, with moving lips).
 
 `Using::new(knack, able, seed)` works out, for this body, the easiest way to do every beat: how far
 the back and the knees bow until the lips are at the water, how far to lean in for the glass, which
@@ -295,7 +296,8 @@ helps when they are near enough, one to a spot, nobody under 21 to the bar or th
 walk on afterwards. The player uses the same things: **E** walks up and begins, moving or E again
 stops. A new thing is a knack, a model in `play/things.rs` and one `put(..)` line in
 `Stands::in_town`. The picture tools photograph the same models. To look: `suprasurfer_island --play
---spawn bar` (or `fountain`, `smoke`, `court`).
+--spawn bar` (or `fountain`, `smoke`, `court`). The people of the hill town have homes, jobs and
+friends too, and come out to the cafés and the benches (`play/lives.rs`, see the Eris README).
 
 ### Basketball (`ball.rs`, `hoops.rs`, `foreplay_people::playing`)
 
@@ -769,9 +771,12 @@ Push | Lift | Set(spot))`
 and `struck(velocity, at)`. The hands go to where the snow really is, and the ball leaves the
 hand with the hand's own speed, at the moment the hand moves the way the ball must fly.
 
-`Push` rolls the big ball in `big`: the palms lie on it and ride up as it turns, one after the
-other goes back down, and the back bends as far as that takes. `pushes(radius)` says where the
-ball then belongs. `Lift` and `Set` pick such a ball (or, with `block`, a block) up, carry it
+`Push` rolls the big ball in `big`. Each palm sticks to one spot of the ball and goes round with it
+(`turns` and `twist` say how the ball lies and turns, `skins` how far its bumpy snow is from the
+middle); before the arm runs out it lets go and reaches back while the other holds on. First they step
+to where the arms reach. The ball moves only while a palm is on it, no faster than the hands keep up,
+and `pushes()` says where its middle is by then. `Playing::rolls` lets the fingers lie round it
+(`Athlete::pose_round`). `Lift` and `Set` pick such a ball (or, with `block`, a block) up, carry it
 before the belly and put it down. `palms` lays both hands where a game wants them.
 
 With `shovel` set they take a shovel that stands in the snow before them. `Dig(depth)` cuts,
@@ -802,7 +807,8 @@ Guessed, because nobody seems to have measured it: how the arms balance in deep 
 the trunk goes over the standing foot, how high a leg is lifted before somebody rather pushes
 through (0.42 m), how fast somebody turns in deep snow, how a ball is turned and squeezed between
 the palms, how much the fingers add to the wrist's speed (1.15), how somebody starts who is hit, how far the palms ride up a rolled ball (0.30 to 1.20
-radians) and how quickly one goes back (0.46 s), how far somebody bends over it and how much slower
+radians, 0.60 to 2.00 on one at the shins) and how quickly one goes back (0.34 s), that somebody who
+rolls a ball first heaps up one of 17 cm radius, how far somebody bends over it and how much slower
 they turn then, how long setting down takes (1.35 s), how high a load is carried, and with a
 shovel: how the back turns to throw to the side and how it is taken out of the snow. For the igloo:
 that the next block lies ready, cut from the floor, and how low somebody ducks.

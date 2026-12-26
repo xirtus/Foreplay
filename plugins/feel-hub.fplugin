@@ -1,0 +1,37 @@
+{
+  "id": "feel-hub",
+  "name": "Feel Hub",
+  "category": "gameplay",
+  "summary": "Tune how a game feels while it runs: 30 sliders for combat, movement, stealth and mounts, 11 presets, A/B compare, and a copy of only what changed.",
+  "status": "experimental",
+  "crate": "foreplay-core",
+  "paths": [
+    "crates/foreplay-core/src/feel_hub.rs",
+    "crates/foreplay-editor/src/feel_hub_panel.rs"
+  ],
+  "entry": [
+    "FeelTuner",
+    "GameFeelProfile",
+    "ActiveFeelProfile",
+    "sync_feel_profiles"
+  ],
+  "used_by": [],
+  "controls": {
+    "F8": "open the Feel Hub in the editor",
+    "F9": "flip between setup A and B"
+  },
+  "depends": [
+    "editor"
+  ],
+  "tags": [
+    "tuning",
+    "combat",
+    "locomotion"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/FEEL_HUB.md"
+  ],
+  "repo": "",
+  "notes": "No game reads ActiveFeelProfile yet, so the sliders change data only until a game's combat or movement uses it. The panel itself is GPL-3.0-only (foreplay-editor)."
+}

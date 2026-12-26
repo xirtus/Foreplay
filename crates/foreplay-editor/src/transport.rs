@@ -110,6 +110,10 @@ pub fn render_top_bar(app: &mut ForeplayEditorApp, ui: &mut Ui) {
                 app.toggle_bottom_panel(crate::bottom_panel::BottomPanelTab::AiHarness);
                 ui.close();
             }
+            if ui.button("🎚 Toggle Feel Hub (F8)").clicked() {
+                app.feel_hub_state.open = !app.feel_hub_state.open;
+                ui.close();
+            }
         });
 
         // 4. Editor Menu (with Theme Switcher)

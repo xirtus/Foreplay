@@ -94,7 +94,7 @@ fn main() {
             stands = focus + Vec3::new(0.6, 0.35, 5.2);
         }
         let view = View { name: "fight".into(), eye: stands, target: focus, fov_deg: 33.0, time: 15.5, shadow_center: focus, shadow_radius: 10.0, exposure: 0.78 };
-        let frame = PlayFrame { view, draws: draws.clone(), hud: vec![], rects: vec![], textured: vec![], trample: vec![], env: Default::default(), ground_stamps: vec![], veins: None, wrinkles: vec![] };
+        let frame = PlayFrame { view, draws: draws.clone(), hud: vec![], rects: vec![], marks: vec![], numbers: Default::default(), textured: vec![], trample: vec![], env: Default::default(), ground_stamps: vec![], veins: None, wrinkles: vec![] };
         if n == 1 {
             let _ = r.render_play_image(&frame, &mut [], w, w * 9 / 16, 1.0);
         }

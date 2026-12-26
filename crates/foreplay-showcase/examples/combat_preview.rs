@@ -24,6 +24,7 @@ use foreplay_showcase::play::combat::enemies::EnemyKind;
 use foreplay_showcase::play::combat::weapons::WeaponKind;
 use foreplay_showcase::play::combat::{Combat, CombatEvents};
 use foreplay_showcase::play::hero::InHand;
+use foreplay_showcase::play::screen::Screen;
 use foreplay_showcase::play::world::IslandWorld;
 use foreplay_showcase::play::{OverlayPass, PlayInput};
 use foreplay_showcase::render::{Renderer, View, DEPTH, HDR};
@@ -488,9 +489,7 @@ fn main() {
         let bg = r.render(&view, w, h, 1.0);
         bg.save(out_dir.join("bunker_3p_bare.png")).expect("save");
         composite(&r, &comp, &view, &bg, &draws, Some(f2), t, &out_dir.join("bunker_3p_combat.png"));
-        for hd in c.hud(false) {
-            eprintln!("[hud] {}", hd.text);
-        }
+        print_display(&c, false);
     }
 
     // 3. first person on the range below the lookout: carbine, ADS, steel plates
@@ -537,8 +536,13 @@ fn main() {
         bg.save(out_dir.join("range_fps_bare.png")).expect("save");
         composite(&r, &comp, &view, &bg, &draws, Some(&mut fields), t, &out_dir.join("range_fps_combat.png"));
         eprintln!("[range] plate hits {}", c.range.total_hits);
-        for hd in c.hud(true) {
-            eprintln!("[hud] {}", hd.text);
-        }
+        print_display(&c, true);
     }
+}
+
+/// Every word on the player's display.
+fn print_display(c: &Combat, first_person: bool) {
+    let mut s = Screen::default();
+    c.show(&mut s, first_person, true);
+    s.words().for_each(|w| eprintln!("[hud] {w}"));
 }

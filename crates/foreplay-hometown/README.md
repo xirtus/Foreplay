@@ -27,7 +27,7 @@ Buildings made of what buildings are made of, so they can be lived in and taken 
 | Outside pieces | `Frame::face` | Hangs any number of bricks, slates and mouldings on the structure behind them; they jump off when it is hit, and drop off when what holds them falls, tumbles or lands. |
 | Shapes of their own | `Part::own`, `render::Painter::set_shapes` | Any part can be drawn as its own mesh (a sash, a moulding, a railing) instead of a box; when it breaks, broken shapes take over. |
 | Brick town house | `townhouse`, `render::brickwork` (feature `brickwork`) | Three floors and an attic, 5 to 14 m wide, with the outside laid piece by piece by Polymour from the Tessera example's recipe. |
-| Pictures | `render` (feature `render`) | Tessera instances, Matsynth solid materials, room lamps, sun, sky; `render::debris` adds Iguazu dust, crumbs, glass and sparks. |
+| Pictures | `render` (feature `render`) | Tessera instances, MapSynth solid materials, room lamps, sun, sky; `render::debris` adds Iguazu dust, crumbs, glass and sparks. |
 | Rubble | `render::shapes`, `Painter::litter` | Fallen bricks keep their shape with chipped corners, some snapped in half, mortar still on them; pieces carry dirt and soot; dust and up to 50,000 crumbs build up on the ground where they lie. |
 
 ```sh

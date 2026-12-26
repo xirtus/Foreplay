@@ -167,7 +167,7 @@ fn main() {
     r.live_ocean = false;
     for (name, draws, textured, focus, eye, fov) in frames {
         let view = View { name: name.clone(), eye, target: focus, fov_deg: fov, time: 15.5, shadow_center: focus, shadow_radius: 12.0, exposure: 0.78 };
-        let frame = PlayFrame { view, draws, hud: Vec::new(), rects: Vec::new(), textured, trample: Vec::new(), env: Default::default(), ground_stamps: Vec::new(), veins: None, wrinkles: Vec::new() };
+        let frame = PlayFrame { view, draws, hud: Vec::new(), rects: Vec::new(), marks: Vec::new(), numbers: Default::default(), textured, trample: Vec::new(), env: Default::default(), ground_stamps: Vec::new(), veins: None, wrinkles: Vec::new() };
         // two frames: the first streams the meshes, the second is the still
         let _ = r.render_play_image(&frame, &mut [], 960, 720, 1.0);
         let img = r.render_play_image(&frame, &mut [], 960, 720, 1.0);
