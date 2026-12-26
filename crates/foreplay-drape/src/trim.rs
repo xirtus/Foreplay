@@ -187,6 +187,19 @@ impl<'a> Lay<'a> {
         p + n * ((o - p).dot(n) + off)
     }
 
+    /// From `at` the way of `away` over the cloth, a stride at a time: places off `at`.
+    fn walk(&self, at: Vec3, away: Vec3, far: f32) -> Vec<Vec3> {
+        let (mut p, mut dir) = (at, away);
+        let mut way = vec![Vec3::ZERO];
+        for _ in 0..(far / STRIDE).ceil() as usize {
+            let q = self.drape(p + dir * STRIDE, 0.0);
+            dir = (q - p).normalize_or(dir);
+            p += dir * STRIDE;
+            way.push(p - at);
+        }
+        way
+    }
+
     /// Cloth cut to `outline` (on the pattern) and sewn on, `thick` over what is
     /// under it and `lift` over that in its middle.
     #[must_use]
@@ -368,11 +381,14 @@ impl<'a> Lay<'a> {
             // up is along the neck, not in to it
             let lean = (mid - *at).with_y(0.0).normalize_or(Vec3::ZERO);
             let up = (-*away * (1.0 - rise) + Vec3::Y * rise + lean * 0.10).normalize();
+            // Out over the cloth it goes the way the cloth goes: a bent back falls away from a straight line.
+            let far = (0..=rows).map(|j| shape(s, j as f32 / rows as f32)[1]).fold(0.0, f32::max);
+            let way = self.walk(*at, *away, far);
             for j in 0..=rows {
                 let t = j as f32 / rows as f32;
                 let [h, d, off, on] = shape(s, t);
                 let base = *at + *along * on;
-                let q = if d > 0.0 { self.drape(base + *away * d, off.max(0.001)) } else { base + *n * off };
+                let q = if d > 0.0 { self.drape(base + along_way(&way, d), off.max(0.001)) } else { base + *n * off };
                 // hanging over from the fold, down to where it rests
                 let k = (h / 0.02).clamp(0.0, 1.0);
                 let free = base + *away * d.max(0.0) + *n * off + up * h;
@@ -455,6 +471,16 @@ impl<'a> Lay<'a> {
     pub fn zip(&self, top: f32, low: f32) -> Option<Piece> {
         self.patch(&[Vec2::new(-0.011, low), Vec2::new(0.011, low), Vec2::new(0.011, top), Vec2::new(-0.011, top)], false, 0.0018, 0.0, 0.004, Stuff::Zip)
     }
+}
+
+/// Long enough to step over folds, short enough to follow a back.
+const STRIDE: f32 = 0.035;
+
+/// How far one is after `d` metres of a [`Lay::walk`].
+fn along_way(way: &[Vec3], d: f32) -> Vec3 {
+    let x = d / STRIDE;
+    let i = (x as usize).min(way.len().saturating_sub(2));
+    way[i].lerp(way[(i + 1).min(way.len() - 1)], (x - i as f32).min(1.0))
 }
 
 /// A strap `wide` across that runs from `a` to `b` over the skin the shortest way round,

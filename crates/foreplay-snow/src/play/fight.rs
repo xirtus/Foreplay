@@ -4,11 +4,15 @@
 use super::arms::Thrown;
 use super::balls::{Balls, lob};
 use super::body::Body;
+use super::folk::Actor;
 use super::{Event, c3};
 use crate::util::{Rng, clamp, lerp, smooth};
 use crate::volume::Mesh;
 use crate::{Snow, v3};
 use bevy_math::{Quat, Vec2, Vec3};
+use foreplay_motion::duo::Build;
+use foreplay_motion::snowball::Order;
+use foreplay_motion::wade::Wish;
 
 const UP: Vec3 = Vec3::Y;
 
@@ -144,6 +148,11 @@ pub struct Fighter {
     stag: f32,
     lean: f32,
     crouch: f32,
+    /// somebody finished plays this rival: how they are built, and their body while they are here
+    pub build: Option<Build>,
+    pub actor: Option<Actor>,
+    /// how far beside the target this throw goes
+    miss: Vec3,
 }
 impl Fighter {
     fn new(name: &'static str, coat: Vec3, knit: Vec3, covers: &'static [(f32, f32)]) -> Self {
@@ -169,7 +178,14 @@ impl Fighter {
             stag: 0.0,
             lean: 0.0,
             crouch: 0.0,
+            build: None,
+            actor: None,
+            miss: Vec3::ZERO,
         }
+    }
+    /// What they are doing, in words.
+    pub fn doing(&self) -> String {
+        format!("{:?}", self.st)
     }
     fn go(&mut self, st: St) {
         (self.st, self.t, self.did) = (st, 0.0, false);
@@ -180,6 +196,12 @@ impl Fighter {
         let mut quiet = Vec::new();
         self.body
             .stand_at(s, Vec2::new(c.0, c.1), rng.f() * 6.0, &mut quiet);
+        if let Some(build) = &self.build {
+            // facing the middle of the clearing
+            let a = Actor::new(build.clone(), self.body.pos, (-c.0).atan2(-c.1), s, i as u32 + 3);
+            a.show_in(&mut self.body, 1.0);
+            self.actor = Some(a);
+        }
         (self.warm, self.alive) = (100.0, true);
         (self.push, self.stag) = (Vec3::ZERO, 0.0);
         self.go(St::Scoop);
@@ -206,6 +228,9 @@ impl Fighter {
             );
         }
         (self.armed, self.kg) = (false, 0.0);
+        if let Some(a) = &mut self.actor {
+            a.me.drop_ball();
+        }
     }
     fn target(&mut self, me: usize, marks: &[Mark], rng: &mut Rng) -> Option<usize> {
         let at = self.body.pos;
@@ -431,6 +456,143 @@ impl Fighter {
         let to = self.body.pos + (vel + Vec2::new(self.push.x, self.push.z)) * dt;
         (to, yaw)
     }
+    /// [`Self::think`] and [`Self::settle`] for a rival with a body of their own: they are told
+    /// what to do, and take the time that it takes.
+    #[allow(clippy::too_many_arguments)]
+    fn play(
+        &mut self,
+        s: &mut Snow,
+        balls: &mut Balls,
+        ball: &Mesh,
+        me: usize,
+        marks: &[Mark],
+        lv: &Skill,
+        rng: &mut Rng,
+        eye: Vec3,
+        dt: f32,
+        push: &dyn Fn(&Snow, Vec2, f32) -> Vec2,
+        out: &mut Vec<Event>,
+    ) {
+        let Some(mut a) = self.actor.take() else {
+            return;
+        };
+        self.t += dt;
+        let t = self.t;
+        let throws = self.st == St::Throw;
+        if !throws && (self.tg.is_none_or(|j| !marks[j].alive) || rng.f() < dt * 0.15) {
+            self.tg = self.target(me, marks, rng);
+        }
+        let at = self.body.pos;
+        let to = self.tg.map_or(Mark { pos: Vec2::ZERO, vel: Vec2::ZERO, chest: Vec3::Y, alive: true }, |j| marks[j]);
+        self.aim = self.tg.map(|j| marks[j].pos);
+        let first = !std::mem::replace(&mut self.did, true);
+        let mut wish = Wish {
+            face: Some((to.pos.x - at.x).atan2(to.pos.y - at.y)),
+            look: Some(to.chest),
+            effort: 8.0,
+            ..Wish::default()
+        };
+        let mut vel = Vec2::ZERO;
+        // where the ball should go: ahead of who runs, and a little off
+        let aim = to.chest
+            + Vec3::new(to.vel.x, 0.0, to.vel.y) * (at.distance(to.pos) / 10.0 * lv.lead)
+            + self.miss;
+        match self.st {
+            St::Move => {
+                let c = self.covers[self.ci];
+                let d = Vec2::new(c.0, c.1) - at;
+                if d.length() < 0.3 {
+                    self.go(if self.armed { St::Hide } else { St::Scoop });
+                } else {
+                    vel = d.normalize() * (2.2 * d.length()).min(2.6);
+                    (wish.face, wish.look) = (None, None);
+                    if t > 16.0 {
+                        self.ci = (self.ci + 1) % self.covers.len();
+                        self.go(St::Move);
+                    }
+                }
+            }
+            St::Scoop => {
+                if first && !self.armed {
+                    a.me.order(Order::Scoop);
+                }
+                if a.me.armed() && a.me.free() && self.kg > 0.0 {
+                    self.armed = true;
+                    self.wait = 0.9 + rng.f() * 2.2 * lv.aim;
+                    self.go(St::Hide);
+                } else if t > 8.0 {
+                    self.go(St::Scoop);
+                }
+            }
+            St::Hide => {
+                if first {
+                    a.me.order(Order::Hide);
+                }
+                if t > self.wait {
+                    a.me.order(Order::Rise);
+                    let moves = rng.f() < 0.25;
+                    if moves {
+                        self.ci = (self.ci + 1 + (rng.f() * 2.0) as usize) % self.covers.len();
+                    }
+                    self.go(if moves { St::Move } else { St::Aim });
+                }
+            }
+            St::Aim => {
+                if a.me.free() && t > lv.aim {
+                    let mut g = || (rng.f() + rng.f() + rng.f() - 1.5) * 1.2;
+                    let far = at.distance(to.pos) * lv.err * (1.0 + 0.5 * to.vel.length() / 3.0);
+                    self.miss = Vec3::new(g(), 0.7 * g(), g()) * far;
+                    a.me.order(Order::Throw(aim));
+                    self.go(St::Throw);
+                } else if !self.armed {
+                    self.go(St::Scoop);
+                }
+            }
+            St::Throw => {
+                a.me.aim(aim);
+                if !self.armed && a.me.free() || t > 6.0 {
+                    let moves = rng.f() < 0.3;
+                    if moves {
+                        self.ci = (self.ci + 1 + (rng.f() * 2.0) as usize) % self.covers.len();
+                    }
+                    self.go(if moves { St::Move } else { St::Scoop });
+                }
+            }
+            St::Down => {
+                // out for a while: down behind their arms, then up and to another place
+                if first {
+                    a.me.order(Order::Hide);
+                }
+                if t > 4.6 {
+                    a.me.order(Order::Rise);
+                    (self.warm, self.alive) = (100.0, true);
+                    self.ci = (self.ci + 1) % self.covers.len();
+                    self.go(St::Move);
+                }
+            }
+        }
+        // walls are in the way
+        let off = push(s, at + vel * dt, 0.26) / dt.max(1e-4);
+        vel += off.clamp_length_max(1.2);
+        wish.velocity = Vec3::new(vel.x, 0.0, vel.y);
+        let mut quiet = Vec::new();
+        a.step(s, &wish, dt, &mut quiet);
+        if let Some(p) = a.now.scooped {
+            self.kg = a.take_up(s, p);
+        }
+        if let Some((from, v, r)) = a.now.thrown {
+            balls.throw_by(
+                s,
+                Thrown { p: from, q: Quat::IDENTITY, speed: v.length(), r, kg: self.kg, pack: 0.55, mesh: ball.clone() },
+                v,
+                me as u8,
+            );
+            out.push(Event::Throw(0.4 / (1.0 + eye.distance(from) * 0.2)));
+            (self.armed, self.kg) = (false, 0.0);
+        }
+        a.show_in(&mut self.body, dt);
+        self.actor = Some(a);
+    }
     fn settle(&mut self, s: &mut Snow, to: Vec2, yaw: f32, dt: f32) {
         let b = &mut self.body;
         (b.crouch, b.lean) = (self.crouch.min(1.0), self.lean);
@@ -517,7 +679,9 @@ impl Fight {
             f.drop_ball(s);
             f.score = 0;
             f.spawn(s, i, &mut self.rng);
-            f.body.pose(1.0 / 60.0);
+            if f.actor.is_none() {
+                f.body.pose(1.0 / 60.0);
+            }
         }
         (self.on, self.warm, self.score, self.down) = (true, 100.0, 0, 0.0);
         (self.over, self.feed) = (None, vec![]);
@@ -564,6 +728,11 @@ impl Fight {
         let lv = self.level.skill();
         for i in 0..self.rivals.len() {
             let f = &mut self.rivals[i];
+            if f.actor.is_some() {
+                f.play(s, balls, &self.ball, i + 1, &marks, &lv, &mut self.rng, eye, dt, push, out);
+                marks[i + 1] = Mark::of(&f.body, f.alive);
+                continue;
+            }
             let (to, yaw) = f.think(
                 s,
                 balls,
@@ -628,7 +797,11 @@ impl Fight {
             f.warm -= dmg;
             f.push += v * (0.055 * pw);
             f.stag = 0.35;
-            if f.st == St::Aim && self.rng.f() < 0.6 {
+            if let Some(a) = &mut f.actor {
+                let at = targets(&f.body)[usize::from(part).min(4)].0;
+                a.me.struck(v, at);
+            }
+            if f.actor.is_none() && f.st == St::Aim && self.rng.f() < 0.6 {
                 f.drop_ball(s);
                 f.go(St::Scoop);
             }
