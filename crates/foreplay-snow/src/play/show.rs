@@ -414,16 +414,24 @@ fn puts_on(c: &mut Ctx) {
 /// To where the next ball starts: `quick` is the place for somebody without a body, who is there in no
 /// time; the others wade to untouched snow on their own side of the pile.
 fn go_round(c: &mut Ctx, quick: Vec2, wades: Vec2) {
+    if c.first {
+        c.mark[3].x = 0.0;
+    }
     let b = Vec2::new(c.mark[1].x, c.mark[1].z);
     if c.p.cast.you.is_some() {
         let to = b + wades;
-        if c.p.body.pos.distance(to) > 0.4 {
+        let feet = c.p.cast.you.as_ref().map_or(0.0, |y| y.me.legs.place().1);
+        let at = c.p.body.pos;
+        let faces = |q: Vec2| Vec2::new(feet.sin(), feet.cos()).dot((q - at).normalize_or_zero());
+        if at.distance(to) > 0.45 && c.mark[3].x == 0.0 {
             walk_to(c, to.x, to.y, 0.9);
+            // nobody walks in a circle to turn round: they turn first
+            c.i.walk *= smooth(0.3, 0.9, faces(to));
         } else {
-            // round to the pile first, so that the ball starts towards it
+            // round to the pile then, so that the ball starts towards it
+            c.mark[3].x = 1.0;
             face(c, b.x, b.y);
-            let feet = c.p.cast.you.as_ref().map_or(0.0, |y| y.me.legs.place().1);
-            c.done = Vec2::new(feet.sin(), feet.cos()).dot((b - c.p.body.pos).normalize_or_zero()) > 0.995;
+            c.done = faces(b) > 0.995;
         }
     } else {
         let to = b + quick;

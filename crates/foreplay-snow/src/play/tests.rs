@@ -852,7 +852,7 @@ fn the_walker_builds_a_snowman_by_hand() {
     let dt = 1.0 / 60.0;
     let (mut was, mut fast, mut off, mut pain): (Option<Vec3>, f32, f32, f32) = (None, 0.0, 0.0, 0.0);
     let (mut set, mut r) = (vec![], 0.0);
-    for _ in 0..60 * 90 {
+    for n in 0..60 * 90 {
         let i = s.step(&mut p, dt);
         if s.act != 4 {
             break;
@@ -872,7 +872,9 @@ fn the_walker_builds_a_snowman_by_hand() {
             (false, Some(w)) => {
                 fast = fast.max(w.distance(p.roller.p) / dt);
                 set.push((p.roller.p, r));
+                println!("set at {:.1} s", n as f32 * dt);
             }
+            (true, None) => println!("starts at {:.1} s", n as f32 * dt),
             _ => {}
         }
         was = p.roller.on.then_some(p.roller.p);
