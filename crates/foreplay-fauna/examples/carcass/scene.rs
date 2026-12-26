@@ -6,7 +6,7 @@ use crate::{save, smooth};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
 use crate::beast::{self, Beast};
 use crate::moving::{Film, Rip};
-use crate::{bugs, first, hunt, trench};
+use crate::{bugs, first, haunch, hunt, trench};
 use crate::trace::Rng;
 
 use foreplay_fauna::unlace::{Bite, Carcass, Layer, Opening, Place, Stuff};
@@ -798,6 +798,9 @@ pub fn draw(out: &str, what: &str, size: (usize, usize), rays: usize) {
     }
     if view == "first" || view == "hauls" {
         return first::draw(out, size, rays, view == "hauls");
+    }
+    if view == "haunch" {
+        return haunch::draw(out, size, rays);
     }
     if view == "hunt" {
         return hunt::draw(out, size, rays);
