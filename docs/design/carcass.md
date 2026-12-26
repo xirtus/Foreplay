@@ -56,6 +56,10 @@ opened at the trunk, but not yet shown as bare skeletons.
 
 `cargo run --release -p foreplay-fauna --example carcass -- OUT.png VIEW WIDTH RAYS HEIGHT`
 with the views `bones-zebra`, `meal-zebra`, `puma-deer`, `last-zebra`, `trench-horse`.
+View `clip-zebra` is a film: `OUT` is then a folder, `SHOTS=from,to,step` says which
+of its 120 pictures (24 a second) to draw, and those already there are kept. Hairs are
+grown once and go with the skin (`examples/carcass/moving.rs`).
+
 `CATS=lioness,lioness` puts eaters at it, `LOOK=out,up,along,height` moves the camera,
 `CELL`, `HAIRS` and `DRAFT=1` trade detail for time.
 
