@@ -4,6 +4,12 @@
 #   scripts/fresh.sh          how far this copy is behind, and whether somebody
 #                             changed a file you are working on
 #   scripts/fresh.sh --take   bring the newest code in, if nothing collides
+#   scripts/fresh.sh --new codex/water-foam
+#                             a clean folder of your own on the newest code
+#   scripts/fresh.sh --who [path ...]
+#                             open pull requests that touch these paths, or
+#                             the files you changed (needs the gh command)
+#   scripts/fresh.sh --done   remove the folder --new made, once it is pushed
 #
 # Run it before you start, every few hours, and before you push. It never
 # throws work away: when something would collide it changes nothing and names
@@ -15,11 +21,44 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 3
 
 take=
-case "${1:-}" in
+ask="${1:-}"
+[ $# -gt 0 ] && shift
+case "$ask" in
     --take) take=1 ;;
-    "") ;;
-    *) sed -n '2,15p' "$0"; exit 64 ;;
+    "" | --who | --done) ;;
+    --new)
+        if ! [[ "${1:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+            echo "Name it like this: scripts/fresh.sh --new <your name>/<what you do>" >&2
+            exit 64
+        fi ;;
+    *) sed -n '2,/^set /p' "$0" | sed '$d'; exit 64 ;;
 esac
+
+# Remove a folder made by --new. Nothing that is only here may be lost, so
+# every change has to be committed and every commit has to be on GitHub.
+if [ "$ask" = --done ]; then
+    here="$PWD"
+    main="$(git worktree list --porcelain | awk 'NR == 1 { sub("worktree ", ""); print }')"
+    if [ "$here" = "$main" ]; then
+        echo "This is the main folder, not one made by --new. It stays." >&2
+        exit 2
+    fi
+    if [ -n "$(git status --porcelain)" ]; then
+        echo "Not removed: this folder has work that isn't committed." >&2
+        git status --short | head -20 >&2
+        exit 2
+    fi
+    if ! git fetch -q origin; then
+        echo "Not removed: GitHub could not be reached, so nobody knows if your work is there." >&2
+        exit 3
+    fi
+    if [ -z "$(git branch -r --contains HEAD)" ]; then
+        echo "Not removed: your last commits aren't on GitHub yet. Push them first." >&2
+        exit 2
+    fi
+    cd "$main" && git worktree remove "$here" && echo "Removed $here. Its work is on GitHub."
+    exit
+fi
 
 # The branch everybody works from. Asked for each time, as it can change.
 trunk="$(git ls-remote --symref origin HEAD 2>/dev/null | awk '$1 == "ref:" { sub("refs/heads/", "", $2); print $2 }')"
@@ -32,6 +71,66 @@ new="origin/$trunk"
 if [ "$(git rev-parse --is-shallow-repository)" = true ] && ! git merge-base HEAD "$new" >/dev/null; then
     git fetch -q --unshallow origin "+refs/heads/$trunk:refs/remotes/origin/$trunk" || exit 3
 fi
+
+# A folder of your own beside the main one. What the main folder has open, or
+# how old it is, doesn't matter: this one starts from GitHub's newest code.
+if [ "$ask" = --new ]; then
+    main="$(git worktree list --porcelain | awk 'NR == 1 { sub("worktree ", ""); print }')"
+    home="$main-work"
+    dir="$home/${1//\//-}"
+    if ! git worktree add -q --no-track -b "$1" "$dir" "$new"; then
+        exit 2
+    fi
+    # Each folder builds into its own target/. One shared build folder looks
+    # quicker, but Cargo judges by file times: it then hands you the program
+    # another folder built from other code, and says nothing. sccache goes by
+    # what is in the files, so that one is safe to share.
+    if [ ! -e "$home/.cargo/config.toml" ] && command -v sccache >/dev/null; then
+        mkdir -p "$home/.cargo"
+        printf '[build]\nrustc-wrapper = "sccache"\nincremental = false\n' >"$home/.cargo/config.toml"
+    fi
+    echo "Your folder: $dir"
+    echo "It is on branch $1, on the newest $trunk. Work only there: cd \"$dir\""
+    [ -n "${CARGO_TARGET_DIR:-}" ] && echo "Run this first, or you may test another folder's program: unset CARGO_TARGET_DIR"
+    command -v sccache >/dev/null || echo "First builds are quicker with sccache installed: new folders then share what is already built."
+    echo "When it is pushed and you are finished: scripts/fresh.sh --done"
+    exit 0
+fi
+
+# Who else has these files open right now?
+if [ "$ask" = --who ]; then
+    if [ $# -gt 0 ]; then
+        mine="$(printf '%s\n' "$@" | sed 's|/*$||')"
+    else
+        mine="$({ git diff --name-only "$(git merge-base HEAD "$new")"; git ls-files --others --exclude-standard; } | sort -u)"
+    fi
+    if [ -z "$mine" ]; then
+        echo "You haven't changed anything yet. Name what you plan to touch: scripts/fresh.sh --who crates/foreplay-render"
+        exit 0
+    fi
+    repo="$(git remote get-url origin | sed -E 's|\.git$||; s|.*[:/]([^/]+/[^/]+)$|\1|')"
+    me="$(git branch --show-current)"
+    if ! open="$(gh api "repos/$repo/pulls?state=open&per_page=100" --jq '.[] | "\(.number)\t\(.head.ref)\t\(.title)"')"; then
+        echo "Could not ask GitHub for the open pull requests (is gh signed in?)." >&2
+        exit 3
+    fi
+    found=
+    while IFS=$'\t' read -r number branch title; do
+        [ -z "$number" ] || [ "$branch" = "$me" ] && continue
+        files="$(gh api "repos/$repo/pulls/$number/files?per_page=100" --jq '.[].filename' </dev/null)" || continue
+        same="$(printf '%s\n' "$files" | mine="$mine" awk '
+            BEGIN { n = split(ENVIRON["mine"], m, "\n") }
+            { for (i = 1; i <= n; i++) if ($0 == m[i] || index($0, m[i] "/") == 1) { print; next } }')"
+        [ -z "$same" ] && continue
+        found=1
+        echo "#$number $title ($branch)"
+        echo "$same" | head -5 | sed 's/^/  /'
+        [ "$(echo "$same" | wc -l)" -gt 5 ] && echo "  and $(($(echo "$same" | wc -l) - 5)) more"
+    done <<<"$open"
+    [ -z "$found" ] && echo "No open pull request touches them."
+    exit 0
+fi
+
 here="$(git branch --show-current)"
 here="${here:-no branch}"
 behind="$(git rev-list --count "HEAD..$new")"
@@ -60,7 +159,11 @@ if [ -n "$both" ]; then
 fi
 
 if [ -z "$take" ]; then
-    echo "Bring it in: scripts/fresh.sh --take"
+    if [ "$behind" -gt 300 ]; then
+        echo "That is too old to build on. Leave this folder as it is and start a clean one: scripts/fresh.sh --new <your name>/<what you do>"
+    else
+        echo "Bring it in: scripts/fresh.sh --take"
+    fi
     [ -n "$both" ] && exit 2
     exit 1
 fi
