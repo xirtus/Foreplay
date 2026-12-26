@@ -301,7 +301,7 @@ impl Skin {
     /// The face up to the mane, and the mane as far as the neck.
     pub(crate) fn lion_head(&self, p: &Place, m: Vec3, f: &Face, male: bool) -> Spot {
         let true_mm = vec3(m.x.abs(), m.y, m.z);
-        let m = if male { m } else { crate::mask::as_lion(crate::mask::LIONESS, m) };
+        let m = crate::mask::as_lion(if male { crate::mask::LION } else { crate::mask::LIONESS }, m);
         let m = vec3(m.x.max(0.0), m.y, m.z);
         let (leather, open) = if male { (vec3(0.078, 0.050, 0.041), 1.0) } else { (vec3(0.215, 0.100, 0.074), 0.45) };
         let nose = match self.lion_nose(p, m, leather, open) {
@@ -328,7 +328,7 @@ impl Skin {
         // A pale rim over the nose.
         blend(&mut c, pale * 0.92, smooth(84.0, 66.0, m.z + own) * smooth(-34.0, -14.0, m.y) * 0.65);
         // Pale over the inner corner of each eye, with a rusty spot in it.
-        let brow = near(m, &[[47.0, -122.0, 156.0], [44.0, -128.0, 174.0]]);
+        let brow = near(vec3(m.x, -125.0 + 0.3 * (m.y + 125.0), m.z), &[[47.0, -125.0, 156.0], [44.0, -125.0, 174.0]]);
         blend(&mut c, pale, smooth(26.0, 9.0, brow + own) * 0.60);
         blend(&mut c, if male { vec3(0.360, 0.165, 0.040) } else { vec3(0.250, 0.130, 0.045) }, smooth(11.5, 4.5, brow + 0.9 * own + 0.25 * (172.0 - m.z).clamp(0.0, 20.0)) * 0.94);
         // The dark line up the middle of the forehead.
