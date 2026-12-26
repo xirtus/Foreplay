@@ -9,7 +9,8 @@
     "crates/foreplay-fauna/src/unlace"
   ],
   "entry": [
-    "Plan::unlaced", "Plan::guts",
+    "Plan::unlaced",
+    "Plan::guts",
     "Plan::bare_bones",
     "unlace::Opening",
     "unlace::Bite",
