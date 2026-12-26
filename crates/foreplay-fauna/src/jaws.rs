@@ -340,7 +340,7 @@ impl Plan {
                         let out = if upper { way * up - Vec3::Z * inn } else { Vec3::Z * inn - way * up };
                         let share = back(at, from.weights[1]);
                         // Black along the lips, then pink.
-                        let edge = if upper { 3.0 } else { 4.4 } + 2.2 * (1.0 - open);
+                        let edge = if upper { 4.2 } else { 5.4 } + 2.2 * (1.0 - open);
                         let pink = smooth(edge - 0.8, edge + 0.8, j as f32);
                         let wet = (PINK * (1.0 - 0.35 * smooth(0.0, 0.25, s))).lerp(vec3(0.020, 0.005, 0.005), smooth(0.10, 0.70, s).sqrt());
                         body.vertices.push(Vertex {
@@ -512,6 +512,17 @@ impl Plan {
         }
         let axes = [1.0, -1.0].map(|side| self.eye_axes(side));
         let jaw = self.jaw().unwrap_or(0);
+        // Drawn up, the skin between pad and eye lies in folds across the pull.
+        let folds = body.vertices[..body.under.len()].iter().map(|v| {
+            let m = map.lion(v.pos);
+            let d = (m - FOLDS) / FOLDS_WIDE;
+            let on = (-(d.y * d.y + d.z * d.z)).exp() * smooth(4.0, 15.0, m.x);
+            let bent = m.dot(FOLDS_WAY) + 0.010 * (m.x - 20.0).powi(2);
+            // Round backs, narrow valleys.
+            let wave = 1.0 - 2.0 * (1.0 - (std::f32::consts::PI * bent / FOLDS_APART).sin().abs()).powi(2);
+            map.lion_mm() * FOLDS_HIGH * on * wave
+        });
+        body.folds = Some((jaw, folds.collect()));
         for (v, soft) in body.vertices.iter_mut().zip(soft) {
             let on: f32 = v.bones.iter().zip(v.weights).filter(|(b, _)| [bone::HEAD, jaw].contains(&usize::from(**b))).map(|(_, w)| w).sum();
             if !soft || on <= 0.0 {
@@ -567,6 +578,19 @@ impl Plan {
         }
     }
 }
+
+/// How far a face has opened with its jaws at this angle, 0 to 1.
+pub(crate) fn wide(gape: f32) -> f32 {
+    smooth(0.0, crate::gait::WIDE, gape)
+}
+
+/// The folds beside the bridge of the nose: their middle and how far they reach, the way
+/// from one to the next, how far that is and how high they stand. By eye, as above.
+const FOLDS: Vec3 = vec3(28.0, -56.0, 72.0);
+const FOLDS_WIDE: Vec3 = vec3(1.0, 34.0, 26.0);
+const FOLDS_WAY: Vec3 = vec3(0.35, -0.70, 0.62);
+const FOLDS_APART: f32 = 19.0;
+const FOLDS_HIGH: f32 = 5.0;
 
 /// Bones of a face besides the jaw.
 const LOOKS: usize = 8;
