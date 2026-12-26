@@ -731,6 +731,10 @@ fn main() {
                 at.extend([at[10] + now.skis[0].turn * Vec3::Z * 0.2, at[11] + now.skis[1].turn * Vec3::Z * 0.2]);
                 writeln!(f, "{}", at.iter().map(|p| format!("{:.4},{:.4},{:.4}", p.x, p.y, p.z)).collect::<Vec<_>>().join(",")).unwrap();
             }
+            // `POKES=1`: how far each ski is clear of the rock and snow as they are drawn, from tail to tip.
+            if std::env::var("POKES").is_ok() && run.rider.skier.air > 0.1 && i % 3 == 0 {
+                pokes(&run, now);
+            }
             if i % 10 == 0 {
                 println!("{now:.2} {}", run.note());
                 if std::env::var("LOOK").is_ok() {
@@ -916,6 +920,23 @@ fn plan(run: &mut Run, scout: &mut Run, t: f32, frames: usize, gap: f32, [from, 
     (0..frames).map(|k| Camera { eye, target: aim[MORE + k], fov: fov[MORE + k].x, lens: 0.004 }).collect()
 }
 
+/// How far both skis are over what is drawn under them, in metres, from tail to tip; below 0 they are in it.
+fn pokes(run: &Run, now: f32) {
+    let mut s = Set { scene: Scene::default() };
+    snow(&mut s, run, run.rider.skier.at);
+    if let Place::Slope(slope) = &run.slope {
+        crag(&mut s, slope);
+    }
+    s.scene.ready();
+    for (side, ski) in ["left", "right"].iter().zip(&run.rider.now.skis) {
+        let clear: Vec<f32> = (-4..=4).map(|k| {
+            let p = ski.at + ski.turn * Vec3::Z * (k as f32 / 8.0 * run.rider.skier.skis.length);
+            3.0 - s.scene.far(p + Vec3::Y * 3.0, Vec3::NEG_Y)
+        }).map(|above| -above).collect();
+        println!("{now:.2} {side:5} tips {:4.0} degrees down {clear:5.2?}", -(ski.turn * Vec3::Z).y.asin().to_degrees());
+    }
+}
+
 /// How far granite stands out at a place, in metres: joints cut it into blocks, some of them have come out, and what
 /// is left has broken rough.
 fn broken(p: Vec3) -> f32 {
@@ -933,7 +954,7 @@ fn broken(p: Vec3) -> f32 {
 
 /// The snow as it lies now, fine where the picture is.
 fn snow(s: &mut Set, run: &Run, near: Vec3) {
-    let n = if run.stage.is_some() { 1500usize } else { 1300 };
+    let n = if run.stage.is_some() { 1500usize } else { num("GRID", 1300.0) as usize };
     let far = if run.pilot.is_some() { 420.0 } else { 70.0 };
     // Where a point of a row lies from the middle, and how far it is to the next one.
     let along = |k: usize, half: Option<f32>| {
@@ -995,7 +1016,7 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
                 let up = |i: usize| all[i][0];
                 let (a, b, c, d) = (i - usize::from(i % n > 0), i + usize::from(i % n < n - 1), if i < n { i } else { i - n }, if i + n < n * n { i + n } else { i });
                 let run = |i: usize, j: usize| ((across[j % n].0 - across[i % n].0) + (down[j / n].0 - down[i / n].0)).max(1e-3);
-                p + v((up(a) - up(b)) / run(a, b), 1.0, (up(c) - up(d)) / run(c, d)).normalize() * (bare * broken(p))
+                p + v((up(a) - up(b)) / run(a, b), 1.0, (up(c) - up(d)) / run(c, d)).normalize() * (bare * (broken(p) - 0.32))
             } else {
                 p
             };

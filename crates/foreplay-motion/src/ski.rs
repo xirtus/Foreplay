@@ -45,6 +45,8 @@ pub struct Ride {
     pub ground: Vec3,
     /// The way the skis point.
     pub yaw: f32,
+    /// How long the skis are.
+    pub skis: f32,
     /// How far they are tilted, to the left above 0.
     pub edge: f32,
     /// What the snow pushes with, as a share of their weight.
@@ -156,6 +158,8 @@ pub struct Downhill {
     lifts: [f32; 2],
     /// How much higher or lower than the middle each ski is.
     own: [f32; 2],
+    /// How far each tail is drawn up behind them, off an edge they fly from.
+    tails: [f32; 2],
     /// Which turn it was, and the pole that goes with it: whose, since when, where.
     side: f32,
     plant: [Option<(f32, Vec3)>; 2],
@@ -210,6 +214,30 @@ fn toss(since: f32) -> (Vec3, f32) {
     (at, smooth((k / 0.7).min(1.0)) * smooth(((7.5 - k) / 1.5).min(1.0)))
 }
 
+/// How far a ski in the air has to dip its tip for the tail to be clear of what lies behind, and no further than the
+/// tip has room for, nor than a heel comes up in a boot.
+fn clears(at: Vec3, turn: Quat, long: f32, snow: &impl Fn(f32, f32) -> f32) -> f32 {
+    const MOST: f32 = 0.80;
+    let inside = |dip: f32, spots: &[f32]| {
+        let along = turn * Quat::from_rotation_x(dip) * Vec3::Z * long;
+        spots.iter().map(|s| at + along * *s).map(|p| snow(p.x, p.z) + 0.03 - p.y).fold(0.0, f32::max)
+    };
+    let (tail, tip) = ([-0.50, -0.36, -0.22], [0.30, 0.50]);
+    // Snow lets a tip in a little.
+    let (mut best, room) = ((0.0, inside(0.0, &tail)), inside(0.0, &tip).max(0.18));
+    for i in 1..=16 {
+        let dip = MOST * i as f32 / 16.0;
+        if best.1 <= 0.0 || inside(dip, &tip) > room {
+            break;
+        }
+        let deep = inside(dip, &tail);
+        if deep < best.1 - 1e-3 {
+            best = (dip, deep);
+        }
+    }
+    best.0
+}
+
 impl Downhill {
     #[must_use]
     pub fn new(build: Build, yaw: f32) -> Self {
@@ -228,6 +256,7 @@ impl Downhill {
             down: [Quat::from_rotation_y(yaw) * Vec3::new(0.0, -0.8, -0.6); 2],
             lifts: [0.0; 2],
             own: [0.0; 2],
+            tails: [0.0; 2],
             side: 0.0,
             plant: [None; 2],
             weight: [0.0; 2],
@@ -325,6 +354,10 @@ impl Downhill {
             let (off, dips, swings) = if first { (ahead * 0.20 + n * 0.12, -0.10, 0.10) } else { (n * 0.10 - ahead * 0.32, 0.85, -0.16) };
             let at = at + off * (self.split * size);
             let turn = Quat::from_axis_angle(n, swings * s * self.split) * turn * Quat::from_rotation_x(dips * self.split);
+            // Off an edge the tails are still over it: they draw the heels up, so that the skis go by it.
+            let up = if ride.flies && self.does.is_none() { clears(at, turn, ride.skis, &snow) } else { 0.0 };
+            self.tails[k] += ((up - self.tails[k]) * near(if up > self.tails[k] { 60.0 } else { 7.0 })).clamp(-3.0 * dt, 9.0 * dt);
+            let turn = turn * Quat::from_rotation_x(self.tails[k]);
             *ski = Ski { at, turn: turn.normalize() };
         }
         let soles = [0, 1].map(|k: usize| {

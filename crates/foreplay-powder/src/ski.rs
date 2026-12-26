@@ -289,6 +289,22 @@ impl Skier {
             .unwrap_or(9.0)
     }
 
+    /// Tails that still touch the edge they left push them off it, however far the heels are up: how hard, m/s2.
+    fn scrapes(&self, land: &impl Land) -> f32 {
+        let feet = self.feet();
+        let (sin, cos) = self.yaw.sin_cos();
+        let ahead = Vec3::new(sin, 0.0, cos);
+        let falls = (ahead.dot(self.ground) / self.ground.y.max(0.2)).atan();
+        // As steep as the skis can stand behind them.
+        let dip = (falls + 0.80).min(1.35);
+        let deep = [0.25, 0.50].iter().map(|s| {
+            let p = feet + (Vec3::Y * dip.sin() - ahead * dip.cos()) * (*s * self.skis.length);
+            land.column(p.x, p.z).top() + 0.05 - p.y
+        }).fold(0.0, f32::max);
+        // A leg pushes with no more than their weight here.
+        (40.0 * deep).min(GRAVITY)
+    }
+
     fn tick(&mut self, dt: f32, wish: &Wish, land: &impl Land, cover: &mut Cover) {
         let (mass, size) = (self.build.mass, self.build.size);
         let weight = mass * GRAVITY;
@@ -676,6 +692,9 @@ impl Skier {
 
         let total = n * push + left * holding + left.cross(n) * shove - drag + Vec3::NEG_Y * weight;
         self.velocity += total / mass * dt;
+        if floats && self.air < 1.0 {
+            self.velocity += Vec3::new(sin, 0.0, cos) * (self.scrapes(land) * dt);
+        }
         self.at += self.velocity * dt;
 
         // The rim of a hole they stand in they tread down before them, half a metre a second (a guess).

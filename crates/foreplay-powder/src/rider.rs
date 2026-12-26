@@ -159,6 +159,7 @@ impl Rider {
             velocity: s.velocity,
             ground: s.ground,
             yaw: s.yaw,
+            skis: s.skis.length,
             edge: s.edge,
             load: s.load,
             sunk: s.sunk,
@@ -572,6 +573,39 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// Slowly off a rock and fast off another: the tails never go through the edge nor the face behind them.
+    #[test]
+    fn tails_stay_out_of_the_rock() {
+        for (edge, high, fast) in [(3.0, 2.5, 1.0), (1.8, 2.0, 3.2), (9.0, 5.0, 6.0)] {
+            let slope = Slope { cliff: Some([edge, high]), ..Slope::new(34.0, 2.6, 70.0) };
+            let mut cover = Cover::new(0.05);
+            let mut r = Rider::new(Build::plain(1.78), Skis::POWDER, &slope, &cover, (0.0, 0.0), 0.0);
+            r.skier.velocity = Vec3::new(0.0, -slope.fall, 1.0).normalize() * fast;
+            let (mut worst, mut flies) = ((0.0f32, 0.0), 0.0f32);
+            for i in 0..300 {
+                r.step(DT, &Wish::default(), &slope, &mut cover);
+                flies = flies.max(r.skier.air);
+                if r.skier.air < 0.1 {
+                    continue;
+                }
+                for ski in &r.now.skis {
+                    for s in [-0.5, -0.35, -0.2] {
+                        let p = ski.at + ski.turn * Vec3::Z * (s * r.skier.skis.length);
+                        let c = slope.column(p.x, p.z);
+                        // Snow lets a ski through, rock does not.
+                        let deep = c.top() - c.depth - p.y;
+                        if deep > worst.0 {
+                            worst = (deep, i as f32 * DT);
+                        }
+                    }
+                }
+            }
+            println!("{high} m at {fast} m/s: flies {flies:.2} s, a tail {:.2} m in the rock after {:.2} s", worst.0, worst.1);
+            assert!(flies > 0.3, "no jump: {flies}");
+            assert!(worst.0 < 0.08, "{worst:?}");
+        }
     }
 
     /// From wall to wall in a halfpipe.
