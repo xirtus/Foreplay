@@ -58,6 +58,8 @@ mod fish;
 pub mod flamingo;
 mod flesh;
 pub mod fowl;
+pub mod chick;
+pub mod hen;
 pub mod frigatebird;
 pub mod fur;
 mod gait;
