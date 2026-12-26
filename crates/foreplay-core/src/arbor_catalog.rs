@@ -345,12 +345,46 @@ impl<'a> SpeciesDnaTable<'a> {
             off_tag_blob: read_u32(raw, 56) as usize,
             mineral_tag_id: None,
         };
-        if tbl.off_tag_blob > raw.len()
-            || tbl.off_species + species_count * 40 > raw.len()
-            || tbl.off_pheno + pheno_count * 28 > raw.len()
-        {
-            return Err("truncated FPDN table");
-        }
+        let check_span = |off: usize, count: usize, elem_size: usize| -> Result<(), &'static str> {
+            let bytes = count
+                .checked_mul(elem_size)
+                .ok_or("FPDN span multiplication overflow")?;
+            let end = off.checked_add(bytes).ok_or("FPDN offset overflow")?;
+            if end > raw.len() {
+                return Err("truncated FPDN table");
+            }
+            Ok(())
+        };
+        let check_offset_table =
+            |off_arr: usize, entries: usize, blob_off: usize, elem_bytes: usize| -> Result<(), &'static str> {
+                check_span(off_arr, entries + 1, 2)?;
+                let mut prev = 0usize;
+                for i in 0..entries {
+                    let s = usize::from(read_u16(raw, off_arr + i * 2));
+                    let e = usize::from(read_u16(raw, off_arr + i * 2 + 2));
+                    if s < prev || e < s {
+                        return Err("corrupted non-monotonic FPDN offset");
+                    }
+                    let blob_bytes = e
+                        .checked_mul(elem_bytes)
+                        .and_then(|n| blob_off.checked_add(n))
+                        .ok_or("FPDN blob offset overflow")?;
+                    if blob_bytes > raw.len() {
+                        return Err("truncated FPDN blob");
+                    }
+                    prev = s;
+                }
+                Ok(())
+            };
+
+        check_span(tbl.off_species, species_count, 40)?;
+        check_span(tbl.off_pheno, pheno_count, 28)?;
+        check_span(tbl.off_top64, species_count, 8)?;
+        check_offset_table(tbl.off_rare_off, species_count, tbl.off_rare_tags, 2)?;
+        check_offset_table(tbl.off_common_off, species_count, tbl.off_common_blob, 1)?;
+        check_offset_table(tbl.off_latin_off, species_count, tbl.off_latin_blob, 1)?;
+        check_offset_table(tbl.off_tag_off, tag_count, tbl.off_tag_blob, 1)?;
+
         tbl.mineral_tag_id = tbl.find_tag_id("mineral").map(|t| t as u16);
         Ok(tbl)
     }
@@ -1344,5 +1378,33 @@ mod tests {
             winter.stage,
             PhenologyStage::Winter | PhenologyStage::Dormant
         ));
+    }
+
+    #[test]
+    fn malformed_fpdn_buffers_return_err_never_panic() {
+        let valid = include_bytes!("../assets/species_dna.bin");
+        assert!(SpeciesDnaTable::open(&valid[..32], false).is_err());
+
+        // Craft valid header pointing off_tag_off near u32::MAX / past buffer end
+        let mut bad_tag_off = valid.to_vec();
+        bad_tag_off[52..56].copy_from_slice(&(valid.len() as u32 + 16).to_le_bytes());
+        assert!(SpeciesDnaTable::open(&bad_tag_off, false).is_err());
+
+        // Overflowing off_top64
+        let mut bad_top64 = valid.to_vec();
+        bad_top64[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(SpeciesDnaTable::open(&bad_top64, false).is_err());
+
+        // Non-monotonic common string offsets (start > end)
+        let mut bad_mono = valid.to_vec();
+        let common_off = u32::from_le_bytes(bad_mono[36..40].try_into().unwrap()) as usize;
+        bad_mono[common_off..common_off + 2].copy_from_slice(&100u16.to_le_bytes());
+        bad_mono[common_off + 2..common_off + 4].copy_from_slice(&10u16.to_le_bytes());
+        assert!(SpeciesDnaTable::open(&bad_mono, false).is_err());
+
+        // Truncated rare_tags target
+        let mut bad_rare = valid.to_vec();
+        bad_rare[32..36].copy_from_slice(&(valid.len() as u32).to_le_bytes());
+        assert!(SpeciesDnaTable::open(&bad_rare, false).is_err());
     }
 }
