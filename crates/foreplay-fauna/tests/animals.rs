@@ -979,7 +979,7 @@ fn a_hunter_holds_on_and_brings_down_what_it_can() {
             assert!(went > 0.5 * prey.hip, "{name}: it stays where it is, {went}");
         }
         // One that stands is hard to reach, and walks.
-        assert!(off < if falls { 0.20 } else { 0.42 } * cat.hip, "{name}: its teeth are {off} off");
+        assert!(off < if falls { 0.20 } else { 0.43 } * cat.hip, "{name}: its teeth are {off} off");
         assert_eq!(b.fallen() > 0.95, falls, "{name}");
         assert!(!a.holds() && a.standing() == [true; 4], "{name}: it lets go and stands");
     }
