@@ -81,9 +81,11 @@ impl Face {
         // One that is held somewhere on purpose does not wander.
         let free = 1.0 - ahead.max(behind).max(flat);
         let side = if i == 0 { 1.0 } else { -1.0 };
-        Quat::from_rotation_x(back.min(-1.05 * flat) + 0.10 * ahead)
-            * Quat::from_rotation_y(aside * free + side * 0.95 * (behind - 0.2 * ahead))
-            * Quat::from_rotation_z(-side * (0.5 * hangs * (1.0 - ahead) + 0.30 * flat + 0.55 * down - 0.16 * far(mien::EARS_IN)))
+        // The broad ears of a cat go down to the sides, others back along the neck.
+        let (lies, falls, turns) = if self.mien.visage.name == mien::CAT.name { (0.45, 0.85, 0.6) } else { (1.05, 0.30, 0.95) };
+        Quat::from_rotation_x(back.min(-lies * flat) + 0.10 * ahead)
+            * Quat::from_rotation_y(aside * free + side * turns * (behind - 0.2 * ahead))
+            * Quat::from_rotation_z(-side * (0.5 * hangs * (1.0 - ahead) + falls * flat + 0.55 * down - 0.16 * far(mien::EARS_IN)))
     }
 }
 
