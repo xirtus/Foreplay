@@ -48,6 +48,59 @@ const FLESH: &[Row] = &[
     (Hind(3), [0.080, 0.215, -0.464], [0.078, 0.050, -0.425], 0.029, 0.026, 1.00, 0.006),
 ];
 
+/// The wolf without its coat, in metres of a female. The leg bones are as long
+/// as on thirty-one grown males measured in Ontario: upper arm 225, elbow to
+/// wrist 260 with the elbow's point, thigh 251, shin 242 and heel to toes 175
+/// millimetres, 40 centimetres round the neck and 66 round the chest at 38 kg
+/// (Wiwchar and Mallory 2012, Rangifer special issue 20). How the joints are
+/// bent, and how the muscles lie, is read off a dog's skeleton and muscles from
+/// the side (Ellenberger, Baum, Dittrich and Muench, plates 2 and 3).
+#[rustfmt::skip]
+const BARE: &[Row] = &[
+    // Ribs like a keel, deep and narrow, and a belly drawn up behind them.
+    (Mid(CHEST), [0.0, 0.630, 0.335], [0.0, 0.600, 0.250], 0.071, 0.114, 0.60, 0.02),
+    (Mid(CHEST), [0.0, 0.600, 0.250], [0.0, 0.587, 0.140], 0.114, 0.130, 0.54, 0.01),
+    (Mid(CHEST), [0.0, 0.587, 0.140], [0.0, 0.585, 0.010], 0.130, 0.128, 0.58, 0.01),
+    (Mid(LOIN), [0.0, 0.585, 0.010], [0.0, 0.605, -0.120], 0.133, 0.113, 0.64, 0.01),
+    (Mid(LOIN), [0.0, 0.605, -0.120], [0.0, 0.632, -0.240], 0.113, 0.089, 0.72, 0.01),
+    (Mid(PELVIS), [0.0, 0.632, -0.240], [0.0, 0.650, -0.330], 0.089, 0.076, 0.86, 0.01),
+    (Mid(PELVIS), [0.0, 0.650, -0.330], [0.0, 0.655, -0.425], 0.076, 0.052, 1.00, 0.01),
+    // The long muscles beside the spine.
+    (Side(CHEST), [0.020, 0.690, 0.170], [0.026, 0.688, 0.000], 0.020, 0.028, 1.00, 0.03),
+    (Side(LOIN), [0.026, 0.688, 0.000], [0.028, 0.692, -0.270], 0.029, 0.029, 1.00, 0.03),
+    // The tail hangs to the hocks; what is thick on it is hair.
+    (Mid(TAIL), [0.0, 0.668, -0.445], [0.0, 0.540, -0.505], 0.024, 0.017, 1.00, 0.03),
+    (Mid(TAIL), [0.0, 0.540, -0.505], [0.0, 0.400, -0.535], 0.017, 0.012, 1.00, 0.004),
+    (Mid(TAIL), [0.0, 0.400, -0.535], [0.0, 0.285, -0.550], 0.012, 0.006, 1.00, 0.004),
+    // The neck, deeper than broad.
+    (Mid(CHEST), [0.0, 0.654, 0.270], [0.0, 0.704, 0.350], 0.092, 0.080, 0.66, 0.03),
+    (Mid(NECK), [0.0, 0.704, 0.350], [0.0, 0.772, 0.440], 0.070, 0.062, 0.74, 0.02),
+    (Mid(NAPE), [0.0, 0.772, 0.440], [0.0, 0.842, 0.535], 0.060, 0.054, 0.85, 0.02),
+    // Windpipe and gullet, from under the jaw to the breast.
+    (Mid(NAPE), [0.0, 0.752, 0.575], [0.0, 0.730, 0.470], 0.031, 0.041, 0.95, 0.04),
+    (Mid(NECK), [0.0, 0.730, 0.470], [0.0, 0.660, 0.370], 0.042, 0.049, 0.85, 0.04),
+    // From the withers up the nape.
+    (Mid(CHEST), [0.0, 0.712, 0.080], [0.0, 0.742, 0.270], 0.018, 0.026, 0.90, 0.05),
+    (Mid(NAPE), [0.0, 0.742, 0.270], [0.0, 0.850, 0.460], 0.022, 0.022, 0.90, 0.05),
+    // Shoulder, the triceps behind it, upper arm, forearm.
+    (Fore(0), [0.044, 0.690, 0.200], [0.060, 0.565, 0.275], 0.041, 0.046, 0.62, 0.05),
+    (Fore(0), [0.054, 0.615, 0.165], [0.068, 0.405, 0.165], 0.051, 0.030, 0.60, 0.05),
+    (Fore(1), [0.062, 0.555, 0.275], [0.070, 0.385, 0.200], 0.039, 0.031, 0.75, 0.04),
+    (Fore(2), [0.071, 0.388, 0.178], [0.069, 0.270, 0.198], 0.031, 0.021, 0.80, 0.02),
+    (Fore(2), [0.069, 0.270, 0.198], [0.068, 0.150, 0.215], 0.021, 0.015, 0.90, 0.004),
+    (Fore(3), [0.068, 0.150, 0.215], [0.066, 0.045, 0.240], 0.017, 0.017, 1.10, 0.006),
+    // Thigh, the muscles behind it that fan out over the shin, and the shin.
+    (Hind(1), [0.040, 0.640, -0.325], [0.070, 0.440, -0.290], 0.074, 0.046, 0.56, 0.06),
+    (Hind(1), [0.042, 0.610, -0.405], [0.066, 0.430, -0.355], 0.050, 0.039, 0.62, 0.05),
+    (Hind(1), [0.040, 0.560, -0.200], [0.066, 0.430, -0.268], 0.026, 0.025, 0.62, 0.07),
+    (Hind(2), [0.068, 0.440, -0.352], [0.072, 0.290, -0.378], 0.037, 0.020, 0.58, 0.05),
+    (Hind(2), [0.076, 0.390, -0.292], [0.072, 0.285, -0.355], 0.035, 0.023, 0.70, 0.04),
+    (Hind(2), [0.072, 0.285, -0.355], [0.070, 0.190, -0.412], 0.023, 0.013, 0.84, 0.004),
+    (Hind(2), [0.072, 0.300, -0.390], [0.070, 0.218, -0.440], 0.011, 0.009, 0.80, 0.03),
+    (Hind(3), [0.070, 0.214, -0.436], [0.069, 0.120, -0.407], 0.012, 0.013, 0.95, 0.02),
+    (Hind(3), [0.070, 0.185, -0.415], [0.068, 0.045, -0.385], 0.016, 0.016, 1.05, 0.006),
+];
+
 /// The head, drawn on a skull: in its own millimetres, out from the middle,
 /// ahead of the front teeth and up from the line of the teeth. The places are
 /// those of male wolves 235 mm long from the teeth to the back of the head,
@@ -159,14 +212,13 @@ pub(crate) const MALE: Skull = Skull {
     // From the root of the muzzle to the cheek, so that no pit is between them.
     (Side(HEAD), [35.0, -126.0, 17.0], [48.0, -162.0, 14.0], 14.5, 21.0, 1.0, 16.0),
     // Fur under the cheeks, that fills the way down to the throat.
-    (Side(HEAD), [42.0, -182.0, -32.0], [53.0, -212.0, -54.0], 25.0, 32.0, 1.0, 28.0),
-    (Mid(HEAD), [0.0, -158.0, -50.0], [0.0, -205.0, -72.0], 24.0, 36.0, 1.90, 26.0),
-    // And the long fur of the throat, that hangs from behind the jaw and
-    // stands a hand's breadth in front of the muscles of the neck.
-    (Mid(HEAD), [0.0, -140.0, -54.0], [0.0, -196.0, -100.0], 27.0, 52.0, 1.10, 40.0),
+    (Side(HEAD), [42.0, -182.0, -26.0], [48.0, -212.0, -34.0], 23.0, 28.0, 1.0, 28.0),
+    (Mid(HEAD), [0.0, -158.0, -40.0], [0.0, -205.0, -44.0], 20.0, 28.0, 1.70, 26.0),
+    // The throat behind the jaw. The long fur that hangs from it is hair.
+    (Mid(HEAD), [0.0, -140.0, -44.0], [0.0, -196.0, -54.0], 23.0, 34.0, 1.10, 40.0),
     // It fills the corner between the jaw and the cheek, without a cleft.
-    (Side(HEAD), [26.0, -106.0, -34.0], [42.0, -166.0, -62.0], 20.0, 38.0, 1.0, 34.0),
-    (Side(HEAD), [22.0, -110.0, -56.0], [46.0, -168.0, -92.0], 21.0, 46.0, 1.0, 38.0),
+    (Side(HEAD), [26.0, -106.0, -32.0], [42.0, -166.0, -40.0], 18.5, 28.0, 1.0, 34.0),
+    (Side(HEAD), [22.0, -110.0, -42.0], [40.0, -168.0, -50.0], 17.0, 26.0, 1.0, 38.0),
     // The nose, broader than it is high.
     (Mid(HEAD), [0.0, -16.0, 26.0], [0.0, -3.5, 24.5], 9.2, 8.4, 2.55, 9.0),
     (Mid(HEAD), [0.0, -12.0, 14.5], [0.0, -5.0, 14.0], 9.4, 8.2, 1.60, 8.0),
@@ -211,15 +263,6 @@ pub(crate) fn in_him(p: [f32; 3]) -> bevy_math::Vec3 {
     MALE.at(drawn(p)).into()
 }
 
-/// His mane: more on neck and breast than the sheet both share.
-#[rustfmt::skip]
-const MANE: &[Row] = &[
-    (Mid(NAPE), [0.0, 0.668, 0.500], [0.0, 0.655, 0.400], 0.088, 0.122, 1.05, 0.10),
-    (Mid(CHEST), [0.0, 0.625, 0.240], [0.0, 0.680, 0.345], 0.170, 0.160, 0.74, 0.05),
-    (Mid(NECK), [0.0, 0.680, 0.330], [0.0, 0.752, 0.425], 0.160, 0.122, 0.83, 0.02),
-    (Mid(NAPE), [0.0, 0.752, 0.425], [0.0, 0.815, 0.515], 0.124, 0.080, 1.00, 0.02),
-];
-
 impl Plan {
     /// A grey wolf, from nearly white to nearly black: the female.
     pub fn wolf(seed: u64) -> Self {
@@ -237,8 +280,33 @@ impl Plan {
     }
 
     fn either_wolf(seed: u64, male: bool) -> Self {
-        Self::pawed(seed, sheet(male))
+        Self::pawed(seed, lean(sheet(male)))
     }
+}
+
+/// Either wolf on its own bones.
+fn lean(mut s: Sheet) -> Sheet {
+    let head = [s.spine[4], s.spine[5]];
+    s.spine = [[0.0, 0.690, -0.270], [0.0, 0.688, 0.010], [0.0, 0.680, 0.270], [0.0, 0.770, 0.400], head[0], head[1]];
+    s.rump = [0.0, 0.668, -0.440];
+    s.tail = [[0.0, 0.668, -0.440], [0.0, 0.285, -0.550]];
+    s.fore = [
+        [0.040, 0.722, 0.205],
+        [0.064, 0.555, 0.285],
+        [0.071, 0.372, 0.185],
+        [0.068, 0.150, 0.215],
+        [0.066, 0.044, 0.240],
+        [0.066, 0.0, 0.315],
+    ];
+    s.hind = [
+        [0.055, 0.610, -0.360],
+        [0.078, 0.385, -0.290],
+        [0.070, 0.185, -0.415],
+        [0.068, 0.042, -0.385],
+        [0.068, 0.0, -0.310],
+    ];
+    s.flesh = BARE;
+    s
 }
 
 /// The measures of either; the other wild dogs differ from the female by theirs.
@@ -249,7 +317,6 @@ pub(crate) fn sheet(male: bool) -> Sheet {
     if male {
         let rows: Vec<Row> = skull.rows.iter().map(|&(on, a, b, ra, rb, wide, soft)| (on, drawn(a), drawn(b), ra, rb, wide, soft)).collect();
         head = skull.place(&rows);
-        head.extend_from_slice(MANE);
     }
     Sheet {
         name: if male { "male grey wolf" } else { "grey wolf" },
@@ -316,7 +383,7 @@ pub(crate) fn sheet(male: bool) -> Sheet {
         eye: skull.at([if male { 35.4 } else { 35.0 }, -138.0, 66.5]),
         eye_radius: if male { 0.0140 } else { 0.0124 },
         gaze: [0.57, 0.05, 0.82],
-        mass: if male { 45.0 } else { 40.0 },
+        mass: if male { 38.5 } else { 40.0 },
         lean: 0.10,
         ribs: 13,
         whiskers: (skull.at([0.0, -38.0, 15.0]), 0.070),

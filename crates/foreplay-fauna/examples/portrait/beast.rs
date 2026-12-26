@@ -409,7 +409,7 @@ impl Beast {
                 let long = t.iter().map(|&i| grown.vertices[i as usize].hair).fold(0.0, f32::max);
                 // A tail that is all hair needs more of it.
                 let tail = usize::from(grown.vertices[t[0] as usize].bones[0]) == bone::TAIL;
-                let more = if plume_of(plan) && tail { 7.0 } else { 1.0 };
+                let more = if plume_of(plan) && tail { 7.0 } else if tail && plan.name.ends_with("grey wolf") { 2.4 } else { 1.0 };
                 // The fur round the eyes of a male wolf is seen from close by.
                 let eye = plan.eyes.map(|e| e.distance(grown.vertices[t[0] as usize].pos));
                 let near = smooth(0.060, 0.035, eye[0].min(eye[1]));
@@ -630,7 +630,9 @@ impl Beast {
                     laid(&mut tris, (root, n, lie), long, colour, (banded, loose, thick, rise), rng);
                     continue;
                 }
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine * thick, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }, lion), rng);
+                // What makes a wolf's tail thick is hair that stands off a thin one.
+                let bush = if on == bone::TAIL && plan.name.ends_with("grey wolf") { 1.0 } else { 0.0 };
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine * thick, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }, lion, bush, if plan.name.ends_with("grey wolf") { 1.0 } else { 0.0 }), rng);
             }
         }
         let e = &grown.eyes[0];
@@ -788,14 +790,14 @@ fn hair(
     long: f32,
     (colour, mixed): (Vec3, f32),
     (fine, plume, grey, own_shade): (f32, bool, f32, f32),
-    (bristly, woolly, soft, lived, shaggy): (bool, bool, f32, f32, bool),
+    (bristly, woolly, soft, lived, shaggy, bush, wool): (bool, bool, f32, f32, bool, f32, f32),
     rng: &mut Rng,
 ) {
     let q = root;
     // The fur of a male wolf stands in narrow tufts, dark between them.
     let (tufts, own_shade) = (own_shade > 1.5, own_shade.min(1.0));
     let thick = smooth(0.008, 0.040, long);
-    let size = if tufts { 0.0022 + 0.11 * long + 0.36 * (long - 0.016).max(0.0) } else { 0.004 + 0.38 * long };
+    let size = if tufts { 0.0022 + 0.11 * long.min(0.050) + 0.36 * (long.min(0.050) - 0.016).max(0.0) } else { 0.004 + 0.38 * long };
     let mut lock = (f32::MAX, Vec3::ZERO, 0.0);
     let cell = (q / size).floor();
     for k in 0..27 {
@@ -829,16 +831,21 @@ fn hair(
     let way = (lie + swirl - n * swirl.dot(n)).normalize_or(lie);
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
     // The hair of a squirrel's tail stands off to all sides.
-    let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() + mane * (0.12 + 0.30 * lock.2) };
+    let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() + mane * (0.12 + 0.30 * lock.2) } + bush * (0.06 + 0.30 * rng.next());
+    // Dense wool under a winter coat fills it and holds the long hairs up: they
+    // stand off the skin first and lie down over it with their ends.
+    let deep = wool * smooth(0.012, 0.035, long);
+    let stand = stand + deep * (if guard { 0.62 } else { 0.85 } + 0.55 * smooth(0.075, 0.125, long));
     // The hairs of a tuft lie as one, each tuft in its own way.
     let (way, stray) = if tufts {
-        let own = flow(lock.1 * 190.0) * (0.42 + 0.50 * thick);
+        // Long ones lie by their weight, close to one another.
+        let own = flow(lock.1 * 190.0) * (0.42 + 0.50 * thick) * (1.0 - 0.55 * smooth(0.014, 0.050, long));
         ((way + own - n * own.dot(n)).normalize_or(way), 0.40)
     } else {
         (way, 1.0)
     };
     let start = (way + n * stand + own * stray * (0.12 + 0.12 * thick) * (1.0 - 0.85 * mane)).normalize();
-    let droop = Vec3::NEG_Y * (0.20 * thick + 0.12 * mane + 0.34 * hung) - n * 0.16;
+    let droop = Vec3::NEG_Y * (0.20 * thick + 0.12 * mane + 0.34 * hung) - n * (0.16 + 0.20 * deep);
     let wave = flow(lock.1 * 37.0) * if tufts { 0.09 * thick } else { 0.15 * mane + 0.16 * hung } * long;
     let turns = 5.0 + 3.0 * lock.2;
     // Short fur on a cat's face is close: it does not part between locks.
@@ -853,7 +860,9 @@ fn hair(
     let shade = shade * (1.0 + lived * (0.30 * (lock.2 - 0.5) + 0.10 * flow(q * 11.0).x + 0.08 * flow(q * 37.0).y));
     // Dark between the locks of a mane.
     let shade = shade * (1.0 - (0.36 + 0.24 * hung) * mane * smooth(0.22, 0.60, lock.0.sqrt() / size));
-    let shade = if tufts { shade * (0.70 + 0.64 * lock.2) * (1.0 - (0.34 + 0.30 * smooth(0.004, 0.009, long)) * smooth(0.22, 0.60, lock.0.sqrt() / size)) } else { shade };
+    // Over wool the partings of a tuft are shallow, and its locks less apart.
+    let apart = 1.0 - 0.50 * deep;
+    let shade = if tufts { shade * (1.0 - 0.14 * deep) * (1.0 + apart * (0.64 * lock.2 - 0.30)) * (1.0 - apart * (0.34 + 0.30 * smooth(0.004, 0.009, long)) * smooth(0.22, 0.60, lock.0.sqrt() / size)) } else { shade };
     // Pale hairs stand among the dark ones, and grey ones among the pale.
     let stray = rng.next();
     let other = if colour.max_element() > 0.30 {
