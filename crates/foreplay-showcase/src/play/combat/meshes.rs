@@ -48,51 +48,6 @@ pub struct GunGeometry {
     pub support_grip: Vec3,
 }
 
-/// Hostile quad-rotor drone (~1.1 m across). Rotors are separate so they spin.
-pub fn drone_body() -> Mesh {
-    let mut m = Mesh::new();
-    let shell = Paint::new(mat::GLOSS_PAINT, [0.62, 0.63, 0.6]);
-    let dark = metal(GUNMETAL);
-    let stripe = Paint::new(mat::GLOSS_PAINT, [0.85, 0.32, 0.05]);
-    // fuselage pod
-    cyl(&mut m, Vec3::new(0.0, -0.09, 0.0), Vec3::new(0.0, 0.11, 0.0), 0.2, 0.15, 14, &shell);
-    cyl(&mut m, Vec3::new(0.0, 0.11, 0.0), Vec3::new(0.0, 0.15, 0.0), 0.15, 0.08, 14, &shell);
-    cyl(&mut m, Vec3::new(0.0, -0.09, 0.0), Vec3::new(0.0, -0.13, 0.0), 0.2, 0.12, 14, &dark);
-    bxa(&mut m, Vec3::new(0.0, 0.03, 0.0), Vec3::new(0.205, 0.02, 0.205), &stripe);
-    // sensor eye (vulnerable core) + gun pod
-    cyl(&mut m, Vec3::new(0.0, -0.02, 0.15), Vec3::new(0.0, -0.02, 0.22), 0.06, 0.05, 12, &dark);
-    bxa(&mut m, Vec3::new(0.0, -0.02, 0.221), Vec3::new(0.03, 0.03, 0.002), &Paint::new(mat::EMISSIVE, [9.0, 0.5, 0.2]));
-    cyl(&mut m, Vec3::new(0.0, -0.16, 0.0), Vec3::new(0.0, -0.16, 0.32), 0.022, 0.018, 8, &dark);
-    bxa(&mut m, Vec3::new(0.0, -0.14, 0.03), Vec3::new(0.04, 0.03, 0.06), &dark);
-    // arms + motor nacelles + landing skids
-    for k in 0..4 {
-        let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
-        let dir = Vec3::new(a.sin(), 0.0, a.cos());
-        cyl(&mut m, dir * 0.15 + Vec3::Y * 0.02, dir * 0.52 + Vec3::Y * 0.04, 0.025, 0.02, 8, &dark);
-        cyl(&mut m, dir * 0.52 + Vec3::Y * -0.02, dir * 0.52 + Vec3::Y * 0.09, 0.045, 0.04, 10, &shell);
-        cyl(&mut m, dir * 0.52 + Vec3::Y * -0.02, dir * 0.52 + Vec3::Y * -0.2, 0.01, 0.01, 6, &dark);
-        // rotor guard ring
-        for s in 0..16 {
-            let t0 = s as f32 / 16.0 * std::f32::consts::TAU;
-            let t1 = (s + 1) as f32 / 16.0 * std::f32::consts::TAU;
-            let c = dir * 0.52 + Vec3::Y * 0.1;
-            cyl(&mut m, c + Vec3::new(t0.cos(), 0.0, t0.sin()) * 0.3, c + Vec3::new(t1.cos(), 0.0, t1.sin()) * 0.3, 0.008, 0.008, 5, &dark);
-        }
-    }
-    m
-}
-
-/// Two-blade rotor (spun about +Y by the drone animation).
-pub fn rotor() -> Mesh {
-    let mut m = Mesh::new();
-    let blade = Paint::new(mat::GLOSS_PAINT, [0.05, 0.05, 0.055]);
-    for s in [-1.0f32, 1.0] {
-        bx(&mut m, Vec3::new(0.14 * s, 0.0, 0.0), Vec3::new(0.13, 0.003, 0.022), Quat::from_rotation_x(0.18 * s), &blade);
-    }
-    cyl(&mut m, Vec3::new(0.0, -0.01, 0.0), Vec3::new(0.0, 0.02, 0.0), 0.02, 0.012, 8, &metal(STEEL));
-    m
-}
-
 /// Raider body parts, each authored around its own joint so the AI animation
 /// can swing them. Returned in order: pelvis+torso, head, upper arm, forearm,
 /// thigh, shin.
@@ -264,7 +219,7 @@ mod tests {
 
     #[test]
     fn meshes_are_well_formed() {
-        for m in [&drone_body(), &rotor(), &range_plate(), &muzzle_flash(3), &tracer()] {
+        for m in [&range_plate(), &muzzle_flash(3), &tracer()] {
             assert!(!m.indices.is_empty());
             assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
             assert!(m.vertices.iter().all(|v| v.pos.iter().all(|c| c.is_finite()) && v.normal.iter().all(|c| c.is_finite())));

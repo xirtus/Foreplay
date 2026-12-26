@@ -8,6 +8,7 @@
 //! the arms fits them. Blades lie along +Z with their edge up.
 
 mod blades;
+pub mod drone;
 mod guns;
 pub mod hands;
 pub mod solid;

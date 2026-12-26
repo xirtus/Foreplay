@@ -2217,6 +2217,12 @@ impl Game for IslandGame {
             self.alive.pose_people(eye, &world, t);
         }
         self.posed_from = eye;
+        // FP_WATCH_FOE=n: a picture of hostile n from its front left, for a look at it in play
+        static WATCH: std::sync::LazyLock<Option<usize>> = std::sync::LazyLock::new(|| std::env::var("FP_WATCH_FOE").ok()?.parse().ok());
+        let (eye, target) = match WATCH.and_then(|n| self.combat.enemies.get(n)) {
+            Some(e) => (e.pos + e.forward() * 1.5 + Vec3::new(e.forward().z, 0.0, -e.forward().x) * 0.8 - Vec3::Y * 0.15, e.pos),
+            None => (eye, target),
+        };
         let view = View { name: if at_wheel { crate::render::AT_THE_WHEEL } else if first && !self.combat.holstered { crate::render::IN_HAND } else { "play" }.into(), eye, target, fov_deg: self.fov, time: t, shadow_center: Vec3::new(focus.x, focus.y.max(0.0), focus.z), shadow_radius, exposure: 0.78 * self.dusk };
 
         // the plaza skate spot (our own geometry, drawn when near)
@@ -2415,10 +2421,10 @@ mod tests {
         }
         println!("{} kerbs around {middle}", kerbs.len());
         assert!(!kerbs.is_empty());
-        for n in 0..60 {
+        for n in 0..400 {
             let (at, d) = kerbs[n * 37 % kerbs.len()];
             let (dx, dz) = (d.x, d.z);
-            let p = at - d * (3.0 + 0.1 * (n % 10) as f32);
+            let p = at - d * (3.0 + 0.1 * (n % 10) as f32 + 0.013 * (n / 10) as f32);
             g.avatar.pos = p.with_y(world.height(p.x, p.z));
             g.avatar.vel = Vec3::ZERO;
             g.cam_yaw = dx.atan2(-dz) + aside;
@@ -2452,7 +2458,7 @@ mod tests {
             println!("edge {n}: down for {:.1} s, {:.1} m on", t - since - 1.0, up.distance(from));
             return;
         }
-        panic!("sixty edges and never fell");
+        panic!("four hundred edges and never fell");
     }
 
     #[test]

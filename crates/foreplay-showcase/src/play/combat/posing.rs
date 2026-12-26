@@ -11,7 +11,7 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub struct EnemyMeshes {
     drone: Arc<Mesh>,
-    rotor: Arc<Mesh>,
+    rotors: [Arc<Mesh>; 2],
     torso: Arc<Mesh>,
     head: Arc<Mesh>,
     upper_arm: Arc<Mesh>,
@@ -26,8 +26,8 @@ impl Default for EnemyMeshes {
     fn default() -> Self {
         let RaiderParts { torso, head, upper_arm, forearm, thigh, shin } = meshes::raider_parts();
         Self {
-            drone: Arc::new(meshes::drone_body()),
-            rotor: Arc::new(meshes::rotor()),
+            drone: super::guns::hunter().0.clone(),
+            rotors: super::guns::hunter().1.clone(),
             torso: Arc::new(torso),
             head: Arc::new(head),
             upper_arm: Arc::new(upper_arm),
@@ -71,11 +71,11 @@ impl EnemyMeshes {
         let q = Quat::from_rotation_y(e.yaw) * Quat::from_rotation_x(e.tilt.x) * Quat::from_rotation_z(-e.tilt.y);
         let body = Mat4::from_rotation_translation(q, e.pos);
         out.push(d(&self.drone, body));
+        use foreplay_armory::drone::{outward, AXLE};
         for k in 0..4 {
-            let a = std::f32::consts::FRAC_PI_4 + k as f32 * std::f32::consts::FRAC_PI_2;
-            let local = Vec3::new(a.sin(), 0.0, a.cos()) * 0.52 + Vec3::Y * 0.1;
+            let hub = outward(k).as_vec3() * AXLE.0 as f32 + Vec3::Y * AXLE.1 as f32;
             let spin = e.rotor_phase * if k % 2 == 0 { 1.0 } else { -1.0 };
-            out.push(d(&self.rotor, body * Mat4::from_rotation_translation(Quat::from_rotation_y(spin), local)));
+            out.push(d(&self.rotors[k % 2], body * Mat4::from_rotation_translation(Quat::from_rotation_y(spin), hub)));
         }
     }
 

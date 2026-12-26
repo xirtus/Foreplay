@@ -5,6 +5,7 @@
 use crate::beach::{self, HutSpec, WatchSpec};
 use crate::boat::{self, BoatSpec, Sort};
 use crate::buoy::{Mark, buoy};
+use crate::pot::{Pot, pot};
 use crate::{paving, sea_door, tube};
 use crate::quay::{self, Bay, Left, QuaySpec};
 use crate::jetty::{BoathouseSpec, JettySpec, boathouse, jetty};
@@ -39,6 +40,7 @@ pub fn stock(shelf: &mut Shelf) {
     shelf.add(QuayKind::new());
     shelf.add(PavingKind::new());
     shelf.add(BuoyKind::new());
+    shelf.add(PotKind::new());
     shelf.add(TubeKind::new());
     shelf.add(HallKind::new());
     shelf.add(SeaDoorKind::new());
@@ -1098,6 +1100,42 @@ impl Kind for BuoyKind {
         };
         let m = buoy(mark, ask.seed);
         let mut grown = Grown::of(parts(&m), 0.7);
+        grown.native = Some(Arc::new(m));
+        Ok(grown)
+    }
+}
+
+const POTS: [(&str, &str); 5] = [("flower", "Flowerpot"), ("belly", "Herb pot"), ("garland", "Lemon pot with garlands"), ("jar", "Oil jar"), ("trough", "Window trough")];
+
+struct PotKind {
+    card: Card,
+    settings: Vec<Setting>,
+}
+
+impl PotKind {
+    fn new() -> Self {
+        let settings = vec![Setting::choice("shape", "Shape", "what the potter made", &POTS, "garland").front()];
+        let card = Card { id: "riviera.pot".into(), name: "Clay pot".into(), family: Family::Buildings, words: "pot terracotta clay planter jar amphora oil flower herb lemon window box trough garden terrace".into() };
+        Self { card, settings }
+    }
+}
+
+/// `native` is a [`BuildingModel`]; it stands on height 0.
+impl Kind for PotKind {
+    fn card(&self) -> &Card {
+        &self.card
+    }
+    fn settings(&self) -> &[Setting] {
+        &self.settings
+    }
+    fn habits(&self, _: &Settings) -> Habits {
+        Habits { draws: &[Draw::Spot], slope: [0.0, 6.0], spacing: 0.7, size: [0.9, 1.1], variants: 4, rank: 425, ..Habits::default() }
+    }
+    fn grow(&self, ask: &Ask<'_>) -> Result<Grown, String> {
+        let name = ask.settings.choice(&self.settings, "shape");
+        let k = Pot::NAMES.iter().position(|n| *n == name.as_str()).ok_or_else(|| format!("no {name} pot"))?;
+        let m = pot(Pot::ALL[k], ask.seed);
+        let mut grown = Grown::of(parts(&m), 0.35);
         grown.native = Some(Arc::new(m));
         Ok(grown)
     }
