@@ -115,11 +115,10 @@ const SOONER: f32 = 0.25;
 const LETS: f32 = 0.3;
 
 /// How the plane of an arm turns to reach `to` from its top, wherever that is:
-/// as from straight ahead by the shortest way, so that it only turns over
-/// right behind the shoulder. `part` of that, the rest as `side` has it. The
+/// as from `ahead` by the shortest way, so that it only turns over right
+/// behind the shoulder. `part` of that, the rest as `side` has it. The
 /// foot is `wide` out in that plane.
-fn ahead_of(to: Vec3, wide: f32, side: Quat, part: f32) -> Quat {
-    let ahead = vec3(0.0, -0.2, 0.98).normalize();
+fn ahead_of(ahead: Vec3, to: Vec3, wide: f32, side: Quat, part: f32) -> Quat {
     let mut turn = side;
     let mut goal = to;
     for _ in 0..3 {
@@ -1010,6 +1009,8 @@ impl Walker {
                     let k = flying / (0.22 * h);
                     // The hoof folds back as it leaves, and opens to land.
                     let bow = (PI * s.powf(0.7)).sin().max(0.0);
+                    // Standing, its heel comes up gently.
+                    let push = if moving { push } else { push * ease((s / 0.2).min(1.0)) };
                     let roll = over * push * (1.0 - s).powi(3)
                         + (1.1 + 0.9 * k) * bow * (1.0 - 0.6 * s) * tip
                         - 0.12 * s;
@@ -1746,11 +1747,17 @@ impl Walker {
             // Letting go, it leans again only once the paw is well below.
             let level = self::ease(((to.y / to.length().max(1e-6) + 0.85) / 0.35).clamp(0.0, 1.0));
             let part = self.hush.max(level * (20.0 * self.hush).min(1.0));
-            let reach = ahead_of(to, wide, side, part);
+            let reach = ahead_of(vec3(0.0, -0.2, 0.98).normalize(), to, wide, side, part);
             // Upright under a high paw, the plane misses it a little.
             let off = down + (side.inverse() * to).y;
             let to = reach.inverse() * to;
             (reach, vec2(to.z, off * (1.0 - part) - to.y))
+        } else if self.plan.paws.is_some() && !leg.sole && self.hush > 0.0 {
+            // So does a hind leg of one that stands up against its prey: its foot can
+            // pass right behind the hip, seen along the back.
+            let reach = ahead_of(vec3(0.0, -0.9, 0.43).normalize(), to, wide, side, self.hush);
+            let to = reach.inverse() * to;
+            (reach, vec2(to.z, -to.y))
         } else {
             (side, vec2(to.z, down))
         };

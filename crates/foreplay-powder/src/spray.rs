@@ -5,10 +5,17 @@
 //! Snow in the air. What the skis throw up breaks into lumps, crumbs and dust. Lumps fly like thrown
 //! snowballs. Dust would stop within a hand's breadth in still air, but there is so much of it that it
 //! takes the air along: [`Air`] is that wind, which goes on, spreads and dies down, and carries the cloud.
+//!
+//! How much is lump and how much is dust follows from the snow: [`Stuff::snow`] has the measured size law
+//! and strength for its density and cold. The big pieces are [`Lump`]s, which bounce off each other, roll
+//! down the hill and stay lying ([`Pile`]).
 
 use crate::ski::Skier;
+use foreplay_lattice::pile::{Habit, Pile, Plane, Stone};
+use foreplay_lattice::shatter::Stuff;
+use foreplay_lattice::util::{V3, v3};
 use foreplay_motion::tumble::Hit;
-use bevy_math::Vec3;
+use bevy_math::{Quat, Vec3};
 use std::collections::HashMap;
 
 /// Density of a lump of fresh snow that has been thrown, and of the bits that dust is made of, kg/m3.
@@ -16,7 +23,69 @@ pub const LUMP: f32 = 120.0;
 /// Smaller than this it is dust: seen as a cloud, not one by one.
 pub const DUST: f32 = 0.0025;
 
-/// A lump, or a puff of many smaller bits of one size.
+/// From this size on, in metres, a piece is a [`Lump`].
+pub const ROLLS: f32 = 0.012;
+/// Crystals of fallen snow and bits of them, metres: finer than the smallest it does not break.
+const GRAIN: (f32, f32) = (0.0003, 0.0012);
+
+/// A big piece, with a shape and a place of its own for as long as it exists.
+#[derive(Clone, Copy, Debug)]
+pub struct Lump {
+    /// Always the same number: its shape comes from it.
+    pub id: u32,
+    pub at: Vec3,
+    pub velocity: Vec3,
+    pub turn: Quat,
+    /// Metres across, and kg/m3.
+    pub size: f32,
+    pub rho: f32,
+    spin: Vec3,
+    still: f32,
+}
+
+impl Lump {
+    #[must_use]
+    pub fn mass(&self) -> f32 {
+        self.rho * std::f32::consts::FRAC_PI_6 * self.size.powi(3)
+    }
+
+    /// Snow that has been packed comes apart in slabs, fresh snow in balls: how thick it is for its width.
+    #[must_use]
+    pub fn thick(&self) -> f32 {
+        1.0 - 0.45 * ((self.rho - 180.0) / 150.0).clamp(0.0, 1.0)
+    }
+}
+
+/// What a blow makes of snow.
+struct Break {
+    stuff: Stuff,
+    rho: f32,
+    hard: f32,
+    /// kg that break off at once.
+    kg: f32,
+}
+
+impl Break {
+    /// Snow of a density, hit at a speed, in blocks of about `wide` metres. It needs as much pressure as it is
+    /// strong; the snow's own inertia gives rho v2.
+    fn new(rho: f32, celsius: f32, fast: f32, wide: f32) -> Self {
+        let stuff = Stuff::snow(rho, celsius, 0.0);
+        Self { stuff, rho, hard: fast * (rho / stuff.strength.max(1.0)).sqrt(), kg: rho * wide.powi(3) }
+    }
+
+    /// Metres across, of a piece picked by weight, and what it weighs.
+    fn piece(&self, u: f32, other: f32) -> (f32, f32) {
+        let kg = self.kg * self.stuff.pick(self.hard, u);
+        let size = (kg / (self.rho * std::f32::consts::FRAC_PI_6)).cbrt();
+        if size < GRAIN.1 {
+            let size = GRAIN.0 * (GRAIN.1 / GRAIN.0).powf(other);
+            return (size, LUMP * std::f32::consts::FRAC_PI_6 * size.powi(3));
+        }
+        (size, kg)
+    }
+}
+
+/// A crumb, or a puff of many smaller bits of one size.
 #[derive(Clone, Copy, Debug)]
 pub struct Clump {
     pub at: Vec3,
@@ -108,9 +177,16 @@ impl Air {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Spray {
     pub clumps: Vec<Clump>,
+    /// Those that fly, roll or lie there, and how many at most; the longest lying go back into the snow.
+    pub lumps: Vec<Lump>,
+    pub heap: usize,
+    pile: Pile,
+    made: u32,
+    /// How cold the snow is, degrees: the colder, the more of it is powder.
+    pub celsius: f32,
     pub air: Air,
     /// No more than this many at once.
     pub most: usize,
@@ -122,12 +198,32 @@ pub struct Spray {
 impl Spray {
     #[must_use]
     pub fn new(most: usize) -> Self {
-        Self { clumps: vec![], air: Air::default(), most, wind: Vec3::ZERO, dice: 1 }
+        // Rough lumps lie on slopes on which balls would roll on, 24 degrees: by eye from film.
+        let pile = Pile::new(Habit { roll: 0.45, dull: 0.9, ..Habit::default() });
+        Self { clumps: vec![], lumps: vec![], heap: 1200, pile, made: 0, celsius: -8.0, air: Air::default(), most, wind: Vec3::ZERO, dice: 1 }
     }
 
     fn roll(&mut self) -> f32 {
         self.dice = self.dice.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
         f32::from(((self.dice >> 12) ^ self.dice) as u16) / 65535.0
+    }
+
+    /// One piece, or a puff of `per` kg of pieces so small.
+    fn add(&mut self, snow: &Break, per: f32, at: Vec3, velocity: Vec3) {
+        let r: [f32; 6] = std::array::from_fn(|_| self.roll());
+        let (size, own) = snow.piece(r[0], r[1]);
+        // One piece may weigh more than a puff; then there are as many fewer of them.
+        if own > per && r[2] > per / own {
+            return;
+        }
+        if size < ROLLS || self.lumps.len() >= self.heap + self.heap / 4 {
+            self.clumps.push(Clump { at, velocity, size, mass: own.max(per) });
+            return;
+        }
+        self.made += 1;
+        let spin = (Vec3::new(r[3], r[4], r[5]) - 0.5) * (velocity.length() / size).min(30.0);
+        let turn = Quat::from_scaled_axis((Vec3::new(r[4], r[5], r[3]) - 0.5) * 6.0);
+        self.lumps.push(Lump { id: self.made, at, velocity, turn, size, rho: snow.rho, spin, still: 0.0 });
     }
 
     /// What a skier has just thrown up, in puffs of about `per` kg.
@@ -137,21 +233,16 @@ impl Spray {
         let (ahead, left) = s.axes();
         let foot = s.feet() + Vec3::Y * (0.8 * s.sunk);
         let per = kg / n.max(1) as f32;
+        // No block is thicker than what the skis go through; on hard snow the edges chip it off.
+        let snow = Break::new(s.snow, self.celsius, s.speed(), 0.02 + 0.8 * s.sunk);
         for _ in 0..n {
-            let r: [f32; 9] = std::array::from_fn(|_| self.roll());
-            // Half of it dust, half of it crumbs and lumps of up to a few centimetres.
-            let size = if r[4] < 0.5 { 0.0003 * 8.0f32.powf(2.0 * r[4]) } else { DUST * 18.0f32.powf(2.0 * r[4] - 1.0) };
-            // One lump may weigh more than a puff; then there are as many fewer of them.
-            let own = LUMP * std::f32::consts::FRAC_PI_6 * size.powi(3);
-            if own > per && r[8] > per / own {
-                continue;
-            }
+            let r: [f32; 8] = std::array::from_fn(|_| self.roll());
             // Where legs and skis go through the snow: by the boots, less toward the tips.
             let along = (0.55 * (r[0] + r[1]) - 0.25) * 0.5 * s.skis.length;
             let at = foot + ahead * along + left * (0.55 * (r[2] - 0.5)) + Vec3::Y * (0.10 * r[3]);
             let out = left * (at - foot).dot(left) * 5.0;
             let loose = Vec3::new(r[5] - 0.5, r[6] - 0.4, r[7] - 0.5) * (0.4 * way.length());
-            self.clumps.push(Clump { at, velocity: way * (0.55 + 0.6 * r[6]) + out + loose, size, mass: own.max(per) });
+            self.add(&snow, per, at, way * (0.55 + 0.6 * r[6]) + out + loose);
         }
     }
 
@@ -162,8 +253,10 @@ impl Spray {
         let (ahead, left) = s.axes();
         let feet = s.feet();
         let per = kg / n.max(1) as f32;
+        // The rim breaks off in blocks about as wide as the hole.
+        let snow = Break::new(s.snow, self.celsius, fast, 0.45);
         for _ in 0..n {
-            let r: [f32; 8] = std::array::from_fn(|_| self.roll());
+            let r: [f32; 5] = std::array::from_fn(|_| self.roll());
             let (sin, cos) = (std::f32::consts::TAU * r[0]).sin_cos();
             // Round the outline of the skis, up over the rim, steeper near them.
             let out = (ahead * (0.45 * cos) + left * sin).normalize_or(left);
@@ -171,18 +264,12 @@ impl Spray {
             let at = from.with_y(ground(from.x, from.z).max(feet.y) + 0.05 * r[2]);
             let steep = 0.5 + 0.75 * r[3];
             let way = (out * steep.cos() + Vec3::Y * steep.sin()) * (fast * (0.35 + 0.75 * r[4] * r[4]));
-            // A third of it is lumps, the rest dust.
-            let size = if r[5] < 0.65 { 0.0003 * 8.0f32.powf(r[5] / 0.65) } else { DUST * 18.0f32.powf((r[5] - 0.65) / 0.35) };
-            let own = LUMP * std::f32::consts::FRAC_PI_6 * size.powi(3);
-            if own > per && r[6] > per / own {
-                continue;
-            }
-            self.clumps.push(Clump { at, velocity: way + s.velocity.with_y(0.0) * 0.4, size, mass: own.max(per) });
+            self.add(&snow, per, at, way + s.velocity.with_y(0.0) * 0.4);
         }
     }
 
-    /// What a tumbling body throws up, in puffs of about `per` kg.
-    pub fn plough(&mut self, dt: f32, hits: &[Hit], per: f32) {
+    /// What a tumbling body throws up out of snow of a density, in puffs of about `per` kg.
+    pub fn plough(&mut self, dt: f32, hits: &[Hit], rho: f32, per: f32) {
         for h in hits {
             // By eye: a fifth of what it shoves aside flies, the rest is packed.
             let kg = 0.2 * h.shoves * dt;
@@ -191,16 +278,12 @@ impl Spray {
                 continue;
             }
             let n = (kg / per + self.roll()) as usize;
+            let snow = Break::new(rho, self.celsius, fast, 2.0 * h.wide);
             for _ in 0..n.min(self.most - self.clumps.len().min(self.most)) {
-                let r: [f32; 7] = std::array::from_fn(|_| self.roll());
-                let size = if r[4] < 0.6 { 0.0003 * 8.0f32.powf(r[4] / 0.6) } else { DUST * 18.0f32.powf((r[4] - 0.6) / 0.4) };
-                let own = LUMP * std::f32::consts::FRAC_PI_6 * size.powi(3);
-                if own > per && r[5] > per / own {
-                    continue;
-                }
+                let r: [f32; 5] = std::array::from_fn(|_| self.roll());
                 let any = Vec3::new(r[0] - 0.5, r[1], r[2] - 0.5);
                 let at = h.at + Vec3::new(r[0] - 0.5, 0.0, r[2] - 0.5) * (3.0 * h.wide) + Vec3::Y * (2.0 * h.wide + 0.05 * r[3]);
-                self.clumps.push(Clump { at, velocity: h.velocity.with_y(0.0) * (0.35 + 0.5 * r[6]) + any * (0.7 * fast), size, mass: own.max(per) });
+                self.add(&snow, per, at, h.velocity.with_y(0.0) * (0.35 + 0.5 * r[4]) + any * (0.7 * fast));
             }
         }
     }
@@ -236,7 +319,52 @@ impl Spray {
         });
         self.clumps = clumps;
         self.air.step(dt, &snow);
+        self.roll_on(dt, ground, &mut down);
         down
+    }
+
+    /// The lumps fly, meet the snow and each other, roll and come to rest.
+    fn roll_on(&mut self, dt: f32, ground: impl Fn(f32, f32) -> f32, down: &mut Vec<Clump>) {
+        let (to, back) = (|p: Vec3| v3(p.x, p.y, p.z), |p: V3| Vec3::new(p.x, p.y, p.z));
+        // The oldest are first. Those that lie go back into the snow when there are too many.
+        let mut over = self.lumps.len().saturating_sub(self.heap);
+        let doze = self.pile.habit.doze;
+        self.lumps.retain(|l| {
+            let gone = over > 0 && l.still >= doze;
+            if gone {
+                over -= 1;
+                down.push(Clump { at: l.at, velocity: Vec3::ZERO, size: l.size, mass: l.mass() });
+            }
+            !gone
+        });
+        let mut stones: Vec<Stone> = self
+            .lumps
+            .iter()
+            .map(|l| {
+                let off = l.velocity - self.wind - self.air.at(l.at);
+                let slow = 1.0 / (1.0 + 0.75 * 1.29 / (l.rho * l.size) * off.length() * dt);
+                let v = if l.still >= doze { l.velocity } else { l.velocity - off * (1.0 - slow) };
+                Stone { id: l.id, x: to(l.at), v: to(v), w: to(l.spin), r: 0.5 * l.size * l.thick().sqrt(), kg: l.mass(), still: l.still, ..Stone::default() }
+            })
+            .collect();
+        self.pile.step(&mut stones, dt, |s, reach, out| {
+            // It lies a little way in the snow.
+            let high = |x: f32, z: f32| ground(x, z) - 0.3 * s.r;
+            let here = high(s.x.x, s.x.z);
+            if s.x.y - here > 3.0 * reach {
+                return;
+            }
+            const D: f32 = 0.04;
+            let n = Vec3::new(high(s.x.x - D, s.x.z) - high(s.x.x + D, s.x.z), 2.0 * D, high(s.x.x, s.x.z - D) - high(s.x.x, s.x.z + D)).normalize();
+            let at = v3(s.x.x, here, s.x.z);
+            if (s.x - at).dot(to(n)) < reach {
+                out.push(Plane { key: 0, n: to(n), at, v: V3::default() });
+            }
+        });
+        for (l, s) in self.lumps.iter_mut().zip(&stones) {
+            (l.at, l.velocity, l.spin, l.still) = (back(s.x), back(s.v), back(s.w), s.still);
+            l.turn = (Quat::from_scaled_axis(l.spin * dt) * l.turn).normalize();
+        }
     }
 }
 
@@ -260,6 +388,52 @@ mod tests {
         let (lump, dust) = (fall(0.05), fall(0.0005));
         println!("{lump:.2} s, {dust:.2} s");
         assert!((0.6..0.8).contains(&lump) && dust > 1.5);
+    }
+
+    /// The same turn throws up powder with a few crumbs in cold fresh snow, and chunks on a packed piste.
+    /// Nothing is lost on the way.
+    #[test]
+    fn snow_breaks_by_its_density() {
+        let lumps = |rho: f32, wide: f32| {
+            let snow = Break::new(rho, -8.0, 9.0, wide);
+            let mut s = Spray::new(1_000_000);
+            s.heap = 100_000;
+            for _ in 0..200_000 {
+                s.add(&snow, 0.0003, Vec3::ZERO, Vec3::ZERO);
+            }
+            let small: f32 = s.clumps.iter().map(|c| c.mass).sum();
+            let big: f32 = s.lumps.iter().map(Lump::mass).sum();
+            let most = s.lumps.iter().map(|l| l.size).fold(0.0, f32::max);
+            println!("{rho} kg/m3: {:.2} of it in lumps, up to {:.3} m; {:.1} of 60 kg", big / (big + small), most, big + small);
+            assert!((big + small - 60.0).abs() < 6.0);
+            (big / (big + small), most)
+        };
+        let (powder, piste) = (lumps(90.0, 0.25), lumps(350.0, 0.05));
+        assert!(powder.0 < 0.3 && piste.0 > 0.5, "{powder:?} {piste:?}");
+        assert!(piste.1 < 0.07);
+    }
+
+    /// Lumps roll down a steep hill, and lie still on a gentle one.
+    #[test]
+    fn lumps_roll_and_come_to_rest() {
+        let far = |slope: f32| {
+            let mut s = Spray::new(10);
+            let snow = Break::new(330.0, -8.0, 3.0, 0.08);
+            for i in 0..4000 {
+                s.add(&snow, 0.0003, Vec3::new(0.02 * (i % 40) as f32, 0.3, 0.0), Vec3::Z);
+            }
+            let n = s.lumps.len();
+            for _ in 0..240 {
+                s.step(1.0 / 60.0, |_, z| -slope * z);
+            }
+            let still = s.lumps.iter().filter(|l| l.velocity.length() < 0.03).count();
+            let z = s.lumps.iter().map(|l| l.at.z).sum::<f32>() / n as f32;
+            println!("slope {slope}: {n} lumps went {z:.2} m, {still} lie still");
+            assert!(s.lumps.iter().all(|l| l.at.y > -slope * l.at.z - 0.05));
+            (z, still as f32 / n as f32)
+        };
+        let (gentle, steep) = (far(0.2), far(0.7));
+        assert!(gentle.1 > 0.95 && steep.0 > 3.0 * gentle.0, "{gentle:?} {steep:?}");
     }
 
     /// One puff of dust stops at once; a whole shovel of it goes metres, for it takes the air along.

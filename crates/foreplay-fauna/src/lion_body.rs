@@ -75,14 +75,14 @@ const TRUNK: &[Row] = &[
     (Mid(CHEST), [0.0, 850.0, 350.0], [0.0, 890.0, 500.0], 44.0, 42.0, 0.60, 60.0),
     (Mid(NAPE), [0.0, 890.0, 500.0], [0.0, 908.0, 640.0], 42.0, 38.0, 0.70, 50.0),
     // The seat bones, and the big muscles that run down from them.
-    (On::Hind(1), [50.0, 700.0, -566.0], [90.0, 530.0, -460.0], 60.0, 64.0, 0.72, 80.0),
+    (On::Hind(1), [50.0, 700.0, -560.0], [90.0, 530.0, -528.0], 60.0, 64.0, 0.72, 80.0),
     // Behind thigh and shin those muscles run out only at the heel's tendon,
     // and the flank goes over into the thigh without an edge.
-    (On::Hind(1), [90.0, 545.0, -505.0], [108.0, 420.0, -432.0], 60.0, 48.0, 0.62, 70.0),
-    (On::Hind(2), [108.0, 420.0, -432.0], [104.0, 318.0, -478.0], 48.0, 27.0, 0.60, 50.0),
-    (Side(LOIN), [62.0, 640.0, -250.0], [94.0, 500.0, -300.0], 74.0, 52.0, 0.60, 90.0),
+    (On::Hind(1), [90.0, 545.0, -540.0], [108.0, 420.0, -520.0], 58.0, 54.0, 0.62, 70.0),
+    (On::Hind(2), [108.0, 420.0, -520.0], [104.0, 300.0, -558.0], 54.0, 34.0, 0.60, 50.0),
+    (Side(LOIN), [62.0, 640.0, -290.0], [94.0, 500.0, -385.0], 74.0, 50.0, 0.60, 90.0),
     // The breast between the points of the shoulders.
-    (Mid(CHEST), [0.0, 640.0, 440.0], [0.0, 655.0, 535.0], 88.0, 52.0, 0.90, 50.0),
+    (Mid(CHEST), [0.0, 640.0, 400.0], [0.0, 675.0, 485.0], 88.0, 62.0, 0.90, 50.0),
 ];
 
 /// A tiger's trunk is deeper than a lion's and no broader: read off photographs
@@ -113,18 +113,19 @@ const TIGER_TRUNK: &[Row] = &[
     (Mid(CHEST), [0.0, 866.0, 340.0], [0.0, 886.0, 500.0], 46.0, 42.0, 0.60, 60.0),
     (Mid(NAPE), [0.0, 890.0, 500.0], [0.0, 908.0, 640.0], 42.0, 38.0, 0.70, 50.0),
     // The seat bones, and the big muscles that run down from them.
-    (On::Hind(1), [50.0, 700.0, -566.0], [90.0, 530.0, -460.0], 60.0, 64.0, 0.72, 80.0),
+    (On::Hind(1), [50.0, 700.0, -560.0], [90.0, 530.0, -528.0], 60.0, 64.0, 0.72, 80.0),
     // Behind thigh and shin those muscles run out only at the heel's tendon,
     // and the flank goes over into the thigh without an edge.
-    (On::Hind(1), [90.0, 545.0, -505.0], [108.0, 420.0, -432.0], 60.0, 48.0, 0.62, 70.0),
-    (On::Hind(2), [108.0, 420.0, -432.0], [104.0, 318.0, -478.0], 48.0, 27.0, 0.60, 50.0),
-    (Side(LOIN), [62.0, 640.0, -250.0], [94.0, 500.0, -300.0], 74.0, 52.0, 0.60, 90.0),
+    (On::Hind(1), [90.0, 545.0, -540.0], [108.0, 420.0, -520.0], 58.0, 54.0, 0.62, 70.0),
+    (On::Hind(2), [108.0, 420.0, -520.0], [104.0, 300.0, -558.0], 54.0, 34.0, 0.60, 50.0),
+    (Side(LOIN), [62.0, 640.0, -290.0], [94.0, 500.0, -385.0], 74.0, 50.0, 0.60, 90.0),
     // The breast between the points of the shoulders.
-    (Mid(CHEST), [0.0, 640.0, 440.0], [0.0, 655.0, 535.0], 88.0, 52.0, 0.90, 50.0),
+    (Mid(CHEST), [0.0, 640.0, 400.0], [0.0, 675.0, 485.0], 88.0, 62.0, 0.90, 50.0),
 ];
 
 /// Below the shoulder height that is measured lies the blade, and the length
-/// of each leg bone is measured; how they are bent is that of a standing cat.
+/// of each leg bone is measured; how they are bent is read off the skeleton in
+/// "Der Löwe", plate 3 (Ellenberger, Baum and Dittrich, about 1900).
 pub(crate) const LIONESS: Bare = Bare {
     grown: 1.0,
     leg: 1.0,
@@ -144,17 +145,17 @@ pub(crate) const LIONESS: Bare = Bare {
     fore: [
         [55.0, 870.0, 325.0],
         [100.0, 655.0, 445.0],
-        [108.0, 440.0, 275.0],
-        [102.0, 165.0, 312.0],
-        [100.0, 55.0, 342.0],
-        [100.0, 0.0, 452.0],
+        [108.0, 430.0, 318.0],
+        [102.0, 165.0, 345.0],
+        [100.0, 55.0, 372.0],
+        [100.0, 0.0, 482.0],
     ],
     hind: [
-        [85.0, 690.0, -490.0],
-        [115.0, 455.0, -300.0],
-        [103.0, 235.0, -505.0],
-        [100.0, 55.0, -450.0],
-        [100.0, 0.0, -335.0],
+        [85.0, 735.0, -480.0],
+        [115.0, 458.0, -400.0],
+        [103.0, 220.0, -575.0],
+        [100.0, 50.0, -505.0],
+        [100.0, 0.0, -390.0],
     ],
     trunk: TRUNK,
     thick: [[2.0, 2.2, 2.65, 3.0, 2.8, 2.8], [2.25, 2.3, 2.6, 2.9, 2.8, 2.8]],
@@ -322,5 +323,79 @@ impl Bare {
         }
         // Pieces of two centimetres run on into each other without a ring.
         smoothed(&rows, mm * self.grown, 0.019 / (mm * self.grown))
+    }
+}
+
+/// The edges of the muscles that show through a short coat, their bellies and
+/// the hollows between them: how far they stand out and how wide they are, in
+/// millimetres. The lines are read off "Der Löwe", plates 1 and 2 (Ellenberger,
+/// Baum and Dittrich, about 1900, out of copyright), in points of plate 2. How
+/// far each stands out is judged by eye from the shading of the living animal.
+#[rustfmt::skip]
+const PLATE: &[(&[[f32; 2]], f32, f32)] = &[
+    // The spine of the shoulder blade, and the muscles before and behind it.
+    (&[[598.0, 365.0], [580.0, 400.0], [560.0, 450.0], [545.0, 480.0]], 6.0, 14.0),
+    (&[[495.0, 410.0], [530.0, 455.0]], 5.0, 20.0),
+    (&[[600.0, 440.0], [590.0, 500.0], [578.0, 550.0]], 5.0, 18.0),
+    // Before them the long muscle from the head to the arm.
+    (&[[450.0, 290.0], [475.0, 350.0], [530.0, 420.0]], -3.0, 12.0),
+    (&[[478.0, 390.0], [500.0, 490.0], [545.0, 610.0], [558.0, 720.0]], -5.0, 12.0),
+    // Both heads of the triceps, and the grooves round them.
+    (&[[640.0, 480.0], [655.0, 560.0], [665.0, 640.0]], 6.0, 20.0),
+    (&[[575.0, 590.0], [620.0, 640.0], [670.0, 695.0]], 7.0, 26.0),
+    (&[[555.0, 600.0], [585.0, 555.0], [612.0, 440.0]], -4.0, 11.0),
+    (&[[590.0, 560.0], [622.0, 600.0], [645.0, 660.0]], -4.0, 10.0),
+    (&[[550.0, 640.0], [600.0, 700.0], [660.0, 725.0]], -5.0, 14.0),
+    (&[[645.0, 400.0], [668.0, 490.0], [688.0, 580.0], [694.0, 650.0]], -7.0, 30.0),
+    // The forearm.
+    (&[[590.0, 740.0], [592.0, 830.0]], 4.0, 14.0),
+    (&[[622.0, 740.0], [612.0, 850.0], [605.0, 930.0]], -4.0, 8.0),
+    // The lower edge of the broad muscle of the back.
+    (&[[1070.0, 435.0], [980.0, 480.0], [820.0, 545.0], [720.0, 610.0]], -2.5, 18.0),
+    // Under the long muscles of the loin, and the hollow of the flank.
+    (&[[1000.0, 402.0], [1200.0, 402.0]], -4.0, 20.0),
+    (&[[1200.0, 440.0], [1205.0, 520.0], [1150.0, 590.0]], -7.0, 45.0),
+    // The fold from the belly to the knee.
+    (&[[1110.0, 600.0], [1200.0, 612.0], [1250.0, 655.0], [1275.0, 700.0]], 3.0, 20.0),
+    // The strap down the front of the thigh, and the hollow behind the hip.
+    (&[[1235.0, 370.0], [1235.0, 480.0], [1255.0, 640.0]], 5.0, 20.0),
+    (&[[1290.0, 400.0], [1310.0, 470.0]], -5.0, 30.0),
+    (&[[1300.0, 520.0], [1300.0, 620.0]], 5.0, 28.0),
+    // The joint of the hip, the biceps behind it, and the grooves round that.
+    (&[[1355.0, 430.0]], 5.0, 25.0),
+    (&[[1365.0, 440.0], [1345.0, 540.0], [1325.0, 640.0], [1330.0, 700.0]], -5.0, 16.0),
+    (&[[1432.0, 475.0], [1380.0, 510.0], [1350.0, 520.0]], -4.0, 12.0),
+    (&[[1400.0, 560.0], [1370.0, 680.0], [1370.0, 760.0]], 5.0, 28.0),
+    (&[[1440.0, 500.0], [1432.0, 640.0], [1425.0, 740.0]], -5.0, 12.0),
+    // Before the tendon of the heel.
+    (&[[1405.0, 850.0], [1430.0, 900.0]], -6.0, 12.0),
+];
+
+impl Bare {
+    /// The big cat of that name.
+    fn of(name: &str) -> Option<Self> {
+        Some(match name {
+            "lion" => LION,
+            "lioness" => LIONESS,
+            "tiger" => TIGER,
+            "leopard" => LEOPARD,
+            "mountain lion" => PUMA,
+            _ => return None,
+        })
+    }
+
+    /// What shows through its skin, for an animal so many metres large.
+    pub(crate) fn ridges(name: &str, size: f32) -> Option<Vec<crate::ridge::Ridge>> {
+        let bare = Self::of(name)?;
+        let mm = 0.001 / size;
+        // The plate laid over her by the shoulder, the ground and the root of
+        // the tail.
+        let on = |&[x, y]: &[f32; 2]| {
+            let (up, z) = ((1103.0 - y) * 1.121, 445.0 - (x - 525.0) * 1.121);
+            let [_, y, z] = bare.at([0.0, up, z], mm);
+            [y, z]
+        };
+        let line = |&(line, high, wide): &(&[[f32; 2]], f32, f32)| (line.iter().map(on).collect(), 1.5 * high * bare.grown / size, wide * bare.grown * mm);
+        Some(PLATE.iter().map(line).collect())
     }
 }

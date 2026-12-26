@@ -15,7 +15,7 @@ use foreplay_fauna::seabird::{COVERT, DOWNY, Kind, MANTLE, QUILL, TAIL, TERTIAL,
 use foreplay_fauna::seabird_life::Perch;
 use foreplay_fauna::webfoot::{Fine, Part, Piece};
 use foreplay_fauna::wing::{Held, RUDDER, SKULL, TRUNK, Wing};
-use foreplay_fauna::{Feather3, Loft, cormorant, eagle, fowl, frigatebird, griffon, gull, pelican, penguin, tern, vulture};
+use foreplay_fauna::{Feather3, Loft, cormorant, eagle, fowl, frigatebird, griffon, gull, chick, hen, pelican, penguin, tern, vulture};
 use std::f32::consts::{PI, TAU};
 
 const SKIN: u16 = 1;
@@ -52,6 +52,8 @@ pub fn called(what: &str) -> Option<&'static Kind> {
         ("king", &penguin::KING),
         ("african", &penguin::AFRICAN),
         ("rooster", &fowl::COCK),
+        ("hen", &hen::HEN),
+        ("chick", &chick::CHICK),
     ]
     .into_iter()
     .find_map(|(name, kind)| who.starts_with(name).then_some(kind))
@@ -261,7 +263,7 @@ impl Bird {
         part: &str,
         rng: &mut Rng,
     ) -> Self {
-        let close = matches!(part, "head" | "face" | "eye" | "front");
+        let close = matches!(part, "head" | "face" | "eye" | "front" | "wink" | "doze" | "asleep");
         let whole = coat == 2;
         let flying = beat.is_some();
         let body = kind.trunk(flying);
@@ -399,6 +401,28 @@ impl Bird {
                 c.uv = vec2(u, v);
                 c
             });
+            let shut = match part {
+                "wink" => [0.60, 0.0, 0.13],
+                "doze" => [0.0, 0.55, 0.28],
+                "asleep" => [0.0, 1.0, 0.52],
+                _ => [0.0; 3],
+            };
+            for (lid, shut) in shut.into_iter().enumerate().filter(|s| s.1 > 0.0) {
+                let turn = kind.winked(n, lid, shut);
+                sheet(&mut tris, LID, 160, 200, |u, v| {
+                    let hinge = kind.hinge((at, n));
+                    let at_ = |u: f32, v: f32| hinge + turn * (kind.lidded((at, n), lid, u, v).0 - hinge);
+                    let e = 0.002;
+                    let p = at_(u, v);
+                    let out = (at_(u + e, v) - at_(u - e, v)).cross(at_(u, v + e) - at_(u, v - e));
+                    let out = out.normalize_or(n);
+                    let out = if out.dot(p - hinge) < 0.0 { -out } else { out };
+                    let mut c = corner(p, out, kind.lidded((at, n), lid, u, v).1);
+                    // The third one lets half of the light through.
+                    c.uv = vec2(u + if lid == 0 { 10.0 } else { 0.0 }, 0.1 + 0.9 * smooth(0.0, 0.03, v));
+                    c
+                });
+            }
         }
         let mut bird = Self {
             tris,
@@ -588,7 +612,7 @@ impl Bird {
     /// Both flippers, every scale of them.
     fn blades(&mut self, body: &Loft, part: &str, rng: &mut Rng) {
         let l = self.kind.blade(body);
-        if matches!(part, "face" | "eye" | "front" | "toes") {
+        if matches!(part, "face" | "eye" | "front" | "toes" | "wink" | "doze" | "asleep") {
             return;
         }
         let from = self.tris.len();
@@ -619,14 +643,24 @@ impl Bird {
     }
 
     fn put(&mut self, mut f: Feather3, l: &Loft, rng: &mut Rng) {
-        if matches!(f.kind, DOWNY | THIGH) {
+        let chick = self.kind.fowl.is_some_and(|fowl| fowl.train.is_empty());
+        if matches!(f.kind, DOWNY | THIGH) || chick && matches!(f.kind, COVERT | MANTLE | TAIL | TERTIAL) {
             let size = self.kind.shut.long / 304.0;
             // A penguin has so many feathers that each needs only a few barbs.
-            let (many, thick) = if self.kind.flipper.is_some() {
+            let (many, thick) = if chick {
+                (9, 0.46 / size)
+            } else if self.kind.flipper.is_some() {
                 (6, 1.7)
             } else {
                 ((20.0 + 2.0 * f.vane.long / size) as usize, 1.0)
             };
+            if chick {
+                // Down hangs together in wisps, each its own way.
+                let q = vec2(f.root.x * 0.24, f.root.y * 4.6);
+                let wisp = vec2(noise(q), noise(q * 1.7 + 9.0)) * 2.0 - 1.0;
+                f.aim += 0.34 * wisp.x;
+                f.rise[1] *= 1.0 + 0.20 * wisp.y;
+            }
             let (kind, flying) = (self.kind, self.flying);
             let g = f.clone();
             let dye =
@@ -638,8 +672,16 @@ impl Bird {
             for c in self.tris[from..].iter_mut().flat_map(|t| &mut t.c) {
                 c.uv.x = hang;
             }
+            if chick {
+                // A chick has no feathers under it.
+                return;
+            }
             f.rise[0] -= 0.1;
             f.rise[1] *= 0.6;
+        }
+        if chick {
+            // Its first quills are still rolled up in their sheaths.
+            f.vane.half = f.vane.half.map(|h| h * 0.42);
         }
         let rows = (f.vane.long / 2.8).clamp(4.0, 80.0) as usize;
         let mut grid = Vec::with_capacity((rows + 1) * 9);
@@ -882,7 +924,8 @@ impl Bird {
             let along = c.n.cross(c.colour).normalize_or(Vec3::Y);
             let n = (c.n + c.colour * b.lean.x + along * b.lean.y).normalize();
             let (rough, gloss) = match f.kind {
-                _ if big && k.fowl.is_some() => (0.36, 0.030),
+                _ if big && k.fowl.is_some() && k.face.sheen > 0.5 => (0.36, 0.030),
+                _ if big && k.fowl.is_some() => (0.62, 0.016),
                 _ if big => (0.46, 0.036),
                 MANTLE if k.fowl.is_some() => (0.50, 0.012),
                 COVERT | MANTLE | UPPER_COVERT => (0.58, 0.024),
@@ -933,6 +976,12 @@ impl Bird {
                 )
             }
             LID => {
+                if c.uv.x > 9.0 {
+                    let q = c.p * 60.0;
+                    if noise(vec2(q.z, q.y)) + noise(vec2(q.y, q.z + 31.0)) > 0.94 {
+                        return None;
+                    }
+                }
                 let wet = smooth(0.24, 0.10, c.uv.y);
                 let fine = noise(vec2(c.uv.x * 420.0, c.uv.y * 9.0));
                 make(
@@ -1233,7 +1282,9 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
         for p in kind.train(false).iter().map(|one| one.way.at(one.feather.vane.long, 0.0)) {
             (low, high) = (low.min(p), high.max(p));
         }
-        let top = high.y.max(line[0][0] + 75.0) + 12.0;
+        let top = high.y.max(line[0][0] + if kind.train(false).is_empty() { 18.0 } else { 75.0 }) + if kind.train(false).is_empty() { 4.0 } else { 12.0 };
+        // One without a tail ends at its back.
+        low.z = low.z.min(line[line.len() / 2][1] - line[line.len() / 2][2]);
         let all = vec3(0.0, 0.5 * (top + feet), 0.5 * (nose.z + low.z));
         ((nose.z - low.z).max(1.36 * (top - feet)), all)
     } else {
@@ -1253,13 +1304,14 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
             0.6,
         ),
         "front" => (vec3(1.4, 0.55, 5.0) * face, head, 0.24, 0.8),
-        "eye" => (
+        "eye" | "wink" | "doze" | "asleep" => (
             vec3(5.0, 0.35, 0.8) * face,
             vec3(0.0, sight.x, sight.y + 0.7 * kind.open),
             9.5 * kind.open / (5.1 * face),
             0.25,
         ),
         "back" => (vec3(1.7, 0.75, -1.9) * long, mid, 0.50, 5.0),
+        "past" => (vec3(2.9, 0.45, -1.9) * long, mid, 0.31, 5.0),
         "muscles" | "inside" => (vec3(3.4, 0.15, 0.7) * long, mid, 0.36, 3.0),
         "flank" => (vec3(3.6, 0.10, 0.0) * long, vec3(0.0, 0.33 * feet, 0.33 * tip[1]), 0.10, 5.0),
         "side" => (vec3(3.6, 0.10, 0.0) * long, mid, 0.31, 5.0),
@@ -1315,7 +1367,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
         ),
         _ => (vec3(2.7, 0.22, 1.75) * long, mid, 0.40, 7.0),
     };
-    let view = if kind.fowl.is_some() && beat.is_none() && matches!(part, "side" | "rooster" | "back") { 0.74 * view } else { view };
+    let view = if kind.fowl.is_some() && beat.is_none() && matches!(part, "side" | "rooster" | "back" | "past") { 0.74 * view } else { view };
     let (eye, ahead) = (to + eye, -eye.normalize());
     let sea = surf(ahead);
     let hills = range(ahead);
@@ -1365,7 +1417,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
         view,
         open: open * long / 500.0,
         focus: (to - eye).length()
-            - if matches!(part, "head" | "face" | "eye" | "front") {
+            - if matches!(part, "head" | "face" | "eye" | "front" | "wink" | "doze" | "asleep") {
                 0.6 * kind.open + 0.5 * kind.bill.wide[0][1]
             } else {
                 0.05 * long

@@ -447,6 +447,35 @@ fn gate_bench_breakdown(
     )
 }
 
+fn read_f32_buffer(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    src: &wgpu::Buffer,
+) -> Option<Vec<f32>> {
+    let size = src.size();
+    let read = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("breakdown_ab_hdr_read"),
+        size,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut e = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("breakdown_ab_hdr_read_enc"),
+    });
+    e.copy_buffer_to_buffer(src, 0, &read, 0, size);
+    queue.submit(Some(e.finish()));
+    let slice = read.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    wait_gpu(device);
+    rx.recv().ok()?.ok()?;
+    let out = bytemuck::cast_slice::<u8, f32>(&slice.get_mapped_range().ok()?).to_vec();
+    read.unmap();
+    Some(out)
+}
+
 /// Haar-NRC inference: two shader variants on the same scene and frames, fresh renderers.
 /// Comparing a variant with itself measures the run-to-run noise of the GPU.
 #[derive(Clone, Debug, PartialEq)]
@@ -521,27 +550,38 @@ pub fn shader_ab(
 ) -> Option<NrcInferAbReport> {
     let device = rd.device()?;
     let queue = rd.queue()?;
+    // `stage` is a Rays House mark, or one of the unified renderer's encoders (such as
+    // "ray_surface_prepare"), timed with `profile_frame`. Every frame stays on the GPU path
+    // (a blocking capture would switch the unified renderer to its CPU combine), and the
+    // final linear HDR is copied back after the last frame.
+    let unified_stage = matches!(
+        stage,
+        "geometry_shadows"
+            | "deferred_lighting"
+            | "ray_surface_prepare"
+            | "hdr_resolve_and_tonemap"
+    );
     let run = |shader: RayShaderChoice| -> Option<(Vec<f64>, Vec<f32>)> {
         let mut unified = UnifiedSceneRenderer::new(Some(rd));
         let mut input = gate_unified_input(width, height, 0);
+        input.config.readback_mode = UnifiedReadbackMode::ZeroCopyGpuOnly;
         let mut times = Vec::new();
-        let mut last = Vec::new();
         for f in 0..frames {
             input.config.frame_index = f;
-            let capture = f + 1 == frames;
-            input.config.readback_mode = if capture {
-                UnifiedReadbackMode::BlockingCapture
-            } else {
-                UnifiedReadbackMode::ZeroCopyGpuOnly
-            };
-            if f == 0 {
+            if f == 1 {
                 // The pipeline exists only after the first frame; frame 0 runs the default.
-            } else if f == 1 {
                 let rp = unified.ray_pipeline_mut();
                 rp.set_shader_choice(shader);
-                rp.set_gpu_marks(device, true);
+                rp.set_gpu_marks(device, !unified_stage);
             }
-            let out = unified.render_frame(Some(rd), &input).ok()?;
+            if f >= 1 && unified_stage {
+                let p = unified.profile_frame(rd, &input).ok()?;
+                if let Some(c) = p.commands.iter().find(|c| c.name == stage) {
+                    times.push(c.elapsed_ms);
+                }
+                continue;
+            }
+            unified.render_frame(Some(rd), &input).ok()?;
             wait_gpu(device);
             if f >= 1 {
                 if let Some(m) = unified.ray_pipeline_mut().read_gpu_marks(device, queue) {
@@ -550,10 +590,8 @@ pub fn shader_ab(
                     }
                 }
             }
-            if capture {
-                last = out.hdr_rgba32f;
-            }
         }
+        let last = read_f32_buffer(device, queue, unified.resident_handles()?.linear_hdr_buf?)?;
         Some((times, last))
     };
     let (ta, ia) = run(a)?;

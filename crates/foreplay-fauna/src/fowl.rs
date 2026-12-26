@@ -86,10 +86,15 @@ pub struct Fan {
     pub to: &'static [[f32; 3]],
     pub many: usize,
     pub half: [f32; 2],
+    /// What the paint takes them for.
+    pub kind: u8,
     /// Share of it that rounds off at the end.
     pub tip: f32,
     /// How far its vane leans in over the back, in radians.
     pub lean: [f32; 2],
+    /// How far it opens to either side in the air, in radians; 0 for those
+    /// that only trail.
+    pub open: f32,
 }
 
 /// Rounds an outline off through its corners.
@@ -206,7 +211,7 @@ impl Kind {
             vec3(0.0, end[0], end[1])
         };
         let (from, to) = (root(false), root(true));
-        let turn = Quat::from_rotation_x(if flying { -0.75 } else { 0.0 });
+        let turn = Quat::from_rotation_x(if flying { -0.45 } else { 0.0 });
         let mut all = Vec::new();
         for side in [1.0f32, -1.0] {
             for (row, fan) in fowl.train.iter().enumerate() {
@@ -235,7 +240,18 @@ impl Kind {
                                 p.y + stray.y,
                                 p.x + stray.x,
                             );
-                            let at = if flying { to + turn * (at - from) } else { at };
+                            let at = if flying && fan.open > 0.0 {
+                                // A flat fan behind the body, those of the top
+                                // in the middle.
+                                let (s, c) = (fan.open * (t + 0.04)).sin_cos();
+                                let far = (p - base).length();
+                                let bow = 0.0009 * far * far;
+                                to + vec3(side * (3.0 + s * far), 9.0 - 6.0 * t - bow, -c * far)
+                            } else if flying {
+                                to + turn * (at - from)
+                            } else {
+                                at
+                            };
                             Slice {
                                 at,
                                 up: 0.32 * half,
@@ -247,7 +263,11 @@ impl Kind {
                     let lean = mix(fan.lean[0], fan.lean[1]) + 0.34 * odd(7);
                     let (s, c) = lean.sin_cos();
                     let run = (line[1].at - line[0].at).normalize();
-                    let out = turn * vec3(side * c, s, 0.0);
+                    let out = if flying && fan.open > 0.0 {
+                        vec3(0.12 * side, 1.0, 0.0)
+                    } else {
+                        turn * vec3(side * c, s, 0.0)
+                    };
                     let way = Loft::new(&line, (out - run * run.dot(out)).normalize());
                     let long = way.long() - 1.0;
                     let mut f = vane(long, half, 0.34);
@@ -256,7 +276,7 @@ impl Kind {
                     f.shaft = 0.7 + 0.0028 * long;
                     f.slant = 1.25;
                     f.down = 0.10;
-                    let mut feather = plume(Vec2::ZERO, TAIL, f, [0.3, 0.3], seed);
+                    let mut feather = plume(Vec2::ZERO, fan.kind, f, [0.3, 0.3], seed);
                     feather.dome = 0.10;
                     all.push(Long { feather, way });
                 }
@@ -393,7 +413,7 @@ fn warts(q: Vec2, size: f32) -> f32 {
     high + (0.6 - high) * 0.65 * worn
 }
 
-fn blood(q: Vec3) -> Vec3 {
+pub(crate) fn blood(q: Vec3) -> Vec3 {
     let side = vec2(q.z, q.y);
     let cloud = clouds(side * 0.09);
     // Thin ends get less blood, and look darker and bluer.
@@ -402,7 +422,7 @@ fn blood(q: Vec3) -> Vec3 {
     c.lerp(vec3(0.170, 0.012, 0.036), 0.85 * far) * (1.0 + 0.10 * cloud)
 }
 
-fn lobe(q: Vec3) -> Vec3 {
+pub(crate) fn lobe(q: Vec3) -> Vec3 {
     let run = spots(vec2(0.35 * q.z + 0.5 * q.y, 0.9 * q.y));
     vec3(0.610, 0.050, 0.065).lerp(vec3(0.660, 0.115, 0.125), smooth(-0.2, 1.0, run))
 }
@@ -558,7 +578,11 @@ fn paint(s: Spot) -> Vec3 {
                     let c = vec3(0.480, 0.052, 0.0065).lerp(gold, 0.55 * edge * s.own + 0.15);
                     c * (1.0 - 0.45 * shaft)
                 }
-                Part::Fluff => vec3(0.150, 0.142, 0.155) * (0.75 + 0.6 * s.u),
+                Part::Fluff => {
+                    // Pale at the root, smoky towards the end, each its own shade.
+                    let smoke = vec3(0.034, 0.031, 0.034).lerp(vec3(0.120, 0.112, 0.122), s.own * s.own);
+                    vec3(0.300, 0.285, 0.290).lerp(smoke, smooth(0.10, 0.75, s.u + 0.12 * run))
+                },
                 Part::Breast => BLACK,
             };
             c * tone
@@ -589,7 +613,7 @@ fn glow(s: Spot) -> Vec3 {
 }
 
 /// Fine bristles in the red face, and the tuft over the hole of the ear.
-fn hair(q: Vec3) -> Hair {
+pub(crate) fn hair(q: Vec3) -> Hair {
     let side = vec2(q.z, q.y);
     let ear = smooth(
         1.15,
@@ -609,7 +633,7 @@ fn hair(q: Vec3) -> Hair {
 const HOLE: [[f32; 2]; 2] = [[6.0, 4.7], [0.8, 7.4]];
 
 /// Horn: dark on the ridge, pale along the mouth.
-fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
+pub(crate) fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
     let cloud = clouds(vec2(q.z, q.y) * 0.35);
     let pale = vec3(0.520, 0.385, 0.215);
     let dark = vec3(0.070, 0.058, 0.050);
@@ -622,11 +646,11 @@ fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
     pale.lerp(dark, 0.86 * top) * (1.0 + 0.12 * cloud) * (1.0 - 0.95 * hole)
 }
 
-fn carve(q: Vec3, h: f32, _upper: bool) -> f32 {
+pub(crate) fn carve(q: Vec3, h: f32, _upper: bool) -> f32 {
     0.8 * slit(q, HOLE[0], HOLE[1], [0.8, 0.9]) + 0.10 * smooth(0.10, 0.0, h)
 }
 
-fn skin(q: Vec3) -> (Vec3, f32) {
+pub(crate) fn skin(q: Vec3) -> (Vec3, f32) {
     let side = vec2(q.z, q.y);
     let cloud = clouds(side * 0.16);
     let grain = warts(side, 0.75);
@@ -748,8 +772,10 @@ static ROOSTER: Fowl = Fowl {
             ],
             many: 7,
             half: [21.0, 18.0],
+            kind: TAIL,
             tip: 0.20,
             lean: [0.10, 0.45],
+            open: 0.75,
         },
         // The great sickle.
         Fan {
@@ -775,8 +801,10 @@ static ROOSTER: Fowl = Fowl {
             ],
             many: 1,
             half: [16.0, 16.0],
+            kind: TAIL,
             tip: 0.60,
             lean: [0.25, 0.25],
+            open: 0.0,
         },
         // The small ones, one inside the other.
         Fan {
@@ -802,8 +830,10 @@ static ROOSTER: Fowl = Fowl {
             ],
             many: 9,
             half: [15.0, 12.0],
+            kind: TAIL,
             tip: 0.50,
             lean: [0.30, 0.45],
+            open: 0.0,
         },
         Fan {
             from: &[
@@ -826,8 +856,10 @@ static ROOSTER: Fowl = Fowl {
             ],
             many: 7,
             half: [11.0, 9.5],
+            kind: TAIL,
             tip: 0.50,
             lean: [0.35, 0.40],
+            open: 0.0,
         },
     ],
     sheen,
@@ -1111,38 +1143,34 @@ mod tests {
     use super::*;
     use std::f32::consts::TAU;
 
-    /// What is inside its skin without the feathers.
-    #[test]
-    fn a_bare_cock_weighs_two_kilograms() {
-        let bare = COCK.flesh();
-        let ring = |a: f32| {
-            (0..64)
-                .map(|k| bare.at(a, k as f32 / 64.0 * TAU))
-                .collect::<Vec<_>>()
-        };
+    /// Weight of the trunk, and how far it is round the chest, without the
+    /// feathers.
+    fn bare(kind: &Kind) -> (f32, f32) {
+        let bare = kind.flesh();
+        let ring = |a: f32| (0..64).map(|k| bare.at(a, k as f32 / 64.0 * TAU)).collect::<Vec<_>>();
         let area = |a: f32| {
             let p = ring(a);
-            (0..64)
-                .map(|k| p[k].cross(p[(k + 1) % 64]))
-                .sum::<Vec3>()
-                .length()
-                * 0.5
+            (0..64).map(|k| p[k].cross(p[(k + 1) % 64])).sum::<Vec3>().length() * 0.5
         };
         let round = |a: f32| {
             let p = ring(a);
             (0..64).map(|k| p[k].distance(p[(k + 1) % 64])).sum::<f32>()
         };
-        let trunk = (0..bare.long() as usize)
-            .map(|a| area(a as f32))
-            .sum::<f32>()
-            * 1.0e-6;
-        let most = (0..bare.long() as usize)
-            .map(|a| round(a as f32))
-            .fold(0.0, f32::max);
-        // The measured cocks weigh 2.07 kg and are 289 mm round the chest. How
-        // much of that is legs and wings, which stand out of this skin, is an
-        // estimate: about a fifth.
-        assert!((1.55..1.95).contains(&trunk), "{trunk} kg");
-        assert!((280.0..310.0).contains(&most), "{most} mm round the chest");
+        let all = 0..bare.long() as usize;
+        let trunk = all.clone().map(|a| area(a as f32)).sum::<f32>() * 1.0e-6;
+        (trunk, all.map(|a| round(a as f32)).fold(0.0, f32::max))
+    }
+
+    /// The measured ones weigh 2.07 and 1.6 kg and are 289 and 255 mm round
+    /// the chest. How much of the weight is legs and wings, which stand out of
+    /// this skin, is an estimate: about a fifth.
+    #[test]
+    fn they_are_as_heavy_as_real_ones_without_their_coat() {
+        for (kind, heavy, wide) in [(&COCK, 2.07, 289.0), (&crate::hen::HEN, 1.6, 255.0)] {
+            let (trunk, most) = bare(kind);
+            println!("kg {}: {trunk}, {most} mm", kind.name);
+            assert!((0.75..0.95).contains(&(trunk / heavy)), "{}: {trunk} kg", kind.name);
+            assert!((most / wide - 1.0).abs() < 0.08, "{}: {most} mm", kind.name);
+        }
     }
 }

@@ -950,7 +950,7 @@ fn main() {
     }
     // `gape`: a cat with its jaws wide open.
     let gapes = what == "gape";
-    let plan = if gapes || matches!(what.as_str(), "curl" | "wash" | "stretch") { plan.with_jaws().with_lids() } else { plan };
+    let plan = if gapes || matches!(what.as_str(), "curl" | "wash" | "stretch" | "howl") || std::env::var_os("JAWS").is_some() { plan.with_jaws().with_lids() } else { plan };
     let plan = if std::env::var_os("STIFF").is_some() { plan } else { plan.with_toes() };
     // A mouse's paws are lost at a deer's coarseness, so the default follows the size.
     // Nose and lids are lost there as well, where a head is seen from close by.
