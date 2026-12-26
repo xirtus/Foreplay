@@ -653,7 +653,7 @@ mod tests {
         for i in 0..60 {
             was = now.body.clone();
             let at = velocity * (i as f32 * dt) + Vec3::Y * 0.02 + out * 0.80;
-            let ride = Ride { at, up: out, legs: 0.80, velocity, ground: out, yaw: 0.0, skis: 1.8, edge: 0.0, load: 1.0, sunk: 0.0, lands: 0.0, tall: 0.0, turn: 0.0, tuck: 0.0, stops: 0.0, flies: false, flight: [-9.0, 0.0], shoves: 0.0, trick: None, close: 0.0 };
+            let ride = Ride { at, up: out, legs: 0.80, velocity, ground: out, yaw: 0.0, skis: 1.8, edge: 0.0, load: 1.0, sunk: 0.0, lands: 0.0, tall: 0.0, turn: 0.0, tuck: 0.0, stops: 0.0, flies: false, flight: [-9.0, 0.0], shoves: 0.0, trick: None, close: 0.0, waits: None };
             me.step(dt, &ride, |_, z| -fall * z, &mut now);
         }
         let mut t = Tumble::new(&build, 80.0, &was, &now, dt);

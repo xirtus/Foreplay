@@ -3012,7 +3012,7 @@
     "id": "powder",
     "name": "Powder: skis on snow with depth and a memory",
     "category": "gameplay",
-    "summary": "The ski showcase: two skis, a pair of legs and a weight above them, on snow that packs until it carries. Skiers sink when slow and rise when fast, carve and skid by what the snow can hold, swallow moguls with their knees, drop off cliffs, fly off jumps with filmed backflips and throw powder that carries its own wind. Somebody thrown off their skis tumbles by weight and joints alone, and gets up and skis on. A body on Instinct follows; a pilot finds the way down a winter mountain grown by TerrainForge, between the trees of its forest.",
+    "summary": "The ski showcase: two skis, a pair of legs and a weight above them, on snow that packs until it carries. Skiers sink when slow and rise when fast, carve and skid by what the snow can hold, swallow moguls with their knees, drop off cliffs, fly off jumps with filmed backflips and throw powder that carries its own wind. Somebody thrown off their skis tumbles by weight and joints alone, and gets up and skis on. Friends stand about on their poles, talk and point. A body on Instinct follows; a pilot finds the way down a winter mountain grown by TerrainForge, between the trees of its forest.",
     "status": "experimental",
     "crate": "foreplay-powder",
     "paths": [
@@ -3046,7 +3046,7 @@
       "crates/foreplay-powder/README.md"
     ],
     "repo": "",
-    "notes": "Pictures: cargo run --release -p foreplay-showcase --example ski_stills -- OUT.ppm forest 4.6 480 560 6 (0 rays print a log; scenes powder, moguls, groomed, fall, drop, jump, bowl, forest; TRIP=seconds throws them; TRICK=full or cross; HERD=x,y,z,n elk; FALLING=mm/h snow). Everything physical is in the tests: cargo test --release -p foreplay-powder -- --nocapture. The body is foreplay_motion::ski::Downhill, whose turns (turn.rs) and tricks (trick.rs) were tracked in films, the gear foreplay_showcase::play::skis, the snow foreplay_snow::cover."
+    "notes": "Pictures: cargo run --release -p foreplay-showcase --example ski_stills -- OUT.ppm forest 4.6 480 560 6 (0 rays print a log; scenes powder, moguls, groomed, fall, drop, jump, bowl, forest, cross, friends; TRIP=seconds throws them; TRICK=full or cross; HERD=x,y,z,n elk; FALLING=mm/h snow). Everything physical is in the tests: cargo test --release -p foreplay-powder -- --nocapture. The body is foreplay_motion::ski::Downhill, whose turns (turn.rs) and tricks (trick.rs) were tracked in films, the gear foreplay_showcase::play::skis, the snow foreplay_snow::cover."
   },
   {
     "id": "ragdoll",
@@ -4151,6 +4151,40 @@
     ],
     "license": "GPL-3.0-only",
     "docs": [],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "town-lives",
+    "name": "A town that lives by itself",
+    "category": "world",
+    "summary": "People of the hill town with a home behind a real front door, a job, meals, money, sleep, friends and love. Eris decides what each does and why; a few have a body that walks there, sits down at the café, stands and talks, and goes home. A day takes an hour. Whoever is inside a house is not drawn yet.",
+    "status": "experimental",
+    "crate": "foreplay-showcase",
+    "paths": [
+      "crates/foreplay-showcase/src/play/lives.rs",
+      "crates/foreplay-showcase/src/play/footpaths.rs",
+      "crates/foreplay-showcase/src/play/crowd.rs"
+    ],
+    "entry": [
+      "Lives",
+      "Crowd::live_here",
+      "Footpaths"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [
+      "eris",
+      "town-things"
+    ],
+    "tags": [
+      "sandbox",
+      "npc"
+    ],
+    "license": "",
+    "docs": [
+      "crates/foreplay-eris/README.md"
+    ],
     "repo": "",
     "notes": ""
   },
