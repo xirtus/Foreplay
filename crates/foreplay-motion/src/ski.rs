@@ -14,7 +14,7 @@
 use crate::duo::{Build, Fingers};
 use crate::flight::Flight;
 use crate::trick::Trick;
-use crate::limbs::{SLANT, One, Shaft, Trunk};
+use crate::limbs::{Aim, SLANT, One, Shaft, Trunk};
 use crate::own::{Style, Upper, smooth};
 use crate::skeleton::{Globals, wrap_pi};
 use crate::strides::{ANKLE, Carriage, Sole};
@@ -115,6 +115,29 @@ impl Skiing {
     }
 }
 
+/// How a last pose differs from the one that takes over. It melts away while the new one goes on moving.
+///
+/// Mixing with a pose that stands still leaps when a joint gets more than half a turn from it; this never does.
+#[derive(Clone, Debug)]
+pub struct Gap {
+    root: Vec3,
+    joints: Vec<Quat>,
+    skis: [Ski; 2],
+    poles: [Quat; 2],
+    /// Wrist, turn of the hand and side of the elbow, as the chest sees them.
+    hands: [(Vec3, Quat, Vec3); 2],
+}
+
+/// Each joint as seen from its parent.
+fn locals(build: &Build, g: &Globals) -> Vec<Quat> {
+    build.sk.parents.iter().zip(&g.rot).map(|(p, q)| p.map_or(*q, |p| g.rot[p].inverse() * *q)).collect()
+}
+
+/// `d` or its twin, whichever is the shorter way.
+fn short(d: Quat) -> Quat {
+    if d.w < 0.0 { -d } else { d }
+}
+
 /// The body on the skis.
 #[derive(Clone)]
 pub struct Downhill {
@@ -143,6 +166,10 @@ pub struct Downhill {
     /// What the arms, the back and the legs do on a long flight, and how many there were.
     soars: Flight,
     split: f32,
+    /// How much they stand on a wall.
+    walls: f32,
+    /// The way they face, upright or out from a wall.
+    stands: Quat,
     flights: u32,
     /// The trick they are at, the way they went into it, and how much of the body it has.
     does: Option<(&'static Trick, bool, f32)>,
@@ -189,6 +216,8 @@ impl Downhill {
             air: 0.0,
             soars: Flight { high: 1.0, ..Flight::default() },
             split: 0.0,
+            walls: 0.0,
+            stands: Quat::IDENTITY,
             flights: 0,
             does: None,
             tricks: 0.0,
@@ -260,7 +289,8 @@ impl Downhill {
             let own = (snow(at.x, at.z) - level) - (at.y - foot.y);
             // In deep snow both stand on what they have packed, and the wall of the trench is no slope.
             let own = own.clamp(-0.12, 0.12) * (1.0 - 0.7 * ride.close) * size * (1.0 - self.air) * (1.3 - ride.sunk / 0.15).clamp(0.0, 1.0);
-            self.own[k] += (own - self.own[k]) * near(35.0);
+            // A foot follows as fast as a leg can.
+            self.own[k] += ((own - self.own[k]) * near(35.0)).clamp(-2.5 * dt, 2.5 * dt);
             let at = at + Vec3::Y * self.own[k];
             // In the air the tips hang back a little, and one more than the other.
             let turn = Quat::from_mat3(&Mat3::from_cols(left, n, ahead)) * Quat::from_rotation_z(-ride.edge) * Quat::from_rotation_x(-0.05 * self.air + 0.03 * s * self.air);
@@ -300,7 +330,11 @@ impl Downhill {
         let bow = (-0.62 * self.back / (0.6 * 0.42 * size)).clamp(0.20, 0.94).asin();
         // What they did on film at this moment of such a turn.
         self.turning.step(dt, ride.up.dot(left).clamp(-1.0, 1.0).asin(), ride.sunk);
-        let turns = self.turning.on * (1.0 - ride.tuck) * (1.0 - self.air) * (1.0 - self.soars.big);
+        // On the wall of a halfpipe the whole body stands out from it.
+        let walls = smooth(((0.76 - n.y) / 0.24).clamp(0.0, 1.0));
+        self.walls += (walls - self.walls) * near(12.0);
+        let walls = self.walls;
+        let turns = self.turning.on * (1.0 - ride.tuck) * (1.0 - self.air) * (1.0 - self.soars.big) * (1.0 - walls);
         let moment = self.turning.moment(0.12);
         let bow = bow + moment.fold * turns;
         let bow = bow.max(1.25 * ride.tuck) + 0.10 * self.air;
@@ -317,6 +351,14 @@ impl Downhill {
         let over = ride.up.dot(ahead).clamp(-1.0, 1.0).asin();
         let pitch = n.dot(turned * Vec3::Z).clamp(-1.0, 1.0).asin();
         let turn = turned * Quat::from_rotation_x((0.6 * pitch + 0.4 * over).clamp(-0.6, 0.6)) * Quat::from_rotation_z(0.62 * left.y.clamp(-0.7, 0.7).asin() - 0.12 * side) * Quat::from_rotation_x(0.45 * self.bow);
+        let on_wall = {
+            let z = ahead.reject_from_normalized(ride.up).normalize_or(ahead);
+            Quat::from_mat3(&Mat3::from_cols(ride.up.cross(z), ride.up, z)) * Quat::from_rotation_y(0.42 * counter * (1.0 - 0.6 * walls))
+        };
+        // Hands and eyes go by that too.
+        self.stands = Quat::from_rotation_y(self.face).slerp(on_wall, walls);
+        let on_wall = on_wall * Quat::from_rotation_x(0.45 * self.bow);
+        let turn = turn.slerp(on_wall, walls);
         let mut hips = ride.at + ahead * self.back;
         for _ in 0..2 {
             for (k, s) in soles.iter().enumerate() {
@@ -354,7 +396,7 @@ impl Downhill {
         let spot = ride.at + way * far;
         let spot = spot.with_y(snow(spot.x, spot.z)) - ride.at;
         self.eyes += (spot - self.eyes) * near(5.0);
-        self.one.look(Quat::from_rotation_y(self.face), &Trunk { look: Vec3::ONE, ..Trunk::default() }, ride.at + self.eyes, g);
+        self.one.look(self.stands, &Trunk { look: Vec3::ONE, ..Trunk::default() }, ride.at + self.eyes, g);
 
         self.plants(dt, ride, foot, (ahead, left), fast, &snow);
         for k in 0..2 {
@@ -549,7 +591,7 @@ impl Downhill {
         let near = |rate: f32| 1.0 - (-rate * dt).exp();
         let s = if k == 0 { 1.0 } else { -1.0 };
         let shoulder = g.pos[self.one.joints.arms[k][1]];
-        let heading = Quat::from_rotation_y(self.face);
+        let heading = self.stands;
         let (w, tuck, air) = (smooth(self.weight[k]), ride.tuck, self.air);
         // Before them and apart, where they can see both; wider the less there is to stand on.
         let quiet = Vec3::new(0.14 * s, -0.35, 0.33);
@@ -669,9 +711,68 @@ impl Downhill {
             .unwrap_or_default()
     }
 
-    /// `share` of how it was before, joint by joint, with the feet still in their boots.
-    pub fn fade(&self, now: &mut Skiing, was: &Skiing, share: f32) {
-        now.fade(&self.one.build, was, share);
+    /// How `was` differs from `now`, for [`Self::fade`].
+    #[must_use]
+    pub fn gap(&self, now: &Skiing, was: &Skiing) -> Gap {
+        let build = &self.one.build;
+        let way = |p: &Pole| (p.tip - p.top).normalize_or(Vec3::NEG_Y);
+        Gap {
+            root: was.body.pos[0] - now.body.pos[0],
+            joints: locals(build, &was.body).into_iter().zip(locals(build, &now.body)).map(|(a, b)| short(a * b.inverse())).collect(),
+            skis: [0, 1].map(|k| Ski { at: was.skis[k].at - now.skis[k].at, turn: short(was.skis[k].turn * now.skis[k].turn.inverse()) }),
+            poles: [0, 1].map(|k| Quat::from_rotation_arc(way(&now.poles[k]), way(&was.poles[k]))),
+            hands: [0, 1].map(|k| {
+                let (a, b) = (self.held(k, &was.body), self.held(k, &now.body));
+                (a.0 - b.0, short(a.1 * b.1.inverse()), a.2 - b.2)
+            }),
+        }
+    }
+
+    /// Wrist, turn of the hand and side of the elbow, as the chest sees them.
+    fn held(&self, k: usize, g: &Globals) -> (Vec3, Quat, Vec3) {
+        let chest = self.one.joints.trunk[3];
+        let [_, arm, fore, wrist] = self.one.joints.arms[k];
+        let (at, turn) = (g.pos[chest], g.rot[chest].inverse());
+        let side = (g.pos[fore] - g.pos[arm].lerp(g.pos[wrist], 0.5)).normalize_or(Vec3::NEG_Y);
+        (turn * (g.pos[wrist] - at), turn * g.rot[wrist], turn * side)
+    }
+
+    /// `share` of the way back to how it was before, with the feet still in their boots.
+    pub fn fade(&self, now: &mut Skiing, gap: &Gap, share: f32) {
+        let part = |d: Quat| Quat::from_scaled_axis(d.to_scaled_axis() * share);
+        let one = &self.one;
+        let held = [0, 1].map(|k| self.held(k, &now.body));
+        let live = locals(&one.build, &now.body);
+        let rot: Vec<Quat> = live.iter().zip(&gap.joints).map(|(q, d)| (part(*d) * *q).normalize()).collect();
+        let root = now.body.pos[0] + gap.root * share;
+        one.build.sk.fk(root, &rot, &mut now.body);
+        // Between two easy poses an arm turned joint by joint may pass a painful one: they move the hand instead.
+        for k in 0..2 {
+            let g = &mut now.body;
+            let chest = one.joints.trunk[3];
+            let (at, turn) = (g.pos[chest], g.rot[chest]);
+            let ((wrist, hand, side), (dw, dh, ds)) = (held[k], gap.hands[k]);
+            for j in one.joints.arms[k] {
+                let up = one.build.sk.parents[j].map_or(Quat::IDENTITY, |p| g.rot[p]);
+                one.set(j, up * live[j], g);
+            }
+            one.arm(k, Aim { wrist: at + turn * (wrist + dw * share), turn: turn * part(dh) * hand, pole: turn * (side + ds * share), palm: 0.0 }, g);
+            for j in one.joints.arms[k] {
+                let up = one.build.sk.parents[j].map_or(Quat::IDENTITY, |p| g.rot[p]);
+                let own = one.own(j, g);
+                one.set(j, up * live[j].slerp(own, (share * 6.0).min(1.0)), g);
+            }
+        }
+        for k in 0..2 {
+            let s = &mut now.skis[k];
+            *s = Ski { at: s.at + gap.skis[k].at * share, turn: part(gap.skis[k].turn) * s.turn };
+            let p = &mut now.poles[k];
+            // The pole is where the hand is.
+            let (palm, wrist) = (&self.one.build.palms[k], self.one.joints.arms[k][3]);
+            let down = part(gap.poles[k]) * (p.tip - p.top);
+            let top = now.body.pos[wrist] + now.body.rot[wrist] * (palm.at + palm.faces.normalize() * GRIP) - down.normalize_or(Vec3::NEG_Y) * (0.06 * self.one.build.size);
+            *p = Pole { top, tip: top + down, set: p.set && share < 0.1 };
+        }
         let size = self.one.build.size;
         for (leg, Ski { at, turn }) in self.one.joints.legs.into_iter().zip(now.skis) {
             let g = &mut now.body;

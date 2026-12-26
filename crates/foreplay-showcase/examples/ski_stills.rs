@@ -15,7 +15,7 @@ use foreplay_powder::mountain::{Mountain, Tree, Winter};
 use foreplay_powder::pilot::Pilot;
 use foreplay_powder::rider::Rider;
 use foreplay_powder::ski::{Skis, Wish};
-use foreplay_powder::slope::{Kicker, Moguls, Slope};
+use foreplay_powder::slope::{Pipe, Kicker, Moguls, Slope};
 use foreplay_powder::spray::{DUST, Spray};
 use foreplay_showcase::mesh::mat;
 use foreplay_showcase::play::people::GamePerson;
@@ -330,6 +330,8 @@ impl Run {
             "carve" => (Slope::groomed(num("FALL", 20.0)), Skis::PISTE, num("FAST", 17.0)),
             "moguls" => (Slope::moguls(28.0), Skis::MOGUL, 6.0),
             "drop" => (Slope { cliff: Some([12.0, num("CLIFF", 5.0)]), ..Slope::new(num("FALL", 34.0), 2.6, num("RHO", 70.0)) }, Skis::POWDER, 8.5),
+            "rollers" => (Slope { rollers: Some([10.0, 90.0, num("LONG", 8.6), num("HIGH", 0.55)]), ..Slope::groomed(num("FALL", 12.0)) }, Skis::PISTE, num("FAST", 14.5)),
+            "pipe" => (Slope { pipe: Some(Pipe::BIG), ..Slope::groomed(num("FALL", 18.0)) }, Skis::PISTE, num("FAST", 9.0)),
             "shelf" => (Slope { cliff: Some([num("EDGE", 1.8), num("CLIFF", 2.0)]), ..Slope::new(num("FALL", 34.0), 2.6, num("RHO", 70.0)) }, Skis::POWDER, num("FAST", 3.2)),
             "jump" => (Slope { kicker: Some(Kicker::booter(0.0, 9.0)), ..Slope::new(num("FALL", 28.0), 1.2, num("RHO", 220.0)) }, Skis::MOGUL, num("FAST", 6.0)),
             "fall" => (Slope { pit: Some([0.0, 6.0, 2.2, 5.0]), ..Slope::new(20.0, 1.4, 110.0) }, Skis::POWDER, 0.0),
@@ -395,6 +397,8 @@ impl Run {
             }
             "moguls" => Moguls::FIELD.ride(s, Moguls::FIELD.line(0.1), 7.5, 0.0),
             "fall" | "shelf" => Wish::default(),
+            "pipe" => Pipe::BIG.ride(s, &mut self.side),
+            "rollers" => Wish { tuck: num("TUCK", 0.0), ..Wish::default() },
             "jump" => Wish { turn: if t > 4.0 { ((t - 4.0) * TAU / 1.8).sin() } else { 0.0 }, pop: if s.air > 0.0 || s.at.z > 9.4 { 0.0 } else if s.at.z + 0.12 * s.velocity.z > 9.0 { 1.0 } else if s.at.z > 5.0 { 0.33 } else { 0.0 }, ..Wish::default() },
             "drop" => Wish { turn: if t > 3.2 { (0.7 * ((t - 3.2) * TAU / 2.8).sin()).clamp(-0.8, 0.8) } else { 0.0 }, ..Wish::default() },
             _ => Wish { turn: (t * TAU / num("BEAT", 2.6)).cos(), ..Wish::default() },
@@ -734,6 +738,11 @@ fn main() {
             let mut eye = target + out * num(11, 5.0) + Vec3::Y * num(10, 0.3);
             // The slope falls away under whoever stands down the hill.
             eye.y += run.cover.top(&run.slope, eye.x, eye.z) - run.cover.top(&run.slope, target.x, target.z);
+            if run.scene == "pipe" {
+                // From the floor of the pipe.
+                eye.x = 0.2 * target.x;
+                eye.y = run.cover.top(&run.slope, eye.x, eye.z) + 1.6;
+            }
             eye.y = eye.y.max(run.cover.top(&run.slope, eye.x, eye.z) + 0.25);
             if let Some(h) = &run.herd {
                 eprintln!("elk {:.1?} m from the first skier", h.elk.iter().map(|e| e.walker.at.distance(path[path.len() - 1])).collect::<Vec<_>>());
@@ -966,6 +975,8 @@ fn crag(s: &mut Set, slope: &Slope) {
         })
     });
     // Big ones carry the edge, small ones lie at the foot and stick out above.
+    // They reach up to the bank of snow, so that no bare wall shows over them.
+    let tall = (high + 1.6) / (1.1 * high);
     let mut x = -34.0;
     let mut i = 0usize;
     while x < 34.0 {
@@ -975,16 +986,22 @@ fn crag(s: &mut Set, slope: &Slope) {
         let foot = slope.column(x, z + 1.7).top();
         // Where they jump the rock stays under the snow.
         let calm = (1.0 - (x / 3.0).powi(2)).max(0.0);
-        let size = 0.86 + 0.42 * pick(1.0) * (1.0 - calm);
+        let grown = 1.0 + (tall - 1.0) * ((x.abs() - 2.2) / 2.5).clamp(0.0, 1.0);
+        let size = grown * (0.86 + 0.42 * pick(1.0) * (1.0 - calm));
         let turn = Quat::from_rotation_y(0.9 * (pick(2.0) - 0.5) + if i % 2 == 0 { 0.0 } else { std::f32::consts::PI });
         s.scene.stands.push(Stand { of: kinds[(i * 5 + i / 6) % 4].clone(), at: v(x, foot - 0.5, z + 0.5 + 0.8 * (pick(3.0) - 0.5)), turn, size });
+        // Where they jump a second row, set back, takes the wall up to the snow.
+        if grown < tall {
+            let turn = turn * Quat::from_rotation_y(std::f32::consts::PI);
+            s.scene.stands.push(Stand { of: kinds[(i * 3 + 1) % 4].clone(), at: v(x + 0.2 * high, foot + 0.62 * high, z - 0.40), turn, size: 0.84 });
+        }
         if pick(4.0) > 0.45 {
             let (x, z) = (x + 3.0 * (pick(5.0) - 0.5), z + 2.4 + 2.5 * pick(6.0));
             if x.abs() > 2.0 {
                 s.scene.stands.push(Stand { of: kinds[4 + i % 2].clone(), at: v(x, slope.column(x, z).top() - 0.3, z), turn: Quat::from_rotation_y(e * 2.4), size: 0.6 + 0.8 * pick(7.0) });
             }
         }
-        x += high * (0.42 + 0.30 * pick(8.0));
+        x += grown * high * (0.42 + 0.30 * pick(8.0));
         i += 1;
     }
 }
