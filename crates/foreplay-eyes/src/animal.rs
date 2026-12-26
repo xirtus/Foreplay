@@ -151,6 +151,8 @@ pub enum AnimalEye {
     /// Halibut: a ball of speckled skin, a dark pupil in a gold rim with a flap
     /// over it.
     Halibut,
+    /// Anglerfish of the deep: a small milky eye with a clear lens in it.
+    Angler,
     /// Giant Pacific octopus: copper on white, with a level bar for a pupil.
     Octopus,
     /// Squids: mother of pearl, with a small round pupil.
@@ -298,6 +300,7 @@ impl AnimalEye {
             Self::Silverside => 6.5,
             Self::Anchovy => 5.0,
             Self::Halibut => 9.0,
+            Self::Angler => 3.0,
             Self::Octopus => 12.0,
             Self::Squid => 8.0,
             Self::Kraken => 460.0,
@@ -379,6 +382,7 @@ impl AnimalEye {
             | Self::Silverside
             | Self::Anchovy
             | Self::Halibut
+            | Self::Angler
             | Self::Octopus
             | Self::Kraken
             | Self::Sheephead
@@ -402,6 +406,7 @@ impl AnimalEye {
             iris_mirror: look.mirror,
             iris_aside: look.aside,
             lens: look.lens,
+            lens_milk: look.milk,
             ..EyeSurface::default()
         }
     }
@@ -424,6 +429,7 @@ impl AnimalEye {
             fringe: 0.0,
             mirror: 0.0,
             lens: false,
+            milk: Vec3::ZERO,
             zone: 0.22,
             hue: Hue::Cells(Cells {
                 low: None,
@@ -1322,6 +1328,23 @@ impl AnimalEye {
                 )
                 .foil([0.60, 0.60, 0.62], 0.55)
             },
+            Self::Angler => Look {
+                dome: 1.20,
+                lens: true,
+                milk: Vec3::new(0.070, 0.090, 0.190),
+                mirror: 0.06,
+                zone: 0.30,
+                white: Vec3::new(0.16, 0.13, 0.24),
+                ..look(
+                    0.90,
+                    0.44,
+                    round,
+                    [0.060, 0.050, 0.120],
+                    [0.22, 0.18, 0.32],
+                    [0.50, 0.45, 0.68],
+                )
+                .foil([0.45, 0.42, 0.70], 0.30)
+            },
             Self::Halibut => Look {
                 veil: 0.34,
                 dome: 1.08,
@@ -1610,6 +1633,8 @@ struct Look {
     mirror: f32,
     /// Whether the ball of the lens is seen in the pupil, as under water.
     lens: bool,
+    /// What a clouded lens scatters back; none for a clear one.
+    milk: Vec3,
     /// How far out the colour round the pupil reaches.
     zone: f32,
     hue: Hue,
