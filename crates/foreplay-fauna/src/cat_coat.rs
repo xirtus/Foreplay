@@ -625,7 +625,7 @@ impl Skin {
                 .lerp(skin, 0.90 * smooth(0.62 + wide, 0.22 + wide, hollow));
             let long = match who {
                 Cat::Lion => 0.030,
-                Cat::Lioness => 0.040,
+                Cat::Lioness => 0.052,
                 Cat::Bobcat | Cat::Lynx => 0.042,
                 Cat::House => 0.040,
                 _ => 0.028,

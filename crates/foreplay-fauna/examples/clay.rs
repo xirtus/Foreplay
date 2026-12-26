@@ -68,8 +68,8 @@ fn main() {
         )
     } else {
         (
-            head.head.lerp(head.tail, 0.42),
-            WIDE as f32 / (1.45 * long),
+            head.head.lerp(head.tail, 0.36),
+            WIDE as f32 / (1.75 * long),
         )
     };
     let views = [

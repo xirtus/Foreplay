@@ -89,7 +89,7 @@ impl Skin {
         let mut c = orange * (1.0 + 0.4 * p.mottle + 0.12 * fine + 0.30 * self.tufts(m, 3.2, 12.0, 21));
         let edge = m.x / 110.0 + 0.10 * smooth(-150.0, -230.0, m.y);
         let ruff = smooth(0.86, 1.10, edge + 0.04 * some) * smooth(190.0, 130.0, m.z) * smooth(-120.0, -170.0, m.y);
-        let mut hair = 3.4 + 7.0 * smooth(-90.0, -210.0, m.y) + 8.0 * ruff;
+        let mut hair = 3.4 + 7.0 * smooth(-90.0, -210.0, m.y) + 24.0 * ruff;
 
         // Rust brown down the bridge, greyer over the nose.
         let bridge = smooth(48.0, 34.0, m.x + ragged) * smooth(-150.0, -120.0, m.y) * smooth(50.0, 64.0, m.z);
@@ -125,15 +125,15 @@ impl Skin {
         let stripe = smooth(-0.8, 0.9, STROKES.inside(slant, wobble - 1.6 * pads * smooth(56.0, 38.0, m.z))) * smooth(-2.0, 2.0, own.y + 400.0) * 0.96;
         blend(&mut c, BLACK * 1.3, stripe);
         let tear = near(vec3(m.x, 0.0, m.z), &[[43.0, 0.0, 114.0], [40.0, 0.0, 102.0], [41.0, 0.0, 88.0]]);
-        blend(&mut c, BLACK * 1.6, smooth(7.0, 2.0, tear + 0.6 * ragged) * smooth(82.0, 104.0, m.z) * 0.85);
+        blend(&mut c, BLACK * 1.6, smooth(7.0, 2.0, tear + 0.6 * ragged) * smooth(90.0, 108.0, m.z) * 0.50);
 
         // White below, black at the corner of the mouth.
-        let chin = smooth(12.0, 0.0, m.x - 58.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
-        blend(&mut c, white, chin.max(smooth(-14.0, -30.0, m.z + ragged) * smooth(-260.0, -200.0, m.y) * 0.8 * (1.0 - stripe)));
+        let chin = smooth(12.0, 0.0, m.x - 47.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
+        blend(&mut c, white, chin.max(smooth(-14.0, -30.0, m.z + ragged) * smooth(-260.0, -200.0, m.y) * (0.8 - 0.35 * smooth(44.0, 54.0, m.x)) * (1.0 - stripe)));
         let corner = near(vec3(own.x, 0.0, own.z), &[[37.0, 0.0, -6.0], [43.0, 0.0, -13.0]]) + 9.0 * smooth(-80.0, -96.0, own.y);
         blend(&mut c, BLACK * 1.2, smooth(5.5, 3.0, corner + 0.9 * ragged) * 0.92);
-        blend(&mut c, BLACK * 1.5, crate::lion_coat::chin_dust(crate::cat_coat::Cat::Tiger, m, p.w));
-        c *= 1.0 - 0.62 * crate::lion_coat::chin_fold(m, 58.0);
+        blend(&mut c, BLACK * 1.5, crate::lion_coat::chin_dust(crate::cat_coat::Cat::Tiger, m, p.w) * 0.40);
+        c *= 1.0 - 0.62 * crate::lion_coat::chin_fold(m, 47.0);
         hair += chin * (3.0 + 11.0 * smooth(-22.0, -48.0, m.z));
 
         let [lips, groove, under] = crate::lion_coat::mouth(crate::cat_coat::Cat::Tiger, m, p.w, nose, 52.0);
