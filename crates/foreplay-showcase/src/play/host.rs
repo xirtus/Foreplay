@@ -347,7 +347,7 @@ impl HostSession {
 
     /// Sample rate of [`Self::audio`] (Hz).
     /// Where the last [`Self::frame`] spent its render time, one line:
-    /// `encode_ms= wait_ms= copy_ms= (submit= prep= cull= falls= ocean= rest= hud=) rt= sv= up= draws= internal=WxH`
+    /// `encode_ms= wait_ms= copy_ms= (submit= prep= cull= falls= ocean= rest= hud=) rt= sv=WHOLE+MOVED up= draws= internal=WxH`
     /// (encode = CPU encode and submit, split by stage, wait = until the GPU finished the frame and the readback, copy =
     /// reading the mapped pixels).
     pub fn timing(&self) -> String {
@@ -355,7 +355,7 @@ impl HostSession {
         let (wait, copy) = self.renderer.last_readback_ms;
         let ([ocean, cull, falls, rest, submit, prep, hud], falls_on) = self.renderer.last_encode_ms;
         format!(
-            "ticks_ms={:.1} scene_ms={:.1} draw_wait_ms={:.1} encode_ms={:.1} wait_ms={wait:.1} copy_ms={copy:.1} (submit={submit:.1} prep={prep:.1} cull={cull:.1} falls={falls:.1}{} ocean={ocean:.1} rest={rest:.1} hud={hud:.1}) rt={} sv={} up={} draws={} internal={}x{}",
+            "ticks_ms={:.1} scene_ms={:.1} draw_wait_ms={:.1} encode_ms={:.1} wait_ms={wait:.1} copy_ms={copy:.1} (submit={submit:.1} prep={prep:.1} cull={cull:.1} falls={falls:.1}{} ocean={ocean:.1} rest={rest:.1} hud={hud:.1}) rt={} sv={}+{} up={} draws={} internal={}x{}",
             self.game_ms[0],
             self.game_ms[1],
             self.game_ms[2],
@@ -363,6 +363,7 @@ impl HostSession {
             if falls_on { "" } else { ",off" },
             self.renderer.water_rt_on() as u8,
             s.streamed_vertices,
+            s.moved_vertices,
             s.uploads,
             s.draws,
             s.internal.0,
@@ -522,6 +523,41 @@ mod tests {
             println!("picture {n}: {off:?} values differ and by how much, {anyway:?} between two others");
             assert!(off.0 <= anyway.0 * 2 && off.1 <= anyway.1.saturating_mul(2), "picture {n}");
         }
+    }
+
+    /// People sent as places and normals only give the same picture as sent whole, and nearly all of
+    /// them are. `FP_SHOTS=dir` keeps the pictures.
+    /// `cargo test -p foreplay-showcase --release moved_people -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "builds the island and needs a Vulkan adapter"]
+    fn moved_people_look_the_same() {
+        let args: Vec<String> = ["--spawn", "plaza", "--width", "330", "--height", "180", "--fixed-res"].iter().map(|s| s.to_string()).collect();
+        let mut s = HostSession::new(&args).expect("session");
+        // whoever changes to another step of detail is sent whole twice
+        let mut settled = false;
+        for _ in 0..10 {
+            s.frame(1.0 / 60.0);
+            let p = s.renderer.last_play_stats;
+            println!("whole {} moved {}", p.streamed_vertices, p.moved_vertices);
+            settled = p.moved_vertices > p.streamed_vertices * 5;
+        }
+        assert!(settled);
+        let mut shots = Vec::new();
+        for on in [true, false, true] {
+            s.renderer.move_on_gpu(on);
+            for _ in 0..3 {
+                s.frame(0.0);
+            }
+            let img = s.frame(0.0).clone();
+            if let Some(dir) = std::env::var_os("FP_SHOTS") {
+                img.save(std::path::Path::new(&dir).join(format!("moved-{}-{on}.png", shots.len()))).expect("a picture");
+            }
+            shots.push(img.into_raw());
+        }
+        let far = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(a, b)| a.abs_diff(**b) > 2).count();
+        let (other, anyway) = (far(&shots[0], &shots[1]), far(&shots[0], &shots[2]));
+        println!("{other} values differ, {anyway} between two others");
+        assert!(other <= anyway * 2 + shots[0].len() / 500, "{other} {anyway}");
     }
 
     /// The GPU draws while the CPU prepares the next frame: after a long pause the frame before is

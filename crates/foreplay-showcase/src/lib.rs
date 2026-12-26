@@ -11,6 +11,7 @@ mod cull;
 mod draw_aside;
 pub mod cliff;
 pub mod falls_fx;
+mod gpu_move;
 pub mod gpu_skin;
 pub mod gpu_timer;
 pub mod late_look;
