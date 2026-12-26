@@ -395,6 +395,7 @@ pub static WHITE_BACKED: Kind = Kind {
         arm: 415.0,
         lance: 0.10,
         small: 0.50,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[

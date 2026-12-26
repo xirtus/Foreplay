@@ -46,6 +46,7 @@ mod coat;
 pub mod condor;
 pub mod cormorant;
 mod creature;
+pub mod crane;
 pub mod crow;
 pub mod decapod;
 pub mod dye;
