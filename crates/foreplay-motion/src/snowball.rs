@@ -753,7 +753,7 @@ impl Thrower {
         let heading = Quat::from_rotation_y(self.legs.yaw);
         let t = self.t;
         // Close to the belly: that is easiest on the back.
-        let front = |r: f32| chest + heading * Vec3::new(0.0, -0.15 * size, 0.13 * size + r);
+        let front = |r: f32| chest + heading * Vec3::new(0.0, -0.24 * size, 0.12 * size + r);
         let (middle, open, r) = match (self.act, self.load) {
             (Act::Lift { down, at, r, .. }, _) => {
                 if t > down + 0.6 * DIG && self.load.is_none() {
