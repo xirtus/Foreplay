@@ -119,7 +119,7 @@ impl Skin {
         let limb = on >= bone::LEGS;
         let blend = |c: &mut Vec3, to: Vec3, k: f32| *c = c.lerp(to, k.clamp(0.0, 1.0));
 
-        if on <= bone::CHEST || limb {
+        if on <= bone::CHEST || limb || on == bone::NECK {
             // Darker along the spine, paler down the flanks.
             blend(
                 &mut c,
@@ -177,9 +177,12 @@ impl Skin {
         }
         if on == bone::NECK || on == bone::NAPE {
             hair *= 1.35;
+            // The brown of the cheeks runs out on the neck.
+            let m = crate::deer::SKULL.mm(q);
+            c = Self::deer_cheek(c, m);
             // The throat patch, high up under the jaw.
             let throat = smooth(0.1, 0.6, n.z - n.y * 0.4)
-                * smooth(1.10, 1.16, q.y + w)
+                * smooth(-150.0, -84.0, m.y + 1000.0 * w)
                 * smooth(0.055, 0.03, q.x.abs() + w);
             blend(&mut c, white, throat);
         }
@@ -191,6 +194,13 @@ impl Skin {
             hair: hair * self.size,
             rough: 0.72,
         }
+    }
+
+    /// Greyer brown on the cheeks, `m` on the skull in millimetres. It runs out
+    /// down the neck, with no line where head and neck meet.
+    fn deer_cheek(base: Vec3, m: Vec3) -> Vec3 {
+        let ahead = m.z + 0.8 * (m.y + 40.0).min(0.0);
+        base.lerp(vec3(0.225, 0.165, 0.115), 0.45 * smooth(-350.0, -200.0, ahead))
     }
 
     /// The face of a white-tailed deer: a rufous cap, a dusky bridge, white
@@ -214,9 +224,11 @@ impl Skin {
                 rough: 0.42,
             };
         }
-        let mut hair = 0.0032 + 0.0050 * smooth(-60.0, -200.0, m.z);
+        let mut hair = 0.0032
+            + 0.0050 * smooth(-60.0, -200.0, m.z)
+            + 0.0060 * smooth(-190.0, -260.0, m.z);
         // Brown cheeks, paler and greyer towards the nose.
-        let mut c = base.lerp(vec3(0.225, 0.165, 0.115), 0.45) * fleck;
+        let mut c = Self::deer_cheek(base, m) * fleck;
         blend(
             &mut c,
             vec3(0.260, 0.205, 0.155) * fleck,
