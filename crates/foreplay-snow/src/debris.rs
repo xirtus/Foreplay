@@ -2,8 +2,26 @@
 use crate::field::*;
 use crate::util::*;
 use crate::volume::{FAR, World};
+use foreplay_lattice::pile::{Habit, Pile, Plane, Stone};
+use foreplay_lattice::shatter::Stuff;
 
 pub const SHAPES: usize = 10;
+/// The first shapes are rounded clumps, the others cleaved blocks.
+const ROUND: u32 = 3;
+/// Most solid pieces that one break leaves; what is finer still flies as grains.
+const PIECES: usize = 240;
+/// Pieces smaller than this radius fall, bounce and lie on the snow, but do not lean on others: three
+/// in four pieces of a break are such crumbs, and nobody sees what a single one rests on.
+const CRUMB: f32 = 0.008;
+/// Most pieces that lean on each other at once, the biggest first: about a quarter of a frame's time.
+const LEAN: usize = 1200;
+/// What fresh faces of snow hold on to each other with, in Pa, once they touch: about a tenth of
+/// what settled snow of 200 kg/m3 bears. Our choice: snow welds within moments when it is warm, and
+/// nobody measured it for tumbling clods.
+const WELD: f32 = 250.0;
+/// A real lump is flawed and lands on one spot, so it goes at a lower speed than even snow would.
+/// Our choice: a firm snowball breaks when it falls from the hip.
+const FLAWED: f32 = 0.6;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Lump {
@@ -19,6 +37,19 @@ pub struct Lump {
     pub rest: f32,
     pub age: f32,
     pub plate: f32, // flattening: 1 = lump, 0.3 = crust plate
+    /// its own number for as long as it exists
+    pub id: u32,
+}
+/// A piece about to break: where, how fast, how heavy, how big, how dense, which way it was hit, and
+/// half its thickness when it is a plate.
+struct Broken {
+    x: V3,
+    v: V3,
+    kg: f32,
+    r: f32,
+    rho: f32,
+    n: V3,
+    thick: Option<f32>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Grain {
@@ -63,6 +94,38 @@ pub struct Debris {
     pub breaks: u32,
     /// puffs in the air after the last step
     puffs: usize,
+    /// temperature of the snow, and its water in percent of the volume
+    pub celsius: f32,
+    pub water: f32,
+    /// what the pieces know of each other
+    pile: Pile,
+    next: u32,
+}
+/// Percent of water in snow at `t` degrees: none when it freezes, and the middle of what the
+/// international classification calls wet (3 to 8) at its wettest.
+pub fn water(t: f32) -> f32 {
+    props(t).wet * 5.5
+}
+/// The ball that stands for a lump when it touches something: as high as a plate lies when flat.
+fn round(p: &Lump) -> f32 {
+    p.r * 0.62 * p.plate.dpowf(0.7)
+}
+/// A ball does not know that a plate cannot stand on its edge, so tip it over to how it lies: not
+/// quite flat, each one a little different.
+fn topple(p: &mut Lump, dt: f32) {
+    let up = v3(0.0, 1.0, 0.0);
+    let a = qrot(p.q, up);
+    let a = if a.y < 0.0 { a * -1.0 } else { a };
+    let lies = (8.0 + 22.0 * ((p.id % 16) as f32 / 16.0)).to_radians();
+    let c = a.cross(up);
+    let lean = c.len();
+    if lean > lies.dsin() {
+        // slow off the edge, fast on the way down
+        p.q = qspin(p.q, c.norm() * (1.5 + 7.0 * a.y.max(0.0)), dt);
+    }
+}
+fn density(p: &Lump) -> f32 {
+    p.kg / (4.18879 * p.r * p.r * p.r * p.plate).max(1e-9)
 }
 impl Debris {
     pub fn new(max_l: usize, max_g: usize, split: u32, crumb: f32, parallel: bool) -> Debris {
@@ -81,7 +144,22 @@ impl Debris {
             spheres: vec![],
             breaks: 0,
             puffs: 0,
+            celsius: -3.0,
+            water: 0.0,
+            pile: Pile::new(Habit::default()),
+            next: 0,
         }
+    }
+    /// Number for number what the browser version does: pieces that pass through each other.
+    fn as_in_browser(&self) -> bool {
+        self.split <= 1
+    }
+    /// The speed at which a piece of radius `r` breaks: that at which its own weight in motion
+    /// overcomes the measured strength of its snow, sqrt(strength / density). Big pieces carry more
+    /// flaws and go first; that power is the one the browser version uses.
+    fn bears(&self, rho: f32, r: f32) -> f32 {
+        let s = Stuff::snow(rho, self.celsius, self.water).strength;
+        FLAWED * (s / rho.max(1.0)).sqrt() * (0.05 / r.max(0.006)).dpowf(0.33)
     }
     pub fn mass(&self) -> f32 {
         self.l.iter().map(|l| l.kg).sum::<f32>() + self.g.iter().map(|g| g.kg).sum::<f32>()
@@ -114,7 +192,9 @@ impl Debris {
             rest: 0.0,
             age: 0.0,
             plate,
+            id: self.next,
         });
+        self.next = self.next.wrapping_add(1);
         true
     }
     pub fn grain(&mut self, x: V3, v: V3, r: f32, kg: f32, life: f32, mist: bool) -> bool {
@@ -133,8 +213,8 @@ impl Debris {
         true
     }
     /// Shatter `kg` of snow at x: sizes follow a power law, the rest becomes grains and powder.
-    /// With finer grains the biggest piece is smaller too, so finer never reads as chunkier.
-    /// Cohesive snow gives few big pieces, dry snow mostly powder. Unspawned mass is returned.
+    /// Packed or warm snow gives a few big pieces, cold loose snow mostly powder, and a harder blow
+    /// smaller pieces. Unspawned mass is returned.
     pub fn burst(
         &mut self,
         x: V3,
@@ -146,6 +226,78 @@ impl Debris {
         rho: f32,
         n: V3,
     ) -> f32 {
+        self.crush(
+            Broken {
+                x,
+                v,
+                kg,
+                r,
+                rho,
+                n,
+                thick: None,
+            },
+            spread,
+            coh,
+        )
+    }
+    /// The solid pieces of a break, by the measured law of [`Stuff`]: a few big ones, more small
+    /// ones, all from the same blow. Gives the mass they took; the rest is powder.
+    fn pieces(&mut self, b: &Broken, spread: f32) -> f32 {
+        let whole = (b.kg / b.rho * 0.2387).dcbrt();
+        let hard = (b.v.len() + spread) / self.bears(b.rho, whole);
+        let least = 4.18879 * self.crumb.powi(3) * b.rho / b.kg.max(1e-9);
+        // cold packed snow cleaves into blocks, light or thawing snow comes off in rounded clumps
+        let block = smooth(180.0, 320.0, b.rho) * (1.0 - 0.85 * smooth(-3.0, 0.0, self.celsius));
+        let mut rng = Rng(self.rng.u() | 1);
+        let (mut used, mut count) = (0.0, 0);
+        Stuff::snow(b.rho, self.celsius, self.water).shatter(hard, least, &mut rng, |g, share| {
+            count += 1;
+            let kg = share * b.kg;
+            // a piece of a slab is as thick as the slab, until it is smaller than that
+            let ball = whole * share.dcbrt();
+            let (rr, plate) = match b.thick {
+                Some(t) if t < ball => {
+                    let r = (kg / (4.18879 * b.rho * t)).sqrt();
+                    (r, t / r)
+                }
+                _ => (ball, 1.0),
+            };
+            let d = g.dir();
+            let d = if d.dot(b.n) < 0.0 {
+                d - b.n * (d.dot(b.n) * 1.7)
+            } else {
+                d
+            };
+            // small pieces fly fastest
+            let sp = spread * (0.25 + 0.9 * g.f()) * (0.03 / (rr + 0.012)).min(1.5).sqrt();
+            let at = b.x + d * ((b.r - rr).max(0.0) * g.f().sqrt());
+            let vel = b.v * (0.75 + 0.35 * g.f()) + d * sp;
+            if count > PIECES || !self.lump(at, vel, rr, kg, 0.7 + 0.6 * g.f(), plate) {
+                return false;
+            }
+            let k = if g.f() < block {
+                ROUND + g.u() % (SHAPES as u32 - ROUND)
+            } else {
+                g.u() % ROUND
+            };
+            if let Some(l) = self.l.last_mut() {
+                l.shape = k as u8;
+            }
+            used += kg;
+            true
+        });
+        used
+    }
+    fn crush(&mut self, b: Broken, spread: f32, coh: f32) -> f32 {
+        let Broken {
+            x,
+            v,
+            kg,
+            r,
+            rho,
+            n,
+            ..
+        } = b;
         let fine = if self.split > 1 {
             (self.split as f32).dcbrt().recip()
         } else {
@@ -155,10 +307,11 @@ impl Debris {
         let lumps = kg * lerp(0.18, 0.74, coh);
         let mut used = 0.0;
         let vol = lumps / rho;
-        let rmax = (vol * 0.2387).dcbrt()
-            * lerp(0.42, 0.78, coh)
-            * if self.split > 1 { 0.72 } else { 1.0 };
-        for _ in 0..160 * self.split.min(3) {
+        let rmax = (vol * 0.2387).dcbrt() * lerp(0.42, 0.78, coh);
+        if !self.as_in_browser() {
+            used = self.pieces(&b, spread);
+        }
+        for _ in 0..if self.as_in_browser() { 160 } else { 0 } {
             if used >= lumps || rmax < self.crumb * 0.857_142_9 {
                 break;
             }
@@ -183,7 +336,9 @@ impl Debris {
             used += m;
         }
         left -= used;
-        let ng = ((left / kg.max(1e-6)) * lerp(420.0, 200.0, coh) * (kg / 0.25).clamp(0.12, 2.5))
+        let ng = ((left / kg.max(1e-6))
+            * lerp(420.0, 200.0, coh)
+            * (kg / 0.25).clamp(0.12, if self.as_in_browser() { 2.5 } else { 8.0 }))
             as i32
             * self.split as i32;
         if ng > 0 {
@@ -221,18 +376,165 @@ impl Debris {
         }
         left.max(0.0)
     }
+    /// The radius from which pieces lean on each other during this step.
+    fn cut(&self) -> f32 {
+        let mut r: Vec<f32> = self.l.iter().map(|p| p.r).filter(|r| *r >= CRUMB).collect();
+        if r.len() <= LEAN {
+            return CRUMB;
+        }
+        *r.select_nth_unstable_by(LEAN, |a, b| b.total_cmp(a)).1
+    }
+    /// Move the pieces from radius `cut` up: they grip, roll and lie on each other, on the snow and on what is built.
+    fn lean(
+        &mut self,
+        dt: f32,
+        field: &mut Field,
+        world: &World,
+        spheres: &[Sphere],
+        cut: f32,
+        born: &mut Vec<Broken>,
+    ) {
+        let has = !world.bricks.is_empty();
+        let crowded = self.l.len() > self.max_l * 3 / 4;
+        let now = props(field.temp);
+        // how steep the grains of this snow hold is measured, and clods of it slide no better
+        self.pile.habit.grip = now.repose_tan;
+        let stick = WELD * now.cohesion;
+        let doze = self.pile.habit.doze;
+        let mut stones: Vec<Stone> = Vec::with_capacity(self.l.len());
+        for p in self.l.iter_mut().filter(|p| p.r >= cut) {
+            p.age += dt;
+            for b in spheres {
+                if p.rest >= doze && (p.x - b.c).len() < b.r + p.r * 0.7 && b.v.dot(b.v) > 0.05 {
+                    p.rest = 0.0;
+                    p.v = b.v * 1.1 + (p.x - b.c).norm() * 0.5 + v3(0.0, 0.5, 0.0);
+                }
+            }
+            // drag: light lumps are slowed noticeably, heavy ones hardly
+            let k = 0.36 * 1.25 * 0.5 / (density(p) * p.r).max(0.4);
+            stones.push(Stone {
+                id: p.id,
+                x: p.x,
+                v: p.v * (1.0 / (1.0 + k * p.v.len() * dt)),
+                w: p.w,
+                r: round(p),
+                kg: p.kg.max(1e-6),
+                still: p.rest,
+                stick,
+                ..Stone::default()
+            });
+        }
+        let land = &*field;
+        self.pile.step(&mut stones, dt, |s, reach, out| {
+            let mut add = |key, n: V3, at, v| {
+                if (s.x - at).dot(n) < reach {
+                    out.push(Plane { key, n, at, v });
+                }
+            };
+            let at = v3(s.x.x, land.surf(s.x.x, s.x.z), s.x.z);
+            if s.x.y - at.y < reach * 3.0 {
+                add(0, land.normal(s.x.x, s.x.z, 0.04), at, V3::default());
+            }
+            if has {
+                let d = world.sample(s.x);
+                // `FAR` only says that nothing is near
+                if d < reach && d < FAR * 0.999 {
+                    let n = world.grad(s.x);
+                    add(1, n, s.x - n * d, V3::default());
+                }
+            }
+            for (key, b) in (2..=u8::MAX).zip(spheres) {
+                let n = (s.x - b.c).norm();
+                add(key, n, b.c + n * b.r, b.v);
+            }
+        });
+        // what each one felt, and nothing for the crumbs
+        let mut felt: Vec<Option<V3>> = vec![None; self.l.len()];
+        let big = self.l.iter_mut().zip(&mut felt).filter(|(p, _)| p.r >= cut);
+        for ((p, f), s) in big.zip(&stones) {
+            *f = Some(s.hit);
+            let slept = p.rest >= doze && s.still >= doze;
+            (p.x, p.v, p.w) = (s.x, s.v, s.w);
+            p.rest = if slept { p.rest + dt } else { s.still };
+            p.q = qspin(p.q, p.w, dt);
+            if p.plate < 0.75 && (s.touched || slept) {
+                topple(p, dt);
+            }
+        }
+        let (mut i, mut sunk) = (0, 0);
+        while i < self.l.len() {
+            let (p, Some(blow)) = (self.l[i], felt[i]) else {
+                i += 1;
+                continue;
+            };
+            let (rho, hit) = (density(&p), blow.len());
+            let n = if hit > 0.0 {
+                blow.norm()
+            } else {
+                v3(0.0, 1.0, 0.0)
+            };
+            let low = p.x.y - round(&p) * 1.5 < field.surf(p.x.x, p.x.z);
+            if low && hit > 1.2 && p.kg > 0.02 {
+                field.press(p.x.x, p.x.z, p.r * 1.1, 2.0 + hit * hit * rho * 0.0006, 0.6);
+            }
+            let due = p.rest > if crowded { 1.5 } else { 45.0 } && sunk < self.settle;
+            if hit > self.bears(rho, p.r) * p.hard && p.age > 0.03 && p.r > self.crumb {
+                self.breaks += 1;
+                born.push(Broken {
+                    x: p.x + n * (round(&p) * 0.3),
+                    v: p.v + n * 0.2,
+                    kg: p.kg,
+                    r: p.r,
+                    rho,
+                    n,
+                    thick: (p.plate < 0.8).then_some(p.r * p.plate),
+                });
+            } else if due || (p.rest > doze && !field.g.inside(p.x.x, p.x.z)) {
+                sunk += 1;
+                let r = p.r * 0.55;
+                field.deposit(
+                    p.x.x,
+                    p.x.z,
+                    p.kg,
+                    r,
+                    r,
+                    0.0,
+                    clamp(rho, 80.0, 500.0),
+                    0.85,
+                    0.0,
+                );
+            } else if p.x.y < -30.0 || (p.age > 60.0 && p.rest < doze) {
+                field.lost += p.kg as f64;
+            } else {
+                i += 1;
+                continue;
+            }
+            self.l.swap_remove(i);
+            felt.swap_remove(i);
+        }
+    }
     #[inline(never)]
     pub fn step(&mut self, dt: f32, field: &mut Field, world: &World) {
         self.time += dt;
         let coh = props(field.temp).cohesion;
         let has = !world.bricks.is_empty();
-        let mut born: Vec<(V3, V3, f32, f32, f32, V3)> = vec![];
+        (self.celsius, self.water) = (field.temp, water(field.temp));
+        let mut born: Vec<Broken> = vec![];
         let spheres = std::mem::take(&mut self.spheres);
         let mut i = 0;
         let crowded = self.l.len() > self.max_l * 3 / 4;
         let mut sunk = 0;
+        let old = self.as_in_browser();
+        let cut = if old { f32::INFINITY } else { self.cut() };
+        if !old {
+            self.lean(dt, field, world, &spheres, cut, &mut born);
+        }
         while i < self.l.len() {
             let mut p = self.l[i];
+            if p.r >= cut {
+                i += 1;
+                continue;
+            }
             p.age += dt;
             let asleep = p.rest > 0.4;
             if asleep {
@@ -341,7 +643,15 @@ impl Debris {
             let vcrit = (1.3 + 3.4 * p.hard * coh) * (0.05 / p.r.max(0.006)).dpowf(0.33);
             if hit > vcrit && p.age > 0.03 {
                 self.breaks += 1;
-                born.push((p.x + hn * rr * 0.3, p.v + hn * 0.2, p.kg, p.r, rho, hn));
+                born.push(Broken {
+                    x: p.x + hn * rr * 0.3,
+                    v: p.v + hn * 0.2,
+                    kg: p.kg,
+                    r: p.r,
+                    rho,
+                    n: hn,
+                    thick: None,
+                });
                 self.l.swap_remove(i);
                 continue;
             }
@@ -358,18 +668,16 @@ impl Debris {
             self.l[i] = p;
             i += 1;
         }
-        for (x, v, kg, r, rho, n) in born {
-            let sp = 0.35 + 0.35 * v.len();
-            let left = self.burst(
-                x,
-                v * 0.6,
-                kg,
-                r * 0.8,
-                sp,
-                coh * 0.92,
-                clamp(rho, 80.0, 600.0),
-                n,
-            );
+        for b in born {
+            let Broken { x, r, .. } = b;
+            let sp = 0.35 + 0.35 * b.v.len();
+            let part = Broken {
+                v: b.v * 0.6,
+                r: r * 0.8,
+                rho: clamp(b.rho, 80.0, 600.0),
+                ..b
+            };
+            let left = self.crush(part, sp, coh * 0.92);
             if left > 0.0 {
                 field.deposit(x.x, x.z, left, r, r, 0.0, 200.0, 1.0, 0.5);
             }
@@ -444,6 +752,12 @@ impl Debris {
                 let j = ((g.x.z + field.g.half) / field.g.cell) as usize;
                 let q = j * field.g.gn + i;
                 let dh = g.kg / (190.0 * field.g.area);
+                if !old && dh > field.g.cell * 0.4 {
+                    // more than one cell can take without standing up as a spike
+                    let r = 0.8 * (g.kg / 190.0).dcbrt();
+                    field.deposit(g.x.x, g.x.z, g.kg, r, r, 0.0, 190.0, 0.9, 0.3);
+                    continue;
+                }
                 let h = field.h[q];
                 field.rho[q] = (h * field.rho[q] + dh * 190.0) / (h + dh);
                 field.h[q] = h + dh;
