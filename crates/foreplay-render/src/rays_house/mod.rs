@@ -11,6 +11,7 @@ pub mod light_tree;
 pub mod pipeline;
 pub mod reference_pt;
 pub mod scene_contract;
+pub mod sun_nrc;
 pub mod sun_time_bake;
 
 use bytemuck::{Pod, Zeroable};
