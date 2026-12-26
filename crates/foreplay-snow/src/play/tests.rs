@@ -783,3 +783,109 @@ fn the_walker_builds_an_igloo_by_hand() {
         assert!(low > 0.10, "{from}: the head goes through the lintel, {low}");
     }
 }
+
+/// Rolls the first ball of the snowman with a body of their own, seen from outside: a palm that
+/// pushes lies on the snow and goes where that snow goes, there is always one that does, and the ball
+/// does not start before.
+#[test]
+fn hands_push_the_ball_they_roll() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    p.invite(Box::new(Plain));
+    let mut s = show::Show::default();
+    s.go(&mut p, 4);
+    let dt = 1.0 / 60.0;
+    let mut was: Option<([Vec3; 2], Vec3, Quat)> = None;
+    let (mut worst, mut slips, mut rolled, mut alone) = ((0.0f32, 0.0), (0.0f32, 0.0), 0.0, 0);
+    let (mut held, mut all, mut sum, mut slid) = (0, 0, 0.0, 0.0);
+    for n in 0..60 * 8 {
+        let i = s.step(&mut p, dt);
+        p.update(dt, &i);
+        let t = n as f32 * dt;
+        let Some(you) = p.cast.you.as_ref().filter(|_| p.roller.on) else { continue };
+        let (g, b, ball) = (&you.now.wading.body, you.me.build(), &p.roller);
+        let palms = [0, 1].map(|k| {
+            let j = b.sk.find(&[["LeftHand", "RightHand"][k]]).unwrap();
+            g.pos[j] + g.rot[j] * b.palms[k].at
+        });
+        let on = you.me.palms_on().unwrap_or([(Vec3::Y, false); 2]);
+        if let Some((w, bp, bq)) = was {
+            let turn = ball.q * bq.inverse();
+            let v = (ball.p - bp).with_y(0.0).length() / dt;
+            rolled += v * dt;
+            let gap = palms.map(|q| q.distance(ball.p) - ball.skin(&p.snow, ball.q.inverse() * (q - ball.p).normalize()) - 0.005);
+            let slip = [0, 1].map(|k| (palms[k] - (ball.p + turn * (w[k] - bp))).length() / dt);
+            alone += usize::from(v > 0.02 && !on[0].1 && !on[1].1);
+            for k in 0..2 {
+                all += 1;
+                if on[k].1 {
+                    held += 1;
+                    sum += gap[k].abs();
+                    slid += slip[k];
+                    if gap[k].abs() > worst.0 { worst = (gap[k].abs(), t); }
+                    if slip[k] > slips.0 { slips = (slip[k], t); }
+                }
+            }
+            let jumps = [0, 1].map(|k| (palms[k] - w[k]).length() / dt);
+            if (n % 6 == 0 || jumps[0].max(jumps[1]) > 2.5) && std::env::var("SHOW").is_ok() {
+                println!("{t:.2} r {:.3} v {v:.2} on {:?} gap {:.1?} slip {slip:.2?} jumps {jumps:.1?} {:.2?}", ball.r, on.map(|o| o.1), gap.map(|g| g * 100.0), on.map(|o| {
+                    let n = Quat::from_rotation_y(-you.me.legs.place().1) * (ball.q * o.0);
+                    [n.y.atan2(-n.z), n.x]
+                }));
+            }
+        }
+        was = Some((palms, ball.p, ball.q));
+    }
+    println!("rolled {rolled:.2} m to {:.3} m, a palm is on it {:.0}% of the time, {:.1} cm off on average, worst {worst:.3?}, slides {slips:.2?} m/s, rolls alone {alone}", p.roller.r, 100.0 * held as f32 / all as f32, 100.0 * sum / held as f32);
+    assert!(rolled > 2.0 && alone == 0, "{rolled} {alone}");
+    assert!(sum / (held as f32) < 0.008 && worst.0 < 0.025, "palms off the ball: {worst:?}");
+    assert!(slid / (held as f32) < 0.25, "palms slide: {}", slid / held as f32);
+}
+
+/// With a body of their own the whole snowman is made by hand: each ball is rolled, lifted, carried over
+/// and set on the one below. None jumps there by itself.
+#[test]
+fn the_walker_builds_a_snowman_by_hand() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    p.invite(Box::new(Plain));
+    let mut s = show::Show::default();
+    s.go(&mut p, 4);
+    let dt = 1.0 / 60.0;
+    let (mut was, mut fast, mut off, mut pain): (Option<Vec3>, f32, f32, f32) = (None, 0.0, 0.0, 0.0);
+    let (mut set, mut r) = (vec![], 0.0);
+    for n in 0..60 * 90 {
+        let i = s.step(&mut p, dt);
+        if s.act != 4 {
+            break;
+        }
+        p.update(dt, &i);
+        let you = p.cast.you.as_ref().unwrap();
+        let (g, b) = (&you.now.wading.body, you.me.build());
+        pain = pain.max(you.me.legs.strain(g).0);
+        if let Some(l) = you.now.load.filter(|_| p.stacks()) {
+            for (k, name) in ["LeftHand", "RightHand"].into_iter().enumerate() {
+                let j = b.sk.find(&[name]).unwrap();
+                off = off.max(((g.pos[j] + g.rot[j] * b.palms[k].at).distance(p.roller.p) - l.radius).abs());
+            }
+        }
+        match (p.roller.on, was) {
+            (true, Some(w)) => fast = fast.max(w.distance(p.roller.p) / dt),
+            (false, Some(w)) => {
+                fast = fast.max(w.distance(p.roller.p) / dt);
+                set.push((p.roller.p, r));
+                println!("set at {:.1} s", n as f32 * dt);
+            }
+            (true, None) => println!("starts at {:.1} s", n as f32 * dt),
+            _ => {}
+        }
+        was = p.roller.on.then_some(p.roller.p);
+        r = p.roller.r;
+    }
+    println!("{set:.2?}, a ball goes at most {fast:.1} m/s, palms off by up to {off:.3}, strain {pain:.2}");
+    assert_eq!(set.len(), 3, "{set:?}");
+    for w in set.windows(2) {
+        let ((a, _), (b, r)) = (w[0], w[1]);
+        assert!(b.y > a.y + r && (b - a).with_y(0.0).length() < 0.12, "{b} is not on {a}");
+    }
+    assert!(set[0].1 > set[1].1 && set[1].1 > set[2].1, "each smaller than the one below: {set:?}");
+    assert!(fast < 4.0 && off < 0.08 && pain < 2.0, "{fast} {off} {pain}");
+}

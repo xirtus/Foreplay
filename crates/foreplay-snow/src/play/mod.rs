@@ -23,6 +23,7 @@ pub mod human;
 pub mod igloo;
 pub mod mason;
 pub mod roller;
+pub mod stacker;
 mod shapes;
 pub mod shovel;
 pub mod show;
@@ -180,6 +181,8 @@ pub struct Play {
     pub icing: bool,
     /// who builds it, seen from outside
     mason: mason::Mason,
+    /// your own body carries the ball you rolled onto another
+    stacker: Option<stacker::Stacker>,
     igloo_gen: u32,
     pub avatar: Avatar,
     /// where the eyes look
@@ -249,6 +252,7 @@ impl Play {
             cast: Guests::default(),
             icing: false,
             mason: Default::default(),
+            stacker: None,
             igloo_gen: 0,
             env,
             arms,
@@ -662,6 +666,13 @@ impl Play {
             return;
         };
         let builds = self.igloo.as_ref().filter(|_| self.icing).and_then(|g| self.mason.leads(g, &mut you, &self.snow));
+        let builds = match (&mut self.stacker, self.roller.on) {
+            (Some(s), true) => Some(s.leads(&self.roller, &mut you)),
+            _ => {
+                self.stacker = None;
+                builds
+            }
+        };
         let go = builds.map_or(go, |w| w.go);
         let to = self.body.pos + go * dt;
         let ground = SnowGround::new(&self.snow, &self.env);
@@ -678,9 +689,12 @@ impl Play {
             you.me.block = false;
             you.me.ends = None;
             you.me.big = self.roller.on.then_some((self.roller.p, self.roller.r));
+            (you.me.turns, you.me.twist) = (self.roller.q, roller::TWIST);
+            you.me.skins = you.me.palms_on().filter(|_| self.roller.on).map(|on| on.map(|(n, _)| self.roller.skin(&self.snow, n)));
         }
-        if self.roller.on != you.rolls {
-            you.rolls = self.roller.on;
+        let rolls = self.roller.on && self.stacker.is_none();
+        if rolls != you.rolls {
+            you.rolls = rolls;
             you.me.order(if you.rolls { Order::Push } else { Order::Rise });
         }
         you.me.palms = busy.then(|| [&a.left, &a.right].map(|h| (h.palm(0.0, 0.075), h.q * Vec3::NEG_Z, h.q * Vec3::Y)));
@@ -703,6 +717,15 @@ impl Play {
             && self.mason.follows(g, &you, &self.snow, dt)
         {
             self.events.push(Event::Ice(1.0));
+        }
+        match self.stacker.as_mut().map(|s| s.follows(&mut self.roller, &you, dt)) {
+            Some(stacker::Now::Done) => {
+                self.roller.set(&mut self.snow, 0.11);
+                self.events.push(Event::Pat(1.5));
+                self.stacker = None;
+            }
+            Some(stacker::Now::Lost) => self.stacker = None,
+            _ => {}
         }
         you.show_in(&mut self.body, dt);
         let y = self.body.joints[0].y;
@@ -847,10 +870,18 @@ impl Play {
     }
     /// Start a big ball from the snow at your feet, or leave the one you are rolling.
     fn toggle_roll(&mut self) {
+        if self.stacker.is_some() {
+            return;
+        }
         if self.roller.on {
             // on top of a ball already built, if you look at one and this one is small enough
-            let top = self.look(2.4).filter(|h| h.built && self.roller.r < 0.42);
+            let top = self.look(if self.cast.you.is_some() { 5.0 } else { 2.4 }).filter(|h| h.built && self.roller.r < 0.42);
             match top {
+                Some(h) if self.cast.you.is_some() => {
+                    let top = self.crown(g3(h.p));
+                    self.stacker = Some(stacker::Stacker::new(top + Vec3::Y * (self.roller.r * 0.70)));
+                    return;
+                }
                 Some(h) => self.roller.stack(&mut self.snow, g3(h.p), 0.11),
                 None => self.roller.set(&mut self.snow, 0.11),
             };
@@ -862,9 +893,29 @@ impl Play {
         }
         let q = self.body.pos + self.ahead_flat() * 0.55;
         if self.snow.f.depth(q.x, q.y) > 0.05 {
-            self.roller.start(&mut self.snow, q.x, q.y, 0.11);
+            // Nobody walks bent down to a ball as small as a fist: with a body to bend they first heap up
+            // one that reaches their shins.
+            let r = if self.cast.you.is_some() { 0.17 } else { 0.11 };
+            self.roller.start(&mut self.snow, q.x, q.y, r);
             self.events.push(Event::Scoop(0.8));
         }
+    }
+    /// You are putting a ball on top of another.
+    #[must_use]
+    pub fn stacks(&self) -> bool {
+        self.stacker.is_some()
+    }
+    /// The highest built snow round about `p`: the middle of its top.
+    fn crown(&self, p: Vec3) -> Vec3 {
+        let tops: Vec<Vec3> = (0..17 * 17)
+            .filter_map(|k| {
+                let o = Vec3::new((k % 17 - 8) as f32, 0.0, (k / 17 - 8) as f32) * 0.04;
+                self.snow.raycast(c3(p + o + Vec3::Y), c3(Vec3::NEG_Y), 2.0).filter(|h| h.built).map(|h| g3(h.p))
+            })
+            .collect();
+        let y = tops.iter().map(|t| t.y).fold(p.y, f32::max);
+        let near: Vec<Vec3> = tops.into_iter().filter(|t| t.y > y - 0.05).collect();
+        if near.is_empty() { p } else { (near.iter().sum::<Vec3>() / near.len() as f32).with_y(y) }
     }
     /// Keep the ball just ahead of you; returns where the right and left palms rest on it.
     fn push_roller(&mut self, dt: f32) -> [(Vec3, Vec3, Vec3); 2] {
@@ -872,7 +923,7 @@ impl Play {
         let mut t = self.body.pos + f * (0.42 + self.roller.r);
         if let Some(you) = &self.cast.you {
             // it goes where the palms push it, and waits until they are on it
-            t = you.me.pushes(self.roller.r).map_or(Vec2::new(self.roller.p.x, self.roller.p.z), |p| Vec2::new(p.x, p.z));
+            t = you.me.pushes().map_or(Vec2::new(self.roller.p.x, self.roller.p.z), |p| Vec2::new(p.x, p.z));
         }
         let (dx, dz) = (t.x - self.roller.p.x, t.y - self.roller.p.z);
         self.roller.roll(&mut self.snow, dx, dz, dt);
@@ -1095,6 +1146,7 @@ impl Play {
         self.igloo_gen = self.igloo_gen.wrapping_add(1);
         (self.cat.on, self.cat.here, self.cat.v) = (false, false, 0.0);
         self.roller = Roller::default();
+        self.stacker = None;
         self.shovel = Shovel::new(&mut self.snow, 230.0);
         self.arms.drop_ball(&mut self.snow);
         self.snow.reset(temp);
@@ -1209,7 +1261,8 @@ impl Play {
             Vec3::new(1.0, 0.50, 0.17),
         );
         self.env.draw(r, &mut self.snow, &mut f);
-        // built snow: bricks that changed are meshed again, at most eight a frame once things are running
+        // built snow: bricks that changed are meshed again, at most 32 a frame once things are running: a ball
+        // set down is all there at once
         let built = Mat::snow(0.31, 0.06, 1.0, 0.16);
         if std::mem::take(&mut self.wipe) {
             for (_, m) in sh.bricks.drain() {
@@ -1220,7 +1273,7 @@ impl Play {
                 sh.spare.push(m);
             }
         }
-        for _ in 0..if sh.bricks.is_empty() { 4096 } else { 8 } {
+        for _ in 0..if sh.bricks.is_empty() { 4096 } else { 32 } {
             let id = self.snow.w.next_mesh();
             if id < 0 {
                 break;
