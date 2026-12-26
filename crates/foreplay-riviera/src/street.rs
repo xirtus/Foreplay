@@ -179,7 +179,7 @@ fn lamp(m: &mut BuildingModel, high: f64) {
     lantern(m, v3(0.0, high, 0.0), 1.0);
 }
 
-fn wall_lamp(m: &mut BuildingModel) {
+pub(crate) fn wall_lamp(m: &mut BuildingModel) {
     let shield: Vec<DVec2> = [[-0.075, 0.13], [-0.09, 0.0], [-0.06, -0.20], [0.0, -0.27], [0.06, -0.20], [0.09, 0.0], [0.075, 0.13], [0.0, 0.18]].map(|q| v2(q[0], q[1])).into();
     m.once(outward(plate(&shield, 0.0, 0.022, 0.005)), IRON);
     for (x, y) in [(0.0, 0.10), (0.0, -0.18)] {
@@ -239,7 +239,7 @@ fn bench(m: &mut BuildingModel, r: &mut Rng) {
     }
 }
 
-fn stone_bench(m: &mut BuildingModel, r: &mut Rng) {
+pub(crate) fn stone_bench(m: &mut BuildingModel, r: &mut Rng) {
     // a seat with a rolled edge, 2 m long, on two carved feet
     let seat = v3(1.0, 0.0, 0.25);
     let edge = [v2(-0.12, 0.385), v2(-0.02, 0.385), v2(-0.015, 0.40), v2(-0.03, 0.415), v2(0.0, 0.43), v2(0.012, 0.455), v2(0.005, 0.485), v2(-0.02, 0.50), v2(-0.12, 0.502)];
@@ -330,7 +330,7 @@ fn chairs_round(r: &mut Rng, chairs: u32) -> (f32, f64, Vec<Chair>) {
 }
 
 /// A bistro chair of bent iron with wooden slats, facing +z: its shapes and their tints.
-fn chair(m: &mut BuildingModel, paint: f32) -> Vec<(u32, f32)> {
+pub(crate) fn chair(m: &mut BuildingModel, paint: f32) -> Vec<(u32, f32)> {
     let mut iron = PieceMesh::default();
     for e in [-1.0, 1.0] {
         let p = |z: f64, y: f64| v3(e * 0.185, y, z);
