@@ -38,6 +38,8 @@ pub const EYES_LEAVE: f32 = 0.61;
 
 /// Seconds in which a join comes up to its full speed.
 const RISES: f32 = 0.08;
+/// And one of an arm, which gets faster.
+const ARM_RISES: f32 = 0.13;
 
 const GRAVITY: f32 = 9.81;
 
@@ -131,6 +133,12 @@ struct Eased {
 }
 
 impl Eased {
+    /// The same for a turn: big ones do not add up like steps do, and what is shown must not jump.
+    fn turn(&mut self, moved: Vec3, all: bool, takes: &Takes, dt: f32) -> Vec3 {
+        self.off = turn_vector(Quat::from_scaled_axis(self.off) * Quat::from_scaled_axis(-moved)) + moved;
+        self.step(moved, all, takes.most, takes.half, takes.fast, dt)
+    }
+
     /// Whether that is more than it can have moved.
     fn cuts(&self, moved: Vec3, most: f32, dt: f32) -> bool {
         (moved / dt - self.rate).length() > 4.0 * most * dt
@@ -155,7 +163,7 @@ impl Eased {
         let e = (-y * dt).exp();
         let to = e * (self.off_rate - j * (y * dt));
         // A join gets under way as softly as a reach does.
-        let most = most.min(fast / RISES);
+        let most = most.min(fast / if fast > 5.0 { ARM_RISES } else { RISES });
         if (to - self.off_rate).length() > most * dt {
             // Far off: as quickly as the muscles can, and no quicker.
             self.off_rate += (to - self.off_rate).clamp_length_max(most * dt);
@@ -200,6 +208,8 @@ pub struct Flow {
     /// Where the weight was asked to be, and how far from that it is taken to be.
     heavy: Option<Vec3>,
     arms_late: Eased,
+    /// The body was just asked for something quite different.
+    goes_over: bool,
     /// How much lower the hips are for legs that reach no further, and how that changes.
     sunk: (f32, f32),
     shift: Vec3,
@@ -250,7 +260,7 @@ impl Flow {
                 "Spine2" | "Chest" => (50.0, 0.105, 0.6),
                 "Neck1" | "Neck2" => (70.0, 0.080, 2.0),
                 "Head" => (70.0, 0.080, 1.0),
-                "Shoulder" => (90.0, 0.120, 9.0),
+                "Shoulder" => (90.0, 0.120, 2.0),
                 "Arm" => (240.0, 0.130, 9.0),
                 "ForeArm" => (320.0, 0.140, 9.0),
                 _ => (400.0, 0.150, 9.0),
@@ -276,6 +286,7 @@ impl Flow {
             heavy: None,
             arms_late: Eased::default(),
             sunk: (0.0, 0.0),
+            goes_over: false,
             shift: Vec3::ZERO,
             shown: None,
             margin: 0.0,
@@ -339,10 +350,11 @@ impl Flow {
         let mut local = locals(sk, g);
         let root = g.pos[0];
         if let Some((was, was_root)) = self.was.replace((local.clone(), root)) {
-            let all = self.turns.iter().zip(&self.takes).any(|(e, t)| !t.arm && e.cuts(turn_vector(local[t.joint] * was[t.joint].inverse()), t.most, dt));
+            self.goes_over = self.turns.iter().zip(&self.takes).any(|(e, t)| !t.arm && e.cuts(turn_vector(local[t.joint] * was[t.joint].inverse()), t.most, dt));
+            let all = self.goes_over;
             for (e, t) in self.turns.iter_mut().zip(&self.takes).filter(|(_, t)| !t.arm) {
                 let j = t.joint;
-                let off = e.step(turn_vector(local[j] * was[j].inverse()), all, t.most, t.half, t.fast, dt);
+                let off = e.turn(turn_vector(local[j] * was[j].inverse()), all, t, dt);
                 local[j] = (Quat::from_scaled_axis(off) * local[j]).normalize();
             }
             let off = self.hips.step(root - was_root, all, 14.0 * self.size, 0.095, 1.2 * self.size, dt);
@@ -373,7 +385,8 @@ impl Flow {
             _ => self.firm[k] + (hands[k] - self.firm[k]).clamp(-dt / 0.40, dt / 0.25),
         });
         if let Some(was) = was {
-            let all = false;
+            // The arms go over with the body.
+            let all = std::mem::take(&mut self.goes_over);
             for (e, t) in self.turns.iter_mut().zip(&self.takes).filter(|(_, t)| t.arm) {
                 let j = t.joint;
                 if let Some((k, n)) = (0..2).filter(|k| lets_go[*k]).find_map(|k| Some((k, self.arms[k].iter().position(|a| *a == j)?))) {
@@ -381,7 +394,7 @@ impl Flow {
                     e.off = turn_vector(shown * was[j].inverse());
                     e.off_rate = rate - e.rate;
                 }
-                let off = e.step(turn_vector(local[j] * was[j].inverse()), all, t.most, t.half, t.fast, dt);
+                let off = e.turn(turn_vector(local[j] * was[j].inverse()), all, t, dt);
                 // In the joints, so that a wrist half on its way is one that a wrist can do.
                 let k = usize::from(sk.names[j].starts_with("Right"));
                 let free = 1.0 - crate::own::smooth(self.firm[k]);

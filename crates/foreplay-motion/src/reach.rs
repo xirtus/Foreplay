@@ -252,11 +252,7 @@ impl Reach {
             let to = Vec3::new(at.x, low + (g.pos[foot].y - low).max(0.0) * (1.0 - spared), at.y);
             let by = g.rot[foot].slerp(flat, spared) * g.rot[foot].inverse();
             self.body.reach(g, leg, foot, to, &[foot]);
-            // The toes go with it: they come right after.
-            let ankle = g.pos[foot];
-            for j in (foot..self.sk.len()).take_while(|&j| j == foot || self.sk.parents[j].is_some_and(|p| p >= foot)) {
-                (g.pos[j], g.rot[j]) = (ankle + by * (g.pos[j] - ankle), by * g.rot[j]);
-            }
+            self.body.spin(g, foot, by);
         }
         let [begins, touches, ends] = [0, 1, 2].map(|k| plan.mix.keys[k]);
         let part = if t < touches { (t - begins) / (touches - begins) } else { (ends - t) / (ends - touches) };
@@ -404,7 +400,7 @@ mod tests {
             assert!(near < 0.02, "it gets no nearer than {near} m to {to}");
         }
         // A skater who does tricks: 1 to 1.7, the arms 4.
-        for (name, most) in [("Head", 2.0), ("Chest", 2.0), ("LeftForeArm", 6.0), ("RightForeArm", 6.0)] {
+        for (name, most) in [("Head", 2.0), ("Chest", 2.0), ("LeftForeArm", 5.0), ("RightForeArm", 5.0)] {
             let j = sk.find(&[name]).unwrap();
             let rate = |a: &Globals, b: &Globals| {
                 let q = b.rot[j] * a.rot[j].inverse();
