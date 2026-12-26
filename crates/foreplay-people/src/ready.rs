@@ -43,6 +43,16 @@ const PULLS: usize = 5;
 /// only the pictures would find itself beside the leg. So the body goes no further than this at
 /// a time, metres, in at most so many steps.
 const STRIDE: f32 = 0.03;
+/// A jacket as wide as those for skiing hangs this far off the trousers under it, metres.
+const OVER: f32 = 0.12;
+/// Folds under another cloth lie this far below its knots, metres.
+const PRESSED: f32 = 0.006;
+/// How far they are pushed there in one picture, metres. All at once makes the cloth tremble.
+const PRESS: f32 = 0.01;
+/// The share of its own movement that cloth loses to what it lies on. Without it a fold between
+/// belly and thigh, pushed from both sides, never comes to rest.
+const RUBS_SKIN: f32 = 0.9;
+const RUBS_CLOTH: f32 = 0.7;
 const STRIDES: usize = 5;
 
 /// Lists of different length, one after the other.
@@ -120,6 +130,13 @@ impl Surface {
     }
 }
 
+/// Where one cloth hangs over another: its own knots there, and those of the other.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Lap {
+    own: Vec<u32>,
+    theirs: Vec<u32>,
+}
+
 /// A knot must stay `gap` metres outside point `on` of the skin (`under` 0) or
 /// of the knots of cloth `under` - 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -160,6 +177,8 @@ pub struct ReadyCloth {
     /// How far each may get from where the bones would have it, metres.
     reach: Vec<f32>,
     rests: Vec<Rest>,
+    /// One for each cloth that is worn under this.
+    laps: Vec<Lap>,
     /// Metres to the hem.
     hem: Vec<f32>,
     /// Drawn points where the garment was fitted, and their normals.
@@ -237,6 +256,13 @@ fn reach(at: &[Vec3], s: &Surface, from: &[u32], far: f32, done: &mut [(f32, u32
     }
 }
 
+fn lap(cloths: &mut [ReadyCloth]) {
+    for i in 0..cloths.len() {
+        let (under, rest) = cloths.split_at_mut(i);
+        rest[0].laps_over(under);
+    }
+}
+
 fn apply(m: &Affine, p: Vec3) -> Vec3 {
     let row = |r: &[f32; 4]| r[0] * p.x + r[1] * p.y + r[2] * p.z + r[3];
     Vec3::new(row(&m[0]), row(&m[1]), row(&m[2]))
@@ -269,6 +295,7 @@ impl Ready {
             let c = ReadyCloth::new(person, &mats, &body, &s, at, &w.sewn.tris, &hem);
             s.cloths.push(c);
         }
+        lap(&mut s.cloths);
         s.body = body;
         s.leave_out_covered();
         Ok(s)
@@ -336,9 +363,16 @@ impl Ready {
             for i in 0..self.cloths.len() {
                 let (under, rest) = self.cloths.split_at_mut(i);
                 let c = &mut rest[0];
+                if left == 1 {
+                    c.finds(under);
+                }
                 let goal = if left == 1 { std::mem::take(&mut goals[i]) } else { c.goal.iter().zip(&goals[i]).map(|(a, b)| a.lerp(*b, share)).collect() };
                 c.step(goal, &self.skin, &self.body, under, fresh, dt);
             }
+        }
+        for i in 1..self.cloths.len() {
+            let (under, rest) = self.cloths.split_at_mut(i);
+            rest[0].presses(under);
         }
         self.cloths.iter_mut().for_each(|c| c.turns(fresh));
     }
@@ -549,7 +583,39 @@ impl ReadyCloth {
             let h = person.anatomy.bones()[i].head;
             apply(&mats[i], Vec3::from([h[0], h[1], h[2]])).y - 0.07
         });
-        let lies = Self::lies_on(person, mats, body, &worn.skin.tris, &fitted, &outs);
+        let mut lies = Self::lies_on(person, mats, body, &worn.skin.tris, &fitted, &outs);
+        // A skirt spans from leg to leg, hangs from the hips, and the legs only push it.
+        // Halfway down to its hem that is one tube, and trousers are two, however the wearer stands.
+        let hem_at = fitted.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        let half = (crotch - 0.03).min((crotch + hem_at) * 0.5);
+        let mut left: Vec<bool> = fitted.iter().map(|p| p.y < half).collect();
+        let all = left.iter().filter(|l| **l).count();
+        let mut tubes = Vec::new();
+        for i in 0..left.len() {
+            let (mut tube, mut open) = (Vec::new(), vec![i as u32]);
+            while let Some(k) = open.pop() {
+                if std::mem::take(&mut left[k as usize]) {
+                    tube.push(k as usize);
+                    open.extend(net.near.of(k));
+                }
+            }
+            if tube.len() * 10 > all {
+                tubes.push(tube);
+            }
+        }
+        // A wide hem comes near the other leg too, but the whole tube goes with the leg that is in it.
+        if tubes.len() > 1 {
+            let faces = normals(body, &worn.skin.tris);
+            for tube in &tubes {
+                let of_left = |i: &usize| lies[*i].is_some_and(|h| body[h.1 as usize].x > 0.0);
+                let side = tube.iter().filter(|i| of_left(i)).count() * 2 > tube.len();
+                let wrong: Vec<usize> = tube.iter().copied().filter(|i| of_left(i) != side).collect();
+                for i in wrong {
+                    let fits = |j: usize| (body[j].x > 0.0) == side && body[j].y < crotch;
+                    lies[i] = nearest(body, fitted[i], |j| fits(j) && faces[j].dot(outs[i]) > 0.2).or_else(|| nearest(body, fitted[i], fits));
+                }
+            }
+        }
         let mut rests = Vec::new();
         let mut far = Vec::with_capacity(knots.len());
         let mut on = Vec::with_capacity(knots.len());
@@ -569,7 +635,7 @@ impl ReadyCloth {
                 rest(0, body, &worn.skin, nearest(body, *p, |j| (body[j].x > 0.0) != side && body[j].y < crotch), 0.30);
             }
             for (u, c) in worn.cloths.iter().enumerate() {
-                rest(u + 1, &c.fitted, &c.net, nearest(&c.fitted, *p, |_| true), 0.05);
+                rest(u + 1, &c.fitted, &c.net, nearest(&c.fitted, *p, |_| true), OVER);
             }
             let (d, j) = first.unwrap_or((0.0, 0));
             far.push(d);
@@ -583,26 +649,9 @@ impl ReadyCloth {
             (0..4).filter(|k| w[*k] > 0.0).for_each(|k| *m.entry(b[k]).or_insert(0.0) += w[k]);
             m
         }).collect();
-        // A skirt spans from leg to leg, hangs from the hips, and the legs only push it.
-        // Halfway down to its hem that is one tube, and trousers are two, however the wearer stands.
-        let hem_at = fitted.iter().map(|p| p.y).fold(f32::MAX, f32::min);
-        let half = (crotch - 0.03).min((crotch + hem_at) * 0.5);
-        let mut left: Vec<bool> = fitted.iter().map(|p| p.y < half).collect();
-        let all = left.iter().filter(|l| **l).count();
-        let mut tubes = 0;
-        for i in 0..left.len() {
-            let (mut size, mut open) = (0, vec![i as u32]);
-            while let Some(k) = open.pop() {
-                if std::mem::take(&mut left[k as usize]) {
-                    size += 1;
-                    open.extend(net.near.of(k));
-                }
-            }
-            tubes += usize::from(size * 10 > all);
-        }
         // The seam between the legs of wide shorts hangs lower than that, but they have three hems.
         let trousers = fitted.iter().all(|p| p.y < crotch + 0.45) && openings(at, tris) == 3;
-        let skirt = tubes == 1 && !trousers;
+        let skirt = tubes.len() == 1 && !trousers;
         let sure: Vec<f32> = far.iter().zip(&fitted).map(|(d, p)| {
             let hangs = if skirt { smooth((crotch + 0.13 - p.y) / 0.12) } else { 0.0 };
             (1.0 - 0.96 * smooth((d - 0.018) / 0.07)) * (1.0 - 0.97 * hangs)
@@ -660,6 +709,7 @@ impl ReadyCloth {
             reach: loose.iter().zip(&fitted).map(|(l, p)| if skirt && p.y < crotch + 0.13 { 10.0 } else { 0.02 + 0.05 * l }).collect(),
             loose,
             rests,
+            laps: Vec::new(),
             hem: knots.iter().map(|i| hem[*i as usize]).collect(),
             rest: at.to_vec(),
             rest_normals: fine_out,
@@ -709,6 +759,7 @@ impl ReadyCloth {
     fn step(&mut self, goal: Vec<Vec3>, skin: &Surface, body: &[Vec3], under: &[Self], fresh: bool, dt: f32) {
         let was = std::mem::replace(&mut self.goal, goal);
         let before = self.at.clone();
+        let mut held = vec![false; self.at.len()];
         for i in 0..self.at.len() {
             let g = self.goal[i];
             if fresh {
@@ -765,16 +816,84 @@ impl ReadyCloth {
                         r.on = s.walk(points, r.on, p, if fresh { 60 } else { 4 });
                     }
                     let q = points[r.on as usize];
-                    if q.distance_squared(p) > 0.09 * 0.09 {
+                    if q.distance_squared(p) > 0.13 * 0.13 {
                         continue;
                     }
                     let n = s.out(points, r.on);
-                    self.at[r.knot as usize] += n * (r.gap - (p - q).dot(n)).clamp(0.0, 0.05);
+                    let up = (r.gap - (p - q).dot(n)).clamp(0.0, 0.05);
+                    held[r.knot as usize] |= r.under == 0 && up > 0.0;
+                    self.at[r.knot as usize] += n * up;
                 }
             }
         }
         for i in 0..self.at.len() {
             self.speed[i] = if fresh { Vec3::ZERO } else { ((self.at[i] - before[i]) / dt).clamp_length_max(12.0) };
+        }
+        if fresh {
+            return;
+        }
+        for i in (0..self.at.len()).filter(|i| held[*i]) {
+            self.speed[i] = self.speed[i].lerp((self.goal[i] - was[i]) / dt, RUBS_SKIN);
+        }
+        for r in self.rests.iter().filter(|r| r.under > 0) {
+            let (c, j) = (&under[r.under as usize - 1], r.on as usize);
+            if (self.at[r.knot as usize] - c.at[j]).dot(c.net.out(&c.at, r.on)) < r.gap + 0.004 {
+                let v = &mut self.speed[r.knot as usize];
+                *v = v.lerp(c.speed[j], RUBS_CLOTH);
+            }
+        }
+    }
+
+    /// Which knots lie on which cloth of `under`, and all of that cloth they may come to lie on.
+    fn laps_over(&mut self, under: &[Self]) {
+        self.laps = under.iter().enumerate().map(|(u, c)| {
+            let mut own: Vec<u32> = self.rests.iter().filter(|r| r.under as usize == u + 1).map(|r| r.knot).collect();
+            own.dedup();
+            let near = |p: Vec3| own.iter().any(|k| self.fitted[*k as usize].distance_squared(p) < (OVER + 0.05).powi(2));
+            let theirs = (0..c.fitted.len() as u32).filter(|k| near(c.fitted[*k as usize])).collect();
+            Lap { own, theirs }
+        }).collect();
+    }
+
+    /// In the fold of a hip the way over the cloth from the last place does not lead to the
+    /// nearest one.
+    fn finds(&mut self, under: &[Self]) {
+        for r in self.rests.iter_mut().filter(|r| r.under > 0) {
+            let u = r.under as usize - 1;
+            let p = self.at[r.knot as usize];
+            let far = |k: &&u32| under[u].at[**k as usize].distance_squared(p);
+            if let Some(k) = self.laps[u].theirs.iter().min_by(|a, b| far(a).total_cmp(&far(b))) {
+                if under[u].at[r.on as usize].distance(p) > under[u].at[*k as usize].distance(p) + 0.008 {
+                    r.on = *k;
+                }
+            }
+        }
+    }
+
+    /// Lays the cloths of `under` flat where a fold of theirs has come through this one.
+    fn presses(&self, under: &mut [Self]) {
+        for (lap, c) in self.laps.iter().zip(under) {
+            let outs: Vec<Vec3> = lap.own.iter().map(|k| self.net.out(&self.at, *k)).collect();
+            let faces: Vec<Vec3> = lap.theirs.iter().map(|k| c.net.out(&c.at, *k)).collect();
+            for (k, face) in lap.theirs.iter().zip(faces) {
+                let p = c.at[*k as usize];
+                let mut best = (0.08f32.powi(2), None);
+                for (j, out) in lap.own.iter().zip(&outs) {
+                    let d = self.at[*j as usize].distance_squared(p);
+                    if d < best.0 && out.dot(face) > 0.0 {
+                        best = (d, Some((*j as usize, *out)));
+                    }
+                }
+                let Some((j, out)) = best.1 else { continue };
+                let off = p - self.at[j];
+                let high = off.dot(out);
+                // What looks out below the hem is not under it.
+                if high > -PRESSED && (off - out * high).length() < 0.02 + 0.5 * self.hem[j].min(0.02) {
+                    c.at[*k as usize] -= out * (high + PRESSED).min(PRESS);
+                    let v = &mut c.speed[*k as usize];
+                    *v -= out * v.dot(out).max(0.0);
+                }
+            }
         }
     }
 
@@ -1034,6 +1153,7 @@ impl Ready {
             c.speed = vec![Vec3::ZERO; n];
             c.turn = vec![Quat::IDENTITY; n];
         }
+        lap(&mut cloths);
         Some(Self { cloths, skin, ..Self::default() })
     }
 }
