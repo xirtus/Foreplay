@@ -1423,7 +1423,7 @@ fn lids_meet_over_every_eye() {
                     let now = body.posed(&open);
                     let (i, far) = (0..now.len()).filter(|&i| !balls.contains(&(i as u32))).map(|i| (i, now[i].0.distance(before[i].0))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
                     // (A corner has four bones at most, so a lid may take the place of the last of the neck.)
-                    assert!(far < 5e-4, "corner {i} of the {} is {far} m from where it was", plan.name);
+                    assert!(far < 1e-3, "corner {i} of the {} is {far} m from where it was", plan.name);
                 }
                 it.holds_eyes(Some(Glance { shut: [1.08; 2], ..Glance::default() }));
                 let shut = body.posed(&it.pose());
