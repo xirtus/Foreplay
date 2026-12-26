@@ -2,7 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Procedural eyes for Foreplay, shared by Persona, People and Fauna.
+//! Uvea: procedural eyes for Foreplay, shared by Persona, People and Fauna.
+//! Published on its own as <https://github.com/xirtus/uvea>, copied from
+//! here; edit it in Foreplay.
 //!
 //! The eye is built the way a real one is, then lit the way light really
 //! moves through it:

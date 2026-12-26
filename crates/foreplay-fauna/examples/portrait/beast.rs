@@ -630,7 +630,7 @@ impl Beast {
                     laid(&mut tris, (root, n, lie), long, colour, (banded, loose, thick, rise), rng);
                     continue;
                 }
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine * thick, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }), rng);
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine * thick, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }, lion), rng);
             }
         }
         let e = &grown.eyes[0];
@@ -788,7 +788,7 @@ fn hair(
     long: f32,
     (colour, mixed): (Vec3, f32),
     (fine, plume, grey, own_shade): (f32, bool, f32, f32),
-    (bristly, woolly, soft, lived): (bool, bool, f32, f32),
+    (bristly, woolly, soft, lived, shaggy): (bool, bool, f32, f32, bool),
     rng: &mut Rng,
 ) {
     let q = root;
@@ -815,9 +815,13 @@ fn hair(
         } * (0.82 + 0.36 * lock.2);
     // The mane of a lion stands off, in locks that wave.
     let mane = if woolly { 0.85 * smooth(0.020, 0.060, long) } else if own_shade > 0.0 && own_shade < 1.0 { smooth(0.030, 0.070, long) } else { 0.0 };
+    // A lion's hangs down by its weight, each lock on its own.
+    let hung = if shaggy { mane } else { 0.0 };
+    let down = (Vec3::NEG_Y - n * -n.y).normalize_or(lie);
+    let lie = lie.lerp(down, 0.36 * hung).normalize_or(lie);
     let to = lock.1 - q;
     let to = to - n * to.dot(n);
-    let swirl = flow(q * 7.0) * 0.22 + flow(q * 3.7) * 0.34 * mane + flow(lock.1 * 61.0) * (0.34 * thick + 0.08 * mane);
+    let swirl = flow(q * 7.0) * 0.22 + flow(q * 3.7) * 0.34 * mane + flow(lock.1 * 61.0) * (0.34 * thick + 0.08 * mane + 0.50 * hung);
     // The bristles of a boar are straight, thick and each its own shade.
     let swirl = if bristly { swirl * 0.45 } else { swirl };
     // A living coat is not combed: it turns, parts and is rubbed the wrong way.
@@ -834,8 +838,8 @@ fn hair(
         (way, 1.0)
     };
     let start = (way + n * stand + own * stray * (0.12 + 0.12 * thick) * (1.0 - 0.85 * mane)).normalize();
-    let droop = Vec3::NEG_Y * (0.20 * thick + 0.12 * mane) - n * 0.16;
-    let wave = flow(lock.1 * 37.0) * if tufts { 0.09 * thick } else { 0.15 * mane } * long;
+    let droop = Vec3::NEG_Y * (0.20 * thick + 0.12 * mane + 0.34 * hung) - n * 0.16;
+    let wave = flow(lock.1 * 37.0) * if tufts { 0.09 * thick } else { 0.15 * mane + 0.16 * hung } * long;
     let turns = 5.0 + 3.0 * lock.2;
     // Short fur on a cat's face is close: it does not part between locks.
     let part = if own_shade > 0.0 && own_shade < 1.0 { 0.06 } else if tufts { 0.72 } else { 0.3 };
@@ -848,7 +852,7 @@ fn hair(
     // Neighbours differ, lock by lock and patch by patch, and dust lies in it.
     let shade = shade * (1.0 + lived * (0.30 * (lock.2 - 0.5) + 0.10 * flow(q * 11.0).x + 0.08 * flow(q * 37.0).y));
     // Dark between the locks of a mane.
-    let shade = shade * (1.0 - 0.36 * mane * smooth(0.22, 0.60, lock.0.sqrt() / size));
+    let shade = shade * (1.0 - (0.36 + 0.24 * hung) * mane * smooth(0.22, 0.60, lock.0.sqrt() / size));
     let shade = if tufts { shade * (0.70 + 0.64 * lock.2) * (1.0 - (0.34 + 0.30 * smooth(0.004, 0.009, long)) * smooth(0.22, 0.60, lock.0.sqrt() / size)) } else { shade };
     // Pale hairs stand among the dark ones, and grey ones among the pale.
     let stray = rng.next();
