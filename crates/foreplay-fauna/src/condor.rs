@@ -730,6 +730,11 @@ pub fn grow() -> Body {
             0.84,
         );
     }
+    let place = |p: Vec3| turn.inverse() * (p - NAPE);
+    // The hook hangs past the mouth, but it is of the upper half.
+    let above = |p: Vec3| (place(p).y - mouth(place(p).x)).max(place(p).x - 80.0);
+    let hinge = NAPE + turn * vec3(24.0, -25.0, 0.0);
+    c.part(SKULL, hinge, above, |p| smooth(30.0, 46.0, place(p).x));
     c.done(&bones())
 }
 

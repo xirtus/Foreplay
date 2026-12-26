@@ -108,6 +108,7 @@ pub mod manatee_life;
 mod marine;
 mod mask;
 mod monarch_wing;
+pub mod mien;
 pub mod moon_jelly;
 mod morpho_wing;
 mod mould;
