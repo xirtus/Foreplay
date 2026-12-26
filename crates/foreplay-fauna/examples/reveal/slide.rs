@@ -57,6 +57,11 @@ pub fn matter(kind: u16, c: &Corner, fine: f32) -> Option<Matter> {
         }
         Tissue::Bone => made(look(what, &At { along: c.colour.normalize_or(Vec3::Z).to_array(), ..at }), 0.036),
         Tissue::Heart => made(look(what, &At { along: vec3(0.35, -0.8, 0.45).normalize().to_array(), ..at }), 0.040),
+        Tissue::CutMuscle => {
+            // Game is lean: less of the white web than in beef.
+            let m = made(look(what, &at), 0.040);
+            Matter { colour: m.colour.lerp(vec3(0.155, 0.022, 0.020), 0.55), ..m }
+        }
         _ => made(look(what, &at), 0.040),
     })
 }
@@ -378,6 +383,7 @@ impl Living {
         ];
         // Vessels run so near the skin that a stretched leg would show them through it.
         peels[3].only = Gone::Slab { way, from: skin_a, to: skin_b };
+        peels[3].even = true;
         let mut heart = layer(&self.hearts, Tissue::CutMuscle, slab(3));
         heart.only = peels[3].only;
         peels.push(heart);

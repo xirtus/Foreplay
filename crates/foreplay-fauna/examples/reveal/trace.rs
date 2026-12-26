@@ -164,12 +164,14 @@ pub struct Peel {
     pub only: Gone,
     /// What its cut face is made of, if it is solid.
     pub cut: Option<u16>,
+    /// Each piece is made of the same all through, as a liver is.
+    pub even: bool,
 }
 
 impl Peel {
     pub fn new(tris: Vec<Tri>, rest: Vec<Tri>, cut: Option<u16>) -> Self {
         assert!(rest.is_empty() || rest.len() == tris.len(), "every face has its place at rest");
-        let mut me = Self { tris, rest, nodes: Vec::new(), gone: Gone::Nothing, only: Gone::Nothing, cut };
+        let mut me = Self { tris, rest, nodes: Vec::new(), gone: Gone::Nothing, only: Gone::Nothing, cut, even: false };
         me.sort();
         me
     }
@@ -470,6 +472,7 @@ impl<'a> Scene<'a> {
                     };
                     if fresh && !front && let Some(kind) = l.cut && inside() {
                         // The ray came out of the gap into the middle of it.
+                        let kind = if l.even { l.tris[h.tri as usize].kind } else { kind };
                         let p = from + d * b;
                         let n = l.gone.out(p, d);
                         if let Some(m) = l.made(&h, c, kind, true, fine * b, Some((p, n)), self.matter) {
