@@ -21,7 +21,8 @@
 //! seconds of someone doing nothing.
 //!
 //! `--say "Maybe tomorrow" --seconds 1.2` lets them say it, 24 frames a second,
-//! and `--hear voice.wav` (16 bit) moves their face to a recorded voice; add
+//! `--hear voice.wav` (16 bit) moves their face to a recorded voice, and
+//! `--mouth mouth.csv` to the mouth of a voice that Vox sang; add
 //! `--idle 0.041667` to keep the rest of the face alive. `--feel happy` (calm,
 //! happy, sad, angry, afraid, disgusted, surprised) says it with that feeling,
 //! `--strength 0..1` how much (0.5). `--feels FILE` has seven numbers a line, one
@@ -36,7 +37,7 @@ use std::io::Write as _;
 use bevy_math::Vec3;
 use foreplay_motion::face_instinct::FaceMuscleState;
 use foreplay_motion::feeling::{Feeling, Heart, Manner, Mood};
-use foreplay_motion::speech::{Talk, spell};
+use foreplay_motion::speech::{Mouth, Talk, spell};
 use foreplay_people::FaceMuscles;
 use foreplay_people::basis::head_size_offset;
 use foreplay_persona::aging::{age_head, creases_of};
@@ -233,6 +234,9 @@ fn main() {
     } else if let Some(path) = value("--hear") {
         let (voice, rate) = wav(path);
         talk = Talk::builtin().hear(&voice, rate, 24.0);
+    } else if let Some(path) = value("--mouth") {
+        let text = std::fs::read_to_string(path).expect("read --mouth");
+        talk = Mouth::faces(&Mouth::read(&text).expect("a file that vox-sing wrote"), 24.0);
     }
     if let Some(name) = value("--feel") {
         let feeling = Feeling::ALL.into_iter().find(|f| f.name() == name).expect("--feel NAME");

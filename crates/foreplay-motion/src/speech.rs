@@ -17,8 +17,11 @@
 //! the measured one; from the voice of the other speaker by 0.62. English
 //! `th` and `r` were in neither and are set by hand.
 //!
-//! Two ways in: [`Talk::say`] from sounds with their times ([`spell`] makes
-//! them from English text), and [`Talk::hear`] from a recorded voice.
+//! Three ways in: [`Talk::say`] from sounds with their times ([`spell`] makes
+//! them from English text), [`Talk::hear`] from a recorded voice, and
+//! [`Mouth::face`] from a voice that is itself made by a mouth (Vox), where
+//! nothing is guessed: the lips on the face are as far apart as those the
+//! sound came out of.
 //!
 //! On people left out of the fit (mean of all five, eight main mouth channels)
 //! the movement correlates with the filmed one by 0.67 from sounds and 0.57
@@ -339,6 +342,108 @@ impl Talk {
                 });
                 let tongue = std::array::from_fn(|k| 0.25 * sharp[near(i - 1)].1[k] + 0.5 * at(0).1[k] + 0.25 * at(1).1[k]);
                 (lips, tongue)
+            })
+            .collect()
+    }
+}
+
+/// The mouth that is making a voice, at one moment. Vox's simulated singer
+/// writes these (`vox-sing body ... --mouth FILE`); [`Mouth::read`] takes them in.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Mouth {
+    /// Seconds from the start of the recording.
+    pub at: f32,
+    /// Between the lips at their middle, mm.
+    pub open_mm: f32,
+    /// From one corner of the opening to the other, mm.
+    pub wide_mm: f32,
+    /// Narrowest place under the ridge behind the upper teeth, mm².
+    pub tip_mm2: f32,
+    /// Narrowest place under the back of the palate, mm².
+    pub back_mm2: f32,
+    /// 1 while singing or speaking, 0 at rest.
+    pub busy: f32,
+}
+
+/// How far the jaw alone moves the lips of a face apart, mm. Genny heads
+/// differ by less than a tenth.
+const JAW_MM: f32 = 31.0;
+/// How much of that goes by before lips that lie on each other let go: spread
+/// ones, and what round ones need on top. Judged on pictures of a drawn head.
+const LET_GO_MM: [f32; 2] = [3.5, 1.5];
+
+impl Mouth {
+    /// Reads the file that Vox writes. `None` when it is not one.
+    #[must_use]
+    pub fn read(text: &str) -> Option<Vec<Self>> {
+        let mut lines = text.lines();
+        (lines.next()?.trim() == "at,open_mm,wide_mm,tip_mm2,back_mm2,busy").then_some(())?;
+        lines
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| {
+                let mut n = l.split(',').map(|x| x.trim().parse::<f32>().ok().filter(|x| x.is_finite()));
+                let mut next = || n.next().flatten();
+                Some(Self {
+                    at: next()?,
+                    open_mm: next()?,
+                    wide_mm: next()?,
+                    tip_mm2: next()?,
+                    back_mm2: next()?,
+                    busy: next()?,
+                })
+            })
+            .collect()
+    }
+
+    /// The face around this mouth.
+    #[must_use]
+    pub fn face(&self) -> FaceMuscleState {
+        let busy = self.busy.clamp(0.0, 1.0);
+        let open = self.open_mm.clamp(0.0, 30.0) * busy;
+        // Spread lips are 45 mm across, those of an "oo" 15.
+        let round = smooth01((44.0 - self.wide_mm) / 28.0) * busy;
+        let ring = 0.6 * round;
+        // Lips pushed forward also part, so not while they should be shut.
+        let funnel = (0.3 * round).min(0.04 * open);
+        let mut s = FaceMuscleState::neutral();
+        let let_go = LET_GO_MM[0] + LET_GO_MM[1] * round;
+        s.values[57] = ((open + let_go * smooth01(open)) / JAW_MM).clamp(0.0, 1.0);
+        let shut = busy * (1.0 - smooth01(open / 1.5));
+        for (to, v) in [(26, ring), (34, funnel), (44, shut)] {
+            s.values[to] = v;
+            s.values[to + 1] = v;
+        }
+        // The tip of the tongue: on the ridge when nothing is left there.
+        let up = 1.0 - smooth01(self.tip_mm2 / 300.0);
+        s.values[64] = up * busy;
+        // Bunched up at the back, it leaves the teeth.
+        s.values[62] = -0.7 * (1.0 - smooth01((self.back_mm2 - 40.0) / 160.0)) * (1.0 - up) * busy;
+        s
+    }
+
+    /// The face for each of `fps` frames a second, from `mouths` in order of time.
+    #[must_use]
+    pub fn faces(mouths: &[Self], fps: f32) -> Vec<FaceMuscleState> {
+        let Some(n) = mouths.last().and_then(|m| frames(m.at, fps)) else { return Vec::new() };
+        let mut k = 0;
+        (0..n)
+            .map(|i| {
+                let t = (i as f32 + 0.5) / fps;
+                while k + 2 < mouths.len() && mouths[k + 1].at < t {
+                    k += 1;
+                }
+                let (a, b) = (&mouths[k], &mouths[(k + 1).min(mouths.len() - 1)]);
+                let x = if b.at > a.at { ((t - a.at) / (b.at - a.at)).clamp(0.0, 1.0) } else { 0.0 };
+                let mix = |p: f32, q: f32| p + (q - p) * x;
+                Self {
+                    at: t,
+                    open_mm: mix(a.open_mm, b.open_mm),
+                    wide_mm: mix(a.wide_mm, b.wide_mm),
+                    tip_mm2: mix(a.tip_mm2, b.tip_mm2),
+                    back_mm2: mix(a.back_mm2, b.back_mm2),
+                    busy: mix(a.busy, b.busy),
+                }
+                .face()
             })
             .collect()
     }
@@ -730,5 +835,23 @@ mod tests {
         let all = t.hear(&odd, 16_000, 30.0);
         assert_eq!(all.len(), 30);
         assert!(all.iter().flat_map(|f| f.values).all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn a_mouth_that_sings_moves_the_face() {
+        let text = "at,open_mm,wide_mm,tip_mm2,back_mm2,busy\n0,0,45,400,300,1\n1,12,45,400,300,1\n2,5.6,15,900,80,1\n3,2,45,0,300,1\n4,6,45,400,300,0\n";
+        let mouths = Mouth::read(text).unwrap();
+        assert_eq!(mouths.len(), 5);
+        assert!(Mouth::read("0,1,2,3,4,5").is_none() && Mouth::read("").is_none());
+        let [m, a, u, t, rest] = [0, 1, 2, 3, 4].map(|i| mouths[i].face().values);
+        assert!(m[44] == 1.0 && m[57] == 0.0);
+        assert!(a[44] == 0.0 && (a[57] * JAW_MM - 15.5).abs() < 0.1);
+        assert!(u[26] > 0.4 && u[62] < -0.4 && u[57] < 0.4);
+        assert!(t[64] == 1.0 && a[64] == 0.0);
+        assert_eq!(rest, FaceMuscleState::neutral().values);
+        let faces = Mouth::faces(&mouths, 24.0);
+        assert_eq!(faces.len(), 96);
+        assert!(faces.windows(2).all(|w| (w[1].values[57] - w[0].values[57]).abs() < 0.12));
+        assert!(Mouth::faces(&[], 24.0).is_empty());
     }
 }
