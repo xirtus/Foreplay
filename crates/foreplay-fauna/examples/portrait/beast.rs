@@ -417,7 +417,7 @@ impl Beast {
                 let more = if male { more * (1.0 + 1.6 * near) } else { more };
                 // The short fur of a lion's face, seen from close by.
                 let head = (0..3).all(|j| usize::from(grown.vertices[t[j] as usize].bones[0]) == bone::HEAD);
-                let more = if solved && head && (long < 0.020 || !lion) { 4.0 } else if lion && long > 0.05 || solved && matches!(usize::from(grown.vertices[t[0] as usize].bones[0]), bone::NECK | bone::NAPE) { 2.0 } else { more };
+                let more = if solved && head && (long < 0.020 || !lion) { 4.0 } else if lion && long > 0.05 && head && grown.vertices[t[0] as usize].normal.y > 0.3 { 5.0 } else if lion && long > 0.05 || solved && matches!(usize::from(grown.vertices[t[0] as usize].bones[0]), bone::NECK | bone::NAPE) { 2.0 } else { more };
                 // The black tufts on the ears of a bobcat are dense.
                 let v = &grown.vertices[t[0] as usize];
                 let tuft = plan.name == "bobcat" && (bone::EAR_L..=bone::EAR_R).contains(&usize::from(v.bones[0])) && v.colour.max_element() < 0.08 && long > 0.016;
@@ -640,7 +640,7 @@ impl Beast {
                 }
                 // What makes a lean wolf's tail thick is hair that stands off a thin one.
                 let bush = if on == bone::TAIL && plan.skin.lean { 1.0 } else { 0.0 };
-                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine * thick, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }, lion, bush, if plan.skin.lean { 1.0 } else { 0.0 }), rng);
+                hair(&mut tris, (root, n, lie), long, (colour, mixed), (fine * thick, plume, grey, if plan.name == "male grey wolf" { 2.0 } else if male || plan.name == "raccoon" { 1.0 } else if solved || bear { 0.32 } else { 0.0 }), (plan.name == "boar", plan.name == "bison", soft, if matches!(plan.name, "cow" | "bull" | "boar" | "buffalo") { 0.6 } else if plan.name == "bison" { 0.3 } else if plan.name == "pig" { 1.0 } else { 0.0 }, if !lion { 0.0 } else if on == bone::HEAD { 1.0 } else { 0.55 }, bush, if plan.skin.lean { 1.0 } else { 0.0 }), rng);
             }
         }
         swung(&mut tris, last);
@@ -807,7 +807,7 @@ fn hair(
     long: f32,
     (colour, mixed): (Vec3, f32),
     (fine, plume, grey, own_shade): (f32, bool, f32, f32),
-    (bristly, woolly, soft, lived, shaggy, bush, wool): (bool, bool, f32, f32, bool, f32, f32),
+    (bristly, woolly, soft, lived, shaggy, bush, wool): (bool, bool, f32, f32, f32, f32, f32),
     rng: &mut Rng,
 ) {
     let q = root;
@@ -836,12 +836,15 @@ fn hair(
     // The mane of a lion stands off, in locks that wave.
     let mane = if woolly { 0.85 * smooth(0.020, 0.060, long) } else if own_shade > 0.0 && own_shade < 1.0 { smooth(0.030, 0.070, long) } else { 0.0 };
     // A lion's hangs down by its weight, each lock on its own.
-    let hung = if shaggy { mane } else { 0.0 };
+    let hung = if shaggy > 0.0 { mane } else { 0.0 };
+    // But on top of his head it stands up, before its ends fall back.
+    let up = shaggy * hung * smooth(0.35, 0.80, n.y);
+    let hung = hung - up;
     let down = (Vec3::NEG_Y - n * -n.y).normalize_or(lie);
     let lie = lie.lerp(down, 0.36 * hung).normalize_or(lie);
     let to = lock.1 - q;
     let to = to - n * to.dot(n);
-    let swirl = flow(q * 7.0) * 0.22 + flow(q * 3.7) * 0.34 * mane + flow(lock.1 * 61.0) * (0.34 * thick + 0.08 * mane + 0.50 * hung);
+    let swirl = flow(q * 7.0) * 0.22 + flow(q * 3.7) * 0.34 * mane + flow(lock.1 * 61.0) * (0.34 * thick + 0.08 * mane + 0.50 * hung + 0.30 * up);
     // The bristles of a boar are straight, thick and each its own shade.
     let swirl = if bristly { swirl * 0.45 } else { swirl };
     // A living coat is not combed: it turns, parts and is rubbed the wrong way.
@@ -849,7 +852,7 @@ fn hair(
     let way = (lie + swirl - n * swirl.dot(n)).normalize_or(lie);
     let own = vec3(rng.next(), rng.next(), rng.next()) - 0.5;
     // The hair of a squirrel's tail stands off to all sides.
-    let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() + mane * (0.12 + 0.30 * lock.2) } + if bush > 0.0 { 0.06 + 0.30 * rng.next() } else { 0.0 };
+    let stand = if plume { 0.45 + 0.50 * rng.next() } else { 0.16 + 0.26 * thick + 0.18 * rng.next() + mane * (0.12 + 0.30 * lock.2) + up * (0.55 + 0.45 * lock.2) } + if bush > 0.0 { 0.06 + 0.30 * rng.next() } else { 0.0 };
     // Dense wool under a winter coat fills it and holds the long hairs up: they
     // stand off the skin first and lie down over it with their ends.
     let deep = wool * smooth(0.012, 0.035, long);
