@@ -215,8 +215,12 @@ impl Match {
         for p in &mut self.players {
             p.stay_in(&self.rink);
         }
-        if plays && !self.players[t].has() && !(self.players[t].busy() && !self.now[t].sent) {
-            self.legs(was);
+        if plays && !self.players[t].has() && !(self.players[t].busy() && !self.now[t].sent)
+            && self.legs(was)
+            && self.goals.iter().all(|g| g.local(self.puck.at).z > -self.puck.make.radius)
+        {
+            // It would have gone in, but never got to the line.
+            all = all.without(Touch::GOAL);
         }
         for k in 0..2 {
             all = self.goalies[k].step(dt, was, &mut self.puck, all, &mut self.keeps[k]);
@@ -565,11 +569,11 @@ impl Match {
         }
     }
 
-    /// A loose puck comes off the legs of whoever stands in its way.
-    fn legs(&mut self, was: Vec3) {
+    /// A loose puck comes off the legs of whoever stands in its way. Whether it did.
+    fn legs(&mut self, was: Vec3) -> bool {
         let way = self.puck.at - was;
         if way.length() < 0.05 {
-            return;
+            return false;
         }
         for i in (0..self.players.len()).filter(|i| *i != self.turn && !self.now[*i].sent) {
             let (at, _, velocity) = self.players[i].place();
@@ -596,10 +600,11 @@ impl Match {
                     self.puck.at = p + n * 0.02;
                     self.puck.velocity -= n * (1.3 * into);
                     self.puck.velocity *= 0.7;
-                    return;
+                    return true;
                 }
             }
         }
+        false
     }
 
     /// Two bodies do not fit into one place: shoulders meet, and what speed
@@ -699,6 +704,40 @@ mod tests {
             s.spawn(|| plays(5, Vec2::new(13.0, 30.5), 8));
             s.spawn(|| plays(3, Vec2::new(7.0, 12.0), 3));
         });
+    }
+
+    /// A leg right before the line stops the puck in the same tick in which it would have
+    /// crossed it.
+    #[test]
+    fn a_leg_before_the_line_saves() {
+        let mut g = game(3, Vec2::new(7.0, 12.0), 3);
+        let (mut saved, mut scored) = (0, 0);
+        for n in 0..60 * 40 {
+            g.step(DT);
+            if n % 7 != 0 || g.phase != Phase::Play || (0..2).any(|k| g.goalies[k].has()) {
+                continue;
+            }
+            for i in (0..g.players.len()).filter(|i| *i != g.turn) {
+                let l = g.players[i].one.joints.legs[n % 2];
+                let mut h = g.clone();
+                let out = h.goals[0].out;
+                let leg = g.now[i].body.pos[l[2]].with_y(0.02) + g.players[i].place().2 * DT;
+                h.goals[0].at = leg.with_y(0.0) - out * 0.14;
+                if h.rink.inside(h.goals[0].at).0 < 1.5 {
+                    continue;
+                }
+                h.puck = Ball::of(Make::PUCK, leg + out * 0.25);
+                h.puck.velocity = -out * 30.0;
+                let score = h.score;
+                let goal = h.step(DT).contains(Touch::GOAL);
+                let before = h.goals[0].local(h.puck.at).z > -h.puck.make.radius;
+                assert!(!(goal && before), "{n}: a goal, but the puck is at {}", h.puck.at);
+                assert_eq!(goal, h.score != score);
+                saved += usize::from(before && h.puck.velocity.dot(out) > -20.0);
+                scored += usize::from(goal);
+            }
+        }
+        assert!(saved > 20 && scored > 0, "{saved} saved, {scored} went in");
     }
 
     fn plays(each: usize, half: Vec2, seed: u32) {
