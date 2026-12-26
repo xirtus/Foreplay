@@ -56,6 +56,7 @@ const fn shut(long: f32) -> Shut {
         arm: 0.0,
         lance: 0.0,
         small: 1.0,
+        droop: 0.0,
     }
 }
 
