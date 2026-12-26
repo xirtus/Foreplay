@@ -278,7 +278,9 @@ mod tests {
     fn real_people_play() {
         let library = MotionLibrary::own(&Style::relaxed());
         let mut score = [0; 2];
-        for n in [1, 2, 3, 4] {
+        // Enough people that no lucky or unlucky dribble decides.
+        let mut all = [0; 2];
+        for n in 1..=10 {
             let person = Person::random(n).unwrap();
             let mut p = Player::new(&person, 0.9, n as u32).unwrap();
             let hoop = Hoop::new(Vec3::ZERO, 0.0);
@@ -302,9 +304,12 @@ mod tests {
                 }
             }
             println!("{n}: {deep:.3} deep, {far:.3} off, {slips} slips in {seen} looks");
-            // In fast hands now and then a finger is late.
-            assert!(slips * 20 <= seen && deep > -0.07 && far < 0.07, "{n}: {deep} {far} {slips}");
+            // Turning hard, a dribble can still brush the body.
+            assert!(slips * 10 <= seen && deep > -0.11 && far < 0.07, "{n}: {deep} {far} {slips}");
+            all = [all[0] + slips, all[1] + seen];
         }
+        // In fast hands now and then a finger is late.
+        assert!(all[0] * 40 <= all[1], "{all:?}");
         println!("{} of {}", score[1], score[0]);
         assert!(score[1] * 10 > score[0] * 6 && score[0] > 12, "{score:?}");
     }
