@@ -1268,6 +1268,40 @@ fn a_cat_with_jaws_looks_the_same_with_its_mouth_shut() {
     assert!((wide.gape() - 0.9).abs() < 0.02);
 }
 
+/// Awake a wolf or a fox with lids that move looks as it always did; asleep only the skin
+/// round its eyes has moved on its skull, further than the lids are apart.
+#[test]
+fn dogs_shut_their_eyes_to_sleep() {
+    for plan in [Plan::wolf(3), Plan::fox(3), Plan::labrador(3)] {
+        let lids = plan.with_lids().with_toes();
+        assert!(lids.bones.len() > plan.bones.len() && lids.with_lids().bones.len() == lids.bones.len());
+        assert!(lids.bones[lids.bones.len() - 4..].iter().all(|b| b.parent == Some(bone::HEAD)), "they stay the last");
+        let plain = plan.with_toes();
+        let (one, two) = (plain.grow(0.008), lids.grow(0.008));
+        let (a, b) = (one.posed(&Walker::new(&plain, Vec3::ZERO, 0.0).pose()), two.posed(&Walker::new(&lids, Vec3::ZERO, 0.0).pose()));
+        assert!(a.iter().zip(&b).all(|(a, b)| a.0.distance(b.0) < 1e-4), "the {} looks the same awake", plan.name);
+        let mut asleep = Walker::new(&lids, Vec3::ZERO, 0.0);
+        asleep.asleep();
+        let pose = asleep.pose();
+        let (turn, at) = pose.joints[bone::HEAD];
+        let mut most = 0.0f32;
+        for (v, (now, ..)) in two.vertices.iter().zip(two.posed(&pose)) {
+            if v.bones.iter().zip(v.weights).any(|(&b, w)| usize::from(b) < bone::HEAD && w > 0.0) || usize::from(v.bones[0]) == bone::EAR_L || usize::from(v.bones[0]) == bone::EAR_R {
+                continue;
+            }
+            let own = lids.bones[bone::HEAD].head + turn.inverse() * (now - at);
+            let near = plan.eyes.iter().map(|e| e.distance(v.pos)).fold(f32::MAX, f32::min) / plan.eye_radius;
+            if near < 4.0 {
+                most = most.max(own.distance(v.pos) / plan.eye_radius);
+            }
+        }
+        println!("{} lids go {most:.2} eye radii", plan.name);
+        assert!((0.4..1.6).contains(&most), "the lids of the {} go {most} eye radii", plan.name);
+    }
+    let cow = Plan::cow(3);
+    assert!(cow.with_lids().bones.len() == cow.bones.len(), "only dogs have them yet");
+}
+
 /// X-rays of walking cats (Caliebe and others 1991, 10.1111/j.1460-9568.1991.tb00807.x):
 /// from the touch of the paw to the end of its stand the knuckles bend back from 240 to
 /// 300 degrees, and they let go just before it leaves the ground.

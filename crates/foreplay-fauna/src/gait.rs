@@ -1608,6 +1608,7 @@ impl Walker {
             self.joint(&mut pose, jaw, Quat::from_rotation_x(self.gape[0]));
             self.plan.opens(&mut pose, crate::jaws::wide(self.gape[0]), self.shuts());
         }
+        self.plan.shuts(&mut pose, self.shuts());
         for i in 0..4 {
             self.leg(&mut pose, i);
             if i == 0 && self.wash.up.part > 0.0 {

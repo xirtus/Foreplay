@@ -331,8 +331,8 @@ Sources are at the top of `sit.rs`. Look at it with
 `Walker::curl_up(true)` beside `Walker::rest(true)` makes a dog, wolf, fox or one of the
 smaller cats round once it lies; `Walker::asleep()` puts it down that way. It uncurls by
 itself before it gets up. Lions and tigers answer false: they sleep stretched out. A cat
-from `Plan::with_jaws()` shuts its eyes, also while it washes; dogs have no lids that move
-yet. Look: `fauna_stills OUT fox curl 1 front`.
+from `Plan::with_jaws()` shuts its eyes, also while it washes, and so does a dog, a wolf or
+a fox from `Plan::with_lids()`. Look: `fauna_stills OUT fox curl 1 front`.
 
 The shape is by eye, after photographs of sleeping foxes and cats on iNaturalist
 (observations 99270068, 108198141, 19806750 and 231311759; looked at, not kept): the nose at
