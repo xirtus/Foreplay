@@ -6,6 +6,7 @@
 //! ground and water come from the game, in metres.
 
 use crate::coat::smooth;
+use crate::habits::{Habit, Hold, raked};
 use crate::seabird::{Hunt, Kind, mid};
 use crate::shape::luck;
 use crate::webfoot::FLAT;
@@ -103,9 +104,13 @@ pub struct Perch {
     time: f32,
     turns: u32,
     rest: Vec<Vec3>,
+    /// What it does on the spot, for how long already, and how it holds itself.
+    habit: Option<(Habit, f32)>,
+    hold: Hold,
     /// Its lids, and where its left eye looks at rest.
     pub eyes: Wink,
     gaze: Vec3,
+    eyes_seed: f32,
     /// The tip of the bill at rest.
     bill: Vec3,
     /// How far it turns to lie level, and how high its hips are then over the
@@ -230,8 +235,11 @@ impl Perch {
             time,
             turns: 0,
             rest,
+            habit: None,
+            hold: Hold::default(),
             eyes: Wink::default(),
             gaze: kind.eye(&body, false).1,
+            eyes_seed: luck(at.x * 3.1 + yaw, at.z * 5.7),
             bill: kind.tip(false),
             level,
             rise: -low - kind.draft * (high - low),
@@ -241,6 +249,35 @@ impl Perch {
     /// Has it pick `times` things up from the ground or the water before it.
     pub fn pick(&mut self, times: u32) {
         self.picks = times as f32;
+    }
+
+    /// Has it do that, or stop with nothing.
+    pub fn act(&mut self, habit: Option<Habit>) {
+        self.habit = habit.map(|h| (h, 0.0));
+        self.turns += 1;
+    }
+
+    /// What it is doing on the spot.
+    #[must_use]
+    pub fn doing(&self) -> Option<Habit> {
+        self.habit.map(|h| h.0)
+    }
+
+    /// Keeps a chick near its mother: it runs after her when she is off, to a
+    /// place of its own round her, and else minds its own business.
+    pub fn follow(&mut self, mother: &Self) {
+        let own = |k: f32| luck(self.rest.len() as f32 + 7.3 * self.eyes_seed, k);
+        let round = mother.yaw + PI + (own(2.0) - 0.5) * 3.6;
+        let near = 0.0011 * mother.leg() * (0.75 + 0.5 * own(3.0));
+        let place = mother.at + ahead(round) * near;
+        let far = (place - self.at).with_y(0.0).length();
+        if far > 1.2 * near {
+            self.habit = None;
+            self.goal = Some(place);
+        }
+        // It runs when it has fallen behind.
+        let walk = 1.5 * (self.kind.legs.hip.y - self.kind.legs.foot.y) * 0.001 * 1.8;
+        self.pace = walk * (1.0 + 1.9 * smooth(1.2 * near, 3.0 * near, far));
     }
 
     /// Whether its bill is busy.
@@ -273,7 +310,18 @@ impl Perch {
         let swims = self.kind.draft > 0.0 && water - land > deep;
         self.float += (f32::from(swims) - self.float) * soft(5.0, dt);
         let mut pace = 0.0;
-        if let Some(goal) = self.goal {
+        let mut hold = Hold::default();
+        if let Some((habit, t)) = &mut self.habit {
+            *t += dt;
+            hold = habit.holds(*t, self.turns % 2 == 0);
+            pace = hold.pace * self.pace;
+            if *t > habit.lasts() {
+                self.habit = None;
+            }
+        }
+        self.hold.follow(&hold, soft(14.0, dt));
+        self.eyes.drowsy = self.eyes.drowsy.max(self.hold.doze) * f32::from(self.hold.doze > 0.02);
+        if let Some(goal) = self.goal.filter(|_| self.habit.is_none() && self.hold.sit < 0.1) {
             let to = (goal - self.at).with_y(0.0);
             if to.length() < 0.05 {
                 self.goal = None;
@@ -289,12 +337,12 @@ impl Perch {
             }
         }
         self.speed += (pace - self.speed) * soft(7.0 - 5.0 * self.float, dt);
-        if self.speed > 0.01 {
+        if self.speed.abs() > 0.01 {
             // Afloat the water slips through its toes: no foot rows faster
             // than it can.
             let steps = self.speed / self.stride();
             let rate = steps + (steps.min(1.8) - steps) * self.float;
-            self.phase = (self.phase + rate * dt).fract();
+            self.phase = (self.phase + rate * dt).rem_euclid(1.0);
         }
         self.rows += (smooth(0.0, 0.12, self.speed) - self.rows) * soft(4.0, dt);
         self.at += ahead(self.yaw) * self.speed * dt;
@@ -394,7 +442,10 @@ impl Perch {
     fn spine(&self, down: f32) -> [(Quat, Vec3); 4] {
         let rest = &self.rest;
         let (float, dry) = (self.float, 1.0 - self.float);
-        let go = smooth(0.03, 0.25, self.speed) * dry;
+        let hold = &self.hold;
+        // A chick sits as upright as it stands.
+        let squats = hold.sit * if self.kind.downy() { 0.45 } else { 1.0 };
+        let go = smooth(0.03, 0.25, self.speed.abs()) * dry;
         let beat = self.phase * TAU;
         let size = self.leg() / 130.0;
         // Low on its legs when it walks, and rolling from foot to foot.
@@ -402,27 +453,31 @@ impl Perch {
         let stood = rest[0] + vec3(-3.0 * go * beat.sin() * size, sink, 0.0);
         let bob = 1.5 * (self.time * 2.1).sin();
         let lain = rest[0].with_y(rest[6].y + (self.rise + bob) * (1.0 - self.under));
-        let hip = stood.lerp(lain, float);
+        let sits = rest[0].with_y(rest[6].y + self.rise + 0.4 * bob);
+        let hip = stood.lerp(lain, float).lerp(sits, hold.sit * dry);
         let breath = 0.008 * (self.time * 3.4).sin();
         let nose = Quat::from_rotation_x(-self.nose * self.under);
         let wave = Quat::from_rotation_x(self.tilt.x) * Quat::from_rotation_z(self.tilt.y);
         let trunk = nose
             * wave
             * Quat::from_rotation_x(
-                0.95 * down * (1.0 - 0.6 * float) + 0.05 * go + breath + self.level * float,
+                0.95 * down * (1.0 - 0.6 * float) + 0.05 * go + breath + self.level * float.max(squats)
+                    + hold.stoop,
             )
-            * Quat::from_rotation_z(0.09 * go * beat.sin());
+            * Quat::from_rotation_z(0.09 * go * beat.sin() + hold.lean);
         let nod = 0.10 * go * (2.0 * beat + 0.8).sin();
         let nape = trunk
-            * Quat::from_rotation_y(0.3 * self.look.x * (1.0 - down).max(0.0))
+            * Quat::from_rotation_y(0.3 * self.look.x * (1.0 - down).max(0.0) + hold.round)
             * Quat::from_rotation_x(
                 0.45 * down * (1.0 + float) + nod
-                    - 0.85 * self.level * float * (1.0 - 0.8 * self.under),
+                    - 0.85 * self.level * float.max(squats) * (1.0 - 0.8 * self.under)
+                    + hold.neck,
             );
-        let free = (1.0 - down).max(0.0);
+        // Busy, it does not look about.
+        let free = (1.0 - down).max(0.0) * smooth(0.5, 0.1, hold.turn.abs() + hold.tilt.abs());
         let level = nose
-            * Quat::from_rotation_y(self.look.x * free)
-            * Quat::from_rotation_x(self.look.y * free + 1.05 * down);
+            * Quat::from_rotation_y(self.look.x * free + hold.turn)
+            * Quat::from_rotation_x(self.look.y * free + 1.05 * down + hold.tilt);
         let nape_at = hip + trunk * (rest[3] - rest[0]);
         let skull_at = nape_at + nape * (rest[1] - rest[3]);
         let tail = trunk * Quat::from_rotation_x(0.06 * go * (2.0 * beat).sin() - 0.25 * down);
@@ -474,7 +529,7 @@ impl Perch {
         let spine = self.spine(self.lowered());
         let round = Quat::from_rotation_y(self.yaw);
         let mut all: Vec<(Quat, Vec3)> = spine.to_vec();
-        let go = smooth(0.0, 0.12, self.speed);
+        let go = smooth(0.0, 0.12, self.speed.abs());
         let long = self.leg();
         let mut toes = Vec::new();
         for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
@@ -493,10 +548,18 @@ impl Perch {
                     air,
                 )
             };
-            let walks = sole + vec3(0.0, up * go, on * go);
+            let mut walks = sole + vec3(0.0, up * go, on * go);
+            if let Some((_, s)) = self.hold.rake.filter(|r| r.0 == i) {
+                let [ahead, up] = raked(s);
+                walks += vec3(0.0, up, ahead) * long;
+            }
             // The knee under the feathers takes part of every step.
             let mut hip_at = spine[0].1 + spine[0].0 * (hip - rest[0]);
             hip_at.z += 0.55 * on * go * (1.0 - self.float);
+            // Sitting, its thighs lie up along its flanks, not under it.
+            hip_at.y += 0.20 * long * self.hold.sit;
+            // Reared up, the front edge of the thigh stays in the flank.
+            hip_at += vec3(0.0, 0.14, -0.20) * long * (-self.hold.stoop).max(0.0);
             // At the surface one foot shoves after the other, under water
             // both at once, and then they trail while the bird glides.
             let level = spine[0].0 * Quat::from_rotation_x(-self.level);
@@ -533,11 +596,14 @@ impl Perch {
         }
         all.append(&mut toes);
         if self.kind.flipper.is_none() {
+            let (head, on) = spine[1];
+            let jaw = rest[rest.len() - 7];
+            let gape = Quat::from_rotation_x(0.66 * self.hold.gape);
+            all.push((head * gape, on + head * (jaw - rest[1])));
             for (i, side) in [1.0f32, -1.0].into_iter().enumerate() {
                 let n = self.gaze * vec3(side, 1.0, 1.0);
                 for (lid, &shut) in self.eyes.shut.iter().enumerate() {
                     let at = rest[rest.len() - 6 + 3 * i + lid];
-                    let (head, on) = spine[1];
                     all.push((head * self.kind.winked(n, lid, shut), on + head * (at - rest[1])));
                 }
             }

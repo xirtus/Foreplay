@@ -71,7 +71,7 @@ pub(crate) const IRON: Stuff = Stuff::CastIron;
 #[must_use]
 pub fn street(s: &StreetSpec) -> BuildingModel {
     let mut m = BuildingModel::default();
-    let r = &mut Rng::new(s.seed ^ 0x57_4EE7);
+    let r = &mut dice(s);
     match s.thing {
         Thing::Lamp => lamp(&mut m, s.high),
         Thing::WallLamp => wall_lamp(&mut m),
@@ -179,7 +179,7 @@ fn lamp(m: &mut BuildingModel, high: f64) {
     lantern(m, v3(0.0, high, 0.0), 1.0);
 }
 
-fn wall_lamp(m: &mut BuildingModel) {
+pub(crate) fn wall_lamp(m: &mut BuildingModel) {
     let shield: Vec<DVec2> = [[-0.075, 0.13], [-0.09, 0.0], [-0.06, -0.20], [0.0, -0.27], [0.06, -0.20], [0.09, 0.0], [0.075, 0.13], [0.0, 0.18]].map(|q| v2(q[0], q[1])).into();
     m.once(outward(plate(&shield, 0.0, 0.022, 0.005)), IRON);
     for (x, y) in [(0.0, 0.10), (0.0, -0.18)] {
@@ -239,7 +239,7 @@ fn bench(m: &mut BuildingModel, r: &mut Rng) {
     }
 }
 
-fn stone_bench(m: &mut BuildingModel, r: &mut Rng) {
+pub(crate) fn stone_bench(m: &mut BuildingModel, r: &mut Rng) {
     // a seat with a rolled edge, 2 m long, on two carved feet
     let seat = v3(1.0, 0.0, 0.25);
     let edge = [v2(-0.12, 0.385), v2(-0.02, 0.385), v2(-0.015, 0.40), v2(-0.03, 0.415), v2(0.0, 0.43), v2(0.012, 0.455), v2(0.005, 0.485), v2(-0.02, 0.50), v2(-0.12, 0.502)];
@@ -277,16 +277,12 @@ fn cafe(m: &mut BuildingModel, r: &mut Rng, chairs: u32, shaded: bool) {
         let up = [[0.03, 0.62], [0.10, 0.63], [0.20, 0.665], [0.34, 0.71]].map(|q| t * v3(q[0], q[1], 0.0));
         m.once(tube(&up, 0.010, 6), IRON);
     }
-    let paint = 0.25 + 0.28 * r.next() as f32;
-    let start = r.next() * TAU;
+    let (paint, start, places) = chairs_round(r, chairs);
     let id = chair(m, paint);
-    for k in 0..chairs {
-        let a = start + TAU * f64::from(k) / f64::from(chairs.max(1)) + r.pm(0.16);
-        let far = 0.66 + 0.13 * r.next();
-        let t = DMat3::from_rotation_y(a + PI + r.pm(0.14));
+    for c in places {
         for (id, tint) in &id {
             m.tint = *tint;
-            m.place(*id, v3(a.sin() * far, 0.0, a.cos() * far), t, DVec3::ONE);
+            m.place(*id, c.at, DMat3::from_rotation_y(c.yaw), DVec3::ONE);
         }
     }
     m.tint = 0.0;
@@ -304,8 +300,37 @@ fn cafe(m: &mut BuildingModel, r: &mut Rng, chairs: u32, shaded: bool) {
     }
 }
 
+/// A chair at a table, from the table's middle; whoever sits on it looks along `yaw`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Chair {
+    pub at: DVec3,
+    pub yaw: f64,
+}
+
+/// Where the chairs of [`Thing::Cafe`] and [`Thing::ShadedCafe`] stand.
+#[must_use]
+pub fn cafe_chairs(s: &StreetSpec) -> Vec<Chair> {
+    chairs_round(&mut dice(s), s.chairs).2
+}
+
+fn dice(s: &StreetSpec) -> Rng {
+    Rng::new(s.seed ^ 0x57_4EE7)
+}
+
+/// Their paint, where the first one stands, and all their places.
+fn chairs_round(r: &mut Rng, chairs: u32) -> (f32, f64, Vec<Chair>) {
+    let paint = 0.25 + 0.28 * r.next() as f32;
+    let start = r.next() * TAU;
+    let places = (0..chairs).map(|k| {
+        let a = start + TAU * f64::from(k) / f64::from(chairs.max(1)) + r.pm(0.16);
+        let far = 0.66 + 0.13 * r.next();
+        Chair { at: v3(a.sin() * far, 0.0, a.cos() * far), yaw: a + PI + r.pm(0.14) }
+    });
+    (paint, start, places.collect())
+}
+
 /// A bistro chair of bent iron with wooden slats, facing +z: its shapes and their tints.
-fn chair(m: &mut BuildingModel, paint: f32) -> Vec<(u32, f32)> {
+pub(crate) fn chair(m: &mut BuildingModel, paint: f32) -> Vec<(u32, f32)> {
     let mut iron = PieceMesh::default();
     for e in [-1.0, 1.0] {
         let p = |z: f64, y: f64| v3(e * 0.185, y, z);
