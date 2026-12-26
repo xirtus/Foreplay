@@ -113,13 +113,14 @@ impl Worn {
     pub fn new(one: &GamePerson, size: f32, team: Team, goalie: bool) -> Self {
         let sizes = Sizes::of(one);
         let (main, second) = (Vec3::from(team.main), Vec3::from(team.second));
-        let made = |f: &dyn Fn(&mut Coarser<'_, Mesh>)| {
+        let made = |every: usize, f: &dyn Fn(&mut Coarser<'_, Mesh>)| {
             let mut m = Mesh::default();
-            f(&mut Coarser(&mut m, 3));
+            f(&mut Coarser(&mut m, every));
             Arc::new(m)
         };
-        let head = made(&|s| if goalie { mask(s, &sizes.head, main, second) } else { helmet(s, &sizes.head, main, second) });
-        let shields = if goalie { vec![made(&|s| leg_pad(s, 1.0, size, &team)), made(&|s| leg_pad(s, -1.0, size, &team)), made(&|s| catcher(s, size, &team)), made(&|s| blocker(s, size, &team))] } else { vec![] };
+        // Stripes on a helmet need their points.
+        let head = made(1, &|s| if goalie { mask(s, &sizes.head, main, second) } else { helmet(s, &sizes.head, main, second) });
+        let shields = if goalie { vec![made(3, &|s| leg_pad(s, 1.0, size, &team)), made(3, &|s| leg_pad(s, -1.0, size, &team)), made(3, &|s| catcher(s, size, &team)), made(3, &|s| blocker(s, size, &team))] } else { vec![] };
         Self { team, sizes, head, shields, pressed: None }
     }
 

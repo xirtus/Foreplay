@@ -216,7 +216,14 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
         let mut scene = play_scene(&o.level);
         // FP_NEAR=80: only what is within so many metres of the start, for little memory
         if let Some(r) = std::env::var("FP_NEAR").ok().and_then(|r| r.parse().ok()) {
-            let at = crate::play::game::spawn_point(&scene.layout, &o.spawn).map_or(scene.layout.town.plaza, |p| p.0);
+            let lay = &scene.layout;
+            let field = match o.spawn.as_str() {
+                "hockey" => lay.rink,
+                "roller" => lay.court,
+                "soccer" => lay.pitch,
+                _ => None,
+            };
+            let at = field.map(|f| f.at).or_else(|| Some(crate::play::game::spawn_point(lay, &o.spawn)?.0)).unwrap_or(lay.town.plaza);
             scene = scene.within(at, r);
         }
         let scene = Arc::new(scene);

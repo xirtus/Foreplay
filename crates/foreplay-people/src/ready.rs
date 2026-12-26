@@ -32,7 +32,7 @@ use crate::person::{Person, PersonError};
 use crate::wardrobe::Dressed;
 use bevy_math::{Mat3, Quat, Vec3};
 use foreplay_anatomy::pose::{Affine, PoseSpec};
-use foreplay_drape::trim::{Piece, normals};
+use foreplay_drape::trim::{Piece, Stuff, normals};
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 /// Metres between knots.
@@ -169,6 +169,9 @@ pub struct ReadyCloth {
     pub holds: Vec<([u16; 4], [f32; 4])>,
     /// The garment itself, then its trims.
     pub parts: Vec<Part>,
+    /// Drawn points of a number sewn flat on the garment: which, the corners of the triangle it
+    /// lies on, their shares, and how far over it.
+    flat: Vec<([u32; 4], [f32; 4])>,
     at: Vec<Vec3>,
     speed: Vec<Vec3>,
     goal: Vec<Vec3>,
@@ -297,6 +300,12 @@ impl Ready {
         for t in trims {
             let from = c.rest.len() as u32;
             for (p, n) in t.at.iter().zip(normals(&t.at, &t.tris)) {
+                if t.stuff == Stuff::Numeral {
+                    let on = c.parts[0].tris.iter().map(|t| (t, within(*p, t.map(|i| c.rest[i as usize])))).min_by(|a, b| a.1.1.total_cmp(&b.1.1));
+                    if let Some((t, (w, _))) = on {
+                        c.flat.push(([c.rest.len() as u32, t[0], t[1], t[2]], [w.x, w.y, w.z, 0.0035]));
+                    }
+                }
                 let hold = nearest(&c.rest[..own], *p, |_| true).map_or(([0; 4], [1.0, 0.0, 0.0, 0.0]), |x| c.holds[x.1 as usize]);
                 c.rest.push(*p);
                 c.rest_normals.push(n);
@@ -436,6 +445,18 @@ impl Ready {
             }
         }
     }
+}
+
+/// The shares of the corners of `t` in the point of it that is nearest to `p`, about, and how far
+/// that is, squared.
+fn within(p: Vec3, [a, b, c]: [Vec3; 3]) -> (Vec3, f32) {
+    let (u, v, d) = (b - a, c - a, p - a);
+    let (uu, uv, vv, du, dv) = (u.dot(u), u.dot(v), v.dot(v), d.dot(u), d.dot(v));
+    let all = (uu * vv - uv * uv).max(1e-14);
+    let (s, t) = ((du * vv - dv * uv) / all, (dv * uu - du * uv) / all);
+    let w = Vec3::new(1.0 - s - t, s, t).max(Vec3::ZERO);
+    let w = w / w.element_sum();
+    (w, (a * w.x + b * w.y + c * w.z).distance_squared(p))
 }
 
 /// How many edges a cloth has that go round a waist, a leg or an arm.
@@ -643,6 +664,7 @@ impl ReadyCloth {
             rest: at.to_vec(),
             rest_normals: fine_out,
             holds,
+            flat: Vec::new(),
             parts: vec![Part { from: 0, count: at.len() as u32, tris: tris.to_vec() }],
             at: fitted.clone(),
             goal: fitted.clone(),
@@ -807,7 +829,7 @@ impl ReadyCloth {
             let r = Mat3::from_quat(self.turn[i]);
             (r, self.at[i] - r * self.fitted[i])
         }).collect();
-        self.rest.iter().zip(&self.rest_normals).zip(&self.holds).map(|((p, n), (k, w))| {
+        let (mut at, mut out): (Vec<Vec3>, Vec<Vec3>) = self.rest.iter().zip(&self.rest_normals).zip(&self.holds).map(|((p, n), (k, w))| {
             let (mut r, mut t) = (Mat3::ZERO, Vec3::ZERO);
             for j in 0..4 {
                 let m = &moves[k[j] as usize];
@@ -815,7 +837,13 @@ impl ReadyCloth {
                 t += m.1 * w[j];
             }
             (r * *p + t, (r * *n).normalize_or(Vec3::Y))
-        }).unzip()
+        }).unzip();
+        for ([i, t @ ..], [a, b, c, over]) in &self.flat {
+            let on = |v: &[Vec3]| v[t[0] as usize] * *a + v[t[1] as usize] * *b + v[t[2] as usize] * *c;
+            let n = on(&out).normalize_or(Vec3::Y);
+            (at[*i as usize], out[*i as usize]) = (on(&at) + n * *over, n);
+        }
+        (at, out)
     }
 }
 
@@ -843,7 +871,7 @@ macro_rules! kept_struct {
         fn get(from: &mut &[u8]) -> Option<Self> { Some(Self { $($f: Kept::get(from)?,)* ..Default::default() }) }
     })*};
 }
-kept_struct!(Lists { from, all }, Surface { tris, near, fan }, Rest { knot, under, on, home, gap }, Part { from, count, tris }, Rider { bones, shares, from_bones }, ReadyCloth { net, threads, struts, fitted, outs, ride, loose, reach, rests, hem, rest, rest_normals, holds, parts });
+kept_struct!(Lists { from, all }, Surface { tris, near, fan }, Rest { knot, under, on, home, gap }, Part { from, count, tris }, Rider { bones, shares, from_bones }, ReadyCloth { net, threads, struts, fitted, outs, ride, loose, reach, rests, hem, rest, rest_normals, holds, parts, flat });
 
 impl Default for Rest {
     fn default() -> Self {
@@ -996,6 +1024,7 @@ impl Ready {
                 && [c.outs.len(), c.ride.bones.len(), c.ride.shares.len(), c.ride.from_bones.len(), c.loose.len(), c.reach.len(), c.hem.len()].iter().all(|l| *l == n)
                 && c.rest.len() == c.holds.len() && c.rest.len() == c.rest_normals.len()
                 && c.holds.iter().all(|h| h.0.iter().all(|k| usize::from(*k) < n))
+                && c.flat.iter().all(|f| f.0.iter().all(|i| (*i as usize) < c.rest.len()))
                 && c.rests.iter().all(|r| (r.knot as usize) < n && r.under as usize <= i && (r.under > 0 || (r.on.max(r.home) as usize) < points));
             if !ok {
                 return None;
