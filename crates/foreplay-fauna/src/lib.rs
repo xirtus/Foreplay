@@ -171,6 +171,7 @@ mod wolf;
 mod coyote;
 mod hyena;
 mod dog_coat;
+mod dog_jaws;
 mod fox;
 mod fox_cartoon;
 mod fox_coat;

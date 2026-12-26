@@ -4275,6 +4275,7 @@
     ],
     "entry": [
       "Plan::unlaced",
+      "Plan::guts",
       "Plan::bare_bones",
       "unlace::Opening",
       "unlace::Bite",
