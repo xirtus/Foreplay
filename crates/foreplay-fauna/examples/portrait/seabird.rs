@@ -12,6 +12,7 @@ use foreplay_eyes::{EyeAnatomy, IrisMaps, ScleraMaps};
 use foreplay_fauna::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
 use foreplay_fauna::seabird::gazing;
 use foreplay_fauna::seabird::{COVERT, DOWNY, Kind, MANTLE, QUILL, TAIL, TERTIAL, THIGH};
+use foreplay_fauna::habits::Habit;
 use foreplay_fauna::seabird_life::Perch;
 use foreplay_fauna::webfoot::{Fine, Part, Piece};
 use foreplay_fauna::wing::{Held, RUDDER, SKULL, TRUNK, Wing};
@@ -1226,6 +1227,9 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
     let start = std::time::Instant::now();
     let part = what.rsplit('-').next().unwrap_or("");
     let game = what.starts_with("game-");
+    if what == "game-hen-film" {
+        return film(out, (w, h), rays);
+    }
     if game {
         return in_game(out, part, kind, (w, h), rays);
     }
@@ -1428,6 +1432,165 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
     save(out, &pic, w, 0.62);
 }
 
+/// A yard for fifteen seconds, in the bodies that games get: a hen comes with
+/// her chicks, scratches and picks, and the rooster crows. One picture for each
+/// twenty-fourth of a second, to `OUT` with its number for the `#`; `START` and
+/// `END` name the first and the one after the last.
+fn film(out: &str, (w, h): (usize, usize), rays: usize) {
+    use foreplay_fauna::{chick::CHICK, fowl::COCK, hen::HEN};
+    let env = |k: &str, or: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+    let (from, to) = (env("START", 0), env("END", 360));
+    let mut land = Vec::new();
+    let high = crate::yard::land(&mut land, [2, 1], Vec3::ZERO, 9000.0);
+    for c in land.iter_mut().flat_map(|t| &mut t.c) {
+        c.p *= 0.001;
+    }
+    let ground = |p: Vec3| high(p * 1000.0) * 0.001;
+    let bodies = [COCK.standing(), HEN.standing(), CHICK.standing()];
+    let mut cock = Perch::new(&COCK, vec3(0.60, 0.0, -0.50), -1.15, 0.0);
+    let mut hen = Perch::new(&HEN, vec3(-0.85, 0.0, -0.10), 1.45, 0.0);
+    let mut brood: Vec<_> = (0..6)
+        .map(|i| {
+            let at = vec3(-1.08 - 0.13 * (i / 2) as f32, 0.0, 0.16 * (i % 2) as f32 - 0.12);
+            Perch::new(&CHICK, at, 1.2 + 0.2 * i as f32, 0.31 * i as f32)
+        })
+        .collect();
+    hen.pace = 0.34;
+    cock.pace = 0.3;
+    hen.goal = Some(vec3(0.02, 0.0, 0.10));
+    let sky = |d: Vec3| vec3(0.42, 0.55, 0.78) * (0.7 + 0.3 * d.y) * 0.9;
+    let sun = (vec3(0.45, 0.80, 0.75), vec3(3.5, 3.1, 2.6) * PI * 0.5, 0.03);
+    let matter = |kind: u16, c: &Corner, _: bool, _: f32| {
+        Some(if kind == 2 {
+            crate::yard::look(c.p * 1000.0, c.n)
+        } else {
+            Matter {
+                colour: c.colour,
+                through: Vec3::ZERO,
+                rough: if kind == 1 { 0.8 } else { c.uv.x },
+                gloss: 0.03,
+                n: c.n,
+                film: Vec2::ZERO,
+            }
+        })
+    };
+    // Its seam lies behind the camera.
+    let behind = |d: Vec3| crate::yard::behind(d * vec3(1.0, 1.0, -1.0));
+    let mut scene = Scene::new(land, &matter, &sky, &behind, sun);
+    let lens = Lens {
+        eye: vec3(0.24, 0.46, 3.4),
+        to: vec3(0.17, 0.24, 0.0),
+        view: 0.29,
+        open: 0.004,
+        focus: 3.3,
+    };
+    // The empty yard is drawn once; then only where birds and their shadows are.
+    let empty = scene.picture(&lens, (w, h), 3 * rays);
+    let (ahead, right, up) = lens.axes();
+    let pixel = |p: Vec3| {
+        let d = p - lens.eye;
+        let q = vec2(d.dot(right), -d.dot(up)) / (d.dot(ahead) * lens.view);
+        (0.5 * w as f32 + q.x * h as f32, 0.5 * h as f32 + q.y * h as f32)
+    };
+    let mut luck = Rng(5);
+    for i in 0..to {
+        let t = i as f32 / 24.0;
+        for k in 0..4 {
+            let now = |at: f32| i == (at * 24.0) as usize && k == 0;
+            for at in [3.4, 8.8] {
+                if now(at) {
+                    hen.act(Some(Habit::Scratch));
+                }
+            }
+            for at in [6.4, 11.6] {
+                if now(at) {
+                    hen.pick(3);
+                }
+            }
+            for at in [1.2, 8.2] {
+                if now(at) {
+                    cock.act(Some(Habit::Crow));
+                }
+            }
+            if now(10.6) {
+                cock.act(Some(Habit::Preen));
+            }
+            for one in &mut brood {
+                one.follow(&hen);
+                if t > 5.0 && one.goal.is_none() && !one.picking() && one.doing().is_none() && luck.next() < 0.006 {
+                    if luck.next() < 0.7 {
+                        one.pick(2);
+                    } else {
+                        one.act(Some(Habit::Scratch));
+                    }
+                }
+            }
+            for one in brood.iter_mut().chain([&mut hen, &mut cock]) {
+                one.step(1.0 / 96.0, ground, |_| -9.0);
+            }
+        }
+        if i < from {
+            continue;
+        }
+        let mut parts = Vec::new();
+        for (body, one) in [(&bodies[0], &cock), (&bodies[1], &hen)].into_iter().chain(brood.iter().map(|c| (&bodies[2], c))) {
+            let posed = body.posed(&one.pose());
+            parts.push(
+                body.indices
+                    .chunks_exact(3)
+                    .map(|t| Tri {
+                        c: [t[0], t[1], t[2]].map(|k| Corner {
+                            p: posed[k as usize].0,
+                            n: posed[k as usize].1,
+                            colour: body.vertices[k as usize].colour,
+                            uv: vec2(body.vertices[k as usize].rough, 0.0),
+                        }),
+                        kind: 0,
+                    })
+                    .collect(),
+            );
+        }
+        let mut drawn = vec![false; w * h];
+        let cell = (w / 160).max(1);
+        for p in parts.iter().flatten().flat_map(|t: &Tri| t.c.map(|c| c.p)) {
+            let falls = |low: f32| p - sun.0 * ((p.y - low) / sun.0.y);
+            for q in [p, falls(ground(falls(0.0)))] {
+                let (x, y) = pixel(q);
+                let (x, y) = (x as isize / cell as isize, y as isize / cell as isize);
+                if drawn.get((y.max(0) as usize * w + x.max(0) as usize) * cell) == Some(&true) {
+                    continue;
+                }
+                for b in (y - 2) * cell as isize..(y + 3) * cell as isize {
+                    for a in (x - 2) * cell as isize..(x + 3) * cell as isize {
+                        if (0..w as isize).contains(&a) && (0..h as isize).contains(&b) {
+                            drawn[b as usize * w + a as usize] = true;
+                        }
+                    }
+                }
+            }
+        }
+        scene.only = Some((drawn, empty.clone()));
+        scene.change(parts);
+        save(&out.replace('#', &format!("{i:04}")), &scene.picture(&lens, (w, h), rays), w, 0.62);
+    }
+}
+
+/// Moments of what a fowl does on the spot, seconds in, and how it is turned.
+const WAYS: [(Habit, f32, f32); 12] = [
+    (Habit::Scratch, 0.12, 1.4),
+    (Habit::Scratch, 0.20, 1.4),
+    (Habit::Scratch, 0.52, 1.4),
+    (Habit::Scratch, 2.10, 1.4),
+    (Habit::Crow, 0.55, 1.4),
+    (Habit::Crow, 1.55, 1.4),
+    (Habit::Crow, 1.55, 0.6),
+    (Habit::Preen, 2.6, 0.5),
+    (Habit::Preen, 3.4, 1.4),
+    (Habit::Sit, 4.0, 1.4),
+    (Habit::Sleep, 6.0, 1.4),
+    (Habit::Sleep, 6.0, 0.5),
+];
+
 /// What a game gets, near and far.
 fn in_game(out: &str, part: &str, kind: &'static Kind, (w, h): (usize, usize), rays: usize) {
     let mut tris = Vec::new();
@@ -1454,6 +1617,22 @@ fn in_game(out: &str, part: &str, kind: &'static Kind, (w, h): (usize, usize), r
         }
     };
     let penguin = kind.flipper.is_some();
+    // What it does on the spot, twelve moments: a scratch from the first foot
+    // to the look, a crow, a preen, sitting, asleep.
+    let ways = part == "ways";
+    for i in 0..if ways { WAYS.len() } else { 0 } {
+        let (habit, t, yaw) = WAYS[i];
+        let cell = -0.0014 * kind.legs.foot.y;
+        let at = vec3((i % 4) as f32, -((i / 4) as f32), 0.0) * cell;
+        let mut one = Perch::new(kind, at, yaw, 0.0);
+        one.pace = 0.35;
+        one.act(Some(habit));
+        for _ in 0..(t * 60.0) as usize {
+            one.step(1.0 / 60.0, |_| at.y, |_| at.y - 9.0);
+        }
+        add(&standing, &one.pose());
+        println!("{habit:?} {t}: moved {:.3} m, height {:.3}", one.at.distance(at), one.at.y - at.y);
+    }
     let tall = -0.0011 * kind.legs.foot.y;
     for i in 0..if penguin { 12 } else { 0 } {
         let mut one = crate::penguin::moment(kind, i, if part == "swim" { 1 } else { 0 });
@@ -1494,7 +1673,7 @@ fn in_game(out: &str, part: &str, kind: &'static Kind, (w, h): (usize, usize), r
         add(&standing, &bird.pose());
     }
     // In the air: gliding, three moments of a beat, bent to fall, laid back.
-    let all = part != "swim" && !close && !penguin;
+    let all = part != "swim" && !close && !penguin && !ways;
     for i in 0..if all { 6 } else { 0 } {
         let mut bird = kind.flight(Vec3::ZERO, 0.0, 1.0);
         let row = (i / 3) as f32;
@@ -1551,6 +1730,10 @@ fn in_game(out: &str, part: &str, kind: &'static Kind, (w, h): (usize, usize), r
     };
     let scene = Scene::new(tris, &matter, &sky, &sky, sun);
     let (to, eye, view) = match part {
+        "ways" => {
+            let to = vec3(1.5, -0.70, 0.0) * -0.0014 * kind.legs.foot.y;
+            (to, to + vec3(0.0, 1.2, 12.0) * -0.0014 * kind.legs.foot.y, 0.36)
+        }
         "swim" | "side" | "far" if penguin => {
             let to = vec3(1.7, -0.80, 0.0) * tall;
             (to, to + vec3(1.0, 1.4, 12.0) * tall, 0.40)

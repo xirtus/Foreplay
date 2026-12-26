@@ -344,6 +344,33 @@ front. The body's own flesh decides how far it sinks. Guesses: 1.8 s to curl up 
 A tail now comes up behind an animal as it lies down, and lies on the ground. Before, a
 fox's went up to half its height through the ground, and a puma's jumped as it got up.
 
+## Eyes, lids and brows (`Plan::with_lids`)
+
+An animal from `Plan::with_lids()` (cats: from `Plan::with_jaws()`) has eyeballs that turn
+in their sockets, lids that shut over them and a brow, and `Walker` moves them by itself:
+it blinks, it looks about and into a bend before its head does, its upper lid goes up and
+down with the ball, a frightened one opens its eyes wide and blinks less, and the ball sinks
+a little behind shut lids. `Walker::holds_eyes` sets all that by hand, for a scene;
+`Walker::glance` tells how it stands. Kinds stay apart: how often each blinks, and what is
+measured and what is guessed, stands at the head of `gait/eyes.rs`.
+
+- Dogs lift the inner brow, which bunches over the inner corner of the eye and takes the
+  lid along. Wolves and their kin hardly can; horses can. Cats, cattle, deer and the rest do
+  not: we found no source for such a muscle in them.
+- The eyes of horses, cattle, deer, camels and giraffes roll as the head goes down, up to 50
+  degrees each, so that their long pupils stay level (Banks and others 2015,
+  10.1126/sciadv.1500391, saw it in goats, deer, horses and sheep).
+- The lids meet all along the slit at once: each part of a lid goes as far as the two are
+  apart there. One bone would drag the skin through the ball on so long a turn, so the
+  upper lid has a second that goes half as far.
+- Not yet: elephants, hippos, crocodiles and alligators, whose heads are grown another way.
+
+Seen close, an eye wants a fine skin (a cell of 4 mm or less on a puma); a coarser one opens
+gaps above the shut lid.
+
+Look: `EYES="0 0 0 0 0 0;1.08 1.08 0 0 0 0;0 0 0.2 0.1 0 0;0 0 0 0 1 0" fauna_stills OUT.png
+labrador stand 4 eye 0 skin 0.0045` (left and right shut, looking left and up, brow, fright).
+
 ## Stretching
 
 `Walker::stretch()` lets a dog or a cat of any size stretch once where it stands: it steps

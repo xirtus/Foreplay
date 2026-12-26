@@ -6,6 +6,7 @@
 use crate::coat::{noise, smooth};
 use crate::flesh::{Body, Vertex, field, lie, slope};
 use crate::gait::Pose;
+use crate::jaws::{ALONG, Apart};
 use crate::plan::{Plan, bone, dice};
 use crate::wing::Clay;
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -1178,13 +1179,42 @@ impl Plan {
         });
     }
 
-    /// The slit of each animal, from photographs.
-    /// How far apart its lids are, as an angle seen from the middle of the ball.
-    pub(crate) fn gapes_by(&self) -> f32 {
+    /// How far apart its lids are, all along the slit.
+    pub(crate) fn apart(&self) -> Apart {
         let slit = self.slit();
-        slit.up + slit.low
+        let mut apart = [[0.0f32; 2]; ALONG];
+        let edge = |i: usize| {
+            let a = i as f32 / 256.0 * TAU;
+            let (sin, cos) = slit.rim(a).sin_cos();
+            vec2((0.5 + 0.5 * sin * a.cos()) * (ALONG - 1) as f32, f32::atan2(sin * a.sin(), cos))
+        };
+        let mut from = edge(0);
+        let corners = [edge(128), from];
+        for i in 1..=256 {
+            let to = edge(i);
+            // Upper half first: from the nose to the outer corner.
+            let n = usize::from(i <= 128);
+            let (a, b) = if from.x < to.x { (from, to) } else { (to, from) };
+            for (k, at) in apart.iter_mut().enumerate() {
+                let x = k as f32;
+                if (a.x..=b.x).contains(&x) {
+                    at[n] = a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x).max(1e-6);
+                }
+            }
+            from = to;
+        }
+        for (k, at) in apart.iter_mut().enumerate() {
+            let x = k as f32;
+            if x <= corners[0].x {
+                *at = [corners[0].y; 2];
+            } else if x >= corners[1].x {
+                *at = [corners[1].y; 2];
+            }
+        }
+        apart
     }
 
+    /// The slit of each animal, from photographs.
     fn slit(&self) -> Slit {
         let round = Slit {
             up: 0.86,
@@ -1380,7 +1410,7 @@ impl Plan {
                 up: 0.44,
                 low: 0.74,
                 ends: [1.24, 1.16],
-                level: 1.05,
+                level: 0.62,
                 dark: [0.70, 0.86, 0.78],
                 dive: 0.36,
                 reach: 0.60,
@@ -1398,7 +1428,7 @@ impl Plan {
                 up: if sight == AnimalEye::DogBlue { 0.52 } else { 0.58 },
                 low: 0.66,
                 ends: [1.30, 1.17],
-                level: if sight == AnimalEye::DogBlue { 0.56 } else { 0.86 },
+                level: if sight == AnimalEye::DogBlue { 0.30 } else { 0.38 },
                 dark: [0.52, 0.74, 0.62],
                 dive: 0.36,
                 reach: 0.62,
@@ -1411,12 +1441,13 @@ impl Plan {
                 ..round
             },
             // Rounder and softer than a wolf's: more of the iris shows, the
-            // slit lies level, and the lower lid is a little loose.
+            // slit lies all but level, its outer corner a little the higher, and the
+            // lower lid is a little loose.
             (_, "dog") => Slit {
                 up: 0.62,
                 low: 0.68,
                 ends: [1.20, 1.12],
-                level: 1.32,
+                level: 0.45,
                 dark: [0.30, 0.42, 0.40],
                 dive: 0.36,
                 reach: 0.60,
