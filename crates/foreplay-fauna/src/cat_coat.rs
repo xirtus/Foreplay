@@ -421,6 +421,8 @@ impl Skin {
             }
             if p.on == bone::NECK || p.on == bone::NAPE {
                 blend(&mut c, white, smooth(0.10, 0.70, p.under) * 0.95);
+                // Longer behind the cheeks, so that the ruff goes over into it.
+                hair += 0.020 * smooth(0.46, 0.58, q.z);
             }
             // Upright on the flank, and turning to rings down the hind legs.
             let down = (0.60 - q.y).max(0.0);
