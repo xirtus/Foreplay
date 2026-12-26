@@ -266,16 +266,16 @@ pub fn run(o: &LaunchOptions) -> Result<(), String> {
     r.set_graphics(o.fixed_graphics()?);
     eprintln!("[launch] renderer ready {:?}", t.elapsed());
     // FP_LOOK="x,y,z,x,y,z,degrees" is one more view, from the first place to the second; a y with
-    // a + in front is over the land there
+    // a + in front is over the land there, and an eighth number is the time (s)
     let look = std::env::var("FP_LOOK").unwrap_or_default();
     let looks = look.split(';').filter(|l| !l.is_empty()).enumerate().filter_map(|(k, l)| {
         let n: Vec<f32> = l.split(',').filter_map(|n| n.trim().parse().ok()).collect();
-        let [a, mut b, c, x, mut y, z, fov] = n[..] else { return None };
+        let [a, mut b, c, x, mut y, z, fov, ref time @ ..] = n[..] else { return None };
         let over = |k: usize| l.split(',').nth(k).is_some_and(|n| n.trim().starts_with('+'));
         b += if over(1) { scene.layout.h(a, c) } else { 0.0 };
         y += if over(4) { scene.layout.h(x, z) } else { 0.0 };
         let to = Vec3::new(x, y, z);
-        Some(View { name: format!("look_{k}"), eye: Vec3::new(a, b, c), target: to, fov_deg: fov, time: 12.0, shadow_center: to, shadow_radius: 60.0, exposure: 0.78 })
+        Some(View { name: format!("look_{k}"), eye: Vec3::new(a, b, c), target: to, fov_deg: fov, time: time.first().copied().unwrap_or(12.0), shadow_center: to, shadow_radius: 60.0, exposure: 0.78 })
     });
     for view in views::all(&scene.layout).into_iter().chain(looks) {
         if !o.views.is_empty() && !o.views.iter().any(|f| view.name.contains(f.as_str())) {

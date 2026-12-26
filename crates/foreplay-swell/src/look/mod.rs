@@ -4,7 +4,7 @@
 
 //! Draws the wave.
 
-mod bake;
+pub mod bake;
 #[cfg(feature = "surfer")]
 mod blood;
 #[cfg(feature = "surfer")]
