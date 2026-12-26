@@ -515,7 +515,7 @@ pub(crate) fn rim(half: Vec2, a: f32) -> f32 {
 
 impl Plan {
     /// Towards the nose, up, and along the gaze of one eye.
-    fn eye_axes(&self, side: f32) -> [Vec3; 3] {
+    pub(crate) fn eye_axes(&self, side: f32) -> [Vec3; 3] {
         let gaze = self.look_way(side);
         let b = self.bones[bone::HEAD];
         let nose = lie((b.tail - b.head).normalize(), gaze);
