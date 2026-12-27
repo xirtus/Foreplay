@@ -64,6 +64,7 @@ pub mod train;
 pub mod traverse;
 pub mod survival;
 pub mod host;
+pub mod voices;
 
 use crate::mesh::Mesh;
 use crate::render::View;

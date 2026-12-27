@@ -109,6 +109,14 @@ fn edge(m: Vec3) -> f32 {
     round.max(1.0 - (m.y + 190.0) / 130.0)
 }
 
+/// How much further out than on [`edge`] a lion's mane begins at his temples.
+const TEMPLE: f32 = 0.14;
+
+/// Beside the eyes, from the cheekbone up to the ear.
+fn temple(m: Vec3) -> f32 {
+    smooth(50.0, 80.0, m.x) * smooth(60.0, 95.0, m.z) * smooth(185.0, 160.0, m.z)
+}
+
 /// How dark the fur is that lies in the shade behind the edge of the jaw.
 pub(crate) fn under_jaw(m: Vec3) -> f32 {
     let below = 0.38 * smooth(-150.0, -215.0, m.y) * smooth(60.0, 0.0, m.z);
@@ -295,7 +303,8 @@ impl Skin {
             let flesh = leather * (1.0 + 0.6 * p.mottle) * (1.0 - 0.65 * smooth(0.15, 0.55, grain));
             let rim = smooth(2.0 + 2.5 * open, 0.5, bare) * (0.45 + 0.55 * open);
             Ok(Spot {
-                colour: flesh.lerp(BLACK * 0.9, (0.10 + 0.88 * wing).max(0.70 * rim)),
+                // A male's are black all over beside the leather.
+                colour: flesh.lerp(BLACK * if open >= 1.0 { 0.35 } else { 0.9 }, (0.10 + 0.88 * wing).max(0.70 * rim).max(if open >= 1.0 { smooth(9.0, 15.0, m.x) * wing } else { 0.0 })),
                 hair: 0.0,
                 rough: 0.46 + 0.54 * wing,
             })
@@ -310,7 +319,9 @@ impl Skin {
         let m = crate::mask::as_lion(if male { crate::mask::LION } else { crate::mask::LIONESS }, m);
         let m = vec3(m.x.max(0.0), m.y, m.z);
         let (leather, open) = if male { (vec3(0.078, 0.050, 0.041), 1.0) } else { (vec3(0.215, 0.100, 0.074), 0.25) };
-        let nose = match self.lion_nose(p, m, leather, open) {
+        // His is a little narrower than the one it was traced from.
+        let at = vec3(m.x * if male { 1.06 } else { 1.0 }, m.y, m.z);
+        let nose = match self.lion_nose(p, at, leather, open) {
             Ok(nose) if p.on == bone::HEAD => return nose,
             Ok(_) => -9.0,
             Err(far) => far,
@@ -426,7 +437,8 @@ impl Skin {
         // The mane, golden round the face and dark on the crest and behind.
         // A tuft of it comes down the middle of the forehead.
         let tuft = smooth(30.0, 3.0, m.x + 6.0 * some) * smooth(172.0, 200.0, m.z);
-        let from = edge(m) + 0.07 * p.w + 0.07 * some + 0.16 * tuft;
+        // Beside the eyes it begins further out, so that the temples are bare.
+        let from = edge(m) + 0.07 * p.w + 0.07 * some + 0.16 * tuft - TEMPLE * temple(m);
         let mane = smooth(0.99, 1.25, from) * (1.0 - chin);
         let crest = smooth(24.0, 6.0, m.x + 8.0 * some) * smooth(205.0, 232.0, m.z);
         // Browner over the whole top of the head than beside the cheeks.
@@ -437,7 +449,7 @@ impl Skin {
         // It covers his ears from in front, but not from behind.
         let [root, tip] = f.ear.map(Vec3::from_array);
         let ear = smooth(20.0, 55.0, along(m, root, tip).0).max(smooth(-262.0, -240.0, m.y));
-        let long = 44.0 + 46.0 * smooth(1.10, 1.50, from) + 26.0 * smooth(-225.0, -300.0, m.y) + 74.0 * smooth(178.0, 212.0, m.z) * smooth(1.00, 1.22, from) * (1.0 - 0.55 * smooth(-250.0, -330.0, m.y));
+        let long = 44.0 + 46.0 * smooth(1.10, 1.50, from) + 26.0 * smooth(-225.0, -300.0, m.y) + 34.0 * smooth(55.0, 100.0, m.x) * smooth(150.0, 80.0, m.z) + 74.0 * smooth(178.0, 212.0, m.z) * smooth(1.00, 1.22, from) * (1.0 - 0.55 * smooth(-250.0, -330.0, m.y));
         hair += mane * long * (0.30 + 0.70 * ear);
         Spot {
             colour: c,
@@ -469,17 +481,18 @@ impl Skin {
         let own = m;
         let m = crate::mask::as_lion(crate::mask::of(who), m);
         let mane = match who {
-            Cat::Lion => smooth(0.90, 1.12, edge(m)),
+            Cat::Lion => smooth(0.90, 1.12, edge(m) - TEMPLE * temple(m)),
             Cat::Lynx => 0.85 * smooth(0.98, 1.16, edge(m)) * smooth(150.0, 90.0, m.z),
             Cat::Bobcat => 0.3 * smooth(0.92, 1.08, edge(m)) * smooth(160.0, 110.0, m.z),
-            Cat::Tiger => 0.65 * smooth(0.88, 1.08, edge(m)) * smooth(160.0, 110.0, m.z),
+            Cat::Tiger => 0.90 * smooth(0.88, 1.08, edge(m)) * smooth(160.0, 110.0, m.z),
             Cat::Puma => 0.35 * smooth(0.95, 1.12, edge(m)) * smooth(150.0, 110.0, m.z),
             _ => 0.0,
         };
         let out = vec3(m.x, 0.0, m.z - 70.0).normalize_or(Vec3::Z);
         let fall = smooth(190.0, 60.0, m.z);
         let face = vec3(0.35 * smooth(10.0, 60.0, m.x), -1.0, 0.25 * smooth(40.0, 90.0, m.z) - 0.9 * smooth(44.0, 10.0, m.z) * smooth(-75.0, -45.0, m.y));
-        let long = out * vec3(0.95, 1.0, 0.8) + vec3(0.0, -0.55, -0.95 * fall);
+        let wide = if who == Cat::Lion { 1.20 } else { 0.95 };
+        let long = out * vec3(wide, 1.0, 0.8) + vec3(0.0, -0.55, -0.95 * fall);
         // On the crest it falls back.
         let long = long - Vec3::Y * (0.45 + 0.85 * smooth(-310.0, -390.0, m.y)) * smooth(120.0, 200.0, m.z);
         let way = face.normalize().lerp(long.normalize(), mane);

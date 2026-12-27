@@ -9,7 +9,197 @@ use crate::modals::ActiveModal;
 use crate::theme::{COLOR_ACCENT_BLUE, COLOR_ERROR_RED, COLOR_SUCCESS_GREEN, COLOR_TEXT_MUTED};
 use egui::{Color32, RichText, ScrollArea, Ui};
 use foreplay_ir::{EditorCommand, IrNode, NodeId};
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasher, Hasher};
+
+const NO_SLOT: u32 = u32::MAX;
+
+struct TreeNodeSlot {
+    id: NodeId,
+    first_child: u32,
+    last_child: u32,
+    next_sibling: u32,
+}
+
+#[derive(Default)]
+struct NodeIdHasher(u64);
+
+impl Hasher for NodeIdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+#[derive(Default)]
+struct NodeIdBuildHasher;
+
+impl BuildHasher for NodeIdBuildHasher {
+    type Hasher = NodeIdHasher;
+
+    fn build_hasher(&self) -> Self::Hasher {
+        NodeIdHasher::default()
+    }
+}
+
+/// Reusable O(N) intrusive adjacency list preserving `BTreeMap` ascending `NodeId` order
+/// for roots and siblings with zero per-node `Vec` allocations.
+#[derive(Default)]
+struct SceneTreeAdjacency {
+    index_by_id: HashMap<NodeId, u32, NodeIdBuildHasher>,
+    slots: Vec<TreeNodeSlot>,
+    roots: Vec<u32>,
+    stack: Vec<(u32, usize)>,
+}
+
+impl SceneTreeAdjacency {
+    fn build(&mut self, nodes: &BTreeMap<NodeId, IrNode>) {
+        self.index_by_id.clear();
+        self.slots.clear();
+        self.roots.clear();
+
+        let len = nodes.len();
+        self.index_by_id.reserve(len);
+        self.slots.reserve(len);
+
+        for &id in nodes.keys() {
+            let idx = self.slots.len() as u32;
+            self.slots.push(TreeNodeSlot {
+                id,
+                first_child: NO_SLOT,
+                last_child: NO_SLOT,
+                next_sibling: NO_SLOT,
+            });
+            self.index_by_id.insert(id, idx);
+        }
+
+        for (idx, node) in nodes.values().enumerate() {
+            let idx = idx as u32;
+            if let Some(parent_id) = node.parent
+                && let Some(&parent_idx) = self.index_by_id.get(&parent_id)
+            {
+                // Ignore self-parent links (matching legacy visibility: not a root, no cycle).
+                if parent_idx == idx {
+                    continue;
+                }
+                let parent_slot = &mut self.slots[parent_idx as usize];
+                if parent_slot.last_child == NO_SLOT {
+                    parent_slot.first_child = idx;
+                    parent_slot.last_child = idx;
+                } else {
+                    let prev_last = parent_slot.last_child as usize;
+                    parent_slot.last_child = idx;
+                    self.slots[prev_last].next_sibling = idx;
+                }
+            } else {
+                self.roots.push(idx);
+            }
+        }
+    }
+
+    fn visit_preorder(&mut self, mut f: impl FnMut(NodeId, usize)) {
+        // Bound total visits to node count so malformed cyclic scenes always terminate.
+        let mut budget = self.slots.len();
+        for &root_idx in &self.roots {
+            if budget == 0 {
+                break;
+            }
+            self.stack.clear();
+            self.stack.push((root_idx, 0));
+            while let Some((slot_idx, depth)) = self.stack.pop() {
+                if budget == 0 {
+                    break;
+                }
+                budget -= 1;
+                let slot = &self.slots[slot_idx as usize];
+                let node_id = slot.id;
+                let next_sibling = slot.next_sibling;
+                let first_child = slot.first_child;
+
+                f(node_id, depth);
+
+                if next_sibling != NO_SLOT {
+                    self.stack.push((next_sibling, depth));
+                }
+                if first_child != NO_SLOT {
+                    self.stack.push((first_child, depth + 1));
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct HierarchyScratch {
+    tree: SceneTreeAdjacency,
+    rename_buf: String,
+    search_lower: String,
+}
+
+thread_local! {
+    static HIERARCHY_SCRATCH: RefCell<HierarchyScratch> = RefCell::new(HierarchyScratch::default());
+}
+
+enum PendingHierarchyAction {
+    Delete(NodeId),
+    Rename {
+        node_id: NodeId,
+        old_name: String,
+        new_name: String,
+    },
+    Reparent {
+        node_id: NodeId,
+        old_parent: Option<NodeId>,
+        new_parent: Option<NodeId>,
+    },
+}
+
+fn fill_lowercase(src: &str, dst: &mut String) {
+    dst.clear();
+    if src.is_ascii() {
+        dst.reserve(src.len());
+        for b in src.bytes() {
+            dst.push(b.to_ascii_lowercase() as char);
+        }
+    } else {
+        for c in src.chars() {
+            for lc in c.to_lowercase() {
+                dst.push(lc);
+            }
+        }
+    }
+}
+
+fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let h = haystack.as_bytes();
+        let n = needle_lower.as_bytes();
+        if n.len() > h.len() {
+            return false;
+        }
+        h.windows(n.len())
+            .any(|w| w.iter().zip(n).all(|(a, b)| a.to_ascii_lowercase() == *b))
+    } else {
+        haystack.to_lowercase().contains(needle_lower)
+    }
+}
 
 pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
@@ -48,97 +238,124 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
     ui.separator();
 
-    // Selected node actions (Rename, Reparent, Delete)
-    if let Some(selected_id) = app.selected_node
-        && let Some(target_node) = app
-            .session
-            .tree
-            .active_scene
-            .nodes
-            .get(&selected_id)
-            .cloned()
-    {
-        ui.group(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Selected: '{}'", target_node.name)).strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button(RichText::new("🗑 Delete").color(COLOR_ERROR_RED))
-                        .clicked()
-                    {
-                        let cmd = EditorCommand::RemoveNode {
-                            node: target_node.clone(),
-                        };
-                        app.execute_command(cmd);
-                        app.selected_node = None;
+    // Selected node actions (Rename, Reparent, Delete) — borrow nodes without cloning.
+    let mut pending_action: Option<PendingHierarchyAction> = None;
+    if let Some(selected_id) = app.selected_node {
+        let nodes = &app.session.tree.active_scene.nodes;
+        if let Some(target_node) = nodes.get(&selected_id) {
+            let target_parent = target_node.parent;
+            ui.group(|ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("Selected: '{}'", target_node.name)).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .button(RichText::new("🗑 Delete").color(COLOR_ERROR_RED))
+                            .clicked()
+                        {
+                            pending_action = Some(PendingHierarchyAction::Delete(selected_id));
+                        }
+                    });
+                });
+
+                // Inline Rename
+                ui.horizontal(|ui| {
+                    ui.label("Rename:");
+                    HIERARCHY_SCRATCH.with_borrow_mut(|scratch| {
+                        scratch.rename_buf.clear();
+                        scratch.rename_buf.push_str(&target_node.name);
+                        let resp = ui.text_edit_singleline(&mut scratch.rename_buf);
+                        if (resp.lost_focus() || ui.button("Apply").clicked())
+                            && scratch.rename_buf != target_node.name
+                        {
+                            let trimmed = scratch.rename_buf.trim();
+                            if !trimmed.is_empty() {
+                                pending_action = Some(PendingHierarchyAction::Rename {
+                                    node_id: selected_id,
+                                    old_name: target_node.name.clone(),
+                                    new_name: trimmed.to_string(),
+                                });
+                            }
+                        }
+                    });
+                });
+
+                // Reparent
+                ui.horizontal(|ui| {
+                    ui.label("Parent:");
+                    if target_parent.is_some() {
+                        if ui.button("⬆ Move to Scene Root").clicked() {
+                            pending_action = Some(PendingHierarchyAction::Reparent {
+                                node_id: selected_id,
+                                old_parent: target_parent,
+                                new_parent: None,
+                            });
+                        }
+                    } else {
+                        ui.colored_label(COLOR_TEXT_MUTED, "(Root Node)");
+                    }
+
+                    // Populate reparent candidates lazily inside the ComboBox closure only when open.
+                    let has_other_nodes = nodes
+                        .keys()
+                        .any(|&id| id != selected_id && target_parent != Some(id));
+
+                    if has_other_nodes {
+                        egui::ComboBox::from_id_salt(("reparent_combo", selected_id))
+                            .selected_text("Reparent to...")
+                            .show_ui(ui, |ui| {
+                                for (&candidate_id, candidate_node) in nodes {
+                                    if candidate_id == selected_id
+                                        || target_parent == Some(candidate_id)
+                                    {
+                                        continue;
+                                    }
+                                    if ui.button(format!("⤷ {}", candidate_node.name)).clicked() {
+                                        pending_action = Some(PendingHierarchyAction::Reparent {
+                                            node_id: selected_id,
+                                            old_parent: target_parent,
+                                            new_parent: Some(candidate_id),
+                                        });
+                                    }
+                                }
+                            });
                     }
                 });
             });
+            ui.separator();
+        }
+    }
 
-            // Inline Rename
-            ui.horizontal(|ui| {
-                ui.label("Rename:");
-                let mut temp_name = target_node.name.clone();
-                let resp = ui.text_edit_singleline(&mut temp_name);
-                if (resp.lost_focus() || ui.button("Apply").clicked())
-                    && temp_name != target_node.name
-                    && !temp_name.trim().is_empty()
-                {
-                    let cmd = EditorCommand::RenameNode {
-                        node_id: selected_id,
-                        old_name: target_node.name.clone(),
-                        new_name: temp_name.trim().to_string(),
-                    };
-                    app.execute_command(cmd);
+    if let Some(action) = pending_action {
+        match action {
+            PendingHierarchyAction::Delete(node_id) => {
+                if let Some(node) = app.session.tree.active_scene.nodes.get(&node_id).cloned() {
+                    app.execute_command(EditorCommand::RemoveNode { node });
+                    app.selected_node = None;
                 }
-            });
-
-            // Reparent
-            ui.horizontal(|ui| {
-                ui.label("Parent:");
-                if target_node.parent.is_some() {
-                    if ui.button("⬆ Move to Scene Root").clicked() {
-                        let cmd = EditorCommand::ReparentNode {
-                            node_id: selected_id,
-                            old_parent: target_node.parent,
-                            new_parent: None,
-                        };
-                        app.execute_command(cmd);
-                    }
-                } else {
-                    ui.colored_label(COLOR_TEXT_MUTED, "(Root Node)");
-                }
-
-                // Combo box to pick a new parent among other nodes
-                let other_nodes: Vec<(NodeId, String)> = app
-                    .session
-                    .tree
-                    .active_scene
-                    .nodes
-                    .iter()
-                    .filter(|(id, _)| **id != selected_id && target_node.parent != Some(**id))
-                    .map(|(id, n)| (*id, n.name.clone()))
-                    .collect();
-
-                if !other_nodes.is_empty() {
-                    egui::ComboBox::from_id_salt(format!("reparent_combo_{selected_id:?}"))
-                        .selected_text("Reparent to...")
-                        .show_ui(ui, |ui| {
-                            for (candidate_id, candidate_name) in other_nodes {
-                                if ui.button(format!("⤷ {candidate_name}")).clicked() {
-                                    let cmd = EditorCommand::ReparentNode {
-                                        node_id: selected_id,
-                                        old_parent: target_node.parent,
-                                        new_parent: Some(candidate_id),
-                                    };
-                                    app.execute_command(cmd);
-                                }
-                            }
-                        });
-                }
-            });
-        });
-        ui.separator();
+            }
+            PendingHierarchyAction::Rename {
+                node_id,
+                old_name,
+                new_name,
+            } => {
+                app.execute_command(EditorCommand::RenameNode {
+                    node_id,
+                    old_name,
+                    new_name,
+                });
+            }
+            PendingHierarchyAction::Reparent {
+                node_id,
+                old_parent,
+                new_parent,
+            } => {
+                app.execute_command(EditorCommand::ReparentNode {
+                    node_id,
+                    old_parent,
+                    new_parent,
+                });
+            }
+        }
     }
 
     // Quick node creation presets collapsible
@@ -159,21 +376,27 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 
     ui.separator();
 
-    // Node Tree View
+    // Node Tree View — O(N) pooled adjacency build, zero BTreeMap/Vec clones per frame.
     ScrollArea::vertical().show(ui, |ui| {
-        let nodes = app.session.tree.active_scene.nodes.clone();
-        let search = app.search_query.to_lowercase();
+        let nodes = &app.session.tree.active_scene.nodes;
+        let selected_node = &mut app.selected_node;
+        let search_query = &app.search_query;
 
-        // Find root nodes (parent is None or parent not in map)
-        let root_nodes: Vec<NodeId> = nodes
-            .iter()
-            .filter(|(_, n)| n.parent.is_none() || !nodes.contains_key(&n.parent.unwrap()))
-            .map(|(id, _)| *id)
-            .collect();
+        HIERARCHY_SCRATCH.with_borrow_mut(|scratch| {
+            fill_lowercase(search_query, &mut scratch.search_lower);
+            scratch.tree.build(nodes);
+            let search = scratch.search_lower.as_str();
 
-        for root_id in root_nodes {
-            render_node_recursive(app, ui, root_id, &nodes, 0, &search);
-        }
+            scratch.tree.visit_preorder(|node_id, depth| {
+                let Some(node) = nodes.get(&node_id) else {
+                    return;
+                };
+                if render_node_row(ui, node_id, node, *selected_node == Some(node_id), depth, search)
+                {
+                    *selected_node = Some(node_id);
+                }
+            });
+        });
     });
 }
 
@@ -207,69 +430,258 @@ fn class_category_badge(class_name: &str) -> (&'static str, Color32) {
     }
 }
 
-fn render_node_recursive(
-    app: &mut ForeplayEditorApp,
+fn render_node_row(
     ui: &mut Ui,
-    node_id: NodeId,
-    nodes: &BTreeMap<NodeId, IrNode>,
+    _node_id: NodeId,
+    node: &IrNode,
+    is_selected: bool,
     depth: usize,
-    search: &str,
-) {
-    let Some(node) = nodes.get(&node_id) else {
-        return;
-    };
+    search_lower: &str,
+) -> bool {
+    let matches = search_lower.is_empty()
+        || contains_ignore_case(&node.name, search_lower)
+        || contains_ignore_case(&node.class_name, search_lower);
 
-    let matches = search.is_empty()
-        || node.name.to_lowercase().contains(search)
-        || node.class_name.to_lowercase().contains(search);
+    if !matches {
+        return false;
+    }
 
-    let is_selected = app.selected_node == Some(node_id);
+    let indent = depth as f32 * 14.0;
+    let response = ui.horizontal(|ui| {
+        if indent > 0.0 {
+            ui.add_space(indent);
+        }
 
-    if matches {
-        let indent = depth as f32 * 14.0;
-        let response = ui.horizontal(|ui| {
-            if indent > 0.0 {
-                ui.add_space(indent);
-            }
+        // Godot 4 colored category badge
+        let (badge, badge_color) = class_category_badge(&node.class_name);
+        ui.colored_label(badge_color, badge);
 
-            // Godot 4 colored category badge
-            let (badge, badge_color) = class_category_badge(&node.class_name);
-            ui.colored_label(badge_color, badge);
+        // Name
+        let name_text = if is_selected {
+            RichText::new(&node.name).color(Color32::WHITE).strong()
+        } else {
+            RichText::new(&node.name).color(Color32::from_rgb(0xdf, 0xe2, 0xe7))
+        };
+        let label_resp = ui.selectable_label(is_selected, name_text);
 
-            // Name
-            let name_text = if is_selected {
-                RichText::new(&node.name).color(Color32::WHITE).strong()
-            } else {
-                RichText::new(&node.name).color(Color32::from_rgb(0xdf, 0xe2, 0xe7))
-            };
-            let label_resp = ui.selectable_label(is_selected, name_text);
+        // Instance scene badge if present
+        if let Some(inst) = &node.instance_scene {
+            ui.colored_label(COLOR_TEXT_MUTED, format!("📦 {inst}"));
+        }
 
-            // Instance scene badge if present
-            if let Some(inst) = &node.instance_scene {
-                ui.colored_label(COLOR_TEXT_MUTED, format!("📦 {inst}"));
-            }
+        // Groups count indicator
+        if !node.groups.is_empty() {
+            ui.colored_label(COLOR_TEXT_MUTED, format!("🏷 {}", node.groups.len()));
+        }
 
-            // Groups count indicator
-            if !node.groups.is_empty() {
-                ui.colored_label(COLOR_TEXT_MUTED, format!("🏷 {}", node.groups.len()));
-            }
+        label_resp
+    });
 
-            label_resp
-        });
+    response.inner.clicked()
+}
 
-        if response.inner.clicked() {
-            app.selected_node = Some(node_id);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    fn make_node(id: NodeId, name: String, class_name: &str, parent: Option<NodeId>) -> IrNode {
+        IrNode {
+            id,
+            name,
+            class_name: class_name.to_string(),
+            parent,
+            instance_scene: None,
+            properties: BTreeMap::new(),
+            groups: Vec::new(),
         }
     }
 
-    // Recurse children
-    let children: Vec<NodeId> = nodes
-        .iter()
-        .filter(|(_, n)| n.parent == Some(node_id))
-        .map(|(id, _)| *id)
-        .collect();
+    fn legacy_collect_preorder(nodes: &BTreeMap<NodeId, IrNode>) -> Vec<(NodeId, usize)> {
+        fn recurse(
+            node_id: NodeId,
+            nodes: &BTreeMap<NodeId, IrNode>,
+            depth: usize,
+            out: &mut Vec<(NodeId, usize)>,
+        ) {
+            if !nodes.contains_key(&node_id) {
+                return;
+            }
+            out.push((node_id, depth));
+            let children: Vec<NodeId> = nodes
+                .iter()
+                .filter(|(_, n)| n.parent == Some(node_id))
+                .map(|(id, _)| *id)
+                .collect();
+            for child_id in children {
+                recurse(child_id, nodes, depth + 1, out);
+            }
+        }
 
-    for child_id in children {
-        render_node_recursive(app, ui, child_id, nodes, depth + 1, search);
+        let roots: Vec<NodeId> = nodes
+            .iter()
+            .filter(|(_, n)| n.parent.is_none() || !nodes.contains_key(&n.parent.unwrap()))
+            .map(|(id, _)| *id)
+            .collect();
+        let mut out = Vec::new();
+        for root_id in roots {
+            recurse(root_id, nodes, 0, &mut out);
+        }
+        out
+    }
+
+    fn build_nested_scene(count: usize) -> BTreeMap<NodeId, IrNode> {
+        let mut nodes = BTreeMap::new();
+        let classes = ["Node3D", "MeshInstance3D", "Node2D", "Control"];
+        let num_roots = 5.min(count);
+        for i in 0..count {
+            let id = NodeId::new(i as u32 + 1, 1).unwrap();
+            let parent = if i < num_roots {
+                None
+            } else {
+                // Multi-level nesting across 5 roots (branching factor ~4, depth ~6-7).
+                let p_idx = (i - 1) / 4;
+                Some(NodeId::new(p_idx as u32 + 1, 1).unwrap())
+            };
+            nodes.insert(
+                id,
+                make_node(id, format!("Node_{i}"), classes[i % classes.len()], parent),
+            );
+        }
+        nodes
+    }
+
+    fn stats_us(mut samples_ns: Vec<u128>) -> (f64, f64, f64) {
+        samples_ns.sort_unstable();
+        let min = samples_ns[0] as f64 / 1_000.0;
+        let p50 = samples_ns[samples_ns.len() / 2] as f64 / 1_000.0;
+        let p99_idx = ((samples_ns.len() - 1) * 99) / 100;
+        let p99 = samples_ns[p99_idx] as f64 / 1_000.0;
+        (min, p50, p99)
+    }
+
+    #[test]
+    fn scene_tree_adjacency_preserves_order_and_handles_orphans_and_cycles() {
+        let mut nodes = BTreeMap::new();
+        let n1 = NodeId::new(1, 1).unwrap();
+        let n2 = NodeId::new(2, 1).unwrap();
+        let n3 = NodeId::new(3, 1).unwrap();
+        let n4 = NodeId::new(4, 1).unwrap();
+        let n5 = NodeId::new(5, 1).unwrap();
+        let missing = NodeId::new(999, 1).unwrap();
+
+        nodes.insert(n4, make_node(n4, "ChildB".into(), "Node3D", Some(n1)));
+        nodes.insert(n2, make_node(n2, "ChildA".into(), "Node3D", Some(n1)));
+        nodes.insert(n5, make_node(n5, "Grandchild".into(), "Sprite2D", Some(n2)));
+        nodes.insert(n1, make_node(n1, "Root".into(), "Node3D", None));
+        nodes.insert(n3, make_node(n3, "Orphan".into(), "Control", Some(missing)));
+
+        let expected = legacy_collect_preorder(&nodes);
+        let mut adj = SceneTreeAdjacency::default();
+        adj.build(&nodes);
+        let mut actual = Vec::new();
+        adj.visit_preorder(|id, depth| actual.push((id, depth)));
+        assert_eq!(actual, expected);
+
+        // Self-parent and 2-node cycle must terminate cleanly without hanging or panicking.
+        let s1 = NodeId::new(10, 1).unwrap();
+        let c1 = NodeId::new(11, 1).unwrap();
+        let c2 = NodeId::new(12, 1).unwrap();
+        nodes.insert(s1, make_node(s1, "Self".into(), "Node3D", Some(s1)));
+        nodes.insert(c1, make_node(c1, "Cycle1".into(), "Node3D", Some(c2)));
+        nodes.insert(c2, make_node(c2, "Cycle2".into(), "Node3D", Some(c1)));
+        adj.build(&nodes);
+        actual.clear();
+        adj.visit_preorder(|id, depth| actual.push((id, depth)));
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn contains_ignore_case_matches_ascii_and_unicode() {
+        let mut lower = String::new();
+        fill_lowercase("", &mut lower);
+        assert!(contains_ignore_case("Anything", &lower));
+
+        fill_lowercase("CaMeRa", &mut lower);
+        assert!(contains_ignore_case("MainCamera3D", &lower));
+        assert!(!contains_ignore_case("Sprite2D", &lower));
+
+        fill_lowercase("CAFÉ", &mut lower);
+        assert!(contains_ignore_case("Bistro Café Sign", &lower));
+        assert!(!contains_ignore_case("Bistro Tea Sign", &lower));
+    }
+
+    #[test]
+    fn hierarchy_show_renders_headlessly_with_selection() {
+        let mut app = ForeplayEditorApp::new("HierarchyZeroCloneTest");
+        let root_id = NodeId::new(1, 1).unwrap();
+        let child_id = NodeId::new(2, 1).unwrap();
+        app.session.tree.active_scene.nodes.insert(
+            root_id,
+            make_node(root_id, "RootNode".into(), "Node3D", None),
+        );
+        app.session.tree.active_scene.nodes.insert(
+            child_id,
+            make_node(child_id, "ChildSprite".into(), "Sprite2D", Some(root_id)),
+        );
+        app.selected_node = Some(child_id);
+        app.search_query = "child".into();
+
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            show(&mut app, ui);
+        });
+        assert!(!out.shapes.is_empty());
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    #[ignore = "explicit release timing benchmark"]
+    fn bench_scene_tree_2000_nested_nodes() {
+        let nodes = build_nested_scene(2_000);
+        let expected = legacy_collect_preorder(&nodes);
+        assert_eq!(expected.len(), 2_000);
+
+        let mut adj = SceneTreeAdjacency::default();
+        let mut out = Vec::with_capacity(2_000);
+
+        // Warmup
+        adj.build(&nodes);
+        adj.visit_preorder(|id, depth| out.push((id, depth)));
+        assert_eq!(out, expected);
+
+        let mut old_scan_ns = Vec::with_capacity(15);
+        let mut old_clone_scan_ns = Vec::with_capacity(15);
+        for _ in 0..15 {
+            let t0 = Instant::now();
+            let res = legacy_collect_preorder(black_box(&nodes));
+            old_scan_ns.push(t0.elapsed().as_nanos());
+            black_box(res);
+
+            let t1 = Instant::now();
+            let cloned = black_box(&nodes).clone();
+            let res2 = legacy_collect_preorder(&cloned);
+            old_clone_scan_ns.push(t1.elapsed().as_nanos());
+            black_box(res2);
+        }
+
+        let mut new_ns = Vec::with_capacity(200);
+        for _ in 0..200 {
+            out.clear();
+            let t0 = Instant::now();
+            adj.build(black_box(&nodes));
+            adj.visit_preorder(|id, depth| out.push((id, depth)));
+            new_ns.push(t0.elapsed().as_nanos());
+            black_box(out.as_slice());
+        }
+
+        let (old_min, old_p50, old_p99) = stats_us(old_scan_ns);
+        let (oldc_min, oldc_p50, oldc_p99) = stats_us(old_clone_scan_ns);
+        let (new_min, new_p50, new_p99) = stats_us(new_ns);
+        eprintln!(
+            "BENCH hierarchy 2000 nodes:\n  old_O(N^2)_scan_only  min={old_min:.1}us p50={old_p50:.1}us p99={old_p99:.1}us\n  old_clone+O(N^2)_scan min={oldc_min:.1}us p50={oldc_p50:.1}us p99={oldc_p99:.1}us\n  new_O(N)_pooled_adj   min={new_min:.1}us p50={new_p50:.1}us p99={new_p99:.1}us\n  speedup_vs_clone+scan p50={:.1}x",
+            oldc_p50 / new_p50.max(0.001)
+        );
     }
 }

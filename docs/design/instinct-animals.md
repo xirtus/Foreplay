@@ -388,6 +388,23 @@ gaps above the shut lid.
 Look: `EYES="0 0 0 0 0 0;1.08 1.08 0 0 0 0;0 0 0.2 0.1 0 0;0 0 0 0 1 0" fauna_stills OUT.png
 labrador stand 4 eye 0 skin 0.0045` (left and right shut, looking left and up, brow, fright, third lid). For an ape: `game chimpanzee eye 0 20000 0.6`.
 
+## What it feels, in its face (`Walker::feels`)
+
+`Walker::feels(Some(Mood::of(Feeling::Threat, 0.8)))` puts a feeling into the face of a wolf,
+a dog, a cat or a horse from `Plan::with_jaws().with_lids()`; `None` lets it go again. `Walker::utters(Some(mien::GROWL),
+loud)` shapes the mouth for a call, told every step with how loud the sound is at that moment.
+Which muscles a feeling draws, how often and how fast, is `mien.rs`, with its sources at its
+head. `gait/faces.rs` turns that into ears, lids, brows, lips and jaw. What the animal does
+goes first: jaws that hold something do not open for a feeling.
+
+- The lips have three bones a side (`muzzle.rs`): the upper lip goes up over the fangs with
+  wrinkles beside the nose, the corner back or forward, the lower lip down. That these move
+  is from the coding systems for dogs and wolves; how far, is by eye.
+- Not shown yet: the tongue, licking, panting and sniffing.
+- Lips move only in wolves so far, jaws in wolves and cats; ears, lids and brows in all four.
+  Other kinds have no such face yet, and `feels` says so. An animal that was never told a feeling moves as before.
+- Look: `MOOD="calm;threat;fright;sleepy;play;growl 0.5" fauna_stills OUT wolf stand 6 head`.
+
 ## Stretching
 
 `Walker::stretch()` lets a dog or a cat of any size stretch once where it stands: it steps
@@ -656,6 +673,21 @@ ostrich (Bishop and others 2018), by weight and height of the hips.
 
 Guesses: that emperor and African penguins walk like the king, and that a foot
 stays behind no further than 1.35 hip heights.
+
+## Going on with faces, lids and jaws
+
+* Look at lids with a skin of 0.0032 to 0.0045 m. A coarser one opens false holes.
+* Lids move by how far apart they stand at that very spot, or the corners fold in. One bone for a turn
+  of 60 degrees cuts through the ball: use a second one that goes half the way. Nothing else may take
+  weight away from the lids.
+* `Walker` drops the plan's flesh, so measure flesh in `Walker::new`.
+* A bone lifted off the ground by its exact slope snaps when it hangs steeply. Blend its slope with how
+  far the animal is down (`laid` in `gait/curls.rs`).
+* Whoever changes a head runs `--test animals -- lids_meet the_skeleton_lies`. GitHub doesn't run them.
+* Foxes, coyotes and dogs have no jaw that opens: under the painted lips the chin is too thin and set
+  back for teeth. The unfinished try is the branch `claude/unfinished-fox-coyote-jaws`. Go on once
+  their heads are built round a skull.
+* To measure movement in a video: crate `foreplay-rushes`, [RUSHES.md](../RUSHES.md).
 
 ## Nothing shakes
 
