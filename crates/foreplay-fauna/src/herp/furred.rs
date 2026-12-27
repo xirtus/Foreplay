@@ -199,6 +199,10 @@ const ROWS: &[[f32; 2]] = &[
     [970.0, 28.2],
 ];
 
+/// Counted so on a museum drawing they came out too small beside photographs
+/// of living ones; so many of them there are for each one counted.
+const BIG: f32 = 0.74;
+
 /// A scale: how far down it a place is, 0 where it comes out from under the
 /// one before to 1 at its tip, how far across, -1 to 1, and its own chance.
 #[derive(Clone, Copy)]
@@ -238,7 +242,7 @@ fn armour(m: Vec3) -> Option<Shingle> {
         return None;
     }
     let [_, s] = along(ROWS, m.x);
-    Some(shingle(a * (4.4 - 0.4 * tail), s))
+    Some(shingle(a * (3.3 - 0.3 * tail), s * BIG))
 }
 
 fn scale_high(s: Shingle) -> f32 {
@@ -248,10 +252,10 @@ fn scale_high(s: Shingle) -> f32 {
 
 fn pangolin_shape(k: &Kind, m: Vec3, d: f32) -> f32 {
     let mut d = d;
-    if d < 16.0 {
+    if d < 24.0 {
         if let Some(s) = armour(m) {
             let long = 1.0 / (along(ROWS, m.x + 2.0)[1] - along(ROWS, m.x - 2.0)[1]).max(0.02) * 4.0;
-            d -= 0.17 * long.min(42.0) * scale_high(s);
+            d -= 0.22 * (long / BIG).min(57.0) * scale_high(s);
         }
     }
     let ear = m - vec3(143.0, 214.0, 29.0);
@@ -262,8 +266,8 @@ fn pangolin_shape(k: &Kind, m: Vec3, d: f32) -> f32 {
 
 fn pangolin_dye(_: &Kind, at: &At) -> Dye {
     let m = vec3(at.q.x, at.q.y, at.q.z.abs());
-    let horn = vec3(0.098, 0.070, 0.047);
-    let dust = vec3(0.155, 0.122, 0.090);
+    let horn = vec3(0.080, 0.064, 0.050);
+    let dust = vec3(0.140, 0.120, 0.098);
     let skin = vec3(0.150, 0.112, 0.092);
     let one = if at.leg > 0.5 {
         // Smaller ones run down the outside of the legs.
@@ -489,7 +493,7 @@ fn bat_dye(k: &Kind, at: &At) -> Dye {
     let hide = smooth(1.5, 5.0, trunk);
     let dark = vec3(0.052, 0.034, 0.030);
     let bone = vec3(0.110, 0.048, 0.036);
-    let near = smooth(3.0, 0.5, finger(m).0).max(smooth(0.2, 0.8, at.leg));
+    let near = smooth(3.0, 0.5, finger(m).0);
     let bare = mix(dark * (1.0 + 0.25 * noise(at.p * 260.0)), bone, near);
     let brown = mix(vec3(0.210, 0.098, 0.042), vec3(0.290, 0.170, 0.088), smooth(0.3, -0.5, at.v));
     let brown = brown * (1.0 + 0.22 * noise(at.p * 160.0));
@@ -499,7 +503,7 @@ fn bat_dye(k: &Kind, at: &At) -> Dye {
     Dye {
         colour: mix(brown, bare, skin),
         wet: 0.25 + 0.15 * skin,
-        thin: 0.42 * hide * (1.0 - near),
+        thin: 0.28 * hide * (1.0 - near),
         fur: 0.0080 * (1.0 - skin),
     }
 }

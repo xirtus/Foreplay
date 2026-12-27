@@ -2,7 +2,7 @@
 //! ones (AVONET): 41 mm from nostril to tip, a shank of 40.6, a wing of 263,
 //! 1.1 kg. Its outline is read off a photograph from the side of one that swims
 //! (iNaturalist 262157562, a cross with a pintail, of which only the tail is
-//! not a mallard's). Guessed are how wide it is, its eyeball, and its legs.
+//! not a mallard's), that of its head off a pure one (`tools/free_photos.py`). Guessed are how wide it is, its eyeball, and its legs.
 
 use crate::beak::{Bill, Lid, clouds, seam, sheets, slit, stubs};
 use crate::coat::smooth;
@@ -10,9 +10,10 @@ use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
 use crate::seabird::{
     COVERT, Face, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH, Tail,
 };
+use crate::fowl::{CURL, Fan};
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner};
-use bevy_math::{Vec3, vec2, vec3};
+use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_motion::animal::air;
 
 const CHESTNUT: Vec3 = Vec3::new(0.125, 0.042, 0.022);
@@ -42,6 +43,7 @@ fn paint(s: Spot) -> Vec3 {
             let mid = smooth(3.0, 1.0, s.count as f32);
             WHITE.lerp(BROWN, 0.35 * smooth(0.5, 0.0, s.v.abs())).lerp(BLACK, 0.9 * mid) * tone
         }
+        CURL => vec3(0.006, 0.012, 0.011) * tone,
         THIGH => grey * tone,
         _ => {
             let green = vec3(0.004, 0.060, 0.022).lerp(vec3(0.010, 0.020, 0.060), 0.30 * smooth(1.6, 0.4, s.r));
@@ -52,11 +54,35 @@ fn paint(s: Spot) -> Vec3 {
             let flank = smooth(1.10, 1.20, s.q + 0.08 * odd + 0.10 * (1.6 - s.r));
             let body = grey.lerp(BROWN * (0.7 + 0.3 * waves), 0.8 * smooth(1.05, 0.55, s.r + 0.2 * odd));
             let c = c.lerp(body, flank);
-            let tail = smooth(1.90, 2.05, s.q + 0.08 * odd);
+            let tail = smooth(1.72, 1.84, s.q + 0.06 * odd);
             c.lerp(BLACK, tail) * tone
         }
     }
 }
+
+/// Head and mirror shine green and blue.
+fn film(s: Spot) -> Vec2 {
+    let on = 0.6 + 0.8 * s.own;
+    match s.kind {
+        CURL => vec2(520.0, 0.020 * on),
+        ARM_QUILL => vec2(470.0, 0.050 * on * smooth(0.40, 0.46, s.u) * smooth(0.89, 0.86, s.u)),
+        COVERT | UPPER_COVERT | TERTIAL | HAND_QUILL | QUILL | LINING | TAIL | THIGH => Vec2::ZERO,
+        _ => vec2(528.0 - 45.0 * smooth(1.6, 0.4, s.r), 0.060 * on * smooth(0.62, 0.59, s.q)),
+    }
+}
+
+/// The drake's curls, two on either side, over the root of the tail. Their
+/// place and size are guessed.
+const CURLS: &[Fan] = &[Fan {
+    from: &[[-152.0, -46.0, 2.0], [-166.0, -37.0, 2.5], [-179.0, -29.0, 3.0], [-187.0, -17.0, 3.5], [-184.0, -6.0, 4.0], [-175.0, -3.0, 4.5], [-169.0, -9.0, 5.0]],
+    to: &[[-150.0, -46.0, 7.0], [-161.0, -38.0, 8.0], [-171.0, -31.0, 9.0], [-177.0, -21.0, 9.5], [-174.0, -12.0, 10.0], [-167.0, -10.0, 10.0], [-163.0, -15.0, 10.0]],
+    many: 2,
+    half: [4.6, 4.0],
+    kind: CURL,
+    tip: 0.5,
+    lean: [0.2, 0.4],
+    open: 0.0,
+}];
 
 const HOLE: [[f32; 2]; 2] = [[33.0, 11.0], [27.0, 11.5]];
 
@@ -99,10 +125,16 @@ pub static MALLARD: Kind = Kind {
     who: foreplay_eyes::AnimalEye::Mallard,
     stand: Shape {
         line: &[
-            [3.0, -4.5, -5.5, 15.0, 14.0],
-            [19.2, -6.8, 41.3, 0.6, 16.0],
-            [4.4, -20.9, 34.8, 20.7, 15.0],
-            [-15.2, -32.3, 31.0, 14.1, 20.6],
+            [9.0, -1.5, 31.6, 6.0, 13.0],
+            [14.4, -6.5, 39.4, 12.4, 16.0],
+            [17.6, -14.7, 44.3, 17.2, 18.0],
+            [16.7, -22.5, 48.3, 20.7, 19.0],
+            [11.9, -28.6, 48.4, 21.7, 19.0],
+            [5.4, -33.3, 44.4, 21.9, 18.5],
+            [-1.7, -35.8, 38.5, 21.7, 18.5],
+            [-9.3, -36.4, 33.4, 23.2, 19.5],
+            [-17.3, -34.7, 29.7, 25.3, 23.0],
+            [-21.5, -36.3, 30.3, 36.0, 27.0],
             [-25.7, -40.5, 31.8, 71.7, 39.1],
             [-37.7, -51.4, 34.1, 90.0, 57.1],
             [-51.0, -68.9, 40.6, 76.1, 63.7],
@@ -116,29 +148,35 @@ pub static MALLARD: Kind = Kind {
             [-62.0, -199.2, 5.3, 5.3, 38.1],
             [-62.0, -219.5, 4.0, 4.0, 40.3],
         ],
-        marks: [76.2, 164.3, 215.4],
+        marks: [76.9, 165.0, 216.1],
         bow: 0.28,
     },
     fly: Shape {
         line: &[
-            [3.0, -4.5, -5.5, 15.0, 14.0],
-            [19.2, -6.8, 41.3, 0.6, 16.0],
-            [4.5, -21.0, 34.8, 20.7, 15.0],
-            [-8.9, -39.3, 31.0, 14.1, 20.6],
-            [-11.2, -52.4, 31.8, 71.7, 39.1],
-            [-12.0, -68.6, 34.1, 90.0, 57.1],
-            [-13.1, -90.6, 40.6, 76.1, 63.7],
-            [-14.2, -111.0, 44.6, 60.2, 65.8],
-            [-15.2, -132.3, 46.4, 47.4, 63.7],
-            [-16.3, -154.3, 45.2, 37.2, 58.7],
-            [-17.4, -175.6, 37.4, 28.7, 49.6],
-            [-17.9, -186.5, 26.6, 26.6, 34.0],
-            [-18.3, -194.7, 21.3, 21.3, 48.9],
-            [-18.9, -206.7, 10.7, 10.7, 50.7],
-            [-19.8, -223.2, 5.3, 5.3, 53.3],
-            [-20.8, -243.5, 4.0, 4.0, 56.4],
+            [9.0, -1.5, 31.6, 6.0, 13.0],
+            [14.4, -6.5, 39.4, 12.4, 16.0],
+            [17.6, -14.7, 44.3, 17.2, 18.0],
+            [16.7, -22.5, 48.3, 20.7, 19.0],
+            [12.0, -28.7, 48.4, 21.7, 19.0],
+            [6.0, -34.1, 44.4, 21.9, 18.5],
+            [0.2, -38.8, 38.5, 21.7, 18.5],
+            [-5.3, -44.1, 33.4, 23.2, 19.5],
+            [-9.9, -50.8, 29.7, 25.3, 23.0],
+            [-11.0, -55.2, 30.3, 36.0, 27.0],
+            [-11.7, -61.1, 31.8, 71.7, 39.1],
+            [-12.5, -77.3, 34.1, 90.0, 57.1],
+            [-13.6, -99.2, 40.6, 76.1, 63.7],
+            [-14.6, -119.7, 44.6, 60.2, 65.8],
+            [-15.7, -140.9, 46.4, 47.4, 63.7],
+            [-16.8, -162.9, 45.2, 37.2, 58.7],
+            [-17.8, -184.2, 37.4, 28.7, 49.6],
+            [-18.4, -195.1, 26.6, 26.6, 34.0],
+            [-18.8, -203.4, 21.3, 21.3, 48.9],
+            [-19.4, -215.4, 10.7, 10.7, 50.7],
+            [-20.2, -231.9, 5.3, 5.3, 53.3],
+            [-21.2, -252.1, 4.0, 4.0, 56.4],
         ],
-        marks: [76.2, 164.3, 215.4],
+        marks: [76.9, 165.0, 216.1],
         bow: 0.28,
     },
     bill: Bill {
@@ -240,6 +278,8 @@ pub static MALLARD: Kind = Kind {
     hunt: Hunt::Snatch,
     draft: 0.42,
     face: Face {
+        train: CURLS,
+        film: Some(film),
         deep: 0.8,
         hackle: 0.0,
         sheen: 0.5,

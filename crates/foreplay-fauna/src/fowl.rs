@@ -78,6 +78,10 @@ pub struct Cut {
     pub base: f32,
 }
 
+/// What the paint takes the bristles of a beard for, and feathers that curl.
+pub const BRISTLE: u8 = 40;
+pub const CURL: u8 = 41;
+
 /// Feathers of the tail between two of them, each a line of places on the
 /// left: ahead, up and out.
 #[derive(Debug)]
@@ -198,12 +202,31 @@ impl Kind {
             .collect()
     }
 
+    /// Comb, wattles, snood and what else hangs naked from its head.
+    #[must_use]
+    pub fn flaps(&self) -> &'static [Flap] {
+        self.fowl.map_or(self.face.flaps, |fowl| fowl.flaps)
+    }
+
+    /// How far the part of the body next to a place, ahead and up, is
+    /// elsewhere in the air than on the ground.
+    fn carried(&self, at: Vec3) -> Vec3 {
+        let far = |row: &[f32; 5]| (row[0] - at.y).hypot(row[1] - at.x);
+        self.stand
+            .line
+            .iter()
+            .zip(self.fly.line)
+            .min_by(|a, b| far(a.0).total_cmp(&far(b.0)))
+            .map_or(Vec3::ZERO, |(on, off)| vec3(0.0, off[0] - on[0], off[1] - on[1]))
+    }
+
     /// The long feathers of its tail.
     #[must_use]
     pub fn train(&self, flying: bool) -> Vec<Long> {
-        let Some(fowl) = self.fowl else {
+        let fans = self.fowl.map_or(self.face.train, |fowl| fowl.train);
+        if fans.is_empty() {
             return Vec::new();
-        };
+        }
         // In the air the tail goes back in line with the body.
         let root = |flying: bool| {
             let shape = self.shape(flying);
@@ -214,7 +237,7 @@ impl Kind {
         let turn = Quat::from_rotation_x(if flying { -0.45 } else { 0.0 });
         let mut all = Vec::new();
         for side in [1.0f32, -1.0] {
-            for (row, fan) in fowl.train.iter().enumerate() {
+            for (row, fan) in fans.iter().enumerate() {
                 for i in 0..fan.many {
                     let seed = 700 + 40 * row as u64 + i as u64 + if side > 0.0 { 0 } else { 1000 };
                     let odd = |k: u64| own(seed ^ k << 7) - 0.5;
@@ -234,7 +257,7 @@ impl Kind {
                             let v = k as f32 / (n - 1) as f32;
                             let p = base + (p - base) * size;
                             let stray =
-                                vec3(odd(4), odd(5), odd(6)) * vec3(20.0, 20.0, 26.0) * v * v;
+                                vec3(odd(4), odd(5), odd(6)) * vec3(20.0, 20.0, 26.0) * v * v * if fan.kind >= BRISTLE { 0.3 } else { 1.0 };
                             let at = vec3(
                                 (p.z + stray.z).max(1.0) * side,
                                 p.y + stray.y,
@@ -247,6 +270,9 @@ impl Kind {
                                 let far = (p - base).length();
                                 let bow = 0.0009 * far * far;
                                 to + vec3(side * (3.0 + s * far), 9.0 - 6.0 * t - bow, -c * far)
+                            } else if flying && fan.kind == BRISTLE {
+                                // It goes along with the breast it hangs from.
+                                at + self.carried(base)
                             } else if flying {
                                 to + turn * (at - from)
                             } else {

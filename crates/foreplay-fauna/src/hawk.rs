@@ -583,6 +583,7 @@ pub static RED_TAILED: Kind = Kind {
         ],
         hair: Some(hair),
         through: |_| -1.0,
+        ..Face::PLAIN
     },
     flipper: None,
     fowl: None,

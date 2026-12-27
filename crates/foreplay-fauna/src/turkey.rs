@@ -1,8 +1,8 @@
 //! The wild turkey, a tom. Its outline is read off one photograph from the side
 //! of a walking one (iNaturalist 38556986), scaled by a shank of 163 mm; bill,
 //! wing and tail are those of five measured ones of both sexes (AVONET), made
-//! larger by as much. Guessed are how wide it is and its eyeball. The snood and
-//! the beard are still missing.
+//! larger by as much. Guessed are how wide it is and its eyeball. Snood and dewlap are
+//! read off a portrait (iNaturalist, in the guide's list), scaled by its bill.
 
 use crate::beak::{Bill, Lid, clouds, seam, sheets, slit, stubs};
 use crate::coat::smooth;
@@ -10,14 +10,15 @@ use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
 use crate::seabird::{
     COVERT, Face, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH, Tail,
 };
+use crate::fowl::{BRISTLE, Fan, Flap};
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner};
-use bevy_math::{Vec3, vec2, vec3};
+use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_motion::animal::air;
 
-const BRONZE: Vec3 = Vec3::new(0.110, 0.058, 0.022);
+const BRONZE: Vec3 = Vec3::new(0.072, 0.043, 0.022);
 const BLACK: Vec3 = Vec3::new(0.012, 0.011, 0.011);
-const COPPER: Vec3 = Vec3::new(0.300, 0.085, 0.022);
+const COPPER: Vec3 = Vec3::new(0.092, 0.034, 0.014);
 const BUFF: Vec3 = Vec3::new(0.480, 0.300, 0.160);
 const WHITE: Vec3 = Vec3::new(0.640, 0.610, 0.560);
 
@@ -27,13 +28,18 @@ fn paint(s: Spot) -> Vec3 {
     let hem = smooth(0.86, 0.90, s.u + 0.10 * s.v * s.v);
     let glow = smooth(0.40, 0.80, s.u);
     match s.kind {
-        COVERT | UPPER_COVERT => BLACK.lerp(BRONZE.lerp(COPPER, 0.5 * s.own), glow).lerp(BLACK, hem) * tone,
+        BRISTLE => vec3(0.010, 0.009, 0.009) * tone,
+        COVERT | UPPER_COVERT => BLACK.lerp(BRONZE.lerp(COPPER, 0.35 * s.own), glow).lerp(BLACK, hem) * tone,
         HAND_QUILL | QUILL | ARM_QUILL => {
             // White bars right across black quills.
             let bar = smooth(-0.1, 0.2, (s.u * 62.0 + 1.2 * s.v.abs()).sin());
             BLACK.lerp(vec3(0.05, 0.04, 0.033), 0.5).lerp(WHITE, 0.88 * bar * smooth(0.98, 0.85, s.u)) * tone
         }
-        TERTIAL => BRONZE.lerp(BLACK, 0.45 + 0.4 * hem) * tone,
+        TERTIAL => {
+            // Barred, but only faintly on the brown half that shows.
+            let bar = smooth(0.0, 0.3, (s.u * 85.0 + 1.6 * s.v.abs()).sin());
+            BRONZE.lerp(BLACK, 0.45 + 0.4 * hem).lerp(WHITE * 0.42, 0.55 * bar * smooth(0.25, 0.5, s.u)) * tone
+        }
         LINING => vec3(0.090, 0.075, 0.062) * tone,
         TAIL => {
             let fine = smooth(-0.2, 0.4, (s.u * 120.0 + 3.0 * (s.v * 6.0).sin()).sin());
@@ -44,15 +50,79 @@ fn paint(s: Spot) -> Vec3 {
         _ => {
             // Metal: green gold on the neck, copper on the flanks, and a
             // black velvet edge to every feather.
-            let green = vec3(0.105, 0.115, 0.042);
+            let green = vec3(0.050, 0.050, 0.022);
             let c = green.lerp(BRONZE, smooth(0.9, 1.3, s.q)).lerp(COPPER, 0.75 * smooth(1.05, 1.35, s.q) * smooth(1.2, 1.7, s.r + 0.4 * odd));
             let c = BLACK.lerp(c, glow).lerp(BLACK, hem);
             // The long ones over the tail are chestnut.
             let rump = smooth(1.95, 2.15, s.q + 0.1 * odd);
-            c.lerp(COPPER * 0.8, rump * (1.0 - hem)) * tone
+            c.lerp(vec3(0.130, 0.055, 0.026), rump * (1.0 - hem)) * tone
         }
     }
 }
+
+/// How the feathers shine: green gold on neck and breast, copper on the
+/// flanks, green bronze on the wing.
+fn film(s: Spot) -> Vec2 {
+    let on = (0.4 + 1.1 * s.own) * smooth(0.35, 0.60, s.u) * smooth(0.92, 0.84, s.u + 0.10 * s.v * s.v);
+    match s.kind {
+        COVERT | UPPER_COVERT => vec2(585.0 - 40.0 * s.own, 0.028 * on),
+        BRISTLE | THIGH | HAND_QUILL | QUILL | ARM_QUILL | TERTIAL | LINING | TAIL => Vec2::ZERO,
+        _ => {
+            let low = smooth(1.05, 1.4, s.q) * smooth(1.2, 1.7, s.r);
+            vec2(560.0 + 62.0 * low + 24.0 * (s.own - 0.5), 0.062 * on * smooth(2.1, 1.9, s.q))
+        }
+    }
+}
+
+fn snood(q: Vec3) -> Vec3 {
+    let ring = 0.5 + 0.5 * (q.z * 3.1 + 1.5 * clouds(vec2(q.z, q.y) * 0.3)).sin();
+    vec3(0.430, 0.105, 0.095).lerp(vec3(0.300, 0.040, 0.040), ring * 0.7 + 0.3 * smooth(16.0, 26.0, q.z))
+}
+
+fn dewlap(q: Vec3) -> Vec3 {
+    vec3(0.400, 0.035, 0.040) * (1.0 + 0.25 * clouds(vec2(q.z, q.y) * 0.3))
+}
+
+const FLAPS: &[Flap] = &[
+    Flap {
+        rim: &[
+            [-10.0, 34.0], [-4.0, 37.0], [3.0, 40.0], [10.0, 41.0], [18.0, 41.0], [25.0, 39.0], [27.5, 36.5],
+            [24.0, 34.5], [17.0, 31.5], [9.0, 27.0], [3.0, 23.0], [-6.0, 24.0],
+        ],
+        out: &[[0.0, 0.0], [60.0, 0.0]],
+        pair: false,
+        thick: &[[0.0, 1.4], [2.0, 3.2], [5.0, 4.8]],
+        grain: [1.3, 0.25],
+        fold: [0.35, 3.0],
+        paint: snood,
+    },
+    Flap {
+        rim: &[
+            [-22.0, 0.0], [-6.0, -2.0], [4.0, -5.0], [5.0, -10.0], [0.0, -20.0], [-8.0, -28.0], [-16.0, -31.0],
+            [-26.0, -26.0], [-28.0, -12.0],
+        ],
+        out: &[[-40.0, 0.0], [10.0, 0.0]],
+        pair: false,
+        thick: &[[0.0, 1.0], [4.0, 1.8], [10.0, 2.6]],
+        grain: [1.4, 0.25],
+        fold: [0.40, 3.4],
+        paint: dewlap,
+    },
+];
+
+/// Bristles that hang from the breast. How many there are is guessed.
+const BEARD: &[Fan] = &[
+    Fan {
+        from: &[[-36.0, -240.0, 1.0], [-18.0, -256.0, 1.0], [-13.0, -288.0, 1.0], [-16.0, -326.0, 1.0], [-21.0, -364.0, 1.0], [-26.0, -396.0, 1.0]],
+        to: &[[-44.0, -250.0, 7.0], [-26.0, -266.0, 7.5], [-20.0, -294.0, 7.0], [-20.0, -322.0, 6.5], [-24.0, -350.0, 6.0], [-28.0, -374.0, 6.0]],
+        many: 16,
+        half: [1.7, 1.4],
+        kind: BRISTLE,
+        tip: 0.3,
+        lean: [0.2, 0.6],
+        open: 0.0,
+    },
+];
 
 const HOLE: [[f32; 2]; 2] = [[17.0, 5.0], [10.0, 5.0]];
 
@@ -260,7 +330,10 @@ pub static GOBBLER: Kind = Kind {
     face: Face {
         deep: 0.8,
         hackle: 0.0,
-        sheen: 0.45,
+        sheen: 0.6,
+        flaps: FLAPS,
+        train: BEARD,
+        film: Some(film),
         ..Face::PLAIN
     },
     flipper: None,

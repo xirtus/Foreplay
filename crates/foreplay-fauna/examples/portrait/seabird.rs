@@ -599,9 +599,8 @@ impl Bird {
     /// Comb, wattles and ear lobes.
     fn adorn(&mut self) {
         let kind = self.kind;
-        let Some(fowl) = kind.fowl else { return };
         let bow = Quat::from_rotation_x(kind.shape(self.flying).bow);
-        for flap in fowl.flaps {
+        for flap in kind.flaps() {
             let skin = flap.grow(0.32);
             for side in [1.0f32, -1.0].into_iter().take(1 + usize::from(flap.pair)) {
                 let flip = vec3(side, 1.0, 1.0);
@@ -940,8 +939,8 @@ impl Bird {
                 COVERT | MANTLE | UPPER_COVERT => (0.58, 0.024),
                 _ => (0.72 - 0.27 * k.face.sheen, 0.012 + 0.026 * k.face.sheen),
             };
-            let film = k.fowl.map_or(Vec2::ZERO, |fowl| {
-                (fowl.sheen)(k.spot(f, self.flying, b.u, b.v, below)) * vec2(1.0, b.shade)
+            let film = k.fowl.map(|fowl| fowl.sheen).or(k.face.film).map_or(Vec2::ZERO, |film| {
+                film(k.spot(f, self.flying, b.u, b.v, below)) * vec2(1.0, b.shade)
             });
             return make(colour, colour * 0.42, rough, gloss, n).map(|m| Matter { film, ..m });
         }

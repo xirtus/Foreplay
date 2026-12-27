@@ -12,6 +12,7 @@ pub use crate::beak::{Bill, Lid};
 use crate::coat::smooth;
 use crate::fowl::Fowl;
 use crate::lids::Eyeball;
+use crate::fowl::BRISTLE;
 use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT, coated, feathered};
 use crate::plumage::{Feather3, Loft, Slice, Vane, coat, coat_by};
 use crate::shape::{luck, spots};
@@ -241,6 +242,11 @@ pub struct Face {
     pub hair: Option<fn(Vec3) -> Hair>,
     /// Where one looks right through the bill, more than 0.
     pub through: fn(Vec3) -> f32,
+    /// Naked flaps, long odd feathers and shine in colours of a bird that is
+    /// no [`Fowl`](crate::fowl::Fowl), as that has them.
+    pub flaps: &'static [crate::fowl::Flap],
+    pub train: &'static [crate::fowl::Fan],
+    pub film: Option<fn(Spot) -> Vec2>,
 }
 
 impl Face {
@@ -254,6 +260,9 @@ impl Face {
         mould: &[],
         hair: None,
         through: |_| -1.0,
+        flaps: &[],
+        train: &[],
+        film: None,
     };
 }
 
@@ -1871,9 +1880,8 @@ impl Kind {
 
     /// Comb, wattles, lobes and the long feathers of the tail of a fowl.
     fn adorn(&self, c: &mut Clay, flying: bool, few: bool) {
-        let Some(fowl) = self.fowl else { return };
         let bow = Quat::from_rotation_x(self.shape(flying).bow);
-        for flap in fowl.flaps {
+        for flap in self.flaps() {
             let skin = flap.grow(if few { 2.6 } else { 1.0 });
             for side in [1.0f32, -1.0].into_iter().take(1 + usize::from(flap.pair)) {
                 let flip = vec3(side, 1.0, 1.0);
@@ -1890,9 +1898,10 @@ impl Kind {
             let dye = |f: &Feather3, v: f32, _: Vec3, _: f32| {
                 // What shines green up close is a dark green from afar.
                 let spot = self.spot(f, flying, v, 0.45, false);
-                (self.paint)(spot) + (fowl.glow)(spot)
+                (self.paint)(spot) + self.fowl.map_or(Vec3::ZERO, |fowl| (fowl.glow)(spot))
             };
-            feathered(c, &one.way, &[one.feather], dye, |_, _| only(RUDDER));
+            let bone = if one.feather.kind == BRISTLE { TRUNK } else { RUDDER };
+            feathered(c, &one.way, &[one.feather], dye, |_, _| only(bone));
         }
     }
 
