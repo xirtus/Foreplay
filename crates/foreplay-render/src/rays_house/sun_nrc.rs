@@ -1045,6 +1045,8 @@ pub struct SunNrcGpuRunner {
     pub sun_jumps_detected: u32,
     hash_read_idx: usize,
 
+    vram_bytes: u64,
+
     u_train_buf: wgpu::Buffer,
     u_infer_buf: wgpu::Buffer,
     hash_bufs: [wgpu::Buffer; 2],
@@ -1316,6 +1318,18 @@ impl SunNrcGpuRunner {
         ];
         let _ = queue;
 
+        let vram_bytes = u_train_buf.size()
+            + u_infer_buf.size()
+            + hash_bufs[0].size()
+            + hash_bufs[1].size()
+            + samples_buf.size()
+            + queries_buf.size()
+            + weights_f32_buf.size()
+            + adam_mv_buf.size()
+            + grads_q12_buf.size()
+            + weights_fp16_buf.size()
+            + stats_buf.size();
+
         Self {
             device: device.clone(),
             cap_per_level,
@@ -1326,6 +1340,7 @@ impl SunNrcGpuRunner {
             prev_sun_dir: cache.prev_sun_dir,
             sun_jumps_detected: cache.sun_jumps_detected,
             hash_read_idx: 0,
+            vram_bytes,
             u_train_buf,
             u_infer_buf,
             hash_bufs,
@@ -1346,7 +1361,28 @@ impl SunNrcGpuRunner {
         }
     }
 
-    /// Encode one zero-readback on-GPU training step:
+    /// Resident GPU storage buffer holding [`SunNrcSample`] inputs (allows GPU-to-GPU prep).
+    #[inline]
+    #[must_use]
+    pub fn samples_buffer(&self) -> &wgpu::Buffer {
+        &self.samples_buf
+    }
+
+    /// Resident GPU storage buffer holding [`SunNrcQuery`] inputs (allows GPU-to-GPU prep).
+    #[inline]
+    #[must_use]
+    pub fn queries_buffer(&self) -> &wgpu::Buffer {
+        &self.queries_buf
+    }
+
+    /// Total GPU VRAM allocated by this runner in bytes.
+    #[inline]
+    #[must_use]
+    pub const fn vram_bytes(&self) -> u64 {
+        self.vram_bytes
+    }
+
+    /// Encode one zero-readback on-GPU training step from a CPU sample slice:
     /// `cs_grad_accum` -> `cs_adam_and_pack` -> `cs_hash_copy` -> `cs_hash_deposit`, then swap ping-pong.
     pub fn encode_train_step(
         &mut self,
@@ -1364,6 +1400,33 @@ impl SunNrcGpuRunner {
             samples.len() <= self.max_samples,
             "SunNrcGpuRunner sample count {} exceeds capacity {}",
             samples.len(),
+            self.max_samples
+        );
+        queue.write_buffer(&self.samples_buf, 0, bytemuck::cast_slice(samples));
+        let _ = self.encode_train_step_gpu(encoder, queue, samples.len() as u32, sun_dir, lr, ema);
+    }
+
+    /// Encode one zero-readback, zero-upload on-GPU training step reading `sample_count` samples
+    /// already written into [`Self::samples_buffer`] by a prior compute pass.
+    ///
+    /// Returns `true` when `sun_dir` jumped beyond [`SUN_NRC_SUN_JUMP_COS`] and triggered stale
+    /// hash decay.
+    pub fn encode_train_step_gpu(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        sample_count: u32,
+        sun_dir: Vec3,
+        lr: f32,
+        ema: f32,
+    ) -> bool {
+        if sample_count == 0 {
+            return false;
+        }
+        assert!(
+            (sample_count as usize) <= self.max_samples,
+            "SunNrcGpuRunner sample count {} exceeds capacity {}",
+            sample_count,
             self.max_samples
         );
         let s_now = sun_dir.normalize_or(Vec3::Y);
@@ -1384,7 +1447,7 @@ impl SunNrcGpuRunner {
 
         let u = SunNrcUniforms {
             counts: [
-                samples.len() as u32,
+                sample_count,
                 self.cap_per_level as u32,
                 self.adam_step,
                 self.frame_idx,
@@ -1394,10 +1457,9 @@ impl SunNrcGpuRunner {
             misc: [1e-4, effective_ema, 32.0, hash_decay],
         };
         queue.write_buffer(&self.u_train_buf, 0, bytemuck::bytes_of(&u));
-        queue.write_buffer(&self.samples_buf, 0, bytemuck::cast_slice(samples));
 
         let read_idx = self.hash_read_idx;
-        let grad_wg = (samples.len() as u32).div_ceil(64);
+        let grad_wg = sample_count.div_ceil(64);
         let adam_wg = (SUN_NRC_PACKED_FP16_WORDS as u32).div_ceil(64);
         let hash_wg = ((self.cap_per_level * SUN_NRC_HASH_LEVELS) as u32).div_ceil(64);
 
@@ -1431,10 +1493,12 @@ impl SunNrcGpuRunner {
         );
 
         self.hash_read_idx ^= 1;
+        sun_jumped
     }
 
     /// Encode SRAM-resident FP16 `WGSL_SUN_NRC_INFER` reading the latest `hash_read` and
-    /// `weights_fp16` buffers directly in VRAM. Bind groups are cached per `out_buf`.
+    /// `weights_fp16` buffers directly in VRAM from a CPU query slice. Bind groups are cached
+    /// per `out_buf`.
     pub fn encode_infer(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -1452,11 +1516,35 @@ impl SunNrcGpuRunner {
             queries.len(),
             self.max_queries
         );
+        queue.write_buffer(&self.queries_buf, 0, bytemuck::cast_slice(queries));
+        self.encode_infer_gpu(encoder, queue, queries.len() as u32, sun_dir, out_buf);
+    }
+
+    /// Encode SRAM-resident FP16 `WGSL_SUN_NRC_INFER` reading `query_count` queries already
+    /// written into [`Self::queries_buffer`] by a prior compute pass. Bind groups are cached
+    /// per `out_buf`.
+    pub fn encode_infer_gpu(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        query_count: u32,
+        sun_dir: Vec3,
+        out_buf: &wgpu::Buffer,
+    ) {
+        if query_count == 0 {
+            return;
+        }
+        assert!(
+            (query_count as usize) <= self.max_queries,
+            "SunNrcGpuRunner query count {} exceeds capacity {}",
+            query_count,
+            self.max_queries
+        );
         let s_now = sun_dir.normalize_or(Vec3::Y);
         let hash_conf = ((self.prev_sun_dir.dot(s_now) - 0.85) / 0.15).clamp(0.0, 1.0);
         let u = SunNrcUniforms {
             counts: [
-                queries.len() as u32,
+                query_count,
                 self.cap_per_level as u32,
                 self.adam_step,
                 self.frame_idx,
@@ -1466,7 +1554,6 @@ impl SunNrcGpuRunner {
             misc: [0.0; 4],
         };
         queue.write_buffer(&self.u_infer_buf, 0, bytemuck::bytes_of(&u));
-        queue.write_buffer(&self.queries_buf, 0, bytemuck::cast_slice(queries));
 
         let needs_rebuild = match &self.cached_infer_bgs {
             Some((cached_buf, _)) => cached_buf != out_buf,
@@ -1499,7 +1586,7 @@ impl SunNrcGpuRunner {
             .cached_infer_bgs
             .as_ref()
             .expect("infer bind groups initialized");
-        let wg = (queries.len() as u32).div_ceil(64);
+        let wg = query_count.div_ceil(64);
         encode_compute_pass(
             encoder,
             "Sun-NRC infer",

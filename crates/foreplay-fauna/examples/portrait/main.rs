@@ -506,6 +506,7 @@ fn main() {
         "game-whaleshark",
         "game-goblin",
         "game-salmon",
+        "game-koi",
         "game-leopard",
         "game-batray",
         "game-stingray",
@@ -1149,6 +1150,12 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         (
             dolphin::BOTTLENOSE.grow(),
             |i, at, n| gone!(dolphin::BOTTLENOSE.swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
+        )
+    } else if what.starts_with("game-koi") {
+        use foreplay_fauna::bony::{Near, koi::KOI};
+        (
+            KOI.grow(Near::Close),
+            |i, at, n| gone!(KOI.swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
         )
     } else if what.starts_with("game-salmon") {
         (
