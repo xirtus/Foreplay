@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! How jeans fade: for the photo studio per pixel, for games per point ([`crate::attire`]).
+//! How cloth creases when it is worn, and how jeans fade: for the photo studio per pixel, for games per point ([`crate::attire`]).
 
 use bevy_math::Vec2;
 use bevy_math::Vec3;
@@ -108,4 +108,59 @@ impl Wash {
         }
         (pale, tilt)
     }
+}
+
+/// How high the creases of a cloth stand when it is worn, metres, and how wide they are; by
+/// [`Garment::cloth`].
+#[must_use]
+pub fn crease(cloth: &str) -> [f32; 2] {
+    match cloth {
+        "canvas" => [0.0008, 0.034],
+        "jersey" => [0.0012, 0.038],
+        "poplin" => [0.0012, 0.030],
+        "denim" | "ripped denim" => [0.0010, 0.036],
+        "corduroy" => [0.0008, 0.044],
+        "linen" => [0.0017, 0.026],
+        "hemp" => [0.0015, 0.030],
+        "wool twill" => [0.0005, 0.045],
+        "wool knit" | "cable knit" | "fair isle" | "loose knit" => [0.0006, 0.050],
+        "rib knit" => [0.0004, 0.040],
+        "rayon" => [0.0009, 0.034],
+        "silk" => [0.0009, 0.030],
+        "silk satin" => [0.0008, 0.040],
+        "recycled silk" => [0.0010, 0.032],
+        "velvet" => [0.0006, 0.045],
+        "velour" => [0.0007, 0.045],
+        "lycra" => [0.0, 0.040],
+        "assuit" | "assuit club" => [0.0005, 0.035],
+        "fishnet" => [0.0, 0.035],
+        _ => [0.0008, 0.034],
+    }
+}
+
+fn lattice(x: i32, y: i32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 13;
+    (h & 0xFFFF) as f32 / 32_767.5 - 1.0
+}
+
+/// Smooth, -1 to 1; shaders have the same (`worn_soft`).
+#[must_use]
+pub fn soft(p: Vec2) -> f32 {
+    let (c, f) = (p.floor(), p - p.floor());
+    let t = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let (x, y) = (c.x as i32, c.y as i32);
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    mix(mix(lattice(x, y), lattice(x + 1, y), t.x), mix(lattice(x, y + 1), lattice(x + 1, y + 1), t.x), t.y)
+}
+
+/// Creases of worn cloth, 0 to 1: rounded ridges that run mostly across, some long, some short,
+/// and more of them in some places than in others. One wide.
+#[must_use]
+pub fn creased(p: Vec2) -> f32 {
+    let q = p + 0.55 * Vec2::new(soft(p * 0.6 + 7.1), soft(p * 0.6 + 31.7));
+    let ridge = |v: f32| { let r = 1.0 - (v * v + 0.02).sqrt(); r * r };
+    let many = (0.55 + 0.75 * soft(p * 0.31 + 3.3)).clamp(0.0, 1.0);
+    many * (0.68 * ridge(soft(Vec2::new(q.x * 0.42, q.y))) + 0.32 * ridge(soft(Vec2::new(q.x * 0.9 + q.y * 0.8, q.y * 1.9 - q.x * 0.7))))
 }

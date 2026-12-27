@@ -9,6 +9,7 @@
 
 use bevy_math::{Vec2, Vec3};
 use foreplay_people::closet::{DRAWN, Print};
+use foreplay_people::wash::{crease, creased, soft};
 use matsynth::cloth::{Cloth, Spot, cloth};
 
 /// A cloth as clothes wear it.
@@ -19,44 +20,42 @@ pub struct Stuff {
     /// The cloth of Matsynth it is made like, and how much finer than that.
     like: &'static str,
     finer: f32,
-    /// How high its creases stand, metres, and how wide they are.
-    crease: [f32; 2],
     /// The soft light of loose fibres along the edge of a shape.
     sheen: f32,
     /// How it shines: 0 cotton, 1 satin.
     gloss: f32,
 }
 
-const fn of(name: &'static str, like: &'static str, finer: f32, crease: [f32; 2], sheen: f32, gloss: f32) -> Stuff {
-    Stuff { name, like, finer, crease, sheen, gloss }
+const fn of(name: &'static str, like: &'static str, finer: f32, sheen: f32, gloss: f32) -> Stuff {
+    Stuff { name, like, finer, sheen, gloss }
 }
 
 /// The first is for a cloth that is not in the list.
 pub const STUFFS: [Stuff; 24] = [
-    of("canvas", "canvas", 1.4, [0.0008, 0.034], 0.16, 0.0),
-    of("jersey", "jersey", 1.0, [0.0012, 0.038], 0.22, 0.0),
-    of("poplin", "canvas", 3.2, [0.0012, 0.030], 0.10, 0.04),
-    of("denim", "denim", 1.0, [0.0010, 0.036], 0.14, 0.0),
-    of("ripped denim", "ripped denim", 1.0, [0.0010, 0.036], 0.14, 0.0),
-    of("corduroy", "corduroy", 0.55, [0.0008, 0.044], 0.55, 0.0),
-    of("linen", "linen", 1.0, [0.0017, 0.026], 0.10, 0.0),
-    of("hemp", "hemp", 1.0, [0.0015, 0.030], 0.10, 0.0),
-    of("wool twill", "wool twill", 1.6, [0.0005, 0.045], 0.34, 0.0),
-    of("wool knit", "wool knit", 1.0, [0.0006, 0.050], 0.45, 0.0),
-    of("rib knit", "rib knit", 1.6, [0.0004, 0.040], 0.30, 0.0),
-    of("cable knit", "cable knit", 1.0, [0.0006, 0.050], 0.45, 0.0),
-    of("fair isle", "wool knit", 1.0, [0.0006, 0.050], 0.45, 0.0),
-    of("loose knit", "wool knit", 0.7, [0.0006, 0.050], 0.60, 0.0),
-    of("rayon", "rayon", 1.0, [0.0009, 0.034], 0.10, 0.18),
-    of("silk", "silk", 1.0, [0.0009, 0.030], 0.06, 0.55),
-    of("silk satin", "silk satin", 1.0, [0.0008, 0.040], 0.05, 0.85),
-    of("recycled silk", "recycled silk", 1.0, [0.0010, 0.032], 0.18, 0.25),
-    of("velvet", "velvet", 1.0, [0.0006, 0.045], 0.95, 0.0),
-    of("velour", "velour", 1.0, [0.0007, 0.045], 0.80, 0.0),
-    of("lycra", "jersey", 2.4, [0.0, 0.040], 0.06, 0.38),
-    of("assuit", "canvas", 1.4, [0.0005, 0.035], 0.10, 0.3),
-    of("assuit club", "canvas", 1.4, [0.0005, 0.035], 0.10, 0.3),
-    of("fishnet", "canvas", 1.4, [0.0, 0.035], 0.10, 0.0),
+    of("canvas", "canvas", 1.4, 0.16, 0.0),
+    of("jersey", "jersey", 1.0, 0.22, 0.0),
+    of("poplin", "canvas", 3.2, 0.10, 0.04),
+    of("denim", "denim", 1.0, 0.14, 0.0),
+    of("ripped denim", "ripped denim", 1.0, 0.14, 0.0),
+    of("corduroy", "corduroy", 0.55, 0.55, 0.0),
+    of("linen", "linen", 1.0, 0.10, 0.0),
+    of("hemp", "hemp", 1.0, 0.10, 0.0),
+    of("wool twill", "wool twill", 1.6, 0.34, 0.0),
+    of("wool knit", "wool knit", 1.0, 0.45, 0.0),
+    of("rib knit", "rib knit", 1.6, 0.30, 0.0),
+    of("cable knit", "cable knit", 1.0, 0.45, 0.0),
+    of("fair isle", "wool knit", 1.0, 0.45, 0.0),
+    of("loose knit", "wool knit", 0.7, 0.60, 0.0),
+    of("rayon", "rayon", 1.0, 0.10, 0.18),
+    of("silk", "silk", 1.0, 0.06, 0.55),
+    of("silk satin", "silk satin", 1.0, 0.05, 0.85),
+    of("recycled silk", "recycled silk", 1.0, 0.18, 0.25),
+    of("velvet", "velvet", 1.0, 0.95, 0.0),
+    of("velour", "velour", 1.0, 0.80, 0.0),
+    of("lycra", "jersey", 2.4, 0.06, 0.38),
+    of("assuit", "canvas", 1.4, 0.10, 0.3),
+    of("assuit club", "canvas", 1.4, 0.10, 0.3),
+    of("fishnet", "canvas", 1.4, 0.10, 0.0),
 ];
 
 /// The place of a cloth in [`STUFFS`].
@@ -127,31 +126,6 @@ pub fn printed(drawn: f32, uv: Vec2, px: f32, ground: Vec3) -> Vec3 {
     if drawn < 0.5 { ground } else { Print::unpacked(drawn.round() as u32).dye(uv, ground, px) }
 }
 
-fn lattice(x: i32, y: i32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
-    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
-    h ^= h >> 13;
-    (h & 0xFFFF) as f32 / 32_767.5 - 1.0
-}
-
-/// Smooth, -1 to 1.
-fn soft(p: Vec2) -> f32 {
-    let (c, f) = (p.floor(), p - p.floor());
-    let t = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    let (x, y) = (c.x as i32, c.y as i32);
-    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    mix(mix(lattice(x, y), lattice(x + 1, y), t.x), mix(lattice(x, y + 1), lattice(x + 1, y + 1), t.x), t.y)
-}
-
-/// Creases of worn cloth, 0 to 1: rounded ridges that run mostly across, some long, some short,
-/// and more of them in some places than in others.
-fn creased(p: Vec2) -> f32 {
-    let q = p + 0.55 * Vec2::new(soft(p * 0.6 + 7.1), soft(p * 0.6 + 31.7));
-    let ridge = |v: f32| { let r = 1.0 - (v * v + 0.02).sqrt(); r * r };
-    let many = (0.55 + 0.75 * soft(p * 0.31 + 3.3)).clamp(0.0, 1.0);
-    many * (0.68 * ridge(soft(Vec2::new(q.x * 0.42, q.y))) + 0.32 * ridge(soft(Vec2::new(q.x * 0.9 + q.y * 0.8, q.y * 1.9 - q.x * 0.7))))
-}
-
 /// Cloth number `which` of [`STUFFS`], dyed `dye`, at `uv` metres on its flat piece; a dot of the
 /// picture is `px` metres wide there.
 #[must_use]
@@ -160,11 +134,12 @@ pub fn look(which: usize, uv: Vec2, px: f32, dye: Vec3) -> Look {
     let s = &STUFFS[which];
     let dye = dye * DYED * uneven(which, uv, px);
     let mut out = Look { albedo: dye, slope: Vec2::ZERO, open: 1.0, rough: 0.95 - 0.55 * s.gloss, sheen: s.sheen, gloss: s.gloss };
-    if s.crease[0] > 0.0 {
-        let e = (px / s.crease[1]).max(0.03);
-        let p = uv / s.crease[1];
+    let [high, wide] = crease(s.name);
+    if high > 0.0 {
+        let e = (px / wide).max(0.03);
+        let p = uv / wide;
         let at = |d: Vec2| creased(p + d);
-        out.slope = Vec2::new(at(Vec2::X * e) - at(-Vec2::X * e), at(Vec2::Y * e) - at(-Vec2::Y * e)) * (s.crease[0] / s.crease[1] / (2.0 * e));
+        out.slope = Vec2::new(at(Vec2::X * e) - at(-Vec2::X * e), at(Vec2::Y * e) - at(-Vec2::Y * e)) * (high / wide / (2.0 * e));
         // light finds its way into the valleys less well
         out.open *= 0.90 + 0.14 * at(Vec2::ZERO);
     }
@@ -200,8 +175,8 @@ pub fn wgsl() -> String {
     let mut o = String::from("struct WornStuff { like: u32, finer: f32, crease: vec2f, sheen: f32, gloss: f32, open: f32, mean: vec3f };\n");
     let _ = writeln!(o, "const WORN_STUFFS = array<WornStuff, {}>(", STUFFS.len());
     for s in &STUFFS {
-        let (m, open) = s.mean();
-        let _ = writeln!(o, "    WornStuff({}u, {:?}, vec2f({:?}, {:?}), {:?}, {:?}, {:?}, vec3f({:?}, {:?}, {:?})), // {}", s.place(), s.finer, s.crease[0], s.crease[1], s.sheen, s.gloss, open, m.x, m.y, m.z, s.name);
+        let ((m, open), [high, wide]) = (s.mean(), crease(s.name));
+        let _ = writeln!(o, "    WornStuff({}u, {:?}, vec2f({:?}, {:?}), {:?}, {:?}, {:?}, vec3f({:?}, {:?}, {:?})), // {}", s.place(), s.finer, high, wide, s.sheen, s.gloss, open, m.x, m.y, m.z, s.name);
     }
     o.push_str(");\n");
     let _ = writeln!(o, "const WORN_LAST = {}u;", STUFFS.len() - 1);

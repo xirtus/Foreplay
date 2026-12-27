@@ -695,10 +695,26 @@ impl Ready {
         // But one may look up a skirt.
         let mut all = vec![false; fitted_skin.len()];
         let mut some = all.clone();
+        // Under a shirt and inside trousers as well: to see that, one would have to look up under
+        // the shirt and then down into the waistband.
+        let mut first: Vec<*const ReadyCloth> = vec![std::ptr::null(); all.len()];
+        let mut twice = Vec::new();
         self.over(person, fitted_skin, 0.11, 0.002, |c, i, j, far| {
+            if c.hem[i] > 0.005 && far < 0.042 {
+                if first[j].is_null() {
+                    first[j] = c;
+                } else if !std::ptr::eq(first[j], c) {
+                    twice.push(j as u32);
+                }
+            }
             some[j] |= c.hem[i] > 0.03;
             all[j] |= c.hem[i] >= 0.055 + 2.0 * (far - 0.042).max(0.0) && (far < 0.042 || c.reach[i] < 1.0);
         });
+        // The same for a few centimetres above the waistband, as long as the shirt covers them well.
+        for _ in 0..5 {
+            twice.iter().for_each(|j| all[*j as usize] = true);
+            twice = twice.iter().flat_map(|j| self.skin.near.of(*j)).copied().filter(|j| some[*j as usize] && !all[*j as usize]).collect();
+        }
         // A few points left over in the middle of hidden skin would only look through. The
         // skin at a tear in the cloth stays.
         let mut done = all.clone();

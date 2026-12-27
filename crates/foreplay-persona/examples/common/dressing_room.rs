@@ -13,7 +13,7 @@ use foreplay_drape::trim::{Piece, Stuff};
 use foreplay_people::closet::{Close, Footwear, Garment, Matter, Print, Row, Trim, under_hems};
 use foreplay_people::fitted::{Fit, Fitted};
 use foreplay_people::ready::Rider;
-use foreplay_people::wash::{Wash, cloud, warp, washed};
+use foreplay_people::wash::{Wash, cloud, crease, creased, warp, washed};
 use foreplay_people::{Dressed, Person, PersonError};
 use matsynth::cloth::{Cloth, Spot, cloth, look};
 use matsynth::hide::{Hide, hide};
@@ -582,6 +582,14 @@ impl Clothed {
                 let neck = past < 0.0 && p.y > high - 0.20;
                 let rib = deep > 0.0 && bolt.rib.is_some() && e[0] < deep && !neck;
                 let mut o = threads(bolt, uv, e, rise, px * 1.6, rib, g.design.block.is_some() || g.design.trousers.is_some());
+                // the small creases of cloth that is worn
+                let [high, wide] = crease(g.cloth);
+                if high > 0.0 {
+                    let (at, d) = (uv / wide, (px / wide).max(0.03));
+                    let up = |to: Vec2| (creased(at + to * d) - creased(at - to * d)) / (2.0 * d);
+                    o.slope += Vec2::new(up(Vec2::X), up(Vec2::Y)) * (high / wide);
+                    o.open *= 0.92 + 0.10 * creased(at);
+                }
                 // cut from pieces, the armhole is a seam already
                 if w.sewn.arm.is_some() && g.design.block.is_none() {
                     let far = past.abs();
