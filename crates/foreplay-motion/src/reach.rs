@@ -42,16 +42,22 @@ const WIDE: f32 = 0.4;
 const LOOSE: f32 = 0.05;
 /// Leg of the skeleton that the reaches are written on (m).
 const LEG: f32 = 0.84;
+/// How much too far back the ankles are in the takes (m, on that skeleton). In everybody that
+/// was looked at in that database they are, for the skeleton was fitted to markers on the
+/// skin: who stands there has the hips 11.1 cm ahead of the ankles and the knees 8.2. X-rays of
+/// 136 people who stood on a scale say 6.2 and 2.4 (Hasegawa and others 2017,
+/// doi 10.1111/joa.12586). As recorded they lean forward like a board.
+const BACK: f32 = 0.06;
 /// Further ahead than this nobody reaches without a step (m, for a person of 1.75 m): the
-/// furthest recorded reach went 0.96 m, nine of ten less than this.
-const FAR: f32 = 0.90;
+/// furthest recorded reach went 0.90 m, nine of ten less than this.
+const FAR: f32 = 0.84;
 /// Where to stop before a thing: nine of ten recorded wrists went further than that from between
 /// the feet, so nobody has to stretch for it.
-const STANDS: f32 = 0.73;
+const STANDS: f32 = 0.67;
 
 /// All joints of [`crate::own::skeleton`] but the ends, in its order.
 const JOINTS: usize = 23;
-/// In the midst of all that they reached for.
+/// In the midst of all that they reached for, from between the ankles of the takes.
 const USUAL: [f32; 3] = [0.0, 1.1, 0.75];
 /// How many arms' lengths from the shoulder of one that stands knees need not bend for it, and
 /// from where on they bend as in the takes: in those nobody crouches for anything that is
@@ -168,7 +174,7 @@ impl Reach {
         let mut g = Globals::default();
         out.mixed(&Plan { hand: 0, to: Vec3::ZERO, mix, short: 0.0, bends: 1.0, off: Vec3::ZERO }, 0.0, &mut g);
         let [l, r] = out.feet.map(|f| g.pos[f]);
-        let (x, z) = (0.5 * (l.x - r.x), 0.5 * (l.z + r.z));
+        let (x, z) = (0.5 * (l.x - r.x), 0.5 * (l.z + r.z) + BACK * size);
         out.stance = [Vec2::new(x, z), Vec2::new(-x, z)];
         Some(out)
     }
@@ -178,7 +184,7 @@ impl Reach {
     #[must_use]
     pub fn plan(&self, to: Vec3, hand: Option<usize>) -> Plan {
         let hand = hand.unwrap_or(usize::from(to.x < 0.0));
-        let own = to * Vec3::new(if hand == 1 { -1.0 } else { 1.0 }, 1.0, 1.0) / self.size;
+        let own = to * Vec3::new(if hand == 1 { -1.0 } else { 1.0 }, 1.0, 1.0) / self.size + Vec3::Z * BACK;
         let mut plan = Plan { hand, to, mix: learned().mix(&own.to_array()), short: 0.0, bends: 1.0, off: Vec3::ZERO };
         let mut g = Globals::default();
         self.mixed(&plan, 0.0, &mut g);
@@ -223,7 +229,7 @@ impl Reach {
         let stands = learned().shape(&plan.mix, 0.0).hips;
         let goes = shape.hips - stands;
         let spared = Self::spared(plan, goes);
-        let mut hips = (stands + goes * (1.0 - spared)) * self.size;
+        let mut hips = (stands + goes * (1.0 - spared) - Vec3::Z * BACK) * self.size;
         if plan.hand == 1 {
             hips.x = -hips.x;
         }
@@ -264,6 +270,12 @@ impl Reach {
         self.body.reach(g, &self.arms[plan.hand], hand, to, &[]);
     }
 
+    /// How near back and neck are to the end of what they can: what [`crate::give::Give`] asks for.
+    #[must_use]
+    pub fn strain(&self, g: &Globals) -> [f32; 2] {
+        [1..4, 4..7].map(|part| self.joints[part].iter().map(|j| self.body.pain(g, *j)).fold(0.0, f32::max))
+    }
+
     /// When to come into a reach for a body that is somewhere else already: the moment on the
     /// way there at which it is most like that. Who just had a hand on something goes from
     /// there straight to the next thing, and does not stand up first.
@@ -301,6 +313,7 @@ impl Reach {
 mod tests {
     use super::*;
     use crate::flow::{Flow, Holds};
+    use crate::give::Give;
     use crate::own;
 
     fn hand(g: &Globals, sk: &Skeleton, name: &str) -> Vec3 {
@@ -375,7 +388,7 @@ mod tests {
     fn it_goes_from_one_thing_to_the_next() {
         let sk = own::skeleton();
         let reach = Reach::new(&sk).unwrap();
-        let mut flow = Flow::new(&sk).unwrap();
+        let (mut flow, mut give) = (Flow::new(&sk).unwrap(), Give::new(&sk).unwrap());
         let (dt, mut g) = (1.0 / 60.0, Globals::default());
         let to = [[0.3, 0.3, 0.55], [0.35, 1.6, 0.5], [-0.3, 1.1, 0.6], [-0.1, 0.35, 0.65], [0.45, 0.9, 0.4]].map(Vec3::from_array);
         let mut shown: Vec<Globals> = vec![];
@@ -388,7 +401,10 @@ mod tests {
                 let there = smooth((1.0 - (plan.touches() - t) / 0.15).clamp(0.0, 1.0));
                 let mut hands = [0.0; 2];
                 hands[plan.hand] = there;
-                flow.step(&sk, dt, &Holds { hands, ..Holds::default() }, &mut g);
+                let asked = g.clone();
+                flow.body(&sk, dt, &Holds::default(), &mut g);
+                give.step(&sk, dt, reach.strain(&asked), &mut g);
+                flow.arms_as(&sk, dt, hands, &asked, &mut g);
                 assert!(flow.margin() > -0.02, "it could fall: {}", flow.margin());
                 near = near.min(hand(&g, &sk, ["LeftHand", "RightHand"][plan.hand]).distance(to));
                 shown.push(g.clone());
@@ -400,7 +416,7 @@ mod tests {
             assert!(near < 0.02, "it gets no nearer than {near} m to {to}");
         }
         // A skater who does tricks: 1 to 1.7, the arms 4.
-        for (name, most) in [("Head", 2.0), ("Chest", 2.0), ("LeftForeArm", 5.0), ("RightForeArm", 5.0)] {
+        for (name, most) in [("Head", 1.7), ("Chest", 1.7), ("LeftForeArm", 5.0), ("RightForeArm", 5.0)] {
             let j = sk.find(&[name]).unwrap();
             let rate = |a: &Globals, b: &Globals| {
                 let q = b.rot[j] * a.rot[j].inverse();

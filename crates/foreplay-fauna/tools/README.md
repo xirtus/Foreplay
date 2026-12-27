@@ -136,6 +136,21 @@ Bone that shows outside our outline is a fault: the male wolf's lower jaw was
 stick out. Then the muscles over it, then the fur, as thick as the gap between
 the outline with and without a coat. On a wolf's throat that is about 50 mm.
 
+- `bird_head_fit.py`: the head and neck of a bird from points clicked on one
+  side photograph, without folds in the throat. The sandhill crane's was made
+  with it.
+
+# A new animal, quickly
+
+- `free_photos.py "Cyprinus carpio" 30 FOLDER` fetches free photographs to look
+  at and measure, with whom to credit. They never go into the repository.
+- A bird: `bird_head_fit.py`. A fish: `fish_grid.py` lays a side photograph on
+  the grid of a `bony::Plan`, so outline and fins can be read off; take the
+  mean of two or three, then check depth, head and eye against published
+  percentages of the length.
+- `views.sh FOLDER koi-side koi-head` builds and draws several views at once.
+- `suite.sh FOLDER` runs all tests of the crate side by side before a merge.
+
 ## A cat's face over its photograph
 
 The faces of the big cats and the bobcat were each solved from four or five
@@ -189,7 +204,9 @@ What the cats taught:
 - **A soft, swollen face** is the flesh of the neck pushing out cheeks and brow:
   at the marks the skin must lie on the mask.
 - **A male lion is no lioness with a mane.** Measured from the front, with the eyes
-  equally far apart, his muzzle is a fifth broader (`broad` in `src/mask.rs`).
+  equally far apart, his muzzle is broader at the pads, but bridge, nose and mouth stay slim
+  (`broad` in `src/mask.rs`). Measure each of them by itself: widened all at
+  once, his whole face was too wide.
 - **Changing marks moves bones and paint.** Scanned skulls lie on frozen marks
   (`src/cat_skull.rs`), and `before` in `src/mask.rs` finds old paint again. After
   every change run the tests `the_skeleton_lies` and `lids_meet_over_every_eye`.

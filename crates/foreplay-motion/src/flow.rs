@@ -40,6 +40,8 @@ pub const EYES_LEAVE: f32 = 0.61;
 const RISES: f32 = 0.08;
 /// And one of an arm, which gets faster.
 const ARM_RISES: f32 = 0.13;
+/// Seconds in which it takes up the speed of what it goes over to.
+const BEGINS: f32 = 0.3;
 
 const GRAVITY: f32 = 9.81;
 
@@ -130,11 +132,16 @@ struct Eased {
     off_rate: Vec3,
     /// It has just been asked for something quite different.
     cut: bool,
+    /// Seconds that it still gets under way with that.
+    begins: f32,
+    /// It takes that up as softly as the join.
+    gently: bool,
 }
 
 impl Eased {
     /// The same for a turn: big ones do not add up like steps do, and what is shown must not jump.
     fn turn(&mut self, moved: Vec3, all: bool, takes: &Takes, dt: f32) -> Vec3 {
+        self.gently = !takes.arm;
         self.off = turn_vector(Quat::from_scaled_axis(self.off) * Quat::from_scaled_axis(-moved)) + moved;
         self.step(moved, all, takes.most, takes.half, takes.fast, dt)
     }
@@ -151,8 +158,23 @@ impl Eased {
         // Far more than it can is no movement but the next thing they do, already under way: how fast
         // that goes is seen a moment later.
         let cut = (all || self.cuts(moved, most, dt)) && !self.cut;
-        if !cut {
-            self.rate += change.clamp_length_max(most * dt);
+        // A join gets under way as softly as a reach does, and so does the movement it goes over to:
+        // hips, back, neck and head all do at once, and the head has the sum of them. Arms have to
+        // be with what they hold, and hips over the feet.
+        let soft = most.min(fast / if fast > 5.0 { ARM_RISES } else { RISES });
+        if cut {
+            self.begins = BEGINS;
+        } else {
+            self.begins = (self.begins - dt).max(0.0);
+            let begins = if self.gently { crate::own::smooth(2.0 * self.begins / BEGINS) } else { 0.0 };
+            // Only to get going: what it still has of the movement before is braked with all it has,
+            // or a neck in the middle of a duck runs on past where a neck ends.
+            let gently = most + (0.5 * soft - most) * begins;
+            let along = self.rate.normalize_or_zero();
+            let brakes = along * change.dot(along).clamp(-self.rate.length(), 0.0);
+            let goes = if begins > 0.0 { (change - brakes).clamp_length_max(gently * dt) } else { change - brakes };
+            // Both out of the one strength it has.
+            self.rate += (brakes + goes).clamp_length_max(most * dt);
         }
         self.cut = cut;
         // What it cannot have done is not shown at once.
@@ -162,8 +184,7 @@ impl Eased {
         let j = self.off_rate + self.off * y;
         let e = (-y * dt).exp();
         let to = e * (self.off_rate - j * (y * dt));
-        // A join gets under way as softly as a reach does.
-        let most = most.min(fast / if fast > 5.0 { ARM_RISES } else { RISES });
+        let most = soft;
         if (to - self.off_rate).length() > most * dt {
             // Far off: as quickly as the muscles can, and no quicker.
             self.off_rate += (to - self.off_rate).clamp_length_max(most * dt);
@@ -324,10 +345,16 @@ impl Flow {
     pub fn step(&mut self, sk: &Skeleton, dt: f32, holds: &Holds, g: &mut Globals) {
         let asked = g.clone();
         self.body(sk, dt, holds, g);
-        self.arms_to(sk, dt, holds.hands, &asked, g);
+        self.arms_as(sk, dt, holds.hands, &asked, g);
+    }
+
+    /// The second half of a step for arms that were `asked` for with the body, after something
+    /// else moved that as well ([`crate::give::Give`]): firm hands stay where they were asked to be.
+    pub fn arms_as(&mut self, sk: &Skeleton, dt: f32, hands: [f32; 2], asked: &Globals, g: &mut Globals) {
+        self.arms_to(sk, dt, hands, asked, g);
         // The body went on under them since they were asked for.
         let firm = Holds { hands: self.firm.map(crate::own::smooth), ..Holds::default() };
-        self.holds_on(sk, &firm, &asked, g);
+        self.holds_on(sk, &firm, asked, g);
         self.remembers(sk, dt, g);
     }
 
@@ -909,5 +936,32 @@ mod tests {
         }
         println!("without {:.0?}, with {:.0?} rad/s2", worst[0], worst[1]);
         assert!(worst[1].iter().all(|w| *w < 100.0), "{worst:?}");
+    }
+
+    /// Somebody ducks, and in the middle of that is asked for something else that keeps still: the
+    /// neck stops with all it has. Getting going softly must not let it run on.
+    #[test]
+    fn a_duck_that_ends_in_a_cut_does_not_run_on() {
+        let takes = Takes { joint: 0, arm: false, most: 70.0, half: 0.08, fast: 2.0 };
+        let (dt, mut e, mut asked, mut furthest) = (1.0 / 60.0, Eased::default(), 0.0_f32, 0.0_f32);
+        for i in 0..60 {
+            let moved = if i < 12 { 3.0 * dt } else { 0.0 };
+            asked += moved;
+            furthest = furthest.max(asked + e.turn(Vec3::X * moved, i == 12, &takes, dt).x);
+        }
+        println!("asked to {asked:.2}, went to {furthest:.2} rad");
+        assert!(furthest < asked + 0.12, "{furthest} of {asked}");
+    }
+
+    /// Who slows down one way and gets going another has no more strength for both than for one.
+    #[test]
+    fn a_joint_turns_a_corner_with_the_strength_it_has() {
+        let takes = Takes { joint: 0, arm: false, most: 70.0, half: 0.08, fast: 2.0 };
+        let dt = 1.0 / 60.0;
+        for begins in [0.0, 0.2, BEGINS] {
+            let mut e = Eased { rate: Vec3::X * 3.0, begins, cut: true, ..Eased::default() };
+            e.turn(Vec3::Y * 3.0 * dt, false, &takes, dt);
+            assert!((e.rate - Vec3::X * 3.0).length() <= takes.most * dt * 1.001, "{} at {begins}", e.rate);
+        }
     }
 }

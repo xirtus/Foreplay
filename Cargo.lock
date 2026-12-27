@@ -2047,6 +2047,7 @@ dependencies = [
  "foreplay-player",
  "foreplay-polyamour",
  "foreplay-porthost",
+ "foreplay-rehearsal",
  "foreplay-render",
  "foreplay-script",
  "foreplay-skin",
@@ -2644,6 +2645,7 @@ dependencies = [
  "bevy_math",
  "foreplay-lattice",
  "foreplay-motion",
+ "foreplay-quarry",
  "foreplay-snow",
 ]
 

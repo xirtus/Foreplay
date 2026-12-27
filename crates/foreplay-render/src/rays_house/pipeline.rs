@@ -57,14 +57,18 @@ use super::causal_matsynth::{
 use super::denoiser::{
     C_FACTOR_FLOOR, DEFAULT_FAST_FRAMES_COUNT, DEFAULT_JITTER_STILLNESS_PX,
     DEFAULT_MAX_HISTORY_LENGTH, DenoiserPixelInput, ForeplayDenoiserUniforms,
-    ForeplayDenoiserWeights, QuantizedConv3x3UniformWeights, ReflectanceTable16x16,
-    ShortLongLayerState, TemporalMemory8Ch, WGSL_FOREPLAY_DENOISER_TEMPORAL_COMPUTE,
-    WGSL_FOREPLAY_DENOISER_UNET_COMPUTE,
+    ForeplayDenoiserWeights, MicroSssParams, QuantizedConv3x3UniformWeights,
+    ReflectanceTable16x16, ShortLongLayerState, TemporalMemory8Ch,
+    WGSL_FOREPLAY_DENOISER_TEMPORAL_COMPUTE, WGSL_FOREPLAY_DENOISER_UNET_COMPUTE,
+    WGSL_MICRO_SSS_PASS,
 };
 use super::handle_table::{BindingResourceKey, FixedBindingTable, PersistentBindingStats};
 use super::haar_nrc::{
     HaarNrcEngine, HaarNrcUniforms, NRC_LEVEL_CAPACITY, NrcQueryVertex, NrcTrainingSample,
     WGSL_HAAR_NRC_INFER_COMPUTE, WGSL_HAAR_NRC_TRAIN_COMPUTE, pack_mlp_fp16,
+};
+use super::sun_nrc::{
+    SUN_NRC_GPU_DEFAULT_MAX_QUERIES, SunNrcCache, SunNrcGpuRunner, SunNrcGpuTestSnapshot,
 };
 use super::light_tree::{
     LightTree, LightTreeNode, WGSL_LIGHT_TREE_LEAVES_COMPUTE, WGSL_LIGHT_TREE_LEVELS_COMPUTE,
@@ -111,6 +115,20 @@ pub struct RayPipelineStepOutput {
     pub bind_group_rebuilds: u64,
     /// Per-frame GPU bind-group cache hits reused without rebuilding (pooled + external).
     pub bind_group_cache_hits: u64,
+    /// Opt-in `Sun-NRC v2` encode time in milliseconds (`0.0` when disabled).
+    pub sun_nrc_ms: f64,
+    /// Whether opt-in `Sun-NRC v2` was enabled on `RayPipeline` for this frame.
+    pub sun_nrc_enabled: bool,
+    /// Cumulative sparse sample slots submitted to `Sun-NRC v2` training (`0` when disabled).
+    pub sun_nrc_samples_trained: u64,
+    /// Last `Sun-NRC v2` training loss reported by an explicit test inspection (`None` in normal
+    /// zero-readback frames; never stalls the frame loop).
+    pub sun_nrc_last_loss: Option<f32>,
+    /// Whether opt-in `WGSL_MICRO_SSS_PASS` was dispatched for this frame (`false` when
+    /// `micro_sss_params().strength <= 0.0`).
+    pub micro_sss_active: bool,
+    /// CPU encode time for the opt-in `WGSL_MICRO_SSS_PASS` in milliseconds (`0.0` when disabled).
+    pub micro_sss_ms: f64,
 }
 
 // ============================================================================
@@ -719,6 +737,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
+    let preserved_sss_flags = bitcast<u32>(surf.motion_flags_id.z) & 0x0F00u;
     var inst_flags = 0u;
     var inst_id_f = surf.motion_flags_id.w;
     if (u.counts.x > 0u) {
@@ -736,7 +755,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     surf.motion_flags_id = vec4<f32>(
         surf.motion_flags_id.x * scale_x,
         surf.motion_flags_id.y * scale_y,
-        bitcast<f32>(inst_flags),
+        bitcast<f32>(inst_flags | preserved_sss_flags),
         inst_id_f,
     );
     trace_surf[tidx] = surf;
@@ -3104,6 +3123,520 @@ pub fn trace_dims(cfg: &crate::unified_pipeline::UnifiedRayConfig, w: u32, h: u3
     )
 }
 
+const SUN_NRC_PIPE_MAX_SAMPLES_PER_FRAME: u32 = 256;
+
+fn sun_nrc_query_grid(tw: u32, th: u32, max_queries: usize) -> (u32, u32) {
+    let tw = tw.max(1);
+    let th = th.max(1);
+    let max_q = (max_queries.max(1) as u64).min(u32::MAX as u64);
+    if (tw as u64) * (th as u64) <= max_q {
+        return (tw, th);
+    }
+    let scale = (max_q as f64 / ((tw as f64) * (th as f64))).sqrt();
+    let mut qw = ((tw as f64) * scale).floor().max(1.0) as u32;
+    let mut qh = ((th as f64) * scale).floor().max(1.0) as u32;
+    qw = qw.min(tw).min(max_q as u32);
+    qh = qh.min(th).min((max_q as u32 / qw).max(1));
+    while (qw as u64) * (qh as u64) > max_q {
+        if qw >= qh && qw > 1 {
+            qw -= 1;
+        } else if qh > 1 {
+            qh -= 1;
+        } else {
+            break;
+        }
+    }
+    (qw.max(1), qh.max(1))
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct SunNrcPrepUniforms {
+    /// `[trace_w, trace_h, sample_count, query_count]`
+    dims_counts: [u32; 4],
+    /// `[sun_dir.xyz, blend_weight]`
+    sun_dir_blend: [f32; 4],
+    /// `[cam_pos.xyz, 0.0]`
+    cam_pos_pad: [f32; 4],
+    /// `[sample_stride, query_w, query_h, frame_index]`
+    strides_frame: [u32; 4],
+}
+
+const WGSL_PIPE_SUN_NRC_PREP: &str = r#"
+struct SunNrcPrepUniforms {
+    dims_counts: vec4<u32>,
+    sun_dir_blend: vec4<f32>,
+    cam_pos_pad: vec4<f32>,
+    strides_frame: vec4<u32>,
+};
+
+struct SunNrcSample {
+    pos_weight: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    view_sun_vis: vec4<f32>,
+    target_sky_vis: vec4<f32>,
+    sun_dir: vec4<f32>,
+};
+
+struct SunNrcQuery {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    view_sun_vis: vec4<f32>,
+    sky_vis_pad: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: SunNrcPrepUniforms;
+@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(2) var<storage, read> bounce_gi: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> out_samples: array<SunNrcSample>;
+@group(0) @binding(4) var<storage, read_write> out_queries: array<SunNrcQuery>;
+
+fn sn_norm_or(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let l2 = dot(v, v);
+    return select(fallback, v * inverseSqrt(l2), (l2 > 1e-12) && (l2 < 1e30));
+}
+
+fn sn_finite_nonneg(c: vec3<f32>) -> bool {
+    return (c.x >= 0.0) && (c.x < 1e30)
+        && (c.y >= 0.0) && (c.y < 1e30)
+        && (c.z >= 0.0) && (c.z < 1e30);
+}
+
+fn sn_query_to_trace_px(qx: u32, qy: u32, qw: u32, qh: u32, tw: u32, th: u32) -> u32 {
+    if (qw == tw && qh == th) {
+        return qy * tw + qx;
+    }
+    let fx = ((f32(qx) + 0.5) / f32(qw)) * f32(tw) - 0.5;
+    let fy = ((f32(qy) + 0.5) / f32(qh)) * f32(th) - 0.5;
+    let px = u32(clamp(round(fx), 0.0, f32(tw - 1u)));
+    let py = u32(clamp(round(fy), 0.0, f32(th - 1u)));
+    return py * tw + px;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    let tw = max(u.dims_counts.x, 1u);
+    let th = max(u.dims_counts.y, 1u);
+    let trace_pixels = tw * th;
+    let sd = sn_norm_or(u.sun_dir_blend.xyz, vec3<f32>(0.0, 1.0, 0.0));
+
+    if (idx < u.dims_counts.z) {
+        let stride = max(u.strides_frame.x, 1u);
+        let p_idx = (idx * stride + u.strides_frame.w * 17u) % trace_pixels;
+        let surf = trace_surf[p_idx];
+        let bgi = bounce_gi[p_idx];
+        let finite_bgi = sn_finite_nonneg(bgi.rgb);
+        if (surf.pos_depth.w >= 0.0 && surf.pos_depth.w < 1e30 && bgi.w > 0.0 && bgi.w < 1e30 && finite_bgi) {
+            let pos = surf.pos_depth.xyz;
+            let n = sn_norm_or(surf.normal_roughness.xyz, vec3<f32>(0.0, 1.0, 0.0));
+            let v = sn_norm_or(u.cam_pos_pad.xyz - pos, vec3<f32>(0.0, 0.0, 1.0));
+            let rough = clamp(surf.normal_roughness.w, 0.02, 1.0);
+            let sun_vis = clamp(dot(n, sd), 0.0, 1.0);
+            let sky_vis = clamp(0.5 + 0.5 * n.y, 0.0, 1.0);
+            let tgt = clamp(bgi.rgb, vec3<f32>(0.0), vec3<f32>(32.0));
+            out_samples[idx] = SunNrcSample(
+                vec4<f32>(pos, 1.0),
+                vec4<f32>(n, rough),
+                vec4<f32>(v, sun_vis),
+                vec4<f32>(tgt, sky_vis),
+                vec4<f32>(sd, 0.0),
+            );
+        } else {
+            out_samples[idx] = SunNrcSample(
+                vec4<f32>(0.0),
+                vec4<f32>(0.0, 1.0, 0.0, 1.0),
+                vec4<f32>(0.0, 0.0, 1.0, 0.0),
+                vec4<f32>(0.0),
+                vec4<f32>(sd, 0.0),
+            );
+        }
+    }
+
+    if (idx < u.dims_counts.w) {
+        let qw = max(u.strides_frame.y, 1u);
+        let qh = max(u.strides_frame.z, 1u);
+        let qx = idx % qw;
+        let qy = idx / qw;
+        let q_pidx = sn_query_to_trace_px(qx, qy, qw, qh, tw, th);
+        let surf = trace_surf[q_pidx];
+        let pos = surf.pos_depth.xyz;
+        let n = sn_norm_or(surf.normal_roughness.xyz, vec3<f32>(0.0, 1.0, 0.0));
+        let v = sn_norm_or(u.cam_pos_pad.xyz - pos, vec3<f32>(0.0, 0.0, 1.0));
+        let rough = clamp(surf.normal_roughness.w, 0.02, 1.0);
+        let sun_vis = clamp(dot(n, sd), 0.0, 1.0);
+        let sky_vis = clamp(0.5 + 0.5 * n.y, 0.0, 1.0);
+        out_queries[idx] = SunNrcQuery(
+            surf.pos_depth,
+            vec4<f32>(n, rough),
+            vec4<f32>(v, sun_vis),
+            vec4<f32>(sky_vis, 0.0, 0.0, 0.0),
+        );
+    }
+}
+"#;
+
+const WGSL_PIPE_SUN_NRC_BLEND: &str = r#"
+struct SunNrcPrepUniforms {
+    dims_counts: vec4<u32>,
+    sun_dir_blend: vec4<f32>,
+    cam_pos_pad: vec4<f32>,
+    strides_frame: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: SunNrcPrepUniforms;
+@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(2) var<storage, read> sun_nrc_out: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> bounce_gi: array<vec4<f32>>;
+
+fn sn_norm_or(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let l2 = dot(v, v);
+    return select(fallback, v * inverseSqrt(l2), (l2 > 1e-12) && (l2 < 1e30));
+}
+
+fn sn_finite_nonneg(c: vec3<f32>) -> bool {
+    return (c.x >= 0.0) && (c.x < 1e30)
+        && (c.y >= 0.0) && (c.y < 1e30)
+        && (c.z >= 0.0) && (c.z < 1e30);
+}
+
+fn sn_query_to_trace_px(qx: u32, qy: u32, qw: u32, qh: u32, tw: u32, th: u32) -> u32 {
+    if (qw == tw && qh == th) {
+        return qy * tw + qx;
+    }
+    let fx = ((f32(qx) + 0.5) / f32(qw)) * f32(tw) - 0.5;
+    let fy = ((f32(qy) + 0.5) / f32(qh)) * f32(th) - 0.5;
+    let px = u32(clamp(round(fx), 0.0, f32(tw - 1u)));
+    let py = u32(clamp(round(fy), 0.0, f32(th - 1u)));
+    return py * tw + px;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let tw = max(u.dims_counts.x, 1u);
+    let th = max(u.dims_counts.y, 1u);
+    let tx = gid.x;
+    let ty = gid.y;
+    if (tx >= tw || ty >= th) { return; }
+
+    let tidx = ty * tw + tx;
+    let surf = trace_surf[tidx];
+    let bgi = bounce_gi[tidx];
+    if (surf.pos_depth.w < 0.0 || surf.pos_depth.w >= 1e30 || bgi.w <= 0.0 || bgi.w >= 1e30) {
+        return;
+    }
+
+    let qw = max(u.strides_frame.y, 1u);
+    let qh = max(u.strides_frame.z, 1u);
+    if (u.dims_counts.w < qw * qh) { return; }
+
+    var p = vec3<f32>(0.0);
+    if (qw == tw && qh == th) {
+        let pred = sun_nrc_out[tidx];
+        if (!sn_finite_nonneg(pred.rgb)) { return; }
+        p = clamp(pred.rgb, vec3<f32>(0.0), vec3<f32>(32.0));
+    } else {
+        let c_depth = surf.pos_depth.w;
+        let c_n = sn_norm_or(surf.normal_roughness.xyz, vec3<f32>(0.0, 1.0, 0.0));
+        let qfx = clamp(((f32(tx) + 0.5) / f32(tw)) * f32(qw) - 0.5, 0.0, f32(qw - 1u));
+        let qfy = clamp(((f32(ty) + 0.5) / f32(th)) * f32(qh) - 0.5, 0.0, f32(qh - 1u));
+        let qx0 = u32(floor(qfx));
+        let qy0 = u32(floor(qfy));
+        let qx1 = min(qx0 + 1u, qw - 1u);
+        let qy1 = min(qy0 + 1u, qh - 1u);
+        let fx = qfx - f32(qx0);
+        let fy = qfy - f32(qy0);
+
+        let qxs = array<u32, 4>(qx0, qx1, qx0, qx1);
+        let qys = array<u32, 4>(qy0, qy0, qy1, qy1);
+        let bws = array<f32, 4>(
+            (1.0 - fx) * (1.0 - fy),
+            fx * (1.0 - fy),
+            (1.0 - fx) * fy,
+            fx * fy,
+        );
+
+        var sum_pred = vec3<f32>(0.0);
+        var sum_w = 0.0;
+        for (var ti: u32 = 0u; ti < 4u; ti = ti + 1u) {
+            let bw_tap = bws[ti];
+            if (bw_tap <= 1e-6) { continue; }
+            let qx = qxs[ti];
+            let qy = qys[ti];
+            let q_pred = sun_nrc_out[qy * qw + qx];
+            if (!sn_finite_nonneg(q_pred.rgb)) { continue; }
+            let q_pidx = sn_query_to_trace_px(qx, qy, qw, qh, tw, th);
+            let q_surf = trace_surf[q_pidx];
+            if (q_surf.pos_depth.w < 0.0 || q_surf.pos_depth.w >= 1e30) { continue; }
+            let d_rel = abs(q_surf.pos_depth.w - c_depth) / max(c_depth, 0.25);
+            let w_depth = exp(-d_rel * 8.0);
+            let q_n = sn_norm_or(q_surf.normal_roughness.xyz, vec3<f32>(0.0, 1.0, 0.0));
+            let nd = clamp(dot(c_n, q_n), 0.0, 1.0);
+            let w_norm = (nd * nd) * (nd * nd);
+            let w = bw_tap * w_depth * w_norm;
+            if (w > 1e-6) {
+                sum_pred = sum_pred + clamp(q_pred.rgb, vec3<f32>(0.0), vec3<f32>(32.0)) * w;
+                sum_w = sum_w + w;
+            }
+        }
+        if (sum_w <= 1e-5) { return; }
+        p = sum_pred / sum_w;
+    }
+
+    let bw = clamp(u.sun_dir_blend.w, 0.0, 0.5);
+    let base = select(vec3<f32>(0.0), max(bgi.rgb, vec3<f32>(0.0)), sn_finite_nonneg(bgi.rgb));
+    bounce_gi[tidx] = vec4<f32>(mix(base, p, bw), bgi.w);
+}
+"#;
+
+#[derive(Debug)]
+struct SunNrcPipeState {
+    runner: SunNrcGpuRunner,
+    prep_u_buf: wgpu::Buffer,
+    out_buf: wgpu::Buffer,
+    prep_bgl: wgpu::BindGroupLayout,
+    blend_bgl: wgpu::BindGroupLayout,
+    prep_pipe: wgpu::ComputePipeline,
+    blend_pipe: wgpu::ComputePipeline,
+    prep_bg_table: FixedBindingTable<2>,
+    prep_bg: Option<wgpu::BindGroup>,
+    blend_bg_table: FixedBindingTable<2>,
+    blend_bg: Option<wgpu::BindGroup>,
+}
+
+impl SunNrcPipeState {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        use ComputeBinding as CB;
+        let cache = SunNrcCache::new(512, 42);
+        let runner = SunNrcGpuRunner::new(device, queue, &cache);
+        let prep_u_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rh_sun_nrc_prep_u"),
+            size: std::mem::size_of::<SunNrcPrepUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let out_bytes =
+            (SUN_NRC_GPU_DEFAULT_MAX_QUERIES * std::mem::size_of::<[f32; 4]>()) as u64;
+        let out_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rh_sun_nrc_out"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        let prep_bgl = create_compute_bgl(
+            device,
+            "rh_sun_nrc_prep_bgl",
+            &[
+                CB::Uniform,
+                CB::StorageRo,
+                CB::StorageRo,
+                CB::StorageRw,
+                CB::StorageRw,
+            ],
+        );
+        let blend_bgl = create_compute_bgl(
+            device,
+            "rh_sun_nrc_blend_bgl",
+            &[CB::Uniform, CB::StorageRo, CB::StorageRo, CB::StorageRw],
+        );
+
+        let make_p = |label: &str, bgl: &wgpu::BindGroupLayout, src: String| {
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(src.into()),
+            });
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(bgl)],
+                immediate_size: 0,
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pl),
+                module: &module,
+                entry_point: Some("main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            })
+        };
+
+        let prep_pipe = make_p(
+            "rh_sun_nrc_prep",
+            &prep_bgl,
+            format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_SUN_NRC_PREP}"),
+        );
+        let blend_pipe = make_p(
+            "rh_sun_nrc_blend",
+            &blend_bgl,
+            format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_SUN_NRC_BLEND}"),
+        );
+
+        Self {
+            runner,
+            prep_u_buf,
+            out_buf,
+            prep_bgl,
+            blend_bgl,
+            prep_pipe,
+            blend_pipe,
+            prep_bg_table: FixedBindingTable::new(),
+            prep_bg: None,
+            blend_bg_table: FixedBindingTable::new(),
+            blend_bg: None,
+        }
+    }
+
+    fn vram_bytes(&self) -> u64 {
+        self.runner.vram_bytes() + self.prep_u_buf.size() + self.out_buf.size()
+    }
+}
+
+/// Exact 80-byte uniform layout matching `MicroSssUniforms` in [`WGSL_MICRO_SSS_PASS`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct MicroSssPipeUniforms {
+    params: MicroSssParams,
+    cam_pos_pad: [f32; 4],
+    dims_pad: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<MicroSssPipeUniforms>() == 80);
+
+/// Lazily initialized GPU state for the opt-in [`WGSL_MICRO_SSS_PASS`] post-lighting pass.
+#[derive(Debug)]
+struct MicroSssPipeState {
+    u_buf: wgpu::Buffer,
+    bgl: wgpu::BindGroupLayout,
+    pipeline: wgpu::ComputePipeline,
+    text_mask_buf: Option<wgpu::Buffer>,
+    output_hdr_buf: Option<wgpu::Buffer>,
+    buf_dims: (u32, u32),
+    buf_alloc_gen: u64,
+    bg_table: FixedBindingTable<3>,
+    bind_group: Option<wgpu::BindGroup>,
+    blit_direct_bg_table: FixedBindingTable<3>,
+    blit_direct_bg: Option<wgpu::BindGroup>,
+}
+
+impl MicroSssPipeState {
+    fn new(device: &wgpu::Device) -> Self {
+        use ComputeBinding as CB;
+        let u_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rh_micro_sss_u"),
+            size: std::mem::size_of::<MicroSssPipeUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bgl = create_compute_bgl(
+            device,
+            "rh_micro_sss_bgl",
+            &[
+                CB::Uniform,
+                CB::StorageRo,
+                CB::StorageRo,
+                CB::StorageRo,
+                CB::StorageRw,
+            ],
+        );
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("rh_micro_sss_pass"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_MICRO_SSS_PASS.into()),
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("rh_micro_sss_pl"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("rh_micro_sss_pipe"),
+            layout: Some(&pl),
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        Self {
+            u_buf,
+            bgl,
+            pipeline,
+            text_mask_buf: None,
+            output_hdr_buf: None,
+            buf_dims: (0, 0),
+            buf_alloc_gen: 0,
+            bg_table: FixedBindingTable::new(),
+            bind_group: None,
+            blit_direct_bg_table: FixedBindingTable::new(),
+            blit_direct_bg: None,
+        }
+    }
+
+    fn ensure_size(&mut self, device: &wgpu::Device, w: u32, h: u32) {
+        let dims = (w.max(1), h.max(1));
+        if self.buf_dims == dims && self.text_mask_buf.is_some() && self.output_hdr_buf.is_some() {
+            return;
+        }
+        let n_px = (dims.0 as u64).saturating_mul(dims.1 as u64).max(1);
+        let mask_bytes = n_px.saturating_mul(std::mem::size_of::<u32>() as u64);
+        let hdr_bytes = n_px.saturating_mul(std::mem::size_of::<[f32; 4]>() as u64);
+        self.text_mask_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rh_micro_sss_text_mask"),
+            size: mask_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }));
+        self.output_hdr_buf = Some(device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rh_micro_sss_out_hdr"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        }));
+        self.buf_dims = dims;
+        self.buf_alloc_gen = self.buf_alloc_gen.wrapping_add(1);
+    }
+
+    fn write_uniforms(
+        &self,
+        queue: &wgpu::Queue,
+        params: MicroSssParams,
+        cam_pos: Vec3,
+        w: u32,
+        h: u32,
+    ) {
+        let u = MicroSssPipeUniforms {
+            params,
+            cam_pos_pad: [cam_pos.x, cam_pos.y, cam_pos.z, 0.0],
+            dims_pad: [w, h, 0, 0],
+        };
+        queue.write_buffer(&self.u_buf, 0, bytemuck::bytes_of(&u));
+    }
+
+    fn upload_text_mask(&self, queue: &wgpu::Queue, mask: &[u32]) -> bool {
+        let Some(mask_buf) = self.text_mask_buf.as_ref() else {
+            return false;
+        };
+        let Some(expected_px) = (self.buf_dims.0 as usize).checked_mul(self.buf_dims.1 as usize)
+        else {
+            return false;
+        };
+        if expected_px == 0 || mask.len() != expected_px {
+            return false;
+        }
+        let bytes = bytemuck::cast_slice(mask);
+        if (bytes.len() as u64) > mask_buf.size() {
+            return false;
+        }
+        queue.write_buffer(mask_buf, 0, bytes);
+        true
+    }
+
+    fn vram_bytes(&self) -> u64 {
+        self.u_buf.size()
+            + self.text_mask_buf.as_ref().map_or(0, |b| b.size())
+            + self.output_hdr_buf.as_ref().map_or(0, |b| b.size())
+    }
+}
+
 /// Write a Rays House GPU timestamp mark when marks are switched on.
 macro_rules! rh_mark {
     ($self:ident, $enc:ident, $name:expr) => {
@@ -3178,6 +3711,15 @@ pub struct RayPipeline {
     gpu_marks: Option<super::gpu_marks::RayGpuMarks>,
     /// Which Haar-NRC inference shader runs (A/B checks).
     shader_choice: RayShaderChoice,
+    /// Opt-in live `Sun-NRC v2` time-of-day diffuse-bounce cache (default `false`).
+    sun_nrc_enabled: bool,
+    sun_nrc_samples_trained: u64,
+    sun_nrc_last_loss: Option<f32>,
+    sun_nrc_state: Option<Box<SunNrcPipeState>>,
+    /// Opt-in dual-lobe Burley micro-SSS, cavity AO, and clearcoat/sheen parameters
+    /// (default `strength == 0.0`: zero GPU cost and bit-exact disabled parity).
+    micro_sss_params: MicroSssParams,
+    micro_sss_state: Option<Box<MicroSssPipeState>>,
     pg_cells_initialized: bool,
     light_tree_ready: bool,
     rc_dummy_initialized: bool,
@@ -3249,6 +3791,12 @@ impl RayPipeline {
             has_sun_dynamic: false,
             gpu_marks: None,
             shader_choice: RayShaderChoice::default(),
+            sun_nrc_enabled: false,
+            sun_nrc_samples_trained: 0,
+            sun_nrc_last_loss: None,
+            sun_nrc_state: None,
+            micro_sss_params: MicroSssParams::default(),
+            micro_sss_state: None,
             pg_cells_initialized: false,
             light_tree_ready: false,
             rc_dummy_initialized: false,
@@ -3414,6 +3962,98 @@ impl RayPipeline {
         self.shader_choice
     }
 
+    /// Enable or disable the opt-in live `Sun-NRC v2` dynamic time-of-day diffuse-bounce cache
+    /// (default `false`). When disabled, zero `Sun-NRC` GPU buffers, shaders, or passes run and
+    /// rendered output is bit-for-bit identical to baseline. Active whenever `gi_active` is true
+    /// (`enable_rt_gi_bounce`, `enable_haar_nrc`, or `enable_restir_pg`).
+    ///
+    /// Disabling after a session intentionally retains the lazy `SunNrcPipeState` allocation (and
+    /// learned weights/hash memory) so toggling back on incurs zero reallocation or shader
+    /// recompile; retained bytes remain accounted for in `rt_vram_bytes` until this pipeline is
+    /// dropped.
+    pub fn set_sun_nrc_enabled(&mut self, enabled: bool) {
+        self.sun_nrc_enabled = enabled;
+    }
+
+    /// Configure the opt-in [`WGSL_MICRO_SSS_PASS`] post-lighting pass (default
+    /// [`MicroSssParams::disabled`] with `strength == 0.0`).
+    ///
+    /// When `params.strength <= 0.0` (or non-finite), dispatch is skipped completely with zero
+    /// GPU cost and bit-exact disabled parity.
+    pub fn set_micro_sss_params(&mut self, params: MicroSssParams) {
+        self.micro_sss_params = params;
+    }
+
+    /// Read the currently configured opt-in [`MicroSssParams`].
+    #[inline]
+    #[must_use]
+    pub const fn micro_sss_params(&self) -> MicroSssParams {
+        self.micro_sss_params
+    }
+
+    /// Upload an explicit per-pixel lock mask (`mask[i] != 0` locks pixel `i`) into the live
+    /// micro-SSS `@binding(3)` buffer so HUD, logo, and signage callers can lock pixels without
+    /// setting per-mesh `SURFACE_FLAG_LOCKED_TEXT_OR_UI` flags.
+    ///
+    /// Strictly bounds-checked and non-panicking: returns `false` and gracefully no-ops when
+    /// micro-SSS is disabled (`strength <= 0.0` or non-finite), GPU buffers have not been
+    /// initialized by a frame yet, or `mask.len()` does not match the live trace buffer
+    /// dimensions (`tw * th`).
+    pub fn set_micro_sss_text_mask(&mut self, queue: &wgpu::Queue, mask: &[u32]) -> bool {
+        if !(self.micro_sss_params.strength.is_finite() && self.micro_sss_params.strength > 0.0) {
+            return false;
+        }
+        let Some(st) = self.micro_sss_state.as_ref() else {
+            return false;
+        };
+        st.upload_text_mask(queue, mask)
+    }
+
+    /// Whether opt-in `Sun-NRC v2` is enabled on this pipeline.
+    #[inline]
+    #[must_use]
+    pub const fn sun_nrc_enabled(&self) -> bool {
+        self.sun_nrc_enabled
+    }
+
+    /// Cumulative sparse sample slots submitted to `Sun-NRC v2` GPU training.
+    #[inline]
+    #[must_use]
+    pub const fn sun_nrc_samples_trained(&self) -> u64 {
+        self.sun_nrc_samples_trained
+    }
+
+    /// Last `Sun-NRC v2` training loss captured via [`Self::inspect_sun_nrc_for_test`].
+    /// Always `None` unless explicitly inspected so steady-state frames stay readback-free.
+    #[inline]
+    #[must_use]
+    pub const fn sun_nrc_last_loss(&self) -> Option<f32> {
+        self.sun_nrc_last_loss
+    }
+
+    /// Number of sun-angle jumps past [`super::sun_nrc::SUN_NRC_SUN_JUMP_COS`] detected by
+    /// the resident `Sun-NRC v2` runner.
+    #[inline]
+    #[must_use]
+    pub fn sun_nrc_jumps_detected(&self) -> u32 {
+        self.sun_nrc_state
+            .as_ref()
+            .map_or(0, |s| s.runner.sun_jumps_detected)
+    }
+
+    /// Explicit blocking inspection helper for tests/tools only (never called during
+    /// [`Self::execute_pre_tonemap`]). Reads GPU `Sun-NRC v2` weights, hash snapshot, and
+    /// last loss, updating [`Self::sun_nrc_last_loss`].
+    pub fn inspect_sun_nrc_for_test(
+        &mut self,
+        queue: &wgpu::Queue,
+    ) -> Option<SunNrcGpuTestSnapshot> {
+        let st = self.sun_nrc_state.as_ref()?;
+        let snap = st.runner.sync_to_cpu_for_test(queue);
+        self.sun_nrc_last_loss = Some(snap.last_loss);
+        Some(snap)
+    }
+
     /// Whether the unified renderer must pack every full-resolution pixel: the full-pack switch
     /// is on, or Causal Matsynth's Gaussian depth resolve reads the whole surface buffer.
     #[must_use]
@@ -3571,8 +4211,46 @@ impl RayPipeline {
         let m = self.pool.metrics();
         let rc = self.rc_ext_bg_table.stats();
         let cs = self.cs_ext_bg_table.stats();
-        let ext_hits = rc.hits.saturating_add(cs.hits);
-        let ext_rebuilds = rc.rebuilds.saturating_add(cs.rebuilds);
+        let (sn_hits, sn_rebuilds, sn_live, sn_dirty, sn_epoch, sn_built) = self
+            .sun_nrc_state
+            .as_ref()
+            .map_or((0, 0, 0, 0, 0, 0), |s| {
+                let p = s.prep_bg_table.stats();
+                let b = s.blend_bg_table.stats();
+                (
+                    p.hits.saturating_add(b.hits),
+                    p.rebuilds.saturating_add(b.rebuilds),
+                    p.live_entries.saturating_add(b.live_entries),
+                    p.dirty_entries.saturating_add(b.dirty_entries),
+                    p.epoch.saturating_add(b.epoch),
+                    p.built_epoch.saturating_add(b.built_epoch),
+                )
+            });
+        let (sss_hits, sss_rebuilds, sss_live, sss_dirty, sss_epoch, sss_built) = self
+            .micro_sss_state
+            .as_ref()
+            .map_or((0, 0, 0, 0, 0, 0), |s| {
+                let p = s.bg_table.stats();
+                let b = s.blit_direct_bg_table.stats();
+                (
+                    p.hits.saturating_add(b.hits),
+                    p.rebuilds.saturating_add(b.rebuilds),
+                    p.live_entries.saturating_add(b.live_entries),
+                    p.dirty_entries.saturating_add(b.dirty_entries),
+                    p.epoch.saturating_add(b.epoch),
+                    p.built_epoch.saturating_add(b.built_epoch),
+                )
+            });
+        let ext_hits = rc
+            .hits
+            .saturating_add(cs.hits)
+            .saturating_add(sn_hits)
+            .saturating_add(sss_hits);
+        let ext_rebuilds = rc
+            .rebuilds
+            .saturating_add(cs.rebuilds)
+            .saturating_add(sn_rebuilds)
+            .saturating_add(sss_rebuilds);
         PersistentBindingStats {
             hits: m.bind_group_reuses.saturating_add(ext_hits),
             rebuilds: m.bind_groups_created.saturating_add(ext_rebuilds),
@@ -3580,14 +4258,34 @@ impl RayPipeline {
             bind_group_rebuilds: m.bind_groups_created.saturating_add(ext_rebuilds),
             unchanged_checks: m.bind_group_reuses.saturating_add(ext_hits),
             stale_rejections: 0,
-            live_entries: rc.live_entries.saturating_add(cs.live_entries),
-            dirty_entries: rc.dirty_entries.saturating_add(cs.dirty_entries),
-            epoch: rc.epoch.saturating_add(cs.epoch),
-            built_epoch: rc.built_epoch.saturating_add(cs.built_epoch),
+            live_entries: rc
+                .live_entries
+                .saturating_add(cs.live_entries)
+                .saturating_add(sn_live)
+                .saturating_add(sss_live),
+            dirty_entries: rc
+                .dirty_entries
+                .saturating_add(cs.dirty_entries)
+                .saturating_add(sn_dirty)
+                .saturating_add(sss_dirty),
+            epoch: rc
+                .epoch
+                .saturating_add(cs.epoch)
+                .saturating_add(sn_epoch)
+                .saturating_add(sss_epoch),
+            built_epoch: rc
+                .built_epoch
+                .saturating_add(cs.built_epoch)
+                .saturating_add(sn_built)
+                .saturating_add(sss_built),
         }
     }
 
     /// Clear temporal histories (camera cut / scene reset).
+    ///
+    /// Deliberately does not clear `sun_nrc_state`: `Sun-NRC v2` caches world-space indirect
+    /// transport independently of camera cuts and handles sudden sun jumps via
+    /// [`super::sun_nrc::SUN_NRC_SUN_JUMP_COS`] decay.
     pub fn reset_temporal_history(&mut self) {
         self.ray_frame_index = 0;
         self.prev_cam = None;
@@ -4751,6 +5449,10 @@ impl RayPipeline {
         let mut rt_shadow_pass_ms = 0.0_f64;
         let mut rt_gi_pass_ms = 0.0_f64;
         let mut denoiser_ms = 0.0_f64;
+        let mut sun_nrc_ms = 0.0_f64;
+        let mut micro_sss_ms = 0.0_f64;
+        let micro_sss_active =
+            self.micro_sss_params.strength.is_finite() && self.micro_sss_params.strength > 0.0;
 
         // 7. Submit Prep + M1/M2 Direct RT Pass
         let t_shadow = Instant::now();
@@ -4981,6 +5683,152 @@ impl RayPipeline {
                 rh_mark!(self, enc, "nrc_infer");
             }
 
+            if self.sun_nrc_enabled {
+                let t_sn = Instant::now();
+                let st = self
+                    .sun_nrc_state
+                    .get_or_insert_with(|| Box::new(SunNrcPipeState::new(device, queue)));
+                let sun_dir = input
+                    .lights
+                    .iter()
+                    .find(|l| l.light_type == HardwareLightType::Directional)
+                    .map(|l| -Vec3::from_array(l.direction))
+                    .or_else(|| self.static_sun.sun_dir())
+                    .unwrap_or(Vec3::new(0.4, 0.8, 0.4))
+                    .normalize_or(Vec3::Y);
+                let sample_count = trace_pixels
+                    .min(SUN_NRC_PIPE_MAX_SAMPLES_PER_FRAME as usize)
+                    .min(st.runner.max_samples) as u32;
+                let (query_w, query_h) = sun_nrc_query_grid(tw, th, st.runner.max_queries);
+                let sample_stride = ((trace_pixels as u32) / sample_count.max(1)).max(1);
+                let warmup = (st.runner.adam_step as f32 / 12.0).clamp(0.0, 1.0);
+                let blend_weight = 0.25 * warmup;
+                // Skip query prep, inference, and blend passes on warmup frame 0 (blend_weight == 0).
+                let effective_query_count = if blend_weight > 0.0 {
+                    query_w.saturating_mul(query_h)
+                } else {
+                    0
+                };
+                let prep_u = SunNrcPrepUniforms {
+                    dims_counts: [tw, th, sample_count, effective_query_count],
+                    sun_dir_blend: [sun_dir.x, sun_dir.y, sun_dir.z, blend_weight],
+                    cam_pos_pad: [
+                        active_cam.position.x,
+                        active_cam.position.y,
+                        active_cam.position.z,
+                        0.0,
+                    ],
+                    strides_frame: [sample_stride, query_w, query_h, self.ray_frame_index],
+                };
+                queue.write_buffer(&st.prep_u_buf, 0, bytemuck::bytes_of(&prep_u));
+
+                let surf_buf = self.pool.buffer("rh_trace_surf");
+                let bgi_buf = self.pool.buffer("rh_bounce_gi");
+                let surf_gen = self.pool.generation_hash(&["rh_trace_surf"], &[], &[]);
+                let bgi_gen = self.pool.generation_hash(&["rh_bounce_gi"], &[], &[]);
+                let bg_keys = [
+                    BindingResourceKey::new(1, surf_gen, surf_buf.size()),
+                    BindingResourceKey::new(2, bgi_gen, bgi_buf.size()),
+                ];
+                if st.prep_bg_table.sync_if_dirty(&bg_keys) || st.prep_bg.is_none() {
+                    st.prep_bg = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("bg_rh_sun_nrc_prep"),
+                        layout: &st.prep_bgl,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: st.prep_u_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: surf_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: bgi_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: st.runner.samples_buffer().as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 4,
+                                resource: st.runner.queries_buffer().as_entire_binding(),
+                            },
+                        ],
+                    }));
+                }
+                if blend_weight > 0.0
+                    && (st.blend_bg_table.sync_if_dirty(&bg_keys) || st.blend_bg.is_none())
+                {
+                    st.blend_bg = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("bg_rh_sun_nrc_blend"),
+                        layout: &st.blend_bgl,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: st.prep_u_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: surf_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: st.out_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: bgi_buf.as_entire_binding(),
+                            },
+                        ],
+                    }));
+                }
+
+                {
+                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("rh_sun_nrc_prep_pass"),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(&st.prep_pipe);
+                    pass.set_bind_group(0, st.prep_bg.as_ref().unwrap(), &[]);
+                    pass.dispatch_workgroups(
+                        sample_count.max(effective_query_count).div_ceil(64),
+                        1,
+                        1,
+                    );
+                }
+                let _ = st.runner.encode_train_step_gpu(
+                    &mut enc,
+                    queue,
+                    sample_count,
+                    sun_dir,
+                    0.0025,
+                    0.35,
+                );
+                if blend_weight > 0.0 {
+                    st.runner.encode_infer_gpu(
+                        &mut enc,
+                        queue,
+                        effective_query_count,
+                        sun_dir,
+                        &st.out_buf,
+                    );
+                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("rh_sun_nrc_blend_pass"),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(&st.blend_pipe);
+                    pass.set_bind_group(0, st.blend_bg.as_ref().unwrap(), &[]);
+                    pass.dispatch_workgroups(tw.div_ceil(8), th.div_ceil(8), 1);
+                }
+                rh_mark!(self, enc, "sun_nrc");
+                self.sun_nrc_samples_trained = self
+                    .sun_nrc_samples_trained
+                    .saturating_add(u64::from(sample_count));
+                sun_nrc_ms = t_sn.elapsed().as_secs_f64() * 1000.0;
+            }
+
             if let (Some(rc), Some(rc_bg)) = (&self.radiance_cascade, &self.rc_ext_bg) {
                 let mut lz_cfg = LumenZeroConfig::default();
                 lz_cfg.width = tw;
@@ -5110,6 +5958,64 @@ impl RayPipeline {
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
             }
             rh_mark!(self, enc, "resolve_trace_hdr");
+            if micro_sss_active {
+                let t_sss = Instant::now();
+                let st = self
+                    .micro_sss_state
+                    .get_or_insert_with(|| Box::new(MicroSssPipeState::new(device)));
+                st.ensure_size(device, tw, th);
+                st.write_uniforms(queue, self.micro_sss_params, active_cam.position, tw, th);
+                let hdr_buf = self.pool.buffer("rh_trace_hdr");
+                let surf_buf = self.pool.buffer("rh_trace_surf");
+                let hdr_gen = self.pool.generation_hash(&["rh_trace_hdr"], &[], &[]);
+                let surf_gen = self.pool.generation_hash(&["rh_trace_surf"], &[], &[]);
+                let out_buf = st.output_hdr_buf.as_ref().expect("micro_sss_out_hdr");
+                let mask_buf = st.text_mask_buf.as_ref().expect("micro_sss_text_mask");
+                let bg_keys = [
+                    BindingResourceKey::new(1, hdr_gen, hdr_buf.size()),
+                    BindingResourceKey::new(2, surf_gen, surf_buf.size()),
+                    BindingResourceKey::new(4, st.buf_alloc_gen, out_buf.size()),
+                ];
+                if st.bg_table.sync_if_dirty(&bg_keys) || st.bind_group.is_none() {
+                    st.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("bg_rh_micro_sss"),
+                        layout: &st.bgl,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: st.u_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: hdr_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: surf_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: mask_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 4,
+                                resource: out_buf.as_entire_binding(),
+                            },
+                        ],
+                    }));
+                }
+                {
+                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("rh_micro_sss_pass"),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(&st.pipeline);
+                    pass.set_bind_group(0, st.bind_group.as_ref().expect("bg_rh_micro_sss"), &[]);
+                    pass.dispatch_workgroups(wg_x, wg_y, 1);
+                }
+                rh_mark!(self, enc, "micro_sss");
+                micro_sss_ms = t_sss.elapsed().as_secs_f64() * 1000.0;
+            }
             if self.causal_matsynth.is_active() {
                 self.causal_matsynth
                     .encode_radiative_feedback_pass(&mut enc, &self.pool, tw, th);
@@ -5150,11 +6056,23 @@ impl RayPipeline {
         // Upscale via ForeplaySR if trace_resolution_scale < 1.0, then blit straight to u_final_hdr
         let sr_tag = if use_sr {
             let sr = self.sr_upscaler.as_mut().expect("sr_upscaler");
-            let trace_hdr_buf = self.pool.buffer("rh_trace_hdr");
             let trace_mv_buf = self.pool.buffer("rh_trace_mv");
-            let sr_in_tag = self
-                .pool
-                .generation_hash(&["rh_trace_hdr", "rh_trace_mv"], &[], &[]);
+            let (trace_hdr_buf, sr_in_tag) = if micro_sss_active {
+                let st = self.micro_sss_state.as_ref().expect("micro_sss_state");
+                let out_buf = st.output_hdr_buf.as_ref().expect("micro_sss_out_hdr");
+                let tag = self.pool.generation_hash(
+                    &["rh_trace_mv"],
+                    &[],
+                    &[1, out_buf.size(), st.buf_alloc_gen],
+                );
+                (out_buf, tag)
+            } else {
+                let buf = self.pool.buffer("rh_trace_hdr");
+                let tag = self
+                    .pool
+                    .generation_hash(&["rh_trace_hdr", "rh_trace_mv"], &[], &[]);
+                (buf, tag)
+            };
             let sr_res =
                 sr.upscale_resident_buffers(device, queue, trace_hdr_buf, trace_mv_buf, sr_in_tag)?;
             let sr_final_buf = sr_res.final_hdr_buf;
@@ -5196,6 +6114,42 @@ impl RayPipeline {
                     })
                 });
             Some("bg_rh_blit_sr")
+        } else if micro_sss_active {
+            let bgl = &self.shaders.as_ref().unwrap().layouts.blit_final_bgl;
+            let u_buf = self.pool.buffer("rh_u");
+            let u_gen = self.pool.generation_hash(&["rh_u"], &[], &[]);
+            let st = self.micro_sss_state.as_mut().expect("micro_sss_state");
+            let sss_out_buf = st.output_hdr_buf.as_ref().expect("micro_sss_out_hdr");
+            let blit_keys = [
+                BindingResourceKey::new(0, u_gen, u_buf.size()),
+                BindingResourceKey::new(1, st.buf_alloc_gen, sss_out_buf.size()),
+                BindingResourceKey::new(2, final_hdr_tex_tag, full_hdr_stor_buf.size()),
+            ];
+            if st.blit_direct_bg_table.sync_if_dirty(&blit_keys) || st.blit_direct_bg.is_none() {
+                st.blit_direct_bg = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("bg_rh_blit_direct_sss"),
+                    layout: bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: u_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: sss_out_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: full_hdr_stor_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::TextureView(final_hdr_tex_view),
+                        },
+                    ],
+                }));
+            }
+            None
         } else {
             let blit_gen = self.pool.generation_hash(
                 &["rh_u", "rh_trace_hdr"],
@@ -5245,7 +6199,16 @@ impl RayPipeline {
                     timestamp_writes: None,
                 });
                 pass.set_pipeline(&shaders.blit_final);
-                pass.set_bind_group(0, self.pool.bind_group(blit_key), &[]);
+                if sr_tag.is_none() && micro_sss_active {
+                    let sss_bg = self
+                        .micro_sss_state
+                        .as_ref()
+                        .and_then(|s| s.blit_direct_bg.as_ref())
+                        .expect("bg_rh_blit_direct_sss");
+                    pass.set_bind_group(0, sss_bg, &[]);
+                } else {
+                    pass.set_bind_group(0, self.pool.bind_group(blit_key), &[]);
+                }
                 pass.dispatch_workgroups(full_wg_x, full_wg_y, 1);
             }
             rh_mark!(self, enc, "blit_final");
@@ -5331,7 +6294,15 @@ impl RayPipeline {
             + live_rc_cs_bytes
             + splat_vram_bytes
             + self.causal_matsynth.vram_bytes(&self.pool)
-            + self.static_sun.vram_bytes();
+            + self.static_sun.vram_bytes()
+            + self
+                .sun_nrc_state
+                .as_ref()
+                .map_or(0, |s| s.vram_bytes())
+            + self
+                .micro_sss_state
+                .as_ref()
+                .map_or(0, |s| s.vram_bytes());
 
         let binding_stats_after = self.binding_stats();
         Ok(RayPipelineStepOutput {
@@ -5349,6 +6320,20 @@ impl RayPipeline {
             bind_group_cache_hits: binding_stats_after
                 .hits
                 .saturating_sub(binding_stats_before.hits),
+            sun_nrc_ms,
+            sun_nrc_enabled: self.sun_nrc_enabled && gi_active,
+            sun_nrc_samples_trained: if self.sun_nrc_enabled && gi_active {
+                self.sun_nrc_samples_trained
+            } else {
+                0
+            },
+            sun_nrc_last_loss: if self.sun_nrc_enabled && gi_active {
+                self.sun_nrc_last_loss
+            } else {
+                None
+            },
+            micro_sss_active,
+            micro_sss_ms,
         })
     }
 
@@ -8476,6 +9461,1345 @@ mod tests {
         assert!(
             refl_px[0] > base_refl[0] + 0.05 && refl_px[0] > refl_px[2] * 1.4,
             "Glossy floor bounce must reflect glowing red RelightableCausalSplat48: refl={refl_px:?} vs base={base_refl:?}"
+        );
+    }
+
+    #[test]
+    fn sun_nrc_live_pipeline_dawn_noon_dusk_and_disabled_parity_metal() {
+        use crate::unified_pipeline::{UnifiedPipelineConfig, UnifiedRayConfig};
+        use wgpu::util::DeviceExt;
+
+        let dev = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (dev.device(), dev.queue()) else {
+            eprintln!("Sun-NRC live pipeline test skipped: {}", dev.adapter_summary());
+            return;
+        };
+        if !dev.is_hardware_accelerated() {
+            return;
+        }
+
+        let w = 64u32;
+        let h = 64u32;
+        let n_px = (w * h) as usize;
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 1.5, 4.6), 55.0, 1.0);
+        cam.look_at(Vec3::new(0.0, 0.4, -0.5), Vec3::Y);
+
+        let floor = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(0.0, -0.5, 0.0))
+                * Mat4::from_scale(Vec3::new(6.0, 0.2, 6.0)),
+            [0.85, 0.85, 0.85, 1.0],
+            0.75,
+            0.0,
+        );
+        let red_wall = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(-2.4, 1.1, 0.0))
+                * Mat4::from_scale(Vec3::new(0.25, 3.0, 6.0)),
+            [0.92, 0.14, 0.08, 1.0],
+            0.85,
+            0.0,
+        );
+        let blue_wall = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(2.4, 1.1, 0.0))
+                * Mat4::from_scale(Vec3::new(0.25, 3.0, 6.0)),
+            [0.10, 0.28, 0.92, 1.0],
+            0.85,
+            0.0,
+        );
+        let back_wall = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(0.0, 1.1, -2.6))
+                * Mat4::from_scale(Vec3::new(5.2, 3.0, 0.25)),
+            [0.82, 0.82, 0.82, 1.0],
+            0.85,
+            0.0,
+        );
+        let items = vec![floor, red_wall, blue_wall, back_wall];
+        let surfaces = build_raycast_surfaces_for_items(&cam, w, h, &items);
+
+        let full_surface_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sun_nrc_pipe_surf"),
+            contents: bytemuck::cast_slice(&surfaces),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let full_decal_surf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sun_nrc_pipe_decal"),
+            contents: &vec![0u8; n_px * 64],
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let hdr_bytes = (n_px * 16) as u64;
+        let full_hdr_stor_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sun_nrc_pipe_hdr"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let final_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sun_nrc_pipe_final_tex"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let final_view = final_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sun_nrc_pipe_hdr_rb"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let make_input = |sun_dir: Vec3, frame_index: u32| {
+            let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+            input.draw_items = items.clone();
+            input.lights = vec![ClusteredLight3D::directional(
+                (-sun_dir).normalize().to_array(),
+                [1.0, 0.96, 0.90],
+                6.0,
+                false,
+            )];
+            let mut cfg = UnifiedPipelineConfig::default();
+            cfg.frame_index = frame_index;
+            cfg.enable_occlusion_culling = false;
+            cfg.enable_decals = false;
+            cfg.enable_ssgi = false;
+            cfg.enable_ssr = false;
+            cfg.enable_sss = false;
+            cfg.enable_volumetric_fog = false;
+            cfg.enable_taa = false;
+            cfg.scene.gi.ambient_energy = 0.04;
+            cfg.rays = UnifiedRayConfig {
+                enable_rt_shadows: true,
+                enable_restir_di: true,
+                enable_rt_gi_bounce: true,
+                enable_foreplay_denoiser: false,
+                backend: RayBackendKind::ComputeCwbvh8,
+                ..Default::default()
+            };
+            input.config = cfg;
+            input
+        };
+
+        let read_hdr = |queue: &wgpu::Queue| -> Vec<f32> {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("sun_nrc_pipe_rb_enc"),
+            });
+            enc.copy_buffer_to_buffer(&full_hdr_stor_buf, 0, &rb, 0, hdr_bytes);
+            queue.submit(Some(enc.finish()));
+            let slice = rb.slice(0..hdr_bytes);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().unwrap().unwrap();
+            let range = slice.get_mapped_range().unwrap();
+            let hdr: Vec<f32> = bytemuck::cast_slice(&range).to_vec();
+            drop(range);
+            rb.unmap();
+            hdr
+        };
+
+        let run_step = |pipe: &mut RayPipeline, sun_dir: Vec3, frame_index: u32| {
+            let inp = make_input(sun_dir, frame_index);
+            pipe.execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &inp,
+                &inp.camera,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0x1111_2222,
+                0x3333_4444,
+            )
+            .expect("execute_pre_tonemap")
+        };
+
+        let dawn = Vec3::new(0.92, 0.24, -0.30).normalize();
+        let noon = Vec3::new(0.05, 0.98, 0.19).normalize();
+        let dusk = Vec3::new(-0.90, 0.18, 0.40).normalize();
+
+        // 1. Disabled parity: default sun_nrc_enabled == false, zero state, bit-for-bit identical.
+        //    Run pipe_off_a in lockstep with pipe_on (12 Dawn + 10 Noon + 10 Dusk) so both have
+        //    the exact same ray_frame_index (identical 1-SPP bounce RNG seeds) at each phase.
+        let mut pipe_off_a = RayPipeline::new();
+        assert!(!pipe_off_a.sun_nrc_enabled());
+        let phase_specs = [(dawn, 12u32), (noon, 10u32), (dusk, 10u32)];
+        let mut base_hdrs = Vec::new();
+        let mut lock_frame = 0u32;
+        for (phase_idx, (sun, count)) in phase_specs.into_iter().enumerate() {
+            let mut out_a = RayPipelineStepOutput::default();
+            for _ in 0..count {
+                out_a = run_step(&mut pipe_off_a, sun, lock_frame);
+                lock_frame += 1;
+            }
+            let hdr_a = read_hdr(queue);
+            assert!(!out_a.sun_nrc_enabled);
+            assert_eq!(out_a.sun_nrc_ms, 0.0);
+            assert_eq!(out_a.sun_nrc_samples_trained, 0);
+            assert_eq!(out_a.sun_nrc_last_loss, None);
+            assert!(pipe_off_a.sun_nrc_state.is_none());
+            assert_eq!(pipe_off_a.sun_nrc_jumps_detected(), 0);
+            // Verify bit-for-bit disabled parity on a fresh matching pair.
+            let mut pa = RayPipeline::new();
+            let mut pb = RayPipeline::new();
+            let _ = run_step(&mut pa, sun, phase_idx as u32);
+            let ha = read_hdr(queue);
+            let _ = run_step(&mut pb, sun, phase_idx as u32);
+            let hb = read_hdr(queue);
+            assert_eq!(
+                bytemuck::cast_slice::<f32, u32>(&ha),
+                bytemuck::cast_slice::<f32, u32>(&hb),
+                "disabled Sun-NRC must be bit-for-bit identical at phase {phase_idx}"
+            );
+            base_hdrs.push(hdr_a);
+        }
+
+        // 2. Enabled live Dawn -> Noon -> Dusk with zero steady-state readbacks/allocs.
+        let mut pipe_on = RayPipeline::new();
+        pipe_on.set_sun_nrc_enabled(true);
+        assert!(pipe_on.sun_nrc_enabled());
+
+        let mut dawn_losses = Vec::with_capacity(12);
+        let mut frame = 0u32;
+        let mut m_before = None;
+        let mut bg_rebuilds_steady = 0u64;
+        for step in 0..12u32 {
+            if step == 2 {
+                m_before = Some(pipe_on.metrics());
+            }
+            let out = run_step(&mut pipe_on, dawn, frame);
+            frame += 1;
+            if step >= 2 {
+                bg_rebuilds_steady += out.bind_group_rebuilds;
+            }
+            assert!(out.sun_nrc_enabled);
+            assert!(out.sun_nrc_ms > 0.0 && out.sun_nrc_ms.is_finite());
+            assert!(out.sun_nrc_samples_trained > 0);
+            let snap = pipe_on
+                .inspect_sun_nrc_for_test(queue)
+                .expect("Sun-NRC snapshot");
+            assert!(snap.last_active > 0);
+            assert!(snap.last_loss.is_finite());
+            dawn_losses.push(snap.last_loss);
+        }
+        let alloc_delta = pipe_on.metrics().delta_since(m_before.unwrap());
+        assert_eq!(
+            (
+                alloc_delta.textures_created,
+                alloc_delta.buffers_created,
+                alloc_delta.bind_groups_created,
+                alloc_delta.buffer_bytes_allocated,
+            ),
+            (0, 0, 0, 0),
+            "Sun-NRC steady-state frames must allocate 0 GPU resources: {alloc_delta:?}"
+        );
+        assert_eq!(
+            bg_rebuilds_steady, 0,
+            "Sun-NRC steady-state frames must trigger 0 bind-group rebuilds"
+        );
+
+        let eval_phase = |hdr: &[f32], base: &[f32]| -> (u32, f64) {
+            let mut non_finite = 0u32;
+            let mut sq = 0.0_f64;
+            for (&g, &b) in hdr.iter().zip(base.iter()) {
+                if !g.is_finite() {
+                    non_finite += 1;
+                }
+                let d = (g - b) as f64;
+                sq += d * d;
+            }
+            let rmse = (sq / hdr.len().max(1) as f64).sqrt();
+            (non_finite, rmse)
+        };
+
+        let hdr_dawn = read_hdr(queue);
+        let (nf_dawn, rmse_dawn) = eval_phase(&hdr_dawn, &base_hdrs[0]);
+        assert_eq!(nf_dawn, 0, "Dawn HDR produced non-finite values");
+        assert!(
+            rmse_dawn > 0.0 && rmse_dawn < 0.25,
+            "Dawn RMSE vs baseline GI must be active and bounded: {rmse_dawn}"
+        );
+
+        // Noon (triggers sun jump #1 past SUN_NRC_SUN_JUMP_COS)
+        let mut last_out = RayPipelineStepOutput::default();
+        for _ in 0..10 {
+            last_out = run_step(&mut pipe_on, noon, frame);
+            frame += 1;
+        }
+        let noon_jumps = pipe_on.sun_nrc_jumps_detected();
+        assert!(
+            noon_jumps >= 1,
+            "Dawn->Noon must trigger Sun-NRC sun jump detection: jumps={noon_jumps}"
+        );
+        let hdr_noon = read_hdr(queue);
+        let (nf_noon, rmse_noon) = eval_phase(&hdr_noon, &base_hdrs[1]);
+        assert_eq!(nf_noon, 0, "Noon HDR produced non-finite values");
+        assert!(
+            rmse_noon > 0.0 && rmse_noon < 0.25,
+            "Noon RMSE vs baseline GI must be active and bounded: {rmse_noon}"
+        );
+
+        // Dusk (triggers sun jump #2 past SUN_NRC_SUN_JUMP_COS)
+        for _ in 0..10 {
+            last_out = run_step(&mut pipe_on, dusk, frame);
+            frame += 1;
+        }
+        let dusk_jumps = pipe_on.sun_nrc_jumps_detected();
+        assert!(
+            dusk_jumps >= 2,
+            "Noon->Dusk must trigger Sun-NRC sun jump detection: jumps={dusk_jumps}"
+        );
+        let hdr_dusk = read_hdr(queue);
+        let (nf_dusk, rmse_dusk) = eval_phase(&hdr_dusk, &base_hdrs[2]);
+        assert_eq!(nf_dusk, 0, "Dusk HDR produced non-finite values");
+        assert!(
+            rmse_dusk > 0.0 && rmse_dusk < 0.25,
+            "Dusk RMSE vs baseline GI must be active and bounded: {rmse_dusk}"
+        );
+        let snap_dusk = pipe_on
+            .inspect_sun_nrc_for_test(queue)
+            .expect("dusk snapshot");
+        assert!(last_out.sun_nrc_samples_trained >= 32 * 256);
+        assert_eq!(pipe_on.sun_nrc_last_loss(), Some(snap_dusk.last_loss));
+
+        // 3. End-to-end RayPipeline optimizer convergence on deterministic 1-SPP targets
+        //    (reset_temporal_history keeps ray_frame_index=0 so bounce RNG and sample stride
+        //    stay fixed, isolating Sun-NRC optimization from 1-SPP Monte Carlo variance).
+        let mut pipe_conv = RayPipeline::new();
+        pipe_conv.set_sun_nrc_enabled(true);
+        let mut conv_losses = Vec::with_capacity(10);
+        for _ in 0..10u32 {
+            pipe_conv.reset_temporal_history();
+            let _ = run_step(&mut pipe_conv, dawn, 0);
+            let snap = pipe_conv
+                .inspect_sun_nrc_for_test(queue)
+                .expect("conv snapshot");
+            assert!(snap.last_active > 0 && snap.last_loss.is_finite());
+            conv_losses.push(snap.last_loss);
+        }
+        eprintln!("[SUN-NRC PIPELINE conv_losses] {conv_losses:?}");
+        assert!(
+            conv_losses.last().copied().unwrap() < conv_losses[0] * 0.85,
+            "Sun-NRC deterministic RayPipeline loss must drop >15% over 10 steps: {conv_losses:?}"
+        );
+        for pair in conv_losses.windows(2) {
+            assert!(
+                pair[1] <= pair[0],
+                "Sun-NRC deterministic loss must decrease strictly monotonically over 10 steps: {conv_losses:?}"
+            );
+        }
+
+        println!(
+            "[SUN-NRC PIPELINE METAL] adapter={} | samples={} | jumps={} | conv_loss {:.5}->{:.5} (after_hash {:.5}->{:.5}) | live_dawn_loss={:.5}->{:.5} | rmse dawn={:.4} noon={:.4} dusk={:.4} | sun_nrc_ms={:.3} | non_finite=0 | disabled_parity=exact",
+            dev.adapter_summary(),
+            last_out.sun_nrc_samples_trained,
+            dusk_jumps,
+            conv_losses[0],
+            conv_losses[9],
+            conv_losses[1],
+            conv_losses[9],
+            dawn_losses[0],
+            dawn_losses[11],
+            rmse_dawn,
+            rmse_noon,
+            rmse_dusk,
+            last_out.sun_nrc_ms,
+        );
+    }
+
+    #[test]
+    fn sun_nrc_live_pipeline_upsampled_128x72_metal() {
+        use crate::unified_pipeline::{UnifiedPipelineConfig, UnifiedRayConfig};
+        use wgpu::util::DeviceExt;
+
+        // Verify aspect-preserving query grid stays strictly bounded within max_queries (4096).
+        for (tw, th) in [
+            (64u32, 64u32),
+            (128, 72),
+            (320, 180),
+            (1280, 720),
+            (1920, 1080),
+            (3840, 2160),
+            (10_000, 1),
+            (1, 10_000),
+        ] {
+            let (qw, qh) = sun_nrc_query_grid(tw, th, SUN_NRC_GPU_DEFAULT_MAX_QUERIES);
+            assert!(qw >= 1 && qh >= 1 && qw <= tw && qh <= th);
+            assert!((qw as usize) * (qh as usize) <= SUN_NRC_GPU_DEFAULT_MAX_QUERIES);
+            if (tw as usize) * (th as usize) <= SUN_NRC_GPU_DEFAULT_MAX_QUERIES {
+                assert_eq!((qw, qh), (tw, th));
+            }
+        }
+
+        let dev = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (dev.device(), dev.queue()) else {
+            eprintln!("Sun-NRC 128x72 test skipped: {}", dev.adapter_summary());
+            return;
+        };
+        if !dev.is_hardware_accelerated() {
+            return;
+        }
+
+        let w = 128u32;
+        let h = 72u32;
+        let n_px = (w * h) as usize;
+        assert!(n_px > SUN_NRC_GPU_DEFAULT_MAX_QUERIES);
+        let (qw, qh) = sun_nrc_query_grid(w, h, SUN_NRC_GPU_DEFAULT_MAX_QUERIES);
+        assert_eq!((qw, qh), (85, 48));
+
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 1.5, 4.6), 55.0, w as f32 / h as f32);
+        cam.look_at(Vec3::new(0.0, 0.4, -0.5), Vec3::Y);
+
+        let floor = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(0.0, -0.5, 0.0))
+                * Mat4::from_scale(Vec3::new(6.0, 0.2, 6.0)),
+            [0.85, 0.85, 0.85, 1.0],
+            0.75,
+            0.0,
+        );
+        let red_wall = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(-2.4, 1.1, 0.0))
+                * Mat4::from_scale(Vec3::new(0.25, 3.0, 6.0)),
+            [0.92, 0.14, 0.08, 1.0],
+            0.85,
+            0.0,
+        );
+        let blue_wall = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(2.4, 1.1, 0.0))
+                * Mat4::from_scale(Vec3::new(0.25, 3.0, 6.0)),
+            [0.10, 0.28, 0.92, 1.0],
+            0.85,
+            0.0,
+        );
+        let back_wall = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(0.0, 1.1, -2.6))
+                * Mat4::from_scale(Vec3::new(5.2, 3.0, 0.25)),
+            [0.82, 0.82, 0.82, 1.0],
+            0.85,
+            0.0,
+        );
+        let items = vec![floor, red_wall, blue_wall, back_wall];
+        let surfaces = build_raycast_surfaces_for_items(&cam, w, h, &items);
+
+        let full_surface_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sun_nrc_128x72_surf"),
+            contents: bytemuck::cast_slice(&surfaces),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let full_decal_surf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sun_nrc_128x72_decal"),
+            contents: &vec![0u8; n_px * 64],
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let hdr_bytes = (n_px * 16) as u64;
+        let full_hdr_stor_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sun_nrc_128x72_hdr"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let final_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sun_nrc_128x72_final_tex"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let final_view = final_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sun_nrc_128x72_hdr_rb"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let dawn = Vec3::new(0.92, 0.24, -0.30).normalize();
+        let make_input = |frame_index: u32, gi_bounce: bool| {
+            let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+            input.draw_items = items.clone();
+            input.lights = vec![ClusteredLight3D::directional(
+                (-dawn).normalize().to_array(),
+                [1.0, 0.96, 0.90],
+                6.0,
+                false,
+            )];
+            let mut cfg = UnifiedPipelineConfig::default();
+            cfg.frame_index = frame_index;
+            cfg.enable_occlusion_culling = false;
+            cfg.enable_decals = false;
+            cfg.enable_ssgi = false;
+            cfg.enable_ssr = false;
+            cfg.enable_sss = false;
+            cfg.enable_volumetric_fog = false;
+            cfg.enable_taa = false;
+            cfg.scene.gi.ambient_energy = 0.04;
+            cfg.rays = UnifiedRayConfig {
+                enable_rt_shadows: true,
+                enable_restir_di: true,
+                enable_rt_gi_bounce: gi_bounce,
+                enable_foreplay_denoiser: false,
+                backend: RayBackendKind::ComputeCwbvh8,
+                ..Default::default()
+            };
+            input.config = cfg;
+            input
+        };
+
+        let read_hdr = |queue: &wgpu::Queue| -> Vec<f32> {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("sun_nrc_128x72_rb_enc"),
+            });
+            enc.copy_buffer_to_buffer(&full_hdr_stor_buf, 0, &rb, 0, hdr_bytes);
+            queue.submit(Some(enc.finish()));
+            let slice = rb.slice(0..hdr_bytes);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().unwrap().unwrap();
+            let range = slice.get_mapped_range().unwrap();
+            let hdr: Vec<f32> = bytemuck::cast_slice(&range).to_vec();
+            drop(range);
+            rb.unmap();
+            hdr
+        };
+
+        let run_step = |pipe: &mut RayPipeline, frame_index: u32, gi_bounce: bool| {
+            let inp = make_input(frame_index, gi_bounce);
+            pipe.execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &inp,
+                &inp.camera,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0x1111_2222,
+                0x3333_4444,
+            )
+            .expect("execute_pre_tonemap")
+        };
+
+        // Baseline (Sun-NRC disabled) for 8 lockstep frames.
+        let mut pipe_off = RayPipeline::new();
+        let _ = run_step(&mut pipe_off, 0, true);
+        let base_f0 = read_hdr(queue);
+        for frame in 1..8u32 {
+            let _ = run_step(&mut pipe_off, frame, true);
+        }
+        let base_f7 = read_hdr(queue);
+
+        // Enabled at 128x72 (> 4096 px): frame 0 warms up without infer/blend; frames 1..7 blend
+        // depth/normal-aware bilinearly upsampled 85x48 predictions across all 9,216 pixels.
+        let mut pipe_on = RayPipeline::new();
+        pipe_on.set_sun_nrc_enabled(true);
+        let out0 = run_step(&mut pipe_on, 0, true);
+        let on_f0 = read_hdr(queue);
+        assert!(out0.sun_nrc_enabled);
+        assert_eq!(out0.sun_nrc_samples_trained, 256);
+        assert_eq!(
+            bytemuck::cast_slice::<f32, u32>(&on_f0),
+            bytemuck::cast_slice::<f32, u32>(&base_f0),
+            "warmup frame 0 (blend_weight == 0.0) must skip infer/blend and match baseline"
+        );
+        assert!(
+            pipe_on
+                .sun_nrc_state
+                .as_ref()
+                .is_some_and(|s| s.blend_bg.is_none()),
+            "warmup frame 0 must not allocate blend bind group before blend_weight > 0.0"
+        );
+
+        let mut m_before = None;
+        let mut bg_rebuilds_steady = 0u64;
+        let mut out_last = RayPipelineStepOutput::default();
+        for frame in 1..8u32 {
+            if frame == 2 {
+                m_before = Some(pipe_on.metrics());
+            }
+            out_last = run_step(&mut pipe_on, frame, true);
+            if frame >= 2 {
+                bg_rebuilds_steady += out_last.bind_group_rebuilds;
+            }
+        }
+        let alloc_delta = pipe_on.metrics().delta_since(m_before.unwrap());
+        assert_eq!(
+            (
+                alloc_delta.textures_created,
+                alloc_delta.buffers_created,
+                alloc_delta.bind_groups_created,
+                alloc_delta.buffer_bytes_allocated,
+            ),
+            (0, 0, 0, 0),
+            "128x72 Sun-NRC steady-state must allocate 0 GPU resources: {alloc_delta:?}"
+        );
+        assert_eq!(bg_rebuilds_steady, 0);
+
+        let on_f7 = read_hdr(queue);
+        let mut non_finite = 0u32;
+        let mut changed_px = 0u32;
+        let mut sq = 0.0_f64;
+        for (px_on, px_base) in on_f7.chunks_exact(4).zip(base_f7.chunks_exact(4)) {
+            let mut px_diff = false;
+            for c in 0..4 {
+                if !px_on[c].is_finite() {
+                    non_finite += 1;
+                }
+                let d = (px_on[c] - px_base[c]) as f64;
+                if d.abs() > 1e-6 {
+                    px_diff = true;
+                }
+                sq += d * d;
+            }
+            if px_diff {
+                changed_px += 1;
+            }
+        }
+        let rmse = (sq / on_f7.len() as f64).sqrt();
+        assert_eq!(non_finite, 0, "128x72 upsampled Sun-NRC produced non-finite HDR");
+        assert!(
+            changed_px > 0 && rmse > 0.0 && rmse < 0.25,
+            "128x72 upsampled Sun-NRC must produce live bounded change: changed_px={changed_px}, rmse={rmse}"
+        );
+        assert!(out_last.sun_nrc_enabled);
+        assert_eq!(out_last.sun_nrc_samples_trained, 8 * 256);
+
+        // When gi_active is false, telemetry must report sun_nrc_enabled == false.
+        let out_no_gi = run_step(&mut pipe_on, 8, false);
+        assert!(pipe_on.sun_nrc_enabled());
+        assert!(!out_no_gi.sun_nrc_enabled);
+        assert_eq!(out_no_gi.sun_nrc_samples_trained, 0);
+        assert_eq!(out_no_gi.sun_nrc_last_loss, None);
+
+        println!(
+            "[SUN-NRC 128x72 METAL] grid={}x{} | changed_px={}/{} | rmse={:.4} | non_finite=0 | warmup_skip=exact | gi_off_telemetry=false",
+            qw, qh, changed_px, n_px, rmse
+        );
+    }
+
+    fn write_ppm_p6(path: &std::path::Path, w: u32, h: u32, hdr: &[[f32; 4]], gain: f32) {
+        use std::io::Write;
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let mut bytes = Vec::with_capacity(32 + (w as usize) * (h as usize) * 3);
+        let _ = write!(&mut bytes, "P6\n{w} {h}\n255\n");
+        let to_srgb_u8 = |v: f32| -> u8 {
+            let c = if v.is_finite() {
+                (v * gain).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let s = if c <= 0.003_130_8 {
+                c * 12.92
+            } else {
+                1.055 * c.powf(1.0 / 2.4) - 0.055
+            };
+            (s.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+        };
+        for px in hdr {
+            bytes.push(to_srgb_u8(px[0]));
+            bytes.push(to_srgb_u8(px[1]));
+            bytes.push(to_srgb_u8(px[2]));
+        }
+        std::fs::write(path, &bytes).expect("write PPM");
+    }
+
+    fn write_ppm_diff_p6(
+        path: &std::path::Path,
+        w: u32,
+        h: u32,
+        off: &[[f32; 4]],
+        on: &[[f32; 4]],
+        amp: f32,
+    ) {
+        use std::io::Write;
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let mut bytes = Vec::with_capacity(32 + (w as usize) * (h as usize) * 3);
+        let _ = write!(&mut bytes, "P6\n{w} {h}\n255\n");
+        for (a, b) in off.iter().zip(on.iter()) {
+            for c in 0..3 {
+                let d = if a[c].is_finite() && b[c].is_finite() {
+                    ((b[c] - a[c]).abs() * amp).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                bytes.push((d * 255.0 + 0.5) as u8);
+            }
+        }
+        std::fs::write(path, &bytes).expect("write diff PPM");
+    }
+
+    fn bitmap_glyph_5x7(ch: char) -> [u8; 7] {
+        match ch {
+            'S' => [0b01110, 0b10001, 0b10000, 0b01110, 0b00001, 0b10001, 0b01110],
+            'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+            'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
+            '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
+            '.' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100],
+            'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+            'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
+            _ => [0; 7],
+        }
+    }
+
+    fn text_hit(x: u32, y: u32, ox: u32, oy: u32, label: &str, scale: u32) -> bool {
+        if x < ox || y < oy {
+            return false;
+        }
+        let lx = (x - ox) / scale;
+        let ly = (y - oy) / scale;
+        if ly >= 7 {
+            return false;
+        }
+        let stride = 6u32;
+        let ci = (lx / stride) as usize;
+        let col = lx % stride;
+        if col >= 5 {
+            return false;
+        }
+        let Some(ch) = label.chars().nth(ci) else {
+            return false;
+        };
+        let rows = bitmap_glyph_5x7(ch);
+        (rows[ly as usize] & (1 << (4 - col))) != 0
+    }
+
+    #[test]
+    fn micro_sss_metal_parity_and_visual_dump() {
+        use super::super::denoiser::{
+            SURFACE_FLAG_CLEARCOAT_SHEEN, SURFACE_FLAG_LOCKED_TEXT_OR_UI, SURFACE_FLAG_SSS_SKIN,
+            SURFACE_FLAG_SSS_SNOW, apply_micro_sss_cpu,
+        };
+        use wgpu::util::DeviceExt;
+
+        let dev = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (dev.device(), dev.queue()) else {
+            eprintln!("Micro-SSS Metal parity test skipped: {}", dev.adapter_summary());
+            return;
+        };
+        if !dev.is_hardware_accelerated() {
+            return;
+        }
+
+        let w = 128u32;
+        let h = 96u32;
+        let n = (w * h) as usize;
+        let cam_pos = Vec3::new(0.0, 0.0, 6.0);
+
+        // 128x96 four-quadrant proof scene:
+        // - TL (0..64, 0..48):   Warm skin cheek & sharp shadow terminator (SURFACE_FLAG_SSS_SKIN)
+        // - TR (64..128, 0..48): Cool snow rim & concave trench crease (SURFACE_FLAG_SSS_SNOW)
+        // - BL (0..64, 48..96):  Crisp white-on-dark pixel text (SURFACE_FLAG_LOCKED_TEXT_OR_UI + text_mask)
+        // - BR (64..128, 48..96): Glossy clearcoat visor highlight band (SURFACE_FLAG_CLEARCOAT_SHEEN)
+        let mut surfaces = Vec::with_capacity(n);
+        let mut hdr_in = Vec::with_capacity(n);
+        let mut text_mask_u8 = vec![0u8; n];
+        let mut text_mask_u32 = vec![0u32; n];
+
+        for y in 0..h {
+            for x in 0..w {
+                let idx = (y * w + x) as usize;
+                let left = x < 64;
+                let top = y < 48;
+                let px = (x as f32 - 63.5) * 0.04;
+                let py = (47.5 - y as f32) * 0.04;
+
+                let (pos_depth, normal_roughness, albedo_metallic, flags, rgb) = match (left, top) {
+                    (true, true) => {
+                        // Warm skin cheek with smooth curved normal and crisp terminator.
+                        let u = (x as f32 - 31.5) / 28.0;
+                        let v = (y as f32 - 23.5) / 22.0;
+                        let n = Vec3::new(u * 0.45, -v * 0.30, 1.0).normalize();
+                        let lit = if x < 31 {
+                            1.0_f32
+                        } else if x == 31 {
+                            0.55_f32
+                        } else {
+                            0.08_f32
+                        };
+                        let skin = [0.92 * lit + 0.03, 0.56 * lit + 0.015, 0.40 * lit + 0.01];
+                        (
+                            [px, py, -0.10 * (u * u + v * v), 4.0],
+                            [n.x, n.y, n.z, 0.42],
+                            [0.88, 0.58, 0.44, 0.0],
+                            SURFACE_FLAG_SSS_SKIN,
+                            skin,
+                        )
+                    }
+                    (false, true) => {
+                        // Cool alpine snow rim (left half) + concave V-trench crease (right half).
+                        let lx = x - 64;
+                        let dist_trench = (lx as f32 - 42.0).abs();
+                        let (z, n, lit) = if dist_trench < 9.0 {
+                            let s = if (lx as f32) < 42.0 { 1.0 } else { -1.0 };
+                            let slope = (1.0 - dist_trench / 9.0) * 0.72;
+                            let nz = (1.0 - slope * slope).max(0.2).sqrt();
+                            let n = Vec3::new(s * slope, 0.0, nz).normalize();
+                            let depth_dip = -0.35 * (1.0 - dist_trench / 9.0);
+                            (depth_dip, n, 0.78)
+                        } else {
+                            let rim = if lx < 18 {
+                                0.95
+                            } else if lx < 22 {
+                                0.16
+                            } else {
+                                0.80
+                            };
+                            (0.0, Vec3::Z, rim)
+                        };
+                        let snow = [0.76 * lit + 0.02, 0.86 * lit + 0.03, 1.00 * lit + 0.04];
+                        (
+                            [px, py, z, 4.0 - z],
+                            [n.x, n.y, n.z, 0.55],
+                            [0.86, 0.92, 0.99, 0.0],
+                            SURFACE_FLAG_SSS_SNOW,
+                            snow,
+                        )
+                    }
+                    (true, false) => {
+                        // High-contrast skin-flagged background with locked crisp white-on-dark text.
+                        let in_box = x >= 4 && x < 60 && y >= 54 && y < 90;
+                        let glyph_flag = text_hit(x, y, 8, 59, "SSS", 2)
+                            || text_hit(x, y, 28, 75, "0.00", 1);
+                        let glyph_mask = text_hit(x, y, 8, 75, "OK", 1);
+                        let mut flags = SURFACE_FLAG_SSS_SKIN | SURFACE_FLAG_CLEARCOAT_SHEEN;
+                        let rgb = if glyph_flag {
+                            flags |= SURFACE_FLAG_LOCKED_TEXT_OR_UI;
+                            [1.0, 1.0, 1.0]
+                        } else if glyph_mask {
+                            text_mask_u8[idx] = 1;
+                            text_mask_u32[idx] = 1;
+                            [0.95, 0.98, 1.0]
+                        } else if in_box {
+                            if (x / 4 + y / 4) % 2 == 0 {
+                                [0.06, 0.05, 0.07]
+                            } else {
+                                [0.46, 0.22, 0.16]
+                            }
+                        } else {
+                            [0.80, 0.44, 0.30]
+                        };
+                        (
+                            [px, py, 0.0, 4.0],
+                            [0.0, 0.0, 1.0, 0.22],
+                            [0.85, 0.52, 0.40, 0.0],
+                            flags,
+                            rgb,
+                        )
+                    }
+                    (false, false) => {
+                        // Glossy convex clearcoat visor band with exact analytic normal so
+                        // cavity_ao == 1.0 and grazing Fresnel sheen is purely positive.
+                        let vx = (x as f32 - 95.5) * 0.04 * 1.6;
+                        let vy = (71.5 - y as f32) * 0.04 * 1.2;
+                        let k_x = 1.15_f32;
+                        let k_y = 0.18_f32;
+                        let z = -0.5 * (k_x * vx * vx + k_y * vy * vy);
+                        let n = Vec3::new(k_x * vx, k_y * vy, 1.0).normalize();
+                        let lx = (x as f32 - 95.5) / 30.0;
+                        let ly = (y as f32 - 71.5) / 22.0;
+                        let band = (-(lx * 1.4 - ly * 0.9).powi(2) * 14.0).exp();
+                        let rgb = [
+                            0.18 + 0.80 * band,
+                            0.24 + 0.82 * band,
+                            0.36 + 0.84 * band,
+                        ];
+                        (
+                            [px * 1.6, py * 1.2, z, 4.0 - z],
+                            [n.x, n.y, n.z, 0.08],
+                            [0.18, 0.24, 0.34, 0.0],
+                            SURFACE_FLAG_CLEARCOAT_SHEEN,
+                            rgb,
+                        )
+                    }
+                };
+
+                // Thin dark divider crosshairs so the 4 regions read clearly in visual proof.
+                let is_divider = x == 63 || x == 64 || y == 47 || y == 48;
+                let (final_flags, final_rgb) = if is_divider {
+                    (SURFACE_FLAG_LOCKED_TEXT_OR_UI, [0.12, 0.14, 0.18])
+                } else {
+                    (flags, rgb)
+                };
+
+                surfaces.push(RaysHouseSurface {
+                    pos_depth,
+                    normal_roughness,
+                    albedo_metallic,
+                    motion_flags_id: [0.0, 0.0, f32::from_bits(final_flags), idx as f32],
+                });
+                hdr_in.push([final_rgb[0], final_rgb[1], final_rgb[2], 1.0]);
+            }
+        }
+
+        let mut st = MicroSssPipeState::new(device);
+        st.ensure_size(device, w, h);
+        let in_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("micro_sss_test_in"),
+            contents: bytemuck::cast_slice(&hdr_in),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let surf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("micro_sss_test_surf"),
+            contents: bytemuck::cast_slice(&surfaces),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let out_buf = st.output_hdr_buf.as_ref().unwrap();
+        let mask_buf = st.text_mask_buf.as_ref().unwrap();
+        queue.write_buffer(mask_buf, 0, bytemuck::cast_slice(&text_mask_u32));
+        let hdr_bytes = (n * 16) as u64;
+        let rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("micro_sss_test_rb"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("micro_sss_test_bg"),
+            layout: &st.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: st.u_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: in_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: surf_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: mask_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: out_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let dispatch_and_read = |params: MicroSssParams| -> Vec<[f32; 4]> {
+            st.write_uniforms(queue, params, cam_pos, w, h);
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("micro_sss_test_enc"),
+            });
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("micro_sss_test_pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&st.pipeline);
+                pass.set_bind_group(0, &bg, &[]);
+                let (wg_x, wg_y) = compute_image_dispatch_dims(w, h);
+                pass.dispatch_workgroups(wg_x, wg_y, 1);
+            }
+            enc.copy_buffer_to_buffer(out_buf, 0, &rb, 0, hdr_bytes);
+            queue.submit(Some(enc.finish()));
+            let slice = rb.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().expect("map recv").expect("map ok");
+            let data = slice.get_mapped_range().expect("mapped range");
+            let out: Vec<[f32; 4]> = bytemuck::cast_slice(&data).to_vec();
+            drop(data);
+            rb.unmap();
+            out
+        };
+
+        // 1. Disabled strength == 0.0 must be bit-exact identity on both CPU and GPU.
+        let disabled = MicroSssParams::disabled();
+        let cpu_off = apply_micro_sss_cpu(w, h, &hdr_in, &surfaces, Some(&text_mask_u8), cam_pos, &disabled);
+        let gpu_off = dispatch_and_read(disabled);
+        assert_eq!(
+            bytemuck::cast_slice::<[f32; 4], u32>(&cpu_off),
+            bytemuck::cast_slice::<[f32; 4], u32>(&hdr_in),
+            "CPU disabled micro-SSS must be bit-exact identity"
+        );
+        assert_eq!(
+            bytemuck::cast_slice::<[f32; 4], u32>(&gpu_off),
+            bytemuck::cast_slice::<[f32; 4], u32>(&hdr_in),
+            "GPU disabled micro-SSS must be bit-exact identity"
+        );
+
+        // 2. Enabled strength == 1.0: strict CPU<->GPU parity on real Metal.
+        let enabled = MicroSssParams::portrait_and_snow_preset(1.0);
+        let cpu_on = apply_micro_sss_cpu(w, h, &hdr_in, &surfaces, Some(&text_mask_u8), cam_pos, &enabled);
+        let gpu_on = dispatch_and_read(enabled);
+
+        let mut max_abs = 0.0_f32;
+        let mut locked_text_max_drift = 0.0_f32;
+        let mut non_finite = 0u32;
+        let mut locked_px_count = 0u32;
+        for i in 0..n {
+            let flags = surfaces[i].motion_flags_id[2].to_bits();
+            let is_locked =
+                (flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0 || text_mask_u8[i] != 0;
+            for c in 0..4 {
+                let g = gpu_on[i][c];
+                let r = cpu_on[i][c];
+                if !g.is_finite() || !r.is_finite() {
+                    non_finite += 1;
+                    continue;
+                }
+                max_abs = max_abs.max((g - r).abs());
+                if is_locked {
+                    locked_text_max_drift = locked_text_max_drift.max((g - hdr_in[i][c]).abs());
+                    assert_eq!(
+                        g.to_bits(),
+                        hdr_in[i][c].to_bits(),
+                        "locked pixel {i} ch {c} drifted on GPU"
+                    );
+                }
+            }
+            if is_locked {
+                locked_px_count += 1;
+            }
+        }
+        assert_eq!(non_finite, 0, "micro-SSS produced non-finite HDR values");
+        assert_eq!(locked_text_max_drift, 0.0, "locked text/UI must have 0.0 drift");
+        assert!(
+            max_abs < 1e-3,
+            "CPU<->GPU micro-SSS parity exceeded 1e-3: max_abs={max_abs}"
+        );
+
+        if let Some(dir) = std::env::var_os("RH_DUMP_SSS_DIR") {
+            let dir = std::path::PathBuf::from(dir);
+            write_ppm_p6(&dir.join("sss_off.ppm"), w, h, &gpu_off, 1.0);
+            write_ppm_p6(&dir.join("sss_on.ppm"), w, h, &gpu_on, 1.0);
+            write_ppm_diff_p6(&dir.join("sss_diff_x8.ppm"), w, h, &gpu_off, &gpu_on, 8.0);
+        }
+
+        // Confirm all 4 quadrants actually exercised live visual change.
+        let skin_shadow_idx = (24 * w + 33) as usize;
+        let snow_trench_idx = (24 * w + 106) as usize;
+        let coat_edge_idx = (72 * w + 124) as usize;
+        let skin_delta = gpu_on[skin_shadow_idx][0] - hdr_in[skin_shadow_idx][0];
+        let trench_delta = gpu_on[snow_trench_idx][1] - hdr_in[snow_trench_idx][1];
+        let coat_delta = gpu_on[coat_edge_idx][2] - hdr_in[coat_edge_idx][2];
+        assert!(skin_delta > 0.01, "expected warm skin bleed into shadow, got {skin_delta}");
+        assert!(trench_delta < -0.05, "expected cavity AO darkening in trench, got {trench_delta}");
+        assert!(coat_delta > 0.002, "expected clearcoat grazing sheen, got {coat_delta}");
+
+        println!(
+            "[MICRO-SSS 128x96 METAL] max_abs={max_abs:.6} | locked_text_max_drift={locked_text_max_drift:.6} ({locked_px_count} px) | non_finite={non_finite} | skin_r_bleed={skin_delta:+.4} | trench_ao={trench_delta:+.4} | coat_sheen={coat_delta:+.4}"
+        );
+    }
+
+    #[test]
+    fn micro_sss_ray_pipeline_opt_in_and_steady_state() {
+        use super::super::denoiser::SURFACE_FLAG_SSS_SKIN;
+        use crate::unified_pipeline::{UnifiedPipelineConfig, UnifiedRayConfig};
+        use wgpu::util::DeviceExt;
+
+        let dev = WgpuRenderDevice::new_or_fallback();
+        let (Some(device), Some(queue)) = (dev.device(), dev.queue()) else {
+            eprintln!("Micro-SSS RayPipeline test skipped: {}", dev.adapter_summary());
+            return;
+        };
+        if !dev.is_hardware_accelerated() {
+            return;
+        }
+
+        let w = 64u32;
+        let h = 48u32;
+        let n_px = (w * h) as usize;
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 1.2, 4.2), 55.0, w as f32 / h as f32);
+        cam.look_at(Vec3::new(0.0, 0.3, -0.5), Vec3::Y);
+        let floor = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(0.0, -0.5, 0.0))
+                * Mat4::from_scale(Vec3::new(6.0, 0.2, 6.0)),
+            [0.82, 0.62, 0.50, 1.0],
+            0.65,
+            0.0,
+        );
+        let wall = HardwareDrawItem3D::new_cube(
+            1.0,
+            Mat4::from_translation(Vec3::new(0.0, 0.8, -1.6))
+                * Mat4::from_scale(Vec3::new(4.0, 2.6, 0.25)),
+            [0.88, 0.52, 0.40, 1.0],
+            0.50,
+            0.0,
+        );
+        let items = vec![floor, wall];
+        let mut surfaces = build_raycast_surfaces_for_items(&cam, w, h, &items);
+        for s in &mut surfaces {
+            if s.pos_depth[3] >= 0.0 {
+                let flags = s.motion_flags_id[2].to_bits() | SURFACE_FLAG_SSS_SKIN;
+                s.motion_flags_id[2] = f32::from_bits(flags);
+            }
+        }
+
+        let full_surface_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("micro_sss_pipe_surf"),
+            contents: bytemuck::cast_slice(&surfaces),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let full_decal_surf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("micro_sss_pipe_decal"),
+            contents: &vec![0u8; n_px * 64],
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let hdr_bytes = (n_px * 16) as u64;
+        let full_hdr_stor_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("micro_sss_pipe_hdr"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let final_hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("micro_sss_pipe_final_tex"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let final_view = final_hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("micro_sss_pipe_rb"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let make_input_with_sr = |frame_index: u32, enable_sr: bool, trace_scale: f32| {
+            let mut input = UnifiedRenderFrameInput::new(w, h, cam);
+            input.draw_items = items.clone();
+            input.lights = vec![ClusteredLight3D::directional(
+                Vec3::new(-0.6, -0.7, -0.3).normalize().to_array(),
+                [1.0, 0.94, 0.88],
+                5.0,
+                false,
+            )];
+            let mut cfg = UnifiedPipelineConfig::default();
+            cfg.frame_index = frame_index;
+            cfg.enable_occlusion_culling = false;
+            cfg.enable_decals = false;
+            cfg.enable_ssgi = false;
+            cfg.enable_ssr = false;
+            cfg.enable_sss = false;
+            cfg.enable_volumetric_fog = false;
+            cfg.enable_taa = false;
+            cfg.scene.gi.ambient_energy = 0.05;
+            cfg.rays = UnifiedRayConfig {
+                enable_rt_shadows: true,
+                enable_restir_di: true,
+                enable_rt_gi_bounce: false,
+                enable_foreplay_denoiser: false,
+                enable_foreplay_sr: enable_sr,
+                trace_resolution_scale: trace_scale,
+                backend: RayBackendKind::ComputeCwbvh8,
+                ..Default::default()
+            };
+            input.config = cfg;
+            input
+        };
+
+        let read_hdr = |queue: &wgpu::Queue| -> Vec<f32> {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("micro_sss_pipe_rb_enc"),
+            });
+            enc.copy_buffer_to_buffer(&full_hdr_stor_buf, 0, &rb, 0, hdr_bytes);
+            queue.submit(Some(enc.finish()));
+            let slice = rb.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().expect("map recv").expect("map ok");
+            let data = slice.get_mapped_range().expect("mapped range");
+            let out: Vec<f32> = bytemuck::cast_slice(&data).to_vec();
+            drop(data);
+            rb.unmap();
+            out
+        };
+
+        let run_step_sr = |pipe: &mut RayPipeline, frame_index: u32, enable_sr: bool, scale: f32| {
+            let input = make_input_with_sr(frame_index, enable_sr, scale);
+            pipe.execute_pre_tonemap(
+                &dev,
+                device,
+                queue,
+                &input,
+                &cam,
+                [0.0, 0.0],
+                &full_surface_buf,
+                &full_decal_surf_buf,
+                &full_hdr_stor_buf,
+                &final_view,
+                0xAAAA_BBBB,
+                0xCCCC_DDDD,
+            )
+            .expect("execute_pre_tonemap")
+        };
+        let run_step = |pipe: &mut RayPipeline, frame_index: u32| {
+            run_step_sr(pipe, frame_index, false, 1.0)
+        };
+
+        // 1. Default disabled parity: zero state, zero GPU cost, bit-exact identity.
+        let mut pipe_a = RayPipeline::new();
+        let mut pipe_b = RayPipeline::new();
+        assert_eq!(pipe_a.micro_sss_params().strength, 0.0);
+        // Uploading a mask while disabled/uninitialized must safely return false (no panic).
+        let ones_mask = vec![1u32; n_px];
+        assert!(!pipe_a.set_micro_sss_text_mask(queue, &ones_mask));
+        let out_a = run_step(&mut pipe_a, 0);
+        let hdr_a = read_hdr(queue);
+        let out_b = run_step(&mut pipe_b, 0);
+        let hdr_b = read_hdr(queue);
+        assert!(!out_a.micro_sss_active && !out_b.micro_sss_active);
+        assert_eq!(out_a.micro_sss_ms, 0.0);
+        assert!(pipe_a.micro_sss_state.is_none());
+        assert_eq!(
+            bytemuck::cast_slice::<f32, u32>(&hdr_a),
+            bytemuck::cast_slice::<f32, u32>(&hdr_b),
+            "disabled micro-SSS must be bit-for-bit identical"
+        );
+
+        // 2. Enabled steady state: output actually changes, zero pool allocs, zero bg rebuilds.
+        let mut pipe_on = RayPipeline::new();
+        pipe_on.set_micro_sss_params(MicroSssParams::portrait_and_snow_preset(1.0));
+        // Before first frame initializes GPU buffers, upload must still safely return false.
+        assert!(!pipe_on.set_micro_sss_text_mask(queue, &ones_mask));
+        let mut m_before = None;
+        let mut bg_rebuilds_steady = 0u64;
+        let mut hdr_on_frame0 = Vec::new();
+        for frame in 0..4u32 {
+            if frame == 2 {
+                m_before = Some(pipe_on.metrics());
+            }
+            let out = run_step(&mut pipe_on, frame);
+            assert!(out.micro_sss_active);
+            assert!(out.micro_sss_ms >= 0.0 && out.micro_sss_ms.is_finite());
+            if frame == 0 {
+                hdr_on_frame0 = read_hdr(queue);
+            }
+            if frame >= 2 {
+                bg_rebuilds_steady += out.bind_group_rebuilds;
+            }
+        }
+        let alloc_delta = pipe_on.metrics().delta_since(m_before.unwrap());
+        assert_eq!(
+            (
+                alloc_delta.textures_created,
+                alloc_delta.buffers_created,
+                alloc_delta.bind_groups_created,
+                alloc_delta.buffer_bytes_allocated,
+            ),
+            (0, 0, 0, 0),
+            "steady-state micro-SSS must allocate 0 pool resources: {alloc_delta:?}"
+        );
+        assert_eq!(
+            bg_rebuilds_steady, 0,
+            "steady-state micro-SSS must trigger 0 bind-group rebuilds"
+        );
+        let hdr_on = read_hdr(queue);
+        assert!(hdr_on.iter().all(|v| v.is_finite()));
+        assert_ne!(
+            bytemuck::cast_slice::<f32, u32>(&hdr_on_frame0),
+            bytemuck::cast_slice::<f32, u32>(&hdr_a),
+            "enabled micro-SSS must visibly change frame-0 HDR output"
+        );
+
+        // 3. Direct @binding(3) text_mask upload API: bounds check + lock parity.
+        let bad_mask = vec![1u32; n_px - 1];
+        assert!(!pipe_on.set_micro_sss_text_mask(queue, &bad_mask));
+        assert!(pipe_on.set_micro_sss_text_mask(queue, &ones_mask));
+        pipe_on.reset_temporal_history();
+        let out_locked = run_step(&mut pipe_on, 0);
+        assert!(out_locked.micro_sss_active);
+        let hdr_locked = read_hdr(queue);
+        assert_eq!(
+            bytemuck::cast_slice::<f32, u32>(&hdr_locked),
+            bytemuck::cast_slice::<f32, u32>(&hdr_a),
+            "full text_mask lock via set_micro_sss_text_mask must be bit-exact with disabled"
+        );
+        let zero_mask = vec![0u32; n_px];
+        assert!(pipe_on.set_micro_sss_text_mask(queue, &zero_mask));
+
+        // 4. OFF -> ON -> OFF round-trip is bit-exact with initial disabled output.
+        pipe_on.set_micro_sss_params(MicroSssParams::disabled());
+        assert!(!pipe_on.set_micro_sss_text_mask(queue, &ones_mask));
+        pipe_on.reset_temporal_history();
+        let out_off = run_step(&mut pipe_on, 0);
+        let hdr_off2 = read_hdr(queue);
+        assert!(!out_off.micro_sss_active);
+        assert_eq!(out_off.micro_sss_ms, 0.0);
+        assert_eq!(
+            bytemuck::cast_slice::<f32, u32>(&hdr_off2),
+            bytemuck::cast_slice::<f32, u32>(&hdr_a),
+            "OFF -> ON -> OFF round-trip must be bit-exact"
+        );
+
+        // 5. ForeplaySR (use_sr == true) + micro_sss_active == true runs cleanly with 0 non-finite.
+        let mut pipe_sr = RayPipeline::new();
+        pipe_sr.set_micro_sss_params(MicroSssParams::portrait_and_snow_preset(1.0));
+        let out_sr0 = run_step_sr(&mut pipe_sr, 0, true, 0.5);
+        assert!(out_sr0.micro_sss_active);
+        assert!(out_sr0.micro_sss_ms >= 0.0 && out_sr0.micro_sss_ms.is_finite());
+        let (tw, th) = (w / 2, h / 2);
+        let sr_mask = vec![0u32; (tw * th) as usize];
+        assert!(!pipe_sr.set_micro_sss_text_mask(queue, &ones_mask));
+        assert!(pipe_sr.set_micro_sss_text_mask(queue, &sr_mask));
+        let out_sr1 = run_step_sr(&mut pipe_sr, 1, true, 0.5);
+        assert!(out_sr1.micro_sss_active);
+        let hdr_sr = read_hdr(queue);
+        let non_finite_sr = hdr_sr.iter().filter(|v| !v.is_finite()).count();
+        assert_eq!(
+            non_finite_sr, 0,
+            "use_sr + micro_sss must produce 0 non-finite HDR values"
         );
     }
 }

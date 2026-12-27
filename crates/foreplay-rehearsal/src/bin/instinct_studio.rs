@@ -329,6 +329,7 @@ impl StudioApp {
             rig_mode: self.rig_mode,
             aux_bones: Self::parse_filters(&self.aux_bones_input),
             tips: Self::parse_filters(&self.tips_input),
+            ..PackConfig::default()
         };
         let selected = self.selected.clone();
         self.cancel = Arc::new(AtomicBool::new(false));
