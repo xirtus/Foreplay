@@ -1,0 +1,12 @@
+[package]
+name="bd"
+version="0.1.0"
+edition="2024"
+[dependencies]
+foreplay-people={path="/home/user/foreplay/crates/foreplay-people"}
+foreplay-persona={path="/home/user/foreplay/crates/foreplay-persona"}
+foreplay-motion={path="/home/user/foreplay/crates/foreplay-motion"}
+bevy_math="*"
+[profile.release]
+debug=0
+[workspace]

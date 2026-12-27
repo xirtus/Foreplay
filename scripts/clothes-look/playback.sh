@@ -1,0 +1,4 @@
+# ab3.sh name=file.rs ... on the new movement; film frame n = record 130+2n. env YAWS X(extra env)
+cd /tmp/bd; [ -n "$SKIP" ] || for a in "$@"; do cp ${a#*=} /home/user/foreplay/crates/foreplay-people/src/ready.rs; CARGO_TARGET_DIR=/tmp/tcl cargo build --release --offline 2>&1 | grep -A6 "^error"; cp /tmp/tcl/release/bd /tmp/bd_${a%%=*}; done
+for a in "$@"; do n=${a%%=*}; mkdir -p /tmp/h_$n; rm -f /tmp/h_$n/*; (OUT=/tmp/h_$n KEPT=/tmp/fpc/clothes-Mateo-snow-5f7beda1f45ee290.bin EYEY=${EYEY:-0.5} YAWS=${YAWS:-165} FS=${FS:-6} F0=${F0:-120} HOLES=1 REC=${REC:-/tmp/sg3/tail} timeout ${T:-250} /tmp/bd_$n Mateo "snow pants (colour=0.007 0.102 0.956), ski jacket (colour=0.305 0.831 0.007), combat boots" 2>/tmp/err_$n | tail -1 | cut -c50-190 > /tmp/o_$n; python3 /tmp/ho2.py /tmp/h_$n >> /tmp/o_$n) & done; wait
+for a in "$@"; do echo "== ${a%%=*}"; cat /tmp/o_${a%%=*}|cut -c1-700; done
