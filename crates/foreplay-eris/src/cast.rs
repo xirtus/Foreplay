@@ -185,9 +185,22 @@ struct Using {
 struct Meeting {
     with: Who,
     kind: Social,
-    until: f64,
+    /// Duration (seconds) once both partners have arrived and begun.
+    duration: f64,
+    /// Safety deadline for walking to the meeting spots before arrival.
+    approach_until: f64,
+    /// Interaction deadline, set once both partners arrive via `begin_meeting`.
+    until: Option<f64>,
     at: Vec3,
 }
+
+impl Meeting {
+    fn expired(self, now: f64) -> bool {
+        self.until.map_or(now >= self.approach_until, |end| now >= end)
+    }
+}
+
+const MEETING_APPROACH_SECS: f64 = 20.0;
 
 impl Life {
     #[must_use]
@@ -640,6 +653,38 @@ impl Cast {
         }
     }
 
+    /// Starts the interaction clock for an active dyadic [`Deed::Meet`] once
+    /// both partners have arrived and faced each other, so walking time does
+    /// not cut off handshakes, hugs, or waves.
+    ///
+    /// Returns `true` if a mutual meeting involving `who` is active.
+    pub fn begin_meeting(&mut self, who: Who) -> bool {
+        if (who as usize) >= self.all.len() {
+            return false;
+        }
+        let Some(mut ma) = self.all[who as usize].meeting else {
+            return false;
+        };
+        let partner = ma.with;
+        if (partner as usize) >= self.all.len() {
+            return false;
+        }
+        let Some(mut mb) = self.all[partner as usize].meeting else {
+            return false;
+        };
+        if mb.with != who {
+            return false;
+        }
+        if ma.until.is_none() || mb.until.is_none() {
+            let until = Some(self.now + ma.duration.max(mb.duration));
+            ma.until = until;
+            mb.until = until;
+            self.all[who as usize].meeting = Some(ma);
+            self.all[partner as usize].meeting = Some(mb);
+        }
+        true
+    }
+
     /// Pairs two characters into a synchronized face-to-face [`Deed::Meet`]
     /// with duo-compatible facing and spacing for `seconds`.
     ///
@@ -678,18 +723,23 @@ impl Cast {
         let half = 0.5 * kind.spacing();
         let spot_a = (mid - dir * half).with_y(at_a.y);
         let spot_b = (mid + dir * half).with_y(at_b.y);
-        let until = self.now + f64::from(seconds);
+        let duration = f64::from(seconds);
+        let approach_until = self.now + MEETING_APPROACH_SECS;
 
         let ma = Meeting {
             with: b,
             kind,
-            until,
+            duration,
+            approach_until,
+            until: None,
             at: spot_a,
         };
         let mb = Meeting {
             with: a,
             kind,
-            until,
+            duration,
+            approach_until,
+            until: None,
             at: spot_b,
         };
         self.all[a as usize].meeting = Some(ma);
@@ -870,7 +920,7 @@ impl Cast {
             }
             c.last_health = c.health;
             if let Some(m) = self.all[i].meeting {
-                let expired = self.now >= m.until;
+                let expired = m.expired(self.now);
                 let broken = self.threatened_or_hurt(&self.all[i])
                     || self.threatened_or_hurt(&self.all[m.with as usize])
                     || self.against(self.all[i].side, self.all[m.with as usize].side);
@@ -1146,7 +1196,7 @@ impl Cast {
         self.sense(me, ground);
         let now = self.now;
         if let Some(m) = self.all[me as usize].meeting {
-            let expired = now >= m.until;
+            let expired = m.expired(now);
             let broken = self.threatened_or_hurt(&self.all[me as usize])
                 || self.threatened_or_hurt(&self.all[m.with as usize])
                 || self.against(self.all[me as usize].side, self.all[m.with as usize].side);
@@ -2059,6 +2109,44 @@ mod tests {
         assert!(cast.pair_meet(a, b, Social::Talk, 8.0));
         cast.get_mut(a).health = 0.7;
         cast.step(1.0 / 60.0, &Open);
+        assert!(!matches!(cast.order(a).deed, Deed::Meet(_, _)));
+        assert!(!matches!(cast.order(b).deed, Deed::Meet(_, _)));
+    }
+
+    #[test]
+    fn approach_time_does_not_eat_social_duration() {
+        let mut cast = Cast::new();
+        let a = cast.add(idle_bystander(Vec3::new(0.0, 0.0, 0.0), 1));
+        let b = cast.add(idle_bystander(Vec3::new(5.5, 0.0, 0.0), 1));
+        assert!(cast.pair_meet(a, b, Social::Handshake, 3.0));
+
+        // Simulate 4.5 s of walking (> 3.0 s social duration) before arrival.
+        for _ in 0..270 {
+            cast.step(1.0 / 60.0, &Open);
+        }
+        assert_eq!(cast.order(a).deed, Deed::Meet(b, Social::Handshake));
+        assert_eq!(cast.order(b).deed, Deed::Meet(a, Social::Handshake));
+
+        // Once both partners arrive, the full 3.0 s interaction window starts.
+        assert!(cast.begin_meeting(a));
+        for _ in 0..174 {
+            cast.step(1.0 / 60.0, &Open);
+        }
+        assert_eq!(cast.order(a).deed, Deed::Meet(b, Social::Handshake));
+        assert_eq!(cast.order(b).deed, Deed::Meet(a, Social::Handshake));
+        for _ in 0..12 {
+            cast.step(1.0 / 60.0, &Open);
+        }
+        assert!(!matches!(cast.order(a).deed, Deed::Meet(_, _)));
+        assert!(!matches!(cast.order(b).deed, Deed::Meet(_, _)));
+
+        // If partners never arrive, the approach timeout cleans both up.
+        cast.get_mut(a).social_cool = 0.0;
+        cast.get_mut(b).social_cool = 0.0;
+        assert!(cast.pair_meet(a, b, Social::Wave, 3.0));
+        for _ in 0..1205 {
+            cast.step(1.0 / 60.0, &Open);
+        }
         assert!(!matches!(cast.order(a).deed, Deed::Meet(_, _)));
         assert!(!matches!(cast.order(b).deed, Deed::Meet(_, _)));
     }

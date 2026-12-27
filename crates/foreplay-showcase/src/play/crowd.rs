@@ -1636,6 +1636,7 @@ impl Crowd {
             let builds = self.build(who[0]).zip(self.build(who[1])).map(|(a, b)| [a, b]);
             let (clock, seed) = (self.stands.clock, self.walkers[who[0]].rng as u32);
             self.meetings[idx].begin(builds, clock, seed);
+            self.stands.cast.begin_meeting(self.walkers[who[0]].who);
         }
         true
     }
