@@ -1848,7 +1848,7 @@ impl IslandGame {
                     self.rpg.phys[k - 1].hit(hit);
                 } else if k > n_npc + n_foe + n_out {
                     if let Some(c) = &mut self.alive.crowd {
-                        c.run_over(k - 1 - n_npc - n_foe - n_out, hit, speed);
+                        c.run_over_by(k - 1 - n_npc - n_foe - n_out, hit, speed, self.driving == Some(ci));
                     }
                 } else if k > n_npc + n_foe {
                     self.alive.bailout.people[k - 1 - n_npc - n_foe].phys.hit(hit);

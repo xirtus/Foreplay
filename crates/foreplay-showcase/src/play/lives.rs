@@ -423,9 +423,33 @@ impl Lives {
         self.world.fought(self.who[won], self.who[lost], hurts, &felt);
     }
 
+    /// A car has hit walker `i` at `speed` metres a second; when `by_player` is true and the
+    /// player exists in the living town, attributes the strike to them.
+    pub fn run_over_by(&mut self, i: usize, speed: f32, by_player: bool) {
+        let Some(&id) = self.who.get(i) else { return };
+        let by = if by_player { self.world.player } else { None };
+        self.world.run_over(id, speed, by);
+    }
+
     /// A car has hit walker `i` at `speed` metres a second.
     pub fn run_over(&mut self, i: usize, speed: f32) {
-        self.world.run_over(self.who[i], speed, None);
+        self.run_over_by(i, speed, false);
+    }
+
+    /// Walker `i` took a 3D fall with impact severity `hard`, recording a real [`How::Fall`] accident.
+    pub fn fell(&mut self, i: usize, hard: f32) {
+        let Some(&id) = self.who.get(i) else { return };
+        self.world.accident(id, Blow::new(How::Fall, hard.clamp(0.05, 1.0)));
+    }
+
+    /// Records that walker `witness` saw `victim` harmed in 3D (optionally by the player),
+    /// feeding spatial bystanders into Eris hearsay, danger memory, police reports, and rescue.
+    pub fn witness_harm(&mut self, witness: usize, victim: usize, by_player: bool, severe: bool) {
+        let (Some(&w_id), Some(&v_id)) = (self.who.get(witness), self.who.get(victim)) else {
+            return;
+        };
+        let by = if by_player { self.world.player_id() } else { None };
+        self.world.witness_harm(w_id, v_id, by, severe);
     }
 
     /// Whether walker `i` can get up by themselves.
@@ -726,5 +750,34 @@ mod tests {
         assert!(did.iter().filter(|d| d.contains("Work") || d.contains("Patrol")).count() * 2 >= n, "half of them work");
         assert!(sat > 60.0 && talked > 20.0, "sat {sat}, talked {talked}");
         assert!(walked.iter().all(|w| *w > 40.0), "{walked:?}");
+    }
+
+    #[test]
+    fn run_over_by_attributes_player_and_fell_records_fall_injury() {
+        let lay = crate::play::world::test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        c.hour = 11.0;
+        c.live_here(lay, &world);
+        let l = c.lives.as_mut().unwrap();
+        let player_id = l.world.join(0, "Driver", 28);
+        assert_eq!(l.world.player, Some(player_id));
+
+        let victim_a = l.who[0];
+        let events_before = l.world.book.events.len();
+        l.run_over_by(0, 9.0, true);
+        let attributed = l.world.book.events[events_before..].iter().any(|e| e.who == victim_a && e.other == Some(player_id));
+        assert!(attributed, "player-driven car hit must attribute player_id as perpetrator");
+
+        let victim_b = l.who[1];
+        let events_before_b = l.world.book.events.len();
+        l.run_over(1, 9.0);
+        let unattributed = l.world.book.events[events_before_b..].iter().any(|e| e.who == victim_b && e.other.is_none());
+        assert!(unattributed, "non-player car hit must keep perpetrator None");
+
+        let victim_c = l.who[2];
+        let injuries_before = l.world.who(victim_c).injuries.len();
+        l.fell(2, 0.35);
+        assert!(l.world.who(victim_c).injuries.len() > injuries_before, "fell() must record a How::Fall injury");
     }
 }
