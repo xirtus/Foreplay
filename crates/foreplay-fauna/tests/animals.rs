@@ -484,7 +484,9 @@ fn organs_are_inside_and_weigh_what_they_should() {
     let known = all(9).into_iter().zip(published);
     let crocs = [Plan::crocodile(9), Plan::alligator(9)].map(|p| (p, (1.8, 11.0)));
     let elephant = [(Plan::elephant(9), (4.6, 16.0))];
-    for (plan, (heart, liver)) in known.chain(crocs).chain(elephant).filter(|k| k.1.0.is_finite()) {
+    let lean = [Plan::wolf_lean(9, false), Plan::fox_lean(9), Plan::coyote_lean(9)];
+    let lean = lean.map(|p| (p, (8.0, 30.0)));
+    for (plan, (heart, liver)) in known.chain(crocs).chain(elephant).chain(lean).filter(|k| k.1.0.is_finite()) {
         let inside = plan.innards(0.010 * plan.hip);
         for (name, share) in [("heart", heart), ("liver", liver)] {
             let organ = inside.organs.iter().find(|o| o.name == name);

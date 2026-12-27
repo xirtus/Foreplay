@@ -7,12 +7,12 @@ use foreplay_eris::living::{
     life::*,
     nature::YEAR,
     story::What,
-    web::{FOREST, Food, SAVANNA, SWAMP, Web},
+    web::{FOREST, Food, MONTEREY, SAVANNA, SWAMP, Web},
 };
 
 /// Everybody of every country.
 fn all() -> impl Iterator<Item = (&'static Web, &'static foreplay_eris::living::web::Member)> {
-    [&FOREST, &SWAMP, &SAVANNA]
+    [&FOREST, &SWAMP, &SAVANNA, &MONTEREY]
         .into_iter()
         .flat_map(|w| w.members.iter().map(move |m| (w, m)))
 }
@@ -32,6 +32,7 @@ fn shares_add_up_and_name_only_who_is_there() {
 
 #[test]
 fn hunters_ask_for_no_more_than_grows_back() {
+    // The bay is open: its hunters pass through and eat elsewhere for the rest of the time.
     for a in [&FOREST, &SWAMP, &SAVANNA].iter().flat_map(|w| w.ledger()) {
         let part = a.asked / a.there;
         println!(

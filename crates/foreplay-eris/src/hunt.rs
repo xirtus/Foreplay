@@ -84,7 +84,7 @@ impl Area {
             Threatened => Self::Crime,
             Gathered => Self::Trade,
             ShotGame => Self::Animals,
-            Slipped | Cut | ShotByMistake => Self::Body,
+            Slipped | Cut | ShotByMistake | RefusedCare | Accident => Self::Body,
             Spilled => Self::Vice,
             LostPurse | KeptFind => Self::Money,
             GaveBack => Self::Friends,

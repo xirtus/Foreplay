@@ -115,6 +115,10 @@ They are our own designs in the manner of their time. No badges, no names, no ma
 
 ## How a car is made
 
+Duffel (`duffel.rs`) is a tracked snowcat for `foreplay-snow`. It is not in `CARS`, since it cannot be wrecked yet: its
+parts come in groups that move against each other (hull, blade, frame, rams, wheels, tracks, steering wheel, stick,
+seat, pedal, wiper), and `duffel::stand` puts them in place. Pictures: example `duffel_stills`.
+
 A car is a Rust file (`roadster.rs`, `brocade.rs`, `corduroy.rs`, `taffeta.rs`,
 `poplin.rs`, `calico.rs`, `twill.rs`, and so on). It draws a skin from a table of
 rows, cuts the shut lines, folds the edges, and puts everything else inside. A `kit::Bench` keeps

@@ -307,6 +307,33 @@ impl StudioPelvicCage {
         Self::from_obj_str(format!("genny-pelvis.subd_cage({name})"), &raw)
     }
 
+    /// Returns exact `(vertex_count, triangle_count)` after `levels` rounds of
+    /// Catmull-Clark subdivision without constructing a dummy mesh.
+    #[must_use]
+    pub fn subdivided_counts(&self, levels: u8) -> (usize, usize) {
+        let mut edges = std::collections::HashSet::with_capacity(self.faces.len() * 4);
+        let mut corner_sum = 0usize;
+        for f in &self.faces {
+            let m = f.len();
+            corner_sum += m;
+            for i in 0..m {
+                edges.insert(edge_key(f[i], f[(i + 1) % m]));
+            }
+        }
+        let mut v = self.vertices.len();
+        let mut e = edges.len();
+        let mut f = self.faces.len();
+        for lvl in 0..levels.min(3) {
+            let next_f = if lvl == 0 { corner_sum } else { f * 4 };
+            let next_v = v + e + f;
+            let next_e = 2 * e + next_f;
+            v = next_v;
+            e = next_e;
+            f = next_f;
+        }
+        (v, f * 2)
+    }
+
     /// Subdivides `levels` times with Catmull-Clark smoothing and triangulates.
     fn subdivide(
         &self,
@@ -469,6 +496,12 @@ impl StudioPelvicSurfaceConfig {
         Ok(())
     }
 
+    /// Exact subdivided `(vertex_count, triangle_count)` for the active cage.
+    #[must_use]
+    pub fn subdivided_counts(&self) -> (usize, usize) {
+        self.cage.subdivided_counts(self.subd_levels)
+    }
+
     /// Resets back to the built-in clean `13 x 15` starter cage.
     pub fn reset_to_starter_cage(&mut self) {
         self.cage = StudioPelvicCage::starter();
@@ -624,20 +657,39 @@ pub fn stitch_pelvic_surface_onto_preview_mesh(
     }
     let saddle = fit_host_saddle(&local_crotch);
 
-    // Optional isolated /rig/biped/anatomy bus nudge.
+    // Route ALL channels in the isolated /rig/biped/anatomy bus (never drop 1..N).
     let mut bus_spread = 0.0f32;
     let mut bus_off = Vec3::ZERO;
+    let mut ch_morph = [0.0f32; 6];
     if let Some(preds) = anatomy_bus
-        && let Some(&(q, pos)) = preds.first()
+        && !preds.is_empty()
     {
-        if q.is_finite() {
-            bus_spread = (q.angle_between(Quat::IDENTITY) * 0.25).clamp(0.0, 0.35);
+        let mut off_sum = Vec3::ZERO;
+        let mut off_count = 0u32;
+        let mut angle_sum = 0.0f32;
+        for (idx, &(q, pos)) in preds.iter().enumerate() {
+            if q.is_finite() {
+                let ang = q.angle_between(Quat::IDENTITY);
+                if ang.is_finite() {
+                    let weight = if idx == 0 { 1.0 } else { 0.5 };
+                    angle_sum += ang * weight;
+                    ch_morph[idx % 6] += (ang * 0.015).clamp(0.0, 0.025);
+                }
+            }
+            if let Some(v) = pos
+                && v.is_finite()
+            {
+                let l = v.length();
+                let clamped = if l > 0.12 { v * (0.12 / l) } else { v };
+                off_sum += clamped;
+                off_count += 1;
+            }
         }
-        if let Some(v) = pos
-            && v.is_finite()
-        {
-            let l = v.length();
-            bus_off = if l > 0.12 { v * (0.12 / l) } else { v };
+        bus_spread = (angle_sum * 0.25).clamp(0.0, 0.45);
+        if off_count > 0 {
+            let avg = off_sum / off_count as f32;
+            let l = avg.length();
+            bus_off = if l > 0.12 { avg * (0.12 / l) } else { avg };
         }
     }
 
@@ -657,14 +709,22 @@ pub fn stitch_pelvic_surface_onto_preview_mesh(
             let mut z = v.z;
             let mut y = v.y;
             if free > 0.0 {
-                y += 0.040 * p.mons_fullness * w.mons * free;
-                y += (0.032 * p.outer_fold_fullness + 0.024 * d.engorgement) * w.outer_fold * free;
-                y += (0.036 * p.inner_fold_projection + 0.026 * d.engorgement) * w.inner_fold * free;
-                y += (0.030 * (p.hood_coverage - 0.5) + 0.018 * d.engorgement) * w.hood * free;
+                y += (0.040 * p.mons_fullness + ch_morph[0]) * w.mons * free;
+                y += (0.032 * p.outer_fold_fullness + 0.024 * d.engorgement + ch_morph[1])
+                    * w.outer_fold
+                    * free;
+                y += (0.036 * p.inner_fold_projection + 0.026 * d.engorgement + ch_morph[2])
+                    * w.inner_fold
+                    * free;
+                y += (0.030 * (p.hood_coverage - 0.5) + 0.018 * d.engorgement + ch_morph[3])
+                    * w.hood
+                    * free;
                 let side = (v.x / 0.06).clamp(-1.0, 1.0);
                 x += side * 0.032 * aperture * w.inner_fold * free;
-                y -= 0.034 * aperture * w.vestibule * free;
-                y -= 0.028 * p.posterior_recess_depth * w.posterior_recess * free;
+                y -= (0.034 * aperture + ch_morph[4]) * w.vestibule * free;
+                y -= (0.028 * p.posterior_recess_depth + ch_morph[5])
+                    * w.posterior_recess
+                    * free;
                 let bw = (w.inner_fold + w.hood + w.vestibule).clamp(0.0, 1.0) * free;
                 x += bus_off.x * bw;
                 y += bus_off.y * bw;
@@ -801,18 +861,36 @@ mod tests {
         };
         let bus = [(Quat::from_rotation_x(0.3), Some(Vec3::new(0.0, 0.01, 0.0)))];
         let out = stitch_pelvic_surface_onto_preview_mesh(&pos, &idx, &uv, &cfg, &drive, Some(&bus));
+        let (exp_v, exp_t) = cfg.subdivided_counts();
+        assert_eq!(out.pelvis_vertex_count, exp_v);
+        assert_eq!(out.pelvis_triangle_count, exp_t);
         assert!(out.pelvis_vertex_count > 1000);
         assert!(out.pelvis_triangle_count > 1500);
         assert!(out.masked_host_triangles > 0);
         assert!(out.indices.iter().all(|&i| (i as usize) < out.positions.len()));
         assert!(out.positions.iter().all(|p| p.is_finite()));
 
+        // Verify higher anatomy channels (1..13) are NOT dropped!
+        let base_bus = vec![(Quat::IDENTITY, Some(Vec3::ZERO)); 13];
+        let mut ch7_bus = base_bus.clone();
+        ch7_bus[7] = (Quat::from_rotation_y(0.65), Some(Vec3::new(0.0, 0.02, 0.01)));
+        let out_base = stitch_pelvic_surface_onto_preview_mesh(&pos, &idx, &uv, &cfg, &drive, Some(&base_bus));
+        let out_ch7 = stitch_pelvic_surface_onto_preview_mesh(&pos, &idx, &uv, &cfg, &drive, Some(&ch7_bus));
+        let max_delta = out_base
+            .positions
+            .iter()
+            .zip(&out_ch7.positions)
+            .map(|(a, b)| a.distance(*b))
+            .fold(0.0f32, f32::max);
+        assert!(max_delta > 1e-4, "channel 7 must visibly displace cage, got {max_delta}");
+
         // Verify custom minimal quad OBJ parses & stitches cleanly.
         let obj = "v -0.3 0 -0.4\nv 0.3 0 -0.4\nv 0.3 0 0.4\nv -0.3 0 0.4\nf 1 4 3 2\n";
         let custom = StudioPelvicCage::from_obj_str("test_custom", obj).expect("parse custom OBJ");
         cfg.cage = custom;
         let out2 = stitch_pelvic_surface_onto_preview_mesh(&pos, &idx, &uv, &cfg, &drive, None);
-        assert!(out2.pelvis_vertex_count > 0);
-        assert!(out2.pelvis_triangle_count > 0);
+        let (exp_v2, exp_t2) = cfg.subdivided_counts();
+        assert_eq!(out2.pelvis_vertex_count, exp_v2);
+        assert_eq!(out2.pelvis_triangle_count, exp_t2);
     }
 }

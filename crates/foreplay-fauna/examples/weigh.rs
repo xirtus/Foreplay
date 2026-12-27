@@ -36,6 +36,7 @@ fn main() {
         Plan::greyhound,
         Plan::bulldog,
         Plan::coyote,
+        Plan::coyote_lean,
         Plan::hyena,
         Plan::fox,
         Plan::fox_lean,

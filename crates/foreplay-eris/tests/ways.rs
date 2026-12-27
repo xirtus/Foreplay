@@ -58,12 +58,9 @@ fn a_bad_leg_makes_a_long_way() {
         let mut w = World::small(5);
         let id = w.join(0, "Andreas", 30);
         if hurt {
-            w.who_mut(id).injuries.push(Injury {
-                part: Part::Leg,
-                bad: 0.8,
-                stays: 0.4,
-                event: 0,
-            });
+            w.who_mut(id)
+                .injuries
+                .push(Injury::new(Wound::BrokenAnkle, true, 0, 0));
         }
         let park = w.land.in_town(0, PlaceKind::Park).next().unwrap();
         assert!(w.choose(Do::Go(park)));

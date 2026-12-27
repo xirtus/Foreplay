@@ -204,7 +204,9 @@ What the cats taught:
 - **A soft, swollen face** is the flesh of the neck pushing out cheeks and brow:
   at the marks the skin must lie on the mask.
 - **A male lion is no lioness with a mane.** Measured from the front, with the eyes
-  equally far apart, his muzzle is a fifth broader (`broad` in `src/mask.rs`).
+  equally far apart, his muzzle is broader at the pads, but bridge, nose and mouth stay slim
+  (`broad` in `src/mask.rs`). Measure each of them by itself: widened all at
+  once, his whole face was too wide.
 - **Changing marks moves bones and paint.** Scanned skulls lie on frozen marks
   (`src/cat_skull.rs`), and `before` in `src/mask.rs` finds old paint again. After
   every change run the tests `the_skeleton_lies` and `lids_meet_over_every_eye`.

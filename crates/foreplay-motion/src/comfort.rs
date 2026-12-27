@@ -162,6 +162,15 @@ impl Rule {
         self.strain(turn).iter().map(|s| hurt(*s).powi(2)).sum::<f32>().sqrt()
     }
 
+    /// How far a turn is past the end of the range, in the direction that is worst off (rad): 0 as
+    /// long as nothing had to tear for it.
+    #[must_use]
+    pub fn past(&self, turn: Quat) -> f32 {
+        let v = self.read(turn);
+        let spans = self.at(v);
+        (0..3).map(|i| (v[i] - spans[i].1[1]).max(spans[i].1[0] - v[i])).fold(0.0, f32::max)
+    }
+
     /// The turn a joint really makes when `turn` is asked: the same in
     /// comfort, then less and less, and never past the end.
     #[must_use]
@@ -248,6 +257,13 @@ impl Body {
     #[must_use]
     pub fn pain(&self, g: &Globals, j: usize) -> f32 {
         self.rules[j].map_or(0.0, |r| r.pain(self.turn(g, j)))
+    }
+
+    /// How far joint `j` is past its end (rad), 0 if it is not: what an outside force has done to it,
+    /// for no movement of its own gets there.
+    #[must_use]
+    pub fn past(&self, g: &Globals, j: usize) -> f32 {
+        self.rules[j].map_or(0.0, |r| r.past(self.turn(g, j)))
     }
 
     /// Brings joint `tip` to `target` (world) by turning the joints of

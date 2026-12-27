@@ -233,10 +233,14 @@ pub enum What {
     ShotGame,
     /// Took somebody for a deer.
     ShotByMistake,
+    /// Hurt, and will not go to the clinic. `n` is the wound times 4, and what speaks against it.
+    RefusedCare,
+    /// Something happened: a fall, a machine. `n` is [`How`](crate::living::wounds::How).
+    Accident,
 }
 
 impl What {
-    pub const ALL: [Self; 172] = {
+    pub const ALL: [Self; 174] = {
         use What::*;
         [
             Nothing,
@@ -411,6 +415,8 @@ impl What {
             Gathered,
             ShotGame,
             ShotByMistake,
+            RefusedCare,
+            Accident,
         ]
     };
 
@@ -672,7 +678,8 @@ impl What {
             Threatened => 3.0,
             ShotByMistake => 5.0,
             Spilled | Cut => 1.0,
-            Slipped | Scared | KeptFind => 1.5,
+            Slipped | Scared | KeptFind | RefusedCare => 1.5,
+            Accident => 2.0,
             LostPurse | TookPet => 2.0,
             Poisoned => 2.0,
             GaveBack | LaidBait => 3.0,
