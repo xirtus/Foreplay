@@ -133,7 +133,7 @@ impl Carriage {
 }
 
 /// Turns joint `j` and all that hangs on it.
-fn swing(sk: &Skeleton, g: &mut Globals, j: usize, by: Quat) {
+pub(crate) fn swing(sk: &Skeleton, g: &mut Globals, j: usize, by: Quat) {
     let pivot = g.pos[j];
     let mut on = vec![false; sk.len()];
     on[j] = true;

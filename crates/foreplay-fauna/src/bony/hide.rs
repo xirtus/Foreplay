@@ -33,6 +33,9 @@ pub struct Spot {
     pub row: Vec2,
     /// A number between 0 and 1 of its own.
     pub own: f32,
+    /// 1 on its left flank and -1 on its right, for a kind that is marked
+    /// [unlike](super::Dress::unlike) on both.
+    pub side: f32,
     /// The body of a game: its [`Cover`](crate::skin::Cover) draws the small
     /// marks, so they are left out here.
     pub plain: bool,
@@ -146,6 +149,8 @@ pub struct Hide {
     ridge: Vec<[f32; 2]>,
     /// Whether this is the blind side of a flatfish.
     blind: bool,
+    /// Whether this is its right flank, marked unlike the left one.
+    right: bool,
 }
 
 /// One point of the finished skin.
@@ -207,15 +212,18 @@ impl Hide {
             cover: rounded(plan.cover),
             ridge: rounded(plan.ridge),
             blind: false,
+            right: false,
             gape: plan.mouth.gape,
         }
     }
 
-    /// The skin of the side that a flatfish lies on.
+    /// The skin of its right flank, where that differs from the left one: the
+    /// side that a flatfish lies on, or other marks.
     #[must_use]
     pub fn under(plan: &'static Plan) -> Self {
         Self {
             blind: plan.dress.flat.is_some(),
+            right: plan.dress.unlike,
             ..Self::new(plan)
         }
     }
@@ -265,6 +273,7 @@ impl Hide {
                 on,
                 row,
                 own: hash(row * vec2(1.0, 2.0) + 60.0),
+                side: if self.right { -1.0 } else { 1.0 },
                 plain: false,
             },
             high,

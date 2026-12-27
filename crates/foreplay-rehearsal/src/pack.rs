@@ -12,7 +12,8 @@
 use crate::rights::{Right, Rights};
 use crate::{fit, learn, measure, read, report};
 use foreplay_motion::comfort::Body;
-use foreplay_motion::instinct::{IN, Instinct, TIPS, axes};
+use foreplay_motion::face_instinct::FaceInstinct;
+use foreplay_motion::instinct::{IN, Instinct, OUT, TIPS, axes, bend};
 use foreplay_motion::own;
 use foreplay_motion::pack::{InstinctPack, PackBusInfo, PackLicense, PackMetadata};
 use foreplay_motion::rig_instinct::{
@@ -231,6 +232,17 @@ pub struct PackConfig {
     pub rig_mode: RigMode,
     pub aux_bones: Vec<String>,
     pub tips: Vec<String>,
+    /// Optional explicit ISO-8601 UTC timestamp for deterministic `.fipack`
+    /// output. `None` uses [`utc_now_iso8601`].
+    pub created_utc: Option<String>,
+    /// Optional isolated facial-muscle controller (`FPFACE01`,
+    /// `/rig/biped/face`) attached as `SECTION_FACE` in the exported `FPACK02`
+    /// container.
+    pub face_instinct: Option<FaceInstinct>,
+    /// Optional deterministic RNG seed switching training to fixed-step
+    /// sequential Adam (no wall-clock or parallel reduction jitter). `None`
+    /// keeps the wall-clock `learn` trainer.
+    pub seed: Option<u64>,
 }
 
 impl Default for PackConfig {
@@ -250,6 +262,9 @@ impl Default for PackConfig {
             rig_mode: RigMode::Auto,
             aux_bones: Vec::new(),
             tips: Vec::new(),
+            created_utc: None,
+            face_instinct: None,
+            seed: None,
         }
     }
 }
@@ -1014,8 +1029,125 @@ pub fn scan_and_fit(
     })
 }
 
+/// Returns `true` if `name` is a standard facial rig bone that belongs in
+/// [`RigClass::BipedFace`] (`/rig/biped/face`) rather than `BipedAux` or
+/// `BipedAnatomy`. Core body bones (`head`, `neck`) and anatomy bones
+/// (`butt_cheek`, `glute`, `vulva`, `labia`, etc.) always return `false`.
+#[must_use]
+pub fn is_biped_face_bone(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    if n.contains("nasolabial") || n.contains("eyeball") {
+        return true;
+    }
+    const ANATOMY_EXCLUSIONS: &[&str] = &[
+        "butt_cheek", "butt", "glute", "vulva", "labia", "clit", "vagina", "anus",
+        "rectum", "pelvic", "perine", "penis", "shaft", "glans", "testis", "testicle",
+        "scrot", "dick", "cock", "breast", "boob", "nipple", "areola", "pubic",
+        "pectoral", "groin", "jiggle", "ball_", "balls",
+    ];
+    if ANATOMY_EXCLUSIONS.iter().any(|tok| n.contains(tok)) {
+        return false;
+    }
+    if foreplay_motion::rig_instinct::is_biped_face_bone(name) {
+        return true;
+    }
+    const FACE_SUBSTRINGS: &[&str] = &[
+        "eyebrow", "eyelid", "upperlid", "lowerlid", "nose", "nostril",
+        "orbicularis", "jawbone", "cheekbone", "nasolabial", "zygomatic",
+        "frontalis", "corrugator", "mentalis", "tongue", "mouth", "cheek",
+        "brow", "chin", "jaw", "lip",
+    ];
+    if FACE_SUBSTRINGS.iter().any(|tok| n.contains(tok)) {
+        return true;
+    }
+    has_ascii_word_token(name, &["lid", "lids", "eye", "eyes"])
+}
+
+fn has_ascii_word_token(name: &str, targets: &[&str]) -> bool {
+    let bytes = name.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_alphabetic() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+            if i > start {
+                let prev = bytes[i - 1];
+                let cur = bytes[i];
+                let next_lower = bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase);
+                if (prev.is_ascii_lowercase() && cur.is_ascii_uppercase())
+                    || (prev.is_ascii_uppercase() && cur.is_ascii_uppercase() && next_lower)
+                {
+                    break;
+                }
+            }
+            i += 1;
+        }
+        let tok = &bytes[start..i];
+        if targets
+            .iter()
+            .any(|t| tok.eq_ignore_ascii_case(t.as_bytes()))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Escapes text for safe interpolation into HTML content and quoted attributes.
+#[must_use]
+pub fn html_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn render_universal_report_html(
+    name: &str,
+    author: &str,
+    clip_paths: &[&str],
+    notes: &[String],
+) -> String {
+    let esc_name = html_escape(name);
+    let author_html = if author.trim().is_empty() {
+        String::new()
+    } else {
+        format!("<p>Author: {}</p>", html_escape(author.trim()))
+    };
+    let notes_html = notes
+        .iter()
+        .map(|n| format!("<li>{}</li>", html_escape(n)))
+        .collect::<Vec<_>>()
+        .join("");
+    let clips_html = if clip_paths.is_empty() {
+        String::new()
+    } else {
+        let items = clip_paths
+            .iter()
+            .map(|p| format!("<li>{}</li>", html_escape(p)))
+            .collect::<Vec<_>>()
+            .join("");
+        format!("<h2>Clips</h2><ul>{items}</ul>")
+    };
+    format!(
+        "<!doctype html><html><meta charset=utf-8><title>{esc_name}</title><body><h1>{esc_name}</h1>{author_html}<ul>{notes_html}</ul>{clips_html}</body></html>"
+    )
+}
+
 /// Strictly partitions animated non-core humanoid bones into separate isolated
-/// schemas: [`RigClass::BipedAnatomy`] (`/rig/biped/anatomy`) and
+/// schemas: [`RigClass::BipedFace`] (`/rig/biped/face`),
+/// [`RigClass::BipedAnatomy`] (`/rig/biped/anatomy`), and
 /// [`RigClass::BipedAux`] (`/rig/biped/aux`).
 fn discover_aux_schemas(clips: &[DiscoveredClip], force_bones: &[String]) -> Vec<RigSchema> {
     struct Agg {
@@ -1066,6 +1198,7 @@ fn discover_aux_schemas(clips: &[DiscoveredClip], force_bones: &[String]) -> Vec
         }
     }
 
+    let mut face_channels = Vec::new();
     let mut anatomy_channels = Vec::new();
     let mut aux_channels = Vec::new();
     for a in map.into_values() {
@@ -1076,7 +1209,16 @@ fn discover_aux_schemas(clips: &[DiscoveredClip], force_bones: &[String]) -> Vec
             continue;
         }
         let predict_pos = a.max_pos_m >= fit::AUX_POS_VAR_M;
-        if is_biped_anatomy_bone(&a.name) {
+        if is_biped_face_bone(&a.name) {
+            face_channels.push(RigChannel::new(
+                &RigClass::BipedFace,
+                a.name,
+                a.parent,
+                predict_pos,
+                a.rest_pos.to_array(),
+                a.rest_rot.to_array(),
+            ));
+        } else if is_biped_anatomy_bone(&a.name) {
             anatomy_channels.push(RigChannel::new(
                 &RigClass::BipedAnatomy,
                 a.name,
@@ -1099,6 +1241,18 @@ fn discover_aux_schemas(clips: &[DiscoveredClip], force_bones: &[String]) -> Vec
 
     let tips: Vec<String> = TIPS.iter().map(|s| (*s).to_string()).collect();
     let mut schemas = Vec::new();
+    if !face_channels.is_empty() {
+        let s = RigSchema::new(
+            RigClass::BipedFace,
+            "Hips".into(),
+            0.84,
+            tips.clone(),
+            face_channels,
+        );
+        if s.is_valid() {
+            schemas.push(s);
+        }
+    }
     if !anatomy_channels.is_empty() {
         let s = RigSchema::new(
             RigClass::BipedAnatomy,
@@ -1231,12 +1385,411 @@ fn build_universal_pairs(
         .collect()
 }
 
+struct DetDice(u64);
+impl DetDice {
+    fn new(seed: u64) -> Self {
+        Self(if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed })
+    }
+
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+}
+
+fn det_steps(seconds: f32) -> usize {
+    (seconds * 20.0).round().clamp(1.0, 20_000.0) as usize
+}
+
+fn det_adam_update(
+    w: &mut [f32],
+    g: &[f32],
+    m1: &mut [f32],
+    m2: &mut [f32],
+    denom: f32,
+    rate: f32,
+    c1: f32,
+    c2: f32,
+    keep: f32,
+) {
+    for i in 0..w.len() {
+        let gi = g[i] / denom;
+        m1[i] = 0.9 * m1[i] + 0.1 * gi;
+        m2[i] = 0.999 * m2[i] + 0.001 * gi * gi;
+        w[i] -= rate * (m1[i] / c1 / ((m2[i] / c2).sqrt() + 1e-8) + keep * w[i]);
+    }
+}
+
+fn det_core_weight(k: usize) -> f32 {
+    match k {
+        0..=2 => 2.0,
+        3..=5 => 0.8,
+        6 | 10 => 1.5,
+        7 | 11 | 14 | 18 => 1.6,
+        8 | 12 | 15 | 19 => 1.0,
+        _ => 0.4,
+    }
+}
+
+fn det_learn_core(
+    data: &[learn::Pair],
+    hidden: &[usize],
+    seconds: f32,
+    seed: u64,
+    sources: String,
+    cancel: Option<&AtomicBool>,
+    on_progress: impl Fn(f32, f32),
+) -> Instinct {
+    let mut d = DetDice::new(seed);
+    let n = data.len().max(1) as f32;
+    let (mut mean, mut scale) = ([0.0f32; IN], [0.0f32; IN]);
+    if !data.is_empty() {
+        for p in data {
+            for i in 0..IN {
+                mean[i] += p.x[i] / n;
+            }
+        }
+        for p in data {
+            for i in 0..IN {
+                scale[i] += (p.x[i] - mean[i]).powi(2) / n;
+            }
+        }
+        for s in &mut scale {
+            *s = 1.0 / s.sqrt().max(0.05);
+        }
+    } else {
+        scale.fill(1.0);
+    }
+    let sizes: Vec<usize> = [IN].iter().chain(hidden).chain(&[OUT]).copied().collect();
+    let mut layers: Vec<(Vec<f32>, Vec<f32>)> = sizes
+        .windows(2)
+        .map(|s| {
+            let k = (3.0 / s[0].max(1) as f32).sqrt();
+            (
+                (0..s[0] * s[1]).map(|_| (d.next() * 2.0 - 1.0) * k).collect(),
+                vec![0.0; s[1]],
+            )
+        })
+        .collect();
+    let end = layers.len() - 1;
+    layers[end].0.iter_mut().for_each(|w| *w *= 0.1);
+    for p in data {
+        for i in 0..OUT {
+            layers[end].1[i] += p.y[i] / n;
+        }
+    }
+    let mut net = Instinct {
+        mean,
+        scale,
+        sizes,
+        layers,
+        sources,
+    };
+    if data.is_empty() {
+        return net;
+    }
+    let zero = |net: &Instinct| {
+        net.layers
+            .iter()
+            .map(|l| (vec![0.0f32; l.0.len()], vec![0.0f32; l.1.len()]))
+            .collect::<Vec<_>>()
+    };
+    let (mut m1, mut m2) = (zero(&net), zero(&net));
+    let batch_size = data.len().min(64).max(1);
+    let steps = det_steps(seconds);
+    let mut last_loss = 0.0f32;
+    for step in 1..=steps {
+        if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+            break;
+        }
+        let mut g = zero(&net);
+        let mut loss = 0.0f32;
+        for _ in 0..batch_size {
+            let idx = (d.next() * n) as usize % data.len();
+            let p = &data[idx];
+            let mut v: Vec<Vec<f32>> =
+                vec![(0..IN).map(|i| (p.x[i] - net.mean[i]) * net.scale[i]).collect()];
+            let mut slope: Vec<Vec<f32>> = Vec::with_capacity(net.layers.len());
+            let last = net.layers.len() - 1;
+            for (l, (w, b)) in net.layers.iter().enumerate() {
+                let x = &v[l];
+                let (mut o, mut s) = (Vec::with_capacity(b.len()), Vec::with_capacity(b.len()));
+                for (row, bias) in w.chunks_exact(x.len()).zip(b) {
+                    let z = row.iter().zip(x).map(|(a, b)| a * b).sum::<f32>() + bias;
+                    let (y, dy) = if l == last { (z, 1.0) } else { bend(z) };
+                    o.push(y);
+                    s.push(dy);
+                }
+                v.push(o);
+                slope.push(s);
+            }
+            let mut e: Vec<f32> = v[last + 1]
+                .iter()
+                .zip(&p.y)
+                .enumerate()
+                .map(|(i, (a, b))| {
+                    let w = det_core_weight(i / 6);
+                    loss += w * (a - b).powi(2) / OUT as f32;
+                    2.0 * w * (a - b) / OUT as f32
+                })
+                .collect();
+            for l in (0..=last).rev() {
+                let x = &v[l];
+                let (w, _) = &net.layers[l];
+                let mut next = vec![0.0; x.len()];
+                for (r, s) in slope[l].iter().enumerate() {
+                    let dy = e[r] * s;
+                    g[l].1[r] += dy;
+                    let row = &w[r * x.len()..(r + 1) * x.len()];
+                    let grow = &mut g[l].0[r * x.len()..(r + 1) * x.len()];
+                    for i in 0..x.len() {
+                        grow[i] += dy * x[i];
+                        next[i] += dy * row[i];
+                    }
+                }
+                e = next;
+            }
+        }
+        let part = (step - 1) as f32 / steps as f32;
+        let rate = 2e-3 * (0.5 + 0.5 * (part * std::f32::consts::PI).cos()) + 1e-5;
+        let (c1, c2) = (
+            1.0 - 0.9f32.powi(step as i32),
+            1.0 - 0.999f32.powi(step as i32),
+        );
+        let denom = batch_size as f32;
+        for l in 0..net.layers.len() {
+            det_adam_update(&mut net.layers[l].0, &g[l].0, &mut m1[l].0, &mut m2[l].0, denom, rate, c1, c2, 1e-3);
+            det_adam_update(&mut net.layers[l].1, &g[l].1, &mut m1[l].1, &mut m2[l].1, denom, rate, c1, c2, 0.0);
+        }
+        last_loss = loss / denom;
+        if step == steps || step % 10 == 0 {
+            on_progress(step as f32 / steps as f32, last_loss);
+        }
+    }
+    on_progress(1.0, last_loss);
+    net
+}
+
+fn det_learn_rig(
+    schema: RigSchema,
+    data: &[learn::RigPair],
+    hidden: &[usize],
+    seconds: f32,
+    seed: u64,
+    sources: String,
+    cancel: Option<&AtomicBool>,
+    on_progress: impl Fn(f32, f32),
+) -> RigInstinct {
+    let in_dim = schema.input_dim();
+    let out_dim = schema.output_dim();
+    let offsets = schema.channel_offsets();
+    let mut d = DetDice::new(seed);
+    let n = data.len().max(1) as f32;
+    let mut mean = vec![0.0f32; in_dim];
+    let mut scale = vec![0.0f32; in_dim];
+    if !data.is_empty() {
+        for p in data {
+            for i in 0..in_dim {
+                mean[i] += p.x[i] / n;
+            }
+        }
+        for p in data {
+            for i in 0..in_dim {
+                scale[i] += (p.x[i] - mean[i]).powi(2) / n;
+            }
+        }
+        for s in &mut scale {
+            *s = 1.0 / s.sqrt().max(0.05);
+        }
+    } else {
+        scale.fill(1.0);
+    }
+    let sizes: Vec<usize> = [in_dim]
+        .iter()
+        .chain(hidden)
+        .chain(&[out_dim])
+        .copied()
+        .collect();
+    let mut layers: Vec<(Vec<f32>, Vec<f32>)> = sizes
+        .windows(2)
+        .map(|s| {
+            let k = (3.0 / s[0].max(1) as f32).sqrt();
+            (
+                (0..s[0] * s[1]).map(|_| (d.next() * 2.0 - 1.0) * k).collect(),
+                vec![0.0; s[1]],
+            )
+        })
+        .collect();
+    let end = layers.len() - 1;
+    layers[end].0.iter_mut().for_each(|w| *w *= 0.1);
+    let mut sum_y = vec![0.0f32; out_dim];
+    let mut cnt_y = vec![0usize; out_dim];
+    for p in data {
+        for (ci, ch) in schema.channels.iter().enumerate() {
+            if !p.mask.get(ci).copied().unwrap_or(false) {
+                continue;
+            }
+            let off = offsets[ci];
+            for k in 0..ch.output_width() {
+                sum_y[off + k] += p.y[off + k];
+                cnt_y[off + k] += 1;
+            }
+        }
+    }
+    for i in 0..out_dim {
+        if cnt_y[i] > 0 {
+            layers[end].1[i] = sum_y[i] / cnt_y[i] as f32;
+        }
+    }
+    let mut net = RigInstinct {
+        schema,
+        mean,
+        scale,
+        sizes,
+        layers,
+        sources,
+    };
+    if data.is_empty() {
+        return net;
+    }
+    let zero = |net: &RigInstinct| {
+        net.layers
+            .iter()
+            .map(|l| (vec![0.0f32; l.0.len()], vec![0.0f32; l.1.len()]))
+            .collect::<Vec<_>>()
+    };
+    let (mut m1, mut m2) = (zero(&net), zero(&net));
+    let batch_size = data.len().min(64).max(1);
+    let steps = det_steps(seconds);
+    let mut last_loss = 0.0f32;
+    for step in 1..=steps {
+        if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+            break;
+        }
+        let mut g = zero(&net);
+        let mut loss = 0.0f32;
+        for _ in 0..batch_size {
+            let idx = (d.next() * n) as usize % data.len();
+            let p = &data[idx];
+            let mut v: Vec<Vec<f32>> = vec![
+                (0..in_dim)
+                    .map(|i| (p.x[i] - net.mean[i]) * net.scale[i])
+                    .collect(),
+            ];
+            let mut slope: Vec<Vec<f32>> = Vec::with_capacity(net.layers.len());
+            let last = net.layers.len() - 1;
+            for (l, (w, b)) in net.layers.iter().enumerate() {
+                let x = &v[l];
+                let (mut o, mut s) = (Vec::with_capacity(b.len()), Vec::with_capacity(b.len()));
+                for (row, bias) in w.chunks_exact(x.len()).zip(b) {
+                    let z = row.iter().zip(x).map(|(a, b)| a * b).sum::<f32>() + bias;
+                    let (y, dy) = if l == last { (z, 1.0) } else { bend(z) };
+                    o.push(y);
+                    s.push(dy);
+                }
+                v.push(o);
+                slope.push(s);
+            }
+            let mut active_dims = 0usize;
+            for (ci, ch) in net.schema.channels.iter().enumerate() {
+                if p.mask.get(ci).copied().unwrap_or(false) {
+                    active_dims += ch.output_width();
+                }
+            }
+            if active_dims == 0 {
+                continue;
+            }
+            let inv_n = 1.0 / active_dims as f32;
+            let mut e = vec![0.0f32; out_dim];
+            for (ci, ch) in net.schema.channels.iter().enumerate() {
+                if !p.mask.get(ci).copied().unwrap_or(false) {
+                    continue;
+                }
+                let off = offsets[ci];
+                for k in 0..ch.output_width() {
+                    let i = off + k;
+                    let diff = v[last + 1][i] - p.y[i];
+                    let w = if k < 6 { 1.0 } else { 1.5 };
+                    loss += w * diff * diff * inv_n;
+                    e[i] = 2.0 * w * diff * inv_n;
+                }
+            }
+            for l in (0..=last).rev() {
+                let x = &v[l];
+                let (w, _) = &net.layers[l];
+                let mut next = vec![0.0; x.len()];
+                for (r, s) in slope[l].iter().enumerate() {
+                    let dy = e[r] * s;
+                    if dy == 0.0 {
+                        continue;
+                    }
+                    g[l].1[r] += dy;
+                    let row = &w[r * x.len()..(r + 1) * x.len()];
+                    let grow = &mut g[l].0[r * x.len()..(r + 1) * x.len()];
+                    for i in 0..x.len() {
+                        grow[i] += dy * x[i];
+                        next[i] += dy * row[i];
+                    }
+                }
+                e = next;
+            }
+        }
+        let part = (step - 1) as f32 / steps as f32;
+        let rate = 2e-3 * (0.5 + 0.5 * (part * std::f32::consts::PI).cos()) + 1e-5;
+        let (c1, c2) = (
+            1.0 - 0.9f32.powi(step as i32),
+            1.0 - 0.999f32.powi(step as i32),
+        );
+        let denom = batch_size as f32;
+        for l in 0..net.layers.len() {
+            det_adam_update(&mut net.layers[l].0, &g[l].0, &mut m1[l].0, &mut m2[l].0, denom, rate, c1, c2, 1e-3);
+            det_adam_update(&mut net.layers[l].1, &g[l].1, &mut m1[l].1, &mut m2[l].1, denom, rate, c1, c2, 0.0);
+        }
+        last_loss = loss / denom;
+        if step == steps || step % 10 == 0 {
+            on_progress(step as f32 / steps as f32, last_loss);
+        }
+    }
+    on_progress(1.0, last_loss);
+    net
+}
+
+fn det_exam_rig_deg(net: &RigInstinct, data: &[learn::RigPair]) -> f32 {
+    if data.is_empty() {
+        return 0.0;
+    }
+    let offsets = net.schema.channel_offsets();
+    let mut err_sum = 0.0f32;
+    let mut count = 0usize;
+    for p in data {
+        let pred = net.answer(&p.x);
+        for (ci, _) in net.schema.channels.iter().enumerate() {
+            if !p.mask.get(ci).copied().unwrap_or(false) {
+                continue;
+            }
+            let off = offsets[ci];
+            let q_pred = foreplay_motion::instinct::turn(&pred[off..off + 6]);
+            let q_real = foreplay_motion::instinct::turn(&p.y[off..off + 6]);
+            err_sum += q_pred.angle_between(q_real).to_degrees();
+            count += 1;
+        }
+    }
+    if count == 0 {
+        0.0
+    } else {
+        err_sum / count as f32
+    }
+}
+
 fn train_universal_bus(
     spec: &fit::UniversalSpec,
     clips: &[&DiscoveredClip],
     seconds: f32,
     hidden_width: usize,
     sources_str: String,
+    seed: Option<u64>,
     cancel: Option<&AtomicBool>,
     progress: &impl Fn(PipelineProgress),
     base_frac: f32,
@@ -1292,26 +1845,44 @@ fn train_universal_bus(
     };
 
     let ns = spec.schema.namespace.clone();
-    let net = learn::learn_rig_with_progress(
-        spec.schema.clone(),
-        &train_pairs,
-        &[hidden_width, hidden_width],
-        seconds,
-        sources_str,
-        cancel,
-        |part, loss| {
-            progress(PipelineProgress {
-                stage: Stage::Training,
-                fraction: base_frac + part * span_frac,
-                message: format!("Training bus {ns} {:.0}% (loss {:.4})", part * 100.0, loss),
-                loss: Some(loss),
-            });
-        },
-    );
+    let on_prog = |part: f32, loss: f32| {
+        progress(PipelineProgress {
+            stage: Stage::Training,
+            fraction: base_frac + part * span_frac,
+            message: format!("Training bus {ns} {:.0}% (loss {:.4})", part * 100.0, loss),
+            loss: Some(loss),
+        });
+    };
+    let net = if let Some(s) = seed {
+        det_learn_rig(
+            spec.schema.clone(),
+            &train_pairs,
+            &[hidden_width, hidden_width],
+            seconds,
+            s,
+            sources_str,
+            cancel,
+            on_prog,
+        )
+    } else {
+        learn::learn_rig_with_progress(
+            spec.schema.clone(),
+            &train_pairs,
+            &[hidden_width, hidden_width],
+            seconds,
+            sources_str,
+            cancel,
+            on_prog,
+        )
+    };
     if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
         return Err("training cancelled".into());
     }
-    let err_deg = learn::exam_rig_deg(&net, &exam_pairs);
+    let err_deg = if seed.is_some() {
+        det_exam_rig_deg(&net, &exam_pairs)
+    } else {
+        learn::exam_rig_deg(&net, &exam_pairs)
+    };
     if RigInstinct::from_bytes(&net.to_bytes()).is_none() {
         return Err(format!(
             "internal error: bus {ns} FPINST02 payload failed self-verification"
@@ -1545,21 +2116,34 @@ pub fn train_and_export(
             ),
             loss: None,
         });
-        let net = learn::learn_with_progress(
-            &data,
-            &[config.size, config.size],
-            core_secs,
-            instinct_sources.clone(),
-            cancel,
-            |part, loss| {
-                progress(PipelineProgress {
-                    stage: Stage::Training,
-                    fraction: progress_cursor + part * span,
-                    message: format!("Training /rig/biped/core {:.0}% (loss {:.4})", part * 100.0, loss),
-                    loss: Some(loss),
-                });
-            },
-        );
+        let core_prog = |part: f32, loss: f32| {
+            progress(PipelineProgress {
+                stage: Stage::Training,
+                fraction: progress_cursor + part * span,
+                message: format!("Training /rig/biped/core {:.0}% (loss {:.4})", part * 100.0, loss),
+                loss: Some(loss),
+            });
+        };
+        let net = if let Some(seed) = config.seed {
+            det_learn_core(
+                &data,
+                &[config.size, config.size],
+                core_secs,
+                seed,
+                instinct_sources.clone(),
+                cancel,
+                core_prog,
+            )
+        } else {
+            learn::learn_with_progress(
+                &data,
+                &[config.size, config.size],
+                core_secs,
+                instinct_sources.clone(),
+                cancel,
+                core_prog,
+            )
+        };
         if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
             return Err("training cancelled".into());
         }
@@ -1582,7 +2166,8 @@ pub fn train_and_export(
         0.0
     };
 
-    // 2. Train each separated humanoid extra bus (`/rig/biped/anatomy`, `/rig/biped/aux`).
+    let mut bus_seed_idx = 1u64;
+    // 2. Train each separated humanoid extra bus (`/rig/biped/face`, `/rig/biped/anatomy`, `/rig/biped/aux`).
     let mut aux_channel_accum = Vec::new();
     let mut aux_err_accum = 0.0f32;
     let mut aux_bus_count = 0usize;
@@ -1591,26 +2176,48 @@ pub fn train_and_export(
         let aux_exam = build_aux_pairs(&sk, &schema, &exam_dcs, 120);
         let ns = schema.namespace.clone();
         let aux_hidden = config.size.min(128).max(32);
-        let net = learn::learn_rig_with_progress(
-            schema.clone(),
-            &aux_train,
-            &[aux_hidden, aux_hidden],
-            per_bus_secs,
-            instinct_sources.clone(),
-            cancel,
-            |part, loss| {
-                progress(PipelineProgress {
-                    stage: Stage::Training,
-                    fraction: progress_cursor + part * bus_span,
-                    message: format!("Training bus {ns} {:.0}% (loss {:.4})", part * 100.0, loss),
-                    loss: Some(loss),
-                });
-            },
-        );
+        let bus_seed = config
+            .seed
+            .map(|s| s ^ bus_seed_idx.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        bus_seed_idx += 1;
+        let bus_prog = |part: f32, loss: f32| {
+            progress(PipelineProgress {
+                stage: Stage::Training,
+                fraction: progress_cursor + part * bus_span,
+                message: format!("Training bus {ns} {:.0}% (loss {:.4})", part * 100.0, loss),
+                loss: Some(loss),
+            });
+        };
+        let net = if let Some(s) = bus_seed {
+            det_learn_rig(
+                schema.clone(),
+                &aux_train,
+                &[aux_hidden, aux_hidden],
+                per_bus_secs,
+                s,
+                instinct_sources.clone(),
+                cancel,
+                bus_prog,
+            )
+        } else {
+            learn::learn_rig_with_progress(
+                schema.clone(),
+                &aux_train,
+                &[aux_hidden, aux_hidden],
+                per_bus_secs,
+                instinct_sources.clone(),
+                cancel,
+                bus_prog,
+            )
+        };
         if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
             return Err("training cancelled".into());
         }
-        let err_deg = learn::exam_rig_deg(&net, &aux_exam);
+        let err_deg = if bus_seed.is_some() {
+            det_exam_rig_deg(&net, &aux_exam)
+        } else {
+            learn::exam_rig_deg(&net, &aux_exam)
+        };
         if RigInstinct::from_bytes(&net.to_bytes()).is_none() {
             return Err(format!("internal error: bus {ns} failed self-verification"));
         }
@@ -1652,12 +2259,17 @@ pub fn train_and_export(
     let mut first_univ_tips: Vec<String> = Vec::new();
     for (gid, u_clips) in chosen_univ_by_group {
         let spec = &scan.universal_specs[gid];
+        let bus_seed = config
+            .seed
+            .map(|s| s ^ bus_seed_idx.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        bus_seed_idx += 1;
         let (net, err_deg, tr_n, ex_n) = train_universal_bus(
             spec,
             &u_clips,
             per_bus_secs,
             config.size,
             instinct_sources.clone(),
+            bus_seed,
             cancel,
             &progress,
             progress_cursor,
@@ -1707,30 +2319,42 @@ pub fn train_and_export(
     } else {
         0.0
     };
-    let rig_mode = match (core_net.is_some(), trained_buses.len()) {
-        (true, 0) => "humanoid".to_string(),
-        (true, 1)
+    let rig_mode = match (core_net.is_some(), trained_buses.len(), config.face_instinct.is_some()) {
+        (true, 0, false) => "humanoid".to_string(),
+        (true, 0, true) => "humanoid+face".to_string(),
+        (true, 1, false)
             if matches!(
                 trained_buses[0].rig_class(),
-                RigClass::BipedAnatomy | RigClass::BipedAux
+                RigClass::BipedAnatomy | RigClass::BipedAux | RigClass::BipedFace
             ) =>
         {
             "humanoid+aux".to_string()
         }
-        (false, 1) => "universal".to_string(),
+        (false, 1, false) => "universal".to_string(),
         _ => "multi-bus".to_string(),
     };
 
     progress(PipelineProgress {
         stage: Stage::Packing,
         fraction: 0.9,
-        message: format!("Packing {} isolated bus(es) into .fipack...", trained_buses.len() + usize::from(core_net.is_some())),
+        message: format!(
+            "Packing {} isolated bus(es) into .fipack...",
+            trained_buses.len()
+                + usize::from(core_net.is_some())
+                + usize::from(config.face_instinct.is_some())
+        ),
         loss: None,
     });
 
     let slug = slugify(&config.name);
     let pack_file = format!("{slug}.fipack");
-    let created_utc = utc_now_iso8601();
+    let created_utc = config
+        .created_utc
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(utc_now_iso8601);
 
     let metadata = PackMetadata {
         name: config.name.trim().to_string(),
@@ -1765,7 +2389,10 @@ pub fn train_and_export(
     } else {
         trained_buses[0].to_bytes()
     };
-    let pack = InstinctPack::new_multi_bus(metadata, core_net, trained_buses);
+    let mut pack = InstinctPack::new_multi_bus(metadata, core_net, trained_buses);
+    if let Some(face) = config.face_instinct.clone() {
+        pack = pack.with_face(face);
+    }
 
     let pack_path = config.out_dir.join(&pack_file);
     let instinct_path = config.out_dir.join("instinct.bin");
@@ -1828,16 +2455,8 @@ pub fn train_and_export(
             ));
         }
         std::fs::write(&moves_path, tsv).map_err(|e| e.to_string())?;
-        let html = format!(
-            "<!doctype html><html><meta charset=utf-8><title>{}</title><body><h1>{}</h1><ul>{}</ul></body></html>",
-            config.name,
-            config.name,
-            notes
-                .iter()
-                .map(|n| format!("<li>{n}</li>"))
-                .collect::<Vec<_>>()
-                .join("")
-        );
+        let clip_paths: Vec<&str> = scan.clips.iter().map(|c| c.rel_path.as_str()).collect();
+        let html = render_universal_report_html(&config.name, &config.author, &clip_paths, &notes);
         std::fs::write(&report_path, html).map_err(|e| e.to_string())?;
     }
 
@@ -2080,5 +2699,258 @@ mod tests {
         let s = serde_json::to_string_pretty(&m).expect("serialize");
         let d: PackManifest = serde_json::from_str(&s).expect("deserialize");
         assert_eq!(d, m);
+    }
+
+    fn make_aux_track(name: &str, parent: &str, frames: usize, amp_rad: f32) -> fit::AuxChannelClip {
+        let local_rot = (0..frames)
+            .map(|i| {
+                let phase = i as f32 / frames.max(1) as f32 * std::f32::consts::TAU;
+                foreplay_motion::Quat::from_rotation_x(phase.sin() * amp_rad)
+            })
+            .collect();
+        fit::AuxChannelClip {
+            name: name.into(),
+            parent: parent.into(),
+            rest_local_pos: foreplay_motion::Vec3::ZERO,
+            rest_local_rot: foreplay_motion::Quat::IDENTITY,
+            local_pos: vec![foreplay_motion::Vec3::ZERO; frames],
+            local_rot,
+        }
+    }
+
+    fn make_humanoid_clip(name: &str, clip: foreplay_motion::skeleton::Clip, aux_tracks: Vec<fit::AuxChannelClip>) -> DiscoveredClip {
+        let sk = own::skeleton();
+        let last = clip.len().saturating_sub(1);
+        let card = measure::Card {
+            seconds: clip.len() as f32 / clip.fps,
+            beat: None,
+            speed: 1.5,
+            rise: 0.0,
+            hips: [0.85, 0.90, 0.95],
+            lean: 5.0,
+            tips: [(1.0, 0.5); 5],
+            planted: [0.4, 0.4],
+            strain: (0.1, "Hips".into()),
+            covered: 0.8,
+            keys: [0, last / 2, last],
+        };
+        DiscoveredClip {
+            folder_index: 0,
+            rel_path: format!("loco/{name}.glb"),
+            full_path: PathBuf::from(format!("{name}.glb")),
+            group: "loco".into(),
+            source_label: "loco".into(),
+            name: name.into(),
+            joint_count: sk.len(),
+            duration_s: clip.len() as f32 / clip.fps,
+            frame_count: clip.len(),
+            right: Right::Open,
+            fit_status: FitStatus::Ready,
+            fit_off_cm: 0.0,
+            skeleton_family: "humanoid".into(),
+            default_selected: true,
+            row: Some(report::Row {
+                group: "loco".into(),
+                name: name.into(),
+                right: Right::Open,
+                off: 0.0,
+                clip,
+                card,
+            }),
+            aux_tracks,
+            universal_take: None,
+            universal_group: None,
+            is_universal: false,
+        }
+    }
+
+    fn synthetic_humanoid_scan_with_mixed_bones() -> ScanResult {
+        let style = own::Style::default();
+        let names = [
+            "alpha", "bravo", "charlie", "delta", "echo", "foxtrot",
+            "golf", "hotel", "india", "juliet", "kilo", "lima",
+        ];
+        let clips: Vec<DiscoveredClip> = names
+            .iter()
+            .enumerate()
+            .map(|(i, nm)| {
+                let clip = if i % 2 == 0 {
+                    own::run(&own::Style {
+                        arm_swing: 15.0 + i as f32 * 8.0,
+                        elbow: 40.0 + i as f32 * 7.0,
+                        stride_s: 0.55 + i as f32 * 0.14,
+                        ..style
+                    }, 1.8 + i as f32 * 0.45)
+                } else {
+                    own::walk(&own::Style {
+                        walk_speed: 0.8 + i as f32 * 0.25,
+                        stride_s: 0.75 + i as f32 * 0.22,
+                        arm_swing: 10.0 + i as f32 * 9.0,
+                        elbow: 15.0 + i as f32 * 8.0,
+                        bounce: 0.015 + i as f32 * 0.012,
+                        ..style
+                    })
+                };
+                let n = clip.len();
+                let aux = vec![
+                    make_aux_track("Jaw", "Head", n, 0.35),
+                    make_aux_track("UpperLid.L", "Head", n, 0.4),
+                    make_aux_track("LeftEye", "Head", n, 0.25),
+                    make_aux_track("cheek_L", "Head", n, 0.2),
+                    make_aux_track("Vulva", "Hips", n, 0.3),
+                    make_aux_track("butt_cheek.L", "Hips", n, 0.25),
+                    make_aux_track("Hair_Front", "Head", n, 0.45),
+                    make_aux_track("Cape_01", "Chest", n, 0.35),
+                ];
+                make_humanoid_clip(nm, clip, aux)
+            })
+            .collect();
+        ScanResult {
+            folders: vec![PathBuf::from("synthetic")],
+            clips,
+            skipped_files: BTreeMap::new(),
+            families: 1,
+            rig_mode: "multi-bus".into(),
+            aux_channel_names: Vec::new(),
+            universal_specs: Vec::new(),
+            universal_spec: None,
+        }
+    }
+
+    fn unique_temp_dir(tag: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("fp_rehearsal_{tag}_{}_{stamp}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn face_bone_partition_three_way_zero_leakage_and_section_face_round_trip() {
+        for bone in [
+            "jaw", "Jaw_01", "chin", "brow_inner_L", "eyebrow.R", "eyelid_upper_L",
+            "lid_lower_R", "UpperLid.L", "LeftEye", "RightEye", "eye_L", "cheek.L",
+            "lip_upper", "mouth_corner.L", "nose", "nose_tip", "nostril_R", "tongue_01",
+            "nasolabial_L", "eyeballs", "zygomatic_R", "orbicularis_oris", "orbicularis_oculi_L",
+            "frontalis_L", "corrugator_R", "mentalis",
+        ] {
+            assert!(is_biped_face_bone(bone), "expected face bone: {bone}");
+        }
+        for bone in [
+            "Head", "HeadEnd", "Neck", "Neck1", "Hips", "Chest",
+            "Slide_01", "Solid_Ref", "Valid_Bone",
+            "butt_cheek.L", "glute_R", "Vulva", "labia_majora", "Breast.L",
+            "pelvic_floor", "Hair_Front", "Cape_01", "LeftHandIndex1",
+        ] {
+            assert!(!is_biped_face_bone(bone), "expected non-face bone: {bone}");
+        }
+
+        let scan = synthetic_humanoid_scan_with_mixed_bones();
+        let schemas = discover_aux_schemas(&scan.clips, &[]);
+        assert_eq!(schemas.len(), 3, "expected Face, Anatomy, Aux schemas");
+        let by_class = |cls: RigClass| -> Vec<String> {
+            schemas
+                .iter()
+                .find(|s| s.rig_class == cls)
+                .unwrap_or_else(|| panic!("missing schema for {cls:?}"))
+                .channels
+                .iter()
+                .map(|c| c.name.clone())
+                .collect()
+        };
+        let face = by_class(RigClass::BipedFace);
+        let anat = by_class(RigClass::BipedAnatomy);
+        let aux = by_class(RigClass::BipedAux);
+        assert_eq!(face, vec!["cheek_L", "Jaw", "LeftEye", "UpperLid.L"]);
+        assert_eq!(anat, vec!["butt_cheek.L", "Vulva"]);
+        assert_eq!(aux, vec!["Cape_01", "Hair_Front"]);
+        assert!(face.iter().all(|b| !anat.contains(b) && !aux.contains(b)));
+        assert!(anat.iter().all(|b| !aux.contains(b)));
+
+        let out_dir = unique_temp_dir("face_rt");
+        let face_ctrl = FaceInstinct::neutral("section-face-test");
+        let cfg = PackConfig {
+            name: "Multi Section Face Pack".into(),
+            author: "Tester".into(),
+            license: PackLicense::Open,
+            out_dir: out_dir.clone(),
+            minutes: 0.01,
+            size: 32,
+            created_utc: Some("2026-01-01T00:00:00Z".into()),
+            face_instinct: Some(face_ctrl.clone()),
+            seed: Some(42),
+            ..PackConfig::default()
+        };
+        let selected = vec![true; scan.clips.len()];
+        let out = train_and_export(&scan, &selected, &cfg, None, |_| {}).expect("export");
+        let reloaded = InstinctPack::load(&out.pack_path).expect("reload");
+        assert!(reloaded.core().is_some());
+        assert_eq!(reloaded.buses().len(), 3);
+        assert!(reloaded.bus("/rig/biped/face").is_some());
+        assert!(reloaded.bus("/rig/biped/anatomy").is_some());
+        assert!(reloaded.bus("/rig/biped/aux").is_some());
+        assert_eq!(reloaded.face(), Some(&face_ctrl));
+        let _ = std::fs::remove_dir_all(&out_dir);
+    }
+
+    #[test]
+    fn train_and_export_is_bit_exact_deterministic_with_seed_and_created_utc() {
+        let scan = synthetic_humanoid_scan_with_mixed_bones();
+        let selected = vec![true; scan.clips.len()];
+        let dir_a = unique_temp_dir("det_a");
+        let dir_b = unique_temp_dir("det_b");
+        let face_ctrl = FaceInstinct::neutral("det-face");
+        let make_cfg = |out_dir: PathBuf| PackConfig {
+            name: "Determinism Test".into(),
+            author: "CI".into(),
+            description: "bit-exact check".into(),
+            license: PackLicense::Open,
+            out_dir,
+            minutes: 0.01,
+            size: 32,
+            created_utc: Some("2026-01-01T00:00:00Z".into()),
+            face_instinct: Some(face_ctrl.clone()),
+            seed: Some(0xDEAD_BEEF_1234_5678),
+            ..PackConfig::default()
+        };
+        let out_a = train_and_export(&scan, &selected, &make_cfg(dir_a.clone()), None, |_| {})
+            .expect("run a");
+        let out_b = train_and_export(&scan, &selected, &make_cfg(dir_b.clone()), None, |_| {})
+            .expect("run b");
+        let bytes_a = std::fs::read(&out_a.pack_path).expect("read a");
+        let bytes_b = std::fs::read(&out_b.pack_path).expect("read b");
+        assert_eq!(bytes_a, bytes_b, ".fipack bytes must be bit-exact identical");
+        assert_eq!(
+            foreplay_motion::pack::fnv1a_64(&bytes_a),
+            foreplay_motion::pack::fnv1a_64(&bytes_b),
+            "FNV-1a checksums must match"
+        );
+        assert_eq!(out_a.manifest.created_utc, "2026-01-01T00:00:00Z");
+        assert_eq!(out_a.pack.metadata().created_utc, "2026-01-01T00:00:00Z");
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    #[test]
+    fn report_html_escapes_name_author_and_clip_paths() {
+        assert_eq!(
+            html_escape("&<>\"'"),
+            "&amp;&lt;&gt;&quot;&#39;"
+        );
+        let xss_name = "<script>alert('xss')</script>";
+        let xss_author = "Eve & \"Co\" <img src=x onerror='1'>";
+        let xss_path = "clips/<svg onload=\"boom\">'.glb";
+        let notes = vec!["note <tag> & 'quote' \"d\"".to_string()];
+        let html = render_universal_report_html(xss_name, xss_author, &[xss_path], &notes);
+        assert!(!html.contains("<script>"));
+        assert!(!html.contains("<img"));
+        assert!(!html.contains("<svg"));
+        assert!(html.contains("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;"));
+        assert!(html.contains("Eve &amp; &quot;Co&quot; &lt;img src=x onerror=&#39;1&#39;&gt;"));
+        assert!(html.contains("clips/&lt;svg onload=&quot;boom&quot;&gt;&#39;.glb"));
+        assert!(html.contains("note &lt;tag&gt; &amp; &#39;quote&#39; &quot;d&quot;"));
     }
 }

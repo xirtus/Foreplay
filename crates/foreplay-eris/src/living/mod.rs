@@ -34,6 +34,8 @@
 
 pub mod animal;
 pub mod body;
+/// Hunts, second by second.
+pub mod chase;
 pub mod circles;
 pub mod city;
 pub mod danger;
@@ -58,6 +60,8 @@ pub mod player;
 pub mod rng;
 pub mod spaces;
 pub mod stalk;
+pub mod sea;
+pub mod shore;
 pub mod story;
 pub mod street;
 pub mod stuff;
@@ -66,5 +70,6 @@ pub mod trust;
 pub mod ways;
 pub mod web;
 pub mod world;
+pub mod wounds;
 
 pub use world::{Purse, World};

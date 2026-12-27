@@ -27,6 +27,7 @@ foreplay-player = { path = "../foreplay-player" }
 foreplay-polyamour = { path = "../foreplay-polyamour" }
 foreplay-persona = { path = "../foreplay-persona" }
 foreplay-motion = { path = "../foreplay-motion" }
+foreplay-rehearsal = { path = "../foreplay-rehearsal" }
 foreplay-people = { path = "../foreplay-people" }
 foreplay-physiology = { path = "../foreplay-physiology", features = ["skin", "people"] }
 foreplay-skin = { path = "../foreplay-skin" }

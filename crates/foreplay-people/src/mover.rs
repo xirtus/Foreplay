@@ -14,6 +14,7 @@ use crate::{Person, PoseSpec};
 use bevy_math::{Quat, Vec3};
 use foreplay_motion::body::{BodyBone, BodyDriver, BodyPose, GENNY};
 use foreplay_motion::joints::Ankle;
+use foreplay_motion::supple::Supple;
 use foreplay_motion::database::Database;
 use foreplay_motion::own::{self, Style};
 use foreplay_motion::reflex::{Reflex, Startle, Wits, within_reach};
@@ -47,6 +48,11 @@ impl MotionLibrary {
             db: Arc::new(db),
             runs: Arc::new(runs),
         }
+    }
+
+    /// The clips themselves, for others who move on them.
+    pub fn database(&self) -> Arc<Database> {
+        self.db.clone()
     }
 }
 
@@ -89,6 +95,19 @@ pub fn body_bones(person: &Person) -> Vec<BodyBone> {
         .collect()
 }
 
+/// How far this person's hips and knees go: as those of people of that sex do, some more and some
+/// less, always the same for the same person. Nobody says yet how old somebody is.
+#[must_use]
+pub fn supple(recipe: &crate::person::PersonRecipe) -> Supple {
+    // The sum of twelve even numbers is close to a bell of width 1.
+    let mut x = recipe.seed ^ 0x9E37_79B9_7F4A_7C15;
+    let more = (0..12).map(|_| {
+        x = x.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+        (x >> 40) as f32 / (1u32 << 24) as f32
+    });
+    Supple { woman: 1.0 - recipe.sex, more: more.sum::<f32>() - 6.0, ..Supple::default() }
+}
+
 /// A driven body's pose for [`Person::pose`], raised by `ground`.
 pub fn pose_spec(driver: &BodyDriver, pose: &BodyPose, ground: f32) -> PoseSpec {
     let r = pose.root;
@@ -109,7 +128,9 @@ impl Mover {
         let bones = body_bones(person);
         let scale = BodyDriver::new(&library.db.skeleton, &GENNY, bones.clone())?.leg_ratio;
         // The motion is scaled to the person, so the driver sees equal legs.
-        let driver = BodyDriver::new(&library.db.skeleton.scaled(scale), &GENNY, bones)?;
+        let sk = library.db.skeleton.scaled(scale);
+        let mut driver = BodyDriver::new(&sk, &GENNY, bones)?;
+        driver.set_supple(&sk, supple(&person.recipe));
         let flat = Vec3::new(pos[0], 0.0, pos[2]);
         let mut mover = Self {
             matcher: Matcher::new(library.db.clone(), "stand", flat / scale, yaw),
@@ -183,6 +204,12 @@ impl Mover {
     /// the caller: [`foreplay_motion::mood::Bearing::pace`].
     pub fn carries_mood(&mut self, feels: foreplay_motion::feeling::Feels) {
         self.reflex.mood = feels;
+    }
+
+    /// What hurts them: on [`Self::follow_on`] they limp and hold it, each place in its own way.
+    /// Their pace is up to the caller: [`Aches::pace`](foreplay_motion::reflex::Aches::pace).
+    pub fn aches(&mut self, aches: foreplay_motion::reflex::Aches) {
+        self.reflex.aches = aches;
     }
 
     /// Was the last step [`Self::follow_on`]? Then poses are in the world,
