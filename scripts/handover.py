@@ -143,7 +143,10 @@ def split(body: str) -> tuple[str, dt.datetime | None, str]:
         position = body
     else:
         position = body[start + 1 :] if start >= 0 else ""
-    return (holder[1].strip() if holder else FREE), when, position
+    name = holder[1].strip() if holder else FREE
+    if re.match(r"free\b(?!,)", name, re.I):  # "free (last: Claude ...)", written by hand
+        name = FREE
+    return name, when, position
 
 
 def join(holder: str, position: str) -> str:
@@ -200,7 +203,7 @@ def pieces() -> list[dict]:
 def ago(when: dt.datetime | None) -> str:
     if when is None:
         return "never saved"
-    minutes = int((now() - when).total_seconds() // 60)
+    minutes = max(0, int((now() - when).total_seconds() // 60))
     if minutes < 90:
         return f"saved {minutes} min ago"
     return f"saved {minutes // 60} h ago"

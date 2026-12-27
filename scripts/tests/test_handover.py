@@ -47,6 +47,11 @@ class Handover(unittest.TestCase):
     def test_times_written_by_hand_count_too(self):
         self.assertIsNotNone(handover.split("**Holder:** Gemini\n**Saved:** 2026-12-27T09:30Z\n\n## Goal\nx")[1])
 
+    def test_free_written_by_hand_is_free(self):
+        body = handover.join("free (last: Claude, Opus, fur)", "## Goal\nx\n")
+        self.assertIsNone(handover.holds(body))
+        self.assertIsNotNone(handover.holds(handover.join("Codex, GPT-5, fur", "## Goal\nx\n")))
+
     def test_only_the_first_claim_on_the_same_state_wins(self):
         body = handover.join(handover.FREE, handover.TEMPLATE)
         mark, stamp = handover.claim_mark(body), handover.now().strftime("%Y-%m-%dT%H:%M:%SZ")
