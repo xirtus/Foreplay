@@ -407,12 +407,19 @@ impl Run {
             // Everybody at their own pace, the first one furthest down.
             let last = 3 * (crew.len() - 1);
             let from = |k: usize| line[last - 3 * k];
+            // Each the way the line goes there.
+            let goes = |k: usize| {
+                let i = last - 3 * k;
+                let way = line[i + 1] - line[i];
+                (way.x.atan2(way.z), way.normalize() * 7.0)
+            };
+            let goes = |k: usize| if scene == "trail" { goes(k) } else { (yaw, way.normalize() * 7.0) };
             let shift = from(0);
-            rider = if last > 0 { Rider::new(me.build().clone(), Skis::POWDER, &m, &cover, (shift.x, shift.z), yaw) } else { rider };
-            rider.skier.velocity = way.normalize() * 7.0;
+            rider = if last > 0 { Rider::new(me.build().clone(), Skis::POWDER, &m, &cover, (shift.x, shift.z), goes(0).0) } else { rider };
+            rider.skier.velocity = goes(0).1;
             let others = crew.iter().enumerate().skip(1).map(|(k, w)| {
-                let mut r = Rider::new(w.me.build().clone(), Skis::POWDER, &m, &cover, (from(k).x, from(k).z), yaw);
-                r.skier.velocity = way.normalize() * 7.0;
+                let mut r = Rider::new(w.me.build().clone(), Skis::POWDER, &m, &cover, (from(k).x, from(k).z), goes(k).0);
+                r.skier.velocity = goes(k).1;
                 let mut p = Pilot::new(line.clone(), pilot.fast + 0.4 * k as f32, pilot.beat - 0.17 * k as f32);
                 p.shun.clone_from(&pilot.shun);
                 p.low.clone_from(&pilot.low);
@@ -1147,13 +1154,15 @@ fn plan(run: &mut Run, scout: &mut Run, t: f32, frames: usize, gap: f32, [from, 
                 let i = long.partition_point(|l| *l < s).clamp(1, line.len() - 1);
                 line[i - 1].lerp(line[i], ((s - long[i - 1]) / (long[i] - long[i - 1]).max(1e-3)).clamp(0.0, 1.0))
             };
-            let mut off = 0.0f32;
+            let (mut off, mut offs) = (0.0f32, vec![]);
             let been: Vec<Vec3> = calm.iter().map(|p| {
                 let s = (0..=(long[long.len() - 1] / 0.1) as usize).map(|k| k as f32 * 0.1).min_by(|a, b| (at(*a) - *p).with_y(0.0).length().total_cmp(&(at(*b) - *p).with_y(0.0).length())).unwrap_or(0.0);
-                off = off.max((at(s) - *p).with_y(0.0).length());
+                let aside = (at(s) - *p).with_y(0.0).length();
+                off = off.max(aside);
+                offs.push((aside * 100.0) as i32);
                 Vec3::splat(s + f[0])
             }).collect();
-            eprintln!("they stay within {off:.2} m of the middle of the trail");
+            eprintln!("they stay within {off:.2} m of the middle of the trail: {:?} cm", offs.iter().step_by(6).collect::<Vec<_>>());
             let eyes: Vec<Vec3> = even(&been, 0.5).iter().map(|s| {
                 let (p, way) = (at(s.x), (at(s.x + 1.0) - at(s.x - 1.0)).with_y(0.0).normalize_or(Vec3::Z));
                 let p = p + Vec3::Y.cross(way) * f[1];

@@ -43,7 +43,7 @@ impl Trail {
         let (n, size) = (1024u32, num("SIZE", 230.0));
         let cell = size / (n - 1) as f32;
         let config = MapConfig { seed: num("SEED", 5.0) as u64, size_m: size, cells: n, roads: 0, ..MapConfig::new(MapPlace::Alpine) };
-        let winter = Winter { depth: num("DEPTH", 0.95), rho: 90.0, evens: 0.35, gaps: 0.0, weak: None, ..Winter::default() };
+        let winter = Winter { depth: num("DEPTH", 1.4), rho: 90.0, evens: 0.35, gaps: 0.0, weak: None, ..Winter::default() };
         // The side of a mountain, down along Z: pitches and benches, hollows and backs. TerrainForge cuts its rock out of it.
         let mut side = foreplay_terrain::HeightField::new(n, n, Vec2::ZERO, cell).expect("a grid");
         let seed = num("SEED", 5.0);
@@ -66,7 +66,7 @@ impl Trail {
         let (bare, _) = laid(&config);
         let way = bare.best(num("LONG", 130.0), num("STEEP", 0.50));
         assert!(way.len() > 10, "nowhere to go down");
-        let bend = num("BEND", 3.2);
+        let bend = num("BEND", 2.6);
         let pins: Vec<[f32; 3]> = (0..way.len()).step_by(5).enumerate().map(|(k, i)| {
             let on = (way[(i + 2).min(way.len() - 1)] - way[i.saturating_sub(2)]).with_y(0.0).normalize_or(Vec3::Z);
             let side = if k % 2 == 0 { 1.0 } else { -1.0 } * bend * (0.45 + 0.75 * dice(k as f32, 1.0));
@@ -84,7 +84,7 @@ impl Trail {
         let made = &map.land.routes[0];
         eprintln!("a trail of {:.0} m, jumps {:?}", made.length_m, made.jumps.iter().map(|j| (j.lip_m, j.end_m, j.lip_height_m)).collect::<Vec<_>>());
         let mut line: Vec<Vec3> = made.stations.iter().map(|s| s.center).collect();
-        land.tread(&line, 0.5 * WIDE - 0.25, num("PACKED", 330.0));
+        land.tread(&line, 0.5 * WIDE - 0.25, num("PACKED", 420.0));
         let start = line[0];
         land.shift(-start);
         for p in &mut line {
@@ -148,6 +148,12 @@ fn fallen(land: &Mountain, line: &[Vec3]) -> Vec<Log> {
             continue;
         }
         wants.remove(0);
+        // Where the trail goes straight for a while: nobody ducks in the middle of a bend.
+        let bends = |i: usize| {
+            let way = |i: usize| (line[(i + 1).min(line.len() - 1)] - line[i - 1]).with_y(0.0).normalize_or(Vec3::Z);
+            (i.saturating_sub(5).max(1)..(i + 4).min(line.len() - 1)).map(|j| way(j).angle_between(way(i))).fold(0.0, f32::max)
+        };
+        let i = (i..(i + 12).min(line.len() - 6)).min_by(|a, b| bends(*a).total_cmp(&bends(*b))).unwrap_or(i);
         let k = logs.len() as f32;
         let on = (line[i + 1] - line[i - 1]).with_y(0.0).normalize_or(Vec3::Z);
         let across = (Vec3::Y.cross(on) + on * (0.7 * dice(k, 1.0) - 0.35)).normalize() * if logs.len() % 2 == 0 { 1.0 } else { -1.0 };
@@ -160,6 +166,7 @@ fn fallen(land: &Mountain, line: &[Vec3]) -> Vec<Log> {
         while foot < 9.0 && mid.y - rise * foot > top(mid - across * foot) - 0.25 {
             foot += 0.1;
         }
+        eprintln!("a trunk over the trail {:.0} m down, {:.0} degrees of bend there", long, bends(i).to_degrees());
         logs.push(Log { ends: [mid - across * foot - Vec3::Y * rise * foot, mid + across * 6.5 + Vec3::Y * rise * 6.5], thick, over: line[i] });
     }
     logs
