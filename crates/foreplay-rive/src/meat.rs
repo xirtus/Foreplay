@@ -33,6 +33,22 @@ impl Grain {
         seam: 0.5,
         bone: 0.010,
     };
+
+    /// Scales tear strains (`runs`, `splits`) and bone adhesion distance (`bone`)
+    /// by `scale` (clamped to a positive minimum of `0.05`; non-finite values
+    /// fall back to `1.0`). Apply **before** [`Meat::fill`] so each link's cached
+    /// `most` threshold stays in sync with [`Meat::step`].
+    pub fn with_tear_scale(mut self, scale: f32) -> Self {
+        let s = if scale.is_finite() {
+            scale.max(0.05)
+        } else {
+            1.0
+        };
+        self.runs *= s;
+        self.splits *= s;
+        self.bone *= s;
+        self
+    }
 }
 
 /// One place of the flesh at rest.
@@ -294,8 +310,31 @@ impl Meat {
         self.links.iter().map(long).fold(0.0, f32::max)
     }
 
+    /// Mass of a single live cell in kilograms.
+    pub fn cell_mass_kg(&self) -> f32 {
+        self.weigh
+    }
+
+    /// Total mass of all remaining (not yet eaten) cells in kilograms.
+    pub fn remaining_kg(&self) -> f32 {
+        self.gone.iter().filter(|&&g| !g).count() as f32 * self.weigh
+    }
+
+    /// Mass of live cells selected by `mask` in kilograms.
+    pub fn mass_of(&self, mask: &[bool]) -> f32 {
+        self.gone
+            .iter()
+            .zip(mask)
+            .filter(|&(&g, &m)| m && !g)
+            .count() as f32
+            * self.weigh
+    }
+
     /// All that still hangs together with this place.
     pub fn whole(&self, point: u32) -> Vec<bool> {
+        if point as usize >= self.at.len() {
+            return vec![false; self.at.len()];
+        }
         let mut round = vec![Vec::new(); self.at.len()];
         for l in &self.links {
             let [a, b] = l.ends;
@@ -315,39 +354,119 @@ impl Meat {
         own
     }
 
+    fn is_loose(&self, own: &[bool]) -> bool {
+        (0..own.len()).all(|i| !own[i] || !(self.rest[i].fast || self.stuck[i]))
+    }
+
     /// Whether what hangs together with this place holds on to the body no more.
     pub fn loose(&self, point: u32) -> bool {
+        if point as usize >= self.at.len() {
+            return false;
+        }
         let own = self.whole(point);
-        (0..own.len()).all(|i| !own[i] || !(self.rest[i].fast || self.stuck[i]))
+        self.is_loose(&own)
+    }
+
+    /// Eaten mass in kilograms: removes all live cells hanging together with `point`
+    /// if the component holds on to the body no more. Returns `0.0` if `point` is out
+    /// of bounds, already eaten, or still attached.
+    pub fn eat_kg(&mut self, point: u32) -> f32 {
+        let p = point as usize;
+        if p >= self.at.len() || self.gone[p] {
+            return 0.0;
+        }
+        let own = self.whole(point);
+        if !self.is_loose(&own) {
+            return 0.0;
+        }
+        let mut removed = 0usize;
+        for (g, &o) in self.gone.iter_mut().zip(&own) {
+            if o && !*g {
+                *g = true;
+                removed += 1;
+            }
+        }
+        if removed > 0 {
+            self.links
+                .retain(|l| !own[l.ends[0] as usize] && !own[l.ends[1] as usize]);
+            self.live
+                .retain(|l| !own[l[0] as usize] && !own[l[1] as usize]);
+        }
+        removed as f32 * self.weigh
     }
 
     /// It is eaten: all that hangs together with this place is gone. Nothing happens to what
     /// still belongs to the body.
     pub fn eat(&mut self, point: u32) -> bool {
-        if !self.loose(point) {
-            return false;
+        self.eat_kg(point) > 0.0
+    }
+
+    /// Single-pass removal of detached components with fewer than `least` live cells,
+    /// skipping any component containing an index in `but`. Returns `(dropped_kg, piece_count)`.
+    pub fn crumbs_kg(&mut self, least: usize, but: &[u32]) -> (f32, u32) {
+        let n = self.at.len();
+        let mut round = vec![Vec::new(); n];
+        for l in &self.links {
+            let [a, b] = l.ends;
+            round[a as usize].push(b);
+            round[b as usize].push(a);
         }
-        let own = self.whole(point);
-        self.gone.iter_mut().zip(&own).for_each(|(g, o)| *g |= o);
-        self.links.retain(|l| !own[l.ends[0] as usize]);
-        self.live.retain(|l| !own[l[0] as usize]);
-        true
+        let mut skip = vec![false; n];
+        for &b in but {
+            if let Some(slot) = skip.get_mut(b as usize) {
+                *slot = true;
+            }
+        }
+        let mut seen = self.gone.clone();
+        let mut remove = vec![false; n];
+        let mut removed = 0usize;
+        let mut pieces = 0u32;
+        for first in 0..n {
+            if seen[first] {
+                continue;
+            }
+            seen[first] = true;
+            let mut comp = vec![first as u32];
+            let mut head = 0;
+            let mut held = self.rest[first].fast || self.stuck[first];
+            let mut guarded = skip[first];
+            while head < comp.len() {
+                let i = comp[head] as usize;
+                head += 1;
+                for &j in &round[i] {
+                    let ju = j as usize;
+                    held |= self.rest[ju].fast || self.stuck[ju];
+                    guarded |= skip[ju];
+                    if !seen[ju] {
+                        seen[ju] = true;
+                        comp.push(j);
+                    }
+                }
+            }
+            if !held && !guarded && comp.len() < least {
+                pieces += 1;
+                for i in comp {
+                    let iu = i as usize;
+                    if !self.gone[iu] {
+                        self.gone[iu] = true;
+                        remove[iu] = true;
+                        removed += 1;
+                    }
+                }
+            }
+        }
+        if removed > 0 {
+            self.links
+                .retain(|l| !remove[l.ends[0] as usize] && !remove[l.ends[1] as usize]);
+            self.live
+                .retain(|l| !remove[l[0] as usize] && !remove[l[1] as usize]);
+        }
+        (removed as f32 * self.weigh, pieces)
     }
 
     /// Takes away what hangs on to nothing and has fewer places than this.
     pub fn crumbs(&mut self, least: usize, but: &[u32]) {
-        let mut seen = self.gone.clone();
-        for i in 0..self.at.len() {
-            if seen[i] {
-                continue;
-            }
-            let own = self.whole(i as u32);
-            seen.iter_mut().zip(&own).for_each(|(s, o)| *s |= o);
-            let many = own.iter().filter(|o| **o).count();
-            if many < least && but.iter().all(|&b| !own[b as usize]) {
-                self.eat(i as u32);
-            }
-        }
+        let _ = self.crumbs_kg(least, but);
     }
 
     /// Lets time pass: `holds` are places and where teeth or hands take them, `free` says how

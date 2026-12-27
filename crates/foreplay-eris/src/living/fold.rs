@@ -146,6 +146,7 @@ impl World {
             if [
                 g.grass, g.scraps, g.mice, g.berries, g.fish, g.salmon, g.run,
             ] != [0.0; 7]
+                || g.noticed != 0
             {
                 ground.push((i as PlaceId, g));
             }
@@ -307,5 +308,29 @@ impl World {
             times.unpack_ns = t.elapsed().as_nanos() as u64;
         }
         (w, times)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fold_preserves_noticed_when_ground_floats_are_zero() {
+        let mut w = World::small(13);
+        let idx = 0;
+        let p = &mut w.land.places[idx];
+        p.grass = 0.0;
+        p.scraps = 0.0;
+        p.small.mice = 0.0;
+        p.small.berries = 0.0;
+        p.small.fish = 0.0;
+        p.small.salmon = 0.0;
+        p.small.run = 0.0;
+        p.small.noticed = 42;
+
+        let bytes = w.fold();
+        let reopened = World::unfold(Land::grow(13, 1, 42), &bytes);
+        assert_eq!(reopened.land.places[idx].small.noticed, 42);
     }
 }

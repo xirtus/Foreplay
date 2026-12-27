@@ -6,9 +6,11 @@
 //! up and `z` to its left.
 
 use crate::coat::smooth;
-use crate::flesh::Body;
+use crate::flesh::{Body, Net, Vertex, field, steepest};
 use crate::garibaldi::{Fan, Line, Skin, along, beside, hash, noise, scale, trail};
 use crate::lids::Orbit;
+use crate::organs::{Innards, Tissue, smooth_line};
+use crate::plan::Flesh;
 use crate::swim::{Stroke, Swimmer, spine_held, water};
 use crate::wing::{Clay, Held};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -773,6 +775,234 @@ pub fn grow() -> Body {
         .fit(&mut c);
     }
     c.done(&bones())
+}
+
+fn salmon_blob(a: Vec3, b: Vec3, ra: f32, rb: f32, wide: f32, soft: f32) -> Flesh {
+    Flesh {
+        bone: 0,
+        a,
+        b,
+        ra,
+        rb,
+        wide,
+        soft,
+        flush: false,
+    }
+}
+
+fn salmon_at(x: f32, ry: f32, rz: f32) -> Vec3 {
+    let (top, low, wide) = (along(BACK, x), along(LOW, x), along(WIDE, x).max(0.001));
+    let mid = 0.5 * (top + low);
+    let hy = 0.5 * (top - low);
+    let y = mid + ry * hy;
+    let s = ((y - mid) / hy.max(1e-5)).clamp(-0.98, 0.98);
+    let hz = wide * (1.0 - s * s).max(0.0).powf(0.40);
+    vec3(x, y, rz * hz)
+}
+
+fn salmon_clamp(p: Vec3, margin: f32) -> Vec3 {
+    let x = p.x.clamp(0.08, 0.85);
+    let (top, low, wide) = (along(BACK, x), along(LOW, x), along(WIDE, x).max(0.001));
+    let mid = 0.5 * (top + low);
+    let hy = (0.5 * (top - low)).max(1e-4);
+    let y = mid + ((p.y - mid) / hy).clamp(-margin, margin) * hy;
+    let s = ((y - mid) / hy).clamp(-0.98, 0.98);
+    let hz = wide * (1.0 - s * s).max(0.0).powf(0.40);
+    vec3(x, y, p.z.clamp(-hz * margin, hz * margin))
+}
+
+fn salmon_to_game(p: Vec3) -> Vec3 {
+    set(lay(p)) * 0.001
+}
+
+fn salmon_dir_to_game(d: Vec3) -> Vec3 {
+    vec3(d.z, d.y, -d.x).normalize_or(Vec3::Y)
+}
+
+fn add_salmon_mass(
+    all: &mut Innards,
+    name: &'static str,
+    tissue: Tissue,
+    blobs: &[Flesh],
+    plan_cell: f32,
+) {
+    let min_r = blobs.iter().map(|b| b.ra.min(b.rb)).fold(f32::MAX, f32::min);
+    let step = plan_cell.min(min_r * 0.45).max(0.0020);
+    let (points, indices) = Net::sample(blobs, &[], step).skin();
+    let (from, base) = (all.body.indices.len(), all.body.vertices.len() as u32);
+    let colour = tissue.colour();
+    for mut p in points {
+        let n = steepest(p, |q| field(blobs, q));
+        p -= n * (field(blobs, p) / n.length_squared().max(0.25));
+        let q = salmon_clamp(p, 0.68);
+        let (bones, weights) = spine_held(&JOINTS, q.x);
+        let mottle = crate::coat::noise(q * 34.0, 0x5A10_F154);
+        all.body.vertices.push(Vertex {
+            pos: salmon_to_game(q),
+            normal: salmon_dir_to_game(n),
+            colour: colour * (1.0 + 0.14 * mottle),
+            rough: 0.34,
+            hair: 0.0,
+            grain: Vec3::NEG_Z,
+            loose: 0.0,
+            bones,
+            weights,
+        });
+    }
+    all.body.indices.extend(indices.iter().map(|i| i + base));
+    all.close(name, tissue, from);
+}
+
+fn add_salmon_tube(
+    all: &mut Innards,
+    name: &'static str,
+    tissue: Tissue,
+    waypoints: &[Vec3],
+    radius: f32,
+    sides_n: usize,
+    steps: usize,
+) {
+    let raw = smooth_line(waypoints, steps);
+    let path: Vec<Vec3> = raw.into_iter().map(|p| salmon_clamp(p, 0.66)).collect();
+    let last = path.len() - 1;
+    let way = |i: usize| (path[(i + 1).min(last)] - path[i.saturating_sub(1)]).normalize_or(Vec3::X);
+    let mut frames = vec![way(0).any_orthonormal_vector()];
+    for i in 1..=last {
+        let t = way(i);
+        let prev = frames[i - 1];
+        frames.push((prev - t * prev.dot(t)).normalize_or(t.any_orthonormal_vector()));
+    }
+    let from = all.body.indices.len();
+    let base = all.body.vertices.len() as u32;
+    let colour = tissue.colour();
+    for (i, &c) in path.iter().enumerate() {
+        let t = way(i);
+        let u = frames[i];
+        let v = t.cross(u);
+        let end = if i == 0 || i == last { 0.15 } else { 1.0 };
+        let (bones, weights) = spine_held(&JOINTS, c.x);
+        let shade = 0.92 + 0.16 * crate::plan::dice(0x5A10_F154, i as u64);
+        for j in 0..=sides_n {
+            let (s, co) = (j as f32 / sides_n as f32 * TAU).sin_cos();
+            let n = (u * co + v * s).normalize_or(Vec3::Y);
+            let p = salmon_clamp(c + n * (radius * end), 0.68);
+            all.body.vertices.push(Vertex {
+                pos: salmon_to_game(p),
+                normal: salmon_dir_to_game(n),
+                colour: colour * shade,
+                rough: 0.32,
+                hair: 0.0,
+                grain: salmon_dir_to_game(t),
+                loose: 0.0,
+                bones,
+                weights,
+            });
+        }
+    }
+    let stride = (sides_n + 1) as u32;
+    for i in 0..last as u32 {
+        for j in 0..sides_n as u32 {
+            let a = base + i * stride + j;
+            let b = a + 1;
+            let c = a + stride;
+            let d = c + 1;
+            all.body.indices.extend([a, c, b, b, c, d]);
+        }
+    }
+    all.close(name, tissue, from);
+}
+
+/// What is inside a sockeye salmon, skinned to `bones()` via `spine_held`, in
+/// metres matching [`grow`] and [`swimmer`].
+#[must_use]
+pub fn innards(cell: f32) -> Innards {
+    let long_m = LONG * 0.001;
+    let plan_cell = (cell / long_m).clamp(0.005, 0.020);
+    let mut all = Innards::default();
+    all.body.rest = bones().into_iter().map(|p| p * 0.001).collect();
+
+    // Heart (ventral, just behind the gill arches).
+    let heart = [
+        salmon_blob(salmon_at(0.355, -0.44, 0.0), salmon_at(0.402, -0.36, 0.0), 0.017, 0.015, 0.90, 0.005),
+    ];
+    add_salmon_mass(&mut all, "heart", Tissue::Heart, &heart, plan_cell);
+
+    // Gills (four curved arches per side beneath the operculum).
+    let mut gills = Vec::with_capacity(8);
+    for side in [1.0f32, -1.0f32] {
+        for i in 0..4 {
+            let x = 0.295 + 0.013 * i as f32;
+            gills.push(salmon_blob(
+                salmon_at(x, -0.42, 0.42 * side),
+                salmon_at(x + 0.008, 0.14, 0.36 * side),
+                0.0085,
+                0.0080,
+                0.55,
+                0.003,
+            ));
+        }
+    }
+    add_salmon_mass(&mut all, "gills", Tissue::Gill, &gills, plan_cell);
+
+    // Liver (anterior-ventral belly cavity, bilobed).
+    let liver = [
+        salmon_blob(salmon_at(0.405, -0.30, 0.20), salmon_at(0.505, -0.36, 0.24), 0.024, 0.016, 0.78, 0.008),
+        salmon_blob(salmon_at(0.405, -0.28, -0.20), salmon_at(0.495, -0.34, -0.22), 0.022, 0.015, 0.78, 0.008),
+    ];
+    add_salmon_mass(&mut all, "liver", Tissue::Liver, &liver, plan_cell);
+
+    // Stomach (J-shaped mid-belly sac).
+    let stomach = [
+        salmon_blob(salmon_at(0.475, -0.06, 0.12), salmon_at(0.595, -0.18, 0.14), 0.022, 0.020, 0.85, 0.007),
+    ];
+    add_salmon_mass(&mut all, "stomach", Tissue::Stomach, &stomach, plan_cell);
+
+    // Swim bladder (long gas bag dorsal to the gut, below the kidney).
+    let bladder = [
+        salmon_blob(salmon_at(0.425, 0.22, 0.0), salmon_at(0.715, 0.22, 0.0), 0.024, 0.016, 0.82, 0.008),
+    ];
+    add_salmon_mass(&mut all, "swim bladder", Tissue::Air, &bladder, plan_cell);
+
+    // Kidney (dark strip running directly beneath the spine to the posterior cavity).
+    let kidney = [
+        salmon_blob(salmon_at(0.390, 0.48, 0.0), salmon_at(0.755, 0.48, 0.0), 0.014, 0.010, 1.05, 0.005),
+    ];
+    add_salmon_mass(&mut all, "kidney", Tissue::Kidney, &kidney, plan_cell);
+
+    // Spleen (small dark red organ beside the stomach).
+    let spleen = [
+        salmon_blob(salmon_at(0.560, -0.24, -0.28), salmon_at(0.602, -0.26, -0.24), 0.011, 0.009, 0.75, 0.004),
+    ];
+    add_salmon_mass(&mut all, "spleen", Tissue::Spleen, &spleen, plan_cell);
+
+    // Brain (inside neurocranium above/behind the eyes).
+    let brain = [
+        salmon_blob(salmon_at(0.222, 0.26, 0.16), salmon_at(0.262, 0.26, 0.14), 0.010, 0.009, 0.85, 0.003),
+        salmon_blob(salmon_at(0.222, 0.26, -0.16), salmon_at(0.262, 0.26, -0.14), 0.010, 0.009, 0.85, 0.003),
+    ];
+    add_salmon_mass(&mut all, "brain", Tissue::Brain, &brain, plan_cell);
+
+    // Gut (winding from stomach back to vent, spanning posterior swim joints).
+    let mut gut_way = vec![salmon_at(0.585, -0.20, 0.10)];
+    for i in 0..8 {
+        let f = i as f32 / 7.0;
+        let x = 0.54 + 0.19 * f;
+        let side = if i % 2 == 0 { -0.34 } else { 0.34 };
+        let ry = -0.38 + 0.10 * (i as f32 * 1.3).sin();
+        gut_way.push(salmon_at(x, ry, side * (1.0 - 0.35 * f)));
+    }
+    gut_way.push(salmon_at(0.755, -0.34, 0.0));
+    add_salmon_tube(&mut all, "gut", Tissue::Gut, &gut_way, 0.0085, 10, 40);
+
+    // Gullet (from pharynx to stomach).
+    let gullet_way = [
+        salmon_at(0.305, -0.02, 0.0),
+        salmon_at(0.395, 0.02, 0.04),
+        salmon_at(0.480, -0.05, 0.10),
+    ];
+    add_salmon_tube(&mut all, "gullet", Tissue::Gullet, &gullet_way, 0.0095, 8, 16);
+
+    all
 }
 
 /// How it goes: long steady sweeps from the middle back, against the stream.

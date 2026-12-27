@@ -6,7 +6,7 @@ use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::mind::Offer;
 use crate::living::minds::{Wild, wild};
-use crate::living::nature::Season;
+use crate::living::nature::{CARCASS_OFFER_MEAT, Season};
 use crate::living::story::What;
 use crate::living::world::{Purse, World};
 use crate::living::wounds::{Blow, How};
@@ -279,7 +279,10 @@ impl World {
                     Act::Catch,
                     w,
                     80 * MINUTE + spread,
-                    if small.salmon > small.fish {
+                    if small.salmon > small.fish
+                        && small.salmon > small.fish_max * 0.01
+                        && small.salmon >= 1.0
+                    {
                         &[Why::Hungry, Why::SalmonRun]
                     } else {
                         &[Why::Hungry]
@@ -293,17 +296,17 @@ impl World {
             }
         }
         if n.scavenges || !n.prey.is_empty() {
-            for (i, c) in self.carcasses.iter().enumerate() {
+            for c in &self.carcasses {
                 let own =
                     !n.scavenges && c.event != 0 && self.book.events[c.event as usize].who != id;
                 if self.land.places[c.place as usize].town == town
-                    && c.meat > 0.3
+                    && c.meat > CARCASS_OFFER_MEAT
                     && !own
                     && c.pos.distance(here) < 1800.0
                 {
                     add(
                         t.carcass,
-                        Act::Carcass(i as u32),
+                        Act::Carcass(c.of),
                         c.place,
                         50 * MINUTE,
                         &[Why::Hungry, Why::FoundCarcass],
@@ -650,19 +653,19 @@ impl World {
             let cause = self.beings[prey as usize].threads.body;
             let e = self.note(What::Killed, hunter, Some(prey), Some(here), cause, metres);
             self.die(prey, Some(hunter), e);
-            let meat = self.carcasses.last().map_or(0.0, |c| c.meat);
-            // A shark bites an otter and lets go of it.
-            let eats = if p == Species::SeaOtter {
-                0.0
-            } else {
-                (h.nature().mass * 0.16).min(meat)
-            };
-            if let Some(c) = self.carcasses.last_mut() {
+            if let Some(c) = self.carcasses.last_mut().filter(|c| c.of == prey) {
+                let full = h.nature().mass * 0.16;
+                // A shark bites an otter and lets go of it.
+                let eats = if p == Species::SeaOtter {
+                    0.0
+                } else {
+                    (self.beings[hunter as usize].hunger * full).min(c.meat)
+                };
                 c.meat -= eats;
+                let b = &mut self.beings[hunter as usize];
+                b.hunger = (b.hunger - eats / full).max(0.0);
+                self.tally.meals += 1;
             }
-            let b = &mut self.beings[hunter as usize];
-            b.hunger = (b.hunger - eats / (h.nature().mass * 0.16)).max(0.0);
-            self.tally.meals += 1;
             self.start(hunter, Act::Rest, 2 * HOUR);
         } else {
             if reached {
@@ -833,8 +836,8 @@ impl World {
                     self.note(What::CaughtFish, id, None, Some(at), 0, got as i64);
                 }
             }
-            Act::Carcass(i) => {
-                if let Some(c) = self.carcasses.get_mut(i as usize).filter(|c| c.place == at) {
+            Act::Carcass(of) => {
+                if let Some(c) = self.carcasses.iter_mut().find(|c| c.of == of && c.place == at) {
                     let full = n.mass * 0.16;
                     let ate = (self.beings[id as usize].hunger * full).min(c.meat);
                     c.meat -= ate;
@@ -1059,5 +1062,117 @@ mod tests {
         w.try_kill(puma, deer, at);
         assert!(w.beings[puma as usize].hunger.is_finite());
         assert!(w.beings[deer as usize].health.is_finite());
+    }
+
+    #[test]
+    fn carcass_target_survives_hourly_retain() {
+        let mut w = World::small(11);
+        let coyote = (0..w.beings.len() as Id)
+            .find(|&i| w.beings[i as usize].soul == Soul::Animal(Species::Coyote))
+            .unwrap();
+        let mut deer = (0..w.beings.len() as Id)
+            .filter(|&i| w.beings[i as usize].soul == Soul::Animal(Species::Deer));
+        let d1 = deer.next().unwrap();
+        let d2 = deer.next().unwrap();
+        let place = w.land.in_town(0, PlaceKind::Meadow).next().unwrap();
+        for id in [coyote, d1, d2] {
+            let old = w.beings[id as usize].at;
+            w.land.places[old as usize].here.retain(|&o| o != id);
+            w.beings[id as usize].at = place;
+            w.beings[id as usize].trip = None;
+            w.land.places[place as usize].here.push(id);
+        }
+        w.die(d1, None, 0);
+        w.die(d2, None, 0);
+        assert_eq!(w.carcasses.len(), 2);
+
+        w.beings[coyote as usize].hunger = 0.8;
+        let offered = w.weigh_animal(coyote);
+        assert!(
+            offered
+                .iter()
+                .any(|o| o.plan.act == Act::Carcass(d2)),
+            "expected weigh_animal to target carcass by Carcass::of"
+        );
+        w.beings[coyote as usize].act = Act::Carcass(d2);
+        let meat_before = w.carcasses.iter().find(|c| c.of == d2).unwrap().meat;
+        // Mark the earlier carcass spent so hourly retain removes index 0 and shifts d2 to 0.
+        w.carcasses[0].meat = 0.0;
+        let wait = w.next_hour.saturating_sub(w.now);
+        w.advance(wait);
+        assert_eq!(w.carcasses.len(), 1);
+        assert_eq!(w.carcasses[0].of, d2);
+
+        w.beings[coyote as usize].act = Act::Carcass(d2);
+        w.beings[coyote as usize].at = place;
+        w.beings[coyote as usize].hunger = 0.8;
+        w.finish_animal(coyote);
+        assert!(w.carcasses[0].meat < meat_before);
+        assert!(w.beings[coyote as usize].hunger < 0.8);
+    }
+
+    #[test]
+    fn try_kill_respects_hunter_hunger() {
+        let mut killed = false;
+        for seed in 1..40 {
+            let mut w = World::small(seed);
+            let puma = (0..w.beings.len() as Id)
+                .find(|&i| w.beings[i as usize].soul == Soul::Animal(Species::Puma))
+                .unwrap();
+            let deer = (0..w.beings.len() as Id)
+                .find(|&i| w.beings[i as usize].soul == Soul::Animal(Species::Deer))
+                .unwrap();
+            let woods = w.land.in_town(0, PlaceKind::Woods).next().unwrap();
+            for id in [puma, deer] {
+                let old = w.beings[id as usize].at;
+                w.land.places[old as usize].here.retain(|&o| o != id);
+                w.beings[id as usize].at = woods;
+                w.beings[id as usize].trip = None;
+                w.land.places[woods as usize].here.push(id);
+            }
+            w.beings[puma as usize].act = Act::Hunt;
+            w.beings[puma as usize].hunger = 0.25;
+            w.beings[deer as usize].act = Act::Drink;
+            w.beings[deer as usize].health = 0.1;
+            let initial_meat = Species::Deer.nature().mass * 0.6;
+            let full = Species::Puma.nature().mass * 0.16;
+            w.try_kill(puma, deer, woods);
+            if !w.beings[deer as usize].alive {
+                let c = w.carcasses.iter().find(|c| c.of == deer).unwrap();
+                let eaten = initial_meat - c.meat;
+                assert!(
+                    (eaten - 0.25 * full).abs() < 1e-3,
+                    "expected hunter to eat {expected} kg, ate {eaten} kg",
+                    expected = 0.25 * full
+                );
+                assert_eq!(w.beings[puma as usize].hunger, 0.0);
+                killed = true;
+                break;
+            }
+        }
+        assert!(killed, "expected puma to kill deer on at least one seed");
+    }
+
+    #[test]
+    fn salmon_run_not_offered_for_stray_salmon() {
+        let mut w = World::small(3);
+        let bear = (0..w.beings.len() as Id)
+            .find(|&i| w.beings[i as usize].soul == Soul::Animal(Species::Bear))
+            .unwrap();
+        let water = w.land.in_town(0, PlaceKind::Waterhole).next().unwrap();
+        w.beings[bear as usize].hunger = 0.5;
+        let small = &mut w.land.places[water as usize].small;
+        small.fish = 0.0;
+        small.salmon = 0.5;
+
+        let offers = w.weigh_animal(bear);
+        let catch = offers.iter().find(|o| o.plan.act == Act::Catch && o.plan.place == water).unwrap();
+        assert!(!catch.plan.why.contains(&Why::SalmonRun));
+
+        let small = &mut w.land.places[water as usize].small;
+        small.salmon = small.fish_max * 0.1;
+        let offers = w.weigh_animal(bear);
+        let catch = offers.iter().find(|o| o.plan.act == Act::Catch && o.plan.place == water).unwrap();
+        assert!(catch.plan.why.contains(&Why::SalmonRun));
     }
 }

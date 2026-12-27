@@ -1,7 +1,7 @@
 //! A bite at any place of any four-legged animal opens skin, then flesh, and stays with the body.
 
 use foreplay_fauna::unlace::Under;
-use foreplay_fauna::wound::{Detail, Tissue, Wound};
+use foreplay_fauna::wound::{Detail, Tissue, Wound, WoundBite};
 use foreplay_fauna::{Body, Plan, Pose, Quat, Vec3, Walker, bone};
 use std::time::Instant;
 
@@ -131,6 +131,82 @@ fn any_animal_tears_anywhere() {
             assert!(went.longest < 2.5 * jaw, "{} {name}: a strand of {} m", plan.name, went.longest);
         }
     }
+}
+
+#[test]
+fn eats_conserved_tracks_flesh_mass() {
+    let plan = Plan::deer(5);
+    let jaw = 0.045;
+    let under = plan.under();
+    let body = plan.grow(0.012);
+    let walker = Walker::new(&plan, Vec3::ZERO, 0.0);
+    let start = walker.pose();
+    let (at, way) = place(&plan, &start, "haunch");
+    let mut w = Wound::at(&plan, &under, &body, &start, at, jaw, 4.0 * jaw, Detail::GAME);
+
+    let initial_flesh_kg = w.flesh_remaining_kg();
+    assert!(initial_flesh_kg.is_finite() && initial_flesh_kg > 0.0);
+    assert!(!w.loose());
+    let noop = |rem: f32| WoundBite { remaining_flesh_kg: rem, ..WoundBite::default() };
+    assert_eq!(w.eats_conserved(), noop(initial_flesh_kg));
+
+    let drag = |k: usize| {
+        let mut p = start.clone();
+        for j in &mut p.joints {
+            j.1 += Vec3::Z * 0.3 * k as f32 / 24.0;
+        }
+        p
+    };
+    let mut k = 0;
+    let mut flesh_removed_kg = 0.0f32;
+    let mut skin_removed_kg = 0.0f32;
+    for bite in 0..3 {
+        let goal = |k: usize| at - way * (0.25 * jaw * bite as f32) + Vec3::Z * 0.3 * k as f32 / 24.0;
+        assert!(w.bites(goal(k), Quat::IDENTITY) || bite == 2, "bite {bite} holds nothing");
+        if !w.loose() {
+            assert_eq!(w.eats_conserved(), noop(w.flesh_remaining_kg()));
+        }
+        for i in 0..24 {
+            k += 1;
+            let pull = (way + Vec3::Y * 0.3) * (3.4 * jaw * (i as f32 / 20.0).min(1.0));
+            w.step(1.0 / 24.0, &drag(k), Some((goal(k) + pull, Quat::IDENTITY)), &|_| 0.0);
+        }
+        let b = w.eats_conserved();
+        for m in [
+            b.skin_swallowed_kg,
+            b.skin_dropped_kg,
+            b.flesh_swallowed_kg,
+            b.flesh_dropped_kg,
+            b.remaining_flesh_kg,
+            b.total_swallowed_kg(),
+            b.total_dropped_kg(),
+        ] {
+            assert!(m.is_finite() && m >= 0.0, "invalid mass {m} in {b:?}");
+        }
+        assert_eq!(b.remaining_flesh_kg, w.flesh_remaining_kg());
+        flesh_removed_kg += b.flesh_swallowed_kg + b.flesh_dropped_kg;
+        skin_removed_kg += b.skin_swallowed_kg + b.skin_dropped_kg;
+        w.lets_go();
+        assert_eq!(w.eats_conserved(), noop(w.flesh_remaining_kg()));
+    }
+    // Exercise idle cleanup (> 1.0 s with no grip) and verify zero mass leaks silently.
+    for _ in 0..26 {
+        k += 1;
+        w.step(1.0 / 24.0, &drag(k), None, &|_| 0.0);
+    }
+    let idle_drop = w.take_dropped();
+    assert_eq!(idle_drop.remaining_flesh_kg, w.flesh_remaining_kg());
+    flesh_removed_kg += idle_drop.flesh_dropped_kg;
+    skin_removed_kg += idle_drop.skin_dropped_kg;
+
+    let residual = (initial_flesh_kg - (flesh_removed_kg + w.flesh_remaining_kg())).abs();
+    assert!(skin_removed_kg > 0.0, "expected skin mass removed");
+    assert!(flesh_removed_kg > 0.0, "expected flesh mass removed");
+    assert!(
+        residual < 1e-4,
+        "flesh mass not conserved: initial={initial_flesh_kg} removed={flesh_removed_kg} remaining={} residual={residual}",
+        w.flesh_remaining_kg()
+    );
 }
 
 /// The body of a dead animal sinks a little into soft ground. Its skin stays on it.

@@ -1022,8 +1022,8 @@ pub enum Act {
     Mouse,
     /// Catches fish with its paws.
     Catch,
-    /// Eats from this carcass.
-    Carcass(u32),
+    /// Eats from the carcass of this dead animal (`Carcass::of`).
+    Carcass(Id),
     Bins,
     Hens,
     /// Goes where something smells of food.

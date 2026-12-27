@@ -13,6 +13,7 @@ foreplay-motion = { path = "../foreplay-motion" }
 foreplay-rive = { path = "../foreplay-rive" }
 
 [dev-dependencies]
+foreplay-nature = { path = "../foreplay-nature" }
 foreplay-people = { path = "../foreplay-people" }
 image = { workspace = true }
 naga = { version = "30.0.2", features = ["wgsl-in"] }

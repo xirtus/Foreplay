@@ -14,6 +14,7 @@ use std::process::{Command, Stdio};
 
 /// Lines between points, by number of the point.
 const BIRD: [[usize; 2]; 7] = [[0, 1], [1, 8], [2, 5], [2, 3], [3, 4], [5, 6], [6, 7]];
+const HEAD: [[usize; 2]; 5] = [[0, 1], [1, 2], [2, 3], [2, 4], [2, 5]];
 
 /// Draws what is known of picture `n`: white lines are the solved body, dots
 /// are followed points, full dots are marks, and the ring around a dot is its
@@ -46,6 +47,13 @@ pub fn draw(p: &mut Picture, all: &Measured, n: usize, part: Square) {
             for w in there.windows(2) {
                 if let (Some(a), Some(b)) = (seen(w[0]), seen(w[1])) {
                     p.line(on(a.at), on(b.at), thick, [255, 255, 255]);
+                }
+            }
+        }
+        (None, Kind::Head) => {
+            for [a, b] in HEAD {
+                if let (Some(p0), Some(p1)) = (seen(a), seen(b)) {
+                    p.line(on(p0.at), on(p1.at), thick, [255, 255, 255]);
                 }
             }
         }
@@ -141,6 +149,13 @@ fn letters(bytes: &[u8]) -> String {
     out
 }
 
+fn render_html(all: &Measured, code: Option<&str>, video_src: &str) -> String {
+    let data = serde_json::json!({ "all": all, "code": code });
+    include_str!("report.html")
+        .replace("/*DATA*/null", &data.to_string().replace("</", "<\\/"))
+        .replace("SEEN_FILM", video_src)
+}
+
 /// Writes it all into a folder: `report.html` (one file, film and all),
 /// `seen.mp4`, `motion.json`, and for a bird `film.rs`, ready for Instinct.
 pub fn write(film: &Film, marks: &Marks, all: &Measured, folder: &Path) -> Result<PathBuf, String> {
@@ -161,14 +176,9 @@ pub fn write(film: &Film, marks: &Marks, all: &Measured, folder: &Path) -> Resul
     if let Some(c) = &code {
         save("film.rs", c.as_bytes())?;
     }
-    let data = serde_json::json!({ "all": all, "code": code });
     let film = std::fs::read(&seen).map_err(|e| e.to_string())?;
-    let page = include_str!("report.html")
-        .replace("/*DATA*/null", &data.to_string().replace("</", "<\\/"))
-        .replace(
-            "SEEN_FILM",
-            &format!("data:video/mp4;base64,{}", letters(&film)),
-        );
+    let video_src = format!("data:video/mp4;base64,{}", letters(&film));
+    let page = render_html(all, code.as_deref(), &video_src);
     save("report.html", page.as_bytes())?;
     Ok(folder.join("report.html"))
 }
@@ -192,10 +202,81 @@ pub fn open(path: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::head;
+    use crate::track::Place;
+
     #[test]
     fn letters_are_the_usual_ones() {
         assert_eq!(super::letters(b"Rushes"), "UnVzaGVz");
         assert_eq!(super::letters(b"Rushe"), "UnVzaGU=");
         assert_eq!(super::letters(b"Rush"), "UnVzaA==");
+    }
+
+    #[test]
+    fn head_report_embeds_head_data_and_guards_beat_fact() {
+        let p = |at: [f32; 2]| {
+            Some(Place {
+                at,
+                off: 0.5,
+                marked: true,
+            })
+        };
+        let rows: Vec<[Option<[f32; 2]>; 6]> = vec![
+            [
+                Some([0.0, 0.0]),
+                Some([10.0, 0.0]),
+                Some([20.0, 0.0]),
+                Some([30.0, -5.0]),
+                Some([30.0, 5.0]),
+                Some([35.0, 0.0]),
+            ],
+            [
+                Some([1.0, 0.0]),
+                Some([10.0, 0.0]),
+                Some([20.0, 10.0]),
+                Some([30.0, 0.0]),
+                Some([30.0, 20.0]),
+                Some([38.0, 4.0]),
+            ],
+        ];
+        let tracks: Vec<Vec<Option<Place>>> = (0..6)
+            .map(|s| rows.iter().map(|r| r[s].and_then(p)).collect())
+            .collect();
+        let motion = head::solve(&tracks, 30.0).expect("solve head motion");
+        let measured = Measured {
+            animal: "hawk".into(),
+            film: "feed.mp4".into(),
+            kind: Kind::Head,
+            from: 10,
+            to: 11,
+            rate: 30.0,
+            slower: None,
+            marked: 2,
+            beat: 0.0,
+            beats: Vec::new(),
+            a_second: None,
+            wings: None,
+            wave: None,
+            head: Some(motion),
+            held: vec!["camera still".into()],
+            unknown: vec!["uncalibrated".into()],
+            next: Vec::new(),
+            flight: None,
+            tracks,
+        };
+
+        let html = render_html(&measured, None, "data:video/mp4;base64,");
+        assert!(html.contains("\"kind\":\"head\""));
+        assert!(html.contains("\"max_gape_px\":20.0"));
+        assert!(html.contains("\"max_gape_deg\":90.0"));
+        assert!(html.contains("\"max_pull_speed_px_s\":300.0"));
+        assert!(html.contains("\"mean_pull_speed_px_s\":300.0"));
+        assert!(html.contains("\"valid_frames\":2"));
+        assert!(html.contains("\"total_frames\":2"));
+        assert!(html.contains("all.kind === \"head\" && h"));
+        assert!(html.contains("else if (all.kind !== \"head\")"));
+        assert!(html.contains("else if (h)"));
+        assert!(html.contains("Jaw gape, head angle, and pull speed"));
     }
 }

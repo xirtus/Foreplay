@@ -19,6 +19,8 @@ pub const YEAR: Time = 48;
 pub const RUN: Time = 8;
 /// Below this share of what it can hold, a water counts as fished out.
 const EMPTY: f32 = 0.1;
+/// Minimum carcass meat (kg) worth offering to animals or contesting.
+pub(crate) const CARCASS_OFFER_MEAT: f32 = 0.3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Season {
@@ -285,7 +287,10 @@ impl World {
         }
         let proud = |n: &Nature| n.mass > 5.0 && !n.grazes;
         let worth_it = self.kind(here) == PlaceKind::Waterhole
-            || self.carcasses.iter().any(|c| c.place == here);
+            || self
+                .carcasses
+                .iter()
+                .any(|c| c.place == here && c.meat > CARCASS_OFFER_MEAT);
         if proud(na) && proud(nb) && worth_it {
             self.stand(id, other, here);
         }
@@ -302,7 +307,10 @@ impl World {
         let (win, lose) = if a >= b { (id, other) } else { (other, id) };
         let near = a.min(b) / a.max(b).max(0.001);
         let known = self.regard(lose, win) < -0.3;
-        if near > 0.75 && !known && self.rng.chance(0.35) {
+        // Cheetahs yield rather than risk a lethal brawl with heavier rivals over meat or water.
+        let yields = matches!(self.beings[lose as usize].soul, Soul::Animal(Species::Cheetah))
+            && !matches!(self.beings[win as usize].soul, Soul::Animal(Species::Cheetah));
+        if near > 0.75 && !known && !yields && self.rng.chance(0.35) {
             let e = self.note(What::Clashed, win, Some(lose), Some(here), 0, 0);
             let (deep, light) = (self.rng.range(0.1, 0.4), self.rng.range(0.02, 0.15));
             self.weakens(lose, deep, Some(win), e);
@@ -324,5 +332,49 @@ impl World {
             .iter()
             .filter(|&&o| self.regard(id, o) >= 0.5)
             .count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn face_ignores_carcass_scraps_below_threshold() {
+        let mut w = World::small(7);
+        let bear = (0..w.beings.len() as Id)
+            .find(|&i| w.beings[i as usize].soul == Soul::Animal(Species::Bear))
+            .unwrap();
+        let puma = (0..w.beings.len() as Id)
+            .find(|&i| w.beings[i as usize].soul == Soul::Animal(Species::Puma))
+            .unwrap();
+        let meadow = w.land.in_town(0, PlaceKind::Meadow).next().unwrap();
+        for id in [bear, puma] {
+            let old = w.beings[id as usize].at;
+            w.land.places[old as usize].here.retain(|&o| o != id);
+            w.beings[id as usize].at = meadow;
+            w.beings[id as usize].trip = None;
+            w.beings[id as usize].act = Act::Idle;
+            w.land.places[meadow as usize].here.push(id);
+        }
+        let pos = w.land.places[meadow as usize].pos;
+        w.carcasses.push(Carcass {
+            place: meadow,
+            pos,
+            of: 9999,
+            meat: CARCASS_OFFER_MEAT * 0.5,
+            since: w.now,
+            event: 0,
+        });
+
+        w.face(bear, puma, meadow);
+        assert_eq!(w.regard(bear, puma), 0.0);
+        assert_eq!(w.regard(puma, bear), 0.0);
+        assert!(w.beings[bear as usize].trip.is_none());
+        assert!(w.beings[puma as usize].trip.is_none());
+
+        w.carcasses[0].meat = CARCASS_OFFER_MEAT + 1.0;
+        w.face(bear, puma, meadow);
+        assert!(w.regard(bear, puma) < 0.0 || w.regard(puma, bear) < 0.0);
     }
 }

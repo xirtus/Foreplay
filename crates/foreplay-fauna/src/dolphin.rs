@@ -8,9 +8,10 @@ use crate::coat::smooth;
 use crate::flesh::Body;
 use crate::garibaldi::{along, noise};
 use crate::lids::Orbit;
+use crate::organs::Innards;
 use crate::sight::{CARRIED, Lids};
 use crate::swim::{Stroke, Swimmer, spine_held, water};
-use crate::whale::{Line, curve};
+use crate::whale::{CetaceanRig, Line, cetacean_innards, curve};
 use crate::wing::{Clay, Held, Seam, settle};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_eyes::AnimalEye;
@@ -1774,6 +1775,33 @@ impl Plan {
             self.orbit(at, side).fit(&mut c);
         }
         c.done(&self.bones())
+    }
+
+    /// What is inside this cetacean, skinned to [`Self::bones`].
+    #[must_use]
+    pub fn innards(&self, cell: f32) -> Innards {
+        let (brain_x, cavity, blow_z, seed) = match self.coat {
+            Coat::Orca => (0.145, [0.22, 0.71], 0.0, 0x0ACA_0001),
+            Coat::Dolphin => (0.175, [0.24, 0.72], 0.0, 0xD01F_0002),
+            Coat::Beluga => (0.150, [0.22, 0.71], 0.0, 0xBE10_0003),
+            Coat::Sperm => (0.275, [0.35, 0.75], 0.014, 0x59E4_0004),
+        };
+        let rig = CetaceanRig {
+            back: self.back,
+            belly: self.belly,
+            wide: self.wide,
+            joints: &JOINTS,
+            long_mm: self.long,
+            rest_mm: self.bones(),
+            blow_x: self.blow,
+            blow_z,
+            brain_x,
+            cavity,
+            calf: false,
+            seed,
+            hull: |x, a| self.hull(x, a),
+        };
+        cetacean_innards(&rig, cell)
     }
 
     /// How it goes: the tail beats up and down.

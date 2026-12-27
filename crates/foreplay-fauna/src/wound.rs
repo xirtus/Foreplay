@@ -89,6 +89,29 @@ struct Grip {
     cuts: u8,
 }
 
+/// Mass removed by one bite (kg), conserving swallowed flesh/skin and dropped crumbs.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WoundBite {
+    pub skin_swallowed_kg: f32,
+    pub skin_dropped_kg: f32,
+    pub flesh_swallowed_kg: f32,
+    pub flesh_dropped_kg: f32,
+    pub pieces: u32,
+    pub remaining_flesh_kg: f32,
+}
+
+impl WoundBite {
+    /// Total skin and flesh mass swallowed in this bite (kg).
+    pub fn total_swallowed_kg(&self) -> f32 {
+        self.skin_swallowed_kg + self.flesh_swallowed_kg
+    }
+
+    /// Total skin and flesh crumb mass dropped in this bite (kg).
+    pub fn total_dropped_kg(&self) -> f32 {
+        self.skin_dropped_kg + self.flesh_dropped_kg
+    }
+}
+
 pub struct Wound {
     under: Under,
     rest: Vec<Vec3>,
@@ -134,6 +157,8 @@ pub struct Wound {
     pub drops: Vec<Drop>,
     /// Seconds since the last bite let go of loose pieces.
     idle: f32,
+    /// Detached flesh/skin mass cleared during idle cleanup, waiting to be reported.
+    dropped_idle: WoundBite,
 }
 
 fn bones_of(rest: &[Vec3], pose: &Pose) -> Vec<Affine3A> {
@@ -382,6 +407,7 @@ impl Wound {
             bones,
             drops: Vec::new(),
             idle: 0.0,
+            dropped_idle: WoundBite::default(),
         };
         new.goes(pose);
         new
@@ -589,34 +615,66 @@ impl Wound {
         format!("cuts {} skin {} {:?} flesh {} {:?} wide {:.3} barrel {:.3}", g.cuts, g.skin.len(), g.skin.first().map(|x| part(x.0)), g.flesh.len(), g.flesh.first().map(|x| (self.meat.whole(x.0).iter().filter(|o| **o).count(), self.meat.loose(x.0))), self.wide, self.barrel)
     }
 
+    /// Remaining uneaten flesh mass in kilograms.
+    pub fn flesh_remaining_kg(&self) -> f32 {
+        self.meat.remaining_kg()
+    }
+
+    /// Drains any detached flesh/skin mass cleared automatically during idle `step()` cleanup.
+    pub fn take_dropped(&mut self) -> WoundBite {
+        let mut out = std::mem::take(&mut self.dropped_idle);
+        out.remaining_flesh_kg = self.meat.remaining_kg();
+        out
+    }
+
+    /// Swallows what came off in the teeth and clears small detached crumbs, returning exact
+    /// conserved masses in kilograms (including any prior uncollected idle drops).
+    pub fn eats_conserved(&mut self) -> WoundBite {
+        if !self.loose() {
+            return WoundBite {
+                remaining_flesh_kg: self.meat.remaining_kg(),
+                ..WoundBite::default()
+            };
+        }
+        let idle = std::mem::take(&mut self.dropped_idle);
+        let g = self.grip.take().unwrap_or_default();
+        let skin_swallowed_kg = g
+            .skin
+            .first()
+            .map_or(0.0, |&(i, _)| self.rive.eat_kg(0, i));
+        let flesh_swallowed_kg = g
+            .flesh
+            .first()
+            .map_or(0.0, |&(i, _)| self.meat.eat_kg(i));
+        // No shreds in the air.
+        let (skin_dropped_kg, skin_pieces) = self.rive.crumbs_kg(12);
+        self.meat.sheds(1.2 * self.jaw);
+        let (flesh_dropped_kg, flesh_pieces) = self.meat.crumbs_kg(4, &[]);
+        WoundBite {
+            skin_swallowed_kg,
+            skin_dropped_kg: skin_dropped_kg + idle.skin_dropped_kg,
+            flesh_swallowed_kg,
+            flesh_dropped_kg: flesh_dropped_kg + idle.flesh_dropped_kg,
+            pieces: u32::from(skin_swallowed_kg > 0.0)
+                + u32::from(flesh_swallowed_kg > 0.0)
+                + skin_pieces
+                + flesh_pieces
+                + idle.pieces,
+            remaining_flesh_kg: self.meat.remaining_kg(),
+        }
+    }
+
     /// Swallows what came off in the teeth: how many grams.
     pub fn eats(&mut self) -> f32 {
-        if !self.loose() {
-            return 0.0;
-        }
-        let g = self.grip.take().unwrap_or_default();
-        let mut grams = 0.0;
-        if let Some(&(i, _)) = g.skin.first() {
-            let s = &self.rive.sheets[0];
-            let each = (self.detail.skin * self.wide).powi(2) * 0.866 * s.stuff.thick * s.stuff.dense * 1000.0;
-            grams += s.whole(i).iter().filter(|o| **o).count() as f32 * each;
-            self.rive.eat(0, i);
-        }
-        if let Some(&(i, _)) = g.flesh.first() {
-            let own = self.meat.whole(i).iter().filter(|o| **o).count() as f32;
-            grams += own * self.meat.cell.powi(3) * 1060.0e3;
-            self.meat.eat(i);
-        }
-        // No shreds in the air.
-        self.rive.crumbs(12);
-        self.meat.sheds(1.2 * self.jaw);
-        self.meat.crumbs(4, &[]);
-        grams
+        self.eats_conserved().total_swallowed_kg() * 1000.0
     }
 
     /// Lets time pass. `pose` is the animal's own, now; `teeth` where the teeth that hold it are and
     /// how that head is turned; `ground` how high the ground is under a place.
     pub fn step(&mut self, time: f32, pose: &Pose, teeth: Option<(Vec3, Quat)>, ground: &(dyn Fn(Vec3) -> f32 + Sync)) {
+        if !time.is_finite() || time < 0.0 {
+            return;
+        }
         self.goes(pose);
         let place = self.place();
         let back = place.inverse();
@@ -716,12 +774,15 @@ impl Wound {
                 (d.at.y, d.fell) = (y, true);
             }
         }
-        // Shreds that nobody holds are soon gone.
+        // Shreds that nobody holds are soon gone; keep their mass so conservation holds.
         self.idle += time;
         if self.idle > 1.0 && self.grip.is_none() {
             self.idle = 0.0;
-            self.meat.crumbs(usize::MAX, &[]);
-            self.rive.crumbs(usize::MAX);
+            let (flesh_kg, flesh_n) = self.meat.crumbs_kg(usize::MAX, &[]);
+            let (skin_kg, skin_n) = self.rive.crumbs_kg(usize::MAX);
+            self.dropped_idle.flesh_dropped_kg += flesh_kg;
+            self.dropped_idle.skin_dropped_kg += skin_kg;
+            self.dropped_idle.pieces += flesh_n + skin_n;
         }
     }
 

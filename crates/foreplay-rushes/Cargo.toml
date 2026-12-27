@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 eframe = { workspace = true, optional = true }
+foreplay-nature = { path = "../foreplay-nature" }
 gemm = "0.19"
 image = { workspace = true }
 rayon = "1.12"

@@ -67,14 +67,32 @@ fn tell(what: &str, part: f32) {
     let _ = std::io::stderr().flush();
 }
 
+fn summary_line(all: &foreplay_rushes::measure::Measured) -> String {
+    if let Some(h) = &all.head {
+        format!(
+            "feeding head: {}/{} valid frames, max gape {:.1} px ({:.1}°), pull speed peak {:.1}, mean {:.1} px/s",
+            h.valid_frames,
+            h.total_frames,
+            h.max_gape_px,
+            h.max_gape_deg,
+            h.max_pull_speed_px_s,
+            h.mean_pull_speed_px_s
+        )
+    } else if all.kind == foreplay_rushes::marks::Kind::Head {
+        "feeding head: no head motion measured".into()
+    } else {
+        format!("{:.1} pictures in a beat", all.beat)
+    }
+}
+
 fn measure(path: &Path, out: &Path) -> Result<(), String> {
     let marks = Marks::load(path)?;
     let film = Film::open(&marks.film)?;
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let all = run(&film, &marks, &out.join("followed.json"), &tell)?;
     eprintln!();
-    println!("{:.1} pictures in a beat", all.beat);
-    if !all.beats.is_empty() {
+    println!("{}", summary_line(&all));
+    if all.head.is_none() && !all.beats.is_empty() {
         println!("  every whole beat: {:.1?}", all.beats);
     }
     if let Some(w) = &all.wings {
@@ -184,4 +202,68 @@ fn frame(path: &str, n: &str, out: &str, part: Option<[&str; 3]>) -> Result<(), 
         shown.number(y, [3.0, at + 3.0], 3.0, [255, 230, 0]);
     }
     shown.save(&PathBuf::from(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::summary_line;
+    use foreplay_rushes::head::HeadMotion;
+    use foreplay_rushes::marks::Kind;
+    use foreplay_rushes::measure::Measured;
+
+    fn sample(kind: Kind, head: Option<HeadMotion>) -> Measured {
+        Measured {
+            animal: "test".into(),
+            film: "clip.mp4".into(),
+            kind,
+            from: 0,
+            to: 10,
+            rate: 30.0,
+            slower: None,
+            marked: 3,
+            beat: 12.5,
+            beats: Vec::new(),
+            a_second: None,
+            wings: None,
+            wave: None,
+            head,
+            held: Vec::new(),
+            unknown: Vec::new(),
+            next: Vec::new(),
+            flight: None,
+            tracks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn summary_line_reports_head_stats_without_beats() {
+        let head = HeadMotion {
+            frames: Vec::new(),
+            max_gape_px: 42.3,
+            max_gape_deg: 28.7,
+            max_pull_speed_px_s: 155.4,
+            mean_pull_speed_px_s: 61.2,
+            valid_frames: 8,
+            total_frames: 10,
+        };
+        let line = summary_line(&sample(Kind::Head, Some(head)));
+        assert!(!line.contains("pictures in a beat"), "got: {line}");
+        assert!(line.contains("8/10"), "got: {line}");
+        assert!(line.contains("42.3 px"), "got: {line}");
+        assert!(line.contains("28.7°"), "got: {line}");
+        assert!(line.contains("155.4"), "got: {line}");
+        assert!(line.contains("61.2"), "got: {line}");
+
+        let empty_head = summary_line(&sample(Kind::Head, None));
+        assert!(
+            !empty_head.contains("pictures in a beat"),
+            "got: {empty_head}"
+        );
+    }
+
+    #[test]
+    fn summary_line_keeps_beat_for_periodic_kinds() {
+        let line = summary_line(&sample(Kind::Bird, None));
+        assert_eq!(line, "12.5 pictures in a beat");
+    }
 }

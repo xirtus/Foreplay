@@ -2290,7 +2290,7 @@ impl Wildlife {
         }
         // What lies dead somewhere is eaten there.
         if let Act::Carcass(c) = order.0
-            && let Some(c) = self.life.carcasses.get(c as usize)
+            && let Some(c) = self.life.carcasses.iter().find(|x| x.of == c)
             && self.life.beings[d.id as usize].trip.is_none()
             && let Some(m) = self
                 .herd
