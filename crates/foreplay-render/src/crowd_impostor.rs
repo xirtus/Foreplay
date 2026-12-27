@@ -1184,7 +1184,7 @@ impl CrowdImpostorAtlas {
 /// Pure-Rust IEEE-754 `f32 -> f16` bit conversion (zero extra deps, `#![forbid(unsafe_code)]`),
 /// matching WGSL `pack2x16float` semantics for bounded crowd instance attributes.
 #[inline]
-fn f32_to_f16_bits(val: f32) -> u16 {
+pub(crate) fn f32_to_f16_bits(val: f32) -> u16 {
     let bits = val.to_bits();
     let sign = ((bits >> 16) & 0x8000) as u16;
     let exp = ((bits >> 23) & 0xFF) as i32 - 127 + 15;
