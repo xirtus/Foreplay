@@ -722,6 +722,9 @@ impl Trunkful<'_> {
         // A wall that is not swollen is thinner by what the swelling was.
         let swollen = if self.flesh.first().is_some_and(|f| f.flush) { 0.0 } else { 0.008 };
         let thick = (0.026 + 0.026 * k + swollen) * self.plan.hip;
+        // A body drawn without its coat and fat has a thinner wall. How much is
+        // a guess, held by the weight of the organs that must fit inside.
+        let thick = if self.plan.skin.lean { 0.6 * thick } else { thick };
         // Without its coat, but never without its muscles.
         (thick - self.plan.skin.deep).max(0.5 * thick)
     }
