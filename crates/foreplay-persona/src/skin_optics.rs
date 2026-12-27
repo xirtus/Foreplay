@@ -13,6 +13,8 @@ use bevy_math::Vec3;
 use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 
+use crate::spectral_optics::{SpectralSkinEvaluation, SpectralSkinInput, evaluate_spectral_skin};
+
 /// Compact 2-byte per-vertex skin optics attributes for GPU vertex streams.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
@@ -280,6 +282,15 @@ impl PhysiologicalSkinState {
             ior: sanitize_positive(base.ior, 1.4, 1.01, 2.5),
             separable_sss_weights: base.separable_sss_weights,
         }
+    }
+
+    /// Evaluates the 8-band biophysical spectral skin model directly from this
+    /// physiological state, epidermal `melanin` (`0..=1`), and arterial `sp_o2` (`0..=1`).
+    #[must_use]
+    pub fn evaluate_spectral(&self, melanin: f32, sp_o2: f32) -> SpectralSkinEvaluation {
+        evaluate_spectral_skin(&SpectralSkinInput::from_physiological_skin(
+            self, melanin, sp_o2,
+        ))
     }
 }
 

@@ -3983,7 +3983,9 @@ fn execute_gather_spot(
     if let Some(mut m) = world.get_mut::<SurvivalMeters>(player_entity) {
         *m = meters;
     }
-    world.entity_mut(player_entity).insert(DirtyInventory);
+    if !world.entity(player_entity).contains::<DirtyInventory>() {
+        world.entity_mut(player_entity).insert(DirtyInventory);
+    }
     *world.resource_mut::<DemoSession>() = session;
     world
         .resource_mut::<SimEventQueue<SimOutcome>>()
@@ -4026,7 +4028,9 @@ fn enqueue_craft_on_station_entity(
     if let Some(mut i) = world.get_mut::<SimInventory>(actor_entity) {
         *i = inv;
     }
-    world.entity_mut(actor_entity).insert(DirtyInventory);
+    if !world.entity(actor_entity).contains::<DirtyInventory>() {
+        world.entity_mut(actor_entity).insert(DirtyInventory);
+    }
     world
         .resource_mut::<SimEventQueue<SimOutcome>>()
         .push(SimOutcome::CraftEnqueued {
@@ -4115,7 +4119,9 @@ fn execute_use_healing_tonic(world: &mut World) -> Result<DemoEvent, HyperDemoEr
     if let Some(mut m) = world.get_mut::<SurvivalMeters>(player_entity) {
         *m = meters;
     }
-    world.entity_mut(player_entity).insert(DirtyInventory);
+    if !world.entity(player_entity).contains::<DirtyInventory>() {
+        world.entity_mut(player_entity).insert(DirtyInventory);
+    }
     world
         .resource_mut::<SimEventQueue<SimOutcome>>()
         .extend(outcomes.drain());
@@ -4228,7 +4234,9 @@ fn execute_collect_nearby_loot(world: &mut World, radius_m: f32) -> Vec<DemoEven
     if let Some(mut i) = world.get_mut::<SimInventory>(player_entity) {
         *i = inv;
     }
-    world.entity_mut(player_entity).insert(DirtyInventory);
+    if !world.entity(player_entity).contains::<DirtyInventory>() {
+        world.entity_mut(player_entity).insert(DirtyInventory);
+    }
     *world.resource_mut::<DemoSession>() = session;
     world
         .resource_mut::<SimEventQueue<DemoEvent>>()
@@ -5022,5 +5030,77 @@ mod tests {
             sim.player_bow_shot(Some([1.0, 0.0, 0.0])),
             Err(HyperDemoError::OutOfArrows)
         ));
+    }
+
+    #[test]
+    fn hyper_demo_paths_skip_dirty_reinsert_and_preserve_digest() {
+        use bevy_ecs::prelude::Changed;
+
+        fn run_scenario(pre_dirty: bool) -> (u64, u32, usize) {
+            let mut sim = HyperDemoWorld::default();
+            sim.start_demo(HeroKind::Manny).unwrap();
+            let ids = sim.ids();
+            let player_ent = sim.player_entity().unwrap();
+            let herb_spot = sim
+                .gather_spots()
+                .into_iter()
+                .find(|s| s.kind == GatherResourceKind::Herbs)
+                .unwrap();
+            sim.set_player_position(herb_spot.position).unwrap();
+
+            if pre_dirty {
+                sim.world_mut()
+                    .entity_mut(player_ent)
+                    .insert(DirtyInventory);
+            } else {
+                sim.world_mut()
+                    .entity_mut(player_ent)
+                    .remove::<DirtyInventory>();
+            }
+            sim.world_mut().clear_trackers();
+
+            // 1. Gather spot (L3986 path)
+            sim.gather_spot(herb_spot.id).unwrap();
+            // 2. Personal craft enqueue (L4029 path) + completion
+            sim.craft_personal(ids.recipe_healing_tonic, 1).unwrap();
+            sim.step_n(60);
+            // 3. Consume crafted healing tonic (L4118 path)
+            sim.use_healing_tonic().unwrap();
+            // 4. Collect nearby loot drop (L4231 path)
+            let drop_sim_id = sim.world_mut().resource_mut::<StableIdAllocator>().alloc();
+            sim.world_mut().spawn(BossLootDrop {
+                id: drop_sim_id,
+                drop_id: 999,
+                position: herb_spot.position,
+                items: vec![SimItemStack {
+                    item: ids.item_wood,
+                    quantity: 2,
+                }],
+                collected: false,
+            });
+            let collected = sim.collect_nearby_loot();
+            assert_eq!(collected.len(), 1);
+            assert!(sim.world().entity(player_ent).contains::<DirtyInventory>());
+
+            let mut changed_q = sim
+                .world_mut()
+                .query_filtered::<Entity, Changed<DirtyInventory>>();
+            let changed_count = changed_q.iter(sim.world()).count();
+            let wood_count = sim
+                .world()
+                .get::<SimInventory>(player_ent)
+                .unwrap()
+                .count(ids.item_wood);
+            (sim.digest(), wood_count, changed_count)
+        }
+
+        let (digest_clean, wood_clean, changed_clean) = run_scenario(false);
+        let (digest_dirty, wood_dirty, changed_dirty) = run_scenario(true);
+
+        assert_eq!(digest_clean, digest_dirty);
+        assert_eq!(wood_clean, 2);
+        assert_eq!(wood_dirty, 2);
+        assert_eq!(changed_clean, 1);
+        assert_eq!(changed_dirty, 0);
     }
 }

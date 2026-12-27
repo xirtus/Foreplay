@@ -384,7 +384,8 @@ impl Walker {
             .filter(|f| f.bone == bone::CHEST)
             .map(|f| (f.a.y - f.ra).min(f.b.y - f.rb))
             .fold(0.7 * plan.hip, f32::min);
-        let tail = crate::croc_body::drags(plan);
+        let mut tail = crate::croc_body::drags(plan);
+        tail.extend(crate::herp::drags(plan));
         let lies = crate::ways::lies(plan.name);
         let grazes = crate::ways::grazes(plan.name);
         let spots = hunt::spots(plan);

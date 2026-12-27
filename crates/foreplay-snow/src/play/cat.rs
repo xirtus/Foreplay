@@ -106,10 +106,12 @@ impl Cat {
         let (bx, bz) = (self.p.x + f.x * 1.95, self.p.z + f.z * 1.95);
         let mut hit = false;
         if self.v > 0.2 && self.lift < 0.8 {
-            for i in -2..=2 {
-                let (x, z) = (bx + r.x * i as f32 * 0.48, bz + r.z * i as f32 * 0.48);
-                let y = s.f.surf(x, z);
-                for h in [0.25, 0.7] {
+            // From the tracks up to the roof, whatever is piled up before the blade: what that
+            // leaves hanging the cab knocks off.
+            let y = self.p.y;
+            for (ahead, i) in [1.95, 0.9].into_iter().flat_map(|a| (-3..=3).map(move |i| (a, i as f32 * 0.4))) {
+                let (x, z) = (self.p.x + f.x * ahead + r.x * i, self.p.z + f.z * ahead + r.z * i);
+                for h in [0.25, 0.7, 1.15, 1.6, 2.05] {
                     if s.w.sample(v3(x, y + h, z)) < 0.02 {
                         let seed = s.d.rng.f() * 90.0;
                         let kg = s.world_sub(
@@ -137,8 +139,7 @@ impl Cat {
                 }
             }
             if hit {
-                let y = s.f.surf(bx, bz) + 0.5;
-                s.world_fall(v3(bx, y, bz), 1.9);
+                s.world_fall(v3(bx, self.p.y + 1.0, bz), 2.4);
             }
         }
         if self.v.abs() > 0.05 {

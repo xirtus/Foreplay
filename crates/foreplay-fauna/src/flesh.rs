@@ -609,6 +609,9 @@ impl Plan {
         if let Some(who) = crate::croc_body::who(self) {
             return crate::croc_body::grow(self, who, cell);
         }
+        if let Some(kind) = crate::herp::who(self) {
+            return crate::herp::grow(self, kind, cell);
+        }
         let mut body = Body {
             rest: self.bones.iter().map(|b| b.head).collect(),
             ..Default::default()
@@ -934,7 +937,7 @@ impl Plan {
             // A broad leaf with a blunt end.
             "white-tailed doe" | "white-tailed buck" => (0.55, Some((0.46, 0.17))),
             // Nearly a disc.
-            "house mouse" => (0.55, Some((0.40, 0.22))),
+            "house mouse" | "brown rat" => (0.55, Some((0.40, 0.22))),
             // A broad leaf, open to the front.
             "wildebeest" => (0.10, Some((0.55, 0.15))),
             "zebra" => (0.55, Some((0.36, 0.13))),
@@ -956,7 +959,7 @@ impl Plan {
         let root = if self.name == "snowshoe hare" { 0.07 } else { 0.13 };
         let (blunt, root) = own.unwrap_or((blunt, root));
         // Most are widest below the middle, a mouse's a little above it.
-        let widest = if self.name == "spotted hyena" { 1.30 } else if self.name == "house mouse" { 1.15 } else { 0.85 };
+        let widest = if self.name == "spotted hyena" { 1.30 } else if matches!(self.name, "house mouse" | "brown rat") { 1.15 } else { 0.85 };
         // The ears of a coyote and a fox go on down into the fur of the cheek,
         // narrower and narrower, so that no edge is left where they begin.
         let rooted = match self.name {
@@ -986,7 +989,7 @@ impl Plan {
         // Measured on photographs: a round, shallow bowl that faces the front.
         let hyena = self.name == "spotted hyena";
         let bowl = self.masked().is_some() || hyena;
-        let shell = matches!(self.name, "house mouse" | "brown bear");
+        let shell = matches!(self.name, "house mouse" | "brown rat" | "brown bear");
         let place = |v: f32, u: f32, thick: f32| {
             if let Some((f, first, open, turn, line, front)) = &hung {
                 let k = (u * 60.0).clamp(0.0, 59.999);
@@ -1103,7 +1106,7 @@ impl Plan {
                     let ring = (-((about - 0.52) / 0.10).powi(2)).exp() * smooth(0.95, 0.75, about);
                     let spine = (-((v * side - 0.12) / 0.13).powi(2)).exp() * smooth(0.02, 0.12, t) * smooth(0.42, 0.26, t);
                     let ripple = (t * 46.0 + 2.5 * v * v).sin() * smooth(0.50, 0.66, t) * smooth(0.95, 0.80, t) * smooth(0.8, 0.4, v.abs());
-                    self.ear[0] * tall * (0.15 * ring + 0.22 * spine + 0.018 * ripple)
+                    self.ear[0] * tall * (0.15 * ring + 0.22 * spine + if self.name == "brown rat" { 0.005 } else { 0.018 } * ripple)
                 } else {
                     0.0
                 };
@@ -1320,7 +1323,7 @@ impl Plan {
             side = lie(side, w);
             frames.push((side, w.cross(side)));
         }
-        if self.name == "bull elk" {
+        if matches!(self.name, "bull elk" | "red stag") {
             return self.grooved(body, path, &frames, fine);
         }
         let ringed = self.skin.ringed();
