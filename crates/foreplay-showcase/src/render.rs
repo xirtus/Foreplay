@@ -864,7 +864,7 @@ fn shader_src(part: &str, lay: &crate::layout::Layout) -> String {
             return format!(
                 "{common}\n{cas}\n{}\n{}\n{}\n{gf}\n{motion}\n{}\n{}",
                 foreplay_quarry::ROCK_LOOK_WGSL.to_owned() + foreplay_reef::REEF_LOOK_WGSL,
-                foreplay_caves::CAVE_LOOK_WGSL.to_owned() + foreplay_wetness::WET_LOOK_WGSL + foreplay_causeway::ROAD_LIVE_WGSL + foreplay_soil::SOIL_LOOK_WGSL,
+                foreplay_caves::CAVE_LOOK_WGSL.to_owned() + foreplay_wetness::WET_LOOK_WGSL + foreplay_causeway::ROAD_LIVE_WGSL + foreplay_soil::SOIL_LOOK_WGSL + matsynth::solid::TOOLS_WGSL + &crate::play::cloth::wgsl(),
                 src("scene.wgsl", concat!(include_str!("shaders/scene.wgsl"), "\n", include_str!("shaders/skin.wgsl"))) + foreplay_persona::aging::CREASES_WGSL + foreplay_persona::finished::HAIR_WGSL + foreplay_fauna::fur::FUR_WGSL,
                 src("grass.wgsl", include_str!("shaders/grass.wgsl")),
                 src("visbuf.wgsl", include_str!("shaders/visbuf.wgsl"))
@@ -3696,7 +3696,7 @@ impl StaticClusters {
             let radius = run.iter().map(|q| q.center.distance(c) + q.radius).fold(0.0f32, f32::max);
             let tris: usize = run.iter().map(|q| q.triangles.len()).sum();
             // merged normal cone; two-sided materials (cards, cloth, glass) never cone-cull
-            let two_sided = run.iter().any(|q| q.vertices.iter().any(|&v| matches!(m.vertices[v as usize].mat, crate::mesh::mat::FOLIAGE | crate::mesh::mat::FABRIC | crate::mesh::mat::GLASS_DARK | crate::mesh::mat::GLASS_CLEAR)));
+            let two_sided = run.iter().any(|q| q.vertices.iter().any(|&v| matches!(m.vertices[v as usize].mat, crate::mesh::mat::FOLIAGE | crate::mesh::mat::FABRIC | crate::mesh::mat::CLOTH | crate::mesh::mat::GLASS_DARK | crate::mesh::mat::GLASS_CLEAR)));
             let axis = run.iter().fold(Vec3::ZERO, |a, q| a + q.axis * q.triangles.len() as f32).normalize_or_zero();
             let mut cutoff = 0.0;
             if cones && !two_sided && axis != Vec3::ZERO && run.iter().all(|q| q.cutoff > 0.0) {

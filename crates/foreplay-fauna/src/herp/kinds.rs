@@ -331,13 +331,13 @@ fn gills(m: Vec3) -> (f32, f32) {
             }
         }
         let stalk = d - (15.0 * (1.0 - t).powf(0.7) + 3.0);
-        // Hundreds of threads stand out of its lower and back side in two rows.
+        // Threads stand out of its lower and back side in two rows.
         let long = (bend((t + 0.05).min(1.0)) - bend((t - 0.05).max(0.0))).normalize();
         let off = m - on;
         let down = (vec3(0.45, 1.0, 0.0) - long * vec3(0.45, 1.0, 0.0).dot(long)).normalize();
         let across = long.cross(down);
         let (y, x) = (off.dot(down), off.dot(across));
-        let reach = 72.0 * (0.35 + 1.5 * t * (1.12 - t)) * smooth(0.02, 0.16, t);
+        let reach = 96.0 * (0.35 + 1.5 * t * (1.12 - t)) * smooth(0.02, 0.16, t);
         let r = vec2(x, y).length();
         let turn = x.atan2(y);
         let mut fringe = f32::MAX;
@@ -345,13 +345,13 @@ fn gills(m: Vec3) -> (f32, f32) {
             let length = 260.0;
             for row in 0..5 {
                 let a = (row as f32 - 2.0) * 0.52;
-                let from = t * length / 6.4 + 0.37 * row as f32;
+                let from = t * length / 11.0 + 0.37 * row as f32;
                 let k = from.round();
                 let own = crate::shape::hash(vec3(k, row as f32, way[0].y));
                 let lean = 0.30 * (own - 0.5);
                 let side = (turn - a - lean) * r;
-                let on = (from - k) * 6.4 + 0.10 * r * (own - 0.5);
-                let thin = 2.0 * (1.0 - 0.6 * r / reach.max(1.0)).max(0.3);
+                let on = (from - k) * 11.0 + 0.10 * r * (own - 0.5);
+                let thin = 4.2 * (1.0 - 0.6 * r / reach.max(1.0)).max(0.3);
                 let end = r - reach * (0.75 + 0.4 * own);
                 fringe = fringe.min((vec2(side, on).length() - thin).max(end));
             }
@@ -620,15 +620,15 @@ fn toad_shape(k: &Kind, m: Vec3, d: f32) -> f32 {
 
 /// One or two in every dark spot, as this kind has them.
 fn toad_warts(p: Vec3) -> (f32, f32) {
-    let (a, one) = warts(p + 0.0007 * flow(p * 260.0), 0.0078, 0.34);
-    let (b, two) = warts(p + 0.9, 0.0036, 0.45);
+    let (a, one) = warts(p + 0.0007 * flow(p * 260.0), 0.0066, 0.50);
+    let (b, two) = warts(p + 0.9, 0.0030, 0.62);
     if a > 0.55 * b { (a, one) } else { (0.55 * b, 0.6 * two) }
 }
 
 fn toad_dye(_: &Kind, at: &At) -> Dye {
     let m = vec3(at.q.x, at.q.y, at.q.z.abs());
-    let clay = vec3(0.235, 0.150, 0.080);
-    let rust = vec3(0.300, 0.115, 0.045);
+    let clay = vec3(0.165, 0.118, 0.078);
+    let rust = vec3(0.205, 0.092, 0.048);
     let ink = vec3(0.022, 0.017, 0.014);
     let mut c = mix(clay, rust, 0.35 + 0.5 * noise(at.p * 130.0) + 0.25 * at.leg);
     let (bump, own) = toad_warts(at.p);

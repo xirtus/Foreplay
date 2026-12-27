@@ -388,18 +388,28 @@ impl Ready {
 
     /// Sews `trims` (collars, buttons, pockets: [`crate::closet::Garment::finish`]) on garment `which`.
     pub fn sew_on(&mut self, which: usize, trims: &[Piece]) {
+        self.sew(which, trims.iter().map(|t| (t, None)));
+    }
+
+    /// As [`Self::sew_on`], each point of a piece to the point of the garment that is given with it.
+    pub fn sew_to(&mut self, which: usize, trims: &[(Piece, Vec<u32>)]) {
+        self.sew(which, trims.iter().map(|(t, on)| (t, Some(on.as_slice()))));
+    }
+
+    fn sew<'a>(&mut self, which: usize, trims: impl Iterator<Item = (&'a Piece, Option<&'a [u32]>)>) {
         let c = &mut self.cloths[which];
         let own = c.parts[0].count as usize;
-        for t in trims {
+        for (t, on) in trims {
             let from = c.rest.len() as u32;
-            for (p, n) in t.at.iter().zip(normals(&t.at, &t.tris)) {
+            for (k, (p, n)) in t.at.iter().zip(normals(&t.at, &t.tris)).enumerate() {
                 if t.stuff == Stuff::Numeral {
                     let on = c.parts[0].tris.iter().map(|t| (t, within(*p, t.map(|i| c.rest[i as usize])))).min_by(|a, b| a.1.1.total_cmp(&b.1.1));
                     if let Some((t, (w, _))) = on {
                         c.flat.push(([c.rest.len() as u32, t[0], t[1], t[2]], [w.x, w.y, w.z, 0.0035]));
                     }
                 }
-                let hold = nearest(&c.rest[..own], *p, |_| true).map_or(([0; 4], [1.0, 0.0, 0.0, 0.0]), |x| c.holds[x.1 as usize]);
+                let to = on.map_or_else(|| nearest(&c.rest[..own], *p, |_| true).map(|x| x.1), |on| on.get(k).copied());
+                let hold = to.map_or(([0; 4], [1.0, 0.0, 0.0, 0.0]), |i| c.holds[i as usize]);
                 c.rest.push(*p);
                 c.rest_normals.push(n);
                 c.holds.push(hold);
@@ -685,10 +695,26 @@ impl Ready {
         // But one may look up a skirt.
         let mut all = vec![false; fitted_skin.len()];
         let mut some = all.clone();
+        // Under a shirt and inside trousers as well: to see that, one would have to look up under
+        // the shirt and then down into the waistband.
+        let mut first: Vec<*const ReadyCloth> = vec![std::ptr::null(); all.len()];
+        let mut twice = Vec::new();
         self.over(person, fitted_skin, 0.11, 0.002, |c, i, j, far| {
+            if c.hem[i] > 0.005 && far < 0.042 {
+                if first[j].is_null() {
+                    first[j] = c;
+                } else if !std::ptr::eq(first[j], c) {
+                    twice.push(j as u32);
+                }
+            }
             some[j] |= c.hem[i] > 0.03;
             all[j] |= c.hem[i] >= 0.055 + 2.0 * (far - 0.042).max(0.0) && (far < 0.042 || c.reach[i] < 1.0);
         });
+        // The same for a few centimetres above the waistband, as long as the shirt covers them well.
+        for _ in 0..8 {
+            twice.iter().for_each(|j| all[*j as usize] = true);
+            twice = twice.iter().flat_map(|j| self.skin.near.of(*j)).copied().filter(|j| some[*j as usize] && !all[*j as usize]).collect();
+        }
         // A few points left over in the middle of hidden skin would only look through. The
         // skin at a tear in the cloth stays.
         let mut done = all.clone();

@@ -1041,7 +1041,7 @@ fn luna_paint(s: &Spot) -> Look {
             let e = 0.5 - 0.5 * (s.u * TAU).sin() * if s.side < 0.0 { -1.0 } else { 1.0 };
             let e = if s.nth == 0 { 1.0 - e } else { e };
             let dust = 0.5 + 0.5 * cloud(p * 6.0);
-            let green = vec3(0.330, 0.520, 0.170).lerp(vec3(0.400, 0.560, 0.270), dust);
+            let green = vec3(0.250, 0.480, 0.055).lerp(vec3(0.330, 0.540, 0.095), dust);
             let half = plan_wide(s);
             // Veins fan out from the root.
             let a = (p.z - 3.0).atan2(p.x + 2.0) * if s.nth == 0 { 9.0 } else { 7.0 };
@@ -1067,7 +1067,7 @@ fn luna_paint(s: &Spot) -> Look {
                 c = c.lerp(maroon, smooth(0.5, 0.25, stalk));
             } else {
                 // Long pale hair lies along the inner edge.
-                c = c.lerp(vec3(0.62, 0.66, 0.44), 0.8 * smooth(6.0, 1.0, p.x) * smooth(-36.0, -20.0, p.z));
+                c = c.lerp(vec3(0.56, 0.58, 0.24), 0.6 * smooth(6.0, 1.0, p.x) * smooth(-36.0, -20.0, p.z));
             }
             let (r, low) = if s.nth == 0 { spot(p, 22.8, 3.6, 1.9) } else { spot(p, 10.0, -16.0, 2.2) };
             c = c.lerp(straw * 1.15, smooth(1.02, 0.95, r));
@@ -1099,7 +1099,7 @@ fn luna_fur(s: &Spot) -> Fur {
     match s.part {
         Part::Chest => {
             let collar = s.p.z > 5.0;
-            Fur { many: 26.0, long: 2.6, wide: 0.020, rise: 0.40, colour: if collar { vec3(0.20, 0.05, 0.06) } else { white.lerp(vec3(0.72, 0.66, 0.28), 0.5 * smooth(1.5, 3.5, s.p.x)) } }
+            Fur { many: 26.0, long: 2.6, wide: 0.020, rise: 0.40, colour: if collar { vec3(0.20, 0.05, 0.06) } else { white.lerp(vec3(0.72, 0.62, 0.20), 0.3 + 0.5 * smooth(1.5, 3.5, s.p.x)) } }
         }
         Part::Rear => Fur { many: 24.0, long: 2.1, wide: 0.020, rise: 0.32, colour: white },
         Part::Head => Fur { many: 26.0, long: 1.2, wide: 0.018, rise: 0.5, colour: white },

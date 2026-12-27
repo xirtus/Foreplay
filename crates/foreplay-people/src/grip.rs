@@ -571,12 +571,14 @@ impl Hands {
             let middle = out.at + out.turn * h.at;
             let near = |p: Vec3| middle + along * (p - middle).dot(along).clamp(-h.slide, h.slide);
             let (wrist, turn) = hold.wrist_at(near(pose.pos[bone] + hand * hold.at), along, hand);
+            let mut to = (wrist, turn);
             driver.reach(side, wrist, turn, pose);
             if h.slide > 0.0 && pose.pos[bone].distance(wrist) > 0.003 {
                 // Out of reach there: further in along the handle.
-                let (wrist, turn) = hold.wrist_at(near(driver.shoulder(side, pose)), along, hand);
-                driver.reach(side, wrist, turn, pose);
+                to = hold.wrist_at(near(driver.shoulder(side, pose)), along, hand);
+                driver.reach(side, to.0, to.1, pose);
             }
+            driver.stretch(side, to.0, to.1, pose);
             out.holds[side] = Some(hold);
         }
         out

@@ -487,7 +487,9 @@ impl Skin {
             return s;
         }
         let light = s.colour.dot(vec3(0.3, 0.6, 0.1));
-        let red = vec3(0.205, 0.108, 0.056).lerp(vec3(0.170, 0.100, 0.062), self.tint);
+        let red = vec3(0.180, 0.105, 0.062).lerp(vec3(0.155, 0.098, 0.066), self.tint);
+        // Rutting, his mane is thicker than an elk's and hangs from the whole neck.
+        s.hair += 0.55 * (s.hair - 0.030).max(0.0);
         let dark = vec3(0.080, 0.049, 0.034);
         if p.on == bone::HEAD {
             let plain = vec3(0.170, 0.112, 0.076) * (0.55 + 1.9 * light);

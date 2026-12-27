@@ -109,6 +109,15 @@ What went wrong before, so look there first:
 - Skin and flesh that were swallowed must have no size left, or they float beside the wound.
 - Tests do not see a wrong colour, a bald strip or a dark seam. Look at the picture, enlarged.
 
+## On people
+
+`foreplay-showcase/src/play/gash.rs` cuts a patch out of a person's drawn skin, pulls it, lets it
+bleed and keeps the finished shape: about 5,000 corners, each fastened to a triangle of the skin, so
+the wound goes with every movement at the price of drawing it. It takes about two seconds on a thread
+of its own, once for each wound and again when the blood is washed off and when it has dried.
+`Stuff::HUMAN` has the measured thickness of a person's skin. `marks.rs` says which injuries have one.
+Pictures: `--example skin_stills -- OUT "arm:at=ulna.L,up=-0.13,yaw=90,tall=0.3,hurt=TornArm/0.02"`.
+
 ## In a scene
 
 `foreplay-fauna`, `cargo run --release -p foreplay-fauna --example carcass -- FOLDER first 1120 12 630`:

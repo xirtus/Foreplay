@@ -1407,7 +1407,7 @@ impl Skin {
     /// down the back of every leg.
     fn bighorn_at(&self, p: &Place) -> Spot {
         let (q, m) = (p.q, p.m);
-        let coat = vec3(0.190, 0.128, 0.084).lerp(vec3(0.270, 0.195, 0.130), self.tint) * (1.0 + 0.9 * p.mottle);
+        let coat = vec3(0.225, 0.165, 0.120).lerp(vec3(0.300, 0.230, 0.172), self.tint) * (1.0 + 0.7 * p.mottle);
         let dark = vec3(0.075, 0.045, 0.030) * (1.0 + 0.9 * p.mottle);
         let white = vec3(0.780, 0.720, 0.620) * (1.0 + 0.4 * p.mottle);
         let edge = 0.012 * p.w + 0.006 * noise(q * vec3(60.0, 60.0, 30.0), self.seed + 4);
@@ -1431,7 +1431,7 @@ impl Skin {
         let limb = p.on >= bone::LEGS;
         if limb {
             let low = smooth(0.66, 0.46, q.y + edge);
-            blend(&mut c, dark, 0.85 * low);
+            blend(&mut c, dark, 0.60 * low);
             let back = smooth(0.15, 0.65, -p.n.z + 0.15 * p.w);
             let inner = smooth(0.2, 0.7, -p.n.x * q.x.signum());
             blend(&mut c, white, back.max(0.45 * inner) * smooth(0.58, 0.46, q.y));

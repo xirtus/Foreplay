@@ -652,6 +652,16 @@ impl World {
                     &[habit(t.visit, place)],
                 );
             }
+            if self.rules.outdoors > 0.0 && (7.0..23.0).contains(&h) {
+                w.add(
+                    t.square,
+                    Act::Park,
+                    near(PlaceKind::Park),
+                    45 * MINUTE,
+                    &[if p.lonely > p.bored { Why::Lonely } else { Why::Bored }],
+                    &[(f.outdoors, self.rules.outdoors)],
+                );
+            }
             if (7.0..20.0).contains(&h) {
                 let park = near(PlaceKind::Park);
                 w.add(

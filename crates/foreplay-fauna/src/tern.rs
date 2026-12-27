@@ -286,6 +286,7 @@ pub static ELEGANT: Kind = Kind {
         fat: 0.17,
         corners: [0.06, 0.06],
         shade: 0.035,
+        almond: [0.0, 1.0],
     },
     plumes: &[
         [0.0, 3.5],

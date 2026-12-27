@@ -49,7 +49,7 @@ fn forward_only(m: u32) -> bool {
 
 /// Two-sided materials (cards, cloth, glass): never cone-culled.
 fn two_sided(m: u32) -> bool {
-    matches!(m, mat::FOLIAGE | mat::FABRIC | mat::GLASS_DARK | mat::GLASS_CLEAR)
+    matches!(m, mat::FOLIAGE | mat::FABRIC | mat::CLOTH | mat::GLASS_DARK | mat::GLASS_CLEAR)
 }
 
 /// What the build produced (printed, and used by the bench report).
