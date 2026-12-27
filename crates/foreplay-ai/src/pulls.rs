@@ -133,10 +133,11 @@ fn normalize_kind(kind: &str) -> String {
     let mut out = String::with_capacity(kind.len());
     let mut last_space = true;
     for ch in kind.chars() {
-        let ch = if ch == '_' || ch == '-' || ch.is_whitespace() {
-            ' '
-        } else {
-            ch.to_ascii_lowercase()
+        let ch = match ch {
+            '_' | '-' => ' ',
+            'é' | 'É' => 'e',
+            c if c.is_whitespace() => ' ',
+            c => c.to_ascii_lowercase(),
         };
         if ch == ' ' {
             if !last_space {
@@ -515,7 +516,8 @@ impl Field {
             let (Some(thing), s) = &self.splats[i as usize] else {
                 continue;
             };
-            if self.gone[thing.0 as usize] || self.things[thing.0 as usize].from_age > age {
+            let min_age = self.things[thing.0 as usize].from_age;
+            if self.gone[thing.0 as usize] || (min_age > 0.0 && !(age >= min_age)) {
                 continue;
             }
             let v = s.height(at, hour, state);

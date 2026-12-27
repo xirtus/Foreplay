@@ -195,6 +195,7 @@ impl Stands {
         let axes = NeedAxes { thirst: THIRST, rest: REST, company: COMPANY, play: PLAY };
         let mut thing = Thing::preset(&s.knack.id, at, spots, axes)?;
         tune(&mut thing);
+        thing.from_age = thing.from_age.max(s.knack.min_age);
         thing.seconds = f32::INFINITY;
         s.thing = self.cast.things.add(thing);
         self.stands.push(s);

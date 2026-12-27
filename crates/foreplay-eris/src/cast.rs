@@ -611,7 +611,12 @@ impl Cast {
         }
     }
 
-    fn end_meeting(&mut self, who: Who) {
+    /// Ends any active dyadic [`Deed::Meet`] involving `who` and its partner,
+    /// resetting both orders to [`STAND`] with a brief social cooldown.
+    pub fn end_meeting(&mut self, who: Who) {
+        if (who as usize) >= self.all.len() {
+            return;
+        }
         let Some(m) = self.all[who as usize].meeting.take() else {
             return;
         };
@@ -638,8 +643,8 @@ impl Cast {
     /// Pairs two characters into a synchronized face-to-face [`Deed::Meet`]
     /// with duo-compatible facing and spacing for `seconds`.
     ///
-    /// Rejects invalid or identical ids, hostile sides, or threatened/hurt
-    /// characters.
+    /// Rejects invalid or identical ids, player roles, hostile sides, or
+    /// threatened/hurt characters.
     pub fn pair_meet(&mut self, a: Who, b: Who, kind: Social, seconds: f32) -> bool {
         if a == b
             || (a as usize) >= self.all.len()
@@ -650,7 +655,9 @@ impl Cast {
             return false;
         }
         let (ca, cb) = (&self.all[a as usize], &self.all[b as usize]);
-        if self.against(ca.side, cb.side)
+        if ca.role == Role::Player
+            || cb.role == Role::Player
+            || self.against(ca.side, cb.side)
             || self.threatened_or_hurt(ca)
             || self.threatened_or_hurt(cb)
         {

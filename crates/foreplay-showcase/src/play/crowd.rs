@@ -362,7 +362,9 @@ impl Meeting {
     }
 
     fn draws(&self, k: usize, partner: &mut Partner, body: &mut GamePerson, now: f64, clock: f32, walks: &Laid, near: bool) -> Vec<DynDraw> {
-        let Some(b) = self.begun.as_ref().filter(|b| b.duo.is_some()) else { return Vec::new() };
+        let Some(b) = self.begun.as_ref().filter(|b| b.duo.is_some()) else {
+            return body.wears(walks.clone(), clock, Mat4::IDENTITY);
+        };
         if b.now.bodies[k].pos.is_empty() {
             return body.wears(walks.clone(), clock, Mat4::IDENTITY);
         }
@@ -606,7 +608,9 @@ impl Crowd {
     /// The clock has jumped ahead: whatever they were at is over.
     fn later(&mut self, world: &dyn WorldQuery) {
         let Some(mut lives) = self.lives.take() else { return };
-        self.meetings.clear();
+        for m in self.meetings.drain(..) {
+            self.stands.cast.end_meeting(self.walkers[m.who[0]].who);
+        }
         for mut f in std::mem::take(&mut self.fights) {
             for k in 0..2 {
                 if f.in_it[k] && let Some(slot) = self.people.get_mut(f.who[k]) {
@@ -1296,6 +1300,7 @@ impl Crowd {
             for i in who {
                 if let Some(idx) = self.meetings.iter().position(|m| m.who.contains(&i)) {
                     let m = self.meetings.swap_remove(idx);
+                    self.stands.cast.end_meeting(self.walkers[m.who[0]].who);
                     for w_idx in m.who {
                         let w = &mut self.walkers[w_idx];
                         w.route.clear();
@@ -1505,6 +1510,7 @@ impl Crowd {
     fn cancel_meeting(&mut self, i: usize) {
         let Some((idx, _)) = self.meeting_of(i) else { return };
         let m = self.meetings.swap_remove(idx);
+        self.stands.cast.end_meeting(self.walkers[m.who[0]].who);
         for w_idx in m.who {
             let w = &mut self.walkers[w_idx];
             w.route.clear();
@@ -1523,6 +1529,7 @@ impl Crowd {
             && w.game.is_none()
             && w.errand.is_none_or(|e| e.at_it.is_none())
             && !self.couple.as_ref().is_some_and(|c| c.who.contains(&i))
+            && (self.people.is_empty() || self.build(i).is_some())
     }
 
     /// Synchronises [`Self::meetings`] with Eris [`Deed::Meet`] orders: cancels immediately when
@@ -1541,6 +1548,7 @@ impl Crowd {
                 && (m.active() || m.since < 20.0);
             if !still {
                 let m = self.meetings.swap_remove(idx);
+                self.stands.cast.end_meeting(wa);
                 for w_idx in m.who {
                     let w = &mut self.walkers[w_idx];
                     w.route.clear();
@@ -2683,5 +2691,53 @@ mod tests {
         for d in &d1 {
             assert!(d.mesh.vertices.iter().all(|v| v.pos.iter().all(|x| x.is_finite())));
         }
+    }
+
+    #[test]
+    fn meeting_cancel_and_timeout_end_cast_deed_without_recreating() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        let a = 0;
+        let b = 1;
+        let wa = c.walkers[a].who;
+        let wb = c.walkers[b].who;
+        let (plaza, _) = c.places.resolve(Place::Plaza(0.0, 0.0));
+        let (p0, p1) = (0..24)
+            .find_map(|k| {
+                let ang = k as f32 * std::f32::consts::TAU / 24.0;
+                let mid = plaza + Vec2::from_angle(ang) * 7.5;
+                let side = Vec2::from_angle(ang + std::f32::consts::FRAC_PI_2) * 0.9;
+                let (q0, q1) = (mid - side, mid + side);
+                let ok = [q0, mid, q1].into_iter().all(|q| {
+                    let y = c.nav.stand_height(&world, q);
+                    !world.blocked(Vec3::new(q.x, y, q.y), 0.35)
+                });
+                ok.then_some((q0, q1))
+            })
+            .expect("open spot on plaza for timeout/cancel test");
+        c.walkers[a].pos = Vec3::new(p0.x, c.nav.stand_height(&world, p0), p0.y);
+        c.walkers[b].pos = Vec3::new(p1.x, c.nav.stand_height(&world, p1), p1.y);
+        c.stands.cast.get_mut(wa).at = c.walkers[a].pos;
+        c.stands.cast.get_mut(wb).at = c.walkers[b].pos;
+        assert!(c.stands.cast.pair_meet(wa, wb, Social::Handshake, 10.0));
+        c.meetings_on(&world);
+        assert_eq!(c.meetings.len(), 1, "meeting created");
+
+        // Approach timeout must end Deed::Meet in Cast and NOT recreate in same frame.
+        c.meetings[0].since = 25.0;
+        c.meetings_on(&world);
+        assert!(c.meetings.is_empty(), "timed-out meeting must not recreate same frame");
+        assert!(!matches!(c.stands.cast.order(wa).deed, Deed::Meet(_, _)));
+        assert!(!matches!(c.stands.cast.order(wb).deed, Deed::Meet(_, _)));
+
+        // Canceling one walker (e.g. run_over / fight) clears Cast Deed::Meet for BOTH partners.
+        assert!(c.stands.cast.pair_meet(wa, wb, Social::Talk, 10.0));
+        c.meetings_on(&world);
+        assert_eq!(c.meetings.len(), 1);
+        c.cancel_meeting(a);
+        assert!(c.meetings.is_empty());
+        assert!(!matches!(c.stands.cast.order(wa).deed, Deed::Meet(_, _)));
+        assert!(!matches!(c.stands.cast.order(wb).deed, Deed::Meet(_, _)));
     }
 }
