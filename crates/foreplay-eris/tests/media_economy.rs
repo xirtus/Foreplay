@@ -358,3 +358,30 @@ fn media_economy_90_day_simulation() {
     println!("POST: {sample_post}");
     println!("QUOTE_MUT: {mut_a}");
 }
+
+#[test]
+fn step_town_media_economy_conserves_money_and_formats_phone_cards() {
+    let mut world = World::small(19);
+    world.rules.keeps = Some(5);
+    let mut media = MediaWorld::for_world(&world, 19);
+    let start_money = total_money(&world, &media);
+
+    let mut total_exposures = 0usize;
+    let mut total_ads = 0usize;
+    for _ in 0..28 {
+        world.advance(DAY);
+        let rep = media.step_town_media_economy(&mut world, 16);
+        total_exposures += rep.exposures;
+        total_ads += rep.ads_bought;
+    }
+
+    assert_eq!(total_money(&world, &media), start_money, "money must stay conserved");
+    assert!(total_exposures > 0, "expected organic exposures");
+    if let Some(post) = media.feed.last() {
+        let card = media.format_phone_feed_card(post, &world);
+        assert!(card.handle.starts_with('@'));
+        assert!(!card.caption.is_empty());
+        assert_eq!(card.post_id, post.id);
+    }
+    println!("STEP_MEDIA_OK exposures={total_exposures} ads={total_ads} feed={}", media.feed.len());
+}

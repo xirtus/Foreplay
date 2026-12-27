@@ -1457,3 +1457,151 @@ impl MediaWorld {
         }
     }
 }
+
+/// Ready-to-render diegetic Eristagram phone card backed by real Eris [`FeedPost`] state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneFeedCard {
+    pub post_id: u32,
+    pub meme_id: MemeId,
+    pub author_name: String,
+    pub handle: String,
+    pub caption: String,
+    pub likes: u32,
+    pub shares: u32,
+    pub mock_comments: u32,
+    pub day: u32,
+    pub event_cause: Option<EventId>,
+    pub exposed_scandal: bool,
+}
+
+/// Summary of one daily media economy step (`MediaWorld::step_town_media_economy`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaDayReport {
+    pub events_ingested: usize,
+    pub ads_bought: usize,
+    pub exposures: usize,
+    pub shares: usize,
+    pub mutations: usize,
+    pub money_moved_cents: i64,
+}
+
+impl MediaWorld {
+    /// Format a [`FeedPost`] into a diegetic Eristagram phone card (`@handle`, caption, stats).
+    pub fn format_phone_feed_card(&self, post: &FeedPost, world: &World) -> PhoneFeedCard {
+        let author_name = post
+            .author
+            .filter(|&id| (id as usize) < world.beings.len())
+            .map_or_else(|| "Town Desk".to_string(), |id| world.name(id));
+        let handle_body: String = author_name
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        let handle = if handle_body.is_empty() {
+            "@town_desk".to_string()
+        } else {
+            format!("@{handle_body}")
+        };
+        let exposed_scandal = self
+            .meme(post.meme_id)
+            .is_some_and(|m| m.exposed_scandal);
+        PhoneFeedCard {
+            post_id: post.id,
+            meme_id: post.meme_id,
+            author_name,
+            handle,
+            caption: post.caption.clone(),
+            likes: post.likes,
+            shares: post.shares,
+            mock_comments: post.mock_comments,
+            day: post.day,
+            event_cause: post.about_event,
+            exposed_scandal,
+        }
+    }
+
+    /// Run one closed daily media-economy tick:
+    /// ingest real `World` events → let cash-flush shops buy money-conserving ads →
+    /// expose living citizens to active memes/posts → mutate hot shared quotes → decay freshness.
+    pub fn step_town_media_economy(
+        &mut self,
+        world: &mut World,
+        max_exposures: usize,
+    ) -> MediaDayReport {
+        let mut report = MediaDayReport::default();
+        report.events_ingested = self.ingest_world_events(world, 6).len();
+        self.daily_step();
+
+        // Occasional money-conserving ad buy from the richest firm with comfortable cash headroom.
+        if let Some(radio_id) = self
+            .outlets
+            .iter()
+            .find(|o| o.kind == OutletKind::Radio)
+            .map(|o| o.id)
+        {
+            let cost = self
+                .outlet(radio_id)
+                .map_or(2_500, |o| o.ad_price.max(100));
+            if let Some((fi, place, place_name)) = world
+                .firms
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.cash >= cost * 4)
+                .max_by_key(|(_, f)| f.cash)
+                .and_then(|(fi, f)| {
+                    let p = world.land.places.get(f.place as usize)?;
+                    Some((fi, f.place, p.name.clone()))
+                })
+                && self.day % 7 == 0
+                && self
+                    .buy_ad(
+                        world,
+                        Purse::Firm(fi as u32),
+                        radio_id,
+                        format!("Stop by {place_name} this week!"),
+                        Some(place),
+                        Values([0.20, 0.55, 0.0, 0.0, 0.30, 0.10]),
+                        cost,
+                    )
+                    .is_ok()
+            {
+                report.ads_bought += 1;
+                report.money_moved_cents += cost;
+            }
+        }
+
+        // Expose a bounded slice of living citizens to active town memes.
+        let meme_ids: Vec<MemeId> = self.active_memes.iter().map(|m| m.id).collect();
+        if !meme_ids.is_empty() && max_exposures > 0 {
+            let living: Vec<Id> = world
+                .people
+                .iter()
+                .copied()
+                .filter(|&id| world.beings.get(id as usize).is_some_and(|b| b.alive))
+                .collect();
+            if !living.is_empty() {
+                for step in 0..max_exposures {
+                    let s = self.seed ^ (u64::from(self.day) << 20) ^ (step as u64).wrapping_mul(0x9E37_79B9);
+                    let person = living[(s as usize) % living.len()];
+                    let mid = meme_ids[((s >> 16) as usize) % meme_ids.len()];
+                    let friends_into = if (step % 3) == 0 { 0.4 } else { 0.0 };
+                    match self.expose_person(world, person, mid, friends_into, s) {
+                        ExposureOutcome::Shared => {
+                            report.shares += 1;
+                            if (step % 11) == 0
+                                && let Some(base) = self.meme(mid).map(|m| m.line.clone())
+                            {
+                                let _mutated = Self::mutate_quote(&base, s ^ 0xCAFE);
+                                report.mutations += 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                    report.exposures += 1;
+                }
+            }
+        }
+
+        report
+    }
+}

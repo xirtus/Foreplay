@@ -1083,3 +1083,192 @@ fn fnv_u8(h: u64, b: u8) -> u64 {
 fn fnv_u32(h: u64, v: u32) -> u64 {
     fnv_bytes(h, &v.to_le_bytes())
 }
+
+// ---- Foreplay `#937` (`people-voices`) CSV & CLI bridge (no GPL Ursula link) ----
+
+/// Public voice roster names from Foreplay `#954` / `#937` (never private singer/product names).
+pub const PUBLIC_VOICE_NAMES: [&str; 8] = [
+    "laura", "owen", "marcus", "nina", "theo", "henry", "ivy", "grace",
+];
+
+/// Full-volume radius in metres matching `docs/people/voices.md` (`#937`).
+pub const PEOPLE_VOICES_FULL_M: f32 = 1.5;
+
+/// Silence radius in metres matching `docs/people/voices.md` (`#937`).
+pub const PEOPLE_VOICES_MAX_M: f32 = 45.0;
+
+/// Map any [`VoiceId`] deterministically onto one of the 8 public `#954` voice names.
+#[inline]
+pub fn public_voice_name(voice: VoiceId) -> &'static str {
+    PUBLIC_VOICE_NAMES[(voice.0 as usize) % PUBLIC_VOICE_NAMES.len()]
+}
+
+/// Linear distance attenuation matching `docs/people/voices.md` (`1.5 m` full, `45 m` silent).
+#[inline]
+pub fn people_voices_gain(dist_m: f32) -> f32 {
+    if !dist_m.is_finite() || dist_m <= PEOPLE_VOICES_FULL_M {
+        return 1.0;
+    }
+    if dist_m >= PEOPLE_VOICES_MAX_M {
+        return 0.0;
+    }
+    1.0 - (dist_m - PEOPLE_VOICES_FULL_M) / (PEOPLE_VOICES_MAX_M - PEOPLE_VOICES_FULL_M)
+}
+
+/// Lightweight deterministic English grapheme→ARPAbet mapper producing tokens strictly inside
+/// `foreplay_motion::speech::timed`'s accepted alphabet (`SIL`, vowels, consonants).
+fn word_to_arpabet(word: &str) -> Vec<&'static str> {
+    let lower: String = word
+        .chars()
+        .filter(|c| c.is_ascii_alphabetic())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if lower.is_empty() {
+        return Vec::new();
+    }
+    let bytes = lower.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 1 < bytes.len() {
+            let dig = &bytes[i..i + 2];
+            let tok = match dig {
+                b"sh" => Some("SH"),
+                b"ch" => Some("CH"),
+                b"th" => Some("TH"),
+                b"ng" => Some("NG"),
+                b"ee" | b"ea" => Some("IY"),
+                b"oo" => Some("UW"),
+                b"ou" | b"ow" => Some("OW"),
+                b"ai" | b"ay" | b"ey" => Some("EY"),
+                b"oi" | b"oy" => Some("OY"),
+                b"au" | b"aw" => Some("AW"),
+                b"er" | b"ir" | b"ur" => Some("ER"),
+                _ => None,
+            };
+            if let Some(t) = tok {
+                out.push(t);
+                i += 2;
+                continue;
+            }
+        }
+        let tok = match bytes[i] {
+            b'a' => "AE",
+            b'b' => "B",
+            b'c' | b'k' => "K",
+            b'd' => "D",
+            b'e' => "EH",
+            b'f' => "F",
+            b'g' => "G",
+            b'h' => "HH",
+            b'i' => "IH",
+            b'j' => "JH",
+            b'l' => "L",
+            b'm' => "M",
+            b'n' => "N",
+            b'o' => "AA",
+            b'p' => "P",
+            b'q' => "K",
+            b'r' => "R",
+            b's' => "S",
+            b't' => "T",
+            b'u' => "UH",
+            b'v' => "V",
+            b'w' => "W",
+            b'x' => "K",
+            b'y' => "Y",
+            b'z' => "Z",
+            _ => "SIL",
+        };
+        if out.last().copied() != Some(tok) {
+            out.push(tok);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Emit a `#937` `people-voices` compatible `sound,start_s,end_s` ARPAbet CSV timeline.
+///
+/// Consumed directly by `foreplay_motion::speech::timed` and `FP_VOICES` without linking Ursula.
+/// Duration respects `line.pace`, and `line.slurry` gently stretches vowels vs consonants.
+pub fn to_people_voices_csv(line: &SpeakLine) -> String {
+    let clean = sanitize_markup_text(line.text.trim());
+    let pace = if line.pace.is_finite() {
+        line.pace.clamp(0.5, 2.0)
+    } else {
+        1.0
+    };
+    let slurry = clamp_unit(line.slurry);
+    let mut seq: Vec<(&'static str, f32)> = Vec::new();
+    seq.push(("SIL", 0.04));
+    for raw_word in clean.split_whitespace() {
+        let phones = word_to_arpabet(raw_word);
+        for ph in phones {
+            let is_vowel = matches!(
+                ph,
+                "AA" | "AE" | "EH" | "ER" | "IH" | "IY" | "UH" | "UW" | "AW" | "AY" | "EY" | "OW" | "OY"
+            );
+            let base = if is_vowel {
+                0.085 * (1.0 + 0.35 * slurry)
+            } else {
+                0.055 * (1.0 - 0.15 * slurry)
+            };
+            seq.push((ph, (base / pace).clamp(0.025, 0.35)));
+        }
+        if raw_word.ends_with(['.', '!', '?', '—']) {
+            seq.push(("SIL", (0.14 / pace).clamp(0.05, 0.40)));
+        } else if raw_word.ends_with([',', ';', ':']) {
+            seq.push(("SIL", (0.08 / pace).clamp(0.03, 0.25)));
+        }
+    }
+    seq.push(("SIL", 0.05));
+
+    let mut out = String::with_capacity(seq.len() * 20 + 20);
+    out.push_str("sound,start_s,end_s\n");
+    let mut t = 0.0f32;
+    for (ph, dur) in seq {
+        let end = t + dur;
+        let _ = writeln!(out, "{ph},{t:.3},{end:.3}");
+        t = end;
+    }
+    out
+}
+
+/// Build the exact `ursula sing ... --sounds <out_csv>` CLI argument list for `#937` offline baking
+/// using strictly public `#954` voice names (zero GPL link inside Foreplay runtime crates).
+pub fn to_ursula_sing_cli_args(
+    line: &SpeakLine,
+    flow_bin: &str,
+    vocoder_bin: &str,
+    out_wav: &str,
+    out_csv: &str,
+) -> Vec<String> {
+    let voice = public_voice_name(line.voice);
+    let text = sanitize_markup_text(line.text.trim());
+    let words = text.split_whitespace().count().clamp(1, 32);
+    let base_midi = (60 + ((line.voice.0 % 7) as i32) - 3).clamp(48, 74);
+    let notes: String = (0..words)
+        .map(|i| {
+            let step = match i % 4 {
+                0 => 0,
+                1 => 2,
+                2 => 0,
+                _ => -1,
+            };
+            (base_midi + step).to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    vec![
+        "sing".to_string(),
+        flow_bin.to_string(),
+        vocoder_bin.to_string(),
+        voice.to_string(),
+        text,
+        notes,
+        out_wav.to_string(),
+        "--sounds".to_string(),
+        out_csv.to_string(),
+    ]
+}

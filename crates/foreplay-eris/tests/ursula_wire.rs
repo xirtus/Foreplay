@@ -413,3 +413,50 @@ fn markup_sanitizes_untrusted_tags_and_singing_delimiters() {
     assert!(!out.contains("<sing>") && !out.contains("</sing>"), "must strip sing tags: {out}");
     assert!(out.contains("Watch out (whisper)"), "keeps readable text: {out}");
 }
+
+#[test]
+fn people_voices_csv_and_cli_use_valid_arpabet_and_public_names() {
+    use foreplay_eris::living::ursula_wire::{
+        PUBLIC_VOICE_NAMES, people_voices_gain, to_people_voices_csv, to_ursula_sing_cli_args,
+    };
+
+    const VALID: &[&str] = &[
+        "SIL", "AA", "AE", "EH", "ER", "IH", "IY", "UH", "UW", "AW", "AY", "EY", "OW", "OY", "B",
+        "CH", "D", "DH", "F", "G", "HH", "JH", "K", "L", "M", "N", "NG", "P", "R", "S", "SH", "T",
+        "TH", "V", "W", "Y", "Z", "ZH",
+    ];
+    let mut line = make_line(
+        3,
+        SpeechAct::SmallTalk,
+        "Hello there, watch the wet road tonight.",
+    );
+    line.pace = 1.1;
+    line.slurry = 0.25;
+    let csv = to_people_voices_csv(&line);
+    let mut lines = csv.lines();
+    assert_eq!(lines.next(), Some("sound,start_s,end_s"));
+    let mut prev_end = 0.0f32;
+    let mut rows = 0usize;
+    for row in lines {
+        let parts: Vec<&str> = row.split(',').collect();
+        assert_eq!(parts.len(), 3, "bad row: {row}");
+        assert!(VALID.contains(&parts[0]), "invalid ARPAbet token: {}", parts[0]);
+        let start: f32 = parts[1].parse().expect("start_s float");
+        let end: f32 = parts[2].parse().expect("end_s float");
+        assert!(start.is_finite() && end.is_finite() && end > start);
+        assert!((start - prev_end).abs() < 0.002, "non-contiguous CSV: {start} vs {prev_end}");
+        prev_end = end;
+        rows += 1;
+    }
+    assert!(rows >= 10, "expected full phoneme schedule, got {rows}");
+
+    assert_eq!(people_voices_gain(1.0), 1.0);
+    assert_eq!(people_voices_gain(50.0), 0.0);
+    let mid = people_voices_gain(23.25);
+    assert!(mid > 0.45 && mid < 0.55);
+
+    let args = to_ursula_sing_cli_args(&line, "flow.bin", "voc.bin", "out.wav", "out.csv");
+    assert_eq!(args[0], "sing");
+    assert!(PUBLIC_VOICE_NAMES.contains(&args[3].as_str()));
+    assert_eq!(args[args.len() - 2], "--sounds");
+}

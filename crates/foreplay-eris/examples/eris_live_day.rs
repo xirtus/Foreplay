@@ -11,7 +11,8 @@ use foreplay_eris::living::life::{DAY, Id};
 use foreplay_eris::living::media::MediaWorld;
 use foreplay_eris::living::talk::{TalkSession, TopicContext, TopicRing, overhear, pick_topic};
 use foreplay_eris::living::ursula_wire::{
-    SpeechAudioBudget, UrsulaProsodyPayload, to_npc_markup_with_payload, to_ursula_json,
+    SpeechAudioBudget, UrsulaProsodyPayload, to_npc_markup_with_payload, to_people_voices_csv,
+    to_ursula_json,
 };
 use foreplay_eris::living::world_bus::{
     PhysicalIncident, WorldBus, build_frame, state_checksum,
@@ -73,7 +74,11 @@ fn main() {
         println!("[TV:{:?}] {}", route.tier, news.text);
     }
     if let Some(post) = media.feed.last() {
-        println!("[ERISTAGRAM] {}", post.caption);
+        let card = media.format_phone_feed_card(post, &world);
+        println!(
+            "[ERISTAGRAM] {} ({}) {} [likes={} shares={}]",
+            card.author_name, card.handle, card.caption, card.likes, card.shares
+        );
     }
 
     // 3. Multi-turn street conversation + physical eavesdropping twist + Ursula speech wire.
@@ -98,6 +103,9 @@ fn main() {
         let json = to_ursula_json(&line, &payload);
         println!("[STREET:{:?}] {}", route.tier, line.text);
         println!("[URSULA_MARKUP] {markup}");
+        let csv = to_people_voices_csv(&line);
+        let csv_rows = csv.lines().count().saturating_sub(1);
+        println!("[PEOPLE_VOICES_CSV] {csv_rows} ARPAbet rows (first: {})", csv.lines().nth(1).unwrap_or(""));
         println!("[URSULA_JSON_BYTES] {} B (lowpass={:.0} Hz)", json.len(), route.occlusion_lowpass_hz);
 
         if let Some(oh) = overhear(&world, eavesdropper, &line, 11.0, 14.0, seed ^ 202) {
