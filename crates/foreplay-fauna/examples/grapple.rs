@@ -212,7 +212,8 @@ pub(crate) fn hunt([cat, prey]: [&str; 2], fine: f32, out: Option<&str>, set: im
     type Look = (f32, Vec<(Vec3, Vec3, Vec3)>, Vec<(Vec3, Vec3, Vec3)>);
     let mut shown: Vec<(&str, f32, Option<Look>)> = Vec::new();
     let mut sheet = Sheet { dots: Vec::new(), deep: Vec::new(), rows: 0 };
-    let mut under = [(0.0f32, 0.0f32, 0u8); 2];
+    // How deep each goes into the ground, when, which bone, and for how many seconds more than 5 cm.
+    let mut under = [(0.0f32, 0.0f32, 0u8, 0.0f32); 2];
     let mut steps = 0;
     // How far a leg of the hunter reaches at most, in its own length, which one, and when.
     let mut stretched = (0.0f32, 0, 0.0f32);
@@ -369,11 +370,16 @@ pub(crate) fn hunt([cat, prey]: [&str; 2], fine: f32, out: Option<&str>, set: im
         }
         // Neither goes into the ground.
         for (low, (body, skin)) in under.iter_mut().zip([(&skin, &one), (&hide, &two)]) {
+            let mut deepest = 0.0f32;
             for (v, p) in body.vertices.iter().zip(skin) {
                 let deep = ground(flat(p.0)) - p.0.y;
+                deepest = deepest.max(deep);
                 if deep > low.0 {
-                    *low = (deep, t, v.bones[0]);
+                    (low.0, low.1, low.2) = (deep, t, v.bones[0]);
                 }
+            }
+            if deepest > 0.05 {
+                low.3 += 4.0 * dt;
             }
         }
         // Paws and teeth may dig in, a tail lies on it.
@@ -426,9 +432,10 @@ pub(crate) fn hunt([cat, prey]: [&str; 2], fine: f32, out: Option<&str>, set: im
     }
     println!("{} | its leg {} is {:.2} of its length at {:.2}", cat.name, stretched.1, stretched.0, stretched.2);
     assert!(stretched.0 < 1.18, "a leg of the {} is too long: {stretched:?}", cat.name);
-    for (who, (low, t, bone)) in [&cat, &prey].iter().zip(under) {
-        println!("{} | {:.1} cm under the ground at {t:.2}, bone {bone}", who.name, low * 100.0);
+    for (who, (low, t, bone, long)) in [&cat, &prey].iter().zip(under) {
+        println!("{} | {:.1} cm under the ground at {t:.2}, bone {bone}, {long:.2} s deep", who.name, low * 100.0);
     }
+    assert!(under[1].3 < 1.0, "the {} lies in the ground: {:?}", prey.name, under[1]);
     let Some(out) = out else { return worst };
     let dots: Vec<u8> = sheet.dots.concat();
     let _ = std::fs::create_dir_all(out);

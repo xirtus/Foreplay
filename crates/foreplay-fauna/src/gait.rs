@@ -236,6 +236,10 @@ pub struct Walker {
     tail: Vec<(usize, f32)>,
     /// How high the ground is behind it, from under its middle on, every 0.6 leg lengths.
     behind: [f32; 5],
+    /// The ground all round one that lies: from where, and how high at every half leg length.
+    round: Option<(Vec2, [f32; 64])>,
+    /// How much that rises, in radians, where its back lies.
+    lay: f32,
     /// And how much it rises there to its left.
     across: f32,
     /// What it holds, how it was hit, and where others can hold it.
@@ -459,6 +463,8 @@ impl Walker {
             bulk,
             near: None,
             behind: [0.0; 5],
+            round: None,
+            lay: 0.0,
             across: 0.0,
             cocked: 0.0,
             steers: 0.0,
@@ -630,6 +636,11 @@ impl Walker {
         for (i, up) in self.behind.iter_mut().enumerate() {
             let p = flat(self.yaw, 0.0, -0.6 * i as f32 * self.plan.hip) + vec2(self.at.x, self.at.z);
             *up = toward(*up, ground(p) - self.at.y, 14.0, dt);
+        }
+        if self.fall.is_some_and(|f| f.falls) {
+            self.lies_on(&ground);
+        } else {
+            (self.round, self.lay) = (None, 0.0);
         }
         let [left, right] = [0.5, -0.5].map(|x| ground(flat(self.yaw, x * self.plan.hip, -1.2 * self.plan.hip) + vec2(self.at.x, self.at.z)));
         self.across = toward(self.across, (left - right) / self.plan.hip, 14.0, dt);
@@ -1594,6 +1605,13 @@ impl Walker {
                 id,
                 self.face.as_ref().map_or(own, |face| face.ear(id - bone::EAR_L, own, [turned, back, hangs])),
             );
+            // One it lies on folds under its head.
+            if self.fallen() > 0.0 {
+                let bone = self.plan.bones[id].tail - self.plan.bones[id].head;
+                let (turn, at) = pose[id];
+                let least = self.ground_at(at + turn * bone) + 0.02 * self.plan.hip;
+                pose[id].0 = hunt::lifted(turn, bone, least - at.y, self.yaw, 0.0);
+            }
         }
         // The tail hangs and flicks; in alarm it goes up like a flag.
         let beat = self.time * 0.31 + self.plan.seed as f32 * 0.61;

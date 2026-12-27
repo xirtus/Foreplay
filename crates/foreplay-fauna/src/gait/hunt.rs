@@ -986,7 +986,7 @@ impl Walker {
 
     /// How its trunk is rolled over.
     pub(super) fn over(&self) -> f32 {
-        self.fall.map_or(0.0, |f| -f.side * f.over[0]) + self.writhes().lean
+        self.fall.map_or(0.0, |f| -f.side * (f.over[0] - self.lay)) + self.writhes().lean
     }
 
     /// Which way up its feet are.
@@ -1075,8 +1075,21 @@ impl Walker {
         self.at += (fall.push + leans * tips) * dt;
         self.at.y = toward(self.at.y, under(self.at), 9.0 * quick, dt);
         // Held by the head it hangs down behind, clear of the ground.
-        let hangs = 0.30 * h * (-self.pitch).max(0.0).sin();
-        let now = (long * over.cos()).max(0.0) + wide * over.sin() - high + fall.raise * h + hangs;
+        let hangs = 0.30 * h * (0.75 * fall.raise).min(1.0).sin();
+        // On a slope it lies as that does, along its trunk and across it.
+        let part = ease((over / FLAT).clamp(0.0, 1.0));
+        let along = body * Vec3::Z;
+        let rises = |way: Vec3| (under(self.at + way * 0.45 * h) - under(self.at - way * 0.45 * h)) / (0.9 * h);
+        let (up, aside) = (rises(along).atan(), rises(leans).atan());
+        self.lay = toward(self.lay, aside * part, 9.0 * quick, dt);
+        self.pitch = toward(self.pitch, -(0.75 * fall.raise).min(1.0) - up * part, 6.0, dt);
+        // Its trunk is not right over its middle then: its ground is what is under the trunk.
+        let tipped = Quat::from_rotation_x(self.pitch) * (Vec3::Y * high);
+        let there = self.at + body * tipped.with_y(0.0);
+        let fore = [0.35 * h, -0.35 * h].map(|z| under(there + along * z)).iter().sum::<f32>() * 0.5;
+        let bed = (under(there).max(fore) - self.at.y) * part + (high - tipped.y);
+        let wide = wide * (1.0 + (1.0 / (up.cos() * aside.cos()) - 1.0) * part);
+        let now = (long * over.cos()).max(0.0) + wide * over.sin() - high + fall.raise * h + hangs + bed;
         // The hit had bent its legs already.
         self.dip.1 = toward(self.dip.1, 0.0, 12.0 * quick, dt);
         self.drop = toward(self.drop, 0.0, 14.0 * quick, dt);
@@ -1084,7 +1097,6 @@ impl Walker {
         self.hush = toward(self.hush, 1.0, 14.0 * quick, dt);
         self.creep = toward(self.creep, 0.0, 10.0, dt);
         self.lean = toward(self.lean, 0.0, 10.0, dt);
-        self.pitch = toward(self.pitch, -(0.75 * fall.raise).min(1.0), 6.0, dt);
         // It fights in bursts, and lies between them.
         fall.since += dt;
         let wild = fall.fights * bout(fall.time);
@@ -1159,16 +1171,34 @@ impl Walker {
         self.blows(dt, 0.0);
     }
 
+    /// Feels the ground all round one that lies, every half a leg length.
+    pub(super) fn lies_on(&mut self, ground: &impl Fn(Vec2) -> f32) {
+        let step = 0.5 * self.plan.hip;
+        let from = vec2(self.at.x, self.at.z) - Vec2::splat(3.5 * step);
+        self.round = Some((from, std::array::from_fn(|i| ground(from + vec2((i % 8) as f32, (i / 8) as f32) * step))));
+    }
+
+    /// How high the ground is under a place near one that lies.
+    pub(super) fn ground_at(&self, p: Vec3) -> f32 {
+        let Some((from, high)) = &self.round else { return self.at.y };
+        let q = ((vec2(p.x, p.z) - *from) / (0.5 * self.plan.hip)).clamp(Vec2::ZERO, Vec2::splat(6.999));
+        let (i, f) = (q.as_uvec2(), q.fract());
+        let h = |x: u32, y: u32| high[((i.y + y) * 8 + i.x + x) as usize];
+        let [a, b] = [0, 1].map(|y| h(0, y) + (h(1, y) - h(0, y)) * f.x);
+        a + (b - a) * f.y
+    }
+
     /// The leg of one that goes down gives way to the ground, bone by bone.
     pub(super) fn lies_out(&self, pose: &mut [Joint], i: usize) {
         let b = &self.plan.bones;
         let leg = self.plan.legs[i];
-        let least = self.at.y + 0.03 * self.plan.hip;
         // Lifted by the neck its legs hang, and trail where they touch the ground.
         let trails = self.fall.map_or(0.0, |f| (4.0 * f.raise).min(1.0));
         let mut at = pose[leg.upper].1;
-        for k in [leg.upper, leg.lower, leg.cannon, leg.foot] {
+        // An elbow is thicker than a hoof.
+        for (k, thick) in [(leg.upper, 0.09), (leg.lower, 0.05), (leg.cannon, 0.03), (leg.foot, 0.03)] {
             let bone = b[k].tail - b[k].head;
+            let least = self.ground_at(at + pose[k].0 * bone) + thick * self.plan.hip;
             pose[k] = (lifted(pose[k].0, bone, least - at.y, self.yaw, trails), at);
             at += pose[k].0 * bone;
         }
