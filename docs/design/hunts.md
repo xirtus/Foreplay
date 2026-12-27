@@ -32,6 +32,10 @@ puts them on its ground and draws them.
 - A cat with prey in its mouth cannot turn on the spot, since the prey is in the way on both sides. It
   sets off the way it faces, goes straight on until the prey trails, and then turns in a wide curve.
   Told to turn at once, it wound round in two full circles.
+- A foot beside dragged prey goes to the side its own shoulder is on (`beside_near`), never the
+  shortest way out: from the far side the leg runs through the body. That took the forelegs from 6 to
+  10 seconds in the deer to 1, in a drag of 25. And no foot goes further off than the leg is long.
+- Try a drag for much longer than the first test does. Everything was fine for 6 seconds.
 - Teeth look for skin where the wound last saw the body. Give the wound a step with the body's new
   pose before the first bite, or the jaws close on air after a drag.
 - The skin round a wound takes no blood, so the blood has to run out before the patch ends.

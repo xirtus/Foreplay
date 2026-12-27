@@ -1546,6 +1546,10 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide:
         m = Material(mix(v.color,soil,clay),normal,mix(clamp(v.uv.x,0.17,0.95),rough_soil,clay));
     } else if v.surface == 77u || v.surface == 79u {
         m = coat_material(v,face,max(length(world_dx),length(world_dy)),lock,abs(coord_dx.y)+abs(coord_dy.y));
+        if v.uv.x > 2.5 && v.uv.x < 5.0 {
+            // Drawn wider than it is, a whisker takes some of what lies behind it.
+            m.color *= clamp(0.00035/(0.00048*distance),0.22,1.0);
+        }
     } else if v.surface == 78u {
         m = Material(iris(v,max(length(coord_dx),length(coord_dy))),face,0.07);
     } else if v.surface == 76u {
@@ -1674,7 +1678,9 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide:
         // Wet flesh and blood mirror the sky, and catch the sun in small bright spots.
         let wet = 1.0-smoothstep(0.18,0.55,v.uv.x);
         let fresnel = 0.03+0.97*pow(1.0-clamp(dot(n,to_eye),0.0,1.0),5.0);
-        result += sky_color(reflect(-to_eye,n))*fresnel*contact*openness*0.7*wet;
+        let back = reflect(-to_eye,n);
+        // Under the trees and near the ground it mirrors leaves and earth, not sky.
+        result += sky_color(back)*fresnel*contact*openness*0.35*wet*smoothstep(-0.1,0.7,back.y);
     } else if v.surface == 78u {
         let fresnel = 0.03+0.97*pow(1.0-clamp(dot(n,to_eye),0.0,1.0),5.0);
         // Under the trees it mirrors more leaves than sky.

@@ -1273,10 +1273,12 @@ impl Wildlife {
             let land = crate::road::ground_height(p.x, p.z) > p.y - 0.03;
             within.count() as f32 + if land { 2.0 } else { 0.0 }
         });
-        (
-            at,
-            0.25 * much.sum::<f32>() + 2.0 * self.flock.hidden(eye, at),
-        )
+        // The throat and the belly are where its back is not.
+        let back = prey.map_or(0.0, |d| {
+            d.walker.trunk_of().back.dot((eye - at).normalize_or_zero())
+        });
+        let hides = 0.25 * much.sum::<f32>() + 3.0 * (back + 0.2).max(0.0);
+        (at, hides + 2.0 * self.flock.hidden(eye, at))
     }
 
     /// So many hours on in Eris's book, for pictures.

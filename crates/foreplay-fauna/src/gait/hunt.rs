@@ -466,8 +466,8 @@ impl Walker {
         let h = self.plan.hip;
         let away = self.eats_from(at);
         let aside = Vec3::Y.cross(away);
-        // It holds the rest down with its paws.
-        let paws = [1.0, -1.0].map(|s| (at - away * 0.10 * h + aside * s * 0.21 * h).with_y(self.at.y + 0.8 * (at.y - self.at.y)));
+        // It holds the rest down with its paws, on both sides of where it opens it.
+        let paws = [1.0, -1.0].map(|s| (at - away * 0.10 * h + aside * s * 0.33 * h).with_y(self.at.y + 0.8 * (at.y - self.at.y)));
         let paws = self.paws_on(paws);
         self.takes(paws, at, true);
         let way = way.normalize_or(Vec3::Y);
@@ -562,7 +562,7 @@ impl Walker {
         for a in own.bulk.iter().filter(|a| a.of == Of::Trunk) {
             for l in of.bulk.iter().filter(|l| matches!(l.of, Of::Limb | Of::Shank)) {
                 let d = a.at - l.at;
-                let need = a.wide + 1.2 * l.wide;
+                let need = a.wide + 1.8 * l.wide;
                 if d.length_squared() >= need * need {
                     continue;
                 }
@@ -668,13 +668,21 @@ impl Walker {
                 let toe = f.toe + f.late.off[0];
                 let root = joints[self.plan.legs[i].lower].1;
                 let own = [0.04, 0.25, 0.5, 0.75].into_iter().map(|k| Ball { at: toe.lerp(root, k), wide: 0.06 * h, of: Of::Shank });
-                let off = if f.air.is_some() { solid::clears(own, &t.solid(free), t.ends[1] - t.ends[0]) } else { solid::beside(own, &t.solid(free), t.ends[1] - t.ends[0], f.aside[0]) };
-                let off = off.clamp_length_max(0.6 * h);
-                let to = toe + off;
+                let line = t.ends[1] - t.ends[0];
+                let off = if !free {
+                    solid::beside_near(own, &t.solid(free), line, t.ends[0], joints[self.plan.legs[i].upper].1)
+                } else if f.air.is_some() { solid::clears(own, &t.solid(free), t.ends[1] - t.ends[0]) } else { solid::beside(own, &t.solid(free), t.ends[1] - t.ends[0], f.aside[0]) };
+                // No further than the leg goes.
+                let leg = &self.plan.legs[i];
+                let long: f32 = [leg.upper, leg.lower, leg.cannon, leg.foot].iter().map(|&j| self.plan.bones[j].head.distance(self.plan.bones[j].tail)).sum();
+                let root = joints[leg.upper].1;
+                let to = root + (toe + off.clamp_length_max(0.6 * h) - root).clamp_length_max(0.96 * long);
+                let off = to - toe;
                 off.with_y(off.y + (ground(vec2(to.x, to.z)) - to.y).max(0.0))
             });
             let [x, v] = &mut f.aside;
-            settles(x, v, need, 36.0 * quick, dt);
+            // With a load it steps over to its own side, no faster than it steps else.
+            settles(x, v, need, if free { 36.0 } else { 24.0 } * quick, dt);
             if near.is_none() && x.length() < 1e-4 {
                 f.aside = [Vec3::ZERO; 2];
             }
@@ -684,7 +692,10 @@ impl Walker {
     /// Where a foot comes down beside the other one's body, when it would be in it.
     pub(super) fn foot_beside(&self, to: Vec3, ground: &impl Fn(Vec2) -> f32) -> Vec3 {
         let Some((t, _)) = self.near else { return to };
-        let to = to + solid::beside(shank(to, self.plan.hip), &t.solid(self.load.is_none()), t.ends[1] - t.ends[0], Vec3::ZERO).clamp_length_max(0.5 * self.plan.hip);
+        let (free, line) = (self.load.is_none(), t.ends[1] - t.ends[0]);
+        let own = shank(to, self.plan.hip);
+        let off = if free { solid::beside(own, &t.solid(true), line, Vec3::ZERO) } else { solid::beside_near(own, &t.solid(false), line, t.ends[0], self.at) };
+        let to = to + off.clamp_length_max(0.5 * self.plan.hip);
         to.with_y(ground(vec2(to.x, to.z)))
     }
 

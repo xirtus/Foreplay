@@ -147,6 +147,25 @@ pub(super) fn beside(own: impl Iterator<Item = Ball> + Clone, other: &[Ball], li
     ways.into_iter().min_by(|a, b| costs(a).total_cmp(&costs(b))).unwrap_or_default()
 }
 
+/// As [`beside`], but to the side where `root` is, the hip or shoulder of a leg: on the other
+/// side the leg would go through the body.
+pub(super) fn beside_near(own: impl Iterator<Item = Ball> + Clone, other: &[Ball], line: Vec3, middle: Vec3, root: Vec3) -> Vec3 {
+    let aside = Vec3::Y.cross(line.with_y(0.0).normalize_or(Vec3::Z));
+    let side = aside * (root - middle).dot(aside).signum();
+    let mut far = 0.0f32;
+    for a in own {
+        for b in other.iter().filter(|b| b.wide > 0.0) {
+            let (d, need) = (a.at - b.at, a.wide + b.wide);
+            let on = d.dot(side);
+            let left = need * need - (d.length_squared() - on * on);
+            if left > 0.0 {
+                far = far.max(left.sqrt() - on);
+            }
+        }
+    }
+    side * far
+}
+
 impl Walker {
     /// Its balls in this pose.
     pub(super) fn bulk_in(&self, joints: &[Joint]) -> Bulk {

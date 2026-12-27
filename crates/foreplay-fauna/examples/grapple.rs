@@ -214,6 +214,8 @@ pub(crate) fn hunt([cat, prey]: [&str; 2], fine: f32, out: Option<&str>, set: im
     let mut sheet = Sheet { dots: Vec::new(), deep: Vec::new(), rows: 0 };
     let mut under = [(0.0f32, 0.0f32, 0u8); 2];
     let mut steps = 0;
+    // How far a leg of the hunter reaches at most, in its own length, which one, and when.
+    let mut stretched = (0.0f32, 0, 0.0f32);
     let (mut t, mut next) = (0.0f32, from);
     let flat = |p: Vec3| vec2(p.x, p.z);
     while t < 60.0 && !(now == "meal" && long > 6.0) {
@@ -266,7 +268,7 @@ pub(crate) fn hunt([cat, prey]: [&str; 2], fine: f32, out: Option<&str>, set: im
             }
             "drag" => {
                 a.drags(b.on(Part::Nape, b.upper().unwrap_or(1.0)));
-                if long > 6.0 {
+                if long > set("DRAGS").unwrap_or(6.0) {
                     way.clear();
                     is = "round";
                 }
@@ -318,9 +320,21 @@ pub(crate) fn hunt([cat, prey]: [&str; 2], fine: f32, out: Option<&str>, set: im
         } else if is == "round" {
             want.turn = turn(faces, 0.9);
         }
+        if now == "drag" && long % 7.0 > 5.8 {
+            // It takes a rest.
+            want = Intent::STAND;
+        }
         a.beside(b.trunk_of());
         b.beside(a.trunk_of());
         a.step(dt, &want, ground);
+        if now == "drag" || now == "round" || now == "meal" {
+            let pose = a.pose();
+            for (n, leg) in cat.legs.iter().enumerate() {
+                let long: f32 = [leg.upper, leg.lower, leg.cannon, leg.foot].iter().map(|&j| cat.bones[j].head.distance(cat.bones[j].tail)).sum();
+                let far = a.hooves()[n].distance(pose.joints[leg.upper].1) / long;
+                stretched = if far > stretched.0 { (far, n, t) } else { stretched };
+            }
+        }
         if now == "drag" {
             let nape = b.on(Part::Nape, b.upper().unwrap_or(1.0));
             b.dragged(nape, a.bite_at(), a.trunk_of());
@@ -410,6 +424,8 @@ pub(crate) fn hunt([cat, prey]: [&str; 2], fine: f32, out: Option<&str>, set: im
             }
         }
     }
+    println!("{} | its leg {} is {:.2} of its length at {:.2}", cat.name, stretched.1, stretched.0, stretched.2);
+    assert!(stretched.0 < 1.18, "a leg of the {} is too long: {stretched:?}", cat.name);
     for (who, (low, t, bone)) in [&cat, &prey].iter().zip(under) {
         println!("{} | {:.1} cm under the ground at {t:.2}, bone {bone}", who.name, low * 100.0);
     }

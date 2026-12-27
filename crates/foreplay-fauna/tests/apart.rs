@@ -14,6 +14,7 @@ fn stays_out(cat: &str, prey: &str, most: [f32; 3], steep: f32) {
                 let set = |name: &str| match name {
                     "SIDE" => Some(side),
                     "STEEP" => Some(steep),
+                    "DRAGS" => Some(12.0),
                     _ => None,
                 };
                 let parts = grapple::hunt([cat, prey], 0.05, None, set);

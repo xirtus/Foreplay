@@ -156,7 +156,9 @@ impl Sores {
         let (plan, skin) = (plan.clone(), Skin::of(pelt));
         let busy = std::thread::spawn(move || {
             let (under, body) = (plan.under(), plan.grow(0.012));
-            let wound = Wound::at(&plan, &under, &body, &pose, teeth, jaw, 4.0 * jaw, detail);
+            // Round a neck there is less room.
+            let wide = if part == Part::Belly { 4.0 } else { 2.6 };
+            let wound = Wound::at(&plan, &under, &body, &pose, teeth, jaw, wide * jaw, detail);
             let hide = skin.under(&wound);
             let place = Place { wound, hide, ground: Under::default(), does: Does::Nothing, had: 0.0, gave: false };
             let mesh = place.mesh();
