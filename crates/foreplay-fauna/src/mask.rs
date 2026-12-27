@@ -462,6 +462,33 @@ fn coat(which: usize, v: Vec3) -> f32 {
     cheek.max(8.0 * smooth(-0.35, -0.80, d.y))
 }
 
+impl crate::Plan {
+    /// The skin of a face that was solved from photographs, and which one.
+    fn solved(&self) -> Option<(&Flesh, usize)> {
+        let skin = self.flesh.iter().find(|f| f.wide < 0.0)?;
+        Some((skin, (-1.0 - skin.wide) as usize))
+    }
+
+    /// Where a place on a cat's face, out, ahead and up in its own millimetres,
+    /// is on the animal at rest.
+    pub fn face_at(&self, [out, ahead, up]: [f32; 3]) -> Option<Vec3> {
+        let (skin, which) = self.solved()?;
+        let way = (skin.b - skin.a) / STEP;
+        let own = vec3(out, ahead, up) - MASKS[which].middle();
+        Some(skin.a + vec3(own.x * way.length(), 0.0, 0.0) + way * own.y + vec3(0.0, way.z, -way.y) * own.z)
+    }
+
+    /// The way back: a place on the animal at rest in the face's own
+    /// millimetres, and as a stroke of its coat is written there.
+    pub fn face_mm(&self, p: Vec3) -> Option<[Vec3; 2]> {
+        let (skin, which) = self.solved()?;
+        let (d, way) = (p - skin.a, (skin.b - skin.a) / STEP);
+        let own = vec3(d.x * way.length(), d.dot(way), d.dot(vec3(0.0, way.z, -way.y))) / way.length_squared();
+        let own = own + MASKS[which].middle();
+        Some([own, before(which, vec3(own.x.abs(), own.y, own.z))])
+    }
+}
+
 /// The same depth over a place on the bare head, and the place on top of the
 /// fur that lies over it, where the paint was traced.
 pub(crate) fn over(which: usize, p: Vec3) -> (f32, Vec3) {
@@ -503,5 +530,25 @@ impl Flesh {
         let which = (-1.0 - self.wide) as usize;
         let v = vec3(d.x, d.dot(ahead), d.dot(up)) / big;
         (MASKS[which].distance(v) + 0.5 * coat(which, v)) * big
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Plan;
+    use bevy_math::Vec3;
+
+    #[test]
+    fn a_place_on_a_face_is_found_again() {
+        for plan in [Plan::lion(3), Plan::lioness(3), Plan::tiger(3), Plan::leopard(3), Plan::puma(3), Plan::bobcat(3)] {
+            let place = [41.0, -92.0, 87.0];
+            let at = plan.face_at(place).unwrap();
+            let [own, _] = plan.face_mm(at).unwrap();
+            assert!(own.distance(Vec3::from_array(place)) < 0.05, "{}: {own}", plan.name);
+            // The eye lies where the marks of the face have it.
+            let [eye, _] = plan.face_mm(plan.eyes[0]).unwrap();
+            assert!(eye.x > 15.0 && eye.y < 0.0 && eye.z > 30.0, "{}: {eye}", plan.name);
+        }
+        assert!(Plan::deer(3).face_at([0.0; 3]).is_none());
     }
 }
