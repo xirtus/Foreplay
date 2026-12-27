@@ -19,6 +19,7 @@ pub struct Measures {
     pub crotch: f32,
     /// Middle of the body, front to back, in cells of 2 cm.
     middle: Vec<(Vec2, f32)>,
+    faces: Vec<[u32; 3]>,
 }
 
 /// How a garment is cut.
@@ -45,6 +46,23 @@ pub(crate) fn curve(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Vec<Vec2> {
         .collect()
 }
 
+/// A tape round some points, its way in front and its way behind.
+fn tape(mut p: Vec<Vec2>) -> [f32; 2] {
+    p.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    let half = |it: &mut dyn Iterator<Item = &Vec2>| {
+        let mut h: Vec<Vec2> = Vec::new();
+        for q in it {
+            while h.len() > 1 && (h[h.len() - 1] - h[h.len() - 2]).perp_dot(*q - h[h.len() - 1]) <= 0.0 {
+                h.pop();
+            }
+            h.push(*q);
+        }
+        h.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>()
+    };
+    let back = half(&mut p.iter());
+    [half(&mut p.iter().rev()), back]
+}
+
 impl Measures {
     #[must_use]
     pub fn new(skin: Vec<Vec3>, joints: [Vec3; 5]) -> Self {
@@ -69,20 +87,13 @@ impl Measures {
 
     /// Tape measure round the points that pass, seen along `axis`.
     fn round(&self, axis: Vec2, ok: impl Fn(&Vec3) -> bool) -> f32 {
+        self.halves(axis, ok).iter().sum()
+    }
+
+    /// The same, in front and behind.
+    fn halves(&self, axis: Vec2, ok: impl Fn(&Vec3) -> bool) -> [f32; 2] {
         let across = axis.perp();
-        let mut p: Vec<Vec2> = self.skin.iter().filter(|p| ok(p)).map(|p| Vec2::new(p.truncate().dot(across), p.z)).collect();
-        p.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
-        let half = |it: &mut dyn Iterator<Item = &Vec2>| {
-            let mut h: Vec<Vec2> = Vec::new();
-            for q in it {
-                while h.len() > 1 && (h[h.len() - 1] - h[h.len() - 2]).perp_dot(*q - h[h.len() - 1]) <= 0.0 {
-                    h.pop();
-                }
-                h.push(*q);
-            }
-            h.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>()
-        };
-        half(&mut p.iter()) + half(&mut p.iter().rev())
+        tape(self.skin.iter().filter(|p| ok(p)).map(|p| Vec2::new(p.truncate().dot(across), p.z)).collect())
     }
 
     /// Round the trunk at height `y`.
@@ -95,6 +106,66 @@ impl Measures {
             let q = Vec2::new(p.x.abs(), p.y) - shoulder.truncate();
             (p.y - y).abs() < 0.012 && (q.dot(along) < 0.015 || q.perp_dot(along).abs() > 0.075)
         })
+    }
+
+    /// Gives the faces of the skin too, for [`Self::trunk`] and [`Self::armpit`].
+    #[must_use]
+    pub fn with_faces(mut self, tris: &[[u32; 3]]) -> Self {
+        // only the upper body, down to the hips
+        let low = self.joints[2].y - 0.10;
+        self.faces = tris.iter().filter(|t| t.iter().any(|i| self.skin[*i as usize].y > low)).copied().collect();
+        self
+    }
+
+    /// The skin cut through at height `y`: every line round it, as places (`x`, `z`).
+    fn slice(&self, y: f32) -> Vec<Vec<Vec2>> {
+        let mut near: std::collections::BTreeMap<[u32; 2], (Vec2, Vec<[u32; 2]>)> = std::collections::BTreeMap::new();
+        for t in &self.faces {
+            let p = t.map(|i| self.skin[i as usize]);
+            let mut cut = (0..3).filter_map(|k| {
+                let (a, b) = (k, (k + 1) % 3);
+                let (p, q) = (p[a], p[b]);
+                ((p.y > y) != (q.y > y)).then(|| {
+                    let r = p + (q - p) * ((y - p.y) / (q.y - p.y));
+                    ([t[a].min(t[b]), t[a].max(t[b])], Vec2::new(r.x, r.z))
+                })
+            });
+            if let (Some(a), Some(b)) = (cut.next(), cut.next()) {
+                near.entry(a.0).or_insert((a.1, Vec::new())).1.push(b.0);
+                near.entry(b.0).or_insert((b.1, Vec::new())).1.push(a.0);
+            }
+        }
+        let mut all = Vec::new();
+        while let Some(first) = near.keys().next().copied() {
+            let (mut line, mut open) = (Vec::new(), vec![first]);
+            while let Some(k) = open.pop() {
+                if let Some((p, to)) = near.remove(&k) {
+                    line.push(p);
+                    open.extend(to);
+                }
+            }
+            all.push(line);
+        }
+        all
+    }
+
+    /// Where the arm leaves the trunk, underneath.
+    #[must_use]
+    pub fn armpit(&self) -> f32 {
+        let shoulder = self.joints[0];
+        let apart = |y: f32| self.slice(y).iter().any(|l| l.len() > 8 && l.iter().all(|p| p.x > shoulder.x * 0.7));
+        (0..36).map(|k| shoulder.y - 0.02 - 0.005 * k as f32).find(|y| apart(*y)).unwrap_or(shoulder.y - 0.11)
+    }
+
+    /// Round the trunk alone at height `y`, in front and behind, from side to side.
+    #[must_use]
+    pub fn trunk(&self, y: f32) -> [f32; 2] {
+        // the line that goes round the middle
+        let wide = |l: &Vec<Vec2>| l.iter().map(|p| p.x).fold(0.0, f32::max).min(-l.iter().map(|p| p.x).fold(0.0, f32::min));
+        match self.slice(y).into_iter().max_by(|a, b| wide(a).total_cmp(&wide(b))) {
+            Some(l) if wide(&l) > 0.03 => tape(l),
+            _ => self.halves(Vec2::Y, |p| (p.y - y).abs() < 0.012 && p.x.abs() < self.joints[0].x),
+        }
     }
 
     /// Round the left arm, `far` from the shoulder joint, 1 being the elbow.

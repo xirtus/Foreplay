@@ -196,10 +196,7 @@ impl Sewn {
         let Some([point, pit, along]) = self.arm else { return (p, -1.0) };
         let side = if p.x < 0.0 { -1.0 } else { 1.0 };
         let q = Vec2::new(p.x * side, p.y);
-        let line = (pit - point).normalize_or(Vec2::NEG_Y);
-        // the armhole curves in a little, as it is cut
-        let t = ((q - point).dot(line) / pit.distance(point)).clamp(0.0, 1.0);
-        let past = line.perp().dot(q - point) + 0.055 * (t * (1.0 - t) * 4.0) * (1.0 - 0.45 * t);
+        let past = past_armhole(q, point, pit);
         if past < 0.0 {
             return (p, past);
         }
@@ -244,6 +241,13 @@ impl Sewn {
         }
         (s, halves)
     }
+}
+
+/// Metres past the armhole on the left, less than 0 on the body. It curves in a little, as it is cut.
+pub(crate) fn past_armhole(q: Vec2, point: Vec2, pit: Vec2) -> f32 {
+    let line = (pit - point).normalize_or(Vec2::NEG_Y);
+    let t = ((q - point).dot(line) / pit.distance(point)).clamp(0.0, 1.0);
+    line.perp().dot(q - point) + 0.055 * (t * (1.0 - t) * 4.0) * (1.0 - 0.45 * t)
 }
 
 /// Sews `front` to `back` wherever both have the same sewn edge. `middle` says

@@ -188,6 +188,9 @@ fn threads(b: &Bolt, uv: Vec2, edge: [f32; 4], rise: [Vec2; 2], px: f32, rib: bo
                 w.open = 1.0;
             }
         }
+        // From further away the stitches run together into a fine shadow, which is still seen.
+        let line = (off / 0.0011_f32.max(px * 0.55)).powi(2);
+        w.albedo *= 1.0 - 0.42 * (0.0030 / px.max(0.0030)) * (1.0 - clear) * (-line).exp();
         if far < wide {
             w.through *= 0.35;
             w.air *= 0.2;

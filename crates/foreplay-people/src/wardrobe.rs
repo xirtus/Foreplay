@@ -76,7 +76,7 @@ pub fn measure(person: &Person) -> Result<Measures, PersonError> {
             Vec3::new(p[0].abs(), p[1], p[2])
         })
     };
-    Ok(Measures::new(points(&person.skin(&mats)), ["humerus.L", "ulna.L", "femur.L", "tibia.L", "talus.L"].map(joint)))
+    Ok(Measures::new(points(&person.skin(&mats)), ["humerus.L", "ulna.L", "femur.L", "tibia.L", "talus.L"].map(joint)).with_faces(person.triangles()))
 }
 
 impl Dressed {

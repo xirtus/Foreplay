@@ -24,6 +24,7 @@
 #![allow(clippy::needless_range_loop, clippy::type_complexity)]
 
 pub mod near;
+mod block;
 mod design;
 mod pattern;
 mod solver;
@@ -31,6 +32,7 @@ pub mod shoe;
 mod tailor;
 pub mod trim;
 
+pub use block::{Block, Edge, Pattern, Piece, Seam};
 pub use design::{Arms, Design, Elastic, Line, Lower, Top};
 pub use pattern::{Panel, Sewn, sew, sew_all};
 pub use solver::{Body, Cloth, Fabric, use_threads};

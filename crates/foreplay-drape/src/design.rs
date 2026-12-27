@@ -7,6 +7,7 @@
 //! covers the arms, how close it follows the body, and whether it ends in a
 //! hem or in two legs.
 
+use crate::block::{Block, Pattern, Shape, of_sleeve, tailor};
 use crate::pattern::{Panel, Sewn, sew_all};
 use crate::tailor::{Measures, curve, whole};
 use bevy_math::Vec2;
@@ -77,6 +78,10 @@ pub struct Design {
     pub open: f32,
     /// Side of the triangles, metres.
     pub edge: f32,
+    /// Cut from real pieces with set-in sleeves; `fit` and `ease` then only say how it is
+    /// hung on the wearer before it is drawn in. Needs [`Top::Neck`], [`Arms::Sleeve`],
+    /// [`Lower::Hem`] and a closed front.
+    pub block: Option<Block>,
 }
 
 impl Default for Design {
@@ -91,6 +96,7 @@ impl Default for Design {
             elastic: Elastic::default(),
             open: 0.0,
             edge: 0.012,
+            block: None,
         }
     }
 }
@@ -104,6 +110,15 @@ impl Design {
         let k = (to + 1.0).clamp(0.0, 3.999);
         let i = k as usize;
         at[i] + (at[i + 1] - at[i]) * (k - i as f32)
+    }
+
+    /// The pieces it is cut from, when it has a [`Block`].
+    #[must_use]
+    pub fn pattern(&self, m: &Measures) -> Option<Pattern> {
+        let (Some(block), Top::Neck { wide, front, back, .. }, Arms::Sleeve { long, .. }, Lower::Hem { to, .. }) = (self.block, self.top, self.arms, self.lower) else { return None };
+        let [shoulder, elbow, ..] = m.joints;
+        let far = 0.12 + 1.9 * long;
+        Some(block.draw(m, &Shape { neck: [wide, front, back], sleeve: elbow.distance(shoulder) * far + 0.02, far, hem: Self::level(m, to) }))
     }
 
     /// Cuts and sews it for a person.
@@ -225,7 +240,8 @@ impl Design {
                         Arms::Sleeve { long, wide: w } => {
                             let along = (elbow - shoulder).truncate().normalize_or(Vec2::X);
                             let under_way = -along.perp();
-                            let far = 0.12 + 1.9 * long;
+                            // a real sleeve gets its length from its piece
+                            let far = 0.12 + 1.9 * if self.block.is_some() { long.max(0.35) } else { long };
                             let over = m.arm(0.55) / 2.0;
                             let point = shoulder.truncate() - under_way * (over * 0.62 + up);
                             let tip = point + along * (elbow.distance(shoulder) * far);
@@ -319,7 +335,19 @@ impl Design {
                 } else { p })
             }).collect();
         }
+        let pattern = if self.open > 0.0 { None } else { self.pattern(m) };
+        if let Some(p) = &pattern {
+            let plain = s.clone();
+            let r = tailor(&mut s, p, self.edge); if r != Some(0) { eprintln!("TAILOR {r:?}");
+                s = plain; // better the old cut than a torn one
+            }
+        }
         self.draw_in(&mut s, m, [hem, band], cuffs);
+        if pattern.is_some() && !s.snug.is_empty() && !s.rest.is_empty() {
+            // a sleeve lies upright on its piece
+            let sleeve = of_sleeve(&s);
+            s.snug.iter_mut().zip(sleeve).filter(|x| x.1).for_each(|(x, _)| x.0 = Vec2::X);
+        }
         s
     }
 

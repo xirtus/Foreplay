@@ -10,7 +10,7 @@ use crate::wardrobe::Dressed;
 use bevy_math::{Vec2, Vec3};
 use foreplay_drape::shoe::{Close as Lacing, Panel, Shod, Shoe, Sole, Toe};
 use foreplay_drape::trim::{Lay, Piece, Stuff, normals, strap};
-use foreplay_drape::{Arms, Design, Elastic, Fabric, Line, Lower, Sewn, Top};
+use foreplay_drape::{Arms, Block, Design, Elastic, Fabric, Line, Lower, Sewn, Top};
 
 /// What is sewn on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,10 +100,14 @@ const CUFFED: Elastic = Elastic { waist: 0.0, hem: 0.0, cuff: 0.74, neck: 0.0, d
 const E: f32 = 0.012;
 
 const fn top(neck: Top, arms: Arms, fit: f32, ease: f32, lower: Lower) -> Design {
-    Design { top: neck, arms, fit, ease, lower, elastic: NONE, open: 0.0, edge: E }
+    Design { top: neck, arms, fit, ease, lower, elastic: NONE, open: 0.0, edge: E, block: None }
+}
+/// A top cut from real pieces: see [`Block`].
+const fn cut(neck: Top, long: f32, block: Block, lower: Lower) -> Design {
+    Design { block: Some(block), ..top(neck, sleeve(long, 0.03), 0.8, 0.05, lower) }
 }
 const fn bottom(rise: f32, fit: f32, ease: f32, lower: Lower) -> Design {
-    Design { top: Top::Waist { rise }, arms: Arms::Strap(0.0), fit, ease, lower, elastic: NONE, open: 0.0, edge: E }
+    Design { top: Top::Waist { rise }, arms: Arms::Strap(0.0), fit, ease, lower, elastic: NONE, open: 0.0, edge: E, block: None }
 }
 const fn same(c: [f32; 3]) -> [[f32; 3]; 2] {
     [c, c]
@@ -120,12 +124,15 @@ const fn made(name: &'static str, design: Design, fabric: Fabric, cloth: &'stati
 const VEE: Top = Top::Neck { line: Line::Vee, wide: 0.085, front: 0.165, back: 0.016 };
 const SHIRT_NECK: Top = Top::Neck { line: Line::Round, wide: 0.076, front: 0.075, back: 0.012 };
 
-pub const CLOSET: [Garment; 58] = [
+pub const CLOSET: [Garment; 63] = [
     // tops
     made("t-shirt", top(round(0.090, 0.092), sleeve(0.35, 0.06), 0.25, 0.12, hem(0.52, 0.0)), Fabric::JERSEY, "jersey", same(WHITE), &[Trim::Neckband(0.018)], 0.1),
     made("black t-shirt", top(round(0.090, 0.092), sleeve(0.35, 0.05), 0.4, 0.10, hem(0.52, 0.0)), Fabric::JERSEY, "jersey", same([0.022, 0.022, 0.024]), &[Trim::Neckband(0.018)], 0.2),
     made("boxy t-shirt", top(round(0.092, 0.080), sleeve(0.45, 0.13), 0.0, 0.26, hem(0.57, 0.0)), Fabric::JERSEY, "jersey", same([0.16, 0.115, 0.075]), &[Trim::Neckband(0.024)], 0.3),
     made("baby tee", top(round(0.095, 0.085), sleeve(0.24, 0.02), 0.7, 0.05, hem(-0.12, 0.0)), Fabric::JERSEY, "jersey", same([0.60, 0.22, 0.27]), &[Trim::Neckband(0.012)], 0.4),
+    made("fitted t-shirt", cut(round(0.082, 0.085), 0.36, Block::TEE, hem(0.50, 0.0)), Fabric::JERSEY, "jersey", same([0.10, 0.15, 0.19]), &[Trim::Neckband(0.016)], 0.3),
+    made("stretch t-shirt", cut(round(0.092, 0.110), 0.24, Block::STRETCH, hem(0.44, 0.0)), Fabric::STRETCH, "jersey", same(WHITE), &[Trim::Neckband(0.010)], 0.4),
+    made("long sleeve top", cut(round(0.100, 0.115), 1.0, Block::STRETCH, hem(0.48, 0.0)), Fabric::STRETCH, "jersey", same([0.13, 0.030, 0.045]), &[Trim::Neckband(0.010)], 0.5),
     made("tank top", top(round(0.100, 0.150), Arms::Strap(0.035), 0.8, -0.03, hem(0.05, 0.0)), Fabric::JERSEY, "rib knit", same(WHITE), &[], 0.2),
     made("tube top", top(Top::Tube { high: 0.055 }, Arms::Strap(0.0), 1.0, -0.08, hem(-0.22, 0.0)), Fabric::STRETCH, "velour", [[0.24, 0.012, 0.055], [0.12, 0.006, 0.028]], &[], 0.6),
     made("camisole", top(Top::Neck { line: Line::Heart, wide: 0.105, front: 0.165, back: 0.13 }, Arms::Strap(0.012), 0.7, 0.05, hem(0.02, 0.05)), Fabric::SATIN, "silk satin", same([0.58, 0.44, 0.34]), &[], 0.7),
@@ -149,6 +156,8 @@ pub const CLOSET: [Garment; 58] = [
     // trousers, shorts, skirts
     made("cargo pants", bottom(-0.035, 0.45, 0.06, legs(3.0, 0.25, 0.12, 0.02)), Fabric::TWILL, "canvas", same([0.085, 0.078, 0.050]), &[Trim::Dress, Trim::Cargo, Trim::Belt([0.020, 0.018, 0.016])], 0.1),
     made("jeans", bottom(-0.040, 0.8, 0.03, legs(3.0, 0.55, 0.06, 0.0)), Fabric::DENIM, "denim", INDIGO, &[Trim::Jeans], 0.2),
+    made("bootcut jeans", bottom(0.030, 1.0, -0.015, legs(3.0, 0.95, 0.0, 0.11)), Fabric::STRETCH_DENIM, "denim", [[0.075, 0.135, 0.245], [0.58, 0.58, 0.55]], &[Trim::Jeans], 0.4),
+    made("skinny jeans", bottom(0.030, 1.0, -0.015, legs(2.97, 1.0, -0.005, 0.0)), Fabric::STRETCH_DENIM, "denim", INDIGO, &[Trim::Jeans], 0.5),
     made("ripped jeans", bottom(-0.045, 0.9, 0.01, legs(3.0, 0.85, 0.035, 0.0)), Fabric::DENIM, "ripped denim", [[0.085, 0.130, 0.215], [0.60, 0.60, 0.57]], &[Trim::Jeans], 0.4),
     made("cords", bottom(-0.035, 0.85, 0.03, legs(3.0, 0.75, 0.05, 0.0)), Fabric::CORDUROY, "corduroy", [[0.22, 0.095, 0.030], [0.10, 0.045, 0.016]], &[Trim::Jeans, Trim::Belt([0.060, 0.026, 0.012])], 0.3),
     made("dress pants", bottom(-0.025, 0.85, 0.03, legs(2.98, 0.75, 0.05, 0.0)), Fabric::SUITING, "wool twill", [NAVY, [0.015, 0.020, 0.036]], &[Trim::Dress, Trim::Belt([0.045, 0.018, 0.009])], 0.8),

@@ -46,6 +46,9 @@ impl Fabric {
     pub const FLEECE: Self = Self { weight: 0.34, pull: [260.0, 380.0, 60.0], bend: 5.0e-5, thick: 0.0028, rub: [0.4, 0.45], crease: [600.0, 0.05] };
     /// Rigid 13 oz denim, washed.
     pub const DENIM: Self = Self { weight: 0.42, pull: [3000.0, 4000.0, 140.0], bend: 9.0e-5, thick: 0.0018, rub: [0.4, 0.45], crease: [70.0, 0.5] };
+    /// Denim with a little spandex in the weft, so that it gives round the leg and not along it: the
+    /// usual test hangs 1.36 kg on 5 cm of cloth, and it grows by about a quarter.
+    pub const STRETCH_DENIM: Self = Self { weight: 0.36, pull: [1050.0, 3600.0, 110.0], bend: 5.5e-5, thick: 0.0014, rub: [0.45, 0.45], crease: [90.0, 0.4] };
     pub const CORDUROY: Self = Self { weight: 0.36, pull: [2000.0, 2600.0, 80.0], bend: 6.0e-5, thick: 0.0024, rub: [0.45, 0.5], crease: [150.0, 0.25] };
     /// Rayon challis: heavy for how thin it is, so it falls close.
     pub const RAYON: Self = Self { weight: 0.14, pull: [900.0, 1200.0, 10.0], bend: 2.2e-6, thick: 0.0007, rub: [0.2, 0.25], crease: [120.0, 0.35] };
@@ -757,6 +760,7 @@ impl Cloth {
                     let ids = self.tris[t as usize];
                     let [a, b, c] = ids.map(|i| self.at[i as usize]);
                     if !ids.contains(&e[0]) && !ids.contains(&e[1]) && pierces(p, q, a, b, c) {
+                        if std::env::var("DBG").is_ok() { eprintln!("X {:?} {t} at {p:.3} len {:.4}", e, p.distance(q)); }
                         out.push(());
                     }
                 });
