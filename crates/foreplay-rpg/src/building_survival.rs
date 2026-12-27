@@ -31,6 +31,7 @@ use foreplay_abilities::{AbilitySystemComponent, GameplayTag};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::digest::Fnv1a64;
 use crate::{Inventory, ItemCatalog, ItemCategory, ItemRarity, ItemStack, RpgError, SaveLedger};
 
 /// Errors returned by [`building_survival`](crate::building_survival) operations.
@@ -463,7 +464,11 @@ impl BuildPiece {
     /// Computes deterministic salvage items refunded when this piece breaks or collapses.
     #[must_use]
     pub fn salvage(&self, salvage_ratio: f64) -> Vec<ItemStack> {
-        let ratio = salvage_ratio.clamp(0.0, 1.0);
+        let ratio = if salvage_ratio.is_finite() {
+            salvage_ratio.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         if ratio <= 0.0 {
             return Vec::new();
         }
@@ -474,7 +479,8 @@ impl BuildPiece {
             }
             let raw = (f64::from(stack.quantity) * ratio).floor();
             let qty = (raw as u32).max(1).min(stack.quantity);
-            *merged.entry(stack.item_id.clone()).or_insert(0) += qty;
+            let entry = merged.entry(stack.item_id.clone()).or_insert(0);
+            *entry = entry.saturating_add(qty);
         }
         merged
             .into_iter()
@@ -608,6 +614,68 @@ impl BuildGridGraph {
     /// Iterates over all placed pieces in deterministic ascending `id` order.
     pub fn pieces(&self) -> impl Iterator<Item = &BuildPiece> {
         self.pieces.values()
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a digest over all placed building pieces.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("BuildGridGraph");
+        h.write_f64(self.config.min_stability);
+        h.write_f64(self.config.salvage_ratio);
+        h.write_bool(self.config.require_foundation_grounded);
+        h.write_u64(self.next_piece_id);
+        h.write_usize(self.pieces.len());
+        for (&id, piece) in &self.pieces {
+            h.write_u64(id);
+            match piece.slot {
+                SnapSlot::Floor(c) => {
+                    h.write_u8(0);
+                    h.write_i32(c.x);
+                    h.write_i32(c.y);
+                    h.write_i32(c.z);
+                }
+                SnapSlot::Wall { x, y, z, axis } => {
+                    h.write_u8(1);
+                    h.write_i32(x);
+                    h.write_i32(y);
+                    h.write_i32(z);
+                    h.write_u8(axis as u8);
+                }
+                SnapSlot::CornerPillar { x, y, z } => {
+                    h.write_u8(2);
+                    h.write_i32(x);
+                    h.write_i32(y);
+                    h.write_i32(z);
+                }
+                SnapSlot::CenterPillar(c) => {
+                    h.write_u8(3);
+                    h.write_i32(c.x);
+                    h.write_i32(c.y);
+                    h.write_i32(c.z);
+                }
+                SnapSlot::Interior(c) => {
+                    h.write_u8(4);
+                    h.write_i32(c.x);
+                    h.write_i32(c.y);
+                    h.write_i32(c.z);
+                }
+                SnapSlot::Roof(c) => {
+                    h.write_u8(5);
+                    h.write_i32(c.x);
+                    h.write_i32(c.y);
+                    h.write_i32(c.z);
+                }
+            }
+            h.write_u8(piece.kind as u8);
+            h.write_u8(piece.material as u8);
+            h.write_u8(piece.facing as u8);
+            h.write_bool(piece.is_grounded);
+            h.write_f64(piece.stability);
+            h.write_f64(piece.hp);
+            h.write_f64(piece.max_hp);
+        }
+        h.finish()
     }
 
     /// Validates and places a modular piece, then recomputes structural stability.
@@ -1065,7 +1133,8 @@ impl BuildGridGraph {
         let mut totals: BTreeMap<String, u32> = BTreeMap::new();
         for c in collapsed {
             for s in &c.salvage {
-                *totals.entry(s.item_id.clone()).or_insert(0) += s.quantity;
+                let entry = totals.entry(s.item_id.clone()).or_insert(0);
+                *entry = entry.saturating_add(s.quantity);
             }
         }
         totals
@@ -1500,6 +1569,25 @@ impl SurvivalVitals {
     #[must_use]
     pub fn is_hyperthermic(&self) -> bool {
         self.core_temp_c > 39.0
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a digest over survival vitals state.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("SurvivalVitals");
+        h.write_f64(self.health);
+        h.write_f64(self.max_health);
+        h.write_f64(self.hunger);
+        h.write_f64(self.thirst);
+        h.write_f64(self.fatigue);
+        h.write_f64(self.wetness);
+        h.write_f64(self.core_temp_c);
+        h.write_f64(self.perceived_temp_c);
+        for coord in self.position {
+            h.write_f64(coord);
+        }
+        h.finish()
     }
 
     /// Reduces hunger (and optionally thirst for juicy foods/soups).
@@ -1953,7 +2041,7 @@ impl CropPlot {
         let quality_score = (avg_hyd * 0.6 + self.fertilizer_bonus * 0.4).clamp(0.0, 1.0);
         let bonus = ((f64::from(spec.max_bonus_yield) * quality_score).floor() as u32)
             .min(spec.max_bonus_yield);
-        let yield_qty = spec.base_yield + bonus;
+        let yield_qty = spec.base_yield.saturating_add(bonus);
 
         if spec.regrows_after_harvest {
             self.stage = CropStage::Mature;
@@ -2128,7 +2216,8 @@ impl PerishableTracker {
             if prev == SpoilageState::Fresh && entry.state == SpoilageState::Stale {
                 report.newly_stale.push(id);
             } else if entry.state == SpoilageState::Spoiled {
-                *spoiled_totals.entry(entry.item_id.clone()).or_insert(0) += entry.quantity;
+                let qty_entry = spoiled_totals.entry(entry.item_id.clone()).or_insert(0);
+                *qty_entry = qty_entry.saturating_add(entry.quantity);
             }
         }
 
@@ -2158,8 +2247,9 @@ impl PerishableTracker {
         let mut total_spoiled_units = 0u32;
         for id in spoiled_ids {
             if let Some(entry) = self.entries.remove(&id) {
-                *spoiled.entry(entry.item_id).or_insert(0) += entry.quantity;
-                total_spoiled_units += entry.quantity;
+                let qty_entry = spoiled.entry(entry.item_id).or_insert(0);
+                *qty_entry = qty_entry.saturating_add(entry.quantity);
+                total_spoiled_units = total_spoiled_units.saturating_add(entry.quantity);
             }
         }
 
@@ -2375,9 +2465,16 @@ impl FactionStandingMatrix {
             .relations
             .iter()
             .filter_map(|((src, dst), &weight)| {
-                if src == faction_id && weight.abs() > 1e-9 {
-                    let scaled = (f64::from(delta) * weight).round() as i32;
-                    (scaled != 0).then(|| (dst.clone(), scaled))
+                if src == faction_id && weight.is_finite() && weight.abs() > 1e-9 {
+                    let clamped_w = weight.clamp(-2.0, 2.0);
+                    let raw = f64::from(delta) * clamped_w;
+                    if raw.is_finite() {
+                        let scaled =
+                            raw.round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
+                        (scaled != 0).then(|| (dst.clone(), scaled))
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
@@ -2391,6 +2488,27 @@ impl FactionStandingMatrix {
         }
 
         Ok(report)
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a digest over all factions and spillover weights.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("FactionStandingMatrix");
+        h.write_usize(self.factions.len());
+        for (id, profile) in &self.factions {
+            h.write_str(id);
+            h.write_i32(profile.standing);
+            h.write_i32(profile.min_standing);
+            h.write_i32(profile.max_standing);
+        }
+        h.write_usize(self.relations.len());
+        for ((src, dst), &w) in &self.relations {
+            h.write_str(src);
+            h.write_str(dst);
+            h.write_f64(if w.is_finite() { w.clamp(-2.0, 2.0) } else { 0.0 });
+        }
+        h.finish()
     }
 
     fn apply_single_delta(
@@ -2451,12 +2569,31 @@ impl VendorStockEntry {
     }
 
     /// Computes supply/demand scarcity multiplier from `current_stock / target_stock`.
+    ///
+    /// Guards non-finite elasticity and invalid/reversed clamp bounds so callers never get
+    /// `NaN`, panic on `clamp`, or collapse prices to `1`.
     #[must_use]
     pub fn scarcity_multiplier(&self, min_mult: f64, max_mult: f64) -> f64 {
+        let lo = if min_mult.is_finite() && min_mult >= 0.0 {
+            min_mult
+        } else {
+            0.40
+        };
+        let hi = if max_mult.is_finite() && max_mult >= 0.0 {
+            max_mult
+        } else {
+            3.50
+        };
+        let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+        let elasticity = if self.elasticity.is_finite() {
+            self.elasticity.clamp(0.0, 10.0)
+        } else {
+            0.0
+        };
         let ratio = (f64::from(self.current_stock) / f64::from(self.target_stock.max(1))).max(0.05);
-        (1.0 / ratio)
-            .powf(self.elasticity.max(0.0))
-            .clamp(min_mult, max_mult)
+        let raw = (1.0 / ratio).powf(elasticity);
+        let finite_raw = if raw.is_finite() { raw } else { hi };
+        finite_raw.clamp(lo, hi)
     }
 }
 
@@ -2528,6 +2665,43 @@ impl DynamicVendorShop {
         self.stock.insert(entry.item_id.clone(), entry);
     }
 
+    /// Computes a deterministic 64-bit FNV-1a digest over vendor treasury, stock, and buyback ledger.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("DynamicVendorShop");
+        h.write_str(&self.vendor_id);
+        h.write_u64(self.vendor_gold);
+        let spread = if self.sell_spread.is_finite() {
+            self.sell_spread.clamp(0.0, 2.0)
+        } else {
+            0.50
+        };
+        h.write_f64(spread);
+        h.write_usize(self.max_buyback_entries);
+        h.write_usize(self.stock.len());
+        for (id, entry) in &self.stock {
+            h.write_str(id);
+            h.write_u64(entry.base_price);
+            h.write_u32(entry.current_stock);
+            h.write_u32(entry.target_stock);
+            h.write_u32(entry.max_stock);
+            h.write_f64(if entry.elasticity.is_finite() {
+                entry.elasticity
+            } else {
+                0.0
+            });
+        }
+        h.write_usize(self.buyback_ledger.len());
+        for bb in &self.buyback_ledger {
+            h.write_u64(bb.entry_id);
+            h.write_str(&bb.item_id);
+            h.write_u32(bb.quantity);
+            h.write_u64(bb.total_payout);
+        }
+        h.finish()
+    }
+
     fn ensure_faction_allows_trade(
         &self,
         standings: &FactionStandingMatrix,
@@ -2542,17 +2716,33 @@ impl DynamicVendorShop {
         Ok(tier)
     }
 
+    fn sanitized_sell_spread(&self) -> f64 {
+        if self.sell_spread.is_finite() {
+            self.sell_spread.clamp(0.0, 2.0)
+        } else {
+            0.50
+        }
+    }
+
     fn unit_buy_price_for_stock(&self, entry: &VendorStockEntry, tier: ReputationTier) -> u64 {
         let scarcity = entry.scarcity_multiplier(self.min_scarcity_mult, self.max_scarcity_mult);
         let raw = (entry.base_price as f64) * scarcity * tier.vendor_buy_multiplier();
-        (raw.round() as u64).max(1)
+        if !raw.is_finite() || raw <= 0.0 {
+            1
+        } else {
+            (raw.round().min(u64::MAX as f64) as u64).max(1)
+        }
     }
 
     fn unit_sell_price_for_stock(&self, entry: &VendorStockEntry, tier: ReputationTier) -> u64 {
         let scarcity = entry.scarcity_multiplier(self.min_scarcity_mult, self.max_scarcity_mult);
-        let raw =
-            (entry.base_price as f64) * scarcity * self.sell_spread * tier.vendor_sell_multiplier();
-        (raw.round() as u64).max(1)
+        let spread = self.sanitized_sell_spread();
+        let raw = (entry.base_price as f64) * scarcity * spread * tier.vendor_sell_multiplier();
+        if !raw.is_finite() || raw <= 0.0 {
+            1
+        } else {
+            (raw.round().min(u64::MAX as f64) as u64).max(1)
+        }
     }
 
     /// Quotes the current unit buy price for `item_id` given stock scarcity and faction standing.
@@ -2598,7 +2788,7 @@ impl DynamicVendorShop {
         let mut sim = entry.clone();
         let mut total = 0u64;
         for _ in 0..quantity {
-            total += self.unit_buy_price_for_stock(&sim, tier);
+            total = total.saturating_add(self.unit_buy_price_for_stock(&sim, tier));
             sim.current_stock = sim.current_stock.saturating_sub(1);
         }
         Ok(total)
@@ -2631,10 +2821,10 @@ impl DynamicVendorShop {
         }
 
         inventory.add_item(item_id, quantity, catalog)?;
-        ledger.gold -= total_gold;
+        ledger.gold = ledger.gold.saturating_sub(total_gold);
         self.vendor_gold = self.vendor_gold.saturating_add(total_gold);
         if let Some(entry) = self.stock.get_mut(item_id) {
-            entry.current_stock -= quantity;
+            entry.current_stock = entry.current_stock.saturating_sub(quantity);
         }
 
         Ok(TradeReceipt {
@@ -2687,11 +2877,9 @@ impl DynamicVendorShop {
 
         let mut total_payout = 0u64;
         for _ in 0..quantity {
-            total_payout += self.unit_sell_price_for_stock(&sim, tier);
-            sim.current_stock = sim
-                .current_stock
-                .saturating_add(1)
-                .min(sim.max_stock.max(sim.current_stock + 1));
+            total_payout = total_payout.saturating_add(self.unit_sell_price_for_stock(&sim, tier));
+            let next_stock = sim.current_stock.saturating_add(1);
+            sim.current_stock = next_stock.min(sim.max_stock.max(next_stock));
         }
 
         if self.vendor_gold < total_payout {
@@ -2703,21 +2891,25 @@ impl DynamicVendorShop {
         }
 
         inventory.remove_item(item_id, quantity)?;
-        self.vendor_gold -= total_payout;
+        self.vendor_gold = self.vendor_gold.saturating_sub(total_payout);
         ledger.gold = ledger.gold.saturating_add(total_payout);
         self.stock.insert(item_id.to_string(), sim);
 
-        self.next_buyback_id += 1;
+        self.next_buyback_id = self.next_buyback_id.saturating_add(1);
         let buyback = BuybackEntry {
             entry_id: self.next_buyback_id,
             item_id: item_id.to_string(),
             quantity,
             total_payout,
         };
-        self.buyback_ledger.push(buyback);
-        if self.max_buyback_entries > 0 && self.buyback_ledger.len() > self.max_buyback_entries {
-            let overflow = self.buyback_ledger.len() - self.max_buyback_entries;
-            self.buyback_ledger.drain(0..overflow);
+        if self.max_buyback_entries == 0 {
+            self.buyback_ledger.clear();
+        } else {
+            self.buyback_ledger.push(buyback);
+            if self.buyback_ledger.len() > self.max_buyback_entries {
+                let overflow = self.buyback_ledger.len() - self.max_buyback_entries;
+                self.buyback_ledger.drain(0..overflow);
+            }
         }
 
         Ok(TradeReceipt {
@@ -2755,7 +2947,14 @@ impl DynamicVendorShop {
         let cost = if quantity == entry.quantity {
             entry.total_payout
         } else {
-            (entry.total_payout * u64::from(quantity)) / u64::from(entry.quantity)
+            let num = u128::from(entry.total_payout) * u128::from(quantity);
+            let den = u128::from(entry.quantity);
+            let ceil_cost = num.div_ceil(den).min(u128::from(u64::MAX)) as u64;
+            if entry.total_payout > 0 {
+                ceil_cost.max(1).min(entry.total_payout)
+            } else {
+                0
+            }
         };
         if ledger.gold < cost {
             return Err(BuildingSurvivalError::InsufficientPlayerGold {
@@ -2766,7 +2965,7 @@ impl DynamicVendorShop {
 
         let item_id = entry.item_id.clone();
         inventory.add_item(&item_id, quantity, catalog)?;
-        ledger.gold -= cost;
+        ledger.gold = ledger.gold.saturating_sub(cost);
         self.vendor_gold = self.vendor_gold.saturating_add(cost);
 
         if let Some(stock_entry) = self.stock.get_mut(&item_id) {
@@ -2774,8 +2973,8 @@ impl DynamicVendorShop {
         }
 
         let entry_mut = &mut self.buyback_ledger[idx];
-        entry_mut.quantity -= quantity;
-        entry_mut.total_payout -= cost;
+        entry_mut.quantity = entry_mut.quantity.saturating_sub(quantity);
+        entry_mut.total_payout = entry_mut.total_payout.saturating_sub(cost);
         if entry_mut.quantity == 0 {
             self.buyback_ledger.remove(idx);
         }
@@ -2792,7 +2991,10 @@ impl DynamicVendorShop {
         for entry in self.stock.values_mut() {
             let step = entry.restock_per_cycle.max(1);
             if entry.current_stock < entry.target_stock {
-                entry.current_stock = (entry.current_stock + step).min(entry.target_stock);
+                entry.current_stock = entry
+                    .current_stock
+                    .saturating_add(step)
+                    .min(entry.target_stock);
             } else if entry.current_stock > entry.target_stock {
                 entry.current_stock = entry
                     .current_stock
@@ -2914,6 +3116,25 @@ impl FastTravelNetwork {
         Ok(())
     }
 
+    /// Computes a deterministic 64-bit FNV-1a digest over all registered fast-travel beacons.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("FastTravelNetwork");
+        h.write_usize(self.beacons.len());
+        for (id, beacon) in &self.beacons {
+            h.write_str(id);
+            h.write_bool(beacon.discovered);
+            for coord in beacon.position {
+                h.write_f64(coord);
+            }
+            h.write_u64(beacon.base_gold_cost);
+            h.write_f64(beacon.per_meter_gold_cost);
+            h.write_bool(beacon.allows_overencumbered);
+        }
+        h.finish()
+    }
+
     /// Validates all fast-travel preconditions and computes distance, gold cost, and elapsed time.
     pub fn quote_travel(
         &self,
@@ -2936,7 +3157,27 @@ impl FastTravelNetwork {
             return Err(BuildingSurvivalError::FastTravelBlockedInCombat);
         }
 
+        for &coord in ctx.origin_position.iter().chain(beacon.position.iter()) {
+            if !coord.is_finite() {
+                return Err(BuildingSurvivalError::InvalidAmount(coord));
+            }
+        }
+        if !ctx.meters_per_second.is_finite() || ctx.meters_per_second < 0.0 {
+            return Err(BuildingSurvivalError::InvalidAmount(ctx.meters_per_second));
+        }
+        if !beacon.per_meter_gold_cost.is_finite() || beacon.per_meter_gold_cost < 0.0 {
+            return Err(BuildingSurvivalError::InvalidAmount(
+                beacon.per_meter_gold_cost,
+            ));
+        }
+
         let current_weight = inventory.current_weight(catalog);
+        if !current_weight.is_finite() {
+            return Err(BuildingSurvivalError::InvalidAmount(current_weight));
+        }
+        if !inventory.max_weight.is_finite() || inventory.max_weight < 0.0 {
+            return Err(BuildingSurvivalError::InvalidAmount(inventory.max_weight));
+        }
         if current_weight > inventory.max_weight + 1e-9
             && !beacon.allows_overencumbered
             && !ctx.perk_allow_overencumbered
@@ -2969,17 +3210,26 @@ impl FastTravelNetwork {
         let dx = beacon.position[0] - ctx.origin_position[0];
         let dy = beacon.position[1] - ctx.origin_position[1];
         let dz = beacon.position[2] - ctx.origin_position[2];
-        let distance_meters = (dx * dx + dy * dy + dz * dz).sqrt();
+        let distance_meters = dx.hypot(dy).hypot(dz);
+        if !distance_meters.is_finite() {
+            return Err(BuildingSurvivalError::InvalidAmount(distance_meters));
+        }
         let raw_cost = ((beacon.base_gold_cost as f64)
             + distance_meters * beacon.per_meter_gold_cost.max(0.0))
             * faction_discount;
+        if !raw_cost.is_finite() {
+            return Err(BuildingSurvivalError::InvalidAmount(raw_cost));
+        }
         let gold_cost = if beacon.base_gold_cost == 0 && beacon.per_meter_gold_cost <= 0.0 {
             0
         } else {
-            raw_cost.round().max(1.0) as u64
+            raw_cost.round().clamp(1.0, u64::MAX as f64) as u64
         };
         let speed = ctx.meters_per_second.max(0.1);
         let travel_time_seconds = distance_meters / speed;
+        if !travel_time_seconds.is_finite() {
+            return Err(BuildingSurvivalError::InvalidAmount(travel_time_seconds));
+        }
 
         Ok(TravelQuote {
             destination_id: beacon.id.clone(),

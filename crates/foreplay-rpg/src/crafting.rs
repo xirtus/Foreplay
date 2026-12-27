@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use foreplay_abilities::GameplayTagContainer;
 use serde::{Deserialize, Serialize};
 
+use crate::digest::Fnv1a64;
 use crate::{Inventory, ItemCatalog, RpgError};
 
 /// Single ingredient requirement for a `CraftingRecipe`.
@@ -38,7 +39,34 @@ impl CraftingRegistry {
         self.recipes.insert(recipe.id.clone(), recipe);
     }
 
+    /// Computes a deterministic 64-bit FNV-1a digest over all registered crafting recipes.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("CraftingRegistry");
+        h.write_usize(self.recipes.len());
+        for (id, recipe) in &self.recipes {
+            h.write_str(id);
+            h.write_str(&recipe.output_item_id);
+            h.write_u32(recipe.output_quantity);
+            h.write_usize(recipe.ingredients.len());
+            for ing in &recipe.ingredients {
+                h.write_str(&ing.item_id);
+                h.write_u32(ing.quantity);
+            }
+            let tags: Vec<&str> = recipe.required_tags.iter().map(|t| t.as_str()).collect();
+            h.write_usize(tags.len());
+            for tag in tags {
+                h.write_str(tag);
+            }
+        }
+        h.finish()
+    }
+
     /// Checks whether `inventory` and `actor_tags` satisfy all requirements for `recipe_id`.
+    ///
+    /// Aggregates duplicate ingredient lines so recipes listing the same `item_id` multiple times
+    /// validate against the true combined requirement.
     pub fn can_craft(
         &self,
         recipe_id: &str,
@@ -59,12 +87,18 @@ impl CraftingRegistry {
             }
         }
 
+        let mut required_totals: BTreeMap<&str, u64> = BTreeMap::new();
         for ing in &recipe.ingredients {
-            let have = inventory.count(&ing.item_id);
-            if have < ing.quantity {
+            let entry = required_totals.entry(ing.item_id.as_str()).or_insert(0);
+            *entry = entry.saturating_add(u64::from(ing.quantity));
+        }
+
+        for (item_id, needed) in required_totals {
+            let have = inventory.count(item_id);
+            if u64::from(have) < needed {
                 return Err(RpgError::InsufficientItems {
-                    item_id: ing.item_id.clone(),
-                    needed: ing.quantity,
+                    item_id: item_id.to_string(),
+                    needed: needed.min(u64::from(u32::MAX)) as u32,
                     available: have,
                 });
             }
@@ -84,9 +118,16 @@ impl CraftingRegistry {
         self.can_craft(recipe_id, inventory, actor_tags)?;
         let recipe = &self.recipes[recipe_id];
 
-        let mut next_inv = inventory.clone();
+        let mut required_totals: BTreeMap<&str, u64> = BTreeMap::new();
         for ing in &recipe.ingredients {
-            next_inv.remove_item(&ing.item_id, ing.quantity)?;
+            let entry = required_totals.entry(ing.item_id.as_str()).or_insert(0);
+            *entry = entry.saturating_add(u64::from(ing.quantity));
+        }
+
+        let mut next_inv = inventory.clone();
+        for (item_id, needed) in required_totals {
+            let qty = needed.min(u64::from(u32::MAX)) as u32;
+            next_inv.remove_item(item_id, qty)?;
         }
         next_inv.add_item(&recipe.output_item_id, recipe.output_quantity, catalog)?;
         *inventory = next_inv;
