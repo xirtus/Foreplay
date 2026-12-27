@@ -15,6 +15,7 @@ use crate::living::story::{EventId, What};
 use crate::living::trust::Pledge;
 use crate::living::ways::{Part, Vice};
 use crate::living::world::{Purse, World};
+use std::time::Instant;
 
 pub const CAR: i64 = 260_000;
 
@@ -26,11 +27,36 @@ pub struct Offer {
     pub with: Vec<(FactId, f32)>,
 }
 
-/// Everything somebody could do now.
-#[derive(Debug, Default)]
-struct Offers(Vec<Offer>);
+/// Zero-allocation offer stored inside [`OfferArena`] while weighing a person.
+#[derive(Clone, Copy, Debug)]
+struct RawOffer {
+    task: TaskId,
+    act: Act,
+    place: PlaceId,
+    lasts: Time,
+    why_start: u32,
+    why_end: u32,
+    with_start: u32,
+    with_end: u32,
+    extra_with: Option<(FactId, f32)>,
+}
 
-impl Offers {
+/// Reused scratch storage for `weigh_person_into` / `decide_arena`: zero heap
+/// allocations per decision after warmup.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct OfferArena {
+    items: Vec<RawOffer>,
+    whys: Vec<Why>,
+    withs: Vec<(FactId, f32)>,
+}
+
+impl OfferArena {
+    fn clear(&mut self) {
+        self.items.clear();
+        self.whys.clear();
+        self.withs.clear();
+    }
+
     fn add(
         &mut self,
         task: TaskId,
@@ -41,17 +67,78 @@ impl Offers {
         with: &[(FactId, f32)],
     ) {
         if let Some(place) = place {
-            self.0.push(Offer {
+            let why_start = self.whys.len() as u32;
+            self.whys.extend_from_slice(why);
+            let why_end = self.whys.len() as u32;
+            let with_start = self.withs.len() as u32;
+            self.withs.extend_from_slice(with);
+            let with_end = self.withs.len() as u32;
+            self.items.push(RawOffer {
                 task,
-                plan: Plan {
-                    act,
-                    place,
-                    lasts,
-                    why: why.to_vec(),
-                },
-                with: with.to_vec(),
+                act,
+                place,
+                lasts,
+                why_start,
+                why_end,
+                with_start,
+                with_end,
+                extra_with: None,
             });
         }
+    }
+
+    fn to_offers(&self) -> Vec<Offer> {
+        self.items
+            .iter()
+            .map(|o| {
+                let mut with = self.withs[o.with_start as usize..o.with_end as usize].to_vec();
+                if let Some(ew) = o.extra_with {
+                    with.push(ew);
+                }
+                Offer {
+                    task: o.task,
+                    plan: Plan {
+                        act: o.act,
+                        place: o.place,
+                        lasts: o.lasts,
+                        why: self.whys[o.why_start as usize..o.why_end as usize].to_vec(),
+                    },
+                    with,
+                }
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct WhyBuf {
+    data: [Why; 8],
+    len: usize,
+}
+
+impl WhyBuf {
+    fn new(first: Why) -> Self {
+        let mut data = [Why::Hungry; 8];
+        data[0] = first;
+        Self { data, len: 1 }
+    }
+
+    fn empty() -> Self {
+        Self {
+            data: [Why::Hungry; 8],
+            len: 0,
+        }
+    }
+
+    fn push(&mut self, w: Why) {
+        if self.len < self.data.len() {
+            self.data[self.len] = w;
+            self.len += 1;
+        }
+    }
+
+    fn as_slice(&self) -> &[Why] {
+        &self.data[..self.len]
     }
 }
 
@@ -68,9 +155,91 @@ impl World {
             return;
         }
         self.tally.decisions += 1;
-        let offers = self.weigh_person(id);
+        if self.prof_on {
+            self.adv_prof.decisions += 1;
+        }
+        let t_w = self.prof_on.then(Instant::now);
+        self.weigh_person_into(id);
+        if let Some(t) = t_w {
+            self.adv_prof.weigh_ns += t.elapsed().as_nanos() as u64;
+        }
         self.go_hungry(id);
-        self.decide(id, offers);
+        let t_d = self.prof_on.then(Instant::now);
+        self.decide_arena(id);
+        if let Some(t) = t_d {
+            self.adv_prof.decide_ns += t.elapsed().as_nanos() as u64;
+        }
+    }
+
+    fn decide_arena(&mut self, id: Id) {
+        let arena = std::mem::take(&mut self.offers);
+        let now = f64::from(self.now);
+        let mut inline = [0.0f32; 64];
+        let mut spill = Vec::new();
+        let n = arena.items.len();
+        let scores: &mut [f32] = if n <= inline.len() {
+            &mut inline[..n]
+        } else {
+            spill.resize(n, 0.0);
+            &mut spill
+        };
+        let mut tmp_with = [(FactId(0), 0.0f32); 8];
+        let mut tmp_spill = Vec::new();
+        let mut look = self.beings[id as usize].brain.look(now);
+        for (i, o) in arena.items.iter().enumerate() {
+            let base = &arena.withs[o.with_start as usize..o.with_end as usize];
+            let slice: &[(FactId, f32)] = match o.extra_with {
+                None => base,
+                Some(ew) if base.len() < tmp_with.len() => {
+                    tmp_with[..base.len()].copy_from_slice(base);
+                    tmp_with[base.len()] = ew;
+                    &tmp_with[..base.len() + 1]
+                }
+                Some(ew) => {
+                    tmp_spill.clear();
+                    tmp_spill.extend_from_slice(base);
+                    tmp_spill.push(ew);
+                    &tmp_spill
+                }
+            };
+            scores[i] = look.offer(o.task, o.place, slice);
+        }
+        let outcome = look.choose();
+        match outcome {
+            Choice::Start(d) => {
+                let best = arena
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| o.task == d.task && o.place == d.target)
+                    .map(|(i, _)| (i, scores[i]))
+                    .reduce(|a, b| if b.1 > a.1 { b } else { a })
+                    .map(|(i, _)| i);
+                let chosen = best.map(|i| {
+                    let o = arena.items[i];
+                    Plan {
+                        act: o.act,
+                        place: o.place,
+                        lasts: o.lasts,
+                        why: arena.whys[o.why_start as usize..o.why_end as usize].to_vec(),
+                    }
+                });
+                self.offers = arena;
+                if let Some(plan) = chosen {
+                    self.beings[id as usize].pressed = self.pressure(id);
+                    self.set_off(id, plan);
+                }
+            }
+            Choice::Keep => {
+                self.offers = arena;
+                let until = self.beings[id as usize].until;
+                self.alarm(id, until);
+            }
+            Choice::Nothing => {
+                self.offers = arena;
+                self.start(id, Act::Idle, 20 * MINUTE);
+            }
+        }
     }
 
     /// Lets the brain choose, and sets off. While something is going on it may
@@ -120,7 +289,8 @@ impl World {
     /// What somebody weighs now, best first, and what speaks for each.
     pub fn weighing(&mut self, id: Id) -> Vec<(String, f32, Vec<Reason>)> {
         let offers = if self.is_person(id) {
-            self.weigh_person(id)
+            self.weigh_person_into(id);
+            self.offers.to_offers()
         } else {
             self.weigh_animal(id)
         };
@@ -139,12 +309,14 @@ impl World {
         out
     }
 
-    fn weigh_person(&mut self, id: Id) -> Vec<Offer> {
+    fn weigh_person_into(&mut self, id: Id) {
         let Town {
             facts: f, tasks: t, ..
         } = town();
         let now = self.now;
         let h = hour(now);
+        let mut w = std::mem::take(&mut self.offers);
+        w.clear();
         // A wound that somebody should look at, or an illness without one.
         let open = self.who(id).worst_open().map(|i| i.bad);
         let care = match open {
@@ -198,7 +370,6 @@ impl World {
             (f.dark, dark(now)),
             (f.awake, rested),
         ];
-        let mut w = Offers::default();
         let near = |k: PlaceKind| self.nearest(at, town, k);
         let part = Habits::part(h);
         let habit = |task: TaskId, place: PlaceId| (f.habit, p.habits.pull(part, task.0, place));
@@ -319,16 +490,17 @@ impl World {
         }
         need_money |= home.is_none() && p.money < self.meal_price(town) * 3;
         let broke = u8::from(need_money).into();
-        let mut chain = vec![Why::Hungry];
+        let mut chain = WhyBuf::new(Why::Hungry);
         if need_money {
-            chain.extend([Why::NoFood, Why::NoMoney]);
+            chain.push(Why::NoFood);
+            chain.push(Why::NoMoney);
             if (11.0..14.0).contains(&h) || (17.0..20.5).contains(&h) {
                 w.add(
                     t.soup,
                     Act::Soup,
                     near(PlaceKind::Chapel),
                     40 * MINUTE,
-                    &chain,
+                    chain.as_slice(),
                     &[],
                 );
             }
@@ -387,11 +559,11 @@ impl World {
         {
             if let Some((place, heard)) = self.employer_to_ask(id) {
                 let mut why = if need_money {
-                    chain.clone()
+                    chain
                 } else if poor > 0.5 {
-                    vec![Why::LowMoney]
+                    WhyBuf::new(Why::LowMoney)
                 } else {
-                    vec![]
+                    WhyBuf::empty()
                 };
                 why.push(Why::NoJob);
                 if heard {
@@ -402,7 +574,7 @@ impl World {
                     Act::SeekWork,
                     Some(place),
                     25 * MINUTE,
-                    &why,
+                    why.as_slice(),
                     &[(f.heard, u8::from(heard).into())],
                 );
             } else {
@@ -412,10 +584,11 @@ impl World {
 
         // ---- money some other way ----
         if p.money < 1_500 && poor > 0.8 && !on_shift {
-            let mut why = chain.clone();
-            if !need_money {
-                why = vec![Why::LowMoney];
-            }
+            let mut why = if need_money {
+                chain
+            } else {
+                WhyBuf::new(Why::LowMoney)
+            };
             if p.job.is_none() {
                 why.push(Why::NoJob);
             }
@@ -435,14 +608,14 @@ impl World {
                             && f.town == town
                     });
                 if let Some(tie) = friend.max_by(|a, b| a.like.total_cmp(&b.like)) {
-                    let mut why = why.clone();
+                    let mut why = why;
                     why.push(Why::AFriendMightHelp);
                     w.add(
                         t.ask,
                         Act::Ask(tie.who),
                         Some(self.beings[tie.who as usize].at),
                         15 * MINUTE,
-                        &why,
+                        why.as_slice(),
                         &[],
                     );
                 }
@@ -453,7 +626,7 @@ impl World {
                     Act::SellCar,
                     near(PlaceKind::Garage).filter(|&g| self.open(g)),
                     30 * MINUTE,
-                    &why,
+                    why.as_slice(),
                     &[],
                 );
             }
@@ -463,14 +636,21 @@ impl World {
             if bent > 0.5 && health > 0.6 {
                 why.push(Why::NothingToLose);
                 let tempted = [(f.temptation, bent)];
-                w.add(t.steal, Act::Steal, shop, 12 * MINUTE, &why, &tempted);
+                w.add(
+                    t.steal,
+                    Act::Steal,
+                    shop,
+                    12 * MINUTE,
+                    why.as_slice(),
+                    &tempted,
+                );
                 if n.bold > 0.45 && bent > 0.55 {
                     w.add(
                         t.mug,
                         Act::Mug,
                         self.robbers_corner(id),
                         70 * MINUTE,
-                        &why,
+                        why.as_slice(),
                         &tempted,
                     );
                 }
@@ -480,7 +660,7 @@ impl World {
                         Act::Burgle,
                         self.empty_home(id),
                         20 * MINUTE,
-                        &why,
+                        why.as_slice(),
                         &tempted,
                     );
                 }
@@ -766,9 +946,9 @@ impl World {
         );
         // Keeps an eye on the clock before a shift.
         if let Some(l) = leaves {
-            for o in &mut w.0 {
-                if matches!(o.plan.act, Act::Idle | Act::Eat) && o.plan.place == at {
-                    o.plan.lasts = o.plan.lasts.min((l - now).max(3 * MINUTE));
+            for o in &mut w.items {
+                if matches!(o.act, Act::Idle | Act::Eat) && o.place == at {
+                    o.lasts = o.lasts.min((l - now).max(3 * MINUTE));
                 }
             }
         }
@@ -780,25 +960,19 @@ impl World {
         };
         let reach = 3.0 * HOUR as f32 / self.rules.pace * speed;
         let from = self.land.places[at as usize].pos;
-        w.0.retain(|o| {
-            let to = o.plan.place;
+        w.items.retain(|o| {
+            let to = o.place;
             ![t.park, t.bar, t.fish, t.berries, t.game].contains(&o.task)
                 || to == at
                 || self.land.places[to as usize].pos.distance(from) < reach
-                    && self
-                        .land
-                        .route(at, to)
-                        .iter()
-                        .map(|l| l.length())
-                        .sum::<f32>()
-                        < reach
+                    && self.land.route_dist(at, to) < reach
         });
         // Nobody goes for fun to where they are afraid.
         if !self.beings[id as usize].fear.is_empty() {
-            for o in &mut w.0 {
+            for o in &mut w.items {
                 if [t.park, t.bar, t.fish, t.berries, t.game].contains(&o.task) {
-                    let fear = self.peril_at(id, o.plan.place, now);
-                    o.with.push((f.fear, fear.min(1.0)));
+                    let fear = self.peril_at(id, o.place, now);
+                    o.extra_with = Some((f.fear, fear.min(1.0)));
                 }
             }
         }
@@ -806,7 +980,7 @@ impl World {
         for (fact, raw) in known {
             brain.set(fact, raw);
         }
-        w.0
+        self.offers = w;
     }
 
     /// Somebody with nothing to eat and nothing to buy it with says so once.
@@ -1003,6 +1177,9 @@ impl World {
     }
 
     pub(crate) fn nearest(&self, at: PlaceId, town: u16, kind: PlaceKind) -> Option<PlaceId> {
+        if let Some(res) = self.land.nearest_cached(at, town, kind) {
+            return res;
+        }
         let here = self.land.places[at as usize].pos;
         self.land.in_town(town, kind).min_by(|&a, &b| {
             self.land.places[a as usize]
