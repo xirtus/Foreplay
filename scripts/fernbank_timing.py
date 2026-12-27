@@ -10,7 +10,8 @@ Puts a throwaway test into the working tree; never commit what it changes:
 
 FP_REAL=1 brings back what tests leave out (sewn clothes, the train, cars' bodies). The first run
 hangs everybody's clothes and takes about eight minutes; later ones read them from the cache.
-FP_POSE_ASIDE=0 poses the player, ball players and raiders inside the frame, to compare.
+FP_POSE_ASIDE=0 poses the player, townspeople, ball players and raiders inside the frame, to compare.
+FP_CROWD=16 brings so many townspeople; FP_AT=bar with FP_TIME=12:20 is the plaza when most are out.
 """
 import pathlib
 import sys
@@ -29,6 +30,9 @@ TEST = '''    #[test]
         g.alive.games.aside = aside;
         g.combat.pose_aside(aside);
         g.pose_aside = aside;
+        if let Some(c) = &mut g.alive.crowd {
+            c.aside = aside;
+        }
         let mut n = 0u32;
         let ms = |i: std::time::Instant| i.elapsed().as_secs_f32() * 1000.0;
         for round in 0..4 {
@@ -47,7 +51,8 @@ TEST = '''    #[test]
             steps.sort_by(f32::total_cmp);
             scenes.sort_by(f32::total_cmp);
             let of = |v: &[f32]| format!("{:.1} (slowest tenth {:.1})", v[v.len() / 2], v[v.len() * 9 / 10]);
-            println!("TT {at} round {round}: five steps {}, scene {}", of(&steps), of(&scenes));
+            let near = g.alive.crowd.as_ref().map_or(0, |c| c.positions().iter().filter(|p| p.distance(g.avatar.pos) < 30.0).count());
+            println!("TT {at} round {round}: five steps {}, scene {}, {near} townspeople within 30 m", of(&steps), of(&scenes));
         }
     }
 
