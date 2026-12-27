@@ -276,9 +276,25 @@ impl Swimmer {
         self.arms[side]
     }
 
-    /// `phase` counts loops. `ease` is 0 for a sprint and 1 for an easy pace
-    /// (longer glides roll less). `climb` tips the body up or down, radians.
+    /// `phase` counts loops. `climb` tips the body up or down, radians.
     pub fn at(&self, s: Stroke, phase: f32, climb: f32, out: &mut Moment) {
+        self.at_with_cadence(s, phase, climb, 0.0, Some(-1.0), out);
+    }
+
+    /// `phase` counts loops. `ease` is 0 for a sprint and 1 for an easy pace
+    /// (longer glides roll less and soften recovery). `breathe_side` turns the
+    /// head to breathe on the left (`Some(1.0)`), right (`Some(-1.0)`), or
+    /// holds the breath (`None`). `climb` tips the body up or down, radians.
+    pub fn at_with_cadence(
+        &self,
+        s: Stroke,
+        phase: f32,
+        climb: f32,
+        ease: f32,
+        breathe_side: Option<f32>,
+        out: &mut Moment,
+    ) {
+        let ease = ease.clamp(0.0, 1.0);
         let p = &self.plans[ALL.iter().position(|a| *a == s).unwrap_or(0)];
         let sk = &self.sk;
         let x = phase.rem_euclid(1.0);
@@ -286,27 +302,63 @@ impl Swimmer {
         out.rot.resize(sk.len(), Quat::IDENTITY);
         // Right arm leads the loop; the body rolls towards the arm that reaches.
         let wave = |lag: f32| (TAU * (x - lag)).cos();
+        let roll_scale = 1.0 - 0.25 * ease;
+        let effort_scale = 1.0 - 0.35 * ease;
         // How far the trunk is tipped ahead, roll of hips and chest (positive:
         // left side down), arch of the back, and hips under the surface.
         let (tip, hips_roll, chest_roll, arch, depth) = match s {
-            Stroke::Crawl => (FRAC_PI_2 - 0.07, -0.42 * wave(0.13), -0.70 * wave(0.12), 0.09, 0.11),
+            Stroke::Crawl => (
+                FRAC_PI_2 - 0.07,
+                -0.42 * roll_scale * wave(0.13),
+                -0.70 * roll_scale * wave(0.12),
+                0.09,
+                0.11,
+            ),
             Stroke::Breast => {
                 // The chest comes up to breathe while the arms sweep in.
                 let up = bump(x, 0.57, 0.26);
                 (FRAC_PI_2 - 0.05 - 0.22 * up, 0.0, 0.0, 0.05 + 0.26 * up, 0.15 + 0.09 * up)
             }
             Stroke::Under => (FRAC_PI_2 - 0.02 + 0.05 * wave(0.4), 0.0, 0.0, 0.06 + 0.05 * wave(0.9), 0.0),
-            Stroke::Tread => (0.20 + 0.03 * wave(0.2), 0.05 * wave(0.3), 0.0, 0.0, 0.60 + 0.012 * (2.0 * TAU * x).cos()),
-            Stroke::Flutter => (FRAC_PI_2 - 0.06, 0.05 * wave(0.0), -0.04 * wave(0.0), 0.05, 0.0),
+            Stroke::Tread => (0.20 + 0.03 * wave(0.2), 0.05 * roll_scale * wave(0.3), 0.0, 0.0, 0.60 + 0.012 * (2.0 * TAU * x).cos()),
+            Stroke::Flutter => (FRAC_PI_2 - 0.06, 0.05 * roll_scale * wave(0.0), -0.04 * roll_scale * wave(0.0), 0.05, 0.0),
             // The hips roll into each kick, the chest a little against them.
-            Stroke::Fin => (FRAC_PI_2 - 0.04, 0.13 * wave(0.30), -0.07 * wave(0.30), 0.10, 0.0),
+            Stroke::Fin => (FRAC_PI_2 - 0.04, 0.13 * roll_scale * wave(0.30), -0.07 * roll_scale * wave(0.30), 0.10, 0.0),
             // The wave starts in the chest and runs down to the feet.
             Stroke::Dolphin => (FRAC_PI_2 + 0.16 * wave(0.30), 0.0, 0.0, 0.10 + 0.30 * wave(0.12), 0.05 * wave(0.62)),
             Stroke::Frog => (FRAC_PI_2 - 0.05 - 0.05 * bump(x, 0.66, 0.2), 0.0, 0.0, 0.16, 0.0),
             // The board stays level: only the shoulders roll.
-            Stroke::Paddle => (FRAC_PI_2 - 0.05, 0.0, -0.20 * wave(0.12), 0.62, -PRONE),
+            Stroke::Paddle => (FRAC_PI_2 - 0.05, 0.0, -0.20 * roll_scale * wave(0.12), 0.62, -PRONE),
             Stroke::Curl => (0.9 + 0.10 * wave(0.1), 0.10 * wave(0.3), -0.10 * wave(0.3), -0.70, 0.0),
             Stroke::Hover => (FRAC_PI_2 - 0.16 + 0.03 * wave(0.2), 0.03 * wave(0.0), 0.02 * wave(0.4), 0.22, 0.012 * wave(0.5)),
+        };
+        // Per-stroke hydrodynamic buoyancy bob and forward surge, strictly
+        // 1-periodic in `x` so loops stay closed.
+        let (bob, surge) = match s {
+            Stroke::Crawl => (
+                0.008 * (2.0 * TAU * (x - 0.44)).sin(),
+                0.022 * (2.0 * TAU * (x - 0.44)).cos(),
+            ),
+            Stroke::Breast => (
+                0.008 * wave(0.60),
+                0.030 * (TAU * (x - 0.82)).cos(),
+            ),
+            Stroke::Under => (
+                0.010 * wave(0.55),
+                0.028 * (TAU * (x - 0.48)).cos() + 0.014 * (TAU * (x - 0.86)).cos(),
+            ),
+            Stroke::Dolphin => (
+                0.008 * wave(0.30),
+                0.024 * (TAU * (x - 0.46)).cos(),
+            ),
+            Stroke::Frog => (
+                0.006 * wave(0.75),
+                0.036 * (TAU * (x - 0.84)).cos(),
+            ),
+            Stroke::Fin => (0.004 * (2.0 * TAU * (x - 0.46)).sin(), 0.014 * (2.0 * TAU * (x - 0.46)).cos()),
+            Stroke::Flutter => (0.0, 0.006 * (2.0 * TAU * (x - 0.45)).cos()),
+            Stroke::Paddle => (0.0, 0.016 * (2.0 * TAU * (x - 0.42)).cos()),
+            Stroke::Tread | Stroke::Hover | Stroke::Curl => (0.0, 0.0),
         };
         let [hips, s1, s2, chest, n1, n2, head] = self.joints;
         out.rot[hips] = Quat::from_rotation_x(tip - climb) * Quat::from_rotation_y(-hips_roll);
@@ -314,10 +366,22 @@ impl Swimmer {
             out.rot[j] = Quat::from_rotation_y(-(chest_roll - hips_roll) / 3.0) * Quat::from_rotation_x(-arch / 3.0);
         }
         // Eyes: ahead and down. A crawler keeps the head still while the body
-        // rolls and turns it along to breathe on the right.
+        // rolls and turns it along to breathe on the chosen side (or holds).
         let (nod, turn) = match s {
-            Stroke::Crawl => (-0.40 * (1.0 - 0.4 * bump(x, 0.70, 0.24)), chest_roll * 0.9 * (1.0 - bump(x, 0.70, 0.24)) - 0.75 * bump(x, 0.70, 0.24)),
-            Stroke::Breast => (-0.42 + 0.10 * bump(x, 0.57, 0.26), 0.0),
+            Stroke::Crawl => {
+                let (breath, dir) = match breathe_side {
+                    Some(side) if side.abs() > 1e-3 => {
+                        let at = if side > 0.0 { 0.20 } else { 0.70 };
+                        (bump(x, at, 0.24), side.signum())
+                    }
+                    _ => (0.0, 0.0),
+                };
+                (
+                    -0.40 * (1.0 - 0.4 * breath),
+                    chest_roll * 0.9 * (1.0 - breath) + dir * 0.75 * breath,
+                )
+            }
+            Stroke::Breast => (-0.42 + 0.18 * bump(x, 0.57, 0.26), 0.0),
             Stroke::Under | Stroke::Flutter => (-0.55, 0.0),
             Stroke::Fin | Stroke::Frog | Stroke::Hover => (-0.72, 0.0),
             Stroke::Dolphin => (-0.38 - 0.16 * wave(0.12), 0.0),
@@ -328,14 +392,20 @@ impl Swimmer {
         for (j, k) in [(n1, 0.35), (n2, 0.35), (head, 0.30)] {
             out.rot[j] = Quat::from_rotation_y(turn * k) * Quat::from_rotation_x(nod * k);
         }
-        out.root = Vec3::new(0.0, -depth, 0.0);
+        out.root = Vec3::new(0.0, -depth + bob * effort_scale, surge * effort_scale);
         sk.fk(out.root, &out.rot, &mut out.globals);
 
+        // Mild symmetric cadence warp at easy pace: longer glide, calmer recovery.
+        let warped = if ease > 0.0 && matches!(s, Stroke::Crawl | Stroke::Paddle) {
+            x + 0.02 * ease * (2.0 * TAU * x).sin()
+        } else {
+            x
+        };
         out.push = 0.0;
         for k in 0..2 {
             let side = if k == 0 { 1.0 } else { -1.0 };
             // Arms.
-            let t = x + if k == 0 { p.apart } else { 0.0 };
+            let t = warped + if k == 0 { p.apart } else { 0.0 };
             let v = p.arm.at(t);
             let next = p.arm.at(t + 0.01);
             let [clav, arm, fore, hand] = self.arms[k];
@@ -359,9 +429,12 @@ impl Swimmer {
             // Fingers trail behind a hand that pulls, a little.
             let bent = (palm.dot(along) * 0.9).clamp(-0.55, 0.55);
             out.rot[hand] = Quat::from_axis_angle(Vec3::Z * side, bent);
-            // Pushing: moving to the feet, under the body.
+            // Pushing: moving to the feet, under the body, weighted by palm
+            // facing alignment with the hand's velocity through the water.
+            let vel = seen(next[0] - v[0], next[1] - v[1], next[2] - v[2]);
+            let align = palm.dot(vel.normalize_or(Vec3::ZERO)).abs().clamp(0.0, 1.0);
             let speed = (v[0] - next[0]).max(0.0) / 0.01 / p.seconds;
-            out.push = out.push.max((speed * 0.35 * (v[1] * 2.0).clamp(0.0, 1.0)).min(1.0));
+            out.push = out.push.max((speed * 0.35 * (v[1] * 2.0).clamp(0.0, 1.0) * align).min(1.0));
 
             // Legs. A crawler's feet beat three times for each arm.
             let beats = if s == Stroke::Crawl { 3.0 } else { 1.0 };
@@ -509,5 +582,53 @@ mod tests {
         s.at(Stroke::Crawl, 0.82, 0.0, &mut m);
         let hand = s.sk.find(&["RightHand"]).unwrap();
         assert!(m.globals.pos[hand].y > 0.0, "{}", m.globals.pos[hand]);
+    }
+
+    #[test]
+    fn cadence_bob_surge_bilateral_breath_and_palm_push() {
+        let s = Swimmer::default();
+        let mut m = Moment::default();
+        // Forward surge and buoyancy bob vary smoothly across Crawl cycle.
+        let (mut z_min, mut z_max) = (f32::MAX, f32::MIN);
+        let (mut y_min, mut y_max) = (f32::MAX, f32::MIN);
+        let mut pull_push = 0.0f32;
+        let mut recover_push = f32::MAX;
+        for i in 0..100 {
+            let p = i as f32 / 100.0;
+            s.at(Stroke::Crawl, p, 0.0, &mut m);
+            z_min = z_min.min(m.root.z);
+            z_max = z_max.max(m.root.z);
+            y_min = y_min.min(m.root.y);
+            y_max = y_max.max(m.root.y);
+            if (0.38..0.46).contains(&p) {
+                pull_push = pull_push.max(m.push);
+            }
+            if (0.76..0.86).contains(&p) {
+                recover_push = recover_push.min(m.push);
+            }
+        }
+        assert!(z_max - z_min > 0.03, "surge range {}", z_max - z_min);
+        assert!(y_max - y_min > 0.01, "bob range {}", y_max - y_min);
+        assert!(pull_push > 0.4, "pull push {pull_push}");
+        assert!(recover_push < pull_push, "recover {recover_push} >= pull {pull_push}");
+
+        // Bilateral breathing turns head opposite ways; breath-hold keeps it neutral.
+        let head = s.sk.find(&["Head"]).unwrap();
+        s.at_with_cadence(Stroke::Crawl, 0.70, 0.0, 0.0, Some(-1.0), &mut m);
+        let right_look_x = (m.globals.rot[head] * Vec3::Z).x;
+        s.at_with_cadence(Stroke::Crawl, 0.20, 0.0, 0.0, Some(1.0), &mut m);
+        let left_look_x = (m.globals.rot[head] * Vec3::Z).x;
+        s.at_with_cadence(Stroke::Crawl, 0.70, 0.0, 0.0, None, &mut m);
+        let hold_look_x = (m.globals.rot[head] * Vec3::Z).x;
+        assert!(right_look_x * left_look_x < 0.0, "right {right_look_x} left {left_look_x}");
+        assert!(hold_look_x.abs() < right_look_x.abs(), "hold {hold_look_x} vs {right_look_x}");
+
+        // Easy pace rolls less than sprint.
+        let hips = s.sk.find(&["Hips"]).unwrap();
+        s.at_with_cadence(Stroke::Crawl, 0.12, 0.0, 0.0, Some(-1.0), &mut m);
+        let sprint_roll = (m.globals.rot[hips] * Vec3::X).y.abs();
+        s.at_with_cadence(Stroke::Crawl, 0.12, 0.0, 1.0, Some(-1.0), &mut m);
+        let easy_roll = (m.globals.rot[hips] * Vec3::X).y.abs();
+        assert!(easy_roll < sprint_roll, "easy {easy_roll} >= sprint {sprint_roll}");
     }
 }

@@ -1029,7 +1029,17 @@ pub(crate) fn pose(bird: &Creature, s: &Sheet, act: Act, time: f32) -> Pose {
         0.35 * smooth(0.2, 0.8, (time * 0.8).sin())
     };
     let bobbing = if act == Act::Go {
-        0.10 * (2.0 * step * TAU).sin()
+        // Hold-and-thrust head-bob: quick forward thrust followed by a
+        // flattened stabilization plateau per footstep (C1, periodic).
+        let u = (2.0 * step).rem_euclid(1.0);
+        let wave = if u < 0.38 {
+            -1.0 + 2.0 * smooth(0.0, 0.38, u)
+        } else if u < 0.82 {
+            1.0
+        } else {
+            1.0 - 2.0 * smooth(0.82, 1.0, u)
+        };
+        0.10 * wave
     } else {
         0.0
     };

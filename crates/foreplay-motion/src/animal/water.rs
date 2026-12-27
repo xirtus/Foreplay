@@ -288,6 +288,51 @@ pub const BOTTLENOSE: Way = Way {
     soft: None,
 };
 
+/// Orca: stiffer anterior body and more compact caudal drive than bottlenose.
+const ORCA_LINE: [&[Mark]; 2] = [
+    &[
+        (0.0, 0.14, 12.0),
+        (0.42, 0.15, -146.0),
+        (0.55, 0.14, -168.0),
+        (0.67, 0.11, 130.0),
+        (0.82, 0.39, 34.0),
+        (0.955, 0.85, 6.0),
+        (1.0, 1.0, 0.0),
+    ],
+    &[
+        (0.0, 0.22, 12.0),
+        (0.42, 0.28, -164.0),
+        (0.55, 0.30, -172.0),
+        (0.67, 0.22, 165.0),
+        (0.82, 0.35, 44.0),
+        (0.955, 0.83, 7.0),
+        (1.0, 1.0, 0.0),
+    ],
+];
+
+/// Large whales (blue, humpback, sperm): stiff anterior keel, power loaded in
+/// the posterior third.
+const RORQUAL_LINE: [&[Mark]; 2] = [
+    &[
+        (0.0, 0.10, 10.0),
+        (0.40, 0.09, -150.0),
+        (0.56, 0.11, -170.0),
+        (0.70, 0.15, 118.0),
+        (0.84, 0.44, 30.0),
+        (0.955, 0.86, 6.0),
+        (1.0, 1.0, 0.0),
+    ],
+    &[
+        (0.0, 0.16, 10.0),
+        (0.40, 0.18, -164.0),
+        (0.56, 0.22, -174.0),
+        (0.70, 0.24, 152.0),
+        (0.84, 0.46, 40.0),
+        (0.955, 0.84, 7.0),
+        (1.0, 1.0, 0.0),
+    ],
+];
+
 pub const ORCA: Way = Way {
     // At 1.4 m/s it was tagged in the sea, the rest was filmed in pools.
     beats: &[
@@ -298,6 +343,7 @@ pub const ORCA: Way = Way {
     ],
     strong: 5.0,
     swing: [0.20, 0.30],
+    line: ORCA_LINE,
     feather: 0.62,
     bank: 0.80,
     supple: 0.9,
@@ -382,6 +428,7 @@ pub const SPERM_WHALE: Way = Way {
     ],
     strong: 0.9,
     swing: [0.20, 0.27],
+    line: RORQUAL_LINE,
     loose: None,
     bank: 0.40,
     supple: 0.6,
@@ -398,6 +445,7 @@ pub const BLUE_WHALE: Way = Way {
     ],
     strong: 0.35,
     swing: [0.20, 0.26],
+    line: RORQUAL_LINE,
     loose: None,
     bank: 0.35,
     supple: 0.5,
@@ -510,8 +558,28 @@ pub const REEF_SHARK: Way = Way {
     ..WHITE_SHARK
 };
 
+/// Whale shark: broader slow-cruise posterior sweep than reef sharks.
+const WHALE_SHARK_LINE: [&[Mark]; 2] = [
+    &[
+        (0.0, 0.30, 355.0),
+        (0.24, 0.14, 295.0),
+        (0.48, 0.34, 205.0),
+        (0.66, 0.52, 132.0),
+        (0.84, 0.74, 62.0),
+        (1.0, 1.0, 0.0),
+    ],
+    &[
+        (0.0, 0.40, 355.0),
+        (0.24, 0.20, 295.0),
+        (0.48, 0.44, 205.0),
+        (0.66, 0.62, 132.0),
+        (0.84, 0.80, 62.0),
+        (1.0, 1.0, 0.0),
+    ],
+];
+
 /// Tagged as it cruised at the surface: a beat takes 6.6 to 7.8 seconds. How
-/// it hurries is a guess, and so is its midline, a reef shark's.
+/// it hurries is a guess; midline is broadened for wide slow cruising.
 pub const WHALE_SHARK: Way = Way {
     beats: &[
         vec2(0.0, 0.09),
@@ -520,6 +588,7 @@ pub const WHALE_SHARK: Way = Way {
         vec2(0.8, 0.70),
     ],
     strong: 0.8,
+    line: WHALE_SHARK_LINE,
     bank: 0.3,
     supple: 1.0,
     snap: 1.4,
@@ -1460,14 +1529,22 @@ impl Beat {
         } else {
             Vec2::X
         };
+        let down = way.down[0] + (way.down[1] - way.down[0]) * self.hard;
         // As it was filmed, it pitches in a plain sine; between beats it lies
-        // still in line with the body.
+        // still in line with the body. Soft angle-of-attack stall clamp keeps
+        // high-slip strokes from over-feathering, plus gentle distal fluke
+        // camber bias on asymmetric downstrokes.
         let one = |[phase, swing]: [f32; 2]| {
             let rise = PI * self.rate * swing * long * mid.length();
-            way.feather
-                * rise.atan2(speed.max(0.25 * long)).min(1.15)
-                * (phase * TAU + mid.to_angle()).cos()
-                * smooth(0.0, 0.16, swing)
+            let raw_aoa = rise.atan2(speed.max(0.25 * long));
+            let aoa = 1.05 * (raw_aoa / 1.05).tanh();
+            let theta = phase * TAU + mid.to_angle();
+            let camber = -0.04
+                * down
+                * (1.0 - self.ease)
+                * (swing / way.swing[0]).min(1.5)
+                * theta.sin().max(0.0);
+            (way.feather * aoa * theta.cos() + camber) * smooth(0.0, 0.16, swing)
         };
         let feathers: f32 = self.both().map(one).iter().sum();
         // In a kick at its ease the film shows the way of the tail itself: it
@@ -1511,12 +1588,19 @@ impl Beat {
             .collect();
         // Curled towards the belly: head and tail down.
         let curl = way.curl * self.hard * (1.0 - self.ease);
+        // Gentle heave and pitch vortex recoil from asymmetric fluke downstroke.
+        let active = if way.rises { 1.0 - self.ease } else { 0.0 };
+        let down = way.down[0] + (way.down[1] - way.down[0]) * self.hard;
+        let drive = (self.phase * TAU).cos();
+        let amp = (self.swing / way.swing[0]).min(1.8);
+        let recoil_pitch = 0.025 * down * active * amp * drive;
+        let recoil_heave = 0.008 * down * active * self.swing * (-drive).max(0.0);
         for (k, line) in lines.iter_mut().enumerate() {
             let back = (k as f32 + 0.5) / n as f32;
             // The arch is all behind the chest, which keeps its line.
             *line += curl * (back - 0.45) + self.arch * back;
             // A nod is in its front end, and gone at the tail.
-            *line += self.nod * (1.0 - k as f32 / (n - 1) as f32).powi(2);
+            *line += (self.nod + recoil_pitch) * (1.0 - k as f32 / (n - 1) as f32).powi(2);
         }
         let beat = |a: f32| {
             if way.rises {
@@ -1536,9 +1620,10 @@ impl Beat {
         let start = at
             + whole
                 * up
-                * self
+                * (self
                     .off(way, 0.0)
                     .lerp(self.off(way, joints[1]), joints[0] / joints[1])
+                    + recoil_heave)
                 * long;
         let mut out = vec![(trunk, start)];
         // The middle of the back bends most, the peduncle less, the fin least.
@@ -1592,24 +1677,96 @@ impl Beat {
         // work against its flukes, a quarter of a beat behind, and so keep
         // its head steady.
         let back = 0.45 * self.laid * (1.0 - self.ease) * (1.0 - self.brake) - 0.25 * self.brake;
+        let is_shark = !way.rises && !way.trails && way.oars.is_none() && way.lies == 0.0;
         let trim = if way.rises {
             self.both()
                 .map(|[phase, swing]| 1.1 * swing * (phase * TAU - 0.5 * PI).sin())
                 .iter()
                 .sum()
+        } else if is_shark {
+            // Mild steady positive (leading-edge up) pitch trim offset to
+            // counter heterocercal caudal down-torque.
+            -0.07 * (1.0 - self.brake)
         } else {
             0.0
         };
+        // Differential left/right aileron pitch during turning: outside fin
+        // pitches leading-edge up for lift, inside pitches down.
+        let turn_ratio = self.turn / way.supple;
+        let aileron = -0.14 * turn_ratio * side;
         // The one inside the turn goes down.
-        let inner = 0.22 * (self.turn / way.supple) * side;
+        let inner = 0.22 * turn_ratio * side;
         if let Some(oars) = way.oars {
             return self.oar(&oars, side, inner);
         }
         Quat::from_rotation_y(side * back)
             * Quat::from_rotation_z(-side * (0.10 * self.brake + inner))
-            * Quat::from_rotation_x(trim - 0.75 * self.brake)
+            * Quat::from_rotation_x(trim + aileron - 0.75 * self.brake)
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod kintsugi_tests {
+    use super::*;
+
+    #[test]
+    fn shark_heterocercal_trim_and_differential_ailerons() {
+        let rest = Beat::default();
+        // Shark gets mild positive (leading-edge up) trim offset; bony fish does not.
+        let shark_l = rest.fin_of_breast(&WHITE_SHARK, 1.0);
+        let trout_l = rest.fin_of_breast(&TROUT, 1.0);
+        let shark_pitch = (shark_l * Vec3::Z).y;
+        let trout_pitch = (trout_l * Vec3::Z).y;
+        assert!(shark_pitch > 0.04, "shark trim pitch {shark_pitch}");
+        assert!(trout_pitch.abs() < 1e-4, "trout trim pitch {trout_pitch}");
+
+        // Differential left/right aileron pitch during a right turn (turn > 0).
+        let turning = Beat {
+            turn: 0.6 * BOTTLENOSE.supple,
+            ..Beat::default()
+        };
+        let left = turning.fin_of_breast(&BOTTLENOSE, 1.0) * Vec3::Z;
+        let right = turning.fin_of_breast(&BOTTLENOSE, -1.0) * Vec3::Z;
+        assert!(left.y > 0.0 && right.y < 0.0, "left {left:?} right {right:?}");
+    }
+
+    #[test]
+    fn species_midlines_are_biologically_differentiated() {
+        // Large whales and orcas have stiffer anterior keels than bottlenose.
+        let b_mid = BOTTLENOSE.mark(0.42, 0.0, 0.0).length();
+        let o_mid = ORCA.mark(0.42, 0.0, 0.0).length();
+        let w_mid = BLUE_WHALE.mark(0.42, 0.0, 0.0).length();
+        assert!(o_mid < b_mid && w_mid < b_mid, "b={b_mid} o={o_mid} w={w_mid}");
+        // Whale shark cruises with a broader midbody sweep than reef shark.
+        let r_mid = REEF_SHARK.mark(0.48, 0.0, 0.0).length();
+        let ws_mid = WHALE_SHARK.mark(0.48, 0.0, 0.0).length();
+        assert!(ws_mid > r_mid, "reef={r_mid} whale_shark={ws_mid}");
+    }
+
+    #[test]
+    fn asymmetric_fluke_downstroke_produces_heave_recoil() {
+        let spine = [0.30, 0.42, 0.53, 0.63, 0.73, 0.82, 0.90, 0.955];
+        let long = 2.6;
+        let rest: Vec<Vec3> = spine.iter().map(|x| Vec3::Z * (0.30 - x) * long).collect();
+        let b_down = Beat {
+            phase: 0.5, // cos = -1 (peak downstroke recoil)
+            rate: 1.5,
+            swing: 0.24,
+            hard: 0.4,
+            ..Beat::default()
+        };
+        let b_sym = Beat {
+            ..b_down
+        };
+        let sym_way = Way {
+            down: [0.0, 0.0],
+            ..BOTTLENOSE
+        };
+        let j_asym = b_down.spine(&BOTTLENOSE, long, 3.0, &spine, &rest, Quat::IDENTITY, Vec3::ZERO);
+        let j_sym = b_sym.spine(&sym_way, long, 3.0, &spine, &rest, Quat::IDENTITY, Vec3::ZERO);
+        assert!(j_asym[0].1.y > j_sym[0].1.y, "asym={} sym={}", j_asym[0].1.y, j_sym[0].1.y);
+    }
+}
