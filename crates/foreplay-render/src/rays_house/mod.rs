@@ -15,6 +15,8 @@ pub mod packed_surface;
 pub mod pipeline;
 pub mod reference_pt;
 pub mod scene_contract;
+pub mod soma_hologram_rt;
+pub mod soma_jepa_causal;
 pub mod sun_nrc;
 pub mod sun_time_bake;
 
