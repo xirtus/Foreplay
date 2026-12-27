@@ -1,9 +1,30 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use bevy_math::{DVec3, Quat, Vec3};
+use bytemuck::{Pod, Zeroable};
 use foreplay_core::causal_field::GaussianKernel3;
 
 use super::AtmosphereState;
+
+/// Support radius in standard deviations used for sparse ray-ellipsoid culling and exact
+/// `t_max` opaque clipping, matching [`GaussianKernel3::weight_within_three_sigma`].
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+pub const GAUSSIAN_AIR_SUPPORT_SIGMA: f32 = 3.0;
+
+/// Maximum Henyey–Greenstein anisotropy magnitude `|g|` allowed to prevent the scattering
+/// singularity `(1 + g² - 2g cos θ) → 0` at `g = ±1`.
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+pub const MAX_HG_ANISOTROPY: f32 = 0.99;
+
+/// Maximum number of intersecting packets sorted front-to-back per ray on the stack without
+/// heap allocation.
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+pub const MAX_SORTED_HITS_PER_RAY: usize = 256;
+
+const SUPPORT_RADIUS_SQ: f32 = GAUSSIAN_AIR_SUPPORT_SIGMA * GAUSSIAN_AIR_SUPPORT_SIGMA;
+const INV_FOUR_PI: f32 = 0.25 * std::f32::consts::FRAC_1_PI;
+const SQRT_PI_OVER_2: f32 = 1.253_314_1;
+const TRANSMITTANCE_CUTOFF: f32 = 1e-5;
 
 /// Camera-independent wind and diagonal nonnegative diffusivity for one Gaussian packet.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -142,6 +163,24 @@ impl GaussianAirTransport {
     }
 
     #[must_use]
+    #[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+    pub fn orientation(&self) -> Quat {
+        self.orientation
+    }
+
+    #[must_use]
+    #[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+    pub fn sigma_m(&self) -> Vec3 {
+        DVec3::from_array(self.variance_m2.to_array().map(f64::sqrt)).as_vec3()
+    }
+
+    #[must_use]
+    #[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+    pub fn peak_density_kg_m3(&self) -> f64 {
+        self.peak_density_kg_m3
+    }
+
+    #[must_use]
     pub fn density_kg_m3(&self, position_m: Vec3) -> Option<f64> {
         let (relative_density, _) = self.kernel.value_and_gradient(position_m)?;
         Some(relative_density * self.peak_density_kg_m3)
@@ -165,9 +204,539 @@ impl GaussianAirTransport {
         optical_depth.is_finite().then(|| GaussianAirOptics {
             column_mass_kg_m2,
             optical_depth,
-            transmittance: (-optical_depth).exp(),
+            transmittance: (-optical_depth).exp().clamp(0.0, 1.0),
         })
     }
+}
+
+/// GPU-ready 64-byte (`4 × vec4<f32>`) analytic Gaussian air packet for sparse haze, alpine
+/// powder mist, and candlelit indoor dust beams.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+pub struct GaussianAirPacketGpu {
+    /// `xyz = world-space center (m)`, `w = peak extinction coefficient σ_t (1/m, >= 0)`.
+    pub center_extinction: [f32; 4],
+    /// `xyz = reciprocal metric standard deviations 1 / σ_m (1/m, > 0)`,
+    /// `w = Henyey–Greenstein anisotropy g ∈ [-0.99, 0.99]`.
+    pub inv_sigma_anisotropy: [f32; 4],
+    /// Unit quaternion `[x, y, z, w]` rotating packet principal axes into world space.
+    pub orientation_xyzw: [f32; 4],
+    /// `xyz = linear RGB single-scattering albedo (>= 0)`,
+    /// `w = packet mass in kg (preserved for transport/diagnostics round-trip)`.
+    pub scatter_albedo_mass: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GaussianAirPacketGpu>() == 64);
+const _: () = assert!(std::mem::align_of::<GaussianAirPacketGpu>() == 4);
+
+#[inline]
+fn sanitize_nonneg_f32(v: f32) -> f32 {
+    if v.is_finite() && v > 0.0 { v } else { 0.0 }
+}
+
+#[inline]
+fn sanitize_hg_anisotropy(g: f32) -> f32 {
+    if g.is_finite() {
+        g.clamp(-MAX_HG_ANISOTROPY, MAX_HG_ANISOTROPY)
+    } else {
+        0.0
+    }
+}
+
+#[inline]
+fn normalize_vec3_checked(v: [f32; 3]) -> Option<Vec3> {
+    let vec = Vec3::from_array(v);
+    if !vec.is_finite() {
+        return None;
+    }
+    let len_sq = vec.length_squared();
+    if !len_sq.is_finite() || len_sq <= 1e-12 {
+        return None;
+    }
+    Some(vec * (1.0 / len_sq.sqrt()))
+}
+
+#[inline]
+fn normalize_quat_checked(q: [f32; 4]) -> Option<Quat> {
+    let quat = Quat::from_xyzw(q[0], q[1], q[2], q[3]);
+    if !quat.is_finite() {
+        return None;
+    }
+    let len_sq = quat.length_squared();
+    if !len_sq.is_finite() || len_sq <= 1e-8 {
+        return None;
+    }
+    Some(quat.normalize())
+}
+
+/// Henyey–Greenstein single-scattering phase function `p_HG(cos θ, g)`.
+///
+/// `cos_theta = dot(ray_dir, to_light)`: `+1.0` is backlit forward scattering (looking toward
+/// the sun or candle through mist/dust), `-1.0` is front-lit backward scattering. `g` is clamped
+/// to `[-MAX_HG_ANISOTROPY, MAX_HG_ANISOTROPY]` and non-finite inputs fall back cleanly.
+#[must_use]
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+pub fn henyey_greenstein_phase(cos_theta: f32, anisotropy_g: f32) -> f32 {
+    let g = sanitize_hg_anisotropy(anisotropy_g);
+    let mu = if cos_theta.is_finite() {
+        cos_theta.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let g2 = g * g;
+    let denom = (1.0 + g2 - 2.0 * g * mu).max(1e-6);
+    let phase = (1.0 - g2) * INV_FOUR_PI / (denom * denom.sqrt());
+    sanitize_nonneg_f32(phase)
+}
+
+/// Abramowitz & Stegun 7.1.26 rational approximation for `erfc(x)` (`x >= 0`, max error `< 1.5e-7`).
+#[inline]
+fn erfc_pos_f32(x: f32) -> f32 {
+    let x = x.max(0.0);
+    let t = 1.0 / (1.0 + 0.327_591_1 * x);
+    let poly = t
+        * (0.254_829_592
+            + t * (-0.284_496_736
+                + t * (1.421_413_741 + t * (-1.453_152_027 + t * 1.061_405_429))));
+    (poly * (-x * x).exp()).clamp(0.0, 1.0)
+}
+
+/// Cancellation-free `erf(hi) - erf(lo)` for `lo <= hi`.
+#[inline]
+fn erf_diff_f32(lo: f32, hi: f32) -> f32 {
+    if lo >= 0.0 {
+        (erfc_pos_f32(lo) - erfc_pos_f32(hi)).max(0.0)
+    } else if hi <= 0.0 {
+        (erfc_pos_f32(-hi) - erfc_pos_f32(-lo)).max(0.0)
+    } else {
+        ((1.0 - erfc_pos_f32(hi)) + (1.0 - erfc_pos_f32(-lo))).max(0.0)
+    }
+}
+
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+impl GaussianAirPacketGpu {
+    /// Pack a validated [`GaussianAirTransport`] snapshot into a 64-byte GPU record.
+    #[must_use]
+    pub fn from_transport(
+        packet: &GaussianAirTransport,
+        mass_extinction_m2_kg: f64,
+        hg_anisotropy: f32,
+        scatter_albedo_rgb: [f32; 3],
+    ) -> Option<Self> {
+        if !mass_extinction_m2_kg.is_finite() || mass_extinction_m2_kg < 0.0 {
+            return None;
+        }
+        let center = packet.center_m().as_vec3();
+        let sigma = packet.sigma_m();
+        let orientation = packet.orientation();
+        let peak_extinction = (packet.peak_density_kg_m3() * mass_extinction_m2_kg) as f32;
+        let mass_kg = packet.mass_kg() as f32;
+        if !center.is_finite()
+            || !sigma.is_finite()
+            || sigma.min_element() <= 0.0
+            || !orientation.is_finite()
+            || !peak_extinction.is_finite()
+            || !mass_kg.is_finite()
+        {
+            return None;
+        }
+        let inv_sigma = Vec3::ONE / sigma;
+        if !inv_sigma.is_finite() || inv_sigma.min_element() <= 0.0 {
+            return None;
+        }
+        let q = orientation.normalize();
+        Some(Self {
+            center_extinction: [center.x, center.y, center.z, peak_extinction.max(0.0)],
+            inv_sigma_anisotropy: [
+                inv_sigma.x,
+                inv_sigma.y,
+                inv_sigma.z,
+                sanitize_hg_anisotropy(hg_anisotropy),
+            ],
+            orientation_xyzw: [q.x, q.y, q.z, q.w],
+            scatter_albedo_mass: [
+                sanitize_nonneg_f32(scatter_albedo_rgb[0]),
+                sanitize_nonneg_f32(scatter_albedo_rgb[1]),
+                sanitize_nonneg_f32(scatter_albedo_rgb[2]),
+                mass_kg.max(0.0),
+            ],
+        })
+    }
+
+    #[must_use]
+    pub fn center_m(&self) -> Vec3 {
+        Vec3::new(
+            self.center_extinction[0],
+            self.center_extinction[1],
+            self.center_extinction[2],
+        )
+    }
+
+    #[must_use]
+    pub fn peak_extinction_per_m(&self) -> f32 {
+        self.center_extinction[3]
+    }
+
+    #[must_use]
+    pub fn sigma_m(&self) -> Vec3 {
+        Vec3::new(
+            1.0 / self.inv_sigma_anisotropy[0],
+            1.0 / self.inv_sigma_anisotropy[1],
+            1.0 / self.inv_sigma_anisotropy[2],
+        )
+    }
+
+    #[must_use]
+    pub fn hg_anisotropy(&self) -> f32 {
+        self.inv_sigma_anisotropy[3]
+    }
+
+    #[must_use]
+    pub fn orientation(&self) -> Quat {
+        Quat::from_xyzw(
+            self.orientation_xyzw[0],
+            self.orientation_xyzw[1],
+            self.orientation_xyzw[2],
+            self.orientation_xyzw[3],
+        )
+    }
+
+    #[must_use]
+    pub fn scatter_albedo_rgb(&self) -> [f32; 3] {
+        [
+            self.scatter_albedo_mass[0],
+            self.scatter_albedo_mass[1],
+            self.scatter_albedo_mass[2],
+        ]
+    }
+
+    #[must_use]
+    pub fn mass_kg(&self) -> f32 {
+        self.scatter_albedo_mass[3]
+    }
+}
+
+/// Ray segment specification for [`eval_gaussian_air_ray_batch`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+pub struct GaussianAirRay {
+    /// Ray origin in world meters.
+    pub origin_m: [f32; 3],
+    /// Ray direction in world space (normalized internally; zero/non-finite skips the ray).
+    pub direction: [f32; 3],
+    /// First opaque hit distance in meters (`<= 0.0` or non-finite yields exact `T = 1, L = 0`).
+    pub t_max_m: f32,
+}
+
+/// Directional single-scattering illumination driving [`eval_gaussian_air_ray_batch`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+pub struct GaussianAirLight {
+    /// Vector pointing toward the light source (normalized internally; zero/non-finite disables
+    /// directional in-scattering while still attenuating transmittance and ambient fill).
+    pub to_light: [f32; 3],
+    /// Linear RGB radiance of the directional light (`>= 0.0`).
+    pub radiance_rgb: [f32; 3],
+    /// Linear RGB ambient/multiple-scattering fill radiance (`>= 0.0`, isotropic phase `1 / 4π`).
+    pub ambient_rgb: [f32; 3],
+}
+
+/// Telemetry counters returned by [`eval_gaussian_air_ray_batch`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+pub struct GaussianAirBatchStats {
+    pub rays_evaluated: usize,
+    pub culled_pairs: usize,
+    pub active_pairs: usize,
+    /// Active hits beyond [`MAX_SORTED_HITS_PER_RAY`] folded without sorting to keep zero alloc.
+    pub overflow_hits: usize,
+}
+
+#[derive(Clone, Copy)]
+struct PacketHit {
+    t_mid: f32,
+    optical_depth: f32,
+    packet_idx: u32,
+}
+
+impl PacketHit {
+    const EMPTY: Self = Self {
+        t_mid: 0.0,
+        optical_depth: 0.0,
+        packet_idx: 0,
+    };
+}
+
+/// Intersect a unit-direction ray segment `[0, t_max]` against a packet's `3σ` support ellipsoid
+/// and integrate its Gaussian optical depth analytically along the clipped interval `[t0, t1]`.
+/// Returns `(t_mid, optical_depth)` if positive and finite, or `None` when culled/invalid.
+#[inline]
+fn clip_and_integrate_packet(
+    packet: &GaussianAirPacketGpu,
+    origin: Vec3,
+    dir: Vec3,
+    t_max: f32,
+) -> Option<(f32, f32)> {
+    let peak_extinction = packet.center_extinction[3];
+    if !peak_extinction.is_finite() || peak_extinction <= 0.0 {
+        return None;
+    }
+    let center = Vec3::new(
+        packet.center_extinction[0],
+        packet.center_extinction[1],
+        packet.center_extinction[2],
+    );
+    let inv_sigma = Vec3::new(
+        packet.inv_sigma_anisotropy[0],
+        packet.inv_sigma_anisotropy[1],
+        packet.inv_sigma_anisotropy[2],
+    );
+    if !center.is_finite() || !inv_sigma.is_finite() || inv_sigma.min_element() <= 0.0 {
+        return None;
+    }
+    let q = normalize_quat_checked(packet.orientation_xyzw)?;
+    let q_conj = q.conjugate();
+    let delta = origin - center;
+    if !delta.is_finite() {
+        return None;
+    }
+    let o_s = (q_conj * delta) * inv_sigma;
+    let d_s = (q_conj * dir) * inv_sigma;
+    if !o_s.is_finite() || !d_s.is_finite() {
+        return None;
+    }
+
+    let a = d_s.length_squared();
+    if !a.is_finite() {
+        return None;
+    }
+    if a <= 1e-16 {
+        let m_sq = o_s.length_squared();
+        if !m_sq.is_finite() || m_sq >= SUPPORT_RADIUS_SQ {
+            return None;
+        }
+        let optical_depth = peak_extinction * t_max * (-0.5 * m_sq).exp();
+        return (optical_depth.is_finite() && optical_depth > 0.0)
+            .then_some((0.5 * t_max, optical_depth));
+    }
+
+    let t_closest = -o_s.dot(d_s) / a;
+    if !t_closest.is_finite() {
+        return None;
+    }
+    let closest = o_s + d_s * t_closest;
+    let d_perp_sq = closest.length_squared();
+    if !d_perp_sq.is_finite() || d_perp_sq >= SUPPORT_RADIUS_SQ {
+        return None;
+    }
+
+    let half_chord = ((SUPPORT_RADIUS_SQ - d_perp_sq) / a).max(0.0).sqrt();
+    let t0 = (t_closest - half_chord).max(0.0);
+    let t1 = (t_closest + half_chord).min(t_max);
+    if !(t1 > t0) {
+        return None;
+    }
+
+    let length_m = t1 - t0;
+    let d_s_len = a.sqrt();
+    let span = length_m * d_s_len;
+    let integral_m = if span < 1e-4 {
+        let midpoint = o_s + d_s * (0.5 * (t0 + t1));
+        length_m * (-0.5 * midpoint.length_squared()).exp()
+    } else {
+        let inv_d_s_len = 1.0 / d_s_len;
+        let axial = (t0 - t_closest) * d_s_len;
+        let lo = axial * std::f32::consts::FRAC_1_SQRT_2;
+        let hi = (axial + span) * std::f32::consts::FRAC_1_SQRT_2;
+        inv_d_s_len * SQRT_PI_OVER_2 * (-0.5 * d_perp_sq).exp() * erf_diff_f32(lo, hi)
+    };
+    if !integral_m.is_finite() || integral_m <= 0.0 {
+        return None;
+    }
+    let optical_depth = peak_extinction * integral_m.clamp(0.0, length_m);
+    (optical_depth.is_finite() && optical_depth > 0.0)
+        .then_some((0.5 * (t0 + t1), optical_depth))
+}
+
+#[inline]
+fn accumulate_packet_radiance(
+    packet: &GaussianAirPacketGpu,
+    optical_depth: f32,
+    ray_dir: Vec3,
+    to_light: Option<Vec3>,
+    light_rgb: [f32; 3],
+    ambient_fill_rgb: [f32; 3],
+    trans: &mut [f32; 3],
+    inscatter: &mut [f32; 3],
+) {
+    let t_seg = (-optical_depth).exp().clamp(0.0, 1.0);
+    let one_minus_t = (1.0 - t_seg).clamp(0.0, 1.0);
+    let phase = match to_light {
+        Some(l) => henyey_greenstein_phase(ray_dir.dot(l), packet.inv_sigma_anisotropy[3]),
+        None => 0.0,
+    };
+    for c in 0..3 {
+        let albedo = sanitize_nonneg_f32(packet.scatter_albedo_mass[c]);
+        let incident = light_rgb[c] * phase + ambient_fill_rgb[c];
+        let contrib = trans[c] * one_minus_t * albedo * incident;
+        if contrib.is_finite() && contrib > 0.0 {
+            inscatter[c] += contrib;
+        }
+        trans[c] = (trans[c] * t_seg).clamp(0.0, 1.0);
+    }
+}
+
+/// Evaluate sparse wind-advected Gaussian air packets along a batch of ray segments with zero
+/// heap allocation.
+///
+/// Writes linear RGB transmittance (strictly bounded in `[0.0, 1.0]`) and single-scattering
+/// in-scatter radiance (finite, `>= 0.0`) into caller-provided slices. Packets completely behind
+/// the camera (`t <= 0`) or past `ray.t_max_m` (opaque hit) are culled at their `3σ` ellipsoid
+/// boundary and contribute exact `0.0` in-scatter and `1.0` transmittance.
+///
+/// Rays with zero/non-finite direction, non-finite origin, or non-positive/non-finite `t_max_m`
+/// yield exact `transmittance = [1.0; 3]` and `inscatter = [0.0; 3]`.
+#[allow(dead_code)] // Re-exported in atmosphere.rs during Wave 4 integration.
+pub fn eval_gaussian_air_ray_batch(
+    packets: &[GaussianAirPacketGpu],
+    rays: &[GaussianAirRay],
+    light: GaussianAirLight,
+    out_transmittance: &mut [[f32; 3]],
+    out_inscatter: &mut [[f32; 3]],
+) -> GaussianAirBatchStats {
+    let ray_count = rays
+        .len()
+        .min(out_transmittance.len())
+        .min(out_inscatter.len());
+    let to_light = normalize_vec3_checked(light.to_light);
+    let light_rgb = light.radiance_rgb.map(sanitize_nonneg_f32);
+    let ambient_fill_rgb = light
+        .ambient_rgb
+        .map(|v| sanitize_nonneg_f32(v) * INV_FOUR_PI);
+
+    let mut stats = GaussianAirBatchStats {
+        rays_evaluated: ray_count,
+        ..GaussianAirBatchStats::default()
+    };
+    let mut hits = [PacketHit::EMPTY; MAX_SORTED_HITS_PER_RAY];
+
+    for ray_idx in 0..ray_count {
+        let ray = rays[ray_idx];
+        let origin = Vec3::from_array(ray.origin_m);
+        let t_max = ray.t_max_m;
+        let Some(dir) = normalize_vec3_checked(ray.direction) else {
+            out_transmittance[ray_idx] = [1.0; 3];
+            out_inscatter[ray_idx] = [0.0; 3];
+            stats.culled_pairs += packets.len();
+            continue;
+        };
+        if !origin.is_finite() || !t_max.is_finite() || t_max <= 0.0 || packets.is_empty() {
+            out_transmittance[ray_idx] = [1.0; 3];
+            out_inscatter[ray_idx] = [0.0; 3];
+            stats.culled_pairs += packets.len();
+            continue;
+        }
+
+        let mut hit_count = 0usize;
+        let mut overflow_start = packets.len();
+        for (packet_idx, packet) in packets.iter().enumerate() {
+            if let Some((t_mid, optical_depth)) =
+                clip_and_integrate_packet(packet, origin, dir, t_max)
+            {
+                stats.active_pairs += 1;
+                if hit_count < MAX_SORTED_HITS_PER_RAY {
+                    hits[hit_count] = PacketHit {
+                        t_mid,
+                        optical_depth,
+                        packet_idx: packet_idx as u32,
+                    };
+                    hit_count += 1;
+                } else {
+                    if overflow_start == packets.len() {
+                        overflow_start = packet_idx;
+                    }
+                    stats.overflow_hits += 1;
+                }
+            } else {
+                stats.culled_pairs += 1;
+            }
+        }
+
+        if hit_count == 0 {
+            out_transmittance[ray_idx] = [1.0; 3];
+            out_inscatter[ray_idx] = [0.0; 3];
+            continue;
+        }
+
+        // Front-to-back sort with zero heap allocation.
+        if hit_count > 1 {
+            hits[..hit_count].sort_unstable_by(|a, b| a.t_mid.total_cmp(&b.t_mid));
+        }
+
+        let mut trans = [1.0_f32; 3];
+        let mut inscatter = [0.0_f32; 3];
+        for hit in &hits[..hit_count] {
+            accumulate_packet_radiance(
+                &packets[hit.packet_idx as usize],
+                hit.optical_depth,
+                dir,
+                to_light,
+                light_rgb,
+                ambient_fill_rgb,
+                &mut trans,
+                &mut inscatter,
+            );
+            if trans[0] <= TRANSMITTANCE_CUTOFF
+                && trans[1] <= TRANSMITTANCE_CUTOFF
+                && trans[2] <= TRANSMITTANCE_CUTOFF
+            {
+                break;
+            }
+        }
+
+        if overflow_start < packets.len()
+            && (trans[0] > TRANSMITTANCE_CUTOFF
+                || trans[1] > TRANSMITTANCE_CUTOFF
+                || trans[2] > TRANSMITTANCE_CUTOFF)
+        {
+            for packet in &packets[overflow_start..] {
+                if let Some((_, optical_depth)) =
+                    clip_and_integrate_packet(packet, origin, dir, t_max)
+                {
+                    accumulate_packet_radiance(
+                        packet,
+                        optical_depth,
+                        dir,
+                        to_light,
+                        light_rgb,
+                        ambient_fill_rgb,
+                        &mut trans,
+                        &mut inscatter,
+                    );
+                    if trans[0] <= TRANSMITTANCE_CUTOFF
+                        && trans[1] <= TRANSMITTANCE_CUTOFF
+                        && trans[2] <= TRANSMITTANCE_CUTOFF
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+
+        for c in 0..3 {
+            trans[c] = if trans[c].is_finite() {
+                trans[c].clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            inscatter[c] = sanitize_nonneg_f32(inscatter[c]);
+        }
+        out_transmittance[ray_idx] = trans;
+        out_inscatter[ray_idx] = inscatter;
+    }
+
+    stats
 }
 
 #[cfg(test)]
@@ -306,5 +875,491 @@ mod tests {
             optics.transmittance,
             clipped.transmittance,
         );
+    }
+
+    fn make_packet(
+        center: [f32; 3],
+        sigma: [f32; 3],
+        orientation: Quat,
+        peak_extinction: f32,
+        g: f32,
+        albedo: [f32; 3],
+    ) -> GaussianAirPacketGpu {
+        GaussianAirPacketGpu {
+            center_extinction: [center[0], center[1], center[2], peak_extinction],
+            inv_sigma_anisotropy: [1.0 / sigma[0], 1.0 / sigma[1], 1.0 / sigma[2], g],
+            orientation_xyzw: [orientation.x, orientation.y, orientation.z, orientation.w],
+            scatter_albedo_mass: [albedo[0], albedo[1], albedo[2], 1.0],
+        }
+    }
+
+    #[test]
+    fn exact_t_max_opaque_clipping_and_behind_camera_culling() {
+        let light = GaussianAirLight {
+            to_light: [0.0, 0.0, 1.0],
+            radiance_rgb: [4.0, 3.6, 3.0],
+            ambient_rgb: [0.2, 0.25, 0.3],
+        };
+        let packets = [
+            // Ahead of camera, 3σ support spans z ∈ [9.0, 15.0].
+            make_packet(
+                [0.0, 0.0, 12.0],
+                [1.0, 1.0, 1.0],
+                Quat::IDENTITY,
+                0.8,
+                0.65,
+                [0.9, 0.85, 0.8],
+            ),
+            // Behind camera, 3σ support spans z ∈ [-8.0, -2.0].
+            make_packet(
+                [0.0, 0.0, -5.0],
+                [1.0, 1.0, 1.0],
+                Quat::IDENTITY,
+                1.5,
+                0.5,
+                [1.0, 1.0, 1.0],
+            ),
+        ];
+
+        // Wall at z = 9.0 (exact 3σ boundary) and z = 5.0 (well in front) must yield exact 0/1.
+        let rays = [
+            GaussianAirRay {
+                origin_m: [0.0, 0.0, 0.0],
+                direction: [0.0, 0.0, 1.0],
+                t_max_m: 9.0,
+            },
+            GaussianAirRay {
+                origin_m: [0.0, 0.0, 0.0],
+                direction: [0.0, 0.0, 1.0],
+                t_max_m: 5.0,
+            },
+            GaussianAirRay {
+                origin_m: [0.0, 0.0, 0.0],
+                direction: [0.0, 0.0, 1.0],
+                t_max_m: 12.0,
+            },
+            GaussianAirRay {
+                origin_m: [0.0, 0.0, 0.0],
+                direction: [0.0, 0.0, 1.0],
+                t_max_m: 20.0,
+            },
+        ];
+        let mut trans = [[0.0; 3]; 4];
+        let mut insc = [[0.0; 3]; 4];
+        let stats = eval_gaussian_air_ray_batch(&packets, &rays, light, &mut trans, &mut insc);
+
+        assert_eq!(stats.rays_evaluated, 4);
+        assert_eq!(stats.active_pairs, 2); // Only rays 2 and 3 hit packet 0.
+        assert_eq!(stats.culled_pairs, 6);
+        assert_eq!(trans[0], [1.0, 1.0, 1.0]);
+        assert_eq!(insc[0], [0.0, 0.0, 0.0]);
+        assert_eq!(trans[1], [1.0, 1.0, 1.0]);
+        assert_eq!(insc[1], [0.0, 0.0, 0.0]);
+
+        // Partial clip at packet center attenuates strictly less than unclipped ray.
+        for c in 0..3 {
+            assert!(trans[2][c] < 1.0 && trans[2][c] > trans[3][c]);
+            assert!(insc[2][c] > 0.0 && insc[3][c] > insc[2][c]);
+        }
+    }
+
+    #[test]
+    fn forward_scattering_beats_backward_scattering_and_ordering_is_permutation_invariant() {
+        let g = 0.72;
+        let p_fwd = henyey_greenstein_phase(1.0, g);
+        let p_bwd = henyey_greenstein_phase(-1.0, g);
+        assert!(p_fwd > 100.0 * p_bwd, "p_fwd={p_fwd}, p_bwd={p_bwd}");
+
+        let mist = [make_packet(
+            [0.0, 0.0, 8.0],
+            [2.0, 2.0, 2.0],
+            Quat::IDENTITY,
+            0.35,
+            g,
+            [0.95, 0.96, 1.0],
+        )];
+        let ray = [GaussianAirRay {
+            origin_m: [0.0, 0.0, 0.0],
+            direction: [0.0, 0.0, 1.0],
+            t_max_m: 20.0,
+        }];
+        let backlit = GaussianAirLight {
+            to_light: [0.0, 0.0, 1.0],
+            radiance_rgb: [5.0, 4.5, 4.0],
+            ambient_rgb: [0.0; 3],
+        };
+        let frontlit = GaussianAirLight {
+            to_light: [0.0, 0.0, -1.0],
+            radiance_rgb: [5.0, 4.5, 4.0],
+            ambient_rgb: [0.0; 3],
+        };
+
+        let (mut t_back, mut i_back) = ([[0.0; 3]; 1], [[0.0; 3]; 1]);
+        let (mut t_front, mut i_front) = ([[0.0; 3]; 1], [[0.0; 3]; 1]);
+        eval_gaussian_air_ray_batch(&mist, &ray, backlit, &mut t_back, &mut i_back);
+        eval_gaussian_air_ray_batch(&mist, &ray, frontlit, &mut t_front, &mut i_front);
+
+        assert!((t_back[0][0] - t_front[0][0]).abs() < 1e-6);
+        assert!(i_back[0][0] > 100.0 * i_front[0][0]);
+
+        // Front-to-back ordering must produce identical output regardless of input slice order.
+        let near_smoke = make_packet(
+            [0.0, 0.0, 5.0],
+            [0.8, 0.8, 0.8],
+            Quat::IDENTITY,
+            1.4,
+            0.0,
+            [0.15, 0.08, 0.06],
+        );
+        let far_beam = make_packet(
+            [0.0, 0.0, 12.0],
+            [1.0, 1.0, 1.0],
+            Quat::IDENTITY,
+            0.9,
+            0.6,
+            [1.0, 0.82, 0.52],
+        );
+        let (mut t_a, mut i_a) = ([[0.0; 3]; 1], [[0.0; 3]; 1]);
+        let (mut t_b, mut i_b) = ([[0.0; 3]; 1], [[0.0; 3]; 1]);
+        eval_gaussian_air_ray_batch(&[near_smoke, far_beam], &ray, backlit, &mut t_a, &mut i_a);
+        eval_gaussian_air_ray_batch(&[far_beam, near_smoke], &ray, backlit, &mut t_b, &mut i_b);
+        for c in 0..3 {
+            assert!((t_a[0][c] - t_b[0][c]).abs() < 1e-6);
+            assert!((i_a[0][c] - i_b[0][c]).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn transmittance_bounded_monotonic_and_extreme_inputs_stay_finite() {
+        // Transport edge-case guards: dt = 0, huge dt, NaN/Inf, negative diffusivity.
+        assert!(
+            GaussianAirTransport::new(Vec3::ZERO, Vec3::ONE, Quat::IDENTITY, 1.0, 0.0).is_none()
+        );
+        assert!(
+            GaussianAirTransport::new(Vec3::ZERO, Vec3::ONE, Quat::IDENTITY, 1.0, 100.0).is_none()
+        );
+        assert!(
+            GaussianAirTransport::new(Vec3::ZERO, Vec3::ONE, Quat::IDENTITY, 1.0, f64::NAN)
+                .is_none()
+        );
+        assert!(
+            GaussianAirTransport::new(Vec3::ZERO, Vec3::ONE, Quat::IDENTITY, 1.0, f64::INFINITY)
+                .is_none()
+        );
+        let mut transport =
+            GaussianAirTransport::new(Vec3::ZERO, Vec3::ONE, Quat::IDENTITY, 2.0, 0.05).unwrap();
+        assert!(
+            transport
+                .advance(GaussianAirForcing {
+                    wind_mps: Vec3::new(f32::NAN, 0.0, 0.0),
+                    diffusion_axes_m2_s: Vec3::splat(0.1),
+                })
+                .is_none()
+        );
+        assert!(
+            transport
+                .advance(GaussianAirForcing {
+                    wind_mps: Vec3::ZERO,
+                    diffusion_axes_m2_s: Vec3::new(-0.01, 0.0, 0.0),
+                })
+                .is_none()
+        );
+        let zero_seg = transport.sample_segment(Vec3::X, Vec3::X, 2.0).unwrap();
+        assert_eq!(zero_seg.optical_depth, 0.0);
+        assert_eq!(zero_seg.transmittance, 1.0);
+
+        // Monotonicity with packet density & strict [0, 1] transmittance bound.
+        let light = GaussianAirLight {
+            to_light: [0.0, 0.0, 1.0],
+            radiance_rgb: [2.0, 2.0, 2.0],
+            ambient_rgb: [0.1, 0.1, 0.1],
+        };
+        let ray = [GaussianAirRay {
+            origin_m: [0.0, 0.0, 0.0],
+            direction: [0.0, 0.0, 1.0],
+            t_max_m: 20.0,
+        }];
+        let mut prev_t = 1.0_f32;
+        for ext in [0.0, 0.01, 0.1, 0.5, 2.0, 10.0, 100.0, 1e4] {
+            let pkt = [make_packet(
+                [0.0, 0.0, 8.0],
+                [1.0, 1.0, 1.0],
+                Quat::IDENTITY,
+                ext,
+                0.7,
+                [0.9, 0.9, 0.9],
+            )];
+            let (mut t, mut i) = ([[0.0; 3]; 1], [[0.0; 3]; 1]);
+            eval_gaussian_air_ray_batch(&pkt, &ray, light, &mut t, &mut i);
+            for c in 0..3 {
+                assert!(t[0][c].is_finite() && (0.0..=1.0).contains(&t[0][c]));
+                assert!(i[0][c].is_finite() && i[0][c] >= 0.0);
+            }
+            assert!(
+                t[0][0] <= prev_t,
+                "transmittance increased with density: ext={ext}, prev={prev_t}, cur={}",
+                t[0][0]
+            );
+            prev_t = t[0][0];
+        }
+
+        // Extreme/poisoned packet & ray inputs: zero NaN/Inf.
+        let poisoned_packets = [
+            GaussianAirPacketGpu {
+                center_extinction: [f32::NAN, 0.0, 5.0, 1.0],
+                inv_sigma_anisotropy: [1.0, 1.0, 1.0, 1.0],
+                orientation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                scatter_albedo_mass: [1.0, 1.0, 1.0, 1.0],
+            },
+            GaussianAirPacketGpu {
+                center_extinction: [0.0, 0.0, 5.0, f32::INFINITY],
+                inv_sigma_anisotropy: [1.0, 1.0, 1.0, -1.0],
+                orientation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                scatter_albedo_mass: [f32::NAN, -2.0, f32::INFINITY, 1.0],
+            },
+            GaussianAirPacketGpu {
+                center_extinction: [0.0, 0.0, 5.0, 1.0],
+                inv_sigma_anisotropy: [0.0, -1.0, f32::INFINITY, f32::NAN],
+                orientation_xyzw: [0.0, 0.0, 0.0, 0.0],
+                scatter_albedo_mass: [0.5, 0.5, 0.5, 1.0],
+            },
+            make_packet(
+                [0.0, 0.0, 5.0],
+                [1.0, 1.0, 1.0],
+                Quat::IDENTITY,
+                0.8,
+                1.0, // Singularity g = +1.0 must clamp safely.
+                [0.8, -0.5, f32::NAN],
+            ),
+            make_packet(
+                [0.0, 0.0, 5.0],
+                [1.0, 1.0, 1.0],
+                Quat::IDENTITY,
+                0.8,
+                -1.0, // Singularity g = -1.0 must clamp safely.
+                [0.8, 0.8, 0.8],
+            ),
+        ];
+        let poisoned_rays = [
+            GaussianAirRay {
+                origin_m: [0.0; 3],
+                direction: [0.0; 3], // Zero ray dir
+                t_max_m: 10.0,
+            },
+            GaussianAirRay {
+                origin_m: [f32::NAN, 0.0, 0.0],
+                direction: [0.0, 0.0, 1.0],
+                t_max_m: 10.0,
+            },
+            GaussianAirRay {
+                origin_m: [0.0; 3],
+                direction: [f32::INFINITY, 0.0, 1.0],
+                t_max_m: 10.0,
+            },
+            GaussianAirRay {
+                origin_m: [0.0; 3],
+                direction: [0.0, 0.0, 1.0],
+                t_max_m: 0.0,
+            },
+            GaussianAirRay {
+                origin_m: [0.0; 3],
+                direction: [0.0, 0.0, 1.0],
+                t_max_m: -5.0,
+            },
+            GaussianAirRay {
+                origin_m: [0.0; 3],
+                direction: [0.0, 0.0, 1.0],
+                t_max_m: f32::NAN,
+            },
+            GaussianAirRay {
+                origin_m: [0.0; 3],
+                direction: [0.0, 0.0, 1.0],
+                t_max_m: f32::INFINITY,
+            },
+            GaussianAirRay {
+                origin_m: [0.0; 3],
+                direction: [0.0, 0.0, 3.0], // Unnormalized valid ray
+                t_max_m: 20.0,
+            },
+        ];
+        let poisoned_light = GaussianAirLight {
+            to_light: [0.0, 0.0, 0.0],
+            radiance_rgb: [f32::NAN, f32::INFINITY, -1.0],
+            ambient_rgb: [f32::NAN, 0.5, -0.2],
+        };
+        let mut t_out = [[0.0; 3]; 8];
+        let mut i_out = [[0.0; 3]; 8];
+        eval_gaussian_air_ray_batch(
+            &poisoned_packets,
+            &poisoned_rays,
+            poisoned_light,
+            &mut t_out,
+            &mut i_out,
+        );
+        let non_finite = t_out
+            .iter()
+            .chain(i_out.iter())
+            .flat_map(|rgb| rgb.iter())
+            .filter(|v| !v.is_finite())
+            .count();
+        assert_eq!(non_finite, 0);
+        for rgb in &t_out {
+            for &v in rgb {
+                assert!((0.0..=1.0).contains(&v));
+            }
+        }
+        // Invalid rays must yield exact [1,1,1] / [0,0,0].
+        for idx in 0..7 {
+            assert_eq!(t_out[idx], [1.0; 3], "ray {idx} transmittance");
+            assert_eq!(i_out[idx], [0.0; 3], "ray {idx} inscatter");
+        }
+        // Valid unnormalized ray hits the valid g=±1 packets safely.
+        assert!(t_out[7][0] < 1.0);
+        // Mismatched output slice length never panics.
+        let mut short_t = [[0.0; 3]; 2];
+        let short_stats = eval_gaussian_air_ray_batch(
+            &poisoned_packets,
+            &poisoned_rays,
+            light,
+            &mut short_t,
+            &mut i_out,
+        );
+        assert_eq!(short_stats.rays_evaluated, 2);
+        assert!(henyey_greenstein_phase(f32::NAN, f32::NAN).is_finite());
+        assert!(henyey_greenstein_phase(1.0, 1.0).is_finite());
+        assert!(henyey_greenstein_phase(-1.0, -1.0).is_finite());
+    }
+
+    #[test]
+    fn gaussian_air_packet_gpu_packs_64_bytes_with_roundtrip_parity() {
+        assert_eq!(std::mem::size_of::<GaussianAirPacketGpu>(), 64);
+
+        let center = Vec3::new(1.5, 2.25, 10.0);
+        let sigma = Vec3::new(1.2, 0.7, 0.9);
+        let orientation = Quat::from_rotation_y(0.45).normalize();
+        let mass_kg = 9.5;
+        let mass_ext = 1.3;
+        let transport =
+            GaussianAirTransport::new(center, sigma, orientation, mass_kg, 0.05).unwrap();
+        let albedo = [0.85, 0.9, 0.96];
+        let g = 0.68;
+
+        let gpu =
+            GaussianAirPacketGpu::from_transport(&transport, mass_ext, g, albedo).unwrap();
+        let bytes = bytemuck::bytes_of(&gpu);
+        assert_eq!(bytes.len(), 64);
+        let decoded: &GaussianAirPacketGpu = bytemuck::from_bytes(bytes);
+        assert_eq!(decoded, &gpu);
+
+        assert!(decoded.center_m().abs_diff_eq(center, 1e-6));
+        assert!(decoded.sigma_m().abs_diff_eq(sigma, 1e-5));
+        assert!((decoded.orientation().dot(orientation)).abs() > 1.0 - 1e-6);
+        let expected_ext = (transport.peak_density_kg_m3() * mass_ext) as f32;
+        assert!((decoded.peak_extinction_per_m() - expected_ext).abs() < 1e-6);
+        assert!((decoded.mass_kg() - mass_kg as f32).abs() < 1e-6);
+        assert!((decoded.hg_anisotropy() - g).abs() < 1e-6);
+        assert_eq!(decoded.scatter_albedo_rgb(), albedo);
+
+        // Optical transmittance parity vs. untruncated GaussianAirTransport::sample_segment.
+        let origin = Vec3::new(1.5, 2.25, 0.0);
+        let dir = Vec3::Z;
+        let t_max = 25.0_f32;
+        let ref_optics = transport
+            .sample_segment(origin, origin + dir * t_max, mass_ext)
+            .unwrap();
+        let mut trans = [[0.0; 3]; 1];
+        let mut insc = [[0.0; 3]; 1];
+        eval_gaussian_air_ray_batch(
+            &[*decoded],
+            &[GaussianAirRay {
+                origin_m: origin.to_array(),
+                direction: dir.to_array(),
+                t_max_m: t_max,
+            }],
+            GaussianAirLight {
+                to_light: [0.0, 0.0, 1.0],
+                radiance_rgb: [1.0; 3],
+                ambient_rgb: [0.0; 3],
+            },
+            &mut trans,
+            &mut insc,
+        );
+        let diff = (f64::from(trans[0][0]) - ref_optics.transmittance).abs();
+        assert!(
+            diff < 5e-3,
+            "gpu_t={} ref_t={} diff={diff}",
+            trans[0][0],
+            ref_optics.transmittance
+        );
+    }
+
+    #[test]
+    fn bench_gaussian_air_batch_256_packets_x_256_rays_cpu_reference() {
+        const N_PACKETS: usize = 256;
+        const N_RAYS: usize = 256;
+        const ITERS: u32 = 8;
+
+        let mut packets = [GaussianAirPacketGpu::default(); N_PACKETS];
+        for (i, pkt) in packets.iter_mut().enumerate() {
+            let fi = i as f32;
+            let row = (i / 16) as f32 - 7.5;
+            let col = (i % 16) as f32 - 7.5;
+            let center = [col * 4.5, (fi * 0.37).sin() * 3.0 + 1.5, 14.0 + row * 4.5];
+            let sigma = [
+                1.2 + (fi * 0.13).cos().abs() * 1.4,
+                0.7 + (fi * 0.19).sin().abs() * 0.8,
+                1.2 + (fi * 0.17).sin().abs() * 1.4,
+            ];
+            let q = Quat::from_rotation_y(fi * 0.21).normalize();
+            *pkt = make_packet(center, sigma, q, 0.18, 0.65, [0.92, 0.9, 0.88]);
+        }
+
+        let mut rays = [GaussianAirRay {
+            origin_m: [0.0; 3],
+            direction: [0.0, 0.0, 1.0],
+            t_max_m: 60.0,
+        }; N_RAYS];
+        for (r, ray) in rays.iter_mut().enumerate() {
+            let u = ((r % 16) as f32 / 15.0) * 2.0 - 1.0;
+            let v = ((r / 16) as f32 / 15.0) * 2.0 - 1.0;
+            ray.direction = [u * 0.75, v * 0.45, 1.0];
+            ray.t_max_m = 30.0 + ((r * 17) % 40) as f32;
+        }
+
+        let light = GaussianAirLight {
+            to_light: [0.35, 0.25, 0.9],
+            radiance_rgb: [3.2, 2.9, 2.4],
+            ambient_rgb: [0.15, 0.18, 0.24],
+        };
+        let mut trans = [[0.0_f32; 3]; N_RAYS];
+        let mut insc = [[0.0_f32; 3]; N_RAYS];
+
+        // Warmup.
+        let stats = eval_gaussian_air_ray_batch(&packets, &rays, light, &mut trans, &mut insc);
+        let start = std::time::Instant::now();
+        for _ in 0..ITERS {
+            let _ = eval_gaussian_air_ray_batch(
+                std::hint::black_box(&packets),
+                std::hint::black_box(&rays),
+                std::hint::black_box(light),
+                &mut trans,
+                &mut insc,
+            );
+        }
+        let elapsed = start.elapsed();
+        let ns_per_ray = elapsed.as_nanos() as f64 / (f64::from(ITERS) * N_RAYS as f64);
+        let total_pairs = stats.active_pairs + stats.culled_pairs;
+        let cull_pct = 100.0 * stats.culled_pairs as f64 / total_pairs.max(1) as f64;
+        let mode = if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        };
+        println!(
+            "gaussian_air CPU reference only ({mode}): {N_PACKETS} packets x {N_RAYS} rays = {ns_per_ray:.1} ns/ray (active={}, culled={} [{cull_pct:.1}%], overflow={})",
+            stats.active_pairs, stats.culled_pairs, stats.overflow_hits
+        );
+        assert!(trans.iter().flat_map(|c| c.iter()).all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+        assert!(insc.iter().flat_map(|c| c.iter()).all(|v| v.is_finite() && *v >= 0.0));
     }
 }
