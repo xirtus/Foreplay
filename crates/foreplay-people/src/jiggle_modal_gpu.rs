@@ -1,0 +1,718 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Batched GPU compute solver for reduced-order [`ModalJiggle`] on `wgpu`.
+//!
+//! Only 3 compute dispatches per frame (zero ping-pong, zero CSR neighbour gathers, zero `rise`):
+//! 1. `modal_solve` (`N` workgroups of 32 threads): integrates all 24 soft modes at 240 Hz in L2/registers.
+//! 2. `modal_reconstruct` (`ceil(N*V / 256)`): **40 B/vert total DRAM** (`skin 16B + vert_modal 8B + out 16B`).
+//! 3. `modal_hang` (`2*N` workgroups of 64 threads): exact breast `Hang::tick` + `Hang::swing` (~4% verts).
+
+use crate::jiggle::{CREEP_TIME, JiggleControls, SLACK_SOFT, TICK};
+use crate::jiggle_modal::{MODAL_COUNT, ModalJiggle};
+use bytemuck::{Pod, Zeroable};
+use foreplay_anatomy::pose::Affine;
+use foreplay_skin::BodyMotion;
+
+const WGSL_SRC: &str = include_str!("../shaders/jiggle_modal.wgsl");
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct ModalUniforms {
+    n_people: u32,
+    n_verts: u32,
+    n_bones: u32,
+    _pad0: u32,
+    dt: f32,
+    inv_dt: f32,
+    creep_back: f32,
+    _pad1: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct PersonCtrl {
+    amount: f32,
+    firmness: f32,
+    air: f32,
+    slack_ctrl: f32,
+    even: f32,
+    hang_firm: f32,
+    left: f32,
+    started: u32,
+    reset_req: u32,
+    _p0: u32,
+    _p1: u32,
+    _p2: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct ModeStatic {
+    anchor: u32,
+    active: u32,
+    bones_u8: u32,
+    _pad: u32,
+    w01: u32,
+    w23: u32,
+    params_p: [u32; 2],
+    norm_tense_p: [u32; 2],
+    _pad1: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct ModeState {
+    off: [f32; 4],
+    vel: [f32; 4],
+    pace: [f32; 4],
+    creep: [f32; 4],
+    last: [f32; 4],
+    speed: [f32; 4],
+    disp: [f32; 4],
+    out_n: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct HangStatic {
+    share_start: u32,
+    share_len: u32,
+    depth: f32,
+    stiffness: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct HangState {
+    off: [f32; 4],
+    vel: [f32; 4],
+    trail: [f32; 4],
+    trail_vel: [f32; 4],
+    pace: [f32; 4],
+    last: [f32; 4],
+    speed: [f32; 4],
+    mean_out: [f32; 4],
+    mean_at: [f32; 4],
+    weight_sum: f32,
+    mean_support: f32,
+    prev_left: f32,
+    _p1: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct ShareEntry {
+    vert: u32,
+    weight: f32,
+    bones_u8: u32,
+    support: f32,
+    w01: u32,
+    w23: u32,
+    norm_breath_p: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct VertModal {
+    mode_pack: u32,
+    amp_breath: u32,
+}
+
+const _: () = assert!(size_of::<ModalUniforms>() == 32);
+const _: () = assert!(size_of::<PersonCtrl>() == 48);
+const _: () = assert!(size_of::<ModeStatic>() == 48);
+const _: () = assert!(size_of::<ModeState>() == 128);
+const _: () = assert!(size_of::<HangStatic>() == 16);
+const _: () = assert!(size_of::<HangState>() == 160);
+const _: () = assert!(size_of::<ShareEntry>() == 32);
+const _: () = assert!(size_of::<VertModal>() == 8);
+
+/// Per-person inputs for [`ModalJiggleBatchGpu::step`].
+pub struct ModalFrame<'a> {
+    pub mats: &'a [Affine],
+    pub skin: &'a [[f32; 3]],
+    pub motion: BodyMotion,
+    pub controls: JiggleControls,
+}
+
+fn f32_to_f16(x: f32) -> u16 {
+    let clamped = if x.is_nan() { 0.0 } else { x.clamp(-65504.0, 65504.0) };
+    let bits = clamped.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xff) as i32;
+    let mant = bits & 0x007f_ffff;
+    if exp == 0 {
+        return sign;
+    }
+    let new_exp = exp - 127 + 15;
+    if new_exp >= 31 {
+        return sign | 0x7bff;
+    }
+    if new_exp <= 0 {
+        if new_exp < -10 {
+            return sign;
+        }
+        let m = mant | 0x0080_0000;
+        let shift = (14 - new_exp) as u32;
+        let half = 1u32 << (shift - 1);
+        return sign | (((m + half + ((m >> shift) & 1) - 1) >> shift) as u16);
+    }
+    let rem = mant & 0x1fff;
+    let mut h_mant = (mant >> 13) as u16;
+    let mut h_exp = new_exp as u16;
+    if rem > 0x1000 || (rem == 0x1000 && (h_mant & 1) != 0) {
+        h_mant += 1;
+        if h_mant == 0x0400 {
+            h_mant = 0;
+            h_exp += 1;
+            if h_exp >= 31 {
+                return sign | 0x7bff;
+            }
+        }
+    }
+    sign | (h_exp << 10) | h_mant
+}
+
+fn pack_f16x2(a: f32, b: f32) -> u32 {
+    u32::from(f32_to_f16(a)) | (u32::from(f32_to_f16(b)) << 16)
+}
+
+fn pack_unorm16x2(a: f32, b: f32) -> u32 {
+    let qa = (a.clamp(0.0, 1.0) * 65535.0).round() as u32;
+    let qb = (b.clamp(0.0, 1.0) * 65535.0).round() as u32;
+    qa | (qb << 16)
+}
+
+fn pack_bones(b: [u16; 4]) -> u32 {
+    u32::from(b[0] as u8)
+        | (u32::from(b[1] as u8) << 8)
+        | (u32::from(b[2] as u8) << 16)
+        | (u32::from(b[3] as u8) << 24)
+}
+
+fn sbe(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn ube(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn make_pipe(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    label: &str,
+    entries: &[wgpu::BindGroupLayoutEntry],
+) -> (wgpu::BindGroupLayout, wgpu::ComputePipeline) {
+    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries });
+    let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[Some(&bgl)],
+        immediate_size: 0,
+    });
+    let pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(label),
+        layout: Some(&pl),
+        module,
+        entry_point: Some(label),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    (bgl, pipe)
+}
+
+fn make_buf_init<T: Pod>(device: &wgpu::Device, label: &str, usage: wgpu::BufferUsages, data: &[T]) -> wgpu::Buffer {
+    let raw = bytemuck::cast_slice(data);
+    let size = (raw.len() as u64).max(16);
+    let buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: usage | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: true,
+    });
+    {
+        let mut view = buf.slice(..raw.len() as u64).get_mapped_range_mut().expect("mapped range");
+        view.copy_from_slice(raw);
+    }
+    buf.unmap();
+    buf
+}
+
+fn make_buf(device: &wgpu::Device, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: size.max(16),
+        usage,
+        mapped_at_creation: false,
+    })
+}
+
+/// Batched GPU solver for [`ModalJiggle`] (`24` soft modes + `2` `Hang` breasts per person).
+pub struct ModalJiggleBatchGpu {
+    n_people: u32,
+    n_verts: u32,
+    n_bones: u32,
+    adapter_name: String,
+
+    uniform_buf: wgpu::Buffer,
+    ctrl_buf: wgpu::Buffer,
+    mats_buf: wgpu::Buffer,
+    skin_buf: wgpu::Buffer,
+    out_buf: wgpu::Buffer,
+    readback_buf: wgpu::Buffer,
+    pending_reset: Vec<u32>,
+
+    ts_query_set: Option<wgpu::QuerySet>,
+    ts_resolve_buf: Option<wgpu::Buffer>,
+    ts_readback_buf: Option<wgpu::Buffer>,
+
+    ctrl_stage: Vec<PersonCtrl>,
+    mats_stage: Vec<[f32; 4]>,
+    skin_stage: Vec<[f32; 4]>,
+
+    pipe_solve: wgpu::ComputePipeline,
+    pipe_recon: wgpu::ComputePipeline,
+    pipe_hang: wgpu::ComputePipeline,
+    bg_solve: wgpu::BindGroup,
+    bg_recon: wgpu::BindGroup,
+    bg_hang: wgpu::BindGroup,
+}
+
+impl ModalJiggleBatchGpu {
+    /// Creates a headless GPU device (enabling `TIMESTAMP_QUERY` if available) and builds the batch.
+    ///
+    /// # Errors
+    /// Fails if no compatible GPU adapter exists or validation fails.
+    pub fn new_headless(modals: &[&ModalJiggle]) -> Result<(wgpu::Device, wgpu::Queue, Self), String> {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .map_err(|e| format!("no GPU adapter: {e}"))?;
+        let info = adapter.get_info();
+        let adapter_name = format!("{} ({:?})", info.name, info.backend);
+        let want_ts = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("foreplay-people-modal-jiggle-gpu"),
+            required_features: if want_ts {
+                wgpu::Features::TIMESTAMP_QUERY
+            } else {
+                wgpu::Features::empty()
+            },
+            required_limits: wgpu::Limits::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+        }))
+        .map_err(|e| format!("request_device failed: {e}"))?;
+        let mut batch = Self::new(&device, &queue, modals)?;
+        batch.adapter_name = adapter_name;
+        Ok((device, queue, batch))
+    }
+
+    /// Initializes the batched modal GPU solver on a caller-provided device.
+    ///
+    /// # Errors
+    /// Fails if `modals` is empty, mismatched in vert/bone counts, or `n_bones > 255`.
+    pub fn new(device: &wgpu::Device, _queue: &wgpu::Queue, modals: &[&ModalJiggle]) -> Result<Self, String> {
+        let first = *modals.first().ok_or("modals slice must not be empty")?;
+        let n_people = u32::try_from(modals.len()).map_err(|_| "too many people")?;
+        let n_verts = u32::try_from(first.fat.len()).map_err(|_| "too many vertices")?;
+        let n_bones = u32::try_from(first.stand.len()).map_err(|_| "too many bones")?;
+        if n_verts == 0 || n_bones == 0 {
+            return Err("modal jiggle requires non-zero vertices and bones".into());
+        }
+        if n_bones > 255 {
+            return Err(format!("packed bone indices require n_bones <= 255, got {n_bones}"));
+        }
+        for (pi, m) in modals.iter().enumerate() {
+            if m.fat.len() != n_verts as usize || m.stand.len() != n_bones as usize {
+                return Err(format!("person {pi} vert/bone count mismatch"));
+            }
+        }
+        let total_v = u64::from(n_people) * u64::from(n_verts);
+        let total_b = u64::from(n_people) * u64::from(n_bones);
+        let total_m = u64::from(n_people) * MODAL_COUNT as u64;
+
+        let mut ctrl_stage = Vec::with_capacity(n_people as usize);
+        let mut mstatic = Vec::with_capacity(total_m as usize);
+        let mut mstate = Vec::with_capacity(total_m as usize);
+        let mut vmodal = Vec::with_capacity(total_v as usize);
+        let mut stand = Vec::with_capacity(total_b as usize);
+        let mut hstatic = Vec::with_capacity(n_people as usize * 2);
+        let mut hstate = Vec::with_capacity(n_people as usize * 2);
+        let mut shares = Vec::new();
+
+        for mj in modals {
+            let slack_ctrl = mj.controls.slack.clamp(0.0, 2.0);
+            let firm = mj.controls.firmness.max(0.05);
+            ctrl_stage.push(PersonCtrl {
+                amount: mj.controls.amount,
+                firmness: mj.controls.firmness,
+                air: 0.0,
+                slack_ctrl,
+                even: 1.0 - (-TICK / mj.controls.even.max(1e-6)).exp(),
+                hang_firm: (firm * firm) / (1.0 + 0.5 * SLACK_SOFT * slack_ctrl),
+                left: mj.left,
+                started: u32::from(mj.started),
+                reset_req: 0,
+                _p0: 0,
+                _p1: 0,
+                _p2: 0,
+            });
+            for md in &mj.modes {
+                let ai = md.anchor as usize;
+                let (bs, ws) = mj.rides[ai];
+                let n = mj.normals[ai];
+                mstatic.push(ModeStatic {
+                    anchor: md.anchor,
+                    active: u32::from(md.active),
+                    bones_u8: pack_bones(bs),
+                    _pad: 0,
+                    w01: pack_unorm16x2(ws[0], ws[1]),
+                    w23: pack_unorm16x2(ws[2], ws[3]),
+                    params_p: [pack_f16x2(md.fat, md.muscle), pack_f16x2(md.loose, md.support)],
+                    norm_tense_p: [pack_f16x2(n.x, n.y), pack_f16x2(n.z, 0.0)],
+                    _pad1: [0; 2],
+                });
+                mstate.push(ModeState {
+                    off: [md.off.x, md.off.y, md.off.z, 0.0],
+                    vel: [md.vel.x, md.vel.y, md.vel.z, 0.0],
+                    pace: [md.pace.x, md.pace.y, md.pace.z, 0.0],
+                    creep: [md.creep.x, md.creep.y, md.creep.z, 0.0],
+                    last: [md.last.x, md.last.y, md.last.z, 0.0],
+                    speed: [md.speed.x, md.speed.y, md.speed.z, 0.0],
+                    disp: [0.0; 4],
+                    out_n: [0.0, 1.0, 0.0, 0.0],
+                });
+            }
+            for i in 0..n_verts as usize {
+                let b = mj.binds[i];
+                let w0q = (b.w0.clamp(0.0, 1.0) * 65535.0).round() as u32;
+                vmodal.push(VertModal {
+                    mode_pack: u32::from(b.m0) | (u32::from(b.m1) << 8) | (w0q << 16),
+                    amp_breath: pack_f16x2(b.amp, mj.breath[i]),
+                });
+            }
+            for s in &mj.stand {
+                stand.push([s.x, s.y, s.z, 0.0]);
+            }
+            for (hi, h) in mj.hangs.iter().enumerate() {
+                let share_start = shares.len() as u32;
+                for &(vert, weight) in &h.share {
+                    let vi = vert as usize;
+                    let (bs, ws) = mj.rides[vi];
+                    let n = mj.normals[vi];
+                    shares.push(ShareEntry {
+                        vert,
+                        weight,
+                        bones_u8: pack_bones(bs),
+                        support: mj.support[vi],
+                        w01: pack_unorm16x2(ws[0], ws[1]),
+                        w23: pack_unorm16x2(ws[2], ws[3]),
+                        norm_breath_p: [pack_f16x2(n.x, n.y), pack_f16x2(n.z, mj.breath[vi])],
+                    });
+                }
+                hstatic.push(HangStatic {
+                    share_start,
+                    share_len: h.share.len() as u32,
+                    depth: h.depth,
+                    stiffness: h.stiffness(),
+                });
+                hstate.push(HangState {
+                    off: [h.off.x, h.off.y, h.off.z, 0.0],
+                    vel: [h.vel.x, h.vel.y, h.vel.z, 0.0],
+                    trail: [h.trail.x, h.trail.y, h.trail.z, 0.0],
+                    trail_vel: [h.trail_vel.x, h.trail_vel.y, h.trail_vel.z, 0.0],
+                    pace: [mj.hang_pace[hi].x, mj.hang_pace[hi].y, mj.hang_pace[hi].z, 0.0],
+                    last: [mj.hang_last[hi].x, mj.hang_last[hi].y, mj.hang_last[hi].z, 0.0],
+                    speed: [mj.hang_speed[hi].x, mj.hang_speed[hi].y, mj.hang_speed[hi].z, 0.0],
+                    prev_left: mj.left,
+                    ..HangState::default()
+                });
+            }
+        }
+        if shares.is_empty() {
+            shares.push(ShareEntry::default());
+        }
+
+        let ro = wgpu::BufferUsages::STORAGE;
+        let rw = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
+        let unif = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
+
+        let uniform_buf = make_buf(device, "mj_uniforms", size_of::<ModalUniforms>() as u64, unif);
+        let ctrl_buf = make_buf_init(device, "mj_ctrl", rw, &ctrl_stage);
+        let mats_buf = make_buf(device, "mj_mats", total_b * 48, ro | wgpu::BufferUsages::COPY_DST);
+        let stand_buf = make_buf_init(device, "mj_stand", ro, &stand);
+        let skin_buf = make_buf(device, "mj_skin", total_v * 16, ro | wgpu::BufferUsages::COPY_DST);
+        let mstatic_buf = make_buf_init(device, "mj_mstatic", ro, &mstatic);
+        let mstate_buf = make_buf_init(device, "mj_mstate", rw, &mstate);
+        let vmodal_buf = make_buf_init(device, "mj_vmodal", ro, &vmodal);
+        let hstatic_buf = make_buf_init(device, "mj_hstatic", ro, &hstatic);
+        let hstate_buf = make_buf_init(device, "mj_hstate", rw, &hstate);
+        let share_buf = make_buf_init(device, "mj_share", ro, &shares);
+        let out_buf = make_buf(device, "mj_out", total_v * 16, rw);
+        let readback_buf = make_buf(device, "mj_readback", total_v * 16, wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
+
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("jiggle_modal_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_SRC.into()),
+        });
+
+        let (bgl_s, pipe_solve) = make_pipe(
+            device,
+            &module,
+            "modal_solve",
+            &[ube(0), sbe(1, false), sbe(2, true), sbe(3, true), sbe(4, true), sbe(5, true), sbe(6, false)],
+        );
+        let (bgl_r, pipe_recon) = make_pipe(
+            device,
+            &module,
+            "modal_reconstruct",
+            &[ube(0), sbe(1, true), sbe(2, true), sbe(3, true), sbe(4, true), sbe(5, false)],
+        );
+        let (bgl_h, pipe_hang) = make_pipe(
+            device,
+            &module,
+            "modal_hang",
+            &[ube(0), sbe(1, true), sbe(2, true), sbe(3, true), sbe(4, true), sbe(5, true), sbe(6, false), sbe(7, true), sbe(8, false)],
+        );
+
+        let mk_bg = |label: &str, layout: &wgpu::BindGroupLayout, bufs: &[&wgpu::Buffer]| {
+            let entries: Vec<_> = bufs
+                .iter()
+                .enumerate()
+                .map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() })
+                .collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
+        };
+        let bg_solve = mk_bg("mj_s", &bgl_s, &[&uniform_buf, &ctrl_buf, &mats_buf, &stand_buf, &skin_buf, &mstatic_buf, &mstate_buf]);
+        let bg_recon = mk_bg("mj_r", &bgl_r, &[&uniform_buf, &ctrl_buf, &skin_buf, &vmodal_buf, &mstate_buf, &out_buf]);
+        let bg_hang = mk_bg("mj_h", &bgl_h, &[&uniform_buf, &ctrl_buf, &mats_buf, &stand_buf, &skin_buf, &hstatic_buf, &hstate_buf, &share_buf, &out_buf]);
+
+        let has_ts = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (ts_query_set, ts_resolve_buf, ts_readback_buf) = if has_ts {
+            let qs = device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("mj_ts"), ty: wgpu::QueryType::Timestamp, count: 2 });
+            let res = make_buf(device, "mj_ts_res", 16, wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC);
+            let rb = make_buf(device, "mj_ts_rb", 16, wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
+            (Some(qs), Some(res), Some(rb))
+        } else {
+            (None, None, None)
+        };
+
+        Ok(Self {
+            n_people,
+            n_verts,
+            n_bones,
+            adapter_name: String::new(),
+            uniform_buf,
+            ctrl_buf,
+            mats_buf,
+            skin_buf,
+            out_buf,
+            readback_buf,
+            pending_reset: vec![0; n_people as usize],
+            ts_query_set,
+            ts_resolve_buf,
+            ts_readback_buf,
+            ctrl_stage,
+            mats_stage: vec![[0.0; 4]; total_b as usize * 3],
+            skin_stage: vec![[0.0; 4]; total_v as usize],
+            pipe_solve,
+            pipe_recon,
+            pipe_hang,
+            bg_solve,
+            bg_recon,
+            bg_hang,
+        })
+    }
+
+    #[must_use]
+    pub fn adapter_name(&self) -> &str {
+        &self.adapter_name
+    }
+
+    #[must_use]
+    pub fn output_buffer(&self) -> &wgpu::Buffer {
+        &self.out_buf
+    }
+
+    #[must_use]
+    pub fn skin_buffer(&self) -> &wgpu::Buffer {
+        &self.skin_buf
+    }
+
+    #[must_use]
+    pub fn mats_buffer(&self) -> &wgpu::Buffer {
+        &self.mats_buf
+    }
+
+    pub fn reset_person(&mut self, queue: &wgpu::Queue, person: usize) {
+        assert!(person < self.n_people as usize, "person index out of bounds");
+        self.pending_reset[person] = 1;
+        let v = 1u32;
+        queue.write_buffer(&self.ctrl_buf, (person * size_of::<PersonCtrl>() + 32) as u64, bytemuck::bytes_of(&v));
+    }
+
+    pub fn prepare_uniforms(&self, queue: &wgpu::Queue, dt: f32) {
+        let dt_ok = (1e-6..=0.25).contains(&dt);
+        let u = ModalUniforms {
+            n_people: self.n_people,
+            n_verts: self.n_verts,
+            n_bones: self.n_bones,
+            _pad0: 0,
+            dt,
+            inv_dt: if dt != 0.0 { 1.0 / dt } else { 0.0 },
+            creep_back: if dt_ok { 1.0 - (-dt / CREEP_TIME).exp() } else { 0.0 },
+            _pad1: 0.0,
+        };
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
+    }
+
+    pub fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frames: &[ModalFrame<'_>], dt: f32) {
+        assert_eq!(frames.len(), self.n_people as usize, "frame count mismatch");
+        let nv = self.n_verts as usize;
+        let nb = self.n_bones as usize;
+        for (p, f) in frames.iter().enumerate() {
+            assert_eq!(f.mats.len(), nb);
+            assert_eq!(f.skin.len(), nv);
+            let mb = p * nb * 3;
+            for (bi, m) in f.mats.iter().enumerate() {
+                self.mats_stage[mb + bi * 3] = m[0];
+                self.mats_stage[mb + bi * 3 + 1] = m[1];
+                self.mats_stage[mb + bi * 3 + 2] = m[2];
+            }
+            let vb = p * nv;
+            for (vi, q) in f.skin.iter().enumerate() {
+                self.skin_stage[vb + vi] = [q[0], q[1], q[2], 0.0];
+            }
+            let slack_ctrl = f.controls.slack.clamp(0.0, 2.0);
+            let firm = f.controls.firmness.max(0.05);
+            let reset_req = std::mem::take(&mut self.pending_reset[p]);
+            let base = (p * size_of::<PersonCtrl>()) as u64;
+            let head = [
+                f.controls.amount,
+                f.controls.firmness,
+                f.controls.breath * f.motion.breath,
+                slack_ctrl,
+                1.0 - (-TICK / f.controls.even.max(1e-6)).exp(),
+                (firm * firm) / (1.0 + 0.5 * SLACK_SOFT * slack_ctrl),
+            ];
+            queue.write_buffer(&self.ctrl_buf, base, bytemuck::cast_slice(&head));
+            if reset_req != 0 {
+                queue.write_buffer(&self.ctrl_buf, base + 32, bytemuck::bytes_of(&reset_req));
+            }
+            self.ctrl_stage[p].amount = head[0];
+        }
+        queue.write_buffer(&self.mats_buf, 0, bytemuck::cast_slice(&self.mats_stage));
+        queue.write_buffer(&self.skin_buf, 0, bytemuck::cast_slice(&self.skin_stage));
+        self.prepare_uniforms(queue, dt);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("modal_jiggle_step") });
+        self.encode_step(&mut enc);
+        queue.submit([enc.finish()]);
+    }
+
+    pub fn encode_step(&self, encoder: &mut wgpu::CommandEncoder) {
+        let total_v = self.n_people * self.n_verts;
+        let wg_v = total_v.div_ceil(256);
+        let ts_writes = self.ts_query_set.as_ref().map(|qs| wgpu::ComputePassTimestampWrites {
+            query_set: qs,
+            beginning_of_pass_write_index: Some(0),
+            end_of_pass_write_index: Some(1),
+        });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("modal_jiggle_gpu"),
+            timestamp_writes: ts_writes,
+        });
+        pass.set_pipeline(&self.pipe_solve);
+        pass.set_bind_group(0, &self.bg_solve, &[]);
+        pass.dispatch_workgroups(self.n_people, 1, 1);
+
+        pass.set_pipeline(&self.pipe_recon);
+        pass.set_bind_group(0, &self.bg_recon, &[]);
+        pass.dispatch_workgroups(wg_v, 1, 1);
+
+        pass.set_pipeline(&self.pipe_hang);
+        pass.set_bind_group(0, &self.bg_hang, &[]);
+        pass.dispatch_workgroups(self.n_people * 2, 1, 1);
+        drop(pass);
+        if let (Some(qs), Some(res)) = (&self.ts_query_set, &self.ts_resolve_buf) {
+            encoder.resolve_query_set(qs, 0..2, res, 0);
+        }
+    }
+
+    pub fn read_last_gpu_ms(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Option<f32> {
+        let (res, rb) = (self.ts_resolve_buf.as_ref()?, self.ts_readback_buf.as_ref()?);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("mj_ts_copy") });
+        enc.copy_buffer_to_buffer(res, 0, rb, 0, 16);
+        queue.submit([enc.finish()]);
+        let slice = rb.slice(..16);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().ok()?.ok()?;
+        let data = slice.get_mapped_range().ok()?;
+        let ts: &[u64] = bytemuck::cast_slice(&data);
+        let dt_ticks = ts[1].saturating_sub(ts[0]);
+        drop(data);
+        rb.unmap();
+        Some((dt_ticks as f64 * f64::from(queue.get_timestamp_period()) * 1e-6) as f32)
+    }
+
+    /// Reads back positions (`len == n_people * n_verts`).
+    ///
+    /// # Errors
+    /// Fails if mapping fails.
+    pub fn read_positions(&self, device: &wgpu::Device, queue: &wgpu::Queue, out: &mut [[f32; 3]]) -> Result<(), String> {
+        let total = (self.n_people * self.n_verts) as usize;
+        assert_eq!(out.len(), total);
+        let bytes = (total as u64) * 16;
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("mj_readback") });
+        enc.copy_buffer_to_buffer(&self.out_buf, 0, &self.readback_buf, 0, bytes);
+        queue.submit([enc.finish()]);
+        let slice = self.readback_buf.slice(..bytes);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        let data = slice.get_mapped_range().map_err(|e| e.to_string())?;
+        let vec4s: &[[f32; 4]] = bytemuck::cast_slice(&data);
+        for (dst, src) in out.iter_mut().zip(vec4s) {
+            *dst = [src[0], src[1], src[2]];
+        }
+        drop(data);
+        self.readback_buf.unmap();
+        Ok(())
+    }
+
+    pub fn wait_idle(&self, device: &wgpu::Device) {
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    }
+}

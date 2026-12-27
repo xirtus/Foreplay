@@ -779,7 +779,8 @@ impl MuscleRig {
     #[must_use]
     pub fn bulge(&self, mats: &[Affine], states: &[MuscleState]) -> Bulge {
         let moves = self.rig.moves(mats);
-        let mut b = Bulge::default();
+        let nv = self.skin_columns.len();
+        let mut b = Bulge { offset: Vec::with_capacity(nv), tension: Vec::with_capacity(nv) };
         for ((c, &n), r) in self.skin_columns.iter().zip(&self.skin_normals).zip(&self.rig.skin_rides) {
             let up = rise(c, states);
             b.offset.push(if up == 0.0 { Vec3::ZERO } else { turn(&moves, r, n) * up });

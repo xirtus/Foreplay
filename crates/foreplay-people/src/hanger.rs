@@ -90,13 +90,26 @@ impl Hanger {
             }
             self.on.push((*g, d.clone()));
         }
+        let mut settled: Option<(PoseSpec, Vec<[f32; 3]>)> = None;
         for k in 1..=DOWN + STILL {
-            let s = (k as f32 / DOWN as f32).min(1.0);
-            let p = Dressed::towards(pose, s * s * (3.0 - 2.0 * s));
-            d.step(&person.pose(&p)?, STEP);
             let done = now + (1.0 - now) * k as f32 / (DOWN + STILL) as f32;
-            if !see(Moment { dressed: &d, pose: &p, done }) {
-                return Ok(None);
+            if k <= DOWN {
+                let s = k as f32 / DOWN as f32;
+                let p = Dressed::towards(pose, s * s * (3.0 - 2.0 * s));
+                let b = person.pose(&p)?;
+                d.step(&b, STEP);
+                if !see(Moment { dressed: &d, pose: &p, done }) {
+                    return Ok(None);
+                }
+                if k == DOWN {
+                    settled = Some((p, b));
+                }
+            } else {
+                let (p, b) = settled.as_ref().expect("settled at k == DOWN");
+                d.step(b, STEP);
+                if !see(Moment { dressed: &d, pose: p, done }) {
+                    return Ok(None);
+                }
             }
         }
         Ok(Some(d))

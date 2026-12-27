@@ -74,6 +74,9 @@ pub mod cheeks;
 pub mod jiggle;
 #[cfg(feature = "gpu")]
 pub mod jiggle_gpu;
+pub mod jiggle_modal;
+#[cfg(feature = "gpu")]
+pub mod jiggle_modal_gpu;
 pub mod lands;
 pub mod life;
 mod share;
@@ -120,6 +123,9 @@ pub use cheeks::Cheeks;
 pub use jiggle::{Jiggle, JiggleControls, JiggleDrive, breath_field, breathe, slack_at};
 #[cfg(feature = "gpu")]
 pub use jiggle_gpu::{JiggleBatchGpu, JiggleFrame};
+pub use jiggle_modal::{MODAL_COUNT, ModalJiggle};
+#[cfg(feature = "gpu")]
+pub use jiggle_modal_gpu::{ModalFrame, ModalJiggleBatchGpu};
 pub use life::{Hormones, Life};
 pub use motion::Motion;
 pub use living::{LivingSkin, SkinControls};
