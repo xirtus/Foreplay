@@ -9,6 +9,7 @@ use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_motion::using::{Now, Using};
 use foreplay_motion::breaking::{Breaker, Breaking, Round};
 use foreplay_motion::skeleton::Globals;
+use foreplay_people::lands::Lands;
 use foreplay_people::User;
 use foreplay_showcase::play::people::GamePerson;
 use foreplay_showcase::play::things::{OAK, WALNUT};
@@ -112,6 +113,7 @@ fn main() {
     let sk = user.able.build.sk.clone();
     let using = Using::new(&foreplay_motion::knacks::chat(1.0, true), user.able.clone(), 5);
     let mut now = Now::default();
+    let mut lands = Lands::new(&one.person);
     using.at(0.0, &mut now);
     now.held = [None; 2];
     now.meets = 0.0;
@@ -184,7 +186,8 @@ fn main() {
             let want = if on[2 + k] { 0.05 } else { 0.35 };
             f.curl += (want - f.curl) * 0.2;
         }
-        let spec = user.pose(&now);
+        let on = if f < into { [true, true, false, false, false] } else { on };
+        let spec = lands.pose(&one.person, &mut user, &mut now, on, dt).unwrap();
         clothes.step(&one.person.pose(&spec).unwrap(), dt);
         one.live(&user.face(&now), f as f32 * dt);
         let (skull, turn) = user.skull();

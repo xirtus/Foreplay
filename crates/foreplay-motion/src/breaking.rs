@@ -377,10 +377,9 @@ impl Breaker {
     }
 
     fn takes(&mut self, b: &Breaking, way: Way, g: &mut Globals) {
-        let mut was = std::mem::take(g);
-        if was.pos.is_empty() {
-            self.shows(b, &mut was);
-        }
+        // Where they are now; `g` may hold somebody else.
+        let mut was = Globals::default();
+        self.shows(b, &mut was);
         (self.to, self.turn) = (self.turn * way.to + self.to, (self.turn * way.turn).normalize());
         (self.round, self.at, self.since) = (way.round, way.picture as f32 / FPS, 0.0);
         self.fades = (0.3 + way.off).min(STAYS as f32 / FPS);
