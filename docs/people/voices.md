@@ -41,18 +41,27 @@ voice.say(Utterance { line: line.into(), sound: recording }, When::Now, clock);
 // every tick
 voice.step(clock);
 if let Some((sound, t)) = voice.sound(clock) {
-    mix.set_voice(id, sound, mouth, t);   // IslandSoundscape, foreplay-audio
+    mix.set_voice_with_effort(id, sound, mouth, t, VoiceEffort::Conversational); // IslandSoundscape, foreplay-audio
 }
 // every picture; `lag` is how long sound waits before the device plays it
 let felt = voice.face(clock - lag);       // muscles and turn of the head
+let viseme = voice.viseme(clock - lag);   // (0..=14 phoneme_id, energy) for PersonaSpeechAudioBridge
 ```
+
+`VoiceEffort::{Whisper, Conversational, Shouting, Sung}` sets the near full-gain
+and silent cut-off distances (`[0.5, 8.0]`, `[1.5, 45.0]`, `[3.0, 90.0]`,
+`[2.5, 80.0]` m); `set_voice` defaults to `Conversational`. At most
+`MAX_ACTIVE_VOICES` (`16`) active speakers render simultaneously — when full,
+the farthest active voice fades out only if a closer newcomer arrives.
+`SpokenLine::clip_spans_for_window(start_s, end_s, &mut out)` emits
+boundary-clipped `0..=14` `VisemeSpan` entries without per-chunk allocation
+for streaming speech (`20 ms` chunks).
 
 `When::Next` waits for its turn, `When::IfQuiet` only speaks if they say nothing.
 `NpcVoice` is a Bevy component.
 
 ## Not there yet
 
-- No recordings come with the engine. Ursula sings; it can't talk yet.
-- The townsfolk with quests (`rpg`) wear older models without a face that moves, so
-  only the passers-by talk.
-- How far a voice carries (as recorded up to 1.5 m, gone at 45 m) is a guess.
+- No recordings come with the engine yet (pure-Rust speech synthesis lives on an unmerged Ursula branch awaiting listening review; zero-GPL `vox-eris` `EVXC2` sidecars also work).
+- The townsfolk with quests (`rpg`) wear older models without a face that moves, so only the passers-by talk.
+- `VoiceEffort` distance bounds are calibrated defaults; `NpcVoice::viseme` emits a binary `0.0`/`1.0` energy proxy rather than a live waveform RMS envelope.

@@ -159,12 +159,18 @@ pub(crate) struct Svf {
 }
 
 impl Svf {
-    /// Trapezoidal (zero-delay feedback) state-variable filter: stable at any
-    /// cutoff and Q. Returns (low, band, high).
-    pub(crate) fn run(&mut self, x: f32, hz: f32, q: f32, sr: f32) -> (f32, f32, f32) {
+    /// Trapezoidal (zero-delay feedback) state-variable filter coefficients
+    /// for a block with constant cutoff `hz`, resonance `q`, and sample rate `sr`.
+    pub(crate) fn coeffs(hz: f32, q: f32, sr: f32) -> (f32, f32, f32) {
         let g = (std::f32::consts::PI * (hz / sr).clamp(1e-4, 0.49)).tan();
         let k = 1.0 / q.max(0.3);
         let a1 = 1.0 / (1.0 + g * (g + k));
+        (g, k, a1)
+    }
+
+    /// Run one sample using precomputed [`Self::coeffs`] (no per-sample `tan()`).
+    #[inline]
+    pub(crate) fn run_coeffs(&mut self, x: f32, g: f32, k: f32, a1: f32) -> (f32, f32, f32) {
         let v3 = x - self.lo;
         let v1 = a1 * self.bp + g * a1 * v3;
         let v2 = self.lo + g * v1;
@@ -175,6 +181,13 @@ impl Svf {
             return (0.0, 0.0, 0.0);
         }
         (v2, v1, x - k * v1 - v2)
+    }
+
+    /// Trapezoidal (zero-delay feedback) state-variable filter: stable at any
+    /// cutoff and Q. Returns (low, band, high).
+    pub(crate) fn run(&mut self, x: f32, hz: f32, q: f32, sr: f32) -> (f32, f32, f32) {
+        let (g, k, a1) = Self::coeffs(hz, q, sr);
+        self.run_coeffs(x, g, k, a1)
     }
 }
 
@@ -292,6 +305,39 @@ impl std::fmt::Debug for IslandSoundscape {
 
 const MAX_SHOTS: usize = 48;
 const MAX_ENGINES: usize = 10;
+
+/// Maximum simultaneous active NPC voices rendered by [`IslandSoundscape`].
+///
+/// Bounding active voices guarantees deterministic audio-thread CPU in crowded
+/// towns while culling distant speakers first.
+pub const MAX_ACTIVE_VOICES: usize = 16;
+
+/// Vocal effort setting the near reference distance and maximum audible reach (m).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VoiceEffort {
+    /// Quiet close-range speech (`[0.5 m, 8.0 m]`).
+    Whisper,
+    /// Normal spoken dialogue (`[1.5 m, 45.0 m]`).
+    #[default]
+    Conversational,
+    /// Loud shouting across open ground (`[3.0 m, 90.0 m]`).
+    Shouting,
+    /// Projected singing voice (`[2.5 m, 80.0 m]`).
+    Sung,
+}
+
+impl VoiceEffort {
+    /// `[full_gain_m, silent_m]` attenuation bounds for this vocal effort.
+    #[must_use]
+    pub const fn range_m(self) -> [f32; 2] {
+        match self {
+            Self::Whisper => [0.5, 8.0],
+            Self::Conversational => VOICE,
+            Self::Shouting => [3.0, 90.0],
+            Self::Sung => [2.5, 80.0],
+        }
+    }
+}
 
 impl IslandSoundscape {
     #[must_use]
@@ -411,16 +457,72 @@ impl IslandSoundscape {
     /// every tick with the time that also moves the face; it fades when not told for a while, and
     /// at once when `who` begins another line.
     pub fn set_voice(&mut self, who: u32, line: &Arc<[BandStem]>, mouth: Vec3, t: f32) {
-        if let Some((_, v)) = self.voices.iter_mut().find(|(w, v)| *w == who && v.plays(line)) {
+        self.set_voice_with_effort(who, line, mouth, t, VoiceEffort::Conversational);
+    }
+
+    /// Like [`Self::set_voice`], with explicit [`VoiceEffort`] attenuation bounds.
+    ///
+    /// At most [`MAX_ACTIVE_VOICES`] active voices render simultaneously; when
+    /// full, the farthest active speaker fades out only if the newcomer is closer.
+    pub fn set_voice_with_effort(
+        &mut self,
+        who: u32,
+        line: &Arc<[BandStem]>,
+        mouth: Vec3,
+        t: f32,
+        effort: VoiceEffort,
+    ) {
+        let range = effort.range_m();
+        let dist = mouth.distance(self.listener.position);
+        if let Some((_, v)) = self
+            .voices
+            .iter_mut()
+            .find(|(w, v)| *w == who && v.plays(line) && !v.is_leaving())
+        {
+            if dist >= range[1] {
+                v.leave();
+                return;
+            }
+            v.set_range(range);
             v.tell(line, &[mouth], t);
             return;
         }
-        self.hush(who);
-        if mouth.distance(self.listener.position) < VOICE[1] {
-            let mut v = BandVoice::alone(line, t);
-            v.tell(line, &[mouth], t);
-            self.voices.push((who, v));
+        if dist >= range[1] {
+            self.hush(who);
+            return;
         }
+        let mut active = 0usize;
+        let mut farthest: Option<(usize, f32)> = None;
+        let mut reuse_leaving: Option<usize> = None;
+        for (idx, (w, v)) in self.voices.iter().enumerate() {
+            if v.is_leaving() {
+                if *w == who && v.plays(line) && reuse_leaving.is_none() {
+                    reuse_leaving = Some(idx);
+                }
+                continue;
+            }
+            active += 1;
+            let d = v.pos().distance(self.listener.position);
+            if farthest.is_none_or(|(_, fd)| d > fd) {
+                farthest = Some((idx, d));
+            }
+        }
+        if active >= MAX_ACTIVE_VOICES {
+            match farthest {
+                Some((idx, fd)) if dist < fd => self.voices[idx].1.leave(),
+                _ => return,
+            }
+        }
+        self.hush(who);
+        if let Some(idx) = reuse_leaving {
+            let v = &mut self.voices[idx].1;
+            v.set_range(range);
+            v.tell(line, &[mouth], t);
+            return;
+        }
+        let mut v = BandVoice::alone(line, t).with_range(range);
+        v.tell(line, &[mouth], t);
+        self.voices.push((who, v));
     }
 
     /// `who` stops in the middle of what they say.
@@ -428,10 +530,16 @@ impl IslandSoundscape {
         self.voices.iter_mut().filter(|(w, _)| *w == who).for_each(|(_, v)| v.leave());
     }
 
-    /// How many people are heard talking now.
+    /// How many people are heard talking now (including voices fading out).
     #[must_use]
     pub fn voices(&self) -> usize {
         self.voices.len()
+    }
+
+    /// How many voices are actively speaking (excluding ones fading out).
+    #[cfg(test)]
+    pub(crate) fn active_voices(&self) -> usize {
+        self.voices.iter().filter(|(_, v)| !v.is_leaving()).count()
     }
 
     /// Start a one-shot.

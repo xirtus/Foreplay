@@ -241,7 +241,10 @@ pub use mhr_static::{
     MHR_STATIC_TRIANGLE_COUNT, MHR_STATIC_UV_SPLIT_VERTEX_COUNT, MHR_STATIC_VERTEX_COUNT,
     MhrStaticEvaluation, MhrStaticModel,
 };
-pub use npc_voice::{Delivery, NpcVoice, SpokenLine, Utterance, When};
+pub use npc_voice::{
+    Delivery, NpcVoice, SpokenLine, Utterance, VisemeSpan, VisemeWeights, When,
+    arpabet_to_viseme_id, compute_rms_envelope, parse_sound_csv_visemes, phone_to_viseme_id,
+};
 pub use neptune_cloth_bridge::{
     NeptuneBodyRegion, NeptuneFluidSample, NeptuneWetnessField, PackedClothStrainWetness,
     pack_cloth_strain_wetness_batch,
