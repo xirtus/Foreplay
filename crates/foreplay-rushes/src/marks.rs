@@ -5,6 +5,7 @@
 //! What a person marked in a film: which animal, which pictures, which points.
 
 use crate::film::Square;
+use foreplay_nature::FeedingHeadSpots;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,8 @@ pub enum Kind {
     /// Seen from the side when it beats up and down, from above when it beats
     /// to the sides.
     Swimmer,
+    /// A feeding head pulling food or opening its jaws.
+    Head,
 }
 
 /// A point to mark.
@@ -154,12 +157,53 @@ pub const SWIMMER: [Spot; 10] = [
     ),
 ];
 
+/// The points of a feeding head, reusing [`FeedingHeadSpots::NAMES`].
+pub const HEAD: [Spot; 6] = [
+    spot(
+        FeedingHeadSpots::NAMES[0],
+        "fixed reference on the body, carcass, or ground",
+        None,
+        [200, 200, 200],
+    ),
+    spot(
+        FeedingHeadSpots::NAMES[1],
+        "where the neck meets the shoulders or body",
+        Some(0),
+        [40, 210, 90],
+    ),
+    spot(
+        FeedingHeadSpots::NAMES[2],
+        "middle of the head or the jaw hinge",
+        Some(1),
+        [255, 160, 40],
+    ),
+    spot(
+        FeedingHeadSpots::NAMES[3],
+        "tip of the upper jaw or bill",
+        Some(2),
+        [255, 70, 60],
+    ),
+    spot(
+        FeedingHeadSpots::NAMES[4],
+        "tip of the lower jaw or bill",
+        Some(2),
+        [90, 200, 255],
+    ),
+    spot(
+        FeedingHeadSpots::NAMES[5],
+        "where the mouth or bill grips the food",
+        Some(2),
+        [250, 230, 40],
+    ),
+];
+
 impl Kind {
     #[must_use]
     pub fn spots(self) -> &'static [Spot] {
         match self {
             Self::Bird => &BIRD,
             Self::Swimmer => &SWIMMER,
+            Self::Head => &HEAD,
         }
     }
 }

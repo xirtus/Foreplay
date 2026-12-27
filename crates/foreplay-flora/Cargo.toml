@@ -17,6 +17,7 @@ parry3d = "0.31.1"
 foreplay-matsynth.workspace = true
 foreplay-core = { path = "../foreplay-core" }
 foreplay-ground = { path = "../foreplay-ground" }
+foreplay-nature = { path = "../foreplay-nature" }
 foreplay-quarry = { path = "../foreplay-quarry" }
 foreplay-seaflora = { path = "../foreplay-seaflora" }
 foreplay-tessera-scatter = { path = "../foreplay-tessera-scatter" }

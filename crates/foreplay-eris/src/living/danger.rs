@@ -421,7 +421,7 @@ impl World {
         self.die(game, Some(id), e);
         // It takes what it can carry. The rest is for whoever finds it.
         let takes = (mass * 0.4).min(14.0);
-        if let Some(c) = self.carcasses.last_mut() {
+        if let Some(c) = self.carcasses.last_mut().filter(|c| c.of == game) {
             c.meat = (c.meat - takes).max(0.0);
         }
         self.spill(Spot::At(at), Stuff::Blood, 400.0, e, Some(id));
@@ -431,5 +431,74 @@ impl World {
                 self.frighten(o, at, 0.7);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hunts_here_never_steals_meat_from_unrelated_carcass() {
+        let mut w = World::small(7);
+        let hunter = (0..w.beings.len() as Id)
+            .find(|&id| w.is_person(id) && w.beings[id as usize].alive)
+            .unwrap();
+        let mut deer = (0..w.beings.len() as Id)
+            .filter(|&id| w.beings[id as usize].soul == Soul::Animal(Species::Deer));
+        let other_deer = deer.next().unwrap();
+        let game = deer.next().unwrap();
+        let at = w.land.in_town(0, PlaceKind::Meadow).next().unwrap();
+
+        // Isolate `at` so no stray person or other animal interferes with the shot.
+        for o in w.land.places[at as usize].here.clone() {
+            w.land.places[at as usize].here.retain(|&x| x != o);
+            let fallback = w.land.in_town(0, PlaceKind::Park).next().unwrap();
+            w.beings[o as usize].at = fallback;
+            w.land.places[fallback as usize].here.push(o);
+        }
+        for id in [hunter, other_deer, game] {
+            let old = w.beings[id as usize].at;
+            w.land.places[old as usize].here.retain(|&o| o != id);
+            w.beings[id as usize].at = at;
+            w.beings[id as usize].trip = None;
+            w.land.places[at as usize].here.push(id);
+        }
+        w.who_mut(hunter).drunk = 0.0;
+
+        // Seed an unrelated carcass belonging to `other_deer`.
+        w.die(other_deer, None, 0);
+        assert_eq!(w.carcasses.len(), 1);
+        let other_meat_before = w.carcasses[0].meat;
+
+        // Remove `game` temporarily: hunting with no new carcass must leave `other_deer`'s meat intact.
+        w.land.places[at as usize].here.retain(|&o| o != game);
+        w.hunts_here(hunter, at);
+        assert_eq!(w.carcasses.len(), 1);
+        assert_eq!(w.carcasses[0].of, other_deer);
+        assert_eq!(w.carcasses[0].meat, other_meat_before);
+
+        // Restore alive `game` and hunt until it is shot: meat must be deducted only from `game`'s carcass.
+        w.land.places[at as usize].here.push(game);
+        let game_mass = w.mass(game);
+        let expected_takes = (game_mass * 0.4).min(14.0);
+        let expected_remaining = (Species::Deer.nature().mass * 0.6 - expected_takes).max(0.0);
+        for _ in 0..64 {
+            if !w.beings[game as usize].alive {
+                break;
+            }
+            w.hunts_here(hunter, at);
+        }
+        assert!(!w.beings[game as usize].alive, "hunter should have shot game");
+        assert_eq!(w.carcasses.len(), 2);
+        assert_eq!(w.carcasses[0].of, other_deer);
+        assert_eq!(w.carcasses[0].meat, other_meat_before);
+        assert_eq!(w.carcasses[1].of, game);
+        assert!(
+            (w.carcasses[1].meat - expected_remaining).abs() < 1e-4,
+            "expected {}, got {}",
+            expected_remaining,
+            w.carcasses[1].meat
+        );
     }
 }

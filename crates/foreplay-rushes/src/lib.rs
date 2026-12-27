@@ -8,6 +8,7 @@ pub mod beat;
 pub mod bird;
 pub mod film;
 pub mod fit;
+pub mod head;
 pub mod marks;
 pub mod measure;
 pub mod plane;

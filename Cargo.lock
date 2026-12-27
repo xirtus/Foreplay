@@ -2134,6 +2134,7 @@ dependencies = [
  "bevy_math",
  "foreplay-eyes",
  "foreplay-motion",
+ "foreplay-nature",
  "foreplay-people",
  "foreplay-rive",
  "image",
@@ -2168,6 +2169,7 @@ dependencies = [
  "foreplay-core",
  "foreplay-ground",
  "foreplay-ir",
+ "foreplay-nature",
  "foreplay-quarry",
  "foreplay-seaflora",
  "foreplay-soil",
@@ -2441,6 +2443,14 @@ dependencies = [
  "bevy_math",
  "foreplay-anatomy",
  "foreplay-people",
+]
+
+[[package]]
+name = "foreplay-nature"
+version = "1.1.0"
+dependencies = [
+ "bevy_math",
+ "foreplay-ground",
 ]
 
 [[package]]
@@ -2799,6 +2809,7 @@ name = "foreplay-rushes"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "foreplay-nature",
  "gemm",
  "image",
  "rayon",

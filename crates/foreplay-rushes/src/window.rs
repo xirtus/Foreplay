@@ -425,6 +425,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.radio_value(&mut m.kind, Kind::Bird, "Bird");
                 ui.radio_value(&mut m.kind, Kind::Swimmer, "Swimmer");
+                ui.radio_value(&mut m.kind, Kind::Head, "Feeding head");
             })
         });
         ui.horizontal(|ui| {
@@ -460,6 +461,8 @@ impl App {
         ui.weak(m.kind.spots()[s.spot].hint);
         if m.kind == Kind::Bird {
             ui.weak("Left and right are the bird's own.");
+        } else if m.kind == Kind::Head {
+            ui.weak("Side view: mark jaw tips, head center, neck base, and anchor.");
         }
         ui.weak("Space skips a point that does not show. Backspace takes a mark away.");
         ui.separator();
@@ -511,7 +514,22 @@ impl App {
         if self.stale {
             ui.weak("Marks have changed since; press Follow again.");
         }
-        ui.label(format!("One beat: {:.1} pictures", all.beat));
+        if let Some(h) = &all.head {
+            ui.label(format!(
+                "Max gape: {:.1} px ({:.1}°)",
+                h.max_gape_px, h.max_gape_deg
+            ));
+            ui.label(format!(
+                "Pull speed: peak {:.1}, mean {:.1} px/s",
+                h.max_pull_speed_px_s, h.mean_pull_speed_px_s
+            ));
+            ui.label(format!(
+                "Valid pictures: {} / {}",
+                h.valid_frames, h.total_frames
+            ));
+        } else {
+            ui.label(format!("One beat: {:.1} pictures", all.beat));
+        }
         if let Some(w) = &all.wings {
             ui.label(format!(
                 "{} whole beats, {:.0}% of each goes down",

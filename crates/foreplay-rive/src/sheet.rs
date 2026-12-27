@@ -388,8 +388,36 @@ impl Sheet {
         }
     }
 
+    /// Physical mass in kilograms of a single vertex (excluding simulation [`Self::heft`] scaling).
+    /// Returns `0.0` if `point` is out of bounds.
+    pub fn vertex_mass_kg(&self, point: u32) -> f32 {
+        self.weigh
+            .get(point as usize)
+            .map_or(0.0, |&w| w / self.heft)
+    }
+
+    /// Remaining movable (non-anchored, uneaten) mass in kilograms.
+    ///
+    /// [`Sheet`] tracks both body-anchored rim vertices and eaten vertices with
+    /// `fast[i] == true` (there is no separate `gone` mask), so this sums
+    /// `weigh[i] / heft` over vertices where `!fast[i]`. Anchored rim mass is
+    /// excluded because [`Rive::eat_kg`] never removes it; thus
+    /// `remaining_kg()` before an eat equals `remaining_kg() + eaten_kg` after.
+    pub fn remaining_kg(&self) -> f32 {
+        self.weigh
+            .iter()
+            .zip(&self.fast)
+            .filter(|&(_, &f)| !f)
+            .map(|(&w, _)| w)
+            .sum::<f32>()
+            / self.heft
+    }
+
     /// All that still hangs together with this point.
     pub fn whole(&self, point: u32) -> Vec<bool> {
+        if point as usize >= self.at.len() {
+            return vec![false; self.at.len()];
+        }
         let mut own = vec![false; self.at.len()];
         let round = self.around();
         let mut next = vec![point];
@@ -719,30 +747,52 @@ impl Rive {
         apart
     }
 
-    /// It is eaten: all that hangs together with this point is no longer there. It must have
-    /// come off first; nothing happens to what still belongs to the body.
-    pub fn eat(&mut self, sheet: usize, point: u32) -> bool {
-        let s = &mut self.sheets[sheet];
-        let own = s.whole(point);
-        if own.iter().zip(&s.fast).any(|(o, f)| *o && *f) {
-            return false;
+    /// Eaten mass in kilograms: removes all vertices connected to `point` if the
+    /// component is completely detached (`!fast` on every vertex). Returns `0.0`
+    /// if `sheet` or `point` is out of bounds, already eaten/anchored, or still
+    /// attached to the body.
+    pub fn eat_kg(&mut self, sheet: usize, point: u32) -> f32 {
+        let Some(s) = self.sheets.get_mut(sheet) else {
+            return 0.0;
+        };
+        let p = point as usize;
+        if p >= s.at.len() || s.fast[p] {
+            return 0.0;
         }
-        let at = s.at[point as usize];
+        let own = s.whole(point);
+        if own.iter().zip(&s.fast).any(|(&o, &f)| o && f) {
+            return 0.0;
+        }
+        let at = s.at[p];
+        let mut mass_scaled = 0.0f32;
         for i in (0..own.len()).filter(|&i| own[i]) {
+            if !s.fast[i] {
+                mass_scaled += s.weigh[i];
+            }
             (s.at[i], s.speed[i], s.fast[i], s.tied[i]) = (at, Vec3::ZERO, true, false);
         }
         self.live[sheet] = Live::of(s);
         s.folds();
-        true
+        mass_scaled / s.heft
     }
 
-    /// Takes away shreds of fewer points than this that hang on to nothing.
-    pub fn crumbs(&mut self, least: usize) {
+    /// It is eaten: all that hangs together with this point is no longer there. It must have
+    /// come off first; nothing happens to what still belongs to the body.
+    pub fn eat(&mut self, sheet: usize, point: u32) -> bool {
+        self.eat_kg(sheet, point) > 0.0
+    }
+
+    /// Removes detached shreds with fewer than `least` vertices across all sheets,
+    /// returning `(removed_kg, piece_count)`.
+    pub fn crumbs_kg(&mut self, least: usize) -> (f32, u32) {
+        let mut total_kg = 0.0f32;
+        let mut pieces = 0u32;
         for k in 0..self.sheets.len() {
-            let s = &self.sheets[k];
+            let s = &mut self.sheets[k];
             let mut seen = s.fast.clone();
             let round = s.around();
-            let mut small = Vec::new();
+            let mut mass_scaled = 0.0f32;
+            let mut changed = false;
             for first in 0..s.at.len() as u32 {
                 if std::mem::replace(&mut seen[first as usize], true) {
                     continue;
@@ -761,13 +811,31 @@ impl Rive {
                     done += 1;
                 }
                 if !held && own.len() < least {
-                    small.push(first);
+                    pieces += 1;
+                    changed = true;
+                    let at = s.at[first as usize];
+                    for i in own {
+                        let iu = i as usize;
+                        if !s.fast[iu] {
+                            mass_scaled += s.weigh[iu];
+                        }
+                        (s.at[iu], s.speed[iu], s.fast[iu], s.tied[iu]) =
+                            (at, Vec3::ZERO, true, false);
+                    }
                 }
             }
-            for i in small {
-                self.eat(k, i);
+            if changed {
+                self.live[k] = Live::of(s);
+                s.folds();
+                total_kg += mass_scaled / s.heft;
             }
         }
+        (total_kg, pieces)
+    }
+
+    /// Takes away shreds of fewer points than this that hang on to nothing.
+    pub fn crumbs(&mut self, least: usize) {
+        let _ = self.crumbs_kg(least);
     }
 
     fn cut(

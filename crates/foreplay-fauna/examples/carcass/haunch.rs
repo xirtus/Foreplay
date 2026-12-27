@@ -13,6 +13,8 @@ use crate::{save, smooth};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_fauna::unlace::{Bite, Opening, Place, Under};
 use foreplay_fauna::{Intent, Plan, Pose, Walker, bone};
+use foreplay_nature::bite::FLESH_TEAR_RESISTANCE_SCALE;
+use foreplay_nature::{BiteReceipt, FoodClass, MealLedger, Provenance};
 use foreplay_rive::{Bit, Blood, Grain, Meat, Rive, Sheet, Stuff, Voxels};
 use std::f32::consts::PI;
 
@@ -58,7 +60,11 @@ fn flesh(under: &Under, frame: [Vec3; 3]) -> Meat {
     let on = |p: Vec3| vec3((p - middle).dot(along), (p - middle).dot(up), (p - middle).dot(side));
     let reach = HALF.max_element();
     let cell = std::env::var("CELL").map_or(0.011, |s| s.parse().expect("metres"));
-    Meat::fill(Grain::MUSCLE, (middle - reach, middle + reach), cell, |p| {
+    Meat::fill(
+        Grain::MUSCLE.with_tear_scale(FLESH_TEAR_RESISTANCE_SCALE.value),
+        (middle - reach, middle + reach),
+        cell,
+        |p| {
         let q = on(p);
         let far = (q / HALF).length();
         if far > 1.0 || under.deep(p) < 0.002 {
@@ -181,7 +187,21 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize) {
     println!("asked what lies under it, {:.1} s", t0.elapsed().as_secs_f32());
     let on = |p: Vec3| frame[0] + along * p.x + up * p.y + side * to_back * p.z;
     let mut meat = flesh(&under, [middle, up, along]);
-    println!("{} places of flesh, {:.1} s", meat.at.len(), t0.elapsed().as_secs_f32());
+    let mut ledger = MealLedger::new(0, meat.remaining_kg());
+    let tear_reason = match FLESH_TEAR_RESISTANCE_SCALE.provenance {
+        Provenance::Guess { reason } => reason,
+        Provenance::Measured { note, .. } => note,
+    };
+    println!(
+        "named guess FLESH_TEAR_RESISTANCE_SCALE={:.2} ({tear_reason})",
+        FLESH_TEAR_RESISTANCE_SCALE.value
+    );
+    println!(
+        "{} places of flesh ({:.3} kg), {:.1} s",
+        meat.at.len(),
+        meat.remaining_kg(),
+        t0.elapsed().as_secs_f32()
+    );
     // What was eaten before: a hole with ragged walls, not yet down to the bone.
     let deep = list("DEEP", vec![0.080, 0.060, 0.064]);
     meat.sever(|p| {
@@ -190,8 +210,27 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize) {
         vec2(q.x, q.z).length().powi(4) + q.y.abs().powi(3) < 1.0 + 0.22 * cloud(p * 17.0) + 0.12 * cloud(p * 55.0)
     });
     let first = (0..meat.at.len() as u32).min_by(|&a, &b| meat.at[a as usize].distance(frame[0]).total_cmp(&meat.at[b as usize].distance(frame[0]))).expect("flesh");
-    println!("eaten before: {}", meat.eat(first));
-    meat.crumbs(12, &[]);
+    let pre_eaten_kg = meat.eat_kg(first);
+    let (pre_crumb_kg, pre_crumb_pieces) = meat.crumbs_kg(12, &[]);
+    let pre_receipt = BiteReceipt::conserved(
+        0, // pre-existing cavity before lioness feeds
+        ledger.target_id,
+        FoodClass::Muscle,
+        pre_eaten_kg + pre_crumb_kg,
+        pre_crumb_kg,
+        u32::from(pre_eaten_kg > 0.0) + pre_crumb_pieces,
+        meat.remaining_kg(),
+    );
+    ledger.record(&pre_receipt);
+    println!(
+        "eaten before: {:.0} g (swallowed {:.0} g, crumbs {:.0} g in {} pcs), remaining {:.3} kg, ledger residual {:.2e} kg",
+        pre_receipt.removed_kg * 1e3,
+        pre_receipt.swallowed_kg * 1e3,
+        pre_receipt.dropped_kg * 1e3,
+        pre_crumb_pieces,
+        meat.remaining_kg(),
+        ledger.residual_kg(),
+    );
 
     // The skin over it, with the hole they made.
     let lying = Lying::new(&body, &pose, frame, 0.30);
@@ -213,8 +252,15 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize) {
     });
     let s = &rive.sheets[0];
     let i = (0..s.at.len()).min_by(|&i, &j| s.rest[s.root[i] as usize].2.length().total_cmp(&s.rest[s.root[j] as usize].2.length())).unwrap_or(0);
-    rive.eat(0, i as u32);
-    rive.crumbs((0.004 / (cell() * cell())) as usize);
+    let hide_eaten_kg = rive.eat_kg(0, i as u32);
+    let (hide_crumb_kg, hide_crumb_pieces) = rive.crumbs_kg((0.004 / (cell() * cell())) as usize);
+    println!(
+        "hide opened: removed {:.0} g (hole {:.0} g, crumbs {:.0} g in {} pcs)",
+        (hide_eaten_kg + hide_crumb_kg) * 1e3,
+        hide_eaten_kg * 1e3,
+        hide_crumb_kg * 1e3,
+        hide_crumb_pieces,
+    );
     blood.from(&rive.broke());
     // It has bled for a while.
     for _ in 0..(3.0 * 60.0) as usize {
@@ -310,8 +356,15 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize) {
         }
         let tip = grip.0[0].0;
         let piece = meat.whole(tip);
-        println!("  free by itself {free_at:?}, now {}; a piece of {} places, {:.0} g", meat.loose(tip), piece.iter().filter(|p| **p).count(), piece.iter().filter(|p| **p).count() as f32 * meat.cell.powi(3) * 1060.0e3);
-        meat.crumbs(10, &[tip]);
+        let piece_count = piece.iter().filter(|p| **p).count();
+        let piece_kg = meat.mass_of(&piece);
+        let (crumb_kg, crumb_pieces) = meat.crumbs_kg(10, &[tip]);
+        println!(
+            "  free by itself {free_at:?}, now {}; a piece of {piece_count} places, {:.0} g (pre-chew crumbs {:.0} g in {crumb_pieces} pcs)",
+            meat.loose(tip),
+            piece_kg * 1e3,
+            crumb_kg * 1e3,
+        );
         // Chewed, and swallowed bit by bit.
         let n = steps(1.5);
         let from = teeth;
@@ -329,8 +382,41 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize) {
             }
             tell(&mut a, &mut meat, wet, teeth, b.tips * (1.0 - t), 0.05 + 0.28 * chews, Some(&hangs));
         }
-        println!("  eaten: {}", meat.eat(tip));
+        let eaten_kg = meat.eat_kg(tip);
+        let (chew_crumb_kg, chew_pieces) = meat.crumbs_kg(10, &[]);
+        let dropped_kg = crumb_kg + chew_crumb_kg;
+        let removed_kg = eaten_kg + dropped_kg;
+        let receipt = BiteReceipt::conserved(
+            1,
+            ledger.target_id,
+            FoodClass::Muscle,
+            removed_kg,
+            dropped_kg,
+            u32::from(eaten_kg > 0.0) + crumb_pieces + chew_pieces,
+            meat.remaining_kg(),
+        );
+        ledger.record(&receipt);
+        println!(
+            "  eaten: {:.0} g (swallowed {:.0} g, dropped {:.0} g in {} pcs), remaining {:.3} kg, ledger residual {:.2e} kg",
+            receipt.removed_kg * 1e3,
+            receipt.swallowed_kg * 1e3,
+            receipt.dropped_kg * 1e3,
+            receipt.pieces,
+            meat.remaining_kg(),
+            ledger.residual_kg(),
+        );
     }
+    println!(
+        "ledger total: initial {:.3} kg, removed {:.3} kg (swallowed {:.3} kg, dropped {:.3} kg, {} pcs), meat remaining {:.3} kg, residual {:.2e} kg, drift {:.2e} kg",
+        ledger.initial_kg,
+        ledger.removed_kg,
+        ledger.swallowed_kg,
+        ledger.dropped_kg,
+        ledger.pieces,
+        meat.remaining_kg(),
+        ledger.residual_kg(),
+        meat.remaining_kg() - ledger.remaining_kg(),
+    );
     println!("{} pictures, {:.1} s", shots.len(), t0.elapsed().as_secs_f32());
     if trying {
         for (i, two) in shots.windows(2).enumerate() {

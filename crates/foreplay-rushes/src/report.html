@@ -58,12 +58,20 @@ const at = (line, p) => line.terms.reduce((s, t, i) => s + t * (i == 0 ? 1 : i %
 const places = u => u == "°" ? 1 : 3;
 const say = (v, u) => v.toFixed(places(u)) + (u == "°" ? "°" : "");
 
-$("#title").textContent = `${all.animal[0].toUpperCase()}${all.animal.slice(1)}: ${all.kind == "bird" ? "one wingbeat" : "one tail beat"}, measured`;
+$("#title").textContent = `${all.animal[0].toUpperCase()}${all.animal.slice(1)}: ${all.kind == "bird" ? "one wingbeat" : all.kind == "head" ? "feeding head" : "one tail beat"}, measured`;
 $("#where").textContent = `${all.film}, pictures ${all.from} to ${all.to}, ${all.marked} of them marked by hand.`;
 const fact = (big, small) => { const d = make("div", null, $("#facts")); make("b", big, d); make("span", small, d).className = "soft" };
-fact(all.beat.toFixed(1), "pictures in one beat");
-if (all.a_second) fact(all.a_second.toFixed(2), "beats a second in life");
-const w = all.wings, v = all.wave;
+const w = all.wings, v = all.wave, h = all.head;
+if (all.kind === "head" && h) {
+  fact(`${h.max_gape_px.toFixed(1)} px`, "largest jaw gape");
+  fact(`${h.max_gape_deg.toFixed(1)}°`, "largest jaw opening angle");
+  fact(`${h.max_pull_speed_px_s.toFixed(1)} px/s`, "peak head pull speed");
+  fact(`${h.mean_pull_speed_px_s.toFixed(1)} px/s`, "mean head pull speed");
+  fact(`${h.valid_frames} / ${h.total_frames}`, "pictures with required head landmarks");
+} else if (all.kind !== "head") {
+  fact(all.beat.toFixed(1), "pictures in one beat");
+  if (all.a_second) fact(all.a_second.toFixed(2), "beats a second in life");
+}
 if (w) {
   fact(all.beats.length, "whole beats in the film");
   if (w.vary != null) fact(`±${(100 * w.vary).toFixed(0)}%`, "difference in length from beat to beat");
@@ -153,6 +161,61 @@ if (w) {
       tell: x => `${(100 * x).toFixed(0)}% of the beat: ${at(j.line, x).toFixed(1)}° ± ${j.off.toFixed(1)}°` });
   }
   table(["Point", "Along the body", "Swing", "±", "Ahead of the tail", "±"], v.stations.map(s => [s.name, s.at.toFixed(2), s.swing.toFixed(3), s.swing_off.toFixed(3), s.ahead.toFixed(3), s.late_off.toFixed(3)]));
+} else if (h) {
+  $("#lines h2").textContent = "Jaw gape, head angle, and pull speed";
+  $("#lines p").textContent = "Line and dots: measured per valid picture in the film plane. Missing pictures or speeds are left blank rather than filled in.";
+  const frames = h.frames || [];
+  const start = frames.length ? frames[0].frame : 0;
+  const end = frames.length ? frames[frames.length - 1].frame : 0;
+  const span = Math.max(1, end - start);
+  const seriesChart = (name, unit, raw) => {
+    const pts = raw.filter(p => p[1] != null);
+    if (!pts.length) return;
+    const f = make("figure", null, $("#lines .charts"));
+    const cap = make("figcaption", name + " ", f); make("span", unit, cap);
+    const W = 340, H = 190, L = 44, R = 8, T = 10, B = 24;
+    const s = draw("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${name} across pictures` }, f);
+    const ys = pts.map(p => p[1]);
+    let low = Math.min(...ys), high = Math.max(...ys);
+    const gap = step(high - low || 1); low = Math.floor(low / gap) * gap; high = Math.ceil(high / gap) * gap;
+    const X = n => L + ((n - start) / span) * (W - L - R);
+    const Y = y => H - B - (y - low) / (high - low || 1) * (H - T - B);
+    for (let y = low; y <= high + gap / 2; y += gap) {
+      draw("line", { x1: L, x2: W - R, y1: Y(y), y2: Y(y), stroke: "var(--rule)" }, s);
+      draw("text", { x: L - 6, y: Y(y) + 4, "text-anchor": "end" }, s, +y.toFixed(2));
+    }
+    [[start, `pic ${all.from + start}`], [end, `pic ${all.from + end}`]].filter((t, i) => i === 0 || end !== start).forEach(([n, t]) =>
+      draw("text", { x: X(n), y: H - 6, "text-anchor": n === start ? "start" : "end" }, s, t));
+    const d = pts.map((p, i) => `${i && p[0] === pts[i - 1][0] + 1 ? "L" : "M"}${X(p[0]).toFixed(1)} ${Y(p[1]).toFixed(1)}`).join("");
+    draw("path", { d, fill: "none", stroke: "var(--blue)", "stroke-width": 2 }, s);
+    pts.forEach(p => draw("circle", { cx: X(p[0]), cy: Y(p[1]), r: 2, fill: "var(--blue)" }, s));
+    const cross = draw("line", { y1: T, y2: H - B, stroke: "var(--soft)", visibility: "hidden" }, s);
+    const dot = draw("circle", { r: 4, fill: "var(--blue)", stroke: "var(--surface)", "stroke-width": 2, visibility: "hidden" }, s);
+    const tip = make("div", null, f); tip.className = "tip";
+    s.addEventListener("pointermove", e => {
+      const b = s.getBoundingClientRect(), k = W / b.width, mx = (e.clientX - b.left) * k;
+      let best = pts[0];
+      for (const p of pts) if (Math.abs(X(p[0]) - mx) < Math.abs(X(best[0]) - mx)) best = p;
+      cross.setAttribute("x1", X(best[0])); cross.setAttribute("x2", X(best[0]));
+      dot.setAttribute("cx", X(best[0])); dot.setAttribute("cy", Y(best[1]));
+      cross.setAttribute("visibility", "visible"); dot.setAttribute("visibility", "visible");
+      tip.textContent = `Picture ${all.from + best[0]}: ${best[1].toFixed(1)} ${unit}`; tip.style.display = "block";
+      tip.style.left = Math.min(X(best[0]) / k + 20, f.clientWidth - tip.offsetWidth - 8) + "px"; tip.style.top = "36px";
+    });
+    s.addEventListener("pointerleave", () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden") });
+  };
+  seriesChart("jaw gape", "px", frames.map(f => [f.frame, f.gape_px]));
+  seriesChart("jaw gape", "°", frames.map(f => [f.frame, f.gape_deg]));
+  seriesChart("head angle", "°", frames.map(f => [f.frame, f.head_angle_deg]));
+  seriesChart("pull speed", "px/s", frames.map(f => [f.frame, f.pull_speed_px_s]));
+  if (frames.some(f => f.grip_speed_px_s != null)) {
+    seriesChart("grip speed", "px/s", frames.map(f => [f.frame, f.grip_speed_px_s]));
+  }
+  const num = v => v == null ? "—" : v.toFixed(1);
+  table(
+    ["Picture", "Gape (px)", "Gape (°)", "Head angle (°)", "Pull speed (px/s)", "Grip speed (px/s)"],
+    frames.map(f => [all.from + f.frame, num(f.gape_px), num(f.gape_deg), num(f.head_angle_deg), num(f.pull_speed_px_s), num(f.grip_speed_px_s)])
+  );
 }
 
 if (w) {

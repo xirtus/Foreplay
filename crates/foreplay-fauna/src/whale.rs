@@ -5,9 +5,11 @@
 //! unit is the length from snout to the notch of the flukes.
 
 use crate::coat::smooth;
-use crate::flesh::Body;
+use crate::flesh::{Body, Net, Vertex, field, steepest};
 use crate::garibaldi::{along, noise};
 use crate::lids::Orbit;
+use crate::organs::{Innards, Tissue, smooth_line};
+use crate::plan::Flesh;
 use crate::sight::{CARRIED, Lids};
 use crate::swim::{Stroke, Swimmer, spine_held, water};
 use crate::wing::{Clay, Held, Seam};
@@ -818,6 +820,28 @@ impl Rorqual {
         c.done(&self.bones(calf))
     }
 
+    /// What is inside a cow or her calf, skinned to [`Self::bones`].
+    #[must_use]
+    pub fn innards(&self, calf: bool, cell: f32) -> Innards {
+        let long_mm = self.long[usize::from(calf)];
+        let rig = CetaceanRig {
+            back: self.back,
+            belly: self.belly,
+            wide: self.wide,
+            joints: &JOINTS,
+            long_mm,
+            rest_mm: self.bones(calf),
+            blow_x: 0.178,
+            blow_z: 0.0,
+            brain_x: 0.235,
+            cavity: [0.31, 0.74],
+            calf,
+            seed: 0xB10E_CAFE,
+            hull: |x, a| self.hull(x, a),
+        };
+        cetacean_innards(&rig, cell)
+    }
+
     /// How they go: the tail beats up and down, slowly, and the way between two
     /// beats is long.
     #[must_use]
@@ -832,10 +856,307 @@ impl Rorqual {
     }
 }
 
+/// Shared specification for building cetacean [`Innards`] in plan space
+/// (`x` snout→tail, `y` up, `z` left) and converting to game metres.
+pub(crate) struct CetaceanRig<F> {
+    pub(crate) back: &'static Line,
+    pub(crate) belly: &'static Line,
+    pub(crate) wide: &'static Line,
+    pub(crate) joints: &'static [f32],
+    pub(crate) long_mm: f32,
+    pub(crate) rest_mm: Vec<Vec3>,
+    pub(crate) blow_x: f32,
+    pub(crate) blow_z: f32,
+    pub(crate) brain_x: f32,
+    pub(crate) cavity: [f32; 2],
+    pub(crate) calf: bool,
+    pub(crate) seed: u64,
+    pub(crate) hull: F,
+}
+
+fn hull_half_width(back: &Line, belly: &Line, hull: &dyn Fn(f32, f32) -> Vec3, x: f32, y: f32) -> f32 {
+    let (top, low) = (along(back, x), along(belly, x));
+    let target = y.clamp(low, top);
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..10 {
+        let mid = 0.5 * (lo + hi);
+        if hull(x, mid).y < target {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    hull(x, 0.5 * (lo + hi)).z.max(1e-4)
+}
+
+fn clamp_inside(rig: &CetaceanRig<impl Fn(f32, f32) -> Vec3>, p: Vec3, margin: f32) -> Vec3 {
+    let x = p.x.clamp(0.02, 0.88);
+    let (top, low) = (along(rig.back, x), along(rig.belly, x));
+    let mid = 0.5 * (top + low);
+    let hy = (0.5 * (top - low)).max(1e-4);
+    let y = mid + ((p.y - mid) / hy).clamp(-margin, margin) * hy;
+    let hz = hull_half_width(rig.back, rig.belly, &rig.hull, x, y);
+    let z = p.z.clamp(-hz * margin, hz * margin);
+    vec3(x, y, z)
+}
+
+fn plan_to_game(rig: &CetaceanRig<impl Fn(f32, f32) -> Vec3>, p: Vec3) -> Vec3 {
+    let p = if rig.calf { young(p) } else { p };
+    vec3(p.z, p.y, rig.joints[0] - p.x) * (rig.long_mm * 0.001)
+}
+
+fn dir_to_game(d: Vec3) -> Vec3 {
+    vec3(d.z, d.y, -d.x).normalize_or(Vec3::Y)
+}
+
+fn cetacean_blob(a: Vec3, b: Vec3, ra: f32, rb: f32, wide: f32, soft: f32) -> Flesh {
+    Flesh {
+        bone: 0,
+        a,
+        b,
+        ra,
+        rb,
+        wide,
+        soft,
+        flush: false,
+    }
+}
+
+fn add_cetacean_mass(
+    all: &mut Innards,
+    rig: &CetaceanRig<impl Fn(f32, f32) -> Vec3>,
+    name: &'static str,
+    tissue: Tissue,
+    blobs: &[Flesh],
+    plan_cell: f32,
+    side_lock: Option<f32>,
+) {
+    let min_r = blobs.iter().map(|b| b.ra.min(b.rb)).fold(f32::MAX, f32::min);
+    let step = plan_cell.min(min_r * 0.45).max(0.0020);
+    let (points, indices) = Net::sample(blobs, &[], step).skin();
+    let (from, base) = (all.body.indices.len(), all.body.vertices.len() as u32);
+    let colour = tissue.colour();
+    let margin = 0.68;
+    for mut p in points {
+        let n = steepest(p, |q| field(blobs, q));
+        p -= n * (field(blobs, p) / n.length_squared().max(0.25));
+        let mut q = clamp_inside(rig, p, margin);
+        if let Some(sign) = side_lock {
+            let hz = hull_half_width(rig.back, rig.belly, &rig.hull, q.x, q.y);
+            let gap = 0.03 * hz;
+            q.z = if sign > 0.0 { q.z.max(gap) } else { q.z.min(-gap) };
+        }
+        let (bones, weights) = spine_held(rig.joints, q.x);
+        let mottle = crate::coat::noise(q * 32.0, rig.seed);
+        all.body.vertices.push(Vertex {
+            pos: plan_to_game(rig, q),
+            normal: dir_to_game(n),
+            colour: colour * (1.0 + 0.14 * mottle),
+            rough: 0.34,
+            hair: 0.0,
+            grain: Vec3::NEG_Z,
+            loose: 0.0,
+            bones,
+            weights,
+        });
+    }
+    all.body.indices.extend(indices.iter().map(|i| i + base));
+    all.close(name, tissue, from);
+}
+
+fn add_cetacean_tube(
+    all: &mut Innards,
+    rig: &CetaceanRig<impl Fn(f32, f32) -> Vec3>,
+    name: &'static str,
+    tissue: Tissue,
+    waypoints: &[Vec3],
+    radius: f32,
+    sides_n: usize,
+    steps: usize,
+) {
+    let raw = smooth_line(waypoints, steps);
+    let margin = 0.66;
+    let path: Vec<Vec3> = raw.into_iter().map(|p| clamp_inside(rig, p, margin)).collect();
+    let last = path.len() - 1;
+    let way = |i: usize| (path[(i + 1).min(last)] - path[i.saturating_sub(1)]).normalize_or(Vec3::X);
+    let mut frames = vec![way(0).any_orthonormal_vector()];
+    for i in 1..=last {
+        let t = way(i);
+        let prev = frames[i - 1];
+        frames.push((prev - t * prev.dot(t)).normalize_or(t.any_orthonormal_vector()));
+    }
+    let from = all.body.indices.len();
+    let base = all.body.vertices.len() as u32;
+    let colour = tissue.colour();
+    for (i, &c) in path.iter().enumerate() {
+        let t = way(i);
+        let u = frames[i];
+        let v = t.cross(u);
+        let end = if i == 0 || i == last { 0.15 } else { 1.0 };
+        let (bones, weights) = spine_held(rig.joints, c.x);
+        let shade = 0.92 + 0.16 * crate::plan::dice(rig.seed, i as u64);
+        for j in 0..=sides_n {
+            let (s, co) = (j as f32 / sides_n as f32 * TAU).sin_cos();
+            let n = (u * co + v * s).normalize_or(Vec3::Y);
+            let p = clamp_inside(rig, c + n * (radius * end), margin + 0.02);
+            all.body.vertices.push(Vertex {
+                pos: plan_to_game(rig, p),
+                normal: dir_to_game(n),
+                colour: colour * shade,
+                rough: 0.32,
+                hair: 0.0,
+                grain: dir_to_game(t),
+                loose: 0.0,
+                bones,
+                weights,
+            });
+        }
+    }
+    let stride = (sides_n + 1) as u32;
+    for i in 0..last as u32 {
+        for j in 0..sides_n as u32 {
+            let a = base + i * stride + j;
+            let b = a + 1;
+            let c = a + stride;
+            let d = c + 1;
+            all.body.indices.extend([a, c, b, b, c, d]);
+        }
+    }
+    all.close(name, tissue, from);
+}
+
+/// Build the full cetacean organ set strictly inside the hull, skinned via
+/// `spine_held(rig.joints, x)` in metres.
+pub(crate) fn cetacean_innards(
+    rig: &CetaceanRig<impl Fn(f32, f32) -> Vec3>,
+    cell: f32,
+) -> Innards {
+    let long_m = rig.long_mm * 0.001;
+    let plan_cell = (cell / long_m).clamp(0.005, 0.020);
+    let [c0, c1] = rig.cavity;
+    let span = c1 - c0;
+    let cx = |u: f32| c0 + span * u;
+    let at = |x: f32, ry: f32, rz: f32| {
+        let (top, low) = (along(rig.back, x), along(rig.belly, x));
+        let mid = 0.5 * (top + low);
+        let hy = 0.5 * (top - low);
+        let y = mid + ry * hy;
+        let hz = hull_half_width(rig.back, rig.belly, &rig.hull, x, y);
+        vec3(x, y, rz * hz)
+    };
+    let cp = |u: f32, ry: f32, rz: f32| at(cx(u), ry, rz);
+    let r_scale = (along(rig.wide, cx(0.32))).max(0.03);
+
+    let mut all = Innards::default();
+    all.body.rest = rig.rest_mm.iter().map(|&p| p * 0.001).collect();
+
+    // Heart (ventral thorax, tilted slightly left).
+    let heart = [
+        cetacean_blob(cp(0.14, -0.10, 0.02), cp(0.24, -0.34, 0.08), 0.28 * r_scale, 0.20 * r_scale, 0.92, 0.08 * r_scale),
+        cetacean_blob(cp(0.12, 0.02, -0.06), cp(0.16, -0.04, 0.10), 0.16 * r_scale, 0.16 * r_scale, 0.95, 0.08 * r_scale),
+    ];
+    add_cetacean_mass(&mut all, rig, "heart", Tissue::Heart, &heart, plan_cell, None);
+
+    // Lungs (left and right, dorsal thorax, never crossing midline).
+    for (name, side) in [("left lung", 1.0f32), ("right lung", -1.0f32)] {
+        let lungs = [
+            cetacean_blob(cp(0.08, 0.14, 0.26 * side), cp(0.24, 0.20, 0.34 * side), 0.20 * r_scale, 0.26 * r_scale, 0.72, 0.09 * r_scale),
+            cetacean_blob(cp(0.24, 0.20, 0.34 * side), cp(0.42, 0.26, 0.28 * side), 0.26 * r_scale, 0.16 * r_scale, 0.72, 0.09 * r_scale),
+        ];
+        add_cetacean_mass(&mut all, rig, name, Tissue::Lung, &lungs, plan_cell, Some(side));
+    }
+
+    // Liver (broad bilobed organ behind diaphragm/lungs).
+    let liver = [
+        cetacean_blob(cp(0.35, -0.18, 0.04), cp(0.36, -0.18, -0.08), 0.28 * r_scale, 0.28 * r_scale, 0.92, 0.10 * r_scale),
+        cetacean_blob(cp(0.37, -0.22, 0.24), cp(0.46, -0.24, 0.30), 0.22 * r_scale, 0.15 * r_scale, 0.80, 0.09 * r_scale),
+        cetacean_blob(cp(0.37, -0.16, -0.26), cp(0.49, -0.18, -0.32), 0.24 * r_scale, 0.16 * r_scale, 0.80, 0.09 * r_scale),
+    ];
+    add_cetacean_mass(&mut all, rig, "liver", Tissue::Liver, &liver, plan_cell, None);
+
+    // Three-chambered cetacean stomach: forestomach, main stomach, pyloric stomach.
+    let forestomach = [
+        cetacean_blob(cp(0.44, 0.12, 0.20), cp(0.55, 0.06, 0.22), 0.20 * r_scale, 0.18 * r_scale, 0.86, 0.07 * r_scale),
+    ];
+    add_cetacean_mass(&mut all, rig, "forestomach", Tissue::Stomach, &forestomach, plan_cell, None);
+
+    let main_stomach = [
+        cetacean_blob(cp(0.49, -0.08, 0.08), cp(0.59, -0.16, 0.02), 0.19 * r_scale, 0.16 * r_scale, 0.88, 0.07 * r_scale),
+    ];
+    add_cetacean_mass(&mut all, rig, "main stomach", Tissue::Stomach, &main_stomach, plan_cell, None);
+
+    let pyloric = [
+        cetacean_blob(cp(0.56, -0.16, -0.08), cp(0.64, -0.18, -0.20), 0.13 * r_scale, 0.10 * r_scale, 0.85, 0.05 * r_scale),
+    ];
+    add_cetacean_mass(&mut all, rig, "pyloric stomach", Tissue::Stomach, &pyloric, plan_cell, None);
+
+    // Spleen (small organ on left flank next to forestomach).
+    let spleen = [
+        cetacean_blob(cp(0.54, 0.14, 0.36), cp(0.59, 0.08, 0.40), 0.09 * r_scale, 0.08 * r_scale, 0.65, 0.03 * r_scale),
+    ];
+    add_cetacean_mass(&mut all, rig, "spleen", Tissue::Spleen, &spleen, plan_cell, Some(1.0));
+
+    // Kidneys (elongated retroperitoneal organs along dorsal wall).
+    for (name, side, u0, u1) in [
+        ("left kidney", 1.0f32, 0.63f32, 0.86f32),
+        ("right kidney", -1.0f32, 0.60f32, 0.83f32),
+    ] {
+        let k_blobs = [
+            cetacean_blob(cp(u0, 0.34, 0.24 * side), cp(u1, 0.34, 0.22 * side), 0.14 * r_scale, 0.12 * r_scale, 0.78, 0.05 * r_scale),
+        ];
+        add_cetacean_mass(&mut all, rig, name, Tissue::Kidney, &k_blobs, plan_cell, Some(side));
+    }
+
+    // Brain (inside neurocranium behind the eyes/blowhole).
+    let br = (along(rig.wide, rig.brain_x) * 0.34).max(0.010);
+    let brain = [
+        cetacean_blob(at(rig.brain_x - 0.008, 0.16, 0.18), at(rig.brain_x + 0.012, 0.16, 0.14), br * 0.56, br * 0.48, 0.86, br * 0.16),
+        cetacean_blob(at(rig.brain_x - 0.008, 0.16, -0.18), at(rig.brain_x + 0.012, 0.16, -0.14), br * 0.56, br * 0.48, 0.86, br * 0.16),
+        cetacean_blob(at(rig.brain_x + 0.016, 0.06, 0.0), at(rig.brain_x + 0.022, 0.06, 0.0), br * 0.38, br * 0.34, 0.90, br * 0.14),
+    ];
+    add_cetacean_mass(&mut all, rig, "brain", Tissue::Brain, &brain, plan_cell, None);
+
+    // Gut (coiled winding intestine running from pyloric stomach to vent/anus).
+    let mut gut_way = vec![cp(0.64, -0.18, -0.20)];
+    let loops = 10usize;
+    for i in 0..loops {
+        let f = i as f32 / (loops - 1) as f32;
+        let u = 0.65 + 0.30 * f;
+        let side = if i % 2 == 0 { 0.34 } else { -0.34 };
+        let ry = -0.36 + 0.18 * ((i % 3) as f32 * 0.8);
+        gut_way.push(cp(u, ry, side * (1.0 - 0.35 * f)));
+    }
+    gut_way.push(cp(0.98, -0.18, 0.0));
+    add_cetacean_tube(&mut all, rig, "gut", Tissue::Gut, &gut_way, 0.10 * r_scale, 10, 64);
+
+    // Airway (from blowhole down nasal passage and trachea to lung hilum).
+    let blow_pt = {
+        let p = at(rig.blow_x, 0.46, 0.0);
+        clamp_inside(rig, vec3(p.x, p.y, rig.blow_z), 0.64)
+    };
+    let airway_way = [
+        blow_pt,
+        at(rig.blow_x + 0.25 * (rig.brain_x - rig.blow_x), 0.22, rig.blow_z * 0.5),
+        at(rig.brain_x + 0.01, -0.04, 0.0),
+        cp(0.02, 0.06, 0.0),
+        cp(0.14, 0.14, 0.0),
+        cp(0.22, 0.18, 0.0),
+    ];
+    add_cetacean_tube(&mut all, rig, "airway", Tissue::Airway, &airway_way, 0.095 * r_scale, 10, 36);
+
+    all
+}
+
 /// The body of a blue whale or her calf for a game, in metres.
 #[must_use]
 pub fn grow(calf: bool) -> Body {
     BLUE.grow(calf)
+}
+
+/// What is inside a blue whale or her calf, in metres.
+#[must_use]
+pub fn innards(calf: bool, cell: f32) -> Innards {
+    BLUE.innards(calf, cell)
 }
 
 /// How they go: the tail beats up and down, slowly, and the way between two

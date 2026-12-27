@@ -1,0 +1,14 @@
+[package]
+name = "foreplay-nature"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MPL-2.0"
+description = "Shared contracts for the real-nature wave: provenance-tagged bites and intake, per-patch plant water over GroundMap, multi-chamber guts and dung return, and Rushes feeding-head scene gates"
+
+[dependencies]
+bevy_math = { workspace = true }
+foreplay-ground = { path = "../foreplay-ground" }
+
+[lints]
+workspace = true

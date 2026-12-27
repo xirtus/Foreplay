@@ -8,6 +8,7 @@
 use crate::beat::{self, Line};
 use crate::bird::{self, Flight, Known, Pose};
 use crate::film::Film;
+use crate::head::{self, HeadMotion};
 use crate::marks::{Kind, Marks};
 use crate::swimmer::{self, Wave};
 use crate::track::Tracks;
@@ -65,6 +66,7 @@ pub struct Measured {
     pub a_second: Option<f64>,
     pub wings: Option<Beating>,
     pub wave: Option<Wave>,
+    pub head: Option<HeadMotion>,
     /// What was held to be so without being measured.
     pub held: Vec<String>,
     /// What this film does not say.
@@ -80,7 +82,6 @@ pub struct Measured {
 /// Works everything out. Fast, so it can be run after every new mark.
 pub fn measure(film: &Film, marks: &Marks, tracks: Tracks) -> Result<Measured, String> {
     let spots = marks.kind.spots();
-    let rough = rough(marks.kind, &tracks).ok_or("nothing in it repeats, so there is no beat to measure; mark a longer stretch or more pictures")?;
     let mut all = Measured {
         animal: marks.animal.clone(),
         film: marks
@@ -94,17 +95,50 @@ pub fn measure(film: &Film, marks: &Marks, tracks: Tracks) -> Result<Measured, S
         rate: film.rate,
         slower: marks.slower,
         marked: marks.marks.len(),
-        beat: rough,
+        beat: 0.0,
         beats: Vec::new(),
         a_second: None,
         wings: None,
         wave: None,
+        head: None,
         held: Vec::new(),
         unknown: Vec::new(),
         next: Vec::new(),
         flight: None,
         tracks: Vec::new(),
     };
+    if marks.kind == Kind::Head {
+        let motion = head::solve(&tracks, film.rate)?;
+        all.held = vec![
+            "The camera is still and roughly side-on to the feeding head.".into(),
+            "Jaw gape and pull speed are measured in pixels of the film.".into(),
+        ];
+        all.unknown = vec![
+            "Out-of-plane head turn or roll: measured in the picture plane only.".into(),
+            "Real-world distance (metres/second): pixels are not calibrated to a known length."
+                .into(),
+            "Beats a second: feeding pulls may be aperiodic, so no periodic beat rate is reported."
+                .into(),
+        ];
+        if motion.valid_frames < motion.total_frames {
+            all.unknown.push(format!(
+                "{} of {} pictures are missing a required head landmark.",
+                motion.total_frames - motion.valid_frames,
+                motion.total_frames
+            ));
+        }
+        if marks.slower.is_none() {
+            all.unknown.push(
+                "Real-time speed in life: the film does not say whether it was slowed down.".into(),
+            );
+        }
+        all.head = Some(motion);
+        all.next = next(marks, &tracks);
+        all.tracks = tracks;
+        return Ok(all);
+    }
+    let rough = rough(marks.kind, &tracks).ok_or("nothing in it repeats, so there is no beat to measure; mark a longer stretch or more pictures")?;
+    all.beat = rough;
     match marks.kind {
         Kind::Bird => {
             let flight = bird::solve(&tracks, rough as f32)?;
@@ -130,6 +164,7 @@ pub fn measure(film: &Film, marks: &Marks, tracks: Tracks) -> Result<Measured, S
             }
             all.wave = Some(wave);
         }
+        Kind::Head => unreachable!("handled above"),
     }
     match marks.slower {
         Some(s) => all.a_second = Some(film.rate * f64::from(s) / all.beat),
@@ -145,26 +180,34 @@ pub fn measure(film: &Film, marks: &Marks, tracks: Tracks) -> Result<Measured, S
 
 /// About how many pictures a beat takes, from the flat pictures alone.
 fn rough(kind: Kind, tracks: &Tracks) -> Option<f64> {
-    let n = tracks[0].len();
-    let at = |s: usize, t: usize| Some(tracks[s][t]?.at.map(f64::from));
-    if kind == Kind::Swimmer {
-        // How far the rear is turned against the front: this does not grow when
-        // the animal comes closer.
-        let turned = |&[a, b, c]: &[usize; 3]| -> Vec<Option<f64>> {
-            (0..n)
-                .map(|t| {
-                    let (a, b, c) = (at(a, t)?, at(b, t)?, at(c, t)?);
-                    let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
-                    Some((u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1]))
-                })
-                .collect()
-        };
-        return beat::length(&[[0, 3, 5], [2, 3, 4], [0, 2, 5]].map(|w| turned(&w)));
+    if tracks.is_empty() || tracks[0].is_empty() {
+        return None;
     }
-    let apart = |&(a, b): &(usize, usize)| -> Vec<Option<f64>> {
-        (0..n).map(|t| Some(at(a, t)?[1] - at(b, t)?[1])).collect()
-    };
-    beat::length(&[(4, 2), (7, 5)].map(|p| apart(&p)))
+    let n = tracks[0].len();
+    let at = |s: usize, t: usize| Some(tracks.get(s)?.get(t)?.as_ref()?.at.map(f64::from));
+    match kind {
+        Kind::Swimmer => {
+            // How far the rear is turned against the front: this does not grow when
+            // the animal comes closer.
+            let turned = |&[a, b, c]: &[usize; 3]| -> Vec<Option<f64>> {
+                (0..n)
+                    .map(|t| {
+                        let (a, b, c) = (at(a, t)?, at(b, t)?, at(c, t)?);
+                        let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
+                        Some((u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1]))
+                    })
+                    .collect()
+            };
+            beat::length(&[[0, 3, 5], [2, 3, 4], [0, 2, 5]].map(|w| turned(&w)))
+        }
+        Kind::Bird => {
+            let apart = |&(a, b): &(usize, usize)| -> Vec<Option<f64>> {
+                (0..n).map(|t| Some(at(a, t)?[1] - at(b, t)?[1])).collect()
+            };
+            beat::length(&[(4, 2), (7, 5)].map(|p| apart(&p)))
+        }
+        Kind::Head => None,
+    }
 }
 
 /// A joint's name, its unit, and its value in a picture.

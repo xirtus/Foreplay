@@ -145,7 +145,7 @@ pub struct GrassTouch {
     pub age_s: f32,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct GrassPose {
     /// World-space position of the tuft on the ground.
     pub origin_m: Vec3,
@@ -154,6 +154,27 @@ pub struct GrassPose {
     pub touch: Option<GrassTouch>,
     /// The dry fraction, from live green at 0 to standing straw at 1.
     pub senescence: f32,
+    /// Cut or grazed blade height fraction in [0, 1] relative to natural blade length.
+    pub height_scale: f32,
+    /// Turgor-loss droop bend weight in [0, 1].
+    pub droop: f32,
+    /// Freshly bitten or torn blade tip weight in [0, 1].
+    pub torn_tip: f32,
+}
+
+impl Default for GrassPose {
+    fn default() -> Self {
+        Self {
+            origin_m: Vec3::ZERO,
+            time_s: 0.0,
+            wind_mps: Vec3::ZERO,
+            touch: None,
+            senescence: 0.0,
+            height_scale: 1.0,
+            droop: 0.0,
+            torn_tip: 0.0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -405,7 +426,9 @@ fn emit_blade(
     let mut tangent = loads.tangent(blade, 0.0);
     let mut width_axis = blade.direction.cross(Vec3::Y);
     let mut center = root;
-    let ds = blade.length_m / ARC_STEPS as f32;
+    let ds = (blade.length_m * pose.height_scale.max(0.02)) / ARC_STEPS as f32;
+    let cut_t = pose.height_scale.max(0.02);
+    let cut_tint = Vec3::new(0.42, 0.46, 0.24);
     let dry = (pose.senescence * 1.33 + blade.variation * 0.24 - 0.18).clamp(0.0, 1.0);
     let green = profile.green * (0.80 + blade.variation * 0.37);
     let straw = Vec3::new(0.38, 0.253, 0.086) * (0.78 + blade.variation * 0.35);
@@ -427,9 +450,11 @@ fn emit_blade(
         let normal = side.cross(tangent);
         let chlorophyll = (t * 6.0).clamp(0.0, 1.0);
         let sheath = Vec3::new(0.136, 0.104, 0.045).lerp(base_color * 0.60, 0.58);
+        let tear = pose.torn_tip * ((t - 0.65) / 0.35).clamp(0.0, 1.0);
         let color = sheath
             .lerp(base_color, chlorophyll)
-            .lerp(straw, dry * t * 0.23);
+            .lerp(straw, dry * t * 0.23)
+            .lerp(cut_tint, tear * 0.65);
         let translucency = (0.34 + 0.42 * t) * (1.0 - 0.47 * dry);
         if step == ARC_STEPS {
             let tip = mesh.vertices.len() as u32;
@@ -448,7 +473,14 @@ fn emit_blade(
             continue;
         }
 
-        let half_width = blade.width_m * 0.5 * width_at(t);
+        let intact_width = width_at(t);
+        let width_scale = if pose.torn_tip > 0.0 {
+            let blunt = width_at((t * cut_t).min(0.95)).max(0.35);
+            intact_width + (blunt - intact_width) * pose.torn_tip
+        } else {
+            intact_width
+        };
+        let half_width = blade.width_m * 0.5 * width_scale;
         let fold = blade.fold * (0.40 + 0.60 * t) * (0.83 + 0.17 * t.cos());
         for &across in cross_section {
             // A smooth central rib feeds into a curved blade margin; no hard edge at the crease.
@@ -481,6 +513,15 @@ fn emit_blade(
 }
 
 impl GrassPose {
+    #[must_use]
+    pub fn with_sward(mut self, sample: foreplay_nature::SwardSample) -> Self {
+        self.height_scale = sample.height_scale;
+        self.droop = sample.droop;
+        self.senescence = sample.senescence;
+        self.torn_tip = sample.torn_tip;
+        self
+    }
+
     fn sanitized(self) -> Self {
         Self {
             origin_m: if self.origin_m.is_finite() {
@@ -500,6 +541,21 @@ impl GrassPose {
             },
             senescence: if self.senescence.is_finite() {
                 self.senescence.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            height_scale: if self.height_scale.is_finite() {
+                self.height_scale.clamp(0.0, 1.0)
+            } else {
+                1.0
+            },
+            droop: if self.droop.is_finite() {
+                self.droop.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            torn_tip: if self.torn_tip.is_finite() {
+                self.torn_tip.clamp(0.0, 1.0)
             } else {
                 0.0
             },
@@ -545,8 +601,9 @@ impl BladeLoads {
                     * touch.strength.clamp(0.0, 1.0)
                     * 2.9
             });
+        let droop_bend = blade.direction * (pose.droop * 0.9) - Vec3::Y * (pose.droop * 0.8);
         Self {
-            bend: wind_bend + contact,
+            bend: wind_bend + contact + droop_bend,
             flutter: blade.direction.cross(Vec3::Y) * pressure * 0.13 * profile.compliance,
             phase: blade.phase + time * 11.7 - travel,
         }
@@ -695,5 +752,196 @@ mod tests {
         let recovered = patch.mesh(GrassLod::Near, pose);
         let recovered_tip = Vec3::from(recovered.vertices.iter().find(center).unwrap().position);
         assert!(recovered_tip.distance(rest_tip) < 0.00001);
+    }
+
+    #[test]
+    fn mouth_bite_cuts_height_and_marks_torn_tip() {
+        use bevy_math::Vec2;
+        use foreplay_ground::GroundMap;
+        use foreplay_nature::{MouthKernel, PatchField};
+
+        let natural_h = 0.24;
+        let mut ground = GroundMap::new([32, 32], 0.1, [0.0, 0.0]);
+        let mut patches = PatchField::matching(&ground, natural_h);
+        let bite_center = Vec2::new(1.65, 1.65);
+        let kernel = MouthKernel::cow(bite_center, natural_h);
+        let receipt = patches.apply_mouth_bite(1, 7, &kernel, 2.5, &mut ground);
+        assert!(receipt.removed_kg > 0.0);
+        assert!(receipt.residual_kg().abs() < 1e-6);
+        assert!(receipt.torn_tip_fraction > 0.0);
+
+        let bitten_sample = patches.cell(16, 16).flora_sample();
+        let unbitten_sample = patches.cell(0, 0).flora_sample();
+        assert!(bitten_sample.height_scale < unbitten_sample.height_scale);
+        assert!(bitten_sample.torn_tip > 0.5);
+        assert_eq!(unbitten_sample.torn_tip, 0.0);
+
+        let patch = GrassPatch::grow(GrassSpecies::RedFescue, 19);
+        let bitten_pose = GrassPose::default().with_sward(bitten_sample);
+        let unbitten_pose = GrassPose::default().with_sward(unbitten_sample);
+        let clean_short_pose = GrassPose {
+            torn_tip: 0.0,
+            ..bitten_pose
+        };
+
+        let bitten = patch.mesh(GrassLod::Near, bitten_pose);
+        let unbitten = patch.mesh(GrassLod::Near, unbitten_pose);
+        let clean_short = patch.mesh(GrassLod::Near, clean_short_pose);
+
+        let tip_of = |mesh: &GrassMesh| {
+            *mesh
+                .vertices
+                .iter()
+                .find(|v| v.uv == [0.5, 1.0])
+                .unwrap()
+        };
+        let bitten_tip = tip_of(&bitten);
+        let unbitten_tip = tip_of(&unbitten);
+        let clean_short_tip = tip_of(&clean_short);
+        assert!(bitten_tip.position[1] < unbitten_tip.position[1]);
+
+        for (a, b) in bitten
+            .vertices
+            .iter()
+            .zip(&unbitten.vertices)
+            .filter(|(a, _)| a.uv[1] == 0.0)
+        {
+            assert_eq!(a.position, b.position);
+        }
+
+        // Torn tip shifts tip albedo toward pale/bruised cut tint.
+        assert!(
+            Vec3::from(bitten_tip.color).distance(Vec3::from(clean_short_tip.color)) > 0.05
+        );
+
+        // Torn tip keeps a blunter width on the final ring before the tip vertex.
+        let ring_width = |mesh: &GrassMesh| {
+            let last_t = (ARC_STEPS - GrassLod::Near.stride()) as f32 / ARC_STEPS as f32;
+            let mut positions = mesh
+                .vertices
+                .iter()
+                .filter(|v| v.blade_id == 0 && (v.uv[1] - last_t).abs() < 1e-5)
+                .map(|v| Vec3::from(v.position));
+            let first = positions.next().unwrap();
+            let last = positions.next_back().unwrap();
+            first.distance(last)
+        };
+        assert!(ring_width(&bitten) > ring_width(&clean_short));
+
+        // Nested LOD sharing remains exact under a bitten sward pose.
+        let middle = patch.mesh(GrassLod::Middle, bitten_pose);
+        let far = patch.mesh(GrassLod::Far, bitten_pose);
+        for vertex in &middle.vertices {
+            assert!(bitten.vertices.iter().any(|other| other == vertex));
+        }
+        for vertex in &far.vertices {
+            assert!(middle.vertices.iter().any(|other| other == vertex));
+        }
+
+        // Extreme grazed stubble (height_scale -> 0.02) stays finite and properly wound.
+        let stubble = patch.mesh(
+            GrassLod::Near,
+            GrassPose {
+                height_scale: 0.0,
+                torn_tip: 1.0,
+                ..GrassPose::default()
+            },
+        );
+        for triangle in stubble.indices.chunks_exact(3) {
+            let a = stubble.vertices[triangle[0] as usize];
+            let b = stubble.vertices[triangle[1] as usize];
+            let c = stubble.vertices[triangle[2] as usize];
+            let face = (Vec3::from(b.position) - Vec3::from(a.position))
+                .cross(Vec3::from(c.position) - Vec3::from(a.position));
+            let normal = Vec3::from(a.normal) + Vec3::from(b.normal) + Vec3::from(c.normal);
+            assert!(face.is_finite() && face.length_squared() > 0.0);
+            assert!(face.dot(normal) > 0.0);
+        }
+    }
+
+    #[test]
+    fn ryegrass_drought_droops_recovers_and_dies() {
+        use foreplay_ground::GroundMap;
+        use foreplay_nature::{PatchEnv, PatchField, PlantHealth};
+
+        let mut ground = GroundMap::new([2, 2], 0.5, [0.0, 0.0]);
+        let mut patches = PatchField::matching(&ground, 0.24);
+        for x in 0..2 {
+            for z in 0..2 {
+                patches.cell_mut(x, z).soil_water = 0.30;
+            }
+        }
+
+        let patch = GrassPatch::grow(GrassSpecies::RedFescue, 23);
+        let tip_y = |sample| {
+            let mesh = patch.mesh(GrassLod::Near, GrassPose::default().with_sward(sample));
+            mesh.vertices
+                .iter()
+                .find(|v| v.uv == [0.5, 1.0])
+                .unwrap()
+                .position[1]
+        };
+
+        // 0 h: thriving upright blade.
+        let s0 = patches.cell(0, 0).flora_sample();
+        assert_eq!(s0.health, PlantHealth::Thriving);
+        let y0 = tip_y(s0);
+
+        // 120 h dry: drooping and visibly lower tip Y.
+        for _ in 0..120 {
+            patches.step(3_600.0, |_, _, _| PatchEnv::default(), &mut ground);
+        }
+        let s120 = patches.cell(0, 0).flora_sample();
+        assert!(s120.droop > 0.9);
+        let y120 = tip_y(s120);
+        assert!(
+            y120 < y0 - 0.03,
+            "expected drooping tip ({y120}) below upright ({y0})"
+        );
+
+        let mut doomed = patches.clone();
+        let mut doomed_ground = ground.clone();
+
+        // 120 h + 8 h rewatered: recovers upright.
+        for _ in 0..8 {
+            patches.step(
+                3_600.0,
+                |_, _, _| PatchEnv {
+                    irrigated: true,
+                    ..PatchEnv::default()
+                },
+                &mut ground,
+            );
+        }
+        let s_rec = patches.cell(0, 0).flora_sample();
+        assert_eq!(s_rec.health, PlantHealth::Thriving);
+        assert!(s_rec.droop < 0.1);
+        let y_rec = tip_y(s_rec);
+        assert!(
+            y_rec > y120 + 0.02,
+            "expected recovered tip ({y_rec}) above drooped ({y120})"
+        );
+
+        // >= 260 h dry: dead, senescence == 1.0, stays dead after rewatering.
+        for _ in 0..140 {
+            doomed.step(3_600.0, |_, _, _| PatchEnv::default(), &mut doomed_ground);
+        }
+        let s_dead = doomed.cell(0, 0).flora_sample();
+        assert_eq!(s_dead.health, PlantHealth::Dead);
+        assert_eq!(s_dead.senescence, 1.0);
+
+        for _ in 0..24 {
+            doomed.step(
+                3_600.0,
+                |_, _, _| PatchEnv {
+                    irrigated: true,
+                    ..PatchEnv::default()
+                },
+                &mut doomed_ground,
+            );
+        }
+        let s_after = doomed.cell(0, 0).flora_sample();
+        assert_eq!(s_after.health, PlantHealth::Dead);
+        assert_eq!(s_after.senescence, 1.0);
     }
 }

@@ -12,6 +12,7 @@ foreplay-eyes = { path = "../foreplay-eyes" }
 foreplay-motion = { path = "../foreplay-motion" }
 
 [dev-dependencies]
+foreplay-nature = { path = "../foreplay-nature" }
 foreplay-people = { path = "../foreplay-people" }
 foreplay-rive = { path = "../foreplay-rive" }
 image = { workspace = true }
