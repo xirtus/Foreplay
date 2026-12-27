@@ -10,6 +10,8 @@
 pub mod anim_tree;
 pub mod animation;
 pub mod arbor;
+pub mod arbor_catalog;
+pub mod arbor_tools;
 pub mod arrangement;
 pub mod biome_patch;
 pub mod camera_rig;
