@@ -27,7 +27,7 @@ use foreplay_persona::crowd_lod::{
 };
 use foreplay_render::PerspectiveCamera3D;
 use foreplay_render::crowd_renderer::{
-    CrowdFrameStats, CrowdPersonGpu, CrowdRenderer, CrowdRendererConfig, RenderMode,
+    CrowdFrameStats, CrowdPassMask, CrowdPersonGpu, CrowdRenderer, CrowdRendererConfig, RenderMode,
 };
 use foreplay_render::perceptual::{compute_psnr_rgba8, compute_ssim_rgba8};
 use foreplay_render::persona_crowd_anim_gpu::{
@@ -127,6 +127,18 @@ struct WalkFrameReport {
 }
 
 #[derive(Debug, Serialize)]
+struct PassIsolationReport {
+    view: String,
+    full_gpu_ms: f64,
+    cull_compute_ms: Option<f64>,
+    render_pass_ms: Option<f64>,
+    sky_ground_only_ms: Option<f64>,
+    shadows_only_delta_ms: Option<f64>,
+    skinned_3d_only_delta_ms: Option<f64>,
+    impostors_only_delta_ms: Option<f64>,
+}
+
+#[derive(Debug, Serialize)]
 struct GateMetricsReport {
     adapter: String,
     resolution_hd: [u32; 2],
@@ -136,6 +148,7 @@ struct GateMetricsReport {
     impostor_vram_bytes: u64,
     pose_atlas_bytes: u64,
     unified_3d_mesh_bytes: u64,
+    instance_buffers_bytes: u64,
     archetypes: Vec<ArchetypeSummary>,
     scaling_sweep: Vec<ScalingRow>,
     overview_10k_gpu_ms: f64,
@@ -144,6 +157,7 @@ struct GateMetricsReport {
     street_10k_stats: CrowdFrameStats,
     closeup_10k_gpu_ms: f64,
     closeup_10k_stats: CrowdFrameStats,
+    pass_isolation_10k: Vec<PassIsolationReport>,
     pga_10k_zero_readback_ms: f64,
     parity_64: ParityReport,
     parity_256: ParityReport,
@@ -452,6 +466,155 @@ fn tier_name(tier: foreplay_persona::PersonaLodTier) -> &'static str {
     }
 }
 
+fn measure_renderer_masked_ts(
+    renderer: &CrowdRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    camera: &PerspectiveCamera3D,
+    mode: RenderMode,
+    mask: CrowdPassMask,
+) -> (f64, Option<f64>, Option<f64>) {
+    let swap_ctx = SwapMaskContext::default();
+    for w in 0..WARMUP_FRAMES {
+        let _ = renderer.render_frame_timed_masked(
+            device,
+            queue,
+            camera,
+            0.10 + (w as f32) * (1.0 / 60.0),
+            mode,
+            swap_ctx,
+            mask,
+        );
+    }
+    let mut wall = Vec::with_capacity(TIMED_FRAMES);
+    let mut cull = Vec::with_capacity(TIMED_FRAMES);
+    let mut rpass = Vec::with_capacity(TIMED_FRAMES);
+    for i in 0..TIMED_FRAMES {
+        let (timing, ts) = renderer.render_frame_timed_masked(
+            device,
+            queue,
+            camera,
+            0.25 + (i as f32) * (1.0 / 60.0),
+            mode,
+            swap_ctx,
+            mask,
+        );
+        wall.push(timing.gpu_ms);
+        if let Some(t) = ts {
+            cull.push(t.cull_compute_ms);
+            rpass.push(t.render_pass_ms);
+        }
+    }
+    (
+        median(&mut wall),
+        if cull.is_empty() { None } else { Some(median(&mut cull)) },
+        if rpass.is_empty() { None } else { Some(median(&mut rpass)) },
+    )
+}
+
+fn isolate_view_passes(
+    renderer: &CrowdRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    camera: &PerspectiveCamera3D,
+) -> PassIsolationReport {
+    let (full_gpu_ms, cull_ms, full_rpass_ms) = measure_renderer_masked_ts(
+        renderer,
+        device,
+        queue,
+        camera,
+        RenderMode::FastMultiTier,
+        CrowdPassMask::ALL,
+    );
+    let (sky_wall, _, sky_r) = measure_renderer_masked_ts(
+        renderer,
+        device,
+        queue,
+        camera,
+        RenderMode::FastMultiTier,
+        CrowdPassMask {
+            sky_ground: true,
+            shadows: false,
+            skinned_3d: false,
+            impostors: false,
+        },
+    );
+    let (sh_wall, _, sh_r) = measure_renderer_masked_ts(
+        renderer,
+        device,
+        queue,
+        camera,
+        RenderMode::FastMultiTier,
+        CrowdPassMask {
+            sky_ground: true,
+            shadows: true,
+            skinned_3d: false,
+            impostors: false,
+        },
+    );
+    let (s3d_wall, _, s3d_r) = measure_renderer_masked_ts(
+        renderer,
+        device,
+        queue,
+        camera,
+        RenderMode::FastMultiTier,
+        CrowdPassMask {
+            sky_ground: true,
+            shadows: false,
+            skinned_3d: true,
+            impostors: false,
+        },
+    );
+    let (imp_wall, _, imp_r) = measure_renderer_masked_ts(
+        renderer,
+        device,
+        queue,
+        camera,
+        RenderMode::FastMultiTier,
+        CrowdPassMask {
+            sky_ground: true,
+            shadows: false,
+            skinned_3d: false,
+            impostors: true,
+        },
+    );
+
+    // Apple Metal often leaves RenderPassTimestampWrites at 0 inside mixed encoders; fall back
+    // to real GPU-synced wall-clock medians when `full_rpass_ms == 0`.
+    let use_rpass_ts = full_rpass_ms.is_some_and(|v| v > 1e-4);
+    let (sky_base, sh_val, s3d_val, imp_val) = if use_rpass_ts {
+        (sky_r, sh_r, s3d_r, imp_r)
+    } else {
+        (Some(sky_wall), Some(sh_wall), Some(s3d_wall), Some(imp_wall))
+    };
+    let delta = |with: Option<f64>, base: Option<f64>| match (with, base) {
+        (Some(w), Some(b)) => Some((w - b).max(0.0)),
+        _ => None,
+    };
+    let rep = PassIsolationReport {
+        view: label.to_string(),
+        full_gpu_ms,
+        cull_compute_ms: cull_ms,
+        render_pass_ms: if use_rpass_ts { full_rpass_ms } else { None },
+        sky_ground_only_ms: sky_base,
+        shadows_only_delta_ms: delta(sh_val, sky_base),
+        skinned_3d_only_delta_ms: delta(s3d_val, sky_base),
+        impostors_only_delta_ms: delta(imp_val, sky_base),
+    };
+    let src_tag = if use_rpass_ts { "ts" } else { "wall" };
+    println!(
+        "  [TS {label:<8} ({src_tag})] full={:.2}ms | cull={:.3}ms | sky={:.2}ms +shadow={:.2}ms +3d={:.2}ms +imp={:.2}ms",
+        rep.full_gpu_ms,
+        rep.cull_compute_ms.unwrap_or(-1.0),
+        rep.sky_ground_only_ms.unwrap_or(-1.0),
+        rep.shadows_only_delta_ms.unwrap_or(-1.0),
+        rep.skinned_3d_only_delta_ms.unwrap_or(-1.0),
+        rep.impostors_only_delta_ms.unwrap_or(-1.0),
+    );
+    rep
+}
+
 fn make_camera(pos: Vec3, target: Vec3, fov_deg: f32, width: u32, height: u32) -> PerspectiveCamera3D {
     let mut cam = PerspectiveCamera3D::new(pos, fov_deg, width as f32 / height as f32);
     cam.near = 0.15;
@@ -527,11 +690,12 @@ fn main() {
     .expect("CrowdRenderer creation must succeed on Metal");
 
     println!(
-        "Built {} archetypes in {:.1} ms | PoseAtlas={:.1} KiB | 3D Meshes={:.2} MiB | ImpostorAtlas={:.2} MiB (baked in {:.1} ms)",
+        "Built {} archetypes in {:.1} ms | PoseAtlas={:.1} KiB | 3D Meshes={:.2} MiB | InstanceBufs={:.2} MiB | ImpostorAtlas={:.2} MiB (baked in {:.1} ms)",
         bank.len(),
         archetype_build_ms,
         renderer.pose_atlas_bytes() as f64 / 1024.0,
         renderer.total_3d_mesh_bytes() as f64 / (1024.0 * 1024.0),
+        renderer.instance_buffers_bytes() as f64 / (1024.0 * 1024.0),
         renderer.impostor_atlas().vram_bytes as f64 / (1024.0 * 1024.0),
         renderer.impostor_atlas().bake_ms,
     );
@@ -901,6 +1065,13 @@ fn main() {
         closeup_path.display(),
     );
 
+    println!("\n### Hardware TIMESTAMP_QUERY Pass Isolation (`1280x720`, 10,000 people)");
+    let pass_isolation_10k = vec![
+        isolate_view_passes(&renderer, device, queue, "overview", &cam_overview),
+        isolate_view_passes(&renderer, device, queue, "street", &cam_street),
+        isolate_view_passes(&renderer, device, queue, "closeup", &cam_closeup),
+    ];
+
     // 5. 24-Frame Walk-In Sequence (`100 m -> 1.6 m` through 10,000 people @ 640x360 + 1920x720 strip).
     renderer.resize(device, WALK_WIDTH, WALK_HEIGHT);
     let mut walk_frames_rgba: Vec<Vec<u8>> = Vec::with_capacity(24);
@@ -1020,6 +1191,7 @@ fn main() {
         impostor_vram_bytes: renderer.impostor_atlas().vram_bytes,
         pose_atlas_bytes: renderer.pose_atlas_bytes(),
         unified_3d_mesh_bytes: renderer.total_3d_mesh_bytes(),
+        instance_buffers_bytes: renderer.instance_buffers_bytes(),
         archetypes: archetype_summaries,
         scaling_sweep: scaling_rows,
         overview_10k_gpu_ms,
@@ -1028,6 +1200,7 @@ fn main() {
         street_10k_stats,
         closeup_10k_gpu_ms,
         closeup_10k_stats,
+        pass_isolation_10k,
         pga_10k_zero_readback_ms: pga_10k_ms,
         parity_64,
         parity_256,
