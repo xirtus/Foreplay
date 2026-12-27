@@ -83,22 +83,18 @@ impl CultureField {
         ]
     }
 
-    /// Branch-lean `NaN`-safe 8-lane dot product, clamped to `[-1.0, 1.0]`.
+    /// Branchless `NaN`-safe 8-lane dot product, normalized by `CULTURE_AXES`
+    /// so it stays algebraically proportional to the full `O(32)` meme sum
+    /// (preserves exact linear ordering instead of inverting on `w_norm`).
     #[inline]
     #[must_use]
     pub fn eval(&self, weights: &[f32; CULTURE_AXES]) -> f32 {
         let mut sum = 0.0_f64;
-        let mut w_norm = 0.0_f64;
         for i in 0..CULTURE_AXES {
             let a = f64::from(finite_or_zero(self.axes[i]));
             let w = f64::from(finite_or_zero(weights[i]).max(0.0));
             sum += a * w;
-            w_norm += w;
         }
-        if w_norm <= 1e-6 {
-            0.0
-        } else {
-            (sum / w_norm).clamp(-1.0, 1.0) as f32
-        }
+        (sum / CULTURE_AXES as f64).clamp(-1.0, 1.0) as f32
     }
 }
