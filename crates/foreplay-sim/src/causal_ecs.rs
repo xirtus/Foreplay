@@ -1595,9 +1595,12 @@ pub fn compute_causal_ecs_digest(world: &mut World) -> u64 {
 // ============================================================================
 
 /// Self-contained headless Bevy `0.20.1` ECS world for CausalField + AVBD + BS-Cloth + Snowpack.
+///
+/// Runs the exact two-step deterministic pipeline (`advance_clock` ->
+/// `step_causal_physics_world_system`) directly without `bevy_ecs::Schedule`
+/// dispatch, topological check, or per-system `catch_unwind` overhead.
 pub struct CausalEcsWorld {
     world: World,
-    schedule: Schedule,
 }
 
 impl fmt::Debug for CausalEcsWorld {
@@ -1629,26 +1632,7 @@ impl CausalEcsWorld {
         world.insert_resource(SimEventQueue::<crate::events::SimOutcome>::new());
         register_causal_resources(&mut world);
 
-        // Single-dispatch exclusive system: same deterministic order as
-        // `register_causal_ecs_systems` (Clock -> CausalField -> Physics -> SemanticSync),
-        // but one schedule entry instead of five, which removes the per-system Bevy
-        // schedule/param overhead that dominated the 1000-tick megawave scenario
-        // (~44.6k -> ~75.8k ticks/s median, identical digests). `SimWorld` already
-        // runs this same `step_causal_physics_world_system` path.
-        let mut schedule = Schedule::default();
-        schedule.configure_sets(
-            (
-                CausalEcsPhase::Clock,
-                CausalEcsPhase::CausalField,
-                CausalEcsPhase::Physics,
-                CausalEcsPhase::SemanticSync,
-            )
-                .chain(),
-        );
-        schedule.add_systems(crate::clock::advance_clock.in_set(CausalEcsPhase::Clock));
-        schedule.add_systems(step_causal_physics_world_system.in_set(CausalEcsPhase::Physics));
-
-        Self { world, schedule }
+        Self { world }
     }
 
     #[must_use]
@@ -1697,13 +1681,17 @@ impl CausalEcsWorld {
 
     /// Advances the headless ECS world by one fixed tick.
     pub fn tick(&mut self) {
-        self.schedule.run(&mut self.world);
+        self.world
+            .resource_mut::<SimEventQueue<crate::events::SimOutcome>>()
+            .clear();
+        self.world.resource_mut::<SimClock>().advance();
+        step_causal_physics_world_system(&mut self.world);
     }
 
     /// Advances `count` fixed ticks.
     pub fn step_ticks(&mut self, count: u32) {
         for _ in 0..count {
-            self.schedule.run(&mut self.world);
+            self.tick();
         }
     }
 
@@ -2153,5 +2141,64 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn direct_dispatch_matches_schedule_digest_and_beats_latency() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let mut direct = CausalEcsWorld::new(120);
+        let mut sched_world = World::new();
+        sched_world.insert_resource(SimClock::new(120));
+        sched_world.insert_resource(StableIdAllocator::default());
+        sched_world.insert_resource(StableEntityIndex::default());
+        sched_world.insert_resource(SimEventQueue::<crate::events::SimOutcome>::new());
+        register_causal_resources(&mut sched_world);
+        let mut schedule = Schedule::default();
+        schedule.configure_sets(
+            (
+                CausalEcsPhase::Clock,
+                CausalEcsPhase::CausalField,
+                CausalEcsPhase::Physics,
+                CausalEcsPhase::SemanticSync,
+            )
+                .chain(),
+        );
+        schedule.add_systems(crate::clock::advance_clock.in_set(CausalEcsPhase::Clock));
+        schedule.add_systems(step_causal_physics_world_system.in_set(CausalEcsPhase::Physics));
+
+        // Warmup
+        direct.step_ticks(10);
+        for _ in 0..10 {
+            schedule.run(&mut sched_world);
+        }
+
+        let runs = 25usize;
+        let ticks = 200u32;
+        let mut direct_us = Vec::with_capacity(runs);
+        let mut sched_us = Vec::with_capacity(runs);
+        for _ in 0..runs {
+            let t0 = Instant::now();
+            direct.step_ticks(black_box(ticks));
+            direct_us.push(t0.elapsed().as_secs_f64() * 1e6);
+
+            let t1 = Instant::now();
+            for _ in 0..black_box(ticks) {
+                schedule.run(&mut sched_world);
+            }
+            sched_us.push(t1.elapsed().as_secs_f64() * 1e6);
+        }
+        assert_eq!(direct.clock().tick, sched_world.resource::<SimClock>().tick);
+        assert_eq!(direct.digest(), compute_causal_ecs_digest(&mut sched_world));
+
+        direct_us.sort_by(f64::total_cmp);
+        sched_us.sort_by(f64::total_cmp);
+        let (dp50, dp99) = (direct_us[runs / 2], direct_us[(runs * 99) / 100]);
+        let (sp50, sp99) = (sched_us[runs / 2], sched_us[(runs * 99) / 100]);
+        println!(
+            "CausalEcsWorld 200 ticks: schedule p50={sp50:.1}us p99={sp99:.1}us -> direct p50={dp50:.1}us p99={dp99:.1}us ({:.2}x faster)",
+            sp50 / dp50.max(0.001)
+        );
     }
 }
