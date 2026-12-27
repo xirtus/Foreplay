@@ -737,6 +737,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
+    let preserved_sss_flags = bitcast<u32>(surf.motion_flags_id.z) & 0x0F00u;
     var inst_flags = 0u;
     var inst_id_f = surf.motion_flags_id.w;
     if (u.counts.x > 0u) {
@@ -754,7 +755,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     surf.motion_flags_id = vec4<f32>(
         surf.motion_flags_id.x * scale_x,
         surf.motion_flags_id.y * scale_y,
-        bitcast<f32>(inst_flags),
+        bitcast<f32>(inst_flags | preserved_sss_flags),
         inst_id_f,
     );
     trace_surf[tidx] = surf;
@@ -3610,6 +3611,25 @@ impl MicroSssPipeState {
         queue.write_buffer(&self.u_buf, 0, bytemuck::bytes_of(&u));
     }
 
+    fn upload_text_mask(&self, queue: &wgpu::Queue, mask: &[u32]) -> bool {
+        let Some(mask_buf) = self.text_mask_buf.as_ref() else {
+            return false;
+        };
+        let Some(expected_px) = (self.buf_dims.0 as usize).checked_mul(self.buf_dims.1 as usize)
+        else {
+            return false;
+        };
+        if expected_px == 0 || mask.len() != expected_px {
+            return false;
+        }
+        let bytes = bytemuck::cast_slice(mask);
+        if (bytes.len() as u64) > mask_buf.size() {
+            return false;
+        }
+        queue.write_buffer(mask_buf, 0, bytes);
+        true
+    }
+
     fn vram_bytes(&self) -> u64 {
         self.u_buf.size()
             + self.text_mask_buf.as_ref().map_or(0, |b| b.size())
@@ -3969,6 +3989,24 @@ impl RayPipeline {
     #[must_use]
     pub const fn micro_sss_params(&self) -> MicroSssParams {
         self.micro_sss_params
+    }
+
+    /// Upload an explicit per-pixel lock mask (`mask[i] != 0` locks pixel `i`) into the live
+    /// micro-SSS `@binding(3)` buffer so HUD, logo, and signage callers can lock pixels without
+    /// setting per-mesh `SURFACE_FLAG_LOCKED_TEXT_OR_UI` flags.
+    ///
+    /// Strictly bounds-checked and non-panicking: returns `false` and gracefully no-ops when
+    /// micro-SSS is disabled (`strength <= 0.0` or non-finite), GPU buffers have not been
+    /// initialized by a frame yet, or `mask.len()` does not match the live trace buffer
+    /// dimensions (`tw * th`).
+    pub fn set_micro_sss_text_mask(&mut self, queue: &wgpu::Queue, mask: &[u32]) -> bool {
+        if !(self.micro_sss_params.strength.is_finite() && self.micro_sss_params.strength > 0.0) {
+            return false;
+        }
+        let Some(st) = self.micro_sss_state.as_ref() else {
+            return false;
+        };
+        st.upload_text_mask(queue, mask)
     }
 
     /// Whether opt-in `Sun-NRC v2` is enabled on this pipeline.
@@ -10575,7 +10613,7 @@ mod tests {
             mapped_at_creation: false,
         });
 
-        let make_input = |frame_index: u32| {
+        let make_input_with_sr = |frame_index: u32, enable_sr: bool, trace_scale: f32| {
             let mut input = UnifiedRenderFrameInput::new(w, h, cam);
             input.draw_items = items.clone();
             input.lights = vec![ClusteredLight3D::directional(
@@ -10599,6 +10637,8 @@ mod tests {
                 enable_restir_di: true,
                 enable_rt_gi_bounce: false,
                 enable_foreplay_denoiser: false,
+                enable_foreplay_sr: enable_sr,
+                trace_resolution_scale: trace_scale,
                 backend: RayBackendKind::ComputeCwbvh8,
                 ..Default::default()
             };
@@ -10626,8 +10666,8 @@ mod tests {
             out
         };
 
-        let run_step = |pipe: &mut RayPipeline, frame_index: u32| {
-            let input = make_input(frame_index);
+        let run_step_sr = |pipe: &mut RayPipeline, frame_index: u32, enable_sr: bool, scale: f32| {
+            let input = make_input_with_sr(frame_index, enable_sr, scale);
             pipe.execute_pre_tonemap(
                 &dev,
                 device,
@@ -10644,11 +10684,17 @@ mod tests {
             )
             .expect("execute_pre_tonemap")
         };
+        let run_step = |pipe: &mut RayPipeline, frame_index: u32| {
+            run_step_sr(pipe, frame_index, false, 1.0)
+        };
 
         // 1. Default disabled parity: zero state, zero GPU cost, bit-exact identity.
         let mut pipe_a = RayPipeline::new();
         let mut pipe_b = RayPipeline::new();
         assert_eq!(pipe_a.micro_sss_params().strength, 0.0);
+        // Uploading a mask while disabled/uninitialized must safely return false (no panic).
+        let ones_mask = vec![1u32; n_px];
+        assert!(!pipe_a.set_micro_sss_text_mask(queue, &ones_mask));
         let out_a = run_step(&mut pipe_a, 0);
         let hdr_a = read_hdr(queue);
         let out_b = run_step(&mut pipe_b, 0);
@@ -10662,11 +10708,14 @@ mod tests {
             "disabled micro-SSS must be bit-for-bit identical"
         );
 
-        // 2. Enabled steady state: zero pool allocs, zero bind-group rebuilds, live finite output.
+        // 2. Enabled steady state: output actually changes, zero pool allocs, zero bg rebuilds.
         let mut pipe_on = RayPipeline::new();
         pipe_on.set_micro_sss_params(MicroSssParams::portrait_and_snow_preset(1.0));
+        // Before first frame initializes GPU buffers, upload must still safely return false.
+        assert!(!pipe_on.set_micro_sss_text_mask(queue, &ones_mask));
         let mut m_before = None;
         let mut bg_rebuilds_steady = 0u64;
+        let mut hdr_on_frame0 = Vec::new();
         for frame in 0..4u32 {
             if frame == 2 {
                 m_before = Some(pipe_on.metrics());
@@ -10674,6 +10723,9 @@ mod tests {
             let out = run_step(&mut pipe_on, frame);
             assert!(out.micro_sss_active);
             assert!(out.micro_sss_ms >= 0.0 && out.micro_sss_ms.is_finite());
+            if frame == 0 {
+                hdr_on_frame0 = read_hdr(queue);
+            }
             if frame >= 2 {
                 bg_rebuilds_steady += out.bind_group_rebuilds;
             }
@@ -10695,11 +10747,59 @@ mod tests {
         );
         let hdr_on = read_hdr(queue);
         assert!(hdr_on.iter().all(|v| v.is_finite()));
+        assert_ne!(
+            bytemuck::cast_slice::<f32, u32>(&hdr_on_frame0),
+            bytemuck::cast_slice::<f32, u32>(&hdr_a),
+            "enabled micro-SSS must visibly change frame-0 HDR output"
+        );
 
-        // 3. Toggling back to strength == 0.0 skips dispatch cleanly.
+        // 3. Direct @binding(3) text_mask upload API: bounds check + lock parity.
+        let bad_mask = vec![1u32; n_px - 1];
+        assert!(!pipe_on.set_micro_sss_text_mask(queue, &bad_mask));
+        assert!(pipe_on.set_micro_sss_text_mask(queue, &ones_mask));
+        pipe_on.reset_temporal_history();
+        let out_locked = run_step(&mut pipe_on, 0);
+        assert!(out_locked.micro_sss_active);
+        let hdr_locked = read_hdr(queue);
+        assert_eq!(
+            bytemuck::cast_slice::<f32, u32>(&hdr_locked),
+            bytemuck::cast_slice::<f32, u32>(&hdr_a),
+            "full text_mask lock via set_micro_sss_text_mask must be bit-exact with disabled"
+        );
+        let zero_mask = vec![0u32; n_px];
+        assert!(pipe_on.set_micro_sss_text_mask(queue, &zero_mask));
+
+        // 4. OFF -> ON -> OFF round-trip is bit-exact with initial disabled output.
         pipe_on.set_micro_sss_params(MicroSssParams::disabled());
-        let out_off = run_step(&mut pipe_on, 4);
+        assert!(!pipe_on.set_micro_sss_text_mask(queue, &ones_mask));
+        pipe_on.reset_temporal_history();
+        let out_off = run_step(&mut pipe_on, 0);
+        let hdr_off2 = read_hdr(queue);
         assert!(!out_off.micro_sss_active);
         assert_eq!(out_off.micro_sss_ms, 0.0);
+        assert_eq!(
+            bytemuck::cast_slice::<f32, u32>(&hdr_off2),
+            bytemuck::cast_slice::<f32, u32>(&hdr_a),
+            "OFF -> ON -> OFF round-trip must be bit-exact"
+        );
+
+        // 5. ForeplaySR (use_sr == true) + micro_sss_active == true runs cleanly with 0 non-finite.
+        let mut pipe_sr = RayPipeline::new();
+        pipe_sr.set_micro_sss_params(MicroSssParams::portrait_and_snow_preset(1.0));
+        let out_sr0 = run_step_sr(&mut pipe_sr, 0, true, 0.5);
+        assert!(out_sr0.micro_sss_active);
+        assert!(out_sr0.micro_sss_ms >= 0.0 && out_sr0.micro_sss_ms.is_finite());
+        let (tw, th) = (w / 2, h / 2);
+        let sr_mask = vec![0u32; (tw * th) as usize];
+        assert!(!pipe_sr.set_micro_sss_text_mask(queue, &ones_mask));
+        assert!(pipe_sr.set_micro_sss_text_mask(queue, &sr_mask));
+        let out_sr1 = run_step_sr(&mut pipe_sr, 1, true, 0.5);
+        assert!(out_sr1.micro_sss_active);
+        let hdr_sr = read_hdr(queue);
+        let non_finite_sr = hdr_sr.iter().filter(|v| !v.is_finite()).count();
+        assert_eq!(
+            non_finite_sr, 0,
+            "use_sr + micro_sss must produce 0 non-finite HDR values"
+        );
     }
 }
