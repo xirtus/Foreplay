@@ -1516,9 +1516,15 @@ impl Person {
         self.tie(who).map_or(0.0, |t| t.like)
     }
 
-    /// Makes room by forgetting the one who matters least.
-    pub fn tie_mut(&mut self, who: Id) -> &mut Tie {
-        let i = match self.ties.iter().position(|t| t.who == who) {
+    #[inline]
+    pub(crate) fn tie_idx(&self, who: Id) -> Option<usize> {
+        self.ties.iter().position(|t| t.who == who)
+    }
+
+    /// Makes room by forgetting the one who matters least, returning its slot.
+    #[inline]
+    pub(crate) fn tie_mut_idx(&mut self, who: Id) -> usize {
+        match self.tie_idx(who) {
             Some(i) => i,
             None => {
                 let new = Tie {
@@ -1555,7 +1561,12 @@ impl Person {
                     i
                 }
             }
-        };
+        }
+    }
+
+    /// Makes room by forgetting the one who matters least.
+    pub fn tie_mut(&mut self, who: Id) -> &mut Tie {
+        let i = self.tie_mut_idx(who);
         &mut self.ties[i]
     }
 

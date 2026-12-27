@@ -850,6 +850,17 @@ impl City {
                 ms(a.learn_ns),
                 ms(a.animal_ns),
             );
+            eprintln!(
+                "[city.meet] calls={} meets={} collect={:.1}ms ties={:.1}ms gossip={:.1}ms social={:.1}ms court={:.1}ms help={:.1}ms",
+                a.meet_calls,
+                a.meets,
+                ms(a.meet_collect_ns),
+                ms(a.meet_ties_ns),
+                ms(a.meet_gossip_ns),
+                ms(a.meet_social_ns),
+                ms(a.meet_court_ns),
+                ms(a.meet_help_ns),
+            );
         }
     }
 
