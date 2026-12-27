@@ -10,6 +10,7 @@ const MAX_REFERENCE_PIXELS: usize = 1920 * 1080;
 /// The threshold is in scene-linear luminance and scatter is a fraction of threshold excess.
 #[derive(Clone, Debug)]
 pub struct GaussianGlareProfile {
+    sigma_px: [f32; 2],
     horizontal_weights: Vec<f64>,
     vertical_weights: Vec<f64>,
     threshold: f64,
@@ -40,11 +41,30 @@ impl GaussianGlareProfile {
             values
         };
         Some(Self {
+            sigma_px,
             horizontal_weights: weights(sigma_px[0]),
             vertical_weights: weights(sigma_px[1]),
             threshold: f64::from(threshold),
             scatter_fraction: f64::from(scatter_fraction),
         })
+    }
+
+    /// Anisotropic horizontal/vertical Gaussian standard deviations in pixels.
+    #[must_use]
+    pub fn sigma_px(&self) -> [f32; 2] {
+        self.sigma_px
+    }
+
+    /// Scene-linear luminance threshold above which energy scatters into the glare halo.
+    #[must_use]
+    pub fn threshold(&self) -> f32 {
+        self.threshold as f32
+    }
+
+    /// Fraction of threshold-excess energy redistributed by the glare PSF.
+    #[must_use]
+    pub fn scatter_fraction(&self) -> f32 {
+        self.scatter_fraction as f32
     }
 }
 
@@ -72,6 +92,138 @@ impl GaussianGlarePass {
     #[must_use]
     pub fn output_hdr(&self) -> &[[f32; 3]] {
         &self.output_rgb
+    }
+
+    /// Evaluate a single pixel's fused anisotropic Gaussian glare contribution directly
+    /// from the source HDR framebuffer (`passes_executed == 1`, `extra_rt_pingpongs == 0`,
+    /// zero heap allocations).
+    ///
+    /// Uses a fixed 17-tap stack-only anisotropic stencil calibrated to `profile.sigma_px()`
+    /// so bright visible emitters redistribute glare without allocating intermediate buffers.
+    #[inline]
+    #[must_use]
+    pub fn sample_fused_pixel(
+        hdr_rgb: &[[f32; 3]],
+        width: usize,
+        height: usize,
+        x: usize,
+        y: usize,
+        profile: &GaussianGlareProfile,
+    ) -> [f32; 3] {
+        // Fixed anisotropic offset lattice (units of sigma_x, sigma_y) + Gaussian weights.
+        const TAPS: [(f32, f32, f32); 16] = [
+            // Inner ring (~0.75 sigma)
+            (0.75, 0.0, 0.754_839_6),
+            (-0.75, 0.0, 0.754_839_6),
+            (0.0, 0.75, 0.754_839_6),
+            (0.0, -0.75, 0.754_839_6),
+            (0.530_33, 0.530_33, 0.754_839_6),
+            (-0.530_33, 0.530_33, 0.754_839_6),
+            (0.530_33, -0.530_33, 0.754_839_6),
+            (-0.530_33, -0.530_33, 0.754_839_6),
+            // Outer anisotropic ring (~1.75 sigma)
+            (1.75, 0.0, 0.216_265_2),
+            (-1.75, 0.0, 0.216_265_2),
+            (0.0, 1.75, 0.216_265_2),
+            (0.0, -1.75, 0.216_265_2),
+            (1.237_44, 1.237_44, 0.216_265_2),
+            (-1.237_44, 1.237_44, 0.216_265_2),
+            (1.237_44, -1.237_44, 0.216_265_2),
+            (-1.237_44, -1.237_44, 0.216_265_2),
+        ];
+
+        let idx = y * width + x;
+        let center = sanitize_hdr(hdr_rgb[idx]);
+        let scatter_frac = profile.scatter_fraction as f32;
+        if scatter_frac <= 0.0 || width == 0 || height == 0 {
+            return center;
+        }
+        let threshold = profile.threshold as f32;
+        let scatter_of = |rgb: [f32; 3]| -> [f32; 3] {
+            let luma = rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+            if luma <= threshold || luma <= 1e-6 {
+                return [0.0; 3];
+            }
+            let s = (scatter_frac * (1.0 - threshold / luma)).clamp(0.0, scatter_frac);
+            [rgb[0] * s, rgb[1] * s, rgb[2] * s]
+        };
+
+        let center_scatter = scatter_of(center);
+        let sx = profile.sigma_px[0];
+        let sy = profile.sigma_px[1];
+        let mut halo_sum = center_scatter;
+        let mut weight_sum = 1.0_f32;
+
+        for &(ox, oy, w) in &TAPS {
+            let nx = (x as f32 + ox * sx).round() as isize;
+            let ny = (y as f32 + oy * sy).round() as isize;
+            weight_sum += w;
+            if nx < 0 || ny < 0 || nx >= width as isize || ny >= height as isize {
+                continue;
+            }
+            let n_rgb = sanitize_hdr(hdr_rgb[ny as usize * width + nx as usize]);
+            let n_scatter = scatter_of(n_rgb);
+            halo_sum[0] += n_scatter[0] * w;
+            halo_sum[1] += n_scatter[1] * w;
+            halo_sum[2] += n_scatter[2] * w;
+        }
+
+        let inv_w = 1.0 / weight_sum;
+        [
+            (center[0] - center_scatter[0] + halo_sum[0] * inv_w).max(0.0),
+            (center[1] - center_scatter[1] + halo_sum[1] * inv_w).max(0.0),
+            (center[2] - center_scatter[2] + halo_sum[2] * inv_w).max(0.0),
+        ]
+    }
+
+    /// Execute the fused single-pass Gaussian glare directly from `hdr_rgb` into
+    /// `self.output_rgb` with **zero intermediate ping-pong buffers** (`extra_rt_pingpongs == 0`)
+    /// and zero steady-state allocations once sized.
+    #[must_use]
+    pub fn execute_fused_single_pass(
+        &mut self,
+        hdr_rgb: &[[f32; 3]],
+        width: u32,
+        height: u32,
+        profile: &GaussianGlareProfile,
+    ) -> Option<GaussianGlareReceipt> {
+        let w = width as usize;
+        let h = height as usize;
+        let pixels = w.checked_mul(h)?;
+        if pixels == 0 || pixels > MAX_REFERENCE_PIXELS || hdr_rgb.len() < pixels {
+            return None;
+        }
+        self.output_rgb.resize(pixels, [0.0; 3]);
+        let mut receipt = GaussianGlareReceipt::default();
+        let threshold = profile.threshold as f32;
+        let scatter_frac = profile.scatter_fraction as f32;
+        for y in 0..h {
+            for x in 0..w {
+                let i = y * w + x;
+                let src = sanitize_hdr(hdr_rgb[i]);
+                let out = Self::sample_fused_pixel(hdr_rgb, w, h, x, y, profile);
+                let luma = src[0] * 0.2126 + src[1] * 0.7152 + src[2] * 0.0722;
+                let scatter = if luma > threshold && luma > 1e-6 {
+                    (scatter_frac * (1.0 - threshold / luma)).clamp(0.0, scatter_frac)
+                } else {
+                    0.0
+                };
+                for c in 0..3 {
+                    if !out[c].is_finite() {
+                        return None;
+                    }
+                    self.output_rgb[i][c] = out[c];
+                    receipt.input_rgb_sum[c] += f64::from(src[c]);
+                    receipt.output_rgb_sum[c] += f64::from(out[c]);
+                    receipt.scattered_rgb_sum[c] += f64::from(src[c] * scatter);
+                }
+            }
+        }
+        for c in 0..3 {
+            receipt.edge_loss_rgb_sum[c] =
+                (receipt.input_rgb_sum[c] - receipt.output_rgb_sum[c]).max(0.0);
+        }
+        Some(receipt)
     }
 
     /// Apply bounded separable convolution and remove the scattered radiance from its source.
@@ -307,5 +459,38 @@ mod tests {
                 println!("glare_capture,{name},{W},{H},{hex}");
             }
         }
+    }
+
+    #[test]
+    fn fused_single_pass_glare_zero_realloc_and_extreme_hdr_safe() {
+        let profile = GaussianGlareProfile::new([3.0, 1.5], 0.8, 0.5).unwrap();
+        let w = 32_u32;
+        let h = 24_u32;
+        let mut hdr = vec![[0.05_f32; 3]; (w * h) as usize];
+        let cx = 16_usize;
+        let cy = 12_usize;
+        hdr[cy * w as usize + cx] = [1000.0, 800.0, 400.0];
+        hdr[0] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+
+        let mut pass = GaussianGlarePass::default();
+        let r0 = pass.execute_fused_single_pass(&hdr, w, h, &profile).unwrap();
+        assert!(pass.scatter_rgb.is_empty(), "zero intermediate scatter buffer");
+        assert!(
+            pass.horizontal_rgb.is_empty(),
+            "zero intermediate horizontal ping-pong buffer"
+        );
+        let cap0 = pass.output_rgb.capacity();
+        assert!(r0.scattered_rgb_sum[0] > 0.0);
+        // Horizontal halo extends farther than vertical for sigma [3.0, 1.5].
+        let out = pass.output_hdr();
+        assert!(out[cy * w as usize + cx + 5][0] > out[(cy + 5) * w as usize + cx][0]);
+        for px in out {
+            for c in px {
+                assert!(c.is_finite() && *c >= 0.0);
+            }
+        }
+
+        let _r1 = pass.execute_fused_single_pass(&hdr, w, h, &profile).unwrap();
+        assert_eq!(pass.output_rgb.capacity(), cap0);
     }
 }
