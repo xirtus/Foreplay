@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Calves and arms, on top of the scans and the sculpted form.
+//! Calves, arms and the men's seat, on top of the scans and the sculpted form.
 //!
 //! The calf's own shape: averaged scans blur it into a tube; a real one
 //! swells high at the back, inner head lower and fuller than the outer, and
@@ -95,6 +95,58 @@ pub(crate) fn shape_calves(skin: &mut [[f32; 3]], joints: &[[f32; 3]], strength:
     for (i, d) in moves {
         skin[i][0] += d[0];
         skin[i][2] += d[1];
+    }
+}
+
+/// How far a man's seat stands out at its fullest, metres at average height.
+/// GUESS: the depth stays inside what men of his size measure (ANSUR II);
+/// the survey has no numbers for how round it is, so that is set by eye.
+const SEAT: f32 = 0.010;
+/// Its fullest place above the hip joints, metres at average height.
+const SEAT_Y: f32 = 0.015;
+
+/// How much of [`shape_seat`] a person gets: women's sculpted form is round
+/// already, and fat smooths the hollow at the side.
+pub(crate) fn seat_strength(recipe: &PersonRecipe) -> f32 {
+    let covered = 1.0 - 0.5 * ease(0.28, 0.45, recipe.body_fat);
+    let own = 1.0 + 0.4 * (recipe.muscle - 1.0);
+    recipe.sex.clamp(0.0, 1.0) * own.clamp(0.4, 1.2) * covered
+}
+
+/// Rounds a man's seat. The scans and the sculpted form leave it as deep as
+/// a real one but nearly even from side to side; the big muscle has its
+/// fullest place a little above the hip joint, a hollow at the side behind
+/// the hip bone, and turns in to the thigh below.
+pub(crate) fn shape_seat(skin: &mut [[f32; 3]], joints: &[[f32; 3]], amount: f32, scale: f32) {
+    if amount <= 0.0 {
+        return;
+    }
+    let limbs = limb_joints();
+    let hip = |q: usize| 0.5 * (joints[limbs.legs[0][0]][q] + joints[limbs.legs[1][0]][q]);
+    let (y0, z0) = (hip(1), hip(2));
+    let trunk = |i: usize| 1.0 - limbs.arm[i];
+    // Wide hips carry it further out.
+    let half = skin
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| trunk(*i) > 0.95 && (p[1] - y0).abs() < 0.03 * scale)
+        .fold(0.0_f32, |m, (_, p)| m.max(p[0].abs()));
+    let wide = half.max(0.1 * scale) / 0.17;
+    for (i, p) in skin.iter_mut().enumerate() {
+        let (x, y) = (p[0].abs() / wide, (p[1] - y0) / scale);
+        let rear = ease(0.0, 0.05, (z0 - p[2]) / scale) * trunk(i);
+        if rear <= 0.0 || !(-0.2..0.3).contains(&y) {
+            continue;
+        }
+        let lobe = |at: [f32; 2], size: [f32; 2]| {
+            (-((x - at[0]) / size[0]).powi(2) - ((y - at[1]) / size[1]).powi(2)).exp()
+        };
+        let full = lobe([0.066, SEAT_Y], [0.044, 0.08]);
+        let side = lobe([0.128, SEAT_Y - 0.01], [0.034, 0.075]);
+        let fold = lobe([0.075, SEAT_Y - 0.115], [0.06, 0.035]);
+        let above = lobe([0.05, SEAT_Y + 0.125], [0.09, 0.045]);
+        let push = 0.75 * full - 0.95 * side - 0.4 * fold - 0.1 * above;
+        p[2] -= SEAT * scale * amount * rear * push;
     }
 }
 
