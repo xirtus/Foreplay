@@ -20,7 +20,7 @@ use super::{Mesh, Vertex, World};
 use bevy_math::{Quat, Vec2, Vec3};
 use foreplay_eris::living::land::{Land, PlaceKind, Spot};
 use foreplay_eris::living::life::{Act, HOUR, Id, Species};
-use foreplay_eris::living::stalk::{Held, Hunt, Kill, Move, Sight, Stalk};
+use foreplay_eris::living::stalk::{Bite, Held, Hunt, Kill, Move, Sight, Stalk};
 use foreplay_eris::living::story::What;
 use foreplay_eris::living::world::World as Life;
 use foreplay_fauna::wing::Flight;
@@ -88,7 +88,13 @@ const DEER: [f32; 3] = [12.0, 1.15, 8.0];
 const DOE: Kind = kind(Species::Deer, Plan::deer, 0.007, DEER, 0);
 const BUCK: Kind = kind(Species::Deer, Plan::buck, 0.007, DEER, 0);
 const BEAR: Kind = kind(Species::Bear, Plan::bear, 0.009, [7.0, 1.0, 6.5], 66_000);
-const WOLF: Kind = kind(Species::Wolf, Plan::wolf, 0.007, [15.0, 1.3, 9.5], 58_000);
+const WOLF: Kind = kind(
+    Species::Wolf,
+    |seed| Plan::wolf(seed).with_jaws(),
+    0.007,
+    [15.0, 1.3, 9.5],
+    58_000,
+);
 // The cats open their mouths.
 const LYNX: Kind = kind(
     Species::Lynx,
@@ -1661,7 +1667,14 @@ impl Wildlife {
                 continue;
             }
             if self.herd[k].doing == Doing::Grazing {
-                self.eats(k, i);
+                if catch.hauls.is_some() {
+                    self.eats(k, i);
+                } else if self.herd[i].since > 1.0 && self.herd[i].walker.fallen() > 0.95 {
+                    // It lies still, so there is a belly to go to.
+                    catch.hauls = Some(0.0);
+                    self.herd[k].catch = Some(catch);
+                    self.goes_round(k, i);
+                }
                 continue;
             }
             catch.since += dt;
@@ -1957,6 +1970,34 @@ impl Wildlife {
         (h.way, h.face, h.beat) = (way, Some(heading(-out)), (0.0, true));
     }
 
+    /// The one at `k` will eat from the one at `i`, which it ran down or found. No two at once.
+    fn dines(&mut self, k: usize, i: usize) {
+        if self
+            .herd
+            .iter()
+            .any(|h| h.catch.is_some_and(|c| c.prey == i))
+        {
+            return;
+        }
+        let kill = Kill {
+            bite: Bite::Throat,
+            fights: 0.0,
+            still: 0.0,
+            breath: 0.0,
+        };
+        self.herd[k].catch = Some(Catch {
+            prey: i,
+            kill,
+            side: 1.0,
+            since: 0.0,
+            down: 0.0,
+            pulls: 0.0,
+            goes: true,
+            hauls: None,
+            had: 0,
+        });
+    }
+
     /// The one at `k` eats from the one at `i`, once it stands there.
     fn eats(&mut self, k: usize, i: usize) {
         let (at, way) = self.meal(k, i);
@@ -2044,6 +2085,9 @@ impl Wildlife {
                 h.way = if late { vec![prey] } else { Vec::new() };
                 (h.doing, h.since, h.busy) = (Doing::Grazing, 0.0, 75.0);
                 (h.face, h.beat) = (Some(heading(prey - at)), (0.0, true));
+                if !late {
+                    self.dines(k, i);
+                }
                 continue;
             }
             // One that was stalked is told by the hunt when to run.
@@ -2248,12 +2292,14 @@ impl Wildlife {
         if let Act::Carcass(c) = order.0
             && let Some(c) = self.life.carcasses.get(c as usize)
             && self.life.beings[d.id as usize].trip.is_none()
-            && let Some(meat) = self
+            && let Some(m) = self
                 .herd
                 .iter()
-                .find(|m| m.id == c.of && m.doing == Doing::Dead)
+                .position(|m| m.id == c.of && m.doing == Doing::Dead)
         {
+            let meat = &self.herd[m];
             let (lies, near) = (meat.at(), 0.6 + 0.8 * d.size);
+            let down = meat.walker.upper().is_some();
             if at.distance(lies) > near + 0.8 {
                 let beside = lies + (at - lies).normalize_or(Vec2::X) * near;
                 let way = self.ground.way(at, beside, player);
@@ -2263,6 +2309,9 @@ impl Wildlife {
                 let d = &mut self.herd[i];
                 (d.doing, d.since, d.order) = (Doing::Grazing, 0.0, order);
                 (d.busy, d.beat, d.face) = (20.0, (0.0, true), Some(heading(lies - at)));
+                if down {
+                    self.dines(i, m);
+                }
             }
             return;
         }
@@ -2941,7 +2990,7 @@ mod tests {
         }
     }
 
-    /// From the leap to the meal no leg of a cat is pulled longer than it is.
+    /// From the leap to the meal no leg of a hunter is pulled longer than it is.
     #[test]
     fn legs_keep_their_length_in_a_hunt() {
         let world = World::build().unwrap();
@@ -2950,6 +2999,9 @@ mod tests {
             (Species::Puma, Species::Elk),
             (Species::Lynx, Species::Rabbit),
             (Species::Bobcat, Species::Rabbit),
+            (Species::Wolf, Species::Deer),
+            (Species::Coyote, Species::Rabbit),
+            (Species::Bear, Species::Deer),
         ];
         std::thread::scope(|s| {
             for (hunter, prey) in hunts {
@@ -3055,21 +3107,27 @@ mod tests {
     #[test]
     fn a_deer_is_torn_open() {
         let world = World::build().unwrap();
-        let mut wild = Wildlife::new(&world).unwrap();
+        for hunter in [Species::Puma, Species::Wolf] {
+            opens(&world, hunter);
+        }
+    }
+
+    fn opens(world: &World, hunter: Species) {
+        let mut wild = Wildlife::new(world).unwrap();
         wild.arrive(&Wildlife::grow().unwrap());
         for _ in 0..300 {
             wild.frame(0.1, None);
         }
-        assert!(wild.hunt(Species::Puma, Species::Deer));
+        assert!(wild.hunt(hunter, Species::Deer));
         let mut ate = 0.0;
         for _ in 0..24000 {
             wild.frame(1.0 / 24.0, None);
-            let Some((_, _, eats)) = wild.catch(Species::Puma) else {
+            let Some((_, _, eats)) = wild.catch(hunter) else {
                 continue;
             };
             // The throat takes long to work out and is not looked at here.
-            if wild.drags(Species::Puma) {
-                wild.sores.film = Some(Species::Puma);
+            if wild.drags(hunter) {
+                wild.sores.film = Some(hunter);
             }
             ate += if eats { 1.0 / 24.0 } else { 0.0 };
             if ate > 25.0 {
@@ -3077,8 +3135,14 @@ mod tests {
             }
         }
         let had = wild.herd.iter().find_map(|h| h.catch).map_or(0, |c| c.had);
-        println!("{had} pieces, {:.0} g in {ate:.0} s", wild.sores.had());
-        assert!(had >= 2 && wild.sores.had() > 5.0, "{had} pieces came off");
+        println!(
+            "{hunter:?}: {had} pieces, {:.0} g in {ate:.0} s",
+            wild.sores.had()
+        );
+        assert!(
+            had >= 2 && wild.sores.had() > 5.0,
+            "{hunter:?}: {had} pieces came off"
+        );
     }
 
     /// One that is seen too soon gives up, and the other one lives on.

@@ -908,6 +908,7 @@ impl Walker {
     fn finds(&mut self, dt: f32, turns: bool, ground: &impl Fn(Vec2) -> f32) {
         let w = 16.0 * (0.85 / self.plan.hip).max(1.0).sqrt();
         let fold = self.folds();
+        let most = 3.0 * self.speed.abs() + 4.0 * (9.81 * self.plan.hip).sqrt();
         for f in &mut self.feet {
             let up = f.air.map_or(0.0, &fold);
             if turns && f.late.was.is_none() {
@@ -923,7 +924,8 @@ impl Walker {
                 Some((toe, speed, Some(before))) => {
                     // Now it shows how fast the stride itself takes the foot along.
                     let own = (f.toe - toe) / before.max(1e-6);
-                    late.off[1] = speed - own;
+                    // A foothold that moved in between is not a speed: no foot is so fast.
+                    late.off[1] = (speed - own).clamp_length_max(most);
                     late.off[0] += late.off[1] * dt;
                     late.was = None;
                 }

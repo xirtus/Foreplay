@@ -64,7 +64,14 @@ puts them on its ground and draws them.
 Where the forepaws grip; how often it rests while it drags, and how far; how far apart the bites of a
 meal lie, and how deep each goes.
 
+## Everyone else who eats
+
+Wolves, coyotes, foxes, bears and whoever comes to a carcass get a `Catch` too (`dines` in
+`wildlife.rs`): once the other one lies still they go round to its belly and tear it open there,
+one at a time. They have no hold and no drag. Only cats and wolves have jaws that open so far
+(`Plan::with_jaws`); the others tear with a shut mouth.
+
 ## Not there yet
 
-Wolves, coyotes, the bear and the birds eat in Rainline without opening the skin: `wounds` only asks
-the cats. An elk that lies down has its antlers in the ground.
+Birds eat in Rainline without opening the skin. A pack's other wolves wait. An elk that lies down has
+its antlers in the ground.
