@@ -205,7 +205,7 @@ fn parse_sound_csv_with_weights(csv: &str) -> Option<(Vec<VisemeSpan>, Vec<Visem
         let default_id = arpabet_to_viseme_id(label);
         let (phoneme_id, weights) = match cols.next() {
             Some(vis_str) => {
-                let id = vis_str.parse::<u8>().ok().filter(|&v| v <= 14).unwrap_or(default_id);
+                let id = vis_str.parse::<u8>().ok().filter(|&v| v <= 14)?;
                 let mut vals = [0.0_f32; 5];
                 let mut got = 0usize;
                 for dst in &mut vals {
@@ -218,16 +218,16 @@ fn parse_sound_csv_with_weights(csv: &str) -> Option<(Vec<VisemeSpan>, Vec<Visem
                         got += 1;
                     }
                 }
-                let w = if got == 5 {
-                    VisemeWeights {
+                let w = match got {
+                    0 => VisemeWeights::for_viseme_id(id),
+                    5 => VisemeWeights {
                         jaw: vals[0],
                         funnel: vals[1],
                         pucker: vals[2],
                         smile: vals[3],
                         press: vals[4],
-                    }
-                } else {
-                    VisemeWeights::for_viseme_id(id)
+                    },
+                    _ => return None,
                 };
                 // Prefer ARPAbet label mapping when consistent; accept valid explicit 0..=14 ID.
                 (if default_id != 0 { default_id } else { id }, w)
