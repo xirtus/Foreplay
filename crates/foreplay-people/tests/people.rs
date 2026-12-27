@@ -518,3 +518,83 @@ fn a_walker_turns_the_head_and_nothing_else() {
     m.hold_head(Quat::IDENTITY);
     assert_eq!(m.skull(), (at, turn));
 }
+
+/// Who walks is not a board: the chest nods and the head tips a little with each step, about as much
+/// as in people who were measured (chest 1.0 to 1.7 degrees, head 1 to 2; CMU motion capture, see
+/// `foreplay_motion::give`), and who stands still is still. Runners do not wobble.
+#[test]
+fn walkers_give_a_little() {
+    use foreplay_motion::{own, skeleton::Globals};
+    use foreplay_people::{MotionLibrary, Mover, PersonRecipe, Style};
+    let library = MotionLibrary::own(&Style::default());
+    let person = Person::new(&PersonRecipe::man(4, 1.80, 78.0)).unwrap();
+    let sk = own::skeleton();
+    let parts = ["Chest", "Head"].map(|n| sk.find(&[n]).unwrap());
+    // Furthest off what is asked for (degrees, half of there and back), and the hardest jolt (rad/s
+    // from picture to picture), chest and head.
+    let go = |speed: f32| {
+        let mut ms = [0.0, 1.0].map(|much| {
+            let mut m = Mover::new(&library, &person, [0.0; 3], 0.0).unwrap();
+            m.gives(much);
+            m
+        });
+        let (dt, mut far, mut jolt) = (1.0f32 / 30.0, [[f32::MAX, f32::MIN]; 2], [0.0f32; 2]);
+        let mut was: [Option<(bevy_math::Quat, bevy_math::Vec3)>; 2] = [None; 2];
+        for i in 0..30 * 9 {
+            let z = speed * dt * i as f32;
+            let gs = ms.each_mut().map(|m| {
+                m.follow([0.0, 0.0, z], 0.0, [0.0, 0.0, speed], dt);
+                let mut g = Globals::default();
+                m.carries(&sk, 0.0, &mut g);
+                g
+            });
+            for (k, j) in parts.into_iter().enumerate() {
+                let q = gs[1].rot[j];
+                let off = (gs[0].rot[j].inverse() * q).to_scaled_axis();
+                let spin = was[k].map(|(w, _)| (q * w.inverse()).to_scaled_axis() / dt);
+                if i > 100 {
+                    far[k] = [far[k][0].min(off.x.to_degrees()), far[k][1].max(off.x.to_degrees())];
+                    if let (Some(s), Some((_, r))) = (spin, was[k]) {
+                        jolt[k] = jolt[k].max((s - r).length());
+                    }
+                }
+                was[k] = Some((q, spin.unwrap_or_default()));
+            }
+        }
+        (far.map(|f| 0.5 * (f[1] - f[0])), jolt)
+    };
+    let [still, walk, run, sprint] = [0.0, 1.35, 3.6, 7.0].map(go);
+    println!("still {still:.2?}\nwalk {walk:.2?}\nrun {run:.2?}\nsprint {sprint:.2?}");
+    assert!(still.0.iter().all(|f| *f < 0.1), "{still:?}");
+    assert!((0.75..1.7).contains(&walk.0[0]) && (1.0..2.3).contains(&walk.0[1]), "{walk:?}");
+    for s in [run, sprint] {
+        assert!(s.0.iter().all(|f| *f < 3.0), "{s:?}");
+    }
+}
+
+/// The motion has 30 pictures a second and a game more: somebody who walks is somewhere new in each
+/// picture of the game, as far on as in the one before.
+#[test]
+fn walkers_move_in_every_picture_of_the_game() {
+    use foreplay_motion::{own, skeleton::Globals};
+    use foreplay_people::{MotionLibrary, Mover, PersonRecipe, Style};
+    let library = MotionLibrary::own(&Style::default());
+    let person = Person::new(&PersonRecipe::man(4, 1.80, 78.0)).unwrap();
+    let sk = own::skeleton();
+    for rate in [60.0f32, 75.0, 144.0] {
+        let mut m = Mover::new(&library, &person, [0.0; 3], 0.0).unwrap();
+        let (dt, speed) = (1.0 / rate, 1.3);
+        let mut was = None;
+        for i in 0..(rate * 5.0) as usize {
+            let z = speed * dt * i as f32;
+            m.follow([0.0, 0.0, z], 0.0, [0.0, 0.0, speed], dt);
+            let mut g = Globals::default();
+            m.carries(&sk, 0.0, &mut g);
+            if let Some(w) = was.replace(g.pos[0]).filter(|_| i as f32 > rate * 2.0) {
+                let pace = (g.pos[0].z - w.z) / dt;
+                assert!((0.8..1.8).contains(&pace), "{rate}: {pace} m/s in picture {i}");
+                assert!((g.pos[0].z - z).abs() < 0.3, "{rate}: {} m off", g.pos[0].z - z);
+            }
+        }
+    }
+}

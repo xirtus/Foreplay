@@ -277,7 +277,8 @@ impl Limp {
         let other = 1 - k;
         let own = Self::uneven(a, k) * a.knee[k] / a.legs()[k].max(1e-3);
         let past = Self::uneven(a, other) * a.hip[other].max(a.foot[other]) / a.legs()[other].max(1e-3);
-        Self::NEARER * (own - past).abs().min(1.0) * smooth(speed / 0.6) * f32::from(own > 0.0 || past > 0.0)
+        // The good foot is in no hurry and makes up for a part of it.
+        Self::NEARER * (own - 1.4 * past).abs().min(1.4) * smooth(speed / 0.6) * f32::from(own > 0.0 || past > 0.0)
     }
 
     fn step(&mut self, a: &Aches, up: [bool; 2], dt: f32) {
