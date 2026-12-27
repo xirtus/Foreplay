@@ -241,6 +241,12 @@ pub enum AnimalEye {
     Crane,
     /// The greater roadrunner: brown, with a narrow pale ring round the pupil.
     Roadrunner,
+    /// Dark brown, round: a mallard's.
+    Mallard,
+    /// The same of a goose, larger.
+    Goose,
+    /// And of a turkey.
+    Turkey,
     /// The red-tailed hawk: dark red brown when grown.
     Hawk,
     /// A deer's, larger and nearly black.
@@ -362,6 +368,9 @@ impl AnimalEye {
             Self::Eagle => 13.5,
             Self::Hawk => 10.4,
             Self::Crane => 10.0,
+            Self::Mallard => 6.6,
+            Self::Goose => 9.0,
+            Self::Turkey => 8.6,
             Self::Roadrunner => 8.2,
             Self::Elk => 19.0,
             Self::Vulture => 8.6,
@@ -1015,6 +1024,10 @@ impl AnimalEye {
                 white: DARK,
                 zone: 0.13,
                 ..look(0.62, 0.44, round, [0.620, 0.480, 0.260], [0.120, 0.060, 0.026], RUFF)
+            },
+            Self::Mallard | Self::Goose | Self::Turkey => Look {
+                white: DARK,
+                ..look(0.62, 0.45, round, [0.060, 0.028, 0.012], [0.040, 0.018, 0.008], RUFF)
             },
             Self::Hawk => Look {
                 white: DARK,

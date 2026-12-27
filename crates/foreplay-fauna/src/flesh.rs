@@ -1320,7 +1320,7 @@ impl Plan {
             side = lie(side, w);
             frames.push((side, w.cross(side)));
         }
-        if self.name == "bull elk" {
+        if matches!(self.name, "bull elk" | "red stag") {
             return self.grooved(body, path, &frames, fine);
         }
         let ringed = self.skin.ringed();

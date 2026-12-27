@@ -45,6 +45,11 @@ const ANIMALS: &[Row] = &[
     // and others 2003).
     Row { of: Plan::elk, real: [290.0, 380.0], share: RIGHT },
     Row { of: Plan::elk_cow, real: [210.0, 280.0], share: RIGHT },
+    // Grown red stags of Scotland and the continent.
+    Row { of: Plan::stag, real: [160.0, 240.0], share: RIGHT },
+    // Rocky Mountain rams.
+    Row { of: Plan::bighorn, real: [102.0, 143.0], share: RIGHT },
+    Row { of: Plan::llama, real: [110.0, 200.0], share: RIGHT },
     // Riding camels; light Indian ones have 216 to 244 at 1.7 m.
     Row { of: Plan::camel, real: [400.0, 550.0], share: RIGHT },
     Row { of: Plan::cow, real: [300.0, 800.0], share: RIGHT },

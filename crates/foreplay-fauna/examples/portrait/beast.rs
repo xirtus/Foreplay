@@ -51,14 +51,14 @@ pub fn ground(p: Vec2) -> f32 {
 
 /// Whether it lives on a meadow and not in the winter wood.
 pub fn grazes(name: &str) -> bool {
-    matches!(name, "cow" | "bull" | "calf" | "pig" | "boar" | "bison" | "buffalo" | "wildebeest" | "gazelle" | "giraffe")
+    matches!(name, "cow" | "bull" | "calf" | "pig" | "boar" | "bison" | "buffalo" | "wildebeest" | "gazelle" | "giraffe" | "bighorn ram" | "llama")
 }
 
 /// Whose coat grows in two layers, underfur and guard hairs, each hair at its
 /// measured length on a body built bare: see [`pelt`]. An animal joins once
 /// the flesh of its plan is that of a shorn one, and no more its fur's.
 fn layered(name: &str) -> bool {
-    matches!(name, "brown bear" | "house mouse" | "brown rat" | "lynx" | "bobcat" | "house cat" | "leopard" | "tiger" | "bull elk" | "cow elk")
+    matches!(name, "brown bear" | "house mouse" | "brown rat" | "lynx" | "bobcat" | "house cat" | "leopard" | "tiger" | "bull elk" | "cow elk" | "red stag")
 }
 
 /// The colour of one hair where the whole coat has this one.
@@ -263,7 +263,7 @@ impl Beast {
             eye,
             ahead: ahead.normalize(),
             mane: plan.has_mask(),
-            wet: plan.name.ends_with("elk"),
+            wet: (plan.name.ends_with("elk") || plan.name == "red stag"),
             cobbled: plan.name == "male grey wolf",
             rind: plan.name == "pig",
             posed: (turn, start - turn * plan.bones[bone::HEAD].head),
@@ -443,7 +443,7 @@ impl Beast {
             -1.0
         } else if farm || matches!(plan.skin.wild, Some(Wild::Cat(_))) || matches!(plan.name, "zebra" | "spotted hyena") {
             0.0
-        } else if plan.name.ends_with("elk") {
+        } else if (plan.name.ends_with("elk") || plan.name == "red stag") {
             0.04
         } else if plan.name == "red fox" {
             0.10
@@ -1285,7 +1285,7 @@ fn meadow(tris: &mut Vec<Tri>, body: Vec3, feet: &[Vec3], blades: usize, rng: &m
 
 /// Who lives in the dry grass, not in the snow.
 pub fn savanna(name: &str) -> bool {
-    matches!(name, "lion" | "lioness" | "leopard" | "zebra" | "boar" | "buffalo" | "spotted hyena" | "wildebeest" | "gazelle" | "giraffe")
+    matches!(name, "lion" | "lioness" | "leopard" | "zebra" | "boar" | "buffalo" | "spotted hyena" | "wildebeest" | "gazelle" | "giraffe" | "bighorn ram" | "llama")
 }
 
 /// Bare trodden earth, and dry grass in tufts: short where the animal goes,

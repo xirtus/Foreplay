@@ -1595,6 +1595,8 @@ fn beast_of(what: &str) -> Option<Plan> {
         "buffalo" => Plan::buffalo(5),
         "wildebeest" => Plan::wildebeest(5),
         "gazelle" => Plan::gazelle(5),
+        "bighorn" => Plan::bighorn(5),
+        "llama" => Plan::llama(5),
         "giraffe" => Plan::giraffe(5),
         "pig" => Plan::pig_of(5, foreplay_fauna::Sty::ALL[nth % 5]),
         "calf" => Plan::calf(5, breed),
@@ -1638,6 +1640,7 @@ fn beast_of(what: &str) -> Option<Plan> {
         "hare" => Plan::hare(3, 0.0),
         "squirrel" => Plan::squirrel(3),
         "elk" => Plan::elk(3),
+        "stag" => Plan::stag(3),
         "elkcow" => Plan::elk_cow(3),
         "snowhare" => Plan::hare(3, 1.0),
         "moulthare" => Plan::hare(3, 0.5),
@@ -1762,7 +1765,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         -9.0
     };
     // The brown hare has the forest floor under it, not snow.
-    let summer = ["tiger", "whitetiger", "hare", "squirrel", "elk", "mouse", "rat", "deersummer", "deerfall"]
+    let summer = ["tiger", "whitetiger", "hare", "squirrel", "elk", "stag", "mouse", "rat", "deersummer", "deerfall"]
         .iter()
         .any(|n| what.starts_with(n)) || plan.name == "house cat";
     // `WALK=3.4`: from the side it walks, and is drawn after so many seconds.
@@ -1794,6 +1797,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "red fox" | "cartoon fox" => 0.52,
         "raccoon" => 0.42,
         "bull elk" => 2.45,
+        "red stag" => 1.90,
         "cow elk" => 1.75,
         "dog" => (plan.bones[foreplay_fauna::bone::CHEST].head.y / 0.58).max(0.52),
         // Any other big one from further off.
@@ -1877,7 +1881,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             0.020,
         ),
         // Room for the antlers.
-        _ if plan.name == "bull elk" => (
+        _ if matches!(plan.name, "bull elk" | "red stag") => (
             at + vec3(2.9, -0.08, 1.75) * far,
             at + vec3(0.0, 0.06, 0.15) * far,
             0.41,

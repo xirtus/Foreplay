@@ -48,6 +48,9 @@ pub fn called(what: &str) -> Option<&'static Kind> {
         ("eagle", &eagle::GOLDEN),
         ("hawk", &hawk::RED_TAILED),
         ("crane", &crane::SANDHILL),
+        ("duck", &foreplay_fauna::duck::MALLARD),
+        ("goose", &foreplay_fauna::goose::GREYLAG),
+        ("turkey", &foreplay_fauna::turkey::GOBBLER),
         ("roadrunner", &foreplay_fauna::roadrunner::ROADRUNNER),
         ("vulture", &vulture::TURKEY),
         ("griffon", &griffon::WHITE_BACKED),
@@ -1392,7 +1395,7 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
             crate::yard::behind(d)
         } else if kind.flipper.is_some() {
             crate::penguin::behind(kind.who, d)
-        } else if ["golden eagle", "red-tailed hawk", "sandhill crane", "greater roadrunner", "turkey vulture", "white-backed vulture"].contains(&kind.name) {
+        } else if ["golden eagle", "red-tailed hawk", "sandhill crane", "greater roadrunner", "mallard drake", "greylag goose", "wild turkey", "turkey vulture", "white-backed vulture"].contains(&kind.name) {
             hills(d)
         } else {
             sea(d)

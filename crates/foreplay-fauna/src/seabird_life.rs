@@ -1184,7 +1184,7 @@ mod tests {
     use super::*;
     use crate::{cormorant, crane, eagle, fowl, frigatebird, griffon, gull, hawk, pelican, tern, vulture};
 
-    const ALL: [&Kind; 11] = [
+    const ALL: [&Kind; 14] = [
         &gull::WESTERN,
         &pelican::CALIFORNIAN,
         &cormorant::DOUBLE_CRESTED,
@@ -1194,6 +1194,9 @@ mod tests {
         &hawk::RED_TAILED,
         &crane::SANDHILL,
         &crate::roadrunner::ROADRUNNER,
+        &crate::duck::MALLARD,
+        &crate::goose::GREYLAG,
+        &crate::turkey::GOBBLER,
         &vulture::TURKEY,
         &griffon::WHITE_BACKED,
     ];

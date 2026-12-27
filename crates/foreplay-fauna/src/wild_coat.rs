@@ -38,6 +38,8 @@ pub enum Wild {
     Elk {
         bull: bool,
     },
+    /// The red stag.
+    Stag,
 }
 
 /// Where a point is on an animal, with the numbers a coat is painted by.
@@ -162,6 +164,7 @@ impl Skin {
             Wild::Hare { white } => self.hare_at(&place, n, f32::from(white) * 0.01, bones),
             Wild::Squirrel => self.squirrel_at(&place, n, bones),
             Wild::Elk { bull } => self.elk_at(&place, n, bull),
+            Wild::Stag => self.stag_at(&place, n),
         };
         // Pads under the feet.
         // Those of a cat are laid on where its toes are.
@@ -1293,7 +1296,7 @@ impl Skin {
             Wild::Hare { white } => {
                 return self.hare_ear(across, up, inside, f32::from(white) * 0.01);
             }
-            Wild::Elk { .. } => return self.elk_ear(across, up, inside),
+            Wild::Elk { .. } | Wild::Stag => return self.elk_ear(across, up, inside),
             Wild::Squirrel => return self.squirrel_ear(across, up, inside),
             Wild::Fox => return self.fox_ear(across, up, inside),
             Wild::Dog => {
@@ -1424,7 +1427,7 @@ impl Skin {
                 )
             }
             // Dealt with above.
-            Wild::Hare { .. } | Wild::Squirrel | Wild::Elk { .. } | Wild::Dog | Wild::Fox => (Vec3::ZERO, Vec3::ZERO, 0.0),
+            Wild::Hare { .. } | Wild::Squirrel | Wild::Elk { .. } | Wild::Stag | Wild::Dog | Wild::Fox => (Vec3::ZERO, Vec3::ZERO, 0.0),
         };
         Spot {
             colour: c.lerp(edge, rim * 0.6),

@@ -15,7 +15,7 @@ pub(crate) fn of(name: &str) -> Option<Way> {
         "grey wolf" | "male grey wolf" | "coyote" | "red fox" | "cartoon fox" | "spotted hyena" | "dog" => land::DOG,
         "lynx" | "bobcat" | "house cat" | "mountain lion" | "leopard" | "tiger" | "lion" | "lioness" => land::CAT,
         "riding horse" | "zebra" => land::HORSE,
-        "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" | "gazelle" => land::DEER,
+        "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" | "red stag" | "gazelle" | "bighorn ram" | "llama" => land::DEER,
         "brown bear" => land::BEAR,
         "raccoon" => land::RACCOON,
         "house mouse" | "brown rat" => land::MOUSE,
@@ -37,7 +37,7 @@ pub(crate) fn of(name: &str) -> Option<Way> {
 pub(crate) fn lies(name: &str) -> &'static Lies {
     match name {
         "riding horse" | "zebra" => &rest::HORSE,
-        "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" | "gazelle" => &rest::DEER,
+        "white-tailed doe" | "white-tailed buck" | "bull elk" | "cow elk" | "red stag" | "gazelle" | "bighorn ram" | "llama" => &rest::DEER,
         "dromedary" => &rest::CAMEL,
         "cow" | "calf" | "bull" | "bison" | "buffalo" | "wildebeest" | "giraffe" => &rest::CATTLE,
         "pig" | "boar" | "hippopotamus" | "elephant" => &rest::PIG,

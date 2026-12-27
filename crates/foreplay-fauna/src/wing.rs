@@ -1110,6 +1110,9 @@ mod tests {
             sea("eagle", &eagle::GOLDEN),
             sea("hawk", &hawk::RED_TAILED),
             sea("crane", &crane::SANDHILL),
+            sea("duck", &crate::duck::MALLARD),
+            sea("goose", &crate::goose::GREYLAG),
+            sea("turkey", &crate::turkey::GOBBLER),
             sea("roadrunner", &crate::roadrunner::ROADRUNNER),
             sea("vulture", &vulture::TURKEY),
             sea("white-backed vulture", &griffon::WHITE_BACKED),
@@ -1128,17 +1131,24 @@ mod tests {
     /// The tips of the wings it really has go as far as Instinct says.
     #[test]
     fn the_tips_of_every_bird_go_as_far_as_measured() {
+        // All that is wrong at once, for the sake of whoever has to mend it.
+        let mut bad = Vec::new();
+        let mut check = |good: bool, what: String| {
+            if !good {
+                bad.push(what);
+            }
+        };
         for (name, mut fly, body) in all() {
             let far = |v: &&Vertex| ordered(v.pos.x);
             let tip = body.vertices.iter().max_by_key(far).expect("a body").pos.x;
             let span = fly.manner.span;
-            assert!(
+            check(
                 (2.0 * tip / span - 1.0).abs() < 0.03,
-                "{name}: {tip} of {span}"
+                format!("{name}: {tip} of {span}"),
             );
             let far = body.vertices.iter().max_by_key(far).expect("a body").pos;
             let off = far - fly.rest[usize::from(ARMS[0]) + 2] - fly.made()[2];
-            assert!(off.length() < 0.02 * span, "{name}: {off}");
+            check(off.length() < 0.02 * span, format!("{name}: {off}"));
             fly.beat = 1.0;
             let (mut low, mut high) = (f32::MAX, f32::MIN);
             for i in 0..200 {
@@ -1159,10 +1169,17 @@ mod tests {
             }
             let wants = fly.manner.way.stroke(0.0);
             println!("{name}: {low:.0} to {high:.0}, wants {wants}");
-            assert!(((high - low) / wants - 1.0).abs() < 0.15, "{name}");
+            check(
+                ((high - low) / wants - 1.0).abs() < 0.15,
+                format!("{name}: {low} to {high}, not {wants}"),
+            );
             // As far up as down as in the films, but for a few degrees.
-            assert!((0.5 * (high + low)).abs() < 8.0, "{name}");
+            check(
+                (0.5 * (high + low)).abs() < 8.0,
+                format!("{name}: {low} to {high}"),
+            );
         }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     /// A gliding pelican holds its arms up and its hands down as filmed, on
