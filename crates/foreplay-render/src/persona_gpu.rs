@@ -613,6 +613,18 @@ fn fs_persona_skin(in: SkinVertexOut) -> @location(0) vec4<f32> {
     let local_scatter = clamp(in.scatter_thickness.x, 0.0, 1.0);
     let local_thickness = clamp(in.scatter_thickness.y, 0.0, 1.0);
 
+    // Optional 8-band spectral skin optics packed into separable_sss_weights[0..6].w
+    // (0.0 on all .w lanes preserves legacy zero-padded shading identically).
+    let burley_mfp = vec3<f32>(
+        max(u_skin.separable_sss_weights[0].w, 0.0),
+        max(u_skin.separable_sss_weights[1].w, 0.0),
+        max(u_skin.separable_sss_weights[2].w, 0.0),
+    );
+    let cyanosis = clamp(u_skin.separable_sss_weights[3].w, 0.0, 1.0);
+    let erythema = clamp(u_skin.separable_sss_weights[4].w, 0.0, 1.0);
+    let spec_rough = clamp(u_skin.separable_sss_weights[5].w, 0.0, 1.0);
+    let has_spectral = (burley_mfp.x > 0.0) || (spec_rough > 0.0);
+
     // Procedural micro-pore relief + tangent-space normal perturbation.
     let pore = eval_pore_relief(in.uv, pore_scale);
     let n_base = normalize(in.world_normal);
@@ -630,27 +642,52 @@ fn fs_persona_skin(in: SkinVertexOut) -> @location(0) vec4<f32> {
     let effective_melanin = clamp(melanin + freckle_mask * 0.35 * freckle_density, 0.0, 1.0);
     let melanin_gain = exp(-effective_melanin * vec3<f32>(0.95, 1.75, 2.85));
 
-    // Dermal hemoglobin flush modulated by local thickness & subsurface translucency.
+    // Dermal hemoglobin flush modulated by local thickness & subsurface translucency,
+    // shifted toward oxygenated erythema and deoxygenated hypoxic blue-violet cyanosis
+    // when live 8-band spectral lanes are populated.
     let thinness = 1.0 - local_thickness;
     let vascular_color = vec3<f32>(0.88, 0.19, 0.16);
     let dermal_base = vec3<f32>(0.76, 0.56, 0.48) * melanin_gain;
-    let albedo = mix(dermal_base, vascular_color * melanin_gain, hemoglobin_flush * (0.25 + 0.55 * thinness));
+    var albedo = mix(dermal_base, vascular_color * melanin_gain, hemoglobin_flush * (0.25 + 0.55 * thinness));
+    if (has_spectral) {
+        let erythema_tint = vec3<f32>(0.90, 0.21, 0.18) * melanin_gain;
+        let cyanosis_tint = vec3<f32>(0.34, 0.28, 0.58) * melanin_gain;
+        albedo = mix(albedo, erythema_tint, erythema * (0.18 + 0.32 * thinness));
+        albedo = mix(albedo, cyanosis_tint, cyanosis * (0.28 + 0.42 * thinness));
+    }
 
-    // 6-tap Separable SSS diffusion profile weighted by local scatter radius.
+    // 6-tap Separable SSS diffusion profile weighted by local scatter radius & Burley MFP.
     let n_dot_l = dot(n_perturbed, light_dir);
     let wrap_base = clamp((n_dot_l + 0.35 * local_scatter) / (1.0 + 0.35 * local_scatter), 0.0, 1.0);
+    let has_burley = burley_mfp.x > 0.0;
+    let effective_scatter_mm = select(scatter_radius_mm, burley_mfp.x, has_burley);
+    let sss_norm = clamp(effective_scatter_mm / 3.0, 0.15, 2.0) * local_scatter;
+    let spectral_wrap_rgb = select(
+        vec3<f32>(1.0),
+        clamp(burley_mfp / max(burley_mfp.x, 1e-4), vec3<f32>(0.20), vec3<f32>(1.0)),
+        has_burley,
+    );
     var sss_irradiance = vec3<f32>(0.0);
-    let sss_norm = clamp(scatter_radius_mm / 3.0, 0.15, 2.0) * local_scatter;
     for (var k: u32 = 0u; k < 6u; k = k + 1u) {
         let tap_w = u_skin.separable_sss_weights[k].rgb;
-        let tap_wrap = clamp(n_dot_l + (0.08 * f32(k + 1u)) * sss_norm, 0.0, 1.0);
-        sss_irradiance = sss_irradiance + tap_w * mix(max(n_dot_l, 0.0), tap_wrap, 0.72);
+        let tap_wrap = clamp(
+            vec3<f32>(n_dot_l) + vec3<f32>(0.08 * f32(k + 1u) * sss_norm) * spectral_wrap_rgb,
+            vec3<f32>(0.0),
+            vec3<f32>(1.0),
+        );
+        sss_irradiance = sss_irradiance + tap_w * mix(vec3<f32>(max(n_dot_l, 0.0)), tap_wrap, 0.72);
     }
 
     // Back-scattering dermal translucency through thin regions (ears, nostrils).
     let back_dot = clamp(dot(view_dir, -light_dir + n_base * 0.45), 0.0, 1.0);
     let back_sss = pow(max(back_dot, 1e-5), 2.5) * thinness * hemoglobin_flush * 0.45;
-    let diffuse_sss = albedo * (sss_irradiance + vec3<f32>(0.85, 0.22, 0.14) * back_sss + vec3<f32>(0.04) * wrap_base);
+    let back_tint_base = vec3<f32>(0.85, 0.22, 0.14);
+    let back_tint = select(
+        back_tint_base,
+        mix(back_tint_base * (1.0 + 0.35 * erythema), vec3<f32>(0.38, 0.24, 0.62), cyanosis * 0.65),
+        has_spectral,
+    );
+    let diffuse_sss = albedo * (sss_irradiance + back_tint * back_sss + vec3<f32>(0.04) * wrap_base);
 
     // Dual-lobe specular: skin epidermis + sebum/oil/sweat relief lobe.
     let h_vec = normalize(light_dir + view_dir);
@@ -660,8 +697,19 @@ fn fs_persona_skin(in: SkinVertexOut) -> @location(0) vec4<f32> {
     let f0 = pow((1.0 - ior) / (1.0 + ior), 2.0);
     let fresnel = fresnel_schlick_skin(h_dot_v, f0);
 
-    let rough_base = clamp(0.46 - 0.18 * sweat_amount + 0.10 * (pore.z - 0.5), 0.10, 0.85);
-    let rough_oil = clamp(0.16 - 0.08 * sweat_amount, 0.04, 0.45);
+    let rough_base_legacy = clamp(0.46 - 0.18 * sweat_amount + 0.10 * (pore.z - 0.5), 0.10, 0.85);
+    let rough_oil_legacy = clamp(0.16 - 0.08 * sweat_amount, 0.04, 0.45);
+    let has_spec_rough = spec_rough > 0.0;
+    let rough_base = select(
+        rough_base_legacy,
+        clamp(mix(rough_base_legacy, spec_rough + 0.08 * (pore.z - 0.5), 0.75), 0.08, 0.85),
+        has_spec_rough,
+    );
+    let rough_oil = select(
+        rough_oil_legacy,
+        clamp(mix(rough_oil_legacy, spec_rough * 0.35, 0.65), 0.04, 0.45),
+        has_spec_rough,
+    );
     let spec_base = ggx_ndf(n_dot_h, rough_base) * fresnel * 0.35;
     let spec_oil = ggx_ndf(n_dot_h, rough_oil) * fresnel * (oil_sheen * 0.65 + sweat_amount * 0.85);
     let specular = vec3<f32>(spec_base + spec_oil) * clamp(n_dot_l, 0.0, 1.0) / max(4.0 * n_dot_v, 0.1);
@@ -1830,7 +1878,19 @@ fn eval_studio_light(
 ) -> vec3<f32> {
     let n_dot_l = dot(n, light_dir);
     let n_dot_l_sat = clamp(n_dot_l, 0.0, 1.0);
-    let sss_norm = clamp(scatter_radius_mm / 3.0, 0.15, 1.6) * local_scatter;
+    let burley_mfp = vec3<f32>(
+        max(u_skin.separable_sss_weights[0].w, 0.0),
+        max(u_skin.separable_sss_weights[1].w, 0.0),
+        max(u_skin.separable_sss_weights[2].w, 0.0),
+    );
+    let has_burley = burley_mfp.x > 0.0;
+    let eff_scatter_mm = select(scatter_radius_mm, burley_mfp.x, has_burley);
+    let sss_norm = clamp(eff_scatter_mm / 3.0, 0.15, 1.6) * local_scatter;
+    let spectral_wrap_rgb = select(
+        vec3<f32>(1.0),
+        clamp(burley_mfp / max(burley_mfp.x, 1e-4), vec3<f32>(0.20), vec3<f32>(1.0)),
+        has_burley,
+    );
 
     // Wrap subsurface scattering tinted warm red along the shadow terminator.
     let wrap_amt = 0.28 + 0.25 * local_scatter;
@@ -1841,8 +1901,9 @@ fn eval_studio_light(
     var sss_irradiance = vec3<f32>(0.0);
     for (var k: u32 = 0u; k < 6u; k = k + 1u) {
         let tap_w = u_skin.separable_sss_weights[k].rgb;
-        let tap_wrap = clamp((n_dot_l + (0.075 * f32(k + 1u)) * sss_norm) / (1.0 + 0.075 * f32(k + 1u) * sss_norm), 0.0, 1.0);
-        sss_irradiance = sss_irradiance + tap_w * mix(n_dot_l_sat, tap_wrap, 0.65);
+        let step_rgb = vec3<f32>(0.075 * f32(k + 1u) * sss_norm) * spectral_wrap_rgb;
+        let tap_wrap = clamp((vec3<f32>(n_dot_l) + step_rgb) / (vec3<f32>(1.0) + step_rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+        sss_irradiance = sss_irradiance + tap_w * mix(vec3<f32>(n_dot_l_sat), tap_wrap, 0.65);
     }
 
     // Back-scattering dermal translucency through thin regions (ears, nostrils, outer cheeks).
@@ -2048,7 +2109,15 @@ fn fs_persona_mesh(in: MeshVertexOut, @builtin(front_facing) front_facing: bool)
         clamp(((hemoglobin_flush - 0.25) * 0.15 + max(srmf_flush_mask - 1.0, 0.0) * 0.14) * srmf_flush_mask, 0.0, 0.28),
         has_albedo_tex,
     );
-    let albedo = mix(base_surface, vascular_tint, flush_strength);
+    var albedo = mix(base_surface, vascular_tint, flush_strength);
+    let mesh_burley_x = max(u_skin.separable_sss_weights[0].w, 0.0);
+    let mesh_cyanosis = clamp(u_skin.separable_sss_weights[3].w, 0.0, 1.0);
+    let mesh_erythema = clamp(u_skin.separable_sss_weights[4].w, 0.0, 1.0);
+    let mesh_spec_rough = clamp(u_skin.separable_sss_weights[5].w, 0.0, 1.0);
+    if ((mesh_burley_x > 0.0) || (mesh_spec_rough > 0.0)) {
+        albedo = mix(albedo, vascular_tint, mesh_erythema * (0.14 + 0.24 * thinness));
+        albedo = mix(albedo, base_surface * vec3<f32>(0.62, 0.56, 1.18), mesh_cyanosis * (0.24 + 0.36 * thinness));
+    }
     let local_flush = clamp(hemoglobin_flush * clamp(srmf_flush_mask, 0.0, 1.5), 0.0, 1.0);
 
     let view_dir = normalize(u_frame.camera_pos_time.xyz - in.world_pos);
@@ -2059,8 +2128,18 @@ fn fs_persona_mesh(in: MeshVertexOut, @builtin(front_facing) front_facing: bool)
     let spec_gain = mix(mix(0.30, 1.70, srmf_spec), 1.0, authored_metallic);
     // Metals have no diffuse lobe; authored metallic 0 (T_Body_SRMF.B) leaves this equal to albedo.
     let diffuse_albedo = albedo * (1.0 - authored_metallic);
-    let rough_base0 = clamp(srmf_rough - 0.16 * sweat_amount + 0.06 * (pore.z - 0.5), 0.08, 0.96);
-    let rough_oil0 = clamp(srmf_rough * 0.51 - 0.10 * sweat_amount, 0.04, 0.62);
+    let rough_base_legacy = clamp(srmf_rough - 0.16 * sweat_amount + 0.06 * (pore.z - 0.5), 0.08, 0.96);
+    let rough_oil_legacy = clamp(srmf_rough * 0.51 - 0.10 * sweat_amount, 0.04, 0.62);
+    let rough_base0 = select(
+        rough_base_legacy,
+        clamp(mix(rough_base_legacy, mesh_spec_rough + 0.06 * (pore.z - 0.5), 0.65), 0.08, 0.96),
+        mesh_spec_rough > 0.0,
+    );
+    let rough_oil0 = select(
+        rough_oil_legacy,
+        clamp(mix(rough_oil_legacy, mesh_spec_rough * 0.42, 0.55), 0.04, 0.62),
+        mesh_spec_rough > 0.0,
+    );
     // S8: spread both GGX lobes by the detail-normal variance
     // (alpha_eff = sqrt(alpha^2 + variance)); it is 0 when disabled.
     let rough_base = roughness_with_normal_variance(rough_base0, detail_normal_variance);
@@ -2455,6 +2534,30 @@ impl PersonaGpuFrameDispatch {
             fabric_layers: Vec::new(),
             garment_stencil_layers: Vec::new(),
         }
+    }
+
+    /// Packs a live 8-band [`foreplay_persona::SpectralSkinEvaluation`] into the 6 `.w`
+    /// lanes of `self.uniforms.separable_sss_weights` without changing the 128-byte ABI.
+    #[must_use]
+    pub fn with_spectral_evaluation(
+        mut self,
+        spectral: &foreplay_persona::SpectralSkinEvaluation,
+    ) -> Self {
+        self.uniforms.pack_spectral_evaluation(spectral);
+        self
+    }
+
+    /// Evaluates and packs live 8-band spectral skin optics from `phys` at arterial
+    /// `oxygen_saturation` (`0..=1`, e.g. `0.98` normoxic or `0.80` hypoxic).
+    #[must_use]
+    pub fn with_physiological_spectral(
+        mut self,
+        phys: &foreplay_persona::PhysiologicalSkinState,
+        oxygen_saturation: f32,
+    ) -> Self {
+        let spectral = phys.evaluate_spectral(self.uniforms.pigment_scatter[0], oxygen_saturation);
+        self.uniforms.pack_spectral_evaluation(&spectral);
+        self
     }
 
     /// Attaches `HeroLod0` 3D [`HairStrand`] curves and an optional [`HairVolumeVoxelGrid`]
@@ -7226,6 +7329,71 @@ mod tests {
             assert!(
                 pipeline_err.is_none(),
                 "persona_gpu wgpu pipeline creation failed: {pipeline_err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn persona_spectral_skin_wgsl_lanes_validate_and_modulate_offscreen_render() {
+        assert!(PERSONA_SKIN_SSS_WGSL.contains("u_skin.separable_sss_weights[0].w"));
+        assert!(PERSONA_SKIN_SSS_WGSL.contains("u_skin.separable_sss_weights[3].w"));
+        assert!(PERSONA_SKIN_SSS_WGSL.contains("u_skin.separable_sss_weights[4].w"));
+        assert!(PERSONA_SKIN_SSS_WGSL.contains("u_skin.separable_sss_weights[5].w"));
+        assert!(PERSONA_MESH_SSS_WGSL.contains("u_skin.separable_sss_weights[0].w"));
+        assert!(PERSONA_MESH_SSS_WGSL.contains("u_skin.separable_sss_weights[3].w"));
+        assert!(PERSONA_MESH_SSS_WGSL.contains("u_skin.separable_sss_weights[4].w"));
+        assert!(PERSONA_MESH_SSS_WGSL.contains("u_skin.separable_sss_weights[5].w"));
+
+        let render_device = crate::WgpuRenderDevice::new_or_fallback();
+        if let Some(device) = render_device.device() {
+            for (label, wgsl) in [
+                ("persona_skin_sss_spectral", PERSONA_SKIN_SSS_WGSL),
+                ("persona_mesh_sss_spectral", PERSONA_MESH_SSS_WGSL),
+            ] {
+                let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                let _sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(label),
+                    source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+                });
+                let err = pollster::block_on(scope.pop());
+                assert!(err.is_none(), "{label} failed wgpu/naga validation: {err:?}");
+            }
+        }
+
+        // Verify live spectral packing shifts offscreen skin render pixels under hypoxia.
+        let complexion = SkinComplexionParams {
+            melanin: 0.22,
+            hemoglobin_flush: 0.30,
+            ..Default::default()
+        };
+        let phys = foreplay_persona::PhysiologicalSkinState {
+            heart_rate_bpm: 135.0,
+            blush_intensity: 0.35,
+            exertion_sweat: 0.20,
+            ..Default::default()
+        };
+        let normoxic_dispatch = PersonaGpuFrameDispatch::new(&complexion, PersonaLodTier::HeroLod0)
+            .with_physiological_spectral(&phys, 0.98);
+        let hypoxic_dispatch = PersonaGpuFrameDispatch::new(&complexion, PersonaLodTier::HeroLod0)
+            .with_physiological_spectral(&phys, 0.78);
+        assert!(normoxic_dispatch.uniforms.has_spectral_optics());
+        assert!(
+            hypoxic_dispatch.uniforms.spectral_cyanosis()
+                > normoxic_dispatch.uniforms.spectral_cyanosis() + 0.25
+        );
+
+        let rgba_norm = render_device
+            .render_persona_offscreen_rgba(&normoxic_dispatch, 48, 48)
+            .expect("normoxic spectral offscreen render must succeed");
+        let rgba_hypox = render_device
+            .render_persona_offscreen_rgba(&hypoxic_dispatch, 48, 48)
+            .expect("hypoxic spectral offscreen render must succeed");
+        assert_eq!(rgba_norm.len(), 48 * 48 * 4);
+        assert_eq!(rgba_hypox.len(), 48 * 48 * 4);
+        if render_device.device().is_some() {
+            assert_ne!(
+                rgba_norm, rgba_hypox,
+                "hypoxic spectral cyanosis lane must visibly shift rendered skin pixels"
             );
         }
     }
