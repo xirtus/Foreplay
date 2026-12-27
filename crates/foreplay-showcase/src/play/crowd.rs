@@ -34,12 +34,13 @@ use super::rpg::content::{roster, Place};
 use super::rpg::nav::NavGraph;
 use super::rpg::npc::Places;
 use super::stands::{Hands, Spot, Stands, COMPANY};
-use super::voices::{Heard, Lines, Voice};
+use super::voices::{help_cry, pain_cry, Heard, Lines, SpeechIntent, Voice};
 use super::{DynDraw, TexturedDraw};
 use crate::layout::{Layout, RoadKind};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_people::{FaceMuscles, MotionLibrary, Mover, Partner, Person, PersonRecipe, Style};
 use foreplay_eris::cast::{Deed, Social, Who};
+use foreplay_eris::inner::Feels;
 use foreplay_eris::living::land::PlaceId;
 use foreplay_eris::living::life::Mode;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
@@ -48,8 +49,8 @@ use foreplay_motion::choice::{Chooser, Move, Senses, Word};
 use foreplay_motion::duo::{Build as DuoBuild, Duo, Kind as DuoKind, Place as DuoPlace, Together};
 use foreplay_motion::mood::Bearing;
 use foreplay_motion::reflex::{Aches, Wits};
-use foreplay_audio::IslandSoundscape;
-use foreplay_persona::{Utterance, When};
+use foreplay_audio::{IslandSoundscape, VoiceEffort};
+use foreplay_persona::{Delivery, Utterance, When};
 use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
 use crate::workers::Away;
 
@@ -100,6 +101,12 @@ pub struct Walker {
     body: Chooser,
     /// Down after a fall: where, and which way they face.
     lies: Option<(Vec3, f32)>,
+    /// Previous-frame lying state so 3D falls report `How::Fall` once on transition.
+    was_lying: bool,
+    /// Cooldown seconds before another 3D fall accident can trigger.
+    fall_cool: f32,
+    /// Real-time shock reaction after witnessing a nearby car hit or brawl.
+    shock: Option<WitnessShock>,
     /// What the living town has them do, and what their route leads to.
     aim: Option<Aim>,
     goal: Option<Aim>,
@@ -129,7 +136,28 @@ struct Errand {
     at_it: Option<(f32, f32)>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct WitnessShock {
+    at: Vec3,
+    until: f32,
+    strong: f32,
+}
+
 impl Walker {
+    fn shock_feels(&self, now: f32) -> Feels {
+        let Some(s) = self.shock else { return Feels::CALM };
+        let left = (s.until - now).max(0.0);
+        if left <= 0.0 {
+            return Feels::CALM;
+        }
+        let fade = (left / 3.0).clamp(0.0, 1.0);
+        Feels {
+            surprised: (s.strong * fade).clamp(0.0, 1.0),
+            afraid: (0.85 * s.strong * fade).clamp(0.0, 1.0),
+            ..Feels::CALM
+        }
+    }
+
     fn rand(&mut self) -> f32 {
         self.rng ^= self.rng << 13;
         self.rng ^= self.rng >> 7;
@@ -216,6 +244,10 @@ pub struct Crowd {
     provoked: Option<(f32, Option<[usize; 2]>)>,
     /// What each says now, and what there is to say.
     voices: Vec<Voice>,
+    /// Active vocal effort per walker (e.g. `Shouting` for urgent pain/help cries).
+    voice_efforts: Vec<VoiceEffort>,
+    /// Rate-limit cooldown so nearby witnesses don't spam overlapping help cries (s).
+    witness_cry_cool: f32,
     pub lines: Lines,
     /// Who talks to the player, and turns to them.
     tells: Option<usize>,
@@ -252,6 +284,8 @@ struct Fight {
     /// Who still belongs to it, and whether the living town knows how it ended.
     in_it: [bool; 2],
     told: bool,
+    last_landed: [u32; 2],
+    last_down: [bool; 2],
 }
 
 impl std::fmt::Debug for Crowd {
@@ -472,7 +506,7 @@ impl Crowd {
         }
         let mut walkers = Vec::new();
         for i in 0..size() {
-            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, stuck: 0.0, tries: 0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None, body: Chooser::default(), lies: None, aim: None, goal: None, inside: None, aches: Aches::default(), pale: 0.0, marks: Vec::new(), sling: None, bed: None };
+            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, stuck: 0.0, tries: 0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None, body: Chooser::default(), lies: None, was_lying: false, fall_cool: 0.0, shock: None, aim: None, goal: None, inside: None, aches: Aches::default(), pale: 0.0, marks: Vec::new(), sling: None, bed: None };
             let start = Self::destination(&places, &mut w);
             let p = start + Vec2::new(w.rand() - 0.5, w.rand() - 0.5) * 6.0;
             w.pos = Vec3::new(p.x, nav.stand_height(world, p), p.y);
@@ -524,13 +558,49 @@ impl Crowd {
             let who = v.next().filter(|w| *w != "any").map(str::parse).transpose().ok()?;
             Some((who, v.next()?.to_string(), v.next().map_or(Ok(0.0), str::parse).ok()?))
         });
-        Self { aside: false, walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, meetings: Vec::new(), lives: None, fights: Vec::new(), downs: Vec::new(), moves: None, beds: Vec::new(), eye: Vec3::INFINITY, provoked: None, voices: (0..n).map(|_| Voice::default()).collect(), lines: Lines::from_env(), tells: None, player: None, asked, told: 0, sound_lag: 0.0 }
+        Self { aside: false, walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, meetings: Vec::new(), lives: None, fights: Vec::new(), downs: Vec::new(), moves: None, beds: Vec::new(), eye: Vec3::INFINITY, provoked: None, voices: (0..n).map(|_| Voice::default()).collect(), voice_efforts: vec![VoiceEffort::Conversational; n], witness_cry_cool: 0.0, lines: Lines::from_env(), tells: None, player: None, asked, told: 0, sound_lag: 0.0 }
+    }
+
+    /// Has walker `i` say something with an explicit vocal effort; `false` if they were to say it
+    /// only when quiet, and aren't.
+    pub fn say_with_effort(&mut self, i: usize, what: Utterance<Heard>, when: When, effort: VoiceEffort) -> bool {
+        let clock = self.stands.clock;
+        if self.voices.get_mut(i).is_some_and(|v| v.say(what, when, clock)) {
+            if let Some(slot) = self.voice_efforts.get_mut(i) {
+                *slot = effort;
+            }
+            return true;
+        }
+        false
     }
 
     /// Has walker `i` say something; `false` if they were to say it only when quiet, and aren't.
     pub fn say(&mut self, i: usize, what: Utterance<Heard>, when: When) -> bool {
-        let clock = self.stands.clock;
-        self.voices.get_mut(i).is_some_and(|v| v.say(what, when, clock))
+        self.say_with_effort(i, what, when, VoiceEffort::Conversational)
+    }
+
+    /// Plays a recorded `Hurt` line or zero-asset synthesized pain cry on walker `i`.
+    fn cry_pain(&mut self, i: usize, severe: bool) {
+        let Some(seed) = self.walkers.get(i).map(|w| w.rng) else { return };
+        let cry = self
+            .lines
+            .for_intent(SpeechIntent::Hurt, self.told, seed)
+            .unwrap_or_else(|| pain_cry(seed, severe));
+        if self.say_with_effort(i, cry, When::Now, VoiceEffort::Shouting) {
+            self.told += 1;
+        }
+    }
+
+    /// Plays a recorded `Help` line or zero-asset synthesized help cry on witness `i`.
+    fn cry_help(&mut self, i: usize) {
+        let Some(seed) = self.walkers.get(i).map(|w| w.rng) else { return };
+        let cry = self
+            .lines
+            .for_intent(SpeechIntent::Help, self.told, seed)
+            .unwrap_or_else(|| help_cry(seed));
+        if self.say_with_effort(i, cry, When::IfQuiet, VoiceEffort::Shouting) {
+            self.told += 1;
+        }
     }
 
     /// Who the player at `at` could talk to: a passer-by at arm's length who isn't dancing
@@ -563,10 +633,9 @@ impl Crowd {
     pub fn sounds(&self, mix: &mut IslandSoundscape) {
         for (i, (w, v)) in self.walkers.iter().zip(&self.voices).enumerate() {
             if let Some((line, t)) = v.sound(self.stands.clock).filter(|_| w.inside.is_none()) {
-                let effort = if v.delivery() == Some(foreplay_persona::Delivery::Sung) {
-                    foreplay_audio::VoiceEffort::Sung
-                } else {
-                    foreplay_audio::VoiceEffort::Conversational
+                let effort = match v.delivery() {
+                    Some(Delivery::Sung) => VoiceEffort::Sung,
+                    _ => self.voice_efforts.get(i).copied().unwrap_or(VoiceEffort::Conversational),
                 };
                 mix.set_voice_with_effort(i as u32, line, w.pos + Vec3::Y * MOUTH, t, effort);
             }
@@ -643,7 +712,7 @@ impl Crowd {
             {
                 court.busy = false;
             }
-            (w.game, w.goal, w.aim, w.lies, w.body, w.speed) = (None, None, None, None, Chooser::default(), 0.0);
+            (w.game, w.goal, w.aim, w.lies, w.was_lying, w.fall_cool, w.shock, w.body, w.speed) = (None, None, None, None, false, 0.0, None, Chooser::default(), 0.0);
             self.goes_in(i, &lives, world);
         }
         self.lives = Some(lives);
@@ -787,12 +856,36 @@ impl Crowd {
         for w in &self.walkers {
             self.stands.cast.get_mut(w.who).at = w.pos;
         }
+        self.witness_cry_cool = (self.witness_cry_cool - dt).max(0.0);
+        for i in 0..n {
+            self.walkers[i].fall_cool = (self.walkers[i].fall_cool - dt).max(0.0);
+            self.sync_fall(i);
+        }
         self.lives_on(dt, world, avoid);
         self.fights_on(dt, world, avoid);
         self.downs_on(dt, world);
         self.stands.step(dt, self.hour);
-        for v in &mut self.voices {
+        let now = self.stands.clock as f32;
+        for (i, v) in self.voices.iter_mut().enumerate() {
             v.step(self.stands.clock);
+            if !v.talks() && let Some(slot) = self.voice_efforts.get_mut(i) {
+                *slot = VoiceEffort::Conversational;
+            }
+        }
+        for w in &mut self.walkers {
+            if w.shock.is_some_and(|s| now >= s.until) {
+                w.shock = None;
+                if self.lives.is_none() {
+                    self.stands.days.remove(&w.who);
+                }
+            } else if w.shock.is_some() {
+                let shock_feels = w.shock_feels(now);
+                if self.lives.is_none() {
+                    self.stands.days.insert(w.who, shock_feels);
+                } else if let Some(day) = self.stands.days.get_mut(&w.who) {
+                    *day = day.over(shock_feels.all());
+                }
+            }
         }
         let here = |i: &usize| self.people.get(*i).is_some_and(Option::is_some);
         let about = (0..n).filter(here).find(|i| self.walkers[*i].inside.is_none());
@@ -824,9 +917,22 @@ impl Crowd {
                 (w.yaw, w.speed) = (yaw, 0.0);
                 continue;
             }
+            let in_meeting = self.meetings.iter().any(|m| m.who.contains(&i));
+            // Who witnessed a nearby violent incident stops briefly and turns toward it.
+            if let Some(shock) = self.walkers[i].shock {
+                let w = &mut self.walkers[i];
+                let busy = w.sits() || w.game.is_some() || self.couple.as_ref().is_some_and(|c| c.who.contains(&i)) || in_meeting;
+                if !busy && !matches!(w.aim, Some(Aim::Fights(..))) {
+                    w.speed = 0.0;
+                    let to = shock.at - w.pos;
+                    if to.x * to.x + to.z * to.z > 1e-4 {
+                        w.yaw = wrap_pi(w.yaw + wrap_pi(to.x.atan2(to.z) - w.yaw).clamp(-8.0 * dt, 8.0 * dt));
+                    }
+                    continue;
+                }
+            }
             // Who talks on their way stands still for it, and turns to the player if they
             // are the one they talk to.
-            let in_meeting = self.meetings.iter().any(|m| m.who.contains(&i));
             let w = &mut self.walkers[i];
             if self.voices[i].talks() && !w.sits() && w.game.is_none() && !self.couple.as_ref().is_some_and(|c| c.who.contains(&i)) && !in_meeting {
                 w.speed = 0.0;
@@ -1111,7 +1217,12 @@ impl Crowd {
         }
         let Some(lives) = &mut self.lives else { return };
         lives.makes_room(world, avoid, &self.fights.iter().map(|f| f.who).collect::<Vec<_>>());
+        let now = self.stands.clock as f32;
         for (i, w) in self.walkers.iter_mut().enumerate() {
+            w.aches = lives.aches(i);
+            w.pale = lives.pale(i);
+            w.marks = lives.marks(i);
+            w.sling = lives.sling(i);
             if self.fights.iter().any(|f| f.of(i).is_some()) {
                 continue;
             }
@@ -1131,11 +1242,7 @@ impl Crowd {
             }
             let aim = lives.aim(i, w.pos, &mut self.stands);
             w.aim = Some(aim);
-            w.aches = lives.aches(i);
-            w.pale = lives.pale(i);
-            w.marks = lives.marks(i);
-            w.sling = lives.sling(i);
-            self.stands.days.insert(w.who, lives.world.feels(lives.who[i]));
+            self.stands.days.insert(w.who, lives.world.feels(lives.who[i]).over(w.shock_feels(now).all()));
             if aim != Aim::Out && let Some(l) = self.stands.cast.get_mut(w.who).life.as_mut() {
                 // Nothing on the plaza is for them now.
                 l.needs.fill(0.0);
@@ -1191,6 +1298,13 @@ impl Crowd {
     /// A car hits walker `i` with `speed`, metres a second. What it does to them is the living
     /// town's, and stays.
     pub fn run_over(&mut self, i: usize, hit: Hit, speed: f32) {
+        self.run_over_by(i, hit, speed, false);
+    }
+
+    /// A car hits walker `i` with `speed`, metres a second; `by_player` attributes the strike to
+    /// the player in Eris when they drove the vehicle.
+    pub fn run_over_by(&mut self, i: usize, hit: Hit, speed: f32, by_player: bool) {
+        let incident_pos = self.walkers[i].pos;
         let mut down = Down { who: i, hero: None, rests: None, phys: Physique::default(), vel: self.walkers[i].anim().velocity, time: 0.0, rest: 0.0, stays: false };
         if !self.people.is_empty() {
             // Nobody has seen those who are still being built.
@@ -1202,15 +1316,132 @@ impl Crowd {
             down.hero = Hero::of_person(body, moves.clone()).map(Box::new);
             down.rests = Some(Rests { mover, hands, ball, partner });
         }
-        if let Some(l) = &mut self.lives {
-            l.run_over(i, speed);
-        }
+        let incident = self.lives.as_mut().and_then(|l| {
+            let ev = l.run_over_by(i, speed, by_player);
+            let w = &mut self.walkers[i];
+            w.aches = l.aches(i);
+            w.pale = l.pale(i);
+            w.marks = l.marks(i);
+            w.sling = l.sling(i);
+            ev
+        });
         self.cancel_meeting(i);
         let w = &mut self.walkers[i];
-        (w.errand, w.game, w.goal, w.body, w.lies) = (None, None, None, Chooser::default(), None);
+        (w.errand, w.game, w.goal, w.body, w.lies, w.was_lying, w.shock) = (None, None, None, Chooser::default(), None, false, None);
         w.route.clear();
         down.phys.hit(hit);
         self.downs.push(down);
+        let severe = speed >= 8.0;
+        self.cry_pain(i, severe);
+        let clock = self.stands.clock as f32;
+        self.react_witnesses_for(incident_pos, i, by_player, severe, clock, incident);
+    }
+
+    /// Reports a normal-walking 3D fall (`mover.lies()` transitioning `false -> true`) into Eris
+    /// as a [`How::Fall`](foreplay_eris::living::wounds::How::Fall) accident with cooldown.
+    fn sync_fall(&mut self, i: usize) {
+        let now_lying = self.walkers[i].lies.is_some();
+        let triggers = now_lying
+            && !self.walkers[i].was_lying
+            && self.walkers[i].fall_cool <= 0.0
+            && self.walkers[i].inside.is_none()
+            && !self.fighting(i)
+            && !self.is_down(i);
+        if triggers {
+            let hard = (0.15 + 0.12 * self.walkers[i].speed.max(self.walkers[i].pace)).clamp(0.15, 0.42);
+            if let Some(l) = &mut self.lives {
+                l.fell(i, hard);
+                let w = &mut self.walkers[i];
+                w.aches = l.aches(i);
+                w.pale = l.pale(i);
+                w.marks = l.marks(i);
+                w.sling = l.sling(i);
+            }
+            self.walkers[i].fall_cool = 4.0;
+            self.cry_pain(i, hard >= 0.35);
+        }
+        self.walkers[i].was_lying = now_lying;
+    }
+
+    /// Alerts nearby active walkers (`<= 18 m`) to a real-time violent incident: cancels casual
+    /// wandering/meetings briefly, turns them toward `incident_pos`, raises surprise/fear `Feels`,
+    /// feeds spatial bystanders into Eris (`witness_harm`), and triggers a single rate-limited
+    /// help cry on the nearest witness.
+    pub fn react_witnesses(&mut self, incident_pos: Vec3, victim_idx: usize, severe: bool, t: f32) -> usize {
+        self.react_witnesses_by(incident_pos, victim_idx, false, severe, t)
+    }
+
+    /// Same as [`Self::react_witnesses`], also passing whether the player caused the harm so
+    /// Eris witnesses can record offender grudges and police reports.
+    pub fn react_witnesses_by(
+        &mut self,
+        incident_pos: Vec3,
+        victim_idx: usize,
+        by_player: bool,
+        severe: bool,
+        t: f32,
+    ) -> usize {
+        self.react_witnesses_for(incident_pos, victim_idx, by_player, severe, t, None)
+    }
+
+    fn react_witnesses_for(
+        &mut self,
+        incident_pos: Vec3,
+        victim_idx: usize,
+        by_player: bool,
+        severe: bool,
+        t: f32,
+        cause: Option<foreplay_eris::living::story::EventId>,
+    ) -> usize {
+        const WITNESS_REACH: f32 = 18.0;
+        let duration = if severe { 4.5 } else { 2.8 };
+        let strong = if severe { 0.95 } else { 0.65 };
+        let mut eligible = Vec::new();
+        for j in 0..self.walkers.len() {
+            if j == victim_idx || self.fighting(j) || self.is_down(j) {
+                continue;
+            }
+            let w = &self.walkers[j];
+            if w.inside.is_some() || w.bed.is_some() || w.lies.is_some() {
+                continue;
+            }
+            let dist = w.pos.distance(incident_pos);
+            if dist <= WITNESS_REACH {
+                eligible.push((dist, j));
+            }
+        }
+        if eligible.is_empty() {
+            return 0;
+        }
+        eligible.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for &(_, j) in &eligible {
+            self.cancel_meeting(j);
+            let w = &mut self.walkers[j];
+            if !w.sits() && w.game.is_none() {
+                w.route.clear();
+                w.speed = 0.0;
+                w.linger = 0.0;
+            }
+            let to = incident_pos - w.pos;
+            if to.x * to.x + to.z * to.z > 1e-4 {
+                // Immediately start turning toward the incident; `step` completes the turn smoothly.
+                let want = to.x.atan2(to.z);
+                w.yaw = wrap_pi(w.yaw + wrap_pi(want - w.yaw).clamp(-1.2, 1.2));
+            }
+            w.shock = Some(WitnessShock { at: incident_pos, until: t + duration, strong });
+            let shock_feels = w.shock_feels(t);
+            let merged = self.stands.days.get(&w.who).copied().unwrap_or(Feels::CALM).over(shock_feels.all());
+            self.stands.days.insert(w.who, merged);
+            if let Some(l) = &mut self.lives {
+                l.witness_harm(j, victim_idx, by_player, severe, cause);
+            }
+        }
+        if self.witness_cry_cool <= 0.0 {
+            let nearest = eligible[0].1;
+            self.cry_help(nearest);
+            self.witness_cry_cool = 3.5;
+        }
+        eligible.len()
     }
 
     /// Whoever a car has hit falls, lies there, and gets up if they can.
@@ -1257,90 +1488,124 @@ impl Crowd {
     /// Who has come to blows goes to an open spot and fights it out there; then the living town
     /// hears who won and what it cost, and both go their ways.
     fn fights_on(&mut self, dt: f32, world: &dyn WorldQuery, avoid: &[(Vec3, f32)]) {
-        let Some(lives) = &mut self.lives else { return };
-        if let Some((left, two)) = &mut self.provoked {
-            *left -= dt;
-            if *left < 0.0 && let Some([mut a, mut b]) = two.or_else(|| lives.two_about()) {
-                // A fight belongs outside: whoever is out already is the one who starts it.
-                if lives.world.kind(lives.doing(a).1) == foreplay_eris::living::land::PlaceKind::Home {
-                    (a, b) = (b, a);
-                }
-                lives.world.attacks(lives.who[a], lives.who[b]);
-                self.provoked = None;
-            }
-        }
-        for who in lives.brawls() {
-            if self.fights.iter().any(|f| f.who.iter().any(|w| who.contains(w))) {
-                continue;
-            }
-            let ready = |i: usize| {
-                let w = &self.walkers[i];
-                let Some(Aim::Fights(at, yaw)) = w.aim else { return false };
-                w.inside.is_none() && w.errand.is_none() && w.game.is_none() && Vec2::new(w.pos.x, w.pos.z).distance(at) < 0.06 && wrap_pi(yaw - w.yaw).abs() < 0.05
-            };
-            let bodies = !self.people.is_empty();
-            for i in who {
-                if let Some(Some(p)) = self.people.get_mut(i) {
-                    p.body.remembers = true;
-                }
-            }
-            if !who.into_iter().all(ready) || bodies && (self.moves.is_none() || who.iter().any(|i| self.people[*i].is_none())) {
-                continue;
-            }
-            let two = who.map(|i| {
-                let (strength, bold) = lives.mettle(i);
-                Fighter { at: self.walkers[i].pos, yaw: self.walkers[i].yaw, strength, bold }
-            });
-            let mut brawl = Brawl::new(two, self.walkers[who[0]].rng);
-            let mut rests = [None, None];
-            if let Some(moves) = self.moves.as_ref().filter(|_| bodies) {
-                for (k, i) in who.into_iter().enumerate() {
-                    let Some(PersonBody { body, mover, hands, ball, partner, .. }) = self.people[i].take() else { continue };
-                    let mut body = *body.into_inner();
-                    body.changes_hands();
-                    brawl.heroes[k] = Hero::of_person(body, moves.clone()).map(Box::new);
-                    rests[k] = Some(Rests { mover, hands, ball, partner });
-                }
-            }
-            for i in who {
-                if let Some(idx) = self.meetings.iter().position(|m| m.who.contains(&i)) {
-                    let m = self.meetings.swap_remove(idx);
-                    self.stands.cast.end_meeting(self.walkers[m.who[0]].who);
-                    for w_idx in m.who {
-                        let w = &mut self.walkers[w_idx];
-                        w.route.clear();
-                        w.linger = 0.4;
-                        w.speed = 0.0;
+        let mut new_incidents: Vec<(Vec3, usize, bool)> = Vec::new();
+        let mut pain_events: Vec<(usize, bool)> = Vec::new();
+        {
+            let Some(lives) = &mut self.lives else { return };
+            if let Some((left, two)) = &mut self.provoked {
+                *left -= dt;
+                if *left < 0.0 && let Some([mut a, mut b]) = two.or_else(|| lives.two_about()) {
+                    // A fight belongs outside: whoever is out already is the one who starts it.
+                    if lives.world.kind(lives.doing(a).1) == foreplay_eris::living::land::PlaceKind::Home {
+                        (a, b) = (b, a);
                     }
+                    lives.world.attacks(lives.who[a], lives.who[b]);
+                    self.provoked = None;
                 }
-                (self.walkers[i].goal, self.walkers[i].body) = (None, Chooser::default());
-                self.walkers[i].route.clear();
             }
-            self.fights.push(Fight { who, brawl, rests, in_it: [true; 2], told: false });
-        }
-        for f in &mut self.fights {
-            f.brawl.step(dt, world, avoid);
-            if let (false, Some(o)) = (f.told, f.brawl.outcome()) {
-                f.told = true;
-                let blows: Vec<_> = f.brawl.blows.iter().map(|b| (f.who[b.0], b.1)).collect();
-                lives.fought(f.who[o.won], f.who[1 - o.won], o.hurts, &blows);
-            }
-            for k in 0..2 {
-                if !f.in_it[k] {
+            for who in lives.brawls() {
+                if self.fights.iter().any(|f| f.who.iter().any(|w| who.contains(w))) {
                     continue;
                 }
-                let w = &mut self.walkers[f.who[k]];
-                (w.pos, w.yaw, w.speed) = f.brawl.place(k);
-                if f.brawl.is_free(k) {
-                    f.in_it[k] = false;
-                    w.speed = 0.0;
-                    if let Some(p) = f.gives_back(k) {
-                        self.people[f.who[k]] = Some(p);
+                let ready = |i: usize| {
+                    let w = &self.walkers[i];
+                    let Some(Aim::Fights(at, yaw)) = w.aim else { return false };
+                    w.inside.is_none() && w.errand.is_none() && w.game.is_none() && Vec2::new(w.pos.x, w.pos.z).distance(at) < 0.06 && wrap_pi(yaw - w.yaw).abs() < 0.05
+                };
+                let bodies = !self.people.is_empty();
+                for i in who {
+                    if let Some(Some(p)) = self.people.get_mut(i) {
+                        p.body.remembers = true;
+                    }
+                }
+                if !who.into_iter().all(ready) || bodies && (self.moves.is_none() || who.iter().any(|i| self.people[*i].is_none())) {
+                    continue;
+                }
+                let two = who.map(|i| {
+                    let (strength, bold) = lives.mettle(i);
+                    Fighter { at: self.walkers[i].pos, yaw: self.walkers[i].yaw, strength, bold }
+                });
+                let mut brawl = Brawl::new(two, self.walkers[who[0]].rng);
+                let mut rests = [None, None];
+                if let Some(moves) = self.moves.as_ref().filter(|_| bodies) {
+                    for (k, i) in who.into_iter().enumerate() {
+                        let Some(PersonBody { body, mover, hands, ball, partner, .. }) = self.people[i].take() else { continue };
+                        let mut body = *body.into_inner();
+                        body.changes_hands();
+                        brawl.heroes[k] = Hero::of_person(body, moves.clone()).map(Box::new);
+                        rests[k] = Some(Rests { mover, hands, ball, partner });
+                    }
+                }
+                for i in who {
+                    if let Some(idx) = self.meetings.iter().position(|m| m.who.contains(&i)) {
+                        let m = self.meetings.swap_remove(idx);
+                        self.stands.cast.end_meeting(self.walkers[m.who[0]].who);
+                        for w_idx in m.who {
+                            let w = &mut self.walkers[w_idx];
+                            w.route.clear();
+                            w.linger = 0.4;
+                            w.speed = 0.0;
+                        }
+                    }
+                    (self.walkers[i].goal, self.walkers[i].body, self.walkers[i].shock) = (None, Chooser::default(), None);
+                    self.walkers[i].route.clear();
+                }
+                let mid = self.walkers[who[0]].pos.lerp(self.walkers[who[1]].pos, 0.5);
+                new_incidents.push((mid, who[0], false));
+                self.fights.push(Fight { who, brawl, rests, in_it: [true; 2], told: false, last_landed: [0, 0], last_down: [false, false] });
+            }
+            for f in &mut self.fights {
+                f.brawl.step(dt, world, avoid);
+                for k in 0..2 {
+                    let now_down = f.brawl.is_down(k);
+                    if now_down && !f.last_down[k] {
+                        pain_events.push((f.who[k], true));
+                        new_incidents.push((f.brawl.place(k).0, f.who[k], true));
+                    } else if f.brawl.landed[k] > f.last_landed[k] {
+                        let hard = f.brawl.blows.iter().rev().find(|(who, _)| *who == k).map_or(0.0, |(_, b)| b.hard);
+                        if hard >= 0.25 {
+                            pain_events.push((f.who[k], false));
+                        }
+                    }
+                    f.last_landed[k] = f.brawl.landed[k];
+                    f.last_down[k] = now_down;
+                }
+                if let (false, Some(o)) = (f.told, f.brawl.outcome()) {
+                    f.told = true;
+                    let blows: Vec<_> = f.brawl.blows.iter().map(|b| (f.who[b.0], b.1)).collect();
+                    lives.fought(f.who[o.won], f.who[1 - o.won], o.hurts, &blows);
+                    for i in f.who {
+                        let w = &mut self.walkers[i];
+                        w.aches = lives.aches(i);
+                        w.pale = lives.pale(i);
+                        w.marks = lives.marks(i);
+                        w.sling = lives.sling(i);
+                    }
+                }
+                for k in 0..2 {
+                    if !f.in_it[k] {
+                        continue;
+                    }
+                    let w = &mut self.walkers[f.who[k]];
+                    (w.pos, w.yaw, w.speed) = f.brawl.place(k);
+                    if f.brawl.is_free(k) {
+                        f.in_it[k] = false;
+                        w.speed = 0.0;
+                        if let Some(p) = f.gives_back(k) {
+                            self.people[f.who[k]] = Some(p);
+                        }
                     }
                 }
             }
+            self.fights.retain(|f| f.in_it.contains(&true));
         }
-        self.fights.retain(|f| f.in_it.contains(&true));
+        for (who, severe) in pain_events {
+            self.cry_pain(who, severe);
+        }
+        let clock = self.stands.clock as f32;
+        for (pos, victim, severe) in new_incidents {
+            self.react_witnesses(pos, victim, severe, clock);
+        }
     }
 
     /// Nothing calls walker `i`: they may use, play and dance as they like.
@@ -1786,6 +2051,7 @@ impl Crowd {
             for (k, i) in f.who.into_iter().enumerate() {
                 if let Some(b) = f.brawl.body(k) {
                     b.seen_from(self.walkers[i].pos.distance(eye));
+                    apply_harm_visuals(b, &self.walkers[i]);
                 }
             }
             out.extend(f.brawl.draws(world, t));
@@ -1806,6 +2072,7 @@ impl Crowd {
             let body = self.people.get(i).and_then(|p| p.as_ref()).filter(|_| d <= SEEN);
             // Not where they fell before anybody looked away.
             self.walkers[i].lies = body.and_then(|p| p.mover.lies()).map(|(at, yaw)| (Vec3::from(at), yaw)).filter(|(at, _)| (*at - self.walkers[i].pos).with_y(0.0).length() < 3.0);
+            self.sync_fall(i);
             let w = &self.walkers[i];
             if d > SEEN || w.inside.is_some() {
                 continue;
@@ -1903,6 +2170,13 @@ fn lent<'a>(fights: &'a mut [Fight], downs: &'a mut [Down], i: usize) -> Option<
     fights.or_else(|| Some(&mut downs.iter_mut().find(|d| d.who == i)?.hero.as_mut()?.person.as_mut()?.body))
 }
 
+/// Unconditionally refreshes skin pallor, injury marks, and arm sling on `body` from `w`.
+fn apply_harm_visuals(body: &mut GamePerson, w: &Walker) {
+    body.pales(w.pale);
+    body.marked(&w.marks);
+    body.slung(w.sling);
+}
+
 impl Down {
     /// The body for the crowd to move again.
     fn gives_back(self) -> Option<PersonBody> {
@@ -1916,6 +2190,9 @@ impl Down {
     /// The body as it falls, lies and gets up, at game time `t`.
     fn draws(&mut self, w: &Walker, world: &(dyn WorldQuery + Sync), t: f32) -> Vec<DynDraw> {
         let Some(h) = &mut self.hero else { return Vec::new() };
+        if let Some(p) = h.person.as_mut() {
+            apply_harm_visuals(&mut p.body, w);
+        }
         h.set_held(Held::None);
         h.set_fight(None);
         h.set_look_at(None);
@@ -1955,6 +2232,9 @@ impl PersonBody {
         // Here once the last pose is made.
         let _: &GamePerson = &self.body;
         let made = self.fresh.lock().unwrap_or_else(PoisonError::into_inner).take();
+        // Always refresh wounds, pallor, and slings regardless of busy/bed/sitting/dancing state.
+        apply_harm_visuals(&mut self.body, w);
+        let mood = stands.mood(w.who).over(w.shock_feels(stands.clock as f32).all());
         if busy {
             // What they use stands on a flat floor.
             self.mover.follow(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt);
@@ -1969,11 +2249,8 @@ impl PersonBody {
             let wits = Wits { attention: 0.9 - 0.4 * own, tired };
             self.mover.may_fall(true);
             let ground = |p: [f32; 3]| world.ground_below(p.into());
-            self.mover.carries_mood(stands.mood(w.who).all());
+            self.mover.carries_mood(mood.all());
             self.mover.aches(w.aches);
-            self.body.pales(w.pale);
-            self.body.marked(&w.marks);
-            self.body.slung(w.sling);
             if let Some(s) = self.mover.follow_on(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt, wits, &ground) {
                 self.body.caught(s.strength, s.toward(a.pos, a.yaw, a.velocity, 1.6));
             }
@@ -1994,7 +2271,7 @@ impl PersonBody {
         let close = d < if self.body.says.is_some() { 30.0 } else { 15.0 };
         self.body.seen_from(d);
         if close {
-            self.body.feels = stands.mood(w.who).over(self.mover.feels());
+            self.body.feels = mood.over(self.mover.feels());
         }
         let mut pending_hand = None;
         if can_aside_thing {
@@ -2745,5 +3022,154 @@ mod tests {
         assert!(c.meetings.is_empty());
         assert!(!matches!(c.stands.cast.order(wa).deed, Deed::Meet(_, _)));
         assert!(!matches!(c.stands.cast.order(wb).deed, Deed::Meet(_, _)));
+    }
+
+    #[test]
+    fn sung_and_shouting_voices_use_extended_effort_reach() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        let dir = crate::play::voices::tests::folder("effort");
+        c.lines = Lines::read(&dir);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let render_at_60m = |c: &mut Crowd, idx: usize| -> f32 {
+            let mut mix = IslandSoundscape::new(48_000.0);
+            let pos = c.walkers[idx].pos;
+            mix.set_listener(pos + Vec3::new(60.0, 1.6, 0.0), Vec3::NEG_X, Vec3::ZERO);
+            let mut block = [[0.0f32; 2]; 400];
+            let mut peak = 0.0f32;
+            for _ in 0..16 {
+                c.stands.clock += 400.0 / 48_000.0;
+                c.sounds(&mut mix);
+                mix.render(&mut block);
+                for [l, r] in block {
+                    peak = peak.max(l.abs()).max(r.abs());
+                }
+            }
+            peak
+        };
+
+        // Conversational line ("hello") is silent at 60 m (range 45 m).
+        let said = c.lines.named("hello", 1).unwrap();
+        assert!(c.say(0, said, When::Now));
+        assert_eq!(render_at_60m(&mut c, 0), 0.0, "conversational speech should be silent at 60 m");
+        c.voices[0].hush();
+
+        // Sung line ("la.sung.csv") automatically selects VoiceEffort::Sung (range 80 m).
+        let sung = c.lines.named("la", 1).unwrap();
+        assert!(c.say(0, sung, When::Now));
+        assert!(render_at_60m(&mut c, 0) > 0.005, "sung line must carry at 60 m via VoiceEffort::Sung");
+        c.voices[0].hush();
+
+        // Pain cry uses VoiceEffort::Shouting (range 90 m).
+        c.cry_pain(1, true);
+        assert!(render_at_60m(&mut c, 1) > 0.005, "pain cry must carry at 60 m via VoiceEffort::Shouting");
+    }
+
+    #[test]
+    fn walker_fall_transition_reports_eris_fall_with_cooldown() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        c.hour = 11.0;
+        c.live_here(lay, &world);
+        let i = 0;
+        c.walkers[i].inside = None;
+        c.walkers[i].speed = 1.3;
+        let id = c.lives.as_ref().unwrap().who[i];
+        let before = c.lives.as_ref().unwrap().world.who(id).injuries.len();
+
+        // False -> true transition triggers exactly one Eris fall injury + pain cry.
+        c.walkers[i].lies = Some((c.walkers[i].pos, c.walkers[i].yaw));
+        c.step(1.0 / 60.0, &world, &[]);
+        let after_first = c.lives.as_ref().unwrap().world.who(id).injuries.len();
+        assert!(after_first > before, "fall transition must record an Eris How::Fall injury");
+        assert!(c.voices[i].talks(), "falling walker should vocalize a pain cry");
+
+        // Staying down or flickering within cooldown must not spam duplicate injuries.
+        c.step(1.0 / 60.0, &world, &[]);
+        c.walkers[i].lies = None;
+        c.step(1.0 / 60.0, &world, &[]);
+        c.walkers[i].lies = Some((c.walkers[i].pos, c.walkers[i].yaw));
+        c.step(1.0 / 60.0, &world, &[]);
+        assert_eq!(c.lives.as_ref().unwrap().world.who(id).injuries.len(), after_first, "fall cooldown must prevent duplicate fall injuries");
+    }
+
+    #[test]
+    fn witness_reactions_turn_express_fear_and_rate_limit_help_cry() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        let (plaza, _) = c.places.resolve(Place::Plaza(0.0, 0.0));
+        let y = c.nav.stand_height(&world, plaza);
+        let incident = Vec3::new(plaza.x, y, plaza.y);
+        // Place victim at 0, two witnesses nearby (1 at 4 m, 2 at 9 m), and one far away (3 at 35 m).
+        c.walkers[0].pos = incident;
+        c.walkers[1].pos = incident + Vec3::new(4.0, 0.0, 0.0);
+        c.walkers[1].yaw = 0.0; // facing away from incident (-X)
+        c.walkers[2].pos = incident + Vec3::new(0.0, 0.0, 9.0);
+        c.walkers[2].yaw = 0.0;
+        c.walkers[3].pos = incident + Vec3::new(35.0, 0.0, 0.0);
+        for k in 0..4 {
+            c.walkers[k].inside = None;
+            c.walkers[k].bed = None;
+            c.walkers[k].lies = None;
+        }
+        // Keep other walkers out of range for deterministic assertion.
+        for k in 4..c.walkers.len() {
+            c.walkers[k].pos = incident + Vec3::new(50.0, 0.0, 0.0);
+        }
+
+        let reacted = c.react_witnesses(incident, 0, true, c.stands.clock as f32);
+        assert_eq!(reacted, 2, "only the 2 walkers within 18 m should react");
+        assert!(c.voices[1].talks(), "nearest witness must cry for help");
+        assert!(!c.voices[2].talks(), "rate limit prevents overlapping crowd help cries");
+        assert!(!c.voices[3].talks(), "far walker outside 18 m should not react");
+        let mood1 = c.stands.mood(c.walkers[1].who);
+        assert!(mood1.surprised > 0.5 && mood1.afraid > 0.5, "witness must show surprise and fear: {mood1:?}");
+        assert!(c.walkers[3].shock.is_none());
+
+        // Stepping smoothly finishes turning the witness to face the incident.
+        for _ in 0..40 {
+            c.step(1.0 / 60.0, &world, &[]);
+        }
+        let to = incident - c.walkers[1].pos;
+        let expected_yaw = to.x.atan2(to.z);
+        assert!(wrap_pi(expected_yaw - c.walkers[1].yaw).abs() < 0.15, "witness must face incident");
+    }
+
+    #[test]
+    fn busy_and_hospitalized_body_refreshes_harm_visuals() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let c = Crowd::new(lay, &world, false);
+        let style = MotionLibrary::own(&Style::default());
+        let person = GamePerson::named_in(TOWN[0], FAR_HAIR, |o| wardrobe::painted(TOWN[0], o)).expect("named person");
+        let mover = Mover::new(&style, &person.person, [0.0; 3], 0.0).expect("mover");
+        let hands = Hands::new(&person, 5);
+        let ball = Baller::new(&person.person, &style, 5);
+        let partner = Partner::new(&person.person);
+        let mut pb = PersonBody::new(person, mover, hands, ball, partner);
+
+        // Hospitalized / busy walker (`errand.at_it = Some(...)` -> `busy == true`) with sling + mark + pallor.
+        let spot = c.stands.stands[0].spot(0, 0);
+        let mut w = c.walkers[0].clone();
+        w.pos = spot.at;
+        w.errand = Some(Errand { spot, at_it: Some((1.0, 60.0)) });
+        w.bed = Some((spot, 1.0));
+        w.pale = 0.8;
+        w.sling = Some(true);
+        w.marks = vec![Mark { site: Site::Eye, left: true, kind: super::super::marks::Kind::Bruise, bad: 0.7, days: 1.0, gone: 14.0 }];
+
+        assert!(pb.body.sling.is_none(), "starts without sling");
+        let mut lod = None;
+        let _ = pb.draws(&w, 4.0, true, &mut lod, &Around { stands: &c.stands, world: &world, dance: None, meeting: None, aside: false }, 0, 1.0);
+        assert!(pb.body.sling.is_some(), "busy/hospitalized walker must refresh sling visuals unconditionally");
+
+        // Clearing sling on busy walker must also remove it.
+        w.sling = None;
+        let _ = pb.draws(&w, 4.0, true, &mut lod, &Around { stands: &c.stands, world: &world, dance: None, meeting: None, aside: false }, 0, 1.05);
+        assert!(pb.body.sling.is_none(), "busy/hospitalized walker must clear sling when healed");
     }
 }
