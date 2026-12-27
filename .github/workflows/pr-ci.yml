@@ -324,6 +324,28 @@ jobs:
           fi
           echo "::endgroup::"
 
+          run_lib_tests() {
+            local crate_list=("$@")
+            local other_args=()
+            local run_render_serial=false
+            for p in "${crate_list[@]}"; do
+              if [ "$p" = "foreplay-render" ]; then
+                run_render_serial=true
+              else
+                other_args+=(-p "$p")
+              fi
+            done
+            if [ "${#other_args[@]}" -gt 0 ]; then
+              cargo test --locked --lib --no-fail-fast "${other_args[@]}"
+            fi
+            if [ "$run_render_serial" = true ]; then
+              # Mesa lavapipe (libvulkan_lvp.so) segfaults under concurrent wgpu device
+              # create/destroy threads; serialize libtest threads while LP_NUM_THREADS=2
+              # still saturates the 2-vCPU runner per dispatch.
+              cargo test --locked --lib --no-fail-fast -p foreplay-render -- --test-threads=1
+            fi
+          }
+
           if [ "$CI_MODE" = "workspace" ]; then
             echo "::group::cargo test --lib --no-run"
             # Full workspace sweep compiles all lib test harnesses without running
@@ -332,18 +354,14 @@ jobs:
             echo "::endgroup::"
             mapfile -t direct_pkgs < <(python3 -c 'import json, os; [print(p) for p in json.loads(os.environ.get("DIRECT_TESTS_JSON") or "[]")]')
             if [ "${#direct_pkgs[@]}" -gt 0 ]; then
-              direct_args=()
-              for p in "${direct_pkgs[@]}"; do
-                direct_args+=(-p "$p")
-              done
               echo "::group::cargo test --lib (directly touched crates)"
               printf '  %s\n' "${direct_pkgs[@]}"
-              cargo test --locked --lib --no-fail-fast "${direct_args[@]}"
+              run_lib_tests "${direct_pkgs[@]}"
               echo "::endgroup::"
             fi
           else
             echo "::group::cargo test --lib"
-            cargo test --locked --lib --no-fail-fast "${pkg_args[@]}"
+            run_lib_tests "${pkgs[@]}"
             echo "::endgroup::"
           fi
 
