@@ -2011,13 +2011,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "foreplay-drape"
-version = "0.1.0"
-dependencies = [
- "bevy_math",
-]
-
-[[package]]
 name = "foreplay-editor"
 version = "1.1.0"
 dependencies = [
@@ -2116,7 +2109,6 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "foreplay-anatomy",
- "foreplay-drape",
  "foreplay-eyes",
  "foreplay-motion",
  "foreplay-people",
@@ -2125,6 +2117,7 @@ dependencies = [
  "image",
  "mapsynth",
  "pollster",
+ "savile",
  "wgpu",
 ]
 
@@ -2471,11 +2464,11 @@ version = "0.1.0"
 dependencies = [
  "bevy_math",
  "foreplay-anatomy",
- "foreplay-drape",
  "foreplay-motion",
  "foreplay-skin",
  "image",
  "rayon",
+ "savile",
 ]
 
 [[package]]
@@ -2487,7 +2480,6 @@ dependencies = [
  "bytemuck",
  "foreplay-anatomy",
  "foreplay-core",
- "foreplay-drape",
  "foreplay-eris",
  "foreplay-eyes",
  "foreplay-motion",
@@ -2499,6 +2491,7 @@ dependencies = [
  "naga",
  "pollster",
  "proptest",
+ "savile",
  "serde",
  "serde_json",
  "sha2",
@@ -2885,7 +2878,6 @@ dependencies = [
  "foreplay-caves",
  "foreplay-core",
  "foreplay-crumple",
- "foreplay-drape",
  "foreplay-eris",
  "foreplay-eyes",
  "foreplay-fauna",
@@ -2920,6 +2912,7 @@ dependencies = [
  "mapsynth",
  "pollster",
  "rayon",
+ "savile",
  "serde",
  "serde_json",
  "wgpu",
@@ -2970,6 +2963,7 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "cpal",
+ "foreplay-crumple",
  "foreplay-gameplay",
  "foreplay-lattice",
  "foreplay-motion",
@@ -5760,6 +5754,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "savile"
+version = "0.2.0"
+source = "git+https://github.com/xirtus/savile?rev=f2979d37b3653a19ec0719680045b080fe0e65e4#f2979d37b3653a19ec0719680045b080fe0e65e4"
+dependencies = [
+ "bevy_math",
 ]
 
 [[package]]

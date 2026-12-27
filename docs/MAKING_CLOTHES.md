@@ -10,7 +10,7 @@ Every garment is numbers. There are three kinds, and an outfit mixes them.
 
 See them all: `cargo run --release -p foreplay-persona --example dressed -- out.png who=Luca wear=everyday list=1`.
 
-Fitted clothes cut like real ones, with set-in sleeves, and a pattern screen come beside these: [Drape 2](design/drape2.md).
+Cutting, sewing and cloth are [Savile](https://github.com/xirtus/savile), our own clothing tool; the code calls it `foreplay_drape`.
 
 ## A new sewn garment
 
@@ -23,6 +23,13 @@ Add a line to `CLOSET`. `Design` says how it is cut:
 - `flare`: extra width at the hem. A full skirt is cut as part of a ring by itself.
 - `elastic`: ribs and gathers at waist, hem, cuffs and neck.
 - `open`: a front that stands open.
+
+For clothes that fit like real ones, cut from real pieces:
+
+- `block: Some(Block::TEE)` or `Block::STRETCH`: a shirt with set-in sleeves. The numbers are how much more cloth than body, as a share.
+- `trousers: Some(Trousers::SKINNY)` or `Trousers::BOOTCUT`: jeans of four pieces, in `Fabric::STRETCH_DENIM`.
+
+In `CLOSET` use `cut(..)` and `slacks(..)` for them. The loose cuts stay beside them.
 
 Then a `Fabric` (how it hangs), the name of a Matsynth cloth (how it looks), dyes, a `Print` and
 `Trim`s: collars, lapels, hoods, buttons, zips, pockets, belts, ties, straps, armour plates. Trims are
