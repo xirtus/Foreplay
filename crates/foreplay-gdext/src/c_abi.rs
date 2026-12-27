@@ -2118,19 +2118,18 @@ pub unsafe extern "C" fn gdext_int_from_variant(
     p_src: GDExtensionConstVariantPtr,
 ) {
     if !r_dest.is_null() {
-        // SAFETY: Non-null p_src points to initialized AbiVariant.
         let out = if p_src.is_null() {
             0
         } else {
-            variant_as_i64(unsafe { &*(p_src as *const AbiVariant) }).unwrap_or_else(|| {
-                // SAFETY: Non-null p_src points to initialized AbiVariant.
-                match unsafe { &*(p_src as *const AbiVariant) }.val {
-                    IrValue::F64(f) => f as i64,
-                    _ => 0,
-                }
+            // SAFETY: `p_src` was checked non-null; caller guarantees it is properly aligned
+            // and points to an initialized `AbiVariant` valid for the duration of this call.
+            let src = unsafe { &*(p_src as *const AbiVariant) };
+            variant_as_i64(src).unwrap_or_else(|| match src.val {
+                IrValue::F64(f) => f as i64,
+                _ => 0,
             })
         };
-        // SAFETY: r_dest points to i64 storage.
+        // SAFETY: `r_dest` was checked non-null; caller guarantees valid aligned `i64` storage.
         unsafe { *r_dest = out };
     }
 }
@@ -2159,13 +2158,15 @@ pub unsafe extern "C" fn gdext_float_from_variant(
     p_src: GDExtensionConstVariantPtr,
 ) {
     if !r_dest.is_null() {
-        // SAFETY: Non-null p_src points to initialized AbiVariant.
         let out = if p_src.is_null() {
             0.0
         } else {
-            variant_as_f64(unsafe { &*(p_src as *const AbiVariant) }).unwrap_or(0.0)
+            // SAFETY: `p_src` was checked non-null; caller guarantees it is properly aligned
+            // and points to an initialized `AbiVariant` valid for the duration of this call.
+            let src = unsafe { &*(p_src as *const AbiVariant) };
+            variant_as_f64(src).unwrap_or(0.0)
         };
-        // SAFETY: r_dest points to f64 storage.
+        // SAFETY: `r_dest` was checked non-null; caller guarantees valid aligned `f64` storage.
         unsafe { *r_dest = out };
     }
 }
@@ -2609,14 +2610,17 @@ pub unsafe extern "C" fn gdext_variant_set(
     p_value: GDExtensionConstVariantPtr,
     r_valid: *mut GDExtensionBool,
 ) {
-    // SAFETY: Checking non-null p_key before forwarding to indexed/keyed setter.
-    if !p_key.is_null()
-        && let IrValue::I64(idx) = unsafe { &(&*(p_key as *const AbiVariant)).val }
-    {
-        let mut oob = 0u8;
-        // SAFETY: Forwarding integer index to variant_set_indexed.
-        unsafe { gdext_variant_set_indexed(p_self, *idx, p_value, r_valid, &mut oob) };
-        return;
+    if !p_key.is_null() {
+        // SAFETY: `p_key` was checked non-null; caller guarantees it is properly aligned
+        // and points to an initialized `AbiVariant` valid for the duration of this call.
+        let key = unsafe { &*(p_key as *const AbiVariant) };
+        if let IrValue::I64(idx) = &key.val {
+            let mut oob = 0u8;
+            // SAFETY: Forwarding integer index and caller-provided pointers to `variant_set_indexed`;
+            // `oob` is a valid local stack byte.
+            unsafe { gdext_variant_set_indexed(p_self, *idx, p_value, r_valid, &mut oob) };
+            return;
+        }
     }
     // SAFETY: Forwarding non-int key to variant_set_keyed.
     unsafe { gdext_variant_set_keyed(p_self, p_key, p_value, r_valid) };
@@ -2630,14 +2634,17 @@ pub unsafe extern "C" fn gdext_variant_get(
     r_ret: GDExtensionVariantPtr,
     r_valid: *mut GDExtensionBool,
 ) {
-    // SAFETY: Checking non-null p_key before forwarding to indexed/keyed getter.
-    if !p_key.is_null()
-        && let IrValue::I64(idx) = unsafe { &(&*(p_key as *const AbiVariant)).val }
-    {
-        let mut oob = 0u8;
-        // SAFETY: Forwarding integer index to variant_get_indexed.
-        unsafe { gdext_variant_get_indexed(p_self, *idx, r_ret, r_valid, &mut oob) };
-        return;
+    if !p_key.is_null() {
+        // SAFETY: `p_key` was checked non-null; caller guarantees it is properly aligned
+        // and points to an initialized `AbiVariant` valid for the duration of this call.
+        let key = unsafe { &*(p_key as *const AbiVariant) };
+        if let IrValue::I64(idx) = &key.val {
+            let mut oob = 0u8;
+            // SAFETY: Forwarding integer index and caller-provided pointers to `variant_get_indexed`;
+            // `oob` is a valid local stack byte.
+            unsafe { gdext_variant_get_indexed(p_self, *idx, r_ret, r_valid, &mut oob) };
+            return;
+        }
     }
     // SAFETY: Forwarding non-int key to variant_get_keyed.
     unsafe { gdext_variant_get_keyed(p_self, p_key, r_ret, r_valid) };
@@ -3595,12 +3602,19 @@ pub unsafe extern "C" fn gdext_classdb_register_extension_class_signal(
         )
     };
     let mut arg_names = Vec::new();
-    if !p_argument_info.is_null() && p_argument_count > 0 {
-        // SAFETY: Caller passes p_argument_count GDExtensionPropertyInfo entries.
-        for prop in
-            unsafe { core::slice::from_raw_parts(p_argument_info, p_argument_count as usize) }
-        {
-            // SAFETY: prop.name is checked inside read_string_name.
+    if !p_argument_info.is_null()
+        && let Ok(count) = usize::try_from(p_argument_count)
+        && count > 0
+        && count
+            .checked_mul(core::mem::size_of::<GDExtensionPropertyInfo>())
+            .is_some_and(|bytes| bytes <= isize::MAX as usize)
+    {
+        // SAFETY: `p_argument_info` was checked non-null and `count * size_of::<GDExtensionPropertyInfo>() <= isize::MAX`.
+        // Caller guarantees `p_argument_info` is properly aligned and points to `count` initialized
+        // `GDExtensionPropertyInfo` entries within a single allocation, immutable for this loop.
+        let props = unsafe { core::slice::from_raw_parts(p_argument_info, count) };
+        for prop in props {
+            // SAFETY: `prop.name` is checked inside `read_string_name`.
             arg_names.push(unsafe { read_string_name(prop.name as GDExtensionConstStringNamePtr) });
         }
     }
@@ -3798,10 +3812,11 @@ pub unsafe extern "C" fn gdext_object_set_instance_binding(
     if p_o.is_null() {
         return;
     }
-    // SAFETY: Reading free_callback when callbacks pointer is non-null.
     let free_callback = if p_callbacks.is_null() {
         None
     } else {
+        // SAFETY: `p_callbacks` was checked non-null; caller guarantees it is properly aligned
+        // and points to an initialized `GDExtensionInstanceBindingCallbacks` valid for this call.
         unsafe { (*p_callbacks).free_callback }
     };
     access_registry(|reg| {

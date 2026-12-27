@@ -390,37 +390,32 @@ impl Keys {
         let mut wrist = Vec3::new(x, top - low + if inside { 0.006 } else { 0.0 }, z);
         // What the hand can't hold any longer the pedal does.
         let h = hand_turn(self.hands[hand].side, self.ahead(hand, x), Vec3::Y);
-        loop {
-            let (mut tips, mut matters) = ([None; 5], [0.0f32; 5]);
-            for (f, k) in &keys {
-                let [a, b] = range(*f, *k, inside);
-                let up = if Piano::is_black(*k) { Piano::RAISED } else { 0.0 };
-                let deep = (z + like[*f].z).clamp(a, b);
-                let at = Vec3::new(Piano::touch(*k, deep - front), top + up - Piano::DIP, deep);
-                (tips[*f], matters[*f]) = (Some(Tip { at, like: LIKE[*f] }), 1.0);
-            }
-            let there = self.hands[hand].settle(wrist, h, &tips, &matters);
-            let held = keys.iter().position(|k| !new.contains(k));
-            let spread = |i: usize| {
-                let (f, _) = keys[i];
-                tips[f].is_some_and(|tip| self.hands[hand].reach(f, Tip { at: h.inverse() * (tip.at - there), ..tip })[0].abs() > 0.28)
-            };
-            let worst = (0..5).filter_map(|f| Some(self.hands[hand].short(f, there, h, &tips[f]?))).fold(0.0, f32::max);
-            match held {
-                Some(i) if worst > 0.0005 || (keys[i].0 > 0 && spread(i)) => {
-                    let f = keys[i].0;
-                    if let Some(p) = self.lines[hand][f].last_mut() {
-                        p.off = p.off.min(at - 0.097).max(p.on + 0.02);
-                    }
-                    // The hand lies better without it.
-                    return self.stop(hand, chord, fingers, soon, within);
-                }
-                _ => {
-                    wrist = there;
-                    break;
-                }
-            }
+        let (mut tips, mut matters) = ([None; 5], [0.0f32; 5]);
+        for (f, k) in &keys {
+            let [a, b] = range(*f, *k, inside);
+            let up = if Piano::is_black(*k) { Piano::RAISED } else { 0.0 };
+            let deep = (z + like[*f].z).clamp(a, b);
+            let at = Vec3::new(Piano::touch(*k, deep - front), top + up - Piano::DIP, deep);
+            (tips[*f], matters[*f]) = (Some(Tip { at, like: LIKE[*f] }), 1.0);
         }
+        let there = self.hands[hand].settle(wrist, h, &tips, &matters);
+        let held = keys.iter().position(|k| !new.contains(k));
+        let spread = |i: usize| {
+            let (f, _) = keys[i];
+            tips[f].is_some_and(|tip| self.hands[hand].reach(f, Tip { at: h.inverse() * (tip.at - there), ..tip })[0].abs() > 0.28)
+        };
+        let worst = (0..5).filter_map(|f| Some(self.hands[hand].short(f, there, h, &tips[f]?))).fold(0.0, f32::max);
+        if let Some(i) = held
+            && (worst > 0.0005 || (keys[i].0 > 0 && spread(i)))
+        {
+            let f = keys[i].0;
+            if let Some(p) = self.lines[hand][f].last_mut() {
+                p.off = p.off.min(at - 0.097).max(p.on + 0.02);
+            }
+            // The hand lies better without it.
+            return self.stop(hand, chord, fingers, soon, within);
+        }
+        wrist = there;
         for (f, n) in fingers.iter().zip(chord).filter(|(f, _)| **f < 5) {
             let [a, b] = range(*f, n.key, inside);
             let deep = (z + like[*f].z).clamp(a, b);
