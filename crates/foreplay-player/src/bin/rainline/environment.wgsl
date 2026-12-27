@@ -1396,11 +1396,44 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide:
     let tilt = vec3(tuft-0.5,strand-0.5,0.5-tuft)*vec3(0.30*mid,0.34*near,0.24*mid)*hair;
     return Material(v.color*light,normalize(face+tilt),mix(own,max(own,0.62),hair));
 }
+// Raw meat: bundles of fibres, each of finer ones, with thin pale sheets between them.
+// Along the fibres that shows as lines, across them as a mosaic. `on` is metres across
+// the fibres, and along them. As raw_matter in foreplay-fauna's carcass example.
+fn meat_bundles(on: vec3<f32>, per_m: f32, z: f32) -> f32 {
+    return 2.0*grain_noise(vec3(on.xy*per_m,z+on.z*9.0))-1.0;
+}
+fn raw_material(v: Pixel, face: vec3<f32>, footprint: f32, on_dx: vec3<f32>, on_dy: vec3<f32>, world_dx: vec3<f32>, world_dy: vec3<f32>) -> Material {
+    let on = v.wood_axis;
+    let meat = smoothstep(1.6,3.2,v.color.x/max(v.color.y,0.001));
+    // Each size fades out before it is finer than a pixel.
+    let seen = 1.0-smoothstep(vec3(0.0045,0.0016,0.0005),vec3(0.0110,0.0040,0.0014),vec3(footprint));
+    let e = max(0.0006,0.5*footprint);
+    let coarse = meat_bundles(on,90.0,17.0);
+    let wide = meat_bundles(on,260.0,3.0);
+    let thin = meat_bundles(on,800.0,11.0);
+    let sheets = (1.0-smoothstep(0.0,0.17,abs(wide)))*seen.y*smoothstep(-0.4,0.4,meat_bundles(on,60.0,5.0));
+    let seam = (1.0-smoothstep(0.0,0.10,abs(coarse)))*seen.x;
+    let cloud = 2.0*grain_noise(v.rest*60.0)-1.0;
+    var color = v.color*(1.0+(0.12+0.30*meat)*(0.6*coarse*seen.x+wide*seen.y)+0.30*thin*seen.z*meat+0.14*cloud);
+    color = mix(color,v.color*1.3+vec3(0.055,0.026,0.021),0.55*max(sheets,0.7*seam)*meat);
+    // Each bundle is round: its height, and how that rises over the picture.
+    let far = vec2(meat_bundles(on+vec3(e,0.0,0.0),90.0,17.0)-coarse,meat_bundles(on+vec3(0.0,e,0.0),90.0,17.0)-coarse)*0.0022*seen.x
+        +vec2(meat_bundles(on+vec3(e,0.0,0.0),260.0,3.0)-wide,meat_bundles(on+vec3(0.0,e,0.0),260.0,3.0)-wide)*0.0009*seen.y;
+    let slope = far/e*(0.15+0.85*meat);
+    let rise = vec2(dot(slope,on_dx.xy),dot(slope,on_dy.xy));
+    let a = cross(world_dy,face); let b = cross(face,world_dx);
+    let all = dot(world_dx,a);
+    let gradient = (rise.x*a+rise.y*b)*sign(all)/max(abs(all),1.0e-12);
+    let normal = normalize(face-gradient*min(1.0,0.9/max(length(gradient),0.0001)));
+    return Material(color,normal,0.15+0.10*abs(cloud));
+}
 @fragment fn scene_fragment(v: Pixel, @builtin(front_facing) front: bool) -> Opaque {
     let coord_dx = dpdx(v.uv);
     let coord_dy = dpdy(v.uv);
     let world_dx = dpdx(v.world);
     let world_dy = dpdy(v.world);
+    let axis_dx = dpdx(v.wood_axis);
+    let axis_dy = dpdy(v.wood_axis);
     let pavement_weight_screen = vec2(dpdx(v.color.x),dpdy(v.color.x));
     let delta = frame.eye_time.xyz-v.world;
     let distance = length(delta);
@@ -1544,6 +1577,8 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide:
         let soil = mix(thin_clay,wet_clay,max(wet_runout,caked_mud*0.88))*(1.0-0.16*seam_retention*caked_mud);
         let rough_soil = mix(0.63+0.20*grit,0.27+0.19*micro,wet_runout*0.88);
         m = Material(mix(v.color,soil,clay),normal,mix(clamp(v.uv.x,0.17,0.95),rough_soil,clay));
+    } else if v.surface == 79u && v.uv.y < -0.5 {
+        m = raw_material(v,face,max(length(world_dx),length(world_dy)),axis_dx,axis_dy,world_dx,world_dy);
     } else if v.surface == 77u || v.surface == 79u {
         m = coat_material(v,face,max(length(world_dx),length(world_dy)),lock,abs(coord_dx.y)+abs(coord_dy.y));
         if v.uv.x > 2.5 && v.uv.x < 5.0 {

@@ -1273,8 +1273,9 @@ impl Wildlife {
             let land = crate::road::ground_height(p.x, p.z) > p.y - 0.03;
             within.count() as f32 + if land { 2.0 } else { 0.0 }
         });
-        // The throat and the belly are where its back is not.
-        let back = prey.map_or(0.0, |d| {
+        // The belly is where its back is not.
+        let meal = prey.filter(|_| h.doing == Doing::Grazing);
+        let back = meal.map_or(-1.0, |d| {
             d.walker.trunk_of().back.dot((eye - at).normalize_or_zero())
         });
         let hides = 0.25 * much.sum::<f32>() + 3.0 * (back + 0.2).max(0.0);

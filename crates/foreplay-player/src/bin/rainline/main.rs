@@ -835,7 +835,7 @@ fn seen_teeth(wild: &wildlife::Wildlife, world: &World, k: usize, yaw: f32, want
             let side = Vec3::new((yaw + a).sin(), up, (yaw + a).cos()).normalize();
             let eye = at + side * far;
             let eye = eye.with_y(eye.y.max(road::ground_height(eye.x, eye.z) + 0.2));
-            let cost = wild.teeth(k, eye).1 + 1.2 * (a.abs() - wanted).abs() + 0.5 * (up - 0.38f32).abs() + 8.0 * stands.hide(eye, at, 0.4 * far);
+            let cost = wild.teeth(k, eye).1 + 1.2 * (a.abs() - wanted).abs() + 0.5 * (up - 0.38f32).abs() + 18.0 * stands.hide(eye, at, 0.4 * far);
             if cost < best.0 {
                 best = (cost, eye);
             }

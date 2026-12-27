@@ -427,6 +427,11 @@ impl Wound {
         &self.covered
     }
 
+    /// Which way the fibres run on the animal at rest.
+    pub fn fibres(&self) -> Vec3 {
+        self.frame[2]
+    }
+
     /// The middle of the patch on the animal at rest.
     pub fn middle(&self) -> Vec3 {
         self.frame[0]

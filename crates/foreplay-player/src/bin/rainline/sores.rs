@@ -375,7 +375,8 @@ impl Place {
                     (look.x, look.y * (1.0 - film), grain)
                 }
                 Tissue::Lining => (0.42, 0.0, Vec3::X),
-                Tissue::Flesh => (0.36, 0.0, Vec3::X),
+                // Below 0 it is meat: then how far across its fibres, and along them.
+                Tissue::Flesh => (0.36, -1.0, c.on.extend(c.rest.dot(self.wound.fibres()))),
                 Tissue::Bone => (0.40, 0.0, Vec3::X),
                 Tissue::Gut => (0.30, 0.0, Vec3::X),
             };
