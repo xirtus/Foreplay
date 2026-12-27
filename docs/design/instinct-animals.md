@@ -363,13 +363,47 @@ measured and what is guessed, stands at the head of `gait/eyes.rs`.
 - The lids meet all along the slit at once: each part of a lid goes as far as the two are
   apart there. One bone would drag the skin through the ball on so long a turn, so the
   upper lid has a second that goes half as far.
-- Not yet: elephants, hippos, crocodiles and alligators, whose heads are grown another way.
+- The lids of elephants and hippos lie in the shape of the head itself and are far longer
+  than the ball is wide. `slits.rs` measures them there; they slide over the ball more than
+  they roll, and the flesh in the corners sinks in with it. That they blink like horses is a
+  guess: we found nobody who counted.
+- Apes and monkeys have no `Walker` yet. `primate::game::Rig::poses(&stance, &glance)` sets
+  their eyes, lids and brows, and a `Blinker::ape(name, seed)` stepped with the world gives
+  that glance: each kind blinks as often and as long as Tada and others counted in 2013
+  (10.1371/journal.pone.0066018), and looks elsewhere with as many of its blinks.
+- Crocodiles and alligators shut the eye from below, draw it in, and have a third lid that
+  sweeps over the ball from the lower front (`Glance::third`). They have no brow. A blink comes
+  every few minutes. The sources are in `gait/eyes.rs`. The third lid is dull here; a real one
+  lets some light through.
+- Seals, elephant seals, sea lion, sea otter, manatee, dolphins, orca, sperm whale, whales and
+  turtle: `grow_seeing` in place of `grow` gives the body and its `Lids`. Step a `Blinker` for
+  the kind (`seal`, `sea_lion`, `otter`, `manatee`, `whale`, `turtle`) and hand its `Glance` to
+  `Lids::glances` with every pose. `Sleep::Half` is their sleep with one eye open. A manatee
+  blinks with its third lid, and a turtle has one too. The eyes of dolphins and whales look each
+  its own way, and the lids go along. How often any of them blinks is a guess: we found no count.
 
 Seen close, an eye wants a fine skin (a cell of 4 mm or less on a puma); a coarser one opens
 gaps above the shut lid.
 
 Look: `EYES="0 0 0 0 0 0;1.08 1.08 0 0 0 0;0 0 0.2 0.1 0 0;0 0 0 0 1 0" fauna_stills OUT.png
-labrador stand 4 eye 0 skin 0.0045` (left and right shut, looking left and up, brow, fright).
+labrador stand 4 eye 0 skin 0.0045` (left and right shut, looking left and up, brow, fright, third lid). For an ape: `game chimpanzee eye 0 20000 0.6`.
+
+## What it feels, in its face (`Walker::feels`)
+
+`Walker::feels(Some(Mood::of(Feeling::Threat, 0.8)))` puts a feeling into the face of a wolf,
+a dog, a cat or a horse from `Plan::with_jaws().with_lids()`; `None` lets it go again. `Walker::utters(Some(mien::GROWL),
+loud)` shapes the mouth for a call, told every step with how loud the sound is at that moment.
+Which muscles a feeling draws, how often and how fast, is `mien.rs`, with its sources at its
+head. `gait/faces.rs` turns that into ears, lids, brows, lips and jaw. What the animal does
+goes first: jaws that hold something do not open for a feeling.
+
+- The lips have three bones a side (`muzzle.rs`): the upper lip goes up over the fangs with
+  wrinkles beside the nose, the corner back or forward, the lower lip down. That these move
+  is from the coding systems for dogs and wolves; how far, is by eye.
+- Not shown yet: the tongue, licking, panting and sniffing.
+- Lips move only in wolves so far, jaws in wolves and cats; ears, lids and brows in all four.
+  Other kinds have no such face yet, and `feels` says so. An animal that was never told a feeling moves as before.
+- Look: `MOOD="calm;threat;fright;sleepy;play;growl 0.5" fauna_stills OUT wolf stand 6 head`.
 
 ## Stretching
 

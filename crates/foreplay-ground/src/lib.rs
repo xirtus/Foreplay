@@ -126,17 +126,41 @@ impl GroundMap {
 
     /// Offers every cell to `write` with its index. Changes too small to see are not kept, so
     /// they add up from the last kept value instead of being lost one by one.
-    pub fn update(&mut self, mut write: impl FnMut(usize, &mut Cell)) {
+    pub fn update(&mut self, write: impl FnMut(usize, &mut Cell)) {
+        self.update_in(Tile { at: [0, 0], size: self.n }, write);
+    }
+
+    /// The same for the cells of one area only, so a footprint costs no more on a large map than
+    /// on a small one. What lies outside the map is left out.
+    pub fn update_in(&mut self, area: Tile, mut write: impl FnMut(usize, &mut Cell)) {
         let (wide, next) = (self.n[0].div_ceil(TILE), self.version + 1);
-        for (k, old) in self.cells.iter_mut().enumerate() {
-            let mut new = *old;
-            write(k, &mut new);
-            if new.differs(old) {
-                *old = new;
-                self.stamps[k / self.n[0] / TILE * wide + k % self.n[0] / TILE] = next;
-                self.version = next;
+        let [x, z] = [0, 1].map(|a| area.at[a].min(self.n[a])..area.at[a].saturating_add(area.size[a]).min(self.n[a]));
+        for z in z {
+            let first = z * self.n[0];
+            for (x, old) in x.clone().zip(&mut self.cells[first + x.start..first + x.end]) {
+                let mut new = *old;
+                write(first + x, &mut new);
+                if new.differs(old) {
+                    *old = new;
+                    self.stamps[z / TILE * wide + x / TILE] = next;
+                    self.version = next;
+                }
             }
         }
+    }
+
+    /// The cells of the square that reaches `reach` metres to each side of world (x, z), for
+    /// [`GroundMap::update_in`]. Empty when that square misses the map.
+    #[must_use]
+    pub fn around(&self, x: f32, z: f32, reach: f32) -> Tile {
+        let span = |a: usize, p: f32| {
+            let cells = |p: f32| (p - self.corner[a]) / self.cell;
+            // negative floats turn into 0
+            let from = (cells(p - reach).floor() as usize).min(self.n[a]);
+            (from, (cells(p + reach).ceil() as usize).clamp(from, self.n[a]) - from)
+        };
+        let ((x, wide), (z, deep)) = (span(0, x), span(1, z));
+        Tile { at: [x, z], size: [wide, deep] }
     }
 
     /// The tiles that changed after version `seen`, and moves `seen` up to now. Start at 0 to
@@ -208,6 +232,35 @@ mod tests {
         assert_eq!(map.changed_since(&mut seen).len(), 1);
         map.update(|_, _| {});
         assert!(map.changed_since(&mut seen).is_empty());
+    }
+
+    #[test]
+    fn writing_an_area_is_the_same_as_writing_those_cells() {
+        let new = || GroundMap::new([70, 45], 0.1, [-1.0, 2.0]);
+        // in the middle, over each border, and off the map on every side
+        for (x, z) in [(2.0, 4.0), (-1.0, 2.0), (5.95, 6.45), (-3.0, 4.0), (9.0, 4.0), (2.0, 0.0), (2.0, 9.0)] {
+            let (mut part, mut whole) = (new(), new());
+            let area = part.around(x, z, 0.35);
+            let mut offered = 0;
+            part.update_in(area, |k, c| {
+                offered += 1;
+                c.height = -0.01 * (k % 7) as f32;
+            });
+            assert_eq!(offered, area.size[0] * area.size[1]);
+            whole.update(|k, c| {
+                // every cell the square touches
+                let [i, j] = [k % 70, k / 70].map(|i| i as f32 * 0.1);
+                let cut = |lo: f32, p: f32| lo < p + 0.35 && lo + 0.1 > p - 0.35;
+                if cut(i - 1.0, x) && cut(j + 2.0, z) {
+                    c.height = -0.01 * (k % 7) as f32;
+                }
+            });
+            assert_eq!(part.cells(), whole.cells(), "at {x}, {z}");
+            assert_eq!(part.changed_since(&mut 0), whole.changed_since(&mut 0));
+        }
+        let mut map = new();
+        map.update_in(Tile { at: [60, 40], size: [usize::MAX; 2] }, |_, c| c.wear = 1.0);
+        assert_eq!(map.cells().iter().filter(|c| c.wear > 0.0).count(), 10 * 5);
     }
 
     #[test]

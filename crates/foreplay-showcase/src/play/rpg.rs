@@ -767,18 +767,13 @@ impl Rpg {
         let world_t = t;
         let eye = self.cam.unwrap_or(self.player.pos);
         let talking_to = self.talking.as_ref().map(|tk| (tk.npc, tk.session.entry_finished));
-        for i in 0..self.npcs.len() {
-            let n = &self.npcs[i];
-            if n.indoors {
-                continue;
-            }
+        let (npcs, ground_n, frame) = (&self.npcs, &self.ground_n, self.frame);
+        // everybody has a body of their own, so they can take their poses side by side
+        let mut town: Vec<_> = self.heroes.iter_mut().zip(&mut self.phys).zip(&mut self.lods).collect();
+        let posed = crate::workers::each_mut(&mut town, |i, ((hero, phys), lod)| -> (Vec<DynDraw>, Vec<crate::play::TexturedDraw>) {
+            let n = &npcs[i];
             let d = (n.pos - eye).length();
-            if d > 160.0 {
-                continue;
-            }
-            let Some(hero) = self.heroes[i].as_mut() else {
-                continue;
-            };
+            let Some(hero) = hero.as_mut().filter(|_| !n.indoors && d <= 160.0) else { return Default::default() };
             let speaking = talking_to.is_some_and(|(k, fin)| k == i && !fin);
             hero.set_talk(if speaking { 0.85 } else { n.talk });
             hero.set_look_at(n.look_at);
@@ -790,29 +785,32 @@ impl Rpg {
             hero.set_idle_clip(chat.then_some(CHAT_CLIPS[i % CHAT_CLIPS.len()]));
             let every = if d < 30.0 || with_player { 1 } else if d < 80.0 { 3 } else { u64::MAX };
             let a = n.anim_state();
-            let fresh = self.lods[i].is_none() || (every != u64::MAX && (self.frame + i as u64) % every == 0) || every == 1 || (self.phys[i].active() && d < 80.0);
-            if fresh {
-                // standing on a road: the plane through the drawn ribbon top
-                let mut at = a.pos;
-                if let Some(top) = crate::play::hero::ground::built_roads().and_then(|r| r.top(at.x, at.z)) {
-                    if top > at.y && top - at.y < 0.45 {
-                        at.y = top;
-                    }
-                }
-                let ground = PlaneWorld { at, n: self.ground_n[i] };
-                let draws = if self.phys[i].active() { hero.pose_with(&a, &ground, world_t, Some(&mut self.phys[i])) } else { hero.pose(&a, &ground, world_t) };
-                let tex = hero.textured();
-                self.textured.extend(tex.iter().cloned());
-                self.lods[i] = Some(Lod { draws: draws.clone(), textured: tex, at: (a.pos, a.yaw) });
-                out.extend(draws);
-            } else if let Some(l) = &self.lods[i] {
+            if let Some(l) = lod.as_ref().filter(|_| every != 1 && (every == u64::MAX || (frame + i as u64) % every != 0) && !(phys.active() && d < 80.0)) {
                 // move the cached pose rigidly to the current position
                 let old = Mat4::from_rotation_translation(Quat::from_rotation_y(l.at.1), l.at.0);
                 let new = Mat4::from_rotation_translation(Quat::from_rotation_y(a.yaw), a.pos);
                 let dm = new * old.inverse();
-                out.extend(l.draws.iter().map(|dd| DynDraw { skin: None, mesh: dd.mesh.clone(), model: dm * dd.model }));
-                self.textured.extend(l.textured.iter().map(|td| crate::play::TexturedDraw { model: dm * td.model, ..td.clone() }));
+                return (
+                    l.draws.iter().map(|dd| DynDraw { model: dm * dd.model, ..dd.clone() }).collect(),
+                    l.textured.iter().map(|td| crate::play::TexturedDraw { model: dm * td.model, ..td.clone() }).collect(),
+                );
             }
+            // standing on a road: the plane through the drawn ribbon top
+            let mut at = a.pos;
+            if let Some(top) = crate::play::hero::ground::built_roads().and_then(|r| r.top(at.x, at.z)) {
+                if top > at.y && top - at.y < 0.45 {
+                    at.y = top;
+                }
+            }
+            let ground = PlaneWorld { at, n: ground_n[i] };
+            let draws = if phys.active() { hero.pose_with(&a, &ground, world_t, Some(&mut **phys)) } else { hero.pose(&a, &ground, world_t) };
+            let tex = hero.textured();
+            **lod = Some(Lod { draws: draws.clone(), textured: tex.clone(), at: (a.pos, a.yaw) });
+            (draws, tex)
+        });
+        for (draws, tex) in posed {
+            out.extend(draws);
+            self.textured.extend(tex);
         }
         for p in &self.pickups {
             if !(self.pickup_visible(p) || !pickups::WATCHED.is_empty()) || (p.pos - eye).length() > 220.0 {

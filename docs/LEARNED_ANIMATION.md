@@ -654,6 +654,39 @@ In the showcase the passers-by go by it (`play/crowd.rs`): the bar, the ball, an
 company come and dance on the next bar; clear it and they finish, bow and part. The band on
 the plaza sets it while it plays. The player still changes kind by the game's own modes.
 
+### Something new (`invent.rs`, `reach.rs`)
+
+`invent` answers two questions about a situation nobody recorded.
+
+*What to do.* A situation is a few numbers, and every response (duck, catch, turn away) has soft
+bells in that space that say how much it is called for. `Reacts` lets the responses compete for the
+parts of the body they need. Those that want the same part push each other out, and what is going on
+stays until something pulls 1.35 times as hard; those that do not get in each other's way go on
+together. How fast a response comes up (a quarter of a second) and how much people differ in taste
+(12 %) are our own choice.
+
+*How to do it.* A `Family` holds takes of one kind of movement, each with the situation it was done
+in, and makes a new one by [kriging](https://doi.org/10.1145/1073204.1073313): the nearest takes
+count most, and time is mixed piece by piece so that the moment of touch stays the moment of touch.
+
+`reach` is the first family: 60 reaches of one person who stood still, with either hand, from 0.3 to
+1.7 m high (CMU motion capture, subject 144, takes 22 to 25; mocap.cs.cmu.edu, funded by NSF
+EIA-0196217). Each left out and made anew from the others:
+
+| | made against real | two real ones for places less than 5 cm apart |
+|---|---|---|
+| hand, before it is corrected | 1.7 cm (half), 4.8 cm (nine of ten) | |
+| turn of a joint | 7.3 degrees (half) | 9.4 degrees (half of 8 pairs) |
+
+The hand is then brought to the very place by back and arm together. Things nearer than about 0.6 m
+were not recorded: there the elbow bends more than a person may do it. Nobody in the takes crouches
+for a thing less than 1.47 arms' lengths from the shoulder, so neither does one who reaches so.
+
+From one thing straight to the next (`Reach::enter`, then every picture through `Flow`), five in a
+row between 0.3 and 1.6 m high: the weight stays over the feet at every moment, and chest and head
+change their speed by at most 1.9 rad/s from one picture to the next (a skater doing tricks: 1.7).
+`Flow` turns hips, back and neck over to the next thing no faster than the fastest of the 60.
+
 ### Measured on a Genny person
 
 Same 19 s wish script, same 28 recorded clips (with mirrors), slide measured
@@ -771,10 +804,30 @@ Push | Lift | Set(spot))`
 and `struck(velocity, at)`. The hands go to where the snow really is, and the ball leaves the
 hand with the hand's own speed, at the moment the hand moves the way the ball must fly.
 
-`Push` rolls the big ball in `big`: the palms lie on it and ride up as it turns, one after the
-other goes back down, and the back bends as far as that takes. `pushes(radius)` says where the
-ball then belongs. `Lift` and `Set` pick such a ball (or, with `block`, a block) up, carry it
+`Push` rolls the big ball in `big`. Each palm sticks to one spot of the ball and goes round with it
+(`turns` and `twist` say how the ball lies and turns, `skins` how far its bumpy snow is from the
+middle); before the arm runs out it lets go and reaches back while the other holds on. First they step
+to where the arms reach. The ball moves only while a palm is on it, no faster than the hands keep up,
+and `pushes()` says where its middle is by then. `Playing::rolls` lets the fingers lie round it
+(`Athlete::pose_round`). `Lift` and `Set` pick such a ball (or, with `block`, a block) up, carry it
 before the belly and put it down. `palms` lays both hands where a game wants them.
+
+One movement grows into the next. The body goes through `flow::Flow` (`Flow::body`) before the hands are
+put where they belong, and the arms after it (`Flow::arms`), so every joint keeps its speed over a join
+and a hand that lets go moves on from where it is. Who is told what comes next while still bent stays
+bent: `Order::Lift` while they push takes them straight from rolling the ball to lifting it, and the next
+take starts where their back already is. The eyes go to the next thing before the body does. The back
+comes up at 111 degrees a second at most, the fastest in the CMU takes below. The snowman test
+(`the_walker_builds_a_snowman_by_hand`) holds how much a joint's turning may change from one
+picture to the next: 5 radians a second for the head, 9 for the arms.
+
+Waist, back and neck are never held quite still (`give::Give`, after `Flow::body` and before the
+hands): what is above a joint is heavy, stays behind when it is pushed along and swings back. The hips
+tip by about 5 degrees to each side in every stride, as in eleven CMU walks (03, 07, 35, 36, 113, 143) on
+flat and uneven ground, over things and with a load, and the chest leans over the foot that stands. That
+it is so in deep snow too is taken over from the uneven ground. A joint near the end
+of its range gives less. How stiff the springs are is set so that the head and chest nod and tip as much as in
+those walks.
 
 With `shovel` set they take a shovel that stands in the snow before them. `Dig(depth)` cuts,
 `Heave(turn)` throws to the side and `Lay(spot)` puts a load down. `Playing::shovel` says where the
@@ -800,14 +853,15 @@ eyes (`igloo::Size::TALL`, 1.85 m inside), where the hands are still the clearin
 | Trunk and head while digging, how long one cut takes, how far apart the hands are (0.40 m) and that the shaft lies across the body (blade 42 degrees to the left) | CMU motion capture, subject 79, take 4 (a spade dug without a spade) |
 | Trunk, head and arms while throwing, ducking, crouching and lifting | CMU motion capture, subjects 141, 139 and 111 (mocap.cs.cmu.edu, funded by NSF EIA-0196217) |
 
-Guessed, because nobody seems to have measured it: how the arms balance in deep snow, how far
-the trunk goes over the standing foot, how high a leg is lifted before somebody rather pushes
+Guessed, because nobody seems to have measured it: how the arms balance in deep snow, how high a leg is lifted before somebody rather pushes
 through (0.42 m), how fast somebody turns in deep snow, how a ball is turned and squeezed between
 the palms, how much the fingers add to the wrist's speed (1.15), how somebody starts who is hit, how far the palms ride up a rolled ball (0.30 to 1.20
-radians) and how quickly one goes back (0.46 s), how far somebody bends over it and how much slower
+radians, 0.60 to 2.00 on one at the shins) and how quickly one goes back (0.34 s), that somebody who
+rolls a ball first heaps up one of 17 cm radius, how far somebody bends over it and how much slower
 they turn then, how long setting down takes (1.35 s), how high a load is carried, and with a
 shovel: how the back turns to throw to the side and how it is taken out of the snow. For the igloo:
-that the next block lies ready, cut from the floor, and how low somebody ducks.
+that the next block lies ready, cut from the floor, and how low somebody ducks. For the joins: how heavy
+the snow of a ball is (400 kg in a cubic metre), how high a block is, how tight a back is held for a throw or with a shovel, that who bends over gives less, and how much of the balance the hips do (`SWAYS`).
 
 Clothes for it are "snow pants" (hems hooked to the boots) and "ski jacket". To look at it:
 `cargo run --release -p foreplay-showcase --example snowplay_stills -- OUT.ppm wade 5 480 270 3`,

@@ -111,6 +111,24 @@ fn spots(q: Vec3, size: f32, seed: u64) -> f32 {
     d + 0.10 * (own - 0.5)
 }
 
+/// The rose nearest to a place: how far off its middle is, which way, and a
+/// number of its own. Roses stand in rows, every other one half a step aside,
+/// each a little out of line, so that none grows into the next.
+fn rosette(at: Vec2, seed: u64) -> (f32, f32, f32) {
+    let home = at.floor();
+    let mut best = (f32::MAX, 0.0, 0.0);
+    for i in 0..9 {
+        let n = home + vec2((i % 3) as f32, (i / 3) as f32) - 1.0;
+        let own = |k: f32| 0.5 + 0.5 * noise(vec3(n.x * 7.3, n.y * 5.9, k), seed).clamp(-1.0, 1.0);
+        let aside = if n.y.rem_euclid(2.0) < 1.0 { 0.25 } else { 0.75 };
+        let off = at - n - vec2(aside, 0.5) - 0.30 * (vec2(own(0.5), own(3.5)) - 0.5);
+        if off.length() < best.0 {
+            best = (off.length(), off.y.atan2(off.x), own(6.5));
+        }
+    }
+    best
+}
+
 impl Cat {
     pub(crate) fn face(self) -> &'static Face {
         match self {
@@ -248,6 +266,9 @@ impl Skin {
             );
             let limb = p.on >= bone::LEGS;
             let low = smooth(0.440, 0.385, y);
+            if !limb {
+                blend(&mut c, WHITE, bib(p, y) * 0.45);
+            }
             if limb {
                 hair = 0.014 - 0.006 * smooth(0.34, 0.12, p.q.y);
                 blend(
@@ -282,11 +303,10 @@ impl Skin {
     }
 
     /// Where the mane of a lion ends, 1 inside it: in a point on the withers, and
-    /// from there down in front of the shoulder, whose blade stays bare. Seen
-    /// on nine photographs from the side.
+    /// from there down over the shoulder to the elbow: a full dark mane.
     fn mane_end(&self, p: &Place) -> f32 {
         let q = p.q * MALE_LOW;
-        let line = [[0.44, 0.395], [0.54, 0.360], [0.62, 0.315], [0.70, 0.215], [0.77, 0.100]];
+        let line = [[0.40, 0.270], [0.54, 0.235], [0.62, 0.205], [0.70, 0.150], [0.77, 0.080]];
         let i = line.iter().rposition(|l| l[0] <= q.y).unwrap_or(0).min(line.len() - 2);
         let ([low, a], [high, b]) = (line[i], line[i + 1]);
         let edge = a + (b - a) * ((q.y - low) / (high - low)).clamp(0.0, 1.0);
@@ -301,15 +321,15 @@ impl Skin {
     pub(crate) fn mane_dark(&self, m: Vec3) -> f32 {
         let streak = noise(vec3(m.x / 16.0, m.y / 46.0, m.z / 46.0), self.seed + 9)
             + 0.7 * noise(vec3(m.x / 8.0, m.y / 22.0, m.z / 22.0), self.seed + 10);
-        smooth(-205.0, -455.0, m.y + 0.42 * m.z.min(0.0) + 62.0 * streak)
+        smooth(-150.0, -400.0, m.y + 0.42 * m.z.min(0.0) + 62.0 * streak)
     }
 
-    /// From gold round the face over russet to nearly black.
+    /// From gold round the face over brown to nearly black.
     pub(crate) fn mane_tone(&self, m: Vec3, far: f32) -> Vec3 {
         let lock = noise(vec3(m.x / 9.0, m.y / 30.0, m.z / 30.0), self.seed + 9);
-        let gold = vec3(0.920, 0.545, 0.240).lerp(vec3(0.740, 0.510, 0.270), self.tint);
-        let russet = vec3(0.300, 0.150, 0.060);
-        gold.lerp(russet, smooth(0.0, 0.60, far)).lerp(BLACK * 2.0, smooth(0.45, 1.0, far) * 0.92) * (1.0 + 0.25 * lock)
+        let gold = vec3(0.560, 0.360, 0.195).lerp(vec3(0.500, 0.345, 0.205), self.tint);
+        let brown = vec3(0.185, 0.100, 0.052);
+        gold.lerp(brown, smooth(0.0, 0.54, far)).lerp(vec3(0.040, 0.026, 0.018), smooth(0.45, 1.0, far) * (0.84 + 0.16 * lock)) * (1.0 + 0.35 * lock)
     }
 
     /// Sand with a paler belly. The male has a mane, blond round the face and
@@ -333,11 +353,14 @@ impl Skin {
                 &mut c,
                 pale,
                 if p.on >= bone::LEGS {
-                    smooth(0.34, 0.08, y) * 0.55
+                    smooth(0.42, 0.04, y) * 0.40
                 } else {
                     smooth(0.465, 0.395, y) * 0.90
                 },
             );
+            if p.on < bone::LEGS && !male {
+                blend(&mut c, pale, bib(p, y) * 0.70);
+            }
             if p.on >= bone::LEGS {
                 hair = 0.007 - 0.002 * smooth(0.34, 0.12, q.y);
                 blend(&mut c, pale, smooth(0.05, 0.70, p.inside) * 0.85);
@@ -351,7 +374,13 @@ impl Skin {
             let tuft = smooth(0.040, 0.012, vec3(0.75 * (q.x.abs() - 0.080), q.y - 0.378, q.z - 0.180).length() + 0.010 * p.w);
             blend(&mut c, BLACK * 2.0, tuft * 0.85);
             hair += 0.022 * tuft;
-            hair += (0.070 + 0.030 * far) * mane;
+            hair += (0.044 + 0.022 * far) * mane;
+            // And a dark fringe from there along the middle of the belly.
+            if p.on < bone::LEGS {
+                let fringe = smooth(0.405, 0.355, y) * smooth(-0.28, 0.06, q.z) * (1.0 - mane);
+                blend(&mut c, vec3(0.120, 0.070, 0.040), fringe * 0.80);
+                hair += 0.030 * fringe;
+            }
         }
         Spot {
             colour: c,
@@ -362,7 +391,11 @@ impl Skin {
 
     /// Black stripes on orange and white; hardly any on the forelegs.
     fn tiger_at(&self, p: &Place) -> Spot {
-        let orange = vec3(0.510, 0.232, 0.070).lerp(vec3(0.370, 0.165, 0.052), self.tint);
+        let (orange, ink) = if self.pale {
+            (vec3(0.615, 0.550, 0.460).lerp(vec3(0.56, 0.485, 0.390), self.tint), vec3(0.092, 0.056, 0.037))
+        } else {
+            (vec3(0.510, 0.232, 0.070).lerp(vec3(0.370, 0.165, 0.052), self.tint), BLACK)
+        };
         let white = vec3(0.68, 0.63, 0.55);
         let mut c = orange * (1.0 + 0.5 * p.mottle);
         let mut hair = 0.014;
@@ -382,7 +415,7 @@ impl Skin {
             // It hangs down and runs on behind.
             let run = q.z + 0.9 * q.y;
             let tip = smooth(-0.74, -0.79, run);
-            blend(&mut c, BLACK, stripe(run / 0.062, 0.24, 0.0).max(tip));
+            blend(&mut c, ink, stripe(run / 0.062, 0.24, 0.0).max(tip));
         } else {
             let limb = p.on >= bone::LEGS;
             let fore = smooth(-0.10, 0.06, q.z);
@@ -415,6 +448,10 @@ impl Skin {
             }
             if p.on == bone::NECK || p.on == bone::NAPE {
                 blend(&mut c, white, smooth(0.10, 0.70, p.under) * 0.95);
+                // Longer behind the cheeks, so that the ruff goes over into it.
+                hair += 0.020 * smooth(0.46, 0.58, q.z);
+                // And longest down the throat.
+                hair += 0.026 * smooth(0.0, 0.70, p.under);
             }
             // Upright on the flank, and turning to rings down the hind legs.
             let down = (0.60 - q.y).max(0.0);
@@ -435,10 +472,14 @@ impl Skin {
             if limb && q.z > -0.10 {
                 wide *= 0.15 + 0.85 * smooth(0.10, 0.60, p.inside);
             }
-            // Few and thin on the white of the breast.
-            wide *= 1.0 - 0.75 * bib;
             let step = 0.056 + 0.010 * fore;
-            blend(&mut c, BLACK, stripe(run / step, wide, q.y * 5.0));
+            // On the white of throat and breast they run down and round to
+            // the front instead.
+            let front = bib.max(if p.on == bone::NECK || p.on == bone::NAPE { smooth(-0.10, 0.45, p.under) } else { 0.0 });
+            blend(&mut c, ink, stripe(run / step, wide, q.y * 5.0) * (1.0 - front));
+            let band = (q.y - 0.08 * q.z + 0.030 * noise(q * 6.0, self.seed + 15)) / 0.070;
+            let thin = 0.27 * smooth(1.25, 0.55, p.under) * (1.0 + 0.5 * noise(vec3(band.round() * 2.3, q.x * 9.0, 0.7), self.seed + 16));
+            blend(&mut c, ink, stripe(band, thin, q.x * 5.0) * front);
         }
         Spot {
             colour: c,
@@ -457,23 +498,26 @@ impl Skin {
         let y = q.y + p.w * 0.012;
         if in_tail(p.on) {
             blend(&mut c, white, smooth(0.1, -0.6, p.top) * 0.8);
+            // Towards its end it is white all round, between broad black rings.
+            let end = smooth(-0.62, -0.80, q.z + 0.9 * q.y);
+            blend(&mut c, white, end * 0.85);
             let spots = smooth(0.44, 0.36, spots(q, 0.030, self.seed + 3));
             let run = q.z + 0.9 * q.y;
             let rings = smooth(0.30, 0.20, (run / 0.07 - (run / 0.07).round()).abs())
                 * smooth(-0.42, -0.52, run)
-                * smooth(-0.5, 0.0, p.top);
+                * smooth(-0.5, 0.0, p.top).max(end);
             blend(
                 &mut c,
                 BLACK * 1.2,
-                spots.max(rings).max(smooth(-0.92, -0.96, run)),
+                (spots * (1.0 - end)).max(rings),
             );
         } else {
             let limb = p.on >= bone::LEGS;
             let low = smooth(0.460, 0.400, y);
             // Longer down the flanks, 25 to 30 millimetres at the belly.
-            hair += 0.018 * smooth(0.58, 0.41, y);
+            hair += 0.003 * smooth(0.58, 0.46, y) + 0.015 * smooth(0.415, 0.350, y);
             if limb {
-                hair = 0.010 - 0.004 * smooth(0.34, 0.12, q.y) + 0.010 * smooth(0.36, 0.52, q.y);
+                hair = 0.010 - 0.004 * smooth(0.34, 0.12, q.y) + 0.002 * smooth(0.36, 0.52, q.y);
                 blend(&mut c, white, smooth(0.10, 0.70, p.inside) * 0.9);
                 blend(&mut c, white, smooth(0.36, 0.14, q.y) * 0.60);
             } else {
@@ -486,20 +530,22 @@ impl Skin {
             // Small black blots all over; on the flank they stand in rings round
             // a darker middle, down the legs they grow round and solid.
             let at = flat(q) + 0.0035 * vec2(noise(q * 38.0, self.seed + 2), noise(q * 38.0, self.seed + 4));
-            let flank = smooth(0.36, 0.30, q.z) * smooth(0.455, 0.490, q.y) * smooth(0.690, 0.665, q.y);
+            let flank = smooth(0.36, 0.30, q.z) * smooth(0.425, 0.460, q.y) * smooth(0.690, 0.665, q.y);
             let thigh = smooth(-0.24, -0.36, q.z) * smooth(0.22, 0.30, q.y);
             let blot = blots(at / 0.0265 + 300.5, self.seed + 5) + 0.05 * p.w;
             // A rose: four to six blots of their own sizes round a darker middle.
-            let (d, way, own) = cell(vec3(at.x, at.y * 1.05, 0.0), 0.054, self.seed + 6);
+            // Their rows wander up and down the flank.
+            let row = at + 0.030 * vec2(noise(q * 7.0, self.seed + 8), noise(q * 7.0, self.seed + 9));
+            let (d, way, own) = rosette(vec2(row.x, row.y * 1.05) / 0.062 + 300.5, self.seed + 6);
             let full = std::f32::consts::TAU;
             let n = 4.0 + (own * 2.99).floor();
             let a = (way + own * 17.0).rem_euclid(full) * n / full;
             let k = a.round().rem_euclid(n);
             let one = noise(vec3(k * 3.1, own * 97.0, 0.5), self.seed + 7);
-            let ring = 0.33 + 0.03 * one;
+            let ring = 0.300 + 0.03 * one;
             let aside = (a - a.round()) * full / n;
             let to = (d * d + ring * ring - 2.0 * d * ring * aside.cos()).max(0.0).sqrt();
-            let rose = to - (0.145 + 0.045 * one) + 0.02 * p.w;
+            let rose = to - (0.158 + 0.035 * one) + 0.02 * p.w;
             blend(
                 &mut c,
                 buff * vec3(0.74, 0.60, 0.44),
@@ -507,6 +553,10 @@ impl Skin {
             );
             let grown = 0.055 + 0.050 * thigh - 0.07 * smooth(0.20, 0.06, q.y);
             let solid = smooth(0.07, -0.05, blot - grown);
+            // Under the belly the side runs in flat: there the blots are laid out in
+            // depth, single and round, with white between them.
+            let under = if limb || neck { 0.0 } else { smooth(0.440, 0.415, q.y) };
+            let solid = solid + (smooth(0.50, 0.40, spots(q, 0.041, self.seed + 10)) - solid) * under;
             blend(&mut c, BLACK, solid + (smooth(0.035, -0.025, rose) - solid) * flank);
         }
         Spot {
@@ -579,7 +629,7 @@ impl Skin {
     pub(crate) fn cat_ear(&self, who: Cat, across: f32, up: f32, inside: bool) -> Spot {
         let edge = if who == Cat::Tiger && inside {
             // Black runs far in from the outer edge and the tip.
-            smooth(-0.35, -0.70, across).max(smooth(0.66, 0.88, up))
+            smooth(-0.15, -0.55, across).max(smooth(0.66, 0.88, up))
         } else {
             smooth(0.72, 0.95, across.abs()).max(smooth(0.85, 1.0, up))
         };
@@ -594,7 +644,7 @@ impl Skin {
                 Cat::Leopard => vec3(0.600, 0.430, 0.250),
                 Cat::Bobcat => vec3(0.460, 0.400, 0.330),
                 Cat::Lynx => vec3(0.330, 0.285, 0.240),
-                Cat::Puma => vec3(0.500, 0.440, 0.365),
+                Cat::Puma => vec3(0.330, 0.262, 0.200),
                 Cat::House => self.house_ear().lerp(self.fur.unwrap_or(crate::house_coat::BROWN).white, 0.55),
                 _ => vec3(0.56, 0.47, 0.37),
             };
@@ -609,10 +659,21 @@ impl Skin {
                 _ => vec3(0.045, 0.026, 0.018),
             };
             // The hollow of a tiger's and a leopard's shows further out.
-            let wide = if matches!(who, Cat::Tiger | Cat::Leopard) { 0.20 } else { 0.0 };
+            let wide = match who {
+                Cat::Tiger => 0.06,
+                Cat::Leopard | Cat::Puma => 0.10,
+                _ => 0.0,
+            };
             // A bobcat's white hair reaches across most of the ear.
-            let (from, to) = if matches!(who, Cat::Bobcat | Cat::Lynx) { (-0.45, 0.15) } else { (-0.15, 0.45) };
-            let tuft = smooth(from, to, across) * smooth(0.80, 0.40, up);
+            let (from, to) = match who {
+                Cat::Bobcat | Cat::Lynx => (-0.45, 0.15),
+                Cat::Tiger => (-0.35, 0.20),
+                Cat::Leopard => (-0.25, 0.30),
+                Cat::Puma => (-0.05, 0.40),
+                _ => (-0.15, 0.45),
+            };
+            let top = if who == Cat::Tiger { 0.92 } else { 0.80 };
+            let tuft = smooth(from, to, across) * smooth(top, 0.45, up);
             let white = match who {
                 Cat::Bobcat => 0.85,
                 Cat::Lynx => 0.55,
@@ -621,14 +682,23 @@ impl Skin {
                 _ => 0.45,
             };
             let c = hair
-                .lerp(WHITE, white * tuft)
+                .lerp(WHITE * if who == Cat::Tiger { 1.25 } else { 1.0 }, white * tuft)
                 .lerp(skin, 0.90 * smooth(0.62 + wide, 0.22 + wide, hollow));
+            // The hair of a tiger's crown goes on over the front edge.
+            let c = if who == Cat::Tiger {
+                let crown = if self.pale { vec3(0.560, 0.490, 0.415) } else { vec3(0.760, 0.390, 0.130) };
+                c.lerp(crown, 0.90 * smooth(0.35, 0.80, across + 0.25 * smooth(0.5, 0.1, up)) * smooth(0.92, 0.70, up))
+            } else {
+                c
+            };
             let long = match who {
                 Cat::Lion => 0.030,
-                Cat::Lioness => 0.040,
+                Cat::Lioness => 0.052,
                 Cat::Bobcat | Cat::Lynx => 0.042,
                 Cat::House => 0.040,
-                _ => 0.028,
+                Cat::Tiger => 0.052,
+                Cat::Leopard => 0.042,
+                Cat::Puma => 0.032,
             };
             let rim = match who {
                 Cat::Tiger => BLACK * 1.8,
@@ -694,3 +764,9 @@ impl Skin {
     }
 }
 
+/// The pale breast of a big cat, from between its forelegs up into the throat.
+fn bib(p: &Place, y: f32) -> f32 {
+    let breast = smooth(0.330, 0.420, p.q.z) * smooth(0.500, 0.420, y);
+    let throat = smooth(0.300, 0.400, p.q.z) * smooth(0.10, 0.80, p.under);
+    breast.max(throat)
+}

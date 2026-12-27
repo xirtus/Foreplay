@@ -22,6 +22,7 @@ fn main() {
         "lion" => Plan::lion(1),
         "lioness" => Plan::lioness(1),
         "tiger" => Plan::tiger(1),
+        "whitetiger" => Plan::white_tiger(1),
         "leopard" => Plan::leopard(1),
         "bobcat" => Plan::bobcat(1),
         "lynx" => Plan::lynx(1),
@@ -68,8 +69,8 @@ fn main() {
         )
     } else {
         (
-            head.head.lerp(head.tail, 0.42),
-            WIDE as f32 / (1.45 * long),
+            head.head.lerp(head.tail, 0.36),
+            WIDE as f32 / (1.75 * long),
         )
     };
     let views = [

@@ -18,7 +18,7 @@ use crate::motion::Motion;
 use crate::outfit::{Outfit, Region};
 use crate::resting::RestingFace;
 use crate::scan_face::{SCAN_EXPRESSIONS, ScanExpression, ScanFaces};
-use crate::share::{both, each};
+use crate::share::{both, each, list};
 use foreplay_anatomy::pose::{Affine, PoseSpec, skinning_matrices};
 use foreplay_anatomy::rigged::{GennyBody, RigJoint, RiggedMesh, fit_dna, mhr_landmarks};
 use foreplay_anatomy::{AnatomyAsset, AnatomyDna, AnatomyError, generate_anatomy};
@@ -376,32 +376,31 @@ fn y_range(v: &[[f32; 3]]) -> (f32, f32) {
 
 /// Normals of the welded skin.
 fn welded_normals(skin: &[[f32; 3]]) -> Vec<[f32; 3]> {
+    /// Which triangles meet at each point, one point's after the other's, and where each begins.
+    static ROUND: std::sync::OnceLock<(Vec<u32>, Vec<u32>)> = std::sync::OnceLock::new();
     let tris = &Basis::builtin().triangles;
-    let mut n = vec![[0.0f32; 3]; skin.len()];
-    for t in tris {
-        let (a, b, c) = (
-            skin[t[0] as usize],
-            skin[t[1] as usize],
-            skin[t[2] as usize],
-        );
+    let (from, round) = ROUND.get_or_init(|| {
+        let mut of = vec![Vec::new(); tris.iter().flatten().max().map_or(0, |i| *i as usize + 1)];
+        (0..).zip(tris).for_each(|(n, t)| t.iter().for_each(|&i| of[i as usize].push(n)));
+        let mut from = vec![0];
+        of.iter().for_each(|o| from.push(from[from.len() - 1] + o.len() as u32));
+        (from, of.concat())
+    });
+    let faces = list(tris.len(), 2048, |t| {
+        let [a, b, c] = tris[t].map(|i| skin[i as usize]);
         let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let f = [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-        ];
-        for &i in t {
-            for k in 0..3 {
-                n[i as usize][k] += f[k];
-            }
+        [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    });
+    list(skin.len(), 2048, |i| {
+        let mine = if i + 1 < from.len() { &round[from[i] as usize..from[i + 1] as usize] } else { &[] };
+        let mut n = [0.0f32; 3];
+        for f in mine {
+            (0..3).for_each(|k| n[k] += faces[*f as usize][k]);
         }
-    }
-    for v in &mut n {
-        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-12);
-        *v = [v[0] / l, v[1] / l, v[2] / l];
-    }
-    n
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
+        n.map(|x| x / l)
+    })
 }
 
 /// Enclosed volume, m^3.

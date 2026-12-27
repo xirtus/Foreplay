@@ -90,14 +90,14 @@ pub(crate) const PUMA: Face = Face {
     nose: [[0.0, 5.9, 42.5], [0.0, 7.5, 17.7]],
     wing: [20.3, -5.4, 28.2],
     iris: [34.4, -79.0, 74.7],
-    lip: [0.0, 1.2, 2.3],
-    corner: [25.1, -42.6, -3.4],
-    chin: [0.0, -4.3, -22.3],
-    crown: [0.0, -133.7, 128.3],
+    lip: [0.0, 1.2, 9.0],
+    corner: [25.1, -42.6, 3.0],
+    chin: [0.0, -4.3, -17.0],
+    crown: [0.0, -133.7, 133.0],
     pad: [38.2, -19.8, 14.7],
     cheek: [68.4, -117.3, 47.3],
-    ear: [[61.0, -173.9, 94.6], [77.0, -198.1, 168.9]],
-    cup: [0.35, 0.40],
+    ear: [[64.0, -196.6, 86.0], [83.5, -215.5, 184.0]],
+    cup: [0.30, 0.40],
     ball: 13.9,
 };
 
@@ -113,24 +113,24 @@ pub(crate) const LIONESS: Face = Face {
     crown: [0.0, -187.0, 185.8],
     pad: [59.0, -37.1, 15.0],
     cheek: [103.1, -160.9, 49.8],
-    ear: [[94.0, -253.0, 128.2], [130.0, -290.1, 212.3]],
-    cup: [0.46, 0.40],
+    ear: [[105.9, -237.0, 89.9], [143.0, -266.3, 206.3]],
+    cup: [0.39, 0.40],
     ball: 18.2,
 };
 
 pub(crate) const LION: Face = Face {
     tip: [0.0, 12.0, 60.0],
     nose: [[0.0, 5.0, 76.0], [0.0, 14.0, 30.0]],
-    wing: [44.0, -19.0, 51.0],
+    wing: [42.0, -19.0, 51.0],
     iris: [60.0, -131.0, 135.0],
     lip: [0.0, 8.0, -3.0],
-    corner: [58.0, -78.0, -26.0],
+    corner: [62.0, -78.0, -26.0],
     chin: [0.0, 2.0, -60.0],
     crown: [0.0, -215.0, 228.0],
-    pad: [74.0, -31.0, 6.0],
+    pad: [86.0, -31.0, 6.0],
     cheek: [111.0, -177.0, 70.0],
-    ear: [[148.0, -293.0, 171.0], [190.0, -340.0, 232.0]],
-    cup: [0.42, 0.40],
+    ear: [[159.0, -288.8, 135.2], [206.0, -342.3, 231.7]],
+    cup: [0.36, 0.40],
     ball: 19.5,
 };
 
@@ -145,8 +145,8 @@ pub(crate) const TIGER: Face = Face {
     crown: [0.0, -202.3, 208.5],
     pad: [65.7, -29.7, 19.3],
     cheek: [126.3, -168.9, 65.8],
-    ear: [[96.0, -278.8, 160.0], [130.0, -320.9, 246.7]],
-    cup: [0.44, 0.40],
+    ear: [[117.1, -279.9, 135.0], [155.0, -321.3, 264.3]],
+    cup: [0.36, 0.40],
     ball: 18.5,
 };
 
@@ -161,8 +161,8 @@ pub(crate) const LEOPARD: Face = Face {
     crown: [0.0, -144.8, 141.5],
     pad: [44.3, -16.1, 13.3],
     cheek: [80.6, -120.5, 44.2],
-    ear: [[70.0, -192.0, 101.6], [85.0, -225.1, 162.2]],
-    cup: [0.44, 0.40],
+    ear: [[75.1, -216.0, 75.9], [88.0, -216.0, 167.3]],
+    cup: [0.37, 0.40],
     ball: 15.4,
 };
 
@@ -596,13 +596,26 @@ impl Plan {
 
     /// A tiger.
     pub fn tiger(seed: u64) -> Self {
+        Self::tiger_with(seed, AnimalEye::Tiger)
+    }
+
+    /// A white tiger: a Bengal tiger that makes no yellow and red pigment, so
+    /// that its coat is cream, its stripes are dark brown, its eyes blue and
+    /// its nose is pink. Its body is that of any other tiger.
+    pub fn white_tiger(seed: u64) -> Self {
+        let mut plan = Self::tiger_with(seed, AnimalEye::WhiteTiger);
+        plan.skin.pale = true;
+        plan
+    }
+
+    fn tiger_with(seed: u64, sight: AnimalEye) -> Self {
         let build = TIGER_BUILD;
         Self::cat(
             seed,
             &Kind {
                 name: "tiger",
                 who: Cat::Tiger,
-                sight: AnimalEye::Tiger,
+                sight,
                 face: TIGER,
                 build,
                 bare: Some(crate::lion_body::TIGER),

@@ -15,7 +15,9 @@
 //! drips off.
 
 mod blood;
+mod meat;
 mod sheet;
 
 pub use blood::{Blood, Drop, Mark};
+pub use meat::{Bit, Grain, Meat, Raw, Voxels};
 pub use sheet::{Break, Free, Hold, Rive, Sheet, Stuff};

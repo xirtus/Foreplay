@@ -88,24 +88,24 @@ static LION_MARKS: Marks = [
 static LEOPARD_MARKS: Marks = [
     [0.0, 4.3, 41.4], [0.0, 9.5, 36.8], [0.0, 2.9, 14.2], [23.5, -13.1, 34.6], [25.9, -66.6, 74.5],
     [54.5, -102.9, 83.3], [39.9, -90.8, 80.9], [0.0, -3.1, -2.2], [36.9, -53.9, -13.9], [28.3, -80.9, 106.6],
-    [44.0, -14.0, 16.2], [0.0, -36.5, 77.5], [0.0, -66.8, 107.9], [0.0, -6.3, -28.2], [81.7, -120.9, 44.3],
-    [0.0, -153.0, 146.0], [53.0, -108.0, -7.0], [25.0, -20.3, -27.0], [0.0, -218.0, 34.0], [81.0, -143.7, 80.5],
+    [44.0, -14.0, 16.2], [0.0, -36.5, 77.5], [0.0, -66.8, 107.9], [0.0, -8.5, -35.0], [81.7, -120.9, 44.3],
+    [0.0, -153.0, 146.0], [56.0, -115.0, -20.0], [26.0, -23.0, -26.0], [0.0, -222.0, 19.0], [81.0, -143.7, 80.5],
 ];
 
 #[rustfmt::skip]
 static TIGER_MARKS: Marks = [
     [0.0, 12.6, 46.6], [0.0, 20.1, 40.0], [0.0, 10.1, 11.0], [33.7, -12.4, 39.3], [40.6, -106.6, 104.0],
     [77.7, -140.0, 129.2], [57.0, -124.3, 122.9], [0.0, 3.7, -3.2], [47.3, -73.8, -22.7], [28.9, -120.4, 152.5],
-    [69.0, -30.4, 25.1], [0.0, -51.2, 109.2], [0.0, -93.3, 152.0], [0.0, -11.0, -33.0], [135.0, -169.6, 65.1],
-    [0.0, -205.0, 216.0], [100.0, -152.0, -8.0], [38.0, -29.8, -27.0], [0.0, -303.0, 58.0], [122.0, -198.0, 124.0],
+    [69.0, -30.4, 25.1], [0.0, -51.2, 109.2], [0.0, -93.3, 152.0], [0.0, -13.0, -43.0], [135.0, -169.6, 65.1],
+    [0.0, -205.0, 216.0], [98.0, -159.0, -26.0], [34.0, -33.0, -33.0], [0.0, -315.0, 30.0], [122.0, -198.0, 124.0],
 ];
 
 #[rustfmt::skip]
 static PUMA_MARKS: Marks = [
-    [0.0, 8.0, 33.2], [0.0, 12.9, 28.9], [0.0, 5.3, 11.1], [18.4, -3.8, 26.1], [22.4, -64.0, 64.4],
-    [47.3, -94.0, 79.4], [34.9, -78.6, 74.1], [0.0, -0.8, 1.7], [21.5, -40.9, -6.0], [25.8, -74.3, 92.8],
-    [39.5, -21.2, 17.7], [0.0, -33.2, 72.9], [0.0, -60.9, 101.4], [0.0, -14.1, -17.5], [69.6, -119.0, 47.5],
-    [0.0, -138.0, 134.0], [53.0, -101.0, 0.0], [22.0, -20.0, -14.0], [0.0, -205.0, 45.0], [71.0, -135.0, 78.0],
+    [0.0, 8.0, 34.5], [0.0, 12.9, 30.5], [0.0, 5.3, 14.0], [18.4, -3.8, 27.5], [22.4, -64.0, 64.4],
+    [47.3, -94.0, 79.4], [34.9, -78.6, 74.1], [0.0, -0.8, 9.0], [21.5, -40.9, 1.0], [25.8, -74.3, 92.8],
+    [39.5, -21.2, 17.7], [0.0, -33.2, 72.9], [0.0, -60.9, 101.4], [0.0, -13.0, -34.0], [68.0, -119.0, 50.0],
+    [0.0, -138.0, 139.0], [46.0, -104.0, -12.0], [23.0, -22.0, -20.0], [0.0, -203.0, 12.0], [71.0, -135.0, 78.0],
 ];
 
 #[rustfmt::skip]
@@ -119,9 +119,9 @@ static BOBCAT_MARKS: Marks = [
 #[rustfmt::skip]
 static LIONESS_MARKS: Marks = [
     [0.0, 13.3, 58.6], [0.0, 20.3, 52.5], [0.0, 6.9, 22.9], [32.7, -8.6, 50.1], [35.9, -88.9, 101.8],
-    [69.4, -127.8, 113.1], [53.0, -111.7, 110.5], [0.0, 3.6, 8.5], [40.0, -66.3, -20.9], [36.0, -109.4, 139.0],
-    [59.7, -41.4, 17.8], [0.0, -47.4, 103.4], [0.0, -86.4, 144.0], [0.0, -13.3, -38.2], [108.0, -162.5, 48.9],
-    [0.0, -192.0, 204.0], [74.0, -144.0, -19.0], [34.0, -31.3, -24.0], [0.0, -284.0, 35.0], [108.0, -185.5, 102.3],
+    [69.4, -127.8, 113.1], [53.0, -111.7, 110.5], [0.0, 3.6, 8.5], [40.5, -75.0, -27.0], [36.0, -109.4, 139.0],
+    [59.7, -41.4, 17.8], [0.0, -47.4, 103.4], [0.0, -86.4, 142.0], [0.0, -13.3, -40.0], [108.0, -162.5, 48.9],
+    [0.0, -195.0, 170.0], [74.0, -144.0, -19.0], [34.0, -31.3, -24.0], [0.0, -284.0, 35.0], [108.0, -185.5, 102.3],
 ];
 
 /// Solved from five photographs, one of them from the side of the nose.
@@ -160,19 +160,36 @@ pub(crate) fn of(who: crate::cat_coat::Cat) -> usize {
 /// A place on the lion's face, on another.
 pub(crate) fn carried(which: usize, p: [f32; 3]) -> [f32; 3] {
     if which == LION {
-        return p;
+        let p = Vec3::from_array(p);
+        return vec3(p.x * broad(p), p.y, p.z).into();
     }
     MASKS[which].ways()[0].carry(Vec3::from_array(p)).into()
 }
 
+/// How much broader a male lion's muzzle is at the pads of the whiskers than
+/// the places say that the other cats are carried from: 260 over 210 where his
+/// eyes are as far apart as on a photograph taken from the front.
+fn broad(p: Vec3) -> f32 {
+    1.0 + 0.20 * smooth(18.0, 58.0, p.x.abs()) * smooth(-128.0, -78.0, p.y) * smooth(74.0, 40.0, p.z) * smooth(-40.0, -8.0, p.z)
+}
+
+/// The place that [`broad`] takes to this one.
+fn slim(p: Vec3) -> Vec3 {
+    let back = |q: Vec3| vec3(p.x / broad(q), p.y, p.z);
+    back(back(back(p)))
+}
+
 /// A place on another face, on the lion's.
 pub(crate) fn as_lion(which: usize, p: Vec3) -> Vec3 {
-    traced(if which == LION { p } else { MASKS[which].ways()[1].carry(p) })
+    traced(if which == LION { slim(p) } else { MASKS[which].ways()[1].carry(p) })
 }
 
 /// Where a place on a cat's own face was when its marks were traced.
 pub(crate) fn before(which: usize, own: Vec3) -> Vec3 {
-    let lion = if which == LION { own } else { MASKS[which].ways()[1].carry(own) };
+    if which == LION {
+        return traced(slim(own));
+    }
+    let lion = MASKS[which].ways()[1].carry(own);
     own + (traced(lion) - lion) * (ball(which)[0] / ball(LION)[0])
 }
 
@@ -282,11 +299,60 @@ const LION_PLACES: &[[f32; 3]] = &[
 /// the throat goes up into the neck, as photographs from the side show.
 #[rustfmt::skip]
 const THROAT: &[([f32; 3], [f32; 3])] = &[
-    ([0.0, -130.0, -80.0], [0.0, -130.0, -52.0]), ([0.0, -210.0, -95.0], [0.0, -210.0, -18.0]),
-    ([0.0, -290.0, -40.0], [0.0, -285.0, 25.0]), ([85.0, -148.0, -52.0], [78.0, -148.0, -38.0]),
+    ([0.0, -130.0, -80.0], [0.0, -130.0, -46.0]), ([0.0, -70.0, -68.0], [0.0, -70.0, -58.0]), ([0.0, -210.0, -95.0], [0.0, -210.0, -29.0]),
+    ([0.0, -290.0, -40.0], [0.0, -285.0, 25.0]), ([85.0, -148.0, -52.0], [78.0, -148.0, -26.0]),
     ([95.0, -230.0, -50.0], [82.0, -225.0, 8.0]), ([110.0, -240.0, 0.0], [100.0, -240.0, 32.0]),
-    ([66.0, -105.0, -62.0], [62.0, -105.0, -52.0]), ([90.0, -300.0, 20.0], [84.0, -295.0, 48.0]),
+    ([66.0, -105.0, -62.0], [62.0, -105.0, -40.0]), ([90.0, -300.0, 20.0], [84.0, -295.0, 48.0]),
 ];
+
+/// What stands out of the smooth skin and what sinks into it: the places it runs
+/// through on the lion's face, one side of it, how far out in millimetres (less
+/// than nothing is a hollow), and how wide it is. The lines lie where the plates
+/// of a lion's head by Ellenberger, Baum and Dittrich have bone and muscle; the
+/// heights are judged by the shading on photographs.
+type Relief = (&'static [[f32; 3]], f32, f32);
+
+#[rustfmt::skip]
+const RELIEF: &[Relief] = &[
+    // The muscles of the ears keep the back of the crown broad.
+    (&[[34.0, -240.0, 222.0], [66.0, -232.0, 202.0], [88.0, -226.0, 176.0]], 9.0, 30.0),
+    // Between them the crest of the skull fills the middle.
+    (&[[0.0, -205.0, 226.0], [0.0, -250.0, 224.0]], 8.0, 22.0),
+    // The brow over the eye, and the two halves of the forehead with the groove between them.
+    (&[[34.0, -106.0, 152.0], [58.0, -126.0, 164.0], [88.0, -158.0, 154.0]], 6.0, 11.0),
+    (&[[26.0, -112.0, 180.0], [32.0, -145.0, 202.0]], 3.5, 15.0),
+    (&[[0.0, -104.0, 170.0], [0.0, -141.0, 200.0], [0.0, -185.0, 220.0]], -3.0, 12.0),
+    // The edge of the bridge, and the hollow beside it, below the eye.
+    (&[[34.0, -96.0, 140.0], [37.0, -78.0, 122.0], [37.0, -55.0, 104.0], [32.0, -24.0, 84.0]], 3.5, 8.0),
+    (&[[54.0, -100.0, 102.0], [58.0, -80.0, 80.0], [54.0, -52.0, 64.0]], -6.0, 13.0),
+    // The cheekbone, the hollow under it, the chewing muscle, and the temple.
+    (&[[72.0, -126.0, 106.0], [94.0, -152.0, 100.0], [108.0, -185.0, 98.0]], 5.0, 13.0),
+    (&[[80.0, -104.0, 52.0], [94.0, -138.0, 42.0]], -6.5, 17.0),
+    (&[[100.0, -160.0, 40.0], [106.0, -188.0, 44.0], [101.0, -194.0, 6.0]], 8.0, 25.0),
+    (&[[100.0, -184.0, 138.0], [106.0, -215.0, 135.0]], -4.0, 16.0),
+    // The pad of the whiskers, and the crease round it.
+    (&[[64.0, -28.0, 14.0], [73.0, -52.0, 8.0]], 6.0, 17.0),
+    (&[[54.0, -34.0, 54.0], [73.0, -64.0, 40.0], [82.0, -88.0, 10.0], [74.0, -94.0, -14.0]], -5.0, 7.0),
+    // The chin, the groove between it and the lip, and the end of it below.
+    (&[[0.0, -10.0, -36.0], [24.0, -17.0, -34.0]], 6.0, 13.0),
+    (&[[0.0, 0.0, -18.0], [34.0, -12.0, -20.0]], -2.5, 6.0),
+    (&[[0.0, -64.0, -66.0], [40.0, -72.0, -58.0]], -8.0, 17.0),
+];
+
+/// How far the relief lifts a place on the lion's skin.
+fn lifted(p: Vec3) -> f32 {
+    let p = vec3(p.x.abs(), p.y, p.z);
+    let one = |&(line, high, wide): &Relief| {
+        let near = |w: &[[f32; 3]]| {
+            let (a, b) = (Vec3::from_array(w[0]), Vec3::from_array(w[1]));
+            let t = ((p - a).dot(b - a) / a.distance_squared(b)).clamp(0.0, 1.0);
+            p.distance(a.lerp(b, t))
+        };
+        let far = line.windows(2).map(near).fold(f32::MAX, f32::min);
+        high * (-(far / wide).powi(2)).exp()
+    };
+    RELIEF.iter().map(one).sum()
+}
 
 /// How far the skin is from the middle in the direction `d`, before the table.
 fn solve(at: &[Vec3], far: &[f32], bend: impl Fn(f64) -> f64, give: f64) -> Vec<f64> {
@@ -336,7 +402,7 @@ impl Mask {
             for p in LION_PLACES {
                 let throat = THROAT.iter().find(|t| maneless && t.0 == *p);
                 let p = Vec3::from_array(throat.map_or(*p, |t| t.1));
-                let p = if own { p } else { self.ways()[0].carry(p) };
+                let p = if own { vec3(p.x * broad(p), p.y, p.z) } else { self.ways()[0].carry(p) };
                 let [x, y, z] = (p - middle).to_array();
                 for side in [1.0, -1.0] {
                     if side > 0.0 || x > 0.0 {
@@ -348,12 +414,20 @@ impl Mask {
             }
             let share = solve(&at, &far, |d| d.powi(3), 1e-3);
             let n = at.len();
+            // A lynx and a house cat keep the smooth face they were matched with.
+            let bony = ![&raw const LYNX_MARKS, &raw const HOUSE_MARKS, &raw const BOBCAT_MARKS].iter().any(|m| std::ptr::eq(self.marks, *m));
+            let size = self.marks[6][0] / LION_MARKS[6][0];
             crate::flesh::each((HIGH + 1) * (ROUND + 1), |i| {
                 let (a, b) = ((i / (ROUND + 1)) as f32 / HIGH as f32 * PI, (i % (ROUND + 1)) as f32 / ROUND as f32 * TAU - PI);
                 let d = vec3(a.sin() * b.sin(), a.sin() * b.cos(), a.cos());
                 let flat = share[n] + share[n + 1] * f64::from(d.x) + share[n + 2] * f64::from(d.y) + share[n + 3] * f64::from(d.z);
                 let bent: f64 = at.iter().zip(&share).map(|(q, s)| s * f64::from(q.distance(d)).powi(3)).sum();
-                (flat + bent) as f32
+                let r = (flat + bent) as f32;
+                if !bony {
+                    return r;
+                }
+                let p = middle + d * r;
+                r + size * lifted(if own { slim(p) } else { self.ways()[1].carry(p) })
             })
         })
     }

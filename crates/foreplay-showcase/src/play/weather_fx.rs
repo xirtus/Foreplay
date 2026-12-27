@@ -12,6 +12,7 @@
 use super::audio::GameAudio;
 use super::combat::weapons::WeaponKind;
 use super::combat::CombatEvents;
+use super::drive::Garage;
 use super::crowd::Crowd;
 use super::riders::Riders;
 use super::game::IslandGame;
@@ -55,12 +56,12 @@ pub struct Alive {
     /// Where a gun has just gone off.
     shot: Option<Vec3>,
     /// Passers-by (their own bodies and textured ones) and players at the games, for the next frame.
-    posed: (Vec<DynDraw>, Vec<TexturedDraw>, Vec<DynDraw>),
+    posed: (Vec<DynDraw>, Vec<TexturedDraw>, Vec<DynDraw>, [Vec<DynDraw>; 3]),
     gait: f32,
     walker_gait: Vec<f32>,
     wheel_marks: Vec<[Vec3; 4]>,
     thunder: Vec<(f32, f32)>,
-    eye: Vec3,
+    pub(crate) eye: Vec3,
     look: Vec3,
     prev_eye: Option<Vec3>,
     amb_t: f32,
@@ -76,7 +77,7 @@ impl std::fmt::Debug for Alive {
     }
 }
 
-fn step_surface(s: Surface, wet: bool) -> StepSurface {
+pub(crate) fn step_surface(s: Surface, wet: bool) -> StepSurface {
     match s {
         Surface::Asphalt => StepSurface::Asphalt,
         Surface::Cobble | Surface::Rock => StepSurface::Stone,
@@ -489,16 +490,26 @@ impl Alive {
     }
 
     /// Everybody in town and at the games takes a pose for the next [`Self::frame`], seen from `eye`.
-    pub fn pose_people(&mut self, eye: Vec3, world: &IslandWorld, t: f32) {
-        let (crowd, games) = (&mut self.crowd, &mut self.games);
+    pub fn pose_people(&mut self, eye: Vec3, world: &IslandWorld, garage: &Garage, t: f32) {
+        use crate::workers::both;
+        let (crowd, games, birds, beasts) = (&mut self.crowd, &mut self.games, &self.birds, &self.beasts);
+        let (riders, traffic, out) = (&mut self.riders, &self.traffic, &mut self.bailout.people);
         let town = || {
             let Some(c) = crowd.as_mut() else { return Default::default() };
             // Feet on what is drawn, like the hero's.
             let seen = crate::play::hero::ground::built_roads().map(|roads| crate::play::hero::ground::FootGround { world, roads });
             c.draws(eye, seen.as_ref().map_or(world as &(dyn foreplay_gameplay::WorldQuery + Sync), |s| s), t)
         };
-        let ((townsfolk, textured), players) = crate::workers::both(town, || games.draws(eye, t));
-        self.posed = (townsfolk, textured, players);
+        let at_wheels = || {
+            let Some(r) = riders.as_mut() else { return Vec::new() };
+            let mut all = r.draws(traffic.at_the_wheel(), garage, eye, world, t);
+            all.extend(r.outside(out, eye, world, t));
+            all
+        };
+        let people = || both(town, || games.draws(eye, t));
+        let others = || both(at_wheels, || both(|| birds.draws(eye, t), || beasts.draws(eye, t)));
+        let (((townsfolk, textured), players), (riders, (birds, beasts))) = both(people, others);
+        self.posed = (townsfolk, textured, players, [birds, beasts, riders]);
     }
 
     /// Frame hook: lighting environment, ground marks, rain, traffic and crowd
@@ -523,20 +534,15 @@ impl Alive {
         frame.env = env;
         frame.ground_stamps = std::mem::take(&mut a.stamps);
         // passers-by, posed by [`Self::pose_people`]
-        let (townsfolk, textured, players) = std::mem::take(&mut a.posed);
+        let (townsfolk, textured, players, others) = std::mem::take(&mut a.posed);
         frame.draws.extend(townsfolk);
         frame.textured.extend(textured);
         if let Some(c) = a.crowd.as_ref() {
             frame.trample.extend(c.walkers.iter().filter(|w| w.inside.is_none() && w.pos.distance(eye) < 40.0).map(|w| (w.pos + Vec3::Y * 0.1, 0.3)));
         }
         frame.draws.extend(players);
-        frame.draws.extend(a.birds.draws(eye, t));
-        frame.draws.extend(a.beasts.draws(eye, t));
+        frame.draws.extend(others.into_iter().flatten());
         frame.trample.extend(a.games.positions().iter().filter(|p| p.distance(eye) < 40.0).map(|p| (*p + Vec3::Y * 0.1, 0.3)));
-        if let Some(r) = a.riders.as_mut() {
-            frame.draws.extend(r.draws(a.traffic.at_the_wheel(), &g.garage, eye, &world, t));
-            frame.draws.extend(r.outside(&mut a.bailout.people, eye, &world, t));
-        }
         // rain: splashes on the ground around the camera, lightning bolts
         let mut segs = Vec::new();
         let n_splash = (env.rain * 220.0) as usize;

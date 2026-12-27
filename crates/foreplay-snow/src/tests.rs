@@ -636,3 +636,33 @@ fn melting_does_not_depend_on_the_cores() {
     let (a, b) = (run(false), run(true));
     assert!(a.h == b.h && a.rho == b.rho && a.liq == b.liq && a.drained == b.drained);
 }
+
+#[test]
+fn melt_water_goes_into_the_soil_where_the_snow_stood() {
+    use foreplay_soil::{Soil, map::SoilMap};
+    let mut s = fresh(BOTH[0], -3.0);
+    let mut soil = Soil::forest(100, 0.02, 5, false);
+    let mut shared = SoilMap::new(&soil);
+    let dry = soil.water();
+    let mut seen = shared.map.version();
+    let mut poured = [0.0f64; 2]; // into the soil, beside it
+    for _ in 0..6 {
+        weather(&mut s, 4.0, 5.0);
+        s.f.take_meltwater(|x, z, kg| poured[!soil.pour(x, z, kg) as usize] += kg as f64);
+    }
+    println!("drained {:.1} kg: {:.1} into the soil, {:.1} beside it", s.f.drained, poured[0], poured[1]);
+    close(poured[0] + poured[1], s.f.drained, s.f.drained * 1e-3);
+    assert!(poured[0] > 0.0);
+    close(soil.water() - dry, poured[0] * 1e-3, poured[0] * 1e-6);
+    let mut again = 0.0;
+    s.f.take_meltwater(|_, _, kg| again += kg);
+    assert_eq!(again, 0.0, "handed over once");
+    // the soil takes it in, and everybody who reads the shared ground sees it
+    let sat = |m: &SoilMap| m.map.cells().iter().map(|c| c.sat).sum::<f32>() / m.map.cells().len() as f32;
+    let before = sat(&shared);
+    soil.step(1.0, 0.0);
+    shared.update(&soil);
+    println!("the ground's surface went from {before:.3} to {:.3} full of water", sat(&shared));
+    assert!(sat(&shared) > before + 0.02);
+    assert!(!shared.map.changed_since(&mut seen).is_empty());
+}

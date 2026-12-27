@@ -448,6 +448,7 @@ pub static TURKEY: Kind = Kind {
         arm: 320.0,
         lance: 0.10,
         small: 0.50,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[
@@ -526,7 +527,7 @@ pub static TURKEY: Kind = Kind {
             blot: (vec3(0.66, 0.60, 0.54), 0.30),
         },
         tucked: 330.0,
-        boots: false,
+        boots: 0.0,
     },
     paint,
     manner: Manner {

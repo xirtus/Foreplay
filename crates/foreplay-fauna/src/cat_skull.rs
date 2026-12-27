@@ -98,7 +98,10 @@ impl Face {
     /// A place on the mountain lion's skull, on this one.
     pub(crate) fn skull(&self, [out, ahead, up]: [f32; 3]) -> [f32; 3] {
         let marks = |f: &Self| ([0.0, f.iris[0], f.cheek[0]], [f.crown[1], f.iris[1], f.tip[1]], [f.chin[2], 0.0, f.iris[2], f.crown[2]]);
-        let ((a, b, c), (x, y, z)) = (marks(&PUMA), marks(self));
+        // The skull was measured under the chin and the crown the mountain lion
+        // had then: when its face is corrected, no cat's bones may move.
+        let then = Self { chin: [0.0, -4.3, -22.3], crown: [0.0, -133.7, 128.3], ..PUMA };
+        let ((a, b, c), (x, y, z)) = (marks(&then), marks(self));
         [carried(out, &a, &x), carried(ahead, &b, &y), carried(up, &c, &z)]
     }
 }

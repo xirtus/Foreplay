@@ -818,7 +818,12 @@ pub fn grow() -> Body {
             let mid = vec3(0.0, (ROOT.y - trail(&MOUTH, v).y) / DOT, grid[k].0.z);
             (grid[k].0 - mid).normalize_or(Vec3::Y)
         };
+        let start = c.count();
         c.sheet(32, 64, &grid, out, [0.26, 0.0], |_| lone(SKULL));
+        c.palate(32, 64, &grid, upper, 0.16);
+        if !upper {
+            c.bill(start, grid[0].0.with_x(0.0));
+        }
     }
     c.done(&bones())
 }

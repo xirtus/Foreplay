@@ -33,7 +33,7 @@ static TONES: [Tone; 34] = [
     (3.4, -0.70, &[[7.9, -87.0, 111.2], [9.5, -77.0, 106.6], [11.1, -69.3, 101.9]]),
     (2.6, -0.55, &[[14.2, -83.0, 108.8], [15.4, -75.9, 104.5], [16.7, -70.3, 99.2]]),
     (2.1, -0.60, &[[8.6, -66.5, 101.1], [10.3, -59.8, 96.0], [12.2, -56.1, 91.5]]),
-    (3.9, -0.50, &[[17.1, -119.5, 126.8], [12.4, -104.0, 119.6]]),
+    (3.9, -0.18, &[[17.1, -119.5, 126.8], [12.4, -104.0, 119.6]]),
     (2.9, -0.75, &[[29.7, -86.1, 103.2], [38.6, -86.5, 96.9], [45.0, -89.2, 88.8]]),
     (1.8, -0.60, &[[30.6, -82.2, 98.5], [38.5, -83.4, 92.2], [43.4, -87.0, 86.3]]),
     (2.3, -0.75, &[[23.9, -69.3, 83.7], [19.0, -52.7, 78.8], [16.5, -35.9, 73.2], [15.4, -24.8, 66.8]]),
@@ -71,18 +71,32 @@ impl Skin {
         // Grizzled: grey and umber tufts among the tawny ones.
         let tuft = self.tufts(m, 3.2, 11.0, 21);
         let clump = self.tufts(m, 9.0, 26.0, 22);
-        let mut c = tawny * (1.0 + 0.4 * p.mottle + 0.62 * tuft);
+        let mut c = tawny * (0.90 + 0.5 * p.mottle + 0.95 * tuft);
         blend(&mut c, vec3(0.350, 0.290, 0.235), smooth(-0.10, 0.65, clump + 0.4 * tuft) * 0.45);
-        let ruff = smooth(82.0, 106.0, m.x + ragged) * smooth(150.0, 105.0, m.z);
+        let ruff = smooth(82.0, 106.0, m.x + ragged) * smooth(150.0, 105.0, m.z) * smooth(-20.0, 45.0, m.z);
         let mut hair = 3.2 + 6.0 * smooth(-90.0, -240.0, m.y) + 14.0 * ruff;
 
+        // Darker over the temples and the forehead, where grey hair stands
+        // between brown, and in the hollow under the cheek.
+        let above = smooth(128.0, 168.0, m.z + 0.25 * m.x + 2.0 * ragged);
+        blend(&mut c, vec3(0.128, 0.094, 0.070) * (1.0 + 0.9 * tuft.max(0.0)), above * (0.62 - 0.55 * tuft + 0.35 * clump).clamp(0.10, 0.88));
+        let hollow = smooth(30.0, -14.0, m.z - 0.30 * (m.x - 60.0) + 2.0 * ragged) * smooth(52.0, 74.0, m.x) * smooth(-70.0, -100.0, m.y);
+        blend(&mut c, vec3(0.150, 0.105, 0.075), hollow * 0.60);
+        // Grey round the eye, inside the shadow where the cheek's hair begins.
+        let flat = vec3(m.x, 0.0, m.z);
+        let front = smooth(-190.0, -165.0, m.y);
+        let round = near(flat, &[[76.0, 0.0, 104.0], [68.0, 0.0, 74.0]]);
+        blend(&mut c, vec3(0.270, 0.222, 0.190) * (1.0 + 0.8 * tuft), front * smooth(26.0, 10.0, round + 1.5 * ragged) * 0.60);
+        let edge = near(flat, &[[99.0, 0.0, 138.0], [101.0, 0.0, 104.0], [91.0, 0.0, 72.0], [73.0, 0.0, 42.0]]);
+        blend(&mut c, vec3(0.105, 0.072, 0.052), front * smooth(10.0, 1.0, edge + 1.2 * ragged) * (0.75 - 0.5 * tuft).clamp(0.2, 0.90));
+
         // Browner over the crown, greyer down the bridge.
-        blend(&mut c, vec3(0.215, 0.138, 0.084), smooth(186.0, 226.0, m.z + 2.0 * ragged) * 0.70);
+        blend(&mut c, vec3(0.150, 0.092, 0.056), smooth(180.0, 212.0, m.z + 2.0 * ragged) * 0.85);
         let bridge = smooth(46.0, 30.0, m.x + ragged) * smooth(-150.0, -110.0, m.y) * smooth(44.0, 60.0, m.z);
         blend(&mut c, vec3(0.262, 0.182, 0.122) * (1.0 + 0.3 * fine), bridge * (0.50 + 0.25 * some + 0.35 * tuft).clamp(0.1, 0.9));
         // Pale over the eyes and white under them.
         let over = near(m, &[[46.0, -120.0, 152.0], [62.0, -132.0, 160.0], [84.0, -150.0, 154.0]]);
-        blend(&mut c, white * 0.92, smooth(24.0, 6.0, over + 1.3 * ragged) * (0.42 + 0.45 * tuft).clamp(0.1, 0.80));
+        blend(&mut c, white * 0.92, smooth(24.0, 6.0, over + 1.3 * ragged) * (0.24 + 0.45 * tuft).clamp(0.05, 0.60));
         let under = near(m, &[[45.0, -108.0, 108.0], [60.0, -124.0, 110.0], [76.0, -140.0, 119.0], [92.0, -156.0, 132.0]]);
         blend(&mut c, white, smooth(12.0, 4.0, under + 0.9 * ragged) * 0.75);
         let tear = near(vec3(m.x, 0.0, m.z), &[[44.0, 0.0, 114.0], [42.0, 0.0, 103.0], [43.0, 0.0, 92.0]]);
@@ -95,7 +109,7 @@ impl Skin {
         blend(&mut c, white, smooth(20.0, 2.0, spot + 2.0 * ragged) * (0.55 + 0.5 * tuft).clamp(0.1, 0.80));
         // Cream down the cheeks.
         let cheek = smooth(62.0, 92.0, m.x + 1.5 * ragged) * smooth(112.0, 70.0, m.z);
-        blend(&mut c, vec3(0.500, 0.390, 0.285), cheek * (0.72 + 0.3 * tuft));
+        blend(&mut c, vec3(0.500, 0.390, 0.285), cheek * (0.55 + 0.5 * tuft).clamp(0.1, 0.9));
 
         // White pads, with the black patch round them where the whiskers end.
         let pads = smooth(-84.0, -58.0, m.y) * smooth(62.0, 30.0, m.z + 0.34 * m.x + 2.6 * ragged) * smooth(72.0, 42.0, m.x + 2.2 * ragged);
@@ -113,9 +127,9 @@ impl Skin {
         let side = p.q.x.signum() * smooth(3.0, 16.0, own.x);
         let slant = mask::before(mask::PUMA, own) + side * 1.4 * vec3(0.0, noise(own / 17.0, self.seed + 13), noise(own / 17.0, self.seed + 14));
         let [dark, light] = tones(&TONES, vec3(0.0, -96.0, 38.0), slant, 0.8 * p.w + 1.1 * noise(own / 3.0, self.seed + 12));
-        blend(&mut c, vec3(0.610, 0.520, 0.430), light * (0.80 + 0.7 * tuft).clamp(0.2, 1.0));
+        blend(&mut c, vec3(0.610, 0.520, 0.430), 0.65 * light * (0.80 + 0.7 * tuft).clamp(0.2, 1.0));
         let ink = vec3(0.150, 0.100, 0.066).lerp(vec3(0.026, 0.020, 0.017), smooth(0.45, 0.85, dark));
-        blend(&mut c, ink, dark * (0.95 + 0.6 * tuft).clamp(0.3, 1.0));
+        blend(&mut c, ink, 0.95 * dark * (0.95 + 0.5 * tuft).clamp(0.4, 1.0));
 
         // White below, a dark lip line and the groove from the nose.
         let chin = smooth(14.0, 0.0, m.x - 46.0 - 0.45 * (m.z + 20.0).min(0.0)) * smooth(-70.0, -46.0, m.y) * smooth(0.0, -9.0, m.z + 0.0035 * m.x * m.x);
@@ -126,9 +140,9 @@ impl Skin {
         hair += chin * 5.0 * smooth(-22.0, -48.0, m.z);
         let [lips, groove, under] = crate::lion_coat::mouth(crate::cat_coat::Cat::Puma, m, p.w, nose, 52.0);
         // The line is lost in the hair to both sides, and the rim is thin.
-        let lips = lips * (1.0 - 0.80 * smooth(3.0, 18.0, m.x + 3.0 * p.w));
+        let lips = lips * (1.0 - 0.45 * smooth(6.0, 24.0, m.x + 3.0 * p.w));
         let under = under * smooth(-4.5, -1.5, nose + 0.6 * p.w);
-        hair += 3.5 * smooth(20.0, 8.0, m.z) * smooth(-14.0, -4.0, m.z) * smooth(8.0, 18.0, m.x) * smooth(-60.0, -40.0, m.y);
+        hair += 1.5 * smooth(20.0, 8.0, m.z) * smooth(-14.0, -4.0, m.z) * smooth(8.0, 18.0, m.x) * smooth(-60.0, -40.0, m.y);
         blend(&mut c, BLACK * 0.4, lips);
         blend(&mut c, BLACK * 0.5, under);
         hair *= 1.0 - 0.9 * smooth(0.55, 1.0, lips).max(under);

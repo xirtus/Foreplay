@@ -303,6 +303,26 @@ pub const EAGLE: Way = Way {
     ..CONDOR
 };
 
+/// The sandhill crane (4.3 kg, 2.02 m), its beats by [`beats`] with a wing of
+/// 0.6 m2, which is a guess: it rows on steadily, and circles without a beat.
+pub const SANDHILL: Way = Way {
+    beats: [3.0, 3.5],
+    span: 2.02,
+    still: [3.0, 0.0, 3.0],
+    ..CONDOR
+};
+
+/// The red-tailed hawk (1.05 kg, 1.28 m), its beats by [`beats`]: soars on
+/// wings held a little up, and flies off with a few stiff strokes and a glide.
+pub const HAWK: Way = Way {
+    beats: [4.0, 4.7],
+    vary: 0.02,
+    span: 1.28,
+    shake: 1.6,
+    still: [5.0, 1.0, 4.0],
+    ..CONDOR
+};
+
 /// The turkey vulture (1.55 kg, 2.99 beats a second): it glides with its wings
 /// held up in a V.
 pub const VULTURE: Way = Way {

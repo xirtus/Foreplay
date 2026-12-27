@@ -157,6 +157,7 @@ impl Body {
         // Bound to the bones of the corner it is nearest.
         let near = (0..3).fold(0, |a, b| if w[b] > w[a] { b } else { a });
         let first = out.vertices.len() as u32;
+        out.roots.push((t, w));
         for (at, half, light) in [
             (-0.06, 0.80, 0.50),
             (0.34, 1.00, 0.92),
@@ -177,9 +178,6 @@ impl Body {
                     grain: way,
                     ..*from[near]
                 });
-                if let Some(c) = self.under.get(t[near] as usize) {
-                    out.under.push(*c);
-                }
             }
         }
         for t in [[0, 1, 2], [1, 3, 2], [2, 3, 4], [3, 5, 4], [4, 5, 6]] {
