@@ -2,6 +2,7 @@
 
 use crate::brain::{Brain, End};
 use crate::inner::Habits;
+use crate::living::body::Brawl;
 use crate::living::circles::{Circle, Mayor, Race, Values};
 use crate::living::city::{Household, View};
 use crate::living::danger;
@@ -54,6 +55,8 @@ pub struct Rules {
     /// How much of life goes on out of doors: 0 is usual, 1 a warm town where people eat, sit
     /// and talk on the square.
     pub outdoors: f32,
+    /// A machine can take a whole arm. Without this it breaks it; a finger can always go.
+    pub lost_limbs: bool,
 }
 
 impl Default for Rules {
@@ -64,6 +67,7 @@ impl Default for Rules {
             keeps: None,
             closed: false,
             outdoors: 0.0,
+            lost_limbs: false,
         }
     }
 }
@@ -115,6 +119,7 @@ pub struct World {
     pub(crate) escorts: BTreeMap<(Id, Id), Time>,
     /// Whom the game shows: see [`crate::living::body`].
     pub(crate) bodied: Vec<Id>,
+    pub(crate) brawls: Vec<Brawl>,
     /// The other quarters, when this is one of a city, and who leaves for them.
     pub city: Option<View>,
     pub(crate) leaving: Vec<Household>,
@@ -238,6 +243,7 @@ impl World {
             lurking: Vec::new(),
             escorts: BTreeMap::new(),
             bodied: Vec::new(),
+            brawls: Vec::new(),
             city: None,
             leaving: Vec::new(),
             lying: BTreeMap::new(),
@@ -421,7 +427,8 @@ impl World {
     /// Fills the country round a town with animals.
     fn stock(&mut self, town: u16) {
         let mut wild: Vec<PlaceId> = Vec::new();
-        for k in [PlaceKind::Woods, PlaceKind::Meadow, PlaceKind::Ridge] {
+        use PlaceKind::*;
+        for k in [Woods, Meadow, Ridge, Waterhole, Rocks, Kelp, Deep] {
             wild.extend(self.land.in_town(town, k));
         }
         for s in Species::ALL {
@@ -747,7 +754,7 @@ impl World {
     fn wake(&mut self, id: Id) {
         self.own_dice(id.into());
         self.feel(id);
-        if !self.beings[id as usize].alive {
+        if !self.beings[id as usize].alive || self.holds_for_fight(id) {
             return;
         }
         if let Some(t) = &self.beings[id as usize].trip {
@@ -824,6 +831,8 @@ impl World {
                     f.1 *= 1.0 - (h / 24.0 / danger::FORGETS).min(1.0);
                 }
                 b.fear.retain(|f| f.1 > 0.05);
+                let fear = &b.fear;
+                b.bad_hours.retain(|h| fear.iter().any(|f| f.0 == h.0));
                 // The town has taps. Only the wild has thirst.
                 if b.trip.is_none() {
                     b.thirst = 0.0;
