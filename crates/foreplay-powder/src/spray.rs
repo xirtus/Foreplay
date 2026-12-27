@@ -15,6 +15,7 @@ use foreplay_lattice::pile::{Habit, Pile, Plane, Stone};
 use foreplay_lattice::shatter::Stuff;
 use foreplay_lattice::util::{V3, v3};
 use foreplay_motion::tumble::Hit;
+use foreplay_snow::cover::Fall;
 use bevy_math::{Quat, Vec3};
 use std::collections::HashMap;
 
@@ -342,6 +343,21 @@ impl Spray {
         }
     }
 
+    /// Snow that has lost its hold, as [`foreplay_snow::cover::Cover`] tells it, begins to fall, in puffs of about `per` kg.
+    pub fn pour(&mut self, falls: &[Fall], per: f32) {
+        for f in falls {
+            // It is weak, or it would not have come down: hit as hard as snow that falls on snow from a metre.
+            let snow = Break::new(f.rho, self.celsius, 4.4, 0.35);
+            let n = (f.kg / per + self.roll()) as usize;
+            for _ in 0..n.min(self.most - self.clumps.len().min(self.most)) {
+                let r: [f32; 4] = std::array::from_fn(|_| self.roll());
+                let at = Vec3::new(f.x + 0.06 * (r[0] - 0.5), f.from.max(f.to - 2.5) + (f.to - f.from).min(2.5) * r[1], f.z + 0.06 * (r[2] - 0.5));
+                let way = Vec3::new(r[2] - 0.5, -r[3], r[0] - 0.5) * 0.5;
+                self.add(&snow, f.kg / n.max(1) as f32, at, way);
+            }
+        }
+    }
+
     /// Snow that would be inside somebody slides along them instead.
     fn round(limbs: &[Limb], at: &mut Vec3, velocity: &mut Vec3, dt: f32, big: f32) {
         for l in limbs {
@@ -367,6 +383,13 @@ impl Spray {
 
     /// `dt` seconds on; `ground` is how high the snow lies. Gives back what has landed.
     pub fn step(&mut self, dt: f32, ground: impl Fn(f32, f32) -> f32) -> Vec<Clump> {
+        self.step_among(dt, |p| ground(p.x, p.z), false)
+    }
+
+    /// The same where there are rock walls and hollows: `ground` is the height of what lies under a place. Something that
+    /// flies into a step higher than half a metre hits a wall there, and falls on.
+    pub fn step_among(&mut self, dt: f32, ground: impl Fn(Vec3) -> f32, walls: bool) -> Vec<Clump> {
+        const WALL: f32 = 0.5;
         let mut down = vec![];
         let mut clumps = std::mem::take(&mut self.clumps);
         // The drag of a rough ball, and Stokes' for the finest: how much of its own way a bit loses in this step.
@@ -403,7 +426,14 @@ impl Spray {
             if c.at.cmpge(lo).all() && c.at.cmple(hi).all() {
                 Self::round(&limbs, &mut c.at, &mut c.velocity, dt, 0.0);
             }
-            let up = c.at.y > ground(c.at.x, c.at.z);
+            let high = ground(c.at);
+            let mut up = c.at.y > high;
+            if walls && high - c.at.y > WALL {
+                let flat = c.velocity.with_y(0.0);
+                c.at -= flat * dt;
+                c.velocity -= flat * 1.15;
+                up = c.at.y > ground(c.at);
+            }
             if !up {
                 down.push(*c);
             }
@@ -421,7 +451,7 @@ impl Spray {
     }
 
     /// The lumps fly, meet the snow and each other, roll and come to rest.
-    fn roll_on(&mut self, dt: f32, ground: impl Fn(f32, f32) -> f32, down: &mut Vec<Clump>) {
+    fn roll_on(&mut self, dt: f32, ground: impl Fn(Vec3) -> f32, down: &mut Vec<Clump>) {
         let (to, back) = (|p: Vec3| v3(p.x, p.y, p.z), |p: V3| Vec3::new(p.x, p.y, p.z));
         // The oldest are first. Those that lie go back into the snow when there are too many.
         let mut over = self.lumps.len().saturating_sub(self.heap);
@@ -446,7 +476,7 @@ impl Spray {
             .collect();
         self.pile.step(&mut stones, dt, |s, reach, out| {
             // It lies a little way in the snow.
-            let high = |x: f32, z: f32| ground(x, z) - 0.3 * s.r;
+            let high = |x: f32, z: f32| ground(Vec3::new(x, s.x.y, z)) - 0.3 * s.r;
             let here = high(s.x.x, s.x.z);
             if s.x.y - here > 3.0 * reach {
                 return;
