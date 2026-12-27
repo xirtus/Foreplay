@@ -29,7 +29,9 @@ use serde::{Deserialize, Serialize};
 mod gaussian_caustics;
 
 pub use gaussian_caustics::{
+    CausticEnergyReceipt, GAUSSIAN_CAUSTIC_POWER_SCALE, GAUSSIAN_CAUSTICS_WGSL,
     GaussianCausticHit, GaussianCausticReceipt, GaussianCausticReceiver, GaussianCausticSample,
+    GaussianCausticSampleGpu, GaussianCausticUniforms, calibrate_gaussian_caustic_batch,
 };
 
 /// Number of directional wave cascades in [`OceanWaveField`].
