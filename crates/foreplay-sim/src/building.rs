@@ -9,6 +9,7 @@ pub use foreplay_rpg::building_survival::{
 use serde::{Deserialize, Serialize};
 
 use crate::SimError;
+use crate::crafting::CraftingQueue;
 use crate::events::{BuildCmd, SimEventQueue, SimOutcome};
 use crate::ids::{BlueprintId, StableEntityIndex, StableIdAllocator, StableSimId, StringInterner};
 use crate::inventory::{DirtyInventory, SimInventory, SimItemCatalog};
@@ -176,7 +177,12 @@ pub fn process_building_commands(
     snap_config: Res<BuildingSnapConfig>,
     interner: Res<StringInterner>,
     item_catalog: Res<SimItemCatalog>,
-    mut structures: Query<(Entity, &StableSimId, &mut PlacedStructure)>,
+    mut structures: Query<(
+        Entity,
+        &StableSimId,
+        &mut PlacedStructure,
+        Option<&CraftingQueue>,
+    )>,
     mut inventories: Query<(Entity, &StableSimId, &mut SimInventory, Has<DirtyInventory>)>,
 ) {
     if cmd_queue.is_empty() {
@@ -266,7 +272,7 @@ pub fn process_building_commands(
                     });
                     continue;
                 }
-                for (_, _, mut placed) in &mut structures {
+                for (_, _, mut placed, _) in &mut structures {
                     if placed.piece_id == piece_id {
                         placed.facing = new_facing;
                         break;
@@ -277,47 +283,97 @@ pub fn process_building_commands(
                     facing: new_facing,
                 });
             }
-            BuildCmd::Dismantle { actor, piece_id } => match graph.destroy_piece(piece_id) {
-                Ok(report) => {
-                    let collapsed_count = report.collapsed_pieces.len();
-                    // Despawn all collapsed structure entities.
-                    for collapsed in &report.collapsed_pieces {
-                        for (entity, &stable_id, placed) in &structures {
-                            if placed.piece_id == collapsed.id {
-                                index.unregister(stable_id);
-                                commands.entity(entity).despawn();
-                                break;
-                            }
-                        }
-                    }
-                    // Refund salvage items to actor's inventory if mapped in interner & catalog.
-                    if let Some(actor_entity) = find_inv_entity(actor, &index, &inventories)
-                        && let Ok((_, _, mut inv, is_dirty)) = inventories.get_mut(actor_entity)
-                    {
-                        for stack in &report.total_salvage {
-                            if let Some(raw_id) = interner.get(&stack.item_id) {
-                                let _ = inv.add(
-                                    crate::ids::ItemId(raw_id),
-                                    stack.quantity,
-                                    &item_catalog,
+            BuildCmd::Dismantle { actor, piece_id } => {
+                let mut preview_graph = graph.clone();
+                match preview_graph.destroy_piece(piece_id) {
+                    Ok(report) => {
+                        // Refuse dismantle if the target or any cascade-collapsed piece is a live
+                        // crafting station or non-empty container.
+                        let mut live_blocked = None;
+                        for collapsed in &report.collapsed_pieces {
+                            if let Some((struct_entity, _, _, queue_opt)) =
+                                structures.iter().find(|(_, _, p, _)| p.piece_id == collapsed.id)
+                            {
+                                let has_active_queue = queue_opt.is_some_and(|q| !q.is_empty());
+                                let has_stored_items = inventories.get(struct_entity).is_ok_and(
+                                    |(_, _, inv, _)| {
+                                        !inv.slots.is_empty() || !inv.equipped.is_empty()
+                                    },
                                 );
+                                if has_active_queue || has_stored_items {
+                                    live_blocked = Some(collapsed.id);
+                                    break;
+                                }
                             }
                         }
-                        if !is_dirty {
-                            commands.entity(actor_entity).insert(DirtyInventory);
+                        if let Some(blocked_id) = live_blocked {
+                            outcomes.push(SimOutcome::CommandRejected {
+                                error: SimError::Building(format!(
+                                    "cannot dismantle piece {piece_id}: live station or container {blocked_id} has active jobs or stored items"
+                                )),
+                            });
+                            continue;
                         }
+
+                        // Atomically verify all salvage fits in actor inventory before mutating graph.
+                        let actor_entity_opt = find_inv_entity(actor, &index, &inventories);
+                        let mut staged_inv = None;
+                        if let Some(actor_entity) = actor_entity_opt
+                            && let Ok((_, _, inv, _)) = inventories.get(actor_entity)
+                        {
+                            let mut staged = inv.clone();
+                            let mut salvage_err = None;
+                            for stack in &report.total_salvage {
+                                if let Some(raw_id) = interner.get(&stack.item_id)
+                                    && let Err(error) = staged.add(
+                                        crate::ids::ItemId(raw_id),
+                                        stack.quantity,
+                                        &item_catalog,
+                                    )
+                                {
+                                    salvage_err = Some(error);
+                                    break;
+                                }
+                            }
+                            if let Some(error) = salvage_err {
+                                outcomes.push(SimOutcome::CommandRejected { error });
+                                continue;
+                            }
+                            staged_inv = Some(staged);
+                        }
+
+                        *graph = preview_graph;
+                        let collapsed_count = report.collapsed_pieces.len();
+                        for collapsed in &report.collapsed_pieces {
+                            for (entity, &stable_id, placed, _) in &structures {
+                                if placed.piece_id == collapsed.id {
+                                    index.unregister(stable_id);
+                                    commands.entity(entity).despawn();
+                                    break;
+                                }
+                            }
+                        }
+                        if let (Some(actor_entity), Some(staged)) = (actor_entity_opt, staged_inv)
+                            && let Ok((_, _, mut inv, is_dirty)) = inventories.get_mut(actor_entity)
+                            && *inv != staged
+                        {
+                            *inv = staged;
+                            if !is_dirty {
+                                commands.entity(actor_entity).insert(DirtyInventory);
+                            }
+                        }
+                        outcomes.push(SimOutcome::StructureDismantled {
+                            piece_id,
+                            collapsed_count,
+                        });
                     }
-                    outcomes.push(SimOutcome::StructureDismantled {
-                        piece_id,
-                        collapsed_count,
-                    });
+                    Err(err) => {
+                        outcomes.push(SimOutcome::CommandRejected {
+                            error: SimError::Building(err.to_string()),
+                        });
+                    }
                 }
-                Err(err) => {
-                    outcomes.push(SimOutcome::CommandRejected {
-                        error: SimError::Building(err.to_string()),
-                    });
-                }
-            },
+            }
         }
     }
 }

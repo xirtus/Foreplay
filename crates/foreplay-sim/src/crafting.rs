@@ -14,6 +14,9 @@ pub const CRAFT_QUEUE_CAP_BENCH: usize = 6;
 /// Default queue capacity for portable / hand crafting (active + waiting).
 pub const CRAFT_QUEUE_CAP_PORTABLE: usize = 4;
 
+/// Retry delay in ticks when a completed crafting batch cannot fit in output storage (`1 s @ 120 Hz`).
+pub const CRAFT_BLOCKED_RETRY_TICKS: u32 = 120;
+
 /// Interned ingredient/output quantity pair.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecipeIngredient {
@@ -382,15 +385,37 @@ pub fn step_crafting(
         let total_batches = job.total_batches;
 
         if let Some(recipe) = recipes.get(recipe_id) {
-            if let Some(owner_entity) = find_entity_for_inv(owner, &index, &inventories)
+            let mut delivery_err = None;
+            if !recipe.outputs.is_empty()
+                && let Some(owner_entity) = find_entity_for_inv(owner, &index, &inventories)
                 && let Ok((_, _, mut inv, is_dirty)) = inventories.get_mut(owner_entity)
             {
-                for out in &recipe.outputs {
-                    let _ = inv.add(out.item, out.quantity, &items);
+                if recipe.outputs.len() == 1 {
+                    let out = recipe.outputs[0];
+                    if let Err(err) = inv.add(out.item, out.quantity, &items) {
+                        delivery_err = Some(err);
+                    }
+                } else {
+                    let mut staged = inv.clone();
+                    for out in &recipe.outputs {
+                        if let Err(err) = staged.add(out.item, out.quantity, &items) {
+                            delivery_err = Some(err);
+                            break;
+                        }
+                    }
+                    if delivery_err.is_none() {
+                        *inv = staged;
+                    }
                 }
-                if !is_dirty {
+                if delivery_err.is_none() && !is_dirty {
                     commands.entity(owner_entity).insert(DirtyInventory);
                 }
+            }
+            if let Some(error) = delivery_err {
+                // Retain the batch intact and retry after CRAFT_BLOCKED_RETRY_TICKS (1 s @ 120 Hz).
+                job.ticks_remaining_in_batch = CRAFT_BLOCKED_RETRY_TICKS;
+                outcomes.push(SimOutcome::CommandRejected { error });
+                continue;
             }
             job.completed_batches += 1;
             let completed_batches = job.completed_batches;

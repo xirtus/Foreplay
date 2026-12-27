@@ -324,8 +324,7 @@ fn spec2_crafting_caps_upfront_reservation_exact_120hz_duration_and_partial_canc
 }
 
 #[test]
-#[ignore = "spec gap: step_crafting silently drops crafted output via `let _ = inv.add(...)` (crafting.rs:387-390) instead of retaining the batch with blocked_retry_tick = Some(now + 120)"]
-fn gap_spec2_crafting_blocked_output_must_retry_instead_of_dropping() {
+fn spec2_crafting_blocked_output_retries_instead_of_dropping() {
     let mut world = SimWorld::new(SimConfig::default());
     let (log, heavy_plank, sawmill, recipe_id) = {
         let mut interner = world.world_mut().resource_mut::<StringInterner>();
@@ -381,16 +380,46 @@ fn gap_spec2_crafting_blocked_output_must_retry_instead_of_dropping() {
         recipe: recipe_id,
         batches: 1,
     });
-    world.step_n(6);
+    world.step_n(5);
 
-    // Spec requires the blocked batch to remain active for retry instead of dropping output.
-    let q = world
-        .world()
-        .get::<CraftingQueue>(world.entity_of(station).unwrap())
-        .unwrap();
+    // Blocked batch must stay active with retry timer set to 120 ticks (1 s @ 120 Hz).
+    let station_ent = world.entity_of(station).unwrap();
+    let actor_ent = world.entity_of(actor).unwrap();
+    let q = world.world().get::<CraftingQueue>(station_ent).unwrap();
+    let active = q
+        .active
+        .as_ref()
+        .expect("blocked batch must stay active for retry instead of dropping output");
+    assert_eq!(active.completed_batches, 0);
+    assert_eq!(active.ticks_remaining_in_batch, 120);
+    assert!(matches!(
+        world.outcomes().first(),
+        Some(SimOutcome::CommandRejected {
+            error: SimError::WeightExceeded { .. }
+        })
+    ));
+
+    // Once output space frees up, the next retry delivers all 4 planks cleanly.
+    world
+        .world_mut()
+        .get_mut::<SimInventory>(actor_ent)
+        .unwrap()
+        .max_weight = 10.0;
+    world.step_n(120);
     assert!(
-        q.active.is_some(),
-        "blocked batch must stay active and retry at now + 120 ticks instead of dropping output"
+        world
+            .world()
+            .get::<CraftingQueue>(station_ent)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        world
+            .world()
+            .get::<SimInventory>(actor_ent)
+            .unwrap()
+            .count(heavy_plank),
+        4
     );
 }
 
@@ -527,8 +556,7 @@ fn spec3_building_grid_snap_rotation_slope_overlap_and_dismantle_salvage() {
 }
 
 #[test]
-#[ignore = "spec gap: BuildCmd::Dismantle silently drops salvage via `let _ = inv.add(...)` (building.rs:285-289) and lacks active-station guard, Ghost/UnderConstruction lifecycle, snap_only/Accepted_Snapping_Tags, Repair/Upgrade, and spline mode"]
-fn gap_spec3_building_dismantle_preserves_salvage_when_bag_full_and_blocks_live_station() {
+fn spec3_building_dismantle_preserves_salvage_when_bag_full_and_blocks_live_station() {
     let mut world = SimWorld::new(SimConfig::default());
     let (wood, bp) = {
         let mut interner = world.world_mut().resource_mut::<StringInterner>();
@@ -575,6 +603,43 @@ fn gap_spec3_building_dismantle_preserves_salvage_when_bag_full_and_blocks_live_
         1,
         "dismantle must refuse or preserve salvage rather than silently dropping items"
     );
+    assert!(matches!(
+        world.outcomes().first(),
+        Some(SimOutcome::CommandRejected {
+            error: SimError::WeightExceeded { .. } | SimError::InventoryFull { .. }
+        })
+    ));
+
+    // Also refuse dismantling a live station entity with non-empty inventory.
+    let mut struct_q = world
+        .world_mut()
+        .query::<(bevy_ecs::prelude::Entity, &foreplay_sim::PlacedStructure)>();
+    let ent = struct_q
+        .iter(world.world())
+        .find(|(_, p)| p.piece_id == piece_id)
+        .map(|(e, _)| e)
+        .unwrap();
+    let mut station_inv = SimInventory::new(4, 50.0);
+    station_inv
+        .add(wood, 2, world.world().resource::<SimItemCatalog>())
+        .unwrap();
+    world.world_mut().entity_mut(ent).insert(station_inv);
+    let player_ent = world.entity_of(player).unwrap();
+    let mut player_inv = world.world_mut().get_mut::<SimInventory>(player_ent).unwrap();
+    player_inv.max_slots = 10;
+    player_inv.max_weight = 100.0;
+    world.push_build_cmd(BuildCmd::Dismantle {
+        actor: player,
+        piece_id,
+    });
+    world.step_tick();
+    assert_eq!(world.world().resource::<BuildGridGraph>().piece_count(), 1);
+    assert!(matches!(
+        world.outcomes().first(),
+        Some(SimOutcome::CommandRejected {
+            error: SimError::Building(_)
+        })
+    ));
 }
 
 // ============================================================================
@@ -656,8 +721,7 @@ fn spec4_stat_modifiers_precedence_bulk_remove_and_dirty_flag_skip() {
 }
 
 #[test]
-#[ignore = "spec gap: HYPER_SPEC §4 forbids NaN/Inf propagation in StatModifierStack::evaluate; modifiers.rs currently performs unchecked arithmetic without finite validation or [min, max] clamping"]
-fn gap_spec4_stat_modifiers_reject_or_clamp_non_finite_values() {
+fn spec4_stat_modifiers_reject_or_clamp_non_finite_values() {
     let mut stack = StatModifierStack::new();
     let hp = foreplay_sim::StatId(0);
     stack.set_base(hp, 100.0);
@@ -667,10 +731,42 @@ fn gap_spec4_stat_modifiers_reject_or_clamp_non_finite_values() {
         op: ModifierOp::Add,
         magnitude: f64::NAN,
     });
-    assert!(
-        stack.evaluate(hp).is_finite(),
-        "HYPER_SPEC §4 requires finite validation on modifier inputs/recomputed stats"
-    );
+    stack.add_modifier(StatModifier {
+        source_id: 2,
+        stat: hp,
+        op: ModifierOp::Multiply,
+        magnitude: f64::INFINITY,
+    });
+    assert_eq!(stack.evaluate(hp), 100.0);
+
+    // Even if a non-finite modifier is injected directly into the public field, evaluate stays finite.
+    stack.modifiers.push(StatModifier {
+        source_id: 3,
+        stat: hp,
+        op: ModifierOp::Add,
+        magnitude: f64::NEG_INFINITY,
+    });
+    assert!(stack.evaluate(hp).is_finite());
+
+    // Command ingress explicitly rejects non-finite values with NonFiniteStatValue.
+    let mut world = SimWorld::new(SimConfig::default());
+    let entity = world.spawn_sim_entity((stack, EffectiveStats::default()));
+    world.push_modifier_cmd(ModifierCmd::AddModifier {
+        entity,
+        modifier: StatModifier {
+            source_id: 4,
+            stat: hp,
+            op: ModifierOp::Add,
+            magnitude: f64::NAN,
+        },
+    });
+    world.step_tick();
+    assert!(matches!(
+        world.outcomes().first(),
+        Some(SimOutcome::CommandRejected {
+            error: SimError::NonFiniteStatValue { .. }
+        })
+    ));
 }
 
 // ============================================================================
@@ -886,9 +982,14 @@ fn spec5_vitals_coincident_pulse_before_expiry_cancels_successor_and_oxygen() {
 }
 
 #[test]
-#[ignore = "spec gap: HYPER_SPEC Canonical Timing Contract #3 requires half-up rounding max(1, floor(s * 120.0 + 0.5)); vitals.rs:55 and :889 currently use .ceil(), turning 0.01 s into 2 ticks instead of 1"]
-fn gap_spec5_duration_to_ticks_uses_half_up_rounding_at_120hz() {
+fn spec5_duration_to_ticks_uses_half_up_rounding_at_120hz() {
+    assert_eq!(duration_to_ticks(0.0, 120), 0);
+    assert_eq!(duration_to_ticks(0.001, 120), 1);
     assert_eq!(duration_to_ticks(0.01, 120), 1);
+    assert_eq!(duration_to_ticks(0.1, 120), 12);
+    assert_eq!(duration_to_ticks(0.25, 120), 30);
+    assert_eq!(duration_to_ticks(5.0, 120), 600);
+    assert_eq!(duration_to_ticks(f64::NAN, 120), 0);
 }
 
 #[test]

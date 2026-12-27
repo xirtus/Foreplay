@@ -46,13 +46,16 @@ pub struct StateEffectDef {
     pub successor: Option<EffectId>,
 }
 
-/// Converts a duration in seconds to fixed simulation ticks (`(duration * hz).ceil()`).
+/// Converts a duration in seconds to fixed simulation ticks using half-up rounding
+/// (`0` for non-positive or non-finite values, otherwise `max(1, floor(duration * hz + 0.5))`).
 #[must_use]
 pub fn duration_to_ticks(duration_secs: f64, hz: u32) -> u32 {
-    if duration_secs <= 0.0 {
+    if !duration_secs.is_finite() || duration_secs <= 0.0 {
         return 0;
     }
-    (duration_secs * f64::from(hz.max(1))).ceil() as u32
+    ((duration_secs * f64::from(hz.max(1)) + 0.5)
+        .floor()
+        .max(1.0)) as u32
 }
 
 /// Converts a pulse cadence in seconds to fixed simulation ticks (`(seconds * hz).round().max(1)`).
@@ -888,7 +891,7 @@ pub fn step_vitals_authoritative_in_world(
             }
         }
         let duration_expired = schema.effect(*effect_id).is_some_and(|def| {
-            def.duration_secs > 0.0 && cur_age >= (def.duration_secs * hz_f64).ceil() as u64
+            def.duration_secs > 0.0 && cur_age >= u64::from(duration_to_ticks(def.duration_secs, hz))
         });
         let deadline_expired = input
             .effect_deadlines
