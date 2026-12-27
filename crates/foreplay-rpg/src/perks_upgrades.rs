@@ -25,8 +25,26 @@ use foreplay_abilities::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::digest::Fnv1a64;
 use crate::loot::DeterministicRng;
 use crate::{EquipSlot, EquipmentSlots, Inventory, RpgError, SaveLedger};
+
+/// Upper bound on upgrade table tier count to prevent unbounded allocations.
+const MAX_UPGRADE_TABLE_TIER: u32 = 1_000;
+
+#[inline]
+fn finite_or_zero(v: f64) -> f64 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+fn aggregate_material_costs(costs: &[UpgradeMaterialCost]) -> BTreeMap<&str, u64> {
+    let mut totals: BTreeMap<&str, u64> = BTreeMap::new();
+    for mat in costs {
+        let entry = totals.entry(mat.item_id.as_str()).or_insert(0);
+        *entry = entry.saturating_add(u64::from(mat.quantity));
+    }
+    totals
+}
 
 /// Errors returned by [`perks_upgrades`](crate::perks_upgrades) operations.
 #[derive(Debug, Error, Clone, PartialEq)]
@@ -100,13 +118,19 @@ pub struct UpgradeCurveStats {
 }
 
 impl UpgradeCurveStats {
-    /// Combines two stat blocks additively.
+    /// Returns `true` if all stat components are finite.
+    #[must_use]
+    pub fn is_finite(self) -> bool {
+        self.damage.is_finite() && self.armor.is_finite() && self.poise.is_finite()
+    }
+
+    /// Combines two stat blocks additively, sanitizing non-finite inputs to `0.0`.
     #[must_use]
     pub fn saturating_add(self, other: Self) -> Self {
         Self {
-            damage: self.damage + other.damage,
-            armor: self.armor + other.armor,
-            poise: self.poise + other.poise,
+            damage: finite_or_zero(finite_or_zero(self.damage) + finite_or_zero(other.damage)),
+            armor: finite_or_zero(finite_or_zero(self.armor) + finite_or_zero(other.armor)),
+            poise: finite_or_zero(finite_or_zero(self.poise) + finite_or_zero(other.poise)),
         }
     }
 }
@@ -209,14 +233,26 @@ impl GearUpgradeTable {
                 "upgrade table must contain at least tier +0".into(),
             ));
         }
+        if tiers.len() - 1 > MAX_UPGRADE_TABLE_TIER as usize {
+            return Err(PerkUpgradeError::InvalidUpgradeCurve(format!(
+                "upgrade table exceeds max_tier limit ({MAX_UPGRADE_TABLE_TIER})"
+            )));
+        }
         tiers.sort_by_key(|t| t.tier);
-        for (expected, spec) in tiers.iter().enumerate() {
+        for (expected, spec) in tiers.iter_mut().enumerate() {
             if spec.tier != expected as u32 {
                 return Err(PerkUpgradeError::InvalidUpgradeCurve(format!(
                     "expected contiguous tier +{expected}, found +{}",
                     spec.tier
                 )));
             }
+            if !spec.stats.is_finite() {
+                return Err(PerkUpgradeError::InvalidUpgradeCurve(format!(
+                    "tier +{expected} contains non-finite stats"
+                )));
+            }
+            spec.success_chance_bps = spec.success_chance_bps.min(10_000);
+            spec.pity_bonus_bps_per_fail = spec.pity_bonus_bps_per_fail.min(10_000);
             if expected > 0 && spec.success_chance_bps == 0 && spec.guaranteed_at_pity.is_none() {
                 return Err(PerkUpgradeError::InvalidUpgradeCurve(format!(
                     "tier +{expected} has 0% success chance and no guaranteed_at_pity"
@@ -236,9 +272,14 @@ impl GearUpgradeTable {
         item_id: impl Into<String>,
         params: NonlinearCurveParams,
     ) -> Result<Self, PerkUpgradeError> {
-        if params.max_tier == 0 {
+        if params.max_tier == 0 || params.max_tier > MAX_UPGRADE_TABLE_TIER {
+            return Err(PerkUpgradeError::InvalidUpgradeCurve(format!(
+                "max_tier must be in 1..={MAX_UPGRADE_TABLE_TIER} for nonlinear upgrade curve"
+            )));
+        }
+        if !params.base_stats.is_finite() || !params.max_bonus_stats.is_finite() {
             return Err(PerkUpgradeError::InvalidUpgradeCurve(
-                "max_tier must be >= 1 for nonlinear upgrade curve".into(),
+                "base_stats and max_bonus_stats must be finite".into(),
             ));
         }
         if !params.stat_exponent.is_finite() || params.stat_exponent <= 0.0 {
@@ -251,15 +292,24 @@ impl GearUpgradeTable {
                 "currency_exponent must be finite and > 0.0".into(),
             ));
         }
+        if !params.material_growth_exponent.is_finite() || params.material_growth_exponent < 0.0 {
+            return Err(PerkUpgradeError::InvalidUpgradeCurve(
+                "material_growth_exponent must be finite and >= 0.0".into(),
+            ));
+        }
 
         let max_t = f64::from(params.max_tier);
         let min_bps = params.min_success_chance_bps.clamp(100, 10_000);
+        let pity_bps = params.pity_bonus_bps_per_fail.min(10_000);
         let mut tiers = Vec::with_capacity((params.max_tier + 1) as usize);
 
         for t in 0..=params.max_tier {
             let norm = f64::from(t) / max_t;
             let stat_scale = norm.powf(params.stat_exponent);
-            let round_4dp = |v: f64| (v * 10_000.0).round() / 10_000.0;
+            let round_4dp = |v: f64| {
+                let scaled = (v * 10_000.0).round() / 10_000.0;
+                if scaled.is_finite() { scaled } else { 0.0 }
+            };
             let stats = UpgradeCurveStats {
                 damage: round_4dp(
                     params.base_stats.damage + params.max_bonus_stats.damage * stat_scale,
@@ -286,14 +336,22 @@ impl GearUpgradeTable {
             }
 
             let cost_factor = f64::from(t).powf(params.currency_exponent);
-            let currency_cost = ((params.base_currency_cost as f64) * cost_factor).round() as u64;
+            let raw_currency = (params.base_currency_cost as f64) * cost_factor;
+            let currency_cost = if raw_currency.is_finite() && raw_currency >= 0.0 {
+                raw_currency.round().min(u64::MAX as f64) as u64
+            } else {
+                u64::MAX
+            };
 
             let materials = match &params.material_item_id {
                 Some(mat_id) if params.base_material_qty > 0 => {
-                    let qty = ((f64::from(params.base_material_qty))
-                        * f64::from(t).powf(params.material_growth_exponent.max(0.0)))
-                    .ceil()
-                    .max(1.0) as u32;
+                    let raw_qty = f64::from(params.base_material_qty)
+                        * f64::from(t).powf(params.material_growth_exponent);
+                    let qty = if raw_qty.is_finite() && raw_qty > 0.0 {
+                        raw_qty.ceil().clamp(1.0, f64::from(u32::MAX)) as u32
+                    } else {
+                        u32::MAX
+                    };
                     vec![UpgradeMaterialCost {
                         item_id: mat_id.clone(),
                         quantity: qty,
@@ -305,7 +363,10 @@ impl GearUpgradeTable {
             let success_chance_bps = if t <= params.guaranteed_safe_tiers {
                 10_000
             } else {
-                let risky_span = (params.max_tier - params.guaranteed_safe_tiers).max(1) as f64;
+                let risky_span = params
+                    .max_tier
+                    .saturating_sub(params.guaranteed_safe_tiers)
+                    .max(1) as f64;
                 let risky_progress = f64::from(t - params.guaranteed_safe_tiers) / risky_span;
                 let drop = (10_000 - i32::from(min_bps)) as f64 * risky_progress;
                 (10_000.0 - drop).round().clamp(100.0, 10_000.0) as u16
@@ -317,12 +378,32 @@ impl GearUpgradeTable {
                 currency_cost,
                 materials,
                 success_chance_bps,
-                pity_bonus_bps_per_fail: params.pity_bonus_bps_per_fail,
+                pity_bonus_bps_per_fail: pity_bps,
                 guaranteed_at_pity: params.guaranteed_at_pity,
             });
         }
 
         Self::new(item_id, tiers)
+    }
+
+    /// Computes a deterministic 64-bit FNV-1a digest over this upgrade curve table.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("GearUpgradeTable");
+        h.write_str(&self.item_id);
+        h.write_u32(self.max_tier);
+        h.write_usize(self.tiers.len());
+        for spec in &self.tiers {
+            h.write_u32(spec.tier);
+            h.write_f64(finite_or_zero(spec.stats.damage));
+            h.write_f64(finite_or_zero(spec.stats.armor));
+            h.write_f64(finite_or_zero(spec.stats.poise));
+            h.write_u64(spec.currency_cost);
+            h.write_u16(spec.success_chance_bps.min(10_000));
+            h.write_u16(spec.pity_bonus_bps_per_fail.min(10_000));
+        }
+        h.finish()
     }
 
     /// Returns gear stats at `tier` if `tier <= max_tier`.
@@ -370,9 +451,9 @@ impl GearUpgradeTable {
         if guaranteed {
             return Ok((10_000, true));
         }
-        let pity_bonus =
-            u32::from(spec.pity_bonus_bps_per_fail).saturating_mul(consecutive_failures);
-        let eff = u32::from(spec.success_chance_bps)
+        let pity_bonus = u32::from(spec.pity_bonus_bps_per_fail.min(10_000))
+            .saturating_mul(consecutive_failures);
+        let eff = u32::from(spec.success_chance_bps.min(10_000))
             .saturating_add(pity_bonus)
             .min(10_000) as u16;
         Ok((eff, eff >= 10_000))
@@ -553,8 +634,40 @@ impl UpgradeableItem {
             })
     }
 
-    /// Atomically verifies currency & materials, consumes costs, and executes one deterministic
-    /// smithing attempt against `table` with optional pity guarantee.
+    /// Computes a deterministic 64-bit FNV-1a digest over this upgradable item instance.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("UpgradeableItem");
+        h.write_u64(self.instance_id);
+        h.write_str(&self.item_id);
+        match self.equip_slot {
+            Some(slot) => {
+                h.write_bool(true);
+                h.write_str(slot.as_str());
+            }
+            None => h.write_bool(false),
+        }
+        h.write_u32(self.tier);
+        h.write_u32(self.consecutive_failures);
+        h.write_u64(self.total_upgrade_attempts);
+        h.write_usize(self.sockets.len());
+        for socket in &self.sockets {
+            h.write_u8(socket.color as u8);
+            h.write_u32(socket.required_tier);
+            match &socket.engraved_perk_id {
+                Some(pid) => {
+                    h.write_bool(true);
+                    h.write_str(pid);
+                }
+                None => h.write_bool(false),
+            }
+        }
+        h.finish()
+    }
+
+    /// Atomically verifies currency & aggregated materials, consumes costs, and executes one
+    /// deterministic smithing attempt against `table` with optional pity guarantee.
     pub fn try_upgrade(
         &mut self,
         table: &GearUpgradeTable,
@@ -576,12 +689,15 @@ impl UpgradeableItem {
                 available: *currency,
             });
         }
-        for mat in &next_spec.materials {
-            let have = inventory.count(&mat.item_id);
-            if have < mat.quantity {
+
+        // Aggregate duplicate material lines so partial failures can never burn currency or items.
+        let required_mats = aggregate_material_costs(&next_spec.materials);
+        for (&mat_id, &needed) in &required_mats {
+            let have = inventory.count(mat_id);
+            if u64::from(have) < needed {
                 return Err(PerkUpgradeError::InsufficientMaterial {
-                    item_id: mat.item_id.clone(),
-                    needed: mat.quantity,
+                    item_id: mat_id.to_string(),
+                    needed: needed.min(u64::from(u32::MAX)) as u32,
                     available: have,
                 });
             }
@@ -591,11 +707,14 @@ impl UpgradeableItem {
         let (effective_bps, guaranteed) =
             table.effective_success_bps(next_spec.tier, self.consecutive_failures)?;
 
-        // Consume currency & materials atomically.
-        *currency -= next_spec.currency_cost;
-        for mat in &next_spec.materials {
-            inventory.remove_item(&mat.item_id, mat.quantity)?;
+        // Stage material deduction on a clone before committing currency and inventory atomically.
+        let mut next_inv = inventory.clone();
+        for (&mat_id, &needed) in &required_mats {
+            let qty = needed.min(u64::from(u32::MAX)) as u32;
+            next_inv.remove_item(mat_id, qty)?;
         }
+        *inventory = next_inv;
+        *currency = currency.saturating_sub(next_spec.currency_cost);
 
         self.total_upgrade_attempts = self.total_upgrade_attempts.saturating_add(1);
         let attempt_seed = base_seed
@@ -710,19 +829,23 @@ impl UpgradeableItem {
         }
 
         if let Some(inv) = inventory {
-            for mat in &perk.engrave_cost {
-                let have = inv.count(&mat.item_id);
-                if have < mat.quantity {
+            let required_mats = aggregate_material_costs(&perk.engrave_cost);
+            for (&mat_id, &needed) in &required_mats {
+                let have = inv.count(mat_id);
+                if u64::from(have) < needed {
                     return Err(PerkUpgradeError::InsufficientMaterial {
-                        item_id: mat.item_id.clone(),
-                        needed: mat.quantity,
+                        item_id: mat_id.to_string(),
+                        needed: needed.min(u64::from(u32::MAX)) as u32,
                         available: have,
                     });
                 }
             }
-            for mat in &perk.engrave_cost {
-                inv.remove_item(&mat.item_id, mat.quantity)?;
+            let mut next_inv = inv.clone();
+            for (&mat_id, &needed) in &required_mats {
+                let qty = needed.min(u64::from(u32::MAX)) as u32;
+                next_inv.remove_item(mat_id, qty)?;
             }
+            *inv = next_inv;
         }
 
         let prev = self.sockets[socket_idx]
@@ -816,17 +939,26 @@ impl SynthesizedPerkLoadout {
                     out.granted_tags.insert(tag.clone());
                 }
                 for m in &def.modifiers {
+                    if !m.magnitude.is_finite() {
+                        continue;
+                    }
                     match m.op {
                         ModifierOp::Add => {
-                            *out.aggregated_add.entry(m.attribute.clone()).or_insert(0.0) +=
-                                m.magnitude;
+                            let entry = out.aggregated_add.entry(m.attribute.clone()).or_insert(0.0);
+                            let next = *entry + m.magnitude;
+                            if next.is_finite() {
+                                *entry = next;
+                            }
                         }
                         ModifierOp::Multiply => {
                             let entry = out
                                 .aggregated_multiply
                                 .entry(m.attribute.clone())
                                 .or_insert(1.0);
-                            *entry *= m.magnitude;
+                            let next = *entry * m.magnitude;
+                            if next.is_finite() {
+                                *entry = next;
+                            }
                         }
                         ModifierOp::Override => {
                             overrides.insert(m.attribute.clone(), m.magnitude);
@@ -836,24 +968,42 @@ impl SynthesizedPerkLoadout {
             }
         }
 
-        if out.total_gear_stats.damage.abs() > f64::EPSILON {
-            *out.aggregated_add
+        if out.total_gear_stats.damage.is_finite() && out.total_gear_stats.damage.abs() > f64::EPSILON
+        {
+            let entry = out
+                .aggregated_add
                 .entry(attr_map.damage_attribute.clone())
-                .or_insert(0.0) += out.total_gear_stats.damage;
+                .or_insert(0.0);
+            let next = *entry + out.total_gear_stats.damage;
+            if next.is_finite() {
+                *entry = next;
+            }
         }
-        if out.total_gear_stats.armor.abs() > f64::EPSILON {
-            *out.aggregated_add
+        if out.total_gear_stats.armor.is_finite() && out.total_gear_stats.armor.abs() > f64::EPSILON
+        {
+            let entry = out
+                .aggregated_add
                 .entry(attr_map.armor_attribute.clone())
-                .or_insert(0.0) += out.total_gear_stats.armor;
+                .or_insert(0.0);
+            let next = *entry + out.total_gear_stats.armor;
+            if next.is_finite() {
+                *entry = next;
+            }
         }
-        if out.total_gear_stats.poise.abs() > f64::EPSILON {
-            *out.aggregated_add
+        if out.total_gear_stats.poise.is_finite() && out.total_gear_stats.poise.abs() > f64::EPSILON
+        {
+            let entry = out
+                .aggregated_add
                 .entry(attr_map.poise_attribute.clone())
-                .or_insert(0.0) += out.total_gear_stats.poise;
+                .or_insert(0.0);
+            let next = *entry + out.total_gear_stats.poise;
+            if next.is_finite() {
+                *entry = next;
+            }
         }
 
         for (attribute, magnitude) in &out.aggregated_add {
-            if magnitude.abs() > f64::EPSILON {
+            if magnitude.is_finite() && magnitude.abs() > f64::EPSILON {
                 out.modifiers.push(AttributeModifier {
                     attribute: attribute.clone(),
                     op: ModifierOp::Add,
@@ -862,7 +1012,7 @@ impl SynthesizedPerkLoadout {
             }
         }
         for (attribute, magnitude) in &out.aggregated_multiply {
-            if (*magnitude - 1.0).abs() > f64::EPSILON {
+            if magnitude.is_finite() && (*magnitude - 1.0).abs() > f64::EPSILON {
                 out.modifiers.push(AttributeModifier {
                     attribute: attribute.clone(),
                     op: ModifierOp::Multiply,
@@ -871,26 +1021,68 @@ impl SynthesizedPerkLoadout {
             }
         }
         for (attribute, magnitude) in overrides {
-            out.modifiers.push(AttributeModifier {
-                attribute,
-                op: ModifierOp::Override,
-                magnitude,
-            });
+            if magnitude.is_finite() {
+                out.modifiers.push(AttributeModifier {
+                    attribute,
+                    op: ModifierOp::Override,
+                    magnitude,
+                });
+            }
         }
 
         out
     }
 
-    /// Computes `(base + add) * mul - base` for `attribute`.
+    /// Computes a deterministic 64-bit FNV-1a digest over synthesized gear stats, perks, and modifiers.
+    #[must_use]
+    pub fn state_digest(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.write_str("SynthesizedPerkLoadout");
+        h.write_f64(finite_or_zero(self.total_gear_stats.damage));
+        h.write_f64(finite_or_zero(self.total_gear_stats.armor));
+        h.write_f64(finite_or_zero(self.total_gear_stats.poise));
+        h.write_usize(self.active_perk_counts.len());
+        for (k, &v) in &self.active_perk_counts {
+            h.write_str(k);
+            h.write_u32(v);
+        }
+        h.write_usize(self.capped_perk_overflows.len());
+        for (k, &v) in &self.capped_perk_overflows {
+            h.write_str(k);
+            h.write_u32(v);
+        }
+        h.write_usize(self.modifiers.len());
+        for m in &self.modifiers {
+            h.write_str(&m.attribute);
+            h.write_u8(match m.op {
+                ModifierOp::Add => 0,
+                ModifierOp::Multiply => 1,
+                ModifierOp::Override => 2,
+            });
+            h.write_f64(finite_or_zero(m.magnitude));
+        }
+        let tags: Vec<&str> = self.granted_tags.iter().map(|t| t.as_str()).collect();
+        h.write_usize(tags.len());
+        for tag in tags {
+            h.write_str(tag);
+        }
+        h.finish()
+    }
+
+    /// Computes `(base + add) * mul - base` for `attribute`, returning `0.0` if non-finite.
     #[must_use]
     pub fn net_attribute_bonus(&self, attribute: &str, base_value: f64) -> f64 {
-        let add = self.aggregated_add.get(attribute).copied().unwrap_or(0.0);
+        if !base_value.is_finite() {
+            return 0.0;
+        }
+        let add = finite_or_zero(self.aggregated_add.get(attribute).copied().unwrap_or(0.0));
         let mul = self
             .aggregated_multiply
             .get(attribute)
             .copied()
+            .filter(|v| v.is_finite())
             .unwrap_or(1.0);
-        (base_value + add) * mul - base_value
+        finite_or_zero((base_value + add) * mul - base_value)
     }
 
     /// Builds an infinite [`GameplayEffect`] containing all synthesized modifiers and tags.
@@ -1106,12 +1298,16 @@ impl EquipmentVisualMount {
     /// Returns `true` when draw-affected weapons should be attached to their hand/combat sockets.
     #[must_use]
     pub fn are_weapons_drawn(&self) -> bool {
-        let threshold = self.switch_threshold.clamp(0.0, 1.0);
+        let threshold = if self.switch_threshold.is_finite() {
+            self.switch_threshold.clamp(0.0, 1.0)
+        } else {
+            0.45
+        };
         match self.state {
             WeaponDrawState::Sheathed => false,
             WeaponDrawState::Drawn => true,
-            WeaponDrawState::Drawing { progress } => progress >= threshold,
-            WeaponDrawState::Sheathing { progress } => progress < threshold,
+            WeaponDrawState::Drawing { progress } => progress.is_finite() && progress >= threshold,
+            WeaponDrawState::Sheathing { progress } => progress.is_finite() && progress < threshold,
         }
     }
 
@@ -1160,8 +1356,12 @@ impl EquipmentVisualMount {
         dt: f32,
         equipment: &EquipmentSlots,
     ) -> Vec<VisualSocketTransition> {
-        let dt = dt.max(0.0);
-        let dur = self.transition_duration_sec.max(1e-4);
+        let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
+        let dur = if self.transition_duration_sec.is_finite() {
+            self.transition_duration_sec.max(1e-4)
+        } else {
+            0.40
+        };
         let delta = dt / dur;
 
         self.state = match self.state {
