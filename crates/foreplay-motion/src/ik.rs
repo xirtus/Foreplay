@@ -123,7 +123,7 @@ fn rolls(toe: Vec3, ahead: Vec3, from: f32, to: f32) -> Vec3 {
 
 /// The joint of the toes over the ground, metres, and how far the heel is
 /// behind the ankle, as a share of how far the ball is ahead.
-const SOLE: f32 = 0.025;
+pub(crate) const SOLE: f32 = 0.025;
 const HEEL: f32 = 0.42;
 
 pub struct FootLocks {
