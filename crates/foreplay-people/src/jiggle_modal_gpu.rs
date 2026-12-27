@@ -117,7 +117,7 @@ struct ShareEntry {
     vert: u32,
     weight: f32,
     bones_u8: u32,
-    support: f32,
+    support_share_p: u32,
     w01: u32,
     w23: u32,
     norm_breath_p: [u32; 2],
@@ -626,11 +626,12 @@ impl ModalJiggleBatchGpu {
                     let vi = vert as usize;
                     let (bs, ws) = mj.rides[vi];
                     let n = mj.normals[vi];
+                    let sv = f_share.map_or(1.0, |s| s[vi]);
                     shares.push(ShareEntry {
                         vert,
                         weight,
                         bones_u8: pack_bones(bs),
-                        support: mj.support[vi],
+                        support_share_p: pack_f16x2(mj.support[vi], sv),
                         w01: pack_unorm16x2(ws[0], ws[1]),
                         w23: pack_unorm16x2(ws[2], ws[3]),
                         norm_breath_p: [pack_f16x2(n.x, n.y), pack_f16x2(n.z, mj.breath[vi])],

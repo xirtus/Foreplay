@@ -110,7 +110,8 @@ struct ShareEntry {
     vert: u32,
     weight: f32,
     bones_u8: u32,
-    support: f32,
+    // f16x2: (support, flesh share mask 0..1)
+    support_share_p: u32,
     w01: u32,
     w23: u32,
     // x: (nx, ny), y: (nz, breath)
@@ -259,7 +260,11 @@ fn modal_solve(
             let nb_xy = unpack2x16float(mst.norm_tense_p.x);
             let nb_zt = unpack2x16float(mst.norm_tense_p.y);
             let n_local = vec3<f32>(nb_xy.x, nb_xy.y, nb_zt.x);
-            tense = select(nb_zt.y, ms_tense[m_base + mi], u_ms.n_strands != 0u);
+            if (u_ms.n_strands != 0u) {
+                tense = ms_tense[m_base + mi];
+            } else {
+                tense = nb_zt.y;
+            }
             let fm = unpack2x16float(mst.params_p.x);
             let ls = unpack2x16float(mst.params_p.y);
             f = fm.x;
@@ -547,7 +552,7 @@ fn modal_hang(
         pl_acc = pl_acc + pl_v * se.weight;
         up_acc = up_acc + normalize_or(up_v, vec3<f32>(0.0, 1.0, 0.0)) * se.weight;
         ou_acc = ou_acc + on * se.weight;
-        sup_acc = sup_acc + se.support * se.weight;
+        sup_acc = sup_acc + unpack2x16float(se.support_share_p).x * se.weight;
         w_acc = w_acc + se.weight;
         i = i + 64u;
     }
@@ -669,7 +674,8 @@ fn modal_hang(
         let along = axis * dot(axis, r);
         let front = clamp(dot(axis, r) / long_len, 0.0, 1.0);
         let swing = quat_mul_vec3(turn, along * stretch + (r - along) * inv_sqrt_s) - r;
-        let add = (slide + swing + trail * (front * front)) * se.weight * ctrl.amount;
+        let se_share = unpack2x16float(se.support_share_p).y;
+        let add = (slide + swing + trail * (front * front)) * se.weight * ctrl.amount * se_share;
         mh_out[gid] = vec4<f32>(mh_out[gid].xyz + add, 0.0);
         j = j + 64u;
     }
