@@ -80,6 +80,7 @@ pub mod gpu_shaders;
 pub mod mouth;
 pub mod makeup;
 pub mod neptune_cloth_bridge;
+pub mod npc_voice;
 pub mod people_bridge;
 pub mod film;
 pub mod person_draft;
@@ -129,8 +130,9 @@ pub use face_anthropometry::{
     solve_harmony_sculpt,
 };
 pub use face_instinct_bridge::{
-    HeldOutBenchmarkReport, LivingPersonaFace, SomaCraftPreset, apply_craft_fallback,
-    benchmark_held_out_identities, face_muscles_to_instinct, instinct_to_face_muscles,
+    HeldOutBenchmarkReport, LivingFaceTickOutput, LivingPersonaFace, LivingVitalsInput,
+    SomaCraftPreset, apply_craft_fallback, benchmark_held_out_identities, face_muscles_to_instinct,
+    instinct_to_face_muscles, vitals_to_face_context,
 };
 pub use face_tissue_dynamics::{
     BiophysicalChromophores, BurleyDiffusionProfile, CORNEA_F0, CORNEA_IOR, CheekJiggleDynamics,
@@ -236,6 +238,7 @@ pub use mhr_static::{
     MHR_STATIC_TRIANGLE_COUNT, MHR_STATIC_UV_SPLIT_VERTEX_COUNT, MHR_STATIC_VERTEX_COUNT,
     MhrStaticEvaluation, MhrStaticModel,
 };
+pub use npc_voice::{Delivery, NpcVoice, SpokenLine, Utterance, When};
 pub use neptune_cloth_bridge::{
     NeptuneBodyRegion, NeptuneFluidSample, NeptuneWetnessField, PackedClothStrainWetness,
     pack_cloth_strain_wetness_batch,

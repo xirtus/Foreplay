@@ -111,11 +111,46 @@ const FLESH: &[Row] = &[
     (Hind(3), [0.080, 0.215, -0.464], [0.078, 0.050, -0.425], 0.026, 0.023, 1.00, 0.006),
 ];
 
+/// What is under its fur: the bare body of a wolf with a longer, thinner tail.
+const BARE: [Row; crate::wolf::BARE.len()] = {
+    let mut rows = [crate::wolf::BARE[0]; crate::wolf::BARE.len()];
+    let (mut k, mut tail) = (0, 0);
+    while k < rows.len() {
+        rows[k] = crate::wolf::BARE[k];
+        if matches!(rows[k].0, Mid(TAIL)) {
+            rows[k] = TAIL_BONES[tail];
+            tail += 1;
+        }
+        k += 1;
+    }
+    rows
+};
+
+/// It hangs nearly to the ground.
+const TAIL_BONES: [Row; 3] = [
+    (Mid(TAIL), [0.0, 0.668, -0.445], [0.0, 0.510, -0.530], 0.024, 0.017, 1.00, 0.03),
+    (Mid(TAIL), [0.0, 0.510, -0.530], [0.0, 0.310, -0.575], 0.017, 0.012, 1.00, 0.004),
+    (Mid(TAIL), [0.0, 0.310, -0.575], [0.0, 0.130, -0.590], 0.012, 0.006, 1.00, 0.004),
+];
+
 impl Plan {
     /// A red fox in its winter coat.
     pub fn fox(seed: u64) -> Self {
         let wolf = crate::wolf::sheet(false);
-        let mut spine = wolf.spine;
+        Self::either_fox(seed, Sheet { mass: 6.0, flesh: FLESH, tail: [[0.0, 0.680, -0.450], [0.0, 0.120, -0.600]], ..wolf })
+    }
+
+    /// A red fox as light as real ones, on the bones of a lean wolf made as
+    /// long as a fox: what is thick on it is hair. The other is drawn fuller.
+    pub fn fox_lean(seed: u64) -> Self {
+        let wolf = crate::wolf::lean(false);
+        let mut fox = Self::either_fox(seed, Sheet { flesh: &BARE, tail: [[0.0, 0.668, -0.440], [0.0, 0.130, -0.590]], mass: 5.3, ..wolf });
+        fox.skin.lean = true;
+        fox
+    }
+
+    fn either_fox(seed: u64, body: Sheet) -> Self {
+        let mut spine = body.spine;
         spine[5] = [0.0, SKULL.nose[0], SKULL.nose[1] + 0.345 * (1.0 - TRUNK)];
         let mut fox = Self::pawed(
             seed,
@@ -128,7 +163,6 @@ impl Plan {
                     SKULL.at([102.0, -230.0, 225.0]),
                 ],
                 ear_cup: [0.47, 1.90],
-                tail: [[0.0, 0.680, -0.450], [0.0, 0.120, -0.600]],
                 paws: [
                     Paw {
                         toes: 4,
@@ -143,7 +177,6 @@ impl Plan {
                         claw: 0.018,
                     },
                 ],
-                flesh: FLESH,
                 head: SKULL.head(),
                 mouth: SKULL.at([0.0, -10.0, -10.0]),
                 nostril: (SKULL.at([11.0, 4.0, 28.5]), 0.0052),
@@ -153,10 +186,10 @@ impl Plan {
                 ),
                 eye: SKULL.at([40.3, -138.0, 65.0]),
                 eye_radius: 0.0189,
-                mass: 6.0 / (0.49 * 0.49 * 0.49),
+                mass: body.mass / (0.49 * 0.49 * 0.49),
                 whiskers: (SKULL.at([0.0, -38.0, 15.0]), 0.175),
                 size: 0.49,
-                ..wolf
+                ..body
             }
             .shorter(TRUNK),
         );

@@ -924,7 +924,7 @@ impl Plan {
             Near::Close => 5usize,
             _ => 7,
         };
-        let under = self.dress.flat.map(|_| Hide::under(self));
+        let under = self.right();
         for side in [1.0f32, -1.0] {
             let look = under.as_ref().filter(|_| side < 0.0).unwrap_or(&hide);
             for upper in [true, false] {

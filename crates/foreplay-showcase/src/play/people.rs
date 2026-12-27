@@ -75,6 +75,8 @@ pub struct GamePerson {
     /// What they feel now, for [`Self::live`] to show: `foreplay_eris`'s
     /// `Cast::feels` or `World::feels`. Calm until told.
     pub feels: Feels,
+    /// The face and turn of the head that go with what they say now.
+    pub says: Option<foreplay_motion::feeling::Felt>,
     heart: Heart,
     lived: Option<f32>,
     /// How the feeling holds the head, against the neck.
@@ -300,7 +302,11 @@ impl GamePerson {
         let parts = done.live_face(&person, looks);
         let heart = Heart::new(person.recipe.seed).with(Manner::own(person.recipe.seed));
         let cheeks = Cheeks::new(&person);
+<<<<<<< HEAD
         Some(Self { remembers: false, last: None, comes_from: None, now: None, attire: None, from: 0.0, coarse: Vec::new(), keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, marks: Vec::new(), hair: Tresses { combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, mesh: Arc::new(hair) }, fuller: None, full: false, face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+=======
+        Some(Self { now: None, attire: None, from: 0.0, coarse: Vec::new(), keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, says: None, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, hair: Arc::new(hair), face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+>>>>>>> origin/master
     }
 
     /// Shows this person's wrinkles, in place `who` of the renderer
@@ -316,8 +322,9 @@ impl GamePerson {
     pub fn live(&mut self, meant: &FaceMuscles, t: f32) {
         let dt = self.lived.map_or(0.0, |l| t - l);
         self.lived = Some(t);
-        let felt = self.heart.step(&self.feels.all(), &face_muscles_to_instinct(meant), dt);
-        let [down, left, lean] = felt.head.map(f32::to_radians);
+        let (meant, turned) = self.says.map_or_else(|| (face_muscles_to_instinct(meant), [0.0; 3]), |s| (s.face, s.head));
+        let felt = self.heart.step(&self.feels.all(), &meant, dt);
+        let [down, left, lean] = [0, 1, 2].map(|k| (felt.head[k] + turned[k]).to_radians());
         self.nod = Quat::from_rotation_y(left) * Quat::from_rotation_x(down) * Quat::from_rotation_z(-lean);
         let m = self.person.live_face(&instinct_to_face_muscles(&felt.face), t);
         self.smile = (m.zygomaticus_major[0] + m.zygomaticus_major[1]) * 0.5;
