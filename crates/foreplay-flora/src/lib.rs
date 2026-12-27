@@ -49,11 +49,11 @@ pub use omm::{
 pub use splat::{
     FarCanopyAggregate64, FarCanopyHierarchy, FoliageTier, IMPOSTOR_OUTLINE_NEAR,
     IMPOSTOR_OUTLINE_REACH, IMPOSTOR_OUTLINE_ROWS, IMPOSTOR_OUTLINE_STRIPS, IMPOSTOR_OUTLINE_TURNS,
-    ImpostorOutlineLut, ImpostorParallaxHit, ImpostorSilhouetteStrip, LightFieldKan2KiB,
-    RelightableFloraSplat48, WGSL_IMPOSTOR_SILHOUETTE_STRIP, bake_all_species_light_field_kan,
-    bake_tree_canopy_splats, blue_noise_lod_transition, blue_noise_rank_keep,
-    blue_noise_splat_blend, intersect_relightable_splat, reconstruct_impostor_parallax_cpu,
-    relight_flora_splat, select_foliage_tier,
+    ImpostorOutlineLut, ImpostorOutlineLutTreeExt, ImpostorParallaxHit, ImpostorSilhouetteStrip,
+    LightFieldKan2KiB, RelightableFloraSplat48, WGSL_IMPOSTOR_SILHOUETTE_STRIP,
+    bake_all_species_light_field_kan, bake_tree_canopy_splats, blue_noise_lod_transition,
+    blue_noise_rank_keep, blue_noise_splat_blend, intersect_relightable_splat,
+    reconstruct_impostor_parallax_cpu, relight_flora_splat, select_foliage_tier,
 };
 
 use grow::TreeModel;

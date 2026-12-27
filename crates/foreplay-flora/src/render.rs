@@ -22,9 +22,10 @@ use crate::omm::{
 };
 use crate::species;
 use crate::splat::{
-    FarCanopyHierarchy, ImpostorOutlineLut, ImpostorParallaxHit, ImpostorSilhouetteStrip,
-    LightFieldKan2KiB, RelightableFloraSplat48, WGSL_IMPOSTOR_SILHOUETTE_STRIP,
-    bake_all_species_light_field_kan, bake_tree_canopy_splats, reconstruct_impostor_parallax_cpu,
+    FarCanopyHierarchy, ImpostorOutlineLut, ImpostorOutlineLutTreeExt, ImpostorParallaxHit,
+    ImpostorSilhouetteStrip, LightFieldKan2KiB, RelightableFloraSplat48,
+    WGSL_IMPOSTOR_SILHOUETTE_STRIP, bake_all_species_light_field_kan, bake_tree_canopy_splats,
+    reconstruct_impostor_parallax_cpu,
 };
 use crate::world::{Forest, Instance};
 use bevy_math::{Mat4, Vec3, Vec4};
@@ -2652,7 +2653,7 @@ mod tests {
             pack.impostor_outlines
                 .last()
                 .expect("understory/conifer outline")
-                .average_coverage(0.0)
+                .average_coverage_at(0.0)
                 < 0.95,
             "impostor strips must tighten silhouette bounds"
         );
