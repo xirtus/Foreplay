@@ -719,7 +719,24 @@ fn opened(view: &str, what: Option<&str>, size: (usize, usize), rays: usize, out
             let lens = Lens { eye, to, view: n[7] / far, open: 0.0, focus: far };
             trench::now(n[0]);
             let mut moves = colony.at(n[0].max(1e-3), eye, 0.75);
-            trench::rain(&mut moves, eye, to, n[0]);
+            if std::env::var_os("RAIN_APART").is_some() {
+                // Written beside the picture, in parts of its height, to be laid over it: a drop is
+                // finer than its grain.
+                let (ahead, right, up) = lens.axes();
+                let on = |p: Vec3| {
+                    let v = p - eye;
+                    let deep = v.dot(ahead) * lens.view;
+                    (v.dot(right) / deep, -v.dot(up) / deep, v.dot(ahead))
+                };
+                let lines: Vec<String> = trench::drops(eye, to, n[0])
+                    .map(|(a, b)| (on(a), on(b)))
+                    .filter(|(a, b)| a.2 > 0.3 && b.2 > 0.3 && a.0.abs() < 1.0 && b.1.abs() < 0.7)
+                    .map(|(a, b)| format!("{:.5} {:.5} {:.5} {:.5} {:.3}", a.0, a.1, b.0, b.1, a.2))
+                    .collect();
+                std::fs::write(format!("{out}.rain"), lines.join("\n")).expect("the rain");
+            } else {
+                trench::rain(&mut moves, eye, to, n[0]);
+            }
             let part = moves.len().div_ceil(6).max(1);
             scene.change(moves.chunks(part).map(<[Tri]>::to_vec).collect());
             save(out, &scene.frame(i, &lens, size, rays), size.0, 3.1);

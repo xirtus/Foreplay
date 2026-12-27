@@ -24,22 +24,25 @@ pub fn now(time: f32) {
     NOW.store(time.to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Drizzle: each drop drawn as long as it falls while a picture is taken.
-pub fn rain(tris: &mut Vec<Tri>, eye: Vec3, to: Vec3, time: f32) {
+/// Where the drops of a drizzle are, and how far each falls while a picture is taken.
+pub fn drops(eye: Vec3, to: Vec3, time: f32) -> impl Iterator<Item = (Vec3, Vec3)> {
     let mid = eye.lerp(to, 0.9);
     let fall = vec3(0.35, -4.6, 0.15);
-    for i in 0..9000 {
+    (0..9000).filter_map(move |i| {
         let own = i as f32;
         let h = 4.0;
         let turn = time * -fall.y / h + hash(own, 1.0);
         let k = turn.floor();
         let from = mid + vec3((hash(own, k + 2.0) - 0.5) * 6.0, 0.5 * h - h * turn.fract(), (hash(k + 7.0, own) - 0.5) * 6.0);
-        if from.y < ground(vec2(from.x, from.z)) || from.distance(eye) < 0.35 {
-            continue;
-        }
-        let end = from + fall * 0.013;
+        (from.y >= ground(vec2(from.x, from.z)) && from.distance(eye) >= 0.35).then_some((from, from + fall * 0.013))
+    })
+}
+
+/// Each drop drawn as long as it falls while a picture is taken.
+pub fn rain(tris: &mut Vec<Tri>, eye: Vec3, to: Vec3, time: f32) {
+    for (from, end) in drops(eye, to, time) {
         let n = (eye - from).normalize_or(Vec3::Z);
-        let side = fall.cross(n).normalize_or(Vec3::X) * (0.00035 + 0.00035 * from.distance(eye));
+        let side = (end - from).cross(n).normalize_or(Vec3::X) * (0.00035 + 0.00035 * from.distance(eye));
         tris.push(Tri { c: [corner(from - side, n, Vec3::ONE), corner(from + side, n, Vec3::ONE), corner(end, n, Vec3::ONE)], kind: RAIN });
     }
 }
