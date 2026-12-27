@@ -173,6 +173,7 @@ impl Plan {
                 let mut g = gaits(0.68, 0.92);
                 g[0].lands = [0.17, 0.67, 0.0, 0.5];
                 g[1].lands = [0.04, 0.54, 0.0, 0.5];
+                g[1].from = 0.62;
                 g
             },
             size: 0.91 + 0.08 * dice(seed, 5),

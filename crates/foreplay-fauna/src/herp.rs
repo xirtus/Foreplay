@@ -416,7 +416,7 @@ impl Kind {
         }
         for hind in 0..2 {
             for (j, r) in self.joints[hind].iter().zip(self.thick[hind]) {
-                grow(Vec3::from_array(*j), 1.3 * r);
+                grow(Vec3::from_array(*j), 1.3 * r + 12.0);
             }
             for d in &self.fingers()[hind] {
                 grow(d.bends[2], 3.0 * d.thick);

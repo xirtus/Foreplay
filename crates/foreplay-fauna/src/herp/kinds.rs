@@ -183,7 +183,7 @@ fn komodo_dye(_: &Kind, at: &At) -> Dye {
     // The lips are paler, the end of the snout a little yellow.
     let lip = smooth(238.0, 246.0, at.q.y) * smooth(925.0, 950.0, at.q.x);
     c = mix(c, vec3(0.230, 0.185, 0.115), 0.35 * lip);
-    Dye { colour: c, wet: 0.12 + 0.10 * head, thin: 0.0, fur: 0.0 }
+    Dye { colour: c * vec3(0.52, 0.54, 0.58), wet: 0.12 + 0.10 * head, thin: 0.0, fur: 0.0 }
 }
 
 fn komodo_grain(_: &Kind, at: &At) -> f32 {
@@ -854,11 +854,11 @@ fn tortoise_dye(_: &Kind, at: &At) -> Dye {
             c = mix(c, vec3(0.050, 0.038, 0.026), 0.75 * smooth(0.055, 0.0, seam));
             let dust = smooth(0.0, 0.5, noise(at.p * 60.0) + 0.3 * noise(at.p * 300.0));
             c = mix(c, vec3(0.250, 0.205, 0.150), 0.22 * dust);
-            return Dye { colour: c, wet: 0.26, thin: 0.0, fur: 0.0 };
+            return Dye { colour: c * vec3(0.56, 0.56, 0.60), wet: 0.26, thin: 0.0, fur: 0.0 };
         }
         if part == 2 {
             let c = mix(vec3(0.260, 0.180, 0.085), vec3(0.120, 0.082, 0.045), 0.5 + 0.6 * noise(at.p * 45.0));
-            return Dye { colour: c, wet: 0.22, thin: 0.0, fur: 0.0 };
+            return Dye { colour: c * vec3(0.56, 0.56, 0.60), wet: 0.22, thin: 0.0, fur: 0.0 };
         }
     }
     let (size, _) = tortoise_scale(at);
@@ -870,7 +870,7 @@ fn tortoise_dye(_: &Kind, at: &At) -> Dye {
     let mut c = mix(skin * 1.15, scale, smooth(0.15, 0.6, high) * (0.35 + 0.65 * at.leg.max(head)));
     c *= 0.60 + 0.45 * high;
     c = mix(c, vec3(0.225, 0.120, 0.058), 0.6 * smooth(630.0, 600.0, m.x) * (1.0 - at.leg));
-    Dye { colour: c, wet: 0.14, thin: 0.0, fur: 0.0 }
+    Dye { colour: c * vec3(0.56, 0.56, 0.60), wet: 0.14, thin: 0.0, fur: 0.0 }
 }
 
 fn tortoise_scale(at: &At) -> (f32, f32) {
