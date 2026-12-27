@@ -45,6 +45,8 @@ pub struct Dressed {
     pub cloth: Cloth,
     pub worn: Vec<Worn>,
     body: Body,
+    /// Skin that gives way where arm and flank or both thighs press on each other: all but head and hands.
+    soft: Vec<bool>,
     measures: Measures,
     /// How much of a shoe is round each point of the skin, metres.
     shoes: Vec<f32>,
@@ -59,6 +61,9 @@ const WAISTBAND: f32 = 0.573;
 fn points(skin: &[[f32; 3]]) -> Vec<Vec3> {
     skin.iter().map(|p| Vec3::from(*p)).collect()
 }
+
+/// So much room two sleeves or a sleeve and a shirt have between arm and flank, metres.
+const ROOM: f32 = 0.008;
 
 /// How far the arms hang down while one is dressed, degrees; the slope of a sleeve.
 const ARMS: f32 = 32.0;
@@ -93,12 +98,17 @@ impl Dressed {
     pub fn new(person: &Person) -> Result<Self, PersonError> {
         let skin = points(&person.pose(&dressing())?);
         let tall = skin.iter().map(|p| p.y).fold(0.0, f32::max);
+        let measures = measure(person)?;
+        let [shoulder, elbow, ..] = measures.joints;
+        let down = elbow - shoulder;
+        let soft = skin.iter().map(|p| p.y < shoulder.y + 0.05 && (p.abs().with_y(p.y).with_z(p.z) - elbow).dot(down) < 0.75 * down.length_squared()).collect();
         Ok(Self {
+            soft,
             highest: (person.recipe.sex > 0.5).then_some(tall * WAISTBAND),
             cloth: Cloth::new(),
             worn: Vec::new(),
             body: Body { from: skin.clone(), to: skin, tris: person.triangles().to_vec() },
-            measures: measure(person)?,
+            measures,
             shoes: Vec::new(),
         })
     }
@@ -154,6 +164,9 @@ impl Dressed {
     }
 
     fn with_shoes(&self, mut skin: Vec<Vec3>) -> Vec<Vec3> {
+        if self.soft.len() == skin.len() {
+            foreplay_drape::make_room(&mut skin, &self.body.tris, ROOM, &self.soft);
+        }
         if !self.shoes.is_empty() {
             let out = foreplay_drape::trim::normals(&skin, &self.body.tris);
             skin.iter_mut().zip(&out).zip(&self.shoes).for_each(|((p, n), s)| *p += *n * *s);

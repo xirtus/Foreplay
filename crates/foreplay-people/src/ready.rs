@@ -711,7 +711,7 @@ impl Ready {
             all[j] |= c.hem[i] >= 0.055 + 2.0 * (far - 0.042).max(0.0) && (far < 0.042 || c.reach[i] < 1.0);
         });
         // The same for a few centimetres above the waistband, as long as the shirt covers them well.
-        for _ in 0..5 {
+        for _ in 0..8 {
             twice.iter().for_each(|j| all[*j as usize] = true);
             twice = twice.iter().flat_map(|j| self.skin.near.of(*j)).copied().filter(|j| some[*j as usize] && !all[*j as usize]).collect();
         }
