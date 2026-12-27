@@ -27,7 +27,7 @@ pub enum Made {
 /// A surface of somebody at this moment, in the world.
 #[derive(Clone, Debug, Default)]
 pub struct Surface {
-    /// place, way out, [`Made`] and nothing, for each point
+    /// place, way out, [`Made`] and how far it gives way ([`Self::gives_way`]), for each point
     pub(crate) points: Vec<[f32; 8]>,
     /// linear
     pub(crate) colours: Vec<[f32; 3]>,
@@ -47,6 +47,22 @@ impl Surface {
             p[..6].copy_from_slice(&[q.x, q.y, q.z, n.x, n.y, n.z]);
         }
         self
+    }
+    /// Where this says how many metres, whatever else is there so close behind it is seen instead: a
+    /// fold of the trousers never looks through the jacket over it.
+    pub fn gives_way(&mut self, by: impl Fn(Vec3) -> f32) {
+        for p in &mut self.points {
+            p[7] = by(Vec3::new(p[0], p[1], p[2]));
+        }
+    }
+    /// The points as somebody at `eye` sees them: what gives way goes straight back from there, so it
+    /// stays where it is in the picture.
+    pub(crate) fn seen_from(&self, eye: Vec3) -> Vec<[f32; 8]> {
+        self.points.iter().map(|p| {
+            let at = Vec3::new(p[0], p[1], p[2]);
+            let q = at + (at - eye).normalize_or_zero() * p[7];
+            [q.x, q.y, q.z, p[3], p[4], p[5], p[6], 0.0]
+        }).collect()
     }
     pub fn point(&mut self, at: Vec3, out: Vec3, colour: Vec3, made: Made) {
         self.points.push([at.x, at.y, at.z, out.x, out.y, out.z, f32::from(made as u8), 0.0]);
