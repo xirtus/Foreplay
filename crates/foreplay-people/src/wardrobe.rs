@@ -467,6 +467,39 @@ mod tests {
     use super::*;
     use crate::{Motion, PersonRecipe};
 
+    /// All the way down onto the heels and there for a moment: the knee does not come through. In
+    /// cloth as coarse as this a kneecap still looks out between its threads.
+    #[test]
+    fn a_leg_stays_in_its_trousers_in_a_full_squat() {
+        let p = Person::new(&PersonRecipe::man(1, 1.79, 77.0)).unwrap();
+        let mut d = Dressed::new(&p).unwrap();
+        d.put_on(Cut::Trousers, &Style { ease: 0.16, length: 1.0, sleeve: 0.0, flare: 0.04, edge: 0.03 }, &Fabric::TWILL);
+        let knee = d.measures.joints[3].y;
+        let leg: Vec<usize> = p.rest_skin().iter().enumerate().filter(|(_, q)| (knee - 0.25..knee + 0.25).contains(&q[1]) && q[0].abs() < 0.30).map(|(i, _)| i).collect();
+        let bare = |d: &Dressed| {
+            let out = foreplay_drape::trim::normals(&d.body.to, &d.body.tris);
+            let cloth = &d.cloth.at;
+            let n = leg.iter().filter(|i| {
+                let q = d.body.to[**i];
+                let near = cloth.iter().min_by(|a, b| a.distance_squared(q).total_cmp(&b.distance_squared(q))).unwrap();
+                (*near - q).dot(out[**i]) < -0.006
+            }).count();
+            n as f32 / leg.len() as f32
+        };
+        let before = bare(&d);
+        for k in 0..80 {
+            let k = (k as f32 / 60.0).min(1.0);
+            let k = k * k * (3.0 - 2.0 * k);
+            let mut pose = dressing();
+            pose.rotate_sym("femur", [1.0, 0.0, 0.0], -115.0 * k);
+            pose.rotate_sym("tibia", [1.0, 0.0, 0.0], 152.0 * k);
+            d.step(&p.pose(&pose).unwrap(), 1.0 / 60.0);
+        }
+        let after = bare(&d);
+        println!("bare: {before:.4} standing, {after:.4} squatting, stretch {:?}, {} crossings", d.cloth.stretch(), d.cloth.crossings());
+        assert!(before < 0.005 && after < 0.10, "{after} of the leg is out of the trousers");
+    }
+
     #[test]
     fn clothes_follow_the_arms_down_without_a_crossing() {
         let p = Person::new(&PersonRecipe::man(1, 1.79, 77.0)).unwrap();
