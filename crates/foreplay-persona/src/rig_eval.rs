@@ -5,7 +5,7 @@
 
 use crate::anatomy_phenotype::StarSparsePoseCorrective;
 use crate::dna_codec::{DnaBehaviorData, DnaDefinitionData};
-use bevy_math::{EulerRot, Quat, Vec3};
+use bevy_math::{EulerRot, Mat3, Quat, Vec3};
 use foreplay_core::metahuman_contextual::{
     BlendshapeDriveEntry, FACS_CHANNEL_COUNT, FacsControl, JointDriveEntry, PsdCorrectiveRule,
     RigControlSource, RigLogicDnaBuilder, RigLogicDnaRig,
@@ -238,32 +238,52 @@ impl PersonaRigSolver {
         output: &mut PersonaRigOutput,
     ) {
         if output.psd_values.len() != TOTAL_PSD_CHANNELS {
+            output.psd_values.clear();
             output.psd_values.resize(TOTAL_PSD_CHANNELS, 0.0);
         } else {
             output.psd_values.fill(0.0);
         }
 
-        // First pass: mark active PSD rows as 1.0 multiplicative identity, then multiply.
+        // Single pass: track touched PSD rows on the stack so each active row is
+        // initialized once (preserving 1.0 for out-of-range raw_col entries)
+        // and multiplied immediately without scanning `psd_entries` twice.
+        let mut touched = [0u64; TOTAL_PSD_CHANNELS.div_ceil(64)];
         for entry in &self.psd_entries {
             let row = entry.psd_row as usize;
-            if row < TOTAL_PSD_CHANNELS {
-                output.psd_values[row] = 1.0;
+            if row >= TOTAL_PSD_CHANNELS {
+                continue;
             }
-        }
-        for entry in &self.psd_entries {
-            let row = entry.psd_row as usize;
+            let word = row >> 6;
+            let bit = 1u64 << (row & 63);
+            let is_first = (touched[word] & bit) == 0;
             let col = entry.raw_col as usize;
-            if row < TOTAL_PSD_CHANNELS && col < RAW_EXPRESSION_COUNT {
-                let raw_val = raw_expressions[col].clamp(0.0, 1.0);
-                output.psd_values[row] *= raw_val * entry.weight;
+            if is_first {
+                touched[word] |= bit;
+                output.psd_values[row] = if col < RAW_EXPRESSION_COUNT {
+                    raw_expressions[col].clamp(0.0, 1.0) * entry.weight
+                } else {
+                    1.0
+                };
+            } else if col < RAW_EXPRESSION_COUNT {
+                output.psd_values[row] *= raw_expressions[col].clamp(0.0, 1.0) * entry.weight;
             }
         }
-        for v in &mut output.psd_values {
-            *v = v.clamp(0.0, 1.0);
+        for (word_idx, &bits) in touched.iter().enumerate() {
+            let mut remaining = bits;
+            let base = word_idx << 6;
+            while remaining != 0 {
+                let tz = remaining.trailing_zeros() as usize;
+                let row = base + tz;
+                if row < TOTAL_PSD_CHANNELS {
+                    output.psd_values[row] = output.psd_values[row].clamp(0.0, 1.0);
+                }
+                remaining &= remaining - 1;
+            }
         }
 
         let joint_count = self.joint_count();
         if output.joint_deltas.len() != joint_count {
+            output.joint_deltas.clear();
             output
                 .joint_deltas
                 .resize(joint_count, PersonaJointDelta9::default());
@@ -285,6 +305,7 @@ impl PersonaRigSolver {
         }
 
         if output.blendshape_weights.len() != self.blendshape_count {
+            output.blendshape_weights.clear();
             output.blendshape_weights.resize(self.blendshape_count, 0.0);
         } else {
             output.blendshape_weights.fill(0.0);
@@ -376,58 +397,40 @@ impl PersonaRigSolver {
             return;
         }
 
-        for i in 0..count {
-            let rest_p = if rest_positions[i].is_finite() {
-                rest_positions[i]
-            } else {
-                Vec3::ZERO
-            };
-
-            let (Some(&joints), Some(&weights)) = (skinning_joints.get(i), skinning_weights.get(i))
-            else {
-                out_positions[i] = rest_p;
-                continue;
-            };
-
-            let mut w_sum = 0.0_f32;
-            for &w in &weights {
-                if w.is_finite() && w > 0.0 {
-                    w_sum += w;
-                }
-            }
-            if w_sum <= 1e-7 {
-                out_positions[i] = rest_p;
-                continue;
-            }
-
-            let inv_scale = if w_sum > 1.0 { 1.0 / w_sum } else { 1.0 };
-            let mut accum = Vec3::ZERO;
-            let mut used_w = 0.0_f32;
-
-            for k in 0..4 {
-                let w_raw = weights[k];
-                if !w_raw.is_finite() || w_raw <= 0.0 {
-                    continue;
-                }
-                let j_idx = joints[k] as usize;
-                let Some(&delta) = output.joint_deltas.get(j_idx) else {
-                    continue;
-                };
-                let pivot = self
-                    .rest_positions_m
-                    .get(j_idx)
-                    .copied()
-                    .filter(|p| p.is_finite())
-                    .unwrap_or(Vec3::ZERO);
-                let posed = apply_joint_delta_to_point(rest_p, pivot, delta);
-                let w = w_raw * inv_scale;
-                accum += posed * w;
-                used_w += w;
-            }
-
-            let remainder = (1.0 - used_w).max(0.0);
-            let result = accum + rest_p * remainder;
-            out_positions[i] = if result.is_finite() { result } else { rest_p };
+        // Hoist per-joint Euler->Quat->Mat3*scale and pivot sanitization out of
+        // the per-vertex loop. Rigs up to STACK_JOINT_CACHE_LEN use a stack
+        // buffer (zero heap allocations); larger rigs allocate once per call.
+        let joint_count = output.joint_deltas.len();
+        if joint_count <= STACK_JOINT_CACHE_LEN {
+            let mut stack_cache = [PrecomputedJointDelta::default(); STACK_JOINT_CACHE_LEN];
+            fill_precomputed_joint_deltas(
+                &self.rest_positions_m,
+                &output.joint_deltas,
+                &mut stack_cache[..joint_count],
+            );
+            apply_precomputed_facial_deltas(
+                &stack_cache[..joint_count],
+                skinning_joints,
+                skinning_weights,
+                rest_positions,
+                out_positions,
+                count,
+            );
+        } else {
+            let mut heap_cache = vec![PrecomputedJointDelta::default(); joint_count];
+            fill_precomputed_joint_deltas(
+                &self.rest_positions_m,
+                &output.joint_deltas,
+                &mut heap_cache,
+            );
+            apply_precomputed_facial_deltas(
+                &heap_cache,
+                skinning_joints,
+                skinning_weights,
+                rest_positions,
+                out_positions,
+                count,
+            );
         }
     }
 
@@ -576,6 +579,134 @@ fn joint_delta_quat(d: PersonaJointDelta9) -> Quat {
     }
 }
 
+const STACK_JOINT_CACHE_LEN: usize = 256;
+
+#[derive(Clone, Copy, Default)]
+struct PrecomputedJointDelta {
+    pivot: Vec3,
+    target: Vec3,
+    linear: Mat3,
+}
+
+impl PrecomputedJointDelta {
+    #[inline]
+    fn from_joint(pivot_raw: Vec3, d: PersonaJointDelta9) -> Self {
+        let pivot = if pivot_raw.is_finite() {
+            pivot_raw
+        } else {
+            Vec3::ZERO
+        };
+        let tx = if d.tx.is_finite() { d.tx } else { 0.0 };
+        let ty = if d.ty.is_finite() { d.ty } else { 0.0 };
+        let tz = if d.tz.is_finite() { d.tz } else { 0.0 };
+        let sx = if d.sx.is_finite() {
+            (1.0 + d.sx).clamp(0.1, 4.0)
+        } else {
+            1.0
+        };
+        let sy = if d.sy.is_finite() {
+            (1.0 + d.sy).clamp(0.1, 4.0)
+        } else {
+            1.0
+        };
+        let sz = if d.sz.is_finite() {
+            (1.0 + d.sz).clamp(0.1, 4.0)
+        } else {
+            1.0
+        };
+        let dq = if (d.rx == 0.0 || !d.rx.is_finite())
+            && (d.ry == 0.0 || !d.ry.is_finite())
+            && (d.rz == 0.0 || !d.rz.is_finite())
+        {
+            Quat::IDENTITY
+        } else {
+            joint_delta_quat(d)
+        };
+        let mut linear = Mat3::from_quat(dq);
+        linear.x_axis *= sx;
+        linear.y_axis *= sy;
+        linear.z_axis *= sz;
+        Self {
+            pivot,
+            target: pivot + Vec3::new(tx, ty, tz),
+            linear,
+        }
+    }
+
+    #[inline]
+    fn apply(self, rest_p: Vec3) -> Vec3 {
+        self.target + self.linear * (rest_p - self.pivot)
+    }
+}
+
+#[inline]
+fn fill_precomputed_joint_deltas(
+    rest_positions_m: &[Vec3],
+    joint_deltas: &[PersonaJointDelta9],
+    cache: &mut [PrecomputedJointDelta],
+) {
+    for (j_idx, (slot, &delta)) in cache.iter_mut().zip(joint_deltas.iter()).enumerate() {
+        let pivot = rest_positions_m.get(j_idx).copied().unwrap_or(Vec3::ZERO);
+        *slot = PrecomputedJointDelta::from_joint(pivot, delta);
+    }
+}
+
+fn apply_precomputed_facial_deltas(
+    cache: &[PrecomputedJointDelta],
+    skinning_joints: &[[u16; 4]],
+    skinning_weights: &[[f32; 4]],
+    rest_positions: &[Vec3],
+    out_positions: &mut [Vec3],
+    count: usize,
+) {
+    for i in 0..count {
+        let rest_p = if rest_positions[i].is_finite() {
+            rest_positions[i]
+        } else {
+            Vec3::ZERO
+        };
+
+        let (Some(&joints), Some(&weights)) = (skinning_joints.get(i), skinning_weights.get(i))
+        else {
+            out_positions[i] = rest_p;
+            continue;
+        };
+
+        let mut w_sum = 0.0_f32;
+        for &w in &weights {
+            if w.is_finite() && w > 0.0 {
+                w_sum += w;
+            }
+        }
+        if w_sum <= 1e-7 {
+            out_positions[i] = rest_p;
+            continue;
+        }
+
+        let inv_scale = if w_sum > 1.0 { 1.0 / w_sum } else { 1.0 };
+        let mut accum = Vec3::ZERO;
+        let mut used_w = 0.0_f32;
+
+        for k in 0..4 {
+            let w_raw = weights[k];
+            if !w_raw.is_finite() || w_raw <= 0.0 {
+                continue;
+            }
+            let Some(&pre) = cache.get(joints[k] as usize) else {
+                continue;
+            };
+            let w = w_raw * inv_scale;
+            accum += pre.apply(rest_p) * w;
+            used_w += w;
+        }
+
+        let remainder = (1.0 - used_w).max(0.0);
+        let result = accum + rest_p * remainder;
+        out_positions[i] = if result.is_finite() { result } else { rest_p };
+    }
+}
+
+#[cfg(test)]
 #[inline]
 fn apply_joint_delta_to_point(rest_p: Vec3, pivot: Vec3, d: PersonaJointDelta9) -> Vec3 {
     let tx = if d.tx.is_finite() { d.tx } else { 0.0 };
@@ -1391,5 +1522,287 @@ mod tests {
             "EyeBlinkLeft must drop upper lid"
         );
         assert!(out.iter().all(|v| v.is_finite()));
+    }
+
+    fn reference_evaluate_psd_dual_pass(
+        solver: &PersonaRigSolver,
+        raw_expressions: &[f32; RAW_EXPRESSION_COUNT],
+        out: &mut [f32],
+    ) {
+        out.fill(0.0);
+        for entry in &solver.psd_entries {
+            let row = entry.psd_row as usize;
+            if row < TOTAL_PSD_CHANNELS {
+                out[row] = 1.0;
+            }
+        }
+        for entry in &solver.psd_entries {
+            let row = entry.psd_row as usize;
+            let col = entry.raw_col as usize;
+            if row < TOTAL_PSD_CHANNELS && col < RAW_EXPRESSION_COUNT {
+                let raw_val = raw_expressions[col].clamp(0.0, 1.0);
+                out[row] *= raw_val * entry.weight;
+            }
+        }
+        for v in out.iter_mut() {
+            *v = v.clamp(0.0, 1.0);
+        }
+    }
+
+    fn reference_apply_facial_deltas(
+        solver: &PersonaRigSolver,
+        output: &PersonaRigOutput,
+        skinning_joints: &[[u16; 4]],
+        skinning_weights: &[[f32; 4]],
+        rest_positions: &[Vec3],
+        out_positions: &mut [Vec3],
+    ) {
+        let count = rest_positions.len().min(out_positions.len());
+        for i in 0..count {
+            let rest_p = if rest_positions[i].is_finite() {
+                rest_positions[i]
+            } else {
+                Vec3::ZERO
+            };
+            let (Some(&joints), Some(&weights)) = (skinning_joints.get(i), skinning_weights.get(i))
+            else {
+                out_positions[i] = rest_p;
+                continue;
+            };
+            let mut w_sum = 0.0_f32;
+            for &w in &weights {
+                if w.is_finite() && w > 0.0 {
+                    w_sum += w;
+                }
+            }
+            if w_sum <= 1e-7 {
+                out_positions[i] = rest_p;
+                continue;
+            }
+            let inv_scale = if w_sum > 1.0 { 1.0 / w_sum } else { 1.0 };
+            let mut accum = Vec3::ZERO;
+            let mut used_w = 0.0_f32;
+            for k in 0..4 {
+                let w_raw = weights[k];
+                if !w_raw.is_finite() || w_raw <= 0.0 {
+                    continue;
+                }
+                let j_idx = joints[k] as usize;
+                let Some(&delta) = output.joint_deltas.get(j_idx) else {
+                    continue;
+                };
+                let pivot = solver
+                    .rest_positions_m
+                    .get(j_idx)
+                    .copied()
+                    .filter(|p| p.is_finite())
+                    .unwrap_or(Vec3::ZERO);
+                let posed = apply_joint_delta_to_point(rest_p, pivot, delta);
+                let w = w_raw * inv_scale;
+                accum += posed * w;
+                used_w += w;
+            }
+            let remainder = (1.0 - used_w).max(0.0);
+            let result = accum + rest_p * remainder;
+            out_positions[i] = if result.is_finite() { result } else { rest_p };
+        }
+    }
+
+    fn build_bench_rig(joint_count: usize) -> PersonaRigSolver {
+        let mut psd_entries = Vec::with_capacity(545 * 3);
+        for row in 0..545u16 {
+            psd_entries.push(PersonaPsdEntry {
+                psd_row: row,
+                raw_col: (row as usize % RAW_EXPRESSION_COUNT) as u16,
+                weight: 0.95,
+            });
+            psd_entries.push(PersonaPsdEntry {
+                psd_row: row,
+                raw_col: ((row as usize * 7 + 13) % RAW_EXPRESSION_COUNT) as u16,
+                weight: 1.15,
+            });
+            psd_entries.push(PersonaPsdEntry {
+                psd_row: row,
+                raw_col: ((row as usize * 13 + 37) % RAW_EXPRESSION_COUNT) as u16,
+                weight: 0.85,
+            });
+        }
+        // Edge case: valid row with out-of-range raw_col must stay 1.0.
+        psd_entries.push(PersonaPsdEntry {
+            psd_row: 800,
+            raw_col: RAW_EXPRESSION_COUNT as u16 + 5,
+            weight: 0.5,
+        });
+
+        let mut joint_control_offsets = Vec::with_capacity(joint_count + 1);
+        let mut joint_channels = Vec::with_capacity(joint_count * 2);
+        let mut joint_values = Vec::with_capacity(joint_count * 2);
+        let mut rest_positions_m = Vec::with_capacity(joint_count);
+        let mut rest_rotations = Vec::with_capacity(joint_count);
+        joint_control_offsets.push(0);
+        for j in 0..joint_count {
+            joint_channels.push((j % RAW_EXPRESSION_COUNT) as u16);
+            joint_channels.push((RAW_EXPRESSION_COUNT + (j % 545)) as u16);
+            let f = (j as f32) * 0.01;
+            joint_values.push(PersonaJointDelta9 {
+                tx: 0.002 * f.sin(),
+                ty: -0.004 * f.cos(),
+                tz: 0.001 * (2.0 * f).sin(),
+                rx: 8.0 * f.sin(),
+                ry: 5.0 * f.cos(),
+                rz: 3.0 * (3.0 * f).sin(),
+                sx: 0.05 * f.sin(),
+                sy: -0.03 * f.cos(),
+                sz: 0.02 * f.sin(),
+            });
+            joint_values.push(PersonaJointDelta9 {
+                tx: 0.001,
+                ty: 0.002,
+                tz: -0.001,
+                rx: -4.0,
+                ry: 2.5,
+                rz: 1.5,
+                sx: 0.01,
+                sy: 0.01,
+                sz: -0.01,
+            });
+            joint_control_offsets.push(joint_channels.len() as u32);
+            rest_positions_m.push(Vec3::new(0.05 * f.sin(), 1.55 + 0.08 * f.cos(), 0.04));
+            rest_rotations.push(Quat::IDENTITY);
+        }
+        PersonaRigSolver {
+            psd_entries,
+            joint_control_offsets,
+            joint_channels,
+            joint_values,
+            bs_offsets: vec![0],
+            bs_channels: Vec::new(),
+            bs_weights: Vec::new(),
+            blendshape_count: 0,
+            rest_positions_m,
+            rest_rotations,
+        }
+    }
+
+    fn percentiles_us(samples: &mut [f64]) -> (f64, f64, f64) {
+        samples.sort_by(f64::total_cmp);
+        let n = samples.len();
+        (samples[0], samples[n / 2], samples[(n * 99) / 100])
+    }
+
+    #[test]
+    fn optimized_rig_eval_matches_reference_and_reports_perf() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let mut raw = [0.0_f32; RAW_EXPRESSION_COUNT];
+        for (i, slot) in raw.iter_mut().enumerate() {
+            *slot = ((i * 37 + 11) % 100) as f32 / 100.0;
+        }
+        // Exercise stack path (<=256 joints) and heap path (>256 joints).
+        for joint_count in [120_usize, 320_usize] {
+            let solver = build_bench_rig(joint_count);
+            let mut output = PersonaRigOutput::preallocated_for(&solver);
+            solver.evaluate_into(&raw, &mut output);
+
+            let mut ref_psd = vec![0.0_f32; TOTAL_PSD_CHANNELS];
+            reference_evaluate_psd_dual_pass(&solver, &raw, &mut ref_psd);
+            let mut max_psd_diff = 0.0_f32;
+            for (a, b) in output.psd_values.iter().zip(ref_psd.iter()) {
+                max_psd_diff = max_psd_diff.max((a - b).abs());
+            }
+            assert!(
+                max_psd_diff <= 1e-6,
+                "PSD max diff exceeded 1e-6: {max_psd_diff}"
+            );
+            assert_eq!(output.psd_values[800], 1.0, "out-of-range raw_col row must stay 1.0");
+
+            let vert_count = 2048_usize;
+            let rest: Vec<Vec3> = (0..vert_count)
+                .map(|i| {
+                    let t = i as f32 * 0.013;
+                    Vec3::new(0.08 * t.sin(), 1.50 + 0.22 * (i as f32 / vert_count as f32), 0.08 * t.cos())
+                })
+                .collect();
+            let joints: Vec<[u16; 4]> = (0..vert_count)
+                .map(|i| [
+                    (i % joint_count) as u16,
+                    ((i + 1) % joint_count) as u16,
+                    ((i + 2) % joint_count) as u16,
+                    ((i + 3) % joint_count) as u16,
+                ])
+                .collect();
+            let weights: Vec<[f32; 4]> = vec![[0.4, 0.3, 0.2, 0.1]; vert_count];
+            let mut out_ref = vec![Vec3::ZERO; vert_count];
+            let mut out_opt = vec![Vec3::ZERO; vert_count];
+            reference_apply_facial_deltas(&solver, &output, &joints, &weights, &rest, &mut out_ref);
+            solver.apply_facial_deltas_to_mesh(&output, &joints, &weights, &rest, &mut out_opt);
+
+            let mut max_mesh_diff = 0.0_f32;
+            for (a, b) in out_ref.iter().zip(out_opt.iter()) {
+                max_mesh_diff = max_mesh_diff.max((a.x - b.x).abs());
+                max_mesh_diff = max_mesh_diff.max((a.y - b.y).abs());
+                max_mesh_diff = max_mesh_diff.max((a.z - b.z).abs());
+            }
+            assert!(
+                max_mesh_diff <= 1e-6,
+                "joint_count={joint_count} mesh max diff exceeded 1e-6: {max_mesh_diff}"
+            );
+
+            if joint_count == 120 {
+                let iters = 1000_usize;
+                let mut t_ref_mesh = Vec::with_capacity(iters);
+                let mut t_opt_mesh = Vec::with_capacity(iters);
+                let mut t_ref_psd = Vec::with_capacity(iters);
+                let mut t_opt_psd = Vec::with_capacity(iters);
+
+                for _ in 0..iters {
+                    let t0 = Instant::now();
+                    reference_apply_facial_deltas(
+                        black_box(&solver),
+                        black_box(&output),
+                        black_box(&joints),
+                        black_box(&weights),
+                        black_box(&rest),
+                        black_box(&mut out_ref),
+                    );
+                    t_ref_mesh.push(t0.elapsed().as_secs_f64() * 1e6);
+
+                    let t1 = Instant::now();
+                    solver.apply_facial_deltas_to_mesh(
+                        black_box(&output),
+                        black_box(&joints),
+                        black_box(&weights),
+                        black_box(&rest),
+                        black_box(&mut out_opt),
+                    );
+                    t_opt_mesh.push(t1.elapsed().as_secs_f64() * 1e6);
+
+                    let t2 = Instant::now();
+                    reference_evaluate_psd_dual_pass(
+                        black_box(&solver),
+                        black_box(&raw),
+                        black_box(&mut ref_psd),
+                    );
+                    t_ref_psd.push(t2.elapsed().as_secs_f64() * 1e6);
+
+                    let t3 = Instant::now();
+                    solver.evaluate_into(black_box(&raw), black_box(&mut output));
+                    t_opt_psd.push(t3.elapsed().as_secs_f64() * 1e6);
+                }
+
+                let (mr_min, mr_p50, mr_p99) = percentiles_us(&mut t_ref_mesh);
+                let (mo_min, mo_p50, mo_p99) = percentiles_us(&mut t_opt_mesh);
+                let (pr_min, pr_p50, pr_p99) = percentiles_us(&mut t_ref_psd);
+                let (po_min, po_p50, po_p99) = percentiles_us(&mut t_opt_psd);
+                eprintln!(
+                    "RIG_BENCH mesh(120j,2048v): ref min/p50/p99={mr_min:.2}/{mr_p50:.2}/{mr_p99:.2}us -> opt={mo_min:.2}/{mo_p50:.2}/{mo_p99:.2}us ({:.2}x) max_diff={max_mesh_diff:.3e}",
+                    mr_p50 / mo_p50.max(1e-9)
+                );
+                eprintln!(
+                    "RIG_BENCH psd(1636 entries): ref_psd_only={pr_min:.2}/{pr_p50:.2}/{pr_p99:.2}us opt_full_eval={po_min:.2}/{po_p50:.2}/{po_p99:.2}us max_psd_diff={max_psd_diff:.3e}"
+                );
+            }
+        }
     }
 }

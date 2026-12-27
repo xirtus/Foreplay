@@ -1079,6 +1079,8 @@ impl IslandGame {
                 self.at_thing = Some(AtThing { spot, since: 0.0, at_it: None, going: false });
             } else if key && hint.is_some() {
                 say = Some("Somebody is there, wait a moment");
+            } else if key && let Some(i) = crowd.talker(feet) {
+                crowd.greets(i);
             } else if hint != self.hinted && let Some(i) = hint {
                 say = Some(match crowd.stands.stands[i].knack.id.as_str() {
                     "bar" => "E: sit at the bar",
@@ -2267,6 +2269,21 @@ impl Game for IslandGame {
             Some((at, Vec3::new(*n.get(1)?, *n.get(2)?, *n.get(3)?)))
         });
         let (eye, target) = watch.map_or((eye, target), |(at, off)| ((at + off).with_y((at.y + off.y).max(world.height(at.x + off.x, at.z + off.z) + 0.4)), at));
+        // FP_WATCH_LIFE=who,metres,degrees[;…]: the same for passers-by; who is a number, or what
+        // somebody uses, as "cafe table", "bench" or "chat". 0 degrees is from their front. A fourth
+        // number is how high to look, level: 1.55 for a face.
+        static LIFE: std::sync::LazyLock<Vec<(String, f32, f32, Option<f32>)>> = std::sync::LazyLock::new(|| {
+            let v = std::env::var("FP_WATCH_LIFE").unwrap_or_default();
+            v.split(';').filter_map(|b| {
+                let [w, far, a, high @ ..] = &b.split(',').collect::<Vec<_>>()[..] else { return None };
+                Some((w.to_string(), far.parse().ok()?, a.parse().ok()?, high.first().and_then(|h| h.parse().ok())))
+            }).collect()
+        });
+        let watched = LIFE.get((t * 2.0) as usize % LIFE.len().max(1));
+        let (eye, target) = match watched.and_then(|(who, far, a, high)| Some((self.alive.crowd.as_ref()?.whereabouts(who)?, *far, a.to_radians(), high))) {
+            Some(((at, yaw), far, a, high)) => (at + Vec3::new((yaw + a).sin() * far, high.unwrap_or(1.25 + 0.12 * far), (yaw + a).cos() * far), at + Vec3::Y * high.unwrap_or(0.95)),
+            None => (eye, target),
+        };
         // the camera was somewhere else (at the start, or after a jump across the island)
         if eye.distance(from) > 8.0 {
             raiders = self.combat.draw_people(eye, &world, t);
@@ -2286,17 +2303,6 @@ impl Game for IslandGame {
         });
         let (eye, target) = match BIRD.get((t * 2.0) as usize % BIRD.len().max(1)).and_then(|(n, far)| Some((self.alive.birds.whereabouts(*n)?, *far))) {
             Some(((at, ahead), far)) => (at + (ahead * 0.6 + Vec3::new(ahead.z, 0.25, -ahead.x)).normalize() * far, at),
-            None => (eye, target),
-        };
-        // FP_WATCH_LIFE=who,metres,degrees[;…]: the same for passers-by; who is a number, or what
-        // somebody uses, as "cafe table", "bench" or "chat". 0 degrees is from their front.
-        static LIFE: std::sync::LazyLock<Vec<(String, f32, f32)>> = std::sync::LazyLock::new(|| {
-            let v = std::env::var("FP_WATCH_LIFE").unwrap_or_default();
-            v.split(';').filter_map(|b| b.split(',').collect::<Vec<_>>().try_into().ok()).filter_map(|[w, far, a]: [&str; 3]| Some((w.into(), far.parse().ok()?, a.parse().ok()?))).collect()
-        });
-        let watched = LIFE.get((t * 2.0) as usize % LIFE.len().max(1));
-        let (eye, target) = match watched.and_then(|(who, far, a)| Some((self.alive.crowd.as_ref()?.whereabouts(who)?, *far, a.to_radians()))) {
-            Some(((at, yaw), far, a)) => (at + Vec3::new((yaw + a).sin() * far, 1.25 + 0.12 * far, (yaw + a).cos() * far), at + Vec3::Y * 0.95),
             None => (eye, target),
         };
         let finds = &crate::play::rpg::pickups::WATCHED;

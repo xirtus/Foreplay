@@ -1,6 +1,6 @@
 //! Slot- and weight-bounded ECS inventory with O(1) interned item lookups and `foreplay_rpg::Inventory` bridge.
 
-use bevy_ecs::prelude::{Commands, Component, Entity, Query, Res, ResMut, Resource};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource};
 use foreplay_rpg::inventory::{EquipSlot, Inventory as RpgInventory, ItemStack as RpgItemStack};
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +54,10 @@ pub struct SimItemStack {
 }
 
 /// Marker component inserted whenever an entity's [`SimInventory`] mutates.
+///
+/// Re-insertion is skipped when the marker is already present to avoid steady-state command and
+/// archetype churn. Consumers must `remove::<DirtyInventory>()` on flush rather than relying on
+/// `Changed<DirtyInventory>` or `Added<DirtyInventory>` refreshes.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DirtyInventory;
 
@@ -362,7 +366,7 @@ impl SimInventory {
 fn resolve_entity(
     stable: StableSimId,
     index: &StableEntityIndex,
-    inventories: &Query<(Entity, &StableSimId, &mut SimInventory)>,
+    inventories: &Query<(Entity, &StableSimId, &mut SimInventory, Has<DirtyInventory>)>,
 ) -> Option<Entity> {
     if let Some(entity) = index.get(stable)
         && inventories.contains(entity)
@@ -371,8 +375,8 @@ fn resolve_entity(
     }
     inventories
         .iter()
-        .find(|(_, id, _)| **id == stable)
-        .map(|(e, _, _)| e)
+        .find(|(_, id, _, _)| **id == stable)
+        .map(|(e, _, _, _)| e)
 }
 
 /// `SimPhase::Inventory` system draining [`SimEventQueue<InventoryCmd>`].
@@ -382,7 +386,7 @@ pub fn process_inventory_commands(
     mut outcomes: ResMut<SimEventQueue<SimOutcome>>,
     catalog: Res<SimItemCatalog>,
     index: Res<StableEntityIndex>,
-    mut inventories: Query<(Entity, &StableSimId, &mut SimInventory)>,
+    mut inventories: Query<(Entity, &StableSimId, &mut SimInventory, Has<DirtyInventory>)>,
 ) {
     if queue.is_empty() {
         return;
@@ -400,10 +404,12 @@ pub fn process_inventory_commands(
                     });
                     continue;
                 };
-                if let Ok((_, _, mut inv)) = inventories.get_mut(e) {
+                if let Ok((_, _, mut inv, is_dirty)) = inventories.get_mut(e) {
                     match inv.add(item, quantity, &catalog) {
                         Ok(()) => {
-                            commands.entity(e).insert(DirtyInventory);
+                            if !is_dirty {
+                                commands.entity(e).insert(DirtyInventory);
+                            }
                             outcomes.push(SimOutcome::InventoryApplied { entity });
                         }
                         Err(error) => outcomes.push(SimOutcome::CommandRejected { error }),
@@ -421,10 +427,12 @@ pub fn process_inventory_commands(
                     });
                     continue;
                 };
-                if let Ok((_, _, mut inv)) = inventories.get_mut(e) {
+                if let Ok((_, _, mut inv, is_dirty)) = inventories.get_mut(e) {
                     match inv.remove(item, quantity) {
                         Ok(()) => {
-                            commands.entity(e).insert(DirtyInventory);
+                            if !is_dirty {
+                                commands.entity(e).insert(DirtyInventory);
+                            }
                             outcomes.push(SimOutcome::InventoryApplied { entity });
                         }
                         Err(error) => outcomes.push(SimOutcome::CommandRejected { error }),
@@ -442,10 +450,12 @@ pub fn process_inventory_commands(
                     });
                     continue;
                 };
-                if let Ok((_, _, mut inv)) = inventories.get_mut(e) {
+                if let Ok((_, _, mut inv, is_dirty)) = inventories.get_mut(e) {
                     match inv.split_stack(slot_index, split_qty) {
                         Ok(()) => {
-                            commands.entity(e).insert(DirtyInventory);
+                            if !is_dirty {
+                                commands.entity(e).insert(DirtyInventory);
+                            }
                             outcomes.push(SimOutcome::InventoryApplied { entity });
                         }
                         Err(error) => outcomes.push(SimOutcome::CommandRejected { error }),
@@ -475,16 +485,21 @@ pub fn process_inventory_commands(
                     continue;
                 };
                 match inventories.get_many_mut([e_from, e_to]) {
-                    Ok([(_, _, mut inv_from), (_, _, mut inv_to)]) => {
-                        match inv_from.transfer(&mut inv_to, item, quantity, &catalog) {
-                            Ok(()) => {
+                    Ok([
+                        (_, _, mut inv_from, is_dirty_from),
+                        (_, _, mut inv_to, is_dirty_to),
+                    ]) => match inv_from.transfer(&mut inv_to, item, quantity, &catalog) {
+                        Ok(()) => {
+                            if !is_dirty_from {
                                 commands.entity(e_from).insert(DirtyInventory);
-                                commands.entity(e_to).insert(DirtyInventory);
-                                outcomes.push(SimOutcome::InventoryApplied { entity: to });
                             }
-                            Err(error) => outcomes.push(SimOutcome::CommandRejected { error }),
+                            if !is_dirty_to {
+                                commands.entity(e_to).insert(DirtyInventory);
+                            }
+                            outcomes.push(SimOutcome::InventoryApplied { entity: to });
                         }
-                    }
+                        Err(error) => outcomes.push(SimOutcome::CommandRejected { error }),
+                    },
                     Err(_) => {
                         outcomes.push(SimOutcome::CommandRejected {
                             error: SimError::UnknownEntity(from),
@@ -499,10 +514,12 @@ pub fn process_inventory_commands(
                     });
                     continue;
                 };
-                if let Ok((_, _, mut inv)) = inventories.get_mut(e) {
+                if let Ok((_, _, mut inv, is_dirty)) = inventories.get_mut(e) {
                     match inv.equip(slot, item, &catalog) {
                         Ok(()) => {
-                            commands.entity(e).insert(DirtyInventory);
+                            if !is_dirty {
+                                commands.entity(e).insert(DirtyInventory);
+                            }
                             outcomes.push(SimOutcome::InventoryApplied { entity });
                         }
                         Err(error) => outcomes.push(SimOutcome::CommandRejected { error }),
@@ -516,10 +533,12 @@ pub fn process_inventory_commands(
                     });
                     continue;
                 };
-                if let Ok((_, _, mut inv)) = inventories.get_mut(e) {
+                if let Ok((_, _, mut inv, is_dirty)) = inventories.get_mut(e) {
                     match inv.unequip(slot, &catalog) {
                         Ok(_) => {
-                            commands.entity(e).insert(DirtyInventory);
+                            if !is_dirty {
+                                commands.entity(e).insert(DirtyInventory);
+                            }
                             outcomes.push(SimOutcome::InventoryApplied { entity });
                         }
                         Err(error) => outcomes.push(SimOutcome::CommandRejected { error }),

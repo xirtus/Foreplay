@@ -96,7 +96,7 @@ impl Skin {
         let mut c = orange * (1.0 + 0.4 * p.mottle + 0.12 * fine + 0.30 * self.tufts(m, 3.2, 12.0, 21));
         let edge = m.x / 110.0 + 0.10 * smooth(-150.0, -230.0, m.y);
         let ruff = smooth(0.86, 1.10, edge + 0.04 * some) * smooth(190.0, 130.0, m.z) * smooth(-120.0, -170.0, m.y);
-        let mut hair = 3.4 + 7.0 * smooth(-90.0, -210.0, m.y) + 24.0 * ruff;
+        let mut hair = 3.4 + 7.0 * smooth(-90.0, -210.0, m.y) + (24.0 + 34.0 * smooth(110.0, 40.0, m.z)) * ruff;
 
         // Rust brown down the bridge, greyer over the nose.
         let bridge = smooth(48.0, 34.0, m.x + ragged) * smooth(-150.0, -120.0, m.y) * smooth(50.0, 64.0, m.z);

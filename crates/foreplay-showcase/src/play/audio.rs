@@ -62,6 +62,11 @@ impl GameAudio {
         self.driver = Some(CpalAudioDriver::new_virtual(self.mix.sample_rate() as u32));
     }
 
+    /// How long after the game makes a sound it reaches the device (s).
+    pub fn lag(&self) -> f32 {
+        if self.driver.is_some() { LIVE_LEAD_S } else { 0.0 }
+    }
+
     pub fn is_live(&self) -> bool {
         self.driver.as_ref().is_some_and(CpalAudioDriver::is_hardware)
     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! People who play together somewhere in the world: one recording for each,
-//! all on the same clock, each heard from where its player sits.
+//! all on the same clock, each heard from where its player sits. Someone who
+//! talks or sings alone is the same thing with one recording.
 
 use crate::codecs::{decode_audio_bytes, AudioCodecError};
 use crate::island_soundscape::{place, Svf};
@@ -12,6 +13,10 @@ use std::sync::Arc;
 const REACH: f32 = 120.0;
 /// As loud as recorded up to this far (m).
 const CLOSE: f32 = 5.0;
+/// The same for one voice.
+pub(crate) const VOICE: [f32; 2] = [1.5, 45.0];
+/// Not told for this many blocks, it falls silent.
+const LATE: u32 = 8;
 /// How far sound and game may be apart before the sound jumps (s).
 const APART: f64 = 0.15;
 
@@ -50,6 +55,8 @@ impl BandStem {
 pub(crate) struct BandVoice {
     stems: Arc<[BandStem]>,
     places: Vec<Vec3>,
+    /// As loud as recorded up to here, and not heard from there on (m).
+    range: [f32; 2],
     /// Where the game says they are in the piece, and where the sound is (s).
     told: f64,
     played: f64,
@@ -64,7 +71,25 @@ pub(crate) struct BandVoice {
 impl BandVoice {
     pub(crate) fn new(stems: &Arc<[BandStem]>, t: f32) -> Self {
         let n = stems.len();
-        Self { stems: stems.clone(), places: vec![Vec3::ZERO; n], told: t.into(), played: t.into(), gains: vec![[0.0; 2]; n], air: vec![Svf::default(); n], level: 0.0, stale: 0 }
+        Self { stems: stems.clone(), places: vec![Vec3::ZERO; n], range: [CLOSE, REACH], told: t.into(), played: t.into(), gains: vec![[0.0; 2]; n], air: vec![Svf::default(); n], level: 0.0, stale: 0 }
+    }
+
+    /// One person who talks or sings.
+    pub(crate) fn alone(stem: &Arc<[BandStem]>, t: f32) -> Self {
+        Self { range: VOICE, ..Self::new(stem, t) }
+    }
+
+    pub(crate) fn plays(&self, stems: &Arc<[BandStem]>) -> bool {
+        Arc::ptr_eq(stems, &self.stems)
+    }
+
+    /// Nobody will tell it anything any more: fade now.
+    pub(crate) fn leave(&mut self) {
+        self.stale = self.stale.max(LATE + 1);
+    }
+
+    pub(crate) fn gone(&self) -> bool {
+        self.stale > LATE && self.silent()
     }
 
     pub(crate) fn tell(&mut self, stems: &Arc<[BandStem]>, places: &[Vec3], t: f32) {
@@ -87,13 +112,13 @@ impl BandVoice {
         if apart && self.silent() {
             self.played = self.told;
         }
-        let on = if apart && !self.silent() || self.stale > 8 { 0.0 } else { 1.0 };
+        let on = if apart && !self.silent() || self.stale > LATE { 0.0 } else { 1.0 };
         // Small differences are made up for without anybody hearing it.
         let pace = if apart { 1.0 } else { 1.0 + (self.told - self.played).clamp(-0.02, 0.02) * 0.05 };
         let n = out.len().max(1) as f32;
         let (from, level) = (self.played, self.level);
         for (k, stem) in self.stems.iter().enumerate() {
-            let p = place(listener, self.places[k], CLOSE, REACH);
+            let p = place(listener, self.places[k], self.range[0], self.range[1]);
             let (was, now) = (self.gains[k], [p.l, p.r]);
             (self.played, self.level) = (from, level);
             for (i, o) in out.iter_mut().enumerate() {
@@ -177,5 +202,45 @@ mod tests {
         }
         assert!((v.played - v.told).abs() < 0.01, "{} {}", v.played, v.told);
         assert!(most < 0.04, "a step of {most}");
+    }
+
+    /// Two people talk at once; one is cut short by a new line of their own.
+    #[test]
+    fn everybody_has_a_voice_of_their_own() {
+        let tone = |step: f32| -> Arc<[BandStem]> {
+            vec![BandStem { rate: 48_000.0, samples: (0..96_000).map(|i| 0.3 * (i as f32 * step).sin()).collect() }].into()
+        };
+        let (one, other, next) = (tone(0.05), tone(0.05), tone(0.05));
+        let mut mix = IslandSoundscape::new(48_000.0);
+        mix.set_listener(Vec3::ZERO, Vec3::NEG_Z, Vec3::ZERO);
+        let mut block = [[0.0; 2]; 400];
+        let mut last = 0.0f32;
+        for i in 0..120 {
+            let t = i as f32 / 120.0;
+            // Somebody too far off costs nothing.
+            mix.set_voice(9, &other, Vec3::X * 90.0, t);
+            if i < 40 {
+                mix.set_voice(1, &one, Vec3::X, t);
+            } else {
+                mix.set_voice(1, &next, Vec3::X, t - 40.0 / 120.0);
+            }
+            if i < 80 {
+                mix.set_voice(2, &other, Vec3::NEG_X, t);
+            }
+            mix.render(&mut block);
+            if i == 30 {
+                assert!(loud(&block, 0) > 0.1 && loud(&block, 1) > 0.1, "both are heard");
+                assert_eq!(mix.voices(), 2);
+            }
+            if i > 5 {
+                for o in &block {
+                    assert!((o[1] - last).abs() < 0.05, "a crack of {} in block {i}", o[1] - last);
+                    last = o[1];
+                }
+            }
+            last = block[399][1];
+        }
+        assert!(loud(&block, 1) > 4.0 * loud(&block, 0), "only the one on the right still talks");
+        assert_eq!(mix.voices(), 1, "who has nothing more to say is gone");
     }
 }

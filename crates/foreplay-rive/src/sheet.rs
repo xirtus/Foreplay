@@ -78,6 +78,8 @@ pub struct Sheet {
     /// How many times heavier it is to push than to carry. Small stiff parts would
     /// swing faster than a step can follow; what is hauled slowly does not show it.
     heft: f32,
+    /// The least that would do for the usual step.
+    least: f32,
     /// How strong it is here, about 1: nothing alive is even.
     pub even: Vec<f32>,
     /// Whether the web still holds it to what is below.
@@ -244,11 +246,13 @@ impl Sheet {
             t.iter().for_each(|&i| weigh[i as usize] += third);
         }
         let mean = weigh.iter().sum::<f32>() / n.max(1) as f32;
-        let heft = (0.5 * 0.577 * stuff.thick * stuff.stiff * STEP * STEP / mean).max(1.0);
+        let least = 0.5 * 0.577 * stuff.thick * stuff.stiff * STEP * STEP / mean;
+        let heft = least.max(1.0);
         weigh.iter_mut().for_each(|w| *w *= heft);
         let mut new = Self {
             stuff,
             heft,
+            least,
             speed: vec![Vec3::ZERO; n],
             root: (0..n as u32).collect(),
             even: (0..n as u32).map(|i| 0.82 + 0.36 * split_hash(i)).collect(),
@@ -436,9 +440,8 @@ impl Sheet {
     }
 
     /// Every side pulls once.
-    fn pulls(&mut self, live: &Live, held: &[bool]) {
+    fn pulls(&mut self, live: &Live, held: &[bool], dt: f32) {
         let s = self;
-        let dt = STEP;
         let Stuff {
             thick,
             soft,
@@ -607,12 +610,15 @@ pub struct Rive {
     gap: Vec<Vec<f32>>,
     /// How deep the lowest gives way before what is under it holds it.
     pub yields: f32,
+    /// Whether a web holds the lowest layer to flesh that stays where it is, until it is peeled off.
+    pub rooted: bool,
     /// The points and faces of each layer that can move.
     live: Vec<Live>,
     /// What broke since the last [`Rive::broke`].
     news: Vec<Break>,
     left: f32,
     ticks: u32,
+    tick: f32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -671,10 +677,24 @@ impl Rive {
             gap,
             live,
             yields: 0.03,
+            rooted: false,
             news: Vec::new(),
             left: 0.0,
             ticks: 0,
+            tick: STEP,
         }
+    }
+
+    /// Fewer steps in a second than the usual 8000, for a coarse net in a game: 2000 are enough for one
+    /// of a centimetre. Stiff skin gets heavier to push then.
+    pub fn at_steps(mut self, steps: f32) -> Self {
+        self.tick = 1.0 / steps;
+        for s in &mut self.sheets {
+            let heft = (s.least * (self.tick / STEP).powi(2)).max(1.0);
+            s.weigh.iter_mut().for_each(|w| *w *= heft / s.heft);
+            s.heft = heft;
+        }
+        self
     }
 
     /// Which point of the next layer lay under a place of the whole net of this one.
@@ -915,8 +935,8 @@ impl Rive {
     /// it can fall on.
     pub fn step(&mut self, time: f32, pull: Vec3, holds: &[Hold], free: Free) {
         self.left += time;
-        let n = (self.left / STEP) as usize;
-        self.left -= n as f32 * STEP;
+        let n = (self.left / self.tick) as usize;
+        self.left -= n as f32 * self.tick;
         // Held places go to where they are held evenly over the whole time.
         let from: Vec<Vec3> = holds
             .iter()
@@ -926,14 +946,17 @@ impl Rive {
             let t = (k + 1) as f32 / n as f32;
             self.small(pull, holds, &from, t, free);
             self.ticks += 1;
-            if self.ticks.is_multiple_of(32) {
+            if self
+                .ticks
+                .is_multiple_of((0.004 / self.tick).round().max(1.0) as u32)
+            {
                 self.breaks(holds);
             }
         }
     }
 
     fn small(&mut self, pull: Vec3, holds: &[Hold], from: &[Vec3], t: f32, free: Free) {
-        let dt = STEP;
+        let dt = self.tick;
         for (s, live) in self.sheets.iter_mut().zip(&mut self.live) {
             // What broke is new at the end.
             let known = std::mem::replace(&mut live.known, s.at.len());
@@ -962,13 +985,13 @@ impl Rive {
             };
             for ((s, held), live) in layers {
                 if much {
-                    scope.spawn(move || s.pulls(live, held));
+                    scope.spawn(move || s.pulls(live, held, dt));
                 } else {
-                    s.pulls(live, held);
+                    s.pulls(live, held, dt);
                 }
             }
             if let Some(((s, held), live)) = first {
-                s.pulls(live, held);
+                s.pulls(live, held, dt);
             }
         });
         // The web between the layers, and one keeps out of the other.
@@ -1022,6 +1045,14 @@ impl Rive {
                 if k == last {
                     // What fills the body holds it from below, and it hangs on to that.
                     let r = s.rest[s.root[i] as usize];
+                    if self.rooted && s.tied[i] {
+                        let area = s.weigh[i] / (s.heft * s.stuff.thick * s.stuff.dense);
+                        let hard = 2.0 * s.stuff.peel * area / (s.stuff.web * s.stuff.web);
+                        let give = 1.0 / (hard * dt * dt);
+                        let own = 1.0 / s.weigh[i];
+                        let fix = (s.at[i] - r.0) * (own / (own + give));
+                        s.at[i] -= fix;
+                    }
                     let deep = (s.at[i] - r.0).dot(r.1);
                     if deep < -self.yields {
                         s.at[i] -= r.1 * (deep + self.yields);
@@ -1044,6 +1075,22 @@ impl Rive {
     fn breaks(&mut self, holds: &[Hold]) {
         for k in 0..self.sheets.len() {
             // The web first.
+            if k + 1 == self.sheets.len() && self.rooted {
+                let s = &mut self.sheets[k];
+                for i in 0..s.at.len() {
+                    if s.tied[i]
+                        && !s.fast[i]
+                        && s.at[i].distance(s.rest[s.root[i] as usize].0) > s.stuff.web * s.even[i]
+                    {
+                        s.tied[i] = false;
+                        self.news.push(Break {
+                            sheet: k,
+                            point: i as u32,
+                            web: true,
+                        });
+                    }
+                }
+            }
             if k + 1 < self.sheets.len() {
                 let (up, low) = self.sheets.split_at_mut(k + 1);
                 let (s, below) = (&mut up[k], &low[0]);
