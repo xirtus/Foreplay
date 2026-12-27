@@ -80,6 +80,7 @@ pub mod gpu_shaders;
 pub mod mouth;
 pub mod makeup;
 pub mod neptune_cloth_bridge;
+pub mod npc_voice;
 pub mod people_bridge;
 pub mod film;
 pub mod person_draft;
@@ -236,6 +237,7 @@ pub use mhr_static::{
     MHR_STATIC_TRIANGLE_COUNT, MHR_STATIC_UV_SPLIT_VERTEX_COUNT, MHR_STATIC_VERTEX_COUNT,
     MhrStaticEvaluation, MhrStaticModel,
 };
+pub use npc_voice::{Delivery, NpcVoice, SpokenLine, Utterance, When};
 pub use neptune_cloth_bridge::{
     NeptuneBodyRegion, NeptuneFluidSample, NeptuneWetnessField, PackedClothStrainWetness,
     pack_cloth_strain_wetness_batch,

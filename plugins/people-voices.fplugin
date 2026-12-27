@@ -1,0 +1,41 @@
+{
+  "id": "people-voices",
+  "name": "People who talk and sing",
+  "category": "character",
+  "summary": "Gives anybody in a game a voice: a recorded line is heard from where they stand while mouth, eyes, brows and head move on the same clock. NpcVoice says lines now, next or only if quiet, and goes from one to another without a jump. A line is a sound file with a sound,start_s,end_s list beside it; Ursula writes both (ursula sing ... --sounds), and any other voice will do. On the island passers-by talk to the player (E), from a folder named by FP_VOICES.",
+  "status": "experimental",
+  "crate": "foreplay-persona",
+  "paths": [
+    "crates/foreplay-persona/src/npc_voice.rs",
+    "crates/foreplay-audio/src/band_voice.rs",
+    "crates/foreplay-showcase/src/play/voices.rs"
+  ],
+  "entry": [
+    "NpcVoice",
+    "SpokenLine",
+    "Utterance",
+    "Lines"
+  ],
+  "used_by": [
+    "crates/foreplay-showcase"
+  ],
+  "controls": {
+    "E": "talk to the passer-by beside you"
+  },
+  "depends": [
+    "audio",
+    "learned-motion",
+    "persona-people"
+  ],
+  "tags": [
+    "sandbox",
+    "character",
+    "audio"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/people/voices.md"
+  ],
+  "repo": "",
+  "notes": "No recordings come with the engine: Ursula sings well but can't talk yet. The engine never links Ursula (GPL); it reads its files."
+}
