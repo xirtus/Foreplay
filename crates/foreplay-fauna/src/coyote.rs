@@ -141,7 +141,7 @@ impl Plan {
     /// as a coyote: what is thick on it is hair. The other is drawn fuller.
     pub fn coyote_lean(seed: u64) -> Self {
         let wolf = crate::wolf::lean(false);
-        let mut coyote = Self::either_coyote(seed, Sheet { mass: 13.0, flesh: &BARE, tail: [[0.0, 0.668, -0.440], [0.0, 0.215, -0.568]], ..wolf });
+        let mut coyote = Self::either_coyote(seed, Sheet { mass: 14.0, flesh: &BARE, tail: [[0.0, 0.668, -0.440], [0.0, 0.215, -0.568]], ..wolf });
         coyote.skin.lean = true;
         coyote
     }
