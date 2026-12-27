@@ -63,6 +63,19 @@ puts them on its ground and draws them.
   Ecology 3, 2). Big prey is bitten in the throat, small prey in the nape, and opened behind the last
   rib (Mountain Lion Foundation).
 
+## Looking at it quickly
+
+- Single pictures of a film: make empty files for all the others, `OUT/film-puma-deer/0000.png` to
+  `1399.png`, then `RAINLINE_WILDLIFE_SIZE=1280x720 rainline --capture-wildlife OUT film-puma-deer`.
+  Only the missing ones are drawn. The puma's film has 745: 0 to 170 leap and fall, to 265 the throat,
+  to 525 the drag, then the meal. All of it takes 45 minutes on 4 cores.
+- As a film: `ffmpeg -framerate 24 -i %04d.png -c:v libx264 -crf 18 -pix_fmt yuv420p film.mp4`, then
+  `python3 crates/foreplay-fauna/tools/steady.py film.mp4` for shaking.
+- On a hillside: `STEEP=0.3 FALLS=1.5 DRAGS=2 cargo run --release -p foreplay-fauna --example grapple --
+  OUT puma deer`; `FALLS` is which way it lies, in radians. It prints how deep each lies in the ground.
+  With 0.3 the doe is 6 to 7 cm in it at the worst moment, a slope of 0.6 gives 8 to 11 cm; it was 24
+  and 55. With `STEEP=0.6 FALLS=3.1` the puma never reaches its deer.
+
 ## Guesses
 
 Where the forepaws grip; how often it rests while it drags, and how far; how far apart the bites of a
