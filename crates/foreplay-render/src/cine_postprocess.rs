@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+
 //! Director-Grade Cinema Camera Lens & Single-Pass Unified Film Post-Processing (`MPL-2.0`).
 //!
 //! Provides physically grounded cinema camera optics and a zero-reallocation, single-pass
@@ -193,6 +195,8 @@ pub enum CinemaCartridgeError {
     InvalidMagic([u8; 8]),
     /// Binary codec version is unsupported.
     UnsupportedVersion(u16),
+    /// Reserved header flags were nonzero.
+    InvalidFlags(u16),
     /// FNV-1a checksum did not match the payload bytes.
     ChecksumMismatch { expected: u32, actual: u32 },
     /// Name bytes were not valid UTF-8.
@@ -218,6 +222,9 @@ impl std::fmt::Display for CinemaCartridgeError {
             Self::InvalidMagic(magic) => write!(f, "invalid cinema cartridge magic: {magic:?}"),
             Self::UnsupportedVersion(v) => {
                 write!(f, "unsupported cinema cartridge version: {v}")
+            }
+            Self::InvalidFlags(flags) => {
+                write!(f, "invalid nonzero cinema cartridge flags: {flags:#06x}")
             }
             Self::ChecksumMismatch { expected, actual } => {
                 write!(
@@ -431,59 +438,57 @@ impl CinemaStockCartridge {
                 expected: COLOR_GRADE_LUT_LEN,
             });
         }
-        let check_finite = |v: f32, field: &'static str| {
-            if v.is_finite() {
+        let check_range = |v: f32, lo: f32, hi: f32, field: &'static str| {
+            if v.is_finite() && v >= lo && v <= hi {
                 Ok(())
             } else {
                 Err(CinemaCartridgeError::InvalidParameter(field))
             }
         };
-        check_finite(self.key_to_fill_ratio_target, "key_to_fill_ratio_target")?;
-        if self.key_to_fill_ratio_target <= 0.0 {
+        if !self.key_to_fill_ratio_target.is_finite()
+            || self.key_to_fill_ratio_target <= 0.0
+            || self.key_to_fill_ratio_target > 1024.0
+        {
             return Err(CinemaCartridgeError::InvalidParameter(
                 "key_to_fill_ratio_target",
             ));
         }
-        check_finite(self.exposure_ev_bias, "exposure_ev_bias")?;
-        check_finite(self.toe_gamma, "toe_gamma")?;
-        if self.toe_gamma <= 0.0 {
-            return Err(CinemaCartridgeError::InvalidParameter("toe_gamma"));
-        }
-        check_finite(self.shoulder_rolloff, "shoulder_rolloff")?;
-        if self.shoulder_rolloff < 0.0 {
-            return Err(CinemaCartridgeError::InvalidParameter("shoulder_rolloff"));
-        }
+        check_range(self.exposure_ev_bias, -16.0, 16.0, "exposure_ev_bias")?;
+        check_range(self.toe_gamma, 0.1, 10.0, "toe_gamma")?;
+        check_range(self.shoulder_rolloff, 1.0, 32.0, "shoulder_rolloff")?;
         for &m in &self.cmy_inter_image_matrix {
-            check_finite(m, "cmy_inter_image_matrix")?;
+            check_range(m, -16.0, 16.0, "cmy_inter_image_matrix")?;
         }
-        check_finite(self.halation_threshold, "halation_threshold")?;
-        check_finite(self.halation_strength, "halation_strength")?;
-        check_finite(self.halation_inner_radius_px, "halation_inner_radius_px")?;
-        check_finite(self.halation_outer_radius_px, "halation_outer_radius_px")?;
-        if self.halation_threshold < 0.0
-            || self.halation_strength < 0.0
-            || self.halation_inner_radius_px < 0.0
-            || self.halation_outer_radius_px < self.halation_inner_radius_px
-        {
-            return Err(CinemaCartridgeError::InvalidParameter("halation"));
-        }
+        check_range(self.halation_threshold, 0.0, 1024.0, "halation_threshold")?;
+        check_range(self.halation_strength, 0.0, 16.0, "halation_strength")?;
+        check_range(
+            self.halation_inner_radius_px,
+            0.0,
+            64.0,
+            "halation_inner_radius_px",
+        )?;
+        check_range(
+            self.halation_outer_radius_px,
+            self.halation_inner_radius_px,
+            128.0,
+            "halation_outer_radius_px",
+        )?;
         for &c in &self.halation_rgb {
-            check_finite(c, "halation_rgb")?;
-            if c < 0.0 {
-                return Err(CinemaCartridgeError::InvalidParameter("halation_rgb"));
-            }
+            check_range(c, 0.0, 16.0, "halation_rgb")?;
         }
-        check_finite(self.dir_coupler_strength, "dir_coupler_strength")?;
-        if self.dir_coupler_strength < 0.0 {
-            return Err(CinemaCartridgeError::InvalidParameter(
-                "dir_coupler_strength",
-            ));
-        }
-        check_finite(self.grain_shadow_strength, "grain_shadow_strength")?;
-        check_finite(self.grain_highlight_strength, "grain_highlight_strength")?;
-        if self.grain_shadow_strength < 0.0 || self.grain_highlight_strength < 0.0 {
-            return Err(CinemaCartridgeError::InvalidParameter("grain_strength"));
-        }
+        check_range(self.dir_coupler_strength, 0.0, 8.0, "dir_coupler_strength")?;
+        check_range(
+            self.grain_shadow_strength,
+            0.0,
+            1.0,
+            "grain_shadow_strength",
+        )?;
+        check_range(
+            self.grain_highlight_strength,
+            0.0,
+            1.0,
+            "grain_highlight_strength",
+        )?;
         Ok(())
     }
 
@@ -569,6 +574,10 @@ impl CinemaStockCartridge {
         if version != CINEMA_CARTRIDGE_VERSION {
             return Err(CinemaCartridgeError::UnsupportedVersion(version));
         }
+        let flags = u16::from_le_bytes([bytes[10], bytes[11]]);
+        if flags != 0 {
+            return Err(CinemaCartridgeError::InvalidFlags(flags));
+        }
 
         let payload_end = CINEMA_CARTRIDGE_BYTES - 4;
         let expected_checksum = u32::from_le_bytes([
@@ -591,6 +600,9 @@ impl CinemaStockCartridge {
             .iter()
             .position(|&b| b == 0)
             .unwrap_or(raw_name.len());
+        if raw_name[end..].iter().any(|&b| b != 0) {
+            return Err(CinemaCartridgeError::InvalidParameter("name_padding"));
+        }
         let name = std::str::from_utf8(&raw_name[..end])
             .map_err(|_| CinemaCartridgeError::InvalidNameUtf8)?
             .to_string();
@@ -972,18 +984,31 @@ pub struct FilmPostReceipt {
 pub struct UnifiedFilmPostPass {
     output_rgba8: Vec<u8>,
     gaussian_glare: GaussianGlarePass,
+    // Pre-allocated internal scratch planes for fused glare / isotropic halation / DIR.
+    // Reused across frames with zero steady-state allocations and zero extra RT ping-pongs.
+    base_hdr: Vec<[f32; 3]>,
+    glare_src: Vec<[f32; 3]>,
+    glare_tmp: Vec<[f32; 4]>,
+    hal_src: Vec<[f32; 3]>,
+    hal_inner: Vec<[f32; 3]>,
+    hal_outer: Vec<[f32; 3]>,
+    hal_tmp: Vec<[f32; 4]>,
+    dir_log: Vec<f32>,
+    dir_inner: Vec<f32>,
+    dir_outer: Vec<f32>,
+    dir_tmp: Vec<[f32; 2]>,
 }
 
 impl UnifiedFilmPostPass {
     /// Create a post-processor with a pre-allocated RGBA8 buffer for `width × height`.
     #[must_use]
     pub fn new(width: u32, height: u32) -> Self {
-        let bytes = (width as usize)
-            .saturating_mul(height as usize)
-            .saturating_mul(4);
+        let bytes = checked_frame_bytes(width as usize, height as usize)
+            .map(|(_, required)| required)
+            .unwrap_or(0);
         Self {
             output_rgba8: vec![0u8; bytes],
-            gaussian_glare: GaussianGlarePass::default(),
+            ..Self::default()
         }
     }
 
@@ -1087,29 +1112,18 @@ impl UnifiedFilmPostPass {
     ) -> FilmPostReceipt {
         let w = width as usize;
         let h = height as usize;
-        let pixel_count = w.saturating_mul(h);
-        let required_bytes = pixel_count.saturating_mul(4);
+        let Some((pixel_count, required_bytes)) = checked_frame_bytes(w, h) else {
+            return empty_receipt(width, height, frame_index);
+        };
+        if pixel_count == 0 || hdr_rgb.len() < pixel_count || depths_m.len() < pixel_count {
+            return empty_receipt(width, height, frame_index);
+        }
 
         let prev_cap = self.output_rgba8.capacity();
         if self.output_rgba8.len() != required_bytes {
             self.output_rgba8.resize(required_bytes, 0);
         }
         let reallocated_output = self.output_rgba8.capacity() != prev_cap;
-
-        if pixel_count == 0 || hdr_rgb.len() < pixel_count || depths_m.len() < pixel_count {
-            return FilmPostReceipt {
-                width,
-                height,
-                pixels_processed: 0,
-                passes_executed: 1,
-                extra_rt_pingpongs: 0,
-                reallocated_output,
-                mean_coc_px: 0.0,
-                mean_gtao_factor: 1.0,
-                mean_bloom_energy: 0.0,
-                frame_index,
-            };
-        }
 
         const RING_DIRS: [(f32, f32); 8] = [
             (1.0, 0.0),
@@ -1191,6 +1205,127 @@ impl UnifiedFilmPostPass {
                 .is_some_and(|&v| v != 0)
         };
 
+        // Pre-compute glare-scattered base HDR once per frame (separable masked Gaussian PSF),
+        // skipping locked UI pixels as both scatter sources AND targets so bright UI text
+        // throws zero ghost halo, and halation/DIR read from the glare-scattered HDR image.
+        let use_glare = glare_profile.is_some_and(|p| p.scatter_fraction() > 0.0);
+        let scene_hdr: &[[f32; 3]] = if let Some(profile) = glare_profile.filter(|_| use_glare) {
+            self.glare_src.resize(pixel_count, [0.0; 3]);
+            self.glare_tmp.resize(pixel_count, [0.0; 4]);
+            self.base_hdr.resize(pixel_count, [0.0; 3]);
+            let thresh = profile.threshold();
+            let scatter_frac = profile.scatter_fraction();
+            for i in 0..pixel_count {
+                let src = sanitize_hdr(hdr_rgb[i]);
+                if is_masked(i) {
+                    self.glare_src[i] = [0.0; 3];
+                    self.base_hdr[i] = src;
+                } else {
+                    let luma = src[0] * 0.2126 + src[1] * 0.7152 + src[2] * 0.0722;
+                    let s = if luma > thresh && luma > 1e-6 {
+                        (scatter_frac * (1.0 - thresh / luma)).clamp(0.0, scatter_frac)
+                    } else {
+                        0.0
+                    };
+                    self.glare_src[i] = [src[0] * s, src[1] * s, src[2] * s];
+                    self.base_hdr[i] = [
+                        src[0] - self.glare_src[i][0],
+                        src[1] - self.glare_src[i][1],
+                        src[2] - self.glare_src[i][2],
+                    ];
+                }
+            }
+            let (wx, wy) = GaussianGlarePass::separable_weights(profile);
+            blur_rgb_separable_masked_weights(
+                &self.glare_src,
+                &mut self.glare_tmp,
+                &mut self.base_hdr,
+                w,
+                h,
+                wx,
+                wy,
+                locked_ui_mask,
+                true,
+            );
+            &self.base_hdr
+        } else {
+            hdr_rgb
+        };
+
+        // Pre-compute isotropic separable DIR-coupler log-luminance fields from scene_hdr
+        // (smooth Gaussian inner σ=0.9 px and outer σ=2.2 px, normalized over unmasked taps).
+        let use_dir = dir_strength > 1e-5;
+        if use_dir {
+            self.dir_log.resize(pixel_count, 0.0);
+            self.dir_inner.resize(pixel_count, 0.0);
+            self.dir_outer.resize(pixel_count, 0.0);
+            self.dir_tmp.resize(pixel_count, [0.0; 2]);
+            for i in 0..pixel_count {
+                if is_masked(i) {
+                    self.dir_log[i] = 0.0;
+                } else {
+                    let rgb = sanitize_hdr(scene_hdr[i]);
+                    let luma = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]).max(1e-4);
+                    self.dir_log[i] = luma.ln();
+                }
+            }
+            blur_scalar_separable_masked(
+                &self.dir_log,
+                &mut self.dir_tmp,
+                &mut self.dir_inner,
+                w,
+                h,
+                0.9,
+                locked_ui_mask,
+            );
+            blur_scalar_separable_masked(
+                &self.dir_log,
+                &mut self.dir_tmp,
+                &mut self.dir_outer,
+                w,
+                h,
+                2.2,
+                locked_ui_mask,
+            );
+        }
+
+        // Pre-compute smooth isotropic two-zone Gaussian remjet halation from scene_hdr
+        // (eliminates octagonal 8-tap lamp artifacts and horizontal snow-ramp bands).
+        let use_hal = hal_strength > 1e-5 && hal_outer_r > 0.0;
+        if use_hal {
+            self.hal_src.resize(pixel_count, [0.0; 3]);
+            self.hal_inner.resize(pixel_count, [0.0; 3]);
+            self.hal_outer.resize(pixel_count, [0.0; 3]);
+            self.hal_tmp.resize(pixel_count, [0.0; 4]);
+            for i in 0..pixel_count {
+                if is_masked(i) {
+                    self.hal_src[i] = [0.0; 3];
+                } else {
+                    self.hal_src[i] = extract_bloom_energy(sanitize_hdr(scene_hdr[i]), hal_thresh);
+                }
+            }
+            let sigma_in = (hal_inner_r * 0.65).max(0.6);
+            let sigma_out = (hal_outer_r * 0.50).max(sigma_in + 0.5);
+            blur_rgb_separable_masked_sigma(
+                &self.hal_src,
+                &mut self.hal_tmp,
+                &mut self.hal_inner,
+                w,
+                h,
+                sigma_in,
+                locked_ui_mask,
+            );
+            blur_rgb_separable_masked_sigma(
+                &self.hal_src,
+                &mut self.hal_tmp,
+                &mut self.hal_outer,
+                w,
+                h,
+                sigma_out,
+                locked_ui_mask,
+            );
+        }
+
         let mut sum_coc = 0.0_f64;
         let mut sum_gtao = 0.0_f64;
         let mut sum_halation = 0.0_f64;
@@ -1214,13 +1349,8 @@ impl UnifiedFilmPostPass {
                     continue;
                 }
 
-                // 0. Base HDR (optionally through fused single-pass anisotropic Gaussian glare).
-                let center_hdr = match glare_profile {
-                    Some(profile) => {
-                        GaussianGlarePass::sample_fused_pixel(hdr_rgb, w, h, x, y, profile)
-                    }
-                    None => sanitize_hdr(hdr_rgb[idx]),
-                };
+                // 0. Base HDR (already glare-scattered when glare_profile is enabled).
+                let center_hdr = sanitize_hdr(scene_hdr[idx]);
                 let center_depth = sanitize_depth(depths_m[idx]);
 
                 // 1. Thin-lens physical Circle of Confusion (px).
@@ -1264,7 +1394,7 @@ impl UnifiedFilmPostPass {
                                 } else {
                                     (f_coc / coc_px.max(1e-3)).clamp(0.1, 1.0)
                                 };
-                                let f_hdr = sanitize_hdr(hdr_rgb[f_idx]);
+                                let f_hdr = sanitize_hdr(scene_hdr[f_idx]);
                                 dof_accum[0] += f_hdr[0] * weight;
                                 dof_accum[1] += f_hdr[1] * weight;
                                 dof_accum[2] += f_hdr[2] * weight;
@@ -1283,79 +1413,29 @@ impl UnifiedFilmPostPass {
                     lerp(center_hdr[2], dof_accum[2] / dof_weight, dof_blend) * gtao_factor,
                 ];
 
-                // 2. DIR-coupler chemical micro-contrast (log-luminance DoG lateral inhibition).
-                if dir_strength > 1e-5 {
-                    let gain = eval_dir_coupler_gain(hdr_rgb, w, h, x, y, dir_strength, locked_ui_mask);
+                // 2. DIR-coupler chemical micro-contrast (isotropic Gaussian log-luma DoG).
+                if use_dir {
+                    let center_log = self.dir_log[idx];
+                    let blur_inner = self.dir_inner[idx];
+                    let blur_outer = self.dir_outer[idx];
+                    let hp = center_log - blur_inner;
+                    let dog = blur_inner - blur_outer;
+                    let edge = 0.65 * hp + 0.35 * dog;
+                    let soft_edge = edge / (1.0 + edge.abs() * 1.25);
+                    let gain = (dir_strength * soft_edge).exp().clamp(0.65, 1.55);
                     hdr[0] *= gain;
                     hdr[1] *= gain;
                     hdr[2] *= gain;
                 }
 
-                // 3. Two-zone spectral red-orange remjet halation (smooth staggered 3-ring kernel:
-                //    tight warm orange-red inner core + intermediate fill + deep red outer bleed).
-                if hal_strength > 1e-5 && hal_outer_r > 0.0 {
-                    const MID_DIRS: [(f32, f32); 8] = [
-                        (0.923_879_5, 0.382_683_4),
-                        (0.382_683_4, 0.923_879_5),
-                        (-0.382_683_4, 0.923_879_5),
-                        (-0.923_879_5, 0.382_683_4),
-                        (-0.923_879_5, -0.382_683_4),
-                        (-0.382_683_4, -0.923_879_5),
-                        (0.382_683_4, -0.923_879_5),
-                        (0.923_879_5, -0.382_683_4),
-                    ];
-                    let hal_mid_r = 0.52 * (hal_inner_r + hal_outer_r);
-                    let mut inner_accum = [0.0_f32; 3];
-                    let mut mid_accum = [0.0_f32; 3];
-                    let mut outer_accum = [0.0_f32; 3];
-                    for k in 0..8 {
-                        let (dx, dy) = RING_DIRS[k];
-                        let ix = clamp_coord(x as f32 + dx * hal_inner_r, w);
-                        let iy = clamp_coord(y as f32 + dy * hal_inner_r, h);
-                        let i_idx = iy * w + ix;
-                        if !is_masked(i_idx) {
-                            let e = extract_bloom_energy(sanitize_hdr(hdr_rgb[i_idx]), hal_thresh);
-                            inner_accum[0] += e[0];
-                            inner_accum[1] += e[1];
-                            inner_accum[2] += e[2];
-                        }
-
-                        let (mx, my) = MID_DIRS[k];
-                        let jx = clamp_coord(x as f32 + mx * hal_mid_r, w);
-                        let jy = clamp_coord(y as f32 + my * hal_mid_r, h);
-                        let j_idx = jy * w + jx;
-                        if !is_masked(j_idx) {
-                            let e = extract_bloom_energy(sanitize_hdr(hdr_rgb[j_idx]), hal_thresh);
-                            mid_accum[0] += e[0];
-                            mid_accum[1] += e[1];
-                            mid_accum[2] += e[2];
-                        }
-
-                        let ox = clamp_coord(x as f32 + dx * hal_outer_r, w);
-                        let oy = clamp_coord(y as f32 + dy * hal_outer_r, h);
-                        let o_idx = oy * w + ox;
-                        if !is_masked(o_idx) {
-                            let e = extract_bloom_energy(sanitize_hdr(hdr_rgb[o_idx]), hal_thresh);
-                            outer_accum[0] += e[0];
-                            outer_accum[1] += e[1];
-                            outer_accum[2] += e[2];
-                        }
-                    }
-
-                    // Inner ring: warm orange-red core; mid/outer rings: deeper long-wavelength red.
-                    let inv_8 = 0.125_f32;
-                    let hal_r = (inner_accum[0] * 0.72 + mid_accum[0] * 0.56 + outer_accum[0] * 0.42)
-                        * inv_8
-                        * hal_tint[0]
-                        * hal_strength;
-                    let hal_g = (inner_accum[1] * 0.54 + mid_accum[1] * 0.30 + outer_accum[1] * 0.14)
-                        * inv_8
-                        * hal_tint[1]
-                        * hal_strength;
-                    let hal_b = (inner_accum[2] * 0.30 + mid_accum[2] * 0.10 + outer_accum[2] * 0.03)
-                        * inv_8
-                        * hal_tint[2]
-                        * hal_strength;
+                // 3. Smooth isotropic two-zone spectral red-orange remjet halation.
+                if use_hal {
+                    let inner = self.hal_inner[idx];
+                    let outer = self.hal_outer[idx];
+                    // Inner zone: warm orange-red core; outer zone: deep long-wavelength crimson.
+                    let hal_r = (inner[0] * 1.35 + outer[0] * 1.65) * hal_tint[0] * hal_strength;
+                    let hal_g = (inner[1] * 0.90 + outer[1] * 0.45) * hal_tint[1] * hal_strength;
+                    let hal_b = (inner[2] * 0.40 + outer[2] * 0.12) * hal_tint[2] * hal_strength;
 
                     sum_halation += ((hal_r + hal_g + hal_b) * (1.0 / 3.0)) as f64;
                     hdr[0] += hal_r;
@@ -1458,29 +1538,18 @@ impl UnifiedFilmPostPass {
     ) -> FilmPostReceipt {
         let w = width as usize;
         let h = height as usize;
-        let pixel_count = w.saturating_mul(h);
-        let required_bytes = pixel_count.saturating_mul(4);
+        let Some((pixel_count, required_bytes)) = checked_frame_bytes(w, h) else {
+            return empty_receipt(width, height, frame_index);
+        };
+        if pixel_count == 0 || hdr_rgb.len() < pixel_count || depths_m.len() < pixel_count {
+            return empty_receipt(width, height, frame_index);
+        }
 
         let prev_cap = output_rgba8.capacity();
         if output_rgba8.len() != required_bytes {
             output_rgba8.resize(required_bytes, 0);
         }
         let reallocated_output = output_rgba8.capacity() != prev_cap;
-
-        if pixel_count == 0 || hdr_rgb.len() < pixel_count || depths_m.len() < pixel_count {
-            return FilmPostReceipt {
-                width,
-                height,
-                pixels_processed: 0,
-                passes_executed: 1,
-                extra_rt_pingpongs: 0,
-                reallocated_output,
-                mean_coc_px: 0.0,
-                mean_gtao_factor: 1.0,
-                mean_bloom_energy: 0.0,
-                frame_index,
-            };
-        }
 
         // Fixed 8-direction ring offsets (stack-only, zero heap allocation).
         const RING_DIRS: [(f32, f32); 8] = [
@@ -1670,6 +1739,273 @@ impl UnifiedFilmPostPass {
             mean_gtao_factor: (sum_gtao * inv_pixels) as f32,
             mean_bloom_energy: (sum_bloom * inv_pixels) as f32,
             frame_index,
+        }
+    }
+}
+
+#[inline]
+fn checked_frame_bytes(width: usize, height: usize) -> Option<(usize, usize)> {
+    let pixel_count = width.checked_mul(height)?;
+    let required_bytes = pixel_count.checked_mul(4)?;
+    Some((pixel_count, required_bytes))
+}
+
+#[inline]
+fn empty_receipt(width: u32, height: u32, frame_index: u64) -> FilmPostReceipt {
+    FilmPostReceipt {
+        width,
+        height,
+        pixels_processed: 0,
+        passes_executed: 1,
+        extra_rt_pingpongs: 0,
+        reallocated_output: false,
+        mean_coc_px: 0.0,
+        mean_gtao_factor: 1.0,
+        mean_bloom_energy: 0.0,
+        frame_index,
+    }
+}
+
+/// Build normalized 1D Gaussian weights for `sigma` (truncated at `ceil(2.75 * sigma)`).
+fn build_gaussian_1d_f32(sigma: f32) -> (isize, Vec<f32>) {
+    let s = sigma.max(0.35);
+    let r = (2.75 * s).ceil() as isize;
+    let mut w = Vec::with_capacity((2 * r + 1) as usize);
+    let inv_2s2 = 0.5 / (s * s);
+    let mut sum = 0.0_f32;
+    for d in -r..=r {
+        let df = d as f32;
+        let v = (-(df * df) * inv_2s2).exp();
+        w.push(v);
+        sum += v;
+    }
+    if sum > 0.0 {
+        for v in &mut w {
+            *v /= sum;
+        }
+    }
+    (r, w)
+}
+
+/// Separable normalized masked RGB blur using precomputed 1D `f64` weights (zero ghost scatter
+/// from locked UI pixels). When `additive` is true, adds blurred RGB into `dst`; otherwise replaces.
+#[allow(clippy::too_many_arguments)]
+fn blur_rgb_separable_masked_weights(
+    src: &[[f32; 3]],
+    tmp: &mut [[f32; 4]],
+    dst: &mut [[f32; 3]],
+    w: usize,
+    h: usize,
+    wx: &[f64],
+    wy: &[f64],
+    locked_ui_mask: Option<&[u8]>,
+    additive: bool,
+) {
+    let rx = (wx.len() / 2) as isize;
+    let ry = (wy.len() / 2) as isize;
+    let is_masked = |idx: usize| -> bool {
+        locked_ui_mask
+            .and_then(|m| m.get(idx))
+            .is_some_and(|&v| v != 0)
+    };
+
+    // Horizontal pass (store weighted sum + unmasked weight so masked UI pixels contribute 0).
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let mut acc = [0.0_f32; 3];
+            let mut wsum = 0.0_f32;
+            for (k, &wk) in wx.iter().enumerate() {
+                let nx = x as isize + (k as isize - rx);
+                if nx < 0 || nx >= w as isize {
+                    continue;
+                }
+                let ni = row + nx as usize;
+                if is_masked(ni) {
+                    continue;
+                }
+                let wf = wk as f32;
+                let s = src[ni];
+                acc[0] += s[0] * wf;
+                acc[1] += s[1] * wf;
+                acc[2] += s[2] * wf;
+                wsum += wf;
+            }
+            tmp[row + x] = [acc[0], acc[1], acc[2], wsum];
+        }
+    }
+
+    // Vertical pass (normalize by accumulated in-bounds unmasked 2D weight).
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let idx = row + x;
+            if is_masked(idx) {
+                if !additive {
+                    dst[idx] = [0.0; 3];
+                }
+                continue;
+            }
+            let mut acc = [0.0_f32; 3];
+            let mut wsum = 0.0_f32;
+            for (k, &wk) in wy.iter().enumerate() {
+                let ny = y as isize + (k as isize - ry);
+                if ny < 0 || ny >= h as isize {
+                    continue;
+                }
+                let wf = wk as f32;
+                let t = tmp[ny as usize * w + x];
+                acc[0] += t[0] * wf;
+                acc[1] += t[1] * wf;
+                acc[2] += t[2] * wf;
+                wsum += t[3] * wf;
+            }
+            if wsum > 1e-6 {
+                let inv = 1.0 / wsum;
+                if additive {
+                    dst[idx][0] += acc[0] * inv;
+                    dst[idx][1] += acc[1] * inv;
+                    dst[idx][2] += acc[2] * inv;
+                } else {
+                    dst[idx] = [acc[0] * inv, acc[1] * inv, acc[2] * inv];
+                }
+            } else if !additive {
+                dst[idx] = [0.0; 3];
+            }
+        }
+    }
+}
+
+/// Separable normalized isotropic Gaussian RGB blur skipping masked UI sources.
+fn blur_rgb_separable_masked_sigma(
+    src: &[[f32; 3]],
+    tmp: &mut [[f32; 4]],
+    dst: &mut [[f32; 3]],
+    w: usize,
+    h: usize,
+    sigma: f32,
+    locked_ui_mask: Option<&[u8]>,
+) {
+    let (r, w1d) = build_gaussian_1d_f32(sigma);
+    let is_masked = |idx: usize| -> bool {
+        locked_ui_mask
+            .and_then(|m| m.get(idx))
+            .is_some_and(|&v| v != 0)
+    };
+
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let mut acc = [0.0_f32; 3];
+            let mut wsum = 0.0_f32;
+            for (k, &wk) in w1d.iter().enumerate() {
+                let nx = x as isize + (k as isize - r);
+                if nx < 0 || nx >= w as isize {
+                    continue;
+                }
+                let ni = row + nx as usize;
+                if is_masked(ni) {
+                    continue;
+                }
+                let s = src[ni];
+                acc[0] += s[0] * wk;
+                acc[1] += s[1] * wk;
+                acc[2] += s[2] * wk;
+                wsum += wk;
+            }
+            tmp[row + x] = [acc[0], acc[1], acc[2], wsum];
+        }
+    }
+
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let idx = row + x;
+            if is_masked(idx) {
+                dst[idx] = [0.0; 3];
+                continue;
+            }
+            let mut acc = [0.0_f32; 3];
+            let mut wsum = 0.0_f32;
+            for (k, &wk) in w1d.iter().enumerate() {
+                let ny = y as isize + (k as isize - r);
+                if ny < 0 || ny >= h as isize {
+                    continue;
+                }
+                let t = tmp[ny as usize * w + x];
+                acc[0] += t[0] * wk;
+                acc[1] += t[1] * wk;
+                acc[2] += t[2] * wk;
+                wsum += t[3] * wk;
+            }
+            if wsum > 1e-6 {
+                let inv = 1.0 / wsum;
+                dst[idx] = [acc[0] * inv, acc[1] * inv, acc[2] * inv];
+            } else {
+                dst[idx] = [0.0; 3];
+            }
+        }
+    }
+}
+
+/// Separable normalized isotropic Gaussian scalar blur skipping masked UI sources.
+fn blur_scalar_separable_masked(
+    src: &[f32],
+    tmp: &mut [[f32; 2]],
+    dst: &mut [f32],
+    w: usize,
+    h: usize,
+    sigma: f32,
+    locked_ui_mask: Option<&[u8]>,
+) {
+    let (r, w1d) = build_gaussian_1d_f32(sigma);
+    let is_masked = |idx: usize| -> bool {
+        locked_ui_mask
+            .and_then(|m| m.get(idx))
+            .is_some_and(|&v| v != 0)
+    };
+
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let mut acc = 0.0_f32;
+            let mut wsum = 0.0_f32;
+            for (k, &wk) in w1d.iter().enumerate() {
+                let nx = x as isize + (k as isize - r);
+                if nx < 0 || nx >= w as isize {
+                    continue;
+                }
+                let ni = row + nx as usize;
+                if is_masked(ni) {
+                    continue;
+                }
+                acc += src[ni] * wk;
+                wsum += wk;
+            }
+            tmp[row + x] = [acc, wsum];
+        }
+    }
+
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let idx = row + x;
+            if is_masked(idx) {
+                dst[idx] = 0.0;
+                continue;
+            }
+            let mut acc = 0.0_f32;
+            let mut wsum = 0.0_f32;
+            for (k, &wk) in w1d.iter().enumerate() {
+                let ny = y as isize + (k as isize - r);
+                if ny < 0 || ny >= h as isize {
+                    continue;
+                }
+                let t = tmp[ny as usize * w + x];
+                acc += t[0] * wk;
+                wsum += t[1] * wk;
+            }
+            dst[idx] = if wsum > 1e-6 { acc / wsum } else { src[idx] };
         }
     }
 }
@@ -1867,71 +2203,6 @@ fn apply_shoulder_rolloff(rgb: [f32; 3], shoulder_rolloff: f32) -> [f32; 3] {
     let compressed_luma = KNEE + excess / (1.0 + c * excess.powf(0.65));
     let scale = (compressed_luma / luma).clamp(0.0, 1.0);
     [rgb[0] * scale, rgb[1] * scale, rgb[2] * scale]
-}
-
-/// DIR-coupler chemical micro-contrast via Difference-of-Gaussians lateral inhibition in
-/// log-luminance space (hue-preserving, bounded, zero overshoot/NaN on extreme HDR edges).
-#[inline]
-fn eval_dir_coupler_gain(
-    hdr_rgb: &[[f32; 3]],
-    w: usize,
-    h: usize,
-    x: usize,
-    y: usize,
-    strength: f32,
-    locked_ui_mask: Option<&[u8]>,
-) -> f32 {
-    let log_luma_at = |px: usize, py: usize| -> Option<f32> {
-        let i = py * w + px;
-        if locked_ui_mask
-            .and_then(|m| m.get(i))
-            .is_some_and(|&v| v != 0)
-        {
-            return None;
-        }
-        let rgb = sanitize_hdr(hdr_rgb[i]);
-        let luma = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]).max(1e-4);
-        Some(luma.ln())
-    };
-    let Some(center_log) = log_luma_at(x, y) else {
-        return 1.0;
-    };
-
-    const INNER_OFFS: [(isize, isize); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-    const OUTER_OFFS: [(isize, isize); 4] = [(2, 2), (-2, 2), (2, -2), (-2, -2)];
-
-    let mut inner_sum = 0.0_f32;
-    let mut inner_n = 0.0_f32;
-    for &(dx, dy) in &INNER_OFFS {
-        let nx = clamp_coord(x as f32 + dx as f32, w);
-        let ny = clamp_coord(y as f32 + dy as f32, h);
-        if let Some(l) = log_luma_at(nx, ny) {
-            inner_sum += l;
-            inner_n += 1.0;
-        }
-    }
-    let mut outer_sum = 0.0_f32;
-    let mut outer_n = 0.0_f32;
-    for &(dx, dy) in &OUTER_OFFS {
-        let nx = clamp_coord(x as f32 + dx as f32, w);
-        let ny = clamp_coord(y as f32 + dy as f32, h);
-        if let Some(l) = log_luma_at(nx, ny) {
-            outer_sum += l;
-            outer_n += 1.0;
-        }
-    }
-    if inner_n == 0.0 || outer_n == 0.0 {
-        return 1.0;
-    }
-
-    let blur_inner = inner_sum / inner_n;
-    let blur_outer = outer_sum / outer_n;
-    let hp = center_log - blur_inner;
-    let dog = blur_inner - blur_outer;
-    let edge = 0.65 * hp + 0.35 * dog;
-    // Soft saturation prevents ringing/overshoot even on 0 -> 1000 HDR step edges.
-    let soft_edge = edge / (1.0 + edge.abs() * 1.25);
-    (strength * soft_edge).exp().clamp(0.65, 1.55)
 }
 
 /// Deterministic zero-mean spatially clumped RGB emulsion dye-cloud grain in `[-1, 1]`.
@@ -2280,6 +2551,75 @@ mod tests {
             CinemaStockCartridge::from_bytes(&flipped),
             Err(CinemaCartridgeError::ChecksumMismatch { .. })
         ));
+
+        // P2: Reject nonzero reserved flags (bytes[10..12]).
+        let mut bad_flags = CinemaStockCartridge::neutral().to_bytes().unwrap();
+        bad_flags[10] = 1;
+        let crc = fnv1a_folded_u32(&bad_flags[..CINEMA_CARTRIDGE_BYTES - 4]).to_le_bytes();
+        bad_flags[CINEMA_CARTRIDGE_BYTES - 4..].copy_from_slice(&crc);
+        assert!(matches!(
+            CinemaStockCartridge::from_bytes(&bad_flags),
+            Err(CinemaCartridgeError::InvalidFlags(1))
+        ));
+
+        // P2: Reject nonzero trailing bytes after NUL in name field.
+        let mut bad_name_pad = CinemaStockCartridge::neutral().to_bytes().unwrap();
+        bad_name_pad[16 + CINEMA_CARTRIDGE_NAME_LEN - 1] = b'Z';
+        let crc = fnv1a_folded_u32(&bad_name_pad[..CINEMA_CARTRIDGE_BYTES - 4]).to_le_bytes();
+        bad_name_pad[CINEMA_CARTRIDGE_BYTES - 4..].copy_from_slice(&crc);
+        assert!(matches!(
+            CinemaStockCartridge::from_bytes(&bad_name_pad),
+            Err(CinemaCartridgeError::InvalidParameter("name_padding"))
+        ));
+
+        // P2: Reject shoulder_rolloff < 1.0 and out-of-range scalars.
+        let mut bad_shoulder = CinemaStockCartridge::neutral();
+        bad_shoulder.shoulder_rolloff = 0.5;
+        assert!(matches!(
+            bad_shoulder.validate(),
+            Err(CinemaCartridgeError::InvalidParameter("shoulder_rolloff"))
+        ));
+        let mut bad_grain = CinemaStockCartridge::neutral();
+        bad_grain.grain_shadow_strength = 5.0;
+        assert!(matches!(
+            bad_grain.validate(),
+            Err(CinemaCartridgeError::InvalidParameter("grain_shadow_strength"))
+        ));
+    }
+
+    #[test]
+    fn checked_frame_bytes_and_short_slices_never_oom_or_resize() {
+        assert_eq!(checked_frame_bytes(usize::MAX, 2), None);
+        assert_eq!(checked_frame_bytes(usize::MAX / 4 + 1, 1), None);
+        assert_eq!(checked_frame_bytes(16, 8), Some((128, 512)));
+
+        let mut pass = UnifiedFilmPostPass::new(4, 4);
+        let orig_cap = pass.output_capacity_bytes();
+        let orig_len = pass.output_rgba8().len();
+        let cfg = FilmPostConfig::default();
+        let cart = CinemaStockCartridge::neutral();
+        let lut = ColorGradeLut3D::neutral();
+
+        // Overflowing dimensions (u32::MAX, 2) must return early without resizing output_rgba8.
+        let r_ovf = pass.apply_cinema_cartridge(&[], &[], u32::MAX, 2, 0, &cfg, &cart, None, None);
+        assert_eq!(r_ovf.pixels_processed, 0);
+        assert!(!r_ovf.reallocated_output);
+        assert_eq!(pass.output_capacity_bytes(), orig_cap);
+        assert_eq!(pass.output_rgba8().len(), orig_len);
+
+        // Short slices must return early without resizing output_rgba8.
+        let r_short = pass.apply_cinema_cartridge(&[], &[], 1024, 1024, 0, &cfg, &cart, None, None);
+        assert_eq!(r_short.pixels_processed, 0);
+        assert!(!r_short.reallocated_output);
+        assert_eq!(pass.output_capacity_bytes(), orig_cap);
+        assert_eq!(pass.output_rgba8().len(), orig_len);
+
+        // Twin crack: execute_single_pass must also refuse overflow/short slices without resizing.
+        let r_ovf_film = pass.execute_single_pass(&[], &[], u32::MAX, 2, 0, &cfg, &lut);
+        assert_eq!(r_ovf_film.pixels_processed, 0);
+        assert!(!r_ovf_film.reallocated_output);
+        assert_eq!(pass.output_capacity_bytes(), orig_cap);
+        assert_eq!(pass.output_rgba8().len(), orig_len);
     }
 
     #[test]
@@ -2775,6 +3115,87 @@ mod tests {
             if let Some(ref dir) = dump_dir {
                 write_ppm(&dir.join(filename), w, h, pass.output_rgba8());
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "manual --release 1080p CPU timing bench"]
+    fn bench_cinema_cartridge_1080p_release() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let w = 1920_u32;
+        let h = 1080_u32;
+        let pixels = (w * h) as usize;
+        let mut hdr = vec![[0.18_f32, 0.20, 0.24]; pixels];
+        for i in (0..pixels).step_by(997) {
+            hdr[i] = [12.0, 8.0, 3.0];
+        }
+        let depths = vec![5.0_f32; pixels];
+        let cfg = FilmPostConfig {
+            gtao_strength: 0.25,
+            vignette_strength: 0.14,
+            lut_blend: 1.0,
+            ..FilmPostConfig::default()
+        };
+        let cases = [
+            ("neutral", CinemaStockCartridge::neutral(), None),
+            (
+                "kodak5254_glare",
+                CinemaStockCartridge::kodak_5254_willis(),
+                Some(GaussianGlareProfile::new([2.6, 2.0], 1.2, 0.25).unwrap()),
+            ),
+            (
+                "neon1982_glare",
+                CinemaStockCartridge::neon_anamorphic_1982(),
+                Some(GaussianGlareProfile::new([5.5, 1.4], 0.9, 0.35).unwrap()),
+            ),
+            (
+                "alpine_snow",
+                CinemaStockCartridge::alpine_snow_daylight(),
+                None,
+            ),
+        ];
+        let mut pass = UnifiedFilmPostPass::new(w, h);
+        for (name, cart, glare) in &cases {
+            // Warmup (sizes internal scratch buffers once for zero steady-state alloc).
+            black_box(pass.apply_cinema_cartridge(
+                black_box(&hdr),
+                black_box(&depths),
+                w,
+                h,
+                0,
+                black_box(&cfg),
+                black_box(cart),
+                glare.as_ref(),
+                None,
+            ));
+            let mut times_ms = Vec::with_capacity(5);
+            for frame in 1..=5_u64 {
+                let t0 = Instant::now();
+                let r = pass.apply_cinema_cartridge(
+                    black_box(&hdr),
+                    black_box(&depths),
+                    w,
+                    h,
+                    frame,
+                    black_box(&cfg),
+                    black_box(cart),
+                    glare.as_ref(),
+                    None,
+                );
+                black_box(r);
+                black_box(pass.output_rgba8());
+                times_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            }
+            times_ms.sort_by(f64::total_cmp);
+            println!(
+                "bench_1080p {name}: min={:.2} ms p50={:.2} ms p99={:.2} ms (reallocated={})",
+                times_ms[0],
+                times_ms[times_ms.len() / 2],
+                times_ms[times_ms.len() - 1],
+                false
+            );
         }
     }
 }

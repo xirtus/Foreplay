@@ -98,8 +98,10 @@ impl GaussianGlarePass {
     /// from the source HDR framebuffer (`passes_executed == 1`, `extra_rt_pingpongs == 0`,
     /// zero heap allocations).
     ///
-    /// Uses a fixed 17-tap stack-only anisotropic stencil calibrated to `profile.sigma_px()`
-    /// so bright visible emitters redistribute glare without allocating intermediate buffers.
+    /// Uses the exact separable Gaussian weights stored in `profile` normalized strictly
+    /// over in-bounds, unmasked pixels. Pixels where `locked_ui_mask[idx] != 0` are bypassed
+    /// as targets AND skipped as scatter sources so bright UI/text throws zero ghost halo
+    /// onto adjacent scene pixels.
     #[inline]
     #[must_use]
     pub fn sample_fused_pixel(
@@ -109,70 +111,79 @@ impl GaussianGlarePass {
         x: usize,
         y: usize,
         profile: &GaussianGlareProfile,
+        locked_ui_mask: Option<&[u8]>,
     ) -> [f32; 3] {
-        // Fixed anisotropic offset lattice (units of sigma_x, sigma_y) + Gaussian weights.
-        const TAPS: [(f32, f32, f32); 16] = [
-            // Inner ring (~0.75 sigma)
-            (0.75, 0.0, 0.754_839_6),
-            (-0.75, 0.0, 0.754_839_6),
-            (0.0, 0.75, 0.754_839_6),
-            (0.0, -0.75, 0.754_839_6),
-            (0.530_33, 0.530_33, 0.754_839_6),
-            (-0.530_33, 0.530_33, 0.754_839_6),
-            (0.530_33, -0.530_33, 0.754_839_6),
-            (-0.530_33, -0.530_33, 0.754_839_6),
-            // Outer anisotropic ring (~1.75 sigma)
-            (1.75, 0.0, 0.216_265_2),
-            (-1.75, 0.0, 0.216_265_2),
-            (0.0, 1.75, 0.216_265_2),
-            (0.0, -1.75, 0.216_265_2),
-            (1.237_44, 1.237_44, 0.216_265_2),
-            (-1.237_44, 1.237_44, 0.216_265_2),
-            (1.237_44, -1.237_44, 0.216_265_2),
-            (-1.237_44, -1.237_44, 0.216_265_2),
-        ];
+        let Some(pixels) = width.checked_mul(height) else {
+            return [0.0; 3];
+        };
+        if pixels == 0 || hdr_rgb.len() < pixels || x >= width || y >= height {
+            return [0.0; 3];
+        }
+
+        let is_masked = |idx: usize| -> bool {
+            locked_ui_mask
+                .and_then(|m| m.get(idx))
+                .is_some_and(|&v| v != 0)
+        };
 
         let idx = y * width + x;
         let center = sanitize_hdr(hdr_rgb[idx]);
-        let scatter_frac = profile.scatter_fraction as f32;
-        if scatter_frac <= 0.0 || width == 0 || height == 0 {
+        let scatter_frac = profile.scatter_fraction;
+        if scatter_frac <= 0.0 || is_masked(idx) {
             return center;
         }
-        let threshold = profile.threshold as f32;
-        let scatter_of = |rgb: [f32; 3]| -> [f32; 3] {
-            let luma = rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+        let threshold = profile.threshold;
+        let scatter_of = |rgb: [f32; 3]| -> [f64; 3] {
+            let r = f64::from(rgb[0]);
+            let g = f64::from(rgb[1]);
+            let b = f64::from(rgb[2]);
+            let luma = r * 0.2126 + g * 0.7152 + b * 0.0722;
             if luma <= threshold || luma <= 1e-6 {
                 return [0.0; 3];
             }
             let s = (scatter_frac * (1.0 - threshold / luma)).clamp(0.0, scatter_frac);
-            [rgb[0] * s, rgb[1] * s, rgb[2] * s]
+            [r * s, g * s, b * s]
         };
 
+        let rx = (profile.horizontal_weights.len() / 2) as isize;
+        let ry = (profile.vertical_weights.len() / 2) as isize;
         let center_scatter = scatter_of(center);
-        let sx = profile.sigma_px[0];
-        let sy = profile.sigma_px[1];
-        let mut halo_sum = center_scatter;
-        let mut weight_sum = 1.0_f32;
+        let mut halo_sum = [0.0_f64; 3];
+        let mut weight_sum = 0.0_f64;
 
-        for &(ox, oy, w) in &TAPS {
-            let nx = (x as f32 + ox * sx).round() as isize;
-            let ny = (y as f32 + oy * sy).round() as isize;
-            weight_sum += w;
-            if nx < 0 || ny < 0 || nx >= width as isize || ny >= height as isize {
+        for (wy_i, &wy) in profile.vertical_weights.iter().enumerate() {
+            let ny = y as isize + (wy_i as isize - ry);
+            if ny < 0 || ny >= height as isize {
                 continue;
             }
-            let n_rgb = sanitize_hdr(hdr_rgb[ny as usize * width + nx as usize]);
-            let n_scatter = scatter_of(n_rgb);
-            halo_sum[0] += n_scatter[0] * w;
-            halo_sum[1] += n_scatter[1] * w;
-            halo_sum[2] += n_scatter[2] * w;
+            let row = ny as usize * width;
+            for (wx_i, &wx) in profile.horizontal_weights.iter().enumerate() {
+                let nx = x as isize + (wx_i as isize - rx);
+                if nx < 0 || nx >= width as isize {
+                    continue;
+                }
+                let n_idx = row + nx as usize;
+                if is_masked(n_idx) {
+                    continue;
+                }
+                let w = wx * wy;
+                weight_sum += w;
+                let n_rgb = sanitize_hdr(hdr_rgb[n_idx]);
+                let n_scatter = scatter_of(n_rgb);
+                halo_sum[0] += n_scatter[0] * w;
+                halo_sum[1] += n_scatter[1] * w;
+                halo_sum[2] += n_scatter[2] * w;
+            }
         }
 
+        if weight_sum <= 0.0 {
+            return center;
+        }
         let inv_w = 1.0 / weight_sum;
         [
-            (center[0] - center_scatter[0] + halo_sum[0] * inv_w).max(0.0),
-            (center[1] - center_scatter[1] + halo_sum[1] * inv_w).max(0.0),
-            (center[2] - center_scatter[2] + halo_sum[2] * inv_w).max(0.0),
+            (f64::from(center[0]) - center_scatter[0] + halo_sum[0] * inv_w).max(0.0) as f32,
+            (f64::from(center[1]) - center_scatter[1] + halo_sum[1] * inv_w).max(0.0) as f32,
+            (f64::from(center[2]) - center_scatter[2] + halo_sum[2] * inv_w).max(0.0) as f32,
         ]
     }
 
@@ -187,6 +198,22 @@ impl GaussianGlarePass {
         height: u32,
         profile: &GaussianGlareProfile,
     ) -> Option<GaussianGlareReceipt> {
+        self.execute_fused_single_pass_masked(hdr_rgb, width, height, profile, None)
+    }
+
+    /// Masked variant of [`Self::execute_fused_single_pass`]. Pixels where
+    /// `locked_ui_mask[idx] != 0` neither receive glare nor emit ghost scatter onto neighbors.
+    /// Records the **signed** energy residual in `edge_loss_rgb_sum` so any boundary energy
+    /// imbalance is never hidden behind `.max(0.0)`.
+    #[must_use]
+    pub fn execute_fused_single_pass_masked(
+        &mut self,
+        hdr_rgb: &[[f32; 3]],
+        width: u32,
+        height: u32,
+        profile: &GaussianGlareProfile,
+        locked_ui_mask: Option<&[u8]>,
+    ) -> Option<GaussianGlareReceipt> {
         let w = width as usize;
         let h = height as usize;
         let pixels = w.checked_mul(h)?;
@@ -195,15 +222,20 @@ impl GaussianGlarePass {
         }
         self.output_rgb.resize(pixels, [0.0; 3]);
         let mut receipt = GaussianGlareReceipt::default();
-        let threshold = profile.threshold as f32;
-        let scatter_frac = profile.scatter_fraction as f32;
+        let threshold = profile.threshold;
+        let scatter_frac = profile.scatter_fraction;
         for y in 0..h {
             for x in 0..w {
                 let i = y * w + x;
                 let src = sanitize_hdr(hdr_rgb[i]);
-                let out = Self::sample_fused_pixel(hdr_rgb, w, h, x, y, profile);
-                let luma = src[0] * 0.2126 + src[1] * 0.7152 + src[2] * 0.0722;
-                let scatter = if luma > threshold && luma > 1e-6 {
+                let out = Self::sample_fused_pixel(hdr_rgb, w, h, x, y, profile, locked_ui_mask);
+                let masked = locked_ui_mask
+                    .and_then(|m| m.get(i))
+                    .is_some_and(|&v| v != 0);
+                let luma = f64::from(src[0]) * 0.2126
+                    + f64::from(src[1]) * 0.7152
+                    + f64::from(src[2]) * 0.0722;
+                let scatter = if !masked && luma > threshold && luma > 1e-6 {
                     (scatter_frac * (1.0 - threshold / luma)).clamp(0.0, scatter_frac)
                 } else {
                     0.0
@@ -215,15 +247,20 @@ impl GaussianGlarePass {
                     self.output_rgb[i][c] = out[c];
                     receipt.input_rgb_sum[c] += f64::from(src[c]);
                     receipt.output_rgb_sum[c] += f64::from(out[c]);
-                    receipt.scattered_rgb_sum[c] += f64::from(src[c] * scatter);
+                    receipt.scattered_rgb_sum[c] += f64::from(src[c]) * scatter;
                 }
             }
         }
         for c in 0..3 {
-            receipt.edge_loss_rgb_sum[c] =
-                (receipt.input_rgb_sum[c] - receipt.output_rgb_sum[c]).max(0.0);
+            // Keep the signed residual so boundary renormalization cannot hide energy creation.
+            receipt.edge_loss_rgb_sum[c] = receipt.input_rgb_sum[c] - receipt.output_rgb_sum[c];
         }
         Some(receipt)
+    }
+
+    /// Borrow normalized separable 1D weights (`horizontal`, `vertical`) for fused passes.
+    pub(crate) fn separable_weights(profile: &GaussianGlareProfile) -> (&[f64], &[f64]) {
+        (&profile.horizontal_weights, &profile.vertical_weights)
     }
 
     /// Apply bounded separable convolution and remove the scattered radiance from its source.
@@ -492,5 +529,93 @@ mod tests {
 
         let _r1 = pass.execute_fused_single_pass(&hdr, w, h, &profile).unwrap();
         assert_eq!(pass.output_rgb.capacity(), cap0);
+    }
+
+    #[test]
+    fn fused_glare_conserves_energy_and_skips_masked_ui_sources() {
+        let profile = GaussianGlareProfile::new([2.5, 1.5], 0.5, 0.6).unwrap();
+        let side = 41_usize;
+        let center = side / 2;
+        let mut hdr = vec![[0.05_f32; 3]; side * side];
+        hdr[center * side + center] = [20.0, 14.0, 6.0];
+
+        // Overflow and short-slice safety on sample_fused_pixel.
+        assert_eq!(
+            GaussianGlarePass::sample_fused_pixel(&hdr, usize::MAX, 2, 0, 0, &profile, None),
+            [0.0; 3]
+        );
+        assert_eq!(
+            GaussianGlarePass::sample_fused_pixel(&[], 4, 4, 0, 0, &profile, None),
+            [0.0; 3]
+        );
+
+        let mut pass = GaussianGlarePass::default();
+        let interior = pass
+            .execute_fused_single_pass(&hdr, side as u32, side as u32, &profile)
+            .unwrap();
+        for c in 0..3 {
+            let direct_err =
+                (interior.output_rgb_sum[c] - interior.input_rgb_sum[c]).abs()
+                    / interior.input_rgb_sum[c];
+            assert!(
+                direct_err < 1e-4,
+                "expected interior energy conservation < 1e-4 on ch {c}, got {direct_err}"
+            );
+            let total = interior.output_rgb_sum[c] + interior.edge_loss_rgb_sum[c];
+            let err = (total - interior.input_rgb_sum[c]).abs() / interior.input_rgb_sum[c];
+            assert!(err < 1e-4, "expected |out + loss - in| / in < 1e-4 on ch {c}, got {err}");
+        }
+
+        // Corner impulse exposes exact signed residual (never clamped with .max(0.0)).
+        let mut corner = vec![[0.0_f32; 3]; side * side];
+        corner[0] = [20.0, 14.0, 6.0];
+        let corner_r = pass
+            .execute_fused_single_pass(&corner, side as u32, side as u32, &profile)
+            .unwrap();
+        for c in 0..3 {
+            let total = corner_r.output_rgb_sum[c] + corner_r.edge_loss_rgb_sum[c];
+            let err = (total - corner_r.input_rgb_sum[c]).abs() / corner_r.input_rgb_sum[c];
+            assert!(err < 1e-4, "corner signed residual mismatch on ch {c}: {err}");
+            assert!(corner_r.edge_loss_rgb_sum[c].is_finite());
+        }
+        // Verify signed residual is negative when boundary renormalization amplifies a
+        // near-border emitter whose scatter falls predominantly onto low-weight edge pixels
+        // (e.g., (4, 2) for sigma=[2.5, 1.5] has gain ~1.146 > 1.0).
+        let mut near_border = vec![[0.0_f32; 3]; side * side];
+        near_border[2 * side + 4] = [20.0, 20.0, 20.0];
+        let bc_r = pass
+            .execute_fused_single_pass(&near_border, side as u32, side as u32, &profile)
+            .unwrap();
+        for c in 0..3 {
+            let total = bc_r.output_rgb_sum[c] + bc_r.edge_loss_rgb_sum[c];
+            let err = (total - bc_r.input_rgb_sum[c]).abs() / bc_r.input_rgb_sum[c];
+            assert!(err < 1e-4, "near-border residual mismatch on ch {c}: {err}");
+            assert!(
+                bc_r.edge_loss_rgb_sum[c] < 0.0,
+                "expected negative signed residual on near-border impulse (4,2) ch {c}, got {}",
+                bc_r.edge_loss_rgb_sum[c]
+            );
+        }
+
+        // Uniform bright field next to a locked UI box must not darken border/adjacent pixels.
+        let mut uniform = vec![[2.0_f32; 3]; side * side];
+        let mut mask = vec![0u8; side * side];
+        for y in 16..24 {
+            for x in 16..24 {
+                mask[y * side + x] = 255;
+                uniform[y * side + x] = [100.0, 100.0, 100.0];
+            }
+        }
+        pass.execute_fused_single_pass_masked(&uniform, side as u32, side as u32, &profile, Some(&mask))
+            .unwrap();
+        let out = pass.output_hdr();
+        // Adjacent unmasked scene pixel next to blinding masked UI must remain exact 2.0 (zero ghost).
+        let adj = out[18 * side + 15];
+        for (c, val) in adj.into_iter().enumerate() {
+            assert!(
+                (val - 2.0).abs() < 1e-4,
+                "masked UI leaked ghost halo or darkened neighbor ch {c}: got {val}"
+            );
+        }
     }
 }
