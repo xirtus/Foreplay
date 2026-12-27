@@ -793,12 +793,22 @@ impl Field {
         let reach = contact.reach();
         let (i0, i1) = Field::range(x, reach);
         let (j0, j1) = Field::range(z, reach);
-        let (s, c) = (contact.heading.dsin(), contact.heading.dcos());
+        let (s, c) = if contact.heading == 0.0 {
+            (0.0, 1.0)
+        } else {
+            (contact.heading.dsin(), contact.heading.dcos())
+        };
         let mut sink: f32 = 0.0;
         // flatten towards the mean plane, conserving the volume moved
         let (mut ys, mut ws) = (0.0, 0.0);
         let q = |i: usize, j: usize| {
             let (dx, dz) = (i as f32 * CELL - HALF - x, j as f32 * CELL - HALF - z);
+            if contact.kind == foreplay_ground::ContactKind::Paw
+                && contact.heading == 0.0
+                && ax == az
+            {
+                return (dx * dx + dz * dz) / (ax * ax);
+            }
             let (u, v) = ((dx * c + dz * s) / ax, (-dx * s + dz * c) / az);
             match contact.kind {
                 foreplay_ground::ContactKind::Paw => u * u + v * v,

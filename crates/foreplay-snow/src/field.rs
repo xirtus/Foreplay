@@ -708,21 +708,32 @@ impl Field {
         let reach = contact.reach();
         let (i0, i1) = self.g.range(x, reach);
         let (j0, j1) = self.g.range(z, reach);
-        let (s, c) = (contact.heading.dsin(), contact.heading.dcos());
+        let (s, c) = if contact.heading == 0.0 {
+            (0.0, 1.0)
+        } else {
+            (contact.heading.dsin(), contact.heading.dcos())
+        };
         let rf = rho_for_pressure(contact.kpa);
         let mut sink: f32 = 0.0;
         for j in j0..=j1 {
             for i in i0..=i1 {
                 let (dx, dz) = (i as f32 * cell - half - x, j as f32 * cell - half - z);
-                let (u, v) = ((dx * c + dz * s) / ax, (-dx * s + dz * c) / az);
-                let q = match contact.kind {
-                    foreplay_ground::ContactKind::Paw => u * u + v * v,
-                    foreplay_ground::ContactKind::Foot => {
-                        let width = 0.70 + 0.30 * smooth(-0.35, 0.30, u)
-                            - 0.12 * (-((u + 0.05) / 0.22).powi(2)).dexp();
-                        u * u + (v / width).powi(2)
+                let q = if contact.kind == foreplay_ground::ContactKind::Paw
+                    && contact.heading == 0.0
+                    && ax == az
+                {
+                    (dx * dx + dz * dz) / (ax * ax)
+                } else {
+                    let (u, v) = ((dx * c + dz * s) / ax, (-dx * s + dz * c) / az);
+                    match contact.kind {
+                        foreplay_ground::ContactKind::Paw => u * u + v * v,
+                        foreplay_ground::ContactKind::Foot => {
+                            let width = 0.70 + 0.30 * smooth(-0.35, 0.30, u)
+                                - 0.12 * (-((u + 0.05) / 0.22).powi(2)).dexp();
+                            u * u + (v / width).powi(2)
+                        }
+                        foreplay_ground::ContactKind::Tyre => u.abs().max(v.abs()),
                     }
-                    foreplay_ground::ContactKind::Tyre => u.abs().max(v.abs()),
                 };
                 if q >= 1.0 {
                     continue;
