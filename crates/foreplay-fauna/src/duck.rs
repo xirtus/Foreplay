@@ -8,7 +8,7 @@ use crate::beak::{Bill, Lid, clouds, seam, sheets, slit};
 use crate::coat::smooth;
 use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
 use crate::seabird::{
-    COVERT, Face, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH, Tail,
+    COVERT, Face, Hunt, Kind, Legs, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH, Tail,
 };
 use crate::fowl::{CURL, Fan};
 use crate::webfoot::{Foot, Toe};
@@ -46,10 +46,14 @@ fn paint(s: Spot) -> Vec3 {
         CURL => vec3(0.006, 0.012, 0.011) * tone,
         THIGH => grey * tone,
         _ => {
-            let green = vec3(0.005, 0.012, 0.008).lerp(vec3(0.008, 0.010, 0.022), 0.30 * smooth(1.6, 0.4, s.r));
-            let ring = smooth(0.60, 0.63, s.q + 0.02 * odd);
-            let breast = smooth(0.72, 0.76, s.q + 0.03 * odd);
-            let c = green.lerp(WHITE, ring).lerp(CHESTNUT * (0.85 + 0.4 * smooth(0.7, 1.0, s.u)), breast);
+            // Melanin stays dark. The colour that moves with the light comes from film.
+            let hood = vec3(0.0035, 0.0055, 0.0048);
+            // A narrow collar curves with the throat. Adjacent feather
+            // tips break its edges without broadening the entire band.
+            let collar = s.q + 0.010 * odd - 0.055 * smooth(1.7, 3.0, s.r);
+            let ring = smooth(0.603, 0.613, collar);
+            let breast = smooth(0.637, 0.647, collar);
+            let c = hood.lerp(WHITE, ring).lerp(CHESTNUT * (0.85 + 0.4 * smooth(0.7, 1.0, s.u)), breast);
             // Behind the breast grey flanks and a brown back, then black.
             let flank = smooth(1.10, 1.20, s.q + 0.08 * odd + 0.10 * (1.6 - s.r));
             let body = grey.lerp(BROWN * (0.7 + 0.3 * waves), 0.8 * smooth(1.05, 0.55, s.r + 0.2 * odd));
@@ -67,7 +71,7 @@ fn film(s: Spot) -> Vec2 {
         CURL => vec2(520.0, 0.020 * on),
         ARM_QUILL => vec2(470.0, 0.050 * on * smooth(0.40, 0.46, s.u) * smooth(0.89, 0.86, s.u)),
         COVERT | UPPER_COVERT | TERTIAL | HAND_QUILL | QUILL | LINING | TAIL | THIGH => Vec2::ZERO,
-        _ => vec2(546.0 - 26.0 * smooth(1.6, 0.4, s.r), 0.085 * on * smooth(0.62, 0.59, s.q)),
+        _ => vec2(546.0 - 26.0 * smooth(1.6, 0.4, s.r), 0.048 * on * smooth(0.61, 0.58, s.q)),
     }
 }
 
@@ -86,8 +90,14 @@ const CURLS: &[Fan] = &[Fan {
 
 const HOLE: [[f32; 2]; 2] = [[7.9, 15.3], [4.3, 15.3]];
 
-fn naked(_: Vec3) -> f32 {
-    -1.0
+const EYE: Vec2 = vec2(21.1, -31.0);
+const IRIS: Vec3 = vec3(0.046, 0.020, 0.009);
+
+// Bare roots are farther from the front corner because the vanes sweep back
+// across it. Estimated on the side view, in the same bill frame as the eye.
+fn naked(q: Vec3) -> f32 {
+    let d = vec2(q.y, q.z) - EYE;
+    1.0 - vec2(d.x / 3.6, (d.y - 1.0) / 5.6).length_squared()
 }
 
 /// Pale yellow with a green tinge, orange along its edge, and a dark saddle
@@ -115,7 +125,8 @@ fn cut(q: Vec3, h: f32, upper: bool) -> f32 {
 }
 
 fn skin(q: Vec3) -> (Vec3, f32) {
-    (dye(q), 0.10 * clouds(vec2(q.z, q.y) * 0.6))
+    let colour = if naked(q) > 0.0 { BLACK } else { dye(q) };
+    (colour, 0.10 * clouds(vec2(q.z, q.y) * 0.6))
 }
 
 static ARM: Arm = Arm {
@@ -132,23 +143,28 @@ static ARM: Arm = Arm {
 pub static MALLARD: Kind = Kind {
     name: "mallard drake",
     who: foreplay_eyes::AnimalEye::Mallard,
+    // Side profile checked against Frankyboy5, Mallard close-up.jpg
+    // (Wikimedia Commons, public domain). Sweep the throat and nape back
+    // together. Width is estimated. The longer curve adds 7.3 mm before
+    // the breast, so move the marks with it, leaving the trunk in place.
     stand: Shape {
         line: &[
             [6.4, -2.7, 27.1, 4.3, 11.8],
-            [8.2, -6.6, 33.1, 6.2, 13.8],
-            [9.7, -10.8, 40.2, 8.6, 16.0],
-            [10.5, -15.2, 48.7, 12.6, 17.8],
-            [10.2, -19.0, 54.3, 14.9, 18.8],
-            [9.1, -23.6, 54.6, 17.9, 19.0],
-            [6.8, -27.8, 49.8, 17.3, 18.8],
-            [3.1, -31.3, 42.7, 17.3, 18.5],
-            [-1.8, -33.8, 36.1, 17.7, 18.5],
-            [-7.7, -35.2, 31.2, 18.1, 18.6],
-            [-14.0, -35.8, 28.8, 20.2, 19.2],
-            [-20.0, -36.2, 27.9, 26.6, 20.0],
-            [-26.1, -37.7, 26.1, 33.4, 21.2],
-            [-40.0, -41.0, 26.0, 40.0, 27.0],
-            [-49.7, -44.5, 31.8, 71.7, 39.1],
+            [8.2, -6.6, 33.1, 5.8, 13.8],
+            [9.7, -10.8, 37.8, 7.0, 16.0],
+            [10.5, -15.2, 45.0, 7.8, 17.8],
+            [10.7, -20.5, 47.8, 8.5, 19.0],
+            [10.5, -26.2, 48.5, 9.4, 20.0],
+            [9.5, -31.8, 46.1, 10.5, 20.7],
+            [7.4, -36.6, 42.8, 11.6, 21.2],
+            [4.1, -40.5, 38.5, 12.1, 21.5],
+            [-0.2, -43.3, 33.5, 12.4, 21.4],
+            [-5.3, -44.9, 30.6, 12.6, 21.1],
+            [-11.0, -45.8, 30.0, 13.3, 20.7],
+            [-17.2, -45.8, 30.6, 14.8, 20.6],
+            [-26.1, -44.9, 26.5, 19.1, 21.8],
+            [-40.0, -44.8, 20.8, 33.4, 27.0],
+            [-49.7, -47.8, 21.0, 69.5, 39.1],
             [-61.7, -55.4, 34.1, 90.0, 57.1],
             [-75.0, -72.9, 40.6, 76.1, 63.7],
             [-83.6, -91.5, 44.6, 60.2, 65.8],
@@ -161,26 +177,29 @@ pub static MALLARD: Kind = Kind {
             [-86.0, -203.2, 5.3, 5.3, 38.1],
             [-86.0, -223.5, 4.0, 4.0, 40.3],
         ],
-        marks: [90.6, 178.7, 229.8],
+        marks: [97.9, 186.0, 237.1],
         bow: 0.43,
     },
+    // From first_pass/fly.py (start 0.12). Ease the bend into the
+    // existing shoulder position so the flying nape stays continuous.
     fly: Shape {
         line: &[
             [6.4, -2.7, 27.1, 4.3, 11.8],
-            [8.2, -6.6, 33.1, 6.2, 13.8],
-            [9.7, -10.8, 40.2, 8.6, 16.0],
-            [10.5, -15.2, 48.7, 12.6, 17.8],
-            [10.2, -19.0, 54.3, 14.9, 18.8],
-            [9.1, -23.6, 54.6, 17.9, 19.0],
-            [7.0, -27.9, 49.8, 17.3, 18.8],
-            [3.8, -31.9, 42.7, 17.3, 18.5],
-            [-0.1, -35.7, 36.1, 17.7, 18.5],
-            [-4.6, -39.8, 31.2, 18.1, 18.6],
-            [-8.7, -44.6, 28.8, 20.2, 19.2],
-            [-11.8, -49.7, 27.9, 26.6, 20.0],
-            [-13.8, -55.7, 26.1, 34.5, 21.2],
-            [-15.5, -69.9, 26.0, 47.5, 27.0],
-            [-16.1, -80.2, 31.8, 64.0, 39.1],
+            [8.2, -6.6, 33.1, 5.8, 13.8],
+            [9.7, -10.8, 37.8, 7.0, 16.0],
+            [10.5, -15.2, 45.0, 7.8, 17.8],
+            [10.7, -20.5, 47.8, 8.5, 19.0],
+            [10.5, -26.2, 48.5, 9.4, 20.0],
+            [9.3, -31.8, 46.1, 10.5, 20.7],
+            [7.3, -36.8, 42.8, 11.6, 21.2],
+            [4.9, -41.2, 38.5, 12.2, 21.5],
+            [1.8, -45.5, 33.5, 12.8, 21.4],
+            [-2.1, -49.7, 28.4, 14.1, 21.1],
+            [-6.1, -54.3, 25.0, 16.7, 20.7],
+            [-9.7, -59.4, 22.5, 19.2, 20.6],
+            [-12.8, -65.5, 21.0, 25.0, 21.8],
+            [-15.1, -72.5, 22.5, 42.0, 27.0],
+            [-16.2, -82.5, 25.8, 69.5, 39.1],
             [-16.9, -96.4, 34.1, 83.0, 56.0],
             [-18.0, -118.3, 40.6, 76.1, 63.7],
             [-19.0, -138.8, 44.6, 60.2, 65.8],
@@ -193,7 +212,7 @@ pub static MALLARD: Kind = Kind {
             [-24.6, -250.9, 5.3, 5.3, 53.3],
             [-25.6, -271.2, 4.0, 4.0, 56.4],
         ],
-        marks: [90.6, 178.7, 229.8],
+        marks: [89.8, 177.9, 229.0],
         bow: 0.43,
     },
     bill: Bill {
@@ -205,7 +224,7 @@ pub static MALLARD: Kind = Kind {
         bare: &[[4.3, 22.8], [-1.7, 22.4], [-7.4, 23.3], [-5.7, 18.7], [-4.4, 14.2], [-4.2, 10.2], [-5.3, 6.5], [-5.8, 4.8], [-3.0, 2.1]],
         root: &[[-20.0, -5.8], [60.0, -5.8]],
         wide: &[[-9.8, 12.0], [-0.7, 10.4], [9.5, 9.4], [19.7, 9.8], [32.4, 11.2], [39.1, 10.6], [42.6, 8.0], [45.2, 3.0]],
-        eye: vec2(21.1, -31.0),
+        eye: EYE,
         jaw: 11.0,
         horn,
         cut,
@@ -215,18 +234,20 @@ pub static MALLARD: Kind = Kind {
     },
     ball: 6.6,
     open: 3.6,
-    iris: vec3(0.0060, 0.0035, 0.0022),
+    iris: IRIS,
     pupil: 0.45,
-    fleck: (vec3(0.0060, 0.0035, 0.0022), 0.0),
+    fleck: (IRIS, 0.0),
+    // tools/first_pass/head.py: 41 by 29 points at about 0.18 mm per
+    // point, front corner 22 degrees low. Lid width and pigments estimated.
     lid: Lid {
-        ring: vec3(0.200, 0.160, 0.150),
-        bead: vec3(0.200, 0.160, 0.150),
+        ring: vec3(0.019, 0.014, 0.012),
+        bead: vec3(0.035, 0.025, 0.019),
         beads: 50.0,
         bold: 0.12,
-        fat: 0.20,
-        corners: [0.22, 0.12],
-        shade: 0.02,
-        almond: [0.42, 0.66],
+        fat: 0.10,
+        corners: [0.18, 0.16],
+        shade: 0.06,
+        almond: [0.38, 0.805],
     },
     plumes: &[[0.0, 3.0], [0.1, 4.5], [0.4, 6.0], [0.8, 9.0], [1.2, 18.0], [2.0, 26.0], [3.0, 32.0], [4.0, 36.0]],
     slim: 0.45,
@@ -236,7 +257,7 @@ pub static MALLARD: Kind = Kind {
     sleek: 1.0,
     crest: [0.72, 0.0, 0.0],
     shut: Shut {
-        bend: 118.0,
+        bend: 125.3,
         long: 190.0,
         top: &[[0.00, 1.00], [0.15, 0.62], [0.50, 0.42], [1.00, 0.40]],
         low: &[[0.00, 1.35], [0.20, 1.55], [0.60, 1.50], [1.00, 1.30]],
@@ -307,3 +328,25 @@ pub static MALLARD: Kind = Kind {
     flipper: None,
     fowl: None,
 };
+
+#[test]
+fn mallard_lids_follow_the_measured_opening_and_clear_the_cornea() {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+    let bird = &MALLARD;
+    let edge = |a| bird.lid.at(a, 0.0, bird.ball, bird.open);
+    let diameter = |a| edge(a).0 + edge(a + PI).0;
+    let front = -22.0_f32.to_radians();
+    // Within one point of the side photograph in tools/first_pass/head.py.
+    assert!((diameter(front) - 41.0 * 0.18).abs() < 0.18);
+    assert!((diameter(front + FRAC_PI_2) - 29.0 * 0.18).abs() < 0.18);
+
+    let eye = bird.sight(7).anatomy;
+    for i in 0..360 {
+        let (radius, height, _) = edge(i as f32 * TAU / 360.0);
+        let lid = vec3(radius, 0.0, height);
+        let (surface, _) = eye.outer_point(lid);
+        let cornea = surface.length() * bird.ball / eye.globe_radius;
+        assert!(lid.length() >= cornea, "buried wet edge at {i} degrees");
+    }
+}
