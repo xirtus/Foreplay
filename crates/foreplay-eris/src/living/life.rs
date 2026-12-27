@@ -1411,8 +1411,17 @@ pub struct Person {
     pub ties: Vec<Tie>,
     /// Derived hot key array mirroring `ties[i].who` for the first 32 ties (zero bytes in `pack`).
     pub(crate) tie_ids: [Id; 32],
+    /// Derived eviction scores mirroring `ties[0..32]` when `!tie_least_dirty` (zero bytes in `pack`).
+    pub(crate) tie_least: [f32; 32],
+    pub(crate) tie_least_dirty: bool,
     /// Conservative derived flag: true if any tie may have `spark > 0.0` (zero bytes in `pack`).
     pub(crate) has_spark: bool,
+    /// Derived cache for `memories.mood(now)`; `mood_ref < 0.0` marks invalid (zero bytes in `pack`).
+    pub(crate) mood_ref: f64,
+    pub(crate) mood_mem_num: f64,
+    pub(crate) mood_mem_den: f64,
+    pub(crate) mood_mark_num: f32,
+    pub(crate) mood_mark_den: f32,
     /// Employers asked, and when.
     pub asked: Vec<(PlaceId, Time)>,
     pub begged: Time,
@@ -1480,7 +1489,14 @@ impl Person {
             jailed_until: 0,
             ties: Vec::new(),
             tie_ids: [Id::MAX; 32],
+            tie_least: [0.0; 32],
+            tie_least_dirty: false,
             has_spark: false,
+            mood_ref: -1.0,
+            mood_mem_num: 0.0,
+            mood_mem_den: 0.0,
+            mood_mark_num: 0.0,
+            mood_mark_den: 0.0,
             asked: Vec::new(),
             begged: 0,
             tip: None,
@@ -1514,20 +1530,74 @@ impl Person {
         !self.pension && self.student.is_none()
     }
 
-    /// Rebuilds the derived `tie_ids` and `has_spark` caches from `self.ties`.
+    /// Rebuilds the derived `tie_ids`, `tie_least`, and `has_spark` caches from `self.ties`.
     #[inline]
     pub(crate) fn sync_tie_cache(&mut self) {
         self.tie_ids = [Id::MAX; 32];
+        self.tie_least = [0.0; 32];
         let mut has_spark = false;
         for (i, t) in self.ties.iter().enumerate() {
             if i < 32 {
                 self.tie_ids[i] = t.who;
+                self.tie_least[i] = tie_least_score(t);
             }
             if t.spark > 0.0 {
                 has_spark = true;
             }
         }
+        self.tie_least_dirty = false;
         self.has_spark = has_spark;
+    }
+
+    #[inline]
+    pub(crate) fn update_tie_least(&mut self, i: usize) {
+        if i < 32 && !self.tie_least_dirty {
+            self.tie_least[i] = tie_least_score(&self.ties[i]);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn invalidate_mood(&mut self) {
+        self.mood_ref = -1.0;
+    }
+
+    /// Cached equivalent of `self.memories.mood(now)`: 0 `exp()` when `now == mood_ref`,
+    /// 1 `exp()` when `now > mood_ref`, and 0 heap derefs on cache hits.
+    #[inline]
+    pub(crate) fn mood_cached(&mut self, now: f64) -> f32 {
+        const MEM_TAU: f64 = 21.0 * DAY as f64;
+        if self.memories.list.is_empty() && self.memories.marks.is_empty() {
+            return 0.0;
+        }
+        if self.mood_ref >= 0.0 && now >= self.mood_ref {
+            let decay = if now == self.mood_ref {
+                1.0
+            } else {
+                (-(now - self.mood_ref) / MEM_TAU).exp()
+            };
+            let sum = self.mood_mem_num * decay + f64::from(self.mood_mark_num);
+            let all = self.mood_mem_den * decay + f64::from(self.mood_mark_den);
+            return (sum / (all + 0.5)) as f32;
+        }
+        let mut m_num = 0.0f64;
+        let mut m_den = 0.0f64;
+        for m in &self.memories.list {
+            let w = f64::from(m.strength) * (-(now - m.when).max(0.0) / MEM_TAU).exp();
+            m_num += f64::from(m.feel) * w;
+            m_den += w;
+        }
+        let mut k_num = 0.0f32;
+        let mut k_den = 0.0f32;
+        for m in &self.memories.marks {
+            k_num += m.feel * 0.1;
+            k_den += 0.1;
+        }
+        self.mood_ref = now;
+        self.mood_mem_num = m_num;
+        self.mood_mem_den = m_den;
+        self.mood_mark_num = k_num;
+        self.mood_mark_den = k_den;
+        ((m_num + f64::from(k_num)) / (m_den + f64::from(k_den) + 0.5)) as f32
     }
 
     pub fn tie(&self, who: Id) -> Option<&Tie> {
@@ -1575,26 +1645,41 @@ impl Person {
                 if len < 32 {
                     self.ties.push(new);
                     self.tie_ids[len] = who;
+                    self.tie_least[len] = 0.0;
                     (len, false)
                 } else {
-                    let least = |t: &Tie| {
-                        t.known
-                            + t.like.abs() * 2.0
-                            + t.spark * 4.0
-                            + if t.owes > 0 { 5.0 } else { 0.0 }
-                    };
-                    let mut best_i = 0usize;
-                    let mut best_s = least(&self.ties[0]);
-                    for i in 1..len {
-                        let sc = least(&self.ties[i]);
-                        if sc.total_cmp(&best_s).is_lt() {
-                            best_s = sc;
-                            best_i = i;
+                    let best_i = if len == 32 {
+                        if self.tie_least_dirty {
+                            for (i, t) in self.ties.iter().enumerate() {
+                                self.tie_least[i] = tie_least_score(t);
+                            }
+                            self.tie_least_dirty = false;
                         }
-                    }
+                        let mut bi = 0usize;
+                        let mut bs = self.tie_least[0];
+                        for (i, &sc) in self.tie_least.iter().enumerate().skip(1) {
+                            if sc.total_cmp(&bs).is_lt() {
+                                bs = sc;
+                                bi = i;
+                            }
+                        }
+                        bi
+                    } else {
+                        let mut bi = 0usize;
+                        let mut bs = tie_least_score(&self.ties[0]);
+                        for (i, t) in self.ties.iter().enumerate().skip(1) {
+                            let sc = tie_least_score(t);
+                            if sc.total_cmp(&bs).is_lt() {
+                                bs = sc;
+                                bi = i;
+                            }
+                        }
+                        bi
+                    };
                     self.ties[best_i] = new;
                     if best_i < 32 {
                         self.tie_ids[best_i] = who;
+                        self.tie_least[best_i] = 0.0;
                     }
                     (best_i, true)
                 }
@@ -1611,6 +1696,7 @@ impl Person {
     /// Makes room by forgetting the one who matters least.
     pub fn tie_mut(&mut self, who: Id) -> &mut Tie {
         let i = self.tie_mut_idx(who);
+        self.tie_least_dirty = true;
         &mut self.ties[i]
     }
 
@@ -1619,6 +1705,11 @@ impl Person {
         let days = self.money as f32 / 4200.0;
         1.0 - (days / 9.0).clamp(0.0, 1.0)
     }
+}
+
+#[inline]
+fn tie_least_score(t: &Tie) -> f32 {
+    t.known + t.like.abs() * 2.0 + t.spark * 4.0 + if t.owes > 0 { 5.0 } else { 0.0 }
 }
 
 /// One post at one employer.
