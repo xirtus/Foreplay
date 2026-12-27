@@ -688,15 +688,53 @@ impl Field {
     }
     /// Press a disc down with a load, compacting without removing (tyres, landing chunks, patting).
     pub fn press(&mut self, x: f32, z: f32, r: f32, kpa: f32, amount: f32) -> f32 {
+        self.apply_contact(&foreplay_ground::GroundContact {
+            flat: amount,
+            ..foreplay_ground::GroundContact::paw([x, z], 0.0, r, kpa)
+        })
+    }
+
+    /// Applies a shared [`foreplay_ground::GroundContact`] event (foot, paw or tyre) to this snow
+    /// field, using `contact.flat` as the compaction blend amount in `0..=1`. Returns the deepest
+    /// sink (m).
+    pub fn apply_contact(&mut self, contact: &foreplay_ground::GroundContact) -> f32 {
+        let [x, z] = contact.at;
+        let [ax, az] = contact.half;
+        if !(ax > 0.0 && az > 0.0 && contact.kpa > 0.0) {
+            return 0.0;
+        }
+        let amount = contact.flat.clamp(0.0, 1.0);
         let Grid { gn, cell, half, .. } = self.g;
-        let (i0, i1) = self.g.range(x, r);
-        let (j0, j1) = self.g.range(z, r);
-        let rf = rho_for_pressure(kpa);
+        let reach = contact.reach();
+        let (i0, i1) = self.g.range(x, reach);
+        let (j0, j1) = self.g.range(z, reach);
+        let (s, c) = if contact.heading == 0.0 {
+            (0.0, 1.0)
+        } else {
+            (contact.heading.dsin(), contact.heading.dcos())
+        };
+        let rf = rho_for_pressure(contact.kpa);
         let mut sink: f32 = 0.0;
         for j in j0..=j1 {
             for i in i0..=i1 {
                 let (dx, dz) = (i as f32 * cell - half - x, j as f32 * cell - half - z);
-                let q = (dx * dx + dz * dz) / (r * r);
+                let q = if contact.kind == foreplay_ground::ContactKind::Paw
+                    && contact.heading == 0.0
+                    && ax == az
+                {
+                    (dx * dx + dz * dz) / (ax * ax)
+                } else {
+                    let (u, v) = ((dx * c + dz * s) / ax, (-dx * s + dz * c) / az);
+                    match contact.kind {
+                        foreplay_ground::ContactKind::Paw => u * u + v * v,
+                        foreplay_ground::ContactKind::Foot => {
+                            let width = 0.70 + 0.30 * smooth(-0.35, 0.30, u)
+                                - 0.12 * (-((u + 0.05) / 0.22).powi(2)).dexp();
+                            u * u + (v / width).powi(2)
+                        }
+                        foreplay_ground::ContactKind::Tyre => u.abs().max(v.abs()),
+                    }
+                };
                 if q >= 1.0 {
                     continue;
                 }

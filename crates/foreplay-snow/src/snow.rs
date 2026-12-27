@@ -924,7 +924,10 @@ impl foreplay_lattice::ground::Ground for Snow {
         self.f.deposit(x, z, kg, sx, sz, 0.0, rho, loose, lump);
     }
     fn press(&mut self, x: f32, z: f32, r: f32, kpa: f32, flat: f32) -> f32 {
-        self.f.press(x, z, r, kpa, flat)
+        self.f.apply_contact(&foreplay_ground::GroundContact {
+            flat,
+            ..foreplay_ground::GroundContact::paw([x, z], 0.0, r, kpa)
+        })
     }
     fn plough(
         &mut self,

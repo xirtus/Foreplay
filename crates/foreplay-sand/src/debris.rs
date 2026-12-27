@@ -382,7 +382,15 @@ impl Debris {
                 },
             );
             if low && hit > 1.4 && p.kg > 0.05 {
-                field.press(p.x.x, p.x.z, (p.r * 1.2).max(0.03), 0.4, 0.0);
+                field.apply_contact(&foreplay_ground::GroundContact {
+                    flat: 0.0,
+                    ..foreplay_ground::GroundContact::paw(
+                        [p.x.x, p.x.z],
+                        0.0,
+                        (p.r * 1.2).max(0.03),
+                        0.4 * 80.0,
+                    )
+                });
             }
             let bears = bears(p.s, p.r);
             let hold = if p.s > 0.90 {
@@ -516,7 +524,15 @@ impl Debris {
                 }
                 contact = true;
                 if hit > 1.4 && p.kg > 0.05 {
-                    field.press(p.x.x, p.x.z, (p.r * 1.2).max(0.03), 0.4, 0.0);
+                    field.apply_contact(&foreplay_ground::GroundContact {
+                        flat: 0.0,
+                        ..foreplay_ground::GroundContact::paw(
+                            [p.x.x, p.x.z],
+                            0.0,
+                            (p.r * 1.2).max(0.03),
+                            0.4 * 80.0,
+                        )
+                    });
                 }
             }
             if has {

@@ -766,6 +766,10 @@ impl Shore {
     pub fn press(&mut self, x: f32, z: f32, r: f32, amount: f32, flat: f32) -> f32 {
         self.f.press(x, z, r, amount, flat)
     }
+    /// Applies a shared [`foreplay_ground::GroundContact`] event to the shoreline sand.
+    pub fn apply_contact(&mut self, contact: &foreplay_ground::GroundContact) -> f32 {
+        self.f.apply_contact(contact)
+    }
     /// Drag a round body through the sand and throw a share of it.
     pub fn plough(
         &mut self,
@@ -1562,7 +1566,13 @@ impl foreplay_lattice::ground::Ground for Shore {
     }
     /// The snow's load in kPa, as how far toward packed the skin is pressed.
     fn press(&mut self, x: f32, z: f32, r: f32, kpa: f32, flat: f32) -> f32 {
-        Shore::press(self, x, z, r, clamp(kpa / 80.0, 0.0, 1.0), flat)
+        Shore::apply_contact(
+            self,
+            &foreplay_ground::GroundContact {
+                flat,
+                ..foreplay_ground::GroundContact::paw([x, z], 0.0, r, clamp(kpa, 0.0, 80.0))
+            },
+        )
     }
     fn plough(
         &mut self,
