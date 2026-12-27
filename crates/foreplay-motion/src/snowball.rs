@@ -906,8 +906,8 @@ impl Thrower {
             flow.sways = (flow.sways + (2.0 * (0.70 - hurts)).clamp(-0.60, 0.10) * dt).clamp(0.0, SWAYS);
         }
         if let Some(give) = &mut self.give {
-            // Who throws or heaves holds the back tight for it. How much is a guess.
-            let tight = matches!(self.act, Act::Throw { .. } | Act::Dig { .. } | Act::Heave { .. } | Act::Lay { .. });
+            // Who throws or works with a shovel holds the back tight for it. How much is a guess.
+            let tight = self.shovel || matches!(self.act, Act::Throw { .. });
             give.much += (if tight { 0.1 } else { 1.0 } - give.much) * (1.0 - (-8.0 * dt).exp());
             let (one, g) = (&self.legs.one, &mut now.wading.body);
             let strain = [&one.joints.trunk[1..], &one.joints.neck].map(|p| p.iter().map(|j| one.rules.pain(g, *j)).fold(0.0, f32::max));

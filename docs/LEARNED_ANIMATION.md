@@ -861,7 +861,7 @@ rolls a ball first heaps up one of 17 cm radius, how far somebody bends over it 
 they turn then, how long setting down takes (1.35 s), how high a load is carried, and with a
 shovel: how the back turns to throw to the side and how it is taken out of the snow. For the igloo:
 that the next block lies ready, cut from the floor, and how low somebody ducks. For the joins: how heavy
-the snow of a ball is (400 kg in a cubic metre), how high a block is, how tight a back is held for a throw or a shovel load, that who bends over gives less, and how much of the balance the hips do (`SWAYS`).
+the snow of a ball is (400 kg in a cubic metre), how high a block is, how tight a back is held for a throw or with a shovel, that who bends over gives less, and how much of the balance the hips do (`SWAYS`).
 
 Clothes for it are "snow pants" (hems hooked to the boots) and "ski jacket". To look at it:
 `cargo run --release -p foreplay-showcase --example snowplay_stills -- OUT.ppm wade 5 480 270 3`,
