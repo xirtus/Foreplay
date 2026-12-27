@@ -53,10 +53,43 @@ struct Hide {
 struct Place {
     wound: Wound,
     hide: Hide,
+    ground: Under,
     does: Does,
     /// Grams that were bitten off here, and whether some of it just now.
     had: f32,
     gave: bool,
+}
+
+/// The ground round a place: asking the land itself for every corner takes far too long.
+#[derive(Default)]
+struct Under {
+    from: Vec2,
+    high: Vec<f32>,
+}
+
+impl Under {
+    const SIDE: usize = 33;
+    const STEP: f32 = 0.10;
+
+    fn near(&mut self, at: Vec3) {
+        let half = 0.5 * Self::STEP * (Self::SIDE - 1) as f32;
+        let middle = Vec2::new(at.x, at.z);
+        if !self.high.is_empty() && middle.distance(self.from + half) < 0.6 {
+            return;
+        }
+        self.from = middle - half;
+        let of = |i: usize| self.from + Vec2::new((i % Self::SIDE) as f32, (i / Self::SIDE) as f32) * Self::STEP;
+        self.high = (0..Self::SIDE * Self::SIDE).map(|i| ground_height(of(i).x, of(i).y)).collect();
+    }
+
+    fn at(&self, p: Vec3) -> f32 {
+        let last = (Self::SIDE - 1) as f32;
+        let q = ((Vec2::new(p.x, p.z) - self.from) / Self::STEP).clamp(Vec2::ZERO, Vec2::splat(last - 0.001));
+        let (i, f) = (q.floor().as_uvec2(), q.fract());
+        let h = |x: u32, y: u32| self.high[(i.y + y) as usize * Self::SIDE + (i.x + x) as usize];
+        let [a, b] = [0, 1].map(|y| h(0, y) + (h(1, y) - h(0, y)) * f.x);
+        a + (b - a) * f.y
+    }
 }
 
 struct Sore {
@@ -125,7 +158,7 @@ impl Sores {
             let (under, body) = (plan.under(), plan.grow(0.012));
             let wound = Wound::at(&plan, &under, &body, &pose, teeth, jaw, 4.0 * jaw, detail);
             let hide = skin.under(&wound);
-            let place = Place { wound, hide, does: Does::Nothing, had: 0.0, gave: false };
+            let place = Place { wound, hide, ground: Under::default(), does: Does::Nothing, had: 0.0, gave: false };
             let mesh = place.mesh();
             (Box::new(place), mesh)
         });
@@ -154,7 +187,7 @@ impl Sores {
                 s.late = 0.0;
                 return true;
             }
-            for _ in 0..if film { 2 } else { 1 } {
+            for turn in 0..if film { 2 } else { 1 } {
                 if s.busy.as_ref().is_some_and(|b| film || b.is_finished())
                     && let Some(Ok((mut place, mesh))) = s.busy.take().map(JoinHandle::join)
                 {
@@ -167,6 +200,7 @@ impl Sores {
                 let (does, at) = teeth(s.prey, s.part);
                 s.bitten |= does != Does::Nothing;
                 if s.late > 0.0
+                    && turn == 0
                     && s.bitten
                     && !s.rests(does, &pose)
                     && let Some(mut place) = s.place.take()
@@ -176,7 +210,8 @@ impl Sores {
                     s.late = 0.0;
                     s.busy = Some(std::thread::spawn(move || {
                         place.step(time, &pose, does, at);
-                        let mesh = place.mesh();
+                        // A film asks for it when it takes a picture.
+                        let mesh = if film { Mesh::default() } else { place.mesh() };
                         (place, mesh)
                     }));
                 }
@@ -204,8 +239,10 @@ impl Sores {
         let mut all = Mesh::default();
         for s in self.all.iter().filter(|s| s.shown) {
             let first = all.vertices.len() as u32;
-            all.vertices.extend(&s.mesh.vertices);
-            all.indices.extend(s.mesh.indices.iter().map(|i| first + i));
+            let now = s.place.as_ref().filter(|_| self.film.is_some()).map(|p| p.mesh());
+            let mesh = now.as_ref().unwrap_or(&s.mesh);
+            all.vertices.extend(&mesh.vertices);
+            all.indices.extend(mesh.indices.iter().map(|i| first + i));
         }
         all
     }
@@ -295,13 +332,15 @@ impl Place {
                 Does::Holds => w.holds(at, turn),
                 Does::Tears => {
                     w.lets_go();
-                    w.bites(at, turn);
+                    let some = w.bites(at, turn);
+                    if std::env::var("DBG").is_ok() { println!("DBG bites {some} at {at:.2}, {}", w.told()); }
                 }
             }
             self.does = does;
         }
-        let ground = |p: Vec3| ground_height(p.x, p.z);
-        w.step(dt, pose, (does == Does::Tears).then_some((at, turn)), &ground);
+        let ground = &mut self.ground;
+        ground.near(pose.joints.first().map_or(Vec3::ZERO, |j| j.1));
+        w.step(dt, pose, (does == Does::Tears).then_some((at, turn)), &|p| ground.at(p));
         if does == Does::Tears && w.loose() {
             self.had += w.eats();
             w.lets_go();
@@ -317,7 +356,7 @@ impl Place {
             self.adds(&mut mesh, &layer);
         }
         for d in &self.wound.drops {
-            drops(&mut mesh, d.at, d.much, d.fell);
+            drops(&mut mesh, &self.ground, d.at, d.much, d.fell);
         }
         mesh
     }
@@ -405,12 +444,12 @@ fn sore(c: &Corner, rough: f32, hair: f32, grain: Vec3) -> Vertex {
 }
 
 /// A drop of blood in the air, or the spot it made on the ground.
-fn drops(mesh: &mut Mesh, at: Vec3, much: f32, fell: bool) {
+fn drops(mesh: &mut Mesh, ground: &Under, at: Vec3, much: f32, fell: bool) {
     let ball = (much * 0.75 / std::f32::consts::PI).cbrt();
     // Half a millimetre thick when it lies, but for what the ground drinks.
     let wide = if fell { (much / (std::f32::consts::PI * 3.0e-4)).sqrt() } else { ball };
     let up = if fell {
-        let h = |x: f32, z: f32| ground_height(at.x + x, at.z + z);
+        let h = |x: f32, z: f32| ground.at(at + Vec3::new(x, 0.0, z));
         Vec3::new(h(-0.03, 0.0) - h(0.03, 0.0), 0.06, h(0.0, -0.03) - h(0.0, 0.03)).normalize_or(Vec3::Y)
     } else {
         Vec3::Y

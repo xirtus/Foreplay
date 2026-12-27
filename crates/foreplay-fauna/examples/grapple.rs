@@ -310,6 +310,10 @@ pub(crate) fn hunt([cat, prey]: [&str; 2], fine: f32, out: Option<&str>, set: im
             want.speed = 1.3f32.min(0.35 + to.length()) * on * on;
             want.turn = turn(yaw, 1.5);
             want.head = Head::Easy;
+            if now == "drag" && want.turn.abs() > 0.1 {
+                // Prey trails only after one that walks.
+                want.speed = want.speed.max(0.55 * cat.hip);
+            }
         } else if is == "round" {
             want.turn = turn(faces, 0.9);
         }

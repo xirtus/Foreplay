@@ -426,6 +426,11 @@ impl Ground {
         }) && !self.water(p).is_finite()
     }
 
+    /// Whether somebody can set a foot there, if only just.
+    fn walks(&self, p: Vec2) -> bool {
+        cell(p).is_some_and(|c| self.cost[c].is_some()) && !self.water(p).is_finite()
+    }
+
     pub(super) fn slope(&self, p: Vec2) -> f32 {
         let d = |v: Vec2| (self.at(p + v) - self.at(p - v)) / (2.0 * v.length());
         Vec2::new(d(Vec2::X * 0.6), d(Vec2::Y * 0.6)).length()
@@ -1241,6 +1246,28 @@ impl Wildlife {
         });
         let land = 3.0 * land.count() as f32;
         land + self.flock.hidden(eye, at) + 9.0 * self.herd.iter().filter(near).count() as f32
+    }
+
+    /// Where the one at `k` has its teeth, and how much of itself, of its prey, of land and
+    /// plants stands between them and an eye. For pictures.
+    pub(super) fn teeth(&self, k: usize, eye: Vec3) -> (Vec3, f32) {
+        let h = &self.herd[k];
+        let at = h.walker.bite_at();
+        let prey = h.catch.map(|c| &self.herd[c.prey]);
+        let bodies: Vec<_> = std::iter::once(h).chain(prey).map(|d| d.walker.trunk_of()).collect();
+        let long = eye.distance(at);
+        let steps = (long / 0.05).ceil() as usize;
+        let much = (0..steps).map(|n| eye.lerp(at, n as f32 / steps as f32)).filter(|p| p.distance(at) > 0.12);
+        let much = much.map(|p| {
+            let within = bodies.iter().filter(|t| {
+                let line = t.ends[1] - t.ends[0];
+                let on = ((p - t.ends[0]).dot(line) / line.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                p.distance(t.ends[0] + line * on) < 1.1 * t.thick
+            });
+            let land = crate::road::ground_height(p.x, p.z) > p.y - 0.03;
+            within.count() as f32 + if land { 2.0 } else { 0.0 }
+        });
+        (at, 0.25 * much.sum::<f32>() + 2.0 * self.flock.hidden(eye, at))
     }
 
     /// So many hours on in Eris's book, for pictures.
@@ -2344,8 +2371,7 @@ impl Wildlife {
             if d.way.is_empty() || d.catch.is_none_or(|c| c.rests()) {
                 want = Intent::STAND;
             } else if want.turn.abs() > 0.1
-                && ground.straight(at, at + ahead * 1.2)
-                && ground.dry(at + ahead * 1.2)
+                && [0.4, 0.8].into_iter().all(|far| ground.walks(at + ahead * far))
             {
                 // What it drags trails after it only while it walks: it goes in a curve.
                 want.speed = want.speed.max(0.55 * d.plan.hip);
@@ -2910,9 +2936,7 @@ mod tests {
                 && cat.doing == Doing::Holding
             {
                 from.get_or_insert(deer.at());
-                if (t * 20.0) as i32 % 20 == 0 {
-                    println!("DBG {t:.1} {:.1} {:.1} yaw {:.2} v {:.2}, {:?}", cat.at(), deer.at(), cat.walker.yaw, cat.walker.speed, cat.way.iter().take(3).collect::<Vec<_>>());
-                }
+                if (t * 20.0) as i32 % 40 == 0 { println!("DBG {t:.1} {:.1} {:.1} yaw {:.2} v {:.2} walks {:?} {:?}", cat.at(), deer.at(), cat.walker.yaw, cat.walker.speed, [0.4, 0.8].map(|f| wild.ground.walks(cat.at() + Vec2::new(cat.walker.yaw.sin(), cat.walker.yaw.cos()) * f)), cat.way.first()); }
                 time = t;
                 if t > 2.5 {
                     let up = deer.walker.upper().unwrap();
@@ -2922,6 +2946,33 @@ mod tests {
             }
         }
         panic!("it never got to its meal");
+    }
+
+    /// Whom it eats comes open: skin first, then what lies under it.
+    #[test]
+    fn a_deer_is_torn_open() {
+        let world = World::build().unwrap();
+        let mut wild = Wildlife::new(&world).unwrap();
+        wild.arrive(&Wildlife::grow().unwrap());
+        wild.sores.film = Some(Species::Puma);
+        for _ in 0..300 {
+            wild.frame(0.1, None);
+        }
+        assert!(wild.hunt(Species::Puma, Species::Deer));
+        let mut ate = 0.0;
+        for _ in 0..24000 {
+            wild.frame(1.0 / 24.0, None);
+            let Some((_, _, eats)) = wild.catch(Species::Puma) else {
+                continue;
+            };
+            ate += if eats { 1.0 / 24.0 } else { 0.0 };
+            if ate > 25.0 {
+                break;
+            }
+        }
+        let had = wild.herd.iter().find_map(|h| h.catch).map_or(0, |c| c.had);
+        println!("{had} pieces, {:.0} g in {ate:.0} s", wild.sores.had());
+        assert!(had >= 2 && wild.sores.had() > 5.0, "{had} pieces came off");
     }
 
     /// One that is seen too soon gives up, and the other one lives on.

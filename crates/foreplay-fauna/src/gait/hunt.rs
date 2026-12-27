@@ -12,6 +12,8 @@ use super::solid::{Ball, Of};
 use super::*;
 
 const G: f32 = 9.81;
+/// How fast a body that is in another one comes out of it, in the speed of a jump of a leg's length.
+const PUSH: f32 = 2.0;
 
 /// Where one animal can be held by another. See [`Walker::on`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,8 +248,7 @@ pub(super) struct Load {
     /// How high it carries it, in leg lengths.
     high: f32,
     /// Turns this way round, 1 or -1, whichever is nearer, until it is there.
-    /// None before it has thought about it.
-    round: Option<f32>,
+    round: f32,
     /// Where its teeth are from its body, and their speed.
     off: [Vec3; 2],
     neck: Option<([f32; 4], [[f32; 2]; 4])>,
@@ -508,7 +509,7 @@ impl Walker {
         let out = trunk.filter(|t| t.back.length() > 0.3).map_or(own(at), |t| own(self.at - t.back));
         let side = if out.x < 0.0 { -1.0 } else { 1.0 };
         let wide = if self.near.is_some_and(|(t, _)| t.mass > 0.35 * self.plan.mass) { 0.52 } else { 0.42 };
-        self.load = Some(Load { side, wide, round: None, told: 0.0, high: 0.40, off: [own(self.bite_at()), Vec3::ZERO], neck: None });
+        self.load = Some(Load { side, wide, round: 0.0, told: 0.0, high: 0.40, off: [own(self.bite_at()), Vec3::ZERO], neck: None });
         self.lets_go();
     }
 
@@ -611,7 +612,8 @@ impl Walker {
         want.turn = want.turn.clamp(-0.6, 0.6);
         want.low = want.low.max(0.35);
         want.head = Head::Easy;
-        // Where its hind end would swing into the other one it turns the other way round.
+        // Where its hind end would swing into the other one it turns the other way round. Whoever
+        // tells it to turn has to let it walk too: the other one trails only then.
         if let Some((t, _)) = self.near {
             let own = self.bulk_in(&self.pose().joints);
             let deep = |turn: f32| {
@@ -622,16 +624,14 @@ impl Walker {
             let now = deep(0.0);
             let [on, back] = [1.0, -1.0].map(|s| deep(s * 0.35 * want.turn.signum()));
             if let Some(l) = &mut self.load {
-                // Once, as it sets off: one that thinks again and again never gets away.
-                if l.round.is_none() && want.turn.abs() > 0.05 {
-                    l.round = Some(if on > now + 0.03 * h && back < on { -want.turn.signum() } else { 0.0 });
+                if l.round * want.turn >= 0.0 || want.turn.abs() < 0.05 {
+                    l.round = 0.0;
                 }
-                if let Some(round) = l.round.filter(|r| *r != 0.0) {
-                    if round * want.turn >= 0.0 || want.turn.abs() < 0.05 {
-                        l.round = Some(0.0);
-                    } else {
-                        want.turn = 0.6 * round;
-                    }
+                if l.round == 0.0 && want.turn.abs() > 0.05 && on > now + 0.03 * h && back < on {
+                    l.round = -want.turn.signum();
+                }
+                if l.round != 0.0 {
+                    want.turn = 0.6 * l.round;
                 }
             }
         }
@@ -1368,7 +1368,9 @@ impl Walker {
         let far = (off.length() / (0.05 * h) - 1.0).clamp(0.0, 1.0);
         if far > 0.0 {
             let way = off.normalize();
-            spot += off * (far * 10.0 * quick * dt).min(1.0);
+            // Nobody is shoved aside faster than it could jump there.
+            let most = PUSH * (G * h).sqrt() * dt;
+            spot += (off * (far * 12.0 * quick * dt).min(1.0)).clamp_length_max(most);
             grip.speed[0] -= way * (grip.speed[0] - grip.drift).dot(way).min(0.0) * (far * 30.0 * quick * dt).min(1.0);
         }
         // It comes down on its haunches, not through the ground.

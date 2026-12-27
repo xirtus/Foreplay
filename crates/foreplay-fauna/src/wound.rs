@@ -186,6 +186,14 @@ fn nearest(body: &Body, p: Vec3) -> Option<([u32; 3], Vec3, f32)> {
     best
 }
 
+/// How much of its blood a place `far` from the middle of the patch keeps, 1 at the rim: the rest
+/// of the animal takes none, so it runs out in the coat before that, further here and less far there.
+fn soaks(rest: Vec3, far: f32) -> f32 {
+    let p = rest * 95.0;
+    let ragged = 0.5 + 0.25 * ((p.x + 1.7 * p.z).sin() * (1.3 * p.y).cos() + (2.3 * p.z - p.y).sin());
+    smooth(0.97 - 0.24 * ragged, 0.80 - 0.24 * ragged, far)
+}
+
 fn bloody(colour: Vec3, thick: f32) -> Vec3 {
     let through = (vec3(-26.0e3, -100.0e3, -95.0e3) * thick).exp();
     (colour * through + vec3(0.036, 0.0022, 0.0020) * (1.0 - through)).max(Vec3::ZERO)
@@ -789,7 +797,7 @@ impl Wound {
             let r = s.root[i] as usize;
             let on = s.rest[r].2 / half;
             let q = ((on * 0.5 + 0.5) * N as f32).clamp(Vec2::ZERO, Vec2::splat(N as f32 - 1.0));
-            let wet = stain[q.y as usize * N + q.x as usize];
+            let wet = stain[q.y as usize * N + q.x as usize] * soaks(s.rest[r].0, s.rest[r].2.length() / self.wide);
             let n = ways[r].transform_vector3(normals[i]).normalize_or(Vec3::Y);
             Corner { pos: ways[r].transform_point3(s.at[i] - normals[i] * deep), normal: n, colour: self.colours[r], rest: s.rest[r].0, on, wet }
         };

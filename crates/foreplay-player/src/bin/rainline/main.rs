@@ -765,9 +765,89 @@ fn seen_best(wild: &wildlife::Wildlife, at: Vec3, yaw: f32, far: f32) -> Vec3 {
     best.unwrap_or(eyes[0])
 }
 
+/// Everything that grows and stands round a place, triangle by triangle: a leaf before the
+/// camera hides more than a tree behind it.
+struct Stands(Vec<[Vec3; 3]>);
+
+impl Stands {
+    fn round(world: &World, at: Vec3, far: f32) -> Self {
+        let mut all = Vec::new();
+        for mesh in [&world.solid, &world.hero.flora] {
+            for t in mesh.indices.chunks_exact(3) {
+                let p = [t[0], t[1], t[2]].map(|i| Vec3::from(mesh.vertices[i as usize].position));
+                if p[0].distance(at) < far && p.iter().any(|p| p.y > road::ground_height(p.x, p.z) + 0.04) {
+                    all.push(p);
+                }
+            }
+        }
+        Self(all)
+    }
+
+    /// Which part of what lies round `at`, as wide as `wide`, somebody at `eye` does not see.
+    fn hide(&self, eye: Vec3, at: Vec3, wide: f32) -> f32 {
+        let side = (at - eye).cross(Vec3::Y).normalize_or(Vec3::X);
+        let up = side.cross(at - eye).normalize_or(Vec3::Y);
+        const N: i32 = 3;
+        let to = (-N..=N).flat_map(|x| (-N..=N).map(move |y| (x, y)));
+        let to = to.map(|(x, y)| at + (side * x as f32 + up * (0.6 * y as f32)) * (wide / N as f32));
+        // What stands at the place itself hides nothing.
+        let hidden = to.filter(|&p| self.0.iter().any(|t| crosses(t, eye, (p - eye) * 0.88)));
+        hidden.count() as f32 / ((2 * N + 1) * (2 * N + 1)) as f32
+    }
+}
+
+/// Whether the way from `from` along `way`, to its end, goes through a triangle.
+fn crosses(t: &[Vec3; 3], from: Vec3, way: Vec3) -> bool {
+    let (a, b, o) = (t[1] - t[0], t[2] - t[0], from - t[0]);
+    let n = a.cross(b);
+    let all = -way.dot(n);
+    if all.abs() < 1e-12 {
+        return false;
+    }
+    let far = o.dot(n) / all;
+    let m = o.cross(way);
+    let (u, v) = (-b.dot(m) / all, a.dot(m) / all);
+    (0.0..=1.0).contains(&far) && u >= 0.0 && v >= 0.0 && u + v <= 1.0
+}
+
+/// As [`seen_best`], from all round and without a leaf before the camera.
+fn film_best(wild: &wildlife::Wildlife, world: &World, at: Vec3, yaw: f32, far: f32) -> Vec3 {
+    let at = at + Vec3::Y * 0.12 * far;
+    let stands = Stands::round(world, at, 1.2 * far);
+    let eyes = (0..24).map(|n| {
+        let a = std::f32::consts::TAU * n as f32 / 24.0 - std::f32::consts::PI;
+        let eye = at + Vec3::new((yaw + a).sin(), 0.0, (yaw + a).cos()) * far;
+        let low = road::ground_height(eye.x, eye.z) + 0.28 * far;
+        let eye = eye.with_y(low.max(at.y + (0.2 * far).min(0.4)));
+        (eye, wild.hides(eye, at) + 1.5 * (a.abs() - 1.1).abs() + 12.0 * stands.hide(eye, at, 0.35 * far))
+    });
+    eyes.min_by(|a, b| a.1.total_cmp(&b.1)).map_or(at, |e| e.0)
+}
+
+/// The place from where the teeth of the one at `k`, which faces along `yaw`, are seen best.
+fn seen_teeth(wild: &wildlife::Wildlife, world: &World, k: usize, yaw: f32, wanted: f32, far: f32) -> Vec3 {
+    let at = wild.teeth(k, Vec3::Y * 1000.0).0;
+    let stands = Stands::round(world, at, 1.3 * far);
+    let mut best = (f32::MAX, at);
+    for n in 0..24 {
+        let a = std::f32::consts::TAU * n as f32 / 24.0 - std::f32::consts::PI;
+        for up in [0.22, 0.38, 0.55] {
+            let side = Vec3::new((yaw + a).sin(), up, (yaw + a).cos()).normalize();
+            let eye = at + side * far;
+            let eye = eye.with_y(eye.y.max(road::ground_height(eye.x, eye.z) + 0.2));
+            let cost = wild.teeth(k, eye).1 + 1.2 * (a.abs() - wanted).abs() + 0.5 * (up - 0.38f32).abs() + 8.0 * stands.hide(eye, at, 0.4 * far);
+            if cost < best.0 {
+                best = (cost, eye);
+            }
+        }
+    }
+    best.1
+}
+
 /// A cat's hunt as pictures for a film, 24 a second, in three shots: its rush, its
 /// leap and the fall; how it holds on; how it eats.
 fn film_hunt(
+    world: &World,
     wild: &mut wildlife::Wildlife,
     graphics: &mut graphics::Graphics,
     [hunter, prey]: [foreplay_eris::living::life::Species; 2],
@@ -810,15 +890,22 @@ fn film_hunt(
         let Some([k, i]) = who else { continue };
         let (h, d) = (wild.herd().nth(k), wild.herd().nth(i));
         let (Some(h), Some(d)) = (h, d) else { continue };
-        let looks = d.0.lerp(h.0, 0.4) + Vec3::Y * 0.12 * far;
+        // The bite and the meal from near, at the teeth.
+        let near = matches!(shot, 2 | 4);
+        let looks = if near { wild.teeth(k, h.0).0 } else { d.0.lerp(h.0, 0.4) + Vec3::Y * 0.12 * far };
         let shown = view.get_or_insert_with(|| {
             // The rush from the cat's side of its prey, which hides the cat otherwise.
             let back = h.0 - d.0;
             let yaw = [d.1, back.x.atan2(back.z), h.1 + 1.2, h.1 + 1.6, h.1][shot];
             let far = far * [1.0, 0.85, 0.7, 0.8, 0.8][shot];
-            View { eye: seen_best(wild, d.0, yaw, far), target: looks, fov: 40.0 }
+            let eye = if near {
+                seen_teeth(wild, world, k, h.1, if shot == 2 { 0.9 } else { 1.25 }, 0.55 * far)
+            } else {
+                film_best(wild, world, d.0, yaw, far)
+            };
+            View { eye, target: looks, fov: 40.0 }
         });
-        shown.target = shown.target.lerp(looks, 0.12);
+        shown.target = shown.target.lerp(looks, if near { 0.03 } else { 0.12 });
         // The camera comes along when they get away from it.
         let away = shown.target - shown.eye;
         let much = away.with_y(0.0).length() - 1.1 * far;
@@ -951,7 +1038,7 @@ fn capture_wildlife(output: &Path, only: &[std::ffi::OsString]) -> Result<(), Bo
     ] {
         // Only when asked for: hundreds of pictures.
         if !only.is_empty() && wants(name) {
-            film_hunt(&mut wild, &mut graphics, [hunter, prey], far, &output.join(name))?;
+            film_hunt(&world, &mut wild, &mut graphics, [hunter, prey], far, &output.join(name))?;
         }
     }
     let mut time = 0.0;
