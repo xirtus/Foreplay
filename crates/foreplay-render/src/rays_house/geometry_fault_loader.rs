@@ -96,6 +96,7 @@ struct RegionState {
     stale_in_flight: bool,
     loaded_epoch: u32,
     pending_epoch: u32,
+    pending_residency_version: u32,
     bytes_loaded: u64,
     active_handle: Option<u64>,
     last_error: Option<u32>,
@@ -311,6 +312,7 @@ impl DemandFaultQueue {
                     entry.in_flight = true;
                     entry.stale_in_flight = false;
                     entry.pending_epoch = req.epoch;
+                    entry.pending_residency_version = 0;
                     entry.active_handle = Some(handle);
                     report.submitted += 1;
                 }
@@ -969,6 +971,12 @@ impl SceneFaultRingBridge {
                 meta.last_used_frame = 0;
                 let has_pending_newer =
                     meta.desired_key.version_pair() > rk.version_pair() && !meta.exhausted;
+                if matches!(meta.status, SlotResidencyStatus::Resident { .. }) {
+                    meta.status = SlotResidencyStatus::Pending {
+                        retry_count: meta.retry_count,
+                        next_retry_frame: meta.next_retry_frame,
+                    };
+                }
                 !(has_in_flight || has_queued || has_pending_newer)
             } else {
                 false
@@ -1040,6 +1048,7 @@ impl SceneFaultRingBridge {
             }
             state.in_flight = false;
             state.active_handle = None;
+            state.pending_residency_version = 0;
             let state_stale = state.stale_in_flight;
             state.stale_in_flight = false;
 
@@ -1144,7 +1153,10 @@ impl SceneFaultRingBridge {
             if let Some(s) = self.queue.regions.get(&req.region_id).copied()
                 && s.in_flight
             {
-                if s.stale_in_flight || slot.desired_key.version_pair() > (s.pending_epoch, 0) {
+                if s.stale_in_flight
+                    || slot.desired_key.version_pair()
+                        > (s.pending_epoch, s.pending_residency_version)
+                {
                     self.deferred_buf.push((req, seq));
                 } else {
                     report.pump.deduplicated += 1;
@@ -1191,6 +1203,7 @@ impl SceneFaultRingBridge {
                     entry.in_flight = true;
                     entry.stale_in_flight = false;
                     entry.pending_epoch = req.epoch;
+                    entry.pending_residency_version = slot.desired_key.residency_version;
                     entry.active_handle = Some(handle);
                     if let Some(meta) = self.slots.get_mut(&req.region_id) {
                         meta.status = SlotResidencyStatus::InFlight { handle };
@@ -1211,6 +1224,7 @@ impl SceneFaultRingBridge {
                 Err(FaultLoadSubmitError::Rejected { code }) => {
                     let entry = self.queue.regions.entry(req.region_id).or_default();
                     entry.in_flight = false;
+                    entry.pending_residency_version = 0;
                     entry.last_error = Some(code);
                     report.pump.failed += 1;
                     self.handle_transfer_failure(req.region_id, code, frame_index, &mut report);
@@ -2356,5 +2370,86 @@ mod tests {
         assert!(bridge.is_mesh_resident(MeshId(150)));
         assert_eq!(bridge.resident_bytes_total(), 256);
         assert_eq!(bridge.telemetry().resident_regions, 1);
+    }
+
+    #[test]
+    fn bridge_eviction_clears_resident_status_on_defensive_pending_newer_slot() {
+        let mut bridge = SceneFaultRingBridge::new(FaultBridgeConfig {
+            max_bytes_per_frame: 1024,
+            max_in_flight: 8,
+            ..Default::default()
+        });
+        let mut loader = InMemoryAsyncFaultLoader::with_capacity(8);
+
+        let k_ep1 = StreamingSlotKey::new(21, MeshId(210), 1, 0);
+        let k_ep2 = StreamingSlotKey::new(21, MeshId(210), 2, 0);
+        assert!(bridge.push_slot_fault(MeshId(210), 0, sized_req(21, 1, 50, 128)));
+        assert_eq!(bridge.pump(&mut loader).pump.submitted, 1);
+        loader.complete_all(None);
+        assert_eq!(bridge.pump(&mut loader).pump.completed, 1);
+        assert_eq!(bridge.resident_key(21), Some(k_ep1));
+
+        // Simulate defensive invariant case: desired key is strictly newer and unexhausted
+        // with no in-flight or queued entry while status is still `Resident`.
+        let slot = bridge.slots.get_mut(&21).expect("slot exists");
+        slot.desired_key = k_ep2;
+        slot.exhausted = false;
+        slot.status = SlotResidencyStatus::Resident { bytes_loaded: 128 };
+
+        let mut evicted = Vec::new();
+        assert_eq!(bridge.evict_lru_under_budget(0, 100, &mut evicted), 128);
+        assert_eq!(evicted, vec![21]);
+        assert!(!bridge.is_resident(21));
+        assert_eq!(bridge.resident_key(21), None);
+        assert_eq!(
+            bridge.slot_status_for_key(k_ep2),
+            Some(SlotResidencyStatus::Pending {
+                retry_count: 0,
+                next_retry_frame: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn bridge_tracks_pending_residency_version_for_same_epoch_in_flight_dedup() {
+        let mut bridge = SceneFaultRingBridge::new(FaultBridgeConfig {
+            max_bytes_per_frame: 1024,
+            max_in_flight: 8,
+            ..Default::default()
+        });
+        let mut loader = InMemoryAsyncFaultLoader::with_capacity(8);
+
+        let k_v3 = StreamingSlotKey::new(19, MeshId(190), 2, 3);
+        assert!(bridge.push_slot_fault(MeshId(190), 3, sized_req(19, 2, 50, 128)));
+        assert_eq!(bridge.pump(&mut loader).pump.submitted, 1);
+        assert_eq!(
+            bridge
+                .queue
+                .regions
+                .get(&19)
+                .map(|s| (s.pending_epoch, s.pending_residency_version)),
+            Some((2, 3))
+        );
+
+        // Inject a queued duplicate for the exact in-flight `(epoch=2, residency_version=3)`:
+        // pump must deduplicate it rather than deferring because `(2, 3) > (2, 0)`.
+        bridge.queue.push_fault(sized_req(19, 2, 60, 128));
+        let r_dup = bridge.pump(&mut loader);
+        assert_eq!(r_dup.pump.deduplicated, 1);
+        assert_eq!(r_dup.pump.backpressured, 0);
+        assert_eq!(r_dup.pump.submitted, 0);
+
+        loader.complete_all(None);
+        let r_done = bridge.pump(&mut loader);
+        assert_eq!((r_done.pump.completed, r_done.stale_dropped), (1, 0));
+        assert_eq!(bridge.resident_key(19), Some(k_v3));
+        assert_eq!(
+            bridge
+                .queue
+                .regions
+                .get(&19)
+                .map(|s| s.pending_residency_version),
+            Some(0)
+        );
     }
 }
