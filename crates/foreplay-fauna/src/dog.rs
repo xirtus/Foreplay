@@ -159,7 +159,7 @@ pub const GREYHOUND: Breed = Breed {
         ("tail.high", -0.5),
         ("coat.long", -1.0),
     ],
-    picks: &[("coat.colour", "fawn"), ("eye.colour", "warm")],
+    picks: &[("coat.colour", "fawn"), ("coat.pattern", "brindle"), ("eye.colour", "warm")],
 };
 
 /// Low, broad and wrinkled, with a jaw that stands out under a short nose.
@@ -235,6 +235,8 @@ pub(crate) enum Dark {
     /// All over, but for the brows, the sides of the muzzle, the breast and
     /// the feet.
     Points,
+    /// Thin broken stripes that run down the sides.
+    Brindle,
 }
 
 /// What a dog wears, and where on its skull, in the skull's millimetres.
@@ -1009,6 +1011,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3],
             Some("saddle") => Some((Dark::Saddle, vec3(0.0125, 0.0108, 0.0100))),
             Some("mask") => Some((Dark::Mask, vec3(0.030, 0.027, 0.026))),
             Some("pied") => Some((Dark::Pied, vec3(0.40, 0.205, 0.092))),
+            Some("brindle") => Some((Dark::Brindle, vec3(0.085, 0.052, 0.034))),
             Some("points") => Some((Dark::Points, vec3(0.0125, 0.0115, 0.0115))),
             _ => None,
         },

@@ -17,6 +17,7 @@ use bevy_math::{Quat, Vec3};
 use foreplay_anatomy::pose::affine_point;
 use foreplay_motion::ball::{Ball, Hoop, RADIUS, Touch};
 use foreplay_motion::body::BodyPose;
+use foreplay_motion::cab::Driving;
 use foreplay_motion::duo::{Build, Fingers};
 use foreplay_motion::hockey::{Icing, Stick};
 use foreplay_motion::hoops::{Hooper, Moving, Playing, Want};
@@ -139,6 +140,20 @@ impl Athlete {
             let up = (top - tip).normalize_or(Vec3::Y);
             Some(Handle::stick(top + up * (palm - top).dot(up), up, foreplay_motion::ski::GRIP))
         });
+        let (driver, pose) = self.body.parts();
+        let before = [0, 1].map(|k| pose.pos[driver.hand(k)]);
+        let grasp = self.hands.take(driver, pose, &handles, Place::At(Vec3::ZERO, Quat::IDENTITY));
+        self.held = [0, 1].map(|k| pose.pos[driver.hand(k)].distance(before[k]));
+        let mut spec = self.body.spec();
+        grasp.close(&mut spec);
+        spec
+    }
+
+    /// The same for somebody at the controls of a machine, in its axes: a hand on the wheel, one round
+    /// the stick.
+    pub fn pose_at_controls(&mut self, now: &Driving) -> PoseSpec {
+        self.body.follow(&now.body);
+        let handles = now.holds.map(|(at, thumb, radius)| Some(Handle::stick(at, thumb, radius + GLOVE)));
         let (driver, pose) = self.body.parts();
         let before = [0, 1].map(|k| pose.pos[driver.hand(k)]);
         let grasp = self.hands.take(driver, pose, &handles, Place::At(Vec3::ZERO, Quat::IDENTITY));

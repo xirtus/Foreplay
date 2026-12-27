@@ -17,6 +17,7 @@ use foreplay_motion::joints::Ankle;
 use foreplay_motion::supple::Supple;
 use foreplay_motion::database::Database;
 use foreplay_motion::own::{self, Style};
+use foreplay_motion::give::Give;
 use foreplay_motion::reflex::{Reflex, Startle, Wits, within_reach};
 use foreplay_motion::runtime::{Matcher, Output};
 use foreplay_motion::skeleton::{Globals, Skeleton};
@@ -25,19 +26,28 @@ use std::sync::Arc;
 /// Faster than this (at 1.75 m) people run, m/s.
 const RUN_FROM: f32 = 1.95;
 
+/// How much of [`Give`] our own walk needs, to come out where measured people do: the chest nods by
+/// 1.0 to 1.7 degrees with each step and the head by 1 to 2.
+const GIVES: f32 = 1.1;
+
+/// Less than this ahead a picture counts as due now, s.
+const SOON: f32 = 1e-4;
+
 /// Motion shared by many people of one style.
 #[derive(Clone)]
 pub struct MotionLibrary {
     db: Arc<Database>,
     /// Per clip: is it a running clip.
     runs: Arc<Vec<bool>>,
+    /// The motion was made and not recorded: waist, back and neck do not give in it by themselves.
+    made: bool,
 }
 
 impl MotionLibrary {
     /// Foreplay's own motion in a style. Takes a fraction of a second; build
     /// it on a worker thread.
     pub fn own(style: &Style) -> Self {
-        Self::from_database(own::database(style))
+        Self { made: true, ..Self::from_database(own::database(style)) }
     }
 
     /// Your own clips. Running clips must be named `run*`, the standing one
@@ -47,6 +57,7 @@ impl MotionLibrary {
         Self {
             db: Arc::new(db),
             runs: Arc::new(runs),
+            made: false,
         }
     }
 
@@ -56,6 +67,17 @@ impl MotionLibrary {
     }
 }
 
+/// One picture of the motion.
+#[derive(Clone, Default)]
+struct Moment {
+    pose: BodyPose,
+    /// The same on the library's skeleton.
+    source: Globals,
+    raised: f32,
+    /// Which feet stand.
+    stands: [bool; 2],
+}
+
 /// One person's motion.
 pub struct Mover {
     library: MotionLibrary,
@@ -63,15 +85,24 @@ pub struct Mover {
     driver: BodyDriver,
     out: Output,
     scaled: Globals,
+    /// Waist, back and neck give a little to what the hips do.
+    give: Option<(Give, Skeleton)>,
+    /// The body now: the motion has fewer pictures a second than a game, so it lies between the last
+    /// one and the next one.
     pose: BodyPose,
+    /// The last picture of the motion and the next one, and the floor each is over.
+    ends: [Moment; 2],
     /// How far the fingers are bent, see [`curl_fingers`].
     curl: f32,
+    /// Time since the next picture, 0 or less (s).
     clock: f32,
     /// Person size / library size.
     scale: f32,
     reflex: Reflex,
     /// On real ground: the height the pose is over.
     level: Option<f32>,
+    /// That height now, between two pictures.
+    raised: f32,
     lying: foreplay_motion::fall::Lying,
     /// How the head is held on top of the walk.
     nod: Quat,
@@ -132,12 +163,16 @@ impl Mover {
         let mut driver = BodyDriver::new(&sk, &GENNY, bones)?;
         driver.set_supple(&sk, supple(&person.recipe));
         let flat = Vec3::new(pos[0], 0.0, pos[2]);
+        let give = Give::new(&sk).filter(|_| library.made).map(|g| (g, sk));
         let mut mover = Self {
+            give,
             matcher: Matcher::new(library.db.clone(), "stand", flat / scale, yaw),
             library: library.clone(),
             driver,
             out: Output::default(),
             scaled: Globals::default(),
+            ends: Default::default(),
+            raised: 0.0,
             pose: BodyPose::default(),
             curl: 0.35,
             clock: 0.0,
@@ -147,7 +182,9 @@ impl Mover {
             lying: Default::default(),
             nod: Quat::IDENTITY,
         };
+        mover.gives(1.0);
         mover.advance(flat, yaw, Vec3::ZERO);
+        mover.settle();
         Some(mover)
     }
 
@@ -161,11 +198,12 @@ impl Mover {
             Vec3::new(pos[0], 0.0, pos[2]),
             Vec3::new(velocity[0], 0.0, velocity[2]),
         );
-        while self.clock >= frame {
+        while self.clock > SOON {
             self.clock -= frame;
-            // Where the person was at that frame.
+            // Where the person is at that frame.
             self.advance(pos - vel * self.clock, yaw, vel);
         }
+        self.settle();
     }
 
     /// [`Self::follow`] on real ground, whose height below a point `ground`
@@ -186,7 +224,7 @@ impl Mover {
             self.reflex.reset();
             self.level = Some(pos.y);
         }
-        while self.clock >= frame {
+        while self.clock > SOON {
             self.clock -= frame;
             self.gait(vel);
             let under = |p: Vec3| within_reach(pos, p * k, ground([p.x * k, pos.y + 0.5 + 0.6 * (p * k - pos).with_y(0.0).length(), p.z * k])) / k;
@@ -195,7 +233,9 @@ impl Mover {
             let (level, feet) = self.reflex.floors();
             self.drive(level * k, feet.map(|f| f * k));
             self.level = Some(level * k);
+            self.ends[1].raised = level * k;
         }
+        self.settle();
         happened
     }
 
@@ -250,6 +290,37 @@ impl Mover {
         self.matcher.follow(pos / k, yaw, vel / k, &mut self.out);
         self.level = None;
         self.drive(0.0, [0.0; 2]);
+        self.ends[1].raised = 0.0;
+    }
+
+    /// The body as it is now, between the last picture and the next one.
+    fn settle(&mut self) {
+        let share = (1.0 + self.clock * self.library.db.fps).clamp(0.0, 1.0);
+        let [was, next] = &self.ends;
+        // Somebody who was put elsewhere doesn't fly there.
+        if share > 0.999 || was.source.pos.is_empty() || was.source.pos[0].distance(next.source.pos[0]) > 0.7 {
+            self.pose.clone_from(&next.pose);
+            self.scaled.clone_from(&next.source);
+            self.raised = next.raised;
+            return;
+        }
+        self.raised = was.raised + (next.raised - was.raised) * share;
+        self.pose.clone_from(&was.pose);
+        self.driver.mix(&next.pose, share, &mut self.pose);
+        self.scaled.clone_from(&was.source);
+        for (a, b) in self.scaled.pos.iter_mut().zip(&next.source.pos) {
+            *a = a.lerp(*b, share);
+        }
+        for (a, b) in self.scaled.rot.iter_mut().zip(&next.source.rot) {
+            *a = a.slerp(*b, share);
+        }
+    }
+
+    /// How much waist, back and neck give: 1 as people who walk do, 0 quite stiff.
+    pub fn gives(&mut self, much: f32) {
+        if let Some((give, _)) = &mut self.give {
+            give.much = GIVES * much;
+        }
     }
 
     /// Which gaits go with this speed.
@@ -267,25 +338,35 @@ impl Mover {
 
     fn drive(&mut self, floor: f32, under: [f32; 2]) {
         let k = self.scale;
-        self.scaled.rot.clone_from(&self.out.globals.rot);
-        self.scaled.pos.clear();
-        self.scaled
-            .pos
-            .extend(self.out.globals.pos.iter().map(|p| *p * k));
+        self.ends.swap(0, 1);
+        let [was, next] = &mut self.ends;
+        next.pose.clone_from(&was.pose);
+        next.stands = self.out.contact;
+        next.source.rot.clone_from(&self.out.globals.rot);
+        next.source.pos.clear();
+        next.source.pos.extend(self.out.globals.pos.iter().map(|p| *p * k));
+        if let Some((give, sk)) = &mut self.give {
+            if self.reflex.catching() || self.reflex.lies().is_some() {
+                // Who saves themselves from a fall is all muscle, and that is worked out for itself.
+                give.reset();
+            } else {
+                give.step(sk, 1.0 / self.library.db.fps, [0.0; 2], &mut next.source);
+            }
+        }
         self.driver.drive_on(
-            &self.scaled,
+            &next.source,
             self.out.contact,
             floor,
             under,
             1.0 / self.library.db.fps,
-            &mut self.pose,
+            &mut next.pose,
         );
-        self.lying.drive(&self.driver, &self.scaled, self.reflex.lies().is_some(), self.reflex.hands(), floor, 1.0 / self.library.db.fps, &mut self.pose);
+        self.lying.drive(&self.driver, &next.source, self.reflex.lies().is_some(), self.reflex.hands(), floor, 1.0 / self.library.db.fps, &mut next.pose);
     }
 
     /// What [`Self::follow_on`] stands on; 0 after [`Self::follow`].
     fn raised(&self) -> f32 {
-        self.level.unwrap_or(0.0)
+        self.raised
     }
 
     /// The pose in the world: skin from it is already at the person's place
@@ -366,7 +447,8 @@ impl Mover {
         [0, 1].map(|k| Foot {
             ankle: (self.pose.pos[legs[k].ankle] + up).to_array(),
             ball: (self.pose.pos[legs[k].toe] + up).to_array(),
-            stands: self.out.contact[k],
+            // Half way between two pictures only what stands in both.
+            stands: self.ends[1].stands[k] && (self.ends[0].stands[k] || self.clock > -SOON),
         })
     }
 }
