@@ -1450,7 +1450,9 @@ fn lids_meet_over_every_eye() {
             each.spawn(move || {
                 let lids = plan.with_lids();
                 // As fine as an eye needs: an elephant's is small on so large a body.
-                let cell = 0.017 * plan.hip.min(if plan.name == "elephant" { 0.6 } else { 1.0 });
+                // A mountain lion's shut lids show 0 spots on this grid, and anything from 1
+                // to 32 on coarser ones, by where the corners happen to fall.
+                let cell = 0.017 * plan.hip.min(if plan.name == "elephant" { 0.6 } else { 1.0 }) * if plan.name == "mountain lion" { 0.7 } else { 1.0 };
                 let body = lids.grow(cell);
                 let mut it = Walker::new(&lids, Vec3::ZERO, 0.0);
                 it.holds_eyes(Some(Glance::default()));

@@ -1062,7 +1062,16 @@ impl Plan {
                 // Below, its inner edge comes round to the front as well.
                 let inside = if big { 0.34 * half * smooth(0.45, 1.0, -v * side) * smooth(0.40, 0.0, t) } else { 0.0 };
                 // The outer edge comes in to a notch at the bottom.
-                let narrow = if big { 1.0 - 0.88 * smooth(0.0, 0.8, v * side) * smooth(0.66, 0.02, t) } else { 1.0 };
+                let narrow = if self.name.ends_with("tiger") {
+                    // A tiger's turns in sharply below the middle, and under the
+                    // notch a small pocket of skin stands on the stalk.
+                    let pocket = (-((t - 0.20) / 0.09).powi(2)).exp();
+                    1.0 - smooth(0.0, 0.8, v * side) * (0.74 * smooth(0.70, 0.34, t) + 0.14 * smooth(0.12, 0.0, t) - 0.12 * pocket)
+                } else if big {
+                    1.0 - 0.88 * smooth(0.0, 0.8, v * side) * smooth(0.66, 0.02, t)
+                } else {
+                    1.0
+                };
                 // The inner one slants down into the hair of the crown.
                 let narrow = if big { narrow + 0.42 * smooth(0.0, 0.9, -v * side) * smooth(0.90, 0.35, t) } else { narrow };
                 // It turns in where it meets the head.
