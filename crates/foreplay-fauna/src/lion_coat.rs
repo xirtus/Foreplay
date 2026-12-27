@@ -408,7 +408,7 @@ impl Skin {
 
         // Black lips, a loose fold at the corner.
         let who = if male { Cat::Lion } else { Cat::Lioness };
-        let [lips, groove, _] = mouth(who, m, p.w, nose, if male { 52.0 } else { 45.0 });
+        let [lips, groove, _] = mouth(who, m, p.w, nose, if male { 49.0 } else { 45.0 });
         // Hers is a dark line in the middle only, lost in the hair to both sides.
         let lips = if male { lips } else { lips * (1.0 - 0.85 * smooth(14.0, 36.0, m.x + 3.0 * p.w)) };
         blend(&mut c, BLACK * 0.4, lips);
