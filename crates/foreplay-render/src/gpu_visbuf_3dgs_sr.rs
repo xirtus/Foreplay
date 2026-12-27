@@ -5159,10 +5159,15 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{name} must parse cleanly: {e}"));
             let _ = wgpu::naga::valid::Validator::new(
                 wgpu::naga::valid::ValidationFlags::all(),
-                wgpu::naga::valid::Capabilities::empty(),
+                wgpu::naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32,
             )
             .validate(&parsed)
-            .unwrap_or_else(|e| panic!("{name} must pass strict Naga validation: {e}"));
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{name} must pass strict Naga validation:\n{}",
+                    e.emit_to_string(src)
+                )
+            });
         }
         assert!(
             GPU_VISBUF_CULL_RESOLVE_WGSL
