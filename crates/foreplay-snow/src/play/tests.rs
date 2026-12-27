@@ -922,3 +922,43 @@ fn the_walker_builds_a_snowman_by_hand() {
     assert!(set[0].1 > set[1].1 && set[1].1 > set[2].1, "each smaller than the one below: {set:?}");
     assert!(fast < 4.0 && off < 0.08 && pain < 2.0, "{fast} {off} {pain}");
 }
+/// The plough clears a wall as high as its cab: nothing of it passes through whoever drives.
+#[test]
+fn no_wall_goes_through_the_cab() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    let mut show = show::Show::default();
+    show.go(&mut p, 5);
+    let (mut inside, mut trees) = (vec![], vec![]);
+    let (from, mut last) = (p.snow.w.volume(), 0.0);
+    for n in 0..60 * 15 {
+        let i = show.step(&mut p, 1.0 / 60.0);
+        if show.act != 5 {
+            break;
+        }
+        assert!(p.cat.on, "nobody drives at {n}");
+        p.update(1.0 / 60.0, &i);
+        last = p.snow.w.volume();
+        let turn = p.cat.turn();
+        for k in 0..7 * 7 * 5 {
+            let q = Vec3::new((k % 7) as f32 * 0.25 - 0.75, 1.0 + (k / 49) as f32 * 0.25, (k / 7 % 7) as f32 * 0.25 - 0.5);
+            if p.snow.w.sample(c3(p.cat.p + turn * q)) < 0.0 {
+                inside.push((n, q));
+            }
+        }
+        if let Some(v) = &p.view {
+            for s in &p.env.solids {
+                if let env::Solid::Post { x, z, r, .. } = s && *r > 0.061 {
+                    // Its branches, between the camera and what that looks at.
+                    let (tree, eye, at) = (Vec2::new(*x, *z), Vec2::new(v.p.x, v.p.z), Vec2::new(v.at.x, v.at.z));
+                    let on = (tree - eye).dot(at - eye) / (at - eye).length_squared();
+                    if (0.0..0.8).contains(&on) && tree.distance(eye.lerp(at, on)) < 1.8 {
+                        trees.push((n, p.time, *x, *z, *r, v.p));
+                    }
+                }
+            }
+        }
+    }
+    println!("{} in the cab, {:?}; near trees {} {:?} {:?}; wall {from} to {last}", inside.len(), inside.first(), trees.len(), trees.first(), trees.iter().step_by(40).collect::<Vec<_>>());
+    assert!(last < 0.9 * from, "no wall was broken");
+    assert!(inside.is_empty() && trees.is_empty());
+}

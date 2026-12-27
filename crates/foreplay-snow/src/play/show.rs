@@ -551,6 +551,8 @@ const SNOWMAN: &[Beat] = &[
 fn plough_setup(p: &mut Play, _: &mut [Vec3; 4]) {
     p.wall(Vec2::new(3.2, 6.6), Vec2::new(3.5, 10.4), 1.1, 0.34, false);
     p.warp(Vec2::new(-11.8, 8.2), -std::f32::consts::FRAC_PI_2);
+    // Somebody sits in it from the first picture on.
+    p.toggle_cat();
 }
 fn drive(c: &mut Ctx) {
     if c.first && !c.p.cat.on {
@@ -563,7 +565,7 @@ const PLOUGH: &[Beat] = &[
     beat(
         3.6,
         "The blade cuts the column, rolls it into a wave and sheds windrows.",
-        Cam::Cat(-3.0, 4.6, 1.35, 1.3),
+        Cam::Cat(-4.6, 3.0, 1.7, 1.3),
         drive,
     ),
     beat(
