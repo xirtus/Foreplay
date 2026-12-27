@@ -376,10 +376,11 @@ impl SkinCoat {
 
     /// `positions` and `normals` ([`Person::surface`]) ready for the shader, with what `skin` shows now. `indices` are the
     /// triangles to draw; folded ones get vertices of their own.
-    pub fn dress(&self, (positions, normals): (&[[f32; 3]], &[[f32; 3]]), indices: &[u32], skin: Option<&GameSkin>) -> (Vec<Vertex>, Vec<u32>) {
+    pub fn dress(&self, (positions, normals): (&[[f32; 3]], &[[f32; 3]]), indices: &[u32], skin: Option<&GameSkin>, near: bool) -> (Vec<Vertex>, Vec<u32>) {
         let Some(open) = self.wounds.iter().rev().find_map(|w| w.done.get()) else { return self.whole_skin((positions, normals), indices, skin) };
         let (mut vertices, mut out) = self.whole_skin((positions, normals), &open.skin, skin);
         for g in &open.gashes {
+            let g = g.far.as_deref().filter(|_| !near).unwrap_or(g);
             let first = vertices.len() as u32;
             vertices.extend(g.corners.iter().map(|c| {
                 let on = c.on.map(|i| i as usize);

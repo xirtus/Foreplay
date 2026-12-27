@@ -53,6 +53,8 @@ pub struct GamePerson {
     /// in [`Self::hair`]: see [`Self::seen_from`].
     fuller: Option<Box<Tresses>>,
     full: bool,
+    /// So close that the drops of blood on them are seen one by one.
+    near: bool,
     /// Eyes, lashes and brows as they are now.
     face: Arc<Mesh>,
     parts: LiveFace,
@@ -313,7 +315,7 @@ impl GamePerson {
         let parts = done.live_face(&person, looks);
         let heart = Heart::new(person.recipe.seed).with(Manner::own(person.recipe.seed));
         let cheeks = Cheeks::new(&person);
-        Some(Self { remembers: false, last: None, comes_from: None, now: None, attire: None, from: 0.0, coarse: Vec::new(), keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, says: None, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, marks: Vec::new(), sling: None, hair: Tresses { combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, mesh: Arc::new(hair) }, fuller: None, full: false, face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        Some(Self { remembers: false, last: None, comes_from: None, now: None, attire: None, from: 0.0, coarse: Vec::new(), keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, says: None, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, marks: Vec::new(), sling: None, hair: Tresses { combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, mesh: Arc::new(hair) }, fuller: None, full: false, near: true, face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// Shows this person's wrinkles, in place `who` of the renderer
@@ -375,7 +377,7 @@ impl GamePerson {
     /// `skull` turned by `turn` from rest; everything placed by `model`.
     pub fn draws(&self, skin: &[[f32; 3]], skull: Vec3, turn: Quat, model: Mat4) -> [DynDraw; 3] {
         let at = workers::run(|| self.person.surface(skin));
-        let (vertices, indices) = self.coat.dress((&at.0, &at.1), &self.indices, self.skin.as_ref());
+        let (vertices, indices) = self.coat.dress((&at.0, &at.1), &self.indices, self.skin.as_ref(), self.near);
         let head = Mat4::from_rotation_translation(turn, skull) * Mat4::from_translation(-self.skull);
         let head = |m: &Arc<Mesh>| DynDraw { skin: None, mesh: m.clone(), model: model * head };
         [DynDraw { skin: None, mesh: Arc::new(Mesh { vertices, indices }), model }, head(&self.face), head(&self.hair.mesh)]
@@ -538,6 +540,7 @@ impl GamePerson {
     /// Somebody looks at them from `d` metres away. Not back and forth at the edge.
     pub fn seen_from(&mut self, d: f32) {
         let full = d < if self.full { CLOSE_UP + 1.0 } else { CLOSE_UP };
+        self.near = d < if self.near { 6.0 } else { 5.0 };
         if full != self.full && let Some(f) = &mut self.fuller {
             std::mem::swap(&mut self.hair, f);
             self.full = full;

@@ -51,6 +51,8 @@ pub struct Corner {
 pub struct Gash {
     pub corners: Vec<Corner>,
     pub faces: Vec<[u32; 3]>,
+    /// The same with fewer corners, for who stands further off.
+    pub far: Option<Box<Gash>>,
     /// The triangles of the skin it takes the place of, by their corners, in order.
     pub instead: std::collections::HashSet<[u32; 3]>,
 }
@@ -368,6 +370,8 @@ impl Gash {
                 })
             })
             .collect();
+        // Halves the sides of the net `rounds` times where blood lies.
+        let lay = |rounds: usize| -> Option<Self> {
         let mut g = Self::default();
         let put = |g: &mut Self, root: usize, p: Vec3, n: Vec3, tissue: Tissue| {
             let (h, f) = fast[root].as_ref().expect("the patch lies on the skin");
@@ -379,7 +383,7 @@ impl Gash {
         // Blood has finer edges than the net: where it lies, every side is halved, twice.
         let mut fine: Vec<(Vec3, Vec3, Vec2)> = (0..top.len()).map(|i| (top[i], normals[i], rest[s.root[i] as usize].2)).collect();
         let mut faces = skin.clone();
-        for _ in 0..2 {
+        for _ in 0..rounds {
             let mut half = std::collections::HashMap::new();
             faces = faces.iter().flat_map(|&t| {
                 let mids = [0, 1, 2].map(|k| {
@@ -539,6 +543,10 @@ impl Gash {
         };
         g.instead = near.tris.iter().copied().filter(|t| t.iter().all(|&i| inside(at[i as usize]) && at[i as usize].distance(middle) < 1.3 * radius)).collect();
         Some(g)
+        };
+        let mut near = lay(2)?;
+        near.far = lay(0).map(Box::new);
+        Some(near)
     }
 }
 
@@ -572,6 +580,8 @@ mod tests {
             // How deep the lowest place lies, and how high skin stands up.
             let (low, high) = g.corners.iter().fold((0.0f32, 0.0f32), |(l, h), c| (l.min(c.off.y), h.max(c.off.y)));
             println!("{kind:?}: {} corners, {raw} raw, {bled} bloody, {:.1} mm deep, {:.1} mm high, {} triangles gone, {:.0} ms", g.corners.len(), low * 1e3, high * 1e3, g.instead.len(), t0.elapsed().as_secs_f32() * 1e3);
+            let far = g.far.as_ref().expect("one for further off");
+            assert!(far.corners.len() * 3 < g.corners.len() && far.instead == g.instead, "{}", far.corners.len());
             assert!(raw > 100 && bled > 20 && !g.instead.is_empty());
             assert!((-0.014..-0.004).contains(&low), "{low}");
             assert!(high < 0.02, "{high}");
