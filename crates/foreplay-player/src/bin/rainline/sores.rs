@@ -336,8 +336,7 @@ impl Place {
                 Does::Holds => w.holds(at, turn),
                 Does::Tears => {
                     w.lets_go();
-                    let some = w.bites(at, turn);
-                    if std::env::var("DBG").is_ok() { let skin = w.layers(); let near = skin.iter().filter(|l| l.tissue == Tissue::Skin).flat_map(|l| &l.points).map(|c| (c.pos, c.on, c.rest)).min_by(|a, b| a.0.distance(at).total_cmp(&b.0.distance(at))); println!("DBG bites {some} at {at:.2}, {} near {near:.3?} middle {:.2} j {:.2}", w.told(), w.middle(), pose.joints[1].1); }
+                    w.bites(at, turn);
                 }
             }
             self.does = does;

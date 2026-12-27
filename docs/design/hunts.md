@@ -30,7 +30,14 @@ puts them on its ground and draws them.
 - Whether a point is inside a skin has to be counted along a ray. The nearest corner's normal lies.
 - A foot's next place must not jump with a shove of the body: smooth the speed it is worked out from.
 - A cat with prey in its mouth cannot turn on the spot, since the prey is in the way on both sides. It
-  walks in a curve, and the prey trails.
+  sets off the way it faces, goes straight on until the prey trails, and then turns in a wide curve.
+  Told to turn at once, it wound round in two full circles.
+- Teeth look for skin where the wound last saw the body. Give the wound a step with the body's new
+  pose before the first bite, or the jaws close on air after a drag.
+- The skin round a wound takes no blood, so the blood has to run out before the patch ends.
+- Nobody may be shoved out of the way faster than it could jump (`PUSH`): an elk that whirled round
+  threw the cat aside at 11 m/s, and its elbow snapped.
+- For a clear picture count every triangle between the camera and the teeth (`Stands` in `main.rs`).
 - Springs blow up at 24 to 60 steps a second, small animals first. Try every movement at 1/24 s too.
 - Measured times: a doe is held for about a minute, an elk for two (Wang and others 2015, Movement
   Ecology 3, 2). Big prey is bitten in the throat, small prey in the nape, and opened behind the last

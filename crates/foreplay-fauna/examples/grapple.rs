@@ -299,7 +299,7 @@ pub(crate) fn hunt([cat, prey]: [&str; 2], fine: f32, out: Option<&str>, set: im
             }
             _ => {}
         }
-        while way.first().is_some_and(|w| w.distance(flat(a.at)) < if way.len() == 1 { 0.10 } else { 0.45 }) {
+        while way.first().is_some_and(|w| w.distance(flat(a.at)) < if now == "drag" { 1.1 } else if way.len() == 1 { 0.10 } else { 0.45 }) {
             way.remove(0);
         }
         let turn = |to: f32, most: f32| (((to - a.yaw + PI).rem_euclid(TAU) - PI) * 3.0).clamp(-most, most);
@@ -313,6 +313,7 @@ pub(crate) fn hunt([cat, prey]: [&str; 2], fine: f32, out: Option<&str>, set: im
             if now == "drag" && want.turn.abs() > 0.1 {
                 // Prey trails only after one that walks.
                 want.speed = want.speed.max(0.55 * cat.hip);
+                want.turn = want.turn.clamp(-0.61 * cat.hip, 0.61 * cat.hip);
             }
         } else if is == "round" {
             want.turn = turn(faces, 0.9);

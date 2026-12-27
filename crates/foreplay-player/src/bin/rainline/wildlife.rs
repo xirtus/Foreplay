@@ -1226,7 +1226,7 @@ impl Wildlife {
                 let up = Vec3::Y * 5.0 * i as f32;
                 bird.step(step, self.aloft + up, CIRCLE[i]);
             }
-        self.wounds(dt.min(0.25), player);
+            self.wounds(dt.min(0.25), player);
         }
     }
 
@@ -1254,20 +1254,29 @@ impl Wildlife {
         let h = &self.herd[k];
         let at = h.walker.bite_at();
         let prey = h.catch.map(|c| &self.herd[c.prey]);
-        let bodies: Vec<_> = std::iter::once(h).chain(prey).map(|d| d.walker.trunk_of()).collect();
+        let bodies: Vec<_> = std::iter::once(h)
+            .chain(prey)
+            .map(|d| d.walker.trunk_of())
+            .collect();
         let long = eye.distance(at);
         let steps = (long / 0.05).ceil() as usize;
-        let much = (0..steps).map(|n| eye.lerp(at, n as f32 / steps as f32)).filter(|p| p.distance(at) > 0.12);
+        let much = (0..steps)
+            .map(|n| eye.lerp(at, n as f32 / steps as f32))
+            .filter(|p| p.distance(at) > 0.12);
         let much = much.map(|p| {
             let within = bodies.iter().filter(|t| {
                 let line = t.ends[1] - t.ends[0];
-                let on = ((p - t.ends[0]).dot(line) / line.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                let on =
+                    ((p - t.ends[0]).dot(line) / line.length_squared().max(1e-6)).clamp(0.0, 1.0);
                 p.distance(t.ends[0] + line * on) < 1.1 * t.thick
             });
             let land = crate::road::ground_height(p.x, p.z) > p.y - 0.03;
             within.count() as f32 + if land { 2.0 } else { 0.0 }
         });
-        (at, 0.25 * much.sum::<f32>() + 2.0 * self.flock.hidden(eye, at))
+        (
+            at,
+            0.25 * much.sum::<f32>() + 2.0 * self.flock.hidden(eye, at),
+        )
     }
 
     /// So many hours on in Eris's book, for pictures.
@@ -1668,7 +1677,12 @@ impl Wildlife {
         }
         // What nobody sees is not worked out: it takes as long as all the rest of them.
         let film = self.sores.film;
-        let seen = |h: &Beast| film.map_or(player.is_some_and(|p| p.distance(h.walker.at) < BLOOD), |f| f == h.kind.species);
+        let seen = |h: &Beast| {
+            film.map_or(
+                player.is_some_and(|p| p.distance(h.walker.at) < BLOOD),
+                |f| f == h.kind.species,
+            )
+        };
         for (k, h) in self.herd.iter().enumerate() {
             let Some(catch) = h.catch.filter(|_| seen(h)) else {
                 continue;
@@ -1677,7 +1691,11 @@ impl Wildlife {
             let Some(pelt) = self.meshes.get(catch.prey) else {
                 continue;
             };
-            let part = if catch.hauls.is_some() { Part::Belly } else { Part::Throat };
+            let part = if catch.hauls.is_some() {
+                Part::Belly
+            } else {
+                Part::Throat
+            };
             let at = if part == Part::Belly {
                 self.meal(k, catch.prey).0
             } else {
@@ -1685,15 +1703,31 @@ impl Wildlife {
             };
             // Before it lies its throat is not where it will be bitten.
             if part == Part::Belly || catch.down > 0.3 {
-                self.sores.ready((catch.prey, d.id), part, &d.plan, d.walker.pose(), pelt, at, jaw(&h.plan));
+                self.sores.ready(
+                    (catch.prey, d.id),
+                    part,
+                    &d.plan,
+                    d.walker.pose(),
+                    pelt,
+                    at,
+                    jaw(&h.plan),
+                );
             }
         }
         let herd = &self.herd;
-        let near = |d: &Beast| film.is_some() || player.is_some_and(|p| p.distance(d.walker.at) < BLOOD);
-        let pose = |i: usize, id: Id| herd.get(i).filter(|d| d.id == id).map(|d| (d.walker.pose(), near(d)));
+        let near =
+            |d: &Beast| film.is_some() || player.is_some_and(|p| p.distance(d.walker.at) < BLOOD);
+        let pose = |i: usize, id: Id| {
+            herd.get(i)
+                .filter(|d| d.id == id)
+                .map(|d| (d.walker.pose(), near(d)))
+        };
         let teeth = |i: usize, part: Part| {
             let none = (Does::Nothing, (Vec3::ZERO, Quat::IDENTITY));
-            let Some((h, catch)) = herd.iter().find_map(|h| Some((h, h.catch.filter(|c| c.prey == i)?))) else {
+            let Some((h, catch)) = herd
+                .iter()
+                .find_map(|h| Some((h, h.catch.filter(|c| c.prey == i)?)))
+            else {
                 return none;
             };
             let head = h.walker.pose().joints[foreplay_fauna::bone::HEAD].0;
@@ -1701,12 +1735,15 @@ impl Wildlife {
             let does = match (part, catch.hauls) {
                 (Part::Throat, None) if h.doing == Doing::Holding => {
                     let held = herd[i].walker.held_at(catch.side, h.plan.hip).1;
-                    if held.distance(at) < 0.8 * jaw(&h.plan) { Does::Holds } else { return none }
+                    if held.distance(at) < 0.8 * jaw(&h.plan) {
+                        Does::Holds
+                    } else {
+                        return none;
+                    }
                 }
                 (Part::Belly, Some(_)) if h.walker.pulls().is_some() => Does::Tears,
                 _ => return none,
             };
-            if does == Does::Tears && std::env::var("DBG").is_ok() { println!("DBG tears at {at:.2} belly {:.2?} up {:?}", [1.0, -1.0].map(|s| herd[i].walker.on(Part::Belly, s)), herd[i].walker.upper()); }
             (does, (at, head))
         };
         self.sores.step(dt, pose, teeth);
@@ -1726,7 +1763,10 @@ impl Wildlife {
         let (h, d) = (&self.herd[k], &self.herd[i]);
         let trunk = d.walker.trunk_of();
         let had = h.catch.map_or(0, |c| c.had);
-        let (along, turn) = ((trunk.ends[1] - trunk.ends[0]).normalize_or(Vec3::Z), 2.4 * had as f32);
+        let (along, turn) = (
+            (trunk.ends[1] - trunk.ends[0]).normalize_or(Vec3::Z),
+            2.4 * had as f32,
+        );
         let round = 0.35 * jaw(&h.plan) * (had as f32).sqrt().min(3.0);
         let deep = 0.22 * jaw(&h.plan) * had.min(8) as f32;
         let at = d.walker.on(Part::Belly, d.walker.upper().unwrap_or(1.0));
@@ -1823,7 +1863,8 @@ impl Wildlife {
             let cover = cell(p).map_or(0.0, |c| ground.cover[c].min(12.0));
             let room = if ground.roomy(p, 1.3) { 3.0 } else { 0.0 };
             // It goes on the way it faces: turning round with it is the hardest.
-            let ahead = Vec2::new(h.walker.yaw.sin(), h.walker.yaw.cos()).dot((p - at).normalize_or_zero());
+            let ahead =
+                Vec2::new(h.walker.yaw.sin(), h.walker.yaw.cos()).dot((p - at).normalize_or_zero());
             0.5 * cover + room + ground.at(at) - ground.at(p) + 6.0 * ahead
         };
         let mut all: Vec<Vec2> = (0..WIDE * LONG)
@@ -1835,7 +1876,8 @@ impl Wildlife {
         all.sort_by(|a, b| worth(*b).total_cmp(&worth(*a)));
         let long = |w: &[Vec2]| w.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
         let mut ways = all.into_iter().take(60).map(|to| ground.way(at, to, None));
-        ways.find(|w| !w.is_empty() && long(w) < 25.0).unwrap_or_default()
+        ways.find(|w| !w.is_empty() && long(w) < 25.0)
+            .unwrap_or_default()
     }
 
     /// The way from where it held the other one round to the belly.
@@ -2264,7 +2306,13 @@ impl Wildlife {
                     // To its meal it goes as near as it must.
                     (_, true) => 0.10,
                     // With a load it cannot turn round for a place that it went past.
-                    _ if d.doing == Doing::Holding => if (w - at).dot(ahead) < 0.0 { 3.5 } else { 1.1 },
+                    _ if d.doing == Doing::Holding => {
+                        if (w - at).dot(ahead) < 0.0 {
+                            3.5
+                        } else {
+                            1.1
+                        }
+                    }
                     _ => 0.45,
                 }
         }) {
@@ -2377,7 +2425,9 @@ impl Wildlife {
             if d.way.is_empty() || d.catch.is_none_or(|c| c.rests()) {
                 want = Intent::STAND;
             } else if want.turn.abs() > 0.1
-                && [0.4, 0.8].into_iter().all(|far| ground.walks(at + ahead * far))
+                && [0.4, 0.8]
+                    .into_iter()
+                    .all(|far| ground.walks(at + ahead * far))
             {
                 // What it drags trails after it only while it walks: it goes in a curve.
                 // A tight one would wind it up in the other one's legs.
