@@ -382,6 +382,7 @@ impl ReferencePathTracer {
         let mut throughput = Vec3::ONE;
         let mut prev_bsdf_pdf = 0.0f32;
         let mut prev_was_specular = true;
+        let mut caustic_chain = SpecularCausticChain::None;
 
         for bounce in 0..=config.max_bounces {
             let Some(hit) = intersect_snapshot_cwbvh(snap, ro, rd, 1e-4, 1e6, false) else {
@@ -400,14 +401,20 @@ impl ReferencePathTracer {
                 throughput *= beer_lambert_transmittance(&mat, hit.t);
             }
 
-            // Emissive surface hit with MIS against NEE
+            // Emissive surface hit with MIS against NEE.
+            // When opt-in SMS caustics are active, exclude the exact
+            // diffuse -> 1/2-interface dielectric refraction -> registered area-light
+            // chain that SMS already solves to prevent double counting.
             let emit = hit.emissive
                 + Vec3::new(
                     mat.emissive_power[0],
                     mat.emissive_power[1],
                     mat.emissive_power[2],
                 );
-            if emit.length_squared() > 0.0 && hit.front_face {
+            let suppress_sms_area_caustic = caustics.enabled
+                && matches!(caustic_chain, SpecularCausticChain::Exited { .. })
+                && is_hit_matching_area_light(snap, &hit);
+            if emit.length_squared() > 0.0 && hit.front_face && !suppress_sms_area_caustic {
                 if bounce == 0 || prev_was_specular {
                     radiance += throughput * emit;
                 } else {
@@ -442,9 +449,28 @@ impl ReferencePathTracer {
                 if rng.next_f32() < fresnel || refracted.is_none() {
                     rd = reflect_vec(rd, hit.shading_normal).normalize_or_zero();
                     ro = hit.pos + hit.shading_normal * config.shadow_bias;
+                    caustic_chain = SpecularCausticChain::None;
                 } else {
                     rd = refracted.unwrap().normalize_or_zero();
                     ro = hit.pos - hit.shading_normal * config.shadow_bias;
+                    caustic_chain = match caustic_chain {
+                        SpecularCausticChain::FromDiffuse if !hit.front_face => {
+                            SpecularCausticChain::Exited {
+                                inst_slot: hit.inst_slot,
+                            }
+                        }
+                        SpecularCausticChain::FromDiffuse if hit.front_face => {
+                            SpecularCausticChain::Entered {
+                                inst_slot: hit.inst_slot,
+                            }
+                        }
+                        SpecularCausticChain::Entered { inst_slot }
+                            if !hit.front_face && inst_slot == hit.inst_slot =>
+                        {
+                            SpecularCausticChain::Exited { inst_slot }
+                        }
+                        _ => SpecularCausticChain::None,
+                    };
                 }
                 prev_was_specular = true;
                 continue;
@@ -545,6 +571,7 @@ impl ReferencePathTracer {
             throughput *= bsdf_val * (ndotl / bsdf_pdf);
             prev_bsdf_pdf = bsdf_pdf;
             prev_was_specular = is_spec && roughness < 0.04;
+            caustic_chain = SpecularCausticChain::FromDiffuse;
 
             // Russian roulette from bounce >= 2
             if bounce >= 2 {
@@ -859,6 +886,50 @@ fn intersect_tri_mt(
     }
 }
 
+/// Tracks whether a BSDF-sampled path matches the exact 1- or 2-interface
+/// refractive caustic chain handled by SMS (so area-light emission is never double-counted).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpecularCausticChain {
+    None,
+    FromDiffuse,
+    Entered { inst_slot: usize },
+    Exited { inst_slot: usize },
+}
+
+fn is_hit_matching_area_light(snap: &GpuSceneSnapshot, hit: &PtHit) -> bool {
+    let hit_inst_id = snap.instance_ids.get(hit.inst_slot).copied();
+    let inst = &snap.instances[hit.inst_slot];
+    let tri = &snap.cwbvh_tris[inst.tri_offset as usize + hit.tri_idx];
+    let p0 = inst
+        .local_to_world
+        .transform_point(Vec3::new(tri.p0[0], tri.p0[1], tri.p0[2]));
+    let p1 = inst
+        .local_to_world
+        .transform_point(Vec3::new(tri.p1[0], tri.p1[1], tri.p1[2]));
+    let p2 = inst
+        .local_to_world
+        .transform_point(Vec3::new(tri.p2[0], tri.p2[1], tri.p2[2]));
+    let tri_center = (p0 + p1 + p2) / 3.0;
+    let eps2 = (hit.tri_area * 1e-3).max(1e-4);
+    for entry in &snap.light_entries {
+        if entry.light.dir_kind[3].round() as u32 != 3 {
+            continue;
+        }
+        if let Some(src_id) = entry.source_instance
+            && Some(src_id) != hit_inst_id
+        {
+            continue;
+        }
+        if let Some([lp0, lp1, lp2]) = entry.tri_vertices {
+            let lc = (lp0 + lp1 + lp2) / 3.0;
+            if lc.distance_squared(tri_center) <= eps2 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Traverse `GpuSceneSnapshot`'s `Cwbvh8` hierarchy with `SoftwareOmm64` & `TetRestPoseFInv`.
 #[inline]
 fn intersect_snapshot_cwbvh(
@@ -869,10 +940,10 @@ fn intersect_snapshot_cwbvh(
     best_t: f32,
     any_hit: bool,
 ) -> Option<PtHit> {
-    intersect_snapshot_cwbvh_ex(snap, world_ro, world_rd, t_min, best_t, any_hit, None, false)
+    intersect_snapshot_cwbvh_ex(snap, world_ro, world_rd, t_min, best_t, any_hit, None, None)
 }
 
-/// Traverse a single instance (or all instances, optionally skipping dielectrics).
+/// Traverse a single instance (or all instances, optionally skipping one instance).
 #[allow(clippy::too_many_arguments)]
 fn intersect_snapshot_cwbvh_ex(
     snap: &GpuSceneSnapshot,
@@ -882,7 +953,7 @@ fn intersect_snapshot_cwbvh_ex(
     mut best_t: f32,
     any_hit: bool,
     only_inst: Option<usize>,
-    skip_dielectric: bool,
+    skip_inst: Option<usize>,
 ) -> Option<PtHit> {
     let mut best: Option<PtHit> = None;
     let range = match only_inst {
@@ -891,13 +962,10 @@ fn intersect_snapshot_cwbvh_ex(
     };
 
     for inst_slot in range {
-        let inst = &snap.instances[inst_slot];
-        if skip_dielectric {
-            let mat = &snap.materials[inst.material_slot as usize];
-            if is_dielectric_surface(inst.flags, mat) {
-                continue;
-            }
+        if skip_inst == Some(inst_slot) {
+            continue;
         }
+        let inst = &snap.instances[inst_slot];
         let mut local_ro = inst.world_to_local.transform_point(world_ro);
         let mut local_rd = inst.world_to_local.transform_vector(world_rd);
 
@@ -1132,15 +1200,20 @@ struct CausticLightInfo {
     is_directional: bool,
     /// For directional: unit vector toward light. For finite: world-space position.
     pos_or_dir: Vec3,
-    /// For directional: radiance `L_sun`. For finite: unattenuated intensity `I` (or `L * cos_l * area`).
+    /// For directional: radiance `L_sun`. For point/spot: intensity `I`.
+    /// For area lights (`area_normal.is_some()`): `L_e * area` (`cos_l` is evaluated toward `h1.pos`).
     intensity: Vec3,
+    /// Outward unit normal for area lights so `cos_l` is evaluated toward entry vertex `h1.pos`.
+    area_normal: Option<Vec3>,
 }
 
+/// Returns `true` if the segment hits any opaque blocker or unmodeled dielectric other than `inst_slot`.
 #[inline]
-fn is_opaque_segment_occluded(
+fn is_caustic_segment_occluded(
     snap: &GpuSceneSnapshot,
     p_a: Vec3,
     p_b: Vec3,
+    inst_slot: usize,
     bias: f32,
 ) -> bool {
     let delta = p_b - p_a;
@@ -1157,14 +1230,31 @@ fn is_opaque_segment_occluded(
         dist - bias * 2.0,
         true,
         None,
-        true,
+        Some(inst_slot),
     )
     .is_some()
 }
 
+/// Returns `true` if the ray hits any opaque blocker or unmodeled dielectric other than `inst_slot`.
 #[inline]
-fn is_opaque_dir_occluded(snap: &GpuSceneSnapshot, p_a: Vec3, dir: Vec3, bias: f32) -> bool {
-    intersect_snapshot_cwbvh_ex(snap, p_a + dir * bias, dir, bias, 1e6, true, None, true).is_some()
+fn is_caustic_dir_occluded(
+    snap: &GpuSceneSnapshot,
+    p_a: Vec3,
+    dir: Vec3,
+    inst_slot: usize,
+    bias: f32,
+) -> bool {
+    intersect_snapshot_cwbvh_ex(
+        snap,
+        p_a + dir * bias,
+        dir,
+        bias,
+        1e6,
+        true,
+        None,
+        Some(inst_slot),
+    )
+    .is_some()
 }
 
 /// Outward world normal (pointing from dielectric interior into air).
@@ -1213,9 +1303,11 @@ fn compute_normal_derivatives(
         ),
     );
     let inv_t = w2l_m3.transpose();
-    let n0 = (inv_t * Vec3::new(tri.n0[0], tri.n0[1], tri.n0[2])).normalize_or_zero();
-    let n1 = (inv_t * Vec3::new(tri.n1[0], tri.n1[1], tri.n1[2])).normalize_or_zero();
-    let n2 = (inv_t * Vec3::new(tri.n2[0], tri.n2[1], tri.n2[2])).normalize_or_zero();
+    // Preserve transformed vertex-normal magnitudes to match `intersect_snapshot_cwbvh_ex`,
+    // which interpolates local normals before transforming and normalizing the result.
+    let n0 = inv_t * Vec3::new(tri.n0[0], tri.n0[1], tri.n0[2]);
+    let n1 = inv_t * Vec3::new(tri.n1[0], tri.n1[1], tri.n1[2]);
+    let n2 = inv_t * Vec3::new(tri.n2[0], tri.n2[1], tri.n2[2]);
 
     let e1 = p1 - p0;
     let e2 = p2 - p0;
@@ -1228,7 +1320,10 @@ fn compute_normal_derivatives(
     }
     let inv_det = 1.0 / det;
     let n_interp = n0 * hit.bary[0] + n1 * hit.bary[1] + n2 * hit.bary[2];
-    let n_len = n_interp.length().max(1e-6);
+    let n_len = n_interp.length();
+    if n_len < 1e-6 {
+        return (Vec3::ZERO, Vec3::ZERO);
+    }
     let n_unit = n_interp / n_len;
     let dn1 = n1 - n0;
     let dn2 = n2 - n0;
@@ -1245,6 +1340,9 @@ fn compute_normal_derivatives(
 }
 
 /// Project a proposed tangent-space point back onto a specific dielectric instance matching `want_front`.
+///
+/// Branches start/direction on `want_front` using a thickness-aware offset so thin panes and
+/// shallow slabs (`thickness < search_dist`) hit the matching face on the first raycast.
 fn project_onto_dielectric(
     snap: &GpuSceneSnapshot,
     inst_slot: usize,
@@ -1252,35 +1350,65 @@ fn project_onto_dielectric(
     normal_hint: Vec3,
     want_front: bool,
     search_dist: f32,
+    thickness_hint: Option<f32>,
 ) -> Option<PtHit> {
-    let rd = -normal_hint;
-    let ro = proposed + normal_hint * search_dist;
-    if let Some(h) = intersect_snapshot_cwbvh_ex(
+    let max_offset = match thickness_hint {
+        Some(th) => (th * 0.45).clamp(1e-3, search_dist),
+        None => search_dist,
+    };
+    let sign = if want_front { 1.0 } else { -1.0 };
+    let rd = -sign * normal_hint;
+    let ro = proposed + (sign * max_offset) * normal_hint;
+    let primary = intersect_snapshot_cwbvh_ex(
         snap,
         ro,
         rd,
         1e-5,
-        search_dist * 2.5,
+        max_offset + search_dist,
         false,
         Some(inst_slot),
-        false,
-    ) && h.front_face == want_front
-    {
-        return Some(h);
+        None,
+    );
+    if let Some(h) = primary {
+        if h.front_face == want_front {
+            return Some(h);
+        }
+        // Near thin edges or wedges, retry from a tighter offset on the same signed side.
+        if max_offset > 2e-3 {
+            let tight = max_offset * 0.25;
+            let ro_tight = proposed + (sign * tight) * normal_hint;
+            if let Some(h2) = intersect_snapshot_cwbvh_ex(
+                snap,
+                ro_tight,
+                rd,
+                1e-5,
+                tight + search_dist,
+                false,
+                Some(inst_slot),
+                None,
+            ) && h2.front_face == want_front
+            {
+                return Some(h2);
+            }
+        }
+        return None;
     }
-    // Fallback: shoot outward from slightly inside along +normal_hint (for sharp creases/exits)
-    if let Some(h) = intersect_snapshot_cwbvh_ex(
-        snap,
-        proposed - normal_hint * search_dist,
-        normal_hint,
-        1e-5,
-        search_dist * 2.5,
-        false,
-        Some(inst_slot),
-        false,
-    ) && h.front_face == want_front
-    {
-        return Some(h);
+    // Fallback for strong curvature where `proposed` shifted farther than `max_offset`.
+    if max_offset < search_dist {
+        let ro_wide = proposed + (sign * search_dist) * normal_hint;
+        if let Some(h2) = intersect_snapshot_cwbvh_ex(
+            snap,
+            ro_wide,
+            rd,
+            1e-5,
+            search_dist * 2.5,
+            false,
+            Some(inst_slot),
+            None,
+        ) && h2.front_face == want_front
+        {
+            return Some(h2);
+        }
     }
     None
 }
@@ -1404,6 +1532,7 @@ fn eval_caustics_at_hit(
                 is_directional: true,
                 pos_or_dir: dir,
                 intensity: col,
+                area_normal: None,
             }
         } else if kind == 3
             && let Some([p0, p1, p2]) = entry.tri_vertices
@@ -1414,15 +1543,14 @@ fn eval_caustics_at_hit(
             let cross = (p1 - p0).cross(p2 - p0);
             let area = (0.5 * cross.length()).max(1e-6);
             let ln = cross.normalize_or_zero();
-            let to_x = (x - lp).normalize_or_zero();
-            let cos_l = ln.dot(to_x).max(0.0);
-            if cos_l <= 1e-4 {
+            if ln.length_squared() <= 0.5 {
                 continue;
             }
             CausticLightInfo {
                 is_directional: false,
                 pos_or_dir: lp,
-                intensity: col * (area * cos_l),
+                intensity: col * area,
+                area_normal: Some(ln),
             }
         } else {
             let lp = Vec3::new(l.pos_radius[0], l.pos_radius[1], l.pos_radius[2]);
@@ -1430,6 +1558,7 @@ fn eval_caustics_at_hit(
                 is_directional: false,
                 pos_or_dir: lp,
                 intensity: col,
+                area_normal: None,
             }
         };
 
@@ -1457,6 +1586,12 @@ fn eval_caustics_at_hit(
             if (b_center - x).dot(n_x) < -b_radius {
                 continue;
             }
+            // Skip dielectrics completely behind an area emitter plane.
+            if let Some(ln) = light_info.area_normal
+                && (b_center - light_info.pos_or_dir).dot(ln) < -b_radius
+            {
+                continue;
+            }
             let mat = &snap.materials[snap.instances[inst_slot].material_slot as usize];
             let ior = mat.pbr_params[2].max(1.0);
             if (ior - 1.0).abs() < 1e-4 {
@@ -1478,7 +1613,7 @@ fn eval_caustics_at_hit(
                 }
                 if samples > 1 {
                     let (ts, tb) = build_onb(center_dir);
-                    let extra = (samples - 1).min(16);
+                    let extra = (samples - 1).min(31);
                     for k in 0..extra {
                         let phi = 2.0 * PI * ((k as f32 + rng.next_f32() * 0.5) / extra as f32);
                         let rr = (0.35 * (0.3 + 0.7 * rng.next_f32())) * b_radius.min(dist_c * 0.6);
@@ -1508,7 +1643,7 @@ fn eval_caustics_at_hit(
                         1e6,
                         false,
                         Some(inst_slot),
-                        false,
+                        None,
                     ) else {
                         continue;
                     };
@@ -1546,7 +1681,7 @@ fn eval_caustics_at_hit(
                         b_radius * 2.5 + 1.0,
                         false,
                         Some(inst_slot),
-                        false,
+                        None,
                     ) else {
                         continue;
                     };
@@ -1650,15 +1785,32 @@ fn solve_caustic_one_interface(
             if cos_ext <= 1e-4 || cos_int <= 1e-4 || n_x.dot(-w_int) <= 1e-4 {
                 return None;
             }
-            // Verify zero opaque occlusion on both segments
-            if is_opaque_segment_occluded(snap, x, h1.pos, shadow_bias) {
+            let cos_l = if let Some(ln) = light.area_normal {
+                let c = ln
+                    .dot((h1.pos - light.pos_or_dir).normalize_or_zero())
+                    .max(0.0);
+                if c <= 1e-4 {
+                    return None;
+                }
+                c
+            } else {
+                1.0
+            };
+            // Verify zero opaque or unmodeled-dielectric occlusion on both segments
+            if is_caustic_segment_occluded(snap, x, h1.pos, inst_slot, shadow_bias) {
                 return None;
             }
             if light.is_directional {
-                if is_opaque_dir_occluded(snap, h1.pos, w_ext, shadow_bias) {
+                if is_caustic_dir_occluded(snap, h1.pos, w_ext, inst_slot, shadow_bias) {
                     return None;
                 }
-            } else if is_opaque_segment_occluded(snap, h1.pos, light.pos_or_dir, shadow_bias) {
+            } else if is_caustic_segment_occluded(
+                snap,
+                h1.pos,
+                light.pos_or_dir,
+                inst_slot,
+                shadow_bias,
+            ) {
                 return None;
             }
             // Radiometric focusing Jacobian |det(du_1 / du_x)|
@@ -1679,7 +1831,7 @@ fn solve_caustic_one_interface(
             let geom = if light.is_directional {
                 cos_ext * mag_clamped
             } else {
-                cos_ext * mag_clamped / (d_ext * d_ext).max(1e-4)
+                cos_l * cos_ext * mag_clamped / (d_ext * d_ext).max(1e-4)
             };
             let irradiance = light.intensity * ((1.0 - f1) * geom) * tr;
             return if irradiance.is_finite() {
@@ -1708,7 +1860,7 @@ fn solve_caustic_one_interface(
         }
         let proposed = h1.pos + s1 * (du as f32) + t1 * (dv as f32);
         let Some(next_h1) =
-            project_onto_dielectric(snap, inst_slot, proposed, n1, false, search_dist)
+            project_onto_dielectric(snap, inst_slot, proposed, n1, false, search_dist, None)
         else {
             step_limit *= 0.5;
             if step_limit < 1e-4 {
@@ -1892,17 +2044,34 @@ fn solve_caustic_two_interface(
             {
                 return None;
             }
-            // Reject any opaque blocker on all three segments (zero leak inside opaque controls!)
-            if is_opaque_segment_occluded(snap, x, h2.pos, shadow_bias)
-                || is_opaque_segment_occluded(snap, h2.pos, h1.pos, shadow_bias)
+            let cos_l = if let Some(ln) = light.area_normal {
+                let c = ln
+                    .dot((h1.pos - light.pos_or_dir).normalize_or_zero())
+                    .max(0.0);
+                if c <= 1e-4 {
+                    return None;
+                }
+                c
+            } else {
+                1.0
+            };
+            // Reject any opaque or unmodeled-dielectric blocker on all three segments
+            if is_caustic_segment_occluded(snap, x, h2.pos, inst_slot, shadow_bias)
+                || is_caustic_segment_occluded(snap, h2.pos, h1.pos, inst_slot, shadow_bias)
             {
                 return None;
             }
             if light.is_directional {
-                if is_opaque_dir_occluded(snap, h1.pos, w1_ext, shadow_bias) {
+                if is_caustic_dir_occluded(snap, h1.pos, w1_ext, inst_slot, shadow_bias) {
                     return None;
                 }
-            } else if is_opaque_segment_occluded(snap, h1.pos, light.pos_or_dir, shadow_bias) {
+            } else if is_caustic_segment_occluded(
+                snap,
+                h1.pos,
+                light.pos_or_dir,
+                inst_slot,
+                shadow_bias,
+            ) {
                 return None;
             }
 
@@ -1933,7 +2102,7 @@ fn solve_caustic_two_interface(
             let geom = if light.is_directional {
                 cos1_ext * mag_clamped
             } else {
-                cos1_ext * mag_clamped / (d_l * d_l).max(1e-4)
+                cos_l * cos1_ext * mag_clamped / (d_l * d_l).max(1e-4)
             };
             let irradiance = light.intensity * (transmittance * geom) * tr;
             return if irradiance.is_finite() {
@@ -1962,16 +2131,32 @@ fn solve_caustic_two_interface(
         }
         let p1_new = h1.pos + s1 * (step[0] as f32) + t1 * (step[1] as f32);
         let p2_new = h2.pos + s2 * (step[2] as f32) + t2 * (step[3] as f32);
-        let Some(nh1) = project_onto_dielectric(snap, inst_slot, p1_new, n1, false, search_dist)
-        else {
+        let t1_hint = (h2.pos - h1.pos).dot(n1).abs().max(shadow_bias * 8.0);
+        let t2_hint = (h1.pos - h2.pos).dot(n2).abs().max(shadow_bias * 8.0);
+        let Some(nh1) = project_onto_dielectric(
+            snap,
+            inst_slot,
+            p1_new,
+            n1,
+            false,
+            search_dist,
+            Some(t1_hint),
+        ) else {
             step_limit *= 0.5;
             if step_limit < 1e-4 {
                 return None;
             }
             continue;
         };
-        let Some(nh2) = project_onto_dielectric(snap, inst_slot, p2_new, n2, true, search_dist)
-        else {
+        let Some(nh2) = project_onto_dielectric(
+            snap,
+            inst_slot,
+            p2_new,
+            n2,
+            true,
+            search_dist,
+            Some(t2_hint),
+        ) else {
             step_limit *= 0.5;
             if step_limit < 1e-4 {
                 return None;
@@ -2669,6 +2854,541 @@ mod tests {
         assert!(
             on_c > off_c * 3.0 + 0.5,
             "expected bright point-light caustic at floor center: on_c={on_c:.4}, off_c={off_c:.4}"
+        );
+    }
+
+    fn make_box(half_x: f32, half_y: f32, half_z: f32, center: Vec3) -> Vec<GpuPathTriangle> {
+        let mut tris = Vec::with_capacity(12);
+        let mut push_face = |a: Vec3, b: Vec3, c: Vec3, d: Vec3, n: Vec3| {
+            let [p0, p1, p2, p3] = [a, b, c, d].map(|v| {
+                let w = center + v;
+                [w.x, w.y, w.z, 1.0]
+            });
+            let nv = [n.x, n.y, n.z, 0.0];
+            tris.push(GpuPathTriangle {
+                p0,
+                p1,
+                p2,
+                n0: nv,
+                n1: nv,
+                n2: nv,
+                ..Default::default()
+            });
+            tris.push(GpuPathTriangle {
+                p0,
+                p1: p2,
+                p2: p3,
+                n0: nv,
+                n1: nv,
+                n2: nv,
+                ..Default::default()
+            });
+        };
+        // +Y top, -Y bottom, +X, -X, +Z, -Z with outward vertex normals
+        push_face(
+            Vec3::new(-half_x, half_y, -half_z),
+            Vec3::new(half_x, half_y, -half_z),
+            Vec3::new(half_x, half_y, half_z),
+            Vec3::new(-half_x, half_y, half_z),
+            Vec3::Y,
+        );
+        push_face(
+            Vec3::new(-half_x, -half_y, half_z),
+            Vec3::new(half_x, -half_y, half_z),
+            Vec3::new(half_x, -half_y, -half_z),
+            Vec3::new(-half_x, -half_y, -half_z),
+            Vec3::NEG_Y,
+        );
+        push_face(
+            Vec3::new(half_x, -half_y, -half_z),
+            Vec3::new(half_x, -half_y, half_z),
+            Vec3::new(half_x, half_y, half_z),
+            Vec3::new(half_x, half_y, -half_z),
+            Vec3::X,
+        );
+        push_face(
+            Vec3::new(-half_x, -half_y, half_z),
+            Vec3::new(-half_x, -half_y, -half_z),
+            Vec3::new(-half_x, half_y, -half_z),
+            Vec3::new(-half_x, half_y, half_z),
+            Vec3::NEG_X,
+        );
+        push_face(
+            Vec3::new(-half_x, -half_y, half_z),
+            Vec3::new(half_x, -half_y, half_z),
+            Vec3::new(half_x, half_y, half_z),
+            Vec3::new(-half_x, half_y, half_z),
+            Vec3::Z,
+        );
+        push_face(
+            Vec3::new(half_x, -half_y, -half_z),
+            Vec3::new(-half_x, -half_y, -half_z),
+            Vec3::new(-half_x, half_y, -half_z),
+            Vec3::new(half_x, half_y, -half_z),
+            Vec3::NEG_Z,
+        );
+        tris
+    }
+
+    #[test]
+    fn thin_glass_pane_caustic_converges_and_transmits() {
+        let mut scene = GpuSceneContract::new();
+        let floor_m = scene.alloc_mesh_id();
+        let pane_m = scene.alloc_mesh_id();
+        let floor_mat = scene.alloc_material_id();
+        let pane_mat = scene.alloc_material_id();
+
+        scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.85, 0.85, 0.85], 0.9, 0.0));
+        scene.upsert_material(
+            pane_mat,
+            GpuMaterialDesc::glass(1.5, 0.02, [0.02, 0.01, 0.01]),
+        );
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            floor_m,
+            make_quad(4.0, 0.0, [0.0, 1.0, 0.0]),
+            None,
+        ));
+        // Thin closed glass pane: 1.0 x 0.1 x 1.0 (thickness 0.1 < search_dist ~0.355)
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            pane_m,
+            make_box(0.5, 0.05, 0.5, Vec3::new(0.0, 0.8, 0.0)),
+            None,
+        ));
+        let fi = scene.alloc_instance_id();
+        let pi = scene.alloc_instance_id();
+        scene.upsert_instance(fi, floor_m, floor_mat, Mat4::IDENTITY, 0);
+        scene.upsert_instance(
+            pi,
+            pane_m,
+            pane_mat,
+            Mat4::IDENTITY,
+            GPU_INSTANCE_GLASS_OR_WATER,
+        );
+
+        let sun_dir = Vec3::new(0.22, -0.96, 0.12).normalize();
+        let lid = scene.alloc_light_id();
+        scene.upsert_light(ContractLightEntry {
+            id: lid,
+            light: RaysHouseLight {
+                pos_radius: [0.0, 10.0, 0.0, 0.0],
+                color_power: [5.0, 5.0, 5.0, 5.0],
+                dir_kind: [sun_dir.x, sun_dir.y, sun_dir.z, 1.0],
+            },
+            tri_vertices: None,
+            source_instance: None,
+        });
+
+        let pt = ReferencePathTracer::new();
+        let cam = GpuPathCamera {
+            origin: Vec3::new(0.0, 0.55, 0.65),
+            target: Vec3::new(-0.18, 0.0, -0.10),
+            up: Vec3::Y,
+            fov_y_radians: 40.0_f32.to_radians(),
+            aspect_ratio: 1.0,
+            aperture: 0.0,
+            focus_dist: 1.0,
+        };
+        let cfg = ReferencePtConfig {
+            camera: cam,
+            width: 12,
+            height: 12,
+            spp: 2,
+            max_bounces: 2,
+            sky_radiance: [0.0, 0.0, 0.0],
+            shadow_bias: 1e-4,
+            seed: 1337,
+            clamp_radiance: 100.0,
+        };
+        let (off_out, off_hits) =
+            pt.render_with_caustics(&mut scene, &cfg, ReferenceCausticsConfig::default());
+        let (on_out, on_hits) = pt.render_with_caustics(
+            &mut scene,
+            &cfg,
+            ReferenceCausticsConfig {
+                enabled: true,
+                max_iters: 16,
+                samples: 4,
+            },
+        );
+        let non_finite = on_out
+            .pixels
+            .iter()
+            .filter(|px| px.iter().any(|c| !c.is_finite()))
+            .count();
+        assert_eq!(off_hits, 0);
+        assert_eq!(non_finite, 0);
+        let (cx, cy) = project_world_to_pixel(&cam, 12, 12, Vec3::new(-0.18, 0.0, -0.10));
+        let off_center = luma_of(off_out.pixels[(cy * 12 + cx) as usize]);
+        let on_center = luma_of(on_out.pixels[(cy * 12 + cx) as usize]);
+        assert!(
+            off_center < 0.15,
+            "legacy shadow should block sun under thin pane center: {off_center:.4}"
+        );
+        assert!(
+            on_hits > 0 && on_center > 0.5,
+            "thin glass pane (thickness=0.1) must converge and transmit caustics: center={on_center:.4}, hits={on_hits}"
+        );
+        eprintln!(
+            "THIN_PANE_ORACLE off_center={off_center:.4} on_center={on_center:.4} on_hits={on_hits} non_finite={non_finite}"
+        );
+    }
+
+    #[test]
+    fn absorbing_second_glass_pane_blocks_sphere_caustic() {
+        let mut scene = GpuSceneContract::new();
+        let floor_m = scene.alloc_mesh_id();
+        let ball_m = scene.alloc_mesh_id();
+        let blocker_m = scene.alloc_mesh_id();
+        let floor_mat = scene.alloc_material_id();
+        let ball_mat = scene.alloc_material_id();
+        let dark_glass_mat = scene.alloc_material_id();
+
+        scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.85, 0.83, 0.80], 0.92, 0.0));
+        scene.upsert_material(
+            ball_mat,
+            GpuMaterialDesc::glass(1.5, 0.02, [0.04, 0.015, 0.01]),
+        );
+        // Strongly absorbing second glass pane placed between light and glass sphere.
+        scene.upsert_material(
+            dark_glass_mat,
+            GpuMaterialDesc::glass(1.5, 0.02, [40.0, 40.0, 40.0]),
+        );
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            floor_m,
+            make_quad(6.0, 0.0, [0.0, 1.0, 0.0]),
+            None,
+        ));
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            ball_m,
+            make_uv_sphere(Vec3::new(0.0, 1.5, 0.0), 0.85, 16, 24),
+            None,
+        ));
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            blocker_m,
+            make_box(2.5, 0.1, 2.5, Vec3::new(0.0, 2.8, 0.0)),
+            None,
+        ));
+        let fi = scene.alloc_instance_id();
+        let bi = scene.alloc_instance_id();
+        let ki = scene.alloc_instance_id();
+        scene.upsert_instance(fi, floor_m, floor_mat, Mat4::IDENTITY, 0);
+        scene.upsert_instance(
+            bi,
+            ball_m,
+            ball_mat,
+            Mat4::IDENTITY,
+            GPU_INSTANCE_GLASS_OR_WATER,
+        );
+        scene.upsert_instance(
+            ki,
+            blocker_m,
+            dark_glass_mat,
+            Mat4::IDENTITY,
+            GPU_INSTANCE_GLASS_OR_WATER,
+        );
+        let lid = scene.alloc_light_id();
+        scene.upsert_light(ContractLightEntry {
+            id: lid,
+            light: RaysHouseLight {
+                pos_radius: [0.0, 10.0, 0.0, 0.0],
+                color_power: [5.0, 4.8, 4.4, 5.0],
+                dir_kind: [0.0, -1.0, 0.0, 1.0],
+            },
+            tri_vertices: None,
+            source_instance: None,
+        });
+
+        let pt = ReferencePathTracer::new();
+        // Aim tightly inside the sphere's shadow disk (r=0.85) so every pixel must go through
+        // both the sphere and the absorbing pane above it.
+        let cam = GpuPathCamera {
+            origin: Vec3::new(0.0, 0.45, 0.55),
+            target: Vec3::new(0.0, 0.0, 0.0),
+            up: Vec3::Y,
+            fov_y_radians: 30.0_f32.to_radians(),
+            aspect_ratio: 1.0,
+            aperture: 0.0,
+            focus_dist: 0.7,
+        };
+        // Direct floor shading (max_bounces = 0): SMS must produce literally 0 caustic hits
+        // because the unmodeled absorbing pane blocks the sphere->light segment.
+        let (b0_out, b0_hits) = pt.render_with_caustics(
+            &mut scene,
+            &ReferencePtConfig {
+                camera: cam,
+                width: 12,
+                height: 12,
+                spp: 2,
+                max_bounces: 0,
+                sky_radiance: [0.0, 0.0, 0.0],
+                shadow_bias: 1e-4,
+                seed: 2026,
+                clamp_radiance: 200.0,
+            },
+            ReferenceCausticsConfig {
+                enabled: true,
+                max_iters: 16,
+                samples: 4,
+            },
+        );
+        // Multi-bounce render (max_bounces = 4): floor center under sphere must stay pitch dark.
+        let (out, _hits) = pt.render_with_caustics(
+            &mut scene,
+            &ReferencePtConfig {
+                camera: cam,
+                width: 12,
+                height: 12,
+                spp: 2,
+                max_bounces: 4,
+                sky_radiance: [0.0, 0.0, 0.0],
+                shadow_bias: 1e-4,
+                seed: 2026,
+                clamp_radiance: 200.0,
+            },
+            ReferenceCausticsConfig {
+                enabled: true,
+                max_iters: 16,
+                samples: 4,
+            },
+        );
+        let (cx, cy) = project_world_to_pixel(&cam, 12, 12, Vec3::ZERO);
+        let center = luma_of(out.pixels[(cy * 12 + cx) as usize]);
+        let non_finite = out
+            .pixels
+            .iter()
+            .chain(b0_out.pixels.iter())
+            .filter(|px| px.iter().any(|c| !c.is_finite()))
+            .count();
+        assert_eq!(non_finite, 0);
+        assert_eq!(
+            b0_hits, 0,
+            "dark absorbing pane must reject intervening caustic connections inside sphere shadow"
+        );
+        assert!(
+            center < 0.01,
+            "dark absorbing second pane must block sphere caustic, got center={center:.4}"
+        );
+        eprintln!(
+            "ABSORBING_PANE_ORACLE b0_hits={b0_hits} center={center:.4} non_finite={non_finite}"
+        );
+    }
+
+    #[test]
+    fn area_light_caustic_no_double_counting_and_entry_cos_l() {
+        let mut scene = GpuSceneContract::new();
+        let floor_m = scene.alloc_mesh_id();
+        let sheet_m = scene.alloc_mesh_id();
+        let emit_m = scene.alloc_mesh_id();
+        let floor_mat = scene.alloc_material_id();
+        let sheet_mat = scene.alloc_material_id();
+        let emit_mat = scene.alloc_material_id();
+
+        scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.85, 0.85, 0.85], 0.95, 0.0));
+        scene.upsert_material(
+            sheet_mat,
+            GpuMaterialDesc::glass(1.333, 0.02, [0.02, 0.01, 0.01]),
+        );
+        let mut em = GpuMaterialDesc::pbr([0.0, 0.0, 0.0], 1.0, 0.0);
+        em.emissive_power = [24.0, 24.0, 24.0, 24.0];
+        scene.upsert_material(emit_mat, em);
+
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            floor_m,
+            make_quad(4.0, 0.0, [0.0, 1.0, 0.0]),
+            None,
+        ));
+        // Two-sided closed glass slab (thickness 0.1) so air->glass->air eta^2 cancels to 1.0,
+        // enabling an exact comparison between unbiased BSDF path tracing and SMS caustics.
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            sheet_m,
+            make_box(3.5, 0.05, 3.5, Vec3::new(0.0, 0.8, 0.0)),
+            None,
+        ));
+        // Downward-facing emissive area quad centered above the sheet (+X cross +Z = -Y).
+        let half = 0.75f32;
+        let ly = 2.0f32;
+        let p0 = Vec3::new(-half, ly, -half);
+        let p1 = Vec3::new(half, ly, -half);
+        let p2 = Vec3::new(half, ly, half);
+        let p3 = Vec3::new(-half, ly, half);
+        let emit_tris = vec![
+            GpuPathTriangle {
+                p0: [p0.x, p0.y, p0.z, 1.0],
+                p1: [p1.x, p1.y, p1.z, 1.0],
+                p2: [p2.x, p2.y, p2.z, 1.0],
+                n0: [0.0, -1.0, 0.0, 0.0],
+                n1: [0.0, -1.0, 0.0, 0.0],
+                n2: [0.0, -1.0, 0.0, 0.0],
+                ..Default::default()
+            },
+            GpuPathTriangle {
+                p0: [p0.x, p0.y, p0.z, 1.0],
+                p1: [p2.x, p2.y, p2.z, 1.0],
+                p2: [p3.x, p3.y, p3.z, 1.0],
+                n0: [0.0, -1.0, 0.0, 0.0],
+                n1: [0.0, -1.0, 0.0, 0.0],
+                n2: [0.0, -1.0, 0.0, 0.0],
+                ..Default::default()
+            },
+        ];
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(emit_m, emit_tris, None));
+
+        let fi = scene.alloc_instance_id();
+        let si = scene.alloc_instance_id();
+        let ei = scene.alloc_instance_id();
+        scene.upsert_instance(fi, floor_m, floor_mat, Mat4::IDENTITY, 0);
+        scene.upsert_instance(
+            si,
+            sheet_m,
+            sheet_mat,
+            Mat4::IDENTITY,
+            GPU_INSTANCE_GLASS_OR_WATER,
+        );
+        scene.upsert_instance(ei, emit_m, emit_mat, Mat4::IDENTITY, 0);
+
+        for tri in [[p0, p1, p2], [p0, p2, p3]] {
+            let lid = scene.alloc_light_id();
+            let c = (tri[0] + tri[1] + tri[2]) / 3.0;
+            let area = 0.5 * (tri[1] - tri[0]).cross(tri[2] - tri[0]).length();
+            scene.upsert_light(ContractLightEntry {
+                id: lid,
+                light: RaysHouseLight {
+                    pos_radius: [c.x, c.y, c.z, half],
+                    color_power: [24.0, 24.0, 24.0, 24.0 * area * PI],
+                    dir_kind: [0.0, -1.0, 0.0, 3.0],
+                },
+                tri_vertices: Some(tri),
+                source_instance: Some(ei),
+            });
+        }
+
+        let pt = ReferencePathTracer::new();
+        let cam = GpuPathCamera {
+            origin: Vec3::new(0.0, 0.45, 0.65),
+            target: Vec3::new(0.0, 0.0, 0.0),
+            up: Vec3::Y,
+            fov_y_radians: 40.0_f32.to_radians(),
+            aspect_ratio: 1.0,
+            aperture: 0.0,
+            focus_dist: 0.8,
+        };
+        let caustics = ReferenceCausticsConfig {
+            enabled: true,
+            max_iters: 16,
+            samples: 1,
+        };
+        let cfg_b6 = ReferencePtConfig {
+            camera: cam,
+            width: 12,
+            height: 12,
+            spp: 128,
+            max_bounces: 6,
+            sky_radiance: [0.0, 0.0, 0.0],
+            shadow_bias: 1e-4,
+            seed: 4242,
+            clamp_radiance: 200.0,
+        };
+        // Unbiased pure-BSDF reference (caustics OFF, max_bounces = 6) vs SMS (caustics ON, max_bounces = 6).
+        // Double-counting would push `on / off` toward ~2.0; clean 2-interface path exclusion keeps it near 1.0.
+        let (off_b6_out, off_hits) =
+            pt.render_with_caustics(&mut scene, &cfg_b6, ReferenceCausticsConfig::default());
+        let (on_b6_out, on_b6_hits) = pt.render_with_caustics(&mut scene, &cfg_b6, caustics);
+        assert_eq!(off_hits, 0);
+        assert!(on_b6_hits > 0);
+        let ratio = on_b6_out.mean_luminance / off_b6_out.mean_luminance.max(1e-6);
+        assert!(
+            (0.90..=1.10).contains(&ratio),
+            "area-light caustic must not double-count vs unbiased BSDF reference: bsdf_off={:.4}, sms_on={:.4}, ratio={ratio:.4}",
+            off_b6_out.mean_luminance,
+            on_b6_out.mean_luminance
+        );
+        eprintln!(
+            "AREA_CAUSTIC_ORACLE bsdf_off_b6={:.4} sms_on_b6={:.4} ratio={ratio:.4} sms_hits={on_b6_hits}",
+            off_b6_out.mean_luminance, on_b6_out.mean_luminance
+        );
+    }
+
+    #[test]
+    fn nonuniform_scale_normal_derivative_matches_intersection() {
+        let mut scene = GpuSceneContract::new();
+        let m = scene.alloc_mesh_id();
+        let mat = scene.alloc_material_id();
+        scene.upsert_material(mat, GpuMaterialDesc::glass(1.5, 0.02, [0.0, 0.0, 0.0]));
+        let tris = vec![GpuPathTriangle {
+            p0: [-1.0, 0.0, -1.0, 1.0],
+            p1: [1.0, 0.0, -1.0, 1.0],
+            p2: [0.0, 0.0, 1.0, 1.0],
+            n0: Vec3::new(-0.35, 0.90, -0.25).normalize().extend(0.0).to_array(),
+            n1: Vec3::new(0.45, 0.82, -0.35).normalize().extend(0.0).to_array(),
+            n2: Vec3::new(0.05, 0.78, 0.62).normalize().extend(0.0).to_array(),
+            ..Default::default()
+        }];
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(m, tris, None));
+        let inst = scene.alloc_instance_id();
+        let scale = Mat4::from_scale(Vec3::new(3.0, 0.5, 1.25));
+        scene.upsert_instance(inst, m, mat, scale, GPU_INSTANCE_GLASS_OR_WATER);
+        let snap = scene.compile_snapshot();
+
+        let hit0 = intersect_snapshot_cwbvh(
+            &snap,
+            Vec3::new(0.15, 2.0, -0.10),
+            Vec3::NEG_Y,
+            1e-4,
+            10.0,
+            false,
+        )
+        .expect("center hit");
+        let (s, t) = (Vec3::X, Vec3::Z);
+        let (dn_ds, dn_dt) = compute_normal_derivatives(&snap, &hit0, s, t);
+
+        let eps = 1e-3f32;
+        let hit_sp = intersect_snapshot_cwbvh(
+            &snap,
+            hit0.pos + s * eps + Vec3::Y,
+            Vec3::NEG_Y,
+            1e-4,
+            10.0,
+            false,
+        )
+        .expect("s+ hit");
+        let hit_sm = intersect_snapshot_cwbvh(
+            &snap,
+            hit0.pos - s * eps + Vec3::Y,
+            Vec3::NEG_Y,
+            1e-4,
+            10.0,
+            false,
+        )
+        .expect("s- hit");
+        let fd_s = (hit_sp.shading_normal - hit_sm.shading_normal) / (2.0 * eps);
+
+        let hit_tp = intersect_snapshot_cwbvh(
+            &snap,
+            hit0.pos + t * eps + Vec3::Y,
+            Vec3::NEG_Y,
+            1e-4,
+            10.0,
+            false,
+        )
+        .expect("t+ hit");
+        let hit_tm = intersect_snapshot_cwbvh(
+            &snap,
+            hit0.pos - t * eps + Vec3::Y,
+            Vec3::NEG_Y,
+            1e-4,
+            10.0,
+            false,
+        )
+        .expect("t- hit");
+        let fd_t = (hit_tp.shading_normal - hit_tm.shading_normal) / (2.0 * eps);
+
+        assert!(
+            dn_ds.distance(fd_s) < 1e-3,
+            "dn_ds mismatch under nonuniform scale: analytic={dn_ds:?}, fd={fd_s:?}"
+        );
+        assert!(
+            dn_dt.distance(fd_t) < 1e-3,
+            "dn_dt mismatch under nonuniform scale: analytic={dn_dt:?}, fd={fd_t:?}"
         );
     }
 }
