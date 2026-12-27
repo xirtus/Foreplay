@@ -49,7 +49,7 @@ impl Guitar {
         // Lower bout, waist, upper bout.
         const LINE: [[f32; 2]; 16] = [
             [-0.165, 0.0], [-0.160, 0.060], [-0.145, 0.108], [-0.110, 0.155], [-0.055, 0.181], [0.005, 0.180], [0.060, 0.156],
-            [0.115, 0.126], [0.160, 0.118], [0.215, 0.132], [0.255, 0.139], [0.285, 0.133], [0.305, 0.118], [0.318, 0.094],
+            [0.115, 0.126], [0.160, 0.118], [0.215, 0.132], [0.255, 0.139], [0.285, 0.133], [0.305, 0.118], [318.0 / 1000.0, 0.094], // 318 mm bout coordinate, not 1/pi
             [0.324, 0.066], [0.325, 0.050],
         ];
         let Some(i) = LINE.windows(2).position(|w| x >= w[0][0] && x <= w[1][0]) else {
@@ -657,7 +657,7 @@ impl Frets {
             if let Some(p) = was {
                 let since = t - p.at;
                 let far = 0.010 + 0.012 * p.force;
-                let out = if since < 0.05 { (since / 0.05 * 1.5708).sin() } else { 1.0 };
+                let out = if since < 0.05 { (since / 0.05 * std::f32::consts::FRAC_PI_2).sin() } else { 1.0 };
                 let through = over(f, p.string).with_z(0.0) + way * (0.004 + far * out);
                 at = through.lerp(at, ease((since - 0.05) / 0.17));
                 wrist.z += 0.0015 * p.force * (-(since / 0.08).powi(2)).exp();
