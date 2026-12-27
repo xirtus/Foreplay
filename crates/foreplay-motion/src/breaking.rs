@@ -664,19 +664,34 @@ fn lands(sk: &Skeleton, parts: &[(usize, f32); 16], limbs: &[Limb; 4], round: &m
             (Vec3::Y * sum / f32::max(all, 1e-6), all)
         })
         .collect();
-    let ups = line(&known, 2.5);
+    let mut ups = line(&known, 2.5);
+    let eased = |v: &[f32], f: usize| (f.saturating_sub(6)..(f + 7).min(n)).map(|i| v[i] * smooth(1.0 - i.abs_diff(f) as f32 / 7.0)).fold(0.0, f32::max);
+    // Where only head, back or elbows carry, no arm or leg can make up for what is left to the floor.
+    let gaps: Vec<f32> = round
+        .iter()
+        .zip(shown.iter().zip(&ups))
+        .map(|(s, (g, up))| {
+            let left = (TRUNK..16).filter(|k| s.on >> k & 1 == 1).map(|k| g.pos[parts[k].0].y + up.y - parts[k].1);
+            if s.on & 0b111111 == 0 { left.reduce(f32::min).unwrap_or(0.0).max(0.0) } else { 0.0 }
+        })
+        .collect();
+    for (f, up) in ups.iter_mut().enumerate() {
+        up.y -= eased(&gaps, f);
+    }
     // Never through the floor with any of them.
     let deep: Vec<f32> = shown.iter().zip(&ups).map(|(g, up)| (TRUNK..KNEES).map(|k| parts[k].1 - g.pos[parts[k].0].y - up.y).fold(0.0, f32::max)).collect();
     for (f, (s, g)) in round.iter_mut().zip(&mut shown).enumerate() {
-        let near = (f.saturating_sub(6)..(f + 7).min(n)).map(|i| deep[i] * smooth(1.0 - i.abs_diff(f) as f32 / 7.0)).fold(0.0, f32::max);
+        let near = eased(&deep, f);
         let up = ups[f] + Vec3::Y * near;
         s.hips += up;
         g.pos.iter_mut().for_each(|p| *p += up);
-        for k in TRUNK..16 {
-            if g.pos[parts[k].0].y - parts[k].1 > 0.04 {
-                s.on &= !(1 << k);
-            }
-        }
+        let off = |k: usize| g.pos[parts[k].0].y - parts[k].1;
+        let on = (TRUNK..16).filter(|k| off(*k) > 0.04).fold(s.on, |on, k| on & !(1 << k));
+        // The lowest carries if nothing else does.
+        s.on = match (0..16).filter(|k| s.on >> k & 1 == 1).min_by(|a, b| off(*a).total_cmp(&off(*b))) {
+            Some(k) if on == 0 => 1 << k,
+            _ => on,
+        };
     }
     for limb in limbs {
         let (j, high) = parts[limb.part];
@@ -975,8 +990,6 @@ mod tests {
             let b = Breaking::new(&sk).unwrap();
             for round in Round::ALL {
                 let mut off = vec![];
-                let mut worst = [(0.0f32, 0); 16];
-                let mut sunk = [(0.0f32, 0); 16];
                 let (mut slid, mut steps) = (vec![], 0.0f32);
                 let mut was: Option<(Globals, u16)> = None;
                 let mut deep = 0.0f32;
@@ -987,10 +1000,8 @@ mod tests {
                         let j = sk.find(&[n]).unwrap();
                         if s.on >> k & 1 == 1 && k != 2 && k != 3 {
                             off.push((g.pos[j].y - high).abs());
-                            if (g.pos[j].y - high).abs() > worst[k].0 { worst[k] = ((g.pos[j].y - high).abs(), f); }
                         }
                         deep = deep.max(-g.pos[j].y);
-                        if -g.pos[j].y > sunk[k].0 { sunk[k] = (-g.pos[j].y, f); }
                         if let Some((w, on)) = &was {
                             if s.on & on & 1 << k != 0 && (HANDS..TRUNK).contains(&k) {
                                 slid.push(g.pos[j].distance(w.pos[j]) * FPS);
@@ -1007,8 +1018,12 @@ mod tests {
                 off.sort_by(f32::total_cmp);
                 slid.sort_by(f32::total_cmp);
                 let nine = |v: &[f32]| v.get(v.len() * 9 / 10).copied().unwrap_or(0.0);
-                if name == "own" { for k in 0..16 { if worst[k].0 > 0.05 || sunk[k].0 > 0.02 { println!("   {} off {:.0} at {}, sunk {:.0} at {}", PARTS[k].0, worst[k].0 * 1e3, worst[k].1, sunk[k].0 * 1e3, sunk[k].1); } } }
                 println!("{name} {round:?}: off the floor {:.0} mm (nine of ten), {:.0} at most; deepest {:.0}; hands slide {:.2} m/s; fastest {steps:.1} m/s", nine(&off) * 1e3, off.last().unwrap_or(&0.0) * 1e3, deep * 1e3, nine(&slid));
+                assert!(nine(&off) < 0.045 && off.last().is_none_or(|o| *o < 0.13), "{name} {round:?}: what carries is on the floor, {:.3}", off.last().unwrap());
+                assert!(deep < 0.003 && nine(&slid) < 0.7 && steps < 22.0, "{name} {round:?}");
+                // A jump of 0.4 s goes 20 cm up.
+                let flies = b.rounds[round as usize].split(|s| s.on != 0).map(<[Shape]>::len).max().unwrap_or(0) as f32 / FPS;
+                assert!(flies < 0.4, "{name} {round:?} floats for {flies:.2} s");
             }
         }
     }

@@ -1,13 +1,13 @@
 //! Somebody of the cast breakdances (`foreplay_motion::breaking`). Photographed on the processor.
 //!
-//!   cargo run --release -p foreplay-showcase --example breaking_stills -- DIR Luca WIDTH HEIGHT RAYS DEGREES ROUND FROM TO STEP
+//!   cargo run --release -p foreplay-showcase --example breaking_stills -- DIR Luca WIDTH HEIGHT RAYS DEGREES ROUND FROM TO STEP [TROUSERS SHIRT [NEXT AFTER]]
 //!
 //! ROUND is a number, as in `Round::ALL`, FROM and TO are seconds in it. Every STEP-th picture
-//! (60 a second) goes to DIR/ROUND-0000.ppm. The clothes are worn from a second before, so they
-//! hang as the movement leaves them.
+//! (60 a second) goes to DIR/ROUND-0000.ppm. The clothes are put on standing before that,
+//! so they hang as the movement leaves them. With NEXT he goes for that round AFTER so many seconds.
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_motion::using::{Now, Using};
-use foreplay_motion::breaking::{Breaking, Round};
+use foreplay_motion::breaking::{Breaker, Breaking, Round};
 use foreplay_motion::skeleton::Globals;
 use foreplay_people::User;
 use foreplay_showcase::play::people::GamePerson;
@@ -122,24 +122,39 @@ fn main() {
     let man = one.person.recipe.sex > 0.5;
     let (below, above) = (args.get(11).map_or("sweatpants", |s| s), args.get(12).map_or("boxy t-shirt", |s| s));
     let set = vec![(below, calm([0.035, 0.038, 0.045])), (above, calm(if man { [0.02, 0.25, 0.22] } else { [0.40, 0.05, 0.16] }))];
+    // Every picture of the dance, 60 a second: one round as it is, or, with another round to get into
+    // (argument 13), from the one into the other.
     let dt = 1.0 / 60.0;
+    let mut dance: Vec<(Globals, [bool; 5])> = vec![];
+    if let Some(next) = args.get(13) {
+        let mut one = Breaker::new(&breaking, round, Vec3::ZERO, 1);
+        for i in 0..=(to * 60.0) as usize {
+            let mut g = Globals::default();
+            // Some seconds of the one move before he goes for the next.
+            one.wants = Some(if i < 60 * args.get(14).map_or(2, |s| s.parse().unwrap()) { round } else { Round::ALL[next.parse::<usize>().unwrap()] });
+            let before = (one.round(), one.changes);
+            let on = one.step(&breaking, dt, &mut g);
+            if one.changes != before.1 { println!("{:.2} s: {:?} becomes {:?}", i as f32 * dt, before.0, one.round()); }
+            dance.push((g, on));
+        }
+    } else {
+        for i in 0..=(to * 60.0) as usize {
+            let mut g = Globals::default();
+            let on = breaking.pose(round, i as f32 * dt, &mut g);
+            dance.push((g, on));
+        }
+    }
+    if w == 0 {
+        return;
+    }
     // The middle of what is shown stands in the middle of the room.
-    let mut mid = Vec3::ZERO;
-    for i in 0..=20 {
-        let mut g = Globals::default();
-        breaking.pose(round, from + (to - from) * i as f32 / 20.0, &mut g);
-        mid += (g.pos[0] / 21.0).with_y(0.0);
-    }
+    let (first, last) = ((from * 60.0) as usize, dance.len() - 1);
+    let mid = dance[first..=last].iter().map(|(g, _)| g.pos[0]).sum::<Vec3>().with_y(0.0) / (last + 1 - first) as f32;
     // He gets dressed standing: from the last time before that he is on his feet.
-    let mut start = 0.0;
-    for i in 0..((from - 0.6).max(0.0) * 30.0) as usize {
-        let mut g = Globals::default();
-        let on = breaking.pose(round, i as f32 / 30.0, &mut g);
-        if (on[0] || on[1]) && !on[2] && !on[3] && g.pos[0].y > 0.8 { start = i as f32 / 30.0; }
-    }
-    println!("starts at {start:.2} s");
+    let start = (0..first.saturating_sub(36)).rev().find(|i| { let (g, on) = &dance[*i]; (on[0] || on[1]) && !on[2] && !on[3] && g.pos[0].y > 0.8 }).unwrap_or(0);
+    println!("starts at {:.2} s", start as f32 * dt);
     let into = 50;
-    let count = into + ((to - start) * 60.0) as usize;
+    let count = into + last - start;
     let mut clothes = Clothes::new(&one.person, &set, "court sneakers", &user.pose(&now), 0.02);
     let body = one.person.pose(&user.pose(&now)).unwrap();
     for _ in 0..60 { clothes.step(&body, dt); }
@@ -149,9 +164,9 @@ fn main() {
     let eye = look + v(sin * 4.6, 0.25, cos * 4.6);
     let clock = std::time::Instant::now();
     for f in 0..=count {
-        let t = start + f.saturating_sub(into) as f32 * dt;
-        let mut g = Globals::default();
-        let on = breaking.pose(round, t, &mut g);
+        let at = start + f.saturating_sub(into);
+        let t = at as f32 * dt;
+        let (mut g, on) = dance[at].clone();
         let turn = Quat::from_rotation_y(0.35 - way);
         g.pos.iter_mut().for_each(|p| *p = turn * (*p - mid));
         g.rot.iter_mut().for_each(|r| *r = turn * *r);
@@ -174,8 +189,8 @@ fn main() {
         one.live(&user.face(&now), f as f32 * dt);
         let (skull, turn) = user.skull();
         one.let_hair_fall(turn);
-        let shown = f as isize - into as isize - ((from - start) * 60.0) as isize;
-        if shown < 0 || shown as usize % step != 0 { continue; }
+        let shown = at as isize - first as isize;
+        if f < into || shown < 0 || shown as usize % step != 0 { continue; }
         let mut skin = one.person.pose(&spec).unwrap();
         let low = skin.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
         let worn = clothes.draw(&one.person, &spec, &mut skin);
