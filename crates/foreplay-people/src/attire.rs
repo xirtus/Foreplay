@@ -17,7 +17,7 @@ use foreplay_anatomy::pose::{Affine, PoseSpec, affine_point, bone_index};
 use foreplay_drape::Lower;
 use foreplay_drape::trim::{Piece, Stuff, normals};
 
-use crate::closet::{Garment, under_hems};
+use crate::closet::{Garment, Trim, under_hems};
 use crate::fitted::Fitted;
 use crate::hanger::{Hanger, finish};
 use crate::motion::Motion;
@@ -28,7 +28,7 @@ use crate::tailored::{Finished, Outfit};
 use crate::wardrobe::Dressed;
 
 /// Another number whenever clothes made by older code should be made again.
-const MADE: u32 = 14;
+const MADE: u32 = 15;
 
 /// How far skin gives way `hem` metres in from the edge of a cloth: a little at once, so that the
 /// edge is not lost in it, and most where a bent knee stretches the cloth.
@@ -161,7 +161,19 @@ fn trim_dye(stuff: Stuff, dye: Vec3) -> (Vec3, bool) {
         Stuff::Metal | Stuff::Zip => (Vec3::splat(0.40), true),
         Stuff::Button => (dye * 0.5 + 0.03, true),
         Stuff::Leather => (Vec3::new(0.035, 0.018, 0.010), true),
-        Stuff::Cloth | Stuff::Rib | Stuff::Strap | Stuff::Silk | Stuff::Webbing | Stuff::Numeral => (dye * 0.92, false),
+        Stuff::Cloth | Stuff::Reverse | Stuff::Rib | Stuff::Strap | Stuff::Silk | Stuff::Webbing | Stuff::Numeral => (dye * 0.92, false),
+    }
+}
+
+/// The thread of hems and seams: gold on denim, otherwise a little darker than the cloth, or
+/// lighter where that is nearly black.
+fn thread_dye(dye: Vec3, denim: bool) -> Vec3 {
+    if denim {
+        Vec3::new(0.40, 0.22, 0.085)
+    } else if dye.max_element() < 0.05 {
+        dye * 1.6 + 0.022
+    } else {
+        dye * 0.55
     }
 }
 
@@ -192,11 +204,25 @@ impl Attire {
         let mut dyed = Vec::new();
         for (i, g) in sewn.iter().enumerate() {
             let own = ground(g);
-            let trims = g.finish(&d, i);
+            let mut trims = g.finish(&d, i);
+            let sewn_on = trims.len();
+            trims.extend(g.stitching(&d, i));
             let mut c = Dyed::new(dyes(g, &d, i, edge), shines(g.cloth), ready.cloths[i].parts[0].tris.clone());
-            for t in &trims {
-                let (colour, shiny) = if t.stuff == Stuff::Numeral { (g.colour2().into(), false) } else { trim_dye(t.stuff, own) };
+            let (denim, belt) = (g.cloth.contains("denim"), g.trims.iter().find_map(|t| if let Trim::Belt(c) = t { Some(Vec3::from(*c)) } else { None }));
+            let thread = thread_dye(own, denim);
+            for (k, t) in trims.iter().enumerate() {
+                let (colour, shiny) = match t.stuff {
+                    _ if k >= sewn_on => (thread, false),
+                    Stuff::Numeral => (g.colour2().into(), false),
+                    Stuff::Leather => (belt.unwrap_or(trim_dye(t.stuff, own).0), true),
+                    _ => trim_dye(t.stuff, own),
+                };
+                let from = c.colours.len();
                 c.add(t.at.len(), colour, &t.tris, shiny);
+                // what is sewn on in the same cloth shows by the stitching round it
+                if matches!(t.stuff, Stuff::Cloth | Stuff::Reverse) {
+                    t.edge.iter().zip(&mut c.colours[from..]).filter(|(e, _)| **e < 0.001).for_each(|(_, c)| *c = thread.to_array());
+                }
             }
             ready.sew_on(i, &trims);
             dyed.push(c);

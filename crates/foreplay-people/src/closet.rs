@@ -33,6 +33,8 @@ pub enum Trim {
     SidePockets,
     /// Five pockets, fly, yoke and gold stitching.
     Jeans,
+    /// Hems turned up on the outside, this high.
+    TurnUp(f32),
     /// Slanted pockets, a sharp crease and a clean waistband.
     Dress,
     /// Leather, linear colour.
@@ -129,20 +131,22 @@ const fn made(name: &'static str, design: Design, fabric: Fabric, cloth: &'stati
 const VEE: Top = Top::Neck { line: Line::Vee, wide: 0.085, front: 0.165, back: 0.016 };
 const SHIRT_NECK: Top = Top::Neck { line: Line::Round, wide: 0.076, front: 0.075, back: 0.012 };
 
-pub const CLOSET: [Garment; 63] = [
+pub const CLOSET: [Garment; 70] = [
     // tops
     made("t-shirt", top(round(0.090, 0.092), sleeve(0.35, 0.06), 0.25, 0.12, hem(0.52, 0.0)), Fabric::JERSEY, "jersey", same(WHITE), &[Trim::Neckband(0.018)], 0.1),
     made("black t-shirt", top(round(0.090, 0.092), sleeve(0.35, 0.05), 0.4, 0.10, hem(0.52, 0.0)), Fabric::JERSEY, "jersey", same([0.022, 0.022, 0.024]), &[Trim::Neckband(0.018)], 0.2),
     made("boxy t-shirt", top(round(0.092, 0.080), sleeve(0.45, 0.13), 0.0, 0.26, hem(0.57, 0.0)), Fabric::JERSEY, "jersey", same([0.16, 0.115, 0.075]), &[Trim::Neckband(0.024)], 0.3),
     made("baby tee", top(round(0.095, 0.085), sleeve(0.24, 0.02), 0.7, 0.05, hem(-0.12, 0.0)), Fabric::JERSEY, "jersey", same([0.60, 0.22, 0.27]), &[Trim::Neckband(0.012)], 0.4),
-    made("fitted t-shirt", cut(round(0.082, 0.085), 0.36, Block::TEE, hem(0.50, 0.0)), Fabric::JERSEY, "jersey", same([0.10, 0.15, 0.19]), &[Trim::Neckband(0.016)], 0.3),
+    made("fitted t-shirt", cut(round(0.082, 0.085), 0.36, Block::TEE, hem(0.62, 0.0)), Fabric::JERSEY, "jersey", same([0.10, 0.15, 0.19]), &[Trim::Neckband(0.016)], 0.3),
     made("stretch t-shirt", cut(round(0.092, 0.110), 0.24, Block::STRETCH, hem(0.44, 0.0)), Fabric::STRETCH, "jersey", same(WHITE), &[Trim::Neckband(0.010)], 0.4),
-    made("long sleeve top", cut(round(0.100, 0.115), 1.0, Block::STRETCH, hem(0.48, 0.0)), Fabric::STRETCH, "jersey", same([0.13, 0.030, 0.045]), &[Trim::Neckband(0.010)], 0.5),
+    made("long sleeve top", cut(round(0.100, 0.115), 0.95, Block::STRETCH, hem(0.48, 0.0)), Fabric::STRETCH, "jersey", same([0.13, 0.030, 0.045]), &[Trim::Neckband(0.010)], 0.5),
     made("tank top", top(round(0.100, 0.150), Arms::Strap(0.035), 0.8, -0.03, hem(0.05, 0.0)), Fabric::JERSEY, "rib knit", same(WHITE), &[], 0.2),
     made("tube top", top(Top::Tube { high: 0.055 }, Arms::Strap(0.0), 1.0, -0.08, hem(-0.22, 0.0)), Fabric::STRETCH, "velour", [[0.24, 0.012, 0.055], [0.12, 0.006, 0.028]], &[], 0.6),
     made("camisole", top(Top::Neck { line: Line::Heart, wide: 0.105, front: 0.165, back: 0.13 }, Arms::Strap(0.012), 0.7, 0.05, hem(0.02, 0.05)), Fabric::SATIN, "silk satin", same([0.58, 0.44, 0.34]), &[], 0.7),
     made("blouse", Design { elastic: CUFFED, ..top(VEE, sleeve(1.0, 0.16), 0.35, 0.18, hem(0.47, 0.05)) }, Fabric { ..Fabric::SATIN }, "silk", [[0.50, 0.42, 0.33], [0.56, 0.48, 0.38]], &[Trim::Collar(0.022, 0.040, 0.012), Trim::Buttons(0.075)], 0.6),
     made("dress shirt", Design { elastic: CUFFED, ..top(SHIRT_NECK, sleeve(1.0, 0.06), 0.45, 0.14, hem(0.62, 0.0)) }, Fabric::POPLIN, "poplin", [[0.68, 0.70, 0.74], [0.68, 0.70, 0.74]], &[Trim::Collar(0.030, 0.044, 0.030), Trim::Buttons(0.085), Trim::ChestPocket(0.11, 0.20)], 0.6),
+    made("fitted dress shirt", cut(Top::Neck { line: Line::Round, wide: 0.070, front: 0.072, back: 0.010 }, 0.95, Block::SHIRT, hem(0.76, 0.0)), Fabric::POPLIN, "poplin", same([0.70, 0.71, 0.73]), &[Trim::Collar(0.030, 0.038, 0.022), Trim::Buttons(0.085)], 0.7),
+    made("fitted white shirt", cut(Top::Neck { line: Line::Vee, wide: 0.068, front: 0.105, back: 0.010 }, 0.95, Block::BLOUSE, hem(0.66, 0.0)), Fabric::POPLIN, "poplin", same([0.72, 0.72, 0.72]), &[Trim::Collar(0.024, 0.033, 0.016), Trim::Buttons(0.075)], 0.7),
     made("shirt and tie", Design { elastic: CUFFED, ..top(SHIRT_NECK, sleeve(1.0, 0.05), 0.5, 0.12, hem(0.62, 0.0)) }, Fabric::POPLIN, "poplin", same([0.70, 0.70, 0.70]), &[Trim::Tie([0.16, 0.010, 0.016]), Trim::Collar(0.030, 0.044, 0.026), Trim::Buttons(0.085)], 0.9),
     Garment { print: Print::Aloha([[0.022, 0.085, 0.120], [0.62, 0.075, 0.060], [0.10, 0.26, 0.10]]), ..made("hawaiian shirt", top(Top::Neck { line: Line::Vee, wide: 0.084, front: 0.135, back: 0.014 }, sleeve(0.50, 0.12), 0.0, 0.22, hem(0.57, 0.02)), Fabric::RAYON, "rayon", same([0.022, 0.085, 0.120]), &[Trim::Collar(0.012, 0.058, 0.026), Trim::Buttons(0.090), Trim::ChestPocket(0.12, 0.19)], 0.4) },
     Garment { print: Print::Stripes(0.011, NAVY, 2.4), ..made("sailor top", top(Top::Neck { line: Line::Round, wide: 0.125, front: 0.055, back: 0.030 }, sleeve(0.45, 0.04), 0.5, 0.05, hem(0.02, 0.0)), Fabric::JERSEY, "jersey", same(WHITE), &[], 0.4) },
@@ -162,7 +166,12 @@ pub const CLOSET: [Garment; 63] = [
     made("cargo pants", bottom(-0.035, 0.45, 0.06, legs(3.0, 0.25, 0.12, 0.02)), Fabric::TWILL, "canvas", same([0.085, 0.078, 0.050]), &[Trim::Dress, Trim::Cargo, Trim::Belt([0.020, 0.018, 0.016])], 0.1),
     made("jeans", bottom(-0.040, 0.8, 0.03, legs(3.0, 0.55, 0.06, 0.0)), Fabric::DENIM, "denim", INDIGO, &[Trim::Jeans], 0.2),
     made("bootcut jeans", slacks(0.030, Trousers::BOOTCUT, 3.0), Fabric::STRETCH_DENIM, "denim", [[0.075, 0.135, 0.245], [0.58, 0.58, 0.55]], &[Trim::Jeans], 0.4),
-    made("skinny jeans", slacks(0.030, Trousers::SKINNY, 2.97), Fabric::STRETCH_DENIM, "denim", INDIGO, &[Trim::Jeans], 0.5),
+    made("skinny jeans", slacks(0.030, Trousers::SKINNY, 2.97), Fabric::STRETCH_DENIM, "denim", [[0.020, 0.058, 0.130], [0.42, 0.45, 0.45]], &[Trim::Jeans], 0.5),
+    made("straight jeans", slacks(0.020, Trousers::STRAIGHT, 2.90), Fabric::DENIM, "denim", [[0.030, 0.085, 0.165], [0.45, 0.48, 0.48]], &[Trim::Jeans], 0.4),
+    made("slim jeans", slacks(-0.045, Trousers::SLIM, 3.0), Fabric::DENIM, "denim", [[0.022, 0.050, 0.100], [0.45, 0.46, 0.44]], &[Trim::Jeans], 0.4),
+    made("cuffed jeans", slacks(-0.045, Trousers::LOOSE, 3.0), Fabric::DENIM, "denim", [[0.016, 0.030, 0.062], [0.42, 0.45, 0.48]], &[Trim::Jeans, Trim::TurnUp(0.050)], 0.3),
+    made("stretch chinos", slacks(-0.045, Trousers::SKINNY, 2.95), Fabric::STRETCH_DENIM, "canvas", same([0.40, 0.34, 0.26]), &[Trim::Dress], 0.5),
+    made("fitted dress pants", slacks(-0.035, Trousers::SLIM, 3.0), Fabric::SUITING, "wool twill", [CHARCOAL, [0.030, 0.031, 0.034]], &[Trim::Dress, Trim::Belt([0.045, 0.018, 0.009])], 0.8),
     made("ripped jeans", bottom(-0.045, 0.9, 0.01, legs(3.0, 0.85, 0.035, 0.0)), Fabric::DENIM, "ripped denim", [[0.085, 0.130, 0.215], [0.60, 0.60, 0.57]], &[Trim::Jeans], 0.4),
     made("cords", bottom(-0.035, 0.85, 0.03, legs(3.0, 0.75, 0.05, 0.0)), Fabric::CORDUROY, "corduroy", [[0.22, 0.095, 0.030], [0.10, 0.045, 0.016]], &[Trim::Jeans, Trim::Belt([0.060, 0.026, 0.012])], 0.3),
     made("dress pants", bottom(-0.025, 0.85, 0.03, legs(2.98, 0.75, 0.05, 0.0)), Fabric::SUITING, "wool twill", [NAVY, [0.015, 0.020, 0.036]], &[Trim::Dress, Trim::Belt([0.045, 0.018, 0.009])], 0.8),
@@ -533,6 +542,21 @@ impl Garment {
         let w = &d.worn[which];
         let m = d.measures();
         let mut out = Vec::new();
+        if let (Some(_), Some(p)) = (self.design.block.filter(|b| b.tail > 0.0), self.design.pattern(m)) {
+            // a shirt: the yoke across the back, and the darts
+            let wide = |y: f32, back: bool| w.sewn.flat.iter().zip(&w.sewn.back).filter(|(_, k)| **k == back).flat_map(|(q, _)| q).filter(|p| (p.y - y).abs() < 0.015).map(|p| p.x).fold(0.0, f32::max);
+            let neck = w.sewn.flat.iter().zip(&w.sewn.back).filter(|(_, k)| **k).flat_map(|(q, _)| q).filter(|p| p.x.abs() < 0.015).map(|p| p.y).fold(f32::MIN, f32::max);
+            let far = w.sewn.arm.map_or(0.18, |a| a[0].x);
+            out.push(Row { back: true, path: vec![Vec2::new(-far, neck - 0.077), Vec2::new(far, neck - 0.077)], twin: 0.0, seam: true });
+            for (piece, back) in p.pieces.iter().take(2).zip([false, true]) {
+                let half = piece.edge(foreplay_drape::Edge::Side).iter().min_by(|a, b| (a.y - m.waist).abs().total_cmp(&(b.y - m.waist).abs())).map_or(0.2, |p| p.x);
+                for d in &piece.darts {
+                    let x = d[0].x * wide(m.waist, back) / half;
+                    out.extend([-x, x].map(|x| Row { back, path: vec![Vec2::new(x, d[0].y), Vec2::new(x, d[2].y)], twin: 0.0, seam: true }));
+                }
+            }
+            return out;
+        }
         if !matches!(self.design.top, Top::Waist { .. }) {
             return out;
         }
@@ -545,34 +569,163 @@ impl Garment {
             return out;
         }
         let band = 0.040;
-        for back in [false, true] {
+        let new = self.design.trousers.is_some();
+        for back in [false, true].into_iter().filter(|_| !new) {
             let h = half(back);
             let path: Vec<Vec2> = (0..=16).map(|k| (k as f32 / 8.0 - 1.0) * h).map(|x| Vec2::new(x, edge(x, back) - band)).collect();
             out.push(Row { back, path, twin: 0.0, seam: true });
         }
         let (top, crotch) = (edge(0.0, false), m.joints[2].y - 0.065);
         let h = half(false);
+        // how far out the front goes at a height: hips are wider than the waist
+        let side = |y: f32| w.sewn.flat.iter().zip(&w.sewn.back).filter(|(_, b)| !**b).flat_map(|(q, _)| q).filter(|p| (p.y - y).abs() < 0.015).map(|p| p.x).fold(0.0, f32::max) + 0.01;
         let bow = |a: Vec2, b: Vec2, c: Vec2| (0..=10).map(|k| k as f32 / 10.0).map(|t| a.lerp(b, t).lerp(b.lerp(c, t), t)).collect::<Vec<_>>();
         if matches!(self.design.lower, Lower::Legs { .. }) {
             // the fly, and the seam up the middle
             let mut j = vec![Vec2::new(0.036, top - band)];
             j.extend(bow(Vec2::new(0.036, top - 0.13), Vec2::new(0.034, top - 0.17), Vec2::new(0.002, top - 0.185)));
-            out.push(Row { back: false, path: j, twin: if jeans { 0.006 } else { 0.0 }, seam: false });
-            out.push(Row { back: false, path: vec![Vec2::new(0.0, top - 0.002), Vec2::new(0.0, crotch)], twin: 0.0, seam: true });
+            if new {
+                // the fly is a piece of its own; under it the seam goes on, sewn twice
+                out.push(Row { back: false, path: vec![Vec2::new(0.0, self.fly(m, top)), Vec2::new(0.0, crotch)], twin: if jeans { 0.006 } else { 0.0 }, seam: true });
+            } else {
+                out.push(Row { back: false, path: j, twin: if jeans { 0.006 } else { 0.0 }, seam: false });
+                out.push(Row { back: false, path: vec![Vec2::new(0.0, top - 0.002), Vec2::new(0.0, crotch)], twin: 0.0, seam: true });
+            }
             out.push(Row { back: true, path: vec![Vec2::new(0.0, edge(0.0, true) - 0.002), Vec2::new(0.0, crotch)], twin: if jeans { 0.006 } else { 0.0 }, seam: true });
         }
         for s in [-1.0f32, 1.0] {
             let at = |x: f32, y: f32| Vec2::new(s * x, y);
             if jeans {
-                out.push(Row { back: false, path: bow(at(h * 0.60, top - band), at(h * 0.62, top - 0.115), at(h * 1.12, top - 0.120)), twin: 0.006, seam: true });
+                out.push(Row { back: false, path: bow(at(h * 0.60, top - band), at(h * 0.62, top - 0.115), at(side(top - 0.120).max(h * 1.12), top - 0.120)), twin: 0.006, seam: true });
                 let y = edge(0.0, true);
-                out.push(Row { back: true, path: vec![at(0.0, y - 0.105), at(half(true) * 1.15, y - 0.070)], twin: 0.006, seam: true });
+                // a low waist leaves less room for the yoke
+                let deep = if new { (y - m.for_trousers().crotch - 0.155).clamp(0.055, 0.105) } else { 0.105 };
+                out.push(Row { back: true, path: vec![at(0.0, y - deep), at(half(true) * 1.15, y - deep + 0.033)], twin: 0.006, seam: true });
             } else {
                 out.push(Row { back: false, path: vec![at(h * 0.72, top - band), at(h * 1.04, top - 0.20)], twin: 0.0, seam: true });
                 out.push(Row { back: true, path: vec![at(0.050, top - 0.085), at(0.165, top - 0.085)], twin: 0.0, seam: true });
             }
         }
         out
+    }
+
+    /// Hem lines and stitching as thin strips that lie on the cloth, for a game, which has no
+    /// texture to draw them in.
+    #[must_use]
+    pub fn stitching(&self, d: &Dressed, which: usize) -> Vec<Piece> {
+        if self.fabric == Fabric::NET || self.fabric == Fabric::ASSUIT {
+            return Vec::new();
+        }
+        let w = &d.worn[which];
+        let at = &d.cloth.at[w.point..w.point + w.sewn.at.len()];
+        let lay = Lay::new(at, &w.sewn);
+        let (up, wide) = (self.fabric.thick * 0.5 + 0.0012, 0.0016);
+        let new = || Piece { at: Vec::new(), tris: Vec::new(), flat: Vec::new(), edge: Vec::new(), stuff: Stuff::Strap };
+        let mut out = Vec::new();
+
+        // along every hem, where a hem is turned in; the waist has its band
+        let waist = matches!(self.design.top, Top::Waist { .. }).then(|| w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MIN, f32::max) - 0.12);
+        let deep = if self.design.elastic.deep > 0.0 { self.design.elastic.deep } else if waist.is_some() { 0.018 } else { 0.022 };
+        let mut hem = new();
+        let faces = foreplay_drape::trim::normals(at, &w.sewn.tris);
+        let mut ids = std::collections::HashMap::new();
+        for (t, q) in w.sewn.tris.iter().zip(&w.sewn.flat) {
+            if waist.is_some_and(|y| q.iter().any(|p| p.y > y)) {
+                continue;
+            }
+            let far = t.map(|i| w.sewn.edge[i as usize][0]);
+            // the corners of what is left of the triangle between the two edges of the strip
+            let mut poly: Vec<u32> = Vec::new();
+            let mut point = |a: usize, b: usize, s: f32, side: u8| {
+                let (a, b, s) = if t[a] < t[b] { (a, b, s) } else { (b, a, 1.0 - s) };
+                let (i, j) = (t[a] as usize, t[b] as usize);
+                let id = *ids.entry((t[a], if side == 2 { t[a] } else { t[b] }, side)).or_insert_with(|| {
+                    hem.at.push(at[i].lerp(at[j], s) + faces[i].lerp(faces[j], s) * up);
+                    hem.edge.push(0.0);
+                    hem.at.len() as u32 - 1
+                });
+                poly.push(id);
+            };
+            for k in 0..3 {
+                let (a, b) = (k, (k + 1) % 3);
+                let on = |x: f32| (x - deep).abs() <= wide;
+                if on(far[a]) {
+                    // a corner in the strip, named by itself
+                    point(a, a, 0.0, 2);
+                }
+                let mut cuts: Vec<(f32, u8)> = [(deep - wide, 0u8), (deep + wide, 1)].into_iter().filter(|(l, _)| (far[a] - l) * (far[b] - l) < 0.0).map(|(l, side)| ((l - far[a]) / (far[b] - far[a]), side)).collect();
+                cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
+                cuts.into_iter().for_each(|(s, side)| point(a, b, s, side));
+            }
+            for k in 2..poly.len() {
+                hem.tris.push([poly[0], poly[k - 1], poly[k]]);
+                hem.flat.push([Vec2::ZERO; 3]);
+            }
+        }
+        if !hem.tris.is_empty() {
+            out.push(hem);
+        }
+
+        for r in self.rows(d, which) {
+            for off in if r.twin > 0.0 { vec![0.0, r.twin] } else { vec![0.0] } {
+                let mut line = new();
+                let mut last = None;
+                for p in r.path.windows(2) {
+                    let n = (p[0].distance(p[1]) / 0.015).ceil().max(1.0) as usize;
+                    let Some(side) = (p[1] - p[0]).try_normalize().map(Vec2::perp) else { continue };
+                    for k in 0..=n {
+                        let c = p[0].lerp(p[1], k as f32 / n as f32) + side * off;
+                        let Some(two) = lay.spot(c - side * wide * 0.8, r.back).zip(lay.spot(c + side * wide * 0.8, r.back)) else { continue };
+                        let i = line.at.len() as u32;
+                        line.at.extend([two.0.0 + two.0.1 * up, two.1.0 + two.1.1 * up]);
+                        line.edge.extend([0.0; 2]);
+                        if let Some(j) = last {
+                            let quad: [[u32; 3]; 2] = [[j, i, i + 1], [j, i + 1, j + 1]];
+                            for t in quad {
+                                line.tris.push(if r.back { t } else { [t[0], t[2], t[1]] });
+                                line.flat.push([Vec2::ZERO; 3]);
+                            }
+                        }
+                        last = Some(i);
+                    }
+                }
+                if !line.tris.is_empty() {
+                    out.push(line);
+                }
+            }
+        }
+        out
+    }
+
+    /// How far down the fly of new jeans goes when the waist is at `top`: two thirds of the way.
+    fn fly(&self, m: &foreplay_drape::Measures, top: f32) -> f32 {
+        top - 0.040 - 0.66 * (top - 0.040 - m.for_trousers().crotch)
+    }
+
+    /// The fly, its edge just past the middle, and the waistband over all, with its loops: for trousers cut from pieces.
+    fn waistband(&self, lay: &Lay, w: &crate::wardrobe::Worn, m: &foreplay_drape::Measures, high: f32, out: &mut Vec<Piece>) {
+        let thick = self.fabric.thick;
+        let (top, foot) = (high - 0.034, self.fly(m, high));
+        let mut j = vec![Vec2::new(-0.003, top), Vec2::new(-0.003, foot)];
+        let (a, b, c) = (Vec2::new(0.008, foot), Vec2::new(0.036, foot + 0.004), Vec2::new(0.037, foot + 0.045));
+        j.extend((0..=8).map(|k| k as f32 / 8.0).map(|t| a.lerp(b, t).lerp(b.lerp(c, t), t)));
+        j.push(Vec2::new(0.037, top));
+        out.extend(lay.patch(&j, false, thick * 1.7, 0.0006, 0.005, Stuff::Cloth));
+        for back in [false, true] {
+            let of = || w.sewn.flat.iter().zip(&w.sewn.back).filter(|(_, b)| **b == back).flat_map(|(q, _)| q);
+            let edge = |x: f32| of().filter(|p| (p.x - x).abs() < 0.02).map(|p| p.y).fold(f32::MIN, f32::max);
+            let low = edge(0.0) - 0.05;
+            let h = of().filter(|p| p.y > low).map(|p| p.x).fold(0.0, f32::max) - 0.001;
+            let line: Vec<Vec2> = (0..=16).map(|k| (k as f32 / 8.0 - 1.0) * h).map(|x| Vec2::new(x, edge(x) - 0.001)).collect();
+            let mut p: Vec<Vec2> = line.iter().map(|q| *q - Vec2::Y * 0.038).collect();
+            p.extend(line.iter().rev());
+            out.extend(lay.patch(&p, back, thick * 2.0, 0.0, 0.006, Stuff::Cloth));
+            for x in if back { vec![-0.115, 0.0, 0.115] } else { vec![-0.090, 0.090] } {
+                let c = Vec2::new(x, edge(x) - 0.021);
+                let loop_ = [c + Vec2::new(-0.0055, -0.0245), c + Vec2::new(0.0055, -0.0245), c + Vec2::new(0.0055, 0.0225), c + Vec2::new(-0.0055, 0.0225)];
+                out.extend(lay.patch(&loop_, back, if self.trims.iter().any(|t| matches!(t, Trim::Belt(_))) { thick * 3.4 + 0.0032 } else { thick * 3.4 }, 0.002, 0.004, Stuff::Cloth));
+            }
+        }
     }
 
     /// Everything sewn on, laid on the garment as worn: number `which` of `d`.
@@ -657,22 +810,47 @@ let whole = [Vec2::new(-0.175, y), Vec2::new(0.175, y), Vec2::new(0.175, y + 0.0
                         out.extend(lay.patch(&p, false, thick * 1.5, 0.003, 0.006, Stuff::Cloth));
                     }
                 }
+                Trim::TurnUp(high) => {
+                    for (back, side) in [(false, -1.0f32), (false, 1.0), (true, -1.0), (true, 1.0)] {
+                        let low = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MAX, f32::min);
+                        let of = |y: f32| {
+                            let on = w.sewn.flat.iter().zip(&w.sewn.back).filter(|(_, b)| **b == back).flat_map(|(q, _)| q).filter(|p| p.x * side > 0.0 && (p.y - y).abs() < 0.015).map(|p| p.x.abs());
+                            let (a, b) = on.fold((f32::MAX, 0.0f32), |(a, b), x| (a.min(x), b.max(x)));
+                            [a + 0.0008, b - 0.0008].map(|x| Vec2::new(x * side, y))
+                        };
+                        let ([a, b], [c, d]) = (of(low + 0.0005), of(low + high));
+                        out.extend(lay.patch(&if side > 0.0 { [a, b, d, c] } else { [b, a, c, d] }, back, thick * 3.2, 0.0010, 0.006, Stuff::Reverse));
+                    }
+                }
                 Trim::Jeans => {
                     let hip = m.joints[2].y;
+                    let new = self.design.trousers.is_some();
+                    if new {
+                        self.waistband(&lay, w, m, high, &mut out);
+                    }
                     if !matches!(self.design.top, Top::Bib { .. }) {
-                        out.extend(lay.button(Vec2::new(0.0, high - 0.017), false, 0.0085, thick * 0.5, Stuff::Metal));
+                        out.extend(lay.button(Vec2::new(0.0, high - 0.017), false, 0.0085, if new { thick * 2.2 } else { thick * 0.5 }, Stuff::Metal));
                     }
                     for x in [-0.085f32, 0.085] {
-                        out.extend(lay.patch(&pocket(x, hip + 0.055, 0.135), true, thick, 0.0, 0.007, Stuff::Cloth));
+                        out.extend(lay.patch(&if new { pocket(x * 1.04, m.for_trousers().crotch + 0.145, 0.125) } else { pocket(x, hip + 0.055, 0.135) }, true, if self.design.trousers.is_some() { thick * 1.8 } else { thick }, 0.0, 0.007, Stuff::Cloth));
                         for (x, back) in [(x * 1.05, false), (x * 1.3, true)] {
-                            if matches!(self.design.top, Top::Waist { .. }) {
+                            if !new && matches!(self.design.top, Top::Waist { .. }) {
                                 let y = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MIN, f32::max);
                                 out.extend(lay.patch(&rect(Vec2::new(x, y - 0.024), 0.0055, 0.024), back, thick * 1.4, 0.002, 0.004, Stuff::Cloth));
                             }
                         }
                     }
                 }
-                Trim::Dress => out.extend(lay.button(Vec2::new(0.0, high - 0.016), false, 0.0075, thick * 0.4, Stuff::Button)),
+                Trim::Dress => {
+                    let new = self.design.trousers.is_some();
+                    if new {
+                        self.waistband(&lay, w, m, high, &mut out);
+                    }
+                    // under a belt it does not show
+                    if !(new && self.trims.iter().any(|t| matches!(t, Trim::Belt(_)))) {
+                        out.extend(lay.button(Vec2::new(0.0, high - 0.016), false, 0.0075, thick * if new { 2.2 } else { 0.4 }, Stuff::Button));
+                    }
+                }
                 Trim::Belt(_) => {
                     for back in [false, true] {
                         let of = || w.sewn.flat.iter().zip(&w.sewn.back).filter(|(_, b)| **b == back).flat_map(|(q, _)| q);
@@ -682,7 +860,7 @@ let whole = [Vec2::new(-0.175, y), Vec2::new(0.175, y), Vec2::new(0.175, y + 0.0
                         let line: Vec<Vec2> = (0..=16).map(|k| (k as f32 / 8.0 - 1.0) * h).map(|x| Vec2::new(x, edge(x) - 0.004)).collect();
                         let mut p: Vec<Vec2> = line.iter().map(|q| *q - Vec2::Y * 0.031).collect();
                         p.extend(line.iter().rev());
-                        out.extend(lay.patch(&p, back, thick + 0.0030, 0.0, 0.006, Stuff::Leather));
+                        out.extend(lay.patch(&p, back, if self.design.trousers.is_some() { thick * 2.0 + 0.0016 } else { thick + 0.0030 }, 0.0, 0.006, Stuff::Leather));
                         if !back {
                             let y = edge(0.0) - 0.0195;
                             // a frame of four bars, and the tongue

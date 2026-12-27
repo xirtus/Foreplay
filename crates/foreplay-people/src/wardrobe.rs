@@ -48,7 +48,13 @@ pub struct Dressed {
     measures: Measures,
     /// How much of a shoe is round each point of the skin, metres.
     shoes: Vec<f32>,
+    /// No waistband goes higher than this, metres: men wear theirs under the navel.
+    highest: Option<f32>,
 }
+
+/// The top of the highest trousers of a man, as a share of his height: a few centimetres under the
+/// navel, which is at 0.60 in the 2012 survey of the US Army. By Andreas's eye.
+const WAISTBAND: f32 = 0.573;
 
 fn points(skin: &[[f32; 3]]) -> Vec<Vec3> {
     skin.iter().map(|p| Vec3::from(*p)).collect()
@@ -86,7 +92,9 @@ impl Dressed {
     /// As [`Person::pose`].
     pub fn new(person: &Person) -> Result<Self, PersonError> {
         let skin = points(&person.pose(&dressing())?);
+        let tall = skin.iter().map(|p| p.y).fold(0.0, f32::max);
         Ok(Self {
+            highest: (person.recipe.sex > 0.5).then_some(tall * WAISTBAND),
             cloth: Cloth::new(),
             worn: Vec::new(),
             body: Body { from: skin.clone(), to: skin, tris: person.triangles().to_vec() },
@@ -166,6 +174,10 @@ impl Dressed {
 
     /// As [`Self::put_on_loose`], for a [`Design`].
     pub fn wear_loose(&mut self, design: &Design, fabric: &Fabric) {
+        let mut design = *design;
+        if let (Some(high), Top::Waist { rise }) = (self.highest, design.top) {
+            design.top = Top::Waist { rise: rise.min(high - self.measures.waist + 0.03) };
+        }
         let mut sewn = design.cut(&self.measures);
         if !self.worn.is_empty() && !matches!(design.top, Top::Waist { .. }) {
             // held over the shoulders of what is worn already, then let down
@@ -238,6 +250,28 @@ impl Dressed {
     #[must_use]
     pub fn skin(&self) -> &[Vec3] {
         &self.body.to
+    }
+
+    /// Skin well inside the clothes while the arms are out, per point: where arm and flank
+    /// press together afterwards, it must not be drawn through them. Skin whose nearest cloth
+    /// is a hem, such as a hand by its cuff, is not.
+    #[must_use]
+    pub fn hidden_skin(&self) -> Vec<bool> {
+        const NEAR: f32 = 0.09;
+        let cell = |p: Vec3| (p / NEAR).floor().as_ivec3().to_array();
+        let mut cloth: std::collections::HashMap<[i32; 3], Vec<(Vec3, f32)>> = std::collections::HashMap::new();
+        for w in &self.worn {
+            for (p, e) in self.cloth.at[w.point..].iter().zip(&w.sewn.edge) {
+                cloth.entry(cell(*p)).or_default().push((*p, e[0]));
+            }
+        }
+        let hidden = |p: &Vec3| {
+            let c = cell(*p);
+            let around = (0..27).filter_map(|k| cloth.get(&[c[0] + k % 3 - 1, c[1] + k / 3 % 3 - 1, c[2] + k / 9 - 1])).flatten();
+            let near = around.map(|(q, e)| (q.distance(*p), *e)).min_by(|a, b| a.0.total_cmp(&b.0));
+            near.is_some_and(|(far, e)| far < NEAR && e > 0.05)
+        };
+        self.body.to.iter().map(hidden).collect()
     }
 
     #[must_use]
