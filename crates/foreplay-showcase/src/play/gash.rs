@@ -29,9 +29,10 @@ pub struct Place {
 /// What a corner of the wound is made of.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tissue {
-    /// Light the blood on it takes out of red, green and blue.
-    Skin(Vec3),
-    /// Its own colour, linear; where on the patch, metres; and how much of it is meat, 0 to 1.
+    /// Light the blood on it takes out of red, green and blue, and how wet that blood is, 0 to 1.
+    Skin(Vec3, f32),
+    /// Its own colour, linear; where on the patch, metres; and how much of it is meat, 0 to 1,
+    /// 2 more when it has dried; 4 on the lip of a cut, which must not mirror the sky.
     Raw(Vec3, Vec2, f32),
 }
 
@@ -50,6 +51,8 @@ pub struct Corner {
 pub struct Gash {
     pub corners: Vec<Corner>,
     pub faces: Vec<[u32; 3]>,
+    /// The same with fewer corners, for who stands further off.
+    pub far: Option<Box<Gash>>,
     /// The triangles of the skin it takes the place of, by their corners, in order.
     pub instead: std::collections::HashSet<[u32; 3]>,
 }
@@ -120,6 +123,27 @@ fn from_line(line: &[Vec2], p: Vec2) -> (f32, f32) {
         gone += d.length();
     }
     best
+}
+
+/// How much light a millimetre of blood takes out of red, green and blue (615, 540 and 460 nm),
+/// `days` after it ran out. Measured: blood with and without oxygen, 150 g of haemoglobin a litre
+/// (Takatani, https://omlc.org/spectra/hemoglobin/takatani.html); how fast it turns brown in a
+/// stain, 0.35 of it at 25 a day and the rest at 0.2 (Bremmer 2011, 22 degrees,
+/// https://pmc.ncbi.nlm.nih.gov/articles/PMC3137592). GUESS: a quarter of it came without
+/// oxygen, and what is brown takes 5 out of red.
+fn darkness(days: f32) -> Vec3 {
+    let brown = 0.35 * (1.0 - (-25.0 * days).exp()) + 0.65 * (1.0 - (-0.2 * days).exp());
+    let red = vec3(0.62, 30.8, 24.3).lerp(vec3(3.1, 22.2, 11.1), 0.25);
+    red.lerp(vec3(5.0, 20.0, 24.0), brown)
+}
+
+/// What a layer of blood `thick` metres takes out of the light on skin: a smear is pale, a pool
+/// nearly black. Light goes in and out again; a little always comes back from the top, more of
+/// it when that is dry.
+fn through(thick: f32, days: f32, dry: f32) -> Vec3 {
+    let all = darkness(days) * 2.2 * thick * 1e3;
+    let most = vec3(3.0, 4.6, 4.2).lerp(vec3(2.2, 2.5, 2.6), dry);
+    most * (Vec3::ONE - (-all / most).exp())
 }
 
 /// The skin at rest near the wound.
@@ -285,38 +309,58 @@ impl Gash {
                 *p = p.lerp(sum / n, step(0.0045, 0.0065, nearest_cut(rest[r as usize].2).0.0));
             }
         }
-        let mut wet = vec![0.0f32; top.len()];
-        for m in &blood.marks {
-            let t = s.faces[m.face as usize].map(|i| s.at[i as usize]);
-            let p = t[0] * m.on.x + t[1] * m.on.y + t[2] * m.on.z;
-            for ((w, q), r) in wet.iter_mut().zip(&s.at).zip(&s.root) {
-                let far = q.distance(p) / (m.wide * (0.62 + 0.60 * grain(rest[*r as usize].2 + 0.9, 0.0032)));
-                if far < 1.3 {
-                    *w = w.max((m.thick / 0.000_10).min(1.0).sqrt() * (1.0 - step(0.7, 1.3, far)));
-                }
-            }
-        }
-        // The threads end before the patch does.
-        for (w, r) in wet.iter_mut().zip(&s.root) {
-            let on = rest[*r as usize].2;
-            // And it smears along the brim.
-            let brim = 1.0 - step(0.0006, 0.0034, nearest_cut(on).0.0 + 0.004 * (grain(on + 0.6, 0.004) - 0.5));
-            *w = w.max(0.75 * brim);
-            *w *= 1.0 - step(0.74, 0.92, on.length() / radius + 0.10 * (on.y * 900.0).sin());
-        }
-        // Even drops: the net is coarser than their brims.
-        let mut sum = vec![(0.0f32, 0.0f32); wet.len()];
-        for t in &skin {
-            for k in 0..3 {
-                let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
-                sum[a] = (sum[a].0 + wet[b], sum[a].1 + 1.0);
-            }
-        }
-        for (w, (s, n)) in wet.iter_mut().zip(sum) {
-            *w = 0.4 * *w + 0.6 * s / n.max(1.0);
-        }
         let old = step(0.05, 1.0, days);
-        let red = vec3(0.45, 3.4, 3.1).lerp(vec3(1.5, 3.2, 3.0), old);
+        let hurt = |on: Vec2| nearest_cut(on).0;
+        let ran: Vec<(Vec2, f32, f32)> = blood.marks.iter().map(|m| {
+            let t = s.faces[m.face as usize].map(|i| rest[s.root[i as usize] as usize].2);
+            (t[0] * m.on.x + t[1] * m.on.y + t[2] * m.on.z, m.wide, m.thick)
+        }).collect();
+        // The way a hand or a sleeve wiped over it.
+        let wiped = vec2(0.94, 0.34);
+        // How thick blood lies on a place of the skin, metres. All shapes here are GUESSES after
+        // photographs: pools along the cut, threads that ran, streaks of a wipe, drops.
+        let lies = |on: Vec2| -> f32 {
+            let (far, along) = hurt(on);
+            // Nothing has straight edges.
+            let bent = on + 0.0011 * vec2(grain(on + 0.81, 0.0016) - 0.5, grain(on + 0.13, 0.0016) - 0.5) + 0.0005 * vec2(grain(on + 0.31, 0.0007) - 0.5, grain(on + 0.57, 0.0007) - 0.5);
+            let end = 1.0 - step(0.74, 0.92, on.length() / radius + 0.10 * (on.y * 900.0).sin());
+            let mut thick = 0.0f32;
+            if fresh > 0.0 {
+                for &(p, wide, most) in &ran {
+                    let r = on.distance(p) / (wide * (0.55 + 0.55 * grain(on + 0.9, 0.0032)));
+                    if r < 1.2 {
+                        // It draws to the rim as it dries.
+                        let rim = 0.55 + 0.75 * step(0.55, 0.9, r);
+                        thick = thick.max(most * rim * (1.0 - step(0.95, 1.2, r)));
+                    }
+                }
+                let pool = grain(bent * vec2(0.6, 1.0) + 0.6, 0.0052) * 0.7 + grain(bent + 0.15, 0.0021) * 0.3;
+                thick += 0.000_75 * step(0.42, 0.72, pool) * (1.0 - step(0.0016, 0.0052, far + 0.002 * (0.5 - pool)));
+                // Clots further out.
+                let clot = grain(vec2(bent.dot(wiped) * 0.45, bent.perp_dot(wiped)) + 0.27, 0.0019);
+                thick += 0.000_55 * step(0.78, 0.92, clot) * (1.0 - step(0.006, 0.016, far));
+                // Streaks, broken up by the lines of the skin.
+                let q = vec2(on.dot(wiped) * 0.07, on.perp_dot(wiped));
+                let lines = grain(q + 0.33, 0.0011) * 0.6 + grain(q * 1.0 + 0.71, 0.0030) * 0.4;
+                let skips = 0.35 + 0.65 * step(0.25, 0.6, grain(on + 0.44, 0.0009));
+                thick += 0.000_030 * step(0.50, 0.78, lines) * skips * (1.0 - step(0.010, 0.026, far));
+                thick *= fresh;
+            }
+            // From six hours on a scab holds the brim: reddish, brown after a day, dark brown
+            // after two, black after five (https://pmc.ncbi.nlm.nih.gov/articles/5457815).
+            let crust = step(0.2, 0.5, days);
+            if crust > 0.0 {
+                let bits = grain(on + 0.6, 0.0024) * 0.55 + grain(on * 1.7 + 0.2, 0.0011) * 0.45;
+                let wide = 0.0012 + 0.0034 * grain(on + 0.37, 0.0048);
+                let brim = 1.0 - step(0.35, 1.0, far / wide);
+                thick += crust * brim * step(0.18, 0.42, bits) * (0.000_16 + 0.000_40 * bits);
+                // Flecks where the skin was only scraped.
+                let fleck = grain(vec2(bent.dot(wiped) * 0.45, bent.perp_dot(wiped)) + 0.27, 0.0016);
+                thick += crust * 0.000_22 * step(0.74, 0.86, fleck) * (1.0 - step(0.005, 0.013, far)) * step(0.0, 0.1, along + 0.05);
+            }
+            thick * end
+        };
+        let dry = |thick: f32| if days > 0.13 { 1.0 } else { 1.0 - step(0.000_04, 0.000_25, thick) };
         let fast: Vec<Option<(Hit, Mat3)>> = rest
             .iter()
             .map(|r| {
@@ -326,6 +370,8 @@ impl Gash {
                 })
             })
             .collect();
+        // Halves the sides of the net `rounds` times where blood lies.
+        let lay = |rounds: usize| -> Option<Self> {
         let mut g = Self::default();
         let put = |g: &mut Self, root: usize, p: Vec3, n: Vec3, tissue: Tissue| {
             let (h, f) = fast[root].as_ref().expect("the patch lies on the skin");
@@ -334,18 +380,72 @@ impl Gash {
         };
         // The skin.
         let normals: Vec<Vec3> = s.normals().into_iter().zip(&s.root).map(|(n, &r)| Quat::from_rotation_arc(flat[r as usize], n) * rest[r as usize].1).collect();
-        for i in 0..top.len() {
-            let root = s.root[i] as usize;
-            let ((far, _), _) = nearest_cut(rest[root].2);
-            // Hurt skin is red around it.
-            let sore = vec3(0.02, 0.42, 0.34) * (1.0 - step(0.001, 0.009, far)) * (0.7 + 0.6 * grain(rest[root].2, 0.003));
-            // Jaws bruise all they close on.
-            let blue = if kind == Kind::Bite { vec3(0.30, 0.55, 0.32) * (1.0 - step(0.010, 0.024, far)) * step(0.25, 0.85, 0.6 * grain(rest[root].2.rotate(vec2(0.8, 0.6)) + 0.5, 0.012) + 0.4 * grain(rest[root].2 + 0.35, 0.005)) * step(0.0, 0.3, days) } else { Vec3::ZERO };
-            let taken = sore + blue + red * wet[i] * fresh;
-            // Hair's breadth over the skin it takes the place of.
-            put(&mut g, root, top[i] + rest[root].1 * 0.0002, normals[i], Tissue::Skin(taken));
+        // Blood has finer edges than the net: where it lies, every side is halved, twice.
+        let mut fine: Vec<(Vec3, Vec3, Vec2)> = (0..top.len()).map(|i| (top[i], normals[i], rest[s.root[i] as usize].2)).collect();
+        let mut faces = skin.clone();
+        for _ in 0..rounds {
+            let mut half = std::collections::HashMap::new();
+            faces = faces.iter().flat_map(|&t| {
+                let mids = [0, 1, 2].map(|k| {
+                    let (a, b) = (t[k], t[(k + 1) % 3]);
+                    *half.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                        let (a, b) = (fine[a as usize], fine[b as usize]);
+                        let on = (a.2 + b.2) * 0.5;
+                        [a.2, on, b.2].iter().any(|p| lies(*p) > 1e-6).then(|| {
+                            fine.push(((a.0 + b.0) * 0.5, (a.1 + b.1).normalize_or(a.1), on));
+                            fine.len() as u32 - 1
+                        })
+                    })
+                });
+                match mids {
+                    [Some(ab), Some(bc), Some(ca)] => vec![[t[0], ab, ca], [ab, t[1], bc], [ca, bc, t[2]], [ab, bc, ca]],
+                    [None, None, None] => vec![t],
+                    _ => {
+                        // Round all corners there are, in a fan from a halved side.
+                        let round: Vec<u32> = (0..3).flat_map(|k| [Some(t[k]), mids[k]]).flatten().collect();
+                        let first = round.iter().position(|i| mids.contains(&Some(*i))).unwrap_or(0);
+                        let at = |k: usize| round[(first + k) % round.len()];
+                        (1..round.len() - 1).map(|k| [at(0), at(k), at(k + 1)]).collect()
+                    }
+                }
+            }).collect();
         }
-        g.faces = skin.clone();
+        let thick: Vec<f32> = fine.iter().map(|f| lies(f.2)).collect();
+        // Pools and scabs stand up (GUESS: half as high as they are thick, the rest fills the
+        // furrows of the skin), but not at the very edge, where the lip begins.
+        let up: Vec<Vec3> = fine.iter().zip(&thick).map(|(f, t)| f.0 + f.1 * (0.0002 + 0.5 * t * step(0.0, 0.0008, hurt(f.2).0))).collect();
+        let mut leans = vec![Vec3::ZERO; fine.len()];
+        for t in &faces {
+            let n = |p: &dyn Fn(usize) -> Vec3| {
+                let [a, b, c] = t.map(|i| p(i as usize));
+                (b - a).cross(c - a).normalize_or_zero()
+            };
+            let by = n(&|i| up[i]) - n(&|i| fine[i].0);
+            t.iter().for_each(|&i| leans[i as usize] += by / 6.0);
+        }
+        let mut ids = Vec::with_capacity(fine.len());
+        for (i, &(_, normal, on)) in fine.iter().enumerate() {
+            let ((far, _), _) = nearest_cut(on);
+            // Hurt skin is red around it.
+            let sore = vec3(0.02, 0.42, 0.34) * (1.0 - step(0.001, 0.009, far)) * (0.7 + 0.6 * grain(on, 0.003));
+            // Jaws bruise all they close on.
+            let blue = if kind == Kind::Bite { vec3(0.30, 0.55, 0.32) * (1.0 - step(0.010, 0.024, far)) * step(0.25, 0.85, 0.6 * grain(on.rotate(vec2(0.8, 0.6)) + 0.5, 0.012) + 0.4 * grain(on + 0.35, 0.005)) * step(0.0, 0.3, days) } else { Vec3::ZERO };
+            let dried = dry(thick[i]);
+            let taken = sore + blue + through(thick[i], days, dried);
+            let tissue = Tissue::Skin(taken, (1.0 - dried) * step(0.000_01, 0.000_10, thick[i]));
+            let n = (normal + leans[i]).normalize_or(normal);
+            // Corners of the net know their triangle; the ones between look for theirs.
+            ids.push(match s.root.get(i) {
+                Some(&root) => put(&mut g, root as usize, up[i], n, tissue),
+                None => {
+                    let h = over(on)?;
+                    let f = frame(h.on.map(|i| at[i as usize]), h.normal);
+                    g.corners.push(Corner { on: h.on, share: h.share, off: f.transpose() * (up[i] - h.at), normal: f.transpose() * n, tissue });
+                    g.corners.len() as u32 - 1
+                }
+            });
+        }
+        g.faces = faces.iter().map(|t| t.map(|i| ids[i as usize])).collect();
         // Its thickness, where it is open, and the white side below.
         // Light goes far into wet flesh and comes back red, so blood darkens it less than skin.
         let stained = |c: Vec3, much: f32, on: Vec2, meat: f32| Tissue::Raw(c * (-vec3(0.18, 1.7, 1.6) * much - Vec3::splat(0.5 * old * much)).exp(), on, meat);
@@ -359,8 +459,10 @@ impl Gash {
                     let away = (mid - top[k]).reject_from(normals[k]).normalize_or_zero();
                     let much = 0.20 + (0.4 + 0.9 * grain(rest[root].2 + 0.3, 0.002)) * fresh;
                     [(0.0, 0.0), (0.0002, 0.35), (-0.0003, 1.0)].map(|(o, d)| {
-                        let tint = vec3(0.62, 0.30, 0.24).lerp(vec3(0.74, 0.52, 0.42), d);
-                        put(&mut g, root, top[k] + away * o - normals[k] * (stuff.thick * d - 0.0002), (away - normals[k] * 0.3).normalize_or(normals[k]), stained(tint, much + 0.2 * d, rest[root].2 + vec2(0.0, 0.002 * d), 0.0))
+                        // Blood hangs on the lip.
+                        let hangs = (0.000_05 + 0.000_16 * grain(rest[root].2 + 0.52, 0.0024)) * (1.0 - 0.6 * d);
+                        let tint = vec3(0.62, 0.30, 0.24).lerp(vec3(0.74, 0.52, 0.42), d) * (-through(hangs, days, old)).exp();
+                        put(&mut g, root, top[k] + away * o - normals[k] * (stuff.thick * d - 0.0002), (away - normals[k] * 0.3).normalize_or(normals[k]), stained(tint, much + 0.2 * d, rest[root].2 + vec2(0.0, 0.002 * d), 4.0))
                     })
                 })
             };
@@ -419,7 +521,11 @@ impl Gash {
                 let into = step(-0.0006, 0.0006, d - kind.fat() + 0.0012 * (grain(on + 0.7, 0.003) - 0.5));
                 // It gathers in the deepest places.
                 let much = 0.22 + 0.9 * grain(on + 0.4, 0.0035).powi(2) + 0.7 * step(0.5, 1.0, d / 0.008);
-                put(&mut g, root, p, n.normalize_or(rest[root].1), stained(fat.lerp(meat, into), much * (0.45 + 0.55 * fresh) + 0.35 * old, on, into))
+                // Dark where it stands, and a day later where it dried. GUESS.
+                let stands = step(0.45, 0.85, grain(on * vec2(0.5, 1.0) + 0.83, 0.0030));
+                let clot = 0.000_45 * stands * fresh + 0.000_30 * old * step(0.25, 0.65, grain(on * vec2(0.6, 1.0) + 0.21, 0.0026));
+                let colour = fat.lerp(meat, into) * (-through(clot, days, old)).exp();
+                put(&mut g, root, p, n.normalize_or(rest[root].1), stained(colour, much * (0.45 + 0.55 * fresh) + 0.35 * old, on, into + if old > 0.5 { 2.0 } else { 0.0 }))
             })
             .collect();
         for t in &whole {
@@ -437,6 +543,10 @@ impl Gash {
         };
         g.instead = near.tris.iter().copied().filter(|t| t.iter().all(|&i| inside(at[i as usize]) && at[i as usize].distance(middle) < 1.3 * radius)).collect();
         Some(g)
+        };
+        let mut near = lay(2)?;
+        near.far = lay(0).map(Box::new);
+        Some(near)
     }
 }
 
@@ -466,10 +576,12 @@ mod tests {
             let t0 = std::time::Instant::now();
             let g = Gash::new(kind, &at, &tris, place, Vec3::X, 0.02).expect("a wound");
             let raw = g.corners.iter().filter(|c| matches!(c.tissue, Tissue::Raw(..))).count();
-            let bled = g.corners.iter().filter(|c| matches!(c.tissue, Tissue::Skin(t) if t.y > 1.5)).count();
+            let bled = g.corners.iter().filter(|c| matches!(c.tissue, Tissue::Skin(t, _) if t.y > 1.5)).count();
             // How deep the lowest place lies, and how high skin stands up.
             let (low, high) = g.corners.iter().fold((0.0f32, 0.0f32), |(l, h), c| (l.min(c.off.y), h.max(c.off.y)));
             println!("{kind:?}: {} corners, {raw} raw, {bled} bloody, {:.1} mm deep, {:.1} mm high, {} triangles gone, {:.0} ms", g.corners.len(), low * 1e3, high * 1e3, g.instead.len(), t0.elapsed().as_secs_f32() * 1e3);
+            let far = g.far.as_ref().expect("one for further off");
+            assert!(far.corners.len() * 3 < g.corners.len() && far.instead == g.instead, "{}", far.corners.len());
             assert!(raw > 100 && bled > 20 && !g.instead.is_empty());
             assert!((-0.014..-0.004).contains(&low), "{low}");
             assert!(high < 0.02, "{high}");
