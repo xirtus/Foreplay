@@ -216,7 +216,8 @@ const BODY: Plan = Plan {
         throat: 3,
         loops: 3,
         stomach: false,
-        gas: 0.34,
+        gas: 0.38,
+        waist: 0.42,
     },
     stroke: Stroke {
         fast: 1.9,

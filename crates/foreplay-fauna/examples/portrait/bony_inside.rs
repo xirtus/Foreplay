@@ -394,7 +394,9 @@ fn girdle(c: &mut Clay, f: &Frame, s: f32) {
     for i in 0..6 {
         let t = i as f32 / 5.0;
         let to = hinge + vec2(4.0 * k, -base * t);
-        let from = hinge + vec2(-2.0 * k, 34.0 * k - 78.0 * k * t);
+        let mut from = hinge + vec2(-2.0 * k, 34.0 * k - 78.0 * k * t);
+        // Never out of a shallow throat.
+        from.y = from.y.max(f.plan.belly_at(from.x * 0.001) * 1000.0 + 9.0 * k);
         c.meat(
             RED * 1.35,
             &[at(from), at(from.lerp(to, 0.5)), at(to)],
@@ -696,15 +698,25 @@ fn organs(c: &mut Clay, f: &Frame) {
     // Bladder of gas.
     if inside.gas > 0.0 {
         let span = (inside.gas * 1000.0).min(0.94 * long);
-        let line: Vec<Vec3> = (0..=14)
+        let line: Vec<Vec3> = (0..=40)
             .map(|i| {
-                let t = i as f32 / 14.0;
+                let t = i as f32 / 40.0;
                 let p = f.belly((14.0 + span * t) / long, 0.76);
                 f.w(p.x, p.y, 7.0 * k)
             })
             .collect();
         c.rod(SOFT, vec3(0.68, 0.64, 0.62), &line, |t| {
-            21.0 * k * (1.0 - (2.0 * t - 1.0).abs().powi(3)).max(0.01).sqrt()
+            let round = |t: f32| (1.0 - (2.0 * t - 1.0).abs().powi(3)).max(0.01).sqrt();
+            let w = inside.waist;
+            if w == 0.0 {
+                21.0 * k * round(t)
+            } else if t < w {
+                25.0 * k * round(t / w).max(0.22)
+            } else {
+                // The hind room runs out to a point.
+                let s = (t - w) / (1.0 - w);
+                23.0 * k * (round(0.12 + 0.88 * s) * (1.0 - 0.45 * s)).max(0.22 * (1.0 - s))
+            }
         });
     }
     // Liver, in lobes behind the heart, with its bladder of gall.

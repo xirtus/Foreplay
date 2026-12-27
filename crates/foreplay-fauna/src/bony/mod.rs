@@ -328,6 +328,9 @@ pub struct Inside {
     pub stomach: bool,
     /// Length of the bladder of gas.
     pub gas: f32,
+    /// Where along it that is pinched in two, as in carps; nought for one
+    /// that is not.
+    pub waist: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -414,6 +417,7 @@ const PERCH: Inside = Inside {
     loops: 1,
     stomach: true,
     gas: 0.24,
+    waist: 0.0,
 };
 
 /// Rows with its breast fins about the reef and sculls with its tail in haste.

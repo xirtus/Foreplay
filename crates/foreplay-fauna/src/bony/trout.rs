@@ -292,6 +292,7 @@ pub static RAINBOW: Plan = Plan {
         loops: 0,
         stomach: true,
         gas: 0.36,
+        waist: 0.0,
     },
     stroke: Stroke {
         fast: 2.6,
