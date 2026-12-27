@@ -100,6 +100,8 @@ pub fn draw(size: (usize, usize), rays: usize) {
         let lens = Lens { eye, to, view: n[7] / far, open: 0.0, focus: far };
         let gone = [0, 1, 2, 3].map(|k| [n[8 + 2 * k] + base.z, n[9 + 2 * k] + base.z]);
         let x = n[0] / (EACH as f32 * DT);
+        // A herd is big: the last picture's makes room for the next.
+        scene.peels = Vec::new();
         let (mut peels, mut eyes) = (Vec::new(), Vec::new());
         for (who, (it, poses, _, off)) in all.iter().enumerate() {
             let mut pose = between(poses, x);
