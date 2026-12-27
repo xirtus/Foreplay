@@ -607,15 +607,29 @@ impl Crowd {
             let to = b - a;
             return Some((a.lerp(b, 0.5), to.z.atan2(-to.x)));
         }
-        let uses = |w: &&Walker| w.errand.is_some_and(|e| e.at_it.is_some() && self.stands.stands[e.spot.stand].knack.id == who);
-        let w = match who.parse::<usize>() {
-            Ok(n) => self.walkers.get(n).filter(|w| w.inside.is_none()),
-            Err(_) if who == "talking" => self.voices.iter().position(Voice::talks).map(|i| &self.walkers[i]),
-            Err(_) if who == "sling" => self.walkers.iter().find(|w| w.sling.is_some() && w.inside.is_none()),
-            Err(_) if who == "anybody" => self.walkers.iter().find(|w| w.inside.is_none()),
-            Err(_) => self.walkers.iter().find(uses),
-        }?;
+        let w = &self.walkers[self.answers(who).next()?];
         Some(w.errand.filter(|e| e.at_it.is_some()).map_or((w.pos, w.yaw), |e| (e.spot.at, e.spot.yaw)))
+    }
+
+    /// The walkers that `who` can mean, in the words of [`Self::whereabouts`], and who are out.
+    pub fn answers(&self, who: &str) -> impl Iterator<Item = usize> {
+        let number = who.parse::<usize>().ok();
+        (0..self.walkers.len()).filter(move |&i| {
+            let w = &self.walkers[i];
+            w.inside.is_none()
+                && match who {
+                    _ if number.is_some() => number == Some(i),
+                    "talking" => self.voices[i].talks(),
+                    "sling" => w.sling.is_some(),
+                    "anybody" => true,
+                    _ => w.errand.is_some_and(|e| e.at_it.is_some() && self.stands.stands[e.spot.stand].knack.id == who),
+                }
+        })
+    }
+
+    /// How fast walker `i` walks, metres a second; 0 for whoever is at something.
+    pub fn pace(&self, i: usize) -> f32 {
+        self.walkers.get(i).filter(|w| w.errand.is_none_or(|e| e.at_it.is_none())).map_or(0.0, |w| w.speed)
     }
 
     /// One fixed step. `avoid` = the player and cars (position, radius).

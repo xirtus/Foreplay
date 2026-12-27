@@ -49,6 +49,7 @@ what is wrong with them in words, and `World::embody` hands a person to a body.
 
 ## Pictures
 - The running town: `scripts/town_pictures.sh`.
+- A film of one day: `scripts/town_film.py` (first with `trial`). Wounds on real people: `scripts/wound_pictures.sh`; only the shape of a wound, in seconds: `scripts/gash_preview.sh`.
 - Skin with injuries: `cargo run --release -p foreplay-showcase --example skin_stills -- OUT
   "name:who=Kenji,hurt=BlackEye/2+SplitBrow/2/treated,tall=0.3"` with `FP_NEAR=45 FP_RT=0
   FP_VISBUF=0`. The number is the days since it happened. For an arm:
@@ -58,6 +59,10 @@ what is wrong with them in words, and `World::embody` hands a person to a body.
 - Look at every picture before you show it. Use our finished people, never a stand-in.
 
 ## Next
+0. The film of one day in town. What the trial of 27 December showed: at the café at noon it looks
+   good; elsewhere the camera jumped from one person to another within a shot and plants stood in
+   the way. `still;` (`IslandGame::stands_still`) is meant to mend both. It compiles, but nobody
+   has seen a picture of it yet: run `town_film.py OUT trial` first. After 3 pm nothing was seen.
 1. A clip of each limp side by side: in still pictures they look like careful walking.
 2. Open wounds on legs and back (cloth has to tear and soak first), then crutches. Do not write a
    second system for torn skin: [breaking-skin.md](../design/breaking-skin.md).
