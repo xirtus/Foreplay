@@ -2,12 +2,13 @@
 //! Makes the face live: speech, quick smiles, and the instinct that moves it by
 //! itself.
 
+use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-use egui::{Key, RichText, Ui};
+use egui::{CornerRadius, Frame, Key, Margin, RichText, Ui};
 use foreplay_motion::{
-    EgmFaceConstraints, FaceContext, FaceInstinct, FaceJepa, FaceMuscleState, RigClass,
-    SomaFaceCraft, SpeechVisemeDriver,
+    EgmFaceConstraints, FaceContext, FaceInstinct, FaceJepa, FaceMuscleState, InstinctPack,
+    RigClass, SomaFaceCraft, SpeechVisemeDriver,
 };
 use foreplay_people::{FaceMuscles, MicroPulse, MicroPulseKind};
 use foreplay_persona::face_anthropometry::FluctuatingAsymmetry;
@@ -16,12 +17,97 @@ use foreplay_persona::face_instinct_bridge::{
 };
 
 use crate::FaceStudioPanel;
-use crate::theme::{Dial, MINT, Turned, dial, heading};
+use crate::theme::{Dial, MINT, Turned, VIOLET, dial, heading};
 
 /// Frame rate for synthesized speech viseme timelines.
 const SPEECH_FPS: f32 = 30.0;
 /// Default text for the live Speech Director bar.
 pub(crate) const DEFAULT_SPEECH_TEXT: &str = "Hello world! Amazing to meet you.";
+
+/// Process-wide caches so reopening or toggling starter facial models is instant.
+static STARTER_INSTINCT_CACHE: OnceLock<FaceInstinct> = OnceLock::new();
+static STARTER_JEPA_CACHE: OnceLock<FaceJepa> = OnceLock::new();
+static STARTER_JOB: OnceLock<Mutex<StarterJob>> = OnceLock::new();
+
+#[derive(Default)]
+struct StarterJob {
+    in_flight: bool,
+    waiters: Vec<mpsc::Sender<Result<(), String>>>,
+}
+
+fn starter_job() -> &'static Mutex<StarterJob> {
+    STARTER_JOB.get_or_init(|| Mutex::new(StarterJob::default()))
+}
+
+struct InFlightGuard;
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if let Ok(mut job) = starter_job().lock() {
+            let still_flight = job.in_flight;
+            job.in_flight = false;
+            if still_flight {
+                for tx in job.waiters.drain(..) {
+                    let _ = tx.send(Err("starter initialization interrupted".into()));
+                }
+            }
+        }
+    }
+}
+
+/// Ensures starter `FaceInstinct` / `FaceJepa` training runs at most once per
+/// process on a background thread and returns immediately without blocking.
+/// Returns `Some(rx)` only while background initialization is still pending.
+fn request_starter_models(
+    need_instinct: bool,
+    need_jepa: bool,
+) -> Option<mpsc::Receiver<Result<(), String>>> {
+    let missing_instinct = need_instinct && STARTER_INSTINCT_CACHE.get().is_none();
+    let missing_jepa = need_jepa && STARTER_JEPA_CACHE.get().is_none();
+    if !missing_instinct && !missing_jepa {
+        return None;
+    }
+
+    let (tx, rx) = mpsc::channel();
+    let should_spawn = {
+        let mut job = match starter_job().lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        job.waiters.push(tx);
+        if job.in_flight {
+            false
+        } else {
+            job.in_flight = true;
+            true
+        }
+    };
+
+    if should_spawn {
+        std::thread::Builder::new()
+            .name("face-starter-init".into())
+            .spawn(move || {
+                let _guard = InFlightGuard;
+                if STARTER_INSTINCT_CACHE.get().is_none() {
+                    let model = FaceInstinct::train_default_starter();
+                    let _ = STARTER_INSTINCT_CACHE.set(model);
+                }
+                if need_jepa && STARTER_JEPA_CACHE.get().is_none() {
+                    let jepa = FaceJepa::train_default_starter();
+                    let _ = STARTER_JEPA_CACHE.set(jepa);
+                }
+                if let Ok(mut job) = starter_job().lock() {
+                    job.in_flight = false;
+                    for waiter in job.waiters.drain(..) {
+                        let _ = waiter.send(Ok(()));
+                    }
+                }
+            })
+            .expect("spawn face-starter-init thread");
+    }
+
+    Some(rx)
+}
 
 /// What moves the face by itself.
 pub(crate) struct Director {
@@ -34,6 +120,9 @@ pub(crate) struct Director {
     craft: Option<SomaFaceCraft>,
     instinct: Option<FaceInstinct>,
     jepa: Option<FaceJepa>,
+    starter_rx: Option<mpsc::Receiver<Result<(), String>>>,
+    starter_loading: bool,
+    starter_error: Option<String>,
     prev_instinct_state: FaceMuscleState,
     instinct_state: FaceMuscleState,
     instinct_ctx: FaceContext,
@@ -57,6 +146,9 @@ impl Default for Director {
             craft: None,
             instinct: None,
             jepa: None,
+            starter_rx: None,
+            starter_loading: false,
+            starter_error: None,
             prev_instinct_state: FaceMuscleState::neutral(),
             instinct_state: FaceMuscleState::neutral(),
             instinct_ctx: FaceContext {
@@ -69,6 +161,82 @@ impl Default for Director {
             last_director_tick: now,
             director_phase_s: 0.0,
         }
+    }
+}
+
+impl Director {
+    /// Non-blocking poll and mount of cached/background starter models.
+    /// Never trains synchronously on the UI thread.
+    fn sync_starter_models(&mut self) {
+        if self.instinct.is_none()
+            && let Some(cached) = STARTER_INSTINCT_CACHE.get()
+        {
+            self.instinct = Some(cached.clone());
+        }
+        if self.use_jepa
+            && self.jepa.is_none()
+            && let Some(cached) = STARTER_JEPA_CACHE.get()
+        {
+            self.jepa = Some(cached.clone());
+        }
+
+        if let Some(rx) = &self.starter_rx {
+            match rx.try_recv() {
+                Ok(Ok(())) => {
+                    self.starter_rx = None;
+                    self.starter_error = None;
+                    if self.instinct.is_none()
+                        && let Some(cached) = STARTER_INSTINCT_CACHE.get()
+                    {
+                        self.instinct = Some(cached.clone());
+                    }
+                    if self.use_jepa
+                        && self.jepa.is_none()
+                        && let Some(cached) = STARTER_JEPA_CACHE.get()
+                    {
+                        self.jepa = Some(cached.clone());
+                    }
+                }
+                Ok(Err(err)) => {
+                    self.starter_rx = None;
+                    self.starter_error = Some(err);
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.starter_rx = None;
+                }
+            }
+        }
+
+        let need_instinct = self.instinct.is_none();
+        let need_jepa = self.use_jepa && self.jepa.is_none();
+        if !need_instinct && !need_jepa {
+            self.starter_rx = None;
+            self.starter_loading = false;
+            return;
+        }
+        if self.use_instinct && self.starter_rx.is_none() {
+            if let Some(rx) = request_starter_models(need_instinct, need_jepa) {
+                self.starter_rx = Some(rx);
+            }
+            if self.instinct.is_none()
+                && let Some(cached) = STARTER_INSTINCT_CACHE.get()
+            {
+                self.instinct = Some(cached.clone());
+            }
+            if self.use_jepa
+                && self.jepa.is_none()
+                && let Some(cached) = STARTER_JEPA_CACHE.get()
+            {
+                self.jepa = Some(cached.clone());
+            }
+        }
+
+        let still_missing = self.instinct.is_none() || (self.use_jepa && self.jepa.is_none());
+        if !still_missing {
+            self.starter_rx = None;
+        }
+        self.starter_loading = self.use_instinct && still_missing && self.starter_rx.is_some();
     }
 }
 
@@ -156,6 +324,22 @@ impl FaceStudioPanel {
         }
     }
 
+    /// Mounts a pre-trained `FPACK02` `SECTION_FACE` [`FaceInstinct`] directly
+    /// without running starter training.
+    pub fn load_face_instinct_from_pack_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let pack = InstinctPack::from_bytes(bytes).map_err(|e| e.to_string())?;
+        let face = pack
+            .into_face()
+            .ok_or_else(|| "FPACK02 pack does not contain SECTION_FACE".to_string())?;
+        self.alive.instinct = Some(face);
+        self.alive.starter_error = None;
+        if !self.alive.use_jepa || self.alive.jepa.is_some() {
+            self.alive.starter_rx = None;
+            self.alive.starter_loading = false;
+        }
+        Ok(())
+    }
+
     /// Evaluates the live Speech & Instinct Director muscles for `now`.
     /// Single unified blink owner: blinks & micro-pulses live inside
     /// `RestingFace` via `Look::alive` + `Look::pulse` (never double-stacked).
@@ -183,10 +367,21 @@ impl FaceStudioPanel {
         let breath_phase = (self.alive.director_phase_s * 0.28).rem_euclid(1.0);
 
         if self.alive.use_instinct {
-            let instinct = self
-                .alive
-                .instinct
-                .get_or_insert_with(FaceInstinct::train_default_starter);
+            self.alive.sync_starter_models();
+            let Some(instinct) = self.alive.instinct.as_ref() else {
+                let base = self.muscles.clone();
+                if speech.is_some() {
+                    let mut state = face_muscles_to_instinct(&base);
+                    if let Some(sp) = speech {
+                        merge_speech_viseme(&mut state, &sp);
+                    }
+                    return (instinct_to_face_muscles(&state), true);
+                }
+                return (
+                    base,
+                    self.alive.starter_loading || self.alive.micro_active_until.is_some(),
+                );
+            };
             let mut ctx = self.alive.instinct_ctx;
             ctx.breath_phase = breath_phase;
             if let Some(sp) = speech {
@@ -202,11 +397,9 @@ impl FaceStudioPanel {
                 &mut self.alive.instinct_state,
                 step_dt,
             );
-            let mut combined = if self.alive.use_jepa {
-                let jepa = self
-                    .alive
-                    .jepa
-                    .get_or_insert_with(FaceJepa::train_default_starter);
+            let mut combined = if self.alive.use_jepa
+                && let Some(jepa) = self.alive.jepa.as_ref()
+            {
                 let mut lookahead = ctx;
                 if let Some(started) = self.alive.speech_started {
                     let next_idx = ((now.saturating_duration_since(started).as_secs_f32() + 0.067)
@@ -336,10 +529,33 @@ impl FaceStudioPanel {
 
         heading(ui, "Mood");
         let a = &mut self.alive;
-        ui.checkbox(&mut a.use_instinct, "Face moves by its own mood")
+        let toggled = ui
+            .checkbox(&mut a.use_instinct, "Face moves by its own mood")
             .on_hover_text("Instinct drives the face from the mood below.");
         if !a.use_instinct {
             return;
+        }
+        if toggled.changed() || a.starter_loading || a.instinct.is_none() || (a.use_jepa && a.jepa.is_none()) {
+            a.sync_starter_models();
+        }
+        if a.starter_loading {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                Frame::new()
+                    .fill(VIOLET)
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new("Training starter FaceInstinct...")
+                                .small()
+                                .color(MINT),
+                        );
+                    });
+            });
+            ui.ctx().request_repaint();
+        } else if let Some(err) = &a.starter_error {
+            ui.label(RichText::new(format!("Starter init failed: {err}")).small().color(MINT));
         }
         for (title, ends, range, value) in [
             (
@@ -433,15 +649,106 @@ mod tests {
         panel.alive.instinct_ctx.valence = 0.8;
         panel.alive.instinct_ctx.social_smile = 0.9;
         panel.trigger_flash_smile();
+        let t0 = Instant::now();
         let (merged, animating) =
             panel.evaluate_director_muscles(speech_start + Duration::from_millis(450));
+        let trigger_elapsed = t0.elapsed();
+        assert!(
+            trigger_elapsed < Duration::from_millis(5),
+            "triggering starter init must be non-blocking (< 5 ms), took {trigger_elapsed:?}"
+        );
         assert!(animating);
-        assert!(panel.alive.instinct.is_some());
         assert!(merged.zygomaticus_major[0].is_finite());
         assert!(merged.jaw_open.is_finite());
+
+        // Poll non-blockingly until both background starters mount cleanly.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while (panel.alive.instinct.is_none()
+            || panel.alive.jepa.is_none()
+            || panel.alive.starter_loading)
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(2));
+            let _ = panel.evaluate_director_muscles(speech_start + Duration::from_millis(480));
+        }
+        assert!(
+            panel.alive.instinct.is_some(),
+            "background FaceInstinct starter failed to mount within timeout"
+        );
+        assert!(
+            panel.alive.jepa.is_some(),
+            "background FaceJepa starter failed to mount within timeout"
+        );
+        assert!(
+            !panel.alive.starter_loading,
+            "starter loading pill must clear once cached models mount"
+        );
 
         panel.stop_speech();
         assert!(panel.alive.speech_started.is_none());
         assert!(panel.alive.speech_frames.is_empty());
+    }
+
+    #[test]
+    fn fpack02_section_face_mounts_immediately_and_reopen_is_instant() {
+        let face = FaceInstinct::train_default_starter();
+        let meta = foreplay_motion::PackMetadata {
+            name: "test-face-pack".into(),
+            ..foreplay_motion::PackMetadata::default()
+        };
+        let pack = InstinctPack::new_multi_bus(meta, None, Vec::new()).with_face(face);
+        let bytes = pack.to_bytes();
+
+        let mut panel = FaceStudioPanel::default();
+        panel.alive.use_instinct = true;
+        panel.alive.use_jepa = false;
+        let t_pack = Instant::now();
+        panel
+            .load_face_instinct_from_pack_bytes(&bytes)
+            .expect("mount FPACK02 SECTION_FACE");
+        let pack_elapsed = t_pack.elapsed();
+        assert!(
+            pack_elapsed < Duration::from_millis(5),
+            "FPACK02 SECTION_FACE mount must be immediate, took {pack_elapsed:?}"
+        );
+        assert!(panel.alive.instinct.is_some());
+        assert!(!panel.alive.starter_loading);
+        let (m, anim) = panel.evaluate_director_muscles(Instant::now());
+        assert!(anim);
+        assert!(m.jaw_open.is_finite());
+
+        // Reject corrupt/invalid bytes cleanly.
+        assert!(panel.load_face_instinct_from_pack_bytes(b"BAD").is_err());
+
+        // Non-blocking toggle check (instant < 5 ms even on cold cache,
+        // and < 0.1 ms once cached in process-wide OnceLock).
+        let mut second = FaceStudioPanel::default();
+        second.alive.use_instinct = true;
+        second.alive.use_jepa = false;
+        let t_toggle = Instant::now();
+        let _ = second.evaluate_director_muscles(Instant::now());
+        let toggle_elapsed = t_toggle.elapsed();
+        assert!(
+            toggle_elapsed < Duration::from_millis(5),
+            "reopening/toggling starter init must return in < 5 ms, took {toggle_elapsed:?}"
+        );
+        // Wait for cache readiness if cold, then verify warm reopen is sub-ms.
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while second.alive.instinct.is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+            let _ = second.evaluate_director_muscles(Instant::now());
+        }
+        assert!(second.alive.instinct.is_some());
+        let mut third = FaceStudioPanel::default();
+        third.alive.use_instinct = true;
+        third.alive.use_jepa = false;
+        let t_warm = Instant::now();
+        let _ = third.evaluate_director_muscles(Instant::now());
+        let warm_elapsed = t_warm.elapsed();
+        assert!(third.alive.instinct.is_some());
+        assert!(
+            warm_elapsed < Duration::from_millis(1),
+            "cached OnceLock reopen should be sub-millisecond, took {warm_elapsed:?}"
+        );
     }
 }

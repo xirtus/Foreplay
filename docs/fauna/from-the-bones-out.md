@@ -73,3 +73,11 @@ crates/foreplay-fauna/tools/test_all.sh
 minutes, a whole fox one. Draw one or two at a time with 16 GB of memory, and
 not while tests run. GitHub does not run this crate's tests, so run all of them before
 you merge.
+
+## The coyote (2026-12-27)
+
+`Plan::coyote_lean` is the fox's recipe with two changes. Its chest and belly are 24 mm (of a wolf) deeper: with its fur a
+standing coyote's trunk is half as deep as it is high at the withers (0.46, 0.49 and 0.51 in three photographs), and a
+lean wolf's body came out at 0.42. Its tail reaches below the hocks. Its coat, and the lean fox's, is even: the locks
+hardly show, unlike a wolf's (`together` and `apart` in `examples/portrait/beast.rs`). Both coyotes are kept, and
+`Plan::coyote` stays the normal one, as Andreas chose for the wolf and the fox. A guess: how long the winter hair is.

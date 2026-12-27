@@ -548,6 +548,19 @@ arm brings its own table. `BodyDriver` uses it for every person; `Body::pain` sa
 joint is. To see it, the arm or leg alone on the left and the whole body on the right:
 `cargo run --release -p foreplay-showcase --example comfort_pull -- OUT_DIR behind|low|kick`.
 
+### Nobody goes as far as everybody (`supple.rs`)
+
+A round kick turns the thigh inwards by 46 to 48 degrees while it winds up. Of men that takes one in
+eight or so, of women more than half: the mean is 38 and 52 degrees. `Supple` holds what was measured
+of hips and knees for men and women and for the years, and `more` says how far somebody is from the
+mean of such people. `BodyDriver::set_supple` gives a body the range of its person;
+`foreplay_people::mover::supple` draws it from the recipe, so the same person always has the same.
+Ankles, back and arms still go equally far for all.
+
+`Body::past(g, joint)` says how far a joint is past its end (rad), 0 for every movement of one's own.
+Only an outside force gets there; what it does to the joint is for the game (Eris: strain, sprain,
+dislocation, break).
+
 ### Instinct (`instinct.rs`)
 
 A small network that is told where hips, hands, feet and head are and answers with the spine,

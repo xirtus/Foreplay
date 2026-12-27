@@ -23,7 +23,7 @@ use foreplay_motion::body::{BodyDriver, BodyNames, BodyPose, GENNY};
 use foreplay_motion::skeleton::{Globals as MotionGlobals, Skeleton as MotionSkeleton};
 use foreplay_people::grip::{Grasp, Handles, Hands, Place};
 use foreplay_people::motion::curl_hand;
-use foreplay_people::mover::{body_bones, pose_spec};
+use foreplay_people::mover::{body_bones, pose_spec, supple};
 use foreplay_people::Person;
 use foreplay_people::astride::{self, AstrideBody};
 use foreplay_eris::inner::Feels;
@@ -281,7 +281,9 @@ impl PersonBody {
     /// The body and the rig to move it with.
     pub fn new(body: GamePerson) -> Option<(Self, Skeleton)> {
         let sk = Skeleton::new(proportions(&body.person)?);
-        let driver = BodyDriver::new(&motion_skeleton(&sk), &GENNY_ON_RIG, body_bones(&body.person))?;
+        let moves = motion_skeleton(&sk);
+        let mut driver = BodyDriver::new(&moves, &GENNY_ON_RIG, body_bones(&body.person))?;
+        driver.set_supple(&moves, supple(&body.person.recipe));
         let bone = |n: &str| driver.bones.iter().position(|b| b.name == n);
         let mut joints = [None; NJ];
         {

@@ -48,7 +48,7 @@ fn run() -> Result<(), String> {
 
 fn print_usage() {
     println!(
-        "usage:\n  rehearse FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals] [--swimmers] [--swings]\n  rehearse pack --name NAME [--author AUTHOR] [--description DESC] [--version VER] [--license open|private] --out OUT_DIR [--minutes 2] [--size 128] [--against BASE] [--rig auto|humanoid|universal] [--aux-bones CSV] [--tips CSV] [--include PAT] [--exclude PAT] FOLDER...\n  rehearse inspect PACK.fipack"
+        "usage:\n  rehearse FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals] [--swimmers] [--swings]\n  rehearse pack --name NAME [--author AUTHOR] [--description DESC] [--version VER] [--license open|private] --out OUT_DIR [--minutes 2] [--size 128] [--against BASE] [--rig auto|humanoid|universal] [--aux-bones CSV] [--tips CSV] [--include PAT] [--exclude PAT] [--created-utc ISO8601] FOLDER...\n  rehearse inspect PACK.fipack"
     );
 }
 
@@ -76,6 +76,7 @@ fn run_pack(args: &[String]) -> Result<(), String> {
     let mut rig_mode = RigMode::Auto;
     let mut aux_bones: Vec<String> = Vec::new();
     let mut tips: Vec<String> = Vec::new();
+    let mut created_utc: Option<String> = None;
     let mut folders: Vec<PathBuf> = Vec::new();
 
     let parse_csv = |s: &str| -> Vec<String> {
@@ -128,6 +129,7 @@ fn run_pack(args: &[String]) -> Result<(), String> {
             "--tips" => tips.extend(parse_csv(&next(&mut i, "--tips")?)),
             "--include" => include.push(next(&mut i, "--include")?),
             "--exclude" => exclude.push(next(&mut i, "--exclude")?),
+            "--created-utc" => created_utc = Some(next(&mut i, "--created-utc")?),
             _ if a.starts_with("--") => return Err(format!("unknown option {a}")),
             _ => folders.push(PathBuf::from(a)),
         }
@@ -181,6 +183,8 @@ fn run_pack(args: &[String]) -> Result<(), String> {
         rig_mode,
         aux_bones,
         tips,
+        created_utc,
+        ..PackConfig::default()
     };
     let out = train_and_export(&scan, &selected, &config, None, |p| {
         eprintln!("[{}] {}", p.stage.label(), p.message);

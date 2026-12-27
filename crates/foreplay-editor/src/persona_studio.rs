@@ -27,9 +27,7 @@ use super_persona::{
 };
 
 use crate::super_persona_instinct::SuperPersonaInstinctState;
-use crate::super_persona_physiology::{
-    PhysiologyActivityPreset, SuperPersonaPhysiologyDriver,
-};
+use crate::super_persona_physiology::PhysiologyActivityPreset;
 use crate::super_persona_preview::{
     self, PreviewLook, SuperPersonaMacroPreview, SuperPersonaPreview, locate_local_mhr_starter,
 };
@@ -663,8 +661,6 @@ pub struct PersonaStudioPanel {
     /// the existing MHR body-controls/macro preview remains the default).
     pub super_persona_dna_v28_preview: bool,
     super_persona_dna_v28_preview_ui: DnaV28PreviewUi,
-    /// Whole-body physiology & muscle-rig tension driver (`LivingBody` + `FlexingBody`).
-    pub super_persona_physiology: SuperPersonaPhysiologyDriver,
     /// Multi-bus `.fipack` (`FPACK01` / `FPACK02`) router & OSC/MIDI bus controls.
     pub super_persona_instinct: SuperPersonaInstinctState,
     portrait: FacePreview,
@@ -1567,7 +1563,6 @@ impl PersonaStudioPanel {
             super_persona_preview_use_runtime_look: false,
             super_persona_dna_v28_preview: false,
             super_persona_dna_v28_preview_ui: DnaV28PreviewUi::default(),
-            super_persona_physiology: SuperPersonaPhysiologyDriver::default(),
             super_persona_instinct: SuperPersonaInstinctState::default(),
             portrait: FacePreview::default(),
             face_studio: foreplay_face_studio::FaceStudioPanel::default(),
@@ -2027,51 +2022,49 @@ impl PersonaStudioPanel {
                     self.super_persona_preview_ui.error = Some(message.clone());
                     return Err(message);
                 };
-                let pelvis_opt = if self.super_persona_physiology.regional_plugin_enabled {
+                let (posed_root, posed_tips) = self.super_persona.posed_root_and_tips();
+                let pelvis_opt = if self.super_persona.physiology().regional_plugin_enabled {
                     let drive = self
-                        .super_persona_physiology
+                        .super_persona
+                        .physiology()
                         .last_pelvic_drive
                         .unwrap_or_default();
+                    let anat_pred = self
+                        .super_persona_instinct
+                        .predict_bus_checked(
+                            crate::super_persona_instinct::ANATOMY_BUS_NAMESPACE,
+                            &foreplay_motion::rig_instinct::RigClass::BipedAnatomy,
+                            posed_root,
+                            &posed_tips,
+                        )
+                        .ok();
                     Some((
-                        &self.super_persona_physiology.pelvic_config,
+                        &self.super_persona.physiology().pelvic_config,
                         drive,
-                        self.super_persona_instinct
-                            .predict_bus_checked(
-                                crate::super_persona_instinct::ANATOMY_BUS_NAMESPACE,
-                                &foreplay_motion::rig_instinct::RigClass::BipedAnatomy,
-                                (bevy_math::Vec3::ZERO, bevy_math::Quat::IDENTITY),
-                                &[],
-                            )
-                            .ok(),
+                        anat_pred,
                     ))
                 } else {
                     None
                 };
-                match runtime_look_document.as_ref() {
-                    Some(document) => {
-                        let params = document.preview_params();
-                        super_persona_preview::render_preview_rgba_with_pelvis(
-                            base,
-                            preview,
-                            size,
-                            size,
-                            look,
-                            super_persona_preview::SKIN_PREVIEW_TEXTURE_SIZE,
-                            Some(&params),
-                            pelvis_opt.as_ref().map(|(c, d, b)| (*c, d, b.as_deref())),
-                        )
-                    }
-                    None => super_persona_preview::render_preview_rgba_with_pelvis(
-                        base,
-                        preview,
-                        size,
-                        size,
-                        look,
-                        super_persona_preview::SKIN_PREVIEW_TEXTURE_SIZE,
-                        None,
-                        pelvis_opt.as_ref().map(|(c, d, b)| (*c, d, b.as_deref())),
-                    ),
-                }
+                let look_params = runtime_look_document
+                    .as_ref()
+                    .map(foreplay_persona::runtime_look::RuntimeLookDocument::preview_params);
+                let base_complexion =
+                    super_persona_preview::preview_look_complexion(look_params.as_ref());
+                let live_complexion = self
+                    .super_persona
+                    .physiology_skin_complexion(&base_complexion);
+                super_persona_preview::render_preview_rgba_with_pelvis_and_complexion(
+                    base,
+                    preview,
+                    size,
+                    size,
+                    look,
+                    super_persona_preview::SKIN_PREVIEW_TEXTURE_SIZE,
+                    look_params.as_ref(),
+                    pelvis_opt.as_ref().map(|(c, d, b)| (*c, d, b.as_deref())),
+                    Some(&live_complexion),
+                )
                 .map(|rgba| (rgba, SuperPersonaPreviewStamp::of(preview, skin)))
             }
             PreviewGeometrySource::HumanoitMacro => {
@@ -2512,6 +2505,21 @@ impl PersonaStudioPanel {
     /// `SetCharacterControls` (JSON map), `ClearCharacterDocument`, publishing
     /// the current body controls into the attached CharacterDocument, and
     /// `ClearBodyControls`. Every mutation goes through `SuperPersonaProgram::apply`.
+    fn current_anatomy_bus_prediction(&self) -> Option<Vec<(bevy_math::Quat, Option<bevy_math::Vec3>)>> {
+        if !self.super_persona.physiology().regional_plugin_enabled {
+            return None;
+        }
+        let (root, tips) = self.super_persona.posed_root_and_tips();
+        self.super_persona_instinct
+            .predict_bus_checked(
+                crate::super_persona_instinct::ANATOMY_BUS_NAMESPACE,
+                &foreplay_motion::rig_instinct::RigClass::BipedAnatomy,
+                root,
+                &tips,
+            )
+            .ok()
+    }
+
     fn draw_super_persona_physiology_panel(&mut self, ui: &mut Ui) {
         ui.separator();
         ui.label(
@@ -2521,8 +2529,9 @@ impl PersonaStudioPanel {
         );
         ui.label(
             RichText::new(
-                "Closed-loop circulation, blood gases, breathing, and per-joint fatigue. \
-                 RegionalPlugin / PelvicTissueDrive stays disabled by default in normal builds.",
+                "Closed-loop circulation, blood gases, breathing, per-joint fatigue, live skin \
+                 complexion & LivingPersonaFace. RegionalPlugin / PelvicTissueDrive stays disabled \
+                 by default in normal builds.",
             )
             .small()
             .color(STUDIO_OBSIDIAN_TEXT_MUTED),
@@ -2530,128 +2539,129 @@ impl PersonaStudioPanel {
 
         ui.horizontal_wrapped(|ui| {
             for preset in PhysiologyActivityPreset::ALL {
-                let selected = self.super_persona_physiology.preset == preset;
+                let selected = self.super_persona.physiology().preset == preset;
                 if ui.selectable_label(selected, preset.label()).clicked() {
-                    self.super_persona_physiology.preset = preset;
+                    self.super_persona.physiology_mut().preset = preset;
                 }
             }
             if ui.button("Step 1s").clicked() {
-                let anat_pred = if self.super_persona_physiology.regional_plugin_enabled {
-                    self.super_persona_instinct
-                        .predict_bus_checked(
-                            crate::super_persona_instinct::ANATOMY_BUS_NAMESPACE,
-                            &foreplay_motion::rig_instinct::RigClass::BipedAnatomy,
-                            (bevy_math::Vec3::ZERO, bevy_math::Quat::IDENTITY),
-                            &[],
-                        )
-                        .ok()
-                } else {
-                    None
-                };
-                self.super_persona_physiology
-                    .step_with_anatomy_bus(1.0, anat_pred.as_deref());
+                let anat_pred = self.current_anatomy_bus_prediction();
+                self.super_persona
+                    .step_physiology_with_anatomy_bus(1.0, anat_pred.as_deref());
+                self.super_persona_preview_ui.stamp = None;
             }
             if ui.button("Step 30s").clicked() {
-                let anat_pred = if self.super_persona_physiology.regional_plugin_enabled {
-                    self.super_persona_instinct
-                        .predict_bus_checked(
-                            crate::super_persona_instinct::ANATOMY_BUS_NAMESPACE,
-                            &foreplay_motion::rig_instinct::RigClass::BipedAnatomy,
-                            (bevy_math::Vec3::ZERO, bevy_math::Quat::IDENTITY),
-                            &[],
-                        )
-                        .ok()
-                } else {
-                    None
-                };
-                self.super_persona_physiology
-                    .step_with_anatomy_bus(30.0, anat_pred.as_deref());
+                let anat_pred = self.current_anatomy_bus_prediction();
+                self.super_persona
+                    .step_physiology_with_anatomy_bus(30.0, anat_pred.as_deref());
+                self.super_persona_preview_ui.stamp = None;
             }
             if ui.button("Reset").clicked() {
-                self.super_persona_physiology = SuperPersonaPhysiologyDriver::default();
+                self.super_persona.reset_physiology();
+                self.super_persona_preview_ui.stamp = None;
             }
         });
 
+        let mut env_changed = false;
         ui.horizontal(|ui| {
             ui.label("Altitude (m):");
-            ui.add(egui::Slider::new(
-                &mut self.super_persona_physiology.altitude_m,
-                0.0..=5500.0,
-            ));
+            env_changed |= ui
+                .add(egui::Slider::new(
+                    &mut self.super_persona.physiology_mut().altitude_m,
+                    0.0..=5500.0,
+                ))
+                .changed();
         });
         ui.horizontal(|ui| {
             ui.label("Fear:");
-            ui.add(egui::Slider::new(
-                &mut self.super_persona_physiology.fear,
-                0.0..=1.0,
-            ));
+            env_changed |= ui
+                .add(egui::Slider::new(
+                    &mut self.super_persona.physiology_mut().fear,
+                    0.0..=1.0,
+                ))
+                .changed();
         });
+        if env_changed {
+            self.super_persona_preview_ui.stamp = None;
+        }
 
         ui.horizontal(|ui| {
-            let mut plugin_on = self.super_persona_physiology.regional_plugin_enabled;
+            let mut plugin_on = self.super_persona.physiology().regional_plugin_enabled;
             if ui
                 .checkbox(&mut plugin_on, "RegionalPlugin / PelvicTissueDrive (genny-pelvis)")
                 .changed()
             {
-                self.super_persona_physiology.regional_plugin_enabled = plugin_on;
-                self.super_persona_physiology.pelvic_config.enabled = plugin_on;
+                let phys = self.super_persona.physiology_mut();
+                phys.regional_plugin_enabled = plugin_on;
+                phys.pelvic_config.enabled = plugin_on;
                 self.super_persona_instinct.set_anatomy_plugin_enabled(plugin_on);
                 self.super_persona_preview_ui.stamp = None;
             }
-            if self.super_persona_physiology.regional_plugin_enabled {
-                ui.add(
-                    egui::Slider::new(
-                        &mut self.super_persona_physiology.preview_pelvis_drive,
-                        0.0..=1.0,
+            if self.super_persona.physiology().regional_plugin_enabled {
+                if ui
+                    .add(
+                        egui::Slider::new(
+                            &mut self.super_persona.physiology_mut().preview_pelvis_drive,
+                            0.0..=1.0,
+                        )
+                        .text("drive"),
                     )
-                    .text("drive"),
-                );
+                    .changed()
+                {
+                    self.super_persona_preview_ui.stamp = None;
+                }
             }
         });
 
-        if self.super_persona_physiology.regional_plugin_enabled {
+        if self.super_persona.physiology().regional_plugin_enabled {
             let mut changed = false;
             ui.horizontal(|ui| {
                 ui.label("Cage .obj:");
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.super_persona_physiology.pelvic_obj_path_input)
-                        .hint_text("optional conformed Catmull-Clark .obj path"),
+                    egui::TextEdit::singleline(
+                        &mut self.super_persona.physiology_mut().pelvic_obj_path_input,
+                    )
+                    .hint_text("optional conformed Catmull-Clark .obj path"),
                 );
                 if ui.button("Load .obj Cage").clicked() {
-                    let path = self.super_persona_physiology.pelvic_obj_path_input.trim().to_owned();
-                    match self.super_persona_physiology.pelvic_config.load_obj_cage(&path) {
+                    let phys = self.super_persona.physiology_mut();
+                    let path = phys.pelvic_obj_path_input.trim().to_owned();
+                    match phys.pelvic_config.load_obj_cage(&path) {
                         Ok(()) => {
-                            self.super_persona_physiology.pelvic_load_error = None;
+                            phys.pelvic_load_error = None;
                             changed = true;
                         }
                         Err(e) => {
-                            self.super_persona_physiology.pelvic_load_error = Some(e);
+                            phys.pelvic_load_error = Some(e);
                         }
                     }
                 }
                 if ui.button("Starter Cage").clicked() {
-                    self.super_persona_physiology.pelvic_config.reset_to_starter_cage();
-                    self.super_persona_physiology.pelvic_load_error = None;
+                    let phys = self.super_persona.physiology_mut();
+                    phys.pelvic_config.reset_to_starter_cage();
+                    phys.pelvic_load_error = None;
                     changed = true;
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                let p = &mut self.super_persona_physiology.pelvic_config.params;
+                let p = &mut self.super_persona.physiology_mut().pelvic_config.params;
                 changed |= ui.add(egui::Slider::new(&mut p.aperture_width, 0.0..=1.0).text("aperture")).changed();
                 changed |= ui.add(egui::Slider::new(&mut p.hood_coverage, 0.0..=1.0).text("hood")).changed();
                 changed |= ui.add(egui::Slider::new(&mut p.outer_fold_fullness, 0.0..=1.0).text("outer_fold")).changed();
                 changed |= ui.add(egui::Slider::new(&mut p.inner_fold_projection, 0.0..=1.0).text("inner_fold")).changed();
             });
-            if let Some(err) = &self.super_persona_physiology.pelvic_load_error {
+            if let Some(err) = &self.super_persona.physiology().pelvic_load_error {
                 ui.label(RichText::new(err).small().color(egui::Color32::LIGHT_RED));
             }
             if changed {
-                self.super_persona_physiology.step_with_anatomy_bus(0.0, None);
+                let anat_pred = self.current_anatomy_bus_prediction();
+                self.super_persona
+                    .step_physiology_with_anatomy_bus(0.0, anat_pred.as_deref());
                 self.super_persona_preview_ui.stamp = None;
             }
         }
 
-        let summary = self.super_persona_physiology.summary();
+        let summary = self.super_persona.physiology_summary();
         ui.label(
             RichText::new(format!(
                 "HR {:.0} bpm | MAP {:.0} mmHg | CVP {:.1} mmHg | SpO2 {:.1}% | Lactate {:.2} mmol/L | Core {:.2}°C | Sweat {:.1} g",
@@ -2680,6 +2690,22 @@ impl PersonaStudioPanel {
             .small()
             .color(STUDIO_OBSIDIAN_TEXT_MUTED),
         );
+        if let Some(face_out) = self.super_persona.living_face_output() {
+            ui.label(
+                RichText::new(format!(
+                    "LivingFace — flush {:+.2}, sweat {:.2}, veins {:.2}, pallor {:.2}, jaw {:.2}, effort {:.2}, fear {:.2}",
+                    face_out.dermal_flush,
+                    face_out.dermal_sweat,
+                    face_out.dermal_veins,
+                    face_out.pallor,
+                    face_out.muscles.jaw_open,
+                    face_out.context.effort,
+                    face_out.context.fear,
+                ))
+                .small()
+                .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+            );
+        }
         if let Some(drive) = summary.pelvic_drive {
             ui.label(
                 RichText::new(format!(
@@ -2712,6 +2738,24 @@ impl PersonaStudioPanel {
     }
 
     fn draw_super_persona_instinct_panel(&mut self, ui: &mut Ui) {
+        if let Some(train_res) = self.super_persona_instinct.poll_folder_training() {
+            match train_res {
+                Ok(pack_path) => {
+                    if let Some(face) = self.super_persona_instinct.face_instinct().cloned() {
+                        self.super_persona.set_face_instinct(face);
+                    }
+                    self.super_persona_preview_ui.stamp = None;
+                    self.last_status = Some(format!(
+                        "Trained & mounted .fipack from folder: {}",
+                        pack_path.display()
+                    ));
+                }
+                Err(err) => {
+                    self.last_status = Some(format!("Folder training failed: {err}"));
+                }
+            }
+        }
+
         ui.separator();
         ui.label(
             RichText::new("Instinct .fipack Bus Router (FPACK01 / FPACK02)")
@@ -2720,8 +2764,8 @@ impl PersonaStudioPanel {
         );
         ui.label(
             RichText::new(
-                "Load any .fipack and toggle OSC/MIDI buses. Routed via InstinctBus / predict_checked; \
-                 /rig/biped/anatomy stays silent unless the anatomy plugin is enabled.",
+                "Load or train a .fipack and toggle OSC/MIDI buses. Retains real FPINST01 core and \
+                 FPFACE01 face weights; /rig/biped/anatomy stays silent unless the anatomy plugin is enabled.",
             )
             .small()
             .color(STUDIO_OBSIDIAN_TEXT_MUTED),
@@ -2738,12 +2782,77 @@ impl PersonaStudioPanel {
                 let path = self.super_persona_instinct.pack_path_input.trim().to_owned();
                 if path.is_empty() {
                     self.last_status = Some("Enter a .fipack path first".to_string());
-                } else if let Err(err) = self.super_persona_instinct.load_path(&path) {
-                    self.super_persona_instinct.last_error = Some(err.clone());
+                } else {
+                    match self.super_persona_instinct.load_path(&path) {
+                        Ok(()) => {
+                            if let Some(face) = self.super_persona_instinct.face_instinct().cloned() {
+                                self.super_persona.set_face_instinct(face);
+                            }
+                            self.super_persona_preview_ui.stamp = None;
+                        }
+                        Err(err) => {
+                            self.super_persona_instinct.last_error = Some(err.clone());
+                            self.last_status = Some(err);
+                        }
+                    }
+                }
+            }
+        });
+
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 250.0).max(100.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.super_persona_instinct.train_folder_input)
+                    .hint_text("animation folder (BVH/GLB/ARKit CSV)")
+                    .desired_width(width),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.super_persona_instinct.train_pack_name_input)
+                    .hint_text("pack name")
+                    .desired_width(95.0),
+            );
+            if self.super_persona_instinct.train_running {
+                if ui.button("Cancel").clicked() {
+                    self.super_persona_instinct.cancel_folder_training();
+                }
+            } else if ui.button("Train .fipack from Folder").clicked() {
+                let folder = self
+                    .super_persona_instinct
+                    .train_folder_input
+                    .trim()
+                    .to_owned();
+                let name = self
+                    .super_persona_instinct
+                    .train_pack_name_input
+                    .trim()
+                    .to_owned();
+                if let Err(err) =
+                    self.super_persona_instinct
+                        .start_folder_training(&folder, &name, Some(42))
+                {
                     self.last_status = Some(err);
                 }
             }
         });
+        if self.super_persona_instinct.train_running {
+            let text = self
+                .super_persona_instinct
+                .train_status
+                .clone()
+                .unwrap_or_else(|| "Training...".to_string());
+            ui.add(
+                egui::ProgressBar::new(self.super_persona_instinct.train_progress)
+                    .text(text)
+                    .animate(true),
+            );
+            ui.ctx().request_repaint();
+        } else if let Some(train_status) = &self.super_persona_instinct.train_status {
+            ui.label(
+                RichText::new(train_status)
+                    .small()
+                    .color(CHROMA_CYAN_2D),
+            );
+        }
 
         let mut anat_enabled = self.super_persona_instinct.anatomy_plugin_enabled;
         if ui
@@ -2756,6 +2865,16 @@ impl PersonaStudioPanel {
             self.super_persona_instinct
                 .set_anatomy_plugin_enabled(anat_enabled);
         }
+
+        let ((hips, _), tips) = self.super_persona.posed_root_and_tips();
+        ui.label(
+            RichText::new(format!(
+                "Live posed root ({:.2}, {:.2}, {:.2}) | head ({:.2}, {:.2}, {:.2})",
+                hips.x, hips.y, hips.z, tips[4].x, tips[4].y, tips[4].z
+            ))
+            .small()
+            .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+        );
 
         let entries = self.super_persona_instinct.bus_entries();
         if entries.is_empty() {

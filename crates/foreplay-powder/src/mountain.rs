@@ -10,7 +10,8 @@
 use crate::pilot::Jump;
 use crate::slope::{CHOPPED, Kicker};
 use bevy_math::{Vec2, Vec3};
-use foreplay_snow::cover::{Column, Land};
+use foreplay_snow::cover::{Column, Land, reaches};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
 pub struct Mountain {
@@ -22,8 +23,41 @@ pub struct Mountain {
     top: Vec<f32>,
     /// Without anything smaller than a house, to find the way by.
     broad: Vec<f32>,
+    /// Cracks in the rock that snow has grown over: the underside of the roof, and which cells it stands over.
+    roof: Vec<f32>,
+    /// What has blown into them, metres, under a roof or not.
+    blown: Vec<f32>,
+    cracked: Vec<bool>,
+    hides: Vec<bool>,
+    /// Gaps too narrow for the grid, and which of them reach into each square of [`TILE`] metres.
+    pub gaps: Vec<Gap>,
+    tiles: HashMap<(i32, i32), Vec<u32>>,
     /// Jumps somebody has built, and how the ground falls where they stand.
     dug: Vec<(Kicker, Jump, f32)>,
+}
+
+/// A gap between rocks under the snow, longer than wide, that nobody can see from above. Loose powder has run into it and
+/// a roof of older snow lies over it. Whoever is too heavy for that roof sinks through the powder like through an hourglass.
+#[derive(Clone, Copy, Debug)]
+pub struct Gap {
+    pub at: Vec2,
+    /// Along it, of length 1.
+    pub way: Vec2,
+    /// Half as long and half as wide as it is at the brim, and how deep under it the ground lies, metres.
+    pub half: Vec2,
+    pub deep: f32,
+}
+
+impl Gap {
+    /// How deep the ground lies under the brim at a place, if that is in it.
+    fn under(&self, x: f32, z: f32) -> Option<f32> {
+        let d = Vec2::new(x, z) - self.at;
+        let along = d.dot(self.way) / self.half.x;
+        // It winds a little.
+        let across = (d.perp_dot(self.way) + 0.35 * self.half.y * (3.0 * along + self.at.x).sin()) / self.half.y;
+        let out = along * along + across * across;
+        (out < 1.0).then(|| self.deep * (1.0 - 0.6 * out * out))
+    }
 }
 
 /// How much winter there was.
@@ -39,18 +73,58 @@ pub struct Winter {
     pub evens: f32,
     /// How often it has slid off by itself, a little each time, before anybody comes: on steep faces that leaves ribs.
     pub sluffs: u32,
+    /// Hidden gaps in every hectare where the snow lies deep. The number is for the game to choose.
+    pub gaps: f32,
 }
 
 impl Winter {
     /// A steep face near a sea: more snow, that clings to nearly everything. Its ribs are measured on film only roughly:
     /// 6 to 10 m from one to the next.
-    pub const FACE: Self = Self { depth: 3.2, rho: 95.0, holds: [58.0, 74.0], evens: 2.5, sluffs: 60 };
+    pub const FACE: Self = Self { depth: 3.2, rho: 95.0, holds: [58.0, 74.0], evens: 2.5, sluffs: 60, gaps: 2.0 };
 }
 
 impl Default for Winter {
     fn default() -> Self {
-        Self { depth: 1.9, rho: 75.0, holds: [43.0, 56.0], evens: 1.1, sluffs: 0 }
+        Self { depth: 1.9, rho: 75.0, holds: [43.0, 56.0], evens: 1.1, sluffs: 0, gaps: 2.0 }
     }
+}
+
+/// Density of a roof of snow over a crack, kg/m3: older than what fell last, and settled. A guess between fresh powder and
+/// a wind slab.
+const ROOF: f32 = 180.0;
+/// What blows into a crack fills it up to this share, kg/m3 and as loose as sugar: nothing has ever pressed on it. A guess.
+const BLOWN: (f32, f32) = (0.9, 50.0);
+/// Where it can run out it stands no steeper than this, 38 degrees.
+const RUNS: f32 = 0.78;
+/// Metres along a square of the list of gaps.
+const TILE: f32 = 8.0;
+/// Heavy powder: from this depth on there may be gaps under it, metres.
+const HEAVY: f32 = 1.6;
+/// A gap in the rock at least so deep and at most so wide is a crack: snow does not fill it, it closes over it from both
+/// sides as far as it holds, and stays open where it does not.
+const CRACK: [f32; 2] = [1.8, 5.0];
+
+/// The highest within `r` points along both ways, or with `sign` -1 the lowest.
+fn most(of: &[f32], n: usize, r: usize, sign: f32) -> Vec<f32> {
+    let mut a = of.to_vec();
+    for _ in 0..2 {
+        // Along a row and turned over, twice.
+        let mut b = vec![0.0; a.len()];
+        for j in 0..n {
+            let row = &a[j * n..(j + 1) * n];
+            for i in 0..n {
+                b[i * n + j] = row[i.saturating_sub(r)..(i + r + 1).min(n)].iter().fold(f32::MIN, |m, h| m.max(sign * h)) * sign;
+            }
+        }
+        a = b;
+    }
+    a
+}
+
+/// Rock with every gap up to `wide` metres filled to the brim.
+fn filled(rock: &[f32], n: usize, cell: f32, wide: f32) -> Vec<f32> {
+    let r = (0.5 * wide / cell).floor() as usize;
+    most(&most(rock, n, r, 1.0), n, r, -1.0)
 }
 
 /// A tree beside a run.
@@ -148,7 +222,12 @@ impl Mountain {
     /// Moves all of it. Numbers near nought are the most exact, so a run is best near there.
     pub fn shift(&mut self, by: Vec3) {
         self.from += Vec2::new(by.x, by.z);
-        for h in [&mut self.bed, &mut self.top, &mut self.broad] {
+        self.tiles.clear();
+        for mut g in std::mem::take(&mut self.gaps) {
+            g.at += Vec2::new(by.x, by.z);
+            self.gap(g);
+        }
+        for h in [&mut self.bed, &mut self.top, &mut self.broad, &mut self.roof] {
             h.iter_mut().for_each(|h| *h += by.y);
         }
     }
@@ -185,6 +264,15 @@ impl Mountain {
     pub fn new(rock: Vec<f32>, n: usize, cell: f32, from: Vec2, winter: Winter) -> Self {
         assert_eq!(rock.len(), n * n, "a square of heights");
         let points = |m: f32| ((m / cell).round() as usize).max(1);
+        // Cracks, wherever the grid is fine enough to show them.
+        let whole = filled(&rock, n, cell, CRACK[1]);
+        let cracked: Vec<bool> = whole.iter().zip(&rock).map(|(w, r)| w - r > CRACK[0]).collect();
+        let spans = reaches(winter.depth, ROOF).0;
+        let roof = filled(&rock, n, cell, spans);
+        let hides: Vec<bool> = (0..n * n).map(|k| cracked[k] && roof[k] - rock[k] > 0.7 * (whole[k] - rock[k])).collect();
+        let bed = rock;
+        // The winter lies on the rock as if they were not there.
+        let rock: Vec<f32> = (0..n * n).map(|k| if cracked[k] { whole[k] } else { bed[k] }).collect();
         let smooth = even(&rock, n, points(winter.evens));
         let broad = even(&rock, n, points(6.0));
         let mut top = vec![0.0; n * n];
@@ -212,7 +300,101 @@ impl Mountain {
                 top[k] = round[k].max(rock[k] + 0.02);
             }
         }
-        Self { n, cell, from, bed: rock, top, broad, dug: vec![] }
+        // What blew into the cracks ran out where it could.
+        let mut fill: Vec<f32> = (0..n * n).map(|k| if cracked[k] { bed[k] + BLOWN.0 * (whole[k] - bed[k]) } else { top[k] }).collect();
+        for back in [false, true, false, true] {
+            for q in 0..n * n {
+                let k = if back { n * n - 1 - q } else { q };
+                let (i, j) = (k % n, k / n);
+                if !cracked[k] || i == 0 || j == 0 || i == n - 1 || j == n - 1 {
+                    continue;
+                }
+                for (t, far) in [(k - 1, 1.0), (k + 1, 1.0), (k - n, 1.0), (k + n, 1.0), (k - n - 1, 1.414), (k - n + 1, 1.414), (k + n - 1, 1.414), (k + n + 1, 1.414)] {
+                    fill[k] = fill[k].min(fill[t] + RUNS * cell * far);
+                }
+                fill[k] = fill[k].max(bed[k] + 0.3);
+            }
+        }
+        let blown: Vec<f32> = (0..n * n).map(|k| if cracked[k] { fill[k] - bed[k] } else { 0.0 }).collect();
+        for k in (0..n * n).filter(|k| cracked[*k] && !hides[*k]) {
+            top[k] = fill[k];
+        }
+        // Its underside follows the rock at both sides, and arches up a little in between.
+        let roof = (0..n * n).map(|k| if hides[k] { roof[k].min(top[k] - 0.35) } else { bed[k] }).collect();
+        let mut m = Self { n, cell, from, bed, top, broad, roof, blown, cracked, hides, gaps: vec![], tiles: HashMap::new(), dug: vec![] };
+        m.hide(winter.gaps);
+        m
+    }
+
+    /// Gaps between the rocks wherever the snow is deep, so many a hectare. The deeper the snow, the likelier.
+    fn hide(&mut self, many: f32) {
+        // One try for every square of so many metres.
+        let side = 100.0 / (3.0 * many).max(1e-3).sqrt();
+        let across = ((self.n as f32 * self.cell - 24.0) / side).max(0.0) as i32;
+        for k in 0..across * across {
+            let (i, j) = (k % across, k / across);
+            let d = |s: u32| dice(i, j, 40 + s);
+            let p = self.from + 12.0 + side * Vec2::new(i as f32 + d(0), j as f32 + d(1));
+            let c = self.column(p.x, p.y);
+            let down = self.down(p.x, p.y);
+            if d(2) > (c.depth / HEAVY - 1.0).clamp(0.0, 1.0) || !(0.2..1.2).contains(&down.length()) {
+                continue;
+            }
+            // Rock splits down the hill or across it, and a roof reaches only so far.
+            let turn = 0.6 * (d(3) - 0.5) + if d(4) < 0.3 { 1.57 } else { 0.0 };
+            let half = Vec2::new(1.8 + 2.2 * d(5), 0.5 * reaches(c.depth, ROOF).0 * (0.75 + 0.22 * d(6)));
+            // Few are as deep as a house, up to 12 m.
+            self.gap(Gap { at: p, way: Vec2::from_angle(turn).rotate(down.normalize()), half, deep: 3.0 + 9.0 * d(7) * d(7) });
+        }
+    }
+
+    /// Opens a gap in the rock below the snow.
+    pub fn gap(&mut self, g: Gap) {
+        let k = self.gaps.len() as u32;
+        let [a, b] = [g.at - g.half.x, g.at + g.half.x].map(|p| (p / TILE).floor().as_ivec2());
+        for i in a.x..=b.x {
+            for j in a.y..=b.y {
+                self.tiles.entry((i, j)).or_default().push(k);
+            }
+        }
+        self.gaps.push(g);
+    }
+
+    fn gap_at(&self, x: f32, z: f32) -> Option<f32> {
+        let of = self.tiles.get(&((x / TILE).floor() as i32, (z / TILE).floor() as i32))?;
+        of.iter().filter_map(|k| self.gaps[*k as usize].under(x, z)).reduce(f32::max)
+    }
+
+    fn is(&self, of: &[bool], x: f32, z: f32) -> bool {
+        let q = ((Vec2::new(x, z) - self.from) / self.cell).round();
+        q.min_element() >= 0.0 && q.max_element() < self.n as f32 && of[q.y as usize * self.n + q.x as usize]
+    }
+
+    /// Whether a roof of snow hides a crack there.
+    #[must_use]
+    pub fn hides(&self, x: f32, z: f32) -> bool {
+        self.is(&self.hides, x, z)
+    }
+
+    /// Places where somebody can fall through: a point for every square metre over a hidden crack, and how deep the ground
+    /// lies under the snow there.
+    #[must_use]
+    pub fn traps(&self) -> Vec<(Vec3, f32)> {
+        let step = ((1.0 / self.cell) as usize).max(1);
+        let mut out: Vec<_> = self.gaps.iter().map(|g| (Vec3::new(g.at.x, self.read(&self.top, g.at.x, g.at.y), g.at.y), g.deep)).collect();
+        for (at, deep) in &mut out {
+            *deep += self.column(at.x, at.z).depth;
+        }
+        for j in (0..self.n).step_by(step) {
+            for i in (0..self.n).step_by(step) {
+                let k = j * self.n + i;
+                if self.hides[k] {
+                    let p = self.from + Vec2::new(i as f32, j as f32) * self.cell;
+                    out.push((Vec3::new(p.x, self.top[k], p.y), self.top[k] - self.bed[k]));
+                }
+            }
+        }
+        out
     }
 
     /// Smooth in between, so that no ski feels the grid.
@@ -331,11 +513,17 @@ impl Mountain {
 
 impl Land for Mountain {
     fn column(&self, x: f32, z: f32) -> Column {
-        let bed = self.read(&self.bed, x, z);
+        let bed = self.read(if self.hides(x, z) { &self.roof } else { &self.bed }, x, z);
         let depth = (self.read(&self.top, x, z) - bed).max(0.0);
         // What the wind leaves thin it also packs.
         let rho = 170.0 - 95.0 * step(0.25, 1.1, depth);
+        let rho = if self.hides(x, z) { ROOF } else { rho };
         let mut c = Column { bed, depth, rho, loose: 0.0 };
+        if self.is(&self.cracked, x, z) && !self.hides(x, z) {
+            (c.rho, c.loose) = (BLOWN.1, 1.0);
+        } else if self.gap_at(x, z).is_some() {
+            c.rho = c.rho.max(ROOF);
+        }
         for (k, jump, fall) in &self.dug {
             let (sin, cos) = jump.yaw.sin_cos();
             let (x, z) = (x - jump.lip.x, z - jump.lip.z);
@@ -356,6 +544,17 @@ impl Land for Mountain {
             c.rho += (CHOPPED - c.rho).min(0.0) * in_it.clamp(0.0, 1.0);
         }
         c
+    }
+
+    fn hollow(&self, x: f32, z: f32) -> Option<Column> {
+        if let Some(deep) = self.gap_at(x, z) {
+            let bed = self.read(&self.bed, x, z) - deep;
+            return Some(Column { bed, depth: BLOWN.0 * deep, rho: BLOWN.1, loose: 1.0 });
+        }
+        let bed = self.hides(x, z).then(|| self.read(&self.bed, x, z))?;
+        // What blew in is as light as snow gets, and it does not reach the roof.
+        let room = self.read(&self.roof, x, z) - bed;
+        Some(Column { bed, depth: self.read(&self.blown, x, z).min(0.8 * room).max(0.0), rho: BLOWN.1, loose: 1.0 })
     }
 }
 
@@ -436,6 +635,53 @@ pub(crate) mod tests {
         let (even, ribbed) = (bends(&grow(0)), bends(&grow(60)));
         println!("bends across and down: {even:.3?} m before, {ribbed:.3?} m after");
         assert!(ribbed.0 > 1.5 * even.0 && ribbed.0 > 2.0 * ribbed.1);
+    }
+
+    /// Under heavy powder lie gaps that nobody sees. Whoever comes down on one sinks through the powder in it, and that
+    /// slows them; beside it they stay on top.
+    #[test]
+    fn heavy_powder_hides_hourglasses() {
+        use crate::rider::Rider;
+        use crate::ski::{Skis, Wish};
+        use foreplay_snow::cover::Cover;
+        let m = hill();
+        let deep = m.gaps.iter().map(|g| g.deep).fold(0.0, f32::max);
+        println!("{} gaps on {} hectares, down to {deep:.1} m", m.gaps.len(), 4);
+        assert!((2..12).contains(&m.gaps.len()));
+        for g in &m.gaps {
+            let c = m.column(g.at.x, g.at.y);
+            assert!(c.depth > HEAVY && m.hollow(g.at.x, g.at.y).is_some() && m.hollow(g.at.x + g.half.x + 1.0, g.at.y + g.half.x).is_none());
+        }
+        // One of 12 m, 40 feet.
+        let mut m = hill();
+        let at = m.gaps[0].at;
+        let away = at + Vec2::new(9.0, 0.0);
+        let down = m.down(at.x, at.y).normalize();
+        m.gap(Gap { at, way: down, half: Vec2::new(3.0, 0.55), deep: 12.0 });
+        for (p, sinks) in [(at, true), (away, false)] {
+            let mut cover = Cover::new(0.05);
+            cover.pours = true;
+            let mut r = Rider::new(foreplay_motion::duo::Build::plain(1.78), Skis::POWDER, &m, &cover, (p.x, p.y), down.x.atan2(down.y));
+            let top = cover.top(&m, p.x, p.y);
+            r.skier.at.y += 2.5;
+            let (mut fast, mut low, mut kg) = (0.0f32, 0.0f32, 0.0);
+            for i in 0..480 {
+                r.step(1.0 / 60.0, &Wish::default(), &m, &mut cover);
+                cover.settle(&m);
+                kg += cover.falls.drain(..).map(|f| f.kg).sum::<f32>();
+                let s = &r.skier;
+                if i % 12 == 0 && sinks {
+                    println!("{:.1} s {:.1} m down at {:.1} m/s, {kg:.0} kg after them", i as f32 / 60.0, top - s.at.y, s.speed());
+                }
+                low = low.max(cover.top(&m, p.x, p.y).max(m.column(s.at.x, s.at.z).top()) - s.at.y);
+                if s.at.y < top - 3.0 {
+                    fast = fast.max(s.speed());
+                }
+            }
+            println!("sinks {sinks}: {low:.1} m under, {fast:.1} m/s");
+            // Through air it would be 14 m/s.
+            assert!(if sinks { low > 9.0 && fast < 10.0 && kg > 300.0 } else { low < 1.5 });
+        }
     }
 
     #[test]

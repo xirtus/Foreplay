@@ -52,7 +52,7 @@ fn paint(s: Spot) -> Vec3 {
     match s.kind {
         // Its back is grey from the neck to the rump, and the rump white.
         MANTLE => {
-            let on = smooth(1.02, 1.12, s.q + 0.10 * (s.own - 0.5)) * smooth(2.45, 2.25, s.q);
+            let on = smooth(1.06, 1.14, s.q + 0.06 * (s.own - 0.5)) * smooth(2.45, 2.25, s.q);
             WHITE.lerp(slate * (1.0 + 0.2 * rim), on) * tone
         }
         COVERT => slate * (1.0 + 0.22 * rim),
