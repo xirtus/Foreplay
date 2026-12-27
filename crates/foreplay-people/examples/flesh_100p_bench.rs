@@ -1,0 +1,431 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Factory benchmark & parity CLI for 100 full-`Flesh` people on GPU.
+//!
+//! Usage:
+//!   cargo run --release --offline -p foreplay-people --features gpu \
+//!     --example flesh_100p_bench -- --json [--dump-errors path.csv] [--dump-svg path.svg]
+
+#[cfg(not(feature = "gpu"))]
+fn main() {
+    eprintln!("flesh_100p_bench requires --features gpu");
+    std::process::exit(1);
+}
+
+#[cfg(feature = "gpu")]
+fn main() {
+    use bevy_math::Affine3A;
+    use foreplay_people::{
+        Flesh, FleshDrive, JiggleDrive, Life, ModalFrame, ModalJiggle, ModalJiggleBatchGpu, Motion,
+        Person, PersonRecipe,
+    };
+    use foreplay_skin::BodyMotion;
+    use std::fmt::Write as _;
+    use std::fs;
+    use std::time::Instant;
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut emit_json = false;
+    let mut dump_csv: Option<String> = None;
+    let mut dump_svg: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => emit_json = true,
+            "--dump-errors" | "--dump-csv" => {
+                if let Some(p) = args.get(i + 1) {
+                    dump_csv = Some(p.clone());
+                    i += 1;
+                } else {
+                    eprintln!("missing path after {}", args[i]);
+                    std::process::exit(2);
+                }
+            }
+            "--dump-svg" => {
+                if let Some(p) = args.get(i + 1) {
+                    dump_svg = Some(p.clone());
+                    i += 1;
+                } else {
+                    eprintln!("missing path after --dump-svg");
+                    std::process::exit(2);
+                }
+            }
+            other => {
+                eprintln!("unknown flag: {other}");
+                std::process::exit(2);
+            }
+        }
+        i += 1;
+    }
+
+    const N_PEOPLE: usize = 100;
+    const N_TEMPLATES: usize = 10;
+    let dt = 1.0 / 60.0;
+
+    let templates: Vec<Person> = (0..N_TEMPLATES)
+        .map(|k| {
+            let (woman, h, kg, age) = match k {
+                0 => (true, 1.65, 98.0, 34.0),  // heavy woman (representative)
+                1 => (false, 1.80, 72.0, 29.0), // lean man (representative)
+                _ => {
+                    let woman = k % 2 == 0;
+                    let kg = 54.0 + ((k * 19) % 74) as f32;
+                    let h = if woman {
+                        1.56 + ((k * 7) % 24) as f32 * 0.01
+                    } else {
+                        1.66 + ((k * 11) % 28) as f32 * 0.01
+                    };
+                    let age = if k % 5 == 0 { 78.0 } else { 30.0 };
+                    (woman, h, kg, age)
+                }
+            };
+            let mut r = if woman {
+                PersonRecipe::woman(k as u64, h, kg)
+            } else {
+                PersonRecipe::man(k as u64, h, kg)
+            };
+            r.variety = 0.25;
+            if age > 40.0 {
+                r.set_life(Life { age_years: age, fitness: 0.3, ..Life::default() });
+            }
+            Person::new(&r).expect("template person")
+        })
+        .collect();
+
+    let t_build = Instant::now();
+    let template_fleshes: Vec<Flesh> = templates.iter().map(|p| Flesh::new(p).expect("template flesh")).collect();
+    let template_modals: Vec<ModalJiggle> = templates
+        .iter()
+        .zip(&template_fleshes)
+        .map(|(p, f)| ModalJiggle::from_jiggle(p, &f.jiggle))
+        .collect();
+    let build_s = t_build.elapsed().as_secs_f32();
+    let n_verts = templates[0].body.rest_positions.len();
+    let n_bones = templates[0].anatomy.bones().len();
+    let n_strands = template_fleshes[0].muscles.rig.strands.len();
+
+    let people: Vec<&Person> = (0..N_PEOPLE).map(|k| &templates[k % N_TEMPLATES]).collect();
+    let mut cpu_modals: Vec<ModalJiggle> = (0..N_PEOPLE).map(|k| template_modals[k % N_TEMPLATES].clone()).collect();
+    let modal_refs: Vec<&ModalJiggle> = (0..N_PEOPLE).map(|k| &template_modals[k % N_TEMPLATES]).collect();
+    let flesh_refs: Vec<&Flesh> = (0..N_PEOPLE).map(|k| &template_fleshes[k % N_TEMPLATES]).collect();
+
+    // Prepare alternating running frames A/B for all 100 staggered people.
+    let mats_a: Vec<_> = (0..N_PEOPLE)
+        .map(|k| {
+            let mut pose = Motion::Run.pose(&people[k].anatomy, k as f32 * 0.11);
+            pose.root_translation[2] += k as f32 * 0.05;
+            people[k].bone_matrices(&pose).unwrap()
+        })
+        .collect();
+    let skins_a: Vec<_> = (0..N_PEOPLE).map(|k| people[k].skin(&mats_a[k])).collect();
+    let mats_b: Vec<_> = (0..N_PEOPLE)
+        .map(|k| {
+            let mut pose = Motion::Run.pose(&people[k].anatomy, k as f32 * 0.11 + dt);
+            pose.root_translation[2] += k as f32 * 0.05 + 3.0 * dt;
+            people[k].bone_matrices(&pose).unwrap()
+        })
+        .collect();
+    let skins_b: Vec<_> = (0..N_PEOPLE).map(|k| people[k].skin(&mats_b[k])).collect();
+    let motion = BodyMotion { breath: 0.65, ..BodyMotion::default() };
+    let frames_a: Vec<ModalFrame<'_>> = (0..N_PEOPLE)
+        .map(|k| ModalFrame { mats: &mats_a[k], skin: &skins_a[k], motion, controls: cpu_modals[k].controls })
+        .collect();
+    let frames_b: Vec<ModalFrame<'_>> = (0..N_PEOPLE)
+        .map(|k| ModalFrame { mats: &mats_b[k], skin: &skins_b[k], motion, controls: cpu_modals[k].controls })
+        .collect();
+
+    // Precompute muscle states for template 0..10 using Running frames.
+    let mut rep_fleshes = [template_fleshes[0].clone(), template_fleshes[1].clone()];
+    let mut state_bank_a = Vec::with_capacity(N_TEMPLATES);
+    let mut state_bank_b = Vec::with_capacity(N_TEMPLATES);
+    for t_idx in 0..N_TEMPLATES {
+        let mut fm = template_fleshes[t_idx].clone();
+        let sa = fm.muscles.step(&templates[t_idx], &mats_a[t_idx], &Affine3A::IDENTITY, &Default::default(), Some(&Default::default()), dt).to_vec();
+        let sb = fm.muscles.step(&templates[t_idx], &mats_b[t_idx], &Affine3A::IDENTITY, &Default::default(), Some(&Default::default()), dt).to_vec();
+        state_bank_a.push(sa);
+        state_bank_b.push(sb);
+    }
+    let st_refs_a: Vec<&[_]> = (0..N_PEOPLE).map(|k| state_bank_a[k % N_TEMPLATES].as_slice()).collect();
+    let st_refs_b: Vec<&[_]> = (0..N_PEOPLE).map(|k| state_bank_b[k % N_TEMPLATES].as_slice()).collect();
+
+    let pct = |v: &mut Vec<f32>, q: f32| -> f32 {
+        v.sort_by(f32::total_cmp);
+        let idx = ((v.len() - 1) as f32 * q).round() as usize;
+        v[idx.min(v.len() - 1)]
+    };
+
+    // 1. Benchmark Jiggle-only ModalJiggleBatchGpu (100 people)
+    let (dev_j, q_j, mut gpu_j) = ModalJiggleBatchGpu::new_headless(&modal_refs).expect("jiggle-only GPU");
+    let adapter = gpu_j.adapter_name().to_string();
+    let mut gpu_out = vec![[0.0f32; 3]; N_PEOPLE * n_verts];
+    gpu_j.step(&dev_j, &q_j, &frames_a, dt);
+    gpu_j.step(&dev_j, &q_j, &frames_b, dt);
+    for _ in 0..10 {
+        let mut enc = dev_j.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        gpu_j.encode_step(&mut enc);
+        q_j.submit([enc.finish()]);
+        gpu_j.wait_idle(&dev_j);
+    }
+    let mut j_disp = Vec::with_capacity(60);
+    let mut j_ts = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let t0 = Instant::now();
+        let mut enc = dev_j.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        gpu_j.encode_step(&mut enc);
+        q_j.submit([enc.finish()]);
+        gpu_j.wait_idle(&dev_j);
+        j_disp.push(t0.elapsed().as_secs_f32() * 1000.0);
+        if let Some(ms) = gpu_j.read_last_gpu_ms(&dev_j, &q_j) {
+            j_ts.push(ms);
+        }
+    }
+    let mut j_rt = Vec::with_capacity(20);
+    for f in 0..20usize {
+        let fr = if f % 2 == 0 { &frames_a } else { &frames_b };
+        let t0 = Instant::now();
+        gpu_j.step(&dev_j, &q_j, fr, dt);
+        gpu_j.read_positions(&dev_j, &q_j, &mut gpu_out).expect("jiggle readback");
+        j_rt.push(t0.elapsed().as_secs_f32() * 1000.0);
+    }
+    let mut j_cpu = Vec::with_capacity(12);
+    for f in 0..12usize {
+        let (ms, sk) = if f % 2 == 0 { (&mats_a, &skins_a) } else { (&mats_b, &skins_b) };
+        let t0 = Instant::now();
+        for k in 0..N_PEOPLE {
+            std::hint::black_box(cpu_modals[k].step(&ms[k], &sk[k], &JiggleDrive { tension: None, motion }, dt));
+        }
+        j_cpu.push(t0.elapsed().as_secs_f32() * 1000.0);
+    }
+    drop((dev_j, q_j, gpu_j));
+
+    // 2. Benchmark Fused GPU Flesh (100 people: Muscles + Bulge + Tension + Share + Modal + Hang)
+    let (dev_f, q_f, mut gpu_f) = ModalJiggleBatchGpu::new_headless_flesh(&modal_refs, &flesh_refs).expect("fused Flesh GPU");
+    gpu_f.step_flesh(&dev_f, &q_f, &frames_a, &st_refs_a, dt);
+    gpu_f.step_flesh(&dev_f, &q_f, &frames_b, &st_refs_b, dt);
+    for _ in 0..10 {
+        let mut enc = dev_f.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        gpu_f.encode_step(&mut enc);
+        q_f.submit([enc.finish()]);
+        gpu_f.wait_idle(&dev_f);
+    }
+    let mut f_disp = Vec::with_capacity(60);
+    let mut f_ts = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let t0 = Instant::now();
+        let mut enc = dev_f.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        gpu_f.encode_step(&mut enc);
+        q_f.submit([enc.finish()]);
+        gpu_f.wait_idle(&dev_f);
+        f_disp.push(t0.elapsed().as_secs_f32() * 1000.0);
+        if let Some(ms) = gpu_f.read_last_gpu_ms(&dev_f, &q_f) {
+            f_ts.push(ms);
+        }
+    }
+    let mut f_rt = Vec::with_capacity(20);
+    for f in 0..20usize {
+        let (fr, st) = if f % 2 == 0 { (&frames_a, &st_refs_a) } else { (&frames_b, &st_refs_b) };
+        let t0 = Instant::now();
+        gpu_f.step_flesh(&dev_f, &q_f, fr, st, dt);
+        gpu_f.read_positions(&dev_f, &q_f, &mut gpu_out).expect("flesh readback");
+        f_rt.push(t0.elapsed().as_secs_f32() * 1000.0);
+    }
+    drop((dev_f, q_f, gpu_f));
+
+    // 3. Representative 30-frame running parity vs CPU Flesh::step() (heavy woman + lean man)
+    let rep_modals = [&template_modals[0], &template_modals[1]];
+    let rep_flesh_refs = [&template_fleshes[0], &template_fleshes[1]];
+    let (dev_p, q_p, mut gpu_p) = ModalJiggleBatchGpu::new_headless_flesh(&rep_modals, &rep_flesh_refs).expect("parity GPU");
+    let mut rep_gpu_out = vec![[0.0f32; 3]; 2 * n_verts];
+    let mut last_skins = [Vec::new(), Vec::new()];
+    let mut last_cpu_moved = [Vec::new(), Vec::new()];
+    let mut cpu_flesh_1p_ms = Vec::with_capacity(30);
+    for f in 0..30usize {
+        let t = f as f32 * dt;
+        let run_motion = BodyMotion { breath: (t * 2.1).sin(), ..BodyMotion::default() };
+        let drive = FleshDrive { motion: run_motion, ..FleshDrive::default() };
+        let mats = [0, 1].map(|k| {
+            let mut pose = Motion::Run.pose(&templates[k].anatomy, t + k as f32 * 0.27);
+            pose.root_translation[2] += 3.0 * t;
+            templates[k].bone_matrices(&pose).unwrap()
+        });
+        let skins = [0, 1].map(|k| templates[k].skin(&mats[k]));
+        let mut st_vecs = [Vec::new(), Vec::new()];
+        for k in 0..2 {
+            let t0 = Instant::now();
+            let mv = rep_fleshes[k].step(&mats[k], &skins[k], &Affine3A::IDENTITY, &drive, dt);
+            cpu_flesh_1p_ms.push(t0.elapsed().as_secs_f32() * 1000.0);
+            if f == 29 {
+                last_cpu_moved[k] = mv.to_vec();
+            }
+            st_vecs[k] = rep_fleshes[k].muscles.states().to_vec();
+        }
+        let fr = [0, 1].map(|k| ModalFrame { mats: &mats[k], skin: &skins[k], motion: run_motion, controls: rep_modals[k].controls });
+        let st_r = [st_vecs[0].as_slice(), st_vecs[1].as_slice()];
+        gpu_p.step_flesh(&dev_p, &q_p, &fr, &st_r, dt);
+        if f == 29 {
+            gpu_p.read_positions(&dev_p, &q_p, &mut rep_gpu_out).expect("rep readback");
+            last_skins = skins;
+        }
+    }
+    let mut rep_stats = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 2];
+    let mut csv_buf = String::from("person,vert,x_m,y_m,z_m,cpu_flesh_mm,gpu_modal_flesh_mm,err_mm,rigid\n");
+    let mut svg_pts: [Vec<(f32, f32, f32, f32, f32)>; 2] = [Vec::new(), Vec::new()];
+    let labels = ["heavy_woman", "lean_man"];
+    for k in 0..2 {
+        let mut errs = Vec::with_capacity(n_verts);
+        let mut rigid_max = 0.0f32;
+        for v in 0..n_verts {
+            let s = last_skins[k][v];
+            let g = rep_gpu_out[k * n_verts + v];
+            let cm = last_cpu_moved[k][v];
+            let gd = [g[0] - s[0], g[1] - s[1], g[2] - s[2]];
+            let cpu_mm = cm.length() * 1000.0;
+            let gpu_mm = (gd[0] * gd[0] + gd[1] * gd[1] + gd[2] * gd[2]).sqrt() * 1000.0;
+            let err_m = ((gd[0] - cm.x).powi(2) + (gd[1] - cm.y).powi(2) + (gd[2] - cm.z).powi(2)).sqrt();
+            let err_mm = err_m * 1000.0;
+            errs.push(err_m);
+            if cm.length() == 0.0 {
+                rigid_max = rigid_max.max(gpu_mm);
+            }
+            if dump_csv.is_some() {
+                let _ = writeln!(
+                    csv_buf,
+                    "{},{v},{:.5},{:.5},{:.5},{cpu_mm:.4},{gpu_mm:.4},{err_mm:.4},{}",
+                    labels[k],
+                    s[0],
+                    s[1],
+                    s[2],
+                    u8::from(cm.length() == 0.0)
+                );
+            }
+            if dump_svg.is_some() && v % 3 == 0 {
+                svg_pts[k].push((s[0], s[1], s[2], gpu_mm, err_mm));
+            }
+        }
+        let sum_sq: f64 = errs.iter().map(|&e| f64::from(e) * f64::from(e)).sum();
+        let rms_mm = ((sum_sq / n_verts as f64).sqrt() * 1000.0) as f32;
+        let p99_mm = pct(&mut errs, 0.99) * 1000.0;
+        let max_mm = errs.last().copied().unwrap_or(0.0) * 1000.0;
+        rep_stats[k] = (rms_mm, p99_mm, max_mm, rigid_max);
+    }
+
+    if let Some(ref path) = dump_csv {
+        fs::write(path, &csv_buf).expect("write csv dump");
+        eprintln!("wrote CSV dump: {path} ({} rows)", 2 * n_verts);
+    }
+    if let Some(ref path) = dump_svg {
+        let mut svg = String::from(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="960" height="460" viewBox="0 0 960 460" style="background:#0d1117;font-family:system-ui,sans-serif">"##,
+        );
+        let heat = |v: f32, hi: f32| -> String {
+            let t = (v / hi).clamp(0.0, 1.0);
+            let r = (30.0 + 225.0 * (t * 1.4).min(1.0)) as u8;
+            let g = (100.0 + 140.0 * (1.0 - (t - 0.5).abs() * 2.0).max(0.0)) as u8;
+            let b = (210.0 * (1.0 - t)) as u8;
+            format!("#{r:02x}{g:02x}{b:02x}")
+        };
+        for (k, label) in labels.iter().enumerate() {
+            let x_off_disp = 150.0 + k as f32 * 460.0;
+            let x_off_err = 310.0 + k as f32 * 460.0;
+            let _ = write!(
+                svg,
+                r##"<text x="{:.0}" y="28" fill="#e6edf3" font-size="14" font-weight="600" text-anchor="middle">{label}: disp (0-25mm) | err (0-10mm)</text>"##,
+                230.0 + k as f32 * 460.0
+            );
+            for &(x, y, _z, gpu_mm, err_mm) in &svg_pts[k] {
+                let sy = 420.0 - y * 200.0;
+                let _ = write!(svg, r##"<circle cx="{:.1}" cy="{sy:.1}" r="1.4" fill="{}"/>"##, x_off_disp + x * 200.0, heat(gpu_mm, 25.0));
+                let _ = write!(svg, r##"<circle cx="{:.1}" cy="{sy:.1}" r="1.4" fill="{}"/>"##, x_off_err + x * 200.0, heat(err_mm, 10.0));
+            }
+        }
+        svg.push_str("</svg>");
+        fs::write(path, &svg).expect("write svg dump");
+        eprintln!("wrote SVG heatmap: {path}");
+    }
+
+    let j_ts_p50 = if j_ts.is_empty() { -1.0 } else { pct(&mut j_ts, 0.5) };
+    let j_ts_p99 = if j_ts.is_empty() { -1.0 } else { pct(&mut j_ts, 0.99) };
+    let f_ts_p50 = if f_ts.is_empty() { -1.0 } else { pct(&mut f_ts, 0.5) };
+    let f_ts_p99 = if f_ts.is_empty() { -1.0 } else { pct(&mut f_ts, 0.99) };
+    let j_disp_p50 = pct(&mut j_disp, 0.5);
+    let j_disp_p99 = pct(&mut j_disp, 0.99);
+    let f_disp_p50 = pct(&mut f_disp, 0.5);
+    let f_disp_p99 = pct(&mut f_disp, 0.99);
+    let j_rt_p50 = pct(&mut j_rt, 0.5);
+    let j_rt_p99 = pct(&mut j_rt, 0.99);
+    let f_rt_p50 = pct(&mut f_rt, 0.5);
+    let f_rt_p99 = pct(&mut f_rt, 0.99);
+    let j_cpu_p50 = pct(&mut j_cpu, 0.5);
+    let j_cpu_p99 = pct(&mut j_cpu, 0.99);
+    let f_cpu_est = pct(&mut cpu_flesh_1p_ms, 0.5) * N_PEOPLE as f32;
+    let esc_adapter = adapter.replace('\\', "\\\\").replace('"', "\\\"");
+
+    if emit_json {
+        println!(
+            "{{\n\
+  \"adapter\": \"{esc_adapter}\",\n\
+  \"n_people\": {N_PEOPLE},\n\
+  \"n_templates\": {N_TEMPLATES},\n\
+  \"n_verts_per_person\": {n_verts},\n\
+  \"total_verts\": {},\n\
+  \"n_bones\": {n_bones},\n\
+  \"n_strands\": {n_strands},\n\
+  \"template_build_s\": {build_s:.2},\n\
+  \"jiggle_only\": {{\n\
+    \"timestamp_p50_ms\": {j_ts_p50:.3},\n\
+    \"timestamp_p99_ms\": {j_ts_p99:.3},\n\
+    \"dispatch_p50_ms\": {j_disp_p50:.3},\n\
+    \"dispatch_p99_ms\": {j_disp_p99:.3},\n\
+    \"roundtrip_p50_ms\": {j_rt_p50:.3},\n\
+    \"roundtrip_p99_ms\": {j_rt_p99:.3},\n\
+    \"cpu_1core_modal_p50_ms\": {j_cpu_p50:.2},\n\
+    \"cpu_1core_modal_p99_ms\": {j_cpu_p99:.2},\n\
+    \"reconstruct_bytes_per_vert\": 40\n\
+  }},\n\
+  \"fused_flesh\": {{\n\
+    \"timestamp_p50_ms\": {f_ts_p50:.3},\n\
+    \"timestamp_p99_ms\": {f_ts_p99:.3},\n\
+    \"dispatch_p50_ms\": {f_disp_p50:.3},\n\
+    \"dispatch_p99_ms\": {f_disp_p99:.3},\n\
+    \"roundtrip_p50_ms\": {f_rt_p50:.3},\n\
+    \"roundtrip_p99_ms\": {f_rt_p99:.3},\n\
+    \"cpu_1core_flesh_est_p50_ms\": {f_cpu_est:.1},\n\
+    \"reconstruct_bytes_per_vert\": 56\n\
+  }},\n\
+  \"parity_vs_cpu_flesh_f29\": {{\n\
+    \"heavy_woman\": {{ \"rms_mm\": {:.3}, \"p99_mm\": {:.3}, \"max_mm\": {:.3}, \"rigid_max_mm\": {:.6} }},\n\
+    \"lean_man\": {{ \"rms_mm\": {:.3}, \"p99_mm\": {:.3}, \"max_mm\": {:.3}, \"rigid_max_mm\": {:.6} }}\n\
+  }}\n\
+}}",
+            N_PEOPLE * n_verts,
+            rep_stats[0].0,
+            rep_stats[0].1,
+            rep_stats[0].2,
+            rep_stats[0].3,
+            rep_stats[1].0,
+            rep_stats[1].1,
+            rep_stats[1].2,
+            rep_stats[1].3,
+        );
+    } else {
+        println!(
+            "flesh_100p_bench | {} | {N_PEOPLE} ppl ({} verts) | bones={n_bones} strands={n_strands}\n\
+             jiggle-only (40 B/v): TS p50={j_ts_p50:.3} ms  p99={j_ts_p99:.3} ms | disp p50={j_disp_p50:.3} ms | rt p50={j_rt_p50:.2} ms\n\
+             fused Flesh (56 B/v): TS p50={f_ts_p50:.3} ms  p99={f_ts_p99:.3} ms | disp p50={f_disp_p50:.3} ms | rt p50={f_rt_p50:.2} ms\n\
+             parity heavy_woman:   rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm\n\
+             parity lean_man:      rms={:.3} mm p99={:.3} mm max={:.3} mm rigid_max={:.6} mm",
+            adapter,
+            N_PEOPLE * n_verts,
+            rep_stats[0].0,
+            rep_stats[0].1,
+            rep_stats[0].2,
+            rep_stats[0].3,
+            rep_stats[1].0,
+            rep_stats[1].1,
+            rep_stats[1].2,
+            rep_stats[1].3,
+        );
+    }
+}

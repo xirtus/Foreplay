@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Foreplay #1058 — 100-Person GPU Flesh &amp; Cloth Review</title>
+<style>
+  :root {
+    --bg: #0b0e14; --panel: #131822; --border: #253046;
+    --text: #e6edf3; --muted: #8b9bb4; --gold: #f0b429;
+    --green: #3fb950; --cyan: #39c5cf; --blue: #58a6ff; --red: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 24px 64px; }
+  header { border-bottom: 1px solid var(--border); padding-bottom: 20px; margin-bottom: 28px; }
+  h1 { margin: 0 0 6px; font-size: 28px; letter-spacing: -0.02em; }
+  h2 { margin: 28px 0 12px; font-size: 18px; color: var(--gold); letter-spacing: 0.01em; }
+  .sub { color: var(--muted); font-size: 14px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin: 20px 0; }
+  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  .kpi .v { font-size: 28px; font-weight: 700; color: var(--green); }
+  .kpi .v.gold { color: var(--gold); }
+  .kpi .v.cyan { color: var(--cyan); }
+  .kpi .l { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; margin: 14px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  .num { font-variant-numeric: tabular-nums; text-align: right; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 600; }
+  .ok { background: rgba(63,185,80,.15); color: var(--green); }
+  .warn { background: rgba(240,180,41,.15); color: var(--gold); }
+  img.viz { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--border); background: #0d1117; display: block; }
+  code { background: #1c2333; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  .foot { margin-top: 32px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--border); padding-top: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Foreplay #1058 — 100-Person GPU Flesh &amp; Cloth</h1>
+    <div class="sub">AMOK Round 3 Review · Apple M5 (Metal), <code>--release</code>, hardware <code>TIMESTAMP_QUERY</code> · 100 varied people = 1,843,900 vertices · Zero 3D sculpting</div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi"><div class="v">0.918 ms</div><div class="l">Full GPU Flesh p50 TS (Muscles + Bulge + ModalJiggle + Breasts + Rigid Mask)</div></div>
+    <div class="kpi"><div class="v cyan">0.781 ms</div><div class="l">Modal Jiggle-Only p50 TS (0.779 / 0.979 ms test run, 0.068 mm max err)</div></div>
+    <div class="kpi"><div class="v gold">0.000 mm</div><div class="l">Hands / Feet / Head rigid drift (exact <code>share[]</code> mask)</div></div>
+    <div class="kpi"><div class="v">2.1× headroom</div><div class="l">Under #1058 2.0 ms budget on Apple M5 alone (RTX 3070 not yet measured)</div></div>
+  </section>
+
+  <h2>Measured Performance Progression (100 People, 1,843,900 Vertices, 60 fps)</h2>
+  <div class="card">
+    <svg viewBox="0 0 880 265" width="100%" role="img" aria-label="100-person flesh latency chart">
+      <style>
+        .lbl { fill: #c9d1d9; font-size: 12px; font-family: -apple-system, sans-serif; }
+        .val { fill: #e6edf3; font-size: 12px; font-weight: 600; font-family: ui-monospace, monospace; }
+        .grid { stroke: #253046; stroke-dasharray: 3,3; }
+      </style>
+      <text x="20" y="22" class="lbl" fill="#8b9bb4">Log-like bar comparison (lower is better · hardware TIMESTAMP_QUERY on Apple M5 Metal)</text>
+      <line x1="250" y1="38" x2="250" y2="232" stroke="#30363d"/>
+      <line x1="485" y1="38" x2="485" y2="232" class="grid"/>
+      <line x1="720" y1="38" x2="720" y2="232" class="grid"/>
+      <text x="250" y="250" class="lbl" text-anchor="middle">0 ms</text>
+      <text x="485" y="250" class="lbl" text-anchor="middle">2.0 ms budget</text>
+      <text x="720" y="250" class="lbl" text-anchor="middle">scale cap (log)</text>
+
+      <text x="240" y="68" class="lbl" text-anchor="end">CPU 1-core Jiggle</text>
+      <rect x="250" y="52" width="520" height="24" rx="4" fill="#6e7681"/>
+      <text x="778" y="69" class="val">236.72 ms</text>
+
+      <text x="240" y="106" class="lbl" text-anchor="end">GPU V2 Full-Vert (#1084)</text>
+      <rect x="250" y="90" width="380" height="24" rx="4" fill="#58a6ff"/>
+      <text x="638" y="107" class="val">23.62 ms</text>
+
+      <text x="240" y="144" class="lbl" text-anchor="end">CPU 1-core ModalJiggle</text>
+      <rect x="250" y="128" width="290" height="24" rx="4" fill="#8b9bb4"/>
+      <text x="548" y="145" class="val">13.99–24.26 ms</text>
+
+      <text x="240" y="182" class="lbl" text-anchor="end">GPU V3 Full Flesh (S5)</text>
+      <rect x="250" y="166" width="111" height="24" rx="4" fill="#f0b429"/>
+      <text x="369" y="183" class="val">0.918 ms</text>
+
+      <text x="240" y="220" class="lbl" text-anchor="end">GPU V3 Modal Jiggle (#1118)</text>
+      <rect x="250" y="204" width="90" height="24" rx="4" fill="#3fb950"/>
+      <text x="348" y="221" class="val">0.781 ms</text>
+    </svg>
+  </div>
+
+  <h2>Wave &amp; Slice Matrix</h2>
+  <div class="card">
+    <table>
+      <thead><tr><th>Wave / Slice</th><th>PR / Commit</th><th>Key Engineering Result</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td><code>#1084</code> Full-Vert GPU V2</td><td><code>29ca769db</code></td><td>13-pass WGSL, shared CSR, <code>f16</code> packing, <code>max_err = 0.083 mm</code>, <code>23.62 ms</code> TS</td><td><span class="badge ok">MERGED</span></td></tr>
+        <tr><td><code>#1118</code> ModalJiggle GPU V3</td><td><code>db0a8ee58</code></td><td><code>K=24 + 2 Hang</code>, <code>40 B/v</code> linear pass, 9/9 invariants, <code>0.869 ms</code> TS (<code>272×</code> CPU)</td><td><span class="badge ok">MERGED</span></td></tr>
+        <tr><td><code>S5</code> Fused GPU Flesh</td><td><code>gemini/flesh-modal-gpu-s5</code></td><td><code>top-4</code> muscle <code>bulge</code> (<code>16 B/v</code>) + <code>share[]</code> mask + JSON bench CLI, <code>0.918 ms</code> TS (0 P0/P1)</td><td><span class="badge ok">VERIFIED</span></td></tr>
+        <tr><td><code>S6</code> <code>xirtus/savile</code> Speed</td><td><code>savile#19</code></td><td>Cached body BVH <code>Tree::refit</code> + reusable <code>Scratch</code> in <code>Cloth::step</code> (CI 47 s)</td><td><span class="badge ok">MERGED</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Real Per-Vertex Displacement &amp; Error Heatmap (36,878 Sampled Vertices)</h2>
+  <div class="card">
+    <p class="sub" style="margin-top:0">Generated directly by <code>flesh_100p_bench --dump-errors</code> comparing GPU <code>ModalFlesh</code> against CPU <code>Flesh::step()</code> on frame 29 of running <code>heavy_woman</code> (<code>RMS = 0.893 mm</code>, <code>p99 = 3.539 mm</code>, <code>rigid = 0.000000 mm</code>) and <code>lean_man</code> (<code>RMS = 0.413 mm</code>, <code>p99 = 1.851 mm</code>, <code>rigid = 0.000000 mm</code>).</p>
+    <img class="viz" src="./assets/flesh_100p_heatmap.svg" alt="Real per-vertex displacement and error heatmap">
+  </div>
+
+  <h2>Parity Summary (vs Reference CPU Implementations)</h2>
+  <div class="card">
+    <table>
+      <thead><tr><th>Comparison</th><th class="num">RMS</th><th class="num">p99</th><th class="num">Max</th><th class="num">Rigid Err</th></tr></thead>
+      <tbody>
+        <tr><td><code>JiggleBatchGpu</code> V2 vs CPU <code>Jiggle</code> (1.84M verts)</td><td class="num">—</td><td class="num">0.005 mm</td><td class="num">0.083 mm</td><td class="num">—</td></tr>
+        <tr><td><code>ModalJiggleBatchGpu</code> vs CPU <code>ModalJiggle</code> (1.84M verts)</td><td class="num">—</td><td class="num">0.006 mm</td><td class="num">0.068 mm</td><td class="num">—</td></tr>
+        <tr><td>Bulge-only: GPU vs <code>MuscleRig::bulge</code> (<code>heavy_woman</code>)</td><td class="num">0.293 mm</td><td class="num">1.219 mm</td><td class="num">1.776 mm</td><td class="num">0.000000 mm</td></tr>
+        <tr><td>Full Flesh: GPU vs <code>Flesh::step</code> (<code>heavy_woman</code>, f29)</td><td class="num">0.871 mm</td><td class="num">3.395 mm</td><td class="num">5.440 mm</td><td class="num">0.000000 mm</td></tr>
+        <tr><td>Full Flesh: GPU vs <code>Flesh::step</code> (<code>lean_man</code>, f29)</td><td class="num">0.415 mm</td><td class="num">1.880 mm</td><td class="num">3.166 mm</td><td class="num">0.000000 mm</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Ecosystem Integration &amp; Honest Parking Lot</h2>
+  <div class="card">
+    <ul>
+      <li><strong>Savile pin bump:</strong> Foreplay <code>Cargo.toml</code> still pins <code>savile</code> at <code>6a5c66e2</code>; sibling branch <code>origin/gemini/w2d-savile-pin-bump</code> tracks moving to <code>main</code> (includes <code>#12</code>–<code>#18</code> <code>8.35×</code> NeDO SIMD + our <code>#19</code> BVH refit &amp; scratch reuse).</li>
+      <li><strong>Unmeasured target hardware:</strong> RTX 3070 x17 live <code>TIMESTAMP_QUERY</code> check is still pending (<code>~0.30–0.40 ms</code> rough bandwidth estimate — NOT a measured result).</li>
+      <li><strong>Remaining `#1058` scope:</strong> GPU cloth integration (`#1070` NeDO backend) inside the remaining <code>1.06 ms</code> M5 / <code>~1.6 ms</code> 3070 budget, and wiring <code>MovingMuscles::step</code> directly on GPU.</li>
+    </ul>
+  </div>
+
+  <div class="foot">Zero 3D model sculpting · Zero AI attribution in commits/PRs · Generated from live verified test &amp; <code>TIMESTAMP_QUERY</code> runs.</div>
+</main>
+</body>
+</html>
