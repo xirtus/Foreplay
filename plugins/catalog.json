@@ -2176,6 +2176,7 @@
       "animal::Animal",
       "animal::water::Way",
       "comfort::Rule",
+      "supple::Supple",
       "combat::Move",
       "runout::Runout",
       "ski::Downhill",
