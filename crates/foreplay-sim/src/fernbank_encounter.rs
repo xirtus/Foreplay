@@ -2329,10 +2329,7 @@ fn roll_enemy_loot(enemy: &EnemyEntity, rng: &mut SimRng) -> (u64, Vec<SimItemSt
                 entry.min_qty
             };
             if qty > 0 {
-                items.push(SimItemStack {
-                    item: entry.item,
-                    quantity: qty,
-                });
+                items.push(SimItemStack::new(entry.item, qty));
             }
         }
     }

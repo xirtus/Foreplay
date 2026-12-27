@@ -1058,6 +1058,26 @@ impl EquipmentVisualMount {
             EquipSlot::Consumable2,
             SocketAttachmentSpec::armor("belt_r_pouch"),
         );
+        slot_sockets.insert(
+            EquipSlot::Hands,
+            SocketAttachmentSpec::armor("hands_socket"),
+        );
+        slot_sockets.insert(
+            EquipSlot::Necklace,
+            SocketAttachmentSpec::armor("necklace_socket"),
+        );
+        slot_sockets.insert(
+            EquipSlot::Throwable,
+            SocketAttachmentSpec::weapon("hand_r", "belt_throwable_holster"),
+        );
+        slot_sockets.insert(
+            EquipSlot::Backpack,
+            SocketAttachmentSpec::armor("backpack_socket"),
+        );
+        slot_sockets.insert(
+            EquipSlot::Ammo,
+            SocketAttachmentSpec::armor("quiver_socket"),
+        );
 
         Self {
             state: WeaponDrawState::Sheathed,

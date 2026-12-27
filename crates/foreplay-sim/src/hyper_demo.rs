@@ -3791,18 +3791,9 @@ fn build_boss_defeat_drop(
     let drop_num = session.next_loot_drop_id;
     session.next_loot_drop_id = session.next_loot_drop_id.wrapping_add(1);
     let items = vec![
-        SimItemStack {
-            item: ids.item_boss_trophy,
-            quantity: 1,
-        },
-        SimItemStack {
-            item: ids.item_boss_hide,
-            quantity: 2,
-        },
-        SimItemStack {
-            item: ids.item_iron_ore,
-            quantity: 4,
-        },
+        SimItemStack::new(ids.item_boss_trophy, 1),
+        SimItemStack::new(ids.item_boss_hide, 2),
+        SimItemStack::new(ids.item_iron_ore, 4),
     ];
 
     session.boss_defeated = true;
@@ -5072,10 +5063,7 @@ mod tests {
                 id: drop_sim_id,
                 drop_id: 999,
                 position: herb_spot.position,
-                items: vec![SimItemStack {
-                    item: ids.item_wood,
-                    quantity: 2,
-                }],
+                items: vec![SimItemStack::new(ids.item_wood, 2)],
                 collected: false,
             });
             let collected = sim.collect_nearby_loot();

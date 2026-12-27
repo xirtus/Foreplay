@@ -286,6 +286,9 @@ pub fn transfer_inventory_to_corpse(victim_inv: &mut SimInventory) -> SimInvento
         max_weight: CORPSE_MAX_WEIGHT,
         slots,
         equipped,
+        preserving: false,
+        dynamic_sizing: false,
+        is_vendor: false,
     }
 }
 

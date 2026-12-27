@@ -70,9 +70,19 @@ pub use causal_ecs::{
 pub use clock::{
     DEFAULT_SIM_HZ, HYPER_LCG_INCREMENT, HYPER_LCG_MULTIPLIER, SimClock, SimRng, advance_clock,
 };
+pub use combat_defense::{
+    AttackPhase, AttackWindow, AttachmentError, AttachmentLoadout, AttachmentSlot,
+    AttachmentStatDelta, AttachmentVisualOverride, CombatAttributes, CombatError,
+    DEFAULT_BURST_ROUNDS, DefenseAttributes, DefenseOutcome, DefenseState, EffectiveWeaponStats,
+    FireMode, HitOutcome, MAX_COMBAT_FINITE, MeleeAttackKind, ThrowableState,
+    WeaponAttachmentSpec, WeaponCombatState, WeaponKind, WeaponSpec, resolve_attack_hit,
+    resolve_incoming_hit,
+};
 pub use crafting::{
-    CRAFT_QUEUE_CAP_BENCH, CRAFT_QUEUE_CAP_PORTABLE, CraftingJob, CraftingQueue, RecipeCatalog,
-    RecipeIngredient, SimRecipe, step_crafting,
+    CRAFT_BLOCKED_RETRY_TICKS, CRAFT_QUEUE_CAP_BENCH, CRAFT_QUEUE_CAP_PORTABLE, CraftingJob,
+    CraftingQueue, FUEL_BURN_TICKS_COAL, FUEL_BURN_TICKS_LOG, FUEL_BURN_TICKS_PLANK,
+    FUEL_BURN_TICKS_STICK, FuelBurner, RecipeCatalog, RecipeIngredient, RecipeKnowledge, SimRecipe,
+    StationStorage, learn_recipe, step_crafting,
 };
 pub use digest::{
     FNV1A_OFFSET_BASIS, FNV1A_PRIME, SimEntitySnapshot, SimHasher, SimSnapshot,
@@ -98,8 +108,9 @@ pub use ids::{
     StableSimId, StatId, StationId, StringInterner, TagId,
 };
 pub use inventory::{
-    DirtyInventory, SimInventory, SimItemCatalog, SimItemDef, SimItemStack,
-    process_inventory_commands,
+    DirtyInventory, HYPER_DECAY_BAG_TICKS, HYPER_DECAY_PRESERVING_TICKS, HYPER_PRESERVING_RATE,
+    PerishableDef, SimInventory, SimItemCatalog, SimItemDef, SimItemStack,
+    process_inventory_commands, step_perishables,
 };
 pub use modifiers::{
     EffectiveStats, StatModifier, StatModifierStack, process_modifier_commands,
@@ -109,13 +120,20 @@ pub use multiplayer_ops::{
     CausalDeltaEncoding, CausalNetCheckpointPacket, CausalReplicationClient,
     CausalReplicationServer, ConvergenceCheckResult,
 };
+pub use narrative_orchestrator::{
+    BeatChoice, BeatDef, BeatId, ChoiceId, DialogueId, EpisodeDef, EpisodeId, FlagId, GestureId,
+    NarrativeEffect, NarrativeError, NarrativeEvent, NarrativeGate, NarrativeOrchestrator, QuestId,
+    SpeakerId, TimedChoiceWindow, VisitBranch, step_narrative_orchestrators,
+};
 pub use vitals::{
-    ActiveStateEffect, ActiveStateEffects, CausalVitalsConfig, CausalVitalsExposure, EffectRules,
-    EffectTickAges, MeterDef, MeterRules, MeterState, SimLivingSnapshot, StateEffectDef,
-    SurvivalMeters, SurvivalSchema, VitalsTickInput, activate_effect_in_world,
-    apply_consumable_in_world, apply_meter_delta_in_world, duration_to_ticks, pulse_to_ticks,
-    remove_effect_in_world, step_causal_vitals_exposure_system, step_survival_vitals,
-    step_vitals_authoritative_in_world, toggle_meter_enabled_in_world,
+    ActiveStateEffect, ActiveStateEffects, ActorHealth, AutoRecoveryPolicy, CausalVitalsConfig,
+    CausalVitalsExposure, EffectRules, EffectTickAges, HYPER_BLEEDING_EARLY_TICKS,
+    HYPER_BLEEDING_LATE_TICKS, HYPER_BLEEDING_RECOVERY_CHANCE, MeterDef, MeterRules, MeterState,
+    RecoveryRngState, SimLivingSnapshot, StateEffectDef, SurvivalMeters, SurvivalSchema,
+    VitalsTickInput, activate_effect_in_world, apply_consumable_in_world,
+    apply_meter_delta_in_world, duration_to_ticks, pulse_to_ticks, remove_effect_in_world,
+    step_causal_vitals_exposure_system, step_survival_vitals, step_vitals_authoritative_in_world,
+    toggle_meter_enabled_in_world,
 };
 
 /// Canonical fixed execution phases inside [`SimWorld`]'s schedule.
@@ -199,6 +217,10 @@ pub enum SimError {
     InvalidSplitQuantity { requested: u32, available: u32 },
     #[error("item {item:?} cannot be equipped in slot {slot:?}")]
     InvalidEquipSlot { item: ItemId, slot: EquipSlot },
+    #[error("nested container transfer rejected for {item:?}")]
+    NestedContainerTransfer { item: ItemId },
+    #[error("cannot merge incompatible item stacks ({dst_item:?} vs {src_item:?})")]
+    IncompatibleStackMerge { dst_item: ItemId, src_item: ItemId },
     #[error("crafting batch count must be >= 1")]
     InvalidBatchCount,
     #[error("crafting queue full (max len: {max_len})")]
@@ -208,12 +230,20 @@ pub enum SimError {
         required: StationId,
         actual: Option<StationId>,
     },
+    #[error("recipe {0:?} has no valid outputs")]
+    InvalidRecipeOutput(RecipeId),
+    #[error("recipe {0:?} is already known")]
+    RecipeAlreadyKnown(RecipeId),
+    #[error("recipe {0:?} has not been unlocked")]
+    RecipeNotKnown(RecipeId),
     #[error("terrain slope {slope_deg:.1} deg exceeds max {max_slope_deg:.1} deg")]
     SlopeTooSteep { slope_deg: f32, max_slope_deg: f32 },
     #[error("placement overlaps an existing obstacle")]
     PlacementOverlap,
     #[error("non-finite modifier value {value} for stat {stat:?}")]
     NonFiniteStatValue { stat: StatId, value: f64 },
+    #[error("non-finite vital value {value}")]
+    NonFiniteVitalValue { value: f64 },
     #[error("building placement error: {0}")]
     Building(String),
     #[error("serialization error: {0}")]
@@ -291,7 +321,11 @@ impl SimWorld {
                 .chain(),
         );
         schedule.add_systems(advance_clock.in_set(SimPhase::Clock));
-        schedule.add_systems(process_inventory_commands.in_set(SimPhase::Inventory));
+        schedule.add_systems(
+            (process_inventory_commands, step_perishables)
+                .chain()
+                .in_set(SimPhase::Inventory),
+        );
         schedule.add_systems(step_crafting.in_set(SimPhase::Crafting));
         schedule.add_systems(
             (process_modifier_commands, recalculate_dirty_stats)

@@ -11,6 +11,7 @@ pub mod curves_noise;
 pub mod flora_patch;
 pub mod flora_recipe;
 pub mod fscn;
+pub mod oracle_trace;
 pub mod project;
 pub mod rainline_bank;
 pub mod road;
@@ -51,6 +52,10 @@ pub use curves_noise::{
     PathFollow2D, PathFollow3D, PathFollow3DRotationMode, TangentMode,
 };
 pub use fscn::FscnParseError;
+pub use oracle_trace::{
+    ORACLE_TRACE_SCHEMA_VERSION, OracleDiffReport, OracleDivergence, OracleFrame, OracleTolerance,
+    OracleTrace, SpecSheetHarness, diff_traces, verify_sheet_determinism_and_finiteness,
+};
 pub use project::{InputBinding, InputMapIr, ProjectSettingsIr};
 pub use tessera_recipe::{
     TESSERA_CANONICAL_SOURCE_REVISION, TESSERA_GEOMETRY_RECIPE_FORMAT_VERSION,

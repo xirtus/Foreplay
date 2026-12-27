@@ -13,11 +13,14 @@ use crate::SimError;
 use crate::building::PlacedStructure;
 use crate::causal_ecs::{CausalWorldFieldResource, hash_causal_ecs_state};
 use crate::clock::{SimClock, SimRng};
-use crate::crafting::{CraftingJob, CraftingQueue};
+use crate::crafting::{CraftingJob, CraftingQueue, FuelBurner, RecipeKnowledge, StationStorage};
 use crate::ids::StableSimId;
 use crate::inventory::SimInventory;
 use crate::modifiers::{EffectiveStats, StatModifierStack};
-use crate::vitals::{ActiveStateEffects, CausalVitalsExposure, SurvivalMeters};
+use crate::vitals::{
+    ActiveStateEffects, ActorHealth, CausalVitalsExposure, EffectTickAges, RecoveryRngState,
+    SurvivalMeters,
+};
 
 /// Canonical FNV-1a 64-bit offset basis.
 pub const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -190,10 +193,33 @@ fn hash_craft_job(h: &mut SimHasher, job: &CraftingJob) {
     h.write_u32(job.total_batches);
     h.write_u32(job.completed_batches);
     h.write_u32(job.ticks_remaining_in_batch);
+    h.write_bool(job.deferred_debit);
+    h.write_bool(job.use_station_storage);
     h.write_u32(job.reserved_per_batch.len() as u32);
     for ing in &job.reserved_per_batch {
         h.write_u32(ing.item.0);
         h.write_u32(ing.quantity);
+    }
+}
+
+fn hash_inventory(h: &mut SimHasher, inv: &SimInventory) {
+    h.write_u32(inv.max_slots as u32);
+    h.write_f64(inv.max_weight);
+    h.write_bool(inv.preserving);
+    h.write_bool(inv.dynamic_sizing);
+    h.write_bool(inv.is_vendor);
+    h.write_u32(inv.slots.len() as u32);
+    for s in &inv.slots {
+        h.write_u32(s.item.0);
+        h.write_u32(s.quantity);
+        h.write_u32(s.age_ticks.unwrap_or(u32::MAX));
+        h.write_u32(s.durability.unwrap_or(u32::MAX));
+        h.write_u64(s.instance_id.unwrap_or(u64::MAX));
+    }
+    h.write_u32(inv.equipped.len() as u32);
+    for (slot, item) in &inv.equipped {
+        h.write_bytes(slot.as_str().as_bytes());
+        h.write_u32(item.0);
     }
 }
 
@@ -241,6 +267,12 @@ pub fn compute_world_digest(world: &mut World) -> u64 {
         Option<&ActiveStateEffects>,
         Option<&PlacedStructure>,
         Option<&CausalVitalsExposure>,
+        Option<&FuelBurner>,
+        Option<&StationStorage>,
+        Option<&RecipeKnowledge>,
+        Option<&EffectTickAges>,
+        Option<&RecoveryRngState>,
+        Option<&ActorHealth>,
     )>();
     let mut entities: Vec<_> = q.iter(world).collect();
     entities.sort_by_key(|(id, ..)| **id);
@@ -258,24 +290,19 @@ pub fn compute_world_digest(world: &mut World) -> u64 {
         effects_opt,
         placed_opt,
         exp_opt,
+        burner_opt,
+        storage_opt,
+        knowledge_opt,
+        ages_opt,
+        recovery_opt,
+        actor_hp_opt,
     ) in entities
     {
         h.write_u64(stable_id.0);
 
         if let Some(inv) = inv_opt {
             h.write_u8(0x10);
-            h.write_u32(inv.max_slots as u32);
-            h.write_f64(inv.max_weight);
-            h.write_u32(inv.slots.len() as u32);
-            for s in &inv.slots {
-                h.write_u32(s.item.0);
-                h.write_u32(s.quantity);
-            }
-            h.write_u32(inv.equipped.len() as u32);
-            for (slot, item) in &inv.equipped {
-                h.write_bytes(slot.as_str().as_bytes());
-                h.write_u32(item.0);
-            }
+            hash_inventory(&mut h, inv);
         }
 
         if let Some(queue) = queue_opt {
@@ -368,6 +395,53 @@ pub fn compute_world_digest(world: &mut World) -> u64 {
             h.write_bool(exp.wet_chill_active);
             h.write_bool(exp.burn_active);
             h.write_f64(exp.last_health_delta);
+        }
+
+        if let Some(burner) = burner_opt {
+            h.write_u8(0x60);
+            h.write_bool(burner.requires_fuel);
+            h.write_bool(burner.lit);
+            h.write_u32(burner.remaining_burn_ticks);
+            h.write_u32(burner.fuel_durations.len() as u32);
+            for &(item, ticks) in &burner.fuel_durations {
+                h.write_u32(item.0);
+                h.write_u32(ticks);
+            }
+        }
+
+        if let Some(storage) = storage_opt {
+            h.write_u8(0x61);
+            hash_inventory(&mut h, &storage.0);
+        }
+
+        if let Some(knowledge) = knowledge_opt {
+            h.write_u8(0x62);
+            h.write_u32(knowledge.bits.len() as u32);
+            for &word in &knowledge.bits {
+                h.write_u64(word);
+            }
+        }
+
+        if let Some(ages) = ages_opt {
+            h.write_u8(0x63);
+            h.write_u32(ages.ages.len() as u32);
+            for &(eff, age) in &ages.ages {
+                h.write_u32(eff.0);
+                h.write_u64(age);
+            }
+        }
+
+        if let Some(rec) = recovery_opt {
+            h.write_u8(0x64);
+            h.write_u64(rec.activation_count);
+            h.write_u64(rec.policy_sig);
+            h.write_u32(rec.override_deadline.unwrap_or(u32::MAX));
+        }
+
+        if let Some(hp) = actor_hp_opt {
+            h.write_u8(0x65);
+            h.write_f32(hp.current);
+            h.write_f32(hp.max);
         }
     }
 
