@@ -107,6 +107,18 @@
     </div>
   </section>
 
+    <section id="w7-visuals">
+    <h2><span class="tag">WAVE 7</span> Real Rendered Scene Proofs (Zero Mockups)</h2>
+    <div class="chart-box" style="margin-bottom:16px"><img src="./assets/dolphin-inside-4panel.png" alt="Swimming bottlenose dolphin glass skin 4-panel time-lapse" style="width:100%;border-radius:10px;display:block"/><div class="caption"><strong>Dolphin seen from inside (RN-11):</strong> <code>dolphin_inside_view</code> (--release). Real <code>BOTTLENOSE.innards(0.03)</code> + swallowed <code>salmon::grow()</code> (0.40×) + Fresnel glass skin + <code>GutState</code> (+36% HIF 1.36× peak at 60 min, 1.00× return at 180 min, <code>|residual_kg| &lt;= 9.89e-6</code>).</div></div>
+    <div class="chart-box" style="margin-bottom:16px"><img src="./assets/blue-whale-inside.png" alt="24 m blue whale glass skin inside view" style="width:100%;border-radius:10px;display:block"/><div class="caption"><strong>Blue whale 24 m (RN-11):</strong> Real <code>whale::BLUE.innards(false, 0.25)</code> + glass skin. Digestion honestly labeled <strong><code>2X SCALED GUESS (13/13 GUESS)</code></strong> (<code>residual_kg = 1.53e-5</code>).</div></div>
+    <div class="grid-2" style="margin-bottom:16px">
+      <div class="chart-box"><img src="./assets/meadow-graze-swath.png" alt="Cow grazing swath and dung pat" style="width:100%;border-radius:10px;display:block"/><div class="caption"><strong>Cows eat the grass down (RN-12):</strong> 142 <code>MouthKernel::cow</code> bites (0.5545 kg removed, <code>residual_bite = 0.000000 kg</code>), pale torn tips, and 1.15 kg dung pat mound.</div></div>
+      <div class="chart-box"><img src="./assets/meadow-drought-120h.png" alt="Half-watered half-dry ryegrass at 120 h" style="width:100%;border-radius:10px;display:block"/><div class="caption"><strong>Plants through a year — 120 h dry (RN-12):</strong> Left irrigated (RWC 94%, upright); right dry (RWC 27%, drooping over slab edge).</div></div>
+      <div class="chart-box"><img src="./assets/meadow-drought-128h-rewater.png" alt="Ryegrass recovered at 128 h after 8 h watering" style="width:100%;border-radius:10px;display:block"/><div class="caption"><strong>128 h (+8 h rewater):</strong> Right half rebounds upright to RWC 92% (<code>droop = 0.030</code>, <code>Thriving</code>).</div></div>
+      <div class="chart-box"><img src="./assets/meadow-drought-260h-dead.png" alt="Ryegrass dead straw at 260 h" style="width:100%;border-radius:10px;display:block"/><div class="caption"><strong>260 h dry:</strong> Right half irreversibly <code>Dead</code> golden straw (<code>sen = 1.000</code>); left half stays lush green.</div></div>
+    </div>
+  </section>
+
   <section id="proof">
     <h2><span class="tag">REAL DATA</span> Simulation &amp; Mesh Telemetry Proof</h2>
     <p class="caption" style="margin:0 0 14px">Every curve and silhouette below was generated directly from <code>AMOK_DUMP=1</code> JSON outputs produced by real Rust tests (<code>foreplay-nature</code> &amp; <code>foreplay-fauna --test marine_innards</code>) — zero mockups.</p>
