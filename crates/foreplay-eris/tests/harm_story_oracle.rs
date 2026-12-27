@@ -254,7 +254,9 @@ fn h4_hit_and_run_grudge_witness_police_report_and_rescue() {
     // Pick deterministic seed on world so victim survives severely hurt.
     w.beings[victim as usize].health = 1.0;
     let cases_before = w.cases.len();
-    w.run_over(victim, 11.5, w.player_id());
+    let incident = w.run_over(victim, 11.5, w.player_id());
+    let incident_id = incident.expect("run_over on live victim must return the accident EventId");
+    assert_eq!(w.book.events[incident_id as usize].what, What::Accident);
 
     // 1. Police report & open Case naming driver.
     assert!(
@@ -309,19 +311,62 @@ fn h4_hit_and_run_grudge_witness_police_report_and_rescue() {
         }
     }
 
-    // 4. Direct witness_harm helper bridges an external 3D bystander into Eris.
-    w.witness_harm(bystander_3d, victim, w.player_id(), true);
+    // 4. Direct witness_harm helper bridges an external 3D bystander into Eris using the exact
+    // incident event (never a trailing What::Helped / What::LeftLying) and never re-triggers help.
+    let help_events_before = w
+        .book
+        .events
+        .iter()
+        .filter(|e| matches!(e.what, What::Helped | What::LeftLying) && e.cause == incident_id)
+        .count();
+    w.witness_harm(bystander_3d, victim, w.player_id(), true, Some(incident_id));
     assert!(
         w.who(bystander_3d)
             .hearsay
             .list
             .iter()
-            .any(|word| word.source == Source::Saw && word.about == driver),
-        "witness_harm must record Source::Saw hearsay for external 3D witness"
+            .any(|word| word.source == Source::Saw && word.about == driver && word.event == incident_id),
+        "witness_harm must record Source::Saw hearsay for the exact incident event"
     );
     assert!(
         w.who(bystander_3d).likes(driver) < 0.0,
         "witness_harm must register grudge against offender"
+    );
+    let help_events_after = w
+        .book
+        .events
+        .iter()
+        .filter(|e| matches!(e.what, What::Helped | What::LeftLying) && e.cause == incident_id)
+        .count();
+    assert_eq!(
+        help_events_after, help_events_before,
+        "witness_harm must not spuriously re-trigger somebody_helps for an already-handled incident"
+    );
+
+    // 5. Fallback when cause is None must unwrap What::Helped / What::LeftLying back to incident.
+    let bystander_fallback = (0..w.beings.len() as Id)
+        .find(|&i| {
+            i != driver
+                && i != victim
+                && i != witness
+                && i != bystander_3d
+                && w.is_person(i)
+                && w.beings[i as usize].alive
+                && w.who(i).age >= 18
+                && !matches!(w.beings[i as usize].act, Act::Sleep | Act::Jail | Act::Heal)
+        })
+        .expect("extra awake adult bystander");
+    w.witness_harm(bystander_fallback, victim, w.player_id(), true, None);
+    let fallback_word = w
+        .who(bystander_fallback)
+        .hearsay
+        .list
+        .iter()
+        .find(|word| word.source == Source::Saw && word.about == driver)
+        .expect("fallback witness_harm must record Source::Saw hearsay");
+    assert!(
+        !matches!(w.book.events[fallback_word.event as usize].what, What::Helped | What::LeftLying),
+        "fallback witness_harm must never record Helped/LeftLying as the harm event"
     );
 }
 

@@ -1316,14 +1316,15 @@ impl Crowd {
             down.hero = Hero::of_person(body, moves.clone()).map(Box::new);
             down.rests = Some(Rests { mover, hands, ball, partner });
         }
-        if let Some(l) = &mut self.lives {
-            l.run_over_by(i, speed, by_player);
+        let incident = self.lives.as_mut().and_then(|l| {
+            let ev = l.run_over_by(i, speed, by_player);
             let w = &mut self.walkers[i];
             w.aches = l.aches(i);
             w.pale = l.pale(i);
             w.marks = l.marks(i);
             w.sling = l.sling(i);
-        }
+            ev
+        });
         self.cancel_meeting(i);
         let w = &mut self.walkers[i];
         (w.errand, w.game, w.goal, w.body, w.lies, w.was_lying, w.shock) = (None, None, None, Chooser::default(), None, false, None);
@@ -1333,7 +1334,7 @@ impl Crowd {
         let severe = speed >= 8.0;
         self.cry_pain(i, severe);
         let clock = self.stands.clock as f32;
-        self.react_witnesses_by(incident_pos, i, by_player, severe, clock);
+        self.react_witnesses_for(incident_pos, i, by_player, severe, clock, incident);
     }
 
     /// Reports a normal-walking 3D fall (`mover.lies()` transitioning `false -> true`) into Eris
@@ -1380,6 +1381,18 @@ impl Crowd {
         severe: bool,
         t: f32,
     ) -> usize {
+        self.react_witnesses_for(incident_pos, victim_idx, by_player, severe, t, None)
+    }
+
+    fn react_witnesses_for(
+        &mut self,
+        incident_pos: Vec3,
+        victim_idx: usize,
+        by_player: bool,
+        severe: bool,
+        t: f32,
+        cause: Option<foreplay_eris::living::story::EventId>,
+    ) -> usize {
         const WITNESS_REACH: f32 = 18.0;
         let duration = if severe { 4.5 } else { 2.8 };
         let strong = if severe { 0.95 } else { 0.65 };
@@ -1420,7 +1433,7 @@ impl Crowd {
             let merged = self.stands.days.get(&w.who).copied().unwrap_or(Feels::CALM).over(shock_feels.all());
             self.stands.days.insert(w.who, merged);
             if let Some(l) = &mut self.lives {
-                l.witness_harm(j, victim_idx, by_player, severe);
+                l.witness_harm(j, victim_idx, by_player, severe, cause);
             }
         }
         if self.witness_cry_cool <= 0.0 {

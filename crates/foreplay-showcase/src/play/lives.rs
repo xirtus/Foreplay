@@ -20,6 +20,7 @@ use foreplay_eris::cast::Who;
 use foreplay_eris::living::land::{PlaceId, PlaceKind};
 use foreplay_eris::living::life::{Act, DAY, HOUR, Id, Mode, Time};
 use foreplay_eris::living::plan::{Lot, Plan, Way};
+use foreplay_eris::living::story::EventId;
 use foreplay_eris::living::wounds::{Blow, Care, How, Injury, Site, Wound};
 use foreplay_motion::reflex::Aches;
 use foreplay_eris::living::World;
@@ -246,6 +247,9 @@ impl Lives {
         for id in &who {
             town.embody(*id);
         }
+        // Register the player in the living town so player-attributed hits and witness reports
+        // resolve to a real person instead of `None` during normal gameplay.
+        town.join(0, "You", 28);
         Some(Self { world: town, paths, kept: vec![None; who.len()], who, scenes, chats, rings, spots: Vec::new(), plaza, hour, rest: 0.0 })
     }
 
@@ -424,16 +428,17 @@ impl Lives {
     }
 
     /// A car has hit walker `i` at `speed` metres a second; when `by_player` is true and the
-    /// player exists in the living town, attributes the strike to them.
-    pub fn run_over_by(&mut self, i: usize, speed: f32, by_player: bool) {
-        let Some(&id) = self.who.get(i) else { return };
-        let by = if by_player { self.world.player } else { None };
-        self.world.run_over(id, speed, by);
+    /// player exists in the living town, attributes the strike to them and returns the incident
+    /// [`EventId`] so spatial witnesses record the exact collision event.
+    pub fn run_over_by(&mut self, i: usize, speed: f32, by_player: bool) -> Option<EventId> {
+        let &id = self.who.get(i)?;
+        let by = if by_player { self.world.player_id() } else { None };
+        self.world.run_over(id, speed, by)
     }
 
     /// A car has hit walker `i` at `speed` metres a second.
     pub fn run_over(&mut self, i: usize, speed: f32) {
-        self.run_over_by(i, speed, false);
+        let _ = self.run_over_by(i, speed, false);
     }
 
     /// Walker `i` took a 3D fall with impact severity `hard`, recording a real [`How::Fall`] accident.
@@ -444,12 +449,19 @@ impl Lives {
 
     /// Records that walker `witness` saw `victim` harmed in 3D (optionally by the player),
     /// feeding spatial bystanders into Eris hearsay, danger memory, police reports, and rescue.
-    pub fn witness_harm(&mut self, witness: usize, victim: usize, by_player: bool, severe: bool) {
+    pub fn witness_harm(
+        &mut self,
+        witness: usize,
+        victim: usize,
+        by_player: bool,
+        severe: bool,
+        cause: Option<EventId>,
+    ) {
         let (Some(&w_id), Some(&v_id)) = (self.who.get(witness), self.who.get(victim)) else {
             return;
         };
         let by = if by_player { self.world.player_id() } else { None };
-        self.world.witness_harm(w_id, v_id, by, severe);
+        self.world.witness_harm(w_id, v_id, by, severe, cause);
     }
 
     /// Whether walker `i` can get up by themselves.
@@ -754,20 +766,37 @@ mod tests {
 
     #[test]
     fn run_over_by_attributes_player_and_fell_records_fall_injury() {
+        use foreplay_eris::inner::Source;
+        use foreplay_eris::living::story::What;
+
         let lay = crate::play::world::test_layout();
         let world = IslandWorld::new(lay);
         let mut c = Crowd::new(lay, &world, false);
         c.hour = 11.0;
         c.live_here(lay, &world);
         let l = c.lives.as_mut().unwrap();
-        let player_id = l.world.join(0, "Driver", 28);
+        let player_id = l.world.player_id().expect("Lives::new must register the player");
         assert_eq!(l.world.player, Some(player_id));
+        assert!(!l.who.contains(&player_id), "player must not occupy an NPC walker slot");
 
         let victim_a = l.who[0];
         let events_before = l.world.book.events.len();
-        l.run_over_by(0, 9.0, true);
+        let incident = l.run_over_by(0, 9.0, true);
+        let incident_id = incident.expect("player hit must return the accident EventId");
+        assert_eq!(l.world.book.events[incident_id as usize].what, What::Accident);
         let attributed = l.world.book.events[events_before..].iter().any(|e| e.who == victim_a && e.other == Some(player_id));
         assert!(attributed, "player-driven car hit must attribute player_id as perpetrator");
+
+        let witness_idx = (2..l.who.len())
+            .find(|&k| !matches!(l.world.beings[l.who[k] as usize].act, Act::Sleep | Act::Jail | Act::Heal))
+            .expect("awake walker for witness_harm");
+        l.witness_harm(witness_idx, 0, true, true, Some(incident_id));
+        assert!(
+            l.world.who(l.who[witness_idx]).hearsay.list.iter().any(|w| {
+                w.source == Source::Saw && w.about == player_id && w.event == incident_id
+            }),
+            "witness must record the explicit collision incident event against the player"
+        );
 
         let victim_b = l.who[1];
         let events_before_b = l.world.book.events.len();

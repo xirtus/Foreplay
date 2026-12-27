@@ -660,9 +660,9 @@ impl World {
     /// is follows the speed as counted by Tefft 2013 (doi 10.1016/j.aap.2012.07.022): half
     /// of those hit at 33 mph are badly hurt, half of those at 40.6 mph die, and somebody of
     /// seventy is as badly off as somebody of thirty at 11.8 mph more.
-    pub fn run_over(&mut self, id: Id, speed: f32, by: Option<Id>) {
+    pub fn run_over(&mut self, id: Id, speed: f32, by: Option<Id>) -> Option<EventId> {
         if !self.is_person(id) || !self.beings[id as usize].alive {
-            return;
+            return None;
         }
         self.own_dice(id.into());
         self.feel(id);
@@ -719,11 +719,24 @@ impl World {
         if b.alive && (b.health < 0.45 || !self.can_stand(id)) {
             self.somebody_helps(id, &around, here, e);
         }
+        Some(e)
     }
 
     /// A live bystander in the game saw `victim` get hurt (possibly `by` someone): registers
     /// shock/hearsay, grudge, police report (when severe and not yet reported), and clinic help.
-    pub fn witness_harm(&mut self, witness: Id, victim: Id, by: Option<Id>, severe: bool) {
+    ///
+    /// Pass the explicit incident [`EventId`] whenever known (e.g. returned from
+    /// [`Self::run_over`]) so subsequent rescue/abandonment events never replace the harm
+    /// witnesses record; when `None`, falls back to `victim`'s body thread while unwrapping any
+    /// trailing `What::Helped` / `What::LeftLying` event back to its underlying incident.
+    pub fn witness_harm(
+        &mut self,
+        witness: Id,
+        victim: Id,
+        by: Option<Id>,
+        severe: bool,
+        cause: Option<EventId>,
+    ) {
         if witness == victim
             || Some(witness) == by
             || !self.is_person(witness)
@@ -738,7 +751,13 @@ impl World {
         }
         self.own_dice(witness.into());
         let offender = by.filter(|&d| d != victim && d != witness && self.is_person(d));
-        let cause = self.beings[victim as usize].threads.body;
+        let mut cause = cause.unwrap_or_else(|| self.beings[victim as usize].threads.body);
+        if cause != 0 && (cause as usize) < self.book.events.len() {
+            let ev = &self.book.events[cause as usize];
+            if matches!(ev.what, What::Helped | What::LeftLying) {
+                cause = ev.cause;
+            }
+        }
         let here = self.beings[victim as usize].at;
         let worth = if severe { -0.8 } else { -0.45 };
         if cause != 0 {
@@ -778,12 +797,23 @@ impl World {
                 self.report(witness, cause, here, d, true, days, fine);
             }
         }
+        let already_rescued = if cause != 0 && (cause as usize) < self.book.events.len() {
+            let cause_when = self.book.events[cause as usize].when;
+            self.book
+                .events
+                .iter()
+                .rev()
+                .take_while(|ev| ev.when >= cause_when)
+                .any(|ev| matches!(ev.what, What::Helped | What::LeftLying) && ev.cause == cause)
+        } else {
+            false
+        };
         let b = &self.beings[victim as usize];
         let already_healing = b.act == Act::Heal
             || b.trip
                 .as_ref()
                 .is_some_and(|t| t.plan.act == Act::Heal);
-        if b.alive && !already_healing && (b.health < 0.45 || !self.can_stand(victim)) {
+        if b.alive && !already_healing && !already_rescued && (b.health < 0.45 || !self.can_stand(victim)) {
             self.somebody_helps(victim, &[witness], here, cause);
         }
     }
