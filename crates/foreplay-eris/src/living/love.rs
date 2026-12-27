@@ -202,11 +202,14 @@ impl World {
                 };
                 let taken = self.who(y).heart.partner.is_some();
                 // A heart that is full has little room for another.
-                let full = p
-                    .ties
-                    .iter()
-                    .filter(|t| t.who != y)
-                    .fold(0.0, |m: f32, t| m.max(t.spark));
+                let full = if p.has_spark {
+                    p.ties
+                        .iter()
+                        .filter(|t| t.who != y)
+                        .fold(0.0, |m: f32, t| m.max(t.spark))
+                } else {
+                    0.0
+                };
                 let pull = (self.chemistry(x, y) * (0.45 + 0.55 * p.heart.yearns) + like * 0.35)
                     * (1.0 - true_to)
                     * (1.0 - 0.45 * full)
@@ -219,7 +222,8 @@ impl World {
                 }
             };
             let idx = ti.unwrap_or_else(|| self.who_mut(x).tie_mut_idx(y));
-            let t = &mut self.who_mut(x).ties[idx];
+            let pm = self.who_mut(x);
+            let t = &mut pm.ties[idx];
             t.still = now + 10 * HOUR;
             let was = t.spark;
             t.spark = if like < -0.1 || pull < 0.5 {
@@ -228,6 +232,9 @@ impl World {
                 was + (pull.min(1.0) - was) * 0.22
             };
             let (spark, because) = (t.spark, t.because);
+            if spark > 0.0 {
+                pm.has_spark = true;
+            }
             sparks[slot] = spark;
             if was < 0.45 && spark >= 0.45 {
                 let e = self.note(What::FellInLove, x, Some(y), Some(here), because, 0);
@@ -508,6 +515,7 @@ impl World {
             t.known = (t.known + 0.08).min(1.0);
             t.like = (t.like + 0.05).min(1.0);
             t.spark = (t.spark + 0.05).min(1.0);
+            p.has_spark = true;
         }
         let cross = self.who(a).heart.cross;
         if self
@@ -1093,9 +1101,13 @@ impl World {
                 }
                 let (bond, married) = (r.range(0.45, 0.9), r.chance(0.65));
                 for (x, y) in [(a, b), (b, a)] {
-                    let t = self.who_mut(x).tie_mut(y);
+                    let pm = self.who_mut(x);
+                    let t = pm.tie_mut(y);
                     (t.like, t.known, t.spark, t.friends) = (0.4 + bond * 0.5, 1.0, bond, true);
                     t.trust = 0.4 + 0.5 * bond;
+                    if bond > 0.0 {
+                        pm.has_spark = true;
+                    }
                     let h = &mut self.who_mut(x).heart;
                     (h.partner, h.bond, h.married, h.kissed) = (Some(y), bond, married, true);
                     h.guest = x == b;

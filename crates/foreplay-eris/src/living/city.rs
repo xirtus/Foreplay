@@ -300,6 +300,7 @@ impl World {
                     Some(t)
                 })
                 .collect();
+            p.sync_tie_cache();
             p.parents = was
                 .parents
                 .and_then(|[a, b]| Some([map_id(a)?, map_id(b)?]));
@@ -851,9 +852,12 @@ impl City {
                 ms(a.animal_ns),
             );
             eprintln!(
-                "[city.meet] calls={} meets={} collect={:.1}ms ties={:.1}ms gossip={:.1}ms social={:.1}ms court={:.1}ms help={:.1}ms",
+                "[city.meet] calls={} meets={} evicts={} told={} learned={} collect={:.1}ms ties={:.1}ms gossip={:.1}ms social={:.1}ms court={:.1}ms help={:.1}ms",
                 a.meet_calls,
                 a.meets,
+                a.tie_evicts,
+                a.gossip_told,
+                a.gossip_learned,
                 ms(a.meet_collect_ns),
                 ms(a.meet_ties_ns),
                 ms(a.meet_gossip_ns),
@@ -1004,6 +1008,7 @@ mod tests {
                 like: 0.5,
                 ..Tie::default()
             });
+            p.sync_tie_cache();
             p.injuries.push(Injury {
                 bad: 0.4,
                 stays: 0.4,

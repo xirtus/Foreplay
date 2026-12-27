@@ -61,6 +61,9 @@ pub(crate) struct AdvProfile {
     pub meet_social_ns: u64,
     pub meet_court_ns: u64,
     pub meet_help_ns: u64,
+    pub tie_evicts: u64,
+    pub gossip_told: u64,
+    pub gossip_learned: u64,
 }
 
 impl AdvProfile {
@@ -96,6 +99,9 @@ impl AdvProfile {
         self.meet_social_ns += o.meet_social_ns;
         self.meet_court_ns += o.meet_court_ns;
         self.meet_help_ns += o.meet_help_ns;
+        self.tie_evicts += o.tie_evicts;
+        self.gossip_told += o.gossip_told;
+        self.gossip_learned += o.gossip_learned;
     }
 }
 
