@@ -86,14 +86,14 @@ fn dewlap(q: Vec3) -> Vec3 {
 const FLAPS: &[Flap] = &[
     Flap {
         rim: &[
-            [-10.0, 34.0], [-4.0, 37.0], [3.0, 40.0], [10.0, 41.0], [18.0, 41.0], [25.0, 39.0], [27.5, 36.5],
-            [24.0, 34.5], [17.0, 31.5], [9.0, 27.0], [3.0, 23.0], [-6.0, 24.0],
+            [-7.0, 32.0], [0.0, 33.5], [8.0, 34.0], [15.0, 32.0], [21.0, 27.5], [25.5, 20.0], [28.0, 11.0],
+            [29.0, 1.0], [28.0, -6.0], [25.0, -7.0], [23.0, 2.0], [21.0, 10.0], [16.5, 16.5], [9.0, 19.5], [0.0, 18.5], [-7.0, 19.0],
         ],
-        out: &[[0.0, 0.0], [60.0, 0.0]],
+        out: &[[0.0, 11.0], [12.0, 9.5], [22.0, 5.5], [32.0, 0.5], [60.0, 0.0]],
         pair: false,
-        thick: &[[0.0, 1.4], [2.0, 3.2], [5.0, 4.8]],
+        thick: &[[0.0, 1.4], [2.0, 3.4], [6.0, 5.6]],
         grain: [1.3, 0.25],
-        fold: [0.35, 3.0],
+        fold: [0.55, 2.4],
         paint: snood,
     },
     Flap {
@@ -148,15 +148,23 @@ fn cut(q: Vec3, h: f32, upper: bool) -> f32 {
 /// White on the crown, blue round the eye, and red warts down the neck.
 fn skin(q: Vec3) -> (Vec3, f32) {
     let side = vec2(q.z, q.y);
-    let low = smooth(-14.0, -40.0, q.y);
-    let warts = stubs(side * 0.55 + 0.3 * q.x, 1.3 + 1.6 * low);
+    let low = smooth(-6.0, -26.0, q.y);
     let cloud = clouds(side * 0.12);
-    let red = vec3(0.460, 0.028, 0.040) * (1.0 + 0.25 * cloud);
-    let blue = vec3(0.200, 0.235, 0.430);
-    let c = blue.lerp(vec3(0.560, 0.540, 0.540), smooth(26.0, 36.0, q.y + 4.0 * cloud));
-    let c = c.lerp(red, smooth(6.0, -14.0, q.y + 6.0 * cloud));
-    let c = c.lerp(vec3(0.480, 0.300, 0.330), 0.35 * low * warts);
-    (c * (0.78 + 0.34 * warts), (0.25 + 1.1 * low) * warts + 0.10 * cloud)
+    let bend = clouds(side * 0.22 + 0.2 * q.x);
+    // Fine dots over the face, and folds across the neck, broken into beads
+    // that grow coarser further down.
+    let dots = stubs(side * 0.95 + 0.4 * q.x, 1.1);
+    let coarse = 1.0 + smooth(-40.0, -80.0, q.y);
+    let run = (q.y + 0.45 * q.z + 3.4 * bend) * 1.7 / coarse;
+    let folds = smooth(-0.55, 0.75, run.sin());
+    let cuts = smooth(-0.9, -0.2, (q.z * 0.55 + 0.8 * q.x + 6.0 * cloud + 2.6 * (run / std::f32::consts::TAU).floor()).sin());
+    let beads = folds * (0.35 + 0.65 * cuts);
+    let red = vec3(0.430, 0.030, 0.032) * (1.0 + 0.25 * cloud);
+    let blue = vec3(0.215, 0.245, 0.340) * (1.0 - 0.35 * dots);
+    let c = blue.lerp(vec3(0.600, 0.590, 0.580), smooth(27.0, 35.0, q.y + 4.0 * cloud));
+    let c = c.lerp(red, smooth(4.0, -12.0, q.y + 6.0 * cloud));
+    let c = c.lerp(vec3(0.300, 0.255, 0.300), 0.55 * low * (1.0 - folds));
+    (c * (1.0 - 0.30 * low * (1.0 - beads)), (1.0 - low) * 0.22 * dots + 1.5 * coarse * low * beads + 0.10 * cloud)
 }
 
 static ARM: Arm = Arm {
