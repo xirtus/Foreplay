@@ -903,6 +903,7 @@ fn main() {
     let mut made = 0;
     let mut path = vec![];
     let mut still_cache: Option<StillCache> = None;
+    let mut snow_look_cache = SnowLookCache::default();
     let static_eye = film.is_some() && std::env::var("ALONG").is_err();
     let every = num_env("EVERY", 1.0) as usize;
     let forest_views: Vec<(Vec3, Vec3)> = film
@@ -1012,7 +1013,7 @@ fn main() {
                 continue;
             }
             let (camera, up) = view.as_ref().map_or((camera, Vec3::Y), |f| (Camera { ..f[made].0 }, f[made].1));
-            let bytes = picture(&run, &mut crew, (&camera, up), (w, h, rays), frames == 1 || rays > 6, &forest_views, &mut still_cache);
+            let bytes = picture(&run, &mut crew, (&camera, up), (w, h, rays), frames == 1 || rays > 6, &forest_views, &mut still_cache, &mut snow_look_cache);
             if let (Ok(to), true) = (std::env::var("GUIDES"), frames > 1) {
                 for name in ["c", "n"] {
                     std::fs::rename(format!("{to}.{name}"), format!("{to}_{made:03}.{name}")).expect("guides");
@@ -1206,7 +1207,7 @@ fn plan(run: &mut Run, scout: &mut Run, t: f32, frames: usize, gap: f32, [from, 
 /// How far both skis are over what is drawn under them, in metres, from tail to tip; below 0 they are in it.
 fn pokes(run: &Run, now: f32) {
     let mut s = Set { scene: Scene::default() };
-    snow(&mut s, run, run.rider.skier.at, false);
+    snow(&mut s, run, run.rider.skier.at, false, None);
     if let Place::Slope(slope) = &run.slope {
         crag(&mut s, slope);
     }
@@ -1241,6 +1242,59 @@ struct StillCache {
     has_forest: bool,
 }
 
+/// Bit-exact cross-frame cache for `matsynth::snow::look` inside `snow()` (`FP_SNOW_LOOK_CACHE=1`).
+/// Only `Look::height` is consumed by `snow()`; each slot stores exact `f32::to_bits()` for every
+/// `matsynth::snow::At` field that can differ from `At::powder()`.
+#[derive(Default)]
+struct SnowLookCache {
+    keys: Vec<[u32; 7]>,
+    heights: Vec<f32>,
+    valid: bool,
+    last_hits: usize,
+    last_total: usize,
+}
+
+impl SnowLookCache {
+    fn prepare(&mut self, total: usize) {
+        if self.keys.len() != total {
+            self.keys.clear();
+            self.keys.resize(total, [0; 7]);
+            self.heights.clear();
+            self.heights.resize(total, 0.0);
+            self.valid = false;
+        }
+    }
+
+    #[inline]
+    fn get_or_compute(&mut self, i: usize, p: Vec3, px: f32, rho: f32, broken: f32, groomed: f32, hits: &mut usize) -> f32 {
+        let key = [
+            p.x.to_bits(),
+            p.y.to_bits(),
+            p.z.to_bits(),
+            px.to_bits(),
+            rho.to_bits(),
+            broken.to_bits(),
+            groomed.to_bits(),
+        ];
+        if self.valid && self.keys[i] == key {
+            *hits += 1;
+            return self.heights[i];
+        }
+        let h = matsynth::snow::look(&matsynth::snow::At {
+            p: p.into(),
+            px,
+            rho,
+            broken,
+            groomed,
+            ..matsynth::snow::At::powder()
+        })
+        .height;
+        self.keys[i] = key;
+        self.heights[i] = h;
+        h
+    }
+}
+
 /// Conservative per-cell lower bound built from `snow()`'s smoothed, displaced mesh.
 /// Returns `None` near bare rock, jumps, halfpipes, cliffs, or actors so BVH handles them.
 struct SnowHeight {
@@ -1273,7 +1327,7 @@ impl SnowHeight {
 /// The snow as it lies now, fine where the picture is.
 /// Returns an optional conservative lower-bound heightfield (`FP_SNOW_HEIGHT=1`) for skipping
 /// deep interior BVH calls during the 90-step snow random walk.
-fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool) -> Option<photo::Height> {
+fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool, mut look_cache: Option<&mut SnowLookCache>) -> Option<photo::Height> {
     let t_snow = std::time::Instant::now();
     // On a big face all of it is in the picture.
     let face = run.scene == "steep";
@@ -1346,6 +1400,11 @@ fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool) -> Option<photo::
     let cliff = match &run.slope { Place::Slope(Slope { cliff, .. }) => *cliff, _ => None };
     let track_unsafe = want_height && !matches!(run.slope, Place::Towers(_));
     let mut vert_safe = if track_unsafe { Vec::with_capacity(n * n) } else { Vec::new() };
+    let mut look_hits = 0usize;
+    let total_verts = n * n;
+    if let Some(cache) = look_cache.as_deref_mut() {
+        cache.prepare(total_verts);
+    }
     let grid: Vec<(Vec3, Vec3)> = all
         .iter()
         .enumerate()
@@ -1359,14 +1418,22 @@ fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool) -> Option<photo::
             let p = p + Vec3::Y * (wild * (0.22 + 0.5 * (noise(p * 0.33) - 0.5) + 0.12 * (noise(p * 1.3) - 0.5)));
             let (rho, groomed) = (rho + (120.0 - rho).min(0.0) * wild, groomed * (1.0 - wild));
             let loose = loose.max(0.999 * wild * f32::from(u8::from(wild > 0.0)));
-            let lies = matsynth::snow::look(&matsynth::snow::At {
-                p: p.into(),
-                px: wide.max(long),
-                rho,
-                broken: loose.clamp(0.0, 1.0),
-                groomed: groomed * (1.0 - loose).clamp(0.0, 1.0),
-                ..matsynth::snow::At::powder()
-            });
+            let px = wide.max(long);
+            let broken_at = loose.clamp(0.0, 1.0);
+            let groomed_at = groomed * (1.0 - loose).clamp(0.0, 1.0);
+            let look_height = if let Some(cache) = look_cache.as_deref_mut() {
+                cache.get_or_compute(i, p, px, rho, broken_at, groomed_at, &mut look_hits)
+            } else {
+                matsynth::snow::look(&matsynth::snow::At {
+                    p: p.into(),
+                    px,
+                    rho,
+                    broken: broken_at,
+                    groomed: groomed_at,
+                    ..matsynth::snow::At::powder()
+                })
+                .height
+            };
             // Rock without snow is broken, not smooth.
             // Packed snow is thin and covers it all the same.
             let bare = ((0.30 - depth * (rho / 200.0).max(1.0)) / 0.22).clamp(0.0, 1.0);
@@ -1391,9 +1458,14 @@ fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool) -> Option<photo::
                 let near_cliff = cliff.is_some_and(|[edge, _]| (p.z - Slope::brink(edge, p.x)).abs() < 6.0);
                 vert_safe.push(!is_pipe && !near_cliff && bare == 0.0 && dug_here == 0.0 && depth > 0.10);
             }
-            (p + Vec3::Y * (lies.height + skis::grain(p) * (1.0 - 0.7 * groomed)), v(rho / 1000.0, loose, depth))
+            (p + Vec3::Y * (look_height + skis::grain(p) * (1.0 - 0.7 * groomed)), v(rho / 1000.0, loose, depth))
         })
         .collect();
+    if let Some(cache) = look_cache.as_deref_mut() {
+        cache.valid = true;
+        cache.last_hits = look_hits;
+        cache.last_total = total_verts;
+    }
     let look_ms = t_look.elapsed().as_secs_f64() * 1e3;
     let t_add = std::time::Instant::now();
     if let Place::Towers(t) = &run.slope {
@@ -1442,7 +1514,7 @@ fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool) -> Option<photo::
     } else {
         None
     };
-    eprintln!("  snow_split sample={sample_ms:.1}ms smooth={smooth_ms:.1}ms look={look_ms:.1}ms add={add_ms:.1}ms height={}", if height.is_some() { "on" } else { "off" });
+    eprintln!("  snow_split sample={sample_ms:.1}ms smooth={smooth_ms:.1}ms look={look_ms:.1}ms add={add_ms:.1}ms height={} look_hits={look_hits}/{total_verts}", if height.is_some() { "on" } else { "off" });
     height
 }
 
@@ -2331,9 +2403,11 @@ fn snowfall(s: &mut Set, camera: &Camera, rate: f32, t: f32) {
     }
 }
 
-fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, rays): (usize, usize, u32), fine: bool, forest_views: &[(Vec3, Vec3)], still_cache: &mut Option<StillCache>) -> Vec<u8> {
+fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, rays): (usize, usize, u32), fine: bool, forest_views: &[(Vec3, Vec3)], still_cache: &mut Option<StillCache>, snow_look_cache: &mut SnowLookCache) -> Vec<u8> {
     let use_snow_height = std::env::var("FP_SNOW_HEIGHT").map_or(true, |v| v != "0");
     let use_still_bvh = std::env::var("FP_STILL_BVH").map_or(true, |v| v != "0");
+    let use_merge_guides = std::env::var("FP_MERGE_GUIDES").map_or(true, |v| v != "0");
+    let use_snow_look_cache = std::env::var("FP_SNOW_LOOK_CACHE").map_or(true, |v| v != "0");
     let mut s = Set { scene: Scene::default() };
     s.scene.up = Some(up);
     let t_actors = std::time::Instant::now();
@@ -2352,7 +2426,14 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     }
     let elk_ms = t_elk.elapsed().as_secs_f64() * 1e3;
     let clock = std::time::Instant::now();
-    s.scene.height = snow(&mut s, run, if std::env::var("AT_HERD").is_ok() || std::env::var("OVER").is_ok() { camera.target } else { run.rider.skier.at }, use_snow_height);
+    s.scene.height = snow(
+        &mut s,
+        run,
+        if std::env::var("AT_HERD").is_ok() || std::env::var("OVER").is_ok() { camera.target } else { run.rider.skier.at },
+        use_snow_height,
+        use_snow_look_cache.then_some(snow_look_cache),
+    );
+    let (look_hits, look_total) = if use_snow_look_cache { (snow_look_cache.last_hits, snow_look_cache.last_total) } else { (0, 0) };
     if let Place::Towers(t) = &run.slope {
         let limbs = if run.rider.tumble.is_some() { run.rider.limbs() } else { vec![] };
         towers::body(&mut s, run, t, &limbs, camera.eye);
@@ -2441,25 +2522,38 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     let _ = photo::take_stats();
     // Beside the picture, what a denoiser wants to know: colours and ways out.
     if let Ok(to) = std::env::var("GUIDES") {
-        let t_g = std::time::Instant::now();
-        let [c, n, many] = s.scene.guides(camera, w, h);
-        let guides_ms = t_g.elapsed().as_secs_f64() * 1e3;
-        for (name, g) in [("c", c), ("n", n)] {
-            std::fs::write(format!("{to}.{name}"), g).expect("guides");
-        }
-        eprintln!("and guides {:.1?}", clock.elapsed());
         // `RAW=1`: the light itself too, for dark places.
         s.scene.raw = std::env::var("RAW").ok().map(|_| format!("{to}.f"));
         // `MORE=6`: so many times the rays among needles. In the shade a denoiser smears them otherwise.
         let more = num("MORE", 1.0) as u32;
-        let t_tr = std::time::Instant::now();
-        let out = s.scene.photograph_with(camera, w, h, |x, y| if many[y * w + x] > 0 { rays * more } else { rays }, light);
-        let trace_ms = t_tr.elapsed().as_secs_f64() * 1e3;
+        let (out, guides_ms, trace_ms) = if use_merge_guides {
+            let t_tr = std::time::Instant::now();
+            let (out, [c, n]) = s.scene.photograph_with_guides(camera, w, h, rays, more, light);
+            let trace_ms = t_tr.elapsed().as_secs_f64() * 1e3;
+            for (name, g) in [("c", c), ("n", n)] {
+                std::fs::write(format!("{to}.{name}"), g).expect("guides");
+            }
+            (out, 0.0, trace_ms)
+        } else {
+            let t_g = std::time::Instant::now();
+            let [c, n, many] = s.scene.guides(camera, w, h);
+            let guides_ms = t_g.elapsed().as_secs_f64() * 1e3;
+            for (name, g) in [("c", c), ("n", n)] {
+                std::fs::write(format!("{to}.{name}"), g).expect("guides");
+            }
+            eprintln!("and guides {:.1?}", clock.elapsed());
+            let t_tr = std::time::Instant::now();
+            let out = s.scene.photograph_with(camera, w, h, |x, y| if many[y * w + x] > 0 { rays * more } else { rays }, light);
+            let trace_ms = t_tr.elapsed().as_secs_f64() * 1e3;
+            (out, guides_ms, trace_ms)
+        };
         let st = photo::take_stats();
         eprintln!(
-            "[phase] snow_h={} still_bvh={} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides={guides_ms:.1}ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} skip_h={} bvh_hits={} shadow={}",
+            "[phase] snow_h={} still_bvh={} merge_guides={} snow_cache={} look_hits={look_hits}/{look_total} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides={guides_ms:.1}ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} skip_h={} bvh_hits={} shadow={}",
             u8::from(use_snow_height),
             u8::from(use_still_bvh),
+            u8::from(use_merge_guides),
+            u8::from(use_snow_look_cache),
             st.primary,
             st.guides,
             st.snow_walk,
@@ -2474,9 +2568,11 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     let trace_ms = t_tr.elapsed().as_secs_f64() * 1e3;
     let st = photo::take_stats();
     eprintln!(
-        "[phase] snow_h={} still_bvh={} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides=0.0ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} skip_h={} bvh_hits={} shadow={}",
+        "[phase] snow_h={} still_bvh={} merge_guides={} snow_cache={} look_hits={look_hits}/{look_total} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides=0.0ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} skip_h={} bvh_hits={} shadow={}",
         u8::from(use_snow_height),
         u8::from(use_still_bvh),
+        u8::from(use_merge_guides),
+        u8::from(use_snow_look_cache),
         st.primary,
         st.guides,
         st.snow_walk,
@@ -2495,4 +2591,60 @@ fn settle(found: f32) -> f32 {
     let light = last.map_or(found, |was: f32| was * (found / was).powf(0.25));
     *last = Some(light);
     light
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snow_look_cache_is_bit_exact_and_detects_every_field_change() {
+        let mut cache = SnowLookCache::default();
+        cache.prepare(2);
+        let p = Vec3::new(1.25, -0.4, 3.75);
+        let (px, rho, broken, groomed) = (0.04, 420.0, 0.2, 0.8);
+        let expected = |p: Vec3, px: f32, rho: f32, broken: f32, groomed: f32| {
+            matsynth::snow::look(&matsynth::snow::At {
+                p: p.into(),
+                px,
+                rho,
+                broken,
+                groomed,
+                ..matsynth::snow::At::powder()
+            })
+            .height
+        };
+
+        let mut hits = 0;
+        let h0 = cache.get_or_compute(0, p, px, rho, broken, groomed, &mut hits);
+        let h1 = cache.get_or_compute(1, p + Vec3::X, px, rho, broken, groomed, &mut hits);
+        cache.valid = true;
+        assert_eq!(hits, 0);
+        assert_eq!(h0.to_bits(), expected(p, px, rho, broken, groomed).to_bits());
+        assert_eq!(h1.to_bits(), expected(p + Vec3::X, px, rho, broken, groomed).to_bits());
+
+        // Warm hit.
+        let h0_hit = cache.get_or_compute(0, p, px, rho, broken, groomed, &mut hits);
+        assert_eq!(hits, 1);
+        assert_eq!(h0_hit.to_bits(), h0.to_bits());
+
+        // Mutating any single input must miss and match uncached bit-for-bit.
+        let cases = [
+            (p + Vec3::Y * 1e-4, px, rho, broken, groomed),
+            (p, px + 1e-4, rho, broken, groomed),
+            (p, px, rho + 0.5, broken, groomed),
+            (p, px, rho, broken + 0.05, groomed),
+            (p, px, rho, broken, groomed - 0.05),
+        ];
+        for (cp, cpx, crho, cbroken, cgroomed) in cases {
+            let prev = hits;
+            let got = cache.get_or_compute(0, cp, cpx, crho, cbroken, cgroomed, &mut hits);
+            assert_eq!(hits, prev, "expected cache miss on mutated input");
+            assert_eq!(got.to_bits(), expected(cp, cpx, crho, cbroken, cgroomed).to_bits());
+        }
+
+        // Resizing invalidates cache cleanly.
+        cache.prepare(4);
+        assert!(!cache.valid);
+    }
 }
