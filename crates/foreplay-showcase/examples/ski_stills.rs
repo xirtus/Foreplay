@@ -331,6 +331,8 @@ enum Lane {
 const FRIENDS: [(f32, f32, f32); 3] = [(17.7, -7.9, 1.40), (20.4, -6.7, 1.70), (20.9, -4.4, -1.45)];
 
 struct Run {
+    /// Dead trunks over a winter trail.
+    logs: Vec<trails::Log>,
     /// The way down where they start, and what stands there.
     yaw: f32,
     pilot: Option<Pilot>,
@@ -372,6 +374,7 @@ impl Run {
         let me = &crew[0].me;
         if scene == "forest" || scene == "bowl" || scene == "steep" || scene == "trail" {
             let trail = (scene == "trail").then(trails::Trail::grow);
+            let logs = trail.as_ref().map_or(vec![], |t| t.logs.clone());
             let mut m = if let Some(t) = &trail { t.land.clone() } else if scene == "steep" { face() } else { mountain() };
             let mut line = if let Some(t) = &trail { t.line.iter().step_by(2).copied().collect() } else { m.best(num("LONG", 220.0), num("STEEP", if scene == "steep" { 0.8 } else { 0.52 })) };
             assert!(line.len() > 10, "no line on this mountain");
@@ -394,6 +397,7 @@ impl Run {
             if scene == "trail" {
                 pilot.swing = num("SWING", 0.35);
                 pilot.narrow = Some(1.1);
+                pilot.low = logs.iter().map(|l| l.over).collect();
             }
             eprintln!("from {:.0} to {:.0}, {} trees", line[0], line[line.len() - 1], trees.len());
             eprintln!("falls {:.2?}", line.chunks(5).map(|c| (c[0].y - c[c.len() - 1].y) / (2.0 * (c.len() - 1).max(1) as f32)).collect::<Vec<_>>());
@@ -411,6 +415,8 @@ impl Run {
                 r.skier.velocity = way.normalize() * 7.0;
                 let mut p = Pilot::new(line.clone(), pilot.fast + 0.4 * k as f32, pilot.beat - 0.17 * k as f32);
                 p.shun.clone_from(&pilot.shun);
+                p.low.clone_from(&pilot.low);
+                (p.narrow, p.swing) = (pilot.narrow, pilot.swing);
                 p.jumps.clone_from(&pilot.jumps);
                 p.bold = [0.9, 0.5, 0.0, 0.9][k % 4];
                 (r, Lane::Line(p))
@@ -447,7 +453,7 @@ impl Run {
                 s.far = num("FAR", 40.0);
                 sluff.most = 40_000;
             }
-            return Self { time: 0.0, side: 1.0, swing: 0.0, herd, stage: None, seen: Vec3::ZERO, crew: others, yaw, pilot: Some(pilot), trees, slab, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), sluff, scene: scene.into() };
+            return Self { logs, time: 0.0, side: 1.0, swing: 0.0, herd, stage: None, seen: Vec3::ZERO, crew: others, yaw, pilot: Some(pilot), trees, slab, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), sluff, scene: scene.into() };
         }
         if scene == "chasm" {
             let slope = Place::Towers(Box::new(towers::Towers::on(face())));
@@ -455,7 +461,7 @@ impl Run {
             cover.pours = true;
             let mut rider = Rider::new(me.build().clone(), Skis::POWDER, &slope, &cover, (num("FROM_X", 0.0), num("FROM_Z", -7.0)), 0.0);
             rider.skier.velocity = Vec3::new(0.0, -0.64, 0.77) * num("FAST", 2.0);
-            return Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, stage: Some([[0.0, 1.5], [12.0, 12.5]]), seen: Vec3::new(0.35, 0.0, 1.0), crew: vec![], yaw: 0.0, pilot: None, trees: if let Place::Towers(t) = &slope { t.trees() } else { vec![] }, slope, cover, rider, spray: Spray::new(400_000), sluff: Sluff::default(), slab: None, scene: scene.into() };
+            return Self { logs: vec![], time: 0.0, side: 1.0, swing: 0.0, herd: None, stage: Some([[0.0, 1.5], [12.0, 12.5]]), seen: Vec3::new(0.35, 0.0, 1.0), crew: vec![], yaw: 0.0, pilot: None, trees: if let Place::Towers(t) = &slope { t.trees() } else { vec![] }, slope, cover, rider, spray: Spray::new(400_000), sluff: Sluff::default(), slab: None, scene: scene.into() };
         }
         let (slope, skis, speed) = match scene {
             "groomed" => (Slope::groomed(14.5), Skis::PISTE, 12.0),
@@ -504,7 +510,7 @@ impl Run {
             r.skier.velocity = rider.skier.velocity;
             (r, Lane::Bumps(home, 7.5 + 0.25 * side))
         }).collect();
-        Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, stage: None, seen: Vec3::ZERO, crew: others, yaw: 0.0, pilot: None, trees: if let "groomed" | "carve" | "rollers" | "moguls" | "drop" | "pipe" | "jump" | "fall" | "tumble" | "cross" | "friends" | "powder" = scene { beside(&slope) } else { vec![] }, slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), sluff: Sluff::default(), slab: None, scene: scene.into() }
+        Self { logs: vec![], time: 0.0, side: 1.0, swing: 0.0, herd: None, stage: None, seen: Vec3::ZERO, crew: others, yaw: 0.0, pilot: None, trees: if let "groomed" | "carve" | "rollers" | "moguls" | "drop" | "pipe" | "jump" | "fall" | "tumble" | "cross" | "friends" | "powder" = scene { beside(&slope) } else { vec![] }, slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), sluff: Sluff::default(), slab: None, scene: scene.into() }
     }
 
     /// Whoever skis there, the first one first.
@@ -2224,6 +2230,7 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     if let Some(slab) = &run.slab {
         slabs::blocks(&mut s, run, slab);
     }
+    run.logs.iter().for_each(|l| trails::log(&mut s, l));
     walls(&mut s, run);
     stands(&mut s, run);
     flying(&mut s, run, run.rider.skier.at, camera.eye);

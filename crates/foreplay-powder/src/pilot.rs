@@ -73,6 +73,8 @@ pub struct Pilot {
     /// On a trail between trees: how far to each side of its line there is room, metres. They keep to it then, look only
     /// as far ahead as the next bend, and are no faster than it lets them.
     pub narrow: Option<f32>,
+    /// Where something hangs over such a trail, a trunk or a bough, that they have to duck under.
+    pub low: Vec<Vec3>,
     /// Trunks and rocks: x, z, and how wide a berth.
     pub shun: Vec<Vec3>,
     /// Everybody else on the hill, where they are and how fast; tell them before each step. As on any real
@@ -99,7 +101,7 @@ fn wrap(a: f32) -> f32 {
 impl Pilot {
     #[must_use]
     pub fn new(line: Vec<Vec3>, fast: f32, beat: f32) -> Self {
-        Self { jumps: vec![], bold: 0.0, off: None, took: 0, line, fast, beat, swing: 0.55, narrow: None, shun: vec![], mates: vec![], next: 0, phase: 0.0, side: 1.0, way: 0.0, bends: 0.0, turn: 0.0 }
+        Self { jumps: vec![], bold: 0.0, off: None, took: 0, line, fast, beat, swing: 0.55, narrow: None, low: vec![], shun: vec![], mates: vec![], next: 0, phase: 0.0, side: 1.0, way: 0.0, bends: 0.0, turn: 0.0 }
     }
 
     #[must_use]
@@ -289,7 +291,17 @@ impl Pilot {
         if speed < 1.6 {
             return Wish { turn: turn * 0.5, shove: 1.0, ..Wish::default() };
         }
-        Wish { turn, brake: (2.0 * (speed / fast - 1.0)).clamp(0.0, 0.85), ..Wish::default() }
+        // Down in good time before what hangs low, and up again once the head is through.
+        let tuck = self.low.iter().map(|p| {
+            let to = Vec2::new(p.x - s.at.x, p.z - s.at.z);
+            let far = if to.length() > 14.0 { f32::INFINITY } else { to.dot(flat) / (speed * speed).max(0.1) };
+            if far > 0.0 { ((0.9 - far) / 0.35).clamp(0.0, 1.0) } else { ((far + 0.75 / speed + 0.12) / 0.12).clamp(0.0, 1.0) }
+        }).fold(0.0, f32::max);
+        // There is no way past anybody: they stay a few lengths behind.
+        let fast = self.mates.iter().map(|(p, v)| (Vec2::new(p.x - s.at.x, p.z - s.at.z), Vec2::new(v.x, v.z).length())).filter(|(to, _)| to.dot(flat) > 0.0 && to.length() < 15.0).fold(fast, |f, (to, v)| f.min((v + 0.8 * (to.length() - 5.0)).max(2.0)));
+        // Nobody goes fast at something that hangs in their way.
+        let fast = self.low.iter().map(|p| Vec2::new(p.x - s.at.x, p.z - s.at.z)).filter(|to| to.dot(flat) > 0.0 && to.length() < 20.0).fold(fast, |f, to| f.min((25.0 + 2.0 * 1.5 * (to.length() - 4.0).max(0.0)).sqrt()));
+        Wish { turn, tuck: 2.0 * tuck, brake: (2.0 * (speed / fast - 1.0)).clamp(0.0, 0.85) * (1.0 - 0.6 * tuck), ..Wish::default() }
     }
 
     /// What they want now.
@@ -434,6 +446,37 @@ mod tests {
             println!("{fast}: {t:.1} s, {:.1} m/s, usually {usual:.2} m off the middle, at most {most:.2}", sum / n);
             assert!(pilot.done() && most < 1.0 && usual < 0.35 && sum / n > 4.5);
         }
+    }
+
+    /// A dead trunk lies across the trail: their head goes through under it, and comes up again behind.
+    #[test]
+    fn ducks_under_a_trunk() {
+        use crate::rider::Rider;
+        let mut m = hill();
+        let line: Vec<Vec3> = m.best(110.0, 0.5).iter().enumerate().map(|(i, p)| *p + Vec3::X * 2.0 * (i as f32 * 0.4).sin()).collect();
+        m.tread(&line, 1.1, 330.0);
+        let way = (line[1] - line[0]).with_y(0.0).normalize();
+        let trunk = line[line.len() / 2];
+        let mut pilot = Pilot::new(line.clone(), 7.0, 1.7);
+        (pilot.narrow, pilot.low) = (Some(1.1), vec![trunk]);
+        let mut cover = Cover::new(0.05);
+        let mut r = Rider::new(foreplay_motion::duo::Build::plain(1.78), Skis::POWDER, &m, &cover, (line[0].x, line[0].z), way.x.atan2(way.z));
+        r.skier.velocity = way * 4.0;
+        let (mut under, mut free, mut n) = (0.0f32, 0.0f32, 0.0f32);
+        for _ in 0..(12 * 60) {
+            let w = pilot.step(1.0 / 60.0, &r.skier);
+            r.step(1.0 / 60.0, &w, &m, &mut cover);
+            let head = r.limbs()[1].ends[1];
+            let high = head.y + 0.10 - cover.top(&m, head.x, head.z);
+            let off = (head - trunk).with_y(0.0).length();
+            if off < 1.0 {
+                under = under.max(high);
+            } else if off > 12.0 && w.turn.abs() < 0.3 {
+                (free, n) = (free + high, n + 1.0);
+            }
+        }
+        println!("the crown is {:.2} m over the snow, under the trunk at most {under:.2}", free / n);
+        assert!(under > 0.0 && under < 1.40 && free / n > 1.4 && r.tumble.is_none());
     }
 
     /// Fallen straight into deep snow, with the rim of their own hole all round: they tread it down, push off

@@ -19,6 +19,16 @@ pub struct Trail {
     /// Its middle, a point every metre, and how it turns there.
     pub line: Vec<Vec3>,
     pub trees: Vec<Tree>,
+    pub logs: Vec<Log>,
+}
+
+/// A dead trunk that has come down over the trail and hangs in the trees there: from its foot to its broken top, and
+/// where it crosses the middle of the trail.
+#[derive(Clone)]
+pub struct Log {
+    ends: [Vec3; 2],
+    thick: [f32; 2],
+    pub over: Vec3,
 }
 
 /// Bough to bough, metres.
@@ -85,7 +95,8 @@ impl Trail {
         eprintln!("falls {falls:.2?}");
         let middle = line[line.len() / 2];
         let trees = crowd(&land, &line, Vec2::new(middle.x, middle.z));
-        Self { land, line, trees }
+        let logs = fallen(&land, &line);
+        Self { land, line, trees, logs }
     }
 }
 
@@ -121,4 +132,126 @@ fn crowd(land: &Mountain, line: &[Vec3], middle: Vec2) -> Vec<Tree> {
     trees.extend(land.forest(line, 0.5 * WIDE + 5.0, middle, 95.0, num("GAP_M", 2.4)));
     eprintln!("{near} trees along the trail, {} behind", trees.len() - near);
     trees
+}
+
+/// How high the underside of a trunk hangs over the middle of a trail. Their crowns pass at 1.32 m at most, as measured on
+/// our own skiers.
+const HANGS: f32 = 1.52;
+
+fn fallen(land: &Mountain, line: &[Vec3]) -> Vec<Log> {
+    let mut long = 0.0;
+    let mut wants = vec![num("LOG", 24.0), 47.0, 78.0];
+    let mut logs = vec![];
+    for i in 1..line.len() - 1 {
+        long += (line[i] - line[i - 1]).with_y(0.0).length();
+        if wants.first().is_none_or(|w| long < *w) {
+            continue;
+        }
+        wants.remove(0);
+        let k = logs.len() as f32;
+        let on = (line[i + 1] - line[i - 1]).with_y(0.0).normalize_or(Vec3::Z);
+        let across = (Vec3::Y.cross(on) + on * (0.7 * dice(k, 1.0) - 0.35)).normalize() * if logs.len() % 2 == 0 { 1.0 } else { -1.0 };
+        let top = |p: Vec3| foreplay_snow::cover::Land::column(land, p.x, p.z).top();
+        let thick = [0.17 + 0.05 * dice(k, 2.0), 0.07];
+        // Leaning 14 to 22 degrees; its foot is where that line meets the snow.
+        let rise = 0.25 + 0.15 * dice(k, 3.0);
+        let mid = line[i].with_y(top(line[i]) + HANGS + 0.15);
+        let mut foot = 1.5;
+        while foot < 9.0 && mid.y - rise * foot > top(mid - across * foot) - 0.25 {
+            foot += 0.1;
+        }
+        logs.push(Log { ends: [mid - across * foot - Vec3::Y * rise * foot, mid + across * 6.5 + Vec3::Y * rise * 6.5], thick, over: line[i] });
+    }
+    logs
+}
+
+/// The trunk with what is left of its boughs, and the snow that lies along it.
+pub fn log(s: &mut crate::set::Set, l: &Log) {
+    use crate::photo::Stuff;
+    let noise = |p: Vec3| crate::noise(p);
+    let way = l.ends[1] - l.ends[0];
+    let long = way.length();
+    let on = way / long;
+    let side = on.cross(Vec3::Y).normalize_or(Vec3::X);
+    let up = side.cross(on);
+    // It is not quite straight.
+    let at = |u: f32| l.ends[0] + way * u + (side * (noise(Vec3::new(u * 2.3, 1.0, l.ends[0].x)) - 0.5) + up * (noise(Vec3::new(u * 2.0, 4.0, l.ends[0].z)) - 0.5)) * 0.22 * (u * std::f32::consts::PI).sin();
+    let thick = |u: f32| l.thick[0] + (l.thick[1] - l.thick[0]) * u;
+    let mut tube = |from: Vec3, to: Vec3, r: [f32; 2], bend: Option<&dyn Fn(f32) -> Vec3>, rings: usize, round: usize, bark: f32| {
+        let axis = (to - from).normalize();
+        let a = axis.any_orthonormal_vector();
+        let b = axis.cross(a);
+        let mut p = vec![];
+        for i in 0..=rings {
+            let u = i as f32 / rings as f32;
+            let mid = bend.map_or(from.lerp(to, u), |f| f(u));
+            // Its end is broken off, not cut.
+            for k in 0..round {
+                let (sin, cos) = (k as f32 / round as f32 * std::f32::consts::TAU).sin_cos();
+                let out = a * cos + b * sin;
+                let q = mid + out * r[0];
+                let rough = bark * ((noise(q * 9.0) - 0.5) * 0.5 + (noise(q * 31.0) - 0.5) * 0.45 + (noise(q * 90.0) - 0.5) * 0.2);
+                let end = if i == rings { axis * (noise(out * 6.0 + from) * 2.5 * r[1]) } else { Vec3::ZERO };
+                p.push(mid + out * ((r[0] + (r[1] - r[0]) * u) * (1.0 + rough)) + end);
+            }
+        }
+        let last = p.len() as u32;
+        p.push(bend.map_or(to, |f| f(1.0)));
+        let mut tris = vec![];
+        let n = round as u32;
+        for i in 0..rings as u32 {
+            for k in 0..n {
+                let (q, w) = (i * n + k, i * n + (k + 1) % n);
+                tris.extend([[q, w, q + n], [w, w + n, q + n]]);
+            }
+        }
+        tris.extend((0..n).map(|k| [rings as u32 * n + k, rings as u32 * n + (k + 1) % n, last]));
+        let normals = foreplay_drape::trim::normals(&p, &tris);
+        let c: Vec<Vec3> = p.iter().zip(&normals).map(|(q, n)| {
+            // Grey dead wood, brown where bark still holds; rime on what looks up.
+            let holds = crate::sheets::smooth(0.42, 0.56, noise(*q * 2.7));
+            let wood = Vec3::new(0.17, 0.15, 0.13).lerp(Vec3::new(0.105, 0.070, 0.048), holds) * (0.55 + 0.9 * noise(*q * Vec3::new(24.0, 24.0, 24.0)));
+            wood.lerp(Vec3::new(0.80, 0.84, 0.90), (0.5 * (n.y - 0.2) * noise(*q * 14.0) * 2.0).clamp(0.0, 0.75))
+        }).collect();
+        s.scene.add(&p, &normals, &c, tris.into_iter(), |_| Stuff::Solid { rough: 0.95, coat: 0.05 });
+    };
+    tube(l.ends[0], l.ends[1], l.thick, Some(&at), 260, 40, 0.16);
+    // Broken stubs stand off it all round, none where heads go by.
+    for k in 0..26 {
+        let d = |q: f32| dice(k as f32 * 1.3 + l.ends[0].z, q);
+        let u = 0.06 + 0.92 * d(1.0);
+        let from = at(u);
+        let turn = d(2.0) * std::f32::consts::TAU;
+        let out = (up * turn.cos() + side * turn.sin() + on * 0.45).normalize();
+        if out.y < 0.1 && (from - l.over).with_y(0.0).length() < 1.6 {
+            continue;
+        }
+        let long = 0.10 + 0.75 * d(3.0) * d(4.0);
+        tube(from + out * thick(u) * 0.6, from + out * (thick(u) + long) - Vec3::Y * 0.12 * long, [0.012 + 0.014 * d(5.0), 0.005], None, 8, 9, 0.12);
+    }
+    // Snow lies along the top in one long pillow, broken where it has slid off.
+    let (rings, across) = (420usize, 15usize);
+    let (mut p, mut c) = (vec![], vec![]);
+    for i in 0..=rings {
+        let u = 0.03 + 0.95 * i as f32 / rings as f32;
+        let (mid, r) = (at(u), thick(u));
+        let q = mid * 1.6;
+        let lies = crate::sheets::smooth(0.30, 0.46, noise(q + 5.0));
+        let high = lies * (0.09 + 0.13 * noise(mid * 2.9 + 2.0)) * (r / 0.15).sqrt();
+        let wide = r * (0.80 + 0.35 * noise(mid * 3.7));
+        for k in 0..=across {
+            let w = k as f32 / across as f32 * 2.0 - 1.0;
+            let bulge = (1.0 - w.abs().powf(2.6)).max(0.0).sqrt();
+            let lie = (r * r - (w * wide * 0.92).powi(2)).max(0.0).sqrt() * 0.96;
+            let bump = 0.012 * (noise(mid * 13.0 + side * w) - 0.5);
+            p.push(mid + side * (w * wide * (1.0 + 0.12 * bulge)) + Vec3::Y * (lie + (high + bump) * bulge - 0.02 * (1.0 - lies)));
+            c.push(Vec3::new(0.13, 0.25, 1.0));
+        }
+    }
+    let n = across as u32 + 1;
+    let tris: Vec<[u32; 3]> = (0..rings as u32).flat_map(|i| (0..across as u32).flat_map(move |k| { let q = i * n + k; [[q, q + 1, q + n], [q + 1, q + n + 1, q + n]] })).collect();
+    let mut normals = foreplay_drape::trim::normals(&p, &tris);
+    let flip = normals.iter().map(|n| n.y).sum::<f32>() < 0.0;
+    normals.iter_mut().for_each(|n| if flip { *n = -*n });
+    s.scene.add(&p, &normals, &c, tris.into_iter(), |_| Stuff::Snow { groomed: 0.0 });
 }
