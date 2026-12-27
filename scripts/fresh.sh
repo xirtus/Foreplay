@@ -4,8 +4,14 @@
 #   scripts/fresh.sh          how far this copy is behind, and whether somebody
 #                             changed a file you are working on
 #   scripts/fresh.sh --take   bring the newest code in, if nothing collides
-#   scripts/fresh.sh --new codex/water-foam
+#   scripts/fresh.sh --new [--with-docs] codex/water-foam
 #                             a clean folder of your own on the newest code
+#                             (sparse-checkout excluding docs/ by default; pass
+#                             --with-docs to include docs/)
+#   scripts/fresh.sh --reap [--dry-run] [--yes]
+#                             list merged/clean worktrees and /tmp/target-*
+#                             older than 6h with exact reclaimable GiB
+#                             (dry-run by default; never deletes without --yes)
 #   scripts/fresh.sh --who [path ...]
 #                             who else works on these paths, or on the files
 #                             you changed: open pull requests, what landed
@@ -24,16 +30,44 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 3
 
 take=
+with_docs=
+reap_dry_run=
+reap_yes=
+branch_arg=
 ask="${1:-}"
 [ $# -gt 0 ] && shift
 case "$ask" in
     --take) take=1 ;;
     "" | --who | --done) ;;
     --new)
-        if ! [[ "${1:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
-            echo "Name it like this: scripts/fresh.sh --new <your name>/<what you do>" >&2
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --with-docs) with_docs=1 ;;
+                -*) echo "Unknown option for --new: $1" >&2; exit 64 ;;
+                *)
+                    if [ -n "$branch_arg" ]; then
+                        echo "Name only one branch: scripts/fresh.sh --new [--with-docs] <your name>/<what you do>" >&2
+                        exit 64
+                    fi
+                    branch_arg="$1" ;;
+            esac
+            shift
+        done
+        if ! [[ "$branch_arg" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+            echo "Name it like this: scripts/fresh.sh --new [--with-docs] <your name>/<what you do>" >&2
             exit 64
         fi ;;
+    --reap)
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --dry-run) reap_dry_run=1 ;;
+                --yes) reap_yes=1 ;;
+                *) echo "Unknown option for --reap: $1" >&2; exit 64 ;;
+            esac
+            shift
+        done
+        # Dry-run always wins and is also the default when --yes is omitted.
+        [ -z "$reap_yes" ] && reap_dry_run=1 ;;
     *) sed -n '2,/^set /p' "$0" | sed '$d'; exit 64 ;;
 esac
 
@@ -68,6 +102,172 @@ if [ "$ask" = --done ]; then
     exit 0
 fi
 
+# Reap merged/clean worktrees and stale /tmp/target-* directories older than 6h.
+# Dry-run is purely read-only (no git fetch, no git worktree prune, no deletions).
+if [ "$ask" = --reap ]; then
+    trunk=""
+    if [ -z "$reap_dry_run" ]; then
+        trunk="$(git ls-remote --symref origin HEAD 2>/dev/null | awk '$1 == "ref:" { sub("refs/heads/", "", $2); print $2 }')"
+        if [ -z "$trunk" ] || ! git fetch -q origin "+refs/heads/$trunk:refs/remotes/origin/$trunk"; then
+            echo "Could not reach GitHub; refusing to delete without fresh origin/$trunk." >&2
+            exit 3
+        fi
+    else
+        trunk="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')"
+        if [ -z "$trunk" ]; then
+            if git show-ref --verify --quiet refs/remotes/origin/master; then
+                trunk="master"
+            elif git show-ref --verify --quiet refs/remotes/origin/main; then
+                trunk="main"
+            fi
+        fi
+    fi
+
+    ref=""
+    [ -n "$trunk" ] && git show-ref --verify --quiet "refs/remotes/origin/$trunk" && ref="origin/$trunk"
+    here="$PWD"
+    wt_candidates=()
+    wt_kib=()
+    wt_total_kib=0
+    main_wt=""
+    wt_path=""
+    wt_head=""
+    wt_locked=0
+
+    process_wt() {
+        [ -z "$wt_path" ] && return
+        if [ -z "$main_wt" ]; then
+            main_wt="$wt_path"
+            return
+        fi
+        [ "$wt_path" = "$here" ] && return
+        [ "$wt_locked" -eq 1 ] && return
+        [ ! -d "$wt_path" ] && return
+        [ -z "$ref" ] || [ -z "$wt_head" ] && return
+        if ! git merge-base --is-ancestor "$wt_head" "$ref" 2>/dev/null; then
+            return
+        fi
+        if [ -n "$(git -C "$wt_path" status --porcelain 2>/dev/null)" ]; then
+            return
+        fi
+        kib="$(du -sk "$wt_path" 2>/dev/null | awk '{print $1}')"
+        kib="${kib:-0}"
+        wt_candidates+=("$wt_path")
+        wt_kib+=("$kib")
+        wt_total_kib=$((wt_total_kib + kib))
+    }
+
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            "worktree "*)
+                process_wt
+                wt_path="${line#worktree }"
+                wt_head=""
+                wt_locked=0 ;;
+            "HEAD "*) wt_head="${line#HEAD }" ;;
+            locked*) wt_locked=1 ;;
+            "")
+                process_wt
+                wt_path=""
+                wt_head=""
+                wt_locked=0 ;;
+        esac
+    done < <(git worktree list --porcelain)
+    process_wt
+
+    target_candidates=()
+    target_kib=()
+    target_age_h=()
+    target_total_kib=0
+    while IFS=$'\t' read -r path age_h; do
+        [ -z "$path" ] && continue
+        kib="$(du -sk "$path" 2>/dev/null | awk '{print $1}')"
+        kib="${kib:-0}"
+        target_candidates+=("$path")
+        target_kib+=("$kib")
+        target_age_h+=("$age_h")
+        target_total_kib=$((target_total_kib + kib))
+    done < <(python3 - <<'PY'
+import glob
+import os
+import time
+
+cutoff = 6 * 3600
+now = time.time()
+for path in sorted(glob.glob("/tmp/target-*")):
+    if os.path.islink(path) or not os.path.isdir(path):
+        continue
+    newest = os.lstat(path).st_mtime
+    try:
+        with os.scandir(path) as it:
+            for entry in it:
+                try:
+                    newest = max(newest, entry.stat(follow_symlinks=False).st_mtime)
+                    if entry.is_dir(follow_symlinks=False):
+                        with os.scandir(entry.path) as sub:
+                            for child in sub:
+                                try:
+                                    newest = max(newest, child.stat(follow_symlinks=False).st_mtime)
+                                except OSError:
+                                    pass
+                except OSError:
+                    pass
+    except OSError:
+        continue
+    age = now - newest
+    if age > cutoff:
+        print(f"{path}\t{age / 3600:.2f}")
+PY
+    )
+
+    fmt_gib() {
+        awk -v k="$1" 'BEGIN { printf "%.3f", k / 1048576 }'
+    }
+
+    echo "Reap scan (ref: ${ref:-none}):"
+    if [ "${#wt_candidates[@]}" -eq 0 ]; then
+        echo "  Merged/clean worktrees: 0"
+    else
+        echo "  Merged/clean worktrees: ${#wt_candidates[@]}"
+        for i in "${!wt_candidates[@]}"; do
+            echo "    [worktree] $(fmt_gib "${wt_kib[$i]}") GiB  merged+clean  ${wt_candidates[$i]}"
+        done
+    fi
+    if [ "${#target_candidates[@]}" -eq 0 ]; then
+        echo "  Stale /tmp/target-* (>6h): 0"
+    else
+        echo "  Stale /tmp/target-* (>6h): ${#target_candidates[@]}"
+        for i in "${!target_candidates[@]}"; do
+            echo "    [tmp-target] $(fmt_gib "${target_kib[$i]}") GiB  age=${target_age_h[$i]}h  ${target_candidates[$i]}"
+        done
+    fi
+    total_kib=$((wt_total_kib + target_total_kib))
+    echo "Summary:"
+    echo "  Worktrees: $(fmt_gib "$wt_total_kib") GiB (${#wt_candidates[@]})"
+    echo "  /tmp/target-* (>6h): $(fmt_gib "$target_total_kib") GiB (${#target_candidates[@]})"
+    echo "  Total reclaimable: $(fmt_gib "$total_kib") GiB"
+
+    if [ -n "$reap_dry_run" ]; then
+        echo "Dry run: nothing deleted. Re-run with --reap --yes to delete listed items."
+        exit 0
+    fi
+
+    for wt in "${wt_candidates[@]}"; do
+        echo "Removing worktree: $wt"
+        git worktree remove "$wt" || echo "  skipped (failed to remove cleanly): $wt" >&2
+    done
+    for path in "${target_candidates[@]}"; do
+        case "$path" in
+            /tmp/target-*)
+                if [ ! -L "$path" ] && [ -d "$path" ]; then
+                    echo "Removing stale target: $path"
+                    rm -rf -- "$path"
+                fi ;;
+        esac
+    done
+    exit 0
+fi
+
 # The branch everybody works from. Asked for each time, as it can change.
 trunk="$(git ls-remote --symref origin HEAD 2>/dev/null | awk '$1 == "ref:" { sub("refs/heads/", "", $2); print $2 }')"
 if [ -z "$trunk" ] || ! git fetch -q origin "+refs/heads/$trunk:refs/remotes/origin/$trunk"; then
@@ -85,22 +285,44 @@ fi
 if [ "$ask" = --new ]; then
     main="$(git worktree list --porcelain | awk 'NR == 1 { sub("worktree ", ""); print }')"
     home="$main-work"
-    dir="$home/${1//\//-}"
-    if ! git worktree add -q --no-track -b "$1" "$dir" "$new"; then
-        exit 2
+    dir="$home/${branch_arg//\//-}"
+    if [ -n "$with_docs" ]; then
+        if ! git worktree add -q --no-track -b "$branch_arg" "$dir" "$new"; then
+            exit 2
+        fi
+    else
+        if ! git worktree add -q --no-track --no-checkout -b "$branch_arg" "$dir" "$new"; then
+            exit 2
+        fi
+        if ! git config extensions.worktreeConfig true \
+            || ! git -C "$dir" config --worktree core.sparseCheckout true \
+            || ! git -C "$dir" sparse-checkout set --no-cone '/*' '!/docs/' \
+            || ! git -C "$dir" checkout -q "$branch_arg"; then
+            echo "Could not configure sparse checkout for $dir." >&2
+            exit 2
+        fi
     fi
     # Each folder builds into its own target/. One shared build folder looks
     # quicker, but Cargo judges by file times: it then hands you the program
     # another folder built from other code, and says nothing. sccache goes by
     # what is in the files, so that one is safe to share.
-    if [ ! -e "$home/.cargo/config.toml" ] && command -v sccache >/dev/null; then
+    has_sccache=
+    if command -v sccache >/dev/null 2>&1 && sccache --version >/dev/null 2>&1; then
+        has_sccache=1
+    fi
+    if [ -n "$has_sccache" ] && [ ! -e "$home/.cargo/config.toml" ]; then
         mkdir -p "$home/.cargo"
         printf '[build]\nrustc-wrapper = "sccache"\nincremental = false\n' >"$home/.cargo/config.toml"
+    elif [ -z "$has_sccache" ] && [ -e "$home/.cargo/config.toml" ] && grep -q 'rustc-wrapper *= *"sccache"' "$home/.cargo/config.toml"; then
+        echo "WARNING: $home/.cargo/config.toml enables sccache, but sccache is not installed or runnable." >&2
     fi
     echo "Your folder: $dir"
-    echo "It is on branch $1, on the newest $trunk. Work only there: cd \"$dir\""
+    echo "It is on branch $branch_arg, on the newest $trunk. Work only there: cd \"$dir\""
+    if [ -z "$with_docs" ]; then
+        echo "Sparse checkout active: docs/ excluded (pass --with-docs to include docs/, or run: git sparse-checkout disable)."
+    fi
     [ -n "${CARGO_TARGET_DIR:-}" ] && echo "Run this first, or you may test another folder's program: unset CARGO_TARGET_DIR"
-    command -v sccache >/dev/null || echo "SLOW FIRST BUILD: sccache is not installed. With it new folders share what is already built: brew install sccache (macOS) or cargo install sccache --locked"
+    [ -z "$has_sccache" ] && echo "SLOW FIRST BUILD: sccache is not installed. With it new folders share what is already built: brew install sccache (macOS) or cargo install sccache --locked"
     echo "When it is pushed and you are finished: scripts/fresh.sh --done"
     exit 0
 fi
