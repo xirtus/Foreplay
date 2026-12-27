@@ -342,6 +342,13 @@ impl Lid {
             - self.shade * (a + 1.6 * (self.shade - 0.035)).sin().max(0.0).powi(2)
     }
 
+    /// How far the feathers stay off it there: a round one keeps them out of its
+    /// corners only, up to an almond they come close all round.
+    #[must_use]
+    pub fn clear(&self, a: f32) -> f32 {
+        self.rim(a).max(if self.almond[1] < 1.0 { 0.0 } else { 1.0 })
+    }
+
     /// Its skin at angle `a`, `t` from the wet edge on the ball to the
     /// feathers: how far from the middle, how far out from the middle of the
     /// ball, and its colour. All in millimetres for a `ball` of that radius
@@ -378,6 +385,8 @@ impl Lid {
         // It lies on the ball inside, and dips into the skin outside.
         let down = 0.9 * fat * smooth(0.72, 1.0, t);
         let wet = smooth(0.20, 0.08, t);
+        // Round an almond the feathers lie on the ball, and the lid on them.
+        let stand = if self.almond[1] < 1.0 { 0.06 * ball * smooth(0.0, 0.35, t) } else { 0.0 };
         let colour = self
             .ring
             .lerp(self.bead, smooth(0.05, 0.45, bead) * self.bold.min(1.0))
@@ -387,7 +396,7 @@ impl Lid {
             * (1.0 + (wide - fat) / open * 1.0 * smooth(0.25, 0.6, t));
         (
             r,
-            on(r.min(rim * 1.05)) + high - down + 1.10 * cover,
+            on(r.min(rim * 1.05)) + high - down + 1.10 * cover + stand,
             colour.lerp(self.ring * 0.10, 0.85 * wet),
         )
     }

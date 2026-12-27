@@ -628,6 +628,19 @@ impl Kind {
         vec2(d.dot(x), d.dot(y))
     }
 
+    /// How far feathers at a place have to stand up to lie over the ball: round
+    /// an almond they cover all of it but the opening.
+    fn over_ball(&self, eye: (Vec3, Vec3), p: Vec3, out: Vec3) -> f32 {
+        if self.lid.almond[1] >= 1.0 {
+            return 0.0;
+        }
+        let flip = vec3(-p.x.signum(), 1.0, 1.0);
+        let (d, out) = (p * flip - eye.0, out * flip);
+        let (along, ball) = (d.dot(out), 1.03 * self.ball);
+        let left = ball * ball - (d.length_squared() - along * along);
+        if left > 0.0 { (left.sqrt() - along).max(0.0) } else { 0.0 }
+    }
+
     /// Its eye, to grow and draw with `foreplay_eyes`: the ball has a radius of
     /// 12 there and of [`Kind::ball`] here. Fibres run fine and straight from
     /// the pupil out, without the pits of a person's.
@@ -780,7 +793,7 @@ impl Kind {
         let (s, open) = (self.size(), self.open);
         let [neck, _, tail] = shape.marks;
         let eye = self.eye(body, flying);
-        let rim = 1.0 + 0.72 * self.lid.fat;
+        let rim = 1.0 + if self.lid.almond[1] < 1.0 { 1.05 } else { 0.72 } * self.lid.fat;
         let grown = |a, r, seed| {
                 let p = body.at(a, r);
                 let from = if a < neck {
@@ -917,6 +930,12 @@ impl Kind {
                     // Those of the neck are gutters, with a shadow between two of them.
                     one.dome = 0.16 + 0.34 * smooth(0.22, 0.50, q) * smooth(1.1, 0.8, q);
                     one.rise[1] += 0.03 * cut.long * own(seed ^ 0x9e1) * smooth(0.10, 0.25, q) * smooth(0.9, 0.6, q);
+                }
+                if from < 2.5 * open {
+                    for (rise, on) in one.rise.iter_mut().zip([0.0, 0.7 * long]) {
+                        let a = a + on;
+                        *rise += self.over_ball(eye, body.at(a, r), body.out(a, r));
+                    }
                 }
                 Some(one)
             };
@@ -1814,7 +1833,7 @@ impl Kind {
                 let (a, r) = place(k);
                 let (p, bare) = self.hide_at(body, flying, a, r);
                 let d = Self::off(eye, p);
-                let near = d.length() / self.lid.rim(d.y.atan2(d.x)).max(1.0);
+                let near = d.length() / self.lid.clear(d.y.atan2(d.x));
                 // It makes room for the ball.
                 let sink = 0.45 * self.ball * smooth(self.open * (1.25 - 0.13 * self.lid.corners[0]), self.open * 0.8, near);
                 let flesh = bare.or_else(|| hide(p, a, r)).unwrap_or(Vec3::splat(0.02));
@@ -1838,7 +1857,7 @@ impl Kind {
             for k in 0..grid.len() {
                 let ((a, r), p) = (place(k), grid[k].0);
                 let d = Self::off(eye, p);
-                let clear = d.length() - self.open * self.lid.rim(d.y.atan2(d.x)).max(1.0);
+                let clear = d.length() - self.open * self.lid.clear(d.y.atan2(d.x));
                 let near = smooth(0.8, 3.0, clear) * smooth(0.0, 1.5, a);
                 let bare = self.bill.naked(self.unbowed(flying, p)) > 0.0;
                 c.body.vertices[first + k].hair = if bare { 0.0 } else { near * self.down(flying, a, r) };

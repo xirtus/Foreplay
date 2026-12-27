@@ -321,7 +321,7 @@ impl Bird {
                         let (p, bare) = kind.hide_at(&body, flying, a, r);
                         let near = if a < face {
                             let d = Kind::off(eye, p);
-                            d.length() / kind.lid.rim(d.y.atan2(d.x)).max(1.0)
+                            d.length() / kind.lid.clear(d.y.atan2(d.x))
                         } else {
                             99.0
                         };
