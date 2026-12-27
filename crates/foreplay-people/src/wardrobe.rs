@@ -243,7 +243,7 @@ impl Dressed {
             }
         }
         self.wear_loose(design, fabric);
-        if !self.settle(see) {
+        if !self.settle(tuck && design.trousers.is_none(), see) {
             return false;
         }
         if need {
@@ -306,18 +306,20 @@ impl Dressed {
     /// before the first [`Self::step`], inner garments first.
     pub fn put_on(&mut self, cut: Cut, style: &Style, fabric: &Fabric) {
         self.put_on_loose(cut, style, fabric);
-        self.settle(&mut |_| true);
+        self.settle(false, &mut |_| true);
     }
 
-    fn settle(&mut self, see: &mut dyn FnMut(&Self) -> bool) -> bool {
+    /// `loose` is what closes at the waist without being cut to it: with nothing to hold it, it
+    /// would slide to the widest part of the seat first.
+    fn settle(&mut self, loose: bool, see: &mut dyn FnMut(&Self) -> bool) -> bool {
         // Cloth taken off a hanger does not whip about.
         let drag = std::mem::replace(&mut self.cloth.drag, 9.0);
         // a bib would fall over and a tube slide down before anything held it
-        if matches!(self.worn.last().map(|w| w.cut), Some(Cut::Made(Top::Bib { .. } | Top::Tube { .. }))) {
+        if loose || matches!(self.worn.last().map(|w| w.cut), Some(Cut::Made(Top::Bib { .. } | Top::Tube { .. }))) {
             self.hold(self.worn.len() - 1);
         }
         for k in 0..24 {
-            if k == 12 {
+            if k == 12 && !loose {
                 self.hold(self.worn.len() - 1);
             }
             self.cloth.step(&self.body, 1.0 / 60.0);
