@@ -327,22 +327,26 @@ jobs:
           run_lib_tests() {
             local crate_list=("$@")
             local other_args=()
-            local run_render_serial=false
+            local serial_args=()
             for p in "${crate_list[@]}"; do
-              if [ "$p" = "foreplay-render" ]; then
-                run_render_serial=true
-              else
-                other_args+=(-p "$p")
-              fi
+              case "$p" in
+                foreplay-render|foreplay-rays-gate|foreplay-editor|foreplay-player)
+                  serial_args+=(-p "$p")
+                  ;;
+                *)
+                  other_args+=(-p "$p")
+                  ;;
+              esac
             done
             if [ "${#other_args[@]}" -gt 0 ]; then
               cargo test --locked --lib --no-fail-fast "${other_args[@]}"
             fi
-            if [ "$run_render_serial" = true ]; then
+            if [ "${#serial_args[@]}" -gt 0 ]; then
               # Mesa lavapipe (libvulkan_lvp.so) segfaults under concurrent wgpu device
-              # create/destroy threads; serialize libtest threads while LP_NUM_THREADS=2
-              # still saturates the 2-vCPU runner per dispatch.
-              cargo test --locked --lib --no-fail-fast -p foreplay-render -- --test-threads=1
+              # create/destroy threads across foreplay-{render,rays-gate,editor,player};
+              # serialize libtest threads while LP_NUM_THREADS=2 still saturates the
+              # 2-vCPU runner per dispatch.
+              cargo test --locked --lib --no-fail-fast "${serial_args[@]}" -- --test-threads=1
             fi
           }
 
