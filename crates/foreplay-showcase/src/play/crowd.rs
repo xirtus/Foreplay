@@ -563,7 +563,12 @@ impl Crowd {
     pub fn sounds(&self, mix: &mut IslandSoundscape) {
         for (i, (w, v)) in self.walkers.iter().zip(&self.voices).enumerate() {
             if let Some((line, t)) = v.sound(self.stands.clock).filter(|_| w.inside.is_none()) {
-                mix.set_voice(i as u32, line, w.pos + Vec3::Y * MOUTH, t);
+                let effort = if v.delivery() == Some(foreplay_persona::Delivery::Sung) {
+                    foreplay_audio::VoiceEffort::Sung
+                } else {
+                    foreplay_audio::VoiceEffort::Conversational
+                };
+                mix.set_voice_with_effort(i as u32, line, w.pos + Vec3::Y * MOUTH, t, effort);
             }
         }
     }
