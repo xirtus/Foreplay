@@ -1075,12 +1075,12 @@ impl Walker {
         self.at += (fall.push + leans * tips) * dt;
         self.at.y = toward(self.at.y, under(self.at), 9.0 * quick, dt);
         // Held by the head it hangs down behind, clear of the ground.
-        let hangs = 0.30 * h * (0.75 * fall.raise).min(1.0).sin();
         // On a slope it lies as that does, along its trunk and across it.
         let part = ease((over / FLAT).clamp(0.0, 1.0));
         let along = body * Vec3::Z;
         let rises = |way: Vec3| (under(self.at + way * 0.45 * h) - under(self.at - way * 0.45 * h)) / (0.9 * h);
         let (up, aside) = (rises(along).atan(), rises(leans).atan());
+        let hangs = 0.30 * h * (-self.pitch - up * part).max(0.0).sin();
         self.lay = toward(self.lay, aside * part, 9.0 * quick, dt);
         self.pitch = toward(self.pitch, -(0.75 * fall.raise).min(1.0) - up * part, 6.0, dt);
         // Its trunk is not right over its middle then: its ground is what is under the trunk.
