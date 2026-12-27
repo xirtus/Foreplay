@@ -20,7 +20,7 @@ use foreplay_eris::cast::Who;
 use foreplay_eris::living::land::{PlaceId, PlaceKind};
 use foreplay_eris::living::life::{Act, DAY, HOUR, Id, Mode, Time};
 use foreplay_eris::living::plan::{Lot, Plan, Way};
-use foreplay_eris::living::wounds::{Blow, How, Site};
+use foreplay_eris::living::wounds::{Blow, Care, How, Injury, Site, Wound};
 use foreplay_motion::reflex::Aches;
 use foreplay_eris::living::World;
 use foreplay_gameplay::WorldQuery;
@@ -219,6 +219,20 @@ impl Lives {
                 town.accident(*id, Blow { how: How::RunOver, spot: Some(spot), hard });
             }
             town.advance(2 * HOUR);
+        }
+        // Or just these, such as `5=BrokenArm/3+BlackEye/2`: who, what, and how many days ago. They
+        // have been to the clinic.
+        for one in std::env::var("FP_HURT").iter().flat_map(|s| s.split(',')) {
+            let Some((id, all)) = one.split_once('=').and_then(|(k, all)| Some((*who.get(k.parse::<usize>().ok()?)?, all))) else { continue };
+            for part in all.split('+') {
+                let (name, days) = part.split_once('/').unwrap_or((part, "1"));
+                let what = Wound::ALL.iter().find(|w| format!("{w:?}") == name).unwrap_or_else(|| panic!("no wound is called {name}"));
+                let days: f32 = days.parse().unwrap_or(1.0);
+                let mut i = Injury::new(*what, true, town.now.saturating_sub((days * DAY as f32) as Time), 0);
+                i.care = Care::Treated;
+                i.bad -= (i.bad - i.stays) * (days / i.days_left().unwrap_or(f32::INFINITY)).min(1.0);
+                town.who_mut(id).injuries.push(i);
+            }
         }
         for id in &who {
             town.embody(*id);
