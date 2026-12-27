@@ -126,6 +126,7 @@ fn room(s: &mut Set) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    std::fs::create_dir_all(&args[1]).expect("a folder for the pictures");
     let num = |i: usize| args[i].parse::<f32>().unwrap();
     let (w, h, rays) = (num(3) as usize, num(4) as usize, num(5) as u32);
     let things: Vec<Vec3> = args[9..].iter().map(|a| { let n: Vec<f32> = a.split(',').map(|n| n.parse().unwrap()).collect(); v(n[0], n[1], n[2]) }).collect();
