@@ -4,6 +4,7 @@
 //! `[ ForeplayParkDemo.fscn × ] [ UI_HUD.fscn × ] [ + ]`
 //! allowing multiple scenes to remain open concurrently with independent undo stacks.
 
+use crate::feel_hub_panel::FeelHubSceneState;
 use foreplay_harness::HarnessSession;
 use foreplay_ir::{IrScene, NodeId};
 
@@ -16,6 +17,7 @@ pub struct OpenSceneDoc {
     pub session: HarnessSession,
     pub selected_node: Option<NodeId>,
     pub is_dirty: bool,
+    pub feel_hub: FeelHubSceneState,
 }
 
 impl OpenSceneDoc {
@@ -29,6 +31,7 @@ impl OpenSceneDoc {
             session: HarnessSession::new(scene),
             selected_node: None,
             is_dirty: false,
+            feel_hub: FeelHubSceneState::default(),
         }
     }
 

@@ -239,6 +239,11 @@ impl Breaking {
         self.shows(round as usize, t, g)
     }
 
+    /// How far the lowest of what can carry weight is over the floor.
+    fn over(&self, g: &Globals) -> f32 {
+        self.parts.iter().map(|(j, high)| g.pos[*j].y - high).fold(f32::MAX, f32::min).max(0.0)
+    }
+
     fn shows(&self, round: usize, t: f32, g: &mut Globals) -> [bool; 5] {
         let all = &self.rounds[round];
         let at = (t * FPS).clamp(0.0, (all.len() - 1) as f32);
@@ -269,6 +274,10 @@ pub struct Breaker {
     /// What the last change left over: turns of the joints, and where hips, feet and hands were.
     turns: Vec<Quat>,
     ends: [Vec3; 5],
+    /// How high over the floor all of them was at that moment.
+    flew: f32,
+    /// How much of what they were higher than the new move has them is still there, 1 to 0.
+    kept: f32,
     /// Seconds since then, and in how many it is gone.
     since: f32,
     fades: f32,
@@ -295,6 +304,9 @@ const ALIKE: f32 = 0.08;
 /// Nobody changes over again before this many pictures.
 const STAYS: usize = 16;
 
+/// Seconds in which somebody comes down who lost hold in the middle of a change.
+const DROPS: f32 = 0.18;
+
 impl Breaker {
     /// Starts `round` with the hips over `at`.
     #[must_use]
@@ -302,7 +314,7 @@ impl Breaker {
         let first = breaking.rounds[round as usize][0].hips;
         let to = (at - first).with_y(0.0);
         let turns = vec![Quat::IDENTITY; breaking.sk.len()];
-        Self { wants: None, goes: round as usize, round: round as usize, at: 0.0, turn: Quat::IDENTITY, to, turns, ends: [Vec3::ZERO; 5], since: 9.0, fades: 1.0, seed: seed.max(1), changes: 0 }
+        Self { wants: None, goes: round as usize, round: round as usize, at: 0.0, turn: Quat::IDENTITY, to, turns, ends: [Vec3::ZERO; 5], flew: 0.0, kept: 1.0, since: 9.0, fades: 1.0, seed: seed.max(1), changes: 0 }
     }
 
     /// Which move it is now.
@@ -341,14 +353,16 @@ impl Breaker {
             self.wants = None;
         }
         let on = self.shows(b, g);
+        let flies = b.over(g);
         // What is left over of the last change.
         let left = 1.0 - smooth(self.since / self.fades);
         if left > 0.0 {
             for (r, d) in g.rot.iter_mut().zip(&self.turns) {
                 *r = (Quat::IDENTITY.slerp(*d, left) * *r).normalize();
             }
-            let goals: [Vec3; 4] = std::array::from_fn(|k| g.pos[b.limbs[k].joints[2]] + self.ends[k + 1] * left);
-            let hips = g.pos[0] + self.ends[0] * left;
+            let ends = self.ends.map(|e| e * Vec3::new(1.0, if e.y > 0.0 { smooth(self.kept) } else { 1.0 }, 1.0) * left);
+            let goals: [Vec3; 4] = std::array::from_fn(|k| g.pos[b.limbs[k].joints[2]] + ends[k + 1]);
+            let hips = g.pos[0] + ends[0];
             places(&b.sk, hips, g);
             for (limb, goal) in b.limbs.iter().zip(goals) {
                 let low = b.parts[limb.part].1;
@@ -359,6 +373,10 @@ impl Breaker {
             // Half way between two moves the head may be lower than in either.
             let deep = b.parts[TRUNK..].iter().map(|(j, high)| 0.6 * high - g.pos[*j].y).fold(0.0, f32::max);
             g.pos.iter_mut().for_each(|p| p.y += deep);
+            // And nobody hangs in the air there: who lets go with the hands comes down, and stays.
+            if b.over(g) > self.flew * left + flies * (1.0 - left) + 0.005 {
+                self.kept = (self.kept - dt / DROPS).max(0.0);
+            }
             tips_clear(&b.sk, g);
         }
         on
@@ -380,6 +398,7 @@ impl Breaker {
         // Where they are now; `g` may hold somebody else.
         let mut was = Globals::default();
         self.shows(b, &mut was);
+        (self.flew, self.kept) = (b.over(&was), 1.0);
         (self.to, self.turn) = (self.turn * way.to + self.to, (self.turn * way.turn).normalize());
         (self.round, self.at, self.since) = (way.round, way.picture as f32 / FPS, 0.0);
         self.fades = (0.3 + way.off).min(STAYS as f32 / FPS);
@@ -945,12 +964,15 @@ mod tests {
             let (mut was, mut fast, mut deep, mut waited) = (Globals::default(), vec![], 0.0f32, 0.0f32);
             let mut waits = vec![];
             let mut lefts = vec![];
+            let (mut flies, mut hung) = (0.0f32, 0.0f32);
             let mut order = (0..8).cycle().map(|k| Round::ALL[(k * 3 + seed as usize) % 8]);
             one.wants = order.next();
             for f in 0..60 * 120 {
                 let n = one.changes;
                 one.step(&b, 1.0 / 60.0, &mut g);
                 waited += 1.0 / 60.0;
+                flies = if b.over(&g) > 0.05 { flies + 1.0 / 60.0 } else { 0.0 };
+                hung = hung.max(if one.since < one.fades { flies } else { 0.0 });
                 if one.changes > n {
                     lefts.push(one.ends.iter().map(|e| e.length()).fold(0.0, f32::max));
                 }
@@ -969,6 +991,7 @@ mod tests {
             let (half, most) = (lefts[lefts.len() / 2], lefts[lefts.len() - 1]);
             let (longest, fastest) = (waits.iter().copied().fold(0.0, f32::max), fast.iter().copied().fold(0.0, f32::max));
             println!("{} changes, at most {longest:.1} s to a move, left over {:.0} mm (half of them) and {:.0}, fastest {fastest:.1} m/s, deepest {:.0} mm", one.changes, half * 1e3, most * 1e3, deep * 1e3);
+            assert!(hung < 0.15, "hangs in the air for {hung:.2} s while changing over");
             assert!(waits.len() > 30 && longest < 10.0, "gets into every move: {waits:.0?}");
             assert!(half < 0.33 && most < 0.45, "changes only where the two are alike");
             assert!(fastest < 20.0 && deep < 0.003, "nothing jumps, nothing goes through the floor");

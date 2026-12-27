@@ -22,7 +22,17 @@ pub enum FeelHubTab {
     Presets,
 }
 
-/// Persistent panel state (survives PIE stop so A/B slots and the export stay available).
+/// Per-scene tuning state stored on [`crate::scene_doc::OpenSceneDoc`] so switching scenes
+/// never leaks baselines, A/B slots, or export text across scenes.
+#[derive(Clone, Debug, Default)]
+pub struct FeelHubSceneState {
+    pub tuner: FeelTuner,
+    pub last_slot: Option<FeelSlot>,
+    pub last_export: String,
+}
+
+/// Persistent panel state (survives PIE stop so A/B slots and the export stay available;
+/// `tuner`, `last_slot`, and `last_export` are swapped per scene on document switches).
 #[derive(Debug)]
 pub struct FeelHubState {
     pub open: bool,
@@ -32,6 +42,24 @@ pub struct FeelHubState {
     pub tuner: FeelTuner,
     pub last_slot: Option<FeelSlot>,
     pub last_export: String,
+}
+
+impl FeelHubState {
+    /// Moves the active scene's Feel Hub tuning state out for storage on its `OpenSceneDoc`.
+    pub fn take_scene_state(&mut self) -> FeelHubSceneState {
+        FeelHubSceneState {
+            tuner: std::mem::take(&mut self.tuner),
+            last_slot: self.last_slot.take(),
+            last_export: std::mem::take(&mut self.last_export),
+        }
+    }
+
+    /// Loads a scene document's Feel Hub tuning state into the active panel.
+    pub fn set_scene_state(&mut self, scene: FeelHubSceneState) {
+        self.tuner = scene.tuner;
+        self.last_slot = scene.last_slot;
+        self.last_export = scene.last_export;
+    }
 }
 
 impl Default for FeelHubState {
@@ -276,5 +304,102 @@ mod tests {
         app.execute_command(cmd);
         app.pie_stop();
         assert_eq!(app.session.tree.active_scene.feel_overrides["player.combat.hit_stop_ms"], 70.0);
+    }
+
+    #[test]
+    fn batched_preset_ab_and_reset_record_feel_changes_and_undo_in_one_step() {
+        let mut app = ForeplayEditorApp::new("FeelHubBatchAtlas");
+        let hs = foreplay_core::feel_hub::find_dial("combat.hit_stop_ms").unwrap();
+        let seed_cmd = tune_command(&app.session.tree.active_scene, "player", hs, 80.0);
+        app.execute_command(seed_cmd);
+        app.feel_hub_state.tuner.track_target(&app.session.tree.active_scene, "player");
+
+        let before_preset = app.session.tree.active_scene.feel_overrides.clone();
+        let preset = foreplay_core::feel_hub::find_preset("parry_duel").unwrap();
+        app.execute_command(preset_command(&app.session.tree.active_scene, "player", preset));
+
+        let preset_tick = app.atlas_recorder.latest_tick().expect("preset tick recorded");
+        let preset_view = app.atlas_recorder.scrub_to_tick(preset_tick).expect("preset frame exists");
+        assert_eq!(preset_view.active_feel_changes.len(), preset.values.len());
+        assert!(preset_view.active_feel_changes.iter().any(|c| {
+            c.key == "player.combat.parry_window_ms" && c.old_value.is_none() && c.new_value == 200.0
+        }));
+        assert!(preset_view.active_feel_changes.iter().any(|c| {
+            c.key == "player.combat.hit_stop_ms" && c.old_value == Some(80.0) && c.new_value == 70.0
+        }));
+
+        // One preset must remain one undo step.
+        app.undo();
+        assert_eq!(app.session.tree.active_scene.feel_overrides, before_preset);
+
+        // Re-apply parry_duel into slot A, heavyweight into slot B, then recall slot A via Batch.
+        app.execute_command(preset_command(&app.session.tree.active_scene, "player", preset));
+        app.feel_hub_state.tuner.save_slot(&app.session.tree.active_scene, FeelSlot::A);
+        let heavy = foreplay_core::feel_hub::find_preset("heavyweight").unwrap();
+        app.execute_command(preset_command(&app.session.tree.active_scene, "player", heavy));
+        app.feel_hub_state.tuner.save_slot(&app.session.tree.active_scene, FeelSlot::B);
+
+        let recall_a = app
+            .feel_hub_state
+            .tuner
+            .recall_slot_command(&app.session.tree.active_scene, FeelSlot::A)
+            .expect("slot A command");
+        app.execute_command(recall_a);
+        let ab_tick = app.atlas_recorder.latest_tick().expect("A/B tick recorded");
+        let ab_view = app.atlas_recorder.scrub_to_tick(ab_tick).expect("A/B frame exists");
+        assert!(ab_view.active_feel_changes.iter().any(|c| {
+            c.key == "player.combat.hit_stop_ms" && c.old_value == Some(200.0) && c.new_value == 70.0
+        }));
+
+        // Reset via Batch records keys whose baseline is Some(value).
+        let reset_cmd = app.feel_hub_state.tuner.reset_command(&app.session.tree.active_scene);
+        app.execute_command(reset_cmd);
+        let reset_tick = app.atlas_recorder.latest_tick().expect("reset tick recorded");
+        let reset_view = app.atlas_recorder.scrub_to_tick(reset_tick).expect("reset frame exists");
+        assert!(reset_view.active_feel_changes.iter().any(|c| {
+            c.key == "player.combat.hit_stop_ms" && c.old_value == Some(70.0) && c.new_value == 80.0
+        }));
+    }
+
+    #[test]
+    fn feel_hub_state_is_scoped_per_scene_on_switch() {
+        let mut app = ForeplayEditorApp::new("SceneA");
+        let hs = foreplay_core::feel_hub::find_dial("combat.hit_stop_ms").unwrap();
+
+        // Scene A starts at 110 ms, gets tuned to 220 ms, saves slot A and export text.
+        app.execute_command(tune_command(&app.session.tree.active_scene, "player", hs, 110.0));
+        app.feel_hub_state.tuner.track_target(&app.session.tree.active_scene, "player");
+        app.execute_command(tune_command(&app.session.tree.active_scene, "player", hs, 220.0));
+        app.feel_hub_state.tuner.save_slot(&app.session.tree.active_scene, FeelSlot::A);
+        app.feel_hub_state.last_slot = Some(FeelSlot::A);
+        app.feel_hub_state.last_export = "scene A export".to_string();
+
+        // Switch to a new Scene B: no baseline, A/B slot, or export from Scene A may leak.
+        app.open_or_switch_scene("SceneB", None);
+        assert!(!app.feel_hub_state.tuner.has_slot(FeelSlot::A));
+        assert!(app.feel_hub_state.last_slot.is_none());
+        assert!(app.feel_hub_state.last_export.is_empty());
+
+        // Reset before tracking Scene B must be a no-op (never writes Scene A's 110 ms).
+        let noop_reset = app.feel_hub_state.tuner.reset_command(&app.session.tree.active_scene);
+        app.execute_command(noop_reset);
+        assert!(app.session.tree.active_scene.feel_overrides.is_empty());
+
+        // Track and tune Scene B (original 45 ms -> 190 ms); Reset must restore 45 ms.
+        app.execute_command(tune_command(&app.session.tree.active_scene, "player", hs, 45.0));
+        app.feel_hub_state.tuner.track_target(&app.session.tree.active_scene, "player");
+        app.execute_command(tune_command(&app.session.tree.active_scene, "player", hs, 190.0));
+        let reset_b = app.feel_hub_state.tuner.reset_command(&app.session.tree.active_scene);
+        app.execute_command(reset_b);
+        assert_eq!(app.session.tree.active_scene.feel_overrides["player.combat.hit_stop_ms"], 45.0);
+
+        // Switching back to Scene A restores Scene A's tuner, slot A, export, and 110 ms baseline.
+        app.switch_to_scene_index(0);
+        assert!(app.feel_hub_state.tuner.has_slot(FeelSlot::A));
+        assert_eq!(app.feel_hub_state.last_slot, Some(FeelSlot::A));
+        assert_eq!(app.feel_hub_state.last_export, "scene A export");
+        let reset_a = app.feel_hub_state.tuner.reset_command(&app.session.tree.active_scene);
+        app.execute_command(reset_a);
+        assert_eq!(app.session.tree.active_scene.feel_overrides["player.combat.hit_stop_ms"], 110.0);
     }
 }
