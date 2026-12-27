@@ -536,6 +536,30 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
+fn static_sun_prepass_packed_wgsl() -> String {
+    const STRUCT_END: &str = "struct RaysHouseSurface {\n    pos_depth: vec4<f32>,\n    normal_roughness: vec4<f32>,\n    albedo_metallic: vec4<f32>,\n    motion_flags_id: vec4<f32>,\n};\n";
+    let mut out = WGSL_STATIC_SUN_PREPASS.to_string();
+    assert!(out.contains(STRUCT_END), "static sun surface struct changed");
+    out = out.replacen(
+        STRUCT_END,
+        &format!(
+            "{STRUCT_END}\n{}\n{}\n",
+            super::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE,
+            super::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC,
+        ),
+        1,
+    );
+    out = out.replace(
+        "var<storage, read> trace_surf: array<RaysHouseSurface>;",
+        "var<storage, read> trace_surf: array<PackedRaysHouseSurface>;",
+    );
+    out = out.replace(
+        "let surf = trace_surf[tidx];",
+        "let surf = rh_unpack_surface(trace_surf[tidx]);",
+    );
+    out
+}
+
 // ---------------------------------------------------------------------------------------------
 // GPU side of the tier, owned by `RayPipeline`.
 
@@ -590,31 +614,7 @@ impl StaticSunTier {
         self.grid.as_ref().map_or(0, |g| g.gpu_bytes() as u64)
     }
 
-    fn static_sun_prepass_packed_wgsl() -> String {
-    const STRUCT_END: &str = "struct RaysHouseSurface {\n    pos_depth: vec4<f32>,\n    normal_roughness: vec4<f32>,\n    albedo_metallic: vec4<f32>,\n    motion_flags_id: vec4<f32>,\n};\n";
-    let mut out = WGSL_STATIC_SUN_PREPASS.to_string();
-    assert!(out.contains(STRUCT_END), "static sun surface struct changed");
-    out = out.replacen(
-        STRUCT_END,
-        &format!(
-            "{STRUCT_END}\n{}\n{}\n",
-            super::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE,
-            super::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC,
-        ),
-        1,
-    );
-    out = out.replace(
-        "var<storage, read> trace_surf: array<RaysHouseSurface>;",
-        "var<storage, read> trace_surf: array<PackedRaysHouseSurface>;",
-    );
-    out = out.replace(
-        "let surf = trace_surf[tidx];",
-        "let surf = rh_unpack_surface(trace_surf[tidx]);",
-    );
-    out
-}
-
-/// Upload the table (when changed) and this frame's uniforms; build the bind group.
+    /// Upload the table (when changed) and this frame's uniforms; build the bind group.
     /// Call after `rh_trace_surf` and `rh_denoiser_in` exist.
     pub(crate) fn prepare_frame(
         &mut self,

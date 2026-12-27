@@ -83,8 +83,9 @@ use super::packed_surface::{
 };
 use super::{
     DenoiserGuideAux, INSTANCE_FLAG_LEANS, INSTANCE_FLAG_NONE, RayBackendKind, RaysHouseLight,
-    RaysHouseSurface,
 };
+#[cfg(test)]
+use super::RaysHouseSurface;
 
 fn pipe_common_wgsl() -> String {
     format!(
