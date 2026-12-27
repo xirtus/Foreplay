@@ -32,6 +32,101 @@ pub struct VisemeSpan {
     pub phoneme_id: u8,
 }
 
+/// Optional 9-column viseme weights (`jaw,funnel,pucker,smile,press`), each in `[0.0, 1.0]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VisemeWeights {
+    pub jaw: f32,
+    pub funnel: f32,
+    pub pucker: f32,
+    pub smile: f32,
+    pub press: f32,
+}
+
+impl VisemeWeights {
+    /// Conservative neutral articulation preset for 3-column CSVs without explicit weights.
+    #[must_use]
+    pub const fn for_viseme_id(id: u8) -> Self {
+        match id {
+            1 => Self { jaw: 0.0, funnel: 0.0, pucker: 0.0, smile: 0.0, press: 0.85 },
+            2 => Self { jaw: 0.1, funnel: 0.0, pucker: 0.0, smile: 0.0, press: 0.45 },
+            3 => Self { jaw: 0.15, funnel: 0.0, pucker: 0.0, smile: 0.1, press: 0.0 },
+            4 => Self { jaw: 0.25, funnel: 0.0, pucker: 0.0, smile: 0.0, press: 0.0 },
+            5 => Self { jaw: 0.30, funnel: 0.0, pucker: 0.0, smile: 0.0, press: 0.0 },
+            6 => Self { jaw: 0.20, funnel: 0.35, pucker: 0.2, smile: 0.0, press: 0.0 },
+            7 => Self { jaw: 0.12, funnel: 0.0, pucker: 0.0, smile: 0.25, press: 0.0 },
+            8 => Self { jaw: 0.18, funnel: 0.0, pucker: 0.0, smile: 0.0, press: 0.0 },
+            9 => Self { jaw: 0.20, funnel: 0.30, pucker: 0.25, smile: 0.0, press: 0.0 },
+            10 => Self { jaw: 0.72, funnel: 0.05, pucker: 0.0, smile: 0.0, press: 0.0 },
+            11 => Self { jaw: 0.22, funnel: 0.0, pucker: 0.0, smile: 0.60, press: 0.0 },
+            12 => Self { jaw: 0.28, funnel: 0.0, pucker: 0.0, smile: 0.25, press: 0.0 },
+            13 => Self { jaw: 0.42, funnel: 0.68, pucker: 0.55, smile: 0.0, press: 0.0 },
+            14 => Self { jaw: 0.22, funnel: 0.58, pucker: 0.85, smile: 0.0, press: 0.0 },
+            _ => Self { jaw: 0.0, funnel: 0.0, pucker: 0.0, smile: 0.0, press: 0.0 },
+        }
+    }
+}
+
+/// Computes a normalized `[0.0, 1.0]` RMS amplitude envelope from mono PCM samples.
+#[must_use]
+pub fn compute_rms_envelope(samples: &[f32], sample_rate: f32, hop_s: f32) -> Vec<f32> {
+    if samples.is_empty() || !sample_rate.is_finite() || sample_rate <= 0.0 || !hop_s.is_finite() || hop_s <= 0.0 {
+        return Vec::new();
+    }
+    let hop = ((sample_rate * hop_s).round() as usize).max(1);
+    let mut out = Vec::with_capacity(samples.len().div_ceil(hop));
+    let mut peak = 0.0_f32;
+    for chunk in samples.chunks(hop) {
+        let mut sum = 0.0_f32;
+        for &s in chunk {
+            if s.is_finite() {
+                sum += s * s;
+            }
+        }
+        let rms = (sum / chunk.len() as f32).sqrt();
+        if rms > peak {
+            peak = rms;
+        }
+        out.push(rms);
+    }
+    if peak > 1e-6 {
+        let inv = 1.0 / peak;
+        for v in &mut out {
+            *v = (*v * inv).clamp(0.0, 1.0);
+        }
+    }
+    out
+}
+
+#[derive(Clone, Debug)]
+struct RmsEnvelope {
+    hop_s: f32,
+    values: Vec<f32>,
+}
+
+impl RmsEnvelope {
+    fn at(&self, t: f32) -> f32 {
+        if !t.is_finite() || self.values.is_empty() || self.hop_s <= 0.0 {
+            return 0.0;
+        }
+        let x = (t / self.hop_s).max(0.0);
+        let last = self.values.len() - 1;
+        let i = (x as usize).min(last);
+        let j = (i + 1).min(last);
+        let f = if i == last { 0.0 } else { x.fract() };
+        (self.values[i] + (self.values[j] - self.values[i]) * f).clamp(0.0, 1.0)
+    }
+}
+
+const fn class_gain(id: u8) -> f32 {
+    match id {
+        0 => 0.0,
+        10..=14 => 1.0,
+        8 | 9 => 0.72,
+        2 | 3 | 6 | 7 => 0.55,
+        _ => 0.40,
+    }
+}
+
 /// Maps an ARPAbet phoneme label (case-insensitive, optional trailing stress
 /// digits `0`/`1`/`2`) to the canonical `0..=14` Foreplay viseme ID.
 #[must_use]
@@ -92,7 +187,11 @@ pub const fn phone_to_viseme_id(phone: Phone) -> u8 {
 /// losing `IY`/`IH`/`NG`/`W`/`AO` distinctions.
 #[must_use]
 pub fn parse_sound_csv_visemes(csv: &str) -> Option<Vec<VisemeSpan>> {
-    let mut spans = Vec::new();
+    parse_sound_csv_with_weights(csv).map(|(spans, _)| spans)
+}
+
+fn parse_sound_csv_with_weights(csv: &str) -> Option<(Vec<VisemeSpan>, Vec<VisemeWeights>)> {
+    let mut rows = Vec::new();
     for line in csv.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("sound,")) {
         let mut cols = line.split(',').map(str::trim);
         let (label, start_s, end_s) = (
@@ -103,14 +202,50 @@ pub fn parse_sound_csv_visemes(csv: &str) -> Option<Vec<VisemeSpan>> {
         if !(start_s.is_finite() && end_s.is_finite() && end_s >= start_s) {
             return None;
         }
-        spans.push(VisemeSpan {
-            start_s: start_s.max(0.0),
-            end_s: end_s.max(0.0),
-            phoneme_id: arpabet_to_viseme_id(label),
-        });
+        let default_id = arpabet_to_viseme_id(label);
+        let (phoneme_id, weights) = match cols.next() {
+            Some(vis_str) => {
+                let id = vis_str.parse::<u8>().ok().filter(|&v| v <= 14).unwrap_or(default_id);
+                let mut vals = [0.0_f32; 5];
+                let mut got = 0usize;
+                for dst in &mut vals {
+                    if let Some(tok) = cols.next() {
+                        let v = tok.parse::<f32>().ok()?;
+                        if !v.is_finite() {
+                            return None;
+                        }
+                        *dst = v.clamp(0.0, 1.0);
+                        got += 1;
+                    }
+                }
+                let w = if got == 5 {
+                    VisemeWeights {
+                        jaw: vals[0],
+                        funnel: vals[1],
+                        pucker: vals[2],
+                        smile: vals[3],
+                        press: vals[4],
+                    }
+                } else {
+                    VisemeWeights::for_viseme_id(id)
+                };
+                // Prefer ARPAbet label mapping when consistent; accept valid explicit 0..=14 ID.
+                (if default_id != 0 { default_id } else { id }, w)
+            }
+            None => (default_id, VisemeWeights::for_viseme_id(default_id)),
+        };
+        rows.push((
+            VisemeSpan {
+                start_s: start_s.max(0.0),
+                end_s: end_s.max(0.0),
+                phoneme_id,
+            },
+            weights,
+        ));
     }
-    spans.sort_by(|a, b| a.start_s.total_cmp(&b.start_s).then_with(|| a.end_s.total_cmp(&b.end_s)));
-    Some(spans)
+    rows.sort_by(|a, b| a.0.start_s.total_cmp(&b.0.start_s).then_with(|| a.0.end_s.total_cmp(&b.0.end_s)));
+    let (spans, weights) = rows.into_iter().unzip();
+    Some((spans, weights))
 }
 
 /// Faces a second in a [`SpokenLine`]; in between they are mixed.
@@ -135,6 +270,10 @@ pub enum Delivery {
 pub struct SpokenLine {
     faces: Vec<Felt>,
     spans: Vec<VisemeSpan>,
+    weights: Vec<VisemeWeights>,
+    prefix_max_end: Vec<f32>,
+    rms: Option<RmsEnvelope>,
+    delivery: Delivery,
     seconds: f32,
 }
 
@@ -152,10 +291,17 @@ impl SpokenLine {
             })
             .collect();
         spans.sort_by(|a, b| a.start_s.total_cmp(&b.start_s).then_with(|| a.end_s.total_cmp(&b.end_s)));
-        Self::build(sounds, spans, how, person)
+        let weights = spans.iter().map(|s| VisemeWeights::for_viseme_id(s.phoneme_id)).collect();
+        Self::build(sounds, spans, weights, how, person)
     }
 
-    fn build(sounds: &[Sound], spans: Vec<VisemeSpan>, how: Delivery, person: u64) -> Self {
+    fn build(
+        sounds: &[Sound],
+        spans: Vec<VisemeSpan>,
+        weights: Vec<VisemeWeights>,
+        how: Delivery,
+        person: u64,
+    ) -> Self {
         let last = sounds.iter().map(|s| s.end).filter(|e| e.is_finite()).fold(0.0, f32::max);
         let seconds = last + REST;
         let talk = Talk::builtin();
@@ -163,16 +309,52 @@ impl SpokenLine {
             Delivery::Said => talk.say(sounds, seconds, FPS),
             Delivery::Sung => talk.sing(sounds, seconds, FPS),
         };
-        Self { faces: perform(&mouth, sounds, FPS, person), spans, seconds }
+        let mut prefix_max_end = Vec::with_capacity(spans.len());
+        let mut run = 0.0_f32;
+        for s in &spans {
+            run = run.max(s.end_s);
+            prefix_max_end.push(run);
+        }
+        Self {
+            faces: perform(&mouth, sounds, FPS, person),
+            spans,
+            weights,
+            prefix_max_end,
+            rms: None,
+            delivery: how,
+            seconds,
+        }
     }
 
-    /// From lines of `sound,start_s,end_s` (trailing columns ignored).
-    /// `None` when they can't be read.
+    /// From lines of `sound,start_s,end_s` (or 9-column viseme CSVs with
+    /// `viseme_id,jaw,funnel,pucker,smile,press`). `None` when they can't be read.
     #[must_use]
     pub fn read(sounds: &str, how: Delivery, person: u64) -> Option<Self> {
         let parsed = timed(sounds)?;
-        let spans = parse_sound_csv_visemes(sounds)?;
-        Some(Self::build(&parsed, spans, how, person))
+        let (spans, weights) = parse_sound_csv_with_weights(sounds)?;
+        Some(Self::build(&parsed, spans, weights, how, person))
+    }
+
+    /// Attaches a precomputed normalized `[0.0, 1.0]` RMS envelope sampled every `hop_s`.
+    #[must_use]
+    pub fn with_rms_envelope(mut self, hop_s: f32, values: Vec<f32>) -> Self {
+        if hop_s.is_finite() && hop_s > 0.0 && !values.is_empty() {
+            let clamped = values.into_iter().map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }).collect();
+            self.rms = Some(RmsEnvelope { hop_s, values: clamped });
+        }
+        self
+    }
+
+    /// How this line is delivered (`Said` vs `Sung`).
+    #[must_use]
+    pub const fn delivery(&self) -> Delivery {
+        self.delivery
+    }
+
+    /// Whether this line is sung (e.g. from a `.sung.csv` sidecar).
+    #[must_use]
+    pub const fn is_sung(&self) -> bool {
+        matches!(self.delivery, Delivery::Sung)
     }
 
     /// Until the face is at rest again.
@@ -187,19 +369,64 @@ impl SpokenLine {
         &self.spans
     }
 
+    fn span_index_at(&self, t: f32) -> Option<usize> {
+        if !t.is_finite() || self.spans.is_empty() {
+            return None;
+        }
+        let mut i = self.spans.partition_point(|s| s.start_s <= t);
+        while let Some(prev) = i.checked_sub(1) {
+            if self.prefix_max_end[prev] <= t {
+                return None;
+            }
+            if t < self.spans[prev].end_s {
+                return Some(prev);
+            }
+            i = prev;
+        }
+        None
+    }
+
     /// Active `0..=14` viseme ID at `t` seconds into the line (`0` for silence).
+    /// Handles both disjoint and overlapping forced-aligned spans deterministically.
     #[must_use]
     pub fn viseme_at(&self, t: f32) -> u8 {
-        if !t.is_finite() || self.spans.is_empty() {
-            return 0;
+        self.span_index_at(t).map_or(0, |i| self.spans[i].phoneme_id)
+    }
+
+    /// Explicit 9-column viseme weights (or class defaults for 3-column CSVs) at `t` seconds.
+    #[must_use]
+    pub fn viseme_weights_at(&self, t: f32) -> VisemeWeights {
+        self.span_index_at(t).map_or_else(VisemeWeights::default, |i| self.weights[i])
+    }
+
+    /// Amplitude envelope in `[0.0, 1.0]` at `t` seconds: uses the attached RMS
+    /// envelope when present, otherwise a smooth raised-cosine/trapezoid fallback
+    /// scaled by phoneme class (never a hard binary `0/1` snap).
+    #[must_use]
+    pub fn amplitude_at(&self, t: f32) -> f32 {
+        if let Some(env) = &self.rms {
+            return env.at(t);
         }
-        let idx = self.spans.partition_point(|s| s.start_s <= t);
-        if let Some(prev) = idx.checked_sub(1).and_then(|i| self.spans.get(i)) {
-            if t < prev.end_s {
-                return prev.phoneme_id;
-            }
+        let Some(i) = self.span_index_at(t) else {
+            return 0.0;
+        };
+        let s = self.spans[i];
+        let peak = class_gain(s.phoneme_id);
+        if peak <= 0.0 {
+            return 0.0;
         }
-        0
+        let dur = (s.end_s - s.start_s).max(1e-6);
+        let ramp = (dur * 0.25).min(0.025);
+        let into = (t - s.start_s).max(0.0);
+        let left = (s.end_s - t).max(0.0);
+        let edge = into.min(left);
+        let shape = if edge >= ramp {
+            1.0
+        } else {
+            let u = (edge / ramp).clamp(0.0, 1.0);
+            0.5 - 0.5 * (std::f32::consts::PI * u).cos()
+        };
+        peak * shape
     }
 
     /// Writes boundary-clipped `0..=14` viseme spans overlapping `[start_s, end_s]`
@@ -334,15 +561,32 @@ impl<S: Send + Sync + 'static> NpcVoice<S> {
         self.now.as_ref().map(|n| (&n.what.sound, (clock - n.began) as f32))
     }
 
-    /// Their active `0..=14` viseme ID and energy proxy `(phoneme_id, amplitude)`
-    /// at `clock`, ready for [`crate::PersonaSpeechAudioBridge::apply_phoneme`].
+    /// Delivery mode (`Said` or `Sung`) of the line currently being spoken.
+    #[must_use]
+    pub fn delivery(&self) -> Option<Delivery> {
+        self.now.as_ref().map(|n| n.what.line.delivery())
+    }
+
+    /// Their active `0..=14` viseme ID and smooth RMS/coarticulation amplitude
+    /// `(phoneme_id, amplitude)` at `clock`, ready for
+    /// [`crate::PersonaSpeechAudioBridge::apply_phoneme`].
     #[must_use]
     pub fn viseme(&self, clock: f64) -> Option<(u8, f32)> {
         let n = self.now.as_ref()?;
         let t = (clock - n.began) as f32;
-        let id = n.what.line.viseme_at(t);
-        let amp = if id == 0 { 0.0 } else { 1.0 };
-        Some((id, amp))
+        Some((n.what.line.viseme_at(t), n.what.line.amplitude_at(t)))
+    }
+
+    /// Active `0..=14` viseme ID, amplitude, and explicit/default 9-column weights at `clock`.
+    #[must_use]
+    pub fn viseme_weights(&self, clock: f64) -> Option<(u8, f32, VisemeWeights)> {
+        let n = self.now.as_ref()?;
+        let t = (clock - n.began) as f32;
+        Some((
+            n.what.line.viseme_at(t),
+            n.what.line.amplitude_at(t),
+            n.what.line.viseme_weights_at(t),
+        ))
     }
 
     /// Their face at `clock`, or `None` while they are quiet.
@@ -503,13 +747,62 @@ mod tests {
     fn npc_voice_viseme_syncs_and_hushes() {
         let mut v = NpcVoice::default();
         assert!(v.viseme(0.0).is_none());
+        assert!(v.delivery().is_none());
         v.say(says(1), When::Now, 10.0);
+        assert_eq!(v.delivery(), Some(Delivery::Said));
         assert_eq!(v.viseme(10.1), Some((0, 0.0)));
-        assert_eq!(v.viseme(10.35), Some((1, 1.0))); // m
-        assert_eq!(v.viseme(10.6), Some((10, 1.0))); // aa
-        assert_eq!(v.viseme(10.95), Some((1, 1.0))); // p
+        let (m_id, m_amp) = v.viseme(10.36).unwrap();
+        assert_eq!(m_id, 1); // m
+        assert!((m_amp - 0.40).abs() < 1e-2, "m mid-span amp={m_amp}");
+        let (aa_id, aa_amp) = v.viseme(10.65).unwrap();
+        assert_eq!(aa_id, 10); // aa
+        assert!((aa_amp - 1.0).abs() < 1e-4, "aa mid-span amp={aa_amp}");
+        // Edge ramp-in is smooth rather than binary 0/1 snap.
+        let (_, aa_edge) = v.viseme(10.425).unwrap();
+        assert!(aa_edge > 0.0 && aa_edge < 0.5, "aa edge amp={aa_edge}");
+        let (p_id, p_amp) = v.viseme(10.95).unwrap();
+        assert_eq!(p_id, 1); // p
+        assert!((p_amp - 0.40).abs() < 1e-2, "p mid-span amp={p_amp}");
         v.hush();
         assert!(v.viseme(10.95).is_none());
+    }
+
+    #[test]
+    fn overlapping_spans_and_rms_envelope_and_9col_weights() {
+        // Overlapping forced-aligned spans: AA [0.0, 0.8] contains short P [0.2, 0.4].
+        let overlap_csv = "sound,start_s,end_s,viseme_id,jaw,funnel,pucker,smile,press\n\
+                           AA1,0.0,0.8,10,0.8,0.1,0.0,0.0,0.0\n\
+                           P,0.2,0.4,1,0.0,0.0,0.0,0.0,0.9\n";
+        let l = SpokenLine::read(overlap_csv, Delivery::Sung, 9).unwrap();
+        assert!(l.is_sung());
+        assert_eq!(l.delivery(), Delivery::Sung);
+        assert_eq!(l.viseme_at(0.1), 10);
+        assert_eq!(l.viseme_at(0.3), 1);
+        assert_eq!(l.viseme_at(0.5), 10, "must resume outer overlapping span instead of silence");
+        assert!((l.viseme_weights_at(0.3).press - 0.9).abs() < 1e-6);
+        assert!((l.viseme_weights_at(0.5).jaw - 0.8).abs() < 1e-6);
+        // Malformed 9-col weight returns None rather than silently coercing.
+        assert!(SpokenLine::read("AA1,0.0,0.5,10,NaN,0,0,0,0\n", Delivery::Said, 1).is_none());
+
+        // Real PCM RMS envelope drives NpcVoice::viseme amplitude continuously.
+        let sr = 48_000.0;
+        let pcm: Vec<f32> = (0..48_000)
+            .map(|i| {
+                let t = i as f32 / sr;
+                let gain = if t < 0.5 { 0.25 } else { 1.0 };
+                gain * (t * 2.0 * std::f32::consts::PI * 220.0).sin()
+            })
+            .collect();
+        let env = compute_rms_envelope(&pcm, sr, 0.01);
+        assert_eq!(env.len(), 100);
+        let l_env = l.with_rms_envelope(0.01, env);
+        let mut v = NpcVoice::default();
+        v.say(Utterance { line: Arc::new(l_env), sound: 0u8 }, When::Now, 0.0);
+        let (_, quiet_amp, w_quiet) = v.viseme_weights(0.1).unwrap();
+        let (_, loud_amp, _) = v.viseme_weights(0.6).unwrap();
+        assert!((quiet_amp - 0.25).abs() < 0.03, "quiet_amp={quiet_amp}");
+        assert!(loud_amp > 0.95, "loud_amp={loud_amp}");
+        assert!((w_quiet.jaw - 0.8).abs() < 1e-6);
     }
 
     #[test]

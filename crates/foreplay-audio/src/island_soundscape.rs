@@ -473,20 +473,32 @@ impl IslandSoundscape {
         effort: VoiceEffort,
     ) {
         let range = effort.range_m();
-        if let Some((_, v)) = self.voices.iter_mut().find(|(w, v)| *w == who && v.plays(line)) {
+        let dist = mouth.distance(self.listener.position);
+        if let Some((_, v)) = self
+            .voices
+            .iter_mut()
+            .find(|(w, v)| *w == who && v.plays(line) && !v.is_leaving())
+        {
+            if dist >= range[1] {
+                v.leave();
+                return;
+            }
             v.set_range(range);
             v.tell(line, &[mouth], t);
             return;
         }
-        self.hush(who);
-        let dist = mouth.distance(self.listener.position);
         if dist >= range[1] {
+            self.hush(who);
             return;
         }
         let mut active = 0usize;
         let mut farthest: Option<(usize, f32)> = None;
-        for (idx, (_, v)) in self.voices.iter().enumerate() {
+        let mut reuse_leaving: Option<usize> = None;
+        for (idx, (w, v)) in self.voices.iter().enumerate() {
             if v.is_leaving() {
+                if *w == who && v.plays(line) && reuse_leaving.is_none() {
+                    reuse_leaving = Some(idx);
+                }
                 continue;
             }
             active += 1;
@@ -500,6 +512,13 @@ impl IslandSoundscape {
                 Some((idx, fd)) if dist < fd => self.voices[idx].1.leave(),
                 _ => return,
             }
+        }
+        self.hush(who);
+        if let Some(idx) = reuse_leaving {
+            let v = &mut self.voices[idx].1;
+            v.set_range(range);
+            v.tell(line, &[mouth], t);
+            return;
         }
         let mut v = BandVoice::alone(line, t).with_range(range);
         v.tell(line, &[mouth], t);

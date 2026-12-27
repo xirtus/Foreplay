@@ -341,6 +341,35 @@ mod tests {
     }
 
     #[test]
+    fn stolen_voice_stays_capped_across_per_tick_updates() {
+        use crate::island_soundscape::MAX_ACTIVE_VOICES;
+        let stem: Arc<[BandStem]> = vec![BandStem { rate: 48_000.0, samples: vec![0.2; 48_000] }].into();
+        let mut mix = IslandSoundscape::new(48_000.0);
+        mix.set_listener(Vec3::ZERO, Vec3::NEG_Z, Vec3::ZERO);
+        let mut block = [[0.0; 2]; 400];
+        // 20 speakers keep calling set_voice every tick (matching Crowd::sounds).
+        // Speaker 19 is farthest (21 m), speaker 0 is closest (2 m).
+        for tick in 0..30u32 {
+            let t = tick as f32 * (400.0 / 48_000.0);
+            for i in 0..20u32 {
+                mix.set_voice(i, &stem, Vec3::X * (2.0 + i as f32), t);
+            }
+            assert!(
+                mix.active_voices() <= MAX_ACTIVE_VOICES,
+                "tick {tick}: active_voices={} exceeded cap {MAX_ACTIVE_VOICES}",
+                mix.active_voices()
+            );
+            mix.render(&mut block);
+        }
+        // Moving speaker 0 beyond range frees its active slot for speaker 18.
+        let t = 30.0 * (400.0 / 48_000.0);
+        mix.set_voice(0, &stem, Vec3::X * 80.0, t);
+        assert_eq!(mix.active_voices(), MAX_ACTIVE_VOICES - 1);
+        mix.set_voice(18, &stem, Vec3::X * 20.0, t);
+        assert_eq!(mix.active_voices(), MAX_ACTIVE_VOICES);
+    }
+
+    #[test]
     fn band_stem_at_rejects_nan_and_matches_edges() {
         let stem = BandStem { rate: 48_000.0, samples: vec![0.1, 0.4, 0.9, 0.2] };
         assert_eq!(stem.at(f64::NAN), 0.0);
