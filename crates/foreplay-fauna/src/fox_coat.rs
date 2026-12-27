@@ -176,7 +176,7 @@ impl Skin {
     /// How far a place is from the edge of the lips and how broad that is, and
     /// how high the edge runs there: a thin line that rises to its corner under
     /// the eye.
-    fn fox_lip(m: Vec3) -> ((f32, f32), f32) {
+    pub(crate) fn fox_lip(m: Vec3) -> ((f32, f32), f32) {
         const LINE: [[f32; 2]; 8] = [
             [-12.0, -6.0],
             [-20.0, -10.3],
