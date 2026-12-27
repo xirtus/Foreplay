@@ -13,7 +13,7 @@
     "pixels": 0.9
   },
   "image_path": "docs/design/grist-crystal-live/grist_crystal_live.png",
-  "mapsynth_rev": "2c8be180657b053fc8b63aac1c7341d3ec8683d2",
+  "mapsynth_rev": "8b407c5f54c63415d3c180255ff3d35b8b10f9b9",
   "piles": [
     {
       "chunks": 2857,
@@ -33,43 +33,11 @@
     720
   ],
   "timed_frames": 10,
-  "timer_type": "wgpu::TIMESTAMP_QUERY (pass GPU pack/draw + wall total/residual grind)",
+  "timer_type": "wgpu::TIMESTAMP_QUERY (pass GPU pack + wall total; draw/grind not isolated)",
   "timestamp_period_ns": 1.0,
   "timings_ms": {
-    "draw_ms": {
-      "min": 0.0,
-      "p50": 0.0,
-      "p99": 0.0,
-      "samples": [
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    "grind_ms": {
-      "min": 4.558999,
-      "p50": 9.018291999999999,
-      "p99": 19.581791,
-      "samples": [
-        13.572375000000001,
-        13.250374,
-        19.581791,
-        9.096999,
-        4.574249999999999,
-        8.812583,
-        5.833374999999999,
-        4.704375,
-        4.558999,
-        9.018291999999999
-      ]
-    },
+    "draw_ms": null,
+    "grind_ms": null,
     "pack_ms": {
       "min": 0.033375,
       "p50": 0.033999999999999996,
