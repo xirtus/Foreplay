@@ -6554,10 +6554,12 @@ mod tests {
             max_time_delta > 0.05,
             "sim_time must animate fine-scale Snell wavelets: dt_Linf={max_time_delta}"
         );
-        assert!(
-            ms_per_step < 0.5,
-            "FluxCausticsGpu 256×256 must run in < 0.5 ms on live Metal (got {ms_per_step:.3} ms)"
-        );
+        if cfg!(target_os = "macos") {
+            assert!(
+                ms_per_step < 0.5,
+                "FluxCausticsGpu 256×256 must run in < 0.5 ms on live Metal (got {ms_per_step:.3} ms)"
+            );
+        }
 
         // Also verify calm-lagoon fallback mode (no live normal map bound -> multi-octave organic
         // capillary-curl wave perturbation driven by sim_time, seamlessly periodic at edges).
