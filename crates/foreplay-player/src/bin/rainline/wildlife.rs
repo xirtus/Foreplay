@@ -3157,7 +3157,15 @@ mod tests {
         let (d, jaw) = (&wild.herd[i], jaw(&Plan::puma(1)));
         let (at, pose) = (d.walker.on(Part::Belly, 1.0), d.walker.pose());
         let sores = &mut wild.sores;
-        sores.ready((i, d.id), Part::Belly, &d.plan, pose.clone(), &wild.meshes[i], at, jaw);
+        sores.ready(
+            (i, d.id),
+            Part::Belly,
+            &d.plan,
+            pose.clone(),
+            &wild.meshes[i],
+            at,
+            jaw,
+        );
         let start = std::time::Instant::now();
         let mut gone = 0;
         while gone == 0 && start.elapsed().as_secs() < 60 {
