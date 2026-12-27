@@ -10,7 +10,7 @@ use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
 use crate::seabird::{
     COVERT, Face, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH, Tail,
 };
-use crate::fowl::{CURL, Cut, Fan};
+use crate::fowl::{CURL, Fan};
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner, level};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -88,24 +88,6 @@ const HOLE: [[f32; 2]; 2] = [[7.9, 15.3], [4.3, 15.3]];
 
 fn naked(_: Vec3) -> f32 {
     -1.0
-}
-
-/// Short feathers that lie closed, as smooth as silk.
-fn closed(q: f32, r: f32) -> Option<Cut> {
-    let long = level(&[[0.0, 2.4], [0.2, 3.6], [0.5, 6.0], [0.8, 11.0], [1.2, 20.0], [2.0, 28.0], [3.0, 34.0]], q);
-    // Broad and round from the breast on.
-    let broad = smooth(0.70, 1.05, q);
-    (q < 0.98 || r.abs() > 1.45).then_some(Cut {
-        comb: 1.0 + 3.0 * (1.0 - broad),
-        lock: 0.0,
-        long,
-        half: 0.45 + 0.075 * long * (1.0 - broad) + 0.36 * long * broad,
-        point: 0.55 * (1.0 - broad),
-        loose: 0.40,
-        fall: 0.0,
-        lift: 0.35 + 0.03 * long,
-        base: 0.2,
-    })
 }
 
 /// Pale yellow with a green tinge, orange along its edge, and a dark saddle
@@ -318,7 +300,7 @@ pub static MALLARD: Kind = Kind {
         film: Some(film),
         deep: 0.70,
         hackle: 0.0,
-        closed: Some(closed),
+        closed: Some(crate::fowl::silk),
         sheen: 0.5,
         ..Face::PLAIN
     },

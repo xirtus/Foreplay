@@ -83,6 +83,26 @@ pub struct Cut {
     pub lock: f32,
 }
 
+/// Short feathers that lie closed, as smooth as silk: head and neck of most
+/// birds the size of a duck.
+#[must_use]
+pub fn silk(q: f32, r: f32) -> Option<Cut> {
+    let long = level(&[[0.0, 2.4], [0.2, 3.6], [0.5, 6.0], [0.8, 11.0], [1.2, 20.0], [2.0, 28.0], [3.0, 34.0]], q);
+    // Broad and round from the breast on.
+    let broad = smooth(0.70, 1.05, q);
+    (q < 0.98 || r.abs() > 1.45).then_some(Cut {
+        comb: 1.0 + 3.0 * (1.0 - broad),
+        lock: 0.0,
+        long,
+        half: 0.45 + 0.075 * long * (1.0 - broad) + 0.36 * long * broad,
+        point: 0.55 * (1.0 - broad),
+        loose: 0.40,
+        fall: 0.0,
+        lift: 0.35 + 0.03 * long,
+        base: 0.2,
+    })
+}
+
 /// What the paint takes the bristles of a beard for, and feathers that curl.
 pub const BRISTLE: u8 = 40;
 pub const CURL: u8 = 41;
