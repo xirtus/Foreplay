@@ -5,6 +5,9 @@
 //! with a mark for every part of the body that carries weight: feet, hands, head, shoulders, elbows,
 //! back, hips, knees. A recording is a few centimetres to 25 off the floor where somebody is upside
 //! down, and every body is built differently, so nothing is played as it was recorded:
+//! Nobody floats: where the recording showed nothing on the floor and yet nobody falling, the lowest
+//! part of the body carries.
+//!
 //! [`Breaking::new`] puts each of these parts on the floor for one body, once, and holds hands and
 //! feet where they stand.
 //!
