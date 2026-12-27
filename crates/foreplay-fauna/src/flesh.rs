@@ -37,6 +37,23 @@ impl Vertex {
     }
 }
 
+/// Folds that come up in a face.
+#[derive(Clone, Debug)]
+pub(crate) struct Folds {
+    pub(crate) by: Drawn,
+    /// How high each vertex of the skin stands in them.
+    pub(crate) high: Vec<f32>,
+}
+
+/// What draws them up.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Drawn {
+    /// This jaw, wide open.
+    Jaw(usize),
+    /// The left and the right upper lip: each a bone and how far it goes.
+    Lips([(usize, f32); 2]),
+}
+
 /// A grown animal at rest, ready to be skinned.
 #[derive(Clone, Debug, Default)]
 pub struct Body {
@@ -53,8 +70,8 @@ pub struct Body {
     pub(crate) under: Vec<Column>,
     /// Where each lock grows: the corners of its triangle, and the share of each.
     pub(crate) roots: Vec<([u32; 3], [f32; 3])>,
-    /// The jaw, and how far each vertex of the skin stands up in folds with it wide open.
-    pub(crate) folds: Option<(usize, Vec<f32>)>,
+    /// How far each vertex of the skin stands up in folds with a face drawn up.
+    pub(crate) folds: Option<Folds>,
     /// The eyes, to draw with `foreplay_eyes`.
     pub eyes: Vec<Eyeball>,
     /// The lower half of a bill, for [`Body::with_face`]: its vertices with how
@@ -1555,7 +1572,7 @@ impl Body {
         let mut part = Self {
             rest: self.rest.clone(),
             muscles: self.muscles.clone(),
-            folds: self.folds.as_ref().map(|f| (f.0, Vec::new())),
+            folds: self.folds.as_ref().map(|f| Folds { by: f.by, high: Vec::new() }),
             ..Self::default()
         };
         for t in self.indices.chunks(3) {
@@ -1569,7 +1586,7 @@ impl Body {
                     part.vertices.push(self.vertices[i]);
                     part.under.extend(self.under.get(i).copied());
                     if let (Some(to), Some(from)) = (&mut part.folds, &self.folds) {
-                        to.1.push(from.1.get(i).copied().unwrap_or(0.0));
+                        to.high.push(from.high.get(i).copied().unwrap_or(0.0));
                     }
                 }
                 part.indices.push(new[i]);
@@ -1593,8 +1610,11 @@ impl Body {
         for c in self.under.iter_mut().flatten() {
             c.1 *= k;
         }
-        for f in self.folds.iter_mut().flat_map(|f| &mut f.1) {
-            *f *= k;
+        if let Some(folds) = &mut self.folds {
+            folds.high.iter_mut().for_each(|f| *f *= k);
+            if let Drawn::Lips(lips) = &mut folds.by {
+                lips.iter_mut().for_each(|l| l.1 *= k);
+            }
         }
         for e in &mut self.eyes {
             e.at *= k;
@@ -1630,9 +1650,18 @@ impl Body {
             .map(|m| m.state(&self.rest, pose))
             .collect();
         let mut by: Vec<f32> = self.under.iter().map(|c| bulge(c, &states)).collect();
-        if let Some((jaw, folds)) = &self.folds {
-            let wide = crate::jaws::wide(pose.joints[bone::HEAD].0.angle_between(pose.joints[*jaw].0));
-            by.iter_mut().zip(folds).for_each(|(b, f)| *b += f * wide);
+        if let Some(folds) = &self.folds {
+            let (turn, start) = pose.joints[bone::HEAD];
+            let [left, right] = match folds.by {
+                Drawn::Jaw(jaw) => [crate::jaws::wide(turn.angle_between(pose.joints[jaw].0)); 2],
+                Drawn::Lips(lips) => lips.map(|(id, goes)| (pose.joints[id].1 - start - turn * (self.rest[id] - self.rest[bone::HEAD])).length() / goes),
+            };
+            // Over the bridge of the nose both sides meet.
+            let near = 0.25 * self.rest[bone::HEAD].distance(self.rest.get(bone::HEAD + 1).copied().unwrap_or_default()).max(1e-3);
+            for ((b, f), v) in by.iter_mut().zip(&folds.high).zip(&self.vertices) {
+                let t = (0.5 + 0.5 * v.pos.x / near).clamp(0.0, 1.0);
+                *b += f * (right + (left - right) * t);
+            }
         }
         let was: Vec<Vec3> = all[..by.len()].iter().map(|v| v.0).collect();
         let mut at = was.clone();

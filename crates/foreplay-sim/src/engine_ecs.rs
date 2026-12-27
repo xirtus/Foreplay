@@ -142,7 +142,9 @@ impl SimTween {
             slot.1 = value;
         } else {
             self.values.push((name, value));
-            self.values.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            if !self.values.is_sorted_by(|a, b| a.0 <= b.0) {
+                self.values.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            }
         }
     }
 
@@ -335,16 +337,20 @@ pub fn step_sim_tweens_system(
             last_report,
         );
 
+        let mut inserted_new = false;
         for ch in &last_report.property_changes {
             if let Some(slot) = values.iter_mut().find(|(k, _)| *k == ch.property) {
                 slot.1 = ch.value;
             } else {
                 values.push((ch.property.clone(), ch.value));
-                values.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+                inserted_new = true;
             }
             if let Some(ref mut xform) = xform_opt {
                 apply_tween_to_transform(xform, &ch.property, ch.value);
             }
+        }
+        if inserted_new && !values.is_sorted_by(|a, b| a.0 <= b.0) {
+            values.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         }
     }
 }
@@ -435,15 +441,19 @@ pub fn step_nav_crowd_system(
                 goal.z - sim_agent.agent.position.z,
             );
             let dist = to_goal.length();
-            sim_agent.agent.preferred_velocity = if dist > sim_agent.arrival_tolerance.max(0.01) {
+            let new_pref = if dist > sim_agent.arrival_tolerance.max(0.01) {
                 (to_goal / dist) * sim_agent.agent.max_speed.min(dist / dt_f32)
             } else {
                 Vec3::ZERO
             };
+            if sim_agent.agent.preferred_velocity != new_pref {
+                sim_agent.agent.preferred_velocity = new_pref;
+            }
         }
         if !need_rebalance
             && let Some(slot) = sim_agent.slot_index
             && let Some(dst) = crowd.manager.agents.get_mut(slot)
+            && *dst != sim_agent.agent
         {
             *dst = sim_agent.agent.clone();
         }
@@ -451,9 +461,13 @@ pub fn step_nav_crowd_system(
     if need_rebalance {
         crowd.rebalance_sorted_slots();
         for (mut sim_agent, _) in &mut query {
-            sim_agent.slot_index = crowd.id_to_slot.get(&sim_agent.agent.id).copied();
-            if let Some(slot) = sim_agent.slot_index
+            let new_slot = crowd.id_to_slot.get(&sim_agent.agent.id).copied();
+            if sim_agent.slot_index != new_slot {
+                sim_agent.slot_index = new_slot;
+            }
+            if let Some(slot) = new_slot
                 && let Some(dst) = crowd.manager.agents.get_mut(slot)
+                && *dst != sim_agent.agent
             {
                 *dst = sim_agent.agent.clone();
             }
@@ -472,9 +486,15 @@ pub fn step_nav_crowd_system(
         if let Some(slot) = sim_agent.slot_index
             && let Some(src) = crowd.manager.agents.get(slot)
         {
-            sim_agent.agent.position = src.position;
-            sim_agent.agent.velocity = src.velocity;
-            if let Some(mut xform) = xform_opt {
+            if sim_agent.agent.position != src.position
+                || sim_agent.agent.velocity != src.velocity
+            {
+                sim_agent.agent.position = src.position;
+                sim_agent.agent.velocity = src.velocity;
+            }
+            if let Some(mut xform) = xform_opt
+                && xform.translation != src.position
+            {
                 xform.translation = src.position;
             }
         }
@@ -596,44 +616,51 @@ pub fn compute_engine_world_digest(world: &mut World) -> u64 {
     }
 
     #[allow(clippy::type_complexity)]
-    let mut entities: Vec<(u8, u64, Entity)> = {
-        let mut q = world
-            .query_filtered::<(Entity, Option<&StableSimId>, Option<&SimNavCrowdAgent>), Or<(
-                With<ForeplayTransform3D>,
-                With<SimTween>,
-                With<SimCurveFollower>,
-                With<SimNavCrowdAgent>,
-                With<SimSkeletonModifiers>,
-            )>>();
-        q.iter(world)
-            .map(|(e, sid, crowd_ag)| {
-                if let Some(id) = sid {
-                    (0u8, id.0, e)
-                } else if let Some(ag) = crowd_ag {
-                    (1u8, ag.agent.id, e)
-                } else {
-                    (2u8, e.to_bits(), e)
-                }
-            })
-            .collect()
-    };
-    entities.sort_unstable();
+    let mut q = world.query_filtered::<(
+        Entity,
+        Option<&StableSimId>,
+        Option<&ForeplayTransform3D>,
+        Option<&SimTween>,
+        Option<&SimCurveFollower>,
+        Option<&SimNavCrowdAgent>,
+        Option<&SimSkeletonModifiers>,
+    ), Or<(
+        With<ForeplayTransform3D>,
+        With<SimTween>,
+        With<SimCurveFollower>,
+        With<SimNavCrowdAgent>,
+        With<SimSkeletonModifiers>,
+    )>>();
+    let mut entities: Vec<_> = q
+        .iter(world)
+        .map(|(e, sid, xf, tw, cf, crowd_ag, sk)| {
+            let key = if let Some(id) = sid {
+                (0u8, id.0, e)
+            } else if let Some(ag) = crowd_ag {
+                (1u8, ag.agent.id, e)
+            } else {
+                (2u8, e.to_bits(), e)
+            };
+            (key, xf, tw, cf, crowd_ag, sk)
+        })
+        .collect();
+    entities.sort_unstable_by_key(|(key, ..)| *key);
 
     h.write_u8(0xA3);
     h.write_u32(entities.len() as u32);
 
-    for (tag, k1, entity) in entities {
+    for ((tag, k1, _entity), xf_opt, tw_opt, cf_opt, ag_opt, sk_opt) in entities {
         h.write_u8(tag);
         h.write_u64(k1);
 
-        if let Some(xf) = world.get::<ForeplayTransform3D>(entity) {
+        if let Some(xf) = xf_opt {
             h.write_u8(0xB0);
             hash_vec3(&mut h, xf.translation);
             hash_f32_slice(&mut h, &xf.rotation_quat.to_array());
             hash_vec3(&mut h, xf.scale);
         }
 
-        if let Some(tw) = world.get::<SimTween>(entity) {
+        if let Some(tw) = tw_opt {
             h.write_u8(0xB1);
             h.write_f64(tw.tween.total_elapsed_time());
             h.write_u32(tw.tween.loops_completed());
@@ -646,7 +673,7 @@ pub fn compute_engine_world_digest(world: &mut World) -> u64 {
             }
         }
 
-        if let Some(cf) = world.get::<SimCurveFollower>(entity) {
+        if let Some(cf) = cf_opt {
             h.write_u8(0xB2);
             h.write_f32(cf.follower.progress);
             hash_f32_slice(&mut h, &cf.last_sample.position);
@@ -655,14 +682,14 @@ pub fn compute_engine_world_digest(world: &mut World) -> u64 {
             hash_f32_slice(&mut h, &cf.last_sample.rotation_quat);
         }
 
-        if let Some(ag) = world.get::<SimNavCrowdAgent>(entity) {
+        if let Some(ag) = ag_opt {
             h.write_u8(0xB3);
             h.write_u64(ag.agent.id);
             hash_vec3(&mut h, ag.agent.position);
             hash_vec3(&mut h, ag.agent.velocity);
         }
 
-        if let Some(sk) = world.get::<SimSkeletonModifiers>(entity) {
+        if let Some(sk) = sk_opt {
             h.write_u8(0xB4);
             h.write_u32(sk.skeleton.bones.len() as u32);
             for b in &sk.skeleton.bones {

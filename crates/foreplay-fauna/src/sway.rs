@@ -3,7 +3,8 @@
 //!
 //! A hair is a thin beam held in the skin. How fast it springs back follows from
 //! its length alone: one of 2 cm is stiff, one of 5 cm nods some seven times a second,
-//! and a mane hangs and swings like a chain. Air holds it back.
+//! and a mane hangs and swings like a chain. Air holds it back. Where wool stands
+//! under it, only what sticks out of the wool is free.
 
 use crate::flesh::Body;
 use crate::gait::Pose;
@@ -26,6 +27,16 @@ const SHORT: f32 = 0.025;
 const REACH: f32 = 0.6;
 /// How far it can be pressed into the coat under it. GUESS.
 const PRESS: f32 = 0.10;
+/// How much of the long hair of wild dogs stands in wool that holds it up:
+/// the wool on the neck of a blue fox is 28 mm long, its long hair 49 (Korhonen
+/// and Harri 1986). GUESS that a wolf's share is the same.
+fn wool(name: &str) -> f32 {
+    match name {
+        "grey wolf" | "male grey wolf" | "coyote" | "red fox" => 0.57,
+        _ => 0.0,
+    }
+}
+
 /// How far along a lock each of its seven vertices is: see `Body::furred`.
 const ALONG: [f32; 7] = [0.0, 0.0, 0.34, 0.34, 0.70, 0.70, 1.0];
 
@@ -36,6 +47,8 @@ struct Strand {
     root: u32,
     lock: bool,
     long: f32,
+    /// How much of that is free to swing.
+    free: f32,
     /// Spring rate over mass, 1/s^2.
     stiff: f32,
     at: Vec3,
@@ -56,20 +69,22 @@ fn stiff(long: f32) -> f32 {
 }
 
 impl Sway {
-    pub(crate) fn new(body: &Body) -> Self {
+    pub(crate) fn new(name: &str, body: &Body) -> Self {
+        let bare = 1.0 - wool(name);
         let strand = |root: usize, lock: bool, long: f32| {
             let o = Vec3::ZERO;
-            Strand { root: root as u32, lock, long, stiff: stiff(long), at: o, speed: o, pace: o, off: o, vel: o }
+            let free = long * bare;
+            Strand { root: root as u32, lock, long, free, stiff: stiff(free), at: o, speed: o, pace: o, off: o, vel: o }
         };
         let v = &body.vertices;
         // What streams already has a swing of its own.
         let strands = if body.locks.is_empty() {
-            (0..v.len()).filter(|&i| v[i].hair > SHORT && v[i].loose == 0.0).map(|i| strand(i, false, v[i].hair)).collect()
+            (0..v.len()).filter(|&i| v[i].hair * bare > SHORT && v[i].loose == 0.0).map(|i| strand(i, false, v[i].hair)).collect()
         } else {
             let first = body.locks.iter().flat_map(|l| (l.start as usize..l.end as usize).step_by(7));
             first
                 .map(|i| strand(i, true, (0.5 * (v[i].pos + v[i + 1].pos)).distance(v[i + 6].pos)))
-                .filter(|s| s.long > SHORT && v[s.root as usize].loose == 0.0)
+                .filter(|s| s.free > SHORT && v[s.root as usize].loose == 0.0)
                 .collect()
         };
         Self { strands }
@@ -83,10 +98,10 @@ impl Sway {
         all
     }
 
-    /// How long each is and how far its end is away, metres.
+    /// How long the free part of each is and how far its end is away, metres.
     #[cfg(test)]
     pub(crate) fn ends(&self) -> impl Iterator<Item = (f32, Vec3)> + '_ {
-        self.strands.iter().map(|s| (s.long, s.off))
+        self.strands.iter().map(|s| (s.free, s.off))
     }
 
     /// On to the next moment, `ticks` shares of the way there. `all` is the skin
@@ -106,7 +121,7 @@ impl Sway {
                 s.off = pull / s.stiff;
             } else {
                 let speed = (at - s.at) / dt;
-                let reach = REACH * s.long;
+                let reach = REACH * s.free;
                 for t in ticks {
                     let goal = s.speed.lerp(speed, *t);
                     let pace = s.pace + ((goal - s.pace) * share).clamp_length_max(super::HARDEST * tick);
@@ -117,7 +132,7 @@ impl Sway {
                     s.vel = (s.vel + kick + (force - s.off * k) * tick) / (1.0 + AIR * tick);
                     s.off += s.vel * tick;
                     // It lies on the coat and does not go into it.
-                    let deep = s.off.dot(n) + PRESS * s.long;
+                    let deep = s.off.dot(n) + PRESS * s.free;
                     if deep < 0.0 {
                         s.off -= n * deep;
                         s.vel -= n * s.vel.dot(n).min(0.0);
@@ -125,7 +140,7 @@ impl Sway {
                 }
                 s.speed = speed;
             }
-            s.off = s.off.clamp_length_max(REACH * s.long);
+            s.off = s.off.clamp_length_max(REACH * s.free);
             s.at = at;
         }
     }

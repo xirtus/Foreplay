@@ -60,74 +60,55 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         ui.separator();
 
         // Control UI Anchor Presets if selected node is a Control node
-        let selected_control = app.selected_node.and_then(|id| {
-            let n = app.session.tree.active_scene.nodes.get(&id)?;
-            if n.class_name.contains("Control")
-                || n.class_name.contains("HUD")
-                || n.class_name.contains("Label")
-                || n.class_name.contains("Button")
-            {
-                Some((id, n.clone()))
-            } else {
-                None
-            }
+        let selected_control_id = app.selected_node.filter(|id| {
+            app.session
+                .tree
+                .active_scene
+                .nodes
+                .get(id)
+                .is_some_and(|n| {
+                    n.class_name.contains("Control")
+                        || n.class_name.contains("HUD")
+                        || n.class_name.contains("Label")
+                        || n.class_name.contains("Button")
+                })
         });
 
-        if let Some((selected_id, node)) = selected_control {
+        let mut pending_anchor: Option<(foreplay_ir::NodeId, Vec2, Vec2)> = None;
+        if let Some(selected_id) = selected_control_id {
             ui.label("Anchors:");
             if ui
                 .button("Top-Left")
                 .on_hover_text("Position (0, 0), Size (200, 50)")
                 .clicked()
             {
-                apply_anchor_preset(
-                    app,
-                    selected_id,
-                    &node,
-                    Vec2::new(0.0, 0.0),
-                    Vec2::new(200.0, 50.0),
-                );
+                pending_anchor = Some((selected_id, Vec2::new(0.0, 0.0), Vec2::new(200.0, 50.0)));
             }
             if ui
                 .button("Center")
                 .on_hover_text("Position (540, 335), Size (200, 50)")
                 .clicked()
             {
-                apply_anchor_preset(
-                    app,
-                    selected_id,
-                    &node,
-                    Vec2::new(540.0, 335.0),
-                    Vec2::new(200.0, 50.0),
-                );
+                pending_anchor = Some((selected_id, Vec2::new(540.0, 335.0), Vec2::new(200.0, 50.0)));
             }
             if ui
                 .button("Full Rect")
                 .on_hover_text("Position (0, 0), Size (1280, 720)")
                 .clicked()
             {
-                apply_anchor_preset(
-                    app,
-                    selected_id,
-                    &node,
-                    Vec2::new(0.0, 0.0),
-                    Vec2::new(1280.0, 720.0),
-                );
+                pending_anchor = Some((selected_id, Vec2::new(0.0, 0.0), Vec2::new(1280.0, 720.0)));
             }
             if ui
                 .button("Top Wide")
                 .on_hover_text("Position (0, 0), Size (1280, 60)")
                 .clicked()
             {
-                apply_anchor_preset(
-                    app,
-                    selected_id,
-                    &node,
-                    Vec2::new(0.0, 0.0),
-                    Vec2::new(1280.0, 60.0),
-                );
+                pending_anchor = Some((selected_id, Vec2::new(0.0, 0.0), Vec2::new(1280.0, 60.0)));
             }
             ui.separator();
+        }
+        if let Some((selected_id, new_pos, new_scale)) = pending_anchor {
+            apply_anchor_preset(app, selected_id, new_pos, new_scale);
         }
 
         ui.separator();
@@ -169,23 +150,28 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         app.camera_2d.pan += Vec2::new(delta.x / app.camera_2d.zoom, delta.y / app.camera_2d.zoom);
     }
 
-    let input = ui.input(|i| i.clone());
     if response.hovered() {
+        let (pinch, smooth_scroll_delta, zoom_modifier) = ui.input(|i| {
+            (
+                i.zoom_delta(),
+                i.smooth_scroll_delta,
+                i.modifiers.command || i.modifiers.ctrl,
+            )
+        });
         // Trackpad pinch-to-zoom gesture
-        let pinch = input.zoom_delta();
         if (pinch - 1.0).abs() > 0.001 {
             app.camera_2d.zoom = (app.camera_2d.zoom * pinch).clamp(0.1, 10.0);
         }
 
         // Smooth two-finger scroll-pan & wheel zoom
-        if input.smooth_scroll_delta != Vec2::ZERO && !response.dragged() {
-            if input.modifiers.command || input.modifiers.ctrl {
-                let zoom_delta = input.smooth_scroll_delta.y * 0.002;
+        if smooth_scroll_delta != Vec2::ZERO && !response.dragged() {
+            if zoom_modifier {
+                let zoom_delta = smooth_scroll_delta.y * 0.002;
                 app.camera_2d.zoom = (app.camera_2d.zoom * (1.0 + zoom_delta)).clamp(0.1, 10.0);
             } else {
                 app.camera_2d.pan += Vec2::new(
-                    input.smooth_scroll_delta.x / app.camera_2d.zoom,
-                    input.smooth_scroll_delta.y / app.camera_2d.zoom,
+                    smooth_scroll_delta.x / app.camera_2d.zoom,
+                    smooth_scroll_delta.y / app.camera_2d.zoom,
                 );
             }
         }
@@ -239,69 +225,81 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
         COLOR_AXIS_Y,
     );
 
-    // 4. Draw 2D Nodes
-    let nodes = app.session.tree.active_scene.nodes.clone();
-    for (&node_id, node) in &nodes {
-        let pos = get_vec2_prop(node, "position").unwrap_or(Vec2::ZERO);
-        let scale = get_vec2_prop(node, "scale").unwrap_or(Vec2::new(1.0, 1.0));
-        let is_selected = app.selected_node == Some(node_id);
+    // 4. Draw 2D Nodes — borrow scene map directly and defer any drag mutation.
+    let drag_delta = response
+        .dragged_by(PointerButton::Primary)
+        .then(|| response.drag_delta())
+        .filter(|d| d.length_sq() > 0.0);
+    let mut pending_move: Option<EditorCommand> = None;
+    let node_count = {
+        let nodes = &app.session.tree.active_scene.nodes;
+        let selected_node = app.selected_node;
+        let camera_2d = &app.camera_2d;
+        let snap_2d_grid = app.snap_2d_grid;
+        let snap_2d_pixel = app.snap_2d_pixel;
 
-        let screen_center = app.camera_2d.to_screen(pos, rect);
-        let size = Vec2::new(
-            scale.x * 48.0 * app.camera_2d.zoom,
-            scale.y * 48.0 * app.camera_2d.zoom,
-        );
-        let node_rect = Rect::from_center_size(screen_center, size);
+        for (&node_id, node) in nodes {
+            let pos = get_vec2_prop(node, "position").unwrap_or(Vec2::ZERO);
+            let scale = get_vec2_prop(node, "scale").unwrap_or(Vec2::new(1.0, 1.0));
+            let is_selected = selected_node == Some(node_id);
 
-        let fill = if is_selected {
-            Color32::from_rgba_unmultiplied(71, 140, 191, 80)
-        } else {
-            Color32::from_rgba_unmultiplied(44, 49, 60, 160)
-        };
-        let stroke = if is_selected {
-            Stroke::new(2.0, COLOR_WARN_YELLOW)
-        } else {
-            Stroke::new(1.0, COLOR_BORDER)
-        };
+            let screen_center = camera_2d.to_screen(pos, rect);
+            let size = Vec2::new(
+                scale.x * 48.0 * camera_2d.zoom,
+                scale.y * 48.0 * camera_2d.zoom,
+            );
+            let node_rect = Rect::from_center_size(screen_center, size);
 
-        painter.rect(node_rect, 3.0, fill, stroke, egui::StrokeKind::Inside);
-        painter.text(
-            node_rect.center_bottom() + Vec2::new(0.0, 4.0),
-            Align2::CENTER_TOP,
-            &node.name,
-            FontId::proportional(11.0),
-            if is_selected {
-                COLOR_WARN_YELLOW
+            let fill = if is_selected {
+                Color32::from_rgba_unmultiplied(71, 140, 191, 80)
             } else {
-                COLOR_TEXT_NORMAL
-            },
-        );
+                Color32::from_rgba_unmultiplied(44, 49, 60, 160)
+            };
+            let stroke = if is_selected {
+                Stroke::new(2.0, COLOR_WARN_YELLOW)
+            } else {
+                Stroke::new(1.0, COLOR_BORDER)
+            };
 
-        // Interactive translate dragging on selected 2D node
-        if is_selected && response.dragged_by(PointerButton::Primary) {
-            let delta = response.drag_delta();
-            if delta.length_sq() > 0.0 {
-                let world_delta =
-                    Vec2::new(delta.x / app.camera_2d.zoom, delta.y / app.camera_2d.zoom);
+            painter.rect(node_rect, 3.0, fill, stroke, egui::StrokeKind::Inside);
+            painter.text(
+                node_rect.center_bottom() + Vec2::new(0.0, 4.0),
+                Align2::CENTER_TOP,
+                &node.name,
+                FontId::proportional(11.0),
+                if is_selected {
+                    COLOR_WARN_YELLOW
+                } else {
+                    COLOR_TEXT_NORMAL
+                },
+            );
+
+            // Interactive translate dragging on selected 2D node
+            if is_selected && let Some(delta) = drag_delta {
+                let world_delta = Vec2::new(delta.x / camera_2d.zoom, delta.y / camera_2d.zoom);
                 let mut new_pos = pos + world_delta;
 
-                if app.snap_2d_grid {
+                if snap_2d_grid {
                     new_pos.x = (new_pos.x / 16.0).round() * 16.0;
                     new_pos.y = (new_pos.y / 16.0).round() * 16.0;
-                } else if app.snap_2d_pixel {
+                } else if snap_2d_pixel {
                     new_pos.x = new_pos.x.round();
                     new_pos.y = new_pos.y.round();
                 }
 
-                let cmd = EditorCommand::SetProperty {
+                pending_move = Some(EditorCommand::SetProperty {
                     node_id,
                     key: "position".into(),
                     old_value: Some(IrValue::Vec2([pos.x, pos.y])),
                     new_value: Some(IrValue::Vec2([new_pos.x, new_pos.y])),
-                };
-                app.execute_command(cmd);
+                });
             }
         }
+        nodes.len()
+    };
+
+    if let Some(cmd) = pending_move {
+        app.execute_command(cmd);
     }
 
     // 5. HUD overlay
@@ -334,11 +332,7 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     painter.text(
         hud_rect.min + Vec2::new(8.0, 26.0),
         Align2::LEFT_TOP,
-        format!(
-            "Zoom: {:.1}x | Snap: {snap_status} | Nodes: {}",
-            app.camera_2d.zoom,
-            nodes.len()
-        ),
+        format!("Zoom: {:.1}x | Snap: {snap_status} | Nodes: {node_count}", app.camera_2d.zoom),
         FontId::proportional(11.0),
         COLOR_TEXT_MUTED,
     );
@@ -355,12 +349,18 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
 fn apply_anchor_preset(
     app: &mut ForeplayEditorApp,
     node_id: foreplay_ir::NodeId,
-    node: &foreplay_ir::IrNode,
     new_pos: Vec2,
     new_scale: Vec2,
 ) {
-    let old_pos = get_vec2_prop(node, "position").unwrap_or(Vec2::ZERO);
-    let old_scale = get_vec2_prop(node, "scale").unwrap_or(Vec2::ONE);
+    let (old_pos, old_scale) = {
+        let Some(node) = app.session.tree.active_scene.nodes.get(&node_id) else {
+            return;
+        };
+        (
+            get_vec2_prop(node, "position").unwrap_or(Vec2::ZERO),
+            get_vec2_prop(node, "scale").unwrap_or(Vec2::ONE),
+        )
+    };
 
     app.execute_command(EditorCommand::SetProperty {
         node_id,
@@ -404,5 +404,56 @@ fn get_vec2_prop(node: &foreplay_ir::IrNode, key: &str) -> Option<Vec2> {
     match node.properties.get(key) {
         Some(IrValue::Vec2(v)) => Some(Vec2::new(v[0], v[1])),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreplay_ir::{IrNode, NodeId};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn viewport_2d_renders_and_applies_anchor_preset_without_cloning_nodes() {
+        let mut app = ForeplayEditorApp::new("Viewport2DZeroCloneTest");
+        let ctrl_id = NodeId::new(1, 1).unwrap();
+        let mut props = BTreeMap::new();
+        props.insert("position".into(), IrValue::Vec2([12.0, 24.0]));
+        props.insert("scale".into(), IrValue::Vec2([2.0, 1.5]));
+        app.session.tree.active_scene.nodes.insert(
+            ctrl_id,
+            IrNode {
+                id: ctrl_id,
+                name: "HudBanner".into(),
+                class_name: "Control".into(),
+                parent: None,
+                instance_scene: None,
+                properties: props,
+                groups: Vec::new(),
+            },
+        );
+        app.selected_node = Some(ctrl_id);
+
+        let ctx = egui::Context::default();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw_input, |ui| {
+            show(&mut app, ui);
+        });
+        assert!(!out.shapes.is_empty());
+        out.textures_delta.clear();
+
+        apply_anchor_preset(&mut app, ctrl_id, Vec2::new(540.0, 335.0), Vec2::new(200.0, 50.0));
+        let node = app
+            .session
+            .tree
+            .active_scene
+            .nodes
+            .get(&ctrl_id)
+            .expect("control node still present");
+        assert_eq!(get_vec2_prop(node, "position"), Some(Vec2::new(540.0, 335.0)));
+        assert_eq!(get_vec2_prop(node, "scale"), Some(Vec2::new(200.0, 50.0)));
     }
 }

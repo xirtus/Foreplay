@@ -388,6 +388,23 @@ gaps above the shut lid.
 Look: `EYES="0 0 0 0 0 0;1.08 1.08 0 0 0 0;0 0 0.2 0.1 0 0;0 0 0 0 1 0" fauna_stills OUT.png
 labrador stand 4 eye 0 skin 0.0045` (left and right shut, looking left and up, brow, fright, third lid). For an ape: `game chimpanzee eye 0 20000 0.6`.
 
+## What it feels, in its face (`Walker::feels`)
+
+`Walker::feels(Some(Mood::of(Feeling::Threat, 0.8)))` puts a feeling into the face of a wolf,
+a dog, a cat or a horse from `Plan::with_jaws().with_lids()`; `None` lets it go again. `Walker::utters(Some(mien::GROWL),
+loud)` shapes the mouth for a call, told every step with how loud the sound is at that moment.
+Which muscles a feeling draws, how often and how fast, is `mien.rs`, with its sources at its
+head. `gait/faces.rs` turns that into ears, lids, brows, lips and jaw. What the animal does
+goes first: jaws that hold something do not open for a feeling.
+
+- The lips have three bones a side (`muzzle.rs`): the upper lip goes up over the fangs with
+  wrinkles beside the nose, the corner back or forward, the lower lip down. That these move
+  is from the coding systems for dogs and wolves; how far, is by eye.
+- Not shown yet: the tongue, licking, panting and sniffing.
+- Lips move only in wolves so far, jaws in wolves and cats; ears, lids and brows in all four.
+  Other kinds have no such face yet, and `feels` says so. An animal that was never told a feeling moves as before.
+- Look: `MOOD="calm;threat;fright;sleepy;play;growl 0.5" fauna_stills OUT wolf stand 6 head`.
+
 ## Stretching
 
 `Walker::stretch()` lets a dog or a cat of any size stretch once where it stands: it steps

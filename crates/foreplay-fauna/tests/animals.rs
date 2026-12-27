@@ -1286,7 +1286,7 @@ fn a_cat_with_jaws_looks_the_same_with_its_mouth_shut() {
 fn wolves_have_jaws() {
     for plan in [Plan::wolf(3), Plan::wolf_male(3)] {
         let jaws = plan.with_lids().with_jaws();
-        assert!(jaws.jaw() == Some(jaws.bones.len() - 1) && jaws.bones.len() == plan.bones.len() + 11, "{}", plan.name);
+        assert!(jaws.jaw() == Some(jaws.bones.len() - 1) && jaws.bones.len() == plan.bones.len() + 17, "{}", plan.name);
         assert_eq!(plan.with_jaws().bones.len(), jaws.with_lids().with_jaws().bones.len());
         let (one, two) = (plan.grow(0.016), jaws.grow(0.016));
         let shut = two.posed(&Walker::new(&jaws, Vec3::ZERO, 0.0).pose());

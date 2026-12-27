@@ -324,12 +324,12 @@ impl Skin {
         smooth(-150.0, -400.0, m.y + 0.42 * m.z.min(0.0) + 62.0 * streak)
     }
 
-    /// From gold round the face over russet to nearly black.
+    /// From gold round the face over brown to nearly black.
     pub(crate) fn mane_tone(&self, m: Vec3, far: f32) -> Vec3 {
         let lock = noise(vec3(m.x / 9.0, m.y / 30.0, m.z / 30.0), self.seed + 9);
-        let gold = vec3(0.700, 0.420, 0.200).lerp(vec3(0.600, 0.400, 0.220), self.tint);
-        let russet = vec3(0.215, 0.105, 0.045);
-        gold.lerp(russet, smooth(0.0, 0.60, far)).lerp(vec3(0.040, 0.026, 0.018), smooth(0.45, 1.0, far) * (0.84 + 0.16 * lock)) * (1.0 + 0.35 * lock)
+        let gold = vec3(0.560, 0.360, 0.195).lerp(vec3(0.500, 0.345, 0.205), self.tint);
+        let brown = vec3(0.185, 0.100, 0.052);
+        gold.lerp(brown, smooth(0.0, 0.54, far)).lerp(vec3(0.040, 0.026, 0.018), smooth(0.45, 1.0, far) * (0.84 + 0.16 * lock)) * (1.0 + 0.35 * lock)
     }
 
     /// Sand with a paler belly. The male has a mane, blond round the face and
@@ -450,6 +450,8 @@ impl Skin {
                 blend(&mut c, white, smooth(0.10, 0.70, p.under) * 0.95);
                 // Longer behind the cheeks, so that the ruff goes over into it.
                 hair += 0.020 * smooth(0.46, 0.58, q.z);
+                // And longest down the throat.
+                hair += 0.026 * smooth(0.0, 0.70, p.under);
             }
             // Upright on the flank, and turning to rings down the hind legs.
             let down = (0.60 - q.y).max(0.0);
@@ -470,10 +472,14 @@ impl Skin {
             if limb && q.z > -0.10 {
                 wide *= 0.15 + 0.85 * smooth(0.10, 0.60, p.inside);
             }
-            // Few and thin on the white of the breast.
-            wide *= 1.0 - 0.75 * bib;
             let step = 0.056 + 0.010 * fore;
-            blend(&mut c, ink, stripe(run / step, wide, q.y * 5.0));
+            // On the white of throat and breast they run down and round to
+            // the front instead.
+            let front = bib.max(if p.on == bone::NECK || p.on == bone::NAPE { smooth(-0.10, 0.45, p.under) } else { 0.0 });
+            blend(&mut c, ink, stripe(run / step, wide, q.y * 5.0) * (1.0 - front));
+            let band = (q.y - 0.08 * q.z + 0.030 * noise(q * 6.0, self.seed + 15)) / 0.070;
+            let thin = 0.27 * smooth(1.25, 0.55, p.under) * (1.0 + 0.5 * noise(vec3(band.round() * 2.3, q.x * 9.0, 0.7), self.seed + 16));
+            blend(&mut c, ink, stripe(band, thin, q.x * 5.0) * front);
         }
         Spot {
             colour: c,
