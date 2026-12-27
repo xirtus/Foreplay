@@ -27,6 +27,17 @@ Audit rounds run by fresh zero-trust `GAP_AUDITOR` (`c1c6d517`) over `crates/for
 | P2-1 | PARITY | `time_crystal.rs:106-122` | Sustained starvation counted `shortages += 1` instead of exact deficit days | Exact `u128` closed-form `deficit_days = days - food_stock / (daily_eaten - daily_produced)` (`bulk_starve(30) == 30 x step(1)`, `shortages == 20`) |
 | P2-2 | REALITY | `culture_field.rs:86-103` | Extreme finite `[1e38; 8]` overflowed `f32` accumulators to `inf / inf == NaN` | Accumulate `sum` and `w_norm` in `f64` (`8 * f32::MAX^2 << f64::MAX`) |
 
+## Round-3 Real `--release` Falsification Catch & Final Verification
+
+| ID | Class | Location | Finding | Gold Fix & Verified Result |
+|---|---|---|---|---|
+| F1 | PARITY | `culture_field.rs:86-99` | Real `--release` bench failed honestly: `pearson_r = -0.5674` (dividing by resident-dependent `w_norm` inverted positive linear response as receptivity grew) | Replaced `w_norm` with constant `CULTURE_AXES as f64` (`8.0`) — branchless, `NaN`/`1e38`-safe, **`2.89 ns/npc vs 40.54 ns/npc (14.0x) | pearson_r=1.0000`** |
+
+**Measured Apple M5 `--release` Suite (`CARGO_BUILD_JOBS=2`, 0 warnings):**
+- `five_moonshots_bench`: **5/5 PASS** (`0.01 s`) — M1 `p50=0.019 ms/day · p99=0.092 ms/day · delta=0c`; M2 `rewind(7500)=3.3 us`; M3 `2.89 ns/npc vs 40.54 ns/npc (14.0x), r=1.0000`; M4 `p50=0.042 us · p99=0.042 us | 120 B`; M5 `inc=1 checksum=0xe6e0ec0ba9075df1`
+- `living_society_oracle`: **3/3 PASS** (`0.01 s`) — `10k×1k step_hour (24h): p50=23.7 us · p99=24.6 us | 60d_checksum=0x0af219a43435ff2c`
+- `foreplay-eris --lib`: **34/34 PASS** (`2.71 s`)
+
 ## Remaining Intentional Non-Blocking Follow-Ups (Tracked in `PARKING_LOT.md`)
 
 - **P2-3 (`tests/five_moonshots_bench.rs`):** M3 baseline compares `CultureField::eval` against unfactored `basis_for_kind` dot product rather than full `TownMedia::react` (strong speedup falsifier; follow-up can add direct `TownMedia::react` parity check).
