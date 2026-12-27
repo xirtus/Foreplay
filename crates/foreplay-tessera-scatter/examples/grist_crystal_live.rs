@@ -373,6 +373,29 @@ fn fs_floor(in: FloorOut) -> @location(0) vec4f {
         val
     }
 
+    fn resolve_mapsynth_rev() -> String {
+        let lock_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock");
+        let Ok(text) = std::fs::read_to_string(lock_path) else {
+            return "unknown".into();
+        };
+        let mut in_mapsynth = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed == "[[package]]" {
+                in_mapsynth = false;
+            } else if trimmed == r#"name = "mapsynth""# {
+                in_mapsynth = true;
+            } else if in_mapsynth && trimmed.starts_with("source = ") {
+                if let Some((_, rev)) = trimmed.trim_end_matches('"').rsplit_once('#') {
+                    if !rev.is_empty() {
+                        return rev.to_string();
+                    }
+                }
+            }
+        }
+        "unknown".into()
+    }
+
     fn stats_ms(samples: &[f64]) -> (f64, f64, f64) {
         let mut v = samples.to_vec();
         v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -961,18 +984,16 @@ fn fs_floor(in: FloorOut) -> @location(0) vec4f {
                         } else {
                             let p = (ts[1].saturating_sub(ts[0])) as f64 * ts_period_ns * 1e-6;
                             let d = (ts[3].saturating_sub(ts[2])) as f64 * ts_period_ns * 1e-6;
-                            let g_est = (wall_ms - p - d).max(0.0);
-                            grind_ms.push(g_est);
+                            // Do not fold draw + submit/poll latency into grind_ms when encoder timestamps are absent.
                             pack_ms.push(p);
-                            draw_ms.push(d);
+                            if d > 0.0 {
+                                draw_ms.push(d);
+                            }
                             total_ms.push(wall_ms);
                         }
                     }
                     rb.unmap();
                 } else {
-                    grind_ms.push(0.0);
-                    pack_ms.push(0.0);
-                    draw_ms.push(0.0);
                     total_ms.push(wall_ms);
                 }
             }
@@ -1044,15 +1065,23 @@ fn fs_floor(in: FloorOut) -> @location(0) vec4f {
         image::save_buffer(&png_path, &pixels, WIDTH, HEIGHT, image::ColorType::Rgba8)
             .map_err(|e| format!("save_buffer: {e}"))?;
 
-        let (g_min, g_p50, g_p99) = stats_ms(&grind_ms);
-        let (p_min, p_p50, p_p99) = stats_ms(&pack_ms);
-        let (d_min, d_p50, d_p99) = stats_ms(&draw_ms);
+        let opt_stats = |samples: &[f64]| -> serde_json::Value {
+            if samples.is_empty() {
+                serde_json::Value::Null
+            } else {
+                let (mn, p50, p99) = stats_ms(samples);
+                serde_json::json!({ "min": mn, "p50": p50, "p99": p99, "samples": samples })
+            }
+        };
         let (t_min, t_p50, t_p99) = stats_ms(&total_ms);
+        let mapsynth_rev = resolve_mapsynth_rev();
 
         let timer_type = if has_ts_encoders {
             "wgpu::TIMESTAMP_QUERY_INSIDE_ENCODERS"
+        } else if has_ts && !draw_ms.is_empty() {
+            "wgpu::TIMESTAMP_QUERY (pass GPU pack/draw + wall total; grind not isolated)"
         } else if has_ts {
-            "wgpu::TIMESTAMP_QUERY (pass GPU pack/draw + wall total/residual grind)"
+            "wgpu::TIMESTAMP_QUERY (pass GPU pack + wall total; draw/grind not isolated)"
         } else {
             "wall_clock_poll"
         };
@@ -1068,7 +1097,7 @@ fn fs_floor(in: FloorOut) -> @location(0) vec4f {
             "depth_format": format!("{DEPTH_FORMAT:?}"),
             "warmup_frames": WARMUP_FRAMES,
             "timed_frames": TIMED_FRAMES,
-            "mapsynth_rev": "2c8be180657b053fc8b63aac1c7341d3ec8683d2",
+            "mapsynth_rev": mapsynth_rev,
             "zero_readback_verified": true,
             "clump_count": total_clumps,
             "grain_count": total_grains,
@@ -1080,9 +1109,9 @@ fn fs_floor(in: FloorOut) -> @location(0) vec4f {
                 "most": grist_cfg.most,
             },
             "timings_ms": {
-                "grind_ms": { "min": g_min, "p50": g_p50, "p99": g_p99, "samples": grind_ms },
-                "pack_ms":  { "min": p_min, "p50": p_p50, "p99": p_p99, "samples": pack_ms },
-                "draw_ms":  { "min": d_min, "p50": d_p50, "p99": d_p99, "samples": draw_ms },
+                "grind_ms": opt_stats(&grind_ms),
+                "pack_ms":  opt_stats(&pack_ms),
+                "draw_ms":  opt_stats(&draw_ms),
                 "total_ms": { "min": t_min, "p50": t_p50, "p99": t_p99, "samples": total_ms },
             },
             "image_path": "docs/design/grist-crystal-live/grist_crystal_live.png",
@@ -1092,9 +1121,16 @@ fn fs_floor(in: FloorOut) -> @location(0) vec4f {
         std::fs::write(&receipt_path, serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())?)
             .map_err(|e| format!("write receipt: {e}"))?;
 
+        let fmt_opt = |samples: &[f64]| -> String {
+            if samples.is_empty() {
+                "null".into()
+            } else {
+                format!("{:.4}ms", stats_ms(samples).1)
+            }
+        };
         println!(
-            "adapter={} backend={:?} timer={} clumps={} grains={} grind_p50={:.4}ms pack_p50={:.4}ms draw_p50={:.4}ms total_p50={:.4}ms total_min={:.4}ms total_p99={:.4}ms",
-            info.name, info.backend, timer_type, total_clumps, total_grains, g_p50, p_p50, d_p50, t_p50, t_min, t_p99
+            "adapter={} backend={:?} timer={} mapsynth_rev={} clumps={} grains={} grind_p50={} pack_p50={} draw_p50={} total_p50={:.4}ms total_min={:.4}ms total_p99={:.4}ms",
+            info.name, info.backend, timer_type, mapsynth_rev, total_clumps, total_grains, fmt_opt(&grind_ms), fmt_opt(&pack_ms), fmt_opt(&draw_ms), t_p50, t_min, t_p99
         );
         println!("saved {} and {}", png_path.display(), receipt_path.display());
         Ok(())
