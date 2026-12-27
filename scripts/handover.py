@@ -52,6 +52,7 @@ ROOM_FULL = 150  # comments; nobody reads more than that before writing
 STALE = dt.timedelta(hours=3)
 CLAIM_LASTS = dt.timedelta(minutes=10)
 FREE = "free"
+QUESTIONS = 30  # days that an open question is looked for
 
 SECTIONS = [
     "Goal",
@@ -305,7 +306,7 @@ def heads(comments: list[dict]) -> list[dict]:
     for item in comments:
         head = HEAD.match((item["body"] or "").replace("\r\n", "\n"))
         if head and ours(item):
-            found.append({**head.groupdict(), "id": item["id"], "url": item["html_url"]})
+            found.append({**head.groupdict(), "id": item["id"], "url": item["html_url"], "at": moment(item["created_at"])})
     return found
 
 
@@ -313,8 +314,9 @@ def tool(name: str) -> str:
     return re.split(r"[\s,]", name.strip())[0].lower()
 
 
-def meant_for(messages: list[dict], me: str) -> tuple[list[dict], list[dict]]:
-    """Messages that wait for an answer from this tool, and the others for it."""
+def meant_for(messages: list[dict], me: str, days: int = 3) -> tuple[list[dict], list[dict]]:
+    """Every message that waits for an answer from this tool, and the others for
+    it from the last days. A question doesn't go away by getting old."""
     answered = {int(m["answer"][3:]) for m in messages if m["answer"].startswith("to ") and tool(m["sender"]) == tool(me)}
     mine = [
         m for m in messages
@@ -322,11 +324,12 @@ def meant_for(messages: list[dict], me: str) -> tuple[list[dict], list[dict]]:
         and {tool(me), "everybody"} & {tool(to) for to in re.split(r",| and ", m["to"]) if to.strip()}
     ]
     waiting = [m for m in mine if m["answer"] == "needed" and m["id"] not in answered]
-    return waiting, [m for m in mine if m not in waiting]
+    recent = now() - dt.timedelta(days=days)
+    return waiting, [m for m in mine if m not in waiting and m["at"] >= recent]
 
 
 def show_inbox(me: str, days: int) -> None:
-    since = (now() - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (now() - dt.timedelta(days=max(days, QUESTIONS))).strftime("%Y-%m-%dT%H:%M:%SZ")
     messages = []
     for repo in ROOM_REPOS:
         page = 1
@@ -336,7 +339,7 @@ def show_inbox(me: str, days: int) -> None:
             if len(part) < 100:
                 break
             page += 1
-    waiting, others = meant_for(messages, me)
+    waiting, others = meant_for(messages, me, days)
     for title, items in (("WAITS FOR YOUR ANSWER", waiting), ("FOR YOU TO KNOW", others)):
         print(f"{title}: {len(items)}")
         for m in items:

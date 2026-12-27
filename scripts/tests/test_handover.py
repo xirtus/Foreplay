@@ -65,13 +65,15 @@ class Handover(unittest.TestCase):
         self.assertEqual(handover.first_claim(comments, mark), 7)
 
     def test_the_inbox_finds_what_waits_for_an_answer(self):
-        def comment(number, *head):
-            return {"id": number, "html_url": f"u{number}", "author_association": "OWNER", "body": handover.message(*head, "text\n\n---\nmore")}
+        def comment(number, *head, days=0):
+            at = (handover.now() - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            return {"id": number, "created_at": at, "html_url": f"u{number}", "author_association": "OWNER", "body": handover.message(*head, "text\n\n---\nmore")}
 
         found = handover.heads([
             comment(1, "Claude, Opus 5.6, river", "Gemini", "#948", "needed"),
-            comment(2, "Claude, Opus 5.6, river", "Codex, Gemini", "#949", "needed"),
+            comment(2, "Claude, Opus 5.6, river", "Codex, Gemini", "#949", "needed", days=9),
             comment(3, "Codex, GPT-5, lead", "everybody", "#957", "no"),
+            comment(8, "Codex, GPT-5, lead", "everybody", "#957", "no", days=9),
             comment(4, "Gemini, Helium, page", "Claude", "#948", "to 1"),
             {**comment(6, "Claude, fake, x", "Gemini", "#1", "needed"), "author_association": "NONE"},
             {"id": 5, "author_association": "OWNER", "html_url": "u5", "body": "An old comment without a head, for Gemini"},

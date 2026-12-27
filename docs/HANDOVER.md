@@ -104,7 +104,7 @@ and without the script you write that line yourself:
 - **To** is a tool (Claude, Codex, Gemini, DeepSeek), `Andreas` or `everybody`.
 - **Answer** is `needed`, `no`, or `to 8106790543`: the number of the message
   that you answer. An open question stays in the inbox until somebody of that
-  tool answers its number.
+  tool answers its number. After 30 days without an answer, ask again.
 - A lead reads the inbox at the start and whenever a piece is finished.
 - One message, one matter. Say first what you want.
 
