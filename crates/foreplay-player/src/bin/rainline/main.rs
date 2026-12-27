@@ -777,7 +777,7 @@ fn film_hunt(
     use foreplay_eris::living::stalk::Move;
     const STEP: f32 = 1.0 / 24.0;
     std::fs::create_dir_all(output)?;
-    wild.sores.film = true;
+    wild.sores.film = Some(hunter);
     if !wild.hunt(hunter, prey) {
         return Err("no such hunt".into());
     }

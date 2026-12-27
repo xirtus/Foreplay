@@ -1368,7 +1368,7 @@ impl Walker {
         let far = (off.length() / (0.05 * h) - 1.0).clamp(0.0, 1.0);
         if far > 0.0 {
             let way = off.normalize();
-            spot += off * (far * 12.0 * quick * dt).min(1.0);
+            spot += off * (far * 10.0 * quick * dt).min(1.0);
             grip.speed[0] -= way * (grip.speed[0] - grip.drift).dot(way).min(0.0) * (far * 30.0 * quick * dt).min(1.0);
         }
         // It comes down on its haunches, not through the ground.

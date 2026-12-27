@@ -11,6 +11,7 @@ use super::road::ground_height;
 use super::wildlife::{COAT, Pelt};
 use super::{Mesh, Vertex};
 use bevy_math::{IVec3, Quat, Vec2, Vec3};
+use foreplay_eris::living::life::Species;
 use foreplay_fauna::wound::{Corner, Detail, Layer, Tissue, Wound};
 use foreplay_fauna::{Part, Plan, Pose};
 use std::collections::{HashMap, HashSet};
@@ -71,15 +72,37 @@ struct Sore {
     late: f32,
     gave: bool,
     shown: bool,
+    /// Whether teeth were ever in it: until then the whole animal's own skin is drawn.
+    bitten: bool,
+    /// Seconds nobody has touched it, and where the body lay then.
+    idle: f32,
+    lay: Vec3,
 }
 
 #[derive(Default)]
 pub(super) struct Sores {
     all: Vec<Sore>,
-    /// Finely made, and waited for: for a film.
-    pub(super) film: bool,
+    /// Finely made, and waited for: for a film of whom that kind catches.
+    pub(super) film: Option<Species>,
     /// Whose skin has other holes in it than the last time somebody asked.
     news: HashSet<usize>,
+}
+
+impl Sore {
+    /// Whether nothing happens there any more: nobody bites, what hung has come to rest,
+    /// and the body lies still.
+    fn rests(&mut self, does: Does, pose: &Pose) -> bool {
+        let lies = pose.joints.first().map_or(Vec3::ZERO, |j| j.1);
+        if does != Does::Nothing || lies.distance(self.lay) > 0.002 {
+            (self.idle, self.lay) = (0.0, lies);
+        }
+        self.idle += self.late;
+        let rests = self.idle > 12.0;
+        if rests {
+            self.late = 0.0;
+        }
+        rests
+    }
 }
 
 impl Sores {
@@ -95,7 +118,8 @@ impl Sores {
         if self.find(prey, part).is_some() {
             return;
         }
-        let detail = if self.film { Detail::FILM } else { Detail::GAME };
+        // Four holes need no fine flesh.
+        let detail = if self.film.is_some() && part == Part::Belly { Detail::FILM } else { Detail::GAME };
         let (plan, skin) = (plan.clone(), Skin::of(pelt));
         let busy = std::thread::spawn(move || {
             let (under, body) = (plan.under(), plan.grow(0.012));
@@ -105,12 +129,7 @@ impl Sores {
             let mesh = place.mesh();
             (Box::new(place), mesh)
         });
-        self.all.push(Sore { prey, id, part, place: None, busy: Some(busy), mesh: Mesh::default(), late: 0.0, gave: false, shown: false });
-    }
-
-    /// Whether that place can be bitten by now.
-    pub(super) fn is_open(&self, prey: usize, part: Part) -> bool {
-        self.find(prey, part).is_some_and(|i| self.all[i].shown)
+        self.all.push(Sore { prey, id, part, place: None, busy: Some(busy), mesh: Mesh::default(), late: 0.0, gave: false, shown: false, bitten: false, idle: 0.0, lay: Vec3::ZERO });
     }
 
     /// Whether what the teeth had there came off since the last question.
@@ -120,34 +139,41 @@ impl Sores {
     }
 
     /// Time goes by. `pose` tells how the animal lies now, none if it is another one by
-    /// now; `teeth` what somebody's teeth do at that place, and where they are.
-    pub(super) fn step(&mut self, dt: f32, pose: impl Fn(usize, u32) -> Option<Pose>, teeth: impl Fn(usize, Part) -> (Does, Teeth)) {
-        let film = self.film;
+    /// now, and whether anybody could see it; `teeth` what somebody's teeth do at that place, and where they are.
+    pub(super) fn step(&mut self, dt: f32, pose: impl Fn(usize, u32) -> Option<(Pose, bool)>, teeth: impl Fn(usize, Part) -> (Does, Teeth)) {
+        let film = self.film.is_some();
         let news = &mut self.news;
         self.all.retain_mut(|s| {
             s.late += dt;
-            let Some(pose) = pose(s.prey, s.id) else {
+            let Some((pose, seen)) = pose(s.prey, s.id) else {
                 news.insert(s.prey);
                 // A thread that is still at it finishes for nobody.
                 return false;
             };
+            if !seen {
+                s.late = 0.0;
+                return true;
+            }
             for _ in 0..if film { 2 } else { 1 } {
                 if s.busy.as_ref().is_some_and(|b| film || b.is_finished())
                     && let Some(Ok((mut place, mesh))) = s.busy.take().map(JoinHandle::join)
                 {
                     s.gave |= std::mem::take(&mut place.gave);
-                    if !s.shown {
+                    if s.bitten && !s.shown {
                         news.insert(s.prey);
                     }
-                    (s.mesh, s.shown, s.place) = (mesh, true, Some(place));
+                    (s.mesh, s.shown, s.place) = (mesh, s.bitten, Some(place));
                 }
+                let (does, at) = teeth(s.prey, s.part);
+                s.bitten |= does != Does::Nothing;
                 if s.late > 0.0
+                    && s.bitten
+                    && !s.rests(does, &pose)
                     && let Some(mut place) = s.place.take()
                 {
                     // What took too long is left out, or it would never catch up.
                     let (time, pose) = (s.late.min(0.1), pose.clone());
                     s.late = 0.0;
-                    let (does, at) = teeth(s.prey, s.part);
                     s.busy = Some(std::thread::spawn(move || {
                         place.step(time, &pose, does, at);
                         let mesh = place.mesh();

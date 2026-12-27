@@ -46,6 +46,8 @@ const MOUTH: f32 = 1.15;
 const AT_LAST: f32 = 240.0;
 /// So long it takes the other one to start when it is rushed, seconds. A guess.
 const STARTLED: f32 = 0.25;
+/// Blood and torn skin are seen from here, metres.
+const BLOOD: f32 = 35.0;
 /// How far ahead of its middle a drinking deer has its lips.
 const REACH: f32 = 0.9;
 
@@ -1219,7 +1221,7 @@ impl Wildlife {
                 let up = Vec3::Y * 5.0 * i as f32;
                 bird.step(step, self.aloft + up, CIRCLE[i]);
             }
-        self.wounds(dt.min(0.25));
+        self.wounds(dt.min(0.25), player);
         }
     }
 
@@ -1633,12 +1635,15 @@ impl Wildlife {
     }
 
     /// Skin breaks and flesh comes off where a cat has its teeth.
-    fn wounds(&mut self, dt: f32) {
+    fn wounds(&mut self, dt: f32, player: Option<Vec3>) {
         if self.meshes.is_empty() {
             return;
         }
+        // What nobody sees is not worked out: it takes as long as all the rest of them.
+        let film = self.sores.film;
+        let seen = |h: &Beast| film.map_or(player.is_some_and(|p| p.distance(h.walker.at) < BLOOD), |f| f == h.kind.species);
         for (k, h) in self.herd.iter().enumerate() {
-            let Some(catch) = h.catch else {
+            let Some(catch) = h.catch.filter(|_| seen(h)) else {
                 continue;
             };
             let d = &self.herd[catch.prey];
@@ -1657,7 +1662,8 @@ impl Wildlife {
             }
         }
         let herd = &self.herd;
-        let pose = |i: usize, id: Id| herd.get(i).filter(|d| d.id == id).map(|d| d.walker.pose());
+        let near = |d: &Beast| film.is_some() || player.is_some_and(|p| p.distance(d.walker.at) < BLOOD);
+        let pose = |i: usize, id: Id| herd.get(i).filter(|d| d.id == id).map(|d| (d.walker.pose(), near(d)));
         let teeth = |i: usize, part: Part| {
             let none = (Does::Nothing, (Vec3::ZERO, Quat::IDENTITY));
             let Some((h, catch)) = herd.iter().find_map(|h| Some((h, h.catch.filter(|c| c.prey == i)?))) else {

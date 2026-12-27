@@ -1,0 +1,47 @@
+# Hunts: how cats, their prey and their wounds work
+
+For whoever goes on with this. Eris decides who hunts whom and when, Fauna moves the bodies, Rainline
+puts them on its ground and draws them.
+
+| What | Where |
+| --- | --- |
+| Creeping, waiting, rushing, giving up; how long prey fights | `foreplay-eris/src/living/stalk.rs` |
+| Leap, hold, fall, drag, tearing at the meal | `foreplay-fauna/src/gait/hunt.rs` |
+| Bodies that stay out of each other | `foreplay-fauna/src/gait/solid.rs` |
+| The bite itself: skin, fat, flesh, blood | `foreplay-fauna/src/wound.rs`, [breaking-skin.md](breaking-skin.md) |
+| Hunts in Rainline | `foreplay-player/src/bin/rainline/wildlife.rs` (`catches`, `hauls`, `goes_round`, `eats`, `wounds`) |
+| Wounds beside the game, and their triangles | `foreplay-player/src/bin/rainline/sores.rs` |
+
+## Looking at it
+
+- `cargo run --release -p foreplay-fauna --example grapple -- OUT puma deer` plays one hunt in seconds,
+  draws it from three sides and says how many centimetres which part of the cat is in its prey.
+  `tests/apart.rs` holds it to that. Run it for both sides: `SIDE=1` and `SIDE=-1`.
+- `rainline --capture-wildlife OUT film-puma-deer` draws the whole hunt in Rainline, 24 pictures a
+  second (also `film-puma-elk`, `film-lynx-hare`, `film-bobcat-hare`). Pictures that are there
+  already are left out: make empty files for those you do not want, and it skips them. A stopped
+  film goes on where it was. `RAINLINE_WILDLIFE_SIZE=1280x720`.
+- `crates/foreplay-fauna/tools/steady.py FILM.mp4` finds a shaking camera.
+
+## What was learnt
+
+- Pushing bodies apart along the shortest way makes one slide along the other. `beside` moves it to a
+  side or past an end, and stays with what it chose.
+- Whether a point is inside a skin has to be counted along a ray. The nearest corner's normal lies.
+- A foot's next place must not jump with a shove of the body: smooth the speed it is worked out from.
+- A cat with prey in its mouth cannot turn on the spot, since the prey is in the way on both sides. It
+  walks in a curve, and the prey trails.
+- Springs blow up at 24 to 60 steps a second, small animals first. Try every movement at 1/24 s too.
+- Measured times: a doe is held for about a minute, an elk for two (Wang and others 2015, Movement
+  Ecology 3, 2). Big prey is bitten in the throat, small prey in the nape, and opened behind the last
+  rib (Mountain Lion Foundation).
+
+## Guesses
+
+Where the forepaws grip; how often it rests while it drags, and how far; how far apart the bites of a
+meal lie, and how deep each goes.
+
+## Not there yet
+
+Wolves, coyotes, the bear and the birds eat in Rainline without opening the skin: `wounds` only asks
+the cats. An elk that lies down has its antlers in the ground.
