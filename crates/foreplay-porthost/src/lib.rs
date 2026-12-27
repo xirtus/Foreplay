@@ -8,6 +8,7 @@ pub mod archive;
 pub mod bvh_mocap;
 pub mod conformance;
 pub mod gltf_import;
+pub mod hyper_batch_oracle;
 pub mod oracle;
 pub mod recomp_manifest;
 pub mod resource_loader;
@@ -30,6 +31,12 @@ pub use gltf_import::{
     GlbAnimationClip, GlbAnimationProperty, GlbAnimationTrack, GlbImportError, GlbImportedBundle,
     GlbInterpolation, GlbMaterialData, GlbMeshData, GlbPrimitiveData, GlbSkinData, GlbTrackValues,
     build_sample_rigged_character_glb, import_glb_bytes_to_ir,
+};
+pub use hyper_batch_oracle::{
+    BatchDiffTolerance, BatchOracleError, HYPER_BATCH_ORACLE_SCHEMA_VERSION,
+    HyperBatchOracleReport, ParityCoverageSummary, TraceComparisonEntry, TraceComparisonStatus,
+    compare_trace_directories, compare_trace_maps, summarize_parity_coverage_readonly,
+    validate_report_output_path,
 };
 pub use oracle::{
     DifferentialReport, FrameDifferentialVerdict, OracleFrameSample, evaluate_trace,
