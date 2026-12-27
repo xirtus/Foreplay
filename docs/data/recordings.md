@@ -835,3 +835,132 @@ Headline output:
 | `40_05-navigate-walk-forward-backward-on-a-diagonal` | 40 | 50.73 | 1.00 | 5.4 | 0.57/0.58 | 2.17 (LeftHand) |
 | `79_09-slicing-bread` | 79 | 14.00 | 1.00 | 4.0 | 1.00/0.98 | 6.75 (RightHand) |
 | `79_19-playing-piano` | 79 | 11.53 | 1.00 | 4.4 | 0.99/0.97 | 6.86 (LeftHand) |
+
+## 6. Wave 3 — Ball Sports & Golf (CMU, post-`Side::fore_twist`)
+
+Re-measured all **82** non-breakdance CMU ball-sports takes (`34 MiB`, `64_01-swing` duplicate excluded, `rights.txt = open`, credit `NSF EIA-0196217` via `codepawl/cmu-mocap-glb` `skeleton/`) on `origin/master` (`15150d9fa`, including PR `#1043` `Side::fore_twist`). Temp files and `/tmp/target-1016-w3` deleted immediately after measurement.
+
+Exact command run (outside git repo):
+```sh
+rehearse /tmp/sports-1016 /tmp/sports-1016-out --study
+```
+
+Headline output:
+- `82 files, 82 moves`
+- `82 moves on our skeleton, joints within 4.7 cm on average. 1 kinds of skeleton.`
+- `82 may train and be given away, 0 may train but stay private, 0 are measured only.`
+- Runtime: **10 s** on CPU; total **1106.3 s** (18.4 min); sec-weighted `near_ours`: **69.0%**.
+- `strain > 2.0`: **75/82** (`LeftHand`/`RightHand` peak: **68/75** = 90.7%).
+
+### Per-Sport Summary (worst `near_ours` first)
+
+| Sport | Takes | Seconds | `near_ours` | Mean `fit_off_cm` | Mean Lean (°) | Planted L / R | Peak Limb v (m/s) | `strain > 2.0` (Hand peak) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| golf | 30 | 126.6 | 0.336 | 4.27 | 19.2 | 0.91 / 0.90 | 5.2 | 27/30 (25) |
+| baseball | 4 | 33.8 | 0.659 | 4.10 | 10.2 | 0.70 / 0.85 | 11.7 | 4/4 (3) |
+| football | 6 | 150.5 | 0.707 | 5.17 | 9.3 | 0.75 / 0.74 | 8.1 | 5/6 (4) |
+| soccer | 6 | 28.1 | 0.723 | 4.12 | 8.5 | 0.68 / 0.64 | 9.7 | 6/6 (5) |
+| basketball | 36 | 767.3 | 0.745 | 5.22 | 6.8 | 0.79 / 0.79 | 15.6 | 33/36 (31) |
+
+### `Side::fore_twist` A/B Result vs. Wave 1 Baseline (PR `#1035` -> PR `#1043`)
+
+- **All 82 paired takes:** `strain > 2.0` dropped **`79/82` -> `75/82`**, `LeftHand`/`RightHand` peaks dropped **`73/82` (89.0%) -> `68/82` (82.9%)**, median strain (on the 79 Wave 1 `strain > 2.0` takes) dropped **`6.40` -> `5.88`** (`63` improved, `7` worsened, `9` unchanged). Largest drops: `33_01-football` (`33.10 -> 28.08`, `-5.02`), `124_04-basketball-free-throw` (`6.80 -> 4.21`, `-2.59`), `124_03-basketball-shoot` (`6.10 -> 3.54`, `-2.56`), `124_06-basketball-lay-up` (`5.70 -> 3.31`, `-2.39`).
+- **Clean paired subset (`n=72`, excluding 7 upstream hand-flipped takes below):** mean peak strain **`6.64` -> `5.87`**, median **`5.90` -> `5.24`** (**62 improved, 1 worsened, 9 unchanged**).
+- **Why 6 outliers jumped `+17` to `+19.7` (`34_02`, `06_13`, `64_03`, `15_12`, `33_02`, `34_01`) — exact upstream defect exposed:** scanning all 82 GLBs for `|q.w| < 0.2` on `lhand`/`rhand` (180° inverted hand frame) matched **exactly 7/82 takes** (those 6 + `33_01`). The pre-`fore_twist` code masked the 180° flip by transferring it into `world[FORE]`; `Side::fore_twist` now exposes these 7 corrupt-hand takes so Wave 3 training can quarantine them:
+  - Full-take flips (quarantine): `64_03-swing` (`L:222/222`), `06_13-basketball-low-fast-free-style-dribble-dribble-t` (`L:2439/2453`), `34_02-football-throw-catch-jump-around-2-subjects-subj` (`L:1278/1285`).
+  - Partial flips (inspect/trim frames): `34_01-football-throw-catch-2-subjects-subject-b` (`L:167/2704`), `33_01-football-throw-catch-2-subjects-subject-a` (`L:13/2704`), `15_12-wash-windows-basketball-dribble-lay-up-shot-pass` (`L:3/4543,R:1/4543`), `33_02-football-throw-catch-jump-around-2-subjects-subj` (`R:3/1285`).
+
+### Existing `foreplay-motion` Target APIs Mapped for Wave 3 `Family` Integration
+
+- `soccer.rs`: `Footballer::new(build, at, yaw, skill, seed)`, `step(dt, Want, &mut Ball, ours, &[Goal], &mut Playing) -> Touch`; helpers `pass`/`drive`.
+- `hoops.rs`: `Hooper::new(build, skill, seed)`, `step(dt, Moving, Want, &mut Ball, ours, Option<&Hoop>, &mut Playing) -> Touch`; `Practice::step(dt, me, ball, hoop) -> Want`.
+- `footbag.rs`: `Hacker::step(dt, Want, &mut Ball, ours, home, middle, &mut Playing) -> Touch`; `lob`.
+- `dance.rs`: `Dance::new(Style, [Build; 2], Floor, Beat, seed)` + `at(seconds, &mut Together)` (couples dancing — coordinate with `#969`).
+- No `golf`, `baseball`, or `football` modules exist yet in `foreplay-motion`.
+
+### All 82 Measured Ball-Sports Takes
+
+| Take | Sport | Seconds | `near_ours` | `fit_off_cm` | Speed (m/s) | Hands L/R (m/s) | Planted L/R | Peak Strain | Flags |
+|---|---|---:|---:|---:|---:|---:|---:|---|---|
+| `124_07-baseball-swing` | baseball | 10.83 | 0.53 | 3.9 | 0.01 | 5.5/6.1 | 0.85/0.93 | 4.44 (LeftHand) | clean |
+| `124_01-baseball-pitch` | baseball | 5.40 | 0.64 | 4.1 | 0.11 | 4.3/11.7 | 0.57/0.77 | 3.43 (RightArm) | clean |
+| `124_02-baseball-pitch` | baseball | 11.03 | 0.64 | 3.8 | 0.08 | 4.4/10.3 | 0.57/0.74 | 9.61 (RightHand) | clean |
+| `124_08-baseball-bunt` | baseball | 6.57 | 0.92 | 4.6 | 0.03 | 2.0/2.5 | 0.80/0.97 | 2.48 (LeftHand) | clean |
+| `06_08-basketball-sideways-dribble` | basketball | 2.87 | 0.23 | 7.2 | 1.12 | 0.8/2.0 | 0.37/0.36 | 4.90 (LeftHand) | clean |
+| `06_09-basketball-sideways-dribble` | basketball | 2.53 | 0.32 | 7.3 | 1.35 | 0.7/2.0 | 0.29/0.32 | 5.18 (LeftHand) | clean |
+| `06_13-basketball-low-fast-free-style-dribble-dribble-t` | basketball | 40.90 | 0.44 | 7.9 | 0.06 | 3.7/3.6 | 0.43/0.46 | 35.36 (LeftHand) | hand_180_flip(L:2439/2453) |
+| `32_07-basketball-signals` | basketball | 26.03 | 0.44 | 5.1 | 0.00 | 3.3/3.5 | 1.00/1.00 | 2.47 (LeftHand) | clean |
+| `124_04-basketball-free-throw` | basketball | 6.07 | 0.48 | 5.2 | 0.00 | 2.8/3.2 | 0.94/0.96 | 4.21 (RightHand) | clean |
+| `32_03-basketball-signals` | basketball | 27.00 | 0.50 | 4.5 | 0.00 | 2.9/3.1 | 1.00/1.00 | 3.01 (RightHand) | clean |
+| `28_05-basketball-signals` | basketball | 27.07 | 0.53 | 5.9 | 0.00 | 2.8/3.2 | 0.99/1.00 | 13.99 (LeftArm) | clean |
+| `124_05-basketball-jump-shot` | basketball | 6.60 | 0.54 | 3.8 | 0.06 | 5.6/4.1 | 0.75/0.76 | 1.70 (LeftHand) | clean |
+| `06_14-basketball-crossover-dribble-shoot` | basketball | 4.03 | 0.57 | 6.0 | 0.02 | 3.3/3.7 | 0.76/0.60 | 7.84 (LeftHand) | clean |
+| `15_12-wash-windows-basketball-dribble-lay-up-shot-pass` | basketball | 75.73 | 0.61 | 3.3 | 0.00 | 3.5/5.5 | 0.99/0.99 | 32.09 (RightHand) | hand_180_flip(L:3/4543,R:1/4543) |
+| `06_07-basketball-backward-dribble` | basketball | 4.83 | 0.63 | 6.4 | 0.92 | 1.2/2.4 | 0.57/0.59 | 5.12 (LeftHand) | clean |
+| `28_01-basketball-signals` | basketball | 26.73 | 0.63 | 5.9 | 0.00 | 8.6/15.6 | 0.99/1.00 | 9.97 (LeftForeArm) | clean |
+| `27_06-basketball-signals` | basketball | 23.93 | 0.68 | 4.1 | 0.00 | 1.9/2.0 | 1.00/1.00 | 1.62 (LeftHand) | clean |
+| `06_15-basketball-dribble-shoot` | basketball | 4.57 | 0.70 | 5.8 | 0.05 | 3.6/3.5 | 0.71/0.80 | 14.77 (LeftHand) | clean |
+| `124_06-basketball-lay-up` | basketball | 5.80 | 0.71 | 3.8 | 0.70 | 5.5/4.8 | 0.57/0.63 | 3.31 (RightHand) | clean |
+| `06_06-basketball-backward-dribble` | basketball | 3.37 | 0.75 | 6.3 | 1.13 | 0.7/2.1 | 0.48/0.45 | 4.57 (LeftHand) | clean |
+| `31_01-basketball-signals` | basketball | 33.00 | 0.76 | 6.3 | 0.00 | 2.2/2.3 | 1.00/1.00 | 2.80 (LeftHand) | clean |
+| `29_02-basketball-signals` | basketball | 26.03 | 0.77 | 3.2 | 0.00 | 2.0/2.4 | 1.00/1.00 | 3.20 (LeftHand) | clean |
+| `124_03-basketball-shoot` | basketball | 8.03 | 0.78 | 3.6 | 0.02 | 2.9/3.1 | 0.74/0.83 | 3.54 (RightHand) | clean |
+| `30_07-basketball-signals` | basketball | 26.33 | 0.78 | 5.1 | 0.00 | 3.1/3.3 | 1.00/0.97 | 3.07 (RightHand) | clean |
+| `41_11-basketball-signals` | basketball | 26.30 | 0.82 | 5.1 | 0.00 | 3.1/3.2 | 0.96/1.00 | 7.54 (RightHand) | clean |
+| `30_01-basketball-signals` | basketball | 26.97 | 0.83 | 5.1 | 0.00 | 2.6/2.9 | 1.00/0.98 | 3.65 (RightHand) | clean |
+| `40_12-basketball-signals` | basketball | 70.33 | 0.83 | 5.0 | 0.00 | 3.6/3.6 | 1.00/0.96 | 11.91 (RightHand) | clean |
+| `31_05-basketball-signals` | basketball | 26.53 | 0.84 | 6.2 | 0.00 | 2.6/2.8 | 1.00/0.97 | 2.36 (LeftHand) | clean |
+| `41_10-basketball-signals` | basketball | 32.60 | 0.84 | 5.1 | 0.00 | 3.0/2.9 | 0.97/1.00 | 5.65 (LeftHand) | clean |
+| `29_07-basketball-signals` | basketball | 26.27 | 0.87 | 3.3 | 0.00 | 2.4/2.5 | 1.00/1.00 | 2.17 (RightHand) | clean |
+| `86_14-bouncing-basketball-shooting-basketball-dribble` | basketball | 50.50 | 0.87 | 5.7 | 0.02 | 3.5/5.1 | 0.62/0.58 | 7.55 (RightHand) | clean |
+| `26_02-basketball-signals` | basketball | 50.50 | 0.94 | 3.4 | 0.00 | 3.1/3.1 | 1.00/0.97 | 4.19 (LeftHand) | clean |
+| `27_02-basketball-signals` | basketball | 29.73 | 0.94 | 4.0 | 0.00 | 2.3/2.4 | 0.99/1.00 | 0.70 (LeftHand) | clean |
+| `06_10-basketball-forward-dribble-90-degree-left-turns` | basketball | 9.30 | 0.99 | 6.0 | 0.36 | 1.7/2.3 | 0.70/0.72 | 5.49 (LeftHand) | clean |
+| `06_12-basketball-forward-dribble-90-degree-right-turns` | basketball | 10.20 | 0.99 | 5.7 | 0.39 | 1.7/2.4 | 0.68/0.72 | 11.81 (LeftHand) | clean |
+| `06_02-basketball-forward-dribble` | basketball | 6.03 | 1.00 | 5.3 | 0.78 | 1.5/1.8 | 0.64/0.64 | 5.31 (LeftHand) | clean |
+| `06_03-basketball-forward-dribble` | basketball | 4.43 | 1.00 | 5.5 | 0.91 | 1.2/2.3 | 0.54/0.53 | 5.99 (LeftHand) | clean |
+| `06_04-basketball-forward-dribble` | basketball | 3.33 | 1.00 | 5.1 | 1.29 | 2.3/0.7 | 0.46/0.43 | 7.42 (LeftHand) | clean |
+| `06_05-basketball-forward-dribble` | basketball | 3.23 | 1.00 | 5.3 | 1.16 | 1.4/2.0 | 0.45/0.46 | 6.29 (LeftHand) | clean |
+| `06_11-basketball-forward-dribble-90-degree-right-turns` | basketball | 9.57 | 1.00 | 5.6 | 0.41 | 1.3/2.1 | 0.67/0.72 | 5.07 (LeftHand) | clean |
+| `79_91-football` | football | 8.33 | 0.44 | 5.0 | 0.00 | 2.8/5.1 | 0.99/0.99 | 25.38 (LeftShin) | clean |
+| `34_02-football-throw-catch-jump-around-2-subjects-subj` | football | 21.43 | 0.48 | 7.3 | 0.01 | 3.4/3.1 | 0.66/0.63 | 36.94 (LeftHand) | hand_180_flip(L:1278/1285) |
+| `33_02-football-throw-catch-jump-around-2-subjects-subj` | football | 21.43 | 0.52 | 3.5 | 0.11 | 3.5/4.1 | 0.41/0.45 | 30.32 (RightHand) | hand_180_flip(R:3/1285) |
+| `143_22-catch-and-throw-football` | football | 9.13 | 0.80 | 5.1 | 0.06 | 7.4/4.5 | 0.63/0.61 | 0.69 (LeftHand) | clean |
+| `33_01-football-throw-catch-2-subjects-subject-a` | football | 45.10 | 0.82 | 3.6 | 0.00 | 3.6/4.2 | 0.93/0.83 | 28.08 (LeftHand) | hand_180_flip(L:13/2704) |
+| `34_01-football-throw-catch-2-subjects-subject-b` | football | 45.10 | 0.82 | 6.5 | 0.00 | 2.7/3.4 | 0.88/0.91 | 38.35 (LeftHand) | hand_180_flip(L:167/2704) |
+| `64_11-putt` | golf | 4.97 | 0.00 | 3.7 | 0.01 | 0.2/0.2 | 0.99/0.99 | 6.68 (LeftHand) | clean |
+| `64_13-putt` | golf | 3.67 | 0.00 | 3.9 | 0.01 | 0.2/0.2 | 0.98/0.98 | 5.88 (LeftHand) | clean |
+| `64_15-putt` | golf | 3.50 | 0.00 | 3.6 | 0.01 | 0.1/0.2 | 0.98/0.98 | 6.81 (LeftHand) | clean |
+| `64_03-swing` | golf | 3.73 | 0.04 | 4.3 | 0.05 | 4.4/4.6 | 0.98/0.96 | 34.00 (LeftHand) | hand_180_flip(L:222/222) |
+| `64_05-swing` | golf | 3.27 | 0.04 | 4.4 | 0.07 | 3.9/4.0 | 0.98/0.96 | 7.65 (LeftHand) | clean |
+| `64_07-swing` | golf | 3.17 | 0.04 | 4.4 | 0.07 | 4.3/4.5 | 0.96/0.92 | 8.23 (LeftHand) | clean |
+| `64_09-swing` | golf | 3.80 | 0.04 | 4.5 | 0.06 | 4.4/4.7 | 0.96/0.92 | 8.56 (LeftHand) | clean |
+| `63_01-swing` | golf | 3.77 | 0.05 | 4.2 | 0.06 | 3.8/3.9 | 0.98/0.95 | 7.93 (LeftHand) | clean |
+| `64_12-putt` | golf | 4.23 | 0.05 | 3.8 | 0.01 | 0.2/0.2 | 0.98/0.98 | 6.96 (LeftHand) | clean |
+| `64_04-swing` | golf | 3.47 | 0.06 | 4.1 | 0.06 | 4.6/4.8 | 0.98/0.91 | 7.48 (LeftHand) | clean |
+| `64_08-swing` | golf | 3.07 | 0.07 | 4.4 | 0.07 | 4.6/4.8 | 0.98/0.96 | 7.78 (LeftHand) | clean |
+| `64_14-putt` | golf | 4.70 | 0.07 | 3.6 | 0.01 | 0.2/0.2 | 0.99/0.99 | 6.98 (LeftHand) | clean |
+| `64_02-swing` | golf | 4.13 | 0.08 | 4.2 | 0.06 | 4.2/4.5 | 0.98/0.94 | 8.00 (LeftHand) | clean |
+| `64_10-swing` | golf | 4.70 | 0.08 | 4.3 | 0.04 | 4.9/5.2 | 0.98/0.95 | 7.87 (LeftHand) | clean |
+| `64_06-swing` | golf | 4.43 | 0.27 | 4.3 | 0.03 | 4.3/4.4 | 0.98/0.92 | 7.38 (LeftHand) | clean |
+| `64_19-placing-tee` | golf | 3.10 | 0.38 | 4.1 | 0.07 | 0.7/1.4 | 0.88/0.88 | 2.73 (LeftHand) | clean |
+| `64_20-placing-tee` | golf | 4.90 | 0.41 | 5.0 | 0.02 | 0.5/0.8 | 0.83/0.92 | 3.23 (RightLeg) | clean |
+| `64_16-placing-tee` | golf | 5.20 | 0.46 | 4.7 | 0.01 | 0.5/1.6 | 0.99/0.81 | 2.91 (LeftHand) | clean |
+| `64_17-placing-tee` | golf | 4.47 | 0.49 | 4.9 | 0.06 | 0.4/1.2 | 0.92/0.90 | 6.17 (RightHand) | clean |
+| `64_21-placing-ball` | golf | 3.67 | 0.49 | 4.5 | 0.08 | 0.3/1.4 | 0.88/0.91 | 2.28 (LeftHand) | clean |
+| `64_18-placing-tee` | golf | 4.00 | 0.50 | 5.0 | 0.05 | 0.8/0.9 | 0.87/0.85 | 2.82 (RightLeg) | clean |
+| `64_25-placing-ball` | golf | 5.17 | 0.55 | 4.3 | 0.01 | 1.3/2.3 | 0.99/0.79 | 2.21 (LeftHand) | clean |
+| `64_28-picking-up-ball` | golf | 4.33 | 0.58 | 4.2 | 0.05 | 0.9/1.4 | 0.71/0.81 | 6.39 (LeftHand) | clean |
+| `64_23-placing-ball` | golf | 4.37 | 0.62 | 4.7 | 0.02 | 0.8/1.3 | 0.79/0.85 | 1.98 (LeftHand) | clean |
+| `64_22-placing-ball` | golf | 4.43 | 0.64 | 4.1 | 0.00 | 2.3/1.8 | 0.98/0.76 | 7.96 (LeftHand) | clean |
+| `64_24-placing-ball` | golf | 4.83 | 0.66 | 4.3 | 0.05 | 0.4/1.3 | 0.83/0.91 | 2.24 (LeftHand) | clean |
+| `64_29-picking-up-ball` | golf | 4.87 | 0.67 | 4.1 | 0.02 | 0.7/1.9 | 0.75/0.82 | 2.32 (LeftHand) | clean |
+| `64_30-picking-up-ball` | golf | 5.17 | 0.67 | 4.2 | 0.01 | 0.7/1.4 | 0.74/0.85 | 2.55 (LeftHand) | clean |
+| `64_27-picking-up-ball` | golf | 4.77 | 0.68 | 4.2 | 0.05 | 0.9/2.0 | 0.76/0.82 | 1.66 (LeftHand) | clean |
+| `64_26-picking-up-ball` | golf | 4.70 | 0.69 | 4.2 | 0.03 | 0.8/1.7 | 0.73/0.82 | 1.84 (LeftHand) | clean |
+| `10_03-soccer-kick-ball` | soccer | 3.03 | 0.63 | 4.0 | 0.91 | 4.1/2.5 | 0.58/0.56 | 3.49 (LeftHand) | clean |
+| `10_05-soccer-kick-ball` | soccer | 3.67 | 0.67 | 4.0 | 0.83 | 3.5/2.6 | 0.59/0.56 | 8.28 (LeftHand) | clean |
+| `10_06-soccer-kick-ball` | soccer | 4.80 | 0.68 | 4.0 | 0.79 | 4.3/2.9 | 0.53/0.63 | 13.07 (LeftHand) | clean |
+| `10_02-soccer-kick-ball` | soccer | 4.93 | 0.69 | 3.8 | 0.29 | 4.3/2.6 | 0.76/0.74 | 4.52 (LeftHand) | clean |
+| `11_01-soccer-kick-ball` | soccer | 5.00 | 0.79 | 5.1 | 0.61 | 3.9/3.3 | 0.69/0.57 | 3.14 (RightArm) | clean |
+| `10_01-soccer-kick-ball` | soccer | 6.70 | 0.80 | 3.8 | 0.24 | 3.6/2.8 | 0.91/0.77 | 7.17 (LeftHand) | clean |
