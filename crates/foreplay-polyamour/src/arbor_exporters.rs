@@ -10,7 +10,7 @@
 //! - [`export_fbx_ascii`] — Autodesk FBX 7.4 ASCII (`Objects` / `Geometry` / `LayerElementNormal` / `UV`)
 //! - [`export_ply`] — Stanford PLY ASCII
 //! - [`export_stl`] — Stereolithography ASCII
-//! - [`export_roblox_rbxmx`] — Roblox XML Model (`.rbxmx`) with `MeshPart` + `Attachment` leaf/collider nodes
+//! - [`export_roblox_rbxmx`] — Roblox XML Model (`.rbxmx`) metadata proxy (`Part` + AABB `Size` + `Attachment` collider markers; pair with GLB/OBJ for mesh geometry)
 //! - [`export_treegen_tge1`] — Compact binary Foreplay TreeGen archive (`TGE1`)
 //! - [`export_ptt_json`] — Portable JSON project recipe (`PTT1` `.ptt` schema)
 //! - [`export_sprite_sheet_rgba`] — Standard uncompressed PNG RGBA8 sprite sheet (`\x89PNG`)
@@ -21,6 +21,7 @@
 
 use std::fmt::Write as _;
 
+use bevy_math::{Mat3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::arbor_geometry::{TreeCapsuleCollider, TreeWindRig};
@@ -86,9 +87,9 @@ pub fn export_obj_mtl(mesh: &ArborExportMesh, name: &str) -> (String, String) {
     }
 
     for tri in mesh.indices.chunks_exact(3) {
-        let a = tri[0] + 1;
-        let b = tri[1] + 1;
-        let c = tri[2] + 1;
+        let a = u64::from(tri[0]) + 1;
+        let b = u64::from(tri[1]) + 1;
+        let c = u64::from(tri[2]) + 1;
         match (has_uv, has_norm) {
             (true, true) => {
                 let _ = writeln!(obj, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}");
@@ -174,18 +175,49 @@ pub fn export_glb_bytes(mesh: &ArborExportMesh, name: &str) -> Vec<u8> {
     }
     let idx_len = bin.len() - idx_off;
 
-    // 6. Optional EXT_mesh_gpu_instancing TRANSLATION (VEC3 f32)
+    // 6. Optional EXT_mesh_gpu_instancing TRANSLATION (VEC3), ROTATION (VEC4), SCALE (VEC3)
     let inst_count = mesh.leaf_transforms.len();
-    let inst_off = bin.len();
+    let mut inst_trans_off = 0usize;
+    let mut inst_trans_len = 0usize;
+    let mut inst_rot_off = 0usize;
+    let mut inst_rot_len = 0usize;
+    let mut inst_scale_off = 0usize;
+    let mut inst_scale_len = 0usize;
     if inst_count > 0 {
+        let mut translations = Vec::with_capacity(inst_count);
+        let mut rotations = Vec::with_capacity(inst_count);
+        let mut scales = Vec::with_capacity(inst_count);
         for mat in &mesh.leaf_transforms {
-            // Column-major 4x4 translation sits at indices 12, 13, 14
-            bin.extend_from_slice(&mat[12].to_le_bytes());
-            bin.extend_from_slice(&mat[13].to_le_bytes());
-            bin.extend_from_slice(&mat[14].to_le_bytes());
+            let (t, r, s) = decompose_instance_trs(mat);
+            translations.push(t);
+            rotations.push(r);
+            scales.push(s);
         }
+
+        inst_trans_off = bin.len();
+        for t in &translations {
+            for c in t {
+                bin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        inst_trans_len = bin.len() - inst_trans_off;
+
+        inst_rot_off = bin.len();
+        for r in &rotations {
+            for c in r {
+                bin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        inst_rot_len = bin.len() - inst_rot_off;
+
+        inst_scale_off = bin.len();
+        for s in &scales {
+            for c in s {
+                bin.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        inst_scale_len = bin.len() - inst_scale_off;
     }
-    let inst_len = bin.len() - inst_off;
 
     while !bin.len().is_multiple_of(4) {
         bin.push(0);
@@ -236,21 +268,42 @@ pub fn export_glb_bytes(mesh: &ArborExportMesh, name: &str) -> Vec<u8> {
 
     if inst_count > 0 {
         extensions_used.push("EXT_mesh_gpu_instancing");
-        let bv_idx = buffer_views.len();
-        let acc_idx = accessors.len();
+        let trans_bv = buffer_views.len();
+        let trans_acc = accessors.len();
         buffer_views.push(serde_json::json!({
-            "buffer": 0, "byteOffset": inst_off, "byteLength": inst_len
+            "buffer": 0, "byteOffset": inst_trans_off, "byteLength": inst_trans_len
         }));
         accessors.push(serde_json::json!({
-            "bufferView": bv_idx, "componentType": 5126, "count": inst_count, "type": "VEC3"
+            "bufferView": trans_bv, "componentType": 5126, "count": inst_count, "type": "VEC3"
         }));
+
+        let rot_bv = buffer_views.len();
+        let rot_acc = accessors.len();
+        buffer_views.push(serde_json::json!({
+            "buffer": 0, "byteOffset": inst_rot_off, "byteLength": inst_rot_len
+        }));
+        accessors.push(serde_json::json!({
+            "bufferView": rot_bv, "componentType": 5126, "count": inst_count, "type": "VEC4"
+        }));
+
+        let scale_bv = buffer_views.len();
+        let scale_acc = accessors.len();
+        buffer_views.push(serde_json::json!({
+            "buffer": 0, "byteOffset": inst_scale_off, "byteLength": inst_scale_len
+        }));
+        accessors.push(serde_json::json!({
+            "bufferView": scale_bv, "componentType": 5126, "count": inst_count, "type": "VEC3"
+        }));
+
         nodes.push(serde_json::json!({
             "name": format!("{safe_name}_foliage_instances"),
             "mesh": 0,
             "extensions": {
                 "EXT_mesh_gpu_instancing": {
                     "attributes": {
-                        "TRANSLATION": acc_idx
+                        "TRANSLATION": trans_acc,
+                        "ROTATION": rot_acc,
+                        "SCALE": scale_acc
                     }
                 }
             }
@@ -290,23 +343,70 @@ pub fn export_glb_bytes(mesh: &ArborExportMesh, name: &str) -> Vec<u8> {
         json_bytes.push(b' ');
     }
 
-    let total_len = 12 + 8 + json_bytes.len() + 8 + bin.len();
-    let mut out = Vec::with_capacity(total_len);
+    let (Ok(json_len_u32), Ok(bin_len_u32)) =
+        (u32::try_from(json_bytes.len()), u32::try_from(bin.len()))
+    else {
+        return Vec::new();
+    };
+    let Some(total_len_u32) = 12u32
+        .checked_add(8)
+        .and_then(|n| n.checked_add(json_len_u32))
+        .and_then(|n| n.checked_add(8))
+        .and_then(|n| n.checked_add(bin_len_u32))
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(total_len_u32 as usize);
     out.extend_from_slice(&0x4654_6C67u32.to_le_bytes()); // "glTF"
     out.extend_from_slice(&2u32.to_le_bytes()); // version 2
-    out.extend_from_slice(&(total_len as u32).to_le_bytes());
+    out.extend_from_slice(&total_len_u32.to_le_bytes());
 
     // JSON chunk (0x4E4F534A)
-    out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(&json_len_u32.to_le_bytes());
     out.extend_from_slice(&0x4E4F_534Au32.to_le_bytes());
     out.extend_from_slice(&json_bytes);
 
     // BIN chunk (0x004E4942)
-    out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+    out.extend_from_slice(&bin_len_u32.to_le_bytes());
     out.extend_from_slice(&0x004E_4942u32.to_le_bytes());
     out.extend_from_slice(&bin);
 
     out
+}
+
+fn decompose_instance_trs(m: &[f32; 16]) -> ([f32; 3], [f32; 4], [f32; 3]) {
+    let translation = [m[12], m[13], m[14]];
+    let c0 = Vec3::new(m[0], m[1], m[2]);
+    let c1 = Vec3::new(m[4], m[5], m[6]);
+    let c2 = Vec3::new(m[8], m[9], m[10]);
+
+    let mut sx = c0.length();
+    let sy = c1.length();
+    let sz = c2.length();
+
+    if sx <= 1e-6
+        || sy <= 1e-6
+        || sz <= 1e-6
+        || !sx.is_finite()
+        || !sy.is_finite()
+        || !sz.is_finite()
+    {
+        return (translation, [0.0, 0.0, 0.0, 1.0], [sx, sy, sz]);
+    }
+
+    if c0.dot(c1.cross(c2)) < 0.0 {
+        sx = -sx;
+    }
+
+    let rot_mat = Mat3::from_cols(c0 / sx, c1 / sy, c2 / sz);
+    let q = Quat::from_mat3(&rot_mat).normalize();
+    let rot = if q.is_finite() && q.length_squared() > 1e-6 {
+        q.to_array()
+    } else {
+        [0.0, 0.0, 0.0, 1.0]
+    };
+
+    (translation, rot, [sx, sy, sz])
 }
 
 /// Exports [`ArborExportMesh`] as an OpenUSD ASCII (`.usda`) stage with capsule colliders.
@@ -415,7 +515,8 @@ pub fn export_fbx_ascii(mesh: &ArborExportMesh, name: &str) -> String {
     }
     let _ = writeln!(s, "\n        }}");
 
-    let _ = write!(s, "        PolygonVertexIndex: *{} {{\n            a: ", mesh.indices.len());
+    let tri_index_count = (mesh.indices.len() / 3) * 3;
+    let _ = write!(s, "        PolygonVertexIndex: *{tri_index_count} {{\n            a: ");
     for (i, tri) in mesh.indices.chunks_exact(3).enumerate() {
         if i > 0 {
             s.push(',');
@@ -510,9 +611,13 @@ pub fn export_stl(mesh: &ArborExportMesh, solid_name: &str) -> String {
     let mut s = String::with_capacity(mesh.indices.len() * 48);
     let _ = writeln!(s, "solid {safe}");
     for tri in mesh.indices.chunks_exact(3) {
-        let a = mesh.positions[tri[0] as usize];
-        let b = mesh.positions[tri[1] as usize];
-        let c = mesh.positions[tri[2] as usize];
+        let (Some(&a), Some(&b), Some(&c)) = (
+            mesh.positions.get(tri[0] as usize),
+            mesh.positions.get(tri[1] as usize),
+            mesh.positions.get(tri[2] as usize),
+        ) else {
+            return String::new();
+        };
         let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
         let nx = e1[1] * e2[2] - e1[2] * e2[1];
@@ -537,10 +642,28 @@ pub fn export_stl(mesh: &ArborExportMesh, solid_name: &str) -> String {
     s
 }
 
-/// Exports [`ArborExportMesh`] as a Roblox XML Model (`.rbxmx`) with collider parts and foliage markers.
+/// Exports [`ArborExportMesh`] as a Roblox XML Model (`.rbxmx`) metadata proxy.
+///
+/// Offline export cannot mint an uploaded Roblox `rbxassetid://` asset ID, so this emits a
+/// `Part` proxy carrying the mesh AABB `Size`, explicit `GeometryEmbedded=false`, vertex /
+/// triangle / leaf-instance counts, and `Attachment` collider markers. Pair with
+/// [`export_glb_bytes`] or [`export_obj_mtl`] when importing actual mesh geometry into Roblox.
 #[must_use]
 pub fn export_roblox_rbxmx(mesh: &ArborExportMesh, name: &str) -> String {
     let safe = sanitize_ident(name);
+    let (size_x, size_y, size_z) = if mesh.positions.is_empty() {
+        (0.0f32, 0.0f32, 0.0f32)
+    } else {
+        let mut p_min = [f32::INFINITY; 3];
+        let mut p_max = [f32::NEG_INFINITY; 3];
+        for p in &mesh.positions {
+            for c in 0..3 {
+                p_min[c] = p_min[c].min(p[c]);
+                p_max[c] = p_max[c].max(p[c]);
+            }
+        }
+        (p_max[0] - p_min[0], p_max[1] - p_min[1], p_max[2] - p_min[2])
+    };
     let mut s = String::with_capacity(1024 + mesh.colliders.len() * 256);
     let _ = writeln!(s, "<roblox version=\"4\">");
     let _ = writeln!(s, "  <Item class=\"Model\" referent=\"RBX0\">");
@@ -551,6 +674,11 @@ pub fn export_roblox_rbxmx(mesh: &ArborExportMesh, name: &str) -> String {
     let _ = writeln!(s, "        <bool name=\"Anchored\">true</bool>");
     let _ = writeln!(
         s,
+        "        <Vector3 name=\"Size\"><X>{size_x:.4}</X><Y>{size_y:.4}</Y><Z>{size_z:.4}</Z></Vector3>"
+    );
+    let _ = writeln!(s, "        <bool name=\"GeometryEmbedded\">false</bool>");
+    let _ = writeln!(
+        s,
         "        <int name=\"VertexCount\">{}</int>",
         mesh.positions.len()
     );
@@ -558,6 +686,11 @@ pub fn export_roblox_rbxmx(mesh: &ArborExportMesh, name: &str) -> String {
         s,
         "        <int name=\"TriangleCount\">{}</int>",
         mesh.indices.len() / 3
+    );
+    let _ = writeln!(
+        s,
+        "        <int name=\"LeafInstanceCount\">{}</int>",
+        mesh.leaf_transforms.len()
     );
     let _ = writeln!(s, "      </Properties>");
     for (ci, col) in mesh.colliders.iter().enumerate() {
@@ -578,11 +711,24 @@ pub fn export_roblox_rbxmx(mesh: &ArborExportMesh, name: &str) -> String {
 /// uncompressed PNG file (`\x89PNG\r\n\x1a\n` + `IHDR` + zlib-stored `IDAT` + `IEND`).
 #[must_use]
 pub fn export_sprite_sheet_rgba(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
-    if width == 0 || height == 0 || rgba.len() != (width * height * 4) as usize {
+    if width == 0 || height == 0 {
         return Vec::new();
     }
-    let row_bytes = (width * 4 + 1) as usize;
-    let raw_len = row_bytes * (height as usize);
+    let Some(row_stride) = (width as usize).checked_mul(4) else {
+        return Vec::new();
+    };
+    let Some(expected_len) = row_stride.checked_mul(height as usize) else {
+        return Vec::new();
+    };
+    if rgba.len() != expected_len {
+        return Vec::new();
+    }
+    let Some(row_bytes) = row_stride.checked_add(1) else {
+        return Vec::new();
+    };
+    let Some(raw_len) = row_bytes.checked_mul(height as usize) else {
+        return Vec::new();
+    };
     let mut zlib = Vec::with_capacity(raw_len + 16 + (raw_len / 65_535 + 1) * 5);
     zlib.push(0x78); // CMF: deflate 32K window
     zlib.push(0x01); // FLG: no preset dict, fastest
@@ -591,8 +737,8 @@ pub fn export_sprite_sheet_rgba(rgba: &[u8], width: u32, height: u32) -> Vec<u8>
     let mut scanlines = Vec::with_capacity(raw_len);
     for y in 0..height as usize {
         scanlines.push(0u8);
-        let row_start = y * (width as usize * 4);
-        scanlines.extend_from_slice(&rgba[row_start..row_start + (width as usize * 4)]);
+        let row_start = y * row_stride;
+        scanlines.extend_from_slice(&rgba[row_start..row_start + row_stride]);
     }
 
     let mut pos = 0usize;
@@ -608,6 +754,9 @@ pub fn export_sprite_sheet_rgba(rgba: &[u8], width: u32, height: u32) -> Vec<u8>
     }
     let adler = adler32(&scanlines);
     zlib.extend_from_slice(&adler.to_be_bytes());
+    if u32::try_from(zlib.len()).is_err() {
+        return Vec::new();
+    }
 
     let mut out = Vec::with_capacity(8 + 25 + 12 + zlib.len() + 12);
     out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
@@ -642,13 +791,17 @@ pub fn export_gltf_embedded_json(mesh: &ArborExportMesh, name: &str) -> String {
         return String::new();
     }
     let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap_or([0; 4])) as usize;
-    let json_end = 20 + json_len;
-    if glb.len() < json_end + 8 {
+    let Some(json_end) = 20usize.checked_add(json_len) else {
+        return String::new();
+    };
+    let Some(bin_start) = json_end.checked_add(8) else {
+        return String::new();
+    };
+    if glb.len() < bin_start {
         return String::new();
     }
-    let bin_len = u32::from_le_bytes(glb[json_end..json_end + 4].try_into().unwrap_or([0; 4])) as usize;
-    let bin_start = json_end + 8;
-    let bin_end = (bin_start + bin_len).min(glb.len());
+    let bin_len = u32::from_le_bytes(glb[json_end..bin_start - 4].try_into().unwrap_or([0; 4])) as usize;
+    let bin_end = bin_start.saturating_add(bin_len).min(glb.len());
     let b64 = encode_base64(&glb[bin_start..bin_end]);
 
     let Ok(mut doc) = serde_json::from_slice::<serde_json::Value>(&glb[20..json_end]) else {
@@ -672,15 +825,22 @@ pub fn export_treegen_tge1(
     seed: u64,
     age_years: f32,
 ) -> Vec<u8> {
+    let (Ok(pos_count), Ok(idx_count), Ok(leaf_count)) = (
+        u32::try_from(mesh.positions.len()),
+        u32::try_from(mesh.indices.len()),
+        u32::try_from(mesh.leaf_transforms.len()),
+    ) else {
+        return Vec::new();
+    };
     let mut out = Vec::with_capacity(64 + mesh.positions.len() * 12 + mesh.indices.len() * 4);
     out.extend_from_slice(b"TGE1");
     out.extend_from_slice(&1u32.to_le_bytes());
     out.extend_from_slice(&u32::from(species_id).to_le_bytes());
     out.extend_from_slice(&seed.to_le_bytes());
     out.extend_from_slice(&age_years.to_le_bytes());
-    out.extend_from_slice(&(mesh.positions.len() as u32).to_le_bytes());
-    out.extend_from_slice(&(mesh.indices.len() as u32).to_le_bytes());
-    out.extend_from_slice(&(mesh.leaf_transforms.len() as u32).to_le_bytes());
+    out.extend_from_slice(&pos_count.to_le_bytes());
+    out.extend_from_slice(&idx_count.to_le_bytes());
+    out.extend_from_slice(&leaf_count.to_le_bytes());
     for p in &mesh.positions {
         for c in p {
             out.extend_from_slice(&c.to_le_bytes());
@@ -724,29 +884,50 @@ pub fn export_wind_sprite_sheet_rgba(
     height: u32,
     phases: u32,
 ) -> Vec<u8> {
-    let w = width.max(1);
-    let h = height.max(1);
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
+    let Some(expected_frame_len) = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|px| px.checked_mul(4))
+    else {
+        return Vec::new();
+    };
+    if frame_rgba.len() != expected_frame_len {
+        return Vec::new();
+    }
     let count = phases.clamp(1, 8);
-    let sheet_w = w * count;
-    let mut strip = vec![0u8; (sheet_w * h * 4) as usize];
+    let Some(sheet_w) = width.checked_mul(count) else {
+        return Vec::new();
+    };
+    let Some(strip_len) = (sheet_w as usize)
+        .checked_mul(height as usize)
+        .and_then(|px| px.checked_mul(4))
+    else {
+        return Vec::new();
+    };
+    let mut strip = vec![0u8; strip_len];
+    let w_usize = width as usize;
+    let sheet_w_usize = sheet_w as usize;
+    let max_sx = i64::from(width - 1);
     for p in 0..count {
         let sway_px = ((p as f32 / count as f32) * std::f32::consts::TAU).sin() * 2.0;
-        for y in 0..h {
-            let v_frac = 1.0 - (y as f32 / h as f32);
-            let dx = (sway_px * v_frac).round() as i32;
-            for x in 0..w {
-                let sx = (x as i32 - dx).clamp(0, (w - 1) as i32) as u32;
-                let src = ((y * w + sx) * 4) as usize;
-                let dst = ((y * sheet_w + p * w + x) * 4) as usize;
-                if src + 4 <= frame_rgba.len() {
-                    strip[dst..dst + 4].copy_from_slice(&frame_rgba[src..src + 4]);
-                } else {
-                    strip[dst..dst + 4].copy_from_slice(&[64, 148, 72, 255]);
-                }
+        let p_off = p as usize * w_usize;
+        for y in 0..height {
+            let v_frac = 1.0 - (y as f32 / height as f32);
+            let dx = (sway_px * v_frac).round() as i64;
+            let y_usize = y as usize;
+            let src_row = y_usize * w_usize;
+            let dst_row = y_usize * sheet_w_usize + p_off;
+            for x in 0..width {
+                let sx = (i64::from(x) - dx).clamp(0, max_sx) as usize;
+                let src = (src_row + sx) * 4;
+                let dst = (dst_row + x as usize) * 4;
+                strip[dst..dst + 4].copy_from_slice(&frame_rgba[src..src + 4]);
             }
         }
     }
-    export_sprite_sheet_rgba(&strip, sheet_w, h)
+    export_sprite_sheet_rgba(&strip, sheet_w, height)
 }
 
 fn encode_base64(bytes: &[u8]) -> String {
@@ -1024,5 +1205,126 @@ mod tests {
         assert_eq!(leaf_val["format"], "foreplay-arbor-leaf-transforms-v1");
         assert_eq!(leaf_val["instanceCount"], 1);
         assert_eq!(leaf_val["transforms"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn wind_sprite_sheet_rejects_short_mismatched_and_zero_dimensions() {
+        // Short buffer must not be filled with fallback green pixels [64, 148, 72, 255].
+        assert!(export_wind_sprite_sheet_rgba(&[255u8; 4], 4, 4, 4).is_empty());
+        // Oversized / mismatched buffer must be rejected like export_sprite_sheet_rgba.
+        assert!(export_wind_sprite_sheet_rgba(&[255u8; 4 * 4 * 4 + 4], 4, 4, 4).is_empty());
+        // Zero dimensions must return empty rather than fabricating a 1x1 sheet.
+        assert!(export_wind_sprite_sheet_rgba(&[], 0, 4, 4).is_empty());
+        assert!(export_wind_sprite_sheet_rgba(&[], 4, 0, 4).is_empty());
+        // Overflowing dimensions must return empty cleanly without wrap/panic.
+        assert!(export_wind_sprite_sheet_rgba(&[1u8; 4], u32::MAX, 2, 1).is_empty());
+        assert!(export_sprite_sheet_rgba(&[1u8; 4], u32::MAX, 2).is_empty());
+        // Huge sheet width overflow (w * count > u32::MAX) must fail cleanly.
+        assert!(export_wind_sprite_sheet_rgba(&[], u32::MAX / 2, 1, 4).is_empty());
+    }
+
+    #[test]
+    fn glb_and_gltf_export_leaf_instance_rotation_and_scale() {
+        use bevy_math::{Mat4, Quat};
+
+        let mut mesh = sample_export_mesh();
+        let rot0 = Quat::from_rotation_y(std::f32::consts::FRAC_PI_3);
+        let scale0 = Vec3::new(2.0, 0.5, 1.5);
+        let trans0 = Vec3::new(1.5, 3.0, -2.5);
+        let rot1 = Quat::from_rotation_x(-0.4);
+        let scale1 = Vec3::new(-1.0, 2.0, 0.75);
+        let trans1 = Vec3::new(-0.25, 1.25, 4.0);
+        mesh.leaf_transforms = vec![
+            Mat4::from_scale_rotation_translation(scale0, rot0, trans0).to_cols_array(),
+            Mat4::from_scale_rotation_translation(scale1, rot1, trans1).to_cols_array(),
+        ];
+
+        let glb = export_glb_bytes(&mesh, "Oak");
+        let parsed = gltf::Glb::from_slice(&glb).expect("valid GLB");
+        let doc: serde_json::Value = serde_json::from_slice(&parsed.json).unwrap();
+        let bin = parsed.bin.expect("GLB BIN chunk");
+
+        let attrs = &doc["nodes"][1]["extensions"]["EXT_mesh_gpu_instancing"]["attributes"];
+        let t_acc = attrs["TRANSLATION"].as_u64().expect("TRANSLATION accessor") as usize;
+        let r_acc = attrs["ROTATION"].as_u64().expect("ROTATION accessor") as usize;
+        let s_acc = attrs["SCALE"].as_u64().expect("SCALE accessor") as usize;
+
+        let read_vec = |acc_idx: usize, comps: usize, expected_type: &str| -> Vec<Vec<f32>> {
+            let acc = &doc["accessors"][acc_idx];
+            assert_eq!(acc["type"], expected_type);
+            assert_eq!(acc["componentType"], 5126);
+            assert_eq!(acc["count"], 2);
+            let bv_idx = acc["bufferView"].as_u64().unwrap() as usize;
+            let bv = &doc["bufferViews"][bv_idx];
+            let off = bv["byteOffset"].as_u64().unwrap() as usize;
+            let len = bv["byteLength"].as_u64().unwrap() as usize;
+            assert_eq!(off % 4, 0, "bufferView offset must be 4-byte aligned");
+            assert_eq!(len, 2 * comps * 4);
+            (0..2)
+                .map(|i| {
+                    (0..comps)
+                        .map(|c| {
+                            let b = off + (i * comps + c) * 4;
+                            f32::from_le_bytes(bin[b..b + 4].try_into().unwrap())
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+
+        let ts = read_vec(t_acc, 3, "VEC3");
+        let rs = read_vec(r_acc, 4, "VEC4");
+        let ss = read_vec(s_acc, 3, "VEC3");
+
+        let assert_vec3 = |got: &[f32], exp: Vec3| {
+            assert!((got[0] - exp.x).abs() < 1e-5, "got {got:?} exp {exp:?}");
+            assert!((got[1] - exp.y).abs() < 1e-5, "got {got:?} exp {exp:?}");
+            assert!((got[2] - exp.z).abs() < 1e-5, "got {got:?} exp {exp:?}");
+        };
+        let assert_quat = |got: &[f32], exp: Quat| {
+            let g = Quat::from_xyzw(got[0], got[1], got[2], got[3]);
+            assert!(
+                g.dot(exp).abs() > 1.0 - 1e-5,
+                "quat mismatch: got {g:?}, exp {exp:?}"
+            );
+        };
+
+        assert_vec3(&ts[0], trans0);
+        assert_vec3(&ts[1], trans1);
+        assert_quat(&rs[0], rot0);
+        assert_quat(&rs[1], rot1);
+        assert_vec3(&ss[0], scale0);
+        assert_vec3(&ss[1], scale1);
+
+        let embedded = export_gltf_embedded_json(&mesh, "Oak");
+        let emb_doc: serde_json::Value = serde_json::from_str(&embedded).unwrap();
+        let emb_attrs = &emb_doc["nodes"][1]["extensions"]["EXT_mesh_gpu_instancing"]["attributes"];
+        assert!(emb_attrs.get("TRANSLATION").is_some());
+        assert!(emb_attrs.get("ROTATION").is_some());
+        assert!(emb_attrs.get("SCALE").is_some());
+    }
+
+    #[test]
+    fn roblox_rbxmx_emits_explicit_proxy_metadata_and_aabb_size() {
+        let mesh = sample_export_mesh();
+        let rbxmx = export_roblox_rbxmx(&mesh, "White Oak");
+        assert!(rbxmx.contains("<bool name=\"GeometryEmbedded\">false</bool>"));
+        assert!(rbxmx.contains("<int name=\"LeafInstanceCount\">1</int>"));
+        assert!(rbxmx.contains("<Vector3 name=\"Size\"><X>1.0000</X><Y>1.0000</Y><Z>0.0000</Z></Vector3>"));
+    }
+
+    #[test]
+    fn export_stl_returns_empty_on_out_of_bounds_index() {
+        let mut mesh = sample_export_mesh();
+        mesh.indices = vec![0, 1, 99];
+        assert!(export_stl(&mesh, "Bad").is_empty());
+    }
+
+    #[test]
+    fn export_fbx_ascii_matches_polygon_vertex_index_count_to_complete_triangles() {
+        let mut mesh = sample_export_mesh();
+        mesh.indices.push(0); // trailing incomplete index
+        let fbx = export_fbx_ascii(&mesh, "Oak");
+        assert!(fbx.contains("PolygonVertexIndex: *3"));
     }
 }

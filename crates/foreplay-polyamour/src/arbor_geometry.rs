@@ -1779,15 +1779,15 @@ impl LightFieldKan2KiB {
 }
 
 #[inline]
-fn encode_view_sun_4d(view_dir: Vec3, sun_dir: Vec3, _mode: OctahedralProjectionMode) -> [f32; 4] {
-    // Smooth C∞ spherical basis avoiding octahedral L1 abs()/clamp fold seams along x=0 / y=0.
-    let vd = view_dir.normalize_or_zero();
-    let sd = sun_dir.normalize_or_zero();
+fn encode_view_sun_4d(view_dir: Vec3, sun_dir: Vec3, mode: OctahedralProjectionMode) -> [f32; 4] {
+    // Reuse the authoritative bijective octahedral encoding mapped from [0, 1]^2 to [-1, 1]^2.
+    let v_uv = BakedOctahedralImpostorSheet::encode_octahedral_uv(view_dir, mode);
+    let s_uv = BakedOctahedralImpostorSheet::encode_octahedral_uv(sun_dir, mode);
     [
-        (vd.x * 0.85 + vd.z * 0.15).clamp(-1.0, 1.0),
-        vd.y.clamp(-1.0, 1.0),
-        (sd.x * 0.85 + sd.z * 0.15).clamp(-1.0, 1.0),
-        sd.y.clamp(-1.0, 1.0),
+        (v_uv[0] * 2.0 - 1.0).clamp(-1.0, 1.0),
+        (v_uv[1] * 2.0 - 1.0).clamp(-1.0, 1.0),
+        (s_uv[0] * 2.0 - 1.0).clamp(-1.0, 1.0),
+        (s_uv[1] * 2.0 - 1.0).clamp(-1.0, 1.0),
     ]
 }
 
@@ -3472,6 +3472,35 @@ mod tests {
         let pred = kan.evaluate(samples[0].view_dir, samples[0].sun_dir);
         assert!((pred.albedo[1] - samples[0].albedo[1]).abs() < 0.12);
         assert!((pred.alpha - samples[0].alpha).abs() < 0.12);
+    }
+
+    #[test]
+    fn encode_view_sun_4d_distinguishes_plane_reflected_directions() {
+        // Plane spanned by Y and axis (0.85, 0, 0.15) has horizontal normal (-0.15, 0, 0.85).
+        let plane_n = Vec3::new(-0.15, 0.0, 0.85).normalize();
+        let v1 = Vec3::new(0.25, 0.55, 0.78).normalize();
+        let v2 = (v1 - 2.0 * v1.dot(plane_n) * plane_n).normalize();
+        assert!(v1.y > 0.0 && v2.y > 0.0);
+        assert!(v1.distance(v2) > 0.2);
+
+        let sun = Vec3::new(0.4, 0.8, 0.3).normalize();
+        let sun_reflected = (sun - 2.0 * sun.dot(plane_n) * plane_n).normalize();
+
+        for mode in [
+            OctahedralProjectionMode::UpperHemisphere,
+            OctahedralProjectionMode::FullSphere,
+        ] {
+            let e1 = encode_view_sun_4d(v1, sun, mode);
+            let e2 = encode_view_sun_4d(v2, sun, mode);
+            let e3 = encode_view_sun_4d(v1, sun_reflected, mode);
+            for v in e1.into_iter().chain(e2).chain(e3) {
+                assert!((-1.0..=1.0).contains(&v), "out of [-1, 1]: {v}");
+            }
+            let dv = (e1[0] - e2[0]).hypot(e1[1] - e2[1]);
+            let ds = (e1[2] - e3[2]).hypot(e1[3] - e3[3]);
+            assert!(dv > 0.1, "mode {mode:?} collapsed reflected view dirs: {e1:?} vs {e2:?}");
+            assert!(ds > 0.1, "mode {mode:?} collapsed reflected sun dirs: {e1:?} vs {e3:?}");
+        }
     }
 
     #[test]
