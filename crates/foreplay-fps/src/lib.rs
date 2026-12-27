@@ -96,6 +96,11 @@ pub use heroic_combat::{
     MeteorSpawnerConfig, OrbitalMeteorSpawner, SplitMix64, SupersonicFxConfig, SupersonicFxInput,
     SupersonicFxOutput, SupersonicScreenFx,
 };
+pub use hyper_fps_rig::{
+    ArmIkSolution, HYPER_FPS_DT, HYPER_FPS_SIM_HZ, HyperFpsArmSolver, HyperFpsInputState,
+    HyperFpsMotionProfile, HyperFpsMotionSettings, HyperFpsPoseOutput, ShoulderSide, SpringDamper3,
+    SpringLayerCoeff,
+};
 pub use locomotion::{
     LeanState, LocomotionInput, LocomotionMode, TacticalLocomotion, TacticalLocomotionConfig,
     TraversalPhase, TraversalProbe, VaultKind,
