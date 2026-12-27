@@ -157,7 +157,8 @@ impl Towers {
 
     /// The towers' own ground: as deep in snow up to every edge as pillows are, and round there.
     fn close(&self, x: f32, z: f32) -> Column {
-        let c = self.near.column(x, z);
+        // What blew into the open gaps has long run out as far as it runs, and lies.
+        let c = Column { loose: 0.0, ..self.near.column(x, z) };
         let ledge = self.ledge.column(x, z);
         let q = ((Vec2::new(x, z) - self.near.from) / self.near.cell).round().clamp(Vec2::ZERO, Vec2::splat(self.near.n as f32 - 1.0));
         let k = q.y as usize * self.near.n + q.x as usize;
@@ -360,13 +361,21 @@ fn calm<T: Copy>(all: &[T], k: usize, wide: f32, mut add: impl FnMut(T, f32)) {
 /// `VIEW=eyes`: as they see it themselves, from a camera on the helmet. `VIEW=out`: from the air in front of the towers.
 /// `VIEW=deep`: from the bottom of the crack, looking up. It is skied once beforehand with `scout`.
 pub fn film(view: &str, scout: &mut Run, me: &mut Athlete, head: Vec3, t: f32, frames: usize, gap: f32) -> Film {
-    let (mut eyes, mut turns, mut hips) = (vec![], vec![], vec![]);
+    let (mut eyes, mut turns, mut hips, mut looks, mut rests) = (vec![], vec![], vec![], vec![], 0.0f32);
     for i in 0..=((t + frames as f32 * gap) / DT).round() as usize + 30 {
         scout.step(i as f32 * DT);
         me.pose_on_snow(&scout.rider.now);
         let (at, turn) = me.skull();
         eyes.push(at + turn * (head + Vec3::new(0.0, 0.07, 0.15)));
-        turns.push(turn);
+        // Once they lie still they look round to the light, as far as eyes, neck and
+        // chest turn together (2.4 is a guess).
+        rests = if scout.rider.tumble.as_ref().is_some_and(|t| t.still > 0.35) { (rests + DT / 1.1).min(1.0) } else { rests };
+        let light = Quat::from_rotation_x(-num("LOOK_UP", 0.5));
+        let far = turn.angle_between(light);
+        let part = smooth(0.0, 1.0, rests);
+        if i % 30 == 0 && rests > 0.0 { println!("at {:.1} s the light is {far:.2} round from where the head points", i as f32 * DT); }
+        turns.push(turn.slerp(light, part * (2.4 / far.max(1e-3)).min(1.0)));
+        looks.push(part);
         hips.push(scout.rider.skier.at);
     }
     (0..frames).map(|k| {
@@ -384,11 +393,10 @@ pub fn film(view: &str, scout: &mut Run, me: &mut Athlete, head: Vec3, t: f32, f
                 calm(&turns, k, 0.09, |q: Quat, w| sum += bevy_math::Vec4::from(if q.dot(own) < 0.0 { -q } else { q }) * w);
                 let turn = Quat::from_vec4(sum.normalize());
                 let eye = mean(&eyes, 0.04);
-                // It looks a little down, at the tips of the skis.
-                let way = turn * Vec3::new(0.0, -num("PITCH", 0.62), 1.0).normalize();
+                // It looks a little down, at the tips of the skis, until it looks for the light.
+                let way = turn * Vec3::new(0.0, -num("PITCH", 0.62) * (1.0 - looks[k]), 1.0).normalize();
                 (Camera { eye, target: eye + way * 2.5, fov: num("WIDE", 92.0).to_radians(), lens: 0.0005 }, turn * Vec3::Y)
             }
-            "deep" => (Camera { eye: Vec3::new(0.35, at.y.min(-9.0) - 0.2, 6.2), target: at, fov: 1.0, lens: 0.002 }, Vec3::Y),
             _ => {
                 let eye = Vec3::new(num("EYE_X", 9.0), num("EYE_Y", 1.0), num("EYE_Z", 26.0));
                 // It goes down with them only part of the way: the towers stay in the picture.

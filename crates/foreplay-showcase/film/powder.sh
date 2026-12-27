@@ -10,6 +10,9 @@ command -v ffmpeg > /dev/null
 shot=$1 out=$2 here=$(cd "$(dirname "$0")" && pwd)
 size=${SIZE:-1280x720} rays=${RAYS:-3} bin=${SKI_STILLS:-target/release/examples/ski_stills}
 forest="SEED=11 SIZE=1400 OPEN=6.5"
+# Into a hidden crack between rock towers, from the air and from the helmet. Each is drawn in two halves, or it takes
+# longer than a runner works; the halves of eyes meet where it is dark, so that its meter finds the same light.
+chasm="SLOW=99 FAST=1 FROM_Z=-3.5 SUN=-75 LIGHT=0.36"
 case $shot in
     backflip) set -- forest 8.9 116 $forest JUMPS=1 AS=1 LIGHT=0.6 SUN=-50 HIGH=1.3 FILM=-90,10,0.45,0.6 ;;
     storm) set -- forest 3.4 96 $forest CREW=3 FALLING=1.3 LIGHT=0.62 FILM=25,10,0.34,0.9 ;;
@@ -18,6 +21,10 @@ case $shot in
     moguls) set -- moguls 2.0 96 CREW=3 LIGHT=0.5 FILM=20,13,0.36,0.8 ;;
     rollers) set -- rollers 1.9 84 CREW=4 AS=0 LIGHT=0.55 FILM=60,12,0.34,1.2 ;;
     hole) set -- fall 0.0 96 AS=1 LIGHT=0.55 FILM=25,2.2,0.40,8.5 ;;
+    falla) set -- chasm 0.6 50 $chasm VIEW=out ;;
+    fallb) set -- chasm 0.6 100 $chasm VIEW=out FROM=50 ;;
+    eyesa) set -- chasm 0.5 50 $chasm VIEW=eyes; rays=${RAYS:-4} ;;
+    eyesb) set -- chasm 0.5 104 $chasm VIEW=eyes FROM=50; rays=${RAYS:-4} ;;
     tumble) set -- tumble 0.3 108 TRIP=0.84 CATCH=0 SLIP=2 RHO=95 AS=1 LIGHT=0.55 FILM=20,9,0.36,1.3 ;;
     spin) set -- jump 0.4 150 TRICK=spin FAST=11.5 AS=1 LIGHT=0.55 FILM=105,10,0.45,4.5 ;;
     stop) set -- groomed 0.7 84 STOP=1.0 AS=1 LIGHT=0.5 FILM=55,8,0.45,0.9 ;;

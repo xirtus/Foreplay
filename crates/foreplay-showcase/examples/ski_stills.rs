@@ -2143,7 +2143,7 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     s.scene.ready();
     eprintln!("{} triangles sorted {:.1?}", s.scene_len(), clock.elapsed());
     // A camera on a helmet sees to its light by itself, as far as it can.
-    let light = if std::env::var("VIEW").is_ok_and(|v| v != "out") { s.scene.meters(camera, 0.52).clamp(num("LIGHT", 0.42), 14.0) } else { num("LIGHT", 0.42) };
+    let light = if std::env::var("VIEW").is_ok_and(|v| v != "out") { settle(s.scene.meters(camera, num("GREY", 0.4)).clamp(num("LIGHT", 0.42), 8.0)) } else { num("LIGHT", 0.42) };
     eprintln!("light {light:.2}");
     // Beside the picture, what a denoiser wants to know: colours and ways out.
     if let Ok(to) = std::env::var("GUIDES") {
@@ -2157,4 +2157,14 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
         return s.scene.photograph_with(camera, w, h, |x, y| if many[y * w + x] > 0 { rays * more } else { rays }, light);
     }
     s.scene.photograph(camera, w, h, rays, light)
+}
+
+/// A camera's meter does not leap: with every picture of a film it goes a
+/// quarter of the way to the light it now finds.
+fn settle(found: f32) -> f32 {
+    static LAST: std::sync::Mutex<Option<f32>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().expect("one picture at a time");
+    let light = last.map_or(found, |was: f32| was * (found / was).powf(0.25));
+    *last = Some(light);
+    light
 }

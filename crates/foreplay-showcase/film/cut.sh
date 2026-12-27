@@ -3,7 +3,7 @@
 set -euo pipefail
 dir=$1 out=$2
 # It opens quiet, gets steeper and wilder, races, and ends with friends.
-order="elk carve storm rollers stop moguls face backflip pipe spin gate race drop tumble steep hole friends"
+order="elk carve storm rollers stop moguls face backflip pipe spin gate race drop tumble steep falla fallb eyesa eyesb friends"
 list=$(mktemp)
 for shot in $order; do
     [ -f "$dir/$shot.mp4" ] || { echo "no $shot.mp4 in $dir" >&2; [ -n "${DRAFT:-}" ] && continue; exit 1; }
