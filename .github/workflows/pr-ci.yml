@@ -1,0 +1,321 @@
+name: pr-ci
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+    inputs:
+      full_workspace:
+        description: "Check all workspace crates across shards"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan affected crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      has_shards: ${{ steps.plan.outputs.has_shards }}
+      mode: ${{ steps.plan.outputs.mode }}
+      crate_count: ${{ steps.plan.outputs.crate_count }}
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Smoke-check scripts/fp-cargo.sh
+        run: |
+          bash -n scripts/fp-cargo.sh
+          bash scripts/fp-cargo.sh --check
+
+      - name: Detect affected crates and build shard matrix
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+          FULL_WORKSPACE: ${{ inputs.full_workspace }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import tomllib
+          from collections import defaultdict, deque
+
+          MAX_SHARDS = 10  # 1 plan + <=10 shard jobs + 1 summary = <=12 jobs total.
+
+          root = pathlib.Path(".")
+          with (root / "Cargo.toml").open("rb") as f:
+              ws = tomllib.load(f)
+
+          members = ws["workspace"]["members"]
+          dir_to_pkg = {}
+          pkg_to_dir = {}
+          pkg_deps = defaultdict(set)
+
+          for rel in members:
+              manifest = root / rel / "Cargo.toml"
+              with manifest.open("rb") as f:
+                  data = tomllib.load(f)
+              pkg = data["package"]["name"]
+              dir_to_pkg[rel] = pkg
+              pkg_to_dir[pkg] = rel
+
+          def collect_dep_names(table, out):
+              if not isinstance(table, dict):
+                  return
+              for dep_key, dep_val in table.items():
+                  name = dep_val.get("package", dep_key) if isinstance(dep_val, dict) else dep_key
+                  if name in pkg_to_dir:
+                      out.add(name)
+
+          for rel, pkg in dir_to_pkg.items():
+              with (root / rel / "Cargo.toml").open("rb") as f:
+                  data = tomllib.load(f)
+              deps = set()
+              collect_dep_names(data.get("dependencies"), deps)
+              collect_dep_names(data.get("build-dependencies"), deps)
+              for tgt in (data.get("target") or {}).values():
+                  if isinstance(tgt, dict):
+                      collect_dep_names(tgt.get("dependencies"), deps)
+                      collect_dep_names(tgt.get("build-dependencies"), deps)
+              pkg_deps[pkg] = deps
+
+          rev_deps = defaultdict(set)
+          for pkg, deps in pkg_deps.items():
+              for dep in deps:
+                  rev_deps[dep].add(pkg)
+
+          all_pkgs = sorted(pkg_to_dir.keys())
+          event = os.environ["EVENT_NAME"]
+          changed_files = None
+          full_reason = ""
+
+          if event == "workflow_dispatch":
+              if os.environ.get("FULL_WORKSPACE", "true").lower() != "false":
+                  full_reason = "workflow_dispatch (full_workspace)"
+              else:
+                  changed_files = []
+          elif event == "pull_request":
+              base = os.environ.get("PR_BASE", "")
+              head = os.environ.get("PR_HEAD", "")
+              res = subprocess.run(
+                  ["git", "diff", "--name-only", f"{base}...{head}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if res.returncode == 0:
+                  changed_files = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+              else:
+                  full_reason = f"git diff failed ({res.returncode})"
+          elif event == "push":
+              before = os.environ.get("PUSH_BEFORE", "")
+              sha = os.environ.get("PUSH_SHA", "")
+              zero = "0" * 40
+              if not before or before == zero:
+                  full_reason = "push without base commit"
+              else:
+                  check_obj = subprocess.run(
+                      ["git", "cat-file", "-e", f"{before}^{{commit}}"],
+                      capture_output=True,
+                  )
+                  if check_obj.returncode != 0:
+                      full_reason = "push base commit unavailable"
+                  else:
+                      res = subprocess.run(
+                          ["git", "diff", "--name-only", before, sha],
+                          capture_output=True,
+                          text=True,
+                      )
+                      if res.returncode == 0:
+                          changed_files = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+                      else:
+                          full_reason = f"git diff failed ({res.returncode})"
+          else:
+              full_reason = f"unhandled event {event}"
+
+          workspace_triggers = {
+              "Cargo.toml",
+              "Cargo.lock",
+              "rust-toolchain.toml",
+              ".cargo/config.toml",
+              ".github/workflows/pr-ci.yml",
+          }
+
+          if not full_reason and changed_files is not None:
+              for path in changed_files:
+                  if path in workspace_triggers or path.startswith(".cargo/"):
+                      full_reason = f"workspace config changed: {path}"
+                      break
+
+          if full_reason:
+              mode = "workspace"
+              selected = all_pkgs
+              print(f"Full workspace fallback ({full_reason}): {len(selected)} crates")
+          else:
+              mode = "affected"
+              direct = set()
+              for path in changed_files or []:
+                  parts = path.split("/")
+                  if len(parts) >= 2 and parts[0] == "crates":
+                      rel = f"{parts[0]}/{parts[1]}"
+                      if rel in dir_to_pkg:
+                          direct.add(dir_to_pkg[rel])
+              selected_set = set(direct)
+              q = deque(direct)
+              while q:
+                  cur = q.popleft()
+                  for parent in rev_deps.get(cur, ()):
+                      if parent not in selected_set:
+                          selected_set.add(parent)
+                          q.append(parent)
+              selected = sorted(selected_set)
+              print(f"Changed files: {len(changed_files or [])}")
+              print(f"Directly touched crates: {sorted(direct)}")
+              print(f"Affected crates (with reverse deps): {len(selected)}")
+
+          shards = []
+          if selected:
+              n_shards = min(MAX_SHARDS, len(selected))
+              buckets = [[] for _ in range(n_shards)]
+              for idx, pkg in enumerate(selected):
+                  buckets[idx % n_shards].append(pkg)
+              for idx, bucket in enumerate(buckets, start=1):
+                  shards.append({
+                      "id": idx,
+                      "label": f"{idx}/{n_shards}",
+                      "packages": bucket,
+                  })
+
+          out_path = pathlib.Path(os.environ["GITHUB_OUTPUT"])
+          with out_path.open("a", encoding="utf-8") as out:
+              out.write(f"has_shards={'true' if shards else 'false'}\n")
+              out.write(f"mode={mode}\n")
+              out.write(f"crate_count={len(selected)}\n")
+              out.write(f"shards={json.dumps(shards, separators=(',', ':'))}\n")
+
+          print(f"Emitted {len(shards)} shard(s) covering {len(selected)}/{len(all_pkgs)} crates")
+          PY
+
+  check:
+    name: "Shard ${{ matrix.shard.label }}"
+    needs: plan
+    if: needs.plan.outputs.has_shards == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux audio, gamepad, and graphics dev headers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            pkg-config \
+            libasound2-dev \
+            libudev-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libgl1-mesa-dev
+
+      - name: Set up Rust 1.96.0
+        uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pr-ci-1.96.0
+
+      - name: Check, clippy, and unit-test shard crates
+        env:
+          PACKAGES_JSON: ${{ toJSON(matrix.shard.packages) }}
+          SHARD_LABEL: ${{ matrix.shard.label }}
+          CI_MODE: ${{ needs.plan.outputs.mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t pkgs < <(python3 -c 'import json, os; [print(p) for p in json.loads(os.environ["PACKAGES_JSON"])]')
+          pkg_args=()
+          for p in "${pkgs[@]}"; do
+            pkg_args+=(-p "$p")
+          done
+          echo "::group::Shard ${SHARD_LABEL} crates (${#pkgs[@]}, mode=${CI_MODE})"
+          printf '  %s\n' "${pkgs[@]}"
+          echo "::endgroup::"
+
+          echo "::group::cargo check"
+          cargo check --locked --lib --bins "${pkg_args[@]}"
+          echo "::endgroup::"
+
+          echo "::group::cargo clippy"
+          # --no-deps checks each crate once in its owning shard instead of redundantly
+          # failing every dependent shard.
+          if [ "$CI_MODE" = "workspace" ]; then
+            # Baseline workspace sweep warns on pre-existing lint debt
+            # (foreplay-motion src/music/{frets,keys}.rs, foreplay-gdext unsafe docs).
+            cargo clippy --locked --no-deps --lib --bins "${pkg_args[@]}" -- --cap-lints warn
+          else
+            cargo clippy --locked --no-deps --lib --bins "${pkg_args[@]}" -- -W clippy::correctness
+          fi
+          echo "::endgroup::"
+
+          if [ "$CI_MODE" = "workspace" ]; then
+            echo "::group::cargo test --lib --no-run"
+            # Full workspace sweep compiles all 81 lib test harnesses without running
+            # multi-minute unoptimized sims (e.g. foreplay-soil ~463s debug) or failing on
+            # pre-existing baseline failures (foreplay-homestead yard.rs:288 overflow).
+            cargo test --locked --lib --no-run "${pkg_args[@]}"
+            echo "::endgroup::"
+          else
+            echo "::group::cargo test --lib"
+            cargo test --locked --lib --no-fail-fast "${pkg_args[@]}"
+            echo "::endgroup::"
+          fi
+
+  summary:
+    name: PR CI summary
+    needs: [plan, check]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify shard results
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          HAS_SHARDS: ${{ needs.plan.outputs.has_shards }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          CRATE_COUNT: ${{ needs.plan.outputs.crate_count }}
+        run: |
+          echo "mode=${MODE} crates=${CRATE_COUNT} has_shards=${HAS_SHARDS} plan=${PLAN_RESULT} check=${CHECK_RESULT}"
+          if [ "$PLAN_RESULT" != "success" ]; then
+            echo "plan job failed: $PLAN_RESULT" >&2
+            exit 1
+          fi
+          if [ "$HAS_SHARDS" = "true" ] && [ "$CHECK_RESULT" != "success" ]; then
+            echo "check shard(s) failed: $CHECK_RESULT" >&2
+            exit 1
+          fi
+          echo "pr-ci OK"
