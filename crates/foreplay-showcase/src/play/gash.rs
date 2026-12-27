@@ -32,7 +32,7 @@ pub enum Tissue {
     /// Light the blood on it takes out of red, green and blue, and how wet that blood is, 0 to 1.
     Skin(Vec3, f32),
     /// Its own colour, linear; where on the patch, metres; and how much of it is meat, 0 to 1,
-    /// 2 more when it has dried.
+    /// 2 more when it has dried; 4 on the lip of a cut, which must not mirror the sky.
     Raw(Vec3, Vec2, f32),
 }
 
@@ -140,7 +140,7 @@ fn darkness(days: f32) -> Vec3 {
 /// it when that is dry.
 fn through(thick: f32, days: f32, dry: f32) -> Vec3 {
     let all = darkness(days) * 2.2 * thick * 1e3;
-    let most = vec3(3.0, 4.6, 4.2).lerp(vec3(2.1, 2.9, 2.8), dry);
+    let most = vec3(3.0, 4.6, 4.2).lerp(vec3(2.2, 2.5, 2.6), dry);
     most * (Vec3::ONE - (-all / most).exp())
 }
 
@@ -458,7 +458,7 @@ impl Gash {
                         // Blood hangs on the lip.
                         let hangs = (0.000_05 + 0.000_16 * grain(rest[root].2 + 0.52, 0.0024)) * (1.0 - 0.6 * d);
                         let tint = vec3(0.62, 0.30, 0.24).lerp(vec3(0.74, 0.52, 0.42), d) * (-through(hangs, days, old)).exp();
-                        put(&mut g, root, top[k] + away * o - normals[k] * (stuff.thick * d - 0.0002), (away - normals[k] * 0.3).normalize_or(normals[k]), stained(tint, much + 0.2 * d, rest[root].2 + vec2(0.0, 0.002 * d), 0.0))
+                        put(&mut g, root, top[k] + away * o - normals[k] * (stuff.thick * d - 0.0002), (away - normals[k] * 0.3).normalize_or(normals[k]), stained(tint, much + 0.2 * d, rest[root].2 + vec2(0.0, 0.002 * d), 4.0))
                     })
                 })
             };
