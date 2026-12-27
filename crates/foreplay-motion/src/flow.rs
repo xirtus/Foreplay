@@ -167,8 +167,12 @@ impl Eased {
         } else {
             self.begins = (self.begins - dt).max(0.0);
             let begins = if self.gently { crate::own::smooth(2.0 * self.begins / BEGINS) } else { 0.0 };
-            let most = most + (0.5 * soft - most) * begins;
-            self.rate += change.clamp_length_max(most * dt);
+            // Only to get going: what it still has of the movement before is braked with all it has,
+            // or a neck in the middle of a duck runs on past where a neck ends.
+            let gently = most + (0.5 * soft - most) * begins;
+            let along = self.rate.normalize_or_zero();
+            let brakes = along * change.dot(along).clamp(-self.rate.length(), 0.0);
+            self.rate += brakes.clamp_length_max(most * dt) + (change - brakes).clamp_length_max(gently * dt);
         }
         self.cut = cut;
         // What it cannot have done is not shown at once.
@@ -930,5 +934,20 @@ mod tests {
         }
         println!("without {:.0?}, with {:.0?} rad/s2", worst[0], worst[1]);
         assert!(worst[1].iter().all(|w| *w < 100.0), "{worst:?}");
+    }
+
+    /// Somebody ducks, and in the middle of that is asked for something else that keeps still: the
+    /// neck stops with all it has. Getting going softly must not let it run on.
+    #[test]
+    fn a_duck_that_ends_in_a_cut_does_not_run_on() {
+        let takes = Takes { joint: 0, arm: false, most: 70.0, half: 0.08, fast: 2.0 };
+        let (dt, mut e, mut asked, mut furthest) = (1.0 / 60.0, Eased::default(), 0.0_f32, 0.0_f32);
+        for i in 0..60 {
+            let moved = if i < 12 { 3.0 * dt } else { 0.0 };
+            asked += moved;
+            furthest = furthest.max(asked + e.turn(Vec3::X * moved, i == 12, &takes, dt).x);
+        }
+        println!("asked to {asked:.2}, went to {furthest:.2} rad");
+        assert!(furthest < asked + 0.12, "{furthest} of {asked}");
     }
 }
