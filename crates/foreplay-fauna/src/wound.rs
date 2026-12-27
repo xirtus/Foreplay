@@ -669,8 +669,9 @@ impl Wound {
                 }
             }
             let at = place.transform_point3(p);
-            // Where the body itself is pressed into soft ground, that does not push its skin off.
-            let high = at.y - ground(at).min(place.transform_point3(home).y - 0.004) - 0.004;
+            // Where the body itself is pressed into soft ground, that does not push its skin off. Two
+            // centimetres are for how skin sags: with less, the drag of a kill wore it through.
+            let high = at.y - ground(at).min(place.transform_point3(home).y - 0.02) - 0.004;
             if high < best.0 {
                 best = (high, -down);
             }
@@ -948,7 +949,8 @@ impl Wound {
                     far < 0.35 * jaw && over > (0.02 * jaw).max(0.6 * far)
                 })
                 || skin.iter().min_by(|a, b| a.0.distance_squared(p).total_cmp(&b.0.distance_squared(p))).is_some_and(|(q, n)| {
-                    p.distance(*q) < cell && (p - *q).dot(*n) > -0.02 * jaw
+                    let still = moved.at[i].distance(moved.rest[i]) < 0.15 * jaw;
+                    p.distance(*q) < if still { jaw } else { cell } && (p - *q).dot(*n) > -0.02 * jaw
                 })
         });
         let seen = |t: &[u32; 3]| seen(t) && !t.iter().any(|&i| buried[i as usize]);

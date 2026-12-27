@@ -143,13 +143,53 @@ fn ground_does_not_push_the_skin_off() {
     w.holds(at, Quat::IDENTITY);
     w.step(1.0 / 24.0, &start, None, &|_| -9.0);
     w.lets_go();
-    let now = |w: &Wound| w.layers().into_iter().find(|l| l.tissue == Tissue::Skin).expect("skin").points;
-    let was = now(&w);
-    for _ in 0..24 {
-        w.step(1.0 / 24.0, &start, None, &|_| at.y + 0.05);
+    let faces = |w: &Wound| w.layers().into_iter().find(|l| l.tissue == Tissue::Skin).expect("skin").faces.len();
+    let was = faces(&w);
+    // The head rolls from side to side, in and out of the ground.
+    for n in 0..100 {
+        let mut pose = start.clone();
+        let turn = Quat::from_rotation_z(1.4 + 0.5 * (n as f32 * 0.4).sin());
+        for j in &mut pose.joints {
+            *j = (turn * j.0, at + turn * (j.1 - at));
+        }
+        w.step(1.0 / 24.0, &pose, None, &|_| at.y + 0.06 * (n as f32 * 0.17).sin());
     }
-    let far = now(&w).iter().zip(&was).map(|(a, b)| a.pos.distance(b.pos)).fold(0.0, f32::max);
-    println!("the skin went {:.1} mm", 1e3 * far);
-    // As far as without any ground there: it settles round the holes.
-    assert!(far < 0.012, "{far}");
+    let now = faces(&w);
+    println!("{} faces of skin, {} after that", was / 3, now / 3);
+    assert!(now * 20 > was * 19, "{was} {now}");
+}
+
+/// Flesh follows other bones than the skin over it does. It stays under that all the same when the
+/// neck bends, but for the four holes.
+#[test]
+fn a_bent_neck_shows_no_flesh() {
+    let plan = Plan::deer(1);
+    let start = Walker::new(&plan, Vec3::ZERO, 0.0).pose();
+    let (at, _) = place(&plan, &start, "throat");
+    for bend in [-0.9f32, 0.0, 0.9] {
+        let mut w = Wound::at(&plan, &plan.under(), &plan.grow(0.012), &start, at, 0.045, 0.117, Detail::GAME);
+        w.holds(at, Quat::IDENTITY);
+        w.lets_go();
+        let mut pose = start.clone();
+        let (turn, foot) = (Quat::from_rotation_x(bend), start.joints[bone::NAPE].1);
+        for k in [bone::NAPE, bone::HEAD] {
+            let j = &mut pose.joints[k];
+            *j = (turn * j.0, foot + turn * (j.1 - foot));
+        }
+        // Long enough for what the fangs punched out to fall.
+        for _ in 0..72 {
+            w.step(1.0 / 24.0, &pose, None, &|_| -9.0);
+        }
+        let all = w.layers();
+        let of = |t: Tissue| all.iter().find(|l| l.tissue == t).expect("a layer");
+        let (skin, flesh) = (of(Tissue::Skin), of(Tissue::Flesh));
+        let out = flesh.faces.iter().filter(|&&i| {
+            let p = flesh.points[i as usize].pos;
+            let s = skin.points.iter().min_by(|a, b| a.pos.distance_squared(p).total_cmp(&b.pos.distance_squared(p))).expect("skin");
+            (p - s.pos).dot(s.normal) > 0.002
+        });
+        let (out, of) = (out.count(), flesh.faces.len());
+        println!("bent by {bend}: {out} of {of} corners of flesh over the skin");
+        assert!(out * 50 <= of.max(50), "{bend}: {out} of {of}");
+    }
 }
