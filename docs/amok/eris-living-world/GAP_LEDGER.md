@@ -8,9 +8,9 @@
 
 | ID | Sev | Location | Finding | Status |
 | --- | --- | --- | --- | --- |
-| G1 | P2 | `world_bus.rs:780-850, 1220-1240` | `state_checksum` hashes `events.len()` + last event only (omits earlier events, `street.bad`, `strain`, `drunk`, `heart`, `on`) & skips synthetic roads not in `land.roads`/`world.streets`. | Deferred to Wave 3 |
-| G2 | P2 | `ursula_wire.rs:349-424` | `to_npc_markup` appends `line.text` verbatim without escaping `[...]`/`♪`/`<sing>` (safe for Eris templates; harden for untrusted player/LLM text). | Deferred to Wave 3 |
-| G3 | P2 | `world_bus.rs:1248` | `let _ = media.ingest_world_events(world, 16);` drops ingested count (benign). | Deferred to Wave 3 |
-| G4 | P2 | `ursula_wire.rs:7`, `world_bus.rs:8,1467` | Header wording "zero external dependencies" means zero *new* deps; `world.beings[pid]` assumes `world.people` in bounds. | Deferred to Wave 3 |
-| G5 | P2 | `talk_audit` sample prose | Consecutive per-pair repeat is `0.00%`, yet cross-pair street samples share similar framing (`"Pardon me"` ×2, `"lent ... $80"` ×3). | Flavor polish |
-| G6 | P2 | Wave 2 wiring | `ursula_wire`, `world_bus`, `eris_link` are verified standalone modules ready to be wired into live `fernbank_island` / player runtime callers in Wave 3. | Next wave |
+| G1 | P2 | `world_bus.rs`, `hours.rs` | `state_checksum` now hashes **all** `book.events`, `street.bad`, `p.strain`/`drunk`/`heart`, `b.on`, and `StreetHourBook::iter()` (incl. synthetic roads); `collect_street_warnings` also uses `hours.iter()`. | **CLOSED (W3)** |
+| G2 | P2 | `ursula_wire.rs` | Added `sanitize_markup_text` neutralizing `[`/`]`/`♪`/`♫`/`<sing>`/`</sing>` + regression test `markup_sanitizes_untrusted_tags_and_singing_delimiters`. | **CLOSED (W3)** |
+| G3 | P2 | `world_bus.rs` | Replaced silent `let _ = media.ingest_world_events(...)` with tracked `_ingested_count` + `debug_assert!`. | **CLOSED (W3)** |
+| G4 | P2 | `ursula_wire.rs`, `world_bus.rs` | Clarified "zero new external dependencies" doc wording; made `resolve_valid_being` bounds-safe via `.get(pid as usize)`. | **CLOSED (W3)** |
+| G5 | P2 | `talk.rs` | Expanded `TalkBeat::Hook` to 4 distinct rotating hooks per `Register` (24 total). | **CLOSED (W3)** |
+| G6 | P2 | `examples/eris_live_day.rs`, `bin/talk_audit.rs` | Added full closed-loop demo (`eris_live_day`) and `talk_audit --json` CI output; `fernbank_island` live hook queued for PR split (avoiding PR `#973`/`#935` overlap). | **PARTIAL (demo live)** |

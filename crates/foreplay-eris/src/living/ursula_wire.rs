@@ -4,7 +4,7 @@
 //!
 //! Bridges Eris's backend-agnostic [`SpeakLine`] directly onto Ursula's
 //! `SpeechProsodyConfig`, `NpcTelemetry`, `npc_markup` script grammar, and
-//! 22-anchor acoustic voice manifold (`0..22`) with zero external dependencies
+//! 22-anchor acoustic voice manifold (`0..22`) with zero new dependencies
 //! and zero heap-heavy audio work for distant speakers.
 
 use crate::living::voice::{Register, SpeakLine, SpeechAct, VoiceId};
@@ -355,9 +355,27 @@ pub fn to_npc_markup(line: &SpeakLine) -> String {
     to_npc_markup_with_payload(line, &payload)
 }
 
+/// Strip/neutralize control delimiters so arbitrary text cannot inject Ursula markup or singing.
+fn sanitize_markup_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '[' => out.push('('),
+            ']' => out.push(')'),
+            '♪' | '♫' => {}
+            _ => out.push(ch),
+        }
+    }
+    out.replace("<sing>", "")
+        .replace("</sing>", "")
+        .replace("<SING>", "")
+        .replace("</SING>", "")
+}
+
 /// Emit clean Ursula `npc_markup`-compatible script text using a precomputed payload.
 pub fn to_npc_markup_with_payload(line: &SpeakLine, payload: &UrsulaProsodyPayload) -> String {
-    let text = line.text.trim();
+    let text = sanitize_markup_text(line.text.trim());
+    let text = text.trim();
     let mut tags: Vec<String> = Vec::new();
 
     if payload.whisper >= 0.55 && payload.nonverbal_prefix != Some("[whisper]") {

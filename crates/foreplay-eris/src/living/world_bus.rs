@@ -5,7 +5,7 @@
 //! Unified `WorldBus` connecting Eris to Motion, Physiology, Audio, Crumple/Flame,
 //! and lockstep Net (`M3`).
 //!
-//! Zero `unsafe`, zero `unwrap()`, zero external dependencies, deterministic
+//! Zero `unsafe`, zero `unwrap()`, zero new external dependencies, deterministic
 //! across clients sharing seed and [`PhysicalIncident`] inputs.
 
 #![forbid(unsafe_code)]
@@ -750,12 +750,22 @@ pub fn state_checksum(world: &World, media: &MediaWorld, hours: &StreetHourBook)
         h.f32(b.hunger);
         h.f32(b.health);
         h.f32(b.tired);
+        h.usize(b.on.len());
+        for sm in &b.on {
+            h.u8(sm.stuff as u8);
+            h.f32(sm.much);
+            h.u32(sm.event);
+        }
         if let Soul::Person(pi) = b.soul
             && let Some(p) = world.folk.get(pi as usize)
         {
             h.u32(idx as u32);
             h.i64(p.money);
             h.u32(p.larder);
+            h.f32(p.strain.0);
+            h.f32(p.drunk);
+            h.u32(p.heart.partner.unwrap_or(u32::MAX));
+            h.u8(u8::from(p.heart.cross));
             h.u8(u8::from(p.car_broken));
             h.usize(p.injuries.len());
             for inj in &p.injuries {
@@ -778,14 +788,20 @@ pub fn state_checksum(world: &World, media: &MediaWorld, hours: &StreetHourBook)
     }
 
     h.usize(world.book.events.len());
-    if let Some((last_id, last_ev)) = world.book.events.numbered().next_back() {
-        h.u32(last_id);
-        h.u32(last_ev.when);
-        h.u32(last_ev.what as u32);
-        h.u32(last_ev.who);
-        h.u32(last_ev.other.unwrap_or(u32::MAX));
-        h.u32(last_ev.place.unwrap_or(u32::MAX));
-        h.i64(last_ev.n);
+    for (eid, ev) in world.book.events.numbered() {
+        h.u32(eid);
+        h.u32(ev.when);
+        h.u32(ev.what as u32);
+        h.u32(ev.who);
+        h.u32(ev.other.unwrap_or(u32::MAX));
+        h.u32(ev.place.unwrap_or(u32::MAX));
+        h.i64(ev.n);
+    }
+
+    h.usize(world.streets.len());
+    for (&road, st) in &world.streets {
+        h.u32(road);
+        h.f32(st.bad);
     }
 
     h.usize(world.lying.len());
@@ -829,19 +845,10 @@ pub fn state_checksum(world: &World, media: &MediaWorld, hours: &StreetHourBook)
     }
 
     h.usize(hours.len());
-    for road in 0..world.land.roads.len() as u32 {
-        if let Some((bin, score)) = hours.worst_hour_for_road(road) {
+    for (road, mem) in hours.iter() {
+        if let Some((bin, score)) = mem.worst_bin() {
             h.u32(road);
-            h.u8(bin);
-            h.f32(score);
-        }
-    }
-    for &road in world.streets.keys() {
-        if road as usize >= world.land.roads.len()
-            && let Some((bin, score)) = hours.worst_hour_for_road(road)
-        {
-            h.u32(road);
-            h.u8(bin);
+            h.u8(bin as u8);
             h.f32(score);
         }
     }
@@ -1209,24 +1216,16 @@ fn duo_intent_for(world: &World, id: Id) -> Option<(DuoIntent, Id)> {
 }
 
 fn collect_street_warnings(
-    world: &World,
+    _world: &World,
     hours: &StreetHourBook,
     hour_now: f32,
 ) -> Vec<(u32, u8, f32)> {
     let mut warnings = Vec::new();
-    for road in 0..world.land.roads.len() as u32 {
-        if let Some((worst_bin, worst_score)) = hours.worst_hour_for_road(road)
+    for (road, mem) in hours.iter() {
+        if let Some((worst_bin, worst_score)) = mem.worst_bin()
             && worst_score > 0.0
         {
-            warnings.push((road, worst_bin, hours.risk_at(road, hour_now).clamp(0.0, 1.0)));
-        }
-    }
-    for &road in world.streets.keys() {
-        if road as usize >= world.land.roads.len()
-            && let Some((worst_bin, worst_score)) = hours.worst_hour_for_road(road)
-            && worst_score > 0.0
-        {
-            warnings.push((road, worst_bin, hours.risk_at(road, hour_now).clamp(0.0, 1.0)));
+            warnings.push((road, worst_bin as u8, mem.risk_at(hour_now).clamp(0.0, 1.0)));
         }
     }
     warnings.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
@@ -1245,7 +1244,8 @@ fn ensure_news_and_post(
     tag: &str,
     road: Option<u32>,
 ) -> (Option<MemeId>, Option<u32>) {
-    let _ = media.ingest_world_events(world, 16);
+    let _ingested_count = media.ingest_world_events(world, 16).len();
+    debug_assert!(_ingested_count <= 16);
     let town_slug = world
         .land
         .towns
@@ -1464,7 +1464,7 @@ fn resolve_valid_being(world: &World, id: Id, town: u16) -> Id {
         .people
         .iter()
         .copied()
-        .find(|&pid| world.beings[pid as usize].town == town)
+        .find(|&pid| world.beings.get(pid as usize).is_some_and(|b| b.town == town))
         .unwrap_or(0)
 }
 

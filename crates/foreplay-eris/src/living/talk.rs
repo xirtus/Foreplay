@@ -2141,14 +2141,45 @@ impl TalkSession {
         // Give Hook and Exit crisp conversational framing tied to the active beat.
         match beat {
             TalkBeat::Hook => {
-                let lead = match register {
-                    Register::CloseFriend => "Hey — got a minute?",
-                    Register::Authority => "Excuse me, a quick word.",
-                    Register::Rival => "Hold on — we need to talk.",
-                    Register::Distrustful => "Keep your voice down a second.",
-                    Register::Stranger => "Sorry to stop you for a second.",
-                    Register::Neutral => "Got a second?",
+                let hooks: [&str; 4] = match register {
+                    Register::CloseFriend => [
+                        "Hey — got a minute?",
+                        "Hold up, quick thing.",
+                        "Glad I ran into you.",
+                        "Before I forget —",
+                    ],
+                    Register::Authority => [
+                        "Excuse me, a quick word.",
+                        "One moment, if you please.",
+                        "Could I ask you something?",
+                        "Good time for a brief check-in?",
+                    ],
+                    Register::Rival => [
+                        "Hold on — we need to talk.",
+                        "Don't walk off yet.",
+                        "We've got something to settle.",
+                        "Since you're right here —",
+                    ],
+                    Register::Distrustful => [
+                        "Keep your voice down a second.",
+                        "Make this quick.",
+                        "Nobody else listening, right?",
+                        "Say what you mean.",
+                    ],
+                    Register::Stranger => [
+                        "Sorry to stop you for a second.",
+                        "Hey, quick question.",
+                        "Mind if I catch you a moment?",
+                        "Not trying to hold you up —",
+                    ],
+                    Register::Neutral => [
+                        "Got a second?",
+                        "Hey there.",
+                        "Funny running into you.",
+                        "Quick thought —",
+                    ],
                 };
+                let lead = hooks[(mix64(seed ^ 0x484F_4F4B) as usize) % hooks.len()];
                 line.text = format!("{lead} {}", line.text);
                 line.duration_s = SpeakLine::estimate_duration_s(&line.text, line.pace);
             }

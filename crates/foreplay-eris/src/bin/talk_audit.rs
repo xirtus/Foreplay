@@ -231,6 +231,28 @@ fn main() -> ExitCode {
     };
 
     let elapsed_s = t0.elapsed().as_secs_f64();
+    let json_mode = std::env::args().any(|a| a == "--json");
+    let ok = bad_hour_ok
+        && money_delta == 0
+        && repeat_pct < 1.0
+        && traced_lines == total_lines
+        && total_lines >= 100
+        && media.active_memes.len() <= 32
+        && bytes_per_person <= 800;
+
+    if json_mode {
+        println!(
+            "{{\"pass\":{ok},\"bad_hour_bytes\":{},\"watering_hole\":{{\"none\":[{:.2},{:.2},{:.2}],\"individual\":[{:.2},{:.2},{:.2}],\"shared_sync\":[{:.2},{:.2},{:.2}],\"subwindows_4\":[{:.2},{:.2},{:.2}]}},\"talk_lines\":{total_lines},\"repeat_pct\":{repeat_pct:.3},\"trace_pct\":{trace_pct:.2},\"overheard_twists\":{overheard_twists},\"ads_bought\":{ads_bought},\"active_memes\":{},\"feed_posts\":{},\"money_delta_cents\":{money_delta},\"pack_bytes_per_person\":{bytes_per_person},\"elapsed_s\":{elapsed_s:.3}}}",
+            std::mem::size_of::<BadHourMemory>(),
+            r_none.dusk_pct, r_none.dawn_pct, r_none.adaptive_pct,
+            r_indiv.dusk_pct, r_indiv.dawn_pct, r_indiv.adaptive_pct,
+            r_sync.dusk_pct, r_sync.dawn_pct, r_sync.adaptive_pct,
+            r_sub4.dusk_pct, r_sub4.dawn_pct, r_sub4.adaptive_pct,
+            media.active_memes.len(),
+            media.feed.len(),
+        );
+        return if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+    }
 
     println!("=== Eris Living World `talk_audit` (90 days, seed {seed}) ===");
     println!("BadHourMemory size   : {} B (budget == 8 B)", std::mem::size_of::<BadHourMemory>());
@@ -264,14 +286,6 @@ fn main() -> ExitCode {
     for l in &sample_lines {
         println!("[STREET] {l}");
     }
-
-    let ok = bad_hour_ok
-        && money_delta == 0
-        && repeat_pct < 1.0
-        && traced_lines == total_lines
-        && total_lines >= 100
-        && media.active_memes.len() <= 32
-        && bytes_per_person <= 800;
 
     if ok {
         println!("PASS: all talk_audit gates green.");

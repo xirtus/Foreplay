@@ -229,6 +229,12 @@ impl StreetHourBook {
             .map(|(bin, score)| (bin as u8, score))
     }
 
+    /// Iterate over every tracked `(road, memory)` pair in deterministic road order.
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = (u32, &BadHourMemory)> {
+        self.roads.iter().map(|(&road, mem)| (road, mem))
+    }
+
     /// Whether `road` at `hour` has nonzero danger at or above `thresh` (`0.0..=1.0`).
     #[inline]
     pub fn is_bad_hour(&self, road: u32, hour: f32, thresh: f32) -> bool {

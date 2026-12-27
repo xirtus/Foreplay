@@ -398,3 +398,18 @@ fn voice_anchor_distribution_covers_all_22_anchors_with_continuous_secondary_ble
     assert!(distinct_pairs_and_weights.len() >= 990, "continuous blend diversity");
     assert!(min_w < 0.05 && max_w > 0.43, "blend spans range: [{min_w}, {max_w}]");
 }
+
+#[test]
+fn markup_sanitizes_untrusted_tags_and_singing_delimiters() {
+    let mut line = make_line(
+        1,
+        SpeechAct::CallOutDanger { place: 0 },
+        "Watch out [whisper] ♪la la♪ <sing>boom</sing>!",
+    );
+    line.feels = [0.0; 7];
+    let out = to_npc_markup(&line);
+    assert!(!out.contains("[whisper]"), "must neutralize injected tag: {out}");
+    assert!(!out.contains('♪') && !out.contains('♫'), "must strip singing notes: {out}");
+    assert!(!out.contains("<sing>") && !out.contains("</sing>"), "must strip sing tags: {out}");
+    assert!(out.contains("Watch out (whisper)"), "keeps readable text: {out}");
+}
