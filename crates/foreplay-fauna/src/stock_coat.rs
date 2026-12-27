@@ -164,6 +164,9 @@ pub(crate) enum Kind {
     Gazelle,
     /// The Masai giraffe.
     Giraffe,
+    /// The Rocky Mountain bighorn.
+    Bighorn,
+    Llama,
 }
 
 /// The coat of one of them, and where its poll and its nose are on the skull.
@@ -258,6 +261,8 @@ impl Skin {
             Kind::Gnu => self.gnu_at(&place),
             Kind::Gazelle => self.gazelle_at(&place),
             Kind::Giraffe => self.giraffe_at(&place),
+            Kind::Bighorn => self.bighorn_at(&place),
+            Kind::Llama => self.llama_at(&place),
             Kind::Bison | Kind::Buffalo => self.wild_ox_at(coat.kind == Kind::Bison, &place),
         };
         spot.colour = spot.colour.max(Vec3::ZERO);
@@ -607,10 +612,12 @@ impl Skin {
         let rim = smooth(0.62, 0.95, across.abs()).max(smooth(0.78, 0.98, up));
         let breed = match coat.kind {
             Kind::Cow(breed) => breed,
-            Kind::Boar | Kind::Bison | Kind::Buffalo | Kind::Gnu | Kind::Gazelle | Kind::Giraffe => {
+            Kind::Boar | Kind::Bison | Kind::Buffalo | Kind::Gnu | Kind::Gazelle | Kind::Giraffe | Kind::Bighorn | Kind::Llama => {
                 let (back, front, long) = match coat.kind {
                     Kind::Boar => (vec3(0.022, 0.017, 0.014), vec3(0.125, 0.078, 0.060), 0.050),
                     Kind::Bison => (vec3(0.022, 0.013, 0.009), vec3(0.030, 0.019, 0.013), 0.060),
+                    Kind::Bighorn => (vec3(0.220, 0.145, 0.095), vec3(0.420, 0.340, 0.270), 0.012),
+                    Kind::Llama => (vec3(0.115, 0.055, 0.030), vec3(0.190, 0.125, 0.095), 0.014),
                     Kind::Gazelle => {
                         // Grey, and black down in the cup: a stem that runs out
                         // into three frayed fingers between combs of white hair.
@@ -839,6 +846,11 @@ impl Skin {
                 vec3(0.080, 0.070, 0.062),
                 vec3(0.020, 0.017, 0.016),
             ],
+            Some(Kind::Bighorn) => [
+                vec3(0.260, 0.180, 0.105),
+                vec3(0.330, 0.235, 0.140),
+                vec3(0.190, 0.135, 0.085),
+            ],
             Some(Kind::Gnu) => [
                 vec3(0.105, 0.080, 0.061),
                 vec3(0.070, 0.054, 0.043),
@@ -866,6 +878,7 @@ impl Skin {
     pub(crate) fn ringed(&self) -> f32 {
         match self.stock.map(|c| c.kind) {
             Some(Kind::Gazelle) => 27.0,
+            Some(Kind::Bighorn) => 44.0,
             _ => 0.0,
         }
     }
@@ -1377,6 +1390,96 @@ impl Skin {
         // Short on the muzzle, longer behind.
         let hair = (0.0036 + 0.0046 * smooth(120.0, 380.0, along)) * (0.40 + 0.60 * smooth(0.95, 1.3, patch)) + 0.008 * smooth(244.0, 270.0, m.y) * horn + 0.006 * smooth(228.0, 244.0, m.y) * smooth(395.0, 380.0, along);
         Spot { colour: c, hair, rough: 0.58 }
+    }
+
+    /// What is bare below the hair of a cloven foot, if the point lies there.
+    fn hoofed(&self, p: &Place, high: f32) -> Option<Spot> {
+        let foot = p.bones[p.on].tail / self.size;
+        let rim = high - 0.30 * (foot.z - 0.026 - p.q.z).max(0.0);
+        (p.q.y < rim + p.w * 0.002).then_some(Spot {
+            colour: vec3(0.036, 0.029, 0.025) * (1.0 + 0.2 * p.w),
+            hair: 0.0,
+            rough: 0.45,
+        })
+    }
+
+    /// Brown, darker on the legs, with a white rump, a white muzzle and white
+    /// down the back of every leg.
+    fn bighorn_at(&self, p: &Place) -> Spot {
+        let (q, m) = (p.q, p.m);
+        let coat = vec3(0.190, 0.128, 0.084).lerp(vec3(0.270, 0.195, 0.130), self.tint) * (1.0 + 0.9 * p.mottle);
+        let dark = vec3(0.075, 0.045, 0.030) * (1.0 + 0.9 * p.mottle);
+        let white = vec3(0.780, 0.720, 0.620) * (1.0 + 0.4 * p.mottle);
+        let edge = 0.012 * p.w + 0.006 * noise(q * vec3(60.0, 60.0, 30.0), self.seed + 4);
+        if p.on == bone::HEAD {
+            let mut c = coat.lerp(coat * 1.25, smooth(-40.0, -160.0, m.z));
+            blend(&mut c, white, smooth(-62.0, -36.0, m.z + 260.0 * edge));
+            // Dark between white muzzle and eye, and the wet skin of the nose.
+            blend(&mut c, dark, 0.35 * smooth(26.0, 10.0, (m.z + 92.0).abs()));
+            let nose = smooth(1.15, 0.85, vec3(m.x / 16.0, (m.y - 33.0) / 9.0, (m.z + 4.0) / 12.0).length());
+            blend(&mut c, vec3(0.030, 0.022, 0.020), 0.9 * nose);
+            let hair = (0.006 + 0.012 * smooth(-150.0, -260.0, m.z)) * (1.0 - nose);
+            return Spot { colour: c, hair, rough: 0.62 };
+        }
+        if p.on == bone::TAIL {
+            return Spot { colour: dark, hair: 0.018, rough: 0.62 };
+        }
+        let mut c = coat;
+        let mut hair = 0.024;
+        // The rump: a round white patch seen from behind.
+        let far = vec3(q.x * 1.05, (q.y - 0.800) * 0.88, (q.z + 0.600) * 0.95).length() + edge;
+        let limb = p.on >= bone::LEGS;
+        if limb {
+            let low = smooth(0.66, 0.46, q.y + edge);
+            blend(&mut c, dark, 0.85 * low);
+            let back = smooth(0.15, 0.65, -p.n.z + 0.15 * p.w);
+            let inner = smooth(0.2, 0.7, -p.n.x * q.x.signum());
+            blend(&mut c, white, back.max(0.45 * inner) * smooth(0.58, 0.46, q.y));
+            hair = 0.010 + 0.012 * smooth(0.45, 0.62, q.y);
+            if let Some(bare) = self.hoofed(p, 0.052) {
+                return bare;
+            }
+        } else {
+            blend(&mut c, white, 0.85 * smooth(-0.70, -0.92, p.n.y) * smooth(0.62, 0.56, q.y));
+            // Darker down the throat.
+            if q.z > 0.40 {
+                blend(&mut c, dark, 0.45 * smooth(0.1, 0.8, p.n.z - p.n.y));
+                hair = 0.028;
+            }
+        }
+        if q.z < -0.25 {
+            blend(&mut c, white, smooth(0.232, 0.212, far));
+        }
+        Spot { colour: c, hair, rough: 0.66 }
+    }
+
+    /// Wool in long locks on neck and trunk, short hair on face and legs.
+    fn llama_at(&self, p: &Place) -> Spot {
+        let (q, m) = (p.q, p.m);
+        // One in three is white, the others are of some brown.
+        let brown = vec3(0.150, 0.066, 0.036).lerp(vec3(0.250, 0.130, 0.070), self.tint);
+        let base = if dice(self.seed, 880) < 0.33 { vec3(0.700, 0.620, 0.500) } else { brown };
+        let lock = noise(q * vec3(26.0, 9.0, 26.0), self.seed + 5);
+        let c = base * (1.0 + 0.9 * p.mottle + 0.22 * lock);
+        let short = base * 0.55 * (1.0 + 0.7 * p.mottle);
+        if p.on == bone::HEAD {
+            let back = smooth(-150.0, -262.0, m.z + 14.0 * p.w);
+            let mut c = short.lerp(c, back);
+            blend(&mut c, base * 0.22, 0.8 * smooth(-90.0, -20.0, m.z));
+            let nose = smooth(1.1, 0.8, vec3(m.x / 13.0, (m.y - 33.0) / 7.0, (m.z + 3.0) / 9.0).length());
+            blend(&mut c, vec3(0.026, 0.020, 0.018), 0.9 * nose);
+            return Spot { colour: c, hair: (0.006 + 0.026 * back * back) * (1.0 - nose), rough: 0.66 };
+        }
+        if p.on >= bone::LEGS {
+            if let Some(bare) = self.hoofed(p, 0.034) {
+                return bare;
+            }
+            let wool = smooth(0.48, 0.66, q.y + 0.03 * p.w);
+            return Spot { colour: short.lerp(c, wool), hair: 0.011 + 0.050 * wool, rough: 0.72 };
+        }
+        let neck = smooth(0.50, 0.62, q.z);
+        let hair = (0.072 - 0.024 * neck) * (0.80 + 0.35 * lock);
+        Spot { colour: c, hair: if p.on == bone::TAIL { 0.050 } else { hair }, rough: 0.74 }
     }
 
     fn gazelle_at(&self, p: &Place) -> Spot {

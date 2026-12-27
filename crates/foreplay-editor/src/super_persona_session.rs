@@ -38,6 +38,7 @@ use super_persona::{
     SuperPersonaProgram, SuperPersonaProject, SuperPersonaRevisionRecord,
 };
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use bevy_math::{Quat, Vec3};
@@ -126,18 +127,64 @@ pub struct SuperPersonaLivingFace {
     pub muscles: FaceMuscles,
     pub resting: RestingFace,
     pub last_output: Option<LivingFaceTickOutput>,
+    /// True while this session is running on a lightweight neutral placeholder
+    /// waiting for the process-wide background starter `FaceInstinct` to finish
+    /// training. Cleared once mounted or if the caller installs a custom
+    /// `.fipack` controller via [`SuperPersonaSession::set_face_instinct`].
+    pub awaiting_starter: bool,
 }
 
-fn starter_face_instinct() -> &'static FaceInstinct {
-    static STARTER: OnceLock<FaceInstinct> = OnceLock::new();
-    STARTER.get_or_init(FaceInstinct::train_default_starter)
+static STARTER_FACE_INSTINCT: OnceLock<FaceInstinct> = OnceLock::new();
+static STARTER_FACE_SPAWNED: AtomicBool = AtomicBool::new(false);
+
+struct StarterFaceSpawnGuard {
+    completed: bool,
+}
+
+impl Drop for StarterFaceSpawnGuard {
+    fn drop(&mut self) {
+        if !self.completed {
+            STARTER_FACE_SPAWNED.store(false, Ordering::Release);
+        }
+    }
+}
+
+/// Ensures at most one process-wide background thread trains the default
+/// starter [`FaceInstinct`]. Returns immediately (`< 1 ms`) without blocking.
+fn ensure_starter_face_instinct_loading() {
+    if STARTER_FACE_INSTINCT.get().is_some() {
+        return;
+    }
+    if STARTER_FACE_SPAWNED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let spawn_res = std::thread::Builder::new()
+        .name("super-persona-face-starter".into())
+        .spawn(|| {
+            let mut guard = StarterFaceSpawnGuard { completed: false };
+            let trained = FaceInstinct::train_default_starter();
+            let _ = STARTER_FACE_INSTINCT.set(trained);
+            guard.completed = true;
+        });
+    if spawn_res.is_err() {
+        STARTER_FACE_SPAWNED.store(false, Ordering::Release);
+    }
 }
 
 impl Default for SuperPersonaLivingFace {
     fn default() -> Self {
+        let (instinct, awaiting_starter) = if let Some(ready) = STARTER_FACE_INSTINCT.get() {
+            (ready.clone(), false)
+        } else {
+            ensure_starter_face_instinct_loading();
+            (FaceInstinct::neutral("super-persona-pending-starter"), true)
+        };
         let face = LivingPersonaFace::new(
             foreplay_persona::face_cast::default_cast_member(),
-            starter_face_instinct().clone(),
+            instinct,
             0x5F1E_2036,
         );
         let resting = face.resting;
@@ -146,6 +193,7 @@ impl Default for SuperPersonaLivingFace {
             muscles: FaceMuscles::default(),
             resting,
             last_output: None,
+            awaiting_starter,
         }
     }
 }
@@ -322,8 +370,40 @@ impl SuperPersonaSession {
     }
 
     /// Hot-swaps the loaded `.fipack` `FPFACE01` controller into the live face bridge.
+    ///
+    /// Clears `awaiting_starter` so background starter completion can never
+    /// overwrite an explicitly installed face controller.
     pub fn set_face_instinct(&mut self, instinct: FaceInstinct) {
         self.living_face.face.instinct = instinct;
+        self.living_face.awaiting_starter = false;
+    }
+
+    /// Non-blocking poll for the process-wide background starter [`FaceInstinct`].
+    ///
+    /// If this session is still waiting on the starter and background training
+    /// has finished, swaps the trained starter into `self.living_face.face.instinct`,
+    /// clears `awaiting_starter`, and returns `true`. Never overwrites a custom
+    /// controller installed via [`Self::set_face_instinct`].
+    pub fn poll_face_starter(&mut self) -> bool {
+        if !self.living_face.awaiting_starter {
+            return false;
+        }
+        if let Some(ready) = STARTER_FACE_INSTINCT.get() {
+            self.living_face.face.instinct = ready.clone();
+            self.living_face.awaiting_starter = false;
+            true
+        } else {
+            ensure_starter_face_instinct_loading();
+            false
+        }
+    }
+
+    /// Returns `true` when this session is no longer waiting on background
+    /// starter training (either the starter is ready/mounted or a custom
+    /// controller was installed via [`Self::set_face_instinct`]).
+    #[must_use]
+    pub fn is_face_starter_ready(&self) -> bool {
+        !self.living_face.awaiting_starter || STARTER_FACE_INSTINCT.get().is_some()
     }
 
     /// Read-only view of the live facial controller.
@@ -366,6 +446,7 @@ impl SuperPersonaSession {
     }
 
     fn sync_living_face(&mut self, dt: f32) {
+        let _ = self.poll_face_starter();
         let input = self.physiology.living_vitals_input();
         let steps = if dt.is_finite() && dt > 0.0 {
             ((dt / 0.25).ceil() as usize).clamp(1, 24)
@@ -4358,5 +4439,75 @@ mod tests {
         session.reset_physiology();
         assert!(session.living_face_output().is_none());
         assert!(!session.physiology().regional_plugin_enabled);
+    }
+
+    #[test]
+    fn super_persona_session_default_is_non_blocking_async_face_starter() {
+        let t0 = std::time::Instant::now();
+        let mut session = SuperPersonaSession::default();
+        let elapsed = t0.elapsed();
+        let elapsed_us = elapsed.as_micros();
+        let elapsed_ms = elapsed.as_secs_f64() * 1000.0;
+        eprintln!(
+            "[MV-2 G8] SuperPersonaSession::default() latency: {elapsed_us} µs ({elapsed_ms:.3} ms), starter_ready_immediately={}",
+            session.is_face_starter_ready()
+        );
+        assert!(
+            elapsed < std::time::Duration::from_millis(50),
+            "SuperPersonaSession::default() blocked main thread for {elapsed:?} (limit < 50 ms)"
+        );
+
+        // Poll until background starter training completes cleanly and swaps in.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !session.is_face_starter_ready() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(
+            session.is_face_starter_ready(),
+            "background starter FaceInstinct failed to finish within timeout"
+        );
+        let _ = session.poll_face_starter();
+        assert!(
+            !session.living_face.awaiting_starter,
+            "awaiting_starter must clear after poll_face_starter()"
+        );
+        assert_ne!(
+            session.living_face().instinct.sources,
+            "super-persona-pending-starter",
+            "trained starter FaceInstinct must replace the neutral placeholder"
+        );
+        // Subsequent polls are idempotent no-ops.
+        assert!(!session.poll_face_starter());
+    }
+
+    #[test]
+    fn super_persona_set_face_instinct_never_clobbered_by_async_starter() {
+        let mut session = SuperPersonaSession::default();
+        // Force awaiting_starter = true to simulate calling set_face_instinct
+        // before background starter training completes, even if another test in
+        // this process already populated STARTER_FACE_INSTINCT.
+        session.living_face.awaiting_starter = true;
+
+        let custom = FaceInstinct::neutral("custom-hot-swapped-fipack");
+        session.set_face_instinct(custom);
+        assert!(!session.living_face.awaiting_starter);
+        assert!(session.is_face_starter_ready());
+
+        // Wait until process-wide starter is definitely ready, then poll + step.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while STARTER_FACE_INSTINCT.get().is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(STARTER_FACE_INSTINCT.get().is_some());
+        assert!(
+            !session.poll_face_starter(),
+            "poll_face_starter() must not replace an explicitly installed FaceInstinct"
+        );
+        session.step_physiology_with_anatomy_bus(0.1, None);
+        assert_eq!(
+            session.living_face().instinct.sources,
+            "custom-hot-swapped-fipack",
+            "explicitly hot-swapped FaceInstinct was clobbered by background starter"
+        );
     }
 }

@@ -220,6 +220,10 @@ struct Guests {
     who: Option<Box<dyn folk::Cast>>,
     /// the walker as others see them, while they are seen from outside
     you: Option<folk::Actor>,
+    /// kg of snow between their hands
+    kg: f32,
+    /// the throw was already asked for when it began
+    fires: bool,
     drawn: f32,
     /// whoever drives the snowcat, while they do
     crew: Option<machine::Crew>,
@@ -341,7 +345,7 @@ impl Play {
     }
     pub fn warp(&mut self, p: Vec2, yaw: f32) {
         self.yaw = yaw;
-        self.cast.you = None;
+        self.leave_yourself();
         self.body.stand_at(
             &mut self.snow,
             p,
@@ -649,6 +653,15 @@ impl Play {
         let want = 74.0 + 5.0 * smooth(4.0, 5.4, speed) - 5.0 * self.arms.charge;
         self.fov = lerp(self.fov.to_degrees(), want, 1.0 - (-dt * 10.0).exp()).to_radians();
     }
+    /// Their own body goes, and what it has in its hands falls.
+    fn leave_yourself(&mut self) {
+        let Some(you) = self.cast.you.take() else { return };
+        let kg = std::mem::take(&mut self.cast.kg);
+        if kg > 0.0 {
+            let at = you.now.ball.map_or(self.body.hands[0], |b| b.at);
+            self.snow.burst(c3(at), v3(0.0, 0.3, 0.0), kg, 0.05, 0.8, 190.0, c3(Vec3::Y));
+        }
+    }
     /// Seen from outside, and with people here, the walker has a body like theirs.
     fn meet_yourself(&mut self) {
         let outside = (self.watch.is_some() || self.view.is_some()) && !self.cat.on;
@@ -656,7 +669,7 @@ impl Play {
             self.mason = Default::default();
         }
         if !outside {
-            self.cast.you = None;
+            self.leave_yourself();
         } else if self.cast.you.is_none()
             && let Some((build, _)) = self.cast.who.as_ref().and_then(|c| c.build(folk::YOU))
         {
@@ -798,6 +811,9 @@ impl Play {
         if i.roll && free {
             self.toggle_roll();
         }
+        if self.cast.you.is_some() && free && !self.arms.has() && !self.roller.on && self.snowball_yourself(i) {
+            return self.hands_follow(dt, m);
+        }
         if self.roller.on {
             [m.hold_right, m.hold] = self.push_roller(dt).map(Some);
             return self.hands_follow(dt, m);
@@ -858,24 +874,65 @@ impl Play {
             .arms
             .update(&mut self.snow, &eye, dt, &m, &mut self.events)
         {
-            // aim at what the eye rests on
-            let d = eye.q * Vec3::NEG_Z;
-            let mut far = self
-                .snow
-                .raycast(c3(eye.p), c3(d), 30.0)
-                .map_or(30.0, |h| h.t);
-            if let Some(h) = self
-                .env
-                .hit(&mut Rng(1), eye.p, eye.p + d * 30.0, 0.02)
-                .filter(|h| !matches!(h.what, env::Surface::Bough(_)))
-            {
-                far = far.min(h.t * 30.0);
-            }
-            let v = balls::lob(t.p, eye.p + d * far.max(1.4), t.speed)
+            let v = balls::lob(t.p, self.rests_on(), t.speed)
                 + Vec3::new(self.body.vel.x, 0.0, self.body.vel.y) * 0.5;
             self.recoil = 1.0;
             self.balls.throw(&mut self.snow, t, v);
         }
+    }
+    /// What the eye rests on, for a throw.
+    fn rests_on(&self) -> Vec3 {
+        let eye = self.eye();
+        let d = eye.q * Vec3::NEG_Z;
+        let mut far = self.snow.raycast(c3(eye.p), c3(d), 30.0).map_or(30.0, |h| h.t);
+        if let Some(h) = self
+            .env
+            .hit(&mut Rng(1), eye.p, eye.p + d * 30.0, 0.02)
+            .filter(|h| !matches!(h.what, env::Surface::Bough(_)))
+        {
+            far = far.min(h.t * 30.0);
+        }
+        eye.p + d * far.max(1.4)
+    }
+    /// Whether the walker's own body has a pressed ball ready to throw.
+    pub fn has_a_ball(&self) -> bool {
+        self.cast.you.as_ref().is_some_and(|y| self.cast.kg > 0.0 && y.me.armed() && y.me.free())
+    }
+    /// The walker's own body takes snow with both hands, presses it and throws it, as the rivals do.
+    /// Whether it has anything to do with that now; what it has no move for is left to the hands alone.
+    fn snowball_yourself(&mut self, i: &Input) -> bool {
+        let asks = !std::mem::replace(&mut self.cast.fires, i.fire) && i.fire;
+        let (to, ready) = (self.rests_on(), self.has_a_ball());
+        let (p, _, built) = self.dig_point();
+        let snow = self.snow.f.depth(p.x, p.z) > 0.04;
+        let Some(you) = self.cast.you.as_mut() else { return false };
+        you.me.aim(to);
+        if let Some(at) = you.now.scooped {
+            self.cast.kg = you.take_up(&mut self.snow, at);
+            self.events.push(Event::Scoop(1.0));
+        }
+        if let Some((from, v, r)) = you.now.thrown {
+            let kg = std::mem::take(&mut self.cast.kg);
+            let mesh = self.fight.ball.clone();
+            self.balls.throw(&mut self.snow, arms::Thrown { p: from, q: Quat::IDENTITY, speed: v.length(), r, kg, pack: 0.65, mesh }, v);
+            self.events.push(Event::Throw(0.4));
+        }
+        if ready && i.put {
+            // from here on it is one of the balls that become part of what is built
+            if let Some(b) = you.me.drop_ball() {
+                let kg = std::mem::take(&mut self.cast.kg);
+                self.arms.given(&mut self.snow, kg, b.at, b.turn);
+            }
+            self.put_ball();
+        } else if ready && asks {
+            you.me.order(Order::Throw(to));
+        } else if self.cast.kg == 0.0 && you.me.free() && (i.scoop || asks) {
+            if built || !snow {
+                return false;
+            }
+            you.me.order(Order::Scoop);
+        }
+        self.cast.kg > 0.0 || !self.cast.you.as_ref().is_some_and(|y| y.me.free())
     }
     /// Start a big ball from the snow at your feet, or leave the one you are rolling.
     fn toggle_roll(&mut self) {
@@ -971,7 +1028,7 @@ impl Play {
         self.pitch = 0.0;
     }
     fn place_walker(&mut self, at: Vec2) {
-        self.cast.you = None;
+        self.leave_yourself();
         let y = SnowGround::new(&self.snow, &self.env).stand(at.x, at.y);
         self.avatar.pos = Vec3::new(at.x, y, at.y);
         self.body.pos = at;
@@ -1036,6 +1093,10 @@ impl Play {
             let (x, z) = (clamp(p.x, -16.0, 16.0), clamp(p.y, -16.0, 16.0));
             let mut g = Igloo::sized(&mut self.snow, x, z, (-f.x).atan2(-f.y), size);
             g.outline = self.cast.you.is_none();
+            // what was thrown up round it comes to rest before anybody sees it
+            for _ in 0..90 {
+                self.snow.step(1.0 / 60.0);
+            }
             self.igloo = Some(g);
             self.igloo_gen = self.igloo_gen.wrapping_add(1);
         }
@@ -1149,6 +1210,7 @@ impl Play {
         self.snow.ledger().drift
             + self.balls.list.iter().map(|b| b.kg as f64).sum::<f64>()
             + self.fight.held()
+            + f64::from(self.cast.kg)
     }
     /// Back to a fresh clearing at `temp` degrees: the snow, the walls and every tool put away.
     /// The trees and the drawing stay.
@@ -1164,6 +1226,7 @@ impl Play {
         self.stacker = None;
         self.shovel = Shovel::new(&mut self.snow, 230.0);
         self.arms.drop_ball(&mut self.snow);
+        self.leave_yourself();
         self.snow.reset(temp);
         self.wipe = true;
         for (a, b, h, th, crenel) in WALLS {
@@ -1467,7 +1530,17 @@ impl Play {
                 }
             }
         }
-        // the rivals and the balls in their hands
+        // the balls in people's hands
+        if let Some(b) = self.cast.you.as_ref().filter(|_| !first).and_then(|y| y.now.ball) {
+            f.draws.push(Draw {
+                mesh: sh.rival_ball,
+                paint: Paint::Snow,
+                mat: Mat::snow(0.15 + 0.2 * b.pressed, 0.16, 1.0, 0.0).at(b.at, b.turn, b.radius / 0.05),
+                cast: true,
+                show: true,
+            });
+        }
+        // the rivals
         if self.fight.on {
             for fr in &self.fight.rivals {
                 if let Some(a) = &fr.actor {

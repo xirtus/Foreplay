@@ -15,7 +15,8 @@ use foreplay_motion::reflex::{Aches, Startle, Wits};
 use foreplay_people::PoseSpec;
 use foreplay_people::face::FaceMuscles;
 use foreplay_people::mover::{MotionLibrary, Mover};
-use foreplay_showcase::play::people::GamePerson;
+use foreplay_showcase::play::people::{GamePerson, Laid};
+use foreplay_showcase::play::slings::Sling;
 use foreplay_showcase::play::things::{Build as _, rough};
 
 #[path = "common/photo.rs"]
@@ -134,6 +135,7 @@ fn main() {
     let mood: [f32; 7] = std::array::from_fn(|k| f32::from(u8::from(["happy", "sad", "angry", "afraid"].get(k) == Some(&felt.as_str()))));
     // What hurts, such as "knee=0.8,ribs=0.6": legs on the left, the rest on the right.
     let mut aches = Aches::default();
+    let mut slung = false;
     for a in arg(20, "").split(',').filter_map(|a| a.split_once('=')) {
         let much = a.1.parse().unwrap_or(0.8);
         match a.0 {
@@ -144,6 +146,10 @@ fn main() {
             "hand" => aches.hand[1] = much,
             "ribs" => aches.ribs[1] = much,
             "back" => aches.back = much,
+            "sling" => {
+                aches.shoulder[1] = 1.0;
+                slung = true;
+            }
             other => panic!("nothing hurts at {other}"),
         }
     }
@@ -212,6 +218,7 @@ fn main() {
         legs.hold_head(feel(&mut before, t, p, legs.feels(), hit));
         poses.push((t, p, legs.pose(0.0), legs.skull(), legs.feels(), hit));
     });
+    let mut sling = if slung { Sling::new(&one.person, false) } else { None };
     let mut clothes: Option<Clothes> = None;
     let mut next = 0;
     let mut was: Vec<[f32; 3]> = vec![];
@@ -238,6 +245,14 @@ fn main() {
         one.let_hair_fall(turn);
         let mut s = Set { scene: Scene::default() };
         s.person(&one.draws(&skin, skull, turn, Mat4::IDENTITY));
+        if let Some(sling) = &mut sling {
+            let laid = Laid { mats: one.person.bone_matrices(&spec).unwrap(), skin: skin.clone(), skull, turn };
+            let worn: Vec<_> = worn.iter().map(|c| (c.at.clone(), foreplay_drape::trim::normals(&c.at, &c.tris))).collect();
+            // `Set::person` would comb it like hair.
+            let m = sling.draw(&laid, &worn, Mat4::IDENTITY).mesh;
+            let [at, n, dye] = [0, 1, 2].map(|k| m.vertices.iter().map(|q| Vec3::from([q.pos, q.normal, [q.color[0], q.color[1], q.color[2]]][k])).collect::<Vec<_>>());
+            s.scene.add(&at, &n, &dye, m.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]), |_| Stuff::Solid { rough: 0.8, coat: 0.3 });
+        }
         for c in &worn {
             let n = foreplay_drape::trim::normals(&c.at, &c.tris);
             let look = Stuff::Solid { rough: c.rough, coat: c.coat };

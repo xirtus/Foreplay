@@ -312,6 +312,49 @@ pub const SANDHILL: Way = Way {
     ..CONDOR
 };
 
+/// The greater roadrunner (0.38 kg, 0.56 m), its beats by [`beats`] with a wing
+/// of 0.05 m2, which is a guess: it flies only to get away, a few quick strokes
+/// and a glide down.
+pub const ROADRUNNER: Way = Way {
+    beats: [9.6, 11.0],
+    vary: 0.03,
+    span: 0.56,
+    shake: 1.4,
+    still: [4.0, 0.0, 6.0],
+    ..CONDOR
+};
+
+/// The mallard (1.1 kg, 0.92 m), its beats by [`beats`] with a wing of 0.10 m2.
+pub const MALLARD: Way = Way {
+    beats: [8.8, 9.6],
+    vary: 0.03,
+    span: 0.92,
+    shake: 1.6,
+    still: [3.0, -3.0, 6.0],
+    ..CONDOR
+};
+
+/// The greylag goose (3.3 kg, 1.65 m), its beats by [`beats`] with a wing of 0.28 m2.
+pub const GREYLAG: Way = Way {
+    beats: [4.5, 5.2],
+    vary: 0.03,
+    span: 1.65,
+    shake: 1.6,
+    still: [3.0, -2.0, 6.0],
+    ..CONDOR
+};
+
+/// The wild turkey (7.5 kg, 1.36 m), its beats by [`beats`] with a wing of 0.42 m2,
+/// a guess: bursts of hard strokes, then a glide.
+pub const GOBBLER: Way = Way {
+    beats: [6.3, 7.2],
+    vary: 0.03,
+    span: 1.36,
+    shake: 1.6,
+    still: [5.0, 0.0, 5.0],
+    ..CONDOR
+};
+
 /// The red-tailed hawk (1.05 kg, 1.28 m), its beats by [`beats`]: soars on
 /// wings held a little up, and flies off with a few stiff strokes and a glide.
 pub const HAWK: Way = Way {

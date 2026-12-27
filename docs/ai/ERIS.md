@@ -52,12 +52,14 @@ what is wrong with them in words, and `World::embody` hands a person to a body.
   "name:who=Kenji,hurt=BlackEye/2+SplitBrow/2/treated,tall=0.3"` with `FP_NEAR=45 FP_RT=0
   FP_VISBUF=0`. The number is the days since it happened. For an arm:
   `tall=0.55,at=ulna.L,elbow=60,yaw=30`.
+- A sling (`Injury::in_a_sling`, `play/slings.rs`) or a limp on a finished person, path traced:
+  example `stumble_stills`, last argument `sling=1`, `knee=0.85`, `foot=0.85` or `hip=0.85`.
 - Look at every picture before you show it. Use our finished people, never a stand-in.
 
 ## Next
 1. A clip of each limp side by side: in still pictures they look like careful walking.
-2. Open wounds with `foreplay-rive` ([breaking-skin.md](../design/breaking-skin.md)), then slings
-   and crutches. Do not write a second system for torn skin.
+2. Open wounds with `foreplay-rive` ([breaking-skin.md](../design/breaking-skin.md)), then
+   crutches. Do not write a second system for torn skin.
 3. Somebody whom a car hit lies there until nobody looks (`Crowd::downs`). An ambulance that is
    seen to come, police and a grudge against the player who drove off are missing.
 4. Lasting injuries for animals: today they only lose health.
