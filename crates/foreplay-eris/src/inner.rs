@@ -191,18 +191,25 @@ impl Hearsay {
     /// The best story to tell this listener: striking, fresh, and about
     /// neither of the two.
     pub fn worth_telling(&self, me: u32, to: u32, now: f64, known: &Self) -> Option<Word> {
-        let fresh = |w: &Word| f64::from(w.worth.abs()) * (-(now - w.when) / (10.0 * DAY)).exp();
-        self.list
-            .iter()
-            .filter(|w| {
-                w.about != to
-                    && w.about != me
-                    && w.source != Source::Told(to)
-                    && known.knows(w.event).is_none()
-                    && fresh(w) > 0.08
-            })
-            .max_by(|a, b| fresh(a).total_cmp(&fresh(b)).then(b.event.cmp(&a.event)))
-            .copied()
+        let mut best: Option<(f64, Word)> = None;
+        for w in &self.list {
+            if w.about == to
+                || w.about == me
+                || w.source == Source::Told(to)
+                || (now >= w.when && f64::from(w.worth.abs()) <= 0.08)
+                || known.knows(w.event).is_some()
+            {
+                continue;
+            }
+            let f = f64::from(w.worth.abs()) * (-(now - w.when) / (10.0 * DAY)).exp();
+            if f <= 0.08 {
+                continue;
+            }
+            if best.is_none_or(|(bf, bw)| f.total_cmp(&bf).then(bw.event.cmp(&w.event)).is_ge()) {
+                best = Some((f, *w));
+            }
+        }
+        best.map(|(_, w)| w)
     }
 }
 
@@ -329,9 +336,17 @@ impl Habits {
 
     /// The one it would recommend to a friend.
     pub fn best(&self) -> Option<&Habit> {
-        self.list.iter().filter(|h| h.times >= 3).max_by(|a, b| {
-            (a.worth * f32::from(a.times).sqrt()).total_cmp(&(b.worth * f32::from(b.times).sqrt()))
-        })
+        let mut best: Option<(f32, &Habit)> = None;
+        for h in &self.list {
+            if h.times < 3 {
+                continue;
+            }
+            let s = h.worth * f32::from(h.times).sqrt();
+            if best.is_none_or(|(bs, _)| s.total_cmp(&bs).is_ge()) {
+                best = Some((s, h));
+            }
+        }
+        best.map(|(_, h)| h)
     }
 
     /// Hears of a friend's habit, and may try it. Says whether it was new.

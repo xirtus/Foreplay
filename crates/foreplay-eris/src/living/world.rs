@@ -53,6 +53,14 @@ pub(crate) struct AdvProfile {
     pub animal_ns: u64,
     pub animal_dec: u64,
     pub stale_alarms: u64,
+    pub meet_calls: u64,
+    pub meets: u64,
+    pub meet_collect_ns: u64,
+    pub meet_ties_ns: u64,
+    pub meet_gossip_ns: u64,
+    pub meet_social_ns: u64,
+    pub meet_court_ns: u64,
+    pub meet_help_ns: u64,
 }
 
 impl AdvProfile {
@@ -80,6 +88,14 @@ impl AdvProfile {
         self.animal_ns += o.animal_ns;
         self.animal_dec += o.animal_dec;
         self.stale_alarms += o.stale_alarms;
+        self.meet_calls += o.meet_calls;
+        self.meets += o.meets;
+        self.meet_collect_ns += o.meet_collect_ns;
+        self.meet_ties_ns += o.meet_ties_ns;
+        self.meet_gossip_ns += o.meet_gossip_ns;
+        self.meet_social_ns += o.meet_social_ns;
+        self.meet_court_ns += o.meet_court_ns;
+        self.meet_help_ns += o.meet_help_ns;
     }
 }
 
@@ -203,6 +219,8 @@ pub struct World {
     pub(crate) has_stuff: bool,
     /// Reused scratch arena for `weigh_person` / `decide_arena` (zero bytes in `Fold`/`pack`).
     pub(crate) offers: crate::living::mind::OfferArena,
+    /// Reused scratch list for `meet_people` (zero bytes in `Fold`/`pack`).
+    pub(crate) meet_buf: Vec<Id>,
     pub(crate) prof_on: bool,
     pub(crate) adv_prof: AdvProfile,
     pub(crate) rng: Rng,
@@ -323,6 +341,7 @@ impl World {
             travelling: Vec::new(),
             has_stuff: false,
             offers: crate::living::mind::OfferArena::default(),
+            meet_buf: Vec::new(),
             prof_on: false,
             adv_prof: AdvProfile::default(),
             rng: Rng::new(seed),
