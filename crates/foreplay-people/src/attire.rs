@@ -28,7 +28,7 @@ use crate::tailored::{Finished, Outfit};
 use crate::wardrobe::Dressed;
 
 /// Another number whenever clothes made by older code should be made again.
-const MADE: u32 = 12;
+const MADE: u32 = 13;
 
 /// How far skin gives way `hem` metres in from the edge of a cloth: a little at once, so that the
 /// edge is not lost in it, and most where a bent knee stretches the cloth.
@@ -519,6 +519,36 @@ mod tests {
         }
     }
 
+    /// Both arms reach forward: the way that takes comes out of all the cloth round the armpits, not out of one row of it,
+    /// which would open a slit in the side.
+    #[test]
+    fn a_jacket_does_not_tear_open_under_a_raised_arm() {
+        let p = Person::new(&PersonRecipe::man(1, 1.79, 77.0)).unwrap();
+        let mut a = Attire::new(&p, &Outfit::parse("ski pants, ski jacket").unwrap(), 0.03, false, &|| true).unwrap().unwrap();
+        let stands = Attire::stands(&p);
+        let edges = |a: &Attire| -> Vec<f32> {
+            let d = a.draws();
+            d[1].tris.iter().flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]].map(|e| d[1].at[e[0] as usize].distance(d[1].at[e[1] as usize]))).collect()
+        };
+        let mut before = Vec::new();
+        for i in 0..90 {
+            let k = (i as f32 / 45.0).min(1.0);
+            let k = k * k * (3.0 - 2.0 * k);
+            let mut pose = stands.clone();
+            pose.rotate_sym("humerus", [1.0, 0.0, 0.0], -110.0 * k);
+            let mats = p.bone_matrices(&pose).unwrap();
+            a.step(&mats, &mut p.skin(&mats), 1.0 / 60.0);
+            if i == 0 {
+                before = edges(&a);
+            }
+        }
+        let mut longer: Vec<f32> = edges(&a).iter().zip(&before).map(|(now, was)| now - was).collect();
+        longer.sort_by(f32::total_cmp);
+        let (most, many) = (longer[longer.len() - 1], longer[longer.len() - longer.len() / 1000]);
+        println!("longest pull {:.0} mm, one edge in a thousand {:.0} mm", most * 1000.0, many * 1000.0);
+        assert!(most < 0.16 && many < 0.08, "the jacket is pulled {:.0} mm longer, one edge in a thousand {:.0} mm", most * 1000.0, many * 1000.0);
+    }
+
     /// Deep down over the snow and up again: the front of a jacket stays over the trousers in the
     /// fold of the hips, and holds still while its wearer does.
     #[test]
@@ -571,7 +601,7 @@ mod tests {
                     u.cross(v).dot(*out) > 0.0 && s >= 0.0 && t >= 0.0 && s + t <= 1.0 && (0.002..0.05).contains(&(v.dot(o.cross(u)) / det))
                 }));
                 sum += hit;
-                // In the lap a raised thigh may come to lie on the front of the jacket.
+                // In the lap the thighs press hardest on the front of the jacket.
                 if x.z < 0.07 {
                     elsewhere += hit;
                 }
