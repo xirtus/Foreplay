@@ -20,9 +20,9 @@ type Wears = (&'static str, &'static str, [[f32; 3]; 3]);
 /// Everyone in bright colours, no two next to each other the same (`Clothes::Colorful`).
 const COLORFUL: [Wears; 25] = [
     ("Mateo", "slim jeans (colour=0.018 0.170 0.620), fitted t-shirt (colour=0.013 0.530 0.580), runners (colour=0.950 0.240 0.004)", [[0.013, 0.530, 0.580], [0.018, 0.170, 0.620], [0.950, 0.240, 0.004]]),
-    ("Selene", "fitted capris (colour=0.170 0.040 0.530), tank top (colour=0.860 0.006 0.250), canvas high tops (colour=0.900 0.700 0.015)", [[0.860, 0.006, 0.250], [0.170, 0.040, 0.530], [0.900, 0.700, 0.015]]),
+    ("Selene", "plum leggings (colour=0.170 0.040 0.530), long sleeve top (colour=0.860 0.006 0.250), canvas high tops (colour=0.900 0.700 0.015)", [[0.860, 0.006, 0.250], [0.170, 0.040, 0.530], [0.900, 0.700, 0.015]]),
     ("Thalia", "sun dress (colour=0.950 0.240 0.004; second=0.900 0.700 0.015; length=0.45), ballet flats (colour=0.860 0.006 0.250)", [[0.950, 0.240, 0.004], [0.950, 0.240, 0.004], [0.860, 0.006, 0.250]]),
-    ("Imani", "fitted capris (colour=0.013 0.530 0.580), boxy t-shirt (colour=0.900 0.700 0.015), court sneakers (colour=0.860 0.006 0.250)", [[0.900, 0.700, 0.015], [0.013, 0.530, 0.580], [0.860, 0.006, 0.250]]),
+    ("Imani", "fitted capris (colour=0.013 0.530 0.580), stretch t-shirt (colour=0.900 0.700 0.015), court sneakers (colour=0.860 0.006 0.250)", [[0.900, 0.700, 0.015], [0.013, 0.530, 0.580], [0.860, 0.006, 0.250]]),
     ("Leander", "fitted dress pants (colour=0.018 0.170 0.620), fitted dress shirt (colour=0.950 0.085 0.075), loafers (colour=0.900 0.700 0.015)", [[0.950, 0.085, 0.075], [0.018, 0.170, 0.620], [0.900, 0.700, 0.015]]),
     ("Vesna", "skater skirt (colour=0.860 0.006 0.250; length=0.3), baby tee (colour=0.170 0.040 0.530), combat boots (colour=0.013 0.530 0.580)", [[0.170, 0.040, 0.530], [0.860, 0.006, 0.250], [0.013, 0.530, 0.580]]),
     ("Kenji", "slim cords (colour=0.170 0.040 0.530), fitted t-shirt (colour=0.290 0.760 0.010), runners (colour=0.018 0.170 0.620)", [[0.290, 0.760, 0.010], [0.170, 0.040, 0.530], [0.018, 0.170, 0.620]]),
@@ -49,9 +49,9 @@ const COLORFUL: [Wears; 25] = [
 /// The quieter set (`Clothes::Dark`).
 const DARK: [Wears; 25] = [
     ("Mateo", "slim jeans (colour=0.030 0.038 0.060), black t-shirt, skate shoes", [[0.022, 0.022, 0.024], [0.030, 0.038, 0.060], [0.03, 0.03, 0.03]]),
-    ("Selene", "fitted capris (colour=0.022 0.023 0.028), tank top (colour=0.010 0.105 0.115), canvas high tops", [[0.010, 0.105, 0.115], [0.022, 0.023, 0.028], [0.014, 0.014, 0.016]]),
+    ("Selene", "black leggings (colour=0.022 0.023 0.028), long sleeve top (colour=0.010 0.105 0.115), canvas high tops", [[0.010, 0.105, 0.115], [0.022, 0.023, 0.028], [0.014, 0.014, 0.016]]),
     ("Thalia", "sun dress (colour=0.120 0.012 0.030; second=0.120 0.012 0.030; length=0.45), ballet flats", [[0.120, 0.012, 0.030], [0.120, 0.012, 0.030], [0.02, 0.02, 0.02]]),
-    ("Imani", "fitted capris (colour=0.035 0.037 0.045), boxy t-shirt (colour=0.62 0.10 0.075), court sneakers", [[0.62, 0.10, 0.075], [0.035, 0.037, 0.045], [0.70, 0.69, 0.66]]),
+    ("Imani", "fitted capris (colour=0.035 0.037 0.045), stretch t-shirt (colour=0.62 0.10 0.075), court sneakers", [[0.62, 0.10, 0.075], [0.035, 0.037, 0.045], [0.70, 0.69, 0.66]]),
     ("Leander", "fitted dress pants (colour=0.030 0.032 0.040), fitted dress shirt (colour=0.11 0.17 0.26), loafers", [[0.11, 0.17, 0.26], [0.030, 0.032, 0.040], [0.03, 0.015, 0.01]]),
     ("Vesna", "skater skirt (colour=0.020 0.020 0.024; length=0.3), baby tee (colour=0.20 0.075 0.30), combat boots", [[0.20, 0.075, 0.30], [0.020, 0.020, 0.024], [0.015, 0.015, 0.015]]),
     ("Kenji", "slim cords (colour=0.040 0.046 0.040), fitted t-shirt (colour=0.055 0.060 0.070), runners", [[0.055, 0.060, 0.070], [0.040, 0.046, 0.040], [0.05, 0.05, 0.06]]),

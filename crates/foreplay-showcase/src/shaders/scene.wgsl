@@ -2016,7 +2016,7 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
         }
         case 50u: { // the clothes people wear (play/cloth.rs)
             let px = max(max(length(gx), length(gy)), 1e-5);
-            let k = worn_cloth(u32(i.aux + 0.5), uv, px, base);
+            let k = worn_cloth(u32(i.aux + 0.5), uv, px, worn_print(i.color.a, uv, base, px));
             s.albedo = k.albedo;
             s.n = worn_normal(n, k.slope, gx, gy, duvx, duvy);
             s.rough = k.rough;

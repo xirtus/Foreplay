@@ -25,13 +25,13 @@ mod photo;
 mod set;
 use stage::{render_with, Actor, Matter, View};
 
-fn add(draws: &[DynDraw], place: Mat4, at: &mut Vec<[f32; 3]>, tri: &mut Vec<[u32; 3]>, col: &mut Vec<[f32; 3]>, worn: &mut Vec<Option<(usize, Vec2)>>) {
+fn add(draws: &[DynDraw], place: Mat4, at: &mut Vec<[f32; 3]>, tri: &mut Vec<[u32; 3]>, col: &mut Vec<[f32; 3]>, worn: &mut Vec<Option<(usize, Vec2, f32)>>) {
     for d in draws {
         let first = at.len() as u32;
         for v in &d.mesh.vertices {
             at.push((place * d.model).transform_point3(v.pos.into()).to_array());
             col.push(if v.mat == mat::CLOTH { [v.color[0], v.color[1], v.color[2]] } else { set::colour(v).0.to_array() });
-            worn.push((v.mat == mat::CLOTH).then_some((v.aux as usize, v.uv.into())));
+            worn.push((v.mat == mat::CLOTH).then_some((v.aux as usize, v.uv.into(), v.color[3])));
         }
         tri.extend(d.mesh.indices.chunks_exact(3).map(|t| [t[0] + first, t[1] + first, t[2] + first]));
     }
@@ -160,7 +160,7 @@ fn main() {
         let (Some(p), Some(q), Some(r)) = (worn[t[0]], worn[t[1]], worn[t[2]]) else { return None };
         let uv = p.1 * b[0] + q.1 * b[1] + r.1 * b[2];
         let dye = (0..3).map(|k| Vec3::from(col[t[k]]) * b[k]).sum::<Vec3>();
-        let l = cloth::look(p.0, uv, px, dye);
+        let l = cloth::look(p.0, uv, px, cloth::printed(p.2, uv, px, dye));
         // which way the threads run in the room
         let (a, c) = (Vec3::from(at[t[1]]) - Vec3::from(at[t[0]]), Vec3::from(at[t[2]]) - Vec3::from(at[t[0]]));
         let (d, e) = (q.1 - p.1, r.1 - p.1);

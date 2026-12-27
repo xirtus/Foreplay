@@ -11,7 +11,7 @@ use crate::mesh::{mat, Mesh, Vertex};
 use crate::workers;
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_anatomy::pose::{affine_mul, Affine};
-use foreplay_people::attire::{Attire, CLOTH, Draw, SHINY};
+use foreplay_people::attire::{Attire, CLOTH, Draw, PRINTED, SHINY};
 use foreplay_people::{Cheeks, FaceMuscles, LooseGarment, Outfit, Person, Piece, PoseSpec};
 use foreplay_people::face::FACE_SHAPES;
 use foreplay_eris::inner::Feels;
@@ -452,7 +452,11 @@ impl GamePerson {
                 let d = &draws[k];
                 let stuff = super::cloth::number(d.cloth) as f32;
                 let point = |i: usize| match d.shiny[i] {
-                    CLOTH => Vertex { uv: d.flat[i], aux: stuff, ..vertex(d.at[i], d.normals[i], d.colours[i].into(), mat::CLOTH) },
+                    look @ (CLOTH | PRINTED) => {
+                        let [r, g, b] = d.colours[i];
+                        let drawn = if look == PRINTED { d.drawn as f32 } else { 0.0 };
+                        Vertex { uv: d.flat[i], aux: stuff, color: [r, g, b, drawn], ..vertex(d.at[i], d.normals[i], Vec3::ONE, mat::CLOTH) }
+                    }
                     look => vertex(d.at[i], d.normals[i], d.colours[i].into(), if look == SHINY { mat::GLOSS_PAINT } else { mat::FABRIC }),
                 };
                 let mesh = match coarse.get(k).filter(|c| afar && c.name.len() == d.at.len()) {

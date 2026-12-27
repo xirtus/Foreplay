@@ -33,10 +33,10 @@ pub fn washed(blue: Vec3, pale: f32) -> Vec3 {
     if pale > 0.0 { blue.lerp(blue.lerp(Vec3::new(0.30, 0.36, 0.40), 0.62), (pale * 0.75).min(1.0)) } else { blue * (1.0 + 0.7 * pale).max(0.35) }
 }
 
-/// [`washed`] for jeans of any colour: the dye goes and white cotton stays.
+/// [`washed`] for jeans of any colour: worn cloth is a lighter shade of its own dye, not grey.
 #[must_use]
 pub fn rubbed(dye: Vec3, pale: f32) -> Vec3 {
-    if pale > 0.0 { dye.lerp(dye * 0.60 + Vec3::new(0.20, 0.215, 0.22), (pale * 0.70).min(1.0)) } else { washed(dye, pale) }
+    if pale > 0.0 { dye.lerp(dye.max(Vec3::splat(0.004)).powf(0.5) * 0.66, (pale * 0.60).min(1.0)) } else { washed(dye, pale) }
 }
 
 /// Where wear takes the blue out of jeans: the front of the thighs, the seat, the ridges of the

@@ -278,7 +278,49 @@ fn hibiscus(p: Vec2, r: f32) -> (f32, f32, f32) {
     ((edge - d) * r, d, vein.max(fold))
 }
 
+/// The drawings that a game draws dot by dot ([`Print::packed`]); their second colour is left open.
+pub const DRAWN: [Print; 12] = [
+    Print::Aloha([[0.0; 3], [0.0; 3], [0.10, 0.26, 0.10]]),
+    Print::Aloha([[0.0; 3], [0.0; 3], [0.15, 0.24, 0.12]]),
+    Print::Aloha([[0.0; 3], [0.0; 3], [0.06, 0.24, 0.16]]),
+    Print::Aloha([[0.0; 3], [0.0; 3], [0.03, 0.22, 0.20]]),
+    Print::Aloha([[0.0; 3], [0.0; 3], [0.05, 0.22, 0.13]]),
+    Print::Stripes(0.011, [0.0; 3], 2.4),
+    Print::Stripes(0.010, [0.0; 3], 2.2),
+    Print::Stripes(0.0016, [0.0; 3], 9.0),
+    Print::Stripes(0.011, [0.0; 3], 2.2),
+    Print::Stripes(0.034, [0.0; 3], 2.0),
+    Print::Check(0.012, [0.0; 3]),
+    Print::Check(0.044, [0.0; 3]),
+];
+
 impl Print {
+    /// The print as one number for a shader: which of [`DRAWN`], from 1, and its second colour in
+    /// three times five bits. 0 for plain cloth and for what is not in the list.
+    #[must_use]
+    pub fn packed(&self) -> u32 {
+        let (like, second) = match *self {
+            Self::Aloha([_, c, leaf]) => (Self::Aloha([[0.0; 3], [0.0; 3], leaf]), c),
+            Self::Stripes(wide, c, gap) => (Self::Stripes(wide, [0.0; 3], gap), c),
+            Self::Check(wide, c) => (Self::Check(wide, [0.0; 3]), c),
+            Self::Plain | Self::Rings(..) => return 0,
+        };
+        let Some(k) = DRAWN.iter().position(|d| *d == like) else { return 0 };
+        second.iter().fold(k as u32 + 1, |all, c| all << 5 | (c.clamp(0.0, 1.0).sqrt() * 31.0).round() as u32)
+    }
+
+    /// The print that [`Print::packed`] made into a number.
+    #[must_use]
+    pub fn unpacked(all: u32) -> Self {
+        let c = [10, 5, 0].map(|k| ((all >> k & 31) as f32 / 31.0).powi(2));
+        match (all >> 15).checked_sub(1).and_then(|k| DRAWN.get(k as usize)) {
+            Some(Self::Aloha([ground, _, leaf])) => Self::Aloha([*ground, c, *leaf]),
+            Some(Self::Stripes(wide, _, gap)) => Self::Stripes(*wide, c, *gap),
+            Some(Self::Check(wide, _)) => Self::Check(*wide, c),
+            _ => Self::Plain,
+        }
+    }
+
     /// The dye at `p` on the bolt, where the cloth is dyed `ground`; `px` is the width of a pixel.
     #[must_use]
     pub fn dye(&self, p: Vec2, ground: Vec3, px: f32) -> Vec3 {
@@ -1123,6 +1165,22 @@ impl Footwear {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a shader draws is what a picture draws, and every print of the closet has its number.
+    #[test]
+    fn a_print_goes_into_a_number_and_back() {
+        let prints = CLOSET.iter().map(|g| (g.name, g.print)).chain(CLOSE.iter().map(|c| (c.name, c.print)));
+        for (name, print) in prints.filter(|(_, p)| !matches!(p, Print::Plain | Print::Rings(..))) {
+            let all = print.packed();
+            assert!(all > 1 << 15 && all < 1 << 20, "{name}: {all}");
+            let back = Print::unpacked(all);
+            for k in 0..400 {
+                let (p, ground) = (Vec2::new((k % 20) as f32, (k / 20) as f32) * 0.0131, Vec3::new(0.02, 0.08, 0.12));
+                assert!((print.dye(p, ground, 0.002) - back.dye(p, ground, 0.002)).abs().max_element() < 0.05, "{name}");
+            }
+        }
+        assert_eq!(Print::unpacked(0), Print::Plain);
+    }
 
     #[test]
     fn everything_can_be_cut_for_anybody_and_varied() {

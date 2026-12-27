@@ -8,6 +8,7 @@
 //! shader (`mat::CLOTH`, scene.wgsl).
 
 use bevy_math::{Vec2, Vec3};
+use foreplay_people::closet::{DRAWN, Print};
 use matsynth::cloth::{Cloth, Spot, cloth};
 
 /// A cloth as clothes wear it.
@@ -120,6 +121,12 @@ pub struct Look {
     pub gloss: f32,
 }
 
+/// The dye with what is printed on it: `drawn` is the fourth number of a vertex' colour.
+#[must_use]
+pub fn printed(drawn: f32, uv: Vec2, px: f32, ground: Vec3) -> Vec3 {
+    if drawn < 0.5 { ground } else { Print::unpacked(drawn.round() as u32).dye(uv, ground, px) }
+}
+
 fn lattice(x: i32, y: i32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
     h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
@@ -200,6 +207,17 @@ pub fn wgsl() -> String {
     let _ = writeln!(o, "const WORN_LAST = {}u;", STUFFS.len() - 1);
     let _ = writeln!(o, "const WORN_DYED = {DYED:?};");
     let _ = writeln!(o, "const WORN_WEFT = vec3f({:?}, {:?}, {:?});", WEFT.x, WEFT.y, WEFT.z);
+    let _ = writeln!(o, "const WORN_PRINTS = {}u;\nconst WORN_DRAWN = array<vec4f, {}>(", DRAWN.len(), DRAWN.len());
+    for p in &DRAWN {
+        let [kind, a, b, c] = match *p {
+            Print::Aloha([_, _, leaf]) => [0.0, leaf[0], leaf[1], leaf[2]],
+            Print::Stripes(wide, _, gap) => [1.0, wide, gap, 0.0],
+            Print::Check(wide, _) => [2.0, wide, 0.0, 0.0],
+            Print::Plain | Print::Rings(..) => [3.0, 1.0, 0.0, 0.0],
+        };
+        let _ = writeln!(o, "    vec4f({kind:?}, {a:?}, {b:?}, {c:?}),");
+    }
+    o.push_str(");\n");
     matsynth::cloth::cloth_wgsl() + &o + include_str!("../shaders/cloth.wgsl")
 }
 
