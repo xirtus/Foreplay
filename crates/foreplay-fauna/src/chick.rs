@@ -52,6 +52,8 @@ fn cut(q: f32, r: f32) -> Option<Cut> {
     let wing = smooth(1.10, 1.22, q) * smooth(1.92, 1.80, q) * smooth(1.0, 1.2, r) * smooth(2.0, 1.8, r);
     let long = long * (1.0 - 0.35 * wing);
     Some(Cut {
+        comb: 1.0,
+        lock: 0.0,
         long,
         half: 0.40 + 0.13 * long,
         point: 0.75,

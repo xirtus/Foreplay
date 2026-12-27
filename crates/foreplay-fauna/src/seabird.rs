@@ -874,6 +874,14 @@ impl Kind {
                     let uneven = 0.80 + 0.34 * own(seed ^ 0x5d);
                     f = vane(cut.long * near.min(1.0) * uneven, cut.half, cut.loose);
                     f.point = cut.point;
+                    f.slant = cut.comb;
+                    if cut.lock > 0.0 {
+                        if own(seed ^ 0x1c3) < 0.45 * cut.lock {
+                            return None;
+                        }
+                        f.tip += 0.3 * cut.lock;
+                        f.down *= 1.0 - 0.9 * cut.lock;
+                    }
                     if cut.loose >= 1.0 && fowl_down {
                         // Down has no vane: barbs that run on to the tip.
                         (f.down, f.slant, f.shaft) = (2.0, 2.6, 0.03);
@@ -928,7 +936,9 @@ impl Kind {
                     one.aim += r.signum() * cut.fall + 0.10 * (own(seed ^ 991) - 0.5);
                     one.rise = [cut.base * near.min(1.0), cut.lift * (0.75 + 0.5 * own(seed ^ 77)) * near.min(1.0)];
                     // Those of the neck are gutters, with a shadow between two of them.
-                    one.dome = 0.16 + 0.34 * smooth(0.22, 0.50, q) * smooth(1.1, 0.8, q);
+                    one.dome = 0.16 + 0.34 * smooth(0.22, 0.50, q) * smooth(1.1, 0.8, q) + 0.50 * cut.lock;
+                    one.aim += 0.22 * cut.lock * (own(seed ^ 0x2f7) - 0.5);
+                    one.rise[1] *= 1.0 + 0.9 * cut.lock * (own(seed ^ 0x51d) - 0.5);
                     one.rise[1] += 0.03 * cut.long * own(seed ^ 0x9e1) * smooth(0.10, 0.25, q) * smooth(0.9, 0.6, q);
                 }
                 if from < 2.5 * open {
@@ -947,7 +957,7 @@ impl Kind {
                 let range = [range[0] + on, range[1]];
                 all.extend(coat_by(body, seed, range, 0.5, |a, r, seed| {
                     let q = shape.part(a);
-                    ((self.fowl.is_some() || q < 1.0) && own(seed ^ 0x3b) < smooth(if self.fowl.is_some() { 0.45 } else { 0.10 }, 0.90, q) && self.make(q, r).is_some()).then(|| grown(a, r, seed)).flatten()
+                    ((self.fowl.is_some() || q < 1.0) && own(seed ^ 0x3b) < smooth(if self.fowl.is_some() { 0.45 } else { 0.10 }, 0.90, q) && self.make(q, r).is_some_and(|cut| cut.lock < own(seed ^ 0x77))).then(|| grown(a, r, seed)).flatten()
                 }));
             }
         }

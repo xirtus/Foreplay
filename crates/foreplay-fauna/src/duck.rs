@@ -96,6 +96,8 @@ fn closed(q: f32, r: f32) -> Option<Cut> {
     // Broad and round from the breast on.
     let broad = smooth(0.70, 1.05, q);
     (q < 0.98 || r.abs() > 1.45).then_some(Cut {
+        comb: 1.0 + 3.0 * (1.0 - broad),
+        lock: 0.0,
         long,
         half: 0.45 + 0.075 * long * (1.0 - broad) + 0.36 * long * broad,
         point: 0.55 * (1.0 - broad),
