@@ -381,7 +381,9 @@ fn hump(z: [f32; 2], end: f32, steps: usize, f: impl Fn(f32) -> [f32; 4]) -> Mes
 
 /// A dark line where two panels meet, let into a skin.
 fn groove(m: &Mesh, f: impl Fn(Vec3) -> f32, half: f32) -> Mesh {
-    m.drop(|p| f(p).abs() - half)
+    // one side after the other: a groove narrower than a triangle would slip between its corners
+    let (inner, rest) = m.clone().cut(|p| f(p) + half);
+    inner.with(&rest.cut(|p| f(p) - half).1)
 }
 
 fn tub(s: &mut Shop) {
@@ -830,7 +832,13 @@ fn outside(s: &mut Shop) {
     s.pair("mirror arm", elbow(&[root, root + Vec3::new(0.12, 0.02, 0.05), m + Vec3::new(-0.01, -0.13, 0.035), m + Vec3::new(-0.01, 0.02, 0.035)], 0.0085, 0.05).with(&brick(root, [0.007, 0.026, 0.020], 0.005)), Finish::Black, 0.0, 0.8, 0);
     let turn = Quat::from_rotation_y(-0.24);
     s.pair("mirror shell", hump([-0.004, 0.036], 0.014, 6, |z| [0.062 - 0.010 * ease(0.0, 0.04, z), -0.112 + 0.012 * ease(0.0, 0.04, z), 0.112 - 0.012 * ease(0.0, 0.04, z), 0.024]).turned(turn).moved(m), Finish::Black, 0.0, 0.5, 0);
-    s.pair("mirror", lens(Vec3::new(0.0, 0.0, -0.0045), Vec3::NEG_Z, [0.054, 0.102, 0.0008]).turned(turn).moved(m), Finish::Mirror, 0.0, 0.3, 0);
+    // a little domed, and as smooth as glass: `lens` is ribbed like a lamp's
+    s.pair("mirror", Mesh::grid(14, 48, |s, t| {
+        let (k, c) = (t * TAU).sin_cos();
+        let e = (c.abs().powi(8) + k.abs().powi(8)).powf(-0.125);
+        let (x, y) = (s * e * c * 0.054, s * e * k * 0.102);
+        Vec3::new(-x, y, -0.0064 + 0.16 * (x * x + y * y))
+    }).turned(turn).moved(m), Finish::Mirror, 0.0, 0.3, 0);
     // tail: lamps, a hitch, and a bumper to stand on
     for (n, y, f) in [("stop lamp", 0.835, Finish::RedLens), ("turn lamp", 0.775, Finish::AmberLens)] {
         let (l, r) = button(Vec3::new(0.485, y, -1.362), Vec3::NEG_Z, 0.024, 0.014);
@@ -1079,7 +1087,6 @@ mod tests {
             let tris: usize = g.iter().map(|p| p.mesh.tris.len()).sum();
             let (l, h) = bounds(g.iter());
             println!("{n}: {tris} triangles, {l:.3} to {h:.3}");
-            if n == "hull" || n == "cleat" { let mut v: Vec<_> = g.iter().map(|p| (p.mesh.tris.len(), &p.name)).collect(); v.sort(); println!("{:?}", v.iter().rev().take(26).collect::<Vec<_>>()); }
             for p in g {
                 assert!(!p.mesh.tris.is_empty() && p.mesh.points.iter().all(|q| q.is_finite()), "{n}: {}", p.name);
             }

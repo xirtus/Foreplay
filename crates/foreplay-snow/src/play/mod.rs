@@ -1454,10 +1454,12 @@ impl Play {
                         sh.folk[*k].push(r.mesh(&Mesh::default()));
                     }
                     r.folk(sh.folk[*k][n], one.points.as_flattened(), &one.tris, &one.colours);
+                    let mut mat = Mat::stuff(0.0, Vec3::ONE, Vec3::ONE);
+                    mat.cake.x = f32::from(u8::from(self.cat.on && *k == folk::YOU));
                     f.draws.push(Draw {
                         mesh: sh.folk[*k][n],
                         paint: Paint::Folk,
-                        mat: Mat::stuff(0.0, Vec3::ONE, Vec3::ONE),
+                        mat,
                         cast: true,
                         show: true,
                     });

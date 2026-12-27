@@ -22,12 +22,12 @@ fn finish(k: i32) -> Finish {
         case 27 { f.alb = vec3f(.78); f.ro = .5; }
         case 29 { f.alb = vec3f(.022, .022, .024); f.ro = .46; }
         case 34 { f.alb = vec3f(.34, .34, .35); f.ro = .95; }
-        case 35 { f.alb = vec3f(.024, .025, .028); f.ro = .42; }
+        case 35 { f.alb = vec3f(.045, .047, .052); f.ro = .5; }
         case 36 { f.alb = vec3f(.01); f.ro = .3; }
         case 39 { f.alb = vec3f(.42, .34, .27); f.ro = .34; f.metal = 1.; }
         case 40 { f.alb = vec3f(.012, .155, .19); f.ro = .95; }
         case 41 { f.alb = vec3f(.016, .085, .105); f.ro = .62; }
-        case 42 { f.alb = vec3f(.045, .048, .054); f.ro = .6; }
+        case 42 { f.alb = vec3f(.085, .09, .10); f.ro = .6; }
         case 43 { f.glow = vec3f(.25, .9, 2.2); }
         case 44 { f.alb = vec3f(.8, .3, .01); f.glow = vec3f(1.5, .55, .04); }
         case 45 { f.glow = vec3f(2., .08, .05); }
@@ -69,8 +69,10 @@ fn gleam(n: vec3f, v: vec3f, ro: f32, f0: vec3f) -> vec3f {
     // snow: a thin cover on what faces up in the open, and what tracks and blade threw against it
     if (k < 43 && k != 19) {
         let t = vn3(q * 17.) * .5 + vn3(q * 61.) * .3 + vn3(q * 190.) * .2;
-        let lies = ss(.62, .86, gn.y + .10 * t) * ss(.30, .62, ao + .25 * t) * ss(-.42, -.12, t + (m.cake.x - 1.)) * step(.01, m.cake.x);
-        let low = clamp((m.cake.y - q.y) / .5, 0., 1.) * m.cake.w; let thrown = ss(.02, .22, t * .9 + low - .40) * step(.01, low) * ss(.06, .3, ao);
+        // none of it in the cab
+        let out = 1. - m.cake.z * step(abs(q.x), .53) * step(abs(q.z - .30), .62) * step(.93, q.y) * step(q.y, 1.86);
+        let lies = ss(.62, .86, gn.y + .10 * t) * ss(.30, .62, ao + .25 * t) * ss(-.42, -.12, t + (m.cake.x - 1.)) * step(.01, m.cake.x) * out;
+        let low = clamp((m.cake.y - q.y) / .5, 0., 1.) * m.cake.w; let thrown = ss(.02, .22, t * .9 + low - .40) * step(.01, low) * ss(.06, .3, ao) * out;
         let s = max(lies, thrown * .92); if (s > .003) { c = mix(c, shade_snow(p, snow_relief(q, gn, dist, 1.3, 1.2), gn, max(ao, .25), sh, .25, .3, .8), s); }
     }
     return vec4f(fogged(c, p), 1.);

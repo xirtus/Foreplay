@@ -109,7 +109,7 @@ impl Machine {
                     Group::Barrel | Group::Ram => (0.3, 0.0, 0.0),
                     _ => (0.0, 0.0, 0.0),
                 };
-                mat.cake = Vec4::new(lies_on, high, 0.0, much);
+                mat.cake = Vec4::new(lies_on, high, f32::from(u8::from(g == Group::Hull)), much);
                 // what the wiper keeps clear: its hinge and reach, and which way is up there
                 mat.hit[0] = hinge.extend(0.54);
                 mat.hit[1] = (lies * Vec3::Y).extend(0.0);
