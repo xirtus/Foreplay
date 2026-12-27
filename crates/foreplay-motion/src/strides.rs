@@ -10,6 +10,7 @@
 //! kick ([`Act`]) takes over between two steps and gives back to the next.
 //! [`crate::soccer`] and [`crate::footbag`] play with it.
 
+use crate::give::Give;
 use crate::body::{heel_turn, heel_up};
 use crate::limbs::{One, Trunk};
 use crate::own::{Steps, Style, Upper, smooth, upper};
@@ -323,6 +324,8 @@ pub(crate) struct Legs {
     eyes: Vec3,
     height: f32,
     clock: f32,
+    /// Waist, back and neck of whoever stands on them; `None` until they are first shown.
+    give: Option<Give>,
 }
 
 impl Legs {
@@ -353,6 +356,7 @@ impl Legs {
             eyes: turn * Vec3::new(0.0, 1.5, 6.0),
             height: 0.95 * size,
             clock: 0.0,
+            give: None,
         }
     }
 
@@ -727,6 +731,12 @@ impl Legs {
                     one.set(j, q, g);
                 }
             }
+        }
+        if self.give.is_none() {
+            self.give = Give::new(&one.build.sk);
+        }
+        if let Some(give) = &mut self.give {
+            give.rides(dt, one, g);
         }
     }
 }

@@ -20,12 +20,16 @@ use crate::mesh::Mesh;
 use crate::play::hero::build::Detail;
 use crate::play::hero::skin::Character;
 use crate::play::hero::Hero;
+use crate::play::people::{Clothed, GamePerson, FAR_HAIR, STORY};
+use crate::play::wardrobe;
 use crate::play::{DynDraw, PlayInput};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use content::{Effect, NpcDef, COINS, TAG_WORKBENCH};
 pub use content::Unlock;
 use foreplay_abilities::{GameplayTag, GameplayTagContainer};
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
+use foreplay_motion::database::Database;
+use foreplay_people::{MotionLibrary, Style};
 use foreplay_rpg::{CinematicDlgSession, CraftingRegistry, Inventory, ItemCatalog, KotorSkill, QuestDef, QuestLog, SaveLedger};
 use nav::NavGraph;
 use npc::{NpcState, Places};
@@ -96,6 +100,9 @@ enum Built {
     Model(Arc<crate::play::models::CharacterAsset>),
     /// Procedural SDF stand-in (no local assets).
     Sdf(Character),
+    /// One of [`STORY`], for everybody's sake the same way of walking.
+    Person(Box<GamePerson>, Arc<Database>),
+    Clothes(Box<Clothed>),
 }
 
 /// Model file per roster entry (same order as `content::roster`): swimwear
@@ -130,6 +137,10 @@ pub struct Rpg {
     pub phys: Vec<crate::play::ragdoll::Physique>,
     lods: Vec<Option<Lod>>,
     ground_n: Vec<Vec3>,
+    /// Skin and clothes are laid beside the game, and seen a picture later.
+    pub aside: bool,
+    /// Whoever hangs clothes for them stops when nobody holds this any more.
+    waits: Arc<()>,
     build_rx: Option<mpsc::Receiver<(usize, Built)>>,
     /// Imported-model draws of the last `draws` call.
     textured: Vec<crate::play::TexturedDraw>,
@@ -248,6 +259,8 @@ impl Rpg {
             phys: (0..n).map(|_| crate::play::ragdoll::Physique::default()).collect(),
             lods: (0..n).map(|_| None).collect(),
             ground_n: vec![Vec3::Y; n],
+            aside: false,
+            waits: Arc::new(()),
             build_rx,
             textured: Vec::new(),
             cam: None,
@@ -722,6 +735,34 @@ impl Rpg {
 
     // ------------------------------------------------------------------ drawing
 
+    /// Real people play the townsfolk instead of the figures of the [`Preset`](content::NpcDef)s.
+    pub fn use_persona_people(&mut self) {
+        if self.cfg.detail.is_none() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let (order, waits) = (Self::build_order(&self.npcs), Arc::downgrade(&self.waits));
+        let work = move || {
+            let moves = MotionLibrary::own(&Style::default()).database();
+            let mut undressed = Vec::new();
+            for i in order {
+                let Some(name) = STORY.get(i) else { continue };
+                let Some(body) = GamePerson::named_in(name, FAR_HAIR, |o| wardrobe::painted(name, o)) else { continue };
+                undressed.push((i, *name, name.to_string(), body.fitting()));
+                if tx.send((i, Built::Person(Box::new(body), moves.clone()))).is_err() {
+                    return;
+                }
+            }
+            // Tests have better things to do.
+            if !cfg!(test) {
+                wardrobe::keep_dressed(&undressed, &|| waits.strong_count() > 0, |i, c| tx.send((i, Built::Clothes(Box::new(c)))).is_ok());
+            }
+        };
+        std::thread::Builder::new().name("story-people".into()).spawn(work).ok();
+        self.heroes.iter_mut().for_each(|h| *h = None);
+        self.build_rx = Some(rx);
+    }
+
     fn poll_builds(&mut self) {
         let Some(rx) = &self.build_rx else {
             return;
@@ -729,7 +770,7 @@ impl Rpg {
         // headless captures (FP_WAIT_MODELS=1) wait for every body so shots are complete
         let wait = std::env::var_os("FP_WAIT_MODELS").is_some();
         loop {
-            let got = if wait && self.heroes.iter().any(|h| h.is_none()) { rx.recv().ok() } else { rx.try_recv().ok() };
+            let got = if wait { rx.recv().ok() } else { rx.try_recv().ok() };
             let Some((i, b)) = got else { break };
             let mut h = match b {
                 Built::Model(a) => {
@@ -739,6 +780,16 @@ impl Rpg {
                     h
                 }
                 Built::Sdf(ch) => Hero::from_character(Arc::new(ch), self.defs[i].gait),
+                Built::Person(body, moves) => {
+                    let Some(h) = Hero::of_person(*body, moves) else { continue };
+                    h
+                }
+                Built::Clothes(c) => {
+                    if let Some(h) = &mut self.heroes[i] {
+                        h.change_into(*c);
+                    }
+                    continue;
+                }
             };
             h.set_board_tier(0);
             h.set_idle_style(idle_style(self.defs[i].key, i as u32));
@@ -767,7 +818,7 @@ impl Rpg {
         let world_t = t;
         let eye = self.cam.unwrap_or(self.player.pos);
         let talking_to = self.talking.as_ref().map(|tk| (tk.npc, tk.session.entry_finished));
-        let (npcs, ground_n, frame) = (&self.npcs, &self.ground_n, self.frame);
+        let (npcs, ground_n, frame, aside) = (&self.npcs, &self.ground_n, self.frame, self.aside);
         // everybody has a body of their own, so they can take their poses side by side
         let mut town: Vec<_> = self.heroes.iter_mut().zip(&mut self.phys).zip(&mut self.lods).collect();
         let posed = crate::workers::each_mut(&mut town, |i, ((hero, phys), lod)| -> (Vec<DynDraw>, Vec<crate::play::TexturedDraw>) {
@@ -783,6 +834,11 @@ impl Rpg {
             hero.set_talking(with_player);
             let chat = n.activity() == content::Act::Chat && !with_player;
             hero.set_idle_clip(chat.then_some(CHAT_CLIPS[i % CHAT_CLIPS.len()]));
+            if let Some(p) = &mut hero.person {
+                p.body.seen_from(d);
+                p.from = d;
+                (p.aside, p.steady) = (aside && d < 30.0 && !phys.active(), true);
+            }
             let every = if d < 30.0 || with_player { 1 } else if d < 80.0 { 3 } else { u64::MAX };
             let a = n.anim_state();
             if let Some(l) = lod.as_ref().filter(|_| every != 1 && (every == u64::MAX || (frame + i as u64) % every != 0) && !(phys.active() && d < 80.0)) {

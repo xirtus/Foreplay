@@ -35,6 +35,8 @@ const REACH: f32 = 80.0;
 const BEFORE: Time = 14 * DAY;
 /// Nobody makes the way back in time; the clock went round.
 const BACK: f32 = 23.0;
+/// So many hours in one step are no time to walk through.
+const JUMP: f32 = 0.1;
 /// Two who talk stand this far apart, metres.
 const APART: f32 = 1.15;
 /// Where bodies keep their spots at things, away from the numbers of the cast.
@@ -459,12 +461,23 @@ impl Lives {
         }
     }
 
-    /// The clock of the island shows `hour`, `dt` seconds after the last time.
-    pub fn step(&mut self, dt: f32, hour: f32) {
+    /// The clock of the island shows `hour`, `dt` seconds after the last time. True after a jump
+    /// ahead: all have lived through that time, and their bodies are to be where they are now.
+    pub fn step(&mut self, dt: f32, hour: f32) -> bool {
         let on = (hour - self.hour).rem_euclid(24.0);
         self.hour = hour;
         if on > BACK {
-            return;
+            return false;
+        }
+        if on > JUMP {
+            for id in &self.who {
+                self.world.disembody(*id);
+            }
+            self.world.advance((on * HOUR as f32) as Time);
+            for id in &self.who {
+                self.world.embody(*id);
+            }
+            return true;
         }
         self.rest += on * HOUR as f32;
         if on > 0.0 && on < 0.1 && dt > 0.0 {
@@ -476,6 +489,7 @@ impl Lives {
             self.world.advance(whole);
             self.rest -= whole as f32;
         }
+        false
     }
 
     /// What walker `i` does, or is on the way to do, and where.

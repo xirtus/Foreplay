@@ -615,31 +615,66 @@ impl Soil {
     /// litter crush, humus gives a little, mineral soil barely; the crushed mat squeezes its
     /// water out into the print. Returns the deepest sink (m).
     pub fn press(&mut self, x: f32, z: f32, ax: f32, az: f32, heading: f32, kpa: f32) -> f32 {
-        let (s, c) = heading.sin_cos();
-        let load = (kpa / 80.0).max(0.0);
+        self.apply_contact(&foreplay_ground::GroundContact::foot([x, z], heading, [ax, az], kpa))
+    }
+
+    /// Applies a shared [`foreplay_ground::GroundContact`] event (foot, paw or tyre) to this soil
+    /// and returns the deepest sink (m).
+    pub fn apply_contact(&mut self, contact: &foreplay_ground::GroundContact) -> f32 {
+        let [x, z] = contact.at;
+        let [ax, az] = contact.half;
+        if !(ax > 0.0 && az > 0.0 && contact.kpa > 0.0) {
+            return 0.0;
+        }
+        let (s, c) = contact.heading.sin_cos();
+        let load = (contact.kpa / 80.0).max(0.0);
+        let reach = contact.reach();
         let mut deepest: f32 = 0.0;
-        for (k, _) in self.disc(x, z, ax.max(az)) {
+        for (k, _) in self.disc(x, z, reach) {
             let (cx, cz) = self.centre(k % self.n, k / self.n);
             let (dx, dz) = (cx - x, cz - z);
             let (u, v) = ((dx * c + dz * s) / ax, (-dx * s + dz * c) / az);
-            // a sole: narrow heel, narrower arch, broad ball, rounded toe
-            let width = 0.70 + 0.30 * smooth(-0.35, 0.30, u)
-                - 0.12 * libm::expf(-((u + 0.05) / 0.22).powi(2));
-            let e = u * u + (v / width).powi(2);
-            if e >= 1.0 {
-                continue;
-            }
-            // soft rim; the heel and the ball press harder than the arch; lugs in the tread
-            let bear = 0.78
-                + 0.22
-                    * (libm::expf(-((u + 0.62) / 0.25).powi(2))
-                        + libm::expf(-((u - 0.42) / 0.28).powi(2)));
-            let lug = if (u * 7.0 + 0.5 * v).rem_euclid(1.0) < 0.45 {
-                1.0
-            } else {
-                0.9
+            let shape = match contact.kind {
+                foreplay_ground::ContactKind::Foot => {
+                    // a sole: narrow heel, narrower arch, broad ball, rounded toe
+                    let width = 0.70 + 0.30 * smooth(-0.35, 0.30, u)
+                        - 0.12 * libm::expf(-((u + 0.05) / 0.22).powi(2));
+                    let e = u * u + (v / width).powi(2);
+                    if e >= 1.0 {
+                        continue;
+                    }
+                    // soft rim; the heel and the ball press harder than the arch; lugs in the tread
+                    let bear = 0.78
+                        + 0.22
+                            * (libm::expf(-((u + 0.62) / 0.25).powi(2))
+                                + libm::expf(-((u - 0.42) / 0.28).powi(2)));
+                    let lug = if (u * 7.0 + 0.5 * v).rem_euclid(1.0) < 0.45 {
+                        1.0
+                    } else {
+                        0.9
+                    };
+                    smooth(1.0, 0.05, e) * bear * lug
+                }
+                foreplay_ground::ContactKind::Paw => {
+                    let e = u * u + v * v;
+                    if e >= 1.0 {
+                        continue;
+                    }
+                    smooth(1.0, 0.15, e)
+                }
+                foreplay_ground::ContactKind::Tyre => {
+                    let m = u.abs().max(v.abs());
+                    if m >= 1.0 {
+                        continue;
+                    }
+                    let lug = if (u * 7.0 + 0.5 * v).rem_euclid(1.0) < 0.45 {
+                        1.0
+                    } else {
+                        0.9
+                    };
+                    smooth(1.0, 0.85, m) * lug
+                }
             };
-            let shape = smooth(1.0, 0.05, e) * bear * lug;
             let before = self.in_place_top(k) + self.turned_depth(k);
             let mut squeeze = 0.0;
             for h in ALL {

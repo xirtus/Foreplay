@@ -39,6 +39,8 @@ pub struct Side {
     pub shoulder: Option<usize>,
     pub arm: usize,
     pub fore: usize,
+    /// Forearm roll joint between `fore` and `hand` (e.g. CMU `lwrist`/`rwrist`).
+    pub fore_twist: Option<usize>,
     pub hand: usize,
     /// Base of the middle finger.
     pub finger: Option<usize>,
@@ -49,6 +51,7 @@ pub struct Side {
 }
 
 const GLUED: [&str; 9] = ["shoulder", "arm_stretch", "forearm_stretch", "hand", "c_middle1", "thigh_stretch", "leg_stretch", "foot", "toes_01"];
+const CMU_SIDED: [&str; 12] = ["clavicle", "humerus", "radius", "wrist", "hand", "fingers", "thumb", "hipjoint", "femur", "tibia", "foot", "toes"];
 
 /// Side (0 left, 1 right) and the name without it, letters and digits only.
 fn split(name: &str) -> (Option<usize>, String) {
@@ -72,6 +75,8 @@ fn split(name: &str) -> (Option<usize>, String) {
     } else if let Some(r) = ["r_", "r "].iter().find_map(|s| n.strip_prefix(s)) {
         (Some(1), r.to_string())
     } else if let Some((k, r)) = [(0, 'l'), (1, 'r')].iter().find_map(|(k, c)| n.strip_suffix(*c).filter(|r| GLUED.contains(r)).map(|r| (*k, r))) {
+        (Some(k), r.to_string())
+    } else if let Some((k, r)) = [(0, 'l'), (1, 'r')].iter().find_map(|(k, c)| n.strip_prefix(*c).filter(|r| CMU_SIDED.contains(r)).map(|r| (*k, r))) {
         (Some(k), r.to_string())
     } else if ["spine_01x", "spine_02x", "spine_03x", "neckx", "headx"].contains(&n.as_str()) {
         (None, n[..n.len() - 1].to_string())
@@ -97,8 +102,8 @@ impl Parts {
         let need = |x: Option<usize>, what: &str| x.ok_or_else(|| format!("no {what} found"));
         let mut p = Parts {
             hips: get(None, &["hips", "pelvis", "hip"]).unwrap_or(usize::MAX),
-            spine: list(&["spine", "spine0", "spine01", "spine1", "spine02", "spine2", "spine03", "spine3", "spine04", "spine4", "spine05", "chest", "upperchest"]),
-            neck: list(&["neck", "neck01", "neck1", "neck02", "neck2"]),
+            spine: list(&["lowerback", "upperback", "spine", "spine0", "spine01", "spine1", "spine02", "spine2", "spine03", "spine3", "spine04", "spine4", "spine05", "chest", "chest2", "chest3", "chest4", "upperchest", "thorax"]),
+            neck: list(&["lowerneck", "upperneck", "neck", "neck01", "neck1", "neck02", "neck2"]),
             head: 0,
             sides: Default::default(),
         };
@@ -110,21 +115,32 @@ impl Parts {
         for (k, s) in p.sides.iter_mut().enumerate() {
             let g = |names: &[&str]| get(Some(k), names);
             // "LeftLeg" is the shin next to an "UpLeg" and the thigh next to a "Shin".
-            let thigh = g(&["upleg", "thigh", "thighstretch", "upperleg", "hip"]);
+            let thigh = g(&["upleg", "thigh", "thighstretch", "upperleg", "hip", "femur"]);
             let (leg, shin) = match thigh {
-                Some(t) => (Some(t), g(&["leg", "calf", "legstretch", "lowerleg", "shin", "knee"])),
-                None => (g(&["leg"]), g(&["shin", "knee", "calf"])),
+                Some(t) => (Some(t), g(&["leg", "calf", "legstretch", "lowerleg", "shin", "knee", "tibia"])),
+                None => (g(&["leg"]), g(&["shin", "knee", "calf", "tibia"])),
             };
+            // "LeftShoulder" is the upper arm next to a "LeftCollar" (e.g. 100STYLE / Xsens).
+            let (shoulder, arm) = match g(&["arm", "upperarm", "armstretch", "uparm", "humerus"]) {
+                Some(a) => (g(&["shoulder", "clavicle", "collar"]), Some(a)),
+                None => match g(&["collar", "clavicle"]) {
+                    Some(c) => (Some(c), g(&["shoulder"])),
+                    None => (g(&["shoulder"]), None),
+                },
+            };
+            let hand = need(g(&["hand", "wrist"]), "hand")?;
+            let fore_twist = g(&["wrist"]).filter(|&w| w != hand && parents.get(hand).copied().flatten() == Some(w));
             *s = Side {
-                shoulder: g(&["shoulder", "clavicle", "collar"]),
-                arm: need(g(&["arm", "upperarm", "armstretch", "uparm"]), "upper arm")?,
-                fore: need(g(&["forearm", "lowerarm", "forearmstretch", "elbow"]), "forearm")?,
-                hand: need(g(&["hand", "wrist"]), "hand")?,
-                finger: g(&["handmiddle1", "middle01", "cmiddle1", "middle1"]),
+                shoulder,
+                arm: need(arm, "upper arm")?,
+                fore: need(g(&["forearm", "lowerarm", "forearmstretch", "elbow", "radius"]), "forearm")?,
+                fore_twist,
+                hand,
+                finger: g(&["handmiddle1", "middle01", "cmiddle1", "middle1", "fingers"]),
                 leg: need(leg, "thigh")?,
                 shin: need(shin, "shin")?,
                 foot: need(g(&["foot", "ankle"]), "foot")?,
-                toe: g(&["toebase", "ball", "toes01", "toe", "toe0"]),
+                toe: g(&["toebase", "ball", "toes01", "toe", "toe0", "toes"]),
             };
         }
         if p.hips == usize::MAX {
@@ -364,10 +380,14 @@ pub fn fit(take: &Take, p: &Parts, h: &Habit, sk: &Skeleton) -> Option<Fitted> {
                 if roll.length_squared() > 0.05 { world[ids[k][SHOULDER]] = Some(q * roll.normalize().inverse()) }
             }
             // Nor does a wrist twist: that is the forearm's work.
-            if let (Some(f), Some(w)) = (world[ids[k][FORE]], world[ids[k][HAND]]) {
-                let d = f.inverse() * w;
+            // When a dedicated forearm-roll bone sits between forearm and hand
+            // (e.g. CMU `lwrist`/`rwrist`), take only its roll so wrist flexion
+            // is not cross-rotated into radial/ulnar deviation.
+            if let (Some(fw), Some(w)) = (world[ids[k][FORE]], world[ids[k][HAND]]) {
+                let src = p.sides[k].fore_twist.map_or(w, |tw| f.rot[tw] * h.sides[k][HAND]);
+                let d = fw.inverse() * src;
                 let twist = Quat::from_xyzw(d.x, 0.0, 0.0, d.w);
-                if twist.length_squared() > 0.05 { world[ids[k][FORE]] = Some(f * twist.normalize()) }
+                if twist.length_squared() > 0.05 { world[ids[k][FORE]] = Some(fw * twist.normalize()) }
             }
             hinge(&mut world, ids[k][LEG], ids[k][SHIN], Vec3::NEG_Y, Vec3::NEG_Z);
         }
@@ -1012,9 +1032,116 @@ mod tests {
 
     #[test]
     fn names_from_many_tools_are_understood() {
-        for (n, side, part) in [("mixamorig:LeftArm", Some(0), "arm"), ("mixamorigRightHand", Some(1), "hand"), ("upperarm_l", Some(0), "upperarm"), ("thigh_stretch.r", Some(1), "thighstretch"), ("handl", Some(0), "hand"), ("spine_01x", None, "spine01"), ("neck.x", None, "neck"), ("pelvis", None, "pelvis")] {
+        for (n, side, part) in [("mixamorig:LeftArm", Some(0), "arm"), ("mixamorigRightHand", Some(1), "hand"), ("upperarm_l", Some(0), "upperarm"), ("thigh_stretch.r", Some(1), "thighstretch"), ("handl", Some(0), "hand"), ("spine_01x", None, "spine01"), ("neck.x", None, "neck"), ("pelvis", None, "pelvis"), ("lhumerus", Some(0), "humerus"), ("rfemur", Some(1), "femur"), ("ltibia", Some(0), "tibia"), ("rclavicle", Some(1), "clavicle"), ("ltoes", Some(0), "toes")] {
             assert_eq!(split(n), (side, part.to_string()), "{n}");
         }
+        let cmu_joints: Vec<String> = [
+            "root", "lhipjoint", "lfemur", "ltibia", "lfoot", "ltoes",
+            "rhipjoint", "rfemur", "rtibia", "rfoot", "rtoes",
+            "lowerback", "upperback", "thorax", "lowerneck", "upperneck", "head",
+            "lclavicle", "lhumerus", "lradius", "lwrist", "lhand", "lfingers",
+            "rclavicle", "rhumerus", "rradius", "rwrist", "rhand", "rfingers",
+        ].into_iter().map(String::from).collect();
+        let cmu_parents = vec![
+            None, Some(0), Some(1), Some(2), Some(3), Some(4),
+            Some(0), Some(6), Some(7), Some(8), Some(9),
+            Some(0), Some(11), Some(12), Some(13), Some(14), Some(15),
+            Some(13), Some(17), Some(18), Some(19), Some(20), Some(21),
+            Some(13), Some(23), Some(24), Some(25), Some(26), Some(27),
+        ];
+        let p = Parts::of(&cmu_joints, &cmu_parents).unwrap();
+        assert_eq!(p.hips, 0);
+        assert_eq!(p.spine, vec![11, 12, 13]);
+        assert_eq!(p.neck, vec![14, 15]);
+        assert_eq!(p.head, 16);
+        assert_eq!(p.sides[0].leg, 2);
+        assert_eq!(p.sides[0].shin, 3);
+        assert_eq!(p.sides[0].arm, 18);
+        assert_eq!(p.sides[0].fore, 19);
+        assert_eq!(p.sides[0].fore_twist, Some(20));
+        assert_eq!(p.sides[0].hand, 21);
+        assert_eq!(p.sides[1].fore_twist, Some(26));
+        assert_eq!(p.sides[1].hand, 27);
+        // 100STYLE / Xsens: Collar -> Shoulder (upper arm) -> Elbow -> Wrist, Chest..Chest4, Hip -> Knee -> Ankle -> Toe.
+        let s100_joints: Vec<String> = [
+            "Hips", "Chest", "Chest2", "Chest3", "Chest4", "Neck", "Head", "Head_end",
+            "RightCollar", "RightShoulder", "RightElbow", "RightWrist", "RightWrist_end",
+            "LeftCollar", "LeftShoulder", "LeftElbow", "LeftWrist", "LeftWrist_end",
+            "RightHip", "RightKnee", "RightAnkle", "RightToe", "RightToe_end",
+            "LeftHip", "LeftKnee", "LeftAnkle", "LeftToe", "LeftToe_end",
+        ].into_iter().map(String::from).collect();
+        let s100_parents = vec![
+            None, Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6),
+            Some(4), Some(8), Some(9), Some(10), Some(11),
+            Some(4), Some(13), Some(14), Some(15), Some(16),
+            Some(0), Some(18), Some(19), Some(20), Some(21),
+            Some(0), Some(23), Some(24), Some(25), Some(26),
+        ];
+        let p100 = Parts::of(&s100_joints, &s100_parents).unwrap();
+        assert_eq!(p100.hips, 0);
+        assert_eq!(p100.spine, vec![1, 2, 3, 4]);
+        assert_eq!(p100.neck, vec![5]);
+        assert_eq!(p100.head, 6);
+        assert_eq!(p100.sides[0].shoulder, Some(13));
+        assert_eq!(p100.sides[0].arm, 14);
+        assert_eq!(p100.sides[0].fore, 15);
+        assert_eq!(p100.sides[0].fore_twist, None);
+        assert_eq!(p100.sides[0].hand, 16);
+        assert_eq!(p100.sides[0].leg, 23);
+        assert_eq!(p100.sides[0].shin, 24);
+        assert_eq!(p100.sides[0].foot, 25);
+        assert_eq!(p100.sides[0].toe, Some(26));
         assert!(Parts::of(&["tail".into()], &[None]).is_err());
+    }
+
+    #[test]
+    fn forearm_roll_joint_keeps_wrist_flexion_unrotated() {
+        let sk = own::skeleton();
+        let mut rest_g = Globals::default();
+        sk.fk(Vec3::ZERO, &vec![Quat::IDENTITY; sk.len()], &mut rest_g);
+        let hand_idx = sk.names.iter().position(|n| n == "LeftHand").unwrap();
+        let fore_idx = sk.names.iter().position(|n| n == "LeftForeArm").unwrap();
+
+        let mut joints = sk.names.clone();
+        let mut parents = sk.parents.clone();
+        let mut pos = rest_g.pos.clone();
+        let mut rot = vec![Quat::IDENTITY; sk.len()];
+        let lw_idx = joints.len();
+        joints.push("lwrist".into());
+        parents.push(Some(fore_idx));
+        parents[hand_idx] = Some(lw_idx);
+        pos.push((rest_g.pos[fore_idx] + rest_g.pos[hand_idx]) * 0.5);
+        rot.push(Quat::IDENTITY);
+
+        let rest: Vec<Option<(Vec3, Quat)>> = pos.iter().zip(&rot).map(|(&p, &r)| Some((p, r))).collect();
+        // Pure forearm roll on `lwrist` (60 deg) + wrist flexion (50 deg Z) with
+        // residual hand twist (30 deg X): without `fore_twist`, left-twist
+        // extraction rotates the flexion into radial/ulnar deviation.
+        let lw_roll = Quat::from_rotation_x(60f32.to_radians());
+        let lh_local = Quat::from_rotation_z(50f32.to_radians()) * Quat::from_rotation_x(30f32.to_radians());
+        rot[lw_idx] = lw_roll;
+        rot[hand_idx] = lw_roll * lh_local;
+
+        let take = Take {
+            file: "cmu_wrist.glb".into(),
+            name: "wrist_flex".into(),
+            joints,
+            parents,
+            frames: vec![Globals { pos, rot }],
+            rest: Some(rest),
+            skin_joints: None,
+        };
+        let p = Parts::of(&take.joints, &take.parents).unwrap();
+        assert_eq!(p.sides[0].fore_twist, Some(lw_idx));
+        let h = Habit::of(&p, take.rest.as_ref().unwrap()).unwrap();
+        let fitted = fit(&take, &p, &h, &sk).unwrap();
+        let [fold, lean, twist] = foreplay_motion::comfort::human("LeftHand")
+            .unwrap()
+            .read(fitted.clip.rot[0][hand_idx]);
+        assert!((fold.abs() - 50f32.to_radians()).abs() < 0.04, "fold={fold}");
+        assert!(lean.abs() < 0.04, "lean={lean}");
+        assert!((twist - 30f32.to_radians()).abs() < 0.04, "twist={twist}");
+        let fore_roll = 2.0 * fitted.clip.rot[0][fore_idx].x.atan2(fitted.clip.rot[0][fore_idx].w);
+        assert!((fore_roll - 60f32.to_radians()).abs() < 0.04, "fore_roll={fore_roll}");
     }
 }

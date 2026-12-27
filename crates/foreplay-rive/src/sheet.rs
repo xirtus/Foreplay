@@ -44,6 +44,17 @@ impl Stuff {
         web: 0.015,
         peel: 150.0,
     };
+    /// Skin of a person's arm or the back of a hand. Thickness: upper arm and forearm of 74
+    /// people, 1.68 to 1.78 mm by ultrasound (Quantitative Imaging in Medicine and Surgery,
+    /// <https://qims.amegroups.org/article/view/137923/html>); the hand is a guess from there.
+    /// Breaking stretch: human skin, 0.4 to 0.6 (Yang and others 2015). The draw and the web are
+    /// guesses.
+    pub const HUMAN: Self = Self {
+        thick: 0.0017,
+        drawn: 0.16,
+        web: 0.006,
+        ..Self::HIDE
+    };
     /// The thin wall of muscle and white sheets round the belly. All guesses.
     pub const WALL: Self = Self {
         thick: 0.010,

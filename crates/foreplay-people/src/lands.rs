@@ -106,6 +106,8 @@ impl Lands {
         } else {
             held.iter().sum::<f32>() / held.len() as f32
         };
+        // A head on its way down is not picked up again.
+        let want = if crown < 2.0 * RESTS { want.min(self.lifts[TRUNK]) } else { want };
         let step = ((want - self.lifts[TRUNK]) * share).max(if first { f32::MIN } else { -SINKS * dt });
         self.lifts[TRUNK] = (self.lifts[TRUNK] + step).max(-low[TRUNK]);
         for (p, name) in now.body.pos.iter_mut().zip(names) {

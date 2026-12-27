@@ -8,10 +8,12 @@
 //! doi 10.1016/0379-0738(91)90154-b), and no colour tells its age for sure (Maguire 2005,
 //! doi 10.1136/adc.2003.044073), so each bruise goes at its own pace here. How strong each
 //! colour gets and how much a place swells is a GUESS.
+use super::gash;
 use bevy_math::Vec3;
 use foreplay_eris::living::life::{DAY, Time};
 use foreplay_eris::living::wounds::{Care, Injury, Site, Wound};
 use foreplay_people::basis::Basis;
+use std::f32::consts::TAU;
 
 /// Clean gauze and plaster.
 const WHITE: [f32; 3] = [0.74, 0.72, 0.66];
@@ -30,6 +32,10 @@ pub enum Kind {
     Dressing,
     /// Plaster round the forearm and wrist.
     Plaster,
+    /// Gauze wound round the forearm.
+    Bandage,
+    /// Skin and flesh laid open ([`gash`]).
+    Open(gash::Kind),
 }
 
 /// One thing to see on somebody.
@@ -72,16 +78,32 @@ pub fn seen(injury: &Injury, now: Time) -> Vec<Mark> {
         CrackedSkull => vec![on(Kind::Cut, 1.0, 14.0), bruise(Site::Head, 0.9)],
         Knuckles => vec![on(Kind::Scrape, 0.5, f.days)],
         BruisedKnee | BruisedShin => vec![on(Kind::Scrape, 0.4, f.days), bruise(f.spot, 0.4)],
+        // GUESS: an open wound is closed by a scab on the third day, or left with a red line when the gauze comes off.
+        DeepCut if !looked_after && days < 2.5 => vec![on(Kind::Open(gash::Kind::Slash), 1.0, 2.5)],
         CutHand | DeepCut | CutFoot => vec![cut(0.8)],
+        TornArm if looked_after && days < 21.0 => vec![on(Kind::Bandage, 1.0, 21.0)],
+        TornArm if days < 6.0 => vec![on(Kind::Open(gash::Kind::Bite), 1.0, 6.0)],
+        TornArm => vec![on(Kind::Cut, 1.0, f.days)],
         BrokenWrist | BrokenHand if looked_after && days < f.days => vec![on(Kind::Plaster, 1.0, f.days)],
         FingerOut | CrushedFinger | LostFingertip | LostFinger if looked_after && days < 12.0 => vec![on(Kind::Dressing, 1.0, 12.0)],
         // Nothing shows outside.
         StrainedBack | PulledThigh | TornSpleen => vec![],
         // Torn and shot flesh is more than a mark.
-        ShotArm | ShotLeg | ShotBody | TornArm | TornLeg | TornBack | LostArm => vec![],
+        ShotArm | ShotLeg | ShotBody | TornLeg | TornBack | LostArm => vec![],
         _ => vec![bruise(f.spot, f.worst.max(0.3))],
     };
     all.into_iter().filter(|m| m.days < m.gone).collect()
+}
+
+/// The same marks on somebody of `age` years. Nobody under 18 is ever shown with open flesh:
+/// their wound is covered.
+pub fn fit_for(age: f32, marks: &[Mark]) -> Vec<Mark> {
+    let covered = |m: &Mark| match m.kind {
+        Kind::Open(gash::Kind::Slash) => Mark { kind: Kind::Dressing, ..*m },
+        Kind::Open(gash::Kind::Bite) => Mark { kind: Kind::Bandage, ..*m },
+        _ => *m,
+    };
+    marks.iter().map(|m| if age < 18.0 { covered(m) } else { *m }).collect()
 }
 
 /// What a mark does to one point of the skin.
@@ -93,6 +115,8 @@ pub struct Touch {
     pub out: f32,
     /// How much of it gauze or plaster covers, 0 to 1; the edge is at a half.
     pub cover: f32,
+    /// Blood that came through that, 0 to 1.
+    pub seeps: f32,
 }
 
 impl Touch {
@@ -105,7 +129,9 @@ impl Touch {
     }
 
     /// The colour of what covers it.
-    pub const COVER: [f32; 3] = WHITE;
+    pub fn cover(&self) -> [f32; 3] {
+        (Vec3::from(WHITE) * (-Vec3::new(0.30, 1.5, 1.6) * self.seeps).exp()).to_array()
+    }
 }
 
 /// Where the places are on the shared body.
@@ -118,6 +144,8 @@ pub struct Places {
     elbow: Vec3,
     wrist: Vec3,
     knuckles: Vec3,
+    thumb: Vec3,
+    index: Vec3,
     hip: Vec3,
     knee: Vec3,
     ankle: Vec3,
@@ -134,7 +162,24 @@ impl Places {
         let eye = joint("eye");
         let nose = b.base.iter().map(|p| Vec3::from(*p)).filter(|p| p.x.abs() < 0.02 && (0.0..0.07).contains(&(eye.y - p.y))).max_by(|a, b| a.z.total_cmp(&b.z)).unwrap_or(eye);
         let (shoulder, hip) = (joint("uparm"), joint("upleg"));
-        Self { side: eye.x.signum(), eye, nose, neck: Vec3::new(0.0, shoulder.y + 0.05, shoulder.z), shoulder, elbow: joint("lowarm"), wrist: joint("wrist"), knuckles: joint("middle1"), hip, knee: joint("lowleg"), ankle: joint("foot") }
+        Self { side: eye.x.signum(), eye, nose, neck: Vec3::new(0.0, shoulder.y + 0.05, shoulder.z), shoulder, elbow: joint("lowarm"), wrist: joint("wrist"), knuckles: joint("middle1"), thumb: joint("thumb3"), index: joint("index1"), hip, knee: joint("lowleg"), ankle: joint("foot") }
+    }
+
+    /// The middle of the limb that an open wound is on, the way out of it there, along it to the
+    /// fingers, and how thick it is round.
+    pub fn open(&self, kind: gash::Kind) -> (Vec3, Vec3, Vec3, f32) {
+        let (thumb, across) = (self.thumb - self.wrist, self.index - self.knuckles);
+        let along = (self.knuckles - self.wrist).normalize();
+        // The thumb lies to the side of the palm.
+        let back = across.cross(along).normalize();
+        let back = if back.dot(thumb) > 0.0 { -back } else { back };
+        match kind {
+            gash::Kind::Slash => (self.wrist.lerp(self.knuckles, 0.62) + across * 0.2, back, along, 0.035),
+            gash::Kind::Bite => {
+                let along = (self.wrist - self.elbow).normalize();
+                (self.elbow.lerp(self.wrist, 0.50), back.reject_from(along).normalize(), along, 0.040)
+            }
+        }
     }
 
     /// The middle of a place and how far it reaches along x, y and z.
@@ -196,18 +241,33 @@ impl Mark {
     /// What it does at `p` of the shared body.
     fn at(&self, places: &Places, p: Vec3) -> Touch {
         let mut out = Touch::default();
-        if self.days >= self.gone && !matches!(self.kind, Kind::Dressing | Kind::Plaster) {
+        if self.days >= self.gone && !matches!(self.kind, Kind::Dressing | Kind::Plaster | Kind::Bandage) {
             return out;
         }
-        if self.kind == Kind::Plaster {
-            // From below the elbow to the knuckles; fingers and thumb stay free.
-            let (from, to) = (places.elbow.lerp(places.wrist, 0.22), places.wrist.lerp(places.knuckles, 0.72));
+        if matches!(self.kind, Kind::Open(_)) {
+            return out;
+        }
+        if matches!(self.kind, Kind::Plaster | Kind::Bandage) {
+            // From below the elbow to the knuckles; fingers and thumb stay free. Gauze ends at the wrist.
+            let wound = self.kind == Kind::Bandage;
+            let (from, to) = if wound { (places.elbow.lerp(places.wrist, 0.28), places.elbow.lerp(places.wrist, 0.88)) } else { (places.elbow.lerp(places.wrist, 0.22), places.wrist.lerp(places.knuckles, 0.72)) };
             let axis = to - from;
             let along = (p - from).dot(axis) / axis.length_squared();
             let off = (p - from - axis * along).length();
             if off < 0.085 {
-                out.cover = step(-0.02, 0.02, along) * (1.0 - step(0.98, 1.02, along));
-                out.out = 0.0055 * out.cover;
+                // An even edge needs a slope as wide as the triangles of the arm.
+                let soft = if wound { 0.11 } else { 0.02 };
+                out.cover = step(-soft, soft, along) * (1.0 - step(1.0 - soft, 1.0 + soft, along));
+                // Each turn of the gauze lies over half of the one before.
+                let turn = (along * axis.length() / 0.028 + (p - from).dot(axis.any_orthonormal_vector()).atan2(0.04) / TAU).rem_euclid(1.0);
+                if wound {
+                    // It seeps through where the wound is, less from day to day.
+                    let (middle, way, ..) = places.open(gash::Kind::Bite);
+                    let d = p - middle - way * 0.03;
+                    let d = d.length() / 0.030 + 0.35 * (noise(p * 45.0) - 0.5);
+                    out.seeps = (1.0 - step(0.35, 1.0, d)) * (1.0 - step(1.0, 9.0, self.days));
+                }
+                out.out = if wound { 0.0022 + 0.0011 * turn } else { 0.0055 } * out.cover;
             }
             return out;
         }
@@ -274,7 +334,7 @@ impl Mark {
                 out.cover = step(-0.4, 0.4, inside) * f32::from(v.z.abs() < 0.04);
                 out.out = 0.0016 * out.cover;
             }
-            Kind::Plaster => {}
+            Kind::Plaster | Kind::Bandage | Kind::Open(_) => {}
         }
         out
     }
@@ -290,6 +350,7 @@ pub fn touches(marks: &[Mark], on: &[Vec3]) -> Vec<Touch> {
             t.taken = t.taken.max(more.taken);
             t.out = t.out.max(more.out);
             t.cover = t.cover.max(more.cover);
+            t.seeps = t.seeps.max(more.seeps);
         }
     }
     out
@@ -312,6 +373,16 @@ mod tests {
         let all = touches(&[mark(Site::Eye, Kind::Bruise, days)], &body());
         let most = all.iter().map(|t| t.taken).max_by(|a, b| a.element_sum().total_cmp(&b.element_sum())).unwrap();
         Vec3::new(0.62, 0.42, 0.32) * (-most).exp()
+    }
+
+    #[test]
+    fn nobody_under_18_shows_open_flesh() {
+        let mark = |kind| Mark { site: Site::Hand, left: true, kind, bad: 1.0, days: 0.1, gone: 2.5 };
+        let all = [mark(Kind::Open(gash::Kind::Slash)), mark(Kind::Open(gash::Kind::Bite)), mark(Kind::Bruise)];
+        for age in [4.0, 12.0, 17.9] {
+            assert_eq!(fit_for(age, &all).iter().map(|m| m.kind).collect::<Vec<_>>(), [Kind::Dressing, Kind::Bandage, Kind::Bruise]);
+        }
+        assert_eq!(fit_for(18.0, &all), all);
     }
 
     #[test]
@@ -353,5 +424,29 @@ mod tests {
         assert!(inside(at.elbow.lerp(at.wrist, 0.6)).0 > 0.9, "all round");
         let tips = at.knuckles + (at.knuckles - at.wrist) * 0.9;
         assert!(inside(tips).1 < 0.1, "no plaster on the fingers");
+    }
+
+    #[test]
+    fn open_wounds_lie_on_the_back_of_hand_and_arm() {
+        for left in [true, false] {
+            let at = Places::new(left);
+            for kind in [gash::Kind::Slash, gash::Kind::Bite] {
+                let (middle, out, along, _) = at.open(kind);
+                assert!(out.dot(along).abs() < 0.05 && (out.length() - 1.0).abs() < 1e-3);
+                let far = |way: Vec3| body().iter().filter(|p| (**p - middle).reject_from(way).length() < 0.012 && p.distance(middle) < 0.08).map(|p| (*p - middle).dot(way)).fold(0.0, f32::max);
+                println!("{kind:?} left {left}: {out}, {:.0} mm out", far(out) * 1e3);
+                assert!((0.004..0.06).contains(&far(out)), "no skin there");
+                // The palm side is where the thumb closes to.
+                assert!((at.thumb - at.wrist).dot(out) < 0.0);
+            }
+        }
+        let bitten = |treated: bool, days: f32| {
+            let mut i = Injury::new(Wound::TornArm, true, 0, 0);
+            if treated {
+                i.care = Care::Treated;
+            }
+            seen(&i, (days * DAY as f32) as Time)[0].kind
+        };
+        assert_eq!([bitten(false, 0.1), bitten(true, 3.0), bitten(true, 25.0)], [Kind::Open(gash::Kind::Bite), Kind::Bandage, Kind::Cut]);
     }
 }
