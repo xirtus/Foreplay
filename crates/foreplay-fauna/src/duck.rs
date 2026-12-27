@@ -46,7 +46,7 @@ fn paint(s: Spot) -> Vec3 {
         CURL => vec3(0.006, 0.012, 0.011) * tone,
         THIGH => grey * tone,
         _ => {
-            let green = vec3(0.004, 0.026, 0.012).lerp(vec3(0.010, 0.020, 0.060), 0.30 * smooth(1.6, 0.4, s.r));
+            let green = vec3(0.005, 0.012, 0.008).lerp(vec3(0.008, 0.010, 0.022), 0.30 * smooth(1.6, 0.4, s.r));
             let ring = smooth(0.60, 0.63, s.q + 0.02 * odd);
             let breast = smooth(0.72, 0.76, s.q + 0.03 * odd);
             let c = green.lerp(WHITE, ring).lerp(CHESTNUT * (0.85 + 0.4 * smooth(0.7, 1.0, s.u)), breast);
