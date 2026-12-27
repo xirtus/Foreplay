@@ -1127,6 +1127,9 @@ impl World {
         if !self.rng.chance(0.25 + 0.6 * self.who(teller).nature.social) {
             return false;
         }
+        if self.prof_on {
+            self.adv_prof.gossip_told += 1;
+        }
         let e = self.book.events[word.event as usize];
         let there = if word.about == e.who {
             e.other
@@ -1147,6 +1150,9 @@ impl World {
             changed = true;
         }
         if self.who_mut(to).hearsay.learn(told) {
+            if self.prof_on {
+                self.adv_prof.gossip_learned += 1;
+            }
             let mut because = word.event;
             if twist == Twist::Blame {
                 because = self.note(
@@ -1460,7 +1466,10 @@ impl World {
         for (slot, (x, y, heat)) in [(a, b, nb.hot), (b, a, na.hot)].into_iter().enumerate() {
             let smells = (self.who(y).grime - 0.8).max(0.0);
             let mood = self.rng.range(-0.55, 0.55);
-            let i = self.who_mut(x).tie_mut_idx(y);
+            let (i, evicted) = self.who_mut(x).tie_mut_idx_ev(y);
+            if evicted && self.prof_on {
+                self.adv_prof.tie_evicts += 1;
+            }
             idxs[slot] = i;
             let t = &mut self.who_mut(x).ties[i];
             // A week or two without being asked, and it is forgotten.

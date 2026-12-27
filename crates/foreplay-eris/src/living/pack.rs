@@ -940,6 +940,7 @@ fn person(s: &mut Press, p: &mut Person) {
         ..Tie::default()
     };
     s.list(&mut p.ties, blank, tie);
+    p.sync_tie_cache();
     minded(s, p);
 }
 
