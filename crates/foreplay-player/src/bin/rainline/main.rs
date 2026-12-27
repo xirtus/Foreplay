@@ -928,11 +928,14 @@ fn film_hunt(
         let (Some(h), Some(d)) = (h, d) else { continue };
         // The bite and the meal from near, at the teeth.
         let near = matches!(shot, 2 | 4);
-        let looks = if near { wild.teeth(k, h.0).0 } else { d.0.lerp(h.0, 0.4) + Vec3::Y * 0.12 * far };
+        let looks = if near { wild.teeth(k, h.0).0 } else { d.0.lerp(h.0, 0.4) + Vec3::Y * if shot == 3 { 0.04 } else { 0.12 } * far };
         let shown = view.get_or_insert_with(|| {
             // The rush from the cat's side of its prey, which hides the cat otherwise.
             let back = h.0 - d.0;
-            let yaw = [d.1, back.x.atan2(back.z), h.1 + 1.2, h.1 + 1.6, h.1][shot];
+            // Its second half from the side its prey is on: else one sees only the cat's back.
+            let right = Vec3::new(h.1.cos(), 0.0, -h.1.sin());
+            let side = if taken < 130 { 1.0 } else { right.dot(-back).signum() };
+            let yaw = [d.1, back.x.atan2(back.z), h.1 + 1.2, h.1 + 1.6 * side, h.1][shot];
             let far = far * [1.0, 0.85, 0.7, 0.55, 0.8][shot];
             let eye = if near {
                 seen_teeth(wild, world, k, h.1, if shot == 2 { 0.9 } else { 1.25 }, 0.55 * far)
@@ -948,6 +951,13 @@ fn film_hunt(
         if much > 0.0 {
             shown.eye += away.with_y(0.0).normalize_or_zero() * much;
             let low = road::ground_height(shown.eye.x, shown.eye.z) + 0.25 * far;
+            shown.eye.y += 0.1 * (low.max(shown.eye.y) - shown.eye.y);
+        }
+        // And steps back when a drag comes towards it.
+        let little = 0.5 * far - away.with_y(0.0).length();
+        if shot == 3 && little > 0.0 {
+            shown.eye -= away.with_y(0.0).normalize_or_zero() * 0.1 * little;
+            let low = road::ground_height(shown.eye.x, shown.eye.z) + 0.2 * far;
             shown.eye.y += 0.1 * (low.max(shown.eye.y) - shown.eye.y);
         }
         // The meal is come closer to, slowly, until the opening fills the picture.
