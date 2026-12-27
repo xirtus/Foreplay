@@ -24,7 +24,10 @@ fn paint(s: Spot) -> Vec3 {
     let odd = s.own - 0.5;
     let hem = smooth(0.80, 0.93, s.u + 0.10 * s.v * s.v + 0.03 * odd);
     match s.kind {
-        COVERT | TERTIAL => DARK.lerp(GREY, 0.45).lerp(PALE, 0.85 * hem) * tone,
+        COVERT | TERTIAL => {
+            let rim = smooth(0.90, 0.95, s.u + 0.08 * s.v * s.v + 0.02 * odd);
+            DARK.lerp(GREY, 0.25).lerp(PALE, 0.90 * rim) * tone
+        }
         UPPER_COVERT => vec3(0.330, 0.330, 0.330).lerp(PALE, 0.4 * hem) * tone,
         HAND_QUILL | QUILL | ARM_QUILL => {
             let shaft = smooth(0.05, 0.02, s.v.abs());
@@ -34,12 +37,12 @@ fn paint(s: Spot) -> Vec3 {
         TAIL => DARK.lerp(GREY, 0.4).lerp(WHITE, smooth(0.70, 0.84, s.u + 0.30 * s.v.abs())) * tone,
         THIGH => WHITE * tone,
         kind => {
-            let head = GREY * 0.80;
-            let neck = smooth(0.35, 0.95, s.q);
-            let breast = GREY.lerp(PALE, 0.28 + 0.35 * hem);
+            let head = vec3(0.112, 0.082, 0.062);
+            let neck = smooth(0.70, 1.05, s.q + 0.08 * odd);
+            let breast = GREY.lerp(PALE, 0.10 + 0.45 * hem);
             let back = DARK.lerp(GREY, 0.4).lerp(PALE, 0.85 * hem);
             // Pale bars over the dark flanks.
-            let flank = DARK.lerp(PALE, 0.80 * smooth(0.74, 0.86, s.u));
+            let flank = DARK.lerp(GREY, 0.35).lerp(PALE, 0.90 * smooth(0.80, 0.88, s.u + 0.06 * s.v * s.v));
             let c = head.lerp(breast, neck);
             let c = c.lerp(flank, smooth(1.15, 1.35, s.q + 0.1 * odd) * smooth(1.25, 1.55, s.r) * smooth(2.6, 2.2, s.r + 0.3 * odd));
             let c = if kind == MANTLE { c.lerp(back, smooth(0.95, 1.1, s.q)) } else { c };
