@@ -129,36 +129,202 @@ KILL_GATES = {
 }
 
 # ---------------------------------------------------------------------------
-# CC0 / Open-License Linear-HDR Dataset Catalog & Loader Hooks
-# NOTE: No copyrighted dataset references are included. Verify upstream license
-# notes before redistributing derived weights or cached frames.
+# Open-License Linear-HDR Dataset Catalog & License Ledger Guard
+# Synchronized with docs/moonshots/pixsoma-dlss5/OPEN_SOURCE_LICENSE_LEDGER.json
+# NOTE: HdM-HDR-2014 was REMOVED (academic-only, no redistribution; #1054/#1072)
+# and is explicitly blocked as allowed_for_training=false in the ledger.
 # ---------------------------------------------------------------------------
+LICENSE_LEDGER_PATH = Path(__file__).resolve().parent / "OPEN_SOURCE_LICENSE_LEDGER.json"
+
 DATASET_CATALOG: Dict[str, Dict[str, Any]] = {
     "krea2-scene-linear-hdr": {
         "source": "LAXMAYDAY/krea2-scene-linear-hdr-dataset",
         "platform": "Hugging Face",
         "license": "CC0-1.0",
-        "format": "ARRI LogC4 / OpenEXR (linear HDR)",
+        "provenance_confirmed": True,
+        "allowed_for_training": True,
+        "format": "ARRI LogC4 / OpenEXR (320 scene-linear HDR stills)",
         "url": "https://huggingface.co/datasets/LAXMAYDAY/krea2-scene-linear-hdr-dataset",
-        "notes": "Public-domain scene-linear HDR stills ideal for highlight roll-off, halation, and warm/cool balance supervision.",
+        "credit_line": "LAXMAYDAY (Hugging Face) / Poly Haven CC0 environment skies.",
+        "notes": "320 stills from Poly Haven CC0 skies. CAVEAT: 8-bit source origin; verify >1.0 specular range before shoulder-only fitting.",
+    },
+    "hdr-gs": {
+        "source": "CaiYuanhao/HDR-GS",
+        "platform": "Hugging Face",
+        "license": "Apache-2.0",
+        "provenance_confirmed": True,
+        "allowed_for_training": True,
+        "format": "OpenEXR multi-exposure HDR sequences",
+        "url": "https://huggingface.co/datasets/CaiYuanhao/HDR-GS",
+        "credit_line": "CaiYuanhao et al., HDR-GS (Apache-2.0 on HF repo).",
+        "notes": "Multi-exposure OpenEXR HDR for GS tone-mapping. Check upstream repo LICENSE and per-scene notices before redistribution.",
+    },
+    "wildrelight": {
+        "source": "Lez/wildrelight",
+        "platform": "Hugging Face",
+        "license": "CC-BY-4.0",
+        "provenance_confirmed": True,
+        "allowed_for_training": True,
+        "format": "OpenEXR (196 paired outdoor captures + 360-degree HDRIs)",
+        "url": "https://huggingface.co/datasets/Lez/wildrelight",
+        "credit_line": "Lezhong Wang, Mehmet Onurcan Kaya, Siavash Bigdeli, Jeppe Revall Frisvad (CC BY 4.0).",
+        "notes": "196 paired outdoor OpenEXR images + 360-degree HDRIs across time-of-day. Attribution required.",
+    },
+    "s2r-hdr": {
+        "source": "iimmortall/S2R-HDR",
+        "platform": "Hugging Face",
+        "license": "CC-BY-4.0",
+        "provenance_confirmed": True,
+        "allowed_for_training": True,
+        "format": "Synthetic-to-real 1080p HDR camera pairs",
+        "url": "https://huggingface.co/datasets/iimmortall/S2R-HDR",
+        "credit_line": "S2R-HDR by iimmortall (CC BY 4.0).",
+        "notes": "Synthetic-to-real 1080p HDR camera pairs. Attribution required.",
+    },
+    "cinetechbench": {
+        "source": "Xinran0906/CineTechBench",
+        "platform": "Hugging Face",
+        "license": "CC-BY-NC-ND-4.0",
+        "provenance_confirmed": True,
+        "allowed_for_training": False,
+        "format": "600+ stills / 120 clips lighting, color, contrast labels",
+        "url": "https://huggingface.co/datasets/Xinran0906/CineTechBench",
+        "credit_line": "CineTechBench by Xinran0906 (CC BY-NC-ND 4.0).",
+        "notes": "RESTRICTED: NonCommercial + NoDerivatives. Blocked for MPL-2.0/commercial training.",
+    },
+    "cinematic-mood-palette": {
+        "source": "danielritchie/cinematic-mood-palette",
+        "platform": "Hugging Face",
+        "license": "CC-BY-4.0",
+        "provenance_confirmed": True,
+        "allowed_for_training": True,
+        "format": "Mood -> numeric color/contrast vectors",
+        "url": "https://huggingface.co/datasets/danielritchie/cinematic-mood-palette",
+        "credit_line": "cinematic-mood-palette by danielritchie (CC BY 4.0).",
+        "notes": "Numeric mood/palette vectors for conditioning Stage 2 .lobe cartridges. Attribution required.",
+    },
+    "cinematika": {
+        "source": "jondurbin/cinematika-v0.1",
+        "platform": "Hugging Face",
+        "license": "CC-BY-NC-4.0",
+        "provenance_confirmed": True,
+        "allowed_for_training": False,
+        "format": "Scene lighting cues (INT. NIGHT, EXT. DUSK)",
+        "url": "https://huggingface.co/datasets/jondurbin/cinematika-v0.1",
+        "credit_line": "cinematika-v0.1 by jondurbin (CC BY-NC 4.0).",
+        "notes": "RESTRICTED: NonCommercial. Blocked for MPL-2.0/commercial training.",
+    },
+    "netflix-open-content": {
+        "source": "Netflix Open Content",
+        "platform": "AWS S3 / Netflix Open Content Portal",
+        "license": "CC-BY-4.0",
+        "provenance_confirmed": True,
+        "allowed_for_training": True,
+        "format": "4K HDR / OpenEXR / ProRes open test media",
+        "url": "https://opencontent.netflix.com/",
+        "credit_line": "Netflix Open Content (CC BY 4.0) — Meridian, Nocturne, Cosmos Laundromat, Sol Levante, Chimera, El Fuente.",
+        "notes": "Credit required. Only the 6 listed titles are cleared; Sparks is blocked separately as 'netflix-sparks'.",
+    },
+    "netflix-sparks": {
+        "source": "Netflix Open Content / Sparks",
+        "platform": "AWS S3 / Netflix Open Content Portal",
+        "license": "Unchecked (pending per-title S3 README audit)",
+        "provenance_confirmed": False,
+        "allowed_for_training": False,
+        "format": "4K HDR / OpenEXR / ProRes open test sequence",
+        "url": "https://opencontent.netflix.com/",
+        "credit_line": "Netflix Open Content — Sparks (per-title license README not yet audited).",
+        "notes": "BLOCKED (license_unchecked): split from netflix-open-content until per-title S3 README is audited.",
+    },
+    "blender-studio-open-movies": {
+        "source": "Blender Studio Open Movies",
+        "platform": "studio.blender.org",
+        "license": "CC-BY (varies per film: 2.5/3.0/4.0)",
+        "provenance_confirmed": False,
+        "allowed_for_training": False,
+        "format": "OpenEXR / rendered frames / Blender scenes",
+        "url": "https://studio.blender.org/films/",
+        "credit_line": "Blender Studio / Blender Foundation (per-film CC BY attribution).",
+        "notes": "PENDING: per-asset license check required before enabling allowed_for_training.",
+    },
+    "loc-national-screening-room": {
+        "source": "Library of Congress National Screening Room",
+        "platform": "loc.gov",
+        "license": "US Public Domain (exceptions exist)",
+        "provenance_confirmed": False,
+        "allowed_for_training": False,
+        "format": "Historical motion pictures (MP4 / ProRes)",
+        "url": "https://www.loc.gov/collections/national-screening-room/about-this-collection/",
+        "credit_line": "Library of Congress, Motion Picture, Broadcasting, and Recorded Sound Division.",
+        "notes": "PENDING: per-title rights check required (rare copyrighted items, foreign/privacy/trademark caveats).",
     },
     "aces-odt-sample-frames": {
         "source": "ampas/ACES_ODT_SampleFrames",
         "platform": "GitHub",
-        "license": "MIT",
+        "license": "MIT (repo LICENSE; per-frame provenance unconfirmed)",
+        "provenance_confirmed": False,
+        "allowed_for_training": False,
         "format": "ACES scene-linear OpenEXR sample frames",
         "url": "https://github.com/ampas/ACES_ODT_SampleFrames",
-        "notes": "Reference frames for verifying ACES / AgX highlight desaturation and chromaticity invariance.",
+        "credit_line": "AMPAS — confirm per-frame image provenance before training.",
+        "notes": "FLAGGED (#1054): provenance_confirmed=false / allowed_for_training=false until image provenance is verified.",
     },
     "fp-engine-hdr": {
         "source": "fp-engine self-exported pairs",
         "platform": "Local / internal engine export",
         "license": "MPL-2.0",
+        "provenance_confirmed": True,
+        "allowed_for_training": True,
         "format": "PyTorch .pt dicts (gbuf, raw_hdr, target_hdr, optional text_mask, landmark_mask)",
         "url": "repo://docs/moonshots/pixsoma-dlss5/",
-        "notes": "Self-exported reference_pt / powder / emerald_beach / persona_portrait linear-HDR G-buffer + path-traced target pairs.",
+        "credit_line": "Foreplay / fp-engine contributors (MPL-2.0, own data).",
+        "notes": "Self-exported reference_pt / Powder / Emerald Beach / Persona linear-HDR G-buffer + target pairs.",
     },
 }
+
+
+def verify_license_ledger_sync(ledger_path: Path = LICENSE_LEDGER_PATH) -> Dict[str, Any]:
+    """Assert DATASET_CATALOG excludes HdM-HDR-2014 and matches OPEN_SOURCE_LICENSE_LEDGER.json flags."""
+    # Hard invariant: HdM-HDR-2014 must never re-enter DATASET_CATALOG
+    for key, meta in DATASET_CATALOG.items():
+        if "hdm" in key.lower() or "hdm-hdr-2014" in str(meta.get("source", "")).lower():
+            raise RuntimeError(f"License violation: banned dataset '{key}' present in DATASET_CATALOG!")
+    if not ledger_path.exists():
+        return {"ledger_found": False, "passed": False, "error": f"Missing {ledger_path}"}
+    ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+    entries = ledger.get("datasets", {})
+    if "hdm-hdr-2014" not in entries or entries["hdm-hdr-2014"].get("allowed_for_training") is not False:
+        raise RuntimeError("License ledger violation: hdm-hdr-2014 must be present with allowed_for_training=false!")
+    if entries["aces-odt-sample-frames"].get("provenance_confirmed") is not False:
+        raise RuntimeError("License ledger violation: aces-odt-sample-frames provenance_confirmed must be false!")
+    if entries["aces-odt-sample-frames"].get("allowed_for_training") is not False:
+        raise RuntimeError("License ledger violation: aces-odt-sample-frames allowed_for_training must be false!")
+    if "netflix-sparks" not in entries or entries["netflix-sparks"].get("allowed_for_training") is not False:
+        raise RuntimeError("License ledger violation: netflix-sparks must be present with allowed_for_training=false!")
+    mismatches: List[str] = []
+    for key, meta in DATASET_CATALOG.items():
+        le = entries.get(key)
+        if le is None:
+            mismatches.append(f"{key}:missing_in_ledger")
+            continue
+        if bool(meta.get("allowed_for_training")) != bool(le.get("allowed_for_training")):
+            mismatches.append(f"{key}:allowed_for_training_mismatch")
+        if bool(meta.get("provenance_confirmed")) != bool(le.get("provenance_confirmed")):
+            mismatches.append(f"{key}:provenance_confirmed_mismatch")
+    allowed_count = sum(1 for m in DATASET_CATALOG.values() if m.get("allowed_for_training") is True)
+    blocked_count = len(DATASET_CATALOG) - allowed_count
+    if mismatches:
+        raise RuntimeError(f"DATASET_CATALOG out of sync with license ledger: {mismatches}")
+    return {
+        "ledger_found": True,
+        "verified_date": ledger.get("verified_date"),
+        "catalog_count": len(DATASET_CATALOG),
+        "allowed_for_training_count": allowed_count,
+        "blocked_or_pending_count": blocked_count,
+        "hdm_hdr_2014_removed": True,
+        "aces_odt_flagged": True,
+        "passed": True,
+    }
 
 # Biome profiles: (sun_color, sky_color, ground_albedo, foliage_albedo, water_tint, caustic_strength, sss_strength)
 BIOME_SPECS: Dict[str, Dict[str, Any]] = {
@@ -1179,9 +1345,13 @@ def _eval_b8_teacher_hook_py(sample_frame: Dict[str, Any]) -> Dict[str, Any]:
     text/wall-bracket corruption. Must strip text/edge corruption while preserving SSS!
     """
     raw = sample_frame["raw_hdr"]
-    tm = sample_frame["text_mask"]
-    lm = sample_frame["landmark_mask"]
     h, w = len(raw), len(raw[0])
+    tm = sample_frame.get("text_mask")
+    if tm is None:
+        tm = [[0.0] * w for _ in range(h)]
+    lm = sample_frame.get("landmark_mask")
+    if lm is None:
+        lm = [[0.0] * w for _ in range(h)]
     corrupted_teacher = [[[0.0] * 3 for _ in range(w)] for _ in range(h)]
     for y in range(h):
         for x in range(w):
@@ -1520,6 +1690,37 @@ class PyPixSomaTiny:
 
 
 # ---------------------------------------------------------------------------
+# External .pt Frame Normalization (pure-Python, works with tensors/arrays)
+# ---------------------------------------------------------------------------
+def _normalize_to_nested_list(value: Any) -> Any:
+    """Convert PyTorch tensors / numpy arrays (anything exposing .tolist()) to nested Python lists."""
+    if hasattr(value, "detach"):
+        value = value.detach()
+    if hasattr(value, "cpu"):
+        value = value.cpu()
+    if hasattr(value, "tolist"):
+        return value.tolist()
+    return value
+
+
+def _normalize_external_frame(frame: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize an external .pt frame dict to nested Python lists with guaranteed [H][W] masks."""
+    out = dict(frame)
+    for key in ("gbuf", "raw_hdr", "target_hdr"):
+        if key in out and out[key] is not None:
+            out[key] = _normalize_to_nested_list(out[key])
+    raw = out.get("raw_hdr") or out.get("target_hdr")
+    h = len(raw) if raw is not None else 0
+    w = len(raw[0]) if h > 0 else 0
+    for mask_key in ("text_mask", "landmark_mask"):
+        if out.get(mask_key) is None:
+            out[mask_key] = [[0.0] * w for _ in range(h)]
+        else:
+            out[mask_key] = _normalize_to_nested_list(out[mask_key])
+    return out
+
+
+# ---------------------------------------------------------------------------
 # PyTorch Full-Scale PixSoma-Cine (used automatically on Colab CUDA / CPU)
 # ---------------------------------------------------------------------------
 if HAS_TORCH:
@@ -1855,6 +2056,7 @@ if HAS_TORCH:
         Expects `.pt` files containing dicts (or lists of dicts for sequences) with keys:
           gbuf [H,W,16], raw_hdr [H,W,3], target_hdr [H,W,3], biome (str),
           optional text_mask [H,W], optional landmark_mask [H,W].
+        Tensors are normalized to nested Python lists and missing masks default to zeros.
         """
         meta = DATASET_CATALOG.get(dataset_key, DATASET_CATALOG["fp-engine-hdr"])
         print(f"[DATA HOOK] dataset={dataset_key} | source={meta['source']} | license={meta['license']}")
@@ -1868,7 +2070,8 @@ if HAS_TORCH:
         seqs: List[List[Dict[str, Any]]] = []
         for fpath in files:
             item = torch.load(fpath, map_location="cpu")
-            seqs.append(item if isinstance(item, list) else [item])
+            raw_seq = item if isinstance(item, list) else [item]
+            seqs.append([_normalize_external_frame(fr) for fr in raw_seq])
         return seqs
 
     def _load_teacher_dir(teacher_dir: Path, max_samples: int = 2000) -> List["torch.Tensor"]:
@@ -2334,6 +2537,17 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
         c_hid_active = args.hidden_ch
 
     data_source = "external_data_dir" if args.data_dir else "synthetic_procedural_linear_hdr"
+    license_ledger_status = verify_license_ledger_sync()
+    if args.data_dir:
+        ds_meta = DATASET_CATALOG.get(args.dataset, {})
+        if ds_meta.get("allowed_for_training") is not True:
+            raise RuntimeError(
+                f"REFUSED --data-dir training on dataset '{args.dataset}' "
+                f"(allowed_for_training={ds_meta.get('allowed_for_training')}, "
+                f"provenance_confirmed={ds_meta.get('provenance_confirmed')}, "
+                f"license={ds_meta.get('license')}). "
+                "See docs/moonshots/pixsoma-dlss5/OPEN_SOURCE_LICENSE_LEDGER.json."
+            )
     teacher_frames = None
     if args.data_dir and HAS_TORCH:
         ext_seqs = _load_external_data_dir(Path(args.data_dir), dataset_key=args.dataset)
@@ -2621,10 +2835,12 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
         "film_optics": film_optics_metrics,
         "b8_teacher_distill": b8_stats,
         "datasets": DATASET_CATALOG,
+        "license_ledger": license_ledger_status,
         "export": export_info,
         "kill_gates": KILL_GATES,
     }
     report["verdicts"] = _evaluate_kill_gates(report)
+    report["verdicts"]["LICENSE_ledger_sync"] = "PASS" if license_ledger_status["passed"] else "KILL"
 
     report_path = Path(args.export_dir) / "pixsoma_report.json"
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -2674,6 +2890,13 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
         f"[B8] Teacher edge-lock: max_delta={b8_stats['max_abs_delta']:.4f} <= {b8_stats['clamp_delta']:.2f} "
         f"| mean_res={b8_stats['mean_abs_residual']:.4f} | edge_suppressed={b8_stats['edge_suppressed_fraction']:.2%} "
         f"| text_leak={b8_stats['text_leakage_max']:.2e}"
+    )
+    print(
+        f"[LICENSE] ledger_sync={license_ledger_status['passed']} | "
+        f"allowed={license_ledger_status.get('allowed_for_training_count', 0)} | "
+        f"blocked/pending={license_ledger_status.get('blocked_or_pending_count', 0)} | "
+        f"hdm_removed={license_ledger_status.get('hdm_hdr_2014_removed', False)} | "
+        f"aces_flagged={license_ledger_status.get('aces_odt_flagged', False)}"
     )
     print(
         f"[EXPORT] {export_info['bin_path']} -> {export_info['fp16_bytes']:,} B ({export_info['fp16_kib']} KiB, "
