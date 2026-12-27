@@ -524,7 +524,9 @@ impl Wader {
         // Most of the push comes as the weight goes up onto the new foot.
         let push = (-((u - 0.42) / 0.26).powi(2)).exp();
         let bow = 0.10 * work + 0.10 * work * push + 3.0 * self.low.min(0.12) + self.over;
-        let lean = sway / size * mix(0.5, 1.3, k.min(1.0));
+        // The chest leans over the foot that stands, most when it stands alone: 2 to 4 degrees on
+        // uneven ground (CMU 03, 36).
+        let lean = mix(0.5 * sway / size, w.sin() * mix(0.025, 0.055, k.min(1.0)), going);
         let mut turn = heading * Quat::from_rotation_x(0.35 * bow);
         let mut hips = self.at + heading * Vec3::new(sway, 0.0, (-0.05 * work - 0.35 * bow * 0.3) * size - 0.35 * self.low);
         turn = turn.normalize();
@@ -571,8 +573,8 @@ impl Wader {
             elbow: style.elbow + 14.0 * work,
             elbow_swing: style.arm_swing * 0.45,
             hip_turn: style.hip_turn + 3.0 * work,
-            // A leg that must come out of a hole takes its hip up with it.
-            hip_drop: mix(style.hip_drop, -5.0, work),
+            // Also on uneven ground, with a load and over something high (CMU 03, 36, 113).
+            hip_drop: 5.0,
             arm_down: 79.0,
             twist: 0.0,
         };

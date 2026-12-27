@@ -292,6 +292,7 @@ pub static YELLOWFIN: Plan = Plan {
         loops: 2,
         stomach: true,
         gas: 0.20,
+        waist: 0.0,
     },
     stroke: Stroke {
         fast: 9.0,

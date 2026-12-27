@@ -69,9 +69,59 @@ pub fn packs_to(kpa: f32) -> f32 {
     (180.0 * p.dpowf(if p < 1.0 { 1.0 / 3.8 } else { 1.0 / 3.2 })).min(HARDEST)
 }
 
+/// Pressure (kPa) at which snow of a density tears. Jamieson and Johnston (Journal of Glaciology, 1990), new and
+/// rounded grains, as given by Schweizer and Jamieson, Snow stability measurements (2004).
+#[must_use]
+pub fn tears(rho: f32) -> f32 {
+    79.7 * (rho.min(HARDEST) / 917.0).dpowf(2.39)
+}
+
+/// Pressure (kPa) at which it shears off. Jamieson and Johnston (Annals of Glaciology, 2001), the same grains.
+#[must_use]
+pub fn shears(rho: f32) -> f32 {
+    14.5 * (rho.min(HARDEST) / 917.0).dpowf(1.73)
+}
+
+/// Pressure (kPa) at which a roof of this mean density shears off. It lies in layers: at the bottom what fell weeks ago and
+/// has settled, on top what fell last. A guess: 300 and 75 kg/m3, common densities of the two.
+#[must_use]
+pub fn roof_shears(rho: f32) -> f32 {
+    const LAYERS: [f32; 2] = [75.0, 300.0];
+    let old = (rho - LAYERS[0]) / (LAYERS[1] - LAYERS[0]);
+    if (0.0..=1.0).contains(&old) { lerp(shears(LAYERS[0]), shears(LAYERS[1]), old) } else { shears(rho) }
+}
+
+/// How far (metres) a roof of snow reaches over a hollow before its own weight tears it: held on both sides, as a beam
+/// built in at both ends, and held on one side. Snow shears off along the walls long before it bends through, however thick
+/// it lies: at 180 kg/m3 it bridges a gap of 1.2 m and not more.
+#[must_use]
+pub fn reaches(depth: f32, rho: f32) -> (f32, f32) {
+    // Bending: w L2 / 12 and w L2 / 2 over D2 / 6, with w = rho g D.
+    let by = tears(rho) * 1e3 * depth / (rho.max(1.0) * 9.81);
+    let slips = roof_shears(rho) * 1e3 / (rho.max(1.0) * 9.81);
+    ((2.0 * by).sqrt().min(2.0 * slips), (by / 3.0).sqrt().min(slips))
+}
+
 /// The mountain as nobody has touched it yet.
 pub trait Land: Sync {
     fn column(&self, x: f32, z: f32) -> Column;
+    /// Where snow hangs over a hollow, [`Land::column`] is that roof, its `bed` the underside, and this is the ground of
+    /// the hollow with the snow that has blown in.
+    fn hollow(&self, _x: f32, _z: f32) -> Option<Column> {
+        None
+    }
+}
+
+/// Snow that has lost its hold and falls: hand it to whatever flies.
+#[derive(Clone, Copy, Debug)]
+pub struct Fall {
+    pub x: f32,
+    pub z: f32,
+    /// Heights between which it hung.
+    pub from: f32,
+    pub to: f32,
+    pub kg: f32,
+    pub rho: f32,
 }
 
 impl<F: Fn(f32, f32) -> Column + Sync> Land for F {
@@ -87,6 +137,8 @@ pub struct Tile {
     pub depth: Vec<f32>,
     pub rho: Vec<f32>,
     pub loose: Vec<f32>,
+    /// The ground of hollows that still have their roof; empty where there are none.
+    under: Vec<Option<Column>>,
     /// Counts up with every change, so a picture only sends what is new to the graphics card.
     pub version: u32,
     /// Something in it may still slide.
@@ -98,7 +150,17 @@ pub struct Tile {
 pub struct Cover {
     cell: f32,
     tiles: BTreeMap<(i32, i32), Tile>,
+    /// Whether loose snow falls over edges higher than [`DROPS`], through [`Cover::falls`], and does not slide down them
+    /// at once. Whoever turns it on has to take the falls and let them fly.
+    pub pours: bool,
+    /// What has come loose since somebody last took it.
+    pub falls: Vec<Fall>,
 }
+
+/// From this height on loose snow falls and does not slide.
+const DROPS: f32 = 0.6;
+/// Nothing further than this many cells from a hole in a roof can have lost its hold.
+const FAR: i32 = 80;
 
 /// A long flat thing on the snow: middle, unit vector along it (x, z), half its length and width.
 #[derive(Clone, Copy, Debug)]
@@ -116,6 +178,8 @@ impl Cover {
         Self {
             cell,
             tiles: BTreeMap::new(),
+            pours: false,
+            falls: vec![],
         }
     }
     #[must_use]
@@ -195,6 +259,26 @@ impl Cover {
         self.column(land, x, z).top()
     }
 
+    /// The ground of a hollow, where its roof still stands.
+    pub fn hollow(&self, land: &impl Land, x: f32, z: f32) -> Option<Column> {
+        let (i, j) = ((x / self.cell).round() as i32, (z / self.cell).round() as i32);
+        let ((a, u), (b, v)) = (Self::split(i), Self::split(j));
+        match self.tiles.get(&(a, b)) {
+            Some(t) => t.under.get(v * SIDE + u).copied().flatten(),
+            None => land.hollow(x, z),
+        }
+    }
+
+    /// The snow that something at a height meets: in a hollow that is its ground, and not the roof over it.
+    pub fn below(&self, land: &impl Land, x: f32, y: f32, z: f32) -> Column {
+        let c = self.column(land, x, z);
+        // A roof is no rock: what has gone through half of it is under it.
+        match self.hollow(land, x, z) {
+            Some(low) if y < c.bed => low,
+            _ => c,
+        }
+    }
+
     fn tile(&mut self, land: &impl Land, a: i32, b: i32) -> &mut Tile {
         let cell = self.cell;
         self.tiles.entry((a, b)).or_insert_with(|| {
@@ -204,15 +288,18 @@ impl Cover {
                 depth: Vec::with_capacity(n),
                 rho: Vec::with_capacity(n),
                 loose: Vec::with_capacity(n),
+                under: vec![],
                 version: 0,
                 awake: false,
             };
             for v in 0..SIDE as i32 {
                 for u in 0..SIDE as i32 {
-                    let c = land.column(
-                        (a * SIDE as i32 + u) as f32 * cell,
-                        (b * SIDE as i32 + v) as f32 * cell,
-                    );
+                    let (x, z) = ((a * SIDE as i32 + u) as f32 * cell, (b * SIDE as i32 + v) as f32 * cell);
+                    let c = land.column(x, z);
+                    if let Some(low) = land.hollow(x, z) {
+                        t.under.resize(n, None);
+                        t.under[t.bed.len()] = Some(low);
+                    }
                     t.bed.push(c.bed);
                     t.depth.push(c.depth);
                     t.rho.push(c.rho);
@@ -269,8 +356,132 @@ impl Cover {
         out
     }
 
-    /// Press a plank into the snow with a pressure (kPa). Packs, never removes.
+    fn is_roof(&self, land: &impl Land, i: i32, j: i32) -> bool {
+        let ((a, u), (b, v)) = (Self::split(i), Self::split(j));
+        match self.tiles.get(&(a, b)) {
+            Some(t) => t.under.get(v * SIDE + u).is_some_and(Option::is_some),
+            None => land.hollow(i as f32 * self.cell, j as f32 * self.cell).is_some(),
+        }
+    }
+
+    /// The roof there comes down.
+    fn drop_roof(&mut self, land: &impl Land, i: i32, j: i32) {
+        let ((a, u), (b, v)) = (Self::split(i), Self::split(j));
+        let k = v * SIDE + u;
+        let (cell, area) = (self.cell, self.cell * self.cell);
+        let t = self.tile(land, a, b);
+        let Some(low) = t.under.get_mut(k).and_then(Option::take) else { return };
+        let (bed, depth, rho) = (t.bed[k], t.depth[k], t.rho[k]);
+        (t.bed[k], t.depth[k], t.rho[k], t.loose[k]) = (low.bed, low.depth, low.rho, low.loose);
+        t.version = t.version.wrapping_add(1);
+        self.falls.push(Fall { x: i as f32 * cell, z: j as f32 * cell, from: bed, to: bed + depth, kg: depth * rho * area, rho });
+    }
+
+    /// A weight on a roof of snow: the block under it shears out if its rim does not hold it, or all of the roof there from
+    /// wall to wall, and then whatever cannot carry itself any more comes down too. Gives back how many cells fell.
+    /// [`Cover::press`] asks this by itself; call it for a body as a whole, with all that the snow does to stop it.
+    pub fn bears(&mut self, land: &impl Land, p: &Plank, kpa: f32) -> usize {
+        let area = self.cell * self.cell;
+        let on: Vec<(i32, i32)> = self.under(p).iter().filter(|c| c.2 > 0.3 && self.is_roof(land, c.0, c.1)).map(|c| (c.0, c.1)).collect();
+        let weighs = kpa * area * on.len() as f32;
+        if on.is_empty() {
+            return 0;
+        }
+        // The block alone, or with all that lies between it and the walls one way or the other.
+        let mut blocks = vec![on.clone()];
+        for (p, q) in [(1, 0), (0, 1)] {
+            let mut all: std::collections::BTreeSet<(i32, i32)> = on.iter().copied().collect();
+            let mut open = false;
+            for (i, j) in &on {
+                for s in [1, -1] {
+                    let far = (1..FAR).find(|k| {
+                        let at = (i + s * p * k, j + s * q * k);
+                        !all.contains(&at) && (!self.is_roof(land, at.0, at.1) || !all.insert(at))
+                    });
+                    open |= far.is_none();
+                }
+            }
+            if !open {
+                blocks.push(all.into_iter().collect());
+            }
+        }
+        let Some(on) = blocks.into_iter().rfind(|block| {
+            let has: std::collections::BTreeSet<_> = block.iter().collect();
+            let (mut load, mut holds) = (weighs, 0.0);
+            for &(i, j) in block {
+                let c = self.cell_at(land, i, j);
+                load += c.rho * c.depth * 9.81e-3 * area;
+                let rim = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|d| {
+                    let at = (i + d.0, j + d.1);
+                    // Snow is brittle. The roof further along has enough to do with itself, so only the walls count.
+                    !has.contains(&at) && (block.len() == on.len() || !self.is_roof(land, at.0, at.1))
+                });
+                let rim = rim.count();
+                holds += roof_shears(c.rho) * c.depth * self.cell * rim as f32;
+            }
+            load > holds
+        }) else {
+            return 0;
+        };
+        for &(i, j) in &on {
+            self.drop_roof(land, i, j);
+        }
+        on.len() + self.sag(land, &on)
+    }
+
+    /// Roof near `from` that reaches too far for its strength comes down, and what hung on it.
+    fn sag(&mut self, land: &impl Land, from: &[(i32, i32)]) -> usize {
+        let mut fell = 0;
+        let mut edge: Vec<(i32, i32)> = from.to_vec();
+        while !edge.is_empty() {
+            let mut ask = std::collections::BTreeSet::new();
+            for (i, j) in &edge {
+                for (p, q) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    for k in 1..FAR {
+                        let at = (i + p * k, j + q * k);
+                        if !self.is_roof(land, at.0, at.1) {
+                            break;
+                        }
+                        ask.insert(at);
+                    }
+                }
+            }
+            edge = ask.into_iter().filter(|&(i, j)| !self.hangs(land, i, j)).collect();
+            for &(i, j) in &edge {
+                self.drop_roof(land, i, j);
+            }
+            fell += edge.len();
+        }
+        fell
+    }
+
+    /// Whether the roof at a cell can carry itself, along x or along z.
+    fn hangs(&self, land: &impl Land, i: i32, j: i32) -> bool {
+        let c = self.cell_at(land, i, j);
+        let (both, one) = reaches(c.depth, c.rho);
+        let most = (both / self.cell) as i32 + 1;
+        // How far to the end of the roof, and whether something holds it there.
+        let end = |p: i32, q: i32| {
+            let k = (1..=most).find(|k| !self.is_roof(land, i + p * k, j + q * k)).unwrap_or(most + 1);
+            (k, k <= most && self.cell_at(land, i + p * k, j + q * k).top() > c.bed + 0.3 * c.depth)
+        };
+        [(1, 0), (0, 1)].iter().any(|&(p, q)| {
+            let ((a, left), (b, right)) = (end(p, q), end(-p, -q));
+            let long = (a + b - 1) as f32 * self.cell;
+            match (left, right) {
+                (true, true) => long <= both,
+                (false, false) => false,
+                _ => long <= one,
+            }
+        })
+    }
+
+    /// Press a plank into the snow with a pressure (kPa). Packs, never removes. A roof over a hollow may break under it.
     pub fn press(&mut self, land: &impl Land, p: &Plank, kpa: f32) {
+        if self.bears(land, p, kpa) > 0 {
+            self.loosen(land, &Plank { half: p.half + 0.35, wide: p.wide + 0.35, ..*p }, 1.0);
+            return;
+        }
         for (i, j, share, _) in self.under(p) {
             self.edit(land, i, j, |c| {
                 let to = lerp(c.top(), c.under(kpa), share) - c.bed;
@@ -357,6 +568,22 @@ impl Cover {
         }
     }
 
+    /// The same for snow that comes to rest at a height: in a hollow it lands on its ground.
+    pub fn lay_at(&mut self, land: &impl Land, p: &Plank, kg: f32, rho: f32, y: f32) {
+        let (i, j) = ((p.x / self.cell).round() as i32, (p.z / self.cell).round() as i32);
+        if !self.is_roof(land, i, j) || y > self.cell_at(land, i, j).bed {
+            return self.lay(land, p, kg, rho);
+        }
+        let ((a, u), (b, v)) = (Self::split(i), Self::split(j));
+        let deep = kg / rho / (self.cell * self.cell);
+        if let Some(Some(c)) = self.tile(land, a, b).under.get_mut(v * SIDE + u) {
+            let all = c.depth * c.rho + deep * rho;
+            c.depth += deep;
+            c.rho = all / c.depth.max(1e-6);
+            c.loose = 1.0;
+        }
+    }
+
     /// Break the snow round a plank's outline, so that it can slide: `much` from 0 to 1, less in some places
     /// than in others.
     pub fn loosen(&mut self, land: &impl Land, p: &Plank, much: f32) {
@@ -376,6 +603,7 @@ impl Cover {
             .collect();
         let step = REPOSE * self.cell;
         let mut moving = 0;
+        let pours = self.pours;
         for key in list {
             let mut moves: Vec<(i32, i32, i32, i32, f32, f32)> = vec![];
             for v in 0..SIDE as i32 {
@@ -410,6 +638,12 @@ impl Cover {
             moving += usize::from(!moves.is_empty());
             for (i, j, a, b, go, rho) in moves {
                 self.edit(land, i, j, |c| c.depth -= go);
+                let (from, to) = (self.cell_at(land, i, j).top(), self.cell_at(land, a, b).top());
+                if pours && from - to > DROPS {
+                    let c = self.cell;
+                    self.falls.push(Fall { x: 0.3 * i as f32 * c + 0.7 * a as f32 * c, z: 0.3 * j as f32 * c + 0.7 * b as f32 * c, from, to: from + go, kg: go * rho * c * c, rho });
+                    continue;
+                }
                 self.edit(land, a, b, |c| {
                     let all = c.depth * c.rho + go * rho;
                     c.depth += go;
@@ -422,18 +656,17 @@ impl Cover {
     }
 
     /// kg of snow in all touched tiles, and what lay there before anybody came.
+    /// Roofs and the ground of their hollows both count, and so does what has come loose and nobody has taken yet.
     pub fn mass(&self, land: &impl Land) -> (f64, f64) {
         let area = f64::from(self.cell * self.cell);
-        let (mut now, mut was) = (0.0, 0.0);
+        let (mut now, mut was) = (self.falls.iter().map(|f| f64::from(f.kg)).sum::<f64>(), 0.0);
         for ((a, b), t) in &self.tiles {
             for k in 0..SIDE * SIDE {
-                now += f64::from(t.depth[k] * t.rho[k]) * area;
+                let kg = |c: Column| f64::from(c.depth * c.rho) * area;
+                now += f64::from(t.depth[k] * t.rho[k]) * area + t.under.get(k).copied().flatten().map_or(0.0, kg);
                 let (u, v) = ((k % SIDE) as i32, (k / SIDE) as i32);
-                let c = land.column(
-                    (a * SIDE as i32 + u) as f32 * self.cell,
-                    (b * SIDE as i32 + v) as f32 * self.cell,
-                );
-                was += f64::from(c.depth * c.rho) * area;
+                let (x, z) = ((a * SIDE as i32 + u) as f32 * self.cell, (b * SIDE as i32 + v) as f32 * self.cell);
+                was += kg(land.column(x, z)) + land.hollow(x, z).map_or(0.0, kg);
             }
         }
         (now, was)
@@ -552,6 +785,43 @@ mod tests {
             n < 5000 && low < 0.6 * high && steep < 1.05,
             "{high} to {low} in {n}, {steep}"
         );
+    }
+
+    /// A crack between two rocks, `wide` metres, five metres deep, under a metre of snow.
+    struct Crack(f32);
+    impl Land for Crack {
+        fn column(&self, _: f32, _: f32) -> Column {
+            Column { bed: 0.0, depth: 1.0, rho: 150.0, loose: 0.0 }
+        }
+        fn hollow(&self, x: f32, _: f32) -> Option<Column> {
+            (x.abs() < 0.5 * self.0).then_some(Column { bed: -5.0, depth: 0.4, rho: 90.0, loose: 0.0 })
+        }
+    }
+
+    #[test]
+    fn a_roof_holds_a_hare_and_drops_a_skier() {
+        let ski = |half: f32, wide: f32| Plank { x: 0.0, z: 0.0, along: (0.0, 1.0), half, wide };
+        let crack = Crack(0.8);
+        // 3 kg on four paws.
+        let mut s = Cover::new(0.05);
+        s.press(&crack, &ski(0.2, 0.08), 0.5);
+        assert!(s.falls.is_empty() && s.hollow(&crack, 0.0, 0.0).is_some());
+        // Somebody of 85 kg who comes down on it at three times their weight.
+        s.pours = true;
+        s.press(&crack, &ski(0.9, 0.14), 5.0);
+        let kg: f32 = s.falls.iter().map(|f| f.kg).sum();
+        println!("{} cells fall, {kg:.0} kg; reaches {:.2?}", s.falls.len(), reaches(1.0, 150.0));
+        assert!(kg > 60.0 && s.top(&crack, 0.0, 0.0) < -4.0);
+        // Rock carries what lies beside it, and further along the roof still stands.
+        assert!(s.top(&crack, 0.8, 0.0) > 0.5 && s.hollow(&crack, 0.0, 3.0).is_some());
+        // The rim runs in after it, and no kilogram is lost.
+        for _ in 0..200 {
+            s.settle(&crack);
+        }
+        let more: f32 = s.falls.iter().map(|f| f.kg).sum();
+        let (now, was) = s.mass(&crack);
+        println!("then {more:.0} kg; {now:.1} of {was:.1}");
+        assert!(more > 1.1 * kg && (now / was - 1.0).abs() < 1e-3);
     }
 
     #[test]

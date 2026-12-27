@@ -62,12 +62,16 @@ const ANIMALS: &[Row] = &[
     Row { of: |s| Plan::wolf_lean(s, false), real: [38.0, 43.0], share: RIGHT },
     Row { of: |s| Plan::wolf_lean(s, true), real: [43.0, 49.0], share: RIGHT },
 
+    // The lean fox, in the same source as the fuller one.
+    Row { of: Plan::fox_lean, real: [4.6, 7.0], share: RIGHT },
+
     // Not right yet. The upper share is what they have now: it may only fall.
     // The two fuller wolves are wanted as they are, beside the lean ones.
     // Butler and others 2006: females 38.9 to 42.4, males 46.2 to 48.1.
     Row { of: Plan::wolf_female, real: [38.0, 43.0], share: [0.84, 2.26] },
     Row { of: Plan::wolf_male, real: [43.0, 49.0], share: [0.84, 2.20] },
     // Way 2007: western 10.6 to 12.1, eastern 14.7 to 16.4.
+    Row { of: Plan::coyote_lean, real: [10.6, 16.4], share: RIGHT },
     Row { of: Plan::coyote, real: [10.6, 16.4], share: [0.84, 2.10] },
     // 25 grown red foxes of Egypt 4.7 to 5.3; northern ones are heavier.
     Row { of: Plan::fox, real: [4.6, 7.0], share: [0.84, 1.74] },

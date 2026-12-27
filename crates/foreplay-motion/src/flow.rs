@@ -20,8 +20,9 @@
 //!
 //! How heavy each part is and where its middle lies: de Leva 1996, mean of women and men
 //! ([10.1016/0021-9290(95)00178-6](https://doi.org/10.1016/0021-9290(95)00178-6)). How fast a
-//! joint may change its speed is read off our measured throws, ducks and lifts. How long a join
-//! takes to fade is set by eye.
+//! joint may change its speed is read off our measured throws, ducks and lifts, and how fast it
+//! turns at most when it goes over to something else off the sixty reaches in [`crate::reach`].
+//! How long a small join takes to fade is set by eye.
 //!
 //! For whoever decides what comes next: the eyes of people making tea were on the next thing
 //! [`EYES_LEAVE`] before they were done with the last, and on it [`EYES_LEAD`] before the hand
@@ -34,6 +35,13 @@ use bevy_math::{Quat, Vec2, Vec3};
 pub const EYES_LEAD: f32 = 0.56;
 /// And go on to the next one this long before the hands are done with the last (s).
 pub const EYES_LEAVE: f32 = 0.61;
+
+/// Seconds in which a join comes up to its full speed.
+const RISES: f32 = 0.08;
+/// And one of an arm, which gets faster.
+const ARM_RISES: f32 = 0.13;
+/// Seconds in which it takes up the speed of what it goes over to.
+const BEGINS: f32 = 0.3;
 
 const GRAVITY: f32 = 9.81;
 
@@ -110,6 +118,8 @@ struct Takes {
     most: f32,
     /// Seconds in which half of a join has faded.
     half: f32,
+    /// It fades no faster than this (rad/s).
+    fast: f32,
 }
 
 /// Something turned that follows what is asked, but never jerks.
@@ -122,25 +132,53 @@ struct Eased {
     off_rate: Vec3,
     /// It has just been asked for something quite different.
     cut: bool,
+    /// Seconds that it still gets under way with that.
+    begins: f32,
+    /// It takes that up as softly as the join.
+    gently: bool,
 }
 
 impl Eased {
-    /// What is asked went on by `moved`: how far off it to show now.
-    fn step(&mut self, moved: Vec3, most: f32, half: f32, dt: f32) -> Vec3 {
+    /// The same for a turn: big ones do not add up like steps do, and what is shown must not jump.
+    fn turn(&mut self, moved: Vec3, all: bool, takes: &Takes, dt: f32) -> Vec3 {
+        self.gently = !takes.arm;
+        self.off = turn_vector(Quat::from_scaled_axis(self.off) * Quat::from_scaled_axis(-moved)) + moved;
+        self.step(moved, all, takes.most, takes.half, takes.fast, dt)
+    }
+
+    /// Whether that is more than it can have moved.
+    fn cuts(&self, moved: Vec3, most: f32, dt: f32) -> bool {
+        (moved / dt - self.rate).length() > 4.0 * most * dt
+    }
+
+    /// What is asked went on by `moved`: how far off it to show now. `all`: the body as a whole
+    /// goes over to something else, however little of that there is to see in this joint.
+    fn step(&mut self, moved: Vec3, all: bool, most: f32, half: f32, fast: f32, dt: f32) -> Vec3 {
         let change = moved / dt - self.rate;
         // Far more than it can is no movement but the next thing they do, already under way: how fast
         // that goes is seen a moment later.
-        let cut = change.length() > 4.0 * most * dt && !self.cut;
-        if !cut {
+        let cut = (all || self.cuts(moved, most, dt)) && !self.cut;
+        // A join gets under way as softly as a reach does, and so does the movement it goes over to:
+        // hips, back, neck and head all do at once, and the head has the sum of them. Arms have to
+        // be with what they hold, and hips over the feet.
+        let soft = most.min(fast / if fast > 5.0 { ARM_RISES } else { RISES });
+        if cut {
+            self.begins = BEGINS;
+        } else {
+            self.begins = (self.begins - dt).max(0.0);
+            let begins = if self.gently { crate::own::smooth(2.0 * self.begins / BEGINS) } else { 0.0 };
+            let most = most + (0.5 * soft - most) * begins;
             self.rate += change.clamp_length_max(most * dt);
         }
         self.cut = cut;
         // What it cannot have done is not shown at once.
         self.off -= moved - self.rate * dt;
-        let y = 2.0 * std::f32::consts::LN_2 / half;
+        // From rest it goes at most `off * y / e` fast: a long way takes longer.
+        let y = (2.0 * std::f32::consts::LN_2 / half).min(fast * std::f32::consts::E / self.off.length().max(1e-6));
         let j = self.off_rate + self.off * y;
         let e = (-y * dt).exp();
         let to = e * (self.off_rate - j * (y * dt));
+        let most = soft;
         if (to - self.off_rate).length() > most * dt {
             // Far off: as quickly as the muscles can, and no quicker.
             self.off_rate += (to - self.off_rate).clamp_length_max(most * dt);
@@ -182,6 +220,13 @@ pub struct Flow {
     turns: Vec<Eased>,
     hips: Eased,
     weighs: Option<Weighs>,
+    /// Where the weight was asked to be, and how far from that it is taken to be.
+    heavy: Option<Vec3>,
+    arms_late: Eased,
+    /// The body was just asked for something quite different.
+    goes_over: bool,
+    /// How much lower the hips are for legs that reach no further, and how that changes.
+    sunk: (f32, f32),
     shift: Vec3,
     /// Where the weight of the shown body was.
     shown: Option<Vec2>,
@@ -224,17 +269,19 @@ impl Flow {
                 up = sk.parents[k];
             }
             let name = sk.names[j].as_str();
-            let (most, half) = match name.trim_start_matches("Left").trim_start_matches("Right") {
-                "Hips" => (60.0, 0.085),
-                "Spine1" | "Spine2" | "Chest" => (50.0, 0.105),
-                "Neck1" | "Neck2" | "Head" => (70.0, 0.080),
-                "Shoulder" => (90.0, 0.120),
-                "Arm" => (240.0, 0.130),
-                "ForeArm" => (320.0, 0.140),
-                _ => (400.0, 0.150),
+            let (most, half, fast) = match name.trim_start_matches("Left").trim_start_matches("Right") {
+                "Hips" => (60.0, 0.085, 3.0),
+                "Spine1" => (50.0, 0.105, 1.5),
+                "Spine2" | "Chest" => (50.0, 0.105, 0.6),
+                "Neck1" | "Neck2" => (70.0, 0.080, 2.0),
+                "Head" => (70.0, 0.080, 1.0),
+                "Shoulder" => (90.0, 0.120, 2.0),
+                "Arm" => (240.0, 0.130, 9.0),
+                "ForeArm" => (320.0, 0.140, 9.0),
+                _ => (400.0, 0.150, 9.0),
             };
             let trunk = name == "Hips" || ["Spine", "Chest", "Neck", "Head"].iter().any(|n| name.starts_with(n));
-            takes.push(Takes { joint: j, arm: !trunk, most, half });
+            takes.push(Takes { joint: j, arm: !trunk, most, half, fast });
         }
         let takes = takes.into_iter().filter(|t| !below.contains(&t.joint)).collect::<Vec<_>>();
         let size = sk.offsets[legs[0][1]].length() / 0.43;
@@ -251,6 +298,10 @@ impl Flow {
             arms_asked: None,
             hips: Eased::default(),
             weighs: None,
+            heavy: None,
+            arms_late: Eased::default(),
+            sunk: (0.0, 0.0),
+            goes_over: false,
             shift: Vec3::ZERO,
             shown: None,
             margin: 0.0,
@@ -264,7 +315,8 @@ impl Flow {
     /// Start anew, for a body that was put somewhere else.
     pub fn reset(&mut self) {
         (self.was, self.arms_asked) = (None, None);
-        self.weighs = None;
+        (self.weighs, self.heavy) = (None, None);
+        self.arms_late = Eased::default();
         self.shown = None;
         self.shift = Vec3::ZERO;
         self.hips = Eased::default();
@@ -287,10 +339,16 @@ impl Flow {
     pub fn step(&mut self, sk: &Skeleton, dt: f32, holds: &Holds, g: &mut Globals) {
         let asked = g.clone();
         self.body(sk, dt, holds, g);
-        self.arms_to(sk, dt, holds.hands, &asked, g);
+        self.arms_as(sk, dt, holds.hands, &asked, g);
+    }
+
+    /// The second half of a step for arms that were `asked` for with the body, after something
+    /// else moved that as well ([`crate::give::Give`]): firm hands stay where they were asked to be.
+    pub fn arms_as(&mut self, sk: &Skeleton, dt: f32, hands: [f32; 2], asked: &Globals, g: &mut Globals) {
+        self.arms_to(sk, dt, hands, asked, g);
         // The body went on under them since they were asked for.
         let firm = Holds { hands: self.firm.map(crate::own::smooth), ..Holds::default() };
-        self.holds_on(sk, &firm, &asked, g);
+        self.holds_on(sk, &firm, asked, g);
         self.remembers(sk, dt, g);
     }
 
@@ -313,12 +371,14 @@ impl Flow {
         let mut local = locals(sk, g);
         let root = g.pos[0];
         if let Some((was, was_root)) = self.was.replace((local.clone(), root)) {
+            self.goes_over = self.turns.iter().zip(&self.takes).any(|(e, t)| !t.arm && e.cuts(turn_vector(local[t.joint] * was[t.joint].inverse()), t.most, dt));
+            let all = self.goes_over;
             for (e, t) in self.turns.iter_mut().zip(&self.takes).filter(|(_, t)| !t.arm) {
                 let j = t.joint;
-                let off = e.step(turn_vector(local[j] * was[j].inverse()), t.most, t.half, dt);
+                let off = e.turn(turn_vector(local[j] * was[j].inverse()), all, t, dt);
                 local[j] = (Quat::from_scaled_axis(off) * local[j]).normalize();
             }
-            let off = self.hips.step(root - was_root, 14.0 * self.size, 0.095, dt);
+            let off = self.hips.step(root - was_root, all, 14.0 * self.size, 0.095, 1.2 * self.size, dt);
             sk.fk(root + off, &local, g);
         }
         self.reaches(sk, holds, &asked, g);
@@ -346,6 +406,8 @@ impl Flow {
             _ => self.firm[k] + (hands[k] - self.firm[k]).clamp(-dt / 0.40, dt / 0.25),
         });
         if let Some(was) = was {
+            // The arms go over with the body.
+            let all = std::mem::take(&mut self.goes_over);
             for (e, t) in self.turns.iter_mut().zip(&self.takes).filter(|(_, t)| t.arm) {
                 let j = t.joint;
                 if let Some((k, n)) = (0..2).filter(|k| lets_go[*k]).find_map(|k| Some((k, self.arms[k].iter().position(|a| *a == j)?))) {
@@ -353,7 +415,7 @@ impl Flow {
                     e.off = turn_vector(shown * was[j].inverse());
                     e.off_rate = rate - e.rate;
                 }
-                let off = e.step(turn_vector(local[j] * was[j].inverse()), t.most, t.half, dt);
+                let off = e.turn(turn_vector(local[j] * was[j].inverse()), all, t, dt);
                 // In the joints, so that a wrist half on its way is one that a wrist can do.
                 let k = usize::from(sk.names[j].starts_with("Right"));
                 let free = 1.0 - crate::own::smooth(self.firm[k]);
@@ -442,6 +504,10 @@ impl Flow {
     fn balances(&mut self, sk: &Skeleton, dt: f32, holds: &Holds, asked: &Globals, g: &mut Globals) {
         let Some(weight) = &self.weight else { return };
         let c = Self::heavy(weight, holds, g);
+        // Arms that are asked to be somewhere else at once do not take the weight along at once.
+        let begins = self.weighs.is_none();
+        let moved = c - self.heavy.replace(c).filter(|_| !begins).unwrap_or(c);
+        let c = c + self.arms_late.step(moved.with_y(0.0), false, 14.0 * self.size, 0.12, 1.2 * self.size, dt);
         let ground = Vec2::new(c.x, c.z);
         let soles = self.soles(sk, holds, asked);
         let was = *self.weighs.get_or_insert(Weighs { at: ground, rate: Vec2::ZERO, asked: ground });
@@ -489,6 +555,7 @@ impl Flow {
             }
         }
         // No further than the legs reach.
+        let mut sinks = 0.0f32;
         for leg in self.legs {
             let long = 0.995 * (sk.offsets[leg[1]].length() + sk.offsets[leg[2]].length());
             let hip = g.pos[0] + g.rot[0] * sk.offsets[leg[0]];
@@ -496,13 +563,22 @@ impl Flow {
             let was = (asked.pos[leg[0]] - foot).length().max(long);
             let flat = (hip - foot).with_y(0.0).length();
             let most = foot.y + (was * was - flat * flat).max(0.0).sqrt();
-            let sinks = (hip.y - most).clamp(0.0, 0.12 * self.size);
-            if sinks > 0.0 {
-                for (j, p) in g.pos.iter_mut().enumerate() {
-                    if !self.below.contains(&j) {
-                        p.y -= sinks;
-                    }
-                }
+            sinks = sinks.max((hip.y - most).clamp(0.0, 0.12 * self.size));
+        }
+        // Where they have to be lower all at once, heels come up for a moment.
+        let (is, rate) = &mut self.sunk;
+        if begins {
+            (*is, *rate) = (sinks, 0.0);
+        } else {
+            let y = 24.0f32;
+            let j = *rate + (*is - sinks) * y;
+            let e = (-y * dt).exp();
+            (*is, *rate) = (sinks + e * (*is - sinks + j * dt), e * (*rate - j * (y * dt)));
+        }
+        let sinks = is.max(0.0);
+        for (j, p) in g.pos.iter_mut().enumerate() {
+            if !self.below.contains(&j) {
+                p.y -= sinks;
             }
         }
         debug_assert!(g.pos[0].y <= top + 1e-4);
@@ -520,7 +596,7 @@ impl Flow {
 
     fn measures(&mut self, sk: &Skeleton, dt: f32, holds: &Holds, g: &Globals) {
         let Some(weight) = &self.weight else { return };
-        let c = Self::heavy(weight, holds, g);
+        let c = Self::heavy(weight, holds, g) + self.arms_late.off;
         let at = Vec2::new(c.x, c.z);
         let was = self.shown.replace(at).unwrap_or(at);
         let soles = self.soles(sk, holds, g);
@@ -667,7 +743,14 @@ mod tests {
         }
         let (spine, arm) = (change(&sk, &all, "Spine1"), change(&sk, &all, "LeftArm"));
         println!("spine {spine:.0}, arm {arm:.0} rad/s2");
-        assert!(spine < 90.0 && arm < 330.0, "{spine} {arm}");
+        assert!(spine < 45.0 && arm < 330.0, "{spine} {arm}");
+        // And no part of the back turns faster than people do.
+        let (hips, low) = (sk.find(&["Hips"]).unwrap(), sk.find(&["Spine1"]).unwrap());
+        let quick = |j: usize| {
+            let own = |g: &Globals| sk.parents[j].map_or(g.rot[j], |up| g.rot[up].inverse() * g.rot[j]);
+            all.windows(2).map(|w| own(&w[0]).angle_between(own(&w[1])) / DT).fold(0.0, f32::max)
+        };
+        assert!(quick(hips) < 3.1 && quick(low) < 1.6, "{} {}", quick(hips), quick(low));
         let (end, to) = (all.last().unwrap(), &ways[1]);
         for n in ["Chest", "LeftHand", "RightHand"] {
             let j = sk.find(&[n]).unwrap();

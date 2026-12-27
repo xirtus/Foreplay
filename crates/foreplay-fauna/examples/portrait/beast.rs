@@ -815,7 +815,7 @@ fn hair(
     let (tufts, own_shade) = (own_shade > 1.5, own_shade.min(1.0));
     let thick = smooth(0.008, 0.040, long);
     let broad = if wool > 0.0 { 0.050 } else { f32::MAX };
-    let size = if tufts { 0.0022 + 0.11 * long.min(broad) + 0.36 * (long.min(broad) - 0.016).max(0.0) } else { 0.004 + 0.38 * long };
+    let size = if tufts { 0.0022 + 0.11 * long.min(broad) + 0.36 * (long.min(broad) - 0.016).max(0.0) } else { 0.004 + if shaggy > 0.0 { 0.33 } else { 0.38 } * long };
     let mut lock = (f32::MAX, Vec3::ZERO, 0.0);
     let cell = (q / size).floor();
     for k in 0..27 {
@@ -867,12 +867,13 @@ fn hair(
     };
     let start = (way + n * stand + own * stray * (0.12 + 0.12 * thick) * (1.0 - 0.85 * mane)).normalize();
     let droop = Vec3::NEG_Y * (0.20 * thick + 0.12 * mane + 0.34 * hung) - n * (0.16 + 0.20 * deep);
-    let wave = flow(lock.1 * 37.0) * if tufts { 0.09 * thick } else { 0.15 * mane + 0.16 * hung } * long;
-    let turns = 5.0 + 3.0 * lock.2;
+    let wave = flow(lock.1 * 37.0) * if tufts { 0.09 * thick } else { 0.15 * mane + 0.20 * hung + 0.10 * up } * long;
+    let turns = (5.0 + 3.0 * lock.2) * (1.0 + 0.75 * hung);
     // Short fur on a cat's face is close: it does not part between locks.
     let part = if own_shade > 0.0 && own_shade < 1.0 { 0.06 } else if tufts { 0.72 } else { 0.3 };
+    let together = if fine < 1.0 { 1.0 - 0.60 * deep } else { 1.0 };
     let at =
-        |t: f32| root + (start * t + droop * t * t) * long + to * (0.75 + 0.20 * mane) * t * (part + (1.0 - part) * thick) + wave * ((turns * t + 6.0 * lock.2).sin() - (6.0 * lock.2).sin()) * t;
+        |t: f32| root + (start * t + droop * t * t) * long + to * (0.75 + 0.20 * mane) * together * t * (part + (1.0 - part) * thick) + wave * ((turns * t + 6.0 * lock.2).sin() - (6.0 * lock.2).sin()) * t;
     let half = if own_shade > 0.0 && own_shade < 1.0 && long < 0.012 { 0.65 } else { 1.0 } * if guard { 0.000_21 } else { 0.000_15 } * if plume { 1.7 * fine } else if bristly { 1.6 * fine } else { fine * (1.0 + 0.3 * mane) } * (0.8 + 0.4 * rng.next());
     let side = start.cross(n).normalize_or(Vec3::X);
     let face = (side.cross(start) * 0.5 + n + own * stray * (0.35 + 0.45 * thick)).normalize_or(n);
@@ -880,9 +881,10 @@ fn hair(
     // Neighbours differ, lock by lock and patch by patch, and dust lies in it.
     let shade = shade * (1.0 + lived * (0.30 * (lock.2 - 0.5) + 0.10 * flow(q * 11.0).x + 0.08 * flow(q * 37.0).y));
     // Dark between the locks of a mane.
-    let shade = shade * (1.0 - (0.36 + 0.24 * hung) * mane * smooth(0.22, 0.60, lock.0.sqrt() / size));
+    let shade = shade * (1.0 - (0.36 + 0.34 * hung) * mane * smooth(0.22, 0.60, lock.0.sqrt() / size));
     // Over wool the partings of a tuft are shallow, and its locks less apart.
-    let apart = 1.0 - 0.50 * deep;
+    // A coyote's and a fox's coat is even: its locks hardly show.
+    let apart = 1.0 - if fine < 1.0 { 0.85 } else { 0.50 } * deep;
     let shade = if tufts { shade * (1.0 - 0.14 * deep) * (1.0 + apart * (0.64 * lock.2 - 0.30)) * (1.0 - apart * (0.34 + 0.30 * smooth(0.004, 0.009, long)) * smooth(0.22, 0.60, lock.0.sqrt() / size)) } else { shade };
     // Pale hairs stand among the dark ones, and grey ones among the pale.
     let stray = rng.next();

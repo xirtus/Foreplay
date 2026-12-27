@@ -67,6 +67,9 @@
 //!   and head; `foreplay-rehearsal` trains it from a folder of animations.
 //! * [`flow`]: whatever moves a body, one movement grows into the next, and its
 //!   weight stays balanced over its feet.
+//! * [`invent`]: soft pulls that choose what to do in a situation, and new
+//!   movements for it out of the nearest recorded ones; [`reach`] does so for
+//!   any place within reach.
 //! * [`metrics`]: foot skate, pops and turn behaviour as numbers.
 //!
 //! * [`swim`]: crawl, breaststroke, treading water and more, without clips.
@@ -100,6 +103,7 @@ pub mod combat;
 pub mod choice;
 pub mod comfort;
 pub mod control;
+pub mod crowd_instinct;
 pub mod dance;
 pub mod database;
 pub mod duo;
@@ -114,6 +118,7 @@ pub mod hockey;
 pub mod hoops;
 pub mod ik;
 pub mod inertia;
+pub mod invent;
 pub mod instinct;
 pub mod ice;
 pub mod joints;
@@ -129,10 +134,12 @@ pub mod music;
 pub mod own;
 pub mod pack;
 pub mod performer;
+pub mod reach;
 pub mod reflex;
 pub mod riding;
 pub mod rig_instinct;
 pub mod flow;
+pub mod give;
 pub mod flight;
 pub mod trick;
 pub mod turn;
@@ -146,12 +153,16 @@ pub mod tumble;
 pub mod soccer;
 pub mod speech;
 mod strides;
+pub mod supple;
 pub mod surf;
 pub mod swim;
 pub mod using;
 pub mod wade;
 
 pub use bevy_math::{Quat, Vec3};
+pub use crowd_instinct::{
+    Activation, CrowdInstinctBank, CrowdLod, CrowdStepStats, QuantizedLayer8, QuantizedMlp8,
+};
 pub use face_dynamics::{FaceMicroLife, MicroExpressionKind, SpeechVisemeDriver};
 pub use face_instinct::{
     FACE_CHANNEL_NAMES, FACE_CONTEXT_DIM, FACE_HIDDEN_DIM, FACE_INSTINCT_MAGIC,

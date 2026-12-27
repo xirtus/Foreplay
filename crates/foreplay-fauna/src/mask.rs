@@ -160,19 +160,42 @@ pub(crate) fn of(who: crate::cat_coat::Cat) -> usize {
 /// A place on the lion's face, on another.
 pub(crate) fn carried(which: usize, p: [f32; 3]) -> [f32; 3] {
     if which == LION {
-        return p;
+        let p = Vec3::from_array(p);
+        return vec3(p.x * broad(p), p.y, p.z).into();
     }
     MASKS[which].ways()[0].carry(Vec3::from_array(p)).into()
 }
 
+/// How much broader a male lion's face is here than the places say that the
+/// other cats are carried from, on a photograph taken from the front and with his
+/// eyes as far apart: a twelfth at the pads of the whiskers, but less over the
+/// bridge, the nose and the mouth, which are slim between them.
+fn broad(p: Vec3) -> f32 {
+    let x = p.x.abs();
+    let pads = 0.08 * smooth(52.0, 88.0, x) * smooth(-128.0, -78.0, p.y) * smooth(74.0, 40.0, p.z) * smooth(-40.0, -8.0, p.z);
+    let bridge = 0.13 * smooth(-106.0, -82.0, p.y) * smooth(-24.0, -44.0, p.y) * smooth(62.0, 80.0, p.z);
+    let nose = 0.07 * smooth(-60.0, -34.0, p.y) * smooth(-6.0, 10.0, p.z) * smooth(82.0, 70.0, p.z);
+    let mouth = 0.16 * smooth(-96.0, -56.0, p.y) * smooth(-2.0, -10.0, p.z) * smooth(-44.0, -30.0, p.z);
+    1.0 + pads - bridge.max(nose).max(mouth) * smooth(82.0, 44.0, x)
+}
+
+/// The place that [`broad`] takes to this one.
+fn slim(p: Vec3) -> Vec3 {
+    let back = |q: Vec3| vec3(p.x / broad(q), p.y, p.z);
+    (0..8).fold(p, |q, _| back(q))
+}
+
 /// A place on another face, on the lion's.
 pub(crate) fn as_lion(which: usize, p: Vec3) -> Vec3 {
-    traced(if which == LION { p } else { MASKS[which].ways()[1].carry(p) })
+    traced(if which == LION { slim(p) } else { MASKS[which].ways()[1].carry(p) })
 }
 
 /// Where a place on a cat's own face was when its marks were traced.
 pub(crate) fn before(which: usize, own: Vec3) -> Vec3 {
-    let lion = if which == LION { own } else { MASKS[which].ways()[1].carry(own) };
+    if which == LION {
+        return traced(slim(own));
+    }
+    let lion = MASKS[which].ways()[1].carry(own);
     own + (traced(lion) - lion) * (ball(which)[0] / ball(LION)[0])
 }
 
@@ -305,9 +328,6 @@ const RELIEF: &[Relief] = &[
     (&[[34.0, -106.0, 152.0], [58.0, -126.0, 164.0], [88.0, -158.0, 154.0]], 6.0, 11.0),
     (&[[26.0, -112.0, 180.0], [32.0, -145.0, 202.0]], 3.5, 15.0),
     (&[[0.0, -104.0, 170.0], [0.0, -141.0, 200.0], [0.0, -185.0, 220.0]], -3.0, 12.0),
-    // The edge of the bridge, and the hollow beside it, below the eye.
-    (&[[34.0, -96.0, 140.0], [37.0, -78.0, 122.0], [37.0, -55.0, 104.0], [32.0, -24.0, 84.0]], 3.5, 8.0),
-    (&[[54.0, -100.0, 102.0], [58.0, -80.0, 80.0], [54.0, -52.0, 64.0]], -6.0, 13.0),
     // The cheekbone, the hollow under it, the chewing muscle, and the temple.
     (&[[72.0, -126.0, 106.0], [94.0, -152.0, 100.0], [108.0, -185.0, 98.0]], 5.0, 13.0),
     (&[[80.0, -104.0, 52.0], [94.0, -138.0, 42.0]], -6.5, 17.0),
@@ -322,8 +342,22 @@ const RELIEF: &[Relief] = &[
     (&[[0.0, -64.0, -66.0], [40.0, -72.0, -58.0]], -8.0, 17.0),
 ];
 
-/// How far the relief lifts a place on the lion's skin.
-fn lifted(p: Vec3) -> f32 {
+/// The edge of the bridge, and the hollow beside it, below the eye.
+#[rustfmt::skip]
+const BRIDGE: [Relief; 2] = [
+    (&[[34.0, -96.0, 140.0], [37.0, -78.0, 122.0], [37.0, -55.0, 104.0], [32.0, -24.0, 84.0]], 3.5, 8.0),
+    (&[[54.0, -100.0, 102.0], [58.0, -80.0, 80.0], [54.0, -52.0, 64.0]], -6.0, 13.0),
+];
+
+/// A male lion's bridge has no edge: it rounds off into the cheek.
+#[rustfmt::skip]
+const HIS_BRIDGE: [Relief; 2] = [
+    (&[[0.0, -90.0, 146.0], [0.0, -60.0, 122.0], [0.0, -30.0, 100.0]], 3.0, 22.0),
+    (&[[56.0, -100.0, 102.0], [62.0, -80.0, 80.0], [60.0, -56.0, 66.0]], -4.0, 19.0),
+];
+
+/// How far the relief lifts a place on the lion's skin; `his` on a male's own.
+fn lifted(p: Vec3, his: bool) -> f32 {
     let p = vec3(p.x.abs(), p.y, p.z);
     let one = |&(line, high, wide): &Relief| {
         let near = |w: &[[f32; 3]]| {
@@ -334,7 +368,7 @@ fn lifted(p: Vec3) -> f32 {
         let far = line.windows(2).map(near).fold(f32::MAX, f32::min);
         high * (-(far / wide).powi(2)).exp()
     };
-    RELIEF.iter().map(one).sum()
+    RELIEF.iter().chain(if his { &HIS_BRIDGE } else { &BRIDGE }).map(one).sum()
 }
 
 /// How far the skin is from the middle in the direction `d`, before the table.
@@ -385,7 +419,7 @@ impl Mask {
             for p in LION_PLACES {
                 let throat = THROAT.iter().find(|t| maneless && t.0 == *p);
                 let p = Vec3::from_array(throat.map_or(*p, |t| t.1));
-                let p = if own { p } else { self.ways()[0].carry(p) };
+                let p = if own { vec3(p.x * broad(p), p.y, p.z) } else { self.ways()[0].carry(p) };
                 let [x, y, z] = (p - middle).to_array();
                 for side in [1.0, -1.0] {
                     if side > 0.0 || x > 0.0 {
@@ -410,7 +444,7 @@ impl Mask {
                     return r;
                 }
                 let p = middle + d * r;
-                r + size * lifted(if own { p } else { self.ways()[1].carry(p) })
+                r + size * lifted(if own { slim(p) } else { self.ways()[1].carry(p) }, own)
             })
         })
     }
@@ -443,6 +477,33 @@ fn coat(which: usize, v: Vec3) -> f32 {
     // on photographs, but for a finger of muscle and skin, is hair.
     let cheek = (14.0 + 9.0 * smooth(0.10, -0.50, d.z)) * smooth(0.30, 1.00, d.x.abs()) * smooth(0.62, -0.20, d.y);
     cheek.max(8.0 * smooth(-0.35, -0.80, d.y))
+}
+
+impl crate::Plan {
+    /// The skin of a face that was solved from photographs, and which one.
+    fn solved(&self) -> Option<(&Flesh, usize)> {
+        let skin = self.flesh.iter().find(|f| f.wide < 0.0)?;
+        Some((skin, (-1.0 - skin.wide) as usize))
+    }
+
+    /// Where a place on a cat's face, out, ahead and up in its own millimetres,
+    /// is on the animal at rest.
+    pub fn face_at(&self, [out, ahead, up]: [f32; 3]) -> Option<Vec3> {
+        let (skin, which) = self.solved()?;
+        let way = (skin.b - skin.a) / STEP;
+        let own = vec3(out, ahead, up) - MASKS[which].middle();
+        Some(skin.a + vec3(own.x * way.length(), 0.0, 0.0) + way * own.y + vec3(0.0, way.z, -way.y) * own.z)
+    }
+
+    /// The way back: a place on the animal at rest in the face's own
+    /// millimetres, and as a stroke of its coat is written there.
+    pub fn face_mm(&self, p: Vec3) -> Option<[Vec3; 2]> {
+        let (skin, which) = self.solved()?;
+        let (d, way) = (p - skin.a, (skin.b - skin.a) / STEP);
+        let own = vec3(d.x * way.length(), d.dot(way), d.dot(vec3(0.0, way.z, -way.y))) / way.length_squared();
+        let own = own + MASKS[which].middle();
+        Some([own, before(which, vec3(own.x.abs(), own.y, own.z))])
+    }
 }
 
 /// The same depth over a place on the bare head, and the place on top of the
@@ -486,5 +547,25 @@ impl Flesh {
         let which = (-1.0 - self.wide) as usize;
         let v = vec3(d.x, d.dot(ahead), d.dot(up)) / big;
         (MASKS[which].distance(v) + 0.5 * coat(which, v)) * big
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Plan;
+    use bevy_math::Vec3;
+
+    #[test]
+    fn a_place_on_a_face_is_found_again() {
+        for plan in [Plan::lion(3), Plan::lioness(3), Plan::tiger(3), Plan::leopard(3), Plan::puma(3), Plan::bobcat(3)] {
+            let place = [41.0, -92.0, 87.0];
+            let at = plan.face_at(place).unwrap();
+            let [own, _] = plan.face_mm(at).unwrap();
+            assert!(own.distance(Vec3::from_array(place)) < 0.05, "{}: {own}", plan.name);
+            // The eye lies where the marks of the face have it.
+            let [eye, _] = plan.face_mm(plan.eyes[0]).unwrap();
+            assert!(eye.x > 15.0 && eye.y < 0.0 && eye.z > 30.0, "{}: {eye}", plan.name);
+        }
+        assert!(Plan::deer(3).face_at([0.0; 3]).is_none());
     }
 }

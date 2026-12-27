@@ -545,8 +545,11 @@ impl Wound {
         grip
     }
 
-    /// The jaws open. What is loose falls.
+    /// The jaws open. What is loose falls; what was drawn far out of the wound comes off too.
     pub fn lets_go(&mut self) {
+        if self.grip.as_ref().is_some_and(|g| !g.flesh.is_empty()) {
+            self.meat.sheds(1.2 * self.jaw);
+        }
         self.grip = None;
     }
 
@@ -599,6 +602,7 @@ impl Wound {
         }
         // No shreds in the air.
         self.rive.crumbs(12);
+        self.meat.sheds(1.2 * self.jaw);
         self.meat.crumbs(4, &[]);
         grams
     }
@@ -761,6 +765,9 @@ impl Wound {
         for (p, &r) in s.at.iter_mut().zip(&s.root) {
             *p = ways[r as usize].transform_point3(*p);
         }
+        // What is eaten is one point, or its pieces would come apart again on their ways.
+        let none = ways[self.first].transform_point3(self.frame[0]);
+        (0..s.at.len()).filter(|&i| self.eaten(i)).for_each(|i| s.at[i] = none);
         for (r, m) in s.rest.iter_mut().zip(ways) {
             (r.0, r.1) = (m.transform_point3(r.0), m.transform_vector3(r.1).normalize_or(Vec3::Y));
         }
@@ -885,6 +892,35 @@ impl Wound {
         for (i, l) in miss.into_iter().zip(new) {
             looks.insert(key(raw.rest[i]), l);
         }
+        // What lies under whole skin is not to be seen, and must not come through it.
+        let s = &self.rive.sheets[0];
+        let mut open = vec![false; s.rest.len()];
+        let lifted = |i: usize| !s.tied[i] && s.at[i].distance(s.rest[s.root[i] as usize].0) > 0.1 * self.jaw;
+        for i in (0..s.at.len()).filter(|&i| self.eaten(i) || lifted(i)) {
+            open[s.root[i] as usize] = true;
+        }
+        for _ in 0..2 {
+            let was = open.clone();
+            for t in &s.faces {
+                let t = t.map(|i| s.root[i as usize] as usize);
+                if t.iter().any(|&r| was[r]) {
+                    t.iter().for_each(|&r| open[r] = true);
+                }
+            }
+        }
+        let seen = |t: &[u32; 3]| t.iter().any(|&i| (raw.torn[i as usize] > 0.4 && raw.rest[i as usize].distance(middle) < 0.8 * self.wide) || raw.at[i as usize].distance(raw.rest[i as usize]) > 0.15 * self.jaw || open[self.over[raw.of[i as usize] as usize] as usize]);
+        // Nor what was pushed out against it from inside.
+        let whole: Vec<(Vec3, Vec3, bool)> = (0..s.rest.len()).map(|r| {
+            let m = &self.skin_way[r];
+            (m.transform_point3(s.rest[r].0), m.transform_vector3(s.rest[r].1), !open[r])
+        }).collect();
+        let (jaw, moved) = (self.jaw, &*raw);
+        let buried: Vec<bool> = each(moved.at.len(), |i| {
+            let p = ways[moved.of[i] as usize].transform_point3(moved.at[i]);
+            let near = whole.iter().min_by(|a, b| a.0.distance_squared(p).total_cmp(&b.0.distance_squared(p)));
+            near.is_some_and(|(q, n, closed)| *closed && (-0.04 * jaw..0.3 * jaw).contains(&(p - *q).dot(*n)))
+        });
+        let seen = |t: &[u32; 3]| seen(t) && !t.iter().any(|&i| buried[i as usize]);
         let points = (0..raw.at.len())
             .map(|i| {
                 let (rest, torn) = (raw.rest[i], raw.torn[i].min(1.0));
@@ -901,7 +937,7 @@ impl Wound {
                 }
             })
             .collect();
-        Layer { tissue: Tissue::Flesh, points, faces: raw.faces.iter().filter(|t| holds([raw.rest[t[0] as usize], raw.rest[t[1] as usize], raw.rest[t[2] as usize]], [raw.at[t[0] as usize], raw.at[t[1] as usize], raw.at[t[2] as usize]], 0.5 * self.jaw)).flatten().copied().collect() }
+        Layer { tissue: Tissue::Flesh, points, faces: raw.faces.iter().filter(|t| seen(t) && holds([raw.rest[t[0] as usize], raw.rest[t[1] as usize], raw.rest[t[2] as usize]], [raw.at[t[0] as usize], raw.at[t[1] as usize], raw.at[t[2] as usize]], 0.5 * self.jaw)).flatten().copied().collect() }
     }
 
     fn floors(&self) -> [Layer; 2] {

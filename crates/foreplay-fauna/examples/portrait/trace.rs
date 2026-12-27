@@ -189,6 +189,11 @@ pub struct Lens {
     pub focus: f32,
 }
 
+/// Places in the picture, right of and above its middle in heights of it, and
+/// what to say of the place in space that lies there.
+type Asked = (Vec<[f32; 2]>, Box<dyn Fn(Vec3) -> String + Send + Sync>);
+pub static ASKED: std::sync::OnceLock<Asked> = std::sync::OnceLock::new();
+
 /// With `BARE=1` a picture shows only the colour of things, without light.
 fn bare() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -703,6 +708,13 @@ impl<'a> Scene<'a> {
             let d = (ahead + (right * x + up * y) * lens.view).normalize();
             let hit = self.cast(lens.eye, d, 1e6, 0.0);
             println!("{at:?} {:?}", hit.map(|f| lens.eye + d * f.t));
+        }
+        if let Some((all, say)) = ASKED.get() {
+            for [x, y] in all {
+                let d = (ahead + (right * *x + up * *y) * lens.view).normalize();
+                let hit = self.cast(lens.eye, d, 1e6, 0.0);
+                println!("traced {}", hit.map_or("nothing".into(), |f| say(lens.eye + d * f.t)));
+            }
         }
         let near = crate::eye::near(&self.eyes, lens);
         let lens = near.as_ref().unwrap_or(lens);

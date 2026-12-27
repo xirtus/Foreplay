@@ -945,6 +945,27 @@ impl Run {
         room
     }
 
+    /// The sun stands `SUN` degrees round from `seen`. On a mountain a ridge may hide it there: then `seen` turns as far
+    /// as it must for the sun to reach most of the way down.
+    fn sunny(&self, way: &[Vec3], seen: Vec3) -> Vec3 {
+        if !matches!(self.slope, Place::Mountain(_)) {
+            return seen;
+        }
+        let lit = |turn: f32| {
+            let seen = Quat::from_rotation_y(turn) * seen.with_y(0.0).normalize();
+            let sun = (Quat::from_rotation_y(num("SUN", -52.0).to_radians()) * seen + Vec3::Y * num("HIGH", 0.65)).normalize();
+            let reached = way.iter().step_by(4).filter(|p| (1..150).all(|k| {
+                let q = **p + Vec3::Y + sun * (1.5 * k as f32);
+                q.y > self.cover.top(&self.slope, q.x, q.z)
+            }));
+            reached.count() as f32 / way.len().div_ceil(4) as f32
+        };
+        let turns = (-18..=18).map(|k| (k as f32 * 10.0).to_radians());
+        let (share, turn) = turns.map(|a| (lit(a), a)).max_by(|a, b| (a.0 - 0.15 * a.1.abs()).total_cmp(&(b.0 - 0.15 * b.1.abs()))).expect("some way round");
+        eprintln!("sun on {:.0} % of the way, {:.0} degrees round; {:.0} % where it was asked for", share * 100.0, turn.to_degrees(), lit(0.0) * 100.0);
+        Quat::from_rotation_y(turn) * seen
+    }
+
     /// The place nearest to `eye` from which no tree stands before `target`; the most open one where there is none.
     fn open_view(&self, target: Vec3, eye: Vec3) -> Vec3 {
         let out = eye - target;
@@ -1044,7 +1065,7 @@ fn plan(run: &mut Run, scout: &mut Run, t: f32, frames: usize, gap: f32, [from, 
         }).collect();
     }
     let eye = best.1;
-    run.seen = eye - middle;
+    run.seen = scout.sunny(shot, eye - middle);
     eprintln!("camera at {eye:.1}, score {:.2}, {:.1} to {:.1} m away", best.0, shot.iter().map(|p| p.distance(eye)).fold(f32::MAX, f32::min), shot.iter().map(|p| p.distance(eye)).fold(0.0, f32::max));
     let fov: Vec<Vec3> = aim.iter().map(|p| Vec3::splat((2.0 * (0.5 * 1.8 / share / p.distance(eye)).atan()).clamp(0.10, 1.05))).collect();
     let fov = even(&fov, 0.35);
