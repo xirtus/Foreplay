@@ -348,6 +348,9 @@ impl DemandFaultQueue {
 /// Sentinel error code recorded when a streaming request specifies `byte_len == 0`.
 pub const FAULT_ERR_ZERO_BYTE_REQUEST: u32 = 0xDEAD_0001;
 
+/// Sentinel error code recorded when a single request exceeds `FaultBridgeConfig::max_bytes_per_frame`.
+pub const FAULT_ERR_EXCEEDS_FRAME_BUDGET: u32 = 0xDEAD_0002;
+
 /// Number of recent pump durations retained for rolling `p99_pump_ns` telemetry.
 pub const PUMP_TIMING_WINDOW: usize = 128;
 
@@ -685,10 +688,10 @@ impl SceneFaultRingBridge {
         if request.byte_len == 0 {
             self.faults_failed = self.faults_failed.saturating_add(1);
             let preserves_existing = self.slots.get(&request.region_id).is_some_and(|meta| {
-                (meta.resident_key.is_some()
-                    && meta
+                meta.desired_key.version_pair() > new_ver
+                    || meta
                         .resident_key
-                        .is_some_and(|rk| rk.version_pair() >= new_ver))
+                        .is_some_and(|rk| rk.version_pair() >= new_ver)
                     || matches!(meta.status, SlotResidencyStatus::InFlight { .. })
             });
             if !preserves_existing {
@@ -729,6 +732,7 @@ impl SceneFaultRingBridge {
                     self.queue.pending_dups = self.queue.pending_dups.saturating_add(1);
                     if request.priority > existing.priority {
                         existing.priority = request.priority;
+                        meta.last_request.priority = existing.priority;
                         let s = *seq;
                         self.queue.heap.push(HeapItem {
                             priority: existing.priority,
@@ -746,7 +750,11 @@ impl SceneFaultRingBridge {
             // or permanently failed (prevents infinite busy-spinning on exhausted failures).
             if new_ver == desired_ver {
                 if self.queue.queued.contains_key(&request.region_id) {
-                    return self.queue.push_fault(request);
+                    let pushed = self.queue.push_fault(request);
+                    if let Some(&(effective, _)) = self.queue.queued.get(&request.region_id) {
+                        meta.last_request = effective;
+                    }
+                    return pushed;
                 }
                 if meta.resident_key.is_some_and(|rk| rk.version_pair() >= new_ver)
                     || matches!(meta.status, SlotResidencyStatus::InFlight { .. })
@@ -794,6 +802,7 @@ impl SceneFaultRingBridge {
                             region_id: request.region_id,
                         });
                     }
+                    meta.last_request.priority = existing.priority;
                     return false;
                 }
                 return self.queue.push_fault(request);
@@ -1014,6 +1023,19 @@ impl SceneFaultRingBridge {
                 .is_some_and(|rk| rk.version_pair() >= slot.desired_key.version_pair())
             {
                 report.pump.deduplicated += 1;
+                continue;
+            }
+
+            if req.byte_len > self.config.max_bytes_per_frame {
+                self.faults_failed = self.faults_failed.saturating_add(1);
+                report.pump.failed += 1;
+                if let Some(slot) = self.slots.get_mut(&req.region_id) {
+                    slot.exhausted = true;
+                    slot.status = SlotResidencyStatus::Failed {
+                        error_code: FAULT_ERR_EXCEEDS_FRAME_BUDGET,
+                        retries: slot.retry_count,
+                    };
+                }
                 continue;
             }
 
@@ -1772,6 +1794,8 @@ mod tests {
         assert_eq!(ring.max_ns(), (PUMP_TIMING_WINDOW as u64) * 10);
     }
 
+    /// Checks that warm steady-state idle pumps preserve reusable buffer capacities
+    /// (zero-alloc fast path) and keep telemetry consistent.
     #[test]
     fn bridge_steady_state_idle_pump_is_zero_alloc_and_records_telemetry() {
         let mut bridge = SceneFaultRingBridge::default();
@@ -1799,5 +1823,217 @@ mod tests {
         assert_eq!(tel.in_flight, 0);
         assert_eq!(tel.resident_regions, 1);
         assert!(tel.p99_pump_ns <= tel.max_pump_ns);
+    }
+
+    #[test]
+    fn bridge_older_zero_byte_request_preserves_newer_fault() {
+        let mut bridge = SceneFaultRingBridge::new(FaultBridgeConfig {
+            max_bytes_per_frame: 1024,
+            max_in_flight: 4,
+            max_retries: 1,
+            base_backoff_frames: 2,
+            max_backoff_frames: 4,
+        });
+        let mut loader = InMemoryAsyncFaultLoader::with_capacity(4);
+
+        // (a) Queued epoch 2 must not be clobbered by malformed epoch 1 zero-byte request.
+        let valid_ep2 = sized_req(10, 2, 50, 64);
+        assert!(bridge.push_slot_fault(MeshId(10), 0, valid_ep2));
+        assert!(!bridge.push_slot_fault(MeshId(10), 0, sized_req(10, 1, 99, 0)));
+        assert_eq!(bridge.telemetry().faults_failed, 1);
+        assert_eq!(bridge.telemetry().queue_depth, 1);
+        assert_eq!(
+            bridge.slot_status(10),
+            Some(SlotSnapshot {
+                key: StreamingSlotKey::new(10, MeshId(10), 2, 0),
+                status: SlotResidencyStatus::Pending {
+                    retry_count: 0,
+                    next_retry_frame: 0,
+                },
+            })
+        );
+
+        // Frame 0: epoch 2 submits cleanly.
+        assert_eq!(bridge.pump(&mut loader).pump.submitted, 1);
+        assert_eq!(loader.submitted[0], valid_ep2);
+
+        // (b) Epoch 2 waiting on retry backoff must survive older zero-byte request.
+        loader.fail_next(0xE11);
+        let r1 = bridge.pump(&mut loader);
+        assert_eq!((r1.pump.failed, r1.retries_scheduled), (1, 1));
+        assert!(!bridge.push_slot_fault(MeshId(10), 0, sized_req(10, 1, 99, 0)));
+        assert_eq!(bridge.telemetry().faults_failed, 3);
+        assert_eq!(bridge.telemetry().queue_depth, 1);
+        assert_eq!(
+            bridge.slot_status(10),
+            Some(SlotSnapshot {
+                key: StreamingSlotKey::new(10, MeshId(10), 2, 0),
+                status: SlotResidencyStatus::Pending {
+                    retry_count: 1,
+                    next_retry_frame: 3,
+                },
+            })
+        );
+        // Frame 2 still backing off; frame 3 retries epoch 2.
+        assert_eq!(bridge.pump(&mut loader).pump.submitted, 0);
+        assert_eq!(bridge.pump(&mut loader).pump.submitted, 1);
+        assert_eq!(loader.submitted[1], valid_ep2);
+
+        // (c) Exhausted epoch 2 failure must not be replaced by older zero-byte failure.
+        loader.fail_next(0xE12);
+        let r4 = bridge.pump(&mut loader);
+        assert_eq!((r4.pump.failed, r4.retries_exhausted), (1, 1));
+        assert!(!bridge.push_slot_fault(MeshId(10), 0, sized_req(10, 1, 99, 0)));
+        assert_eq!(
+            bridge.slot_status(10),
+            Some(SlotSnapshot {
+                key: StreamingSlotKey::new(10, MeshId(10), 2, 0),
+                status: SlotResidencyStatus::Failed {
+                    error_code: 0xE12,
+                    retries: 1,
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn bridge_coalesced_same_version_retry_uses_effective_request() {
+        let mut bridge = SceneFaultRingBridge::new(FaultBridgeConfig {
+            max_bytes_per_frame: 1024,
+            max_in_flight: 4,
+            max_retries: 2,
+            base_backoff_frames: 1,
+            max_backoff_frames: 4,
+        });
+        let mut loader = InMemoryAsyncFaultLoader::with_capacity(4);
+
+        let initial = FaultLoadRequest {
+            region_id: 20,
+            storage_offset: 4096,
+            byte_len: 64,
+            epoch: 1,
+            priority: 10,
+        };
+        let coalesced = FaultLoadRequest {
+            region_id: 20,
+            storage_offset: 8192,
+            byte_len: 128,
+            epoch: 1,
+            priority: 50,
+        };
+        assert!(bridge.push_slot_fault(MeshId(20), 0, initial));
+        assert!(!bridge.push_slot_fault(MeshId(20), 0, coalesced));
+
+        assert_eq!(bridge.pump(&mut loader).pump.submitted, 1);
+        assert_eq!(loader.submitted[0], coalesced);
+
+        loader.fail_next(0xE20);
+        assert_eq!(bridge.pump(&mut loader).retries_scheduled, 1);
+        assert_eq!(bridge.pump(&mut loader).pump.submitted, 1);
+        assert_eq!(loader.submitted[1], coalesced);
+
+        loader.complete_all(None);
+        assert_eq!(bridge.pump(&mut loader).pump.completed, 1);
+        assert_eq!(
+            bridge.slot_status_for_key(StreamingSlotKey::new(20, MeshId(20), 1, 0)),
+            Some(SlotResidencyStatus::Resident { bytes_loaded: 128 })
+        );
+    }
+
+    #[test]
+    fn bridge_superseding_version_preserves_higher_queued_priority_on_retry() {
+        let mut bridge = SceneFaultRingBridge::new(FaultBridgeConfig {
+            max_bytes_per_frame: 1024,
+            max_in_flight: 4,
+            max_retries: 2,
+            base_backoff_frames: 1,
+            max_backoff_frames: 4,
+        });
+        let mut loader = InMemoryAsyncFaultLoader::with_capacity(4);
+
+        assert!(bridge.push_slot_fault(
+            MeshId(30),
+            0,
+            FaultLoadRequest {
+                region_id: 30,
+                storage_offset: 4096,
+                byte_len: 64,
+                epoch: 1,
+                priority: 90,
+            },
+        ));
+        assert!(!bridge.push_slot_fault(
+            MeshId(30),
+            0,
+            FaultLoadRequest {
+                region_id: 30,
+                storage_offset: 8192,
+                byte_len: 128,
+                epoch: 2,
+                priority: 20,
+            },
+        ));
+
+        let expected = FaultLoadRequest {
+            region_id: 30,
+            storage_offset: 8192,
+            byte_len: 128,
+            epoch: 2,
+            priority: 90,
+        };
+        assert_eq!(bridge.pump(&mut loader).pump.submitted, 1);
+        assert_eq!(loader.submitted[0], expected);
+
+        loader.fail_next(0xE30);
+        assert_eq!(bridge.pump(&mut loader).retries_scheduled, 1);
+        assert_eq!(bridge.pump(&mut loader).pump.submitted, 1);
+        assert_eq!(loader.submitted[1], expected);
+    }
+
+    #[test]
+    fn bridge_oversized_request_fails_deterministically_without_starving() {
+        let mut bridge = SceneFaultRingBridge::new(FaultBridgeConfig {
+            max_bytes_per_frame: 100,
+            max_in_flight: 4,
+            max_retries: 2,
+            base_backoff_frames: 1,
+            max_backoff_frames: 4,
+        });
+        let mut loader = InMemoryAsyncFaultLoader::with_capacity(4);
+
+        // Oversized high-priority request fails cleanly; smaller request proceeds immediately.
+        assert!(bridge.push_slot_fault(MeshId(40), 0, sized_req(40, 1, 90, 200)));
+        assert!(bridge.push_slot_fault(MeshId(41), 0, sized_req(41, 1, 10, 64)));
+        let r0 = bridge.pump(&mut loader);
+        assert_eq!((r0.pump.failed, r0.pump.submitted, r0.pump.backpressured), (1, 1, 0));
+        assert_eq!(bridge.telemetry().faults_failed, 1);
+        assert_eq!(bridge.telemetry().queue_depth, 0);
+        assert_eq!(
+            bridge.slot_status(40),
+            Some(SlotSnapshot {
+                key: StreamingSlotKey::new(40, MeshId(40), 1, 0),
+                status: SlotResidencyStatus::Failed {
+                    error_code: FAULT_ERR_EXCEEDS_FRAME_BUDGET,
+                    retries: 0,
+                },
+            })
+        );
+        assert_eq!(loader.submitted[0].region_id, 41);
+
+        // Subsequent duplicate pushes and pumps must not retry or busy-spin.
+        assert!(!bridge.push_slot_fault(MeshId(40), 0, sized_req(40, 1, 99, 200)));
+        let r1 = bridge.pump(&mut loader);
+        assert_eq!((r1.pump.submitted, r1.pump.failed), (0, 0));
+
+        // Oversized newer epoch fails without corrupting an already-resident older epoch.
+        loader.complete_all(None);
+        assert_eq!(bridge.pump(&mut loader).pump.completed, 1);
+        assert!(bridge.is_resident(41));
+        assert!(bridge.push_slot_fault(MeshId(41), 0, sized_req(41, 2, 50, 200)));
+        let r2 = bridge.pump(&mut loader);
+        assert_eq!((r2.pump.failed, r2.pump.submitted), (1, 0));
+        assert!(bridge.is_resident(41));
+        assert_eq!(bridge.resident_key(41), Some(StreamingSlotKey::new(41, MeshId(41), 1, 0)));
+        assert_eq!(bridge.telemetry().faults_failed, 2);
     }
 }
