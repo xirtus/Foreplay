@@ -1307,7 +1307,8 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
                 ..matsynth::snow::At::powder()
             });
             // Rock without snow is broken, not smooth.
-            let bare = ((0.30 - depth) / 0.22).clamp(0.0, 1.0);
+            // Packed snow is thin and covers it all the same.
+            let bare = ((0.30 - depth * (rho / 200.0).max(1.0)) / 0.22).clamp(0.0, 1.0);
             // A sheet too coarse for that shows it as teeth.
             let bare = if matches!(run.slope, Place::Towers(_)) { bare * (1.0 - smooth(0.08, 0.20, wide.max(long))) } else { bare };
             let p = if bare > 0.0 {
