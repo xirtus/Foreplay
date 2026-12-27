@@ -375,6 +375,7 @@ fn hundred_people_parity_and_bench() {
         queue.submit([enc.finish()]);
         gpu.wait_idle(&device);
     }
+    let mut gpu_ts_ms = Vec::new();
     let mut gpu_dispatch_ms = Vec::new();
     for _ in 0..60 {
         let t0 = Instant::now();
@@ -383,8 +384,12 @@ fn hundred_people_parity_and_bench() {
         queue.submit([enc.finish()]);
         gpu.wait_idle(&device);
         gpu_dispatch_ms.push(t0.elapsed().as_secs_f32() * 1000.0);
+        if let Some(ms) = gpu.read_last_gpu_ms(&device, &queue) {
+            gpu_ts_ms.push(ms);
+        }
     }
     gpu_dispatch_ms.sort_by(f32::total_cmp);
+    gpu_ts_ms.sort_by(f32::total_cmp);
 
     // 3. GPU host round-trip benchmark (CPU upload + dispatch + readback, 20 frames).
     let mut gpu_rt_ms = Vec::new();
@@ -404,11 +409,17 @@ fn hundred_people_parity_and_bench() {
     let rt_p50 = percentile(&gpu_rt_ms, 0.5);
     let rt_p99 = percentile(&gpu_rt_ms, 0.99);
 
+    let ts_line = if gpu_ts_ms.is_empty() {
+        "unavailable".to_string()
+    } else {
+        format!("p50={:.2} ms  p99={:.2} ms  ({:.1}x vs CPU)", percentile(&gpu_ts_ms, 0.5), percentile(&gpu_ts_ms, 0.99), cpu_p50 / percentile(&gpu_ts_ms, 0.5).max(1e-6))
+    };
     eprintln!(
         "[jiggle_gpu] 100 PEOPLE ({} verts total) | adapter: {:?}\n\
          parity (20 frames, all {} verts): max_err={:.6} m ({:.3} mm), p99_err={:.6} m ({:.3} mm)\n\
          CPU 1-core:          p50={:.2} ms  p99={:.2} ms\n\
          GPU dispatch-only:   p50={:.2} ms  p99={:.2} ms  ({:.1}x vs CPU)\n\
+         GPU TIMESTAMP_QUERY: {}\n\
          GPU host round-trip: p50={:.2} ms  p99={:.2} ms  ({:.1}x vs CPU)",
         N * n_verts,
         info.map(|i| format!("{} ({:?})", i.name, i.backend)),
@@ -422,6 +433,7 @@ fn hundred_people_parity_and_bench() {
         disp_p50,
         disp_p99,
         cpu_p50 / disp_p50.max(1e-6),
+        ts_line,
         rt_p50,
         rt_p99,
         cpu_p50 / rt_p50.max(1e-6),
