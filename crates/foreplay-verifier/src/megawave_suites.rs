@@ -437,7 +437,7 @@ pub fn audit_megawave_license_stub_and_syscall_hygiene() -> Result<usize, String
             gpl_count += 1;
             continue;
         }
-        if info.license != "MPL-2.0" {
+        if !crate::wave5_suites::is_mpl_runtime_license(&info.license) {
             return Err(format!(
                 "unexpected license '{}' in {crate_name}/Cargo.toml",
                 info.license

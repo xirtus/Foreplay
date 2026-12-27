@@ -1270,6 +1270,23 @@ fn parse_crate_manifest(path: &Path) -> Result<ParsedCrateManifest, String> {
     })
 }
 
+/// Returns `true` for `MPL-2.0` runtime crates, including explicit SPDX `AND`
+/// conjunctions with permissive/attribution clauses for bundled data or formats
+/// (e.g., `foreplay-gnm`, `foreplay-people`). Disallows `OR`, `GPL`, `LGPL`,
+/// `AGPL`, and unknown clauses.
+pub(crate) fn is_mpl_runtime_license(expr: &str) -> bool {
+    let clauses: Vec<&str> = expr.split(" AND ").map(str::trim).collect();
+    if !clauses.contains(&"MPL-2.0") {
+        return false;
+    }
+    clauses.iter().all(|c| {
+        matches!(
+            *c,
+            "MPL-2.0" | "Apache-2.0" | "MIT" | "BSD-3-Clause" | "CC-BY-4.0"
+        )
+    })
+}
+
 /// Scans every `crates/*/Cargo.toml` in the Foreplay workspace and asserts that
 /// ZERO `MPL-2.0` runtime crate ever depends on any `GPL-3.0-only` crate.
 pub fn audit_workspace_mpl_gpl_license_boundary() -> Result<usize, String> {
@@ -1303,13 +1320,14 @@ pub fn audit_workspace_mpl_gpl_license_boundary() -> Result<usize, String> {
 
     let mut violations = Vec::new();
     for (crate_name, manifest) in &manifests {
-        if manifest.license != "MPL-2.0" && manifest.license != "GPL-3.0-only" {
+        let is_mpl = is_mpl_runtime_license(&manifest.license);
+        if !is_mpl && manifest.license != "GPL-3.0-only" {
             violations.push(format!(
-                "crate `{crate_name}` has unexpected license `{}` (expected MPL-2.0 or GPL-3.0-only)",
+                "crate `{crate_name}` has unexpected license `{}` (expected MPL-2.0 [or compatible AND-conjunction] or GPL-3.0-only)",
                 manifest.license
             ));
         }
-        if manifest.license == "MPL-2.0" {
+        if is_mpl {
             for dep in &manifest.workspace_deps {
                 if let Some(dep_manifest) = manifests.get(dep)
                     && dep_manifest.license == "GPL-3.0-only"
