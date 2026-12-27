@@ -185,7 +185,7 @@ impl World {
         };
         let mut tmp_with = [(FactId(0), 0.0f32); 8];
         let mut tmp_spill = Vec::new();
-        let mut look = self.beings[id as usize].brain.look(now);
+        let mut look = self.beings[id as usize].brain.look_best(now);
         for (i, o) in arena.items.iter().enumerate() {
             let base = &arena.withs[o.with_start as usize..o.with_end as usize];
             let slice: &[(FactId, f32)] = match o.extra_with {
@@ -257,7 +257,7 @@ impl World {
             spill.resize(n, 0.0);
             &mut spill
         };
-        let mut look = self.beings[id as usize].brain.look(now);
+        let mut look = self.beings[id as usize].brain.look_best(now);
         for (i, o) in offers.iter().enumerate() {
             scores[i] = look.offer(o.task, o.plan.place, &o.with);
         }
@@ -330,6 +330,7 @@ impl World {
         let sore = open
             .filter(|_| care.is_some())
             .map_or(0.0, |s| 0.4 + 0.6 * s);
+        let mood = self.who_mut(id).mood_cached(f64::from(now));
         let b = &self.beings[id as usize];
         let (at, town, hunger, tired, health) = (b.at, b.town, b.hunger, b.tired, b.health);
         let p = self.who(id);
@@ -355,10 +356,7 @@ impl World {
             (f.drunk, p.drunk),
             (f.urge, p.urge),
             (f.grime, p.grime),
-            (
-                f.low,
-                p.strain.0 * 0.5 - p.memories.mood(f64::from(now)) * 0.7,
-            ),
+            (f.low, p.strain.0 * 0.5 - mood * 0.7),
             (f.poor, poor),
             (f.bedtime, u8::from(night && tired > 0.35).into()),
             (f.diligent, n.diligent),
@@ -446,7 +444,8 @@ impl World {
         if home.is_some() && p.larder > 0 {
             w.add(t.eat, Act::Eat, home, 30 * MINUTE, &[Why::Hungry], &[]);
         }
-        if p.money > self.meal_price(town) * 3 {
+        let meal_price = self.meal_price(town);
+        if p.money > meal_price * 3 {
             for d in self.land.in_town(town, PlaceKind::Diner) {
                 if self.open(d) {
                     w.add(
@@ -488,7 +487,7 @@ impl World {
                 need_money = true;
             }
         }
-        need_money |= home.is_none() && p.money < self.meal_price(town) * 3;
+        need_money |= home.is_none() && p.money < meal_price * 3;
         let broke = u8::from(need_money).into();
         let mut chain = WhyBuf::new(Why::Hungry);
         if need_money {
@@ -549,13 +548,12 @@ impl World {
             }
         }
         let mut stuck = false;
-        let asked_today = p.asked.iter().filter(|a| now - a.1 < DAY / 2).count();
         if p.job.is_none()
             && p.can_work()
-            && asked_today < 1
             && health > 0.5
             && p.drunk < 0.2
             && (8.0..17.5).contains(&h)
+            && !p.asked.iter().any(|a| now - a.1 < DAY / 2)
         {
             if let Some((place, heard)) = self.employer_to_ask(id) {
                 let mut why = if need_money {
@@ -816,21 +814,30 @@ impl World {
                     &[(f.craves, cards)],
                 );
             }
-            if (9.0..22.0).contains(&h)
-                && let Some(tie) = p.ties.iter().filter(|t| t.like > 0.25).max_by(|a, b| {
-                    (a.like + self.whim(id, a.who)).total_cmp(&(b.like + self.whim(id, b.who)))
-                })
-                && self.beings[tie.who as usize].alive
-                && let Some(place) = self.who(tie.who).home.filter(|&h| Some(h) != home)
-            {
-                w.add(
-                    t.visit,
-                    Act::Visit(tie.who),
-                    Some(place),
-                    100 * MINUTE,
-                    &[Why::Lonely],
-                    &[habit(t.visit, place)],
-                );
+            if (9.0..22.0).contains(&h) {
+                let mut best_tie: Option<(f32, Id)> = None;
+                for tie in &p.ties {
+                    if tie.like <= 0.25 {
+                        continue;
+                    }
+                    let sc = tie.like + self.whim(id, tie.who);
+                    if best_tie.is_none_or(|(bs, _)| sc.total_cmp(&bs).is_ge()) {
+                        best_tie = Some((sc, tie.who));
+                    }
+                }
+                if let Some((_, friend_id)) = best_tie
+                    && self.beings[friend_id as usize].alive
+                    && let Some(place) = self.who(friend_id).home.filter(|&h| Some(h) != home)
+                {
+                    w.add(
+                        t.visit,
+                        Act::Visit(friend_id),
+                        Some(place),
+                        100 * MINUTE,
+                        &[Why::Lonely],
+                        &[habit(t.visit, place)],
+                    );
+                }
             }
             if self.rules.outdoors > 0.0 && (7.0..23.0).contains(&h) {
                 w.add(
@@ -862,15 +869,23 @@ impl World {
                 };
                 let likes = 0.4 + 0.6 * ((id * 7) % 10) as f32 / 10.0;
                 // What the woods give, where there is most of it.
-                let full = |p: &PlaceId| self.land.places[*p as usize].small.berries;
-                let woods = [PlaceKind::Woods, PlaceKind::Meadow]
-                    .into_iter()
-                    .flat_map(|k| self.land.in_town(town, k))
-                    .max_by(|a, b| {
-                        let good = |p: &PlaceId| full(p) - 1.5 * self.fear_of(id, *p);
-                        good(a).total_cmp(&good(b))
-                    });
-                if let Some(woods) = woods.filter(|p| full(p) > 0.15) {
+                let full = |p: PlaceId| self.land.places[p as usize].small.berries;
+                let has_fear = !self.beings[id as usize].fear.is_empty();
+                let mut best_woods: Option<(f32, PlaceId, f32)> = None;
+                for k in [PlaceKind::Woods, PlaceKind::Meadow] {
+                    for wp in self.land.in_town(town, k) {
+                        let berries = full(wp);
+                        let good = if has_fear {
+                            berries - 1.5 * self.fear_of(id, wp)
+                        } else {
+                            berries
+                        };
+                        if best_woods.is_none_or(|(bg, _, _)| good.total_cmp(&bg).is_ge()) {
+                            best_woods = Some((good, wp, berries));
+                        }
+                    }
+                }
+                if let Some((_, woods, berries)) = best_woods.filter(|&(_, _, b)| b > 0.15) {
                     let why = [
                         if broke > 0.5 {
                             Why::NoMoney
@@ -881,7 +896,7 @@ impl World {
                     ];
                     let taste = 0.3 + 0.7 * ((id * 3) % 10) as f32 / 10.0;
                     let with = [
-                        (f.liking, (taste.max(broke)) * full(&woods).sqrt()),
+                        (f.liking, (taste.max(broke)) * berries.sqrt()),
                         (f.broke, broke),
                         habit(t.berries, woods),
                     ];
@@ -896,17 +911,22 @@ impl World {
                 }
                 let season = self.season() == Season::Autumn;
                 if self.hunts_game(id) && (season || broke > 0.5) && health > 0.7 {
-                    let game = |p: &PlaceId| {
-                        let of = |o: &&Id| {
-                            matches!(self.beings[**o as usize].soul, Soul::Animal(Species::Deer))
-                        };
-                        self.land.places[*p as usize].here.iter().filter(of).count()
-                    };
-                    let stand = self
-                        .land
-                        .in_town(town, PlaceKind::Woods)
-                        .chain(self.land.in_town(town, PlaceKind::Meadow))
-                        .max_by_key(game);
+                    let mut best_stand: Option<(usize, PlaceId)> = None;
+                    for k in [PlaceKind::Woods, PlaceKind::Meadow] {
+                        for wp in self.land.in_town(town, k) {
+                            let count = self.land.places[wp as usize]
+                                .here
+                                .iter()
+                                .filter(|&&o| {
+                                    matches!(self.beings[o as usize].soul, Soul::Animal(Species::Deer))
+                                })
+                                .count();
+                            if best_stand.is_none_or(|(bc, _)| count >= bc) {
+                                best_stand = Some((count, wp));
+                            }
+                        }
+                    }
+                    let stand = best_stand.map(|(_, wp)| wp);
                     w.add(
                         t.game,
                         Act::Hunt,
@@ -959,18 +979,22 @@ impl World {
             1.4
         };
         let reach = 3.0 * HOUR as f32 / self.rules.pace * speed;
+        let reach_sq = reach * reach;
         let from = self.land.places[at as usize].pos;
+        let is_fun = |task: TaskId| {
+            task == t.park || task == t.bar || task == t.fish || task == t.berries || task == t.game
+        };
         w.items.retain(|o| {
             let to = o.place;
-            ![t.park, t.bar, t.fish, t.berries, t.game].contains(&o.task)
+            !is_fun(o.task)
                 || to == at
-                || self.land.places[to as usize].pos.distance(from) < reach
+                || self.land.places[to as usize].pos.distance_squared(from) < reach_sq
                     && self.land.route_dist(at, to) < reach
         });
         // Nobody goes for fun to where they are afraid.
         if !self.beings[id as usize].fear.is_empty() {
             for o in &mut w.items {
-                if [t.park, t.bar, t.fish, t.berries, t.game].contains(&o.task) {
+                if is_fun(o.task) {
                     let fear = self.peril_at(id, o.place, now);
                     o.extra_with = Some((f.fear, fear.min(1.0)));
                 }
@@ -1471,7 +1495,8 @@ impl World {
                 self.adv_prof.tie_evicts += 1;
             }
             idxs[slot] = i;
-            let t = &mut self.who_mut(x).ties[i];
+            let pm = self.who_mut(x);
+            let t = &mut pm.ties[i];
             // A week or two without being asked, and it is forgotten.
             if t.irked > 0.0 {
                 t.irked *= (-(now.saturating_sub(t.met) as f32) / (8.0 * DAY as f32)).exp();
@@ -1488,8 +1513,8 @@ impl World {
             t.known = (t.known + 0.07).min(1.0);
             t.trust += (0.6 - t.trust).max(0.0) * 0.02;
             t.met = now;
-            let p = self.who_mut(x);
-            p.lonely = (p.lonely - 0.16).max(0.0);
+            pm.update_tie_least(i);
+            pm.lonely = (pm.lonely - 0.16).max(0.0);
         }
         let mut ta = self.who(a).ties[idxs[0]];
         let mut tb = self.who(b).ties[idxs[1]];

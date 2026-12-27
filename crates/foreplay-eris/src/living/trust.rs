@@ -564,7 +564,9 @@ impl World {
     pub(crate) fn remember(&mut self, id: Id, event: EventId, feel: f32) {
         let now = self.now as f64;
         let e = self.book.events[event as usize];
-        self.who_mut(id).memories.keep(event, feel, now);
+        let p = self.who_mut(id);
+        p.memories.keep(event, feel, now);
+        p.invalidate_mood();
         self.stirred(id, event, feel);
         if self.is_player(id) {
             return;
@@ -582,6 +584,7 @@ impl World {
         if !p.memories.mark(event, feel, now) {
             return;
         }
+        p.invalidate_mood();
         let v = side.of(&mut p.nature);
         *v = (*v + by).clamp(0.02, 0.98);
         let n = side as i64 * 2 + i64::from(by > 0.0);
@@ -619,7 +622,9 @@ impl World {
             event,
             i64::from(feel > 0.0),
         );
-        self.who_mut(id).memories.keep(e, feel, now);
+        let p = self.who_mut(id);
+        p.memories.keep(e, feel, now);
+        p.invalidate_mood();
     }
 
     /// What shows on their face now. What just happened shows strongest and is

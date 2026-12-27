@@ -235,6 +235,7 @@ impl World {
             if spark > 0.0 {
                 pm.has_spark = true;
             }
+            pm.update_tie_least(idx);
             sparks[slot] = spark;
             if was < 0.45 && spark >= 0.45 {
                 let e = self.note(What::FellInLove, x, Some(y), Some(here), because, 0);

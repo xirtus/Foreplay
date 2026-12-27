@@ -338,6 +338,7 @@ impl World {
                     m
                 })
                 .collect();
+            p.invalidate_mood();
             // Keep payback vows between co-moving members; drop place-bound vows
             // (`Pledge::Meet`) and vows owed to people left behind.
             p.vows = was
@@ -1032,6 +1033,7 @@ mod tests {
                 when: now as f64,
                 back: now as f64,
             });
+            p.invalidate_mood();
             p.vows.clear();
             p.vows.push(Vow {
                 to: b,

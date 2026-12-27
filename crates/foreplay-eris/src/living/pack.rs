@@ -681,6 +681,7 @@ fn minded(s: &mut Press, p: &mut Person) {
         s.past64(&mut m.when);
         s.past64(&mut m.back);
     });
+    p.invalidate_mood();
     let blank = Word {
         event: 0,
         about: 0,
@@ -950,6 +951,7 @@ fn person(s: &mut Press, p: &mut Person) {
 fn fade(p: &mut Person, now: Time) {
     let t = f64::from(now);
     p.memories.list.retain(|m| m.now(t) > 0.04);
+    p.invalidate_mood();
     p.hearsay.list.retain(|w| w.when + f64::from(40 * DAY) > t);
     let habit = |h: &Habit| h.worth.abs() * f32::from(h.times) > 0.6;
     p.habits.list.retain(habit);

@@ -201,6 +201,9 @@ pub struct Land {
     ways: Vec<Option<Box<[u32]>>>,
     /// Precomputed nearest place of each kind in the same town, indexed by `[at][kind]`.
     near_tbl: Vec<[PlaceId; PlaceKind::COUNT]>,
+    /// Derived per-town place lists grouped by kind (zero linear scans in `in_town`).
+    kind_ids: Vec<PlaceId>,
+    kind_ranges: Vec<[[u32; 2]; PlaceKind::COUNT]>,
 }
 
 const NOWHERE: u32 = u32::MAX;
@@ -406,6 +409,21 @@ impl Land {
                 }
             }
             self.near_tbl = tbl;
+            let mut kind_ids = Vec::with_capacity(self.places.len());
+            let mut kind_ranges = vec![[[0u32; 2]; PlaceKind::COUNT]; self.towns.len()];
+            for (ti, t) in self.towns.iter().enumerate() {
+                for k in 0..PlaceKind::COUNT {
+                    let start = kind_ids.len() as u32;
+                    for p in t.places.clone() {
+                        if self.places[p as usize].kind as usize == k {
+                            kind_ids.push(p);
+                        }
+                    }
+                    kind_ranges[ti][k] = [start, kind_ids.len() as u32];
+                }
+            }
+            self.kind_ids = kind_ids;
+            self.kind_ranges = kind_ranges;
         }
     }
 
@@ -728,10 +746,16 @@ impl Land {
     }
 
     pub fn in_town(&self, town: u16, kind: PlaceKind) -> impl Iterator<Item = PlaceId> + '_ {
-        self.towns[town as usize]
-            .places
-            .clone()
-            .filter(move |&p| self.places[p as usize].kind == kind)
+        if let Some(ranges) = self.kind_ranges.get(town as usize) {
+            let [s, e] = ranges[kind as usize];
+            InTown::Slice(self.kind_ids[s as usize..e as usize].iter().copied())
+        } else {
+            InTown::Scan {
+                places: &self.places,
+                range: self.towns[town as usize].places.clone(),
+                kind,
+            }
+        }
     }
 
     pub fn far_end(&self, road: u32, from: NodeId) -> NodeId {
@@ -971,6 +995,31 @@ impl Land {
             }
         }
         found
+    }
+}
+
+enum InTown<'a> {
+    Slice(std::iter::Copied<std::slice::Iter<'a, PlaceId>>),
+    Scan {
+        places: &'a [Place],
+        range: std::ops::Range<PlaceId>,
+        kind: PlaceKind,
+    },
+}
+
+impl Iterator for InTown<'_> {
+    type Item = PlaceId;
+
+    #[inline]
+    fn next(&mut self) -> Option<PlaceId> {
+        match self {
+            Self::Slice(it) => it.next(),
+            Self::Scan {
+                places,
+                range,
+                kind,
+            } => range.find(|&p| places[p as usize].kind == *kind),
+        }
     }
 }
 

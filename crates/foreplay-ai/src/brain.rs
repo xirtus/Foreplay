@@ -600,6 +600,20 @@ impl Brain {
             now,
             best: None,
             others: [None; OTHERS],
+            keep_others: true,
+            current: None,
+        }
+    }
+
+    /// Weighs what can be done now when choosing only the single best offer
+    /// (skips maintaining the runner-up array used by [`Look::choose_among`]).
+    pub fn look_best(&mut self, now: f64) -> Look<'_> {
+        Look {
+            brain: self,
+            now,
+            best: None,
+            others: [None; OTHERS],
+            keep_others: false,
             current: None,
         }
     }
@@ -635,7 +649,11 @@ impl Brain {
         t.score(&|f| self.knows(f, with)) * fresh
     }
 
+    #[inline]
     fn knows(&self, fact: FactId, with: &[(FactId, f32)]) -> f32 {
+        if with.is_empty() {
+            return self.known[fact.0 as usize];
+        }
         with.iter()
             .find(|w| w.0 == fact)
             .map_or(self.known[fact.0 as usize], |w| {
@@ -857,6 +875,7 @@ pub struct Look<'a> {
     best: Option<(f32, TaskId, u32)>,
     /// The strongest offers below the best, for [`Look::choose_among`].
     others: [Option<(f32, TaskId, u32)>; OTHERS],
+    keep_others: bool,
     /// What the task at hand is worth now, if it is still on offer.
     current: Option<f32>,
 }
@@ -876,8 +895,10 @@ impl Look<'_> {
         if score > 0.0 {
             if self.best.is_none_or(|b| self.beats(offer, b)) {
                 let was = self.best.replace(offer);
-                self.runner_up(was);
-            } else {
+                if self.keep_others {
+                    self.runner_up(was);
+                }
+            } else if self.keep_others {
                 self.runner_up(Some(offer));
             }
         }
@@ -921,14 +942,17 @@ impl Look<'_> {
         Some(best)
     }
 
+    #[inline]
     fn beats(&self, a: (f32, TaskId, u32), b: (f32, TaskId, u32)) -> bool {
-        let rank = |x: (f32, TaskId, u32)| {
-            (
-                self.brain.mind.tasks[x.1.0 as usize].priority,
-                self.brain.whim(x.1, x.2),
-            )
-        };
-        a.0 > b.0 || a.0 == b.0 && rank(a) > rank(b)
+        if a.0 > b.0 {
+            return true;
+        }
+        if a.0 != b.0 {
+            return false;
+        }
+        let pa = self.brain.mind.tasks[a.1.0 as usize].priority;
+        let pb = self.brain.mind.tasks[b.1.0 as usize].priority;
+        pa > pb || (pa == pb && self.brain.whim(a.1, a.2) > self.brain.whim(b.1, b.2))
     }
 
     pub fn choose(self) -> Choice {
