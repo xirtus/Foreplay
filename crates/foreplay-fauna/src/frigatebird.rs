@@ -308,6 +308,7 @@ pub static MAGNIFICENT: Kind = Kind {
         fat: 0.30,
         corners: [0.05, 0.05],
         shade: 0.035,
+        almond: [0.0, 1.0],
     },
     plumes: &[
         [0.0, 6.0],

@@ -13,6 +13,7 @@ use crate::seabird::{
     COVERT, Face, Hair, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH,
     Tail,
 };
+use crate::fowl::Fan;
 use crate::webfoot::{Foot, Toe};
 use crate::wing::{Arm, Manner};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
@@ -24,6 +25,19 @@ const WHITE: Vec3 = Vec3::new(0.660, 0.620, 0.550);
 const BUFF: Vec3 = Vec3::new(0.430, 0.265, 0.140);
 /// The loose feathers of breast and belly.
 const DUN: Vec3 = Vec3::new(0.400, 0.340, 0.270);
+
+/// The outer feathers of the tail hang below the middle ones, each a little
+/// shorter; seen from the side they lie one under the other.
+const TRAIN: &[Fan] = &[Fan {
+    from: &[[-228.0, -72.0, 4.0], [-290.0, -73.0, 6.0], [-360.0, -72.0, 9.0], [-430.0, -68.0, 12.0], [-485.0, -62.0, 14.0]],
+    to: &[[-226.0, -78.0, 9.0], [-280.0, -86.0, 14.0], [-335.0, -96.0, 21.0], [-390.0, -106.0, 28.0], [-436.0, -113.0, 34.0]],
+    many: 4,
+    half: [15.0, 13.0],
+    kind: TAIL,
+    tip: 0.25,
+    lean: [0.5, 0.9],
+    open: 0.0,
+}];
 
 static ARM: Arm = Arm {
     shoulder: vec3(27.0, -34.0, -86.0),
@@ -58,9 +72,10 @@ fn paint(s: Spot) -> Vec3 {
     let pale = WHITE.lerp(BUFF, 0.25 + 0.5 * s.own);
     match s.kind {
         COVERT | UPPER_COVERT => {
-            // A white drop at the end of each, larger on the last rows.
-            let drop = smooth(0.60, 0.70, s.u + 0.16 * (1.0 - s.v.abs()) - 0.10);
-            BRONZE.lerp(INK, 0.45 * smooth(0.2, 0.7, s.u)).lerp(WHITE, 0.92 * drop) * tone
+            // A white hem round the end of each.
+            let drop = smooth(0.45, 0.70, s.v + 0.10 * odd) * smooth(0.45, 0.70, s.u) + 0.7 * smooth(0.90, 0.95, s.u) * smooth(-0.4, 0.2, s.v);
+            let drop = drop.min(1.0);
+            BRONZE.lerp(INK, 0.45 * smooth(0.2, 0.7, s.u)).lerp(WHITE, 0.75 * drop) * tone
         }
         TERTIAL => BRONZE.lerp(INK, 0.25 * smooth(0.5, 0.0, s.v.abs())).lerp(pale, 0.80 * hem.max(0.6 * end)) * tone,
         HAND_QUILL | QUILL | ARM_QUILL => {
@@ -266,6 +281,7 @@ pub static ROADRUNNER: Kind = Kind {
         fat: 0.12,
         corners: [0.22, 0.12],
         shade: 0.14,
+        almond: [0.0, 1.0],
     },
     plumes: &[[0.0, 3.0], [0.15, 5.0], [0.4, 9.0], [0.8, 14.0], [1.2, 21.0], [2.0, 27.0], [3.0, 32.0], [4.0, 34.0]],
     slim: 0.36,
@@ -295,7 +311,7 @@ pub static ROADRUNNER: Kind = Kind {
         long: [287.0, 236.0],
         half: 17.0,
         fan: 0.45,
-        rest: 0.24,
+        rest: 0.60,
     },
     legs: Legs {
         hip: vec3(20.0, -92.0, -122.0),
@@ -350,6 +366,7 @@ Toe { turn: 2.75, long: 0.82, fat: 0.92, bones: &[0.32, 0.22, 0.20, 0.26], web: 
         hair: Some(hair),
         through: |q| slit(q, HOLE[0], HOLE[1], [0.8, 1.2]) - 2.0,
         crown: 0.9,
+        train: TRAIN,
         ..Face::PLAIN
     },
     flipper: None,

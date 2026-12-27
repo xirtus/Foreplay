@@ -72,6 +72,9 @@ pub struct Lid {
     pub corners: [f32; 2],
     /// How much of it the brow cuts off above, most of that ahead.
     pub shade: f32,
+    /// How far its front corner lies lower than the one behind, in radians, and
+    /// how high it is for its length: 0 and 1 for a round one.
+    pub almond: [f32; 2],
 }
 
 /// 1 in the middle of a seam, 0 from `wide` on.
@@ -332,8 +335,18 @@ impl Lid {
             let d = ((a - at + PI).rem_euclid(TAU) - PI) / wide;
             long * (-d * d).exp()
         };
-        1.0 + peak(0.0, self.corners[0]) + peak(PI, self.corners[1])
+        let [tilt, high] = self.almond;
+        let a = a + tilt;
+        let flat = a.cos().hypot(a.sin() / high).recip();
+        flat + peak(0.0, self.corners[0]) + peak(PI, self.corners[1])
             - self.shade * (a + 1.6 * (self.shade - 0.035)).sin().max(0.0).powi(2)
+    }
+
+    /// How far the feathers stay off it there: a round one keeps them out of its
+    /// corners only, up to an almond they come close all round.
+    #[must_use]
+    pub fn clear(&self, a: f32) -> f32 {
+        self.rim(a).max(if self.almond[1] < 1.0 { 0.0 } else { 1.0 })
     }
 
     /// Its skin at angle `a`, `t` from the wet edge on the ball to the
@@ -372,6 +385,8 @@ impl Lid {
         // It lies on the ball inside, and dips into the skin outside.
         let down = 0.9 * fat * smooth(0.72, 1.0, t);
         let wet = smooth(0.20, 0.08, t);
+        // Round an almond the feathers lie on the ball, and the lid on them.
+        let stand = if self.almond[1] < 1.0 { 0.06 * ball * smooth(0.0, 0.35, t) } else { 0.0 };
         let colour = self
             .ring
             .lerp(self.bead, smooth(0.05, 0.45, bead) * self.bold.min(1.0))
@@ -381,7 +396,7 @@ impl Lid {
             * (1.0 + (wide - fat) / open * 1.0 * smooth(0.25, 0.6, t));
         (
             r,
-            on(r.min(rim * 1.05)) + high - down + 1.10 * cover,
+            on(r.min(rim * 1.05)) + high - down + 1.10 * cover + stand,
             colour.lerp(self.ring * 0.10, 0.85 * wet),
         )
     }

@@ -410,6 +410,7 @@ pub static KING: Kind = Kind {
         fat: 0.22,
         corners: [0.58, 0.60],
         shade: 0.035,
+        almond: [0.0, 1.0],
     },
     plumes: &[
         [0.0, 4.2],
