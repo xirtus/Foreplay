@@ -1,0 +1,16 @@
+# MOONSHOT_BLUEPRINT — Outside-the-Box Bets for Instinct v3
+
+## Incumbent Obligations We Delete (`MOAT`)
+- **Per-clip state-machine spaghetti** (Unreal AnimBP / Mecanim) → continuous `SpringInertializer` + `DeepPhasePae` phase manifold (`FPPAE001`).
+- **Per-frame heap allocations & float32 AoS feature scans** → `Q16Block` L2-resident SoA slabs (`3.3×` smaller, `4×` lower p99) + caller-owned scratch arenas.
+- **Separate hero vs crowd animation assets** → single `FPINST03` + rank-4 FiLM adapter manifold shared across hero (`FlatMlp`) and 10k crowd (`QuantizedMlp8`).
+
+## Ranked Wild Bets
+
+| ID | Bet | Hypothesis (3×–1000×) | Smallest Falsification Probe | Kill Criterion |
+| --- | --- | --- | --- | --- |
+| **M1** | **Single-Weight Crowd Distillation (`FPINST03 → int8 WGSL`)** | Quantize one trained `FPINST03` FiLM-conditioned checkpoint per-channel to `int8` inside `CrowdInstinctBank` & a fused `var<workgroup>` compute shader (reusing `#1133` PixSoma runner pattern) to animate 10,000 expressive NPCs on GPU in `< 0.25 ms` with zero CPU pose upload. | Measure angular drift (`°`) and p99 step ms for 10,000 agents (`int8` vs `f32`) in `--release`. | Kill if mean joint error `> 1.5°` vs `f32` or GPU dispatch `> 0.6 ms` at 10k agents. |
+| **M2** | **Rig-Compiled Branchless Physics Kernels (`Skeleton` → DAG)** | Compile `EdgeCarve`, `ImpulseArc`, and contact chains once at rig load into flat `u16` joint index spans (no hardcoded 28-joint `own::skeleton()`), allowing humans, dogs, cranes, and dolphins to share the exact same continuous impulse & carve solver. | Prototype `RigCompiledChain` on human + puma + gull; verify zero name lookups & zero allocs per tick. | Kill if compile overhead `> 1 ms`/rig or runtime exceeds existing solver by `> 1.1×`. |
+| **M3** | **64-Bit-Free Exact `Roaring`/Slab Group Pruning (`QuantizedSoaIndex`)** | Replace `u64` `1 << (clip % 64)` bitmasks (which silently collide at `>= 64` clips) with a 2-word `[u64; 4]` (256-clip) or slice-indexed tag filter + L1-aligned `Q16Block` slab so large `Rocketbox 326` + `AMASS`-scale open corpora stay exact at `< 8 µs` p99. | Benchmark `N = 50,000` frames across 326 clips: exactness vs brute-force + p50/p99 latency (`black_box`). | Kill if false-negative rate `> 0` or p99 `> 20 µs` on Apple M5. |
+| **M4** | **Phase-Conditioned Online Self-Supervision (Zero Clip Loops)** | Drive continuous transitions from a 5-channel `DeepPhasePae` oscillator (`0.83–3.13 Hz` learned bands) + Eris autonomic state (`heart_norm`, `fatigue`, `arousal`) so NPCs seamlessly breathe, limp, fidget, and recover mid-sentence without authored transition clips. | Test `encode_window_into` (0 allocs) feeding a 200-tick walk→stop→talk→flinch sequence; assert zero C1 pops above `2.5×` steady velocity. | Kill if discontinuity spikes exceed inertialized baseline or encoder exceeds `200 µs`. |
+| **M5** | **Dual-Rate Speculative Motion Matching (`M+1` Prefetch)** | Since `Matcher` searches every 3 frames (`100 ms`), run the next-tick `QuantizedSoaIndex` query on an idle core or batched across 64 NPCs in one L2-hot sweep right after contact events instead of synchronously on frame boundary spikes. | Measure frame-time p99 jitter across 256 walkers (sync vs staggered phase-offset batch). | Kill if p99 jitter improves `< 1.5×`. |

@@ -1,0 +1,872 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Zero-alloc [`FlowEngine`]: prioritized multi-layer composition (`Base`, `Overlay`,
+//! `Additive`, `Reflex`), momentum-conserving [`SpringInertializer`] domain swaps,
+//! [`TransitionEnvelope`] handoff, automatic [`EventSink`] merging, and [`choice::Senses`] bridge.
+
+use crate::choice::{Move, Senses};
+use crate::flow_engine::bus::{EventSink, FlowBus};
+use crate::flow_engine::layer::blend_pose_masked;
+use crate::flow_engine::pose::{ContactFlags, LayerMask, MAX_JOINTS, PhaseState, PoseFrame, vec_exp};
+use crate::flow_engine::transition::{FlowSource, FlowTransition, LayerTier, SpringInertializer};
+use bevy_math::{Quat, Vec3};
+use std::f32::consts::LN_2;
+
+/// Maximum simultaneous prioritized layer tiers (`Base`, `Overlay`, `Additive`, `Reflex`).
+pub const MAX_LAYERS: usize = 4;
+
+/// Momentum-carrying pose snapshot handed across domain/source boundaries.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TransitionEnvelope {
+    pub hips: Vec3,
+    pub hips_vel: Vec3,
+    pub rot: [Quat; MAX_JOINTS],
+    pub ang_vel: [Vec3; MAX_JOINTS],
+    pub contact: ContactFlags,
+    pub phase: PhaseState,
+    pub world_pos: Vec3,
+    pub world_yaw: f32,
+}
+
+impl Default for TransitionEnvelope {
+    fn default() -> Self {
+        Self {
+            hips: Vec3::ZERO,
+            hips_vel: Vec3::ZERO,
+            rot: [Quat::IDENTITY; MAX_JOINTS],
+            ang_vel: [Vec3::ZERO; MAX_JOINTS],
+            contact: ContactFlags::NONE,
+            phase: PhaseState::default(),
+            world_pos: Vec3::ZERO,
+            world_yaw: 0.0,
+        }
+    }
+}
+
+impl TransitionEnvelope {
+    /// Capture a [`TransitionEnvelope`] from the current displayed [`PoseFrame`].
+    #[inline]
+    #[must_use]
+    pub fn from_pose(pose: &PoseFrame) -> Self {
+        Self {
+            hips: pose.hips,
+            hips_vel: pose.hips_vel,
+            rot: pose.rot,
+            ang_vel: pose.ang_vel,
+            contact: pose.contact,
+            phase: pose.phase,
+            world_pos: pose.world_pos,
+            world_yaw: pose.world_yaw,
+        }
+    }
+
+    /// Reconstruct a [`PoseFrame`] carrying this envelope's kinematics.
+    #[inline]
+    #[must_use]
+    pub fn to_pose(&self, joint_count: usize) -> PoseFrame {
+        let mut pose = PoseFrame::new(joint_count);
+        pose.hips = self.hips;
+        pose.hips_vel = self.hips_vel;
+        pose.rot = self.rot;
+        pose.ang_vel = self.ang_vel;
+        pose.contact = self.contact;
+        pose.phase = self.phase;
+        pose.world_pos = self.world_pos;
+        pose.world_yaw = self.world_yaw;
+        pose
+    }
+}
+
+/// Bridge [`choice::Senses`] into a fresh [`FlowBus`].
+#[must_use]
+pub fn from_choice_senses(senses: &Senses) -> FlowBus {
+    let mut bus = FlowBus::default();
+    apply_choice_senses(&mut bus, senses);
+    bus
+}
+
+/// Update an existing [`FlowBus`] in place from [`choice::Senses`], preserving
+/// world probes, prosody, body dimensions, and locomotion wish.
+pub fn apply_choice_senses(bus: &mut FlowBus, senses: &Senses) {
+    bus.danger = senses.danger;
+    bus.afloat = senses.afloat;
+    bus.down = senses.down;
+    bus.airborne = matches!(senses.wish, Move::Fall) && !senses.down && !senses.afloat;
+    if senses.danger || matches!(senses.wish, Move::Fight) {
+        bus.style.martial_tension = bus.style.martial_tension.max(0.8);
+    }
+    if senses.danger {
+        bus.style.fear = bus.style.fear.max(0.5);
+    }
+    if matches!(senses.wish, Move::Dance | Move::Play) {
+        bus.style.joy = bus.style.joy.max(0.4);
+    }
+}
+
+/// Recommended [`FlowTransition`] timing when switching between two high-level [`Move`] domains.
+#[must_use]
+pub fn transition_for_move(from: Move, to: Move, urgent: bool) -> FlowTransition {
+    if urgent || matches!(to, Move::Fall | Move::Fight) {
+        FlowTransition {
+            halflife_root: 0.08,
+            halflife_limbs: 0.05,
+            preserve_phase: false,
+            preserve_momentum: true,
+        }
+    } else if matches!(to, Move::Swim | Move::Play) {
+        FlowTransition {
+            halflife_root: 0.13,
+            halflife_limbs: 0.08,
+            preserve_phase: matches!(from, Move::Walk | Move::Swim | Move::Play),
+            preserve_momentum: true,
+        }
+    } else if matches!(to, Move::Dance | Move::Use) {
+        FlowTransition {
+            halflife_root: 0.16,
+            halflife_limbs: 0.11,
+            preserve_phase: matches!(from, Move::Walk | Move::Dance),
+            preserve_momentum: true,
+        }
+    } else {
+        FlowTransition::default()
+    }
+}
+
+struct LayerSlot {
+    source: Box<dyn FlowSource>,
+    weight: f32,
+    target_weight: f32,
+    fade_halflife: f32,
+    mask_override: Option<LayerMask>,
+}
+
+#[derive(Clone, Copy)]
+struct PendingTransition {
+    src: PoseFrame,
+    config: FlowTransition,
+}
+
+/// Borrowed layer input for 100% stack-only [`FlowEngine::step_borrowed`] execution.
+pub struct BorrowedLayer<'a> {
+    pub source: &'a mut dyn FlowSource,
+    pub weight: f32,
+    pub mask_override: Option<LayerMask>,
+}
+
+/// Zero-alloc runtime composer for Instinct FLOW.
+///
+/// Manages up to 4 prioritized layer tiers (`Base`, `Overlay`, `Additive`, `Reflex`),
+/// inertializes `Base` swaps with [`SpringInertializer`] while conserving linear and
+/// angular momentum (with 1-frame back-projection for $C^1$ continuity on the swap tick),
+/// merges per-layer [`EventSink`]s without heap allocations, and exposes
+/// [`TransitionEnvelope`] snapshots.
+pub struct FlowEngine {
+    slots: [Option<LayerSlot>; MAX_LAYERS],
+    inertializer: SpringInertializer,
+    pending_transition: Option<PendingTransition>,
+    last_pose: PoseFrame,
+    has_stepped: bool,
+    // Pre-allocated inline scratch buffers: zero heap allocation inside step().
+    scratch_base: PoseFrame,
+    scratch_layer: PoseFrame,
+    scratch_blend: PoseFrame,
+    scratch_events: EventSink,
+}
+
+impl Default for FlowEngine {
+    fn default() -> Self {
+        Self::new(0)
+    }
+}
+
+impl FlowEngine {
+    /// Create a new [`FlowEngine`] pre-sized for `default_joints` (stack-allocated up to [`MAX_JOINTS`]).
+    #[must_use]
+    pub fn new(default_joints: usize) -> Self {
+        Self {
+            slots: [None, None, None, None],
+            inertializer: SpringInertializer::default(),
+            pending_transition: None,
+            last_pose: PoseFrame::new(default_joints),
+            has_stepped: false,
+            scratch_base: PoseFrame::new(default_joints),
+            scratch_layer: PoseFrame::new(default_joints),
+            scratch_blend: PoseFrame::new(default_joints),
+            scratch_events: EventSink::new(),
+        }
+    }
+
+    /// Bridge [`choice::Senses`] into a fresh [`FlowBus`].
+    #[inline]
+    #[must_use]
+    pub fn from_choice_senses(senses: &Senses) -> FlowBus {
+        from_choice_senses(senses)
+    }
+
+    /// Install or replace a layer in the slot matching `source.tier()`.
+    ///
+    /// Replacing an active `LayerTier::Base` source automatically arms a
+    /// momentum-conserving [`SpringInertializer`] transition using `FlowTransition::default()`.
+    /// Returns any displaced source without allocating.
+    pub fn set_layer(&mut self, source: Box<dyn FlowSource>) -> Option<Box<dyn FlowSource>> {
+        let tier = source.tier();
+        if tier == LayerTier::Base {
+            return self.swap_base(source, FlowTransition::default());
+        }
+        let idx = tier as usize;
+        let prev = self.slots[idx].replace(LayerSlot {
+            source,
+            weight: 1.0,
+            target_weight: 1.0,
+            fade_halflife: 0.0,
+            mask_override: None,
+        });
+        prev.map(|s| s.source)
+    }
+
+    /// Swap the `LayerTier::Base` source with explicit [`FlowTransition`] settings.
+    ///
+    /// If the engine has already stepped at least once, captures the last displayed
+    /// pose and velocities so the next [`Self::step`] inertializes smoothly across
+    /// the domain boundary. Returns the previous `Base` source so callers can reuse
+    /// pre-allocated boxes with zero heap allocations.
+    pub fn swap_base(
+        &mut self,
+        new_base: Box<dyn FlowSource>,
+        config: FlowTransition,
+    ) -> Option<Box<dyn FlowSource>> {
+        if self.has_stepped {
+            self.pending_transition = Some(PendingTransition { src: self.last_pose, config });
+        }
+        let prev = self.slots[LayerTier::Base as usize].replace(LayerSlot {
+            source: new_base,
+            weight: 1.0,
+            target_weight: 1.0,
+            fade_halflife: 0.0,
+            mask_override: None,
+        });
+        prev.map(|s| s.source)
+    }
+
+    /// Swap the `LayerTier::Base` source using an external [`TransitionEnvelope`]
+    /// (for example, one emitted by [`crate::choice::Chooser::step_with_envelope`]).
+    pub fn swap_base_with_envelope(
+        &mut self,
+        new_base: Box<dyn FlowSource>,
+        envelope: &TransitionEnvelope,
+        joint_count: usize,
+        config: FlowTransition,
+    ) -> Option<Box<dyn FlowSource>> {
+        self.pending_transition =
+            Some(PendingTransition { src: envelope.to_pose(joint_count), config });
+        let prev = self.slots[LayerTier::Base as usize].replace(LayerSlot {
+            source: new_base,
+            weight: 1.0,
+            target_weight: 1.0,
+            fade_halflife: 0.0,
+            mask_override: None,
+        });
+        prev.map(|s| s.source)
+    }
+
+    /// Arm a spring-inertialized transition on the next step (useful with [`Self::step_borrowed`]).
+    #[inline]
+    pub fn arm_transition(&mut self, config: FlowTransition) {
+        if self.has_stepped {
+            self.pending_transition = Some(PendingTransition { src: self.last_pose, config });
+        }
+    }
+
+    /// Arm a transition explicitly from an external [`TransitionEnvelope`].
+    #[inline]
+    pub fn arm_transition_from_envelope(
+        &mut self,
+        envelope: &TransitionEnvelope,
+        joint_count: usize,
+        config: FlowTransition,
+    ) {
+        self.pending_transition =
+            Some(PendingTransition { src: envelope.to_pose(joint_count), config });
+    }
+
+    /// Remove and return the layer in `tier`, if any.
+    pub fn clear_layer(&mut self, tier: LayerTier) -> Option<Box<dyn FlowSource>> {
+        self.slots[tier as usize].take().map(|s| s.source)
+    }
+
+    /// Set the immediate blend weight (`0.0..=1.0`) for `tier` (no fade).
+    #[inline]
+    pub fn set_layer_weight(&mut self, tier: LayerTier, weight: f32) {
+        if let Some(slot) = &mut self.slots[tier as usize] {
+            let w = weight.clamp(0.0, 1.0);
+            slot.weight = w;
+            slot.target_weight = w;
+            slot.fade_halflife = 0.0;
+        }
+    }
+
+    /// Smoothly fade `tier` toward `target_weight` with exponential `halflife` (seconds).
+    #[inline]
+    pub fn fade_layer_weight(&mut self, tier: LayerTier, target_weight: f32, halflife: f32) {
+        if let Some(slot) = &mut self.slots[tier as usize] {
+            slot.target_weight = target_weight.clamp(0.0, 1.0);
+            slot.fade_halflife = halflife.max(0.0);
+            if slot.fade_halflife <= 1e-5 {
+                slot.weight = slot.target_weight;
+            }
+        }
+    }
+
+    /// Override the [`LayerMask`] of an installed tier (`None` restores `source.mask()`).
+    #[inline]
+    pub fn set_layer_mask(&mut self, tier: LayerTier, mask: Option<LayerMask>) {
+        if let Some(slot) = &mut self.slots[tier as usize] {
+            slot.mask_override = mask;
+        }
+    }
+
+    /// Current blend weight of `tier` (`0.0` if empty).
+    #[inline]
+    #[must_use]
+    pub fn layer_weight(&self, tier: LayerTier) -> f32 {
+        self.slots[tier as usize].as_ref().map_or(0.0, |s| s.weight)
+    }
+
+    /// Number of currently occupied layer slots (`0..=4`).
+    #[inline]
+    #[must_use]
+    pub fn active_layer_count(&self) -> usize {
+        self.slots.iter().filter(|s| s.is_some()).count()
+    }
+
+    /// Capture the current [`TransitionEnvelope`] from the last stepped pose.
+    #[inline]
+    #[must_use]
+    pub fn envelope(&self) -> TransitionEnvelope {
+        TransitionEnvelope::from_pose(&self.last_pose)
+    }
+
+    /// Read-only access to the active [`SpringInertializer`] (for convergence diagnostics).
+    #[inline]
+    #[must_use]
+    pub fn inertializer(&self) -> &SpringInertializer {
+        &self.inertializer
+    }
+
+    /// Last displayed [`PoseFrame`].
+    #[inline]
+    #[must_use]
+    pub fn last_pose(&self) -> &PoseFrame {
+        &self.last_pose
+    }
+
+    /// Reset inertializer state and history.
+    pub fn reset(&mut self) {
+        self.inertializer.reset();
+        self.pending_transition = None;
+        self.has_stepped = false;
+    }
+
+    /// Advance all active owned layers by `dt`, apply momentum-conserving inertialization
+    /// on base swaps, compose prioritized tiers (`Base -> Overlay -> Additive -> Reflex`),
+    /// and merge all emitted [`EventSink`]s. Performs **zero heap allocations**.
+    pub fn step(&mut self, bus: &FlowBus, dt: f32, out: &mut PoseFrame, events: &mut EventSink) {
+        events.clear();
+        let safe_dt = dt.max(0.0);
+
+        // 1. Evaluate Base tier (index 0).
+        if let Some(base_slot) = &mut self.slots[LayerTier::Base as usize] {
+            self.scratch_events.clear();
+            self.scratch_base.joint_count = out.joint_count.max(self.last_pose.joint_count);
+            base_slot.source.evaluate(bus, safe_dt, &mut self.scratch_base, &mut self.scratch_events);
+            merge_events(&self.scratch_events, events);
+        } else {
+            self.scratch_base = self.last_pose;
+        }
+
+        // 2. Apply pending or active SpringInertializer to Base pose.
+        self.apply_base_inertializer(safe_dt);
+
+        // 3. Compose higher-priority tiers in strict order: Overlay -> Additive -> Reflex.
+        let mut current_in_base = true;
+        for tier in [LayerTier::Overlay, LayerTier::Additive, LayerTier::Reflex] {
+            let idx = tier as usize;
+            let Some(slot) = &mut self.slots[idx] else {
+                continue;
+            };
+            advance_fade(slot, safe_dt);
+            if slot.weight <= 1e-6 {
+                continue;
+            }
+            let (base_ref, out_mut) = if current_in_base {
+                (&self.scratch_base, &mut self.scratch_blend)
+            } else {
+                (&self.scratch_blend, &mut self.scratch_base)
+            };
+
+            self.scratch_layer.joint_count = base_ref.joint_count;
+            self.scratch_events.clear();
+            slot.source.evaluate(bus, safe_dt, &mut self.scratch_layer, &mut self.scratch_events);
+            merge_events(&self.scratch_events, events);
+
+            let raw_mask = slot.mask_override.unwrap_or_else(|| slot.source.mask());
+            let mask = if slot.weight >= 1.0 - 1e-6 { raw_mask } else { raw_mask.scaled(slot.weight) };
+            let additive = tier == LayerTier::Additive;
+            blend_pose_masked(base_ref, &self.scratch_layer, &mask, additive, out_mut);
+            current_in_base = !current_in_base;
+        }
+
+        let final_pose = if current_in_base { &self.scratch_base } else { &self.scratch_blend };
+        *out = *final_pose;
+        self.last_pose = *final_pose;
+        self.has_stepped = true;
+    }
+
+    /// 100% stack-only step accepting borrowed layers (indexed by `LayerTier as usize`).
+    /// Never touches the heap, even during setup or domain swaps.
+    pub fn step_borrowed(
+        &mut self,
+        mut layers: [Option<BorrowedLayer<'_>>; MAX_LAYERS],
+        bus: &FlowBus,
+        dt: f32,
+        out: &mut PoseFrame,
+        events: &mut EventSink,
+    ) {
+        events.clear();
+        let safe_dt = dt.max(0.0);
+
+        if let Some(base) = &mut layers[LayerTier::Base as usize] {
+            self.scratch_events.clear();
+            self.scratch_base.joint_count = out.joint_count.max(self.last_pose.joint_count);
+            base.source.evaluate(bus, safe_dt, &mut self.scratch_base, &mut self.scratch_events);
+            merge_events(&self.scratch_events, events);
+        } else {
+            self.scratch_base = self.last_pose;
+        }
+
+        self.apply_base_inertializer(safe_dt);
+
+        let mut current_in_base = true;
+        for tier in [LayerTier::Overlay, LayerTier::Additive, LayerTier::Reflex] {
+            let Some(layer) = &mut layers[tier as usize] else {
+                continue;
+            };
+            let w = layer.weight.clamp(0.0, 1.0);
+            if w <= 1e-6 {
+                continue;
+            }
+            let (base_ref, out_mut) = if current_in_base {
+                (&self.scratch_base, &mut self.scratch_blend)
+            } else {
+                (&self.scratch_blend, &mut self.scratch_base)
+            };
+
+            self.scratch_layer.joint_count = base_ref.joint_count;
+            self.scratch_events.clear();
+            layer.source.evaluate(bus, safe_dt, &mut self.scratch_layer, &mut self.scratch_events);
+            merge_events(&self.scratch_events, events);
+
+            let raw_mask = layer.mask_override.unwrap_or_else(|| layer.source.mask());
+            let mask = if w >= 1.0 - 1e-6 { raw_mask } else { raw_mask.scaled(w) };
+            let additive = tier == LayerTier::Additive;
+            blend_pose_masked(base_ref, &self.scratch_layer, &mask, additive, out_mut);
+            current_in_base = !current_in_base;
+        }
+
+        let final_pose = if current_in_base { &self.scratch_base } else { &self.scratch_blend };
+        *out = *final_pose;
+        self.last_pose = *final_pose;
+        self.has_stepped = true;
+    }
+
+    fn apply_base_inertializer(&mut self, dt: f32) {
+        if let Some(pending) = self.pending_transition.take() {
+            self.inertializer.config = pending.config;
+            if pending.config.preserve_phase {
+                preserve_contact_phase(&pending.src.phase, &mut self.scratch_base.phase, dt);
+            }
+            // Back-project the new base pose by `dt` to match `pending.src`'s timestamp
+            // so the spring decay step yields exact C1 velocity continuity on the swap tick.
+            let mut dst_prev = self.scratch_base;
+            if dt > 1e-6 && pending.config.preserve_momentum {
+                let n = dst_prev.count();
+                dst_prev.hips -= dst_prev.hips_vel * dt;
+                for j in 0..n {
+                    dst_prev.rot[j] = (vec_exp(-dst_prev.ang_vel[j] * dt) * dst_prev.rot[j]).normalize();
+                }
+            }
+            self.inertializer.transition(&pending.src, &dst_prev);
+        }
+        if self.inertializer.active_joints > 0 && dt > 0.0 {
+            self.inertializer.apply(&mut self.scratch_base, dt);
+        }
+    }
+}
+
+#[inline]
+fn advance_fade(slot: &mut LayerSlot, dt: f32) {
+    if (slot.weight - slot.target_weight).abs() <= 1e-5 {
+        slot.weight = slot.target_weight;
+        return;
+    }
+    if slot.fade_halflife <= 1e-5 || dt <= 0.0 {
+        slot.weight = slot.target_weight;
+        return;
+    }
+    let alpha = 1.0 - (-LN_2 * dt / slot.fade_halflife).exp();
+    slot.weight += (slot.target_weight - slot.weight) * alpha;
+    if (slot.weight - slot.target_weight).abs() <= 1e-4 {
+        slot.weight = slot.target_weight;
+    }
+}
+
+#[inline]
+fn merge_events(src: &EventSink, dst: &mut EventSink) {
+    let len = src.len as usize;
+    for i in 0..len {
+        if let Some(ev) = src.events[i]
+            && !dst.push(ev)
+        {
+            break;
+        }
+    }
+}
+
+#[inline]
+fn preserve_contact_phase(src: &PhaseState, dst: &mut PhaseState, dt: f32) {
+    let freq = if dst.freq_hz > 1e-4 { dst.freq_hz } else { src.freq_hz };
+    if freq > 1e-4 {
+        dst.freq_hz = freq;
+        dst.cycle = (src.cycle + freq * dt).rem_euclid(1.0);
+    } else {
+        dst.cycle = src.cycle;
+    }
+    // Preserve non-zero DeepPhase manifold channels if the destination hasn't populated them.
+    let dst_energy: f32 = dst.manifold.iter().map(|c| c[0] * c[0] + c[1] * c[1]).sum();
+    if dst_energy < 1e-6 {
+        dst.manifold = src.manifold;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flow_engine::bus::FlowEvent;
+    use crate::flow_engine::layer::{head_neck, own_joints, spine_only, upper_body};
+    use crate::flow_engine::pose::{ContactPoint, quat_log};
+    use crate::own;
+    use crate::skeleton::Globals;
+    use std::f32::consts::TAU;
+
+    /// Smooth continuous test source with analytical velocities and foot anchors.
+    struct AnalyticSource {
+        tier: LayerTier,
+        mask: LayerMask,
+        time: f32,
+        freq_hz: f32,
+        amp_rad: f32,
+        hips_y: f32,
+        hips_z_vel: f32,
+        emit_event: Option<FlowEvent>,
+        joints: usize,
+    }
+
+    impl AnalyticSource {
+        fn base(joints: usize, freq_hz: f32, amp_rad: f32, hips_y: f32, hips_z_vel: f32) -> Self {
+            Self {
+                tier: LayerTier::Base,
+                mask: LayerMask::FULL,
+                time: 0.0,
+                freq_hz,
+                amp_rad,
+                hips_y,
+                hips_z_vel,
+                emit_event: None,
+                joints,
+            }
+        }
+    }
+
+    impl FlowSource for AnalyticSource {
+        fn tier(&self) -> LayerTier {
+            self.tier
+        }
+
+        fn mask(&self) -> LayerMask {
+            self.mask
+        }
+
+        fn evaluate(&mut self, _bus: &FlowBus, dt: f32, out: &mut PoseFrame, events: &mut EventSink) {
+            self.time += dt;
+            let w = TAU * self.freq_hz;
+            let phase = self.time * w;
+            out.joint_count = self.joints as u8;
+            out.world_pos = Vec3::new(0.0, 0.0, self.hips_z_vel * self.time);
+            out.world_yaw = 0.0;
+            out.hips = Vec3::new(0.0, self.hips_y + 0.03 * phase.sin(), 0.0);
+            out.hips_vel = Vec3::new(0.0, 0.03 * w * phase.cos(), self.hips_z_vel);
+            out.phase = PhaseState {
+                cycle: (self.time * self.freq_hz).rem_euclid(1.0),
+                freq_hz: self.freq_hz,
+                manifold: [[phase.cos(), phase.sin()]; 5],
+            };
+            out.contact = ContactFlags::LEFT_FOOT;
+            out.foot_anchors[0] = ContactPoint::at(Vec3::new(0.1, 0.0, 0.0), Vec3::Y, 1.0);
+            out.foot_anchors[1] = ContactPoint::default();
+
+            for j in 0..self.joints {
+                let offset = j as f32 * 0.25;
+                let angle = self.amp_rad * (phase + offset).sin();
+                let omega = self.amp_rad * w * (phase + offset).cos();
+                out.rot[j] = Quat::from_rotation_x(angle);
+                out.ang_vel[j] = Vec3::new(omega, 0.0, 0.0);
+            }
+            if let Some(ev) = self.emit_event {
+                events.push(ev);
+            }
+        }
+    }
+
+    #[test]
+    fn cross_domain_switch_preserves_velocity_without_pop() {
+        let sk = own::skeleton();
+        let dt = 1.0 / 60.0;
+        let bus = FlowBus::default();
+        let mut engine = FlowEngine::new(sk.len());
+
+        // Start in Walk-like domain A.
+        let src_a = AnalyticSource::base(sk.len(), 1.2, 0.55, 0.94, 1.5);
+        engine.set_layer(Box::new(src_a));
+
+        let mut pose = PoseFrame::new(sk.len());
+        let mut events = EventSink::new();
+        for _ in 0..20 {
+            engine.step(&bus, dt, &mut pose, &mut events);
+        }
+        let pre_swap_pose = pose;
+
+        // Swap to a sharply different Ski-like domain B (different height, phase, amplitude).
+        let mut src_b = AnalyticSource::base(sk.len(), 0.7, -0.85, 0.72, 5.0);
+        src_b.time = 0.63;
+        engine.swap_base(Box::new(src_b), FlowTransition::default());
+
+        // Evaluate the exact swap tick.
+        engine.step(&bus, dt, &mut pose, &mut events);
+
+        // Verify C1 angular-velocity continuity on the swap tick across all 28 joints!
+        for j in 0..sk.len() {
+            let realized_omega = quat_log(pose.rot[j] * pre_swap_pose.rot[j].inverse()) / dt;
+            let expected_omega = pre_swap_pose.ang_vel[j];
+            let diff = (realized_omega - expected_omega).length();
+            // Spring damping accelerates gently over dt, but there must be zero discontinuity pop.
+            assert!(
+                diff < 4.0,
+                "joint {j} velocity pop too high: realized={realized_omega:?}, expected={expected_omega:?}, diff={diff}"
+            );
+        }
+
+        // Verify hips height didn't teleport on the swap tick (0.94 -> 0.72 would be 22 cm raw!).
+        let hips_jump = (pose.hips.y - pre_swap_pose.hips.y).abs();
+        assert!(hips_jump < 0.025, "hips teleported by {hips_jump} m on swap tick");
+
+        // Verify contact phase continuity when preserve_phase is enabled.
+        let expected_phase = (pre_swap_pose.phase.cycle + 0.7 * dt).rem_euclid(1.0);
+        assert!((pose.phase.cycle - expected_phase).abs() < 1e-4);
+    }
+
+    #[test]
+    fn masked_upper_body_overlay_has_zero_lower_body_drift_or_skate() {
+        let sk = own::skeleton();
+        let dt = 1.0 / 60.0;
+        let bus = FlowBus::default();
+
+        // Reference engine: Base only.
+        let mut ref_engine = FlowEngine::new(sk.len());
+        ref_engine.set_layer(Box::new(AnalyticSource::base(sk.len(), 1.0, 0.4, 0.94, 1.4)));
+
+        // Layered engine: identical Base + aggressive upper-body Overlay.
+        let mut layered = FlowEngine::new(sk.len());
+        layered.set_layer(Box::new(AnalyticSource::base(sk.len(), 1.0, 0.4, 0.94, 1.4)));
+        let mut overlay = AnalyticSource::base(sk.len(), 3.0, 1.2, 2.0, 9.0);
+        overlay.tier = LayerTier::Overlay;
+        overlay.mask = upper_body(&sk);
+        overlay.emit_event = Some(FlowEvent::StrikeImpact {
+            hand_or_foot: 1,
+            world_pos: Vec3::new(0.5, 1.4, 0.6),
+            impulse_ns: 120.0,
+        });
+        layered.set_layer(Box::new(overlay));
+
+        let mut ref_pose = PoseFrame::new(sk.len());
+        let mut lay_pose = PoseFrame::new(sk.len());
+        let mut ref_ev = EventSink::new();
+        let mut lay_ev = EventSink::new();
+        let mut fk_ref = Globals::default();
+        let mut fk_lay = Globals::default();
+
+        for step in 0..60 {
+            // Toggle overlay abruptly every 10 frames!
+            layered.set_layer_weight(LayerTier::Overlay, if (step / 10) % 2 == 0 { 1.0 } else { 0.0 });
+            ref_engine.step(&bus, dt, &mut ref_pose, &mut ref_ev);
+            layered.step(&bus, dt, &mut lay_pose, &mut lay_ev);
+
+            // Foot anchors must be bit-exact identical.
+            assert_eq!(lay_pose.foot_anchors, ref_pose.foot_anchors);
+            assert_eq!(lay_pose.hips, ref_pose.hips);
+
+            // Full FK check on both feet: 0.0 mm drift!
+            sk.fk(ref_pose.hips, &ref_pose.rot[..sk.len()], &mut fk_ref);
+            sk.fk(lay_pose.hips, &lay_pose.rot[..sk.len()], &mut fk_lay);
+            let l_err = fk_lay.pos[own_joints::LEFT_FOOT].distance(fk_ref.pos[own_joints::LEFT_FOOT]);
+            let r_err = fk_lay.pos[own_joints::RIGHT_FOOT].distance(fk_ref.pos[own_joints::RIGHT_FOOT]);
+            assert!(l_err < 1e-6, "left foot drifted {l_err} m at step {step}");
+            assert!(r_err < 1e-6, "right foot drifted {r_err} m at step {step}");
+
+            // Confirm overlay actually moved upper body when active and merged its event.
+            if (step / 10) % 2 == 0 {
+                assert!(lay_ev.len >= 1);
+                let hand_diff = fk_lay.pos[own_joints::LEFT_HAND].distance(fk_ref.pos[own_joints::LEFT_HAND]);
+                assert!(hand_diff > 0.01 || step == 0);
+            }
+        }
+    }
+
+    #[test]
+    fn reflex_tier_overrides_overlay_and_additive_and_merges_events() {
+        let sk = own::skeleton();
+        let dt = 1.0 / 60.0;
+        let bus = FlowBus::default();
+        let mut engine = FlowEngine::new(sk.len());
+
+        struct ConstSource {
+            tier: LayerTier,
+            mask: LayerMask,
+            q: Quat,
+            ev: FlowEvent,
+        }
+        impl FlowSource for ConstSource {
+            fn tier(&self) -> LayerTier {
+                self.tier
+            }
+            fn mask(&self) -> LayerMask {
+                self.mask
+            }
+            fn evaluate(&mut self, _b: &FlowBus, _dt: f32, out: &mut PoseFrame, events: &mut EventSink) {
+                out.joint_count = own_joints::COUNT as u8;
+                out.rot = [self.q; MAX_JOINTS];
+                events.push(self.ev);
+            }
+        }
+
+        let q_base = Quat::from_rotation_y(0.1);
+        let q_over = Quat::from_rotation_y(0.6);
+        let q_add = Quat::from_rotation_x(0.2);
+        let q_reflex = Quat::from_rotation_z(-0.9);
+
+        engine.set_layer(Box::new(ConstSource {
+            tier: LayerTier::Base,
+            mask: LayerMask::FULL,
+            q: q_base,
+            ev: FlowEvent::Footstep { foot: 0, world_pos: Vec3::ZERO, speed: 1.0 },
+        }));
+        engine.set_layer(Box::new(ConstSource {
+            tier: LayerTier::Overlay,
+            mask: upper_body(&sk),
+            q: q_over,
+            ev: FlowEvent::EdgeSpray { edge: 0, world_pos: Vec3::ZERO, intensity: 0.5 },
+        }));
+        engine.set_layer(Box::new(ConstSource {
+            tier: LayerTier::Additive,
+            mask: spine_only(&sk),
+            q: q_add,
+            ev: FlowEvent::StrikeImpact { hand_or_foot: 0, world_pos: Vec3::ZERO, impulse_ns: 10.0 },
+        }));
+        engine.set_layer(Box::new(ConstSource {
+            tier: LayerTier::Reflex,
+            mask: head_neck(&sk),
+            q: q_reflex,
+            ev: FlowEvent::CraterShockwave {
+                world_pos: Vec3::ZERO,
+                normal: Vec3::Y,
+                impulse_ns: 500.0,
+                radius_m: 3.0,
+            },
+        }));
+
+        let mut pose = PoseFrame::new(sk.len());
+        let mut events = EventSink::new();
+        engine.step(&bus, dt, &mut pose, &mut events);
+
+        // All 4 layer events merged automatically.
+        assert_eq!(events.len, 4);
+        // Legs keep Base.
+        assert!(pose.rot[own_joints::LEFT_LEG].dot(q_base).abs() > 0.9999);
+        // Arms take Overlay.
+        assert!(pose.rot[own_joints::LEFT_ARM].dot(q_over).abs() > 0.9999);
+        // Spine has Overlay + Additive delta.
+        let expected_spine = (q_add * q_over).normalize();
+        assert!(pose.rot[own_joints::CHEST].dot(expected_spine).abs() > 0.9999);
+        // Head/neck overridden by highest-priority Reflex.
+        assert!(pose.rot[own_joints::HEAD].dot(q_reflex).abs() > 0.9999);
+    }
+
+    #[test]
+    fn spring_inertializer_converges_monotonically_to_target() {
+        let sk = own::skeleton();
+        let dt = 1.0 / 60.0;
+        let bus = FlowBus::default();
+        let mut engine = FlowEngine::new(sk.len());
+
+        let mut src_a = AnalyticSource::base(sk.len(), 0.0, 0.0, 0.94, 0.0);
+        src_a.amp_rad = 0.0;
+        engine.set_layer(Box::new(src_a));
+        let mut pose = PoseFrame::new(sk.len());
+        let mut events = EventSink::new();
+        engine.step(&bus, dt, &mut pose, &mut events);
+
+        // Swap to a constant rotated target 1.0 rad away.
+        struct StaticPose(Quat, Vec3);
+        impl FlowSource for StaticPose {
+            fn tier(&self) -> LayerTier {
+                LayerTier::Base
+            }
+            fn evaluate(&mut self, _b: &FlowBus, _dt: f32, out: &mut PoseFrame, _e: &mut EventSink) {
+                out.joint_count = own_joints::COUNT as u8;
+                out.hips = self.1;
+                out.rot = [self.0; MAX_JOINTS];
+                out.ang_vel = [Vec3::ZERO; MAX_JOINTS];
+            }
+        }
+
+        let target_q = Quat::from_rotation_x(1.0);
+        let target_hips = Vec3::new(0.0, 0.60, 0.0);
+        engine.swap_base(Box::new(StaticPose(target_q, target_hips)), FlowTransition::default());
+
+        let mut prev_err = f32::MAX;
+        for step in 0..90 {
+            engine.step(&bus, dt, &mut pose, &mut events);
+            let err = engine.inertializer().max_offset_rad();
+            assert!(err <= prev_err + 1e-5, "non-monotonic convergence at step {step}: {err} > {prev_err}");
+            prev_err = err;
+        }
+        // After 1.5 s (~10+ halflives), residual offset must be negligible.
+        assert!(engine.inertializer().max_offset_rad() < 1e-3);
+        assert!(pose.hips.distance(target_hips) < 1e-3);
+    }
+
+    #[test]
+    fn choice_senses_bridge_maps_flags_and_affect() {
+        let senses = Senses { wish: Move::Fight, afloat: false, down: false, danger: true };
+        let bus = FlowEngine::from_choice_senses(&senses);
+        assert!(bus.danger);
+        assert!(!bus.afloat);
+        assert!(!bus.down);
+        assert!(bus.style.martial_tension >= 0.8);
+        assert!(bus.style.fear >= 0.5);
+
+        let airborne = Senses { wish: Move::Fall, afloat: false, down: false, danger: false };
+        assert!(from_choice_senses(&airborne).airborne);
+    }
+}

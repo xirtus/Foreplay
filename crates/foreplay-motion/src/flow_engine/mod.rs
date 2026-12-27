@@ -1,0 +1,73 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Instinct `flow_engine`: zero-alloc motion-matching index, FiLM-conditioned
+//! flat MLP (`FPINST03`), DeepPhase periodic autoencoder (`FPPAE001`),
+//! anatomical layer masking, and spring inertialization.
+//!
+//! Kept intentionally separate from [`crate::flow`] (continuous momentum &
+//! balance layer) so both compose cleanly with zero duplication.
+
+pub mod bus;
+pub mod engine;
+pub mod flat_mlp;
+pub mod index;
+pub mod kdtree;
+pub mod layer;
+pub mod phase;
+pub mod pose;
+pub mod style_cond;
+pub mod transition;
+
+pub use bus::{EventSink, FlowBus, FlowEvent, NeighborProbe, ProsodyFrame, StyleVector, WorldProbes};
+pub use engine::{
+    BorrowedLayer, FlowEngine, MAX_LAYERS, TransitionEnvelope, apply_choice_senses,
+    from_choice_senses, transition_for_move,
+};
+pub use flat_mlp::{
+    FPINST03_MAGIC, FPINST03_VERSION, FlatLayer, FlatMlp, FlatMlpError, LANE, MlpBatch8Scratch,
+    MlpScratch, SCRATCH_CAP, fast_silu, pad_lane,
+};
+pub use index::{FeatureIndex, SearchHit, SearchQuery};
+pub use kdtree::{BLOCK, F32Block, Q16Block, QuantizedSoaIndex};
+pub use layer::{
+    AnatomicalMasks, blend_pose_masked, full_body, head_neck, invert_mask, left_arm, lower_body,
+    right_arm, spine_only, union_mask, upper_body,
+};
+pub use phase::{
+    DeepPhasePae, FPPAE001_MAGIC, FPPAE001_VERSION, PHASE_AUGMENTED_DIMS, PHASE_CHANNELS,
+    PHASE_MANIFOLD_DIMS, PaeError, PhaseChannel, PhaseManifold, augment_feature_37d,
+    wrap_phase_rad,
+};
+pub use pose::{
+    ContactFlags, ContactPoint, LayerMask, MAX_JOINTS, PhaseState, PoseFrame, quat_log, vec_exp,
+};
+pub use style_cond::{PostureBias, STYLE_RANK, StyleAdapter, extract_posture_bias};
+pub use transition::{FlowSource, FlowTransition, LayerTier, SpringInertializer};
+
+#[cfg(test)]
+mod facade_tests {
+    use super::*;
+
+    #[test]
+    fn facade_exports_flow_engine_entry_points() {
+        let _engine = FlowEngine::new(28);
+        let _env = TransitionEnvelope::default();
+        let _masks = AnatomicalMasks::own_standard();
+        let _bus = from_choice_senses(&crate::choice::Senses::default());
+        let _scratch = MlpScratch::new();
+        let _batch_scratch = MlpBatch8Scratch::new();
+        let _adapter = StyleAdapter::identity(16);
+        let _silu = fast_silu(0.5);
+        let mut out = PoseFrame::new(28);
+        let base = PoseFrame::new(28);
+        let over = PoseFrame::new(28);
+        blend_pose_masked(&base, &over, &_masks.upper_body, false, &mut out);
+        let _idx: QuantizedSoaIndex =
+            QuantizedSoaIndex::from_features(&[], &[], &[], &[], &[]);
+        let _mlp_ty: Option<FlatMlp> = None;
+        assert!(_silu.is_finite());
+        assert!(_idx.is_empty());
+    }
+}
