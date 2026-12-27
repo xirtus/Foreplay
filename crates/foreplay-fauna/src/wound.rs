@@ -56,6 +56,8 @@ pub struct Corner {
     pub normal: Vec3,
     /// Linear, with the blood on it.
     pub colour: Vec3,
+    /// The same of skin without that blood.
+    pub bare: Vec3,
     /// Where on the animal at rest it belongs, for its coat.
     pub rest: Vec3,
     /// On skin, where on the patch it is, from -1 to 1 both ways, as [`Wound::stain`] is laid.
@@ -184,6 +186,14 @@ fn nearest(body: &Body, p: Vec3) -> Option<([u32; 3], Vec3, f32)> {
         }
     }
     best
+}
+
+/// How much of its blood a place `far` from the middle of the patch keeps, 1 at the rim: the rest
+/// of the animal takes none, so it runs out in the coat before that, further here and less far there.
+fn soaks(rest: Vec3, far: f32) -> f32 {
+    let p = rest * 95.0;
+    let ragged = 0.5 + 0.25 * ((p.x + 1.7 * p.z).sin() * (1.3 * p.y).cos() + (2.3 * p.z - p.y).sin());
+    smooth(0.97 - 0.24 * ragged, 0.80 - 0.24 * ragged, far)
 }
 
 fn bloody(colour: Vec3, thick: f32) -> Vec3 {
@@ -417,6 +427,11 @@ impl Wound {
     /// The same for the vertices of the body it was made from. The patch goes on a little beyond them.
     pub fn covered(&self) -> &[u32] {
         &self.covered
+    }
+
+    /// Which way the fibres run on the animal at rest.
+    pub fn fibres(&self) -> Vec3 {
+        self.frame[2]
     }
 
     /// The middle of the patch on the animal at rest.
@@ -654,7 +669,9 @@ impl Wound {
                 }
             }
             let at = place.transform_point3(p);
-            let high = at.y - ground(at) - 0.004;
+            // Where the body itself is pressed into soft ground, that does not push its skin off. Two
+            // centimetres are for how skin sags: with less, the drag of a kill wore it through.
+            let high = at.y - ground(at).min(place.transform_point3(home).y - 0.02) - 0.004;
             if high < best.0 {
                 best = (high, -down);
             }
@@ -796,9 +813,9 @@ impl Wound {
             let r = s.root[i] as usize;
             let on = s.rest[r].2 / half;
             let q = ((on * 0.5 + 0.5) * N as f32).clamp(Vec2::ZERO, Vec2::splat(N as f32 - 1.0));
-            let wet = stain[q.y as usize * N + q.x as usize];
+            let wet = stain[q.y as usize * N + q.x as usize] * soaks(s.rest[r].0, s.rest[r].2.length() / self.wide);
             let n = ways[r].transform_vector3(normals[i]).normalize_or(Vec3::Y);
-            Corner { pos: ways[r].transform_point3(s.at[i] - normals[i] * deep), normal: n, colour: self.colours[r], rest: s.rest[r].0, on, wet }
+            Corner { pos: ways[r].transform_point3(s.at[i] - normals[i] * deep), normal: n, colour: self.colours[r], bare: self.colours[r], rest: s.rest[r].0, on, wet }
         };
         let gone = |t: &[u32; 3]| t.iter().any(|&i| self.eaten(i as usize)) && s.rest[s.root[t[0] as usize] as usize].2.length() < self.wide;
         let whole = |t: &[u32; 3]| holds(t.map(|i| s.rest[s.root[i as usize] as usize].0), t.map(|i| s.at[i as usize]), 0.5 * self.jaw);
@@ -814,7 +831,7 @@ impl Wound {
         let mut inner: Vec<Corner> = (0..s.at.len())
             .map(|i| {
                 let c = corner(i, thick);
-                Corner { colour: bloody(white, 0.6 * c.wet), normal: -c.normal, ..c }
+                Corner { colour: bloody(white, 0.6 * c.wet), bare: white, normal: -c.normal, ..c }
             })
             .collect();
         let mut under: Vec<u32> = Vec::new();
@@ -833,7 +850,7 @@ impl Wound {
             let (r, u) = (corner(a as usize, thick), corner(b as usize, thick));
             let n = (q.pos - p.pos).cross(p.normal).normalize_or(p.normal);
             let red = bloody(vec3(0.30, 0.09, 0.075), 1.0e-5);
-            inner.extend([p, q, r, u].map(|c| Corner { normal: n, colour: red, ..c }));
+            inner.extend([p, q, r, u].map(|c| Corner { normal: n, colour: red, bare: red, ..c }));
             under.extend([0, 2, 1, 1, 2, 3].map(|k| first + k));
         }
         vec![
@@ -906,11 +923,35 @@ impl Wound {
             let m = &self.skin_way[r];
             (m.transform_point3(s.rest[r].0), m.transform_vector3(s.rest[r].1), !open[r])
         }).collect();
+        // Where the fangs pressed the skin in, the flesh did not give way with it.
+        let normals = s.normals();
+        let dents: Vec<(Vec3, Vec3)> = (0..s.at.len()).filter(|&i| {
+            let (p, n, _) = s.rest[s.root[i] as usize];
+            !self.eaten(i) && (s.at[i] - p).dot(n) < -0.03 * self.jaw
+        }).map(|i| {
+            let m = &self.skin_way[s.root[i] as usize];
+            (m.transform_point3(s.at[i]), m.transform_vector3(normals[i]).normalize_or(Vec3::Y))
+        }).collect();
+        // Skin that is still where it grew hides what is under it, also right beside a hole: where a
+        // neck bends, flesh and skin do not go quite the same way.
+        let skin: Vec<(Vec3, Vec3)> = (0..s.at.len()).filter(|&i| !self.eaten(i) && !lifted(i)).map(|i| {
+            let m = &self.skin_way[s.root[i] as usize];
+            (m.transform_point3(s.at[i]), m.transform_vector3(normals[i]).normalize_or(Vec3::Y))
+        }).collect();
+        let cell = 0.8 * self.detail.skin * self.wide;
         let (jaw, moved) = (self.jaw, &*raw);
         let buried: Vec<bool> = each(moved.at.len(), |i| {
             let p = ways[moved.of[i] as usize].transform_point3(moved.at[i]);
             let near = whole.iter().min_by(|a, b| a.0.distance_squared(p).total_cmp(&b.0.distance_squared(p)));
             near.is_some_and(|(q, n, closed)| *closed && (-0.04 * jaw..0.3 * jaw).contains(&(p - *q).dot(*n)))
+                || dents.iter().any(|(q, n)| {
+                    let (far, over) = (p.distance(*q), (p - *q).dot(*n));
+                    far < 0.35 * jaw && over > (0.02 * jaw).max(0.6 * far)
+                })
+                || skin.iter().min_by(|a, b| a.0.distance_squared(p).total_cmp(&b.0.distance_squared(p))).is_some_and(|(q, n)| {
+                    let still = moved.at[i].distance(moved.rest[i]) < 0.15 * jaw;
+                    p.distance(*q) < if still { jaw } else { cell } && (p - *q).dot(*n) > -0.02 * jaw
+                })
         });
         let seen = |t: &[u32; 3]| seen(t) && !t.iter().any(|&i| buried[i as usize]);
         let points = (0..raw.at.len())
@@ -923,6 +964,7 @@ impl Wound {
                     pos: way.transform_point3(raw.at[i]) + n * 0.0014 * grain * torn,
                     normal: n,
                     colour,
+                    bare: colour,
                     rest,
                     on,
                     wet,
@@ -939,7 +981,7 @@ impl Wound {
             .zip(&self.floor_on)
             .map(|(&(p, n, _, colour, wet), on)| {
                 let way = blend(&self.bones, on);
-                Corner { pos: way.transform_point3(p), normal: way.transform_vector3(n).normalize_or(Vec3::Y), colour, rest: p, on: Vec2::ZERO, wet }
+                Corner { pos: way.transform_point3(p), normal: way.transform_vector3(n).normalize_or(Vec3::Y), colour, bare: colour, rest: p, on: Vec2::ZERO, wet }
             })
             .collect();
         let of = |want: bool| {
