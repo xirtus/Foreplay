@@ -11,6 +11,12 @@ description = "Standalone native Foreplay Game Engine runtime player (.fpck + em
 name = "foreplay-player"
 path = "src/main.rs"
 
+[features]
+# Opt-in Oxide bridge that draws travelers via the GPL-3.0-only `foreplay-showcase` play kit.
+# Off by default so `foreplay-player` stays strictly MPL-2.0 with zero GPL dependencies.
+# Enabling this feature pulls GPL-3.0-only code into the build; do not enable in MPL-2.0 shipments.
+gpl-showcase-genny = ["dep:foreplay-showcase"]
+
 [dependencies]
 foreplay-ir = { path = "../foreplay-ir" }
 foreplay-assets = { path = "../foreplay-assets" }
@@ -23,7 +29,7 @@ foreplay-core = { path = "../foreplay-core" }
 foreplay-abilities = { path = "../foreplay-abilities" }
 foreplay-ai = { path = "../foreplay-ai" }
 foreplay-rpg = { path = "../foreplay-rpg" }
-foreplay-showcase = { path = "../foreplay-showcase" }
+foreplay-showcase = { path = "../foreplay-showcase", optional = true }
 foreplay-motion = { path = "../foreplay-motion" }
 foreplay-sim = { path = "../foreplay-sim" }
 foreplay-skin = { path = "../foreplay-skin" }

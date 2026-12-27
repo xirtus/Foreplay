@@ -1,6 +1,6 @@
 //! Slot- and weight-bounded ECS inventory with O(1) interned item lookups and `foreplay_rpg::Inventory` bridge.
 
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource, With, World};
 use foreplay_rpg::inventory::{EquipSlot, Inventory as RpgInventory, ItemStack as RpgItemStack};
 use serde::{Deserialize, Serialize};
 
@@ -170,6 +170,21 @@ fn merge_older_age(a: Option<u32>, b: Option<u32>) -> Option<u32> {
 /// `Changed<DirtyInventory>` or `Added<DirtyInventory>` refreshes.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DirtyInventory;
+
+/// Drains [`DirtyInventory`] markers from every entity whose inventory mutated since the last
+/// flush, returning their [`StableSimId`]s in ascending deterministic order.
+pub fn flush_dirty_inventories(world: &mut World) -> Vec<StableSimId> {
+    let mut query = world.query_filtered::<(Entity, &StableSimId), With<DirtyInventory>>();
+    let mut dirty: Vec<(StableSimId, Entity)> =
+        query.iter(world).map(|(entity, &id)| (id, entity)).collect();
+    dirty.sort_by_key(|(id, _)| *id);
+    let mut flushed = Vec::with_capacity(dirty.len());
+    for (id, entity) in dirty {
+        world.entity_mut(entity).remove::<DirtyInventory>();
+        flushed.push(id);
+    }
+    flushed
+}
 
 /// Deterministic, slot-bounded and weight-bounded ECS inventory component.
 #[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -1,5 +1,7 @@
 //! Deterministic crafting queue with upfront reservation, per-batch delivery, and exact cancel refunds.
 
+use std::collections::VecDeque;
+
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource};
 use serde::{Deserialize, Serialize};
 
@@ -301,7 +303,7 @@ pub struct CraftingQueue {
     pub max_queue_len: usize,
     pub next_job_id: u64,
     pub active: Option<CraftingJob>,
-    pub waiting: Vec<CraftingJob>,
+    pub waiting: VecDeque<CraftingJob>,
 }
 
 impl Default for CraftingQueue {
@@ -320,7 +322,7 @@ impl CraftingQueue {
             max_queue_len: CRAFT_QUEUE_CAP_BENCH,
             next_job_id: 1,
             active: None,
-            waiting: Vec::new(),
+            waiting: VecDeque::new(),
         }
     }
 
@@ -333,7 +335,7 @@ impl CraftingQueue {
             max_queue_len: CRAFT_QUEUE_CAP_PORTABLE,
             next_job_id: 1,
             active: None,
-            waiting: Vec::new(),
+            waiting: VecDeque::new(),
         }
     }
 
@@ -455,7 +457,7 @@ impl CraftingQueue {
         if self.active.is_none() {
             self.active = Some(job);
         } else {
-            self.waiting.push(job);
+            self.waiting.push_back(job);
         }
         Ok(job_id)
     }
@@ -485,7 +487,7 @@ impl CraftingQueue {
         let (job, was_active) = if self.active.as_ref().is_some_and(|j| j.job_id == job_id) {
             (self.active.take().unwrap(), true)
         } else if let Some(pos) = self.waiting.iter().position(|j| j.job_id == job_id) {
-            (self.waiting.remove(pos), false)
+            (self.waiting.remove(pos).expect("position in bounds"), false)
         } else {
             return Err(SimError::UnknownCraftJob(job_id));
         };
@@ -500,15 +502,15 @@ impl CraftingQueue {
                     if was_active {
                         self.active = Some(job);
                     } else {
-                        self.waiting.insert(0, job);
+                        self.waiting.push_front(job);
                     }
                     return Err(err);
                 }
             }
         }
 
-        if was_active && !self.waiting.is_empty() {
-            self.active = Some(self.waiting.remove(0));
+        if was_active {
+            self.active = self.waiting.pop_front();
         }
         Ok(unfinished)
     }
@@ -866,20 +868,12 @@ pub fn step_crafting(
             }
 
             if completed_batches >= total_batches {
-                queue.active = if queue.waiting.is_empty() {
-                    None
-                } else {
-                    Some(queue.waiting.remove(0))
-                };
+                queue.active = queue.waiting.pop_front();
             } else {
                 job.ticks_remaining_in_batch = recipe.duration_ticks.max(1);
             }
         } else {
-            queue.active = if queue.waiting.is_empty() {
-                None
-            } else {
-                Some(queue.waiting.remove(0))
-            };
+            queue.active = queue.waiting.pop_front();
         }
     }
 }

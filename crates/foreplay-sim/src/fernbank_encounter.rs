@@ -2304,11 +2304,7 @@ fn step_single_crafting_queue(
         }
     }
     if job_done {
-        queue.active = if queue.waiting.is_empty() {
-            None
-        } else {
-            Some(queue.waiting.remove(0))
-        };
+        queue.active = queue.waiting.pop_front();
     }
 }
 
