@@ -19,8 +19,9 @@
 //! character's left.
 
 use crate::comfort::Body;
-use crate::joints::{Ankle, FOLDED, hold_arm, hold_foot, hold_leg, hold_toes};
+use crate::joints::{Ankle, FOLDED, hold_arm, hold_foot, hold_leg_of, hold_toes};
 use crate::skeleton::{Globals, Leg, Rig, Skeleton};
+use crate::supple::Supple;
 use bevy_math::{Quat, Vec3};
 
 /// One bone of the body being driven, at rest.
@@ -145,6 +146,7 @@ impl BodyPose {
 
 /// Drives one body from the motion skeleton.
 pub struct BodyDriver {
+    supple: Option<Supple>,
     pub bones: Vec<BodyBone>,
     links: Vec<Option<Link>>,
     legs: [BodyLeg; 2],
@@ -339,7 +341,15 @@ impl BodyDriver {
             hips_drop: 0.0,
             heel_up: [0.0; 2],
             order,
+            supple: None,
         })
+    }
+
+    /// Whose body it is: hips and knees go as far as that person's. Without it they go as far as
+    /// those of rather supple people.
+    pub fn set_supple(&mut self, src: &Skeleton, supple: Supple) {
+        self.comfort = supple.body(src);
+        self.supple = Some(supple);
     }
 
     /// The same driver without the rest of the body helping a limb that
@@ -522,7 +532,8 @@ impl BodyDriver {
             if let Some((parent, arm)) = self.src_arms[k] {
                 hold_arm(rot, parent, arm, left);
             }
-            hold_leg(rot, self.src.hips, [self.src.legs[k].hip, self.src.legs[k].knee], left);
+            let leg = [self.src.legs[k].hip, self.src.legs[k].knee];
+            hold_leg_of(rot, self.src.hips, leg, left, self.supple.as_ref());
         }
         for &i in &self.order {
             pose.world[i] = match (self.links[i], self.bones[i].parent) {
