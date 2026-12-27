@@ -14,19 +14,26 @@
 //! - `#[ignore = "spec gap: ..."]` tests encode genuine unimplemented behaviors or bugs in
 //!   `foreplay-sim` and are expected to FAIL when run with `-- --ignored`. Never mock them green.
 
+use std::collections::BTreeSet;
+
 use bevy_math::Vec3;
 use foreplay_abilities::ModifierOp;
 use foreplay_rpg::building_survival::BuildGridGraph;
 use foreplay_rpg::inventory::EquipSlot;
+use foreplay_rpg::perks_upgrades::EquipmentVisualMount;
 use foreplay_sim::{
-    ActiveStateEffects, BoxObstacleSnapSurface, BuildCmd, BuildMaterial,
-    BuildPieceKind, BuildingSnapConfig, CRAFT_QUEUE_CAP_BENCH, CRAFT_QUEUE_CAP_PORTABLE,
-    CardinalDir, CraftCmd, CraftingQueue, EffectRules, EffectTickAges, EffectiveStats,
-    InventoryCmd, MeterDef, MeterRules, ModifierCmd, RecipeCatalog, RecipeIngredient, SimConfig,
-    SimError, SimInventory, SimItemCatalog, SimItemDef, SimOutcome, SimRecipe, SimWorld,
-    SnapSlot, StateEffectDef, StatModifier, StatModifierStack, StringInterner, SurvivalMeters,
-    SurvivalSchema, VitalsCmd, VitalsTickInput, duration_to_ticks, grid_to_world, rotate_facing,
-    snap_world_to_grid,
+    ActiveStateEffects, ActorHealth, AutoRecoveryPolicy, BoxObstacleSnapSurface, BuildCmd,
+    BuildMaterial, BuildPieceKind, BuildingSnapConfig, CRAFT_QUEUE_CAP_BENCH,
+    CRAFT_QUEUE_CAP_PORTABLE, CardinalDir, CraftCmd, CraftingQueue, EffectRules, EffectTickAges,
+    EffectiveStats, FUEL_BURN_TICKS_COAL, FUEL_BURN_TICKS_LOG, FUEL_BURN_TICKS_PLANK,
+    FUEL_BURN_TICKS_STICK, FuelBurner, HYPER_BLEEDING_EARLY_TICKS, HYPER_BLEEDING_LATE_TICKS,
+    HYPER_BLEEDING_RECOVERY_CHANCE, HYPER_DECAY_BAG_TICKS, HYPER_DECAY_PRESERVING_TICKS,
+    HYPER_PRESERVING_RATE, InventoryCmd, MeterDef, MeterRules, ModifierCmd, PerishableDef,
+    RecipeCatalog, RecipeIngredient, RecipeKnowledge, RecoveryRngState, SimConfig, SimError,
+    SimInventory, SimItemCatalog, SimItemDef, SimOutcome, SimRecipe, SimWorld, SnapSlot,
+    StatModifier, StatModifierStack, StateEffectDef, StationStorage, StringInterner,
+    SurvivalMeters, SurvivalSchema, VitalsCmd, VitalsTickInput, duration_to_ticks, grid_to_world,
+    rotate_facing, snap_world_to_grid,
 };
 
 // ============================================================================
@@ -142,33 +149,218 @@ fn spec1_inventory_caps_stacking_atomic_transfer_split_and_equip_rollback() {
 }
 
 #[test]
-#[ignore = "spec gap: HYPER_SPEC §1 defines 15 E_Equipment_Slots (incl. Hands, Necklace, Ring1/2, PrimaryWeapon, Throwable, Backpack, Ammo); foreplay_rpg::EquipSlot currently has 10"]
 fn gap_spec1_equipment_slot_count_matches_hyper_15_slots() {
-    let all_slots = [
-        EquipSlot::MainHand,
-        EquipSlot::OffHand,
-        EquipSlot::Head,
-        EquipSlot::Chest,
-        EquipSlot::Legs,
-        EquipSlot::Feet,
-        EquipSlot::Accessory1,
-        EquipSlot::Accessory2,
-        EquipSlot::Consumable1,
-        EquipSlot::Consumable2,
-    ];
     assert_eq!(
-        all_slots.len(),
+        EquipSlot::ALL.len(),
         15,
         "Hyper E_Equipment_Slots requires 15 distinct slots"
     );
+    let unique_slots: BTreeSet<EquipSlot> = EquipSlot::ALL.iter().copied().collect();
+    assert_eq!(unique_slots.len(), 15);
+
+    let unique_names: BTreeSet<&'static str> = EquipSlot::ALL.iter().map(EquipSlot::as_str).collect();
+    assert_eq!(unique_names.len(), 15);
+    for expected in [
+        "MainHand",
+        "OffHand",
+        "Head",
+        "Chest",
+        "Legs",
+        "Feet",
+        "Accessory1",
+        "Accessory2",
+        "Consumable1",
+        "Consumable2",
+        "Hands",
+        "Necklace",
+        "Throwable",
+        "Backpack",
+        "Ammo",
+    ] {
+        assert!(
+            unique_names.contains(expected),
+            "missing EquipSlot string name {expected}"
+        );
+    }
+
+    // Visual mount defaults must cover all 15 slots.
+    let mount = EquipmentVisualMount::adventurer_default();
+    for slot in EquipSlot::ALL {
+        assert!(
+            mount.slot_sockets.contains_key(&slot),
+            "EquipmentVisualMount::adventurer_default missing socket mapping for {slot:?}"
+        );
+    }
+
+    // End-to-end equip/unequip across the 5 newly added Hyper slots.
+    let mut interner = StringInterner::new();
+    let mut catalog = SimItemCatalog::new();
+    let mut bag = SimInventory::new(16, 250.0);
+    for (name, slot) in [
+        ("leather_gloves", EquipSlot::Hands),
+        ("bone_necklace", EquipSlot::Necklace),
+        ("throwing_knife", EquipSlot::Throwable),
+        ("field_pack", EquipSlot::Backpack),
+        ("iron_arrows", EquipSlot::Ammo),
+    ] {
+        let id = interner.intern_item(name);
+        catalog.register(SimItemDef {
+            id,
+            max_stack: 1,
+            weight: 1.0,
+            equip_slot: Some(slot),
+        });
+        bag.add(id, 1, &catalog).unwrap();
+        bag.equip(slot, id, &catalog).unwrap();
+        assert_eq!(bag.equipped_in(slot), Some(id));
+    }
+    assert_eq!(bag.equipped.len(), 5);
 }
 
 #[test]
-#[ignore = "spec gap: HYPER_SPEC §1 requires front-unit age_ticks perishable decay (120,000 ticks bag / 480,000 preserving bin), merge_stacks keeping older age_ticks, and nested-container transfer rejection"]
 fn gap_spec1_inventory_tracks_perishable_age_and_merge_older_age() {
-    panic!(
-        "SimItemStack lacks age_ticks/durability/instance_id, SimInventory lacks preserving/dynamic_sizing/merge_stacks, and transfer() does not reject nested containers"
+    assert_eq!(HYPER_DECAY_BAG_TICKS, 120_000);
+    assert_eq!(HYPER_DECAY_PRESERVING_TICKS, 480_000);
+    assert_eq!(HYPER_PRESERVING_RATE, 4);
+
+    let mut world = SimWorld::new(SimConfig {
+        hz: 120,
+        ..SimConfig::default()
+    });
+    let (meat, spoiled, crate_item, herb) = {
+        let mut i = world.world_mut().resource_mut::<StringInterner>();
+        (
+            i.intern_item("raw_meat"),
+            i.intern_item("spoiled_meat"),
+            i.intern_item("storage_box"),
+            i.intern_item("dried_herb"),
+        )
+    };
+    {
+        let mut catalog = world.world_mut().resource_mut::<SimItemCatalog>();
+        catalog.register(SimItemDef {
+            id: meat,
+            max_stack: 10,
+            weight: 1.0,
+            equip_slot: None,
+        });
+        catalog.register(SimItemDef {
+            id: spoiled,
+            max_stack: 10,
+            weight: 1.0,
+            equip_slot: None,
+        });
+        catalog.register(SimItemDef {
+            id: crate_item,
+            max_stack: 1,
+            weight: 5.0,
+            equip_slot: None,
+        });
+        catalog.register(SimItemDef {
+            id: herb,
+            max_stack: 10,
+            weight: 0.5,
+            equip_slot: None,
+        });
+        // 10 bag ticks (= 40 preserving bin ticks) with spoiled_meat byproduct.
+        catalog.register_perishable(meat, PerishableDef::new(10, Some(spoiled)));
+        catalog.mark_container(crate_item, true);
+    }
+
+    let catalog_snap = world.world().resource::<SimItemCatalog>().clone();
+
+    let mut regular_bag = SimInventory::new(10, 100.0);
+    regular_bag.add(meat, 2, &catalog_snap).unwrap();
+
+    let mut preserving_bin = SimInventory::new(10, 100.0);
+    preserving_bin.preserving = true;
+    preserving_bin.add(meat, 2, &catalog_snap).unwrap();
+
+    let mut vendor_shelf = SimInventory::new(10, 100.0);
+    vendor_shelf.is_vendor = true;
+    vendor_shelf.add(meat, 2, &catalog_snap).unwrap();
+
+    let bag_id = world.spawn_sim_entity(regular_bag);
+    let bin_id = world.spawn_sim_entity(preserving_bin);
+    let vendor_id = world.spawn_sim_entity(vendor_shelf);
+
+    // 9 ticks: regular bag (+4/tick = 36 < 40), preserving bin (+1/tick = 9 < 40), vendor (immune = 0).
+    world.step_n(9);
+    let bag_ent = world.entity_of(bag_id).unwrap();
+    let bin_ent = world.entity_of(bin_id).unwrap();
+    let vendor_ent = world.entity_of(vendor_id).unwrap();
+    assert_eq!(world.world().get::<SimInventory>(bag_ent).unwrap().slots[0].age_ticks, Some(36));
+    assert_eq!(world.world().get::<SimInventory>(bin_ent).unwrap().slots[0].age_ticks, Some(9));
+    assert_eq!(world.world().get::<SimInventory>(vendor_ent).unwrap().slots[0].age_ticks, Some(0));
+
+    // Tick 10: regular bag front unit expires -> 1 meat left (age reset to 0), 1 spoiled_meat credited.
+    world.step_tick();
+    assert!(world.outcomes().iter().any(|o| matches!(
+        o,
+        SimOutcome::ItemExpired { entity, item, byproduct }
+            if *entity == bag_id && *item == meat && *byproduct == Some(spoiled)
+    )));
+    let bag_after_10 = world.world().get::<SimInventory>(bag_ent).unwrap();
+    assert_eq!(bag_after_10.count(meat), 1);
+    assert_eq!(bag_after_10.count(spoiled), 1);
+    assert_eq!(bag_after_10.slots[0].age_ticks, Some(0));
+    assert_eq!(world.world().get::<SimInventory>(bin_ent).unwrap().count(meat), 2);
+    assert_eq!(world.world().get::<SimInventory>(bin_ent).unwrap().slots[0].age_ticks, Some(10));
+
+    // Tick 40: preserving bin front unit expires at exact 4x duration; vendor shelf remains immune.
+    world.step_n(30);
+    let bin_after_40 = world.world().get::<SimInventory>(bin_ent).unwrap();
+    assert_eq!(bin_after_40.count(meat), 1);
+    assert_eq!(bin_after_40.count(spoiled), 1);
+    assert_eq!(bin_after_40.slots[0].age_ticks, Some(0));
+    let vendor_after_40 = world.world().get::<SimInventory>(vendor_ent).unwrap();
+    assert_eq!(vendor_after_40.count(meat), 2);
+    assert_eq!(vendor_after_40.count(spoiled), 0);
+    assert_eq!(vendor_after_40.slots[0].age_ticks, Some(0));
+
+    // Split inherits age_ticks; merge_stacks retains older (max) age_ticks in either direction.
+    let mut inv = SimInventory::new(4, 100.0);
+    inv.add_with_age(meat, 5, Some(24), &catalog_snap).unwrap();
+    inv.split_stack(0, 2).unwrap();
+    assert_eq!(inv.slots[0].age_ticks, Some(24));
+    assert_eq!(inv.slots[1].age_ticks, Some(24));
+    inv.slots[0].age_ticks = Some(8);
+    inv.merge_stacks(0, 1, &catalog_snap).unwrap();
+    assert_eq!(inv.slots.len(), 1);
+    assert_eq!(inv.slots[0].quantity, 5);
+    assert_eq!(inv.slots[0].age_ticks, Some(24));
+
+    // Nested-container transfer rejection leaves both inventories untouched.
+    let mut src = SimInventory::new(4, 100.0);
+    let mut dst = SimInventory::new(4, 100.0);
+    src.add(crate_item, 1, &catalog_snap).unwrap();
+    let src_before = src.clone();
+    let dst_before = dst.clone();
+    assert_eq!(
+        src.transfer(&mut dst, crate_item, 1, &catalog_snap),
+        Err(SimError::NestedContainerTransfer { item: crate_item })
     );
+    assert_eq!(src, src_before);
+    assert_eq!(dst, dst_before);
+
+    // Valid transfer preserves / max-merges perishable age_ticks.
+    src.add_with_age(meat, 2, Some(28), &catalog_snap).unwrap();
+    dst.add_with_age(meat, 2, Some(4), &catalog_snap).unwrap();
+    src.transfer(&mut dst, meat, 2, &catalog_snap).unwrap();
+    assert_eq!(dst.count(meat), 4);
+    assert_eq!(dst.slots[0].age_ticks, Some(28));
+
+    // Dynamic sizing grows beyond max_slots and compacts gaps on removal.
+    let mut dyn_inv = SimInventory::new(1, 100.0);
+    dyn_inv.dynamic_sizing = true;
+    dyn_inv.add(meat, 1, &catalog_snap).unwrap();
+    dyn_inv.add(herb, 1, &catalog_snap).unwrap();
+    dyn_inv.add(spoiled, 1, &catalog_snap).unwrap();
+    assert_eq!(dyn_inv.slots.len(), 3);
+    dyn_inv.remove(herb, 1).unwrap();
+    assert_eq!(dyn_inv.slots.len(), 2);
+    assert_eq!(dyn_inv.slots[0].item, meat);
+    assert_eq!(dyn_inv.slots[1].item, spoiled);
 }
 
 // ============================================================================
@@ -424,11 +616,330 @@ fn spec2_crafting_blocked_output_retries_instead_of_dropping() {
 }
 
 #[test]
-#[ignore = "spec gap: HYPER_SPEC §2 requires FuelBurner (logs/coal 7,200, planks 4,200, sticks 1,800 ticks, burns while idle), RecipeKnowledge/lesson unlock rejecting Sprinkler, deferred carried debit, and XP grants"]
 fn gap_spec2_crafting_fuel_burner_pauses_and_burns_when_idle() {
-    panic!(
-        "CraftingQueue has no FuelBurner, no RecipeKnowledge bitset/lesson unlock, no deferred carried-order debit, no separate StationStorage, and no XP grant event"
+    assert_eq!(FUEL_BURN_TICKS_LOG, 7_200);
+    assert_eq!(FUEL_BURN_TICKS_COAL, 7_200);
+    assert_eq!(FUEL_BURN_TICKS_PLANK, 4_200);
+    assert_eq!(FUEL_BURN_TICKS_STICK, 1_800);
+
+    let mut world = SimWorld::new(SimConfig {
+        hz: 120,
+        ..SimConfig::default()
+    });
+    let (ore, ingot, stick, fiber, rope, scroll, forge, r_smelt, r_rope, r_sprinkler) = {
+        let mut i = world.world_mut().resource_mut::<StringInterner>();
+        (
+            i.intern_item("iron_ore"),
+            i.intern_item("iron_ingot"),
+            i.intern_item("wood_stick"),
+            i.intern_item("plant_fiber"),
+            i.intern_item("fiber_rope"),
+            i.intern_item("lesson_scroll"),
+            i.intern_station("forge"),
+            i.intern_recipe("smelt_iron"),
+            i.intern_recipe("twist_rope"),
+            i.intern_recipe("Sprinkler"),
+        )
+    };
+    {
+        let mut items = world.world_mut().resource_mut::<SimItemCatalog>();
+        for id in [ore, ingot, stick, fiber, rope, scroll] {
+            items.register(SimItemDef {
+                id,
+                max_stack: 100,
+                weight: 0.5,
+                equip_slot: None,
+            });
+        }
+    }
+    {
+        let mut recipes = world.world_mut().resource_mut::<RecipeCatalog>();
+        recipes.register(SimRecipe {
+            id: r_smelt,
+            station: Some(forge),
+            inputs: vec![RecipeIngredient {
+                item: ore,
+                quantity: 2,
+            }],
+            outputs: vec![RecipeIngredient {
+                item: ingot,
+                quantity: 1,
+            }],
+            duration_ticks: 10,
+        });
+        recipes.register_xp(r_smelt, 25);
+
+        recipes.register(SimRecipe {
+            id: r_rope,
+            station: None,
+            inputs: vec![RecipeIngredient {
+                item: fiber,
+                quantity: 3,
+            }],
+            outputs: vec![RecipeIngredient {
+                item: rope,
+                quantity: 1,
+            }],
+            duration_ticks: 4,
+        });
+        recipes.register_xp(r_rope, 10);
+
+        // Hyper `Sprinkler`: output-less recipe must be rejected cleanly without consuming lessons.
+        recipes.register(SimRecipe {
+            id: r_sprinkler,
+            station: None,
+            inputs: vec![],
+            outputs: vec![],
+            duration_ticks: 10,
+        });
+    }
+
+    let items_snap = world.world().resource::<SimItemCatalog>().clone();
+    let mut actor_inv = SimInventory::new(36, 250.0);
+    actor_inv.add(ore, 10, &items_snap).unwrap();
+    actor_inv.add(fiber, 6, &items_snap).unwrap();
+    actor_inv.add(scroll, 2, &items_snap).unwrap();
+    let mut knowledge = RecipeKnowledge::new();
+    knowledge.unlock(r_rope);
+    let actor = world.spawn_sim_entity((actor_inv, knowledge, CraftingQueue::portable()));
+
+    let mut station_storage = SimInventory::new(12, 100.0);
+    station_storage.add(stick, 1, &items_snap).unwrap();
+    let mut burner = FuelBurner::new(true).with_fuel_durations(vec![(stick, 8)]);
+    burner.lit = true;
+    burner.remaining_burn_ticks = 5;
+    let station = world.spawn_sim_entity((
+        CraftingQueue::bench(forge),
+        burner,
+        StationStorage(station_storage),
+    ));
+
+    let actor_ent = world.entity_of(actor).unwrap();
+    let station_ent = world.entity_of(station).unwrap();
+
+    // 1. RecipeKnowledge rejects output-less `Sprinkler` without consuming the lesson scroll.
+    world.push_craft_cmd(CraftCmd::LearnRecipe {
+        actor,
+        recipe: r_sprinkler,
+        lesson_item: Some(scroll),
+    });
+    world.step_tick();
+    assert!(matches!(
+        world.outcomes().first(),
+        Some(SimOutcome::CommandRejected {
+            error: SimError::InvalidRecipeOutput(r)
+        }) if *r == r_sprinkler
+    ));
+    assert_eq!(world.world().get::<SimInventory>(actor_ent).unwrap().count(scroll), 2);
+    // Note: lit station was idle during that tick, so burner burned 1 tick while idle (5 -> 4)!
+    assert_eq!(world.world().get::<FuelBurner>(station_ent).unwrap().remaining_burn_ticks, 4);
+
+    // 2. Burn 1 more idle tick (4 -> 3) while testing unknown-recipe rejection on Enqueue.
+    world.push_craft_cmd(CraftCmd::Enqueue {
+        station,
+        actor,
+        recipe: r_smelt,
+        batches: 1,
+    });
+    world.step_tick();
+    assert!(matches!(
+        world.outcomes().first(),
+        Some(SimOutcome::CommandRejected {
+            error: SimError::RecipeNotKnown(r)
+        }) if *r == r_smelt
+    ));
+    assert_eq!(world.world().get::<FuelBurner>(station_ent).unwrap().remaining_burn_ticks, 3);
+
+    // 3. Unlock `r_smelt` consuming 1 lesson scroll; duplicate learn rejects without consuming 2nd scroll.
+    world.push_craft_cmd(CraftCmd::LearnRecipe {
+        actor,
+        recipe: r_smelt,
+        lesson_item: Some(scroll),
+    });
+    world.step_tick();
+    assert!(world.outcomes().iter().any(|o| matches!(
+        o,
+        SimOutcome::RecipeUnlocked { actor: a, recipe: r } if *a == actor && *r == r_smelt
+    )));
+    assert_eq!(world.world().get::<SimInventory>(actor_ent).unwrap().count(scroll), 1);
+    assert!(world.world().get::<RecipeKnowledge>(actor_ent).unwrap().is_known(r_smelt));
+    assert_eq!(world.world().get::<FuelBurner>(station_ent).unwrap().remaining_burn_ticks, 2);
+
+    world.push_craft_cmd(CraftCmd::LearnRecipe {
+        actor,
+        recipe: r_smelt,
+        lesson_item: Some(scroll),
+    });
+    world.step_tick();
+    assert!(matches!(
+        world.outcomes().first(),
+        Some(SimOutcome::CommandRejected {
+            error: SimError::RecipeAlreadyKnown(r)
+        }) if *r == r_smelt
+    ));
+    assert_eq!(world.world().get::<SimInventory>(actor_ent).unwrap().count(scroll), 1);
+    assert_eq!(world.world().get::<FuelBurner>(station_ent).unwrap().remaining_burn_ticks, 1);
+
+    // 4. Enqueue 2 batches of `r_smelt`: consumes remaining 1 burn tick on enqueue tick -> progress 10->9.
+    world.push_craft_cmd(CraftCmd::Enqueue {
+        station,
+        actor,
+        recipe: r_smelt,
+        batches: 2,
+    });
+    world.step_tick();
+    assert_eq!(world.world().get::<FuelBurner>(station_ent).unwrap().remaining_burn_ticks, 0);
+    let job_id = world
+        .world()
+        .get::<CraftingQueue>(station_ent)
+        .unwrap()
+        .active
+        .as_ref()
+        .unwrap()
+        .job_id;
+    assert_eq!(
+        world
+            .world()
+            .get::<CraftingQueue>(station_ent)
+            .unwrap()
+            .active
+            .as_ref()
+            .unwrap()
+            .ticks_remaining_in_batch,
+        9
     );
+
+    // 5. Turn burner OFF -> pauses crafting WITHOUT losing progress or consuming StationStorage stick!
+    world.push_craft_cmd(CraftCmd::ToggleBurner {
+        station,
+        lit: false,
+    });
+    world.step_n(5);
+    assert_eq!(
+        world
+            .world()
+            .get::<CraftingQueue>(station_ent)
+            .unwrap()
+            .active
+            .as_ref()
+            .unwrap()
+            .ticks_remaining_in_batch,
+        9
+    );
+    assert_eq!(
+        world
+            .world()
+            .get::<StationStorage>(station_ent)
+            .unwrap()
+            .0
+            .count(stick),
+        1
+    );
+
+    // 6. Re-light burner -> auto-consumes stick (8 burn ticks) from StationStorage.
+    // After 8 ticks: progress goes 9 -> 1, fuel hits 0, then pauses cleanly at 1 tick remaining!
+    world.push_craft_cmd(CraftCmd::ToggleBurner { station, lit: true });
+    world.step_tick();
+    assert!(world.outcomes().iter().any(|o| matches!(
+        o,
+        SimOutcome::FuelConsumed { station: s, item, remaining_ticks: 7 }
+            if *s == station && *item == stick
+    )));
+    assert_eq!(
+        world
+            .world()
+            .get::<StationStorage>(station_ent)
+            .unwrap()
+            .0
+            .count(stick),
+        0
+    );
+    world.step_n(7); // finishes the 8 burn ticks from stick -> 1 tick left in batch 1, fuel=0.
+    assert_eq!(world.world().get::<FuelBurner>(station_ent).unwrap().remaining_burn_ticks, 0);
+    assert_eq!(
+        world
+            .world()
+            .get::<CraftingQueue>(station_ent)
+            .unwrap()
+            .active
+            .as_ref()
+            .unwrap()
+            .ticks_remaining_in_batch,
+        1
+    );
+    // Step 4 more ticks out of fuel -> progress stays paused at 1!
+    world.step_n(4);
+    assert_eq!(
+        world
+            .world()
+            .get::<CraftingQueue>(station_ent)
+            .unwrap()
+            .active
+            .as_ref()
+            .unwrap()
+            .ticks_remaining_in_batch,
+        1
+    );
+
+    // 7. Add 1 stick to StationStorage -> batch 1 finishes on next tick and grants 25 XP!
+    world
+        .world_mut()
+        .get_mut::<StationStorage>(station_ent)
+        .unwrap()
+        .0
+        .add(stick, 1, &items_snap)
+        .unwrap();
+    world.step_tick();
+    assert_eq!(world.world().get::<SimInventory>(actor_ent).unwrap().count(ingot), 1);
+    assert!(world.outcomes().iter().any(|o| matches!(
+        o,
+        SimOutcome::CraftXpGranted { actor: a, recipe: r, xp: 25 }
+            if *a == actor && *r == r_smelt
+    )));
+
+    // 8. Cancel unfinished batch 2 -> refunds 2 ore and NEVER grants XP!
+    world.push_craft_cmd(CraftCmd::Cancel {
+        station,
+        actor,
+        job_id,
+    });
+    world.step_tick();
+    assert!(world.outcomes().iter().any(|o| matches!(
+        o,
+        SimOutcome::CraftCancelled { refunded_batches: 1, .. }
+    )));
+    assert!(
+        !world
+            .outcomes()
+            .iter()
+            .any(|o| matches!(o, SimOutcome::CraftXpGranted { .. }))
+    );
+    assert_eq!(world.world().get::<SimInventory>(actor_ent).unwrap().count(ore), 8);
+
+    // 9. Deferred carried/portable debit: inputs stay in bag until batch delivery.
+    world.push_craft_cmd(CraftCmd::EnqueueDeferred {
+        station: actor,
+        actor,
+        recipe: r_rope,
+        batches: 2,
+    });
+    world.step_tick(); // tick 1 of 4
+    assert_eq!(
+        world.world().get::<SimInventory>(actor_ent).unwrap().count(fiber),
+        6,
+        "deferred carried craft must NOT debit inputs on enqueue"
+    );
+    world.step_n(2); // tick 3 of 4
+    assert_eq!(world.world().get::<SimInventory>(actor_ent).unwrap().count(fiber), 6);
+    world.step_tick(); // tick 4 of 4 -> batch 1 delivers 1 rope, debits 3 fiber, grants 10 XP!
+    let inv_after_deferred = world.world().get::<SimInventory>(actor_ent).unwrap();
+    assert_eq!(inv_after_deferred.count(fiber), 3);
+    assert_eq!(inv_after_deferred.count(rope), 1);
+    assert!(world.outcomes().iter().any(|o| matches!(
+        o,
+        SimOutcome::CraftXpGranted { actor: a, recipe: r, xp: 10 }
+            if *a == actor && *r == r_rope
+    )));
 }
 
 // ============================================================================
@@ -993,11 +1504,253 @@ fn spec5_duration_to_ticks_uses_half_up_rounding_at_120hz() {
 }
 
 #[test]
-#[ignore = "spec gap: HYPER_SPEC §5 requires Bleeding auto-recovery SplitMix64 counter (0.75 -> 1,200 ticks / 10 s, else 14,400 ticks / 120 s) and unified MeterRules/EffectRules/ActorHealth inside scheduled foreplay-sim::vitals"]
 fn gap_spec5_vitals_authoritative_matches_scheduled_bleeding_auto_recovery() {
-    panic!(
-        "Bleeding auto-recovery RNG counter is not owned by foreplay-sim::vitals (only external effect_deadlines exists), step_survival_vitals ignores MeterRules/EffectRules/EffectTickAges, and ActorHealth component is absent"
+    assert_eq!(HYPER_BLEEDING_RECOVERY_CHANCE, 0.75);
+    assert_eq!(HYPER_BLEEDING_EARLY_TICKS, 1_200);
+    assert_eq!(HYPER_BLEEDING_LATE_TICKS, 14_400);
+
+    fn setup_world() -> (
+        SimWorld,
+        foreplay_sim::StableSimId,
+        foreplay_sim::MeterId,
+        foreplay_sim::MeterId,
+        foreplay_sim::EffectId,
+        foreplay_sim::EffectId,
+    ) {
+        let mut world = SimWorld::new(SimConfig {
+            hz: 120,
+            ..SimConfig::default()
+        });
+        let (health, oxygen, bleeding, winded) = {
+            let mut i = world.world_mut().resource_mut::<StringInterner>();
+            (
+                i.intern_meter("health"),
+                i.intern_meter("oxygen"),
+                i.intern_effect("bleeding"),
+                i.intern_effect("winded"),
+            )
+        };
+        {
+            let mut s = world.world_mut().resource_mut::<SurvivalSchema>();
+            s.register_meter(MeterDef {
+                id: health,
+                min: 0.0,
+                max: 100.0,
+                initial: 100.0,
+                rate_per_sec: 0.0,
+                low_threshold: Some(10.0),
+                high_threshold: None,
+            });
+            s.register_meter(MeterDef {
+                id: oxygen,
+                min: 0.0,
+                max: 100.0,
+                initial: 15.0,
+                rate_per_sec: 0.0,
+                low_threshold: Some(10.0),
+                high_threshold: None,
+            });
+            s.register_meter_rules(
+                oxygen,
+                MeterRules {
+                    regen: 30.0,
+                    drain: 4.0,
+                    default_drains: true,
+                    low_effect: Some(winded),
+                    zero_effect: None,
+                },
+            );
+            s.register_effect(StateEffectDef {
+                id: bleeding,
+                duration_secs: 0.0, // indefinite until SplitMix64 auto-recovery deadline
+                pulse_interval_secs: Some(5.0),
+                pulse_meter: Some(health),
+                pulse_delta: -2.0,
+                cancels: vec![],
+                successor: None,
+            });
+            s.register_effect_rules(
+                bleeding,
+                EffectRules {
+                    speed_multiplier: 1.0,
+                    pulses: vec![(5.0, -2.0)],
+                    rate_modifiers: vec![],
+                    successors: vec![],
+                },
+            );
+            s.register_auto_recovery(AutoRecoveryPolicy::bleeding_default(bleeding));
+            s.register_effect(StateEffectDef {
+                id: winded,
+                duration_secs: 0.0,
+                pulse_interval_secs: None,
+                pulse_meter: None,
+                pulse_delta: 0.0,
+                cancels: vec![],
+                successor: None,
+            });
+        }
+        let schema_snap = world.world().resource::<SurvivalSchema>().clone();
+        let entity = world.spawn_sim_entity((
+            SurvivalMeters::from_schema(&schema_snap),
+            ActiveStateEffects::default(),
+            EffectTickAges::default(),
+            RecoveryRngState::default(),
+        ));
+        (world, entity, health, oxygen, bleeding, winded)
+    }
+
+    // 1. Verify SplitMix64 counter draws match conditions.rs:41-46 and hit both 1,200 and 14,400.
+    let policy = AutoRecoveryPolicy::bleeding_default(foreplay_sim::EffectId(0));
+    let mut observed = BTreeSet::new();
+    for n in 1u64..=16 {
+        let mut x = n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        let sample = ((x ^ (x >> 31)) >> 11) as f64 / 9_007_199_254_740_992.0;
+        let expected = if sample < 0.75 { 1_200 } else { 14_400 };
+        let got = policy.sample_deadline(n);
+        assert_eq!(got, expected, "SplitMix64 mismatch at activation_count={n}");
+        observed.insert(got);
+    }
+    assert_eq!(observed, BTreeSet::from([1_200, 14_400]));
+
+    // 2. Compare scheduled ECS `step_survival_vitals` vs `step_vitals_authoritative_in_world` tick-for-tick!
+    let (mut sched, sched_id, s_hp, s_o2, s_bleed, s_winded) = setup_world();
+    let (mut auth, auth_id, a_hp, a_o2, a_bleed, a_winded) = setup_world();
+
+    let expected_first_deadline = policy.sample_deadline(1);
+    sched.push_vitals_cmd(VitalsCmd::ApplyEffect {
+        entity: sched_id,
+        effect: s_bleed,
+    });
+    assert!(auth.activate_effect_authoritative(auth_id, a_bleed));
+
+    let auth_input = VitalsTickInput {
+        forced_drain: None,
+        pulse_meter: Some(a_hp),
+        external_pulse_delta: 0.0,
+        negative_pulse_scale: 1.0,
+        effect_deadlines: &[],
+    };
+    let sched_ent = sched.entity_of(sched_id).unwrap();
+    let auth_ent = auth.entity_of(auth_id).unwrap();
+
+    for tick in 1..=u64::from(expected_first_deadline) {
+        sched.step_tick();
+        auth.step_vitals_authoritative(auth_id, &auth_input);
+
+        let sm = sched.world().get::<SurvivalMeters>(sched_ent).unwrap();
+        let am = auth.world().get::<SurvivalMeters>(auth_ent).unwrap();
+        assert_eq!(
+            sm.get(s_hp).unwrap().to_bits(),
+            am.get(a_hp).unwrap().to_bits(),
+            "health bit mismatch at tick {tick}"
+        );
+        assert_eq!(
+            sm.get(s_o2).unwrap().to_bits(),
+            am.get(a_o2).unwrap().to_bits(),
+            "oxygen bit mismatch at tick {tick}"
+        );
+        let se = sched.world().get::<ActiveStateEffects>(sched_ent).unwrap();
+        let ae = auth.world().get::<ActiveStateEffects>(auth_ent).unwrap();
+        assert_eq!(se.has_effect(s_bleed), ae.has_effect(a_bleed), "bleeding mismatch at tick {tick}");
+        assert_eq!(se.has_effect(s_winded), ae.has_effect(a_winded), "winded threshold mismatch at tick {tick}");
+        assert_eq!(
+            sched.world().get::<EffectTickAges>(sched_ent).unwrap(),
+            auth.world().get::<EffectTickAges>(auth_ent).unwrap(),
+            "EffectTickAges mismatch at tick {tick}"
+        );
+        assert_eq!(
+            sched.world().get::<RecoveryRngState>(sched_ent).unwrap(),
+            auth.world().get::<RecoveryRngState>(auth_ent).unwrap(),
+            "RecoveryRngState mismatch at tick {tick}"
+        );
+    }
+
+    // Bleeding expired on exact deadline tick AFTER its coincident final pulse (-2.0 per 600 ticks).
+    let expected_pulses = f64::from(expected_first_deadline / 600);
+    let expected_hp = 100.0 - 2.0 * expected_pulses;
+    assert!(
+        (sched.world().get::<SurvivalMeters>(sched_ent).unwrap().get(s_hp).unwrap() - expected_hp).abs() < 1e-9
     );
+    assert!(!sched.world().get::<ActiveStateEffects>(sched_ent).unwrap().has_effect(s_bleed));
+    // Oxygen crossed <= 10.0 during stepping -> `winded` low_effect activated in scheduled ECS too!
+    assert!(sched.world().get::<ActiveStateEffects>(sched_ent).unwrap().has_effect(s_winded));
+
+    // 3. Persisted `override_deadline` overrides a fresh SplitMix64 draw cleanly.
+    sched.push_vitals_cmd(VitalsCmd::ApplyEffect {
+        entity: sched_id,
+        effect: s_bleed,
+    });
+    sched.step_tick();
+    sched
+        .world_mut()
+        .get_mut::<RecoveryRngState>(sched_ent)
+        .unwrap()
+        .override_deadline = Some(5);
+    sched.step_n(3); // age = 4 < 5
+    assert!(sched.world().get::<ActiveStateEffects>(sched_ent).unwrap().has_effect(s_bleed));
+    sched.step_tick(); // age = 5 -> expires via override_deadline!
+    assert!(!sched.world().get::<ActiveStateEffects>(sched_ent).unwrap().has_effect(s_bleed));
+
+    // 4. `ActorHealth` component (default 100/100), non-finite rejection, and `HealthZero`.
+    let prop = sched.spawn_sim_entity(ActorHealth::default());
+    let prop_ent = sched.entity_of(prop).unwrap();
+    let hp0 = sched.world().get::<ActorHealth>(prop_ent).unwrap();
+    assert_eq!((hp0.current, hp0.max), (100.0, 100.0));
+
+    // Rejects NaN and Infinity without mutating health.
+    sched.push_vitals_cmd(VitalsCmd::DamageActorHealth {
+        entity: prop,
+        amount: f32::NAN,
+    });
+    sched.push_vitals_cmd(VitalsCmd::DamageActorHealth {
+        entity: prop,
+        amount: f32::INFINITY,
+    });
+    sched.step_tick();
+    assert_eq!(sched.world().get::<ActorHealth>(prop_ent).unwrap().current, 100.0);
+    assert_eq!(
+        sched
+            .outcomes()
+            .iter()
+            .filter(|o| matches!(
+                o,
+                SimOutcome::CommandRejected {
+                    error: SimError::NonFiniteVitalValue { .. }
+                }
+            ))
+            .count(),
+        2
+    );
+
+    // Partial damage does not emit HealthZero; lethal damage clamps to 0 and emits HealthZero once.
+    sched.push_vitals_cmd(VitalsCmd::DamageActorHealth {
+        entity: prop,
+        amount: 40.0,
+    });
+    sched.step_tick();
+    assert_eq!(sched.world().get::<ActorHealth>(prop_ent).unwrap().current, 60.0);
+    assert!(!sched.outcomes().iter().any(|o| matches!(o, SimOutcome::HealthZero { .. })));
+
+    sched.push_vitals_cmd(VitalsCmd::DamageActorHealth {
+        entity: prop,
+        amount: 75.0,
+    });
+    sched.step_tick();
+    assert_eq!(sched.world().get::<ActorHealth>(prop_ent).unwrap().current, 0.0);
+    assert!(sched.outcomes().iter().any(|o| matches!(
+        o,
+        SimOutcome::HealthZero { entity } if *entity == prop
+    )));
+
+    // Damaging an already-zero prop does not re-emit HealthZero.
+    sched.push_vitals_cmd(VitalsCmd::DamageActorHealth {
+        entity: prop,
+        amount: 10.0,
+    });
+    sched.step_tick();
+    assert!(!sched.outcomes().iter().any(|o| matches!(o, SimOutcome::HealthZero { .. })));
 }
 
 // ============================================================================

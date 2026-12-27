@@ -96,6 +96,12 @@ pub enum InventoryCmd {
         slot_index: usize,
         split_qty: u32,
     },
+    /// Merge compatible stack at `src` into `dst` within `entity`'s inventory, retaining older age.
+    MergeStacks {
+        entity: StableSimId,
+        dst: usize,
+        src: usize,
+    },
     /// Equip `item` from `entity`'s inventory into `slot`.
     Equip {
         entity: StableSimId,
@@ -119,11 +125,26 @@ pub enum CraftCmd {
         recipe: RecipeId,
         batches: u32,
     },
+    /// Enqueue `batches` of `recipe` on `station` with deferred input debit (validated now, debited at batch delivery).
+    EnqueueDeferred {
+        station: StableSimId,
+        actor: StableSimId,
+        recipe: RecipeId,
+        batches: u32,
+    },
     /// Cancel `job_id` on `station`, refunding unfinished batches to `actor`.
     Cancel {
         station: StableSimId,
         actor: StableSimId,
         job_id: u64,
+    },
+    /// Toggle a station's [`crate::crafting::FuelBurner`] lit state.
+    ToggleBurner { station: StableSimId, lit: bool },
+    /// Unlock `recipe` in `actor`'s [`crate::crafting::RecipeKnowledge`], optionally consuming `lesson_item`.
+    LearnRecipe {
+        actor: StableSimId,
+        recipe: RecipeId,
+        lesson_item: Option<ItemId>,
     },
 }
 
@@ -160,6 +181,8 @@ pub enum VitalsCmd {
         dirty_chance: f64,
         dirty_effect: EffectId,
     },
+    /// Apply `amount` damage to `entity`'s [`crate::vitals::ActorHealth`] (rejecting non-finite values).
+    DamageActorHealth { entity: StableSimId, amount: f32 },
 }
 
 /// Deterministic command targeting [`crate::modifiers::StatModifierStack`].
@@ -222,6 +245,12 @@ pub enum BuildCmd {
 pub enum SimOutcome {
     /// An inventory command succeeded.
     InventoryApplied { entity: StableSimId },
+    /// A perishable stack's front unit expired, optionally crediting `byproduct`.
+    ItemExpired {
+        entity: StableSimId,
+        item: ItemId,
+        byproduct: Option<ItemId>,
+    },
     /// A crafting job was enqueued.
     CraftEnqueued {
         station: StableSimId,
@@ -236,6 +265,23 @@ pub enum SimOutcome {
         recipe: RecipeId,
         completed_batches: u32,
         total_batches: u32,
+    },
+    /// Crafting XP was granted to `actor` upon batch delivery.
+    CraftXpGranted {
+        actor: StableSimId,
+        recipe: RecipeId,
+        xp: u32,
+    },
+    /// A crafting station consumed a fuel unit to refill its burner.
+    FuelConsumed {
+        station: StableSimId,
+        item: ItemId,
+        remaining_ticks: u32,
+    },
+    /// A recipe was unlocked in `actor`'s [`crate::crafting::RecipeKnowledge`].
+    RecipeUnlocked {
+        actor: StableSimId,
+        recipe: RecipeId,
     },
     /// A crafting job was cancelled with `refunded_batches` refunded.
     CraftCancelled {
@@ -260,6 +306,8 @@ pub enum SimOutcome {
         entity: StableSimId,
         effect: EffectId,
     },
+    /// An entity's [`crate::vitals::ActorHealth`] crossed down to zero.
+    HealthZero { entity: StableSimId },
     /// A building piece was placed.
     StructurePlaced {
         piece_id: u64,

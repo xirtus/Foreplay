@@ -197,7 +197,7 @@ impl Inventory {
     }
 }
 
-/// Named equipment / quickbar slots.
+/// Named equipment / quickbar slots (15 Hyper `E_Equipment_Slots`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum EquipSlot {
     MainHand,
@@ -210,9 +210,33 @@ pub enum EquipSlot {
     Accessory2,
     Consumable1,
     Consumable2,
+    Hands,
+    Necklace,
+    Throwable,
+    Backpack,
+    Ammo,
 }
 
 impl EquipSlot {
+    /// All 15 canonical equipment slots matching Hyper `E_Equipment_Slots`.
+    pub const ALL: [Self; 15] = [
+        Self::MainHand,
+        Self::OffHand,
+        Self::Head,
+        Self::Chest,
+        Self::Legs,
+        Self::Feet,
+        Self::Accessory1,
+        Self::Accessory2,
+        Self::Consumable1,
+        Self::Consumable2,
+        Self::Hands,
+        Self::Necklace,
+        Self::Throwable,
+        Self::Backpack,
+        Self::Ammo,
+    ];
+
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::MainHand => "MainHand",
@@ -225,6 +249,11 @@ impl EquipSlot {
             Self::Accessory2 => "Accessory2",
             Self::Consumable1 => "Consumable1",
             Self::Consumable2 => "Consumable2",
+            Self::Hands => "Hands",
+            Self::Necklace => "Necklace",
+            Self::Throwable => "Throwable",
+            Self::Backpack => "Backpack",
+            Self::Ammo => "Ammo",
         }
     }
 

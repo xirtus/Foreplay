@@ -2705,6 +2705,11 @@ const fn equip_slot_ordinal(slot: EquipSlot) -> u8 {
         EquipSlot::Accessory2 => 7,
         EquipSlot::Consumable1 => 8,
         EquipSlot::Consumable2 => 9,
+        EquipSlot::Hands => 10,
+        EquipSlot::Necklace => 11,
+        EquipSlot::Throwable => 12,
+        EquipSlot::Backpack => 13,
+        EquipSlot::Ammo => 14,
     }
 }
 
