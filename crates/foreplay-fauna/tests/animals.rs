@@ -442,6 +442,8 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (7.0, 22.0),
         (7.5, 33.0),
         (6.0, 50.0),
+        // The rat as the mouse.
+        (6.0, 40.0),
         (8.5, 30.0),
         (6.0, 38.0),
         (8.0, 30.0),

@@ -312,6 +312,18 @@ pub const SANDHILL: Way = Way {
     ..CONDOR
 };
 
+/// The greater roadrunner (0.38 kg, 0.56 m), its beats by [`beats`] with a wing
+/// of 0.05 m2, which is a guess: it flies only to get away, a few quick strokes
+/// and a glide down.
+pub const ROADRUNNER: Way = Way {
+    beats: [9.6, 11.0],
+    vary: 0.03,
+    span: 0.56,
+    shake: 1.4,
+    still: [4.0, 0.0, 6.0],
+    ..CONDOR
+};
+
 /// The red-tailed hawk (1.05 kg, 1.28 m), its beats by [`beats`]: soars on
 /// wings held a little up, and flies off with a few stiff strokes and a glide.
 pub const HAWK: Way = Way {

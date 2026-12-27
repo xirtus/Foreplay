@@ -545,6 +545,7 @@ pub static GOLDEN: Kind = Kind {
         ],
         hackle: 1.0,
         ruff: 0.0,
+        crown: 0.0,
         sheen: 0.25,
         // The orbit, the hollow before it, and the bone of the brow, which
         // spreads the crown over both.

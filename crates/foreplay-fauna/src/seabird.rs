@@ -230,6 +230,8 @@ pub struct Face {
     pub hackle: f32,
     /// How far the feathers behind a naked head rise round it, 0..1.
     pub ruff: f32,
+    /// How far those of a crest stand up, as a share of their length.
+    pub crown: f32,
     /// How they shine, 0..1.
     pub sheen: f32,
     /// Hollows and bulges of the head from the middle of the eye: ahead, up,
@@ -247,6 +249,7 @@ impl Face {
         shelf: &[],
         hackle: 0.0,
         ruff: 0.0,
+        crown: 0.0,
         sheen: 0.0,
         mould: &[],
         hair: None,
@@ -880,6 +883,7 @@ impl Kind {
                     1,
                 );
                 one.sunk = true;
+                one.rise[1] += self.face.crown * more * crest;
                 one.dome *= flat;
                 one.rise[1] += ruff * (2.0 + 6.0 * own(seed ^ 5));
                 // Hackles lie apart, each a little its own way.
@@ -2448,6 +2452,7 @@ mod tests {
             &eagle::GOLDEN,
             &hawk::RED_TAILED,
             &crane::SANDHILL,
+            &crate::roadrunner::ROADRUNNER,
             &vulture::TURKEY,
             &griffon::WHITE_BACKED,
             &fowl::COCK,

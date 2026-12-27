@@ -136,6 +136,7 @@ mod raccoon;
 pub mod reef_shark;
 pub mod salmon;
 mod scales;
+pub mod roadrunner;
 pub mod sea_lion;
 pub mod sea_lion_life;
 pub mod sea_otter;

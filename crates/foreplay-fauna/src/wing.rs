@@ -1110,6 +1110,7 @@ mod tests {
             sea("eagle", &eagle::GOLDEN),
             sea("hawk", &hawk::RED_TAILED),
             sea("crane", &crane::SANDHILL),
+            sea("roadrunner", &crate::roadrunner::ROADRUNNER),
             sea("vulture", &vulture::TURKEY),
             sea("white-backed vulture", &griffon::WHITE_BACKED),
             sea("frigatebird", &frigatebird::MAGNIFICENT),

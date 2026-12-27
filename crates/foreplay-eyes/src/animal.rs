@@ -239,6 +239,8 @@ pub enum AnimalEye {
     Eagle,
     /// The sandhill crane: orange.
     Crane,
+    /// The greater roadrunner: brown, with a narrow pale ring round the pupil.
+    Roadrunner,
     /// The red-tailed hawk: dark red brown when grown.
     Hawk,
     /// A deer's, larger and nearly black.
@@ -360,6 +362,7 @@ impl AnimalEye {
             Self::Eagle => 13.5,
             Self::Hawk => 10.4,
             Self::Crane => 10.0,
+            Self::Roadrunner => 8.2,
             Self::Elk => 19.0,
             Self::Vulture => 8.6,
             Self::Coyote => 9.8,
@@ -1007,6 +1010,11 @@ impl AnimalEye {
             Self::Crane => Look {
                 white: DARK,
                 ..look(0.59, 0.42, round, [0.600, 0.140, 0.014], [0.450, 0.070, 0.010], RUFF)
+            },
+            Self::Roadrunner => Look {
+                white: DARK,
+                zone: 0.13,
+                ..look(0.62, 0.44, round, [0.620, 0.480, 0.260], [0.120, 0.060, 0.026], RUFF)
             },
             Self::Hawk => Look {
                 white: DARK,
