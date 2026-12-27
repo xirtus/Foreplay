@@ -342,6 +342,10 @@ impl Lives {
         let mut a = Aches::default();
         for j in &self.world.who(self.who[i]).injuries {
             let k = usize::from(!j.left);
+            if j.in_a_sling(self.world.now) {
+                // It holds the arm there, whether it still hurts or not.
+                a.shoulder[k] = 1.0;
+            }
             let to = match j.what.facts().spot {
                 Site::Thigh => &mut a.hip[k],
                 Site::Knee => &mut a.knee[k],
@@ -369,6 +373,12 @@ impl Lives {
         let now = self.world.now;
         let all = self.world.who(self.who[i]).injuries.iter().flat_map(|j| marks::seen(j, now));
         all.map(|m| Mark { days: if m.days < 0.5 { (m.days * 24.0).floor() / 24.0 } else { (m.days * 4.0).floor() / 4.0 }, ..m }).collect()
+    }
+
+    /// Which arm of walker `i` hangs in a sling, `true` for the left. One at a time.
+    pub fn sling(&self, i: usize) -> Option<bool> {
+        let all = &self.world.who(self.who[i]).injuries;
+        all.iter().find(|j| j.in_a_sling(self.world.now)).map(|j| j.left)
     }
 
     /// How ill or hurt walker `i` looks, 0 to 1.
