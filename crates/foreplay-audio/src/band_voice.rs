@@ -39,13 +39,18 @@ impl BandStem {
 
     fn at(&self, seconds: f64) -> f32 {
         let x = seconds * f64::from(self.rate);
-        if x < 0.0 {
+        if !(x >= 0.0) {
             return 0.0;
         }
+        let s = &self.samples;
         let (i, f) = (x as usize, x.fract() as f32);
-        let get = |k: usize| self.samples.get(k).copied().unwrap_or(0.0);
         // Four points, so that high notes stay clean.
-        let [a, b, c, d] = [if i > 0 { get(i - 1) } else { 0.0 }, get(i), get(i + 1), get(i + 2)];
+        let [a, b, c, d] = if i >= 1 && i + 2 < s.len() {
+            [s[i - 1], s[i], s[i + 1], s[i + 2]]
+        } else {
+            let get = |k: usize| s.get(k).copied().unwrap_or(0.0);
+            [if i > 0 { get(i - 1) } else { 0.0 }, get(i), get(i + 1), get(i + 2)]
+        };
         b + 0.5 * f * (c - a + f * (2.0 * a - 5.0 * b + 4.0 * c - d + f * (3.0 * (b - c) + d - a)))
     }
 }
@@ -79,6 +84,23 @@ impl BandVoice {
         Self { range: VOICE, ..Self::new(stem, t) }
     }
 
+    pub(crate) fn with_range(mut self, range: [f32; 2]) -> Self {
+        self.range = range;
+        self
+    }
+
+    pub(crate) fn set_range(&mut self, range: [f32; 2]) {
+        self.range = range;
+    }
+
+    pub(crate) fn is_leaving(&self) -> bool {
+        self.stale > LATE
+    }
+
+    pub(crate) fn pos(&self) -> Vec3 {
+        self.places.first().copied().unwrap_or(Vec3::ZERO)
+    }
+
     pub(crate) fn plays(&self, stems: &Arc<[BandStem]>) -> bool {
         Arc::ptr_eq(stems, &self.stems)
     }
@@ -94,7 +116,8 @@ impl BandVoice {
 
     pub(crate) fn tell(&mut self, stems: &Arc<[BandStem]>, places: &[Vec3], t: f32) {
         if !Arc::ptr_eq(stems, &self.stems) {
-            *self = Self::new(stems, t);
+            let range = self.range;
+            *self = Self { range, ..Self::new(stems, t) };
         }
         for (to, p) in self.places.iter_mut().zip(places) {
             *to = *p;
@@ -115,24 +138,45 @@ impl BandVoice {
         let on = if apart && !self.silent() || self.stale > LATE { 0.0 } else { 1.0 };
         // Small differences are made up for without anybody hearing it.
         let pace = if apart { 1.0 } else { 1.0 + (self.told - self.played).clamp(-0.02, 0.02) * 0.05 };
-        let n = out.len().max(1) as f32;
+        let n_len = out.len();
+        let n = n_len.max(1) as f32;
+        let block_dt = step * f64::from(n_len as u32);
+        // Fast path: already faded silent and staying silent (skip DSP, keep clocks locked).
+        if self.silent() && on == 0.0 {
+            self.played += block_dt * pace;
+            self.told += block_dt;
+            return;
+        }
+        let alpha = (90.0 / sr).clamp(0.0, 1.0);
         let (from, level) = (self.played, self.level);
         for (k, stem) in self.stems.iter().enumerate() {
             let p = place(listener, self.places[k], self.range[0], self.range[1]);
             let (was, now) = (self.gains[k], [p.l, p.r]);
             (self.played, self.level) = (from, level);
-            for (i, o) in out.iter_mut().enumerate() {
-                self.level += (on - self.level) * (90.0 / sr);
-                let (s, _, _) = self.air[k].run(stem.at(self.played), p.air_hz, 0.7, sr);
-                let u = (i + 1) as f32 / n;
-                for c in 0..2 {
-                    o[c] += s * self.level * (was[c] + (now[c] - was[c]) * u);
+            // Culled distant voice: skip cubic interpolation and SVF while keeping clock sample-locked.
+            if was == [0.0, 0.0] && now == [0.0, 0.0] {
+                if on == 0.0 {
+                    self.level *= (1.0 - alpha).powi(n_len as i32);
+                } else {
+                    self.level = on - (on - self.level) * (1.0 - alpha).powi(n_len as i32);
                 }
+                self.played += block_dt * pace;
+                self.gains[k] = now;
+                continue;
+            }
+            let (g, svf_k, a1) = Svf::coeffs(p.air_hz, 0.7, sr);
+            for (i, o) in out.iter_mut().enumerate() {
+                self.level += (on - self.level) * alpha;
+                let (s, _, _) = self.air[k].run_coeffs(stem.at(self.played), g, svf_k, a1);
+                let u = (i + 1) as f32 / n;
+                let lvl = s * self.level;
+                o[0] += lvl * (was[0] + (now[0] - was[0]) * u);
+                o[1] += lvl * (was[1] + (now[1] - was[1]) * u);
                 self.played += step * pace;
             }
             self.gains[k] = now;
         }
-        self.told += step * f64::from(n);
+        self.told += block_dt;
     }
 }
 
@@ -242,5 +286,89 @@ mod tests {
         }
         assert!(loud(&block, 1) > 4.0 * loud(&block, 0), "only the one on the right still talks");
         assert_eq!(mix.voices(), 1, "who has nothing more to say is gone");
+    }
+
+    #[test]
+    fn tell_preserves_voice_range() {
+        let s1: Arc<[BandStem]> = vec![BandStem { rate: 48_000.0, samples: vec![0.2; 4_800] }].into();
+        let s2: Arc<[BandStem]> = vec![BandStem { rate: 48_000.0, samples: vec![0.2; 4_800] }].into();
+        let mut v = BandVoice::alone(&s1, 0.0);
+        assert_eq!(v.range, VOICE);
+        v.tell(&s2, &[Vec3::X * 2.0], 0.0);
+        assert_eq!(v.range, VOICE, "swapping stems must preserve NPC voice range");
+        let mut shout = BandVoice::alone(&s1, 0.0).with_range([3.0, 90.0]);
+        shout.tell(&s2, &[Vec3::X * 2.0], 0.0);
+        assert_eq!(shout.range, [3.0, 90.0]);
+    }
+
+    #[test]
+    fn culled_distant_voice_stays_sample_locked_and_silent() {
+        let samples = (0..48_000).map(|i| 0.5 * (i as f32 * 0.05).sin()).collect();
+        let stem: Arc<[BandStem]> = vec![BandStem { rate: 48_000.0, samples }].into();
+        let mut v = BandVoice::alone(&stem, 0.0);
+        let ears = AudioListener3D::default();
+        let mut out = [[0.0; 2]; 400];
+        for i in 0..24 {
+            v.tell(&stem, &[Vec3::X * 80.0], i as f32 * (400.0 / 48_000.0));
+            v.render(&ears, 48_000.0, &mut out);
+        }
+        assert!(out.iter().all(|f| f[0] == 0.0 && f[1] == 0.0));
+        let expected = 24.0 * (400.0 / 48_000.0);
+        assert!((v.played - expected).abs() < 1e-3, "played={} expected={expected}", v.played);
+    }
+
+    #[test]
+    fn max_active_voices_steals_farthest_gracefully() {
+        use crate::island_soundscape::MAX_ACTIVE_VOICES;
+        let stem: Arc<[BandStem]> = vec![BandStem { rate: 48_000.0, samples: vec![0.2; 48_000] }].into();
+        let mut mix = IslandSoundscape::new(48_000.0);
+        mix.set_listener(Vec3::ZERO, Vec3::NEG_Z, Vec3::ZERO);
+        for i in 0..(MAX_ACTIVE_VOICES as u32) {
+            mix.set_voice(i, &stem, Vec3::X * (5.0 + i as f32), 0.0);
+        }
+        assert_eq!(mix.voices(), MAX_ACTIVE_VOICES);
+        // Farther newcomer than every active speaker is dropped without stealing.
+        mix.set_voice(99, &stem, Vec3::X * 40.0, 0.0);
+        assert_eq!(mix.voices(), MAX_ACTIVE_VOICES);
+        // Closer newcomer steals the farthest active speaker via graceful fade.
+        mix.set_voice(100, &stem, Vec3::X * 1.0, 0.0);
+        assert_eq!(mix.active_voices(), MAX_ACTIVE_VOICES);
+        let mut block = [[0.0; 2]; 400];
+        for _ in 0..16 {
+            mix.render(&mut block);
+        }
+        assert!(mix.voices() <= MAX_ACTIVE_VOICES);
+    }
+
+    #[test]
+    fn band_stem_at_rejects_nan_and_matches_edges() {
+        let stem = BandStem { rate: 48_000.0, samples: vec![0.1, 0.4, 0.9, 0.2] };
+        assert_eq!(stem.at(f64::NAN), 0.0);
+        assert_eq!(stem.at(-0.01), 0.0);
+        assert!((stem.at(1.0 / 48_000.0) - 0.4).abs() < 1e-6);
+        assert!((stem.at(2.0 / 48_000.0) - 0.9).abs() < 1e-6);
+        assert_eq!(stem.at(10.0), 0.0);
+    }
+
+    #[test]
+    fn voice_effort_scales_audible_reach() {
+        use crate::island_soundscape::VoiceEffort;
+        let samples = (0..48_000).map(|i| 0.4 * (i as f32 * 0.05).sin()).collect();
+        let stem: Arc<[BandStem]> = vec![BandStem { rate: 48_000.0, samples }].into();
+        let run = |effort: VoiceEffort, dist: f32| {
+            let mut mix = IslandSoundscape::new(48_000.0);
+            mix.set_listener(Vec3::ZERO, Vec3::NEG_Z, Vec3::ZERO);
+            let mut block = [[0.0; 2]; 400];
+            for i in 0..30 {
+                mix.set_voice_with_effort(1, &stem, Vec3::X * dist, i as f32 * (400.0 / 48_000.0), effort);
+                mix.render(&mut block);
+            }
+            loud(&block, 1)
+        };
+        assert_eq!(run(VoiceEffort::Whisper, 20.0), 0.0);
+        assert!(run(VoiceEffort::Conversational, 20.0) > 0.01);
+        assert_eq!(run(VoiceEffort::Conversational, 60.0), 0.0);
+        assert!(run(VoiceEffort::Shouting, 60.0) > 0.01);
+        assert!(run(VoiceEffort::Sung, 60.0) > 0.01);
     }
 }

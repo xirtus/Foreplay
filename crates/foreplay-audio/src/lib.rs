@@ -53,7 +53,8 @@ pub use interactive::{
 pub use band_voice::BandStem;
 pub use train_voice::TrainTelemetry;
 pub use island_soundscape::{
-    EngineTelemetry, IslandAmbience, IslandSound, IslandSoundscape, StepSurface,
+    EngineTelemetry, IslandAmbience, IslandSound, IslandSoundscape, MAX_ACTIVE_VOICES,
+    StepSurface, VoiceEffort,
 };
 pub use physical_metasound::*;
 pub use procedural_synth::{SkateFoleySynth, SpatialPanner3D, SpectrumAnalyzer32};
