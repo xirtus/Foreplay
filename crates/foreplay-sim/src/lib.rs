@@ -70,6 +70,14 @@ pub use causal_ecs::{
 pub use clock::{
     DEFAULT_SIM_HZ, HYPER_LCG_INCREMENT, HYPER_LCG_MULTIPLIER, SimClock, SimRng, advance_clock,
 };
+pub use combat_defense::{
+    AttackPhase, AttackWindow, AttachmentError, AttachmentLoadout, AttachmentSlot,
+    AttachmentStatDelta, AttachmentVisualOverride, CombatAttributes, CombatError,
+    DEFAULT_BURST_ROUNDS, DefenseAttributes, DefenseOutcome, DefenseState, EffectiveWeaponStats,
+    FireMode, HitOutcome, MAX_COMBAT_FINITE, MeleeAttackKind, ThrowableState,
+    WeaponAttachmentSpec, WeaponCombatState, WeaponKind, WeaponSpec, resolve_attack_hit,
+    resolve_incoming_hit,
+};
 pub use crafting::{
     CRAFT_BLOCKED_RETRY_TICKS, CRAFT_QUEUE_CAP_BENCH, CRAFT_QUEUE_CAP_PORTABLE, CraftingJob,
     CraftingQueue, FUEL_BURN_TICKS_COAL, FUEL_BURN_TICKS_LOG, FUEL_BURN_TICKS_PLANK,
@@ -111,6 +119,11 @@ pub use modifiers::{
 pub use multiplayer_ops::{
     CausalDeltaEncoding, CausalNetCheckpointPacket, CausalReplicationClient,
     CausalReplicationServer, ConvergenceCheckResult,
+};
+pub use narrative_orchestrator::{
+    BeatChoice, BeatDef, BeatId, ChoiceId, DialogueId, EpisodeDef, EpisodeId, FlagId, GestureId,
+    NarrativeEffect, NarrativeError, NarrativeEvent, NarrativeGate, NarrativeOrchestrator, QuestId,
+    SpeakerId, TimedChoiceWindow, VisitBranch, step_narrative_orchestrators,
 };
 pub use vitals::{
     ActiveStateEffect, ActiveStateEffects, ActorHealth, AutoRecoveryPolicy, CausalVitalsConfig,
