@@ -287,11 +287,22 @@ impl PatchField {
                 let p = &mut self.cells[z * nx + x];
 
                 // Surface runoff grows with slope; shade suppresses evapotranspiration.
-                let runoff = env.slope.clamp(0.0, 1.0) * 0.65;
-                let rain_in = env.rain_m_s.max(0.0) * (1.0 - runoff);
+                let slope = if env.slope.is_finite() {
+                    env.slope.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let shade = if env.shade.is_finite() {
+                    env.shade.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let finite_nonneg = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+                let runoff = slope * 0.65;
+                let rain_in = finite_nonneg(env.rain_m_s) * (1.0 - runoff);
                 let irrigation_in = if env.irrigated { 2.0e-7 } else { 0.0 };
-                let supply_m_s = rain_in + env.stream_in_m_s.max(0.0) + irrigation_in;
-                let et_m_s = env.potential_et_m_s.max(0.0) * (1.0 - 0.55 * env.shade.clamp(0.0, 1.0));
+                let supply_m_s = rain_in + finite_nonneg(env.stream_in_m_s) + irrigation_in;
+                let et_m_s = finite_nonneg(env.potential_et_m_s) * (1.0 - 0.55 * shade);
 
                 // Storage depth scale (~0.025 m plant-available top layer: guess).
                 let delta_soil = (supply_m_s - et_m_s) * dt_s / 0.025;
@@ -318,7 +329,7 @@ impl PatchField {
                         / (m.full_rwc.value - m.wilted_rwc_at_120h.value))
                         .clamp(0.0, 1.0);
                 } else {
-                    let shade_scale = 1.0 - 0.45 * env.shade.clamp(0.0, 1.0);
+                    let shade_scale = 1.0 - 0.45 * shade;
                     p.dry_hours += dt_h * shade_scale;
                     p.leaf_rwc = (p.leaf_rwc - dry_rate_per_h * dt_h * shade_scale)
                         .clamp(0.15, m.full_rwc.value);

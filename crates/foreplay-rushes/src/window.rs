@@ -478,7 +478,7 @@ impl App {
                 m.to = s.at.max(m.from + 8);
             }
         });
-        let (count, next) = (m.marks.len(), s.next(self.all.as_deref()));
+        let (count, next, kind) = (m.marks.len(), s.next(self.all.as_deref()), m.kind);
         self.change(move |now| *now = m);
         ui.add_enabled_ui(next.is_some(), |ui| {
             if ui
@@ -488,9 +488,12 @@ impl App {
                 self.next();
             }
         });
-        ui.weak(format!(
-            "Marked pictures: {count}. About seven for each beat are enough."
-        ));
+        let tip = if kind == Kind::Head {
+            "Mark closed jaw, widest gape, and peak pull."
+        } else {
+            "About seven for each beat are enough."
+        };
+        ui.weak(format!("Marked pictures: {count}. {tip}"));
         ui.add_space(8.0);
         if let Some((what, part)) = &self.busy {
             ui.add(egui::ProgressBar::new(*part).text(what.as_str()));
@@ -527,6 +530,8 @@ impl App {
                 "Valid pictures: {} / {}",
                 h.valid_frames, h.total_frames
             ));
+        } else if all.kind == Kind::Head {
+            ui.label("Feeding head: no head motion measured");
         } else {
             ui.label(format!("One beat: {:.1} pictures", all.beat));
         }

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 290" width="100%" role="img" aria-label="Cow Gaussian MouthKernel height cut" style="background:#12141c;border-radius:12px;border:1px solid #262a3a;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif"><text x="58" y="24" fill="#eef0f6" font-size="14" font-weight="700">Cow Gaussian MouthKernel Slice (σ = 75 mm, cut = 108 mm, removed = 11.53 g)</text>
+<line x1="58" y1="244.0" x2="708" y2="244.0" stroke="#262a3a" stroke-width="1"/>
+<text x="50" y="248.0" fill="#98a0b8" font-size="11" text-anchor="end">0 cm</text>
+<line x1="58" y1="193.5" x2="708" y2="193.5" stroke="#262a3a" stroke-width="1"/>
+<text x="50" y="197.5" fill="#98a0b8" font-size="11" text-anchor="end">7 cm</text>
+<line x1="58" y1="143.0" x2="708" y2="143.0" stroke="#262a3a" stroke-width="1"/>
+<text x="50" y="147.0" fill="#98a0b8" font-size="11" text-anchor="end">14 cm</text>
+<line x1="58" y1="92.5" x2="708" y2="92.5" stroke="#262a3a" stroke-width="1"/>
+<text x="50" y="96.5" fill="#98a0b8" font-size="11" text-anchor="end">21 cm</text>
+<line x1="58" y1="42.0" x2="708" y2="42.0" stroke="#262a3a" stroke-width="1"/>
+<text x="50" y="46.0" fill="#98a0b8" font-size="11" text-anchor="end">28 cm</text>
+<text x="58.0" y="260" fill="#98a0b8" font-size="10" text-anchor="middle">-25 cm</text>
+<text x="188.0" y="260" fill="#98a0b8" font-size="10" text-anchor="middle">-15 cm</text>
+<text x="285.5" y="260" fill="#98a0b8" font-size="10" text-anchor="middle">-8 cm</text>
+<text x="383.0" y="260" fill="#98a0b8" font-size="10" text-anchor="middle">+0 cm</text>
+<text x="480.5" y="260" fill="#98a0b8" font-size="10" text-anchor="middle">+8 cm</text>
+<text x="578.0" y="260" fill="#98a0b8" font-size="10" text-anchor="middle">+15 cm</text>
+<text x="708.0" y="260" fill="#98a0b8" font-size="10" text-anchor="middle">+25 cm</text>
+<polygon points="58.0,70.9 90.5,70.9 123.0,70.9 155.5,70.9 188.0,70.9 220.5,70.9 253.0,70.9 285.5,70.9 318.0,70.9 350.5,70.9 383.0,70.9 415.5,70.9 448.0,70.9 480.5,70.9 513.0,70.9 545.5,70.9 578.0,70.9 610.5,70.9 643.0,70.9 675.5,70.9 708.0,70.9 708.0,70.9 675.5,70.9 643.0,73.6 610.5,77.1 578.0,83.7 545.5,94.6 513.0,110.0 480.5,128.6 448.0,147.1 415.5,160.9 383.0,166.1 350.5,160.9 318.0,147.1 285.5,128.6 253.0,110.0 220.5,94.6 188.0,83.7 155.5,77.1 123.0,73.6 90.5,71.9 58.0,70.9" fill="rgba(74,222,128,0.14)"/>
+<path d="M 58.0,70.9 L 90.5,70.9 L 123.0,70.9 L 155.5,70.9 L 188.0,70.9 L 220.5,70.9 L 253.0,70.9 L 285.5,70.9 L 318.0,70.9 L 350.5,70.9 L 383.0,70.9 L 415.5,70.9 L 448.0,70.9 L 480.5,70.9 L 513.0,70.9 L 545.5,70.9 L 578.0,70.9 L 610.5,70.9 L 643.0,70.9 L 675.5,70.9 L 708.0,70.9" fill="none" stroke="#98a0b8" stroke-width="1.8" stroke-dasharray="5,4"/>
+<path d="M 58.0,70.9 L 90.5,71.9 L 123.0,73.6 L 155.5,77.1 L 188.0,83.7 L 220.5,94.6 L 253.0,110.0 L 285.5,128.6 L 318.0,147.1 L 350.5,160.9 L 383.0,166.1 L 415.5,160.9 L 448.0,147.1 L 480.5,128.6 L 513.0,110.0 L 545.5,94.6 L 578.0,83.7 L 610.5,77.1 L 643.0,73.6 L 675.5,70.9 L 708.0,70.9" fill="none" stroke="#4ade80" stroke-width="2.8"/>
+<path d="M 58.0,244.0 L 90.5,241.8 L 123.0,238.2 L 155.5,230.7 L 188.0,216.7 L 220.5,193.6 L 253.0,161.0 L 285.5,121.5 L 318.0,82.3 L 350.5,52.9 L 383.0,42.0 L 415.5,52.9 L 448.0,82.3 L 480.5,121.5 L 513.0,161.0 L 545.5,193.6 L 578.0,216.7 L 610.5,230.7 L 643.0,238.2 L 675.5,244.0 L 708.0,244.0" fill="none" stroke="#e5b85b" stroke-width="2.2"/>
+<line x1="58" y1="274" x2="74" y2="274" stroke="#98a0b8" stroke-width="2.6"/>
+<text x="80" y="278" fill="#98a0b8" font-size="11">Height before</text>
+<line x1="238" y1="274" x2="254" y2="274" stroke="#4ade80" stroke-width="2.6"/>
+<text x="260" y="278" fill="#98a0b8" font-size="11">Cut sward height</text>
+<line x1="418" y1="274" x2="434" y2="274" stroke="#e5b85b" stroke-width="2.6"/>
+<text x="440" y="278" fill="#98a0b8" font-size="11">Torn-tip weight (0..1)</text></svg>

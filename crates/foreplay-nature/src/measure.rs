@@ -292,8 +292,15 @@ impl FeedingQueue {
             return ClaimOutcome::Denied;
         }
         if let Some(existing) = self.slots.iter_mut().find(|s| s.occupant_id == Some(animal_id)) {
-            existing.dominance = dominance;
-            existing.target_kg = target_kg;
+            if target_kg <= existing.eaten_kg {
+                existing.occupant_id = None;
+                existing.dominance = 0.0;
+                existing.eaten_kg = 0.0;
+                existing.target_kg = 0.0;
+            } else {
+                existing.dominance = dominance;
+                existing.target_kg = target_kg;
+            }
             return ClaimOutcome::Claimed;
         }
         if let Some(s) = self.slots.iter_mut().find(|s| s.occupant_id.is_none()) {

@@ -29,7 +29,7 @@ pub mod provenance;
 pub use bite::{
     BitePhase, BiteReceipt, BiteRequest, BiteTarget, FoodClass, MealLedger, MouthKernel, PreyKind,
 };
-pub use gut::{ChamberSpec, ExcretionEvent, GutSpec, GutState, MarkerPulse};
+pub use gut::{ChamberSpec, ExcretionEvent, GutSpec, GutState, MarkerPulse, ProvenanceReport};
 pub use measure::{
     ClaimOutcome, ClipRecord, ClipRights, ClipSplit, FeedingHeadSpots, FeedingQueue, FeedingSlot,
     SceneGate, SceneId, all_scene_gates,

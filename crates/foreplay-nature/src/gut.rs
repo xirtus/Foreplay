@@ -7,7 +7,16 @@
 use bevy_math::Vec2;
 
 use crate::bite::BiteReceipt;
-use crate::provenance::Quantity;
+use crate::provenance::{Provenance, Quantity};
+
+/// Summary splitting a [`GutSpec`]'s parameters into measured values and named guesses.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProvenanceReport {
+    /// `(field_name, source)` pairs for every [`Provenance::Measured`] quantity.
+    pub measured: Vec<(&'static str, &'static str)>,
+    /// `(field_name, reason)` pairs for every [`Provenance::Guess`] quantity.
+    pub guesses: Vec<(&'static str, &'static str)>,
+}
 
 /// One stomach or gut compartment.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -263,6 +272,62 @@ impl GutSpec {
                 "Scaled from bottlenose dolphin (2x)",
             ),
         }
+    }
+
+    /// Splits every top-level field and chamber parameter into measured vs. guess lists.
+    #[must_use]
+    pub fn provenance_report(&self) -> ProvenanceReport {
+        let mut report = ProvenanceReport::default();
+        let mut push = |name: &'static str, prov: Provenance| match prov {
+            Provenance::Measured { source, .. } => report.measured.push((name, source)),
+            Provenance::Guess { reason } => report.guesses.push((name, reason)),
+        };
+
+        push("hif_peak_fraction", self.hif_peak_fraction.provenance);
+        push("hif_peak_s", self.hif_peak_s.provenance);
+        push("hif_return_s", self.hif_return_s.provenance);
+        push("dye_transit_s", self.dye_transit_s.provenance);
+
+        for chamber in &self.chambers {
+            let (vol_name, tau_name, abs_name) = match chamber.name {
+                "stomach" => ("stomach.volume_l", "stomach.emptying_tau_s", "stomach.absorb_share"),
+                "intestine" => (
+                    "intestine.volume_l",
+                    "intestine.emptying_tau_s",
+                    "intestine.absorb_share",
+                ),
+                "rumen" => ("rumen.volume_l", "rumen.emptying_tau_s", "rumen.absorb_share"),
+                "reticulum" => (
+                    "reticulum.volume_l",
+                    "reticulum.emptying_tau_s",
+                    "reticulum.absorb_share",
+                ),
+                "omasum" => ("omasum.volume_l", "omasum.emptying_tau_s", "omasum.absorb_share"),
+                "abomasum" => (
+                    "abomasum.volume_l",
+                    "abomasum.emptying_tau_s",
+                    "abomasum.absorb_share",
+                ),
+                "crop" => ("crop.volume_l", "crop.emptying_tau_s", "crop.absorb_share"),
+                "gizzard" => ("gizzard.volume_l", "gizzard.emptying_tau_s", "gizzard.absorb_share"),
+                "forestomach" => (
+                    "forestomach.volume_l",
+                    "forestomach.emptying_tau_s",
+                    "forestomach.absorb_share",
+                ),
+                "main_and_pyloric_stomach" => (
+                    "main_and_pyloric_stomach.volume_l",
+                    "main_and_pyloric_stomach.emptying_tau_s",
+                    "main_and_pyloric_stomach.absorb_share",
+                ),
+                _ => ("chamber.volume_l", "chamber.emptying_tau_s", "chamber.absorb_share"),
+            };
+            push(vol_name, chamber.volume_l.provenance);
+            push(tau_name, chamber.emptying_tau_s.provenance);
+            push(abs_name, chamber.absorb_share.provenance);
+        }
+
+        report
     }
 }
 

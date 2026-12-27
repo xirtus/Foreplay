@@ -251,10 +251,24 @@ impl MealLedger {
         }
     }
 
-    /// Records `receipt` only if `receipt.target_id == self.target_id`.
-    /// Returns `true` when accepted.
+    /// Records `receipt` only if `receipt.target_id == self.target_id`, all mass fields are
+    /// finite and non-negative, and `|receipt.residual_kg()| <= 1e-4`.
+    /// Returns `true` when accepted; leaves `self` untouched when rejected.
     pub fn try_record(&mut self, receipt: &BiteReceipt) -> bool {
         if receipt.target_id != self.target_id {
+            return false;
+        }
+        if !receipt.removed_kg.is_finite()
+            || !receipt.swallowed_kg.is_finite()
+            || !receipt.dropped_kg.is_finite()
+            || receipt.removed_kg < 0.0
+            || receipt.swallowed_kg < 0.0
+            || receipt.dropped_kg < 0.0
+        {
+            return false;
+        }
+        let residual = receipt.residual_kg();
+        if !residual.is_finite() || residual.abs() > 1e-4 {
             return false;
         }
         self.removed_kg += receipt.removed_kg;
