@@ -97,6 +97,19 @@ impl Skin {
                     + 0.07 * smooth(0.05, -0.30, p.q.z)
                     + 0.10 * smooth(0.18, 0.34, p.q.z);
                 let edge = smooth(low, low + 0.075, p.q.y + 0.030 * p.w);
+                // Darkest along the back; on the sides grey hairs stand among
+                // the black ones, and on a shepherd's neck tan ones.
+                let hairs = 0.5 + 0.5 * noise(p.q * vec3(70.0, 45.0, 14.0), self.seed + 23);
+                let neck = f32::from(u8::from(matches!(p.on, bone::NECK | bone::NAPE)));
+                let (among, share) = if what == Dark::Mask {
+                    (vec3(0.27, 0.262, 0.250), 0.85 * smooth(0.690, 0.600, p.q.y).max(0.6 * neck))
+                } else {
+                    (look.back.lerp(vec3(0.20, 0.175, 0.145), 0.4), (0.70 * neck).max(0.25 * smooth(0.66, 0.56, p.q.y)))
+                };
+                let black = black.lerp(among, share * (0.35 + 0.65 * hairs));
+                // A pale bar comes down behind the shoulder.
+                let bar = (-((p.q.z - 0.095 + 0.30 * (p.q.y - 0.60) + 0.035 * p.w + 0.012 * noise(p.q * vec3(9.0, 14.0, 9.0), self.seed + 31)) / 0.030).powi(2)).exp() * smooth(0.690, 0.600, p.q.y);
+                let black = black.lerp(pale, 0.55 * bar * (1.0 - neck));
                 blend(
                     &mut c,
                     black,

@@ -83,7 +83,10 @@ impl Plan {
 
 /// How far each place of the skin is lifted.
 pub(crate) fn lift(plan: &Plan, skin: &[Vertex]) -> Option<Vec<f32>> {
-    let bellies = crate::lion_body::Bare::bellies(plan.name);
+    let bellies = match plan.skin.dog.and_then(|look| look.shape) {
+        Some(shape) => shape.bellies(),
+        None => crate::lion_body::Bare::bellies(plan.name),
+    };
     let (all, thin) = match plan.name {
         "cow" | "bull" => (crate::cattle::ridges(), 1.6 * plan.skin.stock?.thin()),
         "pig" => (crate::swine::ridges(false), 1.2),
