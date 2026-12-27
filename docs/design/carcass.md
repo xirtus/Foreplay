@@ -78,6 +78,7 @@ hole bleeds is a guess. The ground is blurred by the camera's own movement (`Sce
 
 How whole skin is bitten open, bite by bite and bleeding, is in
 [breaking-skin.md](breaking-skin.md): view `first`. View `haunch` tears the meat off a thigh.
+How to make the films is in the same place.
 
 `Plan::under()` answers what lies at any place under the skin of a hoofed animal: how deep it is,
 how far from bone, which muscle, which way its fibres run and what colour it is. After

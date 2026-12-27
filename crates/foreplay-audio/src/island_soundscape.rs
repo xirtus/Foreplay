@@ -22,7 +22,7 @@
 //!   [`AudioStreamPlayer3D`] attenuation, equal-power panning and air
 //!   absorption; the master bus is NaN-safe and soft-limited below 0 dBFS.
 
-use crate::band_voice::{BandStem, BandVoice};
+use crate::band_voice::{BandStem, BandVoice, VOICE};
 use crate::fernbank_soundscape::{FernbankSoundscapeEngine, SoundscapeEnvState, SoundscapeEvent};
 use crate::physical_metasound::{ModalResonatorBank, SurfaceMaterialModalPreset};
 use crate::procedural_synth::SkateFoleySynth;
@@ -275,6 +275,8 @@ pub struct IslandSoundscape {
     skate_gain: f32,
     train: Option<TrainVoice>,
     band: Option<BandVoice>,
+    /// People who talk or sing, by the number the game gave them.
+    voices: Vec<(u32, BandVoice)>,
     rng: Rng,
     bed_l: Vec<f32>,
     bed_r: Vec<f32>,
@@ -312,6 +314,7 @@ impl IslandSoundscape {
             skate_gain: 0.0,
             train: None,
             band: None,
+            voices: Vec::new(),
             rng: Rng(0x9e37_79b9_7f4a_7c15),
             bed_l: Vec::new(),
             bed_r: Vec::new(),
@@ -402,6 +405,33 @@ impl IslandSoundscape {
     /// place. It fades when not updated for a while.
     pub fn set_band(&mut self, stems: &Arc<[BandStem]>, places: &[Vec3], t: f32) {
         self.band.get_or_insert_with(|| BandVoice::new(stems, t)).tell(stems, places, t);
+    }
+
+    /// Somebody talks or sings: `line` is heard from their `mouth`, `t` seconds into it. Tell it
+    /// every tick with the time that also moves the face; it fades when not told for a while, and
+    /// at once when `who` begins another line.
+    pub fn set_voice(&mut self, who: u32, line: &Arc<[BandStem]>, mouth: Vec3, t: f32) {
+        if let Some((_, v)) = self.voices.iter_mut().find(|(w, v)| *w == who && v.plays(line)) {
+            v.tell(line, &[mouth], t);
+            return;
+        }
+        self.hush(who);
+        if mouth.distance(self.listener.position) < VOICE[1] {
+            let mut v = BandVoice::alone(line, t);
+            v.tell(line, &[mouth], t);
+            self.voices.push((who, v));
+        }
+    }
+
+    /// `who` stops in the middle of what they say.
+    pub fn hush(&mut self, who: u32) {
+        self.voices.iter_mut().filter(|(w, _)| *w == who).for_each(|(_, v)| v.leave());
+    }
+
+    /// How many people are heard talking now.
+    #[must_use]
+    pub fn voices(&self) -> usize {
+        self.voices.len()
     }
 
     /// Start a one-shot.
@@ -519,6 +549,11 @@ impl IslandSoundscape {
             v.stale += 1;
         }
         self.band = self.band.take().filter(|v| v.stale < blocks_quarter_s || !v.silent());
+        for (_, v) in &mut self.voices {
+            v.render(&listener, sr, out);
+            v.stale += 1;
+        }
+        self.voices.retain(|(_, v)| !v.gone());
         // skateboard
         if let Some(p) = self.skate_pos {
             self.skate_buf.resize(n, [0.0; 2]);

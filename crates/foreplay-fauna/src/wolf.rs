@@ -56,7 +56,7 @@ const FLESH: &[Row] = &[
 /// bent, and how the muscles lie, is read off a dog's skeleton and muscles from
 /// the side (Ellenberger, Baum, Dittrich and Muench, plates 2 and 3).
 #[rustfmt::skip]
-const BARE: &[Row] = &[
+pub(crate) const BARE: &[Row] = &[
     // Ribs like a keel, deep and narrow, and a belly drawn up behind them.
     (Mid(CHEST), [0.0, 0.630, 0.335], [0.0, 0.600, 0.250], 0.071, 0.114, 0.60, 0.02),
     (Mid(CHEST), [0.0, 0.600, 0.250], [0.0, 0.587, 0.140], 0.114, 0.130, 0.54, 0.01),
@@ -328,7 +328,7 @@ fn thin_head() -> Vec<Row> {
 }
 
 /// Either wolf lean, on the measured bones of a grown one.
-fn lean(male: bool) -> Sheet {
+pub(crate) fn lean(male: bool) -> Sheet {
     let mut s = sheet(male);
     if male {
         s.head = thin_head();

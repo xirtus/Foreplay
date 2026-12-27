@@ -284,6 +284,7 @@ pub static BLUEBARRED: Plan = Plan {
         loops: 4,
         stomach: false,
         gas: 0.27,
+        waist: 0.0,
     },
     stroke: Stroke {
         fast: 1.8,

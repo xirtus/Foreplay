@@ -84,6 +84,31 @@ Guesses: skin is as thick for an animal's size as a zebra's, and peels off more 
 thin. Animals with paws have rods for bones. Hoofed ones have a horse's, moved inwards until 9 parts
 in 100 of the thigh bone's length of muscle cover it, 5 for the upper arm.
 
+## Making its pictures and films
+
+All in `--example carcass` (`cargo run --release -p foreplay-fauna --example carcass -- OUT VIEW
+WIDTH RAYS HEIGHT`), drawn on the processor. Look first at 800 by 450 with 10 rays.
+
+- One bite, a still: `OUT.png bite-deer-haunch 960 20 720`, any animal and place that `bite.rs` names.
+- A film: `OUT` is a folder and the view is `hunt`, `first`, `hauls` or `haunch`. `SHOTS=from,to,step`
+  picks pictures, and those already there are kept, so a stopped film goes on where it was. The
+  haunch: `LOOK=1.15,0.80,0.20,0.58,0.165`, 159 pictures of 1120 by 630 with 16 rays, an hour or
+  more on four cores.
+- `TRY=1` prints how far mouth and meat move from picture to picture, in a minute and a half. Read
+  that before drawing: a value that jumps up for one picture is a jerk.
+- To a video: `ffmpeg -framerate 24 -i FOLDER/%04d.png -vf hqdn3d=1.5:1.2:3:3 -c:v libx264 -crf 21
+  -pix_fmt yuv420p -movflags +faststart film.mp4`. Then `ffmpeg -i film.mp4 -vf mpdecimate -f null -`
+  counts fewer pictures than went in when some repeat.
+
+What went wrong before, so look there first:
+
+- The patch must be fastened to the skin as it is drawn. Muscles bulge it by 5 to 10 mm, and a
+  patch on the resting body lies under it.
+- Bones scaled from a horse came out through a deer's thigh. `Under` sinks them; check their depth
+  in millimetres when a new animal is added.
+- Skin and flesh that were swallowed must have no size left, or they float beside the wound.
+- Tests do not see a wrong colour, a bald strip or a dark seam. Look at the picture, enlarged.
+
 ## In a scene
 
 `foreplay-fauna`, `cargo run --release -p foreplay-fauna --example carcass -- FOLDER first 1120 12 630`:
