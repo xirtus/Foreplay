@@ -128,10 +128,9 @@ fn board(p: &Play) -> (Vec3, Vec3) {
 
 // ---- 1: wading ----
 fn wade_setup(p: &mut Play, m: &mut [Vec3; 4]) {
-    // Clear of the wall: what falls on its end sticks to that.
     let mut x: f32 = -4.6;
     while x <= 8.0 {
-        let mut z: f32 = 8.7;
+        let mut z: f32 = 7.9;
         while z <= 11.2 {
             let kg = 0.9 * (1.0 + 0.25 * (x * 1.3 + z).sin());
             p.snow.source(kg);
