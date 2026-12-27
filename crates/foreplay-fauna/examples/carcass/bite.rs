@@ -69,6 +69,22 @@ pub fn draw(out: &str, [who, place]: [&str; 2], size: (usize, usize), rays: usiz
         let mut off: Vec<f32> = w.laid().0.sheets[0].rest.iter().filter_map(|r| Some(lying.over(r.2)?.2 - lying.on(r.0).z)).collect();
         off.sort_by(f32::total_cmp);
         println!("the drawn skin lies over the patch by {:.4} {:.4} {:.4} {:.4} {:.4}", off[0], off[off.len() / 10], off[off.len() / 2], off[off.len() * 9 / 10], off[off.len() - 1]);
+        // How far each point of the patch is from the drawn skin, by its way from the middle.
+        let drawn = body.posed(&pose);
+        let (rive, ..) = w.laid();
+        let mut by = vec![Vec::new(); 8];
+        for r in &rive.sheets[0].rest {
+            let far = body.indices.chunks(3).filter(|t| drawn[t[0] as usize].0.distance(r.0) < 0.02).map(|t| {
+                let q = [0, 1, 2].map(|k| drawn[t[k] as usize].0);
+                let n = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or(Vec3::Y);
+                (((q[0] + q[1] + q[2]) / 3.0).distance(r.0), (r.0 - q[0]).dot(n))
+            }).min_by(|a, b| a.0.total_cmp(&b.0));
+            by[((r.2.length() / w.wide * 7.0) as usize).min(7)].push(far.map_or(9.0, |f| f.1 * 1000.0));
+        }
+        for (i, b) in by.iter_mut().enumerate() {
+            b.sort_by(f32::total_cmp);
+            println!("ring {i}: {} points, mm over the skin {:.1} {:.1} {:.1}", b.len(), b[0], b[b.len() / 2], b[b.len() - 1]);
+        }
         return;
     }
     let whole = w.laid().0.sheets[0].clone();
@@ -95,6 +111,12 @@ pub fn draw(out: &str, [who, place]: [&str; 2], size: (usize, usize), rays: usiz
         if !(last && stop < 1.2) {
             println!("bite {i}: {:.0} g", w.eats());
             w.lets_go();
+        }
+    }
+    // What was torn falls and hangs.
+    if stop > 1.2 {
+        for _ in 0..number("REST", 26.0) as usize {
+            w.step(1.0 / 24.0, &pose, None, &ground);
         }
     }
     println!("bitten, {:.1} s", t0.elapsed().as_secs_f32());

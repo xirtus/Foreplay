@@ -303,7 +303,8 @@ impl Skin {
             let flesh = leather * (1.0 + 0.6 * p.mottle) * (1.0 - 0.65 * smooth(0.15, 0.55, grain));
             let rim = smooth(2.0 + 2.5 * open, 0.5, bare) * (0.45 + 0.55 * open);
             Ok(Spot {
-                colour: flesh.lerp(BLACK * 0.9, (0.10 + 0.88 * wing).max(0.70 * rim)),
+                // A male's are black all over beside the leather.
+                colour: flesh.lerp(BLACK * if open >= 1.0 { 0.35 } else { 0.9 }, (0.10 + 0.88 * wing).max(0.70 * rim).max(if open >= 1.0 { smooth(9.0, 15.0, m.x) * wing } else { 0.0 })),
                 hair: 0.0,
                 rough: 0.46 + 0.54 * wing,
             })
@@ -318,7 +319,9 @@ impl Skin {
         let m = crate::mask::as_lion(if male { crate::mask::LION } else { crate::mask::LIONESS }, m);
         let m = vec3(m.x.max(0.0), m.y, m.z);
         let (leather, open) = if male { (vec3(0.078, 0.050, 0.041), 1.0) } else { (vec3(0.215, 0.100, 0.074), 0.25) };
-        let nose = match self.lion_nose(p, m, leather, open) {
+        // His is a little narrower than the one it was traced from.
+        let at = vec3(m.x * if male { 1.06 } else { 1.0 }, m.y, m.z);
+        let nose = match self.lion_nose(p, at, leather, open) {
             Ok(nose) if p.on == bone::HEAD => return nose,
             Ok(_) => -9.0,
             Err(far) => far,

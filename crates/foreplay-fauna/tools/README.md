@@ -150,3 +150,64 @@ the outline with and without a coat. On a wolf's throat that is about 50 mm.
   percentages of the length.
 - `views.sh FOLDER koi-side koi-head` builds and draws several views at once.
 - `suite.sh FOLDER` runs all tests of the crate side by side before a merge.
+
+## A cat's face over its photograph
+
+The faces of the big cats and the bobcat were each solved from four or five
+photographs (`src/mask.rs`: twenty marks a cat, and the lion's skin carried to
+them). `cat_face.py` draws ours from the camera of one of them. `marks/cats.json`
+holds the link, the author, the licence and the camera; the photograph itself is
+fetched into a folder of your own and never goes into the repository. A sheet
+that is shown to anybody names the author and the licence.
+
+    cargo build --release -p foreplay-fauna --example portrait
+    cp target/release/examples/portrait /tmp/portrait     # a new build does not disturb it
+    python3 tools/cat_face.py photo tiger /tmp/cats
+    python3 tools/cat_face.py like tiger /tmp/cats /tmp/portrait /tmp/cats/sheet.jpg
+    python3 tools/cat_face.py marks tiger /tmp/cats /tmp/cats/marks.jpg
+
+`like` gives the photograph, ours, and both half and half. Nose, eyes, mouth and
+the edge of the cheeks must fall on each other. `marks` lays the twenty marks on
+both. A mark that lies wrong on ours but right on the photograph is a fault of
+the flesh or the fur; wrong on both, of the number in `src/mask.rs`.
+
+To paint a stripe, a spot or a crease: `grid` draws a piece of the photograph
+large, read the line off it, and `trace` turns it into the row for `STRIPES`,
+`SPOTS` or `TONES`. It finds the place on the skin; hairs lie backwards and carry
+their colour about 3 mm that way on the tiger's forehead. For another photograph of a cat we have, mark ten places or
+more and `camera` finds where it was taken from. Give the six numbers to
+`marks/cats.json` with its link.
+
+What the cats taught:
+
+- **Front photographs say nothing about depth.** Faces fitted on them alone
+  looked like mice: the bridge bulged one or two centimetres, there was no step
+  at the eyes, and the ears sat 4 to 6 cm too far forward. Lay the profile over a
+  side photograph as well (scaled on eye and nose tip). Ears: from the side alone
+  they come out too low, from the front alone too high.
+- **The outline of a photograph is fur.** Take the length of the hair off before
+  you fit flesh to it, or it is counted twice and the cat is fat and baggy.
+- **Look at the marks on ours too.** Hair that hung over the lips drew every
+  mouth 5 to 13 mm too low although the numbers were right.
+- **The slant of the eye makes the look**: the inner corner clearly lower than the
+  outer. It depends on how the head is held, so look again after a change of
+  `lean`. Level eyes are sad ones. Under the eye a broad black rim, and white
+  straight below it.
+- **The mouth**: the black under the nostrils runs together into a groove that
+  narrows downwards, the lower lip is dark in the middle, and fur closes over the
+  ends. An even, thick line whose ends curl up is a cartoon.
+- **Detail is traced, one mark at a time.** Noise never makes a face. Let the
+  middle line wander, or the forehead is a mirrored ink blot. Spots keep their
+  spacing and change in size; the other way round they shear into streaks.
+- **Many dark lines on a photograph are shadow.** Once a hollow is there
+  (`RELIEF`), take its line out of the paint.
+- **A soft, swollen face** is the flesh of the neck pushing out cheeks and brow:
+  at the marks the skin must lie on the mask.
+- **A male lion is no lioness with a mane.** Measured from the front, with the eyes
+  equally far apart, his muzzle is a fifth broader (`broad` in `src/mask.rs`).
+- **Changing marks moves bones and paint.** Scanned skulls lie on frozen marks
+  (`src/cat_skull.rs`), and `before` in `src/mask.rs` finds old paint again. After
+  every change run the tests `the_skeleton_lies` and `lids_meet_over_every_eye`.
+- **Look at a head 1000 pixels wide**, with the full number of hairs. Small sheets
+  hide all of this.
+- Do not run `cargo fmt` in this crate: it rewrites every file.

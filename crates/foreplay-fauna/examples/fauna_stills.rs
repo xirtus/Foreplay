@@ -776,6 +776,7 @@ fn named(who: &str, seed: u64) -> Plan {
         "coyote" => Plan::coyote(seed),
         "hyena" => Plan::hyena(seed),
         "fox" => Plan::fox(seed),
+        "fox_lean" => Plan::fox_lean(seed),
         "foxtoon" => Plan::fox_cartoon(seed),
         "husky" => Plan::husky(seed),
         "dachshund" => Plan::dachshund(seed),

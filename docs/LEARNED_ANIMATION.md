@@ -687,6 +687,26 @@ row between 0.3 and 1.6 m high: the weight stays over the feet at every moment, 
 change their speed by at most 1.9 rad/s from one picture to the next (a skater doing tricks: 1.7).
 `Flow` turns hips, back and neck over to the next thing no faster than the fastest of the 60.
 
+### Going on with this
+
+`cargo run --release -p foreplay-showcase --example reach_stills` photographs a finished person of the
+cast touching one thing after another. Lessons from building `flow`, `invent` and `reach`:
+
+* Offsets of joints are composed as rotations, never added as vectors. Added, large ones make arms jump.
+* Measure the change of speed of every joint from one picture to the next, over the whole movement.
+  A look at stills finds none of these faults. Head and chest: 2 rad/s at most, arms 6.
+* Two poses that both stand don't blend into one that stands. The balance is kept after the blend.
+* Nobody does a thing twice alike. Without some looseness (0.05) in the kriging the blend follows
+  every whim of the takes, and the hand misses by 25 cm.
+* Nobody in the 60 takes crouched for anything nearer than 1.47 arm lengths from the shoulder. Outside
+  what was recorded the blend invents such things, so they are told by a rule.
+* Both feet keep one stance over all takes, or they slide by 3 cm from plan to plan.
+* A CMU take is a skeleton in a T that faces +Z with all turns zero, so its turns carry over directly.
+
+Not in this repository, on purpose: motion bought in packs and the file `instinct.bin` that Rehearsal
+trained on it. Without that file `instinct` runs on what the code knows by itself. To train a new one,
+see [Rehearsal](REHEARSAL.md).
+
 ### Measured on a Genny person
 
 Same 19 s wish script, same 28 recorded clips (with mirrors), slide measured
@@ -821,6 +841,14 @@ comes up at 111 degrees a second at most, the fastest in the CMU takes below. Th
 (`the_walker_builds_a_snowman_by_hand`) holds how much a joint's turning may change from one
 picture to the next: 5 radians a second for the head, 9 for the arms.
 
+Waist, back and neck are never held quite still (`give::Give`, after `Flow::body` and before the
+hands): what is above a joint is heavy, stays behind when it is pushed along and swings back. The hips
+tip by about 5 degrees to each side in every stride, as in eleven CMU walks (03, 07, 35, 36, 113, 143) on
+flat and uneven ground, over things and with a load, and the chest leans over the foot that stands. That
+it is so in deep snow too is taken over from the uneven ground. A joint near the end
+of its range gives less. How stiff the springs are is set so that the head and chest nod and tip as much as in
+those walks.
+
 With `shovel` set they take a shovel that stands in the snow before them. `Dig(depth)` cuts,
 `Heave(turn)` throws to the side and `Lay(spot)` puts a load down. `Playing::shovel` says where the
 blade is, how fast it goes and when the load leaves; the snow or sand does the rest
@@ -845,8 +873,7 @@ eyes (`igloo::Size::TALL`, 1.85 m inside), where the hands are still the clearin
 | Trunk and head while digging, how long one cut takes, how far apart the hands are (0.40 m) and that the shaft lies across the body (blade 42 degrees to the left) | CMU motion capture, subject 79, take 4 (a spade dug without a spade) |
 | Trunk, head and arms while throwing, ducking, crouching and lifting | CMU motion capture, subjects 141, 139 and 111 (mocap.cs.cmu.edu, funded by NSF EIA-0196217) |
 
-Guessed, because nobody seems to have measured it: how the arms balance in deep snow, how far
-the trunk goes over the standing foot, how high a leg is lifted before somebody rather pushes
+Guessed, because nobody seems to have measured it: how the arms balance in deep snow, how high a leg is lifted before somebody rather pushes
 through (0.42 m), how fast somebody turns in deep snow, how a ball is turned and squeezed between
 the palms, how much the fingers add to the wrist's speed (1.15), how somebody starts who is hit, how far the palms ride up a rolled ball (0.30 to 1.20
 radians, 0.60 to 2.00 on one at the shins) and how quickly one goes back (0.34 s), that somebody who
@@ -854,7 +881,7 @@ rolls a ball first heaps up one of 17 cm radius, how far somebody bends over it 
 they turn then, how long setting down takes (1.35 s), how high a load is carried, and with a
 shovel: how the back turns to throw to the side and how it is taken out of the snow. For the igloo:
 that the next block lies ready, cut from the floor, and how low somebody ducks. For the joins: how heavy
-the snow of a ball is (400 kg in a cubic metre), how high a block is, and how much of the balance the hips do (`SWAYS`).
+the snow of a ball is (400 kg in a cubic metre), how high a block is, how tight a back is held for a throw or with a shovel, that who bends over gives less, and how much of the balance the hips do (`SWAYS`).
 
 Clothes for it are "snow pants" (hems hooked to the boots) and "ski jacket". To look at it:
 `cargo run --release -p foreplay-showcase --example snowplay_stills -- OUT.ppm wade 5 480 270 3`,

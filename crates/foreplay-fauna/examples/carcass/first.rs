@@ -16,7 +16,7 @@ use bevy_math::{IVec2, Quat, Vec2, Vec3, ivec2, vec2, vec3, IVec3, ivec3};
 use foreplay_fauna::unlace::{self, Bite, Guts, Opening, Place};
 use foreplay_fauna::{Body, Intent, Part, Plan, Pose, Walker, bone};
 use foreplay_rive::{Blood, Hold, Rive, Sheet, Stuff};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f32::consts::PI;
 
 const STEPS: usize = 240;
@@ -619,6 +619,8 @@ pub struct Coat {
     stands: Vec<Stands>,
     /// The faces of the whole net: hairs keep to their face through every break.
     frames: Vec<(Vec3, [Vec3; 3])>,
+    /// Faces at the end of the net, where the body's own skin is drawn instead.
+    outer: Vec<bool>,
 }
 
 /// How a face lies: along its first side, out, and across.
@@ -671,7 +673,7 @@ impl Coat {
             let q = t[0] * s.x + t[1] * s.y + t[2] * s.z;
             (q.distance(p) < over).then_some((f, s))
         };
-        Self::take(coat, skin, sheet, own, whole)
+        Self::take(coat, skin, sheet, own, whole, |_| false, sheet.rest.iter().map(|r| r.1).collect())
     }
 
     /// The same on a patch that may fold: whatever lies nearest in space.
@@ -707,6 +709,15 @@ impl Coat {
             let all = among.iter().map(|&f| (f, on(of(f), p)));
             all.map(|(f, (s, q))| (f, s, q.distance(p))).min_by(|a, b| a.2.total_cmp(&b.2))
         };
+        // At the outermost faces the body's own skin is drawn: nothing moves there.
+        let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
+        for t in &sheet.faces {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        let rim: HashSet<u32> = edges.iter().filter(|e| *e.1 == 1).flat_map(|e| [e.0.0, e.0.1]).collect();
+        let outermost = |f: u32| sheet.faces[f as usize].iter().any(|i| rim.contains(i));
         let whole = |p: Vec3, over: f32| nearest(p, cells.get(&cell(p))?, &net).filter(|n| n.2 < over).map(|n| (n.0, n.1));
         let own = {
             // Only faces of the skin that touch the patch.
@@ -721,17 +732,17 @@ impl Coat {
             };
             sheet.rest.iter().map(look).collect()
         };
-        Self::take(coat, skin, sheet, own, whole)
+        Self::take(coat, skin, sheet, own, whole, outermost, sheet.normals())
     }
 
-    fn take(coat: &mut Vec<Tri>, skin: usize, sheet: &Sheet, own: Vec<(Vec3, Vec2)>, whole: impl Fn(Vec3, f32) -> Option<(u32, Vec3)>) -> Self {
-        let rest = sheet.rest.iter().map(|r| r.1).collect::<Vec<_>>();
+    fn take(coat: &mut Vec<Tri>, skin: usize, sheet: &Sheet, own: Vec<(Vec3, Vec2)>, whole: impl Fn(Vec3, f32) -> Option<(u32, Vec3)>, outermost: impl Fn(u32) -> bool, facing: Vec<Vec3>) -> Self {
         let (mut left, mut hairs, mut stands) = (Vec::with_capacity(coat.len()), Vec::new(), Vec::<Stands>::new());
         let (mut last, mut mine) = (Vec3::ZERO, None);
         for (k, t) in coat.drain(..).enumerate() {
             if k < skin {
                 // Its own faces are hidden under the net's; the rim of the net overlaps.
-                let inside = t.kind == beast::HIDE && t.c.iter().all(|c| whole(c.p, 0.004).is_some());
+                let own = |p: Vec3| whole(p, 0.004).is_some_and(|w| !outermost(w.0));
+                let inside = t.kind == beast::HIDE && (0..3).all(|i| own(t.c[i].p) && own(0.5 * (t.c[i].p + t.c[(i + 1) % 3].p)));
                 left.push(if inside { Tri { c: [t.c[0]; 3], ..t } } else { t });
                 continue;
             }
@@ -741,7 +752,7 @@ impl Coat {
             }
             if t.c[0].n != last {
                 last = t.c[0].n;
-                mine = whole(t.c[0].p, 0.006);
+                mine = whole(t.c[0].p, 0.006).filter(|w| !outermost(w.0));
                 if let Some((face, on)) = mine {
                     stands.push(Stands { face, on, tris: hairs.len()..hairs.len() });
                 }
@@ -755,9 +766,9 @@ impl Coat {
             }
         }
         *coat = left;
-        let frames = stands.iter().map(|h| lies(sheet, &rest, h.face, h.on)).collect();
+        let frames = stands.iter().map(|h| lies(sheet, &facing, h.face, h.on)).collect();
         println!("{} hairs on the patch", stands.len());
-        Self { skin: own, hairs, stands, frames }
+        Self { skin: own, hairs, stands, frames, outer: (0..sheet.faces.len() as u32).map(outermost).collect() }
     }
 }
 
@@ -849,7 +860,10 @@ pub fn patch(r: &Rive, blood: &Blood, coat: Option<&Coat>, frame: [Vec3; 3]) -> 
         };
         let near = |t: &[u32; 3]| own(t[0]).length() < MOVES + 0.02;
         let mut some = Vec::new();
-        for t in &s.faces {
+        for (f, t) in s.faces.iter().enumerate() {
+            if k == 0 && coat.is_some_and(|c| c.outer.get(f) == Some(&true)) {
+                continue;
+            }
             // The wall is seen only where something moves.
             if k == 1 && !near(t) {
                 continue;

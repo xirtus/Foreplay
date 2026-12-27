@@ -245,7 +245,7 @@
     "id": "audio",
     "name": "Audio",
     "category": "audio",
-    "summary": "Spatial 3D audio, acoustic ray tracing, procedural synthesis (skate foley), physical MetaSound-style graphs, interactive music, codecs.",
+    "summary": "Spatial 3D audio, acoustic ray tracing, procedural synthesis (skate foley), physical MetaSound-style graphs, interactive music, codecs, people who talk or sing from where they stand (IslandSoundscape::set_voice).",
     "status": "shipping",
     "crate": "foreplay-audio",
     "paths": [
@@ -253,7 +253,8 @@
     ],
     "entry": [
       "AudioListener3D",
-      "SkateFoleySynth"
+      "SkateFoleySynth",
+      "IslandSoundscape"
     ],
     "used_by": [],
     "controls": {},
@@ -2152,7 +2153,7 @@
     "id": "learned-motion",
     "name": "Instinct (procedural animation)",
     "category": "character",
-    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). One movement grows into the next, and the weight stays balanced over the feet, whatever moves the body (`flow`). What a body does about something new: many soft pulls choose the response, and the movement for it is made out of the nearest recorded ones (`invent`); so it reaches for anything within reach with the whole body (`reach::Reach`). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading, paddling a surfboard), climbing onto a surfboard and popping up on it (surf::climb_on, surf::pop_up), feet that meet the real ground (reflex::Reflex: over kerbs and along slopes when somebody looks, a real trip, scuff or missed step when they don't, by attention and tiredness, one Startle for body and face), real falls onto hands and knees and getting up again (fall::Fall), a body on skis (ski::Downhill), a body thrown about by weight, joint limits and muscles with ski bindings that let go (tumble::Tumble; the caller says what the ground bears), getting up out of snow with skis on (rise::Rise), walking through snow of any depth (wade::Wader: each foot sinks until the snow holds and is pulled out of its own hole), a snowball fight (snowball::Thrower: scoop, press, throw, duck, hide, be hit) and rolling, lifting, carrying and setting down the balls of a snowman or blocks, moods in the walk (mood::Carriage: sad and happy as measured on people), one chooser for which kind of movement a body is in and when it may change (choice::Chooser), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), talking faces learned from filmed people (speech::Talk: from words or from a recorded voice, tongue included; Talk::sing: from the sounds and times of a singing voice such as Ursula, with performer::perform for eyes that find you and look away, brows and head; speech::Mouth: from the lips and tongue of a simulated singer) with seven feelings learned from actors (feeling::Mood), shown by each person in their own way (feeling::Manner) and followed by a glance and a sheepish smile or a scowl after a stumble (feeling::Heart::caught), animals by the same door and with movements of their own (animal::Animal; dolphins, whales, sharks and bony fish so far: animal::water), using things (using::Knack: a thing says where to stand, sit, hold and drink from, and any body does it without a clip; knacks has a drinking fountain, a bar and a smoke break), basketball with a real ball (hoops::Hooper: dribble, shoot, fetch; ball::Ball, ball::Hoop), couples who dance to the beat of the music (dance::Dance: waltz, Viennese waltz, foxtrot, quickstep, tango, rumba, cha-cha, jive, and salsa as measured on a real couple; beat::Beat is the music clock), making music from any notes (music::Musician: piano, guitar and drums, every fingertip and stick where the note is), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
+    "summary": "Body Language (moves made within what joints allow) and Muscle Memory (what is learned from many moves). One movement grows into the next, and the weight stays balanced over the feet, whatever moves the body (`flow`); waist, back and neck give a little to every step and stop (`give`). What a body does about something new: many soft pulls choose the response, and the movement for it is made out of the nearest recorded ones (`invent`); so it reaches for anything within reach with the whole body (`reach::Reach`). Walk, turn, run and stop chosen from example motion: a motion database built from BVH clips, a predicted path from the game's wish, motion matching with a gait gate, inertialized transitions and foot-locking IK, starts, stops and turns grown from one recorded gait, a driver that puts it all on any Genny person and keeps shoulders, elbows, wrists, hips, knees, ankles and toes inside soft human limits, a sense of strain per joint that makes the whole body help a reach (comfort::Body, for any skeleton), fighting moves made for each target (combat::Move: punches, kicks, sword and great sword cuts, blocks, dodges, being hit), swimming (swim::Swimmer: crawl, breaststroke, under water, treading, paddling a surfboard), climbing onto a surfboard and popping up on it (surf::climb_on, surf::pop_up), feet that meet the real ground (reflex::Reflex: over kerbs and along slopes when somebody looks, a real trip, scuff or missed step when they don't, by attention and tiredness, one Startle for body and face), real falls onto hands and knees and getting up again (fall::Fall), a body on skis (ski::Downhill), a body thrown about by weight, joint limits and muscles with ski bindings that let go (tumble::Tumble; the caller says what the ground bears), getting up out of snow with skis on (rise::Rise), walking through snow of any depth (wade::Wader: each foot sinks until the snow holds and is pulled out of its own hole), a snowball fight (snowball::Thrower: scoop, press, throw, duck, hide, be hit) and rolling, lifting, carrying and setting down the balls of a snowman or blocks, moods in the walk (mood::Carriage: sad and happy as measured on people), one chooser for which kind of movement a body is in and when it may change (choice::Chooser), running out a stumble with procedural steps, riding anything with bars (riding::Astride) with a rider's own weight on the bike (balance::Balance: surging under the brakes, rocking the bike while pedalling, shoulders and eyes first into a bend), talking faces learned from filmed people (speech::Talk: from words or from a recorded voice, tongue included; Talk::sing: from the sounds and times of a singing voice such as Ursula, with performer::perform for eyes that find you and look away, brows and head; speech::Mouth: from the lips and tongue of a simulated singer) with seven feelings learned from actors (feeling::Mood), shown by each person in their own way (feeling::Manner) and followed by a glance and a sheepish smile or a scowl after a stumble (feeling::Heart::caught), animals by the same door and with movements of their own (animal::Animal; dolphins, whales, sharks and bony fish so far: animal::water), using things (using::Knack: a thing says where to stand, sit, hold and drink from, and any body does it without a clip; knacks has a drinking fountain, a bar and a smoke break), basketball with a real ball (hoops::Hooper: dribble, shoot, fetch; ball::Ball, ball::Hoop), couples who dance to the beat of the music (dance::Dance: waltz, Viennese waltz, foxtrot, quickstep, tango, rumba, cha-cha, jive, and salsa as measured on a real couple; beat::Beat is the music clock), making music from any notes (music::Musician: piano, guitar and drums, every fingertip and stick where the note is), plus a clip study tool and numbers for foot skate and pops. Comes with our own footstep-built walk, run and stand; or bring your own clips.",
     "status": "experimental",
     "crate": "foreplay-motion",
     "paths": [
@@ -2190,6 +2191,7 @@
       "riding::Astride",
       "balance::Balance",
       "flow::Flow",
+      "give::Give",
       "invent::Reacts",
       "invent::Family",
       "reach::Reach",
@@ -2760,6 +2762,47 @@
     "docs": [],
     "repo": "https://github.com/xirtus/oxide",
     "notes": "Standalone repo xirtus/oxide, pinned in the workspace Cargo.toml (tag v0.1.0; bump together, issue #6). In every sandbox game Oxide's PlayerVitals drive the hero: sprint drain/regen, jump and action costs, food, water, energy, wet, status effects, MST fall damage (OxideBody), with combat HP and stamina mirrored (Survival). Leave `oxide-mst` out of a project's plugins to switch it off. Next: inventory, crafting and building from MstWorld."
+  },
+  {
+    "id": "people-voices",
+    "name": "People who talk and sing",
+    "category": "character",
+    "summary": "Gives anybody in a game a voice: a recorded line is heard from where they stand while mouth, eyes, brows and head move on the same clock. NpcVoice says lines now, next or only if quiet, and goes from one to another without a jump. A line is a sound file with a sound,start_s,end_s list beside it; Ursula writes both (ursula sing ... --sounds), and any other voice will do. On the island passers-by talk to the player (E), from a folder named by FP_VOICES.",
+    "status": "experimental",
+    "crate": "foreplay-persona",
+    "paths": [
+      "crates/foreplay-persona/src/npc_voice.rs",
+      "crates/foreplay-audio/src/band_voice.rs",
+      "crates/foreplay-showcase/src/play/voices.rs"
+    ],
+    "entry": [
+      "NpcVoice",
+      "SpokenLine",
+      "Utterance",
+      "Lines"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase"
+    ],
+    "controls": {
+      "E": "talk to the passer-by beside you"
+    },
+    "depends": [
+      "audio",
+      "learned-motion",
+      "persona-people"
+    ],
+    "tags": [
+      "sandbox",
+      "character",
+      "audio"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/people/voices.md"
+    ],
+    "repo": "",
+    "notes": "No recordings come with the engine: Ursula sings well but can't talk yet. The engine never links Ursula (GPL); it reads its files."
   },
   {
     "id": "persona-cloth",
