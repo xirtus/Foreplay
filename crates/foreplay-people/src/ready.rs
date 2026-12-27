@@ -50,8 +50,9 @@ const OVER: f32 = 0.12;
 const BENDS: f32 = 0.30;
 /// Up to here over the crotch the tail of a jacket hangs free, metres.
 const TAIL: f32 = 0.20;
-/// So far round the armpit cloth gives when an arm is raised, metres, and so much further than elsewhere.
+/// So far round the armpit cloth shares the way when an arm is raised, and between the legs when they part, metres.
 const GUSSET: f32 = 0.12;
+/// So much further cloth gives at the armpit than elsewhere, metres.
 const GIVES: f32 = 0.05;
 /// So much further the hem of a jacket gives over a raised thigh, metres. Not behind, where it would ride up.
 const HEM_GIVES: f32 = 0.08;
@@ -944,13 +945,20 @@ impl ReadyCloth {
             (1.0 - 0.96 * smooth((d - 0.018) / 0.07)) * (1.0 - 0.97 * hangs)
         }).collect();
         // Under the arm a sleeve meets the side of the body: one knot goes with the arm, the next with the ribs, and when
-        // the arm is raised all of that way would come out of the cloth between them. It comes out of all the cloth round there.
-        let with_arm: Vec<f32> = shares.iter().map(|m| m.iter().filter(|(b, _)| of_arm[**b as usize]).map(|(_, w)| w).sum()).collect();
-        let border: Vec<u32> = threads.iter().filter(|[a, b]| long && (with_arm[*a as usize] - with_arm[*b as usize]).abs() > 0.5).flatten().copied().collect();
+        // the arm is raised all of that way would come out of the cloth between them. Between the legs one goes with the
+        // left, the next with the right. It comes out of all the cloth round there.
+        let moves = |b: usize| match (trousers, person.anatomy.bone_name(b)) {
+            (true, Some(n)) if hips[b] as usize != b => if n.ends_with(".L") { 1.0 } else { -1.0 },
+            (false, _) if long && of_arm[b] => 1.0,
+            _ => 0.0,
+        };
+        let goes: Vec<f32> = shares.iter().map(|m| m.iter().map(|(b, w)| w * moves(*b as usize)).sum()).collect();
+        let border: Vec<u32> = threads.iter().filter(|[a, b]| (goes[*a as usize] - goes[*b as usize]).abs() > 0.5).flatten().copied().collect();
         let mut way = vec![(f32::MAX, u32::MAX); knots.len()];
         border.iter().for_each(|i| way[*i as usize].0 = 0.0);
         reach(&fitted, &net, &border, GUSSET, &mut way);
-        let gusset: Vec<f32> = way.iter().map(|(d, _)| 1.0 - smooth(d / GUSSET)).collect();
+        // Not up the front of trousers: loose there, they come through a jacket in a deep bend.
+        let gusset: Vec<f32> = way.iter().zip(&fitted).map(|((d, _), p)| (1.0 - smooth(d / GUSSET)) * if trousers { 1.0 - smooth((p.y - crotch) / 0.06) } else { 1.0 }).collect();
         sure.iter_mut().zip(&gusset).for_each(|(s, g)| *s *= (1.0 - g).powi(3));
         // Elsewhere what hangs asks what lies close; here each neighbor counts the same, so that the way is shared out evenly.
         let asks: Vec<f32> = sure.iter().zip(&gusset).map(|(s, g)| s.max(*g) + 0.02).collect();
@@ -982,12 +990,19 @@ impl ReadyCloth {
             }).collect();
         }
 
-        // The drawn points hang on the knots round them.
-        let holds = at.iter().zip(&own).map(|(p, k)| {
-            let mut l: Vec<(f32, u32)> = std::iter::once(k).chain(net.near.of(*k)).map(|j| ((1.0 - fitted[*j as usize].distance(*p) / (2.0 * KNOTS)).max(0.0).powi(3), *j)).collect();
+        // The drawn points hang on the knots round them, as far as those are along the cloth: straight across, a knot of
+        // the other leg or of the sleeve can be nearer.
+        let mut round: Vec<Vec<(f32, u32)>> = vec![Vec::new(); at.len()];
+        for (j, i) in (0..).zip(&knots) {
+            let mut far = vec![(f32::MAX, u32::MAX); at.len()];
+            far[*i as usize].0 = 0.0;
+            reach(at, &fine, &[*i], 2.0 * KNOTS, &mut far);
+            round.iter_mut().zip(&far).filter(|(_, d)| d.0 < 2.0 * KNOTS).for_each(|(l, d)| l.push(((1.0 - d.0 / (2.0 * KNOTS)).powi(3), j)));
+        }
+        let holds = round.into_iter().zip(&own).map(|(mut l, k)| {
             l.sort_by(|a, b| b.0.total_cmp(&a.0));
-            if l[0].0 <= 0.0 {
-                l[0] = (1.0, *k);
+            if l.is_empty() {
+                l.push((1.0, *k));
             }
             // the fifth fades out, so that nothing jumps from one point to the next
             let least = l.get(4).map_or(0.0, |x| x.0);
@@ -1010,7 +1025,7 @@ impl ReadyCloth {
                     return 10.0;
                 }
                 let hem = if long { smooth((p.z - hip.z + 0.12) / 0.08) * smooth((crotch + 0.32 - p.y) / 0.16) } else { 0.0 };
-                0.02 + 0.05 * l + GIVES * gusset + HEM_GIVES * hem + 0.2 * tail * smooth((crotch + TAIL + 0.06 - p.y) / 0.12)
+                0.02 + 0.05 * l + if trousers { 0.0 } else { GIVES * gusset } + HEM_GIVES * hem + 0.2 * tail * smooth((crotch + TAIL + 0.06 - p.y) / 0.12)
             }).collect(),
             loose,
             rests,
