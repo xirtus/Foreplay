@@ -325,6 +325,8 @@ impl Ragdoll {
         self.tone = (self.tone - DT * 1.4).max(0.0);
         self.legs = (self.legs - DT * 1.4).max(0.0);
         self.contacts.clear();
+        let had = self.energy();
+        let mut wet = false;
         let mut maxv = 0.0f32;
         let on_feet = self.legs > 0.0 && [L_FT, R_FT].iter().any(|f| self.p[*f].y < world.ground_below(self.p[*f] + Vec3::Y * 0.35) + 0.2);
         for i in 0..NP {
@@ -338,6 +340,7 @@ impl Ragdoll {
             if let Some(w) = world.water_at(self.p[i], t) {
                 let depth = w.height - self.p[i].y;
                 if depth > 0.0 {
+                    wet = true;
                     acc.y += G * (0.9 + (depth * 4.0).min(0.35));
                     let flow = Vec3::new(w.flow.x, 0.0, w.flow.y);
                     acc += (flow - v / DT) * 2.5;
@@ -372,10 +375,32 @@ impl Ragdoll {
             self.hinges();
             self.collide(world);
         }
+        if !wet {
+            self.only_falls(had);
+        }
         if maxv < 0.35 {
             self.still += DT;
         } else {
             self.still = 0.0;
+        }
+    }
+
+    /// What the body has in it by its height and by its speed, joule.
+    fn energy(&self) -> (f32, f32) {
+        (0..NP).fold((0.0, 0.0), |(high, fast), i| (high + mass(i) * G * self.p[i].y, fast + 0.5 * mass(i) * self.velocity(i).length_squared()))
+    }
+
+    /// Nobody who falls gets faster than the fall makes them. A body folded together pushes itself
+    /// apart, and points that are set right count as moved: that must not throw it across the street.
+    fn only_falls(&mut self, had: (f32, f32)) {
+        let (high, fast) = self.energy();
+        // Lifted out of the ground it was in is not falling up.
+        let most = had.1 + (had.0 - high).max(0.0);
+        if fast > most {
+            let k = (most / fast).sqrt();
+            for i in 0..NP {
+                self.prev[i] = self.p[i] - (self.p[i] - self.prev[i]) * k;
+            }
         }
     }
 
@@ -1119,6 +1144,25 @@ mod tests {
         let l = r.points()[L_KN].distance(r.points()[L_FT]);
         let l0 = sk.bind[rig::L_SHIN].distance(sk.bind[rig::L_FOOT]);
         assert!((l - l0).abs() < 0.03, "shin {l} vs {l0}");
+    }
+
+    /// Whoever sinks down after a small push lies about where they stood.
+    #[test]
+    fn nobody_shoots_away_from_a_small_push() {
+        let (sk, w) = (sk(), FlatWorld::new(0.0));
+        let mut most = 0.0f32;
+        for k in 0..48 {
+            let way = Quat::from_rotation_y(k as f32 * 0.7) * Vec3::Z;
+            let mut r = Ragdoll::standing(&sk, Vec3::ZERO, 0.0, Vec3::ZERO);
+            r.impulse([CHEST, PELVIS, L_KN, R_FT][k % 4], way * (40.0 + 5.0 * k as f32));
+            for i in 0..(120 * 4) {
+                r.step(&w, i as f32 * DT);
+            }
+            most = most.max(r.pelvis().with_y(0.0).length());
+        }
+        println!("at most {most} m away");
+        // A push of 280 N s moves 80 kg at 3.5 m/s, and a body is 1 m from hip to foot.
+        assert!(most < 2.3, "{most} m");
     }
 
     #[test]

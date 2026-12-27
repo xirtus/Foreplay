@@ -21,6 +21,7 @@ use super::band;
 use super::brawl::{gives_way, Brawl, Fighter};
 use super::court::Baller;
 use super::dancers::Couple;
+use super::game::DT;
 use super::hero::anim::Held;
 use super::hero::build::Detail;
 use super::hero::Hero;
@@ -197,6 +198,8 @@ struct Down {
     phys: Physique,
     vel: Vec3,
     time: f32,
+    /// What a step has left over, seconds.
+    rest: f32,
     /// They cannot get up, and somebody has to fetch them.
     stays: bool,
 }
@@ -881,7 +884,7 @@ impl Crowd {
     /// A car hits walker `i` with `speed`, metres a second. What it does to them is the living
     /// town's, and stays.
     pub fn run_over(&mut self, i: usize, hit: Hit, speed: f32) {
-        let mut down = Down { who: i, hero: None, rests: None, phys: Physique::default(), vel: self.walkers[i].anim().velocity, time: 0.0, stays: false };
+        let mut down = Down { who: i, hero: None, rests: None, phys: Physique::default(), vel: self.walkers[i].anim().velocity, time: 0.0, rest: 0.0, stays: false };
         if !self.people.is_empty() {
             // Nobody has seen those who are still being built.
             let Some(moves) = &self.moves else { return };
@@ -908,18 +911,25 @@ impl Crowd {
             let d = &mut self.downs[k];
             let w = &mut self.walkers[d.who];
             d.stays |= self.lives.as_ref().is_some_and(|l| !l.can_stand(d.who));
-            d.time += dt;
-            let o = gives_way(&mut d.phys, d.hero.as_deref(), (w.pos, d.vel, w.yaw), world, d.time, d.stays);
             w.speed = 0.0;
-            if let Some((p, yaw)) = o.feet.filter(|_| o.down || o.stood_up) {
-                (w.pos, w.yaw, d.vel) = (p, yaw, Vec3::ZERO);
-            } else {
-                // Pushed, but on their feet.
-                w.pos += o.push * dt;
-                w.pos.y = self.nav.stand_height(world, Vec2::new(w.pos.x, w.pos.z));
-                d.vel *= 0.95;
+            // Bodies fall in steps of their own.
+            d.rest += dt;
+            let mut push = Vec3::ZERO;
+            while d.rest >= DT {
+                d.rest -= DT;
+                d.time += DT;
+                let o = gives_way(&mut d.phys, d.hero.as_deref(), (w.pos, d.vel, w.yaw), world, d.time, d.stays);
+                if let Some((p, yaw)) = o.feet.filter(|_| o.down || o.stood_up) {
+                    (w.pos, w.yaw, d.vel) = (p, yaw, Vec3::ZERO);
+                } else {
+                    // Pushed, but on their feet.
+                    push = o.push;
+                    w.pos += (d.vel + push) * DT;
+                    w.pos.y = self.nav.stand_height(world, Vec2::new(w.pos.x, w.pos.z));
+                    d.vel *= 0.97;
+                }
             }
-            if d.phys.active() || d.time < 0.3 {
+            if d.phys.is_down() || d.time < 0.3 || push.length() > 0.1 {
                 k += 1;
                 continue;
             }
@@ -1682,7 +1692,7 @@ mod tests {
     fn a_car_hits_somebody_in_the_street() {
         let lay = test_layout();
         let world = IslandWorld::new(lay);
-        let (mut rose, mut lay_there) = (0, 0);
+        let (mut rose, mut lay_there, mut wide) = (0, 0, Vec::new());
         for (round, speed) in [3.0f32, 6.0, 8.0, 11.0, 14.0, 20.0, 25.0].into_iter().enumerate() {
             let mut c = Crowd::new(lay, &world, false);
             c.hour = 11.0;
@@ -1709,7 +1719,9 @@ mod tests {
             for s in 0..(20 * 60) {
                 step(&mut c);
                 let w = &c.walkers[i];
-                far = far.max(w.pos.distance(at));
+                if stood.is_none() {
+                    far = far.max(w.pos.distance(at));
+                }
                 assert!(w.pos.is_finite() && w.inside.is_none(), "gone while somebody looks");
                 assert!(w.pos.y > world.ground_below(w.pos + Vec3::Y) - 0.4, "sank into the ground");
                 if !c.is_down(i) && stood.is_none() {
@@ -1719,7 +1731,9 @@ mod tests {
             let l = c.lives.as_ref().unwrap();
             let (id, town) = (l.who[i], &l.world);
             println!("{speed} m/s: thrown {far:.1} m, up after {stood:?} s, alive {}, {:?}", town.beings[id as usize].alive, town.ails(id));
-            assert!(far < 1.0 + 0.12 * speed * speed, "thrown {far} m");
+            if far > 1.0 + 0.12 * speed * speed {
+                wide.push(format!("{far:.1} m at {speed} m/s"));
+            }
             match stood {
                 Some(_) => rose += 1,
                 None => {
@@ -1739,6 +1753,8 @@ mod tests {
                 }
             }
         }
+        // As people hit by cars are thrown: about 0.09 times the speed squared.
+        assert!(wide.is_empty(), "{wide:?}");
         assert!(rose >= 2 && lay_there >= 1, "{rose} got up, {lay_there} did not");
     }
 
