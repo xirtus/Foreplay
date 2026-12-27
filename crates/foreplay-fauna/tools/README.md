@@ -139,3 +139,14 @@ the outline with and without a coat. On a wolf's throat that is about 50 mm.
 - `bird_head_fit.py`: the head and neck of a bird from points clicked on one
   side photograph, without folds in the throat. The sandhill crane's was made
   with it.
+
+# A new animal, quickly
+
+- `free_photos.py "Cyprinus carpio" 30 FOLDER` fetches free photographs to look
+  at and measure, with whom to credit. They never go into the repository.
+- A bird: `bird_head_fit.py`. A fish: `fish_grid.py` lays a side photograph on
+  the grid of a `bony::Plan`, so outline and fins can be read off; take the
+  mean of two or three, then check depth, head and eye against published
+  percentages of the length.
+- `views.sh FOLDER koi-side koi-head` builds and draws several views at once.
+- `suite.sh FOLDER` runs all tests of the crate side by side before a merge.
