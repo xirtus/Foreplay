@@ -1131,6 +1131,33 @@ fn plan(run: &mut Run, scout: &mut Run, t: f32, frames: usize, gap: f32, [from, 
         let ways: Vec<Vec3> = (0..=n).map(|k| (calm[(k + back).min(n)] - calm[k.saturating_sub(back)]).with_y(0.0).normalize_or(Vec3::Z)).collect();
         let ways = even(&ways, 0.35);
         run.seen = ways[n / 2];
+        // Between trees it keeps to the trail: so many metres further down it than they are, or behind.
+        if let (true, Some(pilot)) = (scout.scene == "trail", &scout.pilot) {
+            let line = &pilot.line;
+            let mut long = vec![0.0f32];
+            line.windows(2).for_each(|w| long.push(long[long.len() - 1] + (w[1] - w[0]).with_y(0.0).length()));
+            let at = |s: f32| {
+                let i = long.partition_point(|l| *l < s).clamp(1, line.len() - 1);
+                line[i - 1].lerp(line[i], ((s - long[i - 1]) / (long[i] - long[i - 1]).max(1e-3)).clamp(0.0, 1.0))
+            };
+            let mut off = 0.0f32;
+            let been: Vec<Vec3> = calm.iter().map(|p| {
+                let s = (0..=(long[long.len() - 1] / 0.1) as usize).map(|k| k as f32 * 0.1).min_by(|a, b| (at(*a) - *p).with_y(0.0).length().total_cmp(&(at(*b) - *p).with_y(0.0).length())).unwrap_or(0.0);
+                off = off.max((at(s) - *p).with_y(0.0).length());
+                Vec3::splat(s + f[0])
+            }).collect();
+            eprintln!("they stay within {off:.2} m of the middle of the trail");
+            let eyes: Vec<Vec3> = even(&been, 0.5).iter().map(|s| {
+                let (p, way) = (at(s.x), (at(s.x + 1.0) - at(s.x - 1.0)).with_y(0.0).normalize_or(Vec3::Z));
+                let p = p + Vec3::Y.cross(way) * f[1];
+                p.with_y(scout.slope.column(p.x, p.z).top() + f[2])
+            }).collect();
+            let eyes = even(&eyes, 0.35);
+            return (MORE..MORE + frames).map(|k| {
+                let target = if f[0] > 0.0 { calm[k] } else { calm[k].lerp(eyes[(k + (0.5 / gap) as usize).min(n)] + (calm[k] - eyes[k]) * 2.0, 0.3) };
+                Camera { eye: eyes[k], target, fov: f[3].to_radians(), lens: 0.002 }
+            }).collect();
+        }
         return (MORE..MORE + frames).map(|k| {
             let way = ways[k].normalize();
             let mut eye = calm[k] + way * f[0] + Vec3::Y.cross(way) * f[1] + Vec3::Y * f[2];

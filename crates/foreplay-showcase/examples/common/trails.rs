@@ -8,7 +8,7 @@
 //! Measured in a reference clip of such a trail, against a skier 1.78 m tall: 2.0 to 3.7 m from bough to bough, trunks 1.5
 //! to 3 m apart beside it, slopes of 25 to 32 degrees.
 
-use crate::{num, smooth};
+use crate::num;
 use bevy_math::{Vec2, Vec3};
 use foreplay_ir::road::{BmxTrailProfile, RoadMaterial, RoadSpec};
 use foreplay_powder::mountain::{Mountain, Tree, Winter};
@@ -23,9 +23,6 @@ pub struct Trail {
 
 /// Bough to bough, metres.
 const WIDE: f32 = 2.7;
-/// Width of a crown at its foot for its height, and how high a tree of size 1 is (`foreplay_flora::species`).
-const CROWN: f32 = 0.19;
-const HIGH: f32 = 30.0;
 
 fn dice(k: f32, s: f32) -> f32 {
     ((k * 127.1 + s * 311.7).sin() * 43_758.547).rem_euclid(1.0)
@@ -87,17 +84,41 @@ impl Trail {
         let falls: Vec<f32> = line.windows(11).step_by(10).map(|w| (w[0].y - w[10].y) / 10.0).collect();
         eprintln!("falls {falls:.2?}");
         let middle = line[line.len() / 2];
-        let mut trees = land.forest(&line, 0.5 * WIDE + 0.25, Vec2::new(middle.x, middle.z), 95.0, num("GAP_M", 1.75));
-        let off = |p: Vec3| line.iter().map(|q| (*q - p).with_y(0.0).length()).fold(f32::INFINITY, f32::min);
-        for t in &mut trees {
-            // A tree there is as big as the room others and the riders leave it: small ones at the edge, whose
-            // boughs reach in, and tall trunks behind them.
-            let room = off(t.at) - 0.5 * WIDE;
-            let most = (room + 0.45) / (CROWN * HIGH);
-            let own = 0.09 + 0.10 * dice(t.at.x, t.at.z);
-            let tall = smooth(2.5, 5.0, room) * f32::from(u8::from(dice(t.at.z, t.at.x) > 0.55));
-            t.size = (own + (t.size * 0.62 - own).max(0.0) * tall).min(most.max(0.075));
-        }
+        let trees = crowd(&land, &line, Vec2::new(middle.x, middle.z));
         Self { land, line, trees }
     }
+}
+
+/// Trees as close to a trail as they stand there: at its very edge small stunted firs, whose boughs reach in, tall trunks
+/// right behind them, and then the forest.
+fn crowd(land: &Mountain, line: &[Vec3], middle: Vec2) -> Vec<Tree> {
+    let off = |p: Vec3| line.iter().map(|q| (*q - p).with_y(0.0).length()).fold(f32::INFINITY, f32::min);
+    let mut trees: Vec<Tree> = vec![];
+    // How far from the bough's edge, how far apart along it, and how big, each from and to.
+    let rows = [([0.15, 0.6], 1.5, [0.07, 0.15]), ([1.1, 2.4], 1.9, [0.22, 0.62]), ([2.6, 4.6], 2.0, [0.15, 0.75])];
+    for (k, (beyond, apart, size)) in rows.into_iter().enumerate() {
+        for side in [-1.0f32, 1.0] {
+            let mut along = 0.0;
+            for i in 1..line.len() - 1 {
+                along += (line[i] - line[i - 1]).with_y(0.0).length();
+                if along < apart {
+                    continue;
+                }
+                let d = |s: f32| dice(i as f32 * 1.7 + 31.0 * k as f32, s + 5.0 * side);
+                along = -0.7 * apart * d(1.0);
+                let on = (line[i + 1] - line[i - 1]).with_y(0.0).normalize_or(Vec3::Z);
+                let p = line[i] + Vec3::Y.cross(on) * side * (0.5 * WIDE + beyond[0] + (beyond[1] - beyond[0]) * d(2.0));
+                // On the inside of a bend the other row may be there already, or the trail itself.
+                if off(p) < 0.5 * WIDE + 0.8 * beyond[0] || trees.iter().any(|t| (t.at - p).with_y(0.0).length() < 0.9) {
+                    continue;
+                }
+                let size = size[0] + (size[1] - size[0]) * d(3.0).powf(1.4);
+                trees.push(Tree { at: p.with_y(foreplay_snow::cover::Land::column(land, p.x, p.z).bed), size, kind: (d(4.0) * 1000.0) as u32 });
+            }
+        }
+    }
+    let near = trees.len();
+    trees.extend(land.forest(line, 0.5 * WIDE + 5.0, middle, 95.0, num("GAP_M", 2.4)));
+    eprintln!("{near} trees along the trail, {} behind", trees.len() - near);
+    trees
 }
