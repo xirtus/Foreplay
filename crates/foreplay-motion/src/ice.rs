@@ -558,8 +558,12 @@ impl Skates {
         let mut top = want;
         for (k, s) in soles.iter().enumerate() {
             let share = (self.phase + 0.5 * k as f32).rem_euclid(1.0);
-            // A foot counts more and more before it comes down.
-            let gone = e * smooth((share - OFF + 0.05) / 0.10) * (1.0 - smooth((share - 0.82) / 0.16));
+            // A foot counts more and more before it comes down; never relax while its blade is still on the ice.
+            let gone = if self.edges[k].on {
+                0.0
+            } else {
+                e * smooth((share - OFF + 0.05) / 0.10) * (1.0 - smooth((share - 0.82) / 0.16))
+            };
             top = top.min(one.hips_over(k, hips, turn, s.ankle) + 0.5 * gone * size);
         }
         let goal = (top - self.at.y).max(0.55 * size);

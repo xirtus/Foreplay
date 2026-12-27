@@ -264,11 +264,13 @@ fn run_legacy(raw_args: &[String]) -> Result<(), String> {
         return Err(format!("{} is not a folder", folder.display()));
     }
     if swimmers {
-        swimmer::study(folder);
+        let rights = Rights::read(folder)?;
+        swimmer::study(folder, &rights);
         return Ok(());
     }
     if animals {
-        return animal::study(folder);
+        let rights = Rights::read(folder)?;
+        return animal::study(folder, &rights);
     }
     let out = words
         .get(1)

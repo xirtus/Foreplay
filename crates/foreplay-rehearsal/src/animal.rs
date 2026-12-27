@@ -248,7 +248,8 @@ pub fn share(stand: (&Take, &Beast), moves: &[(Take, Beast)]) -> [Share; 2] {
 }
 
 /// Reads every animal move under a folder and says how the animals go.
-pub fn study(folder: &Path) -> Result<(), String> {
+/// Excludes `Right::Study` files from `share()` fitting while still reporting them.
+pub fn study(folder: &Path, rights: &crate::rights::Rights) -> Result<(), String> {
     let mut files = vec![];
     let mut todo = vec![folder.to_path_buf()];
     while let Some(dir) = todo.pop() {
@@ -260,9 +261,12 @@ pub fn study(folder: &Path) -> Result<(), String> {
     files.sort();
     let mut stand = None;
     let mut moves = vec![];
+    let mut study_only = 0usize;
     for f in &files {
+        let rel = f.strip_prefix(folder).unwrap_or(f).to_string_lossy();
         for t in crate::read::read(f).unwrap_or_default() {
             let Some(b) = Beast::of(&t) else { continue };
+            let right = rights.of(&rel, &t.joints);
             let name = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             if let Some(w) = way(&t, &b).filter(|w| w.speed > 0.3) {
                 println!("{name}: {:.2} s a stride, {:.1} hips/s, hip at {:.2} m", w.seconds, w.speed, w.hip);
@@ -274,15 +278,18 @@ pub fn study(folder: &Path) -> Result<(), String> {
                     println!("  {what} bones lean as it lands and stands: {}", v.map(|[a, b]| format!("{:.0} {:.0}", a.to_degrees(), b.to_degrees())).join(", "));
                 }
                 // A leap throws the whole body; the share is for going along.
-                if w.pitch[0].size < 0.07 {
+                // Never fit share() on Right::Study (NC/gated) takes.
+                if right == crate::rights::Right::Study {
+                    study_only += 1;
+                } else if w.pitch[0].size < 0.07 {
                     moves.push((t, b));
                 }
-            } else if stand.is_none() && name.to_lowercase().contains("idle") {
+            } else if stand.is_none() && right != crate::rights::Right::Study && name.to_lowercase().contains("idle") {
                 stand = Some((t, b));
             }
         }
     }
-    println!("{} moves along the ground, of {} files", moves.len(), files.len());
+    println!("{} moves along the ground, of {} files ({} study-only excluded from fit)", moves.len(), files.len(), study_only);
     let Some((t, b)) = &stand else { return Err("no idle to measure from".into()) };
     for (legs, s) in ["front", "hind"].iter().zip(share((t, b), &moves)) {
         println!("{legs} legs: upper bone takes {:.2} of the lean and {:.2} of the shortening, {:.3} rad left of {:.3}", s.half, s.up, s.left, s.all);
