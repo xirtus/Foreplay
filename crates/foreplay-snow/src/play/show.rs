@@ -206,19 +206,19 @@ const GLOVES: &[Beat] = &[
     beat(
         7.0,
         "Both hands go in, close, and keep what is between them. The hole stays.",
-        Cam::Walker([1.15, 0.75, 2.1], [0.0, 0.55, 0.3], 44.0),
+        Cam::Walker([1.25, 0.95, 2.5], [0.0, 0.78, 0.2], 44.0),
         take,
     ),
     beat(
         3.4,
         "Three squeezes, the ball turned each time: smaller, denser, rounder.",
-        Cam::Walker([-0.45, 1.05, 1.25], [0.0, 0.85, 0.25], 36.0),
+        Cam::Walker([-0.75, 1.45, 1.55], [0.0, 1.22, 0.15], 38.0),
         press,
     ),
     beat(
         2.6,
         "Three squeezes, the ball turned each time: smaller, denser, rounder.",
-        Cam::Walker([-0.45, 1.05, 1.25], [0.0, 0.85, 0.25], 36.0),
+        Cam::Walker([-0.75, 1.45, 1.55], [0.0, 1.22, 0.15], 38.0),
         |c| c.p.pitch = -0.5,
     ),
 ];
@@ -227,7 +227,7 @@ const GLOVES: &[Beat] = &[
 fn impact_setup(p: &mut Play, m: &mut [Vec3; 4]) {
     let (c, n) = board(p);
     let at = c + n * 5.2;
-    p.warp(Vec2::new(at.x, at.z), 0.0);
+    p.warp(Vec2::new(at.x, at.z), n.x.atan2(n.z));
     m[0] = c + Vec3::new(0.05, 0.06, 0.0);
     m[1] = n;
     // the middle of the long crenellated wall, low down
@@ -244,13 +244,13 @@ const IMPACT: &[Beat] = &[
     beat(
         9.0,
         "About a tenth of a kilo, pressed hard.",
-        Cam::Walker([-1.9, 0.9, 1.2], [0.1, 0.7, 0.0], 46.0),
+        Cam::Walker([-0.7, 1.0, 2.5], [0.1, 0.8, 0.1], 44.0),
         make,
     ),
     beat(
         3.6,
         "Thrown at the board: part sticks as a splat, the rest breaks into lumps whose sizes follow a power law.",
-        Cam::Walker([-1.5, 1.5, 2.6], [0.2, 0.9, -1.0], 48.0),
+        Cam::Walker([-2.3, 1.5, 1.7], [0.7, 0.85, 0.5], 48.0),
         |c| {
             let to = c.mark[0];
             throw(c, to)

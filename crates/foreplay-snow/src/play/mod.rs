@@ -1083,6 +1083,10 @@ impl Play {
             let (x, z) = (clamp(p.x, -16.0, 16.0), clamp(p.y, -16.0, 16.0));
             let mut g = Igloo::sized(&mut self.snow, x, z, (-f.x).atan2(-f.y), size);
             g.outline = self.cast.you.is_none();
+            // what was thrown up round it comes to rest before anybody sees it
+            for _ in 0..90 {
+                self.snow.step(1.0 / 60.0);
+            }
             self.igloo = Some(g);
             self.igloo_gen = self.igloo_gen.wrapping_add(1);
         }

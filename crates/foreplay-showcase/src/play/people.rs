@@ -414,8 +414,20 @@ impl GamePerson {
             }).collect()
         };
         let (mut out, body) = workers::both(clothes, || self.draws(&laid.skin, laid.skull, laid.turn, model));
+        let [skin, face, mut hair] = body;
+        let near = self.from <= CoarseCloth::FROM || *super::drive::parts::WHOLE;
+        if near && !out.is_empty() {
+            let from = hair.model.inverse() * model;
+            let cloth: Vec<_> = out.iter().flat_map(|d| &d.mesh.vertices).map(|v| (from.transform_point3(v.pos.into()), from.transform_vector3(v.normal.into()))).collect();
+            let mut at: Vec<Vec3> = hair.mesh.vertices.iter().map(|v| v.pos.into()).collect();
+            if self.fall.tuck(&mut at, &cloth) {
+                let mut mesh = Mesh::clone(&hair.mesh);
+                mesh.vertices.iter_mut().zip(at).for_each(|(v, p)| v.pos = p.to_array());
+                hair.mesh = Arc::new(mesh);
+            }
+        }
         self.coarse = coarse;
-        out.extend(body);
+        out.extend([skin, face, hair]);
         out
     }
 
