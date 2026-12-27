@@ -469,7 +469,7 @@ pub static SANDHILL: Kind = Kind {
     hunt: Hunt::Snatch,
     draft: 0.0,
     face: Face {
-        deep: 0.72,
+        deep: 0.84,
         hair: Some(hair),
         through: |q| slit(q, HOLE[0], HOLE[1], [1.7, 2.4]) - 0.5,
         ..Face::PLAIN

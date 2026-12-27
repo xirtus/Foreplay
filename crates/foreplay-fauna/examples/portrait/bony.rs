@@ -721,7 +721,7 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         ),
         "back" => (vec3(-1.0, 1.6, 1.3), mid(0.52, 0.02), 0.38),
         // As one sees them in a pond.
-        "above" => (vec3(-0.35, 2.9, 0.55), mid(0.58, 0.0), 1.1 * whole),
+        "above" => (vec3(-0.45, 2.2, 1.35), mid(0.56, 0.0), 1.12 * whole),
         "tail" => (vec3(0.6, 0.3, 1.8), mid(0.98, 0.0), 0.24),
         "" if coils > 0.0 => (vec3(-1.45, 0.95, 1.9), mid(0.40, 0.0), 0.225),
         _ => (

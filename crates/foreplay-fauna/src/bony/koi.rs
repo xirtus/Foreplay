@@ -30,6 +30,7 @@ pub static KOI: Plan = Plan {
         ..DRESS
     },
     paint: patched,
+    wide: PLUMP,
     ..BODY
 };
 
@@ -37,12 +38,13 @@ pub static KOI: Plan = Plan {
 pub static GOLD: Plan = Plan {
     name: "goldkoi",
     long: 480.0,
-    fins: &fins(|u, v, ray| pale(Vec3::new(0.82, 0.66, 0.36), u, v, ray)),
+    fins: &fins(|u, v, ray| pale(Vec3::new(0.84, 0.74, 0.54), u, v, ray)),
     dress: Dress {
         flaps: &barbels(vec3(0.75, 0.46, 0.09)),
         ..DRESS
     },
     paint: gilt,
+    wide: PLUMP,
     ..BODY
 };
 
@@ -78,6 +80,28 @@ pub static CARP: Plan = Plan {
     paint: brass,
     ..BODY
 };
+
+/// Koi are fed: broader in the snout, the nape and the trunk than a wild one.
+/// Judged by one photographed from above, whose widest place is a fifth of its
+/// length; not measured on a row of them.
+const PLUMP: &crate::garibaldi::Line = &[
+    [0.0, 0.0],
+    [0.004, 0.022],
+    [0.015, 0.038],
+    [0.050, 0.057],
+    [0.100, 0.074],
+    [0.150, 0.087],
+    [0.220, 0.097],
+    [0.350, 0.108],
+    [0.450, 0.108],
+    [0.550, 0.100],
+    [0.700, 0.076],
+    [0.800, 0.054],
+    [0.900, 0.033],
+    [0.960, 0.019],
+    [1.000, 0.010],
+    [1.030, 0.001],
+];
 
 const BODY: Plan = Plan {
     name: "",
@@ -512,7 +536,7 @@ fn gilt(s: &Spot) -> Coat {
     let (hem, pocket) = hems(s);
     // Yellow above, paler below, with a net of light hems over it.
     let mut c = Coat {
-        colour: vec3(0.90, 0.40, 0.022).lerp(vec3(0.88, 0.58, 0.22), smooth(0.40, 0.10, s.up))
+        colour: vec3(0.92, 0.345, 0.018).lerp(vec3(0.88, 0.58, 0.22), smooth(0.40, 0.10, s.up))
             * (1.0 + 0.05 * fine + 0.05 * cloud),
         silver: 0.42,
         play: 0.05,
@@ -522,14 +546,13 @@ fn gilt(s: &Spot) -> Coat {
     // Its head is smoother and of a deeper yellow.
     c.colour = c
         .colour
-        .lerp(vec3(0.86, 0.36, 0.012), 0.75 * (1.0 - body) * smooth(0.2, 0.5, s.up));
+        .lerp(vec3(0.88, 0.310, 0.010), 0.75 * (1.0 - body) * smooth(0.2, 0.5, s.up));
     c.silver -= 0.22 * (1.0 - body);
-    let light = body * smooth(0.45, 0.80, s.edge) * (1.0 - hem);
-    c.colour = c.colour.lerp(vec3(0.95, 0.62, 0.24), 0.45 * light);
-    c.colour *= 1.0 + body * 0.12 * (s.own - 0.5);
-    c.colour = c
-        .colour
-        .lerp(vec3(0.62, 0.20, 0.012), 0.55 * hem + 0.40 * pocket * (1.0 - hem));
+    // Each scale is orange towards its end, with a thin pale hem.
+    let warm = body * smooth(0.50, 0.84, s.edge) * (1.0 - hem);
+    c.colour = c.colour.lerp(vec3(0.80, 0.230, 0.010), 0.42 * warm);
+    c.colour *= 1.0 + body * 0.12 * (s.own - 0.5) - 0.12 * pocket * (1.0 - hem);
+    c.colour = c.colour.lerp(vec3(0.95, 0.72, 0.40), 0.75 * hem);
     c
 }
 
@@ -541,7 +564,7 @@ fn brass(s: &Spot) -> Coat {
     let (hem, pocket) = hems(s);
     let high = s.up + 0.03 * cloud + 0.012 * fine;
     let mut c = Coat {
-        colour: vec3(0.40, 0.285, 0.125),
+        colour: vec3(0.34, 0.262, 0.138),
         silver: 0.42,
         play: 0.20,
         rough: 0.32,
@@ -575,7 +598,7 @@ fn brass(s: &Spot) -> Coat {
     let head = 1.0 - body;
     if head > 0.0 {
         let mut h = Coat {
-            colour: vec3(0.42, 0.29, 0.115) * (1.0 + 0.16 * cloud + 0.12 * fine),
+            colour: vec3(0.31, 0.232, 0.115) * (1.0 + 0.16 * cloud + 0.12 * fine),
             silver: 0.40,
             play: 0.25,
             rough: 0.28,
