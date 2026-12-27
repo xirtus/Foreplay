@@ -13,6 +13,7 @@ forest="SEED=11 SIZE=1400 OPEN=6.5"
 # Into a hidden crack between rock towers, from the air and from the helmet. Each is drawn in two halves, or it takes
 # longer than a runner works; the halves of eyes meet where it is dark, so that its meter finds the same light.
 chasm="SLOW=99 FAST=1 FROM_Z=-3.5 SUN=-75 LIGHT=0.36"
+trail="SEED=5 BEAT=1.7 FAST=7.5 CREW=3 AS=0 MORE=4 LIGHT=0.65 SUN=-20 HIGH=0.9 FILM=20,12,0.3,1.2 ALONG=9,-0.25,0.75,62"
 case $shot in
     backflip) set -- forest 8.9 116 $forest JUMPS=1 AS=1 LIGHT=0.6 SUN=-50 HIGH=1.3 FILM=-90,10,0.45,0.6 ;;
     storm) set -- forest 3.4 96 $forest CREW=3 FALLING=1.3 LIGHT=0.62 FILM=25,10,0.34,0.9 ;;
@@ -27,8 +28,9 @@ case $shot in
     eyesb) set -- chasm 0.5 104 $chasm VIEW=eyes FROM=50; rays=${RAYS:-4} ;;
     # The snow breaks off round them and goes down with them: the camera sees all of the face.
     slab) set -- steep 0.2 96 LONG=220 STEEP=0.8 SLAB=0.46,0.55,140 SLAB_AT=0.5 AS=0 LIGHT=0.40 SUN=-100 HIGH=0.42 FILM=20,45,0.14,14 ;;
-    # Down a narrow bike trail between firs and under dead trunks, the camera ahead of them.
-    trail) set -- trail 1.3 120 SEED=5 BEAT=1.7 FAST=7.5 CREW=3 AS=0 LIGHT=0.75 FILM=20,12,0.3,1.2 ALONG=10.5,-0.3,0.8,64 ;;
+    # Down a narrow bike trail between firs and under dead trunks, the camera ahead of them, in two halves.
+    traila) set -- trail 1.3 60 $trail ;;
+    trailb) set -- trail 1.3 120 $trail FROM=60 ;;
     tumble) set -- tumble 0.3 108 TRIP=0.84 CATCH=0 SLIP=2 RHO=95 AS=1 LIGHT=0.55 FILM=20,9,0.36,1.3 ;;
     spin) set -- jump 0.4 150 TRICK=spin FAST=11.5 AS=1 LIGHT=0.55 FILM=105,10,0.45,4.5 ;;
     stop) set -- groomed 0.7 84 STOP=1.0 AS=1 LIGHT=0.5 FILM=55,8,0.45,0.9 ;;
