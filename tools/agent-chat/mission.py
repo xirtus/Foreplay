@@ -35,7 +35,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from parser import extract_section, parse_comment, parse_handover_meta  # noqa: E402
+from parser import comments_since_endpoint, extract_section, parse_comment, parse_handover_meta  # noqa: E402
 
 _CANONICAL_TOOLS: dict[str, str] = {
     "claude": "Claude",
@@ -180,7 +180,10 @@ def estimate_ev(item: dict[str, Any], collision_count: int) -> float:
 def build_dispatch_brief(item: dict[str, Any], tool_name: str = "Gemini", collisions: list[dict[str, Any]] | None = None) -> str:
     """Generate a lean, copy-paste, platform-ready subagent launch brief."""
     t_name = _canonical_tool_name(tool_name)
-    slug = re.sub(r"[^a-z0-9]+", "-", (item.get("title") or f"issue-{item['number']}").lower()).strip("-")[:28]
+    slug = (
+        re.sub(r"[^a-z0-9]+", "-", (item.get("title") or f"issue-{item['number']}").lower()).strip("-")[:28].strip("-")
+        or f"issue-{item['number']}"
+    )
     as_id = f"{t_name}, <model>, {slug}"
     repo = item.get("repo") or "xirtus/Foreplay"
     num = item["number"]
@@ -191,10 +194,17 @@ def build_dispatch_brief(item: dict[str, Any], tool_name: str = "Gemini", collis
 
     col_warn = ""
     if collisions:
-        peers = sorted({f"#{c['other_number']} ({c['other_holder']})" for c in collisions})
+        peers: set[str] = set()
+        for c in collisions:
+            if c.get("kind") == "pr":
+                other_key = c.get("other_key") or f"#{c['other_number']}"
+                ref = f"#{c['other_number']}" if (c.get("other_repo") or "").lower() == repo.lower() else other_key
+                peers.add(f"PR {ref} (open PR)")
+            else:
+                peers.add(f"#{c['other_number']} ({c['other_holder']})")
         places_hit = sorted({p for c in collisions for p in c["shared_places"]})
         col_warn = (
-            f"\n⚠ Overlap warning: shares [{', '.join(places_hit)}] with {', '.join(peers)}.\n"
+            f"\n⚠ Overlap warning: shares [{', '.join(places_hit)}] with {', '.join(sorted(peers))}.\n"
             f"  Agree on disjoint files via comment before editing those paths."
         )
 
@@ -203,7 +213,7 @@ def build_dispatch_brief(item: dict[str, Any], tool_name: str = "Gemini", collis
         f"Identity: `--as \"{as_id}\"`\n"
         f"\n"
         f"Setup (clean isolated worktree, private target dir, 16 GB RAM guard):\n"
-        f"  scripts/fresh.sh --new {slug}\n"
+        f"  scripts/fresh.sh --new {t_name.lower()}/{slug}\n"
         f"  scripts/handover.py take {num} --as \"{as_id}\"{repo_flag}\n"
         f"  export CARGO_TARGET_DIR=\"$PWD/target-{slug}\" CARGO_BUILD_JOBS=2\n"
         f"\n"
@@ -280,6 +290,34 @@ def compute_mission_control(
     hot_places: list[dict[str, Any]] = []
     pair_seen: set[tuple[str, str]] = set()
     collisions_flat: list[dict[str, Any]] = []
+
+    for it in enriched:
+        t_low = (it.get("title") or "").lower()
+        key_low = (it.get("key") or "").lower()
+        if key_low == "xirtus/foreplay#957" or "coordinate everybody" in t_low:
+            continue
+        pr_shared: dict[str, tuple[dict[str, Any], set[str]]] = {}
+        for p in it["places"]:
+            for pr in pr_place_map.get(p, []):
+                if pr["key"] == it["key"]:
+                    continue
+                entry = pr_shared.get(pr["key"])
+                if entry is None:
+                    pr_shared[pr["key"]] = (pr, {p})
+                else:
+                    entry[1].add(p)
+        for _pr_key, (pr, shared_set) in sorted(pr_shared.items()):
+            collisions_by_key[it["key"]].append(
+                {
+                    "kind": "pr",
+                    "other_key": pr["key"],
+                    "other_repo": pr["repo"],
+                    "other_number": pr["number"],
+                    "other_holder": "open PR",
+                    "other_title": pr["title"],
+                    "shared_places": sorted(shared_set),
+                }
+            )
 
     for place, holders in sorted(place_to_items.items()):
         active_holders = [h for h in holders if not h.get("is_free")]
@@ -413,6 +451,8 @@ def compute_mission_control(
     matrix_counts: Counter[tuple[str, str]] = Counter()
     open_routes: list[dict[str, Any]] = []
     for msg in (room_messages or []):
+        if msg.get("trusted_author") is False:
+            continue
         env = msg.get("envelope") or {}
         if not env.get("answer_needed"):
             continue
@@ -488,24 +528,26 @@ def _gh_get(endpoint: str) -> Any:
     return json.loads(proc.stdout) if proc.stdout.strip() else None
 
 
-def _gh_get_room_comments(repo: str, issue_number: int, total_comments: int, max_pages: int = 4) -> list[dict[str, Any]]:
-    """Fetch paginated room comments (100/page), keeping the latest `max_pages` pages when >100."""
+def _gh_get_room_comments(
+    repo: str,
+    issue_number: int,
+    total_comments: int = 0,
+    max_pages: int = 10,
+    *,
+    days: int = 30,
+    now_ts: float | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch room comments from the last `days` days (100/page, paginated forward)."""
     per_page = 100
-    last_page = max(1, (max(0, total_comments) + per_page - 1) // per_page)
-    start_page = max(1, last_page - max_pages + 1)
+    base_ep = comments_since_endpoint(repo, issue_number, days=days, now_ts=now_ts)
     collected: list[dict[str, Any]] = []
-    last_chunk_len = 0
-    for page in range(start_page, last_page + 1):
-        chunk = _gh_get(f"repos/{repo}/issues/{issue_number}/comments?per_page={per_page}&page={page}") or []
-        last_chunk_len = len(chunk)
+    for page in range(1, max_pages + 1):
+        chunk = _gh_get(f"{base_ep}&per_page={per_page}&page={page}") or []
         if not chunk:
             break
         collected.extend(chunk)
-        if last_chunk_len < per_page:
+        if len(chunk) < per_page:
             break
-    if last_chunk_len == per_page:
-        extra = _gh_get(f"repos/{repo}/issues/{issue_number}/comments?per_page={per_page}&page={last_page + 1}") or []
-        collected.extend(extra)
     return collected
 
 
@@ -550,8 +592,14 @@ def _fetch_live_snapshot(tool_name: str = "Gemini") -> dict[str, Any]:
             rnum = int(rm.get("number") or 0)
             comments = _gh_get_room_comments(repo, rnum, int(rm.get("comments") or 0))
             parsed = [parse_comment(c, issue_number=rnum) for c in comments]
-            answered = {m["envelope"]["answer_to"] for m in parsed if m["envelope"].get("answer_to")}
+            answered = {
+                m["envelope"]["answer_to"]
+                for m in parsed
+                if m.get("trusted_author") and m["envelope"].get("answer_to")
+            }
             for m in parsed:
+                if not m.get("trusted_author"):
+                    continue
                 if m["envelope"].get("answer_needed") and str(m.get("id")) not in answered:
                     m["thread_key"] = f"{repo}#{rnum}"
                     room_msgs.append(m)

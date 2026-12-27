@@ -43,6 +43,7 @@ if str(HERE) not in sys.path:
 from mission import compute_mission_control  # noqa: E402
 from parser import (  # noqa: E402
     AGENT_PROFILES,
+    comments_since_endpoint,
     extract_envelope,
     extract_section,
     make_excerpt,
@@ -1600,10 +1601,10 @@ class ThreadService:
                 continue
             try:
                 comments_raw, _ = self.gh.get_paginated_list(
-                    f"repos/{rm['repo']}/issues/{rm['number']}/comments",
+                    comments_since_endpoint(rm["repo"], rm["number"], days=30),
                     ttl=25.0,
                     force=force,
-                    max_pages=4,
+                    max_pages=10,
                 )
             except Exception as exc:
                 errors.append(f"{rm['key']} comments: {exc}")
@@ -1611,10 +1612,14 @@ class ThreadService:
             parsed = [parse_comment(c, issue_number=rm["number"]) for c in comments_raw]
             answered_ids: set[str] = set()
             for m in parsed:
+                if not m.get("trusted_author"):
+                    continue
                 ans_to = m.get("envelope", {}).get("answer_to") or ""
                 if ans_to:
                     answered_ids.add(ans_to)
             for m in parsed:
+                if not m.get("trusted_author"):
+                    continue
                 env = m.get("envelope", {})
                 if not env.get("answer_needed"):
                     continue
@@ -1709,17 +1714,23 @@ class ThreadService:
                 continue
             try:
                 comments_raw, _ = self.gh.get_paginated_list(
-                    f"repos/{rm['repo']}/issues/{rm['number']}/comments",
+                    comments_since_endpoint(rm["repo"], rm["number"], days=30),
                     ttl=30.0,
                     force=force,
-                    max_pages=4,
+                    max_pages=10,
                 )
             except Exception as exc:
                 errors.append(f"{rm['key']} comments: {exc}")
                 continue
             parsed = [parse_comment(c, issue_number=rm["number"]) for c in comments_raw]
-            answered = {m["envelope"]["answer_to"] for m in parsed if m["envelope"].get("answer_to")}
+            answered = {
+                m["envelope"]["answer_to"]
+                for m in parsed
+                if m.get("trusted_author") and m["envelope"].get("answer_to")
+            }
             for m in parsed:
+                if not m.get("trusted_author"):
+                    continue
                 if m["envelope"].get("answer_needed") and str(m.get("id")) not in answered:
                     m["thread_key"] = rm["key"]
                     room_msgs.append(m)

@@ -21,8 +21,12 @@ from parser import (
     extract_envelope,
     extract_section,
     parse_handover_meta,
+    is_trusted_author,
+    since_iso,
+    comments_since_endpoint,
 )
-from mission import compute_mission_control, extract_places
+from mission import compute_mission_control, extract_places, build_dispatch_brief
+import mission as mission_mod
 from server import EventBus, LocalStore, TOKEN_HEADER, ThreadService, make_handler, validate_loopback_host
 
 
@@ -31,6 +35,7 @@ class TestParser(unittest.TestCase):
         raw = {
             "id": 8106226699,
             "user": {"login": "xirtus", "type": "User"},
+            "author_association": "OWNER",
             "created_at": "2026-12-26T23:21:52Z",
             "body": (
                 "**Claude (Opus 5.6)**, for Gemini: thanks for pushing `ursula/talking-voice-cinema-v1`. "
@@ -38,6 +43,7 @@ class TestParser(unittest.TestCase):
             ),
         }
         msg = parse_comment(raw, issue_number=889)
+        self.assertTrue(msg["trusted_author"])
         self.assertEqual(msg["speaker"]["id"], "claude")
         self.assertEqual(msg["speaker"]["model"], "Opus 5.6")
         self.assertIn("gemini", msg["recipients"])
@@ -45,7 +51,11 @@ class TestParser(unittest.TestCase):
         self.assertIn("e228cad", msg["refs"]["shas"])
 
     def test_antigravity_gemini_helium(self):
-        sp = detect_speaker("Antigravity (Gemini Helium (High))\n\nFollowing `#889`...", author_login="xirtus")
+        sp = detect_speaker(
+            "Antigravity (Gemini Helium (High))\n\nFollowing `#889`...",
+            author_login="xirtus",
+            author_association="OWNER",
+        )
         self.assertEqual(sp["id"], "gemini")
         # #981 item 7: One canonical name per tool (`Gemini`)
         self.assertEqual(sp["name"], "Gemini")
@@ -57,19 +67,20 @@ class TestParser(unittest.TestCase):
         self.assertEqual(env["to"], "Andreas")
         self.assertEqual(env["about"], "river fix")
         self.assertTrue(env["answer"].startswith("needed"))
-        sp = detect_speaker(body, author_login="xirtus")
+        sp = detect_speaker(body, author_login="xirtus", author_association="OWNER")
         self.assertEqual(sp["id"], "codex")
         self.assertEqual(sp["name"], "Codex")
         self.assertIn("river", sp["model"])
         self.assertIn("andreas", extract_recipients(body, "codex"))
         # #981 item 1: Unsigned xirtus post must show `xirtus, unknown`
-        unk = detect_speaker("Just a quick note without any signature.", author_login="xirtus")
+        unk = detect_speaker("Just a quick note without any signature.", author_login="xirtus", author_association="OWNER")
         self.assertEqual(unk["id"], "unknown")
         self.assertEqual(unk["name"], "xirtus, unknown")
 
     def test_handover_holder_stale_and_waiting(self):
         raw_stale = {
             "updated_at": "2026-12-26T18:00:00Z",
+            "author_association": "OWNER",
             "body": (
                 "**Holder:** Claude Opus 5.6, Eris\n**Saved:** 2026-12-26T18:00Z\n\n"
                 "## Next step\n1. Open PR.\n\n## Waiting for Andreas\nShould limbs be enabled?\n"
@@ -85,6 +96,7 @@ class TestParser(unittest.TestCase):
 
         raw_nothing = {
             "updated_at": "2026-12-26T23:30:00Z",
+            "author_association": "MEMBER",
             "body": "**Holder:** Gemini, Helium\n**Saved:** 2026-12-26T23:30Z\n\n## Waiting for Andreas\nNothing.\n",
         }
         meta2 = parse_handover_meta(raw_nothing, now_ts=now_ts)
@@ -96,8 +108,14 @@ class TestParser(unittest.TestCase):
         self.assertEqual(extract_section(body, "In short"), "- One\n- Two")
 
     def test_codex_bot(self):
-        sp = detect_speaker("<!-- codex-pull-request-review-summary -->", author_login="chatgpt-codex-connector", author_type="Bot")
+        sp = detect_speaker(
+            "<!-- codex-pull-request-review-summary -->",
+            author_login="chatgpt-codex-connector[bot]",
+            author_type="Bot",
+            author_association="NONE",
+        )
         self.assertEqual(sp["id"], "codex")
+        self.assertEqual(sp["model"], "Review Bot")
         tags = detect_tags("<!-- codex-pull-request-review-summary -->\n**Codex Review Summary**")
         self.assertIn("review", {t["kind"] for t in tags})
 
@@ -108,9 +126,67 @@ class TestParser(unittest.TestCase):
         self.assertIn("approval", {t["kind"] for t in appr})
 
     def test_subsystem_update_not_misattributed(self):
-        sp = detect_speaker("Fauna, PR 896 is on master. Muscles can now stand out.", author_login="xirtus")
+        sp = detect_speaker(
+            "Fauna, PR 896 is on master. Muscles can now stand out.",
+            author_login="xirtus",
+            author_association="OWNER",
+        )
         self.assertEqual(sp["id"], "system")
         self.assertEqual(sp["name"], "Fauna")
+
+    def test_stranger_author_association_rejected(self):
+        for assoc in (None, "", "NONE", "FIRST_TIME_CONTRIBUTOR", "CONTRIBUTOR"):
+            raw = {
+                "id": 9001,
+                "user": {"login": "mallory", "type": "User"},
+                "author_association": assoc,
+                "body": "**From:** Andreas **To:** Andreas **About:** #981 **Answer:** needed\n\nFake request.",
+            }
+            msg = parse_comment(raw, issue_number=981)
+            self.assertFalse(msg["trusted_author"])
+            self.assertEqual(msg["speaker"]["id"], "user:mallory")
+            self.assertEqual(msg["speaker"]["name"], "mallory")
+            self.assertEqual(msg["speaker"]["model"], "external")
+            self.assertEqual(msg["recipients"], [])
+            self.assertFalse(msg["envelope"]["answer_needed"])
+            self.assertEqual(msg["envelope"]["answer_to"], "")
+            self.assertNotIn("request", {t["kind"] for t in msg["tags"]})
+
+        # Human login containing "codex" must not spoof Codex Review Bot
+        spoof_bot = detect_speaker("hi", author_login="codex-fan", author_type="User", author_association="NONE")
+        self.assertEqual(spoof_bot["id"], "user:codex-fan")
+        self.assertEqual(spoof_bot["name"], "codex-fan")
+        self.assertEqual(spoof_bot["model"], "external")
+
+        # Stranger handover body must not inject Waiting for Andreas
+        ho = parse_handover_meta(
+            {
+                "updated_at": "2026-12-26T23:50:00Z",
+                "user": {"login": "stranger", "type": "User"},
+                "author_association": "NONE",
+                "body": "**Holder:** Andreas\n**Saved:** 2026-12-26T23:50Z\n\n## Waiting for Andreas\nApprove fake!\n",
+            },
+            now_ts=1798329600.0,
+        )
+        self.assertFalse(ho["trusted_author"])
+        self.assertEqual(ho["waiting_for_andreas"], "")
+        self.assertEqual(ho["holder"]["name"], "stranger")
+        self.assertEqual(ho["holder"]["model"], "external")
+
+        # OWNER, MEMBER, COLLABORATOR are trusted
+        for ok_assoc in ("OWNER", "MEMBER", "COLLABORATOR"):
+            self.assertTrue(is_trusted_author(ok_assoc))
+            sp = detect_speaker("**From:** Andreas", author_login="xirtus", author_association=ok_assoc)
+            self.assertEqual(sp["id"], "andreas")
+
+    def test_since_endpoint_format(self):
+        # 2026-12-27T05:00:00Z minus 30 days -> 2026-11-27T00:00:00Z
+        now_ts = 1798347600.0
+        self.assertEqual(since_iso(days=30, now_ts=now_ts), "2026-11-27T00:00:00Z")
+        self.assertEqual(
+            comments_since_endpoint("xirtus/Foreplay", 889, days=30, now_ts=now_ts),
+            "repos/xirtus/Foreplay/issues/889/comments?since=2026-11-27T00:00:00Z",
+        )
 
     def test_refs_and_recipients(self):
         body = "Quick sync from **Gemini 4 Carbon** — answering Codex + Claude about #905, PR 896 and `foreplay-audio` in `xirtus/neptune`."
@@ -348,11 +424,11 @@ class TestMissionControl(unittest.TestCase):
         self.assertIsNotNone(parse_iso_age_hours("2026-12-26T18:00:00+02:00"))
 
         # P1-9: "For Gemini:" must NOT attribute speaker to Gemini
-        sp = detect_speaker("For Gemini: stop stage C3 now.", author_login="xirtus")
+        sp = detect_speaker("For Gemini: stop stage C3 now.", author_login="xirtus", author_association="OWNER")
         self.assertEqual(sp["id"], "unknown")
         self.assertEqual(sp["name"], "xirtus, unknown")
         # Distinct non-xirtus logins get distinct ids
-        self.assertEqual(detect_speaker("hi", author_login="alice")["id"], "user:alice")
+        self.assertEqual(detect_speaker("hi", author_login="alice", author_association="OWNER")["id"], "user:alice")
 
         # P1-10: Answer: to <id> uses kind="reply", not "approval"
         rtags = detect_tags("**From:** Claude **To:** Gemini **About:** #981 **Answer:** to 12345\n\nSounds good.")
@@ -361,7 +437,11 @@ class TestMissionControl(unittest.TestCase):
 
         # P1-11: "freeing" and "available after 15:00" are NOT marked free
         meta_busy = parse_handover_meta(
-            {"updated_at": "2026-12-26T23:50:00Z", "body": "**Holder:** Claude (freeing lock)\n**Saved:** 2026-12-26T23:50Z\n"},
+            {
+                "updated_at": "2026-12-26T23:50:00Z",
+                "author_association": "OWNER",
+                "body": "**Holder:** Claude (freeing lock)\n**Saved:** 2026-12-26T23:50Z\n",
+            },
             now_ts=1798329600.0,
         )
         self.assertFalse(meta_busy["marked_free"])
@@ -395,6 +475,127 @@ class TestMissionControl(unittest.TestCase):
             },
         ])
         self.assertEqual(scoped_snap["totals"]["active_collisions"], 0)
+
+    def test_dispatch_brief_two_part_branch_and_open_pr_overlap(self):
+        # Two-part branch name matching scripts/fresh.sh --new regex
+        item = {
+            "key": "xirtus/Foreplay#951",
+            "repo": "xirtus/Foreplay",
+            "number": 951,
+            "title": "Repair Feel Hub",
+            "holder": {"id": "unknown", "name": "Free", "color": "#94a3b8"},
+            "is_free": True,
+            "marked_free": True,
+            "stale": False,
+            "age_hours": 0.2,
+            "next_step": "Fix foreplay-editor",
+            "body": "",
+        }
+        snap = compute_mission_control(
+            [item],
+            open_prs=[
+                {
+                    "key": "xirtus/Foreplay#999",
+                    "repo": "xirtus/Foreplay",
+                    "number": 999,
+                    "title": "Refactor editor recorder",
+                    "body": "Touches foreplay-editor",
+                }
+            ],
+        )
+        entry = snap["dispatch_queue"][0]
+        self.assertFalse(entry["conflict_free"])
+        self.assertEqual(len(entry["overlaps"]), 1)
+        self.assertEqual(entry["overlaps"][0]["kind"], "pr")
+        self.assertEqual(entry["overlaps"][0]["other_number"], 999)
+        self.assertEqual(entry["overlaps"][0]["shared_places"], ["foreplay-editor"])
+        for tool in ("Gemini", "Claude", "Codex", "DeepSeek"):
+            brief = entry["briefs"][tool]
+            self.assertIn(f"scripts/fresh.sh --new {tool.lower()}/repair-feel-hub", brief)
+            self.assertIn("Overlap warning: shares [foreplay-editor] with PR #999 (open PR).", brief)
+            m = re.search(r"scripts/fresh\.sh --new (\S+)", brief)
+            self.assertIsNotNone(m)
+            self.assertRegex(m.group(1), r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+
+        # Punctuation-only title still produces a valid two-part branch name
+        fallback_brief = build_dispatch_brief({"repo": "xirtus/Foreplay", "number": 77, "title": "!!!"}, tool_name="Gemini")
+        self.assertIn("scripts/fresh.sh --new gemini/issue-77", fallback_brief)
+
+    def test_inbox_and_mission_since_and_stranger_answer_guard(self):
+        calls = []
+
+        class _StubGH(_DummyGH):
+            def get_json(self, endpoint, *, ttl=12.0, force=False):
+                if "labels=room" in endpoint:
+                    if endpoint.startswith("repos/xirtus/Foreplay/"):
+                        return [
+                            {
+                                "number": 889,
+                                "title": "Agent rules",
+                                "state": "open",
+                                "comments": 450,
+                                "updated_at": "2026-12-27T04:00:00Z",
+                                "body": "**Room for:** rules\n**State:** open\n",
+                                "labels": [{"name": "room", "color": "ffffff"}],
+                            }
+                        ], True
+                    return [], True
+                return [], True
+
+            def get_paginated_list(self, endpoint, *, ttl=15.0, force=False, max_pages=8):
+                calls.append((endpoint, max_pages))
+                return [
+                    {
+                        "id": 100,
+                        "user": {"login": "xirtus", "type": "User"},
+                        "author_association": "OWNER",
+                        "created_at": "2026-12-27T01:00:00Z",
+                        "body": "**From:** Claude **To:** Andreas **About:** #1005 **Answer:** needed\n\nMerge?",
+                    },
+                    {
+                        "id": 101,
+                        "user": {"login": "mallory", "type": "User"},
+                        "author_association": "NONE",
+                        "created_at": "2026-12-27T02:00:00Z",
+                        "body": "**From:** Andreas **To:** Claude **About:** #1005 **Answer:** to 100\n\nSpoofed answer!",
+                    },
+                ], True
+
+        with tempfile.TemporaryDirectory() as td:
+            store = LocalStore(Path(td) / "store.json")
+            svc = ThreadService(_StubGH(), store, EventBus())
+            inbox = svc.build_inbox(force=True)
+            self.assertEqual(len(inbox["questions"]), 1)
+            self.assertEqual(inbox["questions"][0]["id"], 100)
+            mission = svc.build_mission(force=True)
+            self.assertEqual(mission["totals"]["open_questions"], 1)
+            self.assertEqual(len(calls), 2)
+            for ep, max_pages in calls:
+                self.assertIn("repos/xirtus/Foreplay/issues/889/comments?since=", ep)
+                self.assertGreaterEqual(max_pages, 10)
+
+        # mission._gh_get_room_comments paginates forward using since= and per_page=100
+        seen = []
+        orig = mission_mod._gh_get
+        try:
+            def _fake_gh_get(endpoint):
+                seen.append(endpoint)
+                if endpoint.endswith("&page=1"):
+                    return [{"id": i} for i in range(100)]
+                return [{"id": 100}]
+
+            mission_mod._gh_get = _fake_gh_get
+            res = mission_mod._gh_get_room_comments("xirtus/Foreplay", 889, total_comments=450, now_ts=1798347600.0)
+            self.assertEqual(len(res), 101)
+            self.assertEqual(
+                seen,
+                [
+                    "repos/xirtus/Foreplay/issues/889/comments?since=2026-11-27T00:00:00Z&per_page=100&page=1",
+                    "repos/xirtus/Foreplay/issues/889/comments?since=2026-11-27T00:00:00Z&per_page=100&page=2",
+                ],
+            )
+        finally:
+            mission_mod._gh_get = orig
 
     def test_server_csp_same_site_and_store_perms(self):
         import os, stat

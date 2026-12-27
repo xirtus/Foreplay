@@ -77,6 +77,39 @@ AGENT_PROFILES: dict[str, dict[str, str]] = {
 
 # #980 single-line message envelope parser (accepts bold fields in any order)
 _ENVELOPE_KEYS = r"(?:From|To|About|Answer|Holder|Saved|Room for|State)"
+TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+_KNOWN_BOT_LOGINS = frozenset({"chatgpt-codex-connector", "chatgpt-codex-connector[bot]"})
+
+
+def is_trusted_author(author_association: str | None) -> bool:
+    """The repositories are public; only OWNER, MEMBER, or COLLABORATOR count."""
+    return (author_association or "").strip().upper() in TRUSTED_ASSOCIATIONS
+
+
+def _is_bot_account(author_login: str = "", author_type: str = "") -> bool:
+    login_low = (author_login or "").strip().lower()
+    return (
+        "bot" in (author_type or "").lower()
+        or login_low.endswith("[bot]")
+        or login_low in _KNOWN_BOT_LOGINS
+    )
+
+
+def since_iso(days: int = 30, now_ts: float | None = None) -> str:
+    """UTC midnight ISO-8601 timestamp at least `days` days ago (keeps ETag caches stable)."""
+    base_ts = datetime.now(timezone.utc).timestamp() if now_ts is None else now_ts
+    return datetime.fromtimestamp(base_ts - days * 86400, tz=timezone.utc).strftime("%Y-%m-%dT00:00:00Z")
+
+
+def comments_since_endpoint(
+    repo: str,
+    issue_number: int,
+    *,
+    days: int = 30,
+    now_ts: float | None = None,
+) -> str:
+    """Build the GitHub issue comments API endpoint filtered to the last `days` days."""
+    return f"repos/{repo}/issues/{issue_number}/comments?since={since_iso(days=days, now_ts=now_ts)}"
 _ENVELOPE_FIELD_RE = re.compile(
     rf"\*\*({_ENVELOPE_KEYS}):\*\*[ \t]*(.*?)(?=[ \t]*(?:[·|—][ \t]*)?\*\*{_ENVELOPE_KEYS}:\*\*|$)",
     re.IGNORECASE,
@@ -379,6 +412,29 @@ def parse_iso_age_hours(iso_str: str, now_ts: float | None = None) -> float | No
 def parse_handover_meta(issue_raw: dict[str, Any], *, now_ts: float | None = None) -> dict[str, Any]:
     """Extract Holder, Saved age, free/stale state, Next step & Waiting for Andreas."""
     body = issue_raw.get("body") or ""
+    author_association = issue_raw.get("author_association")
+    trusted = is_trusted_author(author_association)
+    user = issue_raw.get("user") or {}
+    login = user.get("login") or ""
+    if not trusted:
+        return {
+            "holder_raw": login or "external",
+            "holder": detect_speaker(
+                "",
+                author_login=login,
+                author_type=user.get("type") or "",
+                author_association=author_association,
+            ),
+            "saved_at": issue_raw.get("updated_at") or "",
+            "age_hours": None,
+            "marked_free": False,
+            "stale": True,
+            "is_free": True,
+            "next_step": "",
+            "waiting_for_andreas": "",
+            "in_short": "",
+            "trusted_author": False,
+        }
     env = extract_envelope(body)
     holder_raw = env.get("holder") or ""
     saved_raw = env.get("saved") or issue_raw.get("updated_at") or ""
@@ -389,7 +445,7 @@ def parse_handover_meta(issue_raw: dict[str, Any], *, now_ts: float | None = Non
     waiting = extract_section(body, "Waiting for Andreas")
     next_step = extract_section(body, "Next step")
     in_short = extract_section(body, "In short")
-    holder_profile = _speaker_from_label(holder_raw or "free", fallback_login="xirtus")
+    holder_profile = _speaker_from_label(holder_raw or "free", fallback_login=login or "xirtus")
     return {
         "holder_raw": holder_raw or "Free",
         "holder": holder_profile,
@@ -401,34 +457,60 @@ def parse_handover_meta(issue_raw: dict[str, Any], *, now_ts: float | None = Non
         "next_step": next_step,
         "waiting_for_andreas": "" if is_nothing_text(waiting) else waiting,
         "in_short": in_short,
+        "trusted_author": True,
     }
 
 
-def detect_speaker(body: str, author_login: str = "", author_type: str = "") -> dict[str, str]:
+def detect_speaker(
+    body: str,
+    author_login: str = "",
+    author_type: str = "",
+    author_association: str | None = None,
+) -> dict[str, str]:
     """Identify the speaker persona using canonical tool names.
 
     Order:
-    1. GitHub bot/app logins (e.g. `chatgpt-codex-connector` -> Codex)
-    2. Structured `**From:**` line (#980)
-    3. Structured `**Holder:**` line (`handover` entries)
-    4. Opening tool signature (`Claude`, `Gemini`/`Antigravity` -> `Gemini`, `Codex`, `DeepSeek`, `Andreas`)
-    5. Subsystem release/PR updates (`Fauna`, `PR Landed`, etc.)
-    6. Fallback: `xirtus, unknown` (NEVER assume an unsigned post is Andreas!)
+    1. GitHub bot/app logins (e.g. `chatgpt-codex-connector[bot]` -> Codex)
+    2. Untrusted authors (not OWNER/MEMBER/COLLABORATOR): own GitHub login (`external`)
+    3. Structured `**From:**` line (#980)
+    4. Structured `**Holder:**` line (`handover` entries)
+    5. Opening tool signature (`Claude`, `Gemini`/`Antigravity` -> `Gemini`, `Codex`, `DeepSeek`, `Andreas`)
+    6. Subsystem release/PR updates (`Fauna`, `PR Landed`, etc.)
+    7. Fallback: `xirtus, unknown` (NEVER assume an unsigned post is Andreas!)
     """
-    login_low = (author_login or "").lower()
-    if "codex" in login_low or "chatgpt" in login_low:
-        return {**AGENT_PROFILES["codex"], "model": "Review Bot", "signature": author_login}
-    if "claude" in login_low:
-        return {**AGENT_PROFILES["claude"], "model": "GitHub App", "signature": author_login}
-    if "gemini" in login_low or "antigravity" in login_low:
-        return {**AGENT_PROFILES["gemini"], "model": "GitHub App", "signature": author_login}
-    if "bot" in (author_type or "").lower() or login_low.endswith("[bot]"):
+    login_low = (author_login or "").strip().lower()
+    if _is_bot_account(author_login, author_type):
+        if "codex" in login_low or "chatgpt" in login_low:
+            return {**AGENT_PROFILES["codex"], "model": "Review Bot", "signature": author_login}
+        if "claude" in login_low:
+            return {**AGENT_PROFILES["claude"], "model": "GitHub App", "signature": author_login}
+        if "gemini" in login_low or "antigravity" in login_low:
+            return {**AGENT_PROFILES["gemini"], "model": "GitHub App", "signature": author_login}
         return {
             **AGENT_PROFILES["system"],
             "name": author_login.replace("[bot]", ""),
             "short": (author_login[:1] or "B").upper(),
             "model": "Bot",
             "signature": author_login,
+        }
+
+    if not is_trusted_author(author_association):
+        if login_low:
+            return {
+                **AGENT_PROFILES["unknown"],
+                "id": f"user:{login_low}",
+                "name": author_login,
+                "short": author_login[:1].upper(),
+                "model": "external",
+                "signature": author_login,
+            }
+        return {
+            **AGENT_PROFILES["unknown"],
+            "id": "external",
+            "name": "external",
+            "short": "?",
+            "model": "external",
+            "signature": "",
         }
 
     env = extract_envelope(body)
@@ -513,10 +595,10 @@ def extract_recipients(body: str, speaker_id: str) -> list[str]:
     return found[:4]
 
 
-def detect_tags(body: str, author_login: str = "") -> list[dict[str, str]]:
+def detect_tags(body: str, author_login: str = "", *, trusted: bool = True) -> list[dict[str, str]]:
     """Classify the message intent with compact visual badges."""
     text = body or ""
-    env = extract_envelope(text)
+    env = extract_envelope(text) if trusted else {}
     head = "\n".join(text.splitlines()[:6])[:600]
     low_head = head.lower()
     low_all = text.lower()
@@ -637,10 +719,17 @@ def parse_comment(
     user = raw.get("user") or {}
     login = user.get("login") or ""
     user_type = user.get("type") or ""
-    env = extract_envelope(body)
-    speaker = detect_speaker(body, author_login=login, author_type=user_type)
-    recipients = extract_recipients(body, speaker["id"])
-    tags = detect_tags(body, author_login=login)
+    author_association = raw.get("author_association")
+    trusted = is_trusted_author(author_association)
+    env = extract_envelope(body) if trusted else {}
+    speaker = detect_speaker(
+        body,
+        author_login=login,
+        author_type=user_type,
+        author_association=author_association,
+    )
+    recipients = extract_recipients(body, speaker["id"]) if trusted else []
+    tags = detect_tags(body, author_login=login, trusted=trusted)
     if is_body and all(t["kind"] != "opening" for t in tags):
         tags.insert(0, {"kind": "opening", "label": "Thread OP"})
     if is_review and all(t["kind"] != "review" for t in tags):
@@ -663,6 +752,8 @@ def parse_comment(
         "id": raw.get("id"),
         "source": "review" if is_review else ("body" if is_body else "comment"),
         "author_login": login,
+        "author_association": author_association or "",
+        "trusted_author": trusted,
         "author_avatar": user.get("avatar_url") or "",
         "created_at": raw.get("created_at") or "",
         "updated_at": raw.get("updated_at") or raw.get("created_at") or "",

@@ -731,6 +731,7 @@
   }
 
   async function openInbox(force = false) {
+    threadReqSeq += 1;
     state.activeMode = "inbox";
     syncControlButtons();
     syncPinButton();
@@ -808,6 +809,7 @@
   }
 
   async function openHighlights(force = false) {
+    threadReqSeq += 1;
     state.activeMode = "highlights";
     syncControlButtons();
     syncPinButton();
@@ -875,6 +877,7 @@
   }
 
   async function openMission(force = false) {
+    threadReqSeq += 1;
     state.activeMode = "mission";
     syncControlButtons();
     syncPinButton();
@@ -982,6 +985,7 @@
   }
 
   async function openBoard(force = false) {
+    threadReqSeq += 1;
     state.activeMode = "board";
     syncControlButtons();
     syncPinButton();
@@ -1036,7 +1040,10 @@
   }
 
   /* ───── Load Thread / Private Channel ───── */
+  let threadReqSeq = 0;
+
   async function openThread(repo, number, { force = false, scrollToId = null, keepScroll = false, scrollBottom = undefined } = {}) {
+    const reqId = ++threadReqSeq;
     state.activeMode = "thread";
     state.activeRepo = repo;
     state.activeNumber = Number(number);
@@ -1064,6 +1071,7 @@
     const [owner, name] = repo.split("/");
     try {
       const data = await api(`/api/thread/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${number}?force=${force ? 1 : 0}`);
+      if (reqId !== threadReqSeq) return;
       state.thread = data;
       updateRate(data.rate);
       renderThreadHeader(data);
@@ -1087,6 +1095,7 @@
         });
       }
     } catch (err) {
+      if (reqId !== threadReqSeq) return;
       state.thread = null;
       els.inShortBar.hidden = true;
       els.inShortMeta.textContent = "";
@@ -1103,6 +1112,7 @@
   }
 
   async function openPrivateChannel() {
+    threadReqSeq += 1;
     state.activeMode = "private";
     state.agentFilter = "all";
     els.msgSearch.value = "";
