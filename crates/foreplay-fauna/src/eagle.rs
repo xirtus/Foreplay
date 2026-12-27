@@ -403,6 +403,7 @@ pub static GOLDEN: Kind = Kind {
         fat: 0.10,
         corners: [0.26, 0.12],
         shade: 0.14,
+        almond: [0.0, 1.0],
     },
     plumes: &[
         [0.0, 7.0],

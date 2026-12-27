@@ -1038,6 +1038,7 @@ pub static COCK: Kind = Kind {
         fat: 0.26,
         corners: [0.10, 0.08],
         shade: 0.04,
+        almond: [0.0, 1.0],
     },
     plumes: &[
         [0.0, 5.0],

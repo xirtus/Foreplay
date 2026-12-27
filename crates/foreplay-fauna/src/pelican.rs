@@ -401,6 +401,7 @@ pub static CALIFORNIAN: Kind = Kind {
         fat: 0.34,
         corners: [0.05, 0.10],
         shade: 0.035,
+        almond: [0.0, 1.0],
     },
     plumes: &[
         [0.0, 7.0],

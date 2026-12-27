@@ -342,6 +342,7 @@ pub static SANDHILL: Kind = Kind {
         fat: 0.12,
         corners: [0.22, 0.12],
         shade: 0.14,
+        almond: [0.0, 1.0],
     },
     plumes: &[
         [0.0, 4.5],

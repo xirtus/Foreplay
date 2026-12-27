@@ -1431,7 +1431,9 @@ pub fn picture(out: &str, what: &str, kind: &'static Kind, (w, h): (usize, usize
     bird.from = eye;
     let tris = std::mem::take(&mut bird.tris);
     let matter = |k: u16, c: &Corner, front: bool, fine: f32| bird.matter(k, c, front, fine);
-    let scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let mut scene = Scene::new(tris, &matter, &sky, &backdrop, sun);
+    let from = (eye - to).normalize();
+    scene.cloud = Some(((from + Vec3::Y * 1.0).normalize(), 14.0));
     let lens = Lens {
         eye,
         to,

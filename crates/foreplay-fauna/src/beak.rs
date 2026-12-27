@@ -72,6 +72,9 @@ pub struct Lid {
     pub corners: [f32; 2],
     /// How much of it the brow cuts off above, most of that ahead.
     pub shade: f32,
+    /// How far its front corner lies lower than the one behind, in radians, and
+    /// how high it is for its length: 0 and 1 for a round one.
+    pub almond: [f32; 2],
 }
 
 /// 1 in the middle of a seam, 0 from `wide` on.
@@ -332,7 +335,10 @@ impl Lid {
             let d = ((a - at + PI).rem_euclid(TAU) - PI) / wide;
             long * (-d * d).exp()
         };
-        1.0 + peak(0.0, self.corners[0]) + peak(PI, self.corners[1])
+        let [tilt, high] = self.almond;
+        let a = a + tilt;
+        let flat = a.cos().hypot(a.sin() / high).recip();
+        flat + peak(0.0, self.corners[0]) + peak(PI, self.corners[1])
             - self.shade * (a + 1.6 * (self.shade - 0.035)).sin().max(0.0).powi(2)
     }
 

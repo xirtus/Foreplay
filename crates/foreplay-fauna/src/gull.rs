@@ -328,6 +328,7 @@ pub static WESTERN: Kind = Kind {
         fat: 0.27,
         corners: [0.24, 0.26],
         shade: 0.16,
+        almond: [0.0, 1.0],
     },
     plumes: &[
         [0.0, 5.0],
