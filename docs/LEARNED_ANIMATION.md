@@ -687,6 +687,26 @@ row between 0.3 and 1.6 m high: the weight stays over the feet at every moment, 
 change their speed by at most 1.9 rad/s from one picture to the next (a skater doing tricks: 1.7).
 `Flow` turns hips, back and neck over to the next thing no faster than the fastest of the 60.
 
+### Going on with this
+
+`cargo run --release -p foreplay-showcase --example reach_stills` photographs a finished person of the
+cast touching one thing after another. Lessons from building `flow`, `invent` and `reach`:
+
+* Offsets of joints are composed as rotations, never added as vectors. Added, large ones make arms jump.
+* Measure the change of speed of every joint from one picture to the next, over the whole movement.
+  A look at stills finds none of these faults. Head and chest: 2 rad/s at most, arms 6.
+* Two poses that both stand don't blend into one that stands. The balance is kept after the blend.
+* Nobody does a thing twice alike. Without some looseness (0.05) in the kriging the blend follows
+  every whim of the takes, and the hand misses by 25 cm.
+* Nobody in the 60 takes crouched for anything nearer than 1.47 arm lengths from the shoulder. Outside
+  what was recorded the blend invents such things, so they are told by a rule.
+* Both feet keep one stance over all takes, or they slide by 3 cm from plan to plan.
+* A CMU take is a skeleton in a T that faces +Z with all turns zero, so its turns carry over directly.
+
+Not in this repository, on purpose: motion bought in packs and the file `instinct.bin` that Rehearsal
+trained on it. Without that file `instinct` runs on what the code knows by itself. To train a new one,
+see [Rehearsal](REHEARSAL.md).
+
 ### Measured on a Genny person
 
 Same 19 s wish script, same 28 recorded clips (with mirrors), slide measured

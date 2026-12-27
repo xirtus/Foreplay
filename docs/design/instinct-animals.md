@@ -674,6 +674,21 @@ ostrich (Bishop and others 2018), by weight and height of the hips.
 Guesses: that emperor and African penguins walk like the king, and that a foot
 stays behind no further than 1.35 hip heights.
 
+## Going on with faces, lids and jaws
+
+* Look at lids with a skin of 0.0032 to 0.0045 m. A coarser one opens false holes.
+* Lids move by how far apart they stand at that very spot, or the corners fold in. One bone for a turn
+  of 60 degrees cuts through the ball: use a second one that goes half the way. Nothing else may take
+  weight away from the lids.
+* `Walker` drops the plan's flesh, so measure flesh in `Walker::new`.
+* A bone lifted off the ground by its exact slope snaps when it hangs steeply. Blend its slope with how
+  far the animal is down (`laid` in `gait/curls.rs`).
+* Whoever changes a head runs `--test animals -- lids_meet the_skeleton_lies`. GitHub doesn't run them.
+* Foxes, coyotes and dogs have no jaw that opens: under the painted lips the chin is too thin and set
+  back for teeth. The unfinished try is the branch `claude/unfinished-fox-coyote-jaws`. Go on once
+  their heads are built round a skull.
+* To measure movement in a video: crate `foreplay-rushes`, [RUSHES.md](../RUSHES.md).
+
 ## Nothing shakes
 
 `nobody_shakes` in `foreplay-swell` steps the whole reef and fails when an
