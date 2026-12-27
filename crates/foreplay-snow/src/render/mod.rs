@@ -68,6 +68,7 @@ struct Globals {
     flake_wind: Vec4,
     wake: Vec4,
     mark: Vec4,
+    cab: Vec4,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -150,6 +151,10 @@ pub enum Paint {
     Skin,
     /// people, filled anew each frame by [`Renderer::folk`]
     Folk,
+    /// a machine: finishes by number of `foreplay_crumple`'s workshop, its lacquers in `Mat::{col, col2, snow}`
+    Machine,
+    /// panes and lamp covers of one, over everything solid
+    Glass,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Draw {
@@ -176,6 +181,8 @@ pub struct Frame {
     pub bones: Vec<Mat4>,
     pub lamps: [(Vec3, f32, Vec3); 3],
     pub mark: Vec4,
+    /// where no powder flies, as the cab of a machine stands there: x, z, heading, height of its roof (0: none)
+    pub cab: Vec4,
     pub flake_wind: Vec3,
     pub wake: Vec4,
     /// focal distance and aperture; 0 keeps everything sharp
@@ -244,6 +251,8 @@ struct Pipes {
     stuff: wgpu::RenderPipeline,
     skin: wgpu::RenderPipeline,
     folk: wgpu::RenderPipeline,
+    machine: wgpu::RenderPipeline,
+    glass: wgpu::RenderPipeline,
     inst: wgpu::RenderPipeline,
     land: [wgpu::RenderPipeline; 3],
     sky: wgpu::RenderPipeline,
@@ -399,7 +408,7 @@ fn shaders(fine: bool) -> [(&'static str, String); 5] {
     let light = include_str!("shaders/light.wgsl");
     let lit = |s: &str| [&common, light, s].concat();
     [
-        ("snow surfaces", lit(include_str!("shaders/surface.wgsl"))),
+        ("snow surfaces", [&common, light, include_str!("shaders/surface.wgsl"), include_str!("shaders/machine.wgsl")].concat()),
         ("snow powder", lit(include_str!("shaders/powder.wgsl"))),
         (
             "snow shadows",
@@ -656,6 +665,19 @@ impl Renderer {
             stuff: solid(&surface, "vs_static", &v_static, "fs_mat", false),
             skin: solid(&surface, "vs_bones", &v_skin, "fs_mat", true),
             folk: solid(&surface, "vs_folk", &v_skin, "fs_folk", false),
+            machine: solid(&surface, "vs_static", &v_static, "fs_machine", false),
+            glass: make(Pd {
+                l: &l_main,
+                vm: &surface,
+                vs: "vs_static",
+                buf: &v_static,
+                fm: &surface,
+                fs: Some("fs_glass"),
+                target: Some((HDR, over)),
+                depth: Some((Cf::Greater, false, none)),
+                samples: look.samples,
+                cull: false,
+            }),
             inst: solid(&surface, "vs_inst", &v_inst, "fs_snow", true),
             land: [
                 solid(&surface, "vs_land", &v_land, "fs_needle", false),
@@ -1462,6 +1484,7 @@ impl Renderer {
             flake_wind: v4(f.flake_wind, 0.75),
             wake: f.wake,
             mark: f.mark,
+            cab: f.cab,
         };
         self.queue.write_buffer(&self.globals[0], 0, bytes_of(&u));
         for (i, m) in [(1, sh_n), (2, self.far_vp)] {
@@ -1605,10 +1628,12 @@ impl Renderer {
             p.set_bind_group(0, &self.global_g[0], &[]);
             p.set_bind_group(1, &self.plain_g, &[]);
             // near things first, so the ground behind them is not shaded
-            for paint in [Paint::Skin, Paint::Folk, Paint::Stuff, Paint::Snow] {
+            for paint in [Paint::Skin, Paint::Folk, Paint::Machine, Paint::Stuff, Paint::Snow] {
                 p.set_pipeline(match paint {
                     Paint::Skin => &self.pipes.skin,
                     Paint::Folk => &self.pipes.folk,
+                    Paint::Machine => &self.pipes.machine,
+                    Paint::Glass => &self.pipes.glass,
                     Paint::Stuff => &self.pipes.stuff,
                     Paint::Snow => &self.pipes.snow,
                 });
@@ -1662,6 +1687,11 @@ impl Renderer {
             p.set_bind_group(2, &self.mat_g, &[lump0 as u32 * step]);
             p.set_pipeline(&self.pipes.sky);
             p.draw(0..3, 0..1);
+            p.set_pipeline(&self.pipes.glass);
+            for (i, d) in f.draws.iter().enumerate().filter(|(_, d)| d.show && d.paint == Paint::Glass) {
+                self.pass_draw(&mut p, d, (draw0 + i) as u32 * step, &pl);
+            }
+            p.set_bind_group(2, &self.mat_g, &[lump0 as u32 * step]);
             p.set_pipeline(&self.pipes.flake);
             p.set_vertex_buffer(0, self.flakes.buf.slice(..));
             p.draw(0..6, 0..self.flakes.n);

@@ -11,7 +11,8 @@
 # 7 Signe), "cafe table", "bench", "chat", "fight" or "bed". Several, with ";" between, are
 # tried in that order.
 # FP_FIGHT=seconds,who,who starts a fight, FP_HURT=n puts n people in hospital beds
-# (spawn "218,110,0", watch "bed").
+# (spawn "218,110,0", watch "bed"). FP_HURT=5=BrokenArm/3+BlackEye/2,6=SprainedAnkle gives people
+# injuries that were seen to, by their number and how many days ago.
 #
 # Needs 9 to 12 GB of memory and nothing else running beside it. On 4 cores without a graphics
 # card the first picture takes about 15 minutes, each one after that 3 to 5 seconds.
