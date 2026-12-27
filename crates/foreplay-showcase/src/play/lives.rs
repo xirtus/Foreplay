@@ -390,6 +390,16 @@ impl Lives {
         self.world.fought(self.who[won], self.who[lost], hurts, &felt);
     }
 
+    /// A car has hit walker `i` at `speed` metres a second.
+    pub fn run_over(&mut self, i: usize, speed: f32) {
+        self.world.run_over(self.who[i], speed, None);
+    }
+
+    /// Whether walker `i` can get up by themselves.
+    pub fn can_stand(&self, i: usize) -> bool {
+        self.world.can_stand(self.who[i])
+    }
+
     /// `n` grown people with work who know each other and live near each other.
     fn a_circle(town: &World, n: usize) -> Vec<Id> {
         let fits = |&id: &Id| {

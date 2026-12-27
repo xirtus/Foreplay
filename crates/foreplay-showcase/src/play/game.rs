@@ -1739,7 +1739,8 @@ impl IslandGame {
         let _ = world;
         let n_npc = self.rpg.npc_count();
         let n_foe = self.combat.enemies.len();
-        let n = 1 + n_npc + n_foe + self.alive.bailout.people.len();
+        let n_out = self.alive.bailout.people.len();
+        let n = 1 + n_npc + n_foe + n_out + self.alive.crowd.as_ref().map_or(0, |c| c.walkers.len());
         self.strike_cool.resize(n, 0.0);
         for c in &mut self.strike_cool {
             *c = (*c - DT).max(0.0);
@@ -1774,6 +1775,9 @@ impl IslandGame {
                 if !p.phys.is_down() {
                     bodies.push((1 + n_npc + n_foe + i, p.feet, Vec3::ZERO, p.yaw));
                 }
+            }
+            if let Some(c) = &self.alive.crowd {
+                bodies.extend(c.on_foot().map(|(i, at, v, yaw)| (1 + n_npc + n_foe + n_out + i, at, v, yaw)));
             }
             for (k, feet, bvel, yaw) in bodies {
                 if self.strike_cool[k] > 0.0 {
@@ -1812,6 +1816,10 @@ impl IslandGame {
                     self.toast(format!("Hit by a car at {:.0} km/h", speed * 3.6));
                 } else if k <= n_npc {
                     self.rpg.phys[k - 1].hit(hit);
+                } else if k > n_npc + n_foe + n_out {
+                    if let Some(c) = &mut self.alive.crowd {
+                        c.run_over(k - 1 - n_npc - n_foe - n_out, hit, speed);
+                    }
                 } else if k > n_npc + n_foe {
                     self.alive.bailout.people[k - 1 - n_npc - n_foe].phys.hit(hit);
                 } else {

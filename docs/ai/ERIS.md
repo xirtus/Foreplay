@@ -35,7 +35,8 @@ live by themselves. Its README says what it does. This page is for whoever picks
 | Bruises, cuts, plaster on the skin | `foreplay-showcase/src/play/marks.rs`, `skin.rs` |
 | Sparing a hurt leg, arm or rib | `foreplay-motion/src/reflex.rs` (`Aches`) |
 
-A game calls `World::accident(id, Blow)` when something hits somebody, `World::ails(id)` says
+A game calls `World::run_over(id, speed, by)` when a car hits somebody, `World::accident(id, Blow)`
+for anything else, `World::can_stand(id)` says whether they get up, `World::ails(id)` says
 what is wrong with them in words, and `World::embody` hands a person to a body.
 
 ## Tests
@@ -57,7 +58,8 @@ what is wrong with them in words, and `World::embody` hands a person to a body.
 1. A clip of each limp side by side: in still pictures they look like careful walking.
 2. Open wounds with `foreplay-rive` ([breaking-skin.md](../design/breaking-skin.md)), then slings
    and crutches. Do not write a second system for torn skin.
-3. The player's car hitting somebody in town: `World::accident` with `How::RunOver`.
+3. Somebody whom a car hit lies there until nobody looks (`Crowd::downs`). An ambulance that is
+   seen to come, police and a grudge against the player who drove off are missing.
 4. Lasting injuries for animals: today they only lose health.
 5. Lions kill too seldom by day: 3 of 100, measured 15.
 6. Orcas take a few too many whale calves and elephant seals. White sharks take no sea lions,

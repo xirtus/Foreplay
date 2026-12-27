@@ -11,7 +11,7 @@ use bevy_math::Vec2;
 
 impl World {
     /// People here who are awake and could see something, other than these two.
-    fn witnesses(&self, here: PlaceId, a: Id, b: Id) -> Vec<Id> {
+    pub(crate) fn witnesses(&self, here: PlaceId, a: Id, b: Id) -> Vec<Id> {
         self.land.places[here as usize]
             .here
             .iter()

@@ -30,6 +30,11 @@ Sore leg: shorter stance on the sore side (NBK559243).
 - Amputations at work (US Bureau of Labor Statistics): 6,200 in 2018, 0.5 % of cases with days away, 58 % by machines; 1999: 94 % fingers, 71 % of those fingertips.
 - Bruise colours (from PubMed): 369 photographs of 89 people, yellow only after 18 hours ([Langlois and Gresham 1991](https://doi.org/10.1016/0379-0738(91)90154-b), abstract only). Colour does not tell the age for sure ([Maguire 2005](https://doi.org/10.1136/adc.2003.044073), abstract only).
 
+Hit by a car, by its speed (PubMed, Tefft 2013, https://doi.org/10.1016/j.aap.2012.07.022): badly
+hurt 10 % at 17.1 mph, 25 % at 24.9, 50 % at 33.0, 75 % at 40.8, 90 % at 48.1; dead 10 % at 24.1 mph,
+25 % at 32.5, 50 % at 40.6, 75 % at 48.0, 90 % at 54.6. Somebody of 70 is as badly off as somebody of
+30 at 11.8 mph more. `World::run_over` gives 7, 50 and 90 % dead at 24.1, 40.6 and 54.6 mph.
+
 ## How fast they run (Garland 1983, table; read through a fetch tool, km/h)
 [The relation between maximal running speed and body mass](https://biologyfiles.ucr.edu/people/faculty/Garland/Garl1983_JZL.pdf): lion 59, leopard 60, cheetah 110, spotted hyena 65, wolf 64, coyote 65, red fox 72, dog 67, black and grizzly bear 48, raccoon 24, zebra 70, wildebeest 80 to 90, Thomson's gazelle 81, impala 47, buffalo 57, giraffe 60, elephant 35, hippo 25, white-tailed deer 64, mule deer 61, elk 72, bison 56, jackrabbit 64, snowshoe hare 50, cottontail 40, grey squirrel 27, warthog 55, horse 70. Not in it: puma, lynx, cat, boar.
 

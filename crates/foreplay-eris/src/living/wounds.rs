@@ -562,6 +562,20 @@ fn price(needs: Needs) -> i64 {
     }
 }
 
+/// At this speed half of those who are hit die, miles an hour.
+const HALF_DIE: f32 = 40.6;
+
+/// How fast the car was for this body, in miles an hour: the same one breaks a leg of the one
+/// and only throws over the other. `luck` is from 0 to 1.
+fn felt_speed(speed: f32, age: u32, luck: f32) -> f32 {
+    // In the study 50 of 100 die at 40.6 mph and 75 at 48.
+    let luck = 7.4 / 3f32.ln() * (luck / (1.0 - luck)).ln();
+    // Nobody is hurt more than the car can: at a walk it only pushes.
+    let mph = speed * 2.237;
+    let age = 11.8 * (age as f32 - 45.0) / 40.0;
+    (mph + (luck + age) * (mph / 20.0).min(1.0)).max(0.0)
+}
+
 impl World {
     /// `id` takes a blow. It may kill.
     pub(crate) fn struck(&mut self, id: Id, blow: Blow, from: Option<Id>, cause: EventId) {
@@ -596,6 +610,62 @@ impl World {
             let e = self.note(What::Accident, id, None, Some(here), 0, blow.how as i64);
             self.struck(id, blow, None, e);
         }
+    }
+
+    /// A car hits `id` on foot at `speed` metres a second; `by` drove it, if they live here.
+    /// The bumper takes the leg, the bonnet the body, and then there is the road. How bad it
+    /// is follows the speed as counted by Tefft 2013 (doi 10.1016/j.aap.2012.07.022): half
+    /// of those hit at 33 mph are badly hurt, half of those at 40.6 mph die, and somebody of
+    /// seventy is as badly off as somebody of thirty at 11.8 mph more.
+    pub fn run_over(&mut self, id: Id, speed: f32, by: Option<Id>) {
+        if !self.is_person(id) || !self.beings[id as usize].alive {
+            return;
+        }
+        self.own_dice(id.into());
+        self.feel(id);
+        let here = self.beings[id as usize].at;
+        let e = self.note(What::Accident, id, by, Some(here), 0, How::RunOver as i64);
+        let felt = felt_speed(speed, self.who(id).age, self.rng.range(0.004, 0.996));
+        // What it does to somebody well: at this speed it kills half of them.
+        let harm = 0.98 * (felt / HALF_DIE).powi(2);
+        let bumper = [Site::Shin, Site::Knee, Site::Shin, Site::Foot][self.rng.below(4)];
+        // GUESS: half as hard on the leg and the road, as on what hits the bonnet.
+        let hard = (felt / 60.0).min(1.0);
+        let ground = How::Fall.lands_at(self.rng.unit());
+        let body = self.lands(How::RunOver);
+        self.weakens(id, harm, by, e);
+        for (how, spot, hard) in [
+            (How::RunOver, body, hard),
+            (How::RunOver, bumper, 0.6 * hard),
+            (How::Fall, ground, 0.5 * hard),
+        ] {
+            if self.beings[id as usize].alive {
+                let spot = Some(spot);
+                self.wounds(id, Blow { how, spot, hard }, by, e);
+            }
+        }
+        if let Some(d) = by.filter(|&d| d != id && self.beings[id as usize].alive) {
+            self.warm(id, d, -0.4, e);
+        }
+        let b = &self.beings[id as usize];
+        if b.alive && (b.health < 0.45 || !self.can_stand(id)) {
+            let around = self.witnesses(here, id, by.unwrap_or(id));
+            self.somebody_helps(id, &around, here, e);
+        }
+    }
+
+    /// Whether the legs, the back and the head of `id` let them get up.
+    pub fn can_stand(&self, id: Id) -> bool {
+        let b = &self.beings[id as usize];
+        let floors = |i: &Injury| {
+            let f = i.what.facts();
+            i.is_open()
+                && matches!(f.needs, Needs::Bed(_))
+                && matches!(f.part, Part::Leg | Part::Back | Part::Head)
+        };
+        b.alive
+            && !(self.is_person(id)
+                && (b.health < 0.25 || self.who(id).injuries.iter().any(floors)))
     }
 
     /// Hours at work with things that cut, turn and fall. Tired, drunk and hurting people
@@ -948,6 +1018,43 @@ mod tests {
         assert!((100..260).contains(&car[1]) && (60..190).contains(&car[3]));
         assert!(car[1] > plain[1] * 3 && fall[1] < car[1]);
         assert!((1..15).contains(&work[4]), "rare, and it happens");
+    }
+
+    /// The faster the car, the worse, and as much worse as in life.
+    #[test]
+    fn a_car_does_what_its_speed_does() {
+        let mut w = World::small(3);
+        w.advance(DAY);
+        let id = (0..w.beings.len() as Id)
+            .find(|&i| w.is_person(i) && (35..55).contains(&w.who(i).age))
+            .unwrap();
+        for (mph, least, most) in [
+            (6.0, 0, 5),
+            (24.1, 40, 180),
+            (40.6, 380, 620),
+            (54.6, 820, 960),
+        ] {
+            let (mut dead, mut lie, mut broken) = (0, 0, 0);
+            for k in 0..1000 {
+                let mut w = w.clone();
+                w.seed = k * 7919 + 1;
+                w.who_mut(id).injuries.clear();
+                w.beings[id as usize].health = 1.0;
+                w.run_over(id, mph / 2.237, None);
+                dead += u32::from(!w.beings[id as usize].alive);
+                lie += u32::from(!w.can_stand(id));
+                broken += u32::from(
+                    w.who(id)
+                        .injuries
+                        .iter()
+                        .any(|i| i.what.facts().tissue == Tissue::Bone),
+                );
+            }
+            println!(
+                "{mph} mph, of 1000: {dead} die, {lie} do not get up, {broken} live with something broken"
+            );
+            assert!((least..=most).contains(&dead));
+        }
     }
 
     #[test]

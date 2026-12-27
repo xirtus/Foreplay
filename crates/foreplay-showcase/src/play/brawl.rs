@@ -12,7 +12,7 @@ use super::hero::anim::Held;
 use super::hero::rig::{Globals, Pose};
 use super::hero::Hero;
 use super::people::GamePerson;
-use super::ragdoll::{Hit, Physique, Zone};
+use super::ragdoll::{Hit, PhysOut, Physique, Zone};
 use super::DynDraw;
 use bevy_math::{Mat4, Quat, Vec2, Vec3, Vec3Swizzles as _};
 use foreplay_eris::living::wounds::{Blow, How, Site};
@@ -103,6 +103,23 @@ pub struct Fighter {
 pub struct Outcome {
     pub won: usize,
     pub hurts: [f32; 2],
+}
+
+/// One step of a body that something has hit, which `is` at a place with a speed and a facing.
+/// It falls from the pose it was last seen in, if that is not long ago. If it `stays`, it does
+/// not get up.
+pub fn gives_way(phys: &mut Physique, hero: Option<&Hero>, is: (Vec3, Vec3, f32), world: &dyn WorldQuery, time: f32, stays: bool) -> PhysOut {
+    let (pos, vel, yaw) = is;
+    let skeleton = super::combat::enemies::raider_skeleton();
+    let stands;
+    let posed = match hero.filter(|h| h.model().w_axis.truncate().distance(pos) < 1.0) {
+        Some(h) => (h.skeleton(), h.globals(), h.model()),
+        None => {
+            stands = Globals::solve(skeleton, &Pose::default());
+            (skeleton, &stands, Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), pos))
+        }
+    };
+    phys.step(pos, vel, yaw, world, time, Some(posed), stays)
 }
 
 pub struct Brawl {
@@ -267,19 +284,7 @@ impl Brawl {
     /// It is over: one lies there and gets up, the hands of the other sink.
     fn calms(&mut self, k: usize, world: &dyn WorldQuery) {
         let e = &mut self.two[k];
-        let place = Mat4::from_rotation_translation(Quat::from_rotation_y(e.yaw), e.pos);
-        // From the pose they were last seen in, if that is not long ago.
-        let seen = self.heroes[k].as_ref().filter(|h| h.model().w_axis.truncate().distance(e.pos) < 1.0);
-        let skeleton = super::combat::enemies::raider_skeleton();
-        let stands;
-        let posed = match seen {
-            Some(h) => (h.skeleton(), h.globals(), h.model()),
-            None => {
-                stands = Globals::solve(skeleton, &Pose::default());
-                (skeleton, &stands, place)
-            }
-        };
-        let o = self.phys[k].step(e.pos, e.vel, e.yaw, world, self.time, Some(posed), false);
+        let o = gives_way(&mut self.phys[k], self.heroes[k].as_deref(), (e.pos, e.vel, e.yaw), world, self.time, false);
         e.vel *= 0.9;
         e.fight.step(None, None, None, false, false, e.pos, e.yaw, 0.0);
         e.flinch *= 0.95;
