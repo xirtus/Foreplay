@@ -612,7 +612,7 @@ impl Run {
         if num("SLUFF", 1.0) > 0.0 {
             self.sluff.feed(DT, &self.rider.skier, &self.slope, &mut self.cover);
             self.crew.iter().for_each(|(r, _)| self.sluff.feed(DT, &r.skier, &self.slope, &mut self.cover));
-            self.sluff.step(DT, &self.slope, &mut self.cover, &mut self.spray, 0.015);
+            self.sluff.step(DT, &self.slope, &mut self.cover, &mut self.spray, if self.slab.is_some() { 0.06 } else { 0.015 });
         }
         let (cover, slope) = (&self.cover, &self.slope);
         self.spray.splash(&self.rider.skier, 0.0015, |x, z| cover.top(slope, x, z));
@@ -1883,6 +1883,13 @@ fn flying(s: &mut Set, run: &Run, near: Vec3, eye: Vec3) {
     // Over the snow, also when they are deep in it.
     let near = near.with_y(near.y.max(run.slope.column(near.x, near.z).top() + 0.8));
     let mut haze = Haze::new(near - v(n[0] as f32, 36.0, n[2] as f32) * v(0.5, 1.0, 0.62) * CELL, CELL, n);
+    if let Some(blocks) = run.slab.as_ref().map(|s| &s.blocks).filter(|b| !b.is_empty()) {
+        // All of a slab on its way: its dust is seen from afar.
+        let (lo, hi) = blocks.iter().map(|b| b.at).chain(run.sluff.parcels.iter().map(|p| p.at)).chain([near]).fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(p), h.max(p)));
+        let (lo, hi) = (lo - v(3.0, 2.0, 3.0), hi + v(3.0, 9.0, 3.0));
+        let cell = ((hi - lo).element_product() / 9.0e6).cbrt().max(0.16);
+        haze = Haze::new(lo, cell, ((hi - lo) / cell).ceil().as_uvec3().to_array().map(|n| n as usize));
+    }
     if matches!(run.slope, Place::Towers(_)) {
         // All of the crack and the air before it; finer when the eye is in there itself.
         haze = if eye.distance(run.rider.skier.at) < 3.0 { Haze::new(eye - v(4.0, 4.5, 4.0), 0.05, [160, 180, 160]) } else { Haze::new(v(-6.0, -17.0, -4.0), 0.09, [134, 220, 200]) };
@@ -1950,7 +1957,12 @@ fn flying(s: &mut Set, run: &Run, near: Vec3, eye: Vec3) {
     // What of a slide falls over a rock comes apart into a cloud, as bits of a millimetre.
     for p in run.sluff.parcels.iter().filter(|p| p.falls) {
         let dark = foreplay_powder::spray::Clump { at: p.at, velocity: p.velocity, size: 0.001, mass: p.kg / around.len() as f32 }.shadow();
-        around.iter().for_each(|o| haze.put(p.at + *o * 0.35, dark));
+        // Heavier ones are a wider cloud.
+        let wide = 0.35 * (p.kg / 1.5).cbrt().clamp(1.0, 3.0);
+        around.iter().for_each(|o| haze.put(p.at + *o * wide, dark));
+    }
+    if run.slab.is_some() {
+        haze.soften();
     }
     if matches!(run.slope, Place::Towers(_)) {
         // There are more puffs than any computer follows: each stands for many, that have drifted apart.

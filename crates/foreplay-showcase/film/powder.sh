@@ -25,6 +25,8 @@ case $shot in
     fallb) set -- chasm 0.6 100 $chasm VIEW=out FROM=50 ;;
     eyesa) set -- chasm 0.5 50 $chasm VIEW=eyes; rays=${RAYS:-4} ;;
     eyesb) set -- chasm 0.5 104 $chasm VIEW=eyes FROM=50; rays=${RAYS:-4} ;;
+    # The snow breaks off round them and goes down with them: the camera sees all of the face.
+    slab) set -- steep 0.2 96 LONG=220 STEEP=0.8 SLAB=0.46,0.55,140 SLAB_AT=0.5 AS=0 LIGHT=0.40 SUN=-100 HIGH=0.42 FILM=20,45,0.14,14 ;;
     tumble) set -- tumble 0.3 108 TRIP=0.84 CATCH=0 SLIP=2 RHO=95 AS=1 LIGHT=0.55 FILM=20,9,0.36,1.3 ;;
     spin) set -- jump 0.4 150 TRICK=spin FAST=11.5 AS=1 LIGHT=0.55 FILM=105,10,0.45,4.5 ;;
     stop) set -- groomed 0.7 84 STOP=1.0 AS=1 LIGHT=0.5 FILM=55,8,0.45,0.9 ;;
