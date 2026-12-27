@@ -19,7 +19,7 @@
 use crate::body::{heel_turn, heel_up};
 use crate::fall::{self, Fall, Stumbled};
 use crate::feeling::Feels;
-use crate::ik::two_bone;
+use crate::ik::{SOLE, two_bone};
 use crate::mood::Carriage;
 use crate::runout::{Runout, Trip};
 use crate::runtime::{Matcher, Output};
@@ -197,8 +197,22 @@ impl Aches {
 /// the trunk over it, so that the hip has less to hold, and both go back once the good leg
 /// carries. The feet stay where the steps put them.
 ///
-/// That the trunk leans to the sore side and the walk gets slower is what is seen in people with
-/// a painful leg. GUESS: how far, and by how much.
+/// What makes a limp a limp is that its steps are uneven. Measured on somebody who acts a hurt leg
+/// (CMU motion capture, take 91_24, against their usual walk, 91_02): alone on the hurt one for
+/// 0.39 s and on the good one for 0.80, steps of 0.34 and 0.54 m. In people who really hurt:
+///
+/// * A sprained ankle takes shorter steps and stands alone on that foot for less long
+///   ([Punt and others 2015](https://doi.org/10.1016/j.pmrj.2014.06.014)), and leaves the ground
+///   with less push and with the hip less far back
+///   ([Doherty and others 2015](https://doi.org/10.1016/j.jelekin.2014.09.004)): so it is the good
+///   foot that does not get far ahead.
+/// * With a worn hip the trunk leans forward and over that side
+///   ([Allison and others 2018](https://doi.org/10.1016/j.gaitpost.2018.02.011)).
+/// * A knee that hurts is kept from bending: 40 degrees in the swing of a leg that is dragged along
+///   (take 91_25) where the good one bends 71. The hip on that side comes up and the leg goes round.
+///
+/// GUESS: how much of that a pain of a given size does, how far the trunk leans, how high the hip
+/// comes and how far the toes turn out.
 #[derive(Clone, Copy, Debug, Default)]
 struct Limp {
     /// Hips lower than usual (m), and trunk to the right (`rad`).
@@ -206,6 +220,10 @@ struct Limp {
     leans: f32,
     /// Trunk forward, `rad`.
     stoops: f32,
+    /// How much faster than usual this moment goes by.
+    hurries: f32,
+    /// The left hip higher than the right one, `rad`.
+    hikes: f32,
 }
 
 impl Limp {
@@ -215,8 +233,52 @@ impl Limp {
     const LEANS: f32 = 0.175;
     /// Trunk forward with a bad back, `rad` (15 degrees).
     const STOOPS: f32 = 0.26;
+    /// Trunk forward with a bad hip.
+    const HIP_STOOPS: f32 = 0.10;
     /// Seconds in which the body goes over and comes back.
     const EASES: f32 = 0.09;
+    /// The pain that was measured.
+    const HURT: f32 = 0.85;
+    /// The time alone on the hurt leg and on the good one, against that of somebody who is well and
+    /// walks as slowly (0.6 s, take 91_36).
+    const ALONE: [f32; 2] = [0.65, 1.33];
+    /// A foot comes down this much nearer (m): 0.34 and 0.54 m are 0.10 off the middle.
+    const NEARER: f32 = 0.10;
+    /// A sore knee bends no further than this in the swing, and a good one goes as far as it goes.
+    const STIFF: f32 = 0.6;
+    /// The hip over a stiff leg comes up, `rad` (5 degrees), and the leg goes round at most so far (m).
+    const HIKES: f32 = 0.09;
+    const ROUND: f32 = 0.11;
+    /// Toes out on a sore foot, `rad` (10 degrees).
+    const OUT: f32 = 0.17;
+
+    /// How much more leg `k` hurts than the other one, 1 for what was measured. Who is sore on both
+    /// walks evenly.
+    fn uneven(a: &Aches, k: usize) -> f32 {
+        ((a.legs()[k] - a.legs()[1 - k]) / Self::HURT).clamp(0.0, 1.0)
+    }
+
+    /// How fast the steps play now: over the sore leg in a hurry, and on the good one they take
+    /// their time.
+    fn paces(&mut self, a: &Aches, on: [bool; 2], speed: f32, dt: f32) -> f32 {
+        let alone = (0..2).find(|k| on[*k] && !on[1 - *k]);
+        let to = alone.map_or(0.0, |k| {
+            let (sore, good) = (Self::uneven(a, k), Self::uneven(a, 1 - k));
+            sore * (1.0 / Self::ALONE[0] - 1.0) + good * (1.0 / Self::ALONE[1] - 1.0)
+        });
+        self.hurries += (to * smooth(speed / 0.4) - self.hurries) * (1.0 - (-dt / 0.05).exp());
+        // Nothing left of it: exactly the steps as they are.
+        if self.hurries.abs() < 1e-3 { 1.0 } else { 1.0 + self.hurries }
+    }
+
+    /// How much nearer foot `k` comes down than usual (m): a leg with a sore knee is not trusted far
+    /// ahead, and past a sore foot or hip the good one does not get far.
+    fn nearer(a: &Aches, k: usize, speed: f32) -> f32 {
+        let other = 1 - k;
+        let own = Self::uneven(a, k) * a.knee[k] / a.legs()[k].max(1e-3);
+        let past = Self::uneven(a, other) * a.hip[other].max(a.foot[other]) / a.legs()[other].max(1e-3);
+        Self::NEARER * (own - past).abs().min(1.0) * smooth(speed / 0.6) * f32::from(own > 0.0 || past > 0.0)
+    }
 
     fn step(&mut self, a: &Aches, up: [bool; 2], dt: f32) {
         // On both feet the good one takes the weight.
@@ -231,7 +293,11 @@ impl Limp {
         self.leans += (Self::LEANS * (over(1) - over(0) + ribs) - self.leans) * ease;
         let slow = 1.0 - (-dt / 0.6).exp();
         let stoop = a.back.max(0.5 * a.ribs[0].max(a.ribs[1])).clamp(0.0, 1.0);
-        self.stoops += (Self::STOOPS * stoop - self.stoops) * slow;
+        let stoop = (Self::STOOPS * stoop).max(Self::HIP_STOOPS * a.hip[0].max(a.hip[1]).clamp(0.0, 1.0));
+        self.stoops += (stoop - self.stoops) * slow;
+        // Up on the side of the stiff knee while that leg swings.
+        let swings = |k: usize| if up[k] && !up[1 - k] { a.knee[k].clamp(0.0, 1.0) } else { 0.0 };
+        self.hikes += (Self::HIKES * (swings(0) - swings(1)) - self.hikes) * ease;
     }
 
     fn lean(&self, sk: &Skeleton, g: &mut Globals, ahead: Vec3) {
@@ -483,6 +549,9 @@ impl Reflex {
         let db = m.db.clone();
         let (sk, legs) = (&db.skeleton, db.rig.legs);
         let mut flat = std::mem::take(&mut self.flat);
+        let speed = velocity.length();
+        m.pace = self.limp.paces(&self.aches, flat.contact, speed, dt);
+        let dt_played = dt * m.pace;
         m.follow(pos.with_y(0.0), yaw, velocity, &mut flat);
         let ahead = yaw_quat(flat.yaw) * Vec3::Z;
         if self.fresh {
@@ -513,12 +582,14 @@ impl Reflex {
                     f = Tread { up: true, start: ankle, from: f.level, to: other.level, shifts: [f.shift, Vec3::ZERO], shift: f.shift, level: f.level, pitch: f.pitch, ..Tread::default() };
                     let slack = chance(self.seed, self.steps);
                     f.sag = self.wits.tired * (0.006 + 0.016 * slack);
-                    self.look(&near, &mut f, ankle, place, ahead);
+                    let spares = -ahead * Limp::nearer(&self.aches, k, speed);
+                    self.look(&near, &mut f, ankle, place + spares, ahead);
+                    f.shifts[1] += spares;
                 } else if f.seen {
                     f.to = near.footing(place + f.shifts[1], ahead).0;
                 }
-                f.t += dt;
-                f.share = (f.t / (f.t + left).max(1e-3)).clamp(f.share, 1.0);
+                f.t += dt_played;
+                f.share = (f.t / (f.t + left * m.pace).max(1e-3)).clamp(f.share, 1.0);
                 // Along a slope as far up as it has come.
                 let (gone, all) = ((ankle - f.start).with_y(0.0), (place - f.start).with_y(0.0));
                 let climb = if f.edge { f.climb(f.share) } else { (gone.dot(all) / all.length_squared().max(0.01)).clamp(0.0, 1.0) };
@@ -653,6 +724,17 @@ impl Reflex {
         out.clone_from(flat);
         out.root.y += self.level;
         out.pos.y = self.level;
+        let ahead = yaw_quat(flat.yaw) * Vec3::Z;
+        let left = Vec3::Y.cross(ahead);
+        if self.limp.hikes.abs() > 1e-4 {
+            // The left side up. The back takes it out again.
+            let roll = Quat::from_axis_angle(ahead, self.limp.hikes);
+            let was = out.rot[0];
+            out.rot[0] = (roll * was).normalize();
+            if let Some(j) = sk.find(&["Spine1"]).filter(|j| sk.parents[*j] == Some(0)) {
+                out.rot[j] = (out.rot[0].inverse() * was * out.rot[j]).normalize();
+            }
+        }
         sk.fk(out.root, &out.rot, &mut out.globals);
         let leg = sk.offsets[legs[0].knee].length() + sk.offsets[legs[0].ankle].length();
         // A standing leg holds the hips no further than it is long.
@@ -667,6 +749,39 @@ impl Reflex {
             }
             let mut at = flat.globals.pos[l.ankle] + f.shift + Vec3::Y * f.level;
             let hip = out.globals.pos[l.hip];
+            let outward = if k == 0 { left } else { -left };
+            let out_toes = Limp::OUT * self.aches.foot[k].clamp(0.0, 1.0);
+            if out_toes > 1e-3 {
+                turn = Quat::from_axis_angle(Vec3::Y, if k == 0 { out_toes } else { -out_toes }) * turn;
+            }
+            // Nobody pushes off from an ankle that hurts, or folds a knee that does: the heel stays
+            // down longer, and low as the foot goes.
+            let sore = self.aches.knee[k].clamp(0.0, 1.0);
+            let fades = if f.up { 1.0 - smooth(f.share * 1.4) } else { 1.0 };
+            let spared = 0.75 * sore.max(self.aches.foot[k].clamp(0.0, 1.0) * fades);
+            let (rest, ball) = (sk.offsets[l.toe], turn * sk.offsets[l.toe]);
+            // About the foot's own side: as the toes leave the ground it points nearly straight down.
+            let side = (turn * Vec3::X).with_y(0.0).normalize_or(left);
+            let raised = (-ball.y).atan2(ball.dot(side.cross(Vec3::Y))) - (-rest.y).atan2(rest.z);
+            if spared > 0.0 && raised > 0.0 {
+                let down = Quat::from_axis_angle(side, -spared * raised);
+                at += ball - down * ball;
+                turn = down * turn;
+            }
+            if f.up && sore > 0.0 {
+                // A knee that does not bend: the leg is longer and has to go round.
+                let (a, b) = (sk.offsets[l.knee].length(), sk.offsets[l.ankle].length());
+                let long = (a * a + b * b + 2.0 * a * b * (Limp::STIFF / sore.max(0.3)).min(PI).cos()).max(0.0).sqrt();
+                let d = at - hip;
+                let round = (long * long - d.length_squared()).max(0.0).sqrt().min(Limp::ROUND);
+                at += outward * round * smooth(f.share * 3.0) * smooth((1.0 - f.share) * 3.0);
+                // And the foot goes low over the ground, as far as the toes have room.
+                let d = at - hip;
+                let side = d.with_y(0.0).length_squared();
+                let lower = (d.y + (long * long - side).max(0.0).sqrt()).max(0.0);
+                let room = at.y + (turn * sk.offsets[l.toe]).y - SOLE - BRUSH - f.level;
+                at.y -= lower.min(room.max(0.0)) * smooth(f.share * 6.0) * smooth((1.0 - f.share) * 4.0);
+            }
             if f.up && f.level > self.level {
                 // On a steep way up a tucked heel goes no nearer to the hip
                 // than a knee folds.
@@ -678,17 +793,7 @@ impl Reflex {
                 }
             }
             if !f.up {
-                let mut ball = turn * sk.offsets[l.toe];
-                // Nobody pushes off from an ankle that hurts: the heel stays down longer.
-                let spared = 0.75 * self.aches.foot[k].clamp(0.0, 1.0);
-                let rest = sk.offsets[l.toe];
-                let raised = (rest.y / rest.length()).asin() - (ball.y / ball.length()).asin();
-                if spared > 0.0 && raised > 0.0 {
-                    let down = heel_turn(ball, -spared * raised);
-                    at += ball - down * ball;
-                    turn = down * turn;
-                    ball = down * ball;
-                }
+                let ball = turn * sk.offsets[l.toe];
                 let raise = heel_turn(ball, (1.0 - spared) * heel_up(hip, at, ball, leg * 0.985));
                 at += ball - raise * ball;
                 turn = raise * turn;
@@ -1006,6 +1111,86 @@ mod tests {
         // Left is +x.
         assert!(left[0].0 < well[0].0 - 0.02 && right[1].0 > well[1].0 + 0.02, "the trunk comes over it");
         assert!(slides_left < slides + 0.004, "the feet stand");
+    }
+
+    /// A limp has uneven steps, and a sore knee, foot and hip each have their own.
+    #[test]
+    fn limps_can_be_told_apart() {
+        let db = db();
+        let (sk, legs) = (&db.skeleton, db.rig.legs);
+        let chest = sk.find(&["Neck1"]).unwrap();
+        #[derive(Debug, Default)]
+        struct Gait {
+            /// Seconds alone on each foot a step, how far each comes down ahead of the other (m).
+            alone: [f32; 2],
+            step: [f32; 2],
+            /// Furthest a knee bends in the swing, degrees. Furthest a foot goes out to its side (m).
+            knee: [f32; 2],
+            round: [f32; 2],
+            leans: f32,
+            jump: f32,
+            slid: f32,
+        }
+        let go = |aches: Aches| {
+            let mut m = Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0);
+            m.allowed = db.names.iter().map(|n| !n.starts_with("run")).collect();
+            let mut r = Reflex::new(3);
+            r.aches = aches;
+            let (mut out, dt, speed) = (Output::default(), 1.0 / db.fps, 1.2 * aches.pace());
+            let (mut s, mut n, mut on, mut leans) = (Gait::default(), [0.0f32; 2], 0.0f32, 0.0);
+            let mut last: Option<(Globals, [bool; 2])> = None;
+            let mut swung = [0; 2];
+            for i in 0..(16.0 * db.fps) as usize {
+                r.follow(&mut m, Vec3::Z * speed * dt * i as f32, 0.0, Vec3::Z * speed, &|_| 0.0, &mut out);
+                let g = &out.globals;
+                let Some((was, stood)) = last.replace((g.clone(), out.contact)).filter(|_| i as f32 * dt > 3.0) else { continue };
+                for k in 0..2 {
+                    let l = legs[k];
+                    if out.contact[k] && !out.contact[1 - k] {
+                        s.alone[k] += dt;
+                    }
+                    // A foot lifted for a frame or two by a hop to a like step is no step.
+                    let steps = out.contact[k] && swung[k] > 4;
+                    swung[k] = if out.contact[k] { 0 } else { swung[k] + 1 };
+                    if steps {
+                        n[k] += 1.0;
+                        s.step[k] += g.pos[l.ankle].z - g.pos[legs[1 - k].ankle].z;
+                    }
+                    if !out.contact[k] {
+                        let (a, b) = (g.pos[l.hip] - g.pos[l.knee], g.pos[l.ankle] - g.pos[l.knee]);
+                        s.knee[k] = s.knee[k].max(180.0 - a.angle_between(b).to_degrees());
+                        s.round[k] = s.round[k].max((g.pos[l.ankle].x - g.pos[l.hip].x) * if k == 0 { 1.0 } else { -1.0 });
+                    } else if stood[k] {
+                        s.slid = s.slid.max((g.pos[l.toe] - was.pos[l.toe]).with_y(0.0).length());
+                    }
+                    s.jump = s.jump.max(g.pos[l.knee].distance(was.pos[l.knee]).max(g.pos[l.ankle].distance(was.pos[l.ankle])) / dt);
+                }
+                if out.contact == [false, true] {
+                    (leans, on) = (leans + g.pos[0].x - g.pos[chest].x, on + 1.0);
+                }
+            }
+            for k in 0..2 {
+                (s.alone[k], s.step[k]) = (s.alone[k] / n[k], s.step[k] / n[k]);
+            }
+            s.leans = leans / on;
+            s
+        };
+        // The right leg, as in the recording.
+        let well = go(Aches::default());
+        let knee = go(Aches { knee: [0.0, 0.85], ..Aches::default() });
+        let foot = go(Aches { foot: [0.0, 0.85], ..Aches::default() });
+        let hip = go(Aches { hip: [0.0, 0.85], ..Aches::default() });
+        println!("well {well:.2?}\nknee {knee:.2?}\nfoot {foot:.2?}\nhip {hip:.2?}");
+        for s in [&knee, &foot, &hip] {
+            // 0.39 s against 0.80 s in the recording.
+            assert!((0.4..0.68).contains(&(s.alone[1] / s.alone[0])), "hurries over the sore leg: {:?}", s.alone);
+            assert!(s.jump < well.jump * 1.35 && s.slid < well.slid + 0.006, "nothing jerks: {s:?}");
+        }
+        assert!(knee.step[1] < knee.step[0] - 0.10, "the sore leg is not trusted far ahead");
+        assert!(foot.step[0] < foot.step[1] - 0.10 && hip.step[0] < hip.step[1] - 0.10, "the good one does not get far past");
+        assert!(knee.knee[1] < knee.knee[0] - 12.0 && foot.knee[1] > knee.knee[1] + 5.0, "only a sore knee stays stiff");
+        assert!(knee.round[1] > foot.round[1] + 0.03, "and goes round");
+        assert!(hip.leans > foot.leans + 0.02 && hip.leans > knee.leans + 0.02, "the trunk comes over a hip");
     }
 
     /// A sore arm lies across the belly and stays there while the other one swings, and it comes
