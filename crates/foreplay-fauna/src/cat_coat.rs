@@ -629,7 +629,7 @@ impl Skin {
     pub(crate) fn cat_ear(&self, who: Cat, across: f32, up: f32, inside: bool) -> Spot {
         let edge = if who == Cat::Tiger && inside {
             // Black runs far in from the outer edge and the tip.
-            smooth(-0.35, -0.70, across).max(smooth(0.66, 0.88, up))
+            smooth(-0.15, -0.55, across).max(smooth(0.66, 0.88, up))
         } else {
             smooth(0.72, 0.95, across.abs()).max(smooth(0.85, 1.0, up))
         };
@@ -682,8 +682,15 @@ impl Skin {
                 _ => 0.45,
             };
             let c = hair
-                .lerp(WHITE, white * tuft)
+                .lerp(WHITE * if who == Cat::Tiger { 1.25 } else { 1.0 }, white * tuft)
                 .lerp(skin, 0.90 * smooth(0.62 + wide, 0.22 + wide, hollow));
+            // The hair of a tiger's crown goes on over the front edge.
+            let c = if who == Cat::Tiger {
+                let crown = if self.pale { vec3(0.560, 0.490, 0.415) } else { vec3(0.760, 0.390, 0.130) };
+                c.lerp(crown, 0.90 * smooth(0.35, 0.80, across + 0.25 * smooth(0.5, 0.1, up)) * smooth(0.92, 0.70, up))
+            } else {
+                c
+            };
             let long = match who {
                 Cat::Lion => 0.030,
                 Cat::Lioness => 0.052,
