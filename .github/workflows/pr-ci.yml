@@ -252,6 +252,11 @@ jobs:
       # using depth textureLoad, multiple samplers per image, R16Float storage
       # bindings, imageSize(image2DArray), and VIEW_FORMATS validate honestly.
       WGPU_BACKEND: vulkan
+      # Match Linux main-thread stack size (8 MiB) so LLVM/lavapipe shader JIT and
+      # deep debug frames do not hit 2 MiB test-thread guard pages.
+      RUST_MIN_STACK: "8388608"
+      RUST_BACKTRACE: "short"
+      LP_NUM_THREADS: "2"
     strategy:
       fail-fast: false
       matrix:

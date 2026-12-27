@@ -1230,6 +1230,9 @@ fn parse_crate_manifest(path: &Path) -> Result<ParsedCrateManifest, String> {
     let mut name: Option<String> = None;
     let mut license: Option<String> = None;
     let mut workspace_deps = Vec::new();
+    let mut optional_deps = std::collections::BTreeSet::new();
+    let mut default_features = Vec::new();
+    let mut feature_enables = std::collections::BTreeMap::<String, Vec<String>>::new();
 
     for raw_line in content.lines() {
         let line = raw_line.split('#').next().unwrap_or("").trim();
@@ -1249,16 +1252,51 @@ fn parse_crate_manifest(path: &Path) -> Result<ParsedCrateManifest, String> {
                 } else if key == "license" {
                     license = Some(val.to_string());
                 }
+            } else if section == "[features]" {
+                let items: Vec<String> = val
+                    .trim_matches(|c| c == '[' || c == ']')
+                    .split(',')
+                    .map(|s| s.trim().trim_matches('"').to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if key == "default" {
+                    default_features = items;
+                } else {
+                    feature_enables.insert(key.trim_matches('"').to_string(), items);
+                }
             } else if (section == "[dependencies]"
                 || section == "[build-dependencies]"
                 || section == "[dev-dependencies]"
                 || section.ends_with(".dependencies]"))
                 && key.starts_with("foreplay-")
             {
-                workspace_deps.push(key.to_string());
+                let dep = key.to_string();
+                let compact = rhs.replace(' ', "");
+                if compact.contains("optional=true") {
+                    optional_deps.insert(dep.clone());
+                }
+                workspace_deps.push(dep);
             }
         }
     }
+
+    // Only exclude optional deps that are not reachable from `[features].default`.
+    let mut default_enabled_deps = std::collections::BTreeSet::new();
+    let mut stack = default_features;
+    let mut seen_features = std::collections::BTreeSet::new();
+    while let Some(item) = stack.pop() {
+        if let Some(dep) = item.strip_prefix("dep:") {
+            default_enabled_deps.insert(dep.to_string());
+            continue;
+        }
+        if seen_features.insert(item.clone()) {
+            default_enabled_deps.insert(item.clone());
+            if let Some(children) = feature_enables.get(&item) {
+                stack.extend(children.iter().cloned());
+            }
+        }
+    }
+    workspace_deps.retain(|d| !optional_deps.contains(d) || default_enabled_deps.contains(d));
 
     let name = name.ok_or_else(|| format!("missing [package].name in {}", path.display()))?;
     let license =

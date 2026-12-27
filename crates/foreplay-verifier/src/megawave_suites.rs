@@ -333,6 +333,9 @@ fn parse_crate_manifest(cargo_toml: &Path) -> Result<CrateManifestInfo, String> 
     let mut license = String::new();
     let mut section = String::new();
     let mut runtime_deps = Vec::new();
+    let mut optional_deps = BTreeSet::new();
+    let mut default_features = Vec::new();
+    let mut feature_enables = BTreeMap::<String, Vec<String>>::new();
 
     for raw_line in raw.lines() {
         let line = raw_line.split('#').next().unwrap_or("").trim();
@@ -355,15 +358,47 @@ fn parse_crate_manifest(cargo_toml: &Path) -> Result<CrateManifestInfo, String> 
                 } else if k == "license" {
                     license = v.to_string();
                 }
+            } else if section == "features" {
+                let items: Vec<String> = v
+                    .trim_matches(|c| c == '[' || c == ']')
+                    .split(',')
+                    .map(|s| s.trim().trim_matches('"').to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if k == "default" {
+                    default_features = items;
+                } else {
+                    feature_enables.insert(k.trim_matches('"').to_string(), items);
+                }
             } else if section == "dependencies"
                 || section == "build-dependencies"
                 || (section.starts_with("target.") && section.ends_with(".dependencies"))
             {
                 let dep_name = k.trim_matches('"').to_string();
+                if v_raw.replace(' ', "").contains("optional=true") {
+                    optional_deps.insert(dep_name.clone());
+                }
                 runtime_deps.push(dep_name);
             }
         }
     }
+
+    let mut default_enabled_deps = BTreeSet::new();
+    let mut stack = default_features;
+    let mut seen_features = BTreeSet::new();
+    while let Some(item) = stack.pop() {
+        if let Some(dep) = item.strip_prefix("dep:") {
+            default_enabled_deps.insert(dep.to_string());
+            continue;
+        }
+        if seen_features.insert(item.clone()) {
+            default_enabled_deps.insert(item.clone());
+            if let Some(children) = feature_enables.get(&item) {
+                stack.extend(children.iter().cloned());
+            }
+        }
+    }
+    runtime_deps.retain(|d| !optional_deps.contains(d) || default_enabled_deps.contains(d));
 
     Ok(CrateManifestInfo {
         name,
