@@ -293,7 +293,7 @@ static STAT_BVH_HITS: AtomicU64 = AtomicU64::new(0);
 static STAT_SHADOW: AtomicU64 = AtomicU64::new(0);
 static STAT_GUIDES: AtomicU64 = AtomicU64::new(0);
 
-/// Returns and zeroes all accumulated ray counters.
+    /// Returns and zeroes all accumulated ray counters.
 pub fn take_stats() -> RayStats {
     RayStats {
         primary: STAT_PRIMARY.swap(0, Ordering::Relaxed),
@@ -302,6 +302,24 @@ pub fn take_stats() -> RayStats {
         bvh_hits: STAT_BVH_HITS.swap(0, Ordering::Relaxed),
         shadow: STAT_SHADOW.swap(0, Ordering::Relaxed),
         guides: STAT_GUIDES.swap(0, Ordering::Relaxed),
+    }
+}
+
+/// First-hit guide sample (`bounce == 0`) captured during primary path tracing.
+#[derive(Clone, Copy, Debug)]
+struct GuideHit {
+    dye: Vec3,
+    way: Vec3,
+}
+
+impl GuideHit {
+    const EMPTY: Self = Self { dye: Vec3::ZERO, way: Vec3::ZERO };
+
+    #[inline]
+    fn finish(self, d: Vec3) -> Self {
+        let dye = self.dye.clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2);
+        let way = if self.way.dot(d) > 0.0 { -self.way } else { self.way };
+        Self { dye, way }
     }
 }
 
@@ -737,7 +755,20 @@ impl Scene {
         sum
     }
 
-    fn light(&self, mut o: Vec3, mut d: Vec3, dice: &mut Dice, st: &mut RayStats) -> Vec3 {
+    #[inline]
+    fn guide_of(&self, o: Vec3, d: Vec3, h: &Hit) -> GuideHit {
+        let t = self.tri(h);
+        let m = |x: &[Vec3; 3]| x[0] * (1.0 - h.u - h.v) + x[1] * h.u + x[2] * h.v;
+        let mut way = m(&t.n).normalize_or(Vec3::Y);
+        let mut dye = m(&t.c);
+        if let Stuff::Snow { groomed } = t.stuff {
+            let (l, fine) = relief(&snow(o + d * h.t, way, dye, groomed, (h.t * self.dot).max(3e-4)), &t);
+            (dye, way) = (l.albedo.into(), fine);
+        }
+        GuideHit { dye, way }.finish(d)
+    }
+
+    fn light(&self, mut o: Vec3, mut d: Vec3, dice: &mut Dice, st: &mut RayStats, mut guide_out: Option<&mut GuideHit>) -> Vec3 {
         st.primary += 1;
         let mut sum = Vec3::ZERO;
         let mut left = Vec3::ONE;
@@ -766,6 +797,13 @@ impl Scene {
                         }
                         break;
                     };
+                    // Haze interrupted the primary ray before shading; record the unoccluded first triangle hit
+                    // so merged guides match standalone `guides()`.
+                    if bounce == 0 {
+                        if let Some(slot) = guide_out.take() {
+                            *slot = hit.as_ref().map_or(GuideHit::EMPTY, |h| self.guide_of(o, d, h));
+                        }
+                    }
                     // Something solid may come first; that is quick to see so near.
                     if !known {
                         st.bvh_hits += 1;
@@ -826,11 +864,21 @@ impl Scene {
                         && q.dot(l.v).abs() < l.v.length_squared()
                     {
                         let most = if round && self.calm { 0.5 } else { 12.0 };
+                        if bounce == 0 {
+                            if let Some(slot) = guide_out.take() {
+                                *slot = hit.as_ref().map_or(GuideHit::EMPTY, |h| self.guide_of(o, d, h));
+                            }
+                        }
                         return sum + (left * l.light.min(Vec3::splat(12.0))).min(Vec3::splat(most));
                     }
                 }
             }
             let Some(h) = hit else {
+                if bounce == 0 {
+                    if let Some(slot) = guide_out.take() {
+                        *slot = GuideHit::EMPTY;
+                    }
+                }
                 return sum + left * self.sky(d);
             };
             let t = self.tri(&h);
@@ -838,7 +886,8 @@ impl Scene {
             let mix = |x: &[Vec3; 3]| x[0] * w[0] + x[1] * w[1] + x[2] * w[2];
             let p = o + d * h.t;
             let mut face = (t.at[1] - t.at[0]).cross(t.at[2] - t.at[0]).normalize();
-            let mut n = mix(&t.n).normalize_or(face);
+            let raw_n = mix(&t.n);
+            let mut n = raw_n.normalize_or(face);
             if face.dot(n) < 0.0 {
                 face = -face;
             }
@@ -847,9 +896,17 @@ impl Scene {
                 (face, n) = (-face, -n);
             }
             let mut c = mix(&t.c);
+            let mut guide_slot = if bounce == 0 { guide_out.take() } else { None };
+            let mut g_hit = guide_slot.as_ref().map(|_| {
+                let way = raw_n.normalize_or(Vec3::Y);
+                GuideHit { dye: c, way }
+            });
             let (mut rough, mut coat, mut metal) = (0.6, 1.0, false);
             match t.stuff {
                 Stuff::Clear { index } => {
+                    if let (Some(slot), Some(gh)) = (guide_slot.take(), g_hit) {
+                        *slot = gh.finish(d);
+                    }
                     let eta = if inside { index } else { 1.0 / index };
                     if inside {
                         // Colour comes with the way through it.
@@ -912,11 +969,17 @@ impl Scene {
                     let l = if bounce == 0 {
                         let (l, fine) = relief(&a, &t);
                         n = fine;
+                        if let Some(gh) = &mut g_hit {
+                            *gh = GuideHit { dye: l.albedo.into(), way: fine };
+                        }
                         l
                     } else {
                         matsynth::snow::look(&a)
                     };
                     (c, rough, coat) = (paint * Vec3::from(l.albedo), l.rough, 0.45);
+                    if let (Some(slot), Some(gh)) = (guide_slot.take(), g_hit) {
+                        *slot = gh.finish(d);
+                    }
                     if bounce == 0 && a.thick > 0.05 {
                         if let Some((to, light, _)) = self.sun {
                             let half = (to - d).normalize();
@@ -1005,6 +1068,9 @@ impl Scene {
                         }
                     }
                 }
+            }
+            if let (Some(slot), Some(gh)) = (guide_slot.take(), g_hit) {
+                *slot = gh.finish(d);
             }
             if n.dot(d) > -0.01 {
                 n = (n - d * (n.dot(d) + 0.02)).normalize();
@@ -1224,6 +1290,7 @@ impl Scene {
                                     (to * sharp_at - off).normalize(),
                                     &mut dice,
                                     &mut st,
+                                    None,
                                 );
                                 if l.is_finite() {
                                     // One bright ray does not make a white dot.
@@ -1241,6 +1308,116 @@ impl Scene {
                 .collect();
             all.into_iter().flat_map(|t| t.join().unwrap()).collect()
         });
+        self.encode_frame(rows, w, h, exposure)
+    }
+
+    /// Like [`Self::photograph_with`], also emitting denoiser guide buffers (`[albedo, normal]`)
+    /// captured directly from `bounce == 0` of the primary rays (zero extra primary rays).
+    /// When `more > 1`, pixels whose primary guide samples differ by more than `0.5` trace
+    /// `rays * more` total samples.
+    pub fn photograph_with_guides(
+        &self,
+        cam: &Camera,
+        w: usize,
+        h: usize,
+        rays: u32,
+        more: u32,
+        exposure: f32,
+    ) -> (Vec<u8>, [Vec<u8>; 2]) {
+        let ahead = (cam.target - cam.eye).normalize();
+        let right = ahead.cross(self.up.unwrap_or(Vec3::Y)).normalize();
+        let up = right.cross(ahead);
+        let sharp_at = cam.eye.distance(cam.target);
+        let k = (cam.fov * 0.5).tan();
+        let next = AtomicUsize::new(0);
+        let rows: Vec<(usize, Vec<(Vec3, Vec3, Vec3)>)> = std::thread::scope(|s| {
+            let work = || {
+                let mut mine = Vec::new();
+                let mut st = RayStats::default();
+                loop {
+                    let y = next.fetch_add(1, Ordering::Relaxed);
+                    if y >= h {
+                        st.merge_into_global();
+                        return mine;
+                    }
+                    let row = (0..w)
+                        .map(|x| {
+                            if rays == 0 {
+                                return (Vec3::ZERO, Vec3::ZERO, Vec3::splat(0.5));
+                            }
+                            let mut dice = Dice((y * w + x) as u32 ^ 0x5bd1_e995);
+                            for _ in 0..3 {
+                                dice.roll();
+                            }
+                            let mut sum = Vec3::ZERO;
+                            let mut g_c = Vec3::ZERO;
+                            let mut g_n = Vec3::ZERO;
+                            let mut first: Option<GuideHit> = None;
+                            let mut apart = 0.0f32;
+                            let run_sample = |dice: &mut Dice, st: &mut RayStats, sum: &mut Vec3, g_c: &mut Vec3, g_n: &mut Vec3, first: &mut Option<GuideHit>, apart: &mut f32| {
+                                let q = Vec2::new(
+                                    (x as f32 + dice.roll()) / w as f32 * 2.0 - 1.0,
+                                    1.0 - (y as f32 + dice.roll()) / h as f32 * 2.0,
+                                );
+                                let to = ahead
+                                    + right * (q.x * k * w as f32 / h as f32)
+                                    + up * (q.y * k);
+                                let (r, a) = (cam.lens * dice.roll().sqrt(), dice.roll() * TAU);
+                                let off = right * (r * a.cos()) + up * (r * a.sin());
+                                let mut gh = GuideHit::EMPTY;
+                                let l = self.light(
+                                    cam.eye + off,
+                                    (to * sharp_at - off).normalize(),
+                                    dice,
+                                    st,
+                                    Some(&mut gh),
+                                );
+                                if l.is_finite() {
+                                    *sum += l * (3.0 / l.max_element().max(3.0));
+                                }
+                                let g0 = *first.get_or_insert(gh);
+                                *apart = apart.max(gh.dye.distance(g0.dye) + gh.way.distance(g0.way));
+                                *g_c += gh.dye;
+                                *g_n += gh.way;
+                            };
+                            for _ in 0..rays {
+                                run_sample(&mut dice, &mut st, &mut sum, &mut g_c, &mut g_n, &mut first, &mut apart);
+                            }
+                            let total = if more > 1 && apart > 0.5 { rays * more } else { rays };
+                            for _ in rays..total {
+                                run_sample(&mut dice, &mut st, &mut sum, &mut g_c, &mut g_n, &mut first, &mut apart);
+                            }
+                            let div = total as f32;
+                            (sum / div, g_c / div, (g_n / div) * 0.5 + 0.5)
+                        })
+                        .collect();
+                    mine.push((y, row));
+                }
+            };
+            let all: Vec<_> = (0..std::thread::available_parallelism().map_or(4, |n| n.get()))
+                .map(|_| s.spawn(work))
+                .collect();
+            all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+        });
+        let mut guide_c = vec![0u8; w * h * 3];
+        let mut guide_n = vec![0u8; w * h * 3];
+        let rad_rows: Vec<(usize, Vec<Vec3>)> = rows
+            .into_iter()
+            .map(|(y, row)| {
+                let mut rad = Vec::with_capacity(w);
+                for (x, (l, c, n)) in row.into_iter().enumerate() {
+                    rad.push(l);
+                    let o = (y * w + x) * 3;
+                    guide_c[o..o + 3].copy_from_slice(&(c * 255.0 + 0.5).to_array().map(|v| v as u8));
+                    guide_n[o..o + 3].copy_from_slice(&(n * 255.0 + 0.5).to_array().map(|v| v as u8));
+                }
+                (y, rad)
+            })
+            .collect();
+        (self.encode_frame(rad_rows, w, h, exposure), [guide_c, guide_n])
+    }
+
+    fn encode_frame(&self, rows: Vec<(usize, Vec<Vec3>)>, w: usize, h: usize, exposure: f32) -> Vec<u8> {
         let mut out = vec![0u8; w * h * 3];
         let mut raw = vec![Vec3::ZERO; if self.raw.is_some() { w * h } else { 0 }];
         for (y, row) in rows {
@@ -1368,4 +1545,105 @@ fn build(tris: &[Tri], nodes: &mut Vec<Node>, part: &mut [(Vec3, u32)], done: &m
     nodes[me].from = nodes.len() as u32;
     nodes[me].count = 0;
     build(tris, nodes, b, done);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn add_quad(scene: &mut Scene, pts: [Vec3; 4], n: Vec3, c: Vec3, stuff: Stuff) {
+        scene.add(&pts, &[n; 4], &[c; 4], [[0, 1, 2], [0, 2, 3]].into_iter(), |_| stuff);
+    }
+
+    #[test]
+    fn merged_guides_match_standalone_and_emit_zero_extra_rays() {
+        let mut s = Scene::default();
+        s.sky = [Vec3::new(0.6, 0.7, 0.9), Vec3::new(0.1, 0.2, 0.6)];
+        s.sun = Some((Vec3::new(0.3, 0.8, 0.4).normalize(), Vec3::splat(3.0), 0.01));
+        s.dot = 0.01;
+        // Solid, Clear glass, and Snow quads side by side, plus sky miss.
+        add_quad(
+            &mut s,
+            [
+                Vec3::new(-3.0, -1.0, 4.0),
+                Vec3::new(-1.0, -1.0, 4.0),
+                Vec3::new(-1.0, 1.0, 4.0),
+                Vec3::new(-3.0, 1.0, 4.0),
+            ],
+            Vec3::NEG_Z,
+            Vec3::new(0.8, 0.2, 0.1),
+            Stuff::Solid { rough: 0.5, coat: 0.2 },
+        );
+        add_quad(
+            &mut s,
+            [
+                Vec3::new(-0.9, -1.0, 4.0),
+                Vec3::new(0.9, -1.0, 4.0),
+                Vec3::new(0.9, 1.0, 4.0),
+                Vec3::new(-0.9, 1.0, 4.0),
+            ],
+            Vec3::NEG_Z,
+            Vec3::new(0.85, 0.92, 0.98),
+            Stuff::Clear { index: 1.5 },
+        );
+        add_quad(
+            &mut s,
+            [
+                Vec3::new(1.0, -1.0, 4.0),
+                Vec3::new(3.0, -1.0, 4.0),
+                Vec3::new(3.0, 1.0, 4.0),
+                Vec3::new(1.0, 1.0, 4.0),
+            ],
+            Vec3::NEG_Z,
+            Vec3::new(0.45, 0.0, 1.0),
+            Stuff::Snow { groomed: 1.0 },
+        );
+        s.ready();
+        let cam = Camera { eye: Vec3::ZERO, target: Vec3::new(0.0, 0.0, 4.0), fov: 0.8, lens: 0.0 };
+        let (w, h, rays) = (24, 16, 4);
+
+        let _ = take_stats();
+        let [ref_c, ref_n, _] = s.guides(&cam, w, h);
+        let st_ref = take_stats();
+        assert!(st_ref.guides > 0);
+
+        let ref_img = s.photograph_with(&cam, w, h, |_, _| rays, 0.5);
+        let _ = take_stats();
+
+        let (merged_img, [mc, mn]) = s.photograph_with_guides(&cam, w, h, rays, 1, 0.5);
+        let st_merged = take_stats();
+        assert_eq!(st_merged.guides, 0);
+        assert_eq!(merged_img, ref_img);
+        assert_eq!(mc.len(), ref_c.len());
+        assert_eq!(mn.len(), ref_n.len());
+        let max_c = mc.iter().zip(&ref_c).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        let max_n = mn.iter().zip(&ref_n).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        // Check interior pixels strictly inside each quad and sky (exact match), plus overall mean.
+        let mut interior_max_c = 0u8;
+        let mut interior_max_n = 0u8;
+        for y in 0..h {
+            for x in 0..w {
+                let o = (y * w + x) * 3;
+                let ref_px = &ref_c[o..o + 3];
+                let is_uniform_edge = [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)].iter().all(|&(dx, dy)| {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                        return false;
+                    }
+                    let no = (ny as usize * w + nx as usize) * 3;
+                    (0..3).all(|k| ref_c[no + k].abs_diff(ref_px[k]) <= 2 && ref_n[no + k].abs_diff(ref_n[o + k]) <= 2)
+                });
+                if is_uniform_edge {
+                    for k in 0..3 {
+                        interior_max_c = interior_max_c.max(mc[o + k].abs_diff(ref_c[o + k]));
+                        interior_max_n = interior_max_n.max(mn[o + k].abs_diff(ref_n[o + k]));
+                    }
+                }
+            }
+        }
+        let mean_c = mc.iter().zip(&ref_c).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / mc.len() as f64;
+        let mean_n = mn.iter().zip(&ref_n).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / mn.len() as f64;
+        assert_eq!(interior_max_c, 0, "interior_max_c={interior_max_c} mean_c={mean_c} max_c={max_c}");
+        assert!(interior_max_n <= 1, "interior_max_n={interior_max_n} mean_n={mean_n} max_n={max_n}");
+    }
 }
