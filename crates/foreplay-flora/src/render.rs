@@ -482,14 +482,15 @@ fn storage_entry(
     }
 }
 
-fn tex_entry(
+fn tex_entry_staged(
     binding: u32,
+    vis: wgpu::ShaderStages,
     sample: wgpu::TextureSampleType,
     dim: wgpu::TextureViewDimension,
 ) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        visibility: vis,
         ty: wgpu::BindingType::Texture {
             sample_type: sample,
             view_dimension: dim,
@@ -497,6 +498,65 @@ fn tex_entry(
         },
         count: None,
     }
+}
+
+fn tex_entry(
+    binding: u32,
+    sample: wgpu::TextureSampleType,
+    dim: wgpu::TextureViewDimension,
+) -> wgpu::BindGroupLayoutEntry {
+    tex_entry_staged(binding, wgpu::ShaderStages::VERTEX_FRAGMENT, sample, dim)
+}
+
+fn reconstruct_bgl_entries() -> [wgpu::BindGroupLayoutEntry; 6] {
+    let cs = wgpu::ShaderStages::COMPUTE;
+    let f = wgpu::TextureSampleType::Float { filterable: true };
+    let d2a = wgpu::TextureViewDimension::D2Array;
+    [
+        storage_entry(0, cs, true),
+        storage_entry(1, cs, true),
+        tex_entry_staged(2, cs, f, d2a),
+        tex_entry_staged(3, cs, f, d2a),
+        wgpu::BindGroupLayoutEntry {
+            binding: 4,
+            visibility: cs,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+        storage_entry(5, cs, false),
+    ]
+}
+
+fn create_reconstruct_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let entries = reconstruct_bgl_entries();
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("flora omm256 reconstruct bgl"),
+        entries: &entries,
+    })
+}
+
+fn create_reconstruct_pipeline(
+    device: &wgpu::Device,
+    bgl: &wgpu::BindGroupLayout,
+) -> wgpu::ComputePipeline {
+    let reconstruct_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("flora omm256 reconstruct layout"),
+        bind_group_layouts: &[Some(bgl)],
+        immediate_size: 0,
+    });
+    let reconstruct_wgsl = flora_impostor_reconstruct_wgsl();
+    let reconstruct_m = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("flora omm256 reconstruct"),
+        source: wgpu::ShaderSource::Wgsl(reconstruct_wgsl.into()),
+    });
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("flora omm256 reconstruct pipe"),
+        layout: Some(&reconstruct_layout),
+        module: &reconstruct_m,
+        entry_point: Some("cs_eval_omm256_and_impostor_strip"),
+        compilation_options: Default::default(),
+        cache: None,
+    })
 }
 
 impl FloraRenderer {
@@ -1567,23 +1627,7 @@ impl FloraRenderer {
         let floor = crate::floor::Floor::new(&device, &queue, &shared_light, shapes.perches)
             .expect("the floor's shaders and pipelines");
 
-        let cs = wgpu::ShaderStages::COMPUTE;
-        let reconstruct_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("flora omm256 reconstruct bgl"),
-            entries: &[
-                storage_entry(0, cs, true),
-                storage_entry(1, cs, true),
-                tex_entry(2, f, d2a),
-                tex_entry(3, f, d2a),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: cs,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                storage_entry(5, cs, false),
-            ],
-        });
+        let reconstruct_bgl = create_reconstruct_bgl(&device);
         let reconstruct_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("flora omm256 reconstruct bg"),
             layout: &reconstruct_bgl,
@@ -1614,24 +1658,7 @@ impl FloraRenderer {
                 },
             ],
         });
-        let reconstruct_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("flora omm256 reconstruct layout"),
-            bind_group_layouts: &[Some(&reconstruct_bgl)],
-            immediate_size: 0,
-        });
-        let reconstruct_wgsl = flora_impostor_reconstruct_wgsl();
-        let reconstruct_m = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("flora omm256 reconstruct"),
-            source: wgpu::ShaderSource::Wgsl(reconstruct_wgsl.into()),
-        });
-        let reconstruct_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("flora omm256 reconstruct pipe"),
-            layout: Some(&reconstruct_layout),
-            module: &reconstruct_m,
-            entry_point: Some("cs_eval_omm256_and_impostor_strip"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let reconstruct_pipe = create_reconstruct_pipeline(&device, &reconstruct_bgl);
 
         let mut r = Self {
             device,
@@ -2689,18 +2716,35 @@ mod tests {
                 source: wgpu::ShaderSource::Wgsl(format!("{common}\n{src}").into()),
             });
         }
-        let reconstruct_src = flora_impostor_reconstruct_wgsl();
-        let reconstruct_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("flora_impostor_reconstruct"),
-            source: wgpu::ShaderSource::Wgsl(reconstruct_src.into()),
-        });
-        let _reconstruct_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("flora_impostor_reconstruct_pipe"),
-            layout: None,
-            module: &reconstruct_mod,
-            entry_point: Some("cs_eval_omm256_and_impostor_strip"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let reconstruct_bgl = create_reconstruct_bgl(&device);
+        let _reconstruct_pipe = create_reconstruct_pipeline(&device, &reconstruct_bgl);
+    }
+
+    #[test]
+    fn reconstruct_bgl_entries_are_compute_visible() {
+        for entry in reconstruct_bgl_entries() {
+            assert!(
+                entry.visibility.contains(wgpu::ShaderStages::COMPUTE),
+                "reconstruct_bgl binding {} missing COMPUTE visibility: {:?}",
+                entry.binding,
+                entry.visibility
+            );
+        }
+    }
+
+    #[test]
+    fn reconstruct_pipeline_validates_explicit_bgl() {
+        let Ok((device, _queue)) = FloraRenderer::headless() else {
+            eprintln!("[flora] skipping GPU reconstruct BGL check: no headless adapter");
+            return;
+        };
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let bgl = create_reconstruct_bgl(&device);
+        let _pipe = create_reconstruct_pipeline(&device, &bgl);
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "reconstruct compute pipeline failed wgpu validation: {err:?}"
+        );
     }
 }
