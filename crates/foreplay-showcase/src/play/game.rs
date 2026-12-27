@@ -433,6 +433,8 @@ pub struct IslandGame {
     pub pose_aside: bool,
     /// Whom the camera watches of the townspeople: the first of these who is out.
     watched: Vec<Watch>,
+    /// Who stands in the middle of the picture, what they do and what is wrong with them.
+    beheld: Option<(String, String, Vec<String>)>,
     fov: f32,
     fov_scale: f32,
     shake: f32,
@@ -852,6 +854,7 @@ impl IslandGame {
             seen: (Vec3::ZERO, Vec3::Z),
             posed_from: Vec3::ZERO,
             pose_aside: false,
+            beheld: None,
             watched: watch(&std::env::var("FP_WATCH_LIFE").unwrap_or_default()),
             fov: 68.0,
             fov_scale: 1.0,
@@ -2365,6 +2368,9 @@ impl Game for IslandGame {
         let (mut screen, hud, numbers) = self.hud(t);
         if !self.in_dialogue && self.driving.is_none() && let Some(them) = self.alive.crowd.as_ref().and_then(|c| c.read(eye, target - eye)) {
             screen.somebody(&them.0, &them.1, &them.2);
+            self.beheld = Some(them);
+        } else {
+            self.beheld = None;
         }
         let mut frame = PlayFrame { view, draws, hud, rects: Vec::new(), marks: screen.marks, numbers, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))), env: Default::default(), ground_stamps: Vec::new(), veins: self.hero.veins(), wrinkles: self.hero.wrinkles().into_iter().collect() };
         super::weather_fx::Alive::frame(self, &mut frame, dt, t);
@@ -2389,6 +2395,11 @@ impl Game for IslandGame {
 
     fn goes_on_to(&mut self, hour: f32) {
         self.alive.weather.hour = hour.rem_euclid(24.0);
+    }
+
+    fn tells(&self) -> Option<String> {
+        let (who, what, ails) = self.beheld.as_ref()?;
+        Some([&[format!("{:05.2} h", self.alive.weather.hour), who.clone(), what.clone()][..], ails].concat().join(" | "))
     }
 
     fn watches(&mut self, whom: &str) {

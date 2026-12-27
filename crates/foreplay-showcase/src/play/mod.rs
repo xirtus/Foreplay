@@ -258,6 +258,10 @@ pub trait Game {
     fn frame_stats(&mut self, _fps: f32, _frame_ms: f32, _render_scale: f32) {}
     /// The clock goes on to `hour` at once.
     fn goes_on_to(&mut self, _hour: f32) {}
+    /// Who is in the middle of the picture, and what they are about.
+    fn tells(&self) -> Option<String> {
+        None
+    }
     /// The camera watches `whom` from now on.
     fn watches(&mut self, _whom: &str) {}
 }

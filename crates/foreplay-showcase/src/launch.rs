@@ -416,6 +416,9 @@ impl<G: Game> Game for PluginGate<G> {
     fn goes_on_to(&mut self, hour: f32) {
         self.inner.goes_on_to(hour);
     }
+    fn tells(&self) -> Option<String> {
+        self.inner.tells()
+    }
     fn watches(&mut self, whom: &str) {
         self.inner.watches(whom);
     }

@@ -775,6 +775,9 @@ pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScr
         let path = dir.join(format!("{safe}.png"));
         img.save(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         eprintln!("[play] shot {} t={t:.3}s {:.0} ms", path.display(), ms);
+        if let Some(s) = game.tells() {
+            eprintln!("[play] {safe} {s}");
+        }
         if let Some(g) = &renderer.last_gpu_times {
             let [m, sh, ne] = renderer.last_tris;
             eprintln!("[play] gpu {g} tris main={m} shadow={sh} near={ne}");
