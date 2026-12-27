@@ -4387,6 +4387,9 @@ struct PixSomaV2SurfaceCompact {
 
 const SURFACE_FLAG_LOCKED_TEXT_OR_UI: u32 = 1024u;
 const F16_MAX_FINITE: f32 = 65504.0;
+const DEPTH_REL_MAX: f32 = 0.20;
+const DEPTH_ABS_MIN: f32 = 0.25;
+const NORMAL_DOT_MIN: f32 = 0.25;
 
 fn is_finite_f32(x: f32) -> bool {
     return (x > -1e30) && (x < 1e30);
@@ -4422,6 +4425,29 @@ fn unpack_oct_normal(packed: u32) -> vec3<f32> {
     n.y += select(t, -t, n.y >= 0.0);
     let len = length(n);
     return select(vec3<f32>(0.0, 0.0, 1.0), n / len, len > 1e-6);
+}
+
+// Single source of truth for guide compatibility + bilateral weight (returns 0.0 when incompatible).
+fn bilateral_tap_weight(g: vec2<u32>, d_c: f32, n_c: vec3<f32>, sky_c: bool, d_inv: f32, bw: f32) -> f32 {
+    if (((g.y >> 16u) & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u) {
+        return 0.0;
+    }
+    let d_t = f16_to_f32(g.y & 0xFFFFu);
+    if ((d_t < 0.0) != sky_c) {
+        return 0.0;
+    }
+    let d_diff = abs(d_t - d_c);
+    let d_thresh = max(DEPTH_ABS_MIN, DEPTH_REL_MAX * min(abs(d_c), abs(d_t)));
+    if (d_diff > d_thresh) {
+        return 0.0;
+    }
+    let nd = dot(unpack_oct_normal(g.x), n_c);
+    if (nd < NORMAL_DOT_MIN) {
+        return 0.0;
+    }
+    let dd = d_diff * d_inv;
+    let nd2 = nd * nd;
+    return bw * (nd2 * nd2) / (1.0 + dd * dd);
 }
 
 @compute @workgroup_size(16, 8, 1)
@@ -4473,56 +4499,39 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var sum_w = 0.0;
 
     let t00 = vec2<i32>(lx0, ly0);
-    let g00 = lowres_guide[u32(t00.y) * lw + u32(t00.x)];
-    let dt00 = f16_to_f32(g00.y & 0xFFFFu);
-    if (((g00.y >> 16u) & SURFACE_FLAG_LOCKED_TEXT_OR_UI) == 0u && ((dt00 < 0.0) == sky_c)) {
-        let dd = abs(dt00 - d_c) * d_inv;
-        let nd = max(dot(unpack_oct_normal(g00.x), n_c), 0.0);
-        let nd2 = nd * nd;
-        let wi = b00 * (nd2 * nd2) / (1.0 + dd * dd);
-        sum_d = fma(textureLoad(lowres_delta_tex, t00, 0).xyz, vec3<f32>(wi), sum_d);
-        sum_w = sum_w + wi;
+    let w00 = bilateral_tap_weight(lowres_guide[u32(t00.y) * lw + u32(t00.x)], d_c, n_c, sky_c, d_inv, b00);
+    if (w00 > 0.0) {
+        sum_d = fma(textureLoad(lowres_delta_tex, t00, 0).xyz, vec3<f32>(w00), sum_d);
+        sum_w = sum_w + w00;
     }
 
     let t10 = vec2<i32>(lx1, ly0);
-    let g10 = lowres_guide[u32(t10.y) * lw + u32(t10.x)];
-    let dt10 = f16_to_f32(g10.y & 0xFFFFu);
-    if (((g10.y >> 16u) & SURFACE_FLAG_LOCKED_TEXT_OR_UI) == 0u && ((dt10 < 0.0) == sky_c)) {
-        let dd = abs(dt10 - d_c) * d_inv;
-        let nd = max(dot(unpack_oct_normal(g10.x), n_c), 0.0);
-        let nd2 = nd * nd;
-        let wi = b10 * (nd2 * nd2) / (1.0 + dd * dd);
-        sum_d = fma(textureLoad(lowres_delta_tex, t10, 0).xyz, vec3<f32>(wi), sum_d);
-        sum_w = sum_w + wi;
+    let w10 = bilateral_tap_weight(lowres_guide[u32(t10.y) * lw + u32(t10.x)], d_c, n_c, sky_c, d_inv, b10);
+    if (w10 > 0.0) {
+        sum_d = fma(textureLoad(lowres_delta_tex, t10, 0).xyz, vec3<f32>(w10), sum_d);
+        sum_w = sum_w + w10;
     }
 
     let t01 = vec2<i32>(lx0, ly1);
-    let g01 = lowres_guide[u32(t01.y) * lw + u32(t01.x)];
-    let dt01 = f16_to_f32(g01.y & 0xFFFFu);
-    if (((g01.y >> 16u) & SURFACE_FLAG_LOCKED_TEXT_OR_UI) == 0u && ((dt01 < 0.0) == sky_c)) {
-        let dd = abs(dt01 - d_c) * d_inv;
-        let nd = max(dot(unpack_oct_normal(g01.x), n_c), 0.0);
-        let nd2 = nd * nd;
-        let wi = b01 * (nd2 * nd2) / (1.0 + dd * dd);
-        sum_d = fma(textureLoad(lowres_delta_tex, t01, 0).xyz, vec3<f32>(wi), sum_d);
-        sum_w = sum_w + wi;
+    let w01 = bilateral_tap_weight(lowres_guide[u32(t01.y) * lw + u32(t01.x)], d_c, n_c, sky_c, d_inv, b01);
+    if (w01 > 0.0) {
+        sum_d = fma(textureLoad(lowres_delta_tex, t01, 0).xyz, vec3<f32>(w01), sum_d);
+        sum_w = sum_w + w01;
     }
 
     let t11 = vec2<i32>(lx1, ly1);
-    let g11 = lowres_guide[u32(t11.y) * lw + u32(t11.x)];
-    let dt11 = f16_to_f32(g11.y & 0xFFFFu);
-    if (((g11.y >> 16u) & SURFACE_FLAG_LOCKED_TEXT_OR_UI) == 0u && ((dt11 < 0.0) == sky_c)) {
-        let dd = abs(dt11 - d_c) * d_inv;
-        let nd = max(dot(unpack_oct_normal(g11.x), n_c), 0.0);
-        let nd2 = nd * nd;
-        let wi = b11 * (nd2 * nd2) / (1.0 + dd * dd);
-        sum_d = fma(textureLoad(lowres_delta_tex, t11, 0).xyz, vec3<f32>(wi), sum_d);
-        sum_w = sum_w + wi;
+    let w11 = bilateral_tap_weight(lowres_guide[u32(t11.y) * lw + u32(t11.x)], d_c, n_c, sky_c, d_inv, b11);
+    if (w11 > 0.0) {
+        sum_d = fma(textureLoad(lowres_delta_tex, t11, 0).xyz, vec3<f32>(w11), sum_d);
+        sum_w = sum_w + w11;
     }
 
-    let delta = select(vec3<f32>(0.0), sum_d / sum_w, sum_w > 1e-5);
+    if (sum_w <= 1e-5) {
+        textureStore(output_hdr_tex, out_coord, raw_px);
+        return;
+    }
     let raw_rgb = sanitize_rgb(raw_px.xyz);
-    let out_rgb = sanitize_rgb(raw_rgb + delta);
+    let out_rgb = sanitize_rgb(raw_rgb + (sum_d / sum_w));
     textureStore(output_hdr_tex, out_coord, vec4<f32>(out_rgb, raw_px.w));
 }
 "#;
@@ -5029,7 +5038,19 @@ impl PixSomaV2GpuRunner {
         bytes
     }
 
-    /// Upload HDR frame (packing `[f32; 4]` → `Rgba16Float`) and compact surface guides into resident buffers.
+    #[inline]
+    fn pack_hdr_f16(v: f32) -> u16 {
+        let clamped = if v.is_finite() {
+            v.clamp(-65_504.0, 65_504.0)
+        } else {
+            0.0
+        };
+        f32_to_f16(clamped)
+    }
+
+    /// Upload HDR frame (clamping finite values to binary16 range `[-65504, 65504]` and
+    /// sanitizing non-finite values to `0.0` before packing to `Rgba16Float`) and compact
+    /// surface guides into resident buffers.
     pub fn upload_frame(
         &self,
         queue: &wgpu::Queue,
@@ -5039,12 +5060,22 @@ impl PixSomaV2GpuRunner {
         debug_assert_eq!(input_hdr.len(), self.pixel_count);
         let packed: Vec<[u16; 4]> = input_hdr
             .iter()
-            .map(|p| [f32_to_f16(p[0]), f32_to_f16(p[1]), f32_to_f16(p[2]), f32_to_f16(p[3])])
+            .map(|p| {
+                [
+                    Self::pack_hdr_f16(p[0]),
+                    Self::pack_hdr_f16(p[1]),
+                    Self::pack_hdr_f16(p[2]),
+                    Self::pack_hdr_f16(p[3]),
+                ]
+            })
             .collect();
         self.upload_frame_f16(queue, &packed, surfaces);
     }
 
-    /// Upload pre-packed `Rgba16Float` HDR pixels (`[u16; 4]`) and compact surface guides with zero conversion.
+    /// Upload pre-packed `Rgba16Float` HDR pixels (`[u16; 4]`) and compact surface guides.
+    /// Fast path performs zero allocation when all lanes are finite; any non-finite binary16
+    /// lane (`Inf`/`NaN`, exponent `0x1F`) is sanitized to `0.0` so upload never introduces
+    /// non-finite pixels.
     pub fn upload_frame_f16(
         &self,
         queue: &wgpu::Queue,
@@ -5053,6 +5084,18 @@ impl PixSomaV2GpuRunner {
     ) {
         debug_assert_eq!(input_hdr_f16.len(), self.pixel_count);
         debug_assert_eq!(surfaces.len(), self.pixel_count);
+        let has_non_finite = input_hdr_f16
+            .iter()
+            .any(|p| p.iter().any(|&h| (h & 0x7C00) == 0x7C00));
+        let sanitized: Option<Vec<[u16; 4]>> = has_non_finite.then(|| {
+            input_hdr_f16
+                .iter()
+                .map(|p| {
+                    p.map(|h| if (h & 0x7C00) == 0x7C00 { 0 } else { h })
+                })
+                .collect()
+        });
+        let upload_slice = sanitized.as_deref().unwrap_or(input_hdr_f16);
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.input_hdr_tex,
@@ -5060,7 +5103,7 @@ impl PixSomaV2GpuRunner {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            bytemuck::cast_slice(input_hdr_f16),
+            bytemuck::cast_slice(upload_slice),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(self.width * 8),
@@ -6507,6 +6550,103 @@ mod tests {
                 (bg_edge_delta - bg_center_delta).abs() < 1e-4,
                 "quarter-res bilateral upsample leaked foreground residual across depth/normal edge: \
                  fg_d={fg_delta:.4} bg_edge_d={bg_edge_delta:.4} bg_center_d={bg_center_delta:.4}"
+            );
+        }
+
+        // 2b. Codex P2 regression tests:
+        // (i) Finite HDR > f16::MAX (90_000.0) clamps to 65_504.0 (zero Inf) through upload_frame
+        //     and lambda==0 raw passthrough / locked text passthrough, and upload_frame_f16 sanitizes raw Inf/NaN.
+        {
+            let sw = 8u32;
+            let sh = 8u32;
+            let sn = (sw * sh) as usize;
+            let mut shdr = vec![[90_000.0_f32, 90_000.0, 90_000.0, 1.0]; sn];
+            shdr[0] = [120_000.0, -90_000.0, f32::NAN, f32::INFINITY];
+            let ssurfs = vec![PixSomaV2SurfaceCompact::default(); sn];
+            let mut sr =
+                PixSomaV2GpuRunner::new_with_scale(&device, sw, sh, &weights, PixSomaV2Scale::Full);
+            sr.upload_frame(&queue, &shdr, &ssurfs);
+            sr.set_lambda(&queue, 0.0);
+            let _ = sr.dispatch_timed(&device, &queue);
+            let out_s = sr.readback_output_hdr(&device, &queue);
+            for (i, px) in out_s.iter().enumerate() {
+                for c in 0..4 {
+                    assert!(
+                        px[c].is_finite(),
+                        "upload_frame must clamp/sanitize pixel {i} ch {c}, got {}",
+                        px[c]
+                    );
+                }
+            }
+            assert_eq!(out_s[1][0], 65_504.0);
+            assert_eq!(out_s[1][1], 65_504.0);
+            assert_eq!(out_s[1][2], 65_504.0);
+            assert_eq!(out_s[0][0], 65_504.0);
+            assert_eq!(out_s[0][1], -65_504.0);
+            assert_eq!(out_s[0][2], 0.0);
+            assert_eq!(out_s[0][3], 0.0);
+
+            // upload_frame_f16 must sanitize pre-packed Inf/NaN lanes (0x7C00 / 0x7E00 / 0xFC00).
+            let raw_f16 = vec![[0x7C00_u16, 0xFC00_u16, 0x7E00_u16, f32_to_f16(1.0)]; sn];
+            sr.upload_frame_f16(&queue, &raw_f16, &ssurfs);
+            let _ = sr.dispatch_timed(&device, &queue);
+            let out_f16 = sr.readback_output_hdr(&device, &queue);
+            for (i, px) in out_f16.iter().enumerate() {
+                assert_eq!(px[0], 0.0, "upload_frame_f16 +Inf px {i} must sanitize to 0.0");
+                assert_eq!(px[1], 0.0, "upload_frame_f16 -Inf px {i} must sanitize to 0.0");
+                assert_eq!(px[2], 0.0, "upload_frame_f16 NaN px {i} must sanitize to 0.0");
+                assert_eq!(px[3], 1.0);
+            }
+        }
+
+        // (ii) Half/Quarter bilateral upsample with a single thin background pixel (depth=40.0)
+        //      surrounded by 4 active foreground taps (depth=2.0) with IDENTICAL normals must
+        //      reject all 4 taps and preserve the raw background pixel (0 drift).
+        for scale in [PixSomaV2Scale::Half, PixSomaV2Scale::Quarter] {
+            let tw = 16u32;
+            let th = 16u32;
+            let tn = (tw * th) as usize;
+            let thdr = vec![[1.0_f32, 1.0, 1.0, 1.0]; tn];
+            let mut tsurfs = Vec::with_capacity(tn);
+            // Choose a pixel guaranteed not to be a low-res cell center (lx*s + s/2) for both s=2 and s=4.
+            let bg_x = 8u32;
+            let bg_y = 8u32;
+            for y in 0..th {
+                for x in 0..tw {
+                    let is_bg = x == bg_x && y == bg_y;
+                    let s = RaysHouseSurface {
+                        pos_depth: [x as f32, y as f32, 0.0, if is_bg { 40.0 } else { 2.0 }],
+                        // Identical normals everywhere — ONLY depth distinguishes bg from the 4 fg taps!
+                        normal_roughness: [0.0, 0.0, 1.0, 0.4],
+                        albedo_metallic: [0.5, 0.5, 0.5, 0.0],
+                        motion_flags_id: [0.0, 0.0, f32::from_bits(SURFACE_FLAG_SSS_SKIN), 1.0],
+                    };
+                    tsurfs.push(PixSomaV2SurfaceCompact::from_surface(&s));
+                }
+            }
+            let mut vals = vec![0.0_f32; PIXSOMA_V2_PARAM_COUNT];
+            vals[1360] = std::f32::consts::LN_2;
+            vals[1361] = std::f32::consts::LN_2;
+            vals[1362] = std::f32::consts::LN_2;
+            let tw_weights = PixSomaV2Weights::from_f32_slice(&vals).expect("exact 1,368 scalars");
+            let mut tr = PixSomaV2GpuRunner::new_with_scale(&device, tw, th, &tw_weights, scale);
+            tr.upload_frame(&queue, &thdr, &tsurfs);
+            tr.set_surprise_ramp(&queue, 0.04, 0.28, 1.0);
+            tr.set_lambda(&queue, 1.0);
+            let _ = tr.dispatch_timed(&device, &queue);
+            let out_t = tr.readback_output_hdr_f16(&device, &queue);
+            let fg_px = out_t[(5 * tw + 5) as usize];
+            let bg_px = out_t[(bg_y * tw + bg_x) as usize];
+            assert!(
+                (f16_to_f32(fg_px[0]) - 2.6).abs() < 0.01,
+                "scale={scale:?} foreground must receive full residual (~2.6, got {})",
+                f16_to_f32(fg_px[0])
+            );
+            assert_eq!(
+                bg_px,
+                [f32_to_f16(1.0); 4],
+                "scale={scale:?} thin bg pixel (d=40) with 4 same-normal fg taps (d=2) must preserve raw 1.0 bit-exact, got {:?}",
+                bg_px.map(f16_to_f32)
             );
         }
 
