@@ -35,6 +35,8 @@ fn tuft(root: Vec3, size: f32) -> (Vec3, f32) {
 pub const ALONG: [f32; 7] = [0.0, 0.0, 0.377, 0.377, 0.717, 0.717, 1.0];
 /// And how far across.
 pub const ACROSS: [f32; 7] = [-1.0, 1.0, -1.0, 1.0, -1.0, 1.0, 0.0];
+/// Its five triangles.
+pub const FACES: [[u32; 3]; 5] = [[0, 1, 2], [1, 3, 2], [2, 3, 4], [3, 5, 4], [4, 5, 6]];
 /// Draws the single hairs of a lock (`fur_lock`). Matsynth's `pile_glance` lights them well.
 pub const FUR_WGSL: &str = include_str!("../shaders/fur.wgsl");
 
@@ -180,7 +182,7 @@ impl Body {
                 });
             }
         }
-        for t in [[0, 1, 2], [1, 3, 2], [2, 3, 4], [3, 5, 4], [4, 5, 6]] {
+        for t in FACES {
             out.indices.extend(t.map(|i| first + i));
         }
     }

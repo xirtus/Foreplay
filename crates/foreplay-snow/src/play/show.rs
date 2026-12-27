@@ -244,7 +244,7 @@ const IMPACT: &[Beat] = &[
     beat(
         9.0,
         "About a tenth of a kilo, pressed hard.",
-        Cam::Walker([-0.7, 1.0, 2.5], [0.1, 0.8, 0.1], 44.0),
+        Cam::Walker([1.65, 1.15, 2.45], [0.1, 0.8, 0.1], 44.0),
         make,
     ),
     beat(
