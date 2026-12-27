@@ -47,6 +47,10 @@ puts them on its ground and draws them.
   sunk into it, and tore the throat open. A place that itself lies in the ground stays there.
 - On a hillside a fallen deer lay level, half a metre in the slope. It lies as the ground does now
   (`tumbles`), and each leg feels the ground under its own bones (`ground_at` in `gait/hunt.rs`).
+- Drops drawn one by one look like beads. Those that lie are one puddle (`puddle` in `sores.rs`): a
+  grid sums up how thick the blood is, and one skin with a round edge goes over it.
+- A paw jumped 80 cm for one picture: a foothold that had moved was read as a speed (`finds` in
+  `gait.rs`). Watch every leg's length in the game itself, not only in Fauna's tests.
 - Raw meat is bundles of fibres, some 4 to 11 mm thick, with pale sheets between them
   (`raw_material` in the same shader); from three metres away only the thickest show.
 - Leaves poked through the cat and hid what it did: plants go round every body (`pressed` in
