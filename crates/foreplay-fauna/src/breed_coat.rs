@@ -133,7 +133,11 @@ impl Skin {
         }
         if p.on == bone::TAIL {
             // A brush on the dogs with wool under their coat.
-            hair *= if self.lean { 2.0 } else { 1.25 };
+            // It starts short, or it stands up as a tuft over the rump.
+            let along = smooth(0.05, 0.20, p.q.distance(vec3(0.0, 0.625, -0.425)));
+            hair *= if self.lean { 0.60 + 1.40 * along } else { 1.25 };
+        } else if self.lean && p.on == bone::PELVIS {
+            hair *= 0.70 + 0.30 * smooth(0.06, 0.18, p.q.distance(vec3(0.0, 0.625, -0.425)));
         } else if self.lean && matches!(p.on, bone::NECK | bone::NAPE) {
             hair *= 1.30;
         }
