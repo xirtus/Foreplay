@@ -27,8 +27,8 @@ Extended `256`-agent parity (`bench_instinct_crowd_metal4`):
 - `crates/foreplay-render/src/instinct_crowd_gpu.rs`: untouched (`#![forbid(unsafe_code)]`, 4/4 tests passing).
 - `crates/foreplay-render/src/lib.rs`: untouched.
 - `Cargo.toml` / `Cargo.lock`: untouched (zero new crates; `Metal.framework` + `libobjc` linked directly on `target_os = "macos"`).
-- `probe_wgpu_moonshot.rs`: removed after capturing numbers.
-- No PR opened yet (per handoff instruction).
+- `probe_wgpu_moonshot.rs`: temporary falsification probe (removed before commit; numbers logged in `MOONSHOT_BLUEPRINT.md` and `GRAVEYARD.md`).
+- PR `#1155` opened on `gemini/moonshot-metal-f16`; audit P1 + minor hardening applied (RAII `ObjcOwned`/`AutoreleasePool`, per-iteration autorelease pools, nil checks, strict `FPINST03` validation, `aarch64`-only `cfg`, non-zero exit on `FAIL`, corrected `BASELINE.md` FLOPs).
 
 ## Reproduction Commands
 ```bash

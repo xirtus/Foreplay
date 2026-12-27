@@ -14,17 +14,19 @@
 //! cargo run -p foreplay-render --release --example bench_instinct_crowd_metal4
 //! ```
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 fn main() {
-    println!("SKIP: Metal 4 matmul2d benchmark requires macOS 26/27+ on Apple Silicon (M5/Apple10+)");
+    println!(
+        "SKIP: Metal 4 matmul2d benchmark requires macOS 26/27+ on Apple Silicon (aarch64 M5/Apple10+)"
+    );
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[allow(dead_code)]
 #[path = "../src/instinct_crowd_gpu.rs"]
 mod instinct_crowd_gpu;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod mac {
     use std::ffi::{CStr, CString, c_char, c_void};
     use std::fs;
@@ -32,9 +34,12 @@ mod mac {
     use std::path::Path;
 
     use super::instinct_crowd_gpu::{
-        FPINST03_MAGIC, INSTINCT_IN_DIM, INSTINCT_OUT_DIM, InstinctGpuNetwork, WeightFormat,
-        pose_joint_deg_error,
+        FPINST03_MAGIC, FPINST03_VERSION, INSTINCT_IN_DIM, INSTINCT_OUT_DIM, InstinctGpuNetwork,
+        WeightFormat, pose_joint_deg_error,
     };
+
+    const FLAG_HAS_ADAPTERS: u32 = 1 << 0;
+    const MAX_DIM: usize = 512;
 
     const AGENT_COUNT: usize = 10_000;
     const PARITY_AGENTS: usize = 64;
@@ -105,8 +110,63 @@ mod mac {
         fn objc_getClass(name: *const c_char) -> Class;
         fn sel_registerName(name: *const c_char) -> Sel;
         fn objc_msgSend();
+        fn objc_release(obj: Id);
         fn objc_autoreleasePoolPush() -> *mut c_void;
         fn objc_autoreleasePoolPop(pool: *mut c_void);
+    }
+
+    /// RAII guard for an owned Objective-C object (`+1` retain count).
+    struct ObjcOwned(Id);
+
+    impl ObjcOwned {
+        fn new(ptr: Id, what: &str) -> Result<Self, String> {
+            if ptr.is_null() {
+                Err(format!("{what} returned nil"))
+            } else {
+                Ok(Self(ptr))
+            }
+        }
+
+        #[inline]
+        fn get(&self) -> Id {
+            self.0
+        }
+    }
+
+    impl Drop for ObjcOwned {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `ObjcOwned` holds exclusive ownership of one `+1` retain count.
+                unsafe { objc_release(self.0) };
+            }
+        }
+    }
+
+    /// RAII guard for a scoped Objective-C autorelease pool.
+    struct AutoreleasePool(*mut c_void);
+
+    impl AutoreleasePool {
+        #[inline]
+        fn push() -> Self {
+            // SAFETY: Pushes a new pool on the current thread; popped in LIFO order by `Drop`.
+            Self(unsafe { objc_autoreleasePoolPush() })
+        }
+    }
+
+    impl Drop for AutoreleasePool {
+        fn drop(&mut self) {
+            // SAFETY: Matches `objc_autoreleasePoolPush()` on the same thread.
+            unsafe { objc_autoreleasePoolPop(self.0) };
+        }
+    }
+
+    #[inline]
+    fn non_null_id(ptr: Id, what: &str) -> Result<Id, String> {
+        if ptr.is_null() {
+            Err(format!("{what} returned nil"))
+        } else {
+            Ok(ptr)
+        }
     }
 
     #[inline]
@@ -323,53 +383,66 @@ mod mac {
         ns_obj_string(msg0_id(err, sel(c"localizedDescription")))
     }
 
-    fn alloc_init(name: &CStr) -> Id {
-        let obj = msg0_id(cls(name), sel(c"alloc"));
-        msg0_id(obj, sel(c"init"))
+    fn alloc_init(name: &CStr) -> Result<ObjcOwned, String> {
+        let label = name.to_string_lossy();
+        let raw = non_null_id(msg0_id(cls(name), sel(c"alloc")), &format!("{label} alloc"))?;
+        ObjcOwned::new(msg0_id(raw, sel(c"init")), &format!("{label} init"))
     }
 
-    fn upload_private(dev: Id, q: Id, bytes: &[u8]) -> Id {
-        let stg = msg3_buf_id(
-            dev,
-            sel(c"newBufferWithBytes:length:options:"),
-            bytes.as_ptr().cast(),
-            bytes.len(),
-            MTL_RESOURCE_STORAGE_MODE_SHARED,
-        );
-        let prv = msg2_usize_id(
-            dev,
-            sel(c"newBufferWithLength:options:"),
-            bytes.len(),
-            MTL_RESOURCE_STORAGE_MODE_PRIVATE,
-        );
-        assert!(!stg.is_null() && !prv.is_null(), "Metal buffer allocation failed");
-        let cb = msg0_id(q, sel(c"commandBuffer"));
-        let bl = msg0_id(cb, sel(c"blitCommandEncoder"));
+    fn upload_private(dev: Id, q: Id, bytes: &[u8]) -> Result<ObjcOwned, String> {
+        let _pool = AutoreleasePool::push();
+        let stg = ObjcOwned::new(
+            msg3_buf_id(
+                dev,
+                sel(c"newBufferWithBytes:length:options:"),
+                bytes.as_ptr().cast(),
+                bytes.len(),
+                MTL_RESOURCE_STORAGE_MODE_SHARED,
+            ),
+            "newBufferWithBytes(staging)",
+        )?;
+        let prv = ObjcOwned::new(
+            msg2_usize_id(
+                dev,
+                sel(c"newBufferWithLength:options:"),
+                bytes.len(),
+                MTL_RESOURCE_STORAGE_MODE_PRIVATE,
+            ),
+            "newBufferWithLength(private)",
+        )?;
+        let cb = non_null_id(msg0_id(q, sel(c"commandBuffer")), "upload commandBuffer")?;
+        let bl = non_null_id(
+            msg0_id(cb, sel(c"blitCommandEncoder")),
+            "upload blitCommandEncoder",
+        )?;
         msg5_blit_copy(
             bl,
             sel(c"copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:"),
-            stg,
+            stg.get(),
             0,
-            prv,
+            prv.get(),
             0,
             bytes.len(),
         );
         msg0_void(bl, sel(c"endEncoding"));
         msg0_void(cb, sel(c"commit"));
         msg0_void(cb, sel(c"waitUntilCompleted"));
-        msg0_void(stg, sel(c"release"));
-        prv
+        let cb_err = msg0_id(cb, sel(c"error"));
+        if !cb_err.is_null() {
+            return Err(format!("upload blit failed: {}", ns_error_desc(cb_err)));
+        }
+        Ok(prv)
     }
 
-    fn make_pso(dev: Id, lib: Id, fn_name: &str, tpg: usize) -> Result<Id, String> {
-        let func = msg1_id_id(lib, sel(c"newFunctionWithName:"), ns_string(fn_name));
-        if func.is_null() {
-            return Err(format!("missing MSL function {fn_name}"));
-        }
-        let pd = alloc_init(c"MTLComputePipelineDescriptor");
-        msg1_id_void(pd, sel(c"setComputeFunction:"), func);
+    fn make_pso(dev: Id, lib: Id, fn_name: &str, tpg: usize) -> Result<ObjcOwned, String> {
+        let func = ObjcOwned::new(
+            msg1_id_id(lib, sel(c"newFunctionWithName:"), ns_string(fn_name)),
+            &format!("newFunctionWithName({fn_name})"),
+        )?;
+        let pd = alloc_init(c"MTLComputePipelineDescriptor")?;
+        msg1_id_void(pd.get(), sel(c"setComputeFunction:"), func.get());
         msg1_size_void(
-            pd,
+            pd.get(),
             sel(c"setRequiredThreadsPerThreadgroup:"),
             MTLSize {
                 width: tpg,
@@ -381,17 +454,15 @@ mod mac {
         let pso = msg4_pso_err(
             dev,
             sel(c"newComputePipelineStateWithDescriptor:options:reflection:error:"),
-            pd,
+            pd.get(),
             MTL_PIPELINE_OPTION_NONE,
             std::ptr::null_mut(),
             &mut err,
         );
-        msg0_void(pd, sel(c"release"));
-        msg0_void(func, sel(c"release"));
         if pso.is_null() {
             Err(format!("PSO {fn_name} failed: {}", ns_error_desc(err)))
         } else {
-            Ok(pso)
+            ObjcOwned::new(pso, &format!("PSO {fn_name}"))
         }
     }
 
@@ -426,8 +497,14 @@ mod mac {
                 .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                 .collect())
         };
-        let _ver = take_u32(&mut rest)?;
-        let _flags = take_u32(&mut rest)?;
+        let ver = take_u32(&mut rest)?;
+        if ver != FPINST03_VERSION {
+            return Err(format!("unsupported FPINST03 version {ver}"));
+        }
+        let flags = take_u32(&mut rest)?;
+        if (flags & !FLAG_HAS_ADAPTERS) != 0 {
+            return Err(format!("unsupported FPINST03 flags 0x{flags:x}"));
+        }
         let count = take_u32(&mut rest)? as usize;
         if count != 4 {
             return Err(format!("expected 4-element sizes, got {count}"));
@@ -435,6 +512,16 @@ mod mac {
         let mut sz = [0usize; 4];
         for slot in &mut sz {
             *slot = take_u32(&mut rest)? as usize;
+        }
+        if sz[0] != INSTINCT_IN_DIM || sz[3] != INSTINCT_OUT_DIM {
+            return Err(format!(
+                "expected Instinct dims {INSTINCT_IN_DIM}->H->H->{INSTINCT_OUT_DIM}, got {sz:?}"
+            ));
+        }
+        if sz[1] != sz[2] || sz[1] == 0 || sz[1] > MAX_DIM || !sz[1].is_multiple_of(128) {
+            return Err(format!(
+                "expected hidden dim H==H, 1..={MAX_DIM}, multiple of 128 for Metal 4 tiles, got {sz:?}"
+            ));
         }
         let src_len = take_u32(&mut rest)? as usize;
         let (_, t) = rest
@@ -452,6 +539,37 @@ mod mac {
         let b1 = take_f32s(&mut rest, sz[2])?;
         let w2 = take_f32s(&mut rest, sz[2] * sz[3])?;
         let b2 = take_f32s(&mut rest, sz[3])?;
+        for arr in [&norm[..], &w0, &b0, &w1, &b1, &w2, &b2] {
+            if arr.iter().any(|v| !v.is_finite()) {
+                return Err("non-finite f32 encountered in FPINST03 payload".to_string());
+            }
+        }
+        if (flags & FLAG_HAS_ADAPTERS) != 0 {
+            let rank = take_u32(&mut rest)? as usize;
+            let style_dim = take_u32(&mut rest)? as usize;
+            if rank == 0 || rank > 64 || style_dim == 0 || style_dim > 256 {
+                return Err(format!(
+                    "invalid FPINST03 adapter schema (rank={rank}, style_dim={style_dim})"
+                ));
+            }
+            for lo in [sz[1], sz[2]] {
+                let proj_n = rank
+                    .checked_mul(style_dim)
+                    .ok_or_else(|| "adapter proj overflow".to_string())?;
+                let basis_n = rank
+                    .checked_mul(lo)
+                    .ok_or_else(|| "adapter basis overflow".to_string())?;
+                let _ = take_f32s(&mut rest, proj_n)?;
+                let _ = take_f32s(&mut rest, basis_n)?;
+                let _ = take_f32s(&mut rest, basis_n)?;
+            }
+        }
+        if !rest.is_empty() {
+            return Err(format!(
+                "unexpected {} trailing bytes in FPINST03 buffer",
+                rest.len()
+            ));
+        }
         Ok(RawModel {
             h: sz[1],
             norm,
@@ -576,11 +694,10 @@ mod mac {
     }
 
     pub fn run() {
-        // SAFETY: Balanced push/pop brackets all Objective-C allocations in this function.
-        let pool = unsafe { objc_autoreleasePoolPush() };
-        let res = run_inner();
-        // SAFETY: Matches `objc_autoreleasePoolPush()` above on the same thread.
-        unsafe { objc_autoreleasePoolPop(pool) };
+        let res = {
+            let _pool = AutoreleasePool::push();
+            run_inner()
+        };
         if let Err(e) = res {
             eprintln!("FAIL: {e}");
             std::process::exit(1);
@@ -588,42 +705,43 @@ mod mac {
     }
 
     fn run_inner() -> Result<(), String> {
-        // SAFETY: Returns the system default Metal device (or null if unavailable).
-        let dev = unsafe { MTLCreateSystemDefaultDevice() };
-        if dev.is_null() {
+        // SAFETY: Returns an owned (`+1`) system default Metal device, or null if unavailable.
+        let dev_raw = unsafe { MTLCreateSystemDefaultDevice() };
+        if dev_raw.is_null() {
             println!("SKIP: no Metal device available");
             return Ok(());
         }
-        let name = ns_obj_string(msg0_id(dev, sel(c"name")));
-        let apple10 = msg1_isize_bool(dev, sel(c"supportsFamily:"), MTL_GPU_FAMILY_APPLE10);
+        let dev = ObjcOwned::new(dev_raw, "MTLCreateSystemDefaultDevice")?;
+        let name = ns_obj_string(msg0_id(dev.get(), sel(c"name")));
+        let apple10 = msg1_isize_bool(dev.get(), sel(c"supportsFamily:"), MTL_GPU_FAMILY_APPLE10);
         if !apple10 {
             println!("SKIP: device {name} does not advertise MTLGPUFamilyApple10 (M5+)");
             return Ok(());
         }
 
-        let opts = alloc_init(c"MTLCompileOptions");
-        msg1_usize_void(opts, sel(c"setLanguageVersion:"), MTL_LANGUAGE_VERSION_4_0);
+        let opts = alloc_init(c"MTLCompileOptions")?;
+        msg1_usize_void(opts.get(), sel(c"setLanguageVersion:"), MTL_LANGUAGE_VERSION_4_0);
         let mut err: Id = std::ptr::null_mut();
-        let lib = msg3_lib_err(
-            dev,
+        let lib_raw = msg3_lib_err(
+            dev.get(),
             sel(c"newLibraryWithSource:options:error:"),
             ns_string(MSL_SOURCE),
-            opts,
+            opts.get(),
             &mut err,
         );
-        msg0_void(opts, sel(c"release"));
-        if lib.is_null() {
+        if lib_raw.is_null() {
             return Err(format!(
                 "Metal 4 MSL compile failed: {}",
                 ns_error_desc(err)
             ));
         }
+        let lib = ObjcOwned::new(lib_raw, "newLibraryWithSource")?;
 
-        let p_l0 = make_pso(dev, lib, "m4_l0_h", 128)?;
-        let p_l1 = make_pso(dev, lib, "m4_l1_h", 128)?;
-        let p_l2_h = make_pso(dev, lib, "m4_l2_h_n48", 128)?;
-        let p_l2_f = make_pso(dev, lib, "m4_l2_h_fout", 128)?;
-        let q = msg0_id(dev, sel(c"newCommandQueue"));
+        let p_l0 = make_pso(dev.get(), lib.get(), "m4_l0_h", 128)?;
+        let p_l1 = make_pso(dev.get(), lib.get(), "m4_l1_h", 128)?;
+        let p_l2_h = make_pso(dev.get(), lib.get(), "m4_l2_h_n48", 128)?;
+        let p_l2_f = make_pso(dev.get(), lib.get(), "m4_l2_h_fout", 128)?;
+        let q = ObjcOwned::new(msg0_id(dev.get(), sel(c"newCommandQueue")), "newCommandQueue")?;
 
         let n_pad = AGENT_COUNT.div_ceil(64) * 64;
         let inputs = generate_inputs(AGENT_COUNT);
@@ -632,43 +750,62 @@ mod mac {
             flat_in.extend_from_slice(x);
         }
         let in_bytes = f32_bytes(&flat_in);
-        let b_in = msg3_buf_id(
-            dev,
-            sel(c"newBufferWithBytes:length:options:"),
-            in_bytes.as_ptr().cast(),
-            in_bytes.len(),
-            MTL_RESOURCE_STORAGE_MODE_SHARED,
-        );
-        let b_out_h = msg2_usize_id(
-            dev,
-            sel(c"newBufferWithLength:options:"),
-            n_pad * 144 * 2,
-            MTL_RESOURCE_STORAGE_MODE_SHARED,
-        );
-        let b_out_f = msg2_usize_id(
-            dev,
-            sel(c"newBufferWithLength:options:"),
-            AGENT_COUNT * INSTINCT_OUT_DIM * 4,
-            MTL_RESOURCE_STORAGE_MODE_SHARED,
-        );
+        let b_in = ObjcOwned::new(
+            msg3_buf_id(
+                dev.get(),
+                sel(c"newBufferWithBytes:length:options:"),
+                in_bytes.as_ptr().cast(),
+                in_bytes.len(),
+                MTL_RESOURCE_STORAGE_MODE_SHARED,
+            ),
+            "newBufferWithBytes(b_in)",
+        )?;
+        let b_out_h = ObjcOwned::new(
+            msg2_usize_id(
+                dev.get(),
+                sel(c"newBufferWithLength:options:"),
+                n_pad * 144 * 2,
+                MTL_RESOURCE_STORAGE_MODE_SHARED,
+            ),
+            "newBufferWithLength(b_out_h)",
+        )?;
+        let b_out_f = ObjcOwned::new(
+            msg2_usize_id(
+                dev.get(),
+                sel(c"newBufferWithLength:options:"),
+                AGENT_COUNT * INSTINCT_OUT_DIM * 4,
+                MTL_RESOURCE_STORAGE_MODE_SHARED,
+            ),
+            "newBufferWithLength(b_out_f)",
+        )?;
 
         // GPU clock spin-up so steady-state numbers reflect boosted Apple M5 GPU clocks.
         if Path::new(MODELS[1].1).exists() {
             let rm = load_raw_fpinst03(Path::new(MODELS[1].1))?;
-            let bw1 = upload_private(dev, q, &pack_w_kn_bytes(&rm.w[1], 512, 512, 512, 512));
-            let bb1 = upload_private(dev, q, &pack_b_bytes(&rm.b[1], 512));
-            let h0 = msg2_usize_id(
-                dev,
-                sel(c"newBufferWithLength:options:"),
-                n_pad * 512 * 2,
-                MTL_RESOURCE_STORAGE_MODE_PRIVATE,
-            );
-            let h1 = msg2_usize_id(
-                dev,
-                sel(c"newBufferWithLength:options:"),
-                n_pad * 512 * 2,
-                MTL_RESOURCE_STORAGE_MODE_PRIVATE,
-            );
+            let bw1 = upload_private(
+                dev.get(),
+                q.get(),
+                &pack_w_kn_bytes(&rm.w[1], 512, 512, 512, 512),
+            )?;
+            let bb1 = upload_private(dev.get(), q.get(), &pack_b_bytes(&rm.b[1], 512))?;
+            let h0 = ObjcOwned::new(
+                msg2_usize_id(
+                    dev.get(),
+                    sel(c"newBufferWithLength:options:"),
+                    n_pad * 512 * 2,
+                    MTL_RESOURCE_STORAGE_MODE_PRIVATE,
+                ),
+                "newBufferWithLength(spinup h0)",
+            )?;
+            let h1 = ObjcOwned::new(
+                msg2_usize_id(
+                    dev.get(),
+                    sel(c"newBufferWithLength:options:"),
+                    n_pad * 512 * 2,
+                    MTL_RESOURCE_STORAGE_MODE_PRIVATE,
+                ),
+                "newBufferWithLength(spinup h1)",
+            )?;
             let prm = Params {
                 agent_count: AGENT_COUNT as u32,
                 h: 512,
@@ -676,13 +813,17 @@ mod mac {
                 n_pad: n_pad as u32,
             };
             for _ in 0..SPINUP_ITERS {
-                let cb = msg0_id(q, sel(c"commandBuffer"));
-                let enc = msg0_id(cb, sel(c"computeCommandEncoder"));
-                msg1_id_void(enc, sel(c"setComputePipelineState:"), p_l1);
-                msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h0, 0, 0);
-                msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw1, 0, 1);
-                msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb1, 0, 2);
-                msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h1, 0, 3);
+                let _iter_pool = AutoreleasePool::push();
+                let cb = non_null_id(msg0_id(q.get(), sel(c"commandBuffer")), "spinup commandBuffer")?;
+                let enc = non_null_id(
+                    msg0_id(cb, sel(c"computeCommandEncoder")),
+                    "spinup computeCommandEncoder",
+                )?;
+                msg1_id_void(enc, sel(c"setComputePipelineState:"), p_l1.get());
+                msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h0.get(), 0, 0);
+                msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw1.get(), 0, 1);
+                msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb1.get(), 0, 2);
+                msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h1.get(), 0, 3);
                 msg3_set_bytes(
                     enc,
                     sel(c"setBytes:length:atIndex:"),
@@ -707,9 +848,10 @@ mod mac {
                 msg0_void(enc, sel(c"endEncoding"));
                 msg0_void(cb, sel(c"commit"));
                 msg0_void(cb, sel(c"waitUntilCompleted"));
-            }
-            for b in [bw1, bb1, h0, h1] {
-                msg0_void(b, sel(c"release"));
+                let cb_err = msg0_id(cb, sel(c"error"));
+                if !cb_err.is_null() {
+                    return Err(format!("spinup failed: {}", ns_error_desc(cb_err)));
+                }
             }
         }
 
@@ -739,33 +881,43 @@ mod mac {
                 out_dim: INSTINCT_OUT_DIM as u32,
                 n_pad: n_pad as u32,
             };
-            let b_norm = upload_private(dev, q, &f32_bytes(&rm.norm));
-            let bw0 = upload_private(dev, q, &pack_w_kn_bytes(&rm.w[0], 18, h, 32, h));
-            let bw1 = upload_private(dev, q, &pack_w_kn_bytes(&rm.w[1], h, h, h, h));
-            let bw2 = upload_private(dev, q, &pack_w_kn_bytes(&rm.w[2], h, 132, h, 144));
-            let bb0 = upload_private(dev, q, &pack_b_bytes(&rm.b[0], h));
-            let bb1 = upload_private(dev, q, &pack_b_bytes(&rm.b[1], h));
-            let bb2 = upload_private(dev, q, &pack_b_bytes(&rm.b[2], 144));
-            let h0 = msg2_usize_id(
-                dev,
-                sel(c"newBufferWithLength:options:"),
-                n_pad * h * 2,
-                MTL_RESOURCE_STORAGE_MODE_PRIVATE,
-            );
-            let h1 = msg2_usize_id(
-                dev,
-                sel(c"newBufferWithLength:options:"),
-                n_pad * h * 2,
-                MTL_RESOURCE_STORAGE_MODE_PRIVATE,
-            );
+            let b_norm = upload_private(dev.get(), q.get(), &f32_bytes(&rm.norm))?;
+            let bw0 = upload_private(dev.get(), q.get(), &pack_w_kn_bytes(&rm.w[0], 18, h, 32, h))?;
+            let bw1 = upload_private(dev.get(), q.get(), &pack_w_kn_bytes(&rm.w[1], h, h, h, h))?;
+            let bw2 = upload_private(dev.get(), q.get(), &pack_w_kn_bytes(&rm.w[2], h, 132, h, 144))?;
+            let bb0 = upload_private(dev.get(), q.get(), &pack_b_bytes(&rm.b[0], h))?;
+            let bb1 = upload_private(dev.get(), q.get(), &pack_b_bytes(&rm.b[1], h))?;
+            let bb2 = upload_private(dev.get(), q.get(), &pack_b_bytes(&rm.b[2], 144))?;
+            let h0 = ObjcOwned::new(
+                msg2_usize_id(
+                    dev.get(),
+                    sel(c"newBufferWithLength:options:"),
+                    n_pad * h * 2,
+                    MTL_RESOURCE_STORAGE_MODE_PRIVATE,
+                ),
+                "newBufferWithLength(h0)",
+            )?;
+            let h1 = ObjcOwned::new(
+                msg2_usize_id(
+                    dev.get(),
+                    sel(c"newBufferWithLength:options:"),
+                    n_pad * h * 2,
+                    MTL_RESOURCE_STORAGE_MODE_PRIVATE,
+                ),
+                "newBufferWithLength(h1)",
+            )?;
 
             for (mode, p_l2, n2, out_buf, is_f16, out_stride) in [
-                ("f16_out", p_l2_h, 48usize, b_out_h, true, 144usize),
-                ("f32_out", p_l2_f, 72usize, b_out_f, false, 132usize),
+                ("f16_out", p_l2_h.get(), 48usize, b_out_h.get(), true, 144usize),
+                ("f32_out", p_l2_f.get(), 72usize, b_out_f.get(), false, 132usize),
             ] {
                 let run_once = || -> Result<f64, String> {
-                    let cb = msg0_id(q, sel(c"commandBuffer"));
-                    let enc = msg0_id(cb, sel(c"computeCommandEncoder"));
+                    let _iter_pool = AutoreleasePool::push();
+                    let cb = non_null_id(msg0_id(q.get(), sel(c"commandBuffer")), "commandBuffer")?;
+                    let enc = non_null_id(
+                        msg0_id(cb, sel(c"computeCommandEncoder")),
+                        "computeCommandEncoder",
+                    )?;
                     let tpg = MTLSize {
                         width: 128,
                         height: 1,
@@ -774,12 +926,12 @@ mod mac {
                     let prm_ptr = (&prm as *const Params).cast();
                     let prm_len = std::mem::size_of::<Params>();
 
-                    msg1_id_void(enc, sel(c"setComputePipelineState:"), p_l0);
-                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_in, 0, 0);
-                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_norm, 0, 1);
-                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw0, 0, 2);
-                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb0, 0, 3);
-                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h0, 0, 4);
+                    msg1_id_void(enc, sel(c"setComputePipelineState:"), p_l0.get());
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_in.get(), 0, 0);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), b_norm.get(), 0, 1);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw0.get(), 0, 2);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb0.get(), 0, 3);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h0.get(), 0, 4);
                     msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), prm_ptr, prm_len, 5);
                     msg2_size_void(
                         enc,
@@ -792,11 +944,11 @@ mod mac {
                         tpg,
                     );
 
-                    msg1_id_void(enc, sel(c"setComputePipelineState:"), p_l1);
-                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h0, 0, 0);
-                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw1, 0, 1);
-                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb1, 0, 2);
-                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h1, 0, 3);
+                    msg1_id_void(enc, sel(c"setComputePipelineState:"), p_l1.get());
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h0.get(), 0, 0);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw1.get(), 0, 1);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb1.get(), 0, 2);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h1.get(), 0, 3);
                     msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), prm_ptr, prm_len, 4);
                     msg2_size_void(
                         enc,
@@ -810,9 +962,9 @@ mod mac {
                     );
 
                     msg1_id_void(enc, sel(c"setComputePipelineState:"), p_l2);
-                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h1, 0, 0);
-                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw2, 0, 1);
-                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb2, 0, 2);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), h1.get(), 0, 0);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bw2.get(), 0, 1);
+                    msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), bb2.get(), 0, 2);
                     msg3_set_buf(enc, sel(c"setBuffer:offset:atIndex:"), out_buf, 0, 3);
                     msg3_set_bytes(enc, sel(c"setBytes:length:atIndex:"), prm_ptr, prm_len, 4);
                     msg2_size_void(
@@ -835,6 +987,9 @@ mod mac {
                     }
                     let t0 = msg0_f64(cb, sel(c"GPUStartTime"));
                     let t1 = msg0_f64(cb, sel(c"GPUEndTime"));
+                    if !(t0 > 0.0 && t1 > t0 && t0.is_finite() && t1.is_finite()) {
+                        return Err(format!("invalid GPU timestamps: start={t0} end={t1}"));
+                    }
                     Ok((t1 - t0) * 1000.0)
                 };
 
@@ -850,6 +1005,9 @@ mod mac {
                 let g_p99 = percentile(&mut samples, 0.99);
 
                 let ptr = msg0_ptr(out_buf, sel(c"contents"));
+                if ptr.is_null() {
+                    return Err(format!("output buffer contents() returned nil for {label} {mode}"));
+                }
                 let mut max_err64 = 0.0f32;
                 let mut sum_md64 = 0.0f64;
                 let mut max_xd64 = 0.0f64;
@@ -861,11 +1019,11 @@ mod mac {
                     for (k, dst) in got.iter_mut().enumerate() {
                         let idx = a * out_stride + k;
                         *dst = if is_f16 {
-                            // SAFETY: `out_buf` is Shared storage sized for `n_pad * 144` `u16`
-                            // elements and the GPU command buffer has completed.
+                            // SAFETY: `out_buf` is non-null Shared storage sized for `n_pad * 144`
+                            // `u16` elements and the GPU command buffer has completed.
                             f16_to_f32(unsafe { *ptr.cast::<u16>().add(idx) })
                         } else {
-                            // SAFETY: `out_buf` is Shared storage sized for `AGENT_COUNT * 132`
+                            // SAFETY: `out_buf` is non-null Shared storage sized for `AGENT_COUNT * 132`
                             // `f32` elements and the GPU command buffer has completed.
                             unsafe { *ptr.cast::<f32>().add(idx) }
                         };
@@ -900,14 +1058,8 @@ mod mac {
                 );
             }
             println!();
-            for b in [b_norm, bw0, bw1, bw2, bb0, bb1, bb2, h0, h1] {
-                msg0_void(b, sel(c"release"));
-            }
         }
 
-        for obj in [b_in, b_out_h, b_out_f, p_l0, p_l1, p_l2_h, p_l2_f, q, lib] {
-            msg0_void(obj, sel(c"release"));
-        }
         if !ran_any {
             println!("SKIP: no FPINST03 models found under /tmp/instinct-open-weights/");
             return Ok(());
@@ -916,11 +1068,14 @@ mod mac {
             "100style_cmu (256) KILL GATE: {}",
             if all_passed { "PASS" } else { "FAIL" }
         );
+        if !all_passed {
+            return Err("100style_cmu (256) failed kill gate (<= 0.60 ms and <= 1.50°)".to_string());
+        }
         Ok(())
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn main() {
     mac::run();
 }
