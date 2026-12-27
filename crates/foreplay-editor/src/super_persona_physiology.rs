@@ -9,12 +9,10 @@
 //! (empty `&mut []` by default; populated only when an external `GPL-3.0-only`
 //! plugin such as `genny-pelvis` is enabled).
 
-use crate::super_persona_pelvis::{
-    StudioPelvicSurfaceConfig, stitch_pelvic_surface_onto_preview_mesh,
-};
-use bevy_math::{Quat, Vec2, Vec3};
+use crate::super_persona_pelvis::StudioPelvicSurfaceConfig;
+use bevy_math::{Quat, Vec3};
 use foreplay_people::{Flex, Load, MuscleRig, Person, PersonError, PoseSpec};
-use foreplay_persona::SkinComplexionParams;
+use foreplay_persona::{LivingVitalsInput, SkinComplexionParams};
 use foreplay_physiology::fatigue::{GROUPS, Group};
 use foreplay_physiology::people::FlexingBody;
 use foreplay_physiology::plugin::PhysiologySnapshot;
@@ -220,27 +218,15 @@ impl SuperPersonaPhysiologyDriver {
                 drive_level: self.preview_pelvis_drive,
             };
             let drive = self.step(dt, &mut [&mut plugin]);
-            let d = drive.unwrap_or_default();
-            // Compute actual subdivided cage vertex/triangle counts for summary readout.
-            let dummy_pos = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.72, 0.0)];
-            let dummy_idx = [0u32, 1, 0];
-            let dummy_uv = [Vec2::ZERO, Vec2::ZERO];
-            let stitched = stitch_pelvic_surface_onto_preview_mesh(
-                &dummy_pos,
-                &dummy_idx,
-                &dummy_uv,
-                &self.pelvic_config,
-                &d,
-                anatomy_bus_prediction,
-            );
+            let (vertex_count, triangle_count) = self.pelvic_config.subdivided_counts();
             self.pelvic_surface = PelvicSurfaceSlotSummary {
                 provider_id: if self.pelvic_config.cage_path.is_some() {
                     "genny-pelvis.subd_cage(custom_obj)"
                 } else {
                     "genny-pelvis.subd_cage(starter_13x15)"
                 },
-                vertex_count: stitched.pelvis_vertex_count,
-                triangle_count: stitched.pelvis_triangle_count,
+                vertex_count,
+                triangle_count,
                 anatomy_bus_channels: anatomy_bus_prediction.map_or(0, |p| p.len()),
             };
             drive
@@ -295,6 +281,40 @@ impl SuperPersonaPhysiologyDriver {
         let drive = muscle_drive.or(skin_drive);
         self.last_pelvic_drive = drive;
         Ok(drive)
+    }
+
+    /// Builds a sanitized pure-data [`LivingVitalsInput`] snapshot from the
+    /// live `LivingBody` state for `LivingPersonaFace::step_with_vitals`.
+    #[must_use]
+    pub fn living_vitals_input(&self) -> LivingVitalsInput {
+        let v = &self.living_body.skin;
+        let inside = &self.living_body.inside;
+        let motion = v.motion();
+        let heart_norm = ((v.heart_bpm - 55.0) / 145.0).clamp(0.0, 1.0);
+        let fatigue_mean = Group::ALL
+            .iter()
+            .map(|&g| inside.fatigue.groups[g as usize].tired.clamp(0.0, 1.0))
+            .sum::<f32>()
+            / GROUPS as f32;
+        let sweat = ((0.5
+            * (v.skin.water[SkinRegion::Forehead].max(0.0)
+                + v.skin.water[SkinRegion::Chest].max(0.0)))
+            / DRIP_G_M2)
+            .clamp(0.0, 1.0);
+        let fear = self.fear.clamp(0.0, 1.0);
+        LivingVitalsInput {
+            heart_bpm: v.heart_bpm,
+            breath_depth: motion.breath,
+            breath_rate: v.breaths_per_min(),
+            fatigue_mean,
+            fear,
+            arousal: (0.45 * heart_norm + 0.35 * fear + 0.25 * motion.pant).clamp(0.0, 1.0),
+            core_temp_c: v.core_c,
+            flush: v.skin.flush[SkinRegion::Face].clamp(-1.0, 1.0),
+            sweat,
+            sp_o2: inside.sao2.clamp(0.0, 1.0),
+        }
+        .sanitized()
     }
 
     /// Maps `LivingBody` skin vitals (flush, sweat, surface veins, core temp)

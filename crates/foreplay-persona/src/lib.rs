@@ -130,8 +130,9 @@ pub use face_anthropometry::{
     solve_harmony_sculpt,
 };
 pub use face_instinct_bridge::{
-    HeldOutBenchmarkReport, LivingPersonaFace, SomaCraftPreset, apply_craft_fallback,
-    benchmark_held_out_identities, face_muscles_to_instinct, instinct_to_face_muscles,
+    HeldOutBenchmarkReport, LivingFaceTickOutput, LivingPersonaFace, LivingVitalsInput,
+    SomaCraftPreset, apply_craft_fallback, benchmark_held_out_identities, face_muscles_to_instinct,
+    instinct_to_face_muscles, vitals_to_face_context,
 };
 pub use face_tissue_dynamics::{
     BiophysicalChromophores, BurleyDiffusionProfile, CORNEA_F0, CORNEA_IOR, CheekJiggleDynamics,
