@@ -121,7 +121,7 @@ KILL_GATES = {
     "b4_max_quant_psnr_drop_db": 0.3,
     "b4_min_text_psnr_db": 28.0,
     "b4_max_landmark_drift": 0.02,
-    "b5_max_seam_gradient_ratio": 1.25,
+    "b5_max_seam_gradient_ratio": 1.15,
     "b5_sparse_fraction": 0.15,
     "b5_max_logc4_roundtrip_err": 1e-5,
     "b5_max_film_optics_text_leak": 1e-6,
@@ -1085,6 +1085,27 @@ def temporal_flicker_rms_py(frames: Sequence[List[List[List[float]]]]) -> float:
     return math.sqrt(total / max(1, cnt))
 
 
+def _surprise_scores_py(
+    raw_hdr: List[List[List[float]]],
+    gbuf: List[List[List[float]]],
+    prev_raw: Optional[List[List[List[float]]]] = None,
+) -> List[List[float]]:
+    h, w = len(raw_hdr), len(raw_hdr[0])
+    edges = _sobel_mag_py(raw_hdr)
+    out = [[0.0] * w for _ in range(h)]
+    for y in range(h):
+        for x in range(w):
+            mat_flag = gbuf[y][x][15]
+            tdiff = 0.0
+            if prev_raw is not None:
+                tdiff = (
+                    sum(abs(log1p_hdr(raw_hdr[y][x][c]) - log1p_hdr(prev_raw[y][x][c])) for c in range(3))
+                    / 3.0
+                )
+            out[y][x] = edges[y][x] + 0.55 * tdiff + 0.40 * mat_flag
+    return out
+
+
 def surprise_mask_py(
     raw_hdr: List[List[List[float]]],
     gbuf: List[List[List[float]]],
@@ -1092,22 +1113,110 @@ def surprise_mask_py(
     fraction: float = 0.15,
 ) -> List[List[bool]]:
     h, w = len(raw_hdr), len(raw_hdr[0])
-    edges = _sobel_mag_py(raw_hdr)
-    scores: List[Tuple[float, int, int]] = []
-    for y in range(h):
-        for x in range(w):
-            mat_flag = gbuf[y][x][15]
-            tdiff = 0.0
-            if prev_raw is not None:
-                tdiff = sum(abs(log1p_hdr(raw_hdr[y][x][c]) - log1p_hdr(prev_raw[y][x][c])) for c in range(3)) / 3.0
-            score = edges[y][x] + 0.55 * tdiff + 0.40 * mat_flag
-            scores.append((score, y, x))
+    score_grid = _surprise_scores_py(raw_hdr, gbuf, prev_raw=prev_raw)
+    scores = [(score_grid[y][x], y, x) for y in range(h) for x in range(w)]
     scores.sort(key=lambda t: t[0], reverse=True)
     k = max(1, int(round(len(scores) * fraction)))
     mask = [[False] * w for _ in range(h)]
     for _, y, x in scores[:k]:
         mask[y][x] = True
     return mask
+
+
+def _separable_cosine_feather3x3_py(
+    weights: List[List[float]],
+    passes: int = 2,
+) -> List[List[float]]:
+    """Separable 3x3 cosine feather kernel [0.25, 0.5, 0.25] (zero boundary discontinuity)."""
+    h, w = len(weights), len(weights[0])
+    cur = [row[:] for row in weights]
+    for _ in range(max(1, passes)):
+        tmp = [[0.0] * w for _ in range(h)]
+        for y in range(h):
+            row = cur[y]
+            dst = tmp[y]
+            for x in range(w):
+                xl = x - 1 if x > 0 else 0
+                xr = x + 1 if x < w - 1 else w - 1
+                dst[x] = 0.25 * row[xl] + 0.5 * row[x] + 0.25 * row[xr]
+        nxt = [[0.0] * w for _ in range(h)]
+        for y in range(h):
+            yt = y - 1 if y > 0 else 0
+            yb = y + 1 if y < h - 1 else h - 1
+            rt, rc, rb = tmp[yt], tmp[y], tmp[yb]
+            dst = nxt[y]
+            for x in range(w):
+                dst[x] = 0.25 * rt[x] + 0.5 * rc[x] + 0.25 * rb[x]
+        cur = nxt
+    return cur
+
+
+def surprise_weights_py(
+    raw_hdr: List[List[List[float]]],
+    gbuf: List[List[List[float]]],
+    prev_raw: Optional[List[List[List[float]]]] = None,
+    fraction: float = 0.15,
+    text_mask: Optional[List[List[float]]] = None,
+    feather_passes: int = 3,
+) -> List[List[float]]:
+    """Smooth cosine-feathered confidence ramp w in [0, 1] replacing the hard binary top-15% mask.
+
+    1. Maps surprise scores through a smooth half-cosine ramp centered at the top-`fraction` threshold.
+    2. Applies a separable 3x3 cosine feather `[0.25, 0.5, 0.25]` (X then Y) so |dw/dx| is strictly
+       bounded even across step-edge boundaries (fixing B5_sparse_seam).
+    3. Zeroes locked text/UI pixels strictly (`w = 0.0`).
+    """
+    h, w = len(raw_hdr), len(raw_hdr[0])
+    score_grid = _surprise_scores_py(raw_hdr, gbuf, prev_raw=prev_raw)
+    flat = sorted((score_grid[y][x] for y in range(h) for x in range(w)), reverse=True)
+    n = len(flat)
+    k = max(1, min(n, int(round(n * fraction))))
+    tau = flat[k - 1]
+    lo_idx = min(n - 1, int(round(n * min(0.95, fraction * 2.5))))
+    hi_idx = max(0, int(round(n * max(0.02, fraction * 0.5))))
+    s_lo = flat[lo_idx]
+    s_hi = flat[hi_idx]
+    if s_hi <= s_lo + 1e-6:
+        s_lo = tau - 0.15
+        s_hi = tau + 0.15
+    inv_span = 1.0 / max(s_hi - s_lo, 1e-6)
+    ramp = [[0.0] * w for _ in range(h)]
+    for y in range(h):
+        for x in range(w):
+            t = max(0.0, min(1.0, (score_grid[y][x] - s_lo) * inv_span))
+            ramp[y][x] = 0.5 - 0.5 * math.cos(math.pi * t)
+    feathered = _separable_cosine_feather3x3_py(ramp, passes=feather_passes)
+    for y in range(h):
+        for x in range(w):
+            val = max(0.0, min(1.0, feathered[y][x]))
+            if text_mask is not None and text_mask[y][x] > 0.5:
+                val = 0.0
+            feathered[y][x] = val
+    return feathered
+
+
+def composite_sparse_py(
+    raw_hdr: List[List[List[float]]],
+    pred_hdr: List[List[List[float]]],
+    weights: List[List[float]],
+) -> List[List[List[float]]]:
+    """Blend raw and predicted HDR via smooth confidence weights w in [0, 1]."""
+    h, w = len(pred_hdr), len(pred_hdr[0])
+    out = [[[0.0] * 3 for _ in range(w)] for _ in range(h)]
+    for y in range(h):
+        rr, pr, wr = raw_hdr[y], pred_hdr[y], weights[y]
+        dst = out[y]
+        for x in range(w):
+            alpha = max(0.0, min(1.0, wr[x]))
+            if alpha <= 0.0:
+                dst[x] = [rr[x][0], rr[x][1], rr[x][2]]
+            elif alpha >= 1.0:
+                dst[x] = [pr[x][0], pr[x][1], pr[x][2]]
+            else:
+                r0, r1, r2 = rr[x]
+                p0, p1, p2 = pr[x]
+                dst[x] = [r0 + alpha * (p0 - r0), r1 + alpha * (p1 - r1), r2 + alpha * (p2 - r2)]
+    return out
 
 
 def seam_gradient_ratio_py(
@@ -2300,6 +2409,7 @@ def _eval_py_sequence(
     sparse_preds: List[List[List[float]]] = []
     seam_excess: List[float] = []
     seam_raw: List[float] = []
+    seam_bin_excess: List[float] = []
     text_psnrs: List[float] = []
     lm_drifts: List[float] = []
     for frame in seq:
@@ -2309,17 +2419,27 @@ def _eval_py_sequence(
         mask = surprise_mask_py(
             frame["raw_hdr"], frame["gbuf"], prev_raw=prev_raw, fraction=KILL_GATES["b5_sparse_fraction"]
         )
+        weights = surprise_weights_py(
+            frame["raw_hdr"],
+            frame["gbuf"],
+            prev_raw=prev_raw,
+            fraction=KILL_GATES["b5_sparse_fraction"],
+            text_mask=frame.get("text_mask"),
+        )
         h, w = len(pred), len(pred[0])
-        comp = [
+        comp_bin = [
             [pred[y][x] if mask[y][x] else frame["raw_hdr"][y][x] for x in range(w)]
             for y in range(h)
         ]
+        comp = composite_sparse_py(frame["raw_hdr"], pred, weights)
         preds.append(pred)
         raws.append(frame["raw_hdr"])
         tgts.append(frame["target_hdr"])
         feats_seq.append(nf)
         sparse_preds.append(comp)
+        ex_bin, _ = seam_gradient_ratio_py(comp_bin, pred, mask)
         ex, rr = seam_gradient_ratio_py(comp, pred, mask)
+        seam_bin_excess.append(ex_bin)
         seam_excess.append(ex)
         seam_raw.append(rr)
         text_psnrs.append(text_psnr_db_py(pred, frame["target_hdr"], frame.get("text_mask")))
@@ -2340,6 +2460,7 @@ def _eval_py_sequence(
         "sparse_psnr_db": sparse_psnr,
         "sparse_gain_db": sparse_psnr - raw_psnr,
         "seam_gradient_ratio": sum(seam_excess) / len(seam_excess),
+        "seam_binary_baseline_ratio": sum(seam_bin_excess) / len(seam_bin_excess),
         "seam_raw_bnd_vs_int_ratio": sum(seam_raw) / len(seam_raw),
         "edge_iou_raw": sum(x[0] for x in iou_pairs) / len(iou_pairs),
         "edge_iou_pred": sum(x[1] for x in iou_pairs) / len(iou_pairs),
@@ -2513,6 +2634,11 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
     random.seed(args.seed)
     lam = max(0.0, min(1.0, float(args.lam)))
 
+    if args.arch == "fused-tiny":
+        effective_hidden_ch = 16
+    else:
+        effective_hidden_ch = int(args.hidden_ch)
+
     if args.smoke:
         backend = "pure-python-stdlib (smoke)"
         h = w = 12
@@ -2520,7 +2646,7 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
         n_train_per_biome = 2
         n_eval_seqs = 2
         epochs = 3
-        c_hid_active = 12
+        c_hid_active = 16 if args.arch == "fused-tiny" else 12
         use_torch = False  # Guarantee fast (< 10s) deterministic stdlib smoke
     else:
         if HAS_TORCH and not args.force_pure_python:
@@ -2534,7 +2660,7 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
         n_train_per_biome = args.train_seqs
         n_eval_seqs = args.eval_seqs
         epochs = args.epochs
-        c_hid_active = args.hidden_ch
+        c_hid_active = effective_hidden_ch
 
     data_source = "external_data_dir" if args.data_dir else "synthetic_procedural_linear_hdr"
     license_ledger_status = verify_license_ledger_sync()
@@ -2597,19 +2723,19 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
             print(f"[B8 TEACHER] NOTE: --teacher-dir provided ({args.teacher_dir}), PyTorch unavailable; running stdlib anti-hallucination check.")
 
     full_arch_params = _analytic_pixsoma_param_count(
-        INPUT_CHANNELS, args.hidden_ch, loop_k=3, shared=True, include_film_optics=True
+        INPUT_CHANNELS, effective_hidden_ch, loop_k=3, shared=True, include_film_optics=True
     )
     full_arch_unshared = _analytic_pixsoma_param_count(
-        INPUT_CHANNELS, args.hidden_ch, loop_k=3, shared=False, include_film_optics=True
+        INPUT_CHANNELS, effective_hidden_ch, loop_k=3, shared=False, include_film_optics=True
     )
 
     print("=" * 74)
     print("PixSoma-Cine Falsification Suite (PixRenderer arXiv:2612.41443 + LogC4 Film Optics)")
-    print(f"Backend: {backend} | Mode: {'SMOKE' if args.smoke else 'FULL'} | Dataset: {args.dataset} ({data_source})")
+    print(f"Backend: {backend} | Mode: {'SMOKE' if args.smoke else 'FULL'} | Arch: {args.arch} (C_hid={effective_hidden_ch}) | Dataset: {args.dataset} ({data_source})")
     if data_source == "synthetic_procedural_linear_hdr":
         print("NOTE: SYNTHETIC linear HDR benchmark (pass --data-dir for CC0/OpenEXR/reference_pt dumps).")
     print(
-        f"Full Colab Arch (C_hid={args.hidden_ch}): K=3 shared={full_arch_params:,} params "
+        f"Target Arch ({args.arch}, C_hid={effective_hidden_ch}): K=3 shared={full_arch_params:,} params "
         f"(~{full_arch_params * 2 / 1024:.1f} KiB FP16 <= 512 KiB) | unshared={full_arch_unshared:,} params"
     )
     print(f"Adherence knob lambda={lam:.2f} | FilmOpticsHead={FilmOpticsHeadPy.PARAM_COUNT} params")
@@ -2648,7 +2774,7 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
                     g0, _, _, _, _ = _frame_to_tensors(seq[0], device)
                     prev_feat = torch.zeros(1, TEMPORAL_CHANNELS, g0.shape[2], g0.shape[3], device=device)
                     prev_raw = None
-                    preds, raws, tgts, sparses, seams, seams_raw, text_psnrs, lm_drifts = [], [], [], [], [], [], [], []
+                    preds, raws, tgts, sparses, seams, seams_bin, seams_raw, text_psnrs, lm_drifts = [], [], [], [], [], [], [], [], []
                     feats_seq = []
                     for frame in seq:
                         g_t, r_t, _, tm, lm = _frame_to_tensors(frame, device)
@@ -2663,15 +2789,25 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
                         )
                         p_l = _tensor_to_hwc_list(p_t)
                         mask = surprise_mask_py(frame["raw_hdr"], frame["gbuf"], prev_raw=prev_raw, fraction=KILL_GATES["b5_sparse_fraction"])
-                        comp = [
+                        weights = surprise_weights_py(
+                            frame["raw_hdr"],
+                            frame["gbuf"],
+                            prev_raw=prev_raw,
+                            fraction=KILL_GATES["b5_sparse_fraction"],
+                            text_mask=frame.get("text_mask"),
+                        )
+                        comp_bin = [
                             [p_l[y][x] if mask[y][x] else frame["raw_hdr"][y][x] for x in range(len(p_l[0]))]
                             for y in range(len(p_l))
                         ]
+                        comp = composite_sparse_py(frame["raw_hdr"], p_l, weights)
                         preds.append(p_l)
                         raws.append(frame["raw_hdr"])
                         tgts.append(frame["target_hdr"])
                         sparses.append(comp)
+                        ex_bin, _ = seam_gradient_ratio_py(comp_bin, p_l, mask)
                         ex, rr = seam_gradient_ratio_py(comp, p_l, mask)
+                        seams_bin.append(ex_bin)
                         seams.append(ex)
                         seams_raw.append(rr)
                         text_psnrs.append(text_psnr_db_py(p_l, frame["target_hdr"], frame.get("text_mask")))
@@ -2694,6 +2830,7 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
                             "sparse_psnr_db": sp,
                             "sparse_gain_db": sp - rp,
                             "seam_gradient_ratio": sum(seams) / len(seams),
+                            "seam_binary_baseline_ratio": sum(seams_bin) / len(seams_bin),
                             "seam_raw_bnd_vs_int_ratio": sum(seams_raw) / len(seams_raw),
                             "edge_iou_raw": sum(x[0] for x in iou_p) / len(iou_p),
                             "edge_iou_pred": sum(x[1] for x in iou_p) / len(iou_p),
@@ -2775,6 +2912,8 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
     report: Dict[str, Any] = {
         "backend": backend,
         "mode": "smoke" if args.smoke else "full",
+        "arch": args.arch,
+        "hidden_ch": effective_hidden_ch,
         "dataset": args.dataset,
         "data_source": data_source,
         "elapsed_sec": round(elapsed, 3),
@@ -2825,10 +2964,12 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
             "non_finite": total_non_finite,
         },
         "b5": {
+            "seam_mode": "cosine_feathered_3x3",
             "sparse_fraction": KILL_GATES["b5_sparse_fraction"],
             "full_screen_psnr_db": round(e_b1["pred_psnr_db"], 3),
             "sparse_psnr_db": round(e_b1["sparse_psnr_db"], 3),
             "sparse_gain_db": round(e_b1["sparse_gain_db"], 3),
+            "seam_binary_baseline_ratio": round(e_b1["seam_binary_baseline_ratio"], 3),
             "seam_gradient_ratio": round(e_b1["seam_gradient_ratio"], 3),
             "seam_raw_bnd_vs_int_ratio": round(e_b1["seam_raw_bnd_vs_int_ratio"], 3),
         },
@@ -2881,7 +3022,8 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
         f"| landmark_drift={report['structural_lock']['landmark_drift']:.6f} | non_finite={total_non_finite}"
     )
     print(
-        f"[B5] Top-15% sparse gain={report['b5']['sparse_gain_db']:+.2f} dB | excess seam={report['b5']['seam_gradient_ratio']:.3f}x "
+        f"[B5] Feathered top-15% sparse gain={report['b5']['sparse_gain_db']:+.2f} dB "
+        f"| seam binary={report['b5']['seam_binary_baseline_ratio']:.3f}x -> feathered={report['b5']['seam_gradient_ratio']:.3f}x "
         f"| LogC4 rt_err={rt['max_abs_err']:.2e} (0.18->{rt['mid_grey_018_logc4']}, 256->{rt['sun_256_logc4']}) "
         f"| ACES={film_optics_metrics['aces_rolloff_at_peak']:.3f} AgX={film_optics_metrics['agx_rolloff_at_peak']:.3f} "
         f"| text_leak={film_optics_metrics['text_leakage_max']:.2e}"
@@ -2918,7 +3060,14 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--frames", type=int, default=6, help="Frames per temporal sequence")
     p.add_argument("--train-seqs", type=int, default=6, help="Training sequences per biome")
     p.add_argument("--eval-seqs", type=int, default=3, help="Zero-shot unseen biome eval sequences")
-    p.add_argument("--hidden-ch", type=int, default=128, help="Hidden channel width (128 -> ~80k params, ~160 KiB FP16)")
+    p.add_argument(
+        "--arch",
+        type=str,
+        default="full",
+        choices=["full", "fused-tiny"],
+        help="Model architecture: 'full' (C_hid=128) or 'fused-tiny' (C_hid=16, ~2.9k params / ~5.7 KiB FP16 for var<workgroup> WGSL)",
+    )
+    p.add_argument("--hidden-ch", type=int, default=128, help="Hidden channel width for --arch full (128 -> ~80k params, ~160 KiB FP16)")
     p.add_argument("--lr", type=float, default=2e-3, help="AdamW learning rate (PyTorch mode)")
     p.add_argument("--lam", type=float, default=1.0, help="User adherence knob lambda in [0, 1]")
     p.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed")
