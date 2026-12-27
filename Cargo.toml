@@ -98,8 +98,8 @@ homepage = "https://sexos.dev"
 # It was called Matsynth until 2026-12-26; in our code it keeps that name.
 # Clothes; was crates/foreplay-drape, and is still called so in code.
 foreplay-drape = { package = "savile", git = "https://github.com/xirtus/savile", rev = "6a5c66e29f01449dedcb73077939e4e66e77f319" }
-foreplay-matsynth = { package = "mapsynth", git = "https://github.com/xirtus/mapsynth", rev = "758c3d01eb189a45f954a0d6c4a293e6d80fcc4f" }
-matsynth = { package = "mapsynth", git = "https://github.com/xirtus/mapsynth", rev = "758c3d01eb189a45f954a0d6c4a293e6d80fcc4f" }
+foreplay-matsynth = { package = "mapsynth", git = "https://github.com/xirtus/mapsynth", rev = "a38dfd32416f9971c9751bd1a10143e387dcd6a5" }
+matsynth = { package = "mapsynth", git = "https://github.com/xirtus/mapsynth", rev = "a38dfd32416f9971c9751bd1a10143e387dcd6a5" }
 # Principle #1 (from 3JSE): Bevy is an upgradable modular substrate, NEVER a fork.
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std", "bevy_reflect"] }
 bevy_reflect = { version = "0.20.1", default-features = false, features = ["std"] }
