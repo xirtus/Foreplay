@@ -18,13 +18,18 @@
 //! something to do as above.
 
 use super::band;
+use super::brawl::{gives_way, Brawl, Fighter};
 use super::court::Baller;
 use super::dancers::Couple;
+use super::game::DT;
+use super::hero::anim::Held;
 use super::hero::build::Detail;
 use super::hero::Hero;
 use super::lives::{Aim, Lives};
-use super::people::{Clothed, GamePerson, FAR_HAIR, TOWN};
+use super::marks::Mark;
+use super::people::{Clothed, GamePerson, Tresses, FAR_HAIR, HAIR, TOWN};
 use super::wardrobe;
+use super::ragdoll::{Hit, Physique};
 use super::rpg::content::{roster, Place};
 use super::rpg::nav::NavGraph;
 use super::rpg::npc::Places;
@@ -36,10 +41,12 @@ use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_people::{FaceMuscles, MotionLibrary, Mover, Partner, Person, PersonRecipe, Style};
 use foreplay_eris::cast::Who;
 use foreplay_eris::living::land::PlaceId;
+use foreplay_eris::living::life::Mode;
 use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
+use foreplay_motion::database::Database;
 use foreplay_motion::choice::{Chooser, Move, Senses, Word};
 use foreplay_motion::mood::Bearing;
-use foreplay_motion::reflex::Wits;
+use foreplay_motion::reflex::{Aches, Wits};
 use foreplay_audio::IslandSoundscape;
 use foreplay_persona::{Utterance, When};
 use std::sync::{mpsc, Arc};
@@ -88,8 +95,16 @@ pub struct Walker {
     /// What the living town has them do, and what their route leads to.
     aim: Option<Aim>,
     goal: Option<Aim>,
+    /// Where it hurts: they limp, and hold what is sore.
+    aches: Aches,
+    /// How badly they are, 0 to 1: it drains the colour from them.
+    pale: f32,
+    /// What their injuries leave on their skin.
+    marks: Vec<Mark>,
     /// Behind the door of this place, where nobody sees them.
     pub inside: Option<PlaceId>,
+    /// While they are inside a clinic: the bed of the hospital they lie in, and since when.
+    bed: Option<(Spot, f32)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -116,6 +131,12 @@ impl Walker {
     #[cfg(test)]
     pub fn doing(&self) -> String {
         format!("{:?} goal {:?} leg {} of {:?} linger {:.1} tries {} errand {:?}", self.aim, self.goal, self.leg, self.route, self.linger, self.tries, self.errand)
+    }
+
+    /// The same person as they lie in the hospital.
+    fn abed(&self) -> Option<Self> {
+        let (spot, since) = self.bed?;
+        Some(Self { pos: spot.at, yaw: spot.yaw, speed: 0.0, errand: Some(Errand { spot, at_it: Some((since, f32::INFINITY)) }), game: None, inside: None, route: Vec::new(), ..self.clone() })
     }
 
     /// They are at a thing, and not on the way to it.
@@ -157,6 +178,19 @@ pub struct Crowd {
     rests: f32,
     /// The living town they belong to.
     pub lives: Option<Lives>,
+    /// Who fights whom now.
+    fights: Vec<Fight>,
+    /// Those whom a car has hit, until they stand again.
+    downs: Vec<Down>,
+    /// What bodies move on in a fight.
+    moves: Option<Arc<Database>>,
+    /// The beds of the hospital, among the stands.
+    beds: Vec<usize>,
+    /// Who looks, and from where.
+    eye: Vec3,
+    /// For pictures: `FP_FIGHT=seconds[,who,who]` until these two, or two who are not at home,
+    /// come to blows.
+    provoked: Option<(f32, Option<[usize; 2]>)>,
     /// What each says now, and what there is to say.
     voices: Vec<Voice>,
     pub lines: Lines,
@@ -170,6 +204,31 @@ pub struct Crowd {
     told: usize,
     /// Sound is heard this long after the game has made it (s).
     pub sound_lag: f32,
+}
+
+/// A walker whom a car has hit: their body falls, and the crowd moves it again once it stands.
+struct Down {
+    who: usize,
+    hero: Option<Box<Hero>>,
+    rests: Option<Rests>,
+    phys: Physique,
+    vel: Vec3,
+    time: f32,
+    /// What a step has left over, seconds.
+    rest: f32,
+    /// They cannot get up, and somebody has to fetch them.
+    stays: bool,
+}
+
+/// Two walkers in a fight, which moves them instead of the crowd.
+struct Fight {
+    who: [usize; 2],
+    brawl: Brawl,
+    /// The rest of their bodies, for afterwards.
+    rests: [Option<Rests>; 2],
+    /// Who still belongs to it, and whether the living town knows how it ended.
+    in_it: [bool; 2],
+    told: bool,
 }
 
 impl std::fmt::Debug for Crowd {
@@ -263,7 +322,7 @@ impl Crowd {
         let mut stands = Stands::in_town(&places, world, &streets(lay), &crate::town::plaza_furniture(lay));
         let mut walkers = Vec::new();
         for i in 0..CROWD {
-            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, stuck: 0.0, tries: 0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None, body: Chooser::default(), lies: None, aim: None, goal: None, inside: None };
+            let mut w = Walker { pos: Vec3::ZERO, yaw: 0.0, speed: 0.0, pace: 1.15 + (i % 4) as f32 * 0.12, route: Vec::new(), leg: 0, linger: 0.0, stuck: 0.0, tries: 0, rng: 0xa5a5_1234_0000_0001 ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)), roster: (i * 5 + 3) % defs.len(), who: 0, errand: None, game: None, body: Chooser::default(), lies: None, aim: None, goal: None, inside: None, aches: Aches::default(), pale: 0.0, marks: Vec::new(), bed: None };
             let start = Self::destination(&places, &mut w);
             let p = start + Vec2::new(w.rand() - 0.5, w.rand() - 0.5) * 6.0;
             w.pos = Vec3::new(p.x, nav.stand_height(world, p), p.y);
@@ -315,7 +374,7 @@ impl Crowd {
             let who = v.next().filter(|w| *w != "any").map(str::parse).transpose().ok()?;
             Some((who, v.next()?.to_string(), v.next().map_or(Ok(0.0), str::parse).ok()?))
         });
-        Self { walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, lives: None, voices: (0..n).map(|_| Voice::default()).collect(), lines: Lines::from_env(), tells: None, player: None, asked, told: 0, sound_lag: 0.0 }
+        Self { walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, lives: None, fights: Vec::new(), downs: Vec::new(), moves: None, beds: Vec::new(), eye: Vec3::INFINITY, provoked: None, voices: (0..n).map(|_| Voice::default()).collect(), lines: Lines::from_env(), tells: None, player: None, asked, told: 0, sound_lag: 0.0 }
     }
 
     /// Has walker `i` say something; `false` if they were to say it only when quiet, and aren't.
@@ -329,7 +388,7 @@ impl Crowd {
     pub fn talker(&self, at: Vec3) -> Option<usize> {
         let free = |i: &usize| {
             let w = &self.walkers[*i];
-            w.inside.is_none() && w.lies.is_none() && w.game.is_none() && !self.voices[*i].talks() && !self.couple.as_ref().is_some_and(|c| c.who.contains(i))
+            w.inside.is_none() && w.lies.is_none() && w.game.is_none() && !self.fighting(*i) && !self.is_down(*i) && !self.voices[*i].talks() && !self.couple.as_ref().is_some_and(|c| c.who.contains(i))
         };
         let far = |i: &usize| self.walkers[*i].pos.distance(at);
         (0..self.walkers.len()).filter(|i| !self.lines.is_empty() && far(i) < 1.8 && free(i)).min_by(|a, b| far(a).total_cmp(&far(b)))
@@ -367,7 +426,21 @@ impl Crowd {
             // Who is out already comes out of the door first.
             w.inside = Some(if mode.is_some() { lives.at(i) } else { place });
         }
+        if let Some(c) = &lay.clinic {
+            for b in c.spots().beds {
+                let at = c.point(b.at);
+                let knack = foreplay_motion::knacks::bed(b.at.y as f32);
+                // The head lies the way the bed looks, the feet the other way.
+                let yaw = c.yaw + b.yaw as f32 + std::f32::consts::PI;
+                self.beds.push(self.stands.there_is(knack, at.with_y(c.at.y), yaw, 0.0));
+            }
+        }
         self.lives = Some(lives);
+        self.provoked = std::env::var("FP_FIGHT").ok().and_then(|s| {
+            let n: Vec<f32> = s.split(',').filter_map(|n| n.parse().ok()).collect();
+            let two = n.get(1).zip(n.get(2)).map(|(a, b)| [*a as usize, *b as usize]);
+            Some((*n.first()?, two.filter(|t| t.iter().all(|i| *i < CROWD))))
+        });
     }
 
     /// Dress the passers-by as Persona people (`foreplay-people`: real
@@ -388,6 +461,7 @@ impl Crowd {
                 let mut undressed = Vec::new();
                 // A few ways of walking, shared between people.
                 let styles = [Style::default(), Style::confident(), Style::relaxed()].map(|s| MotionLibrary::own(&s));
+                tx.send((0, Comes::Moves(styles[1].database()))).ok();
                 for i in 0..n {
                     let body = match TOWN.get(i) {
                         Some(name) => GamePerson::named_in(name, FAR_HAIR, |o| wardrobe::painted(name, o)),
@@ -406,6 +480,12 @@ impl Crowd {
                 // Tests have better things to do.
                 if cfg!(test) {
                     return;
+                }
+                for (i, name) in TOWN.iter().enumerate().take(n) {
+                    let more = GamePerson::named_in(name, HAIR, |o| wardrobe::painted(name, o));
+                    if let Some(p) = more && tx.send((i, Comes::Hair(Box::new(p.tresses())))).is_err() {
+                        return;
+                    }
                 }
                 wardrobe::keep_dressed(&undressed, &|| waits.strong_count() > 0, |i, c| tx.send((i, Comes::Clothes(Box::new(c)))).is_ok());
             })
@@ -437,8 +517,35 @@ impl Crowd {
         self.walkers.iter().filter(|w| w.inside.is_none()).map(|w| w.pos).collect()
     }
 
+    /// Who of the living town stands in the middle of the view, up to 7 metres away: their name and
+    /// age, what they do now, and everything that is wrong with them, the worst first.
+    pub fn read(&self, eye: Vec3, look: Vec3) -> Option<(String, String, Vec<String>)> {
+        let lives = self.lives.as_ref()?;
+        let off = |i: usize| {
+            let w = &self.walkers[i];
+            let at = w.bed.map_or(w.pos + Vec3::Y * 1.2, |(s, _)| s.at + Vec3::Y * 0.3);
+            let to = at - eye;
+            (w.bed.is_some() || w.inside.is_none()).then(|| (to.length(), to.angle_between(look))).filter(|(far, _)| (0.3..7.0).contains(far))
+        };
+        let (i, _) = (0..self.walkers.len().min(lives.who.len())).filter_map(|i| Some((i, off(i)?.1))).filter(|n| n.1 < 0.22).min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let id = lives.who[i];
+        let town = &lives.world;
+        Some((format!("{}, {}", town.name(id), town.who(id).age), town.thinking(id), town.ails(id)))
+    }
+
     /// Place and facing of walker number `who`, or of the first who uses the thing of that name.
     pub fn whereabouts(&self, who: &str) -> Option<(Vec3, f32)> {
+        if who == "bed" {
+            let (spot, _) = self.walkers.iter().find_map(|w| w.bed)?;
+            return Some((spot.at, spot.yaw));
+        }
+        if who == "fight" {
+            // From beside them.
+            let f = self.fights.first()?;
+            let [a, b] = f.who.map(|i| self.walkers[i].pos);
+            let to = b - a;
+            return Some((a.lerp(b, 0.5), to.z.atan2(-to.x)));
+        }
         let uses = |w: &&Walker| w.errand.is_some_and(|e| e.at_it.is_some() && self.stands.stands[e.spot.stand].knack.id == who);
         let w = match who.parse::<usize>() {
             Ok(n) => self.walkers.get(n).filter(|w| w.inside.is_none()),
@@ -456,7 +563,9 @@ impl Crowd {
         for w in &self.walkers {
             self.stands.cast.get_mut(w.who).at = w.pos;
         }
-        self.lives_on(dt, world);
+        self.lives_on(dt, world, avoid);
+        self.fights_on(dt, world, avoid);
+        self.downs_on(dt, world);
         self.stands.step(dt, self.hour);
         for v in &mut self.voices {
             v.step(self.stands.clock);
@@ -474,7 +583,12 @@ impl Crowd {
         }
         self.pair_up(dt);
         for i in 0..n {
-            if self.walkers[i].inside.is_some() {
+            if self.walkers[i].inside.is_some() || self.fighting(i) || self.is_down(i) {
+                continue;
+            }
+            // Whoever is fetched waits where they are until nobody looks.
+            if self.walkers[i].aim == Some(Aim::Taken) {
+                self.walkers[i].speed = 0.0;
                 continue;
             }
             // Who fell stays there until they are up again.
@@ -593,7 +707,7 @@ impl Crowd {
                     blocked_ahead = true;
                 }
             }
-            let target_speed = if blocked_ahead { 0.0 } else { w.pace * Bearing::of(&self.stands.mood(w.who).all()).pace };
+            let target_speed = if blocked_ahead { 0.0 } else { w.pace * Bearing::of(&self.stands.mood(w.who).all()).pace * w.aches.pace() };
             w.speed += (target_speed - w.speed) * (1.0 - (-4.0 * dt).exp());
             // Who stands in a doorway can leave it.
             let leaves = self.lives.is_some() && (w.tries > 3 || world.blocked(w.pos, 0.25));
@@ -765,19 +879,57 @@ impl Crowd {
     }
 
     /// The living town goes on, and every walker hears what is next.
-    fn lives_on(&mut self, dt: f32, world: &dyn WorldQuery) {
+    fn lives_on(&mut self, dt: f32, world: &dyn WorldQuery, avoid: &[(Vec3, f32)]) {
         let Some(lives) = &mut self.lives else { return };
         lives.step(dt, self.hour);
+        lives.makes_room(world, avoid, &self.fights.iter().map(|f| f.who).collect::<Vec<_>>());
         for (i, w) in self.walkers.iter_mut().enumerate() {
+            if self.fights.iter().any(|f| f.of(i).is_some()) {
+                continue;
+            }
+            let eye = self.eye;
+            if let Some(k) = self.downs.iter().position(|d| d.who == i) {
+                // They lie there until somebody has fetched them, and nobody vanishes while
+                // somebody looks.
+                let gone = self.downs[k].stays && self.downs[k].time > 8.0 && lives.doing(i).2.is_none_or(|m| m != Mode::Walk) && w.pos.distance(eye) > UNSEEN;
+                if gone {
+                    let body = self.downs.swap_remove(k).gives_back();
+                    if let Some(slot) = self.people.get_mut(i) {
+                        *slot = body;
+                    }
+                    w.inside = Some(lives.doing(i).1);
+                }
+                continue;
+            }
             let aim = lives.aim(i, w.pos, &mut self.stands);
             w.aim = Some(aim);
+            w.aches = lives.aches(i);
+            w.pale = lives.pale(i);
+            w.marks = lives.marks(i);
             self.stands.days.insert(w.who, lives.world.feels(lives.who[i]));
             if aim != Aim::Out && let Some(l) = self.stands.cast.get_mut(w.who).life.as_mut() {
                 // Nothing on the plaza is for them now.
                 l.needs.fill(0.0);
             }
+            // Whoever is hurt badly enough to stay at a clinic was brought down to the hospital. Nobody
+            // vanishes or appears while somebody looks.
+            let ward = |stand: usize, stands: &Stands| stands.stands[stand].at.distance(eye) < UNSEEN;
+            if let Some((spot, since)) = &mut w.bed {
+                *since += dt;
+                if ward(spot.stand, &self.stands) {
+                    continue;
+                }
+                if !lives.is_healing(i) {
+                    self.stands.free(spot, w.who);
+                    w.bed = None;
+                }
+            } else if w.inside.is_some() && lives.is_healing(i) && self.beds.first().is_some_and(|b| !ward(*b, &self.stands)) {
+                let from = self.stands.stands[self.beds[0]].at;
+                w.bed = self.beds.iter().find_map(|b| self.stands.keep(*b, w.who, from)).map(|s| (s, 9.0 + 4.0 * i as f32));
+            }
             match (w.inside, aim) {
                 (Some(p), Aim::Inside(q)) if p == q => {}
+                (None, Aim::Taken) if w.pos.distance(eye) < UNSEEN => {}
                 (_, Aim::Taken) => w.inside = Some(lives.doing(i).1),
                 (Some(p), _) => {
                     let door = lives.door(p);
@@ -789,6 +941,164 @@ impl Crowd {
                 (None, _) => {}
             }
         }
+    }
+
+    /// Whether walker `i` lies on the ground after a car hit them, or is getting up.
+    pub fn is_down(&self, i: usize) -> bool {
+        self.downs.iter().any(|d| d.who == i)
+    }
+
+    /// Where whoever a car can hit stands: number, place, speed and facing. Not who sits at
+    /// something, plays or dances.
+    pub fn on_foot(&self) -> impl Iterator<Item = (usize, Vec3, Vec3, f32)> + '_ {
+        let busy = |i: usize| self.couple.as_ref().is_some_and(|c| c.who.contains(&i));
+        self.walkers.iter().enumerate().filter_map(move |(i, w)| {
+            let at_it = w.errand.is_some_and(|e| e.at_it.is_some()) || w.game.is_some_and(|g| g.at_it.is_some());
+            let there = w.inside.is_none() && !at_it && !busy(i) && !self.fighting(i) && !self.is_down(i);
+            there.then(|| (i, w.pos, w.anim().velocity, w.yaw))
+        })
+    }
+
+    /// A car hits walker `i` with `speed`, metres a second. What it does to them is the living
+    /// town's, and stays.
+    pub fn run_over(&mut self, i: usize, hit: Hit, speed: f32) {
+        let mut down = Down { who: i, hero: None, rests: None, phys: Physique::default(), vel: self.walkers[i].anim().velocity, time: 0.0, rest: 0.0, stays: false };
+        if !self.people.is_empty() {
+            // Nobody has seen those who are still being built.
+            let Some(moves) = &self.moves else { return };
+            let Some(PersonBody { mut body, mover, hands, ball, partner, .. }) = self.people[i].take() else { return };
+            body.remembers = true;
+            body.changes_hands();
+            down.hero = Hero::of_person(body, moves.clone()).map(Box::new);
+            down.rests = Some(Rests { mover, hands, ball, partner });
+        }
+        if let Some(l) = &mut self.lives {
+            l.run_over(i, speed);
+        }
+        let w = &mut self.walkers[i];
+        (w.errand, w.game, w.goal, w.body, w.lies) = (None, None, None, Chooser::default(), None);
+        w.route.clear();
+        down.phys.hit(hit);
+        self.downs.push(down);
+    }
+
+    /// Whoever a car has hit falls, lies there, and gets up if they can.
+    fn downs_on(&mut self, dt: f32, world: &dyn WorldQuery) {
+        let mut k = 0;
+        while k < self.downs.len() {
+            let d = &mut self.downs[k];
+            let w = &mut self.walkers[d.who];
+            d.stays |= self.lives.as_ref().is_some_and(|l| !l.can_stand(d.who));
+            w.speed = 0.0;
+            // Bodies fall in steps of their own.
+            d.rest += dt;
+            let mut push = Vec3::ZERO;
+            while d.rest >= DT {
+                d.rest -= DT;
+                d.time += DT;
+                let o = gives_way(&mut d.phys, d.hero.as_deref(), (w.pos, d.vel, w.yaw), world, d.time, d.stays);
+                if let Some((p, yaw)) = o.feet.filter(|_| o.down || o.stood_up) {
+                    (w.pos, w.yaw, d.vel) = (p, yaw, Vec3::ZERO);
+                } else {
+                    // Pushed, but on their feet.
+                    push = o.push;
+                    w.pos += (d.vel + push) * DT;
+                    w.pos.y = self.nav.stand_height(world, Vec2::new(w.pos.x, w.pos.z));
+                    d.vel *= 0.97;
+                }
+            }
+            if d.phys.is_down() || d.time < 0.3 || push.length() > 0.1 {
+                k += 1;
+                continue;
+            }
+            let i = d.who;
+            let body = self.downs.swap_remove(k).gives_back();
+            if let Some(slot) = self.people.get_mut(i) {
+                *slot = body;
+            }
+        }
+    }
+
+    fn fighting(&self, i: usize) -> bool {
+        self.fights.iter().any(|f| f.of(i).is_some())
+    }
+
+    /// Who has come to blows goes to an open spot and fights it out there; then the living town
+    /// hears who won and what it cost, and both go their ways.
+    fn fights_on(&mut self, dt: f32, world: &dyn WorldQuery, avoid: &[(Vec3, f32)]) {
+        let Some(lives) = &mut self.lives else { return };
+        if let Some((left, two)) = &mut self.provoked {
+            *left -= dt;
+            if *left < 0.0 && let Some([mut a, mut b]) = two.or_else(|| lives.two_about()) {
+                // A fight belongs outside: whoever is out already is the one who starts it.
+                if lives.world.kind(lives.doing(a).1) == foreplay_eris::living::land::PlaceKind::Home {
+                    (a, b) = (b, a);
+                }
+                lives.world.attacks(lives.who[a], lives.who[b]);
+                self.provoked = None;
+            }
+        }
+        for who in lives.brawls() {
+            if self.fights.iter().any(|f| f.who.iter().any(|w| who.contains(w))) {
+                continue;
+            }
+            let ready = |i: usize| {
+                let w = &self.walkers[i];
+                let Some(Aim::Fights(at, yaw)) = w.aim else { return false };
+                w.inside.is_none() && w.errand.is_none() && w.game.is_none() && Vec2::new(w.pos.x, w.pos.z).distance(at) < 0.06 && wrap_pi(yaw - w.yaw).abs() < 0.05
+            };
+            let bodies = !self.people.is_empty();
+            for i in who {
+                if let Some(Some(p)) = self.people.get_mut(i) {
+                    p.body.remembers = true;
+                }
+            }
+            if !who.into_iter().all(ready) || bodies && (self.moves.is_none() || who.iter().any(|i| self.people[*i].is_none())) {
+                continue;
+            }
+            let two = who.map(|i| {
+                let (strength, bold) = lives.mettle(i);
+                Fighter { at: self.walkers[i].pos, yaw: self.walkers[i].yaw, strength, bold }
+            });
+            let mut brawl = Brawl::new(two, self.walkers[who[0]].rng);
+            let mut rests = [None, None];
+            if let Some(moves) = self.moves.as_ref().filter(|_| bodies) {
+                for (k, i) in who.into_iter().enumerate() {
+                    let Some(PersonBody { mut body, mover, hands, ball, partner, .. }) = self.people[i].take() else { continue };
+                    body.changes_hands();
+                    brawl.heroes[k] = Hero::of_person(body, moves.clone()).map(Box::new);
+                    rests[k] = Some(Rests { mover, hands, ball, partner });
+                }
+            }
+            for i in who {
+                (self.walkers[i].goal, self.walkers[i].body) = (None, Chooser::default());
+                self.walkers[i].route.clear();
+            }
+            self.fights.push(Fight { who, brawl, rests, in_it: [true; 2], told: false });
+        }
+        for f in &mut self.fights {
+            f.brawl.step(dt, world, avoid);
+            if let (false, Some(o)) = (f.told, f.brawl.outcome()) {
+                f.told = true;
+                let blows: Vec<_> = f.brawl.blows.iter().map(|b| (f.who[b.0], b.1)).collect();
+                lives.fought(f.who[o.won], f.who[1 - o.won], o.hurts, &blows);
+            }
+            for k in 0..2 {
+                if !f.in_it[k] {
+                    continue;
+                }
+                let w = &mut self.walkers[f.who[k]];
+                (w.pos, w.yaw, w.speed) = f.brawl.place(k);
+                if f.brawl.is_free(k) {
+                    f.in_it[k] = false;
+                    w.speed = 0.0;
+                    if let Some(p) = f.gives_back(k) {
+                        self.people[f.who[k]] = Some(p);
+                    }
+                }
+            }
+        }
+        self.fights.retain(|f| f.in_it.contains(&true));
     }
 
     /// Nothing calls walker `i`: they may use, play and dance as they like.
@@ -815,6 +1125,17 @@ impl Crowd {
                     (w.inside, w.goal) = (Some(place), None);
                     lives.there(i);
                 }
+                true
+            }
+            Some(aim @ Aim::Fights(at, yaw)) => {
+                if w.goal != Some(aim) || w.leg >= w.route.len() {
+                    (w.goal, w.leg, w.linger) = (Some(aim), 1, 0.0);
+                    w.route = way(Some(lives), &self.nav, here, at);
+                }
+                if w.leg + 1 < w.route.len() && !close_by(Some(lives), here, at) {
+                    return false;
+                }
+                come_to(w, &self.nav, world, at, yaw, dt);
                 true
             }
             Some(aim @ Aim::Out) => {
@@ -989,7 +1310,21 @@ impl Crowd {
                     Comes::Clothes(c) => {
                         if let Some(Some(p)) = self.people.get_mut(i) {
                             p.body.change_into(*c);
+                        } else if let Some(b) = lent(&mut self.fights, &mut self.downs, i) {
+                            b.change_into(*c);
                         }
+                        continue;
+                    }
+                    Comes::Hair(h) => {
+                        if let Some(Some(p)) = self.people.get_mut(i) {
+                            p.body.grows(*h);
+                        } else if let Some(b) = lent(&mut self.fights, &mut self.downs, i) {
+                            b.grows(*h);
+                        }
+                        continue;
+                    }
+                    Comes::Moves(m) => {
+                        self.moves = Some(m);
                         continue;
                     }
                 };
@@ -1017,6 +1352,7 @@ impl Crowd {
     pub fn draws(&mut self, eye: Vec3, world: &(dyn WorldQuery + Sync), t: f32) -> (Vec<DynDraw>, Vec<TexturedDraw>) {
         self.poll();
         self.frame += 1;
+        self.eye = eye;
         let mut out = self.stands.draws(eye, &self.taken());
         if let Some(b) = &mut self.stands.band {
             out.extend(b.draws(eye, self.stands.clock, t));
@@ -1026,8 +1362,10 @@ impl Crowd {
         let (voices, heard) = (&self.voices, self.stands.clock - f64::from(self.sound_lag));
         let (frame, stands, couple) = (self.frame, &self.stands, self.couple.as_ref().filter(|c| c.dances()));
         let mut posed: Vec<Vec<DynDraw>> = vec![Vec::new(); self.walkers.len()];
+        let abed: Vec<Option<Walker>> = self.walkers.iter().map(Walker::abed).collect();
         {
-            let jobs = self.walkers.iter().zip(&mut self.people).zip(&mut self.lods).zip(&mut posed).enumerate();
+            let shown = self.walkers.iter().zip(&abed).map(|(w, b)| b.as_ref().unwrap_or(w));
+            let jobs = shown.zip(&mut self.people).zip(&mut self.lods).zip(&mut posed).enumerate();
             let jobs = jobs.filter_map(|(i, (((w, body), lod), out))| Some((i, w, body.as_mut()?, lod, out)));
             let near = jobs.filter(|(_, w, ..)| w.inside.is_none() && w.pos.distance(eye) <= SEEN);
             let work = |(i, w, body, lod, out): (usize, &Walker, &mut PersonBody, &mut Option<Lod>, &mut Vec<DynDraw>)| {
@@ -1044,7 +1382,44 @@ impl Crowd {
                 None => near.for_each(work),
             }
         }
+        for d in &mut self.downs {
+            let w = &self.walkers[d.who];
+            let far = w.pos.distance(eye);
+            if far > SEEN {
+                continue;
+            }
+            if let Some(p) = d.hero.as_mut().and_then(|h| h.person.as_mut()) {
+                p.body.seen_from(far);
+            }
+            out.extend(d.draws(w, world, t));
+            let a = w.anim();
+            if let Some(r) = &mut d.rests {
+                r.mover.follow(a.pos.to_array(), a.yaw, [0.0; 3], 1.0 / 60.0);
+            }
+        }
+        for f in &mut self.fights {
+            if self.walkers[f.who[0]].pos.distance(eye) > SEEN {
+                continue;
+            }
+            for (k, i) in f.who.into_iter().enumerate() {
+                if let Some(b) = f.brawl.body(k) {
+                    b.seen_from(self.walkers[i].pos.distance(eye));
+                }
+            }
+            out.extend(f.brawl.draws(world, t));
+            // Their own way of walking comes along, so that it is where they are afterwards.
+            for k in 0..2 {
+                let a = self.walkers[f.who[k]].anim();
+                if let Some(r) = &mut f.rests[k] {
+                    r.mover.follow(a.pos.to_array(), a.yaw, a.velocity.to_array(), 1.0 / 60.0);
+                }
+            }
+        }
         for i in 0..self.walkers.len() {
+            if abed[i].is_some() {
+                out.append(&mut posed[i]);
+                continue;
+            }
             let d = self.walkers[i].pos.distance(eye);
             let body = self.people.get(i).and_then(|p| p.as_ref()).filter(|_| d <= SEEN);
             // Not where they fell before anybody looked away.
@@ -1082,6 +1457,9 @@ impl Crowd {
     }
 }
 
+/// Whoever looks from further off does not see who lies in the hospital, metres.
+const UNSEEN: f32 = 45.0;
+
 /// Where a voice comes from, over the ground (m).
 const MOUTH: f32 = 1.5;
 /// Nobody further off than this is drawn, metres.
@@ -1096,6 +1474,9 @@ fn every(d: f32) -> u64 {
 enum Comes {
     Body(Box<PersonBody>),
     Clothes(Box<Clothed>),
+    Moves(Arc<Database>),
+    /// More hair, for who comes close.
+    Hair(Box<Tresses>),
 }
 
 struct PersonBody {
@@ -1106,6 +1487,57 @@ struct PersonBody {
     /// For dancing with somebody.
     partner: Option<Partner>,
     last_t: Option<f32>,
+}
+
+/// What of a [`PersonBody`] a fight has no use for.
+struct Rests {
+    mover: Mover,
+    hands: Option<Hands>,
+    ball: Option<Baller>,
+    partner: Option<Partner>,
+}
+
+impl Fight {
+    /// Which of the two walker `i` is, while they are in it.
+    fn of(&self, i: usize) -> Option<usize> {
+        (0..2).find(|k| self.who[*k] == i && self.in_it[*k])
+    }
+
+    /// The body of fighter `k` for the crowd to move again.
+    fn gives_back(&mut self, k: usize) -> Option<PersonBody> {
+        let mut body = self.brawl.heroes[k].take()?.person.take()?.body;
+        let Rests { mover, hands, ball, partner } = self.rests[k].take()?;
+        body.changes_hands();
+        body.remembers = false;
+        Some(PersonBody { body, mover, hands, ball, partner, last_t: None })
+    }
+}
+
+/// The body of walker `i` while a fight or a fall moves it.
+fn lent<'a>(fights: &'a mut [Fight], downs: &'a mut [Down], i: usize) -> Option<&'a mut GamePerson> {
+    let fights = fights.iter_mut().find_map(|f| f.of(i).and_then(|k| f.brawl.body(k)));
+    fights.or_else(|| Some(&mut downs.iter_mut().find(|d| d.who == i)?.hero.as_mut()?.person.as_mut()?.body))
+}
+
+impl Down {
+    /// The body for the crowd to move again.
+    fn gives_back(self) -> Option<PersonBody> {
+        let mut body = self.hero?.person?.body;
+        let Rests { mover, hands, ball, partner } = self.rests?;
+        body.changes_hands();
+        body.remembers = false;
+        Some(PersonBody { body, mover, hands, ball, partner, last_t: None })
+    }
+
+    /// The body as it falls, lies and gets up, at game time `t`.
+    fn draws(&mut self, w: &Walker, world: &(dyn WorldQuery + Sync), t: f32) -> Vec<DynDraw> {
+        let Some(h) = &mut self.hero else { return Vec::new() };
+        h.set_held(Held::None);
+        h.set_fight(None);
+        h.set_look_at(None);
+        h.limb_ik = None;
+        h.pose_with(&w.anim(), world, t, Some(&mut self.phys))
+    }
 }
 
 /// What a walker finds around them.
@@ -1138,6 +1570,9 @@ impl PersonBody {
             self.mover.may_fall(true);
             let ground = |p: [f32; 3]| world.ground_below(p.into());
             self.mover.carries_mood(stands.mood(w.who).all());
+            self.mover.aches(w.aches);
+            self.body.pales(w.pale);
+            self.body.marked(&w.marks);
             if let Some(s) = self.mover.follow_on(a.pos.to_array(), a.yaw, a.velocity.to_array(), dt, wits, &ground) {
                 self.body.caught(s.strength, s.toward(a.pos, a.yaw, a.velocity, 1.6));
             }
@@ -1153,6 +1588,7 @@ impl PersonBody {
         self.body.from = d;
         // From further off nobody sees a blink.
         let close = d < if self.body.says.is_some() { 30.0 } else { 15.0 };
+        self.body.seen_from(d);
         if close {
             self.body.feels = stands.mood(w.who).over(self.mover.feels());
             self.body.live(&FaceMuscles::default(), t);
@@ -1174,6 +1610,9 @@ impl PersonBody {
         } else if let (Some((c, k)), Some(partner)) = (dance, &mut self.partner) {
             c.draws(k, partner, &mut self.body, stands.clock, t, &laid.moved(here), close)
         } else if let (Some(Errand { spot, at_it: Some((since, _)) }), Some(hands)) = (w.errand, &mut self.hands) {
+            if w.bed.is_some() && !hands.is_at(&spot) {
+                hands.start(stands, &spot, 7200.0);
+            }
             hands.draws(&mut self.body, stands, &spot, since, t, &laid.moved(here), close)
         } else {
             if close {
@@ -1191,6 +1630,9 @@ mod tests {
     use super::*;
     use bevy_math::Vec3Swizzles;
     use crate::play::dancers;
+    use foreplay_eris::living::land::PlaceKind;
+    use foreplay_eris::living::life::Act;
+    use foreplay_eris::living::wounds::{Blow, How, Site};
     use crate::play::world::{test_layout, IslandWorld};
 
     #[test]
@@ -1312,6 +1754,230 @@ mod tests {
             return;
         }
         panic!("nobody went to a bench");
+    }
+
+    /// Somebody is beaten badly: they walk to the clinic, are brought to the hospital, lie in one of its
+    /// beds, get well there and go back to their life.
+    #[test]
+    fn the_hurt_lie_in_the_hospital_until_they_are_well() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let clinic = lay.clinic.as_ref().expect("the island has a hospital");
+        let mut c = Crowd::new(lay, &world, false);
+        c.hour = 11.0;
+        c.live_here(lay, &world);
+        assert_eq!(c.beds.len(), 6);
+        let l = c.lives.as_mut().unwrap();
+        let (a, b) = (l.who[2], l.who[3]);
+        l.world.attacks(a, b);
+        // Down on the pavement, the arm broken: that needs a bed for a day.
+        let fall = Blow { how: How::Fall, spot: Some(Site::Shoulder), hard: 0.55 };
+        l.fought(2, 3, [0.05, 0.62], &[(3, fall)]);
+        let name = l.world.name(b).to_string();
+        let (mut slept, mut left) = (None, None);
+        let dt = 1.0 / 20.0;
+        // Two days at most.
+        for step in 0..(2 * 3600 * 20) {
+            c.hour = (11.0 + step as f32 * dt / 150.0) % 24.0;
+            c.step(dt, &world, &[]);
+            let t = step as f32 * dt / 150.0;
+            let health = c.lives.as_ref().unwrap().world.beings[b as usize].health;
+            match (slept, c.walkers[3].bed) {
+                (None, Some((spot, _))) => {
+                    println!("{name} is in bed after {t:.1} hours, health {health:.2}, {}", c.walkers[3].doing());
+                    let p = clinic.within(spot.at.xz());
+                    assert!(p.x.abs() < 9.0 && (-13.0..0.0).contains(&p.y), "a bed at {p}");
+                    assert!(world.blocked(spot.at.with_y(spot.at.y + 0.2), 0.05), "no bed there");
+                    slept = Some(t);
+                }
+                (Some(_), None) => {
+                    println!("{name} leaves after {t:.1} hours, health {health:.2}");
+                    let ails = c.lives.as_ref().unwrap().world.ails(b);
+                    println!("{ails:?}");
+                    // Set, and still weeks from healed.
+                    assert!(health > 0.6 && ails[0].contains("at the clinic") && ails[0].contains("more days"), "{health}");
+                    left = Some(t);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(slept.is_some() && left.is_some(), "in bed after {slept:?}, out after {left:?} hours");
+        let was = c.walkers[3].inside;
+        println!("then: {}, {was:?}", c.lives.as_ref().unwrap().world.thinking(b));
+    }
+
+    /// A slow car pushes, a quick one throws them over and breaks something, and whoever cannot
+    /// get up lies there until they are fetched. Nobody sinks, flies off or vanishes while the
+    /// player looks.
+    #[test]
+    fn a_car_hits_somebody_in_the_street() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let (mut rose, mut lay_there, mut wide) = (0, 0, Vec::new());
+        for (round, speed) in [3.0f32, 6.0, 8.0, 11.0, 14.0, 20.0, 25.0].into_iter().enumerate() {
+            let mut c = Crowd::new(lay, &world, false);
+            c.hour = 11.0;
+            c.live_here(lay, &world);
+            let dt = 1.0 / 60.0;
+            let mut step = |c: &mut Crowd| {
+                c.hour = (c.hour + dt / 150.0) % 24.0;
+                c.step(dt, &world, &[]);
+            };
+            let mut who = None;
+            for _ in 0..(400 * 60) {
+                step(&mut c);
+                who = c.on_foot().find(|w| w.2.length() > 0.8);
+                if who.is_some() {
+                    break;
+                }
+            }
+            let (i, at, v, yaw) = who.expect("somebody walks in the street");
+            c.eye = at + Vec3::new(4.0, 2.0, 0.0);
+            let rel = Quat::from_rotation_y(round as f32) * Vec3::Z * speed;
+            c.run_over(i, Hit::vehicle(at, yaw, at + Vec3::Y * 0.5 - rel * 0.02, rel - v, 1_400.0), speed);
+            assert!(c.is_down(i));
+            let (mut far, mut stood) = (0.0f32, None);
+            for s in 0..(20 * 60) {
+                step(&mut c);
+                let w = &c.walkers[i];
+                if stood.is_none() {
+                    far = far.max(w.pos.distance(at));
+                }
+                assert!(w.pos.is_finite() && w.inside.is_none(), "gone while somebody looks");
+                assert!(w.pos.y > world.ground_below(w.pos + Vec3::Y) - 0.4, "sank into the ground");
+                if !c.is_down(i) && stood.is_none() {
+                    stood = Some(s as f32 * dt);
+                }
+            }
+            let l = c.lives.as_ref().unwrap();
+            let (id, town) = (l.who[i], &l.world);
+            println!("{speed} m/s: thrown {far:.1} m, up after {stood:?} s, alive {}, {:?}", town.beings[id as usize].alive, town.ails(id));
+            if far > 1.0 + 0.12 * speed * speed {
+                wide.push(format!("{far:.1} m at {speed} m/s"));
+            }
+            match stood {
+                Some(_) => rose += 1,
+                None => {
+                    lay_there += 1;
+                    assert!(!town.can_stand(id) || !town.beings[id as usize].alive || !town.who(id).injuries.is_empty());
+                    // Nobody looks any more.
+                    c.eye = Vec3::splat(5_000.0);
+                    let mut fetched = false;
+                    for _ in 0..(600 * 60) {
+                        step(&mut c);
+                        fetched |= c.walkers[i].inside.is_some();
+                        if fetched {
+                            break;
+                        }
+                    }
+                    assert!(fetched && !c.is_down(i), "nobody came");
+                }
+            }
+        }
+        // As people hit by cars are thrown: about 0.09 times the speed squared.
+        assert!(wide.is_empty(), "{wide:?}");
+        assert!(rose >= 2 && lay_there >= 1, "{rose} got up, {lay_there} did not");
+    }
+
+    /// Two of the living town come to blows: they go to an open spot, fight it out there without
+    /// a jump or a wall in the way, one goes down and gets up, and both go on with their day, the
+    /// worse for it.
+    #[test]
+    fn two_fight_it_out_in_the_open() {
+        // With the pots, lamps and trees of the real game in the way.
+        let scene = crate::scene::Scene::build();
+        let lay = &scene.layout;
+        IslandWorld::register_props(&scene.content.instanced);
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        c.hour = 11.0;
+        c.live_here(lay, &world);
+        let rings = c.lives.as_ref().unwrap().room_for_fights();
+        println!("room for {rings} fights at once");
+        assert!(rings >= 3);
+        let (dt, mut fights) = (1.0 / 60.0, 0);
+        for round in 0..3 {
+            // Somewhere out of their homes, and grown up.
+            let mut two = None;
+            for _ in 0..(400 * 60) {
+                c.hour = (c.hour + dt / 150.0) % 24.0;
+                c.step(dt, &world, &[]);
+                let l = c.lives.as_ref().unwrap();
+                let out = |i: &usize| {
+                    let (act, place, mode) = l.doing(*i);
+                    mode.is_none() && act != Act::Sleep && act != Act::Heal && l.world.kind(place) != PlaceKind::Home && l.world.beings[l.who[*i] as usize].health > 0.7
+                };
+                let all: Vec<usize> = (0..CROWD).filter(out).collect();
+                if all.len() > 1 {
+                    two = Some([all[round % all.len()], all[(round + 1) % all.len()]]);
+                    break;
+                }
+            }
+            let two = two.expect("they go out");
+            let health = |c: &Crowd| two.map(|i| c.lives.as_ref().unwrap().world.beings[c.lives.as_ref().unwrap().who[i] as usize].health);
+            let l = c.lives.as_mut().unwrap();
+            let names = two.map(|i| l.world.name(l.who[i]).to_string());
+            let (a, b) = (l.who[two[0]], l.who[two[1]]);
+            l.world.attacks(a, b);
+            assert_eq!(l.brawls(), [two]);
+            let was = health(&c);
+            let (mut began, mut down, mut walls, mut told, mut over) = (None, false, 0.0, None, None);
+            let mut watcher = None;
+            let start = c.hour;
+            for step in 0..(240 * 60) {
+                c.hour = (start + step as f32 * dt / 150.0) % 24.0;
+                let before = two.map(|i| (c.walkers[i].pos, c.walkers[i].inside));
+                c.step(dt, &world, watcher.as_slice());
+                // Somebody stands right where they were going to fight: they find another place.
+                if let (None, true, [Some(Aim::Fights(a, _)), Some(Aim::Fights(b, _))]) = (watcher, round % 2 == 1, two.map(|i| c.walkers[i].aim)) {
+                    let mid = (a + b) / 2.0;
+                    watcher = Some((Vec3::new(mid.x, world.height(mid.x, mid.y), mid.y), 0.35));
+                }
+                if let (Some((at, _)), Some(f)) = (watcher, c.fights.first()) {
+                    let near = [0, 1].map(|k| f.brawl.place(k).0.distance(at)).into_iter().fold(f32::MAX, f32::min);
+                    assert!(near > 1.0, "they fight {near} m from somebody who stands there");
+                }
+                let t = step as f32 * dt;
+                for (k, i) in two.into_iter().enumerate() {
+                    let w = &c.walkers[i];
+                    if (before[k].1, w.inside) == (None, None) && !c.fights.iter().any(|f| f.brawl.is_down(k)) {
+                        let d = before[k].0.xz().distance(w.pos.xz());
+                        assert!(d < 0.14, "{} jumps {d} m at {t:.1} s", names[k]);
+                    }
+                    if c.fighting(i) && world.blocked(w.pos, 0.05) {
+                        walls += dt;
+                    }
+                }
+                if let Some(f) = c.fights.first() {
+                    if began.is_none() {
+                        began = Some(t);
+                        println!("{names:?} begin after {t:.1} s, {:?}", two.map(|i| c.lives.as_ref().unwrap().mettle(i)));
+                    }
+                    down |= f.brawl.is_down(0) || f.brawl.is_down(1);
+                    if told.is_none() && let Some(o) = f.brawl.outcome() {
+                        told = Some(o);
+                        println!("{t:.1} s: {} wins after {:.1} s, blows that landed {:?}, {o:?}", names[o.won], f.brawl.time, f.brawl.landed);
+                    }
+                } else if began.is_some() {
+                    over = Some(t);
+                    break;
+                }
+            }
+            let (o, over) = (told.expect("somebody wins"), over.expect("it ends"));
+            println!("over at {over:.1} s, down {down}, {walls:.1} s in walls, health {was:?} to {:?}", health(&c));
+            assert!(walls < 0.3, "{walls} s in walls");
+            assert!(health(&c)[1 - o.won] < was[1 - o.won] - 0.1);
+            fights += u32::from(down);
+            let l = c.lives.as_ref().unwrap();
+            assert!(l.brawls().is_empty());
+            println!("then: {:?}", two.map(|i| l.world.thinking(l.who[i])));
+            for _ in 0..(20 * 60) {
+                c.hour = (c.hour + dt / 150.0) % 24.0;
+                c.step(dt, &world, &[]);
+            }
+        }
+        assert!(fights >= 2, "{fights} of 3 end with somebody down");
     }
 
     /// Music plays, two come and dance; it stops, and they part and go on
@@ -1446,10 +2112,13 @@ mod tests {
         c.use_persona_people(7);
         // wait for the worker
         let rx = c.people_rx.take().unwrap();
-        for _ in 0..CROWD {
-            let (i, p) = rx.recv().unwrap();
-            let Comes::Body(p) = p else { panic!("clothes first") };
-            c.people[i] = Some(*p);
+        // Everybody's body comes before anybody's clothes.
+        while c.people.iter().filter(|p| p.is_some()).count() < CROWD {
+            match rx.recv().unwrap() {
+                (i, Comes::Body(p)) => c.people[i] = Some(*p),
+                (_, Comes::Moves(_) | Comes::Hair(_)) => {}
+                (_, Comes::Clothes(_)) => panic!("clothes first"),
+            }
         }
         for _ in 0..240 {
             c.step(1.0 / 120.0, &world, &[]);

@@ -9,14 +9,18 @@
 //! * face: `age=YEARS`, `smile`, `frown`, `brows` 0..1, `lines=0` without wrinkles
 //! * camera: `at=BONE`, `yaw`, `pitch`, `tall=METRES`, `up`, `side`, `size=W`, `ratio`, `sun=DEGREES` round the person
 //! * `old=1` draws plain fabric, as before living skin
+//! * injuries: `hurt=BlackEye/2+BrokenWrist/3/treated`, each a `Wound` and how many days ago; on the left
 //! * a dial per reaction: `slide`, `wrinkles`, `flush`, `sweat`, `veins`, `goose`
 
 use bevy_math::{Mat3, Mat4, Quat, Vec3};
+use foreplay_eris::living::life::{DAY, Time};
+use foreplay_eris::living::wounds::{Care, Injury, Wound};
 use foreplay_people::basis::Basis;
 use foreplay_people::{FaceMuscles, Legs, Motion, Outfit, PoseSpec, Region, Side, Sleeves};
 use foreplay_persona::scalp_hair::scalp_weight;
 use foreplay_showcase::layout::Layout;
 use foreplay_showcase::mesh::{mat, Content, Mesh, Vertex};
+use foreplay_showcase::play::marks;
 use foreplay_showcase::play::people::{GamePerson, HAIR, PLAYER};
 use foreplay_showcase::play::skin::GameSkin;
 use foreplay_showcase::play::{DynDraw, PlayFrame};
@@ -59,6 +63,18 @@ fn still(r: &mut Renderer, out: &std::path::Path, name: &str, keys: &[(&str, &st
     }
     let both = |k: &str| [num(k, 0.0); 2];
     who.live(&FaceMuscles { zygomaticus_major: both("smile"), cheek_raiser: both("smile"), corrugator: both("frown"), frontalis_inner: both("brows"), frontalis_outer: both("brows"), ..FaceMuscles::default() }, 0.0);
+    let hurt = text("hurt").unwrap_or_default().split('+').filter(|h| !h.is_empty()).flat_map(|h| {
+        let mut parts = h.split('/');
+        let name = parts.next().unwrap();
+        let what = *Wound::ALL.iter().find(|w| format!("{w:?}") == name).expect("a wound");
+        let mut i = Injury::new(what, true, 0, 0);
+        let days: f32 = parts.next().map_or(1.0, |d| d.parse().expect("days"));
+        if parts.next() == Some("treated") {
+            i.care = Care::Treated;
+        }
+        marks::seen(&i, (days * DAY as f32) as Time)
+    });
+    who.marked(&hurt.collect::<Vec<_>>());
     let mut skin = GameSkin::new(&who.person);
     skin.in_step = true;
     let c = &mut skin.controls;

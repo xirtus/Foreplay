@@ -149,6 +149,22 @@ impl Screen {
         width
     }
 
+    /// Who is looked at, what they do, and what is wrong with them, the worst first.
+    pub fn somebody(&mut self, name: &str, doing: &str, ails: &[String]) {
+        let lines: Vec<&str> = ails.iter().take(4).map(String::as_str).collect();
+        let wide = lines.iter().chain([&doing]).map(|l| text_width(l, 20.0) + 24.0).fold(text_width(name, 26.0), f32::max) + 40.0;
+        let high = 78.0 + 29.0 * lines.len() as f32;
+        self.fill(LEFT_TOP, Vec2::splat(MARGIN), Vec2::new(wide, high), 12.0, NIGHT);
+        let x = MARGIN + 20.0;
+        self.text(LEFT_TOP, Vec2::new(x, MARGIN + 27.0), 26.0, Align::Left, PAPER, name);
+        self.text(LEFT_TOP, Vec2::new(x, MARGIN + 55.0), 20.0, Align::Left, QUIET, doing);
+        for (k, l) in lines.into_iter().enumerate() {
+            let y = MARGIN + 86.0 + 29.0 * k as f32;
+            self.dot(LEFT_TOP, Vec2::new(x + 5.0, y), 4.0, if k == 0 { EMBER } else { GOLD });
+            self.text(LEFT_TOP, Vec2::new(x + 20.0, y), 20.0, Align::Left, PAPER, l);
+        }
+    }
+
     /// "E  Take off the lamp     O  Open the bonnet": each key as a cap, side by side about `at`.
     /// Text without a key is news.
     pub fn prompt(&mut self, anchor: Vec2, at: Vec2, text: &str, a: f32) {
