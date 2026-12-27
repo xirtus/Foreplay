@@ -1792,6 +1792,7 @@ impl HyperDemoWorld {
             }
             inv.remove(ids.item_campfire, 1)?;
         }
+        mark_inventory_dirty(&mut self.world, player_entity);
         let dir = normalize3_or(tf.facing, [0.0, 0.0, 1.0]);
         let pos = [
             tf.position[0] + dir[0] * 1.8,
@@ -1832,6 +1833,7 @@ impl HyperDemoWorld {
             inv.equip(slot, item, &catalog)?;
             inv.equipped_in(EquipSlot::MainHand) == Some(ids.item_iron_blade)
         };
+        mark_inventory_dirty(&mut self.world, player_entity);
         if let Some(mut combat) = self.world.get_mut::<PlayerCombatState>(player_entity) {
             combat.apply_equipped_blade(iron_blade_equipped);
         }
@@ -1846,6 +1848,11 @@ impl HyperDemoWorld {
     /// Collects nearby uncollected [`BossLootDrop`]s within [`DEFAULT_LOOT_PICKUP_RADIUS_M`].
     pub fn collect_nearby_loot(&mut self) -> Vec<DemoEvent> {
         execute_collect_nearby_loot(&mut self.world, DEFAULT_LOOT_PICKUP_RADIUS_M)
+    }
+
+    /// Drains [`DirtyInventory`] markers from every mutated inventory entity in deterministic ID order.
+    pub fn flush_dirty_inventories(&mut self) -> Vec<StableSimId> {
+        crate::inventory::flush_dirty_inventories(&mut self.world)
     }
 
     /// Computes a canonical FNV-1a 64-bit digest invariant to Bevy ECS entity slot ordering.
@@ -3636,6 +3643,7 @@ fn execute_player_bow_shot(
     if let Some(mut i) = world.get_mut::<SimInventory>(player_entity) {
         *i = inv;
     }
+    mark_inventory_dirty(world, player_entity);
     if let Some(mut m) = world.get_mut::<SurvivalMeters>(player_entity) {
         *m = meters;
     }
@@ -3845,6 +3853,13 @@ fn find_nearest_ready_spot(world: &World, player_pos: [f32; 3]) -> Option<Stable
     best.map(|(id, _)| id)
 }
 
+/// Inserts [`DirtyInventory`] on `entity` only when absent to avoid archetype/command churn.
+fn mark_inventory_dirty(world: &mut World, entity: Entity) {
+    if !world.entity(entity).contains::<DirtyInventory>() {
+        world.entity_mut(entity).insert(DirtyInventory);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn harvest_spot_components(
     player_id: StableSimId,
@@ -3974,9 +3989,7 @@ fn execute_gather_spot(
     if let Some(mut m) = world.get_mut::<SurvivalMeters>(player_entity) {
         *m = meters;
     }
-    if !world.entity(player_entity).contains::<DirtyInventory>() {
-        world.entity_mut(player_entity).insert(DirtyInventory);
-    }
+    mark_inventory_dirty(world, player_entity);
     *world.resource_mut::<DemoSession>() = session;
     world
         .resource_mut::<SimEventQueue<SimOutcome>>()
@@ -4019,9 +4032,7 @@ fn enqueue_craft_on_station_entity(
     if let Some(mut i) = world.get_mut::<SimInventory>(actor_entity) {
         *i = inv;
     }
-    if !world.entity(actor_entity).contains::<DirtyInventory>() {
-        world.entity_mut(actor_entity).insert(DirtyInventory);
-    }
+    mark_inventory_dirty(world, actor_entity);
     world
         .resource_mut::<SimEventQueue<SimOutcome>>()
         .push(SimOutcome::CraftEnqueued {
@@ -4110,9 +4121,7 @@ fn execute_use_healing_tonic(world: &mut World) -> Result<DemoEvent, HyperDemoEr
     if let Some(mut m) = world.get_mut::<SurvivalMeters>(player_entity) {
         *m = meters;
     }
-    if !world.entity(player_entity).contains::<DirtyInventory>() {
-        world.entity_mut(player_entity).insert(DirtyInventory);
-    }
+    mark_inventory_dirty(world, player_entity);
     world
         .resource_mut::<SimEventQueue<SimOutcome>>()
         .extend(outcomes.drain());
@@ -4225,9 +4234,7 @@ fn execute_collect_nearby_loot(world: &mut World, radius_m: f32) -> Vec<DemoEven
     if let Some(mut i) = world.get_mut::<SimInventory>(player_entity) {
         *i = inv;
     }
-    if !world.entity(player_entity).contains::<DirtyInventory>() {
-        world.entity_mut(player_entity).insert(DirtyInventory);
-    }
+    mark_inventory_dirty(world, player_entity);
     *world.resource_mut::<DemoSession>() = session;
     world
         .resource_mut::<SimEventQueue<DemoEvent>>()
@@ -5090,5 +5097,39 @@ mod tests {
         assert_eq!(wood_dirty, 2);
         assert_eq!(changed_clean, 1);
         assert_eq!(changed_dirty, 0);
+    }
+
+    #[test]
+    fn dirty_inventory_marks_campfire_equip_bow_and_flushes() {
+        let mut sim = HyperDemoWorld::default();
+        sim.start_demo(HeroKind::Manny).unwrap();
+        let ids = sim.ids();
+        let player_id = sim.world().resource::<DemoSession>().player_id.unwrap();
+        let player_ent = sim.player_entity().unwrap();
+        let catalog = sim.world().resource::<SimItemCatalog>().clone();
+        {
+            let mut inv = sim.world_mut().get_mut::<SimInventory>(player_ent).unwrap();
+            inv.add(ids.item_campfire, 1, &catalog).unwrap();
+            inv.add(ids.item_iron_blade, 1, &catalog).unwrap();
+        }
+        let _ = sim.flush_dirty_inventories();
+        assert!(!sim.world().entity(player_ent).contains::<DirtyInventory>());
+
+        sim.place_campfire().unwrap();
+        assert!(sim.world().entity(player_ent).contains::<DirtyInventory>());
+        assert_eq!(sim.flush_dirty_inventories(), vec![player_id]);
+        assert!(!sim.world().entity(player_ent).contains::<DirtyInventory>());
+        assert!(sim.flush_dirty_inventories().is_empty());
+
+        sim.equip_item(EquipSlot::MainHand, ids.item_iron_blade)
+            .unwrap();
+        assert!(sim.world().entity(player_ent).contains::<DirtyInventory>());
+        assert_eq!(sim.flush_dirty_inventories(), vec![player_id]);
+        assert!(!sim.world().entity(player_ent).contains::<DirtyInventory>());
+
+        sim.player_bow_shot(Some([1.0, 0.0, 0.0])).unwrap();
+        assert!(sim.world().entity(player_ent).contains::<DirtyInventory>());
+        assert_eq!(sim.flush_dirty_inventories(), vec![player_id]);
+        assert!(!sim.world().entity(player_ent).contains::<DirtyInventory>());
     }
 }

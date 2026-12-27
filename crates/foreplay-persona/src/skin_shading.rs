@@ -503,7 +503,11 @@ pub fn shade_eye(
     let p = eye_surface_point(eye, p, v);
     let lids = eye_lid_distances(eye, p);
     // The shared grown eye unless the classic one is asked for.
-    if std::env::var("FOREPLAY_PERSONA_EYES").as_deref() == Ok("classic") {
+    static CLASSIC_EYES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let classic_eyes = *CLASSIC_EYES.get_or_init(|| {
+        std::env::var("FOREPLAY_PERSONA_EYES").as_deref() == Ok("classic")
+    });
+    if classic_eyes {
         return shade_eye_with(eye, p, v, &lids, lights, sky, iris, seed);
     }
     shade_eye_grown(eye, p, v, &lids, lights, sky, iris, seed)

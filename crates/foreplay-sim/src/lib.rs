@@ -110,7 +110,7 @@ pub use ids::{
 pub use inventory::{
     DirtyInventory, HYPER_DECAY_BAG_TICKS, HYPER_DECAY_PRESERVING_TICKS, HYPER_PRESERVING_RATE,
     PerishableDef, SimInventory, SimItemCatalog, SimItemDef, SimItemStack,
-    process_inventory_commands, step_perishables,
+    flush_dirty_inventories, process_inventory_commands, step_perishables,
 };
 pub use modifiers::{
     EffectiveStats, StatModifier, StatModifierStack, process_modifier_commands,

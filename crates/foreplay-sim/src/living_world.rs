@@ -22,7 +22,7 @@
 //! Licensed under `MPL-2.0` as part of the Foreplay runtime substrate.
 
 use std::cmp::{Ordering, Reverse};
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -2322,9 +2322,9 @@ pub struct LivingWorldSim {
     biome_grid: BiomeScalarGrid,
     buildings: BTreeMap<u64, BuildingEpochState>,
     building_latest_diffs: BTreeMap<u64, BuildingSparseDiff>,
-    building_transition_log: Vec<BuildingSparseDiff>,
+    building_transition_log: VecDeque<BuildingSparseDiff>,
     max_building_diff_log: usize,
-    disturbance_log: Vec<DisturbanceRecord>,
+    disturbance_log: VecDeque<DisturbanceRecord>,
     max_disturbance_log: usize,
 }
 
@@ -2347,9 +2347,9 @@ impl LivingWorldSim {
             biome_grid: BiomeScalarGrid::empty(),
             buildings: BTreeMap::new(),
             building_latest_diffs: BTreeMap::new(),
-            building_transition_log: Vec::new(),
+            building_transition_log: VecDeque::new(),
             max_building_diff_log: 4_096,
-            disturbance_log: Vec::new(),
+            disturbance_log: VecDeque::new(),
             max_disturbance_log: 1_024,
         }
     }
@@ -2513,7 +2513,7 @@ impl LivingWorldSim {
 
     /// Recorded ecological disturbance events (bounded by `max_disturbance_log`).
     #[must_use]
-    pub fn disturbance_log(&self) -> &[DisturbanceRecord] {
+    pub fn disturbance_log(&self) -> &VecDeque<DisturbanceRecord> {
         &self.disturbance_log
     }
 
@@ -2542,7 +2542,7 @@ impl LivingWorldSim {
 
     /// Compact sparse transition log of building renovations, abandonments, ruins, and reclaims.
     #[must_use]
-    pub fn building_transition_log(&self) -> &[BuildingSparseDiff] {
+    pub fn building_transition_log(&self) -> &VecDeque<BuildingSparseDiff> {
         &self.building_transition_log
     }
 
@@ -2991,9 +2991,9 @@ impl LivingWorldSim {
                         disturbances_triggered.saturating_add(triggered.len() as u32);
                     for rec in triggered {
                         if self.disturbance_log.len() >= self.max_disturbance_log {
-                            self.disturbance_log.remove(0);
+                            self.disturbance_log.pop_front();
                         }
-                        self.disturbance_log.push(rec);
+                        self.disturbance_log.push_back(rec);
                     }
                     cur_hour = boundary_hour;
                 }
@@ -3456,9 +3456,9 @@ impl LivingWorldSim {
                 };
                 self.building_latest_diffs.insert(b.building_id, diff);
                 if self.building_transition_log.len() >= self.max_building_diff_log {
-                    self.building_transition_log.remove(0);
+                    self.building_transition_log.pop_front();
                 }
-                self.building_transition_log.push(diff);
+                self.building_transition_log.push_back(diff);
                 transitions = transitions.saturating_add(1);
             }
         }
