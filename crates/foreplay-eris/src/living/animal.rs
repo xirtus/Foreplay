@@ -1,6 +1,5 @@
 //! Animals: their hours, their water, what they fear, and who eats whom.
 
-use crate::brain::{FactId, TaskId};
 use crate::living::chase::{self, Legs, Match};
 use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
@@ -88,19 +87,59 @@ impl World {
 
     pub(crate) fn think_animal(&mut self, id: Id) {
         self.tally.decisions += 1;
-        let offers = self.weigh_animal(id);
-        self.decide(id, offers);
+        if self.prof_on {
+            self.adv_prof.animal_dec += 1;
+        }
+        let s = self.species(id);
+        let n = s.nature();
+        if !self.is_pet(id) && n.sea {
+            let sleeps = s == Species::Bear && self.season() == Season::Winter;
+            let awake = if sleeps {
+                0.0
+            } else {
+                n.hours.activity_weight(hour(self.now))
+            };
+            let awake = if sleeps || n.prey.is_empty() {
+                awake
+            } else {
+                awake.max(((self.beings[id as usize].hunger - STRAYS) * 2.0).clamp(0.0, 0.9))
+            };
+            let offers = self.weigh_sea(id, awake);
+            self.decide(id, offers);
+            return;
+        }
+        self.weigh_animal_into(id);
+        self.decide_arena(id);
     }
 
     pub(crate) fn weigh_animal(&mut self, id: Id) -> Vec<Offer> {
+        let s = self.species(id);
+        let n = s.nature();
+        if !self.is_pet(id) && n.sea {
+            let sleeps = s == Species::Bear && self.season() == Season::Winter;
+            let awake = if sleeps {
+                0.0
+            } else {
+                n.hours.activity_weight(hour(self.now))
+            };
+            let awake = if sleeps || n.prey.is_empty() {
+                awake
+            } else {
+                awake.max(((self.beings[id as usize].hunger - STRAYS) * 2.0).clamp(0.0, 0.9))
+            };
+            return self.weigh_sea(id, awake);
+        }
+        self.weigh_animal_into(id);
+        self.offers.to_offers()
+    }
+
+    fn weigh_animal_into(&mut self, id: Id) {
         let Wild {
             facts: f, tasks: t, ..
         } = wild();
         let s = self.species(id);
         let n = s.nature();
         let now = self.now;
-        let b = &self.beings[id as usize];
-        let (at, town, hunger) = (b.at, b.town, b.hunger);
         let sleeps = s == Species::Bear && self.season() == Season::Winter;
         let awake = if sleeps {
             0.0
@@ -108,17 +147,19 @@ impl World {
             n.hours.activity_weight(hour(now))
         };
         if self.is_pet(id) {
-            return self.weigh_pet(id, awake);
+            self.weigh_pet_into(id, awake);
+            return;
         }
         // Hours are a habit. An empty stomach breaks it, and a hunter comes out by day.
         let awake = if sleeps || n.prey.is_empty() {
             awake
         } else {
-            awake.max(((hunger - STRAYS) * 2.0).clamp(0.0, 0.9))
+            awake.max(((self.beings[id as usize].hunger - STRAYS) * 2.0).clamp(0.0, 0.9))
         };
-        if n.sea {
-            return self.weigh_sea(id, awake);
-        }
+        let mut w = std::mem::take(&mut self.offers);
+        w.clear();
+        let b = &self.beings[id as usize];
+        let (at, town, hunger) = (b.at, b.town, b.hunger);
         let known = [
             (f.hunger, hunger),
             (f.thirst, b.thirst),
@@ -127,24 +168,6 @@ impl World {
             (f.skill, n.forages.sqrt()),
         ];
         let here = self.land.places[at as usize].pos;
-        let mut out: Vec<Offer> = Vec::with_capacity(16);
-        let mut add = |task: TaskId,
-                       act: Act,
-                       place: PlaceId,
-                       lasts: Time,
-                       why: &[Why],
-                       with: &[(FactId, f32)]| {
-            out.push(Offer {
-                task,
-                plan: Plan {
-                    act,
-                    place,
-                    lasts,
-                    why: why.to_vec(),
-                },
-                with: with.to_vec(),
-            });
-        };
         let land = &self.land;
         let metres = |p: PlaceId| land.places[p as usize].pos.distance(here);
         let wild = |kinds: &'static [PlaceKind]| {
@@ -156,14 +179,19 @@ impl World {
 
         // Rest where it is hidden, longest in the wrong hours.
         // Safe, near, and not too long a walk to the water everybody shares.
-        let water = |p: PlaceId| {
-            wild(&[PlaceKind::Waterhole])
+        let water = |p: PlaceId| match land.nearest_cached(p, town, PlaceKind::Waterhole) {
+            Some(Some(wp)) => land.places[wp as usize]
+                .pos
+                .distance(land.places[p as usize].pos)
+                .min(6000.0),
+            Some(None) => 6000.0,
+            None => wild(&[PlaceKind::Waterhole])
                 .map(|w| {
                     land.places[w as usize]
                         .pos
                         .distance(land.places[p as usize].pos)
                 })
-                .fold(6000.0, f32::min)
+                .fold(6000.0, f32::min),
         };
         let hidden = |p: PlaceId| metres(p) / 2500.0 + water(p) / 5000.0 + self.fear_of(id, p);
         // Prides and packs that are not full lie in the shade by the water, where prey must come:
@@ -180,10 +208,10 @@ impl World {
             .min_by(|&a, &b| hidden(a).total_cmp(&hidden(b)))
             .unwrap_or(at);
         let spread = (id % 5) as Time * 11 * MINUTE;
-        add(
+        w.add(
             t.rest,
             Act::Rest,
-            den,
+            Some(den),
             70 * MINUTE + spread,
             if sleeps {
                 &[Why::Winter]
@@ -195,13 +223,13 @@ impl World {
             &[],
         );
 
-        for w in wild(&[PlaceKind::Waterhole]) {
-            let fear = self.fear_of(id, w);
-            let fear = fear.max(self.expects_harm(id, w, now));
-            add(
+        for wp in wild(&[PlaceKind::Waterhole]) {
+            let fear = self.fear_of(id, wp);
+            let fear = fear.max(self.expects_harm(id, wp, now));
+            w.add(
                 t.drink,
                 Act::Drink,
-                w,
+                Some(wp),
                 (6 + id % 9) * MINUTE,
                 if fear > 0.3 {
                     &[Why::Thirsty, Why::Afraid]
@@ -226,10 +254,10 @@ impl World {
                         (f.far, metres(g)),
                         (f.grass, place.grass / place.grass_max),
                     ];
-                    add(
+                    w.add(
                         t.graze,
                         Act::Graze,
-                        g,
+                        Some(g),
                         80 * MINUTE + spread,
                         if fear > 0.3 {
                             &[Why::Hungry, Why::Afraid]
@@ -243,10 +271,10 @@ impl World {
             if n.forages > 0.0 {
                 for g in wild(&[PlaceKind::Meadow, PlaceKind::Woods]) {
                     let whim = (id as f32 * 0.37 + g as f32 * 0.61).fract();
-                    add(
+                    w.add(
                         t.forage,
                         Act::Forage,
-                        g,
+                        Some(g),
                         90 * MINUTE + spread,
                         &[Why::Hungry],
                         &[(f.far, metres(g)), (f.luck, whim)],
@@ -257,10 +285,10 @@ impl World {
         if hunger > 0.15 && n.mouses > 0.0 {
             for g in wild(&[PlaceKind::Meadow, PlaceKind::Woods, PlaceKind::Farm]) {
                 let whim = (id as f32 * 0.43 + g as f32 * 0.57).fract();
-                add(
+                w.add(
                     t.mouse,
                     Act::Mouse,
-                    g,
+                    Some(g),
                     80 * MINUTE + spread,
                     &[Why::Hungry, Why::ManyMice],
                     &[
@@ -272,12 +300,12 @@ impl World {
             }
         }
         if hunger > 0.15 && n.fishes > 0.0 {
-            for w in wild(&[PlaceKind::Waterhole]) {
-                let small = &land.places[w as usize].small;
-                add(
+            for wp in wild(&[PlaceKind::Waterhole]) {
+                let small = &land.places[wp as usize].small;
+                w.add(
                     t.catch,
                     Act::Catch,
-                    w,
+                    Some(wp),
                     80 * MINUTE + spread,
                     if small.salmon > small.fish {
                         &[Why::Hungry, Why::SalmonRun]
@@ -285,8 +313,8 @@ impl World {
                         &[Why::Hungry]
                     },
                     &[
-                        (f.far, metres(w)),
-                        (f.fear, self.fear_of(id, w)),
+                        (f.far, metres(wp)),
+                        (f.fear, self.fear_of(id, wp)),
                         (f.plenty, small.fishing() / 2.0),
                     ],
                 );
@@ -301,10 +329,10 @@ impl World {
                     && !own
                     && c.pos.distance(here) < 1800.0
                 {
-                    add(
+                    w.add(
                         t.carcass,
                         Act::Carcass(i as u32),
-                        c.place,
+                        Some(c.place),
                         50 * MINUTE,
                         &[Why::Hungry, Why::FoundCarcass],
                         &[(f.far, metres(c.place))],
@@ -319,10 +347,10 @@ impl World {
                     (id as f32 * 0.71 + (now / (5 * HOUR)) as f32 * 0.317 + g as f32 * 0.193)
                         .fract();
                 let lure = u8::from(self.kind(g) == PlaceKind::Waterhole).into();
-                add(
+                w.add(
                     t.hunt,
                     Act::Hunt,
-                    g,
+                    Some(g),
                     100 * MINUTE,
                     &[Why::Hungry, Why::SmellsPrey],
                     &[(f.far, metres(g)), (f.lure, lure), (f.luck, whim)],
@@ -332,10 +360,10 @@ impl World {
         if s == Species::Raccoon && dark(now) > 0.7 {
             for d in self.land.in_town(town, PlaceKind::Diner) {
                 if self.land.places[d as usize].scraps > 0.4 {
-                    add(
+                    w.add(
                         t.bins,
                         Act::Bins,
-                        d,
+                        Some(d),
                         40 * MINUTE,
                         &[Why::Hungry, Why::TownIsQuiet],
                         &[(f.fear, self.fear_of(id, d))],
@@ -351,10 +379,10 @@ impl World {
             let reach = if s == Species::Coyote { 700.0 } else { 1800.0 };
             for (p, smell, far) in self.scents(id, reach) {
                 let fear = self.fear_of(id, p) + if n.mass > 10.0 { 0.25 } else { 0.0 };
-                add(
+                w.add(
                     t.nose,
                     Act::Nose,
-                    p,
+                    Some(p),
                     25 * MINUTE,
                     &[Why::Hungry, Why::SmellsFood],
                     &[(f.fear, fear), (f.far, far), (f.lure, smell.min(1.0))],
@@ -364,10 +392,10 @@ impl World {
         if s == Species::Coyote && dark(now) > 0.7 && hunger > 0.3 && self.hens[town as usize] > 0 {
             for p in self.land.in_town(town, PlaceKind::Farm) {
                 let whim = (id as f32 * 0.53 + (now / (9 * HOUR)) as f32 * 0.271).fract();
-                add(
+                w.add(
                     t.hens,
                     Act::Hens,
-                    p,
+                    Some(p),
                     25 * MINUTE,
                     &[Why::Hungry, Why::TownIsQuiet],
                     &[(f.fear, self.fear_of(id, p)), (f.luck, whim)],
@@ -378,14 +406,16 @@ impl World {
         for (fact, raw) in known {
             brain.set(fact, raw);
         }
-        out
+        self.offers = w;
     }
 
     /// Cats and dogs: home, the bowl, and whatever is going on in the street.
-    fn weigh_pet(&mut self, id: Id, awake: f32) -> Vec<Offer> {
+    fn weigh_pet_into(&mut self, id: Id, awake: f32) {
         let Wild {
             facts: f, tasks: t, ..
         } = wild();
+        let mut w = std::mem::take(&mut self.offers);
+        w.clear();
         let s = self.species(id);
         let (now, b) = (self.now, &self.beings[id as usize]);
         let (at, town, owner) = (b.at, b.town, b.owner);
@@ -400,46 +430,36 @@ impl World {
         let home = self.pet_home(id).unwrap_or(at);
         let here = self.land.places[at as usize].pos;
         let metres = |p: PlaceId| self.land.places[p as usize].pos.distance(here);
-        let offer = |task, act, place, lasts, why: &[Why], with: &[(FactId, f32)]| Offer {
-            task,
-            plan: Plan {
-                act,
-                place,
-                lasts,
-                why: why.to_vec(),
-            },
-            with: with.to_vec(),
-        };
-        let mut out = vec![offer(
+        w.add(
             t.rest,
             Act::Rest,
-            home,
+            Some(home),
             90 * MINUTE + (id % 5) * 11 * MINUTE,
             &[Why::Safe],
             &[],
-        )];
+        );
         if thirst > 0.2 {
-            out.push(offer(
+            w.add(
                 t.drink,
                 Act::Drink,
-                home,
+                Some(home),
                 3 * MINUTE,
                 &[Why::Thirsty],
                 &[(f.fear, 0.0)],
-            ));
+            );
         }
         if hunger > 0.15 {
             // The bowl is full while there is something for it.
             if owner.is_none_or(|o| self.who(o).money > 200 || self.who(o).larder > 0) {
                 let with = [(f.far, metres(home))];
-                out.push(offer(
+                w.add(
                     t.bowl,
                     Act::Bowl,
-                    home,
+                    Some(home),
                     8 * MINUTE,
                     &[Why::Hungry],
                     &with,
-                ));
+                );
             }
             for (p, smell, far) in self.scents(id, 600.0) {
                 let with = [
@@ -448,49 +468,58 @@ impl World {
                     (f.lure, smell.min(1.0)),
                 ];
                 let why = [Why::Hungry, Why::SmellsFood];
-                out.push(offer(t.nose, Act::Nose, p, 10 * MINUTE, &why, &with));
+                w.add(t.nose, Act::Nose, Some(p), 10 * MINUTE, &why, &with);
             }
         }
         // A dog goes where its owner is. A cat goes where it likes.
         let whim = |p: PlaceId| {
             (id as f32 * 0.37 + p as f32 * 0.61 + (now / (3 * HOUR)) as f32 * 0.283).fract()
         };
-        let mut goals: Vec<(PlaceId, f32)> = Vec::new();
+        let mut best: [Option<(PlaceId, f32, f32)>; 2] = [None, None];
+        let mut keep = |p: PlaceId, lure: f32| {
+            let score = whim(p) + lure;
+            if best[0].is_none_or(|b| score.total_cmp(&b.2).is_gt()) {
+                best[1] = best[0];
+                best[0] = Some((p, lure, score));
+            } else if best[1].is_none_or(|b| score.total_cmp(&b.2).is_gt()) {
+                best[1] = Some((p, lure, score));
+            }
+        };
         match (s, owner) {
             (Species::Dog, Some(o)) => {
                 let o = &self.beings[o as usize];
                 if o.trip.is_none() && matches!(o.act, Act::Park | Act::Idle | Act::Fish | Act::Bar)
                 {
-                    goals.push((o.at, 1.0));
+                    keep(o.at, 1.0);
                 }
             }
-            _ => goals.extend(
-                self.land.towns[town as usize]
-                    .places
-                    .clone()
-                    .filter(|&p| metres(p) < 500.0 && !matches!(self.kind(p), PlaceKind::Police))
-                    // Where there is company at night, and something falls off the table.
-                    .map(|p| match self.kind(p) {
-                        PlaceKind::Bar | PlaceKind::Diner => (p, 0.35),
-                        _ => (p, 0.0),
-                    }),
-            ),
+            _ => {
+                for p in self.land.towns[town as usize].places.clone() {
+                    if metres(p) < 500.0 && !matches!(self.kind(p), PlaceKind::Police) {
+                        // Where there is company at night, and something falls off the table.
+                        let lure = match self.kind(p) {
+                            PlaceKind::Bar | PlaceKind::Diner => 0.35,
+                            _ => 0.0,
+                        };
+                        keep(p, lure);
+                    }
+                }
+            }
         }
-        goals.sort_by(|a, b| (whim(b.0) + b.1).total_cmp(&(whim(a.0) + a.1)));
-        for &(p, lure) in goals.iter().take(2) {
+        for (p, lure, _) in best.into_iter().flatten() {
             let with = [
                 (f.fear, self.fear_of(id, p)),
                 (f.luck, whim(p)),
                 (f.lure, lure),
             ];
             let lasts = 35 * MINUTE + (id % 7) * 5 * MINUTE;
-            out.push(offer(t.roam, Act::Roam, p, lasts, &[Why::Bored], &with));
+            w.add(t.roam, Act::Roam, Some(p), lasts, &[Why::Bored], &with);
         }
         let brain = &mut self.beings[id as usize].brain;
         for (fact, raw) in known {
             brain.set(fact, raw);
         }
-        out
+        self.offers = w;
     }
 
     fn eats_at_home(&mut self, id: Id) {

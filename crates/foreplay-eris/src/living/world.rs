@@ -44,6 +44,15 @@ pub(crate) struct AdvProfile {
     pub decide_ns: u64,
     pub set_off_ns: u64,
     pub arrive_ns: u64,
+    pub walked_ns: u64,
+    pub passes_ns: u64,
+    pub steps_ns: u64,
+    pub begin_ns: u64,
+    pub finish_p_ns: u64,
+    pub learn_ns: u64,
+    pub animal_ns: u64,
+    pub animal_dec: u64,
+    pub stale_alarms: u64,
 }
 
 impl AdvProfile {
@@ -62,6 +71,15 @@ impl AdvProfile {
         self.decide_ns += o.decide_ns;
         self.set_off_ns += o.set_off_ns;
         self.arrive_ns += o.arrive_ns;
+        self.walked_ns += o.walked_ns;
+        self.passes_ns += o.passes_ns;
+        self.steps_ns += o.steps_ns;
+        self.begin_ns += o.begin_ns;
+        self.finish_p_ns += o.finish_p_ns;
+        self.learn_ns += o.learn_ns;
+        self.animal_ns += o.animal_ns;
+        self.animal_dec += o.animal_dec;
+        self.stale_alarms += o.stale_alarms;
     }
 }
 
@@ -784,6 +802,9 @@ impl World {
             };
             let b = &self.beings[id as usize];
             if b.stamp != stamp || !b.alive {
+                if self.prof_on {
+                    self.adv_prof.stale_alarms += 1;
+                }
                 continue;
             }
             self.now = at;
@@ -835,24 +856,40 @@ impl World {
             if self.is_person(id) {
                 self.think_person(id);
             } else {
+                let t_an = self.prof_on.then(Instant::now);
                 self.think_animal(id);
+                if let Some(t) = t_an {
+                    self.adv_prof.animal_ns += t.elapsed().as_nanos() as u64;
+                }
             }
             return;
         }
         let (before, at, part) = (b.pressed, b.at, Habits::part(hour(b.since)));
         if self.is_person(id) {
+            let t_fp = self.prof_on.then(Instant::now);
             self.finish_person(id);
+            if let Some(t) = t_fp {
+                self.adv_prof.finish_p_ns += t.elapsed().as_nanos() as u64;
+            }
+            let t_lr = self.prof_on.then(Instant::now);
             self.learn_from(id, before, part, at);
+            if let Some(t) = t_lr {
+                self.adv_prof.learn_ns += t.elapsed().as_nanos() as u64;
+            }
             if self.beings[id as usize].alive && self.beings[id as usize].trip.is_none() {
                 self.think_person(id);
             }
         } else {
+            let t_an = self.prof_on.then(Instant::now);
             self.finish_animal(id);
             self.beings[id as usize]
                 .brain
                 .end(End::Done, f64::from(self.now));
             if self.beings[id as usize].alive && self.beings[id as usize].trip.is_none() {
                 self.think_animal(id);
+            }
+            if let Some(t) = t_an {
+                self.adv_prof.animal_ns += t.elapsed().as_nanos() as u64;
             }
         }
     }
@@ -1080,9 +1117,17 @@ impl World {
             }
         }
         if trip.mode != Mode::Drive {
+            let t_wk = self.prof_on.then(Instant::now);
             self.walked(id, &trip.legs);
+            if let Some(t) = t_wk {
+                self.adv_prof.walked_ns += t.elapsed().as_nanos() as u64;
+            }
             if self.beings[id as usize].alive {
+                let t_pb = self.prof_on.then(Instant::now);
                 self.passes_by(id, &trip.legs);
+                if let Some(t) = t_pb {
+                    self.adv_prof.passes_ns += t.elapsed().as_nanos() as u64;
+                }
             }
             if self.is_person(id) && self.beings[id as usize].alive {
                 let mid = trip.legs.get(trip.legs.len() / 2);
@@ -1090,10 +1135,18 @@ impl World {
             }
         }
         if self.beings[id as usize].alive {
+            let t_si = self.prof_on.then(Instant::now);
             self.steps_in(id, place);
+            if let Some(t) = t_si {
+                self.adv_prof.steps_ns += t.elapsed().as_nanos() as u64;
+            }
         }
         if self.beings[id as usize].alive && self.beings[id as usize].trip.is_none() {
+            let t_bg = self.prof_on.then(Instant::now);
             self.begin(id, trip.plan);
+            if let Some(t) = t_bg {
+                self.adv_prof.begin_ns += t.elapsed().as_nanos() as u64;
+            }
         }
     }
 
