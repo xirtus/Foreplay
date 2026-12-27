@@ -45,14 +45,14 @@ use foreplay_anatomy::pose::{Affine, PoseSpec, Side};
 use foreplay_skin::{BodyMotion, SkinRegion};
 
 /// Seconds per tick; the result does not depend on the frame rate.
-const TICK: f32 = 1.0 / 240.0;
-const GRAVITY: Vec3A = Vec3A::new(0.0, -9.81, 0.0);
+pub(crate) const TICK: f32 = 1.0 / 240.0;
+pub(crate) const GRAVITY: Vec3A = Vec3A::new(0.0, -9.81, 0.0);
 /// Stiffness over density, m^2/s^2, of fat and of slack muscle.
 /// GUESS: 0.5 kPa and 2 kPa, inside the wide spread of published values.
 pub(crate) const FAT: f32 = 0.55;
-const MUSCLE: f32 = 2.0;
+pub(crate) const MUSCLE: f32 = 2.0;
 /// How much stiffer fully tensed muscle is. GUESS, elastography finds 5 to 15.
-const TENSED: f32 = 9.0;
+pub(crate) const TENSED: f32 = 9.0;
 /// The breasts hang on the chest wall and swing as one mass each, not as a
 /// layer. Swings per second for one that stands 5 cm off the ribs; deeper
 /// ones are slower. GUESS, set to the loose side of what was measured
@@ -61,42 +61,42 @@ const TENSED: f32 = 9.0;
 const HANG_HZ: f32 = 3.6;
 /// How much of its movement is the whole breast sliding on the ribs; the rest
 /// turns and stretches it about its root. GUESS.
-const SLIDE: f32 = 0.6;
+pub(crate) const SLIDE: f32 = 0.6;
 /// Skin stops a breast from below sooner than from above. GUESS.
-const SKIN_STOP: f32 = 1.6;
+pub(crate) const SKIN_STOP: f32 = 1.6;
 /// Damping, as a share of what would stop any swing. GUESS.
-const DAMPING: f32 = 0.3;
+pub(crate) const DAMPING: f32 = 0.3;
 /// The same for tensed muscle. Measured on the calf's skin in 32 runners: it
 /// rings at 10.5 Hz and dies away at 60 a second (PMC8370632), which is 0.9 of
 /// what would stop any swing.
-const TENSED_DAMPING: f32 = 0.9;
+pub(crate) const TENSED_DAMPING: f32 = 0.9;
 /// Muscle this tense damps that much. GUESS: about what a calf does in a run.
-const TENSED_AT: f32 = 0.4;
+pub(crate) const TENSED_AT: f32 = 0.4;
 /// How much stiffer the front half's tie to the rest is. GUESS.
-const TRAIL_STIFF: f32 = 4.0;
+pub(crate) const TRAIL_STIFF: f32 = 4.0;
 /// The same for the breasts. GUESS.
-const HANG_DAMPING: f32 = 0.16;
+pub(crate) const HANG_DAMPING: f32 = 0.16;
 /// Flesh resists being pressed or lifted off the bone more than sliding.
-const PRESS: f32 = 3.0;
+pub(crate) const PRESS: f32 = 3.0;
 /// Bones change speed no faster than this, m/s^2: a shin in a run and a hard
 /// landing get to about ten times gravity. Games stop a body, and plant a foot,
 /// from one frame to the next; the flesh takes that over a few hundredths of a
 /// second instead of snapping out and back. GUESS: rounded.
-const HARDEST: f32 = 100.0;
+pub(crate) const HARDEST: f32 = 100.0;
 /// Nothing moves further than this share of the layer's own thickness.
-const FAT_REACH: f32 = 0.8;
-const MUSCLE_REACH: f32 = 0.2;
+pub(crate) const FAT_REACH: f32 = 0.8;
+pub(crate) const MUSCLE_REACH: f32 = 0.2;
 
 /// What age does to the layer when [`JiggleControls::slack`] is 1. Old skin
 /// springs back less and creeps more, on every part of the body measured
 /// (doi 10.1007/BF00375720, doi 10.1111/j.1600-0846.2008.00302.x). GUESS: the
 /// amounts; those papers measured skin, not the flesh under it.
-const SLACK_SOFT: f32 = 0.9;
-const SLACK_REACH: f32 = 0.4;
+pub(crate) const SLACK_SOFT: f32 = 0.9;
+pub(crate) const SLACK_REACH: f32 = 0.4;
 /// The share of a swing that lags behind, and how long it takes to come back,
 /// seconds.
-const CREEP: f32 = 0.35;
-const CREEP_TIME: f32 = 0.45;
+pub(crate) const CREEP: f32 = 0.35;
+pub(crate) const CREEP_TIME: f32 = 0.45;
 
 /// Dials; 1 is true to life, 0 is off.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -162,46 +162,46 @@ pub struct JiggleDrive<'a> {
 #[derive(Clone, Debug)]
 pub struct Jiggle {
     pub controls: JiggleControls,
-    fat: Vec<f32>,
-    muscle: Vec<f32>,
-    hangs: [Hang; 2],
+    pub(crate) fat: Vec<f32>,
+    pub(crate) muscle: Vec<f32>,
+    pub(crate) hangs: [Hang; 2],
     /// How much of [`JiggleControls::slack`] each vertex feels.
-    loose: Vec<f32>,
+    pub(crate) loose: Vec<f32>,
     /// The part of the swing that comes back late.
-    creep: Vec<Vec3A>,
+    pub(crate) creep: Vec<Vec3A>,
     /// Extra stiffness from tight clothes.
-    support: Vec<f32>,
-    breath: Vec<f32>,
-    normals: Vec<Vec3A>,
-    rides: Vec<([u16; 4], [f32; 4])>,
+    pub(crate) support: Vec<f32>,
+    pub(crate) breath: Vec<f32>,
+    pub(crate) normals: Vec<Vec3A>,
+    pub(crate) rides: Vec<([u16; 4], [f32; 4])>,
     /// Neighbours of vertex `i`: `beside[from[i]..from[i + 1]]`.
-    beside: Vec<(u32, f32)>,
-    from: Vec<u32>,
+    pub(crate) beside: Vec<(u32, f32)>,
+    pub(crate) from: Vec<u32>,
     /// Down, seen from each bone when standing.
-    stand: Vec<Vec3A>,
+    pub(crate) stand: Vec<Vec3A>,
     /// Where the flesh is from the skin on the bones, and how fast it moves.
-    off: Vec<Vec3A>,
-    vel: Vec<Vec3A>,
+    pub(crate) off: Vec<Vec3A>,
+    pub(crate) vel: Vec<Vec3A>,
     /// The skin last frame, how fast it went, and at the last tick.
-    last: Vec<Vec3A>,
-    speed: Vec<Vec3A>,
-    pace: Vec<Vec3A>,
-    left: f32,
-    started: bool,
+    pub(crate) last: Vec<Vec3A>,
+    pub(crate) speed: Vec<Vec3A>,
+    pub(crate) pace: Vec<Vec3A>,
+    pub(crate) left: f32,
+    pub(crate) started: bool,
     out: Vec<[f32; 3]>,
 }
 
 /// One breast: a mass on a soft spring, and how much of its movement each
 /// vertex takes.
 #[derive(Clone, Debug, Default)]
-struct Hang {
-    share: Vec<(u32, f32)>,
-    depth: f32,
-    off: Vec3A,
-    vel: Vec3A,
+pub(crate) struct Hang {
+    pub(crate) share: Vec<(u32, f32)>,
+    pub(crate) depth: f32,
+    pub(crate) off: Vec3A,
+    pub(crate) vel: Vec3A,
     /// The front half trails the whole: a second, lighter mass on the first.
-    trail: Vec3A,
-    trail_vel: Vec3A,
+    pub(crate) trail: Vec3A,
+    pub(crate) trail_vel: Vec3A,
 }
 
 impl Hang {
@@ -238,7 +238,7 @@ impl Hang {
     }
 
     /// Spring rate over mass, 1/s^2.
-    fn stiffness(&self) -> f32 {
+    pub(crate) fn stiffness(&self) -> f32 {
         (std::f32::consts::TAU * HANG_HZ).powi(2) * (0.05 / self.depth.max(0.01)).min(3.0)
     }
 

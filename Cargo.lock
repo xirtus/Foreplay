@@ -2463,12 +2463,15 @@ name = "foreplay-people"
 version = "0.1.0"
 dependencies = [
  "bevy_math",
+ "bytemuck",
  "foreplay-anatomy",
  "foreplay-motion",
  "foreplay-skin",
  "image",
+ "pollster",
  "rayon",
  "savile",
+ "wgpu",
 ]
 
 [[package]]
