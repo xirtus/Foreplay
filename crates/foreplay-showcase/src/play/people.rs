@@ -34,6 +34,11 @@ pub const TOWN: [&str; 16] = [
     "Malia", "Anton",
 ];
 
+/// Who plays the townsfolk with a story, in the order of `rpg::content::roster`.
+pub const STORY: [&str; 14] = [
+    "Nazanin", "Kamal", "Klara", "Reza", "Navid", "Casimir", "Roya", "Altan", "Sorcha", "Yusuf", "Jelani", "Zofia", "Andre", "Makena",
+];
+
 /// Hair strands on the player's head. Each is drawn wider than a real hair, so
 /// that a few thousand cover the scalp.
 pub const HAIR: usize = foreplay_persona::finished::FULL_HAIR;

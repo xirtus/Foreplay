@@ -201,6 +201,7 @@ impl HostSession {
             game.alive.games.aside = aside;
             game.combat.pose_aside(aside);
             game.pose_aside = aside;
+            game.rpg.aside = aside;
             if let Some(c) = &mut game.alive.crowd {
                 c.aside = aside;
             }

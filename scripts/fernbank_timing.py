@@ -30,6 +30,7 @@ TEST = '''    #[test]
         g.alive.games.aside = aside;
         g.combat.pose_aside(aside);
         g.pose_aside = aside;
+        g.rpg.aside = aside;
         if let Some(c) = &mut g.alive.crowd {
             c.aside = aside;
         }
