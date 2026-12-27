@@ -1146,3 +1146,22 @@ All three Wave 4 `codepawl` finds were audited at their **primary upstream sourc
 - **`CORE4D` is `CC BY-NC 4.0` upstream** (`core4d.github.io` JSON-LD — even though a Hugging Face mirror tags it `mit`).
 - **`TRUMANS`**, **`InterHuman` (`CC BY-NC-SA 4.0` upstream despite HF `mit` tag)**, **`CMRobot/MotionDecode` (NC)**, **`GENEA 2022/2023` (upstream `TalkingWithHands32M` NC)**, **`HUMOTO` (no license file, Mixamo rig)**, **`DD100`/`Duolando` (`S-Lab 1.0`)**, **`CoMPAS3D` (`CC BY-NC 4.0`)**, **`Noitom HiPHI` (NC)**, **`AI4Animation` dog (`CC BY-NC 4.0`)**, **`Animal3D` (`CC BY-NC 4.0`)**, **`DISFA`/`BP4D`/`MEAD`/`Multiface`/`ETH-XGaze`/`MOYO` (NC/academic)** are **now enforced as `Right::Study` caps in `crates/foreplay-rehearsal/src/rights.rs`**, and `&rights` is now threaded into `animal::study` and `swimmer::study` so `Right::Study` takes never leak into `share()` fitting.
 - `rehearse` `rights.rs` also fails closed on missing/unreadable `rights.txt`, `..` traversal, symlink escapes into NC/outside dirs, case-insensitive `mixamorig`, negated `# verified-license` comments, and wildcard `*geno.fbx` exclusions.
+
+---
+
+## 10. Wave 7 — Full-Corpus Heap-1 Studies & `foreplay-rehearsal` Kintsugi Upgrades
+
+### Two `foreplay-rehearsal` Fixes
+1. **`read.rs` — `bvh_unit_scale()` auto-detection:** Previously `read_bvh` hardcoded `0.01` (`cm → m`), shrinking meter-scale BVHs (`exptech/g1-moves`) 100× too small. `bvh_unit_scale()` now inspects `HIERARCHY` offsets (`cm -> 0.01`, `in -> 0.0254`, `m -> 1.0`) with unit test `bvh_auto_scales_meters_cm_and_inches`.
+2. **`measure.rs` — Contiguous `Ours::poses` layout:** Flattened `Ours::poses` from `Vec<Vec<Vec3>>` to `Vec<[Vec3; POSE_JOINTS]>` (`POSE_JOINTS = 10`, zero per-pose heap allocations) with early-exit `near_sum()` and direct `&[[Vec3; POSE_JOINTS]]` input to `beat()`.
+
+### Live `rehearse --study` Results (Temporary `/tmp/w7-1016/` deleted after run; zero raw bytes committed)
+
+| Collection | License | Files | Fitted | Time (s) | `fit_off_cm` (avg / max) | `near_ours` (sec-wtd) | `strain > 2` | Lowest `near_ours` | Highest `near_ours` |
+|---|---|---:|---:|---:|---:|---:|---:|---|---|
+| **`codepawl/rocketbox-motions-glb`** (`skeleton/`) | **`MIT`** | 326 | **326/326** | 6,103.5 s (101.7 m) | **6.11 / 15.20** | **0.718** | 129/326 | `f-crouch-gestic`, `f-crouch-idle`, `f-sit-chair-breathe-01`, `f-sit-chair-gestic-shrug-01/02` (`0.00`) | `f-cell-phone-textmessage`, `f-documentfile-idle`, `f-drink-drinking`, `f-drink-idle`, `f-gestic-laugh-loud` (`1.00`) |
+| **`ACCAD`** (`Female1` + `Male1`, cm) | **`CC BY 3.0`** | 150 | **81/150** | 650.6 s (10.8 m) | **5.29 / 6.10** | **0.684** | 81/81 | `Fe_Female1_A08_CrouchToLie`, `A09_LieT2`, `A10_LieToCrouch`, `A11_CrawlForward`, `A12_CrawlBackwards` (`0.00`) | `Fe_Female1_A01_Stand`, `A02_Sway`, `A02_SwayT2`, `A04_Look`, `A15_SkipToStand` (`1.00`) |
+| **`exptech/g1-moves`** (first 10 BVHs, **meters**) | **`CC BY 4.0`** | 10 | **10/10** | 396.3 s (6.6 m) | **4.13 / 4.70** | **0.405** | 4/10 | `dance__B_DadDance` (`0.02`), `B_StretchDance` (`0.19`), `bonus__B_Fence2` (`0.24`), `B_SpiralDance` (`0.26`), `bonus__B_HandsUp` (`0.31`) | `bonus__B_HandsChop` (`0.76`), `bonus__B_Fence1` (`0.71`), `J_Dance0_StepTouch` (`0.55`), `B_WiggleDance` (`0.53`), `B_LongDance` (`0.46`) |
+
+- **`ACCAD Male1` honest rejection (`69/150`):** All 81 `Female1` takes fitted at `5.29 cm`; all 69 `Male1` BVHs were cleanly rejected by `fit.rs`'s `off >= 0.2` guard because their rest-pose spine points horizontally along `+X` rather than `+Y` (legs point `-Y`). Kept un-hacked until a proper rest-pose frame-alignment rule is warranted.
+- **Verification:** `cargo test -p foreplay-rehearsal --release --lib` passed (`34 passed; 0 failed`).
