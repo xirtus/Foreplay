@@ -535,7 +535,7 @@ enum Home {
 
 fn home(plan: &Plan) -> Home {
     match plan.name {
-        "trout" | "kingsalmon" | "piranha" => Home::River,
+        "trout" | "koi" | "goldkoi" | "carp" | "kingsalmon" | "piranha" => Home::River,
         "tuna" | "roosterfish" | "dorado" | "sardine" | "anchovy" | "greenjack" | "sunfish"
         | "marlin" | "anglerfish" => Home::Blue,
         _ => Home::Reef,
@@ -578,10 +578,14 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         Map::new(&hide, [0.0, to, 0.0, 1.0], [cut(4096.0), cut(3600.0)])
     });
     // A flatfish has another skin on the side it lies on.
-    let under = plan
-        .dress
-        .flat
-        .map(|_| Map::new(&Hide::under(plan), [0.0, plan.end(), 0.0, 1.0], [2048, 900]));
+    let under = plan.right().map(|right| {
+        let fine = if plan.dress.unlike {
+            [cut(4096.0), cut(1800.0)]
+        } else {
+            [2048, 900]
+        };
+        Map::new(&right, [0.0, plan.end(), 0.0, 1.0], fine)
+    });
     println!("skin {:.1} s", start.elapsed().as_secs_f32());
     let mut tris = Vec::new();
     let mut rng = Rng(3);

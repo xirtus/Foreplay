@@ -17,6 +17,7 @@ pub mod eel;
 pub mod flat;
 mod hide;
 pub mod kelp;
+pub mod koi;
 pub mod open;
 pub mod parrotfish;
 pub mod rare;
@@ -168,6 +169,8 @@ pub struct Dress {
     pub folds: Option<fn(Vec2, f32) -> [f32; 2]>,
     /// For one that lies on its right side.
     pub flat: Option<Flat>,
+    /// Whether its flanks are marked unlike each other, as in koi.
+    pub unlike: bool,
     /// The free bones of the upper jaw, which swing down as the mouth opens
     /// and close it at the sides: how far back from the tip of the snout to the
     /// corner of the lips they reach on the lower jaw, and their colour.
@@ -292,6 +295,7 @@ const BARE: Dress = Dress {
     flaps: &[],
     folds: None,
     flat: None,
+    unlike: false,
     jaw: None,
     fleshy: 0.0,
     arm: 0.0,
@@ -360,6 +364,12 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// The skin of its right flank, if it is unlike the left one.
+    #[must_use]
+    pub fn right(&'static self) -> Option<Hide> {
+        (self.dress.flat.is_some() || self.dress.unlike).then(|| Hide::under(self))
+    }
+
     /// Height of its back at `x`, without fins.
     #[must_use]
     pub fn back_at(&self, x: f32) -> f32 {
@@ -448,6 +458,9 @@ const SOFT: Fin = Fin {
 /// All of them.
 pub static ALL: &[&Plan] = &[
     &trout::RAINBOW,
+    &koi::KOI,
+    &koi::GOLD,
+    &koi::CARP,
     &parrotfish::BLUEBARRED,
     &tuna::YELLOWFIN,
     &kelp::GARIBALDI,
