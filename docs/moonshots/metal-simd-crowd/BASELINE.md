@@ -13,8 +13,8 @@
 
 ## Problem Size & Compute Floor (`N = 10,000`)
 - Network topology: 3-layer SiLU MLP `18 -> H -> H -> 132` (`22` body joints × `6D` ortho6d).
-- `100style_cmu (256)`: `2.0787 GFLOPs` total (`L0=0.092`, `L1=1.311`, `L2=0.676`), `FP16` weights `~203 KiB` (L1/L2 resident).
-- `v4_master (512)` / `v6_apex (512)`: `7.2755 GFLOPs` total (`L0=0.184`, `L1=5.243`, `L2=1.352` padded `144`), `FP16` weights `~673 KiB`.
+- `100style_cmu (256)`: `2.0787 GFLOPs` unpadded (`L0=0.0922`, `L1=1.3107`, `L2=0.6758`), `FP16` weights-only `203.0 KiB` (`209.2 KiB` full packed model, L1/L2 resident).
+- `v4_master (512)` / `v6_apex (512)`: `6.7789 GFLOPs` unpadded (`L0=0.1843`, `L1=5.2429`, `L2=1.3517`; `6.9018 GFLOPs` with `L2` padded to `144`), `FP16` weights-only `662.0 KiB` (`673.2 KiB` full packed model).
 - Kill gate: `gpu_p50 <= 0.60 ms` on `100style_cmu (256)` at `N = 10,000` AND `mean_deg <= 1.50°` vs `f32` CPU reference.
 
 ## Measured Incumbent Baseline (`bench_instinct_crowd_gpu`, portable WGSL `Capabilities::empty()`)
