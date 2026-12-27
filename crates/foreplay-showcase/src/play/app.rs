@@ -607,6 +607,10 @@ pub struct ScriptEvent {
     pub panel: Option<bool>,
     /// Show or hide the player's numbers and hints.
     pub hud: Option<bool>,
+    /// The clock goes on to this hour at once.
+    pub hour: Option<f32>,
+    /// Whom the camera watches from here on, in the words of `FP_WATCH_LIFE`; nobody when empty.
+    pub watch: Option<String>,
     pub shot: Option<String>,
     /// Move the bodies 60 times a second between the shots too, as on a
     /// screen: what happens to the feet then happens in a scripted run.
@@ -778,7 +782,13 @@ pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScr
         out.push(ShotReport { name: name.to_string(), path, t, frame_ms: ms });
         Ok(())
     };
-    let settings = |panel: &mut SettingsPanel, e: &ScriptEvent| {
+    let settings = |game: &mut dyn Game, panel: &mut SettingsPanel, e: &ScriptEvent| {
+        if let Some(h) = e.hour {
+            game.goes_on_to(h);
+        }
+        if let Some(w) = &e.watch {
+            game.watches(w);
+        }
         if let Some(g) = &e.graphics {
             panel.settings.set(g)?;
         }
@@ -786,7 +796,7 @@ pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScr
         Ok::<_, String>(())
     };
     for e in script.events.iter().filter(|e| tick_at(e.t) == 0) {
-        settings(&mut panel, e)?;
+        settings(game, &mut panel, e)?;
         if let Some(s) = &e.shot {
             shoot(renderer, game, &panel, s, 0.0)?;
         }
@@ -797,7 +807,7 @@ pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScr
         let t = (n as f64 * TICK) as f32;
         game.step_120hz(&input, t);
         for e in script.events.iter().filter(|e| tick_at(e.t) == n) {
-            settings(&mut panel, e)?;
+            settings(game, &mut panel, e)?;
         }
         live = script.events.iter().filter(|e| tick_at(e.t) == n).filter_map(|e| e.live).last().unwrap_or(live);
         if live && shots.is_empty() && n % 2 == 0 {

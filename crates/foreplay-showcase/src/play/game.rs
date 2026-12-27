@@ -431,6 +431,8 @@ pub struct IslandGame {
     posed_from: Vec3,
     /// The player poses beside the game where that can be, a picture late ([`super::hero::person::PersonBody::aside`]).
     pub pose_aside: bool,
+    /// Whom the camera watches of the townspeople, each for half a second in turn.
+    watched: Vec<Watch>,
     fov: f32,
     fov_scale: f32,
     shake: f32,
@@ -849,6 +851,7 @@ impl IslandGame {
             seen: (Vec3::ZERO, Vec3::Z),
             posed_from: Vec3::ZERO,
             pose_aside: false,
+            watched: watch(&std::env::var("FP_WATCH_LIFE").unwrap_or_default()),
             fov: 68.0,
             fov_scale: 1.0,
             shake: 0.0,
@@ -2287,14 +2290,7 @@ impl Game for IslandGame {
         // FP_WATCH_LIFE=who,metres,degrees[;…]: the same for passers-by; who is a number, or what
         // somebody uses, as "cafe table", "bench" or "chat". 0 degrees is from their front. A fourth
         // number is how high to look, level: 1.55 for a face.
-        static LIFE: std::sync::LazyLock<Vec<(String, f32, f32, Option<f32>)>> = std::sync::LazyLock::new(|| {
-            let v = std::env::var("FP_WATCH_LIFE").unwrap_or_default();
-            v.split(';').filter_map(|b| {
-                let [w, far, a, high @ ..] = &b.split(',').collect::<Vec<_>>()[..] else { return None };
-                Some((w.to_string(), far.parse().ok()?, a.parse().ok()?, high.first().and_then(|h| h.parse().ok())))
-            }).collect()
-        });
-        let watched = LIFE.get((t * 2.0) as usize % LIFE.len().max(1));
+        let watched = self.watched.get((t * 2.0) as usize % self.watched.len().max(1));
         let (eye, target) = match watched.and_then(|(who, far, a, high)| Some((self.alive.crowd.as_ref()?.whereabouts(who)?, *far, a.to_radians(), high))) {
             Some(((at, yaw), far, a, high)) => (at + Vec3::new((yaw + a).sin() * far, high.unwrap_or(1.25 + 0.12 * far), (yaw + a).cos() * far), at + Vec3::Y * high.unwrap_or(0.95)),
             None => (eye, target),
@@ -2389,6 +2385,25 @@ impl Game for IslandGame {
         self.stats = Some((fps, frame_ms, render_scale));
         self.alive.live = true;
     }
+
+    fn goes_on_to(&mut self, hour: f32) {
+        self.alive.weather.hour = hour.rem_euclid(24.0);
+    }
+
+    fn watches(&mut self, whom: &str) {
+        self.watched = watch(whom);
+    }
+}
+
+/// Who, metres, degrees and how high to look: see `FP_WATCH_LIFE`.
+type Watch = (String, f32, f32, Option<f32>);
+
+fn watch(all: &str) -> Vec<Watch> {
+    let one = |b: &str| {
+        let [w, far, a, high @ ..] = &b.split(',').collect::<Vec<_>>()[..] else { return None };
+        Some((w.to_string(), far.parse().ok()?, a.parse().ok()?, high.first().and_then(|h| h.parse().ok())))
+    };
+    all.split(';').filter_map(one).collect()
 }
 
 #[cfg(test)]

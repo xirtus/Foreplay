@@ -435,16 +435,9 @@ impl Crowd {
     /// [`Self::hour`] there.
     pub fn live_here(&mut self, lay: &Layout, world: &dyn WorldQuery) {
         let Some(mut lives) = Lives::new(lay, &self.nav, world, &mut self.stands, self.walkers.len(), self.hour) else { return };
-        for (i, w) in self.walkers.iter_mut().enumerate() {
+        for i in 0..self.walkers.len() {
             lives.is_called(i, TOWN.get(i).copied(), None);
-            let (_, place, mode) = lives.doing(i);
-            let door = lives.door(lives.at(i));
-            w.pos = Vec3::new(door.at.x, self.nav.stand_height(world, door.at), door.at.y);
-            w.yaw = wrap_pi(door.yaw + std::f32::consts::PI);
-            w.route.clear();
-            w.linger = 0.0;
-            // Who is out already comes out of the door first.
-            w.inside = Some(if mode.is_some() { lives.at(i) } else { place });
+            self.goes_in(i, &lives, world);
         }
         if let Some(c) = &lay.clinic {
             for b in c.spots().beds {
@@ -461,6 +454,49 @@ impl Crowd {
             let two = n.get(1).zip(n.get(2)).map(|(a, b)| [*a as usize, *b as usize]);
             Some((*n.first()?, two.filter(|t| t.iter().all(|i| *i < size()))))
         });
+    }
+
+    /// Walker `i` is behind the door where they are now; who is out already comes out of it first.
+    fn goes_in(&mut self, i: usize, lives: &Lives, world: &dyn WorldQuery) {
+        let (_, place, mode) = lives.doing(i);
+        let door = lives.door(lives.at(i));
+        let w = &mut self.walkers[i];
+        w.pos = Vec3::new(door.at.x, self.nav.stand_height(world, door.at), door.at.y);
+        w.yaw = wrap_pi(door.yaw + std::f32::consts::PI);
+        w.route.clear();
+        w.linger = 0.0;
+        w.inside = Some(if mode.is_some() { lives.at(i) } else { place });
+    }
+
+    /// The clock has jumped ahead: whatever they were at is over.
+    fn later(&mut self, world: &dyn WorldQuery) {
+        let Some(mut lives) = self.lives.take() else { return };
+        for mut f in std::mem::take(&mut self.fights) {
+            for k in 0..2 {
+                if f.in_it[k] && let Some(slot) = self.people.get_mut(f.who[k]) {
+                    *slot = f.gives_back(k);
+                }
+            }
+        }
+        for d in std::mem::take(&mut self.downs) {
+            let i = d.who;
+            if let Some(slot) = self.people.get_mut(i) {
+                *slot = d.gives_back();
+            }
+        }
+        for i in 0..self.walkers.len() {
+            lives.lets_go(i, &mut self.stands);
+            let w = &mut self.walkers[i];
+            if let Some((spot, _)) = w.bed.take() {
+                self.stands.free(&spot, w.who);
+            }
+            if let Some(e) = w.errand.take() {
+                self.stands.free(&e.spot, w.who);
+            }
+            (w.game, w.goal, w.aim, w.lies, w.body, w.speed) = (None, None, None, None, Chooser::default(), 0.0);
+            self.goes_in(i, &lives, world);
+        }
+        self.lives = Some(lives);
     }
 
     /// Dress the passers-by as Persona people (`foreplay-people`: real
@@ -900,8 +936,10 @@ impl Crowd {
 
     /// The living town goes on, and every walker hears what is next.
     fn lives_on(&mut self, dt: f32, world: &dyn WorldQuery, avoid: &[(Vec3, f32)]) {
+        if self.lives.as_mut().is_some_and(|l| l.step(dt, self.hour)) {
+            self.later(world);
+        }
         let Some(lives) = &mut self.lives else { return };
-        lives.step(dt, self.hour);
         lives.makes_room(world, avoid, &self.fights.iter().map(|f| f.who).collect::<Vec<_>>());
         for (i, w) in self.walkers.iter_mut().enumerate() {
             if self.fights.iter().any(|f| f.of(i).is_some()) {
@@ -1813,6 +1851,34 @@ mod tests {
             return;
         }
         panic!("nobody went to a bench");
+    }
+
+    /// Whoever sleeps till the evening finds the town where its day has got to: they come out of
+    /// their doors, sit down where they want to, and are at home by night.
+    #[test]
+    fn a_jump_of_the_clock_leaves_everybody_in_their_day() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        c.hour = 9.0;
+        c.live_here(lay, &world);
+        let dt = 1.0 / 20.0;
+        let mut out = Vec::new();
+        for hour in [9.0, 12.2, 19.0, 3.0] {
+            c.hour = hour;
+            let (mut most, mut at_it) = (0, 0);
+            for step in 0..(90 * 20) {
+                c.hour = hour + step as f32 * dt / 150.0;
+                c.step(dt, &world, &[]);
+                most = most.max(c.walkers.iter().filter(|w| w.inside.is_none()).count());
+                at_it = at_it.max(c.walkers.iter().filter(|w| w.errand.is_some_and(|e| e.at_it.is_some())).count());
+            }
+            let now = c.walkers.iter().filter(|w| w.inside.is_none()).count();
+            println!("{hour:4.1}: at most {most} out, {at_it} at a thing; {now} out after 90 seconds");
+            out.push((most, at_it, now));
+        }
+        assert!(out[1].0 >= 3 && out[1].1 >= 1, "nobody is out at noon: {out:?}");
+        assert!(out[3].2 <= 1, "they are up at night: {out:?}");
     }
 
     /// Somebody is beaten badly: they walk to the clinic, are brought to the hospital, lie in one of its
