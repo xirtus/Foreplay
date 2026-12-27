@@ -212,6 +212,8 @@ pub enum SimError {
     SlopeTooSteep { slope_deg: f32, max_slope_deg: f32 },
     #[error("placement overlaps an existing obstacle")]
     PlacementOverlap,
+    #[error("non-finite modifier value {value} for stat {stat:?}")]
+    NonFiniteStatValue { stat: StatId, value: f64 },
     #[error("building placement error: {0}")]
     Building(String),
     #[error("serialization error: {0}")]
