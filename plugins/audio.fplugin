@@ -2,7 +2,7 @@
   "id": "audio",
   "name": "Audio",
   "category": "audio",
-  "summary": "Spatial 3D audio, acoustic ray tracing, procedural synthesis (skate foley), physical MetaSound-style graphs, interactive music, codecs.",
+  "summary": "Spatial 3D audio, acoustic ray tracing, procedural synthesis (skate foley), physical MetaSound-style graphs, interactive music, codecs, people who talk or sing from where they stand (IslandSoundscape::set_voice).",
   "status": "shipping",
   "crate": "foreplay-audio",
   "paths": [
@@ -10,7 +10,8 @@
   ],
   "entry": [
     "AudioListener3D",
-    "SkateFoleySynth"
+    "SkateFoleySynth",
+    "IslandSoundscape"
   ],
   "used_by": [],
   "controls": {},

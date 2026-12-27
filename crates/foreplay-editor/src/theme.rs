@@ -12,6 +12,7 @@ use egui::{
     Color32, CornerRadius, Margin, Stroke, Visuals,
     style::{WidgetVisuals, Widgets},
 };
+use std::sync::{Arc, Weak};
 
 /// Active editor theme preset.
 #[derive(
@@ -108,8 +109,74 @@ pub const COLOR_AXIS_X: Color32 = Color32::from_rgb(0xeb, 0x4b, 0x4b); // Red
 pub const COLOR_AXIS_Y: Color32 = Color32::from_rgb(0x4b, 0xeb, 0x4b); // Green
 pub const COLOR_AXIS_Z: Color32 = Color32::from_rgb(0x4b, 0x7b, 0xeb); // Blue
 
+#[derive(Clone)]
+struct AppliedThemeState {
+    preset: EditorThemePreset,
+    active_theme: egui::Theme,
+    installed_style: Weak<egui::Style>,
+}
+
+fn applied_theme_id() -> egui::Id {
+    egui::Id::new("foreplay_applied_theme")
+}
+
+fn record_applied_theme(
+    ctx: &egui::Context,
+    preset: EditorThemePreset,
+    active_theme: egui::Theme,
+    installed: &Arc<egui::Style>,
+) {
+    let state = AppliedThemeState {
+        preset,
+        active_theme,
+        installed_style: Arc::downgrade(installed),
+    };
+    ctx.data_mut(|d| d.insert_temp(applied_theme_id(), state));
+}
+
+fn install_theme_style(
+    ctx: &egui::Context,
+    preset: EditorThemePreset,
+    visuals: Visuals,
+    button_padding: egui::Vec2,
+    window_margin: Margin,
+) {
+    let active_theme = ctx.theme();
+    let mut style = (*ctx.style_of(active_theme)).clone();
+    style.visuals = visuals;
+    style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+    style.spacing.button_padding = button_padding;
+    style.spacing.window_margin = window_margin;
+    let installed = Arc::new(style);
+    ctx.set_style_of(active_theme, Arc::clone(&installed));
+    if active_theme != egui::Theme::Dark {
+        ctx.set_style_of(egui::Theme::Dark, Arc::clone(&installed));
+    }
+    record_applied_theme(ctx, preset, active_theme, &installed);
+}
+
 /// Applies the active editor theme preset to an `egui::Context`.
+///
+/// Tracks `(preset, ctx.theme(), Weak<egui::Style>)` per `egui::Context` so repeated
+/// per-frame calls with an unchanged preset, theme slot, and installed `Style` return
+/// in O(1) without rebuilding `Visuals` or cloning `Style`. External `ctx.set_visuals`,
+/// `ctx.style_mut_of`, `ctx.set_style_of`, or `ctx.set_theme` calls invalidate the guard
+/// immediately (the stored `Weak` forces `Arc::make_mut` to allocate a new `Style` `Arc`
+/// without pinning the replaced `Style` data or risking pointer ABA).
 pub fn apply_theme(ctx: &egui::Context, preset: EditorThemePreset) {
+    let active_theme = ctx.theme();
+    let current_style = ctx.style_of(active_theme);
+    let id = applied_theme_id();
+    let is_current = ctx.data(|d| {
+        d.get_temp::<AppliedThemeState>(id).is_some_and(|state| {
+            state.preset == preset
+                && state.active_theme == active_theme
+                && std::ptr::eq(state.installed_style.as_ptr(), Arc::as_ptr(&current_style))
+        })
+    });
+    if is_current {
+        return;
+    }
     match preset {
         EditorThemePreset::SexOsDarkGlass => apply_sexos_dark_glass_theme(ctx),
         EditorThemePreset::StudioObsidianPro => apply_studio_obsidian_theme(ctx),
@@ -174,13 +241,13 @@ pub fn apply_sexos_dark_glass_theme(ctx: &egui::Context) {
         },
     };
 
-    ctx.set_visuals(visuals);
-
-    let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
-    style.spacing.item_spacing = egui::vec2(6.0, 4.0);
-    style.spacing.button_padding = egui::vec2(8.0, 5.0);
-    style.spacing.window_margin = Margin::same(8);
-    ctx.set_style_of(egui::Theme::Dark, style);
+    install_theme_style(
+        ctx,
+        EditorThemePreset::SexOsDarkGlass,
+        visuals,
+        egui::vec2(8.0, 5.0),
+        Margin::same(8),
+    );
 }
 
 /// Applies the macOS Logic Pro 11 + Final Cut Pro 11 "Studio Obsidian & Chroma" luxury styling.
@@ -240,13 +307,13 @@ pub fn apply_studio_obsidian_theme(ctx: &egui::Context) {
         },
     };
 
-    ctx.set_visuals(visuals);
-
-    let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
-    style.spacing.item_spacing = egui::vec2(6.0, 4.0);
-    style.spacing.button_padding = egui::vec2(8.0, 5.0);
-    style.spacing.window_margin = Margin::same(8);
-    ctx.set_style_of(egui::Theme::Dark, style);
+    install_theme_style(
+        ctx,
+        EditorThemePreset::StudioObsidianPro,
+        visuals,
+        egui::vec2(8.0, 5.0),
+        Margin::same(8),
+    );
 }
 
 /// Applies the Godot 4 dark-blue / slate editor visual styling to an `egui::Context`.
@@ -306,11 +373,147 @@ pub fn apply_godot_theme(ctx: &egui::Context) {
         },
     };
 
-    ctx.set_visuals(visuals);
+    install_theme_style(
+        ctx,
+        EditorThemePreset::ClassicGodotSlate,
+        visuals,
+        egui::vec2(8.0, 4.0),
+        Margin::same(6),
+    );
+}
 
-    let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
-    style.spacing.item_spacing = egui::vec2(6.0, 4.0);
-    style.spacing.button_padding = egui::vec2(8.0, 4.0);
-    style.spacing.window_margin = Margin::same(6);
-    ctx.set_style_of(egui::Theme::Dark, style);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    fn stats_us(mut samples_ns: Vec<u128>) -> (f64, f64, f64) {
+        samples_ns.sort_unstable();
+        let min = samples_ns[0] as f64 / 1_000.0;
+        let p50 = samples_ns[samples_ns.len() / 2] as f64 / 1_000.0;
+        let p99_idx = ((samples_ns.len() - 1) * 99) / 100;
+        let p99 = samples_ns[p99_idx] as f64 / 1_000.0;
+        (min, p50, p99)
+    }
+
+    #[test]
+    fn apply_theme_skips_unchanged_and_switches_immediately() {
+        let ctx = egui::Context::default();
+        ctx.set_theme(egui::Theme::Dark);
+
+        apply_theme(&ctx, EditorThemePreset::SexOsDarkGlass);
+        let installed_sexos = ctx.style_of(egui::Theme::Dark);
+        assert_eq!(
+            installed_sexos.visuals.panel_fill,
+            Color32::from_rgb(0x09, 0x0b, 0x10)
+        );
+        let state = ctx
+            .data(|d| d.get_temp::<AppliedThemeState>(applied_theme_id()))
+            .expect("applied theme state recorded");
+        assert_eq!(state.preset, EditorThemePreset::SexOsDarkGlass);
+        assert_eq!(state.active_theme, egui::Theme::Dark);
+
+        // Same (preset, active_theme, Style Arc) must skip in O(1), keeping the exact Arc.
+        apply_theme(&ctx, EditorThemePreset::SexOsDarkGlass);
+        assert!(Arc::ptr_eq(&installed_sexos, &ctx.style_of(egui::Theme::Dark)));
+
+        // External ctx.style_mut_of must invalidate the guard via Arc::make_mut copy-on-write.
+        ctx.style_mut_of(egui::Theme::Dark, |s| {
+            s.visuals.panel_fill = Color32::RED;
+        });
+        apply_theme(&ctx, EditorThemePreset::SexOsDarkGlass);
+        assert_eq!(
+            ctx.style_of(egui::Theme::Dark).visuals.panel_fill,
+            Color32::from_rgb(0x09, 0x0b, 0x10)
+        );
+
+        // External ctx.set_visuals must also invalidate the guard and be restored.
+        let mut custom_visuals = Visuals::light();
+        custom_visuals.panel_fill = Color32::BLUE;
+        ctx.set_visuals(custom_visuals);
+        apply_theme(&ctx, EditorThemePreset::SexOsDarkGlass);
+        assert_eq!(
+            ctx.style_of(egui::Theme::Dark).visuals.panel_fill,
+            Color32::from_rgb(0x09, 0x0b, 0x10)
+        );
+
+        // Switching presets must apply immediately and identically.
+        apply_theme(&ctx, EditorThemePreset::StudioObsidianPro);
+        assert_eq!(
+            ctx.style_of(egui::Theme::Dark).visuals.panel_fill,
+            STUDIO_OBSIDIAN_PANEL
+        );
+        assert_eq!(
+            ctx.style_of(egui::Theme::Dark).spacing.window_margin,
+            Margin::same(8)
+        );
+
+        apply_theme(&ctx, EditorThemePreset::ClassicGodotSlate);
+        assert_eq!(
+            ctx.style_of(egui::Theme::Dark).visuals.panel_fill,
+            COLOR_PANEL_BG
+        );
+        assert_eq!(
+            ctx.style_of(egui::Theme::Dark).spacing.button_padding,
+            egui::vec2(8.0, 4.0)
+        );
+        assert_eq!(
+            ctx.style_of(egui::Theme::Dark).spacing.window_margin,
+            Margin::same(6)
+        );
+
+        // External ctx.set_theme(Light) must invalidate the guard and apply visuals + spacing
+        // consistently to the active Light slot without drifting from Dark.
+        ctx.set_theme(egui::Theme::Light);
+        apply_theme(&ctx, EditorThemePreset::ClassicGodotSlate);
+        assert_eq!(
+            ctx.style_of(egui::Theme::Light).visuals.panel_fill,
+            COLOR_PANEL_BG
+        );
+        assert_eq!(
+            ctx.style_of(egui::Theme::Light).spacing.window_margin,
+            Margin::same(6)
+        );
+        assert_eq!(
+            ctx.style_of(egui::Theme::Dark).visuals.panel_fill,
+            COLOR_PANEL_BG
+        );
+
+        // Direct theme call also updates the cached guard so subsequent apply_theme skips.
+        apply_sexos_dark_glass_theme(&ctx);
+        let direct_style = ctx.style_of(egui::Theme::Light);
+        assert_eq!(
+            direct_style.visuals.panel_fill,
+            Color32::from_rgb(0x09, 0x0b, 0x10)
+        );
+        apply_theme(&ctx, EditorThemePreset::SexOsDarkGlass);
+        assert!(Arc::ptr_eq(&direct_style, &ctx.style_of(egui::Theme::Light)));
+    }
+
+    #[test]
+    #[ignore = "explicit release timing benchmark"]
+    fn bench_apply_theme_guarded_vs_unguarded() {
+        let ctx = egui::Context::default();
+        apply_theme(&ctx, EditorThemePreset::StudioObsidianPro);
+
+        let mut old_ns = Vec::with_capacity(500);
+        let mut new_ns = Vec::with_capacity(500);
+        for _ in 0..500 {
+            let t0 = Instant::now();
+            apply_studio_obsidian_theme(black_box(&ctx));
+            old_ns.push(t0.elapsed().as_nanos());
+
+            let t1 = Instant::now();
+            apply_theme(black_box(&ctx), black_box(EditorThemePreset::StudioObsidianPro));
+            new_ns.push(t1.elapsed().as_nanos());
+        }
+
+        let (old_min, old_p50, old_p99) = stats_us(old_ns);
+        let (new_min, new_p50, new_p99) = stats_us(new_ns);
+        eprintln!(
+            "BENCH apply_theme (same preset, 500 iters):\n  old_unguarded min={old_min:.3}us p50={old_p50:.3}us p99={old_p99:.3}us\n  new_guarded   min={new_min:.3}us p50={new_p50:.3}us p99={new_p99:.3}us\n  speedup p50={:.1}x",
+            old_p50 / new_p50.max(0.001)
+        );
+    }
 }

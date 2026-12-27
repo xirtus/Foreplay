@@ -2,8 +2,8 @@
 
 An animal moved by its bones alone looks like a stiff costume. `foreplay_fauna::Soft`
 remembers the last moment and adds what the bones leave out. It is one file for
-every animal; the pig, the cow, the bull and the five big cats (tiger, lion,
-lioness, leopard, mountain lion) use it so far.
+every animal; the pig, the cow, the bull, the five big cats (tiger, lion,
+lioness, leopard, mountain lion) and the grey wolves, full and lean, use it so far.
 
 | What you see | What makes it |
 | --- | --- |
@@ -11,6 +11,8 @@ lioness, leopard, mountain lion) use it so far.
 | The folds at shoulder and flank swell and flatten | the skin there gathers or stretches, and the bulge follows its area |
 | A cat's belly pouch, chest and throat sway | pads that are mostly loose skin and hang like a bag |
 | Mane, cheek ruff and belly fringe follow late | every hair longer than 2.5 cm is a thin beam held in the skin (`sway.rs`) |
+| A wolf's ruff, cape, breeches and throat come along with its coat | loose skin at the side of the neck, over the shoulder, behind the thigh and at the throat |
+| A wolf's tail swings behind the hips | it hangs like a rope, two and a half times stiffer |
 | Shoulder and thigh tense in turn | the weight on each leg, from which feet stand and how the trunk speeds up |
 
 ```rust
@@ -29,6 +31,10 @@ is longer than 2.5 cm. How fast follows from the length alone. 5 cm nods about
 seven times a second, a mane of 20 cm hangs and swings once or twice, and 1 cm
 stays stiff.
 
+Under the long hair of a wolf, a coyote or a red fox stands wool that holds it
+up: only the 43 % that sticks out is free. So a wolf's coat moves mostly with
+the skin it grows on, and only the ends of its longest hair nod.
+
 - A furred body (`body.furred(locks)`) comes back with its locks bent.
 - Whoever draws hair by hair asks `soft.tips(&body)` how far the end of the hair at
   each vertex is away, and bends each hair by the square of the way along it, as
@@ -45,7 +51,7 @@ stays stiff.
 Skin made of many small linked pieces works too: the pads move finished skin by
 bone and distance, not by piece.
 
-The cats' pads (`cat_pads.rs`) are not written down in numbers: they are found on
+The pads of the cats and the wolves (`loose_skin.rs`) are not written down in numbers: they are found on
 the skin from the bones, so they follow when a body is reshaped.
 
 ## What is measured
@@ -57,6 +63,8 @@ the skin from the bones, so they follow when a body is reshaped.
 - Muscles switch on in 15 ms and let go in 50 ms. These are the values of young
   people (Thelen 2003, [doi](https://doi.org/10.1115/1.1531112)).
 
+- On the neck of a blue fox the wool is 28 mm long and the hair over it 49 mm
+  (Korhonen and Harri 1986, in [this copy](https://archive.org/details/biostor-183167)).
 - A hair 80 µm thick, as in people and bears, with 4 GPa and 1300 kg/m³
   (Yang 2020; Goldstein 2012, [arXiv](https://arxiv.org/abs/1204.0371)).
 
@@ -65,9 +73,10 @@ the skin from the bones, so they follow when a body is reshaped.
 Marked `GUESS` in `soft.rs`: how much softer fat gets in a large swing, how much
 the swing is damped, how far a pad can go, how much a fold swells, and that an
 animal's muscles are as quick as a person's. The depths of the pig's pads are
-estimates too. For the cats: how deep and how loose every pad is, that their long
-hair is as thick as a bear's, how much air and rubbing slow it, and how much wind
-gets into a coat (`cat_pads.rs`, `sway.rs`). No film of a pig with marks on its skin was found to check them by.
+estimates too. For the cats and the wolves: how deep and how loose every pad is,
+how stiff a wolf's tail is held, that a wolf's wool is as long for its hair as a
+fox's, that long hair is as thick as a bear's, how much air and rubbing slow it, and how much wind
+gets into a coat (`loose_skin.rs`, `sway.rs`). No film of a pig with marks on its skin was found to check them by.
 
 ## What they do at a walk
 
@@ -93,6 +102,9 @@ millimetres:
 | Chest | 16 | 33 | 17 | 10 |
 | Throat | 15 | 29 | 15 | 9 |
 | Ends of the hair on neck and nape | 6 | 36 | 16 | 1 |
+
+A wolf's ruff, chest and throat move by 13 to 20 mm from the first step on at
+0.8 m/s, the skin over its shoulders by about 10, and its tail by 34 to 44.
 
 ## Not there yet
 

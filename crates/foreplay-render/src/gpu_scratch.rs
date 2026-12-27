@@ -633,11 +633,34 @@ pub fn map_and_wait_read_buffers(
         });
         receivers.push(rx);
     }
-    device.poll(wgpu::PollType::wait_indefinitely())?;
+    device.poll(wgpu::PollType::wait_indefinitely()).inspect_err(|_| {
+        for &buf in buffers {
+            buf.unmap();
+        }
+    })?;
+    let mut first_err: Option<RenderHardwareError> = None;
     for rx in receivers {
-        rx.recv()
-            .map_err(|_| RenderHardwareError::Execution("GPU readback channel closed".into()))?
-            .map_err(RenderHardwareError::BufferMap)?;
+        match rx.recv() {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                if first_err.is_none() {
+                    first_err = Some(RenderHardwareError::BufferMap(e));
+                }
+            }
+            Err(_) => {
+                if first_err.is_none() {
+                    first_err = Some(RenderHardwareError::Execution(
+                        "GPU readback channel closed".into(),
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(err) = first_err {
+        for &buf in buffers {
+            buf.unmap();
+        }
+        return Err(err);
     }
     Ok(())
 }
@@ -888,13 +911,16 @@ impl GpuAllocMetrics {
     }
 }
 
-/// Persistent grow-only `wgpu::Buffer` slot tracking capacity, usage flags, and reallocation generation.
+/// Persistent grow-only `wgpu::Buffer` slot tracking capacity, usage flags, reallocation generation,
+/// and an optional CPU upload hash for opt-in dirty skipping via [`Self::write_bytes_if_changed`].
 #[derive(Debug)]
 pub struct GpuBufferSlot {
     buffer: Option<wgpu::Buffer>,
     capacity: u64,
     usage: wgpu::BufferUsages,
     generation: u64,
+    last_write_hash: Option<u64>,
+    last_write_len: usize,
 }
 
 impl Default for GpuBufferSlot {
@@ -904,6 +930,8 @@ impl Default for GpuBufferSlot {
             capacity: 0,
             usage: wgpu::BufferUsages::empty(),
             generation: 0,
+            last_write_hash: None,
+            last_write_len: 0,
         }
     }
 }
@@ -944,12 +972,26 @@ impl GpuBufferSlot {
         self.capacity = new_cap;
         self.usage = merged_usage;
         self.generation += 1;
+        self.last_write_hash = None;
+        self.last_write_len = 0;
         metrics.buffers_created += 1;
         metrics.buffer_bytes_allocated += new_cap;
         self.buffer.as_ref().expect("just created")
     }
 
+    /// Clear the cached upload hash so the next [`Self::write_bytes_if_changed`] uploads unconditionally.
+    ///
+    /// Call this after any GPU-side mutation (`clear_buffer`, `copy_buffer_to_buffer`, compute store).
+    #[inline]
+    pub fn invalidate_write_cache(&mut self) {
+        self.last_write_hash = None;
+        self.last_write_len = 0;
+    }
+
     /// Ensure capacity + `COPY_DST`, then upload `bytes` via `queue.write_buffer` with zero reallocation in steady state.
+    ///
+    /// Unconditional (safe for buffers also mutated on the GPU). Resets the dirty-skip cache so a
+    /// subsequent [`Self::write_bytes_if_changed`] never assumes stale CPU state.
     pub fn write_bytes(
         &mut self,
         device: &wgpu::Device,
@@ -959,6 +1001,7 @@ impl GpuBufferSlot {
         usage: wgpu::BufferUsages,
         metrics: &mut GpuAllocMetrics,
     ) -> &wgpu::Buffer {
+        self.invalidate_write_cache();
         let buf = self.ensure(
             device,
             label,
@@ -970,6 +1013,44 @@ impl GpuBufferSlot {
             queue.write_buffer(buf, 0, bytes);
         }
         buf
+    }
+
+    /// Ensure capacity + `COPY_DST`, then upload `bytes` ONLY if the buffer was reallocated or
+    /// `(bytes.len(), fnv1a_bytes(bytes))` differs from the last [`Self::write_bytes_if_changed`] call.
+    ///
+    /// Returns `true` when `queue.write_buffer` was issued and `false` when skipped.
+    ///
+    /// **Soundness:** Do not use on buffers mutated by GPU compute/copy/clear operations unless
+    /// [`Self::invalidate_write_cache`] is called after each GPU mutation.
+    /// Trade-off: relies on a 64-bit FNV-1a hash plus length check (not a cryptographic digest or byte-by-byte compare).
+    pub fn write_bytes_if_changed(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        label: &str,
+        bytes: &[u8],
+        usage: wgpu::BufferUsages,
+        metrics: &mut GpuAllocMetrics,
+    ) -> bool {
+        let _ = self.ensure(
+            device,
+            label,
+            bytes.len() as u64,
+            usage | wgpu::BufferUsages::COPY_DST,
+            metrics,
+        );
+        let hash = fnv1a_bytes(bytes);
+        if self.last_write_hash == Some(hash) && self.last_write_len == bytes.len() {
+            return false;
+        }
+        self.last_write_hash = Some(hash);
+        self.last_write_len = bytes.len();
+        if bytes.is_empty() {
+            return false;
+        }
+        let buf = self.buffer.as_ref().expect("ensured");
+        queue.write_buffer(buf, 0, bytes);
+        true
     }
 
     /// Upload a single `Pod` value into this reusable buffer slot.
@@ -1193,6 +1274,33 @@ impl GpuBufferPool {
         )
     }
 
+    /// Upload raw bytes into named buffer `key` only if reallocated or payload bytes changed.
+    /// Returns `true` when `queue.write_buffer` was issued.
+    pub fn write_bytes_if_changed(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: &'static str,
+        bytes: &[u8],
+        usage: wgpu::BufferUsages,
+    ) -> bool {
+        self.buffers.entry(key).or_default().write_bytes_if_changed(
+            device,
+            queue,
+            key,
+            bytes,
+            usage,
+            &mut self.metrics,
+        )
+    }
+
+    /// Invalidate the dirty-skip upload cache for named buffer `key` after a GPU-side mutation.
+    pub fn invalidate_write_cache(&mut self, key: &str) {
+        if let Some(slot) = self.buffers.get_mut(key) {
+            slot.invalidate_write_cache();
+        }
+    }
+
     /// Upload a `Pod` value into named buffer `key` (typically `UNIFORM` or `STORAGE`).
     pub fn write_pod<T: Pod>(
         &mut self,
@@ -1388,8 +1496,19 @@ impl GpuBufferPool {
     ) -> &wgpu::BindGroup {
         let gen_hash = self.generation_hash(buffer_keys, &[], &[]);
         self.ensure_bind_group_with(key, gen_hash, |views| {
-            let bufs: Vec<&wgpu::Buffer> = buffer_keys.iter().map(|&k| views.buf(k)).collect();
-            create_buffer_bind_group(device, key, layout, &bufs)
+            let entries: Vec<wgpu::BindGroupEntry<'_>> = buffer_keys
+                .iter()
+                .enumerate()
+                .map(|(i, &k)| wgpu::BindGroupEntry {
+                    binding: i as u32,
+                    resource: views.buf(k).as_entire_binding(),
+                })
+                .collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(key),
+                layout,
+                entries: &entries,
+            })
         })
     }
 
@@ -1540,5 +1659,120 @@ mod tests {
         assert_eq!(delta.buffer_reuses, 8);
         assert_eq!(delta.texture_reuses, 4);
         assert_eq!(delta.bind_group_reuses, 4);
+    }
+
+    #[test]
+    fn gpu_buffer_slot_write_bytes_if_changed_skips_identical_and_resets_on_grow() {
+        let dev = crate::wgpu_backend::WgpuRenderDevice::new_or_fallback();
+        let Some((device, queue)) = dev.device().zip(dev.queue()) else {
+            return;
+        };
+        let mut slot = GpuBufferSlot::default();
+        let mut metrics = GpuAllocMetrics::default();
+        let usage = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC;
+
+        let read_first = |device: &wgpu::Device, queue: &wgpu::Queue, buf: &wgpu::Buffer, n: usize| {
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("write_if_changed_readback"),
+                size: n as u64,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("write_if_changed_copy"),
+            });
+            enc.copy_buffer_to_buffer(buf, 0, &staging, 0, n as u64);
+            queue.submit(Some(enc.finish()));
+            read_mapped_bytes(device, &staging, n).expect("readback")
+        };
+
+        let a = [1u32, 2, 3, 4];
+        let b = [1u32, 2, 3, 5];
+        let big = [9u32; 16];
+
+        assert!(slot.write_bytes_if_changed(
+            device,
+            queue,
+            "dirty_u",
+            bytemuck::cast_slice(&a),
+            usage,
+            &mut metrics,
+        ));
+        assert_eq!(
+            read_first(device, queue, slot.buffer().expect("alloc"), 16),
+            bytemuck::cast_slice::<u32, u8>(&a)
+        );
+        // Identical payload must be skipped.
+        assert!(!slot.write_bytes_if_changed(
+            device,
+            queue,
+            "dirty_u",
+            bytemuck::cast_slice(&a),
+            usage,
+            &mut metrics,
+        ));
+        // Changed payload of identical length must upload.
+        assert!(slot.write_bytes_if_changed(
+            device,
+            queue,
+            "dirty_u",
+            bytemuck::cast_slice(&b),
+            usage,
+            &mut metrics,
+        ));
+        assert_eq!(
+            read_first(device, queue, slot.buffer().expect("alloc"), 16),
+            bytemuck::cast_slice::<u32, u8>(&b)
+        );
+        // Explicit invalidation forces re-upload even for identical bytes.
+        slot.invalidate_write_cache();
+        assert!(slot.write_bytes_if_changed(
+            device,
+            queue,
+            "dirty_u",
+            bytemuck::cast_slice(&b),
+            usage,
+            &mut metrics,
+        ));
+        // Unconditional write_bytes resets cache so subsequent write_bytes_if_changed uploads.
+        let _ = slot.write_bytes(
+            device,
+            queue,
+            "dirty_u",
+            bytemuck::cast_slice(&b),
+            usage,
+            &mut metrics,
+        );
+        assert!(slot.write_bytes_if_changed(
+            device,
+            queue,
+            "dirty_u",
+            bytemuck::cast_slice(&b),
+            usage,
+            &mut metrics,
+        ));
+        // Growing capacity invalidates the hash so even smaller matching bytes re-upload.
+        let gen_before = slot.generation();
+        assert!(slot.write_bytes_if_changed(
+            device,
+            queue,
+            "dirty_u",
+            bytemuck::cast_slice(&big),
+            usage,
+            &mut metrics,
+        ));
+        assert!(slot.generation() > gen_before);
+        assert!(slot.write_bytes_if_changed(
+            device,
+            queue,
+            "dirty_u",
+            bytemuck::cast_slice(&a),
+            usage,
+            &mut metrics,
+        ));
+        assert_eq!(
+            read_first(device, queue, slot.buffer().expect("alloc"), 16),
+            bytemuck::cast_slice::<u32, u8>(&a)
+        );
     }
 }
