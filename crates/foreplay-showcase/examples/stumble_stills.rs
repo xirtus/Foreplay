@@ -2,15 +2,16 @@
 //! kerb, the slab or the step down is really there, and what the body does
 //! about it is its own doing.
 //!
-//! `stumble_stills OUT NAME WHAT FROM TO EVERY W H RAYS DEGREES HEIGHT FIELD BACK ATTENTION TIRED SPEED MOOD FALLS TOP`
+//! `stumble_stills OUT NAME WHAT FROM TO EVERY W H RAYS DEGREES HEIGHT FIELD BACK ATTENTION TIRED SPEED MOOD FALLS TOP ACHES`
 //! writes `OUT-000.ppm`, ... of FROM to TO seconds after it happened;
 //! WHAT is `kerb`, `slab` or `down`, MOOD `calm`, `happy`, `sad`, `angry` or
 //! `afraid` (which also sets their pace); with `falls` they
-//! may end up on the ground; TOP is what they wear above the trousers. With 0 rays it prints what happens when.
+//! may end up on the ground; TOP is what they wear above the trousers;
+//! ACHES is what hurts and how much, such as `knee=0.8,ribs=0.5`. With 0 rays it prints what happens when.
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_motion::mood::Bearing;
 use foreplay_motion::own::Style;
-use foreplay_motion::reflex::{Startle, Wits};
+use foreplay_motion::reflex::{Aches, Startle, Wits};
 use foreplay_people::PoseSpec;
 use foreplay_people::face::FaceMuscles;
 use foreplay_people::mover::{MotionLibrary, Mover};
@@ -131,7 +132,22 @@ fn main() {
     let wits = Wits { attention: num(14, 0.0), tired: num(15, 0.0) };
     let felt = arg(17, "calm");
     let mood: [f32; 7] = std::array::from_fn(|k| f32::from(u8::from(["happy", "sad", "angry", "afraid"].get(k) == Some(&felt.as_str()))));
-    let speed = num(16, 1.35) * Bearing::of(&mood).pace;
+    // What hurts, such as "knee=0.8,ribs=0.6": legs on the left, the rest on the right.
+    let mut aches = Aches::default();
+    for a in arg(20, "").split(',').filter_map(|a| a.split_once('=')) {
+        let much = a.1.parse().unwrap_or(0.8);
+        match a.0 {
+            "hip" => aches.hip[0] = much,
+            "knee" => aches.knee[0] = much,
+            "foot" => aches.foot[0] = much,
+            "shoulder" => aches.shoulder[1] = much,
+            "hand" => aches.hand[1] = much,
+            "ribs" => aches.ribs[1] = much,
+            "back" => aches.back = much,
+            other => panic!("nothing hurts at {other}"),
+        }
+    }
+    let speed = num(16, 1.35) * Bearing::of(&mood).pace * aches.pace();
     let somebody = || GamePerson::named_in(&arg(2, "Zuri"), 60_000, |o| *o = o.base_body()).expect("nobody of that name");
     let mut one = somebody();
     let library = MotionLibrary::own(&Style::relaxed());
@@ -140,6 +156,7 @@ fn main() {
     let walk = |one: &GamePerson, upto: f32, each: &mut dyn FnMut(f32, Vec3, &mut Mover, Option<Startle>)| {
         let mut legs = Mover::new(&library, &one.person, place(0.0).to_array(), 0.0).expect("legs");
         legs.carries_mood(mood);
+        legs.aches(aches);
         legs.may_fall(arg(18, "") == "falls");
         let mut p = place(0.0);
         for i in 0..=(upto / DT) as usize {

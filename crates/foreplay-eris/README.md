@@ -156,6 +156,9 @@ for id in world.near(player, 300.0) {
   `world.walks_to(id)`, and the life waits until you call `world.there(id)`. Sitting down, talking
   and going in at a door are then the body's business. `rules.outdoors = 1.0` makes people eat and
   sit outside more, where the player can see them.
+- **A fight you show yourself**: when two with bodies come to blows outside their homes, `world.brawls()` says who, where and
+  over what, and both wait. Say how it ended with `world.fought(won, lost, hurts)`, or `parted(id)`; the wounds, the grudge, the
+  witnesses, the police and the way to the clinic follow. `world.attacks(a, b)` starts one.
 - **What happened:** `world.tell()`, `world.life_of(id)`, `world.book.stories(n)`, `world.book.back(event)`.
 
 ### Fernbank Island: a town you can watch
@@ -307,8 +310,35 @@ rely on.
 - **Drink and cards.** Some get hooked, sooner when life is hard. It costs them
   money and quarrels at home, until something shakes them and they swear to
   stop. Many start again, some come free of it.
-- **Injuries.** A hard blow can hurt a leg, arm, back, eye or face. Most heal in
-  weeks. Some leave a limp, slower work by hand, or worse driving for life.
+- **Hunts** (`living::chase`). No dice decide a kill. The hunter creeps up on the slowest of
+  the herd it can see: the old, the young, the hungry and the once injured. Then both run,
+  second by second, with their own speed, breath and distance, and big prey can tear itself
+  loose and hurt the hunter. Out of breath and losing ground, a hunter gives up. Cheetahs run
+  about 110 m, hyenas more than a kilometre. Speeds are measured ones (Garland 1983,
+  Wilson 2013), and how long each keeps them up is a guess fitted to measured chases.
+- **Habits, and what breaks them.** Hunters have their hours, and an empty stomach brings them
+  out in the wrong ones. Prides and packs that are not full lie in the shade by the water,
+  so a waterhole is dangerous by day too. Between 8 and 16, lions make about 3 of 100 kills
+  here, hyenas 10 and cheetahs 54; measured in the wild: 15, 16 and 70 (Droege 2017).
+- **The water's edge** (`living::shore`). A hippo attacks who comes too near, and a calf, an old
+  wound, a full pool or a meeting on land at night make that distance longer. Crocodiles
+  take who comes near when they are hungry. Most people come away with a fright and
+  remember the place and the hour. The distances are guesses.
+- **The sea** (`living::sea`, `web::MONTEREY`). Monterey Bay with its months: grey whale
+  calves pass from March to May, humpbacks stay from March to November, big sharks come in
+  autumn. Seals are safe on the rocks and not on the way to their food. Orcas pick what is
+  worth most: 39 of 100 kills are sea lions, 33 whale calves, 16 elephant seals and 12
+  dolphins (counted in the bay: 48, 22, 7 and 11). When orcas come, white sharks leave the
+  bay, and a humpback that hears a hunt may come between.
+- **Injuries** (`living::wounds`). The blow decides what gives: how it came, where it
+  landed and how hard. Bare fists mostly bruise; people who trained, cars, ski slopes
+  and machines break bones, each in its own way. Every injury has a name, a place, a
+  side and a healing time from medical records. Shoulders and fingers go out of joint
+  and stay out until somebody puts them back. People choose: some go to the clinic,
+  some do not, out of pride, for money, for a shift or because of the police, and what
+  nobody looked after heals badly. A lost arm needs `Rules::lost_limbs`. A game calls
+  `World::accident` when something hits somebody, and `World::ails` says what is wrong
+  with them in words.
 - **Parties.** Whoever has something to celebrate asks friends over. Guests meet
   each other, and somebody who was not asked hears about it.
 - **Company.** A friend comes along with the player for a few hours
@@ -370,7 +400,10 @@ whoever was ill nearby, or the winter.
 `living::danger`.
 
 - People learn to fear a place as animals do: from what happened to them, what they
-  saw and what they were told. It is worse in the dark and fades over weeks.
+  saw and what they were told. They keep the hour with it: where it happened in the
+  afternoon they come in the morning instead (4 towns for 10 days: 42 % fewer hours in
+  the parks from 15 to 18 o'clock, 22 % fewer at all other hours). Who does not know
+  the hour is afraid of the dark. It fades over weeks.
 - Animals also learn the hours: a deer that was hunted at dusk drinks at another time, and
   when the hunters come at dawn instead it learns that too (`Being::bad_hours`, eight small
   numbers for each water). Pumas and people with guns teach it alike. Shot at every dusk, deer

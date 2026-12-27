@@ -12,6 +12,7 @@ use crate::breed::{Breed, Dials};
 use crate::coat::smooth;
 use crate::paws::{On, Row, Sheet, Skull};
 use crate::plan::{Plan, bone::*};
+use crate::ridge::Belly;
 use crate::wild_coat::Wild;
 use On::{Fore, Hind, Mid, Side};
 use bevy_math::{Vec3, vec3};
@@ -21,12 +22,19 @@ pub const LABRADOR: Breed = Breed {
     name: "Labrador retriever",
     dials: &[
         ("size.height", 0.47),
-        ("body.wide", 0.35),
-        ("body.tuck", -0.5),
-        ("leg.thick", 0.2),
+        ("body.wide", 0.4),
+        ("body.tuck", -0.6),
+        ("leg.thick", 0.85),
         ("ear.hang", 0.8),
         ("tail.thick", 0.5),
         ("coat.long", -0.55),
+        ("body.deep", 0.7),
+        ("neck.thick", 0.55),
+        ("leg.long", -0.13),
+        ("tail.long", -0.25),
+        ("head.big", 0.2),
+        ("muzzle.deep", 0.45),
+        ("muzzle.wide", 0.1),
     ],
     picks: &[("coat.colour", "yellow")],
 };
@@ -35,23 +43,26 @@ pub const GERMAN_SHEPHERD: Breed = Breed {
     name: "German shepherd",
     dials: &[
         ("size.height", 0.63),
-        ("body.long", 0.4),
+        ("body.long", 0.3),
         ("body.tuck", 0.1),
-        ("body.deep", 0.35),
+        ("body.deep", 0.4),
         ("leg.long", -0.06),
-        ("neck.thick", 0.55),
+        ("neck.thick", 0.7),
         ("head.wide", -0.12),
         ("head.stop", -0.4),
-        ("muzzle.long", 0.25),
-        ("muzzle.wide", -0.4),
+        ("muzzle.long", 0.1),
+        ("muzzle.wide", -0.15),
         ("lip.hang", -0.7),
         ("ear.hang", -1.0),
         ("ear.long", 0.0),
         ("ear.wide", -0.75),
-        ("tail.long", 0.2),
-        ("tail.thick", 0.9),
-        ("tail.high", -0.35),
+        ("tail.long", -0.05),
+        ("tail.thick", 0.1),
+        ("tail.high", -0.5),
         ("coat.long", 0.2),
+        ("body.wide", -0.25),
+        ("leg.thick", 0.4),
+        ("muzzle.deep", 0.45),
     ],
     picks: &[
         ("coat.colour", "tan"),
@@ -66,7 +77,7 @@ pub const HUSKY: Breed = Breed {
         ("size.height", 0.46),
         ("body.long", -0.05),
         ("body.tuck", 0.1),
-        ("neck.thick", 0.75),
+        ("neck.thick", 0.9),
         ("head.wide", 0.0),
         ("head.stop", -0.1),
         ("muzzle.long", -0.1),
@@ -76,10 +87,11 @@ pub const HUSKY: Breed = Breed {
         ("ear.long", -0.5),
         ("ear.wide", -0.35),
         ("tail.long", 0.05),
-        ("tail.thick", 1.0),
+        ("tail.thick", 0.1),
         ("tail.high", 0.7),
         ("tail.curl", 0.5),
-        ("coat.long", 0.35),
+        ("coat.long", 0.45),
+        ("leg.thick", 0.5),
     ],
     picks: &[
         ("coat.colour", "white"),
@@ -92,14 +104,14 @@ pub const DACHSHUND: Breed = Breed {
     name: "dachshund",
     dials: &[
         ("size.height", -0.74),
-        ("body.long", 0.57),
-        ("body.deep", 0.3),
-        ("body.wide", 0.1),
+        ("body.long", 0.42),
+        ("body.deep", 0.6),
+        ("body.wide", 0.4),
         ("body.tuck", 0.0),
-        ("leg.long", -0.85),
+        ("leg.long", -0.88),
         ("leg.thick", 0.35),
         ("neck.long", 0.2),
-        ("head.big", 0.65),
+        ("head.big", 0.25),
         ("head.wide", -0.5),
         ("head.stop", -0.8),
         ("muzzle.long", 0.75),
@@ -127,9 +139,9 @@ pub const GREYHOUND: Breed = Breed {
         ("body.long", 0.1),
         ("body.deep", 1.0),
         ("body.wide", -0.7),
-        ("body.tuck", 1.0),
+        ("body.tuck", 0.65),
         ("leg.long", 0.3),
-        ("leg.thick", -0.7),
+        ("leg.thick", -0.35),
         ("neck.long", 1.0),
         ("neck.thick", -1.0),
         ("head.big", -0.55),
@@ -147,7 +159,7 @@ pub const GREYHOUND: Breed = Breed {
         ("tail.high", -0.5),
         ("coat.long", -1.0),
     ],
-    picks: &[("coat.colour", "fawn"), ("eye.colour", "warm")],
+    picks: &[("coat.colour", "fawn"), ("coat.pattern", "brindle"), ("eye.colour", "warm")],
 };
 
 /// Low, broad and wrinkled, with a jaw that stands out under a short nose.
@@ -155,15 +167,15 @@ pub const BULLDOG: Breed = Breed {
     name: "English bulldog",
     dials: &[
         ("size.height", -0.10),
-        ("body.long", -0.35),
-        ("body.deep", 0.5),
+        ("body.long", -0.9),
+        ("body.deep", 0.9),
         ("body.wide", 1.0),
-        ("body.tuck", 0.5),
-        ("leg.long", -0.22),
+        ("body.tuck", 0.0),
+        ("leg.long", -0.6),
         ("leg.thick", 0.7),
-        ("neck.long", -0.8),
+        ("neck.long", -1.0),
         ("neck.thick", 0.9),
-        ("head.big", 0.9),
+        ("head.big", 1.0),
         ("head.wide", 1.0),
         ("head.stop", 0.8),
         ("muzzle.long", -0.85),
@@ -223,6 +235,8 @@ pub(crate) enum Dark {
     /// All over, but for the brows, the sides of the muzzle, the breast and
     /// the feet.
     Points,
+    /// Thin broken stripes that run down the sides.
+    Brindle,
 }
 
 /// What a dog wears, and where on its skull, in the skull's millimetres.
@@ -251,6 +265,7 @@ pub(crate) struct Look {
     /// Nose, lips and rims of the eyes.
     pub bare: Vec3,
     pub iris: AnimalEye,
+    pub shape: Option<Shape>,
 }
 
 impl Look {
@@ -360,7 +375,12 @@ pub(crate) fn span(d: f32, low: f32, at: f32, high: f32) -> f32 {
 impl Plan {
     /// A dog of these dials.
     pub fn dog(dials: &Dials, seed: u64) -> Self {
-        Self::pawed(seed, sheet(dials))
+        let mut dog = Self::pawed(seed, sheet(dials));
+        // Whatever the dials make of it, it weighs what its body does.
+        dog.mass = dog.weighed(60).kg;
+        // Long hair stands on wool.
+        dog.skin.lean = dials.get("coat.long") > 0.0;
+        dog
     }
 
     pub fn bulldog(seed: u64) -> Self {
@@ -393,54 +413,148 @@ const WITHERS: f32 = 0.775;
 /// Under this height it is all leg.
 const ELBOW: f32 = 0.47;
 
+/// About where the shoulder and the hip are, which stay over the paws.
+const FRONT: f32 = 0.200;
+const BACK: f32 = -0.380;
+
+/// How a breed's body is stretched from the wolf's.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Shape {
+    leg: f32,
+    long: f32,
+    wide: f32,
+    /// How long the neck is, and where it begins on the wolf.
+    reach: f32,
+    nape: [f32; 3],
+    /// How plainly the muscles show.
+    shown: f32,
+}
+
+impl Shape {
+    fn put(&self, p: [f32; 3]) -> [f32; 3] {
+        let y = if p[1] < ELBOW {
+            p[1] * self.leg
+        } else {
+            p[1] - ELBOW * (1.0 - self.leg)
+        };
+        [p[0], y, p[2] * self.long]
+    }
+
+    /// Paws keep their length however short the leg is.
+    fn limb(&self, p: [f32; 3], over: f32) -> [f32; 3] {
+        let q = self.put(p);
+        let low = smooth(0.12, 0.02, p[1]);
+        let out = p[0] * (1.0 + 0.5 * (self.wide - 1.0));
+        // A short foreleg stands as upright as a long one.
+        let ahead = if over > 0.0 { 0.055 * (1.0 - self.leg) * smooth(0.42, 0.06, p[1]) } else { 0.0 };
+        [out, q[1] + (p[1] - q[1]) * low, over * self.long + (p[2] - over) - ahead]
+    }
+
+    /// It carries its neck a little higher than a wolf.
+    fn on_neck(&self, p: [f32; 3]) -> [f32; 3] {
+        let (q, nape) = (self.put(p), self.put(self.nape));
+        let (y, z) = (q[1] - nape[1], q[2] - nape[2]);
+        let (s, c) = 0.06f32.sin_cos();
+        [q[0], nape[1] + (c * y + s * z) * self.reach, nape[2] + (c * z - s * y) * self.reach]
+    }
+
+    /// The bellies of its muscles from the side, on the sheet it is drawn on.
+    pub(crate) fn bellies(&self) -> Vec<Belly> {
+        let on = |&[x, y, half]: &[f32; 3]| {
+            let up = (955.0 - y) * 0.000_861;
+            let ahead = if x < 385.0 { 0.155 + (385.0 - x) * 0.000_96 } else { 0.155 - (x - 385.0) * 0.000_82 };
+            // The leg behind is stretched back there; ours stands.
+            let back = if x > 860.0 { 0.075 * ((0.61 - up) / 0.40).clamp(0.0, 1.0) } else { 0.0 };
+            let p = [0.0, up, ahead + back];
+            let q = if ahead > 0.30 && up > 0.60 {
+                self.on_neck(p)
+            } else if up < ELBOW && x < 400.0 {
+                self.limb(p, FRONT)
+            } else if x > 860.0 {
+                self.limb(p, BACK)
+            } else {
+                self.put(p)
+            };
+            [q[1], q[2], half * 0.001_25]
+        };
+        MUSCLES.iter().map(|&(line, high)| (line.iter().map(on).collect(), high * self.shown)).collect()
+    }
+}
+
+/// The muscles of a dog, read off an anatomy plate that shows them from the
+/// left (Ellenberger, Baum and Dittrich, the dog, plate 2): places on it, about
+/// 0.9 mm each, and half the breadth there; how far each stands out, in
+/// millimetres, is a guess after Andreas's muscle sheets.
+#[rustfmt::skip]
+const MUSCLES: &[(&[[f32; 3]], f32)] = &[
+    // The straps of the neck, and the hood before the shoulder blade.
+    (&[[170.0, 30.0, 22.0], [195.0, 120.0, 22.0], [215.0, 230.0, 15.0], [235.0, 330.0, 10.0]], 5.0),
+    (&[[140.0, 40.0, 12.0], [165.0, 140.0, 12.0], [185.0, 250.0, 8.0]], 4.0),
+    (&[[270.0, 90.0, 25.0], [270.0, 150.0, 22.0], [262.0, 230.0, 10.0]], 3.5),
+    // Before the spine of the blade, and behind it.
+    (&[[310.0, 130.0, 12.0], [275.0, 210.0, 14.0], [255.0, 280.0, 8.0]], 5.0),
+    (&[[370.0, 110.0, 18.0], [330.0, 180.0, 20.0], [290.0, 260.0, 15.0]], 5.0),
+    (&[[235.0, 300.0, 10.0], [245.0, 370.0, 12.0], [262.0, 430.0, 6.0]], 5.0),
+    // Both heads of the triceps, down to the point of the elbow.
+    (&[[345.0, 260.0, 16.0], [355.0, 330.0, 22.0], [368.0, 410.0, 16.0], [378.0, 470.0, 8.0]], 7.0),
+    (&[[285.0, 350.0, 14.0], [300.0, 400.0, 28.0], [335.0, 450.0, 16.0], [370.0, 485.0, 6.0]], 9.0),
+    // The forearm.
+    (&[[335.0, 520.0, 16.0], [332.0, 600.0, 15.0], [340.0, 740.0, 6.0]], 4.0),
+    (&[[370.0, 520.0, 9.0], [375.0, 620.0, 10.0], [378.0, 760.0, 5.0]], 4.0),
+    // The broad muscle of the back, the ribs under the points of the saw
+    // muscle, the belly's wall and the breast.
+    (&[[400.0, 350.0, 20.0], [450.0, 250.0, 45.0], [540.0, 190.0, 50.0], [640.0, 180.0, 35.0], [700.0, 215.0, 12.0]], 4.5),
+    (&[[470.0, 400.0, 7.0], [500.0, 330.0, 7.0]], 3.0),
+    (&[[520.0, 380.0, 7.0], [548.0, 300.0, 7.0]], 3.0),
+    (&[[575.0, 350.0, 7.0], [600.0, 280.0, 7.0]], 3.0),
+    (&[[630.0, 315.0, 7.0], [652.0, 250.0, 7.0]], 3.0),
+    (&[[440.0, 390.0, 20.0], [560.0, 365.0, 28.0], [680.0, 310.0, 36.0], [790.0, 260.0, 26.0]], 3.0),
+    (&[[400.0, 440.0, 18.0], [480.0, 450.0, 16.0], [580.0, 420.0, 10.0]], 3.0),
+    (&[[640.0, 130.0, 20.0], [760.0, 120.0, 20.0], [860.0, 115.0, 12.0]], 3.0),
+    // The rump, the strap down the front of the thigh, the great extensor.
+    (&[[890.0, 120.0, 18.0], [930.0, 145.0, 32.0], [975.0, 190.0, 15.0]], 6.0),
+    (&[[1010.0, 150.0, 10.0], [1030.0, 180.0, 14.0]], 4.0),
+    (&[[868.0, 150.0, 8.0], [880.0, 250.0, 10.0], [895.0, 340.0, 12.0], [925.0, 430.0, 10.0]], 5.0),
+    (&[[930.0, 230.0, 28.0], [940.0, 320.0, 32.0], [960.0, 410.0, 22.0]], 6.0),
+    // The biceps of the thigh, and the muscle behind it.
+    (&[[1025.0, 215.0, 16.0], [1040.0, 300.0, 30.0], [1050.0, 400.0, 32.0], [1070.0, 500.0, 18.0], [1085.0, 570.0, 8.0]], 8.0),
+    (&[[1080.0, 230.0, 10.0], [1085.0, 300.0, 12.0], [1080.0, 400.0, 10.0]], 5.0),
+    // Calf and shin, and the tendon to the heel.
+    (&[[1085.0, 510.0, 14.0], [1115.0, 590.0, 14.0], [1170.0, 680.0, 6.0]], 6.0),
+    (&[[1010.0, 520.0, 14.0], [1060.0, 610.0, 14.0], [1120.0, 700.0, 7.0]], 5.0),
+];
+
 fn sheet(d: &Dials) -> Sheet {
     let g = |name: &str| d.get(name);
-    let mut s = crate::wolf::sheet(false);
+    let mut s = crate::wolf::lean(false);
     s.name = "dog";
     s.coat = Wild::Dog;
 
     // The trunk and the legs.
-    let leg = span(g("leg.long"), 0.38, 0.90, 1.12);
+    let leg = span(g("leg.long"), 0.26, 0.90, 1.12);
     let thick = span(g("leg.thick"), 0.72, 1.12, 1.50);
     let long = span(g("body.long"), 0.86, 0.96, 1.18);
     let deep = span(g("body.deep"), 0.85, 1.0, 1.18);
     let wide = span(g("body.wide"), 0.80, 1.08, 1.45);
     let tuck = g("body.tuck");
-    let neck = span(g("neck.thick"), 0.62, 0.90, 1.20);
+    let neck = span(g("neck.thick"), 0.86, 1.26, 1.70);
     // A slender neck still grows out of the breast.
     let base = neck.powf(0.35);
-    let reach = span(g("neck.long"), 0.75, 1.16, 1.40);
+    let reach = span(g("neck.long"), 0.65, 1.02, 1.30);
     let drop = ELBOW * (1.0 - leg);
-    let put = |p: [f32; 3]| {
-        let y = if p[1] < ELBOW {
-            p[1] * leg
-        } else {
-            p[1] - drop
-        };
-        [p[0], y, p[2] * long]
+    let shape = Shape {
+        leg,
+        long,
+        wide,
+        reach,
+        nape: s.spine[2],
+        shown: (0.62 + 0.35 * tuck).clamp(0.40, 0.90),
     };
-    // Paws keep their length however short the leg is.
-    let limb = |p: [f32; 3], over: f32| {
-        let q = put(p);
-        let low = smooth(0.12, 0.02, p[1]);
-        let out = p[0] * (1.0 + 0.5 * (wide - 1.0));
-        [out, q[1] + (p[1] - q[1]) * low, over * long + (p[2] - over)]
-    };
-    let [front, back] = [0.200, -0.380];
-    s.fore = s.fore.map(|p| limb(p, front));
-    s.hind = s.hind.map(|p| limb(p, back));
-    // Without its ruff the neck stands up more steeply than a wolf's.
-    let nape = put(s.spine[2]);
-    let on_neck = |p: [f32; 3]| {
-        let q = put(p);
-        let (y, z) = (q[1] - nape[1], q[2] - nape[2]);
-        let (s, c) = 0.30f32.sin_cos();
-        [
-            q[0],
-            nape[1] + (c * y + s * z) * reach,
-            nape[2] + (c * z - s * y) * reach,
-        ]
-    };
+    let put = |p: [f32; 3]| shape.put(p);
+    let limb = |p: [f32; 3], over: f32| shape.limb(p, over);
+    s.fore = s.fore.map(|p| limb(p, FRONT));
+    s.hind = s.hind.map(|p| limb(p, BACK));
+    let on_neck = |p: [f32; 3]| shape.on_neck(p);
     let poll = on_neck(s.spine[4]);
     for i in 0..5 {
         s.spine[i] = if i < 3 {
@@ -473,8 +587,8 @@ fn sheet(d: &Dials) -> Sheet {
         rows.push(match on {
             Fore(_) => (
                 on,
-                limb(a, front),
-                limb(b, front),
+                limb(a, FRONT),
+                limb(b, FRONT),
                 ra * stout(a),
                 rb * stout(b),
                 w,
@@ -482,14 +596,16 @@ fn sheet(d: &Dials) -> Sheet {
             ),
             Hind(_) => (
                 on,
-                limb(if a[2] > -0.2 { tucked(a) } else { a }, back),
-                limb(b, back),
+                limb(if a[2] > -0.2 { tucked(a) } else { a }, BACK),
+                limb(b, BACK),
                 ra * stout(a) * light,
                 rb * stout(b) * light,
                 w,
                 near(b) * soft,
             ),
             Mid(TAIL) => continue,
+            // The windpipe is laid with the head.
+            Mid(NECK) if b[2] < a[2] => continue,
             Mid(NECK) => (
                 on,
                 on_neck(a),
@@ -515,6 +631,8 @@ fn sheet(d: &Dials) -> Sheet {
                 let b = [b[0], b[1], b[2] - 0.035];
                 (on, put(a), put(b), ra * 0.86, rb * base, w * wide, soft)
             }
+            // The withers run out into the back without a step.
+            Mid(CHEST) if a[1] > 0.70 => (on, put([0.0, 0.690, -0.020]), put(b), 0.030, rb, w * wide, soft),
             // The skin between the thighs and the belly goes up with the waist.
             Mid(PELVIS) if b[1] < 0.52 => {
                 let up = |p: [f32; 3]| [p[0], p[1] + 0.130 * tuck.max(0.0), p[2]];
@@ -551,16 +669,16 @@ fn sheet(d: &Dials) -> Sheet {
     // Short hair shows the back as it is: level from the withers to the rump.
     rows.push((
         Mid(LOIN),
-        put([0.0, 0.700, 0.060]),
-        put([0.0, 0.704, -0.260]),
-        0.070,
-        0.066,
-        1.15 * wide,
+        put([0.0, 0.692, 0.120]),
+        put([0.0, 0.692, -0.300]),
+        0.032,
+        0.032,
+        1.30 * wide,
         0.05,
     ));
 
     // The tail: straight, or up and over the back.
-    let root = put([0.0, 0.728, -0.428]);
+    let root = put([0.0, 0.690, -0.430]);
     let far = 0.62 * span(g("tail.long"), 0.25, 1.0, 1.35);
     let fat = 0.032 * span(g("tail.thick"), 0.55, 1.0, 1.75);
     let curl = g("tail.curl").max(0.0);
@@ -604,18 +722,20 @@ fn sheet(d: &Dials) -> Sheet {
     let height = 0.393 * 2.19f32.powf(g("size.height"));
     s.size = height / (WITHERS - drop);
     // Small dogs have large heads.
-    let real = 0.00108 * (height / 0.57).powf(0.72) * span(g("head.big"), 0.78, 1.0, 1.25);
+    let real = 0.00108 * (height / 0.57).powf(0.72) * span(g("head.big"), 0.78, 1.0, 1.45);
     let big = real / s.size;
-    head(d, &mut s, &mut rows, big, poll);
+    let breast = (on_neck([0.0, 0.660, 0.370]), 0.049 * neck.powf(0.75));
+    head(d, &mut s, &mut rows, big, poll, breast);
     // Eyes grow less than heads do.
     s.eye_radius *= (0.57 / height).powf(0.12);
     if let Some(look) = &mut s.dog {
         look.elbow = ELBOW * leg;
+        look.shape = Some(shape);
     }
 
     for (paw, k) in s.paws.iter_mut().zip([thick, thick]) {
-        paw.wide *= k * 0.94;
-        paw.toe *= k * 1.05;
+        paw.wide *= k * 0.80;
+        paw.toe *= k * 0.92;
         paw.claw *= 0.8;
     }
     s.head = rows;
@@ -628,7 +748,7 @@ fn sheet(d: &Dials) -> Sheet {
 }
 
 /// The skull with its flesh, in millimetres of a dog 57 cm high.
-fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3]) {
+fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3], breast: ([f32; 3], f32)) {
     let g = |name: &str| d.get(name);
     // From the front teeth to the iris, and what else the dials say.
     let l = span(g("muzzle.long"), 26.0, 112.0, 158.0);
@@ -782,17 +902,18 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
     }
     // From under the jaw down to the breast.
     let under = skull.at([0.0, b(66.0), -20.0]);
-    let throat = skull.at([0.0, b(120.0), -72.0]);
+    let throat = skull.at([0.0, b(122.0), -52.0]);
     let lean = span(d.get("neck.thick"), 0.62, 1.0, 1.10);
     rows.push((
         Mid(NAPE),
         under,
         throat,
         33.0 * big * lean.sqrt(),
-        52.0 * big * lean,
+        42.0 * big * lean,
         1.2,
         0.05,
     ));
+    rows.push((Mid(NECK), throat, breast.0, 42.0 * big * lean, breast.1, 1.0, 0.05));
 
     let eye = [39.0 * c.sqrt(), b(-3.0), 62.0];
     s.mouth = skull.at([0.0, -10.0, -14.0]);
@@ -890,6 +1011,7 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
             Some("saddle") => Some((Dark::Saddle, vec3(0.0125, 0.0108, 0.0100))),
             Some("mask") => Some((Dark::Mask, vec3(0.030, 0.027, 0.026))),
             Some("pied") => Some((Dark::Pied, vec3(0.40, 0.205, 0.092))),
+            Some("brindle") => Some((Dark::Brindle, vec3(0.085, 0.052, 0.034))),
             Some("points") => Some((Dark::Points, vec3(0.0125, 0.0115, 0.0115))),
             _ => None,
         },
@@ -901,5 +1023,6 @@ fn head(d: &Dials, s: &mut Sheet, rows: &mut Vec<Row>, big: f32, poll: [f32; 3])
             Some("heavy") => AnimalEye::DogHeavy,
             _ => AnimalEye::Dog,
         },
+        shape: None,
     });
 }

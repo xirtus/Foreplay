@@ -8,6 +8,8 @@ use crate::living::story::{EventId, What};
 use crate::living::world::{Purse, World};
 use serde::{Deserialize, Serialize};
 
+pub use crate::living::wounds::{Against, Care, Injury, Part, Wound};
+
 /// What somebody can get hooked on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Vice {
@@ -44,43 +46,6 @@ pub struct Craving {
 /// This much is more than a pastime.
 pub const HOOKED: f32 = 0.5;
 
-/// Where an injury is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Part {
-    Leg,
-    Arm,
-    Back,
-    Eye,
-    Face,
-}
-
-impl Part {
-    pub const ALL: [Self; 5] = [Self::Leg, Self::Arm, Self::Back, Self::Eye, Self::Face];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Leg => "leg",
-            Self::Arm => "arm",
-            Self::Back => "back",
-            Self::Eye => "eye",
-            Self::Face => "face",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Injury {
-    pub part: Part,
-    /// How bad it is now, 0 to 1.
-    pub bad: f32,
-    /// What will be left of it.
-    pub stays: f32,
-    pub event: EventId,
-}
-
-/// Days until a bad injury is as good as it will get.
-const MENDS: f32 = 24.0;
-
 /// An evening at somebody's home.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Party {
@@ -101,14 +66,6 @@ const PARTY: Time = 3 * HOUR;
 const ALONG: Time = 5 * HOUR;
 
 impl Person {
-    /// How much an injury to this part gets in the way, 0 to 1.
-    pub fn hampered(&self, part: Part) -> f32 {
-        self.injuries
-            .iter()
-            .filter(|i| i.part == part)
-            .fold(0.0, |m, i| m.max(i.bad))
-    }
-
     /// How well this person drives with what is left of eyes and arms.
     pub fn at_the_wheel(&self) -> f32 {
         self.wheel * (1.0 - 0.5 * self.hampered(Part::Eye)) * (1.0 - 0.3 * self.hampered(Part::Arm))
@@ -252,48 +209,6 @@ impl World {
             let now = self.now;
             let c = &mut self.who_mut(id).cravings[v as usize];
             (c.quit, c.because) = (now.max(1), e);
-        }
-    }
-
-    // ---- injuries ----
-
-    /// A blow this hard may leave something behind.
-    pub(crate) fn injure(&mut self, id: Id, by: f32, from: Option<Id>, cause: EventId) {
-        if by < 0.3 || !self.is_person(id) || !self.rng.chance(by * 1.1) {
-            return;
-        }
-        let part = Part::ALL[self.rng.below(Part::ALL.len())];
-        let bad = (by * self.rng.range(1.1, 1.8)).min(1.0);
-        let stays = if self.rng.chance(bad * 0.45) {
-            bad * self.rng.range(0.3, 0.6)
-        } else {
-            0.0
-        };
-        let from = from.filter(|&f| f != id);
-        let here = self.beings[id as usize].at;
-        let e = self.note(What::Injured, id, from, Some(here), cause, part as i64);
-        self.who_mut(id).injuries.push(Injury {
-            part,
-            bad,
-            stays,
-            event: e,
-        });
-        self.beings[id as usize].threads.body = e;
-    }
-
-    fn injuries_hour(&mut self, id: Id) {
-        let mut settled = Vec::new();
-        self.who_mut(id).injuries.retain_mut(|i| {
-            if i.bad > i.stays {
-                i.bad = (i.bad - 1.0 / (24.0 * MENDS)).max(i.stays);
-                if i.bad == i.stays && i.stays > 0.0 {
-                    settled.push(*i);
-                }
-            }
-            i.bad > 0.0
-        });
-        for i in settled {
-            self.note(What::Maimed, id, None, None, i.event, i.part as i64);
         }
     }
 
