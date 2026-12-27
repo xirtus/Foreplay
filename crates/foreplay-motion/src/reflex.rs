@@ -152,6 +152,165 @@ impl Tread {
     }
 }
 
+/// What hurts, left and right, from 0 to 1. Each place is spared in its own way: nobody leans
+/// over a sore ankle as they do over a sore hip, and a cracked rib is held with the other hand.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Aches {
+    /// Hip and thigh: the trunk comes over that leg.
+    pub hip: [f32; 2],
+    /// The knee stays bent, and the body goes down on it.
+    pub knee: [f32; 2],
+    /// Ankle and foot: set down flat, and no push from the toes.
+    pub foot: [f32; 2],
+    /// Upper arm and shoulder: the forearm lies on the belly, as in a sling.
+    pub shoulder: [f32; 2],
+    /// Wrist, hand and fingers: held up before the chest.
+    pub hand: [f32; 2],
+    /// Pressed by the hand of the other side, and the trunk bends over them.
+    pub ribs: [f32; 2],
+    /// Walks bent forward and stiff.
+    pub back: f32,
+}
+
+impl Aches {
+    /// How much each leg hurts to stand on.
+    #[must_use]
+    pub fn legs(&self) -> [f32; 2] {
+        [0, 1].map(|k| self.hip[k].max(self.knee[k]).max(self.foot[k]).clamp(0.0, 1.0))
+    }
+
+    #[must_use]
+    pub fn arms(&self) -> [f32; 2] {
+        [0, 1].map(|k| self.shoulder[k].max(self.hand[k]).clamp(0.0, 1.0))
+    }
+
+    /// Their usual walking speed, times this. GUESS.
+    #[must_use]
+    pub fn pace(&self) -> f32 {
+        let [l, r] = self.legs();
+        let trunk = self.back.max(self.ribs[0]).max(self.ribs[1]).clamp(0.0, 1.0);
+        (1.0 - 0.45 * l.max(r)) * (1.0 - 0.25 * trunk)
+    }
+}
+
+/// Sparing a leg that hurts. Whoever has to stand on it lets the knee give a little and brings
+/// the trunk over it, so that the hip has less to hold, and both go back once the good leg
+/// carries. The feet stay where the steps put them.
+///
+/// That the trunk leans to the sore side and the walk gets slower is what is seen in people with
+/// a painful leg. GUESS: how far, and by how much.
+#[derive(Clone, Copy, Debug, Default)]
+struct Limp {
+    /// Hips lower than usual (m), and trunk to the right (`rad`).
+    sinks: f32,
+    leans: f32,
+    /// Trunk forward, `rad`.
+    stoops: f32,
+}
+
+impl Limp {
+    /// Hips lower on the worst leg, metres.
+    const SINKS: f32 = 0.035;
+    /// Trunk over it, `rad` (10 degrees).
+    const LEANS: f32 = 0.175;
+    /// Trunk forward with a bad back, `rad` (15 degrees).
+    const STOOPS: f32 = 0.26;
+    /// Seconds in which the body goes over and comes back.
+    const EASES: f32 = 0.09;
+
+    fn step(&mut self, a: &Aches, up: [bool; 2], dt: f32) {
+        // On both feet the good one takes the weight.
+        let on = |k: usize, x: f32| if up[1 - k] && !up[k] { x.clamp(0.0, 1.0) } else { 0.0 };
+        let ease = 1.0 - (-dt / Self::EASES).exp();
+        let sinks: f32 = (0..2).map(|k| on(k, a.legs()[k]) + 0.5 * on(k, a.knee[k])).sum();
+        // The further down it hurts, the less the trunk can do for it.
+        let over = |k: usize| on(k, a.hip[k].max(0.45 * a.knee[k]).max(0.3 * a.foot[k]));
+        // Over a rib that hurts they stay bent.
+        let ribs = 0.5 * (a.ribs[1] - a.ribs[0]).clamp(-1.0, 1.0);
+        self.sinks += (Self::SINKS * sinks - self.sinks) * ease;
+        self.leans += (Self::LEANS * (over(1) - over(0) + ribs) - self.leans) * ease;
+        let slow = 1.0 - (-dt / 0.6).exp();
+        let stoop = a.back.max(0.5 * a.ribs[0].max(a.ribs[1])).clamp(0.0, 1.0);
+        self.stoops += (Self::STOOPS * stoop - self.stoops) * slow;
+    }
+
+    fn lean(&self, sk: &Skeleton, g: &mut Globals, ahead: Vec3) {
+        let mut turn = |names: &[&str], share: f32| {
+            if let Some(j) = sk.find(names) {
+                crate::mood::swing(sk, g, j, Quat::from_axis_angle(ahead, share * self.leans) * Quat::from_axis_angle(Vec3::Y.cross(ahead), share * self.stoops));
+            }
+        };
+        turn(&["Spine1"], 0.5);
+        turn(&["Chest"], 0.5);
+        // The eyes stay level, nearly.
+        turn(&["Neck1"], -0.7);
+    }
+}
+
+/// What the arms do about it: a sore one is held where a sling would have it, a sore hand before
+/// the chest, and the arm of the other side goes to a rib that hurts. So it does not swing with
+/// the steps. GUESS: just where, and how soon.
+#[derive(Clone, Copy, Debug, Default)]
+struct Cradle {
+    /// How far each arm is in each of [`Self::PLACES`], 0 to 1.
+    held: [[f32; 3]; 2],
+}
+
+impl Cradle {
+    /// The wrist from the shoulder joint: up in upper arms, then ahead, to the other side and up
+    /// in forearms. The upper arm hangs, and the forearm goes round the side of the trunk and
+    /// not through it.
+    const PLACES: [[f32; 4]; 3] = [[-0.86, 0.82, 0.42, 0.0], [-0.84, 0.74, 0.40, 0.42], [-0.86, 0.68, 0.70, 0.16]];
+    /// Seconds in which an arm comes up, or is let go.
+    const EASES: f32 = 0.5;
+    /// From this pain on the arm is held all the time.
+    const HELD: f32 = 0.35;
+
+    fn step(&mut self, a: &Aches, dt: f32) {
+        let ease = 1.0 - (-dt / Self::EASES).exp();
+        for k in 0..2 {
+            let [arm, hand] = [a.shoulder[k], a.hand[k]].map(|x| smooth(x / Self::HELD));
+            let hand = hand * (1.0 - arm);
+            // An arm that hurts itself helps nobody.
+            let ribs = smooth(a.ribs[1 - k] / Self::HELD) * (1.0 - arm) * (1.0 - hand);
+            for (held, to) in self.held[k].iter_mut().zip([arm, hand, ribs]) {
+                *held += (to - *held) * ease;
+            }
+        }
+    }
+
+    fn hold(&self, sk: &Skeleton, g: &mut Globals) {
+        for (k, side) in ["Left", "Right"].into_iter().enumerate() {
+            let much: f32 = self.held[k].iter().sum();
+            if much < 1e-3 {
+                continue;
+            }
+            let mut to = [0.0; 4];
+            for (place, w) in Self::PLACES.iter().zip(self.held[k]) {
+                for (t, p) in to.iter_mut().zip(place) {
+                    *t += p * w / much;
+                }
+            }
+            let names = ["Arm", "ForeArm", "Hand"].map(|j| sk.find(&[&format!("{side}{j}")]));
+            let ([Some(arm), Some(fore), Some(hand)], Some(chest)) = (names, sk.find(&["Chest"])) else { continue };
+            let turn = g.rot[chest];
+            // Left is +x.
+            let out = turn * Vec3::X * if k == 0 { 1.0 } else { -1.0 };
+            let (up, ahead) = (turn * Vec3::Y, turn * Vec3::Z);
+            let (upper, lower) = (sk.offsets[fore].length(), sk.offsets[hand].length());
+            let wrist = g.pos[arm] + up * (upper * to[0] + lower * to[3]) + ahead * lower * to[1] - out * lower * to[2];
+            let mut there = g.clone();
+            crate::ik::limb(sk, &mut there, [arm, fore, hand], wrist, out * 0.9 - up * 0.3 - ahead * 0.35);
+            for j in [arm, fore] {
+                // The shorter way round.
+                let by = there.rot[j] * g.rot[j].inverse();
+                let by = if by.w < 0.0 { -by } else { by };
+                crate::mood::swing(sk, g, j, Quat::IDENTITY.slerp(by, much.min(1.0)));
+            }
+        }
+    }
+}
+
 /// The reactions of one walking body. Lengths are those of the matcher's
 /// skeleton.
 #[derive(Clone, Debug)]
@@ -160,6 +319,10 @@ pub struct Reflex {
     /// What shows in how they carry themselves ([`crate::mood`]).
     pub mood: Feels,
     carriage: Carriage,
+    /// What hurts. They limp and hold it. Their pace is up to the caller: [`Aches::pace`].
+    pub aches: Aches,
+    limp: Limp,
+    cradle: Cradle,
     seed: u64,
     steps: u64,
     flat: Output,
@@ -217,6 +380,9 @@ impl Reflex {
             wits: Wits::default(),
             mood: [0.0; 7],
             carriage: Carriage::default(),
+            aches: Aches::default(),
+            limp: Limp::default(),
+            cradle: Cradle::default(),
             seed,
             steps: 0,
             flat: Output::default(),
@@ -403,7 +569,15 @@ impl Reflex {
             self.rising = rate + (self.rising - rate - w * push * dt) * on;
         }
         self.flat = flat;
+        self.limp.step(&self.aches, self.feet.map(|f| f.up), dt);
+        self.level -= self.limp.sinks;
         self.stand(sk, legs, out);
+        self.level += self.limp.sinks;
+        if self.limp.leans.abs() + self.limp.stoops > 1e-4 {
+            self.limp.lean(sk, &mut out.globals, ahead);
+        }
+        self.cradle.step(&self.aches, dt);
+        self.cradle.hold(sk, &mut out.globals);
         if !std::mem::take(&mut self.fresh) {
             if let Some((k, deep)) = dropped {
                 let strength = (0.25 + 3.0 * deep).min(1.0);
@@ -504,8 +678,18 @@ impl Reflex {
                 }
             }
             if !f.up {
-                let ball = turn * sk.offsets[l.toe];
-                let raise = heel_turn(ball, heel_up(hip, at, ball, leg * 0.985));
+                let mut ball = turn * sk.offsets[l.toe];
+                // Nobody pushes off from an ankle that hurts: the heel stays down longer.
+                let spared = 0.75 * self.aches.foot[k].clamp(0.0, 1.0);
+                let rest = sk.offsets[l.toe];
+                let raised = (rest.y / rest.length()).asin() - (ball.y / ball.length()).asin();
+                if spared > 0.0 && raised > 0.0 {
+                    let down = heel_turn(ball, -spared * raised);
+                    at += ball - down * ball;
+                    turn = down * turn;
+                    ball = down * ball;
+                }
+                let raise = heel_turn(ball, (1.0 - spared) * heel_up(hip, at, ball, leg * 0.985));
                 at += ball - raise * ball;
                 turn = raise * turn;
                 let d = at - hip;
@@ -773,6 +957,151 @@ mod tests {
     /// Slopes, hollows and stones, but no edge.
     fn field(p: Vec3) -> f32 {
         0.05 * p.z + 0.03 * (p.z * 1.7).sin() + 0.004 * (p.z * 9.0 + p.x * 5.0).sin()
+    }
+
+    /// On the sore leg the hips sink and the trunk comes over it; the feet stand as ever.
+    #[test]
+    fn a_sore_leg_is_spared() {
+        let db = db();
+        let sk = &db.skeleton;
+        let (chest, legs) = (sk.find(&["Neck1"]).unwrap(), db.rig.legs);
+        let go = |sore: [f32; 2]| {
+            let aches = Aches { hip: sore, ..Aches::default() };
+            let mut m = Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0);
+            m.allowed = db.names.iter().map(|n| !n.starts_with("run")).collect();
+            let mut r = Reflex::new(3);
+            r.aches = aches;
+            let (mut out, dt, speed) = (Output::default(), 1.0 / db.fps, 1.2 * aches.pace());
+            // Trunk to the right and hips over the ground, on the left and on the right foot alone.
+            let mut on = [(0.0, 0.0, 0.0f32); 2];
+            let (mut last, mut slid): (Option<([Vec3; 2], [bool; 2])>, f32) = (None, 0.0);
+            for i in 0..(12.0 * db.fps) as usize {
+                let p = Vec3::Z * speed * dt * i as f32;
+                r.follow(&mut m, p, 0.0, Vec3::Z * speed, &|_| 0.0, &mut out);
+                if i < 120 {
+                    continue;
+                }
+                let g = &out.globals;
+                let feet = [0, 1].map(|k| g.pos[legs[k].toe]);
+                for k in 0..2 {
+                    if out.contact[k] && !out.contact[1 - k] {
+                        let e = &mut on[k];
+                        *e = (e.0 - (g.pos[chest].x - g.pos[0].x), e.1 + g.pos[0].y, e.2 + 1.0);
+                    }
+                    if let Some((was, stood)) = last.filter(|_| out.contact[k]) {
+                        if stood[k] {
+                            slid = slid.max((feet[k] - was[k]).with_y(0.0).length());
+                        }
+                    }
+                }
+                last = Some((feet, out.contact));
+            }
+            (on.map(|(x, y, n)| (x / n, y / n)), slid)
+        };
+        let (well, slides) = go([0.0; 2]);
+        let (left, slides_left) = go([0.9, 0.0]);
+        let (right, _) = go([0.0, 0.9]);
+        println!("well {well:?} slides {slides}, left {left:?} slides {slides_left}, right {right:?}");
+        assert!(left[0].1 < left[1].1 - 0.012 && right[1].1 < right[0].1 - 0.012, "the hips sink on the sore leg");
+        // Left is +x.
+        assert!(left[0].0 < well[0].0 - 0.02 && right[1].0 > well[1].0 + 0.02, "the trunk comes over it");
+        assert!(slides_left < slides + 0.004, "the feet stand");
+    }
+
+    /// A sore arm lies across the belly and stays there while the other one swings, and it comes
+    /// up without a jerk.
+    #[test]
+    fn a_sore_arm_is_held() {
+        let db = db();
+        let sk = &db.skeleton;
+        let j = |n: &str| sk.find(&[n]).unwrap();
+        let (chest, hips) = (j("Chest"), 0);
+        for k in 0..2 {
+            let side = ["Left", "Right"][k];
+            let [arm, fore, hand] = ["Arm", "ForeArm", "Hand"].map(|n| j(&format!("{side}{n}")));
+            let mut m = Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0);
+            m.allowed = db.names.iter().map(|n| !n.starts_with("run")).collect();
+            let mut r = Reflex::new(3);
+            let (mut out, dt) = (Output::default(), 1.0 / db.fps);
+            let (mut lo, mut hi, mut fast, mut last) = (Vec3::MAX, Vec3::MIN, 0.0f32, None);
+            let mut bent = 0.0;
+            for i in 0..(10.0 * db.fps) as usize {
+                let p = Vec3::Z * 1.1 * dt * i as f32;
+                // It starts to hurt while they walk.
+                r.aches.shoulder[k] = if i > 60 { 0.4 } else { 0.0 };
+                r.follow(&mut m, p, 0.0, Vec3::Z * 1.1, &|_| 0.0, &mut out);
+                let g = &out.globals;
+                let at = g.rot[chest].inverse() * (g.pos[hand] - g.pos[chest]);
+                if let Some(l) = last.replace(at).filter(|_| i > 5) {
+                    fast = fast.max((at - l).length() / dt);
+                }
+                if i as f32 * dt > 6.0 {
+                    (lo, hi) = (lo.min(at), hi.max(at));
+                    bent = (g.pos[fore] - g.pos[arm]).angle_between(g.pos[hand] - g.pos[fore]).to_degrees();
+                    // A trunk of 32 by 24 cm: the forearm is outside of it.
+                    for t in [0.25, 0.5, 0.75, 1.0] {
+                        let q = g.rot[chest].inverse() * (g.pos[fore].lerp(g.pos[hand], t) - g.pos[chest]);
+                        assert!((q.x / 0.16).hypot(q.z / 0.12) > 1.0, "the forearm is in the belly: {q} at {t}");
+                    }
+                    assert!(g.pos[hand].y > g.pos[hips].y - 0.02, "the hand is on the belly, not under it");
+                }
+            }
+            println!("{side}: {lo} to {hi}, elbow bent {bent:.0} degrees, at most {fast:.2} m/s");
+            assert!((hi - lo).length() < 0.03, "it swings {} m", (hi - lo).length());
+            assert!(lo.z > 0.08 && (hi.x.abs().max(lo.x.abs())) < 0.16, "in front of the body");
+            assert!((70.0..115.0).contains(&bent), "{bent}");
+            assert!(fast < 2.2, "it jerks: {fast} m/s");
+        }
+    }
+
+    /// A sore ankle, hip and rib each look like what they are.
+    #[test]
+    fn each_place_is_spared_in_its_own_way() {
+        let db = db();
+        let (sk, legs) = (&db.skeleton, db.rig.legs);
+        let chest = sk.find(&["Neck1"]).unwrap();
+        // Heel highest over the ball while the left foot stands, trunk over the left leg, trunk forward.
+        let go = |aches: Aches| {
+            let mut m = Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0);
+            m.allowed = db.names.iter().map(|n| !n.starts_with("run")).collect();
+            let mut r = Reflex::new(3);
+            r.aches = aches;
+            let (mut out, dt, speed) = (Output::default(), 1.0 / db.fps, 1.2 * aches.pace());
+            let (mut heel, mut over, mut n, mut stoop, mut all, mut jump) = (0.0f32, 0.0, 0.0f32, 0.0, 0.0, 0.0f32);
+            let mut last: Option<Vec<Vec3>> = None;
+            for i in 0..(10.0 * db.fps) as usize {
+                r.follow(&mut m, Vec3::Z * speed * dt * i as f32, 0.0, Vec3::Z * speed, &|_| 0.0, &mut out);
+                let g = &out.globals;
+                if i as f32 * dt < 3.0 {
+                    continue;
+                }
+                let l = legs[0];
+                if out.contact[0] {
+                    heel = heel.max(g.pos[l.ankle].y - g.pos[l.toe].y);
+                    if !out.contact[1] {
+                        (over, n) = (over + g.pos[chest].x - g.pos[0].x, n + 1.0);
+                    }
+                }
+                (stoop, all) = (stoop + g.pos[chest].z - g.pos[0].z, all + 1.0);
+                let now = vec![g.pos[l.ankle], g.pos[l.knee], g.pos[chest], g.pos[0]];
+                if let Some(was) = last.replace(now.clone()) {
+                    jump = was.iter().zip(&now).fold(jump, |j, (a, b)| j.max(a.distance(*b) / dt));
+                }
+            }
+            (heel, over / n, stoop / all, jump)
+        };
+        let well = go(Aches::default());
+        let foot = go(Aches { foot: [0.85, 0.0], ..Aches::default() });
+        let hip = go(Aches { hip: [0.85, 0.0], ..Aches::default() });
+        let back = go(Aches { back: 0.8, ..Aches::default() });
+        println!("well {well:?}\nfoot {foot:?}\nhip {hip:?}\nback {back:?}");
+        assert!(foot.0 < well.0 - 0.02, "the heel stays down");
+        assert!(hip.0 > foot.0 + 0.01, "but not with a sore hip");
+        assert!(hip.1 > foot.1 + 0.02 && foot.1 > well.1, "the trunk goes over a hip more than over an ankle");
+        assert!(back.2 > well.2 + 0.03, "a bad back walks bent");
+        for a in [foot, hip, back] {
+            assert!(a.3 < well.3 * 1.15, "nothing jerks: {} and {}", a.3, well.3);
+        }
     }
 
     #[test]

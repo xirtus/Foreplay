@@ -29,7 +29,7 @@ use crate::duo::{Build, Fingers, Place};
 use crate::limbs::{ANKLE, Aim, One, STAND, Sign, ease};
 use crate::skeleton::Globals;
 use bevy_math::{Quat, Vec3};
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// What a thing knows about being used.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +75,9 @@ pub enum Weight {
     Feet(Vec3),
     /// On a seat; this is the middle of its top.
     Seat(Vec3),
+    /// On the back with the legs stretched out ahead: where the hips lie, and how far the
+    /// trunk is raised, 0 flat, half a pi sitting up.
+    Bed(Vec3, f32),
 }
 
 /// Where the face goes.
@@ -256,6 +259,9 @@ struct Stance {
     sits: f32,
     /// How much the head may not sway.
     fixed: f32,
+    /// How much they are in bed, and how far the trunk is raised there.
+    lies: f32,
+    rise: f32,
 }
 
 impl Stance {
@@ -268,6 +274,13 @@ impl Stance {
             soles: [0, 1].map(|k| self.soles[k].lerp(to.soles[k], share)),
             sits: f(self.sits, to.sits),
             fixed: f(self.fixed, to.fixed),
+            lies: f(self.lies, to.lies),
+            // Whoever comes to bed sits in it first.
+            rise: match (self.lies > 0.0, to.lies > 0.0) {
+                (true, false) => self.rise,
+                (false, true) => to.rise,
+                _ => f(self.rise, to.rise),
+            },
         }
     }
 }
@@ -318,6 +331,7 @@ impl Using {
             ..Beat::default()
         }];
         beats.append(&mut knack.beats);
+        let in_bed = beats.last().is_some_and(|b| matches!(b.weight, Weight::Bed(..)));
         let sat = matches!(
             beats.last(),
             Some(Beat {
@@ -326,7 +340,13 @@ impl Using {
             })
         );
         beats.push(Beat {
-            go: if sat { 1.7 } else { 1.2 },
+            go: if in_bed {
+                3.0
+            } else if sat {
+                1.7
+            } else {
+                1.2
+            },
             ..Beat::default()
         });
         let mut me = Self {
@@ -549,8 +569,9 @@ impl Using {
             if way < 1e-3 {
                 continue;
             }
-            // One foot after the other, over an arc.
-            let v = if k == 0 {
+            // One foot after the other, over an arc; into bed the one on that side first.
+            let first = usize::from(up && b.lies > 0.0 && b.hips.x < a.hips.x);
+            let v = if k == first {
                 part(0.05, 0.60)
             } else {
                 part(0.40, 0.95)
@@ -596,28 +617,37 @@ impl Using {
                 * Quat::from_rotation_z(-v.y)
                 * Quat::from_rotation_x(v.x);
         }
+        // The whole trunk goes back.
+        let back = Quat::from_rotation_x(-(FRAC_PI_2 - s.rise) * s.lies);
+        rot[j.trunk[0]] = back * rot[j.trunk[0]];
         // Never higher than the legs reach.
         let mut hips = s.hips;
         let leg = (0.43 + 0.41) * 0.992 * b.size;
+        let heel = ANKLE + (0.055 - ANKLE) * s.lies;
         for k in 0..2 {
             let side = [1.0, -1.0][k];
-            let ankle = s.soles[k] + Vec3::Y * ANKLE * b.size;
+            let ankle = s.soles[k] + Vec3::Y * heel * b.size;
             let from = hips + rot[j.trunk[0]] * Vec3::new(0.085 * side, -0.05, 0.0) * b.size;
             let flat = Vec3::new(from.x - ankle.x, 0.0, from.z - ankle.z).length_squared();
             let top = ankle.y + (leg * leg - flat).max(0.0).sqrt();
-            hips.y -= (from.y - top).max(0.0);
+            if s.lies == 0.0 {
+                hips.y -= (from.y - top).max(0.0);
+            }
         }
         b.sk.fk(hips, &rot, g);
         for (k, leg) in j.legs.iter().enumerate() {
             let side = [1.0, -1.0][k];
-            let ankle = s.soles[k] + Vec3::Y * ANKLE * b.size;
+            let ankle = s.soles[k] + Vec3::Y * heel * b.size;
             // Knees fall apart a little on a seat.
             let out = Quat::from_rotation_y((0.14 + 0.10 * s.sits) * side);
-            self.one
-                .limb(*leg, ankle, out * Vec3::Z, Vec3::NEG_Y, Vec3::Z, g);
-            self.one.set(leg[2], out, g);
+            // In bed the knees are up, and the toes fall to the side.
+            let knee = (out * Vec3::Z).lerp(Vec3::new(0.35 * side, 1.0, 0.0), s.lies);
+            self.one.limb(*leg, ankle, knee, Vec3::NEG_Y, Vec3::Z, g);
+            let foot = Quat::from_rotation_y(0.30 * side) * Quat::from_rotation_x(-1.05);
+            self.one.set(leg[2], out.slerp(foot, s.lies), g);
         }
-        let want = Quat::from_rotation_y(s.head.x)
+        let want = back
+            * Quat::from_rotation_y(s.head.x)
             * Quat::from_rotation_z(-s.head.z)
             * Quat::from_rotation_x(s.head.y);
         for (i, share) in j.neck.into_iter().zip([0.35, 0.5, 1.0]) {
@@ -649,6 +679,15 @@ impl Using {
                 s.sits = 1.0;
                 s.bend.x += 0.05;
             }
+            Weight::Bed(at, rise) => {
+                s.hips = at + Vec3::Y * SEAT * k;
+                (s.sits, s.lies, s.rise) = (1.0, 1.0, rise);
+                for (f, sole) in s.soles.iter_mut().enumerate() {
+                    if beat.feet[f].is_none() {
+                        *sole = at + Vec3::new([0.13, -0.13][f], 0.0, 0.875) * k;
+                    }
+                }
+            }
         }
         match beat.face {
             Face::Ahead => s.head.y = 0.03,
@@ -668,6 +707,7 @@ impl Using {
             for _ in 0..3 {
                 self.frame(&s, &mut g);
                 let to = (p - self.one.eyes(&g)).normalize_or(Vec3::Z);
+                let to = Quat::from_rotation_x((FRAC_PI_2 - s.rise) * s.lies) * to;
                 // The eyes do some of it.
                 s.head.x = 0.8 * to.x.atan2(to.z).clamp(-1.2, 1.2);
                 s.head.y = 0.75 * (-to.y.asin()).clamp(-0.6, 0.9);
@@ -794,7 +834,11 @@ impl Using {
         let side = [1.0, -1.0][hand];
         let pole = Vec3::new(0.55 * side, -1.0, -0.35);
         match self.beats[i].hands[hand] {
-            Hand::Easy if matches!(self.beats[i].weight, Weight::Seat(_)) => {
+            Hand::Easy if match self.beats[i].weight {
+                Weight::Seat(_) => true,
+                Weight::Bed(_, rise) => rise > 0.8,
+                Weight::Feet(_) => false,
+            } => {
                 // On the thigh, near the knee.
                 let [thigh, knee, _] = self.one.joints.legs[hand];
                 let along = (g.pos[knee] - g.pos[thigh]).normalize();
@@ -1314,6 +1358,7 @@ mod tests {
             knacks::bench(0.50, 2),
             knacks::chat(1.15, true),
             knacks::chat(1.15, false),
+            knacks::bed(0.64),
         ]
     }
 
@@ -1511,7 +1556,9 @@ mod tests {
                 let mut u = whole.clone();
                 let from = n as f32 * whole.seconds() / 40.0;
                 u.hurry(from);
-                assert!(u.seconds() - from < 12.0, "{} at {from:.1}: {:.1} s", k.id, u.seconds() - from);
+                // Whoever has just gone to bed sits down on it first.
+                let long = if k.id == "bed" { 18.0 } else { 12.0 };
+                assert!(u.seconds() - from < long, "{} at {from:.1}: {:.1} s", k.id, u.seconds() - from);
                 let (mut a, mut b) = (Now::default(), Now::default());
                 whole.at(from, &mut a);
                 for i in 0..=((u.seconds() - from) * 60.0) as usize {
@@ -1521,6 +1568,26 @@ mod tests {
                     std::mem::swap(&mut a, &mut b);
                 }
             }
+        }
+    }
+
+    /// In bed the back and the head lie on it, the legs are stretched out and nothing sinks in.
+    #[test]
+    fn they_lie_on_their_back() {
+        let high = 0.64;
+        for h in TALL {
+            let u = Using::new(&knacks::bed(high), Able::plain(h), 3);
+            let (mut now, j) = (Now::default(), &u.one.joints);
+            let k = h / 1.75;
+            u.at(8.0, &mut now);
+            let y = |i: usize| (now.body.pos[i].y - high) / k;
+            let trunk = j.trunk.map(y);
+            println!("{h} m: trunk {trunk:.2?}, head {:.2}, knees {:.2?}, feet {:.2?}", y(j.neck[2]), j.legs.map(|l| y(l[1])), j.legs.map(|l| now.body.pos[l[2]]));
+            println!("  wrists {:.2?}, face {:.2?}", j.arms.map(|a| now.body.pos[a[3]]), now.body.rot[j.neck[2]] * Vec3::Z);
+            assert!(trunk.iter().all(|y| (0.05..0.16).contains(y)), "{trunk:?}");
+            assert!((0.08..0.22).contains(&y(j.neck[2])));
+            assert!(j.legs.iter().all(|l| y(l[1]) < 0.16 && y(l[2]) > 0.03));
+            assert!((now.body.rot[j.neck[2]] * Vec3::Z).y > 0.8);
         }
     }
 
