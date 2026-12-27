@@ -976,14 +976,18 @@ fn hash_cell(gx: i32, gz: i32, seed: u64) -> u64 {
 /// - Person `0` is a finished hero standing at `(0.0, 0.0, 0.0)` facing `+Z` (`yaw_rad = 0.0`).
 /// - A clear walk-in sightline corridor (`|x| < 2.6 m`, `z ∈ (0.0, 108.0]`) remains open
 ///   for unobstructed `100 m -> 1 m` camera approaches.
-/// - Every pair of people is separated by at least `1.19 m` (`>= 1.15 m` min separation),
-///   enforced geometrically by a jittered stratified grid (`cell = 1.95 m`, `jitter = ±0.38 m`).
+/// - Every pair of people is separated by at least `1.30 m` (`>= 1.15 m` min separation),
+///   enforced geometrically by hexagonal staggered rows (`dx = 2.15 m`, `dz = 1.86 m`, odd
+///   rows offset `+0.5 * dx`) with isotropic circular disk hash jitter (`radius = 0.42 m`).
 /// - Identities cycle deterministically across shuffled blocks of all 82 [`GENNY`] cast
 ///   members so every `GENNY` identity appears whenever `count >= 82`.
 #[must_use]
 pub fn generate_square_population(count: usize, seed: u64) -> CrowdPopulationLayout {
-    const CELL_M: f32 = 1.95;
-    const JITTER_M: f32 = 0.38; // Worst-case adjacent separation = 1.95 - 2 * 0.38 = 1.19 m >= 1.15 m
+    const HEX_DX_M: f32 = 2.15;
+    const HEX_DZ_M: f32 = 1.86;
+    // Isotropic circular disk jitter (radius 0.42 m) guarantees worst-case pairwise spacing
+    // `min(dx, hypot(0.5*dx, dz)) - 2 * 0.42 = 2.1483 - 0.84 = 1.3083 m >= 1.15 m` everywhere.
+    const JITTER_RADIUS_M: f32 = 0.42;
     const CORRIDOR_HALF_W: f32 = DEFAULT_WALKIN_CORRIDOR_HALF_WIDTH_M;
     const CORRIDOR_MAX_Z: f32 = 108.0;
 
@@ -1058,29 +1062,40 @@ pub fn generate_square_population(count: usize, seed: u64) -> CrowdPopulationLay
     }
 
     let needed = count - 1;
-    // Estimate grid ring radius generously so corridor exclusion + rounded plaza easily cover `needed`.
-    let side_est = ((needed as f32) * 1.38).sqrt().ceil() as i32;
-    let mut radius_cells = (side_est / 2 + 4).max(3);
+    // Estimate hex row radius so the first pass comfortably covers `needed` after corridor exclusion.
+    let mut radius_rows = (((needed as f32) / 2.55).sqrt().ceil() as i32 + 4).max(4);
+    // Rotate the hex lattice by 19 deg so none of its 3 symmetry axes align with the +Z camera,
+    // eliminating perspective "cornfield rows" while preserving exact pairwise hex spacing.
+    const LATTICE_ROT_RAD: f32 = 19.0 * PI / 180.0;
+    let (rot_sin, rot_cos) = LATTICE_ROT_RAD.sin_cos();
 
-    // Collect valid jittered cell candidates ordered organically by perturbed plaza distance.
+    // Collect valid jittered hex-lattice candidates ordered organically by perturbed plaza distance.
     let mut candidates: Vec<(f32, [f32; 3], u64)> = Vec::with_capacity(needed + needed / 3 + 32);
 
     loop {
         candidates.clear();
-        let max_r_f = (radius_cells as f32) * CELL_M;
+        let max_r_f = (radius_rows as f32) * HEX_DZ_M;
         let max_r_sq = max_r_f * max_r_f;
+        let radius_cols = ((max_r_f * 1.18) / HEX_DX_M).ceil() as i32 + 2;
 
-        for gz in -radius_cells..=radius_cells {
-            for gx in -radius_cells..=radius_cells {
+        for gz in -radius_rows..=radius_rows {
+            let row_offset_x = if (gz & 1) != 0 { 0.5 * HEX_DX_M } else { 0.0 };
+            let base_z = (gz as f32) * HEX_DZ_M;
+            for gx in -radius_cols..=radius_cols {
                 if gx == 0 && gz == 0 {
                     continue;
                 }
                 let h = hash_cell(gx, gz, seed);
                 let mut cell_rng = SplitMix64::new(h);
-                let jx = (cell_rng.next_f32() * 2.0 - 1.0) * JITTER_M;
-                let jz = (cell_rng.next_f32() * 2.0 - 1.0) * JITTER_M;
-                let x = (gx as f32) * CELL_M + jx;
-                let z = (gz as f32) * CELL_M + jz;
+                // Isotropic circular disk jitter within `JITTER_RADIUS_M`, biased gently away
+                // from 0 so the crowd breaks into organic social pockets while guaranteeing >= 1.30 m spacing.
+                let angle = cell_rng.next_f32() * TAU;
+                let r_jit = JITTER_RADIUS_M * (0.35 + 0.65 * cell_rng.next_f32());
+                let (sin_a, cos_a) = angle.sin_cos();
+                let lx = (gx as f32) * HEX_DX_M + row_offset_x + cos_a * r_jit;
+                let lz = base_z + sin_a * r_jit;
+                let x = lx * rot_cos - lz * rot_sin;
+                let z = lx * rot_sin + lz * rot_cos;
 
                 // Keep a clean sightline corridor along +Z in front of the hero for the 100 m -> 1 m walk-in.
                 if x.abs() < CORRIDOR_HALF_W && z > 0.0 && z <= CORRIDOR_MAX_Z {
@@ -1106,7 +1121,7 @@ pub fn generate_square_population(count: usize, seed: u64) -> CrowdPopulationLay
         if candidates.len() >= needed {
             break;
         }
-        radius_cells = (radius_cells * 5 / 4).max(radius_cells + 4);
+        radius_rows = (radius_rows * 5 / 4).max(radius_rows + 4);
     }
 
     // Partial selection + deterministic tie-break so ordering is bit-exact and O(N).
@@ -1162,10 +1177,11 @@ pub fn generate_square_population(count: usize, seed: u64) -> CrowdPopulationLay
         ));
     }
 
+    let hex_lattice_min = HEX_DX_M.min((0.5 * HEX_DX_M).hypot(HEX_DZ_M));
     CrowdPopulationLayout {
         seed,
         people,
-        min_separation_m: CELL_M - 2.0 * JITTER_M,
+        min_separation_m: hex_lattice_min - 2.0 * JITTER_RADIUS_M,
         square_half_extent_m: max_extent,
         corridor_half_width_m: CORRIDOR_HALF_W,
     }

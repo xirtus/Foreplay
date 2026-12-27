@@ -92,6 +92,12 @@ struct ParityReport {
     ref_mean_luminance: f64,
     fast_mean_luminance: f64,
     brightness_delta_pct: f64,
+    fg_pixel_count: usize,
+    fg_coverage_pct: f64,
+    fg_ref_mean_luminance: f64,
+    fg_fast_mean_luminance: f64,
+    fg_brightness_delta_pct: f64,
+    fg_core_brightness_delta_pct: f64,
     psnr_db: f64,
     ssim: f64,
     ref_stats: CrowdFrameStats,
@@ -169,6 +175,66 @@ fn mean_luminance_rgba8(rgba: &[u8]) -> f64 {
             + 0.0722 * f64::from(px[2]);
     }
     sum / (count.max(1) as f64 * 255.0)
+}
+
+/// Computes crowd-foreground-only mean luminance delta by comparing `ref_rgba` and `fast_rgba`
+/// exclusively on pixels where either frame differs from the clean sky+ground backdrop `bg_rgba`,
+/// alongside the core overlap (both frames differ from backdrop) shading delta.
+fn foreground_luminance_parity_rgba8(
+    ref_rgba: &[u8],
+    fast_rgba: &[u8],
+    bg_rgba: &[u8],
+) -> (usize, f64, f64, f64, f64, f64) {
+    let total_px = (ref_rgba.len() / 4).max(1);
+    let mut fg_count = 0usize;
+    let mut ref_sum = 0.0_f64;
+    let mut fast_sum = 0.0_f64;
+    let mut core_count = 0usize;
+    let mut core_ref_sum = 0.0_f64;
+    let mut core_fast_sum = 0.0_f64;
+
+    for ((r, f), b) in ref_rgba
+        .chunks_exact(4)
+        .zip(fast_rgba.chunks_exact(4))
+        .zip(bg_rgba.chunks_exact(4))
+    {
+        let dr = i32::from(r[0]).abs_diff(i32::from(b[0]))
+            + i32::from(r[1]).abs_diff(i32::from(b[1]))
+            + i32::from(r[2]).abs_diff(i32::from(b[2]));
+        let df = i32::from(f[0]).abs_diff(i32::from(b[0]))
+            + i32::from(f[1]).abs_diff(i32::from(b[1]))
+            + i32::from(f[2]).abs_diff(i32::from(b[2]));
+        if dr > 2 || df > 2 {
+            let rl =
+                0.2126 * f64::from(r[0]) + 0.7152 * f64::from(r[1]) + 0.0722 * f64::from(r[2]);
+            let fl =
+                0.2126 * f64::from(f[0]) + 0.7152 * f64::from(f[1]) + 0.0722 * f64::from(f[2]);
+            fg_count += 1;
+            ref_sum += rl;
+            fast_sum += fl;
+            if dr > 2 && df > 2 {
+                core_count += 1;
+                core_ref_sum += rl;
+                core_fast_sum += fl;
+            }
+        }
+    }
+
+    let coverage_pct = (fg_count as f64 / total_px as f64) * 100.0;
+    let fg_ref_lum = ref_sum / (fg_count.max(1) as f64 * 255.0);
+    let fg_fast_lum = fast_sum / (fg_count.max(1) as f64 * 255.0);
+    let fg_delta_pct = ((fg_fast_lum - fg_ref_lum).abs() / fg_ref_lum.max(1e-6)) * 100.0;
+    let core_ref_lum = core_ref_sum / (core_count.max(1) as f64 * 255.0);
+    let core_fast_lum = core_fast_sum / (core_count.max(1) as f64 * 255.0);
+    let core_delta_pct = ((core_fast_lum - core_ref_lum).abs() / core_ref_lum.max(1e-6)) * 100.0;
+    (
+        fg_count,
+        coverage_pct,
+        fg_ref_lum,
+        fg_fast_lum,
+        fg_delta_pct,
+        core_delta_pct,
+    )
 }
 
 fn save_rgba8_png(path: &Path, width: u32, height: u32, rgba: &[u8]) {
@@ -602,9 +668,21 @@ fn main() {
                       cam: PerspectiveCamera3D,
                       saved_pngs: &mut Vec<String>|
      -> ParityReport {
+        let swap_ctx = SwapMaskContext::default();
+
+        // Render pixel-exact clean sky+ground backdrop (zero people) for crowd-foreground masking.
+        renderer.set_population(device, queue, &[]);
+        let bg_rgba = renderer.render_frame_rgba8(
+            device,
+            queue,
+            &cam,
+            0.35,
+            RenderMode::FastMultiTier,
+            swap_ctx,
+        );
+
         let layout = generate_square_population(n, 1056);
         renderer.set_layout(device, queue, &layout, &bank);
-        let swap_ctx = SwapMaskContext::default();
 
         let ref_rgba = renderer.render_frame_rgba8(
             device,
@@ -629,6 +707,8 @@ fn main() {
         let ref_lum = mean_luminance_rgba8(&ref_rgba);
         let fast_lum = mean_luminance_rgba8(&fast_rgba);
         let delta_pct = ((fast_lum - ref_lum).abs() / ref_lum.max(1e-6)) * 100.0;
+        let (fg_pixel_count, fg_coverage_pct, fg_ref_lum, fg_fast_lum, fg_delta_pct, fg_core_delta_pct) =
+            foreground_luminance_parity_rgba8(&ref_rgba, &fast_rgba, &bg_rgba);
         let psnr_db = compute_psnr_rgba8(&ref_rgba, &fast_rgba, HD_WIDTH, HD_HEIGHT);
         let ssim = compute_ssim_rgba8(&ref_rgba, &fast_rgba, HD_WIDTH, HD_HEIGHT);
 
@@ -645,7 +725,7 @@ fn main() {
         }
 
         println!(
-            "\n[Parity N={n}] vis={} | Fast tiers H/N/C/I={}/{}/{}/{} | lum_ref={ref_lum:.4} lum_fast={fast_lum:.4} delta={delta_pct:.3}% | PSNR={psnr_db:.2} dB | SSIM={ssim:.4}",
+            "\n[Parity N={n}] vis={} | Fast tiers H/N/C/I={}/{}/{}/{} | full lum_ref={ref_lum:.4} lum_fast={fast_lum:.4} delta={delta_pct:.3}% | fg ({fg_pixel_count} px, {fg_coverage_pct:.1}%) union_delta={fg_delta_pct:.3}% core_delta={fg_core_delta_pct:.3}% | PSNR={psnr_db:.2} dB | SSIM={ssim:.4}",
             fast_stats.visible_people,
             fast_stats.hero_instances,
             fast_stats.near_instances,
@@ -669,6 +749,12 @@ fn main() {
             ref_mean_luminance: ref_lum,
             fast_mean_luminance: fast_lum,
             brightness_delta_pct: delta_pct,
+            fg_pixel_count,
+            fg_coverage_pct,
+            fg_ref_mean_luminance: fg_ref_lum,
+            fg_fast_mean_luminance: fg_fast_lum,
+            fg_brightness_delta_pct: fg_delta_pct,
+            fg_core_brightness_delta_pct: fg_core_delta_pct,
             psnr_db,
             ssim,
             ref_stats,
