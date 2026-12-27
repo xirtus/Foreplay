@@ -499,9 +499,10 @@ impl GamePerson {
 
     /// What injuries leave on their skin now.
     pub fn marked(&mut self, marks: &[Mark]) {
+        let marks = super::marks::fit_for(self.age(), marks);
         if self.marks != marks {
-            self.marks = marks.to_vec();
-            self.coat.marked(marks, &self.indices);
+            self.marks = marks;
+            self.coat.marked(&self.marks, &self.indices);
         }
     }
 

@@ -95,6 +95,17 @@ pub fn seen(injury: &Injury, now: Time) -> Vec<Mark> {
     all.into_iter().filter(|m| m.days < m.gone).collect()
 }
 
+/// The same marks on somebody of `age` years. Nobody under 18 is ever shown with open flesh:
+/// their wound is covered.
+pub fn fit_for(age: f32, marks: &[Mark]) -> Vec<Mark> {
+    let covered = |m: &Mark| match m.kind {
+        Kind::Open(gash::Kind::Slash) => Mark { kind: Kind::Dressing, ..*m },
+        Kind::Open(gash::Kind::Bite) => Mark { kind: Kind::Bandage, ..*m },
+        _ => *m,
+    };
+    marks.iter().map(|m| if age < 18.0 { covered(m) } else { *m }).collect()
+}
+
 /// What a mark does to one point of the skin.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Touch {
@@ -362,6 +373,16 @@ mod tests {
         let all = touches(&[mark(Site::Eye, Kind::Bruise, days)], &body());
         let most = all.iter().map(|t| t.taken).max_by(|a, b| a.element_sum().total_cmp(&b.element_sum())).unwrap();
         Vec3::new(0.62, 0.42, 0.32) * (-most).exp()
+    }
+
+    #[test]
+    fn nobody_under_18_shows_open_flesh() {
+        let mark = |kind| Mark { site: Site::Hand, left: true, kind, bad: 1.0, days: 0.1, gone: 2.5 };
+        let all = [mark(Kind::Open(gash::Kind::Slash)), mark(Kind::Open(gash::Kind::Bite)), mark(Kind::Bruise)];
+        for age in [4.0, 12.0, 17.9] {
+            assert_eq!(fit_for(age, &all).iter().map(|m| m.kind).collect::<Vec<_>>(), [Kind::Dressing, Kind::Bandage, Kind::Bruise]);
+        }
+        assert_eq!(fit_for(18.0, &all), all);
     }
 
     #[test]

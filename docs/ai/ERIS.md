@@ -33,7 +33,7 @@ live by themselves. Its README says what it does. This page is for whoever picks
 | Bodies that walk and fight for the simulation | `living/body.rs` |
 | The town of Fernbank Island | `foreplay-showcase/src/play/lives.rs`, `crowd.rs`, `brawl.rs` |
 | Bruises, cuts, plaster on the skin | `foreplay-showcase/src/play/marks.rs`, `skin.rs` |
-| Open wounds: a cut hand, a bitten arm | `foreplay-showcase/src/play/gash.rs`, on `foreplay-rive` |
+| Open wounds: a cut hand, a bitten arm. Nobody under 18 is ever shown with one (`marks::fit_for`, always covered; keep its test) | `foreplay-showcase/src/play/gash.rs`, on `foreplay-rive` |
 | Sparing a hurt leg, arm or rib | `foreplay-motion/src/reflex.rs` (`Aches`) |
 
 A game calls `World::run_over(id, speed, by)` when a car hits somebody, `World::accident(id, Blow)`
