@@ -204,12 +204,13 @@ impl HairFall {
                 if mid.distance_squared(*p) > NEAR * NEAR {
                     continue;
                 }
+                // A hood that is folded down turns its inside to the back.
                 let covered = || {
                     HOOD.map(|k| mid + *out * (k as f32 * CELL)).any(|q| {
                         let Some((c, o)) = place(cell(q)).and_then(|i| cloth.get(nearest[i].1 as usize)) else { return false };
                         // Its own surface has no point so far out so close beside it, however it folds.
                         let (off, high) = (*c - *p, (*c - *p).dot(*out));
-                        c.distance_squared(q) < CELL * CELL && o.dot(*out) > 0.6 && high > 0.7 * CELL && (off - *out * high).length() < CELL.min(high)
+                        c.distance_squared(q) < CELL * CELL && o.dot(*out).abs() > 0.6 && high > 0.7 * CELL && (off - *out * high).length() < CELL.min(high)
                     })
                 };
                 if off > -0.02 && (over || off >= 0.0) && covered() {
@@ -638,9 +639,12 @@ mod tests {
         assert!(hair.iter().all(|p| p.y > -0.17), "{:?}", &hair[48..]);
         // Nor where it hangs down close on the back.
         let hood: Vec<_> = cloth.iter().filter(|(p, _)| p.y > -0.17).map(|(p, out)| (*p + *out * 0.016, *out)).collect();
-        let mut hair: Vec<Vec3> = strand(0.0, 0.0).chain(strand(0.05, -0.0215)).collect();
-        assert!(fall.tuck(&mut hair, &[cloth, hood].concat()));
-        assert!(hair.iter().all(|p| p.y > -0.17), "{:?}", &hair[48..]);
+        let folded: Vec<_> = hood.iter().map(|(p, out)| (*p, -*out)).collect();
+        for hood in [hood, folded] {
+            let mut hair: Vec<Vec3> = strand(0.0, 0.0).chain(strand(0.05, -0.0215)).collect();
+            assert!(fall.tuck(&mut hair, &[cloth.clone(), hood].concat()));
+            assert!(hair.iter().all(|p| p.y > -0.17), "{:?}", &hair[48..]);
+        }
     }
 
     /// Laid over a bare face, makeup covers what it colours and nothing else.
