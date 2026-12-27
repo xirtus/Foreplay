@@ -37,13 +37,20 @@ pub struct Hanger {
     body: Vec<[f32; 3]>,
     shoes: f32,
     edge: f32,
-    /// After each garment.
+    /// After each garment (in the dressing pose).
     on: Vec<(Garment, Dressed)>,
+    /// Final settled outfit + exact target pose, so re-dyeing skips both `person.pose` and 66 settle steps.
+    settled: Option<(PoseSpec, Dressed)>,
 }
 
 /// Cut and hung alike; colours do not matter.
 fn alike(a: &Garment, b: &Garment) -> bool {
     a.design == b.design && a.fabric == b.fabric
+}
+
+fn body_moved(prev: &[[f32; 3]], next: &[[f32; 3]], chin: f32) -> bool {
+    prev.len() != next.len()
+        || prev.iter().zip(next).any(|(a, b)| (a[1] < chin || b[1] < chin) && (0..3).any(|k| (a[k] - b[k]).abs() > 0.0004))
 }
 
 impl Hanger {
@@ -58,13 +65,26 @@ impl Hanger {
         let body = person.pose(&start)?;
         // Faces change all the time, and no garment lies on one.
         let chin = person.height_m * 0.80;
-        let moved = self.body.len() != body.len() || self.body.iter().zip(&body).any(|(a, b)| b[1] < chin && (0..3).any(|k| (a[k] - b[k]).abs() > 0.0004));
+        let moved = body_moved(&self.body, &body, chin);
         if moved || self.shoes != shoes || self.edge != edge {
             (self.body, self.shoes, self.edge) = (body, shoes, edge);
             self.on.clear();
+            self.settled = None;
         }
         let still = self.on.iter().zip(sewn).take_while(|((g, _), s)| alike(g, s)).count();
+        if still < self.on.len() || still < sewn.len() {
+            self.settled = None;
+        }
         self.on.truncate(still);
+        if still == sewn.len() && let Some((ref end_pose, ref final_d)) = self.settled {
+            if end_pose == pose {
+                if !see(Moment { dressed: final_d, pose, done: 1.0 }) {
+                    return Ok(None);
+                }
+                return Ok(Some(final_d.clone()));
+            }
+            self.settled = None;
+        }
         let all = (sewn.len() * 34 + DOWN + STILL) as f32;
         let mut now = 0.0;
         let mut d = match self.on.last() {
@@ -112,6 +132,9 @@ impl Hanger {
                 }
             }
         }
+        if settled.is_some() {
+            self.settled = Some((pose.clone(), d.clone()));
+        }
         Ok(Some(d))
     }
 }
@@ -155,12 +178,21 @@ mod tests {
         };
         let first = hang(&mut h, &[skirt, top]);
         let dyed = hang(&mut h, &[skirt.dyed([0.9, 0.0, 0.3]), top]);
-        assert_eq!(dyed, DOWN + STILL);
+        assert_eq!(dyed, 1);
         let other = hang(&mut h, &[skirt, *garment("t-shirt").unwrap()]);
         assert!(dyed < other && other < first, "{first} {dyed} {other}");
         // Called off, and what was on before is still there.
         assert!(h.hang(&p, &pose, &[skirt, top], 0.0, 0.045, &mut |_| false).unwrap().is_none());
         assert_eq!(h.on.len(), 1);
+        // Pose change invalidates the settled cache (must not return stale arms-down cloth).
+        let _ = hang(&mut h, &[skirt, top]);
+        let mut raised = pose.clone();
+        raised.rotate("humerus.L", [0.0, 0.0, 1.0], 70.0);
+        let after_raise = hang(&mut h, &[skirt, top]);
+        assert_eq!(after_raise, 1);
+        let mut looks_r = 0;
+        let _ = h.hang(&p, &raised, &[skirt, top], 0.0, 0.045, &mut |_| { looks_r += 1; true }).unwrap().unwrap();
+        assert!(looks_r > 1, "raised pose must re-settle, got {looks_r} look(s)");
     }
 
     #[test]

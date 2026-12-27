@@ -790,11 +790,13 @@ impl MuscleRig {
         b
     }
 
+    #[cfg(feature = "gpu")]
     pub(crate) fn skin_columns(&self) -> &[Column] {
         &self.skin_columns
     }
 
     /// Skin normals rotated from [`crate::fit_stance`] back into rest space.
+    #[cfg(feature = "gpu")]
     pub(crate) fn rest_skin_normals(&self, n_bones: usize) -> Vec<Vec3> {
         const ID: Affine = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
         let id = vec![ID; n_bones];
