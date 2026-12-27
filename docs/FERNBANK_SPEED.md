@@ -19,7 +19,7 @@ So the frame takes as long as the slowest of three: steps + scene, encode, graph
 In the harbour with PR 926: steps 10, scene 22 (nearly all of it the player), encode 26, graphics card 33. The card's largest parts were `opaque` (people, clothes, things that move) 7 to 8 ms, `static` 7, ground 2.5, leaves 2.4, two shadow maps 1.8 each.
 
 ## Switches to compare with
-`FP_FAR=0` far things drawn whole, `FP_WHOLE=1` cars and clothes whole, `FP_POSE_ASIDE=0`, `FP_GPU_MOVE=0`, `FP_CUTOUT_Z=0`, `FP_SHADE_HIDDEN=1`, `FP_HOODS=0`, `FP_CULL_THREADS=n`, `FP_RT=0`, `FP_SEWN=0`. `FP_GPU_TIMES=1` prints the card's time for each pass.
+`FP_FAR=0` far things drawn whole, `FP_WHOLE=1` cars and clothes whole, `FP_POSE_ASIDE=0` (player, townspeople, ball players, raiders), `FP_CROWD=n` townspeople (8 without it), `FP_GPU_MOVE=0`, `FP_CUTOUT_Z=0`, `FP_SHADE_HIDDEN=1`, `FP_HOODS=0`, `FP_CULL_THREADS=n`, `FP_RT=0`, `FP_SEWN=0`. `FP_GPU_TIMES=1` prints the card's time for each pass.
 
 ## Lessons
 - Time the game's steps and scene on Linux first: `scripts/fernbank_timing.py`. Linux with software Vulkan says nothing about pixel cost.

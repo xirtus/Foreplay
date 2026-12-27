@@ -138,6 +138,9 @@ pub mod mat {
     /// Clothes people wear (`play/cloth.rs`). uv = metres on the flat piece, across the warp and along it;
     /// aux = its number in `play::cloth::STUFFS`; colour = dye.
     pub const CLOTH: u32 = 50;
+    /// Fat and meat in an open wound (`play/gash.rs`): uv = metres along and across the limb, aux = 1
+    /// for meat, 0 for fat.
+    pub const FLESH: u32 = 51;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

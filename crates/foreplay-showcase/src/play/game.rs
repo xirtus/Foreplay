@@ -431,6 +431,10 @@ pub struct IslandGame {
     posed_from: Vec3,
     /// The player poses beside the game where that can be, a picture late ([`super::hero::person::PersonBody::aside`]).
     pub pose_aside: bool,
+    /// Whom the camera watches of the townspeople: the first of these who is out.
+    watched: Vec<Watch>,
+    /// Who stands in the middle of the picture, what they do and what is wrong with them.
+    beheld: Option<(String, String, Vec<String>)>,
     fov: f32,
     fov_scale: f32,
     shake: f32,
@@ -548,11 +552,21 @@ impl IslandGame {
     }
 
     /// The player and the passers-by as Persona people (plugin `persona-people`).
+    /// Place and facing of whom the camera is to watch: somebody of the crowd, or, as "story 4",
+    /// one of the people with a story while they are out.
+    fn whereabouts(&self, who: &str) -> Option<(Vec3, f32)> {
+        let Some(n) = who.strip_prefix("story ") else { return self.alive.crowd.as_ref()?.whereabouts(who) };
+        let n = n.parse().ok().filter(|n| *n < self.rpg.npc_count())?;
+        let s = self.rpg.npc_state(n);
+        (!s.indoors).then_some((s.pos, s.yaw))
+    }
+
     pub fn use_persona_people(&mut self) {
         self.hero.use_person(super::people::PLAYER);
         if let Some(c) = self.alive.crowd.as_mut() {
             c.use_persona_people(7);
         }
+        self.rpg.use_persona_people();
         self.alive.riders = Some(super::riders::Riders::default());
         self.combat.use_persona_people(11);
     }
@@ -849,6 +863,8 @@ impl IslandGame {
             seen: (Vec3::ZERO, Vec3::Z),
             posed_from: Vec3::ZERO,
             pose_aside: false,
+            beheld: None,
+            watched: watch(&std::env::var("FP_WATCH_LIFE").unwrap_or_default()),
             fov: 68.0,
             fov_scale: 1.0,
             shake: 0.0,
@@ -2287,15 +2303,8 @@ impl Game for IslandGame {
         // FP_WATCH_LIFE=who,metres,degrees[;…]: the same for passers-by; who is a number, or what
         // somebody uses, as "cafe table", "bench" or "chat". 0 degrees is from their front. A fourth
         // number is how high to look, level: 1.55 for a face.
-        static LIFE: std::sync::LazyLock<Vec<(String, f32, f32, Option<f32>)>> = std::sync::LazyLock::new(|| {
-            let v = std::env::var("FP_WATCH_LIFE").unwrap_or_default();
-            v.split(';').filter_map(|b| {
-                let [w, far, a, high @ ..] = &b.split(',').collect::<Vec<_>>()[..] else { return None };
-                Some((w.to_string(), far.parse().ok()?, a.parse().ok()?, high.first().and_then(|h| h.parse().ok())))
-            }).collect()
-        });
-        let watched = LIFE.get((t * 2.0) as usize % LIFE.len().max(1));
-        let (eye, target) = match watched.and_then(|(who, far, a, high)| Some((self.alive.crowd.as_ref()?.whereabouts(who)?, *far, a.to_radians(), high))) {
+        let watched = self.watched.iter().find_map(|(who, far, a, high)| Some((self.whereabouts(who)?, *far, a.to_radians(), high)));
+        let (eye, target) = match watched {
             Some(((at, yaw), far, a, high)) => (at + Vec3::new((yaw + a).sin() * far, high.unwrap_or(1.25 + 0.12 * far), (yaw + a).cos() * far), at + Vec3::Y * high.unwrap_or(0.95)),
             None => (eye, target),
         };
@@ -2368,6 +2377,9 @@ impl Game for IslandGame {
         let (mut screen, hud, numbers) = self.hud(t);
         if !self.in_dialogue && self.driving.is_none() && let Some(them) = self.alive.crowd.as_ref().and_then(|c| c.read(eye, target - eye)) {
             screen.somebody(&them.0, &them.1, &them.2);
+            self.beheld = Some(them);
+        } else {
+            self.beheld = None;
         }
         let mut frame = PlayFrame { view, draws, hud, rects: Vec::new(), marks: screen.marks, numbers, textured, trample: crate::grassfield::trample_spheres(self.driving.is_none().then_some(feet), self.garage.cars.iter().flat_map(|c| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point))), env: Default::default(), ground_stamps: Vec::new(), veins: self.hero.veins(), wrinkles: self.hero.wrinkles().into_iter().collect() };
         super::weather_fx::Alive::frame(self, &mut frame, dt, t);
@@ -2389,6 +2401,30 @@ impl Game for IslandGame {
         self.stats = Some((fps, frame_ms, render_scale));
         self.alive.live = true;
     }
+
+    fn goes_on_to(&mut self, hour: f32) {
+        self.alive.weather.hour = hour.rem_euclid(24.0);
+    }
+
+    fn tells(&self) -> Option<String> {
+        let (who, what, ails) = self.beheld.as_ref()?;
+        Some([&[format!("{:05.2} h", self.alive.weather.hour), who.clone(), what.clone()][..], ails].concat().join(" | "))
+    }
+
+    fn watches(&mut self, whom: &str) {
+        self.watched = watch(whom);
+    }
+}
+
+/// Who, metres, degrees and how high to look: see `FP_WATCH_LIFE`.
+type Watch = (String, f32, f32, Option<f32>);
+
+fn watch(all: &str) -> Vec<Watch> {
+    let one = |b: &str| {
+        let [w, far, a, high @ ..] = &b.split(',').collect::<Vec<_>>()[..] else { return None };
+        Some((w.to_string(), far.parse().ok()?, a.parse().ok()?, high.first().and_then(|h| h.parse().ok())))
+    };
+    all.split(';').filter_map(one).collect()
 }
 
 #[cfg(test)]

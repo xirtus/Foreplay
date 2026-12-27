@@ -2364,6 +2364,22 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.rough = mix(dry_rough, mix(0.13, 0.24, g.dome0.w), film);
             s.spec = mix(0.50 - g.dome0.w * 0.15, 1.05, film);
         }
+        case 51u: { // open flesh (play/gash.rs)
+            // what the sun and the sky send into the flesh beside it comes out here too: a narrow
+            // cut glows red where a crack in stone is black
+            let lit = shadow_at(p + n * 0.015, n) * cloud_shadow(p) * (0.35 + 0.65 * max(dot(n, sun_dir()), 0.0));
+            let near = 1.0 - smoothstep(0.0004, 0.0016, max(length(gx), length(gy)));
+            // lobes of fat, strands of meat along the limb
+            let lobe = vnoise(uv * 800.0) * 0.6 + vnoise(uv * 1900.0) * 0.4;
+            let strand = vnoise(uv * vec2f(120.0, 2400.0)) * 0.6 + vnoise(uv * vec2f(300.0, 5200.0)) * 0.4;
+            let bump = mix(lobe, strand, i.aux);
+            let c = base * (1.0 + (bump - 0.5) * 0.9 * near);
+            s.albedo = c * 0.55;
+            s.emissive = c * (0.75 * sun_radiance() * lit / PI + 0.40 * sky_reflect(n));
+            s.n = normalize(n + (bump - 0.5) * 0.7 * near * normalize(gy + vec3f(1e-7)));
+            s.rough = 0.22;
+            s.spec = 1.0;
+        }
         case 49u: { // Kotor retaining limestone and irregular moss colonies
             s = dressed_stone(p, n, uv, base, i.aux, i.color.a, i.ao, dist, gx, gy, duvx, duvy, true);
             let q = vec2f(uv.x, -uv.y) / 2.0;

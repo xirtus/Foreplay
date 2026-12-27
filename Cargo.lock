@@ -2896,6 +2896,7 @@ dependencies = [
  "foreplay-rail",
  "foreplay-reef",
  "foreplay-render",
+ "foreplay-rive",
  "foreplay-riviera",
  "foreplay-rpg",
  "foreplay-seaflora",

@@ -29,7 +29,15 @@ use std::sync::Arc;
 pub const PLAYER: &str = "Mateo";
 
 /// The people in town, by name (`GENNY` cast); walkers beyond these are random people.
-pub const TOWN: [&str; 8] = ["Selene", "Thalia", "Imani", "Leander", "Vesna", "Kenji", "Tunde", "Signe"];
+pub const TOWN: [&str; 16] = [
+    "Selene", "Thalia", "Imani", "Leander", "Vesna", "Kenji", "Tunde", "Signe", "Marisol", "Nikolai", "Hyejin", "Kwaku", "Colette", "Farhad",
+    "Malia", "Anton",
+];
+
+/// Who plays the townsfolk with a story, in the order of `rpg::content::roster`.
+pub const STORY: [&str; 14] = [
+    "Nazanin", "Kamal", "Klara", "Reza", "Navid", "Casimir", "Roya", "Altan", "Sorcha", "Yusuf", "Jelani", "Zofia", "Andre", "Makena",
+];
 
 /// Hair strands on the player's head. Each is drawn wider than a real hair, so
 /// that a few thousand cover the scalp.
@@ -392,9 +400,9 @@ impl GamePerson {
         self.coarse.clear();
         let attire = self.attire.replace((c.attire, None));
         let mut coat = std::mem::replace(&mut self.coat, c.coat);
-        coat.marked(&[]);
-        self.coat.marked(&self.marks);
+        coat.marked(&[], &[]);
         let indices = std::mem::replace(&mut self.indices, c.indices);
+        self.coat.marked(&self.marks, &self.indices);
         self.coat.wrinkle(self.wrinkles.as_ref().map_or(0, |w| w.who));
         attire.map(|(attire, _)| Clothed { attire, coat, indices, outfit })
     }
@@ -499,10 +507,16 @@ impl GamePerson {
 
     /// What injuries leave on their skin now.
     pub fn marked(&mut self, marks: &[Mark]) {
+        let marks = super::marks::fit_for(self.age(), marks);
         if self.marks != marks {
-            self.marks = marks.to_vec();
-            self.coat.marked(marks);
+            self.marks = marks;
+            self.coat.marked(&self.marks, &self.indices);
         }
+    }
+
+    /// Waits for what [`Self::marked`] cuts on a thread of its own: for stills.
+    pub fn waits_for_wounds(&self) {
+        self.coat.wait();
     }
 
     /// Lets the hair hang down from a skull turned by `turn` from rest, for
