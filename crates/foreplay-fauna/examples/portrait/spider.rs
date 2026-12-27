@@ -12,10 +12,10 @@ use foreplay_fauna::decapod::{Near, cloud, dots};
 use foreplay_fauna::spider::{self, Bit, Hold, Part, Plan, Strand};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-const SHELL: u16 = 1300;
-const HAIR: u16 = 1301;
+pub const SHELL: u16 = 1300;
+pub const HAIR: u16 = 1301;
 const METAL: u16 = 1302;
-const LEAF: u16 = 1303;
+pub const LEAF: u16 = 1303;
 const SILK: u16 = 1304;
 const GROUND: u16 = 1201;
 const STONE: u16 = 1202;
@@ -40,7 +40,7 @@ enum Home {
 }
 
 /// A hair: three sides, bent along its way.
-fn hair(tris: &mut Vec<Tri>, way: [Vec3; 4], wide: f32, colour: Vec3) {
+pub fn hair(tris: &mut Vec<Tri>, way: [Vec3; 4], wide: f32, colour: Vec3) {
     let run = (way[3] - way[0]).normalize_or(Vec3::Y);
     let x = run.any_orthonormal_vector();
     let y = run.cross(x);
@@ -189,7 +189,7 @@ pub fn build(
 }
 
 /// A leaf that a jumping spider stands on: its height.
-fn blade(x: f32, z: f32) -> f32 {
+pub fn blade(x: f32, z: f32) -> f32 {
     // The mid rib runs aslant below it.
     let (a, b) = (0.80 * x + 0.60 * z + 5.0, -0.60 * x + 0.80 * z);
     let side = a.abs();
@@ -203,7 +203,7 @@ fn blade(x: f32, z: f32) -> f32 {
         + 0.05 * soft_noise(vec2(x, z) / 1.1)
 }
 
-fn leaf(tris: &mut Vec<Tri>, k: f32) {
+pub fn leaf(tris: &mut Vec<Tri>, k: f32) {
     let n = 1100;
     sheet(tris, LEAF, n, n, |u, v| {
         let far = |t: f32| (t * 2.0 - 1.0) * (16.0 + 26.0 * (t * 2.0 - 1.0).powi(2));
