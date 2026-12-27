@@ -19,7 +19,7 @@
 //! character's left.
 
 use crate::comfort::Body;
-use crate::joints::{Ankle, FOLDED, hold_arm, hold_foot, hold_leg, hold_leg_of, hold_toes};
+use crate::joints::{Ankle, FOLDED, hold_arm, hold_foot, hold_leg_of, hold_toes};
 use crate::skeleton::{Globals, Leg, Rig, Skeleton};
 use crate::supple::Supple;
 use bevy_math::{Quat, Vec3};
@@ -533,10 +533,7 @@ impl BodyDriver {
                 hold_arm(rot, parent, arm, left);
             }
             let leg = [self.src.legs[k].hip, self.src.legs[k].knee];
-            match self.supple {
-                Some(s) => hold_leg_of(rot, self.src.hips, leg, left, s.hip_turns()),
-                None => hold_leg(rot, self.src.hips, leg, left),
-            }
+            hold_leg_of(rot, self.src.hips, leg, left, self.supple.as_ref());
         }
         for &i in &self.order {
             pose.world[i] = match (self.links[i], self.bones[i].parent) {

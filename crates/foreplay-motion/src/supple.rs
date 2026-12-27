@@ -139,4 +139,22 @@ mod tests {
             rot[j] = Quat::IDENTITY;
         }
     }
+
+    /// What is shown stops where that person does, in the hip and in a knee that bends alone.
+    #[test]
+    fn a_leg_goes_as_far_as_its_person() {
+        use crate::joints::{Joint, limit_of};
+        let man = Supple { woman: 0.0, ..Supple::default() };
+        let woman = Supple { woman: 1.0, more: 1.0, ..Supple::default() };
+        for (left, way) in [(true, -1.0), (false, 1.0)] {
+            let turned = |s: Supple| limit_of(Joint::Hip, left, Quat::from_rotation_y(way * 1.3), Some(&s)).to_axis_angle().1.to_degrees();
+            assert!((34.0..38.1).contains(&turned(man)), "{}", turned(man));
+            assert!((56.0..61.3).contains(&turned(woman)), "{}", turned(woman));
+        }
+        let bent = |s: Supple| limit_of(Joint::Knee, true, Quat::from_rotation_x(2.75), Some(&s)).to_axis_angle().1;
+        assert!(bent(Supple { more: -2.0, ..man }) + 0.15 < bent(woman));
+        // Within reach nothing is touched.
+        let easy = Quat::from_rotation_y(-0.5);
+        assert_eq!(limit_of(Joint::Hip, true, easy, Some(&man)), easy);
+    }
 }

@@ -9,6 +9,7 @@
 //! last, so no person ever shows a foot bent past what an ankle can take.
 //! Limits are soft: free over the everyday range, then stiffer up to the end.
 
+use crate::supple::Supple;
 use bevy_math::{Quat, Vec3};
 
 /// The smallest angle left between thigh and shin in a fully folded leg (`rad`).
@@ -149,26 +150,44 @@ fn within(v: f32, [low, high]: [f32; 2]) -> f32 {
 /// on the pose that is shown; then reach for targets with what is left.
 #[must_use]
 pub fn limit(joint: Joint, left: bool, turn: Quat) -> Quat {
+    limit_of(joint, left, turn, None)
+}
+
+/// The same for a joint of one person, who goes further than others or less far.
+#[must_use]
+pub fn limit_of(joint: Joint, left: bool, turn: Quat, whose: Option<&Supple>) -> Quat {
     let out = if left { Vec3::X } else { Vec3::NEG_X };
     let range = |bone, fold, folds, leans, spin| Range { bone, fold, folds, leans, spin, opens: if joint == Joint::Hip { 0.30 } else { 0.0 } };
     // Leans count towards the outside of the body first.
-    let r = match joint {
+    let mut r = match joint {
         Joint::Ankle => return if Ankle::of(turn).eased() == Ankle::of(turn) { turn } else { Ankle::of(turn).eased().turn() },
         Joint::Toes => return hold_toes(Quat::IDENTITY, turn),
         Joint::Neck => range(Vec3::Y, Vec3::Z, [1.05, 0.95], [0.75, 0.75], 1.35),
         Joint::Shoulder => range(out, Vec3::Z, [0.0; 2], [0.0; 2], 1.50),
         Joint::Elbow => range(out, Vec3::Z, [0.08, 2.60], [0.18, 0.18], 1.50),
         Joint::Wrist => range(out, Vec3::NEG_Y, [1.20, 1.35], [0.50, 0.50], 0.35),
-        Joint::Hip => range(Vec3::NEG_Y, Vec3::Z, [0.52, 2.15], [0.60, 0.95], HIP_TURNS),
+        Joint::Hip => range(Vec3::NEG_Y, Vec3::Z, [0.52, 2.15], [0.60, 0.95], 0.85),
         Joint::Knee => range(Vec3::NEG_Y, Vec3::NEG_Z, [0.06, 2.62], [0.12, 0.12], 0.45),
     };
+    // Backwards and forwards about the bone.
+    let mut spins = [r.spin; 2];
+    match (joint, whose) {
+        (Joint::Hip, Some(s)) => {
+            // Inwards is the positive way round a left bone that points down.
+            let [inward, out] = s.hip_turns();
+            spins = if left { [out, inward] } else { [inward, out] };
+            r.folds[1] *= s.folds()[0];
+        }
+        (Joint::Knee, Some(s)) => r.folds[1] *= s.folds()[1],
+        _ => {}
+    }
     let turn = if turn.w < 0.0 { -turn } else { turn };
     let way = turn * r.bone;
     let spin = spin(turn, r.bone);
     // An arm held out in front hangs its elbow, a quarter turn from the T-pose's
     // way: the middle of its range moves there with it.
     let mid = if joint == Joint::Shoulder { -0.87 * way.z.max(0.0) * out.x } else { 0.0 };
-    let held_spin = mid + soft_limit(spin - mid, 0.85 * r.spin, 0.15 * r.spin);
+    let held_spin = mid + within(spin - mid, spins);
     let held_way = if joint == Joint::Shoulder {
         shoulder(way, out)
     } else {
@@ -198,9 +217,6 @@ pub fn limit(joint: Joint, left: bool, turn: Quat) -> Quat {
     (Quat::from_rotation_arc(r.bone, held_way) * Quat::from_axis_angle(r.bone, held_spin)).normalize()
 }
 
-/// How far a thigh turns about itself when nobody says whose it is (rad).
-const HIP_TURNS: f32 = 0.85;
-
 /// Holds an arm (shoulder, elbow, wrist joints of `rot`, world turns) inside
 /// what its joints can do, whatever asked for the pose. The further a joint
 /// is pushed the wrong way, the harder it pushes back, and what hangs on it
@@ -225,23 +241,14 @@ pub fn hold_arm(rot: &mut [Quat], parent: usize, [upper, fore, hand]: [usize; 3]
 /// The same for a leg down to the shin. The foot stays as asked, it has to
 /// fit the ground.
 pub fn hold_leg(rot: &mut [Quat], hips: usize, legs: [usize; 2], left: bool) {
-    hold_leg_of(rot, hips, legs, left, [HIP_TURNS; 2]);
+    hold_leg_of(rot, hips, legs, left, None);
 }
 
-/// The same for somebody whose thigh turns that far inwards and outwards (rad,
-/// [`crate::supple::Supple::hip_turns`]).
-pub fn hold_leg_of(rot: &mut [Quat], hips: usize, [thigh, shin]: [usize; 2], left: bool, turns: [f32; 2]) {
+/// The same for the hips and knees of one person.
+pub fn hold_leg_of(rot: &mut [Quat], hips: usize, [thigh, shin]: [usize; 2], left: bool, whose: Option<&Supple>) {
     let bends = [(hips, thigh), (thigh, shin)].map(|(a, b)| (rot[a].inverse() * rot[b]).normalize());
-    let mut held = limit(Joint::Hip, left, bends[0]);
-    // Inwards is the positive way round a left bone that points down.
-    let v = spin(held, Vec3::NEG_Y);
-    let most = if (v > 0.0) == left { turns[0] } else { turns[1] };
-    let over = v - soft_limit(v, 0.85 * most, 0.15 * most);
-    if most < HIP_TURNS && over != 0.0 {
-        held *= Quat::from_axis_angle(Vec3::NEG_Y, -over);
-    }
-    rot[thigh] = (rot[hips] * held).normalize();
-    rot[shin] = (rot[thigh] * limit(Joint::Knee, left, bends[1])).normalize();
+    rot[thigh] = (rot[hips] * limit_of(Joint::Hip, left, bends[0], whose)).normalize();
+    rot[shin] = (rot[thigh] * limit_of(Joint::Knee, left, bends[1], whose)).normalize();
 }
 
 /// How far `turn` goes round `bone` itself, once it points where it does.
