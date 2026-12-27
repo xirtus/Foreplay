@@ -618,7 +618,7 @@ impl Crowd {
             let w = &self.walkers[i];
             // (not whose clothes still hang on the worker: there is nobody to see yet)
             w.inside.is_none()
-                && self.people.get(i).is_none_or(Option::is_some)
+                && (number.is_some() || self.people.get(i).is_none_or(Option::is_some) || self.downs.iter().any(|d| d.who == i) || self.fights.iter().any(|f| f.who.contains(&i)))
                 && match who {
                     _ if number.is_some() => number == Some(i),
                     "talking" => self.voices[i].talks(),
