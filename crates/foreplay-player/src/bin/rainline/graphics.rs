@@ -1842,7 +1842,7 @@ impl Graphics {
         }
         let middle = all.iter().map(|b| (b.0 + b.1) * 0.5).sum::<Vec3>() / all.len() as f32;
         let far = |b: &(Vec3, Vec3, f32)| {
-            b.0.distance(middle).max(b.1.distance(middle)) + 3.0 * b.2
+            b.0.distance(middle).max(b.1.distance(middle)) + 8.0 * b.2
         };
         self.bodies[0] = middle.extend(all.iter().map(far).fold(0.0, f32::max)).to_array();
         for (to, b) in self.bodies[1..].chunks_exact_mut(2).zip(all) {

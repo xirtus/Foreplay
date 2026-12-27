@@ -43,6 +43,8 @@ puts them on its ground and draws them.
   between the tufts, thin on top. One even film over the hairs looks like a sticker.
 - Fangs press the skin in while the flesh below stays: hide the flesh over such a dent
   (`dents` in `wound.rs`), or it shows as pale flecks in the blood.
+- The ground held up only what hangs off a wound, but it also pushed the skin of a neck that had
+  sunk into it, and tore the throat open. A place that itself lies in the ground stays there.
 - Raw meat is bundles of fibres, some 4 to 11 mm thick, with pale sheets between them
   (`raw_material` in the same shader); from three metres away only the thickest show.
 - Leaves poked through the cat and hid what it did: plants go round every body (`pressed` in

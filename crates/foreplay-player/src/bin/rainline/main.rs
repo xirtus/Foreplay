@@ -818,11 +818,11 @@ fn pressed(p: Vec3, bodies: &[(Vec3, Vec3, f32)]) -> Vec3 {
         let on = a + along * ((p - a).dot(along) / along.length_squared().max(1e-6)).clamp(0.0, 1.0);
         let (off, over) = ((p - on).with_y(0.0), p.y - on.y);
         let far = off.length();
-        if far >= 2.0 * thick {
+        if far >= 3.2 * thick {
             return p;
         }
-        let above = 1.0 - smooth(1.1 * thick, 2.2 * thick, over);
-        let much = (thick - 0.5 * far) * above * smooth(-1.7 * thick, -1.1 * thick, over);
+        let above = 1.0 - smooth(4.0 * thick, 7.0 * thick, over);
+        let much = 1.25 * (thick - far / 3.2) * above * smooth(-1.7 * thick, -1.1 * thick, over);
         let side = off.try_normalize().unwrap_or(along.cross(Vec3::Y).normalize_or(Vec3::X));
         p + side * much - Vec3::Y * (0.5 * much).min(0.6 * (over + thick).max(0.0))
     })
@@ -917,6 +917,10 @@ fn film_hunt(
                 break;
             }
             continue;
+        }
+        // It drags its prey a long way: from a second place half way.
+        if shot == 3 && taken == 130 {
+            view = None;
         }
         let who = caught.map(|c| c.0).or(wild.stalker(hunter).map(|s| s.0));
         let Some([k, i]) = who else { continue };

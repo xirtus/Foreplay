@@ -311,9 +311,9 @@ fn pressed(p: vec3<f32>) -> vec3<f32> {
         let a = frame.bodies[i].xyz; let along = frame.bodies[i+1u].xyz-a;
         let on = a+along*clamp(dot(out-a,along)/max(dot(along,along),1.0e-6),0.0,1.0);
         let off = out.xz-on.xz; let far = length(off); let over = out.y-on.y;
-        if far >= 2.0*thick || over > 2.2*thick || over < -1.7*thick { continue; }
+        if far >= 3.2*thick || over > 7.0*thick || over < -1.7*thick { continue; }
         // Nothing under a belly that is well off the ground.
-        let much = (thick-0.5*far)*(1.0-smoothstep(1.1*thick,2.2*thick,over))*smoothstep(-1.7*thick,-1.1*thick,over);
+        let much = 1.25*(thick-far/3.2)*(1.0-smoothstep(4.0*thick,7.0*thick,over))*smoothstep(-1.7*thick,-1.1*thick,over);
         let side = select(normalize(vec2(along.z,-along.x)+vec2(1.0e-6,0.0)),off/max(far,1.0e-6),far > 1.0e-4);
         out += vec3(side.x*much,-min(0.5*much,0.6*max(over+thick,0.0)),side.y*much);
     }

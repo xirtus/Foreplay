@@ -133,6 +133,21 @@ fn roll(dice: &mut u32) -> f32 {
 }
 
 impl Blossoms {
+    /// How much the flowers stand in the way from an eye to a place, for pictures: 6 for one
+    /// right before the eye, less for one far from it.
+    pub(super) fn hides(&self, eye: Vec3, at: Vec3) -> f32 {
+        let way = at - eye;
+        let near = self.stems.iter().filter_map(|s| {
+            let p = s.foot + Vec3::Y * 0.7;
+            let t = ((p - eye).dot(way) / way.length_squared()).clamp(0.0, 1.0);
+            // What is close hides more to its sides.
+            let off = p.distance(eye + way * t) - 0.3 * (p - eye).dot(way).max(0.0) / way.length();
+            (p.distance(at) < 1.5 * way.length() && t > 0.0 && t < 0.9 && off < 0.25)
+                .then_some(6.0 * (1.0 - 0.7 * t))
+        });
+        near.sum()
+    }
+
     /// A clump at each of `places`, on the ground that `height` gives, and a bird
     /// for each but one.
     pub(super) fn new(places: &[Vec2], height: impl Fn(Vec2) -> f32) -> Self {

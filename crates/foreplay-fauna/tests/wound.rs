@@ -132,3 +132,24 @@ fn any_animal_tears_anywhere() {
         }
     }
 }
+
+/// The body of a dead animal sinks a little into soft ground. Its skin stays on it.
+#[test]
+fn ground_does_not_push_the_skin_off() {
+    let plan = Plan::deer(1);
+    let start = Walker::new(&plan, Vec3::ZERO, 0.0).pose();
+    let (at, _) = place(&plan, &start, "throat");
+    let mut w = Wound::at(&plan, &plan.under(), &plan.grow(0.012), &start, at, 0.045, 0.117, Detail::GAME);
+    w.holds(at, Quat::IDENTITY);
+    w.step(1.0 / 24.0, &start, None, &|_| -9.0);
+    w.lets_go();
+    let now = |w: &Wound| w.layers().into_iter().find(|l| l.tissue == Tissue::Skin).expect("skin").points;
+    let was = now(&w);
+    for _ in 0..24 {
+        w.step(1.0 / 24.0, &start, None, &|_| at.y + 0.05);
+    }
+    let far = now(&w).iter().zip(&was).map(|(a, b)| a.pos.distance(b.pos)).fold(0.0, f32::max);
+    println!("the skin went {:.1} mm", 1e3 * far);
+    // As far as without any ground there: it settles round the holes.
+    assert!(far < 0.012, "{far}");
+}

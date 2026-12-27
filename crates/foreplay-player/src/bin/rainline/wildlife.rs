@@ -202,6 +202,8 @@ pub(super) struct Ground {
     cost: Vec<Option<f32>>,
     /// How much stands within a few metres.
     cover: Vec<f32>,
+    /// How high ferns and sedges grow on every square metre.
+    herbs: Vec<f32>,
 }
 
 fn middle(cell: usize) -> Vec2 {
@@ -322,12 +324,21 @@ impl Ground {
             water,
             cost: vec![Some(1.0); WIDE * LONG],
             cover: vec![0.0; WIDE * LONG],
+            herbs: vec![0.0; WIDE * LONG],
         };
         // How high things stand on every square metre.
         let mut stands = vec![0.0f32; WIDE * LONG];
         let mesh = &world.solid;
         for t in mesh.indices.chunks_exact(3) {
             let v = [0, 1, 2].map(|k| &mesh.vertices[t[k] as usize]);
+            if matches!(v[0].surface, 4 | 13 | 16..=18 | 20) {
+                let p = Vec3::from(v[0].position);
+                let at = Vec2::new(p.x, p.z);
+                let up = p.y - ground.at(at);
+                if let Some(c) = cell(at).filter(|_| (0.05..1.4).contains(&up)) {
+                    ground.herbs[c] = ground.herbs[c].max(up);
+                }
+            }
             if matches!(
                 v[0].surface,
                 0 | 4 | 5 | 13 | 16..=18 | 20 | 22 | 24 | 26 | 29 | 31 | 32 | 38 | 39 | 60 | 68..=70
@@ -1245,7 +1256,9 @@ impl Wildlife {
             crate::road::ground_height(p.x, p.z).max(heap.unwrap_or(f32::MIN)) > p.y
         });
         let land = 3.0 * land.count() as f32;
-        land + self.flock.hidden(eye, at) + 9.0 * self.herd.iter().filter(near).count() as f32
+        land + self.flock.hidden(eye, at)
+            + self.blossoms.hides(eye, at)
+            + 9.0 * self.herd.iter().filter(near).count() as f32
     }
 
     /// Where the one at `k` has its teeth, and how much of itself, of its prey, of land and
@@ -1273,13 +1286,15 @@ impl Wildlife {
             let land = crate::road::ground_height(p.x, p.z) > p.y - 0.03;
             within.count() as f32 + if land { 2.0 } else { 0.0 }
         });
-        // The belly is where its back is not.
-        let meal = prey.filter(|_| h.doing == Doing::Grazing);
-        let back = meal.map_or(-1.0, |d| {
+        // Belly and throat are where its back is not.
+        let back = prey.map_or(-1.0, |d| {
             d.walker.trunk_of().back.dot((eye - at).normalize_or_zero())
         });
-        let hides = 0.25 * much.sum::<f32>() + 3.0 * (back + 0.2).max(0.0);
-        (at, hides + 2.0 * self.flock.hidden(eye, at))
+        let hides = 0.25 * much.sum::<f32>() + 9.0 * (back + 0.2).max(0.0);
+        (
+            at,
+            hides + 2.0 * self.flock.hidden(eye, at) + self.blossoms.hides(eye, at),
+        )
     }
 
     /// So many hours on in Eris's book, for pictures.
@@ -1892,7 +1907,10 @@ impl Wildlife {
             // It goes on the way it faces: turning round with it is the hardest.
             let ahead =
                 Vec2::new(h.walker.yaw.sin(), h.walker.yaw.cos()).dot((p - at).normalize_or_zero());
-            0.5 * cover + room + ground.at(at) - ground.at(p) + 6.0 * ahead
+            // Under trees, but not on top of ferns and sedges.
+            let round = (0..9).map(|n| p + Vec2::new((n % 3) as f32 - 1.0, (n / 3) as f32 - 1.0));
+            let herbs = round.filter_map(cell).map(|c| ground.herbs[c]).sum::<f32>() / 9.0;
+            0.5 * cover - 14.0 * herbs + room + ground.at(at) - ground.at(p) + 6.0 * ahead
         };
         let mut all: Vec<Vec2> = (0..WIDE * LONG)
             .filter(|&c| ground.cost[c].is_some())

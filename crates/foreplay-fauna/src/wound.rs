@@ -669,7 +669,8 @@ impl Wound {
                 }
             }
             let at = place.transform_point3(p);
-            let high = at.y - ground(at) - 0.004;
+            // Where the body itself is pressed into soft ground, that does not push its skin off.
+            let high = at.y - ground(at).min(place.transform_point3(home).y - 0.004) - 0.004;
             if high < best.0 {
                 best = (high, -down);
             }
@@ -930,6 +931,13 @@ impl Wound {
             let m = &self.skin_way[s.root[i] as usize];
             (m.transform_point3(s.at[i]), m.transform_vector3(normals[i]).normalize_or(Vec3::Y))
         }).collect();
+        // Skin that is still where it grew hides what is under it, also right beside a hole: where a
+        // neck bends, flesh and skin do not go quite the same way.
+        let skin: Vec<(Vec3, Vec3)> = (0..s.at.len()).filter(|&i| !self.eaten(i) && !lifted(i)).map(|i| {
+            let m = &self.skin_way[s.root[i] as usize];
+            (m.transform_point3(s.at[i]), m.transform_vector3(normals[i]).normalize_or(Vec3::Y))
+        }).collect();
+        let cell = 0.8 * self.detail.skin * self.wide;
         let (jaw, moved) = (self.jaw, &*raw);
         let buried: Vec<bool> = each(moved.at.len(), |i| {
             let p = ways[moved.of[i] as usize].transform_point3(moved.at[i]);
@@ -938,6 +946,9 @@ impl Wound {
                 || dents.iter().any(|(q, n)| {
                     let (far, over) = (p.distance(*q), (p - *q).dot(*n));
                     far < 0.35 * jaw && over > (0.02 * jaw).max(0.6 * far)
+                })
+                || skin.iter().min_by(|a, b| a.0.distance_squared(p).total_cmp(&b.0.distance_squared(p))).is_some_and(|(q, n)| {
+                    p.distance(*q) < cell && (p - *q).dot(*n) > -0.02 * jaw
                 })
         });
         let seen = |t: &[u32; 3]| seen(t) && !t.iter().any(|&i| buried[i as usize]);
