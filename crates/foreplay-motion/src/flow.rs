@@ -40,6 +40,8 @@ pub const EYES_LEAVE: f32 = 0.61;
 const RISES: f32 = 0.08;
 /// And one of an arm, which gets faster.
 const ARM_RISES: f32 = 0.13;
+/// Seconds in which it takes up the speed of what it goes over to.
+const BEGINS: f32 = 0.3;
 
 const GRAVITY: f32 = 9.81;
 
@@ -130,11 +132,16 @@ struct Eased {
     off_rate: Vec3,
     /// It has just been asked for something quite different.
     cut: bool,
+    /// Seconds that it still gets under way with that.
+    begins: f32,
+    /// It takes that up as softly as the join.
+    gently: bool,
 }
 
 impl Eased {
     /// The same for a turn: big ones do not add up like steps do, and what is shown must not jump.
     fn turn(&mut self, moved: Vec3, all: bool, takes: &Takes, dt: f32) -> Vec3 {
+        self.gently = !takes.arm;
         self.off = turn_vector(Quat::from_scaled_axis(self.off) * Quat::from_scaled_axis(-moved)) + moved;
         self.step(moved, all, takes.most, takes.half, takes.fast, dt)
     }
@@ -151,7 +158,16 @@ impl Eased {
         // Far more than it can is no movement but the next thing they do, already under way: how fast
         // that goes is seen a moment later.
         let cut = (all || self.cuts(moved, most, dt)) && !self.cut;
-        if !cut {
+        // A join gets under way as softly as a reach does, and so does the movement it goes over to:
+        // hips, back, neck and head all do at once, and the head has the sum of them. Arms have to
+        // be with what they hold, and hips over the feet.
+        let soft = most.min(fast / if fast > 5.0 { ARM_RISES } else { RISES });
+        if cut {
+            self.begins = BEGINS;
+        } else {
+            self.begins = (self.begins - dt).max(0.0);
+            let begins = if self.gently { crate::own::smooth(2.0 * self.begins / BEGINS) } else { 0.0 };
+            let most = most + (0.5 * soft - most) * begins;
             self.rate += change.clamp_length_max(most * dt);
         }
         self.cut = cut;
@@ -162,8 +178,7 @@ impl Eased {
         let j = self.off_rate + self.off * y;
         let e = (-y * dt).exp();
         let to = e * (self.off_rate - j * (y * dt));
-        // A join gets under way as softly as a reach does.
-        let most = most.min(fast / if fast > 5.0 { ARM_RISES } else { RISES });
+        let most = soft;
         if (to - self.off_rate).length() > most * dt {
             // Far off: as quickly as the muscles can, and no quicker.
             self.off_rate += (to - self.off_rate).clamp_length_max(most * dt);

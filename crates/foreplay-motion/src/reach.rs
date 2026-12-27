@@ -42,16 +42,22 @@ const WIDE: f32 = 0.4;
 const LOOSE: f32 = 0.05;
 /// Leg of the skeleton that the reaches are written on (m).
 const LEG: f32 = 0.84;
+/// How much too far back the ankles are in the takes (m, on that skeleton). In everybody that
+/// was looked at in that database they are, for the skeleton was fitted to markers on the
+/// skin: who stands there has the hips 11.1 cm ahead of the ankles and the knees 8.2. X-rays of
+/// 136 people who stood on a scale say 6.2 and 2.4 (Hasegawa and others 2017,
+/// doi 10.1111/joa.12586). As recorded they lean forward like a board.
+const BACK: f32 = 0.06;
 /// Further ahead than this nobody reaches without a step (m, for a person of 1.75 m): the
-/// furthest recorded reach went 0.96 m, nine of ten less than this.
-const FAR: f32 = 0.90;
+/// furthest recorded reach went 0.90 m, nine of ten less than this.
+const FAR: f32 = 0.84;
 /// Where to stop before a thing: nine of ten recorded wrists went further than that from between
 /// the feet, so nobody has to stretch for it.
-const STANDS: f32 = 0.73;
+const STANDS: f32 = 0.67;
 
 /// All joints of [`crate::own::skeleton`] but the ends, in its order.
 const JOINTS: usize = 23;
-/// In the midst of all that they reached for.
+/// In the midst of all that they reached for, from between the ankles of the takes.
 const USUAL: [f32; 3] = [0.0, 1.1, 0.75];
 /// How many arms' lengths from the shoulder of one that stands knees need not bend for it, and
 /// from where on they bend as in the takes: in those nobody crouches for anything that is
@@ -168,7 +174,7 @@ impl Reach {
         let mut g = Globals::default();
         out.mixed(&Plan { hand: 0, to: Vec3::ZERO, mix, short: 0.0, bends: 1.0, off: Vec3::ZERO }, 0.0, &mut g);
         let [l, r] = out.feet.map(|f| g.pos[f]);
-        let (x, z) = (0.5 * (l.x - r.x), 0.5 * (l.z + r.z));
+        let (x, z) = (0.5 * (l.x - r.x), 0.5 * (l.z + r.z) + BACK * size);
         out.stance = [Vec2::new(x, z), Vec2::new(-x, z)];
         Some(out)
     }
@@ -178,7 +184,7 @@ impl Reach {
     #[must_use]
     pub fn plan(&self, to: Vec3, hand: Option<usize>) -> Plan {
         let hand = hand.unwrap_or(usize::from(to.x < 0.0));
-        let own = to * Vec3::new(if hand == 1 { -1.0 } else { 1.0 }, 1.0, 1.0) / self.size;
+        let own = to * Vec3::new(if hand == 1 { -1.0 } else { 1.0 }, 1.0, 1.0) / self.size + Vec3::Z * BACK;
         let mut plan = Plan { hand, to, mix: learned().mix(&own.to_array()), short: 0.0, bends: 1.0, off: Vec3::ZERO };
         let mut g = Globals::default();
         self.mixed(&plan, 0.0, &mut g);
@@ -223,7 +229,7 @@ impl Reach {
         let stands = learned().shape(&plan.mix, 0.0).hips;
         let goes = shape.hips - stands;
         let spared = Self::spared(plan, goes);
-        let mut hips = (stands + goes * (1.0 - spared)) * self.size;
+        let mut hips = (stands + goes * (1.0 - spared) - Vec3::Z * BACK) * self.size;
         if plan.hand == 1 {
             hips.x = -hips.x;
         }
