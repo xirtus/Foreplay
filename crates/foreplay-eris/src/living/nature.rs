@@ -307,7 +307,10 @@ impl World {
         let (win, lose) = if a >= b { (id, other) } else { (other, id) };
         let near = a.min(b) / a.max(b).max(0.001);
         let known = self.regard(lose, win) < -0.3;
-        if near > 0.75 && !known && self.rng.chance(0.35) {
+        // Cheetahs yield rather than risk a lethal brawl with heavier rivals over meat or water.
+        let yields = matches!(self.beings[lose as usize].soul, Soul::Animal(Species::Cheetah))
+            && !matches!(self.beings[win as usize].soul, Soul::Animal(Species::Cheetah));
+        if near > 0.75 && !known && !yields && self.rng.chance(0.35) {
             let e = self.note(What::Clashed, win, Some(lose), Some(here), 0, 0);
             let (deep, light) = (self.rng.range(0.1, 0.4), self.rng.range(0.02, 0.15));
             self.weakens(lose, deep, Some(win), e);

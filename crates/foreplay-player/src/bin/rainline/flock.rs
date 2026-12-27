@@ -925,7 +925,8 @@ impl Flock {
         let food = match order.0 {
             Act::Carcass(c) => life
                 .carcasses
-                .get(c as usize)
+                .iter()
+                .find(|x| x.of == c)
                 .and_then(|c| meat.iter().find(|m| m.0 == c.of))
                 .map(|m| m.1),
             _ => None,
