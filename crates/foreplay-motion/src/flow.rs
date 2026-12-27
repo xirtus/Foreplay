@@ -172,7 +172,9 @@ impl Eased {
             let gently = most + (0.5 * soft - most) * begins;
             let along = self.rate.normalize_or_zero();
             let brakes = along * change.dot(along).clamp(-self.rate.length(), 0.0);
-            self.rate += brakes.clamp_length_max(most * dt) + (change - brakes).clamp_length_max(gently * dt);
+            let goes = if begins > 0.0 { (change - brakes).clamp_length_max(gently * dt) } else { change - brakes };
+            // Both out of the one strength it has.
+            self.rate += (brakes + goes).clamp_length_max(most * dt);
         }
         self.cut = cut;
         // What it cannot have done is not shown at once.
@@ -949,5 +951,17 @@ mod tests {
         }
         println!("asked to {asked:.2}, went to {furthest:.2} rad");
         assert!(furthest < asked + 0.12, "{furthest} of {asked}");
+    }
+
+    /// Who slows down one way and gets going another has no more strength for both than for one.
+    #[test]
+    fn a_joint_turns_a_corner_with_the_strength_it_has() {
+        let takes = Takes { joint: 0, arm: false, most: 70.0, half: 0.08, fast: 2.0 };
+        let dt = 1.0 / 60.0;
+        for begins in [0.0, 0.2, BEGINS] {
+            let mut e = Eased { rate: Vec3::X * 3.0, begins, cut: true, ..Eased::default() };
+            e.turn(Vec3::Y * 3.0 * dt, false, &takes, dt);
+            assert!((e.rate - Vec3::X * 3.0).length() <= takes.most * dt * 1.001, "{} at {begins}", e.rate);
+        }
     }
 }
