@@ -2,20 +2,30 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Batched GPU compute solver for reduced-order [`ModalJiggle`] on `wgpu`.
+//! Batched GPU compute solver for reduced-order [`ModalJiggle`] and fused [`Flesh`] on `wgpu`.
 //!
-//! Only 3 compute dispatches per frame (zero ping-pong, zero CSR neighbour gathers, zero `rise`):
+//! Only 3 compute dispatches per frame (zero ping-pong, zero CSR neighbour gathers):
 //! 1. `modal_solve` (`N` workgroups of 32 threads): integrates all 24 soft modes at 240 Hz in L2/registers.
-//! 2. `modal_reconstruct` (`ceil(N*V / 256)`): **40 B/vert total DRAM** (`skin 16B + vert_modal 8B + out 16B`).
+//! 2. `modal_reconstruct` (`ceil(N*V / 256)`):
+//!    - jiggle-only: **40 B/vert DRAM** (`skin 16B + vert_modal 8B + out 16B`).
+//!    - fused `Flesh`: **56 B/vert DRAM** (+ `vert_bulge 16B` with top-4 muscle columns,
+//!      rest-space normal, 2-bone blend, and `share[]` rigid mask packed in `vert_modal`).
 //! 3. `modal_hang` (`2*N` workgroups of 64 threads): exact breast `Hang::tick` + `Hang::swing` (~4% verts).
 
+use crate::flesh::Flesh;
 use crate::jiggle::{CREEP_TIME, JiggleControls, SLACK_SOFT, TICK};
 use crate::jiggle_modal::{MODAL_COUNT, ModalJiggle};
+use crate::muscles::MuscleState;
+use bevy_math::Vec3;
 use bytemuck::{Pod, Zeroable};
 use foreplay_anatomy::pose::Affine;
 use foreplay_skin::BodyMotion;
 
 const WGSL_SRC: &str = include_str!("../shaders/jiggle_modal.wgsl");
+/// Upper bound for packed muscle column depth (`t_max` uses `sqrt` unorm8 over `[0, MAX_COL_T]`).
+const MAX_COL_T: f32 = 0.08;
+/// Denominator bias matching `muscles.rs::bulge` tension calculation.
+const TENSION_BASE: f32 = 0.004;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
@@ -23,7 +33,7 @@ struct ModalUniforms {
     n_people: u32,
     n_verts: u32,
     n_bones: u32,
-    _pad0: u32,
+    n_strands: u32,
     dt: f32,
     inv_dt: f32,
     creep_back: f32,
@@ -120,6 +130,15 @@ struct VertModal {
     amp_breath: u32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct VertBulge {
+    ids: u32,
+    t0123: u32,
+    norm_oct: u32,
+    bone_scale: u32,
+}
+
 const _: () = assert!(size_of::<ModalUniforms>() == 32);
 const _: () = assert!(size_of::<PersonCtrl>() == 48);
 const _: () = assert!(size_of::<ModeStatic>() == 48);
@@ -128,13 +147,52 @@ const _: () = assert!(size_of::<HangStatic>() == 16);
 const _: () = assert!(size_of::<HangState>() == 160);
 const _: () = assert!(size_of::<ShareEntry>() == 32);
 const _: () = assert!(size_of::<VertModal>() == 8);
+const _: () = assert!(size_of::<VertBulge>() == 16);
 
-/// Per-person inputs for [`ModalJiggleBatchGpu::step`].
+/// Per-person inputs for [`ModalJiggleBatchGpu::step`] and [`ModalJiggleBatchGpu::step_flesh`].
 pub struct ModalFrame<'a> {
     pub mats: &'a [Affine],
     pub skin: &'a [[f32; 3]],
     pub motion: BodyMotion,
     pub controls: JiggleControls,
+}
+
+/// Precomputed sparse effort -> mode-tension projection for one person.
+struct PersonTensionMap {
+    /// For each of the `24` modes: `(strand_idx, coefficient)`.
+    modes: [Vec<(u16, f32)>; MODAL_COUNT],
+}
+
+impl PersonTensionMap {
+    fn from_flesh_and_modal(mj: &ModalJiggle, flesh: &Flesh) -> Self {
+        let cols = flesh.muscles.rig.skin_columns();
+        let modes: [Vec<(u16, f32)>; MODAL_COUNT] = std::array::from_fn(|mi| {
+            let md = &mj.modes[mi];
+            if !md.active || md.members.is_empty() {
+                return Vec::new();
+            }
+            let wt: f32 = md.members.iter().map(|&(_, w)| w).sum();
+            if wt <= 1e-6 {
+                return Vec::new();
+            }
+            let inv_wt = 1.0 / wt;
+            let mut acc: std::collections::HashMap<u16, f32> = std::collections::HashMap::new();
+            for &(vi, w) in &md.members {
+                let c = &cols[vi as usize];
+                let sum_t: f32 = c.iter().map(|x| x.1).sum();
+                let denom = TENSION_BASE + sum_t;
+                for &(s, t) in c {
+                    if t > 0.0 {
+                        *acc.entry(s).or_default() += (w * inv_wt) * (t / denom);
+                    }
+                }
+            }
+            let mut entries: Vec<(u16, f32)> = acc.into_iter().collect();
+            entries.sort_by_key(|x| x.0);
+            entries
+        });
+        Self { modes }
+    }
 }
 
 fn f32_to_f16(x: f32) -> u16 {
@@ -190,6 +248,55 @@ fn pack_bones(b: [u16; 4]) -> u32 {
         | (u32::from(b[1] as u8) << 8)
         | (u32::from(b[2] as u8) << 16)
         | (u32::from(b[3] as u8) << 24)
+}
+
+fn pack_mode_share_w0(m0: u8, m1: u8, share: f32, w0: f32) -> u32 {
+    debug_assert!(m0 < 32 && m1 < 32);
+    let sq = (share.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let wq = (w0.clamp(0.0, 1.0) * 16383.0).round() as u32;
+    u32::from(m0) | (u32::from(m1) << 5) | (sq << 10) | (wq << 18)
+}
+
+fn encode_oct_snorm16x2(n: Vec3) -> u32 {
+    let l1 = n.x.abs() + n.y.abs() + n.z.abs();
+    let (mut ox, mut oy) = if l1 > 1e-8 { (n.x / l1, n.y / l1) } else { (0.0, 0.0) };
+    if n.z < 0.0 {
+        let tx = (1.0 - oy.abs()) * if ox >= 0.0 { 1.0 } else { -1.0 };
+        let ty = (1.0 - ox.abs()) * if oy >= 0.0 { 1.0 } else { -1.0 };
+        ox = tx;
+        oy = ty;
+    }
+    let qx = (ox.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16;
+    let qy = (oy.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16;
+    u32::from(qx) | (u32::from(qy) << 16)
+}
+
+fn pack_vert_bulge(col: &[(u16, f32); 6], rest_n: Vec3, ride: &[(u16, f32); 4]) -> VertBulge {
+    let s6: f32 = col.iter().map(|x| x.1).sum();
+    let s4: f32 = col[..4].iter().map(|x| x.1).sum();
+    // Preserve total muscle column depth across the dropped 5th/6th blurred strands.
+    let renorm = if s4 > 1e-6 { (s6 / s4).min(1.5) } else { 0.0 };
+    let t = [0, 1, 2, 3].map(|k| (col[k].1 * renorm).max(0.0));
+    let t_max = t[0].max(t[1]).max(t[2]).max(t[3]);
+    let (ids, t0123, scale_q) = if t_max <= 1e-6 {
+        (0u32, 0u32, 0u32)
+    } else {
+        let sq = ((t_max / MAX_COL_T).clamp(0.0, 1.0).sqrt() * 255.0).round().clamp(1.0, 255.0) as u32;
+        let t_max_dec = (sq as f32 / 255.0).powi(2) * MAX_COL_T;
+        let ids = u32::from(col[0].0 as u8)
+            | (u32::from(col[1].0 as u8) << 8)
+            | (u32::from(col[2].0 as u8) << 16)
+            | (u32::from(col[3].0 as u8) << 24);
+        let q = |v: f32| (v / t_max_dec).clamp(0.0, 1.0).mul_add(255.0, 0.0).round() as u32;
+        let t0123 = q(t[0]) | (q(t[1]) << 8) | (q(t[2]) << 16) | (q(t[3]) << 24);
+        (ids, t0123, sq)
+    };
+    let b0 = ride[0].0 as u8;
+    let b1 = ride[1].0 as u8;
+    let wsum = (ride[0].1 + ride[1].1).max(1e-6);
+    let wb0 = ((ride[0].1 / wsum).clamp(0.0, 1.0) * 255.0).round() as u32;
+    let bone_scale = u32::from(b0) | (u32::from(b1) << 8) | (wb0 << 16) | (scale_q << 24);
+    VertBulge { ids, t0123, norm_oct: encode_oct_snorm16x2(rest_n), bone_scale }
 }
 
 fn sbe(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
@@ -267,17 +374,49 @@ fn make_buf(device: &wgpu::Device, label: &str, size: u64, usage: wgpu::BufferUs
     })
 }
 
-/// Batched GPU solver for [`ModalJiggle`] (`24` soft modes + `2` `Hang` breasts per person).
+fn create_headless_device(label: &str) -> Result<(wgpu::Device, wgpu::Queue, String), String> {
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        apply_limit_buckets: false,
+    }))
+    .map_err(|e| format!("no GPU adapter: {e}"))?;
+    let info = adapter.get_info();
+    let adapter_name = format!("{} ({:?})", info.name, info.backend);
+    let want_ts = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some(label),
+        required_features: if want_ts {
+            wgpu::Features::TIMESTAMP_QUERY
+        } else {
+            wgpu::Features::empty()
+        },
+        required_limits: wgpu::Limits::default(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+    }))
+    .map_err(|e| format!("request_device failed: {e}"))?;
+    Ok((device, queue, adapter_name))
+}
+
+/// Batched GPU solver for [`ModalJiggle`] (`24` soft modes + `2` `Hang` breasts per person),
+/// optionally fused with `MuscleRig::bulge` (`top-4` columns + live mode tension) and `Flesh::share[]`.
 pub struct ModalJiggleBatchGpu {
     n_people: u32,
     n_verts: u32,
     n_bones: u32,
+    n_strands: u32,
     adapter_name: String,
 
     uniform_buf: wgpu::Buffer,
     ctrl_buf: wgpu::Buffer,
     mats_buf: wgpu::Buffer,
     skin_buf: wgpu::Buffer,
+    thick_buf: wgpu::Buffer,
+    tense_buf: wgpu::Buffer,
     out_buf: wgpu::Buffer,
     readback_buf: wgpu::Buffer,
     pending_reset: Vec<u32>,
@@ -289,6 +428,9 @@ pub struct ModalJiggleBatchGpu {
     ctrl_stage: Vec<PersonCtrl>,
     mats_stage: Vec<[f32; 4]>,
     skin_stage: Vec<[f32; 4]>,
+    thick_stage: Vec<f32>,
+    tense_stage: Vec<f32>,
+    tension_maps: Vec<PersonTensionMap>,
 
     pipe_solve: wgpu::ComputePipeline,
     pipe_recon: wgpu::ComputePipeline,
@@ -304,40 +446,53 @@ impl ModalJiggleBatchGpu {
     /// # Errors
     /// Fails if no compatible GPU adapter exists or validation fails.
     pub fn new_headless(modals: &[&ModalJiggle]) -> Result<(wgpu::Device, wgpu::Queue, Self), String> {
-        let instance = wgpu::Instance::default();
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        }))
-        .map_err(|e| format!("no GPU adapter: {e}"))?;
-        let info = adapter.get_info();
-        let adapter_name = format!("{} ({:?})", info.name, info.backend);
-        let want_ts = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("foreplay-people-modal-jiggle-gpu"),
-            required_features: if want_ts {
-                wgpu::Features::TIMESTAMP_QUERY
-            } else {
-                wgpu::Features::empty()
-            },
-            required_limits: wgpu::Limits::default(),
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            memory_hints: wgpu::MemoryHints::Performance,
-            trace: wgpu::Trace::Off,
-        }))
-        .map_err(|e| format!("request_device failed: {e}"))?;
+        let (device, queue, adapter_name) = create_headless_device("foreplay-people-modal-jiggle-gpu")?;
         let mut batch = Self::new(&device, &queue, modals)?;
         batch.adapter_name = adapter_name;
         Ok((device, queue, batch))
     }
 
-    /// Initializes the batched modal GPU solver on a caller-provided device.
+    /// Creates a headless GPU device and builds a fused `Flesh` batch (`bulge + share[] + modal + hang`).
+    ///
+    /// # Errors
+    /// Fails if no compatible GPU adapter exists or validation fails.
+    pub fn new_headless_flesh(modals: &[&ModalJiggle], fleshes: &[&Flesh]) -> Result<(wgpu::Device, wgpu::Queue, Self), String> {
+        let (device, queue, adapter_name) = create_headless_device("foreplay-people-modal-flesh-gpu")?;
+        let mut batch = Self::new_flesh(&device, &queue, modals, fleshes)?;
+        batch.adapter_name = adapter_name;
+        Ok((device, queue, batch))
+    }
+
+    /// Initializes the batched modal GPU solver (jiggle-only, `share = 1.0`, no muscle bulge).
     ///
     /// # Errors
     /// Fails if `modals` is empty, mismatched in vert/bone counts, or `n_bones > 255`.
-    pub fn new(device: &wgpu::Device, _queue: &wgpu::Queue, modals: &[&ModalJiggle]) -> Result<Self, String> {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, modals: &[&ModalJiggle]) -> Result<Self, String> {
+        Self::build(device, queue, modals, None)
+    }
+
+    /// Initializes the fused GPU `Flesh` solver (`MuscleRig::bulge` top-4 + live mode tension + `share[]` mask).
+    ///
+    /// # Errors
+    /// Fails if slices are empty/mismatched, `n_bones > 255`, or `n_strands > 255`.
+    pub fn new_flesh(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        modals: &[&ModalJiggle],
+        fleshes: &[&Flesh],
+    ) -> Result<Self, String> {
+        if modals.len() != fleshes.len() {
+            return Err(format!("modals/fleshes length mismatch: {} vs {}", modals.len(), fleshes.len()));
+        }
+        Self::build(device, queue, modals, Some(fleshes))
+    }
+
+    fn build(
+        device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        modals: &[&ModalJiggle],
+        fleshes: Option<&[&Flesh]>,
+    ) -> Result<Self, String> {
         let first = *modals.first().ok_or("modals slice must not be empty")?;
         let n_people = u32::try_from(modals.len()).map_err(|_| "too many people")?;
         let n_verts = u32::try_from(first.fat.len()).map_err(|_| "too many vertices")?;
@@ -348,6 +503,23 @@ impl ModalJiggleBatchGpu {
         if n_bones > 255 {
             return Err(format!("packed bone indices require n_bones <= 255, got {n_bones}"));
         }
+        let n_strands = if let Some(fs) = fleshes {
+            let ns = u32::try_from(fs[0].muscles.rig.strands.len()).map_err(|_| "too many strands")?;
+            if ns == 0 || ns > 255 {
+                return Err(format!("packed strand indices require 1 <= n_strands <= 255, got {ns}"));
+            }
+            for (pi, f) in fs.iter().enumerate() {
+                if f.share().len() != n_verts as usize || f.muscles.rig.skin_columns().len() != n_verts as usize {
+                    return Err(format!("flesh {pi} vertex count mismatch"));
+                }
+                if f.muscles.rig.strands.len() != ns as usize {
+                    return Err(format!("flesh {pi} strand count mismatch"));
+                }
+            }
+            ns
+        } else {
+            0
+        };
         for (pi, m) in modals.iter().enumerate() {
             if m.fat.len() != n_verts as usize || m.stand.len() != n_bones as usize {
                 return Err(format!("person {pi} vert/bone count mismatch"));
@@ -356,17 +528,23 @@ impl ModalJiggleBatchGpu {
         let total_v = u64::from(n_people) * u64::from(n_verts);
         let total_b = u64::from(n_people) * u64::from(n_bones);
         let total_m = u64::from(n_people) * MODAL_COUNT as u64;
+        let total_s = u64::from(n_people) * u64::from(n_strands);
 
         let mut ctrl_stage = Vec::with_capacity(n_people as usize);
         let mut mstatic = Vec::with_capacity(total_m as usize);
         let mut mstate = Vec::with_capacity(total_m as usize);
         let mut vmodal = Vec::with_capacity(total_v as usize);
+        let mut vbulge = if n_strands > 0 { Vec::with_capacity(total_v as usize) } else { vec![VertBulge::default()] };
         let mut stand = Vec::with_capacity(total_b as usize);
         let mut hstatic = Vec::with_capacity(n_people as usize * 2);
         let mut hstate = Vec::with_capacity(n_people as usize * 2);
         let mut shares = Vec::new();
+        let mut tension_maps = if n_strands > 0 { Vec::with_capacity(n_people as usize) } else { Vec::new() };
+        let mut thick_stage = if n_strands > 0 { vec![0.0f32; total_s as usize] } else { vec![0.0f32; 4] };
+        let mut tense_stage = if n_strands > 0 { vec![0.0f32; total_m as usize] } else { vec![0.0f32; 4] };
 
-        for mj in modals {
+        for (pi, mj) in modals.iter().enumerate() {
+            let flesh = fleshes.map(|fs| fs[pi]);
             let slack_ctrl = mj.controls.slack.clamp(0.0, 2.0);
             let firm = mj.controls.firmness.max(0.05);
             ctrl_stage.push(PersonCtrl {
@@ -409,13 +587,35 @@ impl ModalJiggleBatchGpu {
                     out_n: [0.0, 1.0, 0.0, 0.0],
                 });
             }
+            let f_share = flesh.map(Flesh::share);
             for i in 0..n_verts as usize {
                 let b = mj.binds[i];
-                let w0q = (b.w0.clamp(0.0, 1.0) * 65535.0).round() as u32;
+                let sv = f_share.map_or(1.0, |s| s[i]);
                 vmodal.push(VertModal {
-                    mode_pack: u32::from(b.m0) | (u32::from(b.m1) << 8) | (w0q << 16),
+                    mode_pack: pack_mode_share_w0(b.m0, b.m1, sv, b.w0),
                     amp_breath: pack_f16x2(b.amp, mj.breath[i]),
                 });
+            }
+            if let Some(f) = flesh {
+                let cols = f.muscles.rig.skin_columns();
+                let rest_n = f.muscles.rig.rest_skin_normals(n_bones as usize);
+                let rides = &f.muscles.rig.rig.skin_rides;
+                for i in 0..n_verts as usize {
+                    vbulge.push(pack_vert_bulge(&cols[i], rest_n[i], &rides[i]));
+                }
+                let tmap = PersonTensionMap::from_flesh_and_modal(mj, f);
+                let states = f.muscles.states();
+                if states.len() == n_strands as usize {
+                    let s_base = pi * n_strands as usize;
+                    for (si, st) in states.iter().enumerate() {
+                        thick_stage[s_base + si] = st.thickness - 1.0;
+                    }
+                    let m_base = pi * MODAL_COUNT;
+                    for (mi, entries) in tmap.modes.iter().enumerate() {
+                        tense_stage[m_base + mi] = entries.iter().map(|&(si, c)| c * states[si as usize].effort).sum();
+                    }
+                }
+                tension_maps.push(tmap);
             }
             for s in &mj.stand {
                 stand.push([s.x, s.y, s.z, 0.0]);
@@ -471,6 +671,9 @@ impl ModalJiggleBatchGpu {
         let mstatic_buf = make_buf_init(device, "mj_mstatic", ro, &mstatic);
         let mstate_buf = make_buf_init(device, "mj_mstate", rw, &mstate);
         let vmodal_buf = make_buf_init(device, "mj_vmodal", ro, &vmodal);
+        let vbulge_buf = make_buf_init(device, "mj_vbulge", ro, &vbulge);
+        let thick_buf = make_buf_init(device, "mj_thick", ro, &thick_stage);
+        let tense_buf = make_buf_init(device, "mj_tense", ro, &tense_stage);
         let hstatic_buf = make_buf_init(device, "mj_hstatic", ro, &hstatic);
         let hstate_buf = make_buf_init(device, "mj_hstate", rw, &hstate);
         let share_buf = make_buf_init(device, "mj_share", ro, &shares);
@@ -486,13 +689,13 @@ impl ModalJiggleBatchGpu {
             device,
             &module,
             "modal_solve",
-            &[ube(0), sbe(1, false), sbe(2, true), sbe(3, true), sbe(4, true), sbe(5, true), sbe(6, false)],
+            &[ube(0), sbe(1, false), sbe(2, true), sbe(3, true), sbe(4, true), sbe(5, true), sbe(6, false), sbe(7, true)],
         );
         let (bgl_r, pipe_recon) = make_pipe(
             device,
             &module,
             "modal_reconstruct",
-            &[ube(0), sbe(1, true), sbe(2, true), sbe(3, true), sbe(4, true), sbe(5, false)],
+            &[ube(0), sbe(1, true), sbe(2, true), sbe(3, true), sbe(4, true), sbe(5, false), sbe(6, true), sbe(7, true), sbe(8, true)],
         );
         let (bgl_h, pipe_hang) = make_pipe(
             device,
@@ -509,9 +712,21 @@ impl ModalJiggleBatchGpu {
                 .collect();
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
         };
-        let bg_solve = mk_bg("mj_s", &bgl_s, &[&uniform_buf, &ctrl_buf, &mats_buf, &stand_buf, &skin_buf, &mstatic_buf, &mstate_buf]);
-        let bg_recon = mk_bg("mj_r", &bgl_r, &[&uniform_buf, &ctrl_buf, &skin_buf, &vmodal_buf, &mstate_buf, &out_buf]);
-        let bg_hang = mk_bg("mj_h", &bgl_h, &[&uniform_buf, &ctrl_buf, &mats_buf, &stand_buf, &skin_buf, &hstatic_buf, &hstate_buf, &share_buf, &out_buf]);
+        let bg_solve = mk_bg(
+            "mj_s",
+            &bgl_s,
+            &[&uniform_buf, &ctrl_buf, &mats_buf, &stand_buf, &skin_buf, &mstatic_buf, &mstate_buf, &tense_buf],
+        );
+        let bg_recon = mk_bg(
+            "mj_r",
+            &bgl_r,
+            &[&uniform_buf, &ctrl_buf, &skin_buf, &vmodal_buf, &mstate_buf, &out_buf, &vbulge_buf, &thick_buf, &mats_buf],
+        );
+        let bg_hang = mk_bg(
+            "mj_h",
+            &bgl_h,
+            &[&uniform_buf, &ctrl_buf, &mats_buf, &stand_buf, &skin_buf, &hstatic_buf, &hstate_buf, &share_buf, &out_buf],
+        );
 
         let has_ts = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
         let (ts_query_set, ts_resolve_buf, ts_readback_buf) = if has_ts {
@@ -527,11 +742,14 @@ impl ModalJiggleBatchGpu {
             n_people,
             n_verts,
             n_bones,
+            n_strands,
             adapter_name: String::new(),
             uniform_buf,
             ctrl_buf,
             mats_buf,
             skin_buf,
+            thick_buf,
+            tense_buf,
             out_buf,
             readback_buf,
             pending_reset: vec![0; n_people as usize],
@@ -541,6 +759,9 @@ impl ModalJiggleBatchGpu {
             ctrl_stage,
             mats_stage: vec![[0.0; 4]; total_b as usize * 3],
             skin_stage: vec![[0.0; 4]; total_v as usize],
+            thick_stage,
+            tense_stage,
+            tension_maps,
             pipe_solve,
             pipe_recon,
             pipe_hang,
@@ -553,6 +774,16 @@ impl ModalJiggleBatchGpu {
     #[must_use]
     pub fn adapter_name(&self) -> &str {
         &self.adapter_name
+    }
+
+    #[must_use]
+    pub fn n_strands(&self) -> u32 {
+        self.n_strands
+    }
+
+    #[must_use]
+    pub fn n_bones(&self) -> u32 {
+        self.n_bones
     }
 
     #[must_use]
@@ -577,19 +808,55 @@ impl ModalJiggleBatchGpu {
         queue.write_buffer(&self.ctrl_buf, (person * size_of::<PersonCtrl>() + 32) as u64, bytemuck::bytes_of(&v));
     }
 
+    /// Uploads per-person `MuscleState` slices (`thickness - 1.0` and pre-projected `mode_tense[24]`).
+    pub fn upload_muscle_states(&mut self, queue: &wgpu::Queue, states_per_person: &[&[MuscleState]]) {
+        assert!(self.n_strands > 0, "upload_muscle_states requires ModalJiggleBatchGpu::new_flesh");
+        assert_eq!(states_per_person.len(), self.n_people as usize, "muscle state person count mismatch");
+        let ns = self.n_strands as usize;
+        for (pi, states) in states_per_person.iter().enumerate() {
+            assert_eq!(states.len(), ns, "person {pi} strand count mismatch");
+            let s_base = pi * ns;
+            for (si, st) in states.iter().enumerate() {
+                self.thick_stage[s_base + si] = st.thickness - 1.0;
+            }
+            let m_base = pi * MODAL_COUNT;
+            let tmap = &self.tension_maps[pi];
+            for (mi, entries) in tmap.modes.iter().enumerate() {
+                self.tense_stage[m_base + mi] = entries.iter().map(|&(si, c)| c * states[si as usize].effort).sum();
+            }
+        }
+        queue.write_buffer(&self.thick_buf, 0, bytemuck::cast_slice(&self.thick_stage));
+        queue.write_buffer(&self.tense_buf, 0, bytemuck::cast_slice(&self.tense_stage));
+    }
+
     pub fn prepare_uniforms(&self, queue: &wgpu::Queue, dt: f32) {
         let dt_ok = (1e-6..=0.25).contains(&dt);
         let u = ModalUniforms {
             n_people: self.n_people,
             n_verts: self.n_verts,
             n_bones: self.n_bones,
-            _pad0: 0,
+            n_strands: self.n_strands,
             dt,
             inv_dt: if dt != 0.0 { 1.0 / dt } else { 0.0 },
             creep_back: if dt_ok { 1.0 - (-dt / CREEP_TIME).exp() } else { 0.0 },
             _pad1: 0.0,
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
+    }
+
+    /// Runs one fused GPU `Flesh` step (`upload_muscle_states` + `step`).
+    ///
+    /// `frames[p].mats` and `frames[p].skin` should be in world space (already multiplied by `place`).
+    pub fn step_flesh(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frames: &[ModalFrame<'_>],
+        states_per_person: &[&[MuscleState]],
+        dt: f32,
+    ) {
+        self.upload_muscle_states(queue, states_per_person);
+        self.step(device, queue, frames, dt);
     }
 
     pub fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frames: &[ModalFrame<'_>], dt: f32) {

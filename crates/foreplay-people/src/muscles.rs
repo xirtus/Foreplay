@@ -196,7 +196,7 @@ impl Default for Load {
 }
 
 /// The muscle under a point: which ones, and how many metres of belly.
-type Column = [(u16, f32); 6];
+pub(crate) type Column = [(u16, f32); 6];
 
 /// The muscles of one person.
 #[derive(Clone, Debug)]
@@ -788,6 +788,22 @@ impl MuscleRig {
             b.tension.push(tense / all);
         }
         b
+    }
+
+    pub(crate) fn skin_columns(&self) -> &[Column] {
+        &self.skin_columns
+    }
+
+    /// Skin normals rotated from [`crate::fit_stance`] back into rest space.
+    pub(crate) fn rest_skin_normals(&self, n_bones: usize) -> Vec<Vec3> {
+        const ID: Affine = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+        let id = vec![ID; n_bones];
+        let moves = self.rig.moves(&id);
+        self.skin_normals
+            .iter()
+            .zip(&self.rig.skin_rides)
+            .map(|(&n, r)| turn(&moves, r, n))
+            .collect()
     }
 
     /// Every inner part in the pose, muscles shaped by `states`. `skin` is

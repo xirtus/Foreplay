@@ -3,7 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //
 // Reduced-order Modal Jiggle GPU compute solver (K = 24 soft modes + 2 Hang breast springs).
-// Total reconstruct traffic: 40 B/vert (skin 16B + vert_modal 8B + out 16B) = 73.8 MB / 100 ppl.
+// Total reconstruct traffic:
+//   - jiggle-only: 40 B/vert (skin 16B + vert_modal 8B + out 16B) = 73.8 MB / 100 ppl.
+//   - fused Flesh: 56 B/vert (+ vert_bulge 16B) = 103.3 MB / 100 ppl (still 1 linear pass!).
 // Stays within wgpu::Limits::default() (<= 8 storage buffers per stage, no shader-f16).
 
 const TICK: f32 = 1.0 / 240.0;
@@ -27,12 +29,14 @@ const SLACK_REACH: f32 = 0.4;
 const CREEP: f32 = 0.35;
 const MODAL_COUNT: u32 = 24u;
 const FRAC_PI_2_SQ: f32 = 2.4674011002723395;
+const MAX_COL_T: f32 = 0.08;
 
 struct ModalUniforms {
     n_people: u32,
     n_verts: u32,
     n_bones: u32,
-    _pad0: u32,
+    // 0 = jiggle-only; >0 = fused MuscleRig::bulge + mode tension + share[] mask.
+    n_strands: u32,
     dt: f32,
     inv_dt: f32,
     creep_back: f32,
@@ -114,11 +118,22 @@ struct ShareEntry {
 }; // 32 bytes
 
 struct VertModal {
-    // bits 0..8: m0, bits 8..16: m1, bits 16..32: w0 unorm16
+    // bits 0..5: m0, bits 5..10: m1, bits 10..18: share unorm8, bits 18..32: w0 unorm14
     mode_pack: u32,
     // f16x2: (amp, breath)
     amp_breath: u32,
 }; // 8 bytes
+
+struct VertBulge {
+    // 4x u8 top-4 muscle strand indices (n_strands <= 255)
+    ids: u32,
+    // 4x unorm8 column depths relative to t_max
+    t0123: u32,
+    // octahedral snorm16x2 rest-space skin normal
+    norm_oct: u32,
+    // bits 0..8: b0, bits 8..16: b1, bits 16..24: wb0 unorm8, bits 24..32: sqrt(t_max / MAX_COL_T) unorm8
+    bone_scale: u32,
+}; // 16 bytes
 
 fn normalize_or(v: vec3<f32>, fb: vec3<f32>) -> vec3<f32> {
     let l2 = dot(v, v);
@@ -187,6 +202,15 @@ fn quat_mul_vec3(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
     return v + q.w * t + cross(q.xyz, t);
 }
 
+fn decode_oct_snorm16x2(packed: u32) -> vec3<f32> {
+    let e = unpack2x16snorm(packed);
+    var v = vec3<f32>(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    let t = max(-v.z, 0.0);
+    v.x = v.x + select(t, -t, v.x >= 0.0);
+    v.y = v.y + select(t, -t, v.y >= 0.0);
+    return normalize_or(v, vec3<f32>(0.0, 1.0, 0.0));
+}
+
 // ---------- Pass 1: modal_solve (1 workgroup of 32 threads per person — fits in registers/L2!) ----------
 @group(0) @binding(0) var<uniform> u_ms: ModalUniforms;
 @group(0) @binding(1) var<storage, read_write> ms_ctrl: array<PersonCtrl>;
@@ -195,6 +219,7 @@ fn quat_mul_vec3(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
 @group(0) @binding(4) var<storage, read> ms_skin: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read> ms_mstatic: array<ModeStatic>;
 @group(0) @binding(6) var<storage, read_write> ms_mstate: array<ModeState>;
+@group(0) @binding(7) var<storage, read> ms_tense: array<f32>;
 
 var<workgroup> sh_cut_far: array<f32, 2>;
 
@@ -234,7 +259,7 @@ fn modal_solve(
             let nb_xy = unpack2x16float(mst.norm_tense_p.x);
             let nb_zt = unpack2x16float(mst.norm_tense_p.y);
             let n_local = vec3<f32>(nb_xy.x, nb_xy.y, nb_zt.x);
-            tense = nb_zt.y;
+            tense = select(nb_zt.y, ms_tense[m_base + mi], u_ms.n_strands != 0u);
             let fm = unpack2x16float(mst.params_p.x);
             let ls = unpack2x16float(mst.params_p.y);
             f = fm.x;
@@ -370,13 +395,16 @@ fn modal_solve(
     }
 }
 
-// ---------- Pass 2: modal_reconstruct (1 linear pass: 40 B/vert total DRAM!) ----------
+// ---------- Pass 2: modal_reconstruct (1 linear pass: 40 B/v jiggle-only, 56 B/v fused Flesh) ----------
 @group(0) @binding(0) var<uniform> u_mr: ModalUniforms;
 @group(0) @binding(1) var<storage, read> mr_ctrl: array<PersonCtrl>;
 @group(0) @binding(2) var<storage, read> mr_skin: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> mr_vmodal: array<VertModal>;
 @group(0) @binding(4) var<storage, read> mr_mstate: array<ModeState>;
 @group(0) @binding(5) var<storage, read_write> mr_out: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read> mr_vbulge: array<VertBulge>;
+@group(0) @binding(7) var<storage, read> mr_thick: array<f32>;
+@group(0) @binding(8) var<storage, read> mr_mats: array<vec4<f32>>;
 
 @compute @workgroup_size(256)
 fn modal_reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -388,22 +416,63 @@ fn modal_reconstruct(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = gid / u_mr.n_verts;
     let ctrl = mr_ctrl[p];
     let vm = mr_vmodal[gid];
-    let m0 = vm.mode_pack & 0xffu;
-    let m1 = (vm.mode_pack >> 8u) & 0xffu;
-    let w0 = f32(vm.mode_pack >> 16u) / 65535.0;
+    let m0 = vm.mode_pack & 0x1fu;
+    let m1 = (vm.mode_pack >> 5u) & 0x1fu;
+    let share = f32((vm.mode_pack >> 10u) & 0xffu) / 255.0;
+    let w0 = f32(vm.mode_pack >> 18u) / 16383.0;
     let ab = unpack2x16float(vm.amp_breath);
     let amp = ab.x;
     let breath = ab.y;
     let m_base = p * MODAL_COUNT;
     let s0 = mr_mstate[m_base + m0];
     let s1 = mr_mstate[m_base + m1];
-    let d = (s0.disp.xyz * w0 + s1.disp.xyz * (1.0 - w0)) * amp;
-    var pos = mr_skin[gid].xyz;
-    if (ctrl.air != 0.0 && breath != 0.0) {
-        let on = normalize_or(s0.out_n.xyz * w0 + s1.out_n.xyz * (1.0 - w0), vec3<f32>(0.0, 1.0, 0.0));
-        pos = pos + on * (breath * ctrl.air);
+    let pos0 = mr_skin[gid].xyz;
+    if (share == 0.0) {
+        mr_out[gid] = vec4<f32>(pos0, 0.0);
+        return;
     }
-    mr_out[gid] = vec4<f32>(pos + d * ctrl.amount, 0.0);
+    var delta = (s0.disp.xyz * w0 + s1.disp.xyz * (1.0 - w0)) * (amp * ctrl.amount);
+    var breath_n = vec3<f32>(0.0, 1.0, 0.0);
+    var have_breath_n = false;
+
+    if (u_mr.n_strands != 0u) {
+        let vb = mr_vbulge[gid];
+        let t_max_norm = f32((vb.bone_scale >> 24u) & 0xffu) / 255.0;
+        let t_max = t_max_norm * t_max_norm * MAX_COL_T;
+        let need_n = (t_max > 0.0) || (ctrl.air != 0.0 && breath != 0.0);
+        if (need_n) {
+            let n_rest = decode_oct_snorm16x2(vb.norm_oct);
+            let b_base = p * u_mr.n_bones;
+            let b0 = b_base + (vb.bone_scale & 0xffu);
+            let b1 = b_base + ((vb.bone_scale >> 8u) & 0xffu);
+            let wb0 = f32((vb.bone_scale >> 16u) & 0xffu) / 255.0;
+            let wb1 = 1.0 - wb0;
+            let r0 = mr_mats[b0 * 3u + 0u] * wb0 + mr_mats[b1 * 3u + 0u] * wb1;
+            let r1 = mr_mats[b0 * 3u + 1u] * wb0 + mr_mats[b1 * 3u + 1u] * wb1;
+            let r2 = mr_mats[b0 * 3u + 2u] * wb0 + mr_mats[b1 * 3u + 2u] * wb1;
+            breath_n = normalize_or(mul_row_mat(r0, r1, r2, n_rest), vec3<f32>(0.0, 1.0, 0.0));
+            have_breath_n = true;
+        }
+        if (t_max > 0.0) {
+            let t4 = unpack4x8unorm(vb.t0123) * t_max;
+            let s_base = p * u_mr.n_strands;
+            let sum = t4.x * mr_thick[s_base + (vb.ids & 0xffu)]
+                + t4.y * mr_thick[s_base + ((vb.ids >> 8u) & 0xffu)]
+                + t4.z * mr_thick[s_base + ((vb.ids >> 16u) & 0xffu)]
+                + t4.w * mr_thick[s_base + ((vb.ids >> 24u) & 0xffu)];
+            // Exact muscles.rs::rise(): 0.03 * tanh(sum / 0.03), clamped to avoid exp overflow.
+            let up = 0.03 * tanh(clamp(sum / 0.03, -10.0, 10.0));
+            delta = delta + breath_n * up;
+        }
+    }
+
+    if (ctrl.air != 0.0 && breath != 0.0) {
+        if (!have_breath_n) {
+            breath_n = normalize_or(s0.out_n.xyz * w0 + s1.out_n.xyz * (1.0 - w0), vec3<f32>(0.0, 1.0, 0.0));
+        }
+        delta = delta + breath_n * (breath * ctrl.air);
+    }
+    mr_out[gid] = vec4<f32>(pos0 + delta * share, 0.0);
 }
 
 // ---------- Pass 3: modal_hang (1 workgroup of 64 threads per breast, ~4% verts!) ----------
