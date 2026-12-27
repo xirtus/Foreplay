@@ -2723,7 +2723,9 @@ pub const SURFACE_FLAG_CLEARCOAT_SHEEN: u32 = 1 << 11;
 /// Opt-in parameters for the physically grounded G-buffer Dual-Lobe **Burley Normalized Diffusion**
 /// micro-SSS, geometrically exact Cavity AO, and dielectric Clearcoat/Sheen pass.
 ///
-/// Matches the WGSL `MicroSssUniforms` layout (`vec4<f32>` rows, 16-byte aligned, 48 bytes total).
+/// Matches the first 3 `vec4<f32>` rows (48 bytes total, 16-byte aligned) of the 80-byte WGSL
+/// `MicroSssUniforms` struct, which appends `cam_pos_pad: vec4<f32>` (16 B) and `dims_pad: vec4<u32>` (16 B).
+/// Standalone reference/shader definition until Wave 2 pipeline dispatch wiring.
 /// [`MicroSssParams::default`] sets `strength = 0.0`, guaranteeing bit-exact identity when disabled.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -2780,11 +2782,18 @@ impl MicroSssParams {
     }
 }
 
-/// Evaluate the normalized **Burley Normalized Diffusion** radial weight for distance `r >= 0`
-/// and mean free path `d > 0` (Christensen & Burley 2015).
+/// Radius `r0 = 1 / sqrt(pi)` of the unit-area disk (`pi * r0^2 = 1 pixel^2`) used to analytically
+/// integrate the center pixel of the 2D Burley Normalized Diffusion profile.
+const BURLEY_CENTER_RADIUS: f32 = std::f32::consts::FRAC_2_SQRT_PI * 0.5;
+
+/// Evaluate the **2D Cartesian area-density** **Burley Normalized Diffusion** kernel weight for
+/// pixel offset distance `r >= 0` and mean free path `d > 0` (Christensen & Burley 2015, Eq. 5).
 ///
-/// Uses the exact radial probability density `(exp(-r/d) + exp(-r/(3d))) / (4d)`, whose integral
-/// over `r in [0, +inf)` equals `1.0` and which remains finite and NaN-free at `r = 0`.
+/// Converts the 1D radial PDF `p(r; d) = (exp(-r/d) + exp(-r/(3d))) / (4d)` to a 2D area density
+/// via the polar Jacobian `1 / (2*pi*r)` for `r > 0`:
+/// `R(r; d) = p(r; d) / (2*pi*r) = (exp(-r/d) + exp(-r/(3d))) / (8*pi*d*r)`.
+/// At `r == 0`, returns the finite analytic integral over the unit-area center disk `r <= 1/sqrt(pi)`:
+/// `w0(d) = 1 - 0.25 * exp(-r0/d) - 0.75 * exp(-r0/(3d))`, so `w0(d) + 2*pi * int_{r0}^inf R(r;d) r dr == 1.0`.
 #[inline]
 #[must_use]
 pub fn eval_burley_sss_weight(r: f32, d: f32) -> f32 {
@@ -2792,7 +2801,16 @@ pub fn eval_burley_sss_weight(r: f32, d: f32) -> f32 {
         return if r == 0.0 { 1.0 } else { 0.0 };
     }
     let dm = d.max(1e-4);
-    let w = ((-r / dm).exp() + (-r / (3.0 * dm)).exp()) / (4.0 * dm);
+    let w = if r == 0.0 {
+        1.0 - 0.25 * (-BURLEY_CENTER_RADIUS / dm).exp()
+            - 0.75 * (-BURLEY_CENTER_RADIUS / (3.0 * dm)).exp()
+    } else {
+        let denom = std::f32::consts::TAU * r * 4.0 * dm;
+        if denom <= 0.0 || !denom.is_finite() {
+            return 0.0;
+        }
+        ((-r / dm).exp() + (-r / (3.0 * dm)).exp()) / denom
+    };
     if w.is_finite() && w >= 0.0 { w } else { 0.0 }
 }
 
@@ -2896,12 +2914,19 @@ pub fn apply_micro_sss_cpu(
                 surf_c.pos_depth[1],
                 surf_c.pos_depth[2],
             );
-            let n_c = Vec3::new(
+            let pos_c_finite = pos_c.is_finite();
+            let raw_n_c = Vec3::new(
                 surf_c.normal_roughness[0],
                 surf_c.normal_roughness[1],
                 surf_c.normal_roughness[2],
-            )
-            .normalize_or_zero();
+            );
+            let n_len_c = raw_n_c.length();
+            let n_c_valid = n_len_c.is_finite() && n_len_c > 0.1;
+            let n_c = if n_len_c.is_finite() && n_len_c > 1e-4 {
+                raw_n_c / n_len_c
+            } else {
+                Vec3::ZERO
+            };
             let roughness_c = if surf_c.normal_roughness[3].is_finite() {
                 surf_c.normal_roughness[3].clamp(0.02, 1.0)
             } else {
@@ -2948,14 +2973,19 @@ pub fn apply_micro_sss_cpu(
                                 if (depth_n - depth_c).abs() > max_depth_diff {
                                     continue;
                                 }
-                                let n_n = Vec3::new(
+                                let raw_n_n = Vec3::new(
                                     surf_n.normal_roughness[0],
                                     surf_n.normal_roughness[1],
                                     surf_n.normal_roughness[2],
-                                )
-                                .normalize_or_zero();
+                                );
+                                let n_len_n = raw_n_n.length();
+                                let n_n = if n_len_n.is_finite() && n_len_n > 1e-4 {
+                                    raw_n_n / n_len_n
+                                } else {
+                                    Vec3::ZERO
+                                };
                                 let ndot = n_c.dot(n_n);
-                                if n_c.length_squared() > 0.01 && ndot < norm_cos {
+                                if n_c_valid && ndot < norm_cos {
                                     continue;
                                 }
                             }
@@ -3002,7 +3032,7 @@ pub fn apply_micro_sss_cpu(
             };
 
             // 2. Geometrically exact micro-cavity AO from local depth/normal concavity.
-            let cavity_ao = if cavity_s > 0.0 && n_c.length_squared() > 0.01 {
+            let cavity_ao = if cavity_s > 0.0 && n_c_valid && pos_c_finite {
                 let max_ao_depth = (depth_c.abs() * depth_thresh * 4.0).max(0.5);
                 let mut occ_sum = 0.0_f32;
                 let mut occ_cnt = 0.0_f32;
@@ -3033,13 +3063,18 @@ pub fn apply_micro_sss_cpu(
                             surf_n.pos_depth[1],
                             surf_n.pos_depth[2],
                         );
+                        if !pos_n.is_finite() {
+                            continue;
+                        }
                         let delta = pos_n - pos_c;
                         let dist = delta.length();
-                        if dist > 1e-4 {
+                        if dist.is_finite() && dist > 1e-4 {
                             // Neighbor rises above center tangent plane => concave crease occlusion.
                             let h_proj = (n_c.dot(delta) / dist).max(0.0);
-                            occ_sum += h_proj;
-                            occ_cnt += 1.0;
+                            if h_proj.is_finite() {
+                                occ_sum += h_proj;
+                                occ_cnt += 1.0;
+                            }
                         }
                     }
                 }
@@ -3060,10 +3095,11 @@ pub fn apply_micro_sss_cpu(
             ];
 
             // 3. Subtle dielectric clearcoat / specular sheen (energy-bounded by local luminance).
-            if sheen_s > 0.0 && (has_coat || has_skin || has_snow) && n_c.length_squared() > 0.01 {
-                let v = (cam_pos - pos_c).normalize_or_zero();
-                let ndotv = if v.length_squared() > 0.01 {
-                    n_c.dot(v).clamp(0.0, 1.0)
+            if sheen_s > 0.0 && (has_coat || has_skin || has_snow) && n_c_valid {
+                let to_cam = cam_pos - pos_c;
+                let v_len = to_cam.length();
+                let ndotv = if pos_c_finite && v_len.is_finite() && v_len > 1e-4 {
+                    n_c.dot(to_cam / v_len).clamp(0.0, 1.0)
                 } else {
                     1.0
                 };
@@ -3095,6 +3131,8 @@ pub fn apply_micro_sss_cpu(
 
 /// WGSL compute shader matching [`apply_micro_sss_cpu`]: Dual-Lobe Burley Normalized Diffusion
 /// micro-SSS + geometrically exact Cavity AO + dielectric Clearcoat/Sheen + hard text/UI lock.
+///
+/// Standalone compute shader source until Wave 2 pipeline dispatch wiring.
 pub const WGSL_MICRO_SSS_PASS: &str = r#"
 struct MicroSssUniforms {
     skin_scatter_strength: vec4<f32>, // xyz = skin_scatter_rgb, w = strength
@@ -3122,6 +3160,21 @@ const SURFACE_FLAG_SSS_SNOW: u32 = 512u;
 const SURFACE_FLAG_LOCKED_TEXT_OR_UI: u32 = 1024u;
 const SURFACE_FLAG_CLEARCOAT_SHEEN: u32 = 2048u;
 
+const BURLEY_CENTER_RADIUS: f32 = 0.56418958;
+const BURLEY_TAU: f32 = 6.283185307;
+
+fn is_finite_f32(x: f32) -> bool {
+    return (x > -1e30) && (x < 1e30);
+}
+
+fn is_finite_vec3(v: vec3<f32>) -> bool {
+    return is_finite_f32(v.x) && is_finite_f32(v.y) && is_finite_f32(v.z);
+}
+
+fn sanitize_clamp01(x: f32) -> f32 {
+    return select(0.0, clamp(x, 0.0, 1.0), is_finite_f32(x));
+}
+
 fn sanitize_hdr(x: f32) -> f32 {
     return select(0.0, x, (x >= 0.0) && (x < 1e30));
 }
@@ -3131,11 +3184,20 @@ fn sanitize_rgb(c: vec3<f32>) -> vec3<f32> {
 }
 
 fn eval_burley_sss_weight(r: f32, d: f32) -> f32 {
-    if (r < 0.0 || d <= 1e-4 || !(r < 1e30) || !(d < 1e30)) {
+    if (r < 0.0 || d <= 1e-4 || !is_finite_f32(r) || !is_finite_f32(d)) {
         return select(0.0, 1.0, r == 0.0);
     }
     let dm = max(d, 1e-4);
-    let w = (exp(-r / dm) + exp(-r / (3.0 * dm))) / (4.0 * dm);
+    if (r == 0.0) {
+        let w0 = 1.0 - 0.25 * exp(-BURLEY_CENTER_RADIUS / dm)
+            - 0.75 * exp(-BURLEY_CENTER_RADIUS / (3.0 * dm));
+        return sanitize_hdr(w0);
+    }
+    let denom = BURLEY_TAU * r * 4.0 * dm;
+    if (denom <= 0.0 || !is_finite_f32(denom)) {
+        return 0.0;
+    }
+    let w = (exp(-r / dm) + exp(-r / (3.0 * dm))) / denom;
     return sanitize_hdr(w);
 }
 
@@ -3189,7 +3251,7 @@ fn eval_lobe(
                     continue;
                 }
                 let n_len = length(surf_n.normal_roughness.xyz);
-                let n_n = select(vec3<f32>(0.0), surf_n.normal_roughness.xyz / n_len, n_len > 1e-4);
+                let n_n = select(vec3<f32>(0.0), surf_n.normal_roughness.xyz / n_len, is_finite_f32(n_len) && (n_len > 1e-4));
                 if (n_c_valid && dot(n_c, n_n) < norm_cos) {
                     continue;
                 }
@@ -3223,7 +3285,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let idx = gid.y * w + gid.x;
     let raw_in = input_hdr[idx];
-    let strength = clamp(u.skin_scatter_strength.w, 0.0, 1.0);
+    let strength = sanitize_clamp01(u.skin_scatter_strength.w);
     if (strength == 0.0 || is_locked_px(idx)) {
         output_hdr[idx] = raw_in;
         return;
@@ -3242,14 +3304,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let has_coat = (flags_c & SURFACE_FLAG_CLEARCOAT_SHEEN) != 0u;
 
     let pos_c = surf_c.pos_depth.xyz;
+    let pos_c_finite = is_finite_vec3(pos_c);
     let n_len_c = length(surf_c.normal_roughness.xyz);
-    let n_c_valid = n_len_c > 0.1;
-    let n_c = select(vec3<f32>(0.0), surf_c.normal_roughness.xyz / n_len_c, n_len_c > 1e-4);
-    let roughness_c = clamp(surf_c.normal_roughness.w, 0.02, 1.0);
+    let n_c_finite = is_finite_f32(n_len_c);
+    let n_c_valid = n_c_finite && (n_len_c > 0.1);
+    let n_c = select(vec3<f32>(0.0), surf_c.normal_roughness.xyz / n_len_c, n_c_finite && (n_len_c > 1e-4));
+    let roughness_c = select(0.5, clamp(surf_c.normal_roughness.w, 0.02, 1.0), is_finite_f32(surf_c.normal_roughness.w));
     let base_rgb = sanitize_rgb(raw_in.xyz);
 
-    let depth_thresh = max(u.sheen_edges_pad.y, 1e-4);
-    let norm_cos = clamp(u.sheen_edges_pad.z, -1.0, 1.0);
+    let depth_thresh = select(0.08, max(u.sheen_edges_pad.y, 1e-4), is_finite_f32(u.sheen_edges_pad.y));
+    let norm_cos = select(0.70, clamp(u.sheen_edges_pad.z, -1.0, 1.0), is_finite_f32(u.sheen_edges_pad.z));
     let max_depth_diff = max(abs(depth_c) * depth_thresh, 0.05);
 
     let gx = i32(gid.x);
@@ -3280,9 +3344,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         sss_rgb = 0.5 * (a + b);
     }
 
-    let cavity_s = clamp(u.snow_scatter_cavity.w, 0.0, 1.0);
+    let cavity_s = sanitize_clamp01(u.snow_scatter_cavity.w);
     var cavity_ao = 1.0;
-    if (cavity_s > 0.0 && n_c_valid) {
+    if (cavity_s > 0.0 && n_c_valid && pos_c_finite) {
         let max_ao_depth = max(abs(depth_c) * depth_thresh * 4.0, 0.5);
         var occ_sum = 0.0;
         var occ_cnt = 0.0;
@@ -3305,11 +3369,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 if (!(depth_n >= 0.0) || !(depth_n < 1e30) || abs(depth_n - depth_c) > max_ao_depth) {
                     continue;
                 }
-                let delta = surf_n.pos_depth.xyz - pos_c;
+                let pos_n = surf_n.pos_depth.xyz;
+                if (!is_finite_vec3(pos_n)) {
+                    continue;
+                }
+                let delta = pos_n - pos_c;
                 let dist = length(delta);
-                if (dist > 1e-4) {
-                    occ_sum = occ_sum + max(dot(n_c, delta) / dist, 0.0);
-                    occ_cnt = occ_cnt + 1.0;
+                if (is_finite_f32(dist) && dist > 1e-4) {
+                    let h_proj = max(dot(n_c, delta) / dist, 0.0);
+                    if (is_finite_f32(h_proj)) {
+                        occ_sum = occ_sum + h_proj;
+                        occ_cnt = occ_cnt + 1.0;
+                    }
                 }
             }
         }
@@ -3319,11 +3390,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     var shaded = sss_rgb * cavity_ao;
 
-    let sheen_s = clamp(u.sheen_edges_pad.x, 0.0, 1.0);
+    let sheen_s = sanitize_clamp01(u.sheen_edges_pad.x);
     if (sheen_s > 0.0 && (has_coat || has_skin || has_snow) && n_c_valid) {
         let to_cam = u.cam_pos_pad.xyz - pos_c;
         let v_len = length(to_cam);
-        let ndotv = select(1.0, clamp(dot(n_c, to_cam / v_len), 0.0, 1.0), v_len > 1e-4);
+        let ndotv = select(
+            1.0,
+            clamp(dot(n_c, to_cam / v_len), 0.0, 1.0),
+            pos_c_finite && is_finite_f32(v_len) && (v_len > 1e-4),
+        );
         let fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 5.0);
         let luma = 0.2126 * shaded.x + 0.7152 * shaded.y + 0.0722 * shaded.z;
         let coat_w = select(0.28, 1.0, has_coat);
@@ -4079,17 +4154,64 @@ mod tests {
 
     #[test]
     fn micro_sss_energy_conservation_extreme_hdr_and_naga_validate() {
-        // 1. Continuous Burley radial integral check: int_0^inf p(r; d) dr == 1.0.
+        // 1. 2D Burley area-density conservation check:
+        //    w0(d) + 2*pi * int_{r0}^inf R(r; d) * r dr == 1.0, where r0 = 1/sqrt(pi).
         let d = 0.75_f32;
         let dr = 0.005_f32;
-        let mut integral = 0.0_f64;
+        let mut integral = f64::from(eval_burley_sss_weight(0.0, d));
         for step in 0..8000 {
-            let r = (step as f32 + 0.5) * dr;
-            integral += f64::from(eval_burley_sss_weight(r, d)) * f64::from(dr);
+            let r = BURLEY_CENTER_RADIUS + (step as f32 + 0.5) * dr;
+            integral += f64::from(std::f32::consts::TAU * eval_burley_sss_weight(r, d) * r)
+                * f64::from(dr);
         }
         assert!(
             (integral - 1.0).abs() < 0.01,
-            "Burley radial integral must equal 1.0, got {integral}"
+            "Burley 2D area-density integral must equal 1.0, got {integral}"
+        );
+
+        // Verify center vs ring energy ratio obeys the 1/(2*pi*r) Jacobian (not over-weighted outer rings).
+        let w_center = eval_burley_sss_weight(0.0, 1.0);
+        let w_r1 = eval_burley_sss_weight(1.0, 1.0);
+        let w_r2 = eval_burley_sss_weight(2.0, 1.0);
+        let pdf_r1 = ((-1.0_f32).exp() + (-1.0_f32 / 3.0).exp()) / 4.0;
+        let pdf_r2 = ((-2.0_f32).exp() + (-2.0_f32 / 3.0).exp()) / 4.0;
+        let expected_ring_ratio = (pdf_r2 / pdf_r1) * 0.5;
+        let actual_ring_ratio = w_r2 / w_r1;
+        assert!(
+            (actual_ring_ratio - expected_ring_ratio).abs() < 1e-5,
+            "r=2 / r=1 weight ratio ({actual_ring_ratio}) must include 1/r Jacobian ({expected_ring_ratio}), not 1D PDF ratio ({})",
+            pdf_r2 / pdf_r1
+        );
+        assert!(
+            w_center > w_r1 * 4.0,
+            "pixel-integrated center weight ({w_center}) must dominate ring weight ({w_r1}) under 2D Jacobian"
+        );
+        // Impulse gather check on a 9x9 grid so center, ring1, and ring2 all have full unclipped 5x5 kernels.
+        let mut imp_hdr = vec![[0.0, 0.0, 0.0, 1.0]; 81];
+        let imp_c = 4 * 9 + 4;
+        imp_hdr[imp_c] = [1.0, 1.0, 1.0, 1.0];
+        let imp_surfs: Vec<RaysHouseSurface> = (0..81)
+            .map(|i| flat_sss_surface((i % 9) as f32 * 0.1, (i / 9) as f32 * 0.1, SURFACE_FLAG_SSS_SKIN))
+            .collect();
+        let imp_params = MicroSssParams {
+            skin_scatter_rgb: [1.0, 1.0, 1.0],
+            cavity_ao_strength: 0.0,
+            sheen_strength: 0.0,
+            ..MicroSssParams::portrait_and_snow_preset(1.0)
+        };
+        let imp_out = apply_micro_sss_cpu(9, 9, &imp_hdr, &imp_surfs, None, Vec3::new(0.4, 0.4, 5.0), &imp_params);
+        let imp_center = imp_out[imp_c][0];
+        let imp_ring1 = imp_out[imp_c + 1][0];
+        let imp_ring2 = imp_out[imp_c + 2][0];
+        let expected_imp_ratio = w_r2 / w_center;
+        assert!(
+            ((imp_ring2 / imp_center) - expected_imp_ratio).abs() < 1e-5,
+            "gather impulse ratio ring2/center ({}) must match 2D kernel ratio ({expected_imp_ratio})",
+            imp_ring2 / imp_center
+        );
+        assert!(
+            imp_center > imp_ring1 * 4.0 && imp_ring1 > imp_ring2 * 2.5,
+            "2D gather impulse must fall off sharply: center={imp_center}, ring1={imp_ring1}, ring2={imp_ring2}"
         );
 
         // 2. Energy conservation on uniform field + extreme HDR & NaN/Inf sanitization.
@@ -4157,5 +4279,116 @@ mod tests {
         Validator::new(ValidationFlags::all(), Capabilities::empty())
             .validate(&module)
             .expect("WGSL_MICRO_SSS_PASS must pass strict Naga validation");
+    }
+
+    #[test]
+    fn micro_sss_inf_position_and_raw_normal_parity_guards() {
+        let w = 5u32;
+        let h = 5u32;
+        let n = (w * h) as usize;
+        let hdr = vec![[1.0, 1.0, 1.0, 1.0]; n];
+        let center = (2 * w + 2) as usize;
+
+        // 1. Inf in neighbor pos_n (with finite depth) must skip the bad neighbor, NOT zero center pixel!
+        let mut surfs_inf_neighbor = (0..n)
+            .map(|i| {
+                let dx = (i % w as usize) as i32 - 2;
+                let dy = (i / w as usize) as i32 - 2;
+                RaysHouseSurface {
+                    pos_depth: [dx as f32 * 0.2, dy as f32 * 0.2, 0.0, 4.0],
+                    normal_roughness: [0.0, 0.0, 1.0, 0.5],
+                    albedo_metallic: [0.8, 0.8, 0.8, 0.0],
+                    motion_flags_id: [0.0; 4],
+                }
+            })
+            .collect::<Vec<_>>();
+        surfs_inf_neighbor[center + 1].pos_depth = [f32::INFINITY, 0.0, 0.0, 4.0];
+        surfs_inf_neighbor[center - 1].pos_depth = [f32::NEG_INFINITY, f32::NAN, 0.0, 4.0];
+        let ao_params = MicroSssParams {
+            cavity_ao_strength: 0.85,
+            sheen_strength: 0.25,
+            ..MicroSssParams::portrait_and_snow_preset(1.0)
+        };
+        let out_inf_n = apply_micro_sss_cpu(
+            w,
+            h,
+            &hdr,
+            &surfs_inf_neighbor,
+            None,
+            Vec3::new(0.0, 0.0, 4.0),
+            &ao_params,
+        );
+        assert!(
+            out_inf_n[center][0].is_finite() && (out_inf_n[center][0] - 1.0).abs() < 1e-5,
+            "Inf pos_n with finite depth must skip bad neighbor instead of zeroing center pixel: {:?}",
+            out_inf_n[center]
+        );
+
+        // 2. Inf in center pos_c (with finite depth) must cleanly bypass AO (1.0) and remain finite.
+        let mut surfs_inf_center = surfs_inf_neighbor.clone();
+        surfs_inf_center[center].pos_depth = [f32::INFINITY, 0.0, 0.0, 4.0];
+        let out_inf_c = apply_micro_sss_cpu(
+            w,
+            h,
+            &hdr,
+            &surfs_inf_center,
+            None,
+            Vec3::new(0.0, 0.0, 4.0),
+            &ao_params,
+        );
+        assert!(
+            out_inf_c[center][0].is_finite() && (out_inf_c[center][0] - 1.0).abs() < 1e-5,
+            "Inf pos_c with finite depth must remain finite and preserve radiance: {:?}",
+            out_inf_c[center]
+        );
+
+        // 3. Raw center normal length <= 0.1 (e.g. 0.05) must disable normal validity before normalizing,
+        //    matching WGSL `n_len_c > 0.1` so cavity AO stays 1.0 even on a concave crease.
+        let crease_small_n: Vec<RaysHouseSurface> = (0..n)
+            .map(|i| {
+                let dx = (i % w as usize) as i32 - 2;
+                let dy = (i / w as usize) as i32 - 2;
+                let z = (dx.abs().max(dy.abs()) as f32) * 0.15;
+                RaysHouseSurface {
+                    pos_depth: [dx as f32 * 0.2, dy as f32 * 0.2, z, 4.0 - z],
+                    normal_roughness: [0.0, 0.0, 0.05, 0.5],
+                    albedo_metallic: [0.8, 0.8, 0.8, 0.0],
+                    motion_flags_id: [0.0; 4],
+                }
+            })
+            .collect();
+        let out_small_n = apply_micro_sss_cpu(
+            w,
+            h,
+            &hdr,
+            &crease_small_n,
+            None,
+            Vec3::new(0.0, 0.0, 4.0),
+            &ao_params,
+        );
+        assert_eq!(
+            out_small_n[center][0], 1.0,
+            "raw center normal length 0.05 (<= 0.1) must match WGSL and bypass AO"
+        );
+
+        // 4. NaN uniform strength must safely fall back to exact identity.
+        let nan_params = MicroSssParams {
+            strength: f32::NAN,
+            cavity_ao_strength: f32::NAN,
+            sheen_strength: f32::INFINITY,
+            edge_depth_threshold: f32::NAN,
+            edge_normal_cos: f32::NAN,
+            ..MicroSssParams::portrait_and_snow_preset(1.0)
+        };
+        let out_nan = apply_micro_sss_cpu(
+            w,
+            h,
+            &hdr,
+            &crease_small_n,
+            None,
+            Vec3::new(0.0, 0.0, 4.0),
+            &nan_params,
+        );
+        assert_eq!(out_nan[center], hdr[center]);
     }
 }
