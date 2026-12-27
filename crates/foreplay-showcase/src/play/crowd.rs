@@ -606,6 +606,8 @@ impl Crowd {
         let w = match who.parse::<usize>() {
             Ok(n) => self.walkers.get(n).filter(|w| w.inside.is_none()),
             Err(_) if who == "talking" => self.voices.iter().position(Voice::talks).map(|i| &self.walkers[i]),
+            Err(_) if who == "sling" => self.walkers.iter().find(|w| w.sling.is_some() && w.inside.is_none()),
+            Err(_) if who == "anybody" => self.walkers.iter().find(|w| w.inside.is_none()),
             Err(_) => self.walkers.iter().find(uses),
         }?;
         Some(w.errand.filter(|e| e.at_it.is_some()).map_or((w.pos, w.yaw), |e| (e.spot.at, e.spot.yaw)))
