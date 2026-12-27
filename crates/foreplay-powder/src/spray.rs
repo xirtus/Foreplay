@@ -387,7 +387,7 @@ impl Spray {
     }
 
     /// The same where there are rock walls and hollows: `ground` is the height of what lies under a place. Something that
-    /// flies into a step higher than half a metre hits a wall there, and falls on.
+    /// flies into a step higher than half a metre hits a wall there, and falls on; and nothing comes to rest beside such a step.
     pub fn step_among(&mut self, dt: f32, ground: impl Fn(Vec3) -> f32, walls: bool) -> Vec<Clump> {
         const WALL: f32 = 0.5;
         let mut down = vec![];
@@ -433,6 +433,15 @@ impl Spray {
                 c.at -= flat * dt;
                 c.velocity -= flat * 1.15;
                 up = c.at.y > ground(c.at);
+            }
+            if walls && !up {
+                // Nothing lies on a wall: it goes over the edge and on down.
+                let (way, low) = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].map(|w| (w, ground(c.at + w * 0.12))).into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).expect("four");
+                if low < c.at.y - WALL {
+                    c.at += way * 0.12;
+                    c.velocity = Vec3::new(0.0, 0.3 * c.velocity.y, 0.0) + way * 0.4;
+                    up = true;
+                }
             }
             if !up {
                 down.push(*c);

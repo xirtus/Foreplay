@@ -157,15 +157,34 @@ impl Haze {
         found
     }
 
+    /// Every cell gives half of what it has to its neighbours.
+    #[allow(dead_code)]
+    pub fn soften(&mut self) {
+        let [nx, ny, nz] = self.n;
+        for (step, n) in [(1, nx), (nx, ny), (nx * ny, nz)] {
+            let was = self.thick.clone();
+            for (i, t) in self.thick.iter_mut().enumerate() {
+                let k = i / step % n;
+                let at = |j: usize, there: bool| if there { was[j] } else { 0.0 };
+                *t = 0.5 * was[i] + 0.25 * (at(i.wrapping_sub(step), k > 0) + at(i + step, k + 1 < n));
+            }
+        }
+    }
+
     /// Light that gets through.
     fn open(&self, o: Vec3, d: Vec3, far: f32, thin: f32) -> f32 {
+        (-self.bits(o, d, far, thin, 12.0)).exp()
+    }
+
+    /// How many bits light meets on that way; it stops to count at `most`.
+    fn bits(&self, o: Vec3, d: Vec3, far: f32, thin: f32, most: f32) -> f32 {
         let mut sum = 0.0;
         self.pieces(o, d, far, |from, to, _| {
             let n = ((to - from) / self.cell).ceil();
             sum += (0..n as usize).map(|i| self.at(o + d * (from + (i as f32 + 0.5) * (to - from) / n))).sum::<f32>() * (to - from) / n;
-            sum * thin > 12.0
+            sum * thin > most
         });
-        (-sum * thin).exp()
+        sum * thin
     }
 }
 
@@ -192,6 +211,8 @@ pub struct Scene {
     /// How much of the light from far things the air takes in a metre, in falling snow or mist; it gives
     /// the light of the horizon instead.
     pub air: f32,
+    /// Which way is up for the camera, if not the sky's: on a helmet it goes round with the head.
+    pub up: Option<Vec3>,
     /// What stands still from picture to picture of a film, ready already.
     pub still: Option<std::sync::Arc<Scene>>,
     /// Things that stand in many places, each made once.
@@ -656,8 +677,19 @@ impl Scene {
                         break;
                     }
                     bits += 1;
-                    if bits > 60 {
-                        return sum;
+                    if bits > 26 {
+                        // It wanders on until it finds the way out. Ice takes so little of it that a cloud glows a long
+                        // way in: light spread out in a deep layer fades by this much for each bit it would have met.
+                        const FADES: f32 = 0.18;
+                        let (up, turn) = (dice.roll().sqrt(), dice.roll() * TAU);
+                        let flat = (1.0 - up * up).sqrt();
+                        let out = Vec3::new(flat * turn.cos(), up, flat * turn.sin());
+                        if self.blocks(o, out, 1e6) {
+                            return sum;
+                        }
+                        let met = haze.bits(o, out, 1e6, 1.0 - FORWARD, 60.0);
+                        let sun = self.sun.map_or(Vec3::ZERO, |(to, light, _)| light * (to.y.max(0.0) / std::f32::consts::PI));
+                        return sum + left * (self.sky(out) + sun) * (-FADES * met).exp();
                     }
                     o += d * t;
                     left *= WHITE;
@@ -943,7 +975,7 @@ impl Scene {
     /// The third is 255 where a dot sees many small things, as in twigs and needles: it needs more rays than others.
     pub fn guides(&self, cam: &Camera, w: usize, h: usize) -> [Vec<u8>; 3] {
         let ahead = (cam.target - cam.eye).normalize();
-        let right = ahead.cross(Vec3::Y).normalize();
+        let right = ahead.cross(self.up.unwrap_or(Vec3::Y)).normalize();
         let up = right.cross(ahead);
         let k = (cam.fov * 0.5).tan();
         let dot = |i: usize| {
@@ -995,6 +1027,20 @@ impl Scene {
     }
 
     /// `w` by `h` dots with `rays` rays each, as sRGB bytes.
+    #[allow(dead_code)]
+    pub fn meters(&self, cam: &Camera, grey: f32) -> f32 {
+        let (w, h) = (48, 36);
+        let (mut lo, mut hi) = (1e-3f32, 1e3f32);
+        // As a camera's own meter does it: brighter or darker until the middle of the picture is right.
+        for _ in 0..7 {
+            let e = (lo * hi).sqrt();
+            let shot = self.photograph(cam, w, h, 6, e);
+            let mean = shot.iter().map(|b| f32::from(*b)).sum::<f32>() / (255 * shot.len()) as f32;
+            if mean < grey { lo = e } else { hi = e }
+        }
+        (lo * hi).sqrt()
+    }
+
     pub fn photograph(
         &self,
         cam: &Camera,
@@ -1016,7 +1062,7 @@ impl Scene {
     /// The same with so many rays for each dot; one with none stays black.
     pub fn photograph_with(&self, cam: &Camera, w: usize, h: usize, rays: impl Fn(usize, usize) -> u32 + Sync, exposure: f32) -> Vec<u8> {
         let ahead = (cam.target - cam.eye).normalize();
-        let right = ahead.cross(Vec3::Y).normalize();
+        let right = ahead.cross(self.up.unwrap_or(Vec3::Y)).normalize();
         let up = right.cross(ahead);
         let sharp_at = cam.eye.distance(cam.target);
         let k = (cam.fov * 0.5).tan();

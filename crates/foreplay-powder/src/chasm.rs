@@ -25,11 +25,13 @@ pub struct Chasm {
     /// Half as wide as all of it.
     pub wide: f32,
     pub seed: f32,
+    /// Whether there is a crack. The same towers without one tell how the snow lies over it.
+    pub split: bool,
 }
 
 impl Default for Chasm {
     fn default() -> Self {
-        Self { step: -1.0, cliff: 8.0, high: 2.8, shoulder: -1.6, wide: 7.0, seed: 3.0 }
+        Self { step: -1.0, cliff: 8.0, high: 2.8, shoulder: -1.6, wide: 7.0, seed: 3.0, split: true }
     }
 }
 
@@ -51,6 +53,9 @@ impl Chasm {
     }
 
     fn crack(&self, z: f32) -> (f32, f32) {
+        if !self.split {
+            return (-1.0, self.shoulder);
+        }
         let s = z - self.step;
         let k = CRACK.iter().rposition(|c| c[0] <= s).unwrap_or(0).min(CRACK.len() - 2);
         let t = ((s - CRACK[k][0]) / (CRACK[k + 1][0] - CRACK[k][0])).clamp(0.0, 1.0);
@@ -140,6 +145,13 @@ impl Chasm {
             y -= (0.6 * d).max(0.012);
         }
         land
+    }
+
+    /// Metres from the rock or the land around it, if that is `land` high there; below 0 inside.
+    #[must_use]
+    pub fn solid(&self, p: Vec3, land: f32) -> f32 {
+        // Straight up from a slope of 40 degrees it is farther than out from it.
+        self.far(p).min(0.77 * (p.y - self.under(p.x, p.z, land)))
     }
 
     /// Its skin in cells of `h` metres, for a picture. What is under `land` is left out.
