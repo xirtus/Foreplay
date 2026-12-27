@@ -26,6 +26,7 @@ foreplay-rpg = { path = "../foreplay-rpg" }
 foreplay-showcase = { path = "../foreplay-showcase" }
 foreplay-motion = { path = "../foreplay-motion" }
 foreplay-sim = { path = "../foreplay-sim" }
+foreplay-skin = { path = "../foreplay-skin" }
 foreplay-fps = { path = "../foreplay-fps" }
 foreplay-gameplay = { path = "../foreplay-gameplay" }
 foreplay-causeway = { path = "../foreplay-causeway" }
