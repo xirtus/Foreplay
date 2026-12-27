@@ -451,3 +451,387 @@ Headline output:
 4. **Wave 4 (dance):** AIST++ *annotations only* (306 MB, CC BY 4.0; never videos/music) + CMU salsa/charleston/ballet (`0.37`-`0.66`).
 5. **Wave 5 (ice hockey):** compare `hockey.rs` against published kinematics (no open hockey mocap found yet; FS-Jump3D/AthletePose3D are Heap 2).
 6. **Remaining CMU `skeleton/` takes:** 2,043 non-breakdance takes (~1.0 GB) remain unmeasured; measure in batches under 1 GB temp disk and delete immediately after.
+
+## 5. Wave 2 — Idle & Daily Life (`100STYLE` `ID` + CMU `137, 140, 141, 40, 13, 79`)
+
+Credits for Heap 1 sources measured in Wave 2 (no raw dataset files committed; temp downloads deleted after measurement):
+- **100STYLE:** `"The 100STYLE Dataset - Ian Mason"`, CC BY 4.0 (`https://creativecommons.org/licenses/by/4.0/`), fetched from `codepawl/100style-glb` `skeleton/` (Zenodo `8127870` `100STYLE.zip` throttled at ~90 KB/s, cancelled and deleted immediately). Skipped `TR` transitions (`303.25 MB`) to stay lean on disk.
+- **CMU Graphics Lab Mocap:** `"The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217."` (via `codepawl/cmu-mocap-glb` `skeleton/`; 0 breakdance takes).
+
+**Tool fix included in Wave 2 PR:** `crates/foreplay-rehearsal/src/fit.rs` now recognizes `100STYLE`/Xsens skeletons (`Chest..Chest4`, `Collar -> Shoulder (upper arm) -> Elbow -> Wrist`, `Hip -> Knee -> Ankle -> Toe`) while keeping existing CMU, Mixamo, and UE mappings unchanged.
+
+Exact command run (outside git repo):
+```sh
+rehearse /tmp/idles-1016 /tmp/idles-1016-out --study
+```
+
+Headline output:
+- `332 files, 332 moves` (**100/100** `100STYLE` `ID`, **232/232** `CMU`)
+- `332 moves on our skeleton, joints within 5.9 cm on average. 2 kinds of skeleton.`
+- `332 may train and be given away, 0 may train but stay private, 0 are measured only.`
+- Runtime: **6 s** on CPU.
+
+### Wave 2 Summary & Root-Cause Findings
+
+| Set | Takes | Seconds | Sec-weighted `near_ours` | Mean `fit_off_cm` | Planted L/R avg | `strain > 2.0` (Hand peak) |
+|---|---:|---:|---:|---:|---:|---:|
+| `100STYLE` `ID` (all 100 styles) | 100 | 1364.0 | 0.641 | 5.41 | 98.8% | 32/100 (0/32) |
+| `CMU` (`137, 140, 141, 40, 13, 79`) | 232 | 4046.3 | 0.548 | 6.07 | 79.9% | 194/232 (139/194) |
+
+**Root-cause diagnoses verified directly against the GLB node geometry:**
+1. **`LeftHand`/`RightHand` peak strain is CMU-specific (`139/194` = 71.6% vs. `0/32` = 0.0% on `100STYLE`):** CMU splits the forearm across animated `lradius` -> `lwrist` (`0.194 m`) -> `lhand` (`0.097 m`, total `0.291 m` matching humerus `0.292 m`). Mapping `hand = lhand` inherits `lwrist` forearm roll relative to `lradius`, inflating wrist `comfort::Body::pain`. Clean fix for Wave 2b: decompose or damp forearm roll on `lwrist` in `fit.rs` before re-measuring CMU wrist strain.
+2. **CMU subject `141` `fit_off_cm` (9.5 cm mean, 10.8 cm max) is actor-proportion mismatch, not corrupt mocap:** measured rest lengths show `subj 141` has `root_y = 0.834 m`, `leg = 0.747 m`, `arm = 0.430 m` (vs. adult `subj 13` `1.061 / 0.888 / 0.513 m`, `subj 40` `1.007 / 0.872 / 0.485 m`, `subj 79` `1.025 / 0.848 / 0.472 m`) with nearly adult-sized hands (`0.093 m` vs `0.097 m`). Meanwhile single-actor `100STYLE` sits tightly at `5.41 cm` mean (`5.9 cm` max).
+3. **Idle gaps (`near_ours < 0.50`):** **32/100** `100STYLE` `ID` takes score `0.00` (`ArmsFolded`, `ArmsAboveHead`, `OnPhoneLeft/Right`, `BentForward`, `LeanBack/Left/Right`, `Old`, `HandsBetweenLegs`, `Balance`, `ShieldedLeft/Right`, etc.), while **62/100** score `>= 0.90` (`Neutral`, `Akimbo`, `HandsInPockets`, `LookUp`, `Proud`, `Depressed`, `Angry`). Note `100STYLE` takes include leading/trailing T-pose margins; trim via upstream `Frame_Cuts.csv` before training a `Family`.
+
+### CMU Per-Subject Breakdown
+
+| Subject | Takes | Seconds | `near_ours` | Mean `fit_off_cm` | Planted avg | `strain > 2.0` (Hand peak) |
+|---|---:|---:|---:|---:|---:|---:|
+| `subj 13` | 42 | 908.2 | 0.35 | 5.5 | 77% | 30/42 (30) |
+| `subj 140` | 8 | 86.9 | 0.44 | 6.0 | 90% | 8/8 (4) |
+| `subj 79` | 95 | 1371.2 | 0.44 | 5.3 | 98% | 95/95 (76) |
+| `subj 141` | 34 | 146.9 | 0.59 | 9.5 | 33% | 34/34 (5) |
+| `subj 137` | 42 | 954.2 | 0.66 | 5.9 | 82% | 20/42 (18) |
+| `subj 40` | 11 | 578.9 | 0.92 | 5.4 | 68% | 7/11 (6) |
+
+### All 100 `100STYLE` `ID` Takes (CC BY 4.0 — Ian Mason)
+
+| Take | Seconds | `near_ours` | `fit_off_cm` | Lean (°) | Planted L/R | Peak Strain |
+|---|---:|---:|---:|---:|---:|---|
+| `Aeroplane_ID` | 14.53 | 0.00 | 5.2 | 2 | 1.00/1.00 | 6.84 (LeftForeArm) |
+| `ArmsAboveHead_ID` | 17.33 | 0.00 | 5.1 | 8 | 1.00/1.00 | 0.59 (LeftForeArm) |
+| `ArmsFolded_ID` | 17.33 | 0.00 | 5.7 | 11 | 1.00/1.00 | 1.09 (RightShoulder) |
+| `Balance_ID` | 14.07 | 0.00 | 5.1 | 4 | 1.00/1.00 | 2.05 (LeftForeArm) |
+| `BeatChest_ID` | 15.17 | 0.00 | 5.6 | 5 | 1.00/1.00 | 0.58 (LeftForeArm) |
+| `BentForward_ID` | 12.30 | 0.00 | 5.1 | 62 | 0.99/0.99 | 0.34 (RightShoulder) |
+| `Chicken_ID` | 8.80 | 0.00 | 4.9 | 24 | 0.99/0.99 | 1.56 (RightHand) |
+| `GracefulArms_ID` | 10.80 | 0.00 | 5.3 | 3 | 0.99/0.99 | 3.51 (LeftForeArm) |
+| `HandsBetweenLegs_ID` | 11.13 | 0.00 | 4.8 | 71 | 0.99/0.99 | 0.73 (RightShin) |
+| `InTheDark_ID` | 16.67 | 0.00 | 5.4 | 11 | 1.00/1.00 | 8.27 (RightForeArm) |
+| `LawnMower_ID` | 14.17 | 0.00 | 5.6 | 12 | 1.00/1.00 | 0.31 (RightHand) |
+| `LeanBack_ID` | 10.63 | 0.00 | 5.3 | 43 | 0.99/0.99 | 3.50 (LeftShoulder) |
+| `LeanLeft_ID` | 17.53 | 0.00 | 5.4 | 18 | 1.00/1.00 | 0.96 (LeftShoulder) |
+| `LeanRight_ID` | 17.10 | 0.00 | 5.4 | 24 | 1.00/1.00 | 2.58 (LeftShoulder) |
+| `Old_ID` | 24.13 | 0.00 | 5.2 | 24 | 1.00/1.00 | 0.25 (LeftShoulder) |
+| `OnPhoneLeft_ID` | 15.87 | 0.00 | 5.6 | 8 | 1.00/1.00 | 0.80 (LeftHand) |
+| `OnPhoneRight_ID` | 16.97 | 0.00 | 5.7 | 7 | 1.00/1.00 | 2.01 (LeftShoulder) |
+| `OnToesBentForward_ID` | 9.90 | 0.00 | 5.0 | 50 | 0.99/0.99 | 0.57 (RightShoulder) |
+| `RaisedLeftArm_ID` | 15.83 | 0.00 | 5.4 | 7 | 1.00/1.00 | 3.87 (LeftForeArm) |
+| `RaisedRightArm_ID` | 16.70 | 0.00 | 5.3 | 4 | 1.00/1.00 | 5.72 (RightForeArm) |
+| `Roadrunner_ID` | 9.10 | 0.00 | 4.8 | 22 | 0.99/0.99 | 1.93 (LeftShoulder) |
+| `Rocket_ID` | 11.93 | 0.00 | 4.9 | 54 | 0.99/0.99 | 1.66 (RightForeArm) |
+| `ShieldedLeft_ID` | 9.97 | 0.00 | 4.8 | 11 | 0.99/0.99 | 1.50 (RightShoulder) |
+| `ShieldedRight_ID` | 9.37 | 0.00 | 4.9 | 12 | 0.99/0.99 | 0.58 (LeftShoulder) |
+| `Star_ID` | 13.90 | 0.00 | 5.1 | 4 | 1.00/1.00 | 1.64 (LeftForeArm) |
+| `Superman_ID` | 12.00 | 0.00 | 5.2 | 24 | 0.99/0.99 | 2.54 (LeftShoulder) |
+| `Sweep_ID` | 12.23 | 0.00 | 4.6 | 53 | 0.99/0.99 | 0.52 (LeftLeg) |
+| `Swimming_ID` | 12.70 | 0.00 | 5.3 | 8 | 0.99/0.99 | 0.82 (LeftForeArm) |
+| `Teapot_ID` | 12.73 | 0.00 | 5.3 | 7 | 0.99/0.99 | 3.20 (LeftForeArm) |
+| `WhirlArms_ID` | 12.93 | 0.00 | 5.2 | 9 | 0.99/0.99 | 13.88 (LeftArm) |
+| `WildArms_ID` | 17.63 | 0.00 | 5.3 | 3 | 1.00/1.00 | 3.34 (LeftShoulder) |
+| `Zombie_ID` | 17.50 | 0.00 | 5.2 | 13 | 1.00/1.00 | 1.11 (RightForeArm) |
+| `Swat_ID` | 12.67 | 0.03 | 5.4 | 13 | 0.99/0.99 | 0.80 (LeftHand) |
+| `PendulumHands_ID` | 13.30 | 0.36 | 5.1 | 6 | 0.99/0.99 | 1.18 (LeftForeArm) |
+| `Flapping_ID` | 10.77 | 0.53 | 5.3 | 9 | 0.99/0.99 | 5.51 (RightForeArm) |
+| `Dinosaur_ID` | 13.03 | 0.59 | 5.8 | 18 | 0.99/0.99 | 1.95 (RightHand) |
+| `SwingArmsRound_ID` | 15.20 | 0.68 | 5.4 | 7 | 1.00/1.00 | 3.28 (LeftArm) |
+| `Morris_ID` | 13.13 | 0.73 | 5.6 | 5 | 0.99/0.99 | 2.51 (LeftShoulder) |
+| `ArmsBehindBack_ID` | 17.60 | 0.97 | 5.4 | 7 | 1.00/1.00 | 3.30 (LeftShoulder) |
+| `Waving_ID` | 12.90 | 0.97 | 5.5 | 10 | 0.99/0.99 | 1.99 (LeftShoulder) |
+| `Akimbo_ID` | 11.97 | 1.00 | 5.4 | 3 | 0.99/0.99 | 0.96 (RightHand) |
+| `Angry_ID` | 13.13 | 1.00 | 5.5 | 4 | 0.99/0.99 | 2.61 (LeftShoulder) |
+| `ArmsBySide_ID` | 12.67 | 1.00 | 5.6 | 8 | 0.99/0.99 | 2.25 (LeftForeArm) |
+| `BentKnees_ID` | 15.20 | 1.00 | 5.4 | 6 | 1.00/1.00 | 1.74 (LeftShoulder) |
+| `BigSteps_ID` | 14.13 | 1.00 | 5.5 | 8 | 1.00/1.00 | 0.60 (RightShoulder) |
+| `BouncyLeft_ID` | 11.70 | 1.00 | 5.5 | 5 | 0.97/0.99 | 2.79 (LeftShoulder) |
+| `BouncyRight_ID` | 9.33 | 1.00 | 5.5 | 3 | 0.99/0.98 | 2.81 (LeftShoulder) |
+| `Cat_ID` | 17.97 | 1.00 | 5.6 | 8 | 1.00/1.00 | 1.27 (LeftShoulder) |
+| `CrossOver_ID` | 13.10 | 1.00 | 5.7 | 7 | 0.99/0.99 | 1.53 (LeftShoulder) |
+| `Crouched_ID` | 11.40 | 1.00 | 5.5 | 16 | 0.99/0.99 | 1.33 (RightForeArm) |
+| `CrowdAvoidance_ID` | 12.47 | 1.00 | 5.5 | 8 | 0.99/0.99 | 12.84 (LeftArm) |
+| `Depressed_ID` | 13.70 | 1.00 | 5.1 | 3 | 1.00/1.00 | 2.18 (LeftShoulder) |
+| `DragLeftLeg_ID` | 15.73 | 1.00 | 5.6 | 10 | 1.00/1.00 | 1.36 (RightShoulder) |
+| `DragRightLeg_ID` | 10.83 | 1.00 | 5.5 | 10 | 0.99/0.99 | 0.60 (LeftShoulder) |
+| `Drunk_ID` | 12.20 | 1.00 | 5.4 | 11 | 0.87/0.99 | 1.90 (RightShoulder) |
+| `DuckFoot_ID` | 15.67 | 1.00 | 5.5 | 10 | 1.00/1.00 | 1.69 (LeftShoulder) |
+| `Elated_ID` | 8.00 | 1.00 | 5.5 | 4 | 0.99/0.99 | 1.42 (LeftShoulder) |
+| `FairySteps_ID` | 8.73 | 1.00 | 5.6 | 6 | 0.99/0.99 | 0.91 (LeftShoulder) |
+| `FlickLegs_ID` | 13.33 | 1.00 | 5.4 | 8 | 0.99/0.99 | 0.42 (RightShoulder) |
+| `Followed_ID` | 13.40 | 1.00 | 5.5 | 9 | 1.00/1.00 | 2.45 (LeftShoulder) |
+| `HandsInPockets_ID` | 19.10 | 1.00 | 5.3 | 7 | 1.00/1.00 | 0.94 (LeftShoulder) |
+| `Heavyset_ID` | 16.30 | 1.00 | 5.3 | 6 | 1.00/1.00 | 0.29 (LeftShoulder) |
+| `HighKnees_ID` | 10.10 | 1.00 | 5.5 | 10 | 0.99/0.99 | 1.16 (LeftShoulder) |
+| `KarateChop_ID` | 10.70 | 1.00 | 5.8 | 9 | 0.99/0.99 | 1.45 (RightShoulder) |
+| `Kick_ID` | 16.07 | 1.00 | 5.5 | 6 | 1.00/1.00 | 1.12 (LeftShoulder) |
+| `LeftHop_ID` | 13.07 | 1.00 | 5.6 | 5 | 0.99/0.99 | 0.52 (LeftShoulder) |
+| `LegsApart_ID` | 16.77 | 1.00 | 5.4 | 9 | 1.00/1.00 | 1.08 (RightForeArm) |
+| `LimpLeft_ID` | 11.77 | 1.00 | 5.5 | 9 | 0.99/0.99 | 1.05 (LeftShoulder) |
+| `LimpRight_ID` | 13.00 | 1.00 | 5.5 | 7 | 0.99/0.99 | 1.26 (RightForeArm) |
+| `LookUp_ID` | 16.87 | 1.00 | 5.6 | 13 | 1.00/1.00 | 1.34 (LeftShoulder) |
+| `Lunge_ID` | 9.53 | 1.00 | 5.5 | 10 | 0.99/0.99 | 1.23 (LeftShoulder) |
+| `March_ID` | 10.10 | 1.00 | 5.6 | 9 | 0.99/0.99 | 2.04 (LeftShoulder) |
+| `Monk_ID` | 15.13 | 1.00 | 5.6 | 4 | 1.00/1.00 | 0.65 (LeftShoulder) |
+| `Neutral_ID` | 15.03 | 1.00 | 5.5 | 7 | 1.00/1.00 | 1.34 (LeftShoulder) |
+| `OnHeels_ID` | 14.90 | 1.00 | 5.7 | 3 | 0.91/0.91 | 2.14 (LeftForeArm) |
+| `OnToesCrouched_ID` | 6.73 | 1.00 | 5.5 | 11 | 0.99/0.99 | 1.51 (RightShoulder) |
+| `Penguin_ID` | 11.37 | 1.00 | 5.6 | 8 | 0.99/0.99 | 1.91 (LeftShoulder) |
+| `PigeonToed_ID` | 24.97 | 1.00 | 5.6 | 7 | 1.00/1.00 | 1.48 (LeftShoulder) |
+| `Proud_ID` | 7.40 | 1.00 | 5.6 | 9 | 0.99/0.99 | 2.02 (RightShoulder) |
+| `Punch_ID` | 12.57 | 1.00 | 5.9 | 9 | 0.99/0.99 | 0.11 (LeftShoulder) |
+| `Quail_ID` | 11.87 | 1.00 | 5.5 | 18 | 0.99/0.99 | 0.31 (RightShoulder) |
+| `RightHop_ID` | 14.63 | 1.00 | 5.6 | 8 | 1.00/1.00 | 0.68 (LeftShoulder) |
+| `Robot_ID` | 14.60 | 1.00 | 5.7 | 7 | 1.00/1.00 | 1.20 (RightShoulder) |
+| `Rushed_ID` | 8.30 | 1.00 | 5.4 | 2 | 0.99/0.99 | 0.62 (RightShoulder) |
+| `Skip_ID` | 10.93 | 1.00 | 5.5 | 9 | 0.99/0.99 | 1.22 (LeftShoulder) |
+| `SlideFeet_ID` | 14.13 | 1.00 | 5.6 | 9 | 1.00/1.00 | 1.23 (LeftShoulder) |
+| `SpinAntiClock_ID` | 14.27 | 1.00 | 5.5 | 3 | 0.75/0.74 | 1.45 (LeftShoulder) |
+| `SpinClock_ID` | 13.70 | 1.00 | 5.4 | 2 | 0.68/0.79 | 1.22 (LeftShoulder) |
+| `StartStop_ID` | 10.30 | 1.00 | 5.4 | 6 | 0.99/0.99 | 1.54 (LeftShoulder) |
+| `Stiff_ID` | 16.77 | 1.00 | 5.7 | 9 | 1.00/1.00 | 2.07 (LeftForeArm) |
+| `Strutting_ID` | 10.63 | 1.00 | 5.3 | 21 | 0.99/0.99 | 1.48 (LeftShoulder) |
+| `SwingShoulders_ID` | 23.03 | 1.00 | 5.2 | 6 | 1.00/1.00 | 2.46 (LeftShoulder) |
+| `Tiptoe_ID` | 19.77 | 1.00 | 5.7 | 8 | 1.00/1.00 | 3.67 (LeftShoulder) |
+| `TogetherStep_ID` | 14.50 | 1.00 | 5.5 | 9 | 1.00/1.00 | 2.19 (LeftShoulder) |
+| `TwoFootJump_ID` | 6.37 | 1.00 | 5.5 | 9 | 0.99/0.99 | 1.20 (RightShoulder) |
+| `WalkingStickLeft_ID` | 16.30 | 1.00 | 5.6 | 7 | 1.00/1.00 | 1.45 (LeftShoulder) |
+| `WalkingStickRight_ID` | 14.63 | 1.00 | 5.6 | 6 | 1.00/1.00 | 0.84 (LeftShoulder) |
+| `WideLegs_ID` | 11.37 | 1.00 | 5.4 | 7 | 0.99/0.99 | 0.48 (LeftShoulder) |
+| `WiggleHips_ID` | 21.80 | 1.00 | 5.5 | 10 | 1.00/1.00 | 2.36 (LeftShoulder) |
+| `WildLegs_ID` | 12.43 | 1.00 | 5.3 | 6 | 0.99/0.99 | 0.66 (RightForeArm) |
+
+### All 232 CMU Wave 2 Takes (`137, 140, 141, 40, 13, 79`)
+
+| Take | Subj | Seconds | `near_ours` | `fit_off_cm` | Planted L/R | Peak Strain |
+|---|---:|---:|---:|---:|---:|---|
+| `137_25-motorcycle` | 137 | 1.33 | 0.00 | 6.9 | 0.95/0.95 | 0.05 (LeftHand) |
+| `140_03-get-up-laying-on-side` | 140 | 8.57 | 0.02 | 6.4 | 0.88/0.76 | 8.64 (LeftLeg) |
+| `140_09-get-up-from-ground-laying-on-back` | 140 | 6.83 | 0.02 | 6.4 | 0.95/0.80 | 13.60 (RightArm) |
+| `13_12-jump-up-to-grab-reach-for-tiptoe` | 13 | 28.63 | 0.03 | 3.9 | 0.63/0.67 | 1.86 (LeftHand) |
+| `13_22-wash-windows` | 13 | 41.37 | 0.05 | 4.5 | 0.99/0.99 | 7.19 (RightHand) |
+| `13_21-wash-windows` | 13 | 45.37 | 0.06 | 4.7 | 0.98/0.97 | 11.53 (LeftHand) |
+| `13_23-sweep-floor` | 13 | 33.50 | 0.07 | 5.4 | 0.87/0.83 | 11.19 (RightHand) |
+| `13_10-jump-up-to-grab-reach-for-tiptoe` | 13 | 20.00 | 0.08 | 4.6 | 0.64/0.63 | 4.10 (LeftHand) |
+| `13_24-sweep-floor` | 13 | 33.63 | 0.08 | 5.2 | 0.76/0.75 | 10.71 (LeftHand) |
+| `13_25-sweep-floor` | 13 | 33.43 | 0.08 | 5.3 | 0.71/0.67 | 11.16 (LeftHand) |
+| `79_72-crying` | 79 | 15.90 | 0.09 | 6.3 | 1.00/1.00 | 8.13 (RightHand) |
+| `137_30-old-man-coffee-mug` | 137 | 29.33 | 0.10 | 7.7 | 0.91/0.90 | 1.68 (RightHand) |
+| `13_20-wash-windows` | 13 | 47.70 | 0.11 | 4.8 | 0.97/0.95 | 11.27 (RightHand) |
+| `79_67-no-movie` | 79 | 21.07 | 0.11 | 5.9 | 1.00/1.00 | 11.12 (LeftHand) |
+| `140_04-get-up-laying-on-side` | 140 | 9.23 | 0.12 | 6.7 | 0.80/0.76 | 13.61 (RightArm) |
+| `140_08-get-up-from-ground-laying-on-back` | 140 | 7.50 | 0.12 | 6.4 | 0.94/0.96 | 13.72 (RightArm) |
+| `141_15-range-of-motion` | 141 | 9.73 | 0.14 | 10.0 | 0.62/0.48 | 22.47 (RightShin) |
+| `79_48-elephant` | 79 | 21.07 | 0.14 | 7.0 | 1.00/1.00 | 12.30 (RightHand) |
+| `137_34-range-of-motion` | 137 | 7.50 | 0.15 | 5.5 | 0.84/0.78 | 5.32 (LeftHand) |
+| `13_29-jumping-jacks-side-twists-bend-over-squats` | 13 | 38.30 | 0.15 | 5.4 | 0.83/0.83 | 3.19 (LeftHand) |
+| `79_58-bird` | 79 | 14.17 | 0.15 | 6.8 | 1.00/1.00 | 6.27 (RightHand) |
+| `79_93-weight-lifting` | 79 | 19.00 | 0.15 | 4.4 | 1.00/1.00 | 25.38 (LeftShin) |
+| `141_28-slap-hands-throw-it-back` | 141 | 3.00 | 0.16 | 9.5 | 0.66/0.47 | 7.92 (RightHand) |
+| `13_09-drink-soda` | 13 | 9.20 | 0.17 | 4.4 | 0.99/0.98 | 1.01 (RightHand) |
+| `140_02-get-up-face-down` | 140 | 7.83 | 0.17 | 6.2 | 0.91/0.83 | 10.75 (LeftHand) |
+| `141_29-random-walk` | 141 | 9.73 | 0.17 | 10.8 | 0.20/0.20 | 6.19 (RightShin) |
+| `141_34-run` | 141 | 2.63 | 0.17 | 10.6 | 0.28/0.32 | 6.31 (RightShin) |
+| `79_95-rowing` | 79 | 15.77 | 0.17 | 4.8 | 1.00/1.00 | 25.38 (LeftShin) |
+| `137_33-old-man-walk` | 137 | 25.57 | 0.18 | 7.6 | 0.75/0.72 | 0.04 (Spine2) |
+| `79_01-chopping-wood` | 79 | 9.80 | 0.18 | 5.7 | 0.99/0.99 | 25.38 (LeftShin) |
+| `79_04-digging` | 79 | 15.17 | 0.18 | 7.9 | 1.00/0.53 | 8.09 (RightHand) |
+| `79_68-cold` | 79 | 19.70 | 0.18 | 5.8 | 1.00/1.00 | 9.41 (LeftHand) |
+| `79_79-putting-on-headphones` | 79 | 14.03 | 0.18 | 5.1 | 1.00/1.00 | 25.38 (LeftShin) |
+| `79_32-writing-on-a-chalkboard` | 79 | 16.10 | 0.19 | 4.8 | 1.00/0.93 | 4.97 (RightHand) |
+| `13_06-sit-on-stepstool-hands-against-chin-elbow-out-st` | 13 | 36.80 | 0.20 | 7.6 | 0.87/0.80 | 4.25 (RightHand) |
+| `141_01-run` | 141 | 0.63 | 0.20 | 9.8 | 0.00/0.00 | 5.03 (LeftHand) |
+| `79_61-cow` | 79 | 18.20 | 0.20 | 7.1 | 1.00/1.00 | 5.09 (LeftHand) |
+| `79_62-chicken` | 79 | 14.10 | 0.20 | 6.0 | 1.00/1.00 | 5.18 (LeftHand) |
+| `79_26-planting-a-tree` | 79 | 17.23 | 0.21 | 8.0 | 1.00/0.75 | 8.99 (LeftHand) |
+| `79_47-chicken` | 79 | 20.60 | 0.21 | 7.0 | 1.00/1.00 | 7.37 (RightHand) |
+| `79_81-brushing-teeth` | 79 | 15.70 | 0.21 | 4.8 | 1.00/0.90 | 25.38 (LeftShin) |
+| `79_49-monkey` | 79 | 17.33 | 0.22 | 7.8 | 1.00/1.00 | 8.55 (LeftHand) |
+| `79_84-combing-hair` | 79 | 14.63 | 0.23 | 3.8 | 1.00/0.98 | 25.27 (LeftShin) |
+| `141_18-peek-a-boo` | 141 | 3.27 | 0.24 | 9.3 | 0.61/0.74 | 9.62 (LeftHand) |
+| `79_22-range-of-motion` | 79 | 14.67 | 0.25 | 6.2 | 0.93/0.91 | 8.68 (LeftHand) |
+| `79_41-sipping-coffee` | 79 | 18.50 | 0.25 | 4.8 | 1.00/0.99 | 5.81 (RightHand) |
+| `79_46-bear` | 79 | 21.63 | 0.25 | 5.8 | 1.00/1.00 | 4.37 (RightHand) |
+| `137_07-chicken-wait` | 137 | 39.83 | 0.26 | 8.2 | 0.85/0.83 | 0.27 (LeftArm) |
+| `13_05-sit-on-stepstool-hands-against-chin-fidget-stand` | 13 | 36.73 | 0.26 | 7.6 | 0.87/0.80 | 8.69 (LeftHand) |
+| `140_01-get-up-face-down` | 140 | 6.93 | 0.26 | 6.3 | 0.97/0.90 | 10.82 (LeftHand) |
+| `79_83-shaving` | 79 | 20.00 | 0.26 | 4.8 | 1.00/0.97 | 22.44 (LeftShin) |
+| `79_94-flexing` | 79 | 15.60 | 0.26 | 6.3 | 1.00/1.00 | 25.38 (LeftShin) |
+| `13_04-sit-on-stepstool-chin-in-hand` | 13 | 39.70 | 0.27 | 7.2 | 0.86/0.84 | 4.54 (LeftHand) |
+| `79_03-swimming` | 79 | 14.07 | 0.27 | 6.8 | 1.00/1.00 | 9.55 (LeftHand) |
+| `79_39-sipping-martinee` | 79 | 13.50 | 0.27 | 5.5 | 1.00/0.85 | 6.54 (RightHand) |
+| `79_60-chicken` | 79 | 13.37 | 0.27 | 7.3 | 1.00/1.00 | 3.73 (RightHand) |
+| `79_02-swimming` | 79 | 12.97 | 0.28 | 6.7 | 0.99/0.56 | 7.67 (LeftHand) |
+| `137_31-old-man-pick-up` | 137 | 28.10 | 0.29 | 7.8 | 0.88/0.87 | 0.33 (LeftHand) |
+| `79_66-movie-and-trial-dont-match` | 79 | 12.00 | 0.29 | 7.1 | 0.99/0.99 | 25.38 (LeftShin) |
+| `79_71-sad` | 79 | 18.00 | 0.29 | 4.9 | 1.00/0.88 | 6.24 (LeftHand) |
+| `141_17-sit-on-stool` | 141 | 4.70 | 0.30 | 10.0 | 0.38/0.33 | 6.20 (RightShin) |
+| `79_63-tiger` | 79 | 18.23 | 0.30 | 6.9 | 1.00/1.00 | 6.00 (RightHand) |
+| `13_03-sit-on-high-stool-stand-up` | 13 | 31.00 | 0.33 | 6.2 | 0.84/0.85 | 4.71 (RightHand) |
+| `79_69-very-happy` | 79 | 13.63 | 0.33 | 4.3 | 1.00/1.00 | 7.05 (LeftHand) |
+| `79_82-putting-on-deoderant` | 79 | 12.80 | 0.33 | 4.1 | 0.99/0.91 | 25.38 (LeftShin) |
+| `79_85-typing-on-a-laptop` | 79 | 17.50 | 0.33 | 4.3 | 1.00/0.98 | 25.37 (LeftShin) |
+| `13_02-sit-on-high-stool-stand-up` | 13 | 29.00 | 0.34 | 6.1 | 0.80/0.80 | 5.87 (LeftHand) |
+| `79_24-putting-on-button-up-sweater` | 79 | 12.43 | 0.34 | 4.2 | 0.99/0.90 | 6.30 (RightHand) |
+| `79_90-washing` | 79 | 22.67 | 0.34 | 4.6 | 1.00/1.00 | 25.13 (LeftShin) |
+| `79_92-frisbee` | 79 | 10.67 | 0.34 | 5.3 | 0.99/0.99 | 25.38 (LeftShin) |
+| `13_26-direct-traffic-wave` | 13 | 25.27 | 0.35 | 4.5 | 0.78/0.82 | 9.54 (LeftHand) |
+| `13_31-jumping-jacks-side-twists-bend-over-jog` | 13 | 25.17 | 0.35 | 5.1 | 0.74/0.75 | 3.12 (LeftHand) |
+| `79_13-mixing-batter` | 79 | 11.10 | 0.35 | 4.3 | 0.99/0.99 | 5.29 (RightHand) |
+| `79_43-painting` | 79 | 16.47 | 0.35 | 4.8 | 1.00/1.00 | 9.49 (RightHand) |
+| `79_87-raking` | 79 | 13.20 | 0.35 | 6.4 | 0.99/0.99 | 11.49 (RightHand) |
+| `79_96-shooting-a-gun` | 79 | 9.33 | 0.35 | 3.8 | 0.99/0.99 | 25.02 (RightShin) |
+| `137_32-old-man-wait` | 137 | 41.83 | 0.36 | 7.8 | 0.96/0.97 | 0.94 (LeftHand) |
+| `137_13-drunk-coffee-mug` | 137 | 24.73 | 0.37 | 5.4 | 0.85/0.84 | 0.51 (RightForeArm) |
+| `141_14-punch-and-kick` | 141 | 4.83 | 0.37 | 9.7 | 0.26/0.26 | 15.16 (RightShin) |
+| `141_16-wave-hello` | 141 | 2.53 | 0.37 | 9.1 | 0.80/0.80 | 8.71 (RightShin) |
+| `79_88-swatting-at-a-fly` | 79 | 15.13 | 0.37 | 4.8 | 1.00/1.00 | 25.38 (LeftShin) |
+| `79_89-holding-a-baby` | 79 | 14.77 | 0.37 | 5.5 | 1.00/1.00 | 25.38 (LeftShin) |
+| `79_65-horse` | 79 | 10.90 | 0.38 | 6.7 | 0.99/0.99 | 5.05 (RightHand) |
+| `79_86-shooting-bow-and-arrow` | 79 | 11.37 | 0.38 | 4.7 | 0.99/0.99 | 25.38 (LeftShin) |
+| `137_06-chicken-pick-up` | 137 | 13.60 | 0.39 | 6.9 | 0.81/0.75 | 2.10 (RightHand) |
+| `79_23-putting-on-a-jacket` | 79 | 12.20 | 0.39 | 4.5 | 0.99/0.89 | 7.61 (RightHand) |
+| `79_31-writing-on-a-chalkboard` | 79 | 9.67 | 0.39 | 4.3 | 0.99/0.95 | 3.32 (RightHand) |
+| `79_42-eating-soup` | 79 | 13.23 | 0.40 | 4.2 | 0.99/0.99 | 7.29 (RightHand) |
+| `79_51-chipmunk` | 79 | 14.27 | 0.40 | 6.4 | 1.00/1.00 | 5.97 (RightHand) |
+| `79_55-sweeping` | 79 | 10.70 | 0.40 | 5.7 | 0.99/0.99 | 9.72 (LeftHand) |
+| `13_16-laugh` | 13 | 19.00 | 0.41 | 4.8 | 0.73/0.66 | 7.54 (RightHand) |
+| `79_21-putting-on-a-pull-over` | 79 | 13.63 | 0.41 | 5.4 | 1.00/0.91 | 7.63 (RightHand) |
+| `79_36-answering-the-phone` | 79 | 8.67 | 0.41 | 4.4 | 0.99/0.91 | 5.57 (RightHand) |
+| `79_38-drinking-water` | 79 | 9.03 | 0.41 | 5.1 | 0.99/0.99 | 5.65 (RightHand) |
+| `79_64-penguin` | 79 | 18.00 | 0.41 | 4.9 | 1.00/0.65 | 5.55 (RightHand) |
+| `141_12-dance-twist` | 141 | 4.77 | 0.44 | 10.0 | 0.17/0.21 | 7.66 (LeftHand) |
+| `79_53-dog` | 79 | 12.47 | 0.44 | 4.5 | 0.99/0.99 | 6.20 (RightHand) |
+| `79_91-football` | 79 | 8.33 | 0.44 | 5.0 | 0.99/0.99 | 25.38 (LeftShin) |
+| `13_33-climb-ladder` | 13 | 12.53 | 0.45 | 6.3 | 0.75/0.70 | 3.47 (LeftHand) |
+| `79_50-mouse` | 79 | 12.27 | 0.45 | 7.3 | 0.99/0.99 | 7.09 (RightHand) |
+| `79_29-putting-on-a-dress` | 79 | 11.33 | 0.46 | 5.1 | 0.99/0.89 | 7.96 (RightHand) |
+| `79_78-taking-a-movie` | 79 | 21.20 | 0.46 | 4.9 | 1.00/0.96 | 8.63 (LeftHand) |
+| `13_27-direct-traffic-wave-point` | 13 | 34.77 | 0.47 | 4.5 | 0.85/0.78 | 11.13 (RightHand) |
+| `13_28-direct-traffic-wave-point` | 13 | 34.37 | 0.47 | 4.5 | 0.84/0.85 | 10.74 (RightHand) |
+| `141_02-run` | 141 | 0.97 | 0.47 | 9.3 | 0.03/0.07 | 4.04 (RightShin) |
+| `79_25-moving-heavy-box` | 79 | 10.07 | 0.48 | 5.8 | 0.99/0.99 | 6.06 (RightHand) |
+| `79_77-vacuuming` | 79 | 19.10 | 0.48 | 5.9 | 0.97/0.96 | 9.64 (RightHand) |
+| `13_34-climb-ladder` | 13 | 11.83 | 0.49 | 6.2 | 0.74/0.72 | 16.53 (RightHand) |
+| `79_07-lost-marker` | 79 | 5.50 | 0.49 | 5.6 | 0.99/0.99 | 2.95 (RightHand) |
+| `79_40-drinking-a-soda` | 79 | 14.47 | 0.49 | 4.9 | 1.00/1.00 | 6.31 (RightHand) |
+| `137_14-drunk-pick-up` | 137 | 18.90 | 0.51 | 6.6 | 0.87/0.84 | 1.25 (RightHand) |
+| `141_13-stretch-and-yawn` | 141 | 3.10 | 0.51 | 9.3 | 0.83/0.83 | 19.31 (RightShin) |
+| `137_02-cat-pick-up` | 137 | 18.10 | 0.52 | 6.0 | 0.83/0.80 | 4.42 (RightHand) |
+| `79_06-hand-shake` | 79 | 9.87 | 0.52 | 4.9 | 0.99/0.97 | 5.09 (RightHand) |
+| `79_54-snake` | 79 | 19.47 | 0.52 | 6.4 | 1.00/0.87 | 7.00 (RightHand) |
+| `79_57-fish` | 79 | 16.13 | 0.53 | 5.4 | 1.00/1.00 | 8.62 (LeftHand) |
+| `79_33-chug-a-beer` | 79 | 9.70 | 0.54 | 4.2 | 0.99/0.99 | 6.18 (RightHand) |
+| `79_70-laughing` | 79 | 12.73 | 0.54 | 5.6 | 0.99/0.99 | 7.94 (LeftHand) |
+| `13_01-sit-on-high-stool-stand-up` | 13 | 19.30 | 0.55 | 5.9 | 0.84/0.84 | 3.87 (RightHand) |
+| `79_75-channel-surfing` | 79 | 21.53 | 0.55 | 4.4 | 1.00/1.00 | 7.28 (RightHand) |
+| `13_15-laugh` | 13 | 19.87 | 0.56 | 5.0 | 0.66/0.66 | 6.38 (LeftHand) |
+| `79_44-washing-a-window` | 79 | 14.27 | 0.56 | 4.3 | 1.00/0.99 | 6.48 (RightHand) |
+| `79_56-t-rex` | 79 | 14.33 | 0.56 | 7.2 | 1.00/1.00 | 4.77 (RightHand) |
+| `13_08-unscrew-bottlecap-drink-soda-screw-on-bottlecap` | 13 | 13.40 | 0.58 | 4.5 | 1.00/1.00 | 6.10 (LeftHand) |
+| `13_30-jumping-jacks-side-twists-squats-jog` | 13 | 20.57 | 0.58 | 5.5 | 0.72/0.72 | 1.30 (RightForeArm) |
+| `79_37-dialing-phone` | 79 | 10.07 | 0.58 | 4.3 | 0.99/0.93 | 5.31 (LeftHand) |
+| `141_20-waiting` | 141 | 6.40 | 0.59 | 8.9 | 0.18/0.34 | 21.89 (RightShin) |
+| `79_52-prairie-dog` | 79 | 15.00 | 0.59 | 7.2 | 1.00/0.99 | 6.18 (RightHand) |
+| `141_08-steop-on-walk-down` | 141 | 2.80 | 0.60 | 9.5 | 0.14/0.18 | 6.25 (RightShin) |
+| `141_09-step-over` | 141 | 1.97 | 0.60 | 9.4 | 0.14/0.05 | 7.99 (RightShin) |
+| `79_28-putting-on-a-ball-cap` | 79 | 6.83 | 0.60 | 3.6 | 0.99/0.98 | 5.49 (RightHand) |
+| `137_37-sexy-lady-wait` | 137 | 42.67 | 0.61 | 5.4 | 0.93/0.90 | 7.08 (LeftHand) |
+| `13_14-laugh` | 13 | 20.23 | 0.61 | 5.1 | 0.69/0.60 | 7.19 (LeftHand) |
+| `79_45-bear` | 79 | 14.40 | 0.61 | 5.7 | 1.00/1.00 | 5.24 (RightHand) |
+| `141_04-jump-distances` | 141 | 4.60 | 0.62 | 9.1 | 0.30/0.31 | 13.45 (RightShin) |
+| `79_80-using-a-palm-pilot` | 79 | 16.47 | 0.63 | 4.0 | 1.00/0.99 | 24.85 (LeftShin) |
+| `137_10-dinosaur-pick-up` | 137 | 18.73 | 0.64 | 7.4 | 0.90/0.88 | 2.93 (LeftHand) |
+| `141_19-walk` | 141 | 9.97 | 0.65 | 9.9 | 0.16/0.18 | 6.69 (RightShin) |
+| `137_01-cat-coffee-mug` | 137 | 18.07 | 0.66 | 5.8 | 0.87/0.87 | 1.29 (RightHand) |
+| `137_39-strong-man-coffee-mug` | 137 | 24.47 | 0.66 | 4.6 | 0.90/0.86 | 0.89 (LeftHand) |
+| `137_41-strong-man-wait` | 137 | 43.30 | 0.67 | 4.6 | 0.97/0.97 | 5.97 (LeftHand) |
+| `141_30-random-walk` | 141 | 6.03 | 0.67 | 10.3 | 0.04/0.03 | 5.27 (RightShin) |
+| `137_11-dinosaur-wait` | 137 | 41.10 | 0.68 | 6.9 | 0.90/0.88 | 3.38 (LeftHand) |
+| `137_15-drunk-wait` | 137 | 44.87 | 0.68 | 4.8 | 0.88/0.85 | 14.03 (LeftArm) |
+| `141_22-high-five` | 141 | 1.67 | 0.68 | 9.1 | 0.14/0.06 | 5.56 (LeftShin) |
+| `79_74-upset` | 79 | 15.43 | 0.68 | 5.3 | 1.00/1.00 | 6.95 (RightHand) |
+| `79_35-fishing` | 79 | 19.93 | 0.69 | 4.7 | 1.00/1.00 | 7.63 (RightHand) |
+| `137_35-sexy-lady-coffee-mug` | 137 | 20.80 | 0.70 | 5.1 | 0.89/0.87 | 3.70 (LeftHand) |
+| `13_19-forward-jump` | 13 | 3.57 | 0.70 | 6.0 | 0.79/0.80 | 3.63 (LeftHand) |
+| `141_24-around-the-world-high-five-low` | 141 | 2.20 | 0.70 | 9.0 | 0.14/0.18 | 6.18 (RightShin) |
+| `141_25-walk` | 141 | 5.13 | 0.70 | 9.7 | 0.19/0.16 | 6.06 (RightShin) |
+| `137_05-chicken-coffee-mug` | 137 | 14.70 | 0.71 | 6.9 | 0.87/0.82 | 0.01 (RightArm) |
+| `13_13-forward-jump` | 13 | 3.70 | 0.71 | 6.0 | 0.78/0.78 | 1.21 (LeftHand) |
+| `13_17-boxing` | 13 | 40.37 | 0.71 | 5.0 | 0.32/0.27 | 1.54 (LeftHand) |
+| `13_18-boxing` | 13 | 25.03 | 0.71 | 5.0 | 0.48/0.52 | 1.14 (LeftForeArm) |
+| `79_27-planting-a-plant` | 79 | 14.73 | 0.71 | 4.5 | 1.00/0.99 | 9.51 (LeftHand) |
+| `141_10-toss-and-catch` | 141 | 4.27 | 0.72 | 9.3 | 0.52/0.48 | 15.40 (RightShin) |
+| `141_11-throw-and-catch` | 141 | 5.73 | 0.72 | 9.4 | 0.50/0.51 | 16.47 (RightShin) |
+| `79_30-pushing-a-swing` | 79 | 13.37 | 0.72 | 5.8 | 1.00/1.00 | 9.97 (LeftHand) |
+| `137_08-chicken-walk` | 137 | 16.17 | 0.73 | 6.9 | 0.70/0.64 | 0.20 (RightArm) |
+| `137_24-graceful-lady-walk` | 137 | 9.97 | 0.73 | 4.9 | 0.61/0.59 | 0.39 (LeftHand) |
+| `137_36-sexy-lady-pick-up` | 137 | 21.33 | 0.73 | 6.1 | 0.91/0.90 | 4.96 (LeftHand) |
+| `137_09-dinosaur-coffee-mug` | 137 | 20.60 | 0.74 | 5.4 | 0.89/0.85 | 2.99 (LeftHand) |
+| `79_05-sewing` | 79 | 16.37 | 0.74 | 4.0 | 1.00/0.98 | 9.52 (RightHand) |
+| `79_34-fishing` | 79 | 12.50 | 0.74 | 4.2 | 0.99/0.99 | 9.66 (LeftHand) |
+| `79_59-cat` | 79 | 14.20 | 0.75 | 6.2 | 1.00/1.00 | 6.69 (RightHand) |
+| `140_06-idle` | 140 | 29.70 | 0.76 | 4.7 | 0.95/0.94 | 2.75 (LeftHand) |
+| `141_06-jump-twist` | 141 | 5.47 | 0.77 | 9.2 | 0.38/0.39 | 13.61 (LeftArm) |
+| `79_17-playing-violin` | 79 | 13.43 | 0.77 | 4.1 | 1.00/0.98 | 5.08 (RightHand) |
+| `137_22-graceful-lady-pick-up` | 137 | 13.70 | 0.78 | 5.5 | 0.87/0.84 | 2.92 (LeftHand) |
+| `79_10-chopping-onions` | 79 | 11.73 | 0.78 | 4.1 | 0.99/0.96 | 6.88 (RightHand) |
+| `13_07-unscrew-bottlecap-drink-soda` | 13 | 12.13 | 0.79 | 4.5 | 0.98/0.99 | 5.09 (LeftHand) |
+| `13_32-forward-jump` | 13 | 2.83 | 0.79 | 5.8 | 0.76/0.76 | 2.20 (LeftHand) |
+| `141_05-jump-sideways` | 141 | 1.93 | 0.79 | 9.1 | 0.36/0.40 | 9.17 (RightShin) |
+| `13_42-jump` | 13 | 3.37 | 0.80 | 6.1 | 0.74/0.76 | 2.05 (LeftHand) |
+| `141_26-curtsey` | 141 | 3.33 | 0.80 | 9.4 | 0.19/0.19 | 21.79 (RightShin) |
+| `137_40-strong-man-pick-up` | 137 | 17.00 | 0.82 | 5.4 | 0.87/0.86 | 0.32 (RightLeg) |
+| `79_16-buying-something` | 79 | 12.03 | 0.82 | 3.8 | 0.99/0.99 | 7.52 (RightHand) |
+| `137_03-cat-wait` | 137 | 54.53 | 0.83 | 5.2 | 0.90/0.87 | 4.21 (LeftHand) |
+| `137_21-graceful-lady-coffee-mug` | 137 | 15.97 | 0.83 | 4.7 | 0.89/0.86 | 0.88 (LeftHand) |
+| `137_26-normal-coffee-mug` | 137 | 13.13 | 0.83 | 5.0 | 0.85/0.85 | 2.29 (RightHand) |
+| `13_11-forward-jump` | 13 | 3.50 | 0.83 | 5.7 | 0.80/0.82 | 1.34 (LeftHand) |
+| `141_21-shrug` | 141 | 2.30 | 0.83 | 8.6 | 0.93/0.71 | 3.28 (LeftHand) |
+| `141_33-walk-sideways-foot-to-foot` | 141 | 8.87 | 0.83 | 8.8 | 0.35/0.32 | 6.97 (RightShin) |
+| `40_12-basketball-signals` | 40 | 70.33 | 0.83 | 5.0 | 1.00/0.96 | 11.46 (RightHand) |
+| `137_23-graceful-lady-wait` | 137 | 37.93 | 0.84 | 4.2 | 0.90/0.91 | 1.59 (LeftHand) |
+| `137_27-normal-pick-up` | 137 | 9.70 | 0.84 | 5.6 | 0.83/0.79 | 0.24 (RightHand) |
+| `141_07-walk-up-and-over` | 141 | 2.50 | 0.84 | 9.4 | 0.27/0.21 | 5.73 (RightShin) |
+| `141_31-walk-backwards` | 141 | 5.63 | 0.84 | 9.9 | 0.30/0.24 | 7.40 (RightShin) |
+| `79_08-boxing` | 79 | 7.40 | 0.84 | 5.2 | 0.99/0.99 | 3.83 (RightHand) |
+| `79_14-making-dough` | 79 | 12.23 | 0.84 | 4.5 | 0.99/0.92 | 9.29 (LeftHand) |
+| `137_17-gangly-teen-coffee-mug` | 137 | 16.27 | 0.85 | 5.6 | 0.84/0.81 | 2.28 (RightHand) |
+| `13_41-jump` | 13 | 3.10 | 0.85 | 6.2 | 0.72/0.74 | 0.80 (LeftHand) |
+| `137_18-gangly-teen-pick-up` | 137 | 11.67 | 0.86 | 5.6 | 0.85/0.79 | 2.43 (LeftArm) |
+| `141_03-run` | 141 | 1.93 | 0.86 | 9.3 | 0.36/0.41 | 10.23 (RightShin) |
+| `40_06-climb-step-over-sit-on-jump-over-stepstool` | 40 | 54.90 | 0.86 | 5.8 | 0.64/0.64 | 10.19 (RightHand) |
+| `40_08-climb-step-over-jump-over-stepstool` | 40 | 58.03 | 0.87 | 5.6 | 0.61/0.67 | 2.60 (LeftLeg) |
+| `137_16-drunk-walk` | 137 | 12.80 | 0.88 | 5.1 | 0.62/0.60 | 1.36 (LeftArm) |
+| `137_12-dinosaur-walk` | 137 | 16.43 | 0.89 | 5.8 | 0.65/0.62 | 3.20 (LeftHand) |
+| `40_10-wait-for-bus` | 40 | 51.80 | 0.89 | 5.3 | 0.83/0.83 | 10.45 (RightHand) |
+| `40_07-climb-step-over-jump-over-stepstool` | 40 | 57.37 | 0.90 | 5.6 | 0.60/0.64 | 1.35 (LeftHand) |
+| `79_18-playing-drums` | 79 | 13.43 | 0.90 | 4.3 | 1.00/0.92 | 16.82 (RightHand) |
+| `13_39-jump` | 13 | 2.97 | 0.91 | 6.4 | 0.76/0.79 | 0.82 (LeftHand) |
+| `141_32-walk-sideways-cross-legs` | 141 | 7.43 | 0.91 | 8.9 | 0.29/0.23 | 6.69 (RightShin) |
+| `79_12-eating-dinner` | 79 | 17.10 | 0.91 | 4.0 | 1.00/0.99 | 7.22 (LeftHand) |
+| `137_28-normal-wait` | 137 | 31.03 | 0.92 | 5.1 | 0.90/0.86 | 2.56 (LeftHand) |
+| `40_09-climb-step-over-jump-over-stepstool` | 40 | 43.10 | 0.92 | 5.6 | 0.60/0.64 | 2.73 (RightHand) |
+| `137_19-gangly-teen-wait` | 137 | 44.37 | 0.94 | 5.6 | 0.83/0.81 | 5.86 (LeftHand) |
+| `13_37-climb-3-steps` | 13 | 12.33 | 0.94 | 5.5 | 0.67/0.68 | 2.37 (LeftHand) |
+| `40_11-wait-for-bus` | 40 | 50.20 | 0.94 | 5.3 | 0.81/0.81 | 10.41 (RightHand) |
+| `79_20-hanging-a-picture` | 79 | 12.47 | 0.94 | 4.0 | 0.99/0.99 | 9.08 (LeftHand) |
+| `141_23-shake-hands` | 141 | 2.17 | 0.97 | 9.1 | 0.35/0.22 | 12.90 (RightShin) |
+| `79_73-scared` | 79 | 14.80 | 0.97 | 5.8 | 0.99/1.00 | 8.57 (LeftHand) |
+| `79_76-driving` | 79 | 20.93 | 0.97 | 4.8 | 1.00/1.00 | 6.09 (RightHand) |
+| `137_38-sexy-lady-walk` | 137 | 16.87 | 0.98 | 5.7 | 0.75/0.68 | 0.73 (LeftArm) |
+| `140_07-idle` | 140 | 10.33 | 0.98 | 4.6 | 0.99/0.99 | 2.40 (RightHand) |
+| `79_15-eating-a-sandwich` | 79 | 14.60 | 0.98 | 3.6 | 1.00/1.00 | 3.83 (LeftHand) |
+| `137_04-cat-walk` | 137 | 16.17 | 1.00 | 4.9 | 0.71/0.66 | 2.53 (LeftHand) |
+| `137_20-gangly-teen-walk` | 137 | 13.40 | 1.00 | 5.4 | 0.65/0.62 | 1.72 (LeftArm) |
+| `137_29-normal-walk` | 137 | 9.43 | 1.00 | 5.3 | 0.60/0.56 | 0.17 (LeftArm) |
+| `137_42-strong-man-walk` | 137 | 18.20 | 1.00 | 4.9 | 0.69/0.63 | 0.65 (LeftArm) |
+| `13_35-climb-3-steps` | 13 | 10.03 | 1.00 | 5.6 | 0.62/0.66 | 1.20 (LeftHand) |
+| `13_36-climb-3-steps` | 13 | 11.53 | 1.00 | 5.6 | 0.70/0.63 | 0.69 (LeftHand) |
+| `13_38-climb-3-steps` | 13 | 10.40 | 1.00 | 5.7 | 0.70/0.62 | 2.47 (LeftHand) |
+| `13_40-jump` | 13 | 2.70 | 1.00 | 6.1 | 0.73/0.75 | 0.67 (LeftHand) |
+| `141_27-mope` | 141 | 4.67 | 1.00 | 8.8 | 0.41/0.45 | 8.55 (LeftShin) |
+| `40_02-navigate-walk-forward-backward-on-a-diagonal` | 40 | 41.63 | 1.00 | 5.4 | 0.58/0.61 | 1.47 (LeftHand) |
+| `40_03-navigate-walk-forward-backward-on-a-diagonal` | 40 | 51.60 | 1.00 | 5.4 | 0.58/0.59 | 1.95 (LeftHand) |
+| `40_04-navigate-walk-forward-backward-on-a-diagonal` | 40 | 49.17 | 1.00 | 5.4 | 0.56/0.58 | 1.69 (LeftHand) |
+| `40_05-navigate-walk-forward-backward-on-a-diagonal` | 40 | 50.73 | 1.00 | 5.4 | 0.57/0.58 | 2.17 (LeftHand) |
+| `79_09-slicing-bread` | 79 | 14.00 | 1.00 | 4.0 | 1.00/0.98 | 6.75 (RightHand) |
+| `79_19-playing-piano` | 79 | 11.53 | 1.00 | 4.4 | 0.99/0.97 | 6.86 (LeftHand) |

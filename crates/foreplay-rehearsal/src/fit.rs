@@ -100,7 +100,7 @@ impl Parts {
         let need = |x: Option<usize>, what: &str| x.ok_or_else(|| format!("no {what} found"));
         let mut p = Parts {
             hips: get(None, &["hips", "pelvis", "hip"]).unwrap_or(usize::MAX),
-            spine: list(&["lowerback", "upperback", "spine", "spine0", "spine01", "spine1", "spine02", "spine2", "spine03", "spine3", "spine04", "spine4", "spine05", "chest", "upperchest", "thorax"]),
+            spine: list(&["lowerback", "upperback", "spine", "spine0", "spine01", "spine1", "spine02", "spine2", "spine03", "spine3", "spine04", "spine4", "spine05", "chest", "chest2", "chest3", "chest4", "upperchest", "thorax"]),
             neck: list(&["lowerneck", "upperneck", "neck", "neck01", "neck1", "neck02", "neck2"]),
             head: 0,
             sides: Default::default(),
@@ -118,9 +118,17 @@ impl Parts {
                 Some(t) => (Some(t), g(&["leg", "calf", "legstretch", "lowerleg", "shin", "knee", "tibia"])),
                 None => (g(&["leg"]), g(&["shin", "knee", "calf", "tibia"])),
             };
+            // "LeftShoulder" is the upper arm next to a "LeftCollar" (e.g. 100STYLE / Xsens).
+            let (shoulder, arm) = match g(&["arm", "upperarm", "armstretch", "uparm", "humerus"]) {
+                Some(a) => (g(&["shoulder", "clavicle", "collar"]), Some(a)),
+                None => match g(&["collar", "clavicle"]) {
+                    Some(c) => (Some(c), g(&["shoulder"])),
+                    None => (g(&["shoulder"]), None),
+                },
+            };
             *s = Side {
-                shoulder: g(&["shoulder", "clavicle", "collar"]),
-                arm: need(g(&["arm", "upperarm", "armstretch", "uparm", "humerus"]), "upper arm")?,
+                shoulder,
+                arm: need(arm, "upper arm")?,
                 fore: need(g(&["forearm", "lowerarm", "forearmstretch", "elbow", "radius"]), "forearm")?,
                 hand: need(g(&["hand", "wrist"]), "hand")?,
                 finger: g(&["handmiddle1", "middle01", "cmiddle1", "middle1", "fingers"]),
@@ -1041,6 +1049,34 @@ mod tests {
         assert_eq!(p.sides[0].shin, 3);
         assert_eq!(p.sides[0].arm, 18);
         assert_eq!(p.sides[0].fore, 19);
+        // 100STYLE / Xsens: Collar -> Shoulder (upper arm) -> Elbow -> Wrist, Chest..Chest4, Hip -> Knee -> Ankle -> Toe.
+        let s100_joints: Vec<String> = [
+            "Hips", "Chest", "Chest2", "Chest3", "Chest4", "Neck", "Head", "Head_end",
+            "RightCollar", "RightShoulder", "RightElbow", "RightWrist", "RightWrist_end",
+            "LeftCollar", "LeftShoulder", "LeftElbow", "LeftWrist", "LeftWrist_end",
+            "RightHip", "RightKnee", "RightAnkle", "RightToe", "RightToe_end",
+            "LeftHip", "LeftKnee", "LeftAnkle", "LeftToe", "LeftToe_end",
+        ].into_iter().map(String::from).collect();
+        let s100_parents = vec![
+            None, Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6),
+            Some(4), Some(8), Some(9), Some(10), Some(11),
+            Some(4), Some(13), Some(14), Some(15), Some(16),
+            Some(0), Some(18), Some(19), Some(20), Some(21),
+            Some(0), Some(23), Some(24), Some(25), Some(26),
+        ];
+        let p100 = Parts::of(&s100_joints, &s100_parents).unwrap();
+        assert_eq!(p100.hips, 0);
+        assert_eq!(p100.spine, vec![1, 2, 3, 4]);
+        assert_eq!(p100.neck, vec![5]);
+        assert_eq!(p100.head, 6);
+        assert_eq!(p100.sides[0].shoulder, Some(13));
+        assert_eq!(p100.sides[0].arm, 14);
+        assert_eq!(p100.sides[0].fore, 15);
+        assert_eq!(p100.sides[0].hand, 16);
+        assert_eq!(p100.sides[0].leg, 23);
+        assert_eq!(p100.sides[0].shin, 24);
+        assert_eq!(p100.sides[0].foot, 25);
+        assert_eq!(p100.sides[0].toe, Some(26));
         assert!(Parts::of(&["tail".into()], &[None]).is_err());
     }
 }
