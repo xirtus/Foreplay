@@ -339,18 +339,45 @@ impl World {
 
     /// Everything on the way that `id` has just gone.
     pub(crate) fn walked(&mut self, id: Id, legs: &[Leg]) {
+        if self.lying.is_empty() {
+            return;
+        }
         let wide = if self.is_person(id) { 0.4 } else { 0.1 };
+        let mut hits = [0usize; 8];
+        let mut spill = Vec::new();
         for l in legs {
-            let n = self.lies_at(Spot::Road(l.road)).len();
+            let spot = Spot::Road(l.road);
+            let Some(piles) = self.lying.get(&spot) else {
+                continue;
+            };
+            if piles.is_empty() {
+                continue;
+            }
             let (low, high) = (l.s0.min(l.s1), l.s0.max(l.s1));
-            for i in 0..n {
-                let on = self
-                    .lies_at(Spot::Road(l.road))
-                    .get(i)
-                    .is_some_and(|p| (low..=high).contains(&p.along));
+            let mut count = 0usize;
+            spill.clear();
+            for (i, p) in piles.iter().enumerate() {
+                if (low..=high).contains(&p.along) {
+                    if count < hits.len() && spill.is_empty() {
+                        hits[count] = i;
+                        count += 1;
+                    } else {
+                        if spill.is_empty() {
+                            spill.extend_from_slice(&hits[..count]);
+                        }
+                        spill.push(i);
+                    }
+                }
+            }
+            let indices: &[usize] = if spill.is_empty() {
+                &hits[..count]
+            } else {
+                &spill
+            };
+            for &i in indices {
                 // A road is wide, and a small thing walks round a puddle.
-                if on && self.rng.chance(wide) {
-                    self.touch(id, Spot::Road(l.road), i);
+                if self.rng.chance(wide) {
+                    self.touch(id, spot, i);
                 }
                 if !self.beings[id as usize].alive {
                     return;
@@ -361,14 +388,21 @@ impl World {
 
     /// Comes in with what is on the shoes, and meets what lies here.
     pub(crate) fn steps_in(&mut self, id: Id, place: PlaceId) {
+        if self.lying.is_empty() && self.beings[id as usize].on.is_empty() {
+            return;
+        }
         let spot = Spot::At(place);
-        for i in 0..self.lies_at(spot).len() {
+        let n = self.lying.get(&spot).map_or(0, Vec::len);
+        for i in 0..n {
             if self.rng.chance(0.6) {
                 self.touch(id, spot, i);
             }
             if !self.beings[id as usize].alive {
                 return;
             }
+        }
+        if self.beings[id as usize].on.is_empty() {
+            return;
         }
         let mut on = std::mem::take(&mut self.beings[id as usize].on);
         for s in &mut on {

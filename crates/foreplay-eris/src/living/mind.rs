@@ -51,13 +51,13 @@ pub(crate) struct OfferArena {
 }
 
 impl OfferArena {
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.items.clear();
         self.whys.clear();
         self.withs.clear();
     }
 
-    fn add(
+    pub(crate) fn add(
         &mut self,
         task: TaskId,
         act: Act,
@@ -87,7 +87,7 @@ impl OfferArena {
         }
     }
 
-    fn to_offers(&self) -> Vec<Offer> {
+    pub(crate) fn to_offers(&self) -> Vec<Offer> {
         self.items
             .iter()
             .map(|o| {
@@ -171,7 +171,7 @@ impl World {
         }
     }
 
-    fn decide_arena(&mut self, id: Id) {
+    pub(crate) fn decide_arena(&mut self, id: Id) {
         let arena = std::mem::take(&mut self.offers);
         let now = f64::from(self.now);
         let mut inline = [0.0f32; 64];

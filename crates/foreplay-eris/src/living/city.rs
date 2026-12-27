@@ -822,9 +822,11 @@ impl City {
                 total.folded_bytes / q,
             );
             eprintln!(
-                "[city.adv] wakes={} dec={} hourly={:.1}ms (settle={:.1} love={:.1} inner={:.1} ways={:.1} stuff={:.1} danger={:.1}) feel={:.1}ms weigh={:.1}ms decide={:.1}ms set_off={:.1}ms arrive={:.1}ms",
+                "[city.adv] wakes={} stale={} dec={} an_dec={} hourly={:.1}ms (settle={:.1} love={:.1} inner={:.1} ways={:.1} stuff={:.1} danger={:.1}) feel={:.1}ms weigh={:.1}ms decide={:.1}ms set_off={:.1}ms arrive={:.1}ms",
                 a.wakes,
+                a.stale_alarms,
                 a.decisions,
+                a.animal_dec,
                 ms(a.hourly_ns),
                 ms(a.settle_ns),
                 ms(a.love_ns),
@@ -837,6 +839,16 @@ impl City {
                 ms(a.decide_ns),
                 ms(a.set_off_ns),
                 ms(a.arrive_ns),
+            );
+            eprintln!(
+                "[city.adv2] walked={:.1}ms passes={:.1}ms steps={:.1}ms begin={:.1}ms finish_p={:.1}ms learn={:.1}ms animal={:.1}ms",
+                ms(a.walked_ns),
+                ms(a.passes_ns),
+                ms(a.steps_ns),
+                ms(a.begin_ns),
+                ms(a.finish_p_ns),
+                ms(a.learn_ns),
+                ms(a.animal_ns),
             );
         }
     }
