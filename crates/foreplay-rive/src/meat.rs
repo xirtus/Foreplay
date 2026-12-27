@@ -276,6 +276,17 @@ impl Meat {
         self.cut(|_, l| own[l.ends[0] as usize] != own[l.ends[1] as usize])
     }
 
+    /// Lets go of what was pulled further than `far` from its place.
+    pub fn sheds(&mut self, far: f32) -> usize {
+        let away: Vec<bool> = (0..self.at.len())
+            .map(|i| self.at[i].distance(self.rest[i].at) > far)
+            .collect();
+        for (s, a) in self.stuck.iter_mut().zip(&away) {
+            *s &= !a;
+        }
+        self.cut(|_, l| away[l.ends[0] as usize] != away[l.ends[1] as usize])
+    }
+
     /// The longest tie now, as a share of what it was.
     pub fn longest(&self) -> f32 {
         let long =
