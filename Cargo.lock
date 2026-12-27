@@ -2581,6 +2581,7 @@ dependencies = [
  "foreplay-script",
  "foreplay-showcase",
  "foreplay-sim",
+ "foreplay-skin",
  "foreplay-soil",
  "foreplay-terrain",
  "foreplay-wetness",
