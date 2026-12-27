@@ -15,6 +15,8 @@
 //! - LOD cadence staggering (`HeroLod0` every tick, `MidLod1` 2-frame stagger,
 //!   `CrowdLod2` 4-frame stagger) with zero steady-state heap allocations.
 
+#![forbid(unsafe_code)]
+
 use crate::face_dynamics::FaceMicroLife;
 use crate::face_instinct::{
     DEFAULT_FACE_TAU_S, FACE_CONTEXT_DIM, FACE_HIDDEN_DIM, FACE_MUSCLE_CHANNELS, FaceContext,

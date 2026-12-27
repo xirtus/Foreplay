@@ -17,6 +17,9 @@
 
 #![forbid(unsafe_code)]
 
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use bevy_math::{Quat, Vec3};
 use foreplay_motion::instinct::Instinct;
 use foreplay_motion::{
@@ -25,11 +28,54 @@ use foreplay_motion::{
     RigSchema,
 };
 use foreplay_persona::{
-    LivingFaceTickOutput, LivingPersonaFace, LivingVitalsInput, SpectralSkinInput,
-    evaluate_spectral_skin,
+    LivingFaceTickOutput, LivingPersonaFace, LivingVitalsInput, SpectralSkinEvaluation,
+    SpectralSkinInput, evaluate_spectral_skin,
 };
 use foreplay_sim::SimLivingSnapshot;
 use foreplay_skin::{Drive, Physique, Surroundings, Vitals};
+
+const CROWD_PENDING_STARTER_SOURCE: &str = "player-living-crowd-pending-starter";
+
+static CROWD_STARTER_FACE_INSTINCT: OnceLock<FaceInstinct> = OnceLock::new();
+static CROWD_STARTER_FACE_SPAWNED: AtomicBool = AtomicBool::new(false);
+
+struct CrowdStarterSpawnGuard {
+    completed: bool,
+}
+
+impl Drop for CrowdStarterSpawnGuard {
+    fn drop(&mut self) {
+        if !self.completed {
+            CROWD_STARTER_FACE_SPAWNED.store(false, Ordering::Release);
+        }
+    }
+}
+
+/// Ensures at most one process-wide background thread trains the default
+/// starter [`FaceInstinct`] for [`PlayerLivingRuntime`]. Returns immediately
+/// (`< 1 ms`) without ever stalling the main thread.
+fn ensure_crowd_starter_face_loading() {
+    if CROWD_STARTER_FACE_INSTINCT.get().is_some() {
+        return;
+    }
+    if CROWD_STARTER_FACE_SPAWNED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let spawn_res = std::thread::Builder::new()
+        .name("player-crowd-face-starter".into())
+        .spawn(|| {
+            let mut guard = CrowdStarterSpawnGuard { completed: false };
+            let trained = FaceInstinct::train_default_starter();
+            let _ = CROWD_STARTER_FACE_INSTINCT.set(trained);
+            guard.completed = true;
+        });
+    if spawn_res.is_err() {
+        CROWD_STARTER_FACE_SPAWNED.store(false, Ordering::Release);
+    }
+}
 
 /// Canonical OSC namespace for isolated biped anatomy secondary rigs.
 pub const BIPED_ANATOMY_NAMESPACE: &str = "/rig/biped/anatomy";
@@ -90,11 +136,14 @@ pub struct LivingPlayerActor {
     pose_root: (Vec3, Quat),
     pose_tips: Vec<Vec3>,
     sp_o2_override: Option<f32>,
+    last_override_spectral: Option<(SpectralSkinInput, SpectralSkinEvaluation)>,
 }
 
 impl Default for LivingPlayerActor {
     fn default() -> Self {
-        Self::new(0.25)
+        let face = LivingPersonaFace::default();
+        let melanin = face.cast.skin_tone;
+        Self::from_face(melanin, face)
     }
 }
 
@@ -102,17 +151,22 @@ impl LivingPlayerActor {
     /// Creates a rested living player actor with epidermal `melanin` in `[0.0, 1.0]`.
     #[must_use]
     pub fn new(melanin: f32) -> Self {
+        let face = LivingPersonaFace::default();
+        Self::from_face(melanin, face)
+    }
+
+    fn from_face(melanin: f32, face: LivingPersonaFace) -> Self {
         let clean_melanin = if melanin.is_finite() {
             melanin.clamp(0.0, 1.0)
         } else {
-            0.25
+            face.cast.skin_tone
         };
         Self {
             melanin: clean_melanin,
             sim_snapshot: SimLivingSnapshot::default(),
             skin_vitals: Vitals::new(Physique::default()),
             surroundings: Surroundings::mild(),
-            face: LivingPersonaFace::default(),
+            face,
             metadata: None,
             core: None,
             bus: InstinctBus::default(),
@@ -123,6 +177,7 @@ impl LivingPlayerActor {
             pose_root: (Vec3::ZERO, Quat::IDENTITY),
             pose_tips: Vec::new(),
             sp_o2_override: None,
+            last_override_spectral: None,
         }
     }
 
@@ -337,6 +392,39 @@ impl LivingPlayerActor {
         // 1. Advance headless simulation physiological snapshot.
         self.sim_snapshot.step_lightweight(dt, eff, fr, ar);
 
+        self.finish_step(dt, eff, fr, ar, speech_visemes)
+    }
+
+    /// Advances Gagge dermal physiology, neural FACS facial control, 8-band
+    /// spectral skin optics, and unmuted `FPINST02` buses driven directly by an
+    /// authoritative [`SimLivingSnapshot`] (e.g. from `LiveSurvivalKernel`).
+    pub fn step_with_sim_snapshot(
+        &mut self,
+        dt_s: f32,
+        snapshot: SimLivingSnapshot,
+        speech_visemes: Option<&[f32; 6]>,
+    ) -> LivingPlayerFrame {
+        let dt = if dt_s.is_finite() && dt_s > 0.0 {
+            dt_s
+        } else {
+            0.0
+        };
+        self.sim_snapshot = snapshot.sanitized();
+        let eff = self.sim_snapshot.effort;
+        let fr = self.sim_snapshot.fear;
+        let ar = self.sim_snapshot.arousal;
+
+        self.finish_step(dt, eff, fr, ar, speech_visemes)
+    }
+
+    fn finish_step(
+        &mut self,
+        dt: f32,
+        eff: f32,
+        fr: f32,
+        ar: f32,
+        speech_visemes: Option<&[f32; 6]>,
+    ) -> LivingPlayerFrame {
         // 2. Advance multi-region Gagge skin vitals.
         let drive = Drive {
             oxygen: 42.0 * eff,
@@ -379,10 +467,15 @@ impl LivingPlayerActor {
         );
         self.face.resting = resting;
 
-        // Honor actor-specific melanin when it differs from the static cast member default.
-        if (self.melanin - self.face.cast.skin_tone).abs() > 1e-4 {
-            let mut spectral_in =
-                SpectralSkinInput::from_physiological_skin(&face_out.skin, self.melanin, vitals_input.sp_o2);
+        // Honor actor-specific melanin when it differs from the static cast member default,
+        // caching identical sanitized spectral inputs to avoid redundant 8-band solves.
+        let clean_melanin = clean_unit(self.melanin);
+        if (clean_melanin - self.face.cast.skin_tone).abs() > 1e-4 {
+            let mut spectral_in = SpectralSkinInput::from_physiological_skin(
+                &face_out.skin,
+                clean_melanin,
+                vitals_input.sp_o2,
+            );
             if face_out.dermal_flush < 0.0 {
                 let pallor_scale = (1.0 + 0.65 * face_out.dermal_flush).clamp(0.25, 1.0);
                 spectral_in.blood_volume = (spectral_in.blood_volume * pallor_scale).clamp(0.0, 1.0);
@@ -392,7 +485,17 @@ impl LivingPlayerActor {
             }
             spectral_in.sweat = spectral_in.sweat.max(face_out.dermal_sweat);
             spectral_in.vein_prominence = spectral_in.vein_prominence.max(face_out.dermal_veins);
-            face_out.spectral_skin = evaluate_spectral_skin(&spectral_in);
+            if let Some((prev_in, prev_eval)) = self.last_override_spectral
+                && prev_in == spectral_in
+            {
+                face_out.spectral_skin = prev_eval;
+            } else {
+                let eval = evaluate_spectral_skin(&spectral_in);
+                self.last_override_spectral = Some((spectral_in, eval));
+                face_out.spectral_skin = eval;
+            }
+        } else {
+            self.last_override_spectral = None;
         }
 
         // 5. Evaluate all unmuted FPINST02 buses strictly isolated, zero heap allocs.
@@ -433,6 +536,55 @@ impl LivingPlayerActor {
     }
 }
 
+#[derive(Clone, Debug)]
+struct PendingCrowdAgent {
+    species_id: usize,
+    rig_class: RigClass,
+    lod: CrowdLod,
+    input: Vec<f32>,
+    seed: u64,
+}
+
+fn build_crowd_species_rigs() -> [RigInstinct; 4] {
+    [
+        build_starter_species_rig(
+            RigClass::BipedCore,
+            "Hips",
+            1.0,
+            &["LeftHand", "RightHand", "LeftFoot", "RightFoot", "Head"],
+            &["Spine", "LeftUpLeg"],
+            0.05,
+        ),
+        build_starter_species_rig(
+            RigClass::Quadruped,
+            "HorsePelvis",
+            1.1,
+            &["FL_Hoof", "FR_Hoof", "BL_Hoof", "BR_Hoof"],
+            &["Spine", "Neck"],
+            0.08,
+        ),
+        build_starter_species_rig(
+            RigClass::Avian,
+            "BirdRoot",
+            0.6,
+            &["L_WingTip", "R_WingTip", "TailTip"],
+            &["L_Wing", "R_Wing"],
+            0.11,
+        ),
+        build_starter_species_rig(
+            RigClass::Arachnid,
+            "Thorax",
+            0.5,
+            &[
+                "Leg1_Tip", "Leg2_Tip", "Leg3_Tip", "Leg4_Tip", "Leg5_Tip", "Leg6_Tip", "Leg7_Tip",
+                "Leg8_Tip",
+            ],
+            &["Cephalothorax", "Abdomen"],
+            0.14,
+        ),
+    ]
+}
+
 /// Multi-species NPC/fauna crowd runtime for `foreplay-player`.
 ///
 /// Wraps [`CrowdInstinctBank`] and its integrated [`CrowdVitalsSoA`] for
@@ -444,52 +596,38 @@ pub struct PlayerLivingRuntime {
     crowd: CrowdInstinctBank,
     species_ids: [usize; 4],
     species_hashes: [u64; 4],
+    awaiting_starter: bool,
+    pending_agents: Vec<PendingCrowdAgent>,
 }
 
 impl PlayerLivingRuntime {
     /// Builds a pre-reserved heterogeneous crowd containing `agent_count` agents
     /// distributed round-robin across `BipedCore`, `Quadruped`, `Avian`, and
     /// `Arachnid` species buckets.
+    ///
+    /// Non-blocking (`< 10 ms`): returns immediately using either the process-wide
+    /// cached starter [`FaceInstinct`] or a neutral placeholder while at most one
+    /// background thread trains the starter and hot-swaps it via [`Self::poll_starter`].
     #[must_use]
     pub fn new_crowd(agent_count: usize) -> Self {
-        let face = FaceInstinct::train_default_starter();
-        let mut crowd = CrowdInstinctBank::new(&face);
+        if let Some(ready) = CROWD_STARTER_FACE_INSTINCT.get() {
+            return Self::new_crowd_with_face_instinct(agent_count, ready);
+        }
+        ensure_crowd_starter_face_loading();
+        let placeholder = FaceInstinct::neutral(CROWD_PENDING_STARTER_SOURCE);
+        Self::build_crowd(agent_count, &placeholder, true)
+    }
 
-        let biped_rig = build_starter_species_rig(
-            RigClass::BipedCore,
-            "Hips",
-            1.0,
-            &["LeftHand", "RightHand", "LeftFoot", "RightFoot", "Head"],
-            &["Spine", "LeftUpLeg"],
-            0.05,
-        );
-        let quad_rig = build_starter_species_rig(
-            RigClass::Quadruped,
-            "HorsePelvis",
-            1.1,
-            &["FL_Hoof", "FR_Hoof", "BL_Hoof", "BR_Hoof"],
-            &["Spine", "Neck"],
-            0.08,
-        );
-        let avian_rig = build_starter_species_rig(
-            RigClass::Avian,
-            "BirdRoot",
-            0.6,
-            &["L_WingTip", "R_WingTip", "TailTip"],
-            &["L_Wing", "R_Wing"],
-            0.11,
-        );
-        let arach_rig = build_starter_species_rig(
-            RigClass::Arachnid,
-            "Thorax",
-            0.5,
-            &[
-                "Leg1_Tip", "Leg2_Tip", "Leg3_Tip", "Leg4_Tip", "Leg5_Tip", "Leg6_Tip", "Leg7_Tip",
-                "Leg8_Tip",
-            ],
-            &["Cephalothorax", "Abdomen"],
-            0.14,
-        );
+    /// Deterministic constructor using an explicit [`FaceInstinct`] with zero
+    /// background starter training or pending swap state.
+    #[must_use]
+    pub fn new_crowd_with_face_instinct(agent_count: usize, face: &FaceInstinct) -> Self {
+        Self::build_crowd(agent_count, face, false)
+    }
+
+    fn build_crowd(agent_count: usize, face: &FaceInstinct, awaiting_starter: bool) -> Self {
+        let mut crowd = CrowdInstinctBank::new(face);
+        let [biped_rig, quad_rig, avian_rig, arach_rig] = build_crowd_species_rigs();
 
         let species_ids = [
             crowd.register_rig_species(&biped_rig),
@@ -505,6 +643,11 @@ impl PlayerLivingRuntime {
         ];
 
         crowd.reserve_agents(agent_count);
+        let mut pending_agents = if awaiting_starter {
+            Vec::with_capacity(agent_count)
+        } else {
+            Vec::new()
+        };
         for i in 0..agent_count {
             let slot = i % CROWD_SPECIES_CLASSES.len();
             let sp_id = species_ids[slot];
@@ -522,14 +665,86 @@ impl PlayerLivingRuntime {
                 arousal: 0.2,
                 ..FaceContext::default()
             };
-            let _ = crowd.add_agent_checked(sp_id, cls, lod, &input, ctx, 0xA11CE_u64 + i as u64);
+            let seed = 0xA11CE_u64 + i as u64;
+            let _ = crowd.add_agent_checked(sp_id, cls, lod, &input, ctx, seed);
+            if awaiting_starter {
+                pending_agents.push(PendingCrowdAgent {
+                    species_id: sp_id,
+                    rig_class: cls.clone(),
+                    lod,
+                    input: input.to_vec(),
+                    seed,
+                });
+            }
         }
 
         Self {
             crowd,
             species_ids,
             species_hashes,
+            awaiting_starter,
+            pending_agents,
         }
+    }
+
+    /// Returns `true` while this crowd is running on the lightweight neutral
+    /// [`FaceInstinct`] placeholder awaiting the process-wide background starter.
+    #[must_use]
+    pub const fn is_awaiting_starter(&self) -> bool {
+        self.awaiting_starter
+    }
+
+    /// Polls the process-wide background starter [`FaceInstinct`] and performs a
+    /// one-time hot-swap into the crowd bank while preserving all agents, inputs,
+    /// live [`CrowdVitalsSoA`], and [`FaceContext`] state.
+    ///
+    /// Returns `true` on the single call that mounts the trained starter.
+    pub fn poll_starter(&mut self) -> bool {
+        if !self.awaiting_starter {
+            return false;
+        }
+        let Some(trained) = CROWD_STARTER_FACE_INSTINCT.get() else {
+            return false;
+        };
+
+        let mut next = CrowdInstinctBank::new(trained);
+        let [biped_rig, quad_rig, avian_rig, arach_rig] = build_crowd_species_rigs();
+        self.species_ids = [
+            next.register_rig_species(&biped_rig),
+            next.register_rig_species(&quad_rig),
+            next.register_rig_species(&avian_rig),
+            next.register_rig_species(&arach_rig),
+        ];
+        self.species_hashes = [
+            biped_rig.schema_hash(),
+            quad_rig.schema_hash(),
+            avian_rig.schema_hash(),
+            arach_rig.schema_hash(),
+        ];
+
+        next.reserve_agents(self.pending_agents.len());
+        for (idx, rec) in self.pending_agents.iter().enumerate() {
+            let ctx = self
+                .crowd
+                .agent_face_context(idx)
+                .copied()
+                .unwrap_or_default();
+            let _ = next.add_agent_checked(
+                rec.species_id,
+                &rec.rig_class,
+                rec.lod,
+                &rec.input,
+                ctx,
+                rec.seed,
+            );
+        }
+        *next.vitals_mut() = self.crowd.vitals().clone();
+
+        self.crowd = next;
+        self.pending_agents.clear();
+        self.pending_agents.shrink_to_fit();
+        self.awaiting_starter = false;
+        true
     }
 
     /// Borrows the underlying [`CrowdInstinctBank`].
@@ -601,7 +816,14 @@ impl PlayerLivingRuntime {
         input: &[f32],
     ) -> Result<(), RigError> {
         self.crowd
-            .set_agent_input_checked(agent_idx, target_class, input)
+            .set_agent_input_checked(agent_idx, target_class, input)?;
+        if self.awaiting_starter
+            && let Some(rec) = self.pending_agents.get_mut(agent_idx)
+        {
+            rec.input.clear();
+            rec.input.extend_from_slice(input);
+        }
+        Ok(())
     }
 
     /// Appends one agent after verifying `target_class` matches `species_id`.
@@ -614,8 +836,24 @@ impl PlayerLivingRuntime {
         face_ctx: FaceContext,
         seed: u64,
     ) -> Result<usize, RigError> {
-        self.crowd
-            .add_agent_checked(species_id, target_class, lod, initial_input, face_ctx, seed)
+        let idx = self.crowd.add_agent_checked(
+            species_id,
+            target_class,
+            lod,
+            initial_input,
+            face_ctx,
+            seed,
+        )?;
+        if self.awaiting_starter {
+            self.pending_agents.push(PendingCrowdAgent {
+                species_id,
+                rig_class: target_class.clone(),
+                lod,
+                input: initial_input.to_vec(),
+                seed,
+            });
+        }
+        Ok(idx)
     }
 
     /// Evaluates one species bucket after strict [`RigClass`] verification.
@@ -633,6 +871,7 @@ impl PlayerLivingRuntime {
     /// schema hashes and steps vitals, faces, and species MLPs with zero
     /// steady-state heap allocations.
     pub fn step(&mut self, dt_s: f32) -> Result<CrowdStepStats, RigError> {
+        let _ = self.poll_starter();
         let routes = [
             (
                 self.species_ids[0],
@@ -1033,6 +1272,42 @@ mod tests {
         assert_eq!(
             runtime.route_agent_checked(arach_idx, "/rig/arachnid", &RigClass::Arachnid, Some(arach_hash)),
             Ok(runtime.species_id(&RigClass::Arachnid).unwrap())
+        );
+    }
+
+    #[test]
+    fn player_living_runtime_new_crowd_is_non_blocking_under_50ms() {
+        let t0 = std::time::Instant::now();
+        let mut runtime = PlayerLivingRuntime::new_crowd(64);
+        let elapsed = t0.elapsed();
+        eprintln!(
+            "[W3-2] PlayerLivingRuntime::new_crowd(64) latency = {} us ({:.3} ms), awaiting_starter={}",
+            elapsed.as_micros(),
+            elapsed.as_secs_f64() * 1000.0,
+            runtime.is_awaiting_starter()
+        );
+        assert!(
+            elapsed < std::time::Duration::from_millis(50),
+            "new_crowd(64) stalled for {:.3} ms (limit < 50 ms)",
+            elapsed.as_secs_f64() * 1000.0
+        );
+        assert_eq!(runtime.agent_count(), 64);
+        let stats = runtime.step(1.0 / 60.0).expect("non-blocking crowd step");
+        assert_eq!(stats.total_agents, 64);
+
+        // Explicit FaceInstinct constructor is also instant and never awaits starter.
+        let neutral = FaceInstinct::neutral("explicit-test");
+        let explicit = PlayerLivingRuntime::new_crowd_with_face_instinct(16, &neutral);
+        assert!(!explicit.is_awaiting_starter());
+        assert_eq!(explicit.agent_count(), 16);
+
+        // Default LivingPlayerActor matches face.cast.skin_tone cleanly (no redundant melanin mismatch).
+        let default_actor = LivingPlayerActor::default();
+        assert!(
+            (default_actor.melanin - default_actor.face.cast.skin_tone).abs() <= 1e-6,
+            "default actor melanin ({}) should match cast skin_tone ({})",
+            default_actor.melanin,
+            default_actor.face.cast.skin_tone
         );
     }
 }

@@ -16,7 +16,7 @@ use foreplay_persona::{
     BodyControlGroup, BodyControlId, BodyControlRegistry, BodyControlSide, BodyControlSpec,
     BodyControlSymmetry, PersonaToolCommand, RAW_EXPRESSION_COUNT, ReaBudgetTarget,
     ReaCharacterSpec, ReaExtractionPlan, ReaIngestStatus, ReaSourceKind, SkinComplexionParams,
-    TOTAL_PSD_CHANNELS,
+    SkinWgslUniforms, SpectralSkinEvaluation, TOTAL_PSD_CHANNELS,
     face_library::{PersonaFaceId, PersonaFacePose},
 };
 use std::path::{Path, PathBuf};
@@ -45,6 +45,58 @@ mod dimensional_playback;
 mod source_intake;
 mod wardrobe;
 pub(crate) use source_intake::{SceneControl, ScenePerson, load_scene_person};
+
+/// Converts a linear-light sRGB component in `[0.0, 1.0]` to an 8-bit sRGB channel.
+fn linear_channel_to_srgb_u8(linear: f32) -> u8 {
+    let c = if linear.is_finite() {
+        linear.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let srgb = if c <= 0.003_130_8 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (srgb.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// Converts a live [`SpectralSkinEvaluation`]'s linear dermal albedo to an `egui::Color32` swatch.
+fn spectral_albedo_swatch_color32(spectral: &SpectralSkinEvaluation) -> egui::Color32 {
+    egui::Color32::from_rgb(
+        linear_channel_to_srgb_u8(spectral.albedo_rgb[0]),
+        linear_channel_to_srgb_u8(spectral.albedo_rgb[1]),
+        linear_channel_to_srgb_u8(spectral.albedo_rgb[2]),
+    )
+}
+
+/// Renders a compact live 8-Band Spectral Skin Optics readout + dermal albedo swatch.
+fn draw_spectral_skin_readout(ui: &mut Ui, spectral: &SpectralSkinEvaluation) {
+    let swatch = spectral_albedo_swatch_color32(spectral);
+    ui.horizontal_wrapped(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 14.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 3.0, swatch);
+        ui.painter().rect_stroke(
+            rect,
+            3.0,
+            egui::Stroke::new(1.0, STUDIO_OBSIDIAN_TEXT_MUTED),
+            egui::StrokeKind::Inside,
+        );
+        ui.label(
+            RichText::new(format!(
+                "8-Band Spectral Skin — Burley MFP R {:.2} / G {:.2} / B {:.2} mm | Cyanosis {:.0}% | Erythema {:.0}% | Roughness {:.2}",
+                spectral.subsurface_radii_mm[0],
+                spectral.subsurface_radii_mm[1],
+                spectral.subsurface_radii_mm[2],
+                spectral.cyanosis_index * 100.0,
+                spectral.erythema_index * 100.0,
+                spectral.specular_roughness,
+            ))
+            .small()
+            .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+        );
+    });
+}
 
 /// Case-insensitive match for the Super Persona body-control filter. Matches
 /// canonical name, registry label, group label and side label.
@@ -1991,6 +2043,50 @@ impl PersonaStudioPanel {
         }
     }
 
+    /// Modulates `base` skin complexion with live whole-body physiology and, when
+    /// available, the live 8-band [`SpectralSkinEvaluation`] from `LivingPersonaFace`.
+    #[must_use]
+    pub fn live_preview_skin_complexion(
+        &self,
+        base: &SkinComplexionParams,
+    ) -> SkinComplexionParams {
+        let mut live = self.super_persona.physiology_skin_complexion(base);
+        if let Some(face_out) = self.super_persona.living_face_output() {
+            let s = &face_out.spectral_skin;
+            if s.subsurface_radii_mm[0].is_finite() && s.subsurface_radii_mm[0] > 0.0 {
+                live.scatter_radius_mm =
+                    (0.5 * live.scatter_radius_mm + 0.5 * s.subsurface_radii_mm[0])
+                        .clamp(0.05, 20.0);
+            }
+            if s.erythema_index.is_finite() {
+                live.hemoglobin_flush =
+                    (live.hemoglobin_flush + 0.12 * s.erythema_index.clamp(0.0, 1.0))
+                        .clamp(0.0, 1.0);
+            }
+            if s.specular_roughness.is_finite() {
+                let sheen_boost = ((0.52 - s.specular_roughness).max(0.0) * 0.45).clamp(0.0, 0.25);
+                live.oil_sheen = (live.oil_sheen + sheen_boost).clamp(0.0, 1.0);
+            }
+        }
+        live
+    }
+
+    /// Builds 128-byte [`SkinWgslUniforms`] for the live preview carrying both
+    /// physiology-modulated complexion and 8-band spectral `.w` lanes.
+    #[must_use]
+    pub fn live_preview_skin_wgsl_uniforms(
+        &self,
+        base: &SkinComplexionParams,
+    ) -> SkinWgslUniforms {
+        let live = self.live_preview_skin_complexion(base);
+        if let Some(face_out) = self.super_persona.living_face_output() {
+            live.pack_wgsl_uniforms_with_spectral(&face_out.spectral_skin)
+        } else {
+            let sp_o2 = (self.super_persona.physiology_summary().spo2_pct / 100.0).clamp(0.0, 1.0);
+            live.to_wgsl_uniforms_spectral(sp_o2)
+        }
+    }
+
     /// Renders the current derived preview frame headlessly through the
     /// Persona character renderer. Pixels are staged on the panel and loaded
     /// into an `egui` texture by the next [`Self::draw`].
@@ -2051,9 +2147,7 @@ impl PersonaStudioPanel {
                     .map(foreplay_persona::runtime_look::RuntimeLookDocument::preview_params);
                 let base_complexion =
                     super_persona_preview::preview_look_complexion(look_params.as_ref());
-                let live_complexion = self
-                    .super_persona
-                    .physiology_skin_complexion(&base_complexion);
+                let live_complexion = self.live_preview_skin_complexion(&base_complexion);
                 super_persona_preview::render_preview_rgba_with_pelvis_and_complexion(
                     base,
                     preview,
@@ -2719,6 +2813,7 @@ impl PersonaStudioPanel {
                 .small()
                 .color(STUDIO_OBSIDIAN_TEXT_MUTED),
             );
+            draw_spectral_skin_readout(ui, &face_out.spectral_skin);
         }
         if let Some(drive) = summary.pelvic_drive {
             ui.label(
@@ -4196,6 +4291,19 @@ impl PersonaStudioPanel {
             .changed();
         if m_changed || f_changed {
             let _ = self.dispatch(PersonaToolCommand::SetComplexion { melanin, flush });
+        }
+        ui.separator();
+        ui.label(
+            RichText::new("8-Band Spectral Skin Optics")
+                .strong()
+                .color(STUDIO_OBSIDIAN_TEXT_NORMAL),
+        );
+        if let Some(face_out) = self.super_persona.living_face_output() {
+            draw_spectral_skin_readout(ui, &face_out.spectral_skin);
+        } else {
+            let sp_o2 = (self.super_persona.physiology_summary().spo2_pct / 100.0).clamp(0.0, 1.0);
+            let spectral = self.session.archetype.skin.evaluate_spectral(sp_o2);
+            draw_spectral_skin_readout(ui, &spectral);
         }
     }
 
@@ -6553,5 +6661,63 @@ mod tests {
             live_height
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn super_persona_spectral_skin_telemetry_and_preview_uniforms() {
+        let mut panel = PersonaStudioPanel::new("SpectralHero");
+        let base = SkinComplexionParams::default();
+
+        // Step resting physiology and verify live spectral uniforms + swatch.
+        panel
+            .super_persona
+            .step_physiology_with_anatomy_bus(1.0, None);
+        let rest_u = panel.live_preview_skin_wgsl_uniforms(&base);
+        assert_eq!(std::mem::size_of::<SkinWgslUniforms>(), 128);
+        assert!(rest_u.has_spectral_optics());
+        let rest_mfp = rest_u.spectral_burley_mfp_mm();
+        assert!(rest_mfp[0] > rest_mfp[1] && rest_mfp[1] >= rest_mfp[2] && rest_mfp[2] > 0.0);
+
+        // Step exerted high-altitude run to drive flush, sweat, and hypoxia shifts.
+        panel.super_persona.physiology_mut().preset = PhysiologyActivityPreset::Run;
+        panel.super_persona.physiology_mut().altitude_m = 4800.0;
+        panel
+            .super_persona
+            .step_physiology_with_anatomy_bus(60.0, None);
+        let exerted_u = panel.live_preview_skin_wgsl_uniforms(&base);
+        let exerted_complexion = panel.live_preview_skin_complexion(&base);
+        assert!(exerted_u.has_spectral_optics());
+        assert!(
+            exerted_u.spectral_roughness() < rest_u.spectral_roughness(),
+            "exerted sweat must lower spectral roughness ({} < {})",
+            exerted_u.spectral_roughness(),
+            rest_u.spectral_roughness()
+        );
+        assert!(
+            exerted_complexion.hemoglobin_flush >= base.hemoglobin_flush,
+            "exerted complexion must include live dermal flush"
+        );
+
+        // Verify linear-to-sRGB dermal albedo swatch produces visible non-black skin color.
+        let spectral = panel
+            .super_persona
+            .living_face_output()
+            .map(|o| o.spectral_skin)
+            .unwrap_or_else(|| {
+                let sp_o2 =
+                    (panel.super_persona.physiology_summary().spo2_pct / 100.0).clamp(0.0, 1.0);
+                base.evaluate_spectral(sp_o2)
+            });
+        let swatch = spectral_albedo_swatch_color32(&spectral);
+        assert!(swatch.r() > swatch.b(), "dermal skin swatch should be warm ({swatch:?})");
+
+        // Headless egui draw on both Body (Physiology panel) and Skin tabs renders cleanly.
+        let ctx = egui::Context::default();
+        for tab in [PersonaStudioTab::Body, PersonaStudioTab::Skin] {
+            panel.select_tab(tab);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| panel.draw(ui));
+            assert!(!out.shapes.is_empty());
+            out.textures_delta.clear();
+        }
     }
 }

@@ -220,6 +220,19 @@ fn main() {
 
     // Short P-core warmup loop so Apple Silicon promotes the benchmark thread
     // before timing sub-microsecond hot paths.
+    let face_ctx = FaceContext {
+        valence: 0.75,
+        arousal: 0.65,
+        social_smile: 0.85,
+        effort: 0.45,
+        heart_norm: 0.60,
+        breath_phase: 0.35,
+        gaze_x: 0.25,
+        gaze_y: -0.15,
+        speech_energy: 0.50,
+        speech_open: 0.40,
+        ..FaceContext::default()
+    };
     let warmup_start = Instant::now();
     while warmup_start.elapsed() < Duration::from_millis(25) {
         let _ = black_box(bus.route_checked(
@@ -229,6 +242,7 @@ fn main() {
         ));
         let _ = black_box(net64.answer_into(black_box(&x), black_box(&mut out_core)));
         let _ = black_box(rig64.predict_into(black_box(hips), black_box(&tips), black_box(&mut out_rig)));
+        let _ = black_box(face.predict(black_box(&face_ctx)));
     }
 
     // 1. InstinctBus::route_checked
@@ -311,6 +325,13 @@ fn main() {
     print_row("RigInstinct::predict h=128 (legacy)", s_pred128_old);
     print_row("RigInstinct::predict_into h=128", s_pred128);
     print_row("Bus::route_and_predict_into h=64", s_route_pred);
+
+    // 4b. FaceInstinct::predict (SIMD matvec_f32_rows4 16->48->65, 0 allocs)
+    let s_face_pred = measure_samples(400, 1000, 100, || {
+        let st = face.predict(black_box(&face_ctx));
+        let _ = black_box(st);
+    });
+    print_row("FaceInstinct::predict (16->48->65)", s_face_pred);
 
     // 5. Quantized i8 vs f32 accuracy check (Instinct h=64, h=128, FaceInstinct)
     let (rmse64, deg64) = eval_body_accuracy(&net64);
@@ -492,6 +513,7 @@ fn main() {
     check(&mut failures, "predict_into h=64", s_pred64, 1_800.0);
     check(&mut failures, "predict_into h=128", s_pred128, 5_500.0);
     check(&mut failures, "route_and_predict_into h=64", s_route_pred, 2_000.0);
+    check(&mut failures, "FaceInstinct::predict", s_face_pred, 2_500.0);
     check(&mut failures, "crowd 1024 LOD", s_crowd_lod, 4_000_000.0);
     check(&mut failures, "crowd 1024 ALL HeroLod0", s_crowd_all, 8_000_000.0);
     check(&mut failures, "vitals 1024 step_all", s_vitals, 100_000.0);

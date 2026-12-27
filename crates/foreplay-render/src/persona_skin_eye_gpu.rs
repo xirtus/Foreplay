@@ -1984,6 +1984,18 @@ fn fs_persona_skin_micro(in: SkinMicroVertexOut) -> @location(0) vec4<f32> {
     let local_scatter = clamp(in.scatter_thickness.x, 0.0, 1.0);
     let local_thickness = clamp(in.scatter_thickness.y, 0.0, 1.0);
 
+    // Optional 8-band spectral skin optics packed into separable_sss_weights[0..6].w
+    // (0.0 on all .w lanes preserves legacy zero-padded shading identically).
+    let burley_mfp = vec3<f32>(
+        max(u_skin.separable_sss_weights[0].w, 0.0),
+        max(u_skin.separable_sss_weights[1].w, 0.0),
+        max(u_skin.separable_sss_weights[2].w, 0.0),
+    );
+    let cyanosis = clamp(u_skin.separable_sss_weights[3].w, 0.0, 1.0);
+    let erythema = clamp(u_skin.separable_sss_weights[4].w, 0.0, 1.0);
+    let spec_rough = clamp(u_skin.separable_sss_weights[5].w, 0.0, 1.0);
+    let has_spectral = (burley_mfp.x > 0.0) || (spec_rough > 0.0);
+
     let garment_strain = clamp(in.garment_contact.x, 0.0, 1.0);
     let garment_wetness = clamp(in.garment_contact.y, 0.0, 1.0);
     let garment_pressure = clamp(in.garment_contact.z, 0.0, 1.0);
@@ -2027,22 +2039,45 @@ fn fs_persona_skin_micro(in: SkinMicroVertexOut) -> @location(0) vec4<f32> {
     let thinness = 1.0 - local_thickness;
     let vascular_color = vec3<f32>(0.88, 0.19, 0.16);
     let dermal_base = vec3<f32>(0.76, 0.56, 0.48) * melanin_gain;
-    let albedo = mix(dermal_base, vascular_color * melanin_gain, hemoglobin_flush * (0.25 + 0.55 * thinness));
+    var albedo = mix(dermal_base, vascular_color * melanin_gain, hemoglobin_flush * (0.25 + 0.55 * thinness));
+    if (has_spectral) {
+        let erythema_tint = vec3<f32>(0.90, 0.21, 0.18) * melanin_gain;
+        let cyanosis_tint = vec3<f32>(0.34, 0.28, 0.58) * melanin_gain;
+        albedo = mix(albedo, erythema_tint, erythema * (0.18 + 0.32 * thinness));
+        albedo = mix(albedo, cyanosis_tint, cyanosis * (0.28 + 0.42 * thinness));
+    }
 
-    // 6-tap Separable SSS diffuse wrap & backscatter.
+    // 6-tap Separable SSS diffuse wrap & backscatter weighted by Burley MFP when populated.
     let n_dot_l = dot(n_perturbed, light_dir);
     let wrap_base = clamp((n_dot_l + 0.35 * local_scatter) / (1.0 + 0.35 * local_scatter), 0.0, 1.0);
+    let has_burley = burley_mfp.x > 0.0;
+    let effective_scatter_mm = select(scatter_radius_mm, burley_mfp.x, has_burley);
+    let sss_norm = clamp(effective_scatter_mm / 3.0, 0.15, 2.0) * local_scatter;
+    let spectral_wrap_rgb = select(
+        vec3<f32>(1.0),
+        clamp(burley_mfp / max(burley_mfp.x, 1e-4), vec3<f32>(0.20), vec3<f32>(1.0)),
+        has_burley,
+    );
     var sss_irradiance = vec3<f32>(0.0);
-    let sss_norm = clamp(scatter_radius_mm / 3.0, 0.15, 2.0) * local_scatter;
     for (var k: u32 = 0u; k < 6u; k = k + 1u) {
         let tap_w = u_skin.separable_sss_weights[k].rgb;
-        let tap_wrap = clamp(n_dot_l + (0.08 * f32(k + 1u)) * sss_norm, 0.0, 1.0);
-        sss_irradiance = sss_irradiance + tap_w * mix(max(n_dot_l, 0.0), tap_wrap, 0.72);
+        let tap_wrap = clamp(
+            vec3<f32>(n_dot_l) + vec3<f32>(0.08 * f32(k + 1u) * sss_norm) * spectral_wrap_rgb,
+            vec3<f32>(0.0),
+            vec3<f32>(1.0),
+        );
+        sss_irradiance = sss_irradiance + tap_w * mix(vec3<f32>(max(n_dot_l, 0.0)), tap_wrap, 0.72);
     }
 
     let back_dot = clamp(dot(view_dir, -light_dir + n_base * 0.45), 0.0, 1.0);
     let back_sss = pow(max(back_dot, 1e-5), 2.5) * thinness * hemoglobin_flush * 0.45;
-    let diffuse_sss = albedo * (sss_irradiance + vec3<f32>(0.85, 0.22, 0.14) * back_sss + vec3<f32>(0.04) * wrap_base);
+    let back_tint_base = vec3<f32>(0.85, 0.22, 0.14);
+    let back_tint = select(
+        back_tint_base,
+        mix(back_tint_base * (1.0 + 0.35 * erythema), vec3<f32>(0.38, 0.24, 0.62), cyanosis * 0.65),
+        has_spectral,
+    );
+    let diffuse_sss = albedo * (sss_irradiance + back_tint * back_sss + vec3<f32>(0.04) * wrap_base);
 
     // Oral-cavity AO darkening driven by `oral_jaw_open` + garment contact indentation AO.
     let jaw_open = clamp(u_micro.micro_physiology.x, 0.0, 1.0);
@@ -2063,8 +2098,19 @@ fn fs_persona_skin_micro(in: SkinMicroVertexOut) -> @location(0) vec4<f32> {
     let fresnel_skin = fresnel_schlick_micro(h_dot_v, f0_skin);
     let fresnel_drop = fresnel_schlick_micro(h_dot_v, f0_droplet);
 
-    let rough_base = clamp(0.46 - 0.18 * local_sweat + 0.10 * (pore.z - 0.5), 0.10, 0.85);
-    let rough_oil = clamp(0.16 - 0.08 * local_sweat, 0.04, 0.45);
+    let rough_base_legacy = clamp(0.46 - 0.18 * local_sweat + 0.10 * (pore.z - 0.5), 0.10, 0.85);
+    let rough_oil_legacy = clamp(0.16 - 0.08 * local_sweat, 0.04, 0.45);
+    let has_spec_rough = spec_rough > 0.0;
+    let rough_base = select(
+        rough_base_legacy,
+        clamp(mix(rough_base_legacy, spec_rough + 0.08 * (pore.z - 0.5), 0.75), 0.08, 0.85),
+        has_spec_rough,
+    );
+    let rough_oil = select(
+        rough_oil_legacy,
+        clamp(mix(rough_oil_legacy, spec_rough * 0.35, 0.65), 0.04, 0.45),
+        has_spec_rough,
+    );
     let spec_base = ggx_ndf_micro(n_dot_h, rough_base) * fresnel_skin * 0.35;
     let spec_oil = ggx_ndf_micro(n_dot_h, rough_oil) * fresnel_skin * (oil_sheen * 0.65 + local_sweat * 0.85);
     let spec_drop = ggx_ndf_micro(n_dot_h, 0.025) * fresnel_drop * droplets.z * 1.35;
@@ -2426,6 +2472,10 @@ mod tests {
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn fs_persona_skin_micro"));
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn eval_voronoi_sweat_droplets"));
         assert!(PERSONA_SKIN_MICRO_WGSL.contains("fn unpack_garment_contact_u32"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("u_skin.separable_sss_weights[0].w"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("u_skin.separable_sss_weights[3].w"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("u_skin.separable_sss_weights[4].w"));
+        assert!(PERSONA_SKIN_MICRO_WGSL.contains("u_skin.separable_sss_weights[5].w"));
         assert!(PERSONA_KAN_FASCIA_WGSL.contains("@compute @workgroup_size(64)"));
         assert!(PERSONA_KAN_FASCIA_WGSL.contains("fn eval_chebyshev_deg4_clenshaw"));
         assert!(PERSONA_KAN_FASCIA_WGSL.contains("fn cs_kan_fascia_eval"));

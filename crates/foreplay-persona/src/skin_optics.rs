@@ -100,7 +100,8 @@ impl Default for SkinComplexionParams {
 }
 
 impl SkinComplexionParams {
-    /// Packs skin parameters into a 16-byte aligned [`SkinWgslUniforms`] GPU uniform block.
+    /// Packs skin parameters into a 16-byte aligned [`SkinWgslUniforms`] GPU uniform block
+    /// with legacy zero-padded `.w` lanes on `separable_sss_weights`.
     pub fn pack_wgsl_uniforms(&self) -> SkinWgslUniforms {
         let mut weights = [[0.0_f32; 4]; 6];
         for (dst, src) in weights.iter_mut().zip(self.separable_sss_weights.iter()) {
@@ -123,9 +124,63 @@ impl SkinComplexionParams {
             separable_sss_weights: weights,
         }
     }
+
+    /// Evaluates the 8-band biophysical spectral skin model from this complexion's
+    /// pigment, flush, and sweat parameters at arterial `oxygen_saturation` (`0..=1`).
+    #[must_use]
+    pub fn evaluate_spectral(&self, oxygen_saturation: f32) -> SpectralSkinEvaluation {
+        let melanin = sanitize_unit(self.melanin);
+        let flush = sanitize_unit(self.hemoglobin_flush);
+        let sweat = sanitize_unit(self.sweat_amount);
+        let sp_o2 = sanitize_positive(
+            oxygen_saturation,
+            PhysiologicalSkinState::DEFAULT_OXYGEN_SATURATION,
+            0.0,
+            1.0,
+        );
+        let blood_volume = (0.45 + 0.35 * flush).clamp(0.0, 1.0);
+        evaluate_spectral_skin(&SpectralSkinInput {
+            melanin,
+            blood_volume,
+            sp_o2,
+            flush,
+            sweat,
+            ..SpectralSkinInput::default()
+        })
+    }
+
+    /// Packs skin parameters alongside a live 8-band [`SpectralSkinEvaluation`] into
+    /// the exact 128-byte [`SkinWgslUniforms`] uniform block (using the 6 `.w` lanes
+    /// of `separable_sss_weights`).
+    #[must_use]
+    pub fn pack_wgsl_uniforms_with_spectral(
+        &self,
+        spectral: &SpectralSkinEvaluation,
+    ) -> SkinWgslUniforms {
+        self.pack_wgsl_uniforms().with_spectral_evaluation(spectral)
+    }
+
+    /// Evaluates the 8-band spectral skin model at `oxygen_saturation` and packs
+    /// both baseline complexion and live spectral optics into [`SkinWgslUniforms`].
+    #[must_use]
+    pub fn to_wgsl_uniforms_spectral(&self, oxygen_saturation: f32) -> SkinWgslUniforms {
+        let spectral = self.evaluate_spectral(oxygen_saturation);
+        self.pack_wgsl_uniforms_with_spectral(&spectral)
+    }
 }
 
-/// 16-byte aligned WGSL uniform block for skin shading and Separable SSS passes.
+/// 16-byte aligned WGSL uniform block (`128` bytes exact) for skin shading and
+/// Separable SSS passes.
+///
+/// The `.rgb` lanes of `separable_sss_weights` store the 6-tap Separable SSS kernel
+/// weights, while the 6 `.w` lanes pack live 8-band [`SpectralSkinEvaluation`] optics
+/// without changing the 128-byte GPU ABI (`0.0` = legacy fallback):
+/// - `[0][3]` = `subsurface_radii_mm[0]` (R Burley MFP mm)
+/// - `[1][3]` = `subsurface_radii_mm[1]` (G Burley MFP mm)
+/// - `[2][3]` = `subsurface_radii_mm[2]` (B Burley MFP mm)
+/// - `[3][3]` = `cyanosis_index` (`0..1`)
+/// - `[4][3]` = `erythema_index` (`0..1`)
+/// - `[5][3]` = `specular_roughness` (`0..1`)
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct SkinWgslUniforms {
@@ -133,8 +188,71 @@ pub struct SkinWgslUniforms {
     pub pigment_scatter: [f32; 4],
     /// `[oil_sheen, sweat_amount, freckle_density, ior]`.
     pub surface_optics: [f32; 4],
-    /// 6-tap Separable SSS RGB kernel weights (`w` padded to `0.0`).
+    /// 6-tap Separable SSS RGB kernel weights; `.w` lanes carry optional live
+    /// 8-band spectral optics (`0.0` when legacy zero-padded).
     pub separable_sss_weights: [[f32; 4]; 6],
+}
+
+const _: () = assert!(std::mem::size_of::<SkinWgslUniforms>() == 128);
+const _: () = assert!(std::mem::size_of::<SkinWgslUniforms>().is_multiple_of(16));
+
+impl SkinWgslUniforms {
+    /// Packs a live 8-band [`SpectralSkinEvaluation`] into the 6 `.w` padding lanes
+    /// of `self.separable_sss_weights`, sanitizing non-finite values.
+    pub fn pack_spectral_evaluation(&mut self, spectral: &SpectralSkinEvaluation) {
+        self.separable_sss_weights[0][3] =
+            sanitize_positive(spectral.subsurface_radii_mm[0], 0.0, 0.0, 20.0);
+        self.separable_sss_weights[1][3] =
+            sanitize_positive(spectral.subsurface_radii_mm[1], 0.0, 0.0, 20.0);
+        self.separable_sss_weights[2][3] =
+            sanitize_positive(spectral.subsurface_radii_mm[2], 0.0, 0.0, 20.0);
+        self.separable_sss_weights[3][3] = sanitize_unit(spectral.cyanosis_index);
+        self.separable_sss_weights[4][3] = sanitize_unit(spectral.erythema_index);
+        self.separable_sss_weights[5][3] = sanitize_unit(spectral.specular_roughness);
+    }
+
+    /// Returns a copy with `spectral` packed into the 6 `.w` lanes of
+    /// `separable_sss_weights`.
+    #[must_use]
+    pub fn with_spectral_evaluation(mut self, spectral: &SpectralSkinEvaluation) -> Self {
+        self.pack_spectral_evaluation(spectral);
+        self
+    }
+
+    /// Unpacks the Christensen-Burley diffuse penetration mean free paths `[R, G, B]`
+    /// in millimeters from `separable_sss_weights[0..3][3]`.
+    #[must_use]
+    pub const fn spectral_burley_mfp_mm(&self) -> [f32; 3] {
+        [
+            self.separable_sss_weights[0][3],
+            self.separable_sss_weights[1][3],
+            self.separable_sss_weights[2][3],
+        ]
+    }
+
+    /// Unpacks the melanin-compensated hypoxic cyanosis index (`0..=1`) from `[3][3]`.
+    #[must_use]
+    pub const fn spectral_cyanosis(&self) -> f32 {
+        self.separable_sss_weights[3][3]
+    }
+
+    /// Unpacks the melanin-compensated dermal erythema index (`0..=1`) from `[4][3]`.
+    #[must_use]
+    pub const fn spectral_erythema(&self) -> f32 {
+        self.separable_sss_weights[4][3]
+    }
+
+    /// Unpacks the sweat-modulated GGX specular roughness (`0..=1`) from `[5][3]`.
+    #[must_use]
+    pub const fn spectral_roughness(&self) -> f32 {
+        self.separable_sss_weights[5][3]
+    }
+
+    /// Returns `true` when live 8-band spectral optics have been packed into `.w`.
+    #[must_use]
+    pub fn has_spectral_optics(&self) -> bool {
+        self.separable_sss_weights[0][3] > 0.0 || self.separable_sss_weights[5][3] > 0.0
+    }
 }
 
 #[inline]
@@ -191,6 +309,15 @@ impl Default for PhysiologicalSkinState {
 }
 
 impl PhysiologicalSkinState {
+    /// Default normoxic arterial oxygen saturation (`SpO2 = 98%`).
+    pub const DEFAULT_OXYGEN_SATURATION: f32 = 0.98;
+
+    /// Returns the default normoxic arterial oxygen saturation (`0.98`).
+    #[must_use]
+    pub const fn default_oxygen_saturation() -> f32 {
+        Self::DEFAULT_OXYGEN_SATURATION
+    }
+
     /// What a living body ([`foreplay_skin::Vitals`]) looks like to this
     /// shader, which has one number for the whole skin. Eyes and jaw stay at
     /// their defaults, except that hard panting parts the lips.
@@ -291,6 +418,35 @@ impl PhysiologicalSkinState {
         evaluate_spectral_skin(&SpectralSkinInput::from_physiological_skin(
             self, melanin, sp_o2,
         ))
+    }
+
+    /// Builds a 128-byte [`SkinWgslUniforms`] block combining pulse-modulated
+    /// [`SkinComplexionParams`] with live 8-band [`SpectralSkinEvaluation`] optics
+    /// packed into the 6 `.w` lanes of `separable_sss_weights` at arterial
+    /// `oxygen_saturation` (`0..=1`, e.g. `0.98` normoxic or `0.80` hypoxic).
+    #[must_use]
+    pub fn build_skin_wgsl_uniforms(
+        &self,
+        base: &SkinComplexionParams,
+        time_s: f32,
+        oxygen_saturation: f32,
+    ) -> SkinWgslUniforms {
+        let modulated = self.modulate_complexion(base, time_s);
+        let sp_o2 = sanitize_positive(
+            oxygen_saturation,
+            Self::DEFAULT_OXYGEN_SATURATION,
+            0.0,
+            1.0,
+        );
+        let spectral = self.evaluate_spectral(modulated.melanin, sp_o2);
+        modulated.pack_wgsl_uniforms_with_spectral(&spectral)
+    }
+
+    /// Convenience wrapper around [`Self::build_skin_wgsl_uniforms`] using the
+    /// default normoxic arterial saturation (`SpO2 = 0.98`).
+    #[must_use]
+    pub fn to_wgsl_uniforms(&self, base: &SkinComplexionParams, time_s: f32) -> SkinWgslUniforms {
+        self.build_skin_wgsl_uniforms(base, time_s, Self::DEFAULT_OXYGEN_SATURATION)
     }
 }
 
@@ -1208,6 +1364,107 @@ mod tests {
             "residual dark chest shadow must be lifted on male builds ({} -> {})",
             chest_src[center_i],
             chest_ov.albedo_rgba[center_i]
+        );
+    }
+
+    #[test]
+    fn spectral_wgsl_uniforms_pack_128_bytes_normoxic_hypoxic_and_exerted() {
+        assert_eq!(std::mem::size_of::<SkinWgslUniforms>(), 128);
+        assert_eq!(std::mem::size_of::<SkinWgslUniforms>() % 16, 0);
+
+        let base = SkinComplexionParams {
+            melanin: 0.22,
+            hemoglobin_flush: 0.25,
+            sweat_amount: 0.0,
+            ..Default::default()
+        };
+
+        // Legacy pack keeps all `.w` lanes zeroed.
+        let legacy = base.pack_wgsl_uniforms();
+        assert!(!legacy.has_spectral_optics());
+        assert_eq!(legacy.spectral_burley_mfp_mm(), [0.0, 0.0, 0.0]);
+        assert_eq!(legacy.spectral_cyanosis(), 0.0);
+        assert_eq!(legacy.spectral_erythema(), 0.0);
+        assert_eq!(legacy.spectral_roughness(), 0.0);
+
+        // Resting normoxic vs hypoxic (SpO2 = 0.80).
+        let rest = PhysiologicalSkinState::default();
+        let normoxic = rest.to_wgsl_uniforms(&base, 0.25);
+        let hypoxic = rest.build_skin_wgsl_uniforms(&base, 0.25, 0.80);
+
+        assert!(normoxic.has_spectral_optics());
+        assert!(hypoxic.has_spectral_optics());
+
+        for (label, u) in [("normoxic", normoxic), ("hypoxic", hypoxic)] {
+            let mfp = u.spectral_burley_mfp_mm();
+            assert!(
+                mfp.iter().all(|v| v.is_finite()),
+                "{label} Burley MFP must be finite: {mfp:?}"
+            );
+            assert!(
+                mfp[0] > mfp[1] && mfp[1] >= mfp[2] && mfp[2] > 0.0,
+                "{label} Burley MFP must satisfy R > G >= B > 0, got {mfp:?}"
+            );
+            assert!(u.spectral_cyanosis().is_finite());
+            assert!((0.0..=1.0).contains(&u.spectral_cyanosis()));
+            assert!(u.spectral_erythema().is_finite());
+            assert!((0.0..=1.0).contains(&u.spectral_erythema()));
+            assert!(u.spectral_roughness().is_finite());
+            assert!((0.0..=1.0).contains(&u.spectral_roughness()));
+            // RGB separable SSS weights must remain preserved alongside packed `.w`.
+            for i in 0..6 {
+                assert_eq!(
+                    u.separable_sss_weights[i][0],
+                    base.separable_sss_weights[i].x
+                );
+                assert_eq!(
+                    u.separable_sss_weights[i][1],
+                    base.separable_sss_weights[i].y
+                );
+                assert_eq!(
+                    u.separable_sss_weights[i][2],
+                    base.separable_sss_weights[i].z
+                );
+            }
+        }
+
+        assert!(
+            hypoxic.spectral_cyanosis() > normoxic.spectral_cyanosis() + 0.25,
+            "hypoxic cyanosis ({}) must rise sharply above normoxic ({})",
+            hypoxic.spectral_cyanosis(),
+            normoxic.spectral_cyanosis()
+        );
+        assert_ne!(
+            hypoxic.spectral_burley_mfp_mm(),
+            normoxic.spectral_burley_mfp_mm(),
+            "hypoxia must alter spectral Burley mean free paths"
+        );
+
+        // Resting vs exerted (sweat + blush + elevated HR).
+        let exerted_state = PhysiologicalSkinState {
+            heart_rate_bpm: 165.0,
+            adrenaline: 0.70,
+            exertion_sweat: 0.85,
+            blush_intensity: 0.75,
+            ..Default::default()
+        };
+        let exerted = exerted_state.to_wgsl_uniforms(&base, 0.25);
+        let exerted_mfp = exerted.spectral_burley_mfp_mm();
+        assert!(
+            exerted_mfp[0] > exerted_mfp[1] && exerted_mfp[1] >= exerted_mfp[2] && exerted_mfp[2] > 0.0,
+            "exerted Burley MFP must satisfy R > G >= B > 0, got {exerted_mfp:?}"
+        );
+        assert!(
+            exerted.spectral_roughness() < normoxic.spectral_roughness() - 0.15,
+            "exertion sweat must drop specular roughness ({} < {})",
+            exerted.spectral_roughness(),
+            normoxic.spectral_roughness()
+        );
+        assert!(
+            exerted.spectral_erythema() > normoxic.spectral_erythema(),
+            "exertion blush/perfusion must raise erythema ({} > {})",
+            exerted.spectral_erythema(),
+            normoxic.spectral_erythema()
         );
     }
 }
