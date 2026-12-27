@@ -39,6 +39,8 @@ pub(crate) struct Sweep {
     met: bool,
     /// this sweep runs from the last tile to the first
     back: bool,
+    /// reusable per-tile brick and shade bins
+    bins: TileBins,
 }
 
 /// How far snow with this share of water has gone towards slush, 0..1.
@@ -120,13 +122,16 @@ impl Field {
             self.sweep.period = dt * n.div_ceil(SHARE) as f32;
         }
         self.sweep.clock += dt;
+        let up = self.temp.max(0.0) * MELT * (self.sweep.period * self.thaw).min(20.0);
+        let mut bins = std::mem::take(&mut self.sweep.bins);
+        bins.build(self.g, up, built, &self.shade);
         let now = Sky {
             g: self.g,
-            up: self.temp.max(0.0) * MELT * (self.sweep.period * self.thaw).min(20.0),
+            up,
             down: -self.temp.min(0.0) * FREEZE * (self.sweep.period * self.thaw).min(20.0),
             dt: (self.sweep.period * self.thaw).min(20.0),
             back: self.sweep.back,
-            shade: std::mem::take(&mut self.shade),
+            bins,
         };
         let (nt, first) = (self.g.nt, self.sweep.next);
         let last = (first + SHARE).min(n);
@@ -154,7 +159,7 @@ impl Field {
                 }
             }
         }
-        self.shade = now.shade;
+        self.sweep.bins = now.bins;
         self.sweep.next = last;
         if last == n {
             self.dried = !warm && !self.sweep.met;
@@ -196,6 +201,176 @@ impl Field {
     }
 }
 
+/// Pre-binned brick presence and shade discs per tile so [`melt_tile`] does O(1) slice lookups
+/// with zero per-tile heap allocations.
+#[derive(Debug, Default)]
+struct TileBins {
+    walled: Vec<u8>,
+    counts: Vec<usize>,
+    offsets: Vec<usize>,
+    cursor: Vec<usize>,
+    shades: Vec<(f32, f32, f32)>,
+}
+
+impl TileBins {
+    #[inline]
+    fn is_walled(&self, t: usize) -> bool {
+        self.walled.get(t).copied().unwrap_or(0) != 0
+    }
+
+    #[inline]
+    fn shade_at(&self, t: usize) -> &[(f32, f32, f32)] {
+        if self.shades.is_empty() {
+            &[]
+        } else {
+            &self.shades[self.offsets[t]..self.offsets[t + 1]]
+        }
+    }
+
+    fn build(&mut self, g: Grid, up: f32, built: &World, shade: &[(f32, f32, f32)]) {
+        self.walled.clear();
+        self.shades.clear();
+        let n = g.nt * g.nt;
+        if up <= 0.0 || n == 0 {
+            return;
+        }
+        let (cell, half, nt) = (g.cell, g.half, g.nt);
+        let side = TILE as f32 * cell;
+        if !built.bricks.is_empty() {
+            let size = B as f32 * VOX;
+            let over = |lo: f32, x: i32| (x + 1) as f32 * size > lo && (x as f32) * size < lo + side;
+            self.walled.resize(n, 0);
+            for b in &built.bricks {
+                let (bx, bz) = (b.key.0, b.key.2);
+                let xs = tile_range(
+                    bx as f32 * size,
+                    (bx + 1) as f32 * size,
+                    half,
+                    side,
+                    nt,
+                    cell,
+                    |lo| over(lo, bx),
+                );
+                if xs.is_empty() {
+                    continue;
+                }
+                let zs = tile_range(
+                    bz as f32 * size,
+                    (bz + 1) as f32 * size,
+                    half,
+                    side,
+                    nt,
+                    cell,
+                    |lo| over(lo, bz),
+                );
+                for tz in zs {
+                    let row = tz * nt;
+                    for tx in xs.clone() {
+                        self.walled[row + tx] = 1;
+                    }
+                }
+            }
+        }
+        if !shade.is_empty() {
+            let near = |lo: f32, c: f32, r: f32| c + r > lo && c - r < lo + side;
+            self.counts.clear();
+            self.counts.resize(n, 0);
+            let mut total = 0usize;
+            for &s in shade {
+                if !(s.2 > 0.0 && s.0.is_finite() && s.1.is_finite() && s.2.is_finite()) {
+                    continue;
+                }
+                let xs = tile_range(s.0 - s.2, s.0 + s.2, half, side, nt, cell, |lo| {
+                    near(lo, s.0, s.2)
+                });
+                if xs.is_empty() {
+                    continue;
+                }
+                let zs = tile_range(s.1 - s.2, s.1 + s.2, half, side, nt, cell, |lo| {
+                    near(lo, s.1, s.2)
+                });
+                if zs.is_empty() {
+                    continue;
+                }
+                let span = xs.len();
+                for tz in zs {
+                    let row = tz * nt;
+                    for tx in xs.clone() {
+                        self.counts[row + tx] += 1;
+                    }
+                    total += span;
+                }
+            }
+            if total > 0 {
+                self.offsets.clear();
+                self.offsets.reserve(n + 1);
+                let mut acc = 0usize;
+                self.offsets.push(0);
+                for &cnt in &self.counts {
+                    acc += cnt;
+                    self.offsets.push(acc);
+                }
+                self.cursor.clear();
+                self.cursor.extend_from_slice(&self.offsets[..n]);
+                self.shades.resize(total, (0.0, 0.0, 0.0));
+                for &s in shade {
+                    if !(s.2 > 0.0 && s.0.is_finite() && s.1.is_finite() && s.2.is_finite()) {
+                        continue;
+                    }
+                    let xs = tile_range(s.0 - s.2, s.0 + s.2, half, side, nt, cell, |lo| {
+                        near(lo, s.0, s.2)
+                    });
+                    if xs.is_empty() {
+                        continue;
+                    }
+                    let zs = tile_range(s.1 - s.2, s.1 + s.2, half, side, nt, cell, |lo| {
+                        near(lo, s.1, s.2)
+                    });
+                    for tz in zs {
+                        let row = tz * nt;
+                        for tx in xs.clone() {
+                            let t = row + tx;
+                            let slot = self.cursor[t];
+                            self.cursor[t] = slot + 1;
+                            self.shades[slot] = s;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Exact tile index interval matching `exact(tile_lo)` for a contiguous `[lo, hi]` interval.
+fn tile_range(
+    lo: f32,
+    hi: f32,
+    half: f32,
+    side: f32,
+    nt: usize,
+    cell: f32,
+    exact: impl Fn(f32) -> bool,
+) -> std::ops::Range<usize> {
+    if nt == 0 || side <= 0.0 || !lo.is_finite() || !hi.is_finite() {
+        return 0..0;
+    }
+    let inv = 1.0 / side as f64;
+    let raw_lo = ((lo as f64 + half as f64) * inv).floor() - 1.0;
+    let raw_hi = ((hi as f64 + half as f64) * inv).ceil() + 1.0;
+    if raw_hi <= 0.0 || raw_lo >= nt as f64 {
+        return 0..0;
+    }
+    let mut a = raw_lo.max(0.0) as usize;
+    let mut b = (raw_hi.min(nt as f64) as usize).min(nt);
+    while a < b && !exact((a * TILE) as f32 * cell - half) {
+        a += 1;
+    }
+    while b > a && !exact(((b - 1) * TILE) as f32 * cell - half) {
+        b -= 1;
+    }
+    a..b
+}
+
 /// The weather over one share of the field.
 struct Sky {
     g: Grid,
@@ -204,7 +379,7 @@ struct Sky {
     down: f32,
     dt: f32,
     back: bool,
-    shade: Vec<(f32, f32, f32)>,
+    bins: TileBins,
 }
 
 /// One turn of tile `t`: kilograms per m2 of cell that left the snow, whether anything changed, and
@@ -223,22 +398,8 @@ unsafe fn melt_tile(w: &Sky, c: Cells, t: usize, built: &World) -> (f64, bool, b
     // SAFETY: the caller keeps others away; every index is inside the field.
     unsafe {
         let (mut lost, mut changed, mut soft) = (0.0f64, false, false);
-        let at = |i: usize| i as f32 * cell - g.half;
-        let (x0, z0, side, size) = (at(ti), at(tj), TILE as f32 * cell, B as f32 * VOX);
-        let over = |lo: f32, x: i32| (x + 1) as f32 * size > lo && (x as f32) * size < lo + side;
-        let walled = built
-            .bricks
-            .iter()
-            .any(|b| over(x0, b.key.0) && over(z0, b.key.2));
-        let shade: Vec<_> = w
-            .shade
-            .iter()
-            .copied()
-            .filter(|s| {
-                let near = |lo: f32, c: f32| c + s.2 > lo && c - s.2 < lo + side;
-                near(x0, s.0) && near(z0, s.1)
-            })
-            .collect();
+        let walled = w.bins.is_walled(t);
+        let shade = w.bins.shade_at(t);
         let half = g.half;
         for q in 0..TILE * TILE {
             // the other way round every second sweep, so that water has no favourite direction
@@ -343,5 +504,281 @@ unsafe fn melt_tile(w: &Sky, c: Cells, t: usize, built: &World) -> (f64, bool, b
             }
         }
         (lost, changed, soft)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::volume::Blob;
+
+    /// Brute-force reference matching the pre-binning `melt_tile` overlap scan.
+    unsafe fn melt_tile_reference(
+        g: Grid,
+        up: f32,
+        down: f32,
+        dt: f32,
+        back: bool,
+        all_shade: &[(f32, f32, f32)],
+        c: Cells,
+        t: usize,
+        built: &World,
+    ) -> (f64, bool, bool) {
+        let (gn, nt, cell) = (g.gn, g.nt, g.cell);
+        let (ti, tj) = ((t % nt) * TILE, (t / nt) * TILE);
+        let hop = ((REACH / cell) as usize).clamp(1, TILE / 2 - 1);
+        let (run, seep) = ((dt / RUN).min(0.5), (dt / SEEP).min(0.5));
+        // SAFETY: test calls this sequentially on disjoint tiles within `g`.
+        unsafe {
+            let (mut lost, mut changed, mut soft) = (0.0f64, false, false);
+            let at = |i: usize| i as f32 * cell - g.half;
+            let (x0, z0, side, size) = (at(ti), at(tj), TILE as f32 * cell, B as f32 * VOX);
+            let over =
+                |lo: f32, x: i32| (x + 1) as f32 * size > lo && (x as f32) * size < lo + side;
+            let walled = built
+                .bricks
+                .iter()
+                .any(|b| over(x0, b.key.0) && over(z0, b.key.2));
+            let shade: Vec<_> = all_shade
+                .iter()
+                .copied()
+                .filter(|s| {
+                    let near = |lo: f32, c: f32| c + s.2 > lo && c - s.2 < lo + side;
+                    near(x0, s.0) && near(z0, s.1)
+                })
+                .collect();
+            let half = g.half;
+            for q in 0..TILE * TILE {
+                let q = if back { TILE * TILE - 1 - q } else { q };
+                let (i, j) = (ti + q % TILE, tj + q / TILE);
+                if i < 1 || j < 1 || i + 1 >= gn || j + 1 >= gn {
+                    continue;
+                }
+                let k = j * gn + i;
+                let (h, was) = (*c.h.add(k), *c.liq.add(k));
+                let sheltered = up > 0.0 && (walled || !shade.is_empty()) && {
+                    let (x, z) = (i as f32 * cell - half, j as f32 * cell - half);
+                    shade.iter().any(|s| (x - s.0).hypot(z - s.1) < s.2)
+                        || (walled && built.sample(v3(x, *c.ground.add(k) + h + 0.02, z)) < 0.0)
+                };
+                let up = if sheltered { 0.0 } else { up };
+                if h < 1e-5 || (up == 0.0 && was == 0.0) {
+                    continue;
+                }
+                changed = true;
+                let m = h * *c.rho.add(k);
+                let before = lost;
+                let (mut water, mut solid) = (m * was, m * (1.0 - was));
+                let mut dry = solid / h;
+                let cup = if up > 0.0 {
+                    let (x, z) = (i as f32 * cell, j as f32 * cell);
+                    1.0 + 0.45 * vn2(x * 7.0, z * 7.0)
+                } else {
+                    1.0
+                };
+                let melt = (up * cup).min(solid);
+                let set = down.min(water);
+                water += melt - set;
+                solid += set - melt;
+                *c.ice.add(k) = clamp(*c.ice.add(k) + (set - melt) / GLAZE, 0.0, 1.0);
+                if set > 0.0 {
+                    dry = solid / h;
+                    *c.loose.add(k) *= 1.0 - (set / GLAZE).min(1.0);
+                } else if dry < 450.0 {
+                    dry +=
+                        (450.0 - dry) * (0.0012 * dt * clamp(water / (m * 0.05), 0.0, 1.0)).min(0.3);
+                }
+                let h1 = solid / dry.max(30.0);
+                if h1 < 2e-4 {
+                    lost += (h * *c.rho.add(k)) as f64;
+                    *c.runoff.add(k) += h * *c.rho.add(k);
+                    (*c.h.add(k), *c.liq.add(k), *c.ice.add(k)) = (0.0, 0.0, 0.0);
+                    continue;
+                }
+                let pores = (h1 * (1.0 - dry / ICE)).max(0.0) * 1000.0;
+                water = water.min(pores);
+                let free = water - (HOLD * pores).min(DAMP * solid);
+                if free > 0.0 {
+                    let head = *c.ground.add(k) + h1 * free / pores.max(1e-3);
+                    let mut fall = [(0.0f32, 0usize); 4];
+                    for (o, n) in fall.iter_mut().zip([
+                        (i > hop).then(|| k - hop),
+                        (i + hop < gn - 1).then(|| k + hop),
+                        (j > hop).then(|| k - hop * gn),
+                        (j + hop < gn - 1).then(|| k + hop * gn),
+                    ]) {
+                        let Some(n) = n else { continue };
+                        let m = *c.h.add(n) * *c.rho.add(n);
+                        let room = (*c.h.add(n) * 1000.0)
+                            * (1.0 - m * (1.0 - *c.liq.add(n)) / (*c.h.add(n) * ICE).max(1e-6));
+                        let held = (HOLD * room).min(DAMP * m * (1.0 - *c.liq.add(n)));
+                        let wet = ((m * *c.liq.add(n) - held) / room.max(1e-3)).clamp(0.0, 1.0);
+                        let l = *c.ground.add(n) + *c.h.add(n) * wet;
+                        *o = ((head - 0.002 - l).max(0.0), n);
+                    }
+                    water -= free * seep;
+                    let sum: f32 = fall.iter().map(|f| f.0).sum();
+                    if sum > 0.0 {
+                        let go = (free * run).min(0.25 * sum * pores / h1);
+                        water -= go;
+                        for (d, n) in fall {
+                            if d <= 0.0 || *c.h.add(n) <= 0.01 {
+                                continue;
+                            }
+                            let m0 = *c.h.add(n) * *c.rho.add(n);
+                            let m1 = m0 + go * d / sum;
+                            *c.liq.add(n) = (m0 * *c.liq.add(n) + go * d / sum) / m1;
+                            *c.rho.add(n) = m1 / *c.h.add(n);
+                            lost += m0 as f64 - (*c.h.add(n) * *c.rho.add(n)) as f64;
+                        }
+                    }
+                }
+                let m1 = solid + water;
+                *c.h.add(k) = h1;
+                *c.rho.add(k) = m1 / h1;
+                *c.liq.add(k) = if water > m1 * 1e-5 { water / m1 } else { 0.0 };
+                lost += m as f64 - (*c.h.add(k) * *c.rho.add(k)) as f64;
+                *c.runoff.add(k) += (lost - before) as f32;
+                let s = slush(*c.liq.add(k));
+                if s > 0.0 {
+                    *c.loose.add(k) = (*c.loose.add(k)).max(0.7 * s);
+                    soft = true;
+                }
+            }
+            (lost, changed, soft)
+        }
+    }
+
+    fn make_world_and_shade() -> (World, Vec<(f32, f32, f32)>) {
+        let mut world = World::new();
+        for (x, z) in [(-1.8, -1.2), (-0.48, 0.0), (0.0, 0.48), (1.1, 0.9), (9.0, 9.0)] {
+            world.add(
+                &Blob {
+                    c: v3(x, 0.25, z),
+                    r: v3(0.32, 0.28, 0.30),
+                    q: [0.0, 0.0, 0.0, 1.0],
+                    rough: 0.2,
+                    facets: 0.0,
+                    seed: x + z,
+                },
+                0.08,
+            );
+        }
+        let shade = vec![
+            (-1.2, -0.6, 0.95),
+            (0.0, 0.0, 0.64),
+            (0.5, -0.4, 0.35),
+            (2.0, 2.0, 0.0),
+            (0.2, 0.2, -0.5),
+            (0.1, 0.1, f32::NAN),
+            (50.0, 50.0, 1.0),
+        ];
+        (world, shade)
+    }
+
+    #[test]
+    fn tile_bins_match_brute_force_overlap_predicates() {
+        let g = Grid::new(256, 0.02); // 8 x 8 tiles, half = 2.56, side = 0.64
+        let (world, shade) = make_world_and_shade();
+        let mut bins = TileBins::default();
+        bins.build(g, 0.1, &world, &shade);
+        let side = TILE as f32 * g.cell;
+        let size = B as f32 * VOX;
+        let over = |lo: f32, x: i32| (x + 1) as f32 * size > lo && (x as f32) * size < lo + side;
+        let near = |lo: f32, c: f32, r: f32| c + r > lo && c - r < lo + side;
+        for t in 0..g.nt * g.nt {
+            let x0 = ((t % g.nt) * TILE) as f32 * g.cell - g.half;
+            let z0 = ((t / g.nt) * TILE) as f32 * g.cell - g.half;
+            let exp_walled = world
+                .bricks
+                .iter()
+                .any(|b| over(x0, b.key.0) && over(z0, b.key.2));
+            let exp_shade: Vec<_> = shade
+                .iter()
+                .copied()
+                .filter(|s| s.2 > 0.0 && s.2.is_finite() && near(x0, s.0, s.2) && near(z0, s.1, s.2))
+                .collect();
+            assert_eq!(bins.is_walled(t), exp_walled, "walled mismatch at tile {t}");
+            assert_eq!(bins.shade_at(t), exp_shade.as_slice(), "shade mismatch at tile {t}");
+        }
+        // Cold sweep (up == 0.0) skips binning entirely.
+        bins.build(g, 0.0, &world, &shade);
+        assert!(bins.walled.is_empty() && bins.shades.is_empty());
+        assert!(!bins.is_walled(0) && bins.shade_at(0).is_empty());
+    }
+
+    #[test]
+    fn binned_melt_is_bit_identical_to_reference() {
+        let g = Grid::new(256, 0.02); // 64 tiles: one full sweep per melt()
+        let (world, shade) = make_world_and_shade();
+        let seed_field = || {
+            let mut f = Field::new(g);
+            f.temp = 4.0;
+            f.thaw = 1.0;
+            f.shade = shade.clone();
+            for j in 0..g.gn {
+                for i in 0..g.gn {
+                    let k = j * g.gn + i;
+                    f.ground[k] = 0.05 * ((i as f32 * 0.07).sin() + (j as f32 * 0.09).cos());
+                    f.h[k] = 0.18 + 0.06 * ((i + j) as f32 * 0.03).sin();
+                    f.rho[k] = 260.0;
+                    f.loose[k] = 0.2;
+                }
+            }
+            f
+        };
+        for parallel in [false, true] {
+            let mut fast = seed_field();
+            fast.parallel = parallel;
+            let mut slow = seed_field();
+            slow.liq = vec![0.0; slow.h.len()];
+            slow.ice = vec![0.0; slow.h.len()];
+            slow.runoff.resize(slow.h.len(), 0.0);
+            for step in 0..4 {
+                fast.melt(0.5, &world);
+                let back = step % 2 == 1;
+                let dt = 0.5f32;
+                let up = slow.temp.max(0.0) * MELT * (dt * slow.thaw).min(20.0);
+                let down = -slow.temp.min(0.0) * FREEZE * (dt * slow.thaw).min(20.0);
+                let n = g.nt * g.nt;
+                let c = Cells::of(&mut slow);
+                let mut colours: [Vec<usize>; 4] = Default::default();
+                for q in 0..n {
+                    let t = if back { n - 1 - q } else { q };
+                    colours[((t / g.nt) & 1) * 2 + ((t % g.nt) & 1)].push(t);
+                }
+                for l in &colours {
+                    for &t in l {
+                        // SAFETY: single-threaded reference sweep; tiles in one colour never overlap.
+                        let (lost, changed, soft) = unsafe {
+                            melt_tile_reference(
+                                g,
+                                up,
+                                down,
+                                (dt * slow.thaw).min(20.0),
+                                back,
+                                &slow.shade,
+                                c,
+                                t,
+                                &world,
+                            )
+                        };
+                        slow.drained += lost * g.area as f64;
+                        if changed {
+                            slow.dirty[t] = 1;
+                            slow.active[t] |= soft as u8;
+                        }
+                    }
+                }
+                assert_eq!(fast.drained.to_bits(), slow.drained.to_bits(), "step={step} par={parallel}");
+                assert_eq!(fast.dirty, slow.dirty, "dirty step={step} par={parallel}");
+                assert_eq!(fast.active, slow.active, "active step={step} par={parallel}");
+                assert!(fast.h.iter().zip(&slow.h).all(|(a, b)| a.to_bits() == b.to_bits()));
+                assert!(fast.rho.iter().zip(&slow.rho).all(|(a, b)| a.to_bits() == b.to_bits()));
+                assert!(fast.liq.iter().zip(&slow.liq).all(|(a, b)| a.to_bits() == b.to_bits()));
+                assert!(fast.ice.iter().zip(&slow.ice).all(|(a, b)| a.to_bits() == b.to_bits()));
+                assert!(fast.runoff.iter().zip(&slow.runoff).all(|(a, b)| a.to_bits() == b.to_bits()));
+            }
+        }
     }
 }
