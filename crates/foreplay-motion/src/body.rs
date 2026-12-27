@@ -133,6 +133,10 @@ pub struct BodyPose {
     pub pos: Vec<Vec3>,
 }
 
+/// How far a collarbone turns to help an arm that is too short (`rad`, 20 degrees). A guess
+/// inside what shoulders do: nobody here has measured it.
+const GIRDLE: f32 = 0.35;
+
 impl BodyPose {
     /// `(bone index, unit axis, degrees)` for every bone that turns.
     pub fn turns(&self) -> impl Iterator<Item = (usize, Vec3, f32)> + '_ {
@@ -633,6 +637,34 @@ impl BodyDriver {
         let arm = self.arms[side];
         pose.world[arm.hand] = hand;
         self.solve_arm(arm, wrist, pose);
+        self.finish(pose);
+    }
+
+    /// After [`Self::reach`] with the same `wrist` and `hand`: where the arm is too short, the
+    /// shoulder comes along, as collarbone and shoulder blade do in people, by [`GIRDLE`] at the
+    /// most. Whoever reaches without it keeps the shoulder where it was.
+    pub fn stretch(&self, side: usize, wrist: Vec3, hand: Quat, pose: &mut BodyPose) {
+        let arm = self.arms[side];
+        // The next bone inwards that moves by itself.
+        let mut girdle = self.bones[arm.upper].parent;
+        while let Some(g) = girdle.filter(|g| self.links[*g].is_none()) {
+            girdle = self.bones[g].parent;
+        }
+        let Some(girdle) = girdle.filter(|g| self.bones[*g].name.starts_with("clavicle")) else { return };
+        let (from, mut all) = (pose.world[girdle], Vec3::ZERO);
+        for _ in 0..5 {
+            let short = wrist - pose.pos[arm.hand];
+            if short.length() < 5e-4 {
+                break;
+            }
+            let out = pose.pos[arm.upper] - pose.pos[girdle];
+            all = (all + out.cross(short) / out.length_squared().max(1e-4)).clamp_length_max(GIRDLE);
+            pose.world[girdle] = (Quat::from_scaled_axis(all) * from).normalize();
+            pose.world[arm.hand] = hand;
+            self.carry(pose);
+            self.fk(pose);
+            self.solve_arm(arm, wrist, pose);
+        }
         self.finish(pose);
     }
 

@@ -14,6 +14,23 @@ pub struct Actor<'a> {
     pub colors: &'a [[f32; 3]],
 }
 
+/// What a surface is like where somebody looks at it.
+pub struct Matter {
+    pub albedo: Vec3,
+    /// Its normal, once its own relief is in it.
+    pub normal: Vec3,
+    /// 0 lies open to the light, less than 1 in a groove.
+    pub open: f32,
+    /// The strength of a highlight, and how sharp it is.
+    pub shine: [f32; 2],
+    /// Loose fibres along the edge of a shape.
+    pub sheen: f32,
+}
+
+/// Asked for each dot: which triangle, the shares of its corners, the smooth normal towards the
+/// eye and how many metres a dot is wide there. `None` for what is as its corners say.
+pub type Ask<'a> = &'a (dyn Fn(usize, [f32; 3], Vec3, f32) -> Option<Matter> + Sync);
+
 pub struct Footprint {
     pub p: Vec3,
     pub yaw: f32,
@@ -123,10 +140,17 @@ struct Texel {
     z: f32,
     n: Vec3,
     c: Vec3,
+    of: usize,
+    b: [f32; 3],
 }
 
 /// Render one view into `rgb` (`w * h * 3` bytes), 2x2 samples per pixel.
 pub fn render(rgb: &mut [u8], w: usize, h: usize, view: &View, actor: &Actor, prints: &[Footprint]) {
+    render_with(rgb, w, h, view, actor, prints, &|_, _, _, _| None);
+}
+
+/// [`render`] with surfaces that are more than a colour.
+pub fn render_with(rgb: &mut [u8], w: usize, h: usize, view: &View, actor: &Actor, prints: &[Footprint], ask: Ask) {
     let (sw, sh) = (w * 2, h * 2);
     let fwd = (view.target - view.eye).normalize();
     let right = fwd.cross(Vec3::Y).normalize();
@@ -161,8 +185,8 @@ pub fn render(rgb: &mut [u8], w: usize, h: usize, view: &View, actor: &Actor, pr
                     let Some((job, chunk)) = jobs.lock().unwrap().next() else { break };
                     let y0 = job * rows_per * 2;
                     let rows = chunk.len() / (w * 3);
-                    let mut buf = vec![Texel { z: 0.0, n: Vec3::ZERO, c: Vec3::ZERO }; sw * rows * 2];
-                    for t in actor.triangles {
+                    let mut buf = vec![Texel { z: 0.0, n: Vec3::ZERO, c: Vec3::ZERO, of: 0, b: [0.0; 3] }; sw * rows * 2];
+                    for (of, t) in actor.triangles.iter().enumerate() {
                         let i = t.map(|i| i as usize);
                         let v = i.map(|i| screen[i]);
                         // The inside of a collar or a trouser leg is lit from its own side.
@@ -172,7 +196,7 @@ pub fn render(rgb: &mut [u8], w: usize, h: usize, view: &View, actor: &Actor, pr
                             let t = &mut buf[(y - y0) * sw + x];
                             if z > t.z {
                                 let mix = |f: &dyn Fn(usize) -> Vec3| f(i[0]) * b[0] + f(i[1]) * b[1] + f(i[2]) * b[2];
-                                *t = Texel { z, n: mix(&|i| nrm[i]) * side, c: mix(&|i| Vec3::from(actor.colors[i])) };
+                                *t = Texel { z, n: mix(&|i| nrm[i]) * side, c: mix(&|i| Vec3::from(actor.colors[i])), of, b };
                             }
                         });
                     }
@@ -183,7 +207,7 @@ pub fn render(rgb: &mut [u8], w: usize, h: usize, view: &View, actor: &Actor, pr
                                 let (px, py) = (x * 2 + dx, y * 2 + dy);
                                 let sx = (px as f32 + 0.5 - sw as f32 * 0.5) / k;
                                 let sy = (sh as f32 * 0.5 - (y0 + py) as f32 - 0.5) / k;
-                                c += shade(view.eye, fwd + right * sx + up * sy, &buf[py * sw + px], shadow, prints, mid);
+                                c += shade(view.eye, fwd + right * sx + up * sy, &buf[py * sw + px], shadow, prints, mid, k, ask);
                             }
                             let c = (c * 0.25 * 1.05).clamp(Vec3::ZERO, Vec3::splat(8.0));
                             // Soft shoulder, then sRGB.
@@ -200,7 +224,7 @@ pub fn render(rgb: &mut [u8], w: usize, h: usize, view: &View, actor: &Actor, pr
 }
 
 /// `ray` has length 1 along the view direction, so depth = its scale.
-fn shade(eye: Vec3, ray: Vec3, t: &Texel, shadow: &ShadowMap, prints: &[Footprint], mid: Vec3) -> Vec3 {
+fn shade(eye: Vec3, ray: Vec3, t: &Texel, shadow: &ShadowMap, prints: &[Footprint], mid: Vec3, k: f32, ask: Ask) -> Vec3 {
     let sun = SUN.normalize();
     let sun_c = Vec3::new(1.55, 1.42, 1.22);
     let sky_c = Vec3::new(0.42, 0.52, 0.66);
@@ -216,6 +240,16 @@ fn shade(eye: Vec3, ray: Vec3, t: &Texel, shadow: &ShadowMap, prints: &[Footprin
         let wrap = Vec3::new(0.28, 0.12, 0.08);
         let sun_d = ((Vec3::splat(d) + wrap) / (Vec3::ONE + wrap)).max(Vec3::ZERO) * (lit * 0.85 + 0.15 * (d < 0.15) as u8 as f32);
         let ao = 0.55 + 0.45 * (p.y / 0.5).clamp(0.0, 1.0);
+        if let Some(m) = ask(t.of, t.b, n, 1.0 / (t.z * k)) {
+            let (n, h) = (m.normal, (sun - rd).normalize());
+            let sun_d = n.dot(sun).max(0.0) * lit + 0.05 * (n.dot(sun) * 0.5 + 0.5);
+            let bounce = Vec3::new(0.30, 0.27, 0.24) * (0.5 - 0.5 * n.y);
+            let edge = (1.0 - n.dot(-rd).max(0.0)).powi(3);
+            let grey = Vec3::splat(m.albedo.dot(Vec3::new(0.2126, 0.7152, 0.0722)) + 0.03);
+            let fuzz = m.albedo.lerp(grey, 0.35) * (m.sheen * edge * (0.9 + 0.8 * lit * d.max(0.0)));
+            let spec = m.shine[0] * n.dot(h).max(0.0).powf(m.shine[1]) * lit;
+            return m.albedo * (sun_c * sun_d + (sky_c * (0.55 + 0.45 * n.y) + bounce) * ao * m.open) + fuzz * ao + sun_c * spec;
+        }
         let bounce = Vec3::new(0.30, 0.27, 0.24) * (0.5 - 0.5 * n.y);
         let h = (sun - rd).normalize();
         let spec = n.dot(h).max(0.0).powf(38.0) * 0.16 * lit;

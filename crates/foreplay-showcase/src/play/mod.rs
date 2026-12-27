@@ -25,6 +25,7 @@ pub mod models;
 pub mod rpg;
 pub mod skate;
 pub mod causal;
+pub mod cloth;
 pub mod combat;
 pub mod world;
 pub mod smash;
