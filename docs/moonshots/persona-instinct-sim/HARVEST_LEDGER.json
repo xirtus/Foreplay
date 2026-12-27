@@ -1,0 +1,142 @@
+{
+  "moonshot": "persona-instinct-sim",
+  "date": "2026-12-26",
+  "foreplay_commit": "624f2b53",
+  "genny_commit": "056f0f9",
+  "license_boundary_note": "MPL-2.0 crates (foreplay-motion, foreplay-skin, foreplay-persona, super-persona, foreplay-rehearsal, foreplay-sim, foreplay-player) MUST NOT depend on or copy code verbatim from GPL-3.0-only crates (foreplay-physiology, foreplay-editor, genny-v5). Ideas marked REIMPLEMENT require clean-room MPL-2.0 implementation.",
+  "items": [
+    {
+      "component": "foreplay-motion/src/instinct.rs (Instinct, FPINST01, mirror/twin symmetry, Comfort advise)",
+      "license": "MPL-2.0",
+      "decision": "STRIP_AND_PORT",
+      "rationale": "Solid core humanoid pose model and mirror symmetry, but answer()/pose()/advise() heap-allocate 4-8 Vecs per call (39.96 us p50), compute unused bend().1 derivative on inference, and linearly scan sk.names 22x.",
+      "action": "Keep FPINST01 wire format & public API; add zero-alloc stack-buffer answer_into/pose_into, fast silu() without derivative, and precomputed SkeletonJointMap indices."
+    },
+    {
+      "component": "foreplay-motion/src/rig_instinct.rs (RigClass, RigSchema, RigInstinct FPINST02, InstinctBus)",
+      "license": "MPL-2.0",
+      "decision": "STRIP_AND_PORT",
+      "rationale": "Excellent OSC/MIDI-style RigClass isolation and anatomy/face bone guards, but check_route() recomputes schema_hash() and heap-allocates rig_class.as_label() String (13 B, 1.2 us) on every call, and predict() makes 6 Vec allocs (5.96-9.33 us p50).",
+      "action": "Cache schema_hash: u64 in RigSchema/RigInstinct (invalidated/recomputed on construction or explicit refresh) and add zero-alloc predict_into / answer_into + sparse slot evaluation fast path."
+    },
+    {
+      "component": "foreplay-motion/src/pack.rs (FPACK01/FPACK02 container + FNV-1a checksum)",
+      "license": "MPL-2.0",
+      "decision": "ADOPT",
+      "rationale": "Clean zero-serde, bounds-checked, multi-bus container supporting core, isolated FPINST02 buses, and FPFACE01 face section with legacy v1 read compatibility.",
+      "action": "Adopt verbatim; ensure deterministic PackMetadata options when building from trainers (no mandatory wall-clock timestamp or benchmark latency in hashed metadata)."
+    },
+    {
+      "component": "foreplay-motion/src/face_instinct.rs (FaceInstinct FPFACE01, ARKit52/BEAT2/OpenFace importers)",
+      "license": "MPL-2.0",
+      "decision": "ADOPT",
+      "rationale": "Already zero-alloc on hot path (666 ns predict, 791 ns step_checked), 65-channel frozen layout, strict BipedFace isolation, panic-free importers, and per-channel tau_s inertia.",
+      "action": "Adopt verbatim and wire directly into Persona Studio / Player / Sim via foreplay-persona::face_instinct_bridge::LivingPersonaFace."
+    },
+    {
+      "component": "foreplay-motion/src/face_dynamics.rs (FaceMicroLife, SpeechVisemeDriver)",
+      "license": "MPL-2.0",
+      "decision": "ADOPT",
+      "rationale": "Already zero-alloc (83 ns p50, 208 ns p99), deterministic xorshift64 RNG, NaN/Inf sanitized, saccade-blink & breathing-nostril coupling.",
+      "action": "Adopt verbatim; honor single-blink owner rule when combined with foreplay-people::RestingFace via LivingPersonaFace."
+    },
+    {
+      "component": "foreplay-persona/src/face_instinct_bridge.rs (LivingPersonaFace, SomaCraftPreset)",
+      "license": "MPL-2.0",
+      "decision": "ADOPT",
+      "rationale": "Already implemented bridge connecting FaceInstinct + FaceJepa + EgmFaceConstraints + SomaFaceCraft onto foreplay-people::{FaceMuscles, RestingFace}, currently uncalled by editor/player/sim.",
+      "action": "Wire directly into Persona Studio preview and foreplay-player runtime characters driven by vitals (HR, breath phase, fatigue, fear)."
+    },
+    {
+      "component": "foreplay-rehearsal/src/pack.rs (scan_and_fit, train_and_export, rayon multi-folder pipeline)",
+      "license": "MPL-2.0",
+      "decision": "ADOPT",
+      "rationale": "Existing 76 KiB MPL-2.0 multi-folder scanner/fitter/trainer supporting glb/gltf/bvh/fbx/uasset/fpclip with rights enforcement and multi-bus FPACK02 output. Uses wall-clock utc_now_iso8601() in metadata.",
+      "action": "Expose optional deterministic created_utc in PackConfig, add .json clip ingestion if needed, and wire into Persona Studio folder-train workflow instead of duplicating trainer logic."
+    },
+    {
+      "component": "genny-v5/src/pelvic_instinct.rs (stack-allocated zero-alloc MLP inference + 14x9 sparse slot eval)",
+      "license": "GPL-3.0-only",
+      "decision": "REIMPLEMENT",
+      "rationale": "Proves 4.0x p50 speedup (1.50 us vs 5.96 us at h=64) and 0 heap allocs using [f32; 256] ping-pong stack buffers and sparse final-layer channel evaluation. GPL-3.0-only forbids copying verbatim into MPL-2.0 foreplay-motion.",
+      "action": "Clean-room reimplement generic stack ping-pong forward_into + selected-output-row evaluation inside MPL-2.0 foreplay-motion (instinct.rs & rig_instinct.rs)."
+    },
+    {
+      "component": "genny-v5/src/pelvic_instinct.rs (deterministic PelvisPackOptions, no wall-clock/latency in FPACK02)",
+      "license": "GPL-3.0-only",
+      "decision": "REIMPLEMENT",
+      "rationale": "Bit-exact reproducible FPACK02 bytes & FNV-1a checksums across identical weights. Cannot copy GPL code into MPL-2.0 foreplay-rehearsal.",
+      "action": "Clean-room add deterministic created_utc override option in MPL-2.0 foreplay-rehearsal::pack::PackConfig."
+    },
+    {
+      "component": "genny-v5/src/pelvic_instinct.rs (recursive .bvh/.json batch folder trainer + biomechanical synthetic generator)",
+      "license": "GPL-3.0-only",
+      "decision": "REJECT_BLOAT",
+      "rationale": "foreplay-rehearsal/src/pack.rs (MPL-2.0) already provides rayon-parallel recursive multi-folder scan_and_fit + train_and_export for glb/gltf/bvh/fbx/uasset/fpclip. Pelvic-specific 14-channel biomechanical generator belongs only inside GPL-3.0-only genny-v5/pelvis plugin, not core Foreplay.",
+      "action": "Reuse foreplay-rehearsal for general animation folders; keep pelvis-specific trainer strictly in optional GPL-3.0-only plugin space."
+    },
+    {
+      "component": "genny-v5/src/pelvic_instinct_bridge.rs (PelvisKinematicsTracker & zero-alloc live bridge pattern)",
+      "license": "GPL-3.0-only",
+      "decision": "REIMPLEMENT",
+      "rationale": "Clean pattern for NaN-safe finite-difference hip/pelvis kinematics + vitals -> RigInstinct -> pose/tissue feedback with 0 allocs and bus-muted zero-mutation guarantees.",
+      "action": "Clean-room build a generic MPL-2.0 CharacterVitalsKinematics -> Instinct/FaceInstinct bridge in foreplay-persona (or foreplay-motion) fed by foreplay-skin::Vitals; keep anatomy-only channel decode in GPL-3.0-only plugin."
+    },
+    {
+      "component": "genny-v5/src/retarget.rs (22-joint CorePose <-> 21-bone HumanPose + GennyInstinctRouter)",
+      "license": "GPL-3.0-only",
+      "decision": "REJECT_BLOAT",
+      "rationale": "Specific to genny-v5's 21-bone HumanBone cage and GPL-3.0-only. Foreplay Studio/Player uses MHR / foreplay-motion::own Skeleton + foreplay-people directly.",
+      "action": "Do not port genny-v5 cage retargeting into Foreplay; route Foreplay rigs through foreplay-motion's SkeletonJointMap and existing InstinctBus."
+    },
+    {
+      "component": "foreplay-physiology (Physiology, LivingBody, FlexingBody, RegionalPlugin)",
+      "license": "GPL-3.0-only",
+      "decision": "ADOPT",
+      "rationale": "Validated against 14 textbook reference tests, already zero-alloc (1.50 us/frame Physiology, 2.54 us/frame LivingBody), clean RegionalPlugin trait with hostile-input sanitization.",
+      "action": "Keep strictly inside GPL-3.0-only foreplay-editor (and optional GPL apps). Never add foreplay-physiology as a dependency of MPL-2.0 foreplay-sim, foreplay-player, foreplay-persona, or foreplay-motion."
+    },
+    {
+      "component": "foreplay-skin (Vitals, Drive, Surroundings, flush/sweat/veins)",
+      "license": "MPL-2.0",
+      "decision": "ADOPT",
+      "rationale": "Zero-dependency MPL-2.0 physiological skin/vitals model already used by foreplay-physiology::LivingBody and foreplay-people.",
+      "action": "Use as the MPL-2.0 vitals source for foreplay-sim and foreplay-player characters so runtime builds stay 100% MPL-2.0 clean."
+    },
+    {
+      "component": "foreplay-editor/src/super_persona_instinct.rs (SuperPersonaInstinctState)",
+      "license": "GPL-3.0-only",
+      "decision": "STRIP_AND_PORT",
+      "rationale": "Currently only load/mute/inspect UI; its sole predict_bus_checked call passes dummy (Vec3::ZERO, Quat::IDENTITY, &[]) and never drives the 3D skeleton, face, or rehearsal trainer.",
+      "action": "Upgrade in-place to drive live CharacterPose + tips, feed physiology/vitals (HR, breath phase, fatigue, fear) into FaceInstinct/LivingPersonaFace and Instinct comfort/sway, and optionally launch foreplay-rehearsal pack training."
+    },
+    {
+      "component": "foreplay-editor/src/super_persona_session.rs (duplicate physiology field + dead wrappers)",
+      "license": "GPL-3.0-only",
+      "decision": "STRIP_AND_PORT",
+      "rationale": "SuperPersonaSession::physiology and PersonaStudioPanel::super_persona_physiology are two separate disconnected instances; session wrappers (step_physiology, physiology_summary, physiology_skin_complexion) have 0 callers.",
+      "action": "Collapse to a single owner (either Session or Panel, not both) and wire apply_to_skin_complexion() into the live Studio preview renderer."
+    },
+    {
+      "component": "foreplay-editor/src/super_persona_physiology.rs (SuperPersonaPhysiologyDriver)",
+      "license": "GPL-3.0-only",
+      "decision": "STRIP_AND_PORT",
+      "rationale": "Works well in unit tests, but apply_to_skin_complexion() and step_with_muscle_rig() are never called by PersonaStudioPanel UI, and step_with_anatomy_bus() constructs a dummy 2-vertex mesh solely to count pelvic cage verts/tris on every click.",
+      "action": "Wire apply_to_skin_complexion() into preview texture synthesis (throttled/quantized key), replace dummy 2-vertex stitch count probe with direct cage-dimension math, and feed vitals into Instinct/Face."
+    },
+    {
+      "component": "foreplay-sim/src/ (headless Bevy 0.20 ECS gameplay sim)",
+      "license": "MPL-2.0",
+      "decision": "REIMPLEMENT",
+      "rationale": "Zero current coupling to foreplay-motion, foreplay-skin, or foreplay-persona. Must stay GPL-free (MPL-2.0).",
+      "action": "Add lightweight MPL-2.0 ECS vitals/effort/instinct-cue components (exertion, fatigue, heart_norm, breath_phase, fear, gaze, speech) synchronized optionally with foreplay-skin::Vitals so headless simulation drives Player/Editor Instinct & Face deterministically."
+    },
+    {
+      "component": "foreplay-player/src/ (standalone runtime player)",
+      "license": "MPL-2.0",
+      "decision": "STRIP_AND_PORT",
+      "rationale": "Already depends on foreplay-motion, foreplay-persona, super-persona, and foreplay-sim, but never wires InstinctPack/InstinctBus/FaceInstinct/LivingPersonaFace/foreplay-skin::Vitals into runtime characters.",
+      "action": "Wire zero-alloc InstinctPack/InstinctBus + LivingPersonaFace + foreplay-skin::Vitals into the runtime persona update loop with strict RigClass isolation and 0 GPL dependencies."
+    }
+  ]
+}

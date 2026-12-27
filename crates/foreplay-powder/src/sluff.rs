@@ -15,7 +15,7 @@ use crate::ski::{GRAVITY, Skier};
 use crate::spray::{Clump, Spray};
 use bevy_math::Vec3;
 use foreplay_snow::cover::{Cover, Land, Plank};
-use std::collections::HashMap;
+use crate::cells::Cells;
 
 /// Dry friction, and how hard it is slowed when fast, m/s2.
 const RUBS: f32 = 0.34;
@@ -38,7 +38,7 @@ const RUNS: f32 = 120.0;
 
 /// The snow on its way at one moment, as one sheet.
 #[derive(Clone, Debug, Default)]
-pub struct Sheet(HashMap<(i32, i32), f32>);
+pub struct Sheet(Cells<(i32, i32), f32>);
 
 impl Sheet {
     /// Metres of it over a place.
@@ -120,10 +120,23 @@ impl Sluff {
         }
     }
 
+    /// Snow that comes from somewhere else, as a slab that has crumbled, goes on in it.
+    pub fn add(&mut self, at: Vec3, velocity: Vec3, kg: f32) {
+        self.took += kg;
+        let looked = (self.dice >> 8) as u8 % LOOKS;
+        self.roll();
+        if self.parcels.len() < self.most {
+            self.parcels.push(Parcel { at, velocity, kg, down: velocity.with_y(0.0).normalize_or_zero(), looked, falls: false });
+        } else if let Some(k) = (self.dice as usize).checked_rem(self.parcels.len()) {
+            // No room for more: somebody else takes it along.
+            self.parcels[k].kg += kg;
+        }
+    }
+
     /// `dt` seconds on; its dust goes into `spray`, in puffs of about `per` kg.
     pub fn step(&mut self, dt: f32, land: &impl Land, cover: &mut Cover, spray: &mut Spray, per: f32) {
         let cell = |p: Vec3| ((p.x / WIDE).floor() as i32, (p.z / WIDE).floor() as i32);
-        let mut on: HashMap<(i32, i32), f32> = HashMap::new();
+        let mut on: Cells<(i32, i32), f32> = Cells::default();
         for p in self.parcels.iter().filter(|p| !p.falls) {
             *on.entry(cell(p.at)).or_default() += p.kg;
         }
@@ -196,7 +209,7 @@ impl Sluff {
     /// How thick the moving snow lies, in metres: ask the result at any place. What falls is not in it.
     #[must_use]
     pub fn sheet(&self) -> Sheet {
-        let mut on: HashMap<(i32, i32), f32> = HashMap::new();
+        let mut on: Cells<(i32, i32), f32> = Cells::default();
         for p in self.parcels.iter().filter(|p| !p.falls) {
             // Its snow is spread over the four corners round it.
             let (x, z) = (p.at.x / WIDE, p.at.z / WIDE);

@@ -34,7 +34,8 @@ struct MistV { @builtin(position) pos: vec4f, @location(0) u: vec2f, @location(1
     let u = corner(i); var v = g.view * vec4f(p.a.xyz, 1.); let s = (g.view * vec4f(p.b.xyz, 0.)).xy; let l = length(s); var d = vec2f(1., 0.); if (l > 1e-3) { d = s / l; }
     let st = 1. + min(l * .16, 1.6); v = vec4f(v.xy + (d * u.x * st + vec2f(-d.y, d.x) * u.y) * p.a.w * 1.5, v.zw);
     let sh = sun_shadow(p.a.xyz, g.sun.xyz, vec2f(3., 7.)); let gl = max(dot(-normalize(g.cam.xyz - p.a.xyz), g.sun.xyz), 0.); let ph = .30 + 1.5 * pow(gl, 5.);
-    return MistV(g.proj * v, u, vec4f(g.sun_c.rgb * sh * ph * .27 + mix(g.hor_c.rgb, g.sky_c.rgb, .55) * 1.35, p.b.w * .17 * ss(.15, .9, -v.z)), -v.z);
+    let out = select(1., 0., in_cab(p.a.xyz));
+    return MistV(g.proj * v, u, vec4f(g.sun_c.rgb * sh * ph * .27 + mix(g.hor_c.rgb, g.sky_c.rgb, .55) * 1.35, out * p.b.w * .17 * ss(.15, .9, -v.z)), -v.z);
 }
 @fragment fn fs_mist(v: MistV) -> @location(0) vec4f {
     let r = dot(v.u, v.u); if (r > 1.) { discard; } let d = textureLoad(depth_t, vec2i(v.pos.xy) * 2, 0).r;

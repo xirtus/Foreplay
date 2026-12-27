@@ -215,7 +215,7 @@ impl Node {
 impl Plan {
     /// Every muscle, laid under the skin of this animal.
     pub fn muscles(&self) -> Vec<Muscle> {
-        let croc = crate::croc_body::who(self).is_some();
+        let croc = crate::croc_body::who(self).is_some() || crate::herp::who(self).is_some();
         let list = if croc { crate::croc_body::MUSCLES } else { MUSCLES };
         crate::flesh::each(list.len() * 2, |i| {
             let (name, job, front, radius, wide, holds) = list[i / 2];

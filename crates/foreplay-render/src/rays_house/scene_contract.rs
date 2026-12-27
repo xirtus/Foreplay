@@ -1629,6 +1629,146 @@ impl GpuSceneContract {
     }
 }
 
+// ============================================================================
+// Residency Gate (Decoupled TLAS Instance Activation Guard)
+// ============================================================================
+
+/// Outcome of evaluating whether a scene instance may be activated in a TLAS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ResidencyGateResult {
+    /// Resident key matches the instance's `MeshId`, expected `epoch`, and
+    /// expected `residency_version`.
+    Active,
+    /// No resident geometry is currently loaded for the instance's region.
+    NotResident,
+    /// A region is resident, but belongs to a different `MeshId` than the instance expects.
+    MeshMismatch { expected: MeshId, actual: MeshId },
+    /// The expected `MeshId` is resident, but at an epoch different from `expected_epoch`.
+    EpochMismatch {
+        expected_epoch: u32,
+        actual_epoch: u32,
+    },
+    /// The expected `MeshId` and `epoch` are resident, but at a `residency_version`
+    /// different from `expected_residency_version` (same-epoch reload or LOD swap).
+    ResidencyVersionMismatch {
+        expected_version: u32,
+        actual_version: u32,
+    },
+}
+
+impl ResidencyGateResult {
+    #[inline]
+    #[must_use]
+    pub const fn is_active(self) -> bool {
+        matches!(self, Self::Active)
+    }
+}
+
+/// Decoupled residency gate tying external streaming residency lookups (e.g.
+/// `SceneFaultRingBridge::resident_key`) to TLAS instance activation without adding
+/// module or crate coupling.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SceneContractResidencyGate;
+
+impl SceneContractResidencyGate {
+    /// Evaluate whether `expected_mesh` at `(expected_epoch, expected_residency_version)`
+    /// backed by `region_id` is currently renderable.
+    ///
+    /// `resident_key_fn` returns `Some((resident_mesh_id, resident_epoch, residency_version))`
+    /// when `region_id` has resident geometry, or `None` otherwise.
+    #[inline]
+    #[must_use]
+    pub fn evaluate_region<F>(
+        region_id: u64,
+        expected_mesh: MeshId,
+        expected_epoch: u32,
+        expected_residency_version: u32,
+        mut resident_key_fn: F,
+    ) -> ResidencyGateResult
+    where
+        F: FnMut(u64) -> Option<(MeshId, u32, u32)>,
+    {
+        let Some((actual_mesh, actual_epoch, actual_version)) = resident_key_fn(region_id) else {
+            return ResidencyGateResult::NotResident;
+        };
+        if actual_mesh != expected_mesh {
+            return ResidencyGateResult::MeshMismatch {
+                expected: expected_mesh,
+                actual: actual_mesh,
+            };
+        }
+        if actual_epoch != expected_epoch {
+            return ResidencyGateResult::EpochMismatch {
+                expected_epoch,
+                actual_epoch,
+            };
+        }
+        if actual_version != expected_residency_version {
+            return ResidencyGateResult::ResidencyVersionMismatch {
+                expected_version: expected_residency_version,
+                actual_version,
+            };
+        }
+        ResidencyGateResult::Active
+    }
+
+    /// Convenience predicate returning `true` iff `evaluate_region` is
+    /// [`ResidencyGateResult::Active`].
+    #[inline]
+    #[must_use]
+    pub fn instance_is_renderable<F>(
+        region_id: u64,
+        expected_mesh: MeshId,
+        expected_epoch: u32,
+        expected_residency_version: u32,
+        resident_key_fn: F,
+    ) -> bool
+    where
+        F: FnMut(u64) -> Option<(MeshId, u32, u32)>,
+    {
+        Self::evaluate_region(
+            region_id,
+            expected_mesh,
+            expected_epoch,
+            expected_residency_version,
+            resident_key_fn,
+        )
+        .is_active()
+    }
+
+    /// Append all [`InstanceId`]s from `candidates` whose
+    /// `(region_id, mesh_id, expected_epoch, expected_residency_version)`
+    /// match the currently resident slot key.
+    pub fn filter_active_instance_ids<F>(
+        candidates: &[(InstanceId, u64, MeshId, u32, u32)],
+        mut resident_key_fn: F,
+        out_active: &mut Vec<InstanceId>,
+    ) where
+        F: FnMut(u64) -> Option<(MeshId, u32, u32)>,
+    {
+        for &(
+            instance_id,
+            region_id,
+            expected_mesh,
+            expected_epoch,
+            expected_residency_version,
+        ) in candidates
+        {
+            if Self::evaluate_region(
+                region_id,
+                expected_mesh,
+                expected_epoch,
+                expected_residency_version,
+                &mut resident_key_fn,
+            )
+            .is_active()
+            {
+                out_active.push(instance_id);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1792,5 +1932,64 @@ mod tests {
             .expect("invertible");
         assert!((ro - Vec3::new(0.5, 0.5, 0.25)).length() < 1e-5);
         assert!((rd - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-5);
+    }
+
+    #[test]
+    fn residency_gate_filters_non_resident_and_mismatched_instances() {
+        let mut resident: HashMap<u64, (MeshId, u32, u32)> = HashMap::new();
+        resident.insert(1, (MeshId(100), 2, 1));
+        resident.insert(2, (MeshId(200), 1, 0));
+        resident.insert(3, (MeshId(300), 4, 2));
+
+        let lookup = |region_id: u64| resident.get(&region_id).copied();
+
+        assert_eq!(
+            SceneContractResidencyGate::evaluate_region(1, MeshId(100), 2, 1, lookup),
+            ResidencyGateResult::Active
+        );
+        assert!(SceneContractResidencyGate::instance_is_renderable(
+            1,
+            MeshId(100),
+            2,
+            1,
+            lookup
+        ));
+        assert_eq!(
+            SceneContractResidencyGate::evaluate_region(99, MeshId(100), 2, 1, lookup),
+            ResidencyGateResult::NotResident
+        );
+        assert_eq!(
+            SceneContractResidencyGate::evaluate_region(2, MeshId(201), 1, 0, lookup),
+            ResidencyGateResult::MeshMismatch {
+                expected: MeshId(201),
+                actual: MeshId(200),
+            }
+        );
+        assert_eq!(
+            SceneContractResidencyGate::evaluate_region(3, MeshId(300), 5, 2, lookup),
+            ResidencyGateResult::EpochMismatch {
+                expected_epoch: 5,
+                actual_epoch: 4,
+            }
+        );
+        assert_eq!(
+            SceneContractResidencyGate::evaluate_region(3, MeshId(300), 4, 3, lookup),
+            ResidencyGateResult::ResidencyVersionMismatch {
+                expected_version: 3,
+                actual_version: 2,
+            }
+        );
+
+        let candidates = [
+            (InstanceId(10), 1, MeshId(100), 2, 1), // active
+            (InstanceId(11), 99, MeshId(100), 2, 1), // not resident
+            (InstanceId(12), 2, MeshId(201), 1, 0), // mesh mismatch
+            (InstanceId(13), 3, MeshId(300), 4, 2), // active
+            (InstanceId(14), 3, MeshId(300), 5, 2), // epoch mismatch
+            (InstanceId(15), 3, MeshId(300), 4, 3), // residency version mismatch
+        ];
+        let mut active = Vec::new();
+        SceneContractResidencyGate::filter_active_instance_ids(&candidates, lookup, &mut active);
+        assert_eq!(active, vec![InstanceId(10), InstanceId(13)]);
     }
 }

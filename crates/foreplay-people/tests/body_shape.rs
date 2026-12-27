@@ -64,3 +64,35 @@ fn a_slider_moves_only_its_own_measurement() {
         }
     });
 }
+
+/// The seat of an ordinary man is round, not a wide flat slab, and no deeper
+/// than on 80% of the men of his size in the ANSUR II survey.
+#[test]
+fn a_mans_seat_is_round_and_of_a_real_depth() {
+    let recipe = PersonRecipe {
+        variety: 0.0,
+        ..PersonRecipe::man(1, 1.79, 77.0)
+    };
+    let person = Person::new(&recipe).unwrap();
+    let skin = &person.body.rest_positions;
+    let floor = skin.iter().fold(f32::MAX, |m, p| m.min(p[1]));
+    let seat = |p: &&[f32; 3]| (0.84..0.98).contains(&(p[1] - floor)) && p[0].abs() < 0.2;
+    let back = skin
+        .iter()
+        .filter(seat)
+        .min_by(|a, b| a[2].total_cmp(&b[2]))
+        .unwrap();
+    let level = |p: &&[f32; 3]| (p[1] - back[1]).abs() < 0.008 && p[0].abs() < 0.2;
+    let front = skin.iter().filter(level).fold(f32::MIN, |m, p| m.max(p[2]));
+    let depth = 100.0 * (front - back[2]);
+    println!("{depth} cm deep");
+    assert!((21.2..24.3).contains(&depth), "{depth} cm deep");
+    let side = skin
+        .iter()
+        .filter(level)
+        .filter(|p| (0.11..0.13).contains(&p[0].abs()))
+        .fold(f32::MAX, |m, p| m.min(p[2]));
+    let falls = 100.0 * (side - back[2]);
+    println!("falls {falls} cm");
+    assert!(falls > 2.0, "only {falls} cm rounder toward the side");
+}

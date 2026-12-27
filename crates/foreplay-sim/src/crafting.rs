@@ -1,6 +1,6 @@
 //! Deterministic crafting queue with upfront reservation, per-batch delivery, and exact cancel refunds.
 
-use bevy_ecs::prelude::{Commands, Component, Entity, Query, Res, ResMut, Resource};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource};
 use serde::{Deserialize, Serialize};
 
 use crate::SimError;
@@ -244,7 +244,7 @@ impl CraftingQueue {
 fn find_entity_for_inv(
     stable: StableSimId,
     index: &StableEntityIndex,
-    inventories: &Query<(Entity, &StableSimId, &mut SimInventory)>,
+    inventories: &Query<(Entity, &StableSimId, &mut SimInventory, Has<DirtyInventory>)>,
 ) -> Option<Entity> {
     if let Some(e) = index.get(stable)
         && inventories.contains(e)
@@ -253,8 +253,8 @@ fn find_entity_for_inv(
     }
     inventories
         .iter()
-        .find(|(_, id, _)| **id == stable)
-        .map(|(e, _, _)| e)
+        .find(|(_, id, _, _)| **id == stable)
+        .map(|(e, _, _, _)| e)
 }
 
 fn find_entity_for_queue(
@@ -283,7 +283,7 @@ pub fn step_crafting(
     items: Res<SimItemCatalog>,
     index: Res<StableEntityIndex>,
     mut queues: Query<(Entity, &StableSimId, &mut CraftingQueue)>,
-    mut inventories: Query<(Entity, &StableSimId, &mut SimInventory)>,
+    mut inventories: Query<(Entity, &StableSimId, &mut SimInventory, Has<DirtyInventory>)>,
 ) {
     if !cmd_queue.is_empty() {
         for cmd in cmd_queue.drain() {
@@ -306,12 +306,14 @@ pub fn step_crafting(
                         });
                         continue;
                     };
-                    if let (Ok((_, _, mut queue)), Ok((_, _, mut inv))) =
+                    if let (Ok((_, _, mut queue)), Ok((_, _, mut inv, is_dirty))) =
                         (queues.get_mut(q_entity), inventories.get_mut(a_entity))
                     {
                         match queue.enqueue(actor, recipe, batches, &recipes, &mut inv) {
                             Ok(job_id) => {
-                                commands.entity(a_entity).insert(DirtyInventory);
+                                if !is_dirty {
+                                    commands.entity(a_entity).insert(DirtyInventory);
+                                }
                                 outcomes.push(SimOutcome::CraftEnqueued {
                                     station,
                                     job_id,
@@ -340,12 +342,14 @@ pub fn step_crafting(
                         });
                         continue;
                     };
-                    if let (Ok((_, _, mut queue)), Ok((_, _, mut inv))) =
+                    if let (Ok((_, _, mut queue)), Ok((_, _, mut inv, is_dirty))) =
                         (queues.get_mut(q_entity), inventories.get_mut(a_entity))
                     {
                         match queue.cancel(job_id, &mut inv, &items) {
                             Ok(refunded_batches) => {
-                                commands.entity(a_entity).insert(DirtyInventory);
+                                if !is_dirty {
+                                    commands.entity(a_entity).insert(DirtyInventory);
+                                }
                                 outcomes.push(SimOutcome::CraftCancelled {
                                     station,
                                     job_id,
@@ -379,12 +383,14 @@ pub fn step_crafting(
 
         if let Some(recipe) = recipes.get(recipe_id) {
             if let Some(owner_entity) = find_entity_for_inv(owner, &index, &inventories)
-                && let Ok((_, _, mut inv)) = inventories.get_mut(owner_entity)
+                && let Ok((_, _, mut inv, is_dirty)) = inventories.get_mut(owner_entity)
             {
                 for out in &recipe.outputs {
                     let _ = inv.add(out.item, out.quantity, &items);
                 }
-                commands.entity(owner_entity).insert(DirtyInventory);
+                if !is_dirty {
+                    commands.entity(owner_entity).insert(DirtyInventory);
+                }
             }
             job.completed_batches += 1;
             let completed_batches = job.completed_batches;
@@ -533,5 +539,115 @@ mod tests {
             .enqueue(StableSimId(1), recipe_id, 1, &recipes, &mut inv)
             .unwrap_err();
         assert_eq!(err, SimError::CraftQueueFull { max_len: 4 });
+    }
+
+    #[test]
+    fn step_crafting_skips_dirty_reinsert_and_preserves_digest() {
+        use bevy_ecs::prelude::Changed;
+
+        use crate::{SimConfig, SimWorld};
+
+        fn run_scenario(pre_dirty: bool) -> (u64, u32, u32, usize) {
+            let mut world = SimWorld::new(SimConfig::default());
+            let (ore, ingot, smelter, recipe_id) = {
+                let mut interner = world.world_mut().resource_mut::<StringInterner>();
+                (
+                    interner.intern_item("iron_ore"),
+                    interner.intern_item("iron_ingot"),
+                    interner.intern_station("smelter"),
+                    interner.intern_recipe("smelt_iron"),
+                )
+            };
+            {
+                let mut items = world.world_mut().resource_mut::<SimItemCatalog>();
+                items.register(SimItemDef {
+                    id: ore,
+                    max_stack: 50,
+                    weight: 1.0,
+                    equip_slot: None,
+                });
+                items.register(SimItemDef {
+                    id: ingot,
+                    max_stack: 50,
+                    weight: 1.0,
+                    equip_slot: None,
+                });
+            }
+            world
+                .world_mut()
+                .resource_mut::<RecipeCatalog>()
+                .register(SimRecipe {
+                    id: recipe_id,
+                    station: Some(smelter),
+                    inputs: vec![RecipeIngredient {
+                        item: ore,
+                        quantity: 2,
+                    }],
+                    outputs: vec![RecipeIngredient {
+                        item: ingot,
+                        quantity: 1,
+                    }],
+                    duration_ticks: 2,
+                });
+
+            let mut inv = SimInventory::new(10, 100.0);
+            inv.add(ore, 10, world.world().resource::<SimItemCatalog>())
+                .unwrap();
+            let actor = world.spawn_sim_entity(inv);
+            let station = world.spawn_sim_entity(CraftingQueue::bench(smelter));
+            let actor_ent = world.entity_of(actor).unwrap();
+
+            if pre_dirty {
+                world
+                    .world_mut()
+                    .entity_mut(actor_ent)
+                    .insert(DirtyInventory);
+            }
+            world.world_mut().clear_trackers();
+
+            // Enqueue 2 batches, let 1st batch complete (tick 2), then cancel remaining batch.
+            world.push_craft_cmd(CraftCmd::Enqueue {
+                station,
+                actor,
+                recipe: recipe_id,
+                batches: 2,
+            });
+            world.step_tick();
+            assert!(world.world().entity(actor_ent).contains::<DirtyInventory>());
+            world.step_tick();
+            let job_id = world
+                .world()
+                .get::<CraftingQueue>(world.entity_of(station).unwrap())
+                .unwrap()
+                .active
+                .as_ref()
+                .unwrap()
+                .job_id;
+            world.push_craft_cmd(CraftCmd::Cancel {
+                station,
+                actor,
+                job_id,
+            });
+            world.step_tick();
+
+            let mut changed_q = world
+                .world_mut()
+                .query_filtered::<Entity, Changed<DirtyInventory>>();
+            let changed_count = changed_q.iter(world.world()).count();
+            let (ore_count, ingot_count) = {
+                let final_inv = world.world().get::<SimInventory>(actor_ent).unwrap();
+                (final_inv.count(ore), final_inv.count(ingot))
+            };
+            (world.digest(), ore_count, ingot_count, changed_count)
+        }
+
+        let (digest_clean, ore_clean, ingot_clean, changed_clean) = run_scenario(false);
+        let (digest_dirty, ore_dirty, ingot_dirty, changed_dirty) = run_scenario(true);
+
+        assert_eq!(digest_clean, digest_dirty);
+        assert_eq!((ore_clean, ingot_clean), (8, 1));
+        assert_eq!((ore_dirty, ingot_dirty), (8, 1));
+        assert_eq!(changed_clean, 1);
+        assert_eq!(changed_dirty, 0);
     }
 }

@@ -7,7 +7,7 @@ use crate::swim::{Way, water};
 /// The way of this kind; one that is not named here gets it from its stroke.
 pub(super) fn of(plan: &Plan) -> &'static Way {
     match plan.name {
-        "trout" => &water::TROUT,
+        "trout" | "koi" | "goldkoi" | "carp" => &water::TROUT,
         "kingsalmon" => &water::SALMON,
         "sardine" | "anchovy" => &water::SARDINE,
         "roosterfish" | "dorado" | "greenjack" => &water::JACK,

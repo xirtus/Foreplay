@@ -73,3 +73,25 @@ crates/foreplay-fauna/tools/test_all.sh
 minutes, a whole fox one. Draw one or two at a time with 16 GB of memory, and
 not while tests run. GitHub does not run this crate's tests, so run all of them before
 you merge.
+
+## The coyote (2026-12-27)
+
+`Plan::coyote_lean` is the fox's recipe with two changes. Its chest and belly are 24 mm (of a wolf) deeper: with its fur a
+standing coyote's trunk is half as deep as it is high at the withers (0.46, 0.49 and 0.51 in three photographs), and a
+lean wolf's body came out at 0.42. Its tail reaches below the hocks. Its coat, and the lean fox's, is even: the locks
+hardly show, unlike a wolf's (`together` and `apart` in `examples/portrait/beast.rs`). Both coyotes are kept, and
+`Plan::coyote` stays the normal one, as Andreas chose for the wolf and the fox. A guess: how long the winter hair is.
+
+## The dogs (2026-12-27)
+
+Every dog is `wolf::lean(false)` stretched by the dials of its breed (`Shape` in `src/dog.rs`); before, it was the fuller
+wolf's body, and too heavy by half. What is particular to them:
+
+- Their weight is measured, not written down: `Plan::dog` weighs the body it has made. `tests/weights.rs` holds each
+  breed to the range of its standard. Height at the withers decides how large it is drawn, and short legs make the body
+  larger for its height: a dachshund needs `leg.long` near its end, or it weighs like a cat.
+- `MUSCLES` is read off plate 2 of Ellenberger, Baum and Dittrich's dog and stretched with the breed. How far they stand
+  out is a guess after Andreas's muscle sheets. Narrow, high ones look like cuts in the skin; broad, low ones like muscle.
+- A coat longer than the dial's middle stands on wool (`skin.lean`), as on the lean wolf; the tail's bones are thin and
+  the brush is hair.
+- Guesses: Labrador, dachshund and bulldog were shaped by weight and by eye, without a sheet of Andreas's.

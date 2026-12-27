@@ -35,6 +35,8 @@ const ANIMALS: &[Row] = &[
     Row { of: Plan::raccoon, real: [4.0, 9.0], share: RIGHT },
     // Digimouse (Dogdas and others 2007), a nude mouse of 28 g.
     Row { of: Plan::mouse, real: [0.018, 0.030], share: [0.84, 1.25] },
+    // Mean of 120 wild ones, 264 g with a spread of 88 (PMC8388387).
+    Row { of: Plan::rat, real: [0.176, 0.352], share: RIGHT },
     // Animal Diversity Web: 1.43 to 1.55. Its thighs are still too thick.
     Row { of: |s| Plan::hare(s, 0.0), real: [1.4, 1.6], share: [0.84, 1.32] },
     // Animal Diversity Web: 197 to 282 g.
@@ -43,6 +45,11 @@ const ANIMALS: &[Row] = &[
     // and others 2003).
     Row { of: Plan::elk, real: [290.0, 380.0], share: RIGHT },
     Row { of: Plan::elk_cow, real: [210.0, 280.0], share: RIGHT },
+    // Grown red stags of Scotland and the continent.
+    Row { of: Plan::stag, real: [160.0, 240.0], share: RIGHT },
+    // Rocky Mountain rams.
+    Row { of: Plan::bighorn, real: [102.0, 143.0], share: RIGHT },
+    Row { of: Plan::llama, real: [110.0, 200.0], share: RIGHT },
     // Riding camels; light Indian ones have 216 to 244 at 1.7 m.
     Row { of: Plan::camel, real: [400.0, 550.0], share: RIGHT },
     Row { of: Plan::cow, real: [300.0, 800.0], share: RIGHT },
@@ -65,20 +72,25 @@ const ANIMALS: &[Row] = &[
     // The lean fox, in the same source as the fuller one.
     Row { of: Plan::fox_lean, real: [4.6, 7.0], share: RIGHT },
 
+    // Dogs: the ranges of the breeds' standards; a dog's plan weighs what its
+    // body does. A standard dachshund has 7 to 15, a miniature up to 5.
+    Row { of: Plan::german_shepherd, real: [22.0, 40.0], share: RIGHT },
+    Row { of: Plan::labrador, real: [25.0, 36.5], share: RIGHT },
+    Row { of: Plan::husky, real: [16.0, 27.5], share: RIGHT },
+    Row { of: Plan::greyhound, real: [27.0, 40.0], share: RIGHT },
+    Row { of: Plan::bulldog, real: [18.0, 25.0], share: RIGHT },
+    Row { of: Plan::dachshund, real: [5.0, 15.0], share: RIGHT },
+
     // Not right yet. The upper share is what they have now: it may only fall.
     // The two fuller wolves are wanted as they are, beside the lean ones.
     // Butler and others 2006: females 38.9 to 42.4, males 46.2 to 48.1.
     Row { of: Plan::wolf_female, real: [38.0, 43.0], share: [0.84, 2.26] },
     Row { of: Plan::wolf_male, real: [43.0, 49.0], share: [0.84, 2.20] },
     // Way 2007: western 10.6 to 12.1, eastern 14.7 to 16.4.
+    Row { of: Plan::coyote_lean, real: [10.6, 16.4], share: RIGHT },
     Row { of: Plan::coyote, real: [10.6, 16.4], share: [0.84, 2.10] },
     // 25 grown red foxes of Egypt 4.7 to 5.3; northern ones are heavier.
     Row { of: Plan::fox, real: [4.6, 7.0], share: [0.84, 1.74] },
-    Row { of: Plan::german_shepherd, real: [22.0, 60.0], share: [0.84, 1.90] },
-    Row { of: Plan::labrador, real: [25.0, 45.0], share: [0.84, 1.57] },
-    Row { of: Plan::husky, real: [16.0, 40.0], share: [0.84, 1.67] },
-    Row { of: Plan::greyhound, real: [27.0, 60.0], share: [0.84, 1.45] },
-    Row { of: Plan::bulldog, real: [10.0, 25.0], share: [0.84, 2.12] },
     // East and Hofer 2013: 40 to 86.
     Row { of: Plan::hyena, real: [40.0, 86.0], share: RIGHT },
     // Animal Diversity Web: 15 to 35.

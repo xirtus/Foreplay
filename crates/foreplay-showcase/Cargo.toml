@@ -50,8 +50,9 @@ foreplay-flora = { path = "../foreplay-flora" }
 foreplay-soil = { path = "../foreplay-soil" }
 foreplay-wetness = { path = "../foreplay-wetness" }
 foreplay-motion = { path = "../foreplay-motion" }
+foreplay-rive = { path = "../foreplay-rive" }
 foreplay-people = { path = "../foreplay-people", features = ["parallel"] }
-foreplay-drape = { path = "../foreplay-drape" }
+foreplay-drape.workspace = true
 foreplay-anatomy = { path = "../foreplay-anatomy" }
 foreplay-skate = { path = "../foreplay-skate" }
 foreplay-skin = { path = "../foreplay-skin" }
@@ -67,6 +68,7 @@ gltf = { workspace = true }
 matsynth.workspace = true
 
 [dev-dependencies]
+foreplay-ir = { path = "../foreplay-ir" }
 foreplay-powder = { path = "../foreplay-powder" }
 foreplay-snow = { path = "../foreplay-snow" }
 

@@ -54,10 +54,10 @@ static ARM: Arm = Arm {
 
 fn paint(s: Spot) -> Vec3 {
     let tone = 0.88 + 0.24 * s.own;
-    let rim = smooth(0.80, 1.0, s.u);
-    let edge = smooth(0.70, 1.0, s.v.abs()).max(rim);
+    let rim = smooth(0.72, 0.95, s.u);
+    let edge = smooth(0.60, 0.95, s.v.abs()).max(rim);
     // Old feathers it has rubbed with mud keep the rust until they fall.
-    let mud = smooth(0.80, 0.86, s.own) * smooth(-0.3, 0.3, spots(vec2(3.0 * s.u + 40.0 * s.own, 2.0 * s.v)));
+    let mud = smooth(0.86, 0.96, s.own) * smooth(-0.3, 0.3, spots(vec2(3.0 * s.u + 40.0 * s.own, 2.0 * s.v)));
     match s.kind {
         COVERT | UPPER_COVERT => {
             let c = (GREY * 0.90).lerp(PALE, 0.25 * edge);
@@ -87,14 +87,16 @@ fn paint(s: Spot) -> Vec3 {
             let face = head * smooth(0.95, 1.55, s.r + 0.3 * odd);
             let neck = smooth(1.05, 0.75, s.q + 0.1 * odd);
             let c = GREY.lerp(PALE, 0.10 * neck + 0.10 * s.own);
-            let scale = smooth(0.95, 1.25, s.q) * smooth(2.1, 1.7, s.q);
-            let c = c * (1.0 - 0.34 * scale * smooth(1.0, 0.4, edge));
-            let c = c.lerp(PALE, 0.40 * edge * scale);
+            // Only the last of it shows from under the next.
+            let edge = smooth(0.84, 0.96, s.u + 0.05 * s.v * s.v);
+            let scale = smooth(0.80, 1.15, s.q) * smooth(2.1, 1.7, s.q);
+            let c = c * (1.0 - 0.34 * scale * (1.0 - edge));
+            let c = c.lerp(PALE * 0.85, 0.45 * edge * scale);
             let c = c.lerp(vec3(0.62, 0.58, 0.52), 0.85 * face);
             // The back of its head is darker, right behind the red.
             let nape = head * smooth(0.9, 0.3, s.r);
             let c = c.lerp(SLATE * 1.6, 0.70 * nape);
-            let mud = if kind == MANTLE { 0.7 * mud } else { 0.25 * mud * scale };
+            let mud = if kind == MANTLE { 0.7 * mud } else { 0.12 * mud * scale };
             c.lerp(RUST, mud) * tone
         }
     }
@@ -345,13 +347,13 @@ pub static SANDHILL: Kind = Kind {
         [0.0, 4.5],
         [0.15, 7.0],
         [0.4, 12.0],
-        [0.8, 24.0],
-        [1.2, 44.0],
-        [2.0, 58.0],
-        [3.0, 62.0],
+        [0.8, 19.0],
+        [1.2, 30.0],
+        [2.0, 42.0],
+        [3.0, 52.0],
         [4.0, 58.0],
     ],
-    slim: 0.32,
+    slim: 0.42,
     bare: |_, q| red(q),
     brow: 0.55,
     throat: 0.30,
@@ -370,7 +372,7 @@ pub static SANDHILL: Kind = Kind {
         ],
         hand: 300.0,
         arm: 330.0,
-        lance: 0.40,
+        lance: 0.0,
         small: 0.75,
         droop: 1.0,
     },
@@ -467,7 +469,7 @@ pub static SANDHILL: Kind = Kind {
     hunt: Hunt::Snatch,
     draft: 0.0,
     face: Face {
-        deep: 0.72,
+        deep: 0.84,
         hair: Some(hair),
         through: |q| slit(q, HOLE[0], HOLE[1], [1.7, 2.4]) - 0.5,
         ..Face::PLAIN

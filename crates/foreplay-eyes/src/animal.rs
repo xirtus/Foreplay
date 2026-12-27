@@ -132,6 +132,8 @@ pub enum AnimalEye {
     Manatee,
     /// Rainbow trout.
     Trout,
+    /// Common carp and koi.
+    Carp,
     /// Bluebarred parrotfish.
     Parrotfish,
     /// Rainbow wrasses: a copper ring in sea green.
@@ -237,6 +239,24 @@ pub enum AnimalEye {
     Eagle,
     /// The sandhill crane: orange.
     Crane,
+    /// The greater roadrunner: brown, with a narrow pale ring round the pupil.
+    Roadrunner,
+    /// Dark brown, round: a mallard's.
+    Mallard,
+    /// Komodo dragon: brown with a pale ring.
+    Komodo,
+    /// A pale axolotl's: dark, with a thin pale ring, no lids.
+    Axolotl,
+    /// American bullfrog: gold round a lying pupil.
+    Bullfrog,
+    /// American toad: coppery gold, a lying pupil.
+    Toad,
+    /// Desert tortoise: greenish yellow, flecked.
+    Tortoise,
+    /// The same of a goose, larger.
+    Goose,
+    /// And of a turkey.
+    Turkey,
     /// The red-tailed hawk: dark red brown when grown.
     Hawk,
     /// A deer's, larger and nearly black.
@@ -304,6 +324,7 @@ impl AnimalEye {
             Self::SpermWhale => 32.0,
             Self::Manatee => 9.5,
             Self::Trout => 6.5,
+            Self::Carp => 6.0,
             Self::Parrotfish => 7.5,
             Self::Wrasse => 2.6,
             Self::Tuna => 21.0,
@@ -357,6 +378,15 @@ impl AnimalEye {
             Self::Eagle => 13.5,
             Self::Hawk => 10.4,
             Self::Crane => 10.0,
+            Self::Mallard => 6.6,
+            Self::Komodo => 11.0,
+            Self::Axolotl => 1.9,
+            Self::Bullfrog => 7.0,
+            Self::Toad => 3.5,
+            Self::Tortoise => 4.6,
+            Self::Goose => 9.0,
+            Self::Turkey => 8.6,
+            Self::Roadrunner => 8.2,
             Self::Elk => 19.0,
             Self::Vulture => 8.6,
             Self::Coyote => 9.8,
@@ -391,6 +421,7 @@ impl AnimalEye {
             Self::Alligator => (0.55, Vec3::new(1.0, 1.0, 1.0), 0.0),
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
             Self::Trout
+            | Self::Carp
             | Self::Parrotfish
             | Self::Wrasse
             | Self::Tuna
@@ -1004,6 +1035,43 @@ impl AnimalEye {
                 white: DARK,
                 ..look(0.59, 0.42, round, [0.600, 0.140, 0.014], [0.450, 0.070, 0.010], RUFF)
             },
+            Self::Roadrunner => Look {
+                white: DARK,
+                zone: 0.13,
+                ..look(0.62, 0.44, round, [0.620, 0.480, 0.260], [0.120, 0.060, 0.026], RUFF)
+            },
+            Self::Komodo => Look {
+                mirror: 0.08,
+                white: DARK,
+                zone: 0.50,
+                ..look(0.62, 0.42, round, [0.420, 0.270, 0.080], [0.070, 0.036, 0.015], RUFF)
+            },
+            Self::Axolotl => Look {
+                white: Vec3::new(0.020, 0.016, 0.018),
+                zone: 0.62,
+                ..look(0.95, 0.60, round, [0.012, 0.010, 0.012], [0.045, 0.040, 0.045], [0.30, 0.27, 0.26])
+            },
+            Self::Bullfrog => Look {
+                mirror: 0.35,
+                white: DARK,
+                zone: 0.42,
+                ..look(0.93, 0.50, [1.22, 0.86], [0.780, 0.500, 0.090], [0.200, 0.095, 0.020], RUFF)
+            },
+            Self::Toad => Look {
+                mirror: 0.35,
+                white: DARK,
+                zone: 0.40,
+                ..look(0.93, 0.42, [1.45, 0.66], [0.720, 0.420, 0.090], [0.300, 0.140, 0.030], RUFF)
+            },
+            Self::Tortoise => Look {
+                white: DARK,
+                zone: 0.52,
+                ..look(0.68, 0.46, round, [0.260, 0.220, 0.070], [0.060, 0.050, 0.022], RUFF)
+            },
+            Self::Mallard | Self::Goose | Self::Turkey => Look {
+                white: DARK,
+                ..look(0.62, 0.45, round, [0.060, 0.028, 0.012], [0.040, 0.018, 0.008], RUFF)
+            },
             Self::Hawk => Look {
                 white: DARK,
                 ..look(0.585, 0.46, round, [0.230, 0.092, 0.030], [0.170, 0.062, 0.018], RUFF)
@@ -1226,6 +1294,22 @@ impl AnimalEye {
                     [0.70, 0.50, 0.17],
                 )
                 .foil([0.42, 0.33, 0.12], 0.42)
+            },
+            // A small pupil in a bright ring, the rest grey and dull gold.
+            Self::Carp => Look {
+                dome: 1.35,
+                drop: [0.0, 0.12],
+                zone: 0.06,
+                white: Vec3::new(0.30, 0.25, 0.15),
+                ..look(
+                    0.90,
+                    0.40,
+                    round,
+                    [0.86, 0.80, 0.58],
+                    [0.105, 0.085, 0.050],
+                    [0.20, 0.16, 0.08],
+                )
+                .foil([0.30, 0.25, 0.15], 0.10)
             },
             Self::Parrotfish => Look {
                 dome: 1.35,

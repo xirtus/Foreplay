@@ -1,6 +1,7 @@
 //! Animals: their hours, their water, what they fear, and who eats whom.
 
 use crate::brain::{FactId, TaskId};
+use crate::living::chase::{self, Legs, Match};
 use crate::living::land::{PlaceId, PlaceKind};
 use crate::living::life::*;
 use crate::living::mind::Offer;
@@ -8,6 +9,11 @@ use crate::living::minds::{Wild, wild};
 use crate::living::nature::{CARCASS_OFFER_MEAT, Season};
 use crate::living::story::What;
 use crate::living::world::{Purse, World};
+use crate::living::wounds::{Blow, How};
+
+/// So hungry hunters come out in the wrong hours. GUESS, set so that lions and hyenas make about
+/// 15 % of their kills between 8 and 16 (Droege 2017, PMC5215178).
+const STRAYS: f32 = 0.35;
 
 /// Which three hours of the day.
 fn part_of_day(at: Time) -> usize {
@@ -30,7 +36,7 @@ impl World {
             .map_or(0.0, |f| f.1)
     }
 
-    /// What this animal has learned to expect of a water at an hour, 0 to 1.
+    /// What somebody has learned to expect of a place at an hour, 0 to 1.
     pub(crate) fn expects_harm(&self, id: Id, place: PlaceId, at: Time) -> f32 {
         self.beings[id as usize]
             .bad_hours
@@ -41,11 +47,12 @@ impl World {
 
     /// How it went at a water at this hour. One bad time is learned nearly at once, and it
     /// takes many quiet ones to forget it. Hunters that change their hours are learned anew.
-    fn learns_hour(&mut self, id: Id, place: PlaceId, harm: f32) {
-        if self.is_person(id) || self.kind(place) != PlaceKind::Waterhole {
+    /// People learn the hours of a street the same way ([`World::peril_at`]).
+    pub(crate) fn learns_hour(&mut self, id: Id, place: PlaceId, at: Time, harm: f32) {
+        if !self.is_person(id) && self.kind(place) != PlaceKind::Waterhole {
             return;
         }
-        let part = part_of_day(self.now);
+        let part = part_of_day(at);
         let all = &mut self.beings[id as usize].bad_hours;
         let i = match all.iter().position(|h| h.0 == place) {
             Some(i) => i,
@@ -69,8 +76,8 @@ impl World {
 
     pub(crate) fn frighten(&mut self, id: Id, place: PlaceId, by: f32) {
         // A quarrel at the water is no reason to change one's hours, a hunter is.
-        if by >= 0.5 {
-            self.learns_hour(id, place, (by * 1.4).min(1.0));
+        if by >= 0.5 && !self.is_person(id) {
+            self.learns_hour(id, place, self.now, (by * 1.4).min(1.0));
         }
         let fear = &mut self.beings[id as usize].fear;
         match fear.iter_mut().find(|f| f.0 == place) {
@@ -102,6 +109,15 @@ impl World {
         };
         if self.is_pet(id) {
             return self.weigh_pet(id, awake);
+        }
+        // Hours are a habit. An empty stomach breaks it, and a hunter comes out by day.
+        let awake = if sleeps || n.prey.is_empty() {
+            awake
+        } else {
+            awake.max(((hunger - STRAYS) * 2.0).clamp(0.0, 0.9))
+        };
+        if n.sea {
+            return self.weigh_sea(id, awake);
         }
         let known = [
             (f.hunger, hunger),
@@ -150,8 +166,17 @@ impl World {
                 .fold(6000.0, f32::min)
         };
         let hidden = |p: PlaceId| metres(p) / 2500.0 + water(p) / 5000.0 + self.fear_of(id, p);
-        let den = wild(&[PlaceKind::Woods, PlaceKind::Ridge, PlaceKind::Meadow])
-            .filter(|&p| self.kind(p) == n.den)
+        // Prides and packs that are not full lie in the shade by the water, where prey must come:
+        // lions stay six to seven hours at a time (Hwange, pcjournal.705).
+        let waits = n.herd > 1 && !n.prey.is_empty() && n.mass > 20.0 && hunger > 0.45;
+        let dens = &[
+            PlaceKind::Woods,
+            PlaceKind::Ridge,
+            PlaceKind::Meadow,
+            PlaceKind::Waterhole,
+        ];
+        let den = wild(dens)
+            .filter(|&p| self.kind(p) == n.den || waits && self.kind(p) == PlaceKind::Waterhole)
             .min_by(|&a, &b| hidden(a).total_cmp(&hidden(b)))
             .unwrap_or(at);
         let spread = (id % 5) as Time * 11 * MINUTE;
@@ -490,13 +515,16 @@ impl World {
         if self.is_pet(id) && !self.kind(here).wild() {
             return;
         }
-        let others: Vec<Id> = self.land.places[here as usize]
+        let mut others: Vec<Id> = self.land.places[here as usize]
             .here
             .iter()
             .copied()
             .filter(|&o| o != id && self.beings[o as usize].trip.is_none())
             .collect();
         let me = self.species(id);
+        if me.nature().sea {
+            self.best_first(me, &mut others);
+        }
         for &o in &others {
             if !self.beings[id as usize].alive || self.beings[id as usize].trip.is_some() {
                 return;
@@ -506,10 +534,17 @@ impl World {
             }
             match self.beings[o as usize].soul {
                 Soul::Animal(s) => {
+                    if self.kind(here) == PlaceKind::Offshore || self.clears_the_bay(id, o, here) {
+                        continue;
+                    }
                     if self.hunts(id, me, s) {
                         self.try_kill(id, o, here);
                     } else if self.hunts(o, s, me) {
                         self.try_kill(o, id, here);
+                    } else if me != s && s == Species::Hippo {
+                        self.clears_the_water(o, id, here);
+                    } else if me != s && me == Species::Hippo {
+                        self.clears_the_water(id, o, here);
                     } else {
                         self.face(id, o, here);
                     }
@@ -535,18 +570,21 @@ impl World {
     fn hunts(&self, hunter: Id, h: Species, prey: Species) -> bool {
         let b = &self.beings[hunter as usize];
         h.nature().prey.iter().any(|p| p.0 == prey)
-            && b.hunger > if b.act == Act::Hunt { 0.25 } else { 0.55 }
-            && b.act != Act::Rest
+            && (prey != Species::SeaOtter || self.mistakes(hunter))
+            && b.hunger > if b.act == Act::Hunt { 0.25 } else if b.act == Act::Rest && self.kind(b.at) == PlaceKind::Waterhole { 0.5 } else { 0.55 }
+            // What waits by the water or in it is never quite asleep, and the starving wake up.
+            && (b.act != Act::Rest || self.kind(b.at) == PlaceKind::Waterhole || b.hunger > 0.8)
+    }
+
+    /// How well this body runs today: born so, fed, rested and healthy.
+    pub(crate) fn fit(&self, id: Id) -> f32 {
+        let b = &self.beings[id as usize];
+        chase::born(id) * (0.55 + 0.45 * b.health) * (1.0 - 0.12 * b.hunger.max(b.thirst))
     }
 
     fn try_kill(&mut self, hunter: Id, prey: Id, here: PlaceId) {
         let (h, p) = (self.species(hunter), self.species(prey));
-        let base = h
-            .nature()
-            .prey
-            .iter()
-            .find(|x| x.0 == p)
-            .map_or(0.0, |x| x.1);
+        let Some(both) = Match::of(h, p) else { return };
         // Many eyes see more. Drinking heads are down. The hidden are hard to find.
         let eyes = self.land.places[here as usize]
             .here
@@ -564,7 +602,6 @@ impl World {
         } else {
             0.8
         };
-        let weak = 1.4 - 0.4 * self.beings[prey as usize].health;
         // The last ones left have the best hiding places.
         let town = self.beings[prey as usize].town;
         let cap = self.carries(town, p) as f32;
@@ -574,10 +611,38 @@ impl World {
             1.0
         };
         let pack = 1.0 + 0.3 * self.packmates(hunter, here).min(2) as f32;
-        let chance =
-            1.15 * pack * few * base * guard * night * weak * (1.0 + self.kind(here).cover())
-                / (0.6 + 0.4 * eyes.min(6.0).sqrt());
-        let won = self.rng.chance(chance);
+        let unseen = 1.15 * pack * few * guard * night * (1.0 + self.kind(here).cover())
+            / (0.6 + 0.4 * eyes.min(6.0).sqrt());
+        // It creeps up as far as it can, and goes for the slowest it can see from there.
+        let away = both.creeps * self.rng.unit() / unseen.max(0.05);
+        let prey = self.land.places[here as usize]
+            .here
+            .iter()
+            .copied()
+            .filter(|&o| {
+                let b = &self.beings[o as usize];
+                b.alive && b.trip.is_none() && b.soul == Soul::Animal(p) && !self.is_pet(o)
+            })
+            .take(chase::SEEN)
+            .chain([prey])
+            .min_by(|&a, &b| self.fit(a).total_cmp(&self.fit(b)))
+            .unwrap_or(prey);
+        let ground = 1.0 + chase::GROUND * self.rng.range(-1.0, 1.0);
+        let fit = [self.fit(hunter), self.fit(prey) * ground];
+        let reached = away < both.gets(fit[1] / fit[0]);
+        // The strong tear themselves loose, more easily from one than from three.
+        let holds = both.holds * pack * (1.0 + 2.0 * (1.0 - fit[1] / ground).max(0.0));
+        let won = reached
+            && (both.holds > 0.99 || self.rng.chance(holds))
+            && !self.comes_between(hunter, prey, here);
+        // What they ran, for the story and for their legs.
+        let ran = chase::run(
+            Legs::of(h).at(fit[0]),
+            Legs::of(p).at(fit[1]),
+            away.min(400.0),
+            chase::safe(p),
+        );
+        let metres = ran.metres.round() as i64;
         let herd: Vec<Id> = self.land.places[here as usize]
             .here
             .iter()
@@ -586,11 +651,16 @@ impl World {
             .collect();
         if won {
             let cause = self.beings[prey as usize].threads.body;
-            let e = self.note(What::Killed, hunter, Some(prey), Some(here), cause, 0);
+            let e = self.note(What::Killed, hunter, Some(prey), Some(here), cause, metres);
             self.die(prey, Some(hunter), e);
             if let Some(c) = self.carcasses.last_mut().filter(|c| c.of == prey) {
                 let full = h.nature().mass * 0.16;
-                let eats = (self.beings[hunter as usize].hunger * full).min(c.meat);
+                // A shark bites an otter and lets go of it.
+                let eats = if p == Species::SeaOtter {
+                    0.0
+                } else {
+                    (self.beings[hunter as usize].hunger * full).min(c.meat)
+                };
                 c.meat -= eats;
                 let b = &mut self.beings[hunter as usize];
                 b.hunger = (b.hunger - eats / full).max(0.0);
@@ -598,7 +668,16 @@ impl World {
             }
             self.start(hunter, Act::Rest, 2 * HOUR);
         } else {
-            self.note(What::Escaped, prey, Some(hunter), Some(here), 0, 0);
+            if reached {
+                // Both carry something away from it, and neither is quick for a while.
+                let heavy = (p.nature().mass / h.nature().mass / 4.0).min(1.0);
+                for (id, most) in [(prey, 0.30), (hunter, 0.22 * heavy)] {
+                    let by = most * self.rng.unit();
+                    let b = &mut self.beings[id as usize];
+                    b.health = (b.health - by).max(b.health.min(0.2));
+                }
+            }
+            self.note(What::Escaped, prey, Some(hunter), Some(here), 0, metres);
             self.frighten(prey, here, 0.7);
             self.flee(prey, here);
             // Everybody has seen it now. Out of breath, it waits for the next chance.
@@ -653,6 +732,9 @@ impl World {
         ) {
             return;
         }
+        if self.at_the_edge(id, person, here) {
+            return;
+        }
         // Over berries, a bear does not make room.
         if s == Species::Bear
             && self.beings[person as usize].act == Act::Forage
@@ -662,7 +744,7 @@ impl World {
             if self.rng.chance(0.12) {
                 let e = self.note(What::Mauled, id, Some(person), Some(here), why, 0);
                 let hit = self.rng.range(0.2, 0.6);
-                self.hurt(person, hit, Some(id), e);
+                self.struck(person, Blow::new(How::Teeth, hit), Some(id), e);
             } else {
                 self.note(What::Scared, person, Some(id), Some(here), why, 0);
             }
@@ -679,7 +761,7 @@ impl World {
             {
                 let e = self.note(What::Mauled, id, Some(person), Some(here), 0, 0);
                 let hit = self.rng.range(0.3, 0.8);
-                self.hurt(person, hit, Some(id), e);
+                self.struck(person, Blow::new(How::Teeth, hit), Some(id), e);
                 self.frighten(id, here, 1.0);
                 if self.beings[person as usize].alive {
                     let around: Vec<Id> = self.land.places[here as usize]
@@ -714,7 +796,7 @@ impl World {
         match act {
             Act::Drink => {
                 self.beings[id as usize].thirst = 0.0;
-                self.learns_hour(id, at, 0.0);
+                self.learns_hour(id, at, self.now, 0.0);
                 self.tally.drinks += 1;
             }
             Act::Graze => {

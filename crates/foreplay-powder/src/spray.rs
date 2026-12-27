@@ -15,8 +15,9 @@ use foreplay_lattice::pile::{Habit, Pile, Plane, Stone};
 use foreplay_lattice::shatter::Stuff;
 use foreplay_lattice::util::{V3, v3};
 use foreplay_motion::tumble::Hit;
+use foreplay_snow::cover::Fall;
 use bevy_math::{Quat, Vec3};
-use std::collections::HashMap;
+use crate::cells::{Cells, Marks};
 
 /// Density of a lump of fresh snow that has been thrown, and of the bits that dust is made of, kg/m3.
 pub const LUMP: f32 = 120.0;
@@ -107,7 +108,7 @@ impl Clump {
 /// The air that the snow moves, in cells.
 #[derive(Clone, Debug, Default)]
 pub struct Air {
-    cells: HashMap<[i32; 3], Vec3>,
+    cells: Cells<[i32; 3], Vec3>,
 }
 
 impl Air {
@@ -145,7 +146,7 @@ impl Air {
 
     /// What the snow in each cell weighs (kg) and carries (kg m/s) becomes one with the air there. A cell
     /// of air weighs 17 g; full of dust it is ten times as heavy, goes on as far and falls as fast.
-    fn load(&mut self, dt: f32, snow: &HashMap<[i32; 3], (f32, Vec3)>) {
+    fn load(&mut self, dt: f32, snow: &Cells<[i32; 3], (f32, Vec3)>) {
         let own = Self::RHO * Self::CELL.powi(3);
         for (c, (kg, p)) in snow {
             let v = self.cells.entry(*c).or_default();
@@ -154,13 +155,13 @@ impl Air {
     }
 
     /// The air goes on where it was going, drags its neighbours along and tires.
-    fn step(&mut self, dt: f32, snow: &HashMap<[i32; 3], (f32, Vec3)>) {
+    fn step(&mut self, dt: f32, snow: &Cells<[i32; 3], (f32, Vec3)>) {
         let own = Self::RHO * Self::CELL.powi(3);
         let was = std::mem::take(self);
-        let mut to: HashMap<[i32; 3], Vec3> = HashMap::with_capacity(was.cells.len() * 2);
+        let mut to: Cells<[i32; 3], Vec3> = Cells::default();
         let near = |c: [i32; 3]| (0..3).flat_map(move |a| [-1, 1].map(|d| { let mut n = c; n[a] += d; n }));
-        let all: std::collections::HashSet<[i32; 3]> = was.cells.keys().flat_map(|c| near(*c).chain([*c])).collect();
-        for c in all {
+        let all: Marks<[i32; 3]> = was.cells.keys().flat_map(|c| near(*c).chain([*c])).collect();
+        let next = |c: [i32; 3]| {
             let p = (Vec3::from(c.map(|i| i as f32)) + 0.5) * Self::CELL;
             let here = was.at(p);
             let v = was.at(p - here * dt);
@@ -169,9 +170,19 @@ impl Air {
             let light = own / (own + snow.get(&c).map_or(0.0, |s| s.0));
             let mix = (0.6 * (here.length() + round.length()) * dt / Self::CELL).min(0.5) * light;
             let v = v.lerp(round, mix) * (1.0 - 0.7 * light * dt);
-            if v.length_squared() > 0.0025 {
-                to.insert(c, v);
-            }
+            (v.length_squared() > 0.0025).then_some((c, v))
+        };
+        let all: Vec<[i32; 3]> = all.into_iter().collect();
+        // Every cell by itself, so a big cloud is shared out.
+        let hands = if all.len() < 8000 { 1 } else { std::thread::available_parallelism().map_or(1, usize::from).min(8) };
+        if hands == 1 {
+            to.extend(all.into_iter().filter_map(next));
+        } else {
+            let parts = std::thread::scope(|on| {
+                let parts: Vec<_> = all.chunks(all.len().div_ceil(hands)).map(|part| on.spawn(move || part.iter().filter_map(|c| next(*c)).collect::<Vec<_>>())).collect();
+                parts.into_iter().map(|p| p.join().expect("air")).collect::<Vec<_>>()
+            });
+            to.extend(parts.into_iter().flatten());
         }
         self.cells = to;
     }
@@ -342,6 +353,21 @@ impl Spray {
         }
     }
 
+    /// Snow that has lost its hold, as [`foreplay_snow::cover::Cover`] tells it, begins to fall, in puffs of about `per` kg.
+    pub fn pour(&mut self, falls: &[Fall], per: f32) {
+        for f in falls {
+            // It is weak, or it would not have come down: hit as hard as snow that falls on snow from a metre.
+            let snow = Break::new(f.rho, self.celsius, 4.4, 0.35);
+            let n = (f.kg / per + self.roll()) as usize;
+            for _ in 0..n.min(self.most - self.clumps.len().min(self.most)) {
+                let r: [f32; 4] = std::array::from_fn(|_| self.roll());
+                let at = Vec3::new(f.x + 0.06 * (r[0] - 0.5), f.from.max(f.to - 2.5) + (f.to - f.from).min(2.5) * r[1], f.z + 0.06 * (r[2] - 0.5));
+                let way = Vec3::new(r[2] - 0.5, -r[3], r[0] - 0.5) * 0.5;
+                self.add(&snow, f.kg / n.max(1) as f32, at, way);
+            }
+        }
+    }
+
     /// Snow that would be inside somebody slides along them instead.
     fn round(limbs: &[Limb], at: &mut Vec3, velocity: &mut Vec3, dt: f32, big: f32) {
         for l in limbs {
@@ -367,11 +393,18 @@ impl Spray {
 
     /// `dt` seconds on; `ground` is how high the snow lies. Gives back what has landed.
     pub fn step(&mut self, dt: f32, ground: impl Fn(f32, f32) -> f32) -> Vec<Clump> {
+        self.step_among(dt, |p| ground(p.x, p.z), false)
+    }
+
+    /// The same where there are rock walls and hollows: `ground` is the height of what lies under a place. Something that
+    /// flies into a step higher than half a metre hits a wall there, and falls on; and nothing comes to rest beside such a step.
+    pub fn step_among(&mut self, dt: f32, ground: impl Fn(Vec3) -> f32, walls: bool) -> Vec<Clump> {
+        const WALL: f32 = 0.5;
         let mut down = vec![];
         let mut clumps = std::mem::take(&mut self.clumps);
         // The drag of a rough ball, and Stokes' for the finest: how much of its own way a bit loses in this step.
         let drag = |c: &Clump, off: Vec3| 0.75 * 1.29 / (LUMP * c.size) * off.length() + 18.0 * 1.7e-5 / (LUMP * c.size * c.size);
-        let mut snow: HashMap<[i32; 3], (f32, Vec3)> = HashMap::new();
+        let mut snow: Cells<[i32; 3], (f32, Vec3)> = Cells::default();
         for c in &clumps {
             let off = c.velocity - self.wind - self.air.at(c.at);
             let k = drag(c, off) * dt;
@@ -403,7 +436,23 @@ impl Spray {
             if c.at.cmpge(lo).all() && c.at.cmple(hi).all() {
                 Self::round(&limbs, &mut c.at, &mut c.velocity, dt, 0.0);
             }
-            let up = c.at.y > ground(c.at.x, c.at.z);
+            let high = ground(c.at);
+            let mut up = c.at.y > high;
+            if walls && high - c.at.y > WALL {
+                let flat = c.velocity.with_y(0.0);
+                c.at -= flat * dt;
+                c.velocity -= flat * 1.15;
+                up = c.at.y > ground(c.at);
+            }
+            if walls && !up {
+                // Nothing lies on a wall: it goes over the edge and on down.
+                let (way, low) = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].map(|w| (w, ground(c.at + w * 0.12))).into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).expect("four");
+                if low < c.at.y - WALL {
+                    c.at += way * 0.12;
+                    c.velocity = Vec3::new(0.0, 0.3 * c.velocity.y, 0.0) + way * 0.4;
+                    up = true;
+                }
+            }
             if !up {
                 down.push(*c);
             }
@@ -421,7 +470,7 @@ impl Spray {
     }
 
     /// The lumps fly, meet the snow and each other, roll and come to rest.
-    fn roll_on(&mut self, dt: f32, ground: impl Fn(f32, f32) -> f32, down: &mut Vec<Clump>) {
+    fn roll_on(&mut self, dt: f32, ground: impl Fn(Vec3) -> f32, down: &mut Vec<Clump>) {
         let (to, back) = (|p: Vec3| v3(p.x, p.y, p.z), |p: V3| Vec3::new(p.x, p.y, p.z));
         // The oldest are first. Those that lie go back into the snow when there are too many.
         let mut over = self.lumps.len().saturating_sub(self.heap);
@@ -446,7 +495,7 @@ impl Spray {
             .collect();
         self.pile.step(&mut stones, dt, |s, reach, out| {
             // It lies a little way in the snow.
-            let high = |x: f32, z: f32| ground(x, z) - 0.3 * s.r;
+            let high = |x: f32, z: f32| ground(Vec3::new(x, s.x.y, z)) - 0.3 * s.r;
             let here = high(s.x.x, s.x.z);
             if s.x.y - here > 3.0 * reach {
                 return;

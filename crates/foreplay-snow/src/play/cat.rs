@@ -1,21 +1,17 @@
 //! A tracked snowcat with a hydraulic blade. Its tracks press the snow, the blade cuts the ground to a
 //! set height and rolls a wave of snow ahead of itself, spilling some to the sides, and it breaks
-//! through built snow. Every kilogram it moves is put back somewhere. A port of the browser snowcat.
+//! through built snow. Every kilogram it moves is put back somewhere. A port of the browser snowcat;
+//! what it looks like is in [`super::machine`].
 use super::c3;
-use super::shapes::{ball, cuboid, cylinder, tube};
 use crate::debris::Sphere;
 use crate::util::{clamp, lerp};
-use crate::volume::{Blob, Mesh};
+use crate::volume::Blob;
 use crate::{Snow, v3};
 use bevy_math::{EulerRot, Quat, Vec2, Vec3};
-use std::f32::consts::{FRAC_PI_2, PI};
 
 /// Half the track gauge and half the length the hull is set on.
 const W: f32 = 0.54;
 const L: f32 = 0.95;
-/// Track loop: cleats per side, loop length.
-const N: usize = 32;
-const LOOP: f32 = 3.98;
 
 #[derive(Debug, Default)]
 pub struct Cat {
@@ -35,189 +31,20 @@ pub struct Cat {
     y: Option<f32>,
     /// snow being pushed, kg per second (smoothed)
     pub pile: f32,
-    pub body: Mesh,
-    /// the cab with its windows and lamps
-    pub cabin: Mesh,
-    pub blade: Mesh,
-    cleat: Mesh,
 }
 impl Cat {
     pub fn new() -> Cat {
-        Cat {
-            body: Self::body_mesh(),
-            cabin: Self::cab_mesh(),
-            blade: Self::blade_mesh(),
-            cleat: {
-                let mut m = Mesh::default();
-                cuboid(
-                    &mut m,
-                    Vec3::ZERO,
-                    Quat::IDENTITY,
-                    Vec3::new(0.46, 0.035, 0.10),
-                    13.0,
-                );
-                m
-            },
-            ..Default::default()
-        }
+        Cat::default()
     }
-    fn body_mesh() -> Mesh {
-        let mut m = Mesh::default();
-        let id = Quat::IDENTITY;
-        let rx = Quat::from_rotation_x;
-        let v = Vec3::new;
-        cuboid(&mut m, v(0.0, 0.74, -0.05), id, v(1.25, 0.42, 2.7), 11.0); // hull
-        cuboid(&mut m, v(0.0, 1.02, -0.90), id, v(1.30, 0.30, 1.0), 11.0); // engine deck
-        for i in 0..6 {
-            cuboid(
-                &mut m,
-                v(0.0, 1.185, -0.6 - i as f32 * 0.11),
-                id,
-                v(1.0, 0.02, 0.03),
-                13.0,
-            );
-        }
-        cuboid(
-            &mut m,
-            v(0.0, 1.55, 0.905),
-            rx(-0.27),
-            v(1.02, 0.52, 0.02),
-            7.0,
-        ); // windscreen
-        for s in [-1.0f32, 1.0] {
-            cuboid(
-                &mut m,
-                v(s * 0.618, 1.56, 0.22),
-                id,
-                v(0.02, 0.50, 0.78),
-                7.0,
-            );
-            cylinder(
-                &mut m,
-                v(s * 0.44, 0.98, 1.02),
-                rx(FRAC_PI_2),
-                0.085,
-                0.085,
-                0.05,
-                20,
-                14.0,
-            );
-            cylinder(
-                &mut m,
-                v(s * 0.4, 2.02, 0.55),
-                rx(FRAC_PI_2),
-                0.05,
-                0.05,
-                0.06,
-                14,
-                14.0,
-            );
-            cylinder(
-                &mut m,
-                v(s * 0.45, 0.70, 1.30),
-                rx(1.45),
-                0.035,
-                0.035,
-                0.8,
-                10,
-                13.0,
-            );
-            // track frames and road wheels
-            cuboid(&mut m, v(s * W, 0.25, 0.0), id, v(0.34, 0.30, 1.95), 13.0);
-            for i in 0..5 {
-                let wheel = Quat::from_rotation_z(FRAC_PI_2);
-                cylinder(
-                    &mut m,
-                    v(s * W, 0.23, -0.8 + i as f32 * 0.4),
-                    wheel,
-                    0.15,
-                    0.15,
-                    0.44,
-                    18,
-                    13.0,
-                );
-            }
-        }
-        cylinder(&mut m, v(0.45, 1.42, -0.95), id, 0.05, 0.05, 0.5, 12, 13.0); // exhaust
-        m
-    }
-    fn cab_mesh() -> Mesh {
-        let mut m = Mesh::default();
-        let (id, rx, v) = (Quat::IDENTITY, Quat::from_rotation_x, Vec3::new);
-        cuboid(&mut m, v(0.0, 1.42, 0.28), id, v(1.22, 1.02, 1.25), 11.0);
-        cuboid(
-            &mut m,
-            v(0.0, 1.55, 0.905),
-            rx(-0.27),
-            v(1.02, 0.52, 0.02),
-            7.0,
-        ); // windscreen
-        for s in [-1.0f32, 1.0] {
-            cuboid(
-                &mut m,
-                v(s * 0.618, 1.56, 0.22),
-                id,
-                v(0.02, 0.50, 0.78),
-                7.0,
-            );
-            cylinder(
-                &mut m,
-                v(s * 0.4, 2.02, 0.55),
-                rx(FRAC_PI_2),
-                0.05,
-                0.05,
-                0.06,
-                14,
-                14.0,
-            );
-        }
-        ball(&mut m, v(0.0, 2.02, 0.1), 0.07, 7, 14.0); // beacon
-        m
-    }
-    /// The mouldboard: a curved plate, ribs behind it and a cutting edge.
-    fn blade_mesh() -> Mesh {
-        let mut m = Mesh::default();
-        let turn = Quat::from_rotation_x(-0.15) * Quat::from_rotation_z(FRAC_PI_2);
-        tube(
-            &mut m,
-            Vec3::new(0.0, 0.52, -0.42),
-            turn,
-            0.62,
-            0.62,
-            2.35,
-            40,
-            11.0,
-            -0.72,
-            1.35,
-            true,
-        );
-        for s in [-1.0f32, 0.0, 1.0] {
-            cuboid(
-                &mut m,
-                Vec3::new(s * 0.9, 0.36, 0.10),
-                Quat::from_rotation_x(-0.2),
-                Vec3::new(0.05, 0.56, 0.09),
-                13.0,
-            );
-        }
-        cuboid(
-            &mut m,
-            Vec3::new(0.0, 0.035, 0.19),
-            Quat::IDENTITY,
-            Vec3::new(2.35, 0.05, 0.04),
-            13.0,
-        );
-        m
+    /// How far its tracks have run.
+    pub fn travel(&self) -> f32 {
+        self.s
     }
     pub fn turn(&self) -> Quat {
         Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, self.roll)
     }
     fn fwd(&self) -> Vec3 {
         Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos())
-    }
-    /// Where the blade hangs.
-    pub fn blade_at(&self) -> Vec3 {
-        self.p + self.turn() * Vec3::new(0.0, 0.02 + self.lift * 0.5, 1.62)
     }
     pub fn warp(&mut self, x: f32, z: f32, yaw: f32) {
         (self.p, self.yaw, self.v, self.y, self.here) =
@@ -279,10 +106,12 @@ impl Cat {
         let (bx, bz) = (self.p.x + f.x * 1.95, self.p.z + f.z * 1.95);
         let mut hit = false;
         if self.v > 0.2 && self.lift < 0.8 {
-            for i in -2..=2 {
-                let (x, z) = (bx + r.x * i as f32 * 0.48, bz + r.z * i as f32 * 0.48);
-                let y = s.f.surf(x, z);
-                for h in [0.25, 0.7] {
+            // From the tracks up to the roof, whatever is piled up before the blade: what that
+            // leaves hanging the cab knocks off.
+            let y = self.p.y;
+            for (ahead, i) in [1.95, 0.9].into_iter().flat_map(|a| (-3..=3).map(move |i| (a, i as f32 * 0.4))) {
+                let (x, z) = (self.p.x + f.x * ahead + r.x * i, self.p.z + f.z * ahead + r.z * i);
+                for h in [0.25, 0.7, 1.15, 1.6, 2.05] {
                     if s.w.sample(v3(x, y + h, z)) < 0.02 {
                         let seed = s.d.rng.f() * 90.0;
                         let kg = s.world_sub(
@@ -310,8 +139,7 @@ impl Cat {
                 }
             }
             if hit {
-                let y = s.f.surf(bx, bz) + 0.5;
-                s.world_fall(v3(bx, y, bz), 1.9);
+                s.world_fall(v3(bx, self.p.y + 1.0, bz), 2.4);
             }
         }
         if self.v.abs() > 0.05 {
@@ -425,40 +253,5 @@ impl Cat {
             1 => -fw * m,
             _ => fw * m,
         }
-    }
-    /// The cleats running round both track loops, in the world.
-    pub fn cleats(&self) -> Mesh {
-        let q = self.turn();
-        let mut m = Mesh::default();
-        let (l, r) = (1.42, 0.20);
-        let arc = PI * r;
-        for sd in [-1.0f32, 1.0] {
-            for i in 0..N {
-                let u = (i as f32 / N as f32 * LOOP - self.s).rem_euclid(LOOP);
-                let (y, z, th) = if u < l {
-                    (0.02, l / 2.0 - u, 0.0)
-                } else if u < l + arc {
-                    let t = (u - l) / r;
-                    (0.02 + r - t.cos() * r, -l / 2.0 - t.sin() * r, t)
-                } else if u < 2.0 * l + arc {
-                    (0.02 + 2.0 * r, -l / 2.0 + (u - l - arc), PI)
-                } else {
-                    let t = (u - 2.0 * l - arc) / r;
-                    (0.02 + r + t.cos() * r, l / 2.0 + t.sin() * r, PI + t)
-                };
-                let o = self.p + q * Vec3::new(sd * W, y + 0.05, z * 1.35);
-                let qq = q * Quat::from_rotation_x(th);
-                let base = (m.v.len() / 8) as u32;
-                for v in self.cleat.v.chunks_exact(8) {
-                    let (p, n) = (
-                        o + qq * Vec3::new(v[0], v[1], v[2]),
-                        qq * Vec3::new(v[3], v[4], v[5]),
-                    );
-                    m.v.extend_from_slice(&[p.x, p.y, p.z, n.x, n.y, n.z, v[6], v[7]]);
-                }
-                m.i.extend(self.cleat.i.iter().map(|i| i + base));
-            }
-        }
-        m
     }
 }

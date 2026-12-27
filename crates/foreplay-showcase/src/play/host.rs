@@ -189,7 +189,7 @@ impl HostSession {
     ///
     /// Each [`Self::frame`] also records the frame before while the game works out this one
     /// ([`crate::draw_aside`]; `FP_SIDE_BY_SIDE=0`: one after the other), so the first call shows
-    /// nothing yet. Friends at their games then pose beside that too, a picture late (`FP_POSE_ASIDE=0`: not).
+    /// nothing yet. The player seen from behind, friends at their games and raiders then pose beside that too, a picture late (`FP_POSE_ASIDE=0`: not).
     ///
     /// # Errors
     /// When there is no thread to be had; nothing changes then.
@@ -197,7 +197,14 @@ impl HostSession {
         let shower = Arc::new(Shower::start(self.renderer.device.clone(), show)?);
         if std::env::var("FP_SIDE_BY_SIDE").map_or(true, |v| v != "0") {
             let game = &mut self.game.inner;
-            game.alive.games.aside = std::env::var("FP_POSE_ASIDE").map_or(true, |v| v != "0");
+            let aside = std::env::var("FP_POSE_ASIDE").map_or(true, |v| v != "0");
+            game.alive.games.aside = aside;
+            game.combat.pose_aside(aside);
+            game.pose_aside = aside;
+            game.rpg.aside = aside;
+            if let Some(c) = &mut game.alive.crowd {
+                c.aside = aside;
+            }
             if let (Some(splats), Some(rain)) = (game.causal.painter(), game.alive.rain.painter()) {
                 self.drawer = Some(Drawer::start(splats, rain)?);
             }
@@ -630,6 +637,44 @@ mod tests {
         let (other, anyway) = (far(&shots[0], &shots[1]), far(&shots[0], &shots[2]));
         println!("{other} values differ, {anyway} between two others");
         assert!(other <= anyway * 2 + shots[0].len() / 500, "{other} {anyway}");
+    }
+
+    /// Far people and things with fewer triangles give the same picture as whole ones.
+    /// `FP_SHOTS=dir` keeps the pictures, `FP_AT` is another place than the harbour.
+    /// `cargo test -p foreplay-showcase --release far_things -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "builds the island and needs a Vulkan adapter"]
+    fn far_things_look_the_same() {
+        let at = std::env::var("FP_AT").unwrap_or_else(|_| "harbor".into());
+        let args: Vec<String> = ["--spawn", &at, "--width", "330", "--height", "180", "--fixed-res"].iter().map(|s| s.to_string()).collect();
+        let mut s = HostSession::new(&args).expect("session");
+        for _ in 0..8 {
+            s.frame(1.0 / 60.0);
+        }
+        // the lists come from a thread of their own, for what is drawn now; the island goes on
+        // loading meanwhile, so few frames keep this within 15 GB
+        for _ in 0..3 {
+            s.frame(0.0);
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+        let mut shots = Vec::new();
+        let mut tris = Vec::new();
+        for on in [true, false, true] {
+            s.renderer.far = on;
+            for _ in 0..2 {
+                s.frame(0.0);
+            }
+            let img = s.frame(0.0).clone();
+            tris.push(s.renderer.far_tris());
+            if let Some(dir) = std::env::var_os("FP_SHOTS") {
+                img.save(std::path::Path::new(&dir).join(format!("far-{at}-{}-{on}.png", shots.len()))).expect("a picture");
+            }
+            shots.push(img.into_raw());
+        }
+        let off = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(a, b)| a.abs_diff(**b) > 24).count() as f32 / a.len() as f32;
+        let (other, anyway) = (off(&shots[0], &shots[1]), off(&shots[0], &shots[2]));
+        println!("{at}: {} triangles that move, whole {}; {other:.5} of the picture differs, {anyway:.5} between two others", tris[0], tris[1]);
+        assert!(tris[0] * 2 < tris[1] && other <= anyway + 0.002, "{tris:?} {other} {anyway}");
     }
 
     /// The GPU draws while the CPU prepares the next frame: after a long pause the frame before is

@@ -14,6 +14,8 @@
 //!   (`--film 100,2200,60`: only every 60th of the scene's 60 a second, to look a long scene over)
 //! - `--beside 1,60,3.5`: with `--shots`, the camera goes along with rival 1 (3 is the walker), so many degrees from
 //!   where they face at first and so many metres away
+//! - `--cat 3.6,2,4.4,0,0.9,0.2,34`: with `--shots`, the camera goes along with the snowcat: its place and what it
+//!   looks at, both seen from the machine (left, up, ahead), and degrees of view
 //! - `--sound FILE.wav`: with the fixed scene, write what it sounds like
 use bevy_math::Vec2;
 use crate::Detail;
@@ -52,6 +54,7 @@ struct Options {
     film: Option<(u32, u32)>,
     every: u32,
     beside: Option<(usize, f32, f32)>,
+    cat: Option<[f32; 7]>,
     watch: Option<(f32, f32)>,
     sound: Option<String>,
     fight: Option<Level>,
@@ -81,6 +84,7 @@ fn options() -> Result<Options, Failure> {
         film: None,
         every: 2,
         beside: None,
+        cat: None,
         watch: None,
         sound: None,
         fight: None,
@@ -109,6 +113,10 @@ fn options() -> Result<Options, Failure> {
                 let n: Vec<f32> = v.split(',').map(str::parse).collect::<Result<_, _>>()?;
                 let [who, turn, far] = n[..] else { return Err("--beside wants who,degrees,metres".into()) };
                 o.beside = Some((who as usize, turn.to_radians(), far));
+            }
+            "--cat" => {
+                let n: Vec<f32> = value()?.split(',').map(str::parse).collect::<Result<_, _>>()?;
+                o.cat = Some(n.try_into().map_err(|_| "--cat wants seven numbers")?);
             }
             "--film" => {
                 let v = value()?;
@@ -394,6 +402,10 @@ fn scene(o: &Options, invite: Invite) -> Result<(), Failure> {
         let snap = show.snap(1.0 / 60.0);
         if show.on {
             i = show.step(&mut p, 1.0 / 60.0);
+            // A film of one scene ends with it.
+            if o.film.is_some() && Some(show.act) != o.show.map(|n| n % ACTS.len()) {
+                break;
+            }
             r.light = light(show.sky());
         } else {
             for (_, f) in CUES.iter().filter(|c| c.0 == n) {
@@ -414,6 +426,10 @@ fn scene(o: &Options, invite: Invite) -> Result<(), Failure> {
         }
         let t0 = Instant::now();
         p.update(1.0 / 60.0, &i);
+        if let Some([x, y, z, a, b, c, fov]) = o.cat.filter(|_| p.cat.here) {
+            let to = |v| crate::play::machine::inside(&p.cat, v);
+            p.view = Some(View { p: to(bevy_math::Vec3::new(x, y, z)), at: to(bevy_math::Vec3::new(a, b, c)), fov });
+        }
         sim.push(t0.elapsed().as_secs_f32() * 1e3);
         if o.beside.is_some() {
             // what there is to film, and when

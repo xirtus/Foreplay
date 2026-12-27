@@ -149,7 +149,13 @@ const AHEAD: Vec3 = vec3(0.0, 0.0, 1.0e4);
 
 fn walks(plan: &Plan, locks: usize, detail: f32) -> Animal {
     // A mouse's paws are lost at a deer's coarseness.
-    let mut body = plan.grow(0.0055 * (plan.hip / 0.5).clamp(0.05, 2.2) / detail.max(0.05));
+    let cell = 0.0055 * (plan.hip / 0.5).clamp(0.05, 2.2);
+    // Those that creep are long for their legs.
+    let cell = crate::herp::called(plan.name).map_or(cell, |k| {
+        let [low, high] = k.room();
+        (high - low).max_element() / 360.0
+    });
+    let mut body = plan.grow(cell / detail.max(0.05));
     if locks > 0 {
         body = body.furred(locks);
     }
@@ -601,6 +607,41 @@ fn spider_(name: &str) -> Animal {
     }
 }
 
+fn bug_(name: &str) -> Animal {
+    let plan = bug::called(name).expect("a small one");
+    let (what, long) = match plan.way {
+        bug::Way::Steps(_, long, _) => ("walk", long),
+        bug::Way::Rows(_, long) => ("skate", long),
+        bug::Way::Flaps(_, long) => ("fly", long),
+    };
+    let mut time = 0.0;
+    let goes = Clip::film(what, 12.0 * long, move |dt| {
+        let now = plan.pose(&plan.goes(time));
+        time += dt;
+        now
+    });
+    Animal {
+        stands: plan.pose(&bug::Hold::default()).joints,
+        ..Animal::new(plan.grow(decapod::Near::Close), vec![goes])
+    }
+}
+
+fn bat_(locks: usize) -> Animal {
+    let plan = Plan::bat(1);
+    let mut body = plan.grow(0.0009);
+    if locks > 0 {
+        body = body.furred(locks);
+    }
+    // About eleven strokes a second.
+    let mut beat = 0.0;
+    let fly = Clip::film("fly", 12.0 / 11.0, move |dt| {
+        let now = crate::herp::furred::stroke(&plan, beat);
+        beat = (beat + 11.0 * dt).fract();
+        now
+    });
+    Animal::new(body, vec![fly])
+}
+
 fn crawls(name: &str) -> Animal {
     let plan = decapod::called(name).expect("one with ten legs");
     let film = |name, seconds, place: Vec3| {
@@ -706,14 +747,25 @@ pub static ALL: &[Entry] = &[
     is("giraffe", "Masai giraffe", "Giraffa tippelskirchi", Land, Ready, Walks(Plan::giraffe)),
     is("hippo", "hippopotamus", "Hippopotamus amphibius", Land, Ready, Walks(Plan::hippo)),
     is("wildebeest", "blue wildebeest", "Connochaetes taurinus", Land, Ready, Walks(Plan::wildebeest)),
+    is("bighorn", "bighorn ram", "Ovis canadensis", Land, Growing, Walks(Plan::bighorn)),
+    is("llama", "llama", "Lama glama", Land, Growing, Walks(Plan::llama)),
     is("gazelle", "Thomson's gazelle", "Eudorcas thomsonii", Land, Growing, Walks(Plan::gazelle)),
     is("zebra", "plains zebra", "Equus quagga", Land, Ready, Walks(Plan::zebra)),
     is("crocodile", "Nile crocodile", "Crocodylus niloticus", Land, Ready, Walks(Plan::crocodile)),
+    is("komodo", "Komodo dragon", "Varanus komodoensis", Land, Ready, Walks(Plan::komodo)),
+    is("axolotl", "axolotl", "Ambystoma mexicanum", Shore, Ready, Walks(Plan::axolotl)),
+    is("bullfrog", "American bullfrog", "Lithobates catesbeianus", Shore, Ready, Walks(Plan::bullfrog)),
+    is("toad", "American toad", "Anaxyrus americanus", Land, Ready, Walks(Plan::toad)),
+    is("tortoise", "desert tortoise", "Gopherus agassizii", Land, Ready, Walks(Plan::tortoise)),
+    is("platypus", "platypus", "Ornithorhynchus anatinus", Shore, Ready, Walks(Plan::platypus)).furry(),
+    is("pangolin", "ground pangolin", "Smutsia temminckii", Land, Ready, Walks(Plan::pangolin)),
+    is("bat", "big brown bat", "Eptesicus fuscus", Air, Ready, Own(bat_)),
     is("alligator", "American alligator", "Alligator mississippiensis", Land, Ready, Walks(Plan::alligator)),
     is("horse", "riding horse", "Equus caballus", Land, Ready, Walks(Plan::horse)),
     is("bear", "brown bear", "Ursus arctos", Land, Ready, Walks(Plan::bear)).furry(),
     is("raccoon", "raccoon", "Procyon lotor", Land, Ready, Walks(Plan::raccoon)).furry(),
     is("mouse", "house mouse", "Mus musculus", Land, Ready, Walks(Plan::mouse)).furry(),
+    is("rat", "brown rat", "Rattus norvegicus", Land, Ready, Walks(Plan::rat)).furry(),
     is("hare", "snowshoe hare in summer", "Lepus americanus", Land, Ready, Walks(|s| Plan::hare(s, 0.0))).furry(),
     is("snow-hare", "snowshoe hare in winter", "Lepus americanus", Land, Ready, Walks(|s| Plan::hare(s, 1.0))).furry(),
     is("squirrel", "American red squirrel", "Tamiasciurus hudsonicus", Land, Ready, Walks(Plan::squirrel)).furry(),
@@ -722,9 +774,11 @@ pub static ALL: &[Entry] = &[
     is("lean-wolf", "lean grey wolf", "Canis lupus", Land, Growing, Walks(|s| Plan::wolf_lean(s, false))).furry(),
     is("fox", "red fox", "Vulpes vulpes", Land, Growing, Walks(Plan::fox)).furry(),
     is("lean-fox", "lean red fox", "Vulpes vulpes", Land, Growing, Walks(Plan::fox_lean)).furry(),
+    is("lean-coyote", "lean coyote", "Canis latrans", Land, Growing, Walks(Plan::coyote_lean)).furry(),
     is("coyote", "coyote", "Canis latrans", Land, Growing, Walks(Plan::coyote)).furry(),
     is("hyena", "spotted hyena", "Crocuta crocuta", Land, Growing, Walks(Plan::hyena)).furry(),
     is("deer", "white-tailed deer", "Odocoileus virginianus", Land, Growing, Walks(Plan::deer)).furry(),
+    is("stag", "red deer stag", "Cervus elaphus", Land, Growing, Walks(Plan::stag)).furry(),
     is("elk", "elk", "Cervus canadensis", Land, Growing, Walks(Plan::elk)).furry(),
     is("lion", "lion", "Panthera leo", Land, Growing, Walks(Plan::lion)).furry(),
     is("lioness", "lioness", "Panthera leo", Land, Growing, Walks(Plan::lioness)).furry(),
@@ -766,6 +820,14 @@ pub static ALL: &[Entry] = &[
     is("eagle-standing", "golden eagle", "Aquila chrysaetos", Air, Ready, Own(|_| perches(&eagle::GOLDEN))),
     is("crane", "sandhill crane in flight", "Antigone canadensis", Air, Ready, Own(|_| flies(&crane::SANDHILL))),
     is("crane-standing", "sandhill crane", "Antigone canadensis", Air, Ready, Own(|_| perches(&crane::SANDHILL))),
+    is("duck", "mallard in flight", "Anas platyrhynchos", Air, Ready, Own(|_| flies(&duck::MALLARD))),
+    is("duck-standing", "mallard", "Anas platyrhynchos", Air, Ready, Own(|_| perches(&duck::MALLARD))),
+    is("goose", "greylag goose in flight", "Anser anser", Air, Ready, Own(|_| flies(&goose::GREYLAG))),
+    is("goose-standing", "greylag goose", "Anser anser", Air, Ready, Own(|_| perches(&goose::GREYLAG))),
+    is("turkey", "wild turkey in flight", "Meleagris gallopavo", Air, Ready, Own(|_| flies(&turkey::GOBBLER))),
+    is("turkey-standing", "wild turkey", "Meleagris gallopavo", Air, Ready, Own(|_| perches(&turkey::GOBBLER))),
+    is("roadrunner", "greater roadrunner in flight", "Geococcyx californianus", Land, Ready, Own(|_| flies(&roadrunner::ROADRUNNER))),
+    is("roadrunner-standing", "greater roadrunner", "Geococcyx californianus", Land, Ready, Own(|_| perches(&roadrunner::ROADRUNNER))),
     is("hawk", "red-tailed hawk in flight", "Buteo jamaicensis", Air, Ready, Own(|_| flies(&hawk::RED_TAILED))),
     is("hawk-standing", "red-tailed hawk", "Buteo jamaicensis", Air, Ready, Own(|_| perches(&hawk::RED_TAILED))),
     is("turkey-vulture", "turkey vulture in flight", "Cathartes aura", Air, Ready, Own(|_| flies(&vulture::TURKEY))),
@@ -816,6 +878,9 @@ pub static ALL: &[Entry] = &[
     is("salmon", "sockeye salmon", "Oncorhynchus nerka", Sea, Ready, swims!(salmon::grow(), salmon::swimmer)),
     is("moon-jelly", "moon jelly", "Aurelia aurita", Sea, Ready, Own(|_| jelly_())),
     fish!("trout", "rainbow trout", "Oncorhynchus mykiss"),
+    fish!("koi", "koi", "Cyprinus rubrofuscus"),
+    fish!("goldkoi", "golden koi", "Cyprinus rubrofuscus"),
+    fish!("carp", "common carp", "Cyprinus carpio"),
     fish!("kingsalmon", "king salmon", "Oncorhynchus tshawytscha"),
     fish!("tuna", "yellowfin tuna", "Thunnus albacares"),
     fish!("marlin", "striped marlin", "Kajikia audax"),
@@ -870,6 +935,12 @@ pub static ALL: &[Entry] = &[
     is("jumping-spider", "bold jumping spider", "Phidippus audax", Small, Ready, Own(|_| spider_("jumping-spider"))),
     is("orb-weaver", "garden orb weaver", "Araneus diadematus", Small, Ready, Own(|_| spider_("orb-weaver"))),
     is("black-widow", "western black widow", "Latrodectus hesperus", Small, Ready, Own(|_| spider_("black-widow"))),
+    is("stag-beetle", "stag beetle", "Lucanus cervus", Small, Ready, Own(|_| bug_("stag-beetle"))),
+    is("wood-ant", "red wood ant", "Formica rufa", Small, Ready, Own(|_| bug_("wood-ant"))),
+    is("firefly", "common eastern firefly", "Photinus pyralis", Small, Ready, Own(|_| bug_("firefly"))),
+    is("luna-moth", "luna moth", "Actias luna", Small, Ready, Own(|_| bug_("luna-moth"))),
+    is("water-strider", "pond skater", "Aquarius remigis", Small, Ready, Own(|_| bug_("water-strider"))),
+    is("scorpion", "giant desert hairy scorpion", "Hadrurus arizonensis", Small, Ready, Own(|_| bug_("scorpion"))),
     is("monarch", "monarch", "Danaus plexippus", Small, Ready, Own(|_| butterfly_(butterfly::Kind::Monarch))),
     is("morpho", "blue morpho", "Morpho peleides", Small, Ready, Own(|_| butterfly_(butterfly::Kind::Morpho))),
     is("honey-bee", "honey bee", "Apis mellifera", Small, Ready, Own(|_| bee())),

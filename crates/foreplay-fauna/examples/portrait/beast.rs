@@ -51,14 +51,14 @@ pub fn ground(p: Vec2) -> f32 {
 
 /// Whether it lives on a meadow and not in the winter wood.
 pub fn grazes(name: &str) -> bool {
-    matches!(name, "cow" | "bull" | "calf" | "pig" | "boar" | "bison" | "buffalo" | "wildebeest" | "gazelle" | "giraffe")
+    matches!(name, "cow" | "bull" | "calf" | "pig" | "boar" | "bison" | "buffalo" | "wildebeest" | "gazelle" | "giraffe" | "bighorn ram" | "llama")
 }
 
 /// Whose coat grows in two layers, underfur and guard hairs, each hair at its
 /// measured length on a body built bare: see [`pelt`]. An animal joins once
 /// the flesh of its plan is that of a shorn one, and no more its fur's.
 fn layered(name: &str) -> bool {
-    matches!(name, "brown bear" | "house mouse" | "lynx" | "bobcat" | "house cat" | "leopard" | "tiger" | "bull elk" | "cow elk")
+    matches!(name, "brown bear" | "house mouse" | "brown rat" | "lynx" | "bobcat" | "house cat" | "leopard" | "tiger" | "bull elk" | "cow elk" | "red stag")
 }
 
 /// The colour of one hair where the whole coat has this one.
@@ -108,7 +108,9 @@ fn fine_of(plan: &Plan) -> f32 {
         "snowshoe hare" => 0.26,
         "red squirrel" => 0.15,
         "house mouse" => 0.11,
+        "brown rat" => 0.13,
         "coyote" => 0.86,
+        "dog" if plan.skin.lean => 0.62,
         "house cat" => 0.62,
         "red fox" => 0.56,
         "cartoon fox" => 0.66,
@@ -134,7 +136,7 @@ impl Beast {
         let turn: Option<Vec<f32>> = std::env::var("TURN")
             .ok()
             .map(|t| t.split(',').map(|v| v.parse().expect("TURN is two to five numbers")).collect());
-        let stands = still || turn.is_some() || matches!(plan.name, "snowshoe hare" | "red squirrel" | "house mouse");
+        let stands = still || turn.is_some() || matches!(plan.name, "snowshoe hare" | "red squirrel" | "house mouse" | "brown rat");
         let want = Intent::go(if stands { 0.0 } else { 1.05 });
         // A wolf looks where it goes.
         let want = if plan.is_dog() || plan.name == "dog" {
@@ -262,7 +264,7 @@ impl Beast {
             eye,
             ahead: ahead.normalize(),
             mane: plan.has_mask(),
-            wet: plan.name.ends_with("elk"),
+            wet: (plan.name.ends_with("elk") || plan.name == "red stag"),
             cobbled: plan.name == "male grey wolf",
             rind: plan.name == "pig",
             posed: (turn, start - turn * plan.bones[bone::HEAD].head),
@@ -384,7 +386,7 @@ impl Beast {
         // How much a place belongs to the whisker pads of a mouse: thin tousled
         // fur over rosy skin, which grows away from their middle.
         let pad = |p: Vec3| {
-            if plan.name != "house mouse" {
+            if !matches!(plan.name, "house mouse" | "brown rat") {
                 return (0.0, 0.0, Vec3::ZERO);
             }
             let (root, long) = plan.whiskers;
@@ -442,7 +444,7 @@ impl Beast {
             -1.0
         } else if farm || matches!(plan.skin.wild, Some(Wild::Cat(_))) || matches!(plan.name, "zebra" | "spotted hyena") {
             0.0
-        } else if plan.name.ends_with("elk") {
+        } else if (plan.name.ends_with("elk") || plan.name == "red stag") {
             0.04
         } else if plan.name == "red fox" {
             0.10
@@ -586,7 +588,9 @@ impl Beast {
                     } else if !matches!(plan.name, "lynx" | "bobcat" | "house cat" | "leopard" | "tiger") {
                         // A ruff hangs; it does not bristle.
                         let stand = if matches!(on, bone::HEAD | bone::NAPE | bone::NECK) { 0.55 } else { STAND };
-                        Fall { stand, salt: 1.0, hang: 0.0, tufted: false, sleek: 0.0 }
+                        // A rat's lies sleek along its body.
+                        let (stand, sleek) = if plan.name == "brown rat" { (0.60 * stand, 0.45) } else { (stand, 0.0) };
+                        Fall { stand, salt: 1.0, hang: 0.0, tufted: false, sleek }
                     } else {
                         // Close on the face, in small locks; a ruff hangs and does not bristle.
                         let (stand, salt) = match on {
@@ -871,8 +875,9 @@ fn hair(
     let turns = (5.0 + 3.0 * lock.2) * (1.0 + 0.75 * hung);
     // Short fur on a cat's face is close: it does not part between locks.
     let part = if own_shade > 0.0 && own_shade < 1.0 { 0.06 } else if tufts { 0.72 } else { 0.3 };
+    let together = if fine < 1.0 { 1.0 - 0.60 * deep } else { 1.0 };
     let at =
-        |t: f32| root + (start * t + droop * t * t) * long + to * (0.75 + 0.20 * mane) * t * (part + (1.0 - part) * thick) + wave * ((turns * t + 6.0 * lock.2).sin() - (6.0 * lock.2).sin()) * t;
+        |t: f32| root + (start * t + droop * t * t) * long + to * (0.75 + 0.20 * mane) * together * t * (part + (1.0 - part) * thick) + wave * ((turns * t + 6.0 * lock.2).sin() - (6.0 * lock.2).sin()) * t;
     let half = if own_shade > 0.0 && own_shade < 1.0 && long < 0.012 { 0.65 } else { 1.0 } * if guard { 0.000_21 } else { 0.000_15 } * if plume { 1.7 * fine } else if bristly { 1.6 * fine } else { fine * (1.0 + 0.3 * mane) } * (0.8 + 0.4 * rng.next());
     let side = start.cross(n).normalize_or(Vec3::X);
     let face = (side.cross(start) * 0.5 + n + own * stray * (0.35 + 0.45 * thick)).normalize_or(n);
@@ -882,7 +887,8 @@ fn hair(
     // Dark between the locks of a mane.
     let shade = shade * (1.0 - (0.36 + 0.34 * hung) * mane * smooth(0.22, 0.60, lock.0.sqrt() / size));
     // Over wool the partings of a tuft are shallow, and its locks less apart.
-    let apart = 1.0 - 0.50 * deep;
+    // A coyote's and a fox's coat is even: its locks hardly show.
+    let apart = 1.0 - if fine < 1.0 { 0.85 } else { 0.50 } * deep;
     let shade = if tufts { shade * (1.0 - 0.14 * deep) * (1.0 + apart * (0.64 * lock.2 - 0.30)) * (1.0 - apart * (0.34 + 0.30 * smooth(0.004, 0.009, long)) * smooth(0.22, 0.60, lock.0.sqrt() / size)) } else { shade };
     // Pale hairs stand among the dark ones, and grey ones among the pale.
     let stray = rng.next();
@@ -1282,7 +1288,7 @@ fn meadow(tris: &mut Vec<Tri>, body: Vec3, feet: &[Vec3], blades: usize, rng: &m
 
 /// Who lives in the dry grass, not in the snow.
 pub fn savanna(name: &str) -> bool {
-    matches!(name, "lion" | "lioness" | "leopard" | "zebra" | "boar" | "buffalo" | "spotted hyena" | "wildebeest" | "gazelle" | "giraffe")
+    matches!(name, "lion" | "lioness" | "leopard" | "zebra" | "boar" | "buffalo" | "spotted hyena" | "wildebeest" | "gazelle" | "giraffe" | "bighorn ram" | "llama")
 }
 
 /// Bare trodden earth, and dry grass in tufts: short where the animal goes,

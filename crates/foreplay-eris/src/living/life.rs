@@ -88,6 +88,19 @@ pub enum Species {
     Crocodile,
     /// The vultures of Africa's plains, white-backed and Rüppell's.
     Griffon,
+    // Of Monterey Bay.
+    /// The Californian one.
+    SeaLion,
+    HarborSeal,
+    ElephantSeal,
+    SeaOtter,
+    /// A calf with its mother, on the way north.
+    GreyWhale,
+    Dolphin,
+    WhiteShark,
+    /// The ones that pass through and hunt mammals.
+    Orca,
+    Humpback,
 }
 
 /// How one kind of animal lives.
@@ -119,6 +132,8 @@ pub struct Nature {
     pub den: PlaceKind,
     /// How many a town's country starts with.
     pub start: usize,
+    /// Lives in the sea. See [`crate::living::sea`].
+    pub sea: bool,
 }
 
 impl Nature {
@@ -142,11 +157,20 @@ impl Nature {
         litter: 1,
         den: PlaceKind::Woods,
         start: 0,
+        sea: false,
+    };
+
+    /// Lives in the sea and finds its water in its food.
+    const SEA: Self = Self {
+        sea: true,
+        thirst_hours: 1e9,
+        den: PlaceKind::Deep,
+        ..Self::PLAIN
     };
 }
 
 impl Species {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 44] = [
         Self::Deer,
         Self::Rabbit,
         Self::Raccoon,
@@ -182,6 +206,15 @@ impl Species {
         Self::Hippo,
         Self::Crocodile,
         Self::Griffon,
+        Self::SeaLion,
+        Self::HarborSeal,
+        Self::ElephantSeal,
+        Self::SeaOtter,
+        Self::GreyWhale,
+        Self::Dolphin,
+        Self::WhiteShark,
+        Self::Orca,
+        Self::Humpback,
     ];
 
     /// It is above the roads and the mud.
@@ -194,7 +227,7 @@ impl Species {
 
     pub fn nature(self) -> &'static Nature {
         use Chronotype::{Crepuscular, Diurnal, Nocturnal};
-        static ALL: [Nature; 35] = [
+        static ALL: [Nature; 44] = [
             Nature {
                 name: "deer",
                 hours: Crepuscular,
@@ -213,6 +246,7 @@ impl Species {
                 litter: 1,
                 den: PlaceKind::Woods,
                 start: 22,
+                sea: false,
             },
             Nature {
                 name: "rabbit",
@@ -232,6 +266,7 @@ impl Species {
                 litter: 4,
                 den: PlaceKind::Meadow,
                 start: 46,
+                sea: false,
             },
             Nature {
                 name: "raccoon",
@@ -251,6 +286,7 @@ impl Species {
                 litter: 3,
                 den: PlaceKind::Woods,
                 start: 9,
+                sea: false,
             },
             Nature {
                 name: "coyote",
@@ -278,6 +314,7 @@ impl Species {
                 litter: 3,
                 den: PlaceKind::Ridge,
                 start: 5,
+                sea: false,
             },
             Nature {
                 name: "puma",
@@ -303,6 +340,7 @@ impl Species {
                 litter: 2,
                 den: PlaceKind::Ridge,
                 start: 1,
+                sea: false,
             },
             Nature {
                 name: "hawk",
@@ -322,6 +360,7 @@ impl Species {
                 litter: 1,
                 den: PlaceKind::Woods,
                 start: 2,
+                sea: false,
             },
             Nature {
                 name: "owl",
@@ -341,6 +380,7 @@ impl Species {
                 litter: 1,
                 den: PlaceKind::Woods,
                 start: 2,
+                sea: false,
             },
             Nature {
                 name: "crow",
@@ -360,6 +400,7 @@ impl Species {
                 litter: 2,
                 den: PlaceKind::Woods,
                 start: 7,
+                sea: false,
             },
             Nature {
                 name: "bear",
@@ -379,6 +420,7 @@ impl Species {
                 litter: 2,
                 den: PlaceKind::Woods,
                 start: 2,
+                sea: false,
             },
             Nature {
                 name: "cat",
@@ -398,6 +440,7 @@ impl Species {
                 litter: 0,
                 den: PlaceKind::Home,
                 start: 0,
+                sea: false,
             },
             Nature {
                 name: "dog",
@@ -417,6 +460,7 @@ impl Species {
                 litter: 0,
                 den: PlaceKind::Home,
                 start: 0,
+                sea: false,
             },
             Nature {
                 name: "wolf",
@@ -443,6 +487,7 @@ impl Species {
                 litter: 4,
                 den: PlaceKind::Ridge,
                 start: 0,
+                sea: false,
             },
             Nature {
                 name: "lynx",
@@ -466,6 +511,7 @@ impl Species {
                 litter: 2,
                 den: PlaceKind::Woods,
                 start: 0,
+                sea: false,
             },
             Nature {
                 name: "fox",
@@ -800,6 +846,118 @@ impl Species {
                 herd: 4,
                 ..Nature::PLAIN
             },
+            // The sea. Weights are the usual ones; how long they last without food is a guess,
+            // set so that the bay can feed them.
+            Nature {
+                name: "sea lion",
+                hours: Diurnal,
+                mass: 150.0,
+                speed: 2.5,
+                hunger_hours: 150.0,
+                forages: 1.0,
+                herd: 5,
+                den: PlaceKind::Rocks,
+                ..Nature::SEA
+            },
+            Nature {
+                name: "harbor seal",
+                hours: Diurnal,
+                mass: 85.0,
+                speed: 1.6,
+                hunger_hours: 130.0,
+                forages: 1.0,
+                herd: 4,
+                den: PlaceKind::Rocks,
+                ..Nature::SEA
+            },
+            Nature {
+                name: "elephant seal",
+                mass: 600.0,
+                speed: 1.5,
+                hunger_hours: 500.0,
+                forages: 1.0,
+                herd: 5,
+                den: PlaceKind::Rocks,
+                ..Nature::SEA
+            },
+            // Eats a quarter of its weight in a day, wrapped in kelp when it sleeps.
+            Nature {
+                name: "sea otter",
+                hours: Diurnal,
+                mass: 25.0,
+                speed: 0.8,
+                hunger_hours: 45.0,
+                forages: 1.0,
+                herd: 3,
+                den: PlaceKind::Kelp,
+                ..Nature::SEA
+            },
+            // It drinks milk on the way. Its mother has not eaten since Mexico.
+            Nature {
+                name: "grey whale calf",
+                hours: Diurnal,
+                mass: 2000.0,
+                speed: 1.2,
+                hunger_hours: 90.0,
+                forages: 1.0,
+                herd: 2,
+                ..Nature::SEA
+            },
+            Nature {
+                name: "dolphin",
+                hours: Diurnal,
+                mass: 100.0,
+                speed: 3.0,
+                hunger_hours: 90.0,
+                forages: 1.0,
+                herd: 8,
+                ..Nature::SEA
+            },
+            // It finds fish as well. It bites otters and lets go of them.
+            Nature {
+                name: "white shark",
+                mass: 900.0,
+                speed: 1.3,
+                hunger_hours: 700.0,
+                forages: 0.35,
+                prey: &[
+                    (Species::SeaLion, 0.4),
+                    (Species::HarborSeal, 0.48),
+                    (Species::ElephantSeal, 0.48),
+                    (Species::SeaOtter, 0.3),
+                ],
+                ..Nature::SEA
+            },
+            // McInnes 2024: every sea lion they were seen to attack died, and 19 of 20 calves.
+            // The others are guesses.
+            Nature {
+                name: "orca",
+                hours: Diurnal,
+                mass: 4000.0,
+                speed: 2.5,
+                hunger_hours: 1100.0,
+                forages: 0.02,
+                prey: &[
+                    (Species::SeaLion, 0.9),
+                    (Species::GreyWhale, 0.9),
+                    (Species::ElephantSeal, 0.8),
+                    (Species::HarborSeal, 0.8),
+                    (Species::Dolphin, 0.06),
+                ],
+                herd: 4,
+                litter_days: 1500.0,
+                ..Nature::SEA
+            },
+            Nature {
+                name: "humpback whale",
+                hours: Diurnal,
+                mass: 30_000.0,
+                speed: 1.5,
+                hunger_hours: 200.0,
+                forages: 1.0,
+                litter_days: 700.0,
+                ..Nature::SEA
+            },
         ];
         &ALL[self as usize]
     }
@@ -1092,10 +1250,10 @@ pub struct Being {
     pub threads: Threads,
     /// Only the newest alarm for a being counts.
     pub(crate) stamp: u32,
-    /// Animals: places that were dangerous, and how frightening they still are.
+    /// Places that were dangerous, and how frightening they still are.
     pub fear: Vec<(PlaceId, f32)>,
-    /// Animals: how bad every three hours of the day turned out to be at a water, 255 the
-    /// worst. This fades by going there and finding nothing wrong, not with time.
+    /// How bad every three hours of the day turned out to be there, 255 the worst: for animals
+    /// at a water, for people wherever something happened to them or to others. This fades by going there and finding nothing wrong, not with time.
     pub bad_hours: Vec<(PlaceId, [u8; 8])>,
     pub bred: Time,
     /// Animals: others it has met, friends above 0 and those it gives way to below.

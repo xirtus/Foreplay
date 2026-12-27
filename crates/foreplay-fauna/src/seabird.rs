@@ -230,6 +230,8 @@ pub struct Face {
     pub hackle: f32,
     /// How far the feathers behind a naked head rise round it, 0..1.
     pub ruff: f32,
+    /// How far those of a crest stand up, as a share of their length.
+    pub crown: f32,
     /// How they shine, 0..1.
     pub sheen: f32,
     /// Hollows and bulges of the head from the middle of the eye: ahead, up,
@@ -247,6 +249,7 @@ impl Face {
         shelf: &[],
         hackle: 0.0,
         ruff: 0.0,
+        crown: 0.0,
         sheen: 0.0,
         mould: &[],
         hair: None,
@@ -831,7 +834,7 @@ impl Kind {
                 let slim = self.slim * (1.0 + 0.10 * smooth(0.5, 1.5, q)) * (1.0 - 0.38 * lance);
                 let slim = slim * (1.0 - 0.45 * hackle);
                 // The close coat of a penguin has no gaps.
-                let loose = if scaly { 0.25 } else { 0.9 - 0.45 * stiff };
+                let loose = if scaly { 0.25 } else { 0.9 - 0.12 * stiff };
                 let mut f = vane(long * 1.2, long * slim, loose);
                 f.point = hackle;
                 let hackle_ = self.fowl.and_then(|fowl| (fowl.cut)(q, r));
@@ -865,19 +868,23 @@ impl Kind {
                     smooth(-0.07, 0.0, x) * smooth(0.14, 0.05, x) * smooth(2.4, 1.9, r.abs());
                 let lift = if off[usize::from(r > 0.0)] || scaly { 0.0 } else { over.max(bend) };
                 f.down *= 1.0 - 0.8 * lift;
+                // Broad ones lie flatter.
+                let flat = (0.32 / self.slim).min(1.0).powi(2);
                 let mut one = plume(
                     vec2(a, r),
                     kind,
                     f,
                     [
-                        0.2 * near + 4.0 * s * lift,
+                        0.2 * near + 6.0 * s * lift,
                         // Those of a penguin lie as close as scales.
-                        if scaly { 0.15 * near + 0.012 * long } else { 0.6 * near + 0.045 * long }
+                        if scaly { 0.15 * near + 0.012 * long } else { 0.6 * near + 0.045 * long * flat }
                             + 0.8 * more * crest,
                     ],
                     1,
                 );
                 one.sunk = true;
+                one.rise[1] += self.face.crown * more * crest;
+                one.dome *= flat;
                 one.rise[1] += ruff * (2.0 + 6.0 * own(seed ^ 5));
                 // Hackles lie apart, each a little its own way.
                 one.dome += 0.30 * hackle;
@@ -1059,12 +1066,12 @@ impl Kind {
                 let mut f = vane(
                     long * (1.0 + (0.2 + 0.5 * rough) * j(2)),
                     half * (1.0 + (0.2 + 0.3 * rough) * j(5)),
-                    0.20 + 0.35 * (1.0 - t) + 0.35 * rough,
+                    (0.70 + 0.25 * (1.0 - t)).max(rough),
                 );
                 f.tip = 0.55 + 0.35 * w.lance;
                 f.down = 0.08 * t;
                 let h = (12.0 + 0.8 * (1.0 - t) + 0.35 * j(3) + 0.5 * (i % 2) as f32)
-                    * smooth(-14.0 * s, 10.0 * s, x).max(0.25)
+                    * smooth(-14.0 * s, 0.26 * w.long, x).max(0.12)
                     * (0.30 + 0.70 * smooth(0.0, 0.26, q))
                     * (0.6 + 0.4 * smooth(1.0, 0.85, q));
                 let q = q.min(0.985);
@@ -2436,6 +2443,7 @@ mod tests {
     /// Where slices of a neck cross, its skin runs back into itself.
     #[test]
     fn no_neck_folds_into_itself() {
+        let mut bad = Vec::new();
         for kind in [
             &gull::WESTERN,
             &pelican::CALIFORNIAN,
@@ -2445,6 +2453,10 @@ mod tests {
             &eagle::GOLDEN,
             &hawk::RED_TAILED,
             &crane::SANDHILL,
+            &crate::roadrunner::ROADRUNNER,
+            &crate::duck::MALLARD,
+            &crate::goose::GREYLAG,
+            &crate::turkey::GOBBLER,
             &vulture::TURKEY,
             &griffon::WHITE_BACKED,
             &fowl::COCK,
@@ -2460,10 +2472,14 @@ mod tests {
                         let r = j as f32 / 8.0 * PI;
                         let d = body.at(a + 1.0, r) - body.at(a - 1.0, r);
                         let on = d.dot(run.normalize());
-                        assert!(on > -0.2, "{} folds at {a}, {r}: {on}", kind.name);
+                        if on <= -0.2 {
+                            let how = if flying { "flying" } else { "standing" };
+                            bad.push(format!("{} folds {how} at {a}, {r}: {on}", kind.name));
+                        }
                     }
                 }
             }
         }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 }

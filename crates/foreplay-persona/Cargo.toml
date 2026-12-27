@@ -25,7 +25,7 @@ zip = { version = "9.10", default-features = false, features = ["deflate-flate2-
 
 [dev-dependencies]
 foreplay-eris = { path = "../foreplay-eris" }
-foreplay-drape = { path = "../foreplay-drape" }
+foreplay-drape.workspace = true
 foreplay-anatomy = { path = "../foreplay-anatomy" }
 image = { workspace = true }
 proptest = { workspace = true }
