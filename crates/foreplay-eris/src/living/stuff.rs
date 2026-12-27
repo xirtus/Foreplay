@@ -21,6 +21,7 @@ use crate::living::nature::Season;
 use crate::living::story::{EventId, What};
 use crate::living::ways::Part;
 use crate::living::world::{Purse, World};
+use crate::living::wounds::{Blow, How};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -416,7 +417,7 @@ impl World {
                     pile.stuff as i64,
                 );
                 let hard = self.rng.range(0.03, 0.3) * (1.0 + 0.4 * old);
-                self.hurt(id, hard, None, e);
+                self.struck(id, Blow::new(How::Fall, hard), None, e);
                 self.holds_it_against(id, blame, 0.15, e);
             } else if self.rng.chance(m.sharp * 0.006 * clumsy) {
                 self.cut(id, place, pile, blame);
@@ -452,7 +453,7 @@ impl World {
             pile.stuff as i64,
         );
         let deep = self.rng.range(0.02, 0.12);
-        self.hurt(id, deep, None, e);
+        self.struck(id, Blow::new(How::Sharp, deep), None, e);
         self.smear(id, Stuff::Blood, 5.0, e);
         if let Some(b) = blame {
             self.holds_it_against(id, Some(b), 0.08, e);

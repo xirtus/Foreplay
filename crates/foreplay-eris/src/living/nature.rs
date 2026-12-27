@@ -305,8 +305,8 @@ impl World {
         if near > 0.75 && !known && self.rng.chance(0.35) {
             let e = self.note(What::Clashed, win, Some(lose), Some(here), 0, 0);
             let (deep, light) = (self.rng.range(0.1, 0.4), self.rng.range(0.02, 0.15));
-            self.hurt(lose, deep, Some(win), e);
-            self.hurt(win, light, Some(lose), e);
+            self.weakens(lose, deep, Some(win), e);
+            self.weakens(win, light, Some(lose), e);
         } else if !known {
             self.note(What::StoodGround, win, Some(lose), Some(here), 0, 0);
         }

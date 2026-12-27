@@ -76,7 +76,9 @@ impl World {
             && p.jailed_until < self.now
             && self.beings[id as usize].act != Act::Heal
             && self.with(id).is_none_or(|o| !self.is_player(o) && o > id);
-        if !free || self.owned_by(id).next().is_some() {
+        // Nobody walks away from houses of their own, or of the one they live with.
+        let owns = |o: Id| self.owned_by(o).next().is_some();
+        if !free || owns(id) || self.with(id).is_some_and(owns) {
             return None;
         }
         let rent = self.rent_of(id);
