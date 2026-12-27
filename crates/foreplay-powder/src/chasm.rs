@@ -193,7 +193,7 @@ mod tests {
             let (x, z) = ((k % n) as f32 * cell + from.x, (k / n) as f32 * cell + from.y);
             c.high(x, z, -0.84 * z)
         });
-        Mountain::new(rock.collect(), n, cell, from, Winter { depth: 2.0, rho: 65.0, evens: 0.4, gaps: 0.0, ..Winter::default() })
+        Mountain::new(rock.collect(), n, cell, from, Winter { depth: 2.0, rho: 65.0, evens: 0.4, gaps: 0.0, weak: None, ..Winter::default() })
     }
 
     /// Snow hides the crack where somebody comes down on it, and it stays open where it is wide.

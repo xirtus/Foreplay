@@ -75,7 +75,7 @@ impl Towers {
             let (x, z) = ((k % n) as f32 * cell + from.x, (k / n) as f32 * cell + from.y);
             rock.high(x, z, plane(&far, x, z))
         }).collect();
-        let winter = Winter { depth: num("DEPTH", 2.0), rho: num("RHO", 65.0), evens: num("EVENS", 1.0), holds: Winter::FACE.holds, gaps: 0.0, ..Winter::default() };
+        let winter = Winter { depth: num("DEPTH", 2.0), rho: num("RHO", 65.0), evens: num("EVENS", 1.0), holds: Winter::FACE.holds, gaps: 0.0, weak: None, ..Winter::default() };
         let near = Mountain::new(heights.clone(), n, cell, from, winter);
         // A crack that snow hides is no edge.
         let shut = Chasm { split: false, ..rock };

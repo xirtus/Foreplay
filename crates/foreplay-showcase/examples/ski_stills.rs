@@ -18,6 +18,7 @@ use foreplay_powder::rider::Rider;
 use foreplay_powder::ski::{Skis, Wish};
 use foreplay_powder::slope::{Pipe, Kicker, Moguls, Slope};
 use foreplay_powder::race::Cross;
+use foreplay_powder::slab::{Slab, Weak};
 use foreplay_powder::sluff::Sluff;
 use foreplay_powder::spray::{DUST, Spray};
 use foreplay_showcase::play::people::GamePerson;
@@ -53,6 +54,8 @@ mod macaw;
 mod trace;
 #[path = "common/sheets.rs"]
 mod sheets;
+#[path = "common/slabs.rs"]
+mod slabs;
 #[path = "common/towers.rs"]
 mod towers;
 use sheets::{bent, corner, sheet, smooth};
@@ -126,7 +129,14 @@ fn mountain() -> Mountain {
         }
     };
     let n = n as usize;
-    Mountain::new(rock, n, size / (n - 1) as f32, bevy_math::Vec2::ZERO, Winter { gaps: num("GAPS", 0.0), ..Winter::default() })
+    Mountain::new(rock, n, size / (n - 1) as f32, bevy_math::Vec2::ZERO, Winter { gaps: num("GAPS", 0.0), weak: weak(), ..Winter::default() })
+}
+
+/// `SLAB=0.46,0.55,140`: a layer that hardly holds, so many metres under the snow, that bears so many kPa, and how dense the
+/// snow over it is.
+fn weak() -> Option<Weak> {
+    let all: Vec<f32> = std::env::var("SLAB").ok()?.split(',').map(|x| x.parse().expect("SLAB=0.46,0.55,140")).collect();
+    Some(Weak { over: all[0], kpa: all[1], rho: all[2], ..Weak::default() })
 }
 
 /// A steep face to ski down, about 50 degrees, that runs out below. TerrainForge cuts its rock out of it, and winter
@@ -172,7 +182,7 @@ fn face() -> Mountain {
             h
         }
     };
-    let m = Mountain::new(rock.clone(), n as usize, cell, bevy_math::Vec2::ZERO, Winter { gaps: num("GAPS", 0.0), ..Winter::FACE });
+    let m = Mountain::new(rock.clone(), n as usize, cell, bevy_math::Vec2::ZERO, Winter { gaps: num("GAPS", 0.0), weak: weak(), ..Winter::FACE });
     if let Ok(to) = std::env::var("DUMP") {
         use foreplay_snow::cover::Land;
         let top = (0..n * n).map(|k| m.column((k % n) as f32 * cell, (k / n) as f32 * cell).top());
@@ -331,6 +341,8 @@ struct Run {
     spray: Spray,
     /// What slides down beside them where it is steep; `SLUFF=0` holds it.
     sluff: Sluff,
+    /// Snow that breaks off as one piece, with `SLAB`.
+    slab: Option<Slab>,
     scene: String,
     time: f32,
     /// Which way a carved turn goes, and how far they are into it.
@@ -423,7 +435,12 @@ impl Run {
                 });
                 herd
             });
-            return Self { time: 0.0, side: 1.0, swing: 0.0, herd, stage: None, seen: Vec3::ZERO, crew: others, yaw, pilot: Some(pilot), trees, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), sluff: Sluff::default(), scene: scene.into() };
+            let (mut slab, mut sluff) = (m.slab(), Sluff::default());
+            if let Some(s) = &mut slab {
+                s.far = num("FAR", 40.0);
+                sluff.most = 40_000;
+            }
+            return Self { time: 0.0, side: 1.0, swing: 0.0, herd, stage: None, seen: Vec3::ZERO, crew: others, yaw, pilot: Some(pilot), trees, slab, slope: Place::Mountain(Box::new(m)), cover, rider, spray: Spray::new(400_000), sluff, scene: scene.into() };
         }
         if scene == "chasm" {
             let slope = Place::Towers(Box::new(towers::Towers::on(face())));
@@ -431,7 +448,7 @@ impl Run {
             cover.pours = true;
             let mut rider = Rider::new(me.build().clone(), Skis::POWDER, &slope, &cover, (num("FROM_X", 0.0), num("FROM_Z", -7.0)), 0.0);
             rider.skier.velocity = Vec3::new(0.0, -0.64, 0.77) * num("FAST", 2.0);
-            return Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, stage: Some([[0.0, 1.5], [12.0, 12.5]]), seen: Vec3::new(0.35, 0.0, 1.0), crew: vec![], yaw: 0.0, pilot: None, trees: if let Place::Towers(t) = &slope { t.trees() } else { vec![] }, slope, cover, rider, spray: Spray::new(400_000), sluff: Sluff::default(), scene: scene.into() };
+            return Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, stage: Some([[0.0, 1.5], [12.0, 12.5]]), seen: Vec3::new(0.35, 0.0, 1.0), crew: vec![], yaw: 0.0, pilot: None, trees: if let Place::Towers(t) = &slope { t.trees() } else { vec![] }, slope, cover, rider, spray: Spray::new(400_000), sluff: Sluff::default(), slab: None, scene: scene.into() };
         }
         let (slope, skis, speed) = match scene {
             "groomed" => (Slope::groomed(14.5), Skis::PISTE, 12.0),
@@ -480,7 +497,7 @@ impl Run {
             r.skier.velocity = rider.skier.velocity;
             (r, Lane::Bumps(home, 7.5 + 0.25 * side))
         }).collect();
-        Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, stage: None, seen: Vec3::ZERO, crew: others, yaw: 0.0, pilot: None, trees: if let "groomed" | "carve" | "rollers" | "moguls" | "drop" | "pipe" | "jump" | "fall" | "tumble" | "cross" | "friends" | "powder" = scene { beside(&slope) } else { vec![] }, slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), sluff: Sluff::default(), scene: scene.into() }
+        Self { time: 0.0, side: 1.0, swing: 0.0, herd: None, stage: None, seen: Vec3::ZERO, crew: others, yaw: 0.0, pilot: None, trees: if let "groomed" | "carve" | "rollers" | "moguls" | "drop" | "pipe" | "jump" | "fall" | "tumble" | "cross" | "friends" | "powder" = scene { beside(&slope) } else { vec![] }, slope: Place::Slope(slope), cover, rider, spray: Spray::new(400_000), sluff: Sluff::default(), slab: None, scene: scene.into() }
     }
 
     /// Whoever skis there, the first one first.
@@ -580,6 +597,18 @@ impl Run {
         if self.rider.skier.buried > 0.0 {
             self.cover.settle(&self.slope);
         }
+        if let Some(slab) = &mut self.slab {
+            for r in std::iter::once(&self.rider).chain(self.crew.iter().map(|c| &c.0)) {
+                let s = &r.skier;
+                // `SLAB_AT=2.4`: before that nobody is heavy enough.
+                if s.air <= 0.0 && t >= num("SLAB_AT", 0.0) && slab.load(&self.slope, s.feet(), s.load, s.sunk) {
+                    println!("{t:.2} the layer cracks at {:.1}", s.feet());
+                }
+                slab.crush(s.feet(), 0.5, &mut self.sluff);
+            }
+            let trees = &self.trees;
+            slab.step(DT, &self.slope, &mut self.cover, &mut self.sluff, |x, z| trees.iter().any(|t| (t.at.x - x).powi(2) + (t.at.z - z).powi(2) < 0.25));
+        }
         if num("SLUFF", 1.0) > 0.0 {
             self.sluff.feed(DT, &self.rider.skier, &self.slope, &mut self.cover);
             self.crew.iter().for_each(|(r, _)| self.sluff.feed(DT, &r.skier, &self.slope, &mut self.cover));
@@ -610,6 +639,9 @@ impl Run {
         }
         if let Some(r) = &self.rider.rise {
             return format!("gets up {:.1} s, hips {:.2}", r.clock, s.at);
+        }
+        if let Some(slab) = &self.slab {
+            println!("     {:?} {} blocks, {:.0} t broke off, {:.0} t crumbled, {} parcels, pull and rim {:.0?}", slab.fate, slab.blocks.len(), slab.broke / 1e3, slab.crumbled / 1e3, self.sluff.parcels.len(), slab.balance());
         }
         format!("at {:.1} {:.1} m/s yaw {:.2} edge {:.2} legs {:.2} load {:.2} sunk {:.2} spray {:.3} kg, {} in the air, {} lumps, {} parcels slide, shaken {:.1} hands {:?}{}", s.at, s.speed(), s.yaw, s.edge, s.legs, s.load, s.sunk, s.spray.0, self.spray.clumps.len(), self.spray.lumps.len(), self.sluff.parcels.len(), self.rider.shaken.length(), self.rider.now.poles.map(|p| p.set), self.rider.rise.as_ref().map_or("", |r| if r.rolls() { " on their back" } else { " getting up" }))
     }
@@ -2116,6 +2148,9 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
         towers::body(&mut s, run, t, &limbs, camera.eye);
     }
     eprintln!("snow {:.1?}", clock.elapsed());
+    if let Some(slab) = &run.slab {
+        slabs::blocks(&mut s, run, slab);
+    }
     walls(&mut s, run);
     stands(&mut s, run);
     flying(&mut s, run, run.rider.skier.at, camera.eye);

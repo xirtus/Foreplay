@@ -545,6 +545,25 @@ impl Cover {
         off * thrown
     }
 
+    /// Take the topmost `deep(x, z)` metres off between two corners, as a slab that breaks away does: what stays is as it
+    /// was, with a clean edge. Gives back how many kg that were.
+    pub fn lift(&mut self, land: &impl Land, from: (f32, f32), to: (f32, f32), deep: impl Fn(f32, f32) -> f32) -> f32 {
+        let (cell, mut kg) = (self.cell, 0.0);
+        for j in (from.1 / cell).ceil() as i32..=(to.1 / cell).floor() as i32 {
+            for i in (from.0 / cell).ceil() as i32..=(to.0 / cell).floor() as i32 {
+                let off = deep(i as f32 * cell, j as f32 * cell);
+                if off > 0.0 {
+                    self.edit(land, i, j, |c| {
+                        let off = off.min(c.depth);
+                        kg += off * c.rho * cell * cell;
+                        c.depth -= off;
+                    });
+                }
+            }
+        }
+        kg
+    }
+
     /// Lay `kg` of loose snow of a density down over a plank's outline.
     pub fn lay(&mut self, land: &impl Land, p: &Plank, kg: f32, rho: f32) {
         if kg <= 0.0 {

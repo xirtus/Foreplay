@@ -8,6 +8,7 @@
 //! lines down it are found by letting go at the top, and the forest stands beside them.
 
 use crate::pilot::Jump;
+use crate::slab::{Slab, Weak};
 use crate::slope::{CHOPPED, Kicker};
 use bevy_math::{Vec2, Vec3};
 use foreplay_snow::cover::{Column, Land, reaches};
@@ -34,6 +35,8 @@ pub struct Mountain {
     tiles: HashMap<(i32, i32), Vec<u32>>,
     /// Jumps somebody has built, and how the ground falls where they stand.
     dug: Vec<(Kicker, Jump, f32)>,
+    /// The layer that hardly holds, if this winter left one.
+    pub weak: Option<Weak>,
 }
 
 /// A gap between rocks under the snow, longer than wide, that nobody can see from above. Loose powder has run into it and
@@ -75,17 +78,22 @@ pub struct Winter {
     pub sluffs: u32,
     /// Hidden gaps in every hectare where the snow lies deep. The number is for the game to choose.
     pub gaps: f32,
+    /// A layer that hardly holds under what fell last, or none: then slabs break off under skiers.
+    pub weak: Option<Weak>,
 }
 
 impl Winter {
     /// A steep face near a sea: more snow, that clings to nearly everything. Its ribs are measured on film only roughly:
     /// 6 to 10 m from one to the next.
-    pub const FACE: Self = Self { depth: 3.2, rho: 95.0, holds: [58.0, 74.0], evens: 2.5, sluffs: 60, gaps: 2.0 };
+    pub const FACE: Self = Self { depth: 3.2, rho: 95.0, holds: [58.0, 74.0], evens: 2.5, sluffs: 60, gaps: 2.0, weak: None };
+    /// After a storm on old snow with buried frost: slabs wait under skiers. What fell last has bound together, so skis sink
+    /// in less than in fresh powder.
+    pub const LOADED: Self = Self { depth: 1.9, rho: 110.0, holds: [43.0, 56.0], evens: 1.1, sluffs: 0, gaps: 2.0, weak: Some(Weak::SOFT) };
 }
 
 impl Default for Winter {
     fn default() -> Self {
-        Self { depth: 1.9, rho: 75.0, holds: [43.0, 56.0], evens: 1.1, sluffs: 0, gaps: 2.0 }
+        Self { depth: 1.9, rho: 75.0, holds: [43.0, 56.0], evens: 1.1, sluffs: 0, gaps: 2.0, weak: None }
     }
 }
 
@@ -219,6 +227,13 @@ fn sluff(top: &mut [f32], rock: &[f32], n: usize, cell: f32, depth: f32) {
 }
 
 impl Mountain {
+    /// What may break off it, if this winter left a layer that hardly holds. Tell it what skiers weigh on the snow with
+    /// [`Slab::load`], and step it with the rest.
+    #[must_use]
+    pub fn slab(&self) -> Option<Slab> {
+        self.weak.map(Slab::new)
+    }
+
     /// Moves all of it. Numbers near nought are the most exact, so a run is best near there.
     pub fn shift(&mut self, by: Vec3) {
         self.from += Vec2::new(by.x, by.z);
@@ -321,7 +336,7 @@ impl Mountain {
         }
         // Its underside follows the rock at both sides, and arches up a little in between.
         let roof = (0..n * n).map(|k| if hides[k] { roof[k].min(top[k] - 0.35) } else { bed[k] }).collect();
-        let mut m = Self { n, cell, from, bed, top, broad, roof, blown, cracked, hides, gaps: vec![], tiles: HashMap::new(), dug: vec![] };
+        let mut m = Self { n, cell, from, bed, top, broad, roof, blown, cracked, hides, gaps: vec![], tiles: HashMap::new(), dug: vec![], weak: winter.weak };
         m.hide(winter.gaps);
         m
     }
@@ -517,6 +532,8 @@ impl Land for Mountain {
         let depth = (self.read(&self.top, x, z) - bed).max(0.0);
         // What the wind leaves thin it also packs.
         let rho = 170.0 - 95.0 * step(0.25, 1.1, depth);
+        // What breaks off as one piece is bound together.
+        let rho = self.weak.map_or(rho, |w| rho.max(w.rho));
         let rho = if self.hides(x, z) { ROOF } else { rho };
         let mut c = Column { bed, depth, rho, loose: 0.0 };
         if self.is(&self.cracked, x, z) && !self.hides(x, z) {
