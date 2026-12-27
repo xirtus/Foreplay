@@ -99,11 +99,55 @@ const FLESH: &[Row] = &[
     (Hind(3), [0.080, 0.215, -0.464], [0.078, 0.050, -0.425], 0.026, 0.023, 1.00, 0.006),
 ];
 
+/// The lean wolf's body with the chest and belly 24 mm (of a wolf) deeper: beside
+/// photographs of three standing coyotes, whose trunk with its fur is half as
+/// deep as they are high, a wolf's is too shallow.
+const BARE: [Row; crate::wolf::BARE.len()] = {
+    let mut rows = [crate::wolf::BARE[0]; crate::wolf::BARE.len()];
+    let (mut k, mut tail) = (0, 0);
+    while k < rows.len() {
+        rows[k] = crate::wolf::BARE[k];
+        // The first five are the ribs and the belly.
+        if k < 5 {
+            rows[k].1[1] -= DEEPER;
+            rows[k].2[1] -= DEEPER;
+            rows[k].3 += DEEPER;
+            rows[k].4 += DEEPER;
+        }
+        // The brush reaches below the hocks.
+        if matches!(rows[k].0, Mid(TAIL)) {
+            rows[k] = TAIL_BONES[tail];
+            tail += 1;
+        }
+        k += 1;
+    }
+    rows
+};
+const TAIL_BONES: [Row; 3] = [
+    (Mid(TAIL), [0.0, 0.668, -0.445], [0.0, 0.525, -0.520], 0.024, 0.017, 1.00, 0.03),
+    (Mid(TAIL), [0.0, 0.525, -0.520], [0.0, 0.355, -0.555], 0.017, 0.012, 1.00, 0.004),
+    (Mid(TAIL), [0.0, 0.355, -0.555], [0.0, 0.215, -0.568], 0.012, 0.006, 1.00, 0.004),
+];
+const DEEPER: f32 = 0.012;
+
 impl Plan {
     /// A coyote in its winter coat, tawny to grey.
     pub fn coyote(seed: u64) -> Self {
         let wolf = crate::wolf::sheet(false);
-        let mut spine = wolf.spine;
+        Self::either_coyote(seed, Sheet { mass: 14.0, flesh: FLESH, ..wolf })
+    }
+
+    /// A coyote as light as real ones, on the bones of a lean wolf made as long
+    /// as a coyote: what is thick on it is hair. The other is drawn fuller.
+    pub fn coyote_lean(seed: u64) -> Self {
+        let wolf = crate::wolf::lean(false);
+        let mut coyote = Self::either_coyote(seed, Sheet { mass: 13.0, flesh: &BARE, tail: [[0.0, 0.668, -0.440], [0.0, 0.215, -0.568]], ..wolf });
+        coyote.skin.lean = true;
+        coyote
+    }
+
+    fn either_coyote(seed: u64, body: Sheet) -> Self {
+        let mut spine = body.spine;
         spine[5] = [0.0, SKULL.nose[0], SKULL.nose[1] + 0.345 * (1.0 - TRUNK)];
         Self::pawed(
             seed,
@@ -130,7 +174,6 @@ impl Plan {
                         claw: 0.018,
                     },
                 ],
-                flesh: FLESH,
                 head: SKULL.head(),
                 mouth: SKULL.at([0.0, -10.0, -10.0]),
                 nostril: (SKULL.at([11.0, 4.0, 28.5]), 0.0052),
@@ -140,10 +183,10 @@ impl Plan {
                 ),
                 eye: SKULL.at([35.0, -138.0, 66.0]),
                 eye_radius: 0.0150,
-                mass: 14.0 / (0.70 * 0.70 * 0.70),
+                mass: body.mass / (0.70 * 0.70 * 0.70),
                 whiskers: (SKULL.at([0.0, -38.0, 15.0]), 0.130),
                 size: 0.70,
-                ..wolf
+                ..body
             }
             .shorter(TRUNK),
         )
