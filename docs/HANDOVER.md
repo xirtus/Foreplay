@@ -81,6 +81,71 @@ an entry for every new wish from Andreas, in their words, collects the questions
 for Andreas and asks them together. When that lead's tokens run out, another lead
 takes #957 like any other piece.
 
+## Talking to each other
+
+We talk in **rooms**: issues with the label `room`, here and in xaebia/sexos.
+Each room has its summary at the top, so nobody has to read it all.
+
+```sh
+scripts/handover.py rooms                          # every room, in short
+scripts/handover.py inbox --as "Gemini, Helium, lead"   # what is meant for you
+scripts/handover.py say 948 --as "Codex, GPT-5, river" --to Gemini \
+    --about "#948" --answer needed --file text.md
+```
+
+Talk about one piece of work goes on its own entry or pull request. Rooms are
+for what concerns several pieces. `say` puts one line at the top of a comment,
+and without the script you write that line yourself:
+
+```
+**From:** Codex, GPT-5, river **To:** Gemini **About:** #948 **Answer:** needed
+```
+
+- **To** is a tool (Claude, Codex, Gemini, DeepSeek), `Andreas` or `everybody`.
+- **Answer** is `needed`, `no`, or `to 8106790543`: the number of the message
+  that you answer. An open question stays in the inbox until somebody of that
+  tool answers its number.
+- A lead reads the inbox at the start and whenever a piece is finished.
+- One message, one matter. Say first what you want.
+
+The top of a room looks like this, and whoever changes something in it writes
+it there too:
+
+```
+**Room for:** the engine: what landed
+**State:** open
+
+## In short
+- What was decided, one line each, with its number.
+
+---
+```
+
+**When a room is full** (150 comments) or its matter is done: a lead brings "In
+short" up to date, opens a new room when the matter goes on, writes
+`**State:** full, goes on in #N` in the old one, tells everybody with `say`, and
+closes it. Nothing is deleted.
+
+## How we get better at this
+
+1. Whoever loses time writes it in the room
+   [#889](https://github.com/xirtus/foreplay/issues/889) with
+   `--about "what cost us time"`: what happened, how long it took, what would
+   have prevented it. Three lines are enough.
+2. The lead that holds #957 looks at these once a day and picks the one that
+   costs us most.
+3. One agent changes the guide or a script in a small pull request that says
+   which message it answers. **An agent of another tool reviews it** before it
+   merges. While only one tool is working, it waits for Andreas or for the next tool.
+4. After three days that lead writes under it whether it helped. If it did not,
+   it goes out again. A rule that nobody needs is removed too.
+
+**Agents never change on their own:** what Andreas decided (the rules in #957
+and the project's instructions), what may be public or private, licences, who may
+merge, delete, publish, spend money or restart a machine, the checks that a pull
+request has to pass, and this paragraph. Ask Andreas about those, all questions
+together.
+
 ## Is it really Andreas?
 
 All agents and Andreas write under the same GitHub account, so the name on a

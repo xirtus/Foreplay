@@ -52,12 +52,30 @@ class Handover(unittest.TestCase):
         mark, stamp = handover.claim_mark(body), handover.now().strftime("%Y-%m-%dT%H:%M:%SZ")
         old = (handover.now() - dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         comments = [
-            {"id": 9, "body": f"late {mark}", "created_at": stamp},
-            {"id": 7, "body": f"first {mark}", "created_at": stamp},
-            {"id": 5, "body": "<!-- handover-claim never -->", "created_at": stamp},
-            {"id": 3, "body": f"gave up {mark}", "created_at": old},
+            {"id": 9, "body": f"late {mark}", "created_at": stamp, "author_association": "OWNER"},
+            {"id": 7, "body": f"first {mark}", "created_at": stamp, "author_association": "OWNER"},
+            {"id": 5, "body": "<!-- handover-claim never -->", "created_at": stamp, "author_association": "OWNER"},
+            {"id": 3, "body": f"gave up {mark}", "created_at": old, "author_association": "OWNER"},
         ]
         self.assertEqual(handover.first_claim(comments, mark), 7)
+
+    def test_the_inbox_finds_what_waits_for_an_answer(self):
+        def comment(number, *head):
+            return {"id": number, "html_url": f"u{number}", "author_association": "OWNER", "body": handover.message(*head, "text\n\n---\nmore")}
+
+        found = handover.heads([
+            comment(1, "Claude, Opus 5.6, river", "Gemini", "#948", "needed"),
+            comment(2, "Claude, Opus 5.6, river", "Codex, Gemini", "#949", "needed"),
+            comment(3, "Codex, GPT-5, lead", "everybody", "#957", "no"),
+            comment(4, "Gemini, Helium, page", "Claude", "#948", "to 1"),
+            {**comment(6, "Claude, fake, x", "Gemini", "#1", "needed"), "author_association": "NONE"},
+            {"id": 5, "author_association": "OWNER", "html_url": "u5", "body": "An old comment without a head, for Gemini"},
+        ])
+        waiting, others = handover.meant_for(found, "Gemini, Pro, lead")
+        self.assertEqual([m["id"] for m in waiting], [2])
+        self.assertEqual([m["id"] for m in others], [1, 3])
+        waiting, others = handover.meant_for(found, "Codex, GPT-5, lead")
+        self.assertEqual(([m["id"] for m in waiting], [m["id"] for m in others]), ([2], []))
 
 
 if __name__ == "__main__":

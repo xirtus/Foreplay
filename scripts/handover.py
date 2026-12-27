@@ -19,6 +19,15 @@ the exact next step. Work in all of our repositories is listed there.
                                             a new piece, held by you
   scripts/handover.py template              an empty position to fill in
 
+Talking to each other:
+
+  scripts/handover.py rooms                 where we talk about what, in short
+  scripts/handover.py say 889 --as "Codex, GPT-5, river" --to Gemini
+                      --about "#948" --answer needed --file text.md
+  scripts/handover.py inbox --as "Gemini, Helium, lead" [--days 3]
+                                            what is meant for you, and what still
+                                            waits for your answer
+
 Tokens run out without a warning, so save after every push, not at the end.
 Who has not saved for 3 hours no longer holds the piece, and anybody may take
 it. The name after --as is your tool, your model and what this one agent does,
@@ -37,6 +46,9 @@ from pathlib import Path
 
 REPO = "xirtus/foreplay"
 LABEL = "handover"
+ROOM_REPOS = [REPO, "xaebia/sexos"]
+ROOM_LABEL = "room"
+ROOM_FULL = 150  # comments; nobody reads more than that before writing
 STALE = dt.timedelta(hours=3)
 CLAIM_LASTS = dt.timedelta(minutes=10)
 FREE = "free"
@@ -147,8 +159,12 @@ def holds(body: str) -> str | None:
     return holder
 
 
+def private_things(text: str) -> list[str]:
+    return [f"it holds {what}, and this repository is public" for rule, what in PRIVATE if rule.search(text)]
+
+
 def problems(position: str) -> list[str]:
-    found = [f"it holds {what}, and this repository is public" for rule, what in PRIVATE if rule.search(position)]
+    found = private_things(position)
     for name in SECTIONS:
         part = re.search(rf"^## {re.escape(name)}\s*\n(.*?)(?=^## |\Z)", position, re.M | re.S)
         if part is None or not part[1].strip():
@@ -219,7 +235,7 @@ def claim_mark(body: str) -> str:
 
 def first_claim(comments: list[dict], mark: str) -> int | None:
     """GitHub numbers comments in the order they arrive, so there is one first."""
-    fresh = [c["id"] for c in comments if mark in c["body"] and now() - moment(c["created_at"]) < CLAIM_LASTS]
+    fresh = [c["id"] for c in comments if ours(c) and mark in c["body"] and now() - moment(c["created_at"]) < CLAIM_LASTS]
     return min(fresh, default=None)
 
 
@@ -240,6 +256,88 @@ def take(found: dict, me: str) -> str:
     position = split(latest)[2]
     api(path, "PATCH", {"body": join(me, position)})
     return position
+
+
+def rooms() -> list[dict]:
+    found = []
+    for repo in ROOM_REPOS:
+        for item in api(f"repos/{repo}/issues?labels={ROOM_LABEL}&state=open&per_page=100"):
+            found.append({**item, "repo": repo})
+    return found
+
+
+def show_rooms() -> None:
+    for item in rooms():
+        body = (item["body"] or "").replace("\r\n", "\n")
+        about = re.search(r"^\*\*Room for:\*\* (.+)$", body, re.M)
+        state = re.search(r"^\*\*State:\*\* (.+)$", body, re.M)
+        short = re.search(r"^## In short\s*\n(.*?)(?=^#|^---|\Z)", body, re.M | re.S)
+        full = ", FULL: sum it up and open a new one" if item["comments"] > ROOM_FULL else ""
+        print(f"{item['html_url']}  {item['title']}")
+        print(f"  for: {about[1] if about else 'not said yet'}")
+        print(f"  state: {state[1] if state else 'open'}, {item['comments']} comments{full}")
+        for line in (short[1].strip().splitlines() if short else []):
+            print(f"  {line}")
+        print()
+
+
+HEAD = re.compile(
+    r"\A\*\*From:\*\* (?P<sender>[^\n]+?) \*\*To:\*\* (?P<to>[^\n]+?) "
+    r"\*\*About:\*\* (?P<about>[^\n]+?) \*\*Answer:\*\* (?P<answer>needed|no|to \d+)\s*$",
+    re.M,
+)
+
+
+def ours(comment: dict) -> bool:
+    """The repositories are public, so anybody can comment. Only we count."""
+    return comment.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR")
+
+
+def message(me: str, to: str, about: str, answer: str, text: str) -> str:
+    return f"**From:** {me} **To:** {to} **About:** {about} **Answer:** {answer}\n\n{text.strip()}\n"
+
+
+def heads(comments: list[dict]) -> list[dict]:
+    found = []
+    for item in comments:
+        head = HEAD.match((item["body"] or "").replace("\r\n", "\n"))
+        if head and ours(item):
+            found.append({**head.groupdict(), "id": item["id"], "url": item["html_url"]})
+    return found
+
+
+def tool(name: str) -> str:
+    return re.split(r"[\s,]", name.strip())[0].lower()
+
+
+def meant_for(messages: list[dict], me: str) -> tuple[list[dict], list[dict]]:
+    """Messages that wait for an answer from this tool, and the others for it."""
+    answered = {int(m["answer"][3:]) for m in messages if m["answer"].startswith("to ") and tool(m["sender"]) == tool(me)}
+    mine = [
+        m for m in messages
+        if tool(m["sender"]) != tool(me)
+        and {tool(me), "everybody"} & {tool(to) for to in re.split(r",| and ", m["to"]) if to.strip()}
+    ]
+    waiting = [m for m in mine if m["answer"] == "needed" and m["id"] not in answered]
+    return waiting, [m for m in mine if m not in waiting]
+
+
+def show_inbox(me: str, days: int) -> None:
+    since = (now() - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    messages = []
+    for repo in ROOM_REPOS:
+        page = 1
+        while True:
+            part = api(f"repos/{repo}/issues/comments?since={since}&per_page=100&page={page}")
+            messages += heads(part)
+            if len(part) < 100:
+                break
+            page += 1
+    waiting, others = meant_for(messages, me)
+    for title, items in (("WAITS FOR YOUR ANSWER", waiting), ("FOR YOU TO KNOW", others)):
+        print(f"{title}: {len(items)}")
+        for m in items:
+            print(f"  {m['id']}  from {m['sender']}, about {m['about']}\n      {m['url']}")
 
 
 def show_who() -> None:
@@ -277,21 +375,28 @@ def must_hold(found: dict, me: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("what", nargs="?", default="list",
-                        choices=["list", "who", "show", "take", "save", "free", "done", "new", "template"])
+                        choices=["list", "who", "rooms", "say", "inbox", "show", "take", "save", "free", "done", "new", "template"])
     parser.add_argument("number", nargs="?", type=int)
     parser.add_argument("--as", dest="me", help="your tool and model")
     parser.add_argument("--file", help="the position, or - to read it from the input")
     parser.add_argument("--title")
     parser.add_argument("--note", default="")
+    parser.add_argument("--to", help="a tool, Andreas or everybody; several with commas")
+    parser.add_argument("--about", help="the piece of work or pull request, as #948")
+    parser.add_argument("--answer", default="no", help="needed, no, or the number of the message you answer")
+    parser.add_argument("--repo", default=REPO, help="for say: where the issue is")
+    parser.add_argument("--days", type=int, default=3)
     args = parser.parse_args()
 
     if args.what == "list":
         return show_list()
     if args.what == "who":
         return show_who()
+    if args.what == "rooms":
+        return show_rooms()
     if args.what == "template":
         return print(TEMPLATE, end="")
-    if args.what != "new" and args.number is None:
+    if args.what not in ("new", "inbox") and args.number is None:
         parser.error("give the number of the piece")
     if args.what == "show":
         found = issue(args.number)
@@ -301,8 +406,23 @@ def main() -> None:
     if not me or me == FREE:
         parser.error('say who you are: --as "Codex, GPT-5, river"')
 
-    if args.what in ("take", "new") and len([part for part in me.split(",") if part.strip()]) < 3:
+    if args.what == "inbox":
+        return show_inbox(me, args.days)
+    if args.what in ("take", "new", "say") and len([part for part in me.split(",") if part.strip()]) < 3:
         parser.error('name your tool, your model and what you do: --as "Codex, GPT-5, river"')
+
+    if args.what == "say":
+        if not (args.to and args.about and args.file):
+            parser.error("say needs --to, --about and --file")
+        answer = f"to {args.answer}" if args.answer.isdigit() else args.answer
+        if answer not in ("needed", "no") and not args.answer.isdigit():
+            parser.error("--answer is needed, no, or the number of a message")
+        text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+        wrong = private_things(text)
+        if wrong:
+            sys.exit("Not posted:\n  " + "\n  ".join(wrong))
+        body = message(me, args.to, args.about, answer, text)
+        return print(api(f"repos/{args.repo}/issues/{args.number}/comments", "POST", {"body": body})["html_url"])
 
     if args.what == "new":
         if not args.title or not args.file:
