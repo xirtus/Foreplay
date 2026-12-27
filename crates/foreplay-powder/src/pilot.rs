@@ -70,6 +70,9 @@ pub struct Pilot {
     pub beat: f32,
     /// How far they swing from the way down, radians.
     pub swing: f32,
+    /// On a trail between trees: how far to each side of its line there is room, metres. They keep to it then, look only
+    /// as far ahead as the next bend, and are no faster than it lets them.
+    pub narrow: Option<f32>,
     /// Trunks and rocks: x, z, and how wide a berth.
     pub shun: Vec<Vec3>,
     /// Everybody else on the hill, where they are and how fast; tell them before each step. As on any real
@@ -96,7 +99,7 @@ fn wrap(a: f32) -> f32 {
 impl Pilot {
     #[must_use]
     pub fn new(line: Vec<Vec3>, fast: f32, beat: f32) -> Self {
-        Self { jumps: vec![], bold: 0.0, off: None, took: 0, line, fast, beat, swing: 0.55, shun: vec![], mates: vec![], next: 0, phase: 0.0, side: 1.0, way: 0.0, bends: 0.0, turn: 0.0 }
+        Self { jumps: vec![], bold: 0.0, off: None, took: 0, line, fast, beat, swing: 0.55, narrow: None, shun: vec![], mates: vec![], next: 0, phase: 0.0, side: 1.0, way: 0.0, bends: 0.0, turn: 0.0 }
     }
 
     #[must_use]
@@ -233,11 +236,70 @@ impl Pilot {
         Some(wish)
     }
 
+    /// The line `far` metres on from point `i` and a share `u` of the way to the next.
+    fn on(&self, (mut i, u): (usize, f32), mut far: f32) -> Vec2 {
+        let at = |i: usize| Vec2::new(self.line[i.min(self.line.len() - 1)].x, self.line[i.min(self.line.len() - 1)].z);
+        far += u * at(i).distance(at(i + 1));
+        while i + 2 < self.line.len() && far > at(i).distance(at(i + 1)) {
+            far -= at(i).distance(at(i + 1));
+            i += 1;
+        }
+        at(i) + (at(i + 1) - at(i)).normalize_or_zero() * far
+    }
+
+    /// Along a trail with trees right beside it.
+    fn follow(&mut self, dt: f32, s: &Skier, half: f32) -> Wish {
+        /// Skis need so long until they do what somebody wants, seconds, and in a bend so much of what they hold is used.
+        const LATE: f32 = 0.20;
+        const USED: f32 = 0.55;
+        let flat = Vec2::new(s.velocity.x, s.velocity.z);
+        let speed = flat.length();
+        let way = if speed > 0.5 { flat.x.atan2(flat.y) } else { s.yaw };
+        let bends = if speed > 1.0 { wrap(way - self.way) / dt * speed / HOLDS } else { 0.0 };
+        self.way = way;
+        self.bends += (bends.clamp(-1.0, 1.0) - self.bends) * (dt / 0.1).min(1.0);
+        // Where they will be when the skis answer.
+        let then = way + self.bends * HOLDS / speed.max(3.0) * LATE;
+        let at = Vec2::new(s.at.x, s.at.z) + flat * LATE;
+        let near = |i: usize| {
+            let (a, b) = (Vec2::new(self.line[i].x, self.line[i].z), Vec2::new(self.line[i + 1].x, self.line[i + 1].z));
+            let u = ((at - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+            (a.lerp(b, u).distance(at), u)
+        };
+        let from = self.next.saturating_sub(3);
+        let Some(i) = (from..(self.next + 8).min(self.line.len() - 1)).min_by(|a, b| near(*a).0.total_cmp(&near(*b).0)) else { return Wish { brake: 1.0, ..Wish::default() } };
+        self.next = i + usize::from(i + 2 >= self.line.len());
+        let here = (i, near(i).1);
+        // The hardest bend within reach of the brakes, and how fast it can be skied.
+        let fast = (0..8).map(|k| 1.5 * k as f32).fold(self.fast, |fast, far| {
+            let (a, b, c) = (self.on(here, far), self.on(here, far + 1.5), self.on(here, far + 3.0));
+            let bend = wrap((c - b).x.atan2((c - b).y) - (b - a).x.atan2((b - a).y)).abs() / 1.5;
+            fast.min(((USED * HOLDS / bend.max(1e-3)) + 2.0 * 1.5 * far).sqrt())
+        });
+        // A little from side to side, as far as there is room.
+        self.phase += dt;
+        let look = (0.42 * speed).max(2.2);
+        let ahead = self.on(here, look);
+        let on = (self.on(here, look + 0.5) - ahead).normalize_or(Vec2::Y);
+        let to = ahead + Vec2::new(on.y, -on.x) * ((self.phase * PI / self.beat).sin() * (0.5 * self.swing * half)) - at;
+        let off = wrap(to.x.atan2(to.y) - then);
+        let turn = (2.0 * off.sin() / to.length().max(1.0) * speed * speed / HOLDS).clamp(-1.0, 1.0);
+        self.turn = turn;
+        self.side = if turn < 0.0 { -1.0 } else { 1.0 };
+        if speed < 1.6 {
+            return Wish { turn: turn * 0.5, shove: 1.0, ..Wish::default() };
+        }
+        Wish { turn, brake: (2.0 * (speed / fast - 1.0)).clamp(0.0, 0.85), ..Wish::default() }
+    }
+
     /// What they want now.
     pub fn step(&mut self, dt: f32, s: &Skier) -> Wish {
         if let Some(w) = self.jump(dt, s) {
             self.turn = w.turn;
             return w;
+        }
+        if let Some(half) = self.narrow {
+            return self.follow(dt, s, half);
         }
         let at = Vec2::new(s.at.x, s.at.z);
         let flat = Vec2::new(s.velocity.x, s.velocity.z);
@@ -340,6 +402,38 @@ mod tests {
         assert!(close > 0.45, "into a tree: {close}");
         assert!(sum / n < 10.5 && top < 13.0, "too fast: {} {top}", sum / n);
         assert!(off < 6.0 && turns >= 8, "{off} {turns}");
+    }
+
+    /// A trail that winds down between trees, hardly wider than they are: they stay on it, and not at a walk.
+    #[test]
+    fn keeps_to_a_narrow_trail() {
+        let mut m = hill();
+        let line: Vec<Vec3> = m.best(110.0, 0.5).iter().enumerate().map(|(i, p)| *p + Vec3::X * 2.6 * (i as f32 * 0.45).sin()).collect();
+        m.tread(&line, 1.1, 330.0);
+        let way = (line[1] - line[0]).with_y(0.0).normalize();
+        for fast in [6.0, 7.5] {
+            let mut pilot = Pilot::new(line.clone(), fast, 1.7);
+            pilot.narrow = Some(1.1);
+            let mut cover = Cover::new(0.05);
+            let mut s = Skier::new(&m, &cover, line[0].x, line[0].z, way.x.atan2(way.z)).with(Build::default(), Skis::POWDER);
+            s.velocity = way * 4.0;
+            let (mut off, mut sum, mut n, mut t) = (vec![], 0.0f32, 0.0f32, 0.0f32);
+            while !pilot.done() && t < 60.0 {
+                let w = pilot.step(1.0 / 60.0, &s);
+                s.step(1.0 / 60.0, &w, &m, &mut cover);
+                t += 1.0 / 60.0;
+                let here = Vec2::new(s.at.x, s.at.z);
+                off.push(line.windows(2).map(|w| {
+                    let (a, b) = (Vec2::new(w[0].x, w[0].z), Vec2::new(w[1].x, w[1].z));
+                    a.lerp(b, ((here - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0)).distance(here)
+                }).fold(f32::INFINITY, f32::min));
+                (sum, n) = (sum + s.speed(), n + 1.0);
+            }
+            off.sort_by(f32::total_cmp);
+            let (most, usual) = (off[off.len() - 1], off[off.len() / 2]);
+            println!("{fast}: {t:.1} s, {:.1} m/s, usually {usual:.2} m off the middle, at most {most:.2}", sum / n);
+            assert!(pilot.done() && most < 1.0 && usual < 0.35 && sum / n > 4.5);
+        }
     }
 
     /// Fallen straight into deep snow, with the rim of their own hole all round: they tread it down, push off

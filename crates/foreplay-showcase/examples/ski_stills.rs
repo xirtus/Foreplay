@@ -392,7 +392,8 @@ impl Run {
             (pilot.jumps, pilot.bold) = (jumps, num("BOLD", 0.9));
             pilot.shun = trees.iter().map(|t| Vec3::new(t.at.x, t.at.z, if scene == "trail" { 0.45 } else { 1.2 })).collect();
             if scene == "trail" {
-                pilot.swing = num("SWING", 0.22);
+                pilot.swing = num("SWING", 0.35);
+                pilot.narrow = Some(1.1);
             }
             eprintln!("from {:.0} to {:.0}, {} trees", line[0], line[line.len() - 1], trees.len());
             eprintln!("falls {:.2?}", line.chunks(5).map(|c| (c[0].y - c[c.len() - 1].y) / (2.0 * (c.len() - 1).max(1) as f32)).collect::<Vec<_>>());
