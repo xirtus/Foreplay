@@ -501,14 +501,7 @@ mod live {
                         _ => format!("Swore to stop {}", v.name()),
                     })
                     .collect();
-                has.extend(p.injuries.iter().map(|i| {
-                    let how = if i.bad > i.stays {
-                        "Hurt"
-                    } else {
-                        "Lasting injury"
-                    };
-                    format!("{how}: {}", i.part.name())
-                }));
+                has.extend(w.ails(id));
                 let most = p.values.dearest();
                 if p.values.of(most) > 0.3 {
                     has.push(format!("Cares most for {}", most.name()));

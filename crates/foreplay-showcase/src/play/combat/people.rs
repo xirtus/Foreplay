@@ -103,6 +103,8 @@ pub struct Raiders {
     rx: Option<mpsc::Receiver<(usize, Comes)>>,
     /// As long as this is here, somebody waits for clothes.
     waits: Arc<()>,
+    /// Their bodies are laid on the bones beside the game ([`crate::play::hero::person::PersonBody::aside`]).
+    pub aside: bool,
     frame: u64,
 }
 
@@ -151,7 +153,7 @@ impl Raiders {
                 wardrobe::keep_dressed(&undressed, &|| wanted.strong_count() > 0, |i, c| tx.send((i, Comes::Clothes(Box::new(c)))).is_ok());
             })
             .ok();
-        Self { bodies: (0..n).map(|_| None).collect(), rx: Some(rx), waits, frame: 0 }
+        Self { bodies: (0..n).map(|_| None).collect(), rx: Some(rx), waits, aside: false, frame: 0 }
     }
 
     /// These people, in the order of the enemies.
@@ -162,7 +164,7 @@ impl Raiders {
         for (i, h) in people.into_iter().enumerate().filter_map(|(i, p)| Some((i, Hero::of_person(p, moves.clone())?))) {
             tx.send((i, Comes::Body(Box::new(h)))).ok();
         }
-        let mut all = Self { bodies: (0..n).map(|_| None).collect(), rx: Some(rx), waits: Arc::new(()), frame: 0 };
+        let mut all = Self { bodies: (0..n).map(|_| None).collect(), rx: Some(rx), waits: Arc::new(()), aside: false, frame: 0 };
         drop(tx);
         all.poll(true);
         all
@@ -184,13 +186,13 @@ impl Raiders {
     /// The raiders among `enemies` as people seen from `eye`; `None` for one who has no body (yet),
     /// is far off or long dead.
     pub fn draw_all(&mut self, enemies: &mut [Enemy], eye: Vec3, world: &(dyn WorldQuery + Sync), t: f32) -> Vec<Option<Vec<DynDraw>>> {
-        let frame = self.frame;
+        let (frame, aside) = (self.frame, self.aside);
         let mut all: Vec<_> = enemies.iter_mut().zip(self.bodies.iter_mut().map(Option::as_mut).chain(std::iter::repeat_with(|| None))).collect();
         // everybody has a body of their own, so they can take their poses side by side
         crate::workers::each_mut(&mut all, |i, (e, r)| {
             let mut out = Vec::new();
             let people = e.kind == EnemyKind::Raider && (e.alive() || e.dead_time < 40.0);
-            (people && Self::draw_one(r.as_deref_mut()?, frame + i as u64, e, eye, world, t, &mut out)).then_some(out)
+            (people && Self::draw_one(r.as_deref_mut()?, aside, frame + i as u64, e, eye, world, t, &mut out)).then_some(out)
         })
     }
 
@@ -198,10 +200,11 @@ impl Raiders {
     /// for it (yet) or it is far off.
     pub fn draw(&mut self, i: usize, e: &mut Enemy, eye: Vec3, world: &dyn WorldQuery, t: f32, out: &mut Vec<DynDraw>) -> bool {
         let Some(r) = self.bodies.get_mut(i).and_then(Option::as_mut) else { return false };
-        Self::draw_one(r, self.frame + i as u64, e, eye, world, t, out)
+        Self::draw_one(r, self.aside, self.frame + i as u64, e, eye, world, t, out)
     }
 
-    fn draw_one(r: &mut Raider, turn: u64, e: &mut Enemy, eye: Vec3, world: &dyn WorldQuery, t: f32, out: &mut Vec<DynDraw>) -> bool {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_one(r: &mut Raider, aside: bool, turn: u64, e: &mut Enemy, eye: Vec3, world: &dyn WorldQuery, t: f32, out: &mut Vec<DynDraw>) -> bool {
         let far = e.pos.distance(eye);
         if far > NEAR {
             (e.limp, e.fight.feet) = (None, None);
@@ -216,6 +219,9 @@ impl Raiders {
             return true;
         }
         let h = &mut r.hero;
+        if let Some(p) = &mut h.person {
+            (p.aside, p.from) = (aside, far);
+        }
         h.set_feels(e.feels);
         r.draws = if let Some(rd) = &e.ragdoll {
             h.set_held(Held::None);
@@ -351,5 +357,51 @@ mod tests {
         assert!(hips.with_y(0.0).distance(before[rig::HIPS].with_y(0.0)) < 1.6, "falls where it stood");
         let sword = r.dropped.as_ref().expect("the sword is let go");
         assert!(sword.ends.iter().all(|p| p.y < 0.05), "the sword lies on the ground {:?}", sword.ends);
+    }
+
+    /// Posed beside the game, a raider still holds the sword, and is drawn where they are now.
+    #[test]
+    fn a_raider_posed_aside_keeps_the_sword_in_hand() {
+        let w = FlatWorld::new(0.0);
+        let you = PlayerView { feet: Vec3::ZERO, chest: Vec3::Y * 1.3, vel: Vec3::ZERO, alive: true, noise_radius: 0.0, look: Vec3::Z };
+        let fights = |aside: bool| {
+            let mut e = Enemy::new(EnemyKind::Raider, Vec3::new(0.0, 0.0, 2.2), 3);
+            e.yaw = std::f32::consts::PI;
+            e.alert = 8.0;
+            let mut people = Raiders::build(1, vec![0], 5);
+            people.poll(true);
+            people.aside = aside;
+            let mut minds = Minds::default();
+            let (mut far, mut armed, mut off, mut looks) = (0.0f32, 0, 0.0f32, std::collections::HashSet::new());
+            for i in 0..240 {
+                let t = i as f32 / 120.0;
+                minds.think(std::slice::from_mut(&mut e), &w, &you, t);
+                e.step(0, &w, &you, t);
+                if i % 4 != 0 {
+                    continue;
+                }
+                let mut out = Vec::new();
+                assert!(people.draw(0, &mut e, Vec3::ZERO, &w, t, &mut out));
+                let h = &people.bodies[0].as_ref().unwrap().hero;
+                // Without clothes the skin comes first.
+                let skin = &out[0];
+                looks.insert(skin.mesh.vertices[0].pos.map(f32::to_bits));
+                let at = |v: &crate::mesh::Vertex| skin.model.transform_point3(v.pos.into());
+                let middle = skin.mesh.vertices.iter().map(at).sum::<Vec3>() / skin.mesh.vertices.len() as f32;
+                off = off.max(middle.with_y(0.0).distance(h.model().transform_point3(h.globals().pos[rig::HIPS]).with_y(0.0)));
+                if let Some(sword) = out.iter().find(|d| h.is_weapon(&d.mesh)) {
+                    let grip = sword.model.transform_point3(Vec3::ZERO);
+                    far = far.max(skin.mesh.vertices.iter().map(|v| at(v).distance(grip)).fold(f32::MAX, f32::min));
+                    armed += 1;
+                }
+                // The next one finds them ready.
+                assert!(h.person.as_ref().unwrap().body.person.height_m > 1.0);
+            }
+            (far, armed, off, looks.len())
+        };
+        let (now, late) = (fights(false), fights(true));
+        println!("grip to hand, frames armed, body off the hips, poses: {now:?} at once, {late:?} aside");
+        assert!(now.1 > 20 && late.1 > 20 && late.3 > 40);
+        assert!(late.0 < now.0 + 0.005 && late.2 < now.2 + 0.05);
     }
 }

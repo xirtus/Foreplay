@@ -535,7 +535,7 @@ enum Home {
 
 fn home(plan: &Plan) -> Home {
     match plan.name {
-        "trout" | "kingsalmon" | "piranha" => Home::River,
+        "trout" | "koi" | "goldkoi" | "carp" | "kingsalmon" | "piranha" => Home::River,
         "tuna" | "roosterfish" | "dorado" | "sardine" | "anchovy" | "greenjack" | "sunfish"
         | "marlin" | "anglerfish" => Home::Blue,
         _ => Home::Reef,
@@ -578,10 +578,14 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
         Map::new(&hide, [0.0, to, 0.0, 1.0], [cut(4096.0), cut(3600.0)])
     });
     // A flatfish has another skin on the side it lies on.
-    let under = plan
-        .dress
-        .flat
-        .map(|_| Map::new(&Hide::under(plan), [0.0, plan.end(), 0.0, 1.0], [2048, 900]));
+    let under = plan.right().map(|right| {
+        let fine = if plan.dress.unlike {
+            [cut(4096.0), cut(1800.0)]
+        } else {
+            [2048, 900]
+        };
+        Map::new(&right, [0.0, plan.end(), 0.0, 1.0], fine)
+    });
     println!("skin {:.1} s", start.elapsed().as_secs_f32());
     let mut tris = Vec::new();
     let mut rng = Rng(3);
@@ -716,6 +720,8 @@ pub fn picture(out: &str, what: &str, plan: &'static Plan, (w, h): (usize, usize
             plan.cover[4][0] * 0.62,
         ),
         "back" => (vec3(-1.0, 1.6, 1.3), mid(0.52, 0.02), 0.38),
+        // As one sees them in a pond.
+        "above" => (vec3(-0.45, 2.2, 1.35), mid(0.56, 0.0), 1.12 * whole),
         "tail" => (vec3(0.6, 0.3, 1.8), mid(0.98, 0.0), 0.24),
         "" if coils > 0.0 => (vec3(-1.45, 0.95, 1.9), mid(0.40, 0.0), 0.225),
         _ => (

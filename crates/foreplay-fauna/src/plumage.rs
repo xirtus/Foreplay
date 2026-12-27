@@ -377,7 +377,9 @@ impl Feather3 {
         let end = f
             .width((from + half * f.slant * 0.8 * e) / f.long, side)
             .min(f.width(v, side) + 0.02);
-        let ragged = 1.0 - (0.02 + 0.10 * f.loose) * d(1, i);
+        // Barbs end in little brushes, some longer and some shorter.
+        let brush = d(9, i.div_euclid(6));
+        let ragged = 1.0 - (0.02 + 0.10 * f.loose) * d(1, i) - 0.12 * f.loose * brush;
         if ax > end * ragged || v > 1.0 || from < -0.12 * f.long {
             return None;
         }

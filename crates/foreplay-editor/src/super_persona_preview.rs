@@ -1128,6 +1128,7 @@ fn render_preview_vertices_look(
         skin_texture_size,
         look_params,
         None,
+        None,
     )
 }
 
@@ -1147,6 +1148,37 @@ pub fn render_preview_rgba_with_pelvis(
         Option<&[(bevy_math::Quat, Option<Vec3>)]>,
     )>,
 ) -> Result<Vec<u8>, String> {
+    render_preview_rgba_with_pelvis_and_complexion(
+        base,
+        preview,
+        width,
+        height,
+        look,
+        skin_texture_size,
+        look_params,
+        pelvis,
+        None,
+    )
+}
+
+/// Renders a body preview with optional opt-in pelvic stitching and optional
+/// live physiology-modulated [`SkinComplexionParams`].
+#[allow(clippy::too_many_arguments)]
+pub fn render_preview_rgba_with_pelvis_and_complexion(
+    base: &MhrPreviewBase,
+    preview: &SuperPersonaPreview,
+    width: u32,
+    height: u32,
+    look: PreviewLook,
+    skin_texture_size: u32,
+    look_params: Option<&RuntimeLookPreviewParams>,
+    pelvis: Option<(
+        &crate::super_persona_pelvis::StudioPelvicSurfaceConfig,
+        &foreplay_physiology::PelvicTissueDrive,
+        Option<&[(bevy_math::Quat, Option<Vec3>)]>,
+    )>,
+    complexion_override: Option<&SkinComplexionParams>,
+) -> Result<Vec<u8>, String> {
     if preview.triangle_count != base.triangle_count() {
         return Err(format!(
             "preview has {} triangles but the base has {}",
@@ -1163,9 +1195,11 @@ pub fn render_preview_rgba_with_pelvis(
         skin_texture_size,
         look_params,
         pelvis,
+        complexion_override,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_preview_vertices_look_with_pelvis(
     base: &MhrPreviewBase,
     vertices: &[Vec3],
@@ -1179,6 +1213,7 @@ fn render_preview_vertices_look_with_pelvis(
         &foreplay_physiology::PelvicTissueDrive,
         Option<&[(bevy_math::Quat, Option<Vec3>)]>,
     )>,
+    complexion_override: Option<&SkinComplexionParams>,
 ) -> Result<Vec<u8>, String> {
     if width == 0 || height == 0 || width > 4096 || height > 4096 {
         return Err(format!(
@@ -1235,8 +1270,11 @@ fn render_preview_vertices_look_with_pelvis(
             .collect(),
         None => vec![Vec2::ZERO; render_pos.len()],
     };
+    let complexion = complexion_override
+        .copied()
+        .unwrap_or_else(|| preview_look_complexion(look_params));
     let dispatch = PersonaGpuFrameDispatch::from_persona(
-        &preview_look_complexion(look_params),
+        &complexion,
         PersonaLodTier::HeroLod0,
         &[],
         &[],

@@ -506,6 +506,7 @@ fn main() {
         "game-whaleshark",
         "game-goblin",
         "game-salmon",
+        "game-koi",
         "game-leopard",
         "game-batray",
         "game-stingray",
@@ -1150,6 +1151,12 @@ fn shoal(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             dolphin::BOTTLENOSE.grow(),
             |i, at, n| gone!(dolphin::BOTTLENOSE.swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
         )
+    } else if what.starts_with("game-koi") {
+        use foreplay_fauna::bony::{Near, koi::KOI};
+        (
+            KOI.grow(Near::Close),
+            |i, at, n| gone!(KOI.swimmer(at, 0.0, 0.17 * i as f32), w => w, i, at, n),
+        )
     } else if what.starts_with("game-salmon") {
         (
             salmon::grow(),
@@ -1599,8 +1606,10 @@ fn beast_of(what: &str) -> Option<Plan> {
         "labrador" => Plan::labrador(3),
         "shepherd" => Plan::german_shepherd(3),
         "coyote" => Plan::coyote(3),
+        "coyote_lean" => Plan::coyote_lean(3),
         "hyena" => Plan::hyena(3),
         "fox" => Plan::fox(3),
+        "fox_lean" => Plan::fox_lean(3),
         "foxtoon" => Plan::fox_cartoon(3),
         "husky" => Plan::husky(3),
         "dachshund" => Plan::dachshund(3),
@@ -1639,8 +1648,12 @@ fn beast_of(what: &str) -> Option<Plan> {
 /// From where one of the photographs in `tools/marks` was taken: `CAMERA` is
 /// what `photo_points.py camera` says of it, two directions (to the camera and
 /// up) and the middle of the picture on the skull, and its height in metres.
-/// An eleventh number is how far away the camera stood.
-fn like(beast: &beast::Beast) -> (Vec3, Vec3, f32) {
+/// An eleventh number is how far away the camera stood. A cat whose face was
+/// solved from photographs takes `FACE` instead, see [`face_like`].
+fn like(plan: &Plan, beast: &beast::Beast) -> (Vec3, Vec3, f32) {
+    if let Ok(said) = std::env::var("FACE") {
+        return face_like(plan, beast, &said);
+    }
     let said = std::env::var("CAMERA").expect("CAMERA from photo_points.py camera");
     let n: Vec<f32> = said.split(',').map(|v| v.parse().unwrap()).collect();
     let (turn, start) = beast.posed;
@@ -1656,6 +1669,48 @@ fn like(beast: &beast::Beast) -> (Vec3, Vec3, f32) {
     println!("posed {:?} {:?}", turn.to_array(), start.to_array());
     let far = n.get(10).copied().unwrap_or(2.2);
     (to + back * far, to, n[9] / far)
+}
+
+/// `FACE` is the camera that `tools/cat_face.py` knows of a photograph: yaw,
+/// pitch and roll, the logarithm of pixels in a millimetre, where the zero of
+/// the face lies on the photograph, and the middle and height of the piece that
+/// is drawn. `TRACE=X,Y;X,Y` says where on the face these pixels are.
+fn face_like(plan: &Plan, beast: &beast::Beast, said: &str) -> (Vec3, Vec3, f32) {
+    let n: Vec<f32> = said.split(',').map(|v| v.trim().parse().expect("a number")).collect();
+    let [yaw, pitch, roll, scale, x, y, across, down, high] = n[..] else { panic!("FACE is nine numbers") };
+    // A row of the camera's turn is a direction on the head: out, up, ahead.
+    let seen = Quat::from_rotation_z(roll) * Quat::from_rotation_x(pitch) * Quat::from_rotation_y(yaw);
+    let px = scale.exp();
+    let at = |mm: Vec3| plan.face_at([mm.x, mm.z, mm.y]).expect("a cat whose face was solved from photographs");
+    let zero = at(Vec3::ZERO);
+    let own = |way: Vec3| seen.inverse() * way;
+    let eye = plan.face_mm(plan.eyes[0]).expect("a face")[0];
+    let deep = (seen * vec3(eye.x, eye.z, eye.y)).z;
+    let to = at(own(vec3((across - x) / px, (y - down) / px, deep)));
+    let big = at(Vec3::X).distance(zero);
+    let (turn, start) = beast.posed;
+    let back = turn * ((at(own(Vec3::Z)) - zero) / big);
+    let up = turn * ((at(own(Vec3::Y)) - zero) / big);
+    let right = Vec3::Y.cross(back).normalize();
+    let lean = up.dot(right).atan2(up.dot(back.cross(right)));
+    println!("turn the picture by {:.1} degrees", lean.to_degrees());
+    if let Ok(all) = std::env::var("TRACE") {
+        let (s, c) = lean.sin_cos();
+        let one = |p: &str| {
+            let (u, v) = p.split_once(',').expect("X,Y");
+            let (u, v): (f32, f32) = (u.trim().parse().expect("a number"), v.trim().parse().expect("a number"));
+            let (u, v) = ((u - across) / high, (down - v) / high);
+            [c * u + s * v, c * v - s * u]
+        };
+        let plan = plan.clone();
+        let say = move |p: Vec3| {
+            let [own, then] = plan.face_mm(turn.inverse() * (p - start)).expect("a face");
+            format!("{:.1},{:.1},{:.1} own {:.1},{:.1},{:.1}", then.x, then.y, then.z, own.x, own.y, own.z)
+        };
+        let _ = trace::ASKED.set((all.split(';').map(one).collect(), Box::new(say)));
+    }
+    let (to, far) = (start + turn * to, 2.2);
+    (to + back * far, to, high / px * big / far)
 }
 
 fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
@@ -1695,6 +1750,8 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
     } else {
         hairs
     };
+    // Places on the face are looked for on its skin, which need not be fine.
+    let (cell, hairs) = if std::env::var_os("TRACE").is_some() { (0.004, 0) } else { (cell, hairs) };
     let near = if view == "paws" {
         f32::NAN
     } else if matches!(view, "head" | "like" | "bust") {
@@ -1782,7 +1839,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
             (to + (level + left * 0.42 + Vec3::Y * 0.10).normalize() * 5.5 * far, to, 0.19, 0.0)
         }
         "like" | "whole" => {
-            let (eye, to, view) = like(&beast);
+            let (eye, to, view) = like(&plan, &beast);
             (eye, to, view, 0.0015 * k)
         }
         "head" => (

@@ -35,6 +35,7 @@ pub mod audio;
 pub mod traffic;
 pub mod crowd;
 pub mod footpaths;
+pub mod brawl;
 pub mod lives;
 pub mod stands;
 pub mod dancers;
@@ -45,6 +46,7 @@ pub mod pitch;
 pub mod instruments;
 pub mod things;
 pub mod skis;
+pub mod slings;
 pub mod sports;
 pub mod hockey_kit;
 pub mod bailout;
@@ -56,6 +58,8 @@ pub mod wardrobe;
 pub mod gloves;
 #[cfg(feature = "snowfield")]
 pub mod snow_cast;
+/// What injuries leave on the skin.
+pub mod marks;
 pub mod skin;
 pub mod flesh;
 pub mod flora;

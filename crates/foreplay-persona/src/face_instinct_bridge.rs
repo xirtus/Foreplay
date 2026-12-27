@@ -18,6 +18,8 @@ use foreplay_motion::{
 use foreplay_people::{FaceMuscles, MicroPulse, MicroPulseKind, RestingFace};
 
 use crate::face_cast::{CastMember, default_cast_member};
+use crate::skin_optics::PhysiologicalSkinState;
+use crate::spectral_optics::{SpectralSkinEvaluation, SpectralSkinInput, evaluate_spectral_skin};
 
 #[inline]
 fn clean_unit(v: f32) -> f32 {
@@ -35,6 +37,168 @@ fn clean_bipolar(v: f32) -> f32 {
     } else {
         0.0
     }
+}
+
+#[inline]
+fn clean_range(v: f32, fallback: f32, lo: f32, hi: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(lo, hi)
+    } else {
+        fallback.clamp(lo, hi)
+    }
+}
+
+/// Pure-data `MPL-2.0` physiological driver feeding [`vitals_to_face_context`]
+/// and [`LivingPersonaFace::step_with_vitals`] without pulling in any GPL
+/// physiology crate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LivingVitalsInput {
+    /// Cardiac rate in beats per minute (typical `45.0..=220.0`).
+    pub heart_bpm: f32,
+    /// Normalized breath depth in `[0.0, 1.0]`.
+    pub breath_depth: f32,
+    /// Respiratory rate in breaths per minute (typical `8.0..=62.0`).
+    pub breath_rate: f32,
+    /// Mean neuromuscular fatigue across body groups in `[0.0, 1.0]`.
+    pub fatigue_mean: f32,
+    /// Acute fear/threat intensity in `[0.0, 1.0]`.
+    pub fear: f32,
+    /// Sympathetic/emotional arousal in `[0.0, 1.0]`.
+    pub arousal: f32,
+    /// Core temperature in degrees Celsius (nominal `36.8`).
+    pub core_temp_c: f32,
+    /// Facial dermal vasodilation/flush (`-1.0` pale .. `1.0` deep flush).
+    pub flush: f32,
+    /// Normalized sweat wetness in `[0.0, 1.0]`.
+    pub sweat: f32,
+    /// Arterial oxygen saturation fraction in `[0.0, 1.0]` (nominal `0.98`).
+    pub sp_o2: f32,
+}
+
+impl Default for LivingVitalsInput {
+    fn default() -> Self {
+        Self {
+            heart_bpm: 68.0,
+            breath_depth: 0.25,
+            breath_rate: 12.0,
+            fatigue_mean: 0.0,
+            fear: 0.0,
+            arousal: 0.15,
+            core_temp_c: 36.8,
+            flush: 0.0,
+            sweat: 0.0,
+            sp_o2: 0.98,
+        }
+    }
+}
+
+impl LivingVitalsInput {
+    /// Returns a sanitized copy with non-finite values replaced by calm
+    /// defaults and all fields clamped to safe physiological bounds.
+    #[must_use]
+    pub fn sanitized(self) -> Self {
+        Self {
+            heart_bpm: clean_range(self.heart_bpm, 68.0, 0.0, 260.0),
+            breath_depth: clean_unit(self.breath_depth),
+            breath_rate: clean_range(self.breath_rate, 12.0, 0.0, 80.0),
+            fatigue_mean: clean_unit(self.fatigue_mean),
+            fear: clean_unit(self.fear),
+            arousal: clean_unit(self.arousal),
+            core_temp_c: clean_range(self.core_temp_c, 36.8, 25.0, 44.0),
+            flush: clean_bipolar(self.flush),
+            sweat: clean_unit(self.sweat),
+            sp_o2: clean_range(self.sp_o2, 0.98, 0.0, 1.0),
+        }
+    }
+}
+
+/// Maps `foreplay-skin`'s [`Vitals`](foreplay_skin::Vitals) plus a pure-data
+/// [`LivingVitalsInput`] into `foreplay-motion`'s 16-float [`FaceContext`].
+/// Every non-finite input is sanitized cleanly.
+#[must_use]
+pub fn vitals_to_face_context(
+    skin_vitals: &foreplay_skin::Vitals,
+    input: &LivingVitalsInput,
+) -> FaceContext {
+    let inp = input.sanitized();
+    let skin_hr = clean_range(skin_vitals.heart_bpm, inp.heart_bpm, 0.0, 260.0);
+    let heart_bpm = skin_hr.max(inp.heart_bpm);
+    let heart_norm = clean_unit((heart_bpm - 55.0) / 145.0);
+
+    let motion = skin_vitals.motion();
+    let breath_phase = clean_unit(motion.breath);
+    let pant = clean_unit(motion.pant);
+    let breath_rate_norm = clean_unit((inp.breath_rate - 10.0) / 42.0);
+
+    let skin_core = clean_range(skin_vitals.core_c, inp.core_temp_c, 25.0, 44.0);
+    let core_hi = inp.core_temp_c.max(skin_core);
+    let core_lo = inp.core_temp_c.min(skin_core);
+    let heat_stress = clean_unit((core_hi - 37.2) / 2.6);
+    let cold_stress = clean_unit((35.5 - core_lo) / 3.5);
+    let thermal_stress = heat_stress.max(cold_stress);
+    let hypoxia = clean_unit((0.95 - inp.sp_o2) / 0.25);
+
+    let effort = clean_unit(
+        0.35 * pant + 0.30 * breath_rate_norm + 0.20 * inp.breath_depth + 0.25 * heart_norm
+            + 0.20 * inp.sweat,
+    );
+    let fatigue = clean_unit(inp.fatigue_mean.max(0.55 * hypoxia + 0.35 * thermal_stress));
+    let fear = clean_unit(inp.fear);
+    let arousal = clean_unit(inp.arousal.max(0.45 * heart_norm + 0.35 * fear + 0.25 * pant));
+    let pain = clean_unit(0.45 * thermal_stress + 0.35 * hypoxia + 0.25 * ((fatigue - 0.65).max(0.0) / 0.35));
+    let valence = clean_bipolar(
+        -0.55 * fear - 0.35 * pain - 0.25 * fatigue + 0.15 * inp.flush.max(0.0) * (1.0 - fear),
+    );
+    let dominance = clean_bipolar(-0.55 * fear - 0.30 * fatigue + 0.20 * effort * (1.0 - fear));
+    let surprise = clean_unit(0.50 * fear);
+    let social_smile = clean_unit(0.15 * (1.0 - fear) * (1.0 - effort) * (1.0 - fatigue));
+    let speech_open = clean_unit(0.28 * pant + 0.12 * inp.breath_depth * breath_rate_norm);
+    let speech_energy = clean_unit(0.35 * pant);
+
+    FaceContext {
+        valence,
+        arousal,
+        dominance,
+        social_smile,
+        effort,
+        pain,
+        surprise,
+        disgust: 0.0,
+        heart_norm,
+        breath_phase,
+        fatigue,
+        fear,
+        gaze_x: 0.0,
+        gaze_y: 0.0,
+        speech_energy,
+        speech_open,
+    }
+    .sanitized()
+}
+
+/// Combined facial-muscle and dermal-optics output returned by
+/// [`LivingPersonaFace::step_with_vitals`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct LivingFaceTickOutput {
+    /// Updated facial muscle activations composited with the resting face.
+    pub muscles: FaceMuscles,
+    /// Shader-ready skin physiological state derived from [`foreplay_skin::Vitals`].
+    pub skin: PhysiologicalSkinState,
+    /// Derived [`FaceContext`] passed to the facial instinct controller.
+    pub context: FaceContext,
+    /// Facial dermal flush (`-1.0` drained pale .. `1.0` deep flush).
+    pub dermal_flush: f32,
+    /// Normalized sweat wetness in `[0.0, 1.0]`.
+    pub dermal_sweat: f32,
+    /// Normalized surface vein prominence in `[0.0, 1.0]`.
+    pub dermal_veins: f32,
+    /// Pallor factor in `[0.0, 1.0]` derived from negative facial flush.
+    pub pallor: f32,
+    /// Hypoxic cyanosis factor in `[0.0, 1.0]` derived from `sp_o2`.
+    pub cyanosis: f32,
+    /// 8-band biophysical spectral skin evaluation driven by cast melanin,
+    /// `input.sp_o2`, `skin_vitals`, and [`PhysiologicalSkinState`].
+    pub spectral_skin: SpectralSkinEvaluation,
 }
 
 /// Built-in Soma `.craft` personality presets for live character styling.
@@ -396,6 +560,166 @@ impl LivingPersonaFace {
         let expr = instinct_to_face_muscles(&self.state);
         self.resting
             .under_with_pulse(&expr, self.clock_s, self.active_pulse)
+    }
+
+    /// Advances the living facial controller from `foreplay-skin` [`Vitals`](foreplay_skin::Vitals),
+    /// a pure-data [`LivingVitalsInput`], and optional 6-band speech visemes
+    /// `[jaw_open, lip_funnel, lip_spread, bilabial_close, labiodental_roll, speech_energy]`,
+    /// writing the composited muscles into `muscles` and returning both facial
+    /// activations and dermal optics (`PhysiologicalSkinState::from_vitals` +
+    /// flush, sweat, veins, pallor, and cyanosis).
+    pub fn step_with_vitals(
+        &mut self,
+        dt_s: f32,
+        skin_vitals: &foreplay_skin::Vitals,
+        input: &LivingVitalsInput,
+        speech_visemes: Option<&[f32; 6]>,
+        muscles: &mut FaceMuscles,
+        resting: &mut RestingFace,
+    ) -> LivingFaceTickOutput {
+        use foreplay_skin::{SkinRegion, vitals::DRIP_G_M2};
+
+        let inp = input.sanitized();
+        let mut ctx = vitals_to_face_context(skin_vitals, &inp);
+        let vis = speech_visemes.map(|raw| {
+            [
+                clean_unit(raw[0]),
+                clean_unit(raw[1]),
+                clean_unit(raw[2]),
+                clean_unit(raw[3]),
+                clean_unit(raw[4]),
+                clean_unit(raw[5]),
+            ]
+        });
+        if let Some(v) = vis {
+            ctx.speech_open = ctx.speech_open.max(v[0]);
+            ctx.speech_energy = ctx.speech_energy.max(v[5]);
+        }
+
+        let dt = if dt_s.is_finite() && dt_s > 0.0 {
+            dt_s.clamp(0.0, 0.25)
+        } else {
+            0.0
+        };
+        self.clock_s += dt;
+        if let Some(p) = self.active_pulse
+            && self.clock_s >= p.start_s + p.duration_s
+        {
+            self.active_pulse = None;
+        }
+
+        self.prev_state = self.state;
+        let _ = self
+            .instinct
+            .step_checked(&RigClass::BipedFace, &ctx, &mut self.state, dt);
+
+        if let Some(jepa) = &self.jepa
+            && let Ok(jepa_pred) = jepa.step_anticipatory(
+                &RigClass::BipedFace,
+                &self.state,
+                &self.prev_state,
+                &ctx,
+                None,
+                dt,
+                self.craft.as_ref(),
+            )
+        {
+            let mut blended = FaceMuscleState::neutral();
+            for i in 0..FACE_MUSCLE_CHANNELS {
+                blended.values[i] = 0.45 * self.state.values[i] + 0.55 * jepa_pred.values[i];
+            }
+            self.state = EgmFaceConstraints::project(&blended);
+        } else if let Some(craft) = &self.craft {
+            self.state = apply_craft_fallback(&self.state, craft);
+        } else {
+            self.state = EgmFaceConstraints::project(&self.state);
+        }
+
+        // Apply optional speech visemes cleanly on mouth/lip/jaw channels.
+        let mut posed = self.state;
+        if let Some(v) = vis {
+            posed.values[57] = posed.values[57].max(v[0]);
+            posed.values[34] = posed.values[34].max(v[1]);
+            posed.values[35] = posed.values[35].max(v[1]);
+            posed.values[16] = posed.values[16].max(0.6 * v[2]);
+            posed.values[17] = posed.values[17].max(0.6 * v[2]);
+            posed.values[24] = posed.values[24].max(v[2]);
+            posed.values[25] = posed.values[25].max(v[2]);
+            posed.values[44] = posed.values[44].max(v[3]);
+            posed.values[45] = posed.values[45].max(v[3]);
+            posed.values[40] = posed.values[40].max(0.8 * v[3]);
+            posed.values[41] = posed.values[41].max(0.8 * v[3]);
+            posed.values[38] = posed.values[38].max(v[4]);
+            posed.values[39] = posed.values[39].max(v[4]);
+            posed = EgmFaceConstraints::project(&posed);
+        }
+
+        let expr = instinct_to_face_muscles(&posed);
+        let mut out_muscles = resting.under_with_pulse(&expr, self.clock_s, self.active_pulse);
+        if let Some(v) = vis
+            && v[3] > 0.0
+        {
+            out_muscles.lips_together = [
+                out_muscles.lips_together[0].max(v[3]),
+                out_muscles.lips_together[1].max(v[3]),
+            ];
+            out_muscles.lip_press = [
+                out_muscles.lip_press[0].max(0.8 * v[3]),
+                out_muscles.lip_press[1].max(0.8 * v[3]),
+            ];
+        }
+        *muscles = out_muscles.clone();
+
+        let skin_flush = clean_bipolar(skin_vitals.skin.flush[SkinRegion::Face]);
+        let dermal_flush = if skin_flush.abs() >= inp.flush.abs() {
+            skin_flush
+        } else {
+            inp.flush
+        };
+        let skin_sweat = clean_unit(skin_vitals.skin.water[SkinRegion::Forehead] / DRIP_G_M2);
+        let dermal_sweat = skin_sweat.max(inp.sweat);
+        let dermal_veins = clean_unit(
+            skin_vitals.skin.veins[SkinRegion::Neck].max(skin_vitals.skin.veins[SkinRegion::Face]),
+        );
+        let pallor = clean_unit(-dermal_flush);
+        let cyanosis = clean_unit((0.92 - inp.sp_o2) / 0.22);
+
+        let mut skin = PhysiologicalSkinState::from_vitals(skin_vitals);
+        skin.heart_rate_bpm = skin
+            .heart_rate_bpm
+            .max(clean_range(inp.heart_bpm, skin.heart_rate_bpm, 0.0, 260.0));
+        skin.adrenaline = skin.adrenaline.max(inp.fear);
+        skin.exertion_sweat = skin.exertion_sweat.max(dermal_sweat);
+        skin.blush_intensity = skin.blush_intensity.max(dermal_flush.max(0.0));
+        skin.oral_jaw_open = skin.oral_jaw_open.max(out_muscles.jaw_open);
+        skin.eye_blink_left = out_muscles.blink[0];
+        skin.eye_blink_right = out_muscles.blink[1];
+        let skin = skin.clamped();
+
+        let mut spectral_in =
+            SpectralSkinInput::from_physiological_skin(&skin, self.cast.skin_tone, inp.sp_o2);
+        if dermal_flush < 0.0 {
+            let pallor_scale = (1.0 + 0.65 * dermal_flush).clamp(0.25, 1.0);
+            spectral_in.blood_volume = (spectral_in.blood_volume * pallor_scale).clamp(0.0, 1.0);
+            spectral_in.flush = 0.0;
+        } else {
+            spectral_in.flush = spectral_in.flush.max(dermal_flush);
+        }
+        spectral_in.sweat = spectral_in.sweat.max(dermal_sweat);
+        spectral_in.vein_prominence = spectral_in.vein_prominence.max(dermal_veins);
+        let spectral_skin = evaluate_spectral_skin(&spectral_in);
+
+        LivingFaceTickOutput {
+            muscles: out_muscles,
+            skin,
+            context: ctx,
+            dermal_flush,
+            dermal_sweat,
+            dermal_veins,
+            pallor,
+            cyanosis,
+            spectral_skin,
+        }
     }
 
     /// Synthesizes a timed-phoneme speech timeline (full lip closure on `m/b/p`
@@ -866,5 +1190,180 @@ mod tests {
             report.instinct_rms,
             report.linear_blend_rms
         );
+    }
+
+    #[test]
+    fn vitals_to_face_context_and_step_with_vitals_distinguish_rest_from_sprint_fear() {
+        use foreplay_skin::{Drive, Physique, Surroundings, Vitals};
+
+        let mut rest_skin = Vitals::new(Physique::default());
+        rest_skin.advance(1.0, &Drive::REST, &Surroundings::mild());
+        let rest_in = LivingVitalsInput {
+            heart_bpm: rest_skin.heart_bpm,
+            breath_depth: 0.22,
+            breath_rate: rest_skin.breaths_per_min(),
+            fatigue_mean: 0.02,
+            fear: 0.0,
+            arousal: 0.12,
+            core_temp_c: rest_skin.core_c,
+            flush: 0.0,
+            sweat: 0.0,
+            sp_o2: 0.99,
+        };
+
+        let mut sprint_skin = Vitals::new(Physique::default());
+        let sprint_drive = Drive {
+            fear: 0.85,
+            embarrassment: 0.65,
+            ..Drive::run(4.5)
+        };
+        sprint_skin.advance(45.0, &sprint_drive, &Surroundings::at(32.0));
+        let sprint_in = LivingVitalsInput {
+            heart_bpm: sprint_skin.heart_bpm.max(178.0),
+            breath_depth: 0.92,
+            breath_rate: sprint_skin.breaths_per_min().max(44.0),
+            fatigue_mean: 0.72,
+            fear: 0.85,
+            arousal: 0.92,
+            core_temp_c: sprint_skin.core_c.max(38.4),
+            flush: 0.65,
+            sweat: 0.80,
+            sp_o2: 0.90,
+        };
+
+        let rest_ctx = vitals_to_face_context(&rest_skin, &rest_in);
+        let sprint_ctx = vitals_to_face_context(&sprint_skin, &sprint_in);
+        assert!(sprint_ctx.arousal > rest_ctx.arousal + 0.5);
+        assert!(sprint_ctx.effort > rest_ctx.effort + 0.5);
+        assert!(sprint_ctx.fatigue > rest_ctx.fatigue + 0.5);
+        assert!(sprint_ctx.fear > rest_ctx.fear + 0.7);
+        assert!(sprint_ctx.heart_norm > rest_ctx.heart_norm + 0.5);
+        assert!(sprint_ctx.valence < rest_ctx.valence - 0.3);
+
+        let mut living_rest = LivingPersonaFace::default();
+        let mut rest_muscles = FaceMuscles::default();
+        let mut rest_rf = living_rest.cast.resting_face();
+        let mut out_rest = None;
+        for _ in 0..30 {
+            out_rest = Some(living_rest.step_with_vitals(
+                1.0 / 30.0,
+                &rest_skin,
+                &rest_in,
+                None,
+                &mut rest_muscles,
+                &mut rest_rf,
+            ));
+        }
+        let out_rest = out_rest.unwrap();
+
+        let mut living_sprint = LivingPersonaFace::default();
+        let mut sprint_muscles = FaceMuscles::default();
+        let mut sprint_rf = living_sprint.cast.resting_face();
+        let visemes = [0.55f32, 0.25, 0.1, 0.0, 0.0, 0.7];
+        let mut saw_gaze_or_blink = false;
+        let mut out_sprint = None;
+        for _ in 0..90 {
+            let tick = living_sprint.step_with_vitals(
+                1.0 / 30.0,
+                &sprint_skin,
+                &sprint_in,
+                Some(&visemes),
+                &mut sprint_muscles,
+                &mut sprint_rf,
+            );
+            if tick.muscles.blink[0] > 0.01
+                || tick.muscles.look_side[0].abs() > 1e-4
+                || tick.muscles.look_up[0].abs() > 1e-4
+            {
+                saw_gaze_or_blink = true;
+            }
+            out_sprint = Some(tick);
+        }
+        let out_sprint = out_sprint.unwrap();
+
+        assert!(saw_gaze_or_blink, "expected resting blink or gaze modulation");
+        assert!(out_sprint.skin.blush_intensity > out_rest.skin.blush_intensity + 0.1);
+        assert!(out_sprint.skin.exertion_sweat > out_rest.skin.exertion_sweat + 0.3);
+        assert!(out_sprint.dermal_sweat > out_rest.dermal_sweat + 0.3);
+        assert!(out_sprint.cyanosis > out_rest.cyanosis);
+        assert!(out_sprint.spectral_skin.erythema_index > out_rest.spectral_skin.erythema_index + 0.2);
+        assert!(out_sprint.spectral_skin.cyanosis_index > out_rest.spectral_skin.cyanosis_index + 0.1);
+        assert!(out_sprint.spectral_skin.specular_roughness < out_rest.spectral_skin.specular_roughness - 0.2);
+        assert!(out_sprint.muscles.jaw_open > out_rest.muscles.jaw_open + 0.2);
+
+        let rest_energy: f32 = face_muscles_to_instinct(&out_rest.muscles)
+            .values
+            .iter()
+            .map(|v| v.abs())
+            .sum();
+        let sprint_energy: f32 = face_muscles_to_instinct(&out_sprint.muscles)
+            .values
+            .iter()
+            .map(|v| v.abs())
+            .sum();
+        assert!(
+            (sprint_energy - rest_energy).abs() > 0.25,
+            "expected measurable facial muscle shift: rest={rest_energy:.3} vs sprint={sprint_energy:.3}"
+        );
+    }
+
+    #[test]
+    fn step_with_vitals_sanitizes_nan_and_inf_without_panics() {
+        use foreplay_skin::{Physique, Vitals};
+
+        let mut skin = Vitals::new(Physique::default());
+        skin.heart_bpm = f32::NAN;
+        skin.core_c = f32::INFINITY;
+        let bad_in = LivingVitalsInput {
+            heart_bpm: f32::NAN,
+            breath_depth: f32::INFINITY,
+            breath_rate: f32::NEG_INFINITY,
+            fatigue_mean: f32::NAN,
+            fear: f32::INFINITY,
+            arousal: f32::NEG_INFINITY,
+            core_temp_c: f32::NAN,
+            flush: f32::INFINITY,
+            sweat: f32::NEG_INFINITY,
+            sp_o2: f32::NAN,
+        };
+        let ctx = vitals_to_face_context(&skin, &bad_in);
+        assert!(ctx.to_array().iter().all(|v| v.is_finite()));
+
+        let mut living = LivingPersonaFace::default();
+        let mut muscles = FaceMuscles::default();
+        let mut resting = living.cast.resting_face();
+        let bad_visemes = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 2.0, -3.0, f32::NAN];
+        let out = living.step_with_vitals(
+            f32::NAN,
+            &skin,
+            &bad_in,
+            Some(&bad_visemes),
+            &mut muscles,
+            &mut resting,
+        );
+        assert!(
+            face_muscles_to_instinct(&out.muscles)
+                .values
+                .iter()
+                .all(|v| v.is_finite())
+        );
+        assert!(out.skin.heart_rate_bpm.is_finite());
+        assert!(out.skin.exertion_sweat.is_finite());
+        assert!(out.skin.blush_intensity.is_finite());
+        assert!(out.dermal_flush.is_finite());
+        assert!(out.dermal_sweat.is_finite());
+        assert!(out.dermal_veins.is_finite());
+        assert!(out.pallor.is_finite());
+        assert!(out.cyanosis.is_finite());
+        assert!(out.spectral_skin.albedo_rgb.iter().all(|v| v.is_finite()));
+        assert!(
+            out.spectral_skin
+                .subsurface_radii_mm
+                .iter()
+                .all(|v| v.is_finite() && *v > 0.0)
+        );
+        assert!(out.spectral_skin.cyanosis_index.is_finite());
+        assert!(out.spectral_skin.erythema_index.is_finite());
+        assert!(out.spectral_skin.specular_roughness.is_finite());
     }
 }

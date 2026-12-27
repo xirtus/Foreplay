@@ -548,6 +548,19 @@ arm brings its own table. `BodyDriver` uses it for every person; `Body::pain` sa
 joint is. To see it, the arm or leg alone on the left and the whole body on the right:
 `cargo run --release -p foreplay-showcase --example comfort_pull -- OUT_DIR behind|low|kick`.
 
+### Nobody goes as far as everybody (`supple.rs`)
+
+A round kick turns the thigh inwards by 46 to 48 degrees while it winds up. Of men that takes one in
+eight or so, of women more than half: the mean is 38 and 52 degrees. `Supple` holds what was measured
+of hips and knees for men and women and for the years, and `more` says how far somebody is from the
+mean of such people. `BodyDriver::set_supple` gives a body the range of its person;
+`foreplay_people::mover::supple` draws it from the recipe, so the same person always has the same.
+Ankles, back and arms still go equally far for all.
+
+`Body::past(g, joint)` says how far a joint is past its end (rad), 0 for every movement of one's own.
+Only an outside force gets there; what it does to the joint is for the game (Eris: strain, sprain,
+dislocation, break).
+
 ### Instinct (`instinct.rs`)
 
 A small network that is told where hips, hands, feet and head are and answers with the spine,
@@ -686,6 +699,26 @@ From one thing straight to the next (`Reach::enter`, then every picture through 
 row between 0.3 and 1.6 m high: the weight stays over the feet at every moment, and chest and head
 change their speed by at most 1.9 rad/s from one picture to the next (a skater doing tricks: 1.7).
 `Flow` turns hips, back and neck over to the next thing no faster than the fastest of the 60.
+
+### Going on with this
+
+`cargo run --release -p foreplay-showcase --example reach_stills` photographs a finished person of the
+cast touching one thing after another. Lessons from building `flow`, `invent` and `reach`:
+
+* Offsets of joints are composed as rotations, never added as vectors. Added, large ones make arms jump.
+* Measure the change of speed of every joint from one picture to the next, over the whole movement.
+  A look at stills finds none of these faults. Head and chest: 2 rad/s at most, arms 6.
+* Two poses that both stand don't blend into one that stands. The balance is kept after the blend.
+* Nobody does a thing twice alike. Without some looseness (0.05) in the kriging the blend follows
+  every whim of the takes, and the hand misses by 25 cm.
+* Nobody in the 60 takes crouched for anything nearer than 1.47 arm lengths from the shoulder. Outside
+  what was recorded the blend invents such things, so they are told by a rule.
+* Both feet keep one stance over all takes, or they slide by 3 cm from plan to plan.
+* A CMU take is a skeleton in a T that faces +Z with all turns zero, so its turns carry over directly.
+
+Not in this repository, on purpose: motion bought in packs and the file `instinct.bin` that Rehearsal
+trained on it. Without that file `instinct` runs on what the code knows by itself. To train a new one,
+see [Rehearsal](REHEARSAL.md).
 
 ### Measured on a Genny person
 
@@ -866,6 +899,17 @@ the snow of a ball is (400 kg in a cubic metre), how high a block is, how tight 
 Clothes for it are "snow pants" (hems hooked to the boots) and "ski jacket". To look at it:
 `cargo run --release -p foreplay-showcase --example snowplay_stills -- OUT.ppm wade 5 480 270 3`,
 or `fight`, `roll`, `stack`, `build`; with 0 rays it prints what happens when.
+
+## At the controls of a machine (`cab.rs`)
+
+A machine says where its seat, pads, wheel and stick are (`cab::Controls`) and, moment by moment, where it is and
+what it is told (`cab::Ride`); `cab::Driver` moves any body for it. The seat swings on its spring 1.3 times a second,
+short people have it further ahead, the trunk stays behind what pushes it and holds against tilt, waist and neck give
+(`give::Give`), and the head stays nearly level. The hands are placed on what they hold after all that, so they stay
+on it over every bump (test `hands_stay_on_wheel_and_stick_and_feet_on_the_pads`, three body heights). The body comes
+out in the machine's own axes: work out cloth and hair there too, or they are left behind when it drives off.
+`foreplay_people::playing::Athlete::pose_at_controls` closes the fingers. First used by the snowcat of
+`foreplay-snow`. Guesses: how fast trunk and hands follow, how long the looks are, and how far the wheel turns.
 
 ## Swimming
 

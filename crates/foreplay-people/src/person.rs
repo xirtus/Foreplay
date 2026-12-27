@@ -601,6 +601,8 @@ impl Person {
             crate::body_build::apply(pos, joints, recipe.sex, l.brawn - weaker, l.flesh - thinner);
             if own_limbs {
                 crate::limb_form::centre_arms(pos, joints, sculpt);
+                let round = crate::limb_form::seat_strength(recipe) * sculpt;
+                crate::limb_form::shape_seat(pos, joints, round, scale);
             }
             hollow(pos, thinner.max(0.0) * (0.3 + 0.7 * recipe.sex.clamp(0.0, 1.0)), scale);
             if !real.is_scan() {

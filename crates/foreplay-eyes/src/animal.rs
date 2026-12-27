@@ -132,6 +132,8 @@ pub enum AnimalEye {
     Manatee,
     /// Rainbow trout.
     Trout,
+    /// Common carp and koi.
+    Carp,
     /// Bluebarred parrotfish.
     Parrotfish,
     /// Rainbow wrasses: a copper ring in sea green.
@@ -304,6 +306,7 @@ impl AnimalEye {
             Self::SpermWhale => 32.0,
             Self::Manatee => 9.5,
             Self::Trout => 6.5,
+            Self::Carp => 6.0,
             Self::Parrotfish => 7.5,
             Self::Wrasse => 2.6,
             Self::Tuna => 21.0,
@@ -391,6 +394,7 @@ impl AnimalEye {
             Self::Alligator => (0.55, Vec3::new(1.0, 1.0, 1.0), 0.0),
             Self::Garibaldi | Self::Salmon => (0.25, Vec3::ONE, 0.16),
             Self::Trout
+            | Self::Carp
             | Self::Parrotfish
             | Self::Wrasse
             | Self::Tuna
@@ -1226,6 +1230,22 @@ impl AnimalEye {
                     [0.70, 0.50, 0.17],
                 )
                 .foil([0.42, 0.33, 0.12], 0.42)
+            },
+            // A small pupil in a bright ring, the rest grey and dull gold.
+            Self::Carp => Look {
+                dome: 1.35,
+                drop: [0.0, 0.12],
+                zone: 0.06,
+                white: Vec3::new(0.30, 0.25, 0.15),
+                ..look(
+                    0.90,
+                    0.40,
+                    round,
+                    [0.86, 0.80, 0.58],
+                    [0.105, 0.085, 0.050],
+                    [0.20, 0.16, 0.08],
+                )
+                .foil([0.30, 0.25, 0.15], 0.10)
             },
             Self::Parrotfish => Look {
                 dome: 1.35,

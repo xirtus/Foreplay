@@ -45,10 +45,26 @@ const MOMENT: f32 = 0.16;
 /// What a part of a body meets at a place.
 fn soft(land: &impl Land, cover: &Cover, p: Vec3) -> Soft {
     const E: f32 = 0.20;
-    let c = cover.column(land, p.x, p.z);
-    let top = |x: f32, z: f32| cover.top(land, x, z);
+    let c = cover.below(land, p.x, p.y, p.z);
+    let top = |x: f32, z: f32| cover.below(land, x, p.y, z).top();
     let out = Vec3::new(top(p.x - E, p.z) - top(p.x + E, p.z), 2.0 * E, top(p.x, p.z - E) - top(p.x, p.z + E)).normalize();
-    Soft { top: c.top(), out, rho: c.rho, bears: c.push(p.y.min(c.top() - 0.01)), yields: 0.5 * strength(c.rho) }
+    // Grains that nothing holds together roll out of the way: they carry a quarter of what bonded snow does. A guess; the
+    // ground under them carries all.
+    let loose = if p.y > c.bed + 0.05 { 1.0 - 0.75 * c.loose } else { 1.0 };
+    Soft { top: c.top(), out, rho: c.rho, bears: c.push(p.y.min(c.top() - 0.01)) * loose, yields: 0.5 * strength(c.rho) * loose }
+}
+
+/// Whatever stops a body pushes back on the snow, and a roof over a crack has to bear all of it, over half the length
+/// they lie on and as wide as they are.
+fn lean(land: &impl Land, cover: &mut Cover, at: Vec3, gains: Vec3, mass: f32, (yaw, half): (f32, f32)) {
+    if cover.hollow(land, at.x, at.z).is_none() || at.y < cover.column(land, at.x, at.z).bed {
+        return;
+    }
+    let kn = mass * (gains.y + crate::ski::GRAVITY) * 1e-3;
+    if kn > 0.0 {
+        let p = Plank { x: at.x, z: at.z, along: (yaw.sin(), yaw.cos()), half, wide: 0.3 };
+        cover.bears(land, &p, kn / (4.0 * p.half * p.wide));
+    }
 }
 
 /// The way out of the slope at large, not of a hole somebody made in it.
@@ -73,11 +89,15 @@ impl Rider {
     pub fn step(&mut self, dt: f32, wish: &Wish, land: &impl Land, cover: &mut Cover) {
         self.cuts.clear();
         if let Some(t) = &mut self.tumble {
+            let had = t.moves();
             t.step(dt, &|p| soft(land, cover, p));
+            lean(land, cover, t.at(), (t.moves() - had) / dt, self.skier.build.mass, (0.0, 0.5));
             for h in &t.hits {
                 let way = h.velocity.with_y(0.0).normalize_or(Vec3::Z);
                 let half = h.wide + 0.5 * dt * h.velocity.with_y(0.0).length();
-                cover.press(land, &Plank { x: h.at.x, z: h.at.z, along: (way.x, way.z), half, wide: h.wide }, h.kpa);
+                // It packs no deeper than they are, or ten metres of powder would fall away under a hand.
+                let kpa = h.kpa.min(cover.below(land, h.at.x, h.at.y, h.at.z).push(h.at.y));
+                cover.press(land, &Plank { x: h.at.x, z: h.at.z, along: (way.x, way.z), half, wide: h.wide }, kpa);
             }
             let s = &mut self.skier;
             (s.at, s.velocity) = (t.at(), t.moves());
@@ -127,9 +147,20 @@ impl Rider {
         let slow = (1.0 - self.skier.speed() / 7.0).clamp(0.0, 1.0);
         let wish = &Wish { turn: wish.turn * (1.0 - slow * (3.0 * self.fresh).min(1.0)), ..*wish };
         let had = self.skier.velocity;
+        let stood = cover.falls.len();
         self.skier.step(dt, wish, land, cover);
+        lean(land, cover, self.skier.at, (self.skier.velocity - had) / dt, self.skier.build.mass, (self.skier.yaw, 0.47 * self.skier.skis.length));
+        let gone = cover.falls.len() - stood;
         self.show(dt, wish, land, cover);
         self.wade(dt, land, cover);
+        if gone > 60 {
+            // The roof of a crack has come down under their skis. The tips catch on its rim: their feet lose half of what
+            // they had, a guess, and their head goes on.
+            let mut t = Tumble::new(self.body.build(), self.skier.build.mass, &self.was, &self.now, dt);
+            t.trip(0.5, Vec3::ZERO);
+            self.tumble = Some(t);
+            return;
+        }
         let s = &self.skier;
         let took = (had - s.velocity) / (dt * crate::ski::GRAVITY);
         let took = if s.air > 0.0 { Vec3::ZERO } else { took - s.ground * took.dot(s.ground) };

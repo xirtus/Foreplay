@@ -38,8 +38,15 @@ use super_persona::{
     SuperPersonaProgram, SuperPersonaProject, SuperPersonaRevisionRecord,
 };
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
+use bevy_math::{Quat, Vec3};
+use foreplay_motion::face_instinct::FaceInstinct;
+use foreplay_people::{FaceMuscles, RestingFace};
+use foreplay_persona::{LivingFaceTickOutput, LivingPersonaFace};
+
+use crate::super_persona_instinct::derive_posed_root_and_tips;
 use crate::super_persona_physiology::{
     SuperPersonaPhysiologyDriver, SuperPersonaPhysiologySummary,
 };
@@ -112,6 +119,85 @@ pub enum PreviewGeometrySource {
     HumanoitMacro,
 }
 
+/// Session-owned live facial controller coupled to [`SuperPersonaPhysiologyDriver`]
+/// via `LivingPersonaFace::step_with_vitals`.
+#[derive(Clone, Debug)]
+pub struct SuperPersonaLivingFace {
+    pub face: LivingPersonaFace,
+    pub muscles: FaceMuscles,
+    pub resting: RestingFace,
+    pub last_output: Option<LivingFaceTickOutput>,
+    /// True while this session is running on a lightweight neutral placeholder
+    /// waiting for the process-wide background starter `FaceInstinct` to finish
+    /// training. Cleared once mounted or if the caller installs a custom
+    /// `.fipack` controller via [`SuperPersonaSession::set_face_instinct`].
+    pub awaiting_starter: bool,
+}
+
+static STARTER_FACE_INSTINCT: OnceLock<FaceInstinct> = OnceLock::new();
+static STARTER_FACE_SPAWNED: AtomicBool = AtomicBool::new(false);
+
+struct StarterFaceSpawnGuard {
+    completed: bool,
+}
+
+impl Drop for StarterFaceSpawnGuard {
+    fn drop(&mut self) {
+        if !self.completed {
+            STARTER_FACE_SPAWNED.store(false, Ordering::Release);
+        }
+    }
+}
+
+/// Ensures at most one process-wide background thread trains the default
+/// starter [`FaceInstinct`]. Returns immediately (`< 1 ms`) without blocking.
+fn ensure_starter_face_instinct_loading() {
+    if STARTER_FACE_INSTINCT.get().is_some() {
+        return;
+    }
+    if STARTER_FACE_SPAWNED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let spawn_res = std::thread::Builder::new()
+        .name("super-persona-face-starter".into())
+        .spawn(|| {
+            let mut guard = StarterFaceSpawnGuard { completed: false };
+            let trained = FaceInstinct::train_default_starter();
+            let _ = STARTER_FACE_INSTINCT.set(trained);
+            guard.completed = true;
+        });
+    if spawn_res.is_err() {
+        STARTER_FACE_SPAWNED.store(false, Ordering::Release);
+    }
+}
+
+impl Default for SuperPersonaLivingFace {
+    fn default() -> Self {
+        let (instinct, awaiting_starter) = if let Some(ready) = STARTER_FACE_INSTINCT.get() {
+            (ready.clone(), false)
+        } else {
+            ensure_starter_face_instinct_loading();
+            (FaceInstinct::neutral("super-persona-pending-starter"), true)
+        };
+        let face = LivingPersonaFace::new(
+            foreplay_persona::face_cast::default_cast_member(),
+            instinct,
+            0x5F1E_2036,
+        );
+        let resting = face.resting;
+        Self {
+            face,
+            muscles: FaceMuscles::default(),
+            resting,
+            last_output: None,
+            awaiting_starter,
+        }
+    }
+}
+
 /// An open saved project plus the last dispatch outcome.
 #[derive(Clone, Debug, Default)]
 pub struct SuperPersonaSession {
@@ -150,8 +236,11 @@ pub struct SuperPersonaSession {
     selected_lod: PersonaLodTier,
     /// Whole-body physiology & muscle-rig tension driver (`LivingBody` +
     /// `FlexingBody`) with an optional regional plugin slot (`&mut []` by
-    /// default; populated when `genny-pelvis` is enabled).
+    /// default; populated when `genny-pelvis` is enabled). Single source of
+    /// truth shared with Persona Studio UI.
     physiology: SuperPersonaPhysiologyDriver,
+    /// Live facial-muscle controller driven from `physiology` vitals.
+    living_face: SuperPersonaLivingFace,
 }
 
 /// Full editable state of an open program.
@@ -259,6 +348,7 @@ impl SuperPersonaSession {
             character_document_path: None,
             selected_lod: PersonaLodTier::HeroLod0,
             physiology: SuperPersonaPhysiologyDriver::default(),
+            living_face: SuperPersonaLivingFace::default(),
         })
     }
 
@@ -273,15 +363,139 @@ impl SuperPersonaSession {
         &mut self.physiology
     }
 
+    /// Resets both the unified physiology driver and coupled living face state.
+    pub fn reset_physiology(&mut self) {
+        self.physiology = SuperPersonaPhysiologyDriver::default();
+        self.living_face = SuperPersonaLivingFace::default();
+    }
+
+    /// Hot-swaps the loaded `.fipack` `FPFACE01` controller into the live face bridge.
+    ///
+    /// Clears `awaiting_starter` so background starter completion can never
+    /// overwrite an explicitly installed face controller.
+    pub fn set_face_instinct(&mut self, instinct: FaceInstinct) {
+        self.living_face.face.instinct = instinct;
+        self.living_face.awaiting_starter = false;
+    }
+
+    /// Non-blocking poll for the process-wide background starter [`FaceInstinct`].
+    ///
+    /// If this session is still waiting on the starter and background training
+    /// has finished, swaps the trained starter into `self.living_face.face.instinct`,
+    /// clears `awaiting_starter`, and returns `true`. Never overwrites a custom
+    /// controller installed via [`Self::set_face_instinct`].
+    pub fn poll_face_starter(&mut self) -> bool {
+        if !self.living_face.awaiting_starter {
+            return false;
+        }
+        if let Some(ready) = STARTER_FACE_INSTINCT.get() {
+            self.living_face.face.instinct = ready.clone();
+            self.living_face.awaiting_starter = false;
+            true
+        } else {
+            ensure_starter_face_instinct_loading();
+            false
+        }
+    }
+
+    /// Returns `true` when this session is no longer waiting on background
+    /// starter training (either the starter is ready/mounted or a custom
+    /// controller was installed via [`Self::set_face_instinct`]).
+    #[must_use]
+    pub fn is_face_starter_ready(&self) -> bool {
+        !self.living_face.awaiting_starter || STARTER_FACE_INSTINCT.get().is_some()
+    }
+
+    /// Read-only view of the live facial controller.
+    #[must_use]
+    pub fn living_face(&self) -> &LivingPersonaFace {
+        &self.living_face.face
+    }
+
+    /// Latest output from `LivingPersonaFace::step_with_vitals`.
+    #[must_use]
+    pub fn living_face_output(&self) -> Option<&LivingFaceTickOutput> {
+        self.living_face.last_output.as_ref()
+    }
+
+    /// Latest composited facial muscles driven by live physiology vitals.
+    #[must_use]
+    pub fn face_muscles(&self) -> &FaceMuscles {
+        &self.living_face.muscles
+    }
+
+    /// Derives real posed `(hips_pos, hips_rot)` and 5 tip targets from the
+    /// active preview mesh (macro or body-controls or rest base), falling back
+    /// to anatomical standing proportions when no mesh is loaded yet.
+    #[must_use]
+    pub fn posed_root_and_tips(&self) -> ((Vec3, Quat), [Vec3; 5]) {
+        let verts = match self.preview_geometry_source {
+            PreviewGeometrySource::HumanoitMacro => self
+                .macro_preview
+                .as_ref()
+                .map(|p| p.vertices.as_slice())
+                .or_else(|| self.preview.as_ref().map(|p| p.vertices.as_slice())),
+            PreviewGeometrySource::BodyControls => self
+                .preview
+                .as_ref()
+                .map(|p| p.vertices.as_slice())
+                .or_else(|| self.macro_preview.as_ref().map(|p| p.vertices.as_slice())),
+        }
+        .or_else(|| self.preview_base.as_ref().map(|b| b.rest_vertices()));
+        derive_posed_root_and_tips(verts.unwrap_or(&[]))
+    }
+
+    fn sync_living_face(&mut self, dt: f32) {
+        let _ = self.poll_face_starter();
+        let input = self.physiology.living_vitals_input();
+        let steps = if dt.is_finite() && dt > 0.0 {
+            ((dt / 0.25).ceil() as usize).clamp(1, 24)
+        } else {
+            1
+        };
+        let sub_dt = if dt.is_finite() && dt > 0.0 {
+            (dt / steps as f32).min(0.25)
+        } else {
+            0.0
+        };
+        let mut last = None;
+        for _ in 0..steps {
+            last = Some(self.living_face.face.step_with_vitals(
+                sub_dt,
+                &self.physiology.living_body.skin,
+                &input,
+                None,
+                &mut self.living_face.muscles,
+                &mut self.living_face.resting,
+            ));
+        }
+        self.living_face.last_output = last;
+    }
+
     /// Steps whole-body physiology (`LivingBody`) with an optional slice of
-    /// [`foreplay_physiology::RegionalPlugin`]s (pass `&mut []` when no
-    /// regional plugin such as `genny-pelvis` is active).
+    /// [`foreplay_physiology::RegionalPlugin`]s and updates `LivingPersonaFace`.
     pub fn step_physiology(
         &mut self,
         dt: f32,
         plugins: &mut [&mut dyn foreplay_physiology::RegionalPlugin],
     ) -> Option<foreplay_physiology::PelvicTissueDrive> {
-        self.physiology.step(dt, plugins)
+        let drive = self.physiology.step(dt, plugins);
+        self.sync_living_face(dt);
+        drive
+    }
+
+    /// Steps whole-body physiology using the Studio preset/altitude/fear and
+    /// optional `/rig/biped/anatomy` bus prediction, then updates `LivingPersonaFace`.
+    pub fn step_physiology_with_anatomy_bus(
+        &mut self,
+        dt: f32,
+        anatomy_bus_prediction: Option<&[(Quat, Option<Vec3>)]>,
+    ) -> Option<foreplay_physiology::PelvicTissueDrive> {
+        let drive = self
+            .physiology
+            .step_with_anatomy_bus(dt, anatomy_bus_prediction);
+        self.sync_living_face(dt);
+        drive
     }
 
     /// Returns a compact physiological & muscle-tension summary for Studio UI.
@@ -4156,5 +4370,144 @@ mod tests {
                 .state(),
             ProviderJobState::Submitting
         ));
+    }
+
+    #[test]
+    fn super_persona_session_unifies_physiology_skin_living_face_and_posed_tips() {
+        let mut session = SuperPersonaSession::default();
+        let base_skin = foreplay_persona::SkinComplexionParams::default();
+
+        // Standing fallback root + 5 tips are real anatomical positions, never Vec3::ZERO.
+        let ((hips, rot), tips) = session.posed_root_and_tips();
+        assert!(hips.y > 0.7 && hips.y < 1.1, "expected hip height ~0.92m, got {hips:?}");
+        assert!(rot.is_finite());
+        assert!(tips[4].y > 1.5, "expected head tip >1.5m, got {:?}", tips[4]);
+
+        // Rest baseline via LivingPersonaFace::step_with_vitals.
+        session.step_physiology_with_anatomy_bus(0.25, None);
+        let rest_face = session
+            .living_face_output()
+            .expect("living face output after rest step")
+            .clone();
+        let rest_muscles = session.face_muscles().clone();
+
+        // Hard run + fear + opt-in anatomy bus prediction (13 channels) on the SAME session driver.
+        session.physiology_mut().preset =
+            crate::super_persona_physiology::PhysiologyActivityPreset::Run;
+        session.physiology_mut().fear = 0.85;
+        session.physiology_mut().surroundings = foreplay_skin::Surroundings::at(30.0);
+        session.physiology_mut().regional_plugin_enabled = true;
+        session.physiology_mut().pelvic_config.enabled = true;
+        let fake_anat_bus = vec![(Quat::from_rotation_x(0.2), Some(Vec3::new(0.0, 0.01, 0.0))); 13];
+        for _ in 0..90 {
+            let _ = session.step_physiology_with_anatomy_bus(1.0, Some(&fake_anat_bus));
+        }
+
+        // Skin complexion flush + sweat shift cleanly upward.
+        let live_skin = session.physiology_skin_complexion(&base_skin);
+        assert!(
+            live_skin.hemoglobin_flush != base_skin.hemoglobin_flush,
+            "expected flush delta, got {} vs {}",
+            live_skin.hemoglobin_flush,
+            base_skin.hemoglobin_flush
+        );
+        assert!(live_skin.sweat_amount > base_skin.sweat_amount);
+
+        // LivingPersonaFace context + muscles respond strongly to exertion + fear.
+        let hot_face = session
+            .living_face_output()
+            .expect("living face output after run step")
+            .clone();
+        assert!(hot_face.context.effort > rest_face.context.effort + 0.15);
+        assert!(hot_face.context.fear > rest_face.context.fear + 0.5);
+        assert!(hot_face.dermal_sweat > rest_face.dermal_sweat);
+        assert_ne!(session.face_muscles(), &rest_muscles);
+
+        // Re-evaluating with dt=0.0 (slider drag) preserves all 13 anatomy bus channels.
+        let _ = session.step_physiology_with_anatomy_bus(0.0, Some(&fake_anat_bus));
+        assert_eq!(
+            session.physiology_summary().pelvic_surface.anatomy_bus_channels,
+            13
+        );
+
+        // Hot-swapping a custom FaceInstinct replaces the live controller.
+        let custom_face = FaceInstinct::neutral("studio-hot-swap-test");
+        session.set_face_instinct(custom_face);
+        assert_eq!(session.living_face().instinct.sources, "studio-hot-swap-test");
+
+        // Reset restores calm baseline.
+        session.reset_physiology();
+        assert!(session.living_face_output().is_none());
+        assert!(!session.physiology().regional_plugin_enabled);
+    }
+
+    #[test]
+    fn super_persona_session_default_is_non_blocking_async_face_starter() {
+        let t0 = std::time::Instant::now();
+        let mut session = SuperPersonaSession::default();
+        let elapsed = t0.elapsed();
+        let elapsed_us = elapsed.as_micros();
+        let elapsed_ms = elapsed.as_secs_f64() * 1000.0;
+        eprintln!(
+            "[MV-2 G8] SuperPersonaSession::default() latency: {elapsed_us} µs ({elapsed_ms:.3} ms), starter_ready_immediately={}",
+            session.is_face_starter_ready()
+        );
+        assert!(
+            elapsed < std::time::Duration::from_millis(50),
+            "SuperPersonaSession::default() blocked main thread for {elapsed:?} (limit < 50 ms)"
+        );
+
+        // Poll until background starter training completes cleanly and swaps in.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !session.is_face_starter_ready() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(
+            session.is_face_starter_ready(),
+            "background starter FaceInstinct failed to finish within timeout"
+        );
+        let _ = session.poll_face_starter();
+        assert!(
+            !session.living_face.awaiting_starter,
+            "awaiting_starter must clear after poll_face_starter()"
+        );
+        assert_ne!(
+            session.living_face().instinct.sources,
+            "super-persona-pending-starter",
+            "trained starter FaceInstinct must replace the neutral placeholder"
+        );
+        // Subsequent polls are idempotent no-ops.
+        assert!(!session.poll_face_starter());
+    }
+
+    #[test]
+    fn super_persona_set_face_instinct_never_clobbered_by_async_starter() {
+        let mut session = SuperPersonaSession::default();
+        // Force awaiting_starter = true to simulate calling set_face_instinct
+        // before background starter training completes, even if another test in
+        // this process already populated STARTER_FACE_INSTINCT.
+        session.living_face.awaiting_starter = true;
+
+        let custom = FaceInstinct::neutral("custom-hot-swapped-fipack");
+        session.set_face_instinct(custom);
+        assert!(!session.living_face.awaiting_starter);
+        assert!(session.is_face_starter_ready());
+
+        // Wait until process-wide starter is definitely ready, then poll + step.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while STARTER_FACE_INSTINCT.get().is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(STARTER_FACE_INSTINCT.get().is_some());
+        assert!(
+            !session.poll_face_starter(),
+            "poll_face_starter() must not replace an explicitly installed FaceInstinct"
+        );
+        session.step_physiology_with_anatomy_bus(0.1, None);
+        assert_eq!(
+            session.living_face().instinct.sources,
+            "custom-hot-swapped-fipack",
+            "explicitly hot-swapped FaceInstinct was clobbered by background starter"
+        );
     }
 }

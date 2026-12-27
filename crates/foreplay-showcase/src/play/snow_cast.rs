@@ -7,10 +7,11 @@ use super::people::{GamePerson, HAIR};
 use super::wardrobe::hung;
 use crate::mesh::{Vertex, mat};
 use bevy_math::{Mat4, Vec3};
+use foreplay_motion::cab::Driving;
 use foreplay_motion::duo::Build;
 use foreplay_motion::snowball::Playing;
 use foreplay_people::playing::Athlete;
-use foreplay_snow::play::folk::{Cast, Made, Surface};
+use foreplay_snow::play::folk::{Cast, Made, Surface, YOU};
 
 /// Who, in what, the colour of their gloves, and how many hairs: tight curls take ten times the
 /// points, and are drawn wider.
@@ -51,6 +52,20 @@ impl Friend {
         Some(out)
     }
 
+    /// At the controls of the snowcat: skin, hair and cloth are worked out in the machine's axes, so
+    /// that nothing is left behind when it drives off.
+    fn drive(&mut self, now: &Driving, dt: f32) -> Option<Vec<Surface>> {
+        self.t += dt;
+        let pose = self.me.pose_at_controls(now);
+        let (at, turn) = self.me.skull();
+        self.one.let_hair_fall(turn);
+        let laid = self.one.lay(&pose, at, turn)?;
+        let to = Mat4::from_rotation_translation(now.turn, now.at);
+        let mut out = vec![self.gloved(&laid.skin).moved(now.at, now.turn)];
+        out.extend(self.one.wears(laid, self.t, to).iter().map(surface));
+        Some(out)
+    }
+
     fn gloved(&self, skin: &[[f32; 3]]) -> Surface {
         let tris = self.one.person.triangles();
         let (at, n) = self.gloves.on(skin, tris);
@@ -80,6 +95,9 @@ impl Cast for Friends {
             let all: Vec<_> = self.0.iter_mut().enumerate().filter_map(|(k, f)| now.iter().find(|n| n.0 == k).map(|n| (f, n.1))).map(|(f, now)| s.spawn(move || f.draw(now, dt).unwrap_or_default())).collect();
             all.into_iter().map(|w| w.join().unwrap_or_default()).collect()
         })
+    }
+    fn drive(&mut self, now: &Driving, dt: f32) -> Vec<Surface> {
+        self.0.get_mut(YOU).and_then(|f| f.drive(now, dt)).unwrap_or_default()
     }
 }
 
