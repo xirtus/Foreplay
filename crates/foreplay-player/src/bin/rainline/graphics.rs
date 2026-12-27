@@ -141,6 +141,8 @@ struct Uploaded {
 /// One of the animals: its skin, and as much of its fur as can be seen.
 struct Animal {
     skin: Uploaded,
+    /// Its triangles, to leave some out where it was bitten.
+    whole: Vec<u32>,
     bare: u32,
     /// Where its locks end and its whiskers begin.
     furred: u32,
@@ -313,6 +315,8 @@ pub struct Graphics {
     wind_buffer: wgpu::Buffer,
     /// Animals: their skins, and where their bones start in the wind buffer.
     wildlife: Vec<Animal>,
+    /// Torn skin, flesh and blood, in the world.
+    sores: Option<Uploaded>,
     wildlife_bones: u64,
     /// Where the places they touch start in that buffer, and how many animals.
     wildlife_contacts: [f32; 2],
@@ -1505,6 +1509,7 @@ impl Graphics {
             wind_poses: Vec::new(),
             wind_buffer,
             wildlife: Vec::new(),
+            sores: None,
             wildlife_contacts: [0.0; 2],
             wildlife_bones: ((wind_joints + world.hero.patch_rig.joint_count())
                 * std::mem::size_of::<HornbeamWindPose>()) as u64,
@@ -1785,7 +1790,16 @@ impl Graphics {
                         |(low, high), p| (low.min(p), high.max(p)),
                     );
                     Animal {
-                        skin: Uploaded::buffers(&self.device, &vertices, &skin.indices, "Rainline animal"),
+                        skin: Uploaded {
+                            index: self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                                label: Some("Rainline animal"),
+                                contents: bytemuck::cast_slice(&skin.indices),
+                                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                            }),
+                            count: skin.indices.len() as u32,
+                            ..Uploaded::buffers(&self.device, &vertices, &[], "Rainline animal")
+                        },
+                        whole: skin.indices.clone(),
                         bare: *bare,
                         furred: *furred,
                         bone: skin.vertices.first().map_or(0, |v| v.hinge_axis as usize),
@@ -1797,6 +1811,20 @@ impl Graphics {
                 })
                 .collect()
         };
+    }
+
+    /// Leaves out the skin of those who were bitten, and draws what is there instead.
+    pub(super) fn sore_wildlife(&mut self, sores: &mut super::sores::Sores) {
+        for (i, gone) in sores.news() {
+            let Some(animal) = self.wildlife.get(i) else {
+                continue;
+            };
+            let stays = |t: &[u32]| if t.iter().any(|v| gone.contains(v)) { [0; 3] } else { [t[0], t[1], t[2]] };
+            let left: Vec<[u32; 3]> = animal.whole.chunks_exact(3).map(stays).collect();
+            self.queue.write_buffer(&animal.skin.index, 0, bytemuck::cast_slice(&left));
+        }
+        let mesh = sores.mesh();
+        self.sores = (!mesh.indices.is_empty()).then(|| Uploaded::new(&self.device, &mesh, &mesh.indices, "Rainline wounds"));
     }
 
     /// Moves every bone of the animals, a turn and a shift from rest, and then
@@ -2123,6 +2151,9 @@ impl Graphics {
         }
         for animal in &self.wildlife {
             animal.draw(pass, view, self.size.0 as f32 / self.size.1 as f32, shade);
+        }
+        if let Some(sores) = &self.sores {
+            sores.draw(pass);
         }
         if let Some(ledge) = &self.snow_ledge {
             ledge.mesh.draw(pass);
@@ -4876,6 +4907,7 @@ impl Live {
                 .is_some_and(|season| season.season() == Season::Winter);
             wild.frame(dt, Some(camera.eye));
             self.graphics.pose_wildlife(&wild.poses());
+            self.graphics.sore_wildlife(&mut wild.sores);
         }
         let precipitation_weather = self.live_precipitation_weather();
         self.graphics

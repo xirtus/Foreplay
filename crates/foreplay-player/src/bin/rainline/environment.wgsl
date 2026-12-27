@@ -200,6 +200,11 @@ fn rotate_pose(p: vec3<f32>, q: vec4<f32>) -> vec3<f32> {
     let x = 2.0*cross(q.xyz,p);
     return p+q.w*x+cross(q.xyz,x);
 }
+// A place on an animal at rest, packed into 64 bits, for what was torn there.
+fn sore_rest(k: vec2<u32>) -> vec3<f32> {
+    let q = vec3(k.x&0x1fffffu,(k.x>>21u)|((k.y&0x3ffu)<<11u),(k.y>>10u)&0x1fffffu);
+    return vec3<f32>(q)/16384.0-64.0;
+}
 // An animal: four bones, each with its weight, counted from the first of its own.
 fn animal_value(v: Vertex, value: vec3<f32>, point: bool) -> vec3<f32> {
     var sum = vec3(0.0);
@@ -332,7 +337,7 @@ fn lock_seen(uv: vec2<f32>, wide: f32) -> FurLock {
 }
 @fragment fn coverage_fragment(v: CoveragePixel) {
     let wide = abs(dpdx(v.uv.y))+abs(dpdy(v.uv.y));
-    if v.surface == 77u && v.uv.x > 5.0 && lock_seen(v.uv,wide).open < 0.0 { discard; }
+    if (v.surface == 77u || v.surface == 79u) && v.uv.x > 5.0 && lock_seen(v.uv,wide).open < 0.0 { discard; }
     if masked(v.uv,v.surface) || winter_leaf_drop(v.rest,v.uv,v.surface) { discard; }
 }
 @fragment fn foliage_mask_fragment(v: CoveragePixel) -> @location(0) vec4<f32> {
@@ -357,7 +362,7 @@ fn lock_seen(uv: vec2<f32>, wide: f32) -> FurLock {
         normal = (frame.k10[v.skin.x]*vec4(normal,0.0)).xyz;
     } else if v.surface == 77u || v.surface == 78u {
         normal = animal_value(v,normal,false);
-    } else {
+    } else if v.surface != 79u {
         normal = skinned_value(v,normal,false);
     }
     var wood_axis = vec3(0.0,1.0,0.0);
@@ -369,7 +374,7 @@ fn lock_seen(uv: vec2<f32>, wide: f32) -> FurLock {
         wood = v.hinge.xy;
         wood_axis = vec3<f32>(vec3<u32>(v.hinge_axis,v.hinge_axis>>10u,v.hinge_axis>>20u)
             & vec3(1023u)) / 1023.0;
-    } else if v.surface == 77u {
+    } else if v.surface == 77u || v.surface == 79u {
         wood_axis = v.hinge;
     } else if v.surface == 78u {
         // The outer colour of the iris, and the half axes of the pupil.
@@ -399,7 +404,8 @@ fn lock_seen(uv: vec2<f32>, wide: f32) -> FurLock {
     }
     let bedrock = select(select(0.0,v.hinge.x,v.surface == 0u),v.hinge.z,
         v.surface == 60u || (v.surface >= 68u && v.surface <= 70u));
-    return Pixel(frame.view_projection*vec4(world,1.0),world,normal,v.color,v.surface,v.uv,wood_axis,wood,v.position,bedrock);
+    let rest = select(v.position,sore_rest(v.skin),v.surface == 79u);
+    return Pixel(frame.view_projection*vec4(world,1.0),world,normal,v.color,v.surface,v.uv,wood_axis,wood,rest,bedrock);
 }
 @vertex fn sky_vertex(@builtin(vertex_index) index: u32) -> SkyPixel {
     let p = array(vec2(-1.0,-1.0),vec2(3.0,-1.0),vec2(-1.0,3.0))[index];
@@ -1405,7 +1411,7 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide:
     let face = select(-normal,normal,select(front || !foliage(v.surface),dot(normal,to_eye) > 0.0,thin));
     if masked(v.uv,v.surface) || winter_leaf_drop(v.rest,v.uv,v.surface) { discard; }
     var lock = FurLock(1.0,0.0,1.0);
-    if v.surface == 77u && v.uv.x > 5.0 {
+    if (v.surface == 77u || v.surface == 79u) && v.uv.x > 5.0 {
         lock = lock_seen(v.uv,abs(coord_dx.y)+abs(coord_dy.y));
         if lock.open < 0.0 { discard; }
     }
@@ -1538,7 +1544,7 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide:
         let soil = mix(thin_clay,wet_clay,max(wet_runout,caked_mud*0.88))*(1.0-0.16*seam_retention*caked_mud);
         let rough_soil = mix(0.63+0.20*grit,0.27+0.19*micro,wet_runout*0.88);
         m = Material(mix(v.color,soil,clay),normal,mix(clamp(v.uv.x,0.17,0.95),rough_soil,clay));
-    } else if v.surface == 77u {
+    } else if v.surface == 77u || v.surface == 79u {
         m = coat_material(v,face,max(length(world_dx),length(world_dy)),lock,abs(coord_dx.y)+abs(coord_dy.y));
     } else if v.surface == 78u {
         m = Material(iris(v,max(length(coord_dx),length(coord_dy))),face,0.07);
@@ -1657,13 +1663,18 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide:
         }
         result *= 1.0-0.54*tire_contact;
     }
-    if v.surface != 77u && v.surface != 78u && frame.wind.z > 0.0 {
+    if v.surface != 77u && v.surface != 78u && v.surface != 79u && frame.wind.z > 0.0 {
         result *= animal_contact(v.world,n);
     }
     if v.surface == 77u {
         // Light catches in the tips along the outline.
         let rim = pow(1.0-clamp(dot(face,to_eye),0.0,1.0),3.0)*select(smoothstep(0.0,0.006,v.uv.y),0.0,v.uv.x > 5.0);
         result += (m.color*0.5+0.02)*rim*(sky_bounce*openness*0.9+sun_light*0.24*sunlight);
+    } else if v.surface == 79u {
+        // Wet flesh and blood mirror the sky, and catch the sun in small bright spots.
+        let wet = 1.0-smoothstep(0.18,0.55,v.uv.x);
+        let fresnel = 0.03+0.97*pow(1.0-clamp(dot(n,to_eye),0.0,1.0),5.0);
+        result += sky_color(reflect(-to_eye,n))*fresnel*contact*openness*0.7*wet;
     } else if v.surface == 78u {
         let fresnel = 0.03+0.97*pow(1.0-clamp(dot(n,to_eye),0.0,1.0),5.0);
         // Under the trees it mirrors more leaves than sky.

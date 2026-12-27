@@ -136,6 +136,8 @@ pub struct Trunk {
 /// What an animal holds on to.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Grip {
+    /// How far ahead of its hips its hind feet land.
+    ahead: Vec3,
     pub paws: [Vec3; 2],
     pub bite: Vec3,
     /// How fast what it holds moves.
@@ -237,11 +239,15 @@ pub struct Pull {
 /// Prey between the teeth of one that walks off with it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Load {
-    /// On its left, 1, or on its right.
+    /// On its left, 1, or on its right, and how far: a big one needs room beside its legs.
     side: f32,
+    wide: f32,
     pub told: f32,
     /// How high it carries it, in leg lengths.
     high: f32,
+    /// Turns this way round, 1 or -1, whichever is nearer, until it is there.
+    /// None before it has thought about it.
+    round: Option<f32>,
     /// Where its teeth are from its body, and their speed.
     off: [Vec3; 2],
     neck: Option<([f32; 4], [[f32; 2]; 4])>,
@@ -501,7 +507,8 @@ impl Walker {
         let trunk = self.grip.and_then(|g| g.trunk);
         let out = trunk.filter(|t| t.back.length() > 0.3).map_or(own(at), |t| own(self.at - t.back));
         let side = if out.x < 0.0 { -1.0 } else { 1.0 };
-        self.load = Some(Load { side, told: 0.0, high: 0.40, off: [own(self.bite_at()), Vec3::ZERO], neck: None });
+        let wide = if self.near.is_some_and(|(t, _)| t.mass > 0.35 * self.plan.mass) { 0.52 } else { 0.42 };
+        self.load = Some(Load { side, wide, round: None, told: 0.0, high: 0.40, off: [own(self.bite_at()), Vec3::ZERO], neck: None });
         self.lets_go();
     }
 
@@ -583,7 +590,7 @@ impl Walker {
         let h = self.plan.hip;
         l.told += dt;
         // Low and to the side, so that it does not walk on what it drags.
-        let goal = vec3(0.52 * l.side, l.high, 0.88) * h;
+        let goal = vec3(l.wide * l.side, l.high, 1.07 - 0.36 * l.wide) * h;
         let w = 4.0 * (0.75 / h).max(1.0).sqrt();
         l.off[1] += ((goal - l.off[0]) * w * w - l.off[1] * 2.0 * w) * dt;
         l.off[0] += l.off[1] * dt;
@@ -593,7 +600,7 @@ impl Walker {
     }
 
     /// How it goes with something heavy between its teeth.
-    pub(super) fn bears_load(&self, want: &mut Intent) {
+    pub(super) fn bears_load(&mut self, want: &mut Intent) {
         if self.load.is_none() {
             return;
         }
@@ -614,8 +621,18 @@ impl Walker {
             };
             let now = deep(0.0);
             let [on, back] = [1.0, -1.0].map(|s| deep(s * 0.35 * want.turn.signum()));
-            if want.turn.abs() > 0.05 && on > now + 0.03 * h && back < on {
-                want.turn = -0.6 * want.turn.signum();
+            if let Some(l) = &mut self.load {
+                // Once, as it sets off: one that thinks again and again never gets away.
+                if l.round.is_none() && want.turn.abs() > 0.05 {
+                    l.round = Some(if on > now + 0.03 * h && back < on { -want.turn.signum() } else { 0.0 });
+                }
+                if let Some(round) = l.round.filter(|r| *r != 0.0) {
+                    if round * want.turn >= 0.0 || want.turn.abs() < 0.05 {
+                        l.round = Some(0.0);
+                    } else {
+                        want.turn = 0.6 * round;
+                    }
+                }
             }
         }
     }
@@ -686,7 +703,7 @@ impl Walker {
             }
             (g.paws, g.bite, g.told, g.eats, g.teeth) = (paws, bite, 0.0, eats, None);
         } else {
-            self.grip = Some(Grip { paws, bite, drift: Vec3::ZERO, told: 0.0, since: 0.0, eats, away: (bite - self.at).with_y(0.0).normalize_or(Vec3::Z), tear: None, teeth: None, last: bite, lag: [Vec3::ZERO; 2], neck: None, hind: [Vec3::ZERO; 2], trunk: None, speed: [Vec3::ZERO; 2], off: [[Vec3::ZERO; 2]; 2] });
+            self.grip = Some(Grip { paws, bite, drift: Vec3::ZERO, told: 0.0, since: 0.0, eats, away: (bite - self.at).with_y(0.0).normalize_or(Vec3::Z), tear: None, teeth: None, last: bite, lag: [Vec3::ZERO; 2], neck: None, hind: [Vec3::ZERO; 2], ahead: Vec3::ZERO, trunk: None, speed: [Vec3::ZERO; 2], off: [[Vec3::ZERO; 2]; 2] });
         }
     }
 
@@ -1383,16 +1400,16 @@ impl Walker {
         }
         // The hind feet step after the hips, one at a time, unless it is dragged, and no
         // further ahead of them than a leg reaches.
-        let ahead = (grip.speed[0].with_y(0.0) * 0.10).clamp_length_max(0.60 * h);
+        let goes = (grip.speed[0].with_y(0.0) * 0.10).clamp_length_max(0.60 * h);
+        // A shove is no reason for a foot to land somewhere else at once.
+        grip.ahead += (goes - grip.ahead) * (30.0 * quick * dt).min(1.0);
+        let ahead = grip.ahead;
         let homes = [2, 3].map(|i| {
             let home = b[self.plan.legs[i].foot].tail;
             let wide = if grip.eats { 1.1 } else { 1.35 };
             // Well under its hips, also those of one that stands with its legs behind it.
             let z = home.z.max(hip.z + 0.20 * h) + 0.10 * h;
             let to = self.at + face * vec3(home.x * wide, 0.0, z) + ahead;
-            let to = to.with_y(under(to));
-            // Beside the other one, not in it.
-            let to = to + grip.trunk.map_or(Vec3::ZERO, |t| solid::beside(shank(to, h), &t.solid(self.load.is_none()), t.ends[1] - t.ends[0], Vec3::ZERO));
             to.with_y(under(to))
         });
         // Pulled along fast, it takes quick short steps.

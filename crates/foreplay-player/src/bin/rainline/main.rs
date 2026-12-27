@@ -47,6 +47,7 @@ mod snow_tools;
 mod snowman_play;
 mod walk;
 mod water;
+mod sores;
 mod wildlife;
 
 use bevy_math::{Vec2, Vec3, Vec3Swizzles};
@@ -776,6 +777,7 @@ fn film_hunt(
     use foreplay_eris::living::stalk::Move;
     const STEP: f32 = 1.0 / 24.0;
     std::fs::create_dir_all(output)?;
+    wild.sores.film = true;
     if !wild.hunt(hunter, prey) {
         return Err("no such hunt".into());
     }
@@ -830,6 +832,7 @@ fn film_hunt(
         let name = output.join(format!("{count:04}.png"));
         if !name.exists() {
             graphics.pose_wildlife(&wild.poses());
+            graphics.sore_wildlife(&mut wild.sores);
             graphics.capture(view, count as f32 * STEP)?.save(name)?;
         }
         (taken, count) = (taken + 1, count + 1);
