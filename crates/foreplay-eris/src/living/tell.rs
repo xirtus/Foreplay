@@ -60,9 +60,16 @@ impl World {
         let animals = |k: i64, name: &str| match (k, name) {
             (1, _) | (_, "deer") => name.to_string(),
             (_, "puma") => "pumas".into(),
+            (_, "grey whale calf") => "grey whale calves".into(),
             _ => format!("{name}s"),
         };
         let kind = &self.beings[e.who as usize].name;
+        let sea = e.place.is_some_and(|p| self.kind(p).sea());
+        let over = if sea {
+            "in from the ocean"
+        } else {
+            "over the hills"
+        };
         let circle = |i: i64| {
             let c = self.circles.get(i as usize);
             c.map_or("it", |c| c.name.as_str())
@@ -441,7 +448,7 @@ impl World {
             Fish => format!("{who} caught supper {at}"),
             MetAtWater => format!("{who}, fishing, saw {other} come down to drink"),
             Mauled => format!("{who} attacked {other} {at}"),
-            Killed if n > 30 => format!("{who} ran {other} down after {n} metres {at}"),
+            Killed if n > 30 && !sea => format!("{who} ran {other} down after {n} metres {at}"),
             Killed => format!("{who} killed {other} {at}"),
             Escaped => format!("{who} got away from {other} {at}"),
             Scavenged => format!(
@@ -450,7 +457,7 @@ impl World {
                     .map_or(String::new(), |o| self.beings[o as usize].name.clone())
             ),
             Born => format!("{n} young {} were born {at}", animals(2, kind)),
-            Wandered => format!("{n} {} came over the hills to {the}", animals(n, kind)),
+            Wandered => format!("{n} {} came {over} to {the}", animals(n, kind)),
             TookHen => format!("{who} took a hen from {the}"),
             ChasedOff => format!("{who} chased {other} from the hens {at}"),
             WalkedHome => {
@@ -510,7 +517,7 @@ impl World {
             Restocked => format!("a plane dropped {n} young fish into {the}"),
             DiedOut => format!("the last {kind} of this country died {at}"),
             CameBack => format!(
-                "{n} {} came over the hills, where there were none left",
+                "{n} {} came {over}, where there were none left",
                 animals(n, kind)
             ),
             FoodDear => format!(

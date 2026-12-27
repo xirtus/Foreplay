@@ -58,6 +58,16 @@ impl Legs {
             Giraffe => legs(60.0, 3.0, 40.0, 0.50),
             Elephant => legs(35.0, 2.0, 40.0, 0.45),
             Hippo => legs(25.0, 3.0, 15.0, 0.35),
+            // Swimmers, all of them guesses.
+            SeaLion => legs(38.0, 7.0, 25.0, 0.45),      // O
+            HarborSeal => legs(30.0, 6.0, 20.0, 0.40),   // O
+            ElephantSeal => legs(24.0, 3.0, 20.0, 0.40), // O
+            SeaOtter => legs(9.0, 3.0, 20.0, 0.50),      // O
+            GreyWhale => legs(16.0, 0.8, 40.0, 0.50),    // O
+            Dolphin => legs(48.0, 7.0, 40.0, 0.60),      // O
+            WhiteShark => legs(50.0, 8.0, 5.0, 0.20),    // O
+            Orca => legs(54.0, 4.0, 60.0, 0.65),         // O
+            Humpback => legs(27.0, 0.8, 20.0, 0.40),     // O
             Deer => legs(64.0, 6.0, 25.0, 0.50),
             Elk => legs(72.0, 5.0, 35.0, 0.52),
             Bison => legs(56.0, 3.8, 40.0, 0.52),

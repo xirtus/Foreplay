@@ -324,6 +324,12 @@ rely on.
   wound, a full pool or a meeting on land at night make that distance longer. Crocodiles
   take who comes near when they are hungry. Most people come away with a fright and
   remember the place and the hour. The distances are guesses.
+- **The sea** (`living::sea`, `web::MONTEREY`). Monterey Bay with its months: grey whale
+  calves pass from March to May, humpbacks stay from March to November, big sharks come in
+  autumn. Seals are safe on the rocks and not on the way to their food. Orcas pick what is
+  worth most: 39 of 100 kills are sea lions, 33 whale calves, 16 elephant seals and 12
+  dolphins (counted in the bay: 48, 22, 7 and 11). When orcas come, white sharks leave the
+  bay, and a humpback that hears a hunt may come between.
 - **Injuries** (`living::wounds`). The blow decides what gives: how it came, where it
   landed and how hard. Bare fists mostly bruise; people who trained, cars, ski slopes
   and machines break bones, each in its own way. Every injury has a name, a place, a

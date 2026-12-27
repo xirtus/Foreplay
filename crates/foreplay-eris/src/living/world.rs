@@ -428,7 +428,7 @@ impl World {
     fn stock(&mut self, town: u16) {
         let mut wild: Vec<PlaceId> = Vec::new();
         use PlaceKind::*;
-        for k in [Woods, Meadow, Ridge, Waterhole] {
+        for k in [Woods, Meadow, Ridge, Waterhole, Rocks, Kelp, Deep] {
             wild.extend(self.land.in_town(town, k));
         }
         for s in Species::ALL {

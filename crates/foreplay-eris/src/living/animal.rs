@@ -116,6 +116,9 @@ impl World {
         } else {
             awake.max(((hunger - STRAYS) * 2.0).clamp(0.0, 0.9))
         };
+        if n.sea {
+            return self.weigh_sea(id, awake);
+        }
         let known = [
             (f.hunger, hunger),
             (f.thirst, b.thirst),
@@ -509,13 +512,16 @@ impl World {
         if self.is_pet(id) && !self.kind(here).wild() {
             return;
         }
-        let others: Vec<Id> = self.land.places[here as usize]
+        let mut others: Vec<Id> = self.land.places[here as usize]
             .here
             .iter()
             .copied()
             .filter(|&o| o != id && self.beings[o as usize].trip.is_none())
             .collect();
         let me = self.species(id);
+        if me.nature().sea {
+            self.best_first(me, &mut others);
+        }
         for &o in &others {
             if !self.beings[id as usize].alive || self.beings[id as usize].trip.is_some() {
                 return;
@@ -525,6 +531,9 @@ impl World {
             }
             match self.beings[o as usize].soul {
                 Soul::Animal(s) => {
+                    if self.kind(here) == PlaceKind::Offshore || self.clears_the_bay(id, o, here) {
+                        continue;
+                    }
                     if self.hunts(id, me, s) {
                         self.try_kill(id, o, here);
                     } else if self.hunts(o, s, me) {
@@ -558,6 +567,7 @@ impl World {
     fn hunts(&self, hunter: Id, h: Species, prey: Species) -> bool {
         let b = &self.beings[hunter as usize];
         h.nature().prey.iter().any(|p| p.0 == prey)
+            && (prey != Species::SeaOtter || self.mistakes(hunter))
             && b.hunger > if b.act == Act::Hunt { 0.25 } else if b.act == Act::Rest && self.kind(b.at) == PlaceKind::Waterhole { 0.5 } else { 0.55 }
             // What waits by the water or in it is never quite asleep, and the starving wake up.
             && (b.act != Act::Rest || self.kind(b.at) == PlaceKind::Waterhole || b.hunger > 0.8)
@@ -619,7 +629,9 @@ impl World {
         let reached = away < both.gets(fit[1] / fit[0]);
         // The strong tear themselves loose, more easily from one than from three.
         let holds = both.holds * pack * (1.0 + 2.0 * (1.0 - fit[1] / ground).max(0.0));
-        let won = reached && (both.holds > 0.99 || self.rng.chance(holds));
+        let won = reached
+            && (both.holds > 0.99 || self.rng.chance(holds))
+            && !self.comes_between(hunter, prey, here);
         // What they ran, for the story and for their legs.
         let ran = chase::run(
             Legs::of(h).at(fit[0]),
@@ -639,7 +651,12 @@ impl World {
             let e = self.note(What::Killed, hunter, Some(prey), Some(here), cause, metres);
             self.die(prey, Some(hunter), e);
             let meat = self.carcasses.last().map_or(0.0, |c| c.meat);
-            let eats = (h.nature().mass * 0.16).min(meat);
+            // A shark bites an otter and lets go of it.
+            let eats = if p == Species::SeaOtter {
+                0.0
+            } else {
+                (h.nature().mass * 0.16).min(meat)
+            };
             if let Some(c) = self.carcasses.last_mut() {
                 c.meat -= eats;
             }
