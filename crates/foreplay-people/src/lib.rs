@@ -83,6 +83,7 @@ pub mod fitted;
 pub mod hanger;
 pub mod tailored;
 pub mod wardrobe;
+pub mod wash;
 mod measured;
 pub mod motion;
 pub mod muscles;

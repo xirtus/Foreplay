@@ -11,7 +11,7 @@ use crate::mesh::{mat, Mesh, Vertex};
 use crate::workers;
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_anatomy::pose::{affine_mul, Affine};
-use foreplay_people::attire::{Attire, Draw};
+use foreplay_people::attire::{Attire, CLOTH, Draw, SHINY};
 use foreplay_people::{Cheeks, FaceMuscles, LooseGarment, Outfit, Person, Piece, PoseSpec};
 use foreplay_people::face::FACE_SHAPES;
 use foreplay_eris::inner::Feels;
@@ -450,7 +450,11 @@ impl GamePerson {
             }
             let one = |k: usize| {
                 let d = &draws[k];
-                let point = |i: usize| vertex(d.at[i], d.normals[i], d.colours[i].into(), if d.shiny[i] == 1 { mat::GLOSS_PAINT } else { mat::FABRIC });
+                let stuff = super::cloth::number(d.cloth) as f32;
+                let point = |i: usize| match d.shiny[i] {
+                    CLOTH => Vertex { uv: d.flat[i], aux: stuff, ..vertex(d.at[i], d.normals[i], d.colours[i].into(), mat::CLOTH) },
+                    look => vertex(d.at[i], d.normals[i], d.colours[i].into(), if look == SHINY { mat::GLOSS_PAINT } else { mat::FABRIC }),
+                };
                 let mesh = match coarse.get(k).filter(|c| afar && c.name.len() == d.at.len()) {
                     Some(c) => Mesh { vertices: workers::list(c.points.len(), |i| point(c.points[i] as usize)), indices: c.indices(d) },
                     None => Mesh { vertices: workers::list(d.at.len(), point), indices: d.tris.as_flattened().to_vec() },

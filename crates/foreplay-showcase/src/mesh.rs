@@ -135,6 +135,9 @@ pub mod mat {
     pub const KOTOR_ASPHALT: u32 = 48;
     /// Film-stage limestone with localized damp and moss at the wall foot.
     pub const KOTOR_LIMESTONE: u32 = 49;
+    /// Clothes people wear (`play/cloth.rs`). uv = metres on the flat piece, across the warp and along it;
+    /// aux = its number in `play::cloth::STUFFS`; colour = dye.
+    pub const CLOTH: u32 = 50;
 }
 
 /// PLASTER / ASHLAR / DRESSED_STONE weathering inputs: ground level under the

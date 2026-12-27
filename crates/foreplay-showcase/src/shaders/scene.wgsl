@@ -2014,6 +2014,19 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.spec = 0.3;
             s.transl = 0.6;
         }
+        case 50u: { // the clothes people wear (play/cloth.rs)
+            let px = max(max(length(gx), length(gy)), 1e-5);
+            let k = worn_cloth(u32(i.aux + 0.5), uv, px, base);
+            s.albedo = k.albedo;
+            s.n = worn_normal(n, k.slope, gx, gy, duvx, duvy);
+            s.rough = k.rough;
+            s.ao *= clamp(k.open, 0.3, 1.1);
+            s.spec = 0.15 + k.gloss;
+            s.transl = 0.10;
+            // loose fibres catch the light of the sky along the edge of a shape
+            let rim = pow(1.0 - clamp(dot(s.n, v), 0.0, 1.0), 3.0);
+            s.emissive = mix(k.albedo, vec3f(luminance(k.albedo)) + 0.03, 0.35) * (k.sheen * rim * 0.9 * i.ao) * alive_ambient();
+        }
         case 39u: { // coral, sponge and reef rock (sea_life.rs)
             let ax = normalize(i.upper);
             let az = normalize(i.lower);

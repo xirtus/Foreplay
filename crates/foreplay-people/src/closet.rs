@@ -131,7 +131,7 @@ const fn made(name: &'static str, design: Design, fabric: Fabric, cloth: &'stati
 const VEE: Top = Top::Neck { line: Line::Vee, wide: 0.085, front: 0.165, back: 0.016 };
 const SHIRT_NECK: Top = Top::Neck { line: Line::Round, wide: 0.076, front: 0.075, back: 0.012 };
 
-pub const CLOSET: [Garment; 72] = [
+pub const CLOSET: [Garment; 73] = [
     // tops
     made("t-shirt", top(round(0.090, 0.092), sleeve(0.35, 0.06), 0.25, 0.12, hem(0.52, 0.0)), Fabric::JERSEY, "jersey", same(WHITE), &[Trim::Neckband(0.018)], 0.1),
     made("black t-shirt", top(round(0.090, 0.092), sleeve(0.35, 0.05), 0.4, 0.10, hem(0.52, 0.0)), Fabric::JERSEY, "jersey", same([0.022, 0.022, 0.024]), &[Trim::Neckband(0.018)], 0.2),
@@ -149,6 +149,7 @@ pub const CLOSET: [Garment; 72] = [
     made("fitted white shirt", cut(Top::Neck { line: Line::Vee, wide: 0.068, front: 0.105, back: 0.010 }, 0.95, Block::BLOUSE, hem(0.66, 0.0)), Fabric::POPLIN, "poplin", same([0.72, 0.72, 0.72]), &[Trim::Collar(0.024, 0.033, 0.016), Trim::Buttons(0.075)], 0.7),
     made("shirt and tie", Design { elastic: CUFFED, ..top(SHIRT_NECK, sleeve(1.0, 0.05), 0.5, 0.12, hem(0.62, 0.0)) }, Fabric::POPLIN, "poplin", same([0.70, 0.70, 0.70]), &[Trim::Tie([0.16, 0.010, 0.016]), Trim::Collar(0.030, 0.044, 0.026), Trim::Buttons(0.085)], 0.9),
     Garment { print: Print::Aloha([[0.022, 0.085, 0.120], [0.62, 0.075, 0.060], [0.10, 0.26, 0.10]]), ..made("hawaiian shirt", top(Top::Neck { line: Line::Vee, wide: 0.084, front: 0.135, back: 0.014 }, sleeve(0.50, 0.12), 0.0, 0.22, hem(0.57, 0.02)), Fabric::RAYON, "rayon", same([0.022, 0.085, 0.120]), &[Trim::Collar(0.012, 0.058, 0.026), Trim::Buttons(0.090), Trim::ChestPocket(0.12, 0.19)], 0.4) },
+    Garment { print: Print::Aloha([[0.022, 0.085, 0.120], [0.62, 0.075, 0.060], [0.10, 0.26, 0.10]]), ..made("fitted hawaiian shirt", cut(Top::Neck { line: Line::Vee, wide: 0.078, front: 0.120, back: 0.012 }, 0.40, Block { cuff: 0.0, wrist: 0.06, tail: 0.0, ..Block::SHIRT }, hem(0.62, 0.0)), Fabric::RAYON, "rayon", same([0.022, 0.085, 0.120]), &[Trim::Collar(0.012, 0.050, 0.024), Trim::Buttons(0.090), Trim::ChestPocket(0.10, 0.18)], 0.4) },
     Garment { print: Print::Stripes(0.011, NAVY, 2.4), ..made("sailor top", top(Top::Neck { line: Line::Round, wide: 0.125, front: 0.055, back: 0.030 }, sleeve(0.45, 0.04), 0.5, 0.05, hem(0.02, 0.0)), Fabric::JERSEY, "jersey", same(WHITE), &[], 0.4) },
     made("sweatshirt", Design { elastic: RIBBED, ..top(round(0.092, 0.085), sleeve(0.98, 0.13), 0.0, 0.24, hem(0.42, 0.0)) }, Fabric::FLEECE, "jersey", same([0.24, 0.245, 0.25]), &[Trim::Neckband(0.026)], 0.1),
     made("fisherman sweater", Design { elastic: RIBBED, ..top(round(0.090, 0.075), sleeve(0.98, 0.12), 0.1, 0.20, hem(0.47, 0.0)) }, Fabric::KNIT, "cable knit", same([0.60, 0.52, 0.38]), &[Trim::Neckband(0.030)], 0.4),
@@ -842,7 +843,7 @@ let whole = [Vec2::new(-0.175, y), Vec2::new(0.175, y), Vec2::new(0.175, y + 0.0
                         out.extend(lay.button(Vec2::new(0.0, high - 0.017), false, 0.0085, if new { thick * 2.2 } else { thick * 0.5 }, Stuff::Metal));
                     }
                     for x in [-0.085f32, 0.085] {
-                        out.extend(lay.patch(&if new { pocket(x * 1.04, m.for_trousers().crotch + 0.145, 0.125) } else { pocket(x, hip + 0.055, 0.135) }, true, if self.design.trousers.is_some() { thick * 1.8 } else { thick }, 0.0, 0.007, Stuff::Cloth));
+                        out.extend(lay.patch(&if new { pocket(x * 1.04, (m.for_trousers().crotch + 0.145).min(high - 0.090), 0.125) } else { pocket(x, hip + 0.055, 0.135) }, true, if self.design.trousers.is_some() { thick * 1.8 } else { thick }, 0.0, 0.007, Stuff::Cloth));
                         for (x, back) in [(x * 1.05, false), (x * 1.3, true)] {
                             if !new && matches!(self.design.top, Top::Waist { .. }) {
                                 let y = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MIN, f32::max);

@@ -10,9 +10,10 @@
 //! [`Attire::step`] and [`Attire::draws`] once a frame.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
 
-use bevy_math::Vec3;
+use bevy_math::{Vec2, Vec3};
 use foreplay_anatomy::pose::{Affine, PoseSpec, affine_point, bone_index};
 use foreplay_drape::Lower;
 use foreplay_drape::trim::{Piece, Stuff, normals};
@@ -26,9 +27,10 @@ use crate::ready::{Kept, Ready, Rider};
 use crate::share::{both, each};
 use crate::tailored::{Finished, Outfit};
 use crate::wardrobe::Dressed;
+use crate::wash::{Wash, rubbed};
 
 /// Another number whenever clothes made by older code should be made again.
-const MADE: u32 = 15;
+const MADE: u32 = 16;
 
 /// How far skin gives way `hem` metres in from the edge of a cloth: a little at once, so that the
 /// edge is not lost in it, and most where a bent knee stretches the cloth.
@@ -37,6 +39,13 @@ fn gives_way(hem: f32) -> f32 {
 }
 const MARK: &[u8; 8] = b"fpattire";
 
+/// Threads, laid out by [`Draw::flat`].
+pub const CLOTH: u8 = 0;
+/// Leather, metal and buttons.
+pub const SHINY: u8 = 1;
+/// Matte, and with no threads to be seen: stitches, laces, soles.
+pub const PLAIN: u8 = 2;
+
 /// One piece as it is worn now.
 #[derive(Clone, Debug)]
 pub struct Draw<'a> {
@@ -44,8 +53,13 @@ pub struct Draw<'a> {
     pub normals: Vec<Vec3>,
     /// Linear, per point.
     pub colours: &'a [[f32; 3]],
-    /// Per point: 1 for leather, satin, metal and buttons, 0 for cloth.
+    /// Per point: [`CLOTH`], [`SHINY`] or [`PLAIN`].
     pub shiny: &'a [u8],
+    /// Per point: where it lies on the flat piece it was cut from, metres, across the threads
+    /// of the warp and along them. Means something for [`CLOTH`] only.
+    pub flat: &'a [[f32; 2]],
+    /// What the cloth is, as [`Garment::cloth`] says it.
+    pub cloth: &'a str,
     /// Seen from both sides.
     pub tris: Cow<'a, [[u32; 3]]>,
 }
@@ -65,6 +79,11 @@ struct Dyed {
     colours: Vec<[f32; 3]>,
     shiny: Vec<u8>,
     tris: Vec<[u32; 3]>,
+    flat: Vec<[f32; 2]>,
+    /// Points that are drawn once more, for on a seam two pieces meet, each with its own threads:
+    /// they come after all others.
+    twins: Vec<u32>,
+    cloth: String,
 }
 
 #[derive(Clone, Debug)]
@@ -96,28 +115,58 @@ fn points(p: &[[f32; 3]]) -> Vec<Vec3> {
 }
 
 fn shines(cloth: &str) -> bool {
-    matches!(cloth, "silk satin" | "hide" | "lycra")
+    cloth == "hide"
 }
 
 impl Dyed {
-    fn new(colours: Vec<[f32; 3]>, shiny: bool, tris: Vec<[u32; 3]>) -> Self {
-        Self { shiny: vec![shiny.into(); colours.len()], colours, tris }
+    fn new(colours: Vec<[f32; 3]>, cloth: &str, tris: Vec<[u32; 3]>) -> Self {
+        let look = if shines(cloth) { SHINY } else { CLOTH };
+        Self { shiny: vec![look; colours.len()], flat: vec![[0.0; 2]; colours.len()], colours, tris, twins: Vec::new(), cloth: cloth.into() }
     }
 
-    fn add(&mut self, count: usize, colour: Vec3, tris: &[[u32; 3]], shiny: bool) {
+    fn add(&mut self, count: usize, colour: Vec3, tris: &[[u32; 3]], look: u8) {
         let from = self.colours.len() as u32;
         self.colours.extend(std::iter::repeat_n(colour.to_array(), count));
-        self.shiny.extend(std::iter::repeat_n(u8::from(shiny), count));
+        self.shiny.extend(std::iter::repeat_n(look, count));
+        self.flat.extend(std::iter::repeat_n([0.0; 2], count));
         self.tris.extend(tris.iter().map(|t| t.map(|i| i + from)));
     }
 
-    fn draw(&self, at: Vec<Vec3>, normals: Vec<Vec3>) -> Draw<'_> {
-        Draw { at, normals, colours: &self.colours, shiny: &self.shiny, tris: Cow::Borrowed(&self.tris) }
+    /// Lays the first triangles out on the flat piece as `corners` has them. A point that lies
+    /// in two places gets a twin; nothing can be added after that.
+    fn lay(&mut self, corners: &[[Vec2; 3]]) {
+        let mut laid = vec![false; self.colours.len()];
+        let mut twins = HashMap::new();
+        for (t, q) in self.tris.iter_mut().zip(corners) {
+            for (i, p) in t.iter_mut().zip(q) {
+                let k = *i as usize;
+                if !std::mem::replace(&mut laid[k], true) {
+                    self.flat[k] = p.to_array();
+                } else if Vec2::from(self.flat[k]).distance_squared(*p) > 1e-6 {
+                    *i = *twins.entry((*i, (*p * 1000.0).round().as_ivec2())).or_insert_with(|| {
+                        self.twins.push(k as u32);
+                        self.colours.push(self.colours[k]);
+                        self.shiny.push(self.shiny[k]);
+                        self.flat.push(p.to_array());
+                        self.colours.len() as u32 - 1
+                    });
+                }
+            }
+        }
+    }
+
+    fn draw(&self, mut at: Vec<Vec3>, mut normals: Vec<Vec3>) -> Draw<'_> {
+        for of in [&mut at, &mut normals] {
+            of.reserve(self.twins.len());
+            self.twins.iter().for_each(|i| of.push(of[*i as usize]));
+        }
+        Draw { at, normals, colours: &self.colours, shiny: &self.shiny, flat: &self.flat, cloth: &self.cloth, tris: Cow::Borrowed(&self.tris) }
     }
 
     /// As many points, and every number points at one.
     fn whole(&self, points: usize) -> bool {
-        self.colours.len() == points && self.shiny.len() == points && self.tris.iter().flatten().all(|i| (*i as usize) < points)
+        let all = points + self.twins.len();
+        [self.colours.len(), self.shiny.len(), self.flat.len()] == [all; 3] && self.tris.iter().flatten().all(|i| (*i as usize) < all) && self.twins.iter().all(|i| (*i as usize) < points)
     }
 }
 
@@ -156,12 +205,13 @@ fn dyes(g: &Garment, d: &Dressed, which: usize, edge: f32) -> Vec<[f32; 3]> {
     g.dyes(&d.worn[which].sewn, ground(g), edge).into_iter().map(|c| c.to_array()).collect()
 }
 
-fn trim_dye(stuff: Stuff, dye: Vec3) -> (Vec3, bool) {
+fn trim_dye(stuff: Stuff, dye: Vec3) -> (Vec3, u8) {
     match stuff {
-        Stuff::Metal | Stuff::Zip => (Vec3::splat(0.40), true),
-        Stuff::Button => (dye * 0.5 + 0.03, true),
-        Stuff::Leather => (Vec3::new(0.035, 0.018, 0.010), true),
-        Stuff::Cloth | Stuff::Reverse | Stuff::Rib | Stuff::Strap | Stuff::Silk | Stuff::Webbing | Stuff::Numeral => (dye * 0.92, false),
+        Stuff::Metal | Stuff::Zip => (Vec3::splat(0.40), SHINY),
+        Stuff::Button => (dye * 0.5 + 0.03, SHINY),
+        Stuff::Leather => (Vec3::new(0.035, 0.018, 0.010), SHINY),
+        Stuff::Cloth | Stuff::Reverse | Stuff::Rib => (dye * 0.92, CLOTH),
+        Stuff::Strap | Stuff::Silk | Stuff::Webbing | Stuff::Numeral => (dye * 0.92, PLAIN),
     }
 }
 
@@ -173,7 +223,7 @@ fn thread_dye(dye: Vec3, denim: bool) -> Vec3 {
     } else if dye.max_element() < 0.05 {
         dye * 1.6 + 0.022
     } else {
-        dye * 0.55
+        dye * 0.62
     }
 }
 
@@ -205,23 +255,34 @@ impl Attire {
         for (i, g) in sewn.iter().enumerate() {
             let own = ground(g);
             let (trims, lines) = (g.finish(&d, i), g.stitching(&d, i));
-            let mut c = Dyed::new(dyes(g, &d, i, edge), shines(g.cloth), ready.cloths[i].parts[0].tris.clone());
+            let sheet = &d.worn[i].sewn;
+            let mut c = Dyed::new(dyes(g, &d, i, edge), g.cloth, ready.cloths[i].parts[0].tris.clone());
+            let mut corners = if sheet.flat.len() == c.tris.len() { sheet.flat.clone() } else { Vec::new() };
+            if let Some(wash) = Wash::new(&d, i, g) {
+                for ((t, q), back) in sheet.tris.iter().zip(&sheet.flat).zip(&sheet.back) {
+                    t.iter().zip(q).for_each(|(k, p)| c.colours[*k as usize] = rubbed(own, wash.worn(*p, *back).0).to_array());
+                }
+            }
             let (denim, belt) = (g.cloth.contains("denim"), g.trims.iter().find_map(|t| if let Trim::Belt(c) = t { Some(Vec3::from(*c)) } else { None }));
             let thread = thread_dye(own, denim);
             for t in &trims {
                 let (colour, shiny) = match t.stuff {
-                    Stuff::Numeral => (g.colour2().into(), false),
-                    Stuff::Leather => (belt.unwrap_or(trim_dye(t.stuff, own).0), true),
+                    Stuff::Numeral => (g.colour2().into(), PLAIN),
+                    Stuff::Leather => (belt.unwrap_or(trim_dye(t.stuff, own).0), SHINY),
                     _ => trim_dye(t.stuff, own),
                 };
                 let from = c.colours.len();
                 c.add(t.at.len(), colour, &t.tris, shiny);
+                if !corners.is_empty() {
+                    corners.extend(t.flat.iter().copied().chain(std::iter::repeat([Vec2::ZERO; 3])).take(t.tris.len()));
+                }
                 // what is sewn on in the same cloth shows by the stitching round it
                 if matches!(t.stuff, Stuff::Cloth | Stuff::Reverse) {
                     t.edge.iter().zip(&mut c.colours[from..]).filter(|(e, _)| **e < 0.001).for_each(|(_, c)| *c = thread.to_array());
                 }
             }
-            lines.iter().for_each(|(l, _)| c.add(l.at.len(), thread, &l.tris, false));
+            lines.iter().for_each(|(l, _)| c.add(l.at.len(), thread, &l.tris, PLAIN));
+            c.lay(&corners);
             ready.sew_on(i, &trims);
             ready.sew_to(i, &lines);
             dyed.push(c);
@@ -262,7 +323,7 @@ impl Attire {
             for ((p, colour, shiny), r) in parts.zip(&riders) {
                 // A lace is thin already.
                 let (seen, tris) = thin(p, if p.at.len() > 1000 { 0.006 } else { 0.0015 });
-                c.add(seen.len(), colour.into(), &tris, shiny);
+                c.add(seen.len(), colour.into(), &tris, if shiny { SHINY } else { PLAIN });
                 all.append(r, &seen);
             }
             shod.push((all, c));
@@ -308,12 +369,14 @@ impl Attire {
                 continue;
             }
             let ground = Vec3::from(c.dye);
-            let mut dyed = Dyed::new(vec![c.dye; fitted.points()], shines(c.cloth), seen);
+            let mut dyed = Dyed::new(vec![c.dye; fitted.points()], c.cloth, seen);
             for (t, q) in fitted.tris.iter().zip(&fitted.flat) {
                 for (i, p) in t.iter().zip(q) {
                     dyed.colours[*i as usize] = c.print.dye(*p, ground, 0.01).to_array();
                 }
             }
+            let corners: Vec<[Vec2; 3]> = fitted.tris.iter().zip(&fitted.flat).filter(|(t, _)| !t.iter().all(|i| fitted.lies_on(*i, &hides))).map(|x| *x.1).collect();
+            dyed.lay(&corners);
             out.push(Close { fitted, dyed });
         }
         Ok(out)
@@ -456,9 +519,12 @@ impl Kept for Dyed {
         self.colours.put(to);
         self.shiny.put(to);
         self.tris.put(to);
+        self.flat.put(to);
+        self.twins.put(to);
+        self.cloth.as_bytes().to_vec().put(to);
     }
     fn get(from: &mut &[u8]) -> Option<Self> {
-        Some(Self { colours: Kept::get(from)?, shiny: Kept::get(from)?, tris: Kept::get(from)? })
+        Some(Self { colours: Kept::get(from)?, shiny: Kept::get(from)?, tris: Kept::get(from)?, flat: Kept::get(from)?, twins: Kept::get(from)?, cloth: String::from_utf8(Kept::get(from)?).ok()? })
     }
 }
 

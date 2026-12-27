@@ -7,10 +7,11 @@
 //! for another speed). It says how much skin comes out of the clothes on the way.
 //!
 //! The first time somebody's clothes are hung it takes some ten seconds.
-use bevy_math::{Mat4, Quat, Vec3};
+use bevy_math::{Mat4, Quat, Vec2, Vec3};
+use foreplay_showcase::mesh::mat;
 use foreplay_people::{Motion, PoseSpec};
 use foreplay_showcase::play::people::{GamePerson, PLAYER, TOWN};
-use foreplay_showcase::play::{wardrobe, DynDraw};
+use foreplay_showcase::play::{cloth, wardrobe, DynDraw};
 use foreplay_showcase::play::hero::Hero;
 use foreplay_gameplay::{AnimState, AvatarMode, Surface, WaterSample, WorldQuery};
 
@@ -22,14 +23,15 @@ mod photo;
 #[path = "common/set.rs"]
 #[allow(dead_code)]
 mod set;
-use stage::{render, Actor, View};
+use stage::{render_with, Actor, Matter, View};
 
-fn add(draws: &[DynDraw], place: Mat4, at: &mut Vec<[f32; 3]>, tri: &mut Vec<[u32; 3]>, col: &mut Vec<[f32; 3]>) {
+fn add(draws: &[DynDraw], place: Mat4, at: &mut Vec<[f32; 3]>, tri: &mut Vec<[u32; 3]>, col: &mut Vec<[f32; 3]>, worn: &mut Vec<Option<(usize, Vec2)>>) {
     for d in draws {
         let first = at.len() as u32;
         for v in &d.mesh.vertices {
             at.push((place * d.model).transform_point3(v.pos.into()).to_array());
-            col.push(set::colour(v).0.to_array());
+            col.push(if v.mat == mat::CLOTH { [v.color[0], v.color[1], v.color[2]] } else { set::colour(v).0.to_array() });
+            worn.push((v.mat == mat::CLOTH).then_some((v.aux as usize, v.uv.into())));
         }
         tri.extend(d.mesh.indices.chunks_exact(3).map(|t| [t[0] + first, t[1] + first, t[2] + first]));
     }
@@ -97,7 +99,7 @@ fn main() {
     if arg(7, "") == "dark" {
         wardrobe::choose(foreplay_showcase::settings::Clothes::Dark);
     }
-    let (mut at, mut tri, mut col) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut at, mut tri, mut col, mut worn) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let moves = std::sync::Arc::new(foreplay_motion::own::database(&foreplay_motion::own::Style::confident()));
     let wide = 0.95;
     let mid = (names.len() - 1) as f32 * 0.5;
@@ -111,7 +113,7 @@ fn main() {
         if let Some(speed) = how.strip_prefix("dash") {
             let last = dash(one, moves.clone(), speed.parse().unwrap_or(7.0), long);
             let place = Mat4::from_translation(Vec3::X * (k as f32 - mid) * wide) * Mat4::from_rotation_y(way.to_radians());
-            add(&last, place, &mut at, &mut tri, &mut col);
+            add(&last, place, &mut at, &mut tri, &mut col, &mut worn);
             continue;
         }
         let skull = (0..one.person.anatomy.bones().len()).find(|i| one.person.anatomy.bone_name(*i) == Some("skull")).unwrap();
@@ -142,14 +144,32 @@ fn main() {
         }
         println!("  {:.2} ms a picture, {} points", spent / (steps + 1) as f32 * 1000.0, last.iter().map(|d| d.mesh.vertices.len()).sum::<usize>());
         let place = Mat4::from_translation(Vec3::X * (k as f32 - mid) * wide) * Mat4::from_rotation_y(way.to_radians());
-        add(&last, place, &mut at, &mut tri, &mut col);
+        add(&last, place, &mut at, &mut tri, &mut col, &mut worn);
     }
     let across = names.len() as f32 * wide;
     let h = (w as f32 * 2.05 / across) as usize;
     let far = 14.0;
-    let view = View { eye: Vec3::new(0.0, 1.5, far), target: Vec3::Y * 0.92, fov_y: 2.0 * (1.03f32 / far).atan() };
+    // CLOSE=height,metres: only so much, that far up
+    let close: Vec<f32> = std::env::var("CLOSE").map(|c| c.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+    let (mid, half, h) = if let [y, tall] = close[..] { (y, tall * 0.5, (w as f32 * tall / across) as usize) } else { (0.92, 1.03, h) };
+    let view = View { eye: Vec3::new(0.0, 1.5, far), target: Vec3::Y * mid, fov_y: 2.0 * (half / far).atan() };
     let mut rgb = vec![0u8; w * h * 3];
-    render(&mut rgb, w, h, &view, &Actor { positions: &at, triangles: &tri, colors: &col }, &[]);
+    // cloth as the game's shader has it
+    let ask = |of: usize, b: [f32; 3], n: Vec3, px: f32| {
+        let t = tri[of].map(|i| i as usize);
+        let (Some(p), Some(q), Some(r)) = (worn[t[0]], worn[t[1]], worn[t[2]]) else { return None };
+        let uv = p.1 * b[0] + q.1 * b[1] + r.1 * b[2];
+        let dye = (0..3).map(|k| Vec3::from(col[t[k]]) * b[k]).sum::<Vec3>();
+        let l = cloth::look(p.0, uv, px, dye);
+        // which way the threads run in the room
+        let (a, c) = (Vec3::from(at[t[1]]) - Vec3::from(at[t[0]]), Vec3::from(at[t[2]]) - Vec3::from(at[t[0]]));
+        let (d, e) = (q.1 - p.1, r.1 - p.1);
+        let det = d.perp_dot(e);
+        let lies = |v: Vec3| (v - n * v.dot(n)).normalize_or_zero();
+        let normal = if det.abs() < 1e-12 { n } else { (n - lies((a * e.y - c * d.y) / det) * l.slope.x - lies((c * d.x - a * e.x) / det) * l.slope.y).normalize_or(n) };
+        Some(Matter { albedo: l.albedo, normal, open: l.open.clamp(0.3, 1.1), shine: [0.02 + 0.30 * l.gloss, 8.0 + 40.0 * l.gloss], sheen: l.sheen })
+    };
+    render_with(&mut rgb, w, h, &view, &Actor { positions: &at, triangles: &tri, colors: &col }, &[], &ask);
     let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
     out.extend(rgb);
     std::fs::write(arg(1, "/tmp/clothes.ppm"), out).unwrap();

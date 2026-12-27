@@ -115,7 +115,7 @@ fn looks(v: &Vertex) -> (Vec3, Made) {
     let own = Vec3::new(v.color[0], v.color[1], v.color[2]);
     match v.mat {
         mat::GLOSS_PAINT => (own, Made::Shiny),
-        mat::FABRIC => (own, Made::Cloth),
+        mat::FABRIC | mat::CLOTH => (own, Made::Cloth),
         mat::PERSON_SKIN => {
             let part = |w: f32, at: u32| ((w as u32 >> at) & 255) as f32 / 255.0;
             (Vec3::new(part(v.aux, 0), part(v.aux, 8), part(v.aux, 16)).powf(2.0), Made::Skin)
