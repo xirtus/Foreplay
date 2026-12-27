@@ -936,7 +936,7 @@ impl Kind {
                     one.aim += r.signum() * cut.fall + 0.10 * (own(seed ^ 991) - 0.5);
                     one.rise = [cut.base * near.min(1.0), cut.lift * (0.75 + 0.5 * own(seed ^ 77)) * near.min(1.0)];
                     // Those of the neck are gutters, with a shadow between two of them.
-                    one.dome = 0.16 + 0.34 * smooth(0.22, 0.50, q) * smooth(1.1, 0.8, q) + 0.50 * cut.lock;
+                    one.dome = 0.16 + 0.34 * smooth(0.22, 0.50, q) * smooth(1.1, 0.8, q) + 0.80 * cut.lock;
                     one.aim += 0.22 * cut.lock * (own(seed ^ 0x2f7) - 0.5);
                     one.rise[1] *= 1.0 + 0.9 * cut.lock * (own(seed ^ 0x51d) - 0.5);
                     one.rise[1] += 0.03 * cut.long * own(seed ^ 0x9e1) * smooth(0.10, 0.25, q) * smooth(0.9, 0.6, q);

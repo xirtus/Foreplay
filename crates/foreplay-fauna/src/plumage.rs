@@ -414,7 +414,7 @@ impl Feather3 {
             * (1.0 + close * 0.35 * comb)
             * (1.0 - 0.25 * down);
         let tilt = near * -0.30 * (across * TAU).sin() + (d(8, i) - 0.5) * 0.10
-            + strand * (d(11, bunch) - 0.5) * 0.55;
+            + strand * (d(11, bunch) - 0.5) * 0.40;
         // Across the barbs, which run out and up.
         let way = vec2(-x.signum() * f.slant, 1.0).normalize();
         Some(Barb {
