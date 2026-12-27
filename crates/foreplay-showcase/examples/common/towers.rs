@@ -426,9 +426,10 @@ pub fn film(view: &str, scout: &mut Run, me: &mut Athlete, head: Vec3, t: f32, f
         hips.push(scout.rider.skier.at);
     }
     // Once they lie still they look up to the daylight, as far as eyes, neck, chest and hips turn together.
-    let way = Vec3::Y;
+    // It comes in at the open end of the crack: measured with `SKY=1` where they lie, no more than 18 degrees wide.
+    let way = Vec3::new(0.04, 0.56, 0.83).normalize();
     let turns: Vec<Quat> = heads.iter().zip(&looks).map(|(turn, part)| {
-        let up = (*turn * Vec3::Y).reject_from_normalized(way).normalize_or(way.any_orthonormal_vector());
+        let up = Vec3::Y.reject_from_normalized(way).normalize();
         let light = Quat::from_mat3(&bevy_math::Mat3::from_cols(up.cross(way), up, way));
         turn.slerp(if turn.dot(light) < 0.0 { -light } else { light }, *part)
     }).collect();

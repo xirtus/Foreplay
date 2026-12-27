@@ -198,6 +198,9 @@ pub type Height = std::sync::Arc<dyn Fn(f32, f32) -> Option<f32> + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct Scene {
+    /// A file for the light itself beside the picture, three 32 bit numbers a dot. A denoiser wants it in the dark, where
+    /// few rays find any light: in the picture each of them is a dot cut off at white.
+    pub raw: Option<String>,
     pub haze: Option<Haze>,
     tris: Vec<Tri>,
     /// Only their corners, close together: a ray looks at many of them.
@@ -1127,14 +1130,21 @@ impl Scene {
             all.into_iter().flat_map(|t| t.join().unwrap()).collect()
         });
         let mut out = vec![0u8; w * h * 3];
+        let mut raw = vec![Vec3::ZERO; if self.raw.is_some() { w * h } else { 0 }];
         for (y, row) in rows {
             for (x, c) in row.into_iter().enumerate() {
                 let c = c * exposure;
+                if let Some(raw) = raw.get_mut(y * w + x) {
+                    *raw = c;
+                }
                 // A film's shoulder.
                 let c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
                 let c = c.clamp(Vec3::ZERO, Vec3::ONE).powf(1.0 / 2.2) * 255.0 + 0.5;
                 out[(y * w + x) * 3..][..3].copy_from_slice(&c.to_array().map(|v| v as u8));
             }
+        }
+        if let Some(to) = &self.raw {
+            std::fs::write(to, raw.iter().flat_map(|c| c.to_array()).flat_map(f32::to_le_bytes).collect::<Vec<u8>>()).expect("the light itself");
         }
         out
     }

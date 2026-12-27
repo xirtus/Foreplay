@@ -2267,8 +2267,16 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     s.scene.dot = 2.0 * (camera.fov * 0.5).tan() / h as f32;
     s.scene.ready();
     eprintln!("{} triangles sorted {:.1?}", s.scene_len(), clock.elapsed());
+    if std::env::var("SKY").is_ok() {
+        // `SKY=1`: which way one sees out from here, for `LIGHT_AT`.
+        let ways: Vec<Vec3> = (0..20000).map(|k| { let (y, a) = (1.0 - 2.0 * (k as f32 + 0.5) / 20000.0, k as f32 * 2.399_963); v((1.0 - y * y).sqrt() * a.cos(), y, (1.0 - y * y).sqrt() * a.sin()) }).collect();
+        let out: Vec<Vec3> = ways.into_iter().filter(|w| s.scene.far(camera.eye + *w * 0.12, *w) > 80.0).collect();
+        let mean = out.iter().sum::<Vec3>().normalize_or_zero();
+        let off = out.iter().map(|w| w.angle_between(mean)).sum::<f32>() / out.len().max(1) as f32;
+        eprintln!("sky {} of 20000, towards {mean:.2}, {:.0} degrees about it; the camera at {:.2} looks {:.2}", out.len(), off.to_degrees(), camera.eye, (camera.target - camera.eye).normalize());
+    }
     // A camera on a helmet sees to its light by itself, as far as it can.
-    let light = if std::env::var("VIEW").is_ok_and(|v| v != "out") { settle(s.scene.meters(camera, num("GREY", 0.4)).clamp(num("LIGHT", 0.42), 8.0)) } else { num("LIGHT", 0.42) };
+    let light = if std::env::var("VIEW").is_ok_and(|v| v != "out") { settle(s.scene.meters(camera, num("GREY", 0.4)).clamp(num("LIGHT", 0.42), num("MOST", 8.0))) } else { num("LIGHT", 0.42) };
     eprintln!("light {light:.2}");
     // Beside the picture, what a denoiser wants to know: colours and ways out.
     if let Ok(to) = std::env::var("GUIDES") {
@@ -2277,6 +2285,8 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
             std::fs::write(format!("{to}.{name}"), g).expect("guides");
         }
         eprintln!("and guides {:.1?}", clock.elapsed());
+        // `RAW=1`: the light itself too, for dark places.
+        s.scene.raw = std::env::var("RAW").ok().map(|_| format!("{to}.f"));
         // `MORE=6`: so many times the rays among needles. In the shade a denoiser smears them otherwise.
         let more = num("MORE", 1.0) as u32;
         return s.scene.photograph_with(camera, w, h, |x, y| if many[y * w + x] > 0 { rays * more } else { rays }, light);
