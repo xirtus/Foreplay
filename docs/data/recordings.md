@@ -1101,3 +1101,48 @@ Checked `LICENSES.md` directly on HuggingFace (verify upstream repos before trai
 | `15_05-wash-windows-paint-hand-signals-dance-egyptian-w` | vignettes w/ dance (15) | 191.27 | 0.75 | 3.3 | 7 | 0.96/0.96 | 20.66 (RightHand) | hand_180_flip(R:1/11474) |
 | `55_01-dance-whirl` | whirl/dance (55) | 15.07 | 0.00 | 5.2 | 9 | 0.53/0.54 | 0.60 (RightHand) | clean |
 | `55_02-lambada-dance` | whirl/dance (55) | 18.20 | 0.07 | 5.3 | 9 | 0.67/0.66 | 0.99 (RightHand) | clean |
+
+---
+
+## 8. Wave 5 — Ice Hockey Kinematics vs. `ice.rs` / `hockey.rs` / `goalie.rs`
+
+Two-pass local study performed off-repo (`/Users/xmacbookm5/Movies/hockey-study/`, **zero frames, clips, or source videos committed to git**): **5 films, 92 shots, 27 curated 720p clips** (`15 [measured]`, `34 [estimated]`, `5 [not visible]`). No open-licensed ice-hockey optical mocap archive was found in Heap 1 (only `HockeyAI`, MIT, 2D YOLO frames; `FS-Jump3D`/`AthletePose3D` remain Heap 2).
+
+### Measured Reference vs. Live `foreplay-motion` (`ice.rs`)
+
+| Mechanic | `hockey-study` Value | Tag | Live `ice.rs` Check | Status |
+|---|---|---|---|---|
+| Straight sprint CoM speed | `8.638 m/s` (`7.80–8.99 m/s` band, `0.4–0.6 m/s` ripple) | `[measured — Simi Shape]` | `a_race_goes_like_a_real_one` @ `8.6 m/s`, `hips 0.55–0.72`, `knee 85–112°`, `trunk 28–46°` | **MATCH** |
+| Curved S-carve leg vs body lean | `29.9°` pelvis-to-skate, `22.8°` body (`7.1°` counter-angulation), `33.7°` shin | `[measured — EA NHL 19 0.0° grid]` | `a_hard_turn_leans_like_a_real_one` asserts full-body `24°–38°` & stick-side trunk angulation | **MATCH** |
+| Aggressive hockey-stop lean | `38.2°` pelvis-to-skate, `37.3°` full-body (`0.9°` offset — whole mass committed) | `[measured — EA NHL 19 0.0° grid]` | `Skates::pose` adds `0.45 * stop * side` roll into turn | **MATCH** |
+| Slap-shot follow-through | front knee `136.2°`, back knee `149.6°`, shaft `5.4°` below horizontal | `[measured — dryland ref]` | `hockey.rs` (dryland caveat: no blade slip) | **MATCH (ref)** |
+| Planted blade hip relaxation | planted blade must never relax knee height | invariant | **`Skates::pose` Kintsugi fix:** gated `gone` to `0.0` while `self.edges[k].on` is true (ramps cleanly from `OFF=0.63`) | **FIXED** |
+
+### `[not visible]` Quantities
+- Blade hollow radius, blade-ice normal/lateral reaction force (`N`), ankle torque (`N·m`), puck exit velocity, carbon stick shaft flex (`75–110`), and blade-puck impact impulse (`N·s`).
+
+---
+
+## 9. Wave 6 — Verified Heap-1 Animated GLB Studies & License Traps
+
+### Primary-Source License Verification & Live `rehearse --study` Results
+
+All three Wave 4 `codepawl` finds were audited at their **primary upstream sources** and tested directly with `foreplay-rehearsal` (`rehearse --study`, temporary `/tmp/w6-1016/` deleted after run; zero raw bytes committed):
+
+| Collection | Upstream License | Subdir Used | Total Clips | Sample Studied | Fitted | Time (s) | `fit_off_cm` (avg / max) | `near_ours` (sec-wtd) | `strain > 2` | Notes |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **`codepawl/parkour-mocap-glb`** | **`Apache-2.0`** (`YaojieShen/hhtools_parkour_mocap`) | `motion/` (`~48.5 MiB` all 98!) | 98 | **98 (all)** | **98/98** | 995.9 s (16.6 m) | **3.38 / 3.90** | **0.761** | 60/98 | **Best fit of `#1016` so far!** UE5 69-node rig incl. fingers; 20 s total wall time. Highest `near_ours`: `box-vault-low-000` (`0.89`), `trapezoid-vault-low-049` (`0.89`). Lowest: `balance-beam-112` (`0.53`), `round-off-back-flip-149` (`0.60`, `strain=20.81`). |
+| **`codepawl/rocketbox-motions-glb`** | **`MIT`** (`microsoft/Microsoft-Rocketbox`) | `skeleton/` (`22.0 MiB` / 30 clips) | 326 | 30 | **30/30** | 461.8 s (7.7 m) | **5.90 / 11.10** | **0.656** | 15/30 | 122-node `Bip01` **+ facial rig** (`LEyeBlinkTop`, `LInnerEyebrow`, `LMouthCorner`, `LMasseter`, `LCheek`). `near_ours=1.00`: `f-cell-phone-textmessage` (`strain=1.00`), `f-documentfile-idle` (`strain=0.14`), `f-drink-drinking`. Lowest: `f-crouch-gestic`/`f-crouch-idle` (`0.00`). |
+| **`codepawl/sign-language-mocap-glb`** | **`CC0-1.0`** (`StudioGaltMocap/sign-language-mocap-archive`; HF mirror card says `other`) | `engine/` (5 clips) | 2,514 | 5 | **5/5** | 18.4 s | **4.36 / 4.40** | **0.540** | 1/5 | 67-node UE5 rig + full fingers, `98–99%` planted (`adhd-1`, `alaska-alt-2/3`, `albania-1/alt`). |
+
+*(Note: `preview/*.glb` in `rocketbox-motions-glb` and `parkour-mocap-glb` are static preview meshes with `animations=[]`; always pull `skeleton/` for Rocketbox and `motion/` for Parkour.)*
+
+### Additional Verified Heap-1 Zero-Auth Sources (Audited 2026-12-27)
+- **Human body / sports / balance:** `ACCAD` Female1+Male1 (`CC BY 3.0`, 150 BVHs, `8.4 MiB`), `exptech/g1-moves` (`CC BY 4.0`, 59 karate+dance BVHs, `124.5 MiB`), `UMONS-TAICHI` (`CC BY 4.0`, Zenodo `2784581`), `Push-Recovery-OpenSource` (`CC BY 4.0`, Zenodo `10512652`), `CongreG8` multi-person (`CC BY 4.0`, Zenodo `4537811`), `AIST++ v1.0` GitHub releases (`CC BY 4.0`, `motions.zip` `78.7 MB` + `keypoints3d.zip` `876.1 MB`).
+- **Faces (beyond `BEAT2` `Apache-2.0`):** `AI-SPEAK` Serbian ARKit-52 @ 60 fps (`CC BY 4.0`, Zenodo `20310208`, `314 MB`), `sanjuhs/audio-to-blendshapes-longer-dataset` 100 Hz 59-dim `.npy` (`MIT`, 6.27 h, `1.2 GB`), `Pain Facial Muscle Contraction` `Study2_Cohort.csv` (`CC BY 4.0`, Zenodo `22248953`, `13.4 MB`), `Spontaneous Mimicry` (`CC0-1.0`, Zenodo `7306475`, `1.77 GB`).
+- **Species (`CC0-1.0`, Zenodo):** 3D Fish Forces & Torques (`4946144`, `1.08 GB`), Turtle Swimming 4 spp (`4994284`, `1.5 MB`), Hummingbird 3D Wing Kinematics (`5005914`, `1.2 MB`), Hawkmoth Wingstroke Vortex (`4768506`, `28.6 MB`), Budgerigar Gap Flight (`5146744`, `77.5 MB`), Birds Wingbeats in Flock (`5026107`, `605.9 MB`).
+
+### Critical License Trap Catch (Hardened in `rights.rs`!)
+- **`CORE4D` is `CC BY-NC 4.0` upstream** (`core4d.github.io` JSON-LD — even though a Hugging Face mirror tags it `mit`).
+- **`TRUMANS`**, **`InterHuman` (`CC BY-NC-SA 4.0` upstream despite HF `mit` tag)**, **`CMRobot/MotionDecode` (NC)**, **`GENEA 2022/2023` (upstream `TalkingWithHands32M` NC)**, **`HUMOTO` (no license file, Mixamo rig)**, **`DD100`/`Duolando` (`S-Lab 1.0`)**, **`CoMPAS3D` (`CC BY-NC 4.0`)**, **`Noitom HiPHI` (NC)**, **`AI4Animation` dog (`CC BY-NC 4.0`)**, **`Animal3D` (`CC BY-NC 4.0`)**, **`DISFA`/`BP4D`/`MEAD`/`Multiface`/`ETH-XGaze`/`MOYO` (NC/academic)** are **now enforced as `Right::Study` caps in `crates/foreplay-rehearsal/src/rights.rs`**, and `&rights` is now threaded into `animal::study` and `swimmer::study` so `Right::Study` takes never leak into `share()` fitting.
+- `rehearse` `rights.rs` also fails closed on missing/unreadable `rights.txt`, `..` traversal, symlink escapes into NC/outside dirs, case-insensitive `mixamorig`, negated `# verified-license` comments, and wildcard `*geno.fbx` exclusions.
