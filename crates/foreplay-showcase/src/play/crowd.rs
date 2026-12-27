@@ -493,6 +493,11 @@ impl Crowd {
             if let Some(e) = w.errand.take() {
                 self.stands.free(&e.spot, w.who);
             }
+            if w.game.is_some_and(|g| g.at_it.is_some())
+                && let Some(court) = &mut self.stands.court
+            {
+                court.busy = false;
+            }
             (w.game, w.goal, w.aim, w.lies, w.body, w.speed) = (None, None, None, None, Chooser::default(), 0.0);
             self.goes_in(i, &lives, world);
         }
@@ -1879,6 +1884,11 @@ mod tests {
             println!("{hour:4.1}: at most {most} out, {at_it} at a thing; {now} out after 90 seconds");
             out.push((most, at_it, now));
         }
+        // Somebody who was playing leaves the court to others.
+        c.walkers[0].game = Some(Game { at_it: Some((0.0, 40.0)) });
+        c.stands.court.as_mut().expect("the island has a court").busy = true;
+        c.later(&world);
+        assert!(c.walkers[0].game.is_none() && !c.stands.court.as_ref().unwrap().busy, "the court stays taken");
         assert!(out[1].1 >= 1, "nobody is out at noon: {out:?}");
         assert!(out[2].0 >= 3, "nobody is out in the evening: {out:?}");
         assert!(out[3].2 <= 1, "they are up at night: {out:?}");

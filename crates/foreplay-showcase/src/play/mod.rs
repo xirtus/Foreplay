@@ -58,6 +58,8 @@ pub mod wardrobe;
 pub mod gloves;
 #[cfg(feature = "snowfield")]
 pub mod snow_cast;
+/// Open wounds.
+pub mod gash;
 /// What injuries leave on the skin.
 pub mod marks;
 pub mod skin;

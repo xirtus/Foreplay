@@ -748,7 +748,7 @@ pub struct ShotReport {
 /// `shot` (`dir/<name>.png`, `width` x `height`, internal `render_scale`).
 /// Deterministic: shots render with alpha 0 at whole ticks, and the ocean is
 /// re-warmed for each shot's time (`Renderer::live_ocean = false`).
-/// A shot at t = 0 renders the initial state.
+/// A shot at t = 0 renders the initial state, or the hour its event names.
 pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScript, dir: &Path, width: u32, height: u32, render_scale: f32) -> Result<Vec<ShotReport>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     crate::gpu_skin::enable_from_env();
@@ -800,6 +800,9 @@ pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScr
     };
     for e in script.events.iter().filter(|e| tick_at(e.t) == 0) {
         settings(game, &mut panel, e)?;
+        if e.hour.is_some() {
+            game.step_120hz(&PlayInput::default(), 0.0);
+        }
         if let Some(s) = &e.shot {
             shoot(renderer, game, &panel, s, 0.0)?;
         }
@@ -808,10 +811,11 @@ pub fn run_script(renderer: &mut Renderer, game: &mut dyn Game, script: &PlayScr
     for n in 1..=script.ticks() {
         let (input, shots) = player.tick(n);
         let t = (n as f64 * TICK) as f32;
-        game.step_120hz(&input, t);
+        // The hour first, so that a picture of the same event shows it.
         for e in script.events.iter().filter(|e| tick_at(e.t) == n) {
             settings(game, &mut panel, e)?;
         }
+        game.step_120hz(&input, t);
         live = script.events.iter().filter(|e| tick_at(e.t) == n).filter_map(|e| e.live).last().unwrap_or(live);
         if live && shots.is_empty() && n % 2 == 0 {
             game.frame(0.0, t);

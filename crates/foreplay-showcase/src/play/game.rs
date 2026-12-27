@@ -552,6 +552,15 @@ impl IslandGame {
     }
 
     /// The player and the passers-by as Persona people (plugin `persona-people`).
+    /// Place and facing of whom the camera is to watch: somebody of the crowd, or, as "story 4",
+    /// one of the people with a story while they are out.
+    fn whereabouts(&self, who: &str) -> Option<(Vec3, f32)> {
+        let Some(n) = who.strip_prefix("story ") else { return self.alive.crowd.as_ref()?.whereabouts(who) };
+        let n = n.parse().ok().filter(|n| *n < self.rpg.npc_count())?;
+        let s = self.rpg.npc_state(n);
+        (!s.indoors).then_some((s.pos, s.yaw))
+    }
+
     pub fn use_persona_people(&mut self) {
         self.hero.use_person(super::people::PLAYER);
         if let Some(c) = self.alive.crowd.as_mut() {
@@ -2294,7 +2303,7 @@ impl Game for IslandGame {
         // FP_WATCH_LIFE=who,metres,degrees[;…]: the same for passers-by; who is a number, or what
         // somebody uses, as "cafe table", "bench" or "chat". 0 degrees is from their front. A fourth
         // number is how high to look, level: 1.55 for a face.
-        let watched = self.watched.iter().find_map(|(who, far, a, high)| Some((self.alive.crowd.as_ref()?.whereabouts(who)?, *far, a.to_radians(), high)));
+        let watched = self.watched.iter().find_map(|(who, far, a, high)| Some((self.whereabouts(who)?, *far, a.to_radians(), high)));
         let (eye, target) = match watched {
             Some(((at, yaw), far, a, high)) => (at + Vec3::new((yaw + a).sin() * far, high.unwrap_or(1.25 + 0.12 * far), (yaw + a).cos() * far), at + Vec3::Y * high.unwrap_or(0.95)),
             None => (eye, target),

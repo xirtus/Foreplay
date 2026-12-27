@@ -400,9 +400,9 @@ impl GamePerson {
         self.coarse.clear();
         let attire = self.attire.replace((c.attire, None));
         let mut coat = std::mem::replace(&mut self.coat, c.coat);
-        coat.marked(&[]);
-        self.coat.marked(&self.marks);
+        coat.marked(&[], &[]);
         let indices = std::mem::replace(&mut self.indices, c.indices);
+        self.coat.marked(&self.marks, &self.indices);
         self.coat.wrinkle(self.wrinkles.as_ref().map_or(0, |w| w.who));
         attire.map(|(attire, _)| Clothed { attire, coat, indices, outfit })
     }
@@ -489,8 +489,13 @@ impl GamePerson {
     pub fn marked(&mut self, marks: &[Mark]) {
         if self.marks != marks {
             self.marks = marks.to_vec();
-            self.coat.marked(marks);
+            self.coat.marked(marks, &self.indices);
         }
+    }
+
+    /// Waits for what [`Self::marked`] cuts on a thread of its own: for stills.
+    pub fn waits_for_wounds(&self) {
+        self.coat.wait();
     }
 
     /// Lets the hair hang down from a skull turned by `turn` from rest, for

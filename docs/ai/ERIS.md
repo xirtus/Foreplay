@@ -33,6 +33,7 @@ live by themselves. Its README says what it does. This page is for whoever picks
 | Bodies that walk and fight for the simulation | `living/body.rs` |
 | The town of Fernbank Island | `foreplay-showcase/src/play/lives.rs`, `crowd.rs`, `brawl.rs` |
 | Bruises, cuts, plaster on the skin | `foreplay-showcase/src/play/marks.rs`, `skin.rs` |
+| Open wounds: a cut hand, a bitten arm | `foreplay-showcase/src/play/gash.rs`, on `foreplay-rive` |
 | Sparing a hurt leg, arm or rib | `foreplay-motion/src/reflex.rs` (`Aches`) |
 
 A game calls `World::run_over(id, speed, by)` when a car hits somebody, `World::accident(id, Blow)`
@@ -58,8 +59,8 @@ what is wrong with them in words, and `World::embody` hands a person to a body.
 
 ## Next
 1. A clip of each limp side by side: in still pictures they look like careful walking.
-2. Open wounds with `foreplay-rive` ([breaking-skin.md](../design/breaking-skin.md)), then
-   crutches. Do not write a second system for torn skin.
+2. Open wounds on legs and back (cloth has to tear and soak first), then crutches. Do not write a
+   second system for torn skin: [breaking-skin.md](../design/breaking-skin.md).
 3. Somebody whom a car hit lies there until nobody looks (`Crowd::downs`). An ambulance that is
    seen to come, police and a grudge against the player who drove off are missing.
 4. Lasting injuries for animals: today they only lose health.
