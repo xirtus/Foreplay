@@ -27,7 +27,12 @@ Add a line to `CLOSET`. `Design` says how it is cut:
 For clothes that fit like real ones, cut from real pieces:
 
 - `block: Some(Block::TEE)` or `Block::STRETCH`: a shirt with set-in sleeves. The numbers are how much more cloth than body, as a share.
+- `block: Some(Block::SHIRT)` or `Block::BLOUSE`: a dress shirt with darts, cuffs and a shirt tail, close at the waist.
 - `trousers: Some(Trousers::SKINNY)` or `Trousers::BOOTCUT`: jeans of four pieces, in `Fabric::STRETCH_DENIM`.
+  `Trousers::STRAIGHT`, `SLIM` and `LOOSE` are for denim that does not stretch, and for dress pants.
+
+Men wear no trousers higher than a few centimetres under the navel, whatever the design says (`WAISTBAND` in `wardrobe.rs`).
+In a game `Garment::stitching` lays hem lines and seams on the cloth as thin strips; pictures have them in the texture.
 
 In `CLOSET` use `cut(..)` and `slacks(..)` for them. The loose cuts stay beside them.
 

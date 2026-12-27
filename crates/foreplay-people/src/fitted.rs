@@ -439,6 +439,18 @@ impl Fitted {
         if a & MID != 0 { self.lies_on(a & !MID, of) && self.lies_on(*b, of) } else { of[*a as usize] && of[*b as usize] }
     }
 
+    /// What each of its points has, where every point of the skin has so much `of` it.
+    pub(crate) fn share(&self, of: &[f32]) -> Vec<f32> {
+        let mut out: Vec<f32> = Vec::with_capacity(self.points());
+        for ([a, b], s) in &self.from {
+            let (i, j) = ((a & !MID) as usize, *b as usize);
+            let (x, y) = if a & MID != 0 { (out[i], out[j]) } else { (of[i], of[j]) };
+            out.push(x + (y - x) * s);
+        }
+        out.extend(self.cords.iter().map(|(t, w, _)| t.iter().zip(w).map(|(i, w)| of[*i as usize] * w).sum::<f32>()));
+        out
+    }
+
     /// Moves the posed skin a little in where cloth covers it, so that it never shows
     /// through. Do this after [`Self::on`].
     pub fn tuck(&self, skin: &mut [Vec3], under: f32) {

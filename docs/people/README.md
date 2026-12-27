@@ -76,6 +76,9 @@ Makeup, twenty styles and who wears them: [makeup.md](makeup.md).
   muscle (`calf_muscles`), and narrow to the heel tendon. `pelvis_forward` carries the hips further under the ribs.
 - Men have a round seat: fullest a little above the hip joint, hollow at the side behind the hip bone, and as deep
   as on real men of their size (ANSUR II). Bodies measured off a model keep their own.
+- **Check a body against real adults**: `scripts/people/ansur.py` prints how far every measurement of any build or
+  recipe is from real people of that height and weight (ANSUR II), in about five seconds. Run it before and after
+  every change of a body. `fit_measured.py` finds the slider amounts behind `measured.rs`.
 - **Muscle definition**: `people_bridge::defined_person(&recipe, None)` adds Persona's surface muscles from the
   recipe's `body_fat` and `muscle`. `persona_person` does so for every recipe that uses the sliders.
 - **Head shape**: the scan average face is soft (wide, pudgy noses and jaws). Every person's head
