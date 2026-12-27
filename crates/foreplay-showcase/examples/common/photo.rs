@@ -243,6 +243,12 @@ pub struct Scene {
     pub dot: f32,
     /// How high the snow lies at (x, z), where that is known without looking for its triangles.
     pub height: Option<Height>,
+    /// Pre-built static/cached sub-scenes (e.g. cached snow grid tiles) in world space.
+    layers: Vec<std::sync::Arc<Scene>>,
+    /// Top-level BVH over [`Scene::layers`] world AABBs.
+    layer_nodes: Vec<Node>,
+    /// True if any cached layer contains see-through glass.
+    layers_glass: bool,
     /// Some of it is see-through; [`Scene::ready`] looks.
     glass: bool,
 }
@@ -270,6 +276,7 @@ pub struct RayStats {
     pub primary: u64,
     pub snow_walk: u64,
     pub snow_walk_skip_height: u64,
+    pub snow_sss_lut: u64,
     pub bvh_hits: u64,
     pub shadow: u64,
     pub guides: u64,
@@ -280,6 +287,7 @@ impl RayStats {
         STAT_PRIMARY.fetch_add(self.primary, Ordering::Relaxed);
         STAT_SNOW_WALK.fetch_add(self.snow_walk, Ordering::Relaxed);
         STAT_SNOW_WALK_SKIP.fetch_add(self.snow_walk_skip_height, Ordering::Relaxed);
+        STAT_SNOW_SSS_LUT.fetch_add(self.snow_sss_lut, Ordering::Relaxed);
         STAT_BVH_HITS.fetch_add(self.bvh_hits, Ordering::Relaxed);
         STAT_SHADOW.fetch_add(self.shadow, Ordering::Relaxed);
         STAT_GUIDES.fetch_add(self.guides, Ordering::Relaxed);
@@ -289,6 +297,7 @@ impl RayStats {
 static STAT_PRIMARY: AtomicU64 = AtomicU64::new(0);
 static STAT_SNOW_WALK: AtomicU64 = AtomicU64::new(0);
 static STAT_SNOW_WALK_SKIP: AtomicU64 = AtomicU64::new(0);
+static STAT_SNOW_SSS_LUT: AtomicU64 = AtomicU64::new(0);
 static STAT_BVH_HITS: AtomicU64 = AtomicU64::new(0);
 static STAT_SHADOW: AtomicU64 = AtomicU64::new(0);
 static STAT_GUIDES: AtomicU64 = AtomicU64::new(0);
@@ -299,6 +308,7 @@ pub fn take_stats() -> RayStats {
         primary: STAT_PRIMARY.swap(0, Ordering::Relaxed),
         snow_walk: STAT_SNOW_WALK.swap(0, Ordering::Relaxed),
         snow_walk_skip_height: STAT_SNOW_WALK_SKIP.swap(0, Ordering::Relaxed),
+        snow_sss_lut: STAT_SNOW_SSS_LUT.swap(0, Ordering::Relaxed),
         bvh_hits: STAT_BVH_HITS.swap(0, Ordering::Relaxed),
         shadow: STAT_SHADOW.swap(0, Ordering::Relaxed),
         guides: STAT_GUIDES.swap(0, Ordering::Relaxed),
@@ -327,6 +337,137 @@ impl GuideHit {
 const OWN: u32 = u32::MAX;
 /// Tag bit marking a [`Stand`] index that lives in [`Scene::still`].
 const STILL_STAND: u32 = 1 << 31;
+/// Tag bit marking a cached world-space sub-scene index in [`Scene::layers`].
+const LAYER_STAND: u32 = 1 << 30;
+
+/// Calibrated Snow SSS LUT grid knots for `rho` (kg/m³) and `depth` (m).
+pub const SSS_RHO_GRID: [f32; 8] = [60.0, 120.0, 200.0, 300.0, 450.0, 600.0, 750.0, 900.0];
+pub const SSS_DEPTH_GRID: [f32; 6] = [0.05, 0.10, 0.20, 0.40, 0.80, 1.60];
+
+/// Calibrated `[R, G, B, avg_tau, exit_p, exit_r_mfp]` from 60,000-trial/cell simulation of the
+/// exact 90-step isotropic snow random walk (`photo.rs::light`, `FP_SNOW_SSS_LUT=0`).
+pub const SSS_LUT: [[[f32; 6]; 6]; 8] = [
+    // rho=60 turns=108.48 z0=0.0217
+    [
+        [0.998322, 0.999498, 0.999954, 11.0241, 0.8029, 2.1434],
+        [0.997093, 0.999129, 0.999921, 19.1439, 0.8575, 2.4903],
+        [0.996616, 0.998985, 0.999907, 22.3053, 0.8617, 2.5196],
+        [0.996554, 0.998967, 0.999906, 22.7150, 0.8580, 2.5175],
+        [0.996592, 0.998978, 0.999907, 22.4630, 0.8607, 2.5280],
+        [0.996605, 0.998982, 0.999907, 22.3786, 0.8615, 2.5402],
+    ],
+    // rho=120 turns=179.22 z0=0.0358
+    [
+        [0.996837, 0.999052, 0.999914, 17.2098, 0.8502, 2.4621],
+        [0.995939, 0.998782, 0.999889, 22.1359, 0.8617, 2.5412],
+        [0.995847, 0.998754, 0.999886, 22.6381, 0.8596, 2.5561],
+        [0.995863, 0.998759, 0.999887, 22.5529, 0.8598, 2.5457],
+        [0.995852, 0.998756, 0.999886, 22.6095, 0.8612, 2.5508],
+        [0.995861, 0.998758, 0.999887, 22.5641, 0.8596, 2.5381],
+    ],
+    // rho=200 turns=242.48 z0=0.0485
+    [
+        [0.995342, 0.998602, 0.999872, 20.6231, 0.8563, 2.5576],
+        [0.994872, 0.998460, 0.999859, 22.7256, 0.8579, 2.5396],
+        [0.994870, 0.998459, 0.999859, 22.7349, 0.8595, 2.5768],
+        [0.994842, 0.998451, 0.999859, 22.8573, 0.8589, 2.5848],
+        [0.994832, 0.998448, 0.999858, 22.9029, 0.8580, 2.5759],
+        [0.994738, 0.998420, 0.999856, 23.3205, 0.8525, 2.5741],
+    ],
+    // rho=300 turns=294.44 z0=0.0589
+    [
+        [0.993845, 0.998150, 0.999831, 22.1070, 0.8561, 2.6004],
+        [0.993613, 0.998079, 0.999825, 22.9553, 0.8571, 2.5821],
+        [0.993625, 0.998083, 0.999825, 22.9111, 0.8580, 2.5919],
+        [0.993603, 0.998076, 0.999824, 22.9889, 0.8570, 2.5710],
+        [0.993574, 0.998068, 0.999824, 23.0942, 0.8572, 2.5909],
+        [0.993630, 0.998085, 0.999825, 22.8915, 0.8572, 2.5575],
+    ],
+    // rho=450 turns=343.51 z0=0.0687
+    [
+        [0.991862, 0.997549, 0.999776, 22.8021, 0.8564, 2.6097],
+        [0.991705, 0.997501, 0.999772, 23.2490, 0.8550, 2.6076],
+        [0.991684, 0.997494, 0.999771, 23.3091, 0.8552, 2.6142],
+        [0.991733, 0.997509, 0.999772, 23.1707, 0.8553, 2.5963],
+        [0.991690, 0.997496, 0.999771, 23.2917, 0.8537, 2.6030],
+        [0.991776, 0.997522, 0.999774, 23.0495, 0.8569, 2.5997],
+    ],
+    // rho=600 turns=374.74 z0=0.0749
+    [
+        [0.990076, 0.997005, 0.999726, 22.8123, 0.8578, 2.6020],
+        [0.989914, 0.996956, 0.999722, 23.1895, 0.8559, 2.6061],
+        [0.989873, 0.996943, 0.999720, 23.2843, 0.8538, 2.6068],
+        [0.989856, 0.996938, 0.999720, 23.3240, 0.8551, 2.6063],
+        [0.989885, 0.996947, 0.999721, 23.2586, 0.8543, 2.5899],
+        [0.989802, 0.996922, 0.999718, 23.4489, 0.8535, 2.6131],
+    ],
+    // rho=750 turns=396.36 z0=0.0793
+    [
+        [0.988110, 0.996405, 0.999671, 23.1917, 0.8557, 2.6146],
+        [0.988249, 0.996447, 0.999675, 22.9202, 0.8592, 2.6166],
+        [0.988066, 0.996391, 0.999670, 23.2785, 0.8557, 2.6127],
+        [0.988077, 0.996394, 0.999670, 23.2586, 0.8559, 2.6155],
+        [0.988118, 0.996407, 0.999671, 23.1792, 0.8552, 2.5945],
+        [0.988043, 0.996384, 0.999669, 23.3247, 0.8541, 2.6108],
+    ],
+    // rho=900 turns=7.79 z0=0.0016
+    [
+        [0.984778, 0.995413, 0.999581, 0.7739, 0.2507, 0.5326],
+        [0.969803, 0.990825, 0.999159, 1.5533, 0.3849, 0.8135],
+        [0.940820, 0.981687, 0.998308, 3.1257, 0.5527, 1.1794],
+        [0.889776, 0.964342, 0.996644, 6.2125, 0.7051, 1.6455],
+        [0.814189, 0.933189, 0.993392, 12.2965, 0.8219, 2.2089],
+        [0.755035, 0.899333, 0.989336, 19.9935, 0.8642, 2.4724],
+    ],
+];
+
+/// Evaluates the calibrated snow SSS exit transmittance and micro-normal blur weight
+/// across `(rho, grain, depth, loose, ndotl, ndotv)`.
+#[inline]
+pub fn snow_sss_lut(rho: f32, grain: f32, depth: f32, loose: f32, ndotl: f32, ndotv: f32) -> (Vec3, f32) {
+    let grid_interp = |x: f32, knots: &[f32]| -> (usize, f32) {
+        if x <= knots[0] {
+            return (0, 0.0);
+        }
+        let last = knots.len() - 1;
+        if x >= knots[last] {
+            return (last - 1, 1.0);
+        }
+        for i in 0..last {
+            if x <= knots[i + 1] {
+                return (i, (x - knots[i]) / (knots[i + 1] - knots[i]));
+            }
+        }
+        (last - 1, 1.0)
+    };
+    let (ri, rt) = grid_interp(rho, &SSS_RHO_GRID);
+    let (di, dt) = grid_interp(depth, &SSS_DEPTH_GRID);
+    let lerp6 = |a: [f32; 6], b: [f32; 6], t: f32| -> [f32; 6] {
+        std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t)
+    };
+    let v0 = lerp6(SSS_LUT[ri][di], SSS_LUT[ri][di + 1], dt);
+    let v1 = lerp6(SSS_LUT[ri + 1][di], SSS_LUT[ri + 1][di + 1], dt);
+    let row = lerp6(v0, v1, rt);
+    let default_grain = 0.0001 + 0.0002 * (rho / 450.0).min(2.0);
+    let (_, _, turns) = matsynth::snow::optics(rho, grain);
+    let rgb = if (grain - default_grain).abs() <= 1e-5 {
+        Vec3::new(row[0], row[1], row[2])
+    } else {
+        let eats = Vec3::from(matsynth::snow::SWALLOWS) * (1.6 * rho / matsynth::snow::ICE);
+        (-eats * (row[3] / turns.max(1e-4))).exp()
+    };
+    // Lateral exit radius blurs bumped/loose micro-normals slightly toward the smooth macro normal.
+    let exit_r_m = row[5] / turns.max(1.0);
+    let graze = (1.0 - ndotv.clamp(0.0, 1.0)) * 0.15;
+    let sun_wrap = (1.0 - ndotl.clamp(0.0, 1.0)) * 0.10;
+    let blur = (loose.clamp(0.0, 1.0) * (exit_r_m / (exit_r_m + 0.025)) + (graze + sun_wrap) * 0.25 * loose.clamp(0.0, 1.0)).clamp(0.0, 0.55);
+    (rgb, blur)
+}
+
+#[inline]
+fn snow_sss_lut_enabled() -> bool {
+    std::env::var("FP_SNOW_SSS_LUT").map_or(true, |v| v != "0")
+}
 
 #[derive(Clone, Copy)]
 struct Node {
@@ -381,7 +522,11 @@ fn snow(p: Vec3, n: Vec3, c: Vec3, groomed: f32, px: f32) -> matsynth::snow::At 
 /// Its fine relief on top of what the triangles show already: they are laid by the same snow, as fine as they are.
 fn relief(a: &matsynth::snow::At, t: &Tri) -> (matsynth::snow::Look, Vec3) {
     let l = matsynth::snow::look(a);
-    let laid = matsynth::snow::look(&matsynth::snow::At { px: (t.at[1] - t.at[0]).length().max(a.px), ..*a });
+    let tri_px = (t.at[1] - t.at[0]).length();
+    if tri_px <= a.px {
+        return (l, Vec3::from(a.n));
+    }
+    let laid = matsynth::snow::look(&matsynth::snow::At { px: tri_px, ..*a });
     let n = Vec3::from(a.n) + Vec3::from(l.normal) - Vec3::from(laid.normal);
     (l, n.normalize_or(a.n.into()))
 }
@@ -428,6 +573,42 @@ impl Scene {
         self.tris.len()
     }
 
+    pub fn total_len(&self) -> usize {
+        self.tris.len() + self.layers.iter().map(|l| l.tris.len()).sum::<usize>()
+    }
+
+    pub fn layer_count(&self) -> usize {
+        self.layers.len()
+    }
+
+    /// Replaces the cached world-space sub-scenes and builds a tiny top-level BVH over their bounds.
+    pub fn set_layers(&mut self, layers: Vec<std::sync::Arc<Scene>>) {
+        self.layers.clear();
+        self.layer_nodes.clear();
+        self.layers_glass = false;
+        let mut active = Vec::with_capacity(layers.len());
+        let mut corners = Vec::with_capacity(layers.len());
+        for l in layers {
+            if let Some(n) = l.nodes.first() {
+                if !l.tris.is_empty() {
+                    self.layers_glass |= l.glass;
+                    corners.push([n.lo, n.hi, n.lo]);
+                    active.push(l);
+                }
+            }
+        }
+        if !active.is_empty() {
+            let mut order: Vec<(Vec3, u32)> = corners
+                .iter()
+                .enumerate()
+                .map(|(i, c)| ((c[0] + c[1]) * 0.5, i as u32))
+                .collect();
+            let mut done = Vec::with_capacity(active.len());
+            build(&corners, &mut self.layer_nodes, &mut order, &mut done);
+            self.layers = done.into_iter().map(|i| active[i as usize].clone()).collect();
+        }
+    }
+
     /// Takes away everything from triangle `first` on that reaches into a ball: the head that a camera sits on.
     pub fn leave_out(&mut self, first: usize, at: Vec3, wide: f32) {
         let mut k = 0;
@@ -450,35 +631,36 @@ impl Scene {
         if let Some(h) = &mut self.haze {
             h.ready();
         }
+        let n = self.tris.len();
+        self.corners = self.tris.iter().map(|t| t.at).collect();
         let mut order: Vec<(Vec3, u32)> = self
-            .tris
+            .corners
             .iter()
             .enumerate()
-            .map(|(i, t)| ((t.at[0] + t.at[1] + t.at[2]) / 3.0, i as u32))
+            .map(|(i, p)| ((p[0] + p[1] + p[2]) / 3.0, i as u32))
             .collect();
-        let n = order.len();
         self.nodes.clear();
         let mut done = Vec::with_capacity(n);
-        let tris = &self.tris;
-        let nodes = &mut self.nodes;
-        build(tris, nodes, &mut order, &mut done);
-        self.glass = tris.iter().any(|t| matches!(t.stuff, Stuff::Clear { .. }));
-        self.tris = done.into_iter().map(|i| tris[i as usize]).collect();
-        self.corners = self.tris.iter().map(|t| t.at).collect();
+        build(&self.corners, &mut self.nodes, &mut order, &mut done);
+        self.glass = self.tris.iter().any(|t| matches!(t.stuff, Stuff::Clear { .. }));
+        let old_tris = std::mem::take(&mut self.tris);
+        let old_corners = std::mem::take(&mut self.corners);
+        self.tris = done.iter().map(|&i| old_tris[i as usize]).collect();
+        self.corners = done.into_iter().map(|i| old_corners[i as usize]).collect();
         // Boxes round what stands about, as triangles that fill them.
-        let boxes: Vec<Tri> = self
+        let boxes: Vec<[Vec3; 3]> = self
             .stands
             .iter()
             .map(|s| {
                 let Node { lo, hi, .. } = s.of.nodes[0];
                 let corner = |k: u32| s.at + s.turn * Vec3::new([lo.x, hi.x][(k & 1) as usize], [lo.y, hi.y][(k >> 1 & 1) as usize], [lo.z, hi.z][(k >> 2) as usize]) * s.size;
                 let (a, b) = (0..8).map(corner).fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), p| (a.min(p), b.max(p)));
-                Tri { at: [a, b, a], n: [Vec3::Y; 3], c: [Vec3::ZERO; 3], stuff: Stuff::Solid { rough: 1.0, coat: 0.0 } }
+                [a, b, a]
             })
             .collect();
         if !boxes.is_empty() {
-            let mut order: Vec<(Vec3, u32)> = boxes.iter().enumerate().map(|(i, t)| ((t.at[0] + t.at[1]) / 2.0, i as u32)).collect();
-            let mut done = vec![];
+            let mut order: Vec<(Vec3, u32)> = boxes.iter().enumerate().map(|(i, c)| ((c[0] + c[1]) * 0.5, i as u32)).collect();
+            let mut done = Vec::with_capacity(boxes.len());
             self.yard.clear();
             build(&boxes, &mut self.yard, &mut order, &mut done);
             self.stands = done.into_iter().map(|i| self.stands[i as usize].clone()).collect();
@@ -488,6 +670,9 @@ impl Scene {
     /// Triangles of what stands still are counted on from the others.
     fn tri(&self, h: &Hit) -> Tri {
         if h.stand != OWN {
+            if h.stand & LAYER_STAND != 0 {
+                return self.layers[(h.stand & !(LAYER_STAND | STILL_STAND)) as usize].tris[h.tri as usize];
+            }
             let s = if h.stand & STILL_STAND != 0 {
                 &self.still.as_ref().expect("still scene").stands[(h.stand & !STILL_STAND) as usize]
             } else {
@@ -522,6 +707,16 @@ impl Scene {
             });
         }
         let mut far = near.as_ref().map_or(most, |h| h.t);
+        if !self.layer_nodes.is_empty() {
+            let inv = d.recip();
+            self.each_layer(o, inv, far, |k, layer| {
+                if let Some(h) = layer.first(o, d, far) {
+                    far = h.t;
+                    near = Some(Hit { t: far, stand: k | LAYER_STAND, ..h });
+                }
+                far
+            });
+        }
         self.yard(o, d, far, |k, s| {
             let (o, d) = s.past(o, d);
             if let Some(h) = s.of.first(o, d, far / s.size) {
@@ -531,6 +726,42 @@ impl Scene {
             far
         });
         near
+    }
+
+    fn each_layer(&self, o: Vec3, inv: Vec3, mut most: f32, mut of: impl FnMut(u32, &Scene) -> f32) {
+        let mut stack = [(0u32, 0.0f32); 64];
+        let mut top = 0;
+        if let Some(t) = enters(&self.layer_nodes[0], o, inv, most) {
+            stack[0] = (0, t);
+            top = 1;
+        }
+        while top > 0 {
+            top -= 1;
+            let (at, t) = stack[top];
+            if t > most {
+                continue;
+            }
+            let node = &self.layer_nodes[at as usize];
+            if node.count == 0 {
+                let mut both = [at + 1, node.from].map(|k| (k, enters(&self.layer_nodes[k as usize], o, inv, most)));
+                if both[0].1.unwrap_or(0.0) < both[1].1.unwrap_or(0.0) {
+                    both.swap(0, 1);
+                }
+                for (k, t) in both {
+                    if let Some(t) = t {
+                        stack[top] = (k, t);
+                        top += 1;
+                    }
+                }
+                continue;
+            }
+            for i in node.from..node.from + node.count {
+                most = of(i, &self.layers[i as usize]);
+                if most <= 0.0 {
+                    return;
+                }
+            }
+        }
     }
 
     /// Asks `of` about everything that a ray may meet on its way of `most` metres, the nearer first; it
@@ -681,6 +912,15 @@ impl Scene {
             return true;
         }
         let mut found = false;
+        if !self.layer_nodes.is_empty() {
+            self.each_layer(o, inv, most, |_, layer| {
+                found = layer.blocks(o, d, most);
+                if found { 0.0 } else { most }
+            });
+            if found {
+                return true;
+            }
+        }
         self.yard(o, d, most, |_, s| {
             let (o, d) = s.past(o, d);
             found = s.of.blocks(o, d, most / s.size);
@@ -701,7 +941,7 @@ impl Scene {
             return Vec3::ZERO;
         }
         let mut through = Vec3::splat(self.haze.as_ref().map_or(1.0, |f| f.open(o, d, most, 1.0)));
-        if !self.glass && self.still.as_ref().is_none_or(|s| !s.glass) {
+        if !self.glass && !self.layers_glass && self.still.as_ref().is_none_or(|s| !s.glass) {
             return through;
         }
         for _ in 0..6 {
@@ -768,7 +1008,7 @@ impl Scene {
         GuideHit { dye, way }.finish(d)
     }
 
-    fn light(&self, mut o: Vec3, mut d: Vec3, dice: &mut Dice, st: &mut RayStats, mut guide_out: Option<&mut GuideHit>) -> Vec3 {
+    fn light(&self, mut o: Vec3, mut d: Vec3, dice: &mut Dice, st: &mut RayStats, mut guide_out: Option<&mut GuideHit>, use_sss_lut: bool) -> Vec3 {
         st.primary += 1;
         let mut sum = Vec3::ZERO;
         let mut left = Vec3::ONE;
@@ -992,6 +1232,28 @@ impl Scene {
                         // until it finds a way out. That softens the snow and makes its holes blue.
                         let see = 0.04 * coat + (1.0 - 0.04 * coat) * (1.0 + n.dot(d)).clamp(0.0, 1.0).powi(5) * 0.3;
                         if dice.roll() > see {
+                            let use_lut = use_sss_lut && a.thick >= 0.05 && n.dot(face) > 0.25;
+                            if use_lut {
+                                st.snow_sss_lut += 1;
+                                let ndotl = self.sun.map_or(0.5, |(to, _, _)| n.dot(to).max(0.0));
+                                let ndotv = (-d).dot(n).max(0.0);
+                                let (sss_rgb, normal_blur) = snow_sss_lut(a.rho, a.grain, a.thick, a.broken, ndotl, ndotv);
+                                left *= paint * sss_rgb;
+                                let up = if normal_blur > 0.0 {
+                                    n.lerp(raw_n.normalize_or(face), normal_blur).normalize_or(n)
+                                } else {
+                                    n
+                                };
+                                let white = |to: Vec3| Vec3::splat(up.dot(to).max(0.0) / PI);
+                                sum += (left * self.direct(p, up, dice, st, &white)).min(Vec3::splat(40.0));
+                                let (tx, ty) = frame(up);
+                                let (r1, r2) = (dice.roll(), dice.roll() * TAU);
+                                let r = r1.sqrt();
+                                d = (tx * (r * r2.cos()) + ty * (r * r2.sin()) + up * (1.0 - r1).sqrt()).normalize();
+                                (sharp, round) = (false, true);
+                                o = p + face * 2e-4;
+                                continue;
+                            }
                             let (_, _, turns) = matsynth::snow::optics(a.rho, a.grain);
                             let eats = Vec3::from(matsynth::snow::SWALLOWS) * (1.6 * a.rho / matsynth::snow::ICE);
                             let any = |dice: &mut Dice| {
@@ -1253,6 +1515,7 @@ impl Scene {
         let up = right.cross(ahead);
         let sharp_at = cam.eye.distance(cam.target);
         let k = (cam.fov * 0.5).tan();
+        let use_sss_lut = snow_sss_lut_enabled();
         let next = AtomicUsize::new(0);
         let rows: Vec<(usize, Vec<Vec3>)> = std::thread::scope(|s| {
             let work = || {
@@ -1291,6 +1554,7 @@ impl Scene {
                                     &mut dice,
                                     &mut st,
                                     None,
+                                    use_sss_lut,
                                 );
                                 if l.is_finite() {
                                     // One bright ray does not make a white dot.
@@ -1329,6 +1593,7 @@ impl Scene {
         let up = right.cross(ahead);
         let sharp_at = cam.eye.distance(cam.target);
         let k = (cam.fov * 0.5).tan();
+        let use_sss_lut = snow_sss_lut_enabled();
         let next = AtomicUsize::new(0);
         let rows: Vec<(usize, Vec<(Vec3, Vec3, Vec3)>)> = std::thread::scope(|s| {
             let work = || {
@@ -1371,6 +1636,7 @@ impl Scene {
                                     dice,
                                     st,
                                     Some(&mut gh),
+                                    use_sss_lut,
                                 );
                                 if l.is_finite() {
                                     *sum += l * (3.0 / l.max_element().max(3.0));
@@ -1452,11 +1718,11 @@ fn enters(n: &Node, o: Vec3, inv: Vec3, far: f32) -> Option<f32> {
     (near <= a.max(b).min_element().min(far)).then_some(near)
 }
 
-fn build(tris: &[Tri], nodes: &mut Vec<Node>, part: &mut [(Vec3, u32)], done: &mut Vec<u32>) {
+fn build(corners: &[[Vec3; 3]], nodes: &mut Vec<Node>, part: &mut [(Vec3, u32)], done: &mut Vec<u32>) {
     let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
     let (mut clo, mut chi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
     for (c, i) in part.iter() {
-        for p in tris[*i as usize].at {
+        for p in corners[*i as usize] {
             (lo, hi) = (lo.min(p), hi.max(p));
         }
         (clo, chi) = (clo.min(*c), chi.max(*c));
@@ -1488,7 +1754,7 @@ fn build(tris: &[Tri], nodes: &mut Vec<Node>, part: &mut [(Vec3, u32)], done: &m
     for (c, i) in part.iter() {
         let b = &mut bins[slot(*c)];
         b.0 += 1;
-        for p in tris[*i as usize].at {
+        for p in corners[*i as usize] {
             (b.1, b.2) = (b.1.min(p), b.2.max(p));
         }
     }
@@ -1519,11 +1785,11 @@ fn build(tris: &[Tri], nodes: &mut Vec<Node>, part: &mut [(Vec3, u32)], done: &m
         mid = part.len() / 2;
     }
     let (a, b) = part.split_at_mut(mid);
-    if a.len().min(b.len()) > 40_000 {
+    if a.len().min(b.len()) > 12_000 {
         // Both halves at once, put behind each other as if they had come one after the other.
         let half = |part: &mut [(Vec3, u32)]| {
             let (mut nodes, mut done) = (Vec::new(), Vec::with_capacity(part.len()));
-            build(tris, &mut nodes, part, &mut done);
+            build(corners, &mut nodes, part, &mut done);
             (nodes, done)
         };
         let both = std::thread::scope(|s| {
@@ -1541,10 +1807,10 @@ fn build(tris: &[Tri], nodes: &mut Vec<Node>, part: &mut [(Vec3, u32)], done: &m
         }
         return;
     }
-    build(tris, nodes, a, done);
+    build(corners, nodes, a, done);
     nodes[me].from = nodes.len() as u32;
     nodes[me].count = 0;
-    build(tris, nodes, b, done);
+    build(corners, nodes, b, done);
 }
 
 #[cfg(test)]
@@ -1645,5 +1911,99 @@ mod tests {
         let mean_n = mn.iter().zip(&ref_n).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / mn.len() as f64;
         assert_eq!(interior_max_c, 0, "interior_max_c={interior_max_c} mean_c={mean_c} max_c={max_c}");
         assert!(interior_max_n <= 1, "interior_max_n={interior_max_n} mean_n={mean_n} max_n={max_n}");
+    }
+
+    #[test]
+    fn snow_sss_lut_matches_90_step_walk_calibration() {
+        let mut max_err = 0.0f32;
+        let mut mean_lut = 0.0f64;
+        let mut mean_ref = 0.0f64;
+        let mut count = 0usize;
+        for &rho in &[60.0f32, 160.0, 350.0, 450.0, 680.0] {
+            let grain = 0.0001 + 0.0002 * (rho / 450.0).min(2.0);
+            let (_, _, turns) = matsynth::snow::optics(rho, grain);
+            let eats = Vec3::from(matsynth::snow::SWALLOWS) * (1.6 * rho / matsynth::snow::ICE);
+            let z0 = 2e-4 * turns;
+            for &depth in &[0.10f32, 0.30, 1.20] {
+                let d_tau = depth * turns;
+                let mut dice = Dice(0x1357_9bdf ^ rho.to_bits() ^ depth.to_bits());
+                let any = |dice: &mut Dice| {
+                    let (z, w) = (2.0 * dice.roll() - 1.0, dice.roll() * TAU);
+                    let r = (1.0 - z * z).max(0.0).sqrt();
+                    Vec3::new(r * w.cos(), z, r * w.sin())
+                };
+                let trials = 25_000usize;
+                let mut acc = Vec3::ZERO;
+                for _ in 0..trials {
+                    let mut to = (any(&mut dice) - Vec3::Y).normalize_or(Vec3::NEG_Y);
+                    if to.y > -0.02 {
+                        to = Vec3::NEG_Y;
+                    }
+                    let mut z = -z0;
+                    let mut way_tau = 0.0f32;
+                    for _ in 0..90 {
+                        let step = -(1.0 - dice.roll()).max(1e-9).ln();
+                        let nz = z + to.y * step;
+                        if nz >= 0.0 {
+                            way_tau += -z / to.y;
+                            break;
+                        }
+                        if nz <= -d_tau {
+                            way_tau += (-d_tau - z) / to.y;
+                            break;
+                        }
+                        z = nz;
+                        way_tau += step;
+                        to = any(&mut dice);
+                    }
+                    acc += (-eats * (way_tau / turns)).exp();
+                }
+                let ref_rgb = acc / trials as f32;
+                let (lut_rgb, _blur) = snow_sss_lut(rho, grain, depth, 0.2, 0.6, 0.7);
+                for ch in 0..3 {
+                    max_err = max_err.max((lut_rgb[ch] - ref_rgb[ch]).abs());
+                    mean_lut += lut_rgb[ch] as f64;
+                    mean_ref += ref_rgb[ch] as f64;
+                    count += 1;
+                }
+            }
+        }
+        let bdelta_pct = (mean_lut / count as f64 - mean_ref / count as f64) / (mean_ref / count as f64) * 100.0;
+        assert!(bdelta_pct.abs() < 0.1, "SSS LUT bdelta_pct={bdelta_pct:.5}% max_err={max_err:.5}");
+        assert!(max_err < 0.002, "SSS LUT max_err={max_err:.5} bdelta_pct={bdelta_pct:.5}%");
+    }
+
+    #[test]
+    fn cached_layers_match_monolithic_scene_hits_and_blocks() {
+        let mut mono = Scene::default();
+        let mut layered = Scene::default();
+        let mut layers = Vec::new();
+        for tile in 0..4 {
+            let x0 = tile as f32 * 2.0 - 4.0;
+            let pts = [
+                Vec3::new(x0, 0.0, 0.0),
+                Vec3::new(x0 + 2.0, 0.0, 0.0),
+                Vec3::new(x0 + 2.0, 0.0, 4.0),
+                Vec3::new(x0, 0.0, 4.0),
+            ];
+            let stuff = Stuff::Snow { groomed: 1.0 };
+            add_quad(&mut mono, pts, Vec3::Y, Vec3::new(0.45, 0.0, 1.0), stuff);
+            let mut l = Scene::default();
+            add_quad(&mut l, pts, Vec3::Y, Vec3::new(0.45, 0.0, 1.0), stuff);
+            l.ready();
+            layers.push(std::sync::Arc::new(l));
+        }
+        mono.ready();
+        layered.set_layers(layers);
+        layered.ready();
+        assert_eq!(layered.total_len(), mono.total_len());
+        assert_eq!(layered.layer_count(), 4);
+        for i in 0..32 {
+            let x = -3.8 + i as f32 * 0.24;
+            let o = Vec3::new(x, 3.0, 1.5);
+            let d = Vec3::new(0.05 * ((i as f32).sin()), -1.0, 0.1 * ((i as f32).cos())).normalize();
+            assert_eq!(layered.far(o, d).to_bits(), mono.far(o, d).to_bits(), "ray {i} hit mismatch");
+            assert_eq!(layered.blocks(o, d, 10.0), mono.blocks(o, d, 10.0), "ray {i} block mismatch");
+        }
     }
 }
