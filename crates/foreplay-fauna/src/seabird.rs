@@ -247,6 +247,9 @@ pub struct Face {
     pub flaps: &'static [crate::fowl::Flap],
     pub train: &'static [crate::fowl::Fan],
     pub film: Option<fn(Spot) -> Vec2>,
+    /// The make of the feathers there, along the body and round it, where they
+    /// lie closed and each shows, instead of open barbs like down.
+    pub closed: Option<fn(f32, f32) -> Option<crate::fowl::Cut>>,
 }
 
 impl Face {
@@ -263,6 +266,7 @@ impl Face {
         flaps: &[],
         train: &[],
         film: None,
+        closed: None,
     };
 }
 
@@ -758,6 +762,11 @@ impl Kind {
         t > 0.07 && t < 0.72 && r.abs() > top + 0.30 && r.abs() < low - 0.22
     }
 
+    /// How the feathers there are made, where that is not as everywhere.
+    fn make(&self, q: f32, r: f32) -> Option<crate::fowl::Cut> {
+        self.fowl.map(|fowl| fowl.cut).or(self.face.closed).and_then(|cut| cut(q, r))
+    }
+
     /// The coat of head, trunk and tail, with the wings shut or without them.
     #[must_use]
     pub fn dress(&self, body: &Loft, flying: bool) -> Vec<Feather3> {
@@ -846,7 +855,7 @@ impl Kind {
                 let loose = if scaly { 0.25 } else { 0.9 - 0.12 * stiff };
                 let mut f = vane(long * 1.2, long * slim, loose);
                 f.point = hackle;
-                let hackle_ = self.fowl.and_then(|fowl| (fowl.cut)(q, r));
+                let hackle_ = self.make(q, r);
                 let kind = if let Some(cut) = hackle_ {
                     // No two of them end at one height.
                     let uneven = 0.80 + 0.34 * own(seed ^ 0x5d);
@@ -913,13 +922,13 @@ impl Kind {
             };
         let range = [0.8 - body.start, tail + 0.22 * (body.long() - tail)];
         let mut all = coat_by(body, 21, range, 0.5, grown);
-        if let Some(fowl) = self.fowl {
+        if self.fowl.is_some() || self.face.closed.is_some() {
             // Long as they are, hackles stand in close rows.
             for (seed, on) in [(22, 5.0), (23, 11.0), (24, 17.0)] {
                 let range = [range[0] + on, range[1]];
                 all.extend(coat_by(body, seed, range, 0.5, |a, r, seed| {
                     let q = shape.part(a);
-                    (own(seed ^ 0x3b) < smooth(0.45, 0.90, q) && (fowl.cut)(q, r).is_some()).then(|| grown(a, r, seed)).flatten()
+                    ((self.fowl.is_some() || q < 1.0) && own(seed ^ 0x3b) < smooth(if self.fowl.is_some() { 0.45 } else { 0.10 }, 0.90, q) && self.make(q, r).is_some()).then(|| grown(a, r, seed)).flatten()
                 }));
             }
         }

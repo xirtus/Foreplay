@@ -4,15 +4,15 @@
 //! (iNaturalist 262157562, a cross with a pintail, of which only the tail is
 //! not a mallard's), that of its head off a pure one (`tools/free_photos.py`). Guessed are how wide it is, its eyeball, and its legs.
 
-use crate::beak::{Bill, Lid, clouds, seam, sheets, slit, stubs};
+use crate::beak::{Bill, Lid, clouds, seam, sheets, slit};
 use crate::coat::smooth;
 use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
 use crate::seabird::{
     COVERT, Face, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH, Tail,
 };
-use crate::fowl::{CURL, Fan};
+use crate::fowl::{CURL, Cut, Fan};
 use crate::webfoot::{Foot, Toe};
-use crate::wing::{Arm, Manner};
+use crate::wing::{Arm, Manner, level};
 use bevy_math::{Vec2, Vec3, vec2, vec3};
 use foreplay_motion::animal::air;
 
@@ -46,7 +46,7 @@ fn paint(s: Spot) -> Vec3 {
         CURL => vec3(0.006, 0.012, 0.011) * tone,
         THIGH => grey * tone,
         _ => {
-            let green = vec3(0.004, 0.060, 0.022).lerp(vec3(0.010, 0.020, 0.060), 0.30 * smooth(1.6, 0.4, s.r));
+            let green = vec3(0.004, 0.026, 0.012).lerp(vec3(0.010, 0.020, 0.060), 0.30 * smooth(1.6, 0.4, s.r));
             let ring = smooth(0.60, 0.63, s.q + 0.02 * odd);
             let breast = smooth(0.72, 0.76, s.q + 0.03 * odd);
             let c = green.lerp(WHITE, ring).lerp(CHESTNUT * (0.85 + 0.4 * smooth(0.7, 1.0, s.u)), breast);
@@ -67,7 +67,7 @@ fn film(s: Spot) -> Vec2 {
         CURL => vec2(520.0, 0.020 * on),
         ARM_QUILL => vec2(470.0, 0.050 * on * smooth(0.40, 0.46, s.u) * smooth(0.89, 0.86, s.u)),
         COVERT | UPPER_COVERT | TERTIAL | HAND_QUILL | QUILL | LINING | TAIL | THIGH => Vec2::ZERO,
-        _ => vec2(528.0 - 45.0 * smooth(1.6, 0.4, s.r), 0.060 * on * smooth(0.62, 0.59, s.q)),
+        _ => vec2(546.0 - 26.0 * smooth(1.6, 0.4, s.r), 0.085 * on * smooth(0.62, 0.59, s.q)),
     }
 }
 
@@ -84,29 +84,54 @@ const CURLS: &[Fan] = &[Fan {
     open: 0.0,
 }];
 
-const HOLE: [[f32; 2]; 2] = [[33.0, 11.0], [27.0, 11.5]];
+const HOLE: [[f32; 2]; 2] = [[23.0, 10.8], [19.4, 12.6]];
 
 fn naked(_: Vec3) -> f32 {
     -1.0
 }
 
-/// Olive yellow with a black nail at its end.
-fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
-    let cloud = clouds(vec2(q.z, q.y) * 0.2);
-    let c = vec3(0.560, 0.430, 0.075) * (1.0 + 0.10 * cloud + 0.05 * sheets(q));
-    let c = c.lerp(vec3(0.260, 0.250, 0.060), 0.45 * smooth(0.45, 1.0, h));
+/// Short feathers that lie closed, as smooth as silk.
+fn closed(q: f32, r: f32) -> Option<Cut> {
+    let long = level(&[[0.0, 3.5], [0.2, 5.5], [0.5, 9.0], [0.8, 13.0], [1.2, 20.0], [2.0, 28.0], [3.0, 34.0]], q);
+    // Broad and round from the breast on.
+    let broad = smooth(0.70, 1.05, q);
+    (q < 0.98 || r.abs() > 1.45).then_some(Cut {
+        long,
+        half: 0.65 + 0.075 * long * (1.0 - broad) + 0.36 * long * broad,
+        point: 0.55 * (1.0 - broad),
+        loose: 0.40,
+        fall: 0.0,
+        lift: 0.35 + 0.03 * long,
+        base: 0.2,
+    })
+}
+
+/// Pale yellow with a green tinge, orange along its edge, and a dark saddle
+/// from the forehead along the ridge.
+fn dye(q: Vec3) -> Vec3 {
+    let side = vec2(q.z, q.y);
+    let cloud = clouds(side * 0.2);
+    let c = vec3(0.560, 0.490, 0.165).lerp(vec3(0.590, 0.560, 0.330), smooth(-0.2, 0.7, clouds(side * 0.13 + 4.0)));
+    let c = c.lerp(vec3(0.600, 0.330, 0.035), 0.55 * smooth(5.0, 0.5, q.y + 2.0 * cloud));
+    let below = 32.0 - 0.70 * q.z - q.y;
+    let saddle = smooth(6.6, 4.8, below + 2.6 * cloud + 0.8 * clouds(side * 0.9)) * smooth(-2.0, 3.0, q.z + 2.0 * cloud);
+    c.lerp(vec3(0.045, 0.055, 0.058), 0.92 * saddle) * (1.0 + 0.08 * cloud)
+}
+
+fn horn(q: Vec3, _: f32, upper: bool) -> Vec3 {
+    let c = dye(q) * (1.0 + 0.07 * sheets(q));
     let c = c.lerp(vec3(0.030, 0.028, 0.022), smooth(42.5, 44.5, q.z) * smooth(4.5, 3.0, q.x.abs()));
-    if upper { c * (1.0 - 0.93 * slit(q, HOLE[0], HOLE[1], [1.4, 2.4])) } else { c * 0.85 }
+    if upper { c * (1.0 - 0.95 * slit(q, HOLE[0], HOLE[1], [1.2, 1.7])) } else { c * 0.85 }
 }
 
 fn cut(q: Vec3, h: f32, upper: bool) -> f32 {
-    let edge = 0.25 * smooth(0.10, 0.0, h) + 0.03 * sheets(q);
-    if upper { edge + 1.2 * slit(q, HOLE[0], HOLE[1], [1.2, 2.0]) } else { edge + 0.12 * seam(q.y + 0.6, 0.6) }
+    let side = vec2(q.z, q.y);
+    let edge = 0.25 * smooth(0.10, 0.0, h) + 0.06 * sheets(q) + 0.10 * clouds(side * 0.6);
+    if upper { edge + 1.2 * slit(q, HOLE[0], HOLE[1], [1.0, 1.5]) } else { edge + 0.12 * seam(q.y + 0.6, 0.6) }
 }
 
 fn skin(q: Vec3) -> (Vec3, f32) {
-    let grain = stubs(vec2(q.z, q.y) + 0.3 * q.x, 0.6);
-    (vec3(0.480, 0.370, 0.068), 0.08 * grain)
+    (dye(q), 0.10 * clouds(vec2(q.z, q.y) * 0.6))
 }
 
 static ARM: Arm = Arm {
@@ -190,7 +215,7 @@ pub static MALLARD: Kind = Kind {
         under: &[[-0.7, -6.2], [4.5, -5.7], [12.7, -6.8], [22.2, -7.2], [33.0, -6.3], [43.5, -4.5], [49.7, -1.8]],
         gape: &[[-3.0, 0.0], [0.0, 0.0], [4.0, 0.2]],
         bare: &[[8.4, 27.9], [0.3, 27.5], [-4.7, 26.1], [-3.9, 15.6], [-3.4, 3.1], [-2.6, 0.2], [3.9, -3.6], [11.9, -6.3]],
-        root: &[[-3.0, 5.0], [4.0, 2.0], [10.0, 1.0], [18.0, 0.0]],
+        root: &[[-3.0, 5.0], [4.0, 2.0], [10.0, 1.0], [18.0, 3.0], [27.0, 12.0]],
         wide: &[[-3.0, 11.5], [6.0, 10.5], [16.0, 10.0], [28.0, 10.5], [40.0, 11.5], [46.0, 10.0], [50.0, 4.0]],
         eye: vec2(28.3, -28.9),
         jaw: 11.0,
@@ -198,13 +223,13 @@ pub static MALLARD: Kind = Kind {
         cut,
         skin,
         clear: 0.06,
-        wear: 0.30,
+        wear: 0.55,
     },
     ball: 6.6,
     open: 4.2,
-    iris: vec3(0.045, 0.022, 0.010),
+    iris: vec3(0.018, 0.010, 0.006),
     pupil: 0.45,
-    fleck: (vec3(0.045, 0.022, 0.010), 0.2),
+    fleck: (vec3(0.018, 0.010, 0.006), 0.2),
     lid: Lid {
         ring: vec3(0.012, 0.016, 0.012),
         bead: vec3(0.012, 0.016, 0.012),
@@ -286,6 +311,7 @@ pub static MALLARD: Kind = Kind {
         film: Some(film),
         deep: 0.8,
         hackle: 0.0,
+        closed: Some(closed),
         sheen: 0.5,
         ..Face::PLAIN
     },

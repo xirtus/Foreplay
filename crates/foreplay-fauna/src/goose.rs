@@ -4,14 +4,15 @@
 //! (iNaturalist 151742738), that of head and bill off a close one of a farm
 //! goose from the side (`tools/free_photos.py`). Guessed are how wide it is and its eyeball.
 
-use crate::beak::{Bill, Lid, clouds, seam, sheets, slit, stubs};
+use crate::beak::{Bill, Lid, clouds, seam, sheets, slit};
 use crate::coat::smooth;
 use crate::owl::{ARM_QUILL, HAND_QUILL, LINING, UPPER_COVERT};
 use crate::seabird::{
     COVERT, Face, Hunt, Kind, Legs, MANTLE, QUILL, Shape, Shut, Spot, TAIL, TERTIAL, THIGH, Tail,
 };
+use crate::fowl::Cut;
 use crate::webfoot::{Foot, Toe};
-use crate::wing::{Arm, Manner};
+use crate::wing::{Arm, Manner, level};
 use bevy_math::{Vec3, vec2, vec3};
 use foreplay_motion::animal::air;
 
@@ -45,11 +46,11 @@ fn paint(s: Spot) -> Vec3 {
             // Pale bars over the dark flanks.
             let flank = DARK.lerp(GREY, 0.35).lerp(PALE, 0.90 * smooth(0.80, 0.88, s.u + 0.06 * s.v * s.v));
             // A thin pale rim behind the bill.
-            let head = head * (0.62 + 0.62 * smooth(0.25, 0.95, s.u));
+            let head = head * (0.36 + 0.66 * smooth(0.30, 0.95, s.u));
             let head = head.lerp(PALE, 0.75 * smooth(0.035, 0.012, s.q + 0.012 * odd));
             let c = head.lerp(breast, neck);
             let c = c.lerp(flank, smooth(1.15, 1.35, s.q + 0.1 * odd) * smooth(1.25, 1.55, s.r) * smooth(2.6, 2.2, s.r + 0.3 * odd));
-            let c = if kind == MANTLE { c.lerp(back, smooth(0.95, 1.1, s.q)) } else { c };
+            let c = if kind == MANTLE && s.r < 1.45 { c.lerp(back, smooth(0.95, 1.1, s.q)) } else { c };
             let rear = smooth(1.62, 1.78, s.q + 0.10 * odd + 0.10 * (s.r - 2.0)) * smooth(1.0, 1.4, s.r);
             c.lerp(WHITE, rear.max(smooth(2.1, 2.3, s.q))) * tone
         }
@@ -62,23 +63,68 @@ fn naked(_: Vec3) -> f32 {
     -1.0
 }
 
-/// Orange pink, with a pale nail.
+/// Feathers lie closed on head and neck. Those of the neck are long and
+/// slender, and part in furrows.
+fn closed(q: f32, r: f32) -> Option<Cut> {
+    let long = level(&[[0.0, 4.5], [0.12, 6.0], [0.24, 13.0], [0.36, 26.0], [0.75, 34.0], [1.0, 36.0], [1.2, 40.0], [2.0, 54.0], [3.0, 64.0]], q);
+    let neck = smooth(0.18, 0.36, q) * smooth(1.05, 0.85, q);
+    // Broad and round from the breast on.
+    let broad = smooth(0.85, 1.10, q);
+    (q < 0.98 || r.abs() > 1.45).then_some(Cut {
+        long,
+        half: 0.80 + 0.085 * long * (1.0 - broad) + 0.40 * long * broad,
+        point: (0.55 + 0.35 * neck) * (1.0 - broad),
+        loose: 0.50 - 0.15 * neck,
+        fall: 0.0,
+        lift: 0.5 + 0.085 * long * neck + 0.035 * long * broad,
+        base: 0.25,
+    })
+}
+
+/// Yellow at the root, orange, then pink, with a pale nail.
+fn dye(q: Vec3) -> Vec3 {
+    let side = vec2(q.z, q.y);
+    let cloud = clouds(side * 0.15);
+    let c = vec3(0.660, 0.330, 0.085).lerp(vec3(0.620, 0.235, 0.115), smooth(6.0, 20.0, q.z + 3.0 * cloud));
+    let c = c.lerp(vec3(0.600, 0.225, 0.215), 0.9 * smooth(18.0, 42.0, q.z - 0.9 * q.y + 5.0 * cloud));
+    // Worn white threads, and small stains.
+    let worn = smooth(0.62, 0.95, clouds(vec2(q.z * 0.5 + q.y * 0.3, q.y * 1.3 - q.z * 0.2)).abs());
+    let stain = smooth(0.55, 1.0, clouds(side * 0.7 + 9.0));
+    c.lerp(vec3(0.720, 0.620, 0.520), 0.35 * worn).lerp(vec3(0.330, 0.140, 0.075), 0.35 * stain) * (1.0 + 0.10 * cloud)
+}
+
+/// The teeth along the edge of the bill, 1 between two of them.
+fn teeth(q: Vec3, h: f32) -> f32 {
+    let saw = (q.z / 1.5).fract().abs();
+    smooth(0.02, -0.02, h - 0.10 * (1.0 - saw)) * smooth(2.0, 8.0, q.z) * smooth(46.0, 40.0, q.z)
+}
+
 fn horn(q: Vec3, h: f32, upper: bool) -> Vec3 {
-    let cloud = clouds(vec2(q.z, q.y) * 0.15);
-    let c = vec3(0.640, 0.225, 0.080) * (1.0 + 0.10 * cloud + 0.05 * sheets(q));
-    let c = c.lerp(vec3(0.640, 0.330, 0.250), 0.6 * smooth(16.0, 40.0, q.z) + 0.2 * h);
-    let c = c.lerp(vec3(0.680, 0.600, 0.500), smooth(50.0, 53.0, q.z));
-    if upper { c * (1.0 - 0.90 * slit(q, HOLE[0], HOLE[1], [1.8, 2.8])) } else { c * 0.9 }
+    let c = dye(q) * (1.0 + 0.08 * sheets(q));
+    let c = c.lerp(vec3(0.600, 0.220, 0.220), 0.6 * smooth(0.30, 0.12, h));
+    let c = c.lerp(vec3(0.640, 0.590, 0.530), smooth(49.0, 53.5, q.z));
+    if upper {
+        c.lerp(vec3(0.130, 0.045, 0.035), 0.85 * teeth(q, h)).lerp(vec3(0.090, 0.012, 0.012), 0.95 * slit(q, HOLE[0], HOLE[1], [1.5, 2.3]))
+    } else {
+        c * 0.9
+    }
 }
 
 fn cut(q: Vec3, h: f32, upper: bool) -> f32 {
-    let edge = 0.25 * smooth(0.10, 0.0, h) + 0.03 * sheets(q);
-    if upper { edge + 1.2 * slit(q, HOLE[0], HOLE[1], [1.2, 2.0]) } else { edge + 0.12 * seam(q.y + 0.6, 0.6) }
+    let side = vec2(q.z, q.y);
+    let rough = 0.10 * sheets(q) + 0.16 * clouds(side * 0.45) + 0.07 * clouds(side * 1.6);
+    let edge = 0.25 * smooth(0.10, 0.0, h) + rough;
+    if upper {
+        edge + 0.5 * teeth(q, h) + 1.4 * slit(q, HOLE[0], HOLE[1], [1.2, 1.9]) - 0.35 * slit(q, HOLE[0], HOLE[1], [2.4, 3.2])
+    } else {
+        edge + 0.12 * seam(q.y + 0.6, 0.6)
+    }
 }
 
 fn skin(q: Vec3) -> (Vec3, f32) {
-    let grain = stubs(vec2(q.z, q.y) + 0.3 * q.x, 0.8);
-    (vec3(0.520, 0.180, 0.060), 0.10 * grain)
+    let side = vec2(q.z, q.y);
+    let fold = (q.z * 2.6 + 0.8 * q.y + 2.0 * clouds(side * 0.4)).sin() * smooth(9.0, 2.0, q.y.abs());
+    (dye(q), 0.20 * clouds(side * 0.6) + 0.16 * fold)
 }
 
 static ARM: Arm = Arm {
@@ -186,7 +232,7 @@ pub static GREYLAG: Kind = Kind {
         cut,
         skin,
         clear: 0.06,
-        wear: 0.30,
+        wear: 0.65,
     },
     ball: 9.0,
     open: 6.3,
@@ -271,7 +317,8 @@ pub static GREYLAG: Kind = Kind {
     draft: 0.4,
     face: Face {
         deep: 0.8,
-        hackle: 0.95,
+        hackle: 0.0,
+        closed: Some(closed),
         sheen: 0.0,
         ..Face::PLAIN
     },
