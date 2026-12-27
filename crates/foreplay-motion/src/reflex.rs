@@ -582,7 +582,8 @@ impl Reflex {
                     f = Tread { up: true, start: ankle, from: f.level, to: other.level, shifts: [f.shift, Vec3::ZERO], shift: f.shift, level: f.level, pitch: f.pitch, ..Tread::default() };
                     let slack = chance(self.seed, self.steps);
                     f.sag = self.wits.tired * (0.006 + 0.016 * slack);
-                    let spares = -ahead * Limp::nearer(&self.aches, k, speed);
+                    // Nearer along the way they go, which may be backwards.
+                    let spares = -velocity.with_y(0.0).normalize_or_zero() * Limp::nearer(&self.aches, k, speed);
                     self.look(&near, &mut f, ankle, place + spares, ahead);
                     f.shifts[1] += spares;
                 } else if f.seen {
@@ -1131,12 +1132,12 @@ mod tests {
             jump: f32,
             slid: f32,
         }
-        let go = |aches: Aches| {
+        let go = |aches: Aches, way: f32| {
             let mut m = Matcher::new(db.clone(), "stand", Vec3::ZERO, 0.0);
             m.allowed = db.names.iter().map(|n| !n.starts_with("run")).collect();
             let mut r = Reflex::new(3);
             r.aches = aches;
-            let (mut out, dt, speed) = (Output::default(), 1.0 / db.fps, 1.2 * aches.pace());
+            let (mut out, dt, speed) = (Output::default(), 1.0 / db.fps, way * aches.pace());
             let (mut s, mut n, mut on, mut leans) = (Gait::default(), [0.0f32; 2], 0.0f32, 0.0);
             let mut last: Option<(Globals, [bool; 2])> = None;
             let mut swung = [0; 2];
@@ -1154,7 +1155,7 @@ mod tests {
                     swung[k] = if out.contact[k] { 0 } else { swung[k] + 1 };
                     if steps {
                         n[k] += 1.0;
-                        s.step[k] += g.pos[l.ankle].z - g.pos[legs[1 - k].ankle].z;
+                        s.step[k] += (g.pos[l.ankle].z - g.pos[legs[1 - k].ankle].z) * way.signum();
                     }
                     if !out.contact[k] {
                         let (a, b) = (g.pos[l.hip] - g.pos[l.knee], g.pos[l.ankle] - g.pos[l.knee]);
@@ -1176,10 +1177,10 @@ mod tests {
             s
         };
         // The right leg, as in the recording.
-        let well = go(Aches::default());
-        let knee = go(Aches { knee: [0.0, 0.85], ..Aches::default() });
-        let foot = go(Aches { foot: [0.0, 0.85], ..Aches::default() });
-        let hip = go(Aches { hip: [0.0, 0.85], ..Aches::default() });
+        let well = go(Aches::default(), 1.2);
+        let knee = go(Aches { knee: [0.0, 0.85], ..Aches::default() }, 1.2);
+        let foot = go(Aches { foot: [0.0, 0.85], ..Aches::default() }, 1.2);
+        let hip = go(Aches { hip: [0.0, 0.85], ..Aches::default() }, 1.2);
         println!("well {well:.2?}\nknee {knee:.2?}\nfoot {foot:.2?}\nhip {hip:.2?}");
         for s in [&knee, &foot, &hip] {
             // 0.39 s against 0.80 s in the recording.
@@ -1191,6 +1192,10 @@ mod tests {
         assert!(knee.knee[1] < knee.knee[0] - 12.0 && foot.knee[1] > knee.knee[1] + 5.0, "only a sore knee stays stiff");
         assert!(knee.round[1] > foot.round[1] + 0.03, "and goes round");
         assert!(hip.leans > foot.leans + 0.02 && hip.leans > knee.leans + 0.02, "the trunk comes over a hip");
+        // Backwards it is the same, the other way.
+        let (well, knee) = (go(Aches::default(), -0.8), go(Aches { knee: [0.0, 0.85], ..Aches::default() }, -0.8));
+        println!("backwards: well {:.2?}, knee {:.2?}", well.step, knee.step);
+        assert!(knee.step[1] < knee.step[0] - 0.06, "the sore leg is not trusted far back: {:?}", knee.step);
     }
 
     /// A sore arm lies across the belly and stays there while the other one swings, and it comes
