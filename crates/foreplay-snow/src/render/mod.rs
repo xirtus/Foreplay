@@ -68,6 +68,7 @@ struct Globals {
     flake_wind: Vec4,
     wake: Vec4,
     mark: Vec4,
+    cab: Vec4,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -180,6 +181,8 @@ pub struct Frame {
     pub bones: Vec<Mat4>,
     pub lamps: [(Vec3, f32, Vec3); 3],
     pub mark: Vec4,
+    /// where no snow shows, as the cab of a machine stands there: x, z, heading, height of its floor (0: none)
+    pub cab: Vec4,
     pub flake_wind: Vec3,
     pub wake: Vec4,
     /// focal distance and aperture; 0 keeps everything sharp
@@ -1481,6 +1484,7 @@ impl Renderer {
             flake_wind: v4(f.flake_wind, 0.75),
             wake: f.wake,
             mark: f.mark,
+            cab: f.cab,
         };
         self.queue.write_buffer(&self.globals[0], 0, bytes_of(&u));
         for (i, m) in [(1, sh_n), (2, self.far_vp)] {

@@ -1261,6 +1261,7 @@ impl Play {
             wet: smooth(-0.8, 2.0, self.snow.f.temp),
             near: (eye.p + ahead * 1.6, 3.2),
             mark: if first { self.mark } else { Vec4::ZERO },
+            cab: if self.cat.here { machine::cab(&self.cat) } else { Vec4::ZERO },
             flake_wind: self.drift,
             wake: eye.p.extend(0.25),
             focus: (2.0, 0.0),
