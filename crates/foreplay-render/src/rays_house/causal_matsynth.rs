@@ -1222,7 +1222,7 @@ pub const WGSL_CAUSAL_MATSYNTH_EVAL: &str = r#"
 @group(0) @binding(2) var<storage, read> cells: array<WorldFieldCell32Gpu>;
 @group(0) @binding(3) var<storage, read> cards: array<ResponseCardGpu128>;
 @group(0) @binding(4) var<storage, read> deltas: array<ClusterProjectionDeltaGpu>;
-@group(0) @binding(5) var<storage, read_write> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(5) var<storage, read_write> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(6) var<storage, read_write> surface_aux: array<CausalSurfaceEvalAux>;
 
 fn sample_matsynth_texel(tile_idx: u32, uv: vec2<f32>) -> MatsynthTexel32 {
@@ -1253,7 +1253,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= tw || gid.y >= th) { return; }
     let tidx = gid.y * tw + gid.x;
     clear_gaussian_debug(tidx);
-    var surf = trace_surf[tidx];
+    var surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0 || tile_count == 0u) {
         surface_aux[tidx] = CausalSurfaceEvalAux(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
         return;
@@ -1603,7 +1603,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Write back causal-modulated surface record for downstream M1/M2/M3 passes
     surf.normal_roughness = vec4<f32>(n_world, eff_rough);
     surf.albedo_metallic = vec4<f32>(diff_albedo, surf.albedo_metallic.a);
-    trace_surf[tidx] = surf;
+    trace_surf[tidx] = rh_pack_surface(surf);
 
     surface_aux[tidx] = CausalSurfaceEvalAux(
         vec4<f32>(diff_albedo, holoprism_ao),
@@ -1621,7 +1621,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 /// micro-glints, thin-film structural iridescence, and blackbody crack glow.
 pub const WGSL_CAUSAL_MATSYNTH_SHADE: &str = r#"
 @group(0) @binding(0) var<uniform> u: CausalMatsynthUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> surface_aux: array<CausalSurfaceEvalAux>;
 @group(0) @binding(3) var<storage, read> tiles: array<MatsynthCausalTileGpu>;
 @group(0) @binding(4) var<storage, read_write> denoiser_in: array<DenoiserPixelInput>;
@@ -1673,7 +1673,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let aux = surface_aux[tidx];
     if (aux.cheb_shadow_irid.w < 0.5) { return; }
 
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0) { return; }
 
     let n = safe_normalize(surf.normal_roughness.xyz, vec3<f32>(0.0, 1.0, 0.0));
@@ -1739,7 +1739,7 @@ struct CellAccumAtomic {
 };
 
 @group(0) @binding(0) var<uniform> u: CausalMatsynthUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> trace_hdr: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> tiles: array<MatsynthCausalTileGpu>;
 @group(0) @binding(4) var<storage, read_write> cell_accum: array<CellAccumAtomic>;
@@ -1751,7 +1751,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tile_count = u.dims.z;
     if (gid.x >= tw || gid.y >= th || tile_count == 0u) { return; }
     let tidx = gid.y * tw + gid.x;
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0) { return; }
 
     let world_p = surf.pos_depth.xyz;
@@ -1877,13 +1877,21 @@ fn gaussian_intersect(tile_index: u32, o_uvw: vec3<f32>, d_uvw: vec3<f32>) -> ve
 }
 "#;
 
+fn causal_common_wgsl() -> String {
+    format!(
+        "{WGSL_CAUSAL_COMMON}\n{}\n{}",
+        super::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE,
+        super::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC,
+    )
+}
+
 fn make_compute_pipeline(
     device: &wgpu::Device,
     label: &str,
     bgl: &wgpu::BindGroupLayout,
     body: &str,
 ) -> wgpu::ComputePipeline {
-    let src = format!("{WGSL_CAUSAL_COMMON}\n{body}");
+    let src = format!("{}\n{body}", causal_common_wgsl());
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(src.into()),
@@ -2602,14 +2610,21 @@ mod tests {
         // Mirror the two shader assemblies built by `CausalMatsynthGpuShaders::compile` and
         // `CausalMatsynthGaussianEval::compile`; the Gaussian pipeline needs the lobe helpers,
         // the HoloPrism-only pipeline needs the disabled Gaussian stubs.
-        let disabled =
-            format!("{WGSL_CAUSAL_COMMON}\n{WGSL_GAUSSIAN_DISABLED}\n{WGSL_CAUSAL_MATSYNTH_EVAL}");
+        let common = causal_common_wgsl();
+        let disabled = format!("{common}\n{WGSL_GAUSSIAN_DISABLED}\n{WGSL_CAUSAL_MATSYNTH_EVAL}");
         let gaussian = format!(
-            "{WGSL_CAUSAL_COMMON}\n{}\n{}\n{WGSL_CAUSAL_MATSYNTH_EVAL}",
+            "{common}\n{}\n{}\n{WGSL_CAUSAL_MATSYNTH_EVAL}",
             gaussian_relief::WGSL_GAUSSIAN_RELIEF_COMMON,
             include_str!("causal_matsynth/gaussian_relief_live.wgsl"),
         );
-        for (label, source) in [("holoprism-only", disabled), ("gaussian", gaussian)] {
+        let shade = format!("{common}\n{WGSL_CAUSAL_MATSYNTH_SHADE}");
+        let accum = format!("{common}\n{WGSL_RADIATIVE_DRYING_ACCUM}");
+        for (label, source) in [
+            ("holoprism-only", disabled),
+            ("gaussian", gaussian),
+            ("shade", shade),
+            ("accum", accum),
+        ] {
             let module = wgpu::naga::front::wgsl::parse_str(&source).unwrap_or_else(|err| {
                 panic!(
                     "[{label}] Naga WGSL parse failed:\n{}",

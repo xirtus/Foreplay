@@ -797,10 +797,38 @@ fn cs_radiance_cascade_tier(@builtin(global_invocation_id) gid: vec3<u32>) {
 "#;
 
 /// Composable, zero-alloc GPU-resident `RadianceCascadeTier` building block consuming
+/// Return [`WGSL_RADIANCE_CASCADE_TIER_COMPUTE`] reading 32 B/px `PackedRaysHouseSurface`.
+#[must_use]
+pub fn radiance_cascade_tier_packed_wgsl() -> String {
+    const STRUCT_END: &str = "struct RaysHouseSurface {\n    pos_depth: vec4<f32>,\n    normal_roughness: vec4<f32>,\n    albedo_metallic: vec4<f32>,\n    motion_flags_id: vec4<f32>,\n};\n";
+    let mut out = WGSL_RADIANCE_CASCADE_TIER_COMPUTE.to_string();
+    assert!(out.contains(STRUCT_END), "lumen_zero surface struct changed");
+    out = out.replacen(
+        STRUCT_END,
+        &format!(
+            "{STRUCT_END}\n{}\n{}\n",
+            crate::rays_house::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE,
+            crate::rays_house::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC,
+        ),
+        1,
+    );
+    out = out.replace(
+        "var<storage, read> surfaces: array<RaysHouseSurface>;",
+        "var<storage, read> surfaces: array<PackedRaysHouseSurface>;",
+    );
+    out = out.replace(
+        "let surf = surfaces[idx];",
+        "let surf = rh_unpack_surface(surfaces[idx]);",
+    );
+    out
+}
+
+/// Composable, zero-alloc GPU-resident `RadianceCascadeTier` consuming canonical
 /// shared [`RaysHouseSurface`] buffers directly for Wave 2's unified `RayPipeline`.
 #[derive(Debug)]
 pub struct RadianceCascadeTier {
     pipeline: wgpu::ComputePipeline,
+    packed_pipeline: wgpu::ComputePipeline,
     bgl: wgpu::BindGroupLayout,
     uniform_buf: wgpu::Buffer,
     surface_buf: wgpu::Buffer,
@@ -855,6 +883,19 @@ impl RadianceCascadeTier {
             compilation_options: Default::default(),
             cache: None,
         });
+        let packed_src = radiance_cascade_tier_packed_wgsl();
+        let packed_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("radiance_cascade_tier_packed_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(packed_src.into()),
+        });
+        let packed_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_radiance_cascade_tier_packed"),
+            layout: Some(&pipe_layout),
+            module: &packed_shader,
+            entry_point: Some("cs_radiance_cascade_tier"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
 
         let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("radiance_cascade_uniforms"),
@@ -896,6 +937,7 @@ impl RadianceCascadeTier {
 
         Self {
             pipeline,
+            packed_pipeline,
             bgl,
             uniform_buf,
             surface_buf,
@@ -979,6 +1021,50 @@ impl RadianceCascadeTier {
         frame_index: u64,
         probe_count: u32,
     ) {
+        self.encode_bound_with_pipeline(
+            queue,
+            encoder,
+            &self.pipeline,
+            bind_group,
+            config,
+            frame_index,
+            probe_count,
+        );
+    }
+
+    /// Encode the Radiance Cascade Tier compute pass against a pre-bound external 32 B/px
+    /// `PackedRaysHouseSurface` buffer (**0 allocations**, **0 readbacks**).
+    pub fn encode_bound_packed_pass(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        bind_group: &wgpu::BindGroup,
+        config: &LumenZeroConfig,
+        frame_index: u64,
+        probe_count: u32,
+    ) {
+        self.encode_bound_with_pipeline(
+            queue,
+            encoder,
+            &self.packed_pipeline,
+            bind_group,
+            config,
+            frame_index,
+            probe_count,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_bound_with_pipeline(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pipeline: &wgpu::ComputePipeline,
+        bind_group: &wgpu::BindGroup,
+        config: &LumenZeroConfig,
+        frame_index: u64,
+        probe_count: u32,
+    ) {
         let sun = config.normalized_sun_dir();
         let uniforms = GpuRadianceCascadeUniforms {
             sun_dir_and_near_m: [sun.x, sun.y, sun.z, config.near_max_m],
@@ -1008,7 +1094,7 @@ impl RadianceCascadeTier {
             label: Some("cs_radiance_cascade_tier_pass"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, bind_group, &[]);
         pass.dispatch_workgroups(
             config.width.max(1).div_ceil(8),
@@ -1639,5 +1725,20 @@ mod tests {
         let receipt = engine.evaluate_rays_house_frame(&cache, &surfaces);
         assert_eq!(receipt.total_pixels, total);
         assert!(receipt.ray_reduction_factor >= 4.0);
+    }
+
+    #[test]
+    fn radiance_cascade_tier_packed_wgsl_validates_in_naga() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        let src = radiance_cascade_tier_packed_wgsl();
+        let module = wgpu::naga::front::wgsl::parse_str(&src)
+            .unwrap_or_else(|err| panic!("Naga parse failed:\n{}", err.emit_to_string(&src)));
+        Validator::new(
+            ValidationFlags::all(),
+            Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+        )
+        .validate(&module)
+        .expect("radiance_cascade_tier_packed_wgsl must validate in Naga");
     }
 }
