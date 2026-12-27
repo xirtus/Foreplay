@@ -18,7 +18,7 @@ use std::time::Instant;
 type Wears = (&'static str, &'static str, [[f32; 3]; 3]);
 
 /// Everyone in bright colours, no two next to each other the same (`Clothes::Colorful`).
-const COLORFUL: [Wears; 25] = [
+const COLORFUL: [Wears; 33] = [
     ("Mateo", "jeans (colour=0.018 0.170 0.620), t-shirt (colour=0.013 0.530 0.580), runners (colour=0.950 0.240 0.004)", [[0.013, 0.530, 0.580], [0.018, 0.170, 0.620], [0.950, 0.240, 0.004]]),
     ("Selene", "capris (colour=0.170 0.040 0.530), tank top (colour=0.860 0.006 0.250), canvas high tops (colour=0.900 0.700 0.015)", [[0.860, 0.006, 0.250], [0.170, 0.040, 0.530], [0.900, 0.700, 0.015]]),
     ("Thalia", "sun dress (colour=0.950 0.240 0.004; second=0.900 0.700 0.015; length=0.45), ballet flats (colour=0.860 0.006 0.250)", [[0.950, 0.240, 0.004], [0.950, 0.240, 0.004], [0.860, 0.006, 0.250]]),
@@ -44,10 +44,18 @@ const COLORFUL: [Wears; 25] = [
     (FIGHTERS[0], "cords (colour=0.013 0.530 0.580), t-shirt (colour=0.860 0.006 0.250), combat boots (colour=0.170 0.040 0.530)", [[0.860, 0.006, 0.250], [0.013, 0.530, 0.580], [0.170, 0.040, 0.530]]),
     (FIGHTERS[1], "jeans (colour=0.170 0.040 0.530), t-shirt (colour=0.950 0.240 0.004), work boots (colour=0.900 0.700 0.015)", [[0.950, 0.240, 0.004], [0.170, 0.040, 0.530], [0.900, 0.700, 0.015]]),
     (FIGHTERS[2], "cords (colour=0.018 0.170 0.620), boxy t-shirt (colour=0.290 0.760 0.010), combat boots (colour=0.860 0.006 0.250)", [[0.290, 0.760, 0.010], [0.018, 0.170, 0.620], [0.860, 0.006, 0.250]]),
+    ("Marisol", "denim shorts (colour=0.170 0.040 0.530), tank top (colour=0.900 0.700 0.015), canvas high tops (colour=0.013 0.530 0.580)", [[0.900, 0.700, 0.015], [0.170, 0.040, 0.530], [0.013, 0.530, 0.580]]),
+    ("Nikolai", "jeans (colour=0.018 0.170 0.620), t-shirt (colour=0.900 0.700 0.015), work boots (colour=0.950 0.240 0.004)", [[0.900, 0.700, 0.015], [0.018, 0.170, 0.620], [0.950, 0.240, 0.004]]),
+    ("Hyejin", "capris (colour=0.950 0.085 0.075), baby tee (colour=0.013 0.530 0.580), ballet flats (colour=0.900 0.700 0.015)", [[0.013, 0.530, 0.580], [0.950, 0.085, 0.075], [0.900, 0.700, 0.015]]),
+    ("Kwaku", "dress pants (colour=0.013 0.530 0.580), dress shirt (colour=0.950 0.240 0.004), loafers (colour=0.170 0.040 0.530)", [[0.950, 0.240, 0.004], [0.013, 0.530, 0.580], [0.170, 0.040, 0.530]]),
+    ("Colette", "capris (colour=0.170 0.040 0.530), blouse (colour=0.290 0.760 0.010), loafers (colour=0.950 0.085 0.075)", [[0.290, 0.760, 0.010], [0.170, 0.040, 0.530], [0.950, 0.085, 0.075]]),
+    ("Farhad", "cords (colour=0.950 0.240 0.004), boxy t-shirt (colour=0.018 0.170 0.620), court sneakers (colour=0.290 0.760 0.010)", [[0.018, 0.170, 0.620], [0.950, 0.240, 0.004], [0.290, 0.760, 0.010]]),
+    ("Malia", "cords (colour=0.013 0.530 0.580), boxy t-shirt (colour=0.950 0.085 0.075), runners (colour=0.170 0.040 0.530)", [[0.950, 0.085, 0.075], [0.013, 0.530, 0.580], [0.170, 0.040, 0.530]]),
+    ("Anton", "dress pants (colour=0.170 0.040 0.530), dress shirt (colour=0.013 0.530 0.580), chelsea boots (colour=0.950 0.240 0.004)", [[0.013, 0.530, 0.580], [0.170, 0.040, 0.530], [0.950, 0.240, 0.004]]),
 ];
 
 /// The quieter set (`Clothes::Dark`).
-const DARK: [Wears; 25] = [
+const DARK: [Wears; 33] = [
     ("Mateo", "jeans (colour=0.030 0.038 0.060), black t-shirt, skate shoes", [[0.022, 0.022, 0.024], [0.030, 0.038, 0.060], [0.03, 0.03, 0.03]]),
     ("Selene", "capris (colour=0.022 0.023 0.028), tank top (colour=0.010 0.105 0.115), canvas high tops", [[0.010, 0.105, 0.115], [0.022, 0.023, 0.028], [0.014, 0.014, 0.016]]),
     ("Thalia", "sun dress (colour=0.120 0.012 0.030; second=0.120 0.012 0.030; length=0.45), ballet flats", [[0.120, 0.012, 0.030], [0.120, 0.012, 0.030], [0.02, 0.02, 0.02]]),
@@ -73,6 +81,14 @@ const DARK: [Wears; 25] = [
     (FIGHTERS[0], "cords (colour=0.030 0.032 0.030), black t-shirt, combat boots", [[0.022, 0.022, 0.024], [0.030, 0.032, 0.030], [0.015, 0.015, 0.015]]),
     (FIGHTERS[1], "jeans (colour=0.030 0.038 0.060), t-shirt (colour=0.060 0.075 0.050), work boots", [[0.060, 0.075, 0.050], [0.030, 0.038, 0.060], [0.05, 0.03, 0.02]]),
     (FIGHTERS[2], "cords (colour=0.024 0.024 0.028), boxy t-shirt (colour=0.16 0.020 0.025), combat boots", [[0.16, 0.020, 0.025], [0.024, 0.024, 0.028], [0.015, 0.015, 0.015]]),
+    ("Marisol", "denim shorts (colour=0.050 0.080 0.150), tank top (colour=0.300 0.050 0.070), canvas high tops (colour=0.014 0.014 0.016)", [[0.300, 0.050, 0.070], [0.050, 0.080, 0.150], [0.014, 0.014, 0.016]]),
+    ("Nikolai", "jeans (colour=0.030 0.038 0.060), t-shirt (colour=0.080 0.070 0.055), work boots (colour=0.050 0.030 0.020)", [[0.080, 0.070, 0.055], [0.030, 0.038, 0.060], [0.050, 0.030, 0.020]]),
+    ("Hyejin", "capris (colour=0.030 0.030 0.034), baby tee (colour=0.300 0.280 0.260), ballet flats (colour=0.020 0.020 0.020)", [[0.300, 0.280, 0.260], [0.030, 0.030, 0.034], [0.020, 0.020, 0.020]]),
+    ("Kwaku", "dress pants (colour=0.040 0.036 0.032), dress shirt (colour=0.420 0.400 0.360), loafers (colour=0.030 0.015 0.010)", [[0.420, 0.400, 0.360], [0.040, 0.036, 0.032], [0.030, 0.015, 0.010]]),
+    ("Colette", "capris (colour=0.026 0.028 0.036), blouse (colour=0.090 0.130 0.110), loafers (colour=0.030 0.015 0.010)", [[0.090, 0.130, 0.110], [0.026, 0.028, 0.036], [0.030, 0.015, 0.010]]),
+    ("Farhad", "cords (colour=0.050 0.040 0.030), boxy t-shirt (colour=0.100 0.140 0.200), court sneakers (colour=0.700 0.690 0.660)", [[0.100, 0.140, 0.200], [0.050, 0.040, 0.030], [0.700, 0.690, 0.660]]),
+    ("Malia", "cords (colour=0.022 0.024 0.030), boxy t-shirt (colour=0.240 0.090 0.200), runners (colour=0.050 0.050 0.060)", [[0.240, 0.090, 0.200], [0.022, 0.024, 0.030], [0.050, 0.050, 0.060]]),
+    ("Anton", "dress pants (colour=0.034 0.036 0.042), dress shirt (colour=0.180 0.080 0.060), chelsea boots (colour=0.030 0.020 0.012)", [[0.180, 0.080, 0.060], [0.034, 0.036, 0.042], [0.030, 0.020, 0.012]]),
 ];
 
 /// The player's own clothes, but skates for shoes.

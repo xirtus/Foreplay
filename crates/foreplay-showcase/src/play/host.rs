@@ -201,6 +201,9 @@ impl HostSession {
             game.alive.games.aside = aside;
             game.combat.pose_aside(aside);
             game.pose_aside = aside;
+            if let Some(c) = &mut game.alive.crowd {
+                c.aside = aside;
+            }
             if let (Some(splats), Some(rain)) = (game.causal.painter(), game.alive.rain.painter()) {
                 self.drawer = Some(Drawer::start(splats, rain)?);
             }
