@@ -175,12 +175,12 @@ fn gloves_setup(p: &mut Play, _: &mut [Vec3; 4]) {
     p.warp(Vec2::new(1.6, 4.3), std::f32::consts::PI);
     p.pitch = -0.75;
 }
-/// Take snow with both hands: until there is some in them.
+/// Take snow with both hands: until they begin to press it.
 fn take(c: &mut Ctx) {
     if c.p.cast.you.is_some() {
         c.p.pitch = -0.75;
         c.i.scoop = c.p.cast.kg == 0.0;
-        c.done = c.p.cast.kg > 0.0;
+        c.done = c.p.cast.you.as_ref().and_then(|y| y.now.ball).is_some_and(|b| b.pressed > 0.0);
     } else {
         scoop(c);
     }

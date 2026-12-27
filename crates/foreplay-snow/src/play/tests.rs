@@ -578,6 +578,7 @@ fn rivals_with_their_own_bodies_fight() {
     let start = p.drift();
     let (mut threw, mut struck, mut fast, mut pain, mut far) = (0, 0, 0.0f32, (0.0f32, String::new()), 0.0f32);
     let mut last: Vec<Vec3> = vec![];
+    let mut room = f32::MAX;
     for n in 0..60 * 60 {
         p.update(1.0 / 60.0, &Input::default());
         for e in &p.events {
@@ -599,9 +600,17 @@ fn rivals_with_their_own_bodies_fight() {
                 pain = s;
             }
             far = far.max(f.body.pos.length());
+            // The middle of every wall, where only its snow has room.
+            let at = f.body.pos;
+            for ((ax, az), (bx, bz), ..) in WALLS {
+                let (a, b) = (Vec2::new(ax, az), Vec2::new(bx, bz));
+                let on = a + (b - a) * ((at - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+                room = room.min(at.distance(on));
+            }
         }
     }
-    println!("{threw} thrown, {struck} hit somebody, fastest part {fast:.1} m/s, strain {pain:.2?}, furthest out {far:.1} m, snow lost {:.4} kg", p.drift() - start);
+    assert!(room > 0.33, "somebody walks through a wall: {room} m from its middle");
+    println!("{room:.2} m to the walls, {threw} thrown, {struck} hit somebody, fastest part {fast:.1} m/s, strain {pain:.2?}, furthest out {far:.1} m, snow lost {:.4} kg", p.drift() - start);
     assert!(threw >= 9 && struck >= 2, "{threw} {struck}");
     assert!(fast < 14.0 && pain.0 <= 1.05 && far < 16.0, "{fast} {pain:?} {far}");
     assert!((p.drift() - start).abs() < 0.05, "{}", p.drift() - start);
