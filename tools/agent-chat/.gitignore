@@ -1,0 +1,4 @@
+# Never commit private self-chat notes, local pins, or runtime state.
+data/
+__pycache__/
+*.pyc
