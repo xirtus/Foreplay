@@ -457,22 +457,26 @@ impl<'a> Scene<'a> {
         self.trees.truncate(trees);
         self.eyes = parts.iter_mut().flat_map(|p| p.extract_if(.., |t| t.kind == SIGHT)).map(|t| Sight::new(&t)).collect();
         parts.retain(|p| !p.is_empty());
-        let sorted: Vec<(Vec<Wide>, Vec<Tri>)> = std::thread::scope(|s| {
+        let sorted: Vec<(Order, Vec<Wide>)> = std::thread::scope(|s| {
             let hands: Vec<_> = parts
                 .iter()
                 .map(|p| {
                     s.spawn(move || {
                         let (order, nodes) = sorted(p);
-                        (widened(&nodes), order.iter().map(|&i| p[i as usize]).collect())
+                        (order, widened(&nodes))
                     })
                 })
                 .collect();
             hands.into_iter().map(|h| h.join().expect("a thread stopped")).collect()
         });
-        for (own, faces) in sorted {
-            self.trees.push((own, self.tris.len()));
-            self.flat.extend(faces.iter().map(|t| t.c.map(|c| c.p)));
-            self.tris.extend(faces);
+        // Millions of faces: each is there only once, and no more room is taken than they need.
+        let more: usize = parts.iter().map(Vec::len).sum();
+        self.tris.reserve_exact(more);
+        self.flat.reserve_exact(more);
+        for ((order, tree), part) in sorted.into_iter().zip(parts) {
+            self.trees.push((tree, self.tris.len()));
+            self.tris.extend(order.iter().map(|&i| part[i as usize]));
+            self.flat.extend(order.iter().map(|&i| part[i as usize].c.map(|c| c.p)));
         }
     }
 

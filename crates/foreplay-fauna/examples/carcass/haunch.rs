@@ -392,6 +392,7 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize) {
         v.dot(over).abs() < deep && v.dot(right).abs() < deep * size.0 as f32 / size.1 as f32
     };
     all.retain(|t| t.kind != beast::HAIR || (seen(t.c[0].p) && t.c[0].n.dot((eye - t.c[0].p).normalize()) > -0.30));
+    all.shrink_to_fit();
     println!("{} triangles, {:.1} s", all.len(), t0.elapsed().as_secs_f32());
     let runs = under.fibre(frame[0] - up * 0.03).along;
     let borrowed = Beast::shell(&plan);
@@ -409,6 +410,7 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize) {
             let mut cat = worn.at(&shot.pose, 0.95);
             cat.retain(|t| t.kind != beast::HAIR || seen(t.c[0].p));
             let hind = cat.split_off(cat.len() / 2);
+            cat.shrink_to_fit();
             all.extend([cat, hind]);
         }
         all

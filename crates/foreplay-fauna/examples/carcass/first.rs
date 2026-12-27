@@ -1144,6 +1144,7 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize, hauls: bool) {
         v.dot(over).abs() < deep && v.dot(right).abs() < deep * size.0 as f32 / size.1 as f32
     };
     all.retain(|t| t.kind != beast::HAIR || (seen(t.c[0].p) && t.c[0].n.dot((eye - t.c[0].p).normalize()) > -0.30));
+    all.shrink_to_fit();
     println!("{} triangles, {:.1} s", all.len(), t0.elapsed().as_secs_f32());
     let borrowed = Beast::shell(&plan);
     let m = |k: u16, c: &Corner, _: bool, fine: f32| if (40..60).contains(&k) { scene::matter(k, c, fine) } else { borrowed.matter(k, c, fine) };
@@ -1160,6 +1161,7 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize, hauls: bool) {
         let mut cat = worn.at(&shot.pose, if hauls { 0.75 + 0.25 * smooth(1.0, 4.0, i as f32 / FPS as f32) } else { smooth(0.8, 9.0, i as f32 / FPS as f32) });
         cat.retain(|t| t.kind != beast::HAIR || seen(t.c[0].p));
         let hind = cat.split_off(cat.len() / 2);
+        cat.shrink_to_fit();
         // Once the wall is open, blood runs over what lies under it.
         let much = if hauls { 0.6 } else { smooth(6.6, 9.0, i as f32 / FPS as f32) };
         let mut inner = inner.clone();
