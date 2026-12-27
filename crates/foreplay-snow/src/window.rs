@@ -402,6 +402,10 @@ fn scene(o: &Options, invite: Invite) -> Result<(), Failure> {
         let snap = show.snap(1.0 / 60.0);
         if show.on {
             i = show.step(&mut p, 1.0 / 60.0);
+            // A film of one scene ends with it.
+            if o.film.is_some() && Some(show.act) != o.show.map(|n| n % ACTS.len()) {
+                break;
+            }
             r.light = light(show.sky());
         } else {
             for (_, f) in CUES.iter().filter(|c| c.0 == n) {
