@@ -964,3 +964,140 @@ Headline output:
 | `10_02-soccer-kick-ball` | soccer | 4.93 | 0.69 | 3.8 | 0.29 | 4.3/2.6 | 0.76/0.74 | 4.52 (LeftHand) | clean |
 | `11_01-soccer-kick-ball` | soccer | 5.00 | 0.79 | 5.1 | 0.61 | 3.9/3.3 | 0.69/0.57 | 3.14 (RightArm) | clean |
 | `10_01-soccer-kick-ball` | soccer | 6.70 | 0.80 | 3.8 | 0.24 | 3.6/2.8 | 0.91/0.77 | 7.17 (LeftHand) | clean |
+
+## 7. Wave 4 — Dance (CMU Non-Breakdance + AIST++ Annotations + Wave 6 Heap-1 Finds)
+
+Measured all **85** pure CMU non-breakdance dance takes (`57 MiB` GLBs, `61 MiB` total, `rights.txt = open`, credit `NSF EIA-0196217` via `codepawl/cmu-mocap-glb` `skeleton/`; breakdance `85_*`, `87_*`, `88_*`, `89_04`, `90_*` excluded, **0 touched**; `twist` false positives on `13`/`14`/`141`/`143` excluded) on `origin/master` (`02a7a25c8`, post-`Side::fore_twist`). Temp files and `/tmp/target-1016-w4` deleted immediately after measurement.
+
+Exact command run (outside git repo):
+```sh
+rehearse /tmp/dance-1016 /tmp/dance-1016-out --study
+```
+
+Headline output:
+- `85 files, 85 moves`
+- `85 moves on our skeleton, joints within 5.4 cm on average. 1 kinds of skeleton.`
+- `85 may train and be given away, 0 may train but stay private, 0 are measured only.`
+- Runtime: **7 s** on CPU; total **1916.8 s** (31.9 min); sec-weighted `near_ours`: **60.7%**.
+- `strain > 2.0`: **81/85** (`LeftHand`/`RightHand` peak: **58/81**; `RightArm`/`RightLeg` dominate ballet/arabesque & jetes).
+
+### Per-Genre Summary (worst `near_ours` first)
+
+| Genre | Takes | Seconds | `near_ours` | Mean `fit_off_cm` | Mean Lean (°) | Planted L/R | Peak Limb v (m/s) | `strain > 2.0` (Hand) | Hand-Flip Takes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| whirl/dance (55) | 2 | 33.3 | 0.038 | 5.25 | 9.0 | 0.60/0.60 | 2.3 | 0/2 (0) | 0 |
+| mickey dance (120) | 3 | 32.6 | 0.167 | 3.90 | 11.0 | 0.60/0.63 | 6.2 | 2/3 (2) | 1 |
+| ballet/expressive (5/49) | 29 | 242.1 | 0.412 | 5.44 | 10.8 | 0.72/0.67 | 8.7 | 29/29 (11) | 0 |
+| other | 3 | 22.0 | 0.524 | 6.67 | 7.7 | 0.63/0.66 | 6.0 | 3/3 (3) | 0 |
+| charleston (93/103) | 9 | 37.7 | 0.578 | 5.08 | 9.6 | 0.49/0.48 | 6.8 | 9/9 (7) | 0 |
+| salsa (pairs, 60/61) | 30 | 1031.3 | 0.633 | 5.91 | 6.7 | 0.62/0.59 | 7.2 | 30/30 (27) | 6 |
+| vignettes w/ dance (15) | 3 | 454.9 | 0.706 | 3.27 | 7.0 | 0.97/0.97 | 6.5 | 3/3 (3) | 2 |
+| chicken dance (pairs, 18-21) | 4 | 47.1 | 0.741 | 3.75 | 5.2 | 0.99/0.99 | 2.2 | 4/4 (4) | 0 |
+| general dance (111/113) | 2 | 15.8 | 0.935 | 5.75 | 5.5 | 0.66/0.66 | 3.3 | 1/2 (1) | 0 |
+
+### Hand-Flip Quarantine (`|q.w| < 0.2` on `lhand`/`rhand`, 9/85 takes)
+
+- **Full-take flip (quarantine):** `60_03-salsa-dance` (`R:1687/1830`, 92.2% flipped).
+- **Partial-frame flips (inspect/trim before training):** `60_09-salsa-dance` (`L:6/2575,R:20/2575`), `60_07-salsa-dance` (`R:18/2071`), `120_05-mickey-dance` (`L:9/677`), `61_06-salsa-dance` (`L:5/1772`), `61_07-salsa-dance` (`L:4/2071`), `15_12-wash-windows-basketball-dribble-lay-up-shot-pass` (`L:3/4543,R:1/4543`), `61_11-salsa-dance` (`L:3/2108`), `15_05-wash-windows-paint-hand-signals-dance-egyptian-w` (`R:1/11474`).
+
+### `AIST++` Annotations & `dance.rs` Coverage Gap
+
+- **`dance.rs` (`Style::ALL`, 9 couple/ballroom/Latin styles):** `Waltz`, `VienneseWaltz`, `Foxtrot`, `Quickstep`, `Tango`, `Rumba`, `ChaCha`, `Jive`, `Salsa` (couples dancing owned/coordinated with `#969`). Of those 9, CMU only has **Salsa** (`60`/`61`, partner pairs); it has zero ballroom, zero Latin besides salsa, and zero street-dance styles outside breakdancing (`#969`).
+- **`AIST++` annotations only (`CC BY 4.0`, Google LLC):** exact release link verified at `https://github.com/google/aistplusplus_dataset/releases/download/v1.0/motions.zip` (**306 MB**, SMPL PKL format — **not downloaded in Wave 4** to stay `< 100 MiB` and because `foreplay-rehearsal` needs an SMPL->BVH/GLB converter first). **Never** download AIST Dance Video DB source videos or music (Heap 2).
+
+### Bonus Wave 6 Heap-1 GLB Candidates Discovered
+
+Checked `LICENSES.md` directly on HuggingFace (verify upstream repos before training):
+- **`codepawl/rocketbox-motions-glb`** — **MIT License** (`https://github.com/microsoft/Microsoft-Rocketbox`, Gonzalez-Franco et al. 2020).
+- **`codepawl/parkour-mocap-glb`** — **Apache-2.0** (`https://huggingface.co/datasets/YaojieShen/hhtools_parkour_mocap`, Quaternius CC0 character).
+- **`codepawl/sign-language-mocap-glb`** — **CC0-1.0** (`https://huggingface.co/datasets/StudioGaltMocap/sign-language-mocap-archive`, Zenodo `doi:10.5281/zenodo.24183343`, Quaternius CC0 mannequin).
+
+### All 85 Measured Dance Takes
+
+| Take | Genre | Seconds | `near_ours` | `fit_off_cm` | Lean (°) | Planted L/R | Peak Strain | Flags |
+|---|---|---:|---:|---:|---:|---:|---|---|
+| `05_11-dance-sideways-steps-pirouette` | ballet/expressive (5/49) | 4.97 | 0.00 | 5.5 | 11 | 0.54/0.46 | 13.47 (RightArm) | clean |
+| `49_12-dance-lean-forward-bring-back-leg-forward-archin` | ballet/expressive (5/49) | 9.47 | 0.00 | 5.8 | 16 | 0.99/0.88 | 4.29 (RightHand) | clean |
+| `49_22-dance-lean-back-on-bent-leg-balance-bend-elbow-b` | ballet/expressive (5/49) | 10.77 | 0.10 | 4.9 | 11 | 0.99/0.99 | 4.04 (RightHand) | clean |
+| `49_11-dance-fold-in-from-side-arabesque-curl-inwards` | ballet/expressive (5/49) | 10.00 | 0.15 | 5.9 | 15 | 0.99/0.92 | 5.13 (RightHand) | clean |
+| `49_17-dance-lean-forward-bring-back-leg-forward-archin` | ballet/expressive (5/49) | 6.27 | 0.15 | 5.7 | 11 | 0.99/0.82 | 4.13 (RightHand) | clean |
+| `05_04-dance-sideways-arabesque-folding-arms-bending-ba` | ballet/expressive (5/49) | 10.03 | 0.17 | 5.2 | 14 | 0.74/0.73 | 6.42 (RightForeArm) | clean |
+| `49_09-dance-arms-held-high-side-arabesque` | ballet/expressive (5/49) | 16.00 | 0.17 | 4.2 | 3 | 1.00/1.00 | 5.70 (RightHand) | clean |
+| `05_03-dance-sideways-arabesque-turn-step-folding-arms` | ballet/expressive (5/49) | 3.63 | 0.20 | 5.8 | 17 | 0.47/0.48 | 14.02 (RightArm) | clean |
+| `49_14-dance-lean-forward-bring-back-leg-forward-archin` | ballet/expressive (5/49) | 5.20 | 0.21 | 5.8 | 8 | 0.99/0.78 | 3.82 (RightHand) | clean |
+| `49_13-dance-fold-in-from-side-arabesque-curl-inwards` | ballet/expressive (5/49) | 4.40 | 0.24 | 5.8 | 4 | 0.98/0.83 | 4.26 (RightHand) | clean |
+| `05_10-dance-glissade-devant-glissade-derriere-attitude` | ballet/expressive (5/49) | 6.83 | 0.27 | 5.2 | 14 | 0.74/0.40 | 13.96 (RightArm) | clean |
+| `05_06-dance-cartwheel-like-start-pirouettes-jete` | ballet/expressive (5/49) | 7.40 | 0.29 | 6.8 | 21 | 0.39/0.41 | 10.02 (RightLeg) | clean |
+| `05_15-dance-retire-derriere-attitude-arabesque` | ballet/expressive (5/49) | 4.53 | 0.31 | 5.0 | 9 | 0.38/0.46 | 9.46 (RightLeg) | clean |
+| `05_16-dance-coupe-dessous-jete-en-tourant` | ballet/expressive (5/49) | 4.40 | 0.33 | 6.7 | 13 | 0.19/0.13 | 12.77 (RightLeg) | clean |
+| `05_05-dance-quasi-cou-de-pied-raised-leg-above-hip-hei` | ballet/expressive (5/49) | 7.67 | 0.37 | 6.0 | 11 | 0.60/0.38 | 14.40 (RightLeg) | clean |
+| `05_07-dance-small-jetes-attitude-arabesque-shifted-axi` | ballet/expressive (5/49) | 9.97 | 0.42 | 4.8 | 11 | 0.58/0.50 | 3.54 (RightForeArm) | clean |
+| `05_08-dance-rond-de-jambe-in-the-air-jete-turn` | ballet/expressive (5/49) | 6.03 | 0.42 | 5.6 | 12 | 0.38/0.40 | 14.63 (RightLeg) | clean |
+| `05_19-dance-attitude-arabesque-jete-en-tourant-bending` | ballet/expressive (5/49) | 7.20 | 0.42 | 5.1 | 13 | 0.61/0.51 | 13.36 (RightArm) | clean |
+| `05_02-dance-expressive-arms-pirouette` | ballet/expressive (5/49) | 9.40 | 0.45 | 5.1 | 10 | 0.75/0.85 | 14.01 (RightArm) | clean |
+| `05_13-dance-small-jetes-pirouette` | ballet/expressive (5/49) | 9.17 | 0.47 | 4.7 | 7 | 0.56/0.67 | 13.33 (RightArm) | clean |
+| `05_17-dance-coupe-dessous-grand-jete-en-tourant` | ballet/expressive (5/49) | 8.73 | 0.48 | 5.4 | 11 | 0.55/0.57 | 11.13 (RightLeg) | clean |
+| `05_09-dance-glissade-devant-glissade-derriere-attitude` | ballet/expressive (5/49) | 9.57 | 0.49 | 4.8 | 12 | 0.82/0.63 | 13.43 (RightArm) | clean |
+| `05_14-dance-retire-derriere-attitude-arabesque` | ballet/expressive (5/49) | 5.37 | 0.49 | 5.1 | 8 | 0.38/0.48 | 14.33 (RightHand) | clean |
+| `05_20-dance-attitude-arabesque-jete-en-tourant-bending` | ballet/expressive (5/49) | 9.17 | 0.59 | 5.3 | 10 | 0.60/0.72 | 12.58 (LeftLeg) | clean |
+| `49_16-dance-fold-in-from-side-arabesque-curl-inwards` | ballet/expressive (5/49) | 9.50 | 0.68 | 5.6 | 4 | 0.99/0.92 | 5.80 (RightHand) | clean |
+| `05_18-dance-attitude-arabesque-jete-en-tourant-bending` | ballet/expressive (5/49) | 15.27 | 0.72 | 5.2 | 9 | 0.81/0.71 | 9.66 (RightLeg) | clean |
+| `05_12-dance-arms-held-high-pointe-tendue-a-terre-upper` | ballet/expressive (5/49) | 11.30 | 0.78 | 5.0 | 8 | 0.85/0.93 | 6.07 (RightForeArm) | clean |
+| `49_10-dance-fold-in-from-side-arabesque-curl-inwards` | ballet/expressive (5/49) | 11.90 | 0.82 | 6.0 | 13 | 0.99/0.99 | 5.44 (RightHand) | clean |
+| `49_15-static-dance-pose-folded-in-head-lowered-leg-ben` | ballet/expressive (5/49) | 7.93 | 1.00 | 5.8 | 8 | 0.99/0.99 | 5.29 (RightHand) | clean |
+| `103_04-charleston-side-by-side-female` | charleston (93/103) | 4.23 | 0.33 | 4.8 | 8 | 0.48/0.49 | 3.32 (RightHand) | clean |
+| `93_04-charleston-side-by-side-female` | charleston (93/103) | 4.23 | 0.33 | 4.8 | 8 | 0.48/0.49 | 3.32 (RightHand) | clean |
+| `103_05-charleston-side-by-side-male` | charleston (93/103) | 4.57 | 0.45 | 5.4 | 10 | 0.56/0.47 | 3.32 (LeftForeArm) | clean |
+| `93_05-charleston-side-by-side-male` | charleston (93/103) | 4.57 | 0.45 | 5.4 | 10 | 0.56/0.47 | 3.32 (LeftForeArm) | clean |
+| `103_03-charleston-01` | charleston (93/103) | 3.70 | 0.55 | 5.5 | 14 | 0.61/0.52 | 2.60 (RightHand) | clean |
+| `93_03-charleston-01` | charleston (93/103) | 3.70 | 0.55 | 5.5 | 14 | 0.61/0.52 | 2.60 (RightHand) | clean |
+| `93_06-lindyhop2` | charleston (93/103) | 3.37 | 0.75 | 4.9 | 8 | 0.50/0.55 | 2.76 (RightHand) | clean |
+| `103_08-xtra-fancy-charleston` | charleston (93/103) | 4.67 | 0.89 | 4.7 | 7 | 0.32/0.39 | 4.92 (RightHand) | clean |
+| `93_08-xtra-fancy-charleston` | charleston (93/103) | 4.67 | 0.89 | 4.7 | 7 | 0.32/0.39 | 4.92 (RightHand) | clean |
+| `19_15-chicken-dance-2-subjects-subject-b` | chicken dance (pairs, 18-21) | 12.83 | 0.68 | 4.3 | 4 | 0.99/0.99 | 10.30 (RightHand) | clean |
+| `21_01-chicken-dance-2-subjects-subject-b` | chicken dance (pairs, 18-21) | 10.73 | 0.71 | 3.8 | 4 | 0.99/0.99 | 8.32 (RightHand) | clean |
+| `18_15-chicken-dance-2-subjects-subject-a` | chicken dance (pairs, 18-21) | 12.83 | 0.73 | 3.5 | 7 | 0.99/0.99 | 5.58 (RightHand) | clean |
+| `20_01-chicken-dance-2-subjects-subject-a` | chicken dance (pairs, 18-21) | 10.73 | 0.86 | 3.4 | 6 | 0.99/0.99 | 6.10 (RightHand) | clean |
+| `111_05-dance` | general dance (111/113) | 7.73 | 0.92 | 6.9 | 7 | 0.71/0.70 | 3.74 (RightHand) | clean |
+| `113_04-dance` | general dance (111/113) | 8.10 | 0.95 | 4.6 | 4 | 0.60/0.61 | 1.66 (RightHand) | clean |
+| `120_05-mickey-dance` | mickey dance (120) | 11.30 | 0.02 | 3.9 | 14 | 0.62/0.72 | 29.39 (LeftHand) | hand_180_flip(L:9/677) |
+| `120_07-mickey-dance` | mickey dance (120) | 9.30 | 0.24 | 4.0 | 9 | 0.62/0.64 | 1.64 (LeftArm) | clean |
+| `120_06-mickey-dance` | mickey dance (120) | 11.97 | 0.25 | 3.8 | 10 | 0.56/0.54 | 7.64 (LeftHand) | clean |
+| `143_35-macarena-dance` | other | 10.70 | 0.35 | 5.0 | 7 | 0.92/0.89 | 2.60 (RightHand) | clean |
+| `141_12-dance-twist` | other | 4.77 | 0.44 | 10.0 | 9 | 0.17/0.21 | 5.04 (LeftHand) | clean |
+| `143_34-chicken-dance` | other | 6.57 | 0.87 | 5.0 | 7 | 0.81/0.87 | 2.61 (RightHand) | clean |
+| `61_09-salsa-dance` | salsa (pairs, 60/61) | 42.93 | 0.51 | 6.5 | 8 | 0.53/0.48 | 14.06 (RightHand) | clean |
+| `61_13-salsa-dance` | salsa (pairs, 60/61) | 37.87 | 0.51 | 6.4 | 8 | 0.59/0.56 | 10.84 (RightHand) | clean |
+| `61_15-salsa-dance` | salsa (pairs, 60/61) | 35.70 | 0.51 | 6.5 | 8 | 0.63/0.56 | 11.56 (LeftHand) | clean |
+| `60_01-salsa-dance` | salsa (pairs, 60/61) | 37.40 | 0.52 | 5.7 | 4 | 0.63/0.66 | 8.49 (LeftHand) | clean |
+| `61_07-salsa-dance` | salsa (pairs, 60/61) | 34.53 | 0.52 | 6.8 | 9 | 0.59/0.48 | 28.99 (LeftHand) | hand_180_flip(L:4/2071) |
+| `61_14-salsa-dance` | salsa (pairs, 60/61) | 32.50 | 0.52 | 6.3 | 10 | 0.63/0.51 | 10.77 (RightHand) | clean |
+| `61_12-salsa-dance` | salsa (pairs, 60/61) | 28.20 | 0.56 | 6.4 | 7 | 0.61/0.51 | 10.63 (RightHand) | clean |
+| `60_09-salsa-dance` | salsa (pairs, 60/61) | 42.93 | 0.57 | 4.9 | 6 | 0.56/0.60 | 33.07 (LeftHand) | hand_180_flip(L:6/2575,R:20/2575) |
+| `60_08-salsa-dance` | salsa (pairs, 60/61) | 57.03 | 0.59 | 5.4 | 6 | 0.58/0.61 | 16.17 (LeftLeg) | clean |
+| `61_10-salsa-dance` | salsa (pairs, 60/61) | 19.97 | 0.59 | 6.0 | 7 | 0.62/0.58 | 9.62 (RightHand) | clean |
+| `60_11-salsa-dance` | salsa (pairs, 60/61) | 35.17 | 0.61 | 7.6 | 10 | 0.66/0.67 | 14.66 (RightHand) | clean |
+| `61_08-salsa-dance` | salsa (pairs, 60/61) | 57.03 | 0.61 | 7.1 | 8 | 0.58/0.54 | 17.90 (LeftHand) | clean |
+| `61_04-salsa-dance` | salsa (pairs, 60/61) | 31.20 | 0.62 | 6.2 | 8 | 0.62/0.54 | 7.14 (RightHand) | clean |
+| `60_10-salsa-dance` | salsa (pairs, 60/61) | 19.97 | 0.63 | 5.3 | 7 | 0.64/0.67 | 25.40 (RightShin) | clean |
+| `61_11-salsa-dance` | salsa (pairs, 60/61) | 35.17 | 0.64 | 6.7 | 10 | 0.66/0.54 | 30.79 (LeftHand) | hand_180_flip(L:3/2108) |
+| `60_13-salsa-dance` | salsa (pairs, 60/61) | 37.87 | 0.65 | 4.9 | 4 | 0.60/0.67 | 25.94 (RightHand) | clean |
+| `61_01-salsa-dance` | salsa (pairs, 60/61) | 37.40 | 0.65 | 6.2 | 7 | 0.65/0.53 | 10.87 (RightHand) | clean |
+| `60_07-salsa-dance` | salsa (pairs, 60/61) | 34.53 | 0.66 | 5.6 | 6 | 0.62/0.56 | 31.97 (RightHand) | hand_180_flip(R:18/2071) |
+| `61_06-salsa-dance` | salsa (pairs, 60/61) | 29.57 | 0.66 | 6.7 | 8 | 0.61/0.53 | 33.03 (LeftHand) | hand_180_flip(L:5/1772) |
+| `61_03-salsa-dance` | salsa (pairs, 60/61) | 30.53 | 0.67 | 6.5 | 9 | 0.65/0.58 | 11.31 (RightHand) | clean |
+| `60_02-salsa-dance` | salsa (pairs, 60/61) | 35.03 | 0.68 | 5.4 | 5 | 0.63/0.67 | 9.00 (LeftHand) | clean |
+| `60_05-salsa-dance` | salsa (pairs, 60/61) | 28.00 | 0.68 | 4.9 | 4 | 0.64/0.67 | 9.04 (LeftHand) | clean |
+| `60_14-salsa-dance` | salsa (pairs, 60/61) | 32.50 | 0.69 | 5.1 | 4 | 0.64/0.65 | 11.06 (RightForeArm) | clean |
+| `60_12-salsa-dance` | salsa (pairs, 60/61) | 28.20 | 0.74 | 5.0 | 4 | 0.63/0.61 | 11.06 (LeftHand) | clean |
+| `60_15-salsa-dance` | salsa (pairs, 60/61) | 35.70 | 0.74 | 5.3 | 5 | 0.61/0.66 | 9.20 (LeftHand) | clean |
+| `61_02-salsa-dance` | salsa (pairs, 60/61) | 35.03 | 0.74 | 6.3 | 7 | 0.59/0.50 | 11.19 (RightHand) | clean |
+| `60_06-salsa-dance` | salsa (pairs, 60/61) | 29.57 | 0.76 | 5.0 | 5 | 0.60/0.58 | 8.65 (RightHand) | clean |
+| `61_05-salsa-dance` | salsa (pairs, 60/61) | 28.00 | 0.76 | 6.3 | 9 | 0.63/0.55 | 12.05 (RightHand) | clean |
+| `60_04-salsa-dance` | salsa (pairs, 60/61) | 31.20 | 0.79 | 5.2 | 4 | 0.67/0.65 | 9.60 (RightHand) | clean |
+| `60_03-salsa-dance` | salsa (pairs, 60/61) | 30.53 | 0.80 | 5.0 | 4 | 0.68/0.64 | 33.29 (RightHand) | hand_180_flip(R:1687/1830) |
+| `15_12-wash-windows-basketball-dribble-lay-up-shot-pass` | vignettes w/ dance (15) | 75.73 | 0.61 | 3.3 | 7 | 0.99/0.99 | 32.09 (RightHand) | hand_180_flip(L:3/4543,R:1/4543) |
+| `15_04-wash-windows-paint-hand-signals-dance-egyptian-w` | vignettes w/ dance (15) | 187.93 | 0.70 | 3.2 | 7 | 0.97/0.97 | 10.93 (RightHand) | clean |
+| `15_05-wash-windows-paint-hand-signals-dance-egyptian-w` | vignettes w/ dance (15) | 191.27 | 0.75 | 3.3 | 7 | 0.96/0.96 | 20.66 (RightHand) | hand_180_flip(R:1/11474) |
+| `55_01-dance-whirl` | whirl/dance (55) | 15.07 | 0.00 | 5.2 | 9 | 0.53/0.54 | 0.60 (RightHand) | clean |
+| `55_02-lambada-dance` | whirl/dance (55) | 18.20 | 0.07 | 5.3 | 9 | 0.67/0.66 | 0.99 (RightHand) | clean |
