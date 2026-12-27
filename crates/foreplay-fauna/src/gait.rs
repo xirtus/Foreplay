@@ -174,15 +174,17 @@ pub struct Walker {
     /// Which of [`Plan::gaits`], and between two while it changes.
     pub gait: f32,
     feet: [Foot; 4],
+    /// Last planted world position of each forepaw (L/R) for direct-register hind placement.
+    prev_front_toe: [Option<Vec3>; 2],
     /// Bends of neck, nape and head, then the turn, each with its speed.
     neck: [(f32, f32); 4],
     pitch: f32,
     drop: f32,
     lean: f32,
     /// How far the trunk is bent into its turn, and how fast it speeds up.
-    /// The bend has weight: the last number is where it is on its way to.
+    /// Both have weight: the last number is where each is on its way to.
     curl: [f32; 2],
-    push: f32,
+    push: [f32; 2],
     /// How far the shoulders are let down to reach the ground.
     bow: f32,
     /// How high the lips were after the last step, while the head is down.
@@ -421,12 +423,13 @@ impl Walker {
             phase: dice(1, yaw.to_bits() as u64),
             gait: 0.0,
             feet,
+            prev_front_toe: [None; 2],
             neck: [(0.2, 0.0), (0.1, 0.0), (-0.2, 0.0), (0.0, 0.0)],
             pitch: 0.0,
             drop: 0.0,
             lean: 0.0,
             curl: [0.0; 2],
-            push: 0.0,
+            push: [0.0; 2],
             bow: 0.0,
             lips: f32::NAN,
             alarm: 0.0,
@@ -507,7 +510,7 @@ impl Walker {
 
     /// How far a start tips its nose up, in radians; a stop tips it down.
     fn tips(&self) -> f32 {
-        self.way.map_or(0.0, |w| w.squats) * self.push
+        self.way.map_or(0.0, |w| w.squats) * self.push[0]
     }
 
     /// How far a body with this much weight bends into a turn, in radians.
@@ -608,6 +611,34 @@ impl Walker {
         self.feet.map(|f| f.shown())
     }
 
+    fn is_cat(&self) -> bool {
+        matches!(self.plan.skin.wild, Some(crate::wild_coat::Wild::Cat(_)))
+    }
+
+    fn is_fox(&self) -> bool {
+        matches!(
+            self.plan.skin.wild,
+            Some(crate::wild_coat::Wild::Fox | crate::wild_coat::Wild::FoxCartoon)
+        )
+    }
+
+    fn is_canid(&self) -> bool {
+        matches!(
+            self.plan.skin.wild,
+            Some(
+                crate::wild_coat::Wild::Dog
+                    | crate::wild_coat::Wild::Wolf { .. }
+                    | crate::wild_coat::Wild::Coyote
+                    | crate::wild_coat::Wild::Fox
+                    | crate::wild_coat::Wild::FoxCartoon
+            )
+        )
+    }
+
+    fn is_equine(&self) -> bool {
+        matches!(self.plan.name, "riding horse" | "zebra")
+    }
+
     /// Puts it somewhere else in the middle of its movement, turned by `turn` about the upright.
     pub fn bring(&mut self, to: Vec3, turn: f32) {
         let was = self.at;
@@ -617,6 +648,11 @@ impl Walker {
             f.from = to + q * (f.from - was);
             f.late.off = f.late.off.map(|v| q * v);
             f.seen = (to + q * (f.seen.0 - was), q * f.seen.1);
+        }
+        for slot in &mut self.prev_front_toe {
+            if let Some(p) = slot {
+                *p = to + q * (*p - was);
+            }
         }
         self.at = to;
         self.yaw += turn;
@@ -734,6 +770,7 @@ impl Walker {
                 f.toe.y = ground(vec2(f.toe.x, f.toe.z));
                 f.seen.0 = f.toe;
             }
+            self.prev_front_toe = [Some(self.feet[0].toe), Some(self.feet[1].toe)];
         }
         self.time += dt;
         self.howls(dt, want.head == Head::Howl);
@@ -760,6 +797,7 @@ impl Walker {
                 f.toe.y = ground(vec2(f.toe.x, f.toe.z));
                 f.air = None;
             }
+            self.prev_front_toe = [Some(self.feet[0].toe), Some(self.feet[1].toe)];
         } else if self.set {
             // The body comes over them as the hind end gets up.
             let p = flat(self.yaw, 0.0, (was - self.rest.ends[1]) * self.lies.ahead * h);
@@ -862,7 +900,9 @@ impl Walker {
             5.0 * quick,
             dt,
         );
-        self.push = toward(self.push, gain, 7.0 * quick, dt);
+        // Double-ease push like curl so acceleration onset never kinks the head.
+        self.push[1] = toward(self.push[1], gain, 7.0 * quick, dt);
+        self.push[0] = toward(self.push[0], self.push[1], 7.0 * quick, dt);
         self.curl[1] = toward(self.curl[1], self.bent(want.turn), 4.0 * quick, dt);
         self.curl[0] = toward(self.curl[0], self.curl[1], 4.0 * quick, dt);
         // Down as soon as a leg needs it. At a walk it stays about as low as its
@@ -1003,9 +1043,11 @@ impl Walker {
         let hastes = 1.0 + (furthest / (0.35 * h) - 1.0).clamp(0.0, 1.0) * (2.0 * turn.abs()).min(1.0);
         // Sitting down it takes its time.
         let hastes = if self.comes > 0.0 { 0.75 * hastes } else { hastes };
+        let direct_register = self.is_cat() || self.is_fox();
+        let raw_turn = turn;
         for i in 0..4 {
             let mut home = self.plan.bones[self.plan.legs[i].foot].tail;
-            if i >= 2 && matches!(self.plan.skin.wild, Some(crate::wild_coat::Wild::Cat(_))) {
+            if i >= 2 && self.is_cat() {
                 // A cat that stands with its hind feet behind it walks with them
                 // under its hips, and no further ahead: there a leg is too short
                 // for its stride, and the body would drop at every step.
@@ -1048,6 +1090,21 @@ impl Walker {
                 let left = f.air.map_or(0.0, |s| (1.0 - s) * (1.0 - duty) / rate);
                 let soon = left + 0.5 * duty / rate;
                 land = self.foot_beside(under(self.speed * soon, soon), ground);
+                // Direct-register hind-into-front paw placement on cats and foxes
+                // during slow walks and stalks, smoothly gated by gait and turn reach.
+                if direct_register && i >= 2 {
+                    if let Some(print) = self.prev_front_toe[i - 2] {
+                        let slow = (1.0 - self.gait).clamp(0.0, 1.0);
+                        let direct_w = slow * (0.72 + 0.28 * self.creep).clamp(0.0, 1.0);
+                        let drift = vec2(print.x - land.x, print.z - land.z).length();
+                        let valid = ((0.60 * h - drift) / (0.20 * h)).clamp(0.0, 1.0);
+                        let w = direct_w * valid;
+                        if w > 0.0 {
+                            let target = vec3(print.x, ground(vec2(print.x, print.z)), print.z);
+                            land = land.lerp(target, w);
+                        }
+                    }
+                }
                 if f.air.is_none() {
                     let gone = vec2(self.at.x - f.toe.x, self.at.z - f.toe.z).dot(way) + home.z;
                     lags = lags.max(gone - (part - 0.5 * duty) / rate * self.speed);
@@ -1096,6 +1153,9 @@ impl Walker {
                     } else if was.is_some() {
                         f.toe = land;
                         f.toe.y = ground(vec2(land.x, land.z));
+                        if i < 2 {
+                            self.prev_front_toe[i] = Some(f.toe);
+                        }
                     }
                     let off = if moving {
                         ((part / duty - 0.72) / 0.28).max(0.0)
@@ -1107,7 +1167,24 @@ impl Walker {
                     } else {
                         0.0
                     };
-                    f.roll = toward(f.roll, over * push * off * off - load, 60.0 * quick, dt);
+                    let pad_compress = if self.plan.paws.is_some() {
+                        0.055 * (f.hold * (1.0 - 0.3 * self.creep)).clamp(0.0, 1.0)
+                    } else {
+                        0.025 * f.hold.clamp(0.0, 1.0)
+                    };
+                    // Outer paws absorb slightly more lateral roll compression in turns.
+                    let outer = if i % 2 == 1 {
+                        raw_turn.max(0.0)
+                    } else {
+                        (-raw_turn).max(0.0)
+                    };
+                    let turn_load = (outer * self.speed / 9.81).clamp(0.0, 0.25) * 0.22;
+                    f.roll = toward(
+                        f.roll,
+                        over * push * off * off - load - pad_compress - turn_load,
+                        60.0 * quick,
+                        dt,
+                    );
                 }
             }
             // Faster means more weight on each foot for less time.
@@ -1513,12 +1590,31 @@ impl Walker {
         // Lowest when the legs are loaded, highest in the air.
         let bob = -go * self.between(|g| g.bob[0] * wave(g.bob[1], g.bob[2]));
         let rock = -go * self.between(|g| g.rock[0] * wave(g.rock[1], g.rock[2]));
-        let sway = go * self.between(|g| g.sway) * wave(1.0, 0.32);
-        let arch = 0.02 + self.coil[0] + go * self.between(|g| g.arch[0] * (wave(1.0, g.arch[1]) + 0.12));
+        // Subtle traveling S-wave (lateral) and dorsoventral wave across PELVIS -> LOIN -> CHEST.
+        let flex = if self.is_cat() {
+            1.0
+        } else if self.is_canid() {
+            0.45
+        } else {
+            0.0
+        };
+        let sway_lag = 0.085 * flex;
+        let arch_lag = 0.075 * flex;
+        let sway_amp = go * self.between(|g| g.sway);
+        let sway_pelvis = sway_amp * wave(1.0, 0.32 - sway_lag);
+        let sway = sway_amp * wave(1.0, 0.32);
+        let sway_chest = sway_amp * wave(1.0, 0.32 + sway_lag);
+        let arch_pelvis = 0.02
+            + self.coil[0]
+            + go * self.between(|g| g.arch[0] * (wave(1.0, g.arch[1] - arch_lag) + 0.12));
+        let arch_chest = 0.02
+            + self.coil[0]
+            + go * self.between(|g| g.arch[0] * (wave(1.0, g.arch[1] + arch_lag) + 0.12));
         let breath = 0.004 * (self.time * (1.6 + 2.0 * self.gait)).sin();
 
         let w = self.writhes();
-        let arch = arch + w.arch;
+        let arch_pelvis = arch_pelvis + w.arch;
+        let arch_chest = arch_chest + w.arch;
         let [fore, hind] = self.rest.ends;
         let kneel = ((fore - hind) * self.keel / (0.95 * h)).atan();
         let turn = Quat::from_rotation_y(self.yaw)
@@ -1531,17 +1627,17 @@ impl Walker {
         let still = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch);
         let place = |p: Vec3| self.at + lift + still * (mid - pivot) + turn * (p - mid);
         let b = &self.plan.bones;
-        // The loin leads: chest and pelvis bend away from it.
+        // The loin leads: chest and pelvis bend away from it with traveling phase lag.
         pose[bone::LOIN] = (turn, place(b[bone::LOIN].head));
-        let hips = Quat::from_rotation_x(-arch)
-            * Quat::from_rotation_y(sway * 1.5 - 0.45 * self.curl[0] - 0.5 * w.curl)
-            * Quat::from_rotation_z(sway * 1.6);
+        let hips = Quat::from_rotation_x(-arch_pelvis)
+            * Quat::from_rotation_y(sway_pelvis * 1.5 - 0.45 * self.curl[0] - 0.5 * w.curl)
+            * Quat::from_rotation_z(sway_pelvis * 1.6);
         pose[bone::PELVIS] = (turn * hips, place(b[bone::PELVIS].head));
         self.joint(
             pose,
             bone::CHEST,
-            Quat::from_rotation_x(arch * 0.55 + breath)
-                * Quat::from_rotation_y(0.55 * self.curl[0] - sway + 0.5 * w.curl),
+            Quat::from_rotation_x(arch_chest * 0.55 + breath)
+                * Quat::from_rotation_y(0.55 * self.curl[0] - sway_chest + 0.5 * w.curl),
         );
         self.sat(pose);
         self.stretched(pose);
@@ -1616,6 +1712,21 @@ impl Walker {
                 pose[id].0 = hunt::lifted(turn, bone, least - at.y, self.yaw, 0.0);
             }
         }
+        // Angular-momentum tail counterbalance whip for cats, foxes, and dogs
+        // during turns (`curl`, `lean`), acceleration (`push`), and leaps.
+        let whip_species = if self.is_cat() || self.is_fox() {
+            1.0
+        } else if self.is_canid() {
+            0.7
+        } else {
+            0.0
+        };
+        // On a left turn (turn > 0): curl[0] > 0 and lean < 0.
+        // Because the tail extends along -Z, +Y yaw swings the tail tip toward -X
+        // (outward right), so +k_yaw * curl and -k_lean * lean reinforce (matching drag()).
+        let tail_whip_lat =
+            (whip_species * (0.55 * self.curl[0] - 0.85 * self.lean)).clamp(-0.75, 0.75);
+        let tail_whip_acc = (whip_species * (-0.35 * self.push[0])).clamp(-0.45, 0.45);
         // The tail hangs and flicks; in alarm it goes up like a flag.
         let beat = self.time * 0.31 + self.plan.seed as f32 * 0.61;
         // A wild dog does not flick at flies: its tail only sways a little.
@@ -1628,10 +1739,20 @@ impl Walker {
         self.joint(
             &mut pose,
             bone::TAIL,
-            Quat::from_rotation_z(wag)
+            Quat::from_rotation_y(tail_whip_lat * 0.45)
+                * Quat::from_rotation_z(wag)
                 // A creeping cat keeps its long tail off the ground, out behind,
                 // and a fox's brush trails after it through the air.
-                * Quat::from_rotation_x(0.05 + self.plan.flag * self.alarm + if self.plan.tail_bones().is_empty() { (0.4 * self.creep + 0.9 * self.hush) * self.brush() } else { 0.16 * self.creep }),
+                * Quat::from_rotation_x(
+                    0.05
+                        + self.plan.flag * self.alarm
+                        + tail_whip_acc * 0.30
+                        + if self.plan.tail_bones().is_empty() {
+                            (0.4 * self.creep + 0.9 * self.hush) * self.brush()
+                        } else {
+                            0.16 * self.creep
+                        },
+                ),
         );
         if self.sit.part > 0.0 {
             self.tucks(&mut pose, bone::TAIL);
@@ -1657,10 +1778,13 @@ impl Walker {
         let steers = 0.9 * self.steers;
         for (i, id) in long.enumerate().filter(|_| self.tail.is_empty()) {
             let t = (i as f32 + 1.0) / count;
+            let seg_scale = 0.35 + 0.65 * t;
             let swing =
                 (self.time * 1.15 - 1.5 * t + self.plan.seed as f32).sin() * (0.05 + 0.09 * t)
-                    + steers * 0.14 * (self.time * 4.3 - 2.2 * t).sin();
-            let curl = (self.time * 0.7 - 1.1 * t).sin() * 0.07 * t;
+                    + steers * 0.14 * (self.time * 4.3 - 2.2 * t).sin()
+                    + tail_whip_lat * 0.55 * seg_scale;
+            let curl = (self.time * 0.7 - 1.1 * t).sin() * 0.07 * t
+                + tail_whip_acc * 0.35 * seg_scale;
             let rest = self.plan.bones[id];
             let was = self.plan.bones[rest.parent.unwrap_or(id)];
             let fall = |b: crate::plan::Bone| (b.head.y - b.tail.y).atan2(b.head.z - b.tail.z);
@@ -1794,10 +1918,17 @@ impl Walker {
             // Lying, it has let go of its shoulder blades.
             let lets = 1.0 - self.rest.ends[usize::from(!leg.front)];
             self.joint(pose, blade, Quat::from_rotation_x(-ease * lets));
-            // Creeping, the chest hangs low between the shoulder blades, and the
-            // one that carries stands out most.
-            let bears = 0.02 + 0.035 * foot.hold;
-            pose[blade].1 += base.0 * Vec3::Y * (bears * self.creep * self.plan.hip);
+            // Dorsal scapula vertical plunge: un-gated from creep-only on cats so
+            // loaded forelimbs glide visibly through every walk/stalk stride, with
+            // subtler rise on dogs/canids and horses.
+            let plunge = if self.is_cat() {
+                0.015 * self.creep + 0.038 * foot.hold * (0.45 + 0.55 * self.creep)
+            } else if self.is_canid() || self.is_equine() {
+                (0.012 + 0.020 * self.creep) * foot.hold
+            } else {
+                (0.02 + 0.035 * foot.hold) * self.creep
+            };
+            pose[blade].1 += base.0 * Vec3::Y * (plunge * lets * self.plan.hip);
         }
         self.joint(pose, leg.upper, Quat::IDENTITY);
         let start = pose[leg.upper].1;
@@ -2121,5 +2252,126 @@ mod tests {
                 assert!(share < 0.035, "{} at {speed} m/s: {:.0} mm up and down", plan.name, (top - low) * 1e3);
             }
         }
+    }
+
+    #[test]
+    fn gait_direct_register_scapula_plunge_tail_whip_pad_roll_and_double_eased_push() {
+        // 1. Direct-register hind-into-front paw placement on cats and foxes during slow walk.
+        for plan in [Plan::puma(3), Plan::fox(3)] {
+            let h = plan.hip;
+            let mut w = Walker::new(&plan, Vec3::ZERO, 0.0);
+            let want = Intent::go(0.55 * h.sqrt());
+            let mut min_register_err = f32::INFINITY;
+            let mut was = w.standing();
+            for _ in 0..1600 {
+                w.step(0.005, &want, |_| 0.0);
+                let now = w.standing();
+                if now[2] && !was[2] {
+                    if let Some(print) = w.prev_front_toe[0] {
+                        let hind = w.feet[2].toe;
+                        let err = vec2(hind.x - print.x, hind.z - print.z).length();
+                        min_register_err = min_register_err.min(err);
+                    }
+                }
+                was = now;
+            }
+            assert!(
+                min_register_err < 0.25 * h,
+                "{}: expected direct-register hind print near forepaw, got {min_register_err} (hip={h})",
+                plan.name
+            );
+        }
+
+        // 2. Un-gated dorsal scapula vertical plunge on walking cats (creep = 0).
+        let cat = Plan::puma(3);
+        if let Some(blade) = cat.legs[0].blade {
+            let mut w = Walker::new(&cat, Vec3::ZERO, 0.0);
+            let want = Intent::go(0.7 * cat.hip.sqrt());
+            let mut min_y = f32::INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            for _ in 0..1000 {
+                w.step(0.005, &want, |_| 0.0);
+                let pose = w.pose().joints;
+                let chest = pose[bone::CHEST];
+                let local = chest.0.inverse() * (pose[blade].1 - chest.1);
+                min_y = min_y.min(local.y);
+                max_y = max_y.max(local.y);
+            }
+            assert!(
+                (max_y - min_y) > 0.005 * cat.hip,
+                "expected non-zero scapula vertical plunge during un-crept cat walk: {}",
+                max_y - min_y
+            );
+        }
+
+        // 3. Tail whip counterbalance responds outward on a sharp left turn.
+        let mut straight = Walker::new(&cat, Vec3::ZERO, 0.0);
+        let mut turning = Walker::new(&cat, Vec3::ZERO, 0.0);
+        straight.phase = 0.25;
+        turning.phase = 0.25;
+        let straight_go = Intent::go(1.8 * cat.hip.sqrt());
+        let turn_go = Intent {
+            turn: 1.6,
+            ..straight_go
+        };
+        for _ in 0..120 {
+            straight.step(0.01, &straight_go, |_| 0.0);
+            turning.step(0.01, &turn_go, |_| 0.0);
+        }
+        let s_pose = straight.pose().joints;
+        let t_pose = turning.pose().joints;
+        let s_tail_local = s_pose[bone::PELVIS].0.inverse() * s_pose[bone::TAIL].0;
+        let t_tail_local = t_pose[bone::PELVIS].0.inverse() * t_pose[bone::TAIL].0;
+        assert!(
+            s_tail_local.angle_between(t_tail_local) > 0.05,
+            "expected tail whip angle shift during sharp turn"
+        );
+        let tip_axis = cat.bones[bone::TAIL].tail - cat.bones[bone::TAIL].head;
+        let s_tip_x = (s_tail_local * tip_axis).x;
+        let t_tip_x = (t_tail_local * tip_axis).x;
+        assert!(
+            t_tip_x < s_tip_x - 0.01 * cat.hip,
+            "left turn should whip tail outward right (-X): turn_x={t_tip_x} straight_x={s_tip_x}"
+        );
+
+        // 4. Outer paw absorbs more lateral roll compression in a turn.
+        let mut left_turn = Walker::new(&cat, Vec3::ZERO, 0.0);
+        left_turn.feet[0].air = None;
+        left_turn.feet[1].air = None;
+        left_turn.feet[0].hold = 0.8;
+        left_turn.feet[1].hold = 0.8;
+        left_turn.speed = 2.0;
+        left_turn.walk(0.05, 1.0, false, false, 2.0, &|_| 0.0);
+        assert!(
+            left_turn.feet[1].roll < left_turn.feet[0].roll,
+            "outer right paw should compress more on left turn: r={} l={}",
+            left_turn.feet[1].roll,
+            left_turn.feet[0].roll
+        );
+
+        // 5. Trunk traveling phase lag yields non-identical pelvis vs chest sway at stride phase.
+        let mut cat_w = Walker::new(&cat, Vec3::ZERO, 0.0);
+        cat_w.speed = 0.7 * cat.hip;
+        cat_w.phase = 0.32;
+        let mut pose = vec![(Quat::IDENTITY, Vec3::ZERO); cat_w.plan.bones.len()];
+        cat_w.trunk(&mut pose);
+        let pelvis_rel = pose[bone::LOIN].0.inverse() * pose[bone::PELVIS].0;
+        let chest_rel = pose[bone::LOIN].0.inverse() * pose[bone::CHEST].0;
+        assert!(pelvis_rel.angle_between(chest_rel) > 1e-4);
+
+        // 6. Double-eased push starts with zero slope (push[0] lags push[1] smoothly).
+        let tiger = Plan::tiger(1);
+        let mut tw = Walker::new(&tiger, Vec3::ZERO, 0.0);
+        let p0 = tw.push[0];
+        tw.step(1.0 / 120.0, &Intent::go(2.5), |_| 0.0);
+        let dp1 = tw.push[0] - p0;
+        let p1 = tw.push[0];
+        tw.step(1.0 / 120.0, &Intent::go(2.5), |_| 0.0);
+        let dp2 = tw.push[0] - p1;
+        assert!(
+            dp1 >= 0.0 && dp2 > dp1 && tw.push[0] < tw.push[1],
+            "expected smooth second-order push onset: dp1={dp1} dp2={dp2} p={:?}",
+            tw.push
+        );
     }
 }
