@@ -1,7 +1,9 @@
 //! Which step of a frame the game is in, for a host that watches from a thread of its own: when a
-//! frame hangs, the watcher can say where. One relaxed store per step.
+//! frame hangs, the watcher can say where, and how long each step takes ([`spent`]).
 
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::time::Instant;
 
 macro_rules! steps {
     ($($id:ident = $name:literal),+ $(,)?) => {
@@ -9,6 +11,7 @@ macro_rules! steps {
         #[repr(u32)]
         pub enum Step { $($id),+ }
         const NAMES: &[&str] = &[$($name),+];
+        const IDS: [&str; NAMES.len()] = [$(stringify!($id)),+];
     };
 }
 
@@ -17,9 +20,14 @@ steps! {
     Game = "game ticks",
     Scene = "game frame",
     Target = "picture target",
-    Prepare = "moving things",
+    Meet = "meeting moving things",
+    Prepare = "sorting moving things",
+    Pack = "copying moving things",
     Skin = "skinning",
     Views = "views and sky",
+    Ground = "grass and marks on the ground",
+    Frame = "lights and cameras",
+    Skyline = "skyline",
     Choose = "choosing what is in view",
     Instances = "instance uploads",
     Falls = "falls",
@@ -35,8 +43,28 @@ static NOW: AtomicU32 = AtomicU32::new(0);
 /// Parts of the parallel choosing that have begun and ended, over all frames.
 static PARTS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 
+/// Microseconds in each step so far, over all threads.
+static SPENT: [AtomicU64; NAMES.len()] = [const { AtomicU64::new(0) }; NAMES.len()];
+
+thread_local! {
+    /// The step this thread is in, and since when.
+    static HERE: Cell<Option<(Step, Instant)>> = const { Cell::new(None) };
+}
+
 pub(crate) fn at(step: Step) {
     NOW.store(step as u32, Relaxed);
+    let now = Instant::now();
+    if let Some((was, since)) = HERE.replace(Some((step, now))) {
+        SPENT[was as usize].fetch_add((now - since).as_micros() as u64, Relaxed);
+    }
+}
+
+/// Milliseconds a frame in each step that took any, `frames` since the last call: `Game=5.1 Scene=9.0 ...`.
+/// The game's thread and the one that records its pictures go through their steps side by side.
+#[must_use]
+pub fn spent(frames: u32) -> String {
+    let all = SPENT.each_ref().map(|s| s.swap(0, Relaxed) as f64 / 1000.0 / f64::from(frames.max(1)));
+    IDS.iter().zip(all).filter(|(_, ms)| *ms >= 0.05).map(|(id, ms)| format!("{id}={ms:.1}")).collect::<Vec<_>>().join(" ")
 }
 
 /// Counts one part of [`Step::Choose`] from now until the result is dropped.
@@ -74,5 +102,15 @@ mod tests {
         assert_eq!(NAMES.len(), Step::Times as usize + 1);
         assert_eq!(NAMES[Step::Choose as usize], "choosing what is in view");
         assert_eq!(NAMES[Step::Wait as usize], "waiting for the picture");
+    }
+
+    #[test]
+    fn the_time_goes_to_the_step_it_was_spent_in() {
+        at(Step::Skyline);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        at(Step::Copy);
+        let all = spent(2);
+        let ms: f32 = all.split(' ').find_map(|s| s.strip_prefix("Skyline=")).expect("it took some").parse().expect("a number");
+        assert!(ms >= 10.0, "{all}");
     }
 }
