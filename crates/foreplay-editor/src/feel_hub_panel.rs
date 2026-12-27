@@ -76,11 +76,11 @@ impl Default for FeelHubState {
 }
 
 /// Handles the hub hotkeys. Call once per frame before drawing.
-pub fn handle_hotkeys(app: &mut ForeplayEditorApp, input: &egui::InputState) {
-    if input.key_pressed(egui::Key::F8) {
+pub fn handle_hotkeys(app: &mut ForeplayEditorApp, f8_pressed: bool, f9_pressed: bool) {
+    if f8_pressed {
         app.feel_hub_state.open = !app.feel_hub_state.open;
     }
-    if input.key_pressed(egui::Key::F9) {
+    if f9_pressed {
         toggle_ab(app);
     }
 }

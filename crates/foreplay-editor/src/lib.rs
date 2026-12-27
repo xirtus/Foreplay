@@ -1173,10 +1173,35 @@ func _physics_process(delta: float) -> void:
         }
 
         // Handle global Undo/Redo, Tab Shell Switch, & Modal keyboard shortcuts
-        let input = ui.input(|i| i.clone());
-        let cmd_or_ctrl = input.modifiers.command || input.modifiers.ctrl;
         let shortcuts = !ui.ctx().egui_wants_keyboard_input() && self.active_modal.is_none();
-        if shortcuts && input.key_pressed(Key::Tab) && !cmd_or_ctrl {
+        let (cmd_or_ctrl, shift, alt, tab, p, a, z, y, f8, f9) = ui.input(|i| {
+            let cmd_or_ctrl = i.modifiers.command || i.modifiers.ctrl;
+            let (shift, alt) = (i.modifiers.shift, i.modifiers.alt);
+            let (tab, p, a, z, y) = if shortcuts {
+                (
+                    i.key_pressed(Key::Tab),
+                    i.key_pressed(Key::P),
+                    i.key_pressed(Key::A),
+                    i.key_pressed(Key::Z),
+                    i.key_pressed(Key::Y),
+                )
+            } else {
+                (false, false, false, false, false)
+            };
+            (
+                cmd_or_ctrl,
+                shift,
+                alt,
+                tab,
+                p,
+                a,
+                z,
+                y,
+                i.key_pressed(Key::F8),
+                i.key_pressed(Key::F9),
+            )
+        });
+        if shortcuts && tab && !cmd_or_ctrl {
             self.worldcraft.shell = match self.worldcraft.shell {
                 worldcraft::WorkspaceShell::Worldcraft => {
                     worldcraft::WorkspaceShell::StudioObsidian
@@ -1187,23 +1212,23 @@ func _physics_process(delta: float) -> void:
             };
         }
         if shortcuts {
-            if cmd_or_ctrl && input.modifiers.shift && input.key_pressed(Key::P) {
+            if cmd_or_ctrl && shift && p {
                 self.active_modal = Some(ActiveModal::CommandPalette);
-            } else if input.modifiers.alt && input.key_pressed(Key::P) {
+            } else if alt && p {
                 self.active_modal = Some(ActiveModal::ProjectSettings);
-            } else if cmd_or_ctrl && input.key_pressed(Key::A) {
+            } else if cmd_or_ctrl && a {
                 self.active_modal = Some(ActiveModal::CreateNodeDialog);
-            } else if cmd_or_ctrl && input.key_pressed(Key::Z) {
-                if input.modifiers.shift {
+            } else if cmd_or_ctrl && z {
+                if shift {
                     self.redo();
                 } else {
                     self.undo();
                 }
-            } else if cmd_or_ctrl && input.key_pressed(Key::Y) {
+            } else if cmd_or_ctrl && y {
                 self.redo();
             }
         }
-        crate::feel_hub_panel::handle_hotkeys(self, &input);
+        crate::feel_hub_panel::handle_hotkeys(self, f8, f9);
 
         match self.worldcraft.shell {
             worldcraft::WorkspaceShell::Worldcraft => {

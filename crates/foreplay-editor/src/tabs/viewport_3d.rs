@@ -1318,31 +1318,46 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     painter.rect_filled(rect, 0.0, bg_color);
 
     // Handle Camera Controls (macOS 120Hz Trackpad & Mouse Ergonomics)
-    let input = ui.input(|i| i.clone());
-    if response.dragged_by(PointerButton::Secondary) || response.dragged_by(PointerButton::Middle) {
-        if input.modifiers.shift {
-            app.camera_3d.pan(response.drag_delta());
-        } else {
-            app.camera_3d.orbit(response.drag_delta());
-        }
-    }
-
-    if response.hovered() {
-        // Trackpad pinch-to-zoom gesture
-        let pinch = input.zoom_delta();
-        if (pinch - 1.0).abs() > 0.001 {
-            app.camera_3d.zoom(1.0 / pinch);
-        }
-
-        // Smooth two-finger scroll-pan & wheel zoom
-        if input.smooth_scroll_delta != Vec2::ZERO && !response.dragged() {
-            if input.modifiers.command || input.modifiers.ctrl {
-                let factor = 1.0 - input.smooth_scroll_delta.y * 0.002;
-                app.camera_3d.zoom(factor);
-            } else if input.modifiers.shift {
-                app.camera_3d.pan(input.smooth_scroll_delta * 0.5);
+    let dragged_cam =
+        response.dragged_by(PointerButton::Secondary) || response.dragged_by(PointerButton::Middle);
+    let hovered = response.hovered();
+    if dragged_cam || hovered {
+        let (shift, cmd_or_ctrl, pinch, scroll_delta) = ui.input(|i| {
+            (
+                i.modifiers.shift,
+                i.modifiers.command || i.modifiers.ctrl,
+                if hovered { i.zoom_delta() } else { 1.0 },
+                if hovered {
+                    i.smooth_scroll_delta
+                } else {
+                    Vec2::ZERO
+                },
+            )
+        });
+        if dragged_cam {
+            if shift {
+                app.camera_3d.pan(response.drag_delta());
             } else {
-                app.camera_3d.orbit(input.smooth_scroll_delta * 0.4);
+                app.camera_3d.orbit(response.drag_delta());
+            }
+        }
+
+        if hovered {
+            // Trackpad pinch-to-zoom gesture
+            if (pinch - 1.0).abs() > 0.001 {
+                app.camera_3d.zoom(1.0 / pinch);
+            }
+
+            // Smooth two-finger scroll-pan & wheel zoom
+            if scroll_delta != Vec2::ZERO && !response.dragged() {
+                if cmd_or_ctrl {
+                    let factor = 1.0 - scroll_delta.y * 0.002;
+                    app.camera_3d.zoom(factor);
+                } else if shift {
+                    app.camera_3d.pan(scroll_delta * 0.5);
+                } else {
+                    app.camera_3d.orbit(scroll_delta * 0.4);
+                }
             }
         }
     }
