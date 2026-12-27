@@ -2886,6 +2886,7 @@ dependencies = [
  "foreplay-fps",
  "foreplay-gameplay",
  "foreplay-iguazu",
+ "foreplay-ir",
  "foreplay-motion",
  "foreplay-people",
  "foreplay-persona",
