@@ -386,7 +386,7 @@ def take(
 
     state = claim_state(found["body"])
     mark = claim_mark(found["body"])
-    expected_updated_at = found.get("updated_at")
+    expected_body = found.get("body")
     nonce = secrets.token_hex(12)
     my_nonce_mark = nonce_mark(nonce)
     created, _ = api_with_meta(
@@ -408,7 +408,7 @@ def take(
         or my_nonce_mark not in (mine_comment.get("body") or "")
         or latest.get("state") == "closed"
         or claim_mark(latest["body"]) != mark
-        or (expected_updated_at is not None and latest.get("updated_at") != expected_updated_at)
+        or latest.get("body") != expected_body
     ):
         _lose_claim(number, mine)
 
