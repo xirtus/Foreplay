@@ -358,9 +358,11 @@ impl Place {
         for layer in self.wound.layers() {
             self.adds(&mut mesh, &layer);
         }
-        for d in &self.wound.drops {
-            drops(&mut mesh, &self.ground, d.at, d.much, d.fell);
+        for d in self.wound.drops.iter().filter(|d| !d.fell) {
+            drop(&mut mesh, d.at, d.much);
         }
+        let fell = self.wound.drops.iter().filter(|d| d.fell);
+        puddle(&mut mesh, &self.ground, fell.map(|d| (d.at, d.much)));
         mesh
     }
 
@@ -450,46 +452,99 @@ fn sore(c: &Corner, rough: f32, hair: f32, grain: Vec3) -> Vertex {
     v
 }
 
-/// A drop of blood in the air, or the spot it made on the ground.
-fn drops(mesh: &mut Mesh, ground: &Under, at: Vec3, much: f32, fell: bool) {
+const BLOOD: [f32; 3] = [0.030, 0.0022, 0.0018];
+
+/// A drop of blood in the air.
+fn drop(mesh: &mut Mesh, at: Vec3, much: f32) {
     let ball = (much * 0.75 / std::f32::consts::PI).cbrt();
-    // Half a millimetre thick when it lies, but for what the ground drinks.
-    let wide = if fell { (much / (std::f32::consts::PI * 3.0e-4)).sqrt() } else { ball };
-    let up = if fell {
-        let h = |x: f32, z: f32| ground.at(at + Vec3::new(x, 0.0, z));
-        Vec3::new(h(-0.03, 0.0) - h(0.03, 0.0), 0.06, h(0.0, -0.03) - h(0.0, 0.03)).normalize_or(Vec3::Y)
-    } else {
-        Vec3::Y
-    };
-    let side = up.any_orthonormal_vector();
-    let along = up.cross(side);
     let first = mesh.vertices.len() as u32;
-    let colour = [0.030, 0.0022, 0.0018];
     const N: u32 = 8;
-    let mut add = |p: Vec3, n: Vec3| {
-        let mut v = Vertex::new(p, n, colour, SORE);
-        (v.uv, v.hinge, v.skin) = ([0.14, 0.0], [1.0, 0.0, 0.0], packed(Vec3::ZERO));
-        mesh.vertices.push(v);
+    let round = (0..N).map(|i| i as f32 / N as f32 * std::f32::consts::TAU).map(|a| Vec3::new(a.cos(), 0.0, -a.sin()));
+    for n in [Vec3::Y, Vec3::NEG_Y].into_iter().chain(round) {
+        mesh.vertices.push(wet(at + n * ball, n, BLOOD));
+    }
+    for i in 0..N {
+        let [a, b] = [first + 2 + i, first + 2 + (i + 1) % N];
+        mesh.indices.extend([first, b, a, first + 1, a, b]);
+    }
+}
+
+fn wet(at: Vec3, normal: Vec3, colour: [f32; 3]) -> Vertex {
+    let mut v = Vertex::new(at, normal, colour, SORE);
+    (v.uv, v.hinge, v.skin) = ([0.14, 0.0], [1.0, 0.0, 0.0], packed(Vec3::ZERO));
+    v
+}
+
+/// The blood that lies on the ground: drops that touch are one puddle. Every one gives its share
+/// to a grid, and where that is thick enough there is a skin of blood with a round edge.
+fn puddle(mesh: &mut Mesh, ground: &Under, spots: impl Iterator<Item = (Vec3, f32)>) {
+    const STEP: f32 = 0.003;
+    // Thinner than this the ground has drunk it, and so high it stands at most: guesses.
+    const LEAST: f32 = 1.2e-4;
+    const HIGH: f32 = 0.0022;
+    // How thick it is there, and how much of it lies how far above the land as we know it.
+    let mut thick: HashMap<[i32; 2], [f32; 2]> = HashMap::new();
+    for (at, much) in spots {
+        // A drop runs out until it is a third of a millimetre thick.
+        let r = 1.5 * (much / (std::f32::consts::PI * 3.0e-4)).sqrt().max(STEP);
+        let off = at.y - ground.at(at);
+        let [x, z] = [at.x, at.z].map(|k| (k / STEP).round() as i32);
+        let n = (r / STEP).ceil() as i32;
+        for (i, j) in (x - n..=x + n).flat_map(|i| (z - n..=z + n).map(move |j| (i, j))) {
+            let q = (Vec2::new(i as f32, j as f32) * STEP).distance_squared(Vec2::new(at.x, at.z)) / (r * r);
+            if q < 1.0 {
+                let t = 3.0 * much / (std::f32::consts::PI * r * r) * (1.0 - q) * (1.0 - q);
+                let to = thick.entry([i, j]).or_default();
+                *to = [to[0] + t, to[1] + t * off];
+            }
+        }
+    }
+    let of = |i: i32, j: i32| thick.get(&[i, j]).map_or(0.0, |t| t[0]);
+    let high = |t: f32| HIGH * (1.0 - (-(t - LEAST).max(0.0) / 3.0e-4).exp());
+    let node = |i: i32, j: i32| {
+        let p = Vec3::new(i as f32 * STEP, 0.0, j as f32 * STEP);
+        let t = of(i, j);
+        let off = thick.get(&[i, j]).map_or(0.0, |t| t[1] / t[0].max(1e-9));
+        let rise = |a: [i32; 2], b: [i32; 2]| {
+            let land = |k: [i32; 2]| ground.at(Vec3::new(k[0] as f32 * STEP, 0.0, k[1] as f32 * STEP));
+            (land(b) - land(a) + high(of(b[0], b[1])) - high(of(a[0], a[1]))) / (2.0 * STEP)
+        };
+        let normal = Vec3::new(-rise([i - 1, j], [i + 1, j]), 1.0, -rise([i, j - 1], [i, j + 1])).normalize();
+        (p.with_y(ground.at(p) + off + 0.0012 + high(t)), normal, t)
     };
-    let lift = if fell { 0.0025 } else { ball };
-    add(at + up * lift, up);
-    for i in 0..N {
-        let a = i as f32 / N as f32 * std::f32::consts::TAU;
-        let out = side * a.cos() + along * a.sin();
-        // No spot is quite round.
-        let r = wide * if fell { 1.0 + 0.22 * (at.x * 997.0 + 2.0 * a).sin() } else { 1.0 };
-        add(at + out * r + up * if fell { 0.0010 } else { 0.0 }, if fell { (up + 0.4 * out).normalize() } else { out });
-    }
-    for i in 0..N {
-        mesh.indices.extend([first, first + 1 + (i + 1) % N, first + 1 + i]);
-    }
-    if !fell {
-        let low = mesh.vertices.len() as u32;
-        let mut v = Vertex::new(at - up * ball, -up, colour, SORE);
-        (v.uv, v.hinge, v.skin) = ([0.14, 0.0], [1.0, 0.0, 0.0], packed(Vec3::ZERO));
-        mesh.vertices.push(v);
-        for i in 0..N {
-            mesh.indices.extend([low, first + 1 + i, first + 1 + (i + 1) % N]);
+    // In order, or the same puddle would be another mesh every time.
+    let mut cells: Vec<[i32; 2]> = thick.iter().filter(|(_, t)| t[0] > LEAST).flat_map(|(&[i, j], _)| [[i, j], [i - 1, j], [i, j - 1], [i - 1, j - 1]]).collect();
+    cells.sort_unstable();
+    cells.dedup();
+    let mut known: HashMap<[i32; 2], u32> = HashMap::new();
+    for [i, j] in cells {
+        let four = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
+        let mut edge: Vec<u32> = Vec::with_capacity(8);
+        for (k, &a) in four.iter().enumerate() {
+            let b = four[(k + 1) % 4];
+            let [ta, tb] = [a, b].map(|n| of(n[0], n[1]));
+            if ta > LEAST {
+                edge.push(*known.entry(a).or_insert_with(|| {
+                    let (at, normal, t) = node(a[0], a[1]);
+                    // Where it is thin more light comes back out of it.
+                    let thin = (-t / 2.5e-4).exp();
+                    mesh.vertices.push(wet(at, normal, BLOOD.map(|c| c * (1.0 + 2.5 * thin))));
+                    mesh.vertices.len() as u32 - 1
+                }));
+            }
+            if (ta > LEAST) != (tb > LEAST) {
+                let [(p, n, _), (q, m, _)] = [a, b].map(|n| node(n[0], n[1]));
+                let on = (LEAST - ta) / (tb - ta);
+                // One that lies outside knows no height of its own.
+                let (own, t) = if ta > LEAST { (p, ta) } else { (q, tb) };
+                let at = p.lerp(q, on);
+                let at = at.with_y(own.y - high(t) + ground.at(at) - ground.at(own));
+                mesh.vertices.push(wet(at, n.lerp(m, on).normalize_or(Vec3::Y), BLOOD.map(|c| 2.6 * c)));
+                edge.push(mesh.vertices.len() as u32 - 1);
+            }
+        }
+        for k in 2..edge.len() {
+            mesh.indices.extend([edge[0], edge[k - 1], edge[k]]);
         }
     }
 }
