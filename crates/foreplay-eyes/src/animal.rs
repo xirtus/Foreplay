@@ -1068,7 +1068,11 @@ impl AnimalEye {
                 zone: 0.52,
                 ..look(0.68, 0.46, round, [0.260, 0.220, 0.070], [0.060, 0.050, 0.022], RUFF)
             },
-            Self::Mallard | Self::Goose | Self::Turkey => Look {
+            Self::Mallard | Self::Goose => Look {
+                white: DARK,
+                ..look(0.62, 0.45, round, [0.020, 0.011, 0.007], [0.013, 0.007, 0.004], RUFF)
+            },
+            Self::Turkey => Look {
                 white: DARK,
                 ..look(0.62, 0.45, round, [0.060, 0.028, 0.012], [0.040, 0.018, 0.008], RUFF)
             },

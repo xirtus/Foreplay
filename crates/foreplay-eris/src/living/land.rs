@@ -376,6 +376,16 @@ impl Land {
         self.ways = vec![None; self.nodes.len()];
     }
 
+    /// Precomputes shortest-path tables for small static maps so cloned quarters
+    /// never rebuild Dijkstra tables.
+    pub(crate) fn warm_ways(&mut self) {
+        if self.nodes.len() <= 256 {
+            for to in 0..self.nodes.len() as NodeId {
+                self.ensure_way(to);
+            }
+        }
+    }
+
     pub fn road(&mut self, a: NodeId, b: NodeId, limit: f32) -> u32 {
         let length = self.nodes[a as usize].distance(self.nodes[b as usize]);
         self.roads.push(Road {

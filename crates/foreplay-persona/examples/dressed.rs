@@ -110,6 +110,8 @@ fn main() {
             eprintln!("{} on, {:.1} s, {} crossings, stretch {:.3?}", g.name, t.elapsed().as_secs_f32(), d.cloth.crossings(), d.cloth.stretch());
         }
     }
+    // nets and knits with holes show what is under them
+    let under = if set.iter().any(|g| g.fabric == foreplay_drape::Fabric::NET || g.fabric == foreplay_drape::Fabric::ASSUIT) { vec![] } else { d.hidden_skin() };
     let fine = num("fine", 0.0) as usize;
     if let Some(b) = kept {
         (0..fine).for_each(|_| d.finer());
@@ -156,6 +158,14 @@ fn main() {
             }
         }
         eprintln!("worn, {:.1} s, {} points, {} crossings, stretch {:.3?}", t.elapsed().as_secs_f32(), d.cloth.at.len(), d.cloth.crossings(), d.cloth.stretch());
+        for w in d.worn.iter().filter(|w| matches!(w.cut, foreplay_people::Cut::Made(foreplay_drape::Top::Waist { .. }))) {
+            // how level the waist is: its height in the middle in front, at the side, and behind
+            let at = |x: [f32; 2], back: bool| {
+                let on = w.sewn.tris.iter().zip(&w.sewn.flat).zip(&w.sewn.back).filter(|(_, b)| **b == back).flat_map(|((t, q), _)| t.iter().zip(q));
+                on.filter(|(_, q)| (x[0]..x[1]).contains(&q.x.abs())).map(|(i, _)| d.cloth.at[*i as usize + w.point].y).fold(f32::MIN, f32::max) * 100.0
+            };
+            eprintln!("waist: front {:.1} {:.1} {:.1}, back {:.1} {:.1} {:.1} cm", at([0.0, 0.01], false), at([0.05, 0.08], false), at([0.12, 0.15], false), at([0.12, 0.15], true), at([0.05, 0.08], true), at([0.0, 0.01], true));
+        }
         if text("where").is_some() {
             for w in &d.worn {
                 let mut worst: Vec<(f32, Vec2, Vec3)> = w.sewn.tris.iter().zip(&w.sewn.flat).map(|(t, q)| {
@@ -173,7 +183,7 @@ fn main() {
         }
     }
 
-    let mut covered = Vec::new();
+    let mut covered = under;
     // the same clothes as a game wears them, `walk` seconds after starting to walk
     if let Some(long) = text("walk").map(|v| v.parse::<f32>().expect("seconds")) {
         let motion = match text("motion") { Some("run") => Motion::Run, Some("idle") => Motion::Idle, _ => Motion::Walk };

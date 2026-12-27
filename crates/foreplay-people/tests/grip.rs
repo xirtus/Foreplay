@@ -83,3 +83,36 @@ fn a_glass_is_held_all_round() {
         }
     }
 }
+
+/// Where an arm is two centimetres too short the shoulder comes along; where it is long enough,
+/// the shoulder stays.
+#[test]
+fn a_shoulder_comes_along_when_the_arm_is_too_short() {
+    use foreplay_motion::body::{BodyDriver, BodyPose, GENNY};
+    for person in people() {
+        let sk = foreplay_motion::own::skeleton();
+        let bones = foreplay_people::mover::body_bones(&person);
+        let size = BodyDriver::new(&sk, &GENNY, bones.clone()).unwrap().leg_ratio;
+        let sk = sk.scaled(size);
+        let driver = BodyDriver::new(&sk, &GENNY, bones).unwrap();
+        let stands = foreplay_motion::duo::Build::upright(&sk, size);
+        for side in [0, 1] {
+            let mut pose = BodyPose::default();
+            driver.copy(&stands, 0.0, &mut pose);
+            let (hand, shoulder) = (driver.hand(side), driver.shoulder(side, &pose));
+            let turn = pose.world[hand];
+            let ahead = Vec3::new(0.0, -0.3, 1.0).normalize();
+            driver.reach(side, shoulder + ahead * 2.0, turn, &mut pose);
+            let long = pose.pos[hand].distance(shoulder);
+            for (far, moves) in [(long - 0.05, false), (long + 0.02, true)] {
+                let wrist = shoulder + ahead * far;
+                driver.reach(side, wrist, turn, &mut pose);
+                assert_eq!(pose.pos[hand].distance(wrist) > 0.015, moves);
+                driver.stretch(side, wrist, turn, &mut pose);
+                let (left, came) = (pose.pos[hand].distance(wrist), driver.shoulder(side, &pose).distance(shoulder));
+                assert!(left < 0.001, "side {side}: {left} m short");
+                assert!(if moves { (0.015..0.06).contains(&came) } else { came < 0.001 }, "side {side}: the shoulder came {came} m");
+            }
+        }
+    }
+}

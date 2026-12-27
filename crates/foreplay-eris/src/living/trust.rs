@@ -671,16 +671,21 @@ impl World {
     }
 
     pub(crate) fn inner_hour(&mut self) {
-        for id in 0..self.beings.len() as Id {
-            if !self.is_person(id) || !self.beings[id as usize].alive {
+        let ids = self.people.clone();
+        for id in ids {
+            if !self.beings[id as usize].alive {
                 continue;
             }
-            self.vows_due(id);
+            if !self.who(id).vows.is_empty() {
+                self.vows_due(id);
+            }
             let b = &self.beings[id as usize];
             if self.is_player(id) || b.trip.is_some() || matches!(b.act, Act::Sleep | Act::Heal) {
                 continue;
             }
-            self.it_comes_back(id);
+            if !self.who(id).memories.marks.is_empty() {
+                self.it_comes_back(id);
+            }
             let p = self.who(id);
             let ready = p.broke == 0 || p.broke + 20 * DAY < self.now;
             if p.strain.0 > 0.75 && ready && self.rng.chance((p.strain.0 - 0.7) * 0.15) {

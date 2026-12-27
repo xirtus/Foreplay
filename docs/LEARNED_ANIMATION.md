@@ -238,6 +238,9 @@ tool only lists its handles (`Handle::stick`, `facing`, `sliding`) and where it 
 follows the hand, `Place::At` pulls the hands to it). Checked on three people for handles 22 to
 60 mm thick: fingers within 1 mm. In the showcase the sword, great sword, rifle and pistol use it.
 
+Where an arm is too short for its grip, the shoulder comes along (`BodyDriver::stretch`), by 20
+degrees of the collarbone at the most; that limit is a guess.
+
 ### Two people together (`duo.rs`, `foreplay_people::together`)
 
 Wave, handshake, hug, hold hands, talk and argue, without clips. `Partner::new`

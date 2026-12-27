@@ -479,6 +479,7 @@ impl World {
     }
 
     pub(crate) fn smear(&mut self, id: Id, stuff: Stuff, much: f32, event: EventId) {
+        self.has_stuff = true;
         let on = &mut self.beings[id as usize].on;
         if let Some(s) = on.iter_mut().find(|s| s.stuff == stuff) {
             if much > s.much {
@@ -549,6 +550,7 @@ impl World {
         }
         let more = much / (m.deadly * self.mass(id));
         let was = self.beings[id as usize].dose.map_or(0.0, |d| d.much);
+        self.has_stuff = true;
         let dose = &mut self.beings[id as usize].dose;
         match dose {
             Some(d) if d.much > more => d.much += more,
@@ -877,28 +879,33 @@ impl World {
             self.trash_out(today);
         }
         self.mop();
-        for id in 0..self.beings.len() as Id {
-            let b = &mut self.beings[id as usize];
-            if !b.alive || b.on.is_empty() && b.dose.is_none() {
-                continue;
+        if self.has_stuff {
+            let mut any = false;
+            for id in 0..self.beings.len() as Id {
+                let b = &mut self.beings[id as usize];
+                if !b.alive || b.on.is_empty() && b.dose.is_none() {
+                    continue;
+                }
+                any = true;
+                b.on.retain_mut(|s| {
+                    s.much *= 0.5_f32.powf(1.0 / s.stuff.matter().lasts);
+                    s.much > 0.5
+                });
+                let Some(d) = &mut b.dose else { continue };
+                // It works for as long as it is in there.
+                d.much *= 0.5_f32.powf(1.0 / CLEARS);
+                let d = *d;
+                if d.much > 0.4 {
+                    b.health -= 0.09 * d.much * d.much;
+                }
+                if d.much < 0.03 {
+                    b.dose = None;
+                }
+                if b.health <= 0.02 {
+                    self.die(id, None, d.event);
+                }
             }
-            b.on.retain_mut(|s| {
-                s.much *= 0.5_f32.powf(1.0 / s.stuff.matter().lasts);
-                s.much > 0.5
-            });
-            let Some(d) = &mut b.dose else { continue };
-            // It works for as long as it is in there.
-            d.much *= 0.5_f32.powf(1.0 / CLEARS);
-            let d = *d;
-            if d.much > 0.4 {
-                b.health -= 0.09 * d.much * d.much;
-            }
-            if d.much < 0.03 {
-                b.dose = None;
-            }
-            if b.health <= 0.02 {
-                self.die(id, None, d.event);
-            }
+            self.has_stuff = any;
         }
         if h == 12 {
             self.lonely_find_company();

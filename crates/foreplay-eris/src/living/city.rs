@@ -24,7 +24,49 @@ use crate::living::rng::Rng;
 use crate::living::story::What;
 use crate::living::world::{Purse, World};
 use bevy_math::Vec2;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, Default)]
+struct CityProfile {
+    quarters: u64,
+    land_ns: u64,
+    inflate_ns: u64,
+    unfold_post_ns: u64,
+    unpack_ns: u64,
+    advance_ns: u64,
+    report_ns: u64,
+    pack_ns: u64,
+    fold_post_ns: u64,
+    deflate_ns: u64,
+    plain_bytes: u64,
+    folded_bytes: u64,
+}
+
+impl CityProfile {
+    fn add(&mut self, o: Self) {
+        self.quarters += o.quarters;
+        self.land_ns += o.land_ns;
+        self.inflate_ns += o.inflate_ns;
+        self.unfold_post_ns += o.unfold_post_ns;
+        self.unpack_ns += o.unpack_ns;
+        self.advance_ns += o.advance_ns;
+        self.report_ns += o.report_ns;
+        self.pack_ns += o.pack_ns;
+        self.fold_post_ns += o.fold_post_ns;
+        self.deflate_ns += o.deflate_ns;
+        self.plain_bytes += o.plain_bytes;
+        self.folded_bytes += o.folded_bytes;
+    }
+}
+
+fn profile_enabled() -> bool {
+    if cfg!(target_arch = "wasm32") {
+        return false;
+    }
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("FP_CITY_PROFILE").is_some_and(|v| v != "0"))
+}
 
 /// What is known of a quarter elsewhere in the city.
 #[derive(Clone, Copy, Debug, Default)]
@@ -392,8 +434,14 @@ pub struct Seen {
 /// Where the quarters stand.
 #[derive(Clone, Debug)]
 enum Ground {
-    /// Grown from the seed, with so many homes each.
-    Grown { seed: u64, of: usize, homes: usize },
+    /// Grown from the seed, with so many homes each. Inner quarters reuse up to
+    /// 24 static templates (`t % lcm(6, 8)`) with precomputed Dijkstra tables.
+    Grown {
+        seed: u64,
+        of: usize,
+        homes: usize,
+        inner: Arc<Vec<Land>>,
+    },
     /// Cut from a game's own map.
     Given(Arc<Vec<Land>>),
 }
@@ -401,7 +449,12 @@ enum Ground {
 impl Ground {
     fn land(&self, i: usize) -> Land {
         match self {
-            Self::Grown { seed, of, homes } => land(*seed, i, *of, *homes),
+            Self::Grown {
+                seed,
+                of,
+                homes,
+                inner,
+            } => land_cached(*seed, i, *of, *homes, inner),
             Self::Given(all) => all[i].clone(),
         }
     }
@@ -445,23 +498,53 @@ fn spiral(i: usize) -> (i32, i32) {
     (x, y)
 }
 
-/// The land of one quarter: the same again for the same numbers. Those on the edge
-/// of the city have a farm, woods and water behind them.
-fn land(seed: u64, i: usize, of: usize, homes: usize) -> Land {
+fn is_outer(i: usize, of: usize) -> bool {
     let (x, y) = spiral(i);
-    let outer = of <= 9 || {
+    of <= 9 || {
         let side = (of as f32).sqrt() / 2.0;
         x.abs().max(y.abs()) as f32 >= side - 1.0 && y <= 0
-    };
-    let span = Land::span(homes);
-    let at = Vec2::new(x as f32, y as f32) * span - span * 0.5;
-    let mut land = Land::quarter(seed, i, homes, at, outer);
+    }
+}
+
+fn quarter_worth(seed: u64, i: usize, of: usize, x: i32, y: i32) -> f32 {
     // Dear in the middle and cheaper towards the edge, but for a hill here and a
     // railway there.
     let far = (x as f32).hypot(y as f32) / ((of as f32).sqrt() * 0.5).max(1.0);
     let luck = Rng::new(seed ^ 0x3a1e ^ (i as u64) << 20).bell();
-    land.towns[0].worth = (1.35 - 0.5 * far.min(1.4) + 1.2 * (luck - 0.5)).clamp(0.6, 1.9);
+    (1.35 - 0.5 * far.min(1.4) + 1.2 * (luck - 0.5)).clamp(0.6, 1.9)
+}
+
+/// The land of one quarter: the same again for the same numbers. Those on the edge
+/// of the city have a farm, woods and water behind them.
+fn land(seed: u64, i: usize, of: usize, homes: usize) -> Land {
+    let (x, y) = spiral(i);
+    let outer = is_outer(i, of);
+    let span = Land::span(homes);
+    let at = Vec2::new(x as f32, y as f32) * span - span * 0.5;
+    let mut land = Land::quarter(seed, i, homes, at, outer);
+    land.towns[0].worth = quarter_worth(seed, i, of, x, y);
     land
+}
+
+/// Clones a pre-built inner template when available (`!outer`), avoiding
+/// re-generating, sorting, and re-running Dijkstra every day.
+fn land_cached(seed: u64, i: usize, of: usize, homes: usize, inner: &[Land]) -> Land {
+    if is_outer(i, of) || inner.len() <= i % 24 {
+        return land(seed, i, of, homes);
+    }
+    let (x, y) = spiral(i);
+    let span = Land::span(homes);
+    let at = Vec2::new(x as f32, y as f32) * span - span * 0.5;
+    let mut l = inner[i % 24].clone();
+    for n in &mut l.nodes {
+        *n += at;
+    }
+    for p in &mut l.places {
+        p.pos += at;
+    }
+    l.towns[0].name = quarter_name(i);
+    l.towns[0].worth = quarter_worth(seed, i, of, x, y);
+    l
 }
 
 /// Runs `work` over all of them, on several cores where there are any.
@@ -488,10 +571,23 @@ impl City {
     /// people.
     pub fn new(seed: u64, quarters: usize, homes: usize) -> Self {
         let span = Land::span(homes);
+        let needed = if quarters <= 9 {
+            0
+        } else {
+            quarters.min(24)
+        };
+        let inner: Vec<Land> = (0..needed)
+            .map(|k| {
+                let mut l = Land::quarter(seed, k, homes, Vec2::ZERO, false);
+                l.warm_ways();
+                l
+            })
+            .collect();
         let ground = Ground::Grown {
             seed,
             of: quarters,
             homes,
+            inner: Arc::new(inner),
         };
         Self::found(seed, quarters, ground, |i| {
             let (x, y) = spiral(i);
@@ -577,7 +673,7 @@ impl City {
                 batch.push(i);
             }
         }
-        self.live(&batch, |_| now);
+        self.live(&batch, |_| now, false);
         for q in &mut self.quarters {
             if let State::Open(w) = &mut q.state {
                 w.watch(near);
@@ -669,6 +765,8 @@ impl City {
     /// Lives on for some seconds. Far quarters take turns: each lives a whole day at
     /// a time, once a day.
     pub fn advance(&mut self, seconds: Time) {
+        let profile = profile_enabled();
+        let mut total = CityProfile::default();
         let end = self.now + seconds;
         while self.now < end {
             let step = end.min((self.now / HOUR + 1) * HOUR);
@@ -692,12 +790,34 @@ impl City {
                 .map(|&i| self.is_near(&self.quarters[i]))
                 .collect();
             let near = |i: usize| batch.binary_search(&i).is_ok_and(|k| open[k]);
-            self.live(&batch, |i| if near(i) { step } else { night });
+            let p = self.live(&batch, |i| if near(i) { step } else { night }, profile);
+            if profile {
+                total.add(p);
+            }
+        }
+        if profile && total.quarters > 0 {
+            let ms = |ns: u64| ns as f64 / 1_000_000.0;
+            let q = total.quarters.max(1);
+            eprintln!(
+                "[city.profile] q={} land={:.1}ms inflate={:.1}ms u_post={:.1}ms unpack={:.1}ms adv={:.1}ms rep={:.1}ms pack={:.1}ms f_post={:.1}ms deflate={:.1}ms plain={}B/q folded={}B/q",
+                total.quarters,
+                ms(total.land_ns),
+                ms(total.inflate_ns),
+                ms(total.unfold_post_ns),
+                ms(total.unpack_ns),
+                ms(total.advance_ns),
+                ms(total.report_ns),
+                ms(total.pack_ns),
+                ms(total.fold_post_ns),
+                ms(total.deflate_ns),
+                total.plain_bytes / q,
+                total.folded_bytes / q,
+            );
         }
     }
 
     /// Brings some quarters to a time, all at once, then lets people through.
-    fn live(&mut self, batch: &[usize], until: impl Fn(usize) -> Time) {
+    fn live(&mut self, batch: &[usize], until: impl Fn(usize) -> Time, profile: bool) -> CityProfile {
         let view = Arc::clone(&self.view);
         let (of, ground) = (self.quarters.len(), self.ground.clone());
         let rules = self.rules;
@@ -706,17 +826,28 @@ impl City {
         for &i in batch {
             wanted[i] = Some(until(i));
         }
-        let mut work: Vec<(usize, Time, &mut Quarter, Vec<Household>)> = self
+        let mut work: Vec<(usize, Time, &mut Quarter, Vec<Household>, CityProfile)> = self
             .quarters
             .iter_mut()
             .enumerate()
-            .filter_map(|(i, q)| Some((i, wanted[i]?, q, Vec::new())))
+            .filter_map(|(i, q)| Some((i, wanted[i]?, q, Vec::new(), CityProfile::default())))
             .collect();
-        side_by_side(&mut work, self.cores, |(i, until, q, leaving)| {
+        side_by_side(&mut work, self.cores, |(i, until, q, leaving, prof)| {
             let blank = State::Folded(Box::default());
             let mut w = match std::mem::replace(&mut q.state, blank) {
                 State::Open(w) => w,
-                State::Folded(b) => Box::new(World::unfold(ground.land(*i), &b)),
+                State::Folded(b) => {
+                    let t_land = profile.then(Instant::now);
+                    let l = ground.land(*i);
+                    if let Some(t) = t_land {
+                        prof.land_ns += t.elapsed().as_nanos() as u64;
+                    }
+                    let (w, ut) = World::unfold_profiled(l, &b, profile);
+                    prof.inflate_ns += ut.inflate_ns;
+                    prof.unfold_post_ns += ut.postcard_ns;
+                    prof.unpack_ns += ut.unpack_ns;
+                    Box::new(w)
+                }
             };
             w.rules = rules;
             w.city = Some(View {
@@ -726,17 +857,39 @@ impl City {
             for h in q.arrives.drain(..) {
                 w.comes_in(h);
             }
+            let t_adv = profile.then(Instant::now);
             w.advance(until.saturating_sub(w.now));
+            if let Some(t) = t_adv {
+                prof.advance_ns += t.elapsed().as_nanos() as u64;
+            }
             leaving.append(&mut w.leaving);
             q.now = w.now;
             q.state = if near[*i] {
                 State::Open(w)
             } else {
+                let t_rep = profile.then(Instant::now);
                 q.report = w.quarter_report();
-                State::Folded(w.fold().into())
+                if let Some(t) = t_rep {
+                    prof.report_ns += t.elapsed().as_nanos() as u64;
+                }
+                let (folded, ft) = w.fold_profiled(profile);
+                prof.pack_ns += ft.pack_ns;
+                prof.fold_post_ns += ft.postcard_ns;
+                prof.deflate_ns += ft.deflate_ns;
+                prof.plain_bytes += ft.plain_bytes;
+                prof.folded_bytes += ft.folded_bytes;
+                State::Folded(folded.into())
             };
+            prof.quarters += 1;
         });
-        let gone: Vec<Household> = work.into_iter().flat_map(|w| w.3).collect();
+        let mut total = CityProfile::default();
+        let mut gone: Vec<Household> = Vec::new();
+        for (_, _, _, mut l, prof) in work {
+            if profile {
+                total.add(prof);
+            }
+            gone.append(&mut l);
+        }
         self.moves += gone.len() as u64;
         for h in gone {
             self.quarters[h.to as usize].arrives.push(h);
@@ -744,6 +897,7 @@ impl City {
         if batch.len() * 4 > of || self.now.is_multiple_of(HOUR) {
             self.view = Arc::new(self.quarters.iter().map(|q| q.report).collect());
         }
+        total
     }
 
     /// Cents in the whole city and what it owes the rest of the country. It never

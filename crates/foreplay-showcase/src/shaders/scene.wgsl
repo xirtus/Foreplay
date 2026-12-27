@@ -2014,6 +2014,19 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.spec = 0.3;
             s.transl = 0.6;
         }
+        case 50u: { // the clothes people wear (play/cloth.rs)
+            let px = max(max(length(gx), length(gy)), 1e-5);
+            let k = worn_cloth(u32(i.aux + 0.5), uv, px, worn_print(i.color.a, uv, base, px));
+            s.albedo = k.albedo;
+            s.n = worn_normal(n, k.slope, gx, gy, duvx, duvy);
+            s.rough = k.rough;
+            s.ao *= clamp(k.open, 0.3, 1.1);
+            s.spec = 0.15 + k.gloss;
+            s.transl = 0.10;
+            // loose fibres catch the light of the sky along the edge of a shape
+            let rim = pow(1.0 - clamp(dot(s.n, v), 0.0, 1.0), 3.0);
+            s.emissive = mix(k.albedo, vec3f(luminance(k.albedo)) + 0.03, 0.35) * (k.sheen * rim * 0.9 * i.ao) * alive_ambient();
+        }
         case 39u: { // coral, sponge and reef rock (sea_life.rs)
             let ax = normalize(i.upper);
             let az = normalize(i.lower);
@@ -2351,7 +2364,7 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             s.rough = mix(dry_rough, mix(0.13, 0.24, g.dome0.w), film);
             s.spec = mix(0.50 - g.dome0.w * 0.15, 1.05, film);
         }
-        case 50u: { // open flesh (play/gash.rs)
+        case 51u: { // open flesh (play/gash.rs)
             // what the sun and the sky send into the flesh beside it comes out here too: a narrow
             // cut glows red where a crack in stone is black
             let lit = shadow_at(p + n * 0.015, n) * cloud_shadow(p) * (0.35 + 0.65 * max(dot(n, sun_dir()), 0.0));
@@ -2359,13 +2372,16 @@ fn object_shade(i: VOut, ff: bool, gx: vec3f, gy: vec3f, duvx: vec2f, duvy: vec2
             // lobes of fat, strands of meat along the limb
             let lobe = vnoise(uv * 800.0) * 0.6 + vnoise(uv * 1900.0) * 0.4;
             let strand = vnoise(uv * vec2f(120.0, 2400.0)) * 0.6 + vnoise(uv * vec2f(300.0, 5200.0)) * 0.4;
-            let bump = mix(lobe, strand, i.aux);
+            let lip = smoothstep(3.0, 3.6, i.aux);
+            let dried = smoothstep(1.2, 1.8, i.aux) * (1.0 - lip);
+            let bump = mix(lobe, strand, saturate(i.aux - 2.0 * dried) * (1.0 - lip));
             let c = base * (1.0 + (bump - 0.5) * 0.9 * near);
             s.albedo = c * 0.55;
             s.emissive = c * (0.75 * sun_radiance() * lit / PI + 0.40 * sky_reflect(n));
             s.n = normalize(n + (bump - 0.5) * 0.7 * near * normalize(gy + vec3f(1e-7)));
-            s.rough = 0.22;
-            s.spec = 1.0;
+            s.emissive *= 1.0 - 0.45 * dried;
+            s.rough = mix(0.22, 0.55, max(dried, lip));
+            s.spec = mix(1.0, 0.45, dried) * (1.0 - 0.9 * lip);
         }
         case 49u: { // Kotor retaining limestone and irregular moss colonies
             s = dressed_stone(p, n, uv, base, i.aux, i.color.a, i.ao, dist, gx, gy, duvx, duvy, true);

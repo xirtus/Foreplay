@@ -199,6 +199,7 @@ pub static CHICK: Kind = Kind {
         fat: 0.12,
         corners: [0.16, 0.14],
         shade: 0.06,
+        almond: [0.0, 1.0],
     },
     plumes: &[[0.0, 3.0], [0.4, 7.0], [1.0, 10.0], [2.0, 12.0], [4.0, 10.0]],
     brow: 0.25,

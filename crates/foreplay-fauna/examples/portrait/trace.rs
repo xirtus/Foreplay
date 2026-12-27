@@ -132,6 +132,9 @@ pub struct Scene<'a> {
     /// Round lamps far away, not in `sky`: the way to each, the cosine of half
     /// its width, and how bright it is.
     pub lamps: Vec<(Vec3, f32, Vec3)>,
+    /// A bright cloud that only an eye is wet enough to mirror: the way to it
+    /// and how bright it is.
+    pub cloud: Option<(Vec3, f32)>,
     /// How many triangles and nodes stay when the others are changed.
     still: Option<(usize, usize)>,
     /// Which pixels are drawn; the others keep what is given here.
@@ -264,6 +267,7 @@ impl<'a> Scene<'a> {
             water: None,
             under: false,
             lamps: Vec::new(),
+            cloud: None,
             still: None,
             only: None,
             passes: Vec3::ZERO,
@@ -479,6 +483,7 @@ impl<'a> Scene<'a> {
         let (mut sum, mut left) = (Vec3::ZERO, Vec3::ONE);
         // Whether the lamps are still to be added if the ray finds one.
         let mut finds = false;
+        let mut wet = false;
         for bounce in 0..7 {
             let Some(found) = self.cast(from, d, 1e6, if bounce == 0 { fine } else { 0.0 }) else {
                 sum += left
@@ -486,7 +491,11 @@ impl<'a> Scene<'a> {
                         (self.backdrop)(d)
                     } else {
                         let lamps = self.lamps.iter().filter(|l| finds && l.0.dot(d) > l.1);
-                        (self.sky)(d) + lamps.map(|l| l.2).sum::<Vec3>()
+                        let cloud = self.cloud.filter(|_| wet).map_or(Vec3::ZERO, |(way, glow)| {
+                            let near = (way.dot(d) - 0.90) / 0.04;
+                            Vec3::splat(glow * near.clamp(0.0, 1.0))
+                        });
+                        (self.sky)(d) + cloud + lamps.map(|l| l.2).sum::<Vec3>()
                     };
                 break;
             };
@@ -543,6 +552,7 @@ impl<'a> Scene<'a> {
                 sum += left * lit * self.sunlight * self.sunny(p + out * off, sun);
             }
             finds = found.eye.is_some();
+            wet = finds || m.rough < 0.05;
             if !finds && !self.lamps.is_empty() {
                 // One place on one of the lamps.
                 let many = self.lamps.len();
