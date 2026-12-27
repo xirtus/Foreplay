@@ -59,7 +59,10 @@ mod sun;
 pub use camera::Camera;
 pub use cargo::Cargo;
 pub use cpu::{curl_noise, step_cpu, CpuStep};
-pub use grist::{Clump, CLUMP_STRIDE, Grist, GristConfig, GristEye, GRIST_ATTRIBUTES, GRIST_STRIDE, GRIST_WGSL};
+pub use grist::{
+    Clump, CLUMP_STRIDE, Grist, GristConfig, GristCrystalStyle, GristEye, GRIST_ATTRIBUTES,
+    GRIST_STRIDE, GRIST_WGSL, MAX_GRIST_MATERIALS,
+};
 pub use sun::{SceneDepth, SunCaster, SunMap};
 
 const STEP_WGSL: &str = include_str!("../shaders/step.wgsl");
