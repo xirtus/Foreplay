@@ -270,6 +270,12 @@ impl Reach {
         self.body.reach(g, &self.arms[plan.hand], hand, to, &[]);
     }
 
+    /// How near back and neck are to the end of what they can: what [`crate::give::Give`] asks for.
+    #[must_use]
+    pub fn strain(&self, g: &Globals) -> [f32; 2] {
+        [1..4, 4..7].map(|part| self.joints[part].iter().map(|j| self.body.pain(g, *j)).fold(0.0, f32::max))
+    }
+
     /// When to come into a reach for a body that is somewhere else already: the moment on the
     /// way there at which it is most like that. Who just had a hand on something goes from
     /// there straight to the next thing, and does not stand up first.
@@ -307,6 +313,7 @@ impl Reach {
 mod tests {
     use super::*;
     use crate::flow::{Flow, Holds};
+    use crate::give::Give;
     use crate::own;
 
     fn hand(g: &Globals, sk: &Skeleton, name: &str) -> Vec3 {
@@ -381,7 +388,7 @@ mod tests {
     fn it_goes_from_one_thing_to_the_next() {
         let sk = own::skeleton();
         let reach = Reach::new(&sk).unwrap();
-        let mut flow = Flow::new(&sk).unwrap();
+        let (mut flow, mut give) = (Flow::new(&sk).unwrap(), Give::new(&sk).unwrap());
         let (dt, mut g) = (1.0 / 60.0, Globals::default());
         let to = [[0.3, 0.3, 0.55], [0.35, 1.6, 0.5], [-0.3, 1.1, 0.6], [-0.1, 0.35, 0.65], [0.45, 0.9, 0.4]].map(Vec3::from_array);
         let mut shown: Vec<Globals> = vec![];
@@ -394,7 +401,10 @@ mod tests {
                 let there = smooth((1.0 - (plan.touches() - t) / 0.15).clamp(0.0, 1.0));
                 let mut hands = [0.0; 2];
                 hands[plan.hand] = there;
-                flow.step(&sk, dt, &Holds { hands, ..Holds::default() }, &mut g);
+                let asked = g.clone();
+                flow.body(&sk, dt, &Holds::default(), &mut g);
+                give.step(&sk, dt, reach.strain(&asked), &mut g);
+                flow.arms_as(&sk, dt, hands, &asked, &mut g);
                 assert!(flow.margin() > -0.02, "it could fall: {}", flow.margin());
                 near = near.min(hand(&g, &sk, ["LeftHand", "RightHand"][plan.hand]).distance(to));
                 shown.push(g.clone());
@@ -406,7 +416,7 @@ mod tests {
             assert!(near < 0.02, "it gets no nearer than {near} m to {to}");
         }
         // A skater who does tricks: 1 to 1.7, the arms 4.
-        for (name, most) in [("Head", 2.0), ("Chest", 2.0), ("LeftForeArm", 5.0), ("RightForeArm", 5.0)] {
+        for (name, most) in [("Head", 1.7), ("Chest", 1.7), ("LeftForeArm", 5.0), ("RightForeArm", 5.0)] {
             let j = sk.find(&[name]).unwrap();
             let rate = |a: &Globals, b: &Globals| {
                 let q = b.rot[j] * a.rot[j].inverse();

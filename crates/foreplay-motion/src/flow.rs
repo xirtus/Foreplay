@@ -339,10 +339,16 @@ impl Flow {
     pub fn step(&mut self, sk: &Skeleton, dt: f32, holds: &Holds, g: &mut Globals) {
         let asked = g.clone();
         self.body(sk, dt, holds, g);
-        self.arms_to(sk, dt, holds.hands, &asked, g);
+        self.arms_as(sk, dt, holds.hands, &asked, g);
+    }
+
+    /// The second half of a step for arms that were `asked` for with the body, after something
+    /// else moved that as well ([`crate::give::Give`]): firm hands stay where they were asked to be.
+    pub fn arms_as(&mut self, sk: &Skeleton, dt: f32, hands: [f32; 2], asked: &Globals, g: &mut Globals) {
+        self.arms_to(sk, dt, hands, asked, g);
         // The body went on under them since they were asked for.
         let firm = Holds { hands: self.firm.map(crate::own::smooth), ..Holds::default() };
-        self.holds_on(sk, &firm, &asked, g);
+        self.holds_on(sk, &firm, asked, g);
         self.remembers(sk, dt, g);
     }
 

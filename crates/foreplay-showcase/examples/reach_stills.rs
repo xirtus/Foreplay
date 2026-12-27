@@ -10,6 +10,7 @@ use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_motion::using::{Now, Using};
 use foreplay_motion::reach::Reach;
 use foreplay_motion::flow::{Flow, Holds};
+use foreplay_motion::give::Give;
 use foreplay_people::User;
 use foreplay_showcase::play::people::GamePerson;
 use foreplay_showcase::play::things::{BRASS, OAK, WALNUT};
@@ -145,6 +146,7 @@ fn main() {
     let dt = 1.0 / 60.0;
     // The whole movement first.
     let mut flow = Flow::new(&sk).unwrap();
+    let mut give = Give::new(&sk).unwrap();
     let mut shown: Vec<foreplay_motion::skeleton::Globals> = vec![];
     let mut touch = vec![];
     for (k, to) in things.iter().enumerate() {
@@ -156,7 +158,10 @@ fn main() {
             reach.pose(&plan, t.min(plan.touches()), &mut g);
             let mut hands = [0.0; 2];
             hands[plan.hand] = { let x = (1.0 - (plan.touches() - t) / 0.15).clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) };
-            flow.step(&sk, dt, &Holds { hands, ..Holds::default() }, &mut g);
+            let asked = g.clone();
+            flow.body(&sk, dt, &Holds::default(), &mut g);
+            give.step(&sk, dt, reach.strain(&asked), &mut g);
+            flow.arms_as(&sk, dt, hands, &asked, &mut g);
             shown.push(g);
             t += dt;
             if t >= plan.touches() && touch.len() == k { touch.push(shown.len()); }
