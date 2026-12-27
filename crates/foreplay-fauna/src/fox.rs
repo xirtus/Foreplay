@@ -137,14 +137,14 @@ impl Plan {
     /// A red fox in its winter coat.
     pub fn fox(seed: u64) -> Self {
         let wolf = crate::wolf::sheet(false);
-        Self::either_fox(seed, Sheet { flesh: FLESH, tail: [[0.0, 0.680, -0.450], [0.0, 0.120, -0.600]], ..wolf })
+        Self::either_fox(seed, Sheet { mass: 6.0, flesh: FLESH, tail: [[0.0, 0.680, -0.450], [0.0, 0.120, -0.600]], ..wolf })
     }
 
     /// A red fox as light as real ones, on the bones of a lean wolf made as
     /// long as a fox: what is thick on it is hair. The other is drawn fuller.
     pub fn fox_lean(seed: u64) -> Self {
         let wolf = crate::wolf::lean(false);
-        let mut fox = Self::either_fox(seed, Sheet { flesh: &BARE, tail: [[0.0, 0.668, -0.440], [0.0, 0.130, -0.590]], ..wolf });
+        let mut fox = Self::either_fox(seed, Sheet { flesh: &BARE, tail: [[0.0, 0.668, -0.440], [0.0, 0.130, -0.590]], mass: 5.3, ..wolf });
         fox.skin.lean = true;
         fox
     }
@@ -186,7 +186,7 @@ impl Plan {
                 ),
                 eye: SKULL.at([40.3, -138.0, 65.0]),
                 eye_radius: 0.0189,
-                mass: 6.0 / (0.49 * 0.49 * 0.49),
+                mass: body.mass / (0.49 * 0.49 * 0.49),
                 whiskers: (SKULL.at([0.0, -38.0, 15.0]), 0.175),
                 size: 0.49,
                 ..body

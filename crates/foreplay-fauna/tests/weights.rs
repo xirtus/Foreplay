@@ -63,7 +63,7 @@ const ANIMALS: &[Row] = &[
     Row { of: |s| Plan::wolf_lean(s, true), real: [43.0, 49.0], share: RIGHT },
 
     // The lean fox, in the same source as the fuller one.
-    Row { of: Plan::fox_lean, real: [4.6, 7.0], share: [0.76, 1.12] },
+    Row { of: Plan::fox_lean, real: [4.6, 7.0], share: RIGHT },
 
     // Not right yet. The upper share is what they have now: it may only fall.
     // The two fuller wolves are wanted as they are, beside the lean ones.
