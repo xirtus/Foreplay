@@ -86,6 +86,18 @@ impl Skin {
             if p.on != bone::HEAD && p.on < bone::LEGS {
                 blend(&mut c, patch, on * 0.95);
             }
+        } else if let Some((Dark::Brindle, dark)) = look.dark {
+            // Uneven stripes, leaning back as they come down, that break off
+            // and fade towards the belly, the feet and the head.
+            let at = p.q.z + 0.07 * p.q.y;
+            let bend = noise(vec3(p.q.x * 5.0, p.q.y * 6.0, p.q.z * 9.0), self.seed + 61);
+            let wave = (std::f32::consts::TAU * (at / 0.029 + 2.0 * bend)).sin();
+            let whole = noise(p.q * vec3(13.0, 13.0, 34.0), self.seed + 67);
+            let on = smooth(0.15, 0.85, wave + 0.35 * p.w) * smooth(-0.25, 0.45, whole);
+            let low = if p.on >= bone::LEGS { smooth(0.20, 0.45, p.q.y) } else { 1.0 };
+            if p.on != bone::HEAD {
+                blend(&mut c, dark, 0.55 * on * low * smooth(-0.75, -0.05, up));
+            }
         } else if let Some((what, black)) = look.dark {
             if p.on == bone::TAIL {
                 blend(&mut c, black, smooth(-0.75, -0.10, up + p.w * 0.5) * 0.92);
@@ -353,7 +365,7 @@ impl Skin {
             let shade = match look.dark {
                 Some((Dark::Saddle | Dark::Points, _)) => 0.45,
                 Some((Dark::Mask | Dark::Pied, _)) => 0.8,
-                None => 1.0,
+                Some((Dark::Brindle, _)) | None => 1.0,
             };
             let skin = (vec3(0.42, 0.235, 0.175) * shade)
                 .lerp(look.bare, smooth(0.25, 0.04, look.back.max_element()));
