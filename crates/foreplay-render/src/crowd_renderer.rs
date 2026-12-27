@@ -211,23 +211,52 @@ impl CrowdPersonGpu {
     }
 }
 
-/// `80`-byte GPU compacted 3D skinned instance emitted by [`CROWD_CULL_COMPACT_WGSL`].
+/// Compact HiGS-style `48`-byte (`-40%` vs `80 B`) GPU-compacted 3D skinned instance
+/// emitted by [`CROWD_CULL_COMPACT_WGSL`] using WGSL `pack2x16float` / `unpack2x16float`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct CrowdSkinnedInstanceGpu {
-    /// `[world_x, world_y, world_z, yaw_rad]`.
+    /// `[world_x, world_y, world_z, yaw_rad]` (full `f32` precision).
     pub world_pos_yaw: [f32; 4],
-    /// `[height_scale, width_scale, gait_phase, gait_cycle_f32]`.
-    pub scale_phase_cycle: [f32; 4],
-    /// `[skin_tint_r, skin_tint_g, skin_tint_b, fade_t]`.
-    pub skin_tint_fade_t: [f32; 4],
-    /// `[hair_tint_r, hair_tint_g, hair_tint_b, fade_mode_f32]` (`0=solid, 1=primary_out, 2=secondary_in`).
-    pub hair_tint_fade_mode: [f32; 4],
-    /// `[cloth_tint_r, cloth_tint_g, cloth_tint_b, cloth_fold_amp]`.
-    pub cloth_tint_fold: [f32; 4],
+    /// `[pack2x16f(height_scale, width_scale), gait_phase.to_bits(), (cycle & 0x3FFF) | ((fade_mode & 0x3) << 14) | (f16(fade_t) << 16), pack2x16f(cloth_fold_amp, cloth_b)]`.
+    pub scale_phase_cycle_fade: [u32; 4],
+    /// `[pack2x16f(skin_r, skin_g), pack2x16f(skin_b, hair_r), pack2x16f(hair_g, hair_b), pack2x16f(cloth_r, cloth_g)]`.
+    pub tints_packed: [u32; 4],
 }
 
-const _: () = assert!(size_of::<CrowdSkinnedInstanceGpu>() == 80);
+const _: () = assert!(size_of::<CrowdSkinnedInstanceGpu>() == 48);
+
+/// Per-pass visibility mask used by [`CrowdRenderer::encode_frame_masked`] and
+/// [`CrowdRenderer::render_frame_timed_masked`] for exact hardware pass-isolation profiling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrowdPassMask {
+    pub sky_ground: bool,
+    pub shadows: bool,
+    pub skinned_3d: bool,
+    pub impostors: bool,
+}
+
+impl CrowdPassMask {
+    pub const ALL: Self = Self {
+        sky_ground: true,
+        shadows: true,
+        skinned_3d: true,
+        impostors: true,
+    };
+}
+
+impl Default for CrowdPassMask {
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
+/// Hardware `TIMESTAMP_QUERY` split for the last rendered frame (in milliseconds).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CrowdGpuPassTimings {
+    pub cull_compute_ms: f64,
+    pub render_pass_ms: f64,
+}
 
 /// `32`-byte GPU compacted instanced soft elliptical ground-shadow descriptor emitted
 /// for every frustum-visible person in BOTH [`RenderMode::ReferenceFullHero`] and
@@ -407,7 +436,6 @@ pub struct CrowdRenderer {
     vertex_buf: wgpu::Buffer,
     index_buf: wgpu::Buffer,
     mesh_descs: Vec<ArchetypeTierMeshDesc>,
-    indirect_3d_reset_template: Vec<DrawIndexedIndirectArgsGpu>,
     pose_atlas_bytes: u64,
     mesh_bytes: u64,
 
@@ -422,13 +450,20 @@ pub struct CrowdRenderer {
     people_buf: wgpu::Buffer,
     cloth_fold_buf: wgpu::Buffer,
     indirect_3d_buf: wgpu::Buffer,
+    indirect_3d_reset_buf: wgpu::Buffer,
     /// Holds 2 packed `DrawIndirectArgsGpu` (`[0]` = impostor @ 0 B, `[1]` = ground shadows @ 16 B).
     indirect_quad_buf: wgpu::Buffer,
+    indirect_quad_reset_buf: wgpu::Buffer,
     instances_3d_buf: wgpu::Buffer,
     instances_impostor_buf: wgpu::Buffer,
     instances_shadow_buf: wgpu::Buffer,
     stats_buf: wgpu::Buffer,
     stats_readback_buf: wgpu::Buffer,
+    // Optional hardware TIMESTAMP_QUERY resources for exact compute-vs-render attribution.
+    ts_query_set: Option<wgpu::QuerySet>,
+    ts_resolve_buf: Option<wgpu::Buffer>,
+    ts_readback_buf: Option<wgpu::Buffer>,
+    ts_period_ns: f32,
 
     // Pipelines & bind groups.
     cull_bgl: wgpu::BindGroupLayout,
@@ -642,6 +677,17 @@ impl CrowdRenderer {
                 | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let indirect_3d_reset_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("crowd_renderer_indirect_3d_reset"),
+            size: (bucket_count * size_of::<DrawIndexedIndirectArgsGpu>()) as u64,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(
+            &indirect_3d_reset_buf,
+            0,
+            bytemuck::cast_slice(&indirect_3d_reset_template),
+        );
         queue.write_buffer(
             &indirect_3d_buf,
             0,
@@ -654,6 +700,12 @@ impl CrowdRenderer {
             usage: wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let indirect_quad_reset_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("crowd_renderer_indirect_quads_reset"),
+            size: (2 * size_of::<DrawIndirectArgsGpu>()) as u64,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let quad_resets = [
@@ -670,7 +722,36 @@ impl CrowdRenderer {
                 first_instance: 0,
             },
         ];
+        queue.write_buffer(
+            &indirect_quad_reset_buf,
+            0,
+            bytemuck::cast_slice(&quad_resets),
+        );
         queue.write_buffer(&indirect_quad_buf, 0, bytemuck::cast_slice(&quad_resets));
+
+        let (ts_query_set, ts_resolve_buf, ts_readback_buf, ts_period_ns) =
+            if device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+                let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
+                    label: Some("crowd_renderer_ts_queries"),
+                    ty: wgpu::QueryType::Timestamp,
+                    count: 4,
+                });
+                let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("crowd_renderer_ts_resolve"),
+                    size: 4 * 8,
+                    usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                });
+                let readback = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("crowd_renderer_ts_readback"),
+                    size: 4 * 8,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                (Some(qs), Some(resolve), Some(readback), queue.get_timestamp_period())
+            } else {
+                (None, None, None, 0.0)
+            };
 
         let stats_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("crowd_renderer_stats_gpu"),
@@ -1147,7 +1228,6 @@ impl CrowdRenderer {
             vertex_buf,
             index_buf,
             mesh_descs,
-            indirect_3d_reset_template,
             pose_atlas_bytes,
             mesh_bytes,
             impostor_atlas,
@@ -1158,12 +1238,18 @@ impl CrowdRenderer {
             people_buf,
             cloth_fold_buf,
             indirect_3d_buf,
+            indirect_3d_reset_buf,
             indirect_quad_buf,
+            indirect_quad_reset_buf,
             instances_3d_buf,
             instances_impostor_buf,
             instances_shadow_buf,
             stats_buf,
             stats_readback_buf,
+            ts_query_set,
+            ts_resolve_buf,
+            ts_readback_buf,
+            ts_period_ns,
             cull_bgl,
             cull_bg,
             cull_pipeline,
@@ -1318,10 +1404,10 @@ impl CrowdRenderer {
         self.config.lod_policy = policy;
     }
 
-    /// Encodes the complete single-encoder GPU frame (tiny uniform/indirect-reset writes +
-    /// compute cull/LOD/dual-emission compaction + unified depth-tested sky/ground + 3D
-    /// skinned indirect draws + single impostor indirect draw) with ZERO per-frame
-    /// allocations and ZERO mid-frame CPU readbacks.
+    /// Encodes the complete single-encoder GPU frame (tiny uniform writes + encoder-timeline
+    /// indirect/stats resets + compute cull/LOD/dual-emission compaction + unified depth-tested
+    /// sky/ground + 3D skinned indirect draws + single impostor indirect draw) with ZERO
+    /// per-frame allocations and ZERO mid-frame CPU readbacks.
     pub fn encode_frame(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -1330,6 +1416,30 @@ impl CrowdRenderer {
         time_s: f32,
         render_mode: RenderMode,
         swap_ctx: SwapMaskContext,
+    ) {
+        self.encode_frame_masked(
+            encoder,
+            queue,
+            camera,
+            time_s,
+            render_mode,
+            swap_ctx,
+            CrowdPassMask::ALL,
+        );
+    }
+
+    /// Variant of [`Self::encode_frame`] accepting a [`CrowdPassMask`] so benchmarks can
+    /// isolate individual render pass timings on hardware with zero shader recompiles.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_frame_masked(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        camera: &PerspectiveCamera3D,
+        time_s: f32,
+        render_mode: RenderMode,
+        swap_ctx: SwapMaskContext,
+        pass_mask: CrowdPassMask,
     ) {
         let vp_mat = camera.view_projection_matrix();
         let inv_vp_mat = vp_mat.inverse();
@@ -1387,36 +1497,40 @@ impl CrowdRenderer {
         );
         queue.write_buffer(&self.impostor_cam_buf, 0, bytemuck::bytes_of(&imp_cam_u));
 
-        // Reset all K*3 + 2 indirect instance counts (`272 B` total) + 32 B stats counters.
-        queue.write_buffer(
+        // Encoder-timeline resets (safe across multi-camera encoders, zero queue write clobbering).
+        encoder.copy_buffer_to_buffer(
+            &self.indirect_3d_reset_buf,
+            0,
             &self.indirect_3d_buf,
             0,
-            bytemuck::cast_slice(&self.indirect_3d_reset_template),
+            self.indirect_3d_reset_buf.size(),
         );
-        let quad_resets = [
-            DrawIndirectArgsGpu {
-                vertex_count: 6,
-                instance_count: 0,
-                first_vertex: 0,
-                first_instance: 0,
-            },
-            DrawIndirectArgsGpu {
-                vertex_count: 6,
-                instance_count: 0,
-                first_vertex: 0,
-                first_instance: 0,
-            },
-        ];
-        queue.write_buffer(&self.indirect_quad_buf, 0, bytemuck::cast_slice(&quad_resets));
-        let zero_stats = CrowdCullStatsRawGpu::default();
-        queue.write_buffer(&self.stats_buf, 0, bytemuck::bytes_of(&zero_stats));
+        encoder.copy_buffer_to_buffer(
+            &self.indirect_quad_reset_buf,
+            0,
+            &self.indirect_quad_buf,
+            0,
+            self.indirect_quad_reset_buf.size(),
+        );
+        encoder.clear_buffer(&self.stats_buf, 0, None);
+
+        let cpass_ts = self.ts_query_set.as_ref().map(|qs| wgpu::ComputePassTimestampWrites {
+            query_set: qs,
+            beginning_of_pass_write_index: Some(0),
+            end_of_pass_write_index: Some(1),
+        });
+        let rpass_ts = self.ts_query_set.as_ref().map(|qs| wgpu::RenderPassTimestampWrites {
+            query_set: qs,
+            beginning_of_pass_write_index: Some(2),
+            end_of_pass_write_index: Some(3),
+        });
 
         // Pass 1: GPU Compute Frustum Cull + Hysteresis LOD + Dual-Emission Cross-Fade + Compaction.
         if self.person_count > 0 {
             let workgroups = self.person_count.div_ceil(CROWD_CULL_WORKGROUP_SIZE);
             let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("crowd_cull_compact_pass"),
-                timestamp_writes: None,
+                timestamp_writes: cpass_ts,
             });
             cpass.set_pipeline(&self.cull_pipeline);
             cpass.set_bind_group(0, &self.cull_bg, &[]);
@@ -1448,54 +1562,140 @@ impl CrowdRenderer {
                 }),
                 stencil_ops: None,
             }),
-            timestamp_writes: None,
+            timestamp_writes: rpass_ts,
             occlusion_query_set: None,
             multiview_mask: None,
         });
 
-        // 2a. Sunlit Mediterranean Sky Dome.
-        rpass.set_pipeline(&self.sky_pipeline);
-        rpass.set_bind_group(0, &self.sky_ground_bg, &[]);
-        rpass.draw(0..3, 0..1);
+        if pass_mask.sky_ground {
+            // 2a. Sunlit Mediterranean Sky Dome.
+            rpass.set_pipeline(&self.sky_pipeline);
+            rpass.set_bind_group(0, &self.sky_ground_bg, &[]);
+            rpass.draw(0..3, 0..1);
 
-        // 2b. Sunlit Travertine Town Square Ground Plaza.
-        rpass.set_pipeline(&self.ground_pipeline);
-        rpass.set_bind_group(0, &self.sky_ground_bg, &[]);
-        rpass.draw(0..6, 0..1);
+            // 2b. Sunlit Travertine Town Square Ground Plaza.
+            rpass.set_pipeline(&self.ground_pipeline);
+            rpass.set_bind_group(0, &self.sky_ground_bg, &[]);
+            rpass.draw(0..6, 0..1);
+        }
 
         // 2c. 1-Draw-Call Instanced Soft Elliptical Sun/Contact Ground Shadows +
         // 2d. K*3 Indirect 3D Skinned People + 2e. 1 Indirect Impostor Draw Call.
         if self.person_count > 0 {
-            rpass.set_pipeline(&self.shadow_pipeline);
-            rpass.set_bind_group(0, &self.shadow_bg, &[]);
-            rpass.draw_indirect(
-                &self.indirect_quad_buf,
-                size_of::<DrawIndirectArgsGpu>() as u64,
-            );
-
-            rpass.set_pipeline(&self.skinned_pipeline);
-            rpass.set_bind_group(0, &self.skinned_pose_bg, &[]);
-            rpass.set_bind_group(1, &self.skinned_frame_bg, &[]);
-            rpass.set_vertex_buffer(0, self.vertex_buf.slice(..));
-            rpass.set_index_buffer(self.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-
-            let stride_bytes = size_of::<DrawIndexedIndirectArgsGpu>() as u64;
-            for (bucket_idx, bucket_bg) in self.bucket_bind_groups.iter().enumerate() {
-                rpass.set_bind_group(2, bucket_bg, &[]);
-                rpass.draw_indexed_indirect(
-                    &self.indirect_3d_buf,
-                    (bucket_idx as u64) * stride_bytes,
+            if pass_mask.shadows {
+                rpass.set_pipeline(&self.shadow_pipeline);
+                rpass.set_bind_group(0, &self.shadow_bg, &[]);
+                rpass.draw_indirect(
+                    &self.indirect_quad_buf,
+                    size_of::<DrawIndirectArgsGpu>() as u64,
                 );
             }
 
-            // 2e. ALL ImpostorLod3 people in ONE single indirect GPU draw call in the same pass!
-            self.impostor_pipeline.encode_draw_indirect(
-                &mut rpass,
-                &self.impostor_frame_bg,
-                &self.indirect_quad_buf,
-                0,
-            );
+            if pass_mask.skinned_3d {
+                rpass.set_pipeline(&self.skinned_pipeline);
+                rpass.set_bind_group(0, &self.skinned_pose_bg, &[]);
+                rpass.set_bind_group(1, &self.skinned_frame_bg, &[]);
+                rpass.set_vertex_buffer(0, self.vertex_buf.slice(..));
+                rpass.set_index_buffer(self.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+
+                let stride_bytes = size_of::<DrawIndexedIndirectArgsGpu>() as u64;
+                for (bucket_idx, bucket_bg) in self.bucket_bind_groups.iter().enumerate() {
+                    rpass.set_bind_group(2, bucket_bg, &[]);
+                    rpass.draw_indexed_indirect(
+                        &self.indirect_3d_buf,
+                        (bucket_idx as u64) * stride_bytes,
+                    );
+                }
+            }
+
+            if pass_mask.impostors {
+                // 2e. ALL ImpostorLod3 people in ONE single indirect GPU draw call in the same pass!
+                self.impostor_pipeline.encode_draw_indirect(
+                    &mut rpass,
+                    &self.impostor_frame_bg,
+                    &self.indirect_quad_buf,
+                    0,
+                );
+            }
         }
+    }
+
+    /// Variant of [`Self::render_frame_timed`] returning both end-to-end GPU-synced wall ms
+    /// and exact hardware `TIMESTAMP_QUERY` split (`cull_compute_ms`, `render_pass_ms`)
+    /// when `TIMESTAMP_QUERY` is available on the adapter.
+    #[must_use]
+    pub fn render_frame_timed_masked(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        camera: &PerspectiveCamera3D,
+        time_s: f32,
+        render_mode: RenderMode,
+        swap_ctx: SwapMaskContext,
+        pass_mask: CrowdPassMask,
+    ) -> (CrowdFrameTiming, Option<CrowdGpuPassTimings>) {
+        let t0 = Instant::now();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("crowd_renderer_timed_masked_encoder"),
+        });
+        self.encode_frame_masked(
+            &mut encoder,
+            queue,
+            camera,
+            time_s,
+            render_mode,
+            swap_ctx,
+            pass_mask,
+        );
+        if let (Some(qs), Some(res_buf), Some(rb_buf)) = (
+            self.ts_query_set.as_ref(),
+            self.ts_resolve_buf.as_ref(),
+            self.ts_readback_buf.as_ref(),
+        ) {
+            encoder.resolve_query_set(qs, 0..4, res_buf, 0);
+            encoder.copy_buffer_to_buffer(res_buf, 0, rb_buf, 0, 4 * 8);
+        }
+        queue.submit(Some(encoder.finish()));
+        let encode_submit_ms = t0.elapsed().as_secs_f64() * 1_000.0;
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let gpu_ms = t0.elapsed().as_secs_f64() * 1_000.0;
+
+        let ts_split = self.ts_readback_buf.as_ref().and_then(|rb_buf| {
+            let slice = rb_buf.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |res| {
+                let _ = tx.send(res);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().ok()?.ok()?;
+            let mapped = slice.get_mapped_range().ok()?;
+            let ts: &[u64] = bytemuck::cast_slice(&mapped[..32]);
+            let period_ms = f64::from(self.ts_period_ns) * 1e-6;
+            let cull_ms = if self.person_count > 0 && ts[1] >= ts[0] {
+                (ts[1] - ts[0]) as f64 * period_ms
+            } else {
+                0.0
+            };
+            let render_ms = if ts[3] >= ts[2] {
+                (ts[3] - ts[2]) as f64 * period_ms
+            } else {
+                0.0
+            };
+            drop(mapped);
+            rb_buf.unmap();
+            Some(CrowdGpuPassTimings {
+                cull_compute_ms: cull_ms,
+                render_pass_ms: render_ms,
+            })
+        });
+
+        (
+            CrowdFrameTiming {
+                gpu_ms,
+                encode_submit_ms,
+            },
+            ts_split,
+        )
     }
 
     /// Encodes, submits, and waits for full GPU completion (`PollType::wait_indefinitely()`)
@@ -1688,6 +1888,13 @@ impl CrowdRenderer {
     #[must_use]
     pub const fn total_3d_mesh_bytes(&self) -> u64 {
         self.mesh_bytes
+    }
+
+    /// Total GPU bytes allocated for compacted 3D & impostor instance buffers.
+    #[inline]
+    #[must_use]
+    pub fn instance_buffers_bytes(&self) -> u64 {
+        self.instances_3d_buf.size() + self.instances_impostor_buf.size()
     }
 
     #[inline]
@@ -1977,18 +2184,14 @@ struct DrawIndirectArgsAtomic {
 
 struct CrowdSkinnedInstanceGpu {
     world_pos_yaw: vec4<f32>,
-    scale_phase_cycle: vec4<f32>,
-    skin_tint_fade_t: vec4<f32>,
-    hair_tint_fade_mode: vec4<f32>,
-    cloth_tint_fold: vec4<f32>,
+    scale_phase_cycle_fade: vec4<u32>,
+    tints_packed: vec4<u32>,
 };
 
 struct CrowdImpostorInstanceGpu {
-    world_pos_scale: vec4<f32>,
-    yaw_phase_arch_blend: vec4<f32>,
-    skin_tint_width: vec4<f32>,
-    hair_tint_pad: vec4<f32>,
-    cloth_tint_fold: vec4<f32>,
+    world_pos_yaw: vec4<f32>,
+    scale_phase_arch_blend: vec4<u32>,
+    tints_packed: vec4<u32>,
 };
 
 struct CrowdShadowInstanceGpu {
@@ -2142,25 +2345,31 @@ fn emit_3d_instance(
     let slot = atomicAdd(&b_indirect_3d[bucket].instance_count, 1u);
     if (slot < stride) {
         let dst = bucket * stride + slot;
+        let cycle_u = person.arch_cycle_tier_flags.y & 0x3FFFu;
+        let fade_mode_u = (u32(fade_mode + 0.5) & 0x3u) << 14u;
+        let fade_t_bits = (pack2x16float(vec2<f32>(0.0, fade_t)) >> 16u) & 0xFFFFu;
         b_instances_3d[dst] = CrowdSkinnedInstanceGpu(
             person.world_pos_yaw,
-            vec4<f32>(
-                person.scale_phase_seed.x,
-                person.scale_phase_seed.y,
-                phase,
-                f32(person.arch_cycle_tier_flags.y),
+            vec4<u32>(
+                pack2x16float(vec2<f32>(person.scale_phase_seed.x, person.scale_phase_seed.y)),
+                bitcast<u32>(phase),
+                cycle_u | fade_mode_u | (fade_t_bits << 16u),
+                pack2x16float(vec2<f32>(cloth_fold_amp, person.cloth_tint_pad.z)),
             ),
-            vec4<f32>(person.skin_tint_fold.xyz, fade_t),
-            vec4<f32>(person.hair_tint_speed.xyz, fade_mode),
-            vec4<f32>(person.cloth_tint_pad.xyz, cloth_fold_amp),
+            vec4<u32>(
+                pack2x16float(vec2<f32>(person.skin_tint_fold.x, person.skin_tint_fold.y)),
+                pack2x16float(vec2<f32>(person.skin_tint_fold.z, person.hair_tint_speed.x)),
+                pack2x16float(vec2<f32>(person.hair_tint_speed.y, person.hair_tint_speed.z)),
+                pack2x16float(vec2<f32>(person.cloth_tint_pad.x, person.cloth_tint_pad.y)),
+            ),
         );
-    }
-    if (tier == 0u) {
-        atomicAdd(&b_stats.hero_instances, 1u);
-    } else if (tier == 1u) {
-        atomicAdd(&b_stats.near_instances, 1u);
-    } else {
-        atomicAdd(&b_stats.crowd_instances, 1u);
+        if (tier == 0u) {
+            atomicAdd(&b_stats.hero_instances, 1u);
+        } else if (tier == 1u) {
+            atomicAdd(&b_stats.near_instances, 1u);
+        } else {
+            atomicAdd(&b_stats.crowd_instances, 1u);
+        }
     }
 }
 
@@ -2178,32 +2387,24 @@ fn emit_impostor_instance(
     // stance (`0.0`) so standing people never start walking past the impostor threshold.
     let imp_phase = select(phase, 0.0, gait_cycle == 0u || gait_cycle == 3u);
     if (slot < stride) {
+        let blend_bits = (pack2x16float(vec2<f32>(0.0, clamp(lod_blend_alpha, 0.0, 1.0))) >> 16u) & 0xFFFFu;
         b_instances_impostor[slot] = CrowdImpostorInstanceGpu(
-            vec4<f32>(
-                person.world_pos_yaw.xyz,
-                person.scale_phase_seed.x,
+            person.world_pos_yaw,
+            vec4<u32>(
+                pack2x16float(vec2<f32>(person.scale_phase_seed.x, person.scale_phase_seed.y)),
+                bitcast<u32>(imp_phase),
+                (arch_id & 0xFFFFu) | (blend_bits << 16u),
+                pack2x16float(vec2<f32>(cloth_fold_amp, person.cloth_tint_pad.z)),
             ),
-            vec4<f32>(
-                person.world_pos_yaw.w,
-                imp_phase,
-                f32(arch_id),
-                clamp(lod_blend_alpha, 0.0, 1.0),
-            ),
-            vec4<f32>(
-                person.skin_tint_fold.xyz,
-                person.scale_phase_seed.y,
-            ),
-            vec4<f32>(
-                person.hair_tint_speed.xyz,
-                person.scale_phase_seed.w,
-            ),
-            vec4<f32>(
-                person.cloth_tint_pad.xyz,
-                cloth_fold_amp,
+            vec4<u32>(
+                pack2x16float(vec2<f32>(person.skin_tint_fold.x, person.skin_tint_fold.y)),
+                pack2x16float(vec2<f32>(person.skin_tint_fold.z, person.hair_tint_speed.x)),
+                pack2x16float(vec2<f32>(person.hair_tint_speed.y, person.hair_tint_speed.z)),
+                pack2x16float(vec2<f32>(person.cloth_tint_pad.x, person.cloth_tint_pad.y)),
             ),
         );
+        atomicAdd(&b_stats.impostor_instances, 1u);
     }
-    atomicAdd(&b_stats.impostor_instances, 1u);
 }
 
 fn emit_shadow_instance(person: CrowdPersonGpu, raw_dist: f32) {
@@ -2403,10 +2604,8 @@ struct CrowdFrameUniforms {
 
 struct CrowdSkinnedInstanceGpu {
     world_pos_yaw: vec4<f32>,
-    scale_phase_cycle: vec4<f32>,
-    skin_tint_fade_t: vec4<f32>,
-    hair_tint_fade_mode: vec4<f32>,
-    cloth_tint_fold: vec4<f32>,
+    scale_phase_cycle_fade: vec4<u32>,
+    tints_packed: vec4<u32>,
 };
 
 struct CrowdBucketUniform {
@@ -2472,11 +2671,22 @@ fn vs_skinned_3d(
 ) -> SkinnedVertexOut {
     let inst = b_instances_3d[u_bucket.base_offset + iid];
 
+    let hw = unpack2x16float(inst.scale_phase_cycle_fade.x);
+    let gait_phase = bitcast<f32>(inst.scale_phase_cycle_fade.y);
+    let cycle_raw = inst.scale_phase_cycle_fade.z & 0x3FFFu;
+    let fade_mode = f32((inst.scale_phase_cycle_fade.z >> 14u) & 0x3u);
+    let fade_t = unpack2x16float(inst.scale_phase_cycle_fade.z).y;
+    let fold_cloth_b = unpack2x16float(inst.scale_phase_cycle_fade.w);
+    let skin_rg = unpack2x16float(inst.tints_packed.x);
+    let skin_b_hair_r = unpack2x16float(inst.tints_packed.y);
+    let hair_gb = unpack2x16float(inst.tints_packed.z);
+    let cloth_rg = unpack2x16float(inst.tints_packed.w);
+
     let bone_count = max(u_frame.pose_params.x, 1u);
     let cycles = max(u_frame.pose_params.y, 1u);
     let fpc = max(u_frame.pose_params.z, 1u);
-    let cycle = u32(max(inst.scale_phase_cycle.w, 0.0) + 0.5) % cycles;
-    let phase_scaled = fract(inst.scale_phase_cycle.z) * f32(fpc);
+    let cycle = cycle_raw % cycles;
+    let phase_scaled = fract(gait_phase) * f32(fpc);
     let f0 = u32(floor(phase_scaled)) % fpc;
     let f1 = (f0 + 1u) % fpc;
     let ft = fract(phase_scaled);
@@ -2516,8 +2726,8 @@ fn vs_skinned_3d(
         nrm_acc += n * w;
     }
 
-    let height_scale = max(inst.scale_phase_cycle.x, 0.25);
-    let width_scale = max(inst.scale_phase_cycle.y, 0.25);
+    let height_scale = max(hw.x, 0.25);
+    let width_scale = max(hw.y, 0.25);
     let scaled_pos = vec3<f32>(
         pos_acc.x * width_scale,
         pos_acc.y * height_scale,
@@ -2538,9 +2748,9 @@ fn vs_skinned_3d(
     let tinted = tint_crowd_albedo_3d(
         in.color,
         in.mat_kind,
-        inst.skin_tint_fade_t.xyz,
-        inst.hair_tint_fade_mode.xyz,
-        inst.cloth_tint_fold.xyz,
+        vec3<f32>(skin_rg.x, skin_rg.y, skin_b_hair_r.x),
+        vec3<f32>(skin_b_hair_r.y, hair_gb.x, hair_gb.y),
+        vec3<f32>(cloth_rg.x, cloth_rg.y, fold_cloth_b.y),
     );
 
     var out: SkinnedVertexOut;
@@ -2549,12 +2759,7 @@ fn vs_skinned_3d(
     out.world_n = world_n;
     out.albedo = tinted;
     out.mat_kind = in.mat_kind;
-    out.fade_params = vec4<f32>(
-        inst.skin_tint_fade_t.w,
-        inst.hair_tint_fade_mode.w,
-        inst.cloth_tint_fold.w,
-        0.0,
-    );
+    out.fade_params = vec4<f32>(fade_t, fade_mode, fold_cloth_b.x, 0.0);
     return out;
 }
 
