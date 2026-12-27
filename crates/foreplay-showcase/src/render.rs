@@ -346,11 +346,22 @@ impl DrawnGround {
     }
 }
 
+#[derive(Clone, Copy)]
+struct CullKey {
+    pos: Vec3,
+    rad: f32,
+    jitter_sq: f32,
+}
+
 struct GpuSet {
     name: String,
     mesh: GpuMesh,
-    /// Neighbours stand together: see [`GpuSet::hoods`].
+    /// Neighbours stand together: see [`GpuSet::hoods`]. Empty for static sets (`static_raw` holds them).
     instances: Vec<Instance>,
+    /// Compact 20-byte per-instance cull key (`pos`, `rad`, precomputed `jitter`), aligned with `hoods`.
+    cull: Vec<CullKey>,
+    /// Precomputed `InstanceRaw::from(inst)` for static sets (`swim.is_empty() && float.is_none()`).
+    static_raw: Vec<InstanceRaw>,
     hoods: Vec<crate::cull::Hood>,
     radius: f32,
     max_dist: f32,
@@ -368,7 +379,7 @@ struct GpuSet {
 }
 
 impl GpuSet {
-    /// Puts neighbours together in the lists.
+    /// Puts neighbours together in the lists and precomputes static cull tables.
     fn gather(mut self) -> Self {
         let things: Vec<(Vec3, f32)> = self
             .instances
@@ -387,6 +398,24 @@ impl GpuSet {
         }
         if !self.swim.is_empty() {
             self.swim = crate::cull::put(&self.swim, &order);
+        }
+        self.cull = self
+            .instances
+            .iter()
+            .map(|inst| {
+                let j = instance_jitter(inst.phase);
+                CullKey {
+                    pos: inst.pos,
+                    rad: self.radius * inst.scale.max_element(),
+                    jitter_sq: j * j,
+                }
+            })
+            .collect();
+        if self.swim.is_empty() && self.float.is_none() {
+            self.static_raw = self.instances.iter().map(InstanceRaw::from).collect();
+            self.instances = Vec::new();
+        } else {
+            self.static_raw = Vec::new();
         }
         self
     }
@@ -587,6 +616,11 @@ struct DynCache {
     /// Meshes of which only places and normals were sent, and the vertices made of them.
     moved: Vec<crate::gpu_move::Moved>,
     moved_vb: Option<wgpu::Buffer>,
+    /// Reused per-frame scratch buffers for `prepare_dyn` (cleared before returning).
+    scratch_inst: Vec<InstanceRaw>,
+    scratch_streamed: Vec<Arc<Mesh>>,
+    scratch_moved: Vec<Arc<Mesh>>,
+    scratch_groups: Vec<Option<Arc<wgpu::BindGroup>>>,
 }
 
 impl DynCache {
@@ -728,7 +762,8 @@ pub struct Renderer {
     pl_post: wgpu::PipelineLayout,
     final_pipes: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     target_cache: Vec<Arc<Targets>>,
-    out_cache: Vec<(u32, u32, Arc<wgpu::Texture>)>,
+    out_cache: Vec<(u32, u32, Arc<wgpu::Texture>, wgpu::TextureView)>,
+    readback_pool: crate::show::ReadbackPool,
     sea_cache: Option<([i32; 4], GpuMesh)>,
     dyn_cache: DynCache,
     staging: crate::staging::Staging,
@@ -814,6 +849,10 @@ pub struct Renderer {
     veins: Option<crate::play::skin::VeinTable>,
     /// The wrinkles in `deform_buf`, by place.
     creases: [Option<Arc<foreplay_persona::aging::CreaseTable>>; WRINKLED],
+    /// Last uploaded `w.face` per wrinkle slot, for dirty-skipping unchanged uploads.
+    last_face: [Option<[[f32; 4]; 4]>; WRINKLED],
+    /// Reusable scratch buffer for 12 Hz ground-deform cell uploads.
+    deform_cells: Vec<[f32; 4]>,
     deform_t: Option<f32>,
     deform_sent: f32,
 }
@@ -907,25 +946,168 @@ fn sphere_in_cone(dot: f32, dist: f32, rad: f32, cos_half: f32, sin_half: f32) -
     dist < rad * 2.0 + 2.0 || dot / dist > sphere_cone_cos_threshold(cos_half, sin_half, rad / dist)
 }
 
+/// Sqrt-free, division-free, branchless equivalent of [`sphere_in_cone`] for standard cameras (`cos_half >= 0`).
+#[inline]
+fn sphere_in_cone_sq(dot: f32, dist_sq: f32, rad: f32, cos_half: f32, sin_half: f32) -> bool {
+    let close = rad * 2.0 + 2.0;
+    if cos_half >= 0.0 {
+        let lhs = dot + sin_half * rad;
+        (dist_sq < close * close) | ((lhs > 0.0) & (lhs * lhs > (cos_half * cos_half) * (dist_sq - rad * rad)))
+    } else {
+        dist_sq < close * close || sphere_in_cone(dot, dist_sq.sqrt(), rad, cos_half, sin_half)
+    }
+}
+
+#[inline]
+fn pad_cone(cos_half: f32, sin_half: f32, pad_rad: f32) -> (f32, f32) {
+    let (sp, cp) = pad_rad.sin_cos();
+    let cos_p = cos_half * cp - sin_half * sp;
+    let sin_p = sin_half * cp + cos_half * sp;
+    if (sin_p <= 0.0 && cos_p < 0.0) || cos_p <= MAX_CONE_COS {
+        (MAX_CONE_COS, (1.0 - MAX_CONE_COS * MAX_CONE_COS).max(0.0).sqrt())
+    } else {
+        (cos_p, sin_p)
+    }
+}
+
+#[inline]
+fn instance_jitter(phase: f32) -> f32 {
+    1.0 + 0.14 * (phase * 7.0).sin()
+}
+
+#[inline]
+fn face_dirty(slot: &mut Option<[[f32; 4]; 4]>, face: &[[f32; 4]; 4]) -> bool {
+    if slot.as_ref().is_some_and(|prev| bytemuck::bytes_of(prev) == bytemuck::bytes_of(face)) {
+        false
+    } else {
+        *slot = Some(*face);
+        true
+    }
+}
+
 struct FrameEnv {
+    #[cfg(not(test))]
     hoods_on: bool,
     falls_on: bool,
+    #[cfg(not(test))]
     falls_rebuild: bool,
     tryst_log: bool,
     count_log: bool,
+    play_profile: bool,
+    grass_stats: bool,
+    debug_deform: bool,
+    #[cfg(not(test))]
+    shadow_every: u32,
+    post_no_near: bool,
+    post_no_ao: bool,
+    #[cfg(not(test))]
+    shade_hidden: bool,
+    #[cfg(not(test))]
+    cutout_z: bool,
+    cluster_stats: bool,
+    bench_static: Option<u32>,
+}
+
+impl FrameEnv {
+    fn from_env() -> Self {
+        Self {
+            #[cfg(not(test))]
+            hoods_on: !std::env::var("FP_HOODS").is_ok_and(|v| v == "0"),
+            falls_on: std::env::var("FP_FALLS").map_or(true, |v| v != "0")
+                && std::env::var_os("FALLS_DRY").is_none(),
+            #[cfg(not(test))]
+            falls_rebuild: std::env::var_os("FP_FALLS_REBUILD").is_some(),
+            tryst_log: std::env::var_os("FP_TRYST_LOG").is_some(),
+            count_log: std::env::var_os("FP_COUNT").is_some(),
+            play_profile: std::env::var_os("PLAY_PROFILE").is_some(),
+            grass_stats: std::env::var_os("GRASS_STATS").is_some(),
+            debug_deform: std::env::var_os("FP_DEBUG_DEFORM").is_some(),
+            #[cfg(not(test))]
+            shadow_every: std::env::var("FP_SHADOW_EVERY")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(4)
+                .max(1),
+            post_no_near: std::env::var_os("POST_NO_NEAR").is_some(),
+            post_no_ao: std::env::var_os("POST_NO_AO").is_some(),
+            #[cfg(not(test))]
+            shade_hidden: std::env::var("FP_SHADE_HIDDEN").is_ok_and(|v| v != "0"),
+            #[cfg(not(test))]
+            cutout_z: std::env::var("FP_CUTOUT_Z").map_or(true, |v| v != "0"),
+            cluster_stats: std::env::var_os("FP_CLUSTER_STATS").is_some(),
+            bench_static: std::env::var("FP_BENCH_STATIC").ok().and_then(|s| s.parse::<u32>().ok()),
+        }
+    }
+
+    #[inline]
+    fn hoods_on(&self) -> bool {
+        #[cfg(test)]
+        {
+            !std::env::var("FP_HOODS").is_ok_and(|v| v == "0")
+        }
+        #[cfg(not(test))]
+        {
+            self.hoods_on
+        }
+    }
+
+    #[inline]
+    fn falls_rebuild(&self) -> bool {
+        #[cfg(test)]
+        {
+            std::env::var_os("FP_FALLS_REBUILD").is_some()
+        }
+        #[cfg(not(test))]
+        {
+            self.falls_rebuild
+        }
+    }
+
+    #[inline]
+    fn shadow_every(&self) -> u32 {
+        #[cfg(test)]
+        {
+            std::env::var("FP_SHADOW_EVERY")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(4)
+                .max(1)
+        }
+        #[cfg(not(test))]
+        {
+            self.shadow_every
+        }
+    }
+
+    #[inline]
+    fn shade_hidden(&self) -> bool {
+        #[cfg(test)]
+        {
+            std::env::var("FP_SHADE_HIDDEN").is_ok_and(|v| v != "0")
+        }
+        #[cfg(not(test))]
+        {
+            self.shade_hidden
+        }
+    }
+
+    #[inline]
+    fn cutout_z(&self) -> bool {
+        #[cfg(test)]
+        {
+            std::env::var("FP_CUTOUT_Z").map_or(true, |v| v != "0")
+        }
+        #[cfg(not(test))]
+        {
+            self.cutout_z
+        }
+    }
 }
 
 #[inline]
 fn frame_env() -> &'static FrameEnv {
     static ENV: std::sync::OnceLock<FrameEnv> = std::sync::OnceLock::new();
-    ENV.get_or_init(|| FrameEnv {
-        hoods_on: !std::env::var("FP_HOODS").is_ok_and(|v| v == "0"),
-        falls_on: std::env::var("FP_FALLS").map_or(true, |v| v != "0")
-            && std::env::var_os("FALLS_DRY").is_none(),
-        falls_rebuild: std::env::var_os("FP_FALLS_REBUILD").is_some(),
-        tryst_log: std::env::var_os("FP_TRYST_LOG").is_some(),
-        count_log: std::env::var_os("FP_COUNT").is_some(),
-    })
+    ENV.get_or_init(FrameEnv::from_env)
 }
 
 fn copy_all(out: wgpu::WriteOnly<'_, [u8]>, parts: &[&[u8]]) {
@@ -1718,9 +1900,9 @@ impl Renderer {
                     // from here on it is not seen any more
                     continue;
                 }
-                sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, mesh, &s.name), instances: s.instances.clone(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow, step: [from, end(k + 1)], foliage: None, float: None, swim: s.swim.clone() }.gather());
+                sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, mesh, &s.name), instances: s.instances.clone(), cull: Vec::new(), static_raw: Vec::new(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow, step: [from, end(k + 1)], foliage: None, float: None, swim: s.swim.clone() }.gather());
             }
-            sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), step: [0.0, end(0)], foliage, float, swim: s.swim.clone() }.gather());
+            sets.push(GpuSet { name: s.name.clone(), mesh: upload_mesh(&device, &s.mesh, &s.name), instances: s.instances.clone(), cull: Vec::new(), static_raw: Vec::new(), hoods: Vec::new(), radius, max_dist, casts_shadow: s.casts_shadow || !s.name.contains("grass"), step: [0.0, end(0)], foliage, float, swim: s.swim.clone() }.gather());
         }
         let identity_inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("identity instance"),
@@ -1767,6 +1949,7 @@ impl Renderer {
             final_pipes,
             target_cache: Vec::new(),
             out_cache: Vec::new(),
+            readback_pool: crate::show::ReadbackPool::new(),
             sea_cache: None,
             dyn_cache: DynCache::default(),
             staging: Default::default(),
@@ -1809,6 +1992,8 @@ impl Renderer {
             caves,
             veins: None,
             creases: Default::default(),
+            last_face: [None; WRINKLED],
+            deform_cells: Vec::new(),
             deform_buf: device.create_buffer(&wgpu::BufferDescriptor { label: Some("alive deform cells"), size: ((DEFORM_RES * DEFORM_RES + VEIN_ROWS + WRINKLED * CREASE_ROWS) * 16) as u64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
             deform: Some(deform),
             deform_t: None,
@@ -2014,15 +2199,16 @@ impl Renderer {
         t
     }
 
-    /// RGBA8 output texture for `render()`, cached by size.
-    fn out_texture(&mut self, w: u32, h: u32) -> Arc<wgpu::Texture> {
-        if let Some((_, _, t)) = self.out_cache.iter().find(|(ow, oh, _)| *ow == w && *oh == h) {
-            return t.clone();
+    /// RGBA8 output texture and cached view for `render()`, cached by size.
+    fn out_texture(&mut self, w: u32, h: u32) -> (Arc<wgpu::Texture>, wgpu::TextureView) {
+        if let Some((_, _, t, v)) = self.out_cache.iter().find(|(ow, oh, _, _)| *ow == w && *oh == h) {
+            return (t.clone(), v.clone());
         }
         let t = Arc::new(self.tex2d("out", w, h, OUT, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC));
-        self.out_cache.insert(0, (w, h, t.clone()));
+        let v = t.create_view(&Default::default());
+        self.out_cache.insert(0, (w, h, t.clone(), v.clone()));
         self.out_cache.truncate(TARGET_CACHE);
-        t
+        (t, v)
     }
 
     /// The grade pipeline writing `format` (the RGBA8 capture one is built at start).
@@ -2054,8 +2240,8 @@ impl Renderer {
     pub fn render(&mut self, view: &View, width: u32, height: u32, ss: f32) -> image::RgbaImage {
         let iw = ((width as f32) * ss).round() as u32;
         let ih = ((height as f32) * ss).round() as u32;
-        let out = self.out_texture(width, height);
-        self.render_to(view, &out.create_view(&Default::default()), iw, ih, width, height);
+        let (out, out_view) = self.out_texture(width, height);
+        self.render_to(view, &out_view, iw, ih, width, height);
         self.readback(&out, width, height)
     }
 
@@ -2064,9 +2250,10 @@ impl Renderer {
     /// centred exactly under the eye.
     pub fn render_to(&mut self, view: &View, out_view: &wgpu::TextureView, iw: u32, ih: u32, ow: u32, oh: u32) {
         let _ = (ow, oh);
-        let enc = self.encode_frame(view, iw, ih, false, &[], &[], &mut [], out_view, OUT);
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        self.encode_frame(&mut enc, view, iw, ih, false, &[], &[], &mut [], out_view, OUT);
         self.queue.submit([enc.finish()]);
-        if std::env::var("FP_CLUSTER_STATS").is_ok()
+        if frame_env().cluster_stats
             && let Some(vb) = &self.visbuf
             && let Some((s, hz, tris)) = vb.report(&self.device, &self.queue)
         {
@@ -2135,28 +2322,32 @@ impl Renderer {
             self.veins = Some(v.clone());
         }
         for w in frame.wrinkles.iter().filter(|w| (1..=WRINKLED).contains(&w.who) && w.table.rows().len() <= CREASE_ROWS) {
-            let at = |row: usize| ((DEFORM_RES * DEFORM_RES + VEIN_ROWS + (w.who - 1) * CREASE_ROWS + row) * 16) as u64;
-            let held = &mut self.creases[w.who - 1];
+            let idx = w.who - 1;
+            let at = |row: usize| ((DEFORM_RES * DEFORM_RES + VEIN_ROWS + idx * CREASE_ROWS + row) * 16) as u64;
+            let held = &mut self.creases[idx];
             if held.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &w.table)) {
                 self.queue.write_buffer(&self.deform_buf, at(0), bytemuck::cast_slice(w.table.rows()));
                 *held = Some(w.table.clone());
+                self.last_face[idx] = None;
             }
-            self.queue.write_buffer(&self.deform_buf, at(foreplay_persona::aging::CreaseTable::FACE.start), bytemuck::cast_slice(&w.face));
+            if face_dirty(&mut self.last_face[idx], &w.face) {
+                self.queue.write_buffer(&self.deform_buf, at(foreplay_persona::aging::CreaseTable::FACE.start), bytemuck::cast_slice(&w.face));
+            }
         }
         self.ground_stamps.clone_from(&frame.ground_stamps);
-        let mut skin_enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gpu skin") });
+        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("play frame") });
         if let Some(gt) = &self.gpu_timer {
-            gt.begin(&mut skin_enc);
+            gt.begin(&mut enc);
         }
-        self.staging.encode(&mut skin_enc);
+        self.staging.encode(&mut enc);
         if let Some(gt) = &self.gpu_timer {
-            gt.mark(&mut skin_enc, "upload");
+            gt.mark(&mut enc, "upload");
         }
         steps::at(Step::Skin);
-        self.skinner.encode(&self.device, &self.queue, &mut skin_enc);
-        self.mover.encode(&self.device, &self.queue, &mut skin_enc);
+        self.skinner.encode(&self.device, &self.queue, &mut enc);
+        self.mover.encode(&self.device, &self.queue, &mut enc);
         if let Some(gt) = &self.gpu_timer {
-            gt.mark(&mut skin_enc, "skin");
+            gt.mark(&mut enc, "skin");
         }
         self.dyn_cache.skin_vb = self.skinner.out_buffer().cloned();
         self.dyn_cache.moved_vb = self.mover.out_buffer().cloned();
@@ -2168,7 +2359,7 @@ impl Renderer {
         if late.is_some() {
             view.fov_deg = crate::late_look::widened(view.fov_deg);
         }
-        let mut enc = self.encode_frame(&view, iw, ih, true, &frame.draws, &frame.textured, overlays, late.as_ref().unwrap_or(target.view), target.format);
+        self.encode_frame(&mut enc, &view, iw, ih, true, &frame.draws, &frame.textured, overlays, late.as_ref().unwrap_or(target.view), target.format);
         if late.is_some() {
             let depth = self.targets(iw, ih);
             if let Some(l) = &mut self.late_look {
@@ -2203,7 +2394,7 @@ impl Renderer {
         }
         steps::at(Step::Submit);
         let ts = std::time::Instant::now();
-        let index = self.queue.submit([skin_enc.finish(), enc.finish()]);
+        let index = self.queue.submit([enc.finish()]);
         self.play_index = Some(index.clone());
         self.staging.submitted();
         if let Some(gt) = &self.gpu_timer {
@@ -2221,8 +2412,7 @@ impl Renderer {
     /// Headless play frame: [`Self::render_play`] into an RGBA8 image.
     pub fn render_play_image(&mut self, frame: &PlayFrame, overlays: &mut [&mut dyn OverlayPass], width: u32, height: u32, render_scale: f32) -> image::RgbaImage {
         steps::at(Step::Target);
-        let out = self.out_texture(width, height);
-        let view = out.create_view(&Default::default());
+        let (out, view) = self.out_texture(width, height);
         let target = PlayTarget { view: &view, format: OUT, width, height, render_scale };
         // The copy to the CPU is part of the frame's own submission: as a second one it was
         // done a whole frame late on SexOS. `FP_READBACK_SPLIT=1` brings that back to compare.
@@ -2263,8 +2453,7 @@ impl Renderer {
     /// [`Self::render_play`] with the picture going to `shower`. `false` when its thread is gone.
     pub(crate) fn render_play_shown(&mut self, frame: &PlayFrame, overlays: &mut [&mut dyn OverlayPass], width: u32, height: u32, render_scale: f32, shower: &crate::show::Shower) -> bool {
         steps::at(Step::Target);
-        let out = self.out_texture(width, height);
-        let view = out.create_view(&Default::default());
+        let (out, view) = self.out_texture(width, height);
         let copy = self.play_copy(&out, width, height);
         self.play_copy = Some(copy.clone());
         self.render_play(frame, overlays, &PlayTarget { view: &view, format: OUT, width, height, render_scale });
@@ -2272,7 +2461,7 @@ impl Renderer {
         let read = copy.start(self.play_index.take().expect("submitted"));
         steps::at(Step::Wait);
         let late = self.late_look.as_ref().filter(|l| l.view.is_some()).map(|l| (l.records(), l.frame()));
-        let given = shower.give(crate::show::Coming { buf: read.buf, mapped: read.rx.into_inner().expect("readback"), submitted, size: [width, height], stride: read.bpr, late });
+        let given = shower.give(crate::show::Coming { buf: read.buf, mapped: read.rx.into_inner().expect("readback"), submitted, size: [width, height], stride: read.bpr, late, recycle: Some(self.readback_pool.clone()) });
         self.last_readback_ms = (submitted.elapsed().as_secs_f32() * 1000.0, 0.0);
         steps::at(Step::Times);
         if let Some(t) = self.gpu_timer.as_ref().and_then(|gt| gt.read(&self.device)) {
@@ -2287,7 +2476,12 @@ impl Renderer {
     /// `Arc`s are appended to one per-frame streaming vertex/index buffer.
     /// Returns the number of draws.
     fn prepare_dyn(&mut self, draws: &[DynDraw], textured: &[TexturedDraw], sight: Option<crate::far::Sight>) -> u32 {
-        let groups: Vec<Option<Arc<wgpu::BindGroup>>> = textured.iter().map(|d| self.tex_group(d)).collect();
+        let mut groups = std::mem::take(&mut self.dyn_cache.scratch_groups);
+        groups.clear();
+        groups.reserve(textured.len());
+        for d in textured {
+            groups.push(self.tex_group(d));
+        }
         self.tex_cache_evict();
         let c = &mut self.dyn_cache;
         c.frame += 1;
@@ -2297,15 +2491,18 @@ impl Renderer {
         c.uploads = 0;
         // streamed meshes are copied once, straight into the staging memory of
         // the stream buffers (no intermediate Vec)
-        let mut streamed: Vec<Arc<Mesh>> = Vec::new();
+        let mut streamed = std::mem::take(&mut c.scratch_streamed);
+        streamed.clear();
         let (mut nv, mut ni) = (0usize, 0usize);
-        let mut inst: Vec<InstanceRaw> = Vec::new();
+        let mut inst = std::mem::take(&mut c.scratch_inst);
+        inst.clear();
         c.tex_groups.clear();
         self.skinner.begin();
         self.mover.begin();
         c.moved.clear();
-        let mut moved: Vec<Arc<Mesh>> = Vec::new();
-        // a look takes a walk over all of a mesh: several threads, and once per mesh
+        let mut moved = std::mem::take(&mut c.scratch_moved);
+        moved.clear();
+        // a look + bounds walk over all of a new moving mesh: several threads, once per mesh
         let looks: HashMap<usize, (Option<u64>, (Vec3, Vec3))> = {
             let on = self.mover.on();
             let new: HashMap<usize, &Arc<Mesh>> = draws
@@ -2323,18 +2520,17 @@ impl Renderer {
         let all = draws.iter().map(|d| (&d.mesh, d.model, None, d.skin.as_ref())).chain(textured.iter().enumerate().map(|(k, d)| (&d.mesh, d.model, Some(k), d.skin.as_ref())));
         // textured draws carry their wetness in the instance's spare `tint.w`
         for (mesh, model, tex, skin) in all {
-            let d = DynDraw { skin: None, mesh: mesh.clone(), model };
             if tex.is_some_and(|k| groups[k].is_none()) {
                 continue;
             }
-            if d.mesh.indices.is_empty() || d.mesh.vertices.is_empty() || !d.model.is_finite() || d.model.determinant().abs() < 1e-12 {
+            if mesh.indices.is_empty() || mesh.vertices.is_empty() || !model.is_finite() || model.determinant().abs() < 1e-12 {
                 continue;
             }
-            let key = Arc::as_ptr(&d.mesh) as usize;
+            let key = Arc::as_ptr(mesh) as usize;
             let e = c.meshes.entry(key).or_insert_with(|| {
                 let known = looks.get(&key);
-                let (lo, hi) = known.map_or_else(|| d.mesh.bounds(), |k| k.1);
-                DynEntry { _weak: Arc::downgrade(&d.mesh), gpu: None, last: 0, streak: 0, center: (lo + hi) * 0.5, radius: (hi - lo).length() * 0.5, far: Default::default(), look: known.and_then(|k| k.0) }
+                let (lo, hi) = known.map_or_else(|| mesh.bounds(), |k| k.1);
+                DynEntry { _weak: Arc::downgrade(mesh), gpu: None, last: 0, streak: 0, center: (lo + hi) * 0.5, radius: (hi - lo).length() * 0.5, far: Default::default(), look: known.and_then(|k| k.0) }
             });
             if e.last + 1 == frame {
                 e.streak += 1;
@@ -2343,37 +2539,37 @@ impl Renderer {
             }
             e.last = frame;
             // a whole model coming into view at once would swell the stream buffers for good
-            if e.gpu.is_none() && (e.streak >= KEPT_FROM || skin.is_some() || nv + d.mesh.vertices.len() > STREAM_VERTICES) {
-                e.gpu = Some(upload_mesh(&self.device, &d.mesh, "dyn mesh"));
+            if e.gpu.is_none() && (e.streak >= KEPT_FROM || skin.is_some() || nv + mesh.vertices.len() > STREAM_VERTICES) {
+                e.gpu = Some(upload_mesh(&self.device, mesh, "dyn mesh"));
                 c.uploads += 1;
             }
-            let sc = d.model.x_axis.truncate().length().max(d.model.y_axis.truncate().length()).max(d.model.z_axis.truncate().length());
-            let (pos, radius) = (d.model.transform_point3(e.center), e.radius * sc);
+            let sc = model.x_axis.truncate().length().max(model.y_axis.truncate().length()).max(model.z_axis.truncate().length());
+            let (pos, radius) = (model.transform_point3(e.center), e.radius * sc);
             // a texture's seams would come apart
             let cell = sight.filter(|_| tex.is_none()).map_or(0.0, |s| s.cell(pos, radius));
             if e.gpu.is_some() {
-                e.far.want(&self.device, &d.mesh, e.radius, cell / sc);
+                e.far.want(&self.device, mesh, e.radius, cell / sc);
             }
             let src = if let Some(sk) = skin {
                 DynSrc::Skinned { key, base: self.skinner.add(&self.device, sk) as i32 }
             } else if e.gpu.is_some() {
                 DynSrc::Cached(key)
-            } else if let Some(m) = e.look.and_then(|l| self.mover.add(&self.device, l, &d.mesh, e.radius, cell / sc)) {
-                moved.push(d.mesh.clone());
+            } else if let Some(m) = e.look.and_then(|l| self.mover.add(&self.device, l, mesh, e.radius, cell / sc)) {
+                moved.push(mesh.clone());
                 c.moved.push(m);
                 DynSrc::Moved(c.moved.len() - 1)
             } else {
                 let base = nv as i32;
                 let first = ni as u32;
-                nv += d.mesh.vertices.len();
-                ni += d.mesh.indices.len();
-                streamed.push(d.mesh.clone());
-                c.streamed_vertices += d.mesh.vertices.len() as u32;
-                DynSrc::Stream { first, count: d.mesh.indices.len() as u32, base }
+                nv += mesh.vertices.len();
+                ni += mesh.indices.len();
+                streamed.push(mesh.clone());
+                c.streamed_vertices += mesh.vertices.len() as u32;
+                DynSrc::Stream { first, count: mesh.indices.len() as u32, base }
             };
             c.items.push(DynItem { src, tex, pos, radius, scale: sc, cell });
             c.tex_groups.push(tex.and_then(|k| groups[k].clone()));
-            inst.push(InstanceRaw::from_mat(d.model, [1.0; 3], tex.map_or(0.0, |k| textured[k].wet.clamp(0.0, 1.0))));
+            inst.push(InstanceRaw::from_mat(model, [1.0; 3], tex.map_or(0.0, |k| textured[k].wet.clamp(0.0, 1.0))));
         }
         c.meshes.retain(|_, e| e.stays(frame));
         steps::at(Step::Pack);
@@ -2414,7 +2610,17 @@ impl Renderer {
             }
         }
         grow(&mut c.inst, bytemuck::cast_slice(&inst), wgpu::BufferUsages::VERTEX, "dyn instances");
-        c.items.len() as u32
+        let count = c.items.len() as u32;
+        // Clear before storing back so Arc<Mesh> / Arc<BindGroup> references drop immediately.
+        streamed.clear();
+        moved.clear();
+        groups.clear();
+        inst.clear();
+        c.scratch_streamed = streamed;
+        c.scratch_moved = moved;
+        c.scratch_groups = groups;
+        c.scratch_inst = inst;
+        count
     }
 
     /// The triangles of everything that moves, where `cell` metres do not show.
@@ -2437,11 +2643,12 @@ impl Renderer {
             return;
         }
         rp.set_vertex_buffer(1, inst.slice(..));
+        let mut state = DynBindState::default();
         for (k, it) in c.items.iter().enumerate() {
             if it.tex.is_some() || !keep(it) {
                 continue;
             }
-            Self::draw_item(rp, c, k, it, cell);
+            Self::draw_item(rp, c, k, it, cell, &mut state);
         }
     }
 
@@ -2452,48 +2659,58 @@ impl Renderer {
         let c = &self.dyn_cache;
         let Some((inst, _)) = &c.inst else { return };
         rp.set_vertex_buffer(1, inst.slice(..));
+        let mut state = DynBindState::default();
         for (k, it) in c.items.iter().enumerate() {
             let Some(ti) = it.tex else { continue };
             if blend.is_some_and(|b| textured.get(ti).is_none_or(|d| d.blend != b)) || !keep(it) {
                 continue;
             }
             let Some(bg) = &c.tex_groups[k] else { continue };
-            rp.set_bind_group(1, bg.as_ref(), &[]);
-            Self::draw_item(rp, c, k, it, 0.0);
+            let bg_ptr = Arc::as_ptr(bg) as usize;
+            if state.bg != bg_ptr {
+                rp.set_bind_group(1, bg.as_ref(), &[]);
+                state.bg = bg_ptr;
+            }
+            Self::draw_item(rp, c, k, it, 0.0, &mut state);
         }
     }
 
-    fn draw_item(rp: &mut wgpu::RenderPass, c: &DynCache, k: usize, it: &DynItem, cell: f32) {
+    fn draw_item(rp: &mut wgpu::RenderPass, c: &DynCache, k: usize, it: &DynItem, cell: f32, state: &mut DynBindState) {
         // `it.cell` holds for shadows too: they fall near what throws them, as small in the picture
         let cell = it.cell.max(cell) / it.scale;
         let k = k as u32;
+        let mut bind_and_draw = |vb: &wgpu::Buffer, ib: &wgpu::Buffer, range: std::ops::Range<u32>, base: i32| {
+            let vb_ptr = std::ptr::from_ref(vb) as usize;
+            if state.vb != vb_ptr {
+                rp.set_vertex_buffer(0, vb.slice(..));
+                state.vb = vb_ptr;
+            }
+            let ib_ptr = std::ptr::from_ref(ib) as usize;
+            if state.ib != ib_ptr {
+                rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                state.ib = ib_ptr;
+            }
+            rp.draw_indexed(range, base, k..k + 1);
+        };
         match it.src {
             DynSrc::Cached(key) => {
                 let Some((e, m)) = c.meshes.get(&key).and_then(|e| Some((e, e.gpu.as_ref()?))) else { return };
                 let (indices, count) = e.far.step(cell).map_or((&m.ib, m.count), |s| (&s.indices, s.count));
-                rp.set_vertex_buffer(0, m.vb.slice(..));
-                rp.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-                rp.draw_indexed(0..count, 0, k..k + 1);
+                bind_and_draw(&m.vb, indices, 0..count, 0);
             }
             DynSrc::Skinned { key, base } => {
                 let (Some(vb), Some((e, m))) = (&c.skin_vb, c.meshes.get(&key).and_then(|e| Some((e, e.gpu.as_ref()?)))) else { return };
                 let (indices, count) = e.far.step(cell).map_or((&m.ib, m.count), |s| (&s.indices, s.count));
-                rp.set_vertex_buffer(0, vb.slice(..));
-                rp.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-                rp.draw_indexed(0..count, base, k..k + 1);
+                bind_and_draw(vb, indices, 0..count, base);
             }
             DynSrc::Moved(at) => {
                 let (Some(vb), Some(m)) = (&c.moved_vb, c.moved.get(at)) else { return };
-                rp.set_vertex_buffer(0, vb.slice(..));
                 let (indices, count) = m.far.step(cell).map_or((&m.indices, m.count), |s| (&s.indices, s.count));
-                rp.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-                rp.draw_indexed(0..count, m.base, k..k + 1);
+                bind_and_draw(vb, indices, 0..count, m.base);
             }
             DynSrc::Stream { first, count, base } => {
                 let (Some((vb, _)), Some((ib, _))) = (&c.stream_vb, &c.stream_ib) else { return };
-                rp.set_vertex_buffer(0, vb.slice(..));
-                rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                rp.draw_indexed(first..first + count, base, k..k + 1);
+                bind_and_draw(vb, ib, first..first + count, base);
             }
         }
     }
@@ -2587,10 +2804,11 @@ impl Renderer {
     }
 
     /// Encode one full frame (shadows, opaque + dynamic draws, glass, water,
-    /// falls, overlays, AO, medium, bloom, grade into `out_view`).
+    /// falls, overlays, AO, medium, bloom, grade into `out_view`) onto `enc`.
     #[allow(clippy::too_many_arguments)]
     fn encode_frame(
         &mut self,
+        enc: &mut wgpu::CommandEncoder,
         view: &View,
         iw: u32,
         ih: u32,
@@ -2600,10 +2818,11 @@ impl Renderer {
         overlays: &mut [&mut dyn OverlayPass],
         out_view: &wgpu::TextureView,
         out_format: wgpu::TextureFormat,
-    ) -> wgpu::CommandEncoder {
+    ) {
+        let fenv = frame_env();
         let (eye, wave_over) = self.sea.eye(view.eye, view.time);
         let view = &View { eye, target: view.target + eye - view.eye, ..view.clone() };
-        let prof = live && std::env::var("PLAY_PROFILE").is_ok();
+        let prof = live && fenv.play_profile;
         let tp = std::time::Instant::now();
         let t = self.targets(iw, ih);
         self.final_pipeline(out_format);
@@ -2611,9 +2830,9 @@ impl Renderer {
             vb.prepare(&self.device, iw, ih);
         }
         // ---- water (IFFT ocean stepped to the view time: warm-up for captures,
-        // incremental in live play)
+        // incremental single-encoder step in live play)
         let sea_capture = if live && self.live_ocean {
-            self.ocean.advance_to(&self.device, &self.queue, view.time);
+            self.ocean.encode_advance_to(&self.device, &self.queue, enc, view.time);
             self.live_sea(view.eye);
             None
         } else {
@@ -2639,7 +2858,7 @@ impl Renderer {
                 for (k, sp) in [Sp::GrassPatch, Sp::ForestFernDebris, Sp::Wildflower, Sp::PebbleCluster].into_iter().enumerate() {
                     gr.resident[k] = gr.gpu.update_species_instances(&self.queue, sp, &gr.stream.gathered[k]);
                 }
-                if std::env::var_os("GRASS_STATS").is_some() {
+                if fenv.grass_stats {
                     // Pre-frustum upper bound: every resident instance drawn at its distance LOD.
                     let mut tris = 0u64;
                     for (k, sp) in [Sp::GrassPatch, Sp::ForestFernDebris, Sp::Wildflower, Sp::PebbleCluster].into_iter().enumerate() {
@@ -2691,18 +2910,19 @@ impl Renderer {
                         self.deform_sent = view.time;
                         let (o, sz) = (d.origin_xz(), d.size_xz());
                         let n = DEFORM_RES;
-                        let mut cells: Vec<[f32; 4]> = Vec::with_capacity(n * n);
+                        self.deform_cells.clear();
+                        self.deform_cells.reserve(n * n);
                         for j in 0..n {
+                            let z = o[1] + (j as f32 + 0.5) / n as f32 * sz[1];
                             for i in 0..n {
                                 let x = o[0] + (i as f32 + 0.5) / n as f32 * sz[0];
-                                let z = o[1] + (j as f32 + 0.5) / n as f32 * sz[1];
-                                cells.push(d.sample_cpu(x, z));
+                                self.deform_cells.push(d.sample_cpu(x, z));
                             }
                         }
-                        self.queue.write_buffer(&self.deform_buf, 0, bytemuck::cast_slice(&cells));
+                        self.queue.write_buffer(&self.deform_buf, 0, bytemuck::cast_slice(&self.deform_cells));
                         d.upload_if_dirty(&self.queue);
                     }
-                    if std::env::var_os("FP_DEBUG_DEFORM").is_some() {
+                    if fenv.debug_deform {
                         eprintln!("[deform] t {:.2} stamps {} mass {:.4} bounds {:?} eye {:?}", view.time, stamps.len(), d.total_height_mass(), d.bounds_uniform(), view.eye);
                     }
                     d.bounds_uniform()
@@ -2715,7 +2935,7 @@ impl Renderer {
         let (shadow_c, reuse_shadow) = {
             let sun = self.env.sun_dir.normalize_or(sun_dir());
             let r = view.shadow_radius;
-            let every = std::env::var("FP_SHADOW_EVERY").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(4).max(1);
+            let every = fenv.shadow_every();
             match self.shadow_cache {
                 Some((c, s, cr, age)) if live && age + 1 < every && cr == r && s.dot(sun) > 0.999_99 && c.distance(view.shadow_center) < r * 0.04 => {
                     self.shadow_cache = Some((c, s, cr, age + 1));
@@ -2745,6 +2965,8 @@ impl Renderer {
         let up = bevy_math::Quat::from_axis_angle(gaze, roll) * Vec3::Y;
         let viewm = Mat4::look_at_rh(view.eye, view.target, up);
         let vp = proj * viewm;
+        let frustum_vp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
+        let frustum = foreplay_render::pipeline::Frustum::from_view_projection(&frustum_vp);
         let env = this.env;
         let sun = env.sun_dir.normalize_or(sun_dir());
         let r = view.shadow_radius;
@@ -2774,7 +2996,7 @@ impl Renderer {
             close.extend(cave.lamp_lights(view.eye));
         }
         let (lamps, lamp_n) = alive_pick_lamps(&this.alive_lamps, view.eye, fwd, env.night.max(env.flash * 0.0), &close);
-        let near_on = near_r < r * 0.75 && near_center.y - view.shadow_center.y.max(0.0) < near_r * 0.8 && this.graphics.fine_shadows && std::env::var("POST_NO_NEAR").is_err();
+        let near_on = near_r < r * 0.75 && near_center.y - view.shadow_center.y.max(0.0) < near_r * 0.8 && this.graphics.fine_shadows && !fenv.post_no_near;
         // Tryst: the eye opens up under trees
         let woods_eye = match &this.grass {
             Some(gr) if this.graphics.bright_woods => crate::tryst_floor::eye_in_woods(&gr.field, view.eye, fwd),
@@ -2798,7 +3020,7 @@ impl Renderer {
             shadow_near: shadow_near.to_cols_array_2d(),
             // depth bias in NDC: ~2.5 texels of the near map, wide map as before
             cascade: [near_texel, near_texel * 2.5 / (near_back + near_r * 3.0), 0.0004, if near_on { 1.0 } else { 0.0 }],
-            post: if !this.graphics.corner_shade || std::env::var("POST_NO_AO").is_ok() { [0.0, 0.0, 0.0, 0.55] } else { [1.0, 1.0, 0.35, 0.55] },
+            post: if !this.graphics.corner_shade || fenv.post_no_ao { [0.0, 0.0, 0.0, 0.55] } else { [1.0, 1.0, 0.35, 0.55] },
             lens: [0.0012, 0.14, 0.006, 0.13],
             atmo: [0.00008 * env.fog, 0.000055 * env.fog, env.cloud_boost, 0.05],
             alive: [
@@ -2816,21 +3038,15 @@ impl Renderer {
         this.queue.write_buffer(&this.globals_near, 0, bytemuck::bytes_of(&g_near));
 
         // ---- per-view instance culling
-        let fenv = frame_env();
         let cos_half = ((view.fov_deg.to_radians() * 0.5).tan() * (1.0 + aspect * aspect).sqrt()).atan().cos();
         let sin_half = (1.0 - cos_half * cos_half).max(0.0).sqrt();
-        // Pre-padded cone for neighborhood culling (+0.001 rad margin).
-        let (sin_pad, cos_pad) = 0.001_f32.sin_cos();
-        let cos_half_hood = cos_half * cos_pad - sin_half * sin_pad;
-        let sin_half_hood = sin_half * cos_pad + cos_half * sin_pad;
+        // Pre-padded cones for neighborhood (+0.001 rad) and dynamic (+0.05 rad) culling.
+        let (cos_half_hood, sin_half_hood) = pad_cone(cos_half, sin_half, 0.001);
+        let (cos_half_dyn, sin_half_dyn) = pad_cone(cos_half, sin_half, 0.05);
         // by set: where the seen, the shadows and the near shadows begin in the buffer, and how many
         let mut inst_bufs: Vec<(usize, u32, u32, u32, u32)> = Vec::new();
         let mut near_bufs: Vec<(usize, u32, u32)> = Vec::new();
-        let foliage_uniforms = {
-            let fvp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
-            let fr = foreplay_render::pipeline::Frustum::from_view_projection(&fvp);
-            foreplay_render::gpu_foliage_cull::GpuCullUniforms::from_frustum(&fr, view.eye, 0, Vec3::ZERO, view.time)
-        };
+        let foliage_uniforms = foreplay_render::gpu_foliage_cull::GpuCullUniforms::from_frustum(&frustum, view.eye, 0, Vec3::ZERO, view.time);
         let sky_t = std::time::Instant::now();
         steps::at(Step::Skyline);
         let skyline = if this.skyline { foreplay_tryst::skyline::Skyline::look(view.eye, 2600.0, |x, z| this.ground.low(x, z)) } else { Default::default() };
@@ -2839,7 +3055,7 @@ impl Renderer {
         let (sets, sea) = (&this.sets, &this.sea);
         // a long lens sees the finer steps from farther away
         // `FP_HOODS=0` looks at every single thing
-        let whole = !fenv.hoods_on;
+        let whole = !fenv.hoods_on();
         let zoom = (view.fov_deg.to_radians() * 0.5).tan() / 30.0_f32.to_radians().tan();
         steps::at(Step::Choose);
         // whether anything in the neighbourhood could be drawn at all
@@ -2894,64 +3110,155 @@ impl Renderer {
             let (mut vis, mut shadow, mut near) = (Vec::new(), Vec::new(), Vec::new());
             let mut local_hidden = [0usize; 4];
             let mesh_tris = s.mesh.count as usize / 3;
-            for ii in a..b {
-                let swum;
-                let inst = match s.swim.get(ii) {
-                    Some(way) => {
-                        let start = &s.instances[ii];
-                        let near = view.eye.distance(Vec3::new(way.mid.x, start.pos.y, way.mid.y)) - Vec2::new(start.pos.x, start.pos.z).distance(way.mid);
-                        // most are out of sight wherever they are on their round
-                        if near * zoom * 0.8 > s.step[1] {
-                            continue;
+            let static_raw = s.static_raw.as_slice();
+            let cull = s.cull.as_slice();
+            let chunk_cap = (b - a).min(256);
+            let zoom_sq = zoom * zoom;
+            let inv_zoom_sq = 1.0 / zoom_sq;
+            let step0_sq = (s.step[0] * s.step[0]) * inv_zoom_sq;
+            let step1_sq = if s.step[1].is_finite() { (s.step[1] * s.step[1]) * inv_zoom_sq } else { f32::INFINITY };
+            let shade_step0_sq = step0_sq * (1.0 / 9.0);
+            let shade_step1_sq = if step1_sq.is_finite() { step1_sq * (1.0 / 9.0) } else { f32::INFINITY };
+            if !static_raw.is_empty() {
+                let shadow_max = s.max_dist.min(r * 2.5);
+                let shadow_max_sq = shadow_max * shadow_max;
+                let can_shadow = !reuse_shadow && s.casts_shadow;
+                let can_near = near_on && s.casts_shadow;
+                for (off, (&ck, raw)) in cull[a..b].iter().zip(&static_raw[a..b]).enumerate() {
+                    let pos = ck.pos;
+                    let rad = ck.rad;
+                    let d = pos - view.eye;
+                    let dist_sq = d.length_squared();
+                    let far_sq = dist_sq * ck.jitter_sq;
+                    let seen_step = (far_sq >= step0_sq) & (far_sq < step1_sq);
+                    let shade_step = (far_sq >= shade_step0_sq) & (far_sq < shade_step1_sq);
+                    if !(seen_step | shade_step) {
+                        continue;
+                    }
+                    let max_d = s.max_dist + rad;
+                    let max_d_sq = max_d * max_d;
+                    let in_view = seen_step && match &s.foliage {
+                        Some((fi, max_tier)) => foreplay_render::gpu_foliage_cull::classify_foliage_instance_cpu(&fi[a + off], &foliage_uniforms).is_some_and(|tier| tier <= *max_tier),
+                        None => dist_sq < max_d_sq && sphere_in_cone_sq(d.dot(fwd), dist_sq, rad, cos_half, sin_half),
+                    };
+                    let in_shadow = shade_step && can_shadow && dist_sq < shadow_max_sq && {
+                        let dx = pos.x - shadow_c.x;
+                        let dz = pos.z - shadow_c.z;
+                        let rr = r + rad;
+                        dx * dx + dz * dz < rr * rr
+                    };
+                    let in_near = shade_step && can_near && dist_sq < max_d_sq && {
+                        let q = shadow_near.project_point3(pos);
+                        let m = 1.0 + rad / near_r;
+                        q.x.abs() < m && q.y.abs() < m && q.z < 1.0 + rad / near_back
+                    };
+                    if !(in_view || in_shadow || in_near) {
+                        continue;
+                    }
+                    let raw = *raw;
+                    if in_view {
+                        local_hidden[0] += 1;
+                        local_hidden[1] += mesh_tris;
+                        if skyline.hides(pos, rad) {
+                            local_hidden[2] += 1;
+                            local_hidden[3] += mesh_tris;
+                        } else {
+                            if vis.is_empty() {
+                                vis.reserve(chunk_cap);
+                            }
+                            vis.push(raw);
                         }
-                        swum = way.at(start, view.time);
-                        &swum
                     }
-                    None => &s.instances[ii],
-                };
-                let rad = s.radius * inst.scale.max_element();
-                let d = inst.pos - view.eye;
-                let dist = d.length();
-                // each changes at a distance of its own, so there is no ring where they all do;
-                // a shadow needs less detail than the thing itself
-                let far = dist * zoom * (1.0 + 0.14 * (inst.phase * 7.0).sin());
-                let [seen_step, shade_step] = [far, far * 3.0].map(|d| (s.step[0]..s.step[1]).contains(&d));
-                if !(seen_step || shade_step) {
-                    continue;
-                }
-                let in_view = seen_step && match &s.foliage {
-                    Some((fi, max_tier)) => foreplay_render::gpu_foliage_cull::classify_foliage_instance_cpu(&fi[ii], &foliage_uniforms).is_some_and(|tier| tier <= *max_tier),
-                    None => dist < s.max_dist + rad && sphere_in_cone(d.dot(fwd), dist, rad, cos_half, sin_half),
-                };
-                let in_shadow = shade_step && !reuse_shadow && s.casts_shadow && Vec2::new(inst.pos.x - shadow_c.x, inst.pos.z - shadow_c.z).length() < r + rad && dist < s.max_dist.min(r * 2.5);
-                let in_near = shade_step && near_on && s.casts_shadow && dist < s.max_dist + rad && {
-                    let q = shadow_near.project_point3(inst.pos);
-                    let m = 1.0 + rad / near_r;
-                    q.x.abs() < m && q.y.abs() < m && q.z < 1.0 + rad / near_back
-                };
-                if !(in_view || in_shadow || in_near) {
-                    continue;
-                }
-                // the instance matrix only for instances that are drawn somewhere
-                let raw = match s.float {
-                    Some(half) if dist < 2500.0 => InstanceRaw::from(&float_on_sea(sea, inst, half, view.time)),
-                    _ => InstanceRaw::from(inst),
-                };
-                if in_view {
-                    local_hidden[0] += 1;
-                    local_hidden[1] += mesh_tris;
-                    if skyline.hides(inst.pos, rad) {
-                        local_hidden[2] += 1;
-                        local_hidden[3] += mesh_tris;
-                    } else {
-                        vis.push(raw);
+                    if in_shadow {
+                        if shadow.is_empty() {
+                            shadow.reserve(chunk_cap);
+                        }
+                        shadow.push(raw);
+                    }
+                    if in_near {
+                        if near.is_empty() {
+                            near.reserve(chunk_cap);
+                        }
+                        near.push(raw);
                     }
                 }
-                if in_shadow {
-                    shadow.push(raw);
-                }
-                if in_near {
-                    near.push(raw);
+            } else {
+                for ii in a..b {
+                    let swum;
+                    let inst = match s.swim.get(ii) {
+                        Some(way) => {
+                            let start = &s.instances[ii];
+                            let near = view.eye.distance(Vec3::new(way.mid.x, start.pos.y, way.mid.y)) - Vec2::new(start.pos.x, start.pos.z).distance(way.mid);
+                            // most are out of sight wherever they are on their round
+                            if near * zoom * 0.8 > s.step[1] {
+                                continue;
+                            }
+                            swum = way.at(start, view.time);
+                            &swum
+                        }
+                        None => &s.instances[ii],
+                    };
+                    let rad = s.radius * inst.scale.max_element();
+                    let d = inst.pos - view.eye;
+                    let dist_sq = d.length_squared();
+                    // each changes at a distance of its own, so there is no ring where they all do;
+                    // a shadow needs less detail than the thing itself
+                    let far_sq = dist_sq * cull[ii].jitter_sq;
+                    let seen_step = far_sq >= step0_sq && far_sq < step1_sq;
+                    let shade_step = far_sq >= shade_step0_sq && far_sq < shade_step1_sq;
+                    if !(seen_step || shade_step) {
+                        continue;
+                    }
+                    let max_d = s.max_dist + rad;
+                    let max_d_sq = max_d * max_d;
+                    let in_view = seen_step && match &s.foliage {
+                        Some((fi, max_tier)) => foreplay_render::gpu_foliage_cull::classify_foliage_instance_cpu(&fi[ii], &foliage_uniforms).is_some_and(|tier| tier <= *max_tier),
+                        None => dist_sq < max_d_sq && sphere_in_cone_sq(d.dot(fwd), dist_sq, rad, cos_half, sin_half),
+                    };
+                    let shadow_max = s.max_dist.min(r * 2.5);
+                    let in_shadow = shade_step && !reuse_shadow && s.casts_shadow && dist_sq < shadow_max * shadow_max && {
+                        let dx = inst.pos.x - shadow_c.x;
+                        let dz = inst.pos.z - shadow_c.z;
+                        let rr = r + rad;
+                        dx * dx + dz * dz < rr * rr
+                    };
+                    let in_near = shade_step && near_on && s.casts_shadow && dist_sq < max_d_sq && {
+                        let q = shadow_near.project_point3(inst.pos);
+                        let m = 1.0 + rad / near_r;
+                        q.x.abs() < m && q.y.abs() < m && q.z < 1.0 + rad / near_back
+                    };
+                    if !(in_view || in_shadow || in_near) {
+                        continue;
+                    }
+                    let raw = match s.float {
+                        Some(half) if dist_sq < 2500.0 * 2500.0 => InstanceRaw::from(&float_on_sea(sea, inst, half, view.time)),
+                        _ => InstanceRaw::from(inst),
+                    };
+                    if in_view {
+                        local_hidden[0] += 1;
+                        local_hidden[1] += mesh_tris;
+                        if skyline.hides(inst.pos, rad) {
+                            local_hidden[2] += 1;
+                            local_hidden[3] += mesh_tris;
+                        } else {
+                            if vis.is_empty() {
+                                vis.reserve(chunk_cap);
+                            }
+                            vis.push(raw);
+                        }
+                    }
+                    if in_shadow {
+                        if shadow.is_empty() {
+                            shadow.reserve(chunk_cap);
+                        }
+                        shadow.push(raw);
+                    }
+                    if in_near {
+                        if near.is_empty() {
+                            near.reserve(chunk_cap);
+                        }
+                        near.push(raw);
+                    }
                 }
             }
             for (slot, delta) in hidden.iter().zip(local_hidden) {
@@ -3047,7 +3354,7 @@ impl Renderer {
         let falls_near = falls_on && (!live || Vec2::new(view.eye.x - this.pool_center.x, view.eye.z - this.pool_center.z).length() < FALLS_LIVE_RADIUS);
         steps::at(Step::Falls);
         let falls_key = Arc::as_ptr(&t) as usize;
-        let falls_rebuild = fenv.falls_rebuild;
+        let falls_rebuild = fenv.falls_rebuild();
         let new_falls = this.tryst_spray.as_ref().filter(|_| falls_near && !this.graphics.falls.neptune());
         let falls_frame = this.falls_fx.as_ref().filter(|_| falls_near && new_falls.is_none()).map(|fx| {
             let t0 = std::time::Instant::now();
@@ -3056,7 +3363,7 @@ impl Renderer {
                     if key != falls_key {
                         fx.resize(&mut ff, &this.device, iw, ih, &t.v_depth);
                     }
-                    fx.update_live(&mut ff, &this.device, &this.queue, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, shadow_mat);
+                    fx.encode_update_live(&mut ff, &this.device, &this.queue, enc, viewm, view.fov_deg, view.eye, view.time, iw, ih, near, shadow_mat);
                     ff
                 }
                 None => {
@@ -3069,7 +3376,6 @@ impl Renderer {
         });
         steps::at(Step::Encode);
         let t_falls = tp.elapsed();
-        let mut enc = this.device.create_command_encoder(&Default::default());
         let clear_drops = match this.graphics.falls {
             crate::settings::Falls::Clear => this.clear_drops.as_ref(),
             crate::settings::Falls::Threads => this.thread_falls.as_ref(),
@@ -3087,9 +3393,9 @@ impl Renderer {
                 let frame = ts.frame(viewm, proj, view.eye, view.fov_deg, iw, ih, near, &env, view.time);
                 let sun = foreplay_tryst::falls::SunMap { depth: &this.shadow_layers[0], sampler: &this.sampler_shadow, matrix: shadow_mat, bias: 0.0015 };
                 ts.prepare(&this.device, &this.queue, &frame, &t.v_depth, sun, &t.v_hdr);
-                ts.simulate(&this.device, &this.queue, &mut enc, &frame, live);
-                if !live && std::env::var_os("FP_TRYST_LOG").is_some() {
-                    this.queue.submit(Some(std::mem::replace(&mut enc, this.device.create_command_encoder(&Default::default())).finish()));
+                ts.simulate(&this.device, &this.queue, enc, &frame, live);
+                if !live && fenv.tryst_log {
+                    this.queue.submit(Some(std::mem::replace(enc, this.device.create_command_encoder(&Default::default())).finish()));
                     eprintln!("[tryst] live drops, mist: {:?}", ts.live_counts(&this.device, &this.queue));
                 }
             }
@@ -3099,7 +3405,7 @@ impl Renderer {
         if let (Some(fl), Some(gr)) = (full_floor, &this.grass) {
             let mut fl = fl.borrow_mut();
             let frame = crate::tryst::frame(viewm, proj, view.eye, view.fov_deg, iw, ih, near, &env, view.time);
-            if let Err(e) = fl.prepare(&this.device, &this.queue, &mut enc, &gr.field, &frame, near_on.then_some(shadow_near)) {
+            if let Err(e) = fl.prepare(&this.device, &this.queue, enc, &gr.field, &frame, near_on.then_some(shadow_near)) {
                 eprintln!("[render] Tryst floor: {e}");
             }
             if !live {
@@ -3107,19 +3413,17 @@ impl Renderer {
             }
         }
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "pre_frame");
+            gt.mark(enc, "pre_frame");
         }
 
         if let Some(gr) = &this.grass {
-            let fvp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
-            let fr = foreplay_render::pipeline::Frustum::from_view_projection(&fvp);
             let wind = Vec3::new(env.wind.x, 0.0, env.wind.y);
             let key = (env.sun_color * (env.sun_intensity / 5.2)).to_array();
             gr.gpu.update_frame_uniforms(&this.queue, vp, view.eye, wind, view.time, sun, key, 0.3 * env.ambient, false);
-            gr.gpu.encode_cull(&this.queue, &mut enc, &fr, view.eye, wind, view.time, crate::grassfield::GRASS_LODS);
+            gr.gpu.encode_cull(&this.queue, enc, &frustum, view.eye, wind, view.time, crate::grassfield::GRASS_LODS);
         }
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "grass");
+            gt.mark(enc, "grass");
         }
         // ---- shadow (skipped while the cached wide map still holds)
         if !reuse_shadow {
@@ -3170,7 +3474,7 @@ impl Renderer {
             }
         }
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "shadow");
+            gt.mark(enc, "shadow");
         }
         // ---- near shadow cascade
         {
@@ -3225,17 +3529,17 @@ impl Renderer {
             }
         }
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "near_shadow");
+            gt.mark(enc, "near_shadow");
         }
         // ---- opaque
         // What is hidden is never shaded: the ground's depth first, then everything that
         // stands on it, solid things before leaves, then the ground's colour and the sky
         // where they still show. `FP_SHADE_HIDDEN=1` keeps the old way, to compare: ground and
         // sky first, and every shader with its `discard`.
-        let shade_hidden = std::env::var("FP_SHADE_HIDDEN").is_ok_and(|v| v != "0");
+        let shade_hidden = fenv.shade_hidden();
         // leaves and grass: depth first, then shade only what is seen of them (RTX 3070: 19 ms -> 2 ms);
         // `FP_CUTOUT_Z=0` shades every layer, to compare
-        let cutout_z = std::env::var("FP_CUTOUT_Z").map_or(true, |v| v != "0");
+        let cutout_z = fenv.cutout_z();
         let terrain = |rp: &mut wgpu::RenderPass| {
             rp.set_vertex_buffer(0, this.terrain.vb.slice(..));
             rp.set_index_buffer(this.terrain.ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -3271,22 +3575,22 @@ impl Renderer {
             }
         };
         if shade_hidden {
-            ground_and_sky(&mut enc);
+            ground_and_sky(enc);
         }
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "ground_z");
+            gt.mark(enc, "ground_z");
         }
         if let Some(vbs) = &this.visbuf {
             // visibility buffer: the ground's depth is the Hi-Z occluder, GPU cluster
             // cull + DAG cut, one-draw id raster, then the resolve
-            vbs.encode_cull(&this.device, &this.queue, &mut enc, &t.v_depth, vp, proj, view.eye, near, iw, ih);
-            vbs.encode_raster(&mut enc, &t.v_depth, &t.bg_main, iw, ih);
+            vbs.encode_cull(&this.device, &this.queue, enc, &t.v_depth, vp, proj, view.eye, near, iw, ih);
+            vbs.encode_raster(enc, &t.v_depth, &t.bg_main, iw, ih);
         }
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "ids");
+            gt.mark(enc, "ids");
         }
         {
-            let mut rp = opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, !shade_hidden, "opaque");
+            let mut rp = opaque_pass(enc, &t.v_hdr, &t.v_depth, !shade_hidden, "opaque");
             if let Some(vbs) = &this.visbuf {
                 vbs.draw_resolve(&mut rp, &t.bg_main, iw, ih);
                 rp.set_bind_group(0, &t.bg_main, &[]);
@@ -3296,20 +3600,18 @@ impl Renderer {
                 rp.set_bind_group(0, &t.bg_main, &[]);
                 rp.set_pipeline(&this.p_object);
                 // merged static geometry: meshlet cluster culling (frustum + normal cone)
-                let frustum_vp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
                 this.static_clusters.draw(&mut rp, &this.statics[0], &this.identity_inst, &frustum_vp, view.eye);
             }
             if let Some(roads) = &this.geographic_roads {
-                let frustum = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
-                roads.draw(&mut rp, &this.statics[1], &this.identity_inst, &frustum, view.eye);
+                roads.draw(&mut rp, &this.statics[1], &this.identity_inst, &frustum_vp, view.eye);
             }
             // while timing, every part is a pass of its own
             macro_rules! timed {
                 ($name:literal) => {
                     if let Some(gt) = &this.gpu_timer {
                         drop(rp);
-                        gt.mark(&mut enc, $name);
-                        rp = opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, false, "opaque things");
+                        gt.mark(enc, $name);
+                        rp = opaque_pass(enc, &t.v_hdr, &t.v_depth, false, "opaque things");
                         rp.set_bind_group(0, &t.bg_main, &[]);
                     }
                 };
@@ -3332,7 +3634,7 @@ impl Renderer {
                 let [depth, seen] = &this.p_cutout_z;
                 drop(rp);
                 {
-                    let mut rp = depth_pass(&mut enc, &t.v_depth, "cutout depth");
+                    let mut rp = depth_pass(enc, &t.v_depth, "cutout depth");
                     rp.set_bind_group(0, &t.bg_main, &[]);
                     rp.set_pipeline(&this.p_leaf_depth);
                     instanced(&mut rp, Layers::Leaves);
@@ -3344,9 +3646,9 @@ impl Renderer {
                     }
                 }
                 if let Some(gt) = &this.gpu_timer {
-                    gt.mark(&mut enc, "cutout_z");
+                    gt.mark(enc, "cutout_z");
                 }
-                rp = opaque_pass(&mut enc, &t.v_hdr, &t.v_depth, false, "opaque things");
+                rp = opaque_pass(enc, &t.v_hdr, &t.v_depth, false, "opaque things");
                 rp.set_bind_group(0, &t.bg_main, &[]);
                 rp.set_pipeline(seen);
             } else {
@@ -3366,11 +3668,9 @@ impl Renderer {
                 rp.set_bind_group(0, &t.bg_main, &[]);
                 rp.set_pipeline(&this.p_object);
             }
-            let cos_cull = (cos_half.acos() + 0.05).min(3.1);
             let in_view = |it: &DynItem| {
                 let d = it.pos - view.eye;
-                let dist = d.length();
-                dist < it.radius * 2.0 + 2.0 || d.dot(fwd) / dist > (cos_cull + (it.radius / dist).min(1.0).asin()).min(3.1).cos()
+                sphere_in_cone_sq(d.dot(fwd), d.length_squared(), it.radius, cos_half_dyn, sin_half_dyn)
             };
             if has_dyn {
                 this.draw_dyn(&mut rp, 0.0, in_view);
@@ -3381,19 +3681,19 @@ impl Renderer {
             }
         }
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "opaque");
+            gt.mark(enc, "opaque");
         }
         if !shade_hidden {
-            ground_and_sky(&mut enc);
+            ground_and_sky(enc);
         }
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "ground");
+            gt.mark(enc, "ground");
         }
-        copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
-        copy_tex(&mut enc, &t.depth, &t.scene_d, iw, ih);
-        copy_tex(&mut enc, &t.depth, &t.opaque_d, iw, ih);
+        copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
+        copy_tex(enc, &t.depth, &t.scene_d, iw, ih);
+        copy_tex(enc, &t.depth, &t.opaque_d, iw, ih);
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "copies");
+            gt.mark(enc, "copies");
         }
         // ---- glass, falls, mist
         // Under water the glass waits until the sea's haze is drawn: haze goes by the depth of what
@@ -3427,9 +3727,9 @@ impl Renderer {
             }
         }
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "transparent");
+            gt.mark(enc, "transparent");
         }
-        copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
+        copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("water"),
@@ -3470,73 +3770,72 @@ impl Renderer {
             }
         }
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "water");
+            gt.mark(enc, "water");
         }
         if !under {
             // the tops of the domes stand before the sea: drawn earlier, the sea would cover them
-            copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
-            clear_glass(&mut enc, &t, &t.v_depth, &this.p_glass_over, &this.glass);
+            copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
+            clear_glass(enc, &t, &t.v_depth, &this.p_glass_over, &this.glass);
         }
         // ---- FluidFlux falls: glassy nappe, droplet streaks, spray volume (after the
         // water so the pool surface occludes what is under it and splashes sit on top)
         if let Some((fx, ff)) = &falls_frame {
-            copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
-            copy_tex(&mut enc, &t.depth, &t.scene_d, iw, ih);
-            fx.encode_nappe(ff, &this.device, &this.queue, &mut enc, &t.v_scene_c, &t.v_hdr);
-            fx.encode_spray(ff, &this.device, &this.queue, &mut enc, &t.v_hdr);
+            copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
+            copy_tex(enc, &t.depth, &t.scene_d, iw, ih);
+            fx.encode_nappe(ff, &this.device, &this.queue, enc, &t.v_scene_c, &t.v_hdr);
+            fx.encode_spray(ff, &this.device, &this.queue, enc, &t.v_hdr);
         }
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "falls");
+            gt.mark(enc, "falls");
         }
         // ---- play overlays (Gaussian causal fields, muzzle flashes): lit HDR + depth
         for o in overlays.iter_mut() {
-            o.record(&this.device, &this.queue, &mut enc, &t.v_hdr, &t.v_depth, vp, view.eye, view.time);
+            o.record(&this.device, &this.queue, enc, &t.v_hdr, &t.v_depth, vp, view.eye, view.time);
         }
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "overlays");
+            gt.mark(enc, "overlays");
         }
         // ---- Hyper GTAO/SSGI + contact shadows: hdr -> hdr2
-        fullscreen(&mut enc, &t.v_hdr2, &this.p_ao, &t.bg_main, &t.bg_ao);
+        fullscreen(enc, &t.v_hdr2, &this.p_ao, &t.bg_main, &t.bg_ao);
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "ao");
+            gt.mark(enc, "ao");
         }
         // Tryst's falls go in after the occlusion pass: it reads the rock behind the water, and
         // would draw that rock's creases on top of the spray
         if let Some(ts) = new_falls {
-            ts.borrow().draw(&mut enc, &t.v_hdr2, &t.v_depth);
+            ts.borrow().draw(enc, &t.v_hdr2, &t.v_depth);
         }
         if let Some(d) = clear_drops {
-            d.borrow().draw(&mut crate::tryst::falls_pass(&mut enc, &t.v_hdr2, &t.v_depth));
+            d.borrow().draw(&mut crate::tryst::falls_pass(enc, &t.v_hdr2, &t.v_depth));
         }
         // ---- underwater medium: hdr2 -> hdr
-        fullscreen(&mut enc, &t.v_hdr, &this.p_medium, &t.bg_main, &t.bg_med);
+        fullscreen(enc, &t.v_hdr, &this.p_medium, &t.bg_main, &t.bg_med);
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "medium");
+            gt.mark(enc, "medium");
         }
         if under {
-            copy_tex(&mut enc, &t.hdr, &t.scene_c, iw, ih);
+            copy_tex(enc, &t.hdr, &t.scene_c, iw, ih);
             // against what stood there before the sea's surface: a dome comes up through it
-            copy_tex(&mut enc, &t.opaque_d, &t.scene_d, iw, ih);
-            clear_glass(&mut enc, &t, &t.v_opaque_d, &this.p_glass, &this.glass);
+            copy_tex(enc, &t.opaque_d, &t.scene_d, iw, ih);
+            clear_glass(enc, &t, &t.v_opaque_d, &this.p_glass, &this.glass);
         }
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "glass");
+            gt.mark(enc, "glass");
         }
         // ---- bloom
-        fullscreen(&mut enc, &t.v_b1, &this.p_bright, &t.bg_main, &t.bg_br);
-        fullscreen(&mut enc, &t.v_b2, &this.p_blur_h, &t.bg_main, &t.bg_h);
-        fullscreen(&mut enc, &t.v_b1, &this.p_blur_v, &t.bg_main, &t.bg_v);
+        fullscreen(enc, &t.v_b1, &this.p_bright, &t.bg_main, &t.bg_br);
+        fullscreen(enc, &t.v_b2, &this.p_blur_h, &t.bg_main, &t.bg_h);
+        fullscreen(enc, &t.v_b1, &this.p_blur_v, &t.bg_main, &t.bg_v);
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "bloom");
+            gt.mark(enc, "bloom");
         }
         // ---- Fernbank grade (AgX, CAS, aerial perspective, god rays, lens)
-        fullscreen(&mut enc, out_view, final_pipe, &t.bg_main, &t.bg_f);
+        fullscreen(enc, out_view, final_pipe, &t.bg_main, &t.bg_f);
         if let Some(gt) = &this.gpu_timer {
-            gt.mark(&mut enc, "grade");
+            gt.mark(enc, "grade");
         }
         let falls_keep = falls_frame.map(|(_, ff)| (falls_key, ff));
-        if let Some(n) = std::env::var("FP_BENCH_STATIC").ok().and_then(|s| s.parse::<u32>().ok()).filter(|_| !live) {
-            let frustum_vp = Mat4::perspective_rh(view.fov_deg.to_radians(), aspect, near, 60_000.0) * viewm;
+        if let Some(n) = fenv.bench_static.filter(|_| !live) {
             this.bench_statics(&t, vp, proj, &frustum_vp, view.eye, near, n);
         }
         if prof {
@@ -3551,7 +3850,6 @@ impl Renderer {
             let total = tp.elapsed();
             self.last_encode_ms = ([ms(t_ocean), ms(t_cull - t_ocean), ms(t_falls - t_cull), ms(total - t_falls), 0.0, 0.0, 0.0], falls_near);
         }
-        enc
     }
 
     /// `FP_BENCH_STATIC=<n>`: time the static-geometry part of the opaque pass
@@ -3638,11 +3936,13 @@ impl Renderer {
 
     fn play_copy(&self, tex: &wgpu::Texture, w: u32, h: u32) -> PlayCopy {
         let bpr = (w * 4).div_ceil(256) * 256;
-        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("readback"),
-            size: (bpr * h) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
+        let buf = self.readback_pool.acquire(w, h, bpr).unwrap_or_else(|| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("readback"),
+                size: (bpr * h) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })
         });
         PlayCopy { tex: tex.clone(), buf, w, h, bpr }
     }
@@ -3673,10 +3973,18 @@ impl Renderer {
         }
         drop(data);
         buf.unmap();
+        self.readback_pool.release(w, h, bpr, buf);
         let done = std::time::Instant::now();
         self.last_readback_ms = ((t_copy - t_wait).as_secs_f32() * 1000.0, (done - t_copy).as_secs_f32() * 1000.0);
         img
     }
+}
+
+#[derive(Default)]
+struct DynBindState {
+    vb: usize,
+    ib: usize,
+    bg: usize,
 }
 
 /// A frame's copy into a buffer the CPU can read.
@@ -3822,7 +4130,7 @@ impl StaticClusters {
             rp.draw_indexed(a..b, 0, 0..1);
             drawn += (b - a) as u64;
         }
-        if std::env::var("FP_CLUSTER_STATS").is_ok() {
+        if frame_env().cluster_stats {
             crate::load_log::note(&format!("[render] static clusters drawn: {} / {} tris", drawn / 3, m.count / 3));
         }
     }
@@ -4044,5 +4352,482 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn test_instances(n: usize) -> Vec<Instance> {
+        let mut out = Vec::with_capacity(n);
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next_f = || -> f32 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((state >> 40) as f32) / ((1u32 << 24) as f32)
+        };
+        for _ in 0..n {
+            out.push(Instance {
+                pos: Vec3::new((next_f() - 0.5) * 600.0, (next_f() - 0.5) * 40.0, (next_f() - 0.5) * 600.0),
+                yaw: next_f() * std::f32::consts::TAU,
+                scale: Vec3::new(0.6 + next_f() * 1.8, 0.6 + next_f() * 1.8, 0.6 + next_f() * 1.8),
+                tilt: Vec2::new((next_f() - 0.5) * 0.4, (next_f() - 0.5) * 0.4),
+                tint: [0.7 + next_f() * 0.3, 0.7 + next_f() * 0.3, 0.7 + next_f() * 0.3],
+                phase: next_f() * 100.0,
+            });
+        }
+        out
+    }
+
+    fn headless_test_device() -> (wgpu::Device, wgpu::Queue) {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .expect("headless wgpu adapter");
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("render unit test device"),
+            ..Default::default()
+        }))
+        .expect("headless wgpu device")
+    }
+
+    #[test]
+    fn static_raw_and_jitter_match_reference_bit_exact() {
+        let instances = test_instances(2048);
+        let jitter: Vec<f32> = instances.iter().map(|inst| instance_jitter(inst.phase)).collect();
+        let static_raw: Vec<InstanceRaw> = instances.iter().map(InstanceRaw::from).collect();
+        for (i, inst) in instances.iter().enumerate() {
+            let ref_jitter = 1.0 + 0.14 * (inst.phase * 7.0).sin();
+            assert_eq!(jitter[i].to_bits(), ref_jitter.to_bits(), "jitter ULP diff at {i}");
+            let ref_raw = InstanceRaw::from(inst);
+            assert_eq!(
+                bytemuck::bytes_of(&static_raw[i]),
+                bytemuck::bytes_of(&ref_raw),
+                "static_raw byte diff at {i}"
+            );
+        }
+    }
+
+    #[test]
+    fn face_dirty_skip_only_writes_on_change() {
+        let mut slots: [Option<[[f32; 4]; 4]>; WRINKLED] = [None; WRINKLED];
+        let base = [
+            [0.1, 0.2, 0.3, 0.4],
+            [0.5, 0.6, 0.7, 0.8],
+            [-0.1, 0.0, 0.25, 0.9],
+            [1.0, -0.5, 0.125, 0.0],
+        ];
+        for (slot_idx, slot) in slots.iter_mut().enumerate() {
+            assert!(face_dirty(slot, &base), "slot {slot_idx}: initial write must run");
+            assert!(!face_dirty(slot, &base), "slot {slot_idx}: identical repeat must skip");
+            for r in 0..4 {
+                for c in 0..4 {
+                    let mut mutated = base;
+                    mutated[r][c] += 1e-4;
+                    assert!(face_dirty(slot, &mutated), "slot {slot_idx} [{r}][{c}]: change must trigger");
+                    assert!(!face_dirty(slot, &mutated), "slot {slot_idx} [{r}][{c}]: repeat must skip");
+                    assert!(face_dirty(slot, &base), "slot {slot_idx} [{r}][{c}]: revert must trigger");
+                }
+            }
+            // Table swap clears the slot so the next face write always runs.
+            *slot = None;
+            assert!(face_dirty(slot, &base), "slot {slot_idx}: post-reset write must run");
+        }
+    }
+
+    #[test]
+    fn readback_pool_reuses_buffers_and_drops_stale_sizes() {
+        let (device, _queue) = headless_test_device();
+        let pool = crate::show::ReadbackPool::new();
+        let make = |bpr: u32, h: u32| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("pool test"),
+                size: u64::from(bpr * h),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })
+        };
+        assert!(pool.acquire(64, 64, 256).is_none());
+        let mut fresh_allocs = 0u32;
+        for _ in 0..6 {
+            let buf = pool.acquire(64, 64, 256).unwrap_or_else(|| {
+                fresh_allocs += 1;
+                make(256, 64)
+            });
+            pool.release(64, 64, 256, buf);
+        }
+        assert_eq!(fresh_allocs, 1, "steady-state frames must allocate only 1 readback buffer");
+        assert_eq!(pool.len(), 1);
+        // Pool cap at 4 buffers.
+        for _ in 0..6 {
+            pool.release(64, 64, 256, make(256, 64));
+        }
+        assert_eq!(pool.len(), 4, "pool must cap at 4 buffers");
+        // Mismatched size drops stale entries and returns None.
+        assert!(pool.acquire(128, 64, 512).is_none());
+        assert_eq!(pool.len(), 0, "stale-sized buffers must be dropped on resize");
+    }
+
+    #[test]
+    fn dyn_in_view_cone_matches_trig_reference() {
+        let aspect = 16.0_f32 / 9.0;
+        for &fov_deg in &[10.0_f32, 30.0, 60.0, 90.0, 120.0, 150.0, 175.0] {
+            let cos_half = ((fov_deg.to_radians() * 0.5).tan() * (1.0 + aspect * aspect).sqrt()).atan().cos();
+            let sin_half = (1.0 - cos_half * cos_half).max(0.0).sqrt();
+            let (cos_half_dyn, sin_half_dyn) = pad_cone(cos_half, sin_half, 0.05);
+            let cos_cull = (cos_half.acos() + 0.05).min(3.1);
+            for i in 0..=64 {
+                let s = i as f32 / 64.0;
+                let fast = sphere_cone_cos_threshold(cos_half_dyn, sin_half_dyn, s);
+                let ref_val = (cos_cull + s.min(1.0).asin()).min(3.1).cos();
+                let err = (fast - ref_val).abs();
+                assert!(
+                    err <= 1e-5,
+                    "fov={fov_deg} s={s}: fast={fast} ref={ref_val} err={err}"
+                );
+            }
+            // Also verify sqrt-free sphere_in_cone_sq agrees with sphere_in_cone across angles.
+            for &dist in &[1.0_f32, 5.0, 25.0, 120.0] {
+                let rad = 1.5_f32;
+                for k in -20..=20 {
+                    let dot = dist * (k as f32 / 20.0);
+                    let ref_in = sphere_in_cone(dot, dist, rad, cos_half_dyn, sin_half_dyn);
+                    let sq_in = sphere_in_cone_sq(dot, dist * dist, rad, cos_half_dyn, sin_half_dyn);
+                    // Only check away from floating-point boundary epsilon.
+                    let boundary = (dot / dist - sphere_cone_cos_threshold(cos_half_dyn, sin_half_dyn, rad / dist)).abs();
+                    if boundary > 1e-4 {
+                        assert_eq!(sq_in, ref_in, "fov={fov_deg} dist={dist} dot={dot}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bench_static_cull_precomputed_moonshot() {
+        const N: usize = 100_000;
+        const RUNS: usize = 25;
+        let radius = 1.5_f32;
+        let raw_instances = test_instances(N);
+        // Gather instances with the exact same spatial hood ordering as GpuSet::gather().
+        let things: Vec<(Vec3, f32)> = raw_instances
+            .iter()
+            .map(|inst| (inst.pos, radius * inst.scale.max_element()))
+            .collect();
+        let (order, _hoods) = crate::cull::hoods(&things);
+        let instances = crate::cull::put(&raw_instances, &order);
+        let cull_keys: Vec<CullKey> = instances
+            .iter()
+            .map(|inst| {
+                let j = instance_jitter(inst.phase);
+                CullKey {
+                    pos: inst.pos,
+                    rad: radius * inst.scale.max_element(),
+                    jitter_sq: j * j,
+                }
+            })
+            .collect();
+        let static_raw: Vec<InstanceRaw> = instances.iter().map(InstanceRaw::from).collect();
+
+        let eye = Vec3::new(0.0, 2.0, 0.0);
+        let fwd = Vec3::NEG_Z;
+        let aspect = 16.0_f32 / 9.0;
+        let fov_deg = 60.0_f32;
+        let zoom = (fov_deg.to_radians() * 0.5).tan() / 30.0_f32.to_radians().tan();
+        let cos_half = ((fov_deg.to_radians() * 0.5).tan() * (1.0 + aspect * aspect).sqrt()).atan().cos();
+        let sin_half = (1.0 - cos_half * cos_half).max(0.0).sqrt();
+        let max_dist = 260.0_f32;
+        let step = [0.0_f32, 240.0_f32];
+
+        let run_baseline = |insts: &[Instance], out: &mut Vec<InstanceRaw>| {
+            out.clear();
+            for inst in insts {
+                let rad = radius * inst.scale.max_element();
+                let d = inst.pos - eye;
+                let dist = d.length();
+                let far = dist * zoom * (1.0 + 0.14 * (inst.phase * 7.0).sin());
+                if !(step[0]..step[1]).contains(&far) {
+                    continue;
+                }
+                if dist < max_dist + rad && sphere_in_cone(d.dot(fwd), dist, rad, cos_half, sin_half) {
+                    out.push(InstanceRaw::from(inst));
+                }
+            }
+        };
+
+        let run_new = |keys: &[CullKey], sraw: &[InstanceRaw], out: &mut Vec<InstanceRaw>| {
+            out.clear();
+            let inv_zoom_sq = 1.0 / (zoom * zoom);
+            let step0_sq = (step[0] * step[0]) * inv_zoom_sq;
+            let step1_sq = (step[1] * step[1]) * inv_zoom_sq;
+            for (&ck, raw) in keys.iter().zip(sraw) {
+                let d = ck.pos - eye;
+                let dist_sq = d.length_squared();
+                let far_sq = dist_sq * ck.jitter_sq;
+                let max_d = max_dist + ck.rad;
+                let keep = (far_sq >= step0_sq)
+                    & (far_sq < step1_sq)
+                    & (dist_sq < max_d * max_d)
+                    & sphere_in_cone_sq(d.dot(fwd), dist_sq, ck.rad, cos_half, sin_half);
+                if keep {
+                    out.push(*raw);
+                }
+            }
+        };
+
+        // Pre-allocate and fault output buffers so we benchmark culling + emit rather than OS mmap/munmap.
+        let mut base_out = Vec::with_capacity(N);
+        let mut new_out = Vec::with_capacity(N);
+        run_baseline(&instances, &mut base_out);
+        run_new(&cull_keys, &static_raw, &mut new_out);
+        let survivors = base_out.len();
+        assert!(survivors > N / 10, "expected realistic survivor count, got {survivors}");
+        assert_eq!(base_out.len(), new_out.len());
+        assert_eq!(
+            bytemuck::cast_slice::<InstanceRaw, u8>(&base_out),
+            bytemuck::cast_slice::<InstanceRaw, u8>(&new_out),
+            "precomputed static cull output must be bit-exact"
+        );
+
+        // Warmup.
+        for _ in 0..5 {
+            run_baseline(std::hint::black_box(&instances), &mut base_out);
+            std::hint::black_box(base_out.len());
+            run_new(std::hint::black_box(&cull_keys), std::hint::black_box(&static_raw), &mut new_out);
+            std::hint::black_box(new_out.len());
+        }
+
+        let mut base_ms = Vec::with_capacity(RUNS);
+        let mut new_ms = Vec::with_capacity(RUNS);
+        for _ in 0..RUNS {
+            let t0 = std::time::Instant::now();
+            run_baseline(std::hint::black_box(&instances), &mut base_out);
+            std::hint::black_box(base_out.as_slice());
+            base_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+
+            let t1 = std::time::Instant::now();
+            run_new(std::hint::black_box(&cull_keys), std::hint::black_box(&static_raw), &mut new_out);
+            std::hint::black_box(new_out.as_slice());
+            new_ms.push(t1.elapsed().as_secs_f64() * 1000.0);
+        }
+        base_ms.sort_by(f64::total_cmp);
+        new_ms.sort_by(f64::total_cmp);
+        let p = |v: &[f64], frac: f64| v[((v.len() - 1) as f64 * frac).round() as usize];
+        let (b_min, b_p50, b_p99) = (base_ms[0], p(&base_ms, 0.5), p(&base_ms, 0.99));
+        let (n_min, n_p50, n_p99) = (new_ms[0], p(&new_ms, 0.5), p(&new_ms, 0.99));
+        let speedup = b_p50 / n_p50;
+        let verdict = if speedup >= 3.0 { "PASS" } else { "KILL" };
+        println!(
+            "[M-1055-D2] N={N} survivors={survivors} | baseline min/p50/p99={b_min:.3}/{b_p50:.3}/{b_p99:.3} ms | new min/p50/p99={n_min:.3}/{n_p50:.3}/{n_p99:.3} ms | speedup={speedup:.2}x | {verdict}"
+        );
+        #[cfg(not(debug_assertions))]
+        assert!(speedup >= 3.0, "Moonshot M-1055-D2 kill criterion failed: {speedup:.2}x < 3.0x");
+    }
+
+    #[test]
+    fn single_encoder_and_pooled_readback_gpu_parity() {
+        const W: u32 = 64;
+        const H: u32 = 64;
+        let bpr = (W * 4).div_ceil(256) * 256;
+        let (device, queue) = headless_test_device();
+
+        let wgsl = r#"
+struct Color { rgba: vec4<f32> };
+@group(0) @binding(0) var<storage, read> src: array<Color>;
+@group(0) @binding(1) var<storage, read_write> dst: array<Color>;
+
+@compute @workgroup_size(1)
+fn cs_main() {
+    let c = src[0].rgba;
+    dst[0].rgba = vec4<f32>(c.r * 0.5 + 0.25, c.g * 0.75, c.b, 1.0);
+}
+
+@group(0) @binding(0) var<storage, read> shade: array<Color>;
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4<f32> {
+    let x = f32((idx << 1u) & 2u) * 2.0 - 1.0;
+    let y = f32(idx & 2u) * 2.0 - 1.0;
+    return vec4<f32>(x, y, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let u = pos.x / 64.0;
+    let v = pos.y / 64.0;
+    let base = shade[0].rgba;
+    return vec4<f32>(clamp(base.r * u, 0.0, 1.0), clamp(base.g * v, 0.0, 1.0), base.b, 1.0);
+}
+"#;
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("parity shader"),
+            source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+        });
+        let cs_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("parity cs"),
+            layout: None,
+            module: &module,
+            entry_point: Some("cs_main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let rs_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("parity rs"),
+            layout: None,
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState { format: OUT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("parity staging"),
+            size: 16,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let src_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("parity src"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let dst_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("parity dst"),
+            size: 16,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let cs_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("parity cs bg"),
+            layout: &cs_pipe.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: src_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: dst_buf.as_entire_binding() },
+            ],
+        });
+        let rs_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("parity rs bg"),
+            layout: &rs_pipe.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: dst_buf.as_entire_binding() }],
+        });
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("parity target"),
+            size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: OUT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&Default::default());
+
+        let seed: [f32; 4] = [0.8, 0.6, 0.4, 1.0];
+        let read_pixels = |p: PendingRead| -> (Vec<u8>, wgpu::Buffer) {
+            let PendingRead { buf, rx, index, w, h, bpr } = p;
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None });
+            rx.into_inner().expect("rx").recv().expect("recv").expect("map");
+            let data = buf.slice(..).get_mapped_range().expect("range");
+            let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+            for y in 0..h {
+                pixels.extend_from_slice(&data[(y * bpr) as usize..(y * bpr + w * 4) as usize]);
+            }
+            drop(data);
+            buf.unmap();
+            (pixels, buf)
+        };
+
+        // 1) Reference: split 2-encoder submission [enc1.finish(), enc2.finish()].
+        queue.write_buffer(&staging, 0, bytemuck::cast_slice(&seed));
+        let mut enc1 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("split 1") });
+        enc1.copy_buffer_to_buffer(&staging, 0, &src_buf, 0, 16);
+        {
+            let mut cp = enc1.begin_compute_pass(&Default::default());
+            cp.set_pipeline(&cs_pipe);
+            cp.set_bind_group(0, &cs_bg, &[]);
+            cp.dispatch_workgroups(1, 1, 1);
+        }
+        let ref_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ref readback"),
+            size: u64::from(bpr * H),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let ref_copy = PlayCopy { tex: tex.clone(), buf: ref_buf, w: W, h: H, bpr };
+        let mut enc2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("split 2") });
+        {
+            let mut rp = enc2.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("split rs"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            rp.set_pipeline(&rs_pipe);
+            rp.set_bind_group(0, &rs_bg, &[]);
+            rp.draw(0..3, 0..1);
+        }
+        ref_copy.encode(&mut enc2);
+        let ref_idx = queue.submit([enc1.finish(), enc2.finish()]);
+        let (ref_pixels, _) = read_pixels(ref_copy.start(ref_idx));
+        assert!(ref_pixels.iter().any(|&b| b > 0), "reference render must be non-black");
+
+        // 2) Single CommandEncoder + pooled PlayCopy across 6 consecutive frames.
+        let pool = crate::show::ReadbackPool::new();
+        let mut allocs = 0u32;
+        for frame in 0..6 {
+            queue.write_buffer(&staging, 0, bytemuck::cast_slice(&seed));
+            let buf = pool.acquire(W, H, bpr).unwrap_or_else(|| {
+                allocs += 1;
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("pooled readback"),
+                    size: u64::from(bpr * H),
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                })
+            });
+            let copy = PlayCopy { tex: tex.clone(), buf, w: W, h: H, bpr };
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("single enc") });
+            enc.copy_buffer_to_buffer(&staging, 0, &src_buf, 0, 16);
+            {
+                let mut cp = enc.begin_compute_pass(&Default::default());
+                cp.set_pipeline(&cs_pipe);
+                cp.set_bind_group(0, &cs_bg, &[]);
+                cp.dispatch_workgroups(1, 1, 1);
+            }
+            {
+                let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("single rs"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    })],
+                    ..Default::default()
+                });
+                rp.set_pipeline(&rs_pipe);
+                rp.set_bind_group(0, &rs_bg, &[]);
+                rp.draw(0..3, 0..1);
+            }
+            copy.encode(&mut enc);
+            let idx = queue.submit([enc.finish()]);
+            let (pixels, recycled) = read_pixels(copy.start(idx));
+            pool.release(W, H, bpr, recycled);
+            assert_eq!(pixels, ref_pixels, "frame {frame}: single-encoder RGBA pixels must match split-encoder bit-for-bit");
+        }
+        assert_eq!(allocs, 1, "pooled PlayCopy must allocate exactly 1 MAP_READ buffer across 6 frames");
+        println!("[GPU PARITY] 6/6 frames bit-identical ({} bytes, 0 diffs), MAP_READ allocs={allocs}", ref_pixels.len());
     }
 }

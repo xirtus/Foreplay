@@ -143,8 +143,10 @@ pub struct LateLook {
     page_buf: wgpu::Buffer,
     warp_bgl: wgpu::BindGroupLayout,
     warps: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
-    /// The graded frame before the turn, by size and format.
-    color: Option<(u32, u32, wgpu::TextureFormat, wgpu::TextureView)>,
+    /// The graded frame before the turn, by size and format, plus its cached latch bind group.
+    color: Option<(u32, u32, wgpu::TextureFormat, wgpu::TextureView, wgpu::BindGroup)>,
+    /// Cached warp bind group keyed by `(color_view, depth_view)`.
+    warp_bg: Option<(wgpu::TextureView, wgpu::TextureView, wgpu::BindGroup)>,
     frame: u32,
     /// This frame's camera and mouse; `None` shows the frame as drawn.
     pub view: Option<(LateView, LateMouse)>,
@@ -190,7 +192,7 @@ impl LateLook {
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
-        Some(Self { page, params, camera, sampler, module, latch, latch_bgl, page_buf, warp_bgl, warps: HashMap::new(), color: None, frame: 0, view: None })
+        Some(Self { page, params, camera, sampler, module, latch, latch_bgl, page_buf, warp_bgl, warps: HashMap::new(), color: None, warp_bg: None, frame: 0, view: None })
     }
 
     /// The 4 KiB input page, for a host whose system or driver fills it. It stays
@@ -235,10 +237,10 @@ impl LateLook {
 
     /// Where to grade the frame that [`Self::encode`] will turn.
     pub fn color(&mut self, device: &wgpu::Device, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::TextureView {
-        if let Some((cw, ch, cf, v)) = &self.color {
-            if (*cw, *ch, *cf) == (w, h, format) {
-                return v.clone();
-            }
+        if let Some((cw, ch, cf, v, _)) = &self.color
+            && (*cw, *ch, *cf) == (w, h, format)
+        {
+            return v.clone();
         }
         let t = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("late color"),
@@ -251,14 +253,27 @@ impl LateLook {
             view_formats: &[],
         });
         let v = t.create_view(&Default::default());
-        self.color = Some((w, h, format, v.clone()));
+        // `color` is bound so the latch waits for the picture: without that nothing
+        // orders it after the scene, and a GPU may read the mouse early.
+        let latch_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("late latch"),
+            layout: &self.latch_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.params.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: self.page_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: self.camera.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&v) },
+            ],
+        });
+        self.warp_bg = None;
+        self.color = Some((w, h, format, v.clone(), latch_bg));
         v
     }
 
     /// The frame's last scene work: take the newest mouse sample and draw the
     /// frame in [`Self::color`] from the camera it asks for.
     pub fn encode(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, shot: &Shot<'_>) {
-        let (Some((view, mouse)), Some((_, _, _, color))) = (self.view, &self.color) else { return };
+        let (Some((view, mouse)), Some((_, _, _, color, latch_bg))) = (self.view, &self.color) else { return };
         self.frame = self.frame.wrapping_add(1).max(1);
         let fwd = (shot.target - shot.eye).normalize_or(Vec3::NEG_Z);
         let right = fwd.cross(Vec3::Y).normalize_or(Vec3::X);
@@ -277,35 +292,30 @@ impl LateLook {
             slot: [self.frame % RECORDS, self.frame, 0, 0],
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
-        // `color` is bound so the latch waits for the picture: without that nothing
-        // orders it after the scene, and a GPU may read the mouse early.
-        let latch_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("late latch"),
-            layout: &self.latch_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.params.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: self.page_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: self.camera.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(color) },
-            ],
-        });
         {
             let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("late latch"), timestamp_writes: None });
             cp.set_pipeline(&self.latch);
-            cp.set_bind_group(0, &latch_bg, &[]);
+            cp.set_bind_group(0, latch_bg, &[]);
             cp.dispatch_workgroups(1, 1, 1);
         }
-        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("late warp"),
-            layout: &self.warp_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.params.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: self.camera.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(color) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(shot.depth) },
-                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-            ],
-        });
+        let bg = match &self.warp_bg {
+            Some((c, d, bg)) if c == color && d == shot.depth => bg.clone(),
+            _ => {
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("late warp"),
+                    layout: &self.warp_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: self.params.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 3, resource: self.camera.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(color) },
+                        wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(shot.depth) },
+                        wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    ],
+                });
+                self.warp_bg = Some((color.clone(), shot.depth.clone(), bg.clone()));
+                bg
+            }
+        };
         let pipe = self.warps.entry(shot.format).or_insert_with(|| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("late warp"), bind_group_layouts: &[Some(&self.warp_bgl)], immediate_size: 0 });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

@@ -259,6 +259,30 @@ impl SeaOcean {
         }
     }
 
+    /// Live play: bring the solver to `time` incrementally, encoding the single
+    /// live step directly into `enc` so it joins the frame's single submission.
+    /// Cold start and large time jumps fall back to deterministic warm-up.
+    pub fn encode_advance_to(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        enc: &mut wgpu::CommandEncoder,
+        time: f32,
+    ) {
+        match self.live_t {
+            Some(t) if time >= t && time - t <= 1.0 => {
+                if time > t {
+                    self.solver.encode_step(enc, queue, time, time - t);
+                    self.live_t = Some(time);
+                }
+            }
+            _ => {
+                self.step_to(device, queue, time);
+                self.live_t = Some(time);
+            }
+        }
+    }
+
     pub fn bind_group(&self, device: &wgpu::Device) -> wgpu::BindGroup {
         use wgpu::BindingResource as R;
         device.create_bind_group(&wgpu::BindGroupDescriptor {
