@@ -590,7 +590,31 @@ impl StaticSunTier {
         self.grid.as_ref().map_or(0, |g| g.gpu_bytes() as u64)
     }
 
-    /// Upload the table (when changed) and this frame's uniforms; build the bind group.
+    fn static_sun_prepass_packed_wgsl() -> String {
+    const STRUCT_END: &str = "struct RaysHouseSurface {\n    pos_depth: vec4<f32>,\n    normal_roughness: vec4<f32>,\n    albedo_metallic: vec4<f32>,\n    motion_flags_id: vec4<f32>,\n};\n";
+    let mut out = WGSL_STATIC_SUN_PREPASS.to_string();
+    assert!(out.contains(STRUCT_END), "static sun surface struct changed");
+    out = out.replacen(
+        STRUCT_END,
+        &format!(
+            "{STRUCT_END}\n{}\n{}\n",
+            super::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE,
+            super::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC,
+        ),
+        1,
+    );
+    out = out.replace(
+        "var<storage, read> trace_surf: array<RaysHouseSurface>;",
+        "var<storage, read> trace_surf: array<PackedRaysHouseSurface>;",
+    );
+    out = out.replace(
+        "let surf = trace_surf[tidx];",
+        "let surf = rh_unpack_surface(trace_surf[tidx]);",
+    );
+    out
+}
+
+/// Upload the table (when changed) and this frame's uniforms; build the bind group.
     /// Call after `rh_trace_surf` and `rh_denoiser_in` exist.
     pub(crate) fn prepare_frame(
         &mut self,
@@ -609,9 +633,10 @@ impl StaticSunTier {
                 "rh_sun_bgl",
                 &[CB::Uniform, CB::StorageRo, CB::StorageRo, CB::StorageRw],
             );
+            let sun_wgsl = static_sun_prepass_packed_wgsl();
             let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("rh_static_sun_prepass"),
-                source: wgpu::ShaderSource::Wgsl(WGSL_STATIC_SUN_PREPASS.into()),
+                source: wgpu::ShaderSource::Wgsl(sun_wgsl.into()),
             });
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("rh_static_sun_prepass"),
@@ -1097,5 +1122,20 @@ mod tests {
                 assert!(vs_no_box > 0.7 * box_effect, "{backend:?} restir={restir}: box shadow missing on baked floor ({vs_no_box})");
             }
         }
+    }
+
+    #[test]
+    fn static_sun_prepass_packed_wgsl_validates_in_naga() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        let src = static_sun_prepass_packed_wgsl();
+        let module = wgpu::naga::front::wgsl::parse_str(&src)
+            .unwrap_or_else(|err| panic!("Naga parse failed:\n{}", err.emit_to_string(&src)));
+        Validator::new(
+            ValidationFlags::all(),
+            Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+        )
+        .validate(&module)
+        .expect("static_sun_prepass_packed_wgsl must validate in Naga");
     }
 }

@@ -59,8 +59,8 @@ use super::denoiser::{
     DEFAULT_MAX_HISTORY_LENGTH, DenoiserPixelInput, ForeplayDenoiserUniforms,
     ForeplayDenoiserWeights, MicroSssParams, QuantizedConv3x3UniformWeights,
     ReflectanceTable16x16, ShortLongLayerState, TemporalMemory8Ch,
-    WGSL_FOREPLAY_DENOISER_TEMPORAL_COMPUTE, WGSL_FOREPLAY_DENOISER_UNET_COMPUTE,
-    WGSL_MICRO_SSS_PASS,
+    foreplay_denoiser_temporal_packed_wgsl, foreplay_denoiser_unet_packed_wgsl,
+    foreplay_denoiser_unet_packed_wgsl_unrolled, micro_sss_pass_packed_wgsl,
 };
 use super::handle_table::{BindingResourceKey, FixedBindingTable, PersistentBindingStats};
 use super::haar_nrc::{
@@ -78,10 +78,19 @@ use super::scene_contract::{
     GpuMaterialDesc, GpuSceneContract, GpuSceneSnapshot, INVALID_LIGHT_SLOT, InstanceId, LightId,
     MaterialId, MeshId, SceneDirtyState,
 };
+use super::packed_surface::{
+    PackedRaysHouseSurface, WGSL_PACKED_RAYS_HOUSE_SURFACE, WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC,
+};
 use super::{
     DenoiserGuideAux, INSTANCE_FLAG_LEANS, INSTANCE_FLAG_NONE, RayBackendKind, RaysHouseLight,
     RaysHouseSurface,
 };
+
+fn pipe_common_wgsl() -> String {
+    format!(
+        "{WGSL_PIPE_COMMON}\n{WGSL_PACKED_RAYS_HOUSE_SURFACE}\n{WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC}"
+    )
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
@@ -708,7 +717,7 @@ const WGSL_PIPE_PREP_CWBVH8: &str = r#"
 @group(0) @binding(3) var<storage, read> cwbvh_nodes: array<Cwbvh8NodeGpu>;
 @group(0) @binding(4) var<storage, read> tris: array<GpuPathTriangle>;
 @group(0) @binding(5) var<storage, read> omm_masks: array<vec2<u32>>;
-@group(0) @binding(6) var<storage, read_write> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(6) var<storage, read_write> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(7) var<storage, read_write> trace_mv: array<vec2<f32>>;
 
 "#;
@@ -733,7 +742,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     trace_mv[tidx] = vec2<f32>(-surf.motion_flags_id.x * scale_x, -surf.motion_flags_id.y * scale_y);
 
     if (surf.pos_depth.w < 0.0) {
-        trace_surf[tidx] = surf;
+        trace_surf[tidx] = rh_pack_surface(surf);
         return;
     }
 
@@ -758,13 +767,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         bitcast<f32>(inst_flags | preserved_sss_flags),
         inst_id_f,
     );
-    trace_surf[tidx] = surf;
+    trace_surf[tidx] = rh_pack_surface(surf);
 }
 "#;
 
 const WGSL_PIPE_BUILD_GUIDE: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read_write> guides: array<DenoiserGuideAux>;
 
 @compute @workgroup_size(8, 8, 1)
@@ -773,7 +782,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let th = u.dims.w;
     if (gid.x >= tw || gid.y >= th) { return; }
     let tidx = gid.y * tw + gid.x;
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0) {
         guides[tidx] = DenoiserGuideAux(vec4<f32>(0.0), vec4<f32>(0.0));
         return;
@@ -797,7 +806,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 const WGSL_PIPE_M1_DIRECT_CWBVH8: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> instances: array<GpuInstanceRecord>;
 @group(0) @binding(3) var<storage, read> lights: array<RaysHouseLight>;
 @group(0) @binding(4) var<storage, read> cwbvh_nodes: array<Cwbvh8NodeGpu>;
@@ -810,7 +819,7 @@ const WGSL_PIPE_M1_DIRECT_CWBVH8: &str = r#"
 const WGSL_PIPE_M1_DIRECT_RQ: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
 @group(0) @binding(1) var tlas: acceleration_structure;
-@group(0) @binding(2) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(2) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(3) var<storage, read> inst_meta: array<RayQueryInstanceMeta>;
 @group(0) @binding(4) var<storage, read> lights: array<RaysHouseLight>;
 @group(0) @binding(5) var<storage, read> raw_omm: array<vec2<u32>>;
@@ -843,7 +852,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let th = u.dims.w;
     if (gid.x >= tw || gid.y >= th) { return; }
     let tidx = gid.y * tw + gid.x;
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0) {
         denoiser_in[tidx] = DenoiserPixelInput(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
         return;
@@ -896,8 +905,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 const WGSL_PIPE_M2_SAMPLE_TEMPORAL: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
-@group(0) @binding(2) var<storage, read> prev_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
+@group(0) @binding(2) var<storage, read> prev_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(3) var<storage, read> lights: array<RaysHouseLight>;
 @group(0) @binding(4) var<storage, read> light_tree: array<LightTreeNode>;
 @group(0) @binding(5) var<storage, read> light_remap: array<u32>;
@@ -987,7 +996,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let th = u.dims.w;
     if (gid.x >= tw || gid.y >= th) { return; }
     let tidx = gid.y * tw + gid.x;
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0 || u.counts.y == 0u) {
         curr_res[tidx] = CompactRestirReservoir16(INVALID_LIGHT_SLOT, 0.0, 0.0, 0u);
         return;
@@ -1018,7 +1027,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let py = f32(gid.y) + 0.5 + surf.motion_flags_id.y;
         if (px >= 0.0 && py >= 0.0 && px < f32(tw) && py < f32(th)) {
             let pidx = clamp(u32(floor(py)), 0u, th - 1u) * tw + clamp(u32(floor(px)), 0u, tw - 1u);
-            let psurf = prev_surf[pidx];
+            let psurf = rh_unpack_surface(prev_surf[pidx]);
             let pres = prev_res[pidx];
             let depth_rel = abs(psurf.pos_depth.w - surf.pos_depth.w) / max(surf.pos_depth.w, 1e-3);
             let n_dot = dot(normalize(psurf.normal_roughness.xyz), normalize(surf.normal_roughness.xyz));
@@ -1051,7 +1060,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 const WGSL_PIPE_M2_VIS_CWBVH8: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> instances: array<GpuInstanceRecord>;
 @group(0) @binding(3) var<storage, read> lights: array<RaysHouseLight>;
 @group(0) @binding(4) var<storage, read> cwbvh_nodes: array<Cwbvh8NodeGpu>;
@@ -1064,7 +1073,7 @@ const WGSL_PIPE_M2_VIS_CWBVH8: &str = r#"
 const WGSL_PIPE_M2_VIS_RQ: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
 @group(0) @binding(1) var tlas: acceleration_structure;
-@group(0) @binding(2) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(2) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(3) var<storage, read> inst_meta: array<RayQueryInstanceMeta>;
 @group(0) @binding(4) var<storage, read> lights: array<RaysHouseLight>;
 @group(0) @binding(5) var<storage, read> raw_omm: array<vec2<u32>>;
@@ -1081,7 +1090,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tidx = gid.y * tw + gid.x;
     var res = curr_res[tidx];
     if (res.light_idx == INVALID_LIGHT_SLOT || res.light_idx >= u.counts.y) { return; }
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0) { return; }
 
     let le = eval_light_sample(lights[res.light_idx], surf.pos_depth.xyz);
@@ -1116,7 +1125,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 const WGSL_PIPE_M2_SPATIAL_SHADE: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> lights: array<RaysHouseLight>;
 @group(0) @binding(3) var<storage, read> full_decal_surf: array<ClusteredDecalSurface>;
 @group(0) @binding(4) var<storage, read> curr_res: array<CompactRestirReservoir16>;
@@ -1130,7 +1139,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let th = u.dims.w;
     if (gid.x >= tw || gid.y >= th) { return; }
     let tidx = gid.y * tw + gid.x;
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0) {
         denoiser_in[tidx] = DenoiserPixelInput(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
         return;
@@ -1159,7 +1168,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let ny = i32(gid.y) + offsets[ni].y;
         if (nx < 0 || ny < 0 || nx >= i32(tw) || ny >= i32(th)) { continue; }
         let nidx = u32(ny) * tw + u32(nx);
-        let nsurf = trace_surf[nidx];
+        let nsurf = rh_unpack_surface(trace_surf[nidx]);
         let nres = curr_res[nidx];
         if (nsurf.pos_depth.w < 0.0 || nres.light_idx == INVALID_LIGHT_SLOT || nres.light_idx >= u.counts.y || nres.weight <= 0.0) {
             continue;
@@ -1204,7 +1213,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 const WGSL_PIPE_SEED_DENOISER_HDR: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> full_hdr: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> denoiser_in: array<DenoiserPixelInput>;
 
@@ -1216,7 +1225,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let th = u.dims.w;
     if (gid.x >= tw || gid.y >= th) { return; }
     let tidx = gid.y * tw + gid.x;
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0) {
         denoiser_in[tidx] = DenoiserPixelInput(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
         return;
@@ -1237,7 +1246,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 const WGSL_PIPE_M3_BOUNCE_CWBVH8: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> instances: array<GpuInstanceRecord>;
 @group(0) @binding(3) var<storage, read> cwbvh_nodes: array<Cwbvh8NodeGpu>;
 @group(0) @binding(4) var<storage, read> tris: array<GpuPathTriangle>;
@@ -1249,7 +1258,7 @@ const WGSL_PIPE_M3_BOUNCE_CWBVH8: &str = r#"
 const WGSL_PIPE_M3_BOUNCE_RQ: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
 @group(0) @binding(1) var tlas: acceleration_structure;
-@group(0) @binding(2) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(2) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(3) var<storage, read> inst_meta: array<RayQueryInstanceMeta>;
 @group(0) @binding(4) var<storage, read> raw_tris: array<GpuPathTriangle>;
 @group(0) @binding(5) var<storage, read> raw_omm: array<vec2<u32>>;
@@ -1264,7 +1273,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let th = u.dims.w;
     if (gid.x >= tw || gid.y >= th) { return; }
     let tidx = gid.y * tw + gid.x;
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0) {
         bounce_hits[tidx] = RayHitResult(vec4<f32>(0.0, 0.0, 0.0, -1.0), vec4<f32>(0.0, 1.0, 0.0, 0.0), vec4<f32>(0.0), vec4<f32>(0.0));
         return;
@@ -1424,7 +1433,7 @@ fn main(
 /// From Gemini's Rays House wave 7 work (replaces the 64 B/pixel copy).
 const WGSL_PIPE_PACK_PREV_SURF: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read_write> prev_surf: array<PackedPrevSurface16>;
 
 @compute @workgroup_size(8, 8, 1)
@@ -1433,13 +1442,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let th = u.dims.w;
     if (gid.x >= tw || gid.y >= th) { return; }
     let tidx = gid.y * tw + gid.x;
-    let surf = trace_surf[tidx];
-    prev_surf[tidx] = PackedPrevSurface16(
-        surf.pos_depth.w,
-        pack_oct_snorm16x2(surf.normal_roughness.xyz),
-        surf.motion_flags_id.w,
-        0u,
-    );
+    let p = trace_surf[tidx];
+    let di = rh_unpack_depth_instance(p.depth_f16_instance_u16);
+    prev_surf[tidx] = PackedPrevSurface16(di.x, p.normal_oct, di.y, 0u);
 }
 "#;
 
@@ -1448,8 +1453,12 @@ fn m2_sample_temporal_packed_wgsl() -> String {
     let mut s = WGSL_PIPE_M2_SAMPLE_TEMPORAL.to_string();
     for (old, new) in [
         (
-            "var<storage, read> prev_surf: array<RaysHouseSurface>;",
+            "var<storage, read> prev_surf: array<PackedRaysHouseSurface>;",
             "var<storage, read> prev_surf: array<PackedPrevSurface16>;",
+        ),
+        (
+            "let psurf = rh_unpack_surface(prev_surf[pidx]);",
+            "let psurf = prev_surf[pidx];",
         ),
         (
             "abs(psurf.pos_depth.w - surf.pos_depth.w)",
@@ -1472,7 +1481,7 @@ fn m2_sample_temporal_packed_wgsl() -> String {
 
 const WGSL_PIPE_PREP_NRC_QUERIES: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read_write> nrc_queries: array<NrcQueryVertex>;
 
 @compute @workgroup_size(8, 8, 1)
@@ -1481,14 +1490,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let th = u.dims.w;
     if (gid.x >= tw || gid.y >= th) { return; }
     let tidx = gid.y * tw + gid.x;
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     nrc_queries[tidx] = NrcQueryVertex(surf.pos_depth, surf.normal_roughness);
 }
 "#;
 
 const WGSL_PIPE_COMBINE_GI: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> bounce_hits: array<RayHitResult>;
 @group(0) @binding(3) var<storage, read> bounce_gi: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read> nrc_out: array<vec4<f32>>;
@@ -1503,7 +1512,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let th = u.dims.w;
     if (gid.x >= tw || gid.y >= th) { return; }
     let tidx = gid.y * tw + gid.x;
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0) { return; }
 
     var inp = denoiser_in[tidx];
@@ -1572,7 +1581,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 const WGSL_PIPE_RESOLVE_TRACE_HDR: &str = r#"
 @group(0) @binding(0) var<uniform> u: RayPipelineUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> denoiser_in: array<DenoiserPixelInput>;
 @group(0) @binding(3) var<storage, read> denoised_fp16: array<vec2<u32>>;
 @group(0) @binding(4) var<storage, read> full_hdr: array<vec4<f32>>;
@@ -1586,7 +1595,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let th = u.dims.w;
     if (gid.x >= tw || gid.y >= th) { return; }
     let tidx = gid.y * tw + gid.x;
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0) {
         let fx = min((gid.x * fw) / max(tw, 1u), fw - 1u);
         let fy = min((gid.y * fh) / max(th, 1u), fh - 1u);
@@ -1640,7 +1649,7 @@ const WGSL_PIPE_RQ_PREP_HELPER: &str = r#"
 @group(0) @binding(2) var tlas: acceleration_structure;
 @group(0) @binding(3) var<storage, read> inst_meta: array<RayQueryInstanceMeta>;
 @group(0) @binding(4) var<storage, read> raw_omm: array<vec2<u32>>;
-@group(0) @binding(5) var<storage, read_write> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(5) var<storage, read_write> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(6) var<storage, read_write> trace_mv: array<vec2<f32>>;
 
 fn trace_primary_tag(ro: vec3<f32>, rd: vec3<f32>, t_min: f32, t_max: f32) -> vec3<u32> {
@@ -1985,7 +1994,7 @@ fn shade_relight_splat_rad(
 
 const WGSL_PIPE_RELIGHT_SPLAT_DIRECT: &str = r#"
 @group(0) @binding(0) var<uniform> su: RelightSplatPassUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> lights: array<RaysHouseLight>;
 @group(0) @binding(3) var<storage, read> relight_splats: array<RelightableCausalSplat48>;
 @group(0) @binding(4) var<storage, read> relight_splat_bvh_nodes: array<Cwbvh8NodeGpu>;
@@ -2154,7 +2163,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let th = su.dims.w;
     if (gid.x >= tw || gid.y >= th || su.counts.y == 0u) { return; }
     let tidx = gid.y * tw + gid.x;
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
 
     let ndc_x = 2.0 * ((f32(gid.x) + 0.5) / f32(max(tw, 1u))) - 1.0;
     let ndc_y = 1.0 - 2.0 * ((f32(gid.y) + 0.5) / f32(max(th, 1u)));
@@ -2228,7 +2237,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 const WGSL_PIPE_RELIGHT_SPLAT_BOUNCE: &str = r#"
 @group(0) @binding(0) var<uniform> su: RelightSplatPassUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> lights: array<RaysHouseLight>;
 @group(0) @binding(3) var<storage, read> relight_splats: array<RelightableCausalSplat48>;
 @group(0) @binding(4) var<storage, read> relight_splat_bvh_nodes: array<Cwbvh8NodeGpu>;
@@ -2311,7 +2320,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let th = su.dims.w;
     if (gid.x >= tw || gid.y >= th || su.counts.y == 0u) { return; }
     let tidx = gid.y * tw + gid.x;
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     if (surf.pos_depth.w < 0.0) { return; }
 
     let bh = bounce_hits[tidx];
@@ -2796,23 +2805,24 @@ impl RayPipelineGpuShaders {
             ],
         );
 
+        let common = pipe_common_wgsl();
         let prep_cwbvh8 = make_pipe(
             "rh_prep_cwbvh8",
             &prep_cwbvh8_bgl,
             &format!(
-                "{WGSL_PIPE_COMMON}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_PREP_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_PREP_HELPER}\n{WGSL_PIPE_PREP_BODY}"
+                "{common}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_PREP_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_PREP_HELPER}\n{WGSL_PIPE_PREP_BODY}"
             ),
         );
         let build_guide = make_pipe(
             "rh_build_guide",
             &guide_bgl,
-            &format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_BUILD_GUIDE}"),
+            &format!("{common}\n{WGSL_PIPE_BUILD_GUIDE}"),
         );
         let m1_cwbvh8 = make_pipe(
             "rh_m1_cwbvh8",
             &m1_cwbvh8_bgl,
             &format!(
-                "{WGSL_PIPE_COMMON}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M1_DIRECT_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_SHADOW_HELPER}\n{WGSL_PIPE_SUN_BAKED_VIS}\n{WGSL_PIPE_M1_DIRECT_BODY}"
+                "{common}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M1_DIRECT_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_SHADOW_HELPER}\n{WGSL_PIPE_SUN_BAKED_VIS}\n{WGSL_PIPE_M1_DIRECT_BODY}"
             ),
         );
         let light_leaves = make_pipe(
@@ -2828,53 +2838,53 @@ impl RayPipelineGpuShaders {
         let m2_init = make_pipe(
             "rh_m2_init",
             &m2_init_bgl,
-            &format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_M2_SAMPLE_TEMPORAL}"),
+            &format!("{common}\n{WGSL_PIPE_M2_SAMPLE_TEMPORAL}"),
         );
         let m2_init_packed = make_pipe(
             "rh_m2_init_packed",
             &m2_init_bgl,
-            &format!("{WGSL_PIPE_COMMON}\n{}", m2_sample_temporal_packed_wgsl()),
+            &format!("{common}\n{}", m2_sample_temporal_packed_wgsl()),
         );
         let pack_prev_surf = make_pipe(
             "rh_pack_prev_surf",
             &pack_prev_surf_bgl,
-            &format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_PACK_PREV_SURF}"),
+            &format!("{common}\n{WGSL_PIPE_PACK_PREV_SURF}"),
         );
         let m2_vis_cwbvh8 = make_pipe(
             "rh_m2_vis_cwbvh8",
             &m2_vis_cwbvh8_bgl,
             &format!(
-                "{WGSL_PIPE_COMMON}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M2_VIS_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_SHADOW_HELPER}\n{WGSL_PIPE_SUN_BAKED_VIS}\n{WGSL_PIPE_M2_VIS_BODY}"
+                "{common}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M2_VIS_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_SHADOW_HELPER}\n{WGSL_PIPE_SUN_BAKED_VIS}\n{WGSL_PIPE_M2_VIS_BODY}"
             ),
         );
         let m2_spatial = make_pipe(
             "rh_m2_spatial",
             &m2_spatial_bgl,
-            &format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_M2_SPATIAL_SHADE}"),
+            &format!("{common}\n{WGSL_PIPE_M2_SPATIAL_SHADE}"),
         );
         let seed_hdr = make_pipe(
             "rh_seed_hdr",
             &seed_hdr_bgl,
-            &format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_SEED_DENOISER_HDR}"),
+            &format!("{common}\n{WGSL_PIPE_SEED_DENOISER_HDR}"),
         );
         let m3_bounce_cwbvh8 = make_pipe(
             "rh_m3_bounce_cwbvh8",
             &m3_bounce_cwbvh8_bgl,
             &format!(
-                "{WGSL_PIPE_COMMON}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M3_BOUNCE_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_BOUNCE_HELPER}\n{WGSL_PIPE_M3_BOUNCE_BODY}"
+                "{common}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M3_BOUNCE_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_BOUNCE_HELPER}\n{WGSL_PIPE_M3_BOUNCE_BODY}"
             ),
         );
         let m3_shade_cwbvh8 = make_pipe(
             "rh_m3_shade_cwbvh8",
             &m3_shade_cwbvh8_bgl,
             &format!(
-                "{WGSL_PIPE_COMMON}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M3_SHADE_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_SHADOW_HELPER}\n{WGSL_PIPE_M3_SHADE_BODY}"
+                "{common}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M3_SHADE_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_SHADOW_HELPER}\n{WGSL_PIPE_M3_SHADE_BODY}"
             ),
         );
         let nrc_prep = make_pipe(
             "rh_nrc_prep",
             &nrc_prep_bgl,
-            &format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_PREP_NRC_QUERIES}"),
+            &format!("{common}\n{WGSL_PIPE_PREP_NRC_QUERIES}"),
         );
         let nrc_train = make_pipe("rh_nrc_train", &nrc_train_bgl, WGSL_HAAR_NRC_TRAIN_COMPUTE);
         let nrc_infer = make_pipe(
@@ -2896,45 +2906,45 @@ impl RayPipelineGpuShaders {
         let combine_gi = make_pipe(
             "rh_combine_gi",
             &combine_gi_bgl,
-            &format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_COMBINE_GI}"),
+            &format!("{common}\n{WGSL_PIPE_COMBINE_GI}"),
         );
         let denoiser_temp = make_pipe(
             "rh_denoiser_temp",
             &denoiser_temp_bgl,
-            WGSL_FOREPLAY_DENOISER_TEMPORAL_COMPUTE,
+            &foreplay_denoiser_temporal_packed_wgsl(),
         );
         let denoiser_unet = make_pipe(
             "rh_denoiser_unet",
             &denoiser_unet_bgl,
-            WGSL_FOREPLAY_DENOISER_UNET_COMPUTE,
+            &foreplay_denoiser_unet_packed_wgsl(),
         );
         let denoiser_unet_unrolled = make_pipe(
             "rh_denoiser_unet_unrolled",
             &denoiser_unet_bgl,
-            &super::denoiser::foreplay_denoiser_unet_wgsl_unrolled(),
+            &foreplay_denoiser_unet_packed_wgsl_unrolled(),
         );
         let resolve_hdr = make_pipe(
             "rh_resolve_hdr",
             &resolve_hdr_bgl,
-            &format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_RESOLVE_TRACE_HDR}"),
+            &format!("{common}\n{WGSL_PIPE_RESOLVE_TRACE_HDR}"),
         );
         let blit_final = make_pipe(
             "rh_blit_final",
             &blit_final_bgl,
-            &format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_BLIT_TO_FINAL}"),
+            &format!("{common}\n{WGSL_PIPE_BLIT_TO_FINAL}"),
         );
         let relight_splat_direct = make_pipe(
             "rh_relight_splat_direct",
             &relight_splat_direct_bgl,
             &format!(
-                "{WGSL_PIPE_COMMON}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_RELIGHT_SPLAT_LIB}\n{WGSL_PIPE_RELIGHT_SPLAT_DIRECT}"
+                "{common}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_RELIGHT_SPLAT_LIB}\n{WGSL_PIPE_RELIGHT_SPLAT_DIRECT}"
             ),
         );
         let relight_splat_bounce = make_pipe(
             "rh_relight_splat_bounce",
             &relight_splat_bounce_bgl,
             &format!(
-                "{WGSL_PIPE_COMMON}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_RELIGHT_SPLAT_LIB}\n{WGSL_PIPE_RELIGHT_SPLAT_BOUNCE}"
+                "{common}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_RELIGHT_SPLAT_LIB}\n{WGSL_PIPE_RELIGHT_SPLAT_BOUNCE}"
             ),
         );
 
@@ -2944,35 +2954,35 @@ impl RayPipelineGpuShaders {
                     "rh_prep_rq",
                     &prep_rq_bgl,
                     &format!(
-                        "{WGSL_PIPE_RQ_HEADER}{WGSL_PIPE_COMMON}\n{WGSL_PIPE_RQ_PREP_HELPER}\n{WGSL_PIPE_PREP_BODY}"
+                        "{WGSL_PIPE_RQ_HEADER}{common}\n{WGSL_PIPE_RQ_PREP_HELPER}\n{WGSL_PIPE_PREP_BODY}"
                     ),
                 )),
                 Some(make_pipe(
                     "rh_m1_rq",
                     &m1_rq_bgl,
                     &format!(
-                        "{WGSL_PIPE_RQ_HEADER}{WGSL_PIPE_COMMON}\n{WGSL_PIPE_M1_DIRECT_RQ}\n{WGSL_PIPE_RQ_SHADOW_HELPER}\n{WGSL_PIPE_SUN_BAKED_VIS}\n{WGSL_PIPE_M1_DIRECT_BODY}"
+                        "{WGSL_PIPE_RQ_HEADER}{common}\n{WGSL_PIPE_M1_DIRECT_RQ}\n{WGSL_PIPE_RQ_SHADOW_HELPER}\n{WGSL_PIPE_SUN_BAKED_VIS}\n{WGSL_PIPE_M1_DIRECT_BODY}"
                     ),
                 )),
                 Some(make_pipe(
                     "rh_m2_vis_rq",
                     &m2_vis_rq_bgl,
                     &format!(
-                        "{WGSL_PIPE_RQ_HEADER}{WGSL_PIPE_COMMON}\n{WGSL_PIPE_M2_VIS_RQ}\n{WGSL_PIPE_RQ_SHADOW_HELPER}\n{WGSL_PIPE_SUN_BAKED_VIS}\n{WGSL_PIPE_M2_VIS_BODY}"
+                        "{WGSL_PIPE_RQ_HEADER}{common}\n{WGSL_PIPE_M2_VIS_RQ}\n{WGSL_PIPE_RQ_SHADOW_HELPER}\n{WGSL_PIPE_SUN_BAKED_VIS}\n{WGSL_PIPE_M2_VIS_BODY}"
                     ),
                 )),
                 Some(make_pipe(
                     "rh_m3_bounce_rq",
                     &m3_bounce_rq_bgl,
                     &format!(
-                        "{WGSL_PIPE_RQ_HEADER}{WGSL_PIPE_COMMON}\n{WGSL_PIPE_M3_BOUNCE_RQ}\n{WGSL_PIPE_RQ_BOUNCE_HELPER}\n{WGSL_PIPE_M3_BOUNCE_BODY}"
+                        "{WGSL_PIPE_RQ_HEADER}{common}\n{WGSL_PIPE_M3_BOUNCE_RQ}\n{WGSL_PIPE_RQ_BOUNCE_HELPER}\n{WGSL_PIPE_M3_BOUNCE_BODY}"
                     ),
                 )),
                 Some(make_pipe(
                     "rh_m3_shade_rq",
                     &m3_shade_rq_bgl,
                     &format!(
-                        "{WGSL_PIPE_RQ_HEADER}{WGSL_PIPE_COMMON}\n{WGSL_PIPE_M3_SHADE_RQ}\n{WGSL_PIPE_RQ_SHADOW_HELPER}\n{WGSL_PIPE_M3_SHADE_BODY}"
+                        "{WGSL_PIPE_RQ_HEADER}{common}\n{WGSL_PIPE_M3_SHADE_RQ}\n{WGSL_PIPE_RQ_SHADOW_HELPER}\n{WGSL_PIPE_M3_SHADE_BODY}"
                     ),
                 )),
             )
@@ -3100,8 +3110,8 @@ pub struct RayShaderChoice {
     pub nrc_infer: NrcInferShader,
     /// ForeplayDenoiser U-Net with its 3x3 tap loops written out.
     pub denoiser_unet_unrolled: bool,
-    /// Keep the previous frame's surfaces as full 64 B copies instead of the 16 B
-    /// [`PackedPrevSurface16`] (default: packed).
+    /// Keep the previous frame's surfaces as 32 B [`PackedRaysHouseSurface`] records instead
+    /// of the 16 B [`PackedPrevSurface16`] (default: 16 B packed).
     pub full_prev_surface: bool,
     /// Make the unified renderer pack every full-resolution pixel into [`RaysHouseSurface`]
     /// records and combine the whole pre-rays HDR frame, instead of only the pixels the
@@ -3186,7 +3196,7 @@ struct SunNrcQuery {
 };
 
 @group(0) @binding(0) var<uniform> u: SunNrcPrepUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> bounce_gi: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> out_samples: array<SunNrcSample>;
 @group(0) @binding(4) var<storage, read_write> out_queries: array<SunNrcQuery>;
@@ -3224,7 +3234,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (idx < u.dims_counts.z) {
         let stride = max(u.strides_frame.x, 1u);
         let p_idx = (idx * stride + u.strides_frame.w * 17u) % trace_pixels;
-        let surf = trace_surf[p_idx];
+        let surf = rh_unpack_surface(trace_surf[p_idx]);
         let bgi = bounce_gi[p_idx];
         let finite_bgi = sn_finite_nonneg(bgi.rgb);
         if (surf.pos_depth.w >= 0.0 && surf.pos_depth.w < 1e30 && bgi.w > 0.0 && bgi.w < 1e30 && finite_bgi) {
@@ -3259,7 +3269,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let qx = idx % qw;
         let qy = idx / qw;
         let q_pidx = sn_query_to_trace_px(qx, qy, qw, qh, tw, th);
-        let surf = trace_surf[q_pidx];
+        let surf = rh_unpack_surface(trace_surf[q_pidx]);
         let pos = surf.pos_depth.xyz;
         let n = sn_norm_or(surf.normal_roughness.xyz, vec3<f32>(0.0, 1.0, 0.0));
         let v = sn_norm_or(u.cam_pos_pad.xyz - pos, vec3<f32>(0.0, 0.0, 1.0));
@@ -3285,7 +3295,7 @@ struct SunNrcPrepUniforms {
 };
 
 @group(0) @binding(0) var<uniform> u: SunNrcPrepUniforms;
-@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(1) var<storage, read> trace_surf: array<PackedRaysHouseSurface>;
 @group(0) @binding(2) var<storage, read> sun_nrc_out: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> bounce_gi: array<vec4<f32>>;
 
@@ -3320,7 +3330,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (tx >= tw || ty >= th) { return; }
 
     let tidx = ty * tw + tx;
-    let surf = trace_surf[tidx];
+    let surf = rh_unpack_surface(trace_surf[tidx]);
     let bgi = bounce_gi[tidx];
     if (surf.pos_depth.w < 0.0 || surf.pos_depth.w >= 1e30 || bgi.w <= 0.0 || bgi.w >= 1e30) {
         return;
@@ -3366,7 +3376,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let q_pred = sun_nrc_out[qy * qw + qx];
             if (!sn_finite_nonneg(q_pred.rgb)) { continue; }
             let q_pidx = sn_query_to_trace_px(qx, qy, qw, qh, tw, th);
-            let q_surf = trace_surf[q_pidx];
+            let q_surf = rh_unpack_surface(trace_surf[q_pidx]);
             if (q_surf.pos_depth.w < 0.0 || q_surf.pos_depth.w >= 1e30) { continue; }
             let d_rel = abs(q_surf.pos_depth.w - c_depth) / max(c_depth, 0.25);
             let w_depth = exp(-d_rel * 8.0);
@@ -3461,15 +3471,16 @@ impl SunNrcPipeState {
             })
         };
 
+        let common = pipe_common_wgsl();
         let prep_pipe = make_p(
             "rh_sun_nrc_prep",
             &prep_bgl,
-            format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_SUN_NRC_PREP}"),
+            format!("{common}\n{WGSL_PIPE_SUN_NRC_PREP}"),
         );
         let blend_pipe = make_p(
             "rh_sun_nrc_blend",
             &blend_bgl,
-            format!("{WGSL_PIPE_COMMON}\n{WGSL_PIPE_SUN_NRC_BLEND}"),
+            format!("{common}\n{WGSL_PIPE_SUN_NRC_BLEND}"),
         );
 
         Self {
@@ -3492,7 +3503,7 @@ impl SunNrcPipeState {
     }
 }
 
-/// Exact 80-byte uniform layout matching `MicroSssUniforms` in [`WGSL_MICRO_SSS_PASS`].
+/// Exact 80-byte uniform layout matching `MicroSssUniforms` in [`super::denoiser::WGSL_MICRO_SSS_PASS`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 struct MicroSssPipeUniforms {
@@ -3503,7 +3514,7 @@ struct MicroSssPipeUniforms {
 
 const _: () = assert!(std::mem::size_of::<MicroSssPipeUniforms>() == 80);
 
-/// Lazily initialized GPU state for the opt-in [`WGSL_MICRO_SSS_PASS`] post-lighting pass.
+/// Lazily initialized GPU state for the opt-in [`super::denoiser::WGSL_MICRO_SSS_PASS`] post-lighting pass.
 #[derive(Debug)]
 struct MicroSssPipeState {
     u_buf: wgpu::Buffer,
@@ -3539,9 +3550,10 @@ impl MicroSssPipeState {
                 CB::StorageRw,
             ],
         );
+        let micro_sss_wgsl = micro_sss_pass_packed_wgsl();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("rh_micro_sss_pass"),
-            source: wgpu::ShaderSource::Wgsl(WGSL_MICRO_SSS_PASS.into()),
+            source: wgpu::ShaderSource::Wgsl(micro_sss_wgsl.into()),
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("rh_micro_sss_pl"),
@@ -3975,7 +3987,7 @@ impl RayPipeline {
         self.sun_nrc_enabled = enabled;
     }
 
-    /// Configure the opt-in [`WGSL_MICRO_SSS_PASS`] post-lighting pass (default
+    /// Configure the opt-in [`super::denoiser::WGSL_MICRO_SSS_PASS`] post-lighting pass (default
     /// [`MicroSssParams::disabled`] with `strength == 0.0`).
     ///
     /// When `params.strength <= 0.0` (or non-finite), dispatch is skipped completely with zero
@@ -4789,7 +4801,7 @@ impl RayPipeline {
         let need_den = ray_cfg.enable_foreplay_denoiser;
         let need_nrc = ray_cfg.enable_haar_nrc;
 
-        let surf_bytes = (trace_pixels * std::mem::size_of::<RaysHouseSurface>()).max(64) as u64;
+        let surf_bytes = PackedRaysHouseSurface::byte_size_for_pixels(trace_pixels).max(64);
         let mv_bytes = (trace_pixels * std::mem::size_of::<[f32; 2]>()).max(16) as u64;
         let res_bytes = if need_m2 {
             (trace_pixels * std::mem::size_of::<CompactRestirReservoir16>()).max(32) as u64
@@ -5798,14 +5810,17 @@ impl RayPipeline {
                         1,
                     );
                 }
-                let _ = st.runner.encode_train_step_gpu(
-                    &mut enc,
-                    queue,
-                    sample_count,
-                    sun_dir,
-                    0.0025,
-                    0.35,
-                );
+                if sample_count > 0 {
+                    // Returns `sun_jumped` (already counted in `st.runner.sun_jumps_detected`), not success.
+                    let _sun_jumped = st.runner.encode_train_step_gpu(
+                        &mut enc,
+                        queue,
+                        sample_count,
+                        sun_dir,
+                        0.0025,
+                        0.35,
+                    );
+                }
                 if blend_weight > 0.0 {
                     st.runner.encode_infer_gpu(
                         &mut enc,
@@ -5823,9 +5838,11 @@ impl RayPipeline {
                     pass.dispatch_workgroups(tw.div_ceil(8), th.div_ceil(8), 1);
                 }
                 rh_mark!(self, enc, "sun_nrc");
-                self.sun_nrc_samples_trained = self
-                    .sun_nrc_samples_trained
-                    .saturating_add(u64::from(sample_count));
+                if sample_count > 0 {
+                    self.sun_nrc_samples_trained = self
+                        .sun_nrc_samples_trained
+                        .saturating_add(u64::from(sample_count));
+                }
                 sun_nrc_ms = t_sn.elapsed().as_secs_f64() * 1000.0;
             }
 
@@ -5838,7 +5855,7 @@ impl RayPipeline {
                     (amb_c[1] * amb_e).max(0.002),
                     (amb_c[2] * amb_e).max(0.002),
                 ];
-                rc.encode_bound_pass(
+                rc.encode_bound_packed_pass(
                     queue,
                     &mut enc,
                     rc_bg,
@@ -5856,7 +5873,7 @@ impl RayPipeline {
                     .iter()
                     .find(|l| l.light_type == HardwareLightType::Directional)
                     .map_or(Vec3::new(0.4, 0.8, 0.4), |l| -Vec3::from_array(l.direction));
-                cs_pass.encode_bound_pass(
+                cs_pass.encode_bound_packed_pass(
                     queue,
                     &mut enc,
                     cs_bg,
@@ -10375,9 +10392,13 @@ mod tests {
             contents: bytemuck::cast_slice(&hdr_in),
             usage: wgpu::BufferUsages::STORAGE,
         });
+        let packed_surfaces: Vec<PackedRaysHouseSurface> = surfaces
+            .iter()
+            .map(PackedRaysHouseSurface::from_surface)
+            .collect();
         let surf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("micro_sss_test_surf"),
-            contents: bytemuck::cast_slice(&surfaces),
+            contents: bytemuck::cast_slice(&packed_surfaces),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let out_buf = st.output_hdr_buf.as_ref().unwrap();
@@ -10800,6 +10821,115 @@ mod tests {
         assert_eq!(
             non_finite_sr, 0,
             "use_sr + micro_sss must produce 0 non-finite HDR values"
+        );
+    }
+
+    #[test]
+    fn packed_surface_pipeline_shaders_validate_in_naga() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        let common = pipe_common_wgsl();
+        let shaders = [
+            (
+                "rh_prep_cwbvh8",
+                format!(
+                    "{common}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_PREP_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_PREP_HELPER}\n{WGSL_PIPE_PREP_BODY}"
+                ),
+            ),
+            ("rh_build_guide", format!("{common}\n{WGSL_PIPE_BUILD_GUIDE}")),
+            (
+                "rh_m1_cwbvh8",
+                format!(
+                    "{common}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M1_DIRECT_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_SHADOW_HELPER}\n{WGSL_PIPE_SUN_BAKED_VIS}\n{WGSL_PIPE_M1_DIRECT_BODY}"
+                ),
+            ),
+            ("rh_m2_init", format!("{common}\n{WGSL_PIPE_M2_SAMPLE_TEMPORAL}")),
+            (
+                "rh_m2_init_packed",
+                format!("{common}\n{}", m2_sample_temporal_packed_wgsl()),
+            ),
+            (
+                "rh_pack_prev_surf",
+                format!("{common}\n{WGSL_PIPE_PACK_PREV_SURF}"),
+            ),
+            (
+                "rh_m2_vis_cwbvh8",
+                format!(
+                    "{common}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M2_VIS_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_SHADOW_HELPER}\n{WGSL_PIPE_SUN_BAKED_VIS}\n{WGSL_PIPE_M2_VIS_BODY}"
+                ),
+            ),
+            (
+                "rh_m2_spatial",
+                format!("{common}\n{WGSL_PIPE_M2_SPATIAL_SHADE}"),
+            ),
+            (
+                "rh_seed_hdr",
+                format!("{common}\n{WGSL_PIPE_SEED_DENOISER_HDR}"),
+            ),
+            (
+                "rh_m3_bounce_cwbvh8",
+                format!(
+                    "{common}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M3_BOUNCE_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_BOUNCE_HELPER}\n{WGSL_PIPE_M3_BOUNCE_BODY}"
+                ),
+            ),
+            (
+                "rh_m3_shade_cwbvh8",
+                format!(
+                    "{common}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_M3_SHADE_CWBVH8}\n{WGSL_PIPE_CWBVH8_TRACE_FN}\n{WGSL_PIPE_CWBVH8_SHADOW_HELPER}\n{WGSL_PIPE_M3_SHADE_BODY}"
+                ),
+            ),
+            (
+                "rh_nrc_prep",
+                format!("{common}\n{WGSL_PIPE_PREP_NRC_QUERIES}"),
+            ),
+            ("rh_combine_gi", format!("{common}\n{WGSL_PIPE_COMBINE_GI}")),
+            (
+                "rh_resolve_hdr",
+                format!("{common}\n{WGSL_PIPE_RESOLVE_TRACE_HDR}"),
+            ),
+            ("rh_blit_final", format!("{common}\n{WGSL_PIPE_BLIT_TO_FINAL}")),
+            (
+                "rh_relight_splat_direct",
+                format!(
+                    "{common}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_RELIGHT_SPLAT_LIB}\n{WGSL_PIPE_RELIGHT_SPLAT_DIRECT}"
+                ),
+            ),
+            (
+                "rh_relight_splat_bounce",
+                format!(
+                    "{common}\n{WGSL_PIPE_CWBVH8_LIB}\n{WGSL_PIPE_RELIGHT_SPLAT_LIB}\n{WGSL_PIPE_RELIGHT_SPLAT_BOUNCE}"
+                ),
+            ),
+            (
+                "rh_sun_nrc_prep",
+                format!("{common}\n{WGSL_PIPE_SUN_NRC_PREP}"),
+            ),
+            (
+                "rh_sun_nrc_blend",
+                format!("{common}\n{WGSL_PIPE_SUN_NRC_BLEND}"),
+            ),
+        ];
+
+        for (label, src) in shaders {
+            let module = wgpu::naga::front::wgsl::parse_str(&src).unwrap_or_else(|err| {
+                panic!("[{label}] Naga parse failed:\n{}", err.emit_to_string(&src))
+            });
+            Validator::new(
+                ValidationFlags::all(),
+                Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+            )
+            .validate(&module)
+            .unwrap_or_else(|err| panic!("[{label}] Naga validation failed: {err:?}"));
+        }
+
+        // Verify byte budgets: 1080p = 63.28 MiB, 1440p = 112.50 MiB (< 128 MiB binding cap).
+        assert_eq!(
+            PackedRaysHouseSurface::byte_size_for_pixels(1920 * 1080),
+            66_355_200
+        );
+        assert!(
+            PackedRaysHouseSurface::byte_size_for_pixels(2560 * 1440)
+                < MAX_SAFE_STORAGE_BINDING_BYTES
         );
     }
 }

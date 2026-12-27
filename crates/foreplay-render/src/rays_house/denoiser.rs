@@ -36,6 +36,9 @@ use crate::rays_house::reference_pt::{
     ReferencePathTracer, ReferencePtConfig, compute_linear_hdr_metrics,
 };
 use crate::rays_house::scene_contract::GpuSceneContract;
+use crate::rays_house::packed_surface::{
+    PackedRaysHouseSurface, WGSL_PACKED_RAYS_HOUSE_SURFACE, WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC,
+};
 use crate::rays_house::{
     DenoiserGuideAux, INSTANCE_FLAG_GLASS_OR_WATER, INSTANCE_FLAG_LEANS,
     INSTANCE_FLAG_MOVING_CASTER, RaysHouseSurface,
@@ -1414,6 +1417,76 @@ pub fn foreplay_denoiser_unet_wgsl_unrolled() -> String {
     unroll_3x3_tap_loops(WGSL_FOREPLAY_DENOISER_UNET_COMPUTE)
 }
 
+fn inject_packed_surface_wgsl(src: &str, decl_old: &str, decl_new: &str, reads: &[(&str, &str)]) -> String {
+    const STRUCT_END: &str = "struct RaysHouseSurface {\n    pos_depth: vec4<f32>,\n    normal_roughness: vec4<f32>,\n    albedo_metallic: vec4<f32>,\n    motion_flags_id: vec4<f32>,\n};\n";
+    let mut out = src.to_string();
+    assert!(out.contains(STRUCT_END), "RaysHouseSurface WGSL struct changed");
+    out = out.replacen(
+        STRUCT_END,
+        &format!("{STRUCT_END}\n{WGSL_PACKED_RAYS_HOUSE_SURFACE}\n{WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC}\n"),
+        1,
+    );
+    assert!(out.contains(decl_old), "packed surface binding changed: {decl_old}");
+    out = out.replace(decl_old, decl_new);
+    for (old, new) in reads {
+        assert!(out.contains(old), "packed surface read changed: {old}");
+        out = out.replace(old, new);
+    }
+    out
+}
+
+/// [`WGSL_FOREPLAY_DENOISER_TEMPORAL_COMPUTE`] reading 32 B/px [`PackedRaysHouseSurface`].
+#[must_use]
+pub fn foreplay_denoiser_temporal_packed_wgsl() -> String {
+    inject_packed_surface_wgsl(
+        WGSL_FOREPLAY_DENOISER_TEMPORAL_COMPUTE,
+        "var<storage, read> curr_surf: array<RaysHouseSurface>;",
+        "var<storage, read> curr_surf: array<PackedRaysHouseSurface>;",
+        &[("let surf = curr_surf[px];", "let surf = rh_unpack_surface(curr_surf[px]);")],
+    )
+}
+
+/// [`WGSL_FOREPLAY_DENOISER_UNET_COMPUTE`] reading 32 B/px [`PackedRaysHouseSurface`].
+#[must_use]
+pub fn foreplay_denoiser_unet_packed_wgsl() -> String {
+    inject_packed_surface_wgsl(
+        WGSL_FOREPLAY_DENOISER_UNET_COMPUTE,
+        "var<storage, read> curr_surf: array<RaysHouseSurface>;",
+        "var<storage, read> curr_surf: array<PackedRaysHouseSurface>;",
+        &[("let s = curr_surf[pidx];", "let s = rh_unpack_surface(curr_surf[pidx]);")],
+    )
+}
+
+/// [`foreplay_denoiser_unet_packed_wgsl`] with its two 3x3 tap loops unrolled.
+#[must_use]
+pub fn foreplay_denoiser_unet_packed_wgsl_unrolled() -> String {
+    unroll_3x3_tap_loops(&foreplay_denoiser_unet_packed_wgsl())
+}
+
+/// [`WGSL_MICRO_SSS_PASS`] reading 32 B/px [`PackedRaysHouseSurface`].
+#[must_use]
+pub fn micro_sss_pass_packed_wgsl() -> String {
+    inject_packed_surface_wgsl(
+        WGSL_MICRO_SSS_PASS,
+        "var<storage, read> surfaces: array<RaysHouseSurface>;",
+        "var<storage, read> surfaces: array<PackedRaysHouseSurface>;",
+        &[
+            (
+                "let flags = bitcast<u32>(surfaces[idx].motion_flags_id.z);",
+                "let flags = rh_surface_flags(surfaces[idx]);",
+            ),
+            (
+                "let surf_n = surfaces[nidx];",
+                "let surf_n = rh_unpack_surface(surfaces[nidx]);",
+            ),
+            (
+                "let surf_c = surfaces[idx];",
+                "let surf_c = rh_unpack_surface(surfaces[idx]);",
+            ),
+        ],
+    )
+}
+
 /// Replace each `for dy in -1..=1 { for dx in -1..=1 { body } }` loop (in the exact form the
 /// denoiser shaders use) with nine copies of `body`, each in its own block with constant
 /// `dy` and `dx`.
@@ -2264,9 +2337,13 @@ impl ForeplayDenoiser {
             usage: wgpu::BufferUsages::UNIFORM,
         });
 
+        let packed_surfaces: Vec<PackedRaysHouseSurface> = surfaces
+            .iter()
+            .map(PackedRaysHouseSurface::from_surface)
+            .collect();
         let surf_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("denoiser_surf"),
-            contents: bytemuck::cast_slice(surfaces),
+            contents: bytemuck::cast_slice(&packed_surfaces),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let guide_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -2328,8 +2405,10 @@ impl ForeplayDenoiser {
                 cache: None,
             })
         };
-        let p_temp = make_p("denoiser_temporal", WGSL_FOREPLAY_DENOISER_TEMPORAL_COMPUTE);
-        let p_unet = make_p("denoiser_unet", WGSL_FOREPLAY_DENOISER_UNET_COMPUTE);
+        let temporal_wgsl = foreplay_denoiser_temporal_packed_wgsl();
+        let unet_wgsl = foreplay_denoiser_unet_packed_wgsl();
+        let p_temp = make_p("denoiser_temporal", &temporal_wgsl);
+        let p_unet = make_p("denoiser_unet", &unet_wgsl);
 
         let bg_temp = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("bg_denoiser_temp"),
@@ -4279,6 +4358,30 @@ mod tests {
         Validator::new(ValidationFlags::all(), Capabilities::empty())
             .validate(&module)
             .expect("WGSL_MICRO_SSS_PASS must pass strict Naga validation");
+    }
+
+    #[test]
+    fn packed_denoiser_and_micro_sss_shaders_validate_in_naga() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+        for (label, src) in [
+            ("temporal_packed", foreplay_denoiser_temporal_packed_wgsl()),
+            ("unet_packed", foreplay_denoiser_unet_packed_wgsl()),
+            (
+                "unet_packed_unrolled",
+                foreplay_denoiser_unet_packed_wgsl_unrolled(),
+            ),
+            ("micro_sss_packed", micro_sss_pass_packed_wgsl()),
+        ] {
+            let module = wgpu::naga::front::wgsl::parse_str(&src).unwrap_or_else(|err| {
+                panic!("[{label}] Naga parse failed:\n{}", err.emit_to_string(&src))
+            });
+            Validator::new(
+                ValidationFlags::all(),
+                Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+            )
+            .validate(&module)
+            .unwrap_or_else(|err| panic!("[{label}] Naga validation failed: {err:?}"));
+        }
     }
 
     #[test]

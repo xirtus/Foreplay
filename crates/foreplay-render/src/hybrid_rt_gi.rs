@@ -1565,11 +1565,38 @@ fn cs_contact_shadow_sdf(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
+/// Return [`WGSL_CONTACT_SHADOW_SDF_PASS`] reading 32 B/px `PackedRaysHouseSurface`.
+#[must_use]
+pub fn contact_shadow_sdf_packed_wgsl() -> String {
+    const STRUCT_END: &str = "struct RaysHouseSurface {\n    pos_depth: vec4<f32>,\n    normal_roughness: vec4<f32>,\n    albedo_metallic: vec4<f32>,\n    motion_flags_id: vec4<f32>,\n};\n";
+    let mut out = WGSL_CONTACT_SHADOW_SDF_PASS.to_string();
+    assert!(out.contains(STRUCT_END), "hybrid_rt_gi surface struct changed");
+    out = out.replacen(
+        STRUCT_END,
+        &format!(
+            "{STRUCT_END}\n{}\n{}\n",
+            crate::rays_house::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE,
+            crate::rays_house::packed_surface::WGSL_PACKED_RAYS_HOUSE_SURFACE_CODEC,
+        ),
+        1,
+    );
+    out = out.replace(
+        "var<storage, read> surfaces: array<RaysHouseSurface>;",
+        "var<storage, read> surfaces: array<PackedRaysHouseSurface>;",
+    );
+    out = out.replace(
+        "let surf = surfaces[idx];",
+        "let surf = rh_unpack_surface(surfaces[idx]);",
+    );
+    out
+}
+
 /// Composable, zero-alloc GPU-resident `ContactShadowSdfPass` consuming shared
 /// [`RaysHouseSurface`] buffers directly for Wave 2's unified `RayPipeline`.
 #[derive(Debug)]
 pub struct ContactShadowSdfPass {
     pipeline: wgpu::ComputePipeline,
+    packed_pipeline: wgpu::ComputePipeline,
     bgl: wgpu::BindGroupLayout,
     uniform_buf: wgpu::Buffer,
     surface_buf: wgpu::Buffer,
@@ -1610,6 +1637,19 @@ impl ContactShadowSdfPass {
             label: Some("cs_contact_shadow_sdf"),
             layout: Some(&pipe_layout),
             module: &shader,
+            entry_point: Some("cs_contact_shadow_sdf"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let packed_src = contact_shadow_sdf_packed_wgsl();
+        let packed_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("contact_shadow_sdf_packed_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(packed_src.into()),
+        });
+        let packed_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_contact_shadow_sdf_packed"),
+            layout: Some(&pipe_layout),
+            module: &packed_shader,
             entry_point: Some("cs_contact_shadow_sdf"),
             compilation_options: Default::default(),
             cache: None,
@@ -1655,6 +1695,7 @@ impl ContactShadowSdfPass {
 
         Self {
             pipeline,
+            packed_pipeline,
             bgl,
             uniform_buf,
             surface_buf,
@@ -1729,10 +1770,68 @@ impl ContactShadowSdfPass {
 
     /// Encode the contact-shadow SDF pass into `encoder` using a pre-bound external
     /// `RaysHouseSurface` bind group (**0 allocations**, **0 readbacks**).
+    #[allow(clippy::too_many_arguments)]
     pub fn encode_bound_pass(
         &self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
+        bind_group: &wgpu::BindGroup,
+        width: u32,
+        height: u32,
+        sun_dir: Vec3,
+        max_dist: f32,
+        occluder_count: u32,
+        steps: u32,
+    ) {
+        self.encode_bound_with_pipeline(
+            queue,
+            encoder,
+            &self.pipeline,
+            bind_group,
+            width,
+            height,
+            sun_dir,
+            max_dist,
+            occluder_count,
+            steps,
+        );
+    }
+
+    /// Encode the contact-shadow SDF pass against a pre-bound external 32 B/px
+    /// `PackedRaysHouseSurface` buffer (**0 allocations**, **0 readbacks**).
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_bound_packed_pass(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        bind_group: &wgpu::BindGroup,
+        width: u32,
+        height: u32,
+        sun_dir: Vec3,
+        max_dist: f32,
+        occluder_count: u32,
+        steps: u32,
+    ) {
+        self.encode_bound_with_pipeline(
+            queue,
+            encoder,
+            &self.packed_pipeline,
+            bind_group,
+            width,
+            height,
+            sun_dir,
+            max_dist,
+            occluder_count,
+            steps,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_bound_with_pipeline(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pipeline: &wgpu::ComputePipeline,
         bind_group: &wgpu::BindGroup,
         width: u32,
         height: u32,
@@ -1762,7 +1861,7 @@ impl ContactShadowSdfPass {
             label: Some("cs_contact_shadow_sdf_pass"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, bind_group, &[]);
         pass.dispatch_workgroups(width.max(1).div_ceil(8), height.max(1).div_ceil(8), 1);
     }
@@ -2388,5 +2487,20 @@ mod tests {
             converted.surfaces[(height as usize - 1) * width as usize].world_pos_and_valid[3] < 0.5
         );
         assert!(converted.surfaces[0].world_pos_and_valid[3] > 0.5);
+    }
+
+    #[test]
+    fn contact_shadow_sdf_packed_wgsl_validates_in_naga() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+        let src = contact_shadow_sdf_packed_wgsl();
+        let module = wgpu::naga::front::wgsl::parse_str(&src)
+            .unwrap_or_else(|err| panic!("Naga parse failed:\n{}", err.emit_to_string(&src)));
+        Validator::new(
+            ValidationFlags::all(),
+            Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+        )
+        .validate(&module)
+        .expect("contact_shadow_sdf_packed_wgsl must validate in Naga");
     }
 }
