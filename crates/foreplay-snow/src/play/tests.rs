@@ -578,6 +578,7 @@ fn rivals_with_their_own_bodies_fight() {
     let start = p.drift();
     let (mut threw, mut struck, mut fast, mut pain, mut far) = (0, 0, 0.0f32, (0.0f32, String::new()), 0.0f32);
     let mut last: Vec<Vec3> = vec![];
+    let mut room = f32::MAX;
     for n in 0..60 * 60 {
         p.update(1.0 / 60.0, &Input::default());
         for e in &p.events {
@@ -599,9 +600,17 @@ fn rivals_with_their_own_bodies_fight() {
                 pain = s;
             }
             far = far.max(f.body.pos.length());
+            // The middle of every wall, where only its snow has room.
+            let at = f.body.pos;
+            for ((ax, az), (bx, bz), ..) in WALLS {
+                let (a, b) = (Vec2::new(ax, az), Vec2::new(bx, bz));
+                let on = a + (b - a) * ((at - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+                room = room.min(at.distance(on));
+            }
         }
     }
-    println!("{threw} thrown, {struck} hit somebody, fastest part {fast:.1} m/s, strain {pain:.2?}, furthest out {far:.1} m, snow lost {:.4} kg", p.drift() - start);
+    assert!(room > 0.33, "somebody walks through a wall: {room} m from its middle");
+    println!("{room:.2} m to the walls, {threw} thrown, {struck} hit somebody, fastest part {fast:.1} m/s, strain {pain:.2?}, furthest out {far:.1} m, snow lost {:.4} kg", p.drift() - start);
     assert!(threw >= 9 && struck >= 2, "{threw} {struck}");
     assert!(fast < 14.0 && pain.0 <= 1.05 && far < 16.0, "{fast} {pain:?} {far}");
     assert!((p.drift() - start).abs() < 0.05, "{}", p.drift() - start);
@@ -654,7 +663,7 @@ fn a_finished_igloo_stays_in_the_show() {
 /// rolling a snowman.
 #[test]
 fn the_walker_has_a_body_too() {
-    for act in [0, 3, 4] {
+    for act in [0, 1, 2, 3, 4] {
         let mut p = Play::new(Detail::BROWSER, -3.0);
         p.invite(Box::new(Plain));
         let mut s = show::Show::default();
@@ -663,6 +672,7 @@ fn the_walker_has_a_body_too() {
         let mut last: Option<Vec<Vec3>> = None;
         let mut n = 0;
         let (mut loads, mut most, mut had) = (0, 0.0f32, 0.0);
+        let (mut scoops, mut throws, mut splats) = (0, 0, vec![]);
         while s.act == act && s.on && n < 60 * 60 {
             let i = s.step(&mut p, 1.0 / 60.0);
             p.update(1.0 / 60.0, &i);
@@ -676,6 +686,9 @@ fn the_walker_has_a_body_too() {
                 continue;
             };
             seen += 1;
+            scoops += usize::from(a.now.scooped.is_some());
+            throws += usize::from(a.now.thrown.is_some());
+            splats.extend(p.events.iter().filter_map(|e| if let Event::Hit { p, board, .. } = e { Some((*p, *board, n as f32 / 60.0)) } else { None }));
             let g = &a.now.wading.body;
             let strain = a.me.legs.strain(g);
             if strain.0 > pain.0 {
@@ -694,13 +707,17 @@ fn the_walker_has_a_body_too() {
                 }
             }
             let now: Vec<Vec3> = p.body.joints.iter().take(3).chain(&p.body.hands).copied().collect();
-            if let Some(last) = &last {
+            // a scene may begin its next shot elsewhere
+            if let Some(last) = last.as_ref().filter(|l| l[0].distance(now[0]) < 1.0) {
                 fast = last.iter().zip(&now).map(|(a, b)| a.distance(*b) * 60.0).fold(fast, f32::max);
             }
             last = Some(now);
         }
         println!("{}: {seen} of {n} frames, fastest {fast:.1} m/s, strain {pain:.2?}, palms off by up to {gap:.2?}", show::ACTS[act].name);
         println!("  {loads} loads, up to {most:.1} kg");
+        println!("  {scoops} handfuls, {throws} thrown, {splats:.2?}");
+        assert!(act != 1 || scoops == 1, "{scoops} handfuls");
+        assert!(act != 2 || scoops == 3 && throws == 3 && splats.iter().any(|s| s.1) && splats.iter().filter(|s| s.0.distance(Vec3::new(0.0, s.0.y, 7.8)) < 0.6).count() >= 2, "{scoops} handfuls, {throws} thrown, {splats:.2?}");
         assert!(act != 3 || loads >= 5 && most > 1.0, "{loads} loads of {most} kg");
         assert!(seen + 2 > n, "always there");
         // turning short with a ball still twists a hip further than is easy, for a moment
@@ -904,4 +921,49 @@ fn the_walker_builds_a_snowman_by_hand() {
     }
     assert!(set[0].1 > set[1].1 && set[1].1 > set[2].1, "each smaller than the one below: {set:?}");
     assert!(fast < 4.0 && off < 0.08 && pain < 2.0, "{fast} {off} {pain}");
+}
+/// The plough clears a wall as high as its cab: nothing of it passes through whoever drives.
+#[test]
+fn no_wall_goes_through_the_cab() {
+    let mut p = Play::new(Detail::BROWSER, -3.0);
+    let mut show = show::Show::default();
+    show.go(&mut p, 5);
+    let (mut inside, mut trees) = (vec![], vec![]);
+    let (from, mut last) = (p.snow.w.volume(), 0.0);
+    for n in 0..60 * 15 {
+        let i = show.step(&mut p, 1.0 / 60.0);
+        if show.act != 5 {
+            break;
+        }
+        assert!(p.cat.on, "nobody drives at {n}");
+        p.update(1.0 / 60.0, &i);
+        last = p.snow.w.volume();
+        let turn = p.cat.turn();
+        for k in 0..7 * 7 * 5 {
+            let q = Vec3::new((k % 7) as f32 * 0.25 - 0.75, 1.0 + (k / 49) as f32 * 0.25, (k / 7 % 7) as f32 * 0.25 - 0.5);
+            if p.snow.w.sample(c3(p.cat.p + turn * q)) < 0.0 {
+                inside.push((n, q));
+            }
+        }
+        if let Some(v) = &p.view {
+            for s in &p.env.solids {
+                let post = match s {
+                    env::Solid::Post { x, z, r, .. } if *r > 0.061 => Some((x, z, r, 1.8)),
+                    env::Solid::Board { c, r, .. } => Some((&c.x, &c.z, r, 0.8)),
+                    _ => None,
+                };
+                if let Some((x, z, r, room)) = post {
+                    // Its branches or the board, between the camera and what that looks at.
+                    let (tree, eye, at) = (Vec2::new(*x, *z), Vec2::new(v.p.x, v.p.z), Vec2::new(v.at.x, v.at.z));
+                    let on = (tree - eye).dot(at - eye) / (at - eye).length_squared();
+                    if (0.0..0.8).contains(&on) && tree.distance(eye.lerp(at, on)) < room {
+                        trees.push((n, p.time, *x, *z, *r, v.p));
+                    }
+                }
+            }
+        }
+    }
+    println!("{} in the cab, {:?}; near trees {} {:?} {:?}; wall {from} to {last}", inside.len(), inside.first(), trees.len(), trees.first(), trees.iter().step_by(40).collect::<Vec<_>>());
+    assert!(last < 0.9 * from, "no wall was broken");
+    assert!(inside.is_empty() && trees.is_empty());
 }
