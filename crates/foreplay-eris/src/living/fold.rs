@@ -20,6 +20,34 @@ use crate::living::world::{Rules, Tally, World};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FoldTimes {
+    pub pack_ns: u64,
+    pub postcard_ns: u64,
+    pub deflate_ns: u64,
+    pub plain_bytes: u64,
+    pub folded_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct UnfoldTimes {
+    pub inflate_ns: u64,
+    pub postcard_ns: u64,
+    pub unpack_ns: u64,
+}
+
+fn fold_level() -> u8 {
+    static LEVEL: OnceLock<u8> = OnceLock::new();
+    *LEVEL.get_or_init(|| {
+        std::env::var("FP_FOLD_LEVEL")
+            .ok()
+            .and_then(|v| v.parse::<u8>().ok())
+            .map_or(6, |v| v.min(9))
+    })
+}
 
 /// What changes on a place.
 #[derive(Default, Serialize, Deserialize)]
@@ -80,7 +108,12 @@ struct Fold {
 
 impl World {
     /// Writes everything down. Nothing of it can be watched or played while folded.
-    pub fn fold(mut self) -> Vec<u8> {
+    pub fn fold(self) -> Vec<u8> {
+        self.fold_profiled(false).0
+    }
+
+    pub(crate) fn fold_profiled(mut self, profile: bool) -> (Vec<u8>, FoldTimes) {
+        let mut times = FoldTimes::default();
         self.watch(None);
         let mut alarms: Vec<(Time, Id)> = self
             .alarms
@@ -120,6 +153,14 @@ impl World {
                 here.push((i as PlaceId, std::mem::take(&mut p.here)));
             }
         }
+        let souls: Vec<u8> = souls.collect();
+        let events = self.book.events.len() as u32;
+        let t_pack = profile.then(Instant::now);
+        let beings = self.pack_all_mut();
+        let book = self.pack_book();
+        if let Some(t) = t_pack {
+            times.pack_ns = t.elapsed().as_nanos() as u64;
+        }
         let f = Fold {
             now: self.now,
             seed: self.seed,
@@ -127,10 +168,10 @@ impl World {
             ground,
             here,
             alarms,
-            souls: souls.collect(),
-            beings: self.pack_all(),
-            events: self.book.events.len() as u32,
-            book: self.pack_book(),
+            souls,
+            beings,
+            events,
+            book,
             firms: self.firms,
             jobs: self.jobs,
             cases: self.cases,
@@ -159,14 +200,39 @@ impl World {
             player: self.player,
             along: self.along,
         };
+        let t_post = profile.then(Instant::now);
         let plain = postcard::to_allocvec(&f).expect("plain data");
-        miniz_oxide::deflate::compress_to_vec(&plain, 6)
+        if let Some(t) = t_post {
+            times.postcard_ns = t.elapsed().as_nanos() as u64;
+        }
+        let t_def = profile.then(Instant::now);
+        let folded = miniz_oxide::deflate::compress_to_vec(&plain, fold_level());
+        if let Some(t) = t_def {
+            times.deflate_ns = t.elapsed().as_nanos() as u64;
+            times.plain_bytes = plain.len() as u64;
+            times.folded_bytes = folded.len() as u64;
+        }
+        (folded, times)
     }
 
     /// Opens what [`World::fold`] wrote, on the same land.
     pub fn unfold(land: Land, folded: &[u8]) -> Self {
+        Self::unfold_profiled(land, folded, false).0
+    }
+
+    pub(crate) fn unfold_profiled(land: Land, folded: &[u8], profile: bool) -> (Self, UnfoldTimes) {
+        let mut times = UnfoldTimes::default();
+        let t_inf = profile.then(Instant::now);
         let plain = miniz_oxide::inflate::decompress_to_vec(folded).expect("a folded world");
+        if let Some(t) = t_inf {
+            times.inflate_ns = t.elapsed().as_nanos() as u64;
+        }
+        let t_post = profile.then(Instant::now);
         let f: Fold = postcard::from_bytes(&plain).expect("a folded world");
+        if let Some(t) = t_post {
+            times.postcard_ns = t.elapsed().as_nanos() as u64;
+        }
+        let t_unp = profile.then(Instant::now);
         let mut w = Self::empty(land, f.seed);
         w.now = f.now;
         w.rules = f.rules;
@@ -180,6 +246,7 @@ impl World {
         w.unpack_book(&f.book);
         w.book.events.next_is(f.events);
         w.unpack_all(&f.souls, &f.beings);
+        w.has_stuff = w.beings.iter().any(|b| !b.on.is_empty() || b.dose.is_some());
         for p in &mut w.land.places {
             p.here.clear();
         }
@@ -236,6 +303,9 @@ impl World {
             }
         }
         w.rng = Rng::new(f.seed ^ u64::from(f.now));
-        w
+        if let Some(t) = t_unp {
+            times.unpack_ns = t.elapsed().as_nanos() as u64;
+        }
+        (w, times)
     }
 }

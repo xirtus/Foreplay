@@ -143,6 +143,8 @@ pub struct World {
     /// Derived live indices (rebuilt on unfold; zero bytes in `Fold`/`pack`).
     pub(crate) people: Vec<Id>,
     pub(crate) travelling: Vec<Id>,
+    /// Conservative guard: true while any alive being may have `on` or `dose`.
+    pub(crate) has_stuff: bool,
     pub(crate) rng: Rng,
     pub(crate) alarms: BinaryHeap<Reverse<(Time, u32, Id)>>,
     pub(crate) next_hour: Time,
@@ -259,6 +261,7 @@ impl World {
             carries: vec![Species::ALL.map(|s| s.nature().start as u32); towns],
             people: Vec::new(),
             travelling: Vec::new(),
+            has_stuff: false,
             rng: Rng::new(seed),
             alarms: BinaryHeap::new(),
             next_hour: HOUR,
@@ -1173,11 +1176,18 @@ impl World {
     // ---- once an hour ----
 
     fn hourly(&mut self) {
-        for j in 0..self.jobs.len() {
-            self.settle_shift(j);
-        }
         let today = self.now / DAY;
         let h = self.now % DAY / HOUR;
+        for j in 0..self.jobs.len() {
+            let job = &self.jobs[j];
+            if job.holder.is_none()
+                || job.settled >= today + 1
+                || (job.settled == today && h < job.start + job.hours)
+            {
+                continue;
+            }
+            self.settle_shift(j);
+        }
         let grows = self.season().growth();
         for p in &mut self.land.places {
             if p.grass_max > 0.0 {
