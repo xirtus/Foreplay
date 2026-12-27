@@ -100,6 +100,32 @@ pub enum Role {
     Hunter,
 }
 
+/// A face-to-face social gesture or conversation between two characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Social {
+    Wave,
+    Handshake,
+    Hug,
+    HoldHands,
+    Talk,
+    Argue,
+}
+
+impl Social {
+    /// Target horizontal spacing between partners for [`foreplay_motion::duo`], metres.
+    #[must_use]
+    pub const fn spacing(self) -> f32 {
+        match self {
+            Self::Wave => 2.6,
+            Self::Handshake => 1.06,
+            Self::Hug => 1.0,
+            Self::HoldHands => 0.72,
+            Self::Talk => 1.15,
+            Self::Argue => 1.35,
+        }
+    }
+}
+
 /// What a character is doing now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deed {
@@ -130,6 +156,8 @@ pub enum Deed {
     Use(ThingId),
     /// Out of curiosity or for fun: see [`Cast::wish`].
     Play(Act),
+    /// Meets another character face-to-face: `go` leads to the duo spacing spot.
+    Meet(Who, Social),
 }
 
 /// What makes somebody use things. Without one, a character does not.
@@ -151,6 +179,14 @@ struct Using {
     spot: Vec3,
     /// Since when it is there.
     there: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Meeting {
+    with: Who,
+    kind: Social,
+    until: f64,
+    at: Vec3,
 }
 
 impl Life {
@@ -278,6 +314,8 @@ pub struct Character {
     thought: f64,
     next: f64,
     order: Order,
+    meeting: Option<Meeting>,
+    social_cool: f64,
 }
 
 impl Character {
@@ -333,6 +371,8 @@ impl Character {
             thought: 0.0,
             next: 0.0,
             order: STAND,
+            meeting: None,
+            social_cool: 0.0,
         }
     }
 
@@ -413,6 +453,8 @@ pub struct Cast {
     pub toys: Vec<Sight>,
     /// The time of day, 0 to 24.
     pub hour: f32,
+    /// Next time opportunistic friendly social pairing runs.
+    social_next: f64,
 }
 
 const SQUARE: f32 = 16.0;
@@ -443,6 +485,7 @@ impl Cast {
     /// Somebody new in an old place, who knows nothing of what was before.
     pub fn renew(&mut self, who: Who, c: Character) {
         let last = self.all.len() - 1;
+        self.end_meeting(who);
         self.let_go(who);
         self.add(c);
         self.all.swap_remove(who as usize);
@@ -544,6 +587,120 @@ impl Cast {
         }
     }
 
+    fn threatened_or_hurt(&self, c: &Character) -> bool {
+        let recently_hurt =
+            c.hurt_at.is_finite() && c.hurt_at > -1e300 && (self.now - c.hurt_at) < 4.0;
+        c.health <= 0.0
+            || c.health < c.last_health - 0.001
+            || c.health < 0.5
+            || recently_hurt
+            || c.foe.is_some()
+            || c.danger.is_some()
+    }
+
+    fn meeting_order(&self, me: Who, m: Meeting) -> Order {
+        let c = &self.all[me as usize];
+        let other = &self.all[m.with as usize];
+        let far = c.at.xz().distance(m.at.xz());
+        Order {
+            deed: Deed::Meet(m.with, m.kind),
+            go: (far > 0.05).then_some(m.at),
+            run: false,
+            face: Some(other.at),
+            ..STAND
+        }
+    }
+
+    /// Ends any active dyadic [`Deed::Meet`] involving `who` and its partner,
+    /// resetting both orders to [`STAND`] with a brief social cooldown.
+    pub fn end_meeting(&mut self, who: Who) {
+        if (who as usize) >= self.all.len() {
+            return;
+        }
+        let Some(m) = self.all[who as usize].meeting.take() else {
+            return;
+        };
+        let cool = self.now + 18.0;
+        let a = &mut self.all[who as usize];
+        a.social_cool = a.social_cool.max(cool);
+        if matches!(a.order.deed, Deed::Meet(_, _)) {
+            a.order = STAND;
+            a.next = a.next.min(self.now);
+        }
+        if (m.with as usize) < self.all.len() {
+            let b = &mut self.all[m.with as usize];
+            if b.meeting.is_some_and(|o| o.with == who) {
+                b.meeting = None;
+                b.social_cool = b.social_cool.max(cool);
+                if matches!(b.order.deed, Deed::Meet(_, _)) {
+                    b.order = STAND;
+                    b.next = b.next.min(self.now);
+                }
+            }
+        }
+    }
+
+    /// Pairs two characters into a synchronized face-to-face [`Deed::Meet`]
+    /// with duo-compatible facing and spacing for `seconds`.
+    ///
+    /// Rejects invalid or identical ids, player roles, hostile sides, or
+    /// threatened/hurt characters.
+    pub fn pair_meet(&mut self, a: Who, b: Who, kind: Social, seconds: f32) -> bool {
+        if a == b
+            || (a as usize) >= self.all.len()
+            || (b as usize) >= self.all.len()
+            || !seconds.is_finite()
+            || seconds <= 0.0
+        {
+            return false;
+        }
+        let (ca, cb) = (&self.all[a as usize], &self.all[b as usize]);
+        if ca.role == Role::Player
+            || cb.role == Role::Player
+            || self.against(ca.side, cb.side)
+            || self.threatened_or_hurt(ca)
+            || self.threatened_or_hurt(cb)
+        {
+            return false;
+        }
+        self.end_meeting(a);
+        self.end_meeting(b);
+        self.let_go(a);
+        self.let_go(b);
+
+        let (at_a, at_b) = (self.all[a as usize].at, self.all[b as usize].at);
+        let fallback = self.all[a as usize]
+            .face
+            .with_y(0.0)
+            .normalize_or(Vec3::Z);
+        let dir = (at_b - at_a).with_y(0.0).normalize_or(fallback);
+        let mid = (at_a + at_b) * 0.5;
+        let half = 0.5 * kind.spacing();
+        let spot_a = (mid - dir * half).with_y(at_a.y);
+        let spot_b = (mid + dir * half).with_y(at_b.y);
+        let until = self.now + f64::from(seconds);
+
+        let ma = Meeting {
+            with: b,
+            kind,
+            until,
+            at: spot_a,
+        };
+        let mb = Meeting {
+            with: a,
+            kind,
+            until,
+            at: spot_b,
+        };
+        self.all[a as usize].meeting = Some(ma);
+        self.all[b as usize].meeting = Some(mb);
+        let order_a = self.meeting_order(a, ma);
+        let order_b = self.meeting_order(b, mb);
+        self.all[a as usize].order = order_a;
+        self.all[b as usize].order = order_b;
+        true
+    }
+
     /// What shows on its face: a start when an enemy turns up or a blow lands,
     /// then anger or fear, by how bold it is, how badly hurt and who it is; relief
     /// when the enemy falls. For whoever draws it: nothing here decides by it.
@@ -587,7 +744,7 @@ impl Cast {
         let runs = matches!(c.order.deed, Deed::Flee);
         let dread = (1.0 - nerve + 0.6 * weak * weak + if runs { 0.4 } else { 0.0 }).min(1.0);
         let bereft = c.leader.is_some_and(|l| self.all[l as usize].health <= 0.0);
-        Feels {
+        let mut out = Feels {
             happy: 0.45 * fades(c.won_at, 1.0, 3.0) * c.health * (1.0 - threat),
             sad: 0.35 * weak * weak + if bereft { 0.5 } else { 0.0 },
             angry: threat * (1.0 - dread) * (0.85 + 0.15 * pain),
@@ -604,7 +761,25 @@ impl Cast {
                 ..Feels::CALM
             },
             pain,
-        )
+        );
+        if let Deed::Meet(_, social) = c.order.deed {
+            let social_feel = match social {
+                Social::Argue => Feels {
+                    angry: 0.55,
+                    ..Feels::CALM
+                },
+                Social::Wave
+                | Social::Handshake
+                | Social::Hug
+                | Social::HoldHands
+                | Social::Talk => Feels {
+                    happy: 0.35 * c.health * (1.0 - threat),
+                    ..Feels::CALM
+                },
+            };
+            out = out.and(social_feel, 1.0);
+        }
+        out
     }
 
     /// What it is doing and what moved it to, in a few words: the task, then
@@ -694,11 +869,21 @@ impl Cast {
                 c.next = self.now;
             }
             c.last_health = c.health;
-            c.brain.pass_steps(self.now);
-            if c.next <= self.now {
+            if let Some(m) = self.all[i].meeting {
+                let expired = self.now >= m.until;
+                let broken = self.threatened_or_hurt(&self.all[i])
+                    || self.threatened_or_hurt(&self.all[m.with as usize])
+                    || self.against(self.all[i].side, self.all[m.with as usize].side);
+                if expired || broken {
+                    self.end_meeting(i as Who);
+                }
+            }
+            self.all[i].brain.pass_steps(self.now);
+            if self.all[i].next <= self.now {
+                let at = self.all[i].at;
                 let far = players
                     .iter()
-                    .map(|p| p.distance(c.at))
+                    .map(|p| p.distance(at))
                     .fold(f32::INFINITY, f32::min);
                 let pause = if players.is_empty() || far < 45.0 {
                     0.25
@@ -707,14 +892,85 @@ impl Cast {
                 } else {
                     2.0
                 };
-                c.next = self.now + pause;
+                self.all[i].next = self.now + pause;
                 self.think(i as Who, ground);
             }
+            if let Some(m) = self.all[i].meeting {
+                let order = self.meeting_order(i as Who, m);
+                self.all[i].order = order;
+            }
             self.steer(i as Who, ground, &players);
+        }
+        if self.now >= self.social_next && self.now >= 0.5 {
+            self.social_next = self.now + 1.0;
+            self.pair_opportunistic(ground);
         }
         let now = self.now;
         // Kept as long as the slowest thinker needs.
         self.sounds.retain(|s| now - s.when < 2.1);
+    }
+
+    /// Gently pairs idle, unthreatened, healthy `Bystander` / `Companion`
+    /// characters with `Life` within `1.2..=5.5 m` into friendly greetings or
+    /// short talks.
+    fn pair_opportunistic(&mut self, ground: &impl Ground) {
+        let tick = self.now.floor() as u64;
+        let eligible = |cast: &Self, who: Who| -> bool {
+            let c = &cast.all[who as usize];
+            matches!(c.role, Role::Bystander | Role::Companion)
+                && c.life.as_ref().is_some_and(|l| l.using().is_none())
+                && c.meeting.is_none()
+                && c.social_cool <= cast.now
+                && !cast.threatened_or_hurt(c)
+                && matches!(c.order.deed, Deed::Stand | Deed::Walk)
+                && c.leader
+                    .is_none_or(|l| cast.all[l as usize].at.distance(c.at) < 6.0)
+        };
+        let n = self.all.len() as Who;
+        for a in 0..n {
+            if !eligible(self, a) {
+                continue;
+            }
+            let (at_a, eye_a, side_a) = (
+                self.all[a as usize].at,
+                self.all[a as usize].eye(),
+                self.all[a as usize].side,
+            );
+            let mut chosen: Option<(Who, Social, f32)> = None;
+            self.around(at_a, 5.5, |b, cb| {
+                if chosen.is_some() || b <= a || !eligible(self, b) {
+                    return;
+                }
+                if self.against(side_a, cb.side) {
+                    return;
+                }
+                let dist = at_a.xz().distance(cb.at.xz());
+                if !(1.2..=5.5).contains(&dist) || !ground.sees(eye_a, cb.eye()) {
+                    return;
+                }
+                let mut h = u64::from(a).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ u64::from(b).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+                    ^ tick.wrapping_mul(0x94D0_49BB_1331_11EB);
+                h ^= h >> 30;
+                h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                h ^= h >> 27;
+                if (h & 0xFF) < 64 {
+                    let (kind, seconds) = if dist > 2.4 && ((h >> 8) & 3) == 0 {
+                        (Social::Wave, 3.2)
+                    } else {
+                        match (h >> 8) % 3 {
+                            0 => (Social::Wave, 3.0),
+                            1 => (Social::Handshake, 4.0),
+                            _ => (Social::Talk, 6.0),
+                        }
+                    };
+                    chosen = Some((b, kind, seconds));
+                }
+            });
+            if let Some((b, kind, seconds)) = chosen {
+                self.pair_meet(a, b, kind, seconds);
+            }
+        }
     }
 
     /// Moves everybody by the velocity they want, for games and tests that have
@@ -738,6 +994,7 @@ impl Cast {
     }
 
     fn fall(&mut self, who: Who) {
+        self.end_meeting(who);
         self.let_go(who);
         let now = self.now;
         for t in self.turns.values_mut() {
@@ -888,6 +1145,19 @@ impl Cast {
     fn think(&mut self, me: Who, ground: &impl Ground) {
         self.sense(me, ground);
         let now = self.now;
+        if let Some(m) = self.all[me as usize].meeting {
+            let expired = now >= m.until;
+            let broken = self.threatened_or_hurt(&self.all[me as usize])
+                || self.threatened_or_hurt(&self.all[m.with as usize])
+                || self.against(self.all[me as usize].side, self.all[m.with as usize].side);
+            if expired || broken {
+                self.end_meeting(me);
+            } else {
+                let order = self.meeting_order(me, m);
+                self.all[me as usize].order = order;
+                return;
+            }
+        }
         let using = self.all[me as usize].life.as_ref().and_then(|l| l.using);
         if using.is_some_and(|u| {
             u.there
@@ -1354,9 +1624,10 @@ impl Cast {
                 radius: o.radius,
                 max_speed: o.run,
             };
+            let partner = c.meeting.map(|m| m.with);
             let mut crowd = vec![agent(me, c, want)];
             self.around(c.at, 5.0, |who, o| {
-                if who != me && (o.at.y - c.at.y).abs() < 2.0 {
+                if who != me && partner != Some(who) && (o.at.y - c.at.y).abs() < 2.0 {
                     crowd.push(agent(who, o, o.velocity));
                 }
             });
@@ -1685,5 +1956,110 @@ fn grow(role: Role) -> RoleMind {
         mind: Arc::new(m),
         facts: f,
         tasks: t,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn idle_bystander(at: Vec3, side: u8) -> Character {
+        Character::new(Role::Bystander, side, at).living(Life::new(28.0, vec![0.0, 0.0, 0.0]))
+    }
+
+    #[test]
+    fn pair_meet_validates_spacing_facing_and_rejects_invalid_pairs() {
+        let mut cast = Cast::new();
+        cast.enemies(1, 2);
+        let a = cast.add(idle_bystander(Vec3::ZERO, 1));
+        let b = cast.add(idle_bystander(Vec3::new(3.0, 0.0, 0.0), 1));
+        let foe = cast.add(idle_bystander(Vec3::new(1.0, 0.0, 0.0), 2));
+
+        assert!(!cast.pair_meet(a, a, Social::Wave, 4.0));
+        assert!(!cast.pair_meet(a, 99, Social::Wave, 4.0));
+        assert!(!cast.pair_meet(a, foe, Social::Talk, 4.0));
+        assert!(!cast.pair_meet(a, b, Social::Talk, 0.0));
+
+        // Hurt character is rejected.
+        cast.get_mut(b).health = 0.4;
+        assert!(!cast.pair_meet(a, b, Social::Hug, 4.0));
+        cast.get_mut(b).health = 1.0;
+
+        // Remove the enemy before testing unobstructed social spacing and facing.
+        cast.get_mut(foe).health = 0.0;
+
+        // Test every Social kind's target spacing and facing.
+        for kind in [
+            Social::Wave,
+            Social::Handshake,
+            Social::Hug,
+            Social::HoldHands,
+            Social::Talk,
+            Social::Argue,
+        ] {
+            cast.get_mut(a).at = Vec3::new(0.0, 0.0, 0.0);
+            cast.get_mut(b).at = Vec3::new(3.0, 0.0, 0.0);
+            assert!(cast.pair_meet(a, b, kind, 8.0));
+            assert_eq!(cast.order(a).deed, Deed::Meet(b, kind));
+            assert_eq!(cast.order(b).deed, Deed::Meet(a, kind));
+            let feel = cast.feels(a);
+            if kind == Social::Argue {
+                assert!(feel.angry >= 0.54, "{kind:?}: {feel:?}");
+            } else {
+                assert!(feel.happy >= 0.34, "{kind:?}: {feel:?}");
+            }
+            for _ in 0..180 {
+                cast.step(1.0 / 60.0, &Open);
+                cast.carry(1.0 / 60.0);
+            }
+            let dist = cast.get(a).at.xz().distance(cast.get(b).at.xz());
+            assert!(
+                (dist - kind.spacing()).abs() < 0.25,
+                "{kind:?}: dist={dist:.3}, expected={:.3}",
+                kind.spacing()
+            );
+            let dir_ab = (cast.get(b).at - cast.get(a).at).with_y(0.0).normalize();
+            assert!(cast.get(a).face.with_y(0.0).normalize().dot(dir_ab) > 0.9);
+            assert!(cast.get(b).face.with_y(0.0).normalize().dot(-dir_ab) > 0.9);
+        }
+    }
+
+    #[test]
+    fn opportunistic_bystander_greeting_and_threat_cancellation() {
+        let mut cast = Cast::new();
+        cast.enemies(1, 2);
+        let a = cast.add(idle_bystander(Vec3::new(0.0, 0.0, 0.0), 1));
+        let b = cast.add(idle_bystander(Vec3::new(2.2, 0.0, 0.0), 1));
+        let mut met = None;
+        for _ in 0..1200 {
+            cast.step(1.0 / 60.0, &Open);
+            cast.carry(1.0 / 60.0);
+            if let Deed::Meet(with, kind) = cast.order(a).deed {
+                assert_eq!(with, b);
+                assert_eq!(cast.order(b).deed, Deed::Meet(a, kind));
+                assert_ne!(kind, Social::Argue);
+                met = Some(kind);
+                break;
+            }
+        }
+        assert!(met.is_some(), "idle bystanders should opportunistically meet");
+
+        // Threat (bang) cancels BOTH partners immediately on the next step/think!
+        cast.noise(Noise::Bang, Vec3::new(1.0, 0.0, 2.0), 40.0, None);
+        for _ in 0..20 {
+            cast.step(1.0 / 60.0, &Open);
+            cast.carry(1.0 / 60.0);
+        }
+        assert!(!matches!(cast.order(a).deed, Deed::Meet(_, _)), "{:?}", cast.order(a).deed);
+        assert!(!matches!(cast.order(b).deed, Deed::Meet(_, _)), "{:?}", cast.order(b).deed);
+
+        // Also verify immediate cancellation when one partner takes damage.
+        cast.get_mut(a).danger = None;
+        cast.get_mut(b).danger = None;
+        assert!(cast.pair_meet(a, b, Social::Talk, 8.0));
+        cast.get_mut(a).health = 0.7;
+        cast.step(1.0 / 60.0, &Open);
+        assert!(!matches!(cast.order(a).deed, Deed::Meet(_, _)));
+        assert!(!matches!(cast.order(b).deed, Deed::Meet(_, _)));
     }
 }

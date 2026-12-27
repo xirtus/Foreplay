@@ -26,6 +26,7 @@
 //! +X on their left, the floor at y = 0. Metres, seconds, radians.
 
 use crate::duo::{Build, Fingers, Place};
+use crate::feeling::Feels;
 use crate::limbs::{ANKLE, Aim, One, STAND, Sign, ease};
 use crate::skeleton::Globals;
 use bevy_math::{Quat, Vec3};
@@ -49,6 +50,9 @@ pub struct Knack {
     pub again: Option<[usize; 2]>,
     /// The solid parts, as corners of boxes: bodies keep out of them.
     pub solid: Vec<[Vec3; 2]>,
+    /// Minimum age in years required to use this thing (`0.0` for all ages,
+    /// `21.0` for adult-only activities such as a bar or smoke break).
+    pub min_age: f32,
 }
 
 /// Something carried, in its own axes: +Y up, -Z to the one who uses it.
@@ -145,10 +149,44 @@ pub enum Cue {
     Talk,
 }
 
+/// The emotional tone of a beat while using something.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum UseMood {
+    #[default]
+    Neutral,
+    Savor,
+    Relief,
+    Relaxed,
+    Focus,
+    Chat,
+    Wry,
+    Pleased,
+}
+
+impl UseMood {
+    /// Baseline affect channels `[happy, sad, angry, afraid, disgusted, surprised, pain]`
+    /// in `[0.0, 1.0]`.
+    #[must_use]
+    pub fn feels(self) -> Feels {
+        match self {
+            Self::Neutral => [0.0; 7],
+            Self::Savor => [0.38, 0.0, 0.0, 0.0, 0.0, 0.04, 0.0],
+            Self::Relief => [0.28, 0.04, 0.0, 0.0, 0.0, 0.06, 0.0],
+            Self::Relaxed => [0.22, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            Self::Focus => [0.0, 0.0, 0.14, 0.0, 0.0, 0.05, 0.0],
+            Self::Chat => [0.30, 0.0, 0.0, 0.0, 0.0, 0.10, 0.0],
+            Self::Wry => [0.24, 0.0, 0.06, 0.0, 0.05, 0.0, 0.0],
+            Self::Pleased => [0.46, 0.0, 0.0, 0.0, 0.0, 0.06, 0.0],
+        }
+    }
+}
+
 /// One thing after the other.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Beat {
     pub cue: Cue,
+    /// Emotional tone while entering and holding this beat.
+    pub mood: UseMood,
     /// Seconds to get into it, and to stay in it.
     pub go: f32,
     pub stay: f32,
@@ -166,6 +204,7 @@ impl Default for Beat {
     fn default() -> Self {
         Self {
             cue: Cue::None,
+            mood: UseMood::Neutral,
             go: 0.8,
             stay: 0.0,
             weight: Weight::Feet(Vec3::ZERO),
@@ -245,6 +284,10 @@ pub struct Now {
     pub lips: Vec3,
     /// How much it matters that they are just there, 0..1.
     pub meets: f32,
+    /// Current beat mood.
+    pub mood: UseMood,
+    /// Smoothly blended affect across beat transitions, each channel in `[0.0, 1.0]`.
+    pub affect: Feels,
 }
 
 /// A body worked out for one beat, before the arms.
@@ -513,6 +556,16 @@ impl Using {
         let (a, b, e) = (sip(&self.beats[was]), sip(beat), ease(u));
         out.jaw = a[0] + (b[0] - a[0]) * e;
         out.purse = a[1] + (b[1] - a[1]) * e;
+        let (fa, fb) = (self.beats[was].mood.feels(), beat.mood.feels());
+        out.mood = if u < 0.5 {
+            self.beats[was].mood
+        } else {
+            beat.mood
+        };
+        for k in 0..out.affect.len() {
+            let v = fa[k] + (fb[k] - fa[k]) * e;
+            out.affect[k] = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+        }
         if out.cue == Cue::Swallow {
             // The jaw closes with each gulp.
             out.jaw *= 0.55 + 0.45 * ((since - beat.go) * TAU / 0.85).cos();
@@ -1356,9 +1409,18 @@ mod tests {
                 yaw: std::f32::consts::PI,
             }]),
             knacks::bench(0.50, 2),
+            knacks::chair(0.46, 0.44),
             knacks::chat(1.15, true),
             knacks::chat(1.15, false),
             knacks::bed(0.64),
+            knacks::placed("plaza bench", Some(Vec3::new(1.8, 0.88, 0.62))).unwrap(),
+            knacks::placed("stone bench", Some(Vec3::new(1.5, 0.48, 0.55))).unwrap(),
+            knacks::placed("stool", Some(Vec3::new(0.42, 0.48, 0.42))).unwrap(),
+            knacks::placed("counter", Some(Vec3::new(2.2, 1.07, 0.70))).unwrap(),
+            knacks::placed("fountain", Some(Vec3::new(0.45, 0.97, 0.50))).unwrap(),
+            knacks::placed("ashtray", Some(Vec3::new(0.35, 0.75, 0.35))).unwrap(),
+            knacks::placed("table", Some(Vec3::new(0.80, 0.76, 0.80))).unwrap(),
+            knacks::placed("bed", Some(Vec3::new(1.60, 0.64, 2.05))).unwrap(),
         ]
     }
 
@@ -1616,5 +1678,50 @@ mod tests {
                 assert!(a.distance(*b) < 0.06);
             }
         }
+    }
+
+    #[test]
+    fn mood_and_affect_blend_smoothly_and_stay_bounded() {
+        for mood in [
+            UseMood::Neutral,
+            UseMood::Savor,
+            UseMood::Relief,
+            UseMood::Relaxed,
+            UseMood::Focus,
+            UseMood::Chat,
+            UseMood::Wry,
+            UseMood::Pleased,
+        ] {
+            for v in mood.feels() {
+                assert!(v.is_finite() && (0.0..=1.0).contains(&v), "{mood:?}: {v}");
+            }
+        }
+        let u = Using::new(&knacks::chair(0.46, 0.44), Able::plain(1.75), 7);
+        let mut now = Now::default();
+        let mut prev: Option<Feels> = None;
+        let mut saw_relief = false;
+        let mut saw_relaxed = false;
+        for i in 0..=(u.seconds() * 30.0) as usize {
+            u.at(i as f32 / 30.0, &mut now);
+            for v in now.affect {
+                assert!(v.is_finite() && (0.0..=1.0).contains(&v));
+            }
+            if let Some(p) = prev {
+                let delta = p
+                    .iter()
+                    .zip(&now.affect)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0f32, f32::max);
+                assert!(delta < 0.08, "affect jumped by {delta:.3}");
+            }
+            if now.mood == UseMood::Relief && now.into > 0.0 {
+                saw_relief = true;
+            }
+            if now.mood == UseMood::Relaxed && now.into > 0.0 {
+                saw_relaxed = true;
+            }
+            prev = Some(now.affect);
+        }
+        assert!(saw_relief && saw_relaxed);
     }
 }

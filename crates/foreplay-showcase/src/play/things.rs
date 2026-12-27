@@ -605,6 +605,153 @@ pub fn ash_stand(s: &mut impl Build) {
     }
 }
 
+/// A park or plaza bench with wooden seat slats, iron frame legs and backrest,
+/// matching `knacks::bench(high, ...)` local coordinates (floor at `y = 0`,
+/// seat top at `y = high`, front facing `+Z`).
+pub fn bench(s: &mut impl Build, high: f32, width: f32) {
+    let high = if high.is_finite() { high.clamp(0.32, 0.65) } else { 0.48 };
+    let width = if width.is_finite() { width.clamp(0.75, 4.8) } else { 1.55 };
+    let hw = 0.5 * width;
+    let iron = Stuff::Metal { rough: 0.34 };
+    let iron_col = v(0.12, 0.13, 0.14);
+    let slat_h = 0.036;
+    // Three seat slats spanning the width, top flush at `y = high`.
+    for z in [-0.155, -0.015, 0.125] {
+        s.block(
+            v(-hw, high - slat_h, z - 0.062),
+            v(hw, high, z + 0.062),
+            0.010,
+            OAK,
+            Stuff::Wood,
+        );
+    }
+    // Two backrest slats behind `-Z`, leaving full clearance for seated spines.
+    for (y0, zc) in [(high + 0.12, -0.235), (high + 0.28, -0.255)] {
+        s.block(
+            v(-hw, y0, zc - 0.018),
+            v(hw, y0 + 0.11, zc + 0.018),
+            0.009,
+            OAK,
+            Stuff::Wood,
+        );
+    }
+    // Under-seat rail tying the supports together.
+    let inset = (hw - 0.14).max(0.24);
+    s.block(
+        v(-inset, high - slat_h - 0.045, -0.04),
+        v(inset, high - slat_h - 0.005, 0.04),
+        0.006,
+        WALNUT,
+        Stuff::Wood,
+    );
+    // Cast-iron side frames (plus a centre leg for wide benches).
+    let supports: Vec<f32> = if width > 2.2 {
+        vec![-inset, 0.0, inset]
+    } else {
+        vec![-inset, inset]
+    };
+    for x in supports {
+        // Front and rear legs.
+        s.pipe(&[v(x, 0.0, 0.16), v(x, high - slat_h, 0.14)], 0.022, iron_col, iron);
+        s.pipe(&[v(x, 0.0, -0.18), v(x, high - slat_h, -0.18)], 0.022, iron_col, iron);
+        // Side seat bearer and lower tie bar.
+        s.pipe(&[v(x, high - slat_h, -0.21), v(x, high - slat_h, 0.17)], 0.018, iron_col, iron);
+        s.pipe(&[v(x, 0.12, -0.18), v(x, 0.12, 0.15)], 0.014, iron_col, iron);
+        // Raked backrest upright.
+        s.pipe(
+            &[v(x, high - slat_h, -0.20), v(x, high + 0.16, -0.235), v(x, high + 0.40, -0.265)],
+            0.016,
+            iron_col,
+            iron,
+        );
+    }
+}
+
+/// A wooden chair with four slightly splayed legs and a slatted backrest,
+/// matching `knacks::chair(high, ...)` local coordinates (floor at `y = 0`,
+/// seat top at `y = high`, front facing `+Z`).
+pub fn chair(s: &mut impl Build, high: f32) {
+    let high = if high.is_finite() { high.clamp(0.32, 0.65) } else { 0.46 };
+    let seat_h = 0.034;
+    // Rounded seat pan, top at `y = high`.
+    s.block(
+        v(-0.225, high - seat_h, -0.21),
+        v(0.225, high, 0.21),
+        0.012,
+        OAK,
+        Stuff::Wood,
+    );
+    // Under-seat apron frame.
+    s.block(
+        v(-0.185, high - seat_h - 0.04, -0.175),
+        v(0.185, high - seat_h, 0.175),
+        0.006,
+        WALNUT,
+        Stuff::Wood,
+    );
+    // Four slightly splayed legs and side stretchers.
+    for sx in [-1.0f32, 1.0] {
+        s.pipe(&[v(sx * 0.195, 0.0, 0.185), v(sx * 0.175, high - seat_h, 0.165)], 0.017, WALNUT, Stuff::Wood);
+        s.pipe(&[v(sx * 0.20, 0.0, -0.195), v(sx * 0.175, high - seat_h, -0.175)], 0.017, WALNUT, Stuff::Wood);
+        s.pipe(&[v(sx * 0.185, 0.14, -0.185), v(sx * 0.185, 0.14, 0.175)], 0.011, WALNUT, Stuff::Wood);
+        // Backrest stiles rising behind `-Z`.
+        s.pipe(
+            &[v(sx * 0.18, high - seat_h, -0.185), v(sx * 0.18, high + 0.20, -0.215), v(sx * 0.18, high + 0.42, -0.245)],
+            0.016,
+            WALNUT,
+            Stuff::Wood,
+        );
+    }
+    // Cross stretcher and two backrest slats.
+    s.pipe(&[v(-0.185, 0.14, -0.185), v(0.185, 0.14, -0.185)], 0.011, WALNUT, Stuff::Wood);
+    for (y0, zc) in [(high + 0.15, -0.212), (high + 0.30, -0.232)] {
+        s.block(
+            v(-0.19, y0, zc - 0.014),
+            v(0.19, y0 + 0.095, zc + 0.014),
+            0.007,
+            OAK,
+            Stuff::Wood,
+        );
+    }
+}
+
+/// Builds a procedural prop mesh for a standalone placed object kind (or alias)
+/// matching its [`foreplay_motion::knacks::placed`] coordinate frame. Returns
+/// `false` if `kind` has no standalone prop builder.
+pub fn placed_mesh(kind: &str, size: Option<Vec3>, s: &mut impl Build) -> bool {
+    let positive_or = |val: f32, fallback: f32| if val.is_finite() && val > 0.0 { val } else { fallback };
+    let seat_high = |fallback: f32| {
+        let Some(sz) = size else { return fallback };
+        let sy = positive_or(sz.y, fallback);
+        if sy > 0.65 { (sy * 0.50).clamp(0.40, 0.54) } else { sy.clamp(0.40, 0.54) }
+    };
+    match foreplay_motion::knacks::canonical_kind(kind) {
+        Some("bench") => {
+            let high = seat_high(0.48);
+            let width = size.map(|sz| positive_or(sz.x, 1.55).clamp(0.75, 4.5)).unwrap_or(1.55);
+            bench(s, high, width);
+            true
+        }
+        Some("chair") => {
+            chair(s, seat_high(0.46));
+            true
+        }
+        Some("drinking fountain") => {
+            fountain(s, false);
+            true
+        }
+        Some("bar") => {
+            bar(s);
+            true
+        }
+        Some("smoke break") => {
+            ash_stand(s);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// What somebody holds or has put down, by its name in the knack.
 pub fn item(s: &mut impl Build, name: &str, l: &Lies) {
         match name {
@@ -752,5 +899,56 @@ pub fn basket(s: &mut impl Build, fine: f32) {
                 s.pipe(&[a, a.lerp(sag, 0.6), sag, sag.lerp(b, 0.4), b], 0.0028, v(0.60, 0.58, 0.53), matt(0.9));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_valid_mesh(mesh: &Mesh, label: &str) {
+        assert!(!mesh.vertices.is_empty(), "{label} has no vertices");
+        assert!(!mesh.indices.is_empty(), "{label} has no indices");
+        assert!(
+            mesh.vertices.iter().all(|v| v.pos.iter().all(|x| x.is_finite()) && v.normal.iter().all(|x| x.is_finite())),
+            "{label} contains non-finite vertex data"
+        );
+    }
+
+    #[test]
+    fn bench_and_chair_produce_valid_finite_geometry() {
+        let mut bm = Mesh::default();
+        bench(&mut bm, 0.48, 1.55);
+        assert_valid_mesh(&bm, "bench");
+        let min_y = bm.vertices.iter().map(|v| v.pos[1]).fold(f32::INFINITY, f32::min);
+        let max_y = bm.vertices.iter().map(|v| v.pos[1]).fold(f32::NEG_INFINITY, f32::max);
+        assert!(min_y >= -0.05 && max_y > 0.70, "bench y bounds: {min_y}..{max_y}");
+
+        let mut cm = Mesh::default();
+        chair(&mut cm, 0.46);
+        assert_valid_mesh(&cm, "chair");
+        let cmin_y = cm.vertices.iter().map(|v| v.pos[1]).fold(f32::INFINITY, f32::min);
+        let cmax_y = cm.vertices.iter().map(|v| v.pos[1]).fold(f32::NEG_INFINITY, f32::max);
+        assert!(cmin_y >= -0.05 && cmax_y > 0.75, "chair y bounds: {cmin_y}..{cmax_y}");
+    }
+
+    #[test]
+    fn placed_mesh_builds_all_standalone_prop_kinds() {
+        for (kind, size) in [
+            ("bench", Some(Vec3::new(1.6, 0.48, 0.5))),
+            ("plaza bench", None),
+            ("chair", Some(Vec3::new(0.5, 0.46, 0.45))),
+            ("stool", None),
+            ("fountain", None),
+            ("bar", None),
+            ("ashtray", None),
+        ] {
+            let mut m = Mesh::default();
+            assert!(placed_mesh(kind, size, &mut m), "expected mesh for {kind}");
+            assert_valid_mesh(&m, kind);
+        }
+        let mut m = Mesh::default();
+        assert!(!placed_mesh("unknown gizmo", None, &mut m));
+        assert!(m.vertices.is_empty());
     }
 }
