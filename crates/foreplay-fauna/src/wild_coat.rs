@@ -30,6 +30,8 @@ pub enum Wild {
     Hippo,
     Elephant,
     Croc(crate::croc::Croc),
+    /// A lizard, a frog, a tortoise.
+    Herp(&'static crate::herp::Kind),
     /// How much of the winter coat is through, in hundredths.
     Hare {
         white: u8,
@@ -152,6 +154,14 @@ impl Skin {
                     colour: crate::elephant::dye(q).0,
                     hair: 0.0,
                     rough: 0.78,
+                };
+            }
+            Wild::Herp(kind) => {
+                let dye = kind.dye(q);
+                return Spot {
+                    colour: dye.colour,
+                    hair: dye.fur,
+                    rough: 0.45,
                 };
             }
             Wild::Croc(who) => {
@@ -1417,7 +1427,7 @@ impl Skin {
                 (c, edge, hair)
             }
             // Their ears are part of the skin.
-            Wild::Hippo | Wild::Elephant | Wild::Croc(_) => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
+            Wild::Hippo | Wild::Elephant | Wild::Croc(_) | Wild::Herp(_) => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
             Wild::Camel => {
                 let c = if inside { 0.62 } else { 1.0 };
                 (

@@ -72,6 +72,7 @@ mod toucan;
 mod toucan_inside;
 mod trace;
 mod turtle;
+mod herp;
 mod turtle_inside;
 mod whale;
 mod whale_inside;
@@ -447,6 +448,9 @@ fn main() {
     }
     if what.starts_with("bee") {
         return garden_bee(&out, &what, (w, h), rays);
+    }
+    if herp::kind(&what).is_some() {
+        return save(&out, &herp::picture(&what, (w, h), rays), w, 0.62);
     }
     if what.starts_with("crocodile") || what.starts_with("alligator") {
         return bank(&out, &what, (w, h), rays);

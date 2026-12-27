@@ -149,7 +149,13 @@ const AHEAD: Vec3 = vec3(0.0, 0.0, 1.0e4);
 
 fn walks(plan: &Plan, locks: usize, detail: f32) -> Animal {
     // A mouse's paws are lost at a deer's coarseness.
-    let mut body = plan.grow(0.0055 * (plan.hip / 0.5).clamp(0.05, 2.2) / detail.max(0.05));
+    let cell = 0.0055 * (plan.hip / 0.5).clamp(0.05, 2.2);
+    // Those that creep are long for their legs.
+    let cell = crate::herp::called(plan.name).map_or(cell, |k| {
+        let [low, high] = k.room();
+        (high - low).max_element() / 360.0
+    });
+    let mut body = plan.grow(cell / detail.max(0.05));
     if locks > 0 {
         body = body.furred(locks);
     }
@@ -601,6 +607,22 @@ fn spider_(name: &str) -> Animal {
     }
 }
 
+fn bat_(locks: usize) -> Animal {
+    let plan = Plan::bat(1);
+    let mut body = plan.grow(0.0009);
+    if locks > 0 {
+        body = body.furred(locks);
+    }
+    // About eleven strokes a second.
+    let mut beat = 0.0;
+    let fly = Clip::film("fly", 12.0 / 11.0, move |dt| {
+        let now = crate::herp::furred::stroke(&plan, beat);
+        beat = (beat + 11.0 * dt).fract();
+        now
+    });
+    Animal::new(body, vec![fly])
+}
+
 fn crawls(name: &str) -> Animal {
     let plan = decapod::called(name).expect("one with ten legs");
     let film = |name, seconds, place: Vec3| {
@@ -711,6 +733,14 @@ pub static ALL: &[Entry] = &[
     is("gazelle", "Thomson's gazelle", "Eudorcas thomsonii", Land, Growing, Walks(Plan::gazelle)),
     is("zebra", "plains zebra", "Equus quagga", Land, Ready, Walks(Plan::zebra)),
     is("crocodile", "Nile crocodile", "Crocodylus niloticus", Land, Ready, Walks(Plan::crocodile)),
+    is("komodo", "Komodo dragon", "Varanus komodoensis", Land, Ready, Walks(Plan::komodo)),
+    is("axolotl", "axolotl", "Ambystoma mexicanum", Shore, Ready, Walks(Plan::axolotl)),
+    is("bullfrog", "American bullfrog", "Lithobates catesbeianus", Shore, Ready, Walks(Plan::bullfrog)),
+    is("toad", "American toad", "Anaxyrus americanus", Land, Ready, Walks(Plan::toad)),
+    is("tortoise", "desert tortoise", "Gopherus agassizii", Land, Ready, Walks(Plan::tortoise)),
+    is("platypus", "platypus", "Ornithorhynchus anatinus", Shore, Ready, Walks(Plan::platypus)).furry(),
+    is("pangolin", "ground pangolin", "Smutsia temminckii", Land, Ready, Walks(Plan::pangolin)),
+    is("bat", "big brown bat", "Eptesicus fuscus", Air, Ready, Own(bat_)),
     is("alligator", "American alligator", "Alligator mississippiensis", Land, Ready, Walks(Plan::alligator)),
     is("horse", "riding horse", "Equus caballus", Land, Ready, Walks(Plan::horse)),
     is("bear", "brown bear", "Ursus arctos", Land, Ready, Walks(Plan::bear)).furry(),

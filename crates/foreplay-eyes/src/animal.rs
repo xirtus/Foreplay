@@ -243,6 +243,16 @@ pub enum AnimalEye {
     Roadrunner,
     /// Dark brown, round: a mallard's.
     Mallard,
+    /// Komodo dragon: brown with a pale ring.
+    Komodo,
+    /// A pale axolotl's: dark, with a thin pale ring, no lids.
+    Axolotl,
+    /// American bullfrog: gold round a lying pupil.
+    Bullfrog,
+    /// American toad: coppery gold, a lying pupil.
+    Toad,
+    /// Desert tortoise: greenish yellow, flecked.
+    Tortoise,
     /// The same of a goose, larger.
     Goose,
     /// And of a turkey.
@@ -369,6 +379,11 @@ impl AnimalEye {
             Self::Hawk => 10.4,
             Self::Crane => 10.0,
             Self::Mallard => 6.6,
+            Self::Komodo => 11.0,
+            Self::Axolotl => 1.9,
+            Self::Bullfrog => 7.0,
+            Self::Toad => 3.5,
+            Self::Tortoise => 4.6,
             Self::Goose => 9.0,
             Self::Turkey => 8.6,
             Self::Roadrunner => 8.2,
@@ -1024,6 +1039,34 @@ impl AnimalEye {
                 white: DARK,
                 zone: 0.13,
                 ..look(0.62, 0.44, round, [0.620, 0.480, 0.260], [0.120, 0.060, 0.026], RUFF)
+            },
+            Self::Komodo => Look {
+                mirror: 0.08,
+                white: DARK,
+                zone: 0.50,
+                ..look(0.62, 0.42, round, [0.420, 0.270, 0.080], [0.070, 0.036, 0.015], RUFF)
+            },
+            Self::Axolotl => Look {
+                white: Vec3::new(0.020, 0.016, 0.018),
+                zone: 0.62,
+                ..look(0.95, 0.60, round, [0.012, 0.010, 0.012], [0.045, 0.040, 0.045], [0.30, 0.27, 0.26])
+            },
+            Self::Bullfrog => Look {
+                mirror: 0.35,
+                white: DARK,
+                zone: 0.42,
+                ..look(0.93, 0.50, [1.22, 0.86], [0.780, 0.500, 0.090], [0.200, 0.095, 0.020], RUFF)
+            },
+            Self::Toad => Look {
+                mirror: 0.35,
+                white: DARK,
+                zone: 0.40,
+                ..look(0.93, 0.42, [1.45, 0.66], [0.720, 0.420, 0.090], [0.300, 0.140, 0.030], RUFF)
+            },
+            Self::Tortoise => Look {
+                white: DARK,
+                zone: 0.52,
+                ..look(0.68, 0.46, round, [0.260, 0.220, 0.070], [0.060, 0.050, 0.022], RUFF)
             },
             Self::Mallard | Self::Goose | Self::Turkey => Look {
                 white: DARK,

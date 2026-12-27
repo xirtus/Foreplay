@@ -609,6 +609,9 @@ impl Plan {
         if let Some(who) = crate::croc_body::who(self) {
             return crate::croc_body::grow(self, who, cell);
         }
+        if let Some(kind) = crate::herp::who(self) {
+            return crate::herp::grow(self, kind, cell);
+        }
         let mut body = Body {
             rest: self.bones.iter().map(|b| b.head).collect(),
             ..Default::default()

@@ -955,7 +955,13 @@ impl Plan {
             AnimalEye::Pig => &PIG,
             AnimalEye::Hippo => &HIPPO,
             AnimalEye::Elephant => &ELEPHANT,
-            AnimalEye::Crocodile | AnimalEye::Alligator => &CROC,
+            AnimalEye::Crocodile
+            | AnimalEye::Alligator
+            | AnimalEye::Komodo
+            | AnimalEye::Axolotl
+            | AnimalEye::Bullfrog
+            | AnimalEye::Toad
+            | AnimalEye::Tortoise => &CROC,
             AnimalEye::Bear => &BEAR,
             AnimalEye::Raccoon => &RACCOON,
             AnimalEye::Mouse if self.name == "brown rat" => &RAT,
