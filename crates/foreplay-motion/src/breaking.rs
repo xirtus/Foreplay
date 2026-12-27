@@ -561,6 +561,8 @@ fn line(known: &[(Vec3, f32)], wide: f32) -> Vec<Vec3> {
         .collect()
 }
 
+/// Thighs come up so far against the pelvis (`rad`, 100 degrees), the rest is done by the pelvis.
+const HIP_FOLDS: f32 = 1.75;
 /// The ball of a foot and the tips of the toes are never lower than this (m).
 const LOWEST: f32 = 0.012;
 /// Toes bend up so far (`rad`, 63 degrees), and who stands on them pitches the foot no further than
@@ -629,6 +631,7 @@ fn clears(sk: &Skeleton, g: &mut Globals, j: usize, end: usize, least: f32) {
 
 /// Puts everything that carries weight on the floor, and holds hands and feet where they stand.
 fn lands(sk: &Skeleton, parts: &[(usize, f32); 16], limbs: &[Limb; 4], round: &mut [Shape]) {
+    tucks(sk, limbs, round);
     let n = round.len();
     let mut shown: Vec<Globals> = round
         .iter()
@@ -764,6 +767,27 @@ fn lands(sk: &Skeleton, parts: &[(usize, f32); 16], limbs: &[Limb; 4], round: &m
     }
     for (s, g) in round.iter_mut().zip(shown) {
         s.rot = g.rot;
+    }
+}
+
+/// Who goes down deep tucks the pelvis under, and the small of the back bends: thighs come up no
+/// further against the pelvis than hips go. The recording knows the pelvis least well of all.
+fn tucks(sk: &Skeleton, limbs: &[Limb; 4], round: &mut [Shape]) {
+    let known: Vec<(Vec3, f32)> = round
+        .iter()
+        .map(|s| {
+            let over = limbs.iter().filter(|l| l.part < HANDS).map(|l| {
+                let way = s.rot[0].inverse() * (s.rot[l.joints[0]] * Vec3::NEG_Y);
+                (way.angle_between(Vec3::NEG_Y) - HIP_FOLDS).max(0.0) * smooth(way.z * 2.0)
+            });
+            (Vec3::X * over.fold(0.0, f32::max).min(0.7), 1.0)
+        })
+        .collect();
+    let Some(low) = sk.find(&["Spine1"]) else { return };
+    for (s, t) in round.iter_mut().zip(line(&known, 2.0)) {
+        let turn = s.rot[0] * Quat::from_rotation_x(-t.x) * s.rot[0].inverse();
+        s.rot[0] = (turn * s.rot[0]).normalize();
+        s.rot[low] = (Quat::IDENTITY.slerp(turn, 0.5) * s.rot[low]).normalize();
     }
 }
 
