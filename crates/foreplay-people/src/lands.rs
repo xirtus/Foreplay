@@ -20,6 +20,12 @@ const PARTS: usize = 5;
 const TRUNK: usize = 4;
 /// Half of a correction is made in so many seconds.
 const HALF: f32 = 0.04;
+/// The trunk is put down when it carries weight and is no higher than this (m).
+const NEAR: f32 = 0.16;
+/// The crown rests on the floor when the motion has it lower than this (m).
+const RESTS: f32 = 0.045;
+/// Nobody is put down faster than this (m/s): that is a drop from 7 cm.
+const SINKS: f32 = 1.2;
 
 /// A point of the skin and the bones it goes with.
 #[derive(Clone, Copy, Debug)]
@@ -82,22 +88,26 @@ impl Lands {
     pub fn pose(&mut self, person: &Person, user: &mut User, now: &mut Now, on: [bool; PARTS], dt: f32) -> Result<PoseSpec, PersonError> {
         let low = self.lowest(person, &user.pose(now))?;
         let share = if self.fresh { 1.0 } else { 1.0 - (-dt * std::f32::consts::LN_2 / HALF).exp() };
-        self.fresh = false;
+        let first = std::mem::take(&mut self.fresh);
         for k in 0..TRUNK {
             let want = if on[k] { -low[k] } else { (-low[k]).max(0.0) };
             self.lifts[k] = (self.lifts[k] + (want - self.lifts[k]) * share).max(-low[k]);
         }
         // The body goes with what carries it.
         let held: Vec<f32> = (0..TRUNK).filter(|k| on[*k]).map(|k| self.lifts[k]).collect();
-        let want = if on[TRUNK] {
+        // A knee on the floor is no reason to lie down, and a head that only
+        // rests there bears no weight, but is there all the same.
+        let names = &user.able.build.sk.names;
+        let crown = names.iter().position(|n| n == "HeadEnd").map_or(f32::MAX, |j| now.body.pos[j].y);
+        let want = if (on[TRUNK] && low[TRUNK] < NEAR) || crown < RESTS {
             -low[TRUNK]
         } else if held.is_empty() {
             self.lifts[TRUNK]
         } else {
             held.iter().sum::<f32>() / held.len() as f32
         };
-        self.lifts[TRUNK] = (self.lifts[TRUNK] + (want - self.lifts[TRUNK]) * share).max(-low[TRUNK]);
-        let names = &user.able.build.sk.names;
+        let step = ((want - self.lifts[TRUNK]) * share).max(if first { f32::MIN } else { -SINKS * dt });
+        self.lifts[TRUNK] = (self.lifts[TRUNK] + step).max(-low[TRUNK]);
         for (p, name) in now.body.pos.iter_mut().zip(names) {
             let side = usize::from(name.starts_with("Right"));
             let k = match name {
