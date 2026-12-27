@@ -922,6 +922,55 @@ fn the_walker_builds_a_snowman_by_hand() {
     assert!(set[0].1 > set[1].1 && set[1].1 > set[2].1, "each smaller than the one below: {set:?}");
     assert!(fast < 4.0 && off < 0.08 && pain < 2.0, "{fast} {off} {pain}");
 }
+/// A tree or a target board between the camera and what that looks at, or right beside the camera
+/// and in the picture.
+fn before_the_camera(p: &Play) -> Option<Vec2> {
+    let v = p.view.as_ref()?;
+    let (eye, at) = (Vec2::new(v.p.x, v.p.z), Vec2::new(v.at.x, v.at.z));
+    p.env.solids.iter().find_map(|s| {
+        // Branches or the board, metres.
+        let (c, room) = match s {
+            env::Solid::Post { x, z, r, .. } if *r > 0.061 => (Vec2::new(*x, *z), 1.8),
+            env::Solid::Board { c, .. } => (Vec2::new(c.x, c.z), 0.8),
+            _ => return None,
+        };
+        let on = (c - eye).dot(at - eye) / (at - eye).length_squared();
+        let between = (0.0..0.8).contains(&on) && c.distance(eye.lerp(at, on)) < room;
+        let beside = c.distance(eye) < room + 0.7 && (c - eye).angle_to(at - eye).abs() < 0.7;
+        (between || beside).then_some(c)
+    })
+}
+#[test]
+fn nothing_stands_before_the_camera_that_goes_along() {
+    let found: Vec<_> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..show::ACTS.len())
+            .map(|act| {
+                s.spawn(move || {
+                    let mut p = Play::new(Detail::BROWSER, -3.0);
+                    let mut show = show::Show::default();
+                    show.go(&mut p, act);
+                    let mut found = vec![];
+                    for n in 0..60 * 20 {
+                        let i = show.step(&mut p, 1.0 / 60.0);
+                        if show.act != act {
+                            break;
+                        }
+                        p.update(1.0 / 60.0, &i);
+                        found.extend(before_the_camera(&p).map(|c| (act + 1, n, c)));
+                    }
+                    found
+                })
+            })
+            .collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    for act in 1..=8 {
+        let of: Vec<_> = found.iter().filter(|f| f.0 == act).collect();
+        println!("act {act}: {} pictures, {:?} to {:?}", of.len(), of.first(), of.last());
+    }
+    // The third throws at a board.
+    assert!(found.iter().all(|f| f.0 == 3), "{:?}", found.iter().find(|f| f.0 != 3));
+}
 /// The plough clears a wall as high as its cab: nothing of it passes through whoever drives.
 #[test]
 fn no_wall_goes_through_the_cab() {
@@ -945,23 +994,7 @@ fn no_wall_goes_through_the_cab() {
                 inside.push((n, q));
             }
         }
-        if let Some(v) = &p.view {
-            for s in &p.env.solids {
-                let post = match s {
-                    env::Solid::Post { x, z, r, .. } if *r > 0.061 => Some((x, z, r, 1.8)),
-                    env::Solid::Board { c, r, .. } => Some((&c.x, &c.z, r, 0.8)),
-                    _ => None,
-                };
-                if let Some((x, z, r, room)) = post {
-                    // Its branches or the board, between the camera and what that looks at.
-                    let (tree, eye, at) = (Vec2::new(*x, *z), Vec2::new(v.p.x, v.p.z), Vec2::new(v.at.x, v.at.z));
-                    let on = (tree - eye).dot(at - eye) / (at - eye).length_squared();
-                    if (0.0..0.8).contains(&on) && tree.distance(eye.lerp(at, on)) < room {
-                        trees.push((n, p.time, *x, *z, *r, v.p));
-                    }
-                }
-            }
-        }
+        trees.extend(before_the_camera(&p).map(|t| (n, p.time, t)));
     }
     println!("{} in the cab, {:?}; near trees {} {:?} {:?}; wall {from} to {last}", inside.len(), inside.first(), trees.len(), trees.first(), trees.iter().step_by(40).collect::<Vec<_>>());
     assert!(last < 0.9 * from, "no wall was broken");

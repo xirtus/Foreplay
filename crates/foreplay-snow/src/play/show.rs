@@ -128,9 +128,10 @@ fn board(p: &Play) -> (Vec3, Vec3) {
 
 // ---- 1: wading ----
 fn wade_setup(p: &mut Play, m: &mut [Vec3; 4]) {
+    // Clear of the wall: what falls on its end sticks to that.
     let mut x: f32 = -4.6;
     while x <= 8.0 {
-        let mut z: f32 = 7.9;
+        let mut z: f32 = 8.7;
         while z <= 11.2 {
             let kg = 0.9 * (1.0 + 0.25 * (x * 1.3 + z).sin());
             p.snow.source(kg);
@@ -141,7 +142,7 @@ fn wade_setup(p: &mut Play, m: &mut [Vec3; 4]) {
         }
         x += 0.42;
     }
-    p.warp(Vec2::new(-3.4, 9.7), -std::f32::consts::FRAC_PI_2);
+    p.warp(Vec2::new(-3.2, 9.7), -std::f32::consts::FRAC_PI_2);
     m[0] = Vec3::new(7.0, 0.0, 9.4);
 }
 fn wade_on(c: &mut Ctx) {
@@ -628,7 +629,7 @@ const IGLOO: &[Beat] = &[
     beat(
         22.0,
         "Blocks come out of the floor. The spiral ramps up from the first course, so every joint is a shared edge.",
-        Cam::Orbit(4.2, 2.3, 1.2, 0.5, 0.05),
+        Cam::Orbit(4.2, 2.3, 1.5, 0.5, 0.05),
         |c| set_blocks(c, 0.9),
     ),
     beat(
