@@ -15,6 +15,7 @@ fn main() -> std::io::Result<()> {
         "horse" => Plan::horse(1),
         "camel" => Plan::camel(1),
         "mouse" => Plan::mouse(1),
+        "rat" => Plan::rat(1),
         "raccoon" => Plan::raccoon(1),
         _ => Plan::wolf(1),
     };

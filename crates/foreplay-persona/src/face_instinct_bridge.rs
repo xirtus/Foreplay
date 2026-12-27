@@ -19,6 +19,7 @@ use foreplay_people::{FaceMuscles, MicroPulse, MicroPulseKind, RestingFace};
 
 use crate::face_cast::{CastMember, default_cast_member};
 use crate::skin_optics::PhysiologicalSkinState;
+use crate::spectral_optics::{SpectralSkinEvaluation, SpectralSkinInput, evaluate_spectral_skin};
 
 #[inline]
 fn clean_unit(v: f32) -> f32 {
@@ -195,6 +196,9 @@ pub struct LivingFaceTickOutput {
     pub pallor: f32,
     /// Hypoxic cyanosis factor in `[0.0, 1.0]` derived from `sp_o2`.
     pub cyanosis: f32,
+    /// 8-band biophysical spectral skin evaluation driven by cast melanin,
+    /// `input.sp_o2`, `skin_vitals`, and [`PhysiologicalSkinState`].
+    pub spectral_skin: SpectralSkinEvaluation,
 }
 
 /// Built-in Soma `.craft` personality presets for live character styling.
@@ -692,6 +696,19 @@ impl LivingPersonaFace {
         skin.eye_blink_right = out_muscles.blink[1];
         let skin = skin.clamped();
 
+        let mut spectral_in =
+            SpectralSkinInput::from_physiological_skin(&skin, self.cast.skin_tone, inp.sp_o2);
+        if dermal_flush < 0.0 {
+            let pallor_scale = (1.0 + 0.65 * dermal_flush).clamp(0.25, 1.0);
+            spectral_in.blood_volume = (spectral_in.blood_volume * pallor_scale).clamp(0.0, 1.0);
+            spectral_in.flush = 0.0;
+        } else {
+            spectral_in.flush = spectral_in.flush.max(dermal_flush);
+        }
+        spectral_in.sweat = spectral_in.sweat.max(dermal_sweat);
+        spectral_in.vein_prominence = spectral_in.vein_prominence.max(dermal_veins);
+        let spectral_skin = evaluate_spectral_skin(&spectral_in);
+
         LivingFaceTickOutput {
             muscles: out_muscles,
             skin,
@@ -701,6 +718,7 @@ impl LivingPersonaFace {
             dermal_veins,
             pallor,
             cyanosis,
+            spectral_skin,
         }
     }
 
@@ -1268,6 +1286,9 @@ mod tests {
         assert!(out_sprint.skin.exertion_sweat > out_rest.skin.exertion_sweat + 0.3);
         assert!(out_sprint.dermal_sweat > out_rest.dermal_sweat + 0.3);
         assert!(out_sprint.cyanosis > out_rest.cyanosis);
+        assert!(out_sprint.spectral_skin.erythema_index > out_rest.spectral_skin.erythema_index + 0.2);
+        assert!(out_sprint.spectral_skin.cyanosis_index > out_rest.spectral_skin.cyanosis_index + 0.1);
+        assert!(out_sprint.spectral_skin.specular_roughness < out_rest.spectral_skin.specular_roughness - 0.2);
         assert!(out_sprint.muscles.jaw_open > out_rest.muscles.jaw_open + 0.2);
 
         let rest_energy: f32 = face_muscles_to_instinct(&out_rest.muscles)
@@ -1334,5 +1355,15 @@ mod tests {
         assert!(out.dermal_veins.is_finite());
         assert!(out.pallor.is_finite());
         assert!(out.cyanosis.is_finite());
+        assert!(out.spectral_skin.albedo_rgb.iter().all(|v| v.is_finite()));
+        assert!(
+            out.spectral_skin
+                .subsurface_radii_mm
+                .iter()
+                .all(|v| v.is_finite() && *v > 0.0)
+        );
+        assert!(out.spectral_skin.cyanosis_index.is_finite());
+        assert!(out.spectral_skin.erythema_index.is_finite());
+        assert!(out.spectral_skin.specular_roughness.is_finite());
     }
 }

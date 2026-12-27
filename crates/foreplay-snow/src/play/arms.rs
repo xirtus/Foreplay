@@ -222,6 +222,20 @@ impl Arms {
         self.changes += 1;
     }
 
+    /// A round ball that somebody pressed elsewhere.
+    pub fn given(&mut self, s: &mut Snow, kg: f32, at: Vec3, turn: Quat) {
+        self.drop_ball(s);
+        let r = (kg / 380.0 / 4.19).cbrt();
+        let b = &mut s.balls[HELD];
+        b.clear((r * 3.1 / 43.0).max(VOX));
+        b.add(&Blob { c: v3(0.0, 0.0, 0.0), r: v3(r, r, r), q: ONE, rough: 0.35, facets: 0.1, seed: r * 991.0 }, 0.01, 0.0);
+        b.mass = kg;
+        (self.ball_p, self.ball_q) = (at, turn);
+        self.fit(s);
+        s.ball_mesh(HELD, None);
+        self.show_ball(s);
+    }
+
     // ---- what the player asks for ----
     pub fn scoop(&mut self, p: Vec3, n: Vec3, wall: bool, want: f32, pats: i32) {
         if self.act.is_none() {

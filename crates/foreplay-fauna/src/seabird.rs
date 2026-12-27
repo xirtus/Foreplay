@@ -230,6 +230,8 @@ pub struct Face {
     pub hackle: f32,
     /// How far the feathers behind a naked head rise round it, 0..1.
     pub ruff: f32,
+    /// How far those of a crest stand up, as a share of their length.
+    pub crown: f32,
     /// How they shine, 0..1.
     pub sheen: f32,
     /// Hollows and bulges of the head from the middle of the eye: ahead, up,
@@ -247,6 +249,7 @@ impl Face {
         shelf: &[],
         hackle: 0.0,
         ruff: 0.0,
+        crown: 0.0,
         sheen: 0.0,
         mould: &[],
         hair: None,
@@ -880,6 +883,7 @@ impl Kind {
                     1,
                 );
                 one.sunk = true;
+                one.rise[1] += self.face.crown * more * crest;
                 one.dome *= flat;
                 one.rise[1] += ruff * (2.0 + 6.0 * own(seed ^ 5));
                 // Hackles lie apart, each a little its own way.
@@ -2439,6 +2443,7 @@ mod tests {
     /// Where slices of a neck cross, its skin runs back into itself.
     #[test]
     fn no_neck_folds_into_itself() {
+        let mut bad = Vec::new();
         for kind in [
             &gull::WESTERN,
             &pelican::CALIFORNIAN,
@@ -2448,6 +2453,10 @@ mod tests {
             &eagle::GOLDEN,
             &hawk::RED_TAILED,
             &crane::SANDHILL,
+            &crate::roadrunner::ROADRUNNER,
+            &crate::duck::MALLARD,
+            &crate::goose::GREYLAG,
+            &crate::turkey::GOBBLER,
             &vulture::TURKEY,
             &griffon::WHITE_BACKED,
             &fowl::COCK,
@@ -2463,10 +2472,14 @@ mod tests {
                         let r = j as f32 / 8.0 * PI;
                         let d = body.at(a + 1.0, r) - body.at(a - 1.0, r);
                         let on = d.dot(run.normalize());
-                        assert!(on > -0.2, "{} folds at {a}, {r}: {on}", kind.name);
+                        if on <= -0.2 {
+                            let how = if flying { "flying" } else { "standing" };
+                            bad.push(format!("{} folds {how} at {a}, {r}: {on}", kind.name));
+                        }
                     }
                 }
             }
         }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 }

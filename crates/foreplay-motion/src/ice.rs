@@ -13,6 +13,7 @@
 //! [`crate::hockey`] plays on it. On wheels ([`Runners`]) the stride is the
 //! same, but nothing scrapes: one foot drags behind the other to stop.
 
+use crate::give::Give;
 use crate::duo::{Build, Fingers};
 use crate::limbs::{One, Trunk};
 use crate::own::{Style, Upper, smooth};
@@ -226,6 +227,8 @@ pub(crate) struct Skates {
     spun: f32,
     /// How fast they turn at most.
     pub(crate) nimble: f32,
+    /// Waist, back and neck of whoever stands on them; `None` until they are first shown.
+    give: Option<Give>,
 }
 
 impl Skates {
@@ -262,6 +265,7 @@ impl Skates {
             sink: 0.0,
             eyes: q * Vec3::Z * 4.0 + Vec3::Y,
             clock: 0.0,
+            give: None,
             was: Vec3::ZERO,
             turned: 0.0,
             spun: 0.0,
@@ -583,6 +587,12 @@ impl Skates {
         let c = Carriage { hips, turn, upper: Upper::standing(&self.style, breath), w, bend, soles, knees: [0.12; 2], arms };
         one.carry(&c, g);
         one.look(yaw, &Trunk { look: Vec3::ONE, ..Trunk::default() }, self.at + self.eyes, g);
+        if self.give.is_none() {
+            self.give = Give::new(&one.build.sk);
+        }
+        if let Some(give) = &mut self.give {
+            give.rides(dt, one, g);
+        }
     }
 }
 
