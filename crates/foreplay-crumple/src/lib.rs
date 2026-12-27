@@ -9,6 +9,7 @@ pub mod coarse;
 mod cockpit;
 pub mod cycles;
 pub mod deck;
+pub mod duffel;
 mod fascia;
 pub mod heavy;
 pub(crate) mod family;

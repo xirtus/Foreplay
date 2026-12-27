@@ -748,7 +748,7 @@ pub fn database(style: &Style) -> Database {
     for speed in [2.5f32, 3.1, 4.4, 5.2, 6.1, 7.8] {
         clips.push((format!("run_{speed}"), run(style, speed)));
     }
-    for k in [0.75f32, 1.2, 1.45] {
+    for k in [0.75f32, 0.87, 1.1, 1.2, 1.32, 1.45, 1.6] {
         clips.push((format!("walk_{k}"), self::walk(&style.paced(k))));
     }
     // Every way but ahead; mirrored below for the other side.
@@ -771,7 +771,8 @@ pub fn database(style: &Style) -> Database {
     }
     for (name, c) in [("walk", &walk), ("run", &jog), ("run_sprint", &sprint)] {
         if let Some(g) = Gait::new(&sk, c, &stand) {
-            clips.extend(g.grow_set(name));
+            // A walk sped up by taking longer steps bobs by 74 mm; ours at that pace by 46.
+            clips.extend(g.grow_set(name).into_iter().filter(|(n, _)| n != "walk_fast"));
         }
     }
     let mirrored: Vec<_> = clips
