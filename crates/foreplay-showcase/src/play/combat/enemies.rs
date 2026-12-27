@@ -171,6 +171,9 @@ pub struct Enemy {
     pub arms: Arms,
     /// Whether a raider carries a gun too.
     pub gunned: bool,
+    /// Somebody from the town and no fighter by trade: how bold they are, 0 to 1. They step
+    /// aside, but do not roll over the ground.
+    pub nerve: Option<f32>,
     blow: Option<(MoveId, u32)>,
     blows: u32,
     pub limp: Option<Limp>,
@@ -389,6 +392,7 @@ impl Enemy {
             fight: Fighter::paced(BLOW),
             arms: if (seed / 7919) % 4 == 3 { Arms::Great } else { Arms::Blade },
             gunned: true,
+            nerve: None,
             blow: None,
             blows: seed as u32 % 5,
             limp: None,
@@ -417,7 +421,8 @@ impl Enemy {
             EnemyKind::Drone => (c.range, c.reach, c.radius) = (45.0, 0.0, 0.7),
             EnemyKind::Raider => {
                 (c.range, c.reach) = (if self.gunned { 38.0 } else { 0.0 }, 2.0);
-                c.dodge = self.body.is_some().then_some(ROLL_COST / 100.0);
+                c.dodge = (self.body.is_some() && self.nerve.is_none()).then_some(ROLL_COST / 100.0);
+                c.bold = self.nerve.unwrap_or(c.bold);
             }
         }
         c

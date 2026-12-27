@@ -2,8 +2,10 @@
 //!
 //! Fear is learned as animals learn it: from what happened to somebody, what they
 //! saw, or what they were told ([`Being::fear`]). It belongs to a place and to the
-//! street before it, is worse in the dark, and fades over weeks. Whoever is afraid
-//! goes round, takes the car, or has a friend come along. That puts the friend on
+//! street before it, and to the hour it happened at ([`Being::bad_hours`]): the same
+//! street is an ordinary one at noon. The dark is always a little worse. Fear fades
+//! over weeks, and faster by going there and coming home well. Whoever is afraid
+//! comes at a better hour, goes round, takes the car, or has a friend come along. That puts the friend on
 //! the street, a car on the road, or makes two people closer.
 //!
 //! Robbers and gangs read the same streets the other way round: they wait where
@@ -17,6 +19,7 @@ use crate::living::nature::YEAR;
 use crate::living::story::{EventId, What};
 use crate::living::stuff::{Spot, Stuff};
 use crate::living::world::{Purse, World};
+use crate::living::wounds::{Blow, How};
 use serde::{Deserialize, Serialize};
 
 /// What a street has seen.
@@ -68,7 +71,7 @@ impl World {
         }
         for (id, much) in [(Some(v.who), mine), (v.other, theirs)] {
             if let Some(id) = id.filter(|&id| self.is_person(id)) {
-                self.fears(id, place, much);
+                self.fears(id, place, v.when, much);
             }
         }
         if !self.kind(place).wild() {
@@ -89,11 +92,11 @@ impl World {
         }
         let (mine, theirs) = v.what.scares();
         if let Some(place) = v.place.filter(|_| mine.max(theirs) > 0.0) {
-            self.fears(id, place, mine.max(theirs) * share);
+            self.fears(id, place, v.when, mine.max(theirs) * share);
         }
     }
 
-    fn fears(&mut self, id: Id, place: PlaceId, much: f32) {
+    fn fears(&mut self, id: Id, place: PlaceId, when: Time, much: f32) {
         let own = self.who(id).home == Some(place);
         let much = much * (1.25 - self.who(id).nature.bold);
         if much > 0.05 && !own && self.beings[id as usize].alive {
@@ -101,12 +104,47 @@ impl World {
             let was = self.fear_of(id, place);
             let now = (was.max(much) + 0.2 * was.min(much)).min(1.0);
             self.frighten(id, place, now - was);
+            self.learns_hour(id, place, when, 1.0);
+        }
+    }
+
+    /// How dangerous `place` seems to `id` at an hour: worst at the hours when something
+    /// happened there, and otherwise in the dark.
+    pub(crate) fn peril_at(&self, id: Id, place: PlaceId, at: Time) -> f32 {
+        let fear = self.fear_of(id, place);
+        if fear == 0.0 {
+            return 0.0;
+        }
+        // Who does not know the hour is afraid of the dark.
+        let knows = self.beings[id as usize]
+            .bad_hours
+            .iter()
+            .any(|h| h.0 == place);
+        if !knows {
+            return fear * (0.4 + 0.6 * dark(at));
+        }
+        // GUESS: at the hours when nothing happened a little of it is left, more in the dark.
+        fear * self.expects_harm(id, place, at).max(0.08 + 0.3 * dark(at))
+    }
+
+    /// Went by at this hour, and nothing was wrong with it.
+    fn trusts_the_hour(&mut self, id: Id, legs: &[Leg]) {
+        let there: Vec<PlaceId> = self.beings[id as usize]
+            .bad_hours
+            .iter()
+            .map(|h| h.0)
+            .filter(|&p| {
+                let road = self.land.places[p as usize].road;
+                legs.iter().any(|l| l.road == road)
+            })
+            .collect();
+        for p in there {
+            self.learns_hour(id, p, self.now, 0.0);
         }
     }
 
     /// How dangerous a road seems to `id` now.
     fn peril(&self, id: Id, road: u32) -> f32 {
-        let night = 0.3 + 0.7 * dark(self.now);
         self.beings[id as usize]
             .fear
             .iter()
@@ -114,7 +152,7 @@ impl World {
                 let p = &self.land.places[f.0 as usize];
                 p.road == road && !p.kind.wild()
             })
-            .map(|f| f.1 * night)
+            .map(|f| self.peril_at(id, f.0, self.now))
             .fold(0.0, f32::max)
     }
 
@@ -137,6 +175,7 @@ impl World {
         }
         let worst = self.worst(id, &legs);
         if worst < AFRAID {
+            self.trusts_the_hour(id, &legs);
             return (legs, false);
         }
         let long = |l: &[Leg]| l.iter().map(|l| l.length()).sum::<f32>();
@@ -396,7 +435,7 @@ impl World {
         if let Some(o) = somebody.filter(|_| self.rng.chance(blind)) {
             let e = self.note(What::ShotByMistake, id, Some(o), Some(at), why, 0);
             let hit = self.rng.range(0.25, 0.8);
-            self.hurt(o, hit, Some(id), e);
+            self.struck(o, Blow::new(How::Shot, hit), Some(id), e);
             self.spill(Spot::At(at), Stuff::Blood, 300.0, e, Some(id));
             self.beings[id as usize].threads.law = e;
             if self.beings[o as usize].alive {
