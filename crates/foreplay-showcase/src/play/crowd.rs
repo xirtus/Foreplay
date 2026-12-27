@@ -1879,7 +1879,8 @@ mod tests {
             println!("{hour:4.1}: at most {most} out, {at_it} at a thing; {now} out after 90 seconds");
             out.push((most, at_it, now));
         }
-        assert!(out[1].0 >= 3 && out[1].1 >= 1, "nobody is out at noon: {out:?}");
+        assert!(out[1].1 >= 1, "nobody is out at noon: {out:?}");
+        assert!(out[2].0 >= 3, "nobody is out in the evening: {out:?}");
         assert!(out[3].2 <= 1, "they are up at night: {out:?}");
     }
 

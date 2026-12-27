@@ -431,7 +431,7 @@ pub struct IslandGame {
     posed_from: Vec3,
     /// The player poses beside the game where that can be, a picture late ([`super::hero::person::PersonBody::aside`]).
     pub pose_aside: bool,
-    /// Whom the camera watches of the townspeople, each for half a second in turn.
+    /// Whom the camera watches of the townspeople: the first of these who is out.
     watched: Vec<Watch>,
     fov: f32,
     fov_scale: f32,
@@ -2290,8 +2290,8 @@ impl Game for IslandGame {
         // FP_WATCH_LIFE=who,metres,degrees[;…]: the same for passers-by; who is a number, or what
         // somebody uses, as "cafe table", "bench" or "chat". 0 degrees is from their front. A fourth
         // number is how high to look, level: 1.55 for a face.
-        let watched = self.watched.get((t * 2.0) as usize % self.watched.len().max(1));
-        let (eye, target) = match watched.and_then(|(who, far, a, high)| Some((self.alive.crowd.as_ref()?.whereabouts(who)?, *far, a.to_radians(), high))) {
+        let watched = self.watched.iter().find_map(|(who, far, a, high)| Some((self.alive.crowd.as_ref()?.whereabouts(who)?, *far, a.to_radians(), high)));
+        let (eye, target) = match watched {
             Some(((at, yaw), far, a, high)) => (at + Vec3::new((yaw + a).sin() * far, high.unwrap_or(1.25 + 0.12 * far), (yaw + a).cos() * far), at + Vec3::Y * high.unwrap_or(0.95)),
             None => (eye, target),
         };
