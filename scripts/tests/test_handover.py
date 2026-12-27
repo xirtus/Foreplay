@@ -47,17 +47,42 @@ class Handover(unittest.TestCase):
     def test_times_written_by_hand_count_too(self):
         self.assertIsNotNone(handover.split("**Holder:** Gemini\n**Saved:** 2026-12-27T09:30Z\n\n## Goal\nx")[1])
 
+    def test_free_written_by_hand_is_free(self):
+        body = handover.join("free (last: Claude, Opus, fur)", "## Goal\nx\n")
+        self.assertIsNone(handover.holds(body))
+        self.assertIsNotNone(handover.holds(handover.join("Codex, GPT-5, fur", "## Goal\nx\n")))
+
     def test_only_the_first_claim_on_the_same_state_wins(self):
         body = handover.join(handover.FREE, handover.TEMPLATE)
         mark, stamp = handover.claim_mark(body), handover.now().strftime("%Y-%m-%dT%H:%M:%SZ")
         old = (handover.now() - dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         comments = [
-            {"id": 9, "body": f"late {mark}", "created_at": stamp},
-            {"id": 7, "body": f"first {mark}", "created_at": stamp},
-            {"id": 5, "body": "<!-- handover-claim never -->", "created_at": stamp},
-            {"id": 3, "body": f"gave up {mark}", "created_at": old},
+            {"id": 9, "body": f"late {mark}", "created_at": stamp, "author_association": "OWNER"},
+            {"id": 7, "body": f"first {mark}", "created_at": stamp, "author_association": "OWNER"},
+            {"id": 5, "body": "<!-- handover-claim never -->", "created_at": stamp, "author_association": "OWNER"},
+            {"id": 3, "body": f"gave up {mark}", "created_at": old, "author_association": "OWNER"},
         ]
         self.assertEqual(handover.first_claim(comments, mark), 7)
+
+    def test_the_inbox_finds_what_waits_for_an_answer(self):
+        def comment(number, *head, days=0):
+            at = (handover.now() - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            return {"id": number, "created_at": at, "html_url": f"u{number}", "author_association": "OWNER", "body": handover.message(*head, "text\n\n---\nmore")}
+
+        found = handover.heads([
+            comment(1, "Claude, Opus 5.6, river", "Gemini", "#948", "needed"),
+            comment(2, "Claude, Opus 5.6, river", "Codex, Gemini", "#949", "needed", days=9),
+            comment(3, "Codex, GPT-5, lead", "everybody", "#957", "no"),
+            comment(8, "Codex, GPT-5, lead", "everybody", "#957", "no", days=9),
+            comment(4, "Gemini, Helium, page", "Claude", "#948", "to 1"),
+            {**comment(6, "Claude, fake, x", "Gemini", "#1", "needed"), "author_association": "NONE"},
+            {"id": 5, "author_association": "OWNER", "html_url": "u5", "body": "An old comment without a head, for Gemini"},
+        ])
+        waiting, others = handover.meant_for(found, "Gemini, Pro, lead")
+        self.assertEqual([m["id"] for m in waiting], [2])
+        self.assertEqual([m["id"] for m in others], [1, 3])
+        waiting, others = handover.meant_for(found, "Codex, GPT-5, lead")
+        self.assertEqual(([m["id"] for m in waiting], [m["id"] for m in others]), ([2], []))
 
 
 if __name__ == "__main__":

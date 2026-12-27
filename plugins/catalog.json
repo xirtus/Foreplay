@@ -245,7 +245,7 @@
     "id": "audio",
     "name": "Audio",
     "category": "audio",
-    "summary": "Spatial 3D audio, acoustic ray tracing, procedural synthesis (skate foley), physical MetaSound-style graphs, interactive music, codecs.",
+    "summary": "Spatial 3D audio, acoustic ray tracing, procedural synthesis (skate foley), physical MetaSound-style graphs, interactive music, codecs, people who talk or sing from where they stand (IslandSoundscape::set_voice).",
     "status": "shipping",
     "crate": "foreplay-audio",
     "paths": [
@@ -253,7 +253,8 @@
     ],
     "entry": [
       "AudioListener3D",
-      "SkateFoleySynth"
+      "SkateFoleySynth",
+      "IslandSoundscape"
     ],
     "used_by": [],
     "controls": {},
@@ -2760,6 +2761,47 @@
     "docs": [],
     "repo": "https://github.com/xirtus/oxide",
     "notes": "Standalone repo xirtus/oxide, pinned in the workspace Cargo.toml (tag v0.1.0; bump together, issue #6). In every sandbox game Oxide's PlayerVitals drive the hero: sprint drain/regen, jump and action costs, food, water, energy, wet, status effects, MST fall damage (OxideBody), with combat HP and stamina mirrored (Survival). Leave `oxide-mst` out of a project's plugins to switch it off. Next: inventory, crafting and building from MstWorld."
+  },
+  {
+    "id": "people-voices",
+    "name": "People who talk and sing",
+    "category": "character",
+    "summary": "Gives anybody in a game a voice: a recorded line is heard from where they stand while mouth, eyes, brows and head move on the same clock. NpcVoice says lines now, next or only if quiet, and goes from one to another without a jump. A line is a sound file with a sound,start_s,end_s list beside it; Ursula writes both (ursula sing ... --sounds), and any other voice will do. On the island passers-by talk to the player (E), from a folder named by FP_VOICES.",
+    "status": "experimental",
+    "crate": "foreplay-persona",
+    "paths": [
+      "crates/foreplay-persona/src/npc_voice.rs",
+      "crates/foreplay-audio/src/band_voice.rs",
+      "crates/foreplay-showcase/src/play/voices.rs"
+    ],
+    "entry": [
+      "NpcVoice",
+      "SpokenLine",
+      "Utterance",
+      "Lines"
+    ],
+    "used_by": [
+      "crates/foreplay-showcase"
+    ],
+    "controls": {
+      "E": "talk to the passer-by beside you"
+    },
+    "depends": [
+      "audio",
+      "learned-motion",
+      "persona-people"
+    ],
+    "tags": [
+      "sandbox",
+      "character",
+      "audio"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/people/voices.md"
+    ],
+    "repo": "",
+    "notes": "No recordings come with the engine: Ursula sings well but can't talk yet. The engine never links Ursula (GPL); it reads its files."
   },
   {
     "id": "persona-cloth",

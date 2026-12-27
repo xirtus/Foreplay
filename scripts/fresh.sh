@@ -9,7 +9,8 @@
 #   scripts/fresh.sh --who [path ...]
 #                             who else works on these paths, or on the files
 #                             you changed: open pull requests, what landed
-#                             lately, and who claimed it on the hub issue
+#                             lately, which pieces of work name it, and what
+#                             was said about it
 #                             (needs the gh command)
 #   scripts/fresh.sh --done   remove the folder --new made, once it is pushed
 #
@@ -151,19 +152,27 @@ if [ "$ask" = --who ]; then
         [ "$(echo "$landed" | wc -l)" -gt 8 ] && echo "  and $(($(echo "$landed" | wc -l) - 8)) more"
     fi
 
-    # scripts/hub-issue holds the number of the issue where work is claimed.
-    # A claim names the crate or folder, seldom the file.
-    if hub="$(cat scripts/hub-issue 2>/dev/null)"; then
-        names="$(echo "$mine" | awk -F/ 'NF > 1 { print (($1 ~ /^(crates|apps|templates)$/) ? $2 : $1 "/" $2); next } { print }' | sort -u | head -12)"
-        week="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-7d +%Y-%m-%dT%H:%M:%SZ)"
+    # Who works on it (issues with the label "handover"), and what was said about
+    # it this week in the rooms whose numbers are in scripts/hub-issue. Both name
+    # the crate or folder, seldom the file.
+    names="$(echo "$mine" | awk -F/ 'NF > 1 { print (($1 ~ /^(crates|apps|templates)$/) ? $2 : $1 "/" $2); next } { print }' | sort -u | head -12)"
+    held="$(names="$names" gh api "repos/$repo/issues?labels=handover&state=open&per_page=100" --jq '
+        (env.names | split("\n")) as $n | .[] | .body as $b | [$n[] | select(. as $x | $x != "" and ($b | contains($x)))] as $hit | select($hit | length > 0)
+        | "  #\(.number) \(.title)\n    \($b | split("\n")[0:2] | join(" ") | gsub("[*\\r]"; ""))"')"
+    if [ -n "$held" ]; then
+        echo "Pieces of work that name it (scripts/handover.py show NUMBER):"
+        echo "$held" | head -24
+    fi
+    week="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-7d +%Y-%m-%dT%H:%M:%SZ)"
+    for hub in $(cat scripts/hub-issue 2>/dev/null); do
         said="$(for page in 1 2 3; do names="$names" gh api "repos/$repo/issues/$hub/comments?since=$week&per_page=100&page=$page" --jq '
             (env.names | split("\n")) as $n | .[] | .body as $b | [$n[] | select(. as $x | $x != "" and ($b | contains($x)))] as $hit | select($hit | length > 0)
             | "  \(.created_at[0:10]) \($hit | join(", ")): \($b | gsub("[*#`]"; "") | gsub("\\s+"; " ") | .[0:110])\n    \(.html_url)"'; done)"
         if [ -n "$said" ]; then
-            echo "Said about it on the hub issue (#$hub) this week:"
+            echo "Said about it in room #$hub this week:"
             echo "$said" | tail -12
         fi
-    fi
+    done
     exit 0
 fi
 
