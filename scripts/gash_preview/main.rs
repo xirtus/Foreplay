@@ -64,7 +64,7 @@ fn main() {
         let nr = mix(p.map(nn)).normalize();
         let f = frame(p, nr);
         let (col, gl) = match c.tissue {
-            Tissue::Skin(t) => (skin * (-t).exp(), if t.y > 0.8 { 0.5 } else { 0.05 }),
+            Tissue::Skin(t, w) => (skin * (-t).exp(), 0.05 + 0.6 * w),
             Tissue::Raw(c, ..) => (c, 0.6),
         };
         vs.push((mix(p) + f * c.off, (f * c.normal).normalize(), col, gl));
