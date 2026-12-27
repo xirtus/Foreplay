@@ -188,7 +188,7 @@ pub fn log(s: &mut crate::set::Set, l: &Log) {
         let axis = (to - from).normalize();
         let a = axis.any_orthonormal_vector();
         let b = axis.cross(a);
-        let mut p = vec![];
+        let (mut p, mut deep) = (vec![], vec![]);
         for i in 0..=rings {
             let u = i as f32 / rings as f32;
             let mid = bend.map_or(from.lerp(to, u), |f| f(u));
@@ -197,13 +197,23 @@ pub fn log(s: &mut crate::set::Set, l: &Log) {
                 let (sin, cos) = (k as f32 / round as f32 * std::f32::consts::TAU).sin_cos();
                 let out = a * cos + b * sin;
                 let q = mid + out * r[0];
-                let rough = bark * ((noise(q * 9.0) - 0.5) * 0.5 + (noise(q * 31.0) - 0.5) * 0.45 + (noise(q * 90.0) - 0.5) * 0.2);
+                // Bark lies in long plates with cracks between, bare wood has fine cracks along the grain.
+                let long = (q - from).dot(axis);
+                let grain = |fine: f32, along: f32| noise(out * fine + axis * long * along + from);
+                let holds = crate::sheets::smooth(0.44, 0.50, noise(q * 2.7));
+                let crack = |v: f32, wide: f32| 1.0 - crate::sheets::smooth(0.0, wide, (v - 0.5).abs());
+                let plates = -0.10 * crack(grain(4.2, 3.2), 0.05) - 0.05 * crack(grain(9.0, 7.0), 0.05) + 0.05 * (grain(16.0, 22.0) - 0.5);
+                let bare = -0.09 * crack(grain(5.0, 0.9), 0.022) - 0.03 * crack(grain(13.0, 1.6), 0.04) + 0.03 * (grain(30.0, 2.5) - 0.5);
+                let skin = if bark > 0.13 { bare + (0.075 + plates - bare) * holds } else { 0.0 };
+                let rough = skin + bark * ((noise(q * 9.0) - 0.5) * 0.5 + (noise(q * 31.0) - 0.5) * 0.45 + (noise(q * 90.0) - 0.5) * 0.2);
                 let end = if i == rings { axis * (noise(out * 6.0 + from) * 2.5 * r[1]) } else { Vec3::ZERO };
+                deep.push(if bark > 0.13 { (skin - 0.075 * holds).min(0.0) } else { 0.0 });
                 p.push(mid + out * ((r[0] + (r[1] - r[0]) * u) * (1.0 + rough)) + end);
             }
         }
         let last = p.len() as u32;
         p.push(bend.map_or(to, |f| f(1.0)));
+        deep.push(0.0);
         let mut tris = vec![];
         let n = round as u32;
         for i in 0..rings as u32 {
@@ -214,15 +224,15 @@ pub fn log(s: &mut crate::set::Set, l: &Log) {
         }
         tris.extend((0..n).map(|k| [rings as u32 * n + k, rings as u32 * n + (k + 1) % n, last]));
         let normals = foreplay_drape::trim::normals(&p, &tris);
-        let c: Vec<Vec3> = p.iter().zip(&normals).map(|(q, n)| {
+        let c: Vec<Vec3> = p.iter().zip(&normals).zip(&deep).map(|((q, n), deep)| {
             // Grey dead wood, brown where bark still holds; rime on what looks up.
-            let holds = crate::sheets::smooth(0.42, 0.56, noise(*q * 2.7));
-            let wood = Vec3::new(0.17, 0.15, 0.13).lerp(Vec3::new(0.105, 0.070, 0.048), holds) * (0.55 + 0.9 * noise(*q * Vec3::new(24.0, 24.0, 24.0)));
+            let holds = crate::sheets::smooth(0.44, 0.50, noise(*q * 2.7));
+            let wood = Vec3::new(0.27, 0.245, 0.215).lerp(Vec3::new(0.135, 0.090, 0.062), holds) * (0.6 + 0.8 * noise(*q * 24.0)) * (1.0 + deep * 8.0).clamp(0.25, 1.0);
             wood.lerp(Vec3::new(0.80, 0.84, 0.90), (0.5 * (n.y - 0.2) * noise(*q * 14.0) * 2.0).clamp(0.0, 0.75))
         }).collect();
         s.scene.add(&p, &normals, &c, tris.into_iter(), |_| Stuff::Solid { rough: 0.95, coat: 0.05 });
     };
-    tube(l.ends[0], l.ends[1], l.thick, Some(&at), 260, 40, 0.16);
+    tube(l.ends[0], l.ends[1], l.thick, Some(&at), 1000, 150, 0.16);
     // Broken stubs stand off it all round, none where heads go by.
     for k in 0..26 {
         let d = |q: f32| dice(k as f32 * 1.3 + l.ends[0].z, q);
