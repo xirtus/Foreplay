@@ -21,6 +21,7 @@ pub mod glove;
 pub mod ground;
 pub mod human;
 pub mod igloo;
+pub mod machine;
 pub mod mason;
 pub mod roller;
 pub mod stacker;
@@ -38,6 +39,7 @@ use cat::Cat;
 use env::Env;
 use fight::{Fight, Level, Mark};
 use foreplay_gameplay::avatar::{Avatar, AvatarInput};
+use foreplay_motion::duo::Build;
 use foreplay_motion::snowball::{Order, SIDE};
 use foreplay_motion::wade::Wish;
 use ground::SnowGround;
@@ -143,8 +145,8 @@ struct Shown {
     ice_seated: MeshId,
     ice_moving: MeshId,
     ice_seen: (u32, u32),
-    /// the snowcat: body, blade, track cleats
-    cat: [MeshId; 4],
+    /// made when the snowcat is first brought out
+    cat: Option<machine::Machine>,
     rival_ball: MeshId,
     folk: Vec<Vec<MeshId>>,
     bricks: HashMap<usize, MeshId>,
@@ -219,6 +221,8 @@ struct Guests {
     /// the walker as others see them, while they are seen from outside
     you: Option<folk::Actor>,
     drawn: f32,
+    /// whoever drives the snowcat, while they do
+    crew: Option<machine::Crew>,
 }
 impl std::fmt::Debug for Guests {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -981,6 +985,12 @@ impl Play {
             .drive(&mut self.snow, i.walk.x, -i.walk.y, up, dt, |q| {
                 env.push(q, 1.15)
             });
+        let cast = &self.cast.who;
+        let crew = self.cast.crew.get_or_insert_with(|| {
+            let build = cast.as_ref().and_then(|c| c.build(folk::YOU));
+            machine::Crew::new(build.map_or_else(|| Build::plain(1.75), |b| b.0))
+        });
+        crew.step(&self.cat, i.walk.x, -i.walk.y, dt);
         self.body.pos = Vec2::new(self.cat.p.x, self.cat.p.z);
         self.avatar.pos = self.cat.p;
         self.body.vel = Vec2::ZERO;
@@ -1173,6 +1183,7 @@ impl Play {
 
     // ---- drawing ----
     fn show(&mut self, r: &mut Renderer) -> Shown {
+        machine::Machine::prepare();
         let s = &mut self.snow;
         let (right, left, skin) = glove::build(s, 0.0025);
         let (body, body_skin) = body::build(s);
@@ -1203,12 +1214,7 @@ impl Play {
                 id
             },
             ice_seen: (u32::MAX, u32::MAX),
-            cat: [
-                r.mesh(&self.cat.body),
-                r.mesh(&self.cat.blade),
-                r.mesh(&none),
-                r.mesh(&self.cat.cabin),
-            ],
+            cat: None,
             rival_ball: r.mesh(&self.fight.ball),
             folk: vec![],
             bricks: HashMap::new(),
@@ -1255,6 +1261,7 @@ impl Play {
             wet: smooth(-0.8, 2.0, self.snow.f.temp),
             near: (eye.p + ahead * 1.6, 3.2),
             mark: if first { self.mark } else { Vec4::ZERO },
+            cab: if self.cat.here { machine::cab(&self.cat) } else { Vec4::ZERO },
             flake_wind: self.drift,
             wake: eye.p.extend(0.25),
             focus: (2.0, 0.0),
@@ -1421,62 +1428,39 @@ impl Play {
         }
         // the snowcat
         if self.cat.here {
-            let (c, q) = (&self.cat, self.cat.turn());
-            let red = Mat::stuff(
-                -1.0,
-                Vec3::new(0.40, 0.030, 0.014),
-                Vec3::new(0.03, 0.032, 0.036),
-            );
-            let orange = Mat::stuff(
-                -1.0,
-                Vec3::new(0.55, 0.27, 0.02),
-                Vec3::new(0.05, 0.05, 0.055),
-            );
-            for (mesh, mat, show) in [
-                (sh.cat[0], red.at(c.p, q, 1.0), true),
-                (sh.cat[1], orange.at(c.blade_at(), q, 1.0), true),
-                (sh.cat[3], red.at(c.p, q, 1.0), true),
-            ] {
-                f.draws.push(Draw {
-                    mesh,
-                    paint: Paint::Stuff,
-                    mat,
-                    cast: true,
-                    show,
-                });
+            let m = sh.cat.get_or_insert_with(|| machine::Machine::new(r));
+            m.draws(&self.cat, self.cast.crew.as_ref(), self.time, &mut f.draws);
+            if self.cat.on {
+                // the sharp shadows go to the machine
+                f.near = (machine::inside(&self.cat, Vec3::new(0.0, 0.8, 0.5)), 3.0);
             }
-            let m = c.cleats();
-            r.refill(sh.cat[2], &m.v, &m.i);
-            f.draws.push(Draw {
-                mesh: sh.cat[2],
-                paint: Paint::Stuff,
-                mat: Mat::stuff(
-                    -1.0,
-                    Vec3::new(0.04, 0.042, 0.046),
-                    Vec3::new(0.04, 0.042, 0.046),
-                ),
-                cast: true,
-                show: true,
-            });
         }
         // everybody whom the cast plays
         if let Some(cast) = &mut self.cast.who {
             let rivals = self.fight.rivals.iter().filter(|_| self.fight.on).map(|f| f.actor.as_ref());
             let you = (!first).then_some(self.cast.you.as_ref()).flatten();
             let now: Vec<_> = rivals.enumerate().chain([(folk::YOU, you)]).filter_map(|(k, a)| Some((k, &a?.now))).collect();
-            let played = cast.draw(&now, self.time - self.cast.drawn);
+            let since = self.time - self.cast.drawn;
+            let mut played = cast.draw(&now, since);
+            let mut who: Vec<usize> = now.iter().map(|n| n.0).collect();
+            if let Some(c) = self.cast.crew.as_ref().filter(|_| self.cat.on) {
+                who.push(folk::YOU);
+                played.push(cast.drive(&c.now, since));
+            }
             self.cast.drawn = self.time;
-            for ((k, _), seen) in now.iter().zip(&played) {
+            for (k, seen) in who.iter().zip(&played) {
                 sh.folk.resize_with(sh.folk.len().max(k + 1), Vec::new);
                 for (n, one) in seen.iter().enumerate() {
                     if sh.folk[*k].len() == n {
                         sh.folk[*k].push(r.mesh(&Mesh::default()));
                     }
                     r.folk(sh.folk[*k][n], one.points.as_flattened(), &one.tris, &one.colours);
+                    let mut mat = Mat::stuff(0.0, Vec3::ONE, Vec3::ONE);
+                    mat.cake.x = f32::from(u8::from(self.cat.on && *k == folk::YOU));
                     f.draws.push(Draw {
                         mesh: sh.folk[*k][n],
                         paint: Paint::Folk,
-                        mat: Mat::stuff(0.0, Vec3::ONE, Vec3::ONE),
+                        mat,
                         cast: true,
                         show: true,
                     });

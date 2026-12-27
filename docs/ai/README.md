@@ -92,6 +92,7 @@ Tessera (`tessera`), MapSynth (`matsynth`), Skate v2 (`skate`), Voyager
 | Characters, rigs, hair/garments, Meshy intake | [CHARACTERS.md](CHARACTERS.md) | Persona for parametrized characters; GLB intake for Meshy rosters; existing player rig binding |
 | Procedural internal anatomy, muscle/tissue VBD, skin transfer | [ANATOMY.md](ANATOMY.md) | `foreplay-anatomy` canonical SoA blob; `foreplay-render::anatomy::{asset_bridge,solver,skin}` |
 | Ocean, rivers, pools, buoyancy, water queries | [WATER_NEPTUNE.md](WATER_NEPTUNE.md) | Neptune for water behaviour/rendering; `WorldQuery::water`/`water_at` for gameplay |
+| People and animals that live by themselves, injuries, hunts | [ERIS.md](ERIS.md) | `foreplay-eris` (`living::World`); bodies through `World::embody` |
 | Waterfall authoring and contacts | [WATERFALLS.md](WATERFALLS.md) | Authored river/bed/spillway plus Neptune waterfall and plunge couplings |
 | Shooting, projectiles, hit feedback | [COMBAT_SISKO.md](COMBAT_SISKO.md) | Sisko for projectile/hit results; Foreplay owns input/camera/animation; Oxide owns gear/ammo |
 | Survival, inventory, building, saves, co-op | [OXIDE.md](OXIDE.md) | `oxide-mst` fixed-tick authoritative world; native player adapter |

@@ -7,6 +7,7 @@ use super::{Event, c3};
 use crate::field::rho_for_pressure;
 use crate::{Snow, v3};
 use bevy_math::{Quat, Vec2, Vec3};
+use foreplay_motion::cab::Driving;
 use foreplay_motion::duo::Build;
 use foreplay_motion::snowball::{Playing, Thrower};
 use foreplay_motion::wade::Wish;
@@ -38,6 +39,15 @@ impl Surface {
     pub fn new(points: usize, tris: Vec<u32>) -> Self {
         Surface { points: Vec::with_capacity(points), colours: Vec::with_capacity(points), tris }
     }
+    /// The same somewhere else.
+    #[must_use]
+    pub fn moved(mut self, at: Vec3, turn: Quat) -> Self {
+        for p in &mut self.points {
+            let (q, n) = (at + turn * Vec3::new(p[0], p[1], p[2]), turn * Vec3::new(p[3], p[4], p[5]));
+            p[..6].copy_from_slice(&[q.x, q.y, q.z, n.x, n.y, n.z]);
+        }
+        self
+    }
     pub fn point(&mut self, at: Vec3, out: Vec3, colour: Vec3, made: Made) {
         self.points.push([at.x, at.y, at.z, out.x, out.y, out.z, f32::from(made as u8), 0.0]);
         self.colours.push(colour.into());
@@ -52,6 +62,10 @@ pub trait Cast {
     /// Everything there is to see of each, `dt` seconds after the last time. All at once, so that
     /// they can share the cores.
     fn draw(&mut self, now: &[(usize, &Playing)], dt: f32) -> Vec<Vec<Surface>>;
+    /// The same of [`YOU`] in the cab of the snowcat. Nobody is seen there unless a cast has somebody.
+    fn drive(&mut self, _now: &Driving, _dt: f32) -> Vec<Surface> {
+        vec![]
+    }
 }
 
 /// The body of one rival.

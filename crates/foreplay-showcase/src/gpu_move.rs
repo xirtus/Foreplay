@@ -8,8 +8,10 @@
 //!
 //! `FP_GPU_MOVE=0` sends everything whole.
 
+use crate::far::Far;
 use crate::mesh::{Mesh, Vertex};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Sent whole until it has come this often, so that what changes all the time never gets a look.
 const KNOWN_FROM: u32 = 2;
@@ -124,7 +126,7 @@ struct Look {
 
 impl Look {
     fn bytes(&self) -> u64 {
-        self.kept.as_ref().map_or(0, |k| k.verts.size() + k.indices.size())
+        self.kept.as_ref().map_or(0, |k| k.verts.size() + k.indices.size() + k.far.bytes())
     }
 }
 
@@ -132,6 +134,7 @@ struct Kept {
     /// What does not move of each vertex, all but its first [`MOVING`] words.
     verts: wgpu::Buffer,
     indices: wgpu::Buffer,
+    far: Far,
     /// For this generation of the shared buffers.
     bg: Option<(u64, wgpu::BindGroup)>,
 }
@@ -148,6 +151,7 @@ pub(crate) struct Moved {
     pub indices: wgpu::Buffer,
     pub count: u32,
     pub base: i32,
+    pub far: Far,
 }
 
 pub(crate) struct Mover {
@@ -234,8 +238,8 @@ impl Mover {
     }
 
     /// Takes `m`, whose [`look_of`] is `look`; `None` when it has to be sent whole, because the
-    /// look is new or this frame's buffer is full.
-    pub fn add(&mut self, device: &wgpu::Device, look: u64, m: &Mesh) -> Option<Moved> {
+    /// look is new or this frame's buffer is full. `radius` and `cell`: see [`Far::want`].
+    pub fn add(&mut self, device: &wgpu::Device, look: u64, m: &Arc<Mesh>, radius: f32, cell: f32) -> Option<Moved> {
         if ((self.moved.len() + m.vertices.len()) * WORDS * 4) as u64 > self.most {
             return None;
         }
@@ -259,6 +263,7 @@ impl Mover {
             l.kept = Some(Kept {
                 verts: buffer("look", bytemuck::cast_slice(&still(m)), wgpu::BufferUsages::STORAGE),
                 indices: buffer("look indices", bytemuck::cast_slice(&m.indices), wgpu::BufferUsages::INDEX),
+                far: Far::default(),
                 bg: None,
             });
             self.kept += bytes;
@@ -267,7 +272,10 @@ impl Mover {
         self.jobs.push(Job { look, count: m.vertices.len() as u32, to: to as u32 });
         // filled in by `pack`, all together
         self.moved.resize(to + m.vertices.len(), [0; 4]);
-        l.kept.as_ref().map(|k| Moved { indices: k.indices.clone(), count: m.indices.len() as u32, base: to as i32 })
+        l.kept.as_mut().map(|k| {
+            k.far.want(device, m, radius, cell);
+            Moved { indices: k.indices.clone(), count: m.indices.len() as u32, base: to as i32, far: k.far.clone() }
+        })
     }
 
     /// Lets go of looks that nobody has this frame, the longest unseen first, until `bytes` more fit.

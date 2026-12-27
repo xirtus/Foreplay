@@ -10,6 +10,8 @@ Every garment is numbers. There are three kinds, and an outfit mixes them.
 
 See them all: `cargo run --release -p foreplay-persona --example dressed -- out.png who=Luca wear=everyday list=1`.
 
+Fitted clothes cut like real ones, with set-in sleeves, and a pattern screen come beside these: [Drape 2](design/drape2.md).
+
 ## A new sewn garment
 
 Add a line to `CLOSET`. `Design` says how it is cut:

@@ -37,6 +37,14 @@ pub enum PlaceKind {
     Meadow,
     Woods,
     Ridge,
+    /// Rocks and beaches at the sea where seals rest.
+    Rocks,
+    Kelp,
+    /// The sea near the shore, and over the canyon.
+    Shallows,
+    Deep,
+    /// Beyond the map, for whoever is away. Nobody meets there.
+    Offshore,
 }
 
 impl PlaceKind {
@@ -44,6 +52,13 @@ impl PlaceKind {
         matches!(
             self,
             Self::Waterhole | Self::Meadow | Self::Woods | Self::Ridge
+        ) || self.sea()
+    }
+
+    pub fn sea(self) -> bool {
+        matches!(
+            self,
+            Self::Rocks | Self::Kelp | Self::Shallows | Self::Deep | Self::Offshore
         )
     }
 
@@ -68,7 +83,7 @@ impl PlaceKind {
     /// Places where somebody can hide, or be robbed without being seen.
     pub fn cover(self) -> f32 {
         match self {
-            Self::Woods => 0.9,
+            Self::Woods | Self::Kelp => 0.9,
             Self::Ridge => 0.7,
             Self::Park => 0.35,
             Self::Meadow | Self::Waterhole => 0.25,

@@ -68,6 +68,10 @@ pub struct Matcher {
     pub db: Arc<Database>,
     pub sim: Simulation,
     pub cur: usize,
+    /// How much of the way to the next frame is done, and how fast it plays: whoever spares a leg
+    /// hurries over it ([`crate::reflex::Aches`]).
+    part: f32,
+    pub pace: f32,
     pos: Vec3,
     yaw: f32,
     inert: Inertializer,
@@ -102,6 +106,8 @@ impl Matcher {
             db,
             sim: Simulation::new(pos, yaw),
             cur,
+            part: 0.0,
+            pace: 1.0,
             pos,
             yaw,
             inert: Inertializer::new(joints, 0.1),
@@ -128,7 +134,7 @@ impl Matcher {
         let from = self.cur + self.db.fps as usize / 2;
         let down = |i: &usize| self.db.frames[*i].contact[foot] && !self.db.frames[*i - 1].contact[foot];
         if let Some(i) = (from..end).find(down) {
-            self.cur = i;
+            (self.cur, self.part) = (i, 0.0);
             self.shown = pose_vel(&self.db, i);
         }
     }
@@ -144,10 +150,12 @@ impl Matcher {
             let f = db.frames.get(self.cur + n).filter(|f| f.clip == db.frames[self.cur].clip)?;
             if f.contact[k] {
                 let at = Vec3::from_slice(&f.raw[k * 3..k * 3 + 3]);
-                return Some((n as f32 / db.fps, pos + yaw_quat(yaw) * at));
+                let frames = (n as f32 - self.part).max(0.0);
+                return Some((frames / db.fps / self.pace.max(0.1), pos + yaw_quat(yaw) * at));
             }
-            pos += yaw_quat(yaw) * f.step_pos;
-            yaw += f.step_yaw;
+            let part = if n == 0 { 1.0 - self.part } else { 1.0 };
+            pos += yaw_quat(yaw) * f.step_pos * part;
+            yaw += f.step_yaw * part;
         }
         None
     }
@@ -167,6 +175,7 @@ impl Matcher {
         };
         self.yaw = crate::skeleton::yaw_of(now.rot[0]);
         self.cur = db.clip_index(clip).map_or(self.cur, |c| db.clip_start[c]);
+        self.part = 0.0;
         self.start_on(down);
         let to = pose_vel(&db, self.cur);
         self.pos = now.pos[0].with_y(0.0) - yaw_quat(self.yaw) * to.hips.with_y(0.0);
@@ -246,22 +255,55 @@ impl Matcher {
         self.advance(&Wish { velocity, facing }, out);
     }
 
+    /// The pose where it plays now, with the speeds it has at that pace.
+    fn between(&self, db: &Database) -> PoseVel {
+        let mut p = pose_vel(db, self.cur);
+        if self.part > 0.0 && db.frames[self.cur].runway > 0 {
+            let next = pose_vel(db, self.cur + 1);
+            for (a, b) in p.rot.iter_mut().zip(&next.rot) {
+                *a = a.slerp(*b, self.part);
+            }
+            for (a, b) in p.ang.iter_mut().zip(&next.ang) {
+                *a = a.lerp(*b, self.part);
+            }
+            p.hips = p.hips.lerp(next.hips, self.part);
+            p.hips_vel = p.hips_vel.lerp(next.hips_vel, self.part);
+        }
+        if self.pace != 1.0 {
+            p.ang.iter_mut().for_each(|a| *a *= self.pace);
+            p.hips_vel *= self.pace;
+        }
+        p
+    }
+
     fn advance(&mut self, wish: &Wish, out: &mut Output) {
         let db = self.db.clone();
         let db = &*db;
         let dt = 1.0 / db.fps;
         // Play on.
-        let f = &db.frames[self.cur];
         let banned = |m: &Self| !m.allowed.get(db.frames[m.cur].clip).copied().unwrap_or(true);
-        let mut forced = f.runway == 0;
-        // Root motion of the frame being left.
-        self.pos += yaw_quat(self.yaw) * f.step_pos;
-        self.yaw = wrap_pi(self.yaw + f.step_yaw);
-        if !forced {
+        let mut forced = false;
+        let mut goes = self.pace.clamp(0.1, 3.0);
+        while goes > 1e-4 {
+            // Root motion of the frame being left.
+            let f = &db.frames[self.cur];
+            let by = goes.min(1.0 - self.part);
+            self.pos += yaw_quat(self.yaw) * f.step_pos * by;
+            self.yaw = wrap_pi(self.yaw + f.step_yaw * by);
+            goes -= by;
+            self.part += by;
+            if self.part < 1.0 - 1e-4 {
+                continue;
+            }
+            self.part = 0.0;
+            if f.runway == 0 {
+                forced = true;
+                break;
+            }
             self.cur += 1;
             forced = db.frames[self.cur].runway == 0;
         }
-        forced |= banned(self);
+        forced |= banned(self) || db.frames[self.cur].runway == 0;
         self.since_search += 1;
         if forced || self.since_search >= self.search_every {
             self.since_search = 0;
@@ -274,7 +316,7 @@ impl Matcher {
             if forced || (!near && cost + self.stay < cur_cost) {
                 let dst = pose_vel(db, best);
                 self.inert.transition(&self.shown, &dst);
-                self.cur = best;
+                (self.cur, self.part) = (best, 0.0);
                 self.transitions += 1;
             }
         }
@@ -292,7 +334,7 @@ impl Matcher {
         }
         self.yaw = wrap_pi(self.yaw + wrap_pi(self.sim.yaw - self.yaw) * k);
         // Pose.
-        let mut p = pose_vel(db, self.cur);
+        let mut p = self.between(db);
         self.inert.apply(&mut p, dt);
         self.shown = p.clone();
         place(db, &p, self.pos, self.yaw, out);
