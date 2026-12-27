@@ -21,10 +21,12 @@
 //! they are trained or when somebody goes down on the pavement. Bones are broken by cars,
 //! heights, machines and age.
 
+use crate::inner::{Source, Word};
 use crate::living::land::PlaceId;
 use crate::living::life::*;
 use crate::living::nature::YEAR;
 use crate::living::story::{EventId, What};
+use crate::living::stuff::{Spot, Stuff};
 use crate::living::world::World;
 
 /// What an injury gets in the way of.
@@ -134,6 +136,11 @@ impl Blow {
             spot: None,
             hard,
         }
+    }
+
+    pub fn at(mut self, spot: Site) -> Self {
+        self.spot = Some(spot);
+        self
     }
 }
 
@@ -363,6 +370,28 @@ impl Wound {
     /// Worth telling others about.
     pub fn is_bad(self) -> bool {
         self.facts().worst >= 0.3
+    }
+
+    /// Hourly blood-loss rate (on the 0..=1 health scale) while this wound is open and untreated.
+    /// GUESS: scaled so untreated arterial/organ hemorrhage kills in ~5-11 hours while minor
+    /// lacerations self-clot and concussions, bruises, sprains and closed fractures do not bleed.
+    pub const fn bleed_rate(self) -> f32 {
+        match self {
+            Self::LostArm => 0.18,
+            Self::ShotBody => 0.14,
+            Self::TornSpleen => 0.11,
+            Self::ShotLeg => 0.09,
+            Self::ShotArm | Self::TornLeg => 0.06,
+            Self::TornArm => 0.05,
+            Self::TornBack => 0.035,
+            Self::LostFinger => 0.025,
+            Self::DeepCut => 0.02,
+            Self::CrackedSkull => 0.015,
+            Self::LostFingertip => 0.012,
+            Self::SplitBrow | Self::CrushedFinger => 0.008,
+            Self::CutHand | Self::CutFoot => 0.004,
+            _ => 0.0,
+        }
     }
 
     pub fn name(self) -> &'static str {
@@ -658,13 +687,160 @@ impl World {
                 self.wounds(id, Blow { how, spot, hard }, by, e);
             }
         }
-        if let Some(d) = by.filter(|&d| d != id && self.beings[id as usize].alive) {
-            self.warm(id, d, -0.4, e);
+        let around = self.witnesses(here, id, by.unwrap_or(id));
+        let severe = harm >= 0.2 || !self.beings[id as usize].alive || !self.can_stand(id);
+        if let Some(driver) = by.filter(|&d| d != id && self.is_person(d)) {
+            if self.beings[id as usize].alive {
+                let drop = if severe { -0.6 } else { -0.4 };
+                self.warm(id, driver, drop, e);
+                if severe {
+                    let now = self.now;
+                    let t = self.who_mut(id).tie_mut(driver);
+                    t.foes = true;
+                    t.fought = now;
+                    t.sore = e;
+                }
+            }
+            if severe {
+                let dead = !self.beings[id as usize].alive;
+                let reporter = around
+                    .first()
+                    .copied()
+                    .or_else(|| self.beings[id as usize].alive.then_some(id));
+                if let Some(reporter) = reporter {
+                    let days = if dead { 40.0 } else { 6.0 };
+                    let fine = if dead { 80_000 } else { 30_000 };
+                    self.beings[driver as usize].threads.law = e;
+                    self.report(reporter, e, here, driver, true, days, fine);
+                }
+            }
         }
         let b = &self.beings[id as usize];
         if b.alive && (b.health < 0.45 || !self.can_stand(id)) {
-            let around = self.witnesses(here, id, by.unwrap_or(id));
             self.somebody_helps(id, &around, here, e);
+        }
+    }
+
+    /// A live bystander in the game saw `victim` get hurt (possibly `by` someone): registers
+    /// shock/hearsay, grudge, police report (when severe and not yet reported), and clinic help.
+    pub fn witness_harm(&mut self, witness: Id, victim: Id, by: Option<Id>, severe: bool) {
+        if witness == victim
+            || Some(witness) == by
+            || !self.is_person(witness)
+            || !self.is_person(victim)
+            || !self.beings[witness as usize].alive
+            || matches!(
+                self.beings[witness as usize].act,
+                Act::Sleep | Act::Jail | Act::Heal
+            )
+        {
+            return;
+        }
+        self.own_dice(witness.into());
+        let offender = by.filter(|&d| d != victim && d != witness && self.is_person(d));
+        let cause = self.beings[victim as usize].threads.body;
+        let here = self.beings[victim as usize].at;
+        let worth = if severe { -0.8 } else { -0.45 };
+        if cause != 0 {
+            let about = offender.unwrap_or(victim);
+            let now = f64::from(self.now);
+            if self.who_mut(witness).hearsay.learn(Word {
+                event: cause,
+                about,
+                worth,
+                source: Source::Saw,
+                passed: 0,
+                when: now,
+            }) {
+                self.hears_of_danger(witness, cause, if severe { 0.7 } else { 0.4 });
+                if let Some(d) = offender {
+                    self.warm(witness, d, worth * 0.4, cause);
+                }
+            }
+        } else if let Some(d) = offender {
+            self.warm(witness, d, worth * 0.4, 0);
+        }
+        if severe
+            && cause != 0
+            && let Some(d) = offender
+        {
+            let recently_reported = self.cases.iter().any(|c| {
+                c.open
+                    && c.who == d
+                    && (c.crime == cause
+                        || self.book.events[c.crime as usize].when + 10 * MINUTE >= self.now)
+            });
+            if !recently_reported {
+                let dead = !self.beings[victim as usize].alive;
+                let days = if dead { 40.0 } else { 6.0 };
+                let fine = if dead { 80_000 } else { 30_000 };
+                self.beings[d as usize].threads.law = cause;
+                self.report(witness, cause, here, d, true, days, fine);
+            }
+        }
+        let b = &self.beings[victim as usize];
+        let already_healing = b.act == Act::Heal
+            || b.trip
+                .as_ref()
+                .is_some_and(|t| t.plan.act == Act::Heal);
+        if b.alive && !already_healing && (b.health < 0.45 || !self.can_stand(victim)) {
+            self.somebody_helps(victim, &[witness], here, cause);
+        }
+    }
+
+    /// Hyperextension of a joint past its comfort limit by `past_rad` radians (e.g. from a
+    /// physics ragdoll or grapple). Ignores non-finite or small angles (`< 0.15` rad, ~8.6 deg).
+    ///
+    /// GUESS: biomechanical damage bands past the physiological stop:
+    /// - `0.15..=0.45` rad (~8.6-25.8 deg): soft ligament/muscle strain or sprain
+    /// - `0.45..=0.80` rad (~25.8-45.8 deg): joint dislocation or severe ligament twist
+    /// - `> 0.80` rad (> 45.8 deg): peri-articular / limb fracture
+    pub fn joint_strain(&mut self, id: Id, spot: Site, past_rad: f32, by: Option<Id>) {
+        if !past_rad.is_finite()
+            || past_rad < 0.15
+            || !self.is_person(id)
+            || !self.beings[id as usize].alive
+            || self.who(id).age < 18
+        {
+            return;
+        }
+        self.own_dice(id.into());
+        self.feel(id);
+        let (how, target, hard, drop) = if past_rad <= 0.45 {
+            let hard = match spot {
+                Site::Knee => 0.12,
+                Site::Hand => 0.16,
+                Site::Foot | Site::Thigh => 0.18,
+                Site::Shoulder | Site::Back => 0.20,
+                _ => 0.15,
+            };
+            (How::Fall, spot, hard, 0.04)
+        } else if past_rad <= 0.80 {
+            match spot {
+                Site::Hand => (How::Fist, Site::Hand, 0.20, 0.10),
+                Site::Foot => (How::Fall, Site::Foot, 0.22, 0.10),
+                _ => (How::Fall, spot, 0.35, 0.10),
+            }
+        } else {
+            let (target, hard) = match spot {
+                Site::Knee => (Site::Shin, 0.65),
+                Site::Hand | Site::Foot => (spot, 0.55),
+                Site::Shoulder | Site::Shin => (spot, 0.65),
+                Site::Back => (spot, 0.70),
+                Site::Thigh => (spot, 0.72),
+                _ => (spot, 0.68),
+            };
+            (How::Fall, target, hard, 0.20)
+        };
+        let here = self.beings[id as usize].at;
+        let from = by.filter(|&d| d != id && self.is_person(d));
+        let e = self.note(What::Accident, id, from, Some(here), 0, how as i64);
+        self.weakens(id, drop, from, e);
+        if self.beings[id as usize].alive {
+            self.wounds(id, Blow::new(how, hard).at(target), from, e);
+            if let Some(d) = from {
+                self.warm(id, d, -0.25, e);
+            }
         }
     }
 
@@ -773,7 +949,11 @@ impl World {
         // Whoever walks to work on it keeps it from mending.
         let b = &self.beings[id as usize];
         let on_it = b.trip.is_some() || matches!(b.act, Act::Work | Act::Patrol);
-        let mut bleeds = 0.0f32;
+        let in_clinic = b.act == Act::Heal && b.trip.is_none();
+        let now = self.now;
+        let mut total_bleed = 0.0f32;
+        let mut worst_bleed = 0.0f32;
+        let mut bleed_cause: EventId = 0;
         self.who_mut(id).injuries.retain_mut(|i| {
             if i.bad > i.stays {
                 let rest = if on_it && i.part() == Part::Leg {
@@ -785,8 +965,28 @@ impl World {
                 if i.bad == i.stays && i.stays > 0.0 {
                     settled.push(*i);
                 }
-                if i.is_open() && i.what.facts().tissue == Tissue::Organ {
-                    bleeds = bleeds.max(i.bad - 0.6);
+            }
+            if !in_clinic && i.care != Care::Treated && !i.is_old() {
+                let rate = i.what.bleed_rate();
+                if rate > 0.0 {
+                    let f = i.what.facts();
+                    let scale = (i.bad / f.worst.max(1e-4)).clamp(0.0, 1.0);
+                    // GUESS: minor external lacerations clot over ~8 hours; major vascular or
+                    // internal organ hemorrhage continues until treated at a clinic.
+                    let clot = if rate <= 0.025 && i.what != Wound::CrackedSkull {
+                        let age_h = now.saturating_sub(i.since) as f32 / HOUR as f32;
+                        (1.0 - age_h / 8.0).max(0.0)
+                    } else {
+                        1.0
+                    };
+                    let b_rate = rate * scale * clot;
+                    if b_rate > 0.0 {
+                        total_bleed += b_rate;
+                        if b_rate > worst_bleed {
+                            worst_bleed = b_rate;
+                            bleed_cause = i.event;
+                        }
+                    }
                 }
             }
             i.bad > 0.0
@@ -794,10 +994,35 @@ impl World {
         for i in settled {
             self.note(What::Maimed, id, None, None, i.event, i.what as i64);
         }
-        // Something torn inside does not wait.
-        if bleeds > 0.0 {
-            let b = &mut self.beings[id as usize];
-            b.health = (b.health - 0.03 * bleeds).max(0.1);
+        // Open vascular or internal hemorrhage does not wait.
+        if total_bleed > 0.0 {
+            let health = self.beings[id as usize].health;
+            // GUESS: hypovolemic shock accelerates deterioration below 35% health.
+            let shock = if health < 0.35 {
+                1.0 + 1.5 * ((0.35 - health) / 0.35)
+            } else {
+                1.0
+            };
+            let loss = total_bleed * shock;
+            let cause = if bleed_cause != 0 {
+                bleed_cause
+            } else {
+                self.beings[id as usize].threads.body
+            };
+            self.weakens(id, loss, None, cause);
+            if loss >= 0.04
+                && self.beings[id as usize].alive
+                && self.beings[id as usize].trip.is_none()
+            {
+                let here = self.beings[id as usize].at;
+                self.spill(
+                    Spot::At(here),
+                    Stuff::Blood,
+                    (loss * 1200.0).min(400.0),
+                    cause,
+                    Some(id),
+                );
+            }
         }
     }
 

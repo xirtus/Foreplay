@@ -677,6 +677,22 @@ impl World {
         let worn = (p.strain.0 - 0.35).max(0.0);
         let sad = matches!(b.act, Act::Mourn(_));
         let glad = matches!(b.act, Act::Date(_) | Act::Party(_));
+        let injury_pain = p
+            .injuries
+            .iter()
+            .filter(|i| i.bad > 0.0)
+            .map(|i| {
+                let factor = if i.stays > 0.0 && i.bad <= i.stays + 0.001 {
+                    0.15
+                } else if i.is_open() {
+                    0.85
+                } else {
+                    0.35
+                };
+                factor * i.bad
+            })
+            .fold(0.0f32, f32::max)
+            .clamp(0.0, 1.0);
         let beneath = Feels {
             happy: 0.25 * mood.max(0.0) + if glad { 0.35 } else { 0.0 },
             sad: 0.25 * (-mood).max(0.0)
@@ -684,7 +700,7 @@ impl World {
                 + if sad { 0.6 } else { 0.0 }
                 + 0.3 * (0.4 - b.health).max(0.0),
             angry: 0.4 * worn * p.nature.hot,
-            pain: 0.5 * (0.5 - b.health).max(0.0),
+            pain: (0.5 * (0.5 - b.health).max(0.0)).max(injury_pain),
             ..Feels::CALM
         };
         all.and(beneath, 1.0)

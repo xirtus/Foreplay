@@ -445,6 +445,7 @@ impl What {
             Mugged => -0.9,
             StoleLetGo => return other.map(|o| (o, -0.5)),
             CaughtBurglar | FoughtOffMugger => return other.map(|o| (o, -0.8)),
+            Accident => return other.filter(|&o| o != who).map(|o| (o, -0.75)),
             _ => return None,
         };
         Some((who, worth))
@@ -634,9 +635,10 @@ impl What {
             Scared => [SHOCK, NONE, NONE],
             Crashed | ShotByMistake => [SHOCK, SHOCK, SHOCK],
             CrashedAlone | HitAnimal | LeftLying => [SHOCK, NONE, SHOCK],
+            Accident => [Feels { pain: 0.8, ..SHOCK }, SHOCK, SHOCK],
             Arrested => [LOST, NONE, NONE],
             Relived => [AFRAID, NONE, NONE],
-            Injured => [Feels { pain: 1.0, ..LOST }, NONE, NONE],
+            Injured => [Feels { pain: 1.0, ..LOST }, NONE, SHOCK],
             Evicted | FellIll => [LOST, NONE, NONE],
             // What they mourn or miss.
             Died => [NONE, NONE, SAD],
