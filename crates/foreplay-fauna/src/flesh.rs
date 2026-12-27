@@ -1103,7 +1103,7 @@ impl Plan {
                     let ring = (-((about - 0.52) / 0.10).powi(2)).exp() * smooth(0.95, 0.75, about);
                     let spine = (-((v * side - 0.12) / 0.13).powi(2)).exp() * smooth(0.02, 0.12, t) * smooth(0.42, 0.26, t);
                     let ripple = (t * 46.0 + 2.5 * v * v).sin() * smooth(0.50, 0.66, t) * smooth(0.95, 0.80, t) * smooth(0.8, 0.4, v.abs());
-                    self.ear[0] * tall * (0.15 * ring + 0.22 * spine + 0.018 * ripple)
+                    self.ear[0] * tall * (0.15 * ring + 0.22 * spine + if self.name == "brown rat" { 0.005 } else { 0.018 } * ripple)
                 } else {
                     0.0
                 };

@@ -615,15 +615,15 @@ impl Skin {
         }
         // Grizzled: brown and buff bands under black guard hairs, darkest along
         // the back; the belly pale grey.
-        let brown = vec3(0.168, 0.118, 0.072).lerp(vec3(0.130, 0.102, 0.074), self.tint);
+        let brown = vec3(0.176, 0.124, 0.078).lerp(vec3(0.140, 0.108, 0.078), self.tint);
         let pale = vec3(0.36, 0.325, 0.28);
         let streak = noise(p.q * vec3(80.0, 60.0, 30.0), self.seed + 3);
-        let mut c = brown * (1.0 + p.mottle + 0.48 * streak);
-        let mut hair = 0.100;
+        let mut c = brown * (1.0 + p.mottle + 0.26 * streak);
+        let mut hair = 0.125;
         blend(&mut c, brown * 0.42, smooth(0.42, 0.60, p.q.y + p.w * 0.05) * 0.65);
         if p.on != bone::HEAD {
             let low = if p.on >= bone::LEGS { 0.13 } else { 0.0 };
-            blend(&mut c, pale, smooth(0.27 - low, 0.15 - low, p.q.y + p.w * 0.06) * 0.75);
+            blend(&mut c, pale, smooth(0.31 - low, 0.19 - low, p.q.y + p.w * 0.05) * 0.85);
         }
         if p.on == bone::TAIL {
             // About 200 rings of scales with short stiff hairs; dark above,

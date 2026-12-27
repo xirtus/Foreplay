@@ -587,7 +587,9 @@ impl Beast {
                     } else if !matches!(plan.name, "lynx" | "bobcat" | "house cat" | "leopard" | "tiger") {
                         // A ruff hangs; it does not bristle.
                         let stand = if matches!(on, bone::HEAD | bone::NAPE | bone::NECK) { 0.55 } else { STAND };
-                        Fall { stand, salt: 1.0, hang: 0.0, tufted: false, sleek: 0.0 }
+                        // A rat's lies sleek along its body.
+                        let (stand, sleek) = if plan.name == "brown rat" { (0.60 * stand, 0.45) } else { (stand, 0.0) };
+                        Fall { stand, salt: 1.0, hang: 0.0, tufted: false, sleek }
                     } else {
                         // Close on the face, in small locks; a ruff hangs and does not bristle.
                         let (stand, salt) = match on {
