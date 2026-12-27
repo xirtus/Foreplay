@@ -433,6 +433,9 @@ pub struct IslandGame {
     pub pose_aside: bool,
     /// Whom the camera watches of the townspeople: the first of these who is out.
     watched: Vec<Watch>,
+    /// The camera is to stand still and turn after one of them (`still;` before the names), and
+    /// where it stands, whom it follows and where it looks once it does.
+    still: Option<Option<(Vec3, usize, Vec3)>>,
     /// Who stands in the middle of the picture, what they do and what is wrong with them.
     beheld: Option<(String, String, Vec<String>)>,
     fov: f32,
@@ -865,6 +868,7 @@ impl IslandGame {
             pose_aside: false,
             beheld: None,
             watched: watch(&std::env::var("FP_WATCH_LIFE").unwrap_or_default()),
+            still: None,
             fov: 68.0,
             fov_scale: 1.0,
             shake: 0.0,
@@ -2308,6 +2312,13 @@ impl Game for IslandGame {
             Some(((at, yaw), far, a, high)) => (at + Vec3::new((yaw + a).sin() * far, high.unwrap_or(1.25 + 0.12 * far), (yaw + a).cos() * far), at + Vec3::Y * high.unwrap_or(0.95)),
             None => (eye, target),
         };
+        let (eye, target) = match self.stands_still(dt, t) {
+            Some(shot) => {
+                self.fov = LENS;
+                shot
+            }
+            None => (eye, target),
+        };
         // the camera was somewhere else (at the start, or after a jump across the island)
         if eye.distance(from) > 8.0 {
             raiders = self.combat.draw_people(eye, &world, t);
@@ -2412,7 +2423,50 @@ impl Game for IslandGame {
     }
 
     fn watches(&mut self, whom: &str) {
+        let (still, whom) = whom.strip_prefix("still;").map_or((false, whom), |w| (true, w));
         self.watched = watch(whom);
+        self.still = still.then_some(None);
+    }
+}
+
+/// The lens of a camera that stands still, degrees from top to bottom.
+const LENS: f32 = 42.0;
+
+impl IslandGame {
+    /// Eye and target of a camera on its own feet that turns after one person of the crowd. It
+    /// takes the first who can be seen without a break for four and a half seconds; whoever walks
+    /// comes towards it.
+    fn stands_still(&mut self, dt: f32, t: f32) -> Option<(Vec3, Vec3)> {
+        let shot = self.still?;
+        let scene = self.scene.clone();
+        let world = IslandWorld::new(&scene.layout);
+        let crowd = self.alive.crowd.as_ref()?;
+        if let Some((eye, i, looks)) = shot {
+            let (at, _) = crowd.whereabouts(&i.to_string()).unwrap_or((looks, 0.0));
+            let looks = looks.lerp(at, 1.0 - (-5.0 * dt).exp());
+            self.still = Some(Some((eye, i, looks)));
+            return Some((eye, looks + Vec3::Y * 1.05));
+        }
+        let mut places = self.watched.iter().flat_map(|(who, far, a, high)| crowd.answers(who).map(move |i| (i, *far, a.to_radians(), high.unwrap_or(1.5))));
+        let found = places.find_map(|(i, far, a, high)| {
+            let (at, yaw) = crowd.whereabouts(&i.to_string())?;
+            let way = Vec3::new(yaw.sin(), 0.0, yaw.cos()) * crowd.pace(i) * 4.5;
+            [0.0f32, 0.35, -0.35, 0.7, -0.7, 1.2, -1.2, 1.8, -1.8].iter().flat_map(|more| [a + more, -a - more]).find_map(|a| {
+                let foot = at + way + Vec3::new((yaw + a).sin(), 0.0, (yaw + a).cos()) * far;
+                let eye = foot.with_y(world.height(foot.x, foot.z) + high);
+                // the head and the hips, all the way
+                let seen = |k: usize| {
+                    let p = at + way * (k as f32 / 4.0);
+                    [0.95, 1.5].iter().all(|h| {
+                        let to = p + Vec3::Y * *h;
+                        crate::play::combat::raycast::line_of_sight(&world, eye, to + (eye - to).normalize() * 0.55, t)
+                    })
+                };
+                (!world.blocked_span(eye - Vec3::Y * 0.6, 0.7, 1.2) && (0..5).all(seen)).then_some((eye, i, at))
+            })
+        });
+        self.still = Some(found);
+        found.map(|(eye, _, at)| (eye, at + Vec3::Y * 1.05))
     }
 }
 

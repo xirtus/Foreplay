@@ -45,14 +45,27 @@ pub struct Dressed {
     pub cloth: Cloth,
     pub worn: Vec<Worn>,
     body: Body,
+    /// Skin that gives way where arm and flank or both thighs press on each other: all but head and hands.
+    soft: Vec<bool>,
+    /// Wears a top cut close, with set-in sleeves: only there two layers of cloth have to fit in.
+    snug: bool,
     measures: Measures,
     /// How much of a shoe is round each point of the skin, metres.
     shoes: Vec<f32>,
+    /// No waistband goes higher than this, metres: men wear theirs under the navel.
+    highest: Option<f32>,
 }
+
+/// The top of the highest trousers of a man, as a share of his height: a few centimetres under the
+/// navel, which is at 0.60 in the 2012 survey of the US Army. By Andreas's eye.
+const WAISTBAND: f32 = 0.573;
 
 fn points(skin: &[[f32; 3]]) -> Vec<Vec3> {
     skin.iter().map(|p| Vec3::from(*p)).collect()
 }
+
+/// So much room two sleeves or a sleeve and a shirt have between arm and flank, metres.
+const ROOM: f32 = 0.008;
 
 /// How far the arms hang down while one is dressed, degrees; the slope of a sleeve.
 const ARMS: f32 = 32.0;
@@ -86,11 +99,19 @@ impl Dressed {
     /// As [`Person::pose`].
     pub fn new(person: &Person) -> Result<Self, PersonError> {
         let skin = points(&person.pose(&dressing())?);
+        let tall = skin.iter().map(|p| p.y).fold(0.0, f32::max);
+        let measures = measure(person)?;
+        let [shoulder, elbow, ..] = measures.joints;
+        let down = elbow - shoulder;
+        let soft = skin.iter().map(|p| p.y < shoulder.y + 0.05 && (p.abs().with_y(p.y).with_z(p.z) - elbow).dot(down) < 0.75 * down.length_squared()).collect();
         Ok(Self {
+            soft,
+            snug: false,
+            highest: (person.recipe.sex > 0.5).then_some(tall * WAISTBAND),
             cloth: Cloth::new(),
             worn: Vec::new(),
             body: Body { from: skin.clone(), to: skin, tris: person.triangles().to_vec() },
-            measures: measure(person)?,
+            measures,
             shoes: Vec::new(),
         })
     }
@@ -146,6 +167,9 @@ impl Dressed {
     }
 
     fn with_shoes(&self, mut skin: Vec<Vec3>) -> Vec<Vec3> {
+        if self.snug && self.soft.len() == skin.len() {
+            foreplay_drape::make_room(&mut skin, &self.body.tris, ROOM, &self.soft);
+        }
         if !self.shoes.is_empty() {
             let out = foreplay_drape::trim::normals(&skin, &self.body.tris);
             skin.iter_mut().zip(&out).zip(&self.shoes).for_each(|((p, n), s)| *p += *n * *s);
@@ -166,6 +190,11 @@ impl Dressed {
 
     /// As [`Self::put_on_loose`], for a [`Design`].
     pub fn wear_loose(&mut self, design: &Design, fabric: &Fabric) {
+        self.snug |= design.block.is_some();
+        let mut design = *design;
+        if let (Some(high), Top::Waist { rise }) = (self.highest, design.top) {
+            design.top = Top::Waist { rise: rise.min(high - self.measures.waist + 0.03) };
+        }
         let mut sewn = design.cut(&self.measures);
         if !self.worn.is_empty() && !matches!(design.top, Top::Waist { .. }) {
             // held over the shoulders of what is worn already, then let down
@@ -238,6 +267,28 @@ impl Dressed {
     #[must_use]
     pub fn skin(&self) -> &[Vec3] {
         &self.body.to
+    }
+
+    /// Skin well inside the clothes while the arms are out, per point: where arm and flank
+    /// press together afterwards, it must not be drawn through them. Skin whose nearest cloth
+    /// is a hem, such as a hand by its cuff, is not.
+    #[must_use]
+    pub fn hidden_skin(&self) -> Vec<bool> {
+        const NEAR: f32 = 0.09;
+        let cell = |p: Vec3| (p / NEAR).floor().as_ivec3().to_array();
+        let mut cloth: std::collections::HashMap<[i32; 3], Vec<(Vec3, f32)>> = std::collections::HashMap::new();
+        for w in &self.worn {
+            for (p, e) in self.cloth.at[w.point..].iter().zip(&w.sewn.edge) {
+                cloth.entry(cell(*p)).or_default().push((*p, e[0]));
+            }
+        }
+        let hidden = |p: &Vec3| {
+            let c = cell(*p);
+            let around = (0..27).filter_map(|k| cloth.get(&[c[0] + k % 3 - 1, c[1] + k / 3 % 3 - 1, c[2] + k / 9 - 1])).flatten();
+            let near = around.map(|(q, e)| (q.distance(*p), *e)).min_by(|a, b| a.0.total_cmp(&b.0));
+            near.is_some_and(|(far, e)| far < NEAR && e > 0.05)
+        };
+        self.body.to.iter().map(hidden).collect()
     }
 
     #[must_use]
@@ -432,6 +483,39 @@ impl Dressed {
 mod tests {
     use super::*;
     use crate::{Motion, PersonRecipe};
+
+    /// All the way down onto the heels and there for a moment: the knee does not come through. In
+    /// cloth as coarse as this a kneecap still looks out between its threads.
+    #[test]
+    fn a_leg_stays_in_its_trousers_in_a_full_squat() {
+        let p = Person::new(&PersonRecipe::man(1, 1.79, 77.0)).unwrap();
+        let mut d = Dressed::new(&p).unwrap();
+        d.put_on(Cut::Trousers, &Style { ease: 0.16, length: 1.0, sleeve: 0.0, flare: 0.04, edge: 0.03 }, &Fabric::TWILL);
+        let knee = d.measures.joints[3].y;
+        let leg: Vec<usize> = p.rest_skin().iter().enumerate().filter(|(_, q)| (knee - 0.25..knee + 0.25).contains(&q[1]) && q[0].abs() < 0.30).map(|(i, _)| i).collect();
+        let bare = |d: &Dressed| {
+            let out = foreplay_drape::trim::normals(&d.body.to, &d.body.tris);
+            let cloth = &d.cloth.at;
+            let n = leg.iter().filter(|i| {
+                let q = d.body.to[**i];
+                let near = cloth.iter().min_by(|a, b| a.distance_squared(q).total_cmp(&b.distance_squared(q))).unwrap();
+                (*near - q).dot(out[**i]) < -0.006
+            }).count();
+            n as f32 / leg.len() as f32
+        };
+        let before = bare(&d);
+        for k in 0..80 {
+            let k = (k as f32 / 60.0).min(1.0);
+            let k = k * k * (3.0 - 2.0 * k);
+            let mut pose = dressing();
+            pose.rotate_sym("femur", [1.0, 0.0, 0.0], -115.0 * k);
+            pose.rotate_sym("tibia", [1.0, 0.0, 0.0], 152.0 * k);
+            d.step(&p.pose(&pose).unwrap(), 1.0 / 60.0);
+        }
+        let after = bare(&d);
+        println!("bare: {before:.4} standing, {after:.4} squatting, stretch {:?}, {} crossings", d.cloth.stretch(), d.cloth.crossings());
+        assert!(before < 0.005 && after < 0.10, "{after} of the leg is out of the trousers");
+    }
 
     #[test]
     fn clothes_follow_the_arms_down_without_a_crossing() {

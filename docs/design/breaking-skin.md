@@ -152,3 +152,10 @@ that fades. No free measurement was found.
 - Two layers of about 4,000 moving points each run ten times slower than real time. A game uses
   a patch of some hundred points, or works the scene out beforehand.
 - No clotting beyond the fading of the flow, no scabs, bruises or healing.
+
+Blood on people is a layer with a thickness (`lies` in `gash.rs`), and its colour follows from that:
+`darkness` holds how much light a millimetre of blood takes, measured with and without oxygen, and
+how fast it turns brown. So a wipe of 0.02 mm is pale red and a pool of half a millimetre nearly
+black, as in life. Scabs come at six hours and get darker as measured on people (sources in the
+code). Guesses: the shapes of pools, streaks and flecks, a quarter of the blood without oxygen, and
+how much red the brown part takes. One wound is 26,000 to 34,000 corners; people far away need less.

@@ -74,7 +74,7 @@ fn a_run_makes_the_player_flush_and_sweat() {
     s.live(&glued, 600.0);
     assert!(s.vitals().heart_bpm > rest + 50.0, "{} bpm", s.vitals().heart_bpm);
     let m = person.mesh(&body);
-    let (v, i) = coat.dress((&m.positions, &m.normals), &m.indices, Some(&s));
+    let (v, i) = coat.dress((&m.positions, &m.normals), &m.indices, Some(&s), true);
     assert_eq!(i.len(), m.indices.len());
     assert!(v.len() > m.positions.len() + 1_000, "folded triangles have their own corners");
     assert!(i.iter().all(|&i| (i as usize) < v.len()));

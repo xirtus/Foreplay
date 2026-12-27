@@ -405,6 +405,7 @@ pub static EMPEROR: Kind = Kind {
         fat: 0.29,
         corners: [0.92, 0.92],
         shade: 0.035,
+        almond: [0.0, 1.0],
     },
     plumes: &[
         [0.0, 4.5],

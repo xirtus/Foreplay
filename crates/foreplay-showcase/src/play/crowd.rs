@@ -607,15 +607,31 @@ impl Crowd {
             let to = b - a;
             return Some((a.lerp(b, 0.5), to.z.atan2(-to.x)));
         }
-        let uses = |w: &&Walker| w.errand.is_some_and(|e| e.at_it.is_some() && self.stands.stands[e.spot.stand].knack.id == who);
-        let w = match who.parse::<usize>() {
-            Ok(n) => self.walkers.get(n).filter(|w| w.inside.is_none()),
-            Err(_) if who == "talking" => self.voices.iter().position(Voice::talks).map(|i| &self.walkers[i]),
-            Err(_) if who == "sling" => self.walkers.iter().find(|w| w.sling.is_some() && w.inside.is_none()),
-            Err(_) if who == "anybody" => self.walkers.iter().find(|w| w.inside.is_none()),
-            Err(_) => self.walkers.iter().find(uses),
-        }?;
+        let w = &self.walkers[self.answers(who).next()?];
         Some(w.errand.filter(|e| e.at_it.is_some()).map_or((w.pos, w.yaw), |e| (e.spot.at, e.spot.yaw)))
+    }
+
+    /// The walkers that `who` can mean, in the words of [`Self::whereabouts`], and who are out.
+    pub fn answers(&self, who: &str) -> impl Iterator<Item = usize> {
+        let number = who.parse::<usize>().ok();
+        (0..self.walkers.len()).filter(move |&i| {
+            let w = &self.walkers[i];
+            // (not whose clothes still hang on the worker: there is nobody to see yet)
+            w.inside.is_none()
+                && (number.is_some() || self.people.get(i).is_none_or(Option::is_some) || self.downs.iter().any(|d| d.who == i) || self.fights.iter().any(|f| f.who.contains(&i)))
+                && match who {
+                    _ if number.is_some() => number == Some(i),
+                    "talking" => self.voices[i].talks(),
+                    "sling" => w.sling.is_some(),
+                    "anybody" => true,
+                    _ => w.errand.is_some_and(|e| e.at_it.is_some() && self.stands.stands[e.spot.stand].knack.id == who),
+                }
+        })
+    }
+
+    /// How fast walker `i` walks, metres a second; 0 for whoever is at something.
+    pub fn pace(&self, i: usize) -> f32 {
+        self.walkers.get(i).filter(|w| w.errand.is_none_or(|e| e.at_it.is_none())).map_or(0.0, |w| w.speed)
     }
 
     /// One fixed step. `avoid` = the player and cars (position, radius).
@@ -1634,7 +1650,9 @@ impl PersonBody {
         // Whoever nobody has drawn for a while has no last pose to show.
         let seen = self.last_t.is_some_and(|l| (0.0..0.25).contains(&(t - l)));
         self.last_t = Some(t);
-        let busy = w.errand.is_some_and(|e| e.at_it.is_some()) || w.game.is_some_and(|g| g.at_it.is_some()) || dance.is_some();
+        let using_thing = w.errand.is_some_and(|e| e.at_it.is_some());
+        let in_game = w.game.is_some_and(|g| g.at_it.is_some());
+        let busy = using_thing || in_game || dance.is_some();
         // Here once the last pose is made.
         let _: &GamePerson = &self.body;
         let made = self.fresh.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -1663,21 +1681,44 @@ impl PersonBody {
         }
         // From here on over a floor at the walker's own height.
         let floor = if self.mover.on_ground() { a.pos.y } else { 0.0 };
-        if let (true, Some(l)) = (seen && !busy, made) {
+        if let (true, Some(l)) = (seen && (!busy || using_thing), made) {
             *lod = Some(l);
         }
         if let (false, Some(l)) = (fresh, &*lod) {
             return l.draws_at(a.pos, a.yaw);
         }
-        // The skin and clothes of who only stands or walks wait for the next picture.
-        let aside = aside && seen && !busy;
+        // The skin and clothes of who stands, walks, or uses a thing wait for the next picture.
+        let aside_walk = aside && seen && !busy;
+        let can_aside_thing = aside && seen && using_thing && !in_game && dance.is_none() && self.hands.is_some() && lod.is_some();
         self.body.from = d;
         // From further off nobody sees a blink.
         let close = d < if self.body.says.is_some() { 30.0 } else { 15.0 };
         self.body.seen_from(d);
         if close {
             self.body.feels = stands.mood(w.who).over(self.mover.feels());
-            if !aside {
+        }
+        let mut pending_hand = None;
+        if can_aside_thing {
+            if let (Some(Errand { spot, at_it: Some((since, _)) }), Some(hands), Some(l)) = (w.errand, &mut self.hands, &*lod) {
+                if w.bed.is_some() && !hands.is_at(&spot) {
+                    hands.start(stands, &spot, 7200.0);
+                }
+                if let Some(plan) = hands.prepare(stands, &spot, since, close) {
+                    if plan.share >= 1.0 {
+                        let draws = l.draws_at(a.pos, a.yaw);
+                        let into = self.fresh.clone();
+                        self.body.send_ahead(move |b| {
+                            let Some((draws, _)) = plan.finish(b, t, None) else { return };
+                            *into.lock().unwrap_or_else(PoisonError::into_inner) = Some(Lod { draws, textured: Vec::new(), at: (a.pos, a.yaw) });
+                        });
+                        return draws;
+                    }
+                    pending_hand = Some(plan);
+                }
+            }
+        }
+        if close {
+            if !aside_walk {
                 self.body.live(&FaceMuscles::default(), t);
             }
             self.mover.hold_head(self.body.nod);
@@ -1692,7 +1733,7 @@ impl PersonBody {
         let (skull, turn) = self.mover.skull();
         let skull = skull - Vec3::Y * floor;
         let (skull, here) = (skull - Vec3::new(a.pos.x, 0.0, a.pos.z), Mat4::from_translation(a.pos));
-        if let (true, Some(l)) = (aside, &*lod) {
+        if let (true, Some(l)) = (aside_walk, &*lod) {
             let draws = l.draws_at(a.pos, a.yaw);
             let into = self.fresh.clone();
             self.body.send_ahead(move |b| {
@@ -1713,6 +1754,8 @@ impl PersonBody {
             ball.draws(&mut self.body, t, &laid.moved(here), close)
         } else if let (Some((c, k)), Some(partner)) = (dance, &mut self.partner) {
             c.draws(k, partner, &mut self.body, stands.clock, t, &laid.moved(here), close)
+        } else if let Some(plan) = pending_hand {
+            plan.finish(&mut self.body, t, Some(&laid.moved(here))).map(|(d, _)| d).unwrap_or_default()
         } else if let (Some(Errand { spot, at_it: Some((since, _)) }), Some(hands)) = (w.errand, &mut self.hands) {
             if w.bed.is_some() && !hands.is_at(&spot) {
                 hands.start(stands, &spot, 7200.0);

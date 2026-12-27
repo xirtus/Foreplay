@@ -13,6 +13,7 @@ use foreplay_drape::trim::{Piece, Stuff};
 use foreplay_people::closet::{Close, Footwear, Garment, Matter, Print, Row, Trim, under_hems};
 use foreplay_people::fitted::{Fit, Fitted};
 use foreplay_people::ready::Rider;
+use foreplay_people::wash::{Wash, cloud, crease, creased, warp, washed};
 use foreplay_people::{Dressed, Person, PersonError};
 use matsynth::cloth::{Cloth, Spot, cloth, look};
 use matsynth::hide::{Hide, hide};
@@ -39,6 +40,8 @@ fn weave(name: &str) -> Cloth {
         "hide" => cloth("canvas"),
         // fine shirting: combed yarn, forty to the centimetre
         "poplin" => cloth("canvas").map(|c| Cloth { pitch: [0.00024, 0.00034], yarn: [0.00025, 0.00026], plies: 1.0, twist: 900.0, hand: 0.10, fibre: 0.000014, nap: 0.03, odd: 0.0, sheen: 0.05, through: 0.20, ..c }),
+        // the yarns of a washed twill differ less from one to the next than those of raw cloth
+        "denim" => cloth("denim").map(|c| Cloth { odd: c.odd * 0.3, ..c }),
         // swimwear: bright nylon knitted very fine, over elastane
         "lycra" => cloth("jersey").map(|c| Cloth { pitch: [0.00030, 0.00024], yarn: [0.00017, 0.00017], plies: 1.0, twist: 60.0, hand: 0.03, fibre: 0.000012, nap: 0.0, odd: 0.0, sheen: 0.03, gloss: 0.42, through: 0.03, ..c }),
         n => cloth(n),
@@ -163,8 +166,8 @@ pub fn swatch(g: &Garment, wide: f32, n: usize) -> Vec<u8> {
 
 /// Threads, doubled and stitched hems, and seams sewn flat. `edge` as in
 /// `Sewn::edge`, `rise` how the ways to the hem and to the seam grow over the
-/// flat cloth.
-fn threads(b: &Bolt, uv: Vec2, edge: [f32; 4], rise: [Vec2; 2], px: f32, rib: bool) -> Woven {
+/// flat cloth. `plain` seams are closed on the inside: a groove, and no stitches beside it.
+fn threads(b: &Bolt, uv: Vec2, edge: [f32; 4], rise: [Vec2; 2], px: f32, rib: bool, plain: bool) -> Woven {
     let mut w = b.plain(uv, px, rib);
     let mut g = w.slope;
     let clear = (1.0 - px / 0.0012).clamp(0.0, 1.0);
@@ -173,7 +176,7 @@ fn threads(b: &Bolt, uv: Vec2, edge: [f32; 4], rise: [Vec2; 2], px: f32, rib: bo
     // Doubled cloth ends in a step; the row of stitches pulls a furrow, and
     // between one stitch and the next the cloth rises a little.
     // Ribs are knitted on and have no hem.
-    let rows = [(if rib { 1.0 } else { edge[0] }, edge[1], rise[0], 0.018, 0.0007), (edge[2], edge[3], rise[1], 0.008, 0.0005)];
+    let rows = [(if rib { 1.0 } else { edge[0] }, edge[1], rise[0], 0.018, 0.0007), (if plain { 1.0 } else { edge[2] }, edge[3], rise[1], 0.008, 0.0005)];
     for (far, along, up, wide, thick) in rows {
         let soft = 0.0009_f32.max(px);
         g += up * bump(far - wide - 0.0025, thick * 0.6, soft * 1.6);
@@ -236,14 +239,29 @@ fn sewn_rows(b: &Bolt, w: &mut Woven, rows: &[Row], back: bool, uv: Vec2, px: f3
 }
 
 /// What a sewn-on piece is like at `uv`, `edge` metres from its border.
-fn trimmed(b: &Bolt, p: &Piece, uv: Vec2, edge: f32, px: f32) -> Woven {
+fn trimmed(b: &Bolt, p: &Piece, uv: Vec2, edge: f32, px: f32, worn: f32) -> Woven {
     let silver = Woven { albedo: Vec3::new(0.62, 0.55, 0.43), rough: 0.28, open: 1.0, metal: 1.0, ..Woven::default() };
     match p.stuff {
+        Stuff::Reverse => {
+            // the pale side of the twill
+            let mut w = b.plain(uv, px, false);
+            w.albedo = w.albedo.lerp(Vec3::from(b.cloth.dye[1]), 0.62) * (1.0 + 0.12 * cloud(Vec2::new(uv.x / 0.0014, uv.y / 0.02)));
+            w.air = 0.0;
+            w.open *= 1.0 - 0.5 * (-(edge / 0.0012_f32.max(px * 0.6)).powi(2)).exp();
+            w
+        }
         Stuff::Cloth => {
             let mut w = b.plain(uv, px, false);
             w.air = 0.0;
-            let off = (edge - 0.0035).abs();
+            // workwear has two rows of coloured thread, and a dark fold at the border
+            let rows: &[f32] = if b.thread.is_some() { &[0.0030, 0.0092] } else { &[0.0035] };
+            let off = rows.iter().map(|r| (edge - r).abs()).fold(f32::MAX, f32::min);
             let clear = (1.0 - px / 0.0014).clamp(0.0, 1.0);
+            if b.thread.is_some() {
+                let rub = (-(edge / 0.007).powi(2)).exp() * (0.45 + 0.6 * cloud(uv / 0.0055));
+                w.albedo = washed(w.albedo, rub + warp(uv, px) + worn);
+                w.open *= 1.0 - 0.55 * (-(edge / 0.0010_f32.max(px * 0.6)).powi(2)).exp();
+            }
             if off < 0.0004 && ((uv.x + uv.y) / 0.0031).rem_euclid(1.0) < 0.78 {
                 w.albedo = w.albedo.lerp(b.thread.unwrap_or(w.albedo * 1.15), 0.4 + 0.6 * clear);
             } else if off < 0.0009 {
@@ -452,6 +470,7 @@ pub struct Clothed {
     sewn: Vec<Garment>,
     bolts: Vec<Bolt>,
     rows: Vec<Vec<Row>>,
+    washes: Vec<Option<Wash>>,
     trims: Vec<(usize, Piece)>,
     fits: Vec<(Fitted, Bolt, Close)>,
     fit_at: Vec<Vec<Vec3>>,
@@ -462,6 +481,8 @@ pub struct Clothed {
     pub clay: bool,
     /// Garments that are not drawn, by their place in `sewn`.
     pub hidden: Vec<usize>,
+    /// The triangles of each garment; those well under another are shrunk to nothing.
+    tris: Vec<Vec<[u32; 3]>>,
 }
 
 impl Clothed {
@@ -469,8 +490,9 @@ impl Clothed {
     /// `stood`, and ride to `now`. `skin` is the settled living skin, `covered` what a game
     /// leaves out ([`foreplay_people::Ready::covers`]).
     pub fn new(person: &Person, dressed: Dressed, sewn: Vec<Garment>, close: &[(Close, Fit)], shoes: Option<&Footwear>, stood: Stand, now: Option<&PoseSpec>, mut skin: Vec<Vec3>, covered: &[bool]) -> Result<Self, PersonError> {
-        let bolts = sewn.iter().enumerate().map(|(i, g)| Bolt::new(g, i as u32 * 2 + 1)).collect();
+        let bolts: Vec<_> = sewn.iter().enumerate().map(|(i, g)| Bolt::new(g, i as u32 * 2 + 1)).collect();
         let rows = sewn.iter().enumerate().map(|(i, g)| g.rows(&dressed, i)).collect();
+        let washes = sewn.iter().enumerate().map(|(i, g)| Wash::new(&dressed, i, g)).collect();
         let trims = sewn.iter().enumerate().flat_map(|(i, g)| g.finish(&dressed, i).into_iter().map(move |p| (i, p))).collect();
         let fits = close.iter().enumerate().map(|(i, (c, f))| Ok((Fitted::cut(person, f)?, Bolt::close(c, 40 + i as u32), *c))).collect::<Result<Vec<_>, PersonError>>()?;
         let stand = person.bone_matrices(stood.pose)?;
@@ -501,10 +523,27 @@ impl Clothed {
             at
         }).collect();
         dressed.cloth.tuck(&mut skin, &out, 0.006);
+        let tris = (0..dressed.worn.len()).map(|i| {
+            let w = &dressed.worn[i];
+            let over: Vec<(Vec3, f32, Vec3)> = dressed.worn[i + 1..].iter().zip(&bolts[i + 1..]).filter(|(_, b)| !b.cloth.cover_open()).flat_map(|(o, _)| {
+                let at = &dressed.cloth.at[o.point..o.point + o.sewn.at.len()];
+                let out = foreplay_drape::trim::normals(at, &o.sewn.tris);
+                at.iter().zip(&o.sewn.edge).zip(out).map(|((p, e), n)| (*p, e[0], n)).collect::<Vec<_>>()
+            }).collect();
+            let mut cells: std::collections::HashMap<[i32; 3], Vec<usize>> = std::collections::HashMap::new();
+            let cell = |p: Vec3| (p / 0.03).floor().as_ivec3().to_array();
+            over.iter().enumerate().for_each(|(k, (p, ..))| cells.entry(cell(*p)).or_default().push(k));
+            let under: Vec<bool> = dressed.cloth.at[w.point..w.point + w.sewn.at.len()].iter().map(|p| {
+                let c = cell(*p);
+                let near = (0..27).filter_map(|k| cells.get(&[c[0] + k % 3 - 1, c[1] + k / 3 % 3 - 1, c[2] + k / 9 - 1])).flatten().map(|k| (over[*k].0.distance_squared(*p), over[*k]));
+                near.min_by(|a, b| a.0.total_cmp(&b.0)).is_some_and(|(_, (q, e, n))| e > 0.035 && (*p - q).dot(n) < 0.002)
+            }).collect();
+            w.sewn.tris.iter().map(|t| if t.iter().all(|i| under[*i as usize]) { [t[0]; 3] } else { *t }).collect()
+        }).collect();
         // a game leaves this skin out
-        skin.iter_mut().zip(&out).zip(covered).for_each(|((p, n), c)| *p -= *n * if *c { 0.014 } else { 0.0 });
+        skin.iter_mut().zip(&out).zip(covered).for_each(|((p, n), c)| *p -= *n * if *c { 0.022 } else { 0.0 });
         fits.iter().for_each(|f| f.0.tuck(&mut skin, if f.1.cloth.cover_open() { 0.0 } else { 0.0045 }));
-        Ok(Self { dressed, sewn, bolts, rows, trims, fits, fit_at, shod, skin, clay: false, hidden: vec![] })
+        Ok(Self { dressed, sewn, bolts, rows, washes, trims, fits, fit_at, shod, skin, clay: false, hidden: vec![], tris })
     }
 
     /// `subject` in these clothes; its skin should be [`Self::skin`].
@@ -523,7 +562,7 @@ impl Clothed {
         let clay = self.clay;
         let grey = Woven { albedo: Vec3::splat(0.45), rough: 0.7, open: 1.0, ..Woven::default() };
         let looks: Vec<_> = d.worn.iter().zip(&self.sewn).enumerate().map(|(i, (w, g))| {
-            let (bolt, rows) = (&self.bolts[i], &self.rows[i]);
+            let (bolt, rows, wash) = (&self.bolts[i], &self.rows[i], &self.washes[i]);
             let deep = g.design.elastic.deep;
             let high = w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MIN, f32::max);
             move |t: usize, b: Vec3, px: f32| {
@@ -542,8 +581,17 @@ impl Clothed {
                 // a sleeve is cut from another part of the bolt, and set in along the armhole
                 let neck = past < 0.0 && p.y > high - 0.20;
                 let rib = deep > 0.0 && bolt.rib.is_some() && e[0] < deep && !neck;
-                let mut o = threads(bolt, uv, e, rise, px * 1.6, rib);
-                if w.sewn.arm.is_some() {
+                let mut o = threads(bolt, uv, e, rise, px * 1.6, rib, g.design.block.is_some() || g.design.trousers.is_some());
+                // the small creases of cloth that is worn
+                let [high, wide] = crease(g.cloth);
+                if high > 0.0 {
+                    let (at, d) = (uv / wide, (px / wide).max(0.03));
+                    let up = |to: Vec2| (creased(at + to * d) - creased(at - to * d)) / (2.0 * d);
+                    o.slope += Vec2::new(up(Vec2::X), up(Vec2::Y)) * (high / wide);
+                    o.open *= 0.92 + 0.10 * creased(at);
+                }
+                // cut from pieces, the armhole is a seam already
+                if w.sewn.arm.is_some() && g.design.block.is_none() {
                     let far = past.abs();
                     let wide = 0.0010_f32.max(px);
                     o.open *= 1.0 - 0.6 * (-(far / wide).powi(2)).exp();
@@ -554,12 +602,38 @@ impl Clothed {
                 if deep > 0.0 && !neck && (g.design.elastic.hem > 0.0 || past > 0.0) && (e[0] - deep).abs() < 0.0012 {
                     o.open *= 0.6;
                 }
+                // the seam where a sleeve goes into its cuff
+                if let Some(cuff) = g.design.block.map(|b| b.cuff).filter(|c| *c > 0.0) && past > 0.0 {
+                    let off = (e[0] - cuff).abs();
+                    o.open *= 1.0 - 0.6 * (-(off / 0.0012_f32.max(px)).powi(2)).exp();
+                }
+                if let Some(wash) = wash {
+                    let back = w.sewn.back[t];
+                    let (mut pale, tilt) = wash.worn(p, back);
+                    // the seams: rubbed pale where the cloth is thick, puckered by the thread
+                    let rope = |far: f32, along: f32, wide: f32| (-(far / wide).powi(2)).exp() * (0.42 + 0.55 * cloud(Vec2::new(along / 0.0055, far / 0.006)) + 0.25 * cloud(Vec2::new(along / 0.016, 3.1)));
+                    pale += rope(e[2], e[3], 0.0075) + rope(e[0], e[1], 0.014);
+                    // twill shows its warp: fine streaks along the leg
+                    pale += warp(uv, px);
+                    o.albedo = washed(o.albedo, pale);
+                    o.slope.y += tilt;
+                    // the seam inside the leg is sewn down with two rows of thread
+                    if p.y < wash.fork + 0.01 && wash.across(p, back) < 0.5 && !back {
+                        for l in [0.0030, 0.0092] {
+                            if (e[2] - l).abs() < 0.0004 && (e[3] / 0.0032).rem_euclid(1.0) < 0.80 {
+                                o.albedo = bolt.thread.unwrap_or(o.albedo);
+                            }
+                        }
+                    }
+                }
                 sewn_rows(bolt, &mut o, rows, w.sewn.back[t], p, px);
                 o
             }
         }).collect();
         let trim_looks: Vec<_> = self.trims.iter().map(|(i, piece)| {
-            let (bolt, g) = (&self.bolts[*i], &self.sewn[*i]);
+            let (bolt, g, wash) = (&self.bolts[*i], &self.sewn[*i], &self.washes[*i]);
+            // what lies behind them
+            let back = (piece.at.iter().map(|p| p.z).sum::<f32>() / (piece.at.len().max(1) as f32) < self.dressed.measures().joints[2].z);
             move |t: usize, b: Vec3, px: f32| {
                 if clay {
                     return grey;
@@ -570,7 +644,7 @@ impl Clothed {
                 match (piece.stuff, g.trims.iter().find_map(|t| match (t, piece.stuff) { (Trim::Belt(c), Stuff::Leather) | (Trim::Tie(c), Stuff::Silk) => Some(Vec3::from(*c)), _ => None })) {
                     (Stuff::Leather, Some(c)) => Woven { air: 0.0, ..matter(Matter::Calf, c, uv, px * 1.6, 7) },
                     (Stuff::Silk, Some(c)) => tie(c, uv, px * 1.6),
-                    _ => trimmed(bolt, piece, uv, edge, px * 1.6),
+                    _ => trimmed(bolt, piece, uv, edge, px * 1.6, wash.as_ref().map_or(0.0, |w| w.worn(uv, back).0.max(0.0) * ((w.fork + 0.145 - uv.y) / 0.05).clamp(0.0, 1.0))),
                 }
             }
         }).collect();
@@ -622,7 +696,7 @@ impl Clothed {
         }).collect();
         let mut garb: Vec<Garb> = self.fits.iter().zip(&self.fit_at).zip(&fit_looks).map(|(((f, b, _), at), l)| Garb { at, tris: &f.tris, flat: &f.flat, look: l, sheer: !clay && b.cloth.cover_open() }).collect();
         let drawn = |i: &usize| !self.hidden.contains(i);
-        garb.extend(d.worn.iter().zip(&looks).zip(&self.bolts).enumerate().filter(|(i, _)| drawn(i)).map(|(_, ((w, l), b))| Garb { at: &d.cloth.at[w.point..w.point + w.sewn.at.len()], tris: &w.sewn.tris, flat: &w.sewn.flat, look: l, sheer: !clay && b.cloth.cover_open() }));
+        garb.extend(d.worn.iter().zip(&looks).zip(&self.bolts).enumerate().filter(|(i, _)| drawn(i)).map(|(i, ((w, l), b))| Garb { at: &d.cloth.at[w.point..w.point + w.sewn.at.len()], tris: &self.tris[i], flat: &w.sewn.flat, look: l, sheer: !clay && b.cloth.cover_open() }));
         garb.extend(self.trims.iter().zip(&trim_looks).filter(|((i, _), _)| drawn(i)).map(|((_, p), l)| Garb { at: &p.at, tris: &p.tris, flat: &p.flat, look: l, sheer: false }));
         garb.extend(shoe_parts.iter().map(|(p, l)| Garb { at: &p.at, tris: &p.tris, flat: &p.flat, look: &**l, sheer: false }));
         with(&garb)

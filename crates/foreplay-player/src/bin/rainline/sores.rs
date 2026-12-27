@@ -107,6 +107,8 @@ struct Sore {
     shown: bool,
     /// Whether teeth were ever in it: until then the whole animal's own skin is drawn.
     bitten: bool,
+    /// Which vertices of the whole animal it takes the place of, also while a thread has it.
+    gone: Vec<u32>,
     /// Seconds nobody has touched it, and where the body lay then.
     idle: f32,
     lay: Vec3,
@@ -164,7 +166,7 @@ impl Sores {
             let mesh = place.mesh();
             (Box::new(place), mesh)
         });
-        self.all.push(Sore { prey, id, part, place: None, busy: Some(busy), mesh: Mesh::default(), late: 0.0, gave: false, shown: false, bitten: false, idle: 0.0, lay: Vec3::ZERO });
+        self.all.push(Sore { prey, id, part, place: None, busy: Some(busy), mesh: Mesh::default(), late: 0.0, gave: false, shown: false, bitten: false, gone: Vec::new(), idle: 0.0, lay: Vec3::ZERO });
     }
 
     /// Whether what the teeth had there came off since the last question.
@@ -194,6 +196,9 @@ impl Sores {
                     && let Some(Ok((mut place, mesh))) = s.busy.take().map(JoinHandle::join)
                 {
                     s.gave |= std::mem::take(&mut place.gave);
+                    if s.gone.is_empty() {
+                        s.gone.clone_from(&place.hide.gone);
+                    }
                     if s.bitten && !s.shown {
                         news.insert(s.prey);
                     }
@@ -224,16 +229,8 @@ impl Sores {
 
     /// Whose skin has changed, and which of its vertices are no longer part of it.
     pub(super) fn news(&mut self) -> Vec<(usize, HashSet<u32>)> {
-        let of = |i: usize| {
-            let mine = self.all.iter().filter(move |s| s.prey == i && s.shown);
-            // The thread may have it: then it is told the next time.
-            mine.map(|s| s.place.as_ref().map(|p| p.hide.gone.clone())).collect::<Option<Vec<_>>>()
-        };
-        let known: Vec<_> = self.news.iter().filter_map(|&i| Some((i, of(i)?.concat().into_iter().collect()))).collect();
-        for (i, _) in &known {
-            self.news.remove(i);
-        }
-        known
+        let of = |i: usize| self.all.iter().filter(move |s| s.prey == i && s.shown).flat_map(|s| s.gone.iter().copied()).collect();
+        std::mem::take(&mut self.news).into_iter().map(|i| (i, of(i))).collect()
     }
 
     /// All the places as one mesh, in the world.

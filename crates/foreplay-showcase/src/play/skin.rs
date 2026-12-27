@@ -376,10 +376,11 @@ impl SkinCoat {
 
     /// `positions` and `normals` ([`Person::surface`]) ready for the shader, with what `skin` shows now. `indices` are the
     /// triangles to draw; folded ones get vertices of their own.
-    pub fn dress(&self, (positions, normals): (&[[f32; 3]], &[[f32; 3]]), indices: &[u32], skin: Option<&GameSkin>) -> (Vec<Vertex>, Vec<u32>) {
+    pub fn dress(&self, (positions, normals): (&[[f32; 3]], &[[f32; 3]]), indices: &[u32], skin: Option<&GameSkin>, near: bool) -> (Vec<Vertex>, Vec<u32>) {
         let Some(open) = self.wounds.iter().rev().find_map(|w| w.done.get()) else { return self.whole_skin((positions, normals), indices, skin) };
         let (mut vertices, mut out) = self.whole_skin((positions, normals), &open.skin, skin);
         for g in &open.gashes {
+            let g = g.far.as_deref().filter(|_| !near).unwrap_or(g);
             let first = vertices.len() as u32;
             vertices.extend(g.corners.iter().map(|c| {
                 let on = c.on.map(|i| i as usize);
@@ -388,12 +389,12 @@ impl SkinCoat {
                 let f = gash::frame(on.map(|i| positions[i].into()), n);
                 let (at, facing) = (mix(&|i| positions[i].into()) + f * c.off, (f * c.normal).normalize_or(n));
                 match c.tissue {
-                    Tissue::Skin(taken) => {
+                    Tissue::Skin(taken, wet) => {
                         let mut p = Packed::default();
                         p.place(mix(&|i| self.drawn[i]));
                         p.colour(0, (mix(&|i| self.fixed[i].colour_of(0).into()) * (-taken).exp()).to_array());
                         // Blood shines.
-                        p.look(self.blood, &SkinVertex { water: 30.0 * (taken.y - 0.8).clamp(0.0, 1.0), ..SkinVertex::default() });
+                        p.look(self.blood, &SkinVertex { water: 26.0 * wet, ..SkinVertex::default() });
                         p.vertex(at.to_array(), facing.to_array())
                     }
                     Tissue::Raw(c, on, meat) => Vertex { pos: at.to_array(), normal: facing.to_array(), uv: on.to_array(), color: [c.x, c.y, c.z, 1.0], mat: mat::FLESH, aux: meat, wind: 0.0, ao: 1.0 },
