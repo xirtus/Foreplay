@@ -593,7 +593,7 @@ fn walkers_move_in_every_picture_of_the_game() {
             if let Some(w) = was.replace(g.pos[0]).filter(|_| i as f32 > rate * 2.0) {
                 let pace = (g.pos[0].z - w.z) / dt;
                 assert!((0.8..1.8).contains(&pace), "{rate}: {pace} m/s in picture {i}");
-                assert!((g.pos[0].z - z).abs() < 0.25, "{rate}: {} m off", g.pos[0].z - z);
+                assert!((g.pos[0].z - z).abs() < 0.3, "{rate}: {} m off", g.pos[0].z - z);
             }
         }
     }

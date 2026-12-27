@@ -446,7 +446,7 @@ impl Game {
                 }
                 Comes::Clothes(c) => {
                     if let Some(f) = &mut self.friends[i] {
-                        f.who.wait().body.change_into(*c);
+                        f.who.body.change_into(*c);
                     }
                 }
             }
@@ -469,7 +469,7 @@ impl Game {
     }
 
     fn begin(&mut self) {
-        let builds: Vec<_> = self.friends.iter_mut().flatten().map(|f| f.who.wait().me.build().clone()).collect();
+        let builds: Vec<_> = self.friends.iter_mut().flatten().map(|f| f.who.me.build().clone()).collect();
         let builds = builds.into_iter();
         self.play = Some(if self.name == "soccer" {
             let homes = [Vec3::new(-2.6, 0.0, 3.0), Vec3::new(2.8, 0.0, 0.5), Vec3::new(-0.8, 0.0, -3.6)];
@@ -765,7 +765,7 @@ impl Game {
                     }
                 }
             } else if due {
-                let who = f.who.wait();
+                let who = &mut f.who;
                 who.body.from = d;
                 who.pose(play.now(i), shields, world, at, t, near);
                 f.seen = who.seen.take();
@@ -1037,7 +1037,7 @@ mod tests {
                 let aside = g.draws(eye, 60.0 + i as f32 * DT, i, true);
                 assert_eq!(aside.len(), draws.len());
                 looks.extend(aside.iter().filter(|d| d.mesh.vertices.len() > 18_000).map(|d| Arc::as_ptr(&d.mesh)));
-                g.friends.iter_mut().flatten().for_each(|f| assert!(f.who.wait().me.build().size > 0.0));
+                g.friends.iter_mut().flatten().for_each(|f| assert!(f.who.me.build().size > 0.0));
             }
             assert!(looks.len() > 2 * g.names.len(), "{} looks", looks.len());
         }

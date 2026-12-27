@@ -591,3 +591,73 @@ pub static SAVANNA: Web = Web {
         },
     ],
 };
+
+/// Monterey Bay, from the rocks to the canyon.
+///
+/// Sources, by letter:
+/// K: what killer whales killed in the bay, 2006 to 2021 (McInnes 2024): 48% California sea
+///    lions, 22% grey whale calves, 7% elephant seals, 6% harbour seals, 11% dolphins and
+///    porpoises, by number.
+/// S: 266 grown and nearly grown white sharks between Monterey Bay and Bodega Bay
+///    (Kanive 2021).
+///
+/// The bay is open. Its hunters pass through and eat elsewhere for the rest of the time, so
+/// [`Web::ledger`] does not come out even here.
+///
+/// How many of the others live there and what they eat in a day are guesses. The shares of the
+/// orcas are by number and not by weight.
+pub static MONTEREY: Web = Web {
+    name: "Monterey Bay",
+    mice_kg: 1.0,
+    members: &[
+        Member {
+            eats: &[(Food::Fish, 1.0)],
+            ..of(Species::SeaLion, 400.0, 8.0)
+        },
+        Member {
+            eats: &[(Food::Fish, 1.0)],
+            ..of(Species::HarborSeal, 150.0, 4.0)
+        },
+        Member {
+            eats: &[(Food::Fish, 1.0)],
+            ..of(Species::ElephantSeal, 100.0, 20.0)
+        },
+        Member {
+            eats: &[(Food::Bits, 1.0)],
+            ..of(Species::SeaOtter, 150.0, 6.0)
+        },
+        Member {
+            eats: &[(Food::Bits, 1.0)],
+            ..of(Species::GreyWhale, 25.0, 50.0)
+        },
+        Member {
+            eats: &[(Food::Fish, 1.0)],
+            ..of(Species::Dolphin, 200.0, 6.0)
+        },
+        Member {
+            // S, over some thousand square kilometres of coast.
+            eats: &[
+                (Food::Fish, 0.4),
+                (Food::Of(Species::SeaLion), 0.2),
+                (Food::Of(Species::HarborSeal), 0.1),
+                (Food::Of(Species::ElephantSeal), 0.3),
+            ],
+            ..of(Species::WhiteShark, 4.0, 10.0)
+        },
+        Member {
+            // K. How many: guess, for a few of the 180 that pass through.
+            eats: &[
+                (Food::Of(Species::SeaLion), 0.48),
+                (Food::Of(Species::GreyWhale), 0.24),
+                (Food::Of(Species::ElephantSeal), 0.08),
+                (Food::Of(Species::HarborSeal), 0.07),
+                (Food::Of(Species::Dolphin), 0.13),
+            ],
+            ..of(Species::Orca, 4.0, 100.0)
+        },
+        Member {
+            eats: &[(Food::Bits, 0.6), (Food::Fish, 0.4)],
+            ..of(Species::Humpback, 5.0, 1200.0)
+        },
+    ],
+};

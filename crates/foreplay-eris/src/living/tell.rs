@@ -5,8 +5,9 @@ use crate::living::land::{PlaceId, PlaceKind, quarter_name};
 use crate::living::life::*;
 use crate::living::story::*;
 use crate::living::stuff::Stuff;
-use crate::living::ways::{Part, Vice};
+use crate::living::ways::{Against, Part, Vice, Wound};
 use crate::living::world::World;
+use crate::living::wounds::How;
 
 impl World {
     pub fn name(&self, id: Id) -> String {
@@ -59,9 +60,16 @@ impl World {
         let animals = |k: i64, name: &str| match (k, name) {
             (1, _) | (_, "deer") => name.to_string(),
             (_, "puma") => "pumas".into(),
+            (_, "grey whale calf") => "grey whale calves".into(),
             _ => format!("{name}s"),
         };
         let kind = &self.beings[e.who as usize].name;
+        let sea = e.place.is_some_and(|p| self.kind(p).sea());
+        let over = if sea {
+            "in from the ocean"
+        } else {
+            "over the hills"
+        };
         let circle = |i: i64| {
             let c = self.circles.get(i as usize);
             c.map_or("it", |c| c.name.as_str())
@@ -152,13 +160,31 @@ impl World {
                     .map_or(String::new(), |_| format!(" {whom} {other}"));
                 format!("{who} {did} {} at cards{whom} {at}", dollars(n))
             }
-            Injured => format!("{who} hurt their {} badly", part(n)),
-            Maimed => match n {
-                0 => format!("{who} will always limp"),
-                1 => format!("{who} will never have full use of that arm again"),
-                2 => format!("{who} will always have a bad back"),
-                3 => format!("{who} will never see well with that eye again"),
-                _ => format!("{who} will always have the scar"),
+            Injured => format!("{who} got {}", wound(n).name()),
+            Accident => match How::ALL[n as usize] {
+                How::Fall => format!("{who} fell {at}"),
+                How::Sharp => format!("{who} cut themselves {at}"),
+                How::Machine => format!("{who} was caught in a machine {at}"),
+                How::RunOver => format!("{who} was hit by a car {at}"),
+                How::Ski => format!("{who} fell at speed {at}"),
+                _ => format!("{who} had an accident {at}"),
+            },
+            RefusedCare => {
+                let why = Against::ALL[n as usize % 4].words();
+                format!(
+                    "{who} would not go to the clinic with {}: {who} {why}",
+                    wound(n / 4).name()
+                )
+            }
+            Maimed => match wound(n).facts().part {
+                Part::Leg => format!("{who} will always limp"),
+                Part::Arm => format!("{who} will never have full use of that arm again"),
+                Part::Back => format!("{who} will always have a bad back"),
+                Part::Eye => format!("{who} will never see well with that eye again"),
+                Part::Face => format!("{who} will always have the mark of {}", wound(n).name()),
+                Part::Chest => format!("{who} will always feel it when breathing deep"),
+                Part::Belly => format!("{who} will never be quite well again"),
+                Part::Head => format!("{who} will always have headaches"),
             },
             FoundFaith => format!("{who} found faith"),
             LostFaith => format!("{who} lost faith"),
@@ -402,7 +428,11 @@ impl World {
             HitAnimal => format!("{who} hit {other} with the car near {the}"),
             Helped => format!("{who} took {other}, who was hurt, to the clinic"),
             LeftLying => format!("{who} lay hurt {at} and nobody stopped"),
-            Treated => format!("{who} was treated {at}"),
+            Treated => format!(
+                "{who} had {} seen to {at}: {}",
+                wound(n).name(),
+                wound(n).treatment()
+            ),
             Recovered => format!("{who} was well again and left the clinic, with a bill"),
             FellIll => format!("{who} fell ill"),
             Died => match e.other {
@@ -418,6 +448,7 @@ impl World {
             Fish => format!("{who} caught supper {at}"),
             MetAtWater => format!("{who}, fishing, saw {other} come down to drink"),
             Mauled => format!("{who} attacked {other} {at}"),
+            Killed if n > 30 && !sea => format!("{who} ran {other} down after {n} metres {at}"),
             Killed => format!("{who} killed {other} {at}"),
             Escaped => format!("{who} got away from {other} {at}"),
             Scavenged => format!(
@@ -426,7 +457,7 @@ impl World {
                     .map_or(String::new(), |o| self.beings[o as usize].name.clone())
             ),
             Born => format!("{n} young {} were born {at}", animals(2, kind)),
-            Wandered => format!("{n} {} came over the hills to {the}", animals(n, kind)),
+            Wandered => format!("{n} {} came {over} to {the}", animals(n, kind)),
             TookHen => format!("{who} took a hen from {the}"),
             ChasedOff => format!("{who} chased {other} from the hens {at}"),
             WalkedHome => {
@@ -486,7 +517,7 @@ impl World {
             Restocked => format!("a plane dropped {n} young fish into {the}"),
             DiedOut => format!("the last {kind} of this country died {at}"),
             CameBack => format!(
-                "{n} {} came over the hills, where there were none left",
+                "{n} {} came {over}, where there were none left",
                 animals(n, kind)
             ),
             FoodDear => format!(
@@ -560,6 +591,10 @@ impl World {
         let b = &self.beings[id as usize];
         if !b.alive {
             return "dead".into();
+        }
+        if let Some(f) = self.brawls().iter().find(|f| f.two.contains(&id)) {
+            let [a, c] = f.two;
+            return format!("fighting with {}", self.name(if a == id { c } else { a }));
         }
         let (act, place, going) = b
             .trip
@@ -681,8 +716,8 @@ fn vice(n: i64) -> &'static str {
     Vice::ALL[n as usize].name()
 }
 
-fn part(n: i64) -> &'static str {
-    Part::ALL[n as usize].name()
+fn wound(n: i64) -> Wound {
+    Wound::ALL[n as usize]
 }
 
 /// Why somebody did not come.
