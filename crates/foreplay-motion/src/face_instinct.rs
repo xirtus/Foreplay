@@ -723,6 +723,11 @@ impl FaceMuscleState {
         }
         s.values[59] = jaw_l - jaw_r;
         s.values[61] = mouth_l - mouth_r;
+        // Anatomical co-activations where ARKit lacks dedicated nostril-flare or lip-tighten shapes.
+        s.values[48] = s.values[48].max(s.values[12] * 0.45); // noseSneerL -> nostril_flare_l
+        s.values[49] = s.values[49].max(s.values[13] * 0.45); // noseSneerR -> nostril_flare_r
+        s.values[42] = s.values[42].max(s.values[40] * 0.35); // mouthPressL -> lip_tighten_l
+        s.values[43] = s.values[43].max(s.values[41] * 0.35); // mouthPressR -> lip_tighten_r
         s.clamped()
     }
 
@@ -957,10 +962,16 @@ impl FaceMuscleState {
                     24 => st.set_pair(40, 41, v),  // lip_press
                     25 => st.set_pair(44, 45, 1.0 - v), // lips_together (inverted AU25)
                     26 => st.values[57] = v,       // jaw_open
+                    34 => st.set_pair(30, 31, v),  // cheek_puff
                     45 => st.set_pair(10, 11, v),  // blink
                     _ => {}
                 }
             }
+            // Mild co-activation for nostril flare (AU09) and lip tighten (AU24).
+            st.values[48] = st.values[48].max(st.values[12] * 0.45);
+            st.values[49] = st.values[49].max(st.values[13] * 0.45);
+            st.values[42] = st.values[42].max(st.values[40] * 0.35);
+            st.values[43] = st.values[43].max(st.values[41] * 0.35);
             frames.push(st.clamped());
         }
         Ok(frames)
@@ -980,7 +991,7 @@ fn parse_facs_au_number(col: &str) -> Option<u8> {
     }
     let num: u8 = digits.parse().ok()?;
     match num {
-        1 | 2 | 4 | 5 | 6 | 7 | 9 | 10 | 12 | 14 | 15 | 17 | 20 | 23 | 24 | 25 | 26 | 45 => {
+        1 | 2 | 4 | 5 | 6 | 7 | 9 | 10 | 12 | 14 | 15 | 17 | 20 | 23 | 24 | 25 | 26 | 34 | 45 => {
             Some(num)
         }
         _ => None,
@@ -1411,13 +1422,22 @@ impl FaceInstinct {
             } else {
                 base_tau
             };
-            let alpha = (1.0 - (-dt / tau_i).exp()).clamp(0.0, 1.0);
             let cur = if state.values[i].is_finite() {
                 state.values[i]
             } else {
                 0.0
             };
-            state.values[i] = cur + (target.values[i] - cur) * alpha;
+            let target_v = target.values[i];
+            // Asymmetric physiological muscle inertia: crisper onset (0.68x tau)
+            // for fast emotional rise/surprise/snarl, gentler decay (1.25x tau) on release.
+            let rising = if is_bipolar_channel(i) {
+                target_v.abs() > cur.abs()
+            } else {
+                target_v > cur
+            };
+            let tau_eff = (tau_i * if rising { 0.68 } else { 1.25 }).max(1e-4);
+            let alpha = (1.0 - (-dt / tau_eff).exp()).clamp(0.0, 1.0);
+            state.values[i] = cur + (target_v - cur) * alpha;
         }
         state.sanitized();
         Ok(())
@@ -1930,7 +1950,8 @@ pub fn default_starter_curriculum() -> Vec<(FaceContext, FaceMuscleState)> {
 
         // Effort / sprint exertion coupled with heart rate and breath phase.
         let exertion = (c.effort * 0.7 + c.heart_norm * 0.35).clamp(0.0, 1.0);
-        let breath_inhale = (c.breath_phase * std::f32::consts::PI).sin().max(0.0);
+        // Sharp inhale across [0, 0.5), gentle exhale relaxation across [0.5, 1.0).
+        let breath_inhale = (c.breath_phase * std::f32::consts::TAU).sin().max(0.0);
         blend_add(
             &mut s,
             &FaceMuscleState::sprint_exertion(),
@@ -2376,7 +2397,7 @@ mod tests {
         let sprint = trained.predict(&FaceContext {
             effort: 1.0,
             heart_norm: 0.95,
-            breath_phase: 0.5,
+            breath_phase: 0.25,
             arousal: 0.6,
             ..Default::default()
         });
@@ -2386,6 +2407,20 @@ mod tests {
             sprint.values[48],
             sprint.values[49],
             sprint.values[57]
+        );
+        // Exhale phase (0.75) relaxes nostril flare relative to peak inhale (0.25).
+        let sprint_exhale = trained.predict(&FaceContext {
+            effort: 1.0,
+            heart_norm: 0.95,
+            breath_phase: 0.75,
+            arousal: 0.6,
+            ..Default::default()
+        });
+        assert!(
+            sprint.values[48] > sprint_exhale.values[48] + 0.05,
+            "inhale should flare nostrils more than exhale: in={} ex={}",
+            sprint.values[48],
+            sprint_exhale.values[48]
         );
 
         // Binary round-trip of trained model preserves exact predictions.
