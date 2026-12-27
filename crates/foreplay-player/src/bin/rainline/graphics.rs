@@ -124,6 +124,7 @@ struct Frame {
     season_detail_coordinates: [f32; 4],
     snow_shadow_projection: [[f32; 4]; 4],
     snow_shadow_settings: [f32; 4],
+    bodies: [[f32; 4]; 17],
 }
 
 /// Where the sun stands.
@@ -320,6 +321,8 @@ pub struct Graphics {
     wildlife_bones: u64,
     /// Where the places they touch start in that buffer, and how many animals.
     wildlife_contacts: [f32; 2],
+    /// Who presses the plants aside, as the shader reads it.
+    bodies: [[f32; 4]; 17],
     frame_group: wgpu::BindGroup,
     material_group: wgpu::BindGroup,
     mud_coating: wgpu::Texture,
@@ -1511,6 +1514,7 @@ impl Graphics {
             wildlife: Vec::new(),
             sores: None,
             wildlife_contacts: [0.0; 2],
+            bodies: [[0.0; 4]; 17],
             wildlife_bones: ((wind_joints + world.hero.patch_rig.joint_count())
                 * std::mem::size_of::<HornbeamWindPose>()) as u64,
             frame_group,
@@ -1829,6 +1833,24 @@ impl Graphics {
 
     /// Moves every bone of the animals, a turn and a shift from rest, and then
     /// for each animal its middle and its hooves.
+    /// Bodies that plants go round: the two ends of each and how thick it is.
+    pub(super) fn press_plants(&mut self, bodies: &[(Vec3, Vec3, f32)]) {
+        self.bodies = [[0.0; 4]; 17];
+        let all = &bodies[..bodies.len().min(8)];
+        if all.is_empty() {
+            return;
+        }
+        let middle = all.iter().map(|b| (b.0 + b.1) * 0.5).sum::<Vec3>() / all.len() as f32;
+        let far = |b: &(Vec3, Vec3, f32)| {
+            b.0.distance(middle).max(b.1.distance(middle)) + 3.0 * b.2
+        };
+        self.bodies[0] = middle.extend(all.iter().map(far).fold(0.0, f32::max)).to_array();
+        for (to, b) in self.bodies[1..].chunks_exact_mut(2).zip(all) {
+            to[0] = b.0.extend(b.2).to_array();
+            to[1] = b.1.extend(0.0).to_array();
+        }
+    }
+
     pub(super) fn pose_wildlife(&mut self, poses: &[([f32; 4], [f32; 4])]) {
         if self.wildlife.is_empty() {
             return;
@@ -2314,6 +2336,7 @@ impl Graphics {
                     0.0,
                     0.0,
                 ],
+                bodies: self.bodies,
             }),
         );
         let attachment = |view| wgpu::RenderPassDepthStencilAttachment {
@@ -4907,6 +4930,7 @@ impl Live {
                 .is_some_and(|season| season.season() == Season::Winter);
             wild.frame(dt, Some(camera.eye));
             self.graphics.pose_wildlife(&wild.poses());
+            self.graphics.press_plants(&wild.bodies(camera.eye));
             self.graphics.sore_wildlife(&mut wild.sores);
         }
         let precipitation_weather = self.live_precipitation_weather();

@@ -770,12 +770,18 @@ fn seen_best(wild: &wildlife::Wildlife, at: Vec3, yaw: f32, far: f32) -> Vec3 {
 struct Stands(Vec<[Vec3; 3]>);
 
 impl Stands {
-    fn round(world: &World, at: Vec3, far: f32) -> Self {
+    /// As `bodies` press the plants aside.
+    fn round(world: &World, bodies: &[(Vec3, Vec3, f32)], at: Vec3, far: f32) -> Self {
         let mut all = Vec::new();
         for mesh in [&world.solid, &world.hero.flora] {
             for t in mesh.indices.chunks_exact(3) {
                 let p = [t[0], t[1], t[2]].map(|i| Vec3::from(mesh.vertices[i as usize].position));
-                if p[0].distance(at) < far && p.iter().any(|p| p.y > road::ground_height(p.x, p.z) + 0.04) {
+                if p[0].distance(at) > far {
+                    continue;
+                }
+                let bends = foliage(mesh.vertices[t[0] as usize].surface);
+                let p = if bends { p.map(|p| pressed(p, bodies)) } else { p };
+                if p.iter().any(|p| p.y > road::ground_height(p.x, p.z) + 0.04) {
                     all.push(p);
                 }
             }
@@ -787,13 +793,39 @@ impl Stands {
     fn hide(&self, eye: Vec3, at: Vec3, wide: f32) -> f32 {
         let side = (at - eye).cross(Vec3::Y).normalize_or(Vec3::X);
         let up = side.cross(at - eye).normalize_or(Vec3::Y);
-        const N: i32 = 3;
+        const N: i32 = 5;
         let to = (-N..=N).flat_map(|x| (-N..=N).map(move |y| (x, y)));
         let to = to.map(|(x, y)| at + (side * x as f32 + up * (0.6 * y as f32)) * (wide / N as f32));
         // What stands at the place itself hides nothing.
         let hidden = to.filter(|&p| self.0.iter().any(|t| crosses(t, eye, (p - eye) * 0.88)));
         hidden.count() as f32 / ((2 * N + 1) * (2 * N + 1)) as f32
     }
+}
+
+/// As `foliage` in environment.wgsl.
+fn foliage(surface: u32) -> bool {
+    matches!(surface, 4 | 13 | 16 | 17 | 18 | 20 | 22 | 24 | 26 | 29 | 38 | 39)
+}
+
+/// Where a leaf at `p` is once it went round the `bodies`, as `pressed` in environment.wgsl.
+fn pressed(p: Vec3, bodies: &[(Vec3, Vec3, f32)]) -> Vec3 {
+    let smooth = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    bodies.iter().take(8).fold(p, |p, &(a, b, thick)| {
+        let along = b - a;
+        let on = a + along * ((p - a).dot(along) / along.length_squared().max(1e-6)).clamp(0.0, 1.0);
+        let (off, over) = ((p - on).with_y(0.0), p.y - on.y);
+        let far = off.length();
+        if far >= 2.0 * thick {
+            return p;
+        }
+        let above = 1.0 - smooth(1.1 * thick, 2.2 * thick, over);
+        let much = (thick - 0.5 * far) * above * smooth(-1.7 * thick, -1.1 * thick, over);
+        let side = off.try_normalize().unwrap_or(along.cross(Vec3::Y).normalize_or(Vec3::X));
+        p + side * much - Vec3::Y * (0.5 * much).min(0.6 * (over + thick).max(0.0))
+    })
 }
 
 /// Whether the way from `from` along `way`, to its end, goes through a triangle.
@@ -813,7 +845,7 @@ fn crosses(t: &[Vec3; 3], from: Vec3, way: Vec3) -> bool {
 /// As [`seen_best`], from all round and without a leaf before the camera.
 fn film_best(wild: &wildlife::Wildlife, world: &World, at: Vec3, yaw: f32, far: f32) -> Vec3 {
     let at = at + Vec3::Y * 0.12 * far;
-    let stands = Stands::round(world, at, 1.2 * far);
+    let stands = Stands::round(world, &wild.bodies(at), at, 1.2 * far);
     let eyes = (0..24).map(|n| {
         let a = std::f32::consts::TAU * n as f32 / 24.0 - std::f32::consts::PI;
         let eye = at + Vec3::new((yaw + a).sin(), 0.0, (yaw + a).cos()) * far;
@@ -827,15 +859,15 @@ fn film_best(wild: &wildlife::Wildlife, world: &World, at: Vec3, yaw: f32, far: 
 /// The place from where the teeth of the one at `k`, which faces along `yaw`, are seen best.
 fn seen_teeth(wild: &wildlife::Wildlife, world: &World, k: usize, yaw: f32, wanted: f32, far: f32) -> Vec3 {
     let at = wild.teeth(k, Vec3::Y * 1000.0).0;
-    let stands = Stands::round(world, at, 1.3 * far);
+    let stands = Stands::round(world, &wild.bodies(at), at, 1.3 * far);
     let mut best = (f32::MAX, at);
     for n in 0..24 {
         let a = std::f32::consts::TAU * n as f32 / 24.0 - std::f32::consts::PI;
-        for up in [0.22, 0.38, 0.55] {
+        for up in [0.22, 0.38, 0.55, 0.9] {
             let side = Vec3::new((yaw + a).sin(), up, (yaw + a).cos()).normalize();
             let eye = at + side * far;
             let eye = eye.with_y(eye.y.max(road::ground_height(eye.x, eye.z) + 0.2));
-            let cost = wild.teeth(k, eye).1 + 1.2 * (a.abs() - wanted).abs() + 0.5 * (up - 0.38f32).abs() + 18.0 * stands.hide(eye, at, 0.4 * far);
+            let cost = wild.teeth(k, eye).1 + 1.2 * (a.abs() - wanted).abs() + 0.5 * (up - 0.38f32).abs() + 40.0 * stands.hide(eye, at, 0.4 * far);
             if cost < best.0 {
                 best = (cost, eye);
             }
@@ -897,7 +929,7 @@ fn film_hunt(
             // The rush from the cat's side of its prey, which hides the cat otherwise.
             let back = h.0 - d.0;
             let yaw = [d.1, back.x.atan2(back.z), h.1 + 1.2, h.1 + 1.6, h.1][shot];
-            let far = far * [1.0, 0.85, 0.7, 0.8, 0.8][shot];
+            let far = far * [1.0, 0.85, 0.7, 0.55, 0.8][shot];
             let eye = if near {
                 seen_teeth(wild, world, k, h.1, if shot == 2 { 0.9 } else { 1.25 }, 0.55 * far)
             } else {
@@ -914,11 +946,15 @@ fn film_hunt(
             let low = road::ground_height(shown.eye.x, shown.eye.z) + 0.25 * far;
             shown.eye.y += 0.1 * (low.max(shown.eye.y) - shown.eye.y);
         }
-        let view = View { eye: shown.eye, target: shown.target, fov: shown.fov };
+        // The meal is come closer to, slowly, until the opening fills the picture.
+        let t = if shot == 4 { ((taken as f32 - 40.0) / 110.0).clamp(0.0, 1.0) } else { 0.0 };
+        let fov = shown.fov - 23.0 * t * t * (3.0 - 2.0 * t);
+        let view = View { eye: shown.eye, target: shown.target, fov };
         // A film that was stopped goes on where it was.
         let name = output.join(format!("{count:04}.png"));
         if !name.exists() {
             graphics.pose_wildlife(&wild.poses());
+            graphics.press_plants(&wild.bodies(view.eye));
             graphics.sore_wildlife(&mut wild.sores);
             graphics.capture(view, count as f32 * STEP)?.save(name)?;
         }

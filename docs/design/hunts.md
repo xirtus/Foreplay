@@ -39,6 +39,14 @@ puts them on its ground and draws them.
 - Teeth look for skin where the wound last saw the body. Give the wound a step with the body's new
   pose before the first bite, or the jaws close on air after a drag.
 - The skin round a wound takes no blood, so the blood has to run out before the patch ends.
+- Blood in a coat is drawn hair by hair (`coat_material` in Rainline's `environment.wgsl`): thick
+  between the tufts, thin on top. One even film over the hairs looks like a sticker.
+- Fangs press the skin in while the flesh below stays: hide the flesh over such a dent
+  (`dents` in `wound.rs`), or it shows as pale flecks in the blood.
+- Raw meat is bundles of fibres, some 4 to 11 mm thick, with pale sheets between them
+  (`raw_material` in the same shader); from three metres away only the thickest show.
+- Leaves poked through the cat and hid what it did: plants go round every body (`pressed` in
+  `environment.wgsl`, fed by `Wildlife::bodies`), and the camera knows that (`pressed` in `main.rs`).
 - Nobody may be shoved out of the way faster than it could jump (`PUSH`): an elk that whirled round
   threw the cat aside at 11 m/s, and its elbow snapped.
 - For a clear picture count every triangle between the camera and the teeth (`Stands` in `main.rs`).

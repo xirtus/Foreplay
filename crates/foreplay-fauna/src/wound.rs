@@ -56,6 +56,8 @@ pub struct Corner {
     pub normal: Vec3,
     /// Linear, with the blood on it.
     pub colour: Vec3,
+    /// The same of skin without that blood.
+    pub bare: Vec3,
     /// Where on the animal at rest it belongs, for its coat.
     pub rest: Vec3,
     /// On skin, where on the patch it is, from -1 to 1 both ways, as [`Wound::stain`] is laid.
@@ -811,7 +813,7 @@ impl Wound {
             let q = ((on * 0.5 + 0.5) * N as f32).clamp(Vec2::ZERO, Vec2::splat(N as f32 - 1.0));
             let wet = stain[q.y as usize * N + q.x as usize] * soaks(s.rest[r].0, s.rest[r].2.length() / self.wide);
             let n = ways[r].transform_vector3(normals[i]).normalize_or(Vec3::Y);
-            Corner { pos: ways[r].transform_point3(s.at[i] - normals[i] * deep), normal: n, colour: self.colours[r], rest: s.rest[r].0, on, wet }
+            Corner { pos: ways[r].transform_point3(s.at[i] - normals[i] * deep), normal: n, colour: self.colours[r], bare: self.colours[r], rest: s.rest[r].0, on, wet }
         };
         let gone = |t: &[u32; 3]| t.iter().any(|&i| self.eaten(i as usize)) && s.rest[s.root[t[0] as usize] as usize].2.length() < self.wide;
         let whole = |t: &[u32; 3]| holds(t.map(|i| s.rest[s.root[i as usize] as usize].0), t.map(|i| s.at[i as usize]), 0.5 * self.jaw);
@@ -827,7 +829,7 @@ impl Wound {
         let mut inner: Vec<Corner> = (0..s.at.len())
             .map(|i| {
                 let c = corner(i, thick);
-                Corner { colour: bloody(white, 0.6 * c.wet), normal: -c.normal, ..c }
+                Corner { colour: bloody(white, 0.6 * c.wet), bare: white, normal: -c.normal, ..c }
             })
             .collect();
         let mut under: Vec<u32> = Vec::new();
@@ -846,7 +848,7 @@ impl Wound {
             let (r, u) = (corner(a as usize, thick), corner(b as usize, thick));
             let n = (q.pos - p.pos).cross(p.normal).normalize_or(p.normal);
             let red = bloody(vec3(0.30, 0.09, 0.075), 1.0e-5);
-            inner.extend([p, q, r, u].map(|c| Corner { normal: n, colour: red, ..c }));
+            inner.extend([p, q, r, u].map(|c| Corner { normal: n, colour: red, bare: red, ..c }));
             under.extend([0, 2, 1, 1, 2, 3].map(|k| first + k));
         }
         vec![
@@ -919,11 +921,24 @@ impl Wound {
             let m = &self.skin_way[r];
             (m.transform_point3(s.rest[r].0), m.transform_vector3(s.rest[r].1), !open[r])
         }).collect();
+        // Where the fangs pressed the skin in, the flesh did not give way with it.
+        let normals = s.normals();
+        let dents: Vec<(Vec3, Vec3)> = (0..s.at.len()).filter(|&i| {
+            let (p, n, _) = s.rest[s.root[i] as usize];
+            !self.eaten(i) && (s.at[i] - p).dot(n) < -0.03 * self.jaw
+        }).map(|i| {
+            let m = &self.skin_way[s.root[i] as usize];
+            (m.transform_point3(s.at[i]), m.transform_vector3(normals[i]).normalize_or(Vec3::Y))
+        }).collect();
         let (jaw, moved) = (self.jaw, &*raw);
         let buried: Vec<bool> = each(moved.at.len(), |i| {
             let p = ways[moved.of[i] as usize].transform_point3(moved.at[i]);
             let near = whole.iter().min_by(|a, b| a.0.distance_squared(p).total_cmp(&b.0.distance_squared(p)));
             near.is_some_and(|(q, n, closed)| *closed && (-0.04 * jaw..0.3 * jaw).contains(&(p - *q).dot(*n)))
+                || dents.iter().any(|(q, n)| {
+                    let (far, over) = (p.distance(*q), (p - *q).dot(*n));
+                    far < 0.35 * jaw && over > (0.02 * jaw).max(0.6 * far)
+                })
         });
         let seen = |t: &[u32; 3]| seen(t) && !t.iter().any(|&i| buried[i as usize]);
         let points = (0..raw.at.len())
@@ -936,6 +951,7 @@ impl Wound {
                     pos: way.transform_point3(raw.at[i]) + n * 0.0014 * grain * torn,
                     normal: n,
                     colour,
+                    bare: colour,
                     rest,
                     on,
                     wet,
@@ -952,7 +968,7 @@ impl Wound {
             .zip(&self.floor_on)
             .map(|(&(p, n, _, colour, wet), on)| {
                 let way = blend(&self.bones, on);
-                Corner { pos: way.transform_point3(p), normal: way.transform_vector3(n).normalize_or(Vec3::Y), colour, rest: p, on: Vec2::ZERO, wet }
+                Corner { pos: way.transform_point3(p), normal: way.transform_vector3(n).normalize_or(Vec3::Y), colour, bare: colour, rest: p, on: Vec2::ZERO, wet }
             })
             .collect();
         let of = |want: bool| {

@@ -371,8 +371,11 @@ impl Place {
             let film = (c.wet / 5.0e-5).clamp(0.0, 1.0);
             let (dry, hair, grain) = match layer.tissue {
                 Tissue::Skin => {
+                    // Blood soaks between the hairs, which is drawn hair by hair: the way they lie is
+                    // as much longer than 1 as there are twentieths of a millimetre of it.
                     let (look, grain) = self.hide.look(c.rest);
-                    (look.x, look.y * (1.0 - film), grain)
+                    let soaked = (c.wet / 5.0e-5).clamp(0.0, 6.0);
+                    return sore(&Corner { colour: c.bare, ..*c }, look.x, look.y, grain.normalize_or(Vec3::X) * (1.0 + soaked));
                 }
                 Tissue::Lining => (0.42, 0.0, Vec3::X),
                 // Below 0 it is meat: then how far across its fibres, and along them.

@@ -20,6 +20,9 @@ struct Frame {
     season_detail_coordinates: vec4<f32>,
     snow_shadow_projection: mat4x4<f32>,
     snow_shadow_settings: vec4<f32>,
+    // Bodies that press the plants aside: a ball round all of them (nothing if it has no
+    // size), then two ends for each, the first with how thick it is.
+    bodies: array<vec4<f32>,17>,
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 struct WindPose {
@@ -123,7 +126,7 @@ fn season_elevation(p: vec3<f32>, local_normal: vec3<f32>, surface: u32) -> f32 
     return max(0.0,pack.x-contact.x+contact.y*smoothstep(0.002,0.024,pack.x));
 }
 
-fn seasonal_position(v: Vertex) -> vec3<f32> {
+fn standing_position(v: Vertex) -> vec3<f32> {
     return wind(v) + vec3(0.0,season_elevation(v.position,v.normal,v.surface),0.0);
 }
 
@@ -297,6 +300,29 @@ fn wind(v: Vertex) -> vec3<f32> {
     let flutter = sin(dot(v.position,vec3(4.8,1.8,5.46)) + t*4.1);
     let strength = clamp((v.position.y-0.5)*0.008,0.014,0.095);
     return v.position + vec3(0.65*bend,0.12*flutter,0.46*bend+0.12*flutter)*strength;
+}
+// Plants go round a body that stands or lies in them, and bow down beside it.
+fn pressed(p: vec3<f32>) -> vec3<f32> {
+    var out = p;
+    if distance(p,frame.bodies[0].xyz) >= frame.bodies[0].w { return out; }
+    for (var i=1u;i<17u;i+=2u) {
+        let thick = frame.bodies[i].w;
+        if thick <= 0.0 { break; }
+        let a = frame.bodies[i].xyz; let along = frame.bodies[i+1u].xyz-a;
+        let on = a+along*clamp(dot(out-a,along)/max(dot(along,along),1.0e-6),0.0,1.0);
+        let off = out.xz-on.xz; let far = length(off); let over = out.y-on.y;
+        if far >= 2.0*thick || over > 2.2*thick || over < -1.7*thick { continue; }
+        // Nothing under a belly that is well off the ground.
+        let much = (thick-0.5*far)*(1.0-smoothstep(1.1*thick,2.2*thick,over))*smoothstep(-1.7*thick,-1.1*thick,over);
+        let side = select(normalize(vec2(along.z,-along.x)+vec2(1.0e-6,0.0)),off/max(far,1.0e-6),far > 1.0e-4);
+        out += vec3(side.x*much,-min(0.5*much,0.6*max(over+thick,0.0)),side.y*much);
+    }
+    return out;
+}
+fn seasonal_position(v: Vertex) -> vec3<f32> {
+    let p = standing_position(v);
+    if foliage(v.surface) { return pressed(p); }
+    return p;
 }
 struct CoveragePixel {
     @builtin(position) clip: vec4<f32>,
@@ -1394,7 +1420,21 @@ fn coat_material(v: Pixel, face: vec3<f32>, footprint: f32, lock: FurLock, wide:
     let broad = grain_noise(v.rest*8.0);
     let light = 1.0+hair*((strand-0.5)*0.55*near+(tuft-0.5)*0.34*mid+(broad-0.5)*0.18);
     let tilt = vec3(tuft-0.5,strand-0.5,0.5-tuft)*vec3(0.30*mid,0.34*near,0.24*mid)*hair;
-    return Material(v.color*light,normalize(face+tilt),mix(own,max(own,0.62),hair));
+    let rough = mix(own,max(own,0.62),hair);
+    let soaked = select(0.0,length(v.wood_axis)-1.0,v.surface == 79u);
+    if soaked > 0.004 {
+        // Blood runs along the hairs, thick between the tufts and thin on top of them, and
+        // glues them into spikes at its edge. It takes light as `bloody` does in foreplay-fauna.
+        let run = combed(v.rest,grain,46.0,0.060);
+        let clump = combed(v.rest,grain,190.0,0.030);
+        let much = soaked*5.0e-5*exp2(5.0*(0.5-run)+3.4*(0.5-clump)+1.6*(0.5-tuft)*mid+1.4*(0.5-strand)*near-0.8);
+        let through = exp(vec3(-26.0e3,-100.0e3,-95.0e3)*much);
+        let red = v.color*light*through+vec3(0.036,0.0022,0.0020)*(1.0-through);
+        let film = smoothstep(0.4e-5,5.0e-5,much);
+        let bent = tilt*mix(1.0,1.7,smoothstep(0.0,0.5,film)*(1.0-0.6*film));
+        return Material(red,normalize(face+bent+vec3(clump-0.5,run-0.5,0.5-clump)*0.55*mid*film),mix(rough,0.17,film));
+    }
+    return Material(v.color*light,normalize(face+tilt),rough);
 }
 // Raw meat: bundles of fibres, each of finer ones, with thin pale sheets between them.
 // Along the fibres that shows as lines, across them as a mosaic. `on` is metres across

@@ -1318,6 +1318,30 @@ impl Wildlife {
         })
     }
 
+    /// The trunks and necks that plants have to go round, nearest to `eye` first: two ends and
+    /// half how thick it is.
+    pub(super) fn bodies(&self, eye: Vec3) -> Vec<(Vec3, Vec3, f32)> {
+        let mut near: Vec<_> = self.herd.iter().filter(|h| h.plan.hip > 0.15).collect();
+        near.sort_by(|a, b| {
+            a.walker
+                .at
+                .distance(eye)
+                .total_cmp(&b.walker.at.distance(eye))
+        });
+        let near = near
+            .into_iter()
+            .take(4)
+            .filter(|h| h.walker.at.distance(eye) < 40.0);
+        near.flat_map(|h| {
+            let trunk = h.walker.trunk_of();
+            let [hips, neck] = trunk.ends;
+            // The head is as far on again as the neck is long, wherever that hangs.
+            let throat = h.walker.on(Part::Throat, 0.0);
+            [(hips, neck, trunk.thick), (neck, throat, 0.6 * trunk.thick)]
+        })
+        .collect()
+    }
+
     /// Whether the cat of that kind drags its prey away. For pictures.
     pub(super) fn drags(&self, hunter: Species) -> bool {
         let of = |h: &&Beast| h.kind.species == hunter;
