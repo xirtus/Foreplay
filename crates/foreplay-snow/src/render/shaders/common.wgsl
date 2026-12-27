@@ -12,7 +12,7 @@ struct Globals {
     tex: vec4f,      // 0, 0, pixels per unit at one metre, shadow lookups
     flake: vec4f, flake_wind: vec4f, wake: vec4f,
     mark: vec4f,     // aim ring: x, z, strength, radius
-    cab: vec4f,      // a machine's cab: x, z, heading, height of its floor (0: none)
+    cab: vec4f,      // a machine's cab: x, z, heading, height of its roof (0: none)
 }
 struct Mat {
     model: mat4x4f,
@@ -33,10 +33,10 @@ struct Mat {
 
 const PI = 3.14159265;
 
-// in the cab of the snowcat, whose floor the snow it pushes along can stand higher than
+// in the snowcat, where no powder flies
 fn in_cab(p: vec3f) -> bool {
     let d = p.xz - g.cab.xy; let s = sin(g.cab.z); let c = cos(g.cab.z);
-    return g.cab.w != 0. && p.y > g.cab.w && abs(d.x * c - d.y * s) < .56 && abs(d.x * s + d.y * c - .29) < .63;
+    return g.cab.w != 0. && p.y < g.cab.w && abs(d.x * c - d.y * s) < .56 && abs(d.x * s + d.y * c - .29) < .63;
 }
 // smoothstep that may also fall from a to b
 fn ss(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a), 0., 1.); return t * t * (3. - 2. * t); }

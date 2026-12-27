@@ -181,7 +181,7 @@ pub struct Frame {
     pub bones: Vec<Mat4>,
     pub lamps: [(Vec3, f32, Vec3); 3],
     pub mark: Vec4,
-    /// where no snow shows, as the cab of a machine stands there: x, z, heading, height of its floor (0: none)
+    /// where no powder flies, as the cab of a machine stands there: x, z, heading, height of its roof (0: none)
     pub cab: Vec4,
     pub flake_wind: Vec3,
     pub wake: Vec4,

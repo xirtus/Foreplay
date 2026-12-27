@@ -232,10 +232,10 @@ pub fn inside(cat: &Cat, p: Vec3) -> Vec3 {
     cat.p + cat.turn() * p
 }
 
-/// The cab as [`crate::render::Frame::cab`] has it, a little below its floor since that tilts.
+/// The cab as [`crate::render::Frame::cab`] has it.
 #[must_use]
 pub fn cab(cat: &Cat) -> Vec4 {
-    Vec4::new(cat.p.x, cat.p.z, cat.yaw, inside(cat, Vec3::Y * (duffel::FLOOR - 0.08)).y)
+    Vec4::new(cat.p.x, cat.p.z, cat.yaw, inside(cat, Vec3::Y * (1.9)).y)
 }
 
 #[cfg(test)]

@@ -1,5 +1,4 @@
 @fragment fn fs_terrain(v: V) -> @location(0) vec4f {
-    if (in_cab(v.p)) { discard; }
     let p = v.p; let xz = p.xz; let dist = length(g.cam.xyz - p); let inside = on_square(p, .1); let frag = v.pos.xy;
     var s = vec4f(p.y, .5, .17, 0.); if (inside) { s = hs(xz); }
     var n: vec3f;
@@ -40,7 +39,6 @@
 
 // everything made of snow that is not the ground
 @fragment fn fs_snow(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-    if (in_cab(v.p)) { discard; }
     let p = v.p; let dist = length(g.cam.xyz - p); let frag = v.pos.xy; var n = normalize(v.n); if (!front) { n = -n; } var gn = n; let near = on_square(p, .1);
     // sink the foot of anything standing in the snow into the drift around it
     if (m.snow.w > 0. && near) { let k = ss(m.snow.w, 0., p.y - height(p.xz)); if (k > 0.) { let c = hcubic(p.xz); n = normalize(mix(n, normalize(vec3f(-c.y, 1., -c.z)), k * .75)); gn = n; } }
