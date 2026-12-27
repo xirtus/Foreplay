@@ -2710,6 +2710,639 @@ impl ForeplayDenoiser {
     }
 }
 
+/// Surface flag bit selecting the warm skin / organic Burley micro-SSS lobe.
+/// Stored in `RaysHouseSurface::motion_flags_id[2]` via `f32::to_bits`.
+pub const SURFACE_FLAG_SSS_SKIN: u32 = 1 << 8;
+/// Surface flag bit selecting the cool alpine snow / ice Burley micro-SSS lobe.
+pub const SURFACE_FLAG_SSS_SNOW: u32 = 1 << 9;
+/// Hard structural mask lock flag for text, logos, decals, and UI pixels (`0.000000` drift).
+pub const SURFACE_FLAG_LOCKED_TEXT_OR_UI: u32 = 1 << 10;
+/// Surface flag bit marking dielectric clearcoat / sheen surfaces (goggles, helmet, wet lips, cloth).
+pub const SURFACE_FLAG_CLEARCOAT_SHEEN: u32 = 1 << 11;
+
+/// Opt-in parameters for the physically grounded G-buffer Dual-Lobe **Burley Normalized Diffusion**
+/// micro-SSS, geometrically exact Cavity AO, and dielectric Clearcoat/Sheen pass.
+///
+/// Matches the WGSL `MicroSssUniforms` layout (`vec4<f32>` rows, 16-byte aligned, 48 bytes total).
+/// [`MicroSssParams::default`] sets `strength = 0.0`, guaranteeing bit-exact identity when disabled.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct MicroSssParams {
+    /// Warm skin / organic blood-flow RGB mean free path `d` (in pixels).
+    pub skin_scatter_rgb: [f32; 3],
+    /// Global blend strength `[0.0, 1.0]`. `0.0` is an exact bit-for-bit identity pass.
+    pub strength: f32,
+    /// Cool crisp alpine snow / ice RGB mean free path `d` (in pixels).
+    pub snow_scatter_rgb: [f32; 3],
+    /// Geometrically exact depth/normal concavity AO strength `[0.0, 1.0]`.
+    pub cavity_ao_strength: f32,
+    /// Subtle dielectric sheen / clearcoat micro-highlight strength `[0.0, 1.0]`.
+    pub sheen_strength: f32,
+    /// Relative depth threshold for the bilateral edge-stopping filter.
+    pub edge_depth_threshold: f32,
+    /// Minimum dot-product cosine between surface normals for the bilateral edge-stopping filter.
+    pub edge_normal_cos: f32,
+    /// Reserved alignment slot (`0.0`).
+    pub _pad: f32,
+}
+
+const _: () = assert!(std::mem::size_of::<MicroSssParams>() == 48);
+
+impl Default for MicroSssParams {
+    fn default() -> Self {
+        Self::disabled()
+    }
+}
+
+impl MicroSssParams {
+    /// Disabled preset (`strength == 0.0`, guaranteed bit-exact identity).
+    #[must_use]
+    pub const fn disabled() -> Self {
+        Self {
+            skin_scatter_rgb: [1.0, 0.38, 0.22],
+            strength: 0.0,
+            snow_scatter_rgb: [0.55, 0.78, 1.0],
+            cavity_ao_strength: 0.45,
+            sheen_strength: 0.22,
+            edge_depth_threshold: 0.08,
+            edge_normal_cos: 0.70,
+            _pad: 0.0,
+        }
+    }
+
+    /// Tuned opt-in preset for Persona skin portraits, alpine Powder snow, and goggles/cloth.
+    #[must_use]
+    pub fn portrait_and_snow_preset(strength: f32) -> Self {
+        Self {
+            strength: strength.clamp(0.0, 1.0),
+            ..Self::disabled()
+        }
+    }
+}
+
+/// Evaluate the normalized **Burley Normalized Diffusion** radial weight for distance `r >= 0`
+/// and mean free path `d > 0` (Christensen & Burley 2015).
+///
+/// Uses the exact radial probability density `(exp(-r/d) + exp(-r/(3d))) / (4d)`, whose integral
+/// over `r in [0, +inf)` equals `1.0` and which remains finite and NaN-free at `r = 0`.
+#[inline]
+#[must_use]
+pub fn eval_burley_sss_weight(r: f32, d: f32) -> f32 {
+    if !r.is_finite() || !d.is_finite() || r < 0.0 || d <= 1e-4 {
+        return if r == 0.0 { 1.0 } else { 0.0 };
+    }
+    let dm = d.max(1e-4);
+    let w = ((-r / dm).exp() + (-r / (3.0 * dm)).exp()) / (4.0 * dm);
+    if w.is_finite() && w >= 0.0 { w } else { 0.0 }
+}
+
+/// Sanitize a scalar HDR radiance channel so NaN, negative values, and `±Inf` never poison gathers.
+#[inline]
+fn sanitize_hdr_channel(x: f32) -> f32 {
+    if x.is_finite() && x >= 0.0 { x } else { 0.0 }
+}
+
+/// Pure-Rust CPU reference implementation of the opt-in Dual-Lobe Burley Micro-SSS +
+/// Geometrically Exact Cavity AO + Dielectric Clearcoat/Sheen pass.
+///
+/// Guarantees:
+/// - `params.strength <= 0.0`: **bit-exact identity** (`output == input`).
+/// - Locked text/logo/UI pixels (`text_mask[i] != 0` or [`SURFACE_FLAG_LOCKED_TEXT_OR_UI`]):
+///   **exact `0.000000` drift** even at `strength == 1.0`, and never bleed into neighbors.
+/// - Convex normalized diffusion kernel: strictly energy-conserving on uniform fields and
+///   NaN/Inf-safe under extreme HDR radiance.
+#[must_use]
+pub fn apply_micro_sss_cpu(
+    width: u32,
+    height: u32,
+    input_hdr: &[[f32; 4]],
+    surfaces: &[RaysHouseSurface],
+    text_mask: Option<&[u8]>,
+    cam_pos: Vec3,
+    params: &MicroSssParams,
+) -> Vec<[f32; 4]> {
+    let w = width as usize;
+    let h = height as usize;
+    let n = w * h;
+    assert_eq!(input_hdr.len(), n, "input_hdr length must match width*height");
+    assert_eq!(surfaces.len(), n, "surfaces length must match width*height");
+    if let Some(mask) = text_mask {
+        assert_eq!(mask.len(), n, "text_mask length must match width*height");
+    }
+
+    let strength = if params.strength.is_finite() {
+        params.strength.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if strength == 0.0 || n == 0 {
+        return input_hdr.to_vec();
+    }
+
+    let cavity_s = if params.cavity_ao_strength.is_finite() {
+        params.cavity_ao_strength.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let sheen_s = if params.sheen_strength.is_finite() {
+        params.sheen_strength.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let depth_thresh = if params.edge_depth_threshold.is_finite() {
+        params.edge_depth_threshold.max(1e-4)
+    } else {
+        0.08
+    };
+    let norm_cos = if params.edge_normal_cos.is_finite() {
+        params.edge_normal_cos.clamp(-1.0, 1.0)
+    } else {
+        0.70
+    };
+
+    let is_locked = |idx: usize| -> bool {
+        let flags = surfaces[idx].motion_flags_id[2].to_bits();
+        let flag_lock = (flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0;
+        let mask_lock = text_mask.is_some_and(|m| m[idx] != 0);
+        flag_lock || mask_lock
+    };
+
+    let mut out = input_hdr.to_vec();
+    let wi = w as i32;
+    let hi = h as i32;
+
+    for y in 0..hi {
+        for x in 0..wi {
+            let idx = (y as usize) * w + (x as usize);
+            // Hard structural mask lock: exact 0.000000 drift, bit-for-bit preservation.
+            if is_locked(idx) {
+                out[idx] = input_hdr[idx];
+                continue;
+            }
+            let surf_c = &surfaces[idx];
+            let depth_c = surf_c.pos_depth[3];
+            if !depth_c.is_finite() || depth_c < 0.0 {
+                out[idx] = input_hdr[idx];
+                continue;
+            }
+
+            let flags_c = surf_c.motion_flags_id[2].to_bits();
+            let has_skin = (flags_c & SURFACE_FLAG_SSS_SKIN) != 0;
+            let has_snow = (flags_c & SURFACE_FLAG_SSS_SNOW) != 0;
+            let has_coat = (flags_c & SURFACE_FLAG_CLEARCOAT_SHEEN) != 0;
+
+            let pos_c = Vec3::new(
+                surf_c.pos_depth[0],
+                surf_c.pos_depth[1],
+                surf_c.pos_depth[2],
+            );
+            let n_c = Vec3::new(
+                surf_c.normal_roughness[0],
+                surf_c.normal_roughness[1],
+                surf_c.normal_roughness[2],
+            )
+            .normalize_or_zero();
+            let roughness_c = if surf_c.normal_roughness[3].is_finite() {
+                surf_c.normal_roughness[3].clamp(0.02, 1.0)
+            } else {
+                0.5
+            };
+
+            let base_rgb = [
+                sanitize_hdr_channel(input_hdr[idx][0]),
+                sanitize_hdr_channel(input_hdr[idx][1]),
+                sanitize_hdr_channel(input_hdr[idx][2]),
+            ];
+            let max_depth_diff = (depth_c.abs() * depth_thresh).max(0.05);
+
+            // 1. Dual-lobe Burley Normalized Diffusion gather (5x5 bilateral kernel).
+            let sss_rgb = if has_skin || has_snow {
+                let eval_lobe = |mfp: [f32; 3], req_flag: u32| -> [f32; 3] {
+                    let mut acc = [0.0_f64; 3];
+                    let mut wsum = [0.0_f64; 3];
+                    for dy in -2..=2_i32 {
+                        let ny = y + dy;
+                        if ny < 0 || ny >= hi {
+                            continue;
+                        }
+                        for dx in -2..=2_i32 {
+                            let nx = x + dx;
+                            if nx < 0 || nx >= wi {
+                                continue;
+                            }
+                            let nidx = (ny as usize) * w + (nx as usize);
+                            if dx != 0 || dy != 0 {
+                                if is_locked(nidx) {
+                                    continue;
+                                }
+                                let surf_n = &surfaces[nidx];
+                                let depth_n = surf_n.pos_depth[3];
+                                if !depth_n.is_finite() || depth_n < 0.0 {
+                                    continue;
+                                }
+                                // Same material lobe only so skin never bleeds into snow/background.
+                                let flags_n = surf_n.motion_flags_id[2].to_bits();
+                                if (flags_n & req_flag) == 0 {
+                                    continue;
+                                }
+                                if (depth_n - depth_c).abs() > max_depth_diff {
+                                    continue;
+                                }
+                                let n_n = Vec3::new(
+                                    surf_n.normal_roughness[0],
+                                    surf_n.normal_roughness[1],
+                                    surf_n.normal_roughness[2],
+                                )
+                                .normalize_or_zero();
+                                let ndot = n_c.dot(n_n);
+                                if n_c.length_squared() > 0.01 && ndot < norm_cos {
+                                    continue;
+                                }
+                            }
+                            let r = ((dx * dx + dy * dy) as f32).sqrt();
+                            let d_rel = (surfaces[nidx].pos_depth[3] - depth_c).abs() / max_depth_diff;
+                            let bilat = (-d_rel * d_rel * 2.0).exp();
+                            let rad_r = sanitize_hdr_channel(input_hdr[nidx][0]);
+                            let rad_g = sanitize_hdr_channel(input_hdr[nidx][1]);
+                            let rad_b = sanitize_hdr_channel(input_hdr[nidx][2]);
+                            let sample = [rad_r, rad_g, rad_b];
+                            for ch in 0..3 {
+                                let w_ch = f64::from(eval_burley_sss_weight(r, mfp[ch]) * bilat);
+                                acc[ch] += w_ch * f64::from(sample[ch]);
+                                wsum[ch] += w_ch;
+                            }
+                        }
+                    }
+                    let mut out_lobe = base_rgb;
+                    for ch in 0..3 {
+                        if wsum[ch] > 1e-12 {
+                            let v = (acc[ch] / wsum[ch]) as f32;
+                            out_lobe[ch] = sanitize_hdr_channel(v);
+                        }
+                    }
+                    out_lobe
+                };
+
+                match (has_skin, has_snow) {
+                    (true, false) => eval_lobe(params.skin_scatter_rgb, SURFACE_FLAG_SSS_SKIN),
+                    (false, true) => eval_lobe(params.snow_scatter_rgb, SURFACE_FLAG_SSS_SNOW),
+                    (true, true) => {
+                        let a = eval_lobe(params.skin_scatter_rgb, SURFACE_FLAG_SSS_SKIN);
+                        let b = eval_lobe(params.snow_scatter_rgb, SURFACE_FLAG_SSS_SNOW);
+                        [
+                            0.5 * (a[0] + b[0]),
+                            0.5 * (a[1] + b[1]),
+                            0.5 * (a[2] + b[2]),
+                        ]
+                    }
+                    (false, false) => base_rgb,
+                }
+            } else {
+                base_rgb
+            };
+
+            // 2. Geometrically exact micro-cavity AO from local depth/normal concavity.
+            let cavity_ao = if cavity_s > 0.0 && n_c.length_squared() > 0.01 {
+                let max_ao_depth = (depth_c.abs() * depth_thresh * 4.0).max(0.5);
+                let mut occ_sum = 0.0_f32;
+                let mut occ_cnt = 0.0_f32;
+                for dy in -1..=1_i32 {
+                    let ny = y + dy;
+                    if ny < 0 || ny >= hi {
+                        continue;
+                    }
+                    for dx in -1..=1_i32 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let nx = x + dx;
+                        if nx < 0 || nx >= wi {
+                            continue;
+                        }
+                        let nidx = (ny as usize) * w + (nx as usize);
+                        let surf_n = &surfaces[nidx];
+                        let depth_n = surf_n.pos_depth[3];
+                        if !depth_n.is_finite() || depth_n < 0.0 {
+                            continue;
+                        }
+                        if (depth_n - depth_c).abs() > max_ao_depth {
+                            continue;
+                        }
+                        let pos_n = Vec3::new(
+                            surf_n.pos_depth[0],
+                            surf_n.pos_depth[1],
+                            surf_n.pos_depth[2],
+                        );
+                        let delta = pos_n - pos_c;
+                        let dist = delta.length();
+                        if dist > 1e-4 {
+                            // Neighbor rises above center tangent plane => concave crease occlusion.
+                            let h_proj = (n_c.dot(delta) / dist).max(0.0);
+                            occ_sum += h_proj;
+                            occ_cnt += 1.0;
+                        }
+                    }
+                }
+                let avg_occ = if occ_cnt > 0.0 {
+                    (occ_sum / occ_cnt).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                (1.0 - cavity_s * avg_occ).clamp(0.25, 1.0)
+            } else {
+                1.0
+            };
+
+            let mut shaded = [
+                sss_rgb[0] * cavity_ao,
+                sss_rgb[1] * cavity_ao,
+                sss_rgb[2] * cavity_ao,
+            ];
+
+            // 3. Subtle dielectric clearcoat / specular sheen (energy-bounded by local luminance).
+            if sheen_s > 0.0 && (has_coat || has_skin || has_snow) && n_c.length_squared() > 0.01 {
+                let v = (cam_pos - pos_c).normalize_or_zero();
+                let ndotv = if v.length_squared() > 0.01 {
+                    n_c.dot(v).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let fresnel = 0.04 + 0.96 * (1.0 - ndotv).powi(5);
+                let luma = 0.2126 * shaded[0] + 0.7152 * shaded[1] + 0.0722 * shaded[2];
+                let coat_weight = if has_coat { 1.0 } else { 0.28 };
+                let sheen_gain = sheen_s * fresnel * (1.0 - 0.5 * roughness_c) * coat_weight * 0.35;
+                let sheen_tint = if has_coat {
+                    [1.0, 1.0, 1.0]
+                } else if has_snow && !has_skin {
+                    [0.92, 0.96, 1.0]
+                } else {
+                    [1.0, 0.96, 0.92]
+                };
+                for ch in 0..3 {
+                    shaded[ch] = sanitize_hdr_channel(shaded[ch] + luma * sheen_gain * sheen_tint[ch]);
+                }
+            }
+
+            let out_r = sanitize_hdr_channel(base_rgb[0] + (shaded[0] - base_rgb[0]) * strength);
+            let out_g = sanitize_hdr_channel(base_rgb[1] + (shaded[1] - base_rgb[1]) * strength);
+            let out_b = sanitize_hdr_channel(base_rgb[2] + (shaded[2] - base_rgb[2]) * strength);
+            out[idx] = [out_r, out_g, out_b, input_hdr[idx][3]];
+        }
+    }
+
+    out
+}
+
+/// WGSL compute shader matching [`apply_micro_sss_cpu`]: Dual-Lobe Burley Normalized Diffusion
+/// micro-SSS + geometrically exact Cavity AO + dielectric Clearcoat/Sheen + hard text/UI lock.
+pub const WGSL_MICRO_SSS_PASS: &str = r#"
+struct MicroSssUniforms {
+    skin_scatter_strength: vec4<f32>, // xyz = skin_scatter_rgb, w = strength
+    snow_scatter_cavity: vec4<f32>,   // xyz = snow_scatter_rgb, w = cavity_ao_strength
+    sheen_edges_pad: vec4<f32>,       // x = sheen_strength, y = edge_depth_threshold, z = edge_normal_cos, w = pad
+    cam_pos_pad: vec4<f32>,           // xyz = camera world position, w = pad
+    dims_pad: vec4<u32>,              // x = width, y = height, z = pad, w = pad
+};
+
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: MicroSssUniforms;
+@group(0) @binding(1) var<storage, read> input_hdr: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> surfaces: array<RaysHouseSurface>;
+@group(0) @binding(3) var<storage, read> text_mask: array<u32>;
+@group(0) @binding(4) var<storage, read_write> output_hdr: array<vec4<f32>>;
+
+const SURFACE_FLAG_SSS_SKIN: u32 = 256u;
+const SURFACE_FLAG_SSS_SNOW: u32 = 512u;
+const SURFACE_FLAG_LOCKED_TEXT_OR_UI: u32 = 1024u;
+const SURFACE_FLAG_CLEARCOAT_SHEEN: u32 = 2048u;
+
+fn sanitize_hdr(x: f32) -> f32 {
+    return select(0.0, x, (x >= 0.0) && (x < 1e30));
+}
+
+fn sanitize_rgb(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(sanitize_hdr(c.x), sanitize_hdr(c.y), sanitize_hdr(c.z));
+}
+
+fn eval_burley_sss_weight(r: f32, d: f32) -> f32 {
+    if (r < 0.0 || d <= 1e-4 || !(r < 1e30) || !(d < 1e30)) {
+        return select(0.0, 1.0, r == 0.0);
+    }
+    let dm = max(d, 1e-4);
+    let w = (exp(-r / dm) + exp(-r / (3.0 * dm))) / (4.0 * dm);
+    return sanitize_hdr(w);
+}
+
+fn is_locked_px(idx: u32) -> bool {
+    let flags = bitcast<u32>(surfaces[idx].motion_flags_id.z);
+    return ((flags & SURFACE_FLAG_LOCKED_TEXT_OR_UI) != 0u) || (text_mask[idx] != 0u);
+}
+
+fn eval_lobe(
+    gx: i32,
+    gy: i32,
+    wi: i32,
+    hi: i32,
+    w: u32,
+    depth_c: f32,
+    n_c: vec3<f32>,
+    n_c_valid: bool,
+    base_rgb: vec3<f32>,
+    mfp: vec3<f32>,
+    req_flag: u32,
+    max_depth_diff: f32,
+    norm_cos: f32,
+) -> vec3<f32> {
+    var acc = vec3<f32>(0.0);
+    var wsum = vec3<f32>(0.0);
+    for (var dy: i32 = -2; dy <= 2; dy = dy + 1) {
+        let ny = gy + dy;
+        if (ny < 0 || ny >= hi) {
+            continue;
+        }
+        for (var dx: i32 = -2; dx <= 2; dx = dx + 1) {
+            let nx = gx + dx;
+            if (nx < 0 || nx >= wi) {
+                continue;
+            }
+            let nidx = u32(ny) * w + u32(nx);
+            let surf_n = surfaces[nidx];
+            if (dx != 0 || dy != 0) {
+                if (is_locked_px(nidx)) {
+                    continue;
+                }
+                let depth_n = surf_n.pos_depth.w;
+                if (!(depth_n >= 0.0) || !(depth_n < 1e30)) {
+                    continue;
+                }
+                let flags_n = bitcast<u32>(surf_n.motion_flags_id.z);
+                if ((flags_n & req_flag) == 0u) {
+                    continue;
+                }
+                if (abs(depth_n - depth_c) > max_depth_diff) {
+                    continue;
+                }
+                let n_len = length(surf_n.normal_roughness.xyz);
+                let n_n = select(vec3<f32>(0.0), surf_n.normal_roughness.xyz / n_len, n_len > 1e-4);
+                if (n_c_valid && dot(n_c, n_n) < norm_cos) {
+                    continue;
+                }
+            }
+            let r = sqrt(f32(dx * dx + dy * dy));
+            let d_rel = abs(surf_n.pos_depth.w - depth_c) / max_depth_diff;
+            let bilat = exp(-d_rel * d_rel * 2.0);
+            let sample = sanitize_rgb(input_hdr[nidx].xyz);
+            let wt = vec3<f32>(
+                eval_burley_sss_weight(r, mfp.x) * bilat,
+                eval_burley_sss_weight(r, mfp.y) * bilat,
+                eval_burley_sss_weight(r, mfp.z) * bilat,
+            );
+            acc = acc + wt * sample;
+            wsum = wsum + wt;
+        }
+    }
+    return vec3<f32>(
+        select(base_rgb.x, sanitize_hdr(acc.x / wsum.x), wsum.x > 1e-7),
+        select(base_rgb.y, sanitize_hdr(acc.y / wsum.y), wsum.y > 1e-7),
+        select(base_rgb.z, sanitize_hdr(acc.z / wsum.z), wsum.z > 1e-7),
+    );
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = u.dims_pad.x;
+    let h = u.dims_pad.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let idx = gid.y * w + gid.x;
+    let raw_in = input_hdr[idx];
+    let strength = clamp(u.skin_scatter_strength.w, 0.0, 1.0);
+    if (strength == 0.0 || is_locked_px(idx)) {
+        output_hdr[idx] = raw_in;
+        return;
+    }
+
+    let surf_c = surfaces[idx];
+    let depth_c = surf_c.pos_depth.w;
+    if (!(depth_c >= 0.0) || !(depth_c < 1e30)) {
+        output_hdr[idx] = raw_in;
+        return;
+    }
+
+    let flags_c = bitcast<u32>(surf_c.motion_flags_id.z);
+    let has_skin = (flags_c & SURFACE_FLAG_SSS_SKIN) != 0u;
+    let has_snow = (flags_c & SURFACE_FLAG_SSS_SNOW) != 0u;
+    let has_coat = (flags_c & SURFACE_FLAG_CLEARCOAT_SHEEN) != 0u;
+
+    let pos_c = surf_c.pos_depth.xyz;
+    let n_len_c = length(surf_c.normal_roughness.xyz);
+    let n_c_valid = n_len_c > 0.1;
+    let n_c = select(vec3<f32>(0.0), surf_c.normal_roughness.xyz / n_len_c, n_len_c > 1e-4);
+    let roughness_c = clamp(surf_c.normal_roughness.w, 0.02, 1.0);
+    let base_rgb = sanitize_rgb(raw_in.xyz);
+
+    let depth_thresh = max(u.sheen_edges_pad.y, 1e-4);
+    let norm_cos = clamp(u.sheen_edges_pad.z, -1.0, 1.0);
+    let max_depth_diff = max(abs(depth_c) * depth_thresh, 0.05);
+
+    let gx = i32(gid.x);
+    let gy = i32(gid.y);
+    let wi = i32(w);
+    let hi = i32(h);
+
+    var sss_rgb = base_rgb;
+    if (has_skin && !has_snow) {
+        sss_rgb = eval_lobe(
+            gx, gy, wi, hi, w, depth_c, n_c, n_c_valid, base_rgb,
+            u.skin_scatter_strength.xyz, SURFACE_FLAG_SSS_SKIN, max_depth_diff, norm_cos,
+        );
+    } else if (has_snow && !has_skin) {
+        sss_rgb = eval_lobe(
+            gx, gy, wi, hi, w, depth_c, n_c, n_c_valid, base_rgb,
+            u.snow_scatter_cavity.xyz, SURFACE_FLAG_SSS_SNOW, max_depth_diff, norm_cos,
+        );
+    } else if (has_skin && has_snow) {
+        let a = eval_lobe(
+            gx, gy, wi, hi, w, depth_c, n_c, n_c_valid, base_rgb,
+            u.skin_scatter_strength.xyz, SURFACE_FLAG_SSS_SKIN, max_depth_diff, norm_cos,
+        );
+        let b = eval_lobe(
+            gx, gy, wi, hi, w, depth_c, n_c, n_c_valid, base_rgb,
+            u.snow_scatter_cavity.xyz, SURFACE_FLAG_SSS_SNOW, max_depth_diff, norm_cos,
+        );
+        sss_rgb = 0.5 * (a + b);
+    }
+
+    let cavity_s = clamp(u.snow_scatter_cavity.w, 0.0, 1.0);
+    var cavity_ao = 1.0;
+    if (cavity_s > 0.0 && n_c_valid) {
+        let max_ao_depth = max(abs(depth_c) * depth_thresh * 4.0, 0.5);
+        var occ_sum = 0.0;
+        var occ_cnt = 0.0;
+        for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+            let ny = gy + dy;
+            if (ny < 0 || ny >= hi) {
+                continue;
+            }
+            for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+                if (dx == 0 && dy == 0) {
+                    continue;
+                }
+                let nx = gx + dx;
+                if (nx < 0 || nx >= wi) {
+                    continue;
+                }
+                let nidx = u32(ny) * w + u32(nx);
+                let surf_n = surfaces[nidx];
+                let depth_n = surf_n.pos_depth.w;
+                if (!(depth_n >= 0.0) || !(depth_n < 1e30) || abs(depth_n - depth_c) > max_ao_depth) {
+                    continue;
+                }
+                let delta = surf_n.pos_depth.xyz - pos_c;
+                let dist = length(delta);
+                if (dist > 1e-4) {
+                    occ_sum = occ_sum + max(dot(n_c, delta) / dist, 0.0);
+                    occ_cnt = occ_cnt + 1.0;
+                }
+            }
+        }
+        let avg_occ = select(0.0, clamp(occ_sum / occ_cnt, 0.0, 1.0), occ_cnt > 0.0);
+        cavity_ao = clamp(1.0 - cavity_s * avg_occ, 0.25, 1.0);
+    }
+
+    var shaded = sss_rgb * cavity_ao;
+
+    let sheen_s = clamp(u.sheen_edges_pad.x, 0.0, 1.0);
+    if (sheen_s > 0.0 && (has_coat || has_skin || has_snow) && n_c_valid) {
+        let to_cam = u.cam_pos_pad.xyz - pos_c;
+        let v_len = length(to_cam);
+        let ndotv = select(1.0, clamp(dot(n_c, to_cam / v_len), 0.0, 1.0), v_len > 1e-4);
+        let fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 5.0);
+        let luma = 0.2126 * shaded.x + 0.7152 * shaded.y + 0.0722 * shaded.z;
+        let coat_w = select(0.28, 1.0, has_coat);
+        let sheen_gain = sheen_s * fresnel * (1.0 - 0.5 * roughness_c) * coat_w * 0.35;
+        let tint_skin = vec3<f32>(1.0, 0.96, 0.92);
+        let tint_snow = vec3<f32>(0.92, 0.96, 1.0);
+        let tint = select(
+            select(tint_skin, tint_snow, has_snow && !has_skin),
+            vec3<f32>(1.0, 1.0, 1.0),
+            has_coat,
+        );
+        shaded = sanitize_rgb(shaded + tint * (luma * sheen_gain));
+    }
+
+    let final_rgb = sanitize_rgb(base_rgb + (shaded - base_rgb) * strength);
+    output_hdr[idx] = vec4<f32>(final_rgb, raw_in.w);
+}
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3234,5 +3867,295 @@ mod tests {
             m_trained.rmse,
             m_base.rmse
         );
+    }
+
+    fn flat_sss_surface(x: f32, y: f32, flags: u32) -> RaysHouseSurface {
+        RaysHouseSurface {
+            pos_depth: [x, y, 0.0, 4.0],
+            normal_roughness: [0.0, 0.0, 1.0, 0.35],
+            albedo_metallic: [0.75, 0.65, 0.60, 0.0],
+            motion_flags_id: [0.0, 0.0, f32::from_bits(flags), 1.0],
+        }
+    }
+
+    #[test]
+    fn micro_sss_strength_zero_is_bit_exact_identity() {
+        let w = 8u32;
+        let h = 8u32;
+        let n = (w * h) as usize;
+        let mut surfaces = Vec::with_capacity(n);
+        let mut hdr = Vec::with_capacity(n);
+        for y in 0..h {
+            for x in 0..w {
+                surfaces.push(flat_sss_surface(
+                    x as f32 * 0.1,
+                    y as f32 * 0.1,
+                    SURFACE_FLAG_SSS_SKIN | SURFACE_FLAG_CLEARCOAT_SHEEN,
+                ));
+                hdr.push([
+                    (x as f32) * 0.13 + 0.01,
+                    (y as f32) * 0.07 + 0.02,
+                    ((x + y) as f32) * 0.05,
+                    1.0,
+                ]);
+            }
+        }
+        let params = MicroSssParams::default();
+        assert_eq!(params.strength, 0.0);
+        let out = apply_micro_sss_cpu(w, h, &hdr, &surfaces, None, Vec3::new(0.0, 0.0, 5.0), &params);
+        let mut max_abs = 0.0_f32;
+        for (a, b) in hdr.iter().zip(out.iter()) {
+            for ch in 0..4 {
+                assert_eq!(a[ch].to_bits(), b[ch].to_bits(), "bit-exact identity violated");
+                max_abs = max_abs.max((a[ch] - b[ch]).abs());
+            }
+        }
+        assert_eq!(max_abs, 0.0);
+    }
+
+    #[test]
+    fn micro_sss_text_mask_and_flag_lock_zero_drift() {
+        let w = 9u32;
+        let h = 9u32;
+        let n = (w * h) as usize;
+        let mut surfaces = Vec::with_capacity(n);
+        let mut hdr = Vec::with_capacity(n);
+        let mut text_mask = vec![0u8; n];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = (y * w + x) as usize;
+                let mut flags = SURFACE_FLAG_SSS_SKIN | SURFACE_FLAG_CLEARCOAT_SHEEN;
+                let mut color = [0.25, 0.18, 0.15, 1.0];
+                // Center pixel locked via explicit text_mask with bright white glyph.
+                if x == 4 && y == 4 {
+                    text_mask[idx] = 1;
+                    color = [12.0, 12.0, 12.0, 1.0];
+                }
+                // Corner logo locked via SURFACE_FLAG_LOCKED_TEXT_OR_UI.
+                if x == 2 && y == 2 {
+                    flags |= SURFACE_FLAG_LOCKED_TEXT_OR_UI;
+                    color = [0.95, 0.02, 0.90, 1.0];
+                }
+                surfaces.push(flat_sss_surface(x as f32 * 0.1, y as f32 * 0.1, flags));
+                hdr.push(color);
+            }
+        }
+        let params = MicroSssParams::portrait_and_snow_preset(1.0);
+        let out = apply_micro_sss_cpu(
+            w,
+            h,
+            &hdr,
+            &surfaces,
+            Some(&text_mask),
+            Vec3::new(0.4, 0.4, 4.0),
+            &params,
+        );
+        for locked_idx in [4 * 9 + 4, 2 * 9 + 2] {
+            for ch in 0..4 {
+                let drift = (out[locked_idx][ch] - hdr[locked_idx][ch]).abs();
+                assert_eq!(drift, 0.0, "locked text/logo pixel drifted by {drift}");
+                assert_eq!(out[locked_idx][ch].to_bits(), hdr[locked_idx][ch].to_bits());
+            }
+        }
+        // Adjacent unlocked skin pixel must NOT receive bright white bleed from locked glyph.
+        let adj = out[4 * 9 + 5];
+        assert!(
+            adj[0] < 0.35 && adj[1] < 0.25 && adj[2] < 0.25,
+            "locked bright glyph bled into adjacent skin: {adj:?}"
+        );
+    }
+
+    #[test]
+    fn micro_sss_burley_dual_lobe_skin_warm_vs_snow_cool() {
+        let w = 9u32;
+        let h = 5u32;
+        let build_boundary = |flag: u32| -> (Vec<RaysHouseSurface>, Vec<[f32; 4]>) {
+            let mut surfs = Vec::with_capacity((w * h) as usize);
+            let mut hdr = Vec::with_capacity((w * h) as usize);
+            for y in 0..h {
+                for x in 0..w {
+                    surfs.push(flat_sss_surface(x as f32 * 0.1, y as f32 * 0.1, flag));
+                    let c = if x < 4 { 2.0 } else { 0.05 };
+                    hdr.push([c, c, c, 1.0]);
+                }
+            }
+            (surfs, hdr)
+        };
+        let params = MicroSssParams {
+            cavity_ao_strength: 0.0,
+            sheen_strength: 0.0,
+            ..MicroSssParams::portrait_and_snow_preset(1.0)
+        };
+        let shadow_idx = (2 * w + 4) as usize;
+
+        let (skin_s, skin_h) = build_boundary(SURFACE_FLAG_SSS_SKIN);
+        let skin_out = apply_micro_sss_cpu(w, h, &skin_h, &skin_s, None, Vec3::new(0.0, 0.0, 5.0), &params);
+        let sp = skin_out[shadow_idx];
+        assert!(
+            sp[0] > sp[1] && sp[1] > sp[2] && sp[0] > 0.15,
+            "warm skin SSS must bleed red further than green and blue: {sp:?}"
+        );
+
+        let (snow_s, snow_h) = build_boundary(SURFACE_FLAG_SSS_SNOW);
+        let snow_out = apply_micro_sss_cpu(w, h, &snow_h, &snow_s, None, Vec3::new(0.0, 0.0, 5.0), &params);
+        let np = snow_out[shadow_idx];
+        assert!(
+            np[2] > np[1] && np[1] > np[0] && np[2] > 0.15,
+            "cool snow SSS must preserve cool alpine shadow bounce (B > G > R): {np:?}"
+        );
+
+        // Dual-lobe blend stays strictly bounded between warm skin and cool snow responses.
+        let (dual_s, dual_h) = build_boundary(SURFACE_FLAG_SSS_SKIN | SURFACE_FLAG_SSS_SNOW);
+        let dual_out = apply_micro_sss_cpu(w, h, &dual_h, &dual_s, None, Vec3::new(0.0, 0.0, 5.0), &params);
+        let dp = dual_out[shadow_idx];
+        assert!(
+            dp[0] < sp[0] && dp[0] > np[0] && dp[2] < np[2] && dp[2] > sp[2],
+            "dual-lobe SSS must blend skin and snow lobes cleanly: skin={sp:?}, dual={dp:?}, snow={np:?}"
+        );
+    }
+
+    #[test]
+    fn micro_sss_cavity_ao_darkens_crease_preserves_flat_and_ridge() {
+        let w = 5u32;
+        let h = 5u32;
+        let n = (w * h) as usize;
+        let hdr = vec![[1.0, 1.0, 1.0, 1.0]; n];
+        let params = MicroSssParams {
+            cavity_ao_strength: 0.85,
+            sheen_strength: 0.0,
+            ..MicroSssParams::portrait_and_snow_preset(1.0)
+        };
+        let make_grid = |z_fn: &dyn Fn(i32, i32) -> f32| -> Vec<RaysHouseSurface> {
+            let mut s = Vec::with_capacity(n);
+            for y in 0..h {
+                for x in 0..w {
+                    let dx = x as i32 - 2;
+                    let dy = y as i32 - 2;
+                    let z = z_fn(dx, dy);
+                    s.push(RaysHouseSurface {
+                        pos_depth: [dx as f32 * 0.2, dy as f32 * 0.2, z, 4.0 - z],
+                        normal_roughness: [0.0, 0.0, 1.0, 0.5],
+                        albedo_metallic: [0.8, 0.8, 0.8, 0.0],
+                        motion_flags_id: [0.0; 4],
+                    });
+                }
+            }
+            s
+        };
+        let center = (2 * w + 2) as usize;
+
+        // Flat plane: zero darkening.
+        let flat_out = apply_micro_sss_cpu(w, h, &hdr, &make_grid(&|_, _| 0.0), None, Vec3::new(0.0, 0.0, 4.0), &params);
+        assert_eq!(flat_out[center][0], 1.0, "flat plane must have zero cavity darkening");
+
+        // Concave V-trench crease (neighbors rise toward camera in +Z).
+        let crease_out = apply_micro_sss_cpu(
+            w,
+            h,
+            &hdr,
+            &make_grid(&|dx, dy| (dx.abs().max(dy.abs()) as f32) * 0.15),
+            None,
+            Vec3::new(0.0, 0.0, 4.0),
+            &params,
+        );
+        assert!(
+            crease_out[center][0] < 0.70,
+            "concave crease must be darkened by cavity AO, got {}",
+            crease_out[center][0]
+        );
+
+        // Convex ridge (neighbors fall away in -Z): zero darkening.
+        let ridge_out = apply_micro_sss_cpu(
+            w,
+            h,
+            &hdr,
+            &make_grid(&|dx, dy| -(dx.abs().max(dy.abs()) as f32) * 0.15),
+            None,
+            Vec3::new(0.0, 0.0, 4.0),
+            &params,
+        );
+        assert_eq!(ridge_out[center][0], 1.0, "convex ridge must have zero cavity darkening");
+    }
+
+    #[test]
+    fn micro_sss_energy_conservation_extreme_hdr_and_naga_validate() {
+        // 1. Continuous Burley radial integral check: int_0^inf p(r; d) dr == 1.0.
+        let d = 0.75_f32;
+        let dr = 0.005_f32;
+        let mut integral = 0.0_f64;
+        for step in 0..8000 {
+            let r = (step as f32 + 0.5) * dr;
+            integral += f64::from(eval_burley_sss_weight(r, d)) * f64::from(dr);
+        }
+        assert!(
+            (integral - 1.0).abs() < 0.01,
+            "Burley radial integral must equal 1.0, got {integral}"
+        );
+
+        // 2. Energy conservation on uniform field + extreme HDR & NaN/Inf sanitization.
+        let w = 7u32;
+        let h = 7u32;
+        let n = (w * h) as usize;
+        let surfaces: Vec<RaysHouseSurface> = (0..n)
+            .map(|i| {
+                flat_sss_surface(
+                    (i % w as usize) as f32 * 0.1,
+                    (i / w as usize) as f32 * 0.1,
+                    SURFACE_FLAG_SSS_SKIN | SURFACE_FLAG_CLEARCOAT_SHEEN,
+                )
+            })
+            .collect();
+        let uniform_hdr = vec![[1000.0, 750.0, 500.0, 1.0]; n];
+        let pure_sss = MicroSssParams {
+            cavity_ao_strength: 0.0,
+            sheen_strength: 0.0,
+            ..MicroSssParams::portrait_and_snow_preset(1.0)
+        };
+        let cons_out = apply_micro_sss_cpu(w, h, &uniform_hdr, &surfaces, None, Vec3::new(0.0, 0.0, 5.0), &pure_sss);
+        for (a, b) in uniform_hdr.iter().zip(cons_out.iter()) {
+            for ch in 0..3 {
+                assert!((a[ch] - b[ch]).abs() < 1e-3, "uniform HDR drifted: {a:?} -> {b:?}");
+            }
+        }
+
+        // Inject NaN / +Inf / -Inf neighbors under full SSS + AO + sheen.
+        let mut toxic_hdr = uniform_hdr.clone();
+        toxic_hdr[0] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0];
+        toxic_hdr[3 * 7 + 2] = [f32::NAN, 1000.0, f32::INFINITY, 1.0];
+        let full_params = MicroSssParams::portrait_and_snow_preset(1.0);
+        let toxic_out = apply_micro_sss_cpu(w, h, &toxic_hdr, &surfaces, None, Vec3::new(5.0, 5.0, 0.8), &full_params);
+        let non_finite = toxic_out
+            .iter()
+            .flat_map(|p| p.iter())
+            .filter(|v| !v.is_finite())
+            .count();
+        assert_eq!(non_finite, 0, "extreme HDR + NaN/Inf must yield zero non-finite outputs");
+
+        // Grazing sheen > head-on sheen, and pitch-black shadow stays 0.0.
+        let black = vec![[0.0, 0.0, 0.0, 1.0]; n];
+        let black_out = apply_micro_sss_cpu(w, h, &black, &surfaces, None, Vec3::new(5.0, 5.0, 0.5), &full_params);
+        assert_eq!(black_out[3 * 7 + 3][0], 0.0, "pitch-black shadow must never glow from sheen");
+
+        let sheen_only = MicroSssParams {
+            cavity_ao_strength: 0.0,
+            sheen_strength: 1.0,
+            ..MicroSssParams::portrait_and_snow_preset(1.0)
+        };
+        let head_on = apply_micro_sss_cpu(w, h, &uniform_hdr, &surfaces, None, Vec3::new(0.3, 0.3, 5.0), &sheen_only);
+        let grazing = apply_micro_sss_cpu(w, h, &uniform_hdr, &surfaces, None, Vec3::new(10.0, 0.3, 0.5), &sheen_only);
+        assert!(
+            grazing[3 * 7 + 3][0] > head_on[3 * 7 + 3][0],
+            "grazing dielectric clearcoat/sheen ({}) must exceed head-on ({})",
+            grazing[3 * 7 + 3][0],
+            head_on[3 * 7 + 3][0]
+        );
+
+        // 3. Strict baseline WebGPU WGSL validation via wgpu::naga (Capabilities::empty()).
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+        let module = wgpu::naga::front::wgsl::parse_str(WGSL_MICRO_SSS_PASS)
+            .expect("WGSL_MICRO_SSS_PASS must parse cleanly");
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .expect("WGSL_MICRO_SSS_PASS must pass strict Naga validation");
     }
 }
