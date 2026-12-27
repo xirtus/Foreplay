@@ -358,12 +358,12 @@ impl Hero {
 
     /// The veins under the hero's living skin.
     pub fn veins(&self) -> Option<crate::play::skin::VeinTable> {
-        Some(self.person.as_ref()?.body.skin.as_ref()?.veins.clone())
+        self.person.as_ref()?.veins()
     }
 
     /// The hero's wrinkles as their face folds them now.
     pub fn wrinkles(&self) -> Option<crate::play::skin::Wrinkled> {
-        self.person.as_ref()?.body.wrinkles.clone()
+        self.person.as_ref()?.wrinkles()
     }
 
     /// Bodies and motions that finished building move in.
@@ -506,15 +506,7 @@ impl Hero {
                 .filter(|_| self.bike.is_none() && anim.mode != AvatarMode::Driving)
                 .map(|h| (h, self.off_held_turn()));
             let p = self.person.as_mut().expect("just seen");
-            // Nobody whose body is away has living skin.
-            if !p.aside {
-                if let Some(s) = p.body.skin.as_mut() {
-                    (s.drive, s.around) = (crate::play::skin::drive(anim), self.around);
-                }
-                if let Some(f) = p.body.flesh.as_mut() {
-                    f.does(anim);
-                }
-            }
+            p.works = Some((crate::play::skin::drive(anim), self.around, *anim));
             let dt = (t - self.last_t).clamp(0.0, 0.25);
             // A stumble is on the face over whatever was there.
             let calm = p.feels;

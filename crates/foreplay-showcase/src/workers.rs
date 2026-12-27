@@ -10,8 +10,10 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 /// The shared threads; `None` where the frame's own thread works alone.
 pub fn pool() -> Option<&'static ThreadPool> {
     // What is worked out aside shares among its own threads and leaves these to the frame.
-    if ASIDE.get() {
-        return aside();
+    match ON.get() {
+        On::Aside => return aside(),
+        On::Next => return next(),
+        On::Frame => {}
     }
     static POOL: OnceLock<Option<ThreadPool>> = OnceLock::new();
     POOL.get_or_init(|| {
@@ -28,9 +30,16 @@ pub fn pool() -> Option<&'static ThreadPool> {
     .as_ref()
 }
 
+/// What a thread works for.
+#[derive(Clone, Copy)]
+enum On {
+    Frame,
+    Aside,
+    Next,
+}
+
 thread_local! {
-    /// Whether this is one of the threads of [`aside`].
-    static ASIDE: Cell<bool> = const { Cell::new(false) };
+    static ON: Cell<On> = const { Cell::new(On::Frame) };
 }
 
 /// Threads for what no frame waits for: a quarter of the cores, four at most. The threads of [`pool`] would not do: one that
@@ -39,7 +48,21 @@ fn aside() -> Option<&'static ThreadPool> {
     static POOL: OnceLock<Option<ThreadPool>> = OnceLock::new();
     POOL.get_or_init(|| {
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
-        ThreadPoolBuilder::new().num_threads(threads).thread_name(|k| format!("aside-{k}")).start_handler(|_| ASIDE.set(true)).build().ok()
+        ThreadPoolBuilder::new().num_threads(threads).thread_name(|k| format!("aside-{k}")).start_handler(|_| ON.set(On::Aside)).build().ok()
+    })
+    .as_ref()
+}
+
+/// Threads for what the next frame waits for: a quarter of the cores, two to four. `None` where there are too few cores for
+/// frames to go on beside it.
+fn next() -> Option<&'static ThreadPool> {
+    static POOL: OnceLock<Option<ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        if cores < 4 {
+            return None;
+        }
+        ThreadPoolBuilder::new().num_threads((cores / 4).clamp(2, 4)).thread_name(|k| format!("next-{k}")).start_handler(|_| ON.set(On::Next)).build().ok()
     })
     .as_ref()
 }
@@ -69,7 +92,16 @@ impl<T: Send + 'static> Away<T> {
 
     /// Has `work` done on it aside, after what is done on it already; where there are no threads for that, at once.
     pub fn send(&mut self, work: impl FnOnce(&mut T) + Send + 'static) {
-        let Some(pool) = aside() else { return work(self) };
+        self.send_to(aside(), work);
+    }
+
+    /// The same for work that the next frame waits for: it does not queue behind what nobody waits for.
+    pub fn send_ahead(&mut self, work: impl FnOnce(&mut T) + Send + 'static) {
+        self.send_to(next(), work);
+    }
+
+    fn send_to(&mut self, pool: Option<&'static ThreadPool>, work: impl FnOnce(&mut T) + Send + 'static) {
+        let Some(pool) = pool else { return work(self) };
         let _: &T = self;
         let Some(mut it) = self.here.take() else { return };
         let (to, back) = channel();

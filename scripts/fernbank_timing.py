@@ -10,7 +10,7 @@ Puts a throwaway test into the working tree; never commit what it changes:
 
 FP_REAL=1 brings back what tests leave out (sewn clothes, the train, cars' bodies). The first run
 hangs everybody's clothes and takes about eight minutes; later ones read them from the cache.
-FP_POSE_ASIDE=0 poses ball players and raiders inside the frame, to compare.
+FP_POSE_ASIDE=0 poses the player, ball players and raiders inside the frame, to compare.
 """
 import pathlib
 import sys
@@ -28,6 +28,7 @@ TEST = '''    #[test]
         let aside = std::env::var("FP_POSE_ASIDE").map_or(true, |v| v != "0");
         g.alive.games.aside = aside;
         g.combat.pose_aside(aside);
+        g.pose_aside = aside;
         let mut n = 0u32;
         let ms = |i: std::time::Instant| i.elapsed().as_secs_f32() * 1000.0;
         for round in 0..4 {

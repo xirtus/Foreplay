@@ -189,7 +189,7 @@ impl HostSession {
     ///
     /// Each [`Self::frame`] also records the frame before while the game works out this one
     /// ([`crate::draw_aside`]; `FP_SIDE_BY_SIDE=0`: one after the other), so the first call shows
-    /// nothing yet. Friends at their games and raiders then pose beside that too, a picture late (`FP_POSE_ASIDE=0`: not).
+    /// nothing yet. The player seen from behind, friends at their games and raiders then pose beside that too, a picture late (`FP_POSE_ASIDE=0`: not).
     ///
     /// # Errors
     /// When there is no thread to be had; nothing changes then.
@@ -200,6 +200,7 @@ impl HostSession {
             let aside = std::env::var("FP_POSE_ASIDE").map_or(true, |v| v != "0");
             game.alive.games.aside = aside;
             game.combat.pose_aside(aside);
+            game.pose_aside = aside;
             if let (Some(splats), Some(rain)) = (game.causal.painter(), game.alive.rain.painter()) {
                 self.drawer = Some(Drawer::start(splats, rain)?);
             }

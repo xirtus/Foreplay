@@ -3,8 +3,8 @@
 //! Somebody dressed has 200,000 triangles, which is right for a face that fills the screen and
 //! far too many for somebody ten pixels tall: the GPU shades every triangle for itself, however
 //! little of the picture it covers. For the distance this module keeps shorter lists of triangles
-//! over the same vertices, so posing on the GPU goes on as before. In each list all vertices of a
-//! small cell of space are one, and a list is only used while its cells are smaller than a pixel.
+//! over the same vertices, so posing on the GPU goes on as before. In each list what hangs
+//! together within a small cell of space is one vertex, and a list is only used while its cells are smaller than a pixel.
 //!
 //! The lists are made on a thread of their own, when a mesh is first seen from far enough away;
 //! until then it is drawn whole. `FP_FAR=0` always draws everything whole.
@@ -179,40 +179,65 @@ impl Hasher for Mix {
 
 type Quick = BuildHasherDefault<Mix>;
 
-/// The triangles that are left when all vertices of a cell `size` wide become one of them: the one
-/// nearest to its middle. Two materials stay apart, and so do sides that face different ways, or
-/// thin things would lose one of theirs.
+/// The triangles that are left when what hangs together within a cell `size` wide becomes one vertex:
+/// the one nearest to the middle. Two materials stay apart, and so do sides that face different ways,
+/// or thin things would lose one of theirs. The lists serve every pose, so an arm that lies on the coat
+/// just now must not be one with it: only edges count, and vertices in the same place (a seam).
 fn in_cells(vertices: &[Vertex], indices: &[u32], size: f32) -> Vec<u32> {
-    let mut cells: HashMap<([u32; 3], u32), u32, Quick> = HashMap::with_capacity_and_hasher(vertices.len() / 8, Quick::default());
-    // of each cell: its best vertex so far and how far that is from the middle
-    let mut best: Vec<(u32, f32)> = Vec::new();
-    let mut of = vec![u32::MAX; vertices.len()];
-    for &i in indices {
-        let i = i as usize;
-        if of[i] != u32::MAX {
-            continue;
+    const NONE: u32 = u32::MAX;
+    fn root(up: &mut [u32], mut i: u32) -> u32 {
+        while up[i as usize] != i {
+            up[i as usize] = up[up[i as usize] as usize];
+            i = up[i as usize];
         }
-        let v = &vertices[i];
-        let at = Vec3::from(v.pos) / size;
+        i
+    }
+    let key = |v: &Vertex| {
         let n = Vec3::from(v.normal);
         let side = (0..3).max_by(|a, b| n[*a].abs().total_cmp(&n[*b].abs())).unwrap_or(0);
-        let side = side as u32 * 2 + u32::from(n[side] < 0.0);
-        let middle = at.floor() + 0.5;
-        let key = (at.floor().to_array().map(|x| x as i32 as u32), v.mat << 3 | side);
-        let cell = *cells.entry(key).or_insert_with(|| {
-            best.push((i as u32, f32::MAX));
-            best.len() as u32 - 1
-        });
-        let far = at.distance_squared(middle);
-        if far < best[cell as usize].1 {
-            best[cell as usize] = (i as u32, far);
+        ((Vec3::from(v.pos) / size).floor().to_array().map(|x| x as i32 as u32), v.mat << 3 | side as u32 * 2 | u32::from(n[side] < 0.0))
+    };
+    let mut cells: HashMap<([u32; 3], u32), u32, Quick> = HashMap::with_capacity_and_hasher(vertices.len() / 8, Quick::default());
+    let mut places: HashMap<([u32; 3], u32), u32, Quick> = HashMap::with_capacity_and_hasher(vertices.len(), Quick::default());
+    // the cell of each vertex, and the vertex it is one with
+    let mut cell = vec![NONE; vertices.len()];
+    let mut up: Vec<u32> = (0..vertices.len() as u32).collect();
+    for &i in indices {
+        if cell[i as usize] != NONE {
+            continue;
         }
-        of[i] = cell;
+        let v = &vertices[i as usize];
+        let next = cells.len() as u32;
+        let c = *cells.entry(key(v)).or_insert(next);
+        cell[i as usize] = c;
+        let first = *places.entry((v.pos.map(f32::to_bits), c)).or_insert(i);
+        up[i as usize] = root(&mut up, first);
     }
-    let mut seen: HashSet<[u32; 3], Quick> = HashSet::with_capacity_and_hasher(best.len() * 2, Quick::default());
+    for t in indices.chunks_exact(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            if cell[a as usize] == cell[b as usize] {
+                let (a, b) = (root(&mut up, a), root(&mut up, b));
+                up[a as usize] = b;
+            }
+        }
+    }
+    // of each root: its best vertex and how far that is from the middle of the cell
+    let mut best = vec![(NONE, f32::MAX); vertices.len()];
+    for i in 0..vertices.len() as u32 {
+        if cell[i as usize] == NONE {
+            continue;
+        }
+        let at = Vec3::from(vertices[i as usize].pos) / size;
+        let far = at.distance_squared(at.floor() + 0.5);
+        let r = root(&mut up, i) as usize;
+        if far < best[r].1 {
+            best[r] = (i, far);
+        }
+    }
+    let mut seen: HashSet<[u32; 3], Quick> = HashSet::with_capacity_and_hasher(cells.len() * 2, Quick::default());
     let mut out = Vec::new();
     for t in indices.chunks_exact(3) {
-        let [a, b, c] = [0, 1, 2].map(|k| of[t[k] as usize]);
+        let [a, b, c] = [0, 1, 2].map(|k| root(&mut up, t[k]));
         if a == b || b == c || c == a {
             continue;
         }
@@ -295,6 +320,20 @@ mod tests {
         let far = in_cells(&m.vertices, &m.indices, 0.1);
         let up = far.iter().filter(|i| m.vertices[**i as usize].normal[1] > 0.0).count();
         assert!(up == far.len() / 2 && up > 0 && far.len() < m.indices.len() / 10, "{up} of {}", far.len());
+    }
+
+    #[test]
+    fn what_only_touches_stays_apart() {
+        // two balls that touch; in another pose one of them is far away
+        let (a, mut m) = (ball(60), ball(60));
+        let first = m.vertices.len() as u32;
+        m.vertices.extend(a.vertices.iter().map(|v| Vertex { pos: [v.pos[0] + 1.98, v.pos[1], v.pos[2]], ..*v }));
+        m.indices.extend(a.indices.iter().map(|i| i + first));
+        for size in [0.12, 0.2, 0.5] {
+            let far = in_cells(&m.vertices, &m.indices, size);
+            assert!(far.len() < m.indices.len() / 2);
+            assert!(far.chunks_exact(3).all(|t| t.iter().all(|i| *i < first) || t.iter().all(|i| *i >= first)), "cells of {size}");
+        }
     }
 
     #[test]

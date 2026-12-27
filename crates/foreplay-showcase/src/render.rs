@@ -592,6 +592,7 @@ struct DynCache {
 impl DynCache {
     /// How many corners `it` is drawn with where `cell` metres do not show.
     fn corners(&self, it: &DynItem, cell: f32) -> u32 {
+        // `it.cell` holds for shadows too: they fall near what throws them, as small in the picture
         let cell = it.cell.max(cell) / it.scale;
         let far = |f: &crate::far::Far, whole: u32| f.step(cell).map_or(whole, |s| s.count);
         match it.src {
@@ -2417,6 +2418,7 @@ impl Renderer {
     }
 
     fn draw_item(rp: &mut wgpu::RenderPass, c: &DynCache, k: usize, it: &DynItem, cell: f32) {
+        // `it.cell` holds for shadows too: they fall near what throws them, as small in the picture
         let cell = it.cell.max(cell) / it.scale;
         let k = k as u32;
         match it.src {
