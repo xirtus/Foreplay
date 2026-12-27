@@ -4215,7 +4215,7 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 [[package]]
 name = "mapsynth"
 version = "0.1.0"
-source = "git+https://github.com/xirtus/mapsynth?rev=a38dfd32416f9971c9751bd1a10143e387dcd6a5#a38dfd32416f9971c9751bd1a10143e387dcd6a5"
+source = "git+https://github.com/xirtus/mapsynth?rev=8b407c5f54c63415d3c180255ff3d35b8b10f9b9#8b407c5f54c63415d3c180255ff3d35b8b10f9b9"
 dependencies = [
  "image",
 ]
