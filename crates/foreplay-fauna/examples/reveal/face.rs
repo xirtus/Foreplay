@@ -20,6 +20,8 @@ const MM: f32 = 0.001;
 const OWN: u16 = 200;
 /// Wet dark red within the mouth.
 const MOUTH: u16 = 251;
+/// Deep in the mouth, where no light comes.
+const DARK: u16 = MOUTH + 1;
 
 /// What a face does, each from 0 to 1.
 #[derive(Clone, Copy, Debug, Default)]
@@ -105,7 +107,8 @@ fn moved(h: &Head, m: &Mien, p: Vec3, below: Option<bool>) -> Vec3 {
         let t = ((x - h.corners[0].x) / (h.corners[1].x - h.corners[0].x)).clamp(0.0, 1.0);
         let base = h.corners[0].y + (h.corners[1].y - h.corners[0].y) * t;
         let shut = base - 0.55 * h.open[1] * (PI * t).sin();
-        let on = smooth(2.3, 1.02, slit) * m.blink;
+        // Only the lid itself, not the brow that juts out over it.
+        let on = smooth(2.3, 1.02, slit) * smooth(1.75, 1.2, e.length() / h.ball) * m.blink;
         let was = q;
         q.y += (h.eye.y + shut - p.y) * on * if p.y > base { 1.0 } else { 0.75 };
         // It stays on the ball.
@@ -494,9 +497,18 @@ pub fn draw(name: &str, size: (usize, usize), rays: usize) {
         all.iter_mut().for_each(|t| t.kind = MOUTH);
         all
     };
-    let mut throat = solid(&|p: Vec3| foreplay_fauna::shape::egg(p - vec3(0.0, mid.y - 14.0 * k, mid.z - 98.0 * k), vec3(1.05 * h.mouth[1].x, 74.0 * k, 22.0 * k)).max(h.far(p) + 5.0 * k), 3.0, Tissue::Tongue);
-    throat.iter_mut().for_each(|t| t.kind = MOUTH);
-    let throat = Sheet { still: true, ..Sheet::new(throat) };
+    let back = |wide: f32, high: f32, deep: f32, low: f32| {
+        let mut all = solid(&|p: Vec3| foreplay_fauna::shape::egg(p - vec3(0.0, mid.y - 14.0 * k, mid.z - deep * k), vec3(wide * h.mouth[1].x, high * k, 22.0 * k)).max(h.far(p).min(h.far(p + Vec3::Y * low * k)) + 5.0 * k), 3.0, Tissue::Tongue);
+        all.iter_mut().for_each(|t| t.kind = MOUTH);
+        Sheet { still: true, ..Sheet::new(all) }
+    };
+    let throat = back(1.05, 74.0, 98.0, 0.0);
+    // Behind whole cheeks it reaches from one to the other: no daylight comes in there.
+    let cheeks = {
+        let mut s = back(1.3, 120.0, 108.0, 45.0);
+        s.tris.iter_mut().for_each(|t| t.kind = DARK);
+        s
+    };
     let palate = Sheet { still: true, ..Sheet::new(red(1.0)) };
     let floor = within(&h, Sheet { jaw: true, ..Sheet::new(red(-1.0)) }, 7.0 * h.scale);
     let mut tongue = solid(&|p: Vec3| foreplay_fauna::shape::egg(p - vec3(0.0, mid.y - 5.0 * k, mid.z - 44.0 * k), vec3(0.42 * h.mouth[1].x, 9.0 * k, 36.0 * k)), 1.4, Tissue::Tongue);
@@ -541,6 +553,9 @@ pub fn draw(name: &str, size: (usize, usize), rays: usize) {
     println!("{} faces of hair, {} of skin, {} of face muscle", hair.tris.len(), skin.tris.len(), flesh.tris.len());
 
     let m = |kind: u16, c: &Corner, _: bool, fine: f32| {
+        if kind == DARK {
+            return Some(Matter { colour: Vec3::splat(0.008), through: Vec3::ZERO, rough: 0.9, gloss: 0.004, n: c.n, film: Vec2::ZERO });
+        }
         if kind == MOUTH {
             // The light does not reach far in.
             let shade = (1.0 + 0.25 * noise(c.p / MM * 0.4 / k)) * smooth(mid.z - 100.0 * k, mid.z - 35.0 * k, c.p.z / MM).max(0.05);
@@ -595,6 +610,7 @@ pub fn draw(name: &str, size: (usize, usize), rays: usize) {
         scene.peels = vec![
             put(&[&hair], None, slab(skin_a, skin_b)),
             put(&[&skin], None, slab(skin_a, skin_b)),
+            put(&[&cheeks], None, slab(skin_a, skin_b)),
             put(&[&above, &below], None, Gone::Nothing),
             put(&[&bone, &jaw, &neck_bones], None, off),
             put(&[&palate, &floor, &tongue, &throat], None, slab(meat_a, meat_b)),

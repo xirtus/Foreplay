@@ -125,7 +125,10 @@ fn main() {
     match what.as_str() {
         name if name.ends_with("-going") => slide::go(name.trim_end_matches("-going"), (w, h), rays),
         name if name.starts_with("trench") => scene::draw(&out, name, (w, h), rays),
-        name if name.starts_with("carcass-") => scene::draw(&out, name.trim_start_matches("carcass-"), (w, h), rays),
+        name if name.starts_with("carcass-") => {
+            trace::ANEW.store(true, std::sync::atomic::Ordering::Relaxed);
+            scene::draw(&out, name.trim_start_matches("carcass-"), (w, h), rays);
+        }
         "pair" => pair::draw((w, h), rays),
         "parade" => parade::draw((w, h), rays),
         "title" => title::draw((w, h), rays),

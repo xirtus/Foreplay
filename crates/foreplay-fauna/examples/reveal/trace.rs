@@ -1131,6 +1131,9 @@ pub fn many<T: Send>(n: usize, one: impl Fn(usize) -> T + Sync) -> Vec<T> {
 
 type Order = std::sync::Arc<Vec<u32>>;
 
+/// Set where what moves is torn and never the same twice: then nothing is worth keeping.
+pub static ANEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The order of these faces and the boxes round them. From picture to picture
 /// a body only bends: the order it had serves again as long as its boxes have
 /// not grown much, and only the boxes are measured anew.
@@ -1168,6 +1171,9 @@ fn sorted(tris: &[Tri]) -> (Order, Vec<Node>) {
     let mut nodes = Vec::with_capacity(tris.len());
     split(&mut nodes, &boxes, &mut order, 0);
     let order = Order::new(order);
+    if ANEW.load(std::sync::atomic::Ordering::Relaxed) {
+        return (order, nodes);
+    }
     let c = cost(&nodes);
     let mut kept = KEPT.lock().expect("no thread stopped");
     let kept = kept.get_or_insert_default();
