@@ -152,6 +152,7 @@ pub mod tumble;
 pub mod soccer;
 pub mod speech;
 mod strides;
+pub mod supple;
 pub mod surf;
 pub mod swim;
 pub mod using;
