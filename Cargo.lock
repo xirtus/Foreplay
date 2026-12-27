@@ -2968,6 +2968,7 @@ dependencies = [
  "bevy_math",
  "bytemuck",
  "cpal",
+ "foreplay-crumple",
  "foreplay-gameplay",
  "foreplay-lattice",
  "foreplay-motion",

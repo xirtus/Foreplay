@@ -887,6 +887,17 @@ Clothes for it are "snow pants" (hems hooked to the boots) and "ski jacket". To 
 `cargo run --release -p foreplay-showcase --example snowplay_stills -- OUT.ppm wade 5 480 270 3`,
 or `fight`, `roll`, `stack`, `build`; with 0 rays it prints what happens when.
 
+## At the controls of a machine (`cab.rs`)
+
+A machine says where its seat, pads, wheel and stick are (`cab::Controls`) and, moment by moment, where it is and
+what it is told (`cab::Ride`); `cab::Driver` moves any body for it. The seat swings on its spring 1.3 times a second,
+short people have it further ahead, the trunk stays behind what pushes it and holds against tilt, waist and neck give
+(`give::Give`), and the head stays nearly level. The hands are placed on what they hold after all that, so they stay
+on it over every bump (test `hands_stay_on_wheel_and_stick_and_feet_on_the_pads`, three body heights). The body comes
+out in the machine's own axes: work out cloth and hair there too, or they are left behind when it drives off.
+`foreplay_people::playing::Athlete::pose_at_controls` closes the fingers. First used by the snowcat of
+`foreplay-snow`. Guesses: how fast trunk and hands follow, how long the looks are, and how far the wheel turns.
+
 ## Swimming
 
 `foreplay_motion::swim` makes front crawl, breaststroke, swimming under water,
