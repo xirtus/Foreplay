@@ -3,14 +3,16 @@ use foreplay_fauna::{Body, Breed, Effort, Glance, Head, Intent, Part, Plan, Pose
 use std::collections::HashMap;
 
 /// Every kind there is.
-fn all(seed: u64) -> [Plan; 43] {
+fn all(seed: u64) -> [Plan; 47] {
     [
         Plan::deer(seed),
         Plan::elk(seed),
+        Plan::stag(seed),
         Plan::horse(seed),
         Plan::bear(seed),
         Plan::raccoon(seed),
         Plan::mouse(seed),
+        Plan::rat(seed),
         Plan::hare(seed, 0.0),
         Plan::squirrel(seed),
         Plan::wolf(seed),
@@ -34,6 +36,8 @@ fn all(seed: u64) -> [Plan; 43] {
         Plan::buffalo(seed),
         Plan::wildebeest(seed),
         Plan::gazelle(seed),
+        Plan::bighorn(seed),
+        Plan::llama(seed),
         Plan::giraffe(seed),
         Plan::puma(seed),
         Plan::lion(seed),
@@ -435,12 +439,15 @@ fn the_skeleton_lies_inside_the_skin() {
 fn organs_are_inside_and_weigh_what_they_should() {
     let published = [
         (9.0, 17.0),
-        // No table for elk: as for the deer.
+        // No table for elk and red deer: as for the deer.
+        (9.0, 17.0),
         (9.0, 17.0),
         (7.6, 10.5),
         (7.0, 22.0),
         (7.5, 33.0),
         (6.0, 50.0),
+        // The rat as the mouse.
+        (6.0, 40.0),
         (8.5, 30.0),
         (6.0, 38.0),
         (8.0, 30.0),
@@ -467,7 +474,10 @@ fn organs_are_inside_and_weigh_what_they_should() {
         (6.0, 20.0),
         (4.5, 13.0),
         (4.5, 13.0),
-        // No published weights found for the wildebeest and the gazelle.
+        // No published weights found for the wildebeest, the gazelle,
+        // the bighorn and the llama.
+        (f32::NAN, f32::NAN),
+        (f32::NAN, f32::NAN),
         (f32::NAN, f32::NAN),
         (f32::NAN, f32::NAN),
     ];

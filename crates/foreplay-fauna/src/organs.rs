@@ -289,6 +289,13 @@ const MOUSE: Chart = Chart {
     weights: &[("heart", 6.0), ("liver", 50.0), ("spleen", 3.5), ("pancreas", 7.0), ("right kidney", 7.2), ("left kidney", 6.8), ("brain", 20.0)],
 };
 
+/// A mouse's plan in a slimmer trunk, whose liver reaches farther forward.
+const RAT: Chart = Chart {
+    dome: [5.8, 7.4, 10.4, 13.2],
+    weights: &[("heart", 5.0), ("liver", 34.0), ("spleen", 2.5), ("pancreas", 4.0), ("right kidney", 4.0), ("left kidney", 4.0), ("brain", 8.0)],
+    ..MOUSE
+};
+
 /// A hare lives on what its caecum brews: the longest and widest part of the
 /// gut, wound through the whole belly. The heart is large for a runner.
 #[rustfmt::skip]
@@ -951,9 +958,16 @@ impl Plan {
             AnimalEye::Pig => &PIG,
             AnimalEye::Hippo => &HIPPO,
             AnimalEye::Elephant => &ELEPHANT,
-            AnimalEye::Crocodile | AnimalEye::Alligator => &CROC,
+            AnimalEye::Crocodile
+            | AnimalEye::Alligator
+            | AnimalEye::Komodo
+            | AnimalEye::Axolotl
+            | AnimalEye::Bullfrog
+            | AnimalEye::Toad
+            | AnimalEye::Tortoise => &CROC,
             AnimalEye::Bear => &BEAR,
             AnimalEye::Raccoon => &RACCOON,
+            AnimalEye::Mouse if self.name == "brown rat" => &RAT,
             AnimalEye::Mouse => &MOUSE,
             AnimalEye::Squirrel => &SQUIRREL,
             AnimalEye::Hare => &HARE,

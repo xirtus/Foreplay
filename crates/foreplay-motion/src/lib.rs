@@ -70,6 +70,8 @@
 //! * [`invent`]: soft pulls that choose what to do in a situation, and new
 //!   movements for it out of the nearest recorded ones; [`reach`] does so for
 //!   any place within reach.
+//! * [`breaking`]: breakdancing from recorded dancers: headspins, windmills,
+//!   footwork, on any body, and one move becomes the next in any order.
 //! * [`metrics`]: foot skate, pops and turn behaviour as numbers.
 //!
 //! * [`swim`]: crawl, breaststroke, treading water and more, without clips.
@@ -100,6 +102,7 @@ pub mod body;
 pub mod buried;
 pub mod bvh;
 pub mod combat;
+pub mod cab;
 pub mod choice;
 pub mod comfort;
 pub mod control;
@@ -134,6 +137,7 @@ pub mod music;
 pub mod own;
 pub mod pack;
 pub mod performer;
+pub mod breaking;
 pub mod reach;
 pub mod reflex;
 pub mod riding;
@@ -161,7 +165,8 @@ pub mod wade;
 
 pub use bevy_math::{Quat, Vec3};
 pub use crowd_instinct::{
-    Activation, CrowdInstinctBank, CrowdLod, CrowdStepStats, QuantizedLayer8, QuantizedMlp8,
+    Activation, CrowdInstinctBank, CrowdLod, CrowdStepStats, CrowdVitalsSoA, QuantizedLayer8,
+    QuantizedMlp8,
 };
 pub use face_dynamics::{FaceMicroLife, MicroExpressionKind, SpeechVisemeDriver};
 pub use face_instinct::{

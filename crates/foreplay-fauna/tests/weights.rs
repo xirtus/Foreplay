@@ -35,6 +35,8 @@ const ANIMALS: &[Row] = &[
     Row { of: Plan::raccoon, real: [4.0, 9.0], share: RIGHT },
     // Digimouse (Dogdas and others 2007), a nude mouse of 28 g.
     Row { of: Plan::mouse, real: [0.018, 0.030], share: [0.84, 1.25] },
+    // Mean of 120 wild ones, 264 g with a spread of 88 (PMC8388387).
+    Row { of: Plan::rat, real: [0.176, 0.352], share: RIGHT },
     // Animal Diversity Web: 1.43 to 1.55. Its thighs are still too thick.
     Row { of: |s| Plan::hare(s, 0.0), real: [1.4, 1.6], share: [0.84, 1.32] },
     // Animal Diversity Web: 197 to 282 g.
@@ -43,6 +45,11 @@ const ANIMALS: &[Row] = &[
     // and others 2003).
     Row { of: Plan::elk, real: [290.0, 380.0], share: RIGHT },
     Row { of: Plan::elk_cow, real: [210.0, 280.0], share: RIGHT },
+    // Grown red stags of Scotland and the continent.
+    Row { of: Plan::stag, real: [160.0, 240.0], share: RIGHT },
+    // Rocky Mountain rams.
+    Row { of: Plan::bighorn, real: [102.0, 143.0], share: RIGHT },
+    Row { of: Plan::llama, real: [110.0, 200.0], share: RIGHT },
     // Riding camels; light Indian ones have 216 to 244 at 1.7 m.
     Row { of: Plan::camel, real: [400.0, 550.0], share: RIGHT },
     Row { of: Plan::cow, real: [300.0, 800.0], share: RIGHT },

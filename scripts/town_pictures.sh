@@ -7,11 +7,15 @@
 #   scripts/town_pictures.sh /tmp/cafe "cafe table,3.2,30" bar 06:40 5 10 1
 #
 # WATCH is who or what, how many metres away and from which side in degrees: the number of one
-# of the eight people (0 Selene, 1 Thalia, 2 Imani, 3 Leander, 4 Vesna, 5 Kenji, 6 Tunde,
-# 7 Signe), "cafe table", "bench", "chat", "fight" or "bed". Several, with ";" between, are
-# tried in that order.
+# of the people (0 Selene, 1 Thalia, 2 Imani, 3 Leander, 4 Vesna, 5 Kenji, 6 Tunde, 7 Signe, and
+# with FP_CROWD=16 also 8 Marisol, 9 Nikolai, 10 Hyejin, 11 Kwaku, 12 Colette, 13 Farhad, 14 Malia,
+# 15 Anton), "cafe table", "bench", "chat", "fight", "bed", "sling" (whoever wears one) or
+# "anybody". Several, with ";" between, are tried in that order.
+# In script.json {"t": 20, "hour": 18.5, "watch": "bench,3,20"} lets the clock jump ahead and
+# looks at somebody else from there on.
 # FP_FIGHT=seconds,who,who starts a fight, FP_HURT=n puts n people in hospital beds
-# (spawn "218,110,0", watch "bed").
+# (spawn "218,110,0", watch "bed"). FP_HURT=5=BrokenArm/3+BlackEye/2,6=SprainedAnkle gives people
+# injuries that were seen to, by their number and how many days ago.
 #
 # Needs 9 to 12 GB of memory and nothing else running beside it. On 4 cores without a graphics
 # card the first picture takes about 15 minutes, each one after that 3 to 5 seconds.

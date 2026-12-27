@@ -910,8 +910,7 @@ impl Thrower {
             let tight = self.shovel || matches!(self.act, Act::Throw { .. });
             give.much += (if tight { 0.1 } else { 1.0 } - give.much) * (1.0 - (-8.0 * dt).exp());
             let (one, g) = (&self.legs.one, &mut now.wading.body);
-            let strain = [&one.joints.trunk[1..], &one.joints.neck].map(|p| p.iter().map(|j| one.rules.pain(g, *j)).fold(0.0, f32::max));
-            give.step(&one.build.sk, dt, strain, g);
+            give.rides(dt, one, g);
         }
     }
 

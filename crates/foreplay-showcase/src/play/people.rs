@@ -4,6 +4,7 @@
 
 use super::flesh::GameFlesh;
 use super::marks::Mark;
+use super::slings::Sling;
 use super::skin::{GameSkin, SkinCoat, Wrinkled, ROSY};
 use super::DynDraw;
 use crate::mesh::{mat, Mesh, Vertex};
@@ -28,7 +29,15 @@ use std::sync::Arc;
 pub const PLAYER: &str = "Mateo";
 
 /// The people in town, by name (`GENNY` cast); walkers beyond these are random people.
-pub const TOWN: [&str; 8] = ["Selene", "Thalia", "Imani", "Leander", "Vesna", "Kenji", "Tunde", "Signe"];
+pub const TOWN: [&str; 16] = [
+    "Selene", "Thalia", "Imani", "Leander", "Vesna", "Kenji", "Tunde", "Signe", "Marisol", "Nikolai", "Hyejin", "Kwaku", "Colette", "Farhad",
+    "Malia", "Anton",
+];
+
+/// Who plays the townsfolk with a story, in the order of `rpg::content::roster`.
+pub const STORY: [&str; 14] = [
+    "Nazanin", "Kamal", "Klara", "Reza", "Navid", "Casimir", "Roya", "Altan", "Sorcha", "Yusuf", "Jelani", "Zofia", "Andre", "Makena",
+];
 
 /// Hair strands on the player's head. Each is drawn wider than a real hair, so
 /// that a few thousand cover the scalp.
@@ -56,6 +65,8 @@ pub struct GamePerson {
     creases: Option<Arc<CreaseTable>>,
     coat: SkinCoat,
     marks: Vec<Mark>,
+    /// An arm in a sling.
+    pub(super) sling: Option<Sling>,
     /// Skin triangles, without the ones that close the eyes.
     indices: Vec<u32>,
     /// The skull's joint at rest.
@@ -302,7 +313,7 @@ impl GamePerson {
         let parts = done.live_face(&person, looks);
         let heart = Heart::new(person.recipe.seed).with(Manner::own(person.recipe.seed));
         let cheeks = Cheeks::new(&person);
-        Some(Self { remembers: false, last: None, comes_from: None, now: None, attire: None, from: 0.0, coarse: Vec::new(), keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, says: None, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, marks: Vec::new(), hair: Tresses { combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, mesh: Arc::new(hair) }, fuller: None, full: false, face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
+        Some(Self { remembers: false, last: None, comes_from: None, now: None, attire: None, from: 0.0, coarse: Vec::new(), keeps_on: false, cheeks, swung: None, smile: 0.0, clothes: Vec::new(), feels: Feels::CALM, says: None, heart, lived: None, nod: Quat::IDENTITY, skin: None, flesh: None, wrinkles: None, creases: done.creases.map(Arc::new), coat, marks: Vec::new(), sling: None, hair: Tresses { combed: hair.vertices.iter().map(|v| v.pos.into()).collect(), fall: done.fall, mesh: Arc::new(hair) }, fuller: None, full: false, face: Arc::new(front), parts, indices: done.triangles, skull: Vec3::new(h[0], h[1], h[2]), eyes, person })
     }
 
     /// Shows this person's wrinkles, in place `who` of the renderer
@@ -389,9 +400,9 @@ impl GamePerson {
         self.coarse.clear();
         let attire = self.attire.replace((c.attire, None));
         let mut coat = std::mem::replace(&mut self.coat, c.coat);
-        coat.marked(&[]);
-        self.coat.marked(&self.marks);
+        coat.marked(&[], &[]);
         let indices = std::mem::replace(&mut self.indices, c.indices);
+        self.coat.marked(&self.marks, &self.indices);
         self.coat.wrinkle(self.wrinkles.as_ref().map_or(0, |w| w.who));
         attire.map(|(attire, _)| Clothed { attire, coat, indices, outfit })
     }
@@ -433,6 +444,10 @@ impl GamePerson {
             // Not seen for a while: at rest.
             attire.step(&laid.mats, &mut laid.skin, if dt > 0.25 { 0.0 } else { dt });
         }
+        let sling = self.sling.as_mut().map(|s| {
+            let worn: Vec<_> = self.attire.iter().flat_map(|(a, _)| a.draws()).map(|d| (d.at, d.normals)).collect();
+            s.draw(&laid, &worn, model)
+        });
         let mut coarse = std::mem::take(&mut self.coarse);
         let clothes = || {
             let Some((attire, _)) = &self.attire else { return Vec::new() };
@@ -453,8 +468,21 @@ impl GamePerson {
             workers::each(&(0..draws.len()).collect::<Vec<_>>(), |k| one(*k))
         };
         let (mut out, body) = workers::both(clothes, || self.draws(&laid.skin, laid.skull, laid.turn, model));
+        let [skin, face, mut hair] = body;
+        let near = self.from <= CoarseCloth::FROM || *super::drive::parts::WHOLE;
+        if near && !out.is_empty() {
+            let from = hair.model.inverse() * model;
+            let cloth: Vec<_> = out.iter().flat_map(|d| &d.mesh.vertices).map(|v| (from.transform_point3(v.pos.into()), from.transform_vector3(v.normal.into()))).collect();
+            let mut at: Vec<Vec3> = hair.mesh.vertices.iter().map(|v| v.pos.into()).collect();
+            if self.hair.fall.tuck(&mut at, &cloth) {
+                let mut mesh = Mesh::clone(&hair.mesh);
+                mesh.vertices.iter_mut().zip(at).for_each(|(v, p)| v.pos = p.to_array());
+                hair.mesh = Arc::new(mesh);
+            }
+        }
         self.coarse = coarse;
-        out.extend(body);
+        out.extend([skin, face, hair]);
+        out.extend(sling);
         out
     }
 
@@ -471,10 +499,16 @@ impl GamePerson {
 
     /// What injuries leave on their skin now.
     pub fn marked(&mut self, marks: &[Mark]) {
+        let marks = super::marks::fit_for(self.age(), marks);
         if self.marks != marks {
-            self.marks = marks.to_vec();
-            self.coat.marked(marks);
+            self.marks = marks;
+            self.coat.marked(&self.marks, &self.indices);
         }
+    }
+
+    /// Waits for what [`Self::marked`] cuts on a thread of its own: for stills.
+    pub fn waits_for_wounds(&self) {
+        self.coat.wait();
     }
 
     /// Lets the hair hang down from a skull turned by `turn` from rest, for

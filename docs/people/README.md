@@ -74,6 +74,8 @@ Makeup, twenty styles and who wears them: [makeup.md](makeup.md).
 
 - Every person has real calves: the two heads of the muscle swell high at the back, fuller in people with more
   muscle (`calf_muscles`), and narrow to the heel tendon. `pelvis_forward` carries the hips further under the ribs.
+- Men have a round seat: fullest a little above the hip joint, hollow at the side behind the hip bone, and as deep
+  as on real men of their size (ANSUR II). Bodies measured off a model keep their own.
 - **Muscle definition**: `people_bridge::defined_person(&recipe, None)` adds Persona's surface muscles from the
   recipe's `body_fat` and `muscle`. `persona_person` does so for every recipe that uses the sliders.
 - **Head shape**: the scan average face is soft (wide, pudgy noses and jaws). Every person's head

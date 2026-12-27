@@ -12,6 +12,7 @@ pub enum Wild {
     Bear,
     Raccoon,
     Mouse,
+    Rat,
     Wolf {
         male: bool,
     },
@@ -29,6 +30,8 @@ pub enum Wild {
     Hippo,
     Elephant,
     Croc(crate::croc::Croc),
+    /// A lizard, a frog, a tortoise.
+    Herp(&'static crate::herp::Kind),
     /// How much of the winter coat is through, in hundredths.
     Hare {
         white: u8,
@@ -37,6 +40,8 @@ pub enum Wild {
     Elk {
         bull: bool,
     },
+    /// The red stag.
+    Stag,
 }
 
 /// Where a point is on an animal, with the numbers a coat is painted by.
@@ -104,6 +109,7 @@ impl Skin {
             Wild::Bear => self.bear_at(&place),
             Wild::Raccoon => self.raccoon_at(&place, bones),
             Wild::Mouse => self.mouse_at(&place, bones),
+            Wild::Rat => self.rat_at(&place, bones),
             Wild::Wolf { male } => {
                 let mut spot = self.wolf_at(&place, bones, male);
                 if self.lean && on != bone::HEAD {
@@ -151,6 +157,14 @@ impl Skin {
                     rough: 0.78,
                 };
             }
+            Wild::Herp(kind) => {
+                let dye = kind.dye(q);
+                return Spot {
+                    colour: dye.colour,
+                    hair: dye.fur,
+                    rough: 0.45,
+                };
+            }
             Wild::Croc(who) => {
                 return Spot {
                     colour: crate::croc_body::hide(who).dye(q).0,
@@ -161,6 +175,7 @@ impl Skin {
             Wild::Hare { white } => self.hare_at(&place, n, f32::from(white) * 0.01, bones),
             Wild::Squirrel => self.squirrel_at(&place, n, bones),
             Wild::Elk { bull } => self.elk_at(&place, n, bull),
+            Wild::Stag => self.stag_at(&place, n),
         };
         // Pads under the feet.
         // Those of a cat are laid on where its toes are.
@@ -596,6 +611,68 @@ impl Skin {
             hair,
             rough: 0.60,
         }
+    }
+
+    fn rat_at(&self, p: &Place, bones: &[Bone]) -> Spot {
+        let pink = vec3(0.50, 0.285, 0.235);
+        let m = crate::rat::SKULL.mm(p.q);
+        let m = vec3(m.x.abs(), m.y, m.z);
+        // The bare end of the nose, cleft in the middle.
+        let round = vec2(m.x / 2.1, (m.y + 1.7) / 1.5).length();
+        if p.on == bone::HEAD && m.z > -2.6 && round < 1.0 {
+            let cleft = smooth(0.35, 0.08, m.x) * smooth(-1.2, -2.0, m.y);
+            return Spot {
+                colour: vec3(0.33, 0.165, 0.135) * (1.0 - 0.5 * cleft) * (1.0 + p.mottle),
+                hair: 0.0,
+                rough: 0.42,
+            };
+        }
+        // Grizzled: brown and buff bands under black guard hairs, darkest along
+        // the back; the belly pale grey.
+        let brown = vec3(0.176, 0.124, 0.078).lerp(vec3(0.140, 0.108, 0.078), self.tint);
+        let pale = vec3(0.36, 0.325, 0.28);
+        let streak = noise(p.q * vec3(80.0, 60.0, 30.0), self.seed + 3);
+        let mut c = brown * (1.0 + p.mottle + 0.26 * streak);
+        let mut hair = 0.125;
+        blend(&mut c, brown * 0.42, smooth(0.42, 0.60, p.q.y + p.w * 0.05) * 0.65);
+        if p.on != bone::HEAD {
+            let low = if p.on >= bone::LEGS { 0.13 } else { 0.0 };
+            blend(&mut c, pale, smooth(0.31 - low, 0.19 - low, p.q.y + p.w * 0.05) * 0.85);
+        }
+        if p.on == bone::TAIL {
+            // About 200 rings of scales with short stiff hairs; dark above,
+            // paler below.
+            let t = self.tail_way(p, bones);
+            let ring = 0.86 + 0.20 * (t * 1250.0).sin();
+            let bare = smooth(0.02, 0.09, t);
+            let skin = vec3(0.105, 0.076, 0.062).lerp(vec3(0.270, 0.195, 0.165), smooth(0.15, -0.55, p.top + 0.3 * p.w));
+            blend(&mut c, skin * ring, bare);
+            hair = 0.050 * (1.0 - bare) + 0.0045 * smooth(0.3, 0.6, p.mottle * 4.0 + 0.5);
+        }
+        if p.on >= bone::LEGS {
+            let bare = smooth(0.075, 0.045, p.q.y);
+            blend(&mut c, pink, bare * 0.90);
+            hair = 0.044 * smooth(0.04, 0.16, p.q.y) + 0.004;
+        }
+        if p.on == bone::HEAD {
+            // Short on the nose, long on the cheeks.
+            hair = 0.009 + 0.020 * smooth(-4.0, -24.0, m.z) + 0.045 * smooth(-24.0, -44.0, m.z);
+            let pad = m.distance(vec3(4.6, -4.4, -9.0));
+            blend(&mut c, vec3(0.190, 0.125, 0.098), smooth(8.5, 3.0, pad + 1.4 * p.w) * 0.60);
+            // Greyer and darker on the bridge, pale lips and chin.
+            blend(&mut c, brown * 0.62, smooth(6.0, 2.0, m.x + p.w) * smooth(-3.0, -10.0, m.z) * 0.55);
+            let cheek = smooth(-44.0, -22.0, m.z + p.w * 3.0);
+            blend(
+                &mut c,
+                pale * 0.85,
+                smooth(-7.5, -12.5, m.y + p.w * 1.2 + 0.08 * (m.z + 10.0)) * cheek.max(smooth(-10.0, -15.0, m.y)) * 0.85,
+            );
+            // Short hair leaves the eye free, dark skin round it.
+            let far = m.distance(vec3(9.0, 4.3, -25.5));
+            hair -= (hair - 0.013) * smooth(6.6, 3.8, far);
+            blend(&mut c, brown * 0.45, smooth(5.2, 3.6, far + p.w * 0.6) * 0.45);
+        }
+        Spot { colour: c, hair, rough: 0.60 }
     }
 
     /// How far inside the bare nose of a dog a place of its skull is: down to
@@ -1230,7 +1307,7 @@ impl Skin {
             Wild::Hare { white } => {
                 return self.hare_ear(across, up, inside, f32::from(white) * 0.01);
             }
-            Wild::Elk { .. } => return self.elk_ear(across, up, inside),
+            Wild::Elk { .. } | Wild::Stag => return self.elk_ear(across, up, inside),
             Wild::Squirrel => return self.squirrel_ear(across, up, inside),
             Wild::Fox => return self.fox_ear(across, up, inside),
             Wild::Dog => {
@@ -1279,6 +1356,12 @@ impl Skin {
                 let hair = if inside { (0.015 - 0.008 * deep) * (1.0 - 0.65 * rim) } else { 0.004 };
                 let edge = vec3(0.270, 0.254, 0.232).lerp(vec3(0.330, 0.322, 0.310), smooth(0.10, 0.35, up));
                 (c, edge, hair)
+            }
+            Wild::Rat => {
+                // Thin skin the light shines through, with hardly a hair.
+                let deep = smooth(0.62, 0.10, up + 0.35 * across.abs());
+                let skin = vec3(0.250, 0.160, 0.125);
+                (if inside { skin.lerp(vec3(0.40, 0.245, 0.200), deep) } else { skin * 0.85 }, vec3(0.170, 0.115, 0.090), 0.003)
             }
             Wild::Mouse if inside => {
                 // Pale flesh down in the cup, thin and grey brown above.
@@ -1345,7 +1428,7 @@ impl Skin {
                 (c, edge, hair)
             }
             // Their ears are part of the skin.
-            Wild::Hippo | Wild::Elephant | Wild::Croc(_) => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
+            Wild::Hippo | Wild::Elephant | Wild::Croc(_) | Wild::Herp(_) => (vec3(0.10, 0.06, 0.05), vec3(0.08, 0.05, 0.04), 0.0),
             Wild::Camel => {
                 let c = if inside { 0.62 } else { 1.0 };
                 (
@@ -1355,7 +1438,7 @@ impl Skin {
                 )
             }
             // Dealt with above.
-            Wild::Hare { .. } | Wild::Squirrel | Wild::Elk { .. } | Wild::Dog | Wild::Fox => (Vec3::ZERO, Vec3::ZERO, 0.0),
+            Wild::Hare { .. } | Wild::Squirrel | Wild::Elk { .. } | Wild::Stag | Wild::Dog | Wild::Fox => (Vec3::ZERO, Vec3::ZERO, 0.0),
         };
         Spot {
             colour: c.lerp(edge, rim * 0.6),

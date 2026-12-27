@@ -79,6 +79,36 @@ pub enum PhysicsBackendChoice {
     Skate2Port,
 }
 
+/// Collects live `TuneFeelSpec` updates for the Atlas recorder, including those nested inside
+/// `EditorCommand::Batch` (presets, A/B recall, reset). Note that `FeelSpecLiveChange` stores a
+/// concrete `f64`, so clearing an override (`new_value: None`) cannot be represented here.
+fn collect_feel_changes(
+    cmd: &EditorCommand,
+    tick: u64,
+    out: &mut Vec<foreplay_atlas::timetravel::FeelSpecLiveChange>,
+) {
+    match cmd {
+        EditorCommand::TuneFeelSpec {
+            key,
+            old_value,
+            new_value: Some(new_val),
+        } => {
+            out.push(foreplay_atlas::timetravel::FeelSpecLiveChange {
+                tick,
+                key: key.clone(),
+                old_value: *old_value,
+                new_value: *new_val,
+            });
+        }
+        EditorCommand::Batch { commands, .. } => {
+            for sub in commands {
+                collect_feel_changes(sub, tick, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Dockable editor shell state managing scene tree, tabs, camera, and Undo/Redo history.
 pub struct ForeplayEditorApp {
     pub active_workspace: EditorWorkspace,
@@ -422,21 +452,8 @@ func _physics_process(delta: float) -> void:
         let tick = self.command_history_count as u64;
         let mut feel_changes = Vec::new();
         let mut pulses = Vec::new();
-        if let EditorCommand::TuneFeelSpec {
-            ref key,
-            old_value,
-            new_value,
-        } = cmd
-        {
-            if let Some(new_val) = new_value {
-                feel_changes.push(foreplay_atlas::timetravel::FeelSpecLiveChange {
-                    tick,
-                    key: key.clone(),
-                    old_value,
-                    new_value: new_val,
-                });
-            }
-        } else if let EditorCommand::ConnectSignal { ref connection } = cmd {
+        collect_feel_changes(&cmd, tick, &mut feel_changes);
+        if let EditorCommand::ConnectSignal { ref connection } = cmd {
             pulses.push(foreplay_atlas::timetravel::SignalPulse {
                 pulse_id: tick + 1,
                 tick,
@@ -557,6 +574,8 @@ func _physics_process(delta: float) -> void:
             self.open_scenes[self.active_scene_index].session =
                 std::mem::replace(&mut self.session, HarnessSession::new(IrScene::new("temp")));
             self.open_scenes[self.active_scene_index].selected_node = self.selected_node;
+            self.open_scenes[self.active_scene_index].feel_hub =
+                self.feel_hub_state.take_scene_state();
         }
 
         // Swap target session into active
@@ -566,6 +585,8 @@ func _physics_process(delta: float) -> void:
             HarnessSession::new(IrScene::new("temp")),
         );
         self.selected_node = self.open_scenes[index].selected_node;
+        let feel_hub = std::mem::take(&mut self.open_scenes[index].feel_hub);
+        self.feel_hub_state.set_scene_state(feel_hub);
         self.log(
             LogLevel::Info,
             format!(
