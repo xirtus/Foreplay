@@ -131,7 +131,7 @@ const fn made(name: &'static str, design: Design, fabric: Fabric, cloth: &'stati
 const VEE: Top = Top::Neck { line: Line::Vee, wide: 0.085, front: 0.165, back: 0.016 };
 const SHIRT_NECK: Top = Top::Neck { line: Line::Round, wide: 0.076, front: 0.075, back: 0.012 };
 
-pub const CLOSET: [Garment; 70] = [
+pub const CLOSET: [Garment; 72] = [
     // tops
     made("t-shirt", top(round(0.090, 0.092), sleeve(0.35, 0.06), 0.25, 0.12, hem(0.52, 0.0)), Fabric::JERSEY, "jersey", same(WHITE), &[Trim::Neckband(0.018)], 0.1),
     made("black t-shirt", top(round(0.090, 0.092), sleeve(0.35, 0.05), 0.4, 0.10, hem(0.52, 0.0)), Fabric::JERSEY, "jersey", same([0.022, 0.022, 0.024]), &[Trim::Neckband(0.018)], 0.2),
@@ -172,6 +172,8 @@ pub const CLOSET: [Garment; 70] = [
     made("cuffed jeans", slacks(-0.045, Trousers::LOOSE, 3.0), Fabric::DENIM, "denim", [[0.016, 0.030, 0.062], [0.42, 0.45, 0.48]], &[Trim::Jeans, Trim::TurnUp(0.050)], 0.3),
     made("stretch chinos", slacks(-0.045, Trousers::SKINNY, 2.95), Fabric::STRETCH_DENIM, "canvas", same([0.40, 0.34, 0.26]), &[Trim::Dress], 0.5),
     made("fitted dress pants", slacks(-0.035, Trousers::SLIM, 3.0), Fabric::SUITING, "wool twill", [CHARCOAL, [0.030, 0.031, 0.034]], &[Trim::Dress, Trim::Belt([0.045, 0.018, 0.009])], 0.8),
+    made("slim cords", slacks(-0.045, Trousers::SLIM, 3.0), Fabric::CORDUROY, "corduroy", [[0.22, 0.095, 0.030], [0.10, 0.045, 0.016]], &[Trim::Jeans, Trim::Belt([0.060, 0.026, 0.012])], 0.4),
+    made("fitted capris", slacks(0.020, Trousers::SKINNY, 2.55), Fabric::STRETCH_DENIM, "canvas", same([0.52, 0.44, 0.31]), &[Trim::Dress], 0.5),
     made("ripped jeans", bottom(-0.045, 0.9, 0.01, legs(3.0, 0.85, 0.035, 0.0)), Fabric::DENIM, "ripped denim", [[0.085, 0.130, 0.215], [0.60, 0.60, 0.57]], &[Trim::Jeans], 0.4),
     made("cords", bottom(-0.035, 0.85, 0.03, legs(3.0, 0.75, 0.05, 0.0)), Fabric::CORDUROY, "corduroy", [[0.22, 0.095, 0.030], [0.10, 0.045, 0.016]], &[Trim::Jeans, Trim::Belt([0.060, 0.026, 0.012])], 0.3),
     made("dress pants", bottom(-0.025, 0.85, 0.03, legs(2.98, 0.75, 0.05, 0.0)), Fabric::SUITING, "wool twill", [NAVY, [0.015, 0.020, 0.036]], &[Trim::Dress, Trim::Belt([0.045, 0.018, 0.009])], 0.8),
@@ -610,9 +612,10 @@ impl Garment {
     }
 
     /// Hem lines and stitching as thin strips that lie on the cloth, for a game, which has no
-    /// texture to draw them in.
+    /// texture to draw them in. With each strip, for each of its points, the point of the garment
+    /// it is sewn to: under an arm the nearest one may be of the sleeve.
     #[must_use]
-    pub fn stitching(&self, d: &Dressed, which: usize) -> Vec<Piece> {
+    pub fn stitching(&self, d: &Dressed, which: usize) -> Vec<(Piece, Vec<u32>)> {
         if self.fabric == Fabric::NET || self.fabric == Fabric::ASSUIT {
             return Vec::new();
         }
@@ -626,7 +629,7 @@ impl Garment {
         // along every hem, where a hem is turned in; the waist has its band
         let waist = matches!(self.design.top, Top::Waist { .. }).then(|| w.sewn.flat.iter().flatten().map(|p| p.y).fold(f32::MIN, f32::max) - 0.12);
         let deep = if self.design.elastic.deep > 0.0 { self.design.elastic.deep } else if waist.is_some() { 0.018 } else { 0.022 };
-        let mut hem = new();
+        let (mut hem, mut on_hem) = (new(), Vec::new());
         let faces = foreplay_drape::trim::normals(at, &w.sewn.tris);
         let mut ids = std::collections::HashMap::new();
         for (t, q) in w.sewn.tris.iter().zip(&w.sewn.flat) {
@@ -642,6 +645,7 @@ impl Garment {
                 let id = *ids.entry((t[a], if side == 2 { t[a] } else { t[b] }, side)).or_insert_with(|| {
                     hem.at.push(at[i].lerp(at[j], s) + faces[i].lerp(faces[j], s) * up);
                     hem.edge.push(0.0);
+                    on_hem.push(if s < 0.5 { i } else { j } as u32);
                     hem.at.len() as u32 - 1
                 });
                 poly.push(id);
@@ -663,12 +667,17 @@ impl Garment {
             }
         }
         if !hem.tris.is_empty() {
-            out.push(hem);
+            out.push((hem, on_hem));
         }
 
+        // the corner of the pattern nearest to a place on it
+        let corner = |p: Vec2, back: bool| {
+            let of = w.sewn.tris.iter().zip(&w.sewn.flat).zip(&w.sewn.back).filter(|(_, b)| **b == back).flat_map(|((t, q), _)| t.iter().zip(q));
+            of.map(|(i, q)| (q.distance_squared(p), *i)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0, |m| m.1)
+        };
         for r in self.rows(d, which) {
             for off in if r.twin > 0.0 { vec![0.0, r.twin] } else { vec![0.0] } {
-                let mut line = new();
+                let (mut line, mut on) = (new(), Vec::new());
                 let mut last = None;
                 for p in r.path.windows(2) {
                     let n = (p[0].distance(p[1]) / 0.015).ceil().max(1.0) as usize;
@@ -679,6 +688,7 @@ impl Garment {
                         let i = line.at.len() as u32;
                         line.at.extend([two.0.0 + two.0.1 * up, two.1.0 + two.1.1 * up]);
                         line.edge.extend([0.0; 2]);
+                        on.extend([corner(c, r.back); 2]);
                         if let Some(j) = last {
                             let quad: [[u32; 3]; 2] = [[j, i, i + 1], [j, i + 1, j + 1]];
                             for t in quad {
@@ -690,7 +700,7 @@ impl Garment {
                     }
                 }
                 if !line.tris.is_empty() {
-                    out.push(line);
+                    out.push((line, on));
                 }
             }
         }

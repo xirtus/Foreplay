@@ -204,15 +204,12 @@ impl Attire {
         let mut dyed = Vec::new();
         for (i, g) in sewn.iter().enumerate() {
             let own = ground(g);
-            let mut trims = g.finish(&d, i);
-            let sewn_on = trims.len();
-            trims.extend(g.stitching(&d, i));
+            let (trims, lines) = (g.finish(&d, i), g.stitching(&d, i));
             let mut c = Dyed::new(dyes(g, &d, i, edge), shines(g.cloth), ready.cloths[i].parts[0].tris.clone());
             let (denim, belt) = (g.cloth.contains("denim"), g.trims.iter().find_map(|t| if let Trim::Belt(c) = t { Some(Vec3::from(*c)) } else { None }));
             let thread = thread_dye(own, denim);
-            for (k, t) in trims.iter().enumerate() {
+            for t in &trims {
                 let (colour, shiny) = match t.stuff {
-                    _ if k >= sewn_on => (thread, false),
                     Stuff::Numeral => (g.colour2().into(), false),
                     Stuff::Leather => (belt.unwrap_or(trim_dye(t.stuff, own).0), true),
                     _ => trim_dye(t.stuff, own),
@@ -224,7 +221,9 @@ impl Attire {
                     t.edge.iter().zip(&mut c.colours[from..]).filter(|(e, _)| **e < 0.001).for_each(|(_, c)| *c = thread.to_array());
                 }
             }
+            lines.iter().for_each(|(l, _)| c.add(l.at.len(), thread, &l.tris, false));
             ready.sew_on(i, &trims);
+            ready.sew_to(i, &lines);
             dyed.push(c);
         }
         ready.lay_layers(0.010);
