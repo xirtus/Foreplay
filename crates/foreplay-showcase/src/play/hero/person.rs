@@ -7,12 +7,18 @@
 
 use super::rig::{self, Globals, Pose, Proportions, Skeleton, HIPS, NJ, PARENT};
 use crate::play::people::{GamePerson, Laid};
+use crate::workers::Away;
 use crate::play::court::Baller;
 use crate::play::pitch::Games;
 use crate::play::stands::{Hands as Hands2, Spot, Stands};
+use crate::play::skin::{VeinTable, Wrinkled};
 use crate::play::DynDraw;
+use foreplay_gameplay::AnimState;
+use foreplay_skin::{Drive, Surroundings};
 use bevy_math::{Mat4, Quat, Vec3};
+use foreplay_anatomy::pose::PoseSpec;
 use foreplay_people::{FaceMuscles, Side};
+use std::sync::{Arc, Mutex, PoisonError};
 use foreplay_motion::body::{BodyDriver, BodyNames, BodyPose, GENNY};
 use foreplay_motion::skeleton::{Globals as MotionGlobals, Skeleton as MotionSkeleton};
 use foreplay_people::grip::{Grasp, Handles, Hands, Place};
@@ -20,6 +26,7 @@ use foreplay_people::motion::curl_hand;
 use foreplay_people::mover::{body_bones, pose_spec, supple};
 use foreplay_people::Person;
 use foreplay_people::astride::{self, AstrideBody};
+use foreplay_eris::inner::Feels;
 use foreplay_motion::riding::Perch;
 use foreplay_skate::rider::{Rider, SkaterBody};
 
@@ -119,9 +126,121 @@ pub(super) fn down_arm(p: Vec3, [shoulder, elbow, wrist]: [Vec3; 3], round: f32,
     near(shoulder, elbow).unwrap_or(-1.0)
 }
 
+/// Somebody in a pose made beside the game.
+struct Seen {
+    draws: Vec<DynDraw>,
+    /// Where in the world the hips were.
+    hips: Vec3,
+    /// Their skin then.
+    veins: Option<VeinTable>,
+    wrinkles: Option<Wrinkled>,
+}
+
+impl Seen {
+    fn of(body: &GamePerson, draws: Vec<DynDraw>, hips: Vec3) -> Self {
+        Self { draws, hips, veins: body.skin.as_ref().map(|s| s.veins.clone()), wrinkles: body.wrinkles.clone() }
+    }
+}
+
+/// What [`PersonBody::draw`] returned last while the next pose is made beside the game.
+struct Late {
+    seen: Option<Seen>,
+    fresh: Arc<Mutex<Option<Seen>>>,
+    /// How far they have gone since.
+    by: Mat4,
+    /// What goes with that pose, and with the one being made.
+    things: [Vec<DynDraw>; 2],
+    /// The last call began a pose; it got a new one; it made one itself.
+    sent: bool,
+    came: bool,
+    at_once: bool,
+    /// Seconds since the last pose was begun.
+    since: f32,
+    nod: Quat,
+}
+
+impl Default for Late {
+    fn default() -> Self {
+        Self { seen: None, fresh: Arc::default(), by: Mat4::IDENTITY, things: Default::default(), sent: false, came: false, at_once: false, since: 0.0, nod: Quat::IDENTITY }
+    }
+}
+
+impl Late {
+    fn moved(&self, d: &DynDraw) -> DynDraw {
+        DynDraw { model: self.by * d.model, ..d.clone() }
+    }
+}
+
+/// What happens to somebody in one frame.
+struct Now {
+    feels: Feels,
+    from: f32,
+    caught: Option<(f32, [f32; 2])>,
+    works: Option<(Drive, Surroundings, AnimState)>,
+}
+
+impl Now {
+    /// The face of `body` goes on to `t`.
+    fn lives(self, body: &mut GamePerson, t: f32) {
+        (body.feels, body.from) = (self.feels, self.from);
+        if let Some((strength, toward)) = self.caught {
+            body.caught(strength, toward);
+        }
+        if let Some((drive, around, anim)) = &self.works {
+            if let Some(s) = body.skin.as_mut() {
+                (s.drive, s.around) = (*drive, *around);
+            }
+            if let Some(f) = body.flesh.as_mut() {
+                f.does(anim);
+            }
+        }
+        body.live(&FaceMuscles::default(), t);
+    }
+}
+
+/// `body` in the pose `spec`, with its flesh and skin; `busy`: these hands hold something.
+fn fleshed(body: &mut GamePerson, spec: &PoseSpec, skull: Vec3, turn: Quat, busy: [bool; 2], model: Mat4, t: f32) -> Option<Laid> {
+    let mut laid = body.lay(spec, skull, turn)?;
+    if let Some(f) = body.flesh.as_mut() {
+        f.carries = busy;
+    }
+    body.flesh_out(&mut laid, model, t);
+    skinned(body, &mut laid, model, t);
+    Some(laid)
+}
+
+fn skinned(body: &mut GamePerson, laid: &mut Laid, model: Mat4, t: f32) {
+    if let Some(s) = body.skin.as_mut() {
+        s.lay(&mut laid.skin, t);
+    }
+    body.swing_cheeks(&mut laid.skin, laid.skull, laid.turn, model, t);
+}
+
+/// Everything to draw of `body` as it is `laid`, `dt` after the last time.
+fn worn(body: &mut GamePerson, laid: Laid, dt: f32, model: Mat4, t: f32) -> Vec<DynDraw> {
+    let loose = body.clothes(&laid.skin, dt, model);
+    let mut all = body.wears(laid, t, model);
+    all.extend(loose);
+    all
+}
+
 /// The person on the rig.
 pub struct PersonBody {
-    pub body: GamePerson,
+    pub body: Away<Box<GamePerson>>,
+    /// What they feel now, for the next [`Self::draw`], and a stumble or the like since the last ([`GamePerson::caught`]).
+    pub feels: Feels,
+    pub caught: Option<(f32, [f32; 2])>,
+    /// Flesh, skin and clothes are laid on the bones beside the game, a picture late.
+    pub aside: bool,
+    /// With `aside`: every picture shows a new pose, so it waits for one that is not ready yet (the player).
+    pub steady: bool,
+    /// How hard they work now, and in what air, for living skin and flesh in the next [`Self::draw`].
+    pub works: Option<(Drive, Surroundings, AnimState)>,
+    /// From the skull to between the eyes.
+    eyes: Vec3,
+    /// How far off they are looked at from ([`GamePerson::from`]).
+    pub from: f32,
+    late: Late,
     driver: BodyDriver,
     /// Rig joint -> bone of the person.
     joints: [Option<usize>; NJ],
@@ -183,7 +302,9 @@ impl PersonBody {
         let hands = Hands::new(&body.person);
         let skater = SkaterBody::new(&body.person);
         let astride = AstrideBody::new(&body.person);
-        Some((Self { body, driver, joints, skull, grip: 0.0, skater, astride, riding: BodyPose::default(), on_board: 0.0, curl: 0.3, src: MotionGlobals::default(), pose: BodyPose::default(), hands, holds: None, off_holds: None, laid: Laid::default(), arms: std::cell::OnceCell::new(), busy: false }, sk))
+        let eyes = body.eyes(Vec3::ZERO, Quat::IDENTITY);
+        let body = Away::new(Box::new(body));
+        Some((Self { feels: body.feels, caught: None, aside: false, steady: false, works: None, eyes, from: 0.0, late: Late::default(), body, driver, joints, skull, grip: 0.0, skater, astride, riding: BodyPose::default(), on_board: 0.0, curl: 0.3, src: MotionGlobals::default(), pose: BodyPose::default(), hands, holds: None, off_holds: None, laid: Laid::default(), arms: std::cell::OnceCell::new(), busy: false }, sk))
     }
 
     /// Leg length over the motion skeleton's, for [`Rider::new`].
@@ -203,8 +324,24 @@ impl PersonBody {
         self.src.rot.clear();
         self.src.rot.extend((HIPS..NJ).map(|j| g.rot[j] * arm_rest(j)));
         // What they feel is on the face and in how the head is held.
-        self.body.live(&FaceMuscles::default(), t);
-        self.src.rot[rig::HEAD - HIPS] *= self.body.nod;
+        let aside = self.aside && self.late.seen.is_some();
+        (self.late.sent, self.late.came, self.late.at_once) = (false, false, !aside);
+        if aside && self.steady {
+            let _: &GamePerson = &self.body;
+        }
+        // asked once: a pose that gets ready further down waits for the next picture, or its weapon would be lost
+        let ready = self.body.here().is_some();
+        if !aside {
+            self.lives(t);
+            // one that was under way is of no use any more
+            (self.late.seen, *self.late.fresh.lock().unwrap_or_else(PoisonError::into_inner)) = (None, None);
+        } else if ready {
+            self.late.nod = self.body.nod;
+            if let Some(seen) = self.late.fresh.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                (self.late.seen, self.late.came) = (Some(seen), true);
+            }
+        }
+        self.src.rot[rig::HEAD - HIPS] *= self.late.nod;
         self.grip += (f32::from(grip) - self.grip).clamp(-0.1, 0.1);
         self.driver.copy(&self.src, self.grip, &mut self.pose);
         // Onto the board and off it in a quarter of a second.
@@ -248,26 +385,93 @@ impl PersonBody {
             let fist = (pose.rot[finger].angle_between(Quat::IDENTITY) / 1.35).clamp(0.0, 1.3);
             curl_hand(&mut spec, side, fist + (self.curl - fist) * share);
         }
-        let Some(mut laid) = self.body.lay(&spec, self.pose.pos[self.skull], self.pose.world[self.skull]) else { return Vec::new() };
-        // What they do at a thing or at the ball is another pose: that has the flesh.
-        if !self.busy {
-            if let Some(f) = self.body.flesh.as_mut() {
-                f.carries = busy;
+        let (skull, turn) = (self.pose.pos[self.skull], self.pose.world[self.skull]);
+        let hips = model.transform_point3(self.joint(HIPS).unwrap_or_default());
+        self.late.since += dt;
+        if aside {
+            if ready {
+                let (now, fresh, dt) = (self.now(), self.late.fresh.clone(), std::mem::take(&mut self.late.since));
+                let work = move |b: &mut Box<GamePerson>| {
+                    now.lives(b, t);
+                    if let Some(laid) = fleshed(b, &spec, skull, turn, busy, model, t) {
+                        let all = worn(b, laid, dt, model, t);
+                        *fresh.lock().unwrap_or_else(PoisonError::into_inner) = Some(Seen::of(b, all, hips));
+                    }
+                };
+                if self.steady {
+                    self.body.send_ahead(work);
+                } else {
+                    self.body.send(work);
+                }
+                self.late.sent = true;
             }
-            self.body.flesh_out(&mut laid, model, t);
+            self.late.by = self.late.seen.as_ref().map_or(Mat4::IDENTITY, |s| Mat4::from_translation(hips - s.hips));
+            return self.late.seen.iter().flat_map(|s| &s.draws).map(|d| self.late.moved(d)).collect();
         }
-        if let Some(s) = self.body.skin.as_mut() {
-            s.lay(&mut laid.skin, t);
-        }
-        self.body.swing_cheeks(&mut laid.skin, laid.skull, laid.turn, model, t);
+        self.late.since = 0.0;
+        // What they do at a thing or at the ball is another pose: that has the flesh.
+        let laid = if self.busy {
+            self.body.lay(&spec, skull, turn).map(|mut laid| {
+                skinned(&mut self.body, &mut laid, model, t);
+                laid
+            })
+        } else {
+            fleshed(&mut self.body, &spec, skull, turn, busy, model, t)
+        };
+        let Some(laid) = laid else { return Vec::new() };
         self.laid.clone_from(&laid);
         if self.busy {
             return Vec::new();
         }
-        let loose = self.body.clothes(&laid.skin, dt, model);
-        let mut all = self.body.wears(laid, t, model);
-        all.extend(loose);
+        let all = worn(&mut self.body, laid, dt, model, t);
+        if self.aside {
+            (self.late.seen, self.late.by) = (Some(Seen::of(&self.body, all.clone(), hips)), Mat4::IDENTITY);
+        }
         all
+    }
+
+    /// The face goes on to `t`, and how it holds the head.
+    fn lives(&mut self, t: f32) {
+        self.now().lives(&mut self.body, t);
+        self.late.nod = self.body.nod;
+    }
+
+    fn now(&mut self) -> Now {
+        Now { feels: self.feels, from: self.from, caught: self.caught.take(), works: self.works.take() }
+    }
+
+    /// The veins under the skin that [`Self::draw`] gave, if it is a living one.
+    pub fn veins(&self) -> Option<VeinTable> {
+        match &self.late.seen {
+            Some(s) => s.veins.clone(),
+            None => Some(self.body.skin.as_ref()?.veins.clone()),
+        }
+    }
+
+    /// Its wrinkles as the face folds them.
+    pub fn wrinkles(&self) -> Option<Wrinkled> {
+        match &self.late.seen {
+            Some(s) => s.wrinkles.clone(),
+            None => self.body.wrinkles.clone(),
+        }
+    }
+
+    /// `now`, what goes with the pose just taken (a weapon in the hand), or what went with the one that [`Self::draw`]
+    /// returned if that is an earlier one.
+    pub fn with(&mut self, now: Vec<DynDraw>) -> Vec<DynDraw> {
+        if !self.aside {
+            return now;
+        }
+        let late = &mut self.late;
+        if late.came {
+            late.things[0] = std::mem::take(&mut late.things[1]);
+        }
+        if late.sent {
+            late.things[1] = now;
+        } else if late.at_once {
+            late.things[0] = now;
+        }
+        late.things[0].iter().map(|d| late.moved(d)).collect()
     }
 
     /// How far down the left and the right arm each point of the skin is ([`down_arm`]). Told at
@@ -334,7 +538,7 @@ impl PersonBody {
 
     /// Between the eyes, in character space.
     pub fn eyes(&self) -> Option<Vec3> {
-        Some(self.body.eyes(*self.pose.pos.get(self.skull)?, self.pose.world[self.skull]))
+        Some(*self.pose.pos.get(self.skull)? + self.pose.world[self.skull] * self.eyes)
     }
 }
 

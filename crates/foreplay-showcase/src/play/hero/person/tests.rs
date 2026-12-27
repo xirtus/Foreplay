@@ -244,3 +244,41 @@ fn the_face_blinks_and_looks_around_and_the_lashes_go_along() {
     assert!(changed > 0.1, "the iris stays where it was: {changed}");
     assert_eq!(face(0.0).vertices.iter().map(|v| v.pos).collect::<Vec<_>>(), open.vertices.iter().map(|v| v.pos).collect::<Vec<_>>());
 }
+
+/// Seen from behind, the player is posed beside the game: every picture shows a new pose, the one
+/// of the picture before at the place of this one, with the weapon in the hand.
+#[test]
+fn the_player_posed_aside_is_one_picture_late() {
+    let walk = |aside: bool| {
+        let mut h = player();
+        h.person.as_mut().unwrap().steady = true;
+        let mut seen = Vec::new();
+        for i in 0..90u8 {
+            let t = f32::from(i) / 60.0;
+            // off it and on again, as when the view changes
+            h.person.as_mut().unwrap().aside = aside && !(40..50).contains(&i);
+            let yaw = 0.01 * f32::from(i);
+            let a = AnimState { grounded: true, action: -1.0, speed: 1.4, velocity: Vec3::Z * 1.4, yaw, pos: Vec3::Z * 1.4 * t, ..Default::default() };
+            let draws = h.pose(&a, &Hill(0.0), t);
+            let hips = h.model().transform_point3(h.person.as_ref().unwrap().joint(HIPS).unwrap());
+            let skin = draws.iter().max_by_key(|d| d.mesh.vertices.len()).unwrap();
+            let points: Vec<Vec3> = skin.mesh.vertices.iter().step_by(97).map(|v| skin.model.transform_point3(v.pos.into()) - hips).collect();
+            seen.push(points);
+        }
+        seen
+    };
+    let (now, late) = (walk(false), walk(true));
+    let apart = |a: &[Vec3], b: &[Vec3]| a.iter().zip(b).map(|(a, b)| a.distance(*b)).sum::<f32>() / a.len() as f32;
+    let (mut same, mut before) = (0.0f32, 0.0f32);
+    for i in 1..90 {
+        assert_eq!(now[i].len(), late[i].len(), "{i}");
+        // the first one after a change is made at once
+        if (40..=50).contains(&i) {
+            same = same.max(apart(&now[i], &late[i]));
+        } else {
+            before = before.max(apart(&now[i - 1], &late[i]));
+        }
+    }
+    println!("off by {:.2} mm at once, {:.2} mm from the pose before", same * 1e3, before * 1e3);
+    assert!(same < 1.5e-3 && before < 1.5e-3);
+}

@@ -1053,7 +1053,14 @@ impl Combat {
     /// worker thread.
     pub fn use_persona_people(&mut self, seed: u64) {
         let who = (0..self.enemies.len()).filter(|i| self.enemies[*i].kind == EnemyKind::Raider).collect();
+        let aside = self.raiders.aside;
         self.raiders = people::Raiders::build(self.enemies.len(), who, seed);
+        self.raiders.aside = aside;
+    }
+
+    /// Raiders' bodies follow their moves beside the game from now on, a picture late.
+    pub fn pose_aside(&mut self, on: bool) {
+        self.raiders.aside = on;
     }
 
     /// The raiders who are near `eye`, as people. Call before [`Self::draws`],
