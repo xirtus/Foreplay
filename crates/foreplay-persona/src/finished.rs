@@ -155,6 +155,82 @@ impl HairFall {
         }
         Some(out)
     }
+
+    /// Hair and what somebody wears, `cloth` by its points and which way out is at each, as seen
+    /// from the head like `hair`. A strand that goes in at the collar stays inside to its end, and
+    /// one that lies over a shoulder stays on top, until a hood lies over that. Whether that moved
+    /// any.
+    pub fn tuck(&self, hair: &mut [Vec3], cloth: &[(Vec3, Vec3)]) -> bool {
+        // Cloth so near is what a hair is over or under.
+        const NEAR: f32 = 0.035;
+        const CELL: f32 = 0.0175;
+        // How far out a hood lies over what it covers.
+        const HOOD: std::ops::RangeInclusive<u32> = 1..=6;
+        let Some(low) = hair.iter().copied().reduce(Vec3::min) else { return false };
+        let high = hair.iter().copied().fold(low, Vec3::max) + *HOOD.end() as f32 * CELL;
+        let low = low - *HOOD.end() as f32 * CELL;
+        let size = ((high - low) / CELL).ceil().as_uvec3() + 1;
+        let cell = |p: Vec3| ((p - low) / CELL).floor().as_ivec3();
+        let place = |c: bevy_math::IVec3| (c.cmpge(bevy_math::IVec3::ZERO).all() && c.cmplt(size.as_ivec3()).all()).then(|| (c.x as u32 + size.x * (c.y as u32 + size.y * c.z as u32)) as usize);
+        // For each cell the cloth nearest to its middle.
+        let mut nearest = vec![(f32::MAX, u32::MAX); size.element_product() as usize];
+        let mut any = false;
+        for (k, (p, _)) in cloth.iter().enumerate().filter(|(_, (p, _))| p.cmpge(low - NEAR).all() && p.cmple(high + NEAR).all()) {
+            let at = cell(*p);
+            for d in (0..125).map(|i| bevy_math::IVec3::new(i % 5, i / 5 % 5, i / 25) - 2) {
+                let Some(i) = place(at + d) else { continue };
+                let far = p.distance_squared(low + ((at + d).as_vec3() + 0.5) * CELL);
+                if far < nearest[i].0 {
+                    nearest[i] = (far, k as u32);
+                    any = true;
+                }
+            }
+        }
+        if !any {
+            return false;
+        }
+        let mut moved = false;
+        for s in self.starts.windows(2) {
+            let strand = &mut hair[s[0] as usize..s[1] as usize];
+            let (mut over, mut goes_in) = (false, None);
+            for pair in strand.chunks_exact_mut(2) {
+                let mid = pair[0].midpoint(pair[1]);
+                if let Some(end) = goes_in {
+                    pair.fill(end);
+                    continue;
+                }
+                let Some((p, out)) = place(cell(mid)).and_then(|i| cloth.get(nearest[i].1 as usize)) else { continue };
+                let off = (mid - *p).dot(*out);
+                if mid.distance_squared(*p) > NEAR * NEAR {
+                    continue;
+                }
+                // A hood that is folded down turns its inside to the back.
+                let covered = || {
+                    HOOD.map(|k| mid + *out * (k as f32 * CELL)).any(|q| {
+                        let Some((c, o)) = place(cell(q)).and_then(|i| cloth.get(nearest[i].1 as usize)) else { return false };
+                        // Its own surface has no point so far out so close beside it, however it folds.
+                        let (off, high) = (*c - *p, (*c - *p).dot(*out));
+                        c.distance_squared(q) < CELL * CELL && o.dot(*out).abs() > 0.6 && high > 0.7 * CELL && (off - *out * high).length() < CELL.min(high)
+                    })
+                };
+                if off > -0.02 && (over || off >= 0.0) && covered() {
+                    goes_in = Some(mid);
+                    pair.fill(mid);
+                    moved = true;
+                } else if off >= 0.0 {
+                    over = true;
+                } else if over && off > -0.02 {
+                    pair.iter_mut().for_each(|h| *h += *out * (0.003 - off));
+                    moved = true;
+                } else {
+                    goes_in = Some(mid);
+                    pair.fill(mid);
+                    moved = true;
+                }
+            }
+        }
+        moved
+    }
 }
 
 /// Eyes, lashes and brows that go with a face as it moves.
@@ -534,6 +610,40 @@ mod tests {
             let all = people_hair_styled(&person, &person.rest_skin(), 3000, &looks);
             let out = all.iter().filter(|s| across(&s.strand.points, eyes)).count();
             assert!((out as f32) < 0.03 * all.len() as f32, "{name}: {out} of {}", all.len());
+        }
+    }
+
+    /// Long hair and a jacket: what goes in at the collar does not come out through the back, and
+    /// what lies on top stays there.
+    #[test]
+    fn hair_goes_in_at_the_collar_and_stays_inside() {
+        let strand = |x: f32, z: f32| (0..24).flat_map(move |i| [-0.0004, 0.0004].map(|w| Vec3::new(x + w, -0.01 * i as f32, z)));
+        // A sheet behind them from 5 cm under the roots on, leaning in; behind it is outside.
+        let lean = |y: f32| -0.02 + 0.15 * (-0.05 - y);
+        let cloth: Vec<_> = (0..40).flat_map(|i| (0..40).map(move |k| (i as f32 * 0.01 - 0.2, -0.05 - 0.006 * k as f32))).map(|(x, y)| (Vec3::new(x, y, lean(y)), Vec3::new(0.0, -0.15, -1.0).normalize())).collect();
+        let mut hair: Vec<Vec3> = strand(0.0, 0.0).chain(strand(0.05, -0.0215)).collect();
+        let fall = HairFall { starts: vec![0, 48, 96], ..HairFall::default() };
+        assert!(fall.tuck(&mut hair, &cloth));
+        let off = |p: Vec3| (p.z - lean(p.y)) * -1.0;
+        let inside = &hair[..48];
+        assert!(inside.iter().filter(|p| p.y < -0.06).all(|p| off(*p) < 0.0), "{inside:?}");
+        let last = hair[47];
+        assert!(last.y > -0.20 && hair[40..48].iter().all(|p| *p == last), "the rest of it is out of sight");
+        assert!(hair[48..].iter().filter(|p| p.y < -0.06 && p.y > -0.15).all(|p| off(*p) > 0.0), "{:?}", &hair[48..]);
+        assert!(!fall.tuck(&mut [Vec3::ZERO; 96], &[]));
+
+        // A hood that hangs 5 cm behind the upper half: nothing comes out from under it.
+        let hood: Vec<_> = cloth.iter().filter(|(p, _)| p.y > -0.17).map(|(p, out)| (*p + *out * 0.05, *out)).collect();
+        let mut hair: Vec<Vec3> = strand(0.0, 0.0).chain(strand(0.05, -0.0215)).collect();
+        assert!(fall.tuck(&mut hair, &[cloth.clone(), hood].concat()));
+        assert!(hair.iter().all(|p| p.y > -0.17), "{:?}", &hair[48..]);
+        // Nor where it hangs down close on the back.
+        let hood: Vec<_> = cloth.iter().filter(|(p, _)| p.y > -0.17).map(|(p, out)| (*p + *out * 0.016, *out)).collect();
+        let folded: Vec<_> = hood.iter().map(|(p, out)| (*p, -*out)).collect();
+        for hood in [hood, folded] {
+            let mut hair: Vec<Vec3> = strand(0.0, 0.0).chain(strand(0.05, -0.0215)).collect();
+            assert!(fall.tuck(&mut hair, &[cloth.clone(), hood].concat()));
+            assert!(hair.iter().all(|p| p.y > -0.17), "{:?}", &hair[48..]);
         }
     }
 

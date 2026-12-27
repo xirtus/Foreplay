@@ -1046,7 +1046,7 @@ impl Plan {
             skin.hair *= smooth(1.0, 0.95, s);
             skin.hair *= (1.0 - match self.name {
                 "giraffe" | "spotted hyena" | "gazelle" => 1.0,
-                "house mouse" => 0.55,
+                "house mouse" | "brown rat" => 0.55,
                 _ => 0.85,
             } * dark) * short(pos);
             skin.rough += (if fox { 0.42 } else if hyena { 0.80 - 0.20 * band(pos) } else { 0.80 } - skin.rough) * dark;
@@ -1329,7 +1329,7 @@ impl Plan {
             },
             // A long inner corner that runs down into the tear groove, under a
             // straight upper lid.
-            (_, "bull elk" | "cow elk") => Slit {
+            (_, "bull elk" | "cow elk" | "red stag") => Slit {
                 up: 0.80,
                 low: 0.84,
                 ends: [1.62, 1.20],

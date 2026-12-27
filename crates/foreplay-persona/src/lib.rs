@@ -94,6 +94,7 @@ pub mod runtime_look;
 pub mod secondary_motion;
 pub mod skin_microdetail;
 pub mod skin_optics;
+pub mod spectral_optics;
 pub mod skin_synthesis;
 pub mod skin_synthesis_matsynth;
 pub mod shape_layers;
@@ -257,6 +258,10 @@ pub use skin_optics::{
     MaleSkinSynthesisParams, MaleTextureUvRegions, PersonaSkinTextureGenerator,
     PersonaSkinTextureOverrides, PhysiologicalSkinState, SkinComplexionParams, SkinOpticsVertex,
     SkinWgslUniforms, pack_skin_optics_vertices, synthesize_male_albedo_and_srmf_overrides,
+};
+pub use spectral_optics::{
+    SPECTRAL_OPTICS_BANDS, SPECTRAL_OPTICS_WAVELENGTHS_NM, SpectralSkinEvaluation,
+    SpectralSkinInput, evaluate_spectral_skin, evaluate_spectral_skin_bands,
 };
 pub use skin_synthesis::{
     PERSONA_SKIN_GENERATOR, PERSONA_SKIN_SURFACE_SCHEMA, PERSONA_SKIN_SYNTHESIS_VERSION,

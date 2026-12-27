@@ -2690,6 +2690,20 @@ impl PersonaStudioPanel {
             .small()
             .color(STUDIO_OBSIDIAN_TEXT_MUTED),
         );
+        if self.super_persona.poll_face_starter() {
+            self.super_persona_preview_ui.stamp = None;
+        }
+        if !self.super_persona.is_face_starter_ready() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new("LivingFace — training starter FaceInstinct in background…")
+                        .small()
+                        .color(STUDIO_OBSIDIAN_TEXT_MUTED),
+                );
+            });
+            ui.ctx().request_repaint();
+        }
         if let Some(face_out) = self.super_persona.living_face_output() {
             ui.label(
                 RichText::new(format!(
