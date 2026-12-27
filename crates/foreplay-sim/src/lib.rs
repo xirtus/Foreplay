@@ -111,11 +111,11 @@ pub use multiplayer_ops::{
 };
 pub use vitals::{
     ActiveStateEffect, ActiveStateEffects, CausalVitalsConfig, CausalVitalsExposure, EffectRules,
-    EffectTickAges, MeterDef, MeterRules, MeterState, StateEffectDef, SurvivalMeters,
-    SurvivalSchema, VitalsTickInput, activate_effect_in_world, apply_consumable_in_world,
-    apply_meter_delta_in_world, duration_to_ticks, pulse_to_ticks, remove_effect_in_world,
-    step_causal_vitals_exposure_system, step_survival_vitals, step_vitals_authoritative_in_world,
-    toggle_meter_enabled_in_world,
+    EffectTickAges, MeterDef, MeterRules, MeterState, SimLivingSnapshot, StateEffectDef,
+    SurvivalMeters, SurvivalSchema, VitalsTickInput, activate_effect_in_world,
+    apply_consumable_in_world, apply_meter_delta_in_world, duration_to_ticks, pulse_to_ticks,
+    remove_effect_in_world, step_causal_vitals_exposure_system, step_survival_vitals,
+    step_vitals_authoritative_in_world, toggle_meter_enabled_in_world,
 };
 
 /// Canonical fixed execution phases inside [`SimWorld`]'s schedule.
