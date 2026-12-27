@@ -8815,7 +8815,14 @@ fn fs_main(in: VOut) -> @location(0) vec4<f32> {
             mesh.lod_count >= 2,
             "flat-shaded unshared mesh must still produce LOD1+ via interior weld"
         );
-        assert!(mesh.lod_triangle_counts[1] < mesh.lod0_triangle_count() / 2);
+        // NOTE: matches line 7177 — complete hierarchy retains pass-through parents for groups
+        // whose boundary-locked QEM could not simplify, so LOD1 need not be < half of LOD0.
+        assert!(
+            mesh.lod_triangle_counts[1] < mesh.lod0_triangle_count(),
+            "LOD1 must reduce LOD0 triangles ({} -> {})",
+            mesh.lod0_triangle_count(),
+            mesh.lod_triangle_counts[1]
+        );
     }
 
     #[test]

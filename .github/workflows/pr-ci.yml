@@ -58,7 +58,26 @@ jobs:
           import tomllib
           from collections import defaultdict, deque
 
-          MAX_SHARDS = 10  # 1 plan + <=10 shard jobs + 1 summary = <=12 jobs total.
+          MAX_SHARDS = 14  # 1 plan + <=14 balanced LPT shards + 1 summary = <=16 jobs total.
+
+          # Empirical Linux CI runtime weights (heavy test crates get their own shard
+          # instead of colliding under alphabetical round-robin and hitting timeouts).
+          CRATE_WEIGHTS = {
+              "foreplay-render": 20,
+              "foreplay-soil": 20,
+              "foreplay-verifier": 18,
+              "foreplay-editor": 16,
+              "foreplay-gameplay": 12,
+              "foreplay-player": 10,
+              "foreplay-homestead": 8,
+              "foreplay-powder": 8,
+              "foreplay-harness": 6,
+              "foreplay-sim": 6,
+              "foreplay-face-studio": 5,
+              "foreplay-swell": 5,
+              "foreplay-threejs": 4,
+              "foreplay-rays-gate": 4,
+          }
 
           root = pathlib.Path(".")
           with (root / "Cargo.toml").open("rb") as f:
@@ -164,19 +183,21 @@ jobs:
                       full_reason = f"workspace config changed: {path}"
                       break
 
-          if full_reason:
-              mode = "workspace"
-              selected = all_pkgs
-              print(f"Full workspace fallback ({full_reason}): {len(selected)} crates")
-          else:
-              mode = "affected"
-              direct = set()
-              for path in changed_files or []:
+          direct = set()
+          if changed_files is not None:
+              for path in changed_files:
                   parts = path.split("/")
                   if len(parts) >= 2 and parts[0] == "crates":
                       rel = f"{parts[0]}/{parts[1]}"
                       if rel in dir_to_pkg:
                           direct.add(dir_to_pkg[rel])
+
+          if full_reason:
+              mode = "workspace"
+              selected = all_pkgs
+              print(f"Full workspace fallback ({full_reason}): {len(selected)} crates (direct={sorted(direct)})")
+          else:
+              mode = "affected"
               selected_set = set(direct)
               q = deque(direct)
               while q:
@@ -193,14 +214,21 @@ jobs:
           shards = []
           if selected:
               n_shards = min(MAX_SHARDS, len(selected))
+              # Longest-processing-time (LPT) greedy bin packing.
+              ordered = sorted(selected, key=lambda p: (-CRATE_WEIGHTS.get(p, 1), p))
               buckets = [[] for _ in range(n_shards)]
-              for idx, pkg in enumerate(selected):
-                  buckets[idx % n_shards].append(pkg)
+              loads = [0] * n_shards
+              for pkg in ordered:
+                  idx = min(range(n_shards), key=lambda i: (loads[i], len(buckets[i]), i))
+                  buckets[idx].append(pkg)
+                  loads[idx] += CRATE_WEIGHTS.get(pkg, 1)
               for idx, bucket in enumerate(buckets, start=1):
+                  bucket.sort()
                   shards.append({
                       "id": idx,
                       "label": f"{idx}/{n_shards}",
                       "packages": bucket,
+                      "direct_tests": sorted(p for p in bucket if p in direct),
                   })
 
           out_path = pathlib.Path(os.environ["GITHUB_OUTPUT"])
@@ -218,7 +246,17 @@ jobs:
     needs: plan
     if: needs.plan.outputs.has_shards == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      # Prefer Mesa lavapipe (Vulkan 1.3+ software ICD) over EGL/GLES so shaders
+      # using depth textureLoad, multiple samplers per image, R16Float storage
+      # bindings, imageSize(image2DArray), and VIEW_FORMATS validate honestly.
+      WGPU_BACKEND: vulkan
+      # Match Linux main-thread stack size (8 MiB) so LLVM/lavapipe shader JIT and
+      # deep debug frames do not hit 2 MiB test-thread guard pages.
+      RUST_MIN_STACK: "8388608"
+      RUST_BACKTRACE: "short"
+      LP_NUM_THREADS: "2"
     strategy:
       fail-fast: false
       matrix:
@@ -227,7 +265,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Linux audio, gamepad, and graphics dev headers
+      - name: Install Linux audio, gamepad, and graphics dev headers + Vulkan lavapipe
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq \
@@ -236,7 +274,11 @@ jobs:
             libudev-dev \
             libwayland-dev \
             libxkbcommon-dev \
-            libgl1-mesa-dev
+            libgl1-mesa-dev \
+            libvulkan1 \
+            mesa-vulkan-drivers \
+            vulkan-tools
+          vulkaninfo --summary || true
 
       - name: Set up Rust 1.96.0
         uses: dtolnay/rust-toolchain@1.96.0
@@ -251,6 +293,7 @@ jobs:
       - name: Check, clippy, and unit-test shard crates
         env:
           PACKAGES_JSON: ${{ toJSON(matrix.shard.packages) }}
+          DIRECT_TESTS_JSON: ${{ toJSON(matrix.shard.direct_tests) }}
           SHARD_LABEL: ${{ matrix.shard.label }}
           CI_MODE: ${{ needs.plan.outputs.mode }}
         shell: bash
@@ -281,16 +324,44 @@ jobs:
           fi
           echo "::endgroup::"
 
+          run_lib_tests() {
+            local crate_list=("$@")
+            local other_args=()
+            local run_render_serial=false
+            for p in "${crate_list[@]}"; do
+              if [ "$p" = "foreplay-render" ]; then
+                run_render_serial=true
+              else
+                other_args+=(-p "$p")
+              fi
+            done
+            if [ "${#other_args[@]}" -gt 0 ]; then
+              cargo test --locked --lib --no-fail-fast "${other_args[@]}"
+            fi
+            if [ "$run_render_serial" = true ]; then
+              # Mesa lavapipe (libvulkan_lvp.so) segfaults under concurrent wgpu device
+              # create/destroy threads; serialize libtest threads while LP_NUM_THREADS=2
+              # still saturates the 2-vCPU runner per dispatch.
+              cargo test --locked --lib --no-fail-fast -p foreplay-render -- --test-threads=1
+            fi
+          }
+
           if [ "$CI_MODE" = "workspace" ]; then
             echo "::group::cargo test --lib --no-run"
-            # Full workspace sweep compiles all 81 lib test harnesses without running
-            # multi-minute unoptimized sims (e.g. foreplay-soil ~463s debug) or failing on
-            # pre-existing baseline failures (foreplay-homestead yard.rs:288 overflow).
+            # Full workspace sweep compiles all lib test harnesses without running
+            # multi-minute unoptimized sims across untouched crates (e.g. foreplay-soil).
             cargo test --locked --lib --no-run "${pkg_args[@]}"
             echo "::endgroup::"
+            mapfile -t direct_pkgs < <(python3 -c 'import json, os; [print(p) for p in json.loads(os.environ.get("DIRECT_TESTS_JSON") or "[]")]')
+            if [ "${#direct_pkgs[@]}" -gt 0 ]; then
+              echo "::group::cargo test --lib (directly touched crates)"
+              printf '  %s\n' "${direct_pkgs[@]}"
+              run_lib_tests "${direct_pkgs[@]}"
+              echo "::endgroup::"
+            fi
           else
             echo "::group::cargo test --lib"
-            cargo test --locked --lib --no-fail-fast "${pkg_args[@]}"
+            run_lib_tests "${pkgs[@]}"
             echo "::endgroup::"
           fi
 
