@@ -179,68 +179,110 @@ pub fn render_worldcraft_shell(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     // Handle Worldcraft keyboard shortcuts when the user is not typing into a text box
     let wants_kb = ui.ctx().egui_wants_keyboard_input();
     if !wants_kb && app.active_modal.is_none() && !egui::Popup::is_any_open(ui.ctx()) {
-        let input = ui.input(|i| i.clone());
-        let ctrl = input.modifiers.ctrl || input.modifiers.command;
-        if input.events.iter().any(|event| {
-            matches!(event,
-                egui::Event::Key {
-                    key: Key::Backslash | Key::IntlBackslash,
-                    pressed: true, repeat: false, modifiers, ..
-                } if modifiers.is_none()
-            )
-        }) {
-            app.worldcraft.symbolic = !app.worldcraft.symbolic;
-        } else if input.key_pressed(Key::Backtick) {
-            app.worldcraft.cmd_bar_open = !app.worldcraft.cmd_bar_open;
-        } else if input.modifiers.shift && input.key_pressed(Key::F1) && app.play_in_editor_running
-        {
-            app.worldcraft.pie_ejected = !app.worldcraft.pie_ejected;
-        } else if ctrl && input.key_pressed(Key::Num1) {
-            quad_viewport::save_camera_bookmark(app, 0);
-        } else if ctrl && input.key_pressed(Key::Num2) {
-            quad_viewport::save_camera_bookmark(app, 1);
-        } else if ctrl && input.key_pressed(Key::Num3) {
-            quad_viewport::save_camera_bookmark(app, 2);
-        } else if input.key_pressed(Key::Num1) {
-            app.worldcraft.mode = WorldcraftMode::SelectTransform;
-        } else if input.key_pressed(Key::Num2) {
-            app.worldcraft.mode = WorldcraftMode::SculptPolyamour;
-        } else if input.key_pressed(Key::Num3) {
-            app.worldcraft.mode = WorldcraftMode::SplinesPaths;
-        } else if input.key_pressed(Key::Num4) {
-            app.worldcraft.mode = WorldcraftMode::MaterialsShaders;
-        } else if input.key_pressed(Key::Num5) {
-            app.worldcraft.mode = WorldcraftMode::AssignLogic;
-        } else if input.key_pressed(Key::Num6) {
-            app.worldcraft.mode = WorldcraftMode::SequencerAudio;
-        } else if input.key_pressed(Key::Num7) {
-            app.worldcraft.mode = WorldcraftMode::AiAtlas;
-        } else if input.key_pressed(Key::O) {
-            toggle_outliner(app, ui.ctx().content_rect());
-        } else if input.modifiers.is_none() && input.key_pressed(Key::T) {
-            app.worldcraft.terrain_graph_open = !app.worldcraft.terrain_graph_open;
-        } else if input.key_pressed(Key::Escape) {
-            if app.road_tool.is_open() {
-                app.road_tool.cancel();
-            } else if app.worldcraft.receiver_source.is_some() {
-                app.worldcraft.receiver_source = None;
-            } else if app.worldcraft.outliner_peek {
-                app.worldcraft.outliner_peek = false;
-            } else if app.worldcraft.cmd_bar_open {
-                app.worldcraft.cmd_bar_open = false;
-            } else if app.worldcraft.spatial_agent.open {
-                app.worldcraft.spatial_agent.open = false;
-            } else if app.worldcraft.terrain_graph_open {
-                app.worldcraft.terrain_graph_open = false;
-            } else if app.worldcraft.hud_designer_open {
-                app.worldcraft.hud_designer_open = false;
-            } else if app.worldcraft.world_settings_open {
-                app.worldcraft.world_settings_open = false;
-            } else if app.worldcraft.active_tray.is_some() {
-                app.worldcraft.active_tray = None;
-            } else if app.worldcraft.outliner_open && !app.worldcraft.outliner_pinned {
-                app.worldcraft.outliner_open = false;
+        enum WorldcraftShortcut {
+            ToggleSymbolic,
+            ToggleCmdBar,
+            TogglePieEjected,
+            SaveBookmark(usize),
+            SetMode(WorldcraftMode),
+            ToggleOutliner,
+            ToggleTerrainGraph,
+            Escape,
+        }
+        let pie_running = app.play_in_editor_running;
+        let shortcut = ui.input(|i| {
+            let ctrl = i.modifiers.ctrl || i.modifiers.command;
+            if i.events.iter().any(|event| {
+                matches!(event,
+                    egui::Event::Key {
+                        key: Key::Backslash | Key::IntlBackslash,
+                        pressed: true, repeat: false, modifiers, ..
+                    } if modifiers.is_none()
+                )
+            }) {
+                Some(WorldcraftShortcut::ToggleSymbolic)
+            } else if i.key_pressed(Key::Backtick) {
+                Some(WorldcraftShortcut::ToggleCmdBar)
+            } else if i.modifiers.shift && i.key_pressed(Key::F1) && pie_running {
+                Some(WorldcraftShortcut::TogglePieEjected)
+            } else if ctrl && i.key_pressed(Key::Num1) {
+                Some(WorldcraftShortcut::SaveBookmark(0))
+            } else if ctrl && i.key_pressed(Key::Num2) {
+                Some(WorldcraftShortcut::SaveBookmark(1))
+            } else if ctrl && i.key_pressed(Key::Num3) {
+                Some(WorldcraftShortcut::SaveBookmark(2))
+            } else if i.key_pressed(Key::Num1) {
+                Some(WorldcraftShortcut::SetMode(WorldcraftMode::SelectTransform))
+            } else if i.key_pressed(Key::Num2) {
+                Some(WorldcraftShortcut::SetMode(WorldcraftMode::SculptPolyamour))
+            } else if i.key_pressed(Key::Num3) {
+                Some(WorldcraftShortcut::SetMode(WorldcraftMode::SplinesPaths))
+            } else if i.key_pressed(Key::Num4) {
+                Some(WorldcraftShortcut::SetMode(
+                    WorldcraftMode::MaterialsShaders,
+                ))
+            } else if i.key_pressed(Key::Num5) {
+                Some(WorldcraftShortcut::SetMode(WorldcraftMode::AssignLogic))
+            } else if i.key_pressed(Key::Num6) {
+                Some(WorldcraftShortcut::SetMode(WorldcraftMode::SequencerAudio))
+            } else if i.key_pressed(Key::Num7) {
+                Some(WorldcraftShortcut::SetMode(WorldcraftMode::AiAtlas))
+            } else if i.key_pressed(Key::O) {
+                Some(WorldcraftShortcut::ToggleOutliner)
+            } else if i.modifiers.is_none() && i.key_pressed(Key::T) {
+                Some(WorldcraftShortcut::ToggleTerrainGraph)
+            } else if i.key_pressed(Key::Escape) {
+                Some(WorldcraftShortcut::Escape)
+            } else {
+                None
             }
+        });
+        match shortcut {
+            Some(WorldcraftShortcut::ToggleSymbolic) => {
+                app.worldcraft.symbolic = !app.worldcraft.symbolic;
+            }
+            Some(WorldcraftShortcut::ToggleCmdBar) => {
+                app.worldcraft.cmd_bar_open = !app.worldcraft.cmd_bar_open;
+            }
+            Some(WorldcraftShortcut::TogglePieEjected) => {
+                app.worldcraft.pie_ejected = !app.worldcraft.pie_ejected;
+            }
+            Some(WorldcraftShortcut::SaveBookmark(slot)) => {
+                quad_viewport::save_camera_bookmark(app, slot);
+            }
+            Some(WorldcraftShortcut::SetMode(mode)) => {
+                app.worldcraft.mode = mode;
+            }
+            Some(WorldcraftShortcut::ToggleOutliner) => {
+                toggle_outliner(app, ui.ctx().content_rect());
+            }
+            Some(WorldcraftShortcut::ToggleTerrainGraph) => {
+                app.worldcraft.terrain_graph_open = !app.worldcraft.terrain_graph_open;
+            }
+            Some(WorldcraftShortcut::Escape) => {
+                if app.road_tool.is_open() {
+                    app.road_tool.cancel();
+                } else if app.worldcraft.receiver_source.is_some() {
+                    app.worldcraft.receiver_source = None;
+                } else if app.worldcraft.outliner_peek {
+                    app.worldcraft.outliner_peek = false;
+                } else if app.worldcraft.cmd_bar_open {
+                    app.worldcraft.cmd_bar_open = false;
+                } else if app.worldcraft.spatial_agent.open {
+                    app.worldcraft.spatial_agent.open = false;
+                } else if app.worldcraft.terrain_graph_open {
+                    app.worldcraft.terrain_graph_open = false;
+                } else if app.worldcraft.hud_designer_open {
+                    app.worldcraft.hud_designer_open = false;
+                } else if app.worldcraft.world_settings_open {
+                    app.worldcraft.world_settings_open = false;
+                } else if app.worldcraft.active_tray.is_some() {
+                    app.worldcraft.active_tray = None;
+                } else if app.worldcraft.outliner_open && !app.worldcraft.outliner_pinned {
+                    app.worldcraft.outliner_open = false;
+                }
+            }
+            None => {}
         }
     }
 

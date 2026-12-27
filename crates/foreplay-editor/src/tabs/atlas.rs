@@ -92,23 +92,28 @@ pub fn show(app: &mut ForeplayEditorApp, ui: &mut Ui) {
     let painter = ui.painter_at(rect);
 
     // macOS 120Hz Trackpad & Mouse Pan & Zoom Ergonomics
-    let input = ui.input(|i| i.clone());
     if response.dragged_by(egui::PointerButton::Secondary)
         || response.dragged_by(egui::PointerButton::Middle)
     {
         app.atlas_pan += response.drag_delta();
     }
     if response.hovered() {
-        let pinch = input.zoom_delta();
+        let (pinch, scroll_delta, zoom_mod) = ui.input(|i| {
+            (
+                i.zoom_delta(),
+                i.smooth_scroll_delta,
+                i.modifiers.command || i.modifiers.ctrl,
+            )
+        });
         if (pinch - 1.0).abs() > 0.001 {
             app.atlas_zoom = (app.atlas_zoom * pinch).clamp(0.2, 5.0);
         }
-        if input.smooth_scroll_delta != Vec2::ZERO && !response.dragged() {
-            if input.modifiers.command || input.modifiers.ctrl {
-                let zoom_delta = input.smooth_scroll_delta.y * 0.002;
+        if scroll_delta != Vec2::ZERO && !response.dragged() {
+            if zoom_mod {
+                let zoom_delta = scroll_delta.y * 0.002;
                 app.atlas_zoom = (app.atlas_zoom * (1.0 + zoom_delta)).clamp(0.2, 5.0);
             } else {
-                app.atlas_pan += input.smooth_scroll_delta;
+                app.atlas_pan += scroll_delta;
             }
         }
     }
