@@ -142,14 +142,6 @@ DATASET_CATALOG: Dict[str, Dict[str, Any]] = {
         "url": "https://huggingface.co/datasets/LAXMAYDAY/krea2-scene-linear-hdr-dataset",
         "notes": "Public-domain scene-linear HDR stills ideal for highlight roll-off, halation, and warm/cool balance supervision.",
     },
-    "hdm-hdr-2014": {
-        "source": "HdM-HDR-2014",
-        "platform": "Stuttgart Media University (open cinema test sequences)",
-        "license": "Open Academic / Research (verify redistribution terms upstream)",
-        "format": "18-stop cinematic wide-gamut OpenEXR",
-        "url": "https://www.hdm-stuttgart.de/vmlab/hdm-hdr-2014/",
-        "notes": "18-stop theatrical dynamic range sequences for LogC4 toe/shoulder & high-key skin/snow preservation.",
-    },
     "aces-odt-sample-frames": {
         "source": "ampas/ACES_ODT_SampleFrames",
         "platform": "GitHub",
