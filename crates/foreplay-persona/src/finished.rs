@@ -165,7 +165,7 @@ impl HairFall {
         const NEAR: f32 = 0.035;
         const CELL: f32 = 0.0175;
         // How far out a hood lies over what it covers.
-        const HOOD: std::ops::RangeInclusive<u32> = 2..=6;
+        const HOOD: std::ops::RangeInclusive<u32> = 1..=6;
         let Some(low) = hair.iter().copied().reduce(Vec3::min) else { return false };
         let high = hair.iter().copied().fold(low, Vec3::max) + *HOOD.end() as f32 * CELL;
         let low = low - *HOOD.end() as f32 * CELL;
@@ -207,7 +207,9 @@ impl HairFall {
                 let covered = || {
                     HOOD.map(|k| mid + *out * (k as f32 * CELL)).any(|q| {
                         let Some((c, o)) = place(cell(q)).and_then(|i| cloth.get(nearest[i].1 as usize)) else { return false };
-                        c.distance_squared(q) < CELL * CELL && o.dot(*out) > 0.5 && (*c - *p).dot(*out) > 1.5 * CELL
+                        // Its own surface has no point so far out so close beside it, however it folds.
+                        let (off, high) = (*c - *p, (*c - *p).dot(*out));
+                        c.distance_squared(q) < CELL * CELL && o.dot(*out) > 0.6 && high > 0.7 * CELL && (off - *out * high).length() < CELL.min(high)
                     })
                 };
                 if off > -0.02 && (over || off >= 0.0) && covered() {
@@ -631,6 +633,11 @@ mod tests {
 
         // A hood that hangs 5 cm behind the upper half: nothing comes out from under it.
         let hood: Vec<_> = cloth.iter().filter(|(p, _)| p.y > -0.17).map(|(p, out)| (*p + *out * 0.05, *out)).collect();
+        let mut hair: Vec<Vec3> = strand(0.0, 0.0).chain(strand(0.05, -0.0215)).collect();
+        assert!(fall.tuck(&mut hair, &[cloth.clone(), hood].concat()));
+        assert!(hair.iter().all(|p| p.y > -0.17), "{:?}", &hair[48..]);
+        // Nor where it hangs down close on the back.
+        let hood: Vec<_> = cloth.iter().filter(|(p, _)| p.y > -0.17).map(|(p, out)| (*p + *out * 0.016, *out)).collect();
         let mut hair: Vec<Vec3> = strand(0.0, 0.0).chain(strand(0.05, -0.0215)).collect();
         assert!(fall.tuck(&mut hair, &[cloth, hood].concat()));
         assert!(hair.iter().all(|p| p.y > -0.17), "{:?}", &hair[48..]);

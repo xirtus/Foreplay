@@ -947,11 +947,16 @@ fn no_wall_goes_through_the_cab() {
         }
         if let Some(v) = &p.view {
             for s in &p.env.solids {
-                if let env::Solid::Post { x, z, r, .. } = s && *r > 0.061 {
-                    // Its branches, between the camera and what that looks at.
+                let post = match s {
+                    env::Solid::Post { x, z, r, .. } if *r > 0.061 => Some((x, z, r, 1.8)),
+                    env::Solid::Board { c, r, .. } => Some((&c.x, &c.z, r, 0.8)),
+                    _ => None,
+                };
+                if let Some((x, z, r, room)) = post {
+                    // Its branches or the board, between the camera and what that looks at.
                     let (tree, eye, at) = (Vec2::new(*x, *z), Vec2::new(v.p.x, v.p.z), Vec2::new(v.at.x, v.at.z));
                     let on = (tree - eye).dot(at - eye) / (at - eye).length_squared();
-                    if (0.0..0.8).contains(&on) && tree.distance(eye.lerp(at, on)) < 1.8 {
+                    if (0.0..0.8).contains(&on) && tree.distance(eye.lerp(at, on)) < room {
                         trees.push((n, p.time, *x, *z, *r, v.p));
                     }
                 }

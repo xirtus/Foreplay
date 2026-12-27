@@ -581,12 +581,12 @@ const PLOUGH: &[Beat] = &[
         drive,
     ),
     beat(
-        3.4,
+        2.8,
         "And through a wall.",
         Cam::At([7.4, 1.9, 4.3], [3.4, 0.6, 8.3], 42.0),
         drive,
     ),
-    beat(3.6, "", Cam::Cat(-4.4, -2.6, 2.1, 1.2), |c| {
+    beat(3.6, "", Cam::Cat(-4.8, -0.6, 2.7, 1.2), |c| {
         c.i.walk = Vec2::new(if c.k < 0.6 { 0.8 } else { 0.0 }, -0.12);
     }),
 ];
