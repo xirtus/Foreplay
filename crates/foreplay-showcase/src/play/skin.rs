@@ -333,10 +333,9 @@ impl SkinCoat {
             p
         });
         let live = |i: usize| self.fixed[i].and(&looks[self.source[i] as usize]);
-        let mut vertices: Vec<Vertex> = workers::list(positions.len(), |i| place(i, &live(i)));
         // A share of the triangles, and the vertices folded ones among them get: numbered from the
         // end of the others.
-        let whole = vertices.len() as u32;
+        let whole = positions.len() as u32;
         let share = |tris: &[u32]| {
             let (mut own, mut out) = (Vec::new(), Vec::with_capacity(tris.len()));
             for t in tris.chunks_exact(3) {
@@ -360,8 +359,11 @@ impl SkinCoat {
             (own, out)
         };
         let shares: Vec<&[u32]> = indices.chunks(3 * 2048).collect();
+        let shares = workers::each(&shares, |s| share(s));
+        let folded = shares.iter().map(|(own, _)| own.len()).sum();
+        let mut vertices: Vec<Vertex> = workers::list_and(positions.len(), folded, |i| place(i, &live(i)));
         let mut out = Vec::with_capacity(indices.len());
-        for (own, tris) in workers::each(&shares, |s| share(s)) {
+        for (own, tris) in shares {
             let before = vertices.len() as u32 - whole;
             out.extend(tris.iter().map(|&i| if i < whole { i } else { i + before }));
             vertices.extend(own);

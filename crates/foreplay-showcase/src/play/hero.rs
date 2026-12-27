@@ -311,7 +311,7 @@ impl Hero {
         self.anim.elsewhere = [feels.sad, feels.angry, feels.afraid, feels.pain, 0.5 * feels.happy].into_iter().fold(0.0, f32::max);
         self.anim.feels = feels.all();
         if let Some(p) = self.person.as_mut() {
-            p.body.feels = feels;
+            p.feels = feels;
         }
     }
 
@@ -358,12 +358,12 @@ impl Hero {
 
     /// The veins under the hero's living skin.
     pub fn veins(&self) -> Option<crate::play::skin::VeinTable> {
-        Some(self.person.as_ref()?.body.skin.as_ref()?.veins.clone())
+        self.person.as_ref()?.veins()
     }
 
     /// The hero's wrinkles as their face folds them now.
     pub fn wrinkles(&self) -> Option<crate::play::skin::Wrinkled> {
-        self.person.as_ref()?.body.wrinkles.clone()
+        self.person.as_ref()?.wrinkles()
     }
 
     /// Bodies and motions that finished building move in.
@@ -506,23 +506,18 @@ impl Hero {
                 .filter(|_| self.bike.is_none() && anim.mode != AvatarMode::Driving)
                 .map(|h| (h, self.off_held_turn()));
             let p = self.person.as_mut().expect("just seen");
-            if let Some(s) = p.body.skin.as_mut() {
-                (s.drive, s.around) = (crate::play::skin::drive(anim), self.around);
-            }
-            if let Some(f) = p.body.flesh.as_mut() {
-                f.does(anim);
-            }
+            p.works = Some((crate::play::skin::drive(anim), self.around, *anim));
             let dt = (t - self.last_t).clamp(0.0, 0.25);
             // A stumble is on the face over whatever was there.
-            let calm = p.body.feels;
+            let calm = p.feels;
             if let Some(l) = self.anim.learned.as_ref().filter(|_| self.anim.learned_on) {
-                p.body.feels = calm.over(l.feels());
+                p.feels = calm.over(l.feels());
                 if let Some(s) = l.startle() {
-                    p.body.caught(s.strength, s.toward(anim.pos, anim.yaw, anim.velocity, 1.6));
+                    p.caught = Some((s.strength, s.toward(anim.pos, anim.yaw, anim.velocity, 1.6)));
                 }
             }
             out.extend(p.draw(&self.globals, &pose, grip, thing.filter(|_| self.bike.is_none()), off_thing, self.rider.as_ref(), self.bike.as_ref(), model, t, dt));
-            p.body.feels = calm;
+            p.feels = calm;
         } else if crate::gpu_skin::enabled() {
             let id = self.ch.mesh.verts.as_ptr() as usize ^ self.ch.mesh.verts.len();
             if self.gpu_body.as_ref().is_none_or(|g| g.0 != id) {
@@ -540,7 +535,12 @@ impl Hero {
             out.push(DynDraw { skin: None, mesh: self.body.clone(), model });
         }
         self.last_t = t;
-        self.props(anim, &mut out);
+        let mut things = Vec::new();
+        self.props(anim, &mut things);
+        out.extend(match &mut self.person {
+            Some(p) => p.with(things),
+            None => things,
+        });
         self.rider = None;
         self.bike = None;
         out

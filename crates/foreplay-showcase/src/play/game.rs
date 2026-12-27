@@ -429,6 +429,8 @@ pub struct IslandGame {
     seen: (Vec3, Vec3),
     /// Where the last frame was seen from.
     posed_from: Vec3,
+    /// The player poses beside the game where that can be, a picture late ([`super::hero::person::PersonBody::aside`]).
+    pub pose_aside: bool,
     fov: f32,
     fov_scale: f32,
     shake: f32,
@@ -846,6 +848,7 @@ impl IslandGame {
             pivot: None,
             seen: (Vec3::ZERO, Vec3::Z),
             posed_from: Vec3::ZERO,
+            pose_aside: false,
             fov: 68.0,
             fov_scale: 1.0,
             shake: 0.0,
@@ -1039,8 +1042,9 @@ impl IslandGame {
             }
             return true;
         }
-        if let Some(p) = &mut self.hero.person {
-            games.sees(&mut p.body, self.avatar.pos);
+        // while they are being drawn, a later step will do
+        if let Some(b) = self.hero.person.as_mut().and_then(|p| p.body.here()) {
+            games.sees(b, self.avatar.pos);
         }
         let near = games.beside(self.avatar.pos).filter(|_| self.avatar.grounded && matches!(self.avatar.mode, AvatarMode::Walk));
         let said = std::mem::replace(&mut self.by_friends, near.is_some());
@@ -2096,9 +2100,12 @@ impl Game for IslandGame {
             let perch = car.saddle()?.perch(car.footholds(&world)?, 0.022);
             Some((perch, Mat4::from_rotation_translation(car.rot, car.pos)))
         });
+        let in_train = self.in_train();
         let at_it = matches!((&self.at_thing, &self.own_hands, &self.alive.crowd), (Some(AtThing { at_it: Some(_), .. }), Some(_), Some(_)));
         if let Some(p) = &mut self.hero.person {
             p.busy = at_it || self.playing && self.baller.is_some() || self.alive.games.playing();
+            // Their body can be a picture late where nobody looks out of it and no saddle or wheel goes on without it.
+            (p.aside, p.steady) = (self.pose_aside && !p.busy && self.driving.is_none() && self.view_mode == ViewMode::Third && !in_train, true);
         }
         // Everybody takes their pose at the same time as the player. How near they are is judged from
         // the last frame's eye; this one's hangs on the player's pose.
