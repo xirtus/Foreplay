@@ -1453,7 +1453,10 @@ pub fn foreplay_denoiser_unet_packed_wgsl() -> String {
         WGSL_FOREPLAY_DENOISER_UNET_COMPUTE,
         "var<storage, read> curr_surf: array<RaysHouseSurface>;",
         "var<storage, read> curr_surf: array<PackedRaysHouseSurface>;",
-        &[("let s = curr_surf[pidx];", "let s = rh_unpack_surface(curr_surf[pidx]);")],
+        &[
+            ("let s = curr_surf[pidx];", "let s = rh_unpack_surface(curr_surf[pidx]);"),
+            ("let surf = curr_surf[px];", "let surf = rh_unpack_surface(curr_surf[px]);"),
+        ],
     )
 }
 
