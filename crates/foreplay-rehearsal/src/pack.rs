@@ -2953,4 +2953,253 @@ mod tests {
         assert!(html.contains("clips/&lt;svg onload=&quot;boom&quot;&gt;&#39;.glb"));
         assert!(html.contains("note &lt;tag&gt; &amp; &#39;quote&#39; &quot;d&quot;"));
     }
+
+    #[test]
+    fn multi_species_quadruped_avian_arachnid_fpack02_and_crowd_bank_strict_isolation() {
+        use crate::animal::{FaunaSkeletonDesc, build_multi_species_scan};
+        use foreplay_motion::crowd_instinct::{CrowdInstinctBank, CrowdLod};
+        use foreplay_motion::face_instinct::FaceContext;
+        use foreplay_motion::rig_instinct::{InstinctBus, RigError};
+
+        // 1. Synthesize distinct multi-species takes: equine/canine quadruped,
+        //    winged avian, and 8-legged arachnid.
+        let quad_desc = FaunaSkeletonDesc::quadruped("equine_horse", 1.15);
+        let avian_desc = FaunaSkeletonDesc::avian("peregrine_falcon", 1.10);
+        let arach_desc = FaunaSkeletonDesc::arachnid("widow_spider", 0.38);
+
+        let quad_takes = quad_desc
+            .synthesize_training_takes(3, 24, 11)
+            .expect("quad takes");
+        let avian_takes = avian_desc
+            .synthesize_training_takes(3, 24, 22)
+            .expect("avian takes");
+        let arach_takes = arach_desc
+            .synthesize_training_takes(3, 24, 33)
+            .expect("arach takes");
+
+        // Under RigMode::Auto, non-humanoid skeletons fail humanoid Parts::of and
+        // route automatically into discover_universal_schema -> isolated RigClasses.
+        for take in [&quad_takes[0], &avian_takes[0], &arach_takes[0]] {
+            assert!(
+                fit::Parts::of(&take.joints, &take.parents).is_err(),
+                "non-humanoid skeleton '{}' must not misclassify as humanoid",
+                take.name
+            );
+        }
+
+        let q_refs: Vec<&read::Take> = quad_takes.iter().collect();
+        let a_refs: Vec<&read::Take> = avian_takes.iter().collect();
+        let s_refs: Vec<&read::Take> = arach_takes.iter().collect();
+        assert_eq!(
+            fit::discover_universal_schema(&q_refs, &[])
+                .expect("discover quad")
+                .schema
+                .rig_class,
+            RigClass::Quadruped
+        );
+        assert_eq!(
+            fit::discover_universal_schema(&a_refs, &[])
+                .expect("discover avian")
+                .schema
+                .rig_class,
+            RigClass::Avian
+        );
+        assert_eq!(
+            fit::discover_universal_schema(&s_refs, &[])
+                .expect("discover arach")
+                .schema
+                .rig_class,
+            RigClass::Arachnid
+        );
+
+        // 2. Train each species independently and export FPACK02 via
+        //    train_and_export (which packs with InstinctPack::new_multi_bus).
+        let scan = build_multi_species_scan(&[
+            (&quad_desc, quad_takes),
+            (&avian_desc, avian_takes),
+            (&arach_desc, arach_takes),
+        ])
+        .expect("build scan");
+        let out_dir = unique_temp_dir("multi_species_fpack02");
+        let cfg = PackConfig {
+            name: "Multi Species FPACK02 Pack".into(),
+            author: "Rehearsal".into(),
+            license: PackLicense::Open,
+            out_dir: out_dir.clone(),
+            minutes: 0.01,
+            size: 24,
+            rig_mode: RigMode::Auto,
+            created_utc: Some("2026-01-01T00:00:00Z".into()),
+            seed: Some(0x50EC_1E50),
+            ..PackConfig::default()
+        };
+        let selected = vec![true; scan.clips.len()];
+        let exported =
+            train_and_export(&scan, &selected, &cfg, None, |_| {}).expect("train_and_export");
+
+        // 3. Reload strictly from raw FPACK02 bytes via InstinctPack::from_bytes.
+        let raw_bytes = std::fs::read(&exported.pack_path).expect("read exported .fipack");
+        assert!(raw_bytes.starts_with(b"FPACK02"), "expected FPACK02 magic");
+        let reloaded = InstinctPack::from_bytes(&raw_bytes).expect("InstinctPack::from_bytes");
+        assert_eq!(reloaded.buses().len(), 3);
+
+        let bus_quad = reloaded.bus("/rig/quadruped").expect("quadruped bus");
+        let bus_avian = reloaded.bus("/rig/avian").expect("avian bus");
+        let bus_arach = reloaded.bus("/rig/arachnid").expect("arachnid bus");
+        assert_eq!(bus_quad.rig_class(), &RigClass::Quadruped);
+        assert_eq!(bus_avian.rig_class(), &RigClass::Avian);
+        assert_eq!(bus_arach.rig_class(), &RigClass::Arachnid);
+
+        // Also verify InstinctBus direct checked routing + cross-class ClassMismatch.
+        let instinct_bus = InstinctBus::new(reloaded.buses().to_vec());
+        let root_pose = (foreplay_motion::Vec3::new(0.0, 0.8, 0.0), foreplay_motion::Quat::IDENTITY);
+        for (ns, cls, wrong_cls, rig) in [
+            ("/rig/quadruped", RigClass::Quadruped, RigClass::Avian, bus_quad),
+            ("/rig/avian", RigClass::Avian, RigClass::Arachnid, bus_avian),
+            ("/rig/arachnid", RigClass::Arachnid, RigClass::Quadruped, bus_arach),
+        ] {
+            let tips = vec![foreplay_motion::Vec3::new(0.2, 0.2, 0.2); rig.schema.tips.len()];
+            let mut out = vec![0.0f32; rig.schema.output_dim()];
+            let written = instinct_bus
+                .route_and_predict_into(ns, &cls, Some(rig.schema_hash()), root_pose, &tips, &mut out)
+                .expect("matching species route must succeed");
+            assert_eq!(written, rig.schema.output_dim());
+            assert!(out.iter().all(|v| v.is_finite()));
+
+            assert_eq!(
+                instinct_bus.route_and_predict_into(ns, &wrong_cls, None, root_pose, &tips, &mut out),
+                Err(RigError::ClassMismatch {
+                    expected: cls.clone(),
+                    got: wrong_cls,
+                })
+            );
+        }
+
+        // 4. Mount all 3 species into CrowdInstinctBank and verify finite posed
+        //    outputs per species + strict zero cross-talk (RigError::ClassMismatch).
+        let mut bank = CrowdInstinctBank::new(&FaceInstinct::neutral("multi-species-test"));
+        let sp_quad = bank.register_rig_species(bus_quad);
+        let sp_avian = bank.register_rig_species(bus_avian);
+        let sp_arach = bank.register_rig_species(bus_arach);
+
+        let h_quad = bank.species_schema_hash(sp_quad).expect("quad hash");
+        let h_avian = bank.species_schema_hash(sp_avian).expect("avian hash");
+        let h_arach = bank.species_schema_hash(sp_arach).expect("arach hash");
+
+        let in_quad = vec![0.25f32; bus_quad.schema.input_dim()];
+        let in_avian = vec![0.35f32; bus_avian.schema.input_dim()];
+        let in_arach = vec![0.15f32; bus_arach.schema.input_dim()];
+
+        let a_quad = bank
+            .add_agent_checked(sp_quad, &RigClass::Quadruped, CrowdLod::HeroLod0, &in_quad, FaceContext::default(), 1)
+            .expect("add quadruped agent");
+        let a_avian = bank
+            .add_agent_checked(sp_avian, &RigClass::Avian, CrowdLod::HeroLod0, &in_avian, FaceContext::default(), 2)
+            .expect("add avian agent");
+        let a_arach = bank
+            .add_agent_checked(sp_arach, &RigClass::Arachnid, CrowdLod::HeroLod0, &in_arach, FaceContext::default(), 3)
+            .expect("add arachnid agent");
+
+        // Cross-class add_agent_checked must fail with ClassMismatch.
+        assert_eq!(
+            bank.add_agent_checked(sp_quad, &RigClass::Avian, CrowdLod::HeroLod0, &in_quad, FaceContext::default(), 4),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Quadruped,
+                got: RigClass::Avian,
+            })
+        );
+        assert_eq!(
+            bank.add_agent_checked(sp_avian, &RigClass::Arachnid, CrowdLod::HeroLod0, &in_avian, FaceContext::default(), 5),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Avian,
+                got: RigClass::Arachnid,
+            })
+        );
+        assert_eq!(
+            bank.add_agent_checked(sp_arach, &RigClass::BipedCore, CrowdLod::HeroLod0, &in_arach, FaceContext::default(), 6),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Arachnid,
+                got: RigClass::BipedCore,
+            })
+        );
+
+        // Step all 3 species cleanly through checked multi-species routes.
+        let routes = [
+            (sp_quad, "/rig/quadruped", &RigClass::Quadruped, Some(h_quad)),
+            (sp_avian, "/rig/avian", &RigClass::Avian, Some(h_avian)),
+            (sp_arach, "/rig/arachnid", &RigClass::Arachnid, Some(h_arach)),
+        ];
+        let stats = bank
+            .step_multi_species_checked(1.0 / 60.0, &routes)
+            .expect("multi-species crowd step");
+        assert_eq!(stats.body_evaluated, 3);
+
+        for (agent, expected_cls, expected_out_dim) in [
+            (a_quad, RigClass::Quadruped, bus_quad.schema.output_dim()),
+            (a_avian, RigClass::Avian, bus_avian.schema.output_dim()),
+            (a_arach, RigClass::Arachnid, bus_arach.schema.output_dim()),
+        ] {
+            assert_eq!(bank.agent_rig_class(agent), Some(&expected_cls));
+            let posed = bank.agent_body_output(agent).expect("agent output");
+            assert_eq!(posed.len(), expected_out_dim);
+            assert!(
+                posed.iter().all(|v| v.is_finite()),
+                "expected all-finite posed output for {expected_cls:?}"
+            );
+            assert!(
+                posed.iter().any(|v| v.abs() > 1e-6),
+                "expected non-trivial posed output for {expected_cls:?}"
+            );
+        }
+
+        // Cross-class routing, input mutation, and species stepping must strictly
+        // fail with RigError::ClassMismatch (zero cross-talk).
+        assert_eq!(
+            bank.route_agent_checked(a_quad, "/rig/avian", &RigClass::Quadruped, None),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Quadruped,
+                got: RigClass::Avian,
+            })
+        );
+        assert_eq!(
+            bank.route_agent_checked(a_avian, "/rig/arachnid", &RigClass::Avian, None),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Avian,
+                got: RigClass::Arachnid,
+            })
+        );
+        assert_eq!(
+            bank.route_agent_checked(a_arach, "/rig/quadruped", &RigClass::Arachnid, None),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Arachnid,
+                got: RigClass::Quadruped,
+            })
+        );
+        assert_eq!(
+            bank.set_agent_input_checked(a_quad, &RigClass::Arachnid, &in_arach),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Quadruped,
+                got: RigClass::Arachnid,
+            })
+        );
+        assert_eq!(
+            bank.step_species_checked(sp_avian, &RigClass::Quadruped, 1.0 / 60.0),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Avian,
+                got: RigClass::Quadruped,
+            })
+        );
+        let bad_routes = [
+            (sp_quad, "/rig/quadruped", &RigClass::Avian, None),
+        ];
+        assert_eq!(
+            bank.step_multi_species_checked(1.0 / 60.0, &bad_routes),
+            Err(RigError::ClassMismatch {
+                expected: RigClass::Quadruped,
+                got: RigClass::Avian,
+            })
+        );
+
+        let _ = std::fs::remove_dir_all(&out_dir);
+    }
 }

@@ -11,6 +11,9 @@
 
 #![forbid(unsafe_code)]
 
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use foreplay_motion::{
     EgmFaceConstraints, FACE_MUSCLE_CHANNELS, FaceContext, FaceInstinct, FaceJepa, FaceMuscleState,
     MicroExpressionKind, RigClass, SomaFaceCraft, SpeechVisemeDriver,
@@ -408,6 +411,48 @@ pub fn face_muscles_to_instinct(m: &FaceMuscles) -> FaceMuscleState {
     state
 }
 
+const PENDING_STARTER_SOURCE: &str = "living-persona-pending-starter";
+
+static STARTER_FACE_INSTINCT: OnceLock<FaceInstinct> = OnceLock::new();
+static STARTER_FACE_SPAWNED: AtomicBool = AtomicBool::new(false);
+
+struct StarterFaceSpawnGuard {
+    completed: bool,
+}
+
+impl Drop for StarterFaceSpawnGuard {
+    fn drop(&mut self) {
+        if !self.completed {
+            STARTER_FACE_SPAWNED.store(false, Ordering::Release);
+        }
+    }
+}
+
+/// Ensures at most one process-wide background thread trains the default
+/// starter [`FaceInstinct`]. Returns immediately (`< 1 ms`) without blocking.
+fn ensure_starter_face_instinct_loading() {
+    if STARTER_FACE_INSTINCT.get().is_some() {
+        return;
+    }
+    if STARTER_FACE_SPAWNED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let spawn_res = std::thread::Builder::new()
+        .name("persona-face-starter".into())
+        .spawn(|| {
+            let mut guard = StarterFaceSpawnGuard { completed: false };
+            let trained = FaceInstinct::train_default_starter();
+            let _ = STARTER_FACE_INSTINCT.set(trained);
+            guard.completed = true;
+        });
+    if spawn_res.is_err() {
+        STARTER_FACE_SPAWNED.store(false, Ordering::Release);
+    }
+}
+
 /// Live neural facial controller bound to a Persona cast member (defaulting to
 /// [`default_cast_member`] from the newest face set).
 ///
@@ -425,15 +470,24 @@ pub struct LivingPersonaFace {
     pub clock_s: f32,
     pub prev_state: FaceMuscleState,
     pub state: FaceMuscleState,
+    /// `true` while running on a lightweight neutral placeholder waiting for
+    /// the process-wide background starter [`FaceInstinct`] to finish training.
+    /// Cleared once swapped in or whenever the caller installs a custom
+    /// instinct.
+    pub awaiting_starter: bool,
 }
 
 impl Default for LivingPersonaFace {
     fn default() -> Self {
-        Self::new(
-            default_cast_member(),
-            FaceInstinct::train_default_starter(),
-            0x5F1E_2036,
-        )
+        let (instinct, awaiting_starter) = if let Some(ready) = STARTER_FACE_INSTINCT.get() {
+            (ready.clone(), false)
+        } else {
+            ensure_starter_face_instinct_loading();
+            (FaceInstinct::neutral(PENDING_STARTER_SOURCE), true)
+        };
+        let mut face = Self::new(default_cast_member(), instinct, 0x5F1E_2036);
+        face.awaiting_starter = awaiting_starter;
+        face
     }
 }
 
@@ -452,7 +506,37 @@ impl LivingPersonaFace {
             clock_s: 0.0,
             prev_state: FaceMuscleState::neutral(),
             state: FaceMuscleState::neutral(),
+            awaiting_starter: false,
         }
+    }
+
+    /// Replaces the active [`FaceInstinct`] controller and cancels any pending
+    /// background starter swap.
+    pub fn set_instinct(&mut self, instinct: FaceInstinct) {
+        self.instinct = instinct;
+        self.awaiting_starter = false;
+    }
+
+    /// Polls the process-wide background starter [`FaceInstinct`] and hot-swaps
+    /// it in once ready, without ever overwriting an explicitly installed
+    /// [`FaceInstinct`] (via [`Self::new`], [`Self::set_instinct`], or direct
+    /// replacement of `self.instinct`).
+    ///
+    /// Returns `true` if the trained starter was mounted on this call.
+    pub fn poll_starter(&mut self) -> bool {
+        if !self.awaiting_starter {
+            return false;
+        }
+        if self.instinct.sources != PENDING_STARTER_SOURCE {
+            self.awaiting_starter = false;
+            return false;
+        }
+        if let Some(ready) = STARTER_FACE_INSTINCT.get() {
+            self.instinct = ready.clone();
+            self.awaiting_starter = false;
+            return true;
+        }
+        false
     }
 
     /// Attaches a trained [`FaceJepa`] anticipatory dynamics world model.
@@ -516,6 +600,7 @@ impl LivingPersonaFace {
         lookahead_ctx: Option<&FaceContext>,
         dt_s: f32,
     ) -> FaceMuscles {
+        let _ = self.poll_starter();
         let dt = if dt_s.is_finite() && dt_s > 0.0 {
             dt_s.clamp(0.0, 0.25)
         } else {
@@ -579,6 +664,7 @@ impl LivingPersonaFace {
     ) -> LivingFaceTickOutput {
         use foreplay_skin::{SkinRegion, vitals::DRIP_G_M2};
 
+        let _ = self.poll_starter();
         let inp = input.sanitized();
         let mut ctx = vitals_to_face_context(skin_vitals, &inp);
         let vis = speech_visemes.map(|raw| {
@@ -1241,6 +1327,19 @@ mod tests {
         assert!(sprint_ctx.valence < rest_ctx.valence - 0.3);
 
         let mut living_rest = LivingPersonaFace::default();
+        let wait_t0 = std::time::Instant::now();
+        while living_rest.awaiting_starter
+            && wait_t0.elapsed() < std::time::Duration::from_secs(10)
+        {
+            if living_rest.poll_starter() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            !living_rest.awaiting_starter,
+            "background starter should finish mounting before neural vitals comparison"
+        );
         let mut rest_muscles = FaceMuscles::default();
         let mut rest_rf = living_rest.cast.resting_face();
         let mut out_rest = None;
@@ -1257,6 +1356,7 @@ mod tests {
         let out_rest = out_rest.unwrap();
 
         let mut living_sprint = LivingPersonaFace::default();
+        assert!(!living_sprint.awaiting_starter);
         let mut sprint_muscles = FaceMuscles::default();
         let mut sprint_rf = living_sprint.cast.resting_face();
         let visemes = [0.55f32, 0.25, 0.1, 0.0, 0.0, 0.7];
@@ -1365,5 +1465,82 @@ mod tests {
         assert!(out.spectral_skin.cyanosis_index.is_finite());
         assert!(out.spectral_skin.erythema_index.is_finite());
         assert!(out.spectral_skin.specular_roughness.is_finite());
+    }
+
+    #[test]
+    fn default_is_non_blocking_and_never_clobbers_explicit_instinct_override() {
+        use foreplay_skin::{Physique, Vitals};
+        use std::time::{Duration, Instant};
+
+        // 1. LivingPersonaFace::default() must never block synchronously on training.
+        let t0 = Instant::now();
+        let mut living = LivingPersonaFace::default();
+        let elapsed = t0.elapsed();
+        println!(
+            "LivingPersonaFace::default() non-blocking latency: {:.3} us",
+            elapsed.as_secs_f64() * 1e6
+        );
+        assert!(
+            elapsed < Duration::from_millis(50),
+            "LivingPersonaFace::default() stalled for {:.2} ms (budget < 50 ms)",
+            elapsed.as_secs_f64() * 1e3
+        );
+
+        // 2. Wait for the background starter thread to finish populating OnceLock.
+        let wait_start = Instant::now();
+        while STARTER_FACE_INSTINCT.get().is_none()
+            && wait_start.elapsed() < Duration::from_secs(10)
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            STARTER_FACE_INSTINCT.get().is_some(),
+            "background starter thread did not complete in time"
+        );
+
+        // 3. A pending face auto-swaps in the trained starter via poll_starter().
+        let mut pending = LivingPersonaFace::new(
+            default_cast_member(),
+            FaceInstinct::neutral(PENDING_STARTER_SOURCE),
+            1,
+        );
+        pending.awaiting_starter = true;
+        assert!(pending.poll_starter());
+        assert!(!pending.awaiting_starter);
+        assert_ne!(pending.instinct.sources, PENDING_STARTER_SOURCE);
+
+        // 4. Direct override of `pub instinct` must NEVER be clobbered by poll_starter
+        //    or step_with_vitals even if `awaiting_starter` was still true.
+        let custom = FaceInstinct::neutral("user-custom-face-override");
+        let mut direct_override = LivingPersonaFace::new(
+            default_cast_member(),
+            FaceInstinct::neutral(PENDING_STARTER_SOURCE),
+            2,
+        );
+        direct_override.awaiting_starter = true;
+        direct_override.instinct = custom.clone();
+        assert!(!direct_override.poll_starter());
+        assert!(!direct_override.awaiting_starter);
+        assert_eq!(direct_override.instinct, custom);
+
+        let skin = Vitals::new(Physique::default());
+        let vitals_in = LivingVitalsInput::default();
+        let mut muscles = FaceMuscles::default();
+        let mut resting = direct_override.cast.resting_face();
+        let _ = direct_override.step_with_vitals(
+            1.0 / 60.0,
+            &skin,
+            &vitals_in,
+            None,
+            &mut muscles,
+            &mut resting,
+        );
+        assert_eq!(direct_override.instinct, custom);
+
+        // 5. Explicit `set_instinct` cancels awaiting_starter and preserves override.
+        living.set_instinct(custom.clone());
+        assert!(!living.awaiting_starter);
+        assert!(!living.poll_starter());
+        assert_eq!(living.instinct, custom);
     }
 }
