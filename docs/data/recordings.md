@@ -1,0 +1,453 @@
+# Open Motion Recordings — License Audit & Wave 1 CMU Measurements (#1016)
+
+Wave 1 inventory for `xirtus/Foreplay#1016`: primary-source license audit sorted into three heaps, sign-up forms awaiting Andreas, full `codepawl/cmu-mocap-glb` `skeleton/` corpus sizing, and real `foreplay-rehearsal --study` measurements on 316 representative non-breakdance CMU takes (after adding CMU ASF/AMC bone-name support to `crates/foreplay-rehearsal/src/fit.rs`).
+
+No raw dataset files are committed to this repository; temporary downloads were deleted after measurement.
+
+## 1. License Audit (Three Heaps)
+
+Every classification cites the primary source URL checked on 2026-12-27 and quotes the deciding license sentence verbatim. Training and shipping into Instinct uses **Heap 1 only**.
+
+### Heap 1 — Free (any use, or credit only)
+
+| Collection | What | Access / Size | Primary URL | Deciding Sentence |
+|---|---|---|---|---|
+| **CMU Graphics Lab Mocap** | 2,426 takes (10.54 h, 2,276,379 frames @ 60 fps): idle/style, dance, basketball, soccer, football, baseball, golf (`63`, `64`), climb, sit, stretch, sneak, drink, swim, boxing, martial arts. | HF `skeleton/` GLB mirror: **1.198 GB** total (no login; live `mocap.cs.cmu.edu` timed out 2026-12-27, verified via Wayback snapshot). | [mocap.cs.cmu.edu (Wayback 2025-01-01)](https://web.archive.org/web/20250101000000/http://mocap.cs.cmu.edu/), [codepawl/cmu-mocap-glb](https://huggingface.co/datasets/codepawl/cmu-mocap-glb) | "This dataset of motions is free for all uses." (Credit note in mirror `LICENSES.md`: "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.") |
+| **100STYLE** (Ian Mason) | >4M frames, 100 locomotion styles (`BR`, `BW`, `FR`, `FW`, `ID` idle, `SR`, `SW`, `TR1-3`), 60 fps, 28-bone Xsens BVH. | Zenodo `100STYLE.zip` = **1,468.5 MB** (`100Style-Labelled-Data.zip` = 14,751.6 MB), open access (`cc-by-4.0`). | [ianxmason.com/100style](https://www.ianxmason.com/100style/), [Zenodo 8127870](https://zenodo.org/records/8127870) | "This work is licensed under a Creative Commons Attribution 4.0 International License." |
+| **AIST++ annotations only** (Google LLC) | 1,408 dance motion sequences (7.4-48.0 s), 10 genres, 30 subjects (3D keypoints & SMPL joint rotations). **Excludes source videos & music** (see Heap 2). | Motion Data Only = **306 MB**, 3D Keypoints = 834 MB, Complete = 2.3 GB. API code: Apache-2.0. | [google.github.io/aistplusplus_dataset/factsfigures.html](https://google.github.io/aistplusplus_dataset/factsfigures.html) | "The annotations are licensed by Google LLC under CC BY 4.0 license." |
+
+**Trained model weights (separate from recorded mocap; not committed to git):**
+
+| Model | Purpose | Primary URL | Deciding Sentence / Caveat |
+|---|---|---|---|
+| **NVIDIA Kimodo-SOMA-RP-v1.2** | Text/keyframe/path to 30-joint SOMA motion (fills gaps; verify contacts). | [nvidia/Kimodo-SOMA-RP-v1.2](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2), [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/) | "This model is ready for commercial use." / "NVIDIA claims no ownership rights in outputs." Needs Meta Llama 3 8B Instruct terms (Andreas accepts himself). **Do not use** `Kimodo-SMPLX-RP-v1` (gated separately). |
+| **NVIDIA GEM-X** | Single-person video to 77-joint SOMA motion (for Andreas's own videos only). | [nvidia/GEM-X](https://huggingface.co/nvidia/GEM-X) | "This model is ready for commercial or non-commercial use." (Code: Apache-2.0.) |
+| **NVIDIA EgoHand-v1** | Hand pose checkpoint paired with GEM-X. | [nvidia/EgoHand-v1](https://huggingface.co/nvidia/EgoHand-v1) | "This model is ready for commercial or non-commercial use." (`openmdw-1.1`.) |
+
+### Heap 2 — Non-commercial / research only (hold for Andreas; do NOT train/ship into Instinct)
+
+| Collection | What Free Heap Lacks | Access | Primary URL | Deciding Sentence |
+|---|---|---|---|---|
+| **AIST Dance Video DB** (videos/music) | Source multi-view video & music behind AIST++. | Application form | [aistdancedb.ongaaccel.jp/terms_of_use](https://aistdancedb.ongaaccel.jp/terms_of_use/) | "If AIST Dance DB itself or any output developed or obtained through its use (including results, models, systems, and technologies) is subsequently incorporated into, deployed in, or otherwise used for the provision, operation, or offering of any product or service, you must contact M-aistdancedb-cl-ml@aist.go.jp and enter into a commercial license agreement with AIST before such use." |
+| **Bandai Namco Research Motiondataset (1 & 2)** | Expressive daily life, fighting, stylized locomotion BVHs. | Direct GitHub | [BandaiNamcoResearchInc/...Motiondataset](https://github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset) | "Attribution-NonCommercial 4.0 International" (`dataset/.../LICENSE`; Blender helper code is MIT). |
+| **FS-Jump3D** | Figure skating jump takeoff, rotation & landing on ice (`c3d` 302.6 MB, `json` 505.2 MB, videos 8.84 GB). | Direct GDrive | [ryota-skating/FS-Jump3D](https://github.com/ryota-skating/FS-Jump3D) | "NonCommercial — You may not use the material for commercial purposes." (CC BY-NC-SA 4.0.) |
+| **Driveline OpenBiomechanics (OBP)** | High-speed baseball pitching & hitting biomechanics (C3D, POI CSVs). | Direct GitHub / Releases | [drivelineresearch/openbiomechanics](https://github.com/drivelineresearch/openbiomechanics) | "While the license is clear that this data cannot be used for commercial purposes (...) Any employee or contractor employed by, associated with, or a significant shareholder of a professional sports organization or financial analysis firm is forbidden to use The OpenBiomechanics Project data for any use whatsoever." (CC BY-NC-SA 4.0 + exclusion; code is MIT.) |
+| **SFU Motion Capture Database** | ~47 motions: vaulting, kendo, wushu, dance, sports. | Direct web | [mocap.cs.sfu.ca](https://mocap.cs.sfu.ca/) | "This dataset of motions is free for research purposes. The data cannot be used for commercial products or resale, unfortunately." |
+| **LAFAN1** (Ubisoft La Forge) | Long game locomotion, aiming, jumps, transitions. | Direct GitHub | [ubisoft-laforge-animation-dataset](https://github.com/ubisoft/ubisoft-laforge-animation-dataset/blob/master/license.txt) | "Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International Public License" (CC BY-NC-ND 4.0). |
+| **ZeroEGGS** (Ubisoft La Forge) | Expressive speech-gesture BVHs. | Direct GitHub | [ubisoft-laforge-ZeroEGGS](https://github.com/ubisoft/ubisoft-laforge-ZeroEGGS/blob/main/License.md) | "Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International Public License" (CC BY-NC-ND 4.0). |
+| **Motorica Dance Dataset** | 6 h @ 120 fps OptiTrack, 8 dance styles (incl. locking, popping, krump, jazz, fingers). | Direct / external links | [simonalexanderson/MotoricaDanceDataset](https://github.com/simonalexanderson/MotoricaDanceDataset) | "Use for commercial purposes is not permitted without prior written consent. This includes, without limitation, incorporation in a commercial product, use in a commercial service, or training machine-learning algorithms for commercial purposes." |
+| **AthletePose3D** | Multi-sport 3D poses (integrates FS-Jump3D). | License page link | [calvinyeungck/AthletePose3D](https://github.com/calvinyeungck/AthletePose3D/tree/main/license) | "Any other use, in particular any use for commercial purposes, is prohibited. This includes, without limitation, incorporation in a commercial product, use in a commercial service, or production of other artefacts for commercial purposes including, for example, 3D models, movies, or video games." |
+| **SportsPose** (DTU) | >176,000 dynamic 3D poses, 24 subjects, 5 sports. | Academic email request | [christianingwersen.github.io/SportsPose/download.html](https://christianingwersen.github.io/SportsPose/download.html) | "Licenses free of charge are limited to academic use only." |
+| **Inter-X** | Two-person interactions across 40 action categories. | Google Form request | [liangxuy/Inter-X](https://github.com/liangxuy/Inter-X) | "Please fill out this form to request authorization to download Inter-X for research purposes." |
+| **Trinity Speech-Gesture** | Speech-gesture BVHs. | Signed agreement (live site timed out; verified via Wayback) | [trinityspeechgesture.scss.tcd.ie (Wayback 2024-06-01)](https://web.archive.org/web/20240601000000/https://trinityspeechgesture.scss.tcd.ie/) | "Dataset Copyright License for non-commercial scientific research purposes" |
+| **Motion-X / Motion-X++** (IDEA) | Whole-body SMPL-X + facial expressions + text descriptions. | Request / HF | [IDEA-Research/Motion-X](https://github.com/IDEA-Research/Motion-X/blob/main/LICENSE) | "Any other use, in particular any use for commercial, pornographic, military, or surveillance, purposes is prohibited." |
+| **Harmony4D** *(ambiguous — held pending clarification)* | Close two-person grappling and dancing interactions. | HF dataset tree | [Jyun-Ting/Harmony4D](https://huggingface.co/datasets/Jyun-Ting/Harmony4D), [jyuntins/harmony4d](https://github.com/jyuntins/harmony4d) | HF metadata declares `license: mit`, **but** NeurIPS 2024 supplementary checklist specifies "For research Purpose" (website CC BY-SA 4.0). Do not train until authors confirm in writing. |
+| **PFERD** *(raw data terms blocked)* | Equine 3D motion capture (horses). | Harvard Dataverse returned HTTP 403 via curl (stopped per rule 4). | [Celiali/PFERD](https://github.com/Celiali/PFERD), [hSMAL license](https://sites.google.com/view/cv4horses/license) | Code: CC BY-NC-SA 4.0 ("NonCommercial — You may not use the material for commercial purposes."). hSMAL model: "Software Copyright License for non-commercial scientific research purposes". Raw Dataverse `doi:10.7910/DVN/2EXONE` terms unverified (403). |
+| **BEAT** *(raw data terms unverified)* | 120 fps conversational BVH + facial blendshapes + audio. | GitHub / external download | [PantoMatrix/BEAT](https://github.com/PantoMatrix/BEAT), [pantomatrix.github.io/BEAT](https://pantomatrix.github.io/BEAT/) | Repo `LICENSE` and website footer state "Licensed under the Apache-2.0 license." Raw recording download/consent terms not yet verified separately; held in Heap 2 pending Wave 2+ check. |
+
+### Heap 3 — Closed / bars commercial motion-generation training (do NOT train)
+
+| Collection | What | Access | Primary URL | Deciding Sentence |
+|---|---|---|---|---|
+| **AMASS** (and **HumanML3D** derived from it) | 41 h unified mocap (28 h captioned in HumanML3D). | Registration | [amass.is.tue.mpg.de/license.html](https://amass.is.tue.mpg.de/license.html), [EricGuo5513/HumanML3D](https://github.com/EricGuo5513/HumanML3D) | "This license also prohibits the use of the Dataset to train methods/algorithms/neural networks/etc. for commercial use of any kind." (HumanML3D repo code is MIT, but cannot redistribute AMASS data.) |
+| **WorldPose** (ETH Zurich / FIFA 2022) | Multi-person global 3D World Cup soccer poses. | Institutional email required | [worldpose.ait.ethz.ch](https://worldpose.ait.ethz.ch/) | "This prohibition includes using the DATASET for the partial or total training of neural networks or other artificial intelligence systems for commercial use." |
+| **BONES-SEED** (Bones Studio) | 142,220 takes, 114 GB (gated; HTTP 401 unauthenticated). | Form completed by Andreas; awaiting written permission | [bones-studio/seed](https://huggingface.co/datasets/bones-studio/seed) | Per `#1016` (behind gate, section 6): measuring/testing/classification allowed locally; **no generative training** (`Family`, `instinct.bin`, `.fipack`) until Bones Studio grants written permission. Confidential — nothing in public repos. Zero bytes downloaded in Wave 1. |
+| **Mixamo** (Adobe) | Rigged character animations (`mixamorig*`). | Account | `crates/foreplay-rehearsal/src/rights.rs` | Enforced in code: `mixamorig` skeletons default to `Right::Study` ("Adobe's Mixamo terms rule out training on it"). |
+
+### Forms / Sign-ups Left for Andreas (none filled by agents)
+
+- **BONES-SEED:** already requested; awaiting written yes for generative training.
+- **Meta Llama 3 8B Instruct:** needed if running Kimodo's text encoder locally/on Colab (Kimodo-SOMA-RP-v1.2 outputs allow commercial use).
+- **Inter-X:** Google Form authorization (two-person interactions, research only).
+- **SportsPose:** academic-address email request to DTU (5 dynamic sports, academic only).
+- **WorldPose:** institutional email request (FIFA World Cup soccer, bars commercial NN training).
+- **Trinity Speech-Gesture:** signed agreement (speech gestures, non-commercial research).
+- **AIST Dance Video DB:** application form (only needed for source video/music; AIST++ annotations alone are CC BY 4.0).
+
+## 2. Full CMU `skeleton/` Corpus Sizing (`codepawl/cmu-mocap-glb`)
+
+- **Total clips:** 2426 (10.54 h, 60 fps bare 31-joint source skeleton GLBs)
+- **Total `skeleton/` size:** **1.198 GB** (well under 2 GB; full download deferred while keeping Mac ~200 GB free)
+- **Upstream `retarget_ok`:** 2067/2426 passed (359 flagged for foot slide >2 cm/s beyond source, shoulder height, or knee bend)
+- **Breakdance excluded (`#969` ownership):** 67 clips (`85_*`, `87_*`, `88_*`, `89_04`, `90_*`) — **0 downloaded or touched**
+- **Ice hockey / tennis / golf-by-name:** 0 `hockey`, 0 `tennis`, 0 `golf` by title — **confirmed subjects `63` and `64` (31 takes) are golf** (`Swing`, `Putt`, `Picking up Ball`, `Placing Ball`, `Placing Tee`).
+
+## 3. Wave 1 Sample Measurement (`foreplay-rehearsal --study`)
+
+Downloaded **316** non-breakdance `skeleton/` GLBs (**155 MiB** on disk, **5,139.1 s** metadata / **5,146.7 s** resampled at 30 fps) with `rights.txt` = `open`.
+
+**Tool fix included in this PR:** `foreplay-rehearsal` previously rejected all 316 CMU `skeleton/*.glb` files (`no move of a person found`) because `crates/foreplay-rehearsal/src/fit.rs` did not recognize CMU ASF/AMC bone names (`lclavicle`/`rclavicle`, `lhumerus`/`rhumerus`, `lradius`/`rradius`, `lwrist`/`rwrist`, `lfemur`/`rfemur`, `ltibia`/`rtibia`, `ltoes`/`rtoes`, `lowerback`, `upperback`, `thorax`, `lowerneck`, `upperneck`). Adding those names made **316/316** fit in **8 s** on CPU.
+
+Exact command run (outside git repo):
+```sh
+rehearse /tmp/cmu-1016/clips /tmp/cmu-1016/out --study
+```
+
+Headline output:
+- `316 files, 316 moves`
+- `316 moves on our skeleton, joints within 5.6 cm on average. 2 kinds of skeleton.`
+- `316 may train and be given away, 0 may train but stay private, 0 are measured only.`
+- Time-weighted `near_ours` (fraction of frames within `0.12 m/joint` of `measure::Ours`): **64.3%**
+- Upstream `retarget_ok=false` in this 316-take sample: **52/316**
+- `LeftHand`/`RightHand` account for **245/316** peak `strain > 2.0` rows (136 `LeftHand`, 109 `RightHand`) — likely wrist-axis/collinear `lhand->lfingers` sensitivity in `fit.rs` (`Habit::of`); verify in Wave 2 before treating hand strain as bad captures.
+- Subject `141` shows elevated `fit_off_cm` (mean **9.5 cm**, max **10.8 cm** on `141_29-random-walk_skeleton`) — likely actor proportion mismatch.
+- `63_01-swing` and `64_01-swing` have identical duration/metrics (`3.77 s`, `near=0.05`, `fit=4.2 cm`, `hands=3.8/3.9 m/s`) — duplicate capture.
+- Note on foot-slide cleanliness: `moves.tsv` reports `left_planted`/`right_planted` (fraction of frames <0.25 m/s) rather than planted foot-slide speed in cm/s, so the per-take cleanliness column combines upstream `metadata.jsonl` `retarget_issue` (which checks ball-of-foot sliding >2 cm/s beyond source), `fit_off_cm >= 8 cm`, and `strain > 2.0`.
+- Known CMU trap (from `#1016`): standing ankles sit ~6 cm too far back (`reach.rs` strips `BACK`).
+
+### Category Summary (worst `near_ours` first)
+
+| Category | Takes | Seconds | `near_ours` | Mean `fit_off_cm` | Mean Lean (°) | Planted L / R | Peak Limb v (m/s) | `strain > 2.0` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| swimming | 3 | 45.2 | 0.20 | 7.1 | 11.7 | 0.96 / 0.85 | 3.0 | 3 |
+| sitting (subj 13, 79) | 6 | 192.5 | 0.30 | 6.8 | 11.2 | 0.85 / 0.82 | 2.3 | 6 |
+| climbing | 10 | 352.5 | 0.32 | 4.5 | 16.0 | 0.56 / 0.56 | 6.7 | 10 |
+| golf/swing (subj 63, 64) | 31 | 130.4 | 0.33 | 4.3 | 19.0 | 0.91 / 0.90 | 5.2 | 29 |
+| dance: ballet (subj 5) | 11 | 80.5 | 0.37 | 5.4 | 12.3 | 0.59 / 0.52 | 8.7 | 10 |
+| idle/style (subj 140) | 8 | 86.9 | 0.44 | 6.0 | 39.4 | 0.92 / 0.87 | 2.4 | 8 |
+| sneaking | 17 | 227.7 | 0.53 | 6.2 | 17.6 | 0.68 / 0.67 | 7.9 | 3 |
+| dance: charleston | 8 | 34.3 | 0.56 | 5.1 | 9.8 | 0.49 / 0.47 | 6.8 | 8 |
+| martial arts | 5 | 203.8 | 0.58 | 4.7 | 10.8 | 0.97 / 0.95 | 3.8 | 5 |
+| idle/style (subj 141) | 34 | 146.9 | 0.59 | 9.5 | 7.7 | 0.34 / 0.32 | 11.3 | 34 |
+| drinking | 16 | 377.3 | 0.60 | 4.8 | 5.9 | 0.94 / 0.94 | 7.2 | 14 |
+| dance: salsa | 12 | 409.6 | 0.66 | 5.4 | 5.4 | 0.63 / 0.63 | 7.2 | 12 |
+| baseball | 4 | 33.8 | 0.66 | 4.1 | 10.2 | 0.70 / 0.85 | 11.7 | 4 |
+| idle/style (subj 137) | 42 | 954.2 | 0.66 | 5.9 | 14.0 | 0.83 / 0.80 | 4.7 | 20 |
+| football | 6 | 150.5 | 0.71 | 5.2 | 9.3 | 0.75 / 0.74 | 8.1 | 6 |
+| soccer | 6 | 28.1 | 0.72 | 4.1 | 8.5 | 0.68 / 0.64 | 9.7 | 6 |
+| basketball | 35 | 696.9 | 0.74 | 5.2 | 6.9 | 0.78 / 0.78 | 15.6 | 34 |
+| boxing | 7 | 304.4 | 0.80 | 4.5 | 7.1 | 0.49 / 0.47 | 10.1 | 3 |
+| jumping | 15 | 48.4 | 0.88 | 5.3 | 7.3 | 0.77 / 0.78 | 4.9 | 5 |
+| idle/style (subj 40) | 11 | 578.9 | 0.92 | 5.4 | 6.1 | 0.67 / 0.69 | 4.3 | 7 |
+| running | 15 | 19.6 | 0.99 | 4.4 | 4.1 | 0.12 / 0.12 | 11.7 | 12 |
+| walking | 14 | 44.1 | 1.00 | 3.4 | 4.3 | 0.47 / 0.47 | 3.6 | 9 |
+
+### All 316 Measured Takes
+
+| Take | Activity | Seconds | `near_ours` | `fit_off_cm` | Speed (m/s) | Planted L/R | Cleanliness / Flags |
+|---|---|---:|---:|---:|---:|---:|---|
+| `05_11-dance-sideways-steps-pirouette` | dance: ballet (subj 5) | 4.97 | 0.00 | 5.5 | 0.09 | 0.54/0.46 | strain=13.5(RightArm) |
+| `137_25-motorcycle` | idle/style (subj 137) | 1.33 | 0.00 | 6.9 | 0.01 | 0.95/0.95 | clean |
+| `64_11-putt` | golf/swing (subj 63, 64) | 4.97 | 0.00 | 3.7 | 0.01 | 0.99/0.99 | strain=6.8(LeftHand) |
+| `64_13-putt` | golf/swing (subj 63, 64) | 3.67 | 0.00 | 3.9 | 0.01 | 0.98/0.98 | strain=5.9(LeftHand) |
+| `64_15-putt` | golf/swing (subj 63, 64) | 3.50 | 0.00 | 3.6 | 0.01 | 0.98/0.98 | strain=7.2(LeftHand) |
+| `140_03-get-up-laying-on-side` | idle/style (subj 140) | 8.57 | 0.02 | 6.4 | 0.06 | 0.88/0.76 | upstream:shoulders sit 0.0419 m above their rest height, strain=8.6(LeftLeg) |
+| `140_09-get-up-from-ground-laying-on-back` | idle/style (subj 140) | 6.83 | 0.02 | 6.4 | 0.11 | 0.95/0.80 | strain=13.6(RightArm) |
+| `64_03-swing` | golf/swing (subj 63, 64) | 3.73 | 0.04 | 4.3 | 0.05 | 0.98/0.96 | strain=15.3(LeftHand) |
+| `64_05-swing` | golf/swing (subj 63, 64) | 3.27 | 0.04 | 4.4 | 0.07 | 0.98/0.96 | strain=8.2(LeftHand) |
+| `64_07-swing` | golf/swing (subj 63, 64) | 3.17 | 0.04 | 4.4 | 0.07 | 0.96/0.92 | strain=8.6(LeftHand) |
+| `64_09-swing` | golf/swing (subj 63, 64) | 3.80 | 0.04 | 4.5 | 0.06 | 0.96/0.92 | strain=8.6(LeftHand) |
+| `63_01-swing` | golf/swing (subj 63, 64) | 3.77 | 0.05 | 4.2 | 0.06 | 0.98/0.95 | strain=8.2(RightHand) |
+| `64_01-swing` | golf/swing (subj 63, 64) | 3.77 | 0.05 | 4.2 | 0.06 | 0.98/0.95 | strain=8.2(RightHand) |
+| `64_12-putt` | golf/swing (subj 63, 64) | 4.23 | 0.05 | 3.8 | 0.01 | 0.98/0.98 | strain=7.3(LeftHand) |
+| `64_04-swing` | golf/swing (subj 63, 64) | 3.47 | 0.06 | 4.1 | 0.06 | 0.98/0.91 | strain=7.9(LeftHand) |
+| `64_08-swing` | golf/swing (subj 63, 64) | 3.07 | 0.07 | 4.4 | 0.07 | 0.98/0.96 | strain=8.1(LeftHand) |
+| `64_14-putt` | golf/swing (subj 63, 64) | 4.70 | 0.07 | 3.6 | 0.01 | 0.99/0.99 | strain=7.4(LeftHand) |
+| `120_12-mickey-sneaking-walk` | sneaking | 8.73 | 0.08 | 5.2 | 0.55 | 0.63/0.65 | upstream:shoulders sit 0.0882 m above their rest height |
+| `64_02-swing` | golf/swing (subj 63, 64) | 4.13 | 0.08 | 4.2 | 0.06 | 0.98/0.94 | strain=9.2(RightHand) |
+| `64_10-swing` | golf/swing (subj 63, 64) | 4.70 | 0.08 | 4.3 | 0.04 | 0.98/0.95 | strain=8.0(LeftHand) |
+| `80_72-swimming` | swimming | 18.13 | 0.08 | 7.8 | 0.00 | 0.88/1.00 | upstream:31 frames with a knee bent backwards that the source does not have, strain=9.1(LeftForeArm) |
+| `120_13-mickey-sneaking-walk` | sneaking | 8.37 | 0.09 | 5.1 | 0.58 | 0.68/0.58 | upstream:shoulders sit 0.078 m above their rest height |
+| `120_10-mickey-sneaking-walk` | sneaking | 10.23 | 0.10 | 3.7 | 0.45 | 0.73/0.69 | upstream:shoulders sit 0.0696 m above their rest height |
+| `120_11-mickey-sneaking-walk` | sneaking | 10.37 | 0.10 | 5.1 | 0.48 | 0.74/0.68 | upstream:shoulders sit 0.085 m above their rest height |
+| `137_30-old-man-coffee-mug` | idle/style (subj 137) | 29.33 | 0.10 | 7.7 | 0.09 | 0.91/0.90 | upstream:shoulders sit 0.0648 m above their rest height |
+| `140_04-get-up-laying-on-side` | idle/style (subj 140) | 9.23 | 0.12 | 6.7 | 0.08 | 0.80/0.76 | strain=13.6(RightArm) |
+| `140_08-get-up-from-ground-laying-on-back` | idle/style (subj 140) | 7.50 | 0.12 | 6.4 | 0.10 | 0.94/0.96 | strain=13.7(RightArm) |
+| `141_15-range-of-motion` | idle/style (subj 141) | 9.73 | 0.14 | 10.0 | 0.00 | 0.62/0.48 | upstream:feet slide 0.1606 m/s more than the source, fit>=8cm, strain=22.5(RightShin) |
+| `120_14-mickey-sneaking-walk` | sneaking | 10.73 | 0.15 | 5.1 | 0.46 | 0.74/0.71 | upstream:shoulders sit 0.0737 m above their rest height |
+| `137_34-range-of-motion` | idle/style (subj 137) | 7.50 | 0.15 | 5.5 | 0.01 | 0.84/0.78 | strain=5.3(LeftHand) |
+| `141_28-slap-hands-throw-it-back` | idle/style (subj 141) | 3.00 | 0.16 | 9.5 | 0.02 | 0.66/0.47 | fit>=8cm, strain=7.9(RightHand) |
+| `05_04-dance-sideways-arabesque-folding-arms-bending-ba` | dance: ballet (subj 5) | 10.03 | 0.17 | 5.2 | 0.19 | 0.74/0.73 | strain=6.4(RightForeArm) |
+| `13_09-drink-soda` | drinking | 9.20 | 0.17 | 4.4 | 0.00 | 0.99/0.98 | clean |
+| `140_02-get-up-face-down` | idle/style (subj 140) | 7.83 | 0.17 | 6.2 | 0.11 | 0.91/0.83 | upstream:shoulders sit 0.0664 m above their rest height; 3 frames with a knee bent backwards that the source does not have, strain=10.8(LeftHand) |
+| `141_29-random-walk` | idle/style (subj 141) | 9.73 | 0.17 | 10.8 | 0.10 | 0.20/0.20 | fit>=8cm, strain=6.2(RightShin) |
+| `141_34-run` | idle/style (subj 141) | 2.63 | 0.17 | 10.6 | 1.83 | 0.28/0.32 | upstream:feet slide 0.037 m/s more than the source, fit>=8cm, strain=6.3(RightShin) |
+| `137_33-old-man-walk` | idle/style (subj 137) | 25.57 | 0.18 | 7.6 | 0.20 | 0.75/0.72 | upstream:shoulders sit 0.0698 m above their rest height |
+| `01_10-playground-climb-swing-lean-back-drop` | climbing | 27.23 | 0.20 | 4.1 | 0.01 | 0.44/0.45 | strain=8.0(RightHand) |
+| `05_03-dance-sideways-arabesque-turn-step-folding-arms` | dance: ballet (subj 5) | 3.63 | 0.20 | 5.8 | 0.31 | 0.47/0.48 | strain=14.0(RightArm) |
+| `13_06-sit-on-stepstool-hands-against-chin-elbow-out-st` | sitting (subj 13, 79) | 36.80 | 0.20 | 7.6 | 0.02 | 0.87/0.80 | strain=4.2(RightHand) |
+| `141_01-run` | idle/style (subj 141) | 0.63 | 0.20 | 9.8 | 6.17 | 0.00/0.00 | fit>=8cm, strain=5.0(LeftHand) |
+| `80_28-drinking-and-smoking` | drinking | 20.37 | 0.20 | 6.8 | 0.00 | 1.00/1.00 | strain=8.8(RightHand) |
+| `01_09-playground-climb-hang-hold-self-up-with-arms-str` | climbing | 35.37 | 0.22 | 5.1 | 0.01 | 0.38/0.41 | strain=8.7(LeftHand) |
+| `06_08-basketball-sideways-dribble` | basketball | 2.87 | 0.23 | 7.2 | 1.12 | 0.37/0.36 | upstream:shoulders sit 0.0718 m above their rest height; feet slide 0.0278 m/s more than the source, strain=5.3(LeftHand) |
+| `01_08-playground-climb-sit-dangle-legs-rock-back-lower` | climbing | 21.77 | 0.24 | 5.0 | 0.08 | 0.46/0.42 | strain=11.3(RightHand) |
+| `141_18-peek-a-boo` | idle/style (subj 141) | 3.27 | 0.24 | 9.3 | 0.04 | 0.61/0.74 | fit>=8cm, strain=9.6(LeftHand) |
+| `80_40-drinking-from-bottle` | drinking | 15.27 | 0.24 | 7.3 | 0.00 | 1.00/1.00 | strain=7.8(RightHand) |
+| `137_07-chicken-wait` | idle/style (subj 137) | 39.83 | 0.26 | 8.2 | 0.01 | 0.85/0.83 | upstream:shoulders sit 0.0564 m above their rest height, fit>=8cm |
+| `13_05-sit-on-stepstool-hands-against-chin-fidget-stand` | sitting (subj 13, 79) | 36.73 | 0.26 | 7.6 | 0.02 | 0.87/0.80 | strain=8.7(LeftHand) |
+| `140_01-get-up-face-down` | idle/style (subj 140) | 6.93 | 0.26 | 6.3 | 0.12 | 0.97/0.90 | upstream:shoulders sit 0.0782 m above their rest height, strain=10.8(LeftHand) |
+| `02_07-swordplay` | martial arts | 18.80 | 0.27 | 3.5 | 0.00 | 0.99/1.00 | strain=7.1(LeftHand) |
+| `05_10-dance-glissade-devant-glissade-derriere-attitude` | dance: ballet (subj 5) | 6.83 | 0.27 | 5.2 | 0.05 | 0.74/0.40 | strain=14.0(RightArm) |
+| `13_04-sit-on-stepstool-chin-in-hand` | sitting (subj 13, 79) | 39.70 | 0.27 | 7.2 | 0.01 | 0.86/0.84 | strain=4.5(LeftHand) |
+| `64_06-swing` | golf/swing (subj 63, 64) | 4.43 | 0.27 | 4.3 | 0.03 | 0.98/0.92 | strain=7.7(LeftHand) |
+| `79_03-swimming` | swimming | 14.07 | 0.27 | 6.8 | 0.00 | 1.00/1.00 | strain=9.6(LeftHand) |
+| `01_03-playground-climb-hang-swing` | climbing | 37.60 | 0.28 | 4.4 | 0.01 | 0.60/0.63 | strain=11.9(RightHand) |
+| `79_02-swimming` | swimming | 12.97 | 0.28 | 6.7 | 0.00 | 0.99/0.56 | strain=7.7(LeftHand) |
+| `05_06-dance-cartwheel-like-start-pirouettes-jete` | dance: ballet (subj 5) | 7.40 | 0.29 | 6.8 | 0.42 | 0.39/0.41 | upstream:feet slide 0.0653 m/s more than the source, strain=10.0(RightLeg) |
+| `137_31-old-man-pick-up` | idle/style (subj 137) | 28.10 | 0.29 | 7.8 | 0.07 | 0.88/0.87 | upstream:shoulders sit 0.0746 m above their rest height |
+| `141_17-sit-on-stool` | idle/style (subj 141) | 4.70 | 0.30 | 10.0 | 0.10 | 0.38/0.33 | upstream:feet slide 0.0381 m/s more than the source, fit>=8cm, strain=6.2(RightShin) |
+| `06_09-basketball-sideways-dribble` | basketball | 2.53 | 0.32 | 7.3 | 1.35 | 0.29/0.32 | upstream:shoulders sit 0.0802 m above their rest height; feet slide 0.0254 m/s more than the source, strain=5.8(LeftHand) |
+| `103_04-charleston-side-by-side-female` | dance: charleston | 4.23 | 0.33 | 4.8 | 0.03 | 0.48/0.49 | strain=5.2(RightHand) |
+| `13_03-sit-on-high-stool-stand-up` | sitting (subj 13, 79) | 31.00 | 0.33 | 6.2 | 0.03 | 0.84/0.85 | strain=4.7(RightHand) |
+| `93_04-charleston-side-by-side-female` | dance: charleston | 4.23 | 0.33 | 4.8 | 0.03 | 0.48/0.49 | strain=5.2(RightHand) |
+| `01_06-playground-climb-sit-dangle-legs-descend` | climbing | 42.80 | 0.34 | 4.1 | 0.01 | 0.57/0.58 | strain=13.8(RightHand) |
+| `01_07-playground-climb-sit-dangle-legs-jump-down` | climbing | 40.37 | 0.34 | 4.4 | 0.02 | 0.51/0.44 | strain=8.7(LeftHand) |
+| `139_15-sneak-sideways` | sneaking | 9.00 | 0.34 | 7.3 | 0.04 | 0.57/0.61 | clean |
+| `13_02-sit-on-high-stool-stand-up` | sitting (subj 13, 79) | 29.00 | 0.34 | 6.1 | 0.02 | 0.80/0.80 | strain=5.9(LeftHand) |
+| `01_05-playground-climb-go-under` | climbing | 36.50 | 0.35 | 4.8 | 0.01 | 0.64/0.65 | strain=10.7(RightHand) |
+| `01_11-playground-climb-hang-lean-over-jump-down` | climbing | 38.80 | 0.35 | 4.5 | 0.02 | 0.66/0.65 | strain=11.4(RightHand) |
+| `120_08-mickey-sneaky-walk` | sneaking | 10.03 | 0.35 | 3.1 | 0.44 | 0.79/0.73 | upstream:shoulders sit 0.0437 m above their rest height |
+| `143_41-sneak` | sneaking | 9.77 | 0.35 | 5.2 | 0.01 | 0.57/0.55 | upstream:shoulders sit 0.0409 m above their rest height |
+| `137_32-old-man-wait` | idle/style (subj 137) | 41.83 | 0.36 | 7.8 | 0.00 | 0.96/0.97 | upstream:shoulders sit 0.0735 m above their rest height |
+| `05_05-dance-quasi-cou-de-pied-raised-leg-above-hip-hei` | dance: ballet (subj 5) | 7.67 | 0.37 | 6.0 | 0.27 | 0.60/0.38 | strain=14.4(RightLeg) |
+| `137_13-drunk-coffee-mug` | idle/style (subj 137) | 24.73 | 0.37 | 5.4 | 0.13 | 0.85/0.84 | clean |
+| `141_14-punch-and-kick` | idle/style (subj 141) | 4.83 | 0.37 | 9.7 | 0.11 | 0.26/0.26 | fit>=8cm, strain=15.2(RightShin) |
+| `141_16-wave-hello` | idle/style (subj 141) | 2.53 | 0.37 | 9.1 | 0.01 | 0.80/0.80 | fit>=8cm, strain=8.7(RightShin) |
+| `64_19-placing-tee` | golf/swing (subj 63, 64) | 3.10 | 0.38 | 4.1 | 0.07 | 0.88/0.88 | upstream:shoulders sit 0.0747 m above their rest height, strain=2.9(LeftHand) |
+| `01_02-playground-climb` | climbing | 36.23 | 0.39 | 5.7 | 0.09 | 0.64/0.65 | strain=10.9(RightHand) |
+| `137_06-chicken-pick-up` | idle/style (subj 137) | 13.60 | 0.39 | 6.9 | 0.18 | 0.81/0.75 | strain=2.1(RightHand) |
+| `64_20-placing-tee` | golf/swing (subj 63, 64) | 4.90 | 0.41 | 5.0 | 0.02 | 0.83/0.92 | upstream:shoulders sit 0.0766 m above their rest height, strain=3.2(RightLeg) |
+| `79_38-drinking-water` | drinking | 9.03 | 0.41 | 5.1 | 0.00 | 0.99/0.99 | strain=5.7(RightHand) |
+| `05_07-dance-small-jetes-attitude-arabesque-shifted-axi` | dance: ballet (subj 5) | 9.97 | 0.42 | 4.8 | 0.35 | 0.58/0.50 | strain=3.5(RightForeArm) |
+| `05_08-dance-rond-de-jambe-in-the-air-jete-turn` | dance: ballet (subj 5) | 6.03 | 0.42 | 5.6 | 0.59 | 0.38/0.40 | strain=14.6(RightLeg) |
+| `01_04-playground-climb` | climbing | 35.83 | 0.44 | 3.4 | 0.02 | 0.71/0.71 | strain=9.3(RightHand) |
+| `06_13-basketball-low-fast-free-style-dribble-dribble-t` | basketball | 40.90 | 0.44 | 7.9 | 0.06 | 0.43/0.46 | upstream:shoulders sit 0.0453 m above their rest height, strain=15.7(LeftHand) |
+| `141_12-dance-twist` | idle/style (subj 141) | 4.77 | 0.44 | 10.0 | 0.13 | 0.17/0.21 | upstream:feet slide 0.0659 m/s more than the source, fit>=8cm, strain=7.7(LeftHand) |
+| `32_07-basketball-signals` | basketball | 26.03 | 0.44 | 5.1 | 0.00 | 1.00/1.00 | strain=4.4(RightHand) |
+| `79_91-football` | football | 8.33 | 0.44 | 5.0 | 0.00 | 0.99/0.99 | strain=25.4(LeftShin) |
+| `05_02-dance-expressive-arms-pirouette` | dance: ballet (subj 5) | 9.40 | 0.45 | 5.1 | 0.15 | 0.75/0.85 | strain=14.0(RightArm) |
+| `103_05-charleston-side-by-side-male` | dance: charleston | 4.57 | 0.45 | 5.4 | 0.01 | 0.56/0.47 | strain=3.6(LeftForeArm) |
+| `93_05-charleston-side-by-side-male` | dance: charleston | 4.57 | 0.45 | 5.4 | 0.01 | 0.56/0.47 | strain=3.6(LeftForeArm) |
+| `142_22-sneaky` | sneaking | 43.53 | 0.46 | 7.0 | 0.00 | 0.72/0.68 | clean |
+| `64_16-placing-tee` | golf/swing (subj 63, 64) | 5.20 | 0.46 | 4.7 | 0.01 | 0.99/0.81 | upstream:shoulders sit 0.0807 m above their rest height, strain=2.9(LeftHand) |
+| `120_09-mickey-sneaking-walk` | sneaking | 10.67 | 0.47 | 2.7 | 0.41 | 0.76/0.70 | clean |
+| `141_02-run` | idle/style (subj 141) | 0.97 | 0.47 | 9.3 | 4.26 | 0.03/0.07 | upstream:feet slide 0.0291 m/s more than the source, fit>=8cm, strain=4.0(RightShin) |
+| `124_04-basketball-free-throw` | basketball | 6.07 | 0.48 | 5.2 | 0.00 | 0.94/0.96 | strain=6.8(RightHand) |
+| `34_02-football-throw-catch-jump-around-2-subjects-subj` | football | 21.43 | 0.48 | 7.3 | 0.01 | 0.66/0.63 | strain=17.2(LeftHand) |
+| `05_09-dance-glissade-devant-glissade-derriere-attitude` | dance: ballet (subj 5) | 9.57 | 0.49 | 4.8 | 0.08 | 0.82/0.63 | strain=13.4(RightArm) |
+| `64_17-placing-tee` | golf/swing (subj 63, 64) | 4.47 | 0.49 | 4.9 | 0.06 | 0.92/0.90 | upstream:shoulders sit 0.0587 m above their rest height, strain=8.6(RightHand) |
+| `64_21-placing-ball` | golf/swing (subj 63, 64) | 3.67 | 0.49 | 4.5 | 0.08 | 0.88/0.91 | strain=2.8(LeftHand) |
+| `79_40-drinking-a-soda` | drinking | 14.47 | 0.49 | 4.9 | 0.00 | 1.00/1.00 | strain=6.3(RightHand) |
+| `32_03-basketball-signals` | basketball | 27.00 | 0.50 | 4.5 | 0.00 | 1.00/1.00 | strain=5.3(RightHand) |
+| `64_18-placing-tee` | golf/swing (subj 63, 64) | 4.00 | 0.50 | 5.0 | 0.05 | 0.87/0.85 | upstream:shoulders sit 0.05 m above their rest height, strain=2.8(RightLeg) |
+| `137_14-drunk-pick-up` | idle/style (subj 137) | 18.90 | 0.51 | 6.6 | 0.11 | 0.87/0.84 | clean |
+| `141_13-stretch-and-yawn` | idle/style (subj 141) | 3.10 | 0.51 | 9.3 | 0.11 | 0.83/0.83 | fit>=8cm, strain=19.3(RightShin) |
+| `14_37-drink-soda` | drinking | 4.30 | 0.51 | 4.1 | 0.00 | 0.98/0.98 | clean |
+| `137_02-cat-pick-up` | idle/style (subj 137) | 18.10 | 0.52 | 6.0 | 0.14 | 0.83/0.80 | upstream:shoulders sit 0.0471 m above their rest height, strain=4.4(RightHand) |
+| `33_02-football-throw-catch-jump-around-2-subjects-subj` | football | 21.43 | 0.52 | 3.5 | 0.11 | 0.41/0.45 | strain=13.1(RightHand) |
+| `60_01-salsa-dance` | dance: salsa | 37.40 | 0.52 | 5.7 | 0.05 | 0.63/0.66 | strain=8.8(LeftHand) |
+| `124_07-baseball-swing` | baseball | 10.83 | 0.53 | 3.9 | 0.01 | 0.85/0.93 | strain=4.9(LeftHand) |
+| `28_05-basketball-signals` | basketball | 27.07 | 0.53 | 5.9 | 0.00 | 0.99/1.00 | strain=14.0(LeftArm) |
+| `02_08-swordplay` | martial arts | 12.53 | 0.54 | 3.4 | 0.01 | 0.99/0.90 | strain=5.5(RightHand) |
+| `124_05-basketball-jump-shot` | basketball | 6.60 | 0.54 | 3.8 | 0.06 | 0.75/0.76 | clean |
+| `02_09-swordplay` | martial arts | 8.63 | 0.55 | 3.8 | 0.01 | 0.92/0.88 | strain=7.2(RightHand) |
+| `103_03-charleston-01` | dance: charleston | 3.70 | 0.55 | 5.5 | 0.04 | 0.61/0.52 | strain=4.5(RightHand) |
+| `13_01-sit-on-high-stool-stand-up` | sitting (subj 13, 79) | 19.30 | 0.55 | 5.9 | 0.02 | 0.84/0.84 | strain=3.9(RightHand) |
+| `64_25-placing-ball` | golf/swing (subj 63, 64) | 5.17 | 0.55 | 4.3 | 0.01 | 0.99/0.79 | strain=2.8(LeftHand) |
+| `86_02-walk-squats-run-stretch-jumps-punches-and-drinki` | drinking | 88.50 | 0.55 | 5.5 | 0.01 | 0.79/0.78 | strain=8.3(LeftHand) |
+| `93_03-charleston-01` | dance: charleston | 3.70 | 0.55 | 5.5 | 0.04 | 0.61/0.52 | strain=4.5(RightHand) |
+| `06_14-basketball-crossover-dribble-shoot` | basketball | 4.03 | 0.57 | 6.0 | 0.02 | 0.76/0.60 | strain=8.1(LeftHand) |
+| `60_09-salsa-dance` | dance: salsa | 42.93 | 0.57 | 4.9 | 0.06 | 0.56/0.60 | strain=11.8(RightHand) |
+| `13_08-unscrew-bottlecap-drink-soda-screw-on-bottlecap` | drinking | 13.40 | 0.58 | 4.5 | 0.01 | 1.00/1.00 | strain=6.1(LeftHand) |
+| `64_28-picking-up-ball` | golf/swing (subj 63, 64) | 4.33 | 0.58 | 4.2 | 0.05 | 0.71/0.81 | strain=6.4(LeftHand) |
+| `139_14-sneak-sideways` | sneaking | 8.27 | 0.59 | 9.1 | 0.05 | 0.54/0.60 | fit>=8cm, strain=2.1(RightHand) |
+| `141_20-waiting` | idle/style (subj 141) | 6.40 | 0.59 | 8.9 | 0.05 | 0.18/0.34 | fit>=8cm, strain=21.9(RightShin) |
+| `60_08-salsa-dance` | dance: salsa | 57.03 | 0.59 | 5.4 | 0.01 | 0.58/0.61 | strain=16.2(LeftLeg) |
+| `141_08-steop-on-walk-down` | idle/style (subj 141) | 2.80 | 0.60 | 9.5 | 1.42 | 0.14/0.18 | fit>=8cm, strain=6.2(RightShin) |
+| `141_09-step-over` | idle/style (subj 141) | 1.97 | 0.60 | 9.4 | 2.04 | 0.14/0.05 | upstream:feet slide 0.0671 m/s more than the source, fit>=8cm, strain=8.0(RightShin) |
+| `137_37-sexy-lady-wait` | idle/style (subj 137) | 42.67 | 0.61 | 5.4 | 0.01 | 0.93/0.90 | strain=7.1(LeftHand) |
+| `15_12-wash-windows-basketball-dribble-lay-up-shot-pass` | basketball | 75.73 | 0.61 | 3.3 | 0.00 | 0.99/0.99 | strain=14.4(LeftHand) |
+| `60_11-salsa-dance` | dance: salsa | 35.17 | 0.61 | 7.6 | 0.01 | 0.66/0.67 | strain=12.4(LeftHand) |
+| `12_04-tai-chi` | martial arts | 148.37 | 0.62 | 8.7 | 0.01 | 0.96/0.98 | fit>=8cm, strain=12.2(LeftHand) |
+| `141_04-jump-distances` | idle/style (subj 141) | 4.60 | 0.62 | 9.1 | 1.02 | 0.30/0.31 | fit>=8cm, strain=13.4(RightShin) |
+| `64_23-placing-ball` | golf/swing (subj 63, 64) | 4.37 | 0.62 | 4.7 | 0.02 | 0.79/0.85 | strain=2.1(LeftHand) |
+| `02_05-punch-strike` | martial arts | 15.47 | 0.63 | 3.9 | 0.00 | 1.00/1.00 | strain=5.9(RightHand) |
+| `06_07-basketball-backward-dribble` | basketball | 4.83 | 0.63 | 6.4 | 0.92 | 0.57/0.59 | strain=5.2(LeftHand) |
+| `10_03-soccer-kick-ball` | soccer | 3.03 | 0.63 | 4.0 | 0.91 | 0.58/0.56 | strain=3.9(LeftHand) |
+| `28_01-basketball-signals` | basketball | 26.73 | 0.63 | 5.9 | 0.00 | 0.99/1.00 | strain=11.1(LeftForeArm) |
+| `60_10-salsa-dance` | dance: salsa | 19.97 | 0.63 | 5.3 | 0.04 | 0.64/0.67 | upstream:4 frames with a knee bent backwards that the source does not have, strain=25.4(RightShin) |
+| `124_01-baseball-pitch` | baseball | 5.40 | 0.64 | 4.1 | 0.11 | 0.57/0.77 | strain=5.1(RightHand) |
+| `124_02-baseball-pitch` | baseball | 11.03 | 0.64 | 3.8 | 0.08 | 0.57/0.74 | strain=10.0(RightHand) |
+| `137_10-dinosaur-pick-up` | idle/style (subj 137) | 18.73 | 0.64 | 7.4 | 0.15 | 0.90/0.88 | upstream:shoulders sit 0.0473 m above their rest height, strain=2.9(LeftHand) |
+| `139_32-sneaking` | sneaking | 15.80 | 0.64 | 9.6 | 0.15 | 0.68/0.69 | upstream:shoulders sit 0.0433 m above their rest height, fit>=8cm |
+| `14_04-drink-soda-screw-on-bottlecap` | drinking | 6.37 | 0.64 | 3.9 | 0.01 | 0.99/0.99 | strain=3.9(LeftHand) |
+| `14_05-unscrew-bottlecap-drink-soda` | drinking | 7.10 | 0.64 | 4.0 | 0.00 | 0.99/0.99 | strain=3.0(LeftHand) |
+| `64_22-placing-ball` | golf/swing (subj 63, 64) | 4.43 | 0.64 | 4.1 | 0.00 | 0.98/0.76 | strain=9.1(LeftHand) |
+| `141_19-walk` | idle/style (subj 141) | 9.97 | 0.65 | 9.9 | 0.16 | 0.16/0.18 | upstream:1 frames with a knee bent backwards that the source does not have, fit>=8cm, strain=6.7(RightShin) |
+| `86_04-walking-stretching-punching-chopping-and-drinkin` | drinking | 84.00 | 0.65 | 5.8 | 0.01 | 0.86/0.82 | strain=10.3(RightHand) |
+| `137_01-cat-coffee-mug` | idle/style (subj 137) | 18.07 | 0.66 | 5.8 | 0.20 | 0.87/0.87 | clean |
+| `137_39-strong-man-coffee-mug` | idle/style (subj 137) | 24.47 | 0.66 | 4.6 | 0.14 | 0.90/0.86 | clean |
+| `60_07-salsa-dance` | dance: salsa | 34.53 | 0.66 | 5.6 | 0.03 | 0.62/0.56 | strain=14.0(RightHand) |
+| `64_24-placing-ball` | golf/swing (subj 63, 64) | 4.83 | 0.66 | 4.3 | 0.05 | 0.83/0.91 | strain=3.0(RightHand) |
+| `10_05-soccer-kick-ball` | soccer | 3.67 | 0.67 | 4.0 | 0.83 | 0.59/0.56 | strain=9.8(LeftHand) |
+| `137_41-strong-man-wait` | idle/style (subj 137) | 43.30 | 0.67 | 4.6 | 0.00 | 0.97/0.97 | strain=6.0(LeftHand) |
+| `141_30-random-walk` | idle/style (subj 141) | 6.03 | 0.67 | 10.3 | 0.04 | 0.04/0.03 | fit>=8cm, strain=5.3(RightShin) |
+| `64_29-picking-up-ball` | golf/swing (subj 63, 64) | 4.87 | 0.67 | 4.1 | 0.02 | 0.75/0.82 | strain=3.1(LeftHand) |
+| `64_30-picking-up-ball` | golf/swing (subj 63, 64) | 5.17 | 0.67 | 4.2 | 0.01 | 0.74/0.85 | strain=2.6(LeftHand) |
+| `10_06-soccer-kick-ball` | soccer | 4.80 | 0.68 | 4.0 | 0.79 | 0.53/0.63 | strain=13.3(LeftHand) |
+| `137_11-dinosaur-wait` | idle/style (subj 137) | 41.10 | 0.68 | 6.9 | 0.03 | 0.90/0.88 | upstream:shoulders sit 0.0436 m above their rest height, strain=3.4(LeftHand) |
+| `137_15-drunk-wait` | idle/style (subj 137) | 44.87 | 0.68 | 4.8 | 0.01 | 0.88/0.85 | strain=14.0(LeftArm) |
+| `141_22-high-five` | idle/style (subj 141) | 1.67 | 0.68 | 9.1 | 2.06 | 0.14/0.06 | fit>=8cm, strain=5.6(LeftShin) |
+| `27_06-basketball-signals` | basketball | 23.93 | 0.68 | 4.1 | 0.00 | 1.00/1.00 | strain=2.7(LeftHand) |
+| `60_02-salsa-dance` | dance: salsa | 35.03 | 0.68 | 5.4 | 0.05 | 0.63/0.67 | strain=9.6(LeftHand) |
+| `60_05-salsa-dance` | dance: salsa | 28.00 | 0.68 | 4.9 | 0.01 | 0.64/0.67 | strain=9.2(LeftHand) |
+| `64_27-picking-up-ball` | golf/swing (subj 63, 64) | 4.77 | 0.68 | 4.2 | 0.05 | 0.76/0.82 | clean |
+| `10_02-soccer-kick-ball` | soccer | 4.93 | 0.69 | 3.8 | 0.29 | 0.76/0.74 | strain=4.6(LeftHand) |
+| `64_26-picking-up-ball` | golf/swing (subj 63, 64) | 4.70 | 0.69 | 4.2 | 0.03 | 0.73/0.82 | clean |
+| `06_15-basketball-dribble-shoot` | basketball | 4.57 | 0.70 | 5.8 | 0.05 | 0.71/0.80 | strain=14.9(LeftHand) |
+| `137_35-sexy-lady-coffee-mug` | idle/style (subj 137) | 20.80 | 0.70 | 5.1 | 0.18 | 0.89/0.87 | strain=3.7(LeftHand) |
+| `13_19-forward-jump` | jumping | 3.57 | 0.70 | 6.0 | 0.39 | 0.79/0.80 | strain=3.6(LeftHand) |
+| `141_24-around-the-world-high-five-low` | idle/style (subj 141) | 2.20 | 0.70 | 9.0 | 1.97 | 0.14/0.18 | fit>=8cm, strain=6.2(RightShin) |
+| `141_25-walk` | idle/style (subj 141) | 5.13 | 0.70 | 9.7 | 0.03 | 0.19/0.16 | fit>=8cm, strain=6.1(RightShin) |
+| `124_06-basketball-lay-up` | basketball | 5.80 | 0.71 | 3.8 | 0.70 | 0.57/0.63 | strain=5.7(RightHand) |
+| `137_05-chicken-coffee-mug` | idle/style (subj 137) | 14.70 | 0.71 | 6.9 | 0.25 | 0.87/0.82 | upstream:shoulders sit 0.0409 m above their rest height |
+| `13_13-forward-jump` | jumping | 3.70 | 0.71 | 6.0 | 0.33 | 0.78/0.78 | clean |
+| `13_17-boxing` | boxing | 40.37 | 0.71 | 5.0 | 0.01 | 0.32/0.27 | clean |
+| `13_18-boxing` | boxing | 25.03 | 0.71 | 5.0 | 0.02 | 0.48/0.52 | clean |
+| `141_10-toss-and-catch` | idle/style (subj 141) | 4.27 | 0.72 | 9.3 | 0.04 | 0.52/0.48 | fit>=8cm, strain=15.4(RightShin) |
+| `141_11-throw-and-catch` | idle/style (subj 141) | 5.73 | 0.72 | 9.4 | 0.05 | 0.50/0.51 | fit>=8cm, strain=16.5(RightShin) |
+| `137_08-chicken-walk` | idle/style (subj 137) | 16.17 | 0.73 | 6.9 | 0.33 | 0.70/0.64 | clean |
+| `137_24-graceful-lady-walk` | idle/style (subj 137) | 9.97 | 0.73 | 4.9 | 0.54 | 0.61/0.59 | clean |
+| `137_36-sexy-lady-pick-up` | idle/style (subj 137) | 21.33 | 0.73 | 6.1 | 0.13 | 0.91/0.90 | strain=5.0(LeftHand) |
+| `137_09-dinosaur-coffee-mug` | idle/style (subj 137) | 20.60 | 0.74 | 5.4 | 0.18 | 0.89/0.85 | strain=3.0(LeftHand) |
+| `60_12-salsa-dance` | dance: salsa | 28.20 | 0.74 | 5.0 | 0.01 | 0.63/0.61 | strain=11.5(LeftHand) |
+| `06_06-basketball-backward-dribble` | basketball | 3.37 | 0.75 | 6.3 | 1.13 | 0.48/0.45 | strain=4.8(LeftHand) |
+| `140_06-idle` | idle/style (subj 140) | 29.70 | 0.76 | 4.7 | 0.01 | 0.95/0.94 | strain=2.8(LeftHand) |
+| `15_13-boxing` | boxing | 77.77 | 0.76 | 3.9 | 0.00 | 0.86/0.85 | strain=11.1(RightHand) |
+| `17_10-boxing` | boxing | 23.23 | 0.76 | 4.9 | 0.04 | 0.35/0.38 | strain=11.1(RightForeArm) |
+| `31_01-basketball-signals` | basketball | 33.00 | 0.76 | 6.3 | 0.00 | 1.00/1.00 | strain=3.0(LeftHand) |
+| `60_06-salsa-dance` | dance: salsa | 29.57 | 0.76 | 5.0 | 0.03 | 0.60/0.58 | strain=9.7(RightHand) |
+| `141_06-jump-twist` | idle/style (subj 141) | 5.47 | 0.77 | 9.2 | 0.02 | 0.38/0.39 | upstream:feet slide 0.0295 m/s more than the source, fit>=8cm, strain=13.6(LeftArm) |
+| `22_13-a-passes-soda-to-b-both-drink-2-subjects-subject` | drinking | 7.70 | 0.77 | 3.9 | 0.00 | 0.99/0.99 | strain=5.2(LeftHand) |
+| `29_02-basketball-signals` | basketball | 26.03 | 0.77 | 3.2 | 0.00 | 1.00/1.00 | strain=4.4(RightHand) |
+| `124_03-basketball-shoot` | basketball | 8.03 | 0.78 | 3.6 | 0.02 | 0.74/0.83 | strain=6.1(RightHand) |
+| `137_22-graceful-lady-pick-up` | idle/style (subj 137) | 13.70 | 0.78 | 5.5 | 0.19 | 0.87/0.84 | strain=2.9(LeftHand) |
+| `30_07-basketball-signals` | basketball | 26.33 | 0.78 | 5.1 | 0.00 | 1.00/0.97 | strain=5.6(RightHand) |
+| `11_01-soccer-kick-ball` | soccer | 5.00 | 0.79 | 5.1 | 0.61 | 0.69/0.57 | strain=3.1(RightArm) |
+| `13_07-unscrew-bottlecap-drink-soda` | drinking | 12.13 | 0.79 | 4.5 | 0.00 | 0.98/0.99 | strain=5.1(LeftHand) |
+| `13_32-forward-jump` | jumping | 2.83 | 0.79 | 5.8 | 0.44 | 0.76/0.76 | strain=2.2(LeftHand) |
+| `141_05-jump-sideways` | idle/style (subj 141) | 1.93 | 0.79 | 9.1 | 0.07 | 0.36/0.40 | fit>=8cm, strain=9.2(RightShin) |
+| `60_04-salsa-dance` | dance: salsa | 31.20 | 0.79 | 5.2 | 0.06 | 0.67/0.65 | strain=11.0(RightHand) |
+| `10_01-soccer-kick-ball` | soccer | 6.70 | 0.80 | 3.8 | 0.24 | 0.91/0.77 | strain=8.9(LeftHand) |
+| `139_11-run-to-sneak` | sneaking | 2.70 | 0.80 | 6.9 | 1.41 | 0.51/0.59 | clean |
+| `13_42-jump` | jumping | 3.37 | 0.80 | 6.1 | 0.05 | 0.74/0.76 | strain=2.0(LeftHand) |
+| `141_26-curtsey` | idle/style (subj 141) | 3.33 | 0.80 | 9.4 | 0.58 | 0.19/0.19 | fit>=8cm, strain=21.8(RightShin) |
+| `143_22-catch-and-throw-football` | football | 9.13 | 0.80 | 5.1 | 0.06 | 0.63/0.61 | strain=2.3(LeftHand) |
+| `56_05-vignettes-walk-drink-water-run-jog-jump-wipe-win` | drinking | 61.37 | 0.80 | 5.7 | 0.02 | 0.69/0.69 | strain=12.3(RightHand) |
+| `60_03-salsa-dance` | dance: salsa | 30.53 | 0.80 | 5.0 | 0.05 | 0.68/0.64 | strain=11.3(RightHand) |
+| `137_40-strong-man-pick-up` | idle/style (subj 137) | 17.00 | 0.82 | 5.4 | 0.17 | 0.87/0.86 | clean |
+| `33_01-football-throw-catch-2-subjects-subject-a` | football | 45.10 | 0.82 | 3.6 | 0.00 | 0.93/0.83 | strain=33.1(LeftHand) |
+| `34_01-football-throw-catch-2-subjects-subject-b` | football | 45.10 | 0.82 | 6.5 | 0.00 | 0.88/0.91 | strain=33.8(LeftHand) |
+| `41_11-basketball-signals` | basketball | 26.30 | 0.82 | 5.1 | 0.00 | 0.96/1.00 | strain=9.7(RightHand) |
+| `137_03-cat-wait` | idle/style (subj 137) | 54.53 | 0.83 | 5.2 | 0.01 | 0.90/0.87 | strain=4.2(LeftHand) |
+| `137_21-graceful-lady-coffee-mug` | idle/style (subj 137) | 15.97 | 0.83 | 4.7 | 0.22 | 0.89/0.86 | clean |
+| `137_26-normal-coffee-mug` | idle/style (subj 137) | 13.13 | 0.83 | 5.0 | 0.26 | 0.85/0.85 | strain=2.3(RightHand) |
+| `13_11-forward-jump` | jumping | 3.50 | 0.83 | 5.7 | 0.36 | 0.80/0.82 | clean |
+| `141_21-shrug` | idle/style (subj 141) | 2.30 | 0.83 | 8.6 | 0.02 | 0.93/0.71 | fit>=8cm, strain=3.3(LeftHand) |
+| `141_33-walk-sideways-foot-to-foot` | idle/style (subj 141) | 8.87 | 0.83 | 8.8 | 0.02 | 0.35/0.32 | fit>=8cm, strain=7.0(RightShin) |
+| `30_01-basketball-signals` | basketball | 26.97 | 0.83 | 5.1 | 0.00 | 1.00/0.98 | strain=5.9(RightHand) |
+| `40_12-basketball-signals` | idle/style (subj 40) | 70.33 | 0.83 | 5.0 | 0.00 | 1.00/0.96 | strain=11.5(RightHand) |
+| `62_12-hard-days-drink` | drinking | 16.43 | 0.83 | 3.0 | 0.01 | 0.87/0.87 | upstream:1 frames with a knee bent backwards that the source does not have, strain=9.0(LeftHand) |
+| `137_23-graceful-lady-wait` | idle/style (subj 137) | 37.93 | 0.84 | 4.2 | 0.01 | 0.90/0.91 | clean |
+| `137_27-normal-pick-up` | idle/style (subj 137) | 9.70 | 0.84 | 5.6 | 0.26 | 0.83/0.79 | clean |
+| `141_07-walk-up-and-over` | idle/style (subj 141) | 2.50 | 0.84 | 9.4 | 1.37 | 0.27/0.21 | fit>=8cm, strain=5.7(RightShin) |
+| `141_31-walk-backwards` | idle/style (subj 141) | 5.63 | 0.84 | 9.9 | 0.05 | 0.30/0.24 | fit>=8cm, strain=7.4(RightShin) |
+| `31_05-basketball-signals` | basketball | 26.53 | 0.84 | 6.2 | 0.00 | 1.00/0.97 | strain=3.9(RightHand) |
+| `41_10-basketball-signals` | basketball | 32.60 | 0.84 | 5.1 | 0.00 | 0.97/1.00 | strain=7.5(RightHand) |
+| `137_17-gangly-teen-coffee-mug` | idle/style (subj 137) | 16.27 | 0.85 | 5.6 | 0.21 | 0.84/0.81 | strain=2.3(RightHand) |
+| `13_41-jump` | jumping | 3.10 | 0.85 | 6.2 | 0.06 | 0.72/0.74 | clean |
+| `14_03-boxing` | boxing | 46.17 | 0.85 | 4.3 | 0.01 | 0.42/0.32 | clean |
+| `16_07-forward-jump` | jumping | 3.53 | 0.85 | 4.6 | 0.35 | 0.77/0.78 | clean |
+| `137_18-gangly-teen-pick-up` | idle/style (subj 137) | 11.67 | 0.86 | 5.6 | 0.24 | 0.85/0.79 | strain=2.4(LeftArm) |
+| `141_03-run` | idle/style (subj 141) | 1.93 | 0.86 | 9.3 | 2.94 | 0.36/0.41 | upstream:feet slide 0.0306 m/s more than the source, fit>=8cm, strain=10.2(RightShin) |
+| `14_02-boxing` | boxing | 45.23 | 0.86 | 4.2 | 0.00 | 0.42/0.36 | strain=4.0(RightHand) |
+| `23_13-a-passes-soda-to-b-both-drink-2-subjects-subject` | drinking | 7.70 | 0.86 | 3.7 | 0.01 | 0.99/0.99 | strain=6.9(RightHand) |
+| `40_06-climb-step-over-sit-on-jump-over-stepstool` | idle/style (subj 40) | 54.90 | 0.86 | 5.8 | 0.01 | 0.64/0.64 | strain=10.2(RightHand) |
+| `139_33-sneaking` | sneaking | 25.00 | 0.87 | 8.2 | 0.12 | 0.72/0.74 | fit>=8cm |
+| `16_05-forward-jump` | jumping | 2.50 | 0.87 | 4.5 | 0.43 | 0.73/0.75 | clean |
+| `29_07-basketball-signals` | basketball | 26.27 | 0.87 | 3.3 | 0.00 | 1.00/1.00 | strain=3.7(RightHand) |
+| `40_08-climb-step-over-jump-over-stepstool` | idle/style (subj 40) | 58.03 | 0.87 | 5.6 | 0.01 | 0.61/0.67 | strain=2.6(LeftLeg) |
+| `86_14-bouncing-basketball-shooting-basketball-dribble` | basketball | 50.50 | 0.87 | 5.7 | 0.02 | 0.62/0.58 | upstream:feet slide 0.0234 m/s more than the source, strain=9.7(RightHand) |
+| `137_16-drunk-walk` | idle/style (subj 137) | 12.80 | 0.88 | 5.1 | 0.41 | 0.62/0.60 | clean |
+| `139_31-sneaking` | sneaking | 17.57 | 0.88 | 7.7 | 0.12 | 0.65/0.67 | strain=2.1(RightHand) |
+| `103_08-xtra-fancy-charleston` | dance: charleston | 4.67 | 0.89 | 4.7 | 0.10 | 0.32/0.39 | upstream:feet slide 0.0258 m/s more than the source, strain=6.7(RightHand) |
+| `137_12-dinosaur-walk` | idle/style (subj 137) | 16.43 | 0.89 | 5.8 | 0.32 | 0.65/0.62 | strain=3.2(LeftHand) |
+| `14_01-boxing` | boxing | 46.63 | 0.89 | 4.0 | 0.01 | 0.56/0.60 | clean |
+| `40_10-wait-for-bus` | idle/style (subj 40) | 51.80 | 0.89 | 5.3 | 0.01 | 0.83/0.83 | strain=10.4(RightHand) |
+| `93_08-xtra-fancy-charleston` | dance: charleston | 4.67 | 0.89 | 4.7 | 0.10 | 0.32/0.39 | upstream:feet slide 0.0258 m/s more than the source, strain=6.7(RightHand) |
+| `40_07-climb-step-over-jump-over-stepstool` | idle/style (subj 40) | 57.37 | 0.90 | 5.6 | 0.01 | 0.60/0.64 | clean |
+| `13_39-jump` | jumping | 2.97 | 0.91 | 6.4 | 0.02 | 0.76/0.79 | clean |
+| `141_32-walk-sideways-cross-legs` | idle/style (subj 141) | 7.43 | 0.91 | 8.9 | 0.04 | 0.29/0.23 | fit>=8cm, strain=6.7(RightShin) |
+| `124_08-baseball-bunt` | baseball | 6.57 | 0.92 | 4.6 | 0.03 | 0.80/0.97 | strain=2.6(LeftHand) |
+| `137_28-normal-wait` | idle/style (subj 137) | 31.03 | 0.92 | 5.1 | 0.01 | 0.90/0.86 | strain=2.6(LeftHand) |
+| `139_29-sneaking` | sneaking | 17.57 | 0.92 | 6.9 | 0.02 | 0.73/0.74 | clean |
+| `16_06-forward-jump` | jumping | 3.43 | 0.92 | 4.4 | 0.37 | 0.82/0.82 | strain=2.9(RightHand) |
+| `40_09-climb-step-over-jump-over-stepstool` | idle/style (subj 40) | 43.10 | 0.92 | 5.6 | 0.01 | 0.60/0.64 | strain=2.7(RightHand) |
+| `09_08-run` | running | 1.10 | 0.94 | 4.6 | 3.22 | 0.03/0.09 | upstream:feet slide 0.0222 m/s more than the source, strain=3.2(RightHand) |
+| `09_10-run` | running | 1.13 | 0.94 | 4.6 | 1.84 | 0.06/0.12 | strain=3.0(RightHand) |
+| `137_19-gangly-teen-wait` | idle/style (subj 137) | 44.37 | 0.94 | 5.6 | 0.01 | 0.83/0.81 | strain=5.9(LeftHand) |
+| `26_02-basketball-signals` | basketball | 50.50 | 0.94 | 3.4 | 0.00 | 1.00/0.97 | strain=4.5(LeftHand) |
+| `27_02-basketball-signals` | basketball | 29.73 | 0.94 | 4.0 | 0.00 | 0.99/1.00 | strain=2.1(RightHand) |
+| `40_11-wait-for-bus` | idle/style (subj 40) | 50.20 | 0.94 | 5.3 | 0.01 | 0.81/0.81 | strain=10.4(RightHand) |
+| `141_23-shake-hands` | idle/style (subj 141) | 2.17 | 0.97 | 9.1 | 0.84 | 0.35/0.22 | fit>=8cm, strain=12.9(RightShin) |
+| `137_38-sexy-lady-walk` | idle/style (subj 137) | 16.87 | 0.98 | 5.7 | 0.30 | 0.75/0.68 | clean |
+| `139_34-sneaking` | sneaking | 9.37 | 0.98 | 7.2 | 0.31 | 0.82/0.83 | strain=2.3(RightHand) |
+| `140_07-idle` | idle/style (subj 140) | 10.33 | 0.98 | 4.6 | 0.01 | 0.99/0.99 | strain=2.4(RightHand) |
+| `06_10-basketball-forward-dribble-90-degree-left-turns` | basketball | 9.30 | 0.99 | 6.0 | 0.36 | 0.70/0.72 | strain=5.8(LeftHand) |
+| `06_12-basketball-forward-dribble-90-degree-right-turns` | basketball | 10.20 | 0.99 | 5.7 | 0.39 | 0.68/0.72 | strain=12.2(LeftHand) |
+| `02_01-walk` | walking | 2.90 | 1.00 | 3.6 | 1.16 | 0.55/0.43 | clean |
+| `02_02-walk` | walking | 2.50 | 1.00 | 3.7 | 1.61 | 0.47/0.39 | clean |
+| `02_03-run-jog` | running | 1.47 | 1.00 | 3.6 | 2.55 | 0.14/0.14 | upstream:feet slide 0.0215 m/s more than the source, strain=6.0(RightHand) |
+| `05_01-walk` | dance: ballet (subj 5) | 5.00 | 1.00 | 4.8 | 0.89 | 0.49/0.53 | clean |
+| `06_01-walk` | walking | 4.13 | 1.00 | 4.9 | 1.00 | 0.51/0.48 | strain=5.7(LeftHand) |
+| `06_02-basketball-forward-dribble` | basketball | 6.03 | 1.00 | 5.3 | 0.78 | 0.64/0.64 | strain=5.6(LeftHand) |
+| `06_03-basketball-forward-dribble` | basketball | 4.43 | 1.00 | 5.5 | 0.91 | 0.54/0.53 | strain=6.2(LeftHand) |
+| `06_04-basketball-forward-dribble` | basketball | 3.33 | 1.00 | 5.1 | 1.29 | 0.46/0.43 | strain=9.6(LeftHand) |
+| `06_05-basketball-forward-dribble` | basketball | 3.23 | 1.00 | 5.3 | 1.16 | 0.45/0.46 | strain=6.5(LeftHand) |
+| `06_11-basketball-forward-dribble-90-degree-right-turns` | basketball | 9.57 | 1.00 | 5.6 | 0.41 | 0.67/0.72 | strain=5.3(LeftHand) |
+| `07_01-walk` | walking | 2.67 | 1.00 | 3.2 | 1.39 | 0.39/0.52 | strain=3.3(RightHand) |
+| `07_02-walk` | walking | 2.77 | 1.00 | 3.2 | 1.36 | 0.41/0.51 | strain=2.5(LeftHand) |
+| `07_03-walk` | walking | 3.50 | 1.00 | 3.3 | 1.05 | 0.50/0.52 | strain=2.1(RightHand) |
+| `07_04-slow-walk` | walking | 3.77 | 1.00 | 3.4 | 0.96 | 0.49/0.54 | strain=2.8(RightHand) |
+| `07_05-slow-walk` | walking | 4.33 | 1.00 | 3.3 | 1.00 | 0.57/0.45 | strain=2.9(RightHand) |
+| `07_06-walk` | walking | 3.50 | 1.00 | 3.2 | 1.28 | 0.49/0.48 | clean |
+| `07_07-walk` | walking | 3.20 | 1.00 | 3.3 | 1.36 | 0.41/0.52 | strain=2.4(RightHand) |
+| `07_08-walk` | walking | 3.03 | 1.00 | 3.3 | 1.41 | 0.45/0.47 | clean |
+| `07_09-walk` | walking | 2.57 | 1.00 | 3.2 | 1.55 | 0.47/0.40 | clean |
+| `07_10-walk` | walking | 2.53 | 1.00 | 3.3 | 1.66 | 0.47/0.41 | strain=2.3(LeftHand) |
+| `07_11-walk` | walking | 2.67 | 1.00 | 3.3 | 1.70 | 0.42/0.42 | strain=2.0(RightHand) |
+| `09_01-run` | running | 1.27 | 1.00 | 4.5 | 3.34 | 0.11/0.11 | strain=3.5(RightHand) |
+| `09_02-run` | running | 1.10 | 1.00 | 4.5 | 3.35 | 0.09/0.09 | upstream:feet slide 0.045 m/s more than the source, strain=3.1(RightHand) |
+| `09_03-run` | running | 1.10 | 1.00 | 4.5 | 3.26 | 0.06/0.03 | upstream:feet slide 0.0384 m/s more than the source, strain=3.0(RightHand) |
+| `09_04-run` | running | 1.17 | 1.00 | 4.6 | 3.41 | 0.11/0.06 | strain=3.4(RightHand) |
+| `09_05-run` | running | 1.23 | 1.00 | 4.6 | 3.25 | 0.11/0.11 | strain=5.3(RightHand) |
+| `09_06-run` | running | 1.20 | 1.00 | 4.5 | 3.45 | 0.06/0.08 | strain=3.9(RightHand) |
+| `09_07-run` | running | 1.17 | 1.00 | 4.5 | 3.26 | 0.14/0.06 | upstream:feet slide 0.0236 m/s more than the source, strain=2.3(RightHand) |
+| `09_09-run` | running | 1.30 | 1.00 | 4.6 | 3.27 | 0.13/0.08 | upstream:feet slide 0.0238 m/s more than the source, strain=6.2(LeftHand) |
+| `09_11-run` | running | 1.40 | 1.00 | 4.6 | 3.34 | 0.10/0.10 | upstream:feet slide 0.0382 m/s more than the source, strain=3.4(RightHand) |
+| `137_04-cat-walk` | idle/style (subj 137) | 16.17 | 1.00 | 4.9 | 0.33 | 0.71/0.66 | strain=2.5(LeftHand) |
+| `137_20-gangly-teen-walk` | idle/style (subj 137) | 13.40 | 1.00 | 5.4 | 0.40 | 0.65/0.62 | clean |
+| `137_29-normal-walk` | idle/style (subj 137) | 9.43 | 1.00 | 5.3 | 0.55 | 0.60/0.56 | clean |
+| `137_42-strong-man-walk` | idle/style (subj 137) | 18.20 | 1.00 | 4.9 | 0.30 | 0.69/0.63 | clean |
+| `13_40-jump` | jumping | 2.70 | 1.00 | 6.1 | 0.02 | 0.73/0.75 | clean |
+| `141_27-mope` | idle/style (subj 141) | 4.67 | 1.00 | 8.8 | 0.55 | 0.41/0.45 | fit>=8cm, strain=8.6(LeftShin) |
+| `16_01-jump` | jumping | 2.70 | 1.00 | 4.4 | 0.02 | 0.79/0.78 | clean |
+| `16_02-jump` | jumping | 3.90 | 1.00 | 4.3 | 0.00 | 0.83/0.85 | clean |
+| `16_03-high-jump` | jumping | 3.43 | 1.00 | 4.6 | 0.05 | 0.73/0.75 | clean |
+| `16_04-high-jump` | jumping | 3.20 | 1.00 | 4.4 | 0.05 | 0.75/0.75 | strain=2.1(LeftHand) |
+| `16_08-run-jog-sudden-stop` | running | 2.03 | 1.00 | 4.1 | 1.53 | 0.49/0.49 | clean |
+| `16_35-run-jog` | running | 1.37 | 1.00 | 3.9 | 2.72 | 0.12/0.10 | clean |
+| `16_36-run-jog` | running | 1.60 | 1.00 | 3.8 | 2.62 | 0.10/0.12 | upstream:feet slide 0.022 m/s more than the source |
+| `40_02-navigate-walk-forward-backward-on-a-diagonal` | idle/style (subj 40) | 41.63 | 1.00 | 5.4 | 0.04 | 0.58/0.61 | clean |
+| `40_03-navigate-walk-forward-backward-on-a-diagonal` | idle/style (subj 40) | 51.60 | 1.00 | 5.4 | 0.02 | 0.58/0.59 | clean |
+| `40_04-navigate-walk-forward-backward-on-a-diagonal` | idle/style (subj 40) | 49.17 | 1.00 | 5.4 | 0.03 | 0.56/0.58 | clean |
+| `40_05-navigate-walk-forward-backward-on-a-diagonal` | idle/style (subj 40) | 50.73 | 1.00 | 5.4 | 0.00 | 0.57/0.58 | strain=2.2(LeftHand) |
+
+## 4. Next Steps
+
+1. **Wave 1b (Colab):** set up `Kimodo-SOMA-RP-v1.2` (once Andreas accepts Meta Llama 3 terms), convert 10 takes (incl. 3 hockey), run `rehearse --study` beside CMU walk/soccer/basketball takes.
+2. **Wave 2 (idle & daily life):** download `100STYLE.zip` (1.47 GB, CC BY 4.0) for idles/transitions and combine with CMU `137`, `140`, `141`, `40`, `13`, `79`; investigate `LeftHand`/`RightHand` peak strain and `subj 141` `fit_off_cm` in `fit.rs`.
+3. **Wave 3 (ball sports & golf):** build `Family` modules for golf (`63`/`64`, `near_ours=0.33`), basketball (`0.74`), soccer (`0.72`), football (`0.71`), baseball (`0.66`).
+4. **Wave 4 (dance):** AIST++ *annotations only* (306 MB, CC BY 4.0; never videos/music) + CMU salsa/charleston/ballet (`0.37`-`0.66`).
+5. **Wave 5 (ice hockey):** compare `hockey.rs` against published kinematics (no open hockey mocap found yet; FS-Jump3D/AthletePose3D are Heap 2).
+6. **Remaining CMU `skeleton/` takes:** 2,043 non-breakdance takes (~1.0 GB) remain unmeasured; measure in batches under 1 GB temp disk and delete immediately after.
