@@ -2125,7 +2125,7 @@ impl Renderer {
         let scale = target.render_scale.clamp(0.25, 2.0);
         let iw = ((target.width as f32 * scale).round() as u32).max(16);
         let ih = ((target.height as f32 * scale).round() as u32).max(16);
-        steps::at(Step::Prepare);
+        steps::at(Step::Meet);
         let sight = self.far.then(|| crate::far::Sight::new(frame.view.eye, frame.view.fov_deg, ih));
         let draws = self.prepare_dyn(&frame.draws, &frame.textured, sight);
         self.trample.clone_from(&frame.trample);
@@ -2306,20 +2306,20 @@ impl Renderer {
         c.moved.clear();
         let mut moved: Vec<Arc<Mesh>> = Vec::new();
         // a look takes a walk over all of a mesh: several threads, and once per mesh
-        let looks: HashMap<usize, u64> = if self.mover.on() {
+        let looks: HashMap<usize, (Option<u64>, (Vec3, Vec3))> = {
+            let on = self.mover.on();
             let new: HashMap<usize, &Arc<Mesh>> = draws
                 .iter()
                 .filter(|d| d.skin.is_none())
                 .map(|d| &d.mesh)
                 .chain(textured.iter().filter(|d| d.skin.is_none()).map(|d| &d.mesh))
                 .map(|m| (Arc::as_ptr(m) as usize, m))
-                .filter(|(key, m)| !m.vertices.is_empty() && c.meshes.get(key).is_none_or(|e| e.gpu.is_none() && e.look.is_none()))
+                .filter(|(key, m)| !m.vertices.is_empty() && c.meshes.get(key).is_none_or(|e| on && e.gpu.is_none() && e.look.is_none()))
                 .collect();
             let new: Vec<_> = new.into_iter().collect();
-            crate::workers::each(&new, |(key, m)| (*key, crate::gpu_move::look_of(m))).into_iter().collect()
-        } else {
-            HashMap::new()
+            crate::workers::each(&new, |(key, m)| (*key, (on.then(|| crate::gpu_move::look_of(m)), m.bounds()))).into_iter().collect()
         };
+        steps::at(Step::Prepare);
         let all = draws.iter().map(|d| (&d.mesh, d.model, None, d.skin.as_ref())).chain(textured.iter().enumerate().map(|(k, d)| (&d.mesh, d.model, Some(k), d.skin.as_ref())));
         // textured draws carry their wetness in the instance's spare `tint.w`
         for (mesh, model, tex, skin) in all {
@@ -2332,8 +2332,9 @@ impl Renderer {
             }
             let key = Arc::as_ptr(&d.mesh) as usize;
             let e = c.meshes.entry(key).or_insert_with(|| {
-                let (lo, hi) = d.mesh.bounds();
-                DynEntry { _weak: Arc::downgrade(&d.mesh), gpu: None, last: 0, streak: 0, center: (lo + hi) * 0.5, radius: (hi - lo).length() * 0.5, far: Default::default(), look: looks.get(&key).copied() }
+                let known = looks.get(&key);
+                let (lo, hi) = known.map_or_else(|| d.mesh.bounds(), |k| k.1);
+                DynEntry { _weak: Arc::downgrade(&d.mesh), gpu: None, last: 0, streak: 0, center: (lo + hi) * 0.5, radius: (hi - lo).length() * 0.5, far: Default::default(), look: known.and_then(|k| k.0) }
             });
             if e.last + 1 == frame {
                 e.streak += 1;
@@ -2375,6 +2376,7 @@ impl Renderer {
             inst.push(InstanceRaw::from_mat(d.model, [1.0; 3], tex.map_or(0.0, |k| textured[k].wet.clamp(0.0, 1.0))));
         }
         c.meshes.retain(|_, e| e.stays(frame));
+        steps::at(Step::Pack);
         let dev = &self.device;
         let q = &self.queue;
         let grow = |slot: &mut Option<(wgpu::Buffer, u64)>, bytes: &[u8], usage: wgpu::BufferUsages, label: &str| {
@@ -2626,6 +2628,7 @@ impl Renderer {
         let has_dyn = (!draws.is_empty() || !textured.is_empty()) && !self.dyn_cache.items.is_empty();
         let has_tex = !textured.is_empty() && has_dyn;
         let t_ocean = tp.elapsed();
+        steps::at(Step::Ground);
         // ---- ground foliage: stream the tiles around the eye (all at once for captures,
         // a few per frame live) and re-upload the thinned instance lists when the eye moved
         if let Some(gr) = self.grass.as_mut() {
@@ -2733,6 +2736,7 @@ impl Renderer {
         let final_pipe = &this.final_pipes[&out_format];
 
         // ---- camera
+        steps::at(Step::Frame);
         let aspect = iw as f32 / ih as f32;
         let near = view.near();
         let proj = Mat4::perspective_infinite_reverse_rh(view.fov_deg.to_radians(), aspect, near);
@@ -2828,6 +2832,7 @@ impl Renderer {
             foreplay_render::gpu_foliage_cull::GpuCullUniforms::from_frustum(&fr, view.eye, 0, Vec3::ZERO, view.time)
         };
         let sky_t = std::time::Instant::now();
+        steps::at(Step::Skyline);
         let skyline = if this.skyline { foreplay_tryst::skyline::Skyline::look(view.eye, 2600.0, |x, z| this.ground.low(x, z)) } else { Default::default() };
         let sky_t = sky_t.elapsed();
         let hidden: [std::sync::atomic::AtomicUsize; 4] = Default::default();
@@ -2836,6 +2841,7 @@ impl Renderer {
         // `FP_HOODS=0` looks at every single thing
         let whole = !fenv.hoods_on;
         let zoom = (view.fov_deg.to_radians() * 0.5).tan() / 30.0_f32.to_radians().tan();
+        steps::at(Step::Choose);
         // whether anything in the neighbourhood could be drawn at all
         let hood_counts = |s: &GpuSet, h: &crate::cull::Hood| -> bool {
             // they swim somewhere else
@@ -2955,7 +2961,6 @@ impl Renderer {
             }
             [vis, shadow, near]
         };
-        steps::at(Step::Choose);
         let culled: Vec<[Vec<InstanceRaw>; 3]> = match crate::workers::pool() {
             Some(pool) => pool.install(|| items.par_iter().map(cull_item).collect()),
             None => items.iter().map(cull_item).collect(),

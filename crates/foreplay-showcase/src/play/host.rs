@@ -489,7 +489,7 @@ mod tests {
                 culls.push(s.renderer.last_encode_ms.0[1]);
             }
             culls.sort_by(f32::total_cmp);
-            println!("{at} FP_HOODS={hoods}: {:.2} ms, {:?} things", culls[2], s.renderer.last_instances);
+            println!("{at} FP_HOODS={hoods}: {:.2} ms, {:?} things; {}", culls[2], s.renderer.last_instances, crate::steps::spent(5));
             if let Some(d) = std::env::var_os("FP_SHOTS") {
                 s.frame(0.0).save(Path::new(&d).join(format!("hoods-{at}-{}.png", seen.len()))).expect("save");
             }
