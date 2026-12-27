@@ -17,12 +17,14 @@ use crate::dynamics::{CausalEnvSample, FloraDynamicState};
 use crate::env::Light;
 use crate::grow::{BarkVertex, LEAF_CAP, LEVELS, Leaf, TreeModel};
 use crate::omm::{
-    LeafCardOmmGrid, LeafQuadOmmGpu, bake_all_species_card_omm, bake_all_species_omm,
+    LeafCardOmmGrid, LeafQuadOmm256Gpu, LeafQuadOmmGpu, WGSL_SOFTWARE_OMM_256,
+    bake_all_species_card_omm, bake_all_species_omm, bake_all_species_omm_256,
 };
 use crate::species;
 use crate::splat::{
-    FarCanopyHierarchy, LightFieldKan2KiB, RelightableFloraSplat48,
-    bake_all_species_light_field_kan, bake_tree_canopy_splats,
+    FarCanopyHierarchy, ImpostorOutlineLut, ImpostorParallaxHit, ImpostorSilhouetteStrip,
+    LightFieldKan2KiB, RelightableFloraSplat48, WGSL_IMPOSTOR_SILHOUETTE_STRIP,
+    bake_all_species_light_field_kan, bake_tree_canopy_splats, reconstruct_impostor_parallax_cpu,
 };
 use crate::world::{Forest, Instance};
 use bevy_math::{Mat4, Vec3, Vec4};
@@ -196,16 +198,19 @@ pub struct RenderStats {
 #[derive(Clone, Debug, Default)]
 pub struct FloraGpuPack {
     pub species_omm: Vec<LeafQuadOmmGpu>,
+    pub species_omm_256: Vec<LeafQuadOmm256Gpu>,
     pub species_card_omm: Vec<LeafCardOmmGrid>,
     pub species_kan: Vec<LightFieldKan2KiB>,
     pub archetype_splats: Vec<RelightableFloraSplat48>,
     pub archetype_splat_ranges: Vec<[u32; 2]>,
     pub far_hierarchy: FarCanopyHierarchy,
+    pub impostor_outlines: Vec<ImpostorOutlineLut>,
 }
 
 impl FloraGpuPack {
-    /// Bake all species OMM masks, 2 KiB LightField KAN tables, 48 B relightable canopy
-    /// splats, and hierarchical far-canopy voxel aggregates for `models` and `forest`.
+    /// Bake all species OMM masks (`64`, `256`, and `2×2` grid), 2 KiB LightField KAN tables,
+    /// 48 B relightable canopy splats, hierarchical far-canopy voxel aggregates, and `16×18`
+    /// 8-strip impostor silhouette LUTs for `models` and `forest`.
     #[must_use]
     pub fn bake(
         models: &[TreeModel],
@@ -214,10 +219,12 @@ impl FloraGpuPack {
         fine_cell_m: f32,
     ) -> Self {
         let species_omm = bake_all_species_omm();
+        let species_omm_256 = bake_all_species_omm_256();
         let species_card_omm = bake_all_species_card_omm();
         let species_kan = bake_all_species_light_field_kan(Some(models));
         let mut archetype_splats = Vec::new();
         let mut archetype_splat_ranges = Vec::with_capacity(models.len());
+        let mut impostor_outlines = Vec::with_capacity(models.len());
         let mut a = 0usize;
         for (si, sp) in species::ALL.iter().enumerate() {
             for _ in 0..species::VARIANTS[si] {
@@ -227,6 +234,7 @@ impl FloraGpuPack {
                     let count = baked.len() as u32;
                     archetype_splats.extend(baked);
                     archetype_splat_ranges.push([start, count]);
+                    impostor_outlines.push(ImpostorOutlineLut::bake_from_tree_model(m));
                 }
                 a += 1;
             }
@@ -234,13 +242,123 @@ impl FloraGpuPack {
         let far_hierarchy = FarCanopyHierarchy::build_from_forest(forest, models, fine_cell_m);
         Self {
             species_omm,
+            species_omm_256,
             species_card_omm,
             species_kan,
             archetype_splats,
             archetype_splat_ranges,
             far_hierarchy,
+            impostor_outlines,
         }
     }
+
+    /// Lookup tight `8`-strip impostor silhouette bounds for archetype `arch_idx` along `view_dir`.
+    #[must_use]
+    pub fn impostor_strips(
+        &self,
+        arch_idx: usize,
+        view_dir: Vec3,
+    ) -> [ImpostorSilhouetteStrip; crate::splat::IMPOSTOR_OUTLINE_STRIPS] {
+        self.impostor_outlines.get(arch_idx).map_or_else(
+            || ImpostorOutlineLut::full_square().lookup_strips(view_dir),
+            |lut| lut.lookup_strips(view_dir),
+        )
+    }
+}
+
+/// WGSL `ImpostorSilhouetteStrip` + iterative depth-parallax reconstruction pass for `foreplay-flora`.
+pub const WGSL_FLORA_IMPOSTOR_STRIP_RECONSTRUCT: &str = r#"
+struct FloraImpostorStrip {
+    bounds: vec4<f32>,
+};
+
+fn flora_impostor_strip_pos(strip: FloraImpostorStrip, corner: u32, basis_r: vec3<f32>, basis_u: vec3<f32>, centre: vec3<f32>, rad: f32) -> vec3<f32> {
+    if (strip.bounds.y <= strip.bounds.x || strip.bounds.w <= strip.bounds.z) {
+        return centre;
+    }
+    let lx = select(strip.bounds.x, strip.bounds.y, (corner == 1u) || (corner == 3u) || (corner == 4u));
+    let ly = select(strip.bounds.z, strip.bounds.w, (corner == 2u) || (corner == 4u) || (corner == 5u));
+    return centre + (basis_r * lx + basis_u * ly) * rad;
+}
+
+fn flora_impostor_parallax_trace(
+    start_uv: vec2<f32>,
+    view_local: vec3<f32>,
+    alpha_tex: texture_2d_array<f32>,
+    depth_tex: texture_2d_array<f32>,
+    samp: sampler,
+    layer: i32,
+    steps: u32,
+) -> vec4<f32> {
+    let vz = max(abs(view_local.z), 0.25);
+    let ray_step = vec2<f32>(view_local.x / vz, -view_local.y / vz);
+    var uv = start_uv;
+    let n_steps = clamp(steps, 1u, 6u);
+    var hit_depth = 0.5;
+    var hit_alpha = 0.0;
+    for (var i: u32 = 0u; i < n_steps; i = i + 1u) {
+        let la = textureSampleLevel(alpha_tex, samp, uv, layer, 0.0);
+        if (la.a <= 0.05) {
+            break;
+        }
+        let lb = textureSampleLevel(depth_tex, samp, uv, layer, 0.0);
+        hit_alpha = la.a;
+        hit_depth = lb.w / max(la.a, 0.001);
+        let delta = (0.5 - hit_depth) * 0.65 / f32(n_steps);
+        uv = clamp(uv + ray_step * delta, vec2<f32>(0.0), vec2<f32>(1.0));
+    }
+    return vec4<f32>(uv, hit_depth, hit_alpha);
+}
+"#;
+
+/// Combined WGSL module wiring [`WGSL_SOFTWARE_OMM_256`], [`WGSL_IMPOSTOR_SILHOUETTE_STRIP`],
+/// and [`WGSL_FLORA_IMPOSTOR_STRIP_RECONSTRUCT`] into a GPU compute evaluation kernel.
+#[must_use]
+pub fn flora_impostor_reconstruct_wgsl() -> String {
+    format!(
+        "{WGSL_SOFTWARE_OMM_256}\n{WGSL_IMPOSTOR_SILHOUETTE_STRIP}\n{WGSL_FLORA_IMPOSTOR_STRIP_RECONSTRUCT}\n{}",
+        r#"
+@group(0) @binding(0) var<storage, read> omm256_table: array<SoftwareOmm256>;
+@group(0) @binding(1) var<storage, read> impostor_strips: array<ImpostorSilhouetteStrip>;
+@group(0) @binding(2) var imp_alpha_tex: texture_2d_array<f32>;
+@group(0) @binding(3) var imp_depth_tex: texture_2d_array<f32>;
+@group(0) @binding(4) var imp_samp: sampler;
+@group(0) @binding(5) var<storage, read_write> recon_out: array<vec4<f32>>;
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_eval_omm256_and_impostor_strip(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if (idx >= arrayLength(&recon_out)) {
+        return;
+    }
+    let omm_count = max(arrayLength(&omm256_table), 1u);
+    let omm = omm256_table[idx % omm_count];
+    let opaque = eval_software_omm_256(omm, vec3<f32>(0.34, 0.33, 0.33));
+    let view_dir = normalize(vec3<f32>(0.0, 0.15, 1.0));
+    let lut_idx = impostor_lut_index(view_dir, idx & 7u);
+    let strip_count = max(arrayLength(&impostor_strips), 1u);
+    let strip = impostor_strips[lut_idx % strip_count];
+    let world_corner = flora_impostor_strip_pos(
+        FloraImpostorStrip(strip.bounds),
+        idx % 6u,
+        vec3<f32>(1.0, 0.0, 0.0),
+        vec3<f32>(0.0, 1.0, 0.0),
+        vec3<f32>(0.0),
+        1.0,
+    );
+    let hit = flora_impostor_parallax_trace(
+        vec2<f32>(0.5, 0.5),
+        view_dir,
+        imp_alpha_tex,
+        imp_depth_tex,
+        imp_samp,
+        0,
+        3u,
+    );
+    recon_out[idx] = vec4<f32>(world_corner.x, hit.z, hit.w, select(0.0, 1.0, opaque));
+}
+"#
+    )
 }
 
 pub struct FloraRenderer {
@@ -282,6 +400,11 @@ pub struct FloraRenderer {
     stones: crate::stones::Stones,
     /// Moss, ferns, grass and fallen leaves around the eye.
     floor: crate::floor::Floor,
+    _omm256_buf: wgpu::Buffer,
+    _impostor_strips_buf: wgpu::Buffer,
+    _recon_out_buf: wgpu::Buffer,
+    _reconstruct_bg: wgpu::BindGroup,
+    _reconstruct_pipe: wgpu::ComputePipeline,
 }
 
 impl std::fmt::Debug for FloraRenderer {
@@ -491,6 +614,36 @@ impl FloraRenderer {
             label: Some("leaf omms"),
             contents: bytemuck::cast_slice(&gpu_pack.species_card_omm),
             usage: usage_s,
+        });
+        let omm256_fallback = [LeafQuadOmm256Gpu::default()];
+        let omm256_slice: &[LeafQuadOmm256Gpu] = if gpu_pack.species_omm_256.is_empty() {
+            &omm256_fallback
+        } else {
+            &gpu_pack.species_omm_256
+        };
+        let omm256_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("leaf omm256"),
+            contents: bytemuck::cast_slice(omm256_slice),
+            usage: usage_s,
+        });
+        let mut strips_flat: Vec<ImpostorSilhouetteStrip> = gpu_pack
+            .impostor_outlines
+            .iter()
+            .flat_map(|lut| lut.strips.iter().copied())
+            .collect();
+        if strips_flat.is_empty() {
+            strips_flat.push(ImpostorSilhouetteStrip::default());
+        }
+        let impostor_strips_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("impostor silhouette strips"),
+            contents: bytemuck::cast_slice(&strips_flat),
+            usage: usage_s,
+        });
+        let recon_out_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("impostor reconstruct out"),
+            size: (64 * std::mem::size_of::<[f32; 4]>()) as u64,
+            usage: usage_s | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
         });
         let dynamic_state = FloraDynamicState::from_species_and_env(
             &species::SPRUCE,
@@ -1412,6 +1565,73 @@ impl FloraRenderer {
             .expect("the rocks' shaders and pipelines");
         let floor = crate::floor::Floor::new(&device, &queue, &shared_light, shapes.perches)
             .expect("the floor's shaders and pipelines");
+
+        let cs = wgpu::ShaderStages::COMPUTE;
+        let reconstruct_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("flora omm256 reconstruct bgl"),
+            entries: &[
+                storage_entry(0, cs, true),
+                storage_entry(1, cs, true),
+                tex_entry(2, f, d2a),
+                tex_entry(3, f, d2a),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: cs,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                storage_entry(5, cs, false),
+            ],
+        });
+        let reconstruct_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("flora omm256 reconstruct bg"),
+            layout: &reconstruct_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: omm256_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: impostor_strips_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&imp_views[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&imp_views[1]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&lin),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: recon_out_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let reconstruct_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("flora omm256 reconstruct layout"),
+            bind_group_layouts: &[Some(&reconstruct_bgl)],
+            immediate_size: 0,
+        });
+        let reconstruct_wgsl = flora_impostor_reconstruct_wgsl();
+        let reconstruct_m = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("flora omm256 reconstruct"),
+            source: wgpu::ShaderSource::Wgsl(reconstruct_wgsl.into()),
+        });
+        let reconstruct_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("flora omm256 reconstruct pipe"),
+            layout: Some(&reconstruct_layout),
+            module: &reconstruct_m,
+            entry_point: Some("cs_eval_omm256_and_impostor_strip"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
         let mut r = Self {
             device,
             queue,
@@ -1449,6 +1669,11 @@ impl FloraRenderer {
             shared_light,
             stones,
             floor,
+            _omm256_buf: omm256_buf,
+            _impostor_strips_buf: impostor_strips_buf,
+            _recon_out_buf: recon_out_buf,
+            _reconstruct_bg: reconstruct_bg,
+            _reconstruct_pipe: reconstruct_pipe,
         };
         r.upload_forest(forest);
         let t0 = std::time::Instant::now();
@@ -1548,6 +1773,27 @@ impl FloraRenderer {
             0,
             bytemuck::bytes_of(&self.dynamic_state),
         );
+    }
+
+    /// Lookup tight `8`-strip impostor silhouette bounds for `arch_idx` along `view_dir`.
+    #[must_use]
+    pub fn impostor_outline_strips(
+        &self,
+        arch_idx: usize,
+        view_dir: Vec3,
+    ) -> [ImpostorSilhouetteStrip; crate::splat::IMPOSTOR_OUTLINE_STRIPS] {
+        self.gpu_pack.impostor_strips(arch_idx, view_dir)
+    }
+
+    /// Run CPU reference iterative depth-parallax reconstruction matching `WGSL_FLORA_IMPOSTOR_STRIP_RECONSTRUCT`.
+    #[must_use]
+    pub fn reconstruct_impostor_parallax<F: Fn([f32; 2]) -> (f32, f32)>(
+        uv: [f32; 2],
+        view_local: Vec3,
+        steps: u32,
+        sampler: F,
+    ) -> Option<ImpostorParallaxHit> {
+        reconstruct_impostor_parallax_cpu(uv, view_local, steps, sampler)
     }
 
     fn base_frame(&self, light: &Light) -> FrameU {
@@ -2393,11 +2639,36 @@ mod tests {
         );
         let pack = FloraGpuPack::bake(&models, &forest, 16, 32.0);
         assert_eq!(pack.species_omm.len(), species::ALL.len());
+        assert_eq!(pack.species_omm_256.len(), species::ALL.len());
         assert_eq!(pack.species_card_omm.len(), species::ALL.len());
         assert_eq!(pack.species_kan.len(), species::ALL.len());
         assert_eq!(pack.archetype_splat_ranges.len(), models.len());
+        assert_eq!(pack.impostor_outlines.len(), models.len());
         assert!(!pack.archetype_splats.is_empty());
         assert!(!pack.far_hierarchy.fine.is_empty());
+        let strips = pack.impostor_strips(0, Vec3::Z);
+        assert_eq!(strips.len(), crate::splat::IMPOSTOR_OUTLINE_STRIPS);
+        assert!(
+            pack.impostor_outlines
+                .last()
+                .expect("understory/conifer outline")
+                .average_coverage(0.0)
+                < 0.95,
+            "impostor strips must tighten silhouette bounds"
+        );
+    }
+
+    #[test]
+    fn flora_impostor_strip_wgsl_validates_with_naga() {
+        let src = flora_impostor_reconstruct_wgsl();
+        let module = naga::front::wgsl::parse_str(&src)
+            .unwrap_or_else(|e| panic!("flora_impostor_reconstruct_wgsl parse failed: {}", e.emit_to_string(&src)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("flora_impostor_reconstruct_wgsl validation failed: {}", e.emit_to_string(&src)));
     }
 
     #[test]
@@ -2417,5 +2688,18 @@ mod tests {
                 source: wgpu::ShaderSource::Wgsl(format!("{common}\n{src}").into()),
             });
         }
+        let reconstruct_src = flora_impostor_reconstruct_wgsl();
+        let reconstruct_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("flora_impostor_reconstruct"),
+            source: wgpu::ShaderSource::Wgsl(reconstruct_src.into()),
+        });
+        let _reconstruct_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("flora_impostor_reconstruct_pipe"),
+            layout: None,
+            module: &reconstruct_mod,
+            entry_point: Some("cs_eval_omm256_and_impostor_strip"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
     }
 }
