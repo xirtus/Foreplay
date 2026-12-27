@@ -699,110 +699,14 @@ impl LeafCardOmmGrid {
 }
 
 // ============================================================================
-// SoftwareOmm256 (32 B POD = 16×16 = 256-Micro-Triangle Bitmask)
+// SoftwareOmm256 (canonical MPL-2.0 definition in foreplay-core::omm_impostor)
 // ============================================================================
 
-/// Number of micro-triangles per [`SoftwareOmm256`] triangle (`16×16` barycentric grid).
-pub const SOFTWARE_OMM_256_MICROTRIS: usize = 256;
-
-/// 2-state `Software-OMM` opacity micromap bitmask (`32` bytes = `256` micro-triangles, `16×16` grid).
-///
-/// Bit `i` (`0..256`): `1` = opaque (accept / skip alpha test), `0` = transparent (early reject).
-/// Halves micro-triangle edge length relative to [`SoftwareOmm64`], pushing sparse conifer
-/// needle and compound twig air pre-rejection well above `SoftwareOmm64`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
-pub struct SoftwareOmm256 {
-    /// `8 × u32` bitmask covering micro-triangles `0..256`.
-    pub words: [u32; 8],
-}
-
-impl Default for SoftwareOmm256 {
-    fn default() -> Self {
-        Self::all_opaque()
-    }
-}
-
-impl SoftwareOmm256 {
-    /// All 256 micro-triangles marked opaque.
-    #[inline]
-    #[must_use]
-    pub const fn all_opaque() -> Self {
-        Self {
-            words: [u32::MAX; 8],
-        }
-    }
-
-    /// All 256 micro-triangles marked transparent.
-    #[inline]
-    #[must_use]
-    pub const fn all_transparent() -> Self {
-        Self { words: [0; 8] }
-    }
-
-    /// Construct from `[u32; 8]`.
-    #[inline]
-    #[must_use]
-    pub const fn from_words(words: [u32; 8]) -> Self {
-        Self { words }
-    }
-
-    /// Returns `true` if micro-triangle `micro_idx` (`0..256`) is marked opaque.
-    #[inline]
-    #[must_use]
-    pub const fn is_opaque(self, micro_idx: u32) -> bool {
-        if micro_idx >= 256 {
-            return false;
-        }
-        let w = self.words[(micro_idx >> 5) as usize];
-        ((w >> (micro_idx & 31)) & 1) != 0
-    }
-
-    /// Set the opacity bit for micro-triangle `micro_idx` (`0..256`).
-    #[inline]
-    pub fn set_opaque(&mut self, micro_idx: u32, opaque: bool) {
-        if micro_idx >= 256 {
-            return;
-        }
-        let w = &mut self.words[(micro_idx >> 5) as usize];
-        let bit = 1u32 << (micro_idx & 31);
-        if opaque {
-            *w |= bit;
-        } else {
-            *w &= !bit;
-        }
-    }
-
-    /// Number of opaque micro-triangles (`0..=256`).
-    #[inline]
-    #[must_use]
-    pub const fn opaque_count(self) -> u32 {
-        self.words[0].count_ones()
-            + self.words[1].count_ones()
-            + self.words[2].count_ones()
-            + self.words[3].count_ones()
-            + self.words[4].count_ones()
-            + self.words[5].count_ones()
-            + self.words[6].count_ones()
-            + self.words[7].count_ones()
-    }
-
-    /// Number of transparent micro-triangles (`0..=256`) eligible for early skip.
-    #[inline]
-    #[must_use]
-    pub const fn transparent_count(self) -> u32 {
-        256 - self.opaque_count()
-    }
-
-    /// Fraction of micro-triangles early-rejected as transparent (`[0.0, 1.0]`).
-    #[inline]
-    #[must_use]
-    pub fn skip_ratio(self) -> f32 {
-        self.transparent_count() as f32 / 256.0
-    }
-}
-
-const _: () = assert!(std::mem::size_of::<SoftwareOmm256>() == 32);
+pub use foreplay_core::omm_impostor::{
+    SOFTWARE_OMM_256_MICROTRIS, SoftwareOmm256, WGSL_SOFTWARE_OMM_256, bake_software_omm_256,
+    bary_to_microtri_256_cpu, eval_software_omm_256, microtri_256_index_to_bary_center,
+    microtri_256_subsamples,
+};
 
 /// Baked `SoftwareOmm256` pair for a 2-triangle Flora leaf quad (`64 B`, `512` micro-triangles).
 #[repr(C, align(16))]
@@ -829,122 +733,6 @@ impl LeafQuadOmm256Gpu {
         let (tri, bary) = quad_uv_to_tri_bary(uv);
         !eval_software_omm_256(self.omm256[tri as usize], bary)
     }
-}
-
-/// Bijective `16×16` barycentric-to-micro-triangle index (`0..256`), matching WGSL `bary_to_microtri_256`.
-#[inline]
-#[must_use]
-pub fn bary_to_microtri_256_cpu(bary: [f32; 3]) -> u32 {
-    let u = bary[1].clamp(0.0, 1.0);
-    let v = bary[2].clamp(0.0, 1.0);
-    let su = u * 16.0;
-    let sv = v * 16.0;
-    let iv = (sv.floor() as u32).min(15);
-    let max_iu = 15 - iv;
-    let iu = (su.floor() as u32).min(max_iu);
-    let fu = su - (iu as f32);
-    let fv = sv - (iv as f32);
-    let upper = u32::from((fu + fv > 1.0) && (iu + iv < 15));
-    let row_start = iv * (32 - iv);
-    (row_start + 2 * iu + upper).min(255)
-}
-
-#[inline]
-fn microtri_256_cell(idx: u32) -> (u32, u32, bool) {
-    let clamped = idx.min(255);
-    let mut iv = 0u32;
-    let mut row_start = 0u32;
-    for r in 0..16u32 {
-        let next_start = (r + 1) * (32 - (r + 1));
-        if clamped < next_start {
-            iv = r;
-            row_start = r * (32 - r);
-            break;
-        }
-    }
-    let offset = clamped - row_start;
-    let iu = offset >> 1;
-    let upper = (offset & 1) != 0;
-    (iu, iv, upper)
-}
-
-/// Returns the barycentric `(w, u, v)` centroid of `16×16` micro-triangle `idx` in `0..256`.
-#[must_use]
-pub fn microtri_256_index_to_bary_center(idx: u32) -> [f32; 3] {
-    let (iu, iv, upper) = microtri_256_cell(idx);
-    let (uc, vc) = if !upper {
-        (
-            (iu as f32 + 1.0 / 3.0) / 16.0,
-            (iv as f32 + 1.0 / 3.0) / 16.0,
-        )
-    } else {
-        (
-            (iu as f32 + 2.0 / 3.0) / 16.0,
-            (iv as f32 + 2.0 / 3.0) / 16.0,
-        )
-    };
-    let wc = (1.0 - uc - vc).max(0.0);
-    [wc, uc, vc]
-}
-
-/// Returns 7 conservative barycentric points strictly inside `16×16` micro-triangle `idx` (`0..256`).
-#[must_use]
-pub fn microtri_256_subsamples(idx: u32) -> [[f32; 3]; 7] {
-    let (iu, iv, upper) = microtri_256_cell(idx);
-    let (v0, v1, v2) = if !upper {
-        (
-            [iu as f32 / 16.0, iv as f32 / 16.0],
-            [(iu + 1) as f32 / 16.0, iv as f32 / 16.0],
-            [iu as f32 / 16.0, (iv + 1) as f32 / 16.0],
-        )
-    } else {
-        (
-            [(iu + 1) as f32 / 16.0, iv as f32 / 16.0],
-            [(iu + 1) as f32 / 16.0, (iv + 1) as f32 / 16.0],
-            [iu as f32 / 16.0, (iv + 1) as f32 / 16.0],
-        )
-    };
-    let from_uv = |u: f32, v: f32| -> [f32; 3] { [(1.0 - u - v).max(0.0), u, v] };
-    let c = [(v0[0] + v1[0] + v2[0]) / 3.0, (v0[1] + v1[1] + v2[1]) / 3.0];
-    let lerp = |a: [f32; 2], b: [f32; 2], t: f32| -> [f32; 2] {
-        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
-    };
-    let inset = 0.08f32;
-    let p0 = lerp(v0, c, inset);
-    let p1 = lerp(v1, c, inset);
-    let p2 = lerp(v2, c, inset);
-    let e01 = lerp(p0, p1, 0.5);
-    let e12 = lerp(p1, p2, 0.5);
-    let e20 = lerp(p2, p0, 0.5);
-    [
-        from_uv(c[0], c[1]),
-        from_uv(p0[0], p0[1]),
-        from_uv(p1[0], p1[1]),
-        from_uv(p2[0], p2[1]),
-        from_uv(e01[0], e01[1]),
-        from_uv(e12[0], e12[1]),
-        from_uv(e20[0], e20[1]),
-    ]
-}
-
-/// Evaluate 2-state [`SoftwareOmm256`] at barycentric coordinates `bary`.
-#[inline]
-#[must_use]
-pub fn eval_software_omm_256(omm: SoftwareOmm256, bary: [f32; 3]) -> bool {
-    omm.is_opaque(bary_to_microtri_256_cpu(bary))
-}
-
-/// Bake a [`SoftwareOmm256`] (`16×16` = 256-micro-triangle mask) from an alpha closure.
-#[must_use]
-pub fn bake_software_omm_256<F: Fn([f32; 3]) -> f32>(cutoff: f32, alpha_fn: F) -> SoftwareOmm256 {
-    let mut omm = SoftwareOmm256::all_transparent();
-    for idx in 0..256u32 {
-        let samples = microtri_256_subsamples(idx);
-        if samples.iter().any(|&b| alpha_fn(b) >= cutoff) {
-            omm.set_opaque(idx, true);
-        }
-    }
-    omm
 }
 
 /// Bake a [`LeafQuadOmm256Gpu`] for a procedural [`LeafShape`].
@@ -1003,34 +791,6 @@ pub fn bake_all_species_omm_256() -> Vec<LeafQuadOmm256Gpu> {
         .map(|sp| bake_leaf_shape_omm_256(sp.leaf, sp.leaf_aspect))
         .collect()
 }
-
-/// WGSL `SoftwareOmm256` (`16×16` 256-micro-triangle) lookup helpers (`bary_to_microtri_256` + `eval_software_omm_256`).
-pub const WGSL_SOFTWARE_OMM_256: &str = r#"
-struct SoftwareOmm256 {
-    words: array<u32, 8>,
-};
-
-fn bary_to_microtri_256(bary: vec3<f32>) -> u32 {
-    let u = clamp(bary.y, 0.0, 1.0);
-    let v = clamp(bary.z, 0.0, 1.0);
-    let su = u * 16.0;
-    let sv = v * 16.0;
-    let iv = min(u32(floor(sv)), 15u);
-    let max_iu = 15u - iv;
-    let iu = min(u32(floor(su)), max_iu);
-    let fu = su - f32(iu);
-    let fv = sv - f32(iv);
-    let upper = select(0u, 1u, (fu + fv > 1.0) && (iu + iv < 15u));
-    let row_start = iv * (32u - iv);
-    return min(row_start + 2u * iu + upper, 255u);
-}
-
-fn eval_software_omm_256(omm: SoftwareOmm256, bary: vec3<f32>) -> bool {
-    let idx = bary_to_microtri_256(bary);
-    let word = omm.words[idx >> 5u];
-    return ((word >> (idx & 31u)) & 1u) != 0u;
-}
-"#;
 
 #[cfg(test)]
 mod tests {

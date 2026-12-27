@@ -54,6 +54,7 @@ pub mod nav_baker;
 pub mod nav_crowd;
 pub mod navigation;
 pub mod object_pool;
+pub mod omm_impostor;
 pub mod pcg;
 pub mod pcg_biome_assemblies;
 pub mod pcg_botanical_tree;
