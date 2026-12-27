@@ -29,6 +29,7 @@ use super::rpg::content::{roster, Place};
 use super::rpg::nav::NavGraph;
 use super::rpg::npc::Places;
 use super::stands::{Hands, Spot, Stands, COMPANY};
+use super::voices::{Heard, Lines, Voice};
 use super::{DynDraw, TexturedDraw};
 use crate::layout::{Layout, RoadKind};
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
@@ -39,6 +40,8 @@ use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use foreplay_motion::choice::{Chooser, Move, Senses, Word};
 use foreplay_motion::mood::Bearing;
 use foreplay_motion::reflex::Wits;
+use foreplay_audio::IslandSoundscape;
+use foreplay_persona::{Utterance, When};
 use std::sync::{mpsc, Arc};
 
 /// Walkers at once.
@@ -154,6 +157,19 @@ pub struct Crowd {
     rests: f32,
     /// The living town they belong to.
     pub lives: Option<Lives>,
+    /// What each says now, and what there is to say.
+    voices: Vec<Voice>,
+    pub lines: Lines,
+    /// Who talks to the player, and turns to them.
+    tells: Option<usize>,
+    /// Where the player is on foot.
+    pub player: Option<Vec3>,
+    /// `FP_SAY=who,line,from`: for films, said once that walker has a body, not before `from` (s).
+    /// `any` is whoever is about.
+    asked: Option<(Option<usize>, String, f64)>,
+    told: usize,
+    /// Sound is heard this long after the game has made it (s).
+    pub sound_lag: f32,
 }
 
 impl std::fmt::Debug for Crowd {
@@ -294,7 +310,46 @@ impl Crowd {
             rx
         });
         let n = walkers.len();
-        Self { walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, lives: None }
+        let asked = std::env::var("FP_SAY").ok().and_then(|v| {
+            let mut v = v.split(',');
+            let who = v.next().filter(|w| *w != "any").map(str::parse).transpose().ok()?;
+            Some((who, v.next()?.to_string(), v.next().map_or(Ok(0.0), str::parse).ok()?))
+        });
+        Self { walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, lives: None, voices: (0..n).map(|_| Voice::default()).collect(), lines: Lines::from_env(), tells: None, player: None, asked, told: 0, sound_lag: 0.0 }
+    }
+
+    /// Has walker `i` say something; `false` if they were to say it only when quiet, and aren't.
+    pub fn say(&mut self, i: usize, what: Utterance<Heard>, when: When) -> bool {
+        let clock = self.stands.clock;
+        self.voices.get_mut(i).is_some_and(|v| v.say(what, when, clock))
+    }
+
+    /// Who the player at `at` could talk to: a passer-by at arm's length who isn't dancing
+    /// or in a game, if there is anything to say. Who sits or eats says it from there.
+    pub fn talker(&self, at: Vec3) -> Option<usize> {
+        let free = |i: &usize| {
+            let w = &self.walkers[*i];
+            w.inside.is_none() && w.lies.is_none() && w.game.is_none() && !self.voices[*i].talks() && !self.couple.as_ref().is_some_and(|c| c.who.contains(i))
+        };
+        let far = |i: &usize| self.walkers[*i].pos.distance(at);
+        (0..self.walkers.len()).filter(|i| !self.lines.is_empty() && far(i) < 1.8 && free(i)).min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
+    /// Walker `i` says their next line to the player.
+    pub fn greets(&mut self, i: usize) {
+        if let Some(l) = self.lines.nth(self.told, self.walkers[i].rng) && self.say(i, l, When::IfQuiet) {
+            self.told += 1;
+            self.tells = Some(i);
+        }
+    }
+
+    /// Lets it be heard what they say: at the time that also moves their faces.
+    pub fn sounds(&self, mix: &mut IslandSoundscape) {
+        for (i, (w, v)) in self.walkers.iter().zip(&self.voices).enumerate() {
+            if let Some((line, t)) = v.sound(self.stands.clock).filter(|_| w.inside.is_none()) {
+                mix.set_voice(i as u32, line, w.pos + Vec3::Y * MOUTH, t);
+            }
+        }
     }
 
     /// From now on the walkers are people of the hill town, with homes, jobs and friends. It is
@@ -387,6 +442,7 @@ impl Crowd {
         let uses = |w: &&Walker| w.errand.is_some_and(|e| e.at_it.is_some() && self.stands.stands[e.spot.stand].knack.id == who);
         let w = match who.parse::<usize>() {
             Ok(n) => self.walkers.get(n).filter(|w| w.inside.is_none()),
+            Err(_) if who == "talking" => self.voices.iter().position(Voice::talks).map(|i| &self.walkers[i]),
             Err(_) => self.walkers.iter().find(uses),
         }?;
         Some(w.errand.filter(|e| e.at_it.is_some()).map_or((w.pos, w.yaw), |e| (e.spot.at, e.spot.yaw)))
@@ -402,6 +458,17 @@ impl Crowd {
         }
         self.lives_on(dt, world);
         self.stands.step(dt, self.hour);
+        for v in &mut self.voices {
+            v.step(self.stands.clock);
+        }
+        let here = |i: &usize| self.people.get(*i).is_some_and(Option::is_some);
+        let about = (0..n).filter(here).find(|i| self.walkers[*i].inside.is_none());
+        if let Some(i) = self.asked.as_ref().filter(|(.., from)| self.stands.clock >= *from).and_then(|(i, ..)| i.filter(here).or(about.filter(|_| i.is_none())))
+            && let Some((_, name, _)) = self.asked.take()
+            && let Some(l) = self.lines.named(&name, self.walkers[i].rng)
+        {
+            self.say(i, l, When::Now);
+        }
         if let Some(c) = &mut self.stands.court {
             c.step(dt, world);
         }
@@ -416,6 +483,17 @@ impl Crowd {
                 let at = Vec2::new(at.x, at.z);
                 w.pos = Vec3::new(at.x, self.nav.stand_height(world, at), at.y);
                 (w.yaw, w.speed) = (yaw, 0.0);
+                continue;
+            }
+            // Who talks on their way stands still for it, and turns to the player if they
+            // are the one they talk to.
+            let w = &mut self.walkers[i];
+            if self.voices[i].talks() && !w.sits() && w.game.is_none() && !self.couple.as_ref().is_some_and(|c| c.who.contains(&i)) {
+                w.speed = 0.0;
+                if let Some(at) = self.player.filter(|_| self.tells == Some(i)) {
+                    let to = at - w.pos;
+                    w.yaw = wrap_pi(w.yaw + wrap_pi(to.x.atan2(to.z) - w.yaw).clamp(-3.0 * dt, 3.0 * dt));
+                }
                 continue;
             }
             // Who has said yes to a dance goes nowhere else.
@@ -945,6 +1023,7 @@ impl Crowd {
         }
         let mut tex = Vec::new();
         // everybody has a body of their own, so they can take their poses side by side
+        let (voices, heard) = (&self.voices, self.stands.clock - f64::from(self.sound_lag));
         let (frame, stands, couple) = (self.frame, &self.stands, self.couple.as_ref().filter(|c| c.dances()));
         let mut posed: Vec<Vec<DynDraw>> = vec![Vec::new(); self.walkers.len()];
         {
@@ -953,6 +1032,7 @@ impl Crowd {
             let near = jobs.filter(|(_, w, ..)| w.inside.is_none() && w.pos.distance(eye) <= SEEN);
             let work = |(i, w, body, lod, out): (usize, &Walker, &mut PersonBody, &mut Option<Lod>, &mut Vec<DynDraw>)| {
                 let d = w.pos.distance(eye);
+                body.body.says = voices[i].face(heard);
                 *out = body.draws(w, d, (frame + i as u64) % every(d) == 0, lod, &Around { stands, world, dance: couple.and_then(|c| Some((c, c.who.iter().position(|w| *w == i)?))) }, i, t);
             };
             match crate::workers::pool() {
@@ -1002,6 +1082,8 @@ impl Crowd {
     }
 }
 
+/// Where a voice comes from, over the ground (m).
+const MOUTH: f32 = 1.5;
 /// Nobody further off than this is drawn, metres.
 const SEEN: f32 = 110.0;
 
@@ -1070,7 +1152,7 @@ impl PersonBody {
         }
         self.body.from = d;
         // From further off nobody sees a blink.
-        let close = d < 15.0;
+        let close = d < if self.body.says.is_some() { 30.0 } else { 15.0 };
         if close {
             self.body.feels = stands.mood(w.who).over(self.mover.feels());
             self.body.live(&FaceMuscles::default(), t);
@@ -1128,6 +1210,46 @@ mod tests {
             assert!((w.pos.y - g).abs() < 0.7, "walker floating / sunk: {} vs {g}", w.pos.y);
             assert!(w.pos.y > -0.5, "walker in the sea at {:?}", w.pos);
         }
+    }
+
+    /// The player says hello: they stop, turn to the player and talk, heard from where they are;
+    /// then they walk on.
+    #[test]
+    fn a_passer_by_talks_to_the_player() {
+        let lay = test_layout();
+        let world = IslandWorld::new(lay);
+        let mut c = Crowd::new(lay, &world, false);
+        let dt = 1.0 / 120.0;
+        for _ in 0..600 {
+            c.step(dt, &world, &[]);
+        }
+        let beside = |c: &Crowd, i: usize| c.walkers[i].pos + Vec3::new(1.0, 0.0, 0.3);
+        assert!((0..CROWD).all(|i| c.talker(beside(&c, i)).is_none()), "nobody has anything to say");
+        let dir = crate::play::voices::tests::folder("crowd");
+        c.lines = Lines::read(&dir);
+        std::fs::remove_dir_all(dir).unwrap();
+        let i = (0..CROWD).find(|i| c.walkers[*i].speed > 0.5 && c.talker(beside(&c, *i)) == Some(*i)).expect("somebody walks by");
+        let beside = beside(&c, i);
+        c.player = Some(beside);
+        c.greets(i);
+        let (at, mut mix, mut block) = (c.walkers[i].pos, IslandSoundscape::new(48_000.0), [[0.0f32; 2]; 400]);
+        mix.set_listener(beside + Vec3::Y * 1.6, Vec3::NEG_Z, Vec3::ZERO);
+        let mut jaws = Vec::new();
+        for _ in 0..90 {
+            c.step(dt, &world, &[]);
+            c.sounds(&mut mix);
+            mix.render(&mut block);
+            jaws.push(c.voices[i].face(c.stands.clock).unwrap().face.values[57]);
+        }
+        assert!(mix.voices() == 1 && c.walkers[i].pos == at);
+        assert!(jaws.iter().fold(0.0f32, |a, b| a.max(*b)) > jaws[5] + 0.05, "the mouth opens on the vowel: {jaws:?}");
+        let to = beside - at;
+        assert!(wrap_pi(to.x.atan2(to.z) - c.walkers[i].yaw).abs() < 0.9, "turned to the player");
+        assert_ne!(c.talker(beside), Some(i), "one thing at a time");
+        for _ in 0..(120 * 12) {
+            c.step(dt, &world, &[]);
+        }
+        assert!(!c.voices[i].talks() && c.walkers[i].pos.distance(at) > 1.0, "walks on");
     }
 
     /// Half an hour in town: the bar, the fountain and the ashtray all get
