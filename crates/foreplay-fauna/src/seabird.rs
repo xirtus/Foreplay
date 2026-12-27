@@ -876,7 +876,7 @@ impl Kind {
                     f.point = cut.point;
                     f.slant = cut.comb;
                     if cut.lock > 0.0 {
-                        if own(seed ^ 0x1c3) < 0.45 * cut.lock {
+                        if own(seed ^ 0x1c3) < 0.55 * cut.lock {
                             return None;
                         }
                         f.tip += 0.3 * cut.lock;

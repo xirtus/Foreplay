@@ -47,7 +47,7 @@ fn paint(s: Spot) -> Vec3 {
             // Pale bars over the dark flanks.
             let flank = DARK.lerp(GREY, 0.35).lerp(PALE, 0.90 * smooth(0.80, 0.88, s.u + 0.06 * s.v * s.v));
             // A thin pale rim behind the bill.
-            let head = head * (0.80 + 0.25 * s.u).lerp((0.12 + 1.15 * smooth(0.35, 0.95, s.u)) * (1.0 - 0.60 * s.v * s.v), smooth(0.16, 0.34, s.q)) * (1.0 - 0.25 * (1.0 - furrow(s.q, s.r)) * smooth(0.22, 0.36, s.q));
+            let head = head * (0.80 + 0.25 * s.u).lerp((0.06 + 1.25 * smooth(0.42, 0.95, s.u)) * (1.0 - 0.60 * s.v * s.v), smooth(0.10, 0.22, s.q)) * (1.0 - 0.25 * (1.0 - furrow(s.q, s.r)) * smooth(0.22, 0.36, s.q));
             let head = head.lerp(PALE, 0.75 * smooth(0.035, 0.012, s.q + 0.012 * odd));
             let c = head.lerp(breast, neck);
             let c = c.lerp(flank, smooth(1.15, 1.35, s.q + 0.1 * odd) * smooth(1.25, 1.55, s.r) * smooth(2.6, 2.2, s.r + 0.3 * odd));
@@ -74,18 +74,18 @@ fn furrow(q: f32, r: f32) -> f32 {
 /// pointed locks, 17 mm to be seen of each and 6 mm wide in a photograph, with
 /// dark between them.
 fn closed(q: f32, r: f32) -> Option<Cut> {
-    let long = level(&[[0.0, 4.5], [0.12, 6.5], [0.20, 10.0], [0.30, 19.0], [0.42, 27.0], [0.75, 32.0], [1.0, 34.0], [1.2, 40.0], [2.0, 54.0], [3.0, 64.0]], q);
-    let neck = smooth(0.16, 0.36, q) * smooth(1.08, 0.88, q);
+    let long = level(&[[0.0, 4.5], [0.10, 6.5], [0.15, 11.0], [0.22, 20.0], [0.32, 28.0], [0.75, 34.0], [1.0, 34.0], [1.2, 40.0], [2.0, 54.0], [3.0, 64.0]], q);
+    let neck = smooth(0.10, 0.24, q) * smooth(1.08, 0.88, q);
     // Broad and round from the breast on.
     let broad = smooth(0.85, 1.10, q);
-    let head = 1.0 - smooth(0.12, 0.30, q);
+    let head = 1.0 - smooth(0.08, 0.22, q);
     (q < 0.98 || r.abs() > 1.45).then_some(Cut {
         long,
-        half: (0.45 + (0.085 + 0.035 * neck) * long) * (1.0 - broad) + 0.40 * long * broad,
+        half: (0.45 + (0.085 + 0.060 * neck) * long) * (1.0 - broad) + 0.40 * long * broad,
         point: 0.55 * (1.0 - broad),
         loose: 0.60 - 0.30 * neck,
         fall: 0.0,
-        lift: 0.25 + 0.15 * long * neck + 0.035 * long * broad,
+        lift: 0.25 + 0.19 * long * neck + 0.035 * long * broad,
         base: 0.25 + 1.6 * neck * furrow(q, r),
         comb: 1.0 + 4.0 * neck + 3.0 * head,
         lock: neck,
