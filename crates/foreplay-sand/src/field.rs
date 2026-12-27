@@ -388,10 +388,28 @@ impl Field {
         (s + (N * N) as f64 * (BASE * RHO_SET) as f64) * AREA as f64
     }
     #[inline(always)]
+    fn range_span(lo: f32, hi: f32, r: f32) -> (usize, usize) {
+        if !lo.is_finite() || !hi.is_finite() || !r.is_finite() || r < 0.0 || lo > hi {
+            return (1, 0);
+        }
+        let min_i = 1.0_f64;
+        let max_i = (N - 2) as f64;
+        let lo_idx = ((lo as f64 - r as f64 + HALF as f64) / CELL as f64).floor();
+        let hi_idx = ((hi as f64 + r as f64 + HALF as f64) / CELL as f64).ceil();
+        if hi_idx < min_i || lo_idx > max_i {
+            return (1, 0);
+        }
+        let a = lo_idx.clamp(min_i, max_i) as usize;
+        let b = hi_idx.clamp(min_i, max_i) as usize;
+        if a > b {
+            (1, 0)
+        } else {
+            (a, b)
+        }
+    }
+    #[inline(always)]
     pub fn range(x: f32, r: f32) -> (usize, usize) {
-        let a = ((x - r + HALF) / CELL).floor().max(1.0) as usize;
-        let b = (((x + r + HALF) / CELL).ceil().max(0.0) as usize).min(N - 2);
-        (a.min(N - 2), b)
+        Field::range_span(x, x, r)
     }
     /// Add sand of density `rho`, looseness and saturation `s` on top of a cell.
     #[inline(always)]
@@ -881,21 +899,24 @@ impl Field {
         ahead: f32,
         spray: f32,
     ) -> (f32, f32, f32) {
+        if !ax.is_finite()
+            || !az.is_finite()
+            || !bx.is_finite()
+            || !bz.is_finite()
+            || !r.is_finite()
+            || r < 0.0
+        {
+            return (0.0, 0.0, 0.0);
+        }
         let (dx, dz) = (bx - ax, bz - az);
         let l = (dx * dx + dz * dz).sqrt();
-        if l < 1e-5 {
+        if !l.is_finite() || l < 1e-5 {
             return (0.0, 0.0, 0.0);
         }
         let (ux, uz) = (dx / l, dz / l);
         let rr = r + CELL;
-        let (i0, i1) = (
-            Field::range(ax.min(bx), rr).0,
-            Field::range(ax.max(bx), rr).1,
-        );
-        let (j0, j1) = (
-            Field::range(az.min(bz), rr).0,
-            Field::range(az.max(bz), rr).1,
-        );
+        let (i0, i1) = Field::range_span(ax.min(bx), ax.max(bx), rr);
+        let (j0, j1) = Field::range_span(az.min(bz), az.max(bz), rr);
         let mut m = 0.0;
         let mut sw = 0.0;
         for j in j0..=j1 {
@@ -1289,5 +1310,111 @@ impl Field {
                 self.worked[t] = 0;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn range_rejects_non_finite_and_negative_radius() {
+        for (x, r) in [
+            (f32::NAN, 1.0),
+            (0.0, f32::NAN),
+            (f32::NAN, f32::NAN),
+            (f32::INFINITY, 1.0),
+            (f32::NEG_INFINITY, 1.0),
+            (0.0, f32::INFINITY),
+            (0.0, f32::NEG_INFINITY),
+            (f32::INFINITY, f32::INFINITY),
+            (f32::NEG_INFINITY, f32::INFINITY),
+            (0.0, -0.01),
+            (0.0, -10.0),
+        ] {
+            let (a, b) = Field::range(x, r);
+            assert!(
+                a > b,
+                "expected empty range for ({x:?}, {r:?}), got ({a}, {b})"
+            );
+            assert_eq!((a, b), (1, 0), "unexpected sentinel for ({x:?}, {r:?})");
+        }
+    }
+
+    #[test]
+    fn range_rejects_far_outside_coordinates() {
+        for (x, r) in [
+            (1e10, 1.0),
+            (-1e10, 1.0),
+            (f32::MAX, 1.0),
+            (f32::MIN, 1.0),
+            (HALF, 0.0),
+            (HALF, CELL),
+            (-HALF, 0.0),
+            (HALF - CELL, 0.0),
+        ] {
+            let (a, b) = Field::range(x, r);
+            assert!(
+                a > b,
+                "expected empty range for ({x:?}, {r:?}), got ({a}, {b})"
+            );
+            assert_eq!((a, b), (1, 0), "unexpected sentinel for ({x:?}, {r:?})");
+        }
+    }
+
+    #[test]
+    fn range_preserves_interior_and_boundary_spans() {
+        let mid = N / 2;
+        assert_eq!(Field::range(0.0, 0.0), (mid, mid));
+
+        let (a, b) = Field::range(0.0, 0.25);
+        assert_eq!((a, b), (mid - 20, mid + 20));
+
+        // Grazing the left interior border (cell 1) and right interior border (cell N - 2).
+        let (la, lb) = Field::range(-HALF, CELL);
+        assert_eq!((la, lb), (1, 1));
+        let (ra, rb) = Field::range(HALF, 2.0 * CELL);
+        assert_eq!((ra, rb), (N - 2, N - 2));
+
+        // Straddling the entire domain clamps to [1, N - 2].
+        assert_eq!(Field::range(0.0, HALF * 2.0), (1, N - 2));
+        // Partial overlap on each side stays clamped without emitting empty.
+        assert_eq!(Field::range(-HALF - 0.5, 1.0), (1, 40));
+        assert_eq!(Field::range(HALF + 0.5, 1.0), (N - 40, N - 2));
+    }
+
+    #[test]
+    fn plough_handles_span_crossing_grid_and_non_finite_inputs() {
+        let mut field = Field::new(16, 16, -1.0);
+        let mid = N / 2;
+        for j in (mid - 4)..=(mid + 4) {
+            for i in (mid - 4)..=(mid + 4) {
+                field.h[j * N + i] = 0.5;
+            }
+        }
+
+        // Non-finite or negative radius returns zero cleanly.
+        assert_eq!(field.plough(0.0, 0.0, f32::INFINITY, 0.0, 0.25, 0.0, 0.5, 0.0), (0.0, 0.0, 0.0));
+        assert_eq!(field.plough(f32::NAN, 0.0, 1.0, 0.0, 0.25, 0.0, 0.5, 0.0), (0.0, 0.0, 0.0));
+        assert_eq!(field.plough(0.0, 0.0, 1.0, 0.0, -0.25, 0.0, 0.5, 0.0), (0.0, 0.0, 0.0));
+
+        // Segment starting inside and ending far outside must still carve the interior patch.
+        let (removed, _, _) = field.plough(0.0, 0.0, 1e10, 0.0, 0.25, 0.0, 0.5, 0.0);
+        assert!(
+            removed > 0.0,
+            "expected plough spanning [0, 1e10] to carve center mound, got {removed}"
+        );
+
+        // Restore mound and test segment straddling [-1e10, 1e10].
+        for j in (mid - 4)..=(mid + 4) {
+            for i in (mid - 4)..=(mid + 4) {
+                field.h[j * N + i] = 0.5;
+            }
+        }
+        let (removed2, _, _) = field.plough(-1e10, 0.0, 1e10, 0.0, 0.25, 0.0, 0.5, 0.0);
+        assert!(
+            removed2 > 0.0,
+            "expected plough spanning [-1e10, 1e10] to carve center mound, got {removed2}"
+        );
     }
 }
