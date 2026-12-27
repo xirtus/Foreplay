@@ -46,13 +46,9 @@ use foreplay_gameplay::{AnimState, AvatarMode, WorldQuery};
 use foreplay_motion::database::Database;
 use foreplay_motion::choice::{Chooser, Move, Senses, Word};
 use foreplay_motion::mood::Bearing;
-<<<<<<< HEAD
 use foreplay_motion::reflex::{Aches, Wits};
-=======
-use foreplay_motion::reflex::Wits;
 use foreplay_audio::IslandSoundscape;
 use foreplay_persona::{Utterance, When};
->>>>>>> origin/master
 use std::sync::{mpsc, Arc};
 
 /// Walkers at once.
@@ -182,7 +178,6 @@ pub struct Crowd {
     rests: f32,
     /// The living town they belong to.
     pub lives: Option<Lives>,
-<<<<<<< HEAD
     /// Who fights whom now.
     fights: Vec<Fight>,
     /// Those whom a car has hit, until they stand again.
@@ -196,6 +191,19 @@ pub struct Crowd {
     /// For pictures: `FP_FIGHT=seconds[,who,who]` until these two, or two who are not at home,
     /// come to blows.
     provoked: Option<(f32, Option<[usize; 2]>)>,
+    /// What each says now, and what there is to say.
+    voices: Vec<Voice>,
+    pub lines: Lines,
+    /// Who talks to the player, and turns to them.
+    tells: Option<usize>,
+    /// Where the player is on foot.
+    pub player: Option<Vec3>,
+    /// `FP_SAY=who,line,from`: for films, said once that walker has a body, not before `from` (s).
+    /// `any` is whoever is about.
+    asked: Option<(Option<usize>, String, f64)>,
+    told: usize,
+    /// Sound is heard this long after the game has made it (s).
+    pub sound_lag: f32,
 }
 
 /// A walker whom a car has hit: their body falls, and the crowd moves it again once it stands.
@@ -221,21 +229,6 @@ struct Fight {
     /// Who still belongs to it, and whether the living town knows how it ended.
     in_it: [bool; 2],
     told: bool,
-=======
-    /// What each says now, and what there is to say.
-    voices: Vec<Voice>,
-    pub lines: Lines,
-    /// Who talks to the player, and turns to them.
-    tells: Option<usize>,
-    /// Where the player is on foot.
-    pub player: Option<Vec3>,
-    /// `FP_SAY=who,line,from`: for films, said once that walker has a body, not before `from` (s).
-    /// `any` is whoever is about.
-    asked: Option<(Option<usize>, String, f64)>,
-    told: usize,
-    /// Sound is heard this long after the game has made it (s).
-    pub sound_lag: f32,
->>>>>>> origin/master
 }
 
 impl std::fmt::Debug for Crowd {
@@ -376,15 +369,12 @@ impl Crowd {
             rx
         });
         let n = walkers.len();
-<<<<<<< HEAD
-        Self { walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, lives: None, fights: Vec::new(), downs: Vec::new(), moves: None, beds: Vec::new(), eye: Vec3::INFINITY, provoked: None }
-=======
         let asked = std::env::var("FP_SAY").ok().and_then(|v| {
             let mut v = v.split(',');
             let who = v.next().filter(|w| *w != "any").map(str::parse).transpose().ok()?;
             Some((who, v.next()?.to_string(), v.next().map_or(Ok(0.0), str::parse).ok()?))
         });
-        Self { walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, lives: None, voices: (0..n).map(|_| Voice::default()).collect(), lines: Lines::from_env(), tells: None, player: None, asked, told: 0, sound_lag: 0.0 }
+        Self { walkers, people: Vec::new(), people_rx: None, waits: Arc::new(()), heroes: (0..n).map(|_| None).collect(), lods: (0..n).map(|_| None).collect(), rx, nav, places, frame: 0, stands, hour: 12.0, couple: None, rests: 0.0, lives: None, fights: Vec::new(), downs: Vec::new(), moves: None, beds: Vec::new(), eye: Vec3::INFINITY, provoked: None, voices: (0..n).map(|_| Voice::default()).collect(), lines: Lines::from_env(), tells: None, player: None, asked, told: 0, sound_lag: 0.0 }
     }
 
     /// Has walker `i` say something; `false` if they were to say it only when quiet, and aren't.
@@ -398,7 +388,7 @@ impl Crowd {
     pub fn talker(&self, at: Vec3) -> Option<usize> {
         let free = |i: &usize| {
             let w = &self.walkers[*i];
-            w.inside.is_none() && w.lies.is_none() && w.game.is_none() && !self.voices[*i].talks() && !self.couple.as_ref().is_some_and(|c| c.who.contains(i))
+            w.inside.is_none() && w.lies.is_none() && w.game.is_none() && !self.fighting(*i) && !self.is_down(*i) && !self.voices[*i].talks() && !self.couple.as_ref().is_some_and(|c| c.who.contains(i))
         };
         let far = |i: &usize| self.walkers[*i].pos.distance(at);
         (0..self.walkers.len()).filter(|i| !self.lines.is_empty() && far(i) < 1.8 && free(i)).min_by(|a, b| far(a).total_cmp(&far(b)))
@@ -419,7 +409,6 @@ impl Crowd {
                 mix.set_voice(i as u32, line, w.pos + Vec3::Y * MOUTH, t);
             }
         }
->>>>>>> origin/master
     }
 
     /// From now on the walkers are people of the hill town, with homes, jobs and friends. It is
@@ -1468,14 +1457,11 @@ impl Crowd {
     }
 }
 
-<<<<<<< HEAD
 /// Whoever looks from further off does not see who lies in the hospital, metres.
 const UNSEEN: f32 = 45.0;
 
-=======
 /// Where a voice comes from, over the ground (m).
 const MOUTH: f32 = 1.5;
->>>>>>> origin/master
 /// Nobody further off than this is drawn, metres.
 const SEEN: f32 = 110.0;
 
@@ -1601,12 +1587,8 @@ impl PersonBody {
         }
         self.body.from = d;
         // From further off nobody sees a blink.
-<<<<<<< HEAD
-        let close = d < 15.0;
-        self.body.seen_from(d);
-=======
         let close = d < if self.body.says.is_some() { 30.0 } else { 15.0 };
->>>>>>> origin/master
+        self.body.seen_from(d);
         if close {
             self.body.feels = stands.mood(w.who).over(self.mover.feels());
             self.body.live(&FaceMuscles::default(), t);
