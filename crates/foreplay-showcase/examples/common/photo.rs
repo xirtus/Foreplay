@@ -3,7 +3,7 @@
 //! come by themselves. For stills of people with things, in a minute or two.
 use bevy_math::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 pub use foreplay_showcase::play::things::{Stuff, noise};
 
@@ -264,8 +264,51 @@ impl Stand {
     }
 }
 
+/// Per-frame ray counters accumulated thread-locally and flushed once per worker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RayStats {
+    pub primary: u64,
+    pub snow_walk: u64,
+    pub snow_walk_skip_height: u64,
+    pub bvh_hits: u64,
+    pub shadow: u64,
+    pub guides: u64,
+}
+
+impl RayStats {
+    fn merge_into_global(&self) {
+        STAT_PRIMARY.fetch_add(self.primary, Ordering::Relaxed);
+        STAT_SNOW_WALK.fetch_add(self.snow_walk, Ordering::Relaxed);
+        STAT_SNOW_WALK_SKIP.fetch_add(self.snow_walk_skip_height, Ordering::Relaxed);
+        STAT_BVH_HITS.fetch_add(self.bvh_hits, Ordering::Relaxed);
+        STAT_SHADOW.fetch_add(self.shadow, Ordering::Relaxed);
+        STAT_GUIDES.fetch_add(self.guides, Ordering::Relaxed);
+    }
+}
+
+static STAT_PRIMARY: AtomicU64 = AtomicU64::new(0);
+static STAT_SNOW_WALK: AtomicU64 = AtomicU64::new(0);
+static STAT_SNOW_WALK_SKIP: AtomicU64 = AtomicU64::new(0);
+static STAT_BVH_HITS: AtomicU64 = AtomicU64::new(0);
+static STAT_SHADOW: AtomicU64 = AtomicU64::new(0);
+static STAT_GUIDES: AtomicU64 = AtomicU64::new(0);
+
+/// Returns and zeroes all accumulated ray counters.
+pub fn take_stats() -> RayStats {
+    RayStats {
+        primary: STAT_PRIMARY.swap(0, Ordering::Relaxed),
+        snow_walk: STAT_SNOW_WALK.swap(0, Ordering::Relaxed),
+        snow_walk_skip_height: STAT_SNOW_WALK_SKIP.swap(0, Ordering::Relaxed),
+        bvh_hits: STAT_BVH_HITS.swap(0, Ordering::Relaxed),
+        shadow: STAT_SHADOW.swap(0, Ordering::Relaxed),
+        guides: STAT_GUIDES.swap(0, Ordering::Relaxed),
+    }
+}
+
 /// Of no [`Stand`].
 const OWN: u32 = u32::MAX;
+/// Tag bit marking a [`Stand`] index that lives in [`Scene::still`].
+const STILL_STAND: u32 = 1 << 31;
 
 #[derive(Clone, Copy)]
 struct Node {
@@ -427,7 +470,11 @@ impl Scene {
     /// Triangles of what stands still are counted on from the others.
     fn tri(&self, h: &Hit) -> Tri {
         if h.stand != OWN {
-            let s = &self.stands[h.stand as usize];
+            let s = if h.stand & STILL_STAND != 0 {
+                &self.still.as_ref().expect("still scene").stands[(h.stand & !STILL_STAND) as usize]
+            } else {
+                &self.stands[h.stand as usize]
+            };
             let mut t = s.of.tris[h.tri as usize];
             t.at = t.at.map(|p| s.at + s.turn * p * s.size);
             t.n = t.n.map(|n| s.turn * n);
@@ -446,6 +493,15 @@ impl Scene {
             let far = near.as_ref().map_or(most, |h| h.t);
             let own = self.tris.len() as u32;
             near = still.first(o, d, far).map(|h| Hit { tri: h.tri + own, ..h }).or(near);
+            let mut far = near.as_ref().map_or(most, |h| h.t);
+            still.yard(o, d, far, |k, s| {
+                let (o, d) = s.past(o, d);
+                if let Some(h) = s.of.first(o, d, far / s.size) {
+                    far = h.t * s.size;
+                    near = Some(Hit { t: far, stand: k | STILL_STAND, ..h });
+                }
+                far
+            });
         }
         let mut far = near.as_ref().map_or(most, |h| h.t);
         self.yard(o, d, far, |k, s| {
@@ -502,6 +558,9 @@ impl Scene {
     }
 
     fn first(&self, o: Vec3, d: Vec3, most: f32) -> Option<Hit> {
+        if self.tris.is_empty() {
+            return None;
+        }
         let inv = d.recip();
         let mut best: Option<Hit> = None;
         let mut far = most;
@@ -568,7 +627,7 @@ impl Scene {
     fn blocks(&self, o: Vec3, d: Vec3, most: f32) -> bool {
         let inv = d.recip();
         let mut stack = [0u32; 64];
-        let mut top = 1;
+        let mut top = usize::from(!self.tris.is_empty());
         while top > 0 {
             top -= 1;
             let at = stack[top] as usize;
@@ -647,12 +706,13 @@ impl Scene {
     }
 
     /// Light straight from lamps and sun.
-    fn direct(&self, p: Vec3, n: Vec3, dice: &mut Dice, shade: &impl Fn(Vec3) -> Vec3) -> Vec3 {
+    fn direct(&self, p: Vec3, n: Vec3, dice: &mut Dice, st: &mut RayStats, shade: &impl Fn(Vec3) -> Vec3) -> Vec3 {
         let mut sum = Vec3::ZERO;
         let mut from = |to: Vec3, far: f32, light: Vec3| {
             if n.dot(to) > 0.0 && light.max_element() > 1e-5 {
                 let s = shade(to);
                 if s.max_element() > 1e-5 {
+                    st.shadow += 1;
                     sum += light * s * self.open(p + n * 2e-4, to, far - 1e-3);
                 }
             }
@@ -677,7 +737,8 @@ impl Scene {
         sum
     }
 
-    fn light(&self, mut o: Vec3, mut d: Vec3, dice: &mut Dice) -> Vec3 {
+    fn light(&self, mut o: Vec3, mut d: Vec3, dice: &mut Dice, st: &mut RayStats) -> Vec3 {
+        st.primary += 1;
         let mut sum = Vec3::ZERO;
         let mut left = Vec3::ONE;
         // Lamps are seen straight and in mirrors; else they are sampled.
@@ -685,7 +746,12 @@ impl Scene {
         let mut round = false;
         let mut bits = 0;
         for bounce in 0..9 {
-            let mut hit = if self.haze.is_some() && bounce > 0 { None } else { self.hit(o, d, 1e6) };
+            let mut hit = if self.haze.is_some() && bounce > 0 {
+                None
+            } else {
+                st.bvh_hits += 1;
+                self.hit(o, d, 1e6)
+            };
             if let Some(haze) = &self.haze {
                 let mut known = bounce == 0;
                 loop {
@@ -695,14 +761,18 @@ impl Scene {
                     let (g, thin) = if far_in { (0.001, 1.0 - FORWARD) } else { (FORWARD, 1.0) };
                     let Some(t) = haze.meet(o, d, hit.as_ref().map_or(1e6, |h| h.t), thin, dice) else {
                         if !known {
+                            st.bvh_hits += 1;
                             hit = self.hit(o, d, 1e6);
                         }
                         break;
                     };
                     // Something solid may come first; that is quick to see so near.
-                    if !known && let Some(h) = self.hit(o, d, t) {
-                        hit = Some(h);
-                        break;
+                    if !known {
+                        st.bvh_hits += 1;
+                        if let Some(h) = self.hit(o, d, t) {
+                            hit = Some(h);
+                            break;
+                        }
                     }
                     bits += 1;
                     if bits > 26 {
@@ -873,11 +943,20 @@ impl Scene {
                             }
                             let (mut way, mut out) = (0.0, None);
                             for _ in 0..90 {
+                                st.snow_walk += 1;
                                 let step = -(1.0 - dice.roll()).max(1e-9).ln() / turns;
                                 // Still under the snow after this step: nothing to look for.
                                 let next = q + to * step;
-                                let under = self.height.as_ref().and_then(|h| h(next.x, next.z)).is_some_and(|y| next.y < y - 1.5e-3);
-                                if let Some(h) = if under { None } else { self.hit(q, to, step) } {
+                                let under = step < 0.20
+                                    && self.height.as_ref().and_then(|h| h(next.x, next.z)).is_some_and(|y| next.y < y - 1.5e-3);
+                                let hit_opt = if under {
+                                    st.snow_walk_skip_height += 1;
+                                    None
+                                } else {
+                                    st.bvh_hits += 1;
+                                    self.hit(q, to, step)
+                                };
+                                if let Some(h) = hit_opt {
                                     way += h.t;
                                     let t = self.tri(&h);
                                     if matches!(t.stuff, Stuff::Snow { .. }) {
@@ -885,7 +964,8 @@ impl Scene {
                                         // up under it is not a way out; without this their seam is a dark line.
                                         let at = q + to * h.t;
                                         let skin = (t.at[1] - t.at[0]).cross(t.at[2] - t.at[0]).normalize();
-                                        let covered = || {
+                                        let mut covered = || {
+                                            st.bvh_hits += 1;
                                             self.hit(at + Vec3::Y * 1e-4, Vec3::Y, 0.10).is_some_and(|h| {
                                                 let t = self.tri(&h);
                                                 matches!(t.stuff, Stuff::Snow { .. }) && (t.at[1] - t.at[0]).cross(t.at[2] - t.at[0]).y > 0.0
@@ -914,7 +994,7 @@ impl Scene {
                                 (at, fine, if face.dot(n) < 0.0 { -face } else { face })
                             });
                             let white = |to: Vec3| Vec3::splat(up.dot(to).max(0.0) / PI);
-                            sum += (left * self.direct(at, up, dice, &white)).min(Vec3::splat(40.0));
+                            sum += (left * self.direct(at, up, dice, st, &white)).min(Vec3::splat(40.0));
                             let (tx, ty) = frame(up);
                             let (r1, r2) = (dice.roll(), dice.roll() * TAU);
                             let r = r1.sqrt();
@@ -953,7 +1033,7 @@ impl Scene {
                 };
                 body * nl + edge * c + gloss.min(Vec3::splat(60.0)) * nl
             };
-            sum += (left * self.direct(p, n, dice, &shade)).min(Vec3::splat(if bounce == 0 {
+            sum += (left * self.direct(p, n, dice, st, &shade)).min(Vec3::splat(if bounce == 0 {
                 40.0
             } else if round && self.calm {
                 1.0
@@ -1006,9 +1086,9 @@ impl Scene {
         let right = ahead.cross(self.up.unwrap_or(Vec3::Y)).normalize();
         let up = right.cross(ahead);
         let k = (cam.fov * 0.5).tan();
-        let dot = |i: usize| {
+        let dot = |i: usize, st: &mut RayStats| {
             // Four looks; where they differ much, as in twigs and needles, 32 in all.
-            let looks = |from: usize, to: usize| {
+            let looks = |from: usize, to: usize, st: &mut RayStats| {
                 let (mut c, mut n, mut apart, mut first) = (Vec3::ZERO, Vec3::ZERO, 0.0f32, None);
                 for j in from..to {
                     // Even over the dot, however many there are.
@@ -1016,6 +1096,8 @@ impl Scene {
                     let q = Vec2::new(((i % w) as f32 + a) / w as f32 * 2.0 - 1.0, 1.0 - ((i / w) as f32 + b) / h as f32 * 2.0);
                     let d = (ahead + right * (q.x * k * w as f32 / h as f32) + up * (q.y * k)).normalize();
                     let (mut dye, mut way) = (Vec3::ZERO, Vec3::ZERO);
+                    st.guides += 1;
+                    st.bvh_hits += 1;
                     if let Some(h) = self.hit(cam.eye, d, 1e6) {
                         let t = self.tri(&h);
                         let m = |x: &[Vec3; 3]| x[0] * (1.0 - h.u - h.v) + x[1] * h.u + x[2] * h.v;
@@ -1035,9 +1117,9 @@ impl Scene {
                 }
                 (c, n, apart)
             };
-            let (mut c, mut n, apart) = looks(0, 4);
+            let (mut c, mut n, apart) = looks(0, 4, st);
             if apart > 0.5 {
-                let more = looks(4, 32);
+                let more = looks(4, 32, st);
                 (c, n) = ((c + more.0) / 32.0, (n + more.1) / 32.0);
             } else {
                 (c, n) = (c * 0.25, n * 0.25);
@@ -1047,7 +1129,18 @@ impl Scene {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         let part = (w * h).div_ceil(threads);
         let all: Vec<(Vec3, Vec3, bool)> = std::thread::scope(|s| {
-            let work: Vec<_> = (0..threads).map(|t| s.spawn(move || (t * part..((t + 1) * part).min(w * h)).map(dot).collect::<Vec<_>>())).collect();
+            let work: Vec<_> = (0..threads)
+                .map(|t| {
+                    s.spawn(move || {
+                        let mut st = RayStats::default();
+                        let res = (t * part..((t + 1) * part).min(w * h))
+                            .map(|i| dot(i, &mut st))
+                            .collect::<Vec<_>>();
+                        st.merge_into_global();
+                        res
+                    })
+                })
+                .collect();
             work.into_iter().flat_map(|t| t.join().unwrap()).collect()
         });
         let bytes = |f: fn(&(Vec3, Vec3, bool)) -> Vec3| all.iter().flat_map(|a| (f(a) * 255.0 + 0.5).to_array().map(|x| x as u8)).collect();
@@ -1098,9 +1191,11 @@ impl Scene {
         let rows: Vec<(usize, Vec<Vec3>)> = std::thread::scope(|s| {
             let work = || {
                 let mut mine = Vec::new();
+                let mut st = RayStats::default();
                 loop {
                     let y = next.fetch_add(1, Ordering::Relaxed);
                     if y >= h {
+                        st.merge_into_global();
                         return mine;
                     }
                     let row = (0..w)
@@ -1128,6 +1223,7 @@ impl Scene {
                                     cam.eye + off,
                                     (to * sharp_at - off).normalize(),
                                     &mut dice,
+                                    &mut st,
                                 );
                                 if l.is_finite() {
                                     // One bright ray does not make a white dot.

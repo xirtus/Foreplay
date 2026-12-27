@@ -902,6 +902,20 @@ fn main() {
     let last = t + (frames - 1) as f32 * gap;
     let mut made = 0;
     let mut path = vec![];
+    let mut still_cache: Option<StillCache> = None;
+    let static_eye = film.is_some() && std::env::var("ALONG").is_err();
+    let every = num_env("EVERY", 1.0) as usize;
+    let forest_views: Vec<(Vec3, Vec3)> = film
+        .as_ref()
+        .filter(|_| static_eye && view.is_none())
+        .map(|f| {
+            f.iter()
+                .enumerate()
+                .filter(|(m, _)| *m >= skip && m.is_multiple_of(every))
+                .map(|(_, c)| (c.eye, (c.target - c.eye).normalize()))
+                .collect()
+        })
+        .unwrap_or_default();
     for i in 0..=(last / DT).round() as usize {
         let now = i as f32 * DT;
         run.step(now);
@@ -998,7 +1012,7 @@ fn main() {
                 continue;
             }
             let (camera, up) = view.as_ref().map_or((camera, Vec3::Y), |f| (Camera { ..f[made].0 }, f[made].1));
-            let bytes = picture(&run, &mut crew, (&camera, up), (w, h, rays), frames == 1 || rays > 6);
+            let bytes = picture(&run, &mut crew, (&camera, up), (w, h, rays), frames == 1 || rays > 6, &forest_views, &mut still_cache);
             if let (Ok(to), true) = (std::env::var("GUIDES"), frames > 1) {
                 for name in ["c", "n"] {
                     std::fs::rename(format!("{to}.{name}"), format!("{to}_{made:03}.{name}")).expect("guides");
@@ -1192,7 +1206,7 @@ fn plan(run: &mut Run, scout: &mut Run, t: f32, frames: usize, gap: f32, [from, 
 /// How far both skis are over what is drawn under them, in metres, from tail to tip; below 0 they are in it.
 fn pokes(run: &Run, now: f32) {
     let mut s = Set { scene: Scene::default() };
-    snow(&mut s, run, run.rider.skier.at);
+    snow(&mut s, run, run.rider.skier.at, false);
     if let Place::Slope(slope) = &run.slope {
         crag(&mut s, slope);
     }
@@ -1221,8 +1235,46 @@ fn broken(p: Vec3) -> f32 {
     0.42 * (stands(cell) - 0.5) + tilt - 0.07 * crack * crack + 0.10 * (noise(p * 3.1) - 0.5) + 0.075 * (noise(p * 9.0) - 0.5) + 0.03 * (noise(p * 27.0) - 0.5)
 }
 
+/// Static geometry cached across frames of a shot (`FP_STILL_BVH=1`).
+struct StillCache {
+    scene: Arc<Scene>,
+    has_forest: bool,
+}
+
+/// Conservative per-cell lower bound built from `snow()`'s smoothed, displaced mesh.
+/// Returns `None` near bare rock, jumps, halfpipes, cliffs, or actors so BVH handles them.
+struct SnowHeight {
+    origin_x: f32,
+    origin_z: f32,
+    across: Vec<f32>,
+    down: Vec<f32>,
+    min_y: Vec<f32>,
+}
+
+impl SnowHeight {
+    fn sample(&self, x: f32, z: f32) -> Option<f32> {
+        let n_x = self.across.len();
+        let n_z = self.down.len();
+        if n_x < 2 || n_z < 2 {
+            return None;
+        }
+        let lx = x - self.origin_x;
+        let lz = z - self.origin_z;
+        if lx < self.across[0] || lx > self.across[n_x - 1] || lz < self.down[0] || lz > self.down[n_z - 1] {
+            return None;
+        }
+        let i = self.across.partition_point(|&v| v <= lx).saturating_sub(1).min(n_x - 2);
+        let j = self.down.partition_point(|&v| v <= lz).saturating_sub(1).min(n_z - 2);
+        let y = self.min_y[j * (n_x - 1) + i];
+        y.is_finite().then_some(y)
+    }
+}
+
 /// The snow as it lies now, fine where the picture is.
-fn snow(s: &mut Set, run: &Run, near: Vec3) {
+/// Returns an optional conservative lower-bound heightfield (`FP_SNOW_HEIGHT=1`) for skipping
+/// deep interior BVH calls during the 90-step snow random walk.
+fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool) -> Option<photo::Height> {
+    let t_snow = std::time::Instant::now();
     // On a big face all of it is in the picture.
     let face = run.scene == "steep";
     let n = if face { 2300usize } else if run.scene == "chasm" { 1100 } else if run.stage.is_some() { 1500 } else { num("GRID", 1300.0) as usize };
@@ -1249,6 +1301,8 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
             [c.top() + slides, c.rho, c.loose.max(smooth(0.0, 0.05, slides)), c.depth + slides]
         })
         .collect();
+    let sample_ms = t_snow.elapsed().as_secs_f64() * 1e3;
+    let t_smooth = std::time::Instant::now();
     // A track is kept in cells of five centimetres, and its wall would show them as teeth.
     for stride in [1, n] {
         for _ in 0..2 {
@@ -1284,14 +1338,21 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
             }
         }
     }
+    let smooth_ms = t_smooth.elapsed().as_secs_f64() * 1e3;
+    let t_look = std::time::Instant::now();
     let dug = jumps(run);
     let groomed = f32::from(u8::from(run.scene == "groomed" || run.scene == "friends" || run.scene == "carve" || run.scene == "cross"));
+    let is_pipe = matches!(&run.slope, Place::Slope(Slope { pipe: Some(_), .. }));
+    let cliff = match &run.slope { Place::Slope(Slope { cliff, .. }) => *cliff, _ => None };
+    let track_unsafe = want_height && !matches!(run.slope, Place::Towers(_));
+    let mut vert_safe = if track_unsafe { Vec::with_capacity(n * n) } else { Vec::new() };
     let grid: Vec<(Vec3, Vec3)> = all
         .iter()
         .enumerate()
         .map(|(i, &[top, rho, loose, depth])| {
             let ((x, wide), (z, long)) = (across[i % n], down[i / n]);
-            let top = top - dug.iter().map(|j| room(run, j, near.x + x, near.z + z)).fold(0.0, f32::max);
+            let dug_here = dug.iter().map(|j| room(run, j, near.x + x, near.z + z)).fold(0.0, f32::max);
+            let top = top - dug_here;
             let p = v(near.x + x, top, near.z + z);
             // Beside the run no machine has been.
             let wild = if groomed > 0.0 { smooth(-1.6, 0.0, beyond(&run.slope, p.x, p.z)) } else { 0.0 };
@@ -1326,9 +1387,15 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
             } else {
                 depth
             };
+            if track_unsafe {
+                let near_cliff = cliff.is_some_and(|[edge, _]| (p.z - Slope::brink(edge, p.x)).abs() < 6.0);
+                vert_safe.push(!is_pipe && !near_cliff && bare == 0.0 && dug_here == 0.0 && depth > 0.10);
+            }
             (p + Vec3::Y * (lies.height + skis::grain(p) * (1.0 - 0.7 * groomed)), v(rho / 1000.0, loose, depth))
         })
         .collect();
+    let look_ms = t_look.elapsed().as_secs_f64() * 1e3;
+    let t_add = std::time::Instant::now();
     if let Place::Towers(t) = &run.slope {
         // Round the towers it is a body and no sheet.
         let (at, normals): (Vec<Vec3>, Vec<Vec3>) = (0..n * n).map(|i| {
@@ -1338,9 +1405,45 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
         let colours: Vec<Vec3> = grid.iter().map(|g| g.1).collect();
         let tris = (0..(n - 1) * (n - 1)).map(|k| k / (n - 1) * n + k % (n - 1)).filter(|i| ![*i, i + 1, i + n, i + n + 1].iter().all(|k| t.within(at[*k])));
         s.scene.add(&at, &normals, &colours, tris.flat_map(|i| { let (i, n) = (i as u32, n as u32); [[i, i + n, i + 1], [i + 1, i + n, i + n + 1]] }), |_| Stuff::Snow { groomed });
-        return;
+        eprintln!("  snow_split sample={sample_ms:.1}ms smooth={smooth_ms:.1}ms look={look_ms:.1}ms add={:.1}ms height=off", t_add.elapsed().as_secs_f64() * 1e3);
+        return None;
     }
     s.painted(n, n, false, &grid, Stuff::Snow { groomed });
+    let add_ms = t_add.elapsed().as_secs_f64() * 1e3;
+    let height: Option<photo::Height> = if track_unsafe && n >= 2 {
+        let mut min_y = Vec::with_capacity((n - 1) * (n - 1));
+        for j in 0..n - 1 {
+            for i in 0..n - 1 {
+                let k00 = j * n + i;
+                let k10 = k00 + 1;
+                let k01 = k00 + n;
+                let k11 = k01 + 1;
+                if vert_safe[k00] && vert_safe[k10] && vert_safe[k01] && vert_safe[k11] {
+                    let y00 = grid[k00].0.y;
+                    let y10 = grid[k10].0.y;
+                    let y01 = grid[k01].0.y;
+                    let y11 = grid[k11].0.y;
+                    let lo = y00.min(y10).min(y01).min(y11);
+                    let hi = y00.max(y10).max(y01).max(y11);
+                    min_y.push(if hi - lo <= 0.10 { lo - 0.015 } else { f32::NEG_INFINITY });
+                } else {
+                    min_y.push(f32::NEG_INFINITY);
+                }
+            }
+        }
+        let sh = Arc::new(SnowHeight {
+            origin_x: near.x,
+            origin_z: near.z,
+            across: across.into_iter().map(|a| a.0).collect(),
+            down: down.into_iter().map(|d| d.0).collect(),
+            min_y,
+        });
+        Some(Arc::new(move |x: f32, z: f32| sh.sample(x, z)))
+    } else {
+        None
+    };
+    eprintln!("  snow_split sample={sample_ms:.1}ms smooth={smooth_ms:.1}ms look={look_ms:.1}ms add={add_ms:.1}ms height={}", if height.is_some() { "on" } else { "off" });
+    height
 }
 
 /// A halfpipe as its machine leaves it: smooth walls, blue lines sprayed across it and along its edge so that they can
@@ -1794,7 +1897,9 @@ fn tree(sp: &foreplay_flora::species::Species, m: &grow::TreeModel, near: usize)
 }
 
 /// The forest: spruces and firs, each kind made once.
-fn forest(s: &mut Set, run: &Run, eye: Vec3, ahead: Vec3) {
+/// Keeps every tree visible (or within shadow range) from at least one view in `views`
+/// (or all trees when `views` is empty).
+fn forest(s: &mut Set, run: &Run, views: &[(Vec3, Vec3)]) {
     type Made = std::collections::HashMap<(usize, usize), Arc<Scene>>;
     // Grown once for all pictures of a row.
     static KINDS: std::sync::OnceLock<(Vec<grow::TreeModel>, std::sync::Mutex<Made>)> = std::sync::OnceLock::new();
@@ -1802,14 +1907,22 @@ fn forest(s: &mut Set, run: &Run, eye: Vec3, ahead: Vec3) {
     let (grown, made) = KINDS.get_or_init(|| (kinds.iter().enumerate().map(|(i, sp)| grow::grow(sp, 31 + i as u64)).collect(), std::sync::Mutex::default()));
     let mut made = made.lock().expect("trees");
     for t in &run.trees {
-        let off = t.at - eye;
-        let far = off.length();
-        // What is behind the camera only throws a shadow if it is near.
-        if far > 25.0 && off.normalize().dot(ahead) < 0.55 {
+        let mut min_far = f32::MAX;
+        let mut keep = views.is_empty();
+        for &(eye, ahead) in views {
+            let off = t.at - eye;
+            let far = off.length();
+            min_far = min_far.min(far);
+            // What is behind the camera only throws a shadow if it is near.
+            if far <= 25.0 || off.normalize().dot(ahead) >= 0.55 {
+                keep = true;
+            }
+        }
+        if !keep {
             continue;
         }
         let kind = t.kind as usize % 4;
-        let near = if far < 13.0 { 0 } else if far < 45.0 { 1 } else { 2 };
+        let near = if min_far < 13.0 { 0 } else if min_far < 45.0 { 1 } else { 2 };
         let of = made.entry((kind, near)).or_insert_with(|| Arc::new(tree(&kinds[kind], &grown[kind], near))).clone();
         s.scene.stands.push(Stand { of, at: t.at, turn: Quat::from_rotation_y(t.kind as f32 * 0.37), size: t.size });
     }
@@ -2218,9 +2331,12 @@ fn snowfall(s: &mut Set, camera: &Camera, rate: f32, t: f32) {
     }
 }
 
-fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, rays): (usize, usize, u32), fine: bool) -> Vec<u8> {
+fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, rays): (usize, usize, u32), fine: bool, forest_views: &[(Vec3, Vec3)], still_cache: &mut Option<StillCache>) -> Vec<u8> {
+    let use_snow_height = std::env::var("FP_SNOW_HEIGHT").map_or(true, |v| v != "0");
+    let use_still_bvh = std::env::var("FP_STILL_BVH").map_or(true, |v| v != "0");
     let mut s = Set { scene: Scene::default() };
     s.scene.up = Some(up);
+    let t_actors = std::time::Instant::now();
     for (who, rider) in crew.iter_mut().zip(run.riders()) {
         let first = s.scene.len();
         person(&mut s, run, rider, who, fine);
@@ -2229,29 +2345,70 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
             s.scene.leave_out(first, mid - turn * v(0.0, 0.04, -0.02), 0.20);
         }
     }
+    let person_ms = t_actors.elapsed().as_secs_f64() * 1e3;
+    let t_elk = std::time::Instant::now();
     if let Some(herd) = &run.herd {
         elk(&mut s, herd, camera.eye, fine);
     }
+    let elk_ms = t_elk.elapsed().as_secs_f64() * 1e3;
     let clock = std::time::Instant::now();
-    snow(&mut s, run, if std::env::var("AT_HERD").is_ok() || std::env::var("OVER").is_ok() { camera.target } else { run.rider.skier.at });
+    s.scene.height = snow(&mut s, run, if std::env::var("AT_HERD").is_ok() || std::env::var("OVER").is_ok() { camera.target } else { run.rider.skier.at }, use_snow_height);
     if let Place::Towers(t) = &run.slope {
         let limbs = if run.rider.tumble.is_some() { run.rider.limbs() } else { vec![] };
         towers::body(&mut s, run, t, &limbs, camera.eye);
     }
+    let snow_ms = clock.elapsed().as_secs_f64() * 1e3;
     eprintln!("snow {:.1?}", clock.elapsed());
+    let t_misc = std::time::Instant::now();
     if let Some(slab) = &run.slab {
         slabs::blocks(&mut s, run, slab);
     }
-    run.logs.iter().for_each(|l| trails::log(&mut s, l));
-    walls(&mut s, run);
-    stands(&mut s, run);
     flying(&mut s, run, run.rider.skier.at, camera.eye);
-    if let Place::Slope(slope) = &run.slope {
-        crag(&mut s, slope);
+    let flying_ms = t_misc.elapsed().as_secs_f64() * 1e3;
+    let t_still = std::time::Instant::now();
+    let ahead = (camera.target - camera.eye).normalize();
+    let cache_forest = !forest_views.is_empty();
+    let mut static_ms = 0.0;
+    let mut trees_ms = 0.0;
+    if use_still_bvh {
+        if still_cache.is_none() {
+            let mut st = Set { scene: Scene::default() };
+            run.logs.iter().for_each(|l| trails::log(&mut st, l));
+            walls(&mut st, run);
+            stands(&mut st, run);
+            if let Place::Slope(slope) = &run.slope {
+                crag(&mut st, slope);
+            }
+            if cache_forest {
+                forest(&mut st, run, forest_views);
+            }
+            st.scene.ready();
+            *still_cache = Some(StillCache {
+                scene: Arc::new(st.scene),
+                has_forest: cache_forest,
+            });
+            static_ms = t_still.elapsed().as_secs_f64() * 1e3;
+        }
+        let cache = still_cache.as_ref().unwrap();
+        s.scene.still = Some(cache.scene.clone());
+        if !cache.has_forest {
+            let t_trees = std::time::Instant::now();
+            forest(&mut s, run, &[(camera.eye, ahead)]);
+            trees_ms = t_trees.elapsed().as_secs_f64() * 1e3;
+        }
+    } else {
+        run.logs.iter().for_each(|l| trails::log(&mut s, l));
+        walls(&mut s, run);
+        stands(&mut s, run);
+        if let Place::Slope(slope) = &run.slope {
+            crag(&mut s, slope);
+        }
+        static_ms = t_still.elapsed().as_secs_f64() * 1e3;
+        let t_trees = std::time::Instant::now();
+        forest(&mut s, run, &[(camera.eye, ahead)]);
+        trees_ms = t_trees.elapsed().as_secs_f64() * 1e3;
     }
     eprintln!("and all that flies {:.1?}", clock.elapsed());
-    forest(&mut s, run, camera.eye, (camera.target - camera.eye).normalize());
-    eprintln!("and trees {:.1?}", clock.elapsed());
     s.scene.sky = [v(0.62, 0.74, 0.92), v(0.10, 0.24, 0.62)];
     let sun = Quat::from_rotation_y(num("SUN", -52.0).to_radians()) * if run.stage.is_some() { run.seen } else { camera.eye - camera.target }.with_y(0.0).normalize() + Vec3::Y * num("HIGH", 0.65);
     s.scene.sun = Some((sun.normalize(), v(4.6, 4.1, 3.5), 0.01));
@@ -2268,6 +2425,7 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     let clock = std::time::Instant::now();
     s.scene.dot = 2.0 * (camera.fov * 0.5).tan() / h as f32;
     s.scene.ready();
+    let bvh_ms = clock.elapsed().as_secs_f64() * 1e3;
     eprintln!("{} triangles sorted {:.1?}", s.scene_len(), clock.elapsed());
     if std::env::var("SKY").is_ok() {
         // `SKY=1`: which way one sees out from here, for `LIGHT_AT`.
@@ -2280,9 +2438,12 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     // A camera on a helmet sees to its light by itself, as far as it can.
     let light = if std::env::var("VIEW").is_ok_and(|v| v != "out") { settle(s.scene.meters(camera, num("GREY", 0.4)).clamp(num("LIGHT", 0.42), num("MOST", 8.0))) } else { num("LIGHT", 0.42) };
     eprintln!("light {light:.2}");
+    let _ = photo::take_stats();
     // Beside the picture, what a denoiser wants to know: colours and ways out.
     if let Ok(to) = std::env::var("GUIDES") {
+        let t_g = std::time::Instant::now();
         let [c, n, many] = s.scene.guides(camera, w, h);
+        let guides_ms = t_g.elapsed().as_secs_f64() * 1e3;
         for (name, g) in [("c", c), ("n", n)] {
             std::fs::write(format!("{to}.{name}"), g).expect("guides");
         }
@@ -2291,9 +2452,39 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
         s.scene.raw = std::env::var("RAW").ok().map(|_| format!("{to}.f"));
         // `MORE=6`: so many times the rays among needles. In the shade a denoiser smears them otherwise.
         let more = num("MORE", 1.0) as u32;
-        return s.scene.photograph_with(camera, w, h, |x, y| if many[y * w + x] > 0 { rays * more } else { rays }, light);
+        let t_tr = std::time::Instant::now();
+        let out = s.scene.photograph_with(camera, w, h, |x, y| if many[y * w + x] > 0 { rays * more } else { rays }, light);
+        let trace_ms = t_tr.elapsed().as_secs_f64() * 1e3;
+        let st = photo::take_stats();
+        eprintln!(
+            "[phase] snow_h={} still_bvh={} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides={guides_ms:.1}ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} skip_h={} bvh_hits={} shadow={}",
+            u8::from(use_snow_height),
+            u8::from(use_still_bvh),
+            st.primary,
+            st.guides,
+            st.snow_walk,
+            st.snow_walk_skip_height,
+            st.bvh_hits,
+            st.shadow,
+        );
+        return out;
     }
-    s.scene.photograph(camera, w, h, rays, light)
+    let t_tr = std::time::Instant::now();
+    let out = s.scene.photograph(camera, w, h, rays, light);
+    let trace_ms = t_tr.elapsed().as_secs_f64() * 1e3;
+    let st = photo::take_stats();
+    eprintln!(
+        "[phase] snow_h={} still_bvh={} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides=0.0ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} skip_h={} bvh_hits={} shadow={}",
+        u8::from(use_snow_height),
+        u8::from(use_still_bvh),
+        st.primary,
+        st.guides,
+        st.snow_walk,
+        st.snow_walk_skip_height,
+        st.bvh_hits,
+        st.shadow,
+    );
+    out
 }
 
 /// A camera's meter does not leap: with every picture of a film it goes a
