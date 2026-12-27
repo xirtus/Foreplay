@@ -90,6 +90,12 @@ impl<T: Send + 'static> Away<T> {
         self.here.get_mut()
     }
 
+    /// It alone again, once nobody works on it.
+    pub fn into_inner(self) -> T {
+        let _: &T = &self;
+        self.here.into_inner().expect("here now")
+    }
+
     /// Has `work` done on it aside, after what is done on it already; where there are no threads for that, at once.
     pub fn send(&mut self, work: impl FnOnce(&mut T) + Send + 'static) {
         self.send_to(aside(), work);
@@ -223,6 +229,8 @@ mod tests {
         go.send(()).expect("somebody waits");
         it.send(|v| v.push(2));
         assert_eq!(*it, [0, 1999, 2]);
+        it.send(|v| v.truncate(1));
+        assert_eq!(it.into_inner(), [0]);
     }
 
     #[test]
