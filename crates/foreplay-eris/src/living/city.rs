@@ -22,7 +22,7 @@ use crate::living::moving::Push;
 use crate::living::plan::Cut;
 use crate::living::rng::Rng;
 use crate::living::story::What;
-use crate::living::world::{Purse, World};
+use crate::living::world::{AdvProfile, Purse, World};
 use bevy_math::Vec2;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
@@ -41,6 +41,7 @@ struct CityProfile {
     deflate_ns: u64,
     plain_bytes: u64,
     folded_bytes: u64,
+    adv: AdvProfile,
 }
 
 impl CityProfile {
@@ -57,6 +58,7 @@ impl CityProfile {
         self.deflate_ns += o.deflate_ns;
         self.plain_bytes += o.plain_bytes;
         self.folded_bytes += o.folded_bytes;
+        self.adv.add(o.adv);
     }
 }
 
@@ -558,10 +560,15 @@ fn side_by_side<T: Send>(all: &mut [T], cores: usize, work: impl Fn(&mut T) + Sy
         all.iter_mut().for_each(work);
         return;
     }
-    let share = all.len().div_ceil(cores);
+    let workers = cores.min(all.len());
+    let queue = std::sync::Mutex::new(all.iter_mut());
     std::thread::scope(|s| {
-        for part in all.chunks_mut(share) {
-            s.spawn(|| part.iter_mut().for_each(&work));
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let next = queue.lock().ok().and_then(|mut it| it.next());
+                let Some(item) = next else { break };
+                work(item);
+            });
         }
     });
 }
@@ -798,6 +805,7 @@ impl City {
         if profile && total.quarters > 0 {
             let ms = |ns: u64| ns as f64 / 1_000_000.0;
             let q = total.quarters.max(1);
+            let a = total.adv;
             eprintln!(
                 "[city.profile] q={} land={:.1}ms inflate={:.1}ms u_post={:.1}ms unpack={:.1}ms adv={:.1}ms rep={:.1}ms pack={:.1}ms f_post={:.1}ms deflate={:.1}ms plain={}B/q folded={}B/q",
                 total.quarters,
@@ -812,6 +820,23 @@ impl City {
                 ms(total.deflate_ns),
                 total.plain_bytes / q,
                 total.folded_bytes / q,
+            );
+            eprintln!(
+                "[city.adv] wakes={} dec={} hourly={:.1}ms (settle={:.1} love={:.1} inner={:.1} ways={:.1} stuff={:.1} danger={:.1}) feel={:.1}ms weigh={:.1}ms decide={:.1}ms set_off={:.1}ms arrive={:.1}ms",
+                a.wakes,
+                a.decisions,
+                ms(a.hourly_ns),
+                ms(a.settle_ns),
+                ms(a.love_ns),
+                ms(a.inner_ns),
+                ms(a.ways_ns),
+                ms(a.stuff_ns),
+                ms(a.danger_ns),
+                ms(a.feel_ns),
+                ms(a.weigh_ns),
+                ms(a.decide_ns),
+                ms(a.set_off_ns),
+                ms(a.arrive_ns),
             );
         }
     }
@@ -857,10 +882,13 @@ impl City {
             for h in q.arrives.drain(..) {
                 w.comes_in(h);
             }
+            w.prof_on = profile;
+            w.adv_prof = AdvProfile::default();
             let t_adv = profile.then(Instant::now);
             w.advance(until.saturating_sub(w.now));
             if let Some(t) = t_adv {
                 prof.advance_ns += t.elapsed().as_nanos() as u64;
+                prof.adv.add(w.adv_prof);
             }
             leaving.append(&mut w.leaving);
             q.now = w.now;
