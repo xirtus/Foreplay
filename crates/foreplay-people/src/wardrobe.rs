@@ -479,10 +479,57 @@ impl Dressed {
     }
 }
 
+/// Validates and loads optional `NEDO0001` cloth-optimizer weights from `bytes`.
+///
+/// Returns `Ok(None)` when no weights buffer is provided. Otherwise decodes and validates
+/// the header, payload size, and finite parameter invariant via `savile::nedo::NedoNet`
+/// (`savile` is aliased as `foreplay-drape` in this workspace).
+///
+/// # Errors
+/// Returns the codec validation error if `bytes` is malformed or contains `NaN`/`Inf`.
+pub fn load_nedo_weights(bytes: Option<&[u8]>) -> Result<Option<foreplay_drape::nedo::NedoNet>, &'static str> {
+    bytes.map(foreplay_drape::nedo::NedoNet::from_bytes).transpose()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Motion, PersonRecipe};
+
+    #[test]
+    fn loads_nedo_weights_and_rejects_malformed_bytes() {
+        use foreplay_drape::nedo::{
+            NEDO_HEADER_BYTES, NEDO_PARAM_COUNT, NEDO_WEIGHTS_BYTES, NedoNet,
+        };
+
+        assert!(load_nedo_weights(None).unwrap().is_none());
+
+        let net = NedoNet::new_deterministic(7);
+        let bytes = net.to_bytes();
+        assert_eq!(bytes.len(), NEDO_WEIGHTS_BYTES);
+        let loaded = load_nedo_weights(Some(&bytes)).unwrap().expect("weights present");
+        assert_eq!(loaded.param_count(), NEDO_PARAM_COUNT);
+        assert_eq!(loaded.as_flat_weights(), net.as_flat_weights());
+
+        assert!(load_nedo_weights(Some(&bytes[..NEDO_HEADER_BYTES - 1])).is_err());
+
+        let mut bad_magic = bytes.clone();
+        bad_magic[0] = b'X';
+        assert!(load_nedo_weights(Some(&bad_magic)).is_err());
+
+        let mut bad_ver = bytes.clone();
+        bad_ver[8..12].copy_from_slice(&2u32.to_le_bytes());
+        assert!(load_nedo_weights(Some(&bad_ver)).is_err());
+
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert!(load_nedo_weights(Some(&trailing)).is_err());
+
+        let mut nan_weight = bytes;
+        nan_weight[NEDO_HEADER_BYTES..NEDO_HEADER_BYTES + 4]
+            .copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(load_nedo_weights(Some(&nan_weight)).is_err());
+    }
 
     /// All the way down onto the heels and there for a moment: the knee does not come through. In
     /// cloth as coarse as this a kneecap still looks out between its threads.
