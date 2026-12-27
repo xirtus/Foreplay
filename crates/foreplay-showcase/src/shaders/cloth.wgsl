@@ -165,7 +165,7 @@ fn worn_cloth(which: u32, uv: vec2f, px: f32, dyed: vec3f) -> WornLook {
         o.open *= 0.90 + 0.14 * worn_creased(p);
     }
     let fine = px * s.finer;
-    let near = 1.0 - clamp((fine - 0.0008) / 0.0014, 0.0, 1.0);
+    let near = 1.0 - clamp((fine - 0.00035) / 0.0007, 0.0, 1.0);
     if (near > 0.0) {
         let c = cloth_kind(s.like);
         let q = uv * s.finer;

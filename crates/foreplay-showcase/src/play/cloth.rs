@@ -169,7 +169,7 @@ pub fn look(which: usize, uv: Vec2, px: f32, dye: Vec3) -> Look {
         out.open *= 0.90 + 0.14 * at(Vec2::ZERO);
     }
     let fine = px * s.finer;
-    let near = 1.0 - ((fine - 0.0008) / 0.0014).clamp(0.0, 1.0);
+    let near = 1.0 - ((fine - 0.00035) / 0.0007).clamp(0.0, 1.0);
     if near > 0.0 {
         let c = s.cloth();
         let at = |d: Vec2| matsynth::cloth::look(&c, &Spot { uv: (uv * s.finer + d).to_array(), px: fine, ..Spot::default() });
