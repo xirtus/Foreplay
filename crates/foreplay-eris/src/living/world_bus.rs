@@ -106,6 +106,120 @@ pub struct AudioDrive {
     pub line: SpeakLine,
     pub max_hear_m: f32,
     pub occluded: bool,
+    /// `true` when trauma, crime, or a `PhysicalIncident` should barge in (e.g. 10 ms gasp cut).
+    pub interrupt: bool,
+}
+
+impl AudioDrive {
+    /// Deterministic utterance edge ID for start-edge deduplication across frames.
+    pub fn utterance_id(&self) -> u64 {
+        let mut h = Fnv1a64::new();
+        h.u32(self.source_id);
+        h.u8(u8::from(self.interrupt));
+        h.u32(self.line.voice.0);
+        for b in self.line.text.as_bytes() {
+            h.u8(*b);
+        }
+        h.finish()
+    }
+}
+
+/// Whether a chronicle event should trigger an immediate speech interrupt (`barge-in`).
+#[inline]
+pub fn is_interrupt_event(what: What) -> bool {
+    matches!(
+        what,
+        What::Fought
+            | What::Mugged
+            | What::Burgled
+            | What::Arrested
+            | What::Crashed
+            | What::CrashedAlone
+            | What::Staged
+            | What::HitAnimal
+            | What::Snapped
+            | What::Smashed
+            | What::Injured
+    )
+}
+
+/// One routed audio utterance after 4-tier `AcousticLod`, `SpeechAudioBudget::route_frame`,
+/// and `utterance_id` start-edge deduplication.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoutedAudio {
+    pub utterance_id: u64,
+    pub source_id: Id,
+    pub lod: crate::living::ursula_wire::AcousticLod,
+    pub route: crate::living::ursula_wire::SpeechRoute,
+    pub interrupt: bool,
+    pub visemes: Vec<crate::living::ursula_wire::VisemeSpan>,
+}
+
+/// Route a [`WorldBusFrame`]'s audio through [`SpeechAudioBudget::route_frame`] with
+/// `utterance_id` start-edge dedup, 4-tier `AcousticLod`, and timed `0..=14` visemes.
+pub fn route_audio_frame(
+    frame: &WorldBusFrame,
+    budget: &mut crate::living::ursula_wire::SpeechAudioBudget,
+    focus_pos: [f32; 2],
+    seen_utterances: &mut std::collections::BTreeSet<u64>,
+) -> Vec<RoutedAudio> {
+    use crate::living::ursula_wire::{
+        AcousticLod, SpeechRequest, acoustic_lod_for_distance, to_viseme_spans,
+    };
+
+    let mut fresh: Vec<(&AudioDrive, u64, f32, AcousticLod)> = Vec::new();
+    for a in &frame.audio {
+        let dx = a.at[0] - focus_pos[0];
+        let dy = a.at[1] - focus_pos[1];
+        let dist_m = (dx * dx + dy * dy).sqrt();
+        let lod = acoustic_lod_for_distance(dist_m);
+        if lod == AcousticLod::Culled {
+            continue;
+        }
+        let uid = a.utterance_id();
+        // Start-edge dedup: only emit synthesis on the first frame an utterance begins
+        // (unless it is a fresh emergency interrupt).
+        if !a.interrupt && !seen_utterances.insert(uid) {
+            continue;
+        }
+        if a.interrupt {
+            seen_utterances.insert(uid);
+        }
+        fresh.push((a, uid, dist_m, lod));
+    }
+
+    if fresh.is_empty() {
+        return Vec::new();
+    }
+
+    let reqs: Vec<SpeechRequest<'_>> = fresh
+        .iter()
+        .map(|(a, _, dist_m, _)| SpeechRequest {
+            line: &a.line,
+            distance_m: *dist_m,
+            occlusion_factor: if a.occluded { 0.75 } else { 0.0 },
+            direct_occluded: a.occluded,
+            is_player_listener: false,
+        })
+        .collect();
+    let routes = budget.route_frame(&reqs);
+
+    fresh
+        .into_iter()
+        .zip(routes)
+        .map(|((a, uid, _, lod), route)| RoutedAudio {
+            utterance_id: uid,
+            source_id: a.source_id,
+            lod,
+            route,
+            interrupt: a.interrupt,
+            visemes: if matches!(lod, AcousticLod::Hero | AcousticLod::Mid) {
+                to_viseme_spans(&a.line)
+            } else {
+                Vec::new()
+            },
+        })
+        .collect()
 }
 
 /// Physical world events from `foreplay-crumple`, `foreplay-flame`, `foreplay-hometown`,
@@ -648,22 +762,42 @@ pub fn build_frame(
             if let ClaimSource::Meme(mid) = line.source {
                 spoke_meme = Some(mid);
             }
+            let interrupt = matches!(line.act, SpeechAct::CallOutDanger { .. })
+                || matches!(
+                    line.source,
+                    ClaimSource::Event(eid)
+                        if (eid as usize) < world.book.events.len()
+                            && is_interrupt_event(world.book.events[eid as usize].what)
+                );
             audio.push(AudioDrive {
                 source_id: *id,
                 at: [pos.x, pos.y],
                 max_hear_m: max_hear_for(&line),
                 occluded: is_occluded(world, *id, focus),
+                interrupt,
                 line,
             });
         }
     }
 
-    // Emit the freshest breaking-news broadcast/radio line when available.
+    // Emit the freshest breaking-news broadcast/radio line when available,
+    // prioritizing trauma/crime interrupts over routine rumors at equal freshness.
+    let is_meme_interrupt = |m: &crate::living::media::Meme| {
+        m.about_event.is_some_and(|eid| {
+            (eid as usize) < world.book.events.len()
+                && is_interrupt_event(world.book.events[eid as usize].what)
+        })
+    };
     if let Some(meme) = media
         .active_memes
         .iter()
         .filter(|m| matches!(m.kind, MemeKind::News | MemeKind::Rumor))
-        .max_by(|a, b| a.freshness.total_cmp(&b.freshness).then(a.id.cmp(&b.id)))
+        .max_by(|a, b| {
+            is_meme_interrupt(a)
+                .cmp(&is_meme_interrupt(b))
+                .then_with(|| a.freshness.total_cmp(&b.freshness))
+                .then_with(|| a.id.cmp(&b.id))
+        })
         && audio.len() < HERO_CAP
         && spoke_meme != Some(meme.id)
     {
@@ -710,11 +844,18 @@ pub fn build_frame(
                 &ctx,
                 world.seed ^ u64::from(meme.id.0).wrapping_mul(0x9E37_79B9_7F4A_7C15),
             );
+            let interrupt = meme
+                .about_event
+                .is_some_and(|eid| {
+                    (eid as usize) < world.book.events.len()
+                        && is_interrupt_event(world.book.events[eid as usize].what)
+                });
             audio.push(AudioDrive {
                 source_id: speaker_id,
                 at: anchor,
                 max_hear_m: 42.0,
                 occluded: false,
+                interrupt,
                 line,
             });
         }
@@ -769,7 +910,7 @@ pub fn state_checksum(world: &World, media: &MediaWorld, hours: &StreetHourBook)
             h.u8(u8::from(p.car_broken));
             h.usize(p.injuries.len());
             for inj in &p.injuries {
-                h.u8(inj.part as u8);
+                h.u8(inj.part() as u8);
                 h.f32(inj.bad);
             }
         }
@@ -1261,6 +1402,7 @@ fn ensure_news_and_post(
         .iter_mut()
         .find(|m| m.about_event == Some(event_id))
         .map(|m| {
+            m.kind = MemeKind::News;
             m.line = headline.clone();
             m.freshness = 1.0;
             m.reach = m.reach.max(0.65);
@@ -1389,15 +1531,18 @@ fn apply_nonlethal_trauma(world: &mut World, id: Id, sev: f32, part: Part, event
         world.beings[id as usize].until = world.now;
         world.alarm(id, world.now);
     }
+    let now = world.now;
     let p = world.who_mut(id);
     p.strain.0 = (p.strain.0 + sev * 0.25).clamp(0.0, 1.0);
     if sev >= 0.22 {
-        let injury = Injury {
-            part,
-            bad: sev.clamp(0.22, 1.0),
-            stays: if sev > 0.75 { sev * 0.30 } else { 0.0 },
-            event: event_id,
-        };
+        let wound = crate::living::wounds::Wound::ALL
+            .iter()
+            .copied()
+            .find(|w| w.facts().part == part)
+            .unwrap_or(crate::living::wounds::Wound::ALL[0]);
+        let mut injury = Injury::new(wound, (id & 1) == 1, now, event_id);
+        injury.bad = sev.clamp(0.22, 1.0);
+        injury.stays = if sev > 0.75 { sev * 0.30 } else { 0.0 };
         if p.injuries.len() < MAX_INCIDENT_INJURIES {
             p.injuries.push(injury);
         } else if let Some(weakest) = p

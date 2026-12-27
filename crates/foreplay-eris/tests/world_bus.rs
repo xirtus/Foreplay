@@ -460,3 +460,77 @@ fn duo_intent_mirrors_love_close_and_exact_hour_binning() {
     assert_eq!(r2.hour_bin, 7);
     assert_eq!(world.near(Vec2::ZERO, 0.0).len(), 0);
 }
+
+#[test]
+fn route_audio_frame_dedups_utterances_emits_visemes_and_flags_interrupts() {
+    use foreplay_eris::living::story::What;
+    use foreplay_eris::living::ursula_wire::{AcousticLod, SpeechAudioBudget};
+    use foreplay_eris::living::world_bus::{is_interrupt_event, route_audio_frame};
+    use std::collections::BTreeSet;
+
+    assert!(is_interrupt_event(What::Fought));
+    assert!(is_interrupt_event(What::Crashed));
+    assert!(is_interrupt_event(What::Arrested));
+    assert!(!is_interrupt_event(What::Friends));
+
+    let mut world = World::small(13);
+    world.rules.keeps = Some(5);
+    let mut media = MediaWorld::for_world(&world, 13);
+    let mut hours = StreetHourBook::new();
+    let mut bus = WorldBus::new();
+
+    world.advance(3 * DAY);
+    let driver = (0..world.beings.len() as u32)
+        .find(|&id| world.is_person(id) && world.beings[id as usize].alive)
+        .expect("living person");
+    let place = world.beings[driver as usize].at;
+    let _ = bus.ingest_incident(
+        &mut world,
+        &mut media,
+        &mut hours,
+        PhysicalIncident::CarCrumple {
+            road: 0,
+            place,
+            driver,
+            other: None,
+            speed_kmh: 62.0,
+            coolant_leaked: true,
+        },
+    );
+
+    let focus = [world.position(driver).x, world.position(driver).y];
+    let frame = build_frame(&world, &media, &hours, &[], focus, 250.0, 14.5);
+    assert!(!frame.audio.is_empty(), "expected news audio after crash");
+    // Listen right beside the first audio source (Hero LOD), and verify >45 m is culled.
+    let listen_pos = frame.audio[0].at;
+
+    let mut budget = SpeechAudioBudget::new();
+    let mut seen = BTreeSet::new();
+    let far = route_audio_frame(&frame, &mut budget, [listen_pos[0] + 100.0, listen_pos[1]], &mut BTreeSet::new());
+    assert!(far.is_empty(), ">45 m must be culled");
+
+    let routed_1 = route_audio_frame(&frame, &mut budget, listen_pos, &mut seen);
+    assert!(!routed_1.is_empty());
+    assert!(
+        routed_1.iter().any(|r| r.interrupt),
+        "crash news must flag interrupt=true; audio={:?}",
+        frame.audio.iter().map(|a| (&a.line.text, a.interrupt, a.line.source)).collect::<Vec<_>>()
+    );
+    assert!(routed_1.iter().any(|r| {
+        matches!(r.lod, AcousticLod::Hero | AcousticLod::Mid) && !r.visemes.is_empty()
+    }));
+
+    // Verify start-edge dedup suppresses calm non-interrupt repeats on frame 2.
+    let mut calm_frame = frame.clone();
+    for a in &mut calm_frame.audio {
+        a.interrupt = false;
+    }
+    let mut calm_seen = BTreeSet::new();
+    let first = route_audio_frame(&calm_frame, &mut budget, listen_pos, &mut calm_seen);
+    let second = route_audio_frame(&calm_frame, &mut budget, listen_pos, &mut calm_seen);
+    assert!(!first.is_empty());
+    assert!(
+        second.is_empty(),
+        "start-edge dedup must suppress repeated utterance"
+    );
+}

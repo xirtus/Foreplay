@@ -1272,3 +1272,90 @@ pub fn to_ursula_sing_cli_args(
         out_csv.to_string(),
     ]
 }
+
+// ---- 4-tier `AcousticLod` + Foreplay `0..=14` timed viseme spans (`vox-eris` parity) ----
+
+/// Four-tier acoustic distance LOD matching `vox-eris` and `#937` (`45 m` silence cutoff).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AcousticLod {
+    /// `0..=8 m`: full live/cached voice + full lip/eye sync.
+    Hero,
+    /// `8..=22 m`: reduced/cached voice + lightweight mouth sync.
+    Mid,
+    /// `22..=45 m`: ambient crowd bed (no individual live stream slot consumed).
+    CrowdBed,
+    /// `>45 m` (or non-finite): culled silently.
+    Culled,
+}
+
+/// Map listener distance in metres onto [`AcousticLod`].
+#[inline]
+pub fn acoustic_lod_for_distance(dist_m: f32) -> AcousticLod {
+    if !dist_m.is_finite() || dist_m < 0.0 {
+        return AcousticLod::Culled;
+    }
+    if dist_m <= 8.0 {
+        AcousticLod::Hero
+    } else if dist_m <= 22.0 {
+        AcousticLod::Mid
+    } else if dist_m <= PEOPLE_VOICES_MAX_M {
+        AcousticLod::CrowdBed
+    } else {
+        AcousticLod::Culled
+    }
+}
+
+/// Single timed Foreplay viseme span (`0..=14`, matching `foreplay-persona` & `vox-eris`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VisemeSpan {
+    pub viseme: u8,
+    pub start_s: f32,
+    pub end_s: f32,
+}
+
+/// Map ARPAbet token (from [`to_people_voices_csv`]) onto Foreplay's 15-viseme ID (`0..=14`).
+#[inline]
+pub fn arpabet_token_to_viseme_id(ph: &str) -> u8 {
+    match ph {
+        "SIL" | "SP" | "BR" | "PAU" => 0,
+        "P" | "B" | "M" => 1,
+        "F" | "V" => 2,
+        "TH" | "DH" => 3,
+        "D" | "T" | "L" => 4,
+        "K" | "G" | "NG" => 5,
+        "CH" | "JH" | "SH" | "ZH" => 6,
+        "S" | "Z" => 7,
+        "N" => 8,
+        "R" | "ER" => 9,
+        "AA" | "AE" | "AW" | "AY" => 10,
+        "EH" | "EY" => 11,
+        "IH" | "IY" | "Y" => 12,
+        "OW" | "OY" => 13,
+        "UH" | "UW" | "W" => 14,
+        "HH" => 10,
+        _ => 0,
+    }
+}
+
+/// Generate timed Foreplay `0..=14` [`VisemeSpan`] entries directly from [`to_people_voices_csv`].
+pub fn to_viseme_spans(line: &SpeakLine) -> Vec<VisemeSpan> {
+    let csv = to_people_voices_csv(line);
+    let mut out = Vec::new();
+    for row in csv.lines().skip(1) {
+        let mut parts = row.split(',');
+        let (Some(ph), Some(st), Some(en)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let (Ok(start_s), Ok(end_s)) = (st.parse::<f32>(), en.parse::<f32>()) else {
+            continue;
+        };
+        if start_s.is_finite() && end_s.is_finite() && end_s > start_s {
+            out.push(VisemeSpan {
+                viseme: arpabet_token_to_viseme_id(ph),
+                start_s,
+                end_s,
+            });
+        }
+    }
+    out
+}

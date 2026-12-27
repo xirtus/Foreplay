@@ -460,3 +460,37 @@ fn people_voices_csv_and_cli_use_valid_arpabet_and_public_names() {
     assert!(PUBLIC_VOICE_NAMES.contains(&args[3].as_str()));
     assert_eq!(args[args.len() - 2], "--sounds");
 }
+
+#[test]
+fn acoustic_lod_four_tiers_and_viseme_spans_cover_0_to_14() {
+    use foreplay_eris::living::ursula_wire::{
+        AcousticLod, acoustic_lod_for_distance, arpabet_token_to_viseme_id, to_viseme_spans,
+    };
+
+    assert_eq!(acoustic_lod_for_distance(0.0), AcousticLod::Hero);
+    assert_eq!(acoustic_lod_for_distance(8.0), AcousticLod::Hero);
+    assert_eq!(acoustic_lod_for_distance(15.0), AcousticLod::Mid);
+    assert_eq!(acoustic_lod_for_distance(30.0), AcousticLod::CrowdBed);
+    assert_eq!(acoustic_lod_for_distance(45.0), AcousticLod::CrowdBed);
+    assert_eq!(acoustic_lod_for_distance(45.1), AcousticLod::Culled);
+    assert_eq!(acoustic_lod_for_distance(f32::NAN), AcousticLod::Culled);
+
+    let line = make_line(
+        5,
+        SpeechAct::SmallTalk,
+        "She saw the red ship zoom past our noisy town park.",
+    );
+    let spans = to_viseme_spans(&line);
+    assert!(spans.len() >= 10);
+    let mut prev = 0.0f32;
+    let mut seen = std::collections::BTreeSet::new();
+    for s in &spans {
+        assert!(s.viseme <= 14, "viseme out of 0..=14: {}", s.viseme);
+        assert!(s.end_s > s.start_s && (s.start_s - prev).abs() < 0.002);
+        prev = s.end_s;
+        seen.insert(s.viseme);
+    }
+    assert!(seen.len() >= 6, "expected varied visemes, got {seen:?}");
+    assert_eq!(arpabet_token_to_viseme_id("SIL"), 0);
+    assert_eq!(arpabet_token_to_viseme_id("UW"), 14);
+}
