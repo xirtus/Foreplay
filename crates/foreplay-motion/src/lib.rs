@@ -67,6 +67,9 @@
 //!   and head; `foreplay-rehearsal` trains it from a folder of animations.
 //! * [`flow`]: whatever moves a body, one movement grows into the next, and its
 //!   weight stays balanced over its feet.
+//! * [`invent`]: soft pulls that choose what to do in a situation, and new
+//!   movements for it out of the nearest recorded ones; [`reach`] does so for
+//!   any place within reach.
 //! * [`metrics`]: foot skate, pops and turn behaviour as numbers.
 //!
 //! * [`swim`]: crawl, breaststroke, treading water and more, without clips.
@@ -114,6 +117,7 @@ pub mod hockey;
 pub mod hoops;
 pub mod ik;
 pub mod inertia;
+pub mod invent;
 pub mod instinct;
 pub mod ice;
 pub mod joints;
@@ -129,6 +133,7 @@ pub mod music;
 pub mod own;
 pub mod pack;
 pub mod performer;
+pub mod reach;
 pub mod reflex;
 pub mod riding;
 pub mod rig_instinct;
