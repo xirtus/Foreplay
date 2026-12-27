@@ -24,6 +24,8 @@ pub mod bald;
 pub mod beard;
 pub mod base_body;
 pub mod body_mhr;
+pub mod crowd_archetype;
+pub mod crowd_lod;
 pub mod custom_mesh_conform;
 pub mod detail_mesh;
 pub mod dna_codec;

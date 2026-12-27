@@ -13,6 +13,8 @@ pub mod clustered_lighting;
 pub mod console_magic;
 pub mod continuum;
 pub mod continuum_vfx;
+pub mod crowd_impostor;
+pub mod crowd_renderer;
 pub mod iguazu;
 pub mod cwbvh_batch_ray;
 pub mod destructible_meshlet;
