@@ -393,7 +393,9 @@ impl Wound {
     pub fn treatment(self) -> &'static str {
         use Tissue::*;
         match self {
-            Self::ShoulderOut | Self::FingerOut => "put back in place, and a sling",
+            Self::ShoulderOut => "put back in place, and a sling",
+            Self::FingerOut => "put back in place, and a bandage",
+            Self::BrokenArm => "set, and a sling",
             Self::BrokenNose => "set straight",
             Self::Concussion => "watched for some hours, then rest",
             Self::CrackedRib => "something for the pain, and rest",
@@ -490,6 +492,18 @@ impl Injury {
     /// A joint that is out of place, until somebody puts it back.
     pub fn is_out(&self) -> bool {
         self.is_open() && matches!(self.what, Wound::ShoulderOut | Wound::FingerOut)
+    }
+
+    /// The arm hangs in a sling from the clinic: up to three weeks after a dislocation (nhs.uk).
+    /// GUESS: four weeks after a broken upper arm, and the first week of a plaster.
+    pub fn in_a_sling(&self, now: Time) -> bool {
+        let days = match self.what {
+            Wound::ShoulderOut => 21,
+            Wound::BrokenArm => 28,
+            Wound::BrokenWrist => 7,
+            _ => 0,
+        };
+        self.care == Care::Treated && now < self.since + days * DAY
     }
 
     /// How much of it goes away in a day.
@@ -1063,6 +1077,17 @@ mod tests {
         assert_eq!(i.days_left(), None);
         i.treat();
         assert!(i.days_left().is_some_and(|d| (30.0..98.0).contains(&d)));
+    }
+
+    #[test]
+    fn a_sling_comes_from_the_clinic_and_goes_again() {
+        let mut i = Injury::new(Wound::ShoulderOut, true, 0, 0);
+        assert!(!i.in_a_sling(DAY), "nobody has put it back");
+        i.treat();
+        assert!(i.in_a_sling(DAY) && !i.in_a_sling(22 * DAY));
+        let mut i = Injury::new(Wound::SprainedAnkle, true, 0, 0);
+        i.treat();
+        assert!(!i.in_a_sling(DAY));
     }
 
     /// The proud, the poor and those with a shift do not go, and pay for it later.

@@ -20,7 +20,7 @@ use foreplay_eris::cast::Who;
 use foreplay_eris::living::land::{PlaceId, PlaceKind};
 use foreplay_eris::living::life::{Act, DAY, HOUR, Id, Mode, Time};
 use foreplay_eris::living::plan::{Lot, Plan, Way};
-use foreplay_eris::living::wounds::{Blow, How, Site};
+use foreplay_eris::living::wounds::{Blow, Care, How, Injury, Site, Wound};
 use foreplay_motion::reflex::Aches;
 use foreplay_eris::living::World;
 use foreplay_gameplay::WorldQuery;
@@ -220,6 +220,20 @@ impl Lives {
             }
             town.advance(2 * HOUR);
         }
+        // Or just these, such as `5=BrokenArm/3+BlackEye/2`: who, what, and how many days ago. They
+        // have been to the clinic.
+        for one in std::env::var("FP_HURT").iter().flat_map(|s| s.split(',')) {
+            let Some((id, all)) = one.split_once('=').and_then(|(k, all)| Some((*who.get(k.parse::<usize>().ok()?)?, all))) else { continue };
+            for part in all.split('+') {
+                let (name, days) = part.split_once('/').unwrap_or((part, "1"));
+                let what = Wound::ALL.iter().find(|w| format!("{w:?}") == name).unwrap_or_else(|| panic!("no wound is called {name}"));
+                let days: f32 = days.parse().unwrap_or(1.0);
+                let mut i = Injury::new(*what, true, town.now.saturating_sub((days * DAY as f32) as Time), 0);
+                i.care = Care::Treated;
+                i.bad -= (i.bad - i.stays) * (days / i.days_left().unwrap_or(f32::INFINITY)).min(1.0);
+                town.who_mut(id).injuries.push(i);
+            }
+        }
         for id in &who {
             town.embody(*id);
         }
@@ -342,6 +356,10 @@ impl Lives {
         let mut a = Aches::default();
         for j in &self.world.who(self.who[i]).injuries {
             let k = usize::from(!j.left);
+            if j.in_a_sling(self.world.now) {
+                // It holds the arm there, whether it still hurts or not.
+                a.shoulder[k] = 1.0;
+            }
             let to = match j.what.facts().spot {
                 Site::Thigh => &mut a.hip[k],
                 Site::Knee => &mut a.knee[k],
@@ -369,6 +387,12 @@ impl Lives {
         let now = self.world.now;
         let all = self.world.who(self.who[i]).injuries.iter().flat_map(|j| marks::seen(j, now));
         all.map(|m| Mark { days: if m.days < 0.5 { (m.days * 24.0).floor() / 24.0 } else { (m.days * 4.0).floor() / 4.0 }, ..m }).collect()
+    }
+
+    /// Which arm of walker `i` hangs in a sling, `true` for the left. One at a time.
+    pub fn sling(&self, i: usize) -> Option<bool> {
+        let all = &self.world.who(self.who[i]).injuries;
+        all.iter().find(|j| j.in_a_sling(self.world.now)).map(|j| j.left)
     }
 
     /// How ill or hurt walker `i` looks, 0 to 1.
