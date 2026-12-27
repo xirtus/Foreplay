@@ -194,7 +194,7 @@ impl Haze {
 
     /// How many bits light meets on that way; it stops to count at `most`.
     fn bits(&self, o: Vec3, d: Vec3, far: f32, thin: f32, most: f32) -> f32 {
-        let mut sum = self.inner.as_ref().map_or(0.0, |i| i.bits(o, d, far, thin, most));
+        let mut sum = self.inner.as_ref().map_or(0.0, |i| i.bits(o, d, far, thin, most) / thin);
         self.pieces(o, d, far, |from, to, _| {
             let n = ((to - from) / self.cell).ceil();
             sum += (0..n as usize).map(|i| self.at(o + d * (from + (i as f32 + 0.5) * (to - from) / n))).sum::<f32>() * (to - from) / n;
