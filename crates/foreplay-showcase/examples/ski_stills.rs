@@ -1243,15 +1243,41 @@ struct StillCache {
 }
 
 /// Bit-exact cross-frame cache for `matsynth::snow::look` inside `snow()` (`FP_SNOW_LOOK_CACHE=1`).
-/// Only `Look::height` is consumed by `snow()`; each slot stores exact `f32::to_bits()` for every
-/// `matsynth::snow::At` field that can differ from `At::powder()`.
+/// Only `Look::height` is consumed by `snow()`.
+/// - `FP_SNOW_PAR=0` (and `!dug.is_empty()` fallback) keys each slot by exact `f32::to_bits()` for all 7
+///   `matsynth::snow::At` fields that can differ from `At::powder()`.
+/// - `FP_SNOW_PAR=1` (`dug.is_empty()`) avoids allocating/scanning the 63 MB key array via exact `[u32; 4]`
+///   dirty-row detection and in-place reuse of `par_grid` / `par_safe` / `heights`.
+#[derive(Clone, PartialEq, Eq)]
+struct SnowGridSig {
+    scene: String,
+    n: usize,
+    near_x: u32,
+    near_z: u32,
+    groomed: u32,
+    is_pipe: bool,
+    is_cross: bool,
+    is_towers: bool,
+    cliff: Option<[u32; 2]>,
+    track_unsafe: bool,
+    across_bits: Vec<[u32; 2]>,
+    down_bits: Vec<[u32; 2]>,
+}
+
 #[derive(Default)]
 struct SnowLookCache {
     keys: Vec<[u32; 7]>,
     heights: Vec<f32>,
     valid: bool,
+    par_sig: Option<SnowGridSig>,
+    par_prev_all: Vec<[u32; 4]>,
+    par_grid: Vec<(Vec3, Vec3)>,
+    par_safe: Vec<u8>,
+    par_row_changed: Vec<bool>,
+    par_valid: bool,
     last_hits: usize,
     last_total: usize,
+    last_dirty_rows: usize,
 }
 
 impl SnowLookCache {
@@ -1262,6 +1288,27 @@ impl SnowLookCache {
             self.heights.clear();
             self.heights.resize(total, 0.0);
             self.valid = false;
+        }
+    }
+
+    fn prepare_par(&mut self, n: usize, total: usize) {
+        if self.par_prev_all.len() != total {
+            self.par_prev_all.clear();
+            self.par_prev_all.resize(total, [0; 4]);
+            self.heights.clear();
+            self.heights.resize(total, 0.0);
+            self.par_grid.clear();
+            self.par_grid.resize(total, (Vec3::ZERO, Vec3::ZERO));
+            self.par_safe.clear();
+            self.par_safe.resize(total, 0);
+            self.par_row_changed.clear();
+            self.par_row_changed.resize(n, true);
+            self.par_valid = false;
+            self.par_sig = None;
+        } else if self.par_row_changed.len() != n {
+            self.par_row_changed.resize(n, true);
+            self.par_valid = false;
+            self.par_sig = None;
         }
     }
 
@@ -1293,6 +1340,144 @@ impl SnowLookCache {
         self.heights[i] = h;
         h
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn snow_vertex_finish(
+    run: &Run,
+    all: &[[f32; 4]],
+    across: &[(f32, f32)],
+    down: &[(f32, f32)],
+    n: usize,
+    i: usize,
+    p: Vec3,
+    rho: f32,
+    loose: f32,
+    depth: f32,
+    wide: f32,
+    long: f32,
+    groomed: f32,
+    wild: f32,
+    look_height: f32,
+    is_pipe: bool,
+    cliff: Option<[f32; 2]>,
+    track_unsafe: bool,
+    dug_here: f32,
+) -> (Vec3, Vec3, bool) {
+    // Rock without snow is broken, not smooth.
+    // Packed snow is thin and covers it all the same.
+    let bare = ((0.30 - depth * (rho / 200.0).max(1.0)) / 0.22).clamp(0.0, 1.0);
+    // A sheet too coarse for that shows it as teeth.
+    let bare = if matches!(run.slope, Place::Towers(_)) {
+        bare * (1.0 - smooth(0.08, 0.20, wide.max(long)))
+    } else {
+        bare
+    };
+    let p = if bare > 0.0 {
+        let up = |idx: usize| all[idx][0];
+        let (a, b, c, d) = (
+            i - usize::from(i % n > 0),
+            i + usize::from(i % n < n - 1),
+            if i < n { i } else { i - n },
+            if i + n < n * n { i + n } else { i },
+        );
+        let run_len = |i0: usize, j0: usize| {
+            ((across[j0 % n].0 - across[i0 % n].0) + (down[j0 / n].0 - down[i0 / n].0)).max(1e-3)
+        };
+        p + v((up(a) - up(b)) / run_len(a, b), 1.0, (up(c) - up(d)) / run_len(c, d)).normalize()
+            * (bare * (broken(p) - 0.32))
+    } else {
+        p
+    };
+    let (p, depth) = if let Place::Slope(Slope { pipe: Some(pipe), .. }) = &run.slope {
+        cut(pipe, p, depth)
+    } else {
+        (p, depth)
+    };
+    let depth = if let Place::Slope(Slope { cross: Some(c), .. }) = &run.slope {
+        let dye = marks(c, p) * (1.0 - wild);
+        if dye > 0.02 { 50.0 + 950.0 * dye } else { depth.min(50.0) }
+    } else {
+        depth
+    };
+    let safe = if track_unsafe {
+        let near_cliff = cliff.is_some_and(|[edge, _]| (p.z - Slope::brink(edge, p.x)).abs() < 6.0);
+        !is_pipe && !near_cliff && bare == 0.0 && dug_here == 0.0 && depth > 0.10
+    } else {
+        false
+    };
+    (
+        p + Vec3::Y * (look_height + skis::grain(p) * (1.0 - 0.7 * groomed)),
+        v(rho / 1000.0, loose, depth),
+        safe,
+    )
+}
+
+/// Parallel, bit-exact replacement for `Build::painted(n, n, false, grid, stuff)` that avoids
+/// allocating a `tris` Vec and skips the discarded `volume` pass over 4.5M triangles.
+fn add_snow_sheet(s: &mut Set, n: usize, grid: &[(Vec3, Vec3)], stuff: Stuff) {
+    use rayon::prelude::*;
+    let total = n * n;
+    let mut at = vec![Vec3::ZERO; total];
+    let mut colours = vec![Vec3::ZERO; total];
+    let mut normals = vec![Vec3::ZERO; total];
+
+    at.par_chunks_mut(n)
+        .zip(colours.par_chunks_mut(n))
+        .zip(normals.par_chunks_mut(n))
+        .enumerate()
+        .for_each(|(r, ((at_row, col_row), n_row))| {
+            let base = r * n;
+            let face = |i0: usize, i1: usize, i2: usize| -> Vec3 {
+                (grid[i1].0 - grid[i0].0).cross(grid[i2].0 - grid[i0].0)
+            };
+            for c in 0..n {
+                let i = base + c;
+                at_row[c] = grid[i].0;
+                col_row[c] = grid[i].1;
+                // Accumulate touching triangles in the exact (cell_r, cell_c, tri_idx) order
+                // used by `Build::painted` so vertex normals are bit-for-bit identical.
+                let mut acc = Vec3::ZERO;
+                if r > 0 && c > 0 {
+                    let b = (r - 1) * n + c;
+                    let cc = r * n + c - 1;
+                    acc += face(b, cc, i);
+                }
+                if r > 0 && c + 1 < n {
+                    let a = (r - 1) * n + c;
+                    let b = a + 1;
+                    let d = i + 1;
+                    acc += face(a, i, b);
+                    acc += face(b, i, d);
+                }
+                if r + 1 < n && c > 0 {
+                    let a = r * n + c - 1;
+                    let cc = (r + 1) * n + c - 1;
+                    let d = cc + 1;
+                    acc += face(a, cc, i);
+                    acc += face(i, cc, d);
+                }
+                if r + 1 < n && c + 1 < n {
+                    let cc = (r + 1) * n + c;
+                    let b = i + 1;
+                    acc += face(i, cc, b);
+                }
+                n_row[c] = acc.normalize_or(Vec3::Y);
+            }
+        });
+
+    let n_u32 = n as u32;
+    let tris = (0..n_u32 - 1).flat_map(move |r| {
+        (0..n_u32 - 1).flat_map(move |c| {
+            let a = r * n_u32 + c;
+            let b = a + 1;
+            let cc = a + n_u32;
+            let d = cc + 1;
+            [[a, cc, b], [b, cc, d]]
+        })
+    });
+    s.scene.add(&at, &normals, &colours, tris, |_| stuff);
 }
 
 /// Conservative per-cell lower bound built from `snow()`'s smoothed, displaced mesh.
@@ -1327,11 +1512,25 @@ impl SnowHeight {
 /// The snow as it lies now, fine where the picture is.
 /// Returns an optional conservative lower-bound heightfield (`FP_SNOW_HEIGHT=1`) for skipping
 /// deep interior BVH calls during the 90-step snow random walk.
-fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool, mut look_cache: Option<&mut SnowLookCache>) -> Option<photo::Height> {
+fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool, look_cache: Option<&mut SnowLookCache>) -> Option<photo::Height> {
+    let use_snow_par = std::env::var("FP_SNOW_PAR").map_or(true, |v| v != "0");
+    snow_with_mode(s, run, near, want_height, look_cache, use_snow_par)
+}
+
+fn snow_with_mode(
+    s: &mut Set,
+    run: &Run,
+    near: Vec3,
+    want_height: bool,
+    mut look_cache: Option<&mut SnowLookCache>,
+    use_snow_par: bool,
+) -> Option<photo::Height> {
+    use rayon::prelude::*;
     let t_snow = std::time::Instant::now();
     // On a big face all of it is in the picture.
     let face = run.scene == "steep";
     let n = if face { 2300usize } else if run.scene == "chasm" { 1100 } else if run.stage.is_some() { 1500 } else { num("GRID", 1300.0) as usize };
+    let total_verts = n * n;
     let far = if run.scene == "chasm" { 150.0 } else if face { 190.0 } else if run.pilot.is_some() { 420.0 } else { 70.0 };
     // Where a point of a row lies from the middle, and how far it is to the next one.
     let along = |k: usize, half: Option<f32>| {
@@ -1347,45 +1546,153 @@ fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool, mut look_cache: O
     let (across, down): (Vec<_>, Vec<_>) = (0..n).map(|k| (along(k, run.stage.map(|s| s[1][0])), along(k, run.stage.map(|s| s[1][1])))).unzip();
     let sheet = run.sluff.sheet();
     // Height, density, lumps, depth.
-    let mut all: Vec<[f32; 4]> = (0..n * n)
-        .map(|i| {
-            let (x, z) = (near.x + across[i % n].0, near.z + down[i / n].0);
-            let c = run.cover.column(&run.slope, x, z);
-            let slides = sheet.thick(x, z);
-            [c.top() + slides, c.rho, c.loose.max(smooth(0.0, 0.05, slides)), c.depth + slides]
-        })
-        .collect();
+    let mut all: Vec<[f32; 4]> = if use_snow_par {
+        let mut buf = vec![[0.0f32; 4]; total_verts];
+        buf.par_chunks_mut(n).enumerate().for_each(|(r, row)| {
+            let z = near.z + down[r].0;
+            for (c, slot) in row.iter_mut().enumerate() {
+                let x = near.x + across[c].0;
+                let col = run.cover.column(&run.slope, x, z);
+                let slides = sheet.thick(x, z);
+                *slot = [col.top() + slides, col.rho, col.loose.max(smooth(0.0, 0.05, slides)), col.depth + slides];
+            }
+        });
+        buf
+    } else {
+        (0..total_verts)
+            .map(|i| {
+                let (x, z) = (near.x + across[i % n].0, near.z + down[i / n].0);
+                let c = run.cover.column(&run.slope, x, z);
+                let slides = sheet.thick(x, z);
+                [c.top() + slides, c.rho, c.loose.max(smooth(0.0, 0.05, slides)), c.depth + slides]
+            })
+            .collect()
+    };
     let sample_ms = t_snow.elapsed().as_secs_f64() * 1e3;
     let t_smooth = std::time::Instant::now();
     // A track is kept in cells of five centimetres, and its wall would show them as teeth.
-    for stride in [1, n] {
+    if use_snow_par {
+        let across_reach: Vec<usize> = (0..n).map(|k| (0.040 / across[k].1).min(4.0) as usize).collect();
+        let down_reach: Vec<usize> = (0..n).map(|k| (0.040 / down[k].1).min(4.0) as usize).collect();
+        let mut was = vec![[0.0f32; 4]; total_verts];
         for _ in 0..2 {
-            let was = all.clone();
-            for (i, a) in all.iter_mut().enumerate() {
-                let k = i / stride % n;
-                let reach = (0.040 / if stride == 1 { across[k].1 } else { down[k].1 }).min(4.0) as usize;
-                if reach > 0 && k >= reach && k + reach < n {
-                    for (c, a) in a.iter_mut().enumerate() {
-                        *a = (0..=2 * reach).map(|d| was[i + d * stride - reach * stride][c]).sum::<f32>() / (2 * reach + 1) as f32;
+            std::mem::swap(&mut all, &mut was);
+            all.par_chunks_mut(n).enumerate().for_each(|(r, row)| {
+                let src = &was[r * n..(r + 1) * n];
+                for (c, a) in row.iter_mut().enumerate() {
+                    let reach = across_reach[c];
+                    if reach > 0 && c >= reach && c + reach < n {
+                        let denom = (2 * reach + 1) as f32;
+                        for (ch, out) in a.iter_mut().enumerate() {
+                            *out = (0..=2 * reach).map(|d| src[c + d - reach][ch]).sum::<f32>() / denom;
+                        }
+                    } else {
+                        *a = src[c];
+                    }
+                }
+            });
+        }
+        for _ in 0..2 {
+            std::mem::swap(&mut all, &mut was);
+            all.par_chunks_mut(n).enumerate().for_each(|(r, row)| {
+                let reach = down_reach[r];
+                if reach > 0 && r >= reach && r + reach < n {
+                    let denom = (2 * reach + 1) as f32;
+                    let start = r - reach;
+                    let mut c0 = 0;
+                    while c0 < n {
+                        let len = (n - c0).min(32);
+                        let mut sums = [[0.0f32; 4]; 32];
+                        for d in 0..=2 * reach {
+                            let src = &was[(start + d) * n + c0..(start + d) * n + c0 + len];
+                            for (acc, val) in sums[..len].iter_mut().zip(src) {
+                                for ch in 0..4 {
+                                    acc[ch] += val[ch];
+                                }
+                            }
+                        }
+                        for (out, acc) in row[c0..c0 + len].iter_mut().zip(&sums[..len]) {
+                            for ch in 0..4 {
+                                out[ch] = acc[ch] / denom;
+                            }
+                        }
+                        c0 += len;
+                    }
+                } else {
+                    row.copy_from_slice(&was[r * n..(r + 1) * n]);
+                }
+            });
+        }
+        // Round the towers a drop follows the cells of the ground, or is narrower than one of the sheet, and would run in teeth
+        // across it. Snow is round there over a hand's length or two.
+        if matches!(run.slope, Place::Towers(_)) {
+            const TIMES: usize = 22;
+            let part = |cell: f32| ((0.04 / (cell * cell)).max(1.5) / (2 * TIMES) as f32).min(0.25);
+            let across_part: Vec<f32> = (0..n).map(|k| part(across[k].1)).collect();
+            let down_part: Vec<f32> = (0..n).map(|k| part(down[k].1)).collect();
+            for _ in 0..TIMES {
+                std::mem::swap(&mut all, &mut was);
+                all.par_chunks_mut(n).enumerate().for_each(|(r, row)| {
+                    let src = &was[r * n..(r + 1) * n];
+                    for (c, a) in row.iter_mut().enumerate() {
+                        if c > 0 && c + 1 < n {
+                            let p = across_part[c];
+                            for ch in 0..4 {
+                                a[ch] = src[c][ch] + p * (src[c - 1][ch] + src[c + 1][ch] - 2.0 * src[c][ch]);
+                            }
+                        } else {
+                            *a = src[c];
+                        }
+                    }
+                });
+                std::mem::swap(&mut all, &mut was);
+                all.par_chunks_mut(n).enumerate().for_each(|(r, row)| {
+                    let src = &was[r * n..(r + 1) * n];
+                    if r > 0 && r + 1 < n {
+                        let p = down_part[r];
+                        let prev = &was[(r - 1) * n..r * n];
+                        let next = &was[(r + 1) * n..(r + 2) * n];
+                        for c in 0..n {
+                            for ch in 0..4 {
+                                row[c][ch] = src[c][ch] + p * (prev[c][ch] + next[c][ch] - 2.0 * src[c][ch]);
+                            }
+                        }
+                    } else {
+                        row.copy_from_slice(src);
+                    }
+                });
+            }
+        }
+    } else {
+        for stride in [1, n] {
+            for _ in 0..2 {
+                let was = all.clone();
+                for (i, a) in all.iter_mut().enumerate() {
+                    let k = i / stride % n;
+                    let reach = (0.040 / if stride == 1 { across[k].1 } else { down[k].1 }).min(4.0) as usize;
+                    if reach > 0 && k >= reach && k + reach < n {
+                        for (c, a) in a.iter_mut().enumerate() {
+                            *a = (0..=2 * reach).map(|d| was[i + d * stride - reach * stride][c]).sum::<f32>() / (2 * reach + 1) as f32;
+                        }
                     }
                 }
             }
         }
-    }
-    // Round the towers a drop follows the cells of the ground, or is narrower than one of the sheet, and would run in teeth
-    // across it. Snow is round there over a hand's length or two.
-    if matches!(run.slope, Place::Towers(_)) {
-        const TIMES: usize = 22;
-        let part = |cell: f32| ((0.04 / (cell * cell)).max(1.5) / (2 * TIMES) as f32).min(0.25);
-        for _ in 0..TIMES {
-            for (stride, cells) in [(1, &across), (n, &down)] {
-                let was = all.clone();
-                for (i, a) in all.iter_mut().enumerate() {
-                    let k = i / stride % n;
-                    if k > 0 && k + 1 < n {
-                        let part = part(cells[k].1);
-                        for (c, a) in a.iter_mut().enumerate() {
-                            *a += part * (was[i - stride][c] + was[i + stride][c] - 2.0 * was[i][c]);
+        // Round the towers a drop follows the cells of the ground, or is narrower than one of the sheet, and would run in teeth
+        // across it. Snow is round there over a hand's length or two.
+        if matches!(run.slope, Place::Towers(_)) {
+            const TIMES: usize = 22;
+            let part = |cell: f32| ((0.04 / (cell * cell)).max(1.5) / (2 * TIMES) as f32).min(0.25);
+            for _ in 0..TIMES {
+                for (stride, cells) in [(1, &across), (n, &down)] {
+                    let was = all.clone();
+                    for (i, a) in all.iter_mut().enumerate() {
+                        let k = i / stride % n;
+                        if k > 0 && k + 1 < n {
+                            let part = part(cells[k].1);
+                            for (c, a) in a.iter_mut().enumerate() {
+                                *a += part * (was[i - stride][c] + was[i + stride][c] - 2.0 * was[i][c]);
+                            }
                         }
                     }
                 }
@@ -1397,77 +1704,386 @@ fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool, mut look_cache: O
     let dug = jumps(run);
     let groomed = f32::from(u8::from(run.scene == "groomed" || run.scene == "friends" || run.scene == "carve" || run.scene == "cross"));
     let is_pipe = matches!(&run.slope, Place::Slope(Slope { pipe: Some(_), .. }));
+    let is_cross = matches!(&run.slope, Place::Slope(Slope { cross: Some(_), .. }));
+    let is_towers = matches!(&run.slope, Place::Towers(_));
     let cliff = match &run.slope { Place::Slope(Slope { cliff, .. }) => *cliff, _ => None };
-    let track_unsafe = want_height && !matches!(run.slope, Place::Towers(_));
-    let mut vert_safe = if track_unsafe { Vec::with_capacity(n * n) } else { Vec::new() };
+    let track_unsafe = want_height && !is_towers;
+
     let mut look_hits = 0usize;
-    let total_verts = n * n;
-    if let Some(cache) = look_cache.as_deref_mut() {
-        cache.prepare(total_verts);
-    }
-    let grid: Vec<(Vec3, Vec3)> = all
-        .iter()
-        .enumerate()
-        .map(|(i, &[top, rho, loose, depth])| {
-            let ((x, wide), (z, long)) = (across[i % n], down[i / n]);
-            let dug_here = dug.iter().map(|j| room(run, j, near.x + x, near.z + z)).fold(0.0, f32::max);
-            let top = top - dug_here;
-            let p = v(near.x + x, top, near.z + z);
-            // Beside the run no machine has been.
-            let wild = if groomed > 0.0 { smooth(-1.6, 0.0, beyond(&run.slope, p.x, p.z)) } else { 0.0 };
-            let p = p + Vec3::Y * (wild * (0.22 + 0.5 * (noise(p * 0.33) - 0.5) + 0.12 * (noise(p * 1.3) - 0.5)));
-            let (rho, groomed) = (rho + (120.0 - rho).min(0.0) * wild, groomed * (1.0 - wild));
-            let loose = loose.max(0.999 * wild * f32::from(u8::from(wild > 0.0)));
-            let px = wide.max(long);
-            let broken_at = loose.clamp(0.0, 1.0);
-            let groomed_at = groomed * (1.0 - loose).clamp(0.0, 1.0);
-            let look_height = if let Some(cache) = look_cache.as_deref_mut() {
-                cache.get_or_compute(i, p, px, rho, broken_at, groomed_at, &mut look_hits)
-            } else {
-                matsynth::snow::look(&matsynth::snow::At {
-                    p: p.into(),
-                    px,
-                    rho,
-                    broken: broken_at,
-                    groomed: groomed_at,
-                    ..matsynth::snow::At::powder()
-                })
-                .height
-            };
-            // Rock without snow is broken, not smooth.
-            // Packed snow is thin and covers it all the same.
-            let bare = ((0.30 - depth * (rho / 200.0).max(1.0)) / 0.22).clamp(0.0, 1.0);
-            // A sheet too coarse for that shows it as teeth.
-            let bare = if matches!(run.slope, Place::Towers(_)) { bare * (1.0 - smooth(0.08, 0.20, wide.max(long))) } else { bare };
-            let p = if bare > 0.0 {
-                let up = |i: usize| all[i][0];
-                let (a, b, c, d) = (i - usize::from(i % n > 0), i + usize::from(i % n < n - 1), if i < n { i } else { i - n }, if i + n < n * n { i + n } else { i });
-                let run = |i: usize, j: usize| ((across[j % n].0 - across[i % n].0) + (down[j / n].0 - down[i / n].0)).max(1e-3);
-                p + v((up(a) - up(b)) / run(a, b), 1.0, (up(c) - up(d)) / run(c, d)).normalize() * (bare * (broken(p) - 0.32))
-            } else {
-                p
-            };
-            let (p, depth) = if let Place::Slope(Slope { pipe: Some(pipe), .. }) = &run.slope { cut(pipe, p, depth) } else { (p, depth) };
-            let depth = if let Place::Slope(Slope { cross: Some(c), .. }) = &run.slope {
-                let dye = marks(c, p) * (1.0 - wild);
-                if dye > 0.02 { 50.0 + 950.0 * dye } else { depth.min(50.0) }
-            } else {
-                depth
-            };
-            if track_unsafe {
-                let near_cliff = cliff.is_some_and(|[edge, _]| (p.z - Slope::brink(edge, p.x)).abs() < 6.0);
-                vert_safe.push(!is_pipe && !near_cliff && bare == 0.0 && dug_here == 0.0 && depth > 0.10);
-            }
-            (p + Vec3::Y * (look_height + skis::grain(p) * (1.0 - 0.7 * groomed)), v(rho / 1000.0, loose, depth))
-        })
-        .collect();
-    if let Some(cache) = look_cache.as_deref_mut() {
-        cache.valid = true;
+    let mut dirty_rows = n;
+    let mut local_grid: Vec<(Vec3, Vec3)> = Vec::new();
+    let mut local_safe: Vec<u8> = Vec::new();
+    let mut use_par_cached_grid = false;
+
+    if use_snow_par && dug.is_empty() && look_cache.is_some() {
+        let cache = look_cache.as_deref_mut().unwrap();
+        cache.prepare_par(n, total_verts);
+        let sig = SnowGridSig {
+            scene: run.scene.clone(),
+            n,
+            near_x: near.x.to_bits(),
+            near_z: near.z.to_bits(),
+            groomed: groomed.to_bits(),
+            is_pipe,
+            is_cross,
+            is_towers,
+            cliff: cliff.map(|[a, b]| [a.to_bits(), b.to_bits()]),
+            track_unsafe,
+            across_bits: across.iter().map(|&(a, b)| [a.to_bits(), b.to_bits()]).collect(),
+            down_bits: down.iter().map(|&(a, b)| [a.to_bits(), b.to_bits()]).collect(),
+        };
+        let grid_dirty = !cache.par_valid || cache.par_sig.as_ref() != Some(&sig);
+        if grid_dirty {
+            cache.par_sig = Some(sig);
+            cache.par_valid = false;
+        } else {
+            let prev_all = &cache.par_prev_all;
+            cache
+                .par_row_changed
+                .par_iter_mut()
+                .enumerate()
+                .for_each(|(r, changed)| {
+                    let start = r * n;
+                    let a = bytemuck::cast_slice::<[f32; 4], u32>(&all[start..start + n]);
+                    let b = bytemuck::cast_slice::<[u32; 4], u32>(&prev_all[start..start + n]);
+                    *changed = a != b;
+                });
+        }
+        let row_changed = &cache.par_row_changed;
+        let (hits_sum, dirty_sum): (usize, usize) = cache
+            .par_grid
+            .par_chunks_mut(n)
+            .zip(cache.par_safe.par_chunks_mut(n))
+            .zip(cache.heights.par_chunks_mut(n))
+            .zip(cache.par_prev_all.par_chunks_mut(n))
+            .enumerate()
+            .map(|(r, (((grid_row, safe_row), h_row), prev_row))| {
+                let row_clean = !grid_dirty
+                    && !row_changed[r]
+                    && (r == 0 || !row_changed[r - 1])
+                    && (r + 1 == n || !row_changed[r + 1]);
+                if row_clean {
+                    return (n, 0);
+                }
+                let (z, long) = down[r];
+                let base = r * n;
+                let mut hits = 0usize;
+                for c in 0..n {
+                    let i = base + c;
+                    let [top, rho, loose, depth] = all[i];
+                    let (x, wide) = across[c];
+                    let p = v(near.x + x, top, near.z + z);
+                    // Beside the run no machine has been.
+                    let wild = if groomed > 0.0 { smooth(-1.6, 0.0, beyond(&run.slope, p.x, p.z)) } else { 0.0 };
+                    let p = p + Vec3::Y * (wild * (0.22 + 0.5 * (noise(p * 0.33) - 0.5) + 0.12 * (noise(p * 1.3) - 0.5)));
+                    let (rho_eff, groomed_eff) = (rho + (120.0 - rho).min(0.0) * wild, groomed * (1.0 - wild));
+                    let loose_eff = loose.max(0.999 * wild * f32::from(u8::from(wild > 0.0)));
+                    let px = wide.max(long);
+                    let broken_at = loose_eff.clamp(0.0, 1.0);
+                    let groomed_at = groomed_eff * (1.0 - loose_eff).clamp(0.0, 1.0);
+                    let in_bits = [top.to_bits(), rho.to_bits(), loose.to_bits(), depth.to_bits()];
+                    let look_height = if !grid_dirty && prev_row[c][0..3] == in_bits[0..3] {
+                        hits += 1;
+                        h_row[c]
+                    } else {
+                        let h = matsynth::snow::look(&matsynth::snow::At {
+                            p: p.into(),
+                            px,
+                            rho: rho_eff,
+                            broken: broken_at,
+                            groomed: groomed_at,
+                            ..matsynth::snow::At::powder()
+                        })
+                        .height;
+                        h_row[c] = h;
+                        h
+                    };
+                    prev_row[c] = in_bits;
+                    let (pos, col, safe) = snow_vertex_finish(
+                        run, &all, &across, &down, n, i, p, rho_eff, loose_eff, depth, wide, long, groomed_eff, wild, look_height, is_pipe, cliff, track_unsafe, 0.0,
+                    );
+                    grid_row[c] = (pos, col);
+                    if track_unsafe {
+                        safe_row[c] = u8::from(safe);
+                    }
+                }
+                (hits, 1)
+            })
+            .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        look_hits = hits_sum;
+        dirty_rows = dirty_sum;
+        cache.par_valid = true;
         cache.last_hits = look_hits;
         cache.last_total = total_verts;
+        cache.last_dirty_rows = dirty_rows;
+        use_par_cached_grid = true;
+    } else if use_snow_par {
+        local_grid.resize(total_verts, (Vec3::ZERO, Vec3::ZERO));
+        if track_unsafe {
+            local_safe.resize(total_verts, 0);
+        }
+        if let Some(cache) = look_cache.as_deref_mut() {
+            cache.prepare(total_verts);
+            let cache_valid = cache.valid;
+            let mut safe_opt = track_unsafe.then_some(local_safe.as_mut_slice());
+            if let Some(safe_slice) = safe_opt.as_deref_mut() {
+                look_hits = local_grid
+                    .par_chunks_mut(n)
+                    .zip(safe_slice.par_chunks_mut(n))
+                    .zip(cache.keys.par_chunks_mut(n))
+                    .zip(cache.heights.par_chunks_mut(n))
+                    .enumerate()
+                    .map(|(r, (((grid_row, safe_row), key_row), h_row))| {
+                        let (z, long) = down[r];
+                        let base = r * n;
+                        let mut hits = 0usize;
+                        for c in 0..n {
+                            let i = base + c;
+                            let [top, rho, loose, depth] = all[i];
+                            let (x, wide) = across[c];
+                            let dug_here = dug.iter().map(|j| room(run, j, near.x + x, near.z + z)).fold(0.0, f32::max);
+                            let top = top - dug_here;
+                            let p = v(near.x + x, top, near.z + z);
+                            let wild = if groomed > 0.0 { smooth(-1.6, 0.0, beyond(&run.slope, p.x, p.z)) } else { 0.0 };
+                            let p = p + Vec3::Y * (wild * (0.22 + 0.5 * (noise(p * 0.33) - 0.5) + 0.12 * (noise(p * 1.3) - 0.5)));
+                            let (rho_eff, groomed_eff) = (rho + (120.0 - rho).min(0.0) * wild, groomed * (1.0 - wild));
+                            let loose_eff = loose.max(0.999 * wild * f32::from(u8::from(wild > 0.0)));
+                            let px = wide.max(long);
+                            let broken_at = loose_eff.clamp(0.0, 1.0);
+                            let groomed_at = groomed_eff * (1.0 - loose_eff).clamp(0.0, 1.0);
+                            let key = [
+                                p.x.to_bits(),
+                                p.y.to_bits(),
+                                p.z.to_bits(),
+                                px.to_bits(),
+                                rho_eff.to_bits(),
+                                broken_at.to_bits(),
+                                groomed_at.to_bits(),
+                            ];
+                            let look_height = if cache_valid && key_row[c] == key {
+                                hits += 1;
+                                h_row[c]
+                            } else {
+                                let h = matsynth::snow::look(&matsynth::snow::At {
+                                    p: p.into(),
+                                    px,
+                                    rho: rho_eff,
+                                    broken: broken_at,
+                                    groomed: groomed_at,
+                                    ..matsynth::snow::At::powder()
+                                })
+                                .height;
+                                key_row[c] = key;
+                                h_row[c] = h;
+                                h
+                            };
+                            let (pos, col, safe) = snow_vertex_finish(
+                                run, &all, &across, &down, n, i, p, rho_eff, loose_eff, depth, wide, long, groomed_eff, wild, look_height, is_pipe, cliff, true, dug_here,
+                            );
+                            grid_row[c] = (pos, col);
+                            safe_row[c] = u8::from(safe);
+                        }
+                        hits
+                    })
+                    .sum();
+            } else {
+                look_hits = local_grid
+                    .par_chunks_mut(n)
+                    .zip(cache.keys.par_chunks_mut(n))
+                    .zip(cache.heights.par_chunks_mut(n))
+                    .enumerate()
+                    .map(|(r, ((grid_row, key_row), h_row))| {
+                        let (z, long) = down[r];
+                        let base = r * n;
+                        let mut hits = 0usize;
+                        for c in 0..n {
+                            let i = base + c;
+                            let [top, rho, loose, depth] = all[i];
+                            let (x, wide) = across[c];
+                            let dug_here = dug.iter().map(|j| room(run, j, near.x + x, near.z + z)).fold(0.0, f32::max);
+                            let top = top - dug_here;
+                            let p = v(near.x + x, top, near.z + z);
+                            let wild = if groomed > 0.0 { smooth(-1.6, 0.0, beyond(&run.slope, p.x, p.z)) } else { 0.0 };
+                            let p = p + Vec3::Y * (wild * (0.22 + 0.5 * (noise(p * 0.33) - 0.5) + 0.12 * (noise(p * 1.3) - 0.5)));
+                            let (rho_eff, groomed_eff) = (rho + (120.0 - rho).min(0.0) * wild, groomed * (1.0 - wild));
+                            let loose_eff = loose.max(0.999 * wild * f32::from(u8::from(wild > 0.0)));
+                            let px = wide.max(long);
+                            let broken_at = loose_eff.clamp(0.0, 1.0);
+                            let groomed_at = groomed_eff * (1.0 - loose_eff).clamp(0.0, 1.0);
+                            let key = [
+                                p.x.to_bits(),
+                                p.y.to_bits(),
+                                p.z.to_bits(),
+                                px.to_bits(),
+                                rho_eff.to_bits(),
+                                broken_at.to_bits(),
+                                groomed_at.to_bits(),
+                            ];
+                            let look_height = if cache_valid && key_row[c] == key {
+                                hits += 1;
+                                h_row[c]
+                            } else {
+                                let h = matsynth::snow::look(&matsynth::snow::At {
+                                    p: p.into(),
+                                    px,
+                                    rho: rho_eff,
+                                    broken: broken_at,
+                                    groomed: groomed_at,
+                                    ..matsynth::snow::At::powder()
+                                })
+                                .height;
+                                key_row[c] = key;
+                                h_row[c] = h;
+                                h
+                            };
+                            let (pos, col, _) = snow_vertex_finish(
+                                run, &all, &across, &down, n, i, p, rho_eff, loose_eff, depth, wide, long, groomed_eff, wild, look_height, is_pipe, cliff, false, dug_here,
+                            );
+                            grid_row[c] = (pos, col);
+                        }
+                        hits
+                    })
+                    .sum();
+            }
+            cache.valid = true;
+            cache.last_hits = look_hits;
+            cache.last_total = total_verts;
+            cache.last_dirty_rows = n;
+        } else if track_unsafe {
+            local_grid
+                .par_chunks_mut(n)
+                .zip(local_safe.par_chunks_mut(n))
+                .enumerate()
+                .for_each(|(r, (grid_row, safe_row))| {
+                    let (z, long) = down[r];
+                    let base = r * n;
+                    for c in 0..n {
+                        let i = base + c;
+                        let [top, rho, loose, depth] = all[i];
+                        let (x, wide) = across[c];
+                        let dug_here = dug.iter().map(|j| room(run, j, near.x + x, near.z + z)).fold(0.0, f32::max);
+                        let top = top - dug_here;
+                        let p = v(near.x + x, top, near.z + z);
+                        let wild = if groomed > 0.0 { smooth(-1.6, 0.0, beyond(&run.slope, p.x, p.z)) } else { 0.0 };
+                        let p = p + Vec3::Y * (wild * (0.22 + 0.5 * (noise(p * 0.33) - 0.5) + 0.12 * (noise(p * 1.3) - 0.5)));
+                        let (rho_eff, groomed_eff) = (rho + (120.0 - rho).min(0.0) * wild, groomed * (1.0 - wild));
+                        let loose_eff = loose.max(0.999 * wild * f32::from(u8::from(wild > 0.0)));
+                        let px = wide.max(long);
+                        let broken_at = loose_eff.clamp(0.0, 1.0);
+                        let groomed_at = groomed_eff * (1.0 - loose_eff).clamp(0.0, 1.0);
+                        let look_height = matsynth::snow::look(&matsynth::snow::At {
+                            p: p.into(),
+                            px,
+                            rho: rho_eff,
+                            broken: broken_at,
+                            groomed: groomed_at,
+                            ..matsynth::snow::At::powder()
+                        })
+                        .height;
+                        let (pos, col, safe) = snow_vertex_finish(
+                            run, &all, &across, &down, n, i, p, rho_eff, loose_eff, depth, wide, long, groomed_eff, wild, look_height, is_pipe, cliff, true, dug_here,
+                        );
+                        grid_row[c] = (pos, col);
+                        safe_row[c] = u8::from(safe);
+                    }
+                });
+        } else {
+            local_grid
+                .par_chunks_mut(n)
+                .enumerate()
+                .for_each(|(r, grid_row)| {
+                    let (z, long) = down[r];
+                    let base = r * n;
+                    for c in 0..n {
+                        let i = base + c;
+                        let [top, rho, loose, depth] = all[i];
+                        let (x, wide) = across[c];
+                        let dug_here = dug.iter().map(|j| room(run, j, near.x + x, near.z + z)).fold(0.0, f32::max);
+                        let top = top - dug_here;
+                        let p = v(near.x + x, top, near.z + z);
+                        let wild = if groomed > 0.0 { smooth(-1.6, 0.0, beyond(&run.slope, p.x, p.z)) } else { 0.0 };
+                        let p = p + Vec3::Y * (wild * (0.22 + 0.5 * (noise(p * 0.33) - 0.5) + 0.12 * (noise(p * 1.3) - 0.5)));
+                        let (rho_eff, groomed_eff) = (rho + (120.0 - rho).min(0.0) * wild, groomed * (1.0 - wild));
+                        let loose_eff = loose.max(0.999 * wild * f32::from(u8::from(wild > 0.0)));
+                        let px = wide.max(long);
+                        let broken_at = loose_eff.clamp(0.0, 1.0);
+                        let groomed_at = groomed_eff * (1.0 - loose_eff).clamp(0.0, 1.0);
+                        let look_height = matsynth::snow::look(&matsynth::snow::At {
+                            p: p.into(),
+                            px,
+                            rho: rho_eff,
+                            broken: broken_at,
+                            groomed: groomed_at,
+                            ..matsynth::snow::At::powder()
+                        })
+                        .height;
+                        let (pos, col, _) = snow_vertex_finish(
+                            run, &all, &across, &down, n, i, p, rho_eff, loose_eff, depth, wide, long, groomed_eff, wild, look_height, is_pipe, cliff, false, dug_here,
+                        );
+                        grid_row[c] = (pos, col);
+                    }
+                });
+        }
+    } else {
+        if track_unsafe {
+            local_safe.reserve(total_verts);
+        }
+        if let Some(cache) = look_cache.as_deref_mut() {
+            cache.prepare(total_verts);
+        }
+        local_grid = all
+            .iter()
+            .enumerate()
+            .map(|(i, &[top, rho, loose, depth])| {
+                let ((x, wide), (z, long)) = (across[i % n], down[i / n]);
+                let dug_here = dug.iter().map(|j| room(run, j, near.x + x, near.z + z)).fold(0.0, f32::max);
+                let top = top - dug_here;
+                let p = v(near.x + x, top, near.z + z);
+                // Beside the run no machine has been.
+                let wild = if groomed > 0.0 { smooth(-1.6, 0.0, beyond(&run.slope, p.x, p.z)) } else { 0.0 };
+                let p = p + Vec3::Y * (wild * (0.22 + 0.5 * (noise(p * 0.33) - 0.5) + 0.12 * (noise(p * 1.3) - 0.5)));
+                let (rho, groomed) = (rho + (120.0 - rho).min(0.0) * wild, groomed * (1.0 - wild));
+                let loose = loose.max(0.999 * wild * f32::from(u8::from(wild > 0.0)));
+                let px = wide.max(long);
+                let broken_at = loose.clamp(0.0, 1.0);
+                let groomed_at = groomed * (1.0 - loose).clamp(0.0, 1.0);
+                let look_height = if let Some(cache) = look_cache.as_deref_mut() {
+                    cache.get_or_compute(i, p, px, rho, broken_at, groomed_at, &mut look_hits)
+                } else {
+                    matsynth::snow::look(&matsynth::snow::At {
+                        p: p.into(),
+                        px,
+                        rho,
+                        broken: broken_at,
+                        groomed: groomed_at,
+                        ..matsynth::snow::At::powder()
+                    })
+                    .height
+                };
+                let (pos, col, safe) = snow_vertex_finish(
+                    run, &all, &across, &down, n, i, p, rho, loose, depth, wide, long, groomed, wild, look_height, is_pipe, cliff, track_unsafe, dug_here,
+                );
+                if track_unsafe {
+                    local_safe.push(u8::from(safe));
+                }
+                (pos, col)
+            })
+            .collect();
+        if let Some(cache) = look_cache.as_deref_mut() {
+            cache.valid = true;
+            cache.last_hits = look_hits;
+            cache.last_total = total_verts;
+            cache.last_dirty_rows = n;
+        }
     }
     let look_ms = t_look.elapsed().as_secs_f64() * 1e3;
     let t_add = std::time::Instant::now();
+    let (grid, vert_safe): (&[(Vec3, Vec3)], &[u8]) = if use_par_cached_grid {
+        let cache = look_cache.as_deref().unwrap();
+        (&cache.par_grid, &cache.par_safe)
+    } else {
+        (&local_grid, &local_safe)
+    };
     if let Place::Towers(t) = &run.slope {
         // Round the towers it is a body and no sheet.
         let (at, normals): (Vec<Vec3>, Vec<Vec3>) = (0..n * n).map(|i| {
@@ -1477,32 +2093,62 @@ fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool, mut look_cache: O
         let colours: Vec<Vec3> = grid.iter().map(|g| g.1).collect();
         let tris = (0..(n - 1) * (n - 1)).map(|k| k / (n - 1) * n + k % (n - 1)).filter(|i| ![*i, i + 1, i + n, i + n + 1].iter().all(|k| t.within(at[*k])));
         s.scene.add(&at, &normals, &colours, tris.flat_map(|i| { let (i, n) = (i as u32, n as u32); [[i, i + n, i + 1], [i + 1, i + n, i + n + 1]] }), |_| Stuff::Snow { groomed });
-        eprintln!("  snow_split sample={sample_ms:.1}ms smooth={smooth_ms:.1}ms look={look_ms:.1}ms add={:.1}ms height=off", t_add.elapsed().as_secs_f64() * 1e3);
+        eprintln!("  snow_split sample={sample_ms:.1}ms smooth={smooth_ms:.1}ms look={look_ms:.1}ms add={:.1}ms height=off snow_par={} look_hits={look_hits}/{total_verts} dirty_rows={dirty_rows}/{n}", t_add.elapsed().as_secs_f64() * 1e3, u8::from(use_snow_par));
         return None;
     }
-    s.painted(n, n, false, &grid, Stuff::Snow { groomed });
+    if use_snow_par {
+        add_snow_sheet(s, n, grid, Stuff::Snow { groomed });
+    } else {
+        s.painted(n, n, false, grid, Stuff::Snow { groomed });
+    }
     let add_ms = t_add.elapsed().as_secs_f64() * 1e3;
     let height: Option<photo::Height> = if track_unsafe && n >= 2 {
-        let mut min_y = Vec::with_capacity((n - 1) * (n - 1));
-        for j in 0..n - 1 {
-            for i in 0..n - 1 {
-                let k00 = j * n + i;
-                let k10 = k00 + 1;
-                let k01 = k00 + n;
-                let k11 = k01 + 1;
-                if vert_safe[k00] && vert_safe[k10] && vert_safe[k01] && vert_safe[k11] {
-                    let y00 = grid[k00].0.y;
-                    let y10 = grid[k10].0.y;
-                    let y01 = grid[k01].0.y;
-                    let y11 = grid[k11].0.y;
-                    let lo = y00.min(y10).min(y01).min(y11);
-                    let hi = y00.max(y10).max(y01).max(y11);
-                    min_y.push(if hi - lo <= 0.10 { lo - 0.015 } else { f32::NEG_INFINITY });
-                } else {
-                    min_y.push(f32::NEG_INFINITY);
+        let min_y = if use_snow_par {
+            let mut my = vec![f32::NEG_INFINITY; (n - 1) * (n - 1)];
+            my.par_chunks_mut(n - 1).enumerate().for_each(|(j, row)| {
+                let row0 = j * n;
+                for (i, slot) in row.iter_mut().enumerate() {
+                    let k00 = row0 + i;
+                    let k10 = k00 + 1;
+                    let k01 = k00 + n;
+                    let k11 = k01 + 1;
+                    if vert_safe[k00] != 0 && vert_safe[k10] != 0 && vert_safe[k01] != 0 && vert_safe[k11] != 0 {
+                        let y00 = grid[k00].0.y;
+                        let y10 = grid[k10].0.y;
+                        let y01 = grid[k01].0.y;
+                        let y11 = grid[k11].0.y;
+                        let lo = y00.min(y10).min(y01).min(y11);
+                        let hi = y00.max(y10).max(y01).max(y11);
+                        if hi - lo <= 0.10 {
+                            *slot = lo - 0.015;
+                        }
+                    }
+                }
+            });
+            my
+        } else {
+            let mut my = Vec::with_capacity((n - 1) * (n - 1));
+            for j in 0..n - 1 {
+                for i in 0..n - 1 {
+                    let k00 = j * n + i;
+                    let k10 = k00 + 1;
+                    let k01 = k00 + n;
+                    let k11 = k01 + 1;
+                    if vert_safe[k00] != 0 && vert_safe[k10] != 0 && vert_safe[k01] != 0 && vert_safe[k11] != 0 {
+                        let y00 = grid[k00].0.y;
+                        let y10 = grid[k10].0.y;
+                        let y01 = grid[k01].0.y;
+                        let y11 = grid[k11].0.y;
+                        let lo = y00.min(y10).min(y01).min(y11);
+                        let hi = y00.max(y10).max(y01).max(y11);
+                        my.push(if hi - lo <= 0.10 { lo - 0.015 } else { f32::NEG_INFINITY });
+                    } else {
+                        my.push(f32::NEG_INFINITY);
+                    }
                 }
             }
-        }
+            my
+        };
         let sh = Arc::new(SnowHeight {
             origin_x: near.x,
             origin_z: near.z,
@@ -1514,7 +2160,7 @@ fn snow(s: &mut Set, run: &Run, near: Vec3, want_height: bool, mut look_cache: O
     } else {
         None
     };
-    eprintln!("  snow_split sample={sample_ms:.1}ms smooth={smooth_ms:.1}ms look={look_ms:.1}ms add={add_ms:.1}ms height={} look_hits={look_hits}/{total_verts}", if height.is_some() { "on" } else { "off" });
+    eprintln!("  snow_split sample={sample_ms:.1}ms smooth={smooth_ms:.1}ms look={look_ms:.1}ms add={add_ms:.1}ms height={} snow_par={} look_hits={look_hits}/{total_verts} dirty_rows={dirty_rows}/{n}", if height.is_some() { "on" } else { "off" }, u8::from(use_snow_par));
     height
 }
 
@@ -2408,6 +3054,7 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     let use_still_bvh = std::env::var("FP_STILL_BVH").map_or(true, |v| v != "0");
     let use_merge_guides = std::env::var("FP_MERGE_GUIDES").map_or(true, |v| v != "0");
     let use_snow_look_cache = std::env::var("FP_SNOW_LOOK_CACHE").map_or(true, |v| v != "0");
+    let use_snow_par = std::env::var("FP_SNOW_PAR").map_or(true, |v| v != "0");
     let mut s = Set { scene: Scene::default() };
     s.scene.up = Some(up);
     let t_actors = std::time::Instant::now();
@@ -2426,12 +3073,13 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     }
     let elk_ms = t_elk.elapsed().as_secs_f64() * 1e3;
     let clock = std::time::Instant::now();
-    s.scene.height = snow(
+    s.scene.height = snow_with_mode(
         &mut s,
         run,
         if std::env::var("AT_HERD").is_ok() || std::env::var("OVER").is_ok() { camera.target } else { run.rider.skier.at },
         use_snow_height,
         use_snow_look_cache.then_some(snow_look_cache),
+        use_snow_par,
     );
     let (look_hits, look_total) = if use_snow_look_cache { (snow_look_cache.last_hits, snow_look_cache.last_total) } else { (0, 0) };
     if let Place::Towers(t) = &run.slope {
@@ -2549,11 +3197,12 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
         };
         let st = photo::take_stats();
         eprintln!(
-            "[phase] snow_h={} still_bvh={} merge_guides={} snow_cache={} look_hits={look_hits}/{look_total} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides={guides_ms:.1}ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} skip_h={} bvh_hits={} shadow={}",
+            "[phase] snow_h={} still_bvh={} merge_guides={} snow_cache={} snow_par={} look_hits={look_hits}/{look_total} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides={guides_ms:.1}ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} skip_h={} bvh_hits={} shadow={}",
             u8::from(use_snow_height),
             u8::from(use_still_bvh),
             u8::from(use_merge_guides),
             u8::from(use_snow_look_cache),
+            u8::from(use_snow_par),
             st.primary,
             st.guides,
             st.snow_walk,
@@ -2568,11 +3217,12 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     let trace_ms = t_tr.elapsed().as_secs_f64() * 1e3;
     let st = photo::take_stats();
     eprintln!(
-        "[phase] snow_h={} still_bvh={} merge_guides={} snow_cache={} look_hits={look_hits}/{look_total} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides=0.0ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} skip_h={} bvh_hits={} shadow={}",
+        "[phase] snow_h={} still_bvh={} merge_guides={} snow_cache={} snow_par={} look_hits={look_hits}/{look_total} person={person_ms:.1}ms elk={elk_ms:.1}ms snow={snow_ms:.1}ms flying={flying_ms:.1}ms static={static_ms:.1}ms trees={trees_ms:.1}ms bvh={bvh_ms:.1}ms guides=0.0ms trace={trace_ms:.1}ms | rays primary={} guides={} snow_walk={} skip_h={} bvh_hits={} shadow={}",
         u8::from(use_snow_height),
         u8::from(use_still_bvh),
         u8::from(use_merge_guides),
         u8::from(use_snow_look_cache),
+        u8::from(use_snow_par),
         st.primary,
         st.guides,
         st.snow_walk,
@@ -2646,5 +3296,73 @@ mod tests {
         // Resizing invalidates cache cleanly.
         cache.prepare(4);
         assert!(!cache.valid);
+    }
+
+    #[test]
+    fn snow_par_matches_sequential_bit_for_bit() {
+        let crew = vec![Who::new(&LOOKS[1], Skis::PISTE)];
+        let mut run = Run::new("carve", &crew);
+        run.stage = Some([[0.0, 2.0], [3.0, 3.0]]);
+        let near = Vec3::new(0.0, 0.0, 2.0);
+        // Step a few ticks so tracks appear inside the stage.
+        for i in 0..8 {
+            run.step(i as f32 * DT);
+        }
+
+        let mut cache_seq = SnowLookCache::default();
+        let mut cache_par = SnowLookCache::default();
+
+        // Compare cold frame 0, then warm frame 1 after stepping physics (partial dirty rows).
+        for frame in 0..2 {
+            if frame == 1 {
+                for i in 8..14 {
+                    run.step(i as f32 * DT);
+                }
+            }
+            let mut s_seq = Set { scene: Scene::default() };
+            let mut s_par = Set { scene: Scene::default() };
+            let h_seq = snow_with_mode(&mut s_seq, &run, near, true, Some(&mut cache_seq), false).expect("seq height");
+            let h_par = snow_with_mode(&mut s_par, &run, near, true, Some(&mut cache_par), true).expect("par height");
+
+            assert_eq!(cache_seq.last_hits, cache_par.last_hits, "frame {frame}: hit count mismatch");
+            assert_eq!(cache_seq.last_total, cache_par.last_total, "frame {frame}: total mismatch");
+            if frame == 1 {
+                assert!(
+                    cache_par.last_dirty_rows < 1500,
+                    "expected dirty-row cache to skip clean rows, got {}/1500",
+                    cache_par.last_dirty_rows
+                );
+            }
+            assert_eq!(s_seq.scene_len(), s_par.scene_len(), "frame {frame}: tri count mismatch");
+
+            // Check heightfield samples bit-for-bit over a grid covering tracks and clean snow.
+            for j in 0..16 {
+                for i in 0..16 {
+                    let x = -4.0 + i as f32 * 0.55;
+                    let z = -2.0 + j as f32 * 0.55;
+                    assert_eq!(
+                        h_seq(x, z).map(f32::to_bits),
+                        h_par(x, z).map(f32::to_bits),
+                        "frame {frame}: height mismatch at ({x}, {z})"
+                    );
+                }
+            }
+
+            // Verify both scenes produce bit-identical pixels for a quick pinhole render.
+            s_seq.scene.height = Some(h_seq);
+            s_par.scene.height = Some(h_par);
+            s_seq.scene.sky = [v(0.62, 0.74, 0.92), v(0.10, 0.24, 0.62)];
+            s_par.scene.sky = s_seq.scene.sky;
+            s_seq.scene.sun = Some((v(0.4, 0.7, 0.5).normalize(), v(4.6, 4.1, 3.5), 0.01));
+            s_par.scene.sun = s_seq.scene.sun;
+            s_seq.scene.dot = 0.01;
+            s_par.scene.dot = 0.01;
+            s_seq.scene.ready();
+            s_par.scene.ready();
+            let cam = Camera { eye: v(0.5, 2.5, -2.5), target: v(0.0, -0.5, 2.0), fov: 0.6, lens: 0.0 };
+            let px_seq = s_seq.scene.photograph(&cam, 16, 12, 1, 0.55);
+            let px_par = s_par.scene.photograph(&cam, 16, 12, 1, 0.55);
+            assert_eq!(px_seq, px_par, "frame {frame}: rendered pixels differ between FP_SNOW_PAR=0 and 1");
+        }
     }
 }
