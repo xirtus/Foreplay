@@ -3542,6 +3542,14 @@ impl Default for PixSomaV2Uniforms {
     }
 }
 
+/// Error returned when a flat weight slice violates the exact
+/// [`PIXSOMA_V2_PARAM_COUNT`] (`1,368`-scalar) fused shader layout.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum PixSomaV2WeightsError {
+    #[error("pixsoma v2 weight slice length mismatch: expected exactly {expected} scalars, got {actual}")]
+    LengthMismatch { expected: usize, actual: usize },
+}
+
 /// Hardware constant-memory `vec4<f32>` weight payload (`5,472 B <= 16 KiB`) for [`PixSomaV2GpuRunner`].
 /// Zero `f16` shader capability required — passes strict WebGPU `Capabilities::empty()` validation
 /// and hits Apple Silicon constant-cache broadcast with zero `unpack2x16float` ALU overhead.
@@ -3553,13 +3561,21 @@ pub struct PixSomaV2Weights {
 
 impl PixSomaV2Weights {
     /// Pack `f32` weights (exact length [`PIXSOMA_V2_PARAM_COUNT`]) into aligned `vec4<f32>` rows.
-    #[must_use]
-    pub fn from_f32_slice(vals: &[f32]) -> Self {
+    ///
+    /// Returns [`PixSomaV2WeightsError::LengthMismatch`] instead of silently truncating or
+    /// zero-padding when `vals.len() != PIXSOMA_V2_PARAM_COUNT`.
+    pub fn from_f32_slice(vals: &[f32]) -> Result<Self, PixSomaV2WeightsError> {
+        if vals.len() != PIXSOMA_V2_PARAM_COUNT {
+            return Err(PixSomaV2WeightsError::LengthMismatch {
+                expected: PIXSOMA_V2_PARAM_COUNT,
+                actual: vals.len(),
+            });
+        }
         let mut vec4_data = Vec::with_capacity(PIXSOMA_V2_WEIGHT_VEC4_COUNT);
         for i in 0..PIXSOMA_V2_WEIGHT_VEC4_COUNT {
             let mut row = [0.0_f32; 4];
             for c in 0..4 {
-                let v = vals.get(i * 4 + c).copied().unwrap_or(0.0);
+                let v = vals[i * 4 + c];
                 row[c] = if v.is_finite() {
                     v.clamp(-65_504.0, 65_504.0)
                 } else {
@@ -3568,7 +3584,7 @@ impl PixSomaV2Weights {
             }
             vec4_data.push(row);
         }
-        Self { vec4_data }
+        Ok(Self { vec4_data })
     }
 
     /// Deterministic residual-preserving baseline weights for GPU validation and benchmarking.
@@ -3622,7 +3638,7 @@ impl PixSomaV2Weights {
         vals[1360] = 0.015;
         vals[1361] = 0.010;
         vals[1362] = -0.006;
-        Self::from_f32_slice(&vals)
+        Self::from_f32_slice(&vals).expect("deterministic_baseline matches PIXSOMA_V2_PARAM_COUNT")
     }
 
     /// Exact byte size of the weight uniform buffer (`5,472 B <= 16 KiB`).
@@ -4122,14 +4138,18 @@ fn main(
         dot4(V_HEAD + 4u * 4u, h0, h1, h2, h3),
         dot4(V_HEAD + 5u * 4u, h0, h1, h2, h3),
     );
-    let eff_lam = lam_u * clamp(w_feathered, 0.0, 1.0);
+    // Decode linear HDR prediction using adherence lambda FIRST, then blend with raw HDR
+    // using the cosine-feathered confidence weight w: out = raw + w * (pred - raw),
+    // matching Python composite_sparse_py verbatim.
+    let w_conf = clamp(w_feathered, 0.0, 1.0);
     let raw_rgb = sanitize_rgb(raw_px.xyz);
     let raw_log = log(vec3<f32>(1.0) + raw_rgb);
-    let blended_log = clamp(raw_log + eff_lam * d_log, vec3<f32>(0.0), vec3<f32>(11.0));
+    let blended_log = clamp(raw_log + lam_u * d_log, vec3<f32>(0.0), vec3<f32>(11.0));
     let lin = exp(blended_log) - vec3<f32>(1.0);
-    let ratio_lin = raw_rgb * exp(eff_lam * clamp(l_rat, vec3<f32>(-LN2_F32), vec3<f32>(LN2_F32)));
+    let ratio_lin = raw_rgb * exp(lam_u * clamp(l_rat, vec3<f32>(-LN2_F32), vec3<f32>(LN2_F32)));
     let pred_rgb = sanitize_rgb(0.8 * lin + 0.2 * ratio_lin);
-    output_hdr[out_idx] = vec4<f32>(pred_rgb, raw_px.w);
+    let out_rgb = sanitize_rgb(raw_rgb + w_conf * (pred_rgb - raw_rgb));
+    output_hdr[out_idx] = vec4<f32>(out_rgb, raw_px.w);
 }
 "#;
 
@@ -5754,5 +5774,84 @@ mod tests {
         }
         runner.upload_frame(&queue, &dense_hdr, &bench_surfs);
         bench_once(&mut runner, "dense_100pct");
+    }
+
+    #[test]
+    fn pixsoma_v2_weights_exact_length_contract() {
+        assert_eq!(PIXSOMA_V2_PARAM_COUNT, 1368);
+        let ok = vec![0.25_f32; PIXSOMA_V2_PARAM_COUNT];
+        let packed = PixSomaV2Weights::from_f32_slice(&ok)
+            .expect("exact 1,368-scalar slice must succeed");
+        assert_eq!(packed.vec4_data.len(), PIXSOMA_V2_WEIGHT_VEC4_COUNT);
+        assert_eq!(packed.byte_len(), (PIXSOMA_V2_PARAM_COUNT * 4) as u64);
+
+        // Verify exact head_b layout indices (vec4[340].xyz = d_log, vec4[341].xyz = l_rat).
+        let mut laid = vec![0.0_f32; PIXSOMA_V2_PARAM_COUNT];
+        laid[1360] = 0.1;
+        laid[1361] = 0.2;
+        laid[1362] = 0.3;
+        laid[1364] = -0.1;
+        laid[1365] = -0.2;
+        laid[1366] = -0.3;
+        let w = PixSomaV2Weights::from_f32_slice(&laid).expect("exact layout");
+        assert_eq!(w.vec4_data[340], [0.1, 0.2, 0.3, 0.0]);
+        assert_eq!(w.vec4_data[341], [-0.1, -0.2, -0.3, 0.0]);
+
+        for bad_len in [0usize, 1367, 1369, 2912] {
+            let bad = vec![0.0_f32; bad_len];
+            let err = PixSomaV2Weights::from_f32_slice(&bad)
+                .expect_err("mismatched weight length must fail loudly");
+            assert_eq!(
+                err,
+                PixSomaV2WeightsError::LengthMismatch {
+                    expected: PIXSOMA_V2_PARAM_COUNT,
+                    actual: bad_len,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn pixsoma_v2_feather_weight_order_codex_case() {
+        let Some((device, queue)) = pixsoma_v2_create_test_device() else {
+            eprintln!("SKIP: no GPU adapter available");
+            return;
+        };
+        // Zero weights except head_b d_log = ln(2), l_rat = 0.0 (exact vec4[340].xyz).
+        let ln2 = std::f32::consts::LN_2;
+        let mut vals = vec![0.0_f32; PIXSOMA_V2_PARAM_COUNT];
+        vals[1360] = ln2;
+        vals[1361] = ln2;
+        vals[1362] = ln2;
+        let weights = PixSomaV2Weights::from_f32_slice(&vals).expect("exact 1,368 scalars");
+
+        // Constant flat frame raw=1.0, flags=0 => Sobel == 0 everywhere, so setting
+        // sparse_floor = w yields exact w_feathered == w at every pixel after [0.25, 0.5, 0.25].
+        let w = 16u32;
+        let h = 16u32;
+        let n = (w * h) as usize;
+        let hdr = vec![[1.0_f32, 1.0, 1.0, 1.0]; n];
+        let surfs = vec![PixSomaV2SurfaceCompact::default(); n];
+        let mut runner = PixSomaV2GpuRunner::new(&device, w, h, &weights);
+        runner.upload_frame(&queue, &hdr, &surfs);
+
+        // Codex exact numeric case: raw=1.0, lambda=1.0, delta_log=ln(2), log_ratio=0.0, w=0.5
+        // Decode first: lin = exp(ln(2)+ln(2)) - 1 = 3.0; ratio = 1.0; pred = 0.8*3.0 + 0.2*1.0 = 2.6
+        // Blend after:  out = 1.0 + 0.5 * (2.6 - 1.0) = 1.8 (NOT ~1.663 from scaling inside exp!)
+        for (weight, expected) in [(0.5_f32, 1.8_f32), (0.25_f32, 1.4_f32), (1.0_f32, 2.6_f32)] {
+            runner.set_surprise_ramp(&queue, 0.04, 0.28, weight);
+            runner.set_lambda(&queue, 1.0);
+            let _ = runner.dispatch_timed(&device, &queue);
+            let out = runner.readback_output_hdr(&device, &queue);
+            let center = out[(8 * w + 8) as usize];
+            for c in 0..3 {
+                assert!(
+                    (center[c] - expected).abs() < 1e-4,
+                    "feather weight={weight} ch={c}: expected {expected:.6}, got {:.6} (old buggy w=0.5 gave ~1.662742)",
+                    center[c]
+                );
+            }
+            assert_eq!(center[3], 1.0);
+        }
     }
 }

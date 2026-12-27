@@ -1532,6 +1532,351 @@ def _analytic_pixsoma_param_count(
     return stem + pre_block + organ + t_gate + head + optics
 
 
+# ---------------------------------------------------------------------------
+# PixSoma-Cine v2 Fused `var<workgroup>` `C_hid = 16` Exact Weight-Layout Contract
+# Mirrors `crates/foreplay-render/src/rays_house/denoiser.rs::WGSL_PIXSOMA_V2_FUSED_TINY`
+# ---------------------------------------------------------------------------
+PIXSOMA_V2_HIDDEN_CH = 16
+PIXSOMA_V2_INPUT_CH = 24
+PIXSOMA_V2_TEMPORAL_CH = 8
+PIXSOMA_V2_LOOP_K = 3
+PIXSOMA_V2_PARAM_COUNT = 1368
+PIXSOMA_V2_WEIGHT_BYTES = PIXSOMA_V2_PARAM_COUNT * 4  # 5,472 B (<f32> x 1368)
+PIXSOMA_V2_FUSED_ARCH_SPEC: Dict[str, Any] = {
+    "arch": "pixsoma_v2_fused_tiny_wgsl",
+    "hidden_ch": PIXSOMA_V2_HIDDEN_CH,
+    "input_ch": PIXSOMA_V2_INPUT_CH,
+    "temporal_ch": PIXSOMA_V2_TEMPORAL_CH,
+    "loop_k": PIXSOMA_V2_LOOP_K,
+    "depthwise_blocks": 1,
+    "pointwise_iterations": 3,
+    "param_count": PIXSOMA_V2_PARAM_COUNT,
+    "f32_bytes": PIXSOMA_V2_WEIGHT_BYTES,
+    "layout_scalar_ranges": {
+        "stem.weight": [0, 384],       # [16, 24] -> vec4 0..96
+        "stem.bias": [384, 400],       # [16]     -> vec4 96..100
+        "organ_dw.weight": [400, 544], # [9, 16]  -> vec4 100..136 (SoA tap-major)
+        "organ_dw.bias": [544, 560],   # [16]     -> vec4 136..140
+        "organ_pw.weight": [560, 816], # [16, 16] -> vec4 140..204
+        "organ_pw.bias": [816, 832],   # [16]     -> vec4 204..208
+        "film.gamma": [832, 848],      # [16]     -> vec4 208..212
+        "film.beta": [848, 864],       # [16]     -> vec4 212..216
+        "t_gate.weight": [864, 1248],  # [16, 24] -> vec4 216..312
+        "t_gate.bias": [1248, 1264],   # [16]     -> vec4 312..316
+        "head.weight": [1264, 1360],   # [6, 16]  -> vec4 316..340
+        "head.bias_pad8": [1360, 1368],# [d_log.xyz, 0, l_rat.xyz, 0] -> vec4 340..342
+    },
+}
+
+
+def _fast_sigmoid_scalar(v: float) -> float:
+    return max(0.0, min(1.0, v * 0.25 + 0.5))
+
+
+def _fast_silu_scalar(v: float) -> float:
+    return v * _fast_sigmoid_scalar(v)
+
+
+def _fast_tanh_scalar(v: float) -> float:
+    x = max(-3.0, min(3.0, v))
+    x2 = x * x
+    return x * (27.0 + x2) / (27.0 + 9.0 * x2)
+
+
+def _decode_residual_hdr_v2_scalar(
+    raw_val: float, d_log: float, l_rat: float, lam: float
+) -> float:
+    """Exact mirror of WGSL_PIXSOMA_V2_FUSED_TINY step 8 (decode using lambda FIRST)."""
+    raw_c = max(0.0, min(F16_MAX_FINITE, raw_val)) if math.isfinite(raw_val) else 0.0
+    raw_log = math.log(1.0 + raw_c)
+    blended_log = max(0.0, min(11.0, raw_log + lam * d_log))
+    lin = math.exp(blended_log) - 1.0
+    lr_c = max(-LOG_RATIO_CLAMP, min(LOG_RATIO_CLAMP, l_rat))
+    ratio_lin = raw_c * math.exp(lam * lr_c)
+    pred = 0.8 * lin + 0.2 * ratio_lin
+    return max(0.0, min(F16_MAX_FINITE, pred)) if math.isfinite(pred) else 0.0
+
+
+class PyPixSomaV2FusedTiny:
+    """
+    Exact pure-Python mirror of `WGSL_PIXSOMA_V2_FUSED_TINY` (`denoiser.rs`):
+      - Stem:     [16, 24] + [16]            (fast_tanh)
+      - Organ DW: [9, 16] SoA + [16]         (1 spatial 3x3 depthwise + fast_silu residual)
+      - Organ PW: [16, 16] + [16]            (K=3 shared pointwise + FiLM gamma/beta)
+      - T-Gate:   [16, 24] + [16]            (8-ch GRU-style temporal state update)
+      - Head:     [6, 16] + [8] padded       ([d_log.xyz, 0.0, l_rat.xyz, 0.0])
+    Exact flat weight count (when shared=True): 1,368 f32 scalars (5,472 B).
+    """
+
+    def __init__(
+        self,
+        shared: bool = True,
+        seed: int = 42,
+        enable_film_optics: bool = True,
+    ) -> None:
+        self.c_hid = PIXSOMA_V2_HIDDEN_CH
+        self.loop_k = PIXSOMA_V2_LOOP_K
+        self.shared = shared
+        self.enable_film_optics = enable_film_optics
+        rng = random.Random(seed)
+        self.w_stem = [[rng.gauss(0.0, 0.06) for _ in range(INPUT_CHANNELS)] for _ in range(self.c_hid)]
+        self.b_stem = [0.0] * self.c_hid
+        # SoA [9][16] depthwise weights initialized near smooth residual-preserving identity.
+        self.w_dw = [
+            [0.50 if tap == 4 else (0.09 if tap in (1, 3, 5, 7) else 0.035) for _ in range(self.c_hid)]
+            for tap in range(9)
+        ]
+        self.b_dw = [0.0] * self.c_hid
+        n_pw = 1 if shared else self.loop_k
+        self.w_pw = [
+            [[rng.gauss(0.0, 0.05) for _ in range(self.c_hid)] for _ in range(self.c_hid)]
+            for _ in range(n_pw)
+        ]
+        self.b_pw = [[0.0] * self.c_hid for _ in range(n_pw)]
+        self.film_gamma = [rng.gauss(0.0, 0.10) for _ in range(self.c_hid)]
+        self.film_beta = [rng.gauss(0.0, 0.10) for _ in range(self.c_hid)]
+        self.w_tgate = [[rng.gauss(0.0, 0.05) for _ in range(INPUT_CHANNELS)] for _ in range(self.c_hid)]
+        self.b_tgate = [0.0] * self.c_hid
+        self.w_head = [[rng.gauss(0.0, 0.01) for _ in range(self.c_hid)] for _ in range(6)]
+        self.b_head = [0.0] * 6
+        self.film_optics = FilmOpticsHeadPy() if enable_film_optics else None
+
+    def param_count(self) -> int:
+        if self.shared:
+            return PIXSOMA_V2_PARAM_COUNT
+        return (
+            384 + 16 + 144 + 16
+            + len(self.w_pw) * (256 + 16)
+            + 32 + 384 + 16 + 96 + 8
+        )
+
+    def flatten_v2_weights(self) -> List[float]:
+        """Flatten parameters into the exact 1,368-scalar WGSL_PIXSOMA_V2_FUSED_TINY layout."""
+        if not self.shared:
+            raise ValueError("flatten_v2_weights requires shared=True (exact 1,368-scalar WGSL layout)")
+        vals: List[float] = []
+        vals.extend(v for r in self.w_stem for v in r)          # 0..384
+        vals.extend(self.b_stem)                                # 384..400
+        vals.extend(v for r in self.w_dw for v in r)            # 400..544
+        vals.extend(self.b_dw)                                  # 544..560
+        vals.extend(v for r in self.w_pw[0] for v in r)         # 560..816
+        vals.extend(self.b_pw[0])                               # 816..832
+        vals.extend(self.film_gamma)                            # 832..848
+        vals.extend(self.film_beta)                             # 848..864
+        vals.extend(v for r in self.w_tgate for v in r)         # 864..1248
+        vals.extend(self.b_tgate)                               # 1248..1264
+        vals.extend(v for r in self.w_head for v in r)          # 1264..1360
+        vals.extend([self.b_head[0], self.b_head[1], self.b_head[2], 0.0])  # 1360..1364 (vec4[340])
+        vals.extend([self.b_head[3], self.b_head[4], self.b_head[5], 0.0])  # 1364..1368 (vec4[341])
+        if len(vals) != PIXSOMA_V2_PARAM_COUNT:
+            raise ValueError(
+                f"Expected exact {PIXSOMA_V2_PARAM_COUNT} scalars for WGSL_PIXSOMA_V2_FUSED_TINY, got {len(vals)}"
+            )
+        return vals
+
+    def named_tensors(self) -> List[Tuple[str, Tuple[int, ...], List[float]]]:
+        tensors: List[Tuple[str, Tuple[int, ...], List[float]]] = [
+            ("stem.weight", (16, 24), [v for r in self.w_stem for v in r]),
+            ("stem.bias", (16,), list(self.b_stem)),
+            ("organ_dw.weight", (9, 16), [v for r in self.w_dw for v in r]),
+            ("organ_dw.bias", (16,), list(self.b_dw)),
+        ]
+        if self.shared:
+            tensors.append(("organ_pw.weight", (16, 16), [v for r in self.w_pw[0] for v in r]))
+            tensors.append(("organ_pw.bias", (16,), list(self.b_pw[0])))
+        else:
+            for idx, (wp, bp) in enumerate(zip(self.w_pw, self.b_pw)):
+                tensors.append((f"organ_pw_{idx}.weight", (16, 16), [v for r in wp for v in r]))
+                tensors.append((f"organ_pw_{idx}.bias", (16,), list(bp)))
+        tensors.extend([
+            ("film.gamma", (16,), list(self.film_gamma)),
+            ("film.beta", (16,), list(self.film_beta)),
+            ("t_gate.weight", (16, 24), [v for r in self.w_tgate for v in r]),
+            ("t_gate.bias", (16,), list(self.b_tgate)),
+            ("head.weight", (6, 16), [v for r in self.w_head for v in r]),
+            ("head.bias_pad8", (8,), [
+                self.b_head[0], self.b_head[1], self.b_head[2], 0.0,
+                self.b_head[3], self.b_head[4], self.b_head[5], 0.0,
+            ]),
+        ])
+        return tensors
+
+    def _encode_hidden(
+        self, frame: Dict[str, Any], prev_feat: Optional[List[List[List[float]]]], lam: float = 1.0
+    ) -> Tuple[List[List[List[float]]], List[List[List[float]]]]:
+        feats = _extract_features_py(frame, prev_feat)
+        h, w = len(feats), len(feats[0])
+        ch = self.c_hid
+        lam_u = max(0.0, min(1.0, float(lam)))
+
+        # 1. Stem: fast_tanh(stem_w @ [f, t_prev] + stem_b)
+        stem_h = [[[0.0] * ch for _ in range(w)] for _ in range(h)]
+        for y in range(h):
+            for x in range(w):
+                fv = feats[y][x]
+                dst = stem_h[y][x]
+                for o in range(ch):
+                    wr = self.w_stem[o]
+                    acc = self.b_stem[o]
+                    for i in range(INPUT_CHANNELS):
+                        acc += wr[i] * fv[i]
+                    dst[o] = _fast_tanh_scalar(acc)
+
+        # 2. Single 3x3 depthwise convolution (SoA [tap][ch]) + fast_silu residual
+        hid = [[[0.0] * ch for _ in range(w)] for _ in range(h)]
+        for y in range(h):
+            for x in range(w):
+                hc = stem_h[y][x]
+                d = list(self.b_dw)
+                for dy in range(3):
+                    ny = max(0, min(h - 1, y + dy - 1))
+                    for dx in range(3):
+                        nx = max(0, min(w - 1, x + dx - 1))
+                        nb = stem_h[ny][nx]
+                        wt = self.w_dw[dy * 3 + dx]
+                        for c in range(ch):
+                            d[c] += nb[c] * wt[c]
+                hid[y][x] = [hc[c] + _fast_silu_scalar(d[c]) for c in range(ch)]
+
+        # 3. K=3 shared pointwise iterations with FiLM modulation
+        g = [1.0 + 0.25 * _fast_tanh_scalar(self.film_gamma[c] * lam_u) for c in range(ch)]
+        b = [0.10 * _fast_tanh_scalar(self.film_beta[c] * lam_u) for c in range(ch)]
+        for k in range(self.loop_k):
+            bidx = 0 if self.shared else k
+            wp = self.w_pw[bidx]
+            bp = self.b_pw[bidx]
+            for y in range(h):
+                for x in range(w):
+                    hc = hid[y][x]
+                    nxt = [0.0] * ch
+                    for o in range(ch):
+                        wr = wp[o]
+                        acc = bp[o]
+                        for i in range(ch):
+                            acc += wr[i] * hc[i]
+                        nxt[o] = hc[o] + _fast_silu_scalar(g[o] * acc + b[o])
+                    hid[y][x] = nxt
+
+        # 4. 8-channel GRU-style temporal gate
+        next_feat = [[[0.0] * TEMPORAL_CHANNELS for _ in range(w)] for _ in range(h)]
+        for y in range(h):
+            pr = prev_feat[y] if prev_feat is not None else None
+            for x in range(w):
+                hc = hid[y][x]
+                pf = pr[x] if pr is not None else [0.0] * TEMPORAL_CHANNELS
+                vec = hc + pf
+                tg = [0.0] * ch
+                for o in range(ch):
+                    wr = self.w_tgate[o]
+                    acc = self.b_tgate[o]
+                    for i in range(INPUT_CHANNELS):
+                        acc += wr[i] * vec[i]
+                    tg[o] = acc
+                nf = next_feat[y][x]
+                for c in range(TEMPORAL_CHANNELS):
+                    z = _fast_sigmoid_scalar(tg[c])
+                    cand = _fast_tanh_scalar(tg[TEMPORAL_CHANNELS + c])
+                    val = pf[c] + z * (cand - pf[c])
+                    nf[c] = max(-1.0, min(1.0, val))
+        return hid, next_feat
+
+    def predict_frame(
+        self,
+        frame: Dict[str, Any],
+        prev_feat: Optional[List[List[List[float]]]] = None,
+        lam: float = 1.0,
+        apply_film_optics: bool = False,
+        apply_grain: bool = False,
+    ) -> Tuple[List[List[List[float]]], List[List[List[float]]]]:
+        hid, next_feat = self._encode_hidden(frame, prev_feat, lam=lam)
+        raw = frame["raw_hdr"]
+        text_mask = frame.get("text_mask")
+        landmark_mask = frame.get("landmark_mask")
+        h, w = len(raw), len(raw[0])
+        pred = [[[0.0] * 3 for _ in range(w)] for _ in range(h)]
+        lam_c = max(0.0, min(1.0, float(lam)))
+        for y in range(h):
+            for x in range(w):
+                tm = text_mask[y][x] if text_mask is not None else 0.0
+                lm = landmark_mask[y][x] if landmark_mask is not None else 0.0
+                eff_lam = lam_c * (1.0 - max(0.0, min(1.0, tm))) * (1.0 - 0.85 * max(0.0, min(1.0, lm)))
+                if eff_lam <= 1e-9:
+                    pred[y][x] = [raw[y][x][0], raw[y][x][1], raw[y][x][2]]
+                    if prev_feat is not None and tm > 0.5:
+                        next_feat[y][x] = list(prev_feat[y][x])
+                    continue
+                hc = hid[y][x]
+                out6 = [
+                    self.b_head[o] + sum(self.w_head[o][j] * hc[j] for j in range(self.c_hid))
+                    for o in range(6)
+                ]
+                pred[y][x] = [
+                    _decode_residual_hdr_v2_scalar(raw[y][x][c], out6[c], out6[3 + c], eff_lam)
+                    for c in range(3)
+                ]
+        if apply_film_optics and self.film_optics is not None:
+            pred = self.film_optics.apply_frame(
+                pred,
+                text_mask=text_mask,
+                lam=lam_c,
+                apply_grain=apply_grain,
+                seed=int(frame.get("seed", 0)) * 31 + int(frame.get("frame_idx", 0)),
+            )
+        return pred, next_feat
+
+    def fit_head_ridge(
+        self,
+        sequences: Sequence[List[Dict[str, Any]]],
+        reg: float = 1e-2,
+        n_iters: int = 40,
+        lr: float = 0.16,
+    ) -> float:
+        """Fast pure-Python momentum ridge fit on unmasked log1p(HDR) residuals."""
+        xs: List[List[float]] = []
+        ys: List[List[float]] = []
+        for seq in sequences:
+            prev_feat = None
+            for frame in seq:
+                hid, prev_feat = self._encode_hidden(frame, prev_feat, lam=1.0)
+                raw = frame["raw_hdr"]
+                tgt = frame["target_hdr"]
+                tm = frame.get("text_mask")
+                for y in range(len(raw)):
+                    for x in range(len(raw[0])):
+                        if tm is not None and tm[y][x] > 0.5:
+                            continue
+                        xs.append(hid[y][x])
+                        ys.append([log1p_hdr(tgt[y][x][c]) - log1p_hdr(raw[y][x][c]) for c in range(3)])
+        n = max(1, len(xs))
+        inv_n = 2.0 / n
+        ch = self.c_hid
+        vw = [[0.0] * ch for _ in range(3)]
+        vb = [0.0] * 3
+        loss = 0.0
+        for _ in range(n_iters):
+            gw = [[0.0] * ch for _ in range(3)]
+            gb = [0.0] * 3
+            loss = 0.0
+            for hv, yv in zip(xs, ys):
+                for c in range(3):
+                    p = self.b_head[c] + sum(self.w_head[c][j] * hv[j] for j in range(ch))
+                    e = p - yv[c]
+                    loss += e * e
+                    g = e * inv_n
+                    gb[c] += g
+                    for j in range(ch):
+                        gw[c][j] += g * hv[j]
+            loss /= n
+            for c in range(3):
+                vb[c] = 0.85 * vb[c] - lr * gb[c]
+                self.b_head[c] += vb[c]
+                for j in range(ch):
+                    grad = gw[c][j] + reg * self.w_head[c][j]
+                    vw[c][j] = 0.85 * vw[c][j] - lr * grad
+                    self.w_head[c][j] += vw[c][j]
+        return loss
+
+
 class PyPixSomaTiny:
     """
     Lightweight pure-Python PixSoma-Cine streaming decoder for dependency-free
@@ -2056,6 +2401,126 @@ if HAS_TORCH:
                 pred_hdr = self.film_optics(pred_hdr, text_mask=text_mask, lam=lam, apply_grain=apply_grain)
             return pred_hdr, next_feat, delta_log
 
+    class PixSomaV2FusedTinyTorch(nn.Module):
+        """
+        Exact PyTorch mirror of `WGSL_PIXSOMA_V2_FUSED_TINY` (`denoiser.rs`):
+        1 stem + 1 3x3 depthwise + K=3 shared pointwise + FiLM + 8-ch temporal gate + 6-ch head.
+        Exact flattened layout (when shared_organ=True): 1,368 f32 scalars (5,472 B).
+        """
+
+        def __init__(
+            self,
+            shared_organ: bool = True,
+            enable_film_optics: bool = False,
+        ) -> None:
+            super().__init__()
+            self.c_hid = PIXSOMA_V2_HIDDEN_CH
+            self.loop_k = PIXSOMA_V2_LOOP_K
+            self.shared_organ = shared_organ
+            self.stem = nn.Conv2d(INPUT_CHANNELS, self.c_hid, 1)
+            self.organ_dw = nn.Conv2d(
+                self.c_hid, self.c_hid, 3, padding=1, padding_mode="replicate", groups=self.c_hid
+            )
+            if shared_organ:
+                self.organ_pw = nn.ModuleList([nn.Conv2d(self.c_hid, self.c_hid, 1)])
+            else:
+                self.organ_pw = nn.ModuleList(
+                    [nn.Conv2d(self.c_hid, self.c_hid, 1) for _ in range(self.loop_k)]
+                )
+            self.film_gamma = nn.Parameter(torch.zeros(self.c_hid))
+            self.film_beta = nn.Parameter(torch.zeros(self.c_hid))
+            self.temporal_gate = nn.Conv2d(self.c_hid + TEMPORAL_CHANNELS, TEMPORAL_CHANNELS * 2, 1)
+            self.head = nn.Conv2d(self.c_hid, 6, 1)
+            nn.init.zeros_(self.head.weight)
+            nn.init.zeros_(self.head.bias)
+            self.film_optics = FilmOpticsHeadTorch() if enable_film_optics else None
+
+        @staticmethod
+        def _fast_sigmoid(v: "torch.Tensor") -> "torch.Tensor":
+            return (v * 0.25 + 0.5).clamp(0.0, 1.0)
+
+        @classmethod
+        def _fast_silu(cls, v: "torch.Tensor") -> "torch.Tensor":
+            return v * cls._fast_sigmoid(v)
+
+        @staticmethod
+        def _fast_tanh(v: "torch.Tensor") -> "torch.Tensor":
+            x = v.clamp(-3.0, 3.0)
+            x2 = x * x
+            return x * (27.0 + x2) / (27.0 + 9.0 * x2)
+
+        def flatten_v2_weights(self) -> List[float]:
+            if not self.shared_organ:
+                raise ValueError("flatten_v2_weights requires shared_organ=True (exact 1,368-scalar layout)")
+            # organ_dw weight in PyTorch is [16, 1, 3, 3]; WGSL expects SoA [9, 16] (tap-major).
+            dw_soa = self.organ_dw.weight.detach().cpu().squeeze(1).reshape(self.c_hid, 9).transpose(0, 1)
+            hb = self.head.bias.detach().cpu().reshape(6).tolist()
+            vals: List[float] = []
+            vals.extend(self.stem.weight.detach().cpu().reshape(-1).tolist())         # 0..384
+            vals.extend(self.stem.bias.detach().cpu().reshape(-1).tolist())           # 384..400
+            vals.extend(dw_soa.reshape(-1).tolist())                                  # 400..544
+            vals.extend(self.organ_dw.bias.detach().cpu().reshape(-1).tolist())       # 544..560
+            vals.extend(self.organ_pw[0].weight.detach().cpu().reshape(-1).tolist())  # 560..816
+            vals.extend(self.organ_pw[0].bias.detach().cpu().reshape(-1).tolist())    # 816..832
+            vals.extend(self.film_gamma.detach().cpu().reshape(-1).tolist())          # 832..848
+            vals.extend(self.film_beta.detach().cpu().reshape(-1).tolist())           # 848..864
+            vals.extend(self.temporal_gate.weight.detach().cpu().reshape(-1).tolist())# 864..1248
+            vals.extend(self.temporal_gate.bias.detach().cpu().reshape(-1).tolist())  # 1248..1264
+            vals.extend(self.head.weight.detach().cpu().reshape(-1).tolist())         # 1264..1360
+            vals.extend([hb[0], hb[1], hb[2], 0.0, hb[3], hb[4], hb[5], 0.0])         # 1360..1368
+            if len(vals) != PIXSOMA_V2_PARAM_COUNT:
+                raise ValueError(
+                    f"Expected exact {PIXSOMA_V2_PARAM_COUNT} scalars for WGSL_PIXSOMA_V2_FUSED_TINY, got {len(vals)}"
+                )
+            return vals
+
+        def forward(
+            self,
+            gbuf_feat: "torch.Tensor",
+            raw_hdr: "torch.Tensor",
+            prev_feat: "torch.Tensor",
+            lam: float = 1.0,
+            text_mask: Optional["torch.Tensor"] = None,
+            landmark_mask: Optional["torch.Tensor"] = None,
+            apply_film_optics: bool = False,
+            apply_grain: bool = False,
+        ) -> Tuple["torch.Tensor", "torch.Tensor", "torch.Tensor"]:
+            lam_u = max(0.0, min(1.0, float(lam)))
+            x = torch.cat([gbuf_feat, prev_feat], dim=1)
+            h_stem = self._fast_tanh(self.stem(x))
+            h = h_stem + self._fast_silu(self.organ_dw(h_stem))
+            g = (1.0 + 0.25 * self._fast_tanh(self.film_gamma * lam_u)).view(1, self.c_hid, 1, 1)
+            b = (0.10 * self._fast_tanh(self.film_beta * lam_u)).view(1, self.c_hid, 1, 1)
+            for k in range(self.loop_k):
+                blk = self.organ_pw[0] if self.shared_organ else self.organ_pw[k]
+                h = h + self._fast_silu(g * blk(h) + b)
+
+            tg = self.temporal_gate(torch.cat([h, prev_feat], dim=1))
+            z_gate, cand = torch.chunk(tg, 2, dim=1)
+            z = self._fast_sigmoid(z_gate)
+            next_feat = ((1.0 - z) * prev_feat + z * self._fast_tanh(cand)).clamp(-1.0, 1.0)
+
+            out6 = self.head(h)
+            delta_log = out6[:, :3]
+            log_ratio = out6[:, 3:].clamp(-LOG_RATIO_CLAMP, LOG_RATIO_CLAMP)
+            eff_lam = lam_u
+            if text_mask is not None:
+                eff_lam_map = eff_lam * (1.0 - text_mask.clamp(0.0, 1.0))
+            else:
+                eff_lam_map = torch.full_like(raw_hdr[:, 0:1], eff_lam)
+            if landmark_mask is not None:
+                eff_lam_map = eff_lam_map * (1.0 - 0.85 * landmark_mask.clamp(0.0, 1.0))
+
+            raw_c = raw_hdr.clamp(min=0.0, max=F16_MAX_FINITE)
+            raw_log = torch.log1p(raw_c)
+            blended_log = (raw_log + eff_lam_map * delta_log).clamp(min=0.0, max=11.0)
+            lin = torch.expm1(blended_log)
+            ratio_lin = raw_c * torch.exp(eff_lam_map * log_ratio)
+            pred_hdr = (0.8 * lin + 0.2 * ratio_lin).clamp(min=0.0, max=F16_MAX_FINITE)
+            if apply_film_optics and self.film_optics is not None:
+                pred_hdr = self.film_optics(pred_hdr, text_mask=text_mask, lam=lam_u, apply_grain=apply_grain)
+            return pred_hdr, next_feat, delta_log
+
     def ep_sigreg_loss(z: "torch.Tensor", num_slices: int = 16) -> "torch.Tensor":
         """Epps-Pulley Sketched Isotropic Gaussian Regularizer (anti-collapse)."""
         flat = z.permute(0, 2, 3, 1).reshape(-1, z.shape[1])
@@ -2391,6 +2856,75 @@ def export_fp16_bundle(
     }
 
 
+def export_pixsoma_v2_fused_weights(
+    flat_weights: Sequence[float],
+    out_dir: Path,
+) -> Dict[str, Any]:
+    """Export exact 1,368-scalar `<f32>` weight blob matching `PixSomaV2Weights::from_f32_slice`.
+
+    Uses explicit `ValueError` checks (never `assert`, so `python3 -O` enforces them).
+    """
+    n = len(flat_weights)
+    if n != PIXSOMA_V2_PARAM_COUNT:
+        raise ValueError(
+            f"pixsoma_v2_fused_weights.bin requires exact {PIXSOMA_V2_PARAM_COUNT} f32 scalars "
+            f"(1 stem + 1 depthwise + K=3 shared pointwise + FiLM + t_gate + padded head), got {n}."
+        )
+    for idx, v in enumerate(flat_weights):
+        if not math.isfinite(float(v)):
+            raise ValueError(f"Non-finite weight at scalar index {idx}: {v!r}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    bin_path = out_dir / "pixsoma_v2_fused_weights.bin"
+    payload = struct.pack(f"<{PIXSOMA_V2_PARAM_COUNT}f", *(float(v) for v in flat_weights))
+    if len(payload) != PIXSOMA_V2_WEIGHT_BYTES:
+        raise ValueError(
+            f"Unexpected payload size {len(payload)} B (expected {PIXSOMA_V2_WEIGHT_BYTES} B)"
+        )
+    bin_path.write_bytes(payload)
+    return {
+        "fused_weights_path": str(bin_path),
+        "fused_weights_param_count": PIXSOMA_V2_PARAM_COUNT,
+        "fused_weights_bytes": len(payload),
+        "arch_spec": PIXSOMA_V2_FUSED_ARCH_SPEC,
+    }
+
+
+def _verify_fused_tiny_parity_py(model: PyPixSomaV2FusedTiny, out_dir: Path) -> Dict[str, Any]:
+    """Runtime parity check safe under `python3 -O` (raises ValueError on any mismatch)."""
+    flat = model.flatten_v2_weights()
+    if len(flat) != PIXSOMA_V2_PARAM_COUNT:
+        raise ValueError(f"Expected {PIXSOMA_V2_PARAM_COUNT} fused weights, got {len(flat)}")
+
+    # 1. Confirm mismatched lengths fail loudly (never silently truncate/pad).
+    rejected = False
+    try:
+        export_pixsoma_v2_fused_weights(flat[:-1], out_dir)
+    except ValueError:
+        rejected = True
+    if not rejected:
+        raise ValueError("export_pixsoma_v2_fused_weights failed to reject mismatched scalar count!")
+
+    # 2. Codex exact numeric case for feather weight order:
+    #    raw=1.0, lambda=1.0, delta_log=ln(2), log_ratio=0.0, w=0.5 => 1.8 (NOT ~1.663).
+    pred_px = _decode_residual_hdr_v2_scalar(1.0, math.log(2.0), 0.0, 1.0)
+    comp = composite_sparse_py([[[1.0, 1.0, 1.0]]], [[[pred_px, pred_px, pred_px]]], [[0.5]])
+    got = comp[0][0][0]
+    expected = 1.8
+    if abs(got - expected) > 1e-6:
+        raise ValueError(
+            f"Feather composite parity mismatch on Codex case: expected {expected}, got {got}"
+        )
+
+    return {
+        "passed": True,
+        "param_count": len(flat),
+        "f32_bytes": PIXSOMA_V2_WEIGHT_BYTES,
+        "mismatched_length_rejected": rejected,
+        "codex_feather_case_raw1_lam1_dlogln2_w05": round(got, 6),
+        "codex_feather_case_expected": expected,
+    }
+
+
 # ---------------------------------------------------------------------------
 # End-to-End Falsification Suite (B1–B5 + B8)
 # ---------------------------------------------------------------------------
@@ -2722,12 +3256,18 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
         else:
             print(f"[B8 TEACHER] NOTE: --teacher-dir provided ({args.teacher_dir}), PyTorch unavailable; running stdlib anti-hallucination check.")
 
-    full_arch_params = _analytic_pixsoma_param_count(
-        INPUT_CHANNELS, effective_hidden_ch, loop_k=3, shared=True, include_film_optics=True
-    )
-    full_arch_unshared = _analytic_pixsoma_param_count(
-        INPUT_CHANNELS, effective_hidden_ch, loop_k=3, shared=False, include_film_optics=True
-    )
+    if args.arch == "fused-tiny":
+        full_arch_params = PIXSOMA_V2_PARAM_COUNT
+        full_arch_unshared = (
+            384 + 16 + 144 + 16 + 3 * (256 + 16) + 32 + 384 + 16 + 96 + 8
+        )
+    else:
+        full_arch_params = _analytic_pixsoma_param_count(
+            INPUT_CHANNELS, effective_hidden_ch, loop_k=3, shared=True, include_film_optics=True
+        )
+        full_arch_unshared = _analytic_pixsoma_param_count(
+            INPUT_CHANNELS, effective_hidden_ch, loop_k=3, shared=False, include_film_optics=True
+        )
 
     print("=" * 74)
     print("PixSoma-Cine Falsification Suite (PixRenderer arXiv:2612.41443 + LogC4 Film Optics)")
@@ -2741,25 +3281,32 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
     print(f"Adherence knob lambda={lam:.2f} | FilmOpticsHead={FilmOpticsHeadPy.PARAM_COUNT} params")
     print("=" * 74)
 
+    fused_export_info: Optional[Dict[str, Any]] = None
+    fused_parity_info: Optional[Dict[str, Any]] = None
+
     if use_torch and HAS_TORCH:
         device = torch.device(args.device if (args.device == "cuda" and torch.cuda.is_available()) else "cpu")
         if args.device == "cuda" and not torch.cuda.is_available():
             print("WARN: CUDA requested but unavailable; falling back to CPU.")
             backend = "torch-cpu"
 
-        m_b1 = PixSomaTinyTorch(c_hid=c_hid_active, loop_k=3, shared_organ=True, enable_film_optics=True)
+        if args.arch == "fused-tiny":
+            m_b1 = PixSomaV2FusedTinyTorch(shared_organ=True, enable_film_optics=False)
+            m_b2 = PixSomaV2FusedTinyTorch(shared_organ=True, enable_film_optics=False)
+            m_unshared = PixSomaV2FusedTinyTorch(shared_organ=False, enable_film_optics=False)
+        else:
+            m_b1 = PixSomaTinyTorch(c_hid=c_hid_active, loop_k=3, shared_organ=True, enable_film_optics=True)
+            m_b2 = PixSomaTinyTorch(c_hid=c_hid_active, loop_k=3, shared_organ=True, enable_film_optics=True)
+            m_unshared = PixSomaTinyTorch(c_hid=c_hid_active, loop_k=3, shared_organ=False, enable_film_optics=True)
+
         train_torch_model(
             m_b1, train_seqs_std, epochs=epochs, lr=args.lr, device=device, use_amp=args.amp,
             batch_size=args.batch_size, teacher_frames=teacher_frames, teacher_weight=args.teacher_weight,
         )
-
-        m_b2 = PixSomaTinyTorch(c_hid=c_hid_active, loop_k=3, shared_organ=True, enable_film_optics=True)
         train_torch_model(
             m_b2, train_seqs_rand, epochs=epochs, lr=args.lr, device=device, use_amp=args.amp,
             batch_size=args.batch_size, teacher_frames=teacher_frames, teacher_weight=args.teacher_weight,
         )
-
-        m_unshared = PixSomaTinyTorch(c_hid=c_hid_active, loop_k=3, shared_organ=False, enable_film_optics=True)
         train_torch_model(
             m_unshared, train_seqs_std, epochs=epochs, lr=args.lr, device=device, use_amp=args.amp,
             batch_size=args.batch_size, teacher_frames=teacher_frames, teacher_weight=args.teacher_weight,
@@ -2856,10 +3403,32 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
         e_unsh = eval_torch(m_unshared, train_seqs_std[:2], eval_lam=lam)
         e_b1_params = sum(p.numel() for p in m_b1.parameters())
         e_unsh_params = sum(p.numel() for p in m_unshared.parameters())
-        export_tensors = [
-            (name, tuple(param.shape), param.detach().cpu().reshape(-1).tolist())
-            for name, param in m_b1.named_parameters()
-        ]
+        if args.arch == "fused-tiny":
+            flat_v2 = m_b1.flatten_v2_weights()
+            fused_export_info = export_pixsoma_v2_fused_weights(flat_v2, out_dir=Path(args.export_dir))
+            e_b1_params = PIXSOMA_V2_PARAM_COUNT
+            export_tensors = [
+                ("stem.weight", (16, 24), flat_v2[0:384]),
+                ("stem.bias", (16,), flat_v2[384:400]),
+                ("organ_dw.weight", (9, 16), flat_v2[400:544]),
+                ("organ_dw.bias", (16,), flat_v2[544:560]),
+                ("organ_pw.weight", (16, 16), flat_v2[560:816]),
+                ("organ_pw.bias", (16,), flat_v2[816:832]),
+                ("film.gamma", (16,), flat_v2[832:848]),
+                ("film.beta", (16,), flat_v2[848:864]),
+                ("t_gate.weight", (16, 24), flat_v2[864:1248]),
+                ("t_gate.bias", (16,), flat_v2[1248:1264]),
+                ("head.weight", (6, 16), flat_v2[1264:1360]),
+                ("head.bias_pad8", (8,), flat_v2[1360:1368]),
+            ]
+            fused_parity_info = _verify_fused_tiny_parity_py(
+                PyPixSomaV2FusedTiny(shared=True, seed=args.seed), Path(args.export_dir)
+            )
+        else:
+            export_tensors = [
+                (name, tuple(param.shape), param.detach().cpu().reshape(-1).tolist())
+                for name, param in m_b1.named_parameters()
+            ]
         # Mirror trained FilmOpticsHead params into pure-Python evaluator
         fo_py = FilmOpticsHeadPy()
         if m_b1.film_optics is not None:
@@ -2872,13 +3441,17 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
             fo_py.grain_sigma = float(F.relu(m_b1.film_optics.grain_sigma_midtone[0]).detach().cpu().item())
             fo_py.grain_midtone = float(m_b1.film_optics.grain_sigma_midtone[1].detach().cpu().item())
     else:
-        m_b1 = PyPixSomaTiny(c_hid=c_hid_active, loop_k=3, shared=True, seed=args.seed, enable_film_optics=True)
+        if args.arch == "fused-tiny":
+            m_b1 = PyPixSomaV2FusedTiny(shared=True, seed=args.seed, enable_film_optics=True)
+            m_b2 = PyPixSomaV2FusedTiny(shared=True, seed=args.seed + 7, enable_film_optics=True)
+            m_unshared = PyPixSomaV2FusedTiny(shared=False, seed=args.seed + 13, enable_film_optics=True)
+        else:
+            m_b1 = PyPixSomaTiny(c_hid=c_hid_active, loop_k=3, shared=True, seed=args.seed, enable_film_optics=True)
+            m_b2 = PyPixSomaTiny(c_hid=c_hid_active, loop_k=3, shared=True, seed=args.seed + 7, enable_film_optics=True)
+            m_unshared = PyPixSomaTiny(c_hid=c_hid_active, loop_k=3, shared=False, seed=args.seed + 13, enable_film_optics=True)
+
         m_b1.fit_head_ridge(train_seqs_std, n_iters=35, lr=0.18)
-
-        m_b2 = PyPixSomaTiny(c_hid=c_hid_active, loop_k=3, shared=True, seed=args.seed + 7, enable_film_optics=True)
         m_b2.fit_head_ridge(train_seqs_rand, n_iters=35, lr=0.18)
-
-        m_unshared = PyPixSomaTiny(c_hid=c_hid_active, loop_k=3, shared=False, seed=args.seed + 13, enable_film_optics=True)
         m_unshared.fit_head_ridge(train_seqs_std, n_iters=35, lr=0.18)
 
         e_b1 = _eval_py_sequence(m_b1, train_seqs_std[0], lam=lam)
@@ -2889,6 +3462,11 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
         e_b1_params = m_b1.param_count()
         e_unsh_params = m_unshared.param_count()
         export_tensors = m_b1.named_tensors()
+        if args.arch == "fused-tiny":
+            fused_export_info = export_pixsoma_v2_fused_weights(
+                m_b1.flatten_v2_weights(), out_dir=Path(args.export_dir)
+            )
+            fused_parity_info = _verify_fused_tiny_parity_py(m_b1, Path(args.export_dir))
         fo_py = m_b1.film_optics if m_b1.film_optics is not None else FilmOpticsHeadPy()
 
     b4 = _eval_b4_compression(e_b1["feats_seq"])
@@ -2906,6 +3484,10 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
         shared_organ=True,
         default_lambda=lam,
     )
+    if fused_export_info is not None:
+        export_info.update(fused_export_info)
+    if fused_parity_info is not None:
+        export_info["fused_parity"] = fused_parity_info
 
     total_non_finite = int(e_b1["non_finite"]) + int(e_b2["non_finite"]) + int(film_optics_metrics["non_finite"])
     elapsed = time.perf_counter() - t0
@@ -2913,6 +3495,7 @@ def run_suite(args: argparse.Namespace) -> Dict[str, Any]:
         "backend": backend,
         "mode": "smoke" if args.smoke else "full",
         "arch": args.arch,
+        "arch_spec": PIXSOMA_V2_FUSED_ARCH_SPEC if args.arch == "fused-tiny" else None,
         "hidden_ch": effective_hidden_ch,
         "dataset": args.dataset,
         "data_source": data_source,
@@ -3065,7 +3648,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         type=str,
         default="full",
         choices=["full", "fused-tiny"],
-        help="Model architecture: 'full' (C_hid=128) or 'fused-tiny' (C_hid=16, ~2.9k params / ~5.7 KiB FP16 for var<workgroup> WGSL)",
+        help="Model architecture: 'full' (C_hid=128) or 'fused-tiny' (exact 1,368-scalar WGSL_PIXSOMA_V2_FUSED_TINY layout: 1 DW + K=3 PW + FiLM + t_gate + padded head)",
     )
     p.add_argument("--hidden-ch", type=int, default=128, help="Hidden channel width for --arch full (128 -> ~80k params, ~160 KiB FP16)")
     p.add_argument("--lr", type=float, default=2e-3, help="AdamW learning rate (PyTorch mode)")
