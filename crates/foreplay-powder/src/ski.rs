@@ -97,6 +97,7 @@ pub struct Wish {
     /// How far across their way the skis are to stand, to the left above 0, radians. Without it they go with
     /// the turn, and across the hill to brake.
     pub skid: Option<f32>,
+    /// Folded small against the wind, 0 to 1; up to 2 they go down as far as legs do, under something that hangs low.
     pub tuck: f32,
     /// Push off the ground. Up to a third they stand against a jump instead of swallowing it, above that
     /// they spring.
@@ -461,21 +462,22 @@ impl Skier {
         let springs = if braced > 0.0 { ((wish.pop - 0.33) / 0.67).clamp(0.0, 1.0) } else { wish.pop };
         // Legs: rest longer or shorter, swallow what comes, and push only as hard as legs can.
         // In a tuck the knees are bent by 100 degrees, as on film.
-        let rest = (0.88 - 0.21 * wish.tuck - 0.06 * wish.brake * (1.0 - 1.6 * halts * self.edge.abs()).max(-0.6) + 0.13 * springs) * size;
+        let (tuck, duck) = (wish.tuck.min(1.0), (wish.tuck - 1.0).clamp(0.0, 1.0));
+        let rest = (0.88 - 0.21 * tuck - 0.17 * duck - 0.06 * wish.brake * (1.0 - 1.6 * halts * self.edge.abs()).max(-0.6) + 0.13 * springs) * size;
         let crouch = f32::from(u8::from(self.leaves < 0.8)) * (1.0 - wish.pop.max(braced));
         self.crouch += (crouch - self.crouch) * (1.0 - (-(if crouch > self.crouch { 5.0 } else { 12.0 }) * dt).exp());
         let rest = rest - 0.17 * self.crouch * size;
         // Bumps ahead: they stand low enough to follow the hollows and high enough to swallow the tops.
         let rest = rest
             .min(0.98 * size - dip)
-            .max((0.53 * size + bump).min(0.88 * size));
+            .max((0.53 * size + bump * (1.0 - duck)).min(0.88 * size));
         let up = self.up;
         let lean = up.dot(n).max(0.35);
         // In linked turns they are low between two turns and long in the middle of one, so the hips go
         // level while the skis swing out to the sides.
         self.works += (wish.turn.abs().min(1.0) - self.works) * (1.0 - (-1.8 * dt).exp());
         let level = (0.76 * size / lean).min(0.98 * size);
-        let rest = rest + (level.min(rest.max(level * (1.0 - wish.tuck))) - rest) * self.works;
+        let rest = rest + (level.min(rest.max(level * (1.0 - tuck))) - rest) * self.works;
         // Laid right down over their skis the legs are half bent, or the hips would have no room to swing over.
         let laid = (wish.turn.abs() - 1.0).clamp(0.0, 1.0) * (1.0 - wish.brake) * ((0.80 - lean) / 0.2).clamp(0.0, 1.0);
         let rest = rest + (0.76 * size - rest) * laid;
@@ -599,7 +601,7 @@ impl Skier {
 
         // Turning. They ask for a curve; the edge gives what the snow can hold.
         let tight = ((9.0 + 4.0 * stiff) / (flat * flat).max(9.0)).min(0.14 + 0.16 * stiff);
-        let curve = wish.turn.clamp(-2.0, 2.0) * tight * (1.0 - 0.6 * wish.tuck);
+        let curve = wish.turn.clamp(-2.0, 2.0) * tight * (1.0 - 0.6 * wish.tuck.min(1.0));
         let aside = GRAVITY * (Vec3::NEG_Y - n * Vec3::NEG_Y.dot(n)).dot(left);
         let slides = self.velocity.dot(left);
         let force = if floats {
@@ -701,7 +703,7 @@ impl Skier {
             * flat
             * self.sunk.min(0.6)
             * (2.0 * self.skis.waist * 0.25 + 0.9 * self.skis.length * slips);
-        let wind = 0.5 * AIR * speed * speed * (0.52 - 0.33 * wish.tuck) * size * size;
+        let wind = 0.5 * AIR * speed * speed * (0.52 - 0.33 * wish.tuck.min(1.0)) * size * size;
         // Whoever is in it to the hips wades: 0.7 m2 of body with the drag of a plate, in snow as heavy as it is.
         let body = cover.column(land, self.at.x, self.at.z);
         // Beside them, for right under them is the hole they made.
