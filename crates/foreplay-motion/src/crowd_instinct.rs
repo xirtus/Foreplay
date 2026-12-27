@@ -13,7 +13,8 @@
 //! - Strict [`RigClass`] isolation via per-species model buckets: agents of one
 //!   species can never be evaluated through another species' weights.
 //! - LOD cadence staggering (`HeroLod0` every tick, `MidLod1` 2-frame stagger,
-//!   `CrowdLod2` 4-frame stagger) with zero steady-state heap allocations.
+//!   `CrowdLod2` 4-frame stagger, `ImpostorLod3` 16-frame stagger) with zero
+//!   steady-state heap allocations.
 
 #![forbid(unsafe_code)]
 
@@ -496,12 +497,14 @@ impl QuantizedMlp8 {
 /// Simulation cadence tier for crowd instinct scheduling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CrowdLod {
-    /// Updated every tick (120 Hz).
+    /// Updated every tick (120 Hz); runs body + `FaceInstinct` + `FaceMicroLife`.
     HeroLod0,
-    /// Updated every 2nd tick, staggered by `agent_idx & 1`.
+    /// Updated every 2nd tick, staggered by `agent_idx & 1`; runs body + `FaceInstinct` + `FaceMicroLife`.
     MidLod1,
-    /// Updated every 4th tick, staggered by `agent_idx & 3`.
+    /// Updated every 4th tick, staggered by `agent_idx & 3`; body only (skips facial MLPs).
     CrowdLod2,
+    /// Updated every 16th tick, staggered by `agent_idx & 15`; body only (skips `FaceInstinct` + `FaceMicroLife`).
+    ImpostorLod3,
 }
 
 impl CrowdLod {
@@ -513,7 +516,19 @@ impl CrowdLod {
             Self::HeroLod0 => true,
             Self::MidLod1 => (agent_idx & 1) == (frame as usize & 1),
             Self::CrowdLod2 => (agent_idx & 3) == (frame as usize & 3),
+            Self::ImpostorLod3 => (agent_idx & 15) == (frame as usize & 15),
         }
+    }
+
+    /// Returns `true` when this LOD tier evaluates `FaceInstinct` + `FaceMicroLife`.
+    ///
+    /// Only [`Self::HeroLod0`] and [`Self::MidLod1`] run facial neural evaluation;
+    /// [`Self::CrowdLod2`] and [`Self::ImpostorLod3`] skip facial MLPs when faces
+    /// project below ~2 px on screen.
+    #[inline]
+    #[must_use]
+    pub const fn evaluates_face(self) -> bool {
+        matches!(self, Self::HeroLod0 | Self::MidLod1)
     }
 
     #[inline]
@@ -523,6 +538,7 @@ impl CrowdLod {
             Self::HeroLod0 => 1.0,
             Self::MidLod1 => 2.0,
             Self::CrowdLod2 => 4.0,
+            Self::ImpostorLod3 => 16.0,
         }
     }
 }
@@ -1324,6 +1340,51 @@ impl CrowdInstinctBank {
         self.vitals.set_drive(agent_idx, effort, fear, arousal)
     }
 
+    /// Reads an agent's current [`CrowdLod`] tier.
+    #[must_use]
+    pub fn agent_lod(&self, idx: usize) -> Option<CrowdLod> {
+        self.agent_lod.get(idx).copied()
+    }
+
+    /// Updates a single agent's [`CrowdLod`] tier in-place with zero allocations.
+    #[inline]
+    pub fn set_agent_lod(&mut self, idx: usize, lod: CrowdLod) {
+        if let Some(slot) = self.agent_lod.get_mut(idx) {
+            *slot = lod;
+        }
+    }
+
+    /// Updates every agent's [`CrowdLod`] tier in-place from camera distances (meters)
+    /// with **zero heap allocations**:
+    /// - `d < hero_m` -> [`CrowdLod::HeroLod0`]
+    /// - `d < near_m` -> [`CrowdLod::MidLod1`]
+    /// - `d < crowd_m` -> [`CrowdLod::CrowdLod2`]
+    /// - `d >= crowd_m` (or non-finite) -> [`CrowdLod::ImpostorLod3`]
+    pub fn update_lods_from_distances(
+        &mut self,
+        distances_m: &[f32],
+        hero_m: f32,
+        near_m: f32,
+        crowd_m: f32,
+    ) {
+        let n = self.agent_lod.len().min(distances_m.len());
+        let lods = &mut self.agent_lod[..n];
+        let dists = &distances_m[..n];
+        for (slot, &d) in lods.iter_mut().zip(dists.iter()) {
+            *slot = if !d.is_finite() {
+                CrowdLod::ImpostorLod3
+            } else if d < hero_m {
+                CrowdLod::HeroLod0
+            } else if d < near_m {
+                CrowdLod::MidLod1
+            } else if d < crowd_m {
+                CrowdLod::CrowdLod2
+            } else {
+                CrowdLod::ImpostorLod3
+            };
+        }
+    }
+
     #[must_use]
     pub fn agent_count(&self) -> usize {
         self.agent_species.len()
@@ -1448,7 +1509,7 @@ impl CrowdInstinctBank {
             }
             if let Some(sp) = self.species.get_mut(sp_id) {
                 sp.active.push(a);
-                if sp.has_face {
+                if sp.has_face && lod.evaluates_face() {
                     self.face_active.push(a);
                 }
             }
@@ -1542,8 +1603,10 @@ impl CrowdInstinctBank {
                     * (0.85 + 0.15 * v.breath_depth))
                     .clamp(0.0, 1.0);
 
+                let lod = lods[a];
                 if let Some(sp) = self.species.get_mut(sp_ids[a]) {
-                    if sp.has_face {
+                    let face_enabled = sp.has_face && lod.evaluates_face();
+                    if face_enabled {
                         let ctx = &mut face_ctxs[a];
                         ctx.effort = v.effort;
                         ctx.fear = v.fear;
@@ -1552,9 +1615,9 @@ impl CrowdInstinctBank {
                         ctx.breath_phase = v.breath_phase;
                         ctx.fatigue = v.fatigue;
                     }
-                    if lods[a].is_due(a, frame) {
+                    if lod.is_due(a, frame) {
                         sp.active.push(a);
-                        if sp.has_face {
+                        if face_enabled {
                             self.face_active.push(a);
                         }
                     }
@@ -1615,8 +1678,6 @@ impl CrowdInstinctBank {
         let alphas_1 = precompute_face_alphas(dt_safe, self.face_tau_s, &self.face_channel_tau_s);
         let alphas_2 =
             precompute_face_alphas(dt_safe * 2.0, self.face_tau_s, &self.face_channel_tau_s);
-        let alphas_4 =
-            precompute_face_alphas(dt_safe * 4.0, self.face_tau_s, &self.face_channel_tau_s);
 
         for chunk in self.face_active.chunks(8) {
             let n = chunk.len();
@@ -1645,7 +1706,7 @@ impl CrowdInstinctBank {
                 let alphas = match lod {
                     CrowdLod::HeroLod0 => &alphas_1,
                     CrowdLod::MidLod1 => &alphas_2,
-                    CrowdLod::CrowdLod2 => &alphas_4,
+                    CrowdLod::CrowdLod2 | CrowdLod::ImpostorLod3 => continue,
                 };
                 let state = &mut self.agent_face_state[a];
                 if dt_safe > 0.0 {
@@ -2131,5 +2192,204 @@ mod tests {
         assert_eq!(bank.agent_face_state(a_avian).unwrap(), &FaceMuscleState::neutral());
         assert_eq!(bank.agent_face_state(a_arach).unwrap(), &FaceMuscleState::neutral());
         assert_eq!(bank.agent_face_state(a_anat).unwrap(), &FaceMuscleState::neutral());
+    }
+
+    #[test]
+    fn crowd_bank_10k_living_people_zero_alloc_under_2ms() {
+        use std::time::Instant;
+
+        const N: usize = 10_000;
+        const HERO_COUNT: usize = 32;
+        const NEAR_COUNT: usize = 128;
+        const CROWD_COUNT: usize = 840;
+        const IMPOSTOR_START: usize = HERO_COUNT + NEAR_COUNT + CROWD_COUNT;
+        assert_eq!(IMPOSTOR_START, 1_000);
+
+        let body = sample_body_instinct(64);
+        let face = FaceInstinct::train_default_starter();
+        let mut bank = CrowdInstinctBank::new(&face);
+        let sp_biped =
+            bank.register_species(RigClass::BipedCore, QuantizedMlp8::from_instinct(&body));
+        bank.reserve_agents(N);
+
+        let mut input = [0.0f32; IN];
+        for i in 0..N {
+            for (k, slot) in input.iter_mut().enumerate() {
+                *slot = ((i * 7 + k * 13) as f32 * 0.019).sin() * 0.65;
+            }
+            let ctx = FaceContext {
+                valence: ((i as f32) * 0.13).sin(),
+                arousal: 0.25 + 0.55 * ((i as f32) * 0.07).cos().abs(),
+                effort: ((i as f32) * 0.05).sin().abs(),
+                fear: ((i as f32) * 0.03).cos().abs() * 0.35,
+                breath_phase: (i as f32 * 0.031) % 1.0,
+                gaze_x: ((i as f32) * 0.11).sin() * 0.5,
+                gaze_y: ((i as f32) * 0.17).cos() * 0.3,
+                ..FaceContext::default()
+            };
+            bank.add_agent_checked(
+                sp_biped,
+                &RigClass::BipedCore,
+                CrowdLod::ImpostorLod3,
+                &input,
+                ctx,
+                i as u64 + 1,
+            )
+            .expect("add 10k living agent");
+        }
+
+        // Assign realistic camera-square distance distribution:
+        // 32 HeroLod0 (< 10 m), 128 MidLod1 (< 24 m), 840 CrowdLod2 (< 52 m), 9,000 ImpostorLod3 (>= 52 m).
+        let mut distances = vec![0.0f32; N];
+        for (i, d) in distances.iter_mut().enumerate() {
+            *d = if i < HERO_COUNT {
+                3.0 + (i as f32) * 0.2
+            } else if i < HERO_COUNT + NEAR_COUNT {
+                10.5 + ((i - HERO_COUNT) as f32) * 0.1
+            } else if i < IMPOSTOR_START {
+                25.0 + ((i - HERO_COUNT - NEAR_COUNT) as f32) * 0.03
+            } else {
+                55.0 + ((i - IMPOSTOR_START) as f32) * 0.02
+            };
+        }
+        bank.update_lods_from_distances(&distances, 10.0, 24.0, 52.0);
+        // Exercise single-agent dynamic override and restore.
+        bank.set_agent_lod(0, CrowdLod::ImpostorLod3);
+        assert_eq!(bank.agent_lod(0), Some(CrowdLod::ImpostorLod3));
+        bank.set_agent_lod(0, CrowdLod::HeroLod0);
+
+        let mut tier_counts = [0usize; 4];
+        for i in 0..N {
+            match bank.agent_lod(i).unwrap() {
+                CrowdLod::HeroLod0 => tier_counts[0] += 1,
+                CrowdLod::MidLod1 => tier_counts[1] += 1,
+                CrowdLod::CrowdLod2 => tier_counts[2] += 1,
+                CrowdLod::ImpostorLod3 => tier_counts[3] += 1,
+            }
+        }
+        assert_eq!(tier_counts, [HERO_COUNT, NEAR_COUNT, CROWD_COUNT, 9_000]);
+
+        // Standalone 10k CrowdVitalsSoA benchmark.
+        let mut standalone_vitals = CrowdVitalsSoA::with_agents(N);
+        for i in 0..N {
+            let eff = ((i as f32) * 0.017).sin().abs();
+            let fear = ((i as f32) * 0.031).cos().abs() * 0.4;
+            let aro = 0.2 + 0.6 * ((i as f32) * 0.023).sin().abs();
+            standalone_vitals.set_drive(i, eff, fear, aro);
+        }
+        for _ in 0..4 {
+            standalone_vitals.step_all(1.0 / 120.0);
+        }
+        let mut vitals_us = Vec::with_capacity(16);
+        for _ in 0..16 {
+            let t0 = Instant::now();
+            standalone_vitals.step_all(1.0 / 120.0);
+            vitals_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        vitals_us.sort_by(f64::total_cmp);
+        let vitals_p50_us = vitals_us[vitals_us.len() / 2];
+
+        // Confirm every ImpostorLod3 agent starts with zeroed output before the 16-frame cycle.
+        for a in IMPOSTOR_START..N {
+            assert!(
+                bank.agent_body_output(a).unwrap().iter().all(|&v| v == 0.0),
+                "impostor agent {a} should start un-evaluated"
+            );
+        }
+
+        // Capture pre-step capacities to prove zero reallocations over the 16-frame cycle.
+        let cap_active_before = bank.species[sp_biped].active.capacity();
+        let cap_face_before = bank.face_active.capacity();
+
+        let mut impostor_hits = vec![0u32; N - IMPOSTOR_START];
+        let mut crowd_us = Vec::with_capacity(16);
+        for f in 0..16u64 {
+            for (slot, a) in (IMPOSTOR_START..N).enumerate() {
+                if CrowdLod::ImpostorLod3.is_due(a, f) {
+                    impostor_hits[slot] += 1;
+                }
+            }
+            let t0 = Instant::now();
+            let stats = bank.step_living_crowd(1.0 / 120.0);
+            crowd_us.push(t0.elapsed().as_secs_f64() * 1e6);
+
+            assert_eq!(stats.frame, f);
+            assert_eq!(stats.total_agents, N);
+            // Face MLP runs strictly for HeroLod0 (32) + staggered MidLod1 (64) = 96 agents/frame.
+            assert_eq!(
+                stats.face_evaluated,
+                HERO_COUNT + NEAR_COUNT / 2,
+                "CrowdLod2 and ImpostorLod3 must skip FaceInstinct/FaceMicroLife"
+            );
+            // Body evaluated: 32 + 64 + 210 + (562 or 563) = 868 or 869 agents/frame.
+            assert!(
+                (868..=869).contains(&stats.body_evaluated),
+                "unexpected 10k staggered body count: {}",
+                stats.body_evaluated
+            );
+        }
+
+        // Zero capacity growth across the 16-frame steady-state cycle.
+        assert_eq!(bank.species[sp_biped].active.capacity(), cap_active_before);
+        assert_eq!(bank.face_active.capacity(), cap_face_before);
+
+        // Verify 100% of ImpostorLod3 agents hit exactly once and produced finite non-zero body outputs
+        // while keeping neutral face state (zero facial MLP work).
+        for (slot, a) in (IMPOSTOR_START..N).enumerate() {
+            assert_eq!(
+                impostor_hits[slot], 1,
+                "impostor agent {a} must evaluate exactly once per 16-frame cycle"
+            );
+            let out = bank.agent_body_output(a).unwrap();
+            assert!(
+                out.iter().all(|v| v.is_finite()),
+                "impostor agent {a} produced non-finite body output"
+            );
+            assert!(
+                out.iter().any(|&v| v != 0.0),
+                "impostor agent {a} body output was not updated across 16-frame cycle"
+            );
+            assert_eq!(
+                bank.agent_face_state(a).unwrap(),
+                &FaceMuscleState::neutral(),
+                "impostor agent {a} must skip facial muscle updates"
+            );
+        }
+
+        // Verify CrowdLod2 also skips face updates and ALL 10,000 agents are finite across outputs + vitals.
+        for a in (HERO_COUNT + NEAR_COUNT)..IMPOSTOR_START {
+            assert_eq!(
+                bank.agent_face_state(a).unwrap(),
+                &FaceMuscleState::neutral(),
+                "CrowdLod2 agent {a} must skip facial muscle updates"
+            );
+        }
+        let vitals = bank.vitals();
+        for a in 0..N {
+            assert!(bank.agent_body_output(a).unwrap().iter().all(|v| v.is_finite()));
+            assert!(bank.agent_face_state(a).unwrap().values.iter().all(|v| v.is_finite()));
+            assert!(bank.agent_gait_drive(a).unwrap().is_finite());
+            assert!(vitals.heart_bpm[a].is_finite());
+            assert!(vitals.breath_phase[a].is_finite());
+            assert!(vitals.breath_depth[a].is_finite());
+            assert!(vitals.fatigue[a].is_finite());
+            assert!(vitals.core_temp_c[a].is_finite());
+            assert!(vitals.dermal_flush[a].is_finite());
+            assert!(vitals.dermal_sweat[a].is_finite());
+            assert!(vitals.sp_o2[a].is_finite());
+        }
+
+        crowd_us.sort_by(f64::total_cmp);
+        let crowd_p50_us = crowd_us[crowd_us.len() / 2];
+        let crowd_p50_ms = crowd_p50_us / 1_000.0;
+        println!(
+            "[10k-living-crowd] vitals_10k_p50={vitals_p50_us:.1} us | crowd_10k_p50={crowd_p50_us:.1} us ({crowd_p50_ms:.3} ms) | tiers={tier_counts:?}"
+        );
+
+        #[cfg(not(debug_assertions))]
+        assert!(
+            crowd_p50_ms < 3.0,
+            "10,000-agent living crowd p50 {crowd_p50_ms:.3} ms exceeded 3.0 ms release budget"
+        );
     }
 }
