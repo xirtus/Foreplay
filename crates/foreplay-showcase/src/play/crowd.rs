@@ -616,7 +616,9 @@ impl Crowd {
         let number = who.parse::<usize>().ok();
         (0..self.walkers.len()).filter(move |&i| {
             let w = &self.walkers[i];
+            // (not whose clothes still hang on the worker: there is nobody to see yet)
             w.inside.is_none()
+                && self.people.get(i).is_none_or(Option::is_some)
                 && match who {
                     _ if number.is_some() => number == Some(i),
                     "talking" => self.voices[i].talks(),

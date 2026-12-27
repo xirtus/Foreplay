@@ -22,10 +22,10 @@ import sys
 DAY = [
     (None, 20, "sling,3.2,30;cafe table,3.4,35;anybody,3.4,25"),
     (10.4, 14, "sling,3.4,20;bench,3.4,25;anybody,3.4,25"),
-    (12.3, 26, "cafe table,3.8,30;anybody,3.4,25"),
+    (12.3, 26, "cafe table,3.6,-50;anybody,3.4,25"),
     (15.0, 14, "chat,3.6,70;bench,3.4,25;anybody,3.4,25"),
     (17.6, 30, "cafe table,3.8,30;bench,3.4,25;anybody,3.4,25"),
-    (19.2, 28, "chat,3.6,70;bench,3.4,25;anybody,3.4,25"),
+    (18.6, 28, "chat,3.6,70;cafe table,3.6,30;bench,3.4,25;anybody,3.4,25"),
     (21.0, 28, "chat,3.6,70;cafe table,3.8,30;anybody,3.4,25"),
 ]
 RATE, LONG = 24, 4.0

@@ -59,10 +59,9 @@ what is wrong with them in words, and `World::embody` hands a person to a body.
 - Look at every picture before you show it. Use our finished people, never a stand-in.
 
 ## Next
-0. The film of one day in town. What the trial of 27 December showed: at the café at noon it looks
-   good; elsewhere the camera jumped from one person to another within a shot and plants stood in
-   the way. `still;` (`IslandGame::stands_still`) is meant to mend both. It compiles, but nobody
-   has seen a picture of it yet: run `town_film.py OUT trial` first. After 3 pm nothing was seen.
+0. The film of one day in town: `town_film.py OUT trial` was looked at on 27 December and the
+   camera that stands still works. The whole film (672 pictures) is what is left. After 19 h faces
+   are black away from the lamps, so the evening is filmed at 18.6 h and at a table at 21 h.
 1. A clip of each limp side by side: in still pictures they look like careful walking.
 2. Open wounds on legs and back (cloth has to tear and soak first), then crutches. Do not write a
    second system for torn skin: [breaking-skin.md](../design/breaking-skin.md).
