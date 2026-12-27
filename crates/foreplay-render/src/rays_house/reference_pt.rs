@@ -3035,68 +3035,73 @@ mod tests {
 
     #[test]
     fn absorbing_second_glass_pane_blocks_sphere_caustic() {
-        let mut scene = GpuSceneContract::new();
-        let floor_m = scene.alloc_mesh_id();
-        let ball_m = scene.alloc_mesh_id();
-        let blocker_m = scene.alloc_mesh_id();
-        let floor_mat = scene.alloc_material_id();
-        let ball_mat = scene.alloc_material_id();
-        let dark_glass_mat = scene.alloc_material_id();
+        let build_scene = |with_blocker: bool| {
+            let mut scene = GpuSceneContract::new();
+            let floor_m = scene.alloc_mesh_id();
+            let ball_m = scene.alloc_mesh_id();
+            let floor_mat = scene.alloc_material_id();
+            let ball_mat = scene.alloc_material_id();
 
-        scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.85, 0.83, 0.80], 0.92, 0.0));
-        scene.upsert_material(
-            ball_mat,
-            GpuMaterialDesc::glass(1.5, 0.02, [0.04, 0.015, 0.01]),
-        );
-        // Strongly absorbing second glass pane placed between light and glass sphere.
-        scene.upsert_material(
-            dark_glass_mat,
-            GpuMaterialDesc::glass(1.5, 0.02, [40.0, 40.0, 40.0]),
-        );
-        scene.upsert_mesh(ContractMeshAsset::from_triangles(
-            floor_m,
-            make_quad(6.0, 0.0, [0.0, 1.0, 0.0]),
-            None,
-        ));
-        scene.upsert_mesh(ContractMeshAsset::from_triangles(
-            ball_m,
-            make_uv_sphere(Vec3::new(0.0, 1.5, 0.0), 0.85, 16, 24),
-            None,
-        ));
-        scene.upsert_mesh(ContractMeshAsset::from_triangles(
-            blocker_m,
-            make_box(2.5, 0.1, 2.5, Vec3::new(0.0, 2.8, 0.0)),
-            None,
-        ));
-        let fi = scene.alloc_instance_id();
-        let bi = scene.alloc_instance_id();
-        let ki = scene.alloc_instance_id();
-        scene.upsert_instance(fi, floor_m, floor_mat, Mat4::IDENTITY, 0);
-        scene.upsert_instance(
-            bi,
-            ball_m,
-            ball_mat,
-            Mat4::IDENTITY,
-            GPU_INSTANCE_GLASS_OR_WATER,
-        );
-        scene.upsert_instance(
-            ki,
-            blocker_m,
-            dark_glass_mat,
-            Mat4::IDENTITY,
-            GPU_INSTANCE_GLASS_OR_WATER,
-        );
-        let lid = scene.alloc_light_id();
-        scene.upsert_light(ContractLightEntry {
-            id: lid,
-            light: RaysHouseLight {
-                pos_radius: [0.0, 10.0, 0.0, 0.0],
-                color_power: [5.0, 4.8, 4.4, 5.0],
-                dir_kind: [0.0, -1.0, 0.0, 1.0],
-            },
-            tri_vertices: None,
-            source_instance: None,
-        });
+            scene.upsert_material(floor_mat, GpuMaterialDesc::pbr([0.85, 0.83, 0.80], 0.92, 0.0));
+            scene.upsert_material(
+                ball_mat,
+                GpuMaterialDesc::glass(1.5, 0.02, [0.04, 0.015, 0.01]),
+            );
+            scene.upsert_mesh(ContractMeshAsset::from_triangles(
+                floor_m,
+                make_quad(6.0, 0.0, [0.0, 1.0, 0.0]),
+                None,
+            ));
+            scene.upsert_mesh(ContractMeshAsset::from_triangles(
+                ball_m,
+                make_uv_sphere(Vec3::new(0.0, 1.5, 0.0), 0.85, 16, 24),
+                None,
+            ));
+            let fi = scene.alloc_instance_id();
+            let bi = scene.alloc_instance_id();
+            scene.upsert_instance(fi, floor_m, floor_mat, Mat4::IDENTITY, 0);
+            scene.upsert_instance(
+                bi,
+                ball_m,
+                ball_mat,
+                Mat4::IDENTITY,
+                GPU_INSTANCE_GLASS_OR_WATER,
+            );
+            if with_blocker {
+                let blocker_m = scene.alloc_mesh_id();
+                let dark_glass_mat = scene.alloc_material_id();
+                // Strongly absorbing second glass pane placed between light and glass sphere.
+                scene.upsert_material(
+                    dark_glass_mat,
+                    GpuMaterialDesc::glass(1.5, 0.02, [40.0, 40.0, 40.0]),
+                );
+                scene.upsert_mesh(ContractMeshAsset::from_triangles(
+                    blocker_m,
+                    make_box(2.5, 0.1, 2.5, Vec3::new(0.0, 2.8, 0.0)),
+                    None,
+                ));
+                let ki = scene.alloc_instance_id();
+                scene.upsert_instance(
+                    ki,
+                    blocker_m,
+                    dark_glass_mat,
+                    Mat4::IDENTITY,
+                    GPU_INSTANCE_GLASS_OR_WATER,
+                );
+            }
+            let lid = scene.alloc_light_id();
+            scene.upsert_light(ContractLightEntry {
+                id: lid,
+                light: RaysHouseLight {
+                    pos_radius: [0.0, 10.0, 0.0, 0.0],
+                    color_power: [5.0, 4.8, 4.4, 5.0],
+                    dir_kind: [0.0, -1.0, 0.0, 1.0],
+                },
+                tri_vertices: None,
+                source_instance: None,
+            });
+            scene
+        };
 
         let pt = ReferencePathTracer::new();
         // Aim tightly inside the sphere's shadow disk (r=0.85) so every pixel must go through
@@ -3110,66 +3115,75 @@ mod tests {
             aperture: 0.0,
             focus_dist: 0.7,
         };
-        // Direct floor shading (max_bounces = 0): SMS must produce literally 0 caustic hits
-        // because the unmodeled absorbing pane blocks the sphere->light segment.
-        let (b0_out, b0_hits) = pt.render_with_caustics(
-            &mut scene,
-            &ReferencePtConfig {
-                camera: cam,
-                width: 12,
-                height: 12,
-                spp: 2,
-                max_bounces: 0,
-                sky_radiance: [0.0, 0.0, 0.0],
-                shadow_bias: 1e-4,
-                seed: 2026,
-                clamp_radiance: 200.0,
-            },
-            ReferenceCausticsConfig {
-                enabled: true,
-                max_iters: 16,
-                samples: 4,
-            },
-        );
+        let caustics = ReferenceCausticsConfig {
+            enabled: true,
+            max_iters: 16,
+            samples: 4,
+        };
+        let cfg_b2 = ReferencePtConfig {
+            camera: cam,
+            width: 12,
+            height: 12,
+            spp: 2,
+            max_bounces: 2,
+            sky_radiance: [0.0, 0.0, 0.0],
+            shadow_bias: 1e-4,
+            seed: 2026,
+            clamp_radiance: 200.0,
+        };
+
+        // Positive control: unobstructed sphere at the same max_bounces = 2 must actually run
+        // eval_caustics_at_hit and record caustic_hits > 0.
+        let mut control_scene = build_scene(false);
+        let (ctrl_out, ctrl_hits) = pt.render_with_caustics(&mut control_scene, &cfg_b2, caustics);
+
+        // Obstructed scene (max_bounces = 2): eval_caustics_at_hit runs, and the unmodeled
+        // absorbing pane must reject every sphere->light caustic connection (caustic_hits == 0).
+        let mut scene = build_scene(true);
+        let (b2_out, b2_hits) = pt.render_with_caustics(&mut scene, &cfg_b2, caustics);
+
         // Multi-bounce render (max_bounces = 4): floor center under sphere must stay pitch dark.
-        let (out, _hits) = pt.render_with_caustics(
+        // Note: a secondary bounce landing outside the sphere shadow can hit the sunlit outer floor
+        // (|x| > 2.5, past the dark pane) or solve a heavily Beer-Lambert-attenuated path
+        // (exp(-40 * 0.2) ≈ 3.4e-4) through the dark pane itself, so neither b4_hits nor
+        // out.max_luminance is asserted to be zero; b2_hits == 0 and b2_out.max_luminance < 0.01
+        // verify zero caustic leak across every pixel at max_bounces = 2.
+        let (out, b4_hits) = pt.render_with_caustics(
             &mut scene,
             &ReferencePtConfig {
-                camera: cam,
-                width: 12,
-                height: 12,
-                spp: 2,
                 max_bounces: 4,
-                sky_radiance: [0.0, 0.0, 0.0],
-                shadow_bias: 1e-4,
-                seed: 2026,
-                clamp_radiance: 200.0,
+                ..cfg_b2
             },
-            ReferenceCausticsConfig {
-                enabled: true,
-                max_iters: 16,
-                samples: 4,
-            },
+            caustics,
         );
         let (cx, cy) = project_world_to_pixel(&cam, 12, 12, Vec3::ZERO);
+        let ctrl_center = luma_of(ctrl_out.pixels[(cy * 12 + cx) as usize]);
+        let b2_center = luma_of(b2_out.pixels[(cy * 12 + cx) as usize]);
         let center = luma_of(out.pixels[(cy * 12 + cx) as usize]);
         let non_finite = out
             .pixels
             .iter()
-            .chain(b0_out.pixels.iter())
+            .chain(b2_out.pixels.iter())
+            .chain(ctrl_out.pixels.iter())
             .filter(|px| px.iter().any(|c| !c.is_finite()))
             .count();
+        eprintln!(
+            "ABSORBING_PANE_ORACLE ctrl_hits={ctrl_hits} ctrl_center={ctrl_center:.4} b2_hits={b2_hits} b2_center={b2_center:.4} b2_max={:.4} b4_hits={b4_hits} center={center:.4} b4_max={:.4} non_finite={non_finite}",
+            b2_out.max_luminance, out.max_luminance
+        );
         assert_eq!(non_finite, 0);
+        assert!(
+            ctrl_hits > 0 && ctrl_center > 1.0,
+            "unobstructed control sphere must produce bright caustic at max_bounces=2: hits={ctrl_hits}, center={ctrl_center:.4}"
+        );
         assert_eq!(
-            b0_hits, 0,
+            b2_hits, 0,
             "dark absorbing pane must reject intervening caustic connections inside sphere shadow"
         );
         assert!(
-            center < 0.01,
-            "dark absorbing second pane must block sphere caustic, got center={center:.4}"
-        );
-        eprintln!(
-            "ABSORBING_PANE_ORACLE b0_hits={b0_hits} center={center:.4} non_finite={non_finite}"
+            b2_center < 0.01 && b2_out.max_luminance < 0.01 && center < 0.01,
+            "dark absorbing second pane must block sphere caustic: b2_center={b2_center:.4}, b2_max={:.4}, center={center:.4}",
+            b2_out.max_luminance
         );
     }
 
