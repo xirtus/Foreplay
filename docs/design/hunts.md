@@ -45,6 +45,8 @@ puts them on its ground and draws them.
   (`dents` in `wound.rs`), or it shows as pale flecks in the blood.
 - The ground held up only what hangs off a wound, but it also pushed the skin of a neck that had
   sunk into it, and tore the throat open. A place that itself lies in the ground stays there.
+- On a hillside a fallen deer lay level, half a metre in the slope. It lies as the ground does now
+  (`tumbles`), and each leg feels the ground under its own bones (`ground_at` in `gait/hunt.rs`).
 - Raw meat is bundles of fibres, some 4 to 11 mm thick, with pale sheets between them
   (`raw_material` in the same shader); from three metres away only the thickest show.
 - Leaves poked through the cat and hid what it did: plants go round every body (`pressed` in

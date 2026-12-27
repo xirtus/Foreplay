@@ -1084,7 +1084,7 @@ impl Walker {
         self.lay = toward(self.lay, aside * part, 9.0 * quick, dt);
         self.pitch = toward(self.pitch, -(0.75 * fall.raise).min(1.0) - up * part, 6.0, dt);
         // Its trunk is not right over its middle then: its ground is what is under the trunk.
-        let tipped = Quat::from_rotation_x(self.pitch) * (Vec3::Y * high);
+        let tipped = Quat::from_rotation_x(-up * part) * (Vec3::Y * high);
         let there = self.at + body * tipped.with_y(0.0);
         let fore = [0.35 * h, -0.35 * h].map(|z| under(there + along * z)).iter().sum::<f32>() * 0.5;
         let bed = (under(there).max(fore) - self.at.y) * part + (high - tipped.y);
@@ -1195,10 +1195,9 @@ impl Walker {
         // Lifted by the neck its legs hang, and trail where they touch the ground.
         let trails = self.fall.map_or(0.0, |f| (4.0 * f.raise).min(1.0));
         let mut at = pose[leg.upper].1;
-        // An elbow is thicker than a hoof.
-        for (k, thick) in [(leg.upper, 0.09), (leg.lower, 0.05), (leg.cannon, 0.03), (leg.foot, 0.03)] {
+        for k in [leg.upper, leg.lower, leg.cannon, leg.foot] {
             let bone = b[k].tail - b[k].head;
-            let least = self.ground_at(at + pose[k].0 * bone) + thick * self.plan.hip;
+            let least = self.ground_at(at + pose[k].0 * bone) + 0.03 * self.plan.hip;
             pose[k] = (lifted(pose[k].0, bone, least - at.y, self.yaw, trails), at);
             at += pose[k].0 * bone;
         }
