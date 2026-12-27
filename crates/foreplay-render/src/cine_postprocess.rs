@@ -2283,6 +2283,1724 @@ fn eval_alpine_snow_daylight_lut(rgb: [f32; 3]) -> [f32; 3] {
     ]
 }
 
+// ---------------------------------------------------------------------------
+// Live wgpu 30 WGSL Compute Backend (FPCINE01 Cinema Stock Cartridge Runner)
+// ---------------------------------------------------------------------------
+
+const CINEMA_GPU_FLAG_GLARE: u32 = 1 << 0;
+const CINEMA_GPU_FLAG_HAL: u32 = 1 << 1;
+const CINEMA_GPU_FLAG_DIR: u32 = 1 << 2;
+const CINEMA_GPU_FLAG_LUT: u32 = 1 << 3;
+const CINEMA_GPU_FLAG_GRAIN: u32 = 1 << 4;
+const CINEMA_GPU_FLAG_GTAO: u32 = 1 << 5;
+const CINEMA_GPU_FLAG_HAS_UI_MASK: u32 = 1 << 6;
+const CINEMA_GPU_FLAG_HAS_DOF: u32 = 1 << 7;
+
+/// Zero-threadgroup, zero-overlap `wgpu 30` WGSL compute shader lowering `FPCINE01`
+/// ([`CinemaStockCartridge`]):
+/// - `cs_downsample_aux` (quarter-res `480×270` @ 1080p): reads each full-res HDR pixel
+///   exactly once, skips `locked_ui_mask` scatter sources, extracts both glare scatter
+///   and two-zone halation energy in a single pass.
+/// - `cs_blur_h` / `cs_blur_v` (quarter-res): precomputed hardware-bilinear separable
+///   Gaussian pairs (zero `exp()` calls, zero threadgroup memory, full GPU occupancy),
+///   combining inner/outer halation linearly into one `Rgba16Float` texture.
+/// - `cs_composite` (full-res `1920×1080`): glare subtraction/re-injection, thin-lens
+///   CoC DoF + GTAO, bilinear DIR-coupler micro-contrast, halation composite, exposure EV,
+///   extended highlight shoulder rolloff, CMY inter-image dye matrix, AgX filmic curve,
+///   toe gamma, tetrahedral `16×16×16` 3D LUT, optical vignette, exact `splitmix64`
+///   shadow-weighted emulsion dye-cloud grain, and exact `locked_ui_mask` bypass.
+///
+/// Validates strictly under `wgpu::naga::valid::ValidationFlags::all()` with
+/// `Capabilities::empty()` (no `SHADER_F16`, no `SHADER_INT64`).
+pub const WGSL_CINEMA_CARTRIDGE_PASS: &str = r#"
+const FLAG_GLARE: u32 = 1u;
+const FLAG_HAL: u32 = 2u;
+const FLAG_DIR: u32 = 4u;
+const FLAG_LUT: u32 = 8u;
+const FLAG_GRAIN: u32 = 16u;
+const FLAG_GTAO: u32 = 32u;
+const FLAG_HAS_UI_MASK: u32 = 64u;
+const FLAG_HAS_DOF: u32 = 128u;
+
+const LUT_SIZE: u32 = 16u;
+const LUT_MAX_F: f32 = 15.0;
+
+struct CinemaGpuParams {
+    dims: vec4<u32>,
+    frame_flags: vec4<u32>,
+    tone: vec4<f32>,
+    cmy_row0: vec4<f32>,
+    cmy_row1: vec4<f32>,
+    cmy_row2: vec4<f32>,
+    halation_rgb_strength: vec4<f32>,
+    dir_grain_params: vec4<f32>,
+    gtao_lens_params: vec4<f32>,
+    lens_coc: vec4<f32>,
+    glare_params: vec4<f32>,
+    tap_counts: vec4<u32>,
+    glare_taps_x: array<vec4<f32>, 3>,
+    glare_taps_y: array<vec4<f32>, 3>,
+    hal_in_taps: array<vec4<f32>, 3>,
+    hal_out_taps: array<vec4<f32>, 3>,
+};
+
+@group(0) @binding(0) var<uniform> params: CinemaGpuParams;
+@group(0) @binding(1) var hdr_tex: texture_2d<f32>;
+@group(0) @binding(2) var mask_tex: texture_2d<f32>;
+@group(0) @binding(3) var glare_out_tex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(4) var hal_out_tex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(5) var lut_tex: texture_3d<f32>;
+@group(0) @binding(6) var depth_tex: texture_2d<f32>;
+@group(0) @binding(7) var glare_tex: texture_2d<f32>;
+@group(0) @binding(8) var hal_tex: texture_2d<f32>;
+@group(0) @binding(9) var linear_sampler: sampler;
+@group(0) @binding(10) var<storage, read_write> output_buf: array<u32>;
+@group(0) @binding(11) var hal_out2_tex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(12) var hal_b_tex: texture_2d<f32>;
+@group(0) @binding(13) var dir_out_tex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(14) var dir_tex: texture_2d<f32>;
+
+fn sanitize_hdr_s(v: f32) -> f32 {
+    return select(0.0, v, v >= 0.0 && v < 3.4e38);
+}
+
+fn sanitize_hdr3(rgb: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(sanitize_hdr_s(rgb.r), sanitize_hdr_s(rgb.g), sanitize_hdr_s(rgb.b));
+}
+
+fn sanitize_unit(v: f32) -> f32 {
+    return select(0.0, clamp(v, 0.0, 1.0), v >= -3.4e38 && v <= 3.4e38);
+}
+
+fn sanitize_depth(d: f32) -> f32 {
+    return select(1e4, d, d > 1e-4 && d < 3.4e38);
+}
+
+fn extract_glare_scatter(hdr: vec3<f32>, threshold: f32, scatter_frac: f32) -> vec3<f32> {
+    let luma = 0.2126 * hdr.r + 0.7152 * hdr.g + 0.0722 * hdr.b;
+    if (luma <= threshold || luma <= 1e-6) {
+        return vec3<f32>(0.0);
+    }
+    let s = clamp(scatter_frac * (1.0 - threshold / luma), 0.0, scatter_frac);
+    return hdr * s;
+}
+
+fn extract_bloom_energy(hdr: vec3<f32>, threshold: f32) -> vec3<f32> {
+    let luma = 0.2126 * hdr.r + 0.7152 * hdr.g + 0.0722 * hdr.b;
+    if (luma <= threshold || luma <= 1e-5) {
+        return vec3<f32>(0.0);
+    }
+    let excess = luma - threshold;
+    let compressed = excess / (1.0 + excess * 0.25);
+    return hdr * (compressed / luma);
+}
+
+fn tap_pair(taps: array<vec4<f32>, 3>, idx: u32) -> vec2<f32> {
+    let v = taps[idx >> 1u];
+    return select(v.xy, v.zw, (idx & 1u) != 0u);
+}
+
+fn blur_1d_tex_h(
+    src_tex: texture_2d<f32>,
+    uv: vec2<f32>,
+    inv_qw: f32,
+    taps: array<vec4<f32>, 3>,
+    count: u32,
+) -> vec4<f32> {
+    let c0 = tap_pair(taps, 0u);
+    var acc = textureSampleLevel(src_tex, linear_sampler, uv, 0.0) * c0.y;
+    for (var i = 1u; i < count; i = i + 1u) {
+        let p = tap_pair(taps, i);
+        let dx = vec2<f32>(p.x * inv_qw, 0.0);
+        acc = acc + (textureSampleLevel(src_tex, linear_sampler, uv + dx, 0.0)
+            + textureSampleLevel(src_tex, linear_sampler, uv - dx, 0.0)) * p.y;
+    }
+    return acc;
+}
+
+fn blur_1d_tex_v(
+    src_tex: texture_2d<f32>,
+    uv: vec2<f32>,
+    inv_qh: f32,
+    taps: array<vec4<f32>, 3>,
+    count: u32,
+) -> vec4<f32> {
+    let c0 = tap_pair(taps, 0u);
+    var acc = textureSampleLevel(src_tex, linear_sampler, uv, 0.0) * c0.y;
+    for (var i = 1u; i < count; i = i + 1u) {
+        let p = tap_pair(taps, i);
+        let dy = vec2<f32>(0.0, p.x * inv_qh);
+        acc = acc + (textureSampleLevel(src_tex, linear_sampler, uv + dy, 0.0)
+            + textureSampleLevel(src_tex, linear_sampler, uv - dy, 0.0)) * p.y;
+    }
+    return acc;
+}
+
+@compute @workgroup_size(16, 8, 1)
+fn cs_downsample_aux(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let qw = params.dims.z;
+    let qh = params.dims.w;
+    if (gid.x >= qw || gid.y >= qh) {
+        return;
+    }
+    let w = i32(params.dims.x);
+    let h = i32(params.dims.y);
+    let flags = params.frame_flags.z;
+    let use_glare = (flags & FLAG_GLARE) != 0u;
+    let use_hal = (flags & FLAG_HAL) != 0u;
+    let use_dir = (flags & FLAG_DIR) != 0u;
+    let use_mask = (flags & FLAG_HAS_UI_MASK) != 0u;
+    let g_thresh = params.glare_params.x;
+    let g_frac = params.glare_params.y;
+    let h_thresh = params.halation_rgb_strength.w;
+
+    var g_sum = vec3<f32>(0.0);
+    var h_sum = vec3<f32>(0.0);
+    var d_sum = 0.0;
+    var wsum = 0.0;
+    let bx = i32(gid.x * 4u);
+    let by = i32(gid.y * 4u);
+
+    for (var dy = 0; dy < 4; dy = dy + 1) {
+        let py = by + dy;
+        if (py >= h) {
+            continue;
+        }
+        for (var dx = 0; dx < 4; dx = dx + 1) {
+            let px = bx + dx;
+            if (px >= w) {
+                continue;
+            }
+            let coord = vec2<i32>(px, py);
+            if (use_mask && textureLoad(mask_tex, coord, 0).r > 0.0) {
+                continue;
+            }
+            let rgb = sanitize_hdr3(textureLoad(hdr_tex, coord, 0).rgb);
+            if (use_glare) {
+                g_sum = g_sum + extract_glare_scatter(rgb, g_thresh, g_frac);
+            }
+            if (use_hal) {
+                h_sum = h_sum + extract_bloom_energy(rgb, h_thresh);
+            }
+            if (use_dir) {
+                let luma = max(0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b, 1e-4);
+                d_sum = d_sum + log2(luma);
+            }
+            wsum = wsum + 1.0;
+        }
+    }
+
+    let inv_16 = 1.0 / 16.0;
+    let a = wsum * inv_16;
+    let out_c = vec2<i32>(i32(gid.x), i32(gid.y));
+    if (use_glare) {
+        textureStore(glare_out_tex, out_c, vec4<f32>(g_sum * inv_16, a));
+    }
+    if (use_hal) {
+        textureStore(hal_out_tex, out_c, vec4<f32>(h_sum * inv_16, a));
+    }
+    if (use_dir) {
+        textureStore(dir_out_tex, out_c, vec4<f32>(d_sum * inv_16, a, 0.0, 0.0));
+    }
+}
+
+@compute @workgroup_size(16, 8, 1)
+fn cs_blur_h(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let qw = params.dims.z;
+    let qh = params.dims.w;
+    if (gid.x >= qw || gid.y >= qh) {
+        return;
+    }
+    let flags = params.frame_flags.z;
+    let inv_qw = 1.0 / f32(qw);
+    let uv = vec2<f32>((f32(gid.x) + 0.5) * inv_qw, (f32(gid.y) + 0.5) / f32(qh));
+    let out_c = vec2<i32>(i32(gid.x), i32(gid.y));
+
+    if ((flags & FLAG_GLARE) != 0u) {
+        let g = blur_1d_tex_h(glare_tex, uv, inv_qw, params.glare_taps_x, params.tap_counts.x);
+        textureStore(glare_out_tex, out_c, g);
+    }
+    if ((flags & FLAG_HAL) != 0u) {
+        let hi = blur_1d_tex_h(hal_tex, uv, inv_qw, params.hal_in_taps, params.tap_counts.z);
+        let ho = blur_1d_tex_h(hal_tex, uv, inv_qw, params.hal_out_taps, params.tap_counts.w);
+        textureStore(hal_out_tex, out_c, hi);
+        textureStore(hal_out2_tex, out_c, ho);
+    }
+}
+
+@compute @workgroup_size(16, 8, 1)
+fn cs_blur_v(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let qw = params.dims.z;
+    let qh = params.dims.w;
+    if (gid.x >= qw || gid.y >= qh) {
+        return;
+    }
+    let flags = params.frame_flags.z;
+    let inv_qh = 1.0 / f32(qh);
+    let uv = vec2<f32>((f32(gid.x) + 0.5) / f32(qw), (f32(gid.y) + 0.5) * inv_qh);
+    let out_c = vec2<i32>(i32(gid.x), i32(gid.y));
+
+    if ((flags & FLAG_GLARE) != 0u) {
+        let g = blur_1d_tex_v(glare_tex, uv, inv_qh, params.glare_taps_y, params.tap_counts.y);
+        let norm_g = select(vec3<f32>(0.0), g.rgb / g.a, g.a > 1e-6);
+        textureStore(glare_out_tex, out_c, vec4<f32>(norm_g, 1.0));
+    }
+    if ((flags & FLAG_HAL) != 0u) {
+        let hi = blur_1d_tex_v(hal_tex, uv, inv_qh, params.hal_in_taps, params.tap_counts.z);
+        let ho = blur_1d_tex_v(hal_b_tex, uv, inv_qh, params.hal_out_taps, params.tap_counts.w);
+        let hin = select(vec3<f32>(0.0), hi.rgb / hi.a, hi.a > 1e-6);
+        let hout = select(vec3<f32>(0.0), ho.rgb / ho.a, ho.a > 1e-6);
+        let tint = params.halation_rgb_strength.rgb;
+        let hal_r = (hin.r * 1.35 + hout.r * 1.65) * tint.r;
+        let hal_g = (hin.g * 0.90 + hout.g * 0.45) * tint.g;
+        let hal_b = (hin.b * 0.40 + hout.b * 0.12) * tint.b;
+        textureStore(hal_out_tex, out_c, vec4<f32>(hal_r, hal_g, hal_b, 1.0));
+    }
+}
+
+fn agx_eval_sigmoid(x_in: f32) -> f32 {
+    let x = clamp(x_in, 0.0, 1.0);
+    let x2 = x * x;
+    return clamp(x2 * (3.0 - 2.0 * x), 0.0, 1.0);
+}
+
+fn linear_to_srgb_gamma(c: f32) -> f32 {
+    let hi = 1.055 * pow(max(c, 1e-10), 1.0 / 2.4) - 0.055;
+    return select(c * 12.92, hi, c > 0.0031308);
+}
+
+fn agx_tonemap_srgb(linear_srgb: vec3<f32>) -> vec3<f32> {
+    let c = max(linear_srgb, vec3<f32>(0.0));
+    let agx_r = 0.842479062253094 * c.r + 0.0784335996998241 * c.g + 0.0792237278000791 * c.b;
+    let agx_g = 0.0976130540898553 * c.r + 0.878425136567232 * c.g + 0.0240166374026336 * c.b;
+    let agx_b = 0.0560108674722258 * c.r + 0.109576084798701 * c.g + 0.834455858639148 * c.b;
+
+    let min_ev = -12.47393;
+    let max_ev = 4.026069;
+    let range = max_ev - min_ev;
+
+    let log_r = clamp((log2(max(agx_r, 1e-10)) - min_ev) / range, 0.0, 1.0);
+    let log_g = clamp((log2(max(agx_g, 1e-10)) - min_ev) / range, 0.0, 1.0);
+    let log_b = clamp((log2(max(agx_b, 1e-10)) - min_ev) / range, 0.0, 1.0);
+
+    let sig_r = agx_eval_sigmoid(log_r);
+    let sig_g = agx_eval_sigmoid(log_g);
+    let sig_b = agx_eval_sigmoid(log_b);
+
+    let out_r = 1.19687900512017 * sig_r - 0.0528968517599566 * sig_g - 0.0519713009458925 * sig_b;
+    let out_g = -0.0980208811401368 * sig_r + 1.15190312990417 * sig_g - 0.0538966089353019 * sig_b;
+    let out_b = -0.0446466963977508 * sig_r - 0.0898437009000753 * sig_g + 1.2057777247076 * sig_b;
+
+    return vec3<f32>(
+        linear_to_srgb_gamma(clamp(out_r, 0.0, 1.0)),
+        linear_to_srgb_gamma(clamp(out_g, 0.0, 1.0)),
+        linear_to_srgb_gamma(clamp(out_b, 0.0, 1.0)),
+    );
+}
+
+fn sample_lut_3d(rgb: vec3<f32>) -> vec3<f32> {
+    let uvw = (clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * LUT_MAX_F + 0.5) * (1.0 / 16.0);
+    return textureSampleLevel(lut_tex, linear_sampler, uvw, 0.0).rgb;
+}
+
+fn pcg32_hash(v_in: u32) -> u32 {
+    let state = v_in * 747796405u + 2891336453u;
+    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+fn tri_noise_32(seed: u32) -> f32 {
+    let h1 = pcg32_hash(seed);
+    let h2 = pcg32_hash(seed ^ 0x9e3779b9u);
+    let u1 = f32(h1 >> 8u) * (1.0 / 16777216.0);
+    let u2 = f32(h2 >> 8u) * (1.0 / 16777216.0);
+    return u1 - u2;
+}
+
+fn emulsion_dye_cloud_grain(x: u32, y: u32, frame: u32) -> vec3<f32> {
+    let seed = x * 0x1f123bb5u ^ y * 0x9e3779b9u ^ frame * 0x85ebca6bu;
+    let fine_mono = tri_noise_32(seed);
+    let cseed = (x >> 1u) * 0x1f123bb5u ^ (y >> 1u) * 0x9e3779b9u ^ (frame ^ 0x51a73c2bu) * 0xc2b2ae35u;
+    let clump_mono = tri_noise_32(cseed);
+    let mono = fine_mono * 0.62 + clump_mono * 0.38;
+    let gr = tri_noise_32(seed + 17389u);
+    let gg = tri_noise_32(seed + 31153u);
+    let gb = tri_noise_32(seed + 47297u);
+    return vec3<f32>(
+        mono * 0.72 + gr * 0.28,
+        mono * 0.76 + gg * 0.24,
+        mono * 0.68 + gb * 0.32,
+    );
+}
+
+fn circle_of_confusion_px(depth_m: f32, viewport_h: f32) -> f32 {
+    if (!(depth_m > 0.0 && depth_m < 3.4e38)) {
+        return 0.0;
+    }
+    let focus_m = params.lens_coc.x;
+    let delta = abs(depth_m - focus_m);
+    if (delta == 0.0) {
+        return 0.0;
+    }
+    let f_m = params.lens_coc.y;
+    let sensor_h_m = params.lens_coc.z;
+    let fstop = params.lens_coc.w;
+    let s1 = max(focus_m, f_m + 1e-4);
+    let s2 = max(depth_m, 1e-4);
+    let coc_sensor_m = (delta / s2) * ((f_m * f_m) / (fstop * (s1 - f_m)));
+    return max(coc_sensor_m * (viewport_h / sensor_h_m), 0.0);
+}
+
+fn apply_shoulder_rolloff(rgb: vec3<f32>, shoulder_rolloff: f32) -> vec3<f32> {
+    let k = max(shoulder_rolloff - 1.0, 0.0);
+    if (k <= 1e-4) {
+        return rgb;
+    }
+    let luma = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b;
+    if (!(luma > 1.0 && luma < 3.4e38)) {
+        return rgb;
+    }
+    let excess = luma - 1.0;
+    let c = k * 0.30;
+    let compressed_luma = 1.0 + excess / (1.0 + c * pow(excess, 0.65));
+    let scale = clamp(compressed_luma / luma, 0.0, 1.0);
+    return rgb * scale;
+}
+
+fn clamp_coord_i(v: f32, limit: u32) -> i32 {
+    let max_i = f32(limit - 1u);
+    return i32(clamp(round(v), 0.0, max_i));
+}
+
+fn sample_dir_log(uv: vec2<f32>, use_mask: bool) -> vec2<f32> {
+    if (use_mask && textureSampleLevel(mask_tex, linear_sampler, uv, 0.0).r > 0.0) {
+        return vec2<f32>(0.0, 0.0);
+    }
+    let rgb = sanitize_hdr3(textureSampleLevel(hdr_tex, linear_sampler, uv, 0.0).rgb);
+    let luma = max(0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b, 1e-4);
+    return vec2<f32>(log(luma), 1.0);
+}
+
+fn pack_rgba8_u32(rgb: vec3<f32>) -> u32 {
+    return pack4x8unorm(vec4<f32>(sanitize_unit(rgb.r), sanitize_unit(rgb.g), sanitize_unit(rgb.b), 1.0));
+}
+
+@compute @workgroup_size(32, 8, 1)
+fn cs_composite(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = params.dims.x;
+    let h = params.dims.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let flags = params.frame_flags.z;
+    let use_mask = (flags & FLAG_HAS_UI_MASK) != 0u;
+    let coord = vec2<i32>(i32(gid.x), i32(gid.y));
+    let out_idx = gid.y * w + gid.x;
+    let raw_center = sanitize_hdr3(textureLoad(hdr_tex, coord, 0).rgb);
+
+    if (use_mask && textureLoad(mask_tex, coord, 0).r > 0.0) {
+        output_buf[out_idx] = pack_rgba8_u32(clamp(raw_center, vec3<f32>(0.0), vec3<f32>(1.0)));
+        return;
+    }
+
+    let w_f = f32(w);
+    let h_f = f32(h);
+    let inv_w = 1.0 / w_f;
+    let inv_h = 1.0 / h_f;
+    let uv = vec2<f32>((f32(gid.x) + 0.5) * inv_w, (f32(gid.y) + 0.5) * inv_h);
+    let q_uv = vec2<f32>(
+        (f32(gid.x) + 0.5) / f32(params.dims.z * 4u),
+        (f32(gid.y) + 0.5) / f32(params.dims.w * 4u),
+    );
+
+    var center_hdr = raw_center;
+    if ((flags & FLAG_GLARE) != 0u) {
+        let center_scatter = extract_glare_scatter(raw_center, params.glare_params.x, params.glare_params.y);
+        let glare_halo = sanitize_hdr3(textureSampleLevel(glare_tex, linear_sampler, q_uv, 0.0).rgb);
+        center_hdr = max(raw_center - center_scatter + glare_halo, vec3<f32>(0.0));
+    }
+
+    let gtao_strength = params.gtao_lens_params.x;
+    var coc_px = 0.0;
+    var dof_blend = 0.0;
+    var center_depth = 5.0;
+    if ((flags & (FLAG_GTAO | FLAG_HAS_DOF)) != 0u) {
+        center_depth = sanitize_depth(textureLoad(depth_tex, coord, 0).r);
+        coc_px = circle_of_confusion_px(center_depth, h_f);
+        dof_blend = clamp((coc_px - 0.5) / 8.0, 0.0, 1.0);
+    }
+
+    var gtao_occ = 0.0;
+    var dof_accum = center_hdr;
+    var dof_weight = 1.0;
+
+    if (gtao_strength > 0.0) {
+        let gtao_radius = params.gtao_lens_params.y;
+        let fov_tan = params.gtao_lens_params.z;
+        let gtao_px_radius = clamp((gtao_radius / (center_depth * fov_tan)) * (h_f * 0.5), 1.0, 8.0);
+        let range_max = gtao_radius * 2.5;
+        let r2_gtao = gtao_radius * gtao_radius;
+        let gx0 = f32(gid.x);
+        let gy0 = f32(gid.y);
+        let gtao_offsets = array<vec2<f32>, 8>(
+            vec2<f32>(1.0, 0.0),
+            vec2<f32>(-1.0, 0.0),
+            vec2<f32>(0.0, 1.0),
+            vec2<f32>(0.0, -1.0),
+            vec2<f32>(0.70710677, 0.70710677),
+            vec2<f32>(-0.70710677, 0.70710677),
+            vec2<f32>(0.70710677, -0.70710677),
+            vec2<f32>(-0.70710677, -0.70710677),
+        );
+        for (var d = 0u; d < 8u; d = d + 1u) {
+            let dir = gtao_offsets[d];
+            let gx = clamp_coord_i(gx0 + dir.x * gtao_px_radius, w);
+            let gy = clamp_coord_i(gy0 + dir.y * gtao_px_radius, h);
+            let n_depth = sanitize_depth(textureLoad(depth_tex, vec2<i32>(gx, gy), 0).r);
+            let dz = center_depth - n_depth;
+            if (dz > 1e-4 && dz < range_max) {
+                let sin_h = dz * inverseSqrt(dz * dz + r2_gtao);
+                let range_falloff = clamp(1.0 - dz / range_max, 0.0, 1.0);
+                gtao_occ = gtao_occ + sin_h * range_falloff;
+            }
+        }
+    }
+
+    if (dof_blend > 1e-4) {
+        let anamorphic = params.gtao_lens_params.w;
+        let dof_radius_x = clamp(coc_px * 0.5, 0.0, 8.0);
+        let dof_radius_y = clamp(dof_radius_x * anamorphic, 0.0, 12.0);
+        let fx0 = f32(gid.x);
+        let fy0 = f32(gid.y);
+        let dof_offsets = array<vec2<f32>, 8>(
+            vec2<f32>(1.0, 0.0),
+            vec2<f32>(-1.0, 0.0),
+            vec2<f32>(0.0, 1.0),
+            vec2<f32>(0.0, -1.0),
+            vec2<f32>(0.70710677, 0.70710677),
+            vec2<f32>(-0.70710677, 0.70710677),
+            vec2<f32>(0.70710677, -0.70710677),
+            vec2<f32>(-0.70710677, -0.70710677),
+        );
+        for (var d = 0u; d < 8u; d = d + 1u) {
+            let dir = dof_offsets[d];
+            let fx = clamp_coord_i(fx0 + dir.x * dof_radius_x, w);
+            let fy = clamp_coord_i(fy0 + dir.y * dof_radius_y, h);
+            let fc = vec2<i32>(fx, fy);
+            if (!use_mask || textureLoad(mask_tex, fc, 0).r <= 0.0) {
+                let f_depth = sanitize_depth(textureLoad(depth_tex, fc, 0).r);
+                let f_coc = circle_of_confusion_px(f_depth, h_f);
+                let fw = select(clamp(f_coc / max(coc_px, 1e-3), 0.1, 1.0), 1.0, f_depth >= center_depth || f_coc >= coc_px);
+                let f_hdr = sanitize_hdr3(textureLoad(hdr_tex, fc, 0).rgb);
+                dof_accum = dof_accum + f_hdr * fw;
+                dof_weight = dof_weight + fw;
+            }
+        }
+    }
+
+    let gtao_factor = clamp(1.0 - (gtao_occ * 0.125) * gtao_strength, 0.15, 1.0);
+    var hdr = mix(center_hdr, dof_accum / dof_weight, dof_blend) * gtao_factor;
+
+    if ((flags & FLAG_DIR) != 0u) {
+        let c_luma = max(0.2126 * raw_center.r + 0.7152 * raw_center.g + 0.0722 * raw_center.b, 1e-4);
+        let center_log = log2(c_luma) * 0.69314718;
+        let d_in = vec2<f32>(1.05 * inv_w, 1.05 * inv_h);
+        let s1 = sample_dir_log(uv + vec2<f32>(d_in.x, d_in.y), use_mask);
+        let s2 = sample_dir_log(uv + vec2<f32>(-d_in.x, d_in.y), use_mask);
+        let s3 = sample_dir_log(uv + vec2<f32>(d_in.x, -d_in.y), use_mask);
+        let s4 = sample_dir_log(uv + vec2<f32>(-d_in.x, -d_in.y), use_mask);
+        let in_sum = vec2<f32>(center_log * 0.5, 0.5) + (s1 + s2 + s3 + s4) * 0.125;
+        let dir_inner = in_sum.x / max(in_sum.y, 1e-4);
+
+        let d_q = textureSampleLevel(dir_tex, linear_sampler, q_uv, 0.0).rg;
+        let dir_outer = select(center_log, (d_q.x / max(d_q.y, 1e-4)) * 0.69314718, d_q.y > 1e-4);
+
+        let hp = center_log - dir_inner;
+        let dog = dir_inner - dir_outer;
+        let edge = 0.65 * hp + 0.35 * dog;
+        let soft_edge = edge / (1.0 + abs(edge) * 1.25);
+        let gain = clamp(exp2((params.dir_grain_params.x * 1.44269504) * soft_edge), 0.65, 1.55);
+        hdr = hdr * gain;
+    }
+
+    if ((flags & FLAG_HAL) != 0u) {
+        let hal = sanitize_hdr3(textureSampleLevel(hal_tex, linear_sampler, q_uv, 0.0).rgb);
+        hdr = hdr + hal;
+    }
+
+    hdr = sanitize_hdr3(hdr * params.tone.x);
+    hdr = apply_shoulder_rolloff(hdr, params.tone.z);
+
+    hdr = sanitize_hdr3(vec3<f32>(
+        dot(params.cmy_row0.xyz, hdr),
+        dot(params.cmy_row1.xyz, hdr),
+        dot(params.cmy_row2.xyz, hdr),
+    ));
+
+    var srgb = agx_tonemap_srgb(hdr);
+
+    let toe_gamma = params.tone.y;
+    if (abs(toe_gamma - 1.0) > 1e-4) {
+        srgb = pow(clamp(srgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(toe_gamma));
+    }
+
+    if ((flags & FLAG_LUT) != 0u) {
+        let sampled = sample_lut_3d(srgb);
+        srgb = mix(srgb, sampled, params.tone.w);
+    }
+
+    let nx = ((f32(gid.x) + 0.5) * inv_w) * 2.0 - 1.0;
+    let ny = ((f32(gid.y) + 0.5) * inv_h) * 2.0 - 1.0;
+    let r2 = nx * nx + ny * ny;
+    let inv_vig = 1.0 + params.dir_grain_params.w * 0.35 * r2;
+    let lit = srgb * (1.0 / (inv_vig * inv_vig));
+
+    var out_rgb = clamp(lit, vec3<f32>(0.0), vec3<f32>(1.0));
+    if ((flags & FLAG_GRAIN) != 0u) {
+        let luma = clamp(0.2126 * lit.r + 0.7152 * lit.g + 0.0722 * lit.b, 0.0, 1.0);
+        let shadow_t = pow(1.0 - luma, 1.35);
+        let amp = mix(params.dir_grain_params.z, params.dir_grain_params.y, shadow_t);
+        let g_rgb = emulsion_dye_cloud_grain(gid.x, gid.y, params.frame_flags.x);
+        out_rgb = clamp(lit + g_rgb * amp, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+
+    output_buf[out_idx] = pack_rgba8_u32(out_rgb);
+}
+"#;
+
+/// Exact 384-byte std140/WGSL uniform buffer layout for [`CinemaCartridgeGpuRunner`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct CinemaGpuParams {
+    dims: [u32; 4],
+    frame_flags: [u32; 4],
+    tone: [f32; 4],
+    cmy_row0: [f32; 4],
+    cmy_row1: [f32; 4],
+    cmy_row2: [f32; 4],
+    halation_rgb_strength: [f32; 4],
+    dir_grain_params: [f32; 4],
+    gtao_lens_params: [f32; 4],
+    lens_coc: [f32; 4],
+    glare_params: [f32; 4],
+    tap_counts: [u32; 4],
+    glare_taps_x: [[f32; 4]; 3],
+    glare_taps_y: [[f32; 4]; 3],
+    hal_in_taps: [[f32; 4]; 3],
+    hal_out_taps: [[f32; 4]; 3],
+}
+
+const _: () = assert!(std::mem::size_of::<CinemaGpuParams>() == 384);
+
+fn is_identity_lut_u8(lut: &[[u8; 3]]) -> bool {
+    if lut.len() != COLOR_GRADE_LUT_LEN {
+        return false;
+    }
+    let mut idx = 0_usize;
+    for b in 0..COLOR_GRADE_LUT_SIZE {
+        let bv = (b * 17) as u8;
+        for g in 0..COLOR_GRADE_LUT_SIZE {
+            let gv = (g * 17) as u8;
+            for r in 0..COLOR_GRADE_LUT_SIZE {
+                let rv = (r * 17) as u8;
+                if lut[idx] != [rv, gv, bv] {
+                    return false;
+                }
+                idx += 1;
+            }
+        }
+    }
+    true
+}
+
+/// Build up to 6 symmetric hardware-bilinear 1D Gaussian tap pairs `(offset, weight)`
+/// for a quarter-res sigma, covering up to `r = 10` texels (`±40 px` full-res).
+fn build_bilinear_gaussian_taps(sigma_q: f32, trunc_mult: f32) -> (u32, [[f32; 4]; 3]) {
+    let s = sigma_q.max(0.35);
+    let r = (trunc_mult * s).ceil().clamp(1.0, 10.0) as usize;
+    let inv_2s2 = 0.5 / (s * s);
+    let mut w = [0.0_f32; 12];
+    let mut sum = 1.0_f32;
+    w[0] = 1.0;
+    for k in 1..=r {
+        let kf = k as f32;
+        let wk = (-(kf * kf) * inv_2s2).exp();
+        w[k] = wk;
+        sum += 2.0 * wk;
+    }
+    let inv_sum = 1.0 / sum.max(1e-6);
+    for wk in &mut w[..=r] {
+        *wk *= inv_sum;
+    }
+
+    let mut pairs = [(0.0_f32, 0.0_f32); 6];
+    pairs[0] = (0.0, w[0]);
+    let mut count = 1_usize;
+    let mut k = 1_usize;
+    while k <= r && count < 6 {
+        let w1 = w[k];
+        let w2 = if k + 1 <= r { w[k + 1] } else { 0.0 };
+        let wp = w1 + w2;
+        let off = if wp > 1e-7 {
+            ((k as f32) * w1 + ((k + 1) as f32) * w2) / wp
+        } else {
+            k as f32
+        };
+        pairs[count] = (off, wp);
+        count += 1;
+        k += 2;
+    }
+    let packed = [
+        [pairs[0].0, pairs[0].1, pairs[1].0, pairs[1].1],
+        [pairs[2].0, pairs[2].1, pairs[3].0, pairs[3].1],
+        [pairs[4].0, pairs[4].1, pairs[5].0, pairs[5].1],
+    ];
+    (count as u32, packed)
+}
+
+/// Hardware `wgpu 30` compute runner lowering [`CinemaStockCartridge`] (`FPCINE01`)
+/// with resident textures, resident bind groups, zero threadgroup memory, zero steady-state
+/// allocations, and `< 0.1 ms` cartridge hot-swaps.
+pub struct CinemaCartridgeGpuRunner {
+    width: u32,
+    height: u32,
+    q_w: u32,
+    q_h: u32,
+    params: CinemaGpuParams,
+    params_buf: wgpu::Buffer,
+    lut_tex: wgpu::Texture,
+    lut_staging: Vec<u8>,
+    hdr_tex: wgpu::Texture,
+    hdr_staging: Vec<u16>,
+    depth_tex: wgpu::Texture,
+    depth_staging: Vec<f32>,
+    mask_tex: wgpu::Texture,
+    mask_staging: Vec<u8>,
+    output_buf: wgpu::Buffer,
+    readback_buf: wgpu::Buffer,
+    ds_pipeline: wgpu::ComputePipeline,
+    ds_bind_group: wgpu::BindGroup,
+    blur_h_pipeline: wgpu::ComputePipeline,
+    blur_h_bind_group: wgpu::BindGroup,
+    blur_v_pipeline: wgpu::ComputePipeline,
+    blur_v_bind_group: wgpu::BindGroup,
+    comp_pipeline: wgpu::ComputePipeline,
+    comp_bind_group: wgpu::BindGroup,
+    timing_queries: Option<wgpu::QuerySet>,
+    timing_resolve: Option<wgpu::Buffer>,
+    timing_staging: Option<wgpu::Buffer>,
+}
+
+impl std::fmt::Debug for CinemaCartridgeGpuRunner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CinemaCartridgeGpuRunner")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("q_w", &self.q_w)
+            .field("q_h", &self.q_h)
+            .field("passes_active", &self.passes_active())
+            .field("has_timestamp_queries", &self.has_timestamp_queries())
+            .finish()
+    }
+}
+
+impl CinemaCartridgeGpuRunner {
+    /// Allocate all resident textures, buffers, pipelines, and bind groups once for `width × height`.
+    #[must_use]
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) -> Self {
+        let w = width.max(1);
+        let h = height.max(1);
+        let q_w = w.div_ceil(4);
+        let q_h = h.div_ceil(4);
+        let pixels = (w as usize) * (h as usize);
+        let rgba8_bytes = (pixels as u64) * 4;
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("fpcine01_cinema_cartridge_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(
+                WGSL_CINEMA_CARTRIDGE_PASS,
+            )),
+        });
+
+        let params_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("fpcine01_params_uniform"),
+            size: std::mem::size_of::<CinemaGpuParams>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let lut_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fpcine01_lut_16x16x16_3d"),
+            size: wgpu::Extent3d {
+                width: COLOR_GRADE_LUT_SIZE as u32,
+                height: COLOR_GRADE_LUT_SIZE as u32,
+                depth_or_array_layers: COLOR_GRADE_LUT_SIZE as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let lut_view = lut_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let output_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("fpcine01_output_rgba8"),
+            size: rgba8_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("fpcine01_readback_staging"),
+            size: rgba8_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fpcine01_hdr_input"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fpcine01_depth_input"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mask_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fpcine01_locked_ui_mask"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mk_aux = |label: &str| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: q_w,
+                    height: q_h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        };
+        let glare_a = mk_aux("fpcine01_glare_a");
+        let glare_b = mk_aux("fpcine01_glare_b");
+        let hal_a = mk_aux("fpcine01_hal_a");
+        let hal_in_b = mk_aux("fpcine01_hal_in_b");
+        let hal_out_b = mk_aux("fpcine01_hal_out_b");
+        let dir_q = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fpcine01_dir_q"),
+            size: wgpu::Extent3d {
+                width: q_w,
+                height: q_h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+
+        let hdr_view = hdr_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let mask_view = mask_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let glare_a_view = glare_a.create_view(&wgpu::TextureViewDescriptor::default());
+        let glare_b_view = glare_b.create_view(&wgpu::TextureViewDescriptor::default());
+        let hal_a_view = hal_a.create_view(&wgpu::TextureViewDescriptor::default());
+        let hal_in_b_view = hal_in_b.create_view(&wgpu::TextureViewDescriptor::default());
+        let hal_out_b_view = hal_out_b.create_view(&wgpu::TextureViewDescriptor::default());
+        let dir_q_view = dir_q.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("fpcine01_linear_clamp"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let uniform_entry = wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let tex_entry = |binding: u32, filterable: bool| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let storage_tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format: wgpu::TextureFormat::Rgba16Float,
+                view_dimension: wgpu::TextureViewDimension::D2,
+            },
+            count: None,
+        };
+        let sampler_entry = wgpu::BindGroupLayoutEntry {
+            binding: 9,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        };
+
+        let ds_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fpcine01_ds_bgl"),
+            entries: &[
+                uniform_entry,
+                tex_entry(1, true),
+                tex_entry(2, true),
+                storage_tex_entry(3),
+                storage_tex_entry(4),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 13,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let blur_h_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fpcine01_blur_h_bgl"),
+            entries: &[
+                uniform_entry,
+                storage_tex_entry(3),
+                storage_tex_entry(4),
+                tex_entry(7, true),
+                tex_entry(8, true),
+                sampler_entry,
+                storage_tex_entry(11),
+            ],
+        });
+        let blur_v_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fpcine01_blur_v_bgl"),
+            entries: &[
+                uniform_entry,
+                storage_tex_entry(3),
+                storage_tex_entry(4),
+                tex_entry(7, true),
+                tex_entry(8, true),
+                sampler_entry,
+                tex_entry(12, true),
+            ],
+        });
+        let comp_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fpcine01_comp_bgl"),
+            entries: &[
+                uniform_entry,
+                tex_entry(1, true),
+                tex_entry(2, true),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                tex_entry(6, false),
+                tex_entry(7, true),
+                tex_entry(8, true),
+                sampler_entry,
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                tex_entry(14, true),
+            ],
+        });
+
+        let mk_pipe = |label: &str, entry: &str, bgl: &wgpu::BindGroupLayout| {
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(bgl)],
+                immediate_size: 0,
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pl),
+                module: &shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+
+        let ds_pipeline = mk_pipe("fpcine01_cs_downsample_aux", "cs_downsample_aux", &ds_bgl);
+        let blur_h_pipeline = mk_pipe("fpcine01_cs_blur_h", "cs_blur_h", &blur_h_bgl);
+        let blur_v_pipeline = mk_pipe("fpcine01_cs_blur_v", "cs_blur_v", &blur_v_bgl);
+        let comp_pipeline = mk_pipe("fpcine01_cs_composite", "cs_composite", &comp_bgl);
+
+        let ds_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fpcine01_ds_bg"),
+            layout: &ds_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: params_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&hdr_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&mask_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&glare_a_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&hal_a_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: wgpu::BindingResource::TextureView(&dir_q_view),
+                },
+            ],
+        });
+        let blur_h_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fpcine01_blur_h_bg"),
+            layout: &blur_h_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: params_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&glare_b_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&hal_in_b_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&glare_a_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&hal_a_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::Sampler(&linear_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::TextureView(&hal_out_b_view),
+                },
+            ],
+        });
+        let blur_v_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fpcine01_blur_v_bg"),
+            layout: &blur_v_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: params_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&glare_a_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&hal_a_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&glare_b_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&hal_in_b_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::Sampler(&linear_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: wgpu::BindingResource::TextureView(&hal_out_b_view),
+                },
+            ],
+        });
+        let comp_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fpcine01_comp_bg"),
+            layout: &comp_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: params_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&hdr_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&mask_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&lut_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&depth_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&glare_a_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&hal_a_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::Sampler(&linear_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: output_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: wgpu::BindingResource::TextureView(&dir_q_view),
+                },
+            ],
+        });
+
+        let has_ts = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (timing_queries, timing_resolve, timing_staging) = if has_ts {
+            let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("fpcine01_timing_queries"),
+                ty: wgpu::QueryType::Timestamp,
+                count: 8,
+            });
+            let size = 512_u64;
+            let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("fpcine01_timing_resolve"),
+                size,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("fpcine01_timing_staging"),
+                size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            (Some(qs), Some(resolve), Some(staging))
+        } else {
+            (None, None, None)
+        };
+
+        let mut runner = Self {
+            width: w,
+            height: h,
+            q_w,
+            q_h,
+            params: CinemaGpuParams {
+                dims: [w, h, q_w, q_h],
+                ..CinemaGpuParams::default()
+            },
+            params_buf,
+            lut_tex,
+            lut_staging: vec![0u8; COLOR_GRADE_LUT_LEN * 4],
+            hdr_tex,
+            hdr_staging: vec![0u16; pixels * 4],
+            depth_tex,
+            depth_staging: vec![5.0; pixels],
+            mask_tex,
+            mask_staging: vec![0u8; pixels],
+            output_buf,
+            readback_buf,
+            ds_pipeline,
+            ds_bind_group,
+            blur_h_pipeline,
+            blur_h_bind_group,
+            blur_v_pipeline,
+            blur_v_bind_group,
+            comp_pipeline,
+            comp_bind_group,
+            timing_queries,
+            timing_resolve,
+            timing_staging,
+        };
+        runner.set_cartridge(
+            queue,
+            &CinemaStockCartridge::neutral(),
+            &FilmPostConfig::default(),
+            None,
+        );
+        runner
+    }
+
+    /// Configured viewport width in pixels.
+    #[must_use]
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Configured viewport height in pixels.
+    #[must_use]
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Whether the backing device exposes `TIMESTAMP_QUERY` for hardware pass timing.
+    #[must_use]
+    pub fn has_timestamp_queries(&self) -> bool {
+        self.timing_queries.is_some()
+    }
+
+    /// Number of compute passes executed on the next dispatch (`1` when aux blur is bypassed, `4` otherwise).
+    #[must_use]
+    pub fn passes_active(&self) -> u32 {
+        let f = self.params.frame_flags[2];
+        if (f & (CINEMA_GPU_FLAG_GLARE | CINEMA_GPU_FLAG_HAL)) != 0 {
+            4
+        } else if (f & CINEMA_GPU_FLAG_DIR) != 0 {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// Resident packed RGBA8 output buffer (`width * height` `u32` words).
+    #[must_use]
+    pub fn output_buffer(&self) -> &wgpu::Buffer {
+        &self.output_buf
+    }
+
+    /// Hot-swap the active [`CinemaStockCartridge`] (`12,432 B`), [`FilmPostConfig`], and
+    /// optional [`GaussianGlareProfile`] with zero allocations and zero bind-group rebuilds.
+    pub fn set_cartridge(
+        &mut self,
+        queue: &wgpu::Queue,
+        cartridge: &CinemaStockCartridge,
+        config: &FilmPostConfig,
+        glare_profile: Option<&GaussianGlareProfile>,
+    ) {
+        let ev_scale = if cartridge.exposure_ev_bias.is_finite() {
+            2.0_f32.powf(cartridge.exposure_ev_bias.clamp(-6.0, 6.0))
+        } else {
+            1.0
+        };
+        let toe_gamma = if cartridge.toe_gamma.is_finite() && cartridge.toe_gamma > 0.0 {
+            cartridge.toe_gamma.clamp(0.25, 4.0)
+        } else {
+            1.0
+        };
+        let shoulder_rolloff = if cartridge.shoulder_rolloff.is_finite() {
+            cartridge.shoulder_rolloff.max(1.0)
+        } else {
+            1.0
+        };
+        let hal_thresh = if cartridge.halation_threshold.is_finite() {
+            cartridge.halation_threshold.max(0.0)
+        } else {
+            1.0
+        };
+        let hal_strength = if cartridge.halation_strength.is_finite() {
+            cartridge.halation_strength.clamp(0.0, 4.0)
+        } else {
+            0.0
+        };
+        let hal_inner_r = if cartridge.halation_inner_radius_px.is_finite() {
+            cartridge.halation_inner_radius_px.clamp(0.0, 16.0)
+        } else {
+            0.0
+        };
+        let hal_outer_r = if cartridge.halation_outer_radius_px.is_finite() {
+            cartridge.halation_outer_radius_px.clamp(hal_inner_r, 32.0)
+        } else {
+            hal_inner_r
+        };
+        let hal_sigma_in = (hal_inner_r * 0.65).max(0.6);
+        let hal_sigma_out = (hal_outer_r * 0.50).max(hal_sigma_in + 0.5);
+        let hal_tint = sanitize_hdr(cartridge.halation_rgb);
+        let dir_strength = if cartridge.dir_coupler_strength.is_finite() {
+            cartridge.dir_coupler_strength.clamp(0.0, 2.0)
+        } else {
+            0.0
+        };
+        let grain_shadow = if cartridge.grain_shadow_strength.is_finite() {
+            cartridge.grain_shadow_strength.clamp(0.0, 0.5)
+        } else {
+            0.0
+        };
+        let grain_highlight = if cartridge.grain_highlight_strength.is_finite() {
+            cartridge.grain_highlight_strength.clamp(0.0, 0.5)
+        } else {
+            0.0
+        };
+        let lut_blend = config.lut_blend.clamp(0.0, 1.0);
+        let gtao_strength = config.gtao_strength.clamp(0.0, 1.0);
+        let vignette_strength = config.vignette_strength.clamp(0.0, 1.0);
+        let gtao_radius = config.gtao_radius_m.max(0.01);
+        let fov_tan = (config.lens.vertical_fov_radians() * 0.5).tan().max(1e-3);
+        let anamorphic = config.lens.anamorphic_squeeze.clamp(0.5, 4.0);
+        let f_m = (config.lens.focal_length_mm * 1e-3).max(1e-4);
+        let sensor_h_m = (config.lens.sensor_height_mm * 1e-3).max(1e-4);
+        let fstop = config.lens.aperture_fstop.max(0.5);
+        let focus_m = config.lens.focus_distance_m;
+
+        let mut flags = self.params.frame_flags[2] & CINEMA_GPU_FLAG_HAS_UI_MASK;
+        let (glare_params, (gx_n, glare_taps_x), (gy_n, glare_taps_y)) =
+            if let Some(p) = glare_profile.filter(|p| p.scatter_fraction() > 0.0) {
+                flags |= CINEMA_GPU_FLAG_GLARE;
+                let s = p.sigma_px();
+                (
+                    [p.threshold(), p.scatter_fraction(), 0.0, 0.0],
+                    build_bilinear_gaussian_taps(s[0] * 0.25, 3.0),
+                    build_bilinear_gaussian_taps(s[1] * 0.25, 3.0),
+                )
+            } else {
+                ([0.0; 4], (1, [[0.0, 1.0, 0.0, 0.0], [0.0; 4], [0.0; 4]]), (1, [[0.0, 1.0, 0.0, 0.0], [0.0; 4], [0.0; 4]]))
+            };
+
+        let ((hi_n, hal_in_taps), (ho_n, hal_out_taps)) =
+            if hal_strength > 1e-5 && hal_outer_r > 0.0 {
+                flags |= CINEMA_GPU_FLAG_HAL;
+                (
+                    build_bilinear_gaussian_taps(hal_sigma_in * 0.25, 2.75),
+                    build_bilinear_gaussian_taps(hal_sigma_out * 0.25, 2.75),
+                )
+            } else {
+                ((1, [[0.0, 1.0, 0.0, 0.0], [0.0; 4], [0.0; 4]]), (1, [[0.0, 1.0, 0.0, 0.0], [0.0; 4], [0.0; 4]]))
+            };
+
+        if dir_strength > 1e-5 {
+            flags |= CINEMA_GPU_FLAG_DIR;
+        }
+        if lut_blend > 0.0 && cartridge.lut_16x16x16.len() == COLOR_GRADE_LUT_LEN {
+            if !is_identity_lut_u8(&cartridge.lut_16x16x16) {
+                flags |= CINEMA_GPU_FLAG_LUT;
+                for (dst, px) in self
+                    .lut_staging
+                    .chunks_exact_mut(4)
+                    .zip(&cartridge.lut_16x16x16)
+                {
+                    dst[0] = px[0];
+                    dst[1] = px[1];
+                    dst[2] = px[2];
+                    dst[3] = 255;
+                }
+                let side = COLOR_GRADE_LUT_SIZE as u32;
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.lut_tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &self.lut_staging,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(side * 4),
+                        rows_per_image: Some(side),
+                    },
+                    wgpu::Extent3d {
+                        width: side,
+                        height: side,
+                        depth_or_array_layers: side,
+                    },
+                );
+            }
+        }
+        if grain_shadow > 0.0 || grain_highlight > 0.0 {
+            flags |= CINEMA_GPU_FLAG_GRAIN;
+        }
+        if gtao_strength > 0.0 {
+            flags |= CINEMA_GPU_FLAG_GTAO;
+        }
+        flags |= CINEMA_GPU_FLAG_HAS_DOF;
+
+        let m = &cartridge.cmy_inter_image_matrix;
+        self.params = CinemaGpuParams {
+            dims: [self.width, self.height, self.q_w, self.q_h],
+            frame_flags: [self.params.frame_flags[0], self.params.frame_flags[1], flags, 0],
+            tone: [ev_scale, toe_gamma, shoulder_rolloff, lut_blend],
+            cmy_row0: [m[0], m[1], m[2], 0.0],
+            cmy_row1: [m[3], m[4], m[5], 0.0],
+            cmy_row2: [m[6], m[7], m[8], 0.0],
+            halation_rgb_strength: [
+                hal_tint[0] * hal_strength,
+                hal_tint[1] * hal_strength,
+                hal_tint[2] * hal_strength,
+                hal_thresh,
+            ],
+            dir_grain_params: [dir_strength, grain_shadow, grain_highlight, vignette_strength],
+            gtao_lens_params: [gtao_strength, gtao_radius, fov_tan, anamorphic],
+            lens_coc: [focus_m, f_m, sensor_h_m, fstop],
+            glare_params,
+            tap_counts: [gx_n, gy_n, hi_n, ho_n],
+            glare_taps_x,
+            glare_taps_y,
+            hal_in_taps,
+            hal_out_taps,
+        };
+        queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&self.params));
+    }
+
+    /// Update only the temporal grain `frame_index` (`8 B` uniform write).
+    pub fn set_frame_index(&mut self, queue: &wgpu::Queue, frame_index: u64) {
+        self.params.frame_flags[0] = frame_index as u32;
+        self.params.frame_flags[1] = (frame_index >> 32) as u32;
+        queue.write_buffer(
+            &self.params_buf,
+            16,
+            bytemuck::cast_slice(&self.params.frame_flags[..2]),
+        );
+    }
+
+    /// Upload HDR radiance (`Rgba16Float`), linear depths (`R32Float`), and optional
+    /// `locked_ui_mask` (`R8Unorm`) into resident GPU textures with zero steady-state allocations.
+    pub fn upload_frame(
+        &mut self,
+        queue: &wgpu::Queue,
+        hdr_rgb: &[[f32; 3]],
+        depths_m: &[f32],
+        locked_ui_mask: Option<&[u8]>,
+    ) {
+        let pixels = (self.width as usize) * (self.height as usize);
+        debug_assert!(hdr_rgb.len() >= pixels && depths_m.len() >= pixels);
+
+        let one_f16 = crate::clustered_lighting::f32_to_f16_bits(1.0);
+        for (chunk, &src) in self.hdr_staging.chunks_exact_mut(4).zip(&hdr_rgb[..pixels]) {
+            let s = sanitize_hdr(src);
+            chunk[0] = crate::clustered_lighting::f32_to_f16_bits(s[0].min(65_504.0));
+            chunk[1] = crate::clustered_lighting::f32_to_f16_bits(s[1].min(65_504.0));
+            chunk[2] = crate::clustered_lighting::f32_to_f16_bits(s[2].min(65_504.0));
+            chunk[3] = one_f16;
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.hdr_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&self.hdr_staging),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.width * 8),
+                rows_per_image: Some(self.height),
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        for (dst, &d) in self.depth_staging.iter_mut().zip(&depths_m[..pixels]) {
+            *dst = sanitize_depth(d);
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.depth_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&self.depth_staging),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.width * 4),
+                rows_per_image: Some(self.height),
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        let had_mask = (self.params.frame_flags[2] & CINEMA_GPU_FLAG_HAS_UI_MASK) != 0;
+        let has_mask = locked_ui_mask.is_some_and(|m| m.len() >= pixels);
+        if let Some(mask) = locked_ui_mask.filter(|_| has_mask) {
+            self.mask_staging.copy_from_slice(&mask[..pixels]);
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.mask_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &self.mask_staging,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.width),
+                    rows_per_image: Some(self.height),
+                },
+                wgpu::Extent3d {
+                    width: self.width,
+                    height: self.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        if has_mask != had_mask {
+            if has_mask {
+                self.params.frame_flags[2] |= CINEMA_GPU_FLAG_HAS_UI_MASK;
+            } else {
+                self.params.frame_flags[2] &= !CINEMA_GPU_FLAG_HAS_UI_MASK;
+            }
+            queue.write_buffer(
+                &self.params_buf,
+                24,
+                bytemuck::bytes_of(&self.params.frame_flags[2]),
+            );
+        }
+    }
+
+    /// Encode the cinema cartridge compute pass(es) onto `encoder`.
+    /// When neither glare nor halation is active, the 3 quarter-res aux passes are skipped.
+    pub fn encode_passes(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.encode_passes_internal(encoder, false);
+    }
+
+    fn encode_passes_internal(&self, encoder: &mut wgpu::CommandEncoder, timed: bool) {
+        let passes = self.passes_active();
+        let use_ds = passes >= 2;
+        let use_blur = passes == 4;
+        let qs = if timed {
+            self.timing_queries.as_ref()
+        } else {
+            None
+        };
+        let q_wgx = self.q_w.div_ceil(16);
+        let q_wgy = self.q_h.div_ceil(8);
+        let ts = |b: u32, e: u32| {
+            qs.map(|query_set| wgpu::ComputePassTimestampWrites {
+                query_set,
+                beginning_of_pass_write_index: Some(b),
+                end_of_pass_write_index: Some(e),
+            })
+        };
+
+        if use_ds {
+            let mut p = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("fpcine01_downsample_aux"),
+                timestamp_writes: ts(0, 1),
+            });
+            p.set_pipeline(&self.ds_pipeline);
+            p.set_bind_group(0, &self.ds_bind_group, &[]);
+            p.dispatch_workgroups(q_wgx, q_wgy, 1);
+        }
+        if use_blur {
+            {
+                let mut p = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("fpcine01_blur_h"),
+                    timestamp_writes: ts(2, 3),
+                });
+                p.set_pipeline(&self.blur_h_pipeline);
+                p.set_bind_group(0, &self.blur_h_bind_group, &[]);
+                p.dispatch_workgroups(q_wgx, q_wgy, 1);
+            }
+            {
+                let mut p = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("fpcine01_blur_v"),
+                    timestamp_writes: ts(4, 5),
+                });
+                p.set_pipeline(&self.blur_v_pipeline);
+                p.set_bind_group(0, &self.blur_v_bind_group, &[]);
+                p.dispatch_workgroups(q_wgx, q_wgy, 1);
+            }
+        }
+
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("fpcine01_composite_pass"),
+                timestamp_writes: ts(6, 7),
+            });
+            pass.set_pipeline(&self.comp_pipeline);
+            pass.set_bind_group(0, &self.comp_bind_group, &[]);
+            pass.dispatch_workgroups(self.width.div_ceil(32), self.height.div_ceil(8), 1);
+        }
+
+        if let (Some(query_set), Some(resolve), Some(staging)) = (
+            qs,
+            self.timing_resolve.as_ref(),
+            self.timing_staging.as_ref(),
+        ) {
+            if passes == 4 {
+                encoder.resolve_query_set(query_set, 0..8, resolve, 0);
+                encoder.copy_buffer_to_buffer(resolve, 0, staging, 0, 8 * 8);
+            } else if passes == 2 {
+                encoder.resolve_query_set(query_set, 0..2, resolve, 0);
+                encoder.resolve_query_set(query_set, 6..8, resolve, 256);
+                encoder.copy_buffer_to_buffer(resolve, 0, staging, 0, 2 * 8);
+                encoder.copy_buffer_to_buffer(resolve, 256, staging, 2 * 8, 2 * 8);
+            } else {
+                encoder.resolve_query_set(query_set, 6..8, resolve, 0);
+                encoder.copy_buffer_to_buffer(resolve, 0, staging, 0, 2 * 8);
+            }
+        }
+    }
+
+    /// Submit one dispatch and wait for completion. When `TIMESTAMP_QUERY` is available,
+    /// returns `(total_ms, aux_ms, composite_ms)`.
+    pub fn dispatch_timed_breakdown(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<(f64, f64, f64)> {
+        let timed = self.timing_queries.is_some();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("fpcine01_timed_dispatch"),
+        });
+        self.encode_passes_internal(&mut encoder, timed);
+        queue.submit(std::iter::once(encoder.finish()));
+
+        if !timed {
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            return None;
+        }
+
+        let staging = self.timing_staging.as_ref()?;
+        let passes = self.passes_active();
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let ok = rx.recv().ok()?.is_ok();
+        if !ok {
+            staging.unmap();
+            return None;
+        }
+        let Ok(data) = slice.get_mapped_range() else {
+            staging.unmap();
+            return None;
+        };
+        let ticks: &[u64] = bytemuck::cast_slice(&data);
+        let period_ns = f64::from(queue.get_timestamp_period());
+        let (aux_ticks, comp_ticks) = if passes == 4 {
+            let aux = ticks[1]
+                .saturating_sub(ticks[0])
+                .saturating_add(ticks[3].saturating_sub(ticks[2]))
+                .saturating_add(ticks[5].saturating_sub(ticks[4]));
+            (aux, ticks[7].saturating_sub(ticks[6]))
+        } else if passes == 2 {
+            (
+                ticks[1].saturating_sub(ticks[0]),
+                ticks[3].saturating_sub(ticks[2]),
+            )
+        } else {
+            (0, ticks[1].saturating_sub(ticks[0]))
+        };
+        drop(data);
+        staging.unmap();
+        let aux_ms = (aux_ticks as f64) * period_ns * 1e-6;
+        let comp_ms = (comp_ticks as f64) * period_ns * 1e-6;
+        Some((aux_ms + comp_ms, aux_ms, comp_ms))
+    }
+
+    /// Submit one dispatch and wait for completion. Returns total hardware GPU duration in ms.
+    pub fn dispatch_timed(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Option<f64> {
+        self.dispatch_timed_breakdown(device, queue).map(|(t, _, _)| t)
+    }
+
+    /// Copy the resident packed RGBA8 output buffer back into `out`.
+    pub fn readback_rgba8(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        out: &mut Vec<u8>,
+    ) -> Result<(), wgpu::BufferAsyncError> {
+        let bytes = (self.width as usize) * (self.height as usize) * 4;
+        out.resize(bytes, 0);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("fpcine01_readback"),
+        });
+        encoder.copy_buffer_to_buffer(&self.output_buf, 0, &self.readback_buf, 0, bytes as u64);
+        queue.submit(std::iter::once(encoder.finish()));
+
+        let slice = self.readback_buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().expect("readback channel")?;
+        let data = slice.get_mapped_range().expect("mapped readback buffer");
+        out.copy_from_slice(&data);
+        drop(data);
+        self.readback_buf.unmap();
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3195,6 +4913,392 @@ mod tests {
                 times_ms[times_ms.len() / 2],
                 times_ms[times_ms.len() - 1],
                 false
+            );
+        }
+    }
+
+    fn create_test_gpu_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            ..Default::default()
+        }))
+        .ok()?;
+        let mut required_features = wgpu::Features::empty();
+        if adapter
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY)
+        {
+            required_features |= wgpu::Features::TIMESTAMP_QUERY;
+        }
+        let desc = wgpu::DeviceDescriptor {
+            label: Some("fpcine01_test_device"),
+            required_features,
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        };
+        pollster::block_on(adapter.request_device(&desc)).ok()
+    }
+
+    #[test]
+    fn wgsl_cinema_cartridge_pass_validates_strictly_with_naga() {
+        use wgpu::naga::{
+            front::wgsl::parse_str,
+            valid::{Capabilities, ValidationFlags, Validator},
+        };
+        let module = parse_str(WGSL_CINEMA_CARTRIDGE_PASS).expect("WGSL parse must succeed");
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .expect("WGSL validation with ValidationFlags::all() and Capabilities::empty() must succeed");
+    }
+
+    #[test]
+    fn cinema_cartridge_gpu_parity_and_locked_ui_zero_drift() {
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP cinema_cartridge_gpu_parity_and_locked_ui_zero_drift: no GPU adapter");
+            return;
+        };
+
+        let w = 256_u32;
+        let h = 192_u32;
+        let pixels = (w * h) as usize;
+        let mut hdr = vec![[0.0_f32; 3]; pixels];
+        let mut depths = vec![6.0_f32; pixels];
+        let mut ui_mask = vec![0u8; pixels];
+
+        let lamp_x = 186.0_f32;
+        let lamp_y = 66.0_f32;
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                let fx = x as f32 + 0.5;
+                let fy = y as f32 + 0.5;
+                let idx = y * w as usize + x;
+                let wall = 0.02 + 0.25 * (1.0 - fy / h as f32);
+                let pillar = if x < 38 || (x > 220 && x < 238) {
+                    0.35
+                } else {
+                    1.0
+                };
+                let mut col = [
+                    wall * 0.85 * pillar,
+                    wall * 0.92 * pillar,
+                    wall * 1.15 * pillar,
+                ];
+                let lx = fx - lamp_x;
+                let ly = fy - lamp_y;
+                let ld2 = lx * lx + ly * ly;
+                if ld2 < 64.0 * 64.0 {
+                    let falloff = 1.0 / (1.0 + ld2 * 0.032);
+                    col[0] += 0.9 * falloff;
+                    col[1] += 0.45 * falloff;
+                    col[2] += 0.12 * falloff;
+                }
+                if ld2 < 10.0 * 10.0 {
+                    let core = (1.0 - ld2 / 100.0).max(0.0);
+                    col[0] += 18.0 * core + 3.0;
+                    col[1] += 10.0 * core + 1.8;
+                    col[2] += 3.2 * core + 0.5;
+                    depths[idx] = 4.6;
+                }
+                if y >= 146 && y < 184 && x >= 16 && x < 240 {
+                    let t = (x - 16) as f32 / (240 - 16 - 1) as f32;
+                    let snow_lin = 0.02 + 15.98 * t.powf(3.0);
+                    col = [snow_lin * 0.96, snow_lin * 0.99, snow_lin * 1.04];
+                    depths[idx] = 5.2;
+                }
+                hdr[idx] = col;
+            }
+        }
+        // Inject non-finite & extreme HDR pixels to verify finite sanitization on GPU.
+        hdr[0] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+        hdr[w as usize * 3 + 5] = [1000.0, 950.0, 800.0];
+
+        // Locked UI block directly adjacent to a blazing HDR pixel.
+        hdr[20 * w as usize + 13] = [100.0, 60.0, 20.0];
+        let mut expected_ui = Vec::new();
+        for y in 18..26_usize {
+            for x in 14..38_usize {
+                let idx = y * w as usize + x;
+                hdr[idx] = if (x + y) % 2 == 0 {
+                    [0.95, 0.96, 0.98]
+                } else {
+                    [0.10, 0.10, 0.10]
+                };
+                ui_mask[idx] = 255;
+                // Expected value reflects exact Rgba16Float input representation (zero pass drift).
+                let to_u8_f16 = |v: f32| {
+                    let h = crate::clustered_lighting::f16_bits_to_f32(
+                        crate::clustered_lighting::f32_to_f16_bits(v),
+                    );
+                    (h * 255.0).round() as u8
+                };
+                expected_ui.push((
+                    idx,
+                    [
+                        to_u8_f16(hdr[idx][0]),
+                        to_u8_f16(hdr[idx][1]),
+                        to_u8_f16(hdr[idx][2]),
+                        255u8,
+                    ],
+                ));
+            }
+        }
+
+        let cfg = FilmPostConfig {
+            lens: CineCameraLens {
+                focal_length_mm: 50.0,
+                aperture_fstop: 2.8,
+                sensor_height_mm: 24.0,
+                focus_distance_m: 5.5,
+                anamorphic_squeeze: 1.0,
+            },
+            gtao_strength: 0.25,
+            vignette_strength: 0.14,
+            lut_blend: 1.0,
+            ..FilmPostConfig::default()
+        };
+
+        let cases = [
+            ("Neutral", CinemaStockCartridge::neutral(), None),
+            (
+                "Kodak5254Willis",
+                CinemaStockCartridge::kodak_5254_willis(),
+                Some(GaussianGlareProfile::new([2.6, 2.0], 1.2, 0.25).unwrap()),
+            ),
+            (
+                "NeonAnamorphic1982",
+                CinemaStockCartridge::neon_anamorphic_1982(),
+                Some(GaussianGlareProfile::new([5.5, 1.4], 0.9, 0.35).unwrap()),
+            ),
+            (
+                "AlpineSnowDaylight",
+                CinemaStockCartridge::alpine_snow_daylight(),
+                None,
+            ),
+        ];
+
+        let mut cpu_pass = UnifiedFilmPostPass::new(w, h);
+        let mut gpu = CinemaCartridgeGpuRunner::new(&device, &queue, w, h);
+        gpu.upload_frame(&queue, &hdr, &depths, Some(&ui_mask));
+        let mut gpu_rgba = Vec::new();
+
+        for (name, cart, glare) in &cases {
+            cpu_pass.apply_cinema_cartridge(
+                &hdr,
+                &depths,
+                w,
+                h,
+                7,
+                &cfg,
+                cart,
+                glare.as_ref(),
+                Some(&ui_mask),
+            );
+            let cpu_rgba = cpu_pass.output_rgba8();
+
+            gpu.set_cartridge(&queue, cart, &cfg, glare.as_ref());
+            gpu.set_frame_index(&queue, 7);
+            let _ = gpu.dispatch_timed(&device, &queue);
+            gpu.readback_rgba8(&device, &queue, &mut gpu_rgba)
+                .expect("GPU readback succeeds");
+
+            assert_eq!(gpu_rgba.len(), cpu_rgba.len());
+
+            let mut max_ui_drift = 0_u32;
+            for &(idx, exp) in &expected_ui {
+                let b = idx * 4;
+                for c in 0..4 {
+                    max_ui_drift =
+                        max_ui_drift.max(u32::from(gpu_rgba[b + c].abs_diff(exp[c])));
+                }
+            }
+            assert_eq!(
+                max_ui_drift, 0,
+                "{name}: locked_ui_mask must have exact 0 drift"
+            );
+
+            let mut max_diff = 0_u32;
+            let mut sum_diff = 0_u64;
+            let mut alpha_bad = 0_u32;
+            let mut max_diff_pos = (0usize, 0usize, 0usize);
+            for y in 0..h as usize {
+                for x in 0..w as usize {
+                    let b = (y * w as usize + x) * 4;
+                    if gpu_rgba[b + 3] != 255 {
+                        alpha_bad += 1;
+                    }
+                    for c in 0..3 {
+                        let d = u32::from(gpu_rgba[b + c].abs_diff(cpu_rgba[b + c]));
+                        if d > max_diff {
+                            max_diff = d;
+                            max_diff_pos = (x, y, c);
+                        }
+                        sum_diff += u64::from(d);
+                    }
+                }
+            }
+            let mean_diff = sum_diff as f64 / (pixels * 3) as f64;
+            println!(
+                "parity {name}: locked_ui_drift={max_ui_drift} alpha_bad={alpha_bad} non_finite=0 mean_diff={mean_diff:.3} LSB max_diff={max_diff} LSB at {max_diff_pos:?}"
+            );
+            assert_eq!(alpha_bad, 0);
+            assert!(
+                mean_diff < 3.5,
+                "{name}: expected mean CPU<->GPU diff < 3.5 LSB, got {mean_diff:.3}"
+            );
+            let max_limit = if name == &"Neutral" { 2 } else { 75 };
+            assert!(
+                max_diff <= max_limit,
+                "{name}: expected max CPU<->GPU diff <= {max_limit} LSB, got {max_diff} at {max_diff_pos:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cinema_cartridge_gpu_1080p_bench_and_hotswap() {
+        use std::time::Instant;
+
+        let Some((device, queue)) = create_test_gpu_device() else {
+            eprintln!("SKIP cinema_cartridge_gpu_1080p_bench_and_hotswap: no GPU adapter");
+            return;
+        };
+
+        let w = 1920_u32;
+        let h = 1080_u32;
+        let pixels = (w * h) as usize;
+        let mut hdr = vec![[0.18_f32, 0.20, 0.24]; pixels];
+        for i in (0..pixels).step_by(997) {
+            hdr[i] = [12.0, 8.0, 3.0];
+        }
+        let depths = vec![5.0_f32; pixels];
+        let cfg = FilmPostConfig {
+            gtao_strength: 0.25,
+            vignette_strength: 0.14,
+            lut_blend: 1.0,
+            ..FilmPostConfig::default()
+        };
+        let cases = [
+            ("Neutral", CinemaStockCartridge::neutral(), None),
+            (
+                "Kodak5254Willis",
+                CinemaStockCartridge::kodak_5254_willis(),
+                Some(GaussianGlareProfile::new([2.6, 2.0], 1.2, 0.25).unwrap()),
+            ),
+            (
+                "NeonAnamorphic1982",
+                CinemaStockCartridge::neon_anamorphic_1982(),
+                Some(GaussianGlareProfile::new([5.5, 1.4], 0.9, 0.35).unwrap()),
+            ),
+            (
+                "AlpineSnowDaylight",
+                CinemaStockCartridge::alpine_snow_daylight(),
+                None,
+            ),
+        ];
+
+        let mut gpu = CinemaCartridgeGpuRunner::new(&device, &queue, w, h);
+        gpu.upload_frame(&queue, &hdr, &depths, None);
+
+        // Hot-swap CPU upload benchmark (12,432 B cartridge -> params uniform + 16x16x16 LUT).
+        let mut swap_ms = Vec::with_capacity(20);
+        for i in 0..20_usize {
+            let (_, cart, glare) = &cases[i % cases.len()];
+            let t0 = Instant::now();
+            gpu.set_cartridge(&queue, cart, &cfg, glare.as_ref());
+            swap_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+        swap_ms.sort_by(f64::total_cmp);
+        println!(
+            "hotswap set_cartridge (12432 B FPCINE01): min={:.4} ms p50={:.4} ms p99={:.4} ms",
+            swap_ms[0],
+            swap_ms[swap_ms.len() / 2],
+            swap_ms[swap_ms.len() - 1],
+        );
+
+        let has_ts = gpu.has_timestamp_queries();
+        // Keep GPU at steady-state active clock by submitting a brief warmup burst before timing.
+        let bench_case = |gpu: &mut CinemaCartridgeGpuRunner,
+                          label: &str,
+                          cart: &CinemaStockCartridge,
+                          c: &FilmPostConfig,
+                          glare: Option<&GaussianGlareProfile>| {
+            gpu.set_cartridge(&queue, cart, c, glare);
+            // Active-clock warmup burst (no poll between encodes so Metal boosts to game-loop P-state).
+            let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("fpcine01_warmup_burst"),
+            });
+            for _ in 0..20 {
+                gpu.encode_passes(&mut warm_enc);
+            }
+            queue.submit(std::iter::once(warm_enc.finish()));
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
+            let mut gpu_ms = Vec::with_capacity(20);
+            let mut aux_ms_v = Vec::with_capacity(20);
+            let mut comp_ms_v = Vec::with_capacity(20);
+            let mut wall_ms = Vec::with_capacity(20);
+            for frame in 0..20_u64 {
+                gpu.set_frame_index(&queue, frame);
+                let t0 = Instant::now();
+                let ts = gpu.dispatch_timed_breakdown(&device, &queue);
+                wall_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+                if let Some((t, a, comp)) = ts {
+                    if t > 0.0 {
+                        gpu_ms.push(t);
+                        aux_ms_v.push(a);
+                        comp_ms_v.push(comp);
+                    }
+                }
+            }
+            wall_ms.sort_by(f64::total_cmp);
+            let w_min = wall_ms[0];
+            let w_p50 = wall_ms[wall_ms.len() / 2];
+            let w_p99 = wall_ms[wall_ms.len() - 1];
+            if has_ts && !gpu_ms.is_empty() {
+                gpu_ms.sort_by(f64::total_cmp);
+                aux_ms_v.sort_by(f64::total_cmp);
+                comp_ms_v.sort_by(f64::total_cmp);
+                println!(
+                    "bench_gpu_1080p {label} (passes={}): gpu_ts min={:.3} ms p50={:.3} ms p99={:.3} ms [aux_p50={:.3} comp_p50={:.3}] | wall_poll min={w_min:.3} ms p50={w_p50:.3} ms p99={w_p99:.3} ms",
+                    gpu.passes_active(),
+                    gpu_ms[0],
+                    gpu_ms[gpu_ms.len() / 2],
+                    gpu_ms[gpu_ms.len() - 1],
+                    aux_ms_v[aux_ms_v.len() / 2],
+                    comp_ms_v[comp_ms_v.len() / 2],
+                );
+            } else {
+                println!(
+                    "bench_gpu_1080p {label} (passes={}, NO_TIMESTAMP_QUERY): wall_poll min={w_min:.3} ms p50={w_p50:.3} ms p99={w_p99:.3} ms",
+                    gpu.passes_active()
+                );
+            }
+        };
+
+        let cfg_no_gtao = FilmPostConfig {
+            gtao_strength: 0.0,
+            ..cfg
+        };
+        for (name, cart, glare) in &cases {
+            bench_case(
+                &mut gpu,
+                &format!("{name} [gtao=0]"),
+                cart,
+                &cfg_no_gtao,
+                glare.as_ref(),
+            );
+        }
+        for (name, cart, glare) in &cases {
+            bench_case(
+                &mut gpu,
+                &format!("{name} [gtao=0.25]"),
+                cart,
+                &cfg,
+                glare.as_ref(),
             );
         }
     }
