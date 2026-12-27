@@ -43,7 +43,7 @@ use std::f32::consts::PI;
 use bevy_math::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
-use crate::gpu_scratch::{GpuAllocMetrics, GpuBufferPool, Texture2DKey};
+use crate::gpu_scratch::{GpuAllocMetrics, GpuBufferPool, Texture2DKey, bgl_texture};
 use crate::meshlet::{HiZPyramid, build_meshlets};
 use crate::ntc::{
     CH_AO, CH_DIFFUSE_B, CH_DIFFUSE_G, CH_DIFFUSE_R, CH_METALNESS, CH_NORMAL_X, CH_NORMAL_Y,
@@ -657,11 +657,6 @@ fn cs_cull_meshlets_hiz(@builtin(global_invocation_id) gid: vec3<u32>) {
 // Pass 2: 64-Bit VisBuffer + Inline .fntc Material Resolve
 // ============================================================================
 
-struct VisTexel {
-    depth_bits: u32,
-    payload: u32,
-};
-
 struct GpuVisBufVertex {
     position: vec4<f32>,
     normal: vec4<f32>,
@@ -691,7 +686,7 @@ struct ResolveStatsAtomic {
 };
 
 @group(0) @binding(10) var<uniform> u_resolve: ResolveUniforms;
-@group(0) @binding(11) var<storage, read> visbuf_texels: array<VisTexel>;
+@group(0) @binding(11) var visbuf_tex: texture_2d<u32>;
 @group(0) @binding(12) var<storage, read> resolve_vertices: array<GpuVisBufVertex>;
 @group(0) @binding(13) var<storage, read> resolve_indices: array<u32>;
 @group(0) @binding(14) var<storage, read> resolve_meshlets: array<GpuMeshletCullDesc>;
@@ -783,24 +778,24 @@ fn cs_resolve_visbuffer_pbr(
 
     let width = u_resolve.viewport_params.x;
     let height = u_resolve.viewport_params.y;
-    let vis_stride = max(u_resolve.viewport_params.z, width);
     if (gid.x >= width || gid.y >= height) {
         return;
     }
 
     let out_idx = gid.y * width + gid.x;
-    let vis_idx = gid.y * vis_stride + gid.x;
-    let texel = visbuf_texels[vis_idx];
+    let raw_texel = textureLoad(visbuf_tex, vec2<i32>(i32(gid.x), i32(gid.y)), 0);
+    let depth_bits = raw_texel.x;
+    let payload = raw_texel.y;
 
-    if (texel.depth_bits >= VIS_CLEAR_DEPTH_BITS) {
+    if (depth_bits >= VIS_CLEAR_DEPTH_BITS) {
         atomicAdd(&out_resolve_stats.background_pixels, 1u);
         out_hdr_pixels[out_idx] = vec4<f32>(0.02, 0.03, 0.05, 1.0);
         return;
     }
 
-    let instance_id = (texel.payload >> 18u) & 0x3FFFu;
-    let meshlet_id = (texel.payload >> 6u) & 0x0FFFu;
-    let prim_id = texel.payload & 0x3Fu;
+    let instance_id = (payload >> 18u) & 0x3FFFu;
+    let meshlet_id = (payload >> 6u) & 0x0FFFu;
+    let prim_id = payload & 0x3Fu;
 
     let meshlet_count = arrayLength(&resolve_meshlets);
     let inst_count = arrayLength(&resolve_instances);
@@ -1069,11 +1064,6 @@ struct VisBufToRaysHouseUniforms {
     bridge_flags: vec4<u32>,
 };
 
-struct VisBufTexel {
-    depth_bits: u32,
-    payload: u32,
-};
-
 struct GpuVisBufVertex {
     position: vec4<f32>,
     normal: vec4<f32>,
@@ -1104,7 +1094,7 @@ struct RaysHouseSurface {
 };
 
 @group(0) @binding(0) var<uniform> u_bridge: VisBufToRaysHouseUniforms;
-@group(0) @binding(1) var<storage, read> visbuf_texels: array<VisBufTexel>;
+@group(0) @binding(1) var visbuf_tex: texture_2d<u32>;
 @group(0) @binding(2) var<storage, read> bridge_vertices: array<GpuVisBufVertex>;
 @group(0) @binding(3) var<storage, read> bridge_indices: array<u32>;
 @group(0) @binding(4) var<storage, read> bridge_meshlets: array<GpuMeshletCullDesc>;
@@ -1118,16 +1108,16 @@ const VIS_CLEAR_DEPTH_BITS: u32 = 0x3F800000u;
 fn cs_visbuf_to_rayshouse_surface(@builtin(global_invocation_id) gid: vec3<u32>) {
     let width = u_bridge.viewport_params.x;
     let height = u_bridge.viewport_params.y;
-    let vis_stride = max(u_bridge.viewport_params.z, width);
     if (gid.x >= width || gid.y >= height) {
         return;
     }
 
     let out_idx = gid.y * width + gid.x;
-    let vis_idx = gid.y * vis_stride + gid.x;
-    let texel = visbuf_texels[vis_idx];
+    let raw_texel = textureLoad(visbuf_tex, vec2<i32>(i32(gid.x), i32(gid.y)), 0);
+    let depth_bits = raw_texel.x;
+    let payload = raw_texel.y;
 
-    if (texel.depth_bits >= VIS_CLEAR_DEPTH_BITS) {
+    if (depth_bits >= VIS_CLEAR_DEPTH_BITS) {
         out_surfaces[out_idx] = RaysHouseSurface(
             vec4<f32>(0.0, 0.0, 0.0, -1.0),
             vec4<f32>(0.0, 1.0, 0.0, 1.0),
@@ -1137,9 +1127,9 @@ fn cs_visbuf_to_rayshouse_surface(@builtin(global_invocation_id) gid: vec3<u32>)
         return;
     }
 
-    let instance_id = (texel.payload >> 18u) & 0x3FFFu;
-    let meshlet_id = (texel.payload >> 6u) & 0x0FFFu;
-    let prim_id = texel.payload & 0x3Fu;
+    let instance_id = (payload >> 18u) & 0x3FFFu;
+    let meshlet_id = (payload >> 6u) & 0x0FFFu;
+    let prim_id = payload & 0x3Fu;
 
     let meshlet_count = arrayLength(&bridge_meshlets);
     let inst_count = arrayLength(&bridge_instances);
@@ -1255,7 +1245,6 @@ pub struct VisBufferResidentFrame<'a> {
     pub vis_view: &'a wgpu::TextureView,
     pub depth_texture: &'a wgpu::Texture,
     pub depth_view: &'a wgpu::TextureView,
-    pub visbuf_storage: &'a wgpu::Buffer,
     pub hdr_buffer: &'a wgpu::Buffer,
     pub rays_surface_buffer: Option<&'a wgpu::Buffer>,
     pub indirect_header_buffer: &'a wgpu::Buffer,
@@ -1352,7 +1341,6 @@ impl HardwareVisBufferDispatcher {
             vis_view: &vis_tex.view,
             depth_texture: &depth_tex.texture,
             depth_view: &depth_tex.view,
-            visbuf_storage: self.pool.buffer("visbuf_texels_storage"),
             hdr_buffer: self.pool.buffer("visbuf_out_hdr"),
             rays_surface_buffer: meta
                 .has_rays_surfaces
@@ -1470,7 +1458,12 @@ impl HardwareVisBufferDispatcher {
             label: Some("visbuf_resolve_bgl"),
             entries: &[
                 bgl_uniform(10, wgpu::ShaderStages::COMPUTE),
-                bgl_storage(11, wgpu::ShaderStages::COMPUTE, true),
+                bgl_texture(
+                    11,
+                    wgpu::ShaderStages::COMPUTE,
+                    wgpu::TextureSampleType::Uint,
+                    wgpu::TextureViewDimension::D2,
+                ),
                 bgl_storage(12, wgpu::ShaderStages::COMPUTE, true),
                 bgl_storage(13, wgpu::ShaderStages::COMPUTE, true),
                 bgl_storage(14, wgpu::ShaderStages::COMPUTE, true),
@@ -1498,7 +1491,12 @@ impl HardwareVisBufferDispatcher {
             label: Some("visbuf_rays_bridge_bgl"),
             entries: &[
                 bgl_uniform(0, wgpu::ShaderStages::COMPUTE),
-                bgl_storage(1, wgpu::ShaderStages::COMPUTE, true),
+                bgl_texture(
+                    1,
+                    wgpu::ShaderStages::COMPUTE,
+                    wgpu::TextureSampleType::Uint,
+                    wgpu::TextureViewDimension::D2,
+                ),
                 bgl_storage(2, wgpu::ShaderStages::COMPUTE, true),
                 bgl_storage(3, wgpu::ShaderStages::COMPUTE, true),
                 bgl_storage(4, wgpu::ShaderStages::COMPUTE, true),
@@ -1811,13 +1809,6 @@ impl HardwareVisBufferDispatcher {
         let unpadded_row = width * 8;
         let padded_row = unpadded_row.div_ceil(256) * 256;
         let vis_row_stride_texels = padded_row / 8;
-        let vis_buf_bytes = u64::from(padded_row) * u64::from(height);
-        self.pool.ensure_storage(
-            device,
-            "visbuf_texels_storage",
-            vis_buf_bytes.max(64),
-            wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
-        );
 
         self.pool.write_slice(
             device,
@@ -1896,7 +1887,6 @@ impl HardwareVisBufferDispatcher {
         let resolve_gen = self.pool.generation_hash(
             &[
                 "visbuf_resolve_uniforms",
-                "visbuf_texels_storage",
                 "visbuf_vertices",
                 "visbuf_indices",
                 "visbuf_meshlets",
@@ -1905,7 +1895,7 @@ impl HardwareVisBufferDispatcher {
                 "visbuf_out_hdr",
                 "visbuf_out_resolve_stats",
             ],
-            &[],
+            &["visbuf_rg32uint"],
             &[],
         );
         let _ = self
@@ -1921,7 +1911,9 @@ impl HardwareVisBufferDispatcher {
                         },
                         wgpu::BindGroupEntry {
                             binding: 11,
-                            resource: v.buf("visbuf_texels_storage").as_entire_binding(),
+                            resource: wgpu::BindingResource::TextureView(
+                                v.tex_view("visbuf_rg32uint"),
+                            ),
                         },
                         wgpu::BindGroupEntry {
                             binding: 12,
@@ -2005,30 +1997,8 @@ impl HardwareVisBufferDispatcher {
             rpass.draw_indirect(self.pool.buffer("visbuf_indirect_header"), 0);
         }
 
-        // Copy Rg32Uint VisBuffer into linear storage buffer for Pass 2 compute resolve & Rays House bridge
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.pool.texture("visbuf_rg32uint").texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: self.pool.buffer("visbuf_texels_storage"),
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded_row),
-                    rows_per_image: Some(height),
-                },
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-
         // Pass 2: Zero-overdraw VisBuffer -> inline .fntc / procedural PBR HDR resolve
+        // (reads Rg32Uint visibility texture directly via textureLoad — zero copy_texture_to_buffer!)
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("pass2_resolve_visbuffer_pbr"),
@@ -2130,13 +2100,9 @@ impl HardwareVisBufferDispatcher {
         );
 
         let bridge_bgl = self.bridge_bgl.as_ref().expect("bridge_bgl");
-        let _ = self.pool.ensure_buffer_bind_group(
-            device,
-            "visbuf_bridge_bg",
-            bridge_bgl,
+        let bridge_gen = self.pool.generation_hash(
             &[
                 "visbuf_bridge_u",
-                "visbuf_texels_storage",
                 "visbuf_vertices",
                 "visbuf_indices",
                 "visbuf_meshlets",
@@ -2144,8 +2110,55 @@ impl HardwareVisBufferDispatcher {
                 "visbuf_prev_models",
                 "visbuf_rays_surfaces",
             ],
+            &["visbuf_rg32uint"],
+            &[],
         );
+        let _ = self
+            .pool
+            .ensure_bind_group_with("visbuf_bridge_bg", bridge_gen, |v| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("visbuf_bridge_bg"),
+                    layout: bridge_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: v.buf("visbuf_bridge_u").as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(
+                                v.tex_view("visbuf_rg32uint"),
+                            ),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: v.buf("visbuf_vertices").as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: v.buf("visbuf_indices").as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: v.buf("visbuf_meshlets").as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: v.buf("visbuf_instances").as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: v.buf("visbuf_prev_models").as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 7,
+                            resource: v.buf("visbuf_rays_surfaces").as_entire_binding(),
+                        },
+                    ],
+                })
+            });
 
+        #[cfg(debug_assertions)]
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("visbuf_to_rayshouse_bridge_encoder"),
@@ -2160,6 +2173,7 @@ impl HardwareVisBufferDispatcher {
             pass.dispatch_workgroups(meta.width.div_ceil(8), meta.height.div_ceil(8), 1);
         }
         queue.submit(Some(encoder.finish()));
+        #[cfg(debug_assertions)]
         if let Some(err) = pollster::block_on(scope.pop()) {
             return Err(RenderHardwareError::Execution(format!(
                 "VisBuffer -> RaysHouseSurface bridge validation error: {err}"
@@ -2257,12 +2271,26 @@ impl HardwareVisBufferDispatcher {
                 indirect_draws_bytes,
             );
         }
-        encoder.copy_buffer_to_buffer(
-            self.pool.buffer("visbuf_texels_storage"),
-            0,
-            &staging_vis,
-            0,
-            vis_buf_bytes,
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.pool.texture("visbuf_rg32uint").texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging_vis,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(meta.vis_row_stride_texels * 8),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
         );
         encoder.copy_buffer_to_buffer(
             self.pool.buffer("visbuf_out_hdr"),
@@ -5084,6 +5112,10 @@ mod tests {
             label: Some("validate_visbuf_raster"),
             source: wgpu::ShaderSource::Wgsl(GPU_VISBUF_RASTER_WGSL.into()),
         });
+        let bridge_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("validate_visbuf_rayshouse_bridge"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_VISBUF_TO_RAYSHOUSE_SURFACE.into()),
+        });
         let _cull = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("validate_cs_cull"),
             layout: None,
@@ -5100,9 +5132,50 @@ mod tests {
             compilation_options: Default::default(),
             cache: None,
         });
+        let _bridge = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("validate_cs_visbuf_bridge"),
+            layout: None,
+            module: &bridge_sm,
+            entry_point: Some("cs_visbuf_to_rayshouse_surface"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
         let _vs_sm = raster_sm;
         let err = pollster::block_on(scope.pop());
         assert!(err.is_none(), "WGSL validation error: {err:?}");
+    }
+
+    #[test]
+    fn gpu_visbuf_wgsl_validates_in_naga_and_binds_texture2d_u32_zero_copy() {
+        for (name, src) in [
+            ("GPU_VISBUF_CULL_RESOLVE_WGSL", GPU_VISBUF_CULL_RESOLVE_WGSL),
+            ("GPU_VISBUF_RASTER_WGSL", GPU_VISBUF_RASTER_WGSL),
+            (
+                "WGSL_VISBUF_TO_RAYSHOUSE_SURFACE",
+                WGSL_VISBUF_TO_RAYSHOUSE_SURFACE,
+            ),
+        ] {
+            let parsed = wgpu::naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|e| panic!("{name} must parse cleanly: {e}"));
+            let _ = wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::empty(),
+            )
+            .validate(&parsed)
+            .unwrap_or_else(|e| panic!("{name} must pass strict Naga validation: {e}"));
+        }
+        assert!(
+            GPU_VISBUF_CULL_RESOLVE_WGSL
+                .contains("@group(0) @binding(11) var visbuf_tex: texture_2d<u32>;")
+        );
+        assert!(
+            WGSL_VISBUF_TO_RAYSHOUSE_SURFACE
+                .contains("@group(0) @binding(1) var visbuf_tex: texture_2d<u32>;")
+        );
+        assert!(GPU_VISBUF_CULL_RESOLVE_WGSL.contains("textureLoad(visbuf_tex,"));
+        assert!(WGSL_VISBUF_TO_RAYSHOUSE_SURFACE.contains("textureLoad(visbuf_tex,"));
+        assert!(!GPU_VISBUF_CULL_RESOLVE_WGSL.contains("var<storage, read> visbuf_texels"));
+        assert!(!WGSL_VISBUF_TO_RAYSHOUSE_SURFACE.contains("var<storage, read> visbuf_texels"));
     }
 
     #[test]
