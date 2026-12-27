@@ -1706,6 +1706,7 @@ impl Wildlife {
                 (Part::Belly, Some(_)) if h.walker.pulls().is_some() => Does::Tears,
                 _ => return none,
             };
+            if does == Does::Tears && std::env::var("DBG").is_ok() { println!("DBG tears at {at:.2} belly {:.2?} up {:?}", [1.0, -1.0].map(|s| herd[i].walker.on(Part::Belly, s)), herd[i].walker.upper()); }
             (does, (at, head))
         };
         self.sores.step(dt, pose, teeth);
@@ -1821,17 +1822,20 @@ impl Wildlife {
         let worth = |p: Vec2| {
             let cover = cell(p).map_or(0.0, |c| ground.cover[c].min(12.0));
             let room = if ground.roomy(p, 1.3) { 3.0 } else { 0.0 };
-            0.5 * cover + room + ground.at(at) - ground.at(p)
+            // It goes on the way it faces: turning round with it is the hardest.
+            let ahead = Vec2::new(h.walker.yaw.sin(), h.walker.yaw.cos()).dot((p - at).normalize_or_zero());
+            0.5 * cover + room + ground.at(at) - ground.at(p) + 6.0 * ahead
         };
-        let best = (0..WIDE * LONG)
+        let mut all: Vec<Vec2> = (0..WIDE * LONG)
             .filter(|&c| ground.cost[c].is_some())
             .map(middle)
             .filter(|p| (7.0..15.0).contains(&p.distance(at)))
             .filter(|&p| ground.dry(p) && ground.slope(p) < 0.4 && others(p))
-            .max_by(|a, b| worth(*a).total_cmp(&worth(*b)));
-        let way = best.map_or(Vec::new(), |to| ground.way(at, to, None));
-        let long: f32 = way.windows(2).map(|w| w[0].distance(w[1])).sum();
-        if long > 25.0 { Vec::new() } else { way }
+            .collect();
+        all.sort_by(|a, b| worth(*b).total_cmp(&worth(*a)));
+        let long = |w: &[Vec2]| w.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+        let mut ways = all.into_iter().take(60).map(|to| ground.way(at, to, None));
+        ways.find(|w| !w.is_empty() && long(w) < 25.0).unwrap_or_default()
     }
 
     /// The way from where it held the other one round to the belly.
@@ -2259,6 +2263,8 @@ impl Wildlife {
                     (true, _) => 1.3,
                     // To its meal it goes as near as it must.
                     (_, true) => 0.10,
+                    // With a load it cannot turn round for a place that it went past.
+                    _ if d.doing == Doing::Holding => if (w - at).dot(ahead) < 0.0 { 3.5 } else { 1.1 },
                     _ => 0.45,
                 }
         }) {
@@ -2374,7 +2380,10 @@ impl Wildlife {
                 && [0.4, 0.8].into_iter().all(|far| ground.walks(at + ahead * far))
             {
                 // What it drags trails after it only while it walks: it goes in a curve.
+                // A tight one would wind it up in the other one's legs.
                 want.speed = want.speed.max(0.55 * d.plan.hip);
+                let most = 0.55 * d.plan.hip / 0.9;
+                want.turn = want.turn.clamp(-most, most);
             }
             want.alarm = 0.5;
         } else if d.doing == Doing::Held {
@@ -2936,7 +2945,6 @@ mod tests {
                 && cat.doing == Doing::Holding
             {
                 from.get_or_insert(deer.at());
-                if (t * 20.0) as i32 % 40 == 0 { println!("DBG {t:.1} {:.1} {:.1} yaw {:.2} v {:.2} walks {:?} {:?}", cat.at(), deer.at(), cat.walker.yaw, cat.walker.speed, [0.4, 0.8].map(|f| wild.ground.walks(cat.at() + Vec2::new(cat.walker.yaw.sin(), cat.walker.yaw.cos()) * f)), cat.way.first()); }
                 time = t;
                 if t > 2.5 {
                     let up = deer.walker.upper().unwrap();
@@ -2954,7 +2962,6 @@ mod tests {
         let world = World::build().unwrap();
         let mut wild = Wildlife::new(&world).unwrap();
         wild.arrive(&Wildlife::grow().unwrap());
-        wild.sores.film = Some(Species::Puma);
         for _ in 0..300 {
             wild.frame(0.1, None);
         }
@@ -2965,6 +2972,10 @@ mod tests {
             let Some((_, _, eats)) = wild.catch(Species::Puma) else {
                 continue;
             };
+            // The throat takes long to work out and is not looked at here.
+            if wild.drags(Species::Puma) {
+                wild.sores.film = Some(Species::Puma);
+            }
             ate += if eats { 1.0 / 24.0 } else { 0.0 };
             if ate > 25.0 {
                 break;

@@ -326,20 +326,22 @@ fn packed(p: Vec3) -> [u32; 2] {
 impl Place {
     fn step(&mut self, dt: f32, pose: &Pose, does: Does, (at, turn): Teeth) {
         let w = &mut self.wound;
+        let ground = &mut self.ground;
+        ground.near(pose.joints.first().map_or(Vec3::ZERO, |j| j.1));
         if does != self.does {
+            // The body may have been dragged a long way since: teeth close on it where it is now.
+            w.step(1.0e-3, pose, None, &|p| ground.at(p));
             match does {
                 Does::Nothing => w.lets_go(),
                 Does::Holds => w.holds(at, turn),
                 Does::Tears => {
                     w.lets_go();
                     let some = w.bites(at, turn);
-                    if std::env::var("DBG").is_ok() { println!("DBG bites {some} at {at:.2}, {}", w.told()); }
+                    if std::env::var("DBG").is_ok() { let skin = w.layers(); let near = skin.iter().filter(|l| l.tissue == Tissue::Skin).flat_map(|l| &l.points).map(|c| (c.pos, c.on, c.rest)).min_by(|a, b| a.0.distance(at).total_cmp(&b.0.distance(at))); println!("DBG bites {some} at {at:.2}, {} near {near:.3?} middle {:.2} j {:.2}", w.told(), w.middle(), pose.joints[1].1); }
                 }
             }
             self.does = does;
         }
-        let ground = &mut self.ground;
-        ground.near(pose.joints.first().map_or(Vec3::ZERO, |j| j.1));
         w.step(dt, pose, (does == Does::Tears).then_some((at, turn)), &|p| ground.at(p));
         if does == Does::Tears && w.loose() {
             self.had += w.eats();

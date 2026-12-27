@@ -612,8 +612,8 @@ impl Walker {
         want.turn = want.turn.clamp(-0.6, 0.6);
         want.low = want.low.max(0.35);
         want.head = Head::Easy;
-        // Where its hind end would swing into the other one it turns the other way round. Whoever
-        // tells it to turn has to let it walk too: the other one trails only then.
+        // Where its hind end would swing into the other one it goes straight on until that one
+        // trails after it, and where it stands it turns the other way round.
         if let Some((t, _)) = self.near {
             let own = self.bulk_in(&self.pose().joints);
             let deep = |turn: f32| {
@@ -624,11 +624,16 @@ impl Walker {
             let now = deep(0.0);
             let [on, back] = [1.0, -1.0].map(|s| deep(s * 0.35 * want.turn.signum()));
             if let Some(l) = &mut self.load {
-                if l.round * want.turn >= 0.0 || want.turn.abs() < 0.05 {
+                let walks = want.speed > 0.2 * h;
+                if l.round * want.turn >= 0.0 || want.turn.abs() < 0.05 || walks {
                     l.round = 0.0;
                 }
                 if l.round == 0.0 && want.turn.abs() > 0.05 && on > now + 0.03 * h && back < on {
-                    l.round = -want.turn.signum();
+                    if walks {
+                        want.turn = 0.0;
+                    } else {
+                        l.round = -want.turn.signum();
+                    }
                 }
                 if l.round != 0.0 {
                     want.turn = 0.6 * l.round;
