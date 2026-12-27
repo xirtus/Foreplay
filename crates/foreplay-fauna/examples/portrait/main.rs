@@ -1627,6 +1627,7 @@ fn beast_of(what: &str) -> Option<Plan> {
         "house" => Plan::house_cat(&(&foreplay_fauna::house::SILVER_TABBY).into(), 3),
         what if let Some(b) = foreplay_fauna::house::ALL.iter().find(|b| b.name.replace(' ', "_") == what) => Plan::house_cat(&b.into(), 3),
         "mouse" => Plan::mouse(3),
+        "rat" => Plan::rat(3),
         "horse" => Plan::horse(3),
         "zebra" => Plan::zebra(3),
         // It stands in the snow; `deersummer` on the forest floor.
@@ -1761,7 +1762,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         -9.0
     };
     // The brown hare has the forest floor under it, not snow.
-    let summer = ["tiger", "whitetiger", "hare", "squirrel", "elk", "mouse", "deersummer", "deerfall"]
+    let summer = ["tiger", "whitetiger", "hare", "squirrel", "elk", "mouse", "rat", "deersummer", "deerfall"]
         .iter()
         .any(|n| what.starts_with(n)) || plan.name == "house cat";
     // `WALK=3.4`: from the side it walks, and is drawn after so many seconds.
@@ -1787,6 +1788,7 @@ fn winter(out: &str, what: &str, (w, h): (usize, usize), rays: usize) {
         "snowshoe hare" => 0.235,
         "red squirrel" => 0.138,
         "house mouse" => 0.064,
+        "brown rat" => 0.142,
         "coyote" => 0.74,
         "house cat" => 0.40 * plan.skin.size / 0.36,
         "red fox" | "cartoon fox" => 0.52,

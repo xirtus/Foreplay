@@ -714,6 +714,7 @@ pub static ALL: &[Entry] = &[
     is("bear", "brown bear", "Ursus arctos", Land, Ready, Walks(Plan::bear)).furry(),
     is("raccoon", "raccoon", "Procyon lotor", Land, Ready, Walks(Plan::raccoon)).furry(),
     is("mouse", "house mouse", "Mus musculus", Land, Ready, Walks(Plan::mouse)).furry(),
+    is("rat", "brown rat", "Rattus norvegicus", Land, Ready, Walks(Plan::rat)).furry(),
     is("hare", "snowshoe hare in summer", "Lepus americanus", Land, Ready, Walks(|s| Plan::hare(s, 0.0))).furry(),
     is("snow-hare", "snowshoe hare in winter", "Lepus americanus", Land, Ready, Walks(|s| Plan::hare(s, 1.0))).furry(),
     is("squirrel", "American red squirrel", "Tamiasciurus hudsonicus", Land, Ready, Walks(Plan::squirrel)).furry(),

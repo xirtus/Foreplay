@@ -19,6 +19,7 @@ fn main() {
         Plan::bear,
         Plan::raccoon,
         Plan::mouse,
+        Plan::rat,
         |s| Plan::hare(s, 0.0),
         Plan::squirrel,
         Plan::wolf_female,

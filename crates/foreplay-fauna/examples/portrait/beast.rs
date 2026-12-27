@@ -58,7 +58,7 @@ pub fn grazes(name: &str) -> bool {
 /// measured length on a body built bare: see [`pelt`]. An animal joins once
 /// the flesh of its plan is that of a shorn one, and no more its fur's.
 fn layered(name: &str) -> bool {
-    matches!(name, "brown bear" | "house mouse" | "lynx" | "bobcat" | "house cat" | "leopard" | "tiger" | "bull elk" | "cow elk")
+    matches!(name, "brown bear" | "house mouse" | "brown rat" | "lynx" | "bobcat" | "house cat" | "leopard" | "tiger" | "bull elk" | "cow elk")
 }
 
 /// The colour of one hair where the whole coat has this one.
@@ -108,6 +108,7 @@ fn fine_of(plan: &Plan) -> f32 {
         "snowshoe hare" => 0.26,
         "red squirrel" => 0.15,
         "house mouse" => 0.11,
+        "brown rat" => 0.13,
         "coyote" => 0.86,
         "house cat" => 0.62,
         "red fox" => 0.56,
@@ -134,7 +135,7 @@ impl Beast {
         let turn: Option<Vec<f32>> = std::env::var("TURN")
             .ok()
             .map(|t| t.split(',').map(|v| v.parse().expect("TURN is two to five numbers")).collect());
-        let stands = still || turn.is_some() || matches!(plan.name, "snowshoe hare" | "red squirrel" | "house mouse");
+        let stands = still || turn.is_some() || matches!(plan.name, "snowshoe hare" | "red squirrel" | "house mouse" | "brown rat");
         let want = Intent::go(if stands { 0.0 } else { 1.05 });
         // A wolf looks where it goes.
         let want = if plan.is_dog() || plan.name == "dog" {
@@ -384,7 +385,7 @@ impl Beast {
         // How much a place belongs to the whisker pads of a mouse: thin tousled
         // fur over rosy skin, which grows away from their middle.
         let pad = |p: Vec3| {
-            if plan.name != "house mouse" {
+            if !matches!(plan.name, "house mouse" | "brown rat") {
                 return (0.0, 0.0, Vec3::ZERO);
             }
             let (root, long) = plan.whiskers;

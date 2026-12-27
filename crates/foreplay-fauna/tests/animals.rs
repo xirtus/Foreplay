@@ -11,6 +11,7 @@ fn all(seed: u64) -> [Plan; 43] {
         Plan::bear(seed),
         Plan::raccoon(seed),
         Plan::mouse(seed),
+        Plan::rat(seed),
         Plan::hare(seed, 0.0),
         Plan::squirrel(seed),
         Plan::wolf(seed),

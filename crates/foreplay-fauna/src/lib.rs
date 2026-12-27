@@ -118,6 +118,7 @@ pub mod moon_jelly;
 mod morpho_wing;
 mod mould;
 mod mouse;
+mod rat;
 mod muscle;
 mod organs;
 pub mod octopus;
