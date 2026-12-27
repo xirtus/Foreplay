@@ -392,6 +392,7 @@ impl NpcState {
             np = p2;
             self.speed = 0.0;
         }
+        np = nav.off_fountain(np);
         // keep a personal radius from the player
         let pp = v2(player.pos);
         let dp = np - pp;
