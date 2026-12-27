@@ -1197,7 +1197,7 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize, hauls: bool) {
         println!("{:.0} % of the picture moves", 100.0 * moved.iter().filter(|m| **m).count() as f32 / moved.len() as f32);
         world.change(moving(asked[0]));
         world.only = Some((moved.iter().map(|m| !m).collect(), vec![Vec3::ZERO; size.0 * size.1]));
-        let once = world.picture(&lens, size, 3 * rays);
+        let once = world.frame(0, &lens, size, 3 * rays);
         world.only = Some((moved, once));
     }
     let todo: Vec<usize> = (asked[0]..asked[1].min(course.shots.len())).step_by(asked[2]).filter(|i| !std::path::Path::new(&format!("{out}/{i:04}.png")).exists()).collect();
@@ -1220,7 +1220,7 @@ pub fn draw(out: &str, size: (usize, usize), rays: usize, hauls: bool) {
             .collect();
         for (n, &i) in todo.iter().enumerate() {
             world.change(ready[n % AHEAD].recv().expect("a thread stopped"));
-            save(&format!("{out}/{i:04}.png"), &world.picture(&lens, size, rays), size.0, 0.62);
+            save(&format!("{out}/{i:04}.png"), &world.frame(i, &lens, size, rays), size.0, 0.62);
             println!("picture {i}, {:.1} s", t0.elapsed().as_secs_f32());
         }
     });

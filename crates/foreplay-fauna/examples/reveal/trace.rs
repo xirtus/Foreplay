@@ -173,7 +173,7 @@ pub struct Peel {
     /// The same faces while the animal is at rest: what they are made of is
     /// asked there, so that nothing swims on it as it moves.
     rest: Vec<Tri>,
-    nodes: Vec<Node>,
+    nodes: Vec<Wide>,
     /// The corners alone, in the same order: all that most rays ask for.
     flat: Vec<[Vec3; 3]>,
     pub gone: Gone,
@@ -199,7 +199,7 @@ impl Peel {
             return;
         }
         let (order, nodes) = sorted(&self.tris);
-        self.nodes = nodes;
+        self.nodes = widened(&nodes);
         self.tris = many(order.len(), |i| self.tris[order[i] as usize]);
         self.flat = many(self.tris.len(), |i| self.tris[i].c.map(|c| c.p));
         if !self.rest.is_empty() {
@@ -271,7 +271,8 @@ pub struct Scene<'a> {
     pub peels: Vec<Peel>,
     pub tris: Vec<Tri>,
     eyes: Vec<Sight>,
-    nodes: Vec<Node>,
+    /// What stands still, then each part that moves, and where its faces begin.
+    trees: Vec<(Vec<Wide>, usize)>,
     flat: Vec<[Vec3; 3]>,
     /// The matter at this place of this kind; none lets the ray pass.
     /// The last number is the width of a pixel there.
@@ -405,8 +406,9 @@ impl<'a> Scene<'a> {
             })
             .collect();
         let mut order: Vec<u32> = (0..n as u32).collect();
-        self.nodes = Vec::with_capacity(n);
-        split(&mut self.nodes, &boxes, &mut order, 0);
+        let mut nodes = Vec::with_capacity(n);
+        split(&mut nodes, &boxes, &mut order, 0);
+        self.trees = if n == 0 { Vec::new() } else { vec![(widened(&nodes), 0)] };
         self.tris = order.iter().map(|&i| self.tris[i as usize]).collect();
         self.flat = self.tris.iter().map(|t| t.c.map(|c| c.p)).collect();
         self
@@ -423,7 +425,7 @@ impl<'a> Scene<'a> {
             peels: Vec::new(),
             tris,
             eyes: Vec::new(),
-            nodes: Vec::new(),
+            trees: Vec::new(),
             flat: Vec::new(),
             matter,
             sky,
@@ -449,51 +451,28 @@ impl<'a> Scene<'a> {
     /// was made with, which is sorted only once: for the pictures of a film.
     #[allow(dead_code, reason = "not every picture moves")]
     pub fn change(&mut self, mut parts: Vec<Vec<Tri>>) {
-        let shift = |nodes: &mut [Node], by: u32| nodes.iter_mut().filter(|n| n.count == 0).for_each(|n| n.at += by);
-        let (tris, nodes) = *self.still.get_or_insert_with(|| {
-            // Room for one more above the first.
-            shift(&mut self.nodes, 1);
-            let top = Node { low: Vec3::ZERO, high: Vec3::ZERO, at: 0, count: 0 };
-            self.nodes.insert(0, top);
-            (self.tris.len(), self.nodes.len())
-        });
+        let (tris, trees) = *self.still.get_or_insert((self.tris.len(), self.trees.len()));
         self.tris.truncate(tris);
         self.flat.truncate(tris);
-        self.nodes.truncate(nodes);
+        self.trees.truncate(trees);
         self.eyes = parts.iter_mut().flat_map(|p| p.extract_if(.., |t| t.kind == SIGHT)).map(|t| Sight::new(&t)).collect();
         parts.retain(|p| !p.is_empty());
-        let sorted: Vec<(Vec<Node>, Vec<Tri>)> = std::thread::scope(|s| {
+        let sorted: Vec<(Vec<Wide>, Vec<Tri>)> = std::thread::scope(|s| {
             let hands: Vec<_> = parts
                 .iter()
                 .map(|p| {
                     s.spawn(move || {
                         let (order, nodes) = sorted(p);
-                        (nodes, order.iter().map(|&i| p[i as usize]).collect())
+                        (widened(&nodes), order.iter().map(|&i| p[i as usize]).collect())
                     })
                 })
                 .collect();
             hands.into_iter().map(|h| h.join().expect("a thread stopped")).collect()
         });
-        // Each branch holds one part on its left and all that follow on its right.
-        let mut branches = vec![0];
-        let last = sorted.len() - 1;
-        for (i, (mut own, faces)) in sorted.into_iter().enumerate() {
-            let me = *branches.last().expect("the top is there");
-            self.nodes[me].at = self.nodes.len() as u32;
-            if i < last {
-                branches.push(self.nodes.len());
-                self.nodes.push(Node { low: Vec3::ZERO, high: Vec3::ZERO, at: 0, count: 0 });
-            }
-            let (node, tri) = (self.nodes.len() as u32, self.tris.len() as u32);
-            own.iter_mut().for_each(|n| n.at += if n.count == 0 { node } else { tri });
-            self.nodes.extend(own);
+        for (own, faces) in sorted {
+            self.trees.push((own, self.tris.len()));
             self.flat.extend(faces.iter().map(|t| t.c.map(|c| c.p)));
             self.tris.extend(faces);
-        }
-        for me in branches.into_iter().rev() {
-            let (l, r) = (&self.nodes[me + 1], &self.nodes[self.nodes[me].at as usize]);
-            let hull = (l.low.min(r.low), l.high.max(r.high));
-            (self.nodes[me].low, self.nodes[me].high) = hull;
         }
     }
 
@@ -618,7 +597,14 @@ impl<'a> Scene<'a> {
     }
 
     fn nearest(&self, from: Vec3, d: Vec3, start: f32, far: f32) -> Option<Hit> {
-        nearest_of(&self.nodes, &self.flat, from - self.passes * WHEN.get(), d, start, far, false)
+        let from = from - self.passes * WHEN.get();
+        let mut best: Option<Hit> = None;
+        for (tree, first) in &self.trees {
+            if let Some(h) = nearest_of(tree, &self.flat[*first..], from, d, start, best.as_ref().map_or(far, |b| b.t), false) {
+                best = Some(Hit { tri: h.tri + *first as u32, ..h });
+            }
+        }
+        best
     }
 
     /// How much of the sun gets here, through thin things too.
@@ -886,6 +872,10 @@ impl<'a> Scene<'a> {
             if x == 0 {
                 *rng = Rng(y as u64 * 7_907_917 + 11 + self.shot * 0x2_0F3A_91E5);
             }
+            if let Some((_, was)) = self.only.as_ref().filter(|o| !o.0[y * w + x]) {
+                // Like nothing else in the picture, so nothing is evened with it.
+                return ([was[y * w + x]; 2], (Vec3::ONE, Vec3::ZERO, -1.0));
+            }
             let (mut light, mut seen) = ([Vec3::ZERO; 2], (Vec3::ZERO, Vec3::ZERO, 0.0));
             for k in 0..2 * half {
                 let px = (x as f32 + rng.next() - w as f32 * 0.5) / h as f32;
@@ -974,7 +964,8 @@ impl<'a> Scene<'a> {
             }
         }
         if std::env::var_os("TIME").is_some() { println!("evened {:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1000000); }
-        (0..w * h).map(|i| light[i] * (guide[i].0 + 0.03)).collect()
+        let kept = |i: usize| self.only.as_ref().filter(|o| !o.0[i]).map(|o| o.1[i]);
+        (0..w * h).map(|i| kept(i).unwrap_or_else(|| light[i] * (guide[i].0 + 0.03))).collect()
     }
 
     /// The picture that comes `i`th in a film.
@@ -1315,79 +1306,131 @@ pub fn lamps_said() -> Vec<(Vec3, f32, Vec3)> {
     said.split(';').filter(|s| !s.is_empty()).map(one).collect()
 }
 
-fn nearest_of(nodes: &[Node], flat: &[[Vec3; 3]], from: Vec3, d: Vec3, start: f32, far: f32, any: bool) -> Option<Hit> {
-    use bevy_math::Vec3A;
+/// Eight boxes side by side, which are asked all at once.
+#[derive(Clone)]
+#[repr(C, align(64))]
+struct Wide {
+    low: [[f32; 8]; 3],
+    high: [[f32; 8]; 3],
+    /// Where its faces begin, or which eight boxes lie in it.
+    at: [u32; 8],
+    /// How many faces; 0 for a box of boxes.
+    count: [u32; 8],
+}
+
+/// A tree of two branches each made one of eight.
+fn widened(nodes: &[Node]) -> Vec<Wide> {
+    if nodes.is_empty() {
+        return Vec::new();
+    }
+    let area = |n: &Node| {
+        let e = n.high - n.low;
+        e.x * e.y + e.y * e.z + e.z * e.x
+    };
+    let empty = || Wide { low: [[f32::INFINITY; 8]; 3], high: [[f32::NEG_INFINITY; 8]; 3], at: [0; 8], count: [0; 8] };
+    let mut all = Vec::with_capacity(nodes.len() / 8 + 1);
+    all.push(empty());
+    let mut todo = vec![(0u32, 0u32)];
+    while let Some((from, to)) = todo.pop() {
+        let mut kids = [from; 8];
+        let mut n = 1;
+        while n < 8 {
+            // The biggest box that can be opened is.
+            let Some(k) = (0..n).filter(|&k| nodes[kids[k] as usize].count == 0).max_by(|&a, &b| area(&nodes[kids[a] as usize]).total_cmp(&area(&nodes[kids[b] as usize]))) else { break };
+            kids[n] = nodes[kids[k] as usize].at;
+            kids[k] += 1;
+            n += 1;
+        }
+        for (k, &kid) in kids.iter().enumerate().take(n) {
+            let node = &nodes[kid as usize];
+            for a in 0..3 {
+                all[to as usize].low[a][k] = node.low[a];
+                all[to as usize].high[a][k] = node.high[a];
+            }
+            all[to as usize].count[k] = node.count;
+            all[to as usize].at[k] = if node.count == 0 {
+                todo.push((kid, all.len() as u32));
+                all.push(empty());
+                all.len() as u32 - 1
+            } else {
+                node.at
+            };
+        }
+    }
+    all
+}
+
+fn nearest_of(nodes: &[Wide], flat: &[[Vec3; 3]], from: Vec3, d: Vec3, start: f32, far: f32, any: bool) -> Option<Hit> {
     if nodes.is_empty() {
         return None;
     }
     let inv = d.recip();
-    let (from4, inv4) = (Vec3A::from(from), Vec3A::from(inv));
     let mut best = Hit { t: far, tri: u32::MAX, u: 0.0, v: 0.0 };
-    // Where the ray enters a box, or never.
-    let enters = |n: &Node, best: f32| {
-        let (low, high) = n.wide();
-        let (a, b) = ((low - from4) * inv4, (high - from4) * inv4);
-        let near = a.min(b).max_element().max(start);
-        let out = a.max(b).min_element().min(best);
-        if near > out { f32::INFINITY } else { near }
-    };
-    let mut stack = [(0u32, 0.0f32); 64];
-    let mut top = 0;
-    let mut i = 0u32;
-    if enters(&nodes[0], best.t) == f32::INFINITY {
-        return None;
-    }
-    loop {
-        let node = &nodes[i as usize];
-        if node.count == 0 {
-            let (l, r) = (i + 1, node.at);
-            let (tl, tr) = (enters(&nodes[l as usize], best.t), enters(&nodes[r as usize], best.t));
-            let ((x, tx), (y, ty)) = if tl <= tr { ((l, tl), (r, tr)) } else { ((r, tr), (l, tl)) };
-            if tx < f32::INFINITY {
-                if ty < f32::INFINITY {
-                    stack[top] = (y, ty);
-                    top += 1;
+    // A box of boxes, or some faces, and how far off it is.
+    let mut stack = [(0u32, 0u32, 0.0f32); 256];
+    let mut top = 1;
+    while top > 0 {
+        top -= 1;
+        let (at, count, near) = stack[top];
+        if near > best.t {
+            continue;
+        }
+        if count == 0 {
+            let node = &nodes[at as usize];
+            let (mut a, mut b) = ([start; 8], [best.t; 8]);
+            for x in 0..3 {
+                // The side that the ray meets first is known from its way.
+                let (first, last) = if inv[x] >= 0.0 { (&node.low[x], &node.high[x]) } else { (&node.high[x], &node.low[x]) };
+                let (o, i) = (from[x], inv[x]);
+                for k in 0..8 {
+                    a[k] = a[k].max((first[k] - o) * i);
+                    b[k] = b[k].min((last[k] - o) * i);
                 }
-                i = x;
+            }
+            let mut met = 0u32;
+            for k in 0..8 {
+                met |= u32::from(a[k] <= b[k]) << k;
+            }
+            // Onto the pile, the nearest on top.
+            let floor = top;
+            while met != 0 {
+                let k = met.trailing_zeros() as usize;
+                met &= met - 1;
+                let mut j = top;
+                while j > floor && stack[j - 1].2 < a[k] {
+                    stack[j] = stack[j - 1];
+                    j -= 1;
+                }
+                stack[j] = (node.at[k], node.count[k], a[k]);
+                top += 1;
+            }
+            continue;
+        }
+        for k in at..at + count {
+            let c = &flat[k as usize];
+            let (e, g) = (c[1] - c[0], c[2] - c[0]);
+            let p = d.cross(g);
+            let det = e.dot(p);
+            if det.abs() < 1e-12 {
                 continue;
             }
-        } else {
-            for k in node.at..node.at + node.count {
-                let c = &flat[k as usize];
-                let (e, g) = (c[1] - c[0], c[2] - c[0]);
-                let p = d.cross(g);
-                let det = e.dot(p);
-                if det.abs() < 1e-12 {
-                    continue;
-                }
-                let s = (from - c[0]) / det;
-                let u = s.dot(p);
-                if !(0.0..=1.0).contains(&u) {
-                    continue;
-                }
-                let q = s.cross(e);
-                let v = d.dot(q);
-                let t = g.dot(q);
-                if v >= 0.0 && u + v <= 1.0 && t > start && t < best.t {
-                    best = Hit { t, tri: k, u, v };
-                    if any {
-                        return Some(best);
-                    }
-                }
+            let s = (from - c[0]) / det;
+            let u = s.dot(p);
+            if !(0.0..=1.0).contains(&u) {
+                continue;
             }
-        }
-        // Back to what was left for later, if nothing nearer was met since.
-        loop {
-            if top == 0 {
-                return (best.tri != u32::MAX).then_some(best);
-            }
-            top -= 1;
-            if stack[top].1 <= best.t {
-                i = stack[top].0;
-                break;
+            let q = s.cross(e);
+            let v = d.dot(q);
+            let t = g.dot(q);
+            if v >= 0.0 && u + v <= 1.0 && t > start && t < best.t {
+                best = Hit { t, tri: k, u, v };
+                if any {
+                    return Some(best);
+                }
             }
         }
     }
+    (best.tri != u32::MAX).then_some(best)
 }
 
 fn corner_of(tris: &[Tri], h: &Hit) -> (Corner, Vec3) {
