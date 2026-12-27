@@ -1110,6 +1110,10 @@ impl IslandGame {
                     "bar" => "E: sit at the bar",
                     "drinking fountain" => "E: drink",
                     "smoke break" => "E: have a smoke",
+                    "bench" => "E: sit on the bench",
+                    "chair" => "E: sit down",
+                    "cafe table" => "E: sit at the café",
+                    "bed" => "E: lie down",
                     _ => "E: use it",
                 });
             }

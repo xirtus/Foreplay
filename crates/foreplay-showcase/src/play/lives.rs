@@ -191,13 +191,20 @@ impl Lives {
         let mut of_lot = vec![Vec::new(); doors.len()];
         for (tables, lot) in seats.cafes.iter().zip(&firsts) {
             for (at, chairs) in tables {
-                let chairs = chairs.iter().map(|(p, yaw)| Place { at: *p - *at, yaw: *yaw }).collect();
-                of_lot[*lot].push(stands.there_is(knacks::cafe_table(chairs), *at, 0.0, 0.9));
+                let stand = stands.find_near("cafe table", *at, 0.5).unwrap_or_else(|| {
+                    let chairs = chairs.iter().map(|(p, yaw)| Place { at: *p - *at, yaw: *yaw }).collect();
+                    stands.there_is(knacks::cafe_table(chairs), *at, 0.0, 0.9)
+                });
+                of_lot[*lot].push(stand);
             }
         }
         of_lot[firsts[2]].extend(bar);
         for (at, yaw) in &seats.benches {
-            of_lot[firsts[4]].push(stands.there_is(knacks::bench(0.50, 2), *at, *yaw, 0.9));
+            let stand = stands
+                .find_near("bench", *at, 0.5)
+                .or_else(|| stands.register_placed("bench", *at, *yaw, Some(Vec3::new(1.5, 0.50, 0.45)), 0.9, None))
+                .unwrap_or_else(|| stands.there_is(knacks::bench(0.50, 2), *at, *yaw, 0.9));
+            of_lot[firsts[4]].push(stand);
         }
         let chats = Self::room_to_talk(plaza, world, stands);
         let rings = Self::room_to_fight(plaza, world, stands);

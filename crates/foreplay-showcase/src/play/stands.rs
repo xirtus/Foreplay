@@ -18,10 +18,11 @@ use super::things;
 use super::DynDraw;
 use crate::mesh::Mesh;
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
-use foreplay_ai::pulls::{Thing, ThingId};
+use foreplay_ai::pulls::{NeedAxes, Thing, ThingId};
 use foreplay_eris::cast::{Cast, Character, Deed, Life, Open, Role, Who};
 use foreplay_eris::inner::Feels;
 use foreplay_gameplay::WorldQuery;
+use foreplay_motion::feeling::Feels as Affect;
 use foreplay_motion::knacks;
 use foreplay_motion::using::{Cue, Knack, Lies, Now, Using};
 use foreplay_people::{FaceMuscles, PoseSpec, User};
@@ -177,6 +178,47 @@ impl Stands {
         n
     }
 
+    /// Registers a pre-built [`Knack`] with preset Eris pulls matching `knack.id`, letting `tune`
+    /// adjust cluster weighting, cost or reach before inserting into [`Cast::things`].
+    pub fn register_knack_with_pulls(
+        &mut self,
+        knack: Knack,
+        at: Vec3,
+        yaw: f32,
+        wide: f32,
+        mesh: Option<Arc<Mesh>>,
+        tune: impl FnOnce(&mut Thing),
+    ) -> Option<usize> {
+        let mut s = Stand { thing: ThingId(0), knack, at, yaw, wide, model: mesh.unwrap_or_default() };
+        let n = self.stands.len();
+        let spots = (0..s.knack.spots.len()).map(|k| s.spot(n, k).enter).collect();
+        let axes = NeedAxes { thirst: THIRST, rest: REST, company: COMPANY, play: PLAY };
+        let mut thing = Thing::preset(&s.knack.id, at, spots, axes)?;
+        tune(&mut thing);
+        thing.seconds = f32::INFINITY;
+        s.thing = self.cast.things.add(thing);
+        self.stands.push(s);
+        Some(n)
+    }
+
+    /// Registers a placed object by kind name (`"bench"`, `"chair"`, `"bar"`, `"fountain"`,
+    /// `"ashtray"`, `"cafe table"`, `"bed"`, or aliases), deriving its parametric [`Knack`]
+    /// and circadian/age-gated Eris [`Thing`] pulls automatically.
+    pub fn register_placed(&mut self, kind: &str, at: Vec3, yaw: f32, size: Option<Vec3>, wide: f32, mesh: Option<Arc<Mesh>>) -> Option<usize> {
+        let knack = knacks::placed(kind, size)?;
+        self.register_knack_with_pulls(knack, at, yaw, wide, mesh, |_| {})
+    }
+
+    /// Finds an already-registered stand with `knack.id == id` within `reach` metres of `at`.
+    pub fn find_near(&self, id: &str, at: Vec3, reach: f32) -> Option<usize> {
+        self.stands
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.knack.id == id && s.at.distance(at) < reach)
+            .min_by(|(_, a), (_, b)| a.at.distance_squared(at).total_cmp(&b.at.distance_squared(at)))
+            .map(|(i, _)| i)
+    }
+
     /// The free spot of `stand` nearest to `from`, kept for `who` until [`Self::free`].
     pub fn keep(&mut self, stand: usize, who: Who, from: Vec3) -> Option<Spot> {
         let (n, _) = self.cast.things.take(self.stands[stand].thing, who, from)?;
@@ -268,9 +310,13 @@ impl Stands {
         let mut out = self.court.as_ref().map(|c| c.draws(eye)).unwrap_or_default();
         for (i, s) in self.stands.iter().enumerate().filter(|(_, s)| s.at.distance(eye) < 160.0) {
             // Models are seen from a user in the middle of the row.
-            let one = s.knack.spots.len() / 2;
-            if !s.model.indices.is_empty() {
-                out.push(DynDraw { skin: None, mesh: s.model.clone(), model: s.spot(i, one).frame() });
+            if !s.model.indices.is_empty() && !s.knack.spots.is_empty() {
+                let n = s.knack.spots.len();
+                let mid = s.knack.spots.iter().map(|p| p.at).sum::<Vec3>() / n as f32;
+                let yaw = s.yaw + s.knack.spots[n / 2].yaw;
+                let at = s.at + Quat::from_rotation_y(s.yaw) * mid;
+                let model = Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), at);
+                out.push(DynDraw { skin: None, mesh: s.model.clone(), model });
             }
             if s.at.distance(eye) > 40.0 {
                 continue;
@@ -292,6 +338,7 @@ impl Stands {
 pub struct HandPose {
     spec: PoseSpec,
     face: Option<FaceMuscles>,
+    affect: Affect,
     skull: Vec3,
     turn: Quat,
     /// Blend weight from the walking pose into the stand pose (`>= 1.0` means steady at the spot).
@@ -307,6 +354,7 @@ impl HandPose {
     /// `walks` is only needed while `share < 1.0`.
     pub fn finish(self, body: &mut GamePerson, clock: f32, walks: Option<&Laid>) -> Option<(Vec<DynDraw>, Vec3)> {
         if let Some(face) = &self.face {
+            body.feels = body.feels.over(self.affect);
             body.live(face, clock);
         }
         let mut laid = body.lay(&self.spec, self.skull, self.turn)?;
@@ -413,7 +461,7 @@ impl Hands {
             Vec::new()
         };
         let fountain = near && knack.id == "drinking fountain" && matches!(self.now.cue, Cue::Press | Cue::Swallow);
-        Some(HandPose { spec, face, skull, turn, share, frame: spot.frame(), items, fountain, near })
+        Some(HandPose { spec, face, affect: self.now.affect, skull, turn, share, frame: spot.frame(), items, fountain, near })
     }
 
     /// `body` and what it holds, `t` seconds after it began at `spot`.
@@ -423,5 +471,83 @@ impl Hands {
         let Some((out, eyes)) = plan.finish(body, clock, Some(walks)) else { return Vec::new() };
         self.eyes = Some(eyes);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreplay_ai::pulls::Taste;
+
+    fn empty_stands() -> Stands {
+        Stands {
+            stands: Vec::new(),
+            cast: Cast::new(),
+            court: None,
+            band: None,
+            music: None,
+            soon: None,
+            clock: 0.0,
+            waiting: Default::default(),
+            days: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn register_placed_bench_chair_bar_and_ashtray() {
+        let mut stands = empty_stands();
+        let mut bench_mesh = Mesh::default();
+        assert!(things::placed_mesh("bench", Some(Vec3::new(1.5, 0.48, 0.45)), &mut bench_mesh));
+        let bench_i = stands
+            .register_placed("bench", Vec3::new(0.0, 0.0, 4.0), 0.0, Some(Vec3::new(1.5, 0.48, 0.45)), 0.9, Some(Arc::new(bench_mesh)))
+            .expect("bench registered");
+        let chair_i = stands
+            .register_placed("chair", Vec3::new(6.0, 0.0, 0.0), 0.5, None, 0.45, None)
+            .expect("chair registered");
+        let bar_i = stands
+            .register_placed("bar", Vec3::new(-6.0, 0.0, 0.0), 0.0, None, 1.8, None)
+            .expect("bar registered");
+        let ash_i = stands
+            .register_placed("ashtray", Vec3::new(0.0, 0.0, -6.0), 0.0, None, 0.6, None)
+            .expect("ashtray registered");
+        assert!(stands.register_placed("not a real prop", Vec3::ZERO, 0.0, None, 0.5, None).is_none());
+
+        assert_eq!(stands.stands[bench_i].knack.id, "bench");
+        assert_eq!(stands.stands[bench_i].knack.spots.len(), 2);
+        assert_eq!(stands.stands[chair_i].knack.id, "chair");
+        assert_eq!(stands.stands[chair_i].knack.spots.len(), 1);
+        assert_eq!(stands.stands[bar_i].knack.id, "bar");
+        assert_eq!(stands.stands[ash_i].knack.id, "smoke break");
+
+        // Bench & chair register REST pulls in cast.things and allow player pickup.
+        let bench_thing = stands.cast.things.thing(stands.stands[bench_i].thing);
+        let chair_thing = stands.cast.things.thing(stands.stands[chair_i].thing);
+        assert!(bench_thing.gives.iter().any(|&(axis, w)| axis == REST && w > 0.5));
+        assert!(chair_thing.gives.iter().any(|&(axis, w)| axis == REST && w > 0.5));
+
+        let bench_enter = stands.stands[bench_i].spot(bench_i, 0).enter;
+        let spot = stands.taken_by_player(bench_enter, 1.5).expect("player takes bench spot");
+        assert_eq!(spot.stand, bench_i);
+        stands.left(&spot);
+
+        // Bar & ashtray enforce adult from_age(21.0) in cast.things.
+        let bar_id = stands.stands[bar_i].thing;
+        let ash_id = stands.stands[ash_i].thing;
+        assert_eq!(stands.cast.things.thing(bar_id).from_age, 21.0);
+        assert_eq!(stands.cast.things.thing(ash_id).from_age, 21.0);
+
+        let mut pulls = Vec::new();
+        stands.cast.things.pulls(Vec3::ZERO, 21.0, 17.0, &[0.5, 1.0, 1.0, 0.0], &Taste::default(), &mut pulls);
+        assert!(pulls.iter().all(|d| d.thing != bar_id && d.thing != ash_id), "minor must not get bar/ashtray pulls: {pulls:?}");
+        assert!(pulls.iter().any(|d| d.thing == stands.stands[bench_i].thing), "minor sees bench pull");
+        assert!(pulls.iter().any(|d| d.thing == stands.stands[chair_i].thing), "minor sees chair pull");
+
+        stands.cast.things.pulls(Vec3::ZERO, 21.0, 25.0, &[0.5, 1.0, 1.0, 0.0], &Taste::default(), &mut pulls);
+        assert!(pulls.iter().any(|d| d.thing == bar_id), "adult sees bar pull");
+        assert!(pulls.iter().any(|d| d.thing == ash_id), "adult sees ashtray pull");
+
+        // Standalone bench with mesh renders through Stands::draws.
+        let draws = stands.draws(Vec3::new(0.0, 1.6, 0.0), &[]);
+        assert!(!draws.is_empty(), "placed bench mesh should emit a draw");
     }
 }
