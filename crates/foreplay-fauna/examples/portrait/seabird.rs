@@ -943,7 +943,7 @@ impl Bird {
                 film(k.spot(f, self.flying, b.u, b.v, below)) * vec2(1.0, b.shade)
             });
             // What shines in colours is smooth, and dark where the light misses.
-            let rough = if f.kind == MANTLE && film.y > 0.03 { 0.40 } else { rough };
+            let rough = if f.kind == MANTLE && film.y > 0.03 { 0.30 } else { rough };
             return make(colour, colour * 0.42, rough, gloss, n).map(|m| Matter { film, ..m });
         }
         match kind {
