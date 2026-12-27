@@ -46,6 +46,8 @@ pub struct Haze {
     /// The thickest cell of all, and of each block of [`BLOCK`] cells; [`Scene::ready`] finds them.
     pub most: f32,
     pub blocks: Vec<f32>,
+    /// A smaller cloud with finer cells in this one: what is put where both are goes there.
+    pub inner: Option<Box<Haze>>,
 }
 
 /// Cells along the edge of a block of a cloud: rays cross an empty one, or a thin one, in one step.
@@ -58,12 +60,19 @@ const FORWARD: f32 = 0.55;
 impl Haze {
     #[allow(dead_code)] // only some pictures have a cloud
     pub fn new(from: Vec3, cell: f32, n: [usize; 3]) -> Self {
-        Self { from, cell, n, thick: vec![0.0; n[0] * n[1] * n[2]], most: 0.0, blocks: vec![] }
+        Self { from, cell, n, thick: vec![0.0; n[0] * n[1] * n[2]], most: 0.0, blocks: vec![], inner: None }
     }
 
     /// Puts something with a shadow of so many m2 there.
     #[allow(dead_code)]
     pub fn put(&mut self, p: Vec3, shadow: f32) {
+        if let Some(inner) = &mut self.inner {
+            // Not at its rim, where a part of it would be lost.
+            let q = (p - inner.from) / inner.cell;
+            if q.min_element() > 3.0 && (0..3).all(|a| q[a] < inner.n[a] as f32 - 3.0) {
+                return inner.put(p, shadow);
+            }
+        }
         let q = (p - self.from) / self.cell - 0.5;
         let (f, w) = (q.floor(), q - q.floor());
         for k in 0..8usize {
@@ -100,6 +109,9 @@ impl Haze {
     }
 
     fn ready(&mut self) {
+        if let Some(inner) = &mut self.inner {
+            inner.ready();
+        }
         let m = self.n.map(|n| n.div_ceil(BLOCK));
         self.blocks = vec![0.0; m[0] * m[1] * m[2]];
         for (i, &thick) in self.thick.iter().enumerate().filter(|(_, t)| **t > 0.0) {
@@ -154,12 +166,16 @@ impl Haze {
                 }
             }
         });
-        found
+        // Two clouds in one place: the first bit of either.
+        self.inner.as_ref().and_then(|i| i.meet(o, d, found.unwrap_or(far), thin, dice)).or(found)
     }
 
     /// Every cell gives half of what it has to its neighbours.
     #[allow(dead_code)]
     pub fn soften(&mut self) {
+        if let Some(inner) = &mut self.inner {
+            inner.soften();
+        }
         let [nx, ny, nz] = self.n;
         for (step, n) in [(1, nx), (nx, ny), (nx * ny, nz)] {
             let was = self.thick.clone();
@@ -178,7 +194,7 @@ impl Haze {
 
     /// How many bits light meets on that way; it stops to count at `most`.
     fn bits(&self, o: Vec3, d: Vec3, far: f32, thin: f32, most: f32) -> f32 {
-        let mut sum = 0.0;
+        let mut sum = self.inner.as_ref().map_or(0.0, |i| i.bits(o, d, far, thin, most));
         self.pieces(o, d, far, |from, to, _| {
             let n = ((to - from) / self.cell).ceil();
             sum += (0..n as usize).map(|i| self.at(o + d * (from + (i as f32 + 0.5) * (to - from) / n))).sum::<f32>() * (to - from) / n;

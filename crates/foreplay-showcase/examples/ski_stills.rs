@@ -1960,7 +1960,9 @@ fn flying(s: &mut Set, run: &Run, near: Vec3, eye: Vec3) {
         let (lo, hi) = blocks.iter().map(|b| b.at).chain(run.sluff.parcels.iter().map(|p| p.at)).chain([near]).fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(p), h.max(p)));
         let (lo, hi) = (lo - v(3.0, 2.0, 3.0), hi + v(3.0, 9.0, 3.0));
         let cell = ((hi - lo).element_product() / 9.0e6).cbrt().max(0.16);
-        haze = Haze::new(lo, cell, ((hi - lo) / cell).ceil().as_uvec3().to_array().map(|n| n as usize));
+        // The skier's own cloud stays as fine as it was.
+        let own = std::mem::take(&mut haze);
+        haze = Haze { inner: Some(Box::new(own)), ..Haze::new(lo, cell, ((hi - lo) / cell).ceil().as_uvec3().to_array().map(|n| n as usize)) };
     }
     if matches!(run.slope, Place::Towers(_)) {
         // All of the crack and the air before it; finer when the eye is in there itself.
