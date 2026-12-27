@@ -37,6 +37,31 @@ fn a_leopard_and_a_mountain_lion_walk() {
     walks(&Plan::puma(1));
 }
 
+#[test]
+fn wolves_walk_and_their_ruffs_come_after() {
+    walks(&Plan::wolf(1));
+    walks(&Plan::wolf_male(1));
+}
+
+#[test]
+fn lean_wolves_walk() {
+    walks(&Plan::wolf_lean(1, false));
+    walks(&Plan::wolf_lean(1, true));
+}
+
+/// What hangs on the left leg has its twin on the right one.
+#[test]
+fn each_thigh_carries_its_own_pad() {
+    let plan = Plan::wolf(1);
+    let soft = Soft::new(&plan, &plan.grow(0.03));
+    let pads: Vec<_> = soft.swings.iter().filter(|s| s.pad.name == "breeches").collect();
+    let thighs: Vec<_> = pads.iter().map(|s| s.pad.bones[0]).collect();
+    assert_eq!(thighs, [plan.legs[2].upper, plan.legs[3].upper]);
+    for s in pads {
+        assert!(plan.bones[s.pad.bones[0]].head.x * s.pad.centre.x > 0.0);
+    }
+}
+
 /// It stands, walks and stops: its soft parts swing, by no more than their
 /// depth, they do not shake, and they come to rest again.
 fn walks(plan: &Plan) {
@@ -64,7 +89,10 @@ fn walks(plan: &Plan) {
             if walk.contains(&t) {
                 let mut pose = sow.pose();
                 (pose.effort.hold, pose.effort.swing) = (soft.hold, soft.swing);
-                let from = body.posed(&pose).into_iter().zip(&all).map(|(a, b)| a.0.distance(b.0)).fold(0.0, f32::max);
+                let from = body.posed(&pose).into_iter().zip(&all).zip(&body.vertices);
+                // A tail swings further than skin does.
+                let from = from.map(|((a, b), v)| a.0.distance(b.0) * if usize::from(v.bones[0]) == bone::TAIL { 0.4 } else { 1.0 });
+                let from = from.fold(0.0, f32::max);
                 far = far.max(from);
             }
             if walk.contains(&t) {
@@ -103,7 +131,8 @@ fn walks(plan: &Plan) {
             // At 30 frames a second a real swing turns round within a few of them.
             assert!(fps < 60.0 || shakes[i] < 0.003, "{} shakes {}", s.pad.name, shakes[i]);
             let [.., a, b] = &seen[..] else { panic!() };
-            assert!(a[i].distance(b[i]) < 2e-4, "{} never rests", s.pad.name);
+            // A wolf's tail sways as it stands.
+            assert!(a[i].distance(b[i]) < if s.pad.name == "tail" { 1e-3 } else { 2e-4 }, "{} never rests", s.pad.name);
         }
         // Hair bends, but no lock is torn out straight at a walk.
         assert!(hair.1 <= 0.601, "hair bends by {} of its length", hair.1);

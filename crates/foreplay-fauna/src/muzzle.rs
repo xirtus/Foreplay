@@ -31,15 +31,15 @@ const LIP: [Vec3; 2] = [vec3(22.0, -26.0, 2.0), vec3(3.5, -5.0, 17.0)];
 const CORNER_GOES: Vec3 = vec3(3.0, -15.0, 4.0);
 /// And how far forward beside that.
 const FORWARD: f32 = 0.6;
-const LOWER: [Vec3; 2] = [vec3(17.0, -30.0, -6.0), vec3(1.5, -2.0, -8.0)];
+const LOWER: [Vec3; 2] = [vec3(17.0, -30.0, -6.0), vec3(1.5, 2.0, -7.0)];
 
 /// The wrinkles between nose and eyes: their middle and how far they reach, the way from one
 /// to the next, how far that is and how high they stand.
 const FOLDS: Vec3 = vec3(14.0, -42.0, 36.0);
 const FOLDS_WIDE: Vec3 = vec3(1.0, 30.0, 17.0);
 const FOLDS_WAY: Vec3 = vec3(0.25, -0.86, 0.45);
-const FOLDS_APART: f32 = 11.0;
-const FOLDS_HIGH: f32 = 2.6;
+const FOLDS_APART: f32 = 15.0;
+const FOLDS_HIGH: f32 = 7.5;
 
 /// The bones, by where such a place is and which way such a move goes, in metres. `corner` is
 /// the corner of the mouth, on the left.
