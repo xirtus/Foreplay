@@ -149,28 +149,50 @@ def build_download_plan(
     return plan
 
 
+def _cap_repo_files(files: Sequence[str], max_files: Optional[int]) -> List[str]:
+    """Filter temp files and deterministically cap repo file list to `max_files`."""
+    clean = sorted(f for f in files if not f.endswith((".tmp", ".part")))
+    if max_files is None:
+        return clean
+    if max_files <= 0:
+        raise ValueError(f"max_files must be a positive integer, got {max_files}")
+    return clean[:max_files]
+
+
 def download_hf_dataset(repo_id: str, dest: Path, max_files: Optional[int] = None) -> Dict[str, Any]:
+    if max_files is not None and max_files <= 0:
+        raise ValueError(f"max_files must be a positive integer, got {max_files}")
     if not has_module("huggingface_hub"):
         return {
             "status": "skipped_missing_dependency",
             "install_hint": "pip install huggingface_hub",
+            "max_files": max_files,
             "command": (
                 f"python3 -c \"from huggingface_hub import snapshot_download; "
                 f"snapshot_download(repo_id='{repo_id}', repo_type='dataset', local_dir='{dest}')\""
             ),
         }
-    from huggingface_hub import snapshot_download  # type: ignore
+    from huggingface_hub import HfApi, snapshot_download  # type: ignore
 
     dest.mkdir(parents=True, exist_ok=True)
     kwargs: Dict[str, Any] = {
         "repo_id": repo_id,
         "repo_type": "dataset",
         "local_dir": str(dest),
+        "ignore_patterns": ["*.tmp", "*.part"],
     }
-    if max_files is not None and max_files > 0:
-        kwargs["ignore_patterns"] = ["*.tmp", "*.part"]
+    capped_files: Optional[List[str]] = None
+    if max_files is not None:
+        repo_files = HfApi().list_repo_files(repo_id=repo_id, repo_type="dataset")
+        capped_files = _cap_repo_files(repo_files, max_files)
+        kwargs["allow_patterns"] = capped_files
     local_path = snapshot_download(**kwargs)
-    return {"status": "downloaded", "local_path": str(local_path)}
+    return {
+        "status": "downloaded",
+        "local_path": str(local_path),
+        "max_files": max_files,
+        "downloaded_pattern_count": len(capped_files) if capped_files is not None else None,
+    }
 
 
 def count_non_finite_nested(value: Any) -> int:
@@ -192,6 +214,10 @@ def validate_sequence_dict(frame: Dict[str, Any]) -> Dict[str, Any]:
     raw_hdr = frame["raw_hdr"]
     target_hdr = frame["target_hdr"]
 
+    for name, field in (("gbuf", gbuf), ("raw_hdr", raw_hdr), ("target_hdr", target_hdr)):
+        if not isinstance(field, list):
+            raise TypeError(f"Expected '{name}' to be nested Python list, got {type(field).__name__}")
+
     h = len(target_hdr)
     w = len(target_hdr[0]) if h > 0 else 0
     if h == 0 or w == 0:
@@ -208,10 +234,24 @@ def validate_sequence_dict(frame: Dict[str, Any]) -> Dict[str, Any]:
         + count_non_finite_nested(raw_hdr)
         + count_non_finite_nested(target_hdr)
     )
+    for mask_key in ("text_mask", "landmark_mask"):
+        if mask_key not in frame:
+            raise ValueError(f"Frame dict missing required mask key: '{mask_key}'")
+        mask = frame[mask_key]
+        if not isinstance(mask, list) or len(mask) != h or len(mask[0]) != w:
+            raise ValueError(f"Expected '{mask_key}' to be nested list with shape [{h}, {w}]")
+        nf += count_non_finite_nested(mask)
     if nf > 0:
         raise NonFiniteDataError(f"Detected {nf} non-finite values in frame dict (must be 0)")
 
-    return {"height": h, "width": w, "gbuf_channels": GBUFFER_CHANNELS, "non_finite": 0}
+    return {
+        "height": h,
+        "width": w,
+        "gbuf_channels": GBUFFER_CHANNELS,
+        "has_text_mask": True,
+        "has_landmark_mask": True,
+        "non_finite": 0,
+    }
 
 
 def _srgb_to_linear_channel(x: float) -> float:
@@ -261,20 +301,103 @@ def _load_linear_image_numpy(img_path: Path) -> Any:
     raise ValueError(f"Unsupported image extension: {suffix}")
 
 
+def build_converted_frame_dict(
+    rgb_rows: List[List[List[float]]],
+    dataset_key: str,
+    entry: Dict[str, Any],
+    source_file: str,
+    raw_hdr_rows: Optional[List[List[List[float]]]] = None,
+) -> Dict[str, Any]:
+    """
+    Build a schema-compliant frame dict using nested Python lists and zero-filled masks.
+
+    FALLBACK STUB NOTICE: When no paired low-spp render is supplied via `raw_hdr_rows`
+    (`--input-dir`), `raw_hdr` is synthesized as `rgb * 0.90` as a fallback stub solely
+    to satisfy the paired-input tensor contract. Replace with real paired low-spp renders
+    before evaluating denoising/upscaling quality.
+    """
+    h = len(rgb_rows)
+    w = len(rgb_rows[0]) if h > 0 else 0
+    if h == 0 or w == 0:
+        raise ValueError("Empty image rows")
+    gbuf: List[List[List[float]]] = []
+    raw_hdr: List[List[List[float]]] = []
+    target_hdr: List[List[List[float]]] = []
+    used_fallback_stub = raw_hdr_rows is None
+    for y in range(h):
+        g_row: List[List[float]] = []
+        r_row: List[List[float]] = []
+        t_row: List[List[float]] = []
+        for x in range(w):
+            r, g, b = (max(0.0, float(v)) for v in rgb_rows[y][x])
+            peak = max(r, g, b, 1e-4)
+            alb_r = min(1.0, max(0.0, r / peak))
+            alb_g = min(1.0, max(0.0, g / peak))
+            alb_b = min(1.0, max(0.0, b / peak))
+            g_row.append(
+                [
+                    r * 0.85, g * 0.85, b * 0.85,  # direct(3)
+                    r * 0.15, g * 0.15, b * 0.15,  # soma_gi(3)
+                    alb_r, alb_g, alb_b,           # albedo(3)
+                    0.0, 0.0, 1.0,                 # normal(3)
+                    0.5, 0.5, 0.0, 0.0,            # depth(1), roughness/metallic(2), flag(1)
+                ]
+            )
+            if used_fallback_stub:
+                # Fallback stub when no paired low-spp render is supplied.
+                r_row.append([r * 0.90, g * 0.90, b * 0.90])
+            else:
+                rr, rg, rb = (max(0.0, float(v)) for v in raw_hdr_rows[y][x])  # type: ignore[index]
+                r_row.append([rr, rg, rb])
+            t_row.append([r, g, b])
+        gbuf.append(g_row)
+        raw_hdr.append(r_row)
+        target_hdr.append(t_row)
+
+    zero_mask = [[0.0] * w for _ in range(h)]
+    item: Dict[str, Any] = {
+        "gbuf": gbuf,
+        "raw_hdr": raw_hdr,
+        "target_hdr": target_hdr,
+        "text_mask": [row[:] for row in zero_mask],
+        "landmark_mask": zero_mask,
+        "raw_hdr_is_fallback_stub": used_fallback_stub,
+        "biome": f"open:{dataset_key}",
+        "dataset": dataset_key,
+        "license": entry.get("license"),
+        "credit_line": entry.get("credit_line"),
+        "source_file": source_file,
+    }
+    validate_sequence_dict(item)
+    return item
+
+
 def convert_folder_to_pt(
     src_dir: Path,
     out_dir: Path,
     dataset_key: str,
     entry: Dict[str, Any],
     max_items: int = 200,
+    input_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Convert .exr/.hdr/.png frames into normalized linear-HDR .pt dicts matching pixsoma_colab_train.py."""
+    """
+    Convert .exr/.hdr/.png frames into normalized linear-HDR .pt dicts matching
+    `pixsoma_colab_train.py`'s nested-list schema (including zero-filled `text_mask`
+    and `landmark_mask`).
+
+    FALLBACK STUB NOTICE: If `input_dir` (paired low-spp renders sharing filenames)
+    is omitted, `raw_hdr` falls back to `rgb * 0.90` (`raw_hdr_is_fallback_stub=True`).
+    """
+    if max_items < 0:
+        raise ValueError(f"max_items must be non-negative, got {max_items}")
     if not (has_module("numpy") and has_module("torch")):
         return {
             "status": "skipped_missing_dependency",
             "install_hint": "pip install numpy torch OpenEXR Imath imageio Pillow",
             "src_dir": str(src_dir),
             "converted": 0,
+            "max_items": max_items,
+            "raw_hdr_is_fallback_stub": input_dir is None,
         }
 
     import numpy as np  # type: ignore
@@ -284,39 +407,41 @@ def convert_folder_to_pt(
     files = sorted(p for p in src_dir.rglob("*") if p.is_file() and p.suffix.lower() in exts)[:max_items]
     out_dir.mkdir(parents=True, exist_ok=True)
     converted = 0
+    used_stub_count = 0
     for idx, img_path in enumerate(files):
         rgb = _load_linear_image_numpy(img_path)
         if not bool(np.isfinite(rgb).all()):
             raise NonFiniteDataError(f"Non-finite pixel detected in {img_path}")
         rgb = np.maximum(rgb, 0.0).astype(np.float32)
-        h, w, _ = rgb.shape
 
-        # Minimal linear-HDR G-buffer adapter: direct(3) + soma_gi(3) + albedo(3) + normal(3) + depth(1) + rm(2) + flag(1)
-        gbuf = np.zeros((h, w, GBUFFER_CHANNELS), dtype=np.float32)
-        gbuf[..., 0:3] = rgb * 0.85
-        gbuf[..., 3:6] = rgb * 0.15
-        gbuf[..., 6:9] = np.clip(rgb / (np.maximum(rgb.max(axis=-1, keepdims=True), 1e-4)), 0.0, 1.0)
-        gbuf[..., 11] = 1.0  # +Z default normal
-        gbuf[..., 12] = 0.5  # mid depth
-        gbuf[..., 13] = 0.5  # roughness
+        raw_rows: Optional[List[List[List[float]]]] = None
+        if input_dir is not None:
+            paired_path = input_dir / img_path.name
+            if paired_path.is_file():
+                paired_rgb = _load_linear_image_numpy(paired_path)
+                if not bool(np.isfinite(paired_rgb).all()):
+                    raise NonFiniteDataError(f"Non-finite pixel detected in {paired_path}")
+                raw_rows = np.maximum(paired_rgb, 0.0).astype(np.float32).tolist()
 
-        item = {
-            "gbuf": torch.from_numpy(gbuf),
-            "raw_hdr": torch.from_numpy(rgb * 0.90),
-            "target_hdr": torch.from_numpy(rgb),
-            "biome": f"open:{dataset_key}",
-            "dataset": dataset_key,
-            "license": entry.get("license"),
-            "credit_line": entry.get("credit_line"),
-            "source_file": img_path.name,
-        }
+        # Emit nested Python lists + zero-filled [H][W] masks for strict evaluator parity.
+        item = build_converted_frame_dict(
+            rgb.tolist(),
+            dataset_key=dataset_key,
+            entry=entry,
+            source_file=img_path.name,
+            raw_hdr_rows=raw_rows,
+        )
+        if item["raw_hdr_is_fallback_stub"]:
+            used_stub_count += 1
         torch.save(item, out_dir / f"{dataset_key}_{idx:04d}.pt")
         converted += 1
 
     return {
         "status": "converted",
         "converted": converted,
+        "max_items": max_items,
         "non_finite": 0,
+        "fallback_stub_frames": used_stub_count,
         "out_dir": str(out_dir),
     }
 
@@ -326,11 +451,12 @@ def run_smoke(ledger_path: Path) -> int:
     ledger = load_ledger(ledger_path)
     datasets = ledger["datasets"]
 
-    # 1. Must refuse banned / unconfirmed / NC-ND datasets
+    # 1. Must refuse banned / unconfirmed / NC-ND / unchecked datasets
     must_refuse = [
         "hdm-hdr-2014",
         "HdM-HDR-2014",
         "aces-odt-sample-frames",
+        "netflix-sparks",
         "cinetechbench",
         "cinematika",
         "blender-studio-open-movies",
@@ -344,47 +470,74 @@ def run_smoke(ledger_path: Path) -> int:
         except LicenseRejectedError:
             refused_ok.append(bad)
         else:
-            raise AssertionError(f"SMOKE FAIL: disallowed dataset '{bad}' was NOT refused!")
+            raise ValueError(f"SMOKE FAIL: disallowed dataset '{bad}' was NOT refused!")
 
     # 2. Must accept verified open datasets and build dry-run plan
     selected = select_datasets(ledger, ["krea2-scene-linear-hdr", "wildrelight", "s2r-hdr", "fp-engine-hdr"])
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         plan = build_download_plan(selected, tmp_path / "open_hdr")
-        assert len(plan) == 4
-        assert all(p["allowed_for_training"] is True for p in plan)
+        if len(plan) != 4:
+            raise ValueError(f"Expected 4 plan entries, got {len(plan)}")
+        if not all(p["allowed_for_training"] is True for p in plan):
+            raise ValueError("Plan contained non-allowed dataset")
         manifest_path = tmp_path / "fetch_manifest.json"
         manifest_path.write_text(json.dumps({"verified_date": ledger.get("verified_date"), "plan": plan}, indent=2) + "\n", encoding="utf-8")
-        assert manifest_path.exists()
+        if not manifest_path.exists():
+            raise ValueError("Manifest file was not written")
 
-    # 3. Validate sequence schema & non_finite == 0 guard
+    # 3. Validate sequence schema, nested list types, masks & non_finite == 0 guard
     h, w = 4, 4
-    valid_frame = {
-        "gbuf": [[[0.2] * GBUFFER_CHANNELS for _ in range(w)] for _ in range(h)],
-        "raw_hdr": [[[0.18, 0.17, 0.16] for _ in range(w)] for _ in range(h)],
-        "target_hdr": [[[0.20, 0.19, 0.18] for _ in range(w)] for _ in range(h)],
-        "biome": "open:krea2-scene-linear-hdr",
-    }
+    rgb_rows = [[[0.20, 0.19, 0.18] for _ in range(w)] for _ in range(h)]
+    valid_frame = build_converted_frame_dict(
+        rgb_rows,
+        dataset_key="krea2-scene-linear-hdr",
+        entry=datasets["krea2-scene-linear-hdr"],
+        source_file="smoke.exr",
+    )
+    if not (isinstance(valid_frame["gbuf"], list) and isinstance(valid_frame["raw_hdr"], list) and isinstance(valid_frame["target_hdr"], list)):
+        raise ValueError("Converted frame fields must be nested Python lists")
+    if valid_frame["raw_hdr_is_fallback_stub"] is not True:
+        raise ValueError("Expected fallback stub marker when raw_hdr_rows is omitted")
+    if len(valid_frame["text_mask"]) != h or len(valid_frame["text_mask"][0]) != w:
+        raise ValueError("Invalid text_mask dimensions")
+    if len(valid_frame["landmark_mask"]) != h or len(valid_frame["landmark_mask"][0]) != w:
+        raise ValueError("Invalid landmark_mask dimensions")
     schema_stats = validate_sequence_dict(valid_frame)
-    assert schema_stats["non_finite"] == 0 and schema_stats["gbuf_channels"] == 16
+    if schema_stats["non_finite"] != 0 or schema_stats["gbuf_channels"] != 16:
+        raise ValueError(f"Unexpected schema stats: {schema_stats}")
+
+    # Missing masks must be rejected by validator
+    no_mask_frame = {k: v for k, v in valid_frame.items() if k not in ("text_mask", "landmark_mask")}
+    mask_err_caught = False
+    try:
+        validate_sequence_dict(no_mask_frame)
+    except ValueError:
+        mask_err_caught = True
+    if not mask_err_caught:
+        raise ValueError("SMOKE FAIL: missing masks were not rejected!")
+
+    # max_files capping helper check
+    capped = _cap_repo_files(["z.exr", "a.exr", "b.tmp", "c.exr", "d.part", "e.exr"], 2)
+    if capped != ["a.exr", "c.exr"]:
+        raise ValueError(f"SMOKE FAIL: _cap_repo_files mismatch: {capped}")
 
     bad_frame = {
-        "gbuf": valid_frame["gbuf"],
-        "raw_hdr": valid_frame["raw_hdr"],
+        **valid_frame,
         "target_hdr": [[[float("nan"), 0.1, 0.1] for _ in range(w)] for _ in range(h)],
-        "biome": "open:test",
     }
     nan_caught = False
     try:
         validate_sequence_dict(bad_frame)
     except NonFiniteDataError:
         nan_caught = True
-    assert nan_caught, "SMOKE FAIL: non-finite guard did not reject NaN frame!"
+    if not nan_caught:
+        raise ValueError("SMOKE FAIL: non-finite guard did not reject NaN frame!")
 
     print(
         f"[SMOKE PASS] pixsoma_fetch_open_hdr | ledger_entries={len(datasets)} | "
-        f"refused={len(refused_ok)}/{len(must_refuse)} (incl. HdM-HDR-2014 & aces-odt-sample-frames) | "
-        f"allowed_plan={len(plan)} | schema_ok=True | non_finite_guard=True"
+        f"refused={len(refused_ok)}/{len(must_refuse)} (incl. HdM-HDR-2014, aces-odt & netflix-sparks) | "
+        f"allowed_plan={len(plan)} | schema_ok=True | masks_ok=True | max_files_cap_ok=True | non_finite_guard=True"
     )
     return 0
 
@@ -395,7 +548,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--dataset", action="append", default=None, help="Dataset ID(s) to fetch/plan (repeatable or comma-separated)")
     p.add_argument("--out-dir", type=Path, default=Path("pixsoma_open_hdr"), help="Destination directory for downloads / .pt outputs")
     p.add_argument("--manifest", type=Path, default=None, help="Write JSON manifest here (default: <out-dir>/fetch_manifest.json)")
-    p.add_argument("--convert-dir", type=Path, default=None, help="Optional folder of .exr/.hdr/.png frames to convert to .pt")
+    p.add_argument("--convert-dir", type=Path, default=None, help="Optional folder of .exr/.hdr/.png target frames to convert to .pt")
+    p.add_argument("--input-dir", type=Path, default=None, help="Optional paired low-spp raw_hdr folder (if omitted, raw_hdr falls back to rgb * 0.90 stub)")
+    p.add_argument("--max-files", type=int, default=None, help="Maximum repository files to download from Hugging Face (enforced via allow_patterns)")
     p.add_argument("--max-items", type=int, default=200, help="Maximum images to convert when --convert-dir is given")
     p.add_argument("--dry-run", action="store_true", help="Print install + download plan without downloading")
     p.add_argument("--smoke", action="store_true", help="Run pure-stdlib license/schema smoke verification")
@@ -431,13 +586,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"        plan: {item['command']}")
             results.append({"id": item["id"], "status": "skipped_missing_huggingface_hub"})
         else:
-            dl = download_hf_dataset(item["source"], Path(item["local_dir"]))
+            dl = download_hf_dataset(item["source"], Path(item["local_dir"]), max_files=args.max_files)
             results.append({"id": item["id"], **dl})
 
     conversion: Optional[Dict[str, Any]] = None
     if args.convert_dir is not None:
         ds_key, ds_entry = selected[0]
-        conversion = convert_folder_to_pt(args.convert_dir, args.out_dir / "pt_pairs", ds_key, ds_entry, args.max_items)
+        conversion = convert_folder_to_pt(
+            args.convert_dir,
+            args.out_dir / "pt_pairs",
+            ds_key,
+            ds_entry,
+            max_items=args.max_items,
+            input_dir=args.input_dir,
+        )
         print(f"[CONVERT] {conversion}")
 
     manifest_path = args.manifest or (args.out_dir / "fetch_manifest.json")
@@ -447,6 +609,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "ledger_path": str(args.ledger),
         "verified_date": ledger.get("verified_date"),
         "dry_run": bool(args.dry_run),
+        "max_files": args.max_files,
+        "max_items": args.max_items,
         "huggingface_hub_installed": hf_installed,
         "plan": plan,
         "results": results,

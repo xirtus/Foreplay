@@ -154,13 +154,13 @@
     },
     "netflix-open-content": {
       "id": "netflix-open-content",
-      "title": "Netflix Open Content Test Media",
+      "title": "Netflix Open Content Test Media (Cleared Titles)",
       "source": "Netflix Open Content",
       "platform": "AWS S3 / Netflix Open Content Portal",
       "url": "https://opencontent.netflix.com/",
       "license": "CC-BY-4.0",
       "license_url": "https://creativecommons.org/licenses/by/4.0/",
-      "license_status": "verified_open_per_title_sparks_unchecked",
+      "license_status": "verified_open",
       "verified_date": "2026-12-27",
       "credit_line": "Netflix Open Content (CC BY 4.0) — Meridian, Nocturne, Cosmos Laundromat, Sol Levante, Chimera, El Fuente.",
       "provenance_confirmed": true,
@@ -176,14 +176,32 @@
         "Chimera",
         "El Fuente"
       ],
-      "titles_unchecked": [
-        "Sparks"
-      ],
       "caveats": [
         "Credit required under CC BY 4.0.",
-        "Sparks per-title license README in the S3 bucket has not been individually audited for this ledger; verify Sparks before ingesting."
+        "Only the 6 listed titles are cleared here; 'Sparks' is tracked separately under 'netflix-sparks' with allowed_for_training=false."
       ],
       "notes": "High-bitrate reference footage for tone-mapping, highlight roll-off, and grain statistics."
+    },
+    "netflix-sparks": {
+      "id": "netflix-sparks",
+      "title": "Netflix Open Content — Sparks (Unchecked)",
+      "source": "Netflix Open Content / Sparks",
+      "platform": "AWS S3 / Netflix Open Content Portal",
+      "url": "https://opencontent.netflix.com/",
+      "license": "Unchecked (pending per-title S3 README audit)",
+      "license_url": "https://opencontent.netflix.com/",
+      "license_status": "license_unchecked",
+      "verified_date": "2026-12-27",
+      "credit_line": "Netflix Open Content — Sparks (per-title license README not yet audited).",
+      "provenance_confirmed": false,
+      "allowed_for_training": false,
+      "redistribution_allowed": false,
+      "commercial_allowed": false,
+      "format": "4K HDR / OpenEXR / ProRes open test sequence",
+      "caveats": [
+        "Sparks per-title license README in the S3 bucket has not been individually audited for this ledger; strictly refused by scripts/pixsoma_fetch_open_hdr.py until cleared."
+      ],
+      "notes": "Split out from netflix-open-content so cleared titles remain usable while Sparks is strictly blocked."
     },
     "blender-studio-open-movies": {
       "id": "blender-studio-open-movies",

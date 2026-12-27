@@ -223,7 +223,18 @@ DATASET_CATALOG: Dict[str, Dict[str, Any]] = {
         "format": "4K HDR / OpenEXR / ProRes open test media",
         "url": "https://opencontent.netflix.com/",
         "credit_line": "Netflix Open Content (CC BY 4.0) — Meridian, Nocturne, Cosmos Laundromat, Sol Levante, Chimera, El Fuente.",
-        "notes": "Credit required. NOTE: 'Sparks' per-title S3 license README unchecked; verify Sparks before ingesting.",
+        "notes": "Credit required. Only the 6 listed titles are cleared; Sparks is blocked separately as 'netflix-sparks'.",
+    },
+    "netflix-sparks": {
+        "source": "Netflix Open Content / Sparks",
+        "platform": "AWS S3 / Netflix Open Content Portal",
+        "license": "Unchecked (pending per-title S3 README audit)",
+        "provenance_confirmed": False,
+        "allowed_for_training": False,
+        "format": "4K HDR / OpenEXR / ProRes open test sequence",
+        "url": "https://opencontent.netflix.com/",
+        "credit_line": "Netflix Open Content — Sparks (per-title license README not yet audited).",
+        "notes": "BLOCKED (license_unchecked): split from netflix-open-content until per-title S3 README is audited.",
     },
     "blender-studio-open-movies": {
         "source": "Blender Studio Open Movies",
@@ -282,9 +293,14 @@ def verify_license_ledger_sync(ledger_path: Path = LICENSE_LEDGER_PATH) -> Dict[
         return {"ledger_found": False, "passed": False, "error": f"Missing {ledger_path}"}
     ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
     entries = ledger.get("datasets", {})
-    assert "hdm-hdr-2014" in entries and entries["hdm-hdr-2014"].get("allowed_for_training") is False
-    assert entries["aces-odt-sample-frames"].get("provenance_confirmed") is False
-    assert entries["aces-odt-sample-frames"].get("allowed_for_training") is False
+    if "hdm-hdr-2014" not in entries or entries["hdm-hdr-2014"].get("allowed_for_training") is not False:
+        raise RuntimeError("License ledger violation: hdm-hdr-2014 must be present with allowed_for_training=false!")
+    if entries["aces-odt-sample-frames"].get("provenance_confirmed") is not False:
+        raise RuntimeError("License ledger violation: aces-odt-sample-frames provenance_confirmed must be false!")
+    if entries["aces-odt-sample-frames"].get("allowed_for_training") is not False:
+        raise RuntimeError("License ledger violation: aces-odt-sample-frames allowed_for_training must be false!")
+    if "netflix-sparks" not in entries or entries["netflix-sparks"].get("allowed_for_training") is not False:
+        raise RuntimeError("License ledger violation: netflix-sparks must be present with allowed_for_training=false!")
     mismatches: List[str] = []
     for key, meta in DATASET_CATALOG.items():
         le = entries.get(key)
@@ -1329,9 +1345,13 @@ def _eval_b8_teacher_hook_py(sample_frame: Dict[str, Any]) -> Dict[str, Any]:
     text/wall-bracket corruption. Must strip text/edge corruption while preserving SSS!
     """
     raw = sample_frame["raw_hdr"]
-    tm = sample_frame["text_mask"]
-    lm = sample_frame["landmark_mask"]
     h, w = len(raw), len(raw[0])
+    tm = sample_frame.get("text_mask")
+    if tm is None:
+        tm = [[0.0] * w for _ in range(h)]
+    lm = sample_frame.get("landmark_mask")
+    if lm is None:
+        lm = [[0.0] * w for _ in range(h)]
     corrupted_teacher = [[[0.0] * 3 for _ in range(w)] for _ in range(h)]
     for y in range(h):
         for x in range(w):
@@ -1670,6 +1690,37 @@ class PyPixSomaTiny:
 
 
 # ---------------------------------------------------------------------------
+# External .pt Frame Normalization (pure-Python, works with tensors/arrays)
+# ---------------------------------------------------------------------------
+def _normalize_to_nested_list(value: Any) -> Any:
+    """Convert PyTorch tensors / numpy arrays (anything exposing .tolist()) to nested Python lists."""
+    if hasattr(value, "detach"):
+        value = value.detach()
+    if hasattr(value, "cpu"):
+        value = value.cpu()
+    if hasattr(value, "tolist"):
+        return value.tolist()
+    return value
+
+
+def _normalize_external_frame(frame: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize an external .pt frame dict to nested Python lists with guaranteed [H][W] masks."""
+    out = dict(frame)
+    for key in ("gbuf", "raw_hdr", "target_hdr"):
+        if key in out and out[key] is not None:
+            out[key] = _normalize_to_nested_list(out[key])
+    raw = out.get("raw_hdr") or out.get("target_hdr")
+    h = len(raw) if raw is not None else 0
+    w = len(raw[0]) if h > 0 else 0
+    for mask_key in ("text_mask", "landmark_mask"):
+        if out.get(mask_key) is None:
+            out[mask_key] = [[0.0] * w for _ in range(h)]
+        else:
+            out[mask_key] = _normalize_to_nested_list(out[mask_key])
+    return out
+
+
+# ---------------------------------------------------------------------------
 # PyTorch Full-Scale PixSoma-Cine (used automatically on Colab CUDA / CPU)
 # ---------------------------------------------------------------------------
 if HAS_TORCH:
@@ -2005,6 +2056,7 @@ if HAS_TORCH:
         Expects `.pt` files containing dicts (or lists of dicts for sequences) with keys:
           gbuf [H,W,16], raw_hdr [H,W,3], target_hdr [H,W,3], biome (str),
           optional text_mask [H,W], optional landmark_mask [H,W].
+        Tensors are normalized to nested Python lists and missing masks default to zeros.
         """
         meta = DATASET_CATALOG.get(dataset_key, DATASET_CATALOG["fp-engine-hdr"])
         print(f"[DATA HOOK] dataset={dataset_key} | source={meta['source']} | license={meta['license']}")
@@ -2018,7 +2070,8 @@ if HAS_TORCH:
         seqs: List[List[Dict[str, Any]]] = []
         for fpath in files:
             item = torch.load(fpath, map_location="cpu")
-            seqs.append(item if isinstance(item, list) else [item])
+            raw_seq = item if isinstance(item, list) else [item]
+            seqs.append([_normalize_external_frame(fr) for fr in raw_seq])
         return seqs
 
     def _load_teacher_dir(teacher_dir: Path, max_samples: int = 2000) -> List["torch.Tensor"]:
