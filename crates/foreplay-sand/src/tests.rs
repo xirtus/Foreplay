@@ -30,7 +30,10 @@ fn ground_operators_conserve_mass() {
             0.5,
             0.0,
         );
-        s.f.press(a - 5.0, 6.0, 0.2, 0.7, 0.4);
+        s.f.apply_contact(&foreplay_ground::GroundContact {
+            flat: 0.4,
+            ..foreplay_ground::GroundContact::paw([a - 5.0, 6.0], 0.0, 0.2, 0.7 * 80.0)
+        });
         let kg = s.f.carve(a - 8.0, 0.4, 1.0, 0.1, 0.1, 0.1, 0.0, 0.5);
         s.f.deposit(a - 8.0, 2.0, kg, 0.05, 0.05, 0.0, 0.5, 0.8, 0.5);
     }
@@ -38,6 +41,34 @@ fn ground_operators_conserve_mass() {
         s.f.relax(400);
     }
     close(s.f.mass() + s.f.lost, m0, 0.5);
+}
+#[test]
+fn apply_contact_supports_foot_paw_tyre_and_ignores_empty() {
+    let mut s = fresh();
+    let dry = foreplay_ground::GroundContact::paw([0.0, 6.0], 0.0, 0.2, 0.0);
+    let tiny = foreplay_ground::GroundContact::foot([0.0, 6.0], 0.0, [0.0, 0.05], 80.0);
+    assert_eq!(s.f.apply_contact(&dry), 0.0);
+    assert_eq!(s.f.apply_contact(&tiny), 0.0);
+
+    let tyre = foreplay_ground::GroundContact {
+        flat: 0.0,
+        ..foreplay_ground::GroundContact::tyre(
+            [0.0, 6.0],
+            std::f32::consts::FRAC_PI_2,
+            [0.30, 0.06],
+            80.0,
+        )
+    };
+    let before_along = s.f.surf(0.0, 6.22);
+    let before_across = s.f.surf(0.22, 6.0);
+    assert!(s.f.apply_contact(&tyre) > 0.0);
+    assert!(s.f.surf(0.0, 6.22) < before_along, "rotated tyre compresses long axis (+z)");
+    assert_eq!(s.f.surf(0.22, 6.0), before_across, "narrow axis (+x) stays untouched");
+
+    let foot = foreplay_ground::GroundContact::foot([3.0, 6.0], 0.0, [0.14, 0.06], 80.0);
+    assert!(s.f.apply_contact(&foot) > 0.0);
+    let paw = foreplay_ground::GroundContact::paw([-3.0, 6.0], 0.0, 0.12, 60.0);
+    assert!(s.f.apply_contact(&paw) > 0.0);
 }
 /// Steepest slope left after a pile of the given moisture has settled.
 fn pile(sat: f32) -> f32 {

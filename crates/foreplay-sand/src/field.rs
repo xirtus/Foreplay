@@ -773,14 +773,42 @@ impl Field {
     }
     /// Press a disc: pat a mound, land a clod. Compacts, sets loose grains, flattens a little.
     pub fn press(&mut self, x: f32, z: f32, r: f32, amount: f32, flat: f32) -> f32 {
-        let (i0, i1) = Field::range(x, r);
-        let (j0, j1) = Field::range(z, r);
+        self.apply_contact(&foreplay_ground::GroundContact {
+            flat,
+            ..foreplay_ground::GroundContact::paw([x, z], 0.0, r, amount * 80.0)
+        })
+    }
+
+    /// Applies a shared [`foreplay_ground::GroundContact`] event (foot, paw or tyre) to this sand
+    /// surface. Compacts, sets loose grains, flattens toward the mean plane while conserving mass,
+    /// and returns the deepest sink (m).
+    pub fn apply_contact(&mut self, contact: &foreplay_ground::GroundContact) -> f32 {
+        let [x, z] = contact.at;
+        let [ax, az] = contact.half;
+        if !(ax > 0.0 && az > 0.0 && contact.kpa > 0.0) {
+            return 0.0;
+        }
+        let amount = (contact.kpa / 80.0).max(0.0);
+        let flat = contact.flat.max(0.0);
+        let reach = contact.reach();
+        let (i0, i1) = Field::range(x, reach);
+        let (j0, j1) = Field::range(z, reach);
+        let (s, c) = (contact.heading.dsin(), contact.heading.dcos());
         let mut sink: f32 = 0.0;
         // flatten towards the mean plane, conserving the volume moved
         let (mut ys, mut ws) = (0.0, 0.0);
         let q = |i: usize, j: usize| {
             let (dx, dz) = (i as f32 * CELL - HALF - x, j as f32 * CELL - HALF - z);
-            (dx * dx + dz * dz) / (r * r)
+            let (u, v) = ((dx * c + dz * s) / ax, (-dx * s + dz * c) / az);
+            match contact.kind {
+                foreplay_ground::ContactKind::Paw => u * u + v * v,
+                foreplay_ground::ContactKind::Foot => {
+                    let width = 0.70 + 0.30 * smooth(-0.35, 0.30, u)
+                        - 0.12 * (-((u + 0.05) / 0.22).powi(2)).dexp();
+                    u * u + (v / width).powi(2)
+                }
+                foreplay_ground::ContactKind::Tyre => u.abs().max(v.abs()),
+            }
         };
         for j in j0..=j1 {
             for i in i0..=i1 {

@@ -199,7 +199,10 @@ fn native_snow_matches_the_browser_bit_for_bit() {
         1.0,
         1.0 / 60.0,
     );
-    p.s.f.press(0.0, 3.0, 0.2, 60.0, 0.7);
+    p.s.f.apply_contact(&foreplay_ground::GroundContact {
+        flat: 0.7,
+        ..foreplay_ground::GroundContact::paw([0.0, 3.0], 0.0, 0.2, 60.0)
+    });
     p.s.f
         .deposit(-1.0, 7.0, 5.0, 0.1, 0.1, 0.0, 200.0, 1.0, 0.5);
     p.run(60);
