@@ -24,7 +24,7 @@ use foreplay_eris::inner::Feels;
 use foreplay_gameplay::WorldQuery;
 use foreplay_motion::knacks;
 use foreplay_motion::using::{Cue, Knack, Lies, Now, Using};
-use foreplay_people::User;
+use foreplay_people::{FaceMuscles, PoseSpec, User};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -286,6 +286,62 @@ impl Stands {
     }
 }
 
+/// One frame's pose and held items for a person using a [`Stand`], detached from [`Stands`] so
+/// laying skin, hair, flesh and clothes can run on a worker thread.
+#[derive(Debug)]
+pub struct HandPose {
+    spec: PoseSpec,
+    face: Option<FaceMuscles>,
+    skull: Vec3,
+    turn: Quat,
+    /// Blend weight from the walking pose into the stand pose (`>= 1.0` means steady at the spot).
+    pub share: f32,
+    frame: Mat4,
+    items: Vec<(String, Lies)>,
+    fountain: bool,
+    near: bool,
+}
+
+impl HandPose {
+    /// Finishes the pose on `body`, returning `(draws, eye_world_pos)`.
+    /// `walks` is only needed while `share < 1.0`.
+    pub fn finish(self, body: &mut GamePerson, clock: f32, walks: Option<&Laid>) -> Option<(Vec<DynDraw>, Vec3)> {
+        if let Some(face) = &self.face {
+            body.live(face, clock);
+        }
+        let mut laid = body.lay(&self.spec, self.skull, self.turn)?;
+        if let Some(s) = body.skin.as_mut() {
+            s.lay(&mut laid.skin, clock);
+        }
+        // Out of the walk and back into it.
+        if self.share < 1.0 {
+            if let Some(walks) = walks {
+                laid.come_from(&walks.moved(self.frame.inverse()), self.share);
+            }
+        }
+        if self.near {
+            body.let_hair_fall(laid.turn);
+        }
+        let eyes = self.frame.transform_point3(body.eyes(laid.skull, laid.turn));
+        body.flesh_out(&mut laid, self.frame, clock);
+        let mut out = body.wears(laid, clock, self.frame);
+        if !self.near {
+            return Some((out, eyes));
+        }
+        let mut held = Mesh::default();
+        for (name, l) in &self.items {
+            things::item(&mut held, name, l);
+        }
+        if self.fountain {
+            things::water(&mut held);
+        }
+        if !held.indices.is_empty() {
+            out.push(DynDraw { skin: None, mesh: Arc::new(held), model: self.frame });
+        }
+        Some((out, eyes))
+    }
+}
+
 /// One person's own way with every thing in town.
 pub struct Hands {
     user: User,
@@ -335,47 +391,37 @@ impl Hands {
         self.eyes
     }
 
+    /// Takes the pose and held items off `stands` so the heavy part can run aside via [`HandPose::finish`].
+    pub fn prepare(&mut self, stands: &Stands, spot: &Spot, t: f32, near: bool) -> Option<HandPose> {
+        let Some((_, using)) = &self.using else { return None };
+        using.at(t, &mut self.now);
+        let spec = self.user.pose(&self.now);
+        let face = near.then(|| self.user.face(&self.now));
+        let (skull, turn) = self.user.skull();
+        let share = (t.min(using.seconds() - t) / BLEND).clamp(0.0, 1.0);
+        let share = share * share * (3.0 - 2.0 * share);
+        let knack = &stands.stands[spot.stand].knack;
+        let items = if near {
+            knack
+                .items
+                .iter()
+                .zip(self.user.items(&self.now))
+                .filter(|(_, l): &(_, Lies)| !l.hidden)
+                .map(|(item, l)| (item.name.clone(), l))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let fountain = near && knack.id == "drinking fountain" && matches!(self.now.cue, Cue::Press | Cue::Swallow);
+        Some(HandPose { spec, face, skull, turn, share, frame: spot.frame(), items, fountain, near })
+    }
+
     /// `body` and what it holds, `t` seconds after it began at `spot`.
     /// `walks`: how the walk has them now, in the world.
     pub fn draws(&mut self, body: &mut GamePerson, stands: &Stands, spot: &Spot, t: f32, clock: f32, walks: &Laid, near: bool) -> Vec<DynDraw> {
-        let Some((_, using)) = &self.using else { return Vec::new() };
-        using.at(t, &mut self.now);
-        let spec = self.user.pose(&self.now);
-        if near {
-            body.live(&self.user.face(&self.now), clock);
-        }
-        let (skull, turn) = self.user.skull();
-        let Some(mut laid) = body.lay(&spec, skull, turn) else { return Vec::new() };
-        if let Some(s) = body.skin.as_mut() {
-            s.lay(&mut laid.skin, clock);
-        }
-        // Out of the walk and back into it.
-        let share = (t.min(using.seconds() - t) / BLEND).clamp(0.0, 1.0);
-        let frame = spot.frame();
-        if share < 1.0 {
-            let share = share * share * (3.0 - 2.0 * share);
-            laid.come_from(&walks.moved(frame.inverse()), share);
-        }
-        if near {
-            body.let_hair_fall(laid.turn);
-        }
-        self.eyes = Some(frame.transform_point3(body.eyes(laid.skull, laid.turn)));
-        body.flesh_out(&mut laid, frame, clock);
-        let mut out = body.wears(laid, clock, frame);
-        if !near {
-            return out;
-        }
-        let mut held = Mesh::default();
-        let knack = &stands.stands[spot.stand].knack;
-        for (item, l) in knack.items.iter().zip(self.user.items(&self.now)).filter(|(_, l): &(_, Lies)| !l.hidden) {
-            things::item(&mut held, &item.name, &l);
-        }
-        if knack.id == "drinking fountain" && matches!(self.now.cue, Cue::Press | Cue::Swallow) {
-            things::water(&mut held);
-        }
-        if !held.indices.is_empty() {
-            out.push(DynDraw { skin: None, mesh: Arc::new(held), model: frame });
-        }
+        let Some(plan) = self.prepare(stands, spot, t, near) else { return Vec::new() };
+        let Some((out, eyes)) = plan.finish(body, clock, Some(walks)) else { return Vec::new() };
+        self.eyes = Some(eyes);
         out
     }
 }
