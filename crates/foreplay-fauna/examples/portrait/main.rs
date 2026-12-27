@@ -14,6 +14,7 @@ mod bee;
 mod bee_inside;
 mod bony;
 mod bony_inside;
+mod bug;
 mod butterfly_inside;
 mod camel;
 mod condor;
@@ -415,6 +416,9 @@ fn main() {
     }
     if let Some(plan) = snake::called(&what) {
         return snake::picture(&out, &what, plan, (w, h), rays);
+    }
+    if let Some(plan) = bug::called(&what) {
+        return bug::picture(&out, &what, plan, (w, h), rays);
     }
     if let Some(plan) = spider::called(&what) {
         return spider::picture(&out, &what, plan, (w, h), rays);

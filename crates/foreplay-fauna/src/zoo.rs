@@ -607,6 +607,25 @@ fn spider_(name: &str) -> Animal {
     }
 }
 
+fn bug_(name: &str) -> Animal {
+    let plan = bug::called(name).expect("a small one");
+    let (what, long) = match plan.way {
+        bug::Way::Steps(_, long, _) => ("walk", long),
+        bug::Way::Rows(_, long) => ("skate", long),
+        bug::Way::Flaps(_, long) => ("fly", long),
+    };
+    let mut time = 0.0;
+    let goes = Clip::film(what, 12.0 * long, move |dt| {
+        let now = plan.pose(&plan.goes(time));
+        time += dt;
+        now
+    });
+    Animal {
+        stands: plan.pose(&bug::Hold::default()).joints,
+        ..Animal::new(plan.grow(decapod::Near::Close), vec![goes])
+    }
+}
+
 fn bat_(locks: usize) -> Animal {
     let plan = Plan::bat(1);
     let mut body = plan.grow(0.0009);
@@ -915,6 +934,12 @@ pub static ALL: &[Entry] = &[
     is("jumping-spider", "bold jumping spider", "Phidippus audax", Small, Ready, Own(|_| spider_("jumping-spider"))),
     is("orb-weaver", "garden orb weaver", "Araneus diadematus", Small, Ready, Own(|_| spider_("orb-weaver"))),
     is("black-widow", "western black widow", "Latrodectus hesperus", Small, Ready, Own(|_| spider_("black-widow"))),
+    is("stag-beetle", "stag beetle", "Lucanus cervus", Small, Ready, Own(|_| bug_("stag-beetle"))),
+    is("wood-ant", "red wood ant", "Formica rufa", Small, Ready, Own(|_| bug_("wood-ant"))),
+    is("firefly", "common eastern firefly", "Photinus pyralis", Small, Ready, Own(|_| bug_("firefly"))),
+    is("luna-moth", "luna moth", "Actias luna", Small, Ready, Own(|_| bug_("luna-moth"))),
+    is("water-strider", "pond skater", "Aquarius remigis", Small, Ready, Own(|_| bug_("water-strider"))),
+    is("scorpion", "giant desert hairy scorpion", "Hadrurus arizonensis", Small, Ready, Own(|_| bug_("scorpion"))),
     is("monarch", "monarch", "Danaus plexippus", Small, Ready, Own(|_| butterfly_(butterfly::Kind::Monarch))),
     is("morpho", "blue morpho", "Morpho peleides", Small, Ready, Own(|_| butterfly_(butterfly::Kind::Morpho))),
     is("honey-bee", "honey bee", "Apis mellifera", Small, Ready, Own(|_| bee())),

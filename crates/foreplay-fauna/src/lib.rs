@@ -34,6 +34,7 @@ mod bighorn;
 mod birds;
 pub mod bony;
 pub mod breed;
+pub mod bug;
 pub mod butterfly;
 mod camel;
 mod brawn;
