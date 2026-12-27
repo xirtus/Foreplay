@@ -103,6 +103,32 @@ impl EyeAffect {
         self.arousal == 0.0 && self.stress == 0.0 && self.fatigue == 0.0 && self.tear == 0.0
     }
 
+    /// Modulate a pupil radius (mm) for the given globe radius (mm), keeping
+    /// the result within textbook adult human bounds ([`MIN_PUPIL_DIAMETER_MM`]..=
+    /// [`MAX_PUPIL_DIAMETER_MM`] diameter, scaled by `globe_radius / 12.0`).
+    ///
+    /// Neutral pupil channels (`arousal`, `stress`, `fatigue` all `0.0` after
+    /// clamping) or non-positive/non-finite `globe_radius` return `base_radius`
+    /// bit-identically.
+    ///
+    /// Heuristic gains (guess): `+1.15 * arousal + 1.60 * stress - 0.45 * fatigue`
+    /// (mm radius @ 12 mm globe).
+    #[must_use]
+    pub fn pupil_radius(self, base_radius: f32, globe_radius: f32) -> f32 {
+        let a = self.clamped();
+        if (a.arousal == 0.0 && a.stress == 0.0 && a.fatigue == 0.0)
+            || !globe_radius.is_finite()
+            || globe_radius <= 0.0
+        {
+            return base_radius;
+        }
+        let k = globe_radius / 12.0;
+        let min_r = 0.5 * MIN_PUPIL_DIAMETER_MM * k;
+        let max_r = 0.5 * MAX_PUPIL_DIAMETER_MM * k;
+        let delta = (1.15 * a.arousal + 1.60 * a.stress - 0.45 * a.fatigue) * k;
+        (base_radius + delta).clamp(min_r, max_r)
+    }
+
     /// Modulate a [`LidShape::open`] factor (`0.0` closed .. `1.0` normal .. `1.3` wide).
     ///
     /// Heuristic gains (guess): `+0.08 * arousal`, `+0.15 * stress`, `-0.38 * fatigue`.
@@ -171,13 +197,8 @@ impl EyeRecipe {
         if a.is_neutral() {
             return;
         }
-        if a.arousal > 0.0 || a.stress > 0.0 || a.fatigue > 0.0 {
-            let k = self.anatomy.globe_radius / 12.0;
-            let min_r = 0.5 * MIN_PUPIL_DIAMETER_MM * k;
-            let max_r = 0.5 * MAX_PUPIL_DIAMETER_MM * k;
-            let delta = (1.15 * a.arousal + 1.60 * a.stress - 0.45 * a.fatigue) * k;
-            self.anatomy.pupil_radius = (self.anatomy.pupil_radius + delta).clamp(min_r, max_r);
-        }
+        self.anatomy.pupil_radius =
+            a.pupil_radius(self.anatomy.pupil_radius, self.anatomy.globe_radius);
         let blush = 0.22 * a.stress + 0.35 * a.fatigue + 0.28 * a.tear;
         if blush > 0.0 {
             self.sclera.redness = (self.sclera.redness + blush).clamp(0.0, 1.0);
@@ -214,6 +235,18 @@ mod tests {
         EyeAffect::default().apply_surface(&mut surf);
         assert_eq!(surf, surf_base);
         assert_eq!(EyeAffect::default().lid_open(1.0).to_bits(), 1.0f32.to_bits());
+        assert_eq!(
+            EyeAffect::default().pupil_radius(1.65, 12.0).to_bits(),
+            1.65f32.to_bits()
+        );
+        assert_eq!(
+            EyeAffect { tear: 1.0, ..EyeAffect::default() }.pupil_radius(1.65, 12.0).to_bits(),
+            1.65f32.to_bits()
+        );
+        assert_eq!(
+            EyeAffect { arousal: 1.0, ..EyeAffect::default() }.pupil_radius(1.65, 0.0).to_bits(),
+            1.65f32.to_bits()
+        );
     }
 
     #[test]

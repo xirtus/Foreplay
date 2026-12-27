@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use bevy_math::Vec3;
 use foreplay_eyes::pigment::{Pigment, stroma_albedo};
-use foreplay_eyes::{EyeRecipe, IrisPreset, IrisRecipe};
+use foreplay_eyes::{EyeAffect, EyeRecipe, EyeSurface, IrisPreset, IrisRecipe};
 
 use crate::face_space::{FaceParams, IrisColour};
 use crate::hair_edit::{MOST_TOUCHES, Touch};
@@ -108,6 +108,9 @@ pub struct EyeLook {
     pub white_age: f32,
     /// Pale ring at the edge of the iris, 0 .. 1.
     pub arcus: f32,
+    /// Dynamic physiological affect (`0..=1`: arousal, stress, fatigue, tear).
+    /// Neutral ([`EyeAffect::default`]) leaves the recipe, surface, and lid openness bit-identical.
+    pub affect: EyeAffect,
 }
 
 impl EyeLook {
@@ -121,63 +124,79 @@ impl EyeLook {
             IrisColour::Blue => IrisPreset::Blue,
         };
         let mut r = EyeRecipe::preset(own, seed);
-        if *self == Self::default() {
-            return r;
-        }
-        if let Some(c) = self.colour[usize::from(side < 0.0)] {
-            // The nearest preset in darkness has the build that goes with it.
-            let like = if c.outer[0] < 1.0 {
-                IrisPreset::Blue
-            } else {
-                IrisPreset::Brown
-            };
-            r.iris = IrisRecipe::preset(like, r.iris.seed);
-            r.iris.inner = Pigment::new(c.inner[0], c.inner[1]);
-            r.iris.outer = Pigment::new(c.outer[0], c.outer[1]);
-        }
-        let i: &mut IrisRecipe = &mut r.iris;
-        // Gold laid over a pale eye turns it green at once, so a pale eye
-        // takes less of it and takes it round the pupil.
-        let pale = 1.0 / (1.0 + 2.0 * i.outer.eumelanin);
-        for (p, more, gold) in [
-            (&mut i.inner, 1.0 + self.burst, 1.6 - 0.5 * pale),
-            (&mut i.outer, 1.0, 1.6 - 1.35 * pale),
-        ] {
-            p.eumelanin = (p.eumelanin * (1.1 * self.brown).exp() * more.max(0.2)
-                + 0.9 * self.brown.max(0.0))
-            .clamp(0.02, 6.5);
-            p.pheomelanin = (p.pheomelanin * more.max(0.2) + gold * self.gold).clamp(0.0, 4.0);
-        }
-        i.collarette = (i.collarette + 0.16 * self.burst_size).clamp(0.12, 0.6);
-        i.relief = (i.relief * (0.8 * self.fibres).exp()).clamp(0.2, 2.6);
-        let some = |n: u32, v: f32, most: f32| {
-            if v < 0.0 {
-                (n as f32 * (1.0 + v)).round() as u32
-            } else {
-                n + (most * v).round() as u32
-            }
+        let plain = Self {
+            affect: EyeAffect::default(),
+            ..*self
         };
-        i.crypts = some(i.crypts, self.wells, 26.0);
-        i.furrows = some(i.furrows, self.rings, 7.0);
-        i.freckles = some(i.freckles, self.spots, 12.0);
-        i.arcus = self.arcus.clamp(0.0, 1.0);
-        i.root_ring = (i.root_ring + self.rim * if self.rim < 0.0 { i.root_ring } else { 1.0 })
-            .clamp(0.0, 2.0);
-        let s = &mut r.sclera;
-        s.redness = (s.redness + 1.1 * self.redness).clamp(0.0, 1.6);
-        s.vessels = some(s.vessels, self.veins, 160.0);
-        s.age = (s.age + if self.white_age < 0.0 { 12.0 } else { 55.0 } * self.white_age)
-            .clamp(18.0, 95.0);
+        if plain != Self::default() {
+            if let Some(c) = self.colour[usize::from(side < 0.0)] {
+                // The nearest preset in darkness has the build that goes with it.
+                let like = if c.outer[0] < 1.0 {
+                    IrisPreset::Blue
+                } else {
+                    IrisPreset::Brown
+                };
+                r.iris = IrisRecipe::preset(like, r.iris.seed);
+                r.iris.inner = Pigment::new(c.inner[0], c.inner[1]);
+                r.iris.outer = Pigment::new(c.outer[0], c.outer[1]);
+            }
+            let i: &mut IrisRecipe = &mut r.iris;
+            // Gold laid over a pale eye turns it green at once, so a pale eye
+            // takes less of it and takes it round the pupil.
+            let pale = 1.0 / (1.0 + 2.0 * i.outer.eumelanin);
+            for (p, more, gold) in [
+                (&mut i.inner, 1.0 + self.burst, 1.6 - 0.5 * pale),
+                (&mut i.outer, 1.0, 1.6 - 1.35 * pale),
+            ] {
+                p.eumelanin = (p.eumelanin * (1.1 * self.brown).exp() * more.max(0.2)
+                    + 0.9 * self.brown.max(0.0))
+                .clamp(0.02, 6.5);
+                p.pheomelanin = (p.pheomelanin * more.max(0.2) + gold * self.gold).clamp(0.0, 4.0);
+            }
+            i.collarette = (i.collarette + 0.16 * self.burst_size).clamp(0.12, 0.6);
+            i.relief = (i.relief * (0.8 * self.fibres).exp()).clamp(0.2, 2.6);
+            let some = |n: u32, v: f32, most: f32| {
+                if v < 0.0 {
+                    (n as f32 * (1.0 + v)).round() as u32
+                } else {
+                    n + (most * v).round() as u32
+                }
+            };
+            i.crypts = some(i.crypts, self.wells, 26.0);
+            i.furrows = some(i.furrows, self.rings, 7.0);
+            i.freckles = some(i.freckles, self.spots, 12.0);
+            i.arcus = self.arcus.clamp(0.0, 1.0);
+            i.root_ring = (i.root_ring + self.rim * if self.rim < 0.0 { i.root_ring } else { 1.0 })
+                .clamp(0.0, 2.0);
+            let s = &mut r.sclera;
+            s.redness = (s.redness + 1.1 * self.redness).clamp(0.0, 1.6);
+            s.vessels = some(s.vessels, self.veins, 160.0);
+            s.age = (s.age + if self.white_age < 0.0 { 12.0 } else { 55.0 } * self.white_age)
+                .clamp(18.0, 95.0);
+        }
+        r.apply_affect(self.affect);
         r
     }
 
+    /// Modulates lid openness (`0.0` closed .. `1.0` normal .. `1.3` wide) with [`Self::affect`].
+    #[must_use]
+    pub fn lid_open(&self, base: f32) -> f32 {
+        self.affect.lid_open(base)
+    }
+
+    /// Modulates tear-film roughness and fatigue lid shadow with [`Self::affect`].
+    pub fn apply_surface(&self, surface: &mut EyeSurface) {
+        self.affect.apply_surface(surface);
+    }
+
     /// For looking up eyes already grown.
-    pub(crate) fn key(&self) -> [u32; 14] {
+    pub(crate) fn key(&self) -> [u32; 18] {
         let c = |p: Option<&EyeColour>| {
             p.and_then(|p| EYE_COLOURS.iter().position(|e| e == p))
                 .map_or(0, |k| k as u32 + 1)
         };
         let n = |v: f32| (v * 100.0).round() as i32 as u32;
+        let a = self.affect.clamped();
         [
             c(self.colour[0]) * 32 + c(self.colour[1]),
             n(self.brown),
@@ -193,6 +212,10 @@ impl EyeLook {
             n(self.veins),
             n(self.white_age),
             n(self.arcus),
+            n(a.arousal),
+            n(a.stress),
+            n(a.fatigue),
+            n(a.tear),
         ]
     }
 }
@@ -903,5 +926,148 @@ mod tests {
             odd.recipe(1.0, IrisColour::Brown, 5).iris.outer,
             odd.recipe(-1.0, IrisColour::Brown, 5).iris.outer
         );
+    }
+
+    #[test]
+    fn neutral_eye_affect_is_bit_identical() {
+        for (iris, preset) in [
+            (IrisColour::Brown, IrisPreset::Brown),
+            (IrisColour::Hazel, IrisPreset::Hazel),
+            (IrisColour::Green, IrisPreset::Green),
+            (IrisColour::Blue, IrisPreset::Blue),
+        ] {
+            let expected = EyeRecipe::preset(preset, 17);
+            for side in [1.0, -1.0] {
+                let got = EyeLook::default().recipe(side, iris, 17);
+                assert_eq!(got, expected);
+                assert_eq!(
+                    got.anatomy.pupil_radius.to_bits(),
+                    expected.anatomy.pupil_radius.to_bits()
+                );
+                assert_eq!(
+                    got.sclera.redness.to_bits(),
+                    expected.sclera.redness.to_bits()
+                );
+            }
+        }
+        let styled = EyeLook {
+            brown: 0.25,
+            redness: 0.15,
+            ..EyeLook::default()
+        };
+        let base = styled.recipe(1.0, IrisColour::Hazel, 9);
+        let neutral = EyeLook {
+            affect: EyeAffect::default(),
+            ..styled
+        };
+        let nan_neg = EyeLook {
+            affect: EyeAffect {
+                arousal: f32::NAN,
+                stress: -1.0,
+                fatigue: -0.0,
+                tear: f32::NEG_INFINITY,
+            },
+            ..styled
+        };
+        for l in [neutral, nan_neg] {
+            let r = l.recipe(1.0, IrisColour::Hazel, 9);
+            assert_eq!(r.anatomy.pupil_radius.to_bits(), base.anatomy.pupil_radius.to_bits());
+            assert_eq!(r.sclera.redness.to_bits(), base.sclera.redness.to_bits());
+            assert_eq!(r.iris, base.iris);
+            assert_eq!(r.sclera, base.sclera);
+            assert_eq!(l.key(), styled.key());
+            assert_eq!(l.lid_open(1.0).to_bits(), 1.0f32.to_bits());
+            let mut surf = EyeSurface::default();
+            l.apply_surface(&mut surf);
+            assert_eq!(surf, EyeSurface::default());
+        }
+    }
+
+    #[test]
+    fn eye_affect_shifts_pupil_sclera_and_lids_without_changing_mesh() {
+        use crate::face_space::EyeGlobe;
+        use crate::skin_shading::grown_eye;
+        use foreplay_eyes::{MAX_PUPIL_DIAMETER_MM, MIN_PUPIL_DIAMETER_MM, UvLayout};
+
+        let calm_look = EyeLook::default();
+        let aroused_look = EyeLook {
+            affect: EyeAffect { arousal: 0.9, ..EyeAffect::default() },
+            ..EyeLook::default()
+        };
+        let scared_look = EyeLook {
+            affect: EyeAffect { arousal: 0.6, stress: 1.0, ..EyeAffect::default() },
+            ..EyeLook::default()
+        };
+        let tired_look = EyeLook {
+            affect: EyeAffect { fatigue: 1.0, tear: 0.8, ..EyeAffect::default() },
+            ..EyeLook::default()
+        };
+
+        let calm = calm_look.recipe(1.0, IrisColour::Hazel, 5);
+        let aroused = aroused_look.recipe(1.0, IrisColour::Hazel, 5);
+        let scared = scared_look.recipe(1.0, IrisColour::Hazel, 5);
+        let tired = tired_look.recipe(1.0, IrisColour::Hazel, 5);
+
+        let (min_r, max_r) = (0.5 * MIN_PUPIL_DIAMETER_MM, 0.5 * MAX_PUPIL_DIAMETER_MM);
+        for r in [&calm, &aroused, &scared, &tired] {
+            assert!((min_r..=max_r).contains(&r.anatomy.pupil_radius));
+            assert!((0.0..=1.0).contains(&r.sclera.redness));
+        }
+        assert!(tired.anatomy.pupil_radius < calm.anatomy.pupil_radius);
+        assert!(calm.anatomy.pupil_radius < aroused.anatomy.pupil_radius);
+        assert!(aroused.anatomy.pupil_radius < scared.anatomy.pupil_radius);
+        assert!(scared.sclera.redness > calm.sclera.redness);
+        assert!(tired.sclera.redness > calm.sclera.redness);
+        assert_eq!(aroused.iris, calm.iris);
+        assert_eq!(scared.iris, calm.iris);
+
+        assert!(tired_look.lid_open(1.0) < calm_look.lid_open(1.0));
+        assert!(calm_look.lid_open(1.0) < aroused_look.lid_open(1.0));
+        assert!(aroused_look.lid_open(1.0) < scared_look.lid_open(1.0));
+
+        let mut tired_surf = EyeSurface::default();
+        tired_look.apply_surface(&mut tired_surf);
+        assert!(tired_surf.cornea_roughness < EyeSurface::default().cornea_roughness);
+        assert!(tired_surf.sclera_roughness < EyeSurface::default().sclera_roughness);
+        assert!(tired_surf.lid_shadow_top < EyeSurface::default().lid_shadow_top);
+
+        // 3D outer eyeball mesh shape is untouched across affects.
+        let layout = UvLayout::default();
+        let mesh_calm = calm.anatomy.outer_mesh(8, 12, layout);
+        for r in [&aroused, &scared, &tired] {
+            assert_eq!(r.anatomy.outer_mesh(8, 12, layout), mesh_calm);
+        }
+
+        // Cache key and grown_eye respect EyeAffect without mutating EyeGlobe mesh geometry.
+        assert_ne!(calm_look.key(), scared_look.key());
+        assert_ne!(calm_look.key(), aroused_look.key());
+        assert_ne!(calm_look.key(), tired_look.key());
+        let positions = vec![Vec3::new(0.0, 0.0, 0.012), Vec3::new(0.005, 0.0, 0.011), Vec3::new(0.0, 0.005, 0.011)];
+        let indices = vec![0, 1, 2];
+        let mk_globe = |look| EyeGlobe {
+            side: 1.0,
+            centre: Vec3::ZERO,
+            radius: 0.012,
+            gaze: Vec3::Z,
+            iris_radius: 0.00585,
+            pupil_radius: 0.00165,
+            positions: positions.clone(),
+            indices: indices.clone(),
+            upper_margin: Vec::new(),
+            lower_margin: Vec::new(),
+            look,
+        };
+        let g_calm = mk_globe(calm_look);
+        let g_scared = mk_globe(scared_look);
+        assert_eq!(g_calm.positions, g_scared.positions);
+        assert_eq!(g_calm.indices, g_scared.indices);
+        let e_calm = grown_eye(&g_calm, IrisColour::Hazel, 5);
+        let e_scared = grown_eye(&g_scared, IrisColour::Hazel, 5);
+        assert!(e_scared.anatomy.pupil_radius > e_calm.anatomy.pupil_radius);
+        assert!(e_scared.anatomy.pupil_radius <= max_r);
+        let mean_rg = |e: &foreplay_eyes::Eye| {
+            e.sclera.albedo.iter().map(|c| c.x - c.y).sum::<f32>() / e.sclera.albedo.len() as f32
+        };
+        assert!(mean_rg(&e_scared) > mean_rg(&e_calm));
     }
 }
