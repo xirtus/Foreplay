@@ -22,7 +22,7 @@ pub const WHEEL: [f32; 2] = [0.232, 0.15];
 pub const ENDS: [f32; 2] = [0.27, 1.02];
 /// The seat: the middle of its top. Then the middle of the go pedal, how far it leans, and the same of
 /// the rest for the left foot.
-pub const SEAT: Vec3 = Vec3::new(0.0, 0.895, -0.05);
+pub const SEAT: Vec3 = Vec3::new(0.0, 0.870, -0.05);
 pub const FLOOR: f32 = 0.615;
 pub const PEDAL: Vec3 = Vec3::new(-0.13, 0.700, 0.700);
 pub const PEDAL_LEANS: f32 = 0.70;
@@ -31,7 +31,7 @@ pub const REST_LEANS: f32 = 0.50;
 /// How far a pushed pedal turns.
 pub const PEDAL_PLAY: f32 = 0.20;
 /// The steering wheel: its middle, the radius of its rim, half as thick, and how far its top leans ahead.
-pub const HELM: Vec3 = Vec3::new(0.0, 1.180, 0.405);
+pub const HELM: Vec3 = Vec3::new(0.0, 1.180, 0.385);
 pub const RIM: [f32; 2] = [0.158, 0.0135];
 pub const HELM_LEANS: f32 = 1.00;
 /// The blade's stick beside the right hand: its foot, and how long it is.
@@ -95,9 +95,10 @@ pub struct Pose {
     pub helm: f32,
     /// Lean of the blade's stick, ahead and to the left, in radians.
     pub stick: [f32; 2],
-    /// How far the go pedal is pushed, 0 to 1, and how far the seat stands above its middle, in metres.
+    /// How far the go pedal is pushed, 0 to 1, and how far the seat stands above its middle and
+    /// ahead of it, in metres.
     pub gas: f32,
-    pub seat: f32,
+    pub seat: [f32; 2],
     /// Swing of the wiper from upright, and turn of the lamp on the roof.
     pub wiper: f32,
     pub beacon: f32,
@@ -105,7 +106,7 @@ pub struct Pose {
 
 impl Default for Pose {
     fn default() -> Self {
-        Self { travel: [0.0; 2], blade: 0.0, helm: 0.0, stick: [0.0; 2], gas: 0.0, seat: 0.0, wiper: REST, beacon: 0.0 }
+        Self { travel: [0.0; 2], blade: 0.0, helm: 0.0, stick: [0.0; 2], gas: 0.0, seat: [0.0; 2], wiper: REST, beacon: 0.0 }
     }
 }
 
@@ -191,7 +192,7 @@ pub fn stand(o: &Pose) -> Vec<(Group, Affine3A)> {
     v.push((Group::Stick, put(stick_turn(o.stick), STICK)));
     let (at, q) = wiper_place();
     v.push((Group::Wiper, put(q * Quat::from_rotation_z(o.wiper), at)));
-    v.push((Group::Seat, put(Quat::IDENTITY, SEAT + Vec3::Y * o.seat)));
+    v.push((Group::Seat, put(Quat::IDENTITY, SEAT + Vec3::new(0.0, o.seat[0], o.seat[1]))));
     v.push((Group::Pedal, put(Quat::from_rotation_x(PEDAL_PLAY * o.gas), PEDAL + PEDAL_HANGS)));
     v.push((Group::Rotor, put(Quat::from_rotation_y(o.beacon), BEACON)));
     v

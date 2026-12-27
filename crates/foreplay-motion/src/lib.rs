@@ -100,6 +100,7 @@ pub mod body;
 pub mod buried;
 pub mod bvh;
 pub mod combat;
+pub mod cab;
 pub mod choice;
 pub mod comfort;
 pub mod control;
