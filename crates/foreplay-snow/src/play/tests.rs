@@ -852,6 +852,9 @@ fn the_walker_builds_a_snowman_by_hand() {
     let dt = 1.0 / 60.0;
     let (mut was, mut fast, mut off, mut pain): (Option<Vec3>, f32, f32, f32) = (None, 0.0, 0.0, 0.0);
     let (mut set, mut r) = (vec![], 0.0);
+    // How head and arms turn, seen from the hips, and the most that changes from one picture to the next.
+    let mut turned: Option<([Quat; 5], [Vec3; 5])> = None;
+    let mut jumps = [0.0f32; 5];
     for n in 0..60 * 90 {
         let i = s.step(&mut p, dt);
         if s.act != 4 {
@@ -861,6 +864,17 @@ fn the_walker_builds_a_snowman_by_hand() {
         let you = p.cast.you.as_ref().unwrap();
         let (g, b) = (&you.now.wading.body, you.me.build());
         pain = pain.max(you.me.legs.strain(g).0);
+        let now = ["Head", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm"].map(|j| g.rot[0].inverse() * g.rot[b.sk.find(&[j]).unwrap()]);
+        let rate = turned.map_or([Vec3::ZERO; 5], |(was, _)| {
+            std::array::from_fn(|k| {
+                let q = now[k] * was[k].inverse();
+                if q.w < 0.0 { -q } else { q }.to_scaled_axis() / dt
+            })
+        });
+        if let Some((_, was)) = turned.filter(|_| n > 1) {
+            jumps = std::array::from_fn(|k| jumps[k].max(rate[k].distance(was[k])));
+        }
+        turned = Some((now, rate));
         if let Some(l) = you.now.load.filter(|_| p.stacks()) {
             for (k, name) in ["LeftHand", "RightHand"].into_iter().enumerate() {
                 let j = b.sk.find(&[name]).unwrap();
@@ -880,7 +894,9 @@ fn the_walker_builds_a_snowman_by_hand() {
         was = p.roller.on.then_some(p.roller.p);
         r = p.roller.r;
     }
-    println!("{set:.2?}, a ball goes at most {fast:.1} m/s, palms off by up to {off:.3}, strain {pain:.2}");
+    println!("{set:.2?}, a ball goes at most {fast:.1} m/s, palms off by up to {off:.3}, strain {pain:.2}, turning changes by {jumps:.1?} rad/s in a picture");
+    // A skater's head changes by 1.5 at most, and the arms by 4; before one movement grew into the next this was 100.
+    assert!(jumps[0] < 5.0 && jumps.iter().all(|j| *j < 9.0), "{jumps:?}");
     assert_eq!(set.len(), 3, "{set:?}");
     for w in set.windows(2) {
         let ((a, _), (b, r)) = (w[0], w[1]);

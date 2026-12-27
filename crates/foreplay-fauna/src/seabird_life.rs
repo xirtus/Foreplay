@@ -106,7 +106,11 @@ pub struct Perch {
     rest: Vec<Vec3>,
     /// What it does on the spot, for how long already, and how it holds itself.
     habit: Option<(Habit, f32)>,
-    hold: Hold,
+    /// Whether it does that with its left side; [`Perch::act`] picks one.
+    pub left: bool,
+    /// Its wings as they beat in the air, for those that open them on land.
+    arms: Option<Box<Flight>>,
+    pub(crate) hold: Hold,
     /// Its lids, and where its left eye looks at rest.
     pub eyes: Wink,
     gaze: Vec3,
@@ -236,6 +240,8 @@ impl Perch {
             turns: 0,
             rest,
             habit: None,
+            left: true,
+            arms: kind.flipper.is_none().then(|| Box::new(kind.flight(Vec3::ZERO, 0.0, 0.0))),
             hold: Hold::default(),
             eyes: Wink::default(),
             gaze: kind.eye(&body, false).1,
@@ -255,6 +261,7 @@ impl Perch {
     pub fn act(&mut self, habit: Option<Habit>) {
         self.habit = habit.map(|h| (h, 0.0));
         self.turns += 1;
+        self.left = self.turns % 2 == 0;
     }
 
     /// What it is doing on the spot.
@@ -269,9 +276,16 @@ impl Perch {
         let own = |k: f32| luck(self.rest.len() as f32 + 7.3 * self.eyes_seed, k);
         let round = mother.yaw + PI + (own(2.0) - 0.5) * 3.6;
         let near = 0.0011 * mother.leg() * (0.75 + 0.5 * own(3.0));
+        // Out of the way of her wings.
+        let wings = matches!(mother.doing(), Some(Habit::Stretch | Habit::Flap | Habit::Bathe));
+        let near = if wings { 1.9 * near } else { near };
+        let crowded = wings && (self.at - mother.at).with_y(0.0).length() < 0.8 * near;
         let place = mother.at + ahead(round) * near;
         let far = (place - self.at).with_y(0.0).length();
-        if far > 1.2 * near {
+        if crowded {
+            self.picks = 0.0;
+        }
+        if far > 1.2 * near || crowded {
             self.habit = None;
             self.goal = Some(place);
         }
@@ -313,13 +327,17 @@ impl Perch {
         let mut hold = Hold::default();
         if let Some((habit, t)) = &mut self.habit {
             *t += dt;
-            hold = habit.holds(*t, self.turns % 2 == 0);
+            hold = habit.holds(*t, self.left);
             pace = hold.pace * self.pace;
             if *t > habit.lasts() {
                 self.habit = None;
             }
         }
         self.hold.follow(&hold, soft(14.0, dt));
+        if let Some(arms) = &mut self.arms {
+            // An estimate: five beats a second.
+            arms.phase = (arms.phase + 5.0 * dt).fract();
+        }
         self.eyes.drowsy = self.eyes.drowsy.max(self.hold.doze) * f32::from(self.hold.doze > 0.02);
         if let Some(goal) = self.goal.filter(|_| self.habit.is_none() && self.hold.sit < 0.1) {
             let to = (goal - self.at).with_y(0.0);
@@ -360,7 +378,7 @@ impl Perch {
             let t = if self.picks == 0.0 { 1.0 } else { t };
             self.peck = smooth(0.05, 0.30, t) * smooth(0.98, 0.62, t);
         } else {
-            self.peck *= (-8.0 * dt).exp();
+            self.peck = (self.peck * (-8.0 * dt).exp()).max(hold.dip);
         }
         self.watch(dt);
     }
@@ -455,13 +473,15 @@ impl Perch {
         let lain = rest[0].with_y(rest[6].y + (self.rise + bob) * (1.0 - self.under));
         let sits = rest[0].with_y(rest[6].y + self.rise + 0.4 * bob);
         let hip = stood.lerp(lain, float).lerp(sits, hold.sit * dry);
+        // One with a long neck bends that, not its back.
+        let [lean, bend] = if self.kind.stand.marks[0] > 240.0 && self.leg() > 350.0 { [0.79, 1.52] } else { [0.95, 0.45] };
         let breath = 0.008 * (self.time * 3.4).sin();
         let nose = Quat::from_rotation_x(-self.nose * self.under);
         let wave = Quat::from_rotation_x(self.tilt.x) * Quat::from_rotation_z(self.tilt.y);
         let trunk = nose
             * wave
             * Quat::from_rotation_x(
-                0.95 * down * (1.0 - 0.6 * float) + 0.05 * go + breath + self.level * float.max(squats)
+                lean * down * (1.0 - 0.6 * float) + 0.05 * go + breath + self.level * float.max(squats)
                     + hold.stoop,
             )
             * Quat::from_rotation_z(0.09 * go * beat.sin() + hold.lean);
@@ -469,7 +489,7 @@ impl Perch {
         let nape = trunk
             * Quat::from_rotation_y(0.3 * self.look.x * (1.0 - down).max(0.0) + hold.round)
             * Quat::from_rotation_x(
-                0.45 * down * (1.0 + float) + nod
+                bend * down * (1.0 + float) + nod
                     - 0.85 * self.level * float.max(squats) * (1.0 - 0.8 * self.under)
                     + hold.neck,
             );
@@ -553,6 +573,9 @@ impl Perch {
                 let [ahead, up] = raked(s);
                 walks += vec3(0.0, up, ahead) * long;
             }
+            if let Some((_, far)) = self.hold.reach.filter(|r| r.0 == i) {
+                walks += vec3(0.0, 0.10, -0.62) * long * far;
+            }
             // The knee under the feathers takes part of every step.
             let mut hip_at = spine[0].1 + spine[0].0 * (hip - rest[0]);
             hip_at.z += 0.55 * on * go * (1.0 - self.float);
@@ -604,6 +627,53 @@ impl Perch {
             stream: Vec3::ZERO,
             effort: Effort::default(),
         }
+    }
+}
+
+impl Perch {
+    /// Which wing is open, the left and the right: with one it wears that
+    /// [`Kind::winged`] and is posed by [`Perch::pose_winged`].
+    #[must_use]
+    pub fn opens(&self) -> [bool; 2] {
+        self.hold.wings.map(|w| self.arms.is_some() && w > 0.12)
+    }
+
+    /// The bones of [`Kind::winged`]: those of [`Perch::pose`], and four of each wing.
+    #[must_use]
+    pub fn pose_winged(&self) -> Pose {
+        let mut pose = self.pose();
+        let Some(arms) = &self.arms else { return pose };
+        let (trunk, on) = pose.joints[0];
+        let (turn, from, to) = self.kind.girdle();
+        let root = to * 0.001 - self.rest[0] * 0.001;
+        // From the shoulder out to the flank, on which a shut one lies.
+        let shape = self.kind.shape(false).marks;
+        let body = self.kind.trunk(false);
+        let wide = body.at(shape[0] + 0.3 * (shape[1] - shape[0]), PI * 0.5).x.abs() - self.kind.arm.shoulder.x;
+        for (i, open) in self.hold.wings.into_iter().enumerate() {
+            let side = [1.0, -1.0][i];
+            let shut = smooth(0.55, 0.12, open);
+            let mut one = (**arms).clone();
+            one.settle = 1.0 - 0.62 * open.clamp(0.0, 1.0);
+            one.beat = self.hold.beat;
+            one.strain = 1.0;
+            let air = one.pose();
+            let (body, at) = air.joints[0];
+            for k in 3 + 4 * i..7 + 4 * i {
+                let (q, p) = air.joints[k];
+                // As it is against the trunk in the air, so it is on the ground.
+                // They open from its flank, and one that lies in the dust lets
+                // them hang into it.
+                let hang = Quat::from_rotation_x(0.75 * smooth(0.62, 0.20, open))
+                    * Quat::from_rotation_z(-side * (0.75 * self.hold.sit).max(1.25 * shut));
+                let own = one.rest[3 + 4 * i];
+                let place = one.rest[0] + body.inverse() * (p - at);
+                let place = own + hang * (place - own) + Vec3::X * side * wide.max(0.0) * 0.001 * shut;
+                let off = root + turn * (place - from * 0.001);
+                pose.joints.push((trunk * turn * hang * body.inverse() * q * turn.inverse(), on + trunk * off));
+            }
+        }
+        pose
     }
 }
 
@@ -1112,15 +1182,17 @@ impl Life {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cormorant, eagle, fowl, frigatebird, griffon, gull, pelican, tern, vulture};
+    use crate::{cormorant, crane, eagle, fowl, frigatebird, griffon, gull, hawk, pelican, tern, vulture};
 
-    const ALL: [&Kind; 8] = [
+    const ALL: [&Kind; 10] = [
         &gull::WESTERN,
         &pelican::CALIFORNIAN,
         &cormorant::DOUBLE_CRESTED,
         &tern::ELEGANT,
         &frigatebird::MAGNIFICENT,
         &eagle::GOLDEN,
+        &hawk::RED_TAILED,
+        &crane::SANDHILL,
         &vulture::TURKEY,
         &griffon::WHITE_BACKED,
     ];

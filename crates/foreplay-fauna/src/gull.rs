@@ -359,6 +359,7 @@ pub static WESTERN: Kind = Kind {
         arm: 215.0,
         lance: 0.0,
         small: 1.0,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[
@@ -430,7 +431,7 @@ pub static WESTERN: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 320.0,
-        boots: false,
+        boots: 0.0,
     },
     paint,
     manner: Manner {

@@ -5,6 +5,7 @@
 //! is, and the leg above it bends to reach it. In the air it swings to where
 //! the body will need it next.
 
+use crate::muzzle::Grin;
 use crate::plan::{Gait, Leg, Plan, bone, dice};
 use crate::toes::{FLAT, Toes};
 use bevy_math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -17,13 +18,14 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 mod curls;
 mod eyes;
+mod faces;
 mod hunt;
 pub use hunt::{Part, Pull, Trunk};
 pub(crate) use hunt::WIDE;
 mod sits;
 mod stretches;
 
-pub use eyes::Glance;
+pub use eyes::{Blinker, Glance, Sleep};
 
 /// What the head is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -244,6 +246,10 @@ pub struct Walker {
     /// How far its jaws are open, in radians, how fast they open, and how far it was
     /// told to.
     gape: [f32; 3],
+    /// How its lips are drawn.
+    grin: Grin,
+    /// What it feels, once it was told.
+    face: Option<faces::Face>,
     /// Prey that it drags along.
     load: Option<hunt::Load>,
     /// Where long hair blows, with its speed.
@@ -442,6 +448,8 @@ impl Walker {
             bound: 0.0,
             along: [0.0; 4],
             gape: [0.0; 3],
+            grin: Grin::default(),
+            face: None,
             load: None,
             stream: (Vec3::ZERO, Vec3::ZERO),
             time: 0.0,
@@ -601,6 +609,9 @@ impl Walker {
             self.reins(dt / parts);
         }
         self.glances(dt, want);
+        if self.face.as_mut().is_some_and(|face| !face.step(dt)) {
+            self.face = None;
+        }
         // It is told every step how far to open its jaws.
         self.gape[2] = 0.0;
     }
@@ -1546,17 +1557,22 @@ impl Walker {
             // An ear that hangs only swings.
             let free = if self.plan.skin.dog.is_some_and(|d| d.fold.is_some()) { 0.25 } else { 1.0 };
             let (turned, back) = (turned * free, back * free);
+            let hangs = hang * free * aside * (1.0 - self.alarm);
+            let own = Quat::from_rotation_x(back) * Quat::from_rotation_y(turned) * Quat::from_rotation_z(-side * hangs);
             self.joint(
                 &mut pose,
                 id,
-                Quat::from_rotation_x(back)
-                    * Quat::from_rotation_y(turned)
-                    * Quat::from_rotation_z(-side * hang * free * aside * (1.0 - self.alarm)),
+                self.face.as_ref().map_or(own, |face| face.ear(id - bone::EAR_L, own, [turned, back, hangs])),
             );
         }
         // The tail hangs and flicks; in alarm it goes up like a flag.
         let beat = self.time * 0.31 + self.plan.seed as f32 * 0.61;
-        let flick = (1.0 - (beat.fract() * 6.0 - 1.0).abs()).max(0.0) * (self.time * 26.0).sin();
+        // A wild dog does not flick at flies: its tail only sways a little.
+        let flick = if self.plan.is_dog() {
+            0.22 * (self.time * 1.7 + self.plan.seed as f32).sin()
+        } else {
+            (1.0 - (beat.fract() * 6.0 - 1.0).abs()).max(0.0) * (self.time * 26.0).sin()
+        };
         let wag = 0.35 * flick * (1.0 - self.alarm) + 0.3 * self.alarm * (TAU * self.phase).sin();
         self.joint(
             &mut pose,
@@ -1628,6 +1644,7 @@ impl Walker {
         if let Some(jaw) = self.plan.jaw() {
             self.joint(&mut pose, jaw, Quat::from_rotation_x(self.gape[0]));
             self.plan.opens(&mut pose, crate::jaws::wide(self.gape[0]));
+            self.plan.grins(&mut pose, &self.lips());
         }
         self.plan.sees(&mut pose, crate::jaws::wide(self.gape[0]), &self.glance());
         for i in 0..4 {

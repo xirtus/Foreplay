@@ -318,6 +318,7 @@ pub static ELEGANT: Kind = Kind {
         arm: 135.0,
         lance: 0.1,
         small: 1.0,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[
@@ -389,7 +390,7 @@ pub static ELEGANT: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 215.0,
-        boots: false,
+        boots: 0.0,
     },
     paint,
     manner: Manner {

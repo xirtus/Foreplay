@@ -15,11 +15,12 @@ use super::{sports, wardrobe, DynDraw};
 use crate::grounds::{Field, Floor};
 use crate::layout::Layout;
 use crate::mesh::Mesh;
+use crate::workers::Away;
 use bevy_math::{Mat4, Quat, Vec2, Vec3};
 use foreplay_gameplay::WorldQuery;
 use foreplay_motion::ball::{Ball, Goal, Make};
 use foreplay_motion::footbag::{self, Circle, Hacker};
-use foreplay_motion::goalie::Goalie;
+use foreplay_motion::goalie::{self, Goalie};
 use foreplay_motion::hockey::{self, Icing, Match, Rink, Shinny, Skater};
 use foreplay_motion::ice::Runners;
 use foreplay_motion::soccer::{self, Footballer, Kickabout, Playing};
@@ -237,21 +238,46 @@ impl Gear {
         Self { kit, size, stick: Arc::new(stick), runner: Arc::new(runner) }
     }
 
-    fn draws<'a>(&'a self, now: &'a Icing, keeps: Option<&'a Goalie>, world: Mat4) -> impl Iterator<Item = DynDraw> + 'a {
+    fn draws<'a>(&'a self, now: &'a Icing, shields: &'a [goalie::Gear], world: Mat4) -> impl Iterator<Item = DynDraw> + 'a {
         let put = move |mesh: &Arc<Mesh>, (at, turn): (Vec3, Quat)| DynDraw { skin: None, mesh: mesh.clone(), model: world * Mat4::from_rotation_translation(turn, at) };
         let runners = now.edges.iter().flatten().map(move |e| put(&self.runner, e.frame(self.size)));
-        let shields = self.kit.iter().zip(keeps).flat_map(move |(k, g)| k.shields(g.gear(), world));
+        let shields = self.kit.iter().flat_map(move |k| k.shields(shields, world));
         runners.chain([put(&self.stick, now.stick.frame())]).chain(shields)
     }
 }
 
 /// Somebody with a body who follows the game.
 struct Friend {
+    who: Away<Box<Posed>>,
+    /// As last drawn, and where they were then.
+    seen: Option<(Vec<DynDraw>, Vec3)>,
+}
+
+/// What it takes to pose somebody.
+struct Posed {
     body: GamePerson,
     me: Athlete,
     gear: Option<Gear>,
-    /// As last drawn, and where they were then.
+    /// Since somebody last looked.
     seen: Option<(Vec<DynDraw>, Vec3)>,
+}
+
+impl Friend {
+    fn new(body: GamePerson, me: Athlete, gear: Option<Gear>) -> Self {
+        Self { who: Away::new(Box::new(Posed { body, me, gear, seen: None })), seen: None }
+    }
+}
+
+impl Posed {
+    /// Takes the pose of `now` on a field placed by `world`, in the world `at`; `shields` are the things of a goalkeeper.
+    fn pose(&mut self, now: Now<'_>, shields: &[goalie::Gear], world: Mat4, at: Vec3, t: f32, near: bool) {
+        let kit = self.gear.as_mut().and_then(|g| g.kit.as_mut());
+        let (mut draws, _) = show(&mut self.body, &mut self.me, kit, now, world, t, None, near);
+        if let (Some(gear), Now::Ice(now)) = (&self.gear, now) {
+            draws.extend(gear.draws(now, shields, world));
+        }
+        self.seen = Some((draws, at));
+    }
 }
 
 enum Comes {
@@ -416,11 +442,11 @@ impl Game {
             match c {
                 Comes::Body(body, me) => {
                     let gear = self.gear(&body, &me, i);
-                    self.friends[i] = Some(Friend { body: *body, me: *me, gear, seen: None });
+                    self.friends[i] = Some(Friend::new(*body, *me, gear));
                 }
                 Comes::Clothes(c) => {
                     if let Some(f) = &mut self.friends[i] {
-                        f.body.change_into(*c);
+                        f.who.wait().body.change_into(*c);
                     }
                 }
             }
@@ -443,7 +469,8 @@ impl Game {
     }
 
     fn begin(&mut self) {
-        let builds = self.friends.iter().flatten().map(|f| f.me.build().clone());
+        let builds: Vec<_> = self.friends.iter_mut().flatten().map(|f| f.who.wait().me.build().clone()).collect();
+        let builds = builds.into_iter();
         self.play = Some(if self.name == "soccer" {
             let homes = [Vec3::new(-2.6, 0.0, 3.0), Vec3::new(2.8, 0.0, 0.5), Vec3::new(-0.8, 0.0, -3.6)];
             let players = builds.zip(homes).enumerate().map(|(i, (b, at))| Footballer::new(b, at, 1.0 + 2.0 * i as f32, 0.72 + 0.08 * i as f32, i as u32 + 3)).collect();
@@ -687,7 +714,8 @@ impl Game {
         Some((self.frame(play.len() - 1).transform_point3(at), yaw + self.field.heading(), self.field.turn * v))
     }
 
-    fn draws(&mut self, eye: Vec3, t: f32, frame: u64) -> Vec<DynDraw> {
+    /// With `aside` they take their poses on threads of their own, and until one is ready the last one goes along with them.
+    fn draws(&mut self, eye: Vec3, t: f32, frame: u64, aside: bool) -> Vec<DynDraw> {
         let mut out = Vec::new();
         let far = self.field.at.distance(eye);
         if far > 160.0 {
@@ -715,19 +743,36 @@ impl Game {
                 d if d < 30.0 => 1,
                 _ => 3,
             };
-            if let Some((seen, was)) = &f.seen
-                && !(frame + i as u64).is_multiple_of(every)
-            {
-                let by = Mat4::from_translation(at - *was);
-                return seen.iter().map(|d| DynDraw { skin: None, mesh: d.mesh.clone(), model: by * d.model }).collect();
+            let near = d < if many { 7.0 } else { 15.0 };
+            let shields = play.keeper(i).map_or(&[][..], Goalie::gear);
+            let due = f.seen.is_none() || (frame + i as u64).is_multiple_of(every);
+            if aside && f.seen.is_some() {
+                if let Some(who) = f.who.here() {
+                    f.seen = who.seen.take().or(f.seen.take());
+                    if due {
+                        who.body.from = d;
+                        let shields = shields.to_vec();
+                        match play.now(i) {
+                            Now::Ground(now) => {
+                                let now = now.clone();
+                                f.who.send(move |w| w.pose(Now::Ground(&now), &shields, world, at, t, near));
+                            }
+                            Now::Ice(now) => {
+                                let now = now.clone();
+                                f.who.send(move |w| w.pose(Now::Ice(&now), &shields, world, at, t, near));
+                            }
+                        }
+                    }
+                }
+            } else if due {
+                let who = f.who.wait();
+                who.body.from = d;
+                who.pose(play.now(i), shields, world, at, t, near);
+                f.seen = who.seen.take();
             }
-            let kit = f.gear.as_mut().and_then(|g| g.kit.as_mut());
-            let (mut draws, _) = show(&mut f.body, &mut f.me, kit, play.now(i), world, t, None, d < if many { 7.0 } else { 15.0 });
-            if let (Some(gear), Now::Ice(now)) = (&f.gear, play.now(i)) {
-                draws.extend(gear.draws(now, play.keeper(i), world));
-            }
-            f.seen = Some((draws.clone(), at));
-            draws
+            let Some((seen, was)) = &f.seen else { return Vec::new() };
+            let by = Mat4::from_translation(at - *was);
+            seen.iter().map(|d| DynDraw { model: by * d.model, ..d.clone() }).collect()
         });
         out.extend(all.into_iter().flatten());
         out
@@ -794,6 +839,9 @@ fn show(body: &mut GamePerson, me: &mut Athlete, kit: Option<&mut Worn>, now: No
 #[derive(Default)]
 pub struct Games {
     pub all: Vec<Game>,
+    /// Friends take their poses beside the game, which never waits for them. How they stand then goes by the time that
+    /// takes: not for pictures that must come out the same.
+    pub aside: bool,
     frame: u64,
     keys: Keys,
 }
@@ -907,8 +955,8 @@ impl Games {
 
     pub fn draws(&mut self, eye: Vec3, t: f32) -> Vec<DynDraw> {
         self.frame += 1;
-        let frame = self.frame;
-        crate::workers::each_mut(&mut self.all, |_, g| g.draws(eye, t, frame)).into_iter().flatten().collect()
+        let (frame, aside) = (self.frame, self.aside);
+        crate::workers::each_mut(&mut self.all, |_, g| g.draws(eye, t, frame, aside)).into_iter().flatten().collect()
     }
 
     /// The player's own body at play; `walks` is how the walk has it, in the
@@ -925,7 +973,7 @@ impl Games {
         let kit = guest.gear.as_mut().and_then(|g| g.kit.as_mut());
         let (mut draws, eyes) = show(body, &mut guest.me, kit, play.now(me), frame, t, Some((walks, share)), true);
         if let (Some(gear), Now::Ice(now)) = (&guest.gear, play.now(me)) {
-            draws.extend(gear.draws(now, None, frame));
+            draws.extend(gear.draws(now, &[], frame));
         }
         guest.eyes = Some(eyes);
         Some(draws)
@@ -957,7 +1005,7 @@ mod tests {
                 let (i, c) = g.rx.as_ref().unwrap().recv().unwrap();
                 let Comes::Body(body, me) = c else { panic!("clothes first") };
                 let gear = g.gear(&body, &me, i);
-                g.friends[i] = Some(Friend { body: *body, me: *me, gear, seen: None });
+                g.friends[i] = Some(Friend::new(*body, *me, gear));
             }
             g.begin();
             let eye = g.field.at + Vec3::new(3.0, 1.6, 5.0);
@@ -974,14 +1022,24 @@ mod tests {
             }
             println!("{} at {}: {kicks} kicks in a minute, feet {off:.3} m off the ground", g.name, g.field.at);
             assert!(kicks > 6 && off < 0.05);
-            let draws = g.draws(eye, 60.0, 0);
+            let draws = g.draws(eye, 60.0, 0, false);
             let began = std::time::Instant::now();
             for i in 1..=10 {
-                g.draws(eye, 60.0 + i as f32 * DT, i);
+                g.draws(eye, 60.0 + i as f32 * DT, i, false);
             }
             println!("{} points in {} pieces, {:.1} ms to pose them", draws.iter().map(|d| d.mesh.vertices.len()).sum::<usize>(), draws.len(), began.elapsed().as_secs_f32() * 100.0);
             assert!(draws.iter().filter(|d| d.mesh.vertices.len() > 18_000).count() >= g.names.len());
             assert!(draws.iter().all(|d| d.mesh.vertices.iter().all(|v| v.pos.iter().all(|x| x.is_finite()))));
+            // Beside the game nobody is missing meanwhile, and they still take new poses.
+            let mut looks = std::collections::HashSet::new();
+            for i in 12..=30 {
+                g.step(DT, eye, Keys::default(), &world);
+                let aside = g.draws(eye, 60.0 + i as f32 * DT, i, true);
+                assert_eq!(aside.len(), draws.len());
+                looks.extend(aside.iter().filter(|d| d.mesh.vertices.len() > 18_000).map(|d| Arc::as_ptr(&d.mesh)));
+                g.friends.iter_mut().flatten().for_each(|f| assert!(f.who.wait().me.build().size > 0.0));
+            }
+            assert!(looks.len() > 2 * g.names.len(), "{} looks", looks.len());
         }
     }
 

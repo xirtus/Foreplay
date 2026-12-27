@@ -654,6 +654,39 @@ In the showcase the passers-by go by it (`play/crowd.rs`): the bar, the ball, an
 company come and dance on the next bar; clear it and they finish, bow and part. The band on
 the plaza sets it while it plays. The player still changes kind by the game's own modes.
 
+### Something new (`invent.rs`, `reach.rs`)
+
+`invent` answers two questions about a situation nobody recorded.
+
+*What to do.* A situation is a few numbers, and every response (duck, catch, turn away) has soft
+bells in that space that say how much it is called for. `Reacts` lets the responses compete for the
+parts of the body they need. Those that want the same part push each other out, and what is going on
+stays until something pulls 1.35 times as hard; those that do not get in each other's way go on
+together. How fast a response comes up (a quarter of a second) and how much people differ in taste
+(12 %) are our own choice.
+
+*How to do it.* A `Family` holds takes of one kind of movement, each with the situation it was done
+in, and makes a new one by [kriging](https://doi.org/10.1145/1073204.1073313): the nearest takes
+count most, and time is mixed piece by piece so that the moment of touch stays the moment of touch.
+
+`reach` is the first family: 60 reaches of one person who stood still, with either hand, from 0.3 to
+1.7 m high (CMU motion capture, subject 144, takes 22 to 25; mocap.cs.cmu.edu, funded by NSF
+EIA-0196217). Each left out and made anew from the others:
+
+| | made against real | two real ones for places less than 5 cm apart |
+|---|---|---|
+| hand, before it is corrected | 1.7 cm (half), 4.8 cm (nine of ten) | |
+| turn of a joint | 7.3 degrees (half) | 9.4 degrees (half of 8 pairs) |
+
+The hand is then brought to the very place by back and arm together. Things nearer than about 0.6 m
+were not recorded: there the elbow bends more than a person may do it. Nobody in the takes crouches
+for a thing less than 1.47 arms' lengths from the shoulder, so neither does one who reaches so.
+
+From one thing straight to the next (`Reach::enter`, then every picture through `Flow`), five in a
+row between 0.3 and 1.6 m high: the weight stays over the feet at every moment, and chest and head
+change their speed by at most 1.9 rad/s from one picture to the next (a skater doing tricks: 1.7).
+`Flow` turns hips, back and neck over to the next thing no faster than the fastest of the 60.
+
 ### Measured on a Genny person
 
 Same 19 s wish script, same 28 recorded clips (with mirrors), slide measured
@@ -779,6 +812,15 @@ and `pushes()` says where its middle is by then. `Playing::rolls` lets the finge
 (`Athlete::pose_round`). `Lift` and `Set` pick such a ball (or, with `block`, a block) up, carry it
 before the belly and put it down. `palms` lays both hands where a game wants them.
 
+One movement grows into the next. The body goes through `flow::Flow` (`Flow::body`) before the hands are
+put where they belong, and the arms after it (`Flow::arms`), so every joint keeps its speed over a join
+and a hand that lets go moves on from where it is. Who is told what comes next while still bent stays
+bent: `Order::Lift` while they push takes them straight from rolling the ball to lifting it, and the next
+take starts where their back already is. The eyes go to the next thing before the body does. The back
+comes up at 111 degrees a second at most, the fastest in the CMU takes below. The snowman test
+(`the_walker_builds_a_snowman_by_hand`) holds how much a joint's turning may change from one
+picture to the next: 5 radians a second for the head, 9 for the arms.
+
 With `shovel` set they take a shovel that stands in the snow before them. `Dig(depth)` cuts,
 `Heave(turn)` throws to the side and `Lay(spot)` puts a load down. `Playing::shovel` says where the
 blade is, how fast it goes and when the load leaves; the snow or sand does the rest
@@ -811,7 +853,8 @@ radians, 0.60 to 2.00 on one at the shins) and how quickly one goes back (0.34 s
 rolls a ball first heaps up one of 17 cm radius, how far somebody bends over it and how much slower
 they turn then, how long setting down takes (1.35 s), how high a load is carried, and with a
 shovel: how the back turns to throw to the side and how it is taken out of the snow. For the igloo:
-that the next block lies ready, cut from the floor, and how low somebody ducks.
+that the next block lies ready, cut from the floor, and how low somebody ducks. For the joins: how heavy
+the snow of a ball is (400 kg in a cubic metre), how high a block is, and how much of the balance the hips do (`SWAYS`).
 
 Clothes for it are "snow pants" (hems hooked to the boots) and "ski jacket". To look at it:
 `cargo run --release -p foreplay-showcase --example snowplay_stills -- OUT.ppm wade 5 480 270 3`,

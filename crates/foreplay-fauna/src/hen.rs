@@ -245,7 +245,7 @@ fn hen_hair(q: Vec3) -> Hair {
 }
 
 static ARM: Arm = Arm {
-    shoulder: vec3(33.0, -103.0, -144.0),
+    shoulder: vec3(33.0, -6.0, -144.0),
     front: &less::<7, 2>(COCK.arm.front, WING),
     thick: &less::<5, 2>(COCK.arm.thick, WING),
     chord: COCK.arm.chord * WING,
@@ -341,6 +341,7 @@ pub static HEN: Kind = Kind {
         arm: 154.0,
         lance: 0.95,
         small: 0.80,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &less::<5, 2>(COCK.reach, WING),

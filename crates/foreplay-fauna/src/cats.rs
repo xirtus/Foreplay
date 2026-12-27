@@ -90,13 +90,13 @@ pub(crate) const PUMA: Face = Face {
     nose: [[0.0, 5.9, 42.5], [0.0, 7.5, 17.7]],
     wing: [20.3, -5.4, 28.2],
     iris: [34.4, -79.0, 74.7],
-    lip: [0.0, 1.2, 2.3],
-    corner: [25.1, -42.6, -3.4],
-    chin: [0.0, -4.3, -22.3],
-    crown: [0.0, -133.7, 128.3],
+    lip: [0.0, 1.2, 9.0],
+    corner: [25.1, -42.6, 3.0],
+    chin: [0.0, -4.3, -17.0],
+    crown: [0.0, -133.7, 133.0],
     pad: [38.2, -19.8, 14.7],
     cheek: [68.4, -117.3, 47.3],
-    ear: [[65.0, -196.6, 81.4], [85.7, -215.5, 178.8]],
+    ear: [[64.0, -196.6, 86.0], [83.5, -215.5, 184.0]],
     cup: [0.30, 0.40],
     ball: 13.9,
 };
@@ -121,15 +121,15 @@ pub(crate) const LIONESS: Face = Face {
 pub(crate) const LION: Face = Face {
     tip: [0.0, 12.0, 60.0],
     nose: [[0.0, 5.0, 76.0], [0.0, 14.0, 30.0]],
-    wing: [44.0, -19.0, 51.0],
+    wing: [42.0, -19.0, 51.0],
     iris: [60.0, -131.0, 135.0],
     lip: [0.0, 8.0, -3.0],
-    corner: [58.0, -78.0, -26.0],
+    corner: [62.0, -78.0, -26.0],
     chin: [0.0, 2.0, -60.0],
     crown: [0.0, -215.0, 228.0],
-    pad: [74.0, -31.0, 6.0],
+    pad: [86.0, -31.0, 6.0],
     cheek: [111.0, -177.0, 70.0],
-    ear: [[147.5, -288.8, 135.2], [187.2, -342.3, 231.7]],
+    ear: [[159.0, -288.8, 135.2], [206.0, -342.3, 231.7]],
     cup: [0.36, 0.40],
     ball: 19.5,
 };
@@ -596,13 +596,26 @@ impl Plan {
 
     /// A tiger.
     pub fn tiger(seed: u64) -> Self {
+        Self::tiger_with(seed, AnimalEye::Tiger)
+    }
+
+    /// A white tiger: a Bengal tiger that makes no yellow and red pigment, so
+    /// that its coat is cream, its stripes are dark brown, its eyes blue and
+    /// its nose is pink. Its body is that of any other tiger.
+    pub fn white_tiger(seed: u64) -> Self {
+        let mut plan = Self::tiger_with(seed, AnimalEye::WhiteTiger);
+        plan.skin.pale = true;
+        plan
+    }
+
+    fn tiger_with(seed: u64, sight: AnimalEye) -> Self {
         let build = TIGER_BUILD;
         Self::cat(
             seed,
             &Kind {
                 name: "tiger",
                 who: Cat::Tiger,
-                sight: AnimalEye::Tiger,
+                sight,
                 face: TIGER,
                 build,
                 bare: Some(crate::lion_body::TIGER),

@@ -104,7 +104,20 @@ impl Skin {
             Wild::Bear => self.bear_at(&place),
             Wild::Raccoon => self.raccoon_at(&place, bones),
             Wild::Mouse => self.mouse_at(&place, bones),
-            Wild::Wolf { male } => self.wolf_at(&place, bones, male),
+            Wild::Wolf { male } => {
+                let mut spot = self.wolf_at(&place, bones, male);
+                if self.lean && on != bone::HEAD {
+                    // As long as on the fuller wolves, but its legs and tail are
+                    // bare of flesh and have more, and so has his neck.
+                    spot.hair *= match on {
+                        bone::TAIL => 1.50,
+                        bone::NECK | bone::NAPE | bone::CHEST if male => 1.55,
+                        _ if on >= bone::LEGS => 1.25 + 0.55 * smooth(0.40, 0.20, place.q.y),
+                        _ => 1.0,
+                    };
+                }
+                spot
+            }
             Wild::Dog => self.dog_at(&place, &self.dog.expect("a dog has a look")),
             Wild::Coyote => self.coyote_at(&place, bones),
             Wild::Fox => self.fox_at(&place, bones),

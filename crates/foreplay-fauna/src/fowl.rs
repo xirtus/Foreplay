@@ -476,8 +476,8 @@ fn cut(q: f32, r: f32) -> Option<Cut> {
             let long = level(
                 &[
                     [0.2, 13.0],
-                    [0.35, 34.0],
-                    [0.55, 66.0],
+                    [0.35, 46.0],
+                    [0.55, 78.0],
                     [0.8, 98.0],
                     [1.0, 98.0],
                     [1.1, 82.0],
@@ -489,6 +489,8 @@ fn cut(q: f32, r: f32) -> Option<Cut> {
                 fall: 0.85 * smooth(0.55, 1.1, q) * smooth(0.05, 0.7, r) * (1.0 - front),
                 base: 0.3 + 13.0 * smooth(0.52, 0.76, q) * (1.0 - front) * side,
                 lift: (1.5 + 0.055 * long) * smooth(0.10, 0.60, q),
+                // Slender on the neck, where each is a ridge of its own.
+                half: 0.9 + 0.019 * long,
                 ..hackle(long * (1.0 - 0.42 * front.max(0.9 * side)))
             }
         }
@@ -554,7 +556,7 @@ fn paint(s: Spot) -> Vec3 {
             red.lerp(BLACK, bar) * tone
         }
         LINING => vec3(0.020, 0.016, 0.014) * tone,
-        THIGH => vec3(0.0125, 0.0115, 0.0110) * tone,
+        THIGH => vec3(0.0085, 0.0080, 0.0080) * tone,
         _ => {
             let run = spots(vec2(2.2 * s.u + 61.0 * s.own, 5.0 * s.v.abs() - 4.0 * s.u));
             let tone = tone * (1.0 + 0.16 * run);
@@ -570,8 +572,10 @@ fn paint(s: Spot) -> Vec3 {
                         0.18 + 0.62 * low * smooth(0.3, 0.8, s.u) + 0.25 * edge,
                     );
                     // Dark along the shaft of the lowest.
-                    let c = c.lerp(BLACK, shaft * (0.34 + 0.32 * low) * smooth(0.95, 0.70, s.u));
-                    c * (0.55 + 0.45 * smooth(0.15, 0.6, s.u))
+                    let c = c.lerp(BLACK, shaft * (0.44 + 0.22 * low) * smooth(0.95, 0.70, s.u));
+                    // Each its own shade, and barbs that catch the light one by one.
+                    let c = c.lerp(rust * 0.6, 0.55 * smooth(0.5, 1.0, s.own));
+                    c * (0.40 + 0.72 * smooth(0.25, 0.85, s.u)) * (1.0 + 0.22 * run)
                 }
                 Part::Back => red * 1.15,
                 Part::Saddle => {
@@ -669,7 +673,7 @@ pub(crate) fn skin(q: Vec3) -> (Vec3, f32) {
 }
 
 static ARM: Arm = Arm {
-    shoulder: vec3(38.0, -120.0, -168.0),
+    shoulder: vec3(38.0, -6.0, -168.0),
     front: &[
         [-16.0, 22.0],
         [14.0, 6.0],
@@ -1034,6 +1038,7 @@ pub static COCK: Kind = Kind {
         arm: 158.0,
         lance: 0.9,
         small: 0.72,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[
@@ -1112,7 +1117,7 @@ pub static COCK: Kind = Kind {
             blot: (Vec3::ZERO, 0.0),
         },
         tucked: 330.0,
-        boots: false,
+        boots: 0.0,
     },
     paint,
     manner: Manner {

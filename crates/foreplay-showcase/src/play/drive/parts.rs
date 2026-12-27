@@ -4,6 +4,9 @@
 //! Working a car out takes some ten seconds, so that is done once, beside the game, and kept in a
 //! file; the cars appear on the shoulder of the coast road as they get ready.
 
+mod afar;
+
+use self::afar::{Afar, Kept, rubber};
 use super::airbag::{self, Bag};
 use super::cracks::{self, Web};
 use super::{Garage, spot_on};
@@ -12,7 +15,10 @@ use crate::mesh::{Mesh, Vertex, mat};
 use crate::play::{Texture, TexturedDraw};
 use bevy_math::{Mat4, Quat, Vec3};
 use foreplay_crumple::cycles::{CYCLES, Goes, Stand};
+pub use self::afar::{Shelf, looks};
+pub(in crate::play) use self::afar::WHOLE;
 use foreplay_crumple::kit::{Car, Finish, Trim};
+use foreplay_crumple::afar::Far;
 use foreplay_crumple::live::{Pattern, Scrap, Skin};
 use foreplay_crumple::{CARS, live};
 use foreplay_gameplay::vehicle::seat;
@@ -20,7 +26,8 @@ use foreplay_gameplay::vehicle::shell::Shell;
 use foreplay_gameplay::{Vehicle, VehicleArchetype, WorldQuery};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
-use std::sync::{Arc, LazyLock};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 const NAME: &str = "car-";
 
@@ -77,6 +84,13 @@ fn ready(k: usize) -> Pattern {
     p
 }
 
+/// The same with its lighter ones for looking at from further off.
+fn ready_afar(k: usize) -> (Arc<Pattern>, Arc<Afar>) {
+    let p = ready(k);
+    let light = Afar::new(&p, Shell::origin_of(&p), k >= CARS.len());
+    (Arc::new(p), Arc::new(light))
+}
+
 /// The car of that name in [`CARS`], made of all its parts, standing there. The first time it is
 /// worked out, which takes a while.
 ///
@@ -101,10 +115,10 @@ struct Spot {
 }
 
 /// Cars that are fetched, or worked out the first time, when the player comes near their place.
-#[derive(Debug)]
 pub struct Coming {
     ask: Sender<usize>,
-    from: Receiver<(usize, Pattern)>,
+    /// Locked only so that the garage can be looked at from several threads.
+    from: Mutex<Receiver<(usize, Arc<Pattern>, Arc<Afar>)>>,
     spots: Vec<Spot>,
     /// Cars that have come for the traffic: whose, and which in the garage.
     driven: Vec<(usize, usize)>,
@@ -128,8 +142,12 @@ fn order(spots: Vec<Spot>) -> std::io::Result<Coming> {
     let (to, from) = std::sync::mpsc::channel();
     std::thread::Builder::new().name("parts".into()).spawn(move || {
         let work = || {
+            // cars of one kind share what never changes
+            let mut about: HashMap<usize, (Weak<Pattern>, Weak<Afar>)> = HashMap::new();
             for k in asked {
-                if to.send((k, ready(k))).is_err() {
+                let (p, light) = about.get(&k).and_then(|(p, a)| Some((p.upgrade()?, a.upgrade()?))).unwrap_or_else(|| ready_afar(k));
+                about.insert(k, (Arc::downgrade(&p), Arc::downgrade(&light)));
+                if to.send((k, p, light)).is_err() {
                     return;
                 }
             }
@@ -140,7 +158,7 @@ fn order(spots: Vec<Spot>) -> std::io::Result<Coming> {
             Err(_) => work(),
         }
     })?;
-    Ok(Coming { ask, from, spots, driven: vec![] })
+    Ok(Coming { ask, from: Mutex::new(from), spots, driven: vec![] })
 }
 
 /// Free places for these cars on the shoulder of the coast road: a row near the harbour, then small
@@ -260,7 +278,9 @@ impl Garage {
         let parked: Vec<Vec3> = places.iter().map(|s| s.at).collect();
         places.extend(racks(lay, world, &parked, &bikes));
         for s in places {
-            g.push(Vehicle::from_parts(Arc::new(ready(s.car)), s.at, s.yaw, world), [1.0; 4]);
+            let (p, light) = ready_afar(s.car);
+            g.afar.put(&p, light);
+            g.push(Vehicle::from_parts(p, s.at, s.yaw, world), [1.0; 4]);
         }
         g
     }
@@ -296,21 +316,22 @@ impl Garage {
     /// Park what has arrived.
     pub(super) fn receive(&mut self, world: &dyn WorldQuery) {
         let Some(c) = &mut self.coming else { return };
-        match c.from.try_recv() {
-            Ok((car, p)) => {
+        match c.from.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).try_recv() {
+            Ok((car, p, light)) => {
+                self.afar.put(&p, light);
                 let Some(k) = c.spots.iter().position(|s| s.asked && s.car == car) else { return };
                 let s = c.spots.remove(k);
                 if let Some(i) = s.instead {
                     // it may have been driven off meanwhile
                     if self.cars[i].pos.distance(s.at) < 1.5 && self.cars[i].vel.length() < 0.5 {
-                        self.cars[i] = Vehicle::from_parts(Arc::new(p), s.at.with_y(world.height(s.at.x, s.at.z)), s.yaw, world);
+                        self.cars[i] = Vehicle::from_parts(p, s.at.with_y(world.height(s.at.x, s.at.z)), s.yaw, world);
                         self.liveries[i] = [1.0; 4];
                     }
                     return;
                 }
                 // not on top of someone who has stopped there meanwhile
                 if self.cars.iter().all(|o| o.pos.distance(s.at) > if car < CARS.len() || o.ride().is_none() { if car < CARS.len() { 6.0 } else { 3.5 } } else { 1.2 }) {
-                    let k = self.push(Vehicle::from_parts(Arc::new(p), s.at, s.yaw, world), [1.0; 4]);
+                    let k = self.push(Vehicle::from_parts(p, s.at, s.yaw, world), [1.0; 4]);
                     if let (Some(d), Some(c)) = (s.driver, &mut self.coming) {
                         c.driven.push((d, k));
                     }
@@ -334,6 +355,12 @@ struct Paint {
     mat: u32,
     /// Light that reaches it: what sits under the skin of the car lies in the dark.
     open: f32,
+}
+
+impl Paint {
+    fn vertex(&self, at: Vec3, normal: Vec3) -> Vertex {
+        Vertex { pos: at.to_array(), normal: normal.to_array(), uv: [0.0; 2], color: self.color, mat: self.mat, aux: self.metal, wind: self.rough, ao: self.open }
+    }
 }
 
 fn paint(f: Finish, trim: &Trim) -> Paint {
@@ -412,18 +439,24 @@ impl Pair {
             let m = &mut m[usize::from(see_through(f))];
             let to = m.vertices.len() as u32;
             let r = p.start as usize..p.end as usize;
-            m.vertices.extend(points[r.clone()].iter().zip(&normals[r]).map(|(x, n)| Vertex {
-                pos: (*x - off).to_array(),
-                normal: n.to_array(),
-                uv: [0.0; 2],
-                color: look.color,
-                mat: look.mat,
-                aux: look.metal,
-                wind: look.rough,
-                ao: look.open,
-            }));
+            m.vertices.extend(points[r.clone()].iter().zip(&normals[r]).map(|(x, n)| look.vertex(*x - off, *n)));
             let mine = |t: &&[u32; 3]| only.is_none_or(|left| (pat.skin.points[t[0] as usize].x > 0.0) == left);
             m.indices.extend(tris[t.start as usize..t.end as usize].iter().filter(mine).flatten().map(|i| i - p.start + to));
+        }
+        let [solid, clear] = m.map(|m| (!m.indices.is_empty()).then(|| Arc::new(m)));
+        Self { solid, clear }
+    }
+
+    /// The same of parts that have been made lighter.
+    fn light(pat: &Pattern, parts: &[Far], off: Vec3) -> Self {
+        let mut m = [Mesh::default(), Mesh::default()];
+        for f in parts {
+            let finish = pat.parts[f.id as usize].finish;
+            let look = paint(finish, &pat.trim);
+            let m = &mut m[usize::from(see_through(finish))];
+            let to = m.vertices.len() as u32;
+            m.vertices.extend(f.points.iter().zip(&f.normals).map(|(x, n)| look.vertex(*x - off, *n)));
+            m.indices.extend(f.tris.iter().flatten().map(|i| i + to));
         }
         let [solid, clear] = m.map(|m| (!m.indices.is_empty()).then(|| Arc::new(m)));
         Self { solid, clear }
@@ -462,6 +495,9 @@ pub struct PartsSkin {
     dangling: Vec<Pair>,
     scraps: Vec<(Arc<Scrap>, Pair)>,
     under: Option<Arc<Mesh>>,
+    light: Kept,
+    /// Which of the lighter ones is drawn, 0 for the whole car.
+    step: usize,
 }
 
 /// The parts that turn with the steering, the rim first.
@@ -511,23 +547,34 @@ impl PartsSkin {
     }
 
     /// Add what is to be drawn of `car`. While its metal folds, bending the mesh may wait for a
-    /// frame or two (`waits`): it still flies on with the car.
-    pub fn draws(&mut self, car: &Vehicle, shell: &Shell, waits: bool, out: &mut Vec<TexturedDraw>) {
+    /// frame or two (`waits`): it still flies on with the car. From `far` off (m, see [`looks`]) it
+    /// is drawn lighter, `new` holding what there is for cars as they left the factory.
+    pub fn draws(&mut self, car: &Vehicle, shell: &Shell, waits: bool, far: f32, new: &Shelf, out: &mut Vec<TexturedDraw>) {
         let pat = shell.pattern();
         let (pos, rot) = (car.pos, car.rot);
+        // folding metal, panels that swing and cloth in the wind need the whole car
+        let calm = !shell.crashing() && shell.dangling().is_empty() && car.airbags().is_none();
+        let step = if calm { afar::step(self.step, far) } else { 0 };
+        let light = if step == 0 {
+            None
+        } else {
+            let there = || (0..pat.parts.len()).map(|k| shell.wreck().drawn(k)).collect();
+            self.light.get(pat, shell.revision(), car.ride().is_some(), || new.get(pat), || (shell.skin(pos, rot).0, there()))
+        };
+        self.step = if light.is_some() { step } else { 0 };
+        let light = light.as_deref().map(|l| l.step(step));
         let share = |k: usize| (k as u32, pat.parts[k].points.clone(), pat.parts[k].tris.clone());
-        if self.revision.is_none() {
+        if self.revision.is_none() && light.is_none() {
             let s: &Skin = &pat.skin;
-            let rubber = |k: usize| pat.parts[k].finish == Finish::Tyre || pat.parts[k].name.ends_with(" tyre");
             self.wheels = std::array::from_fn(|w| {
                 [false, true].map(|bare| {
-                    let on = (0..pat.parts.len()).filter(|&k| pat.parts[k].wheel == Some(w as u8) && !(bare && rubber(k)));
+                    let on = (0..pat.parts.len()).filter(|&k| pat.parts[k].wheel == Some(w as u8) && !(bare && rubber(pat, k)));
                     Pair::new(pat, on.map(share), None, &s.points, &s.normals, &s.tris, pat.hubs[w])
                 })
             });
         }
         // while metal folds the mesh is in the frame of this very moment
-        if self.revision != Some(shell.revision()) && !waits {
+        if self.revision != Some(shell.revision()) && !waits && light.is_none() {
             self.revision = Some(shell.revision());
             let (points, normals) = shell.skin(pos, rot);
             let hangs = |k: &usize| shell.dangling().iter().any(|d| d.bodies.contains(&pat.parts[*k].body));
@@ -553,11 +600,7 @@ impl PartsSkin {
             self.empty.clear();
             self.dangling = shell.dangling().iter().map(|d| Pair::new(pat, d.parts.iter().map(|k| *k as usize).filter(|k| shell.wreck().drawn(*k)).map(share), None, &points, &normals, &pat.skin.tris, Vec3::ZERO)).collect();
             let some = |goes: Goes| {
-                let left = match goes {
-                    Goes::PedalLeft => Some(true),
-                    Goes::PedalRight => Some(false),
-                    _ => None,
-                };
+                let left = goes.pedal();
                 let x = if left == Some(true) { 1.0 } else { -1.0 };
                 let mine = (0..pat.parts.len()).filter(own).filter(|k| car.ride().is_none() || Goes::of(&pat.parts[*k].name, x) == goes);
                 (goes, Pair::new(pat, mine.map(share), left, &points, &normals, &pat.skin.tris, Vec3::ZERO))
@@ -565,7 +608,7 @@ impl PartsSkin {
             self.body = if car.ride().is_some() { Goes::ALL.map(some).to_vec() } else { vec![some(Goes::Frame)] };
         }
         let frame = Mat4::from_rotation_translation(rot, pos);
-        for (w, pairs) in self.wheels.iter().enumerate() {
+        for (w, pairs) in light.map_or(&self.wheels, |l| &l.wheels).iter().enumerate() {
             let pair = &pairs[usize::from(car.corners[w].bare())];
             if !(0..pat.parts.len()).any(|k| pat.parts[k].wheel == Some(w as u8) && shell.wreck().drawn(k)) {
                 continue;
@@ -609,11 +652,11 @@ impl PartsSkin {
             // it turns in the frame of the drawing, the mesh is in that of the car
             pair.draw(frame * Mat4::from_rotation_translation(q, q * o + m - o), out);
         }
-        if let Some(c) = car.cockpit() {
+        if let (Some(c), None) = (car.cockpit(), light) {
             let turn = Quat::from_axis_angle(c.column(), car.helm());
             self.helm.draw(frame * Mat4::from_rotation_translation(turn, self.boss), out);
         }
-        if let Some(mesh) = &self.cracks {
+        if let (Some(mesh), None) = (&self.cracks, light) {
             out.push(TexturedDraw { skin: None, mesh: mesh.clone(), model: frame, albedo: PLAIN.clone(), normal: None, metal_rough: None, blend: true, wet: 0.0 });
         }
         if let Some(t) = car.airbags() {
@@ -629,7 +672,7 @@ impl PartsSkin {
                 out.extend(self.empty.iter().cloned().map(cloth));
             }
         }
-        for (goes, pair) in &self.body {
+        for (goes, pair) in light.map_or(&self.body, |l| &l.body) {
             pair.draw(frame * car.part_place(*goes), out);
         }
     }

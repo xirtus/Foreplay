@@ -2,6 +2,7 @@
 //! how it goes, by Instinct's way for it ([`water::MANATEE`]): long slow waves
 //! that run down the whole body to the paddle, up and down.
 
+use crate::sight::{FAR, Lids, Opening, RING};
 use crate::coat::smooth;
 use crate::flesh::{Body, Vertex};
 use crate::lids::Eyeball;
@@ -162,6 +163,29 @@ pub fn grow() -> Body {
     }
     c.body.rest = bones();
     c.body
+}
+
+/// The same with eyes that look about and shut.
+#[must_use]
+pub fn grow_seeing() -> (Body, Lids) {
+    let mut body = grow();
+    let way = |a: Vec3| turned(unhead(a) - unhead(Vec3::ZERO)).normalize();
+    let eye = Opening {
+        head: 0,
+        at: set(unhead(SIGHT.at)),
+        axes: SIGHT.axes().map(way),
+        radius: SIGHT.ball * 0.001,
+        // They are thick, and the skin turns in over their edge further out: measured on the
+        // grown body, below more than above.
+        edge: &|a| SIGHT.rim(a) * (1.24 + 0.10 * (-a.sin()).max(0.0)),
+        lie: 1.18,
+        gives: FAR[1],
+        parts: RING,
+        carried: 0.0,
+        third: true,
+    };
+    let lids = Lids::put_on(&mut body, &eye);
+    (body, lids)
 }
 
 /// How it goes: slowly, the whole of it in one long wave up and down.

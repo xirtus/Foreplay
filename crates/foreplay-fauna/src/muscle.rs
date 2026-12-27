@@ -9,7 +9,7 @@
 //! listed once, by where each one starts and ends, and laid under the skin of
 //! the animal at hand.
 
-use crate::flesh::{Vertex, field, lie, slope};
+use crate::flesh::{Around, Vertex, field, lie, slope};
 use crate::gait::Pose;
 use crate::plan::{Bone, Flesh, Plan, bone};
 use foreplay_eyes::AnimalEye;
@@ -356,14 +356,16 @@ impl Muscle {
             let end = 0.10 + 0.12 * (wide - 1.0).clamp(0.0, 1.0);
             let half = radius * wide * (end + (1.0 - end) * red);
             let thick = radius * (0.16 + 1.5 * red);
+            let ring = Around::new(flesh, c, half + thick + 0.06, 0.02);
             for i in 0..=ROUND {
                 let (y, x) = (i as f32 / ROUND as f32 * TAU).sin_cos();
                 // It lies along the inside of the skin, however that curves.
                 let mut p = c + axes[2] * x * half;
                 let deep = 0.004 * unit + thick * 0.5 * (1.0 - y);
+                let near = ring.closer(p, 0.04);
                 for _ in 0..3 {
-                    let n = slope(flesh, p);
-                    p -= n * (field(flesh, p) + deep) / n.length_squared().max(0.25);
+                    let n = near.slope(p);
+                    p -= n * (near.field(p) + deep) / n.length_squared().max(0.25);
                 }
                 let d = p - c;
                 let d = d.clamp_length_max(half + thick);
@@ -407,6 +409,11 @@ impl Muscle {
         }
     }
 
+    /// From its origin to its insertion.
+    pub(crate) fn way(&self) -> Vec3 {
+        (self.line[NODES - 1].at - self.line[0].at).normalize_or(Vec3::Y)
+    }
+
     /// Where a point lies on it: how far along, to the side and outwards, in
     /// metres, and how far from its middle, where 1 is its skin.
     pub(crate) fn fibre(&self, p: Vec3) -> ([f32; 3], f32) {
@@ -426,6 +433,16 @@ impl Muscle {
             }
         }
         best
+    }
+
+    /// Metres to its middle line.
+    pub(crate) fn off(&self, p: Vec3) -> f32 {
+        let one = |w: &[Node]| {
+            let ab = w[1].at - w[0].at;
+            let t = ((p - w[0].at).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+            p.distance(w[0].at + ab * t)
+        };
+        self.line.windows(2).map(one).fold(f32::MAX, f32::min)
     }
 
     /// How much of its belly is under a point of the skin.

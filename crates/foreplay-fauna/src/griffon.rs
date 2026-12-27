@@ -395,6 +395,7 @@ pub static WHITE_BACKED: Kind = Kind {
         arm: 415.0,
         lance: 0.10,
         small: 0.50,
+        droop: 0.0,
     },
     arm: &ARM,
     reach: &[
@@ -473,7 +474,7 @@ pub static WHITE_BACKED: Kind = Kind {
             blot: (vec3(0.400, 0.370, 0.330), 0.25),
         },
         tucked: 440.0,
-        boots: false,
+        boots: 0.0,
     },
     paint,
     manner: Manner {
