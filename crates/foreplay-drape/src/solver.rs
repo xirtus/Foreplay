@@ -760,7 +760,6 @@ impl Cloth {
                     let ids = self.tris[t as usize];
                     let [a, b, c] = ids.map(|i| self.at[i as usize]);
                     if !ids.contains(&e[0]) && !ids.contains(&e[1]) && pierces(p, q, a, b, c) {
-                        if std::env::var("DBG").is_ok() { eprintln!("X {:?} {t} at {p:.3} len {:.4}", e, p.distance(q)); }
                         out.push(());
                     }
                 });

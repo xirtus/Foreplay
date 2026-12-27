@@ -31,9 +31,11 @@ mod solver;
 pub mod shoe;
 mod tailor;
 pub mod trim;
+mod trousers;
 
 pub use block::{Block, Edge, Pattern, Piece, Seam};
 pub use design::{Arms, Design, Elastic, Line, Lower, Top};
 pub use pattern::{Panel, Sewn, sew, sew_all};
 pub use solver::{Body, Cloth, Fabric, use_threads};
 pub use tailor::{Measures, Style, shirt, trousers, dress};
+pub use trousers::Trousers;

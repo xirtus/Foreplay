@@ -41,6 +41,10 @@ pub enum Edge {
     Armhole,
     Side,
     Hem,
+    Waist,
+    /// The seam between the two legs, from between them up to the waist.
+    Rise,
+    Inseam,
 }
 
 /// Half of a piece that is the same left and right, `x` out from its middle, `y` up, metres.
@@ -91,7 +95,7 @@ impl Pattern {
     }
 }
 
-fn long(line: &[Vec2]) -> f32 {
+pub(crate) fn long(line: &[Vec2]) -> f32 {
     line.windows(2).map(|w| w[0].distance(w[1])).sum()
 }
 
@@ -109,7 +113,7 @@ fn along(line: &[Vec2], share: f32) -> Vec2 {
 }
 
 /// A curve with its end.
-fn bow(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Vec<Vec2> {
+pub(crate) fn bow(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Vec<Vec2> {
     let mut v = curve(a, b, c, d);
     v.push(d);
     v
@@ -321,6 +325,30 @@ fn inlay(s: &mut Sewn, edge: f32) -> Vec<Part> {
     part
 }
 
+/// Cuts trousers up the middle, front and back: 1 is the left leg, 2 the right.
+fn halve(s: &mut Sewn, edge: f32) -> Vec<Part> {
+    let mut at = vec![Vec2::ZERO; s.at.len()];
+    s.tris.iter().zip(&s.flat).for_each(|(t, q)| (0..3).for_each(|k| at[t[k] as usize] = q[k]));
+    for i in 0..at.len() {
+        if s.edge[i][2] > 1e-4 && at[i].x.abs() < 0.3 * edge {
+            at[i].x = 0.0;
+            s.at[i].x = 0.0;
+        }
+    }
+    s.tris.iter().zip(&mut s.flat).for_each(|(t, q)| (0..3).for_each(|k| q[k] = at[t[k] as usize]));
+    let on = |x: f32| x.abs() < 1e-5;
+    let mut new: HashMap<[u32; 2], u32> = HashMap::new();
+    let sides: std::collections::BTreeSet<[u32; 2]> = s.tris.iter().flat_map(|t| [0, 1, 2].map(|k| { let (a, b) = (t[k], t[(k + 1) % 3]); [a.min(b), a.max(b)] })).collect();
+    for e in sides {
+        let [a, b] = e.map(|i| at[i as usize].x);
+        if !on(a) && !on(b) && a * b < 0.0 {
+            new.insert(e, split(s, e, a / (a - b)));
+        }
+    }
+    share(s, &vec![BODY; s.tris.len()], &new);
+    s.flat.iter().map(|q| if q[0].x + q[1].x + q[2].x > 0.0 { 1 } else { 2 }).collect()
+}
+
 /// A new point on a side of the sheet.
 fn split(s: &mut Sewn, [a, b]: [u32; 2], k: f32) -> u32 {
     let (a, b) = (a as usize, b as usize);
@@ -386,14 +414,15 @@ fn share(s: &mut Sewn, part: &[Part], new: &HashMap<[u32; 2], u32>) -> Vec<Part>
 /// back how many triangles came out upside down (0, if all is well), or `None` when the sheet
 /// does not have the edges the pieces have.
 pub(crate) fn tailor(s: &mut Sewn, p: &Pattern, edge: f32) -> Option<usize> {
-    let mut part = inlay(s, edge);
+    let legs = !p.pieces.first()?.edge(Edge::Rise).is_empty();
+    let mut part = if legs { halve(s, edge) } else { inlay(s, edge) };
     // Two points on the edge of a piece with cloth between them would tie it down: a point between.
     let rim = |s: &Sewn, part: &[Part]| {
         let mut by: HashMap<[u32; 2], Vec<usize>> = HashMap::new();
         for (i, t) in s.tris.iter().enumerate() {
             (0..3).for_each(|k| { let (a, b) = (t[k], t[(k + 1) % 3]); by.entry([a.min(b), a.max(b)]).or_default().push(i) });
         }
-        // 0 within a piece, 1 open, 2 sewn front to back, 3 the armhole
+        // 0 within a piece, 1 open, 2 sewn front to back, 3 the armhole, or the seam between the legs
         let mut kind: Vec<([u32; 2], u8)> = by.into_iter().map(|(e, two)| {
             let k = match two[..] {
                 [a, b] if s.back[a] != s.back[b] => 2,
@@ -418,9 +447,10 @@ pub(crate) fn tailor(s: &mut Sewn, p: &Pattern, edge: f32) -> Option<usize> {
     s.rest = s.flat.clone();
     let mut under: [Vec<Vec2>; 3] = Default::default();
     let mut wrong = 0;
-    for (which, back) in [(BODY, false), (BODY, true), (1, false), (1, true), (2, false), (2, true)] {
+    let all = [(BODY, false), (BODY, true), (1, false), (1, true), (2, false), (2, true)];
+    for (which, back) in all.into_iter().skip(if legs { 2 } else { 0 }) {
         let own: Vec<usize> = (0..s.tris.len()).filter(|i| part[*i] == which && s.back[*i] == back).collect();
-        let piece = p.pieces.get(if which == BODY { 0 } else { 2 } + usize::from(back))?;
+        let piece = p.pieces.get(if which == BODY || legs { 0 } else { 2 } + usize::from(back))?;
         // Round its edge, and what each stretch of it is.
         let mut next: HashMap<u32, (u32, u8)> = HashMap::new();
         for i in &own {
@@ -444,7 +474,7 @@ pub(crate) fn tailor(s: &mut Sewn, p: &Pattern, edge: f32) -> Option<usize> {
             }
             at = to;
         }
-        if at != first || runs.len() != if which == BODY { 8 } else { 4 } {
+        if at != first || runs.len() != if which == BODY { 8 } else if legs { 5 } else { 4 } {
             return None;
         }
         // Where the edge of the piece goes.
@@ -453,7 +483,11 @@ pub(crate) fn tailor(s: &mut Sewn, p: &Pattern, edge: f32) -> Option<usize> {
         let mirror = |l: &[Vec2]| l.iter().map(|q| Vec2::new(-q.x, q.y)).collect::<Vec<_>>();
         let high = (0..runs.len()).filter(|k| if which == BODY { runs[*k].0 == 1 } else { runs[*k].0 == 3 }).max_by(|a, b| middle(&runs[*a].1).y.total_cmp(&middle(&runs[*b].1).y))?;
         runs.rotate_left(high);
-        let lines: Vec<Vec<Vec2>> = if which == BODY {
+        let lines: Vec<Vec<Vec2>> = if legs {
+            let all = [Edge::Rise, Edge::Waist, Edge::Side, Edge::Hem, Edge::Inseam].map(|e| if which == 1 { piece.edge(e).to_vec() } else { mirror(piece.edge(e)) });
+            // from between the legs up and on round the waist, or the other way
+            if runs[1].0 == 1 { all.to_vec() } else { [0, 4, 3, 2, 1].map(|k| all[k].iter().rev().copied().collect()).to_vec() }
+        } else if which == BODY {
             // neck, shoulder, armhole, side, hem, and back up on the other side
             let left = middle(&runs[1].1).x > 0.0;
             let [n, sh, a, si, h] = [Edge::Neck, Edge::Shoulder, Edge::Armhole, Edge::Side, Edge::Hem].map(|e| piece.edge(e).to_vec());
@@ -470,7 +504,7 @@ pub(crate) fn tailor(s: &mut Sewn, p: &Pattern, edge: f32) -> Option<usize> {
             let all = vec![a, si, h, fold];
             if down { all } else { [0, 3, 2, 1].map(|k| all[k].iter().rev().copied().collect()).to_vec() }
         };
-        if which != BODY && !back {
+        if which != BODY && !back && !legs {
             let low = if middle(&runs[1].1).y < middle(&runs[3].1).y { 1 } else { 3 };
             under[which] = runs[low].1.iter().map(|i| place[i]).collect();
         }
@@ -554,11 +588,14 @@ pub(crate) fn tailor(s: &mut Sewn, p: &Pattern, edge: f32) -> Option<usize> {
         for i in &own {
             let q = s.tris[*i].map(to);
             if wide(q) * wide(s.flat[*i]) * side <= 0.0 {
-                turned += 1; if std::env::var("DBG").is_ok() { eprintln!("part {which} back {back} flat {:.3?} rest {q:.3?} fixed {:?}", s.flat[*i], s.tris[*i].map(|k| fixed.contains_key(&k))); }
+                turned += 1;
             }
             s.rest[*i] = q;
         }
         wrong += turned;
+    }
+    if legs {
+        return Some(wrong);
     }
     // A set-in sleeve has a seam under the arm, and none along the top of it.
     for (i, part) in part.iter().enumerate().filter(|x| *x.1 != BODY) {

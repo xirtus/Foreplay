@@ -47,7 +47,12 @@ pub(crate) fn curve(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Vec<Vec2> {
 }
 
 /// A tape round some points, its way in front and its way behind.
-fn tape(mut p: Vec<Vec2>) -> [f32; 2] {
+fn tape(p: Vec<Vec2>) -> [f32; 2] {
+    hull(p).map(|h| h.windows(2).map(|w| w[0].distance(w[1])).sum())
+}
+
+/// What a tape round some points touches: over them, from right to left, and under them.
+fn hull(mut p: Vec<Vec2>) -> [Vec<Vec2>; 2] {
     p.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     let half = |it: &mut dyn Iterator<Item = &Vec2>| {
         let mut h: Vec<Vec2> = Vec::new();
@@ -57,7 +62,7 @@ fn tape(mut p: Vec<Vec2>) -> [f32; 2] {
             }
             h.push(*q);
         }
-        h.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>()
+        h
     };
     let back = half(&mut p.iter());
     [half(&mut p.iter().rev()), back]
@@ -111,9 +116,7 @@ impl Measures {
     /// Gives the faces of the skin too, for [`Self::trunk`] and [`Self::armpit`].
     #[must_use]
     pub fn with_faces(mut self, tris: &[[u32; 3]]) -> Self {
-        // only the upper body, down to the hips
-        let low = self.joints[2].y - 0.10;
-        self.faces = tris.iter().filter(|t| t.iter().any(|i| self.skin[*i as usize].y > low)).copied().collect();
+        self.faces = tris.to_vec();
         self
     }
 
@@ -168,6 +171,48 @@ impl Measures {
         }
     }
 
+    /// Where the legs part, by the faces: [`Self::crotch`] lies far too low on legs that touch.
+    #[must_use]
+    pub fn fork(&self) -> f32 {
+        let hip = self.joints[2].y;
+        let apart = |y: f32| self.slice(y).iter().any(|l| {
+            let (lo, hi) = l.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.x), a.1.max(p.x)));
+            l.len() > 8 && lo > -0.006 && hi - lo > 0.08
+        });
+        (0..70).map(|k| hip + 0.02 - 0.005 * k as f32).find(|y| apart(*y)).unwrap_or(self.crotch).max(self.crotch)
+    }
+
+    pub(crate) fn for_trousers(&self) -> Self {
+        Self { crotch: self.fork(), ..self.clone() }
+    }
+
+    /// From the waist at height `y` down between the legs, in front, and up again behind.
+    #[must_use]
+    pub fn rise(&self, y: f32) -> [f32; 2] {
+        let x = 0.002;
+        let mut p: Vec<Vec2> = self.faces.iter().flat_map(|t| {
+            let p = t.map(|i| self.skin[i as usize]);
+            [0, 1, 2].map(|k| (p[k], p[(k + 1) % 3]))
+        }).filter(|(a, b)| (a.x > x) != (b.x > x)).map(|(a, b)| a + (b - a) * ((x - a.x) / (b.x - a.x))).map(|p| Vec2::new(p.z, p.y)).collect();
+        let (lo, hi) = p.iter().filter(|q| (q.y - y).abs() < 0.012).fold((0.0f32, 0.0f32), |a, q| (a.0.min(q.x), a.1.max(q.x)));
+        p.retain(|q| q.y < y && q.y > self.crotch - 0.03);
+        if p.len() < 8 || hi - lo < 0.05 {
+            let deep = y - self.crotch;
+            return [deep + 0.05, deep + 0.12]; // a guess, for a body without faces
+        }
+        // once round, but for the line across at the top
+        p.extend([Vec2::new(lo, y), Vec2::new(hi, y)]);
+        let [over, under] = hull(p);
+        let all: Vec<Vec2> = over.into_iter().chain(under.into_iter().skip(1)).collect();
+        let n = all.len() - 1; // the last is the first again
+        let at = |to: Vec2| (0..n).min_by(|a, b| all[*a].distance(to).total_cmp(&all[*b].distance(to))).unwrap_or(0);
+        let low = (0..n).min_by(|a, b| all[*a].y.total_cmp(&all[*b].y)).unwrap_or(0);
+        let way = |from: usize, to: usize| { let (mut i, mut l) = (from, 0.0); while i != to { let j = (i + 1) % n; l += all[i].distance(all[j]); i = j; } l };
+        // it runs from the back, underneath, to the front, or the other way round
+        let (front, back) = (at(Vec2::new(hi, y)), at(Vec2::new(lo, y)));
+        [way(low, front).min(way(front, low)), way(low, back).min(way(back, low))]
+    }
+
     /// Round the left arm, `far` from the shoulder joint, 1 being the elbow.
     #[must_use]
     pub fn arm(&self, far: f32) -> f32 {
@@ -179,6 +224,9 @@ impl Measures {
     /// Round the left leg at height `y`, below the crotch.
     #[must_use]
     pub fn leg(&self, y: f32) -> f32 {
+        if let Some(l) = self.slice(y).into_iter().filter(|l| l.len() > 8 && l.iter().all(|p| p.x > 0.0) && l.iter().any(|p| (p.x - self.joints[3].x).abs() < 0.06)).max_by_key(Vec::len) {
+            return tape(l).iter().sum();
+        }
         self.round(Vec2::Y, |p| (p.y - y).abs() < 0.012 && p.x > 0.0)
     }
 

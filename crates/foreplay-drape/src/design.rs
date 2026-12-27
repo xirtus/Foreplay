@@ -8,6 +8,7 @@
 //! hem or in two legs.
 
 use crate::block::{Block, Pattern, Shape, of_sleeve, tailor};
+use crate::trousers::Trousers;
 use crate::pattern::{Panel, Sewn, sew_all};
 use crate::tailor::{Measures, curve, whole};
 use bevy_math::Vec2;
@@ -82,6 +83,8 @@ pub struct Design {
     /// hung on the wearer before it is drawn in. Needs [`Top::Neck`], [`Arms::Sleeve`],
     /// [`Lower::Hem`] and a closed front.
     pub block: Option<Block>,
+    /// The same for trousers; needs [`Top::Waist`] and [`Lower::Legs`].
+    pub trousers: Option<Trousers>,
 }
 
 impl Default for Design {
@@ -97,6 +100,7 @@ impl Default for Design {
             open: 0.0,
             edge: 0.012,
             block: None,
+            trousers: None,
         }
     }
 }
@@ -112,9 +116,13 @@ impl Design {
         at[i] + (at[i + 1] - at[i]) * (k - i as f32)
     }
 
-    /// The pieces it is cut from, when it has a [`Block`].
+    /// The pieces it is cut from, when it has a [`Block`] or [`Trousers`].
     #[must_use]
     pub fn pattern(&self, m: &Measures) -> Option<Pattern> {
+        if let (Some(t), Top::Waist { rise }, Lower::Legs { to, .. }) = (self.trousers, self.top, self.lower) {
+            let m = &m.for_trousers();
+            return Some(t.draw(m, m.waist - 0.03 + rise, Self::level(m, to)));
+        }
         let (Some(block), Top::Neck { wide, front, back, .. }, Arms::Sleeve { long, .. }, Lower::Hem { to, .. }) = (self.block, self.top, self.arms, self.lower) else { return None };
         let [shoulder, elbow, ..] = m.joints;
         let far = 0.12 + 1.9 * long;
@@ -124,6 +132,8 @@ impl Design {
     /// Cuts and sews it for a person.
     #[must_use]
     pub fn cut(&self, m: &Measures) -> Sewn {
+        let own;
+        let m = if self.trousers.is_some() { own = m.for_trousers(); &own } else { m };
         let [shoulder, elbow, hip, knee, _] = m.joints;
         let chest = shoulder.y - 0.12;
         let bust = (0..12).map(|k| m.girth(chest + 0.01 - 0.013 * k as f32)).fold(0.0, f32::max);
@@ -338,12 +348,12 @@ impl Design {
         let pattern = if self.open > 0.0 { None } else { self.pattern(m) };
         if let Some(p) = &pattern {
             let plain = s.clone();
-            let r = tailor(&mut s, p, self.edge); if r != Some(0) { eprintln!("TAILOR {r:?}");
+            if tailor(&mut s, p, self.edge) != Some(0) {
                 s = plain; // better the old cut than a torn one
             }
         }
         self.draw_in(&mut s, m, [hem, band], cuffs);
-        if pattern.is_some() && !s.snug.is_empty() && !s.rest.is_empty() {
+        if self.block.is_some() && pattern.is_some() && !s.snug.is_empty() && !s.rest.is_empty() {
             // a sleeve lies upright on its piece
             let sleeve = of_sleeve(&s);
             s.snug.iter_mut().zip(sleeve).filter(|x| x.1).for_each(|(x, _)| x.0 = Vec2::X);
