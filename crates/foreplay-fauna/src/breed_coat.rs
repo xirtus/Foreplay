@@ -53,7 +53,8 @@ impl Skin {
                 pale,
                 (0.35 + 0.45 * smooth(0.0, 0.7, p.inside)) * smooth(0.60, 0.42, p.q.y),
             );
-            hair *= 0.55 + 0.45 * smooth(0.52, 1.09, p.q.y / look.elbow);
+            let short = if self.lean { 0.30 } else { 0.55 };
+            hair *= short + (1.0 - short) * smooth(0.52, 1.09, p.q.y / look.elbow);
         }
         if let Some((Dark::Points, black)) = look.dark {
             // Black, with tan feet, a tan patch on each side of the breast and
@@ -91,7 +92,7 @@ impl Skin {
             } else if p.on != bone::HEAD {
                 // It hangs over the back like a blanket, lowest behind the
                 // shoulders, and runs up the neck.
-                let deep = if what == Dark::Mask { 0.035 } else { 0.0 };
+                let deep = if what == Dark::Mask { 0.090 } else { 0.075 };
                 let low = 0.50 - deep
                     + 0.07 * smooth(0.05, -0.30, p.q.z)
                     + 0.10 * smooth(0.18, 0.34, p.q.z);
@@ -106,7 +107,10 @@ impl Skin {
             }
         }
         if p.on == bone::TAIL {
-            hair *= 1.25;
+            // A brush on the dogs with wool under their coat.
+            hair *= if self.lean { 2.0 } else { 1.25 };
+        } else if self.lean && matches!(p.on, bone::NECK | bone::NAPE) {
+            hair *= 1.30;
         }
         if p.on == bone::HEAD {
             let d = m - look.eye;
