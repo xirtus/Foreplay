@@ -120,7 +120,20 @@ impl Skin {
             }
             Wild::Dog => self.dog_at(&place, &self.dog.expect("a dog has a look")),
             Wild::Coyote => self.coyote_at(&place, bones),
-            Wild::Fox => self.fox_at(&place, bones),
+            Wild::Fox => {
+                let mut spot = self.fox_at(&place, bones);
+                if self.lean && on != bone::HEAD {
+                    // Its winter coat has to fill what is flesh on the other.
+                    spot.hair *= match on {
+                        bone::TAIL => 1.90,
+                        bone::NECK | bone::NAPE => 1.35,
+                        bone::CHEST => 1.18 + 0.17 * smooth(0.16, 0.32, place.q.z),
+                        _ if on >= bone::LEGS => 1.15 + 0.35 * smooth(0.42, 0.24, place.q.y),
+                        _ => 1.18,
+                    };
+                }
+                spot
+            }
             Wild::Hyena => self.hyena_at(&place, bones),
             Wild::FoxCartoon => self.fox_cartoon_at(&place, bones),
             Wild::Camel => self.camel_at(&place),
