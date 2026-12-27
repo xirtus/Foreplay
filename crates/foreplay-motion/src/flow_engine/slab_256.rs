@@ -460,6 +460,7 @@ impl Slab256Index {
 
     /// Exact squared-distance nearest-neighbor search supporting both `0..256` [`Mask256`] bits
     /// and overflow clip IDs `>= 256` (e.g. Rocketbox 326) with zero false negatives.
+    #[inline]
     pub fn search_exact_with_overflow(
         &self,
         q: &[f32; DIMS],
@@ -467,7 +468,27 @@ impl Slab256Index {
         allowed_overflow: &[u32],
         allow_sideways: bool,
     ) -> Option<(usize, f32)> {
-        if self.root == EMPTY_ROOT {
+        self.search_exact_with_overflow_and_max_cost(
+            q,
+            allowed,
+            allowed_overflow,
+            allow_sideways,
+            f32::INFINITY,
+        )
+    }
+
+    /// Exact squared-distance nearest-neighbor search supporting `0..256` [`Mask256`] bits,
+    /// overflow clip IDs `>= 256`, and a tight upper-bound cutoff `max_cost` (`d2 <= max_cost`
+    /// when `max_cost` is finite) so multi-tree forests prune cross-tree DFS immediately.
+    pub fn search_exact_with_overflow_and_max_cost(
+        &self,
+        q: &[f32; DIMS],
+        allowed: &Mask256,
+        allowed_overflow: &[u32],
+        allow_sideways: bool,
+        max_cost: f32,
+    ) -> Option<(usize, f32)> {
+        if self.root == EMPTY_ROOT || max_cost.is_nan() || max_cost < 0.0 {
             return None;
         }
         let overflow_active = !allowed_overflow.is_empty() && !self.all_overflow_tags.is_empty();
@@ -498,11 +519,19 @@ impl Slab256Index {
                     allowed_overflow,
                     overflow_active,
                     allow_sideways,
+                    max_cost,
                 );
             }
         }
 
-        self.search_per_dim_f64(q, allowed, allowed_overflow, overflow_active, allow_sideways)
+        self.search_per_dim_f64(
+            q,
+            allowed,
+            allowed_overflow,
+            overflow_active,
+            allow_sideways,
+            max_cost,
+        )
     }
 
     /// Number of valid searchable frames stored in this index.
@@ -662,10 +691,11 @@ impl Slab256Index {
         allowed_overflow: &[u32],
         overflow_active: bool,
         allow_sideways: bool,
+        max_cost: f32,
     ) -> Option<(usize, f32)> {
-        let mut best_d2 = f32::INFINITY;
+        let mut best_d2 = max_cost;
         let mut best_frame = usize::MAX;
-        let mut q_cutoff = i32::MAX;
+        let mut q_cutoff = self.f32_to_q_cutoff(best_d2);
 
         let mut stack = [(0u32, 0i32); MAX_STACK];
         let mut sp = 0usize;
@@ -910,15 +940,20 @@ impl Slab256Index {
         allowed_overflow: &[u32],
         overflow_active: bool,
         allow_sideways: bool,
+        max_cost: f32,
     ) -> Option<(usize, f32)> {
         let mut q_ord = [0.0f64; DIMS];
         for k in 0..DIMS {
             q_ord[k] = q[self.dim_order[k] as usize] as f64;
         }
 
-        let mut best_d2 = f32::INFINITY;
+        let mut best_d2 = max_cost;
         let mut best_frame = usize::MAX;
-        let mut best_d2_cap = f64::INFINITY;
+        let mut best_d2_cap = if max_cost.is_finite() {
+            (max_cost as f64) * (1.0 + 1e-4) + 1e-12
+        } else {
+            f64::INFINITY
+        };
 
         let mut stack = [(0u32, 0.0f64); MAX_STACK];
         let mut sp = 0usize;
