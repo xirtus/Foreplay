@@ -22,6 +22,9 @@ const WHO: [(&str, &str, [f32; 3], usize); 4] = [
     ("Mateo", "snow pants (colour=0.007 0.102 0.956), ski jacket (colour=0.305 0.831 0.007), combat boots", [1.0, 0.262, 0.004], HAIR),
 ];
 
+/// Folds of the trousers stand so far out of the jacket over them for a moment when somebody bends fast, metres.
+const UNDER: f32 = 0.06;
+
 struct Friend {
     one: GamePerson,
     me: Athlete,
@@ -49,6 +52,11 @@ impl Friend {
         let laid = self.one.lay(&pose, at, turn)?;
         let mut out = vec![self.gloved(&laid.skin)];
         out.extend(self.one.wears(laid, self.t, Mat4::IDENTITY).iter().map(surface));
+        // The trousers, which come first, under the jacket: from the thighs up.
+        let hips = self.me.build().sk.find(&["Hips"]).and_then(|j| body.pos.get(j));
+        if let (Some(trousers), Some(hips)) = (out.get_mut(1), hips) {
+            trousers.gives_way(|p| UNDER * ((0.55 - p.distance(*hips)) / 0.15).clamp(0.0, 1.0));
+        }
         Some(out)
     }
 
