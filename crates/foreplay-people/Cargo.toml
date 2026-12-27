@@ -11,9 +11,14 @@ publish = false
 [features]
 # One person's skin and clothes on several threads, when posed on a rayon pool.
 parallel = ["dep:rayon"]
+# Batched GPU Jiggle compute solver on wgpu (Metal/Vulkan/DX12/WebGPU).
+gpu = ["dep:wgpu", "dep:bytemuck", "dep:pollster"]
 
 [dependencies]
 rayon = { version = "1.12", optional = true }
+wgpu = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
 bevy_math = { workspace = true }
 foreplay-motion = { path = "../foreplay-motion" }
 foreplay-anatomy = { path = "../foreplay-anatomy" }
