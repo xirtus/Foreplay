@@ -1,0 +1,293 @@
+{
+  "schema_version": 1,
+  "title": "PixSoma-Cine Open-Data & Cinema Reference License Ledger",
+  "spdx_policy": "MPL-2.0 runtime and redistributable model weights may train ONLY on entries with allowed_for_training=true (CC0, Public Domain, MIT, Apache-2.0, CC BY with credit, or self-owned MPL-2.0 data). Academic-only, NC, ND, or unverified-provenance datasets are marked allowed_for_training=false and refused by scripts/pixsoma_fetch_open_hdr.py.",
+  "verified_date": "2026-12-27",
+  "issue_ref": "#1054",
+  "datasets": {
+    "krea2-scene-linear-hdr": {
+      "id": "krea2-scene-linear-hdr",
+      "title": "Krea2 Scene-Linear HDR Dataset",
+      "source": "LAXMAYDAY/krea2-scene-linear-hdr-dataset",
+      "platform": "Hugging Face",
+      "url": "https://huggingface.co/datasets/LAXMAYDAY/krea2-scene-linear-hdr-dataset",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_status": "verified_open",
+      "verified_date": "2026-12-27",
+      "credit_line": "LAXMAYDAY (Hugging Face) / Poly Haven CC0 environment skies (no attribution legally required under CC0-1.0; credited voluntarily).",
+      "provenance_confirmed": true,
+      "allowed_for_training": true,
+      "redistribution_allowed": true,
+      "commercial_allowed": true,
+      "format": "ARRI LogC4 / OpenEXR (320 scene-linear HDR stills)",
+      "caveats": [
+        "8-bit source caveat: derived stills originate from 8-bit/processed pipelines paired with Poly Haven CC0 skies; verify true >1.0 dynamic range before relying solely on it for specular shoulder fitting."
+      ],
+      "notes": "320 stills using Poly Haven CC0 skies; suitable for highlight roll-off, halation threshold, and warm/cool balance priors."
+    },
+    "hdr-gs": {
+      "id": "hdr-gs",
+      "title": "HDR-GS Multi-Exposure OpenEXR Dataset",
+      "source": "CaiYuanhao/HDR-GS",
+      "platform": "Hugging Face",
+      "url": "https://huggingface.co/datasets/CaiYuanhao/HDR-GS",
+      "license": "Apache-2.0",
+      "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
+      "license_status": "verified_open_check_upstream_before_redistribution",
+      "verified_date": "2026-12-27",
+      "credit_line": "CaiYuanhao et al., HDR-GS (Apache-2.0 on Hugging Face repository).",
+      "provenance_confirmed": true,
+      "allowed_for_training": true,
+      "redistribution_allowed": true,
+      "commercial_allowed": true,
+      "format": "OpenEXR multi-exposure HDR sequences for Gaussian Splatting tone-mapping",
+      "caveats": [
+        "Check upstream repo LICENSE file and individual scene source notices before redistributing raw frames or packaged datasets."
+      ],
+      "notes": "Multi-exposure OpenEXR HDR data for tone-mapping and HDR novel-view evaluation."
+    },
+    "wildrelight": {
+      "id": "wildrelight",
+      "title": "WildRelight Paired Outdoor HDR Dataset",
+      "source": "Lez/wildrelight",
+      "platform": "Hugging Face",
+      "url": "https://huggingface.co/datasets/Lez/wildrelight",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "license_status": "verified_open",
+      "verified_date": "2026-12-27",
+      "credit_line": "WildRelight dataset by Lezhong Wang, Mehmet Onurcan Kaya, Siavash Bigdeli, and Jeppe Revall Frisvad (CC BY 4.0).",
+      "provenance_confirmed": true,
+      "allowed_for_training": true,
+      "redistribution_allowed": true,
+      "commercial_allowed": true,
+      "format": "OpenEXR (196 paired outdoor captures + 360-degree HDRIs across time-of-day)",
+      "caveats": [
+        "Attribution required under CC BY 4.0: retain credit_line and note modifications when redistributing derived artifacts."
+      ],
+      "notes": "196 paired outdoor OpenEXR images with aligned 360-degree HDRI probes across time-of-day."
+    },
+    "s2r-hdr": {
+      "id": "s2r-hdr",
+      "title": "S2R-HDR Synthetic-to-Real HDR Camera Pairs",
+      "source": "iimmortall/S2R-HDR",
+      "platform": "Hugging Face",
+      "url": "https://huggingface.co/datasets/iimmortall/S2R-HDR",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "license_status": "verified_open",
+      "verified_date": "2026-12-27",
+      "credit_line": "S2R-HDR dataset by iimmortall (CC BY 4.0).",
+      "provenance_confirmed": true,
+      "allowed_for_training": true,
+      "redistribution_allowed": true,
+      "commercial_allowed": true,
+      "format": "Synthetic-to-real 1080p HDR camera pairs",
+      "caveats": [
+        "Attribution required under CC BY 4.0: retain credit_line and indicate any preprocessing changes."
+      ],
+      "notes": "1080p paired synthetic-to-real HDR camera data; strong domain-gap calibration source."
+    },
+    "cinetechbench": {
+      "id": "cinetechbench",
+      "title": "CineTechBench Cinematography Benchmark",
+      "source": "Xinran0906/CineTechBench",
+      "platform": "Hugging Face",
+      "url": "https://huggingface.co/datasets/Xinran0906/CineTechBench",
+      "license": "CC-BY-NC-ND-4.0",
+      "license_url": "https://creativecommons.org/licenses/by-nc-nd/4.0/",
+      "license_status": "restricted_noncommercial_noderivatives",
+      "verified_date": "2026-12-27",
+      "credit_line": "CineTechBench by Xinran0906 (CC BY-NC-ND 4.0 — NonCommercial, NoDerivatives).",
+      "provenance_confirmed": true,
+      "allowed_for_training": false,
+      "redistribution_allowed": false,
+      "commercial_allowed": false,
+      "format": "600+ stills / 120 clips with lighting, color, and contrast labels",
+      "caveats": [
+        "Verified Hugging Face license is CC BY-NC-ND 4.0 (NonCommercial, NoDerivatives). Disallowed for MPL-2.0/commercial training or redistributed derived weights."
+      ],
+      "notes": "Cataloged for audit visibility only. Must NOT be fetched for training or redistribution unless separately licensed."
+    },
+    "cinematic-mood-palette": {
+      "id": "cinematic-mood-palette",
+      "title": "Cinematic Mood Palette Vectors",
+      "source": "danielritchie/cinematic-mood-palette",
+      "platform": "Hugging Face",
+      "url": "https://huggingface.co/datasets/danielritchie/cinematic-mood-palette",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "license_status": "verified_open",
+      "verified_date": "2026-12-27",
+      "credit_line": "cinematic-mood-palette by danielritchie (CC BY 4.0).",
+      "provenance_confirmed": true,
+      "allowed_for_training": true,
+      "redistribution_allowed": true,
+      "commercial_allowed": true,
+      "format": "Tabular/JSON mood -> numeric color and contrast vectors",
+      "caveats": [
+        "Attribution required under CC BY 4.0. Contains numeric palette/mood vectors rather than raw HDR frames."
+      ],
+      "notes": "Useful for conditioning mood tags and contrast/palette priors in Stage 2 .lobe cartridges."
+    },
+    "cinematika": {
+      "id": "cinematika",
+      "title": "Cinematika v0.1 Scene Lighting Cues",
+      "source": "jondurbin/cinematika-v0.1",
+      "platform": "Hugging Face",
+      "url": "https://huggingface.co/datasets/jondurbin/cinematika-v0.1",
+      "license": "CC-BY-NC-4.0",
+      "license_url": "https://creativecommons.org/licenses/by-nc/4.0/",
+      "license_status": "restricted_noncommercial",
+      "verified_date": "2026-12-27",
+      "credit_line": "cinematika-v0.1 by jondurbin (CC BY-NC 4.0 — NonCommercial).",
+      "provenance_confirmed": true,
+      "allowed_for_training": false,
+      "redistribution_allowed": false,
+      "commercial_allowed": false,
+      "format": "Text metadata with scene lighting cues (INT. NIGHT, EXT. DUSK, etc.)",
+      "caveats": [
+        "Verified Hugging Face license is CC BY-NC 4.0 (NonCommercial). Disallowed for MPL-2.0/commercial training."
+      ],
+      "notes": "Cataloged for non-commercial reference awareness only; refused by training fetcher."
+    },
+    "netflix-open-content": {
+      "id": "netflix-open-content",
+      "title": "Netflix Open Content Test Media",
+      "source": "Netflix Open Content",
+      "platform": "AWS S3 / Netflix Open Content Portal",
+      "url": "https://opencontent.netflix.com/",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "license_status": "verified_open_per_title_sparks_unchecked",
+      "verified_date": "2026-12-27",
+      "credit_line": "Netflix Open Content (CC BY 4.0) — Meridian, Nocturne, Cosmos Laundromat, Sol Levante, Chimera, El Fuente.",
+      "provenance_confirmed": true,
+      "allowed_for_training": true,
+      "redistribution_allowed": true,
+      "commercial_allowed": true,
+      "format": "4K HDR / OpenEXR / ProRes / RAW open test sequences",
+      "titles_cleared": [
+        "Meridian",
+        "Nocturne",
+        "Cosmos Laundromat",
+        "Sol Levante",
+        "Chimera",
+        "El Fuente"
+      ],
+      "titles_unchecked": [
+        "Sparks"
+      ],
+      "caveats": [
+        "Credit required under CC BY 4.0.",
+        "Sparks per-title license README in the S3 bucket has not been individually audited for this ledger; verify Sparks before ingesting."
+      ],
+      "notes": "High-bitrate reference footage for tone-mapping, highlight roll-off, and grain statistics."
+    },
+    "blender-studio-open-movies": {
+      "id": "blender-studio-open-movies",
+      "title": "Blender Studio Open Movies",
+      "source": "Blender Studio",
+      "platform": "studio.blender.org",
+      "url": "https://studio.blender.org/films/",
+      "license": "CC-BY (varies by film: 2.5 / 3.0 / 4.0)",
+      "license_url": "https://studio.blender.org/films/",
+      "license_status": "per_asset_check_required",
+      "verified_date": "2026-12-27",
+      "credit_line": "Blender Studio / Blender Foundation (per-film CC BY attribution required).",
+      "provenance_confirmed": false,
+      "allowed_for_training": false,
+      "redistribution_allowed": false,
+      "commercial_allowed": true,
+      "format": "OpenEXR / Blender scenes / rendered frames (membership may be required for source downloads)",
+      "caveats": [
+        "Per-asset license check required: exact CC BY version and any bundled third-party audio/asset exceptions must be verified per film before flipping allowed_for_training=true."
+      ],
+      "notes": "Held at allowed_for_training=false until specific film/asset licenses are recorded."
+    },
+    "loc-national-screening-room": {
+      "id": "loc-national-screening-room",
+      "title": "Library of Congress National Screening Room",
+      "source": "Library of Congress",
+      "platform": "loc.gov",
+      "url": "https://www.loc.gov/collections/national-screening-room/about-this-collection/",
+      "license": "US Public Domain (most titles; rare copyrighted exceptions exist)",
+      "license_url": "https://www.loc.gov/collections/national-screening-room/about-this-collection/",
+      "license_status": "per_title_rights_check_required",
+      "verified_date": "2026-12-27",
+      "credit_line": "Library of Congress, Motion Picture, Broadcasting, and Recorded Sound Division.",
+      "provenance_confirmed": false,
+      "allowed_for_training": false,
+      "redistribution_allowed": false,
+      "commercial_allowed": false,
+      "format": "Historical motion pictures (MP4 / ProRes)",
+      "caveats": [
+        "Per-title rights check required: rare streaming-only items remain copyrighted, and US public domain status does not clear foreign copyrights, privacy/publicity rights, or trademarks."
+      ],
+      "notes": "Held at allowed_for_training=false until specific public-domain titles are individually cleared."
+    },
+    "fp-engine-hdr": {
+      "id": "fp-engine-hdr",
+      "title": "fp-engine Self-Exported Linear-HDR Pairs",
+      "source": "fp-engine self-exported pairs (reference_pt / Powder / Emerald Beach / Persona)",
+      "platform": "Local / internal engine export",
+      "url": "repo://docs/moonshots/pixsoma-dlss5/",
+      "license": "MPL-2.0",
+      "license_url": "https://www.mozilla.org/en-US/MPL/2.0/",
+      "license_status": "verified_own_data",
+      "verified_date": "2026-12-27",
+      "credit_line": "Foreplay / fp-engine contributors (MPL-2.0, self-generated synthetic/engine exports).",
+      "provenance_confirmed": true,
+      "allowed_for_training": true,
+      "redistribution_allowed": true,
+      "commercial_allowed": true,
+      "format": "PyTorch .pt dicts (gbuf, raw_hdr, target_hdr, optional text_mask, landmark_mask)",
+      "caveats": [],
+      "notes": "Primary first-party linear-HDR G-buffer + path-traced target pairs from reference_pt, Powder, Emerald Beach, and Persona."
+    },
+    "aces-odt-sample-frames": {
+      "id": "aces-odt-sample-frames",
+      "title": "ACES Output Transform Sample Frames",
+      "source": "ampas/ACES_ODT_SampleFrames",
+      "platform": "GitHub",
+      "url": "https://github.com/ampas/ACES_ODT_SampleFrames",
+      "license": "MIT (repository LICENSE; per-frame image provenance unconfirmed)",
+      "license_url": "https://github.com/ampas/ACES_ODT_SampleFrames",
+      "license_status": "provenance_unconfirmed",
+      "verified_date": "2026-12-27",
+      "credit_line": "Academy of Motion Picture Arts and Sciences (AMPAS) — verify individual contributor/frame provenance before use.",
+      "provenance_confirmed": false,
+      "allowed_for_training": false,
+      "redistribution_allowed": false,
+      "commercial_allowed": false,
+      "format": "ACES scene-linear OpenEXR sample frames",
+      "caveats": [
+        "Flagged per #1054: although the GitHub repo carries an MIT LICENSE file, individual sample EXR image provenance has not been confirmed. Do not train on these frames until provenance_confirmed=true."
+      ],
+      "notes": "Blocked from training until per-frame provenance audit is completed."
+    },
+    "hdm-hdr-2014": {
+      "id": "hdm-hdr-2014",
+      "title": "HdM-HDR-2014 Dynamic Range Video Dataset",
+      "source": "Hochschule der Medien Stuttgart (Visual Media Lab)",
+      "platform": "hdm-stuttgart.de",
+      "url": "https://www.hdm-stuttgart.de/vmlab/hdm-hdr-2014/",
+      "license": "Academic/Educational only (redistribution prohibited; commercial license required)",
+      "license_url": "https://www.hdm-stuttgart.de/vmlab/hdm-hdr-2014/",
+      "license_status": "banned_no_redistribution",
+      "verified_date": "2026-12-27",
+      "credit_line": "Hochschule der Medien Stuttgart — NOT approved for PixSoma training or redistribution.",
+      "provenance_confirmed": false,
+      "allowed_for_training": false,
+      "redistribution_allowed": false,
+      "commercial_allowed": false,
+      "format": "OpenEXR HDR video sequences",
+      "caveats": [
+        "REMOVED from pixsoma_colab_train.py DATASET_CATALOG per #1054/#1072.",
+        "Redistribution prohibited; commercial use requires a separate paid license from HdM Stuttgart."
+      ],
+      "notes": "Explicitly blocked in OPEN_SOURCE_LICENSE_LEDGER.json so automated fetchers refuse it."
+    }
+  }
+}
