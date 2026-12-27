@@ -109,6 +109,7 @@ fn fine_of(plan: &Plan) -> f32 {
         "red squirrel" => 0.15,
         "house mouse" => 0.11,
         "coyote" => 0.86,
+        "dog" if plan.skin.lean => 0.86,
         "house cat" => 0.62,
         "red fox" => 0.56,
         "cartoon fox" => 0.66,
