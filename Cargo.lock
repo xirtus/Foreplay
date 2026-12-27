@@ -2971,6 +2971,7 @@ dependencies = [
  "cpal",
  "foreplay-crumple",
  "foreplay-gameplay",
+ "foreplay-ground",
  "foreplay-lattice",
  "foreplay-motion",
  "foreplay-soil",
