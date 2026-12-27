@@ -273,7 +273,7 @@ impl Slab {
         }
         self.clock += dt;
         if self.run(land, held) || self.fate == Fate::Slides {
-            self.tear(land, cover);
+            self.tear(land, cover, sluff);
         }
         self.slide(dt, land, cover, sluff);
     }
@@ -331,7 +331,7 @@ impl Slab {
     }
 
     /// Blocks come off where the crack has been, once their weight is more than the rim holds.
-    fn tear(&mut self, land: &impl Land, cover: &mut Cover) {
+    fn tear(&mut self, land: &impl Land, cover: &mut Cover, sluff: &mut Sluff) {
         if self.fate == Fate::Cracked {
             let (pull, holds) = self.balance();
             if pull <= holds {
@@ -350,15 +350,17 @@ impl Slab {
             (h(3) > 0.35).then(|| Vec2::new(a as f32 + 0.05 + 0.9 * h(1), b as f32 + 0.05 + 0.9 * h(2)) * wide)
         };
         let mut new: Vec<(i32, i32)> = vec![];
+        // A block waits until the crack has gone by all of it.
+        let clock = self.clock - 2.0 * wide / RUNS;
         for (&(i, j), &(when, _, steep)) in &self.cracks {
             let (x, z) = (i as f32 * CELL / wide, j as f32 * CELL / wide);
             let key = (x.floor() as i32, z.floor() as i32);
-            if when <= self.clock && steep > RUBS[0] && !self.off.contains(&key) {
+            if when <= clock && steep > RUBS[0] && !self.off.contains(&key) {
                 let Some(s) = seed(key.0, key.1) else {
                     self.off.insert(key);
                     continue;
                 };
-                if self.cracks.get(&cell(s.x, s.y)).is_some_and(|c| c.0 <= self.clock && c.2 > RUBS[0]) && self.off.insert(key) {
+                if self.cracks.get(&cell(s.x, s.y)).is_some_and(|c| c.0 <= clock && c.2 > RUBS[0]) && self.off.insert(key) {
                     new.push(key);
                 }
             }
@@ -380,13 +382,26 @@ impl Slab {
             let n = up(land, mid);
             let top = |p: Vec2| cover.top(land, p.x, p.y) - thick;
             let at = Vec3::new(mid.x, top(mid), mid.y);
-            let corners: Vec<Vec3> = rim.iter().map(|p| Vec3::new(p.x, top(*p), p.y) - at).collect();
             let (lo, hi) = rim.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
             let within = |x: f32, z: f32| {
                 let p = Vec2::new(x, z);
                 (0..rim.len()).all(|k| (rim[(k + 1) % rim.len()] - rim[k]).perp_dot(p - rim[k]) <= 0.0)
             };
-            let kg = cover.lift(land, (lo.x, lo.y), (hi.x, hi.y), |x, z| if within(x, z) { thick } else { 0.0 });
+            // Where the crack has not come, because a tree or firm snow holds it there, the snow stays.
+            let (mut all, mut free) = (0u32, 0u32);
+            for k in 0..256 {
+                let p = lo + (hi - lo) * (Vec2::new((k % 16) as f32, (k / 16) as f32) + 0.5) / 16.0;
+                if within(p.x, p.y) {
+                    all += 1;
+                    free += u32::from(self.cracks.contains_key(&cell(p.x, p.y)));
+                }
+            }
+            let share = free as f32 / all.max(1) as f32;
+            if share < 0.5 {
+                continue;
+            }
+            let corners: Vec<Vec3> = rim.iter().map(|p| mid + (*p - mid) * share.sqrt()).map(|p| Vec3::new(p.x, top(p), p.y) - at).collect();
+            let kg = cover.lift(land, (lo.x, lo.y), (hi.x, hi.y), |x, z| if within(x, z) && self.cracks.contains_key(&cell(x, z)) { thick } else { 0.0 });
             if kg <= 0.0 {
                 continue;
             }
@@ -395,7 +410,13 @@ impl Slab {
             let rho = kg / (area(&corners) * thick).max(1e-3);
             self.broke += kg;
             let whole = BREAKS * (0.5 + self.roll());
-            self.blocks.push(Block { id: self.made, at, home: at, velocity: Vec3::ZERO, turn: Quat::IDENTITY, rim: corners, thick, rho, slid: 0.0, whole, up: n, yaw: 0.0, spin: 0.0, falls: false, still: 0.0 });
+            let block = Block { id: self.made, at, home: at, velocity: Vec3::ZERO, turn: Quat::IDENTITY, rim: corners, thick, rho, slid: 0.0, whole, up: n, yaw: 0.0, spin: 0.0, falls: false, still: 0.0 };
+            // Past the budget it goes as loose snow at once: its weight still comes down.
+            if self.blocks.len() < self.most {
+                self.blocks.push(block);
+            } else {
+                self.crumble(&block, sluff);
+            }
         }
     }
 
@@ -598,5 +619,29 @@ mod tests {
         println!("{whole} blocks of {wide:.2} m, later {} of {small:.2} m at {fast:.1} m/s; {:.0} t broke off, {:.0} t crumbled, {} parcels", s.blocks.len(), s.broke / 1e3, s.crumbled / 1e3, sluff.parcels.len());
         assert!((s.broke - on - s.crumbled).abs() < 0.01 * s.broke);
         assert!((1.0..2.2).contains(&wide) && small < wide && fast > 4.0);
+    }
+
+    /// Snow that trees hold stays where it is, though blocks break off right beside it; and past the budget what breaks
+    /// off comes down as loose snow, all of it.
+    #[test]
+    fn trees_hold_snow_and_the_budget_holds() {
+        let weak = Weak { varies: 0.0, ..Weak::default() };
+        let slope = Slope::new(38.0, 1.6, weak.rho);
+        let (mut cover, mut sluff) = (Cover::new(0.1), Sluff::default());
+        sluff.most = 40_000;
+        let mut slab = Slab::new(weak);
+        (slab.far, slab.most) = (14.0, 20);
+        assert!(slab.load(&slope, Vec3::ZERO, 1.3, 0.15));
+        let held = |x: f32, z: f32| (x - 5.0).hypot(z - 1.0) < 2.0;
+        for _ in 0..40 {
+            slab.step(DT, &slope, &mut cover, &mut sluff, held);
+        }
+        let gone = |x: f32, z: f32| slope.column(x, z).top() - cover.top(&slope, x, z);
+        let deepest = (0..400).map(|k| ((k % 20) as f32 * 0.2 - 1.9, (k / 20) as f32 * 0.2 - 1.9)).filter(|p| p.0.hypot(p.1) < 1.5).map(|p| gone(5.0 + p.0, 1.0 + p.1)).fold(0.0, f32::max);
+        let on: f32 = slab.blocks.iter().map(Block::mass).sum();
+        println!("{} blocks, {:.0} t broke off, {:.0} t crumbled, held snow is {deepest:.2} m lower, beside it {:.2}", slab.blocks.len(), slab.broke / 1e3, slab.crumbled / 1e3, gone(1.5, 1.0));
+        assert!(slab.fate == Fate::Slides && deepest < 0.05);
+        assert!(slab.blocks.len() <= slab.most && slab.crumbled > 0.0);
+        assert!((slab.broke - on - slab.crumbled).abs() < 0.01 * slab.broke);
     }
 }

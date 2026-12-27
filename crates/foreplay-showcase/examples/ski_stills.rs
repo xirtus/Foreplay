@@ -56,6 +56,8 @@ mod trace;
 mod sheets;
 #[path = "common/slabs.rs"]
 mod slabs;
+#[path = "common/trails.rs"]
+mod trails;
 #[path = "common/towers.rs"]
 mod towers;
 use sheets::{bent, corner, sheet, smooth};
@@ -368,9 +370,10 @@ fn hold(r: &mut Rider) {
 impl Run {
     fn new(scene: &str, crew: &[Who]) -> Self {
         let me = &crew[0].me;
-        if scene == "forest" || scene == "bowl" || scene == "steep" {
-            let mut m = if scene == "steep" { face() } else { mountain() };
-            let mut line = m.best(num("LONG", 220.0), num("STEEP", if scene == "steep" { 0.8 } else { 0.52 }));
+        if scene == "forest" || scene == "bowl" || scene == "steep" || scene == "trail" {
+            let trail = (scene == "trail").then(trails::Trail::grow);
+            let mut m = if let Some(t) = &trail { t.land.clone() } else if scene == "steep" { face() } else { mountain() };
+            let mut line = if let Some(t) = &trail { t.line.iter().step_by(2).copied().collect() } else { m.best(num("LONG", 220.0), num("STEEP", if scene == "steep" { 0.8 } else { 0.52 })) };
             assert!(line.len() > 10, "no line on this mountain");
             let start = line[0];
             m.shift(-start);
@@ -378,16 +381,19 @@ impl Run {
             let way = line[3] - line[0];
             let yaw = way.x.atan2(way.z);
             let middle = line[line.len() / 2];
-            let trees = if scene == "forest" { m.forest(&line, num("OPEN", 5.5), bevy_math::Vec2::new(middle.x, middle.z), 170.0, num("GAP_M", 4.2)) } else { vec![] };
+            let trees = if scene == "forest" { m.forest(&line, num("OPEN", 5.5), bevy_math::Vec2::new(middle.x, middle.z), 170.0, num("GAP_M", 4.2)) } else if let Some(t) = trail { t.trees } else { vec![] };
             // Jumps along the way: the first after so many metres, and how many.
             let mut jumps = vec![];
-            for k in 0..num("JUMPS", 0.0) as usize {
+            for k in 0..if scene == "trail" { 0 } else { num("JUMPS", 0.0) as usize } {
                 jumps.extend(m.dig(&line, num("JUMP_AT", 40.0) + 55.0 * k as f32, Kicker::booter(0.0, 0.0)));
             }
             eprintln!("jumps {jumps:.1?}");
             let mut pilot = Pilot::new(line.clone(), num("FAST", 8.5), num("BEAT", 2.4));
             (pilot.jumps, pilot.bold) = (jumps, num("BOLD", 0.9));
-            pilot.shun = trees.iter().map(|t| Vec3::new(t.at.x, t.at.z, 1.2)).collect();
+            pilot.shun = trees.iter().map(|t| Vec3::new(t.at.x, t.at.z, if scene == "trail" { 0.45 } else { 1.2 })).collect();
+            if scene == "trail" {
+                pilot.swing = num("SWING", 0.22);
+            }
             eprintln!("from {:.0} to {:.0}, {} trees", line[0], line[line.len() - 1], trees.len());
             eprintln!("falls {:.2?}", line.chunks(5).map(|c| (c[0].y - c[c.len() - 1].y) / (2.0 * (c.len() - 1).max(1) as f32)).collect::<Vec<_>>());
             let cover = Cover::new(0.05);
@@ -1215,6 +1221,26 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
             }
         }
     }
+    // Round the towers a drop follows the cells of the ground, or is narrower than one of the sheet, and would run in teeth
+    // across it. Snow is round there over a hand's length or two.
+    if matches!(run.slope, Place::Towers(_)) {
+        const TIMES: usize = 22;
+        let part = |cell: f32| ((0.04 / (cell * cell)).max(1.5) / (2 * TIMES) as f32).min(0.25);
+        for _ in 0..TIMES {
+            for (stride, cells) in [(1, &across), (n, &down)] {
+                let was = all.clone();
+                for (i, a) in all.iter_mut().enumerate() {
+                    let k = i / stride % n;
+                    if k > 0 && k + 1 < n {
+                        let part = part(cells[k].1);
+                        for (c, a) in a.iter_mut().enumerate() {
+                            *a += part * (was[i - stride][c] + was[i + stride][c] - 2.0 * was[i][c]);
+                        }
+                    }
+                }
+            }
+        }
+    }
     let dug = jumps(run);
     let groomed = f32::from(u8::from(run.scene == "groomed" || run.scene == "friends" || run.scene == "carve" || run.scene == "cross"));
     let grid: Vec<(Vec3, Vec3)> = all
@@ -1239,6 +1265,8 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
             });
             // Rock without snow is broken, not smooth.
             let bare = ((0.30 - depth) / 0.22).clamp(0.0, 1.0);
+            // A sheet too coarse for that shows it as teeth.
+            let bare = if matches!(run.slope, Place::Towers(_)) { bare * (1.0 - smooth(0.08, 0.20, wide.max(long))) } else { bare };
             let p = if bare > 0.0 {
                 let up = |i: usize| all[i][0];
                 let (a, b, c, d) = (i - usize::from(i % n > 0), i + usize::from(i % n < n - 1), if i < n { i } else { i - n }, if i + n < n * n { i + n } else { i });
@@ -1261,10 +1289,10 @@ fn snow(s: &mut Set, run: &Run, near: Vec3) {
         // Round the towers it is a body and no sheet.
         let (at, normals): (Vec<Vec3>, Vec<Vec3>) = (0..n * n).map(|i| {
             let (a, b) = (grid[if i % n + 1 < n { i + 1 } else { i }].0 - grid[if i % n > 0 { i - 1 } else { i }].0, grid[if i + n < n * n { i + n } else { i }].0 - grid[if i >= n { i - n } else { i }].0);
-            (grid[i].0, b.cross(a).normalize_or(Vec3::Y))
+            (grid[i].0 + Vec3::Y * t.dive(grid[i].0), b.cross(a).normalize_or(Vec3::Y))
         }).unzip();
         let colours: Vec<Vec3> = grid.iter().map(|g| g.1).collect();
-        let tris = (0..(n - 1) * (n - 1)).map(|k| k / (n - 1) * n + k % (n - 1)).filter(|i| ![*i, i + 1, i + n, i + n + 1].iter().all(|k| t.within(at[*k].x, at[*k].z)));
+        let tris = (0..(n - 1) * (n - 1)).map(|k| k / (n - 1) * n + k % (n - 1)).filter(|i| ![*i, i + 1, i + n, i + n + 1].iter().all(|k| t.within(at[*k])));
         s.scene.add(&at, &normals, &colours, tris.flat_map(|i| { let (i, n) = (i as u32, n as u32); [[i, i + n, i + 1], [i + 1, i + n, i + n + 1]] }), |_| Stuff::Snow { groomed });
         return;
     }
@@ -2148,7 +2176,12 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
     let mut s = Set { scene: Scene::default() };
     s.scene.up = Some(up);
     for (who, rider) in crew.iter_mut().zip(run.riders()) {
+        let first = s.scene.len();
         person(&mut s, run, rider, who, fine);
+        if std::env::var("VIEW").is_ok_and(|v| v == "eyes") {
+            let (mid, turn) = who.kit.crown(&who.me);
+            s.scene.leave_out(first, mid - turn * v(0.0, 0.04, -0.02), 0.20);
+        }
     }
     if let Some(herd) = &run.herd {
         elk(&mut s, herd, camera.eye, fine);

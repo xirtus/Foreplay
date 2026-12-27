@@ -35,6 +35,9 @@ const BLEND: f32 = 3.0;
 const LO: Vec3 = Vec3::new(-11.0, -19.0, -10.0);
 const HI: Vec3 = Vec3::new(11.0, 5.5, 13.0);
 
+/// So far the sheet of snow round the body reaches into it, metres.
+const RIM: f32 = 0.35;
+
 /// A step in the rock from this height on is a drop, and snow is rounded off so near to one, metres.
 const DROP: f32 = 1.2;
 const EASE: f32 = 1.1;
@@ -42,9 +45,20 @@ const EASE: f32 = 1.1;
 /// The face falls like this round the towers, as a tangent.
 const FALL: f32 = 0.84;
 
+/// The face seen as a whole: a drop between two of its points runs in a line there, not in teeth.
+fn whole(far: &Mountain, x: f32, z: f32) -> Column {
+    const PART: [f32; 5] = [0.0625, 0.25, 0.375, 0.25, 0.0625];
+    let mut all = Column { bed: 0.0, depth: 0.0, rho: 0.0, loose: 0.0 };
+    for (k, w) in (0..25).map(|k| (k, PART[k % 5] * PART[k / 5])) {
+        let c = far.column(x + (k % 5) as f32 * far.cell - 2.0 * far.cell, z + (k / 5) as f32 * far.cell - 2.0 * far.cell);
+        all = Column { bed: all.bed + c.bed * w, depth: all.depth + c.depth * w, rho: all.rho + c.rho * w, loose: all.loose + c.loose * w };
+    }
+    all
+}
+
 fn plane(far: &Mountain, x: f32, z: f32) -> f32 {
     let w = smooth(9.0, 16.0, x.hypot(0.9 * (z - 2.0)));
-    -FALL * z * (1.0 - w) + if w > 0.0 { far.column(x, z).bed * w } else { 0.0 }
+    -FALL * z * (1.0 - w) + if w > 0.0 { whole(far, x, z).bed * w } else { 0.0 }
 }
 
 impl Towers {
@@ -155,6 +169,14 @@ impl Towers {
         (x - self.rock.middle(z)).abs() < 1.6 && z > self.rock.step && z < self.rock.cliff && (near(0.0) || near(0.15) || near(-0.15))
     }
 
+    /// Whether the roof over the crack begins within a step of there.
+    fn beside(&self, x: f32, z: f32) -> bool {
+        z < self.rock.cliff - 0.8 && (x - self.rock.middle(z)).abs() < 2.0 && (0..40).any(|k| {
+            let (turn, off) = (k as f32 * std::f32::consts::TAU / 8.0, 0.16 * (1 + k / 8) as f32);
+            self.near.hides(x + off * turn.cos(), z + off * turn.sin())
+        })
+    }
+
     /// The towers' own ground: as deep in snow up to every edge as pillows are, and round there.
     fn close(&self, x: f32, z: f32) -> Column {
         // What blew into the open gaps has long run out as far as it runs, and lies.
@@ -171,16 +193,31 @@ impl Towers {
             let bed = if ledge.bed - c.bed < 1.0 { c.bed } else { c.bed.max(top - deep.max(1.0)) };
             return Column { bed, depth: top - bed, ..c };
         }
-        if ledge.bed - c.bed > 0.25 || ledge.depth <= c.depth {
+        let falls = ledge.bed - c.bed;
+        if falls > 0.0 && falls < 2.5 && self.beside(x, z) {
+            // The walls lean in under the roof. Snow fills that up as well, or two trenches would show where the crack is.
+            return Column { depth: c.depth.max(falls + deep), ..c };
+        }
+        if falls > 0.25 || ledge.depth <= c.depth {
             return c;
         }
         Column { depth: c.depth.max(deep), ..c }
     }
 
+    /// How far inside the box of the body a place is, metres; the slope behind climbs out through its lid.
+    fn inside(&self, p: Vec3) -> f32 {
+        (p.x - LO.x).min(HI.x - p.x).min(p.z - LO.z).min(HI.z - p.z).min(HI.y - p.y)
+    }
+
     /// Whether the body shows the snow there, and the sheet need not.
-    pub fn within(&self, x: f32, z: f32) -> bool {
-        const RIM: f32 = 0.35;
-        x > LO.x + RIM && x < HI.x - RIM && z > LO.z + RIM && z < HI.z - RIM
+    pub fn within(&self, p: Vec3) -> bool {
+        self.inside(p) > RIM
+    }
+
+    /// The sheet dives under the body along its rim, so that no step shows where one becomes the other.
+    pub fn dive(&self, p: Vec3) -> f32 {
+        let d = self.inside(p);
+        0.025 * smooth(-1.5, 0.0, d) - 0.075 * smooth(0.0, RIM, d)
     }
 }
 
@@ -190,7 +227,7 @@ impl Land for Towers {
         if w >= 1.0 {
             return self.close(x, z);
         }
-        let far = self.far.column(x, z);
+        let far = whole(&self.far, x, z);
         if w <= 0.0 {
             return far;
         }
@@ -254,12 +291,16 @@ pub fn body(s: &mut Set, run: &Run, t: &Towers, limbs: &[Limb], eye: Vec3) {
         (run.cover.column(&run.slope, x, z), run.cover.hollow(&run.slope, x, z))
     }).collect();
     // Snow that ends at a drop grows out over it, as a pillow. Up to a third of a metre; the skiers do not feel it.
-    // A column that stands in the middle of a wall is only the ground's grid: nothing lies there.
+    // A column that stands in the middle of a wall is only the ground's grid: nothing lies there, unless it is
+    // where snow hides the crack.
     let lies: Vec<bool> = (0..nx * nz).map(|k| {
         let (i, j, r) = (k % nx, k / nx, (0.13 / h).ceil() as usize);
-        let bed = |i: usize, j: usize| columns[j.min(nz - 1) * nx + i.min(nx - 1)].0.bed;
-        let own = bed(i, j);
-        [(i + r, j), (i.saturating_sub(r), j), (i, j + r), (i, j.saturating_sub(r))].iter().filter(|q| (bed(q.0, q.1) - own).abs() < 0.45).count() >= 3
+        let at = |i: usize, j: usize| columns[j.min(nz - 1) * nx + i.min(nx - 1)].0;
+        let (own, full) = (at(i, j), t.beside(origin.x + i as f32 * h, origin.z + j as f32 * h));
+        [(i + r, j), (i.saturating_sub(r), j), (i, j + r), (i, j.saturating_sub(r))].iter().filter(|q| {
+            let there = at(q.0, q.1);
+            (there.bed - own.bed).abs() < 0.45 || full && (there.top() - own.top()).abs() < 0.2
+        }).count() >= 3
     }).collect();
     let tops: Vec<(f32, f32)> = columns.iter().zip(&lies).map(|((c, _), lies)| (c.top(), if *lies { c.depth } else { 0.0 })).collect();
     let shut = |k: usize| t.near.hides(origin.x + (k % nx) as f32 * h, origin.z + (k / nx) as f32 * h);
@@ -358,26 +399,65 @@ fn calm<T: Copy>(all: &[T], k: usize, wide: f32, mut add: impl FnMut(T, f32)) {
     }
 }
 
+/// Where most daylight comes from for somebody at `eye` between the rocks: the way there, and how much of what lies over
+/// them is sky, 0 to 1.
+fn daylight(run: &Run, eye: Vec3) -> (Vec3, f32) {
+    let crate::Place::Towers(t) = &run.slope else { return (Vec3::Y, 1.0) };
+    let sky = |way: Vec3| {
+        let mut far = 0.35;
+        while far < 40.0 {
+            let p = eye + way * far;
+            let within = p.cmpge(LO).all() && p.cmple(HI).all();
+            if within {
+                let near = t.solid.sample(p);
+                let snow = p.y < run.cover.column(&run.slope, p.x, p.z).top() && !run.cover.hollow(&run.slope, p.x, p.z).is_some_and(|low| p.y > low.top());
+                if near < 0.02 || snow {
+                    return false;
+                }
+                far += near.clamp(0.05, 0.3);
+            } else if p.y < run.slope.column(p.x, p.z).top() {
+                return false;
+            } else {
+                far += 0.5;
+            }
+        }
+        true
+    };
+    const MANY: usize = 900;
+    let ways: Vec<Vec3> = (0..MANY).map(|k| {
+        let (up, round) = ((k as f32 + 0.5) / MANY as f32, k as f32 * 2.399_963);
+        Vec3::new((1.0 - up * up).sqrt() * round.cos(), up, (1.0 - up * up).sqrt() * round.sin())
+    }).filter(|w| sky(*w)).collect();
+    // The middle of the biggest gap, not of all the light there is.
+    let seen = |a: Vec3| ways.iter().filter(|b| a.dot(**b) > 0.9).copied().sum::<Vec3>();
+    let best = ways.iter().map(|w| seen(*w)).max_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or(Vec3::Y);
+    (best.normalize_or(Vec3::Y), ways.len() as f32 / MANY as f32)
+}
+
 /// `VIEW=eyes`: as they see it themselves, from a camera on the helmet. `VIEW=out`: from the air in front of the towers.
 /// `VIEW=deep`: from the bottom of the crack, looking up. It is skied once beforehand with `scout`.
 pub fn film(view: &str, scout: &mut Run, me: &mut Athlete, head: Vec3, t: f32, frames: usize, gap: f32) -> Film {
-    let (mut eyes, mut turns, mut hips, mut looks, mut rests) = (vec![], vec![], vec![], vec![], 0.0f32);
+    let (mut eyes, mut heads, mut hips, mut looks, mut rests) = (vec![], vec![], vec![], vec![], 0.0f32);
     for i in 0..=((t + frames as f32 * gap) / DT).round() as usize + 30 {
         scout.step(i as f32 * DT);
         me.pose_on_snow(&scout.rider.now);
         let (at, turn) = me.skull();
         eyes.push(at + turn * (head + Vec3::new(0.0, 0.07, 0.15)));
-        // Once they lie still they look round to the light, as far as eyes, neck and
-        // chest turn together (2.4 is a guess).
+        heads.push(turn);
         rests = if scout.rider.tumble.as_ref().is_some_and(|t| t.still > 0.35) { (rests + DT / 1.1).min(1.0) } else { rests };
-        let light = Quat::from_rotation_x(-num("LOOK_UP", 0.5));
-        let far = turn.angle_between(light);
         let part = smooth(0.0, 1.0, rests);
-        if i % 30 == 0 && rests > 0.0 { println!("at {:.1} s the light is {far:.2} round from where the head points", i as f32 * DT); }
-        turns.push(turn.slerp(light, part * (2.4 / far.max(1e-3)).min(1.0)));
         looks.push(part);
         hips.push(scout.rider.skier.at);
     }
+    // Once they lie still they look round to the daylight, as far as eyes, neck, chest and hips turn together.
+    let last = eyes.last().copied().unwrap_or_default();
+    let (way, open) = daylight(scout, last);
+    println!("they lie at {last:.1}, {:.1} % of what is over them is sky, at {way:.2}", 100.0 * open);
+    let turns: Vec<Quat> = heads.iter().zip(&looks).map(|(turn, part)| {
+        let up = (*turn * Vec3::Y).reject_from_normalized(way).normalize_or(way.any_orthonormal_vector());
+        let light = Quat::from_mat3(&bevy_math::Mat3::from_cols(up.cross(way), up, way));
+        turn.slerp(if turn.dot(light) < 0.0 { -light } else { light }, *part)
+    }).collect();
     (0..frames).map(|k| {
         let k = ((t + k as f32 * gap) / DT).round() as usize;
         let mean = |all: &[Vec3], wide: f32| {

@@ -37,6 +37,9 @@ pub struct Mountain {
     dug: Vec<(Kicker, Jump, f32)>,
     /// The layer that hardly holds, if this winter left one.
     pub weak: Option<Weak>,
+    /// How far the snow has been ridden down, 0 to 1, and how dense it is there; empty where nobody has been.
+    ridden: Vec<f32>,
+    packed: f32,
 }
 
 /// A gap between rocks under the snow, longer than wide, that nobody can see from above. Loose powder has run into it and
@@ -227,6 +230,29 @@ fn sluff(top: &mut [f32], rock: &[f32], n: usize, cell: f32, depth: f32) {
 }
 
 impl Mountain {
+    /// Many have come down a trail before: it is packed to `rho` over `half` metres to both sides of a line, and lies as
+    /// much lower as that takes. Beside it the snow stands as it fell, with a soft edge.
+    pub fn tread(&mut self, line: &[Vec3], half: f32, rho: f32) {
+        const EDGE: f32 = 0.55;
+        self.ridden.resize(self.n * self.n, 0.0);
+        self.packed = rho;
+        let reach = half + EDGE;
+        for w in line.windows(2) {
+            let (a, b) = (Vec2::new(w[0].x, w[0].z), Vec2::new(w[1].x, w[1].z));
+            let grid = |p: Vec2| ((p - self.from) / self.cell).round().as_ivec2().clamp(bevy_math::IVec2::ZERO, bevy_math::IVec2::splat(self.n as i32 - 1));
+            let (lo, hi) = (grid(a.min(b) - reach), grid(a.max(b) + reach));
+            for j in lo.y..=hi.y {
+                for i in lo.x..=hi.x {
+                    let p = self.from + Vec2::new(i as f32, j as f32) * self.cell;
+                    let along = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+                    let off = p.distance(a.lerp(b, along));
+                    let k = j as usize * self.n + i as usize;
+                    self.ridden[k] = self.ridden[k].max(1.0 - step(half - 0.5 * EDGE, half + 0.5 * EDGE, off));
+                }
+            }
+        }
+    }
+
     /// What may break off it, if this winter left a layer that hardly holds. Tell it what skiers weigh on the snow with
     /// [`Slab::load`], and step it with the rest.
     #[must_use]
@@ -336,7 +362,7 @@ impl Mountain {
         }
         // Its underside follows the rock at both sides, and arches up a little in between.
         let roof = (0..n * n).map(|k| if hides[k] { roof[k].min(top[k] - 0.35) } else { bed[k] }).collect();
-        let mut m = Self { n, cell, from, bed, top, broad, roof, blown, cracked, hides, gaps: vec![], tiles: HashMap::new(), dug: vec![], weak: winter.weak };
+        let mut m = Self { n, cell, from, bed, top, broad, roof, blown, cracked, hides, gaps: vec![], tiles: HashMap::new(), dug: vec![], weak: winter.weak, ridden: vec![], packed: 0.0 };
         m.hide(winter.gaps);
         m
     }
@@ -541,6 +567,12 @@ impl Land for Mountain {
         } else if self.gap_at(x, z).is_some() {
             c.rho = c.rho.max(ROOF);
         }
+        if !self.ridden.is_empty() && !self.hides(x, z) {
+            // As heavy as before, only closer.
+            let rho = c.rho + (self.packed - c.rho).max(0.0) * self.read(&self.ridden, x, z).clamp(0.0, 1.0);
+            c.depth *= c.rho / rho;
+            c.rho = rho;
+        }
         for (k, jump, fall) in &self.dug {
             let (sin, cos) = jump.yaw.sin_cos();
             let (x, z) = (x - jump.lip.x, z - jump.lip.z);
@@ -590,6 +622,23 @@ pub(crate) mod tests {
             })
             .collect();
         Mountain::new(rock, n, cell, Vec2::ZERO, Winter::default())
+    }
+
+    /// A trail that many rode down lies lower and is firmer, between walls of snow as it fell, and nothing is lost.
+    #[test]
+    fn a_ridden_trail_lies_between_walls_of_snow() {
+        let mut m = hill();
+        let line = m.best(80.0, 0.5);
+        let at = line[line.len() / 2];
+        let on = (line[line.len() / 2 + 1] - at).with_y(0.0).normalize();
+        let beside = at + Vec3::Y.cross(on) * 3.0;
+        let (was, wild) = (m.column(at.x, at.z), m.column(beside.x, beside.z));
+        m.tread(&line, 1.1, 330.0);
+        let (now, still) = (m.column(at.x, at.z), m.column(beside.x, beside.z));
+        println!("{:.2} m of {:.0} becomes {:.2} m of {:.0}", was.depth, was.rho, now.depth, now.rho);
+        assert!(now.depth < 0.6 * was.depth && (now.rho - 330.0).abs() < 1.0);
+        assert!((now.depth * now.rho - was.depth * was.rho).abs() < 0.01 * was.depth * was.rho);
+        assert!((still.depth - wild.depth).abs() < 1e-4 && (still.rho - wild.rho).abs() < 1e-3);
     }
 
     /// A jump on the line down a wild hill: the pilot sees it, and lands on their feet after a flip.

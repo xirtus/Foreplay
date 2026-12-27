@@ -348,6 +348,15 @@ impl Scene {
         self.tris.len()
     }
 
+    /// Takes away everything from triangle `first` on that reaches into a ball: the head that a camera sits on.
+    pub fn leave_out(&mut self, first: usize, at: Vec3, wide: f32) {
+        let mut k = 0;
+        self.tris.retain(|t| {
+            k += 1;
+            k <= first || t.at.iter().all(|p| p.distance_squared(at) > wide * wide)
+        });
+    }
+
     /// Turns and moves everything from triangle `first` on.
     pub fn place(&mut self, first: usize, at: Vec3, turn: Quat) {
         for t in &mut self.tris[first..] {
