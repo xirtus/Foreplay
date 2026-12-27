@@ -1508,7 +1508,7 @@ impl Fight {
 
     /// The body of fighter `k` for the crowd to move again.
     fn gives_back(&mut self, k: usize) -> Option<PersonBody> {
-        let mut body = self.brawl.heroes[k].take()?.person.take()?.body;
+        let mut body = *self.brawl.heroes[k].take()?.person.take()?.body.into_inner();
         let Rests { mover, hands, ball, partner } = self.rests[k].take()?;
         body.changes_hands();
         body.remembers = false;
@@ -1525,7 +1525,7 @@ fn lent<'a>(fights: &'a mut [Fight], downs: &'a mut [Down], i: usize) -> Option<
 impl Down {
     /// The body for the crowd to move again.
     fn gives_back(self) -> Option<PersonBody> {
-        let mut body = self.hero?.person?.body;
+        let mut body = *self.hero?.person?.body.into_inner();
         let Rests { mover, hands, ball, partner } = self.rests?;
         body.changes_hands();
         body.remembers = false;

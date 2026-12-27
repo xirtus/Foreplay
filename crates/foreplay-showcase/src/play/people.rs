@@ -448,14 +448,16 @@ impl GamePerson {
             if afar && coarse.len() != draws.len() {
                 coarse = draws.iter().map(CoarseCloth::of).collect();
             }
-            draws.iter().enumerate().map(|(k, d)| {
+            let one = |k: usize| {
+                let d = &draws[k];
                 let point = |i: usize| vertex(d.at[i], d.normals[i], d.colours[i].into(), if d.shiny[i] == 1 { mat::GLOSS_PAINT } else { mat::FABRIC });
                 let mesh = match coarse.get(k).filter(|c| afar && c.name.len() == d.at.len()) {
-                    Some(c) => Mesh { vertices: c.points.iter().map(|i| point(*i as usize)).collect(), indices: c.indices(d) },
-                    None => Mesh { vertices: (0..d.at.len()).map(point).collect(), indices: d.tris.as_flattened().to_vec() },
+                    Some(c) => Mesh { vertices: workers::list(c.points.len(), |i| point(c.points[i] as usize)), indices: c.indices(d) },
+                    None => Mesh { vertices: workers::list(d.at.len(), point), indices: d.tris.as_flattened().to_vec() },
                 };
                 DynDraw { skin: None, mesh: Arc::new(mesh), model }
-            }).collect()
+            };
+            workers::each(&(0..draws.len()).collect::<Vec<_>>(), |k| one(*k))
         };
         let (mut out, body) = workers::both(clothes, || self.draws(&laid.skin, laid.skull, laid.turn, model));
         self.coarse = coarse;
