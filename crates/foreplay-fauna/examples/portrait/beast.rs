@@ -871,8 +871,9 @@ fn hair(
     let turns = (5.0 + 3.0 * lock.2) * (1.0 + 0.75 * hung);
     // Short fur on a cat's face is close: it does not part between locks.
     let part = if own_shade > 0.0 && own_shade < 1.0 { 0.06 } else if tufts { 0.72 } else { 0.3 };
+    let together = if fine < 1.0 { 1.0 - 0.60 * deep } else { 1.0 };
     let at =
-        |t: f32| root + (start * t + droop * t * t) * long + to * (0.75 + 0.20 * mane) * t * (part + (1.0 - part) * thick) + wave * ((turns * t + 6.0 * lock.2).sin() - (6.0 * lock.2).sin()) * t;
+        |t: f32| root + (start * t + droop * t * t) * long + to * (0.75 + 0.20 * mane) * together * t * (part + (1.0 - part) * thick) + wave * ((turns * t + 6.0 * lock.2).sin() - (6.0 * lock.2).sin()) * t;
     let half = if own_shade > 0.0 && own_shade < 1.0 && long < 0.012 { 0.65 } else { 1.0 } * if guard { 0.000_21 } else { 0.000_15 } * if plume { 1.7 * fine } else if bristly { 1.6 * fine } else { fine * (1.0 + 0.3 * mane) } * (0.8 + 0.4 * rng.next());
     let side = start.cross(n).normalize_or(Vec3::X);
     let face = (side.cross(start) * 0.5 + n + own * stray * (0.35 + 0.45 * thick)).normalize_or(n);
@@ -882,7 +883,8 @@ fn hair(
     // Dark between the locks of a mane.
     let shade = shade * (1.0 - (0.36 + 0.34 * hung) * mane * smooth(0.22, 0.60, lock.0.sqrt() / size));
     // Over wool the partings of a tuft are shallow, and its locks less apart.
-    let apart = 1.0 - 0.50 * deep;
+    // A coyote's and a fox's coat is even: its locks hardly show.
+    let apart = 1.0 - if fine < 1.0 { 0.85 } else { 0.50 } * deep;
     let shade = if tufts { shade * (1.0 - 0.14 * deep) * (1.0 + apart * (0.64 * lock.2 - 0.30)) * (1.0 - apart * (0.34 + 0.30 * smooth(0.004, 0.009, long)) * smooth(0.22, 0.60, lock.0.sqrt() / size)) } else { shade };
     // Pale hairs stand among the dark ones, and grey ones among the pale.
     let stray = rng.next();
