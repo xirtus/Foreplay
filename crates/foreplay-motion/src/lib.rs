@@ -160,7 +160,8 @@ pub mod wade;
 
 pub use bevy_math::{Quat, Vec3};
 pub use crowd_instinct::{
-    Activation, CrowdInstinctBank, CrowdLod, CrowdStepStats, QuantizedLayer8, QuantizedMlp8,
+    Activation, CrowdInstinctBank, CrowdLod, CrowdStepStats, CrowdVitalsSoA, QuantizedLayer8,
+    QuantizedMlp8,
 };
 pub use face_dynamics::{FaceMicroLife, MicroExpressionKind, SpeechVisemeDriver};
 pub use face_instinct::{
