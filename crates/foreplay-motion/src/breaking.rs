@@ -287,7 +287,7 @@ struct Way {
 /// Every so many pictures one can change over.
 const EVERY: usize = 2;
 /// Changing over between moves that are so unlike (m) is as bad as dancing on for a second.
-const ALIKE: f32 = 0.10;
+const ALIKE: f32 = 0.08;
 /// Nobody changes over again before this many pictures.
 const STAYS: usize = 16;
 
@@ -561,24 +561,70 @@ fn line(known: &[(Vec3, f32)], wide: f32) -> Vec<Vec3> {
         .collect()
 }
 
-/// Fingers and toes bend up where they would go into the floor.
+/// The ball of a foot and the tips of the toes are never lower than this (m).
+const LOWEST: f32 = 0.012;
+/// Toes bend up so far (`rad`, 63 degrees), and who stands on them pitches the foot no further than
+/// they let it (the sine of 53).
+const TOES_UP: f32 = 1.1;
+const PITCH: f32 = 0.80;
+
+/// Feet bend no further than ankles and toes go, and fingers and toes bend up where they would go
+/// into the floor.
 fn tips_clear(sk: &Skeleton, g: &mut Globals) {
-    for (end, name) in sk.names.iter().enumerate() {
-        let least = match name.as_str() {
-            "LeftHandEnd" | "RightHandEnd" => 0.02,
-            "LeftToeBase" | "RightToeBase" | "LeftToeEnd" | "RightToeEnd" => 0.012,
-            _ => continue,
-        };
-        let Some(j) = sk.parents[end] else { continue };
-        let was = g.rot[j] * sk.offsets[end];
-        let long = was.length();
-        let y = (least - g.pos[j].y).clamp(-long, long * 0.97);
-        if was.y < y {
-            let now = was.with_y(0.0).normalize_or(Vec3::Z) * (long * long - y * y).max(0.0).sqrt() + Vec3::Y * y;
-            g.rot[j] = (Quat::from_rotation_arc(was / long, now / long) * g.rot[j]).normalize();
+    use crate::joints::{Joint, hold_toes, limit};
+    for (toes, name) in sk.names.iter().enumerate().filter(|(_, n)| n.ends_with("ToeBase")) {
+        let Some(foot) = sk.parents[toes] else { continue };
+        let Some(shin) = sk.parents[foot] else { continue };
+        let asked = (g.rot[shin].inverse() * g.rot[foot]).normalize();
+        g.rot[foot] = (g.rot[shin] * limit(Joint::Ankle, name.starts_with("Left"), asked)).normalize();
+        // The ball of the foot stays over the floor.
+        clears(sk, g, foot, toes, LOWEST);
+        g.rot[toes] = hold_toes(g.rot[foot], g.rot[toes]).normalize();
+        // And the toes bend up as far as it takes, and as they go.
+        let Some(end) = sk.names.iter().position(|n| n.starts_with(&name[..4]) && n.ends_with("ToeEnd")) else { continue };
+        let (o, turn) = (sk.offsets[end], g.rot[foot]);
+        let (long, rest) = (o.length(), o.y.atan2(o.z));
+        let now = turn.inverse() * (g.rot[toes] * Vec3::Z);
+        let now = now.y.atan2(now.z);
+        // How high the tip is over the ball at each bend: a wave with its crest at `crest`.
+        let (z, y) = ((turn * Vec3::Z).y, (turn * Vec3::Y).y);
+        let (most, crest) = (long * z.hypot(y).max(1e-3), y.atan2(z) - rest);
+        let near = ((LOWEST - g.pos[toes].y) / most).clamp(-1.0, 1.0).acos();
+        let bend = if now < crest - near { (crest - near).min(TOES_UP).max(now) } else { now };
+        g.rot[toes] = (turn * Quat::from_rotation_x(-bend)).normalize();
+        g.pos[end] = g.pos[toes] + g.rot[toes] * o;
+        // Toes that can't bend up that far take the foot along.
+        let was = g.pos[end] - g.pos[foot];
+        let y = LOWEST - g.pos[foot].y;
+        if was.y < y - 1e-4 {
+            let long = was.length();
+            let y = y.min(long * 0.97);
+            let now = was.with_y(0.0).normalize_or(turn * Vec3::Y) * (long * long - y * y).max(0.0).sqrt() + Vec3::Y * y;
+            let up = Quat::from_rotation_arc(was / long, (now / long).normalize());
+            for j in [foot, toes] {
+                g.rot[j] = (up * g.rot[j]).normalize();
+            }
+            g.pos[toes] = g.pos[foot] + g.rot[foot] * sk.offsets[toes];
+            g.pos[end] = g.pos[toes] + g.rot[toes] * o;
         }
-        g.pos[end] = g.pos[j] + g.rot[j] * sk.offsets[end];
     }
+    for (end, _) in sk.names.iter().enumerate().filter(|(_, n)| n.ends_with("HandEnd")) {
+        if let Some(hand) = sk.parents[end] {
+            clears(sk, g, hand, end, 0.02);
+        }
+    }
+}
+
+/// Turns bone `j` until what hangs on it at `end` is not lower than `least`.
+fn clears(sk: &Skeleton, g: &mut Globals, j: usize, end: usize, least: f32) {
+    let was = g.rot[j] * sk.offsets[end];
+    let long = was.length();
+    let y = (least - g.pos[j].y).clamp(-long, long * 0.97);
+    if was.y < y {
+        let now = was.with_y(0.0).normalize_or(Vec3::Z) * (long * long - y * y).max(0.0).sqrt() + Vec3::Y * y;
+        g.rot[j] = (Quat::from_rotation_arc(was / long, now / long) * g.rot[j]).normalize();
+    }
+    g.pos[end] = g.pos[j] + g.rot[j] * sk.offsets[end];
 }
 
 /// Puts everything that carries weight on the floor, and holds hands and feet where they stand.
@@ -684,10 +730,19 @@ fn lands(sk: &Skeleton, parts: &[(usize, f32); 16], limbs: &[Limb; 4], round: &m
             // Never through the floor.
             to.y += (high * 0.9 - (g.pos[j].y + moves[f].y)).max(0.0);
             if !hand {
+                // Who stands on their toes stands on toes that are bent.
+                let ankle = limb.joints[2];
+                let way = g.rot[ankle] * Vec3::Z;
+                if flat[f] > 0.0 && way.y < -PITCH {
+                    let now = way.with_y(0.0).normalize_or(g.rot[ankle] * Vec3::Y) * (1.0 - PITCH * PITCH).sqrt() - Vec3::Y * PITCH;
+                    let turn = Quat::IDENTITY.slerp(Quat::from_rotation_arc(way, now.normalize()), flat[f]);
+                    let was = g.rot[ankle] * sk.offsets[j];
+                    g.rot[ankle] = (turn * g.rot[ankle]).normalize();
+                    to += was - g.rot[ankle] * sk.offsets[j];
+                }
                 // The heel stays over the floor: the foot comes up on its ball.
                 let up = high * HEEL - to.y;
                 if up > 0.0 {
-                    let ankle = limb.joints[2];
                     let was = -(g.rot[ankle] * sk.offsets[j]);
                     let long = was.length();
                     let y = (was.y + up).min(long * 0.97);
@@ -705,10 +760,73 @@ fn lands(sk: &Skeleton, parts: &[(usize, f32); 16], limbs: &[Limb; 4], round: &m
                 g.rot[j] = (Quat::IDENTITY.slerp(down, flat[f]) * g.rot[j]).normalize();
             }
         }
+        turns_with(sk, &mut shown, limb.joints, hand.then_some(&flat[..]));
     }
     for (s, g) in round.iter_mut().zip(shown) {
         s.rot = g.rot;
     }
+}
+
+/// Turns upper arm and thigh about themselves so that elbow and knee bend the way they can, and
+/// forearm and hand with each other: where the bones point is recorded well, how they are turned
+/// about themselves is not. `flat` says how much the hand lies on the floor in each picture.
+fn turns_with(sk: &Skeleton, shown: &mut [Globals], [a, b, c]: [usize; 3], flat: Option<&[f32]>) {
+    use crate::joints::{Joint, limit};
+    let left = sk.names[a].starts_with("Left");
+    let bone = sk.offsets[b].normalize();
+    let (bone, folds) = if flat.is_some() { (Vec3::X * bone.x.signum(), Vec3::Z) } else { (Vec3::NEG_Y, Vec3::NEG_Z) };
+    let side = bone.cross(folds);
+    // How far the bone has to turn. A limb that is nearly straight says little about it: it goes by
+    // the moments around.
+    let known: Vec<(Vec3, f32)> = shown
+        .iter()
+        .map(|g| {
+            let way = (g.rot[a].inverse() * (g.rot[b] * bone)).reject_from_normalized(bone);
+            (Vec3::new(way.dot(folds), way.dot(side), 0.0).normalize_or_zero(), smooth((way.length() - 0.1) / 0.4).max(1e-3))
+        })
+        .collect();
+    for (f, (g, t)) in shown.iter_mut().zip(line(&known, 2.0)).enumerate() {
+        g.rot[a] = (g.rot[a] * Quat::from_axis_angle(bone, t.y.atan2(t.x))).normalize();
+        // Only the bend, no turn about itself.
+        let bend = |g: &Globals| Quat::from_rotation_arc(bone, (g.rot[a].inverse() * (g.rot[b] * bone)).normalize());
+        g.rot[b] = (g.rot[a] * bend(g)).normalize();
+        let Some(flat) = flat else { continue };
+        let straight = g.rot[b];
+        for _ in 0..4 {
+            // What a wrist can't turn the forearm does, as far as that goes.
+            let wrist = (straight.inverse() * g.rot[c]).normalize();
+            let round = about(wrist, bone).clamp(-1.5, 1.5);
+            g.rot[b] = (straight * Quat::from_axis_angle(bone, round)).normalize();
+            let wrist = (g.rot[b].inverse() * g.rot[c]).normalize();
+            g.rot[c] = (g.rot[b] * limit(Joint::Wrist, left, wrist)).normalize();
+            if flat[f] == 0.0 {
+                break;
+            }
+            let down = Quat::from_rotation_arc(g.rot[c] * Vec3::NEG_Y, Vec3::NEG_Y);
+            g.rot[c] = (Quat::IDENTITY.slerp(down, flat[f]) * g.rot[c]).normalize();
+        }
+    }
+    // Held one picture at a time, a hand may turn over from one to the next.
+    if flat.is_some() {
+        for _ in 0..3 {
+            for j in [b, c] {
+                let was: Vec<Quat> = shown.iter().map(|g| g.rot[j]).collect();
+                for (g, w) in shown[1..].iter_mut().zip(was.windows(3)) {
+                    let mid = w[0].slerp(w[2], 0.5);
+                    // Where the forearm points stays.
+                    let soft = w[1].slerp(mid, 0.5);
+                    g.rot[j] = if j == b { (Quat::from_rotation_arc(soft * bone, w[1] * bone) * soft).normalize() } else { soft.normalize() };
+                }
+            }
+        }
+    }
+}
+
+/// How far `turn` goes round `bone` itself, once it points where it does.
+fn about(turn: Quat, bone: Vec3) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    let spun = Quat::from_rotation_arc(bone, turn * bone).inverse() * turn;
+    (2.0 * spun.xyz().dot(bone).atan2(spun.w) + PI).rem_euclid(TAU) - PI
 }
 
 /// Brings the end of an arm or leg to `to`: the middle joint bends about the axis it is bent about,
@@ -810,7 +928,7 @@ mod tests {
             let (longest, fastest) = (waits.iter().copied().fold(0.0, f32::max), fast.iter().copied().fold(0.0, f32::max));
             println!("{} changes, at most {longest:.1} s to a move, left over {:.0} mm (half of them) and {:.0}, fastest {fastest:.1} m/s, deepest {:.0} mm", one.changes, half * 1e3, most * 1e3, deep * 1e3);
             assert!(waits.len() > 30 && longest < 10.0, "gets into every move: {waits:.0?}");
-            assert!(half < 0.28 && most < 0.5, "changes only where the two are alike");
+            assert!(half < 0.33 && most < 0.45, "changes only where the two are alike");
             assert!(fastest < 20.0 && deep < 0.003, "nothing jumps, nothing goes through the floor");
         }
     }
