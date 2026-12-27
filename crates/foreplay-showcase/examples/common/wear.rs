@@ -79,7 +79,8 @@ impl Clothes {
         // short ones it takes the cloth along.
         if self.last.len() == skin.len() {
             let far = self.last.iter().zip(skin).map(|(a, b)| Vec3::from(*a).distance_squared((*b).into())).fold(0.0, f32::max).sqrt();
-            let n = (far / 0.015).ceil().clamp(3.0, 7.0) as usize;
+            let most = std::env::var("FINE").ok().and_then(|s| s.parse().ok()).unwrap_or(7.0);
+            let n = (far / (0.015 * 7.0 / most)).ceil().clamp(3.0, most) as usize;
             for k in 1..=n {
                 let u = k as f32 / n as f32;
                 let between: Vec<[f32; 3]> = self.last.iter().zip(skin).map(|(a, b)| Vec3::from(*a).lerp((*b).into(), u).to_array()).collect();

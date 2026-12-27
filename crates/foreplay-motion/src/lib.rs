@@ -134,6 +134,7 @@ pub mod music;
 pub mod own;
 pub mod pack;
 pub mod performer;
+pub mod breaking;
 pub mod reach;
 pub mod reflex;
 pub mod riding;
