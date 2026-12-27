@@ -112,6 +112,7 @@ class FakeGitHub:
                     "html_url": f"https://github.com/{handover.REPO}/issues/{self.number}#issuecomment-{cid}",
                 }
                 self.comments.append(comment)
+                self.issue["updated_at"] = comment["created_at"]
                 if "handover-claim" in data["body"]:
                     self._thread_local.mine_id = cid
                 return mock.Mock(returncode=0, stdout=http_response(copy.deepcopy(comment), self.server_now, "201 Created"), stderr="")
@@ -446,6 +447,34 @@ class Handover(unittest.TestCase):
         with mock.patch.object(handover.subprocess, "run", side_effect=race_run):
             with self.assertRaises(SystemExit):
                 handover.save(1052, "AgentA, M, s", handover.TEMPLATE, expected_updated_at=stale_updated, expected_body=stale_body)
+
+    def test_take_tolerates_comment_updated_at_bump_and_rejects_concurrent_body_edit(self):
+        server_now = dt.datetime(2026, 12, 27, 16, 0, 0, tzinfo=dt.timezone.utc)
+        initial_body = handover.join(handover.FREE, handover.TEMPLATE, at=server_now - dt.timedelta(minutes=5))
+        fake = FakeGitHub(1059, initial_body, server_now=server_now)
+        initial_updated = fake.issue["updated_at"]
+
+        with mock.patch.object(handover.subprocess, "run", side_effect=fake.run):
+            handover.take(copy.deepcopy(fake.issue), "Gemini, Helium High, w3", server_now=server_now, sleep_fn=lambda _: None)
+        self.assertNotEqual(fake.issue["updated_at"], initial_updated)
+        self.assertEqual(handover.split(fake.issue["body"])[0], "Gemini, Helium High, w3")
+
+        # Concurrent body edit while posting claim comment must still be rejected.
+        fake2 = FakeGitHub(1059, initial_body, server_now=server_now)
+        orig_run = fake2.run
+
+        def race_body_edit(command, input=None, capture_output=True, text=True):
+            res = orig_run(command, input=input, capture_output=True, text=True)
+            method = command[command.index("-X") + 1]
+            if method == "POST":
+                fake2.issue["body"] = fake2.issue["body"] + "\nconcurrent edit"
+            return res
+
+        with mock.patch.object(handover.subprocess, "run", side_effect=race_body_edit):
+            with self.assertRaises(SystemExit):
+                handover.take(copy.deepcopy(fake2.issue), "Gemini, Helium High, w3", server_now=server_now, sleep_fn=lambda _: None)
+        self.assertEqual(fake2.patch_history, [])
+        self.assertEqual(len(fake2.delete_paths), 1)
 
 
 if __name__ == "__main__":

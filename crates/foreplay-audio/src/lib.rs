@@ -17,6 +17,7 @@ pub mod procedural_synth;
 pub mod spatial3d;
 pub mod train_voice;
 pub mod timeline;
+pub mod voice_stream;
 
 pub use acoustic_raytrace::{
     AcousticEnvironmentSample, AcousticFilterParams, AcousticRaytraceMixer,
@@ -63,6 +64,10 @@ pub use spatial3d::{
     AttenuationModel, AudioListener3D, AudioStreamPlayer3D, ReverbBusSend, SpatialAudioFrame,
 };
 pub use timeline::{AudioClip, AudioTimeline, AudioTimelineTrack, SAMPLE_RATE};
+pub use voice_stream::{
+    DEFAULT_RING_FRAMES, MAX_FRAME_VISEMES, PoppedVoiceFrame, StreamViseme, VOICE_FRAME_SAMPLES,
+    VoiceStreamConsumer, VoiceStreamPool, VoiceStreamProducer, voice_stream_channel,
+};
 
 use std::collections::BTreeMap;
 use std::fmt;

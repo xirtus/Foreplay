@@ -9,8 +9,55 @@
 use crate::late_look::{Records, Taken};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// Maximum number of `MAP_READ` readback buffers kept in [`ReadbackPool`].
+const READBACK_POOL_MAX: usize = 4;
+
+struct PooledReadback {
+    w: u32,
+    h: u32,
+    bpr: u32,
+    buf: wgpu::Buffer,
+}
+
+/// Reusable pool of `MAP_READ | COPY_DST` readback buffers keyed by `(w, h, bpr)`.
+/// Stale-sized entries are dropped on resize so old multi-MB buffers do not linger.
+#[derive(Clone, Default)]
+pub(crate) struct ReadbackPool {
+    inner: Arc<Mutex<Vec<PooledReadback>>>,
+}
+
+impl ReadbackPool {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Pop a matching `(w, h, bpr)` buffer if available, dropping stale-sized entries.
+    pub(crate) fn acquire(&self, w: u32, h: u32, bpr: u32) -> Option<wgpu::Buffer> {
+        let mut pool = self.inner.lock().ok()?;
+        pool.retain(|e| (e.w, e.h, e.bpr) == (w, h, bpr));
+        pool.pop().map(|e| e.buf)
+    }
+
+    /// Return an unmapped readback buffer to the pool (capped at [`READBACK_POOL_MAX`]).
+    pub(crate) fn release(&self, w: u32, h: u32, bpr: u32, buf: wgpu::Buffer) {
+        if let Ok(mut pool) = self.inner.lock() {
+            if pool.first().is_some_and(|e| (e.w, e.h, e.bpr) != (w, h, bpr)) {
+                return;
+            }
+            if pool.len() < READBACK_POOL_MAX {
+                pool.push(PooledReadback { w, h, bpr, buf });
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.inner.lock().map(|p| p.len()).unwrap_or(0)
+    }
+}
 
 /// How often it looks whether the GPU is done. Sleeping in the driver instead would keep a lock of
 /// wgpu's that others may need meanwhile.
@@ -39,6 +86,8 @@ pub(crate) struct Coming {
     pub stride: u32,
     /// Where late look writes what it took, and for which frame.
     pub late: Option<(Records, u32)>,
+    /// Optional pool to return `buf` to right after `unmap()`.
+    pub recycle: Option<ReadbackPool>,
 }
 
 pub(crate) struct Shower {
@@ -65,6 +114,9 @@ impl Shower {
                     show(Picture { pixels: &pixels, stride: c.stride as usize, width: c.size[0] as usize, height: c.size[1] as usize, number, taken });
                 }
                 c.buf.unmap();
+                if let Some(pool) = c.recycle {
+                    pool.release(c.size[0], c.size[1], c.stride, c.buf);
+                }
             }
         })?;
         Ok(Self { to: Some(to), thread: Some(thread), gpu_us })

@@ -426,6 +426,43 @@ impl FallsFx {
         f.cam = cam;
     }
 
+    /// Live play: reuse `f` and encode single-substep (`>= 30 FPS`) particle
+    /// stepping directly into `enc` so it joins the frame's single submission.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_update_live(
+        &self,
+        f: &mut FallsFrame,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        enc: &mut wgpu::CommandEncoder,
+        view: Mat4,
+        fov_deg: f32,
+        eye: Vec3,
+        time: f32,
+        iw: u32,
+        ih: u32,
+        near_rev: f32,
+        shadow_mat: Mat4,
+    ) {
+        queue.write_buffer(&self.convert_ubo, 0, bytemuck::cast_slice(&[near_rev, STD_NEAR, STD_FAR, 0.0f32]));
+        let dt = time - f.sim_time;
+        if dt > 0.0 {
+            // the same 1/30 s step as the warm-up, at most 4 steps a frame
+            let n = ((dt * 30.0).ceil() as u32).clamp(1, 4);
+            let sub_dt = (dt / n as f32).min(1.0 / 30.0);
+            if n == 1 && sub_dt.is_finite() {
+                f.spray.0.upload_uniforms(queue, sub_dt);
+                f.spray.0.encode_step(enc);
+            } else {
+                f.spray.0.step_substeps(device, queue, sub_dt, n);
+            }
+        }
+        f.sim_time = time;
+        let (spray_frame, cam) = self.view_frame(&mut f.spray.1, view, fov_deg, eye, time, iw, ih, shadow_mat);
+        f.spray.2 = spray_frame;
+        f.cam = cam;
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn view_frame(&self, spray: &mut FluidSprayVolume, view: Mat4, fov_deg: f32, eye: Vec3, time: f32, iw: u32, ih: u32, shadow_mat: Mat4) -> (FluidSprayVolumeFrame, FluidWaterfallStreaksCamera) {
         let sun = crate::render::sun_dir();
@@ -516,9 +553,22 @@ impl FallsFx {
         if !self.clear {
             self.streaks.render_streaks(device, queue, enc, &f.cam, &f.std_depth_view, hdr, None);
         }
-        if std::env::var("FALLS_NO_SPRAY").is_err() {
+        if !falls_no_spray() {
             let (particles, spray, frame) = &f.spray;
             spray.encode(queue, enc, particles.indirect_args_buffer(), frame, hdr);
         }
+    }
+}
+
+#[inline]
+fn falls_no_spray() -> bool {
+    #[cfg(test)]
+    {
+        std::env::var_os("FALLS_NO_SPRAY").is_some()
+    }
+    #[cfg(not(test))]
+    {
+        static NO_SPRAY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *NO_SPRAY.get_or_init(|| std::env::var_os("FALLS_NO_SPRAY").is_some())
     }
 }

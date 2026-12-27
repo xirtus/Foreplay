@@ -7,8 +7,8 @@
 //! named by `FP_VOICES`; without it nobody has anything to say.
 
 use foreplay_audio::BandStem;
-use foreplay_motion::speech::{timed, Sound};
-use foreplay_persona::{Delivery, NpcVoice, SpokenLine, Utterance};
+use foreplay_motion::speech::timed;
+use foreplay_persona::{Delivery, NpcVoice, SpokenLine, Utterance, compute_rms_envelope, parse_sound_csv_visemes};
 use std::f32::consts::TAU;
 use std::path::Path;
 use std::sync::Arc;
@@ -35,7 +35,8 @@ pub type Voice = NpcVoice<Heard>;
 struct Line {
     name: String,
     how: Delivery,
-    sounds: Vec<Sound>,
+    raw_csv: String,
+    rms: Vec<f32>,
     heard: Heard,
 }
 
@@ -58,7 +59,8 @@ impl Lines {
             .filter(|p| p.extension().is_some_and(|e| e == "csv"))
             .filter_map(|p| one(p).inspect_err(|e| eprintln!("[voices] {}: {e}", p.display())).ok())
             .collect();
-        lines.sort_by(|a, b| a.name.cmp(&b.name));
+        lines.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| (a.how != Delivery::Sung).cmp(&(b.how != Delivery::Sung))));
+        lines.dedup_by(|a, b| a.name == b.name);
         Self(lines)
     }
 
@@ -232,7 +234,10 @@ pub fn help_cry(person: u64) -> Utterance<Heard> {
 
 impl Line {
     fn by(&self, person: u64) -> Utterance<Heard> {
-        Utterance { line: Arc::new(SpokenLine::new(&self.sounds, self.how, person)), sound: self.heard.clone() }
+        let line = SpokenLine::read(&self.raw_csv, self.how, person)
+            .expect("validated CSV sidecar")
+            .with_rms_envelope(0.01, self.rms.clone());
+        Utterance { line: Arc::new(line), sound: self.heard.clone() }
     }
 }
 
@@ -240,10 +245,16 @@ fn one(times: &Path) -> Result<Line, String> {
     let stem = times.file_stem().and_then(|s| s.to_str()).ok_or("a name I can't read")?;
     let (name, how) = stem.strip_suffix(".sung").map_or((stem, Delivery::Said), |n| (n, Delivery::Sung));
     let text = std::fs::read_to_string(times).map_err(|e| e.to_string())?;
-    let sounds = timed(&text).ok_or("not lines of sound,start_s,end_s")?;
+    if timed(&text).is_none() || parse_sound_csv_visemes(&text).is_none() {
+        return Err("not lines of sound,start_s,end_s".into());
+    }
     let bytes = ["wav", "ogg"].iter().find_map(|e| std::fs::read(times.with_file_name(format!("{name}.{e}"))).ok()).ok_or("no recording beside it")?;
     let heard = BandStem::decode(&bytes).map_err(|e| e.to_string())?;
-    Ok(Line { name: name.into(), how, sounds, heard: vec![heard].into() })
+    if !heard.rate.is_finite() || heard.rate <= 0.0 {
+        return Err("invalid sample rate".into());
+    }
+    let rms = compute_rms_envelope(&heard.samples, heard.rate, 0.01);
+    Ok(Line { name: name.into(), how, raw_csv: text, rms, heard: vec![heard].into() })
 }
 
 #[cfg(test)]
@@ -270,6 +281,8 @@ pub(super) mod tests {
         assert_eq!(l.0.iter().map(|l| (l.name.as_str(), l.how)).collect::<Vec<_>>(), [("hello", Delivery::Said), ("la", Delivery::Sung)]);
         let u = l.nth(3, 1).unwrap();
         assert!((u.sound[0].samples.len() as f32 / u.sound[0].rate - 1.0).abs() < 0.01 && u.line.seconds() > 1.0);
+        assert!(u.line.is_sung(), "la.sung.csv must carry Delivery::Sung");
+        assert!(u.line.amplitude_at(0.5) > 0.5, "RMS envelope must be populated from decoded audio");
         assert!(l.named("mute", 1).is_none());
         assert!(Lines::read(&dir.join("nowhere")).is_empty() && Lines::default().nth(0, 1).is_none());
         std::fs::remove_dir_all(dir).unwrap();

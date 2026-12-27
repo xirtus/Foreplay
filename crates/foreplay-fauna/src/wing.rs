@@ -769,6 +769,10 @@ pub struct Flight {
     /// How many beats it has done.
     count: u32,
     own: f32,
+    /// Damped turn curvature rate (rad/s) for smooth banking anticipation.
+    turn_rate: f32,
+    /// Smoothed deceleration factor (0..1) for tail braking pitch coupling.
+    decel: f32,
     pub rest: Vec<Vec3>,
 }
 
@@ -796,6 +800,8 @@ impl Flight {
             ends: true,
             count: 0,
             own: time,
+            turn_rate: 0.0,
+            decel: 0.0,
             rest: bones.iter().map(|&p| p * 0.001).collect(),
         }
     }
@@ -825,7 +831,9 @@ impl Flight {
         let turning = (self.speed / round * smooth(1.5, 0.3, (far - round).abs() / round)
             + 0.6 * miss)
             .clamp(-0.75, 0.75);
-        let lean = (self.speed * turning / 9.81).atan();
+        self.turn_rate += (turning - self.turn_rate) * (1.0 - (-4.0 * dt).exp());
+        self.decel *= (-4.0 * dt).exp();
+        let lean = (self.speed * self.turn_rate / 9.81).atan();
         self.bank += (lean - self.bank) * (1.0 - (-1.2 * dt).exp());
         // It turns as much as it leans.
         self.yaw += 9.81 * self.bank.tan() / self.speed * dt;
@@ -850,14 +858,22 @@ impl Flight {
         // What carries it is its way through the air, not over the ground: in a
         // wind from the side its nose points into that.
         let air = way - self.wind.mean(at.y) * (1.0 - settle).max(0.0);
+        let prev_speed = self.speed;
         self.speed = air.length();
+        let raw_decel = ((prev_speed - self.speed) / dt.max(1e-4) / 6.0).clamp(0.0, 1.0);
+        self.decel += (raw_decel - self.decel) * soft(4.5);
         if air.with_y(0.0).length() > 0.05 {
             let miss = (air.x.atan2(air.z) - self.yaw + PI).rem_euclid(TAU) - PI;
+            // Smooth damped turn curvature instead of raw turn / dt spikes.
+            let raw_rate = (miss * 6.0).clamp(-4.0, 4.0);
+            self.turn_rate += (raw_rate - self.turn_rate) * soft(5.5);
             // one that falls nearly straight down does not flip round when its way does
             let turn = (miss * soft(12.0)).clamp(-4.0 * dt, 4.0 * dt);
             self.yaw += turn;
-            let lean = (self.speed * turn / dt.max(1e-4) / 9.81).atan();
+            let lean = (self.speed * self.turn_rate / 9.81).atan();
             self.bank += (lean.clamp(-0.9, 0.9) * (1.0 - settle) - self.bank) * soft(5.0);
+        } else {
+            self.turn_rate *= 1.0 - soft(5.5);
         }
         let up = way.y.atan2(air.with_y(0.0).length().max(1.0));
         // One that falls looks where it falls.
@@ -950,8 +966,11 @@ impl Flight {
         let rears = 0.95 * smooth(0.0, 0.7, self.settle);
         let calm = 1.0 - self.beat;
         let sway = |speed: f32, k: f32| (t * speed + k).sin();
+        // Landing braking wing-cup flare across settle in 0.25..0.85 before
+        // tucking cleanly at > 0.85.
+        let flare = smooth(0.25, 0.52, self.settle) * smooth(0.96, 0.78, self.settle);
         // Drawn in, it does not beat.
-        let laid = smooth(0.6, 1.0, self.settle);
+        let laid = smooth(0.76, 1.0, self.settle);
         // Bent like a W first, then straight back.
         let bent = smooth(0.0, 0.55, self.tuck) * smooth(1.0, 0.60, self.tuck);
         let gone = smooth(0.60, 1.0, self.tuck);
@@ -993,13 +1012,14 @@ impl Flight {
                         + rears,
                 ),
         );
-        // The tail steers.
+        // The tail steers and fans down as a brake during landing flare / decel.
+        let tail_brake = -0.42 * flare - 0.26 * self.decel * (1.0 - self.tuck);
         hang(
             &mut joints,
             usize::from(RUDDER),
             0,
             Quat::from_rotation_z(0.25 * sway(0.9, 0.5) - 0.3 * self.bank - 0.8 * rolls)
-                * Quat::from_rotation_x(0.06 * sway(1.3, 0.0)),
+                * Quat::from_rotation_x(0.06 * sway(1.3, 0.0) + tail_brake),
         );
         // How much of its hand lies beyond where the fingers bend.
         let free = 1.0 - (self.rest[6].x - self.rest[5].x) / made[2].x;
@@ -1017,11 +1037,11 @@ impl Flight {
             // wing gives in the wind, and is drawn in to fall or to sit.
             let more = [
                 (
-                    arm + lift,
-                    0.61 * bend + 1.2 * laid + 0.25 * bent + 1.25 * gone,
+                    arm + lift + 0.26 * flare,
+                    0.61 * bend + 1.2 * laid + 0.25 * bent + 1.25 * gone - 0.22 * flare,
                 ),
                 (0.0, -bend - 0.55 * bent),
-                (hand, 2.26 * bend + 1.25 * bent + 0.2 * gone),
+                (hand + 0.18 * flare, 2.26 * bend + 1.25 * bent + 0.2 * gone),
             ];
             // Which way each part of the wing points, and the bone in it.
             let (mut points, mut was) = (Quat::IDENTITY, Quat::IDENTITY);
@@ -1258,6 +1278,40 @@ mod tests {
             );
             assert!(worst.0 < 0.8 * round * round, "{name}");
         }
+    }
+
+    #[test]
+    fn landing_flare_cups_wings_and_brakes_tail_before_tuck() {
+        let k = &gull::WESTERN;
+        let mut fly = k.flight(Vec3::ZERO, 0.0, 0.0);
+        fly.beat = 0.0;
+        let tail_y = |f: &Flight| (f.pose().joints[usize::from(RUDDER)].0 * Vec3::NEG_Z).y;
+        let arm_y = |f: &Flight| {
+            let p = f.pose();
+            (p.joints[usize::from(ARMS[0]) + 1].1 - p.joints[usize::from(ARMS[0])].1).y
+        };
+        fly.settle = 0.0;
+        let cruise_tail = tail_y(&fly);
+        let cruise_arm = arm_y(&fly);
+        fly.settle = 0.55;
+        let flare_tail = tail_y(&fly);
+        let flare_arm = arm_y(&fly);
+        assert!(
+            flare_tail < cruise_tail - 0.10,
+            "tail brake did not drop: flare={flare_tail} cruise={cruise_tail}"
+        );
+        assert!(
+            flare_arm > cruise_arm,
+            "wing did not cup up during flare: flare={flare_arm} cruise={cruise_arm}"
+        );
+        // Braking decel couples onto rudder even while flying.
+        fly.settle = 0.0;
+        fly.decel = 0.8;
+        let decel_tail = tail_y(&fly);
+        assert!(
+            decel_tail < cruise_tail - 0.08,
+            "decel tail brake missing: decel={decel_tail} cruise={cruise_tail}"
+        );
     }
 
     /// With the wind from its left it points its nose there, and gusts move
