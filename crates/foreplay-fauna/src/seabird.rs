@@ -1807,7 +1807,7 @@ impl Kind {
     }
 
     fn cover(&self, c: &mut Clay, body: &Loft, flying: bool, off: [bool; 2], few: bool) {
-        let coat = if few {
+        let mut coat = if few {
             let all = self.clad(body, flying, off);
             all.into_iter()
                 .filter(|f| matches!(f.kind, TAIL | QUILL))
@@ -1836,8 +1836,11 @@ impl Kind {
         };
         let end = self.shape(flying).marks[2] + 12.0;
         // The face is finer than the rest.
-        let face = 0.42 * self.shape(flying).marks[0];
-        let (nu, nv) = if few { (16, 10) } else { (96, 64) };
+        // Keep the turkey's raised throat on the face grid until it meets
+        // feathers. The coarser body grid carries colour but no skin relief.
+        let turkey = self.who == foreplay_eyes::AnimalEye::Turkey;
+        let face = self.shape(flying).marks[0] * if turkey { crate::turkey::FACE_END } else { 0.42 };
+        let (nu, nv) = if few { (16, 10) } else if turkey { (96, 112) } else { (96, 64) };
         let eye = self.eye(body, flying);
         let place = |k: usize| {
             (
@@ -1900,6 +1903,15 @@ impl Kind {
                 let r = (k % (across + 1)) as f32 / across as f32 * TAU - PI;
                 v.hair = self.down(flying, a, r);
             }
+        }
+        if turkey && !few {
+            coat.retain(|f| {
+                if f.kind != MANTLE || self.shape(flying).part(f.root.x) >= crate::turkey::BIB_END {
+                    return true;
+                }
+                crate::turkey::mantle(self, c, body, flying, f, &held);
+                false
+            });
         }
         feathered(c, body, &coat, dye, &held);
         if few {
