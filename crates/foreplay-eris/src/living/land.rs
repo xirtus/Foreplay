@@ -383,14 +383,9 @@ impl Land {
         self.ways = vec![None; self.nodes.len()];
     }
 
-    /// Precomputes shortest-path and nearest-place tables for small static maps
-    /// so cloned quarters never rebuild Dijkstra tables or scan places linearly.
-    pub(crate) fn warm_ways(&mut self) {
-        if self.nodes.len() <= 256 {
-            for to in 0..self.nodes.len() as NodeId {
-                self.ensure_way(to);
-            }
-        }
+    /// Precomputes nearest-place and per-kind slice tables for small static maps
+    /// so place lookups never scan all places linearly.
+    pub(crate) fn warm_places(&mut self) {
         if self.places.len() <= 512 {
             let mut tbl = vec![[NOWHERE; PlaceKind::COUNT]; self.places.len()];
             for (at, row) in tbl.iter_mut().enumerate() {
@@ -409,22 +404,69 @@ impl Land {
                 }
             }
             self.near_tbl = tbl;
-            let mut kind_ids = Vec::with_capacity(self.places.len());
+            let mut kind_ids = vec![0u32; self.places.len()];
             let mut kind_ranges = vec![[[0u32; 2]; PlaceKind::COUNT]; self.towns.len()];
+            let mut out = 0u32;
             for (ti, t) in self.towns.iter().enumerate() {
+                let mut counts = [0u32; PlaceKind::COUNT];
+                for p in t.places.clone() {
+                    counts[self.places[p as usize].kind as usize] += 1;
+                }
+                let mut cursor = [0u32; PlaceKind::COUNT];
                 for k in 0..PlaceKind::COUNT {
-                    let start = kind_ids.len() as u32;
-                    for p in t.places.clone() {
-                        if self.places[p as usize].kind as usize == k {
-                            kind_ids.push(p);
-                        }
-                    }
-                    kind_ranges[ti][k] = [start, kind_ids.len() as u32];
+                    let start = out;
+                    out += counts[k];
+                    kind_ranges[ti][k] = [start, out];
+                    cursor[k] = start;
+                }
+                for p in t.places.clone() {
+                    let k = self.places[p as usize].kind as usize;
+                    let dst = cursor[k];
+                    kind_ids[dst as usize] = p;
+                    cursor[k] = dst + 1;
                 }
             }
             self.kind_ids = kind_ids;
             self.kind_ranges = kind_ranges;
         }
+    }
+
+    /// Precomputes shortest-path and nearest-place tables for small static maps
+    /// so cloned quarters never rebuild Dijkstra tables or scan places linearly.
+    pub(crate) fn warm_ways(&mut self) {
+        if self.nodes.len() <= 256 {
+            for to in 0..self.nodes.len() as NodeId {
+                self.ensure_way(to);
+            }
+        }
+        self.warm_places();
+    }
+
+    /// Reuses precomputed Dijkstra `ways` from `src` when the road graph matches
+    /// bit-for-bit, otherwise computes them, then builds per-quarter place tables.
+    pub(crate) fn warm_ways_from(&mut self, src: &Land) {
+        let same_roads = self.nodes.len() == src.nodes.len()
+            && self.roads.len() == src.roads.len()
+            && self.roads.iter().zip(&src.roads).all(|(a, b)| {
+                a.a == b.a && a.b == b.b && a.length == b.length && a.limit == b.limit
+            });
+        if same_roads && src.ways.len() == self.nodes.len() && src.ways.iter().all(Option::is_some)
+        {
+            self.ways = src.ways.clone();
+        } else if self.nodes.len() <= 256 {
+            for to in 0..self.nodes.len() as NodeId {
+                self.ensure_way(to);
+            }
+        }
+        self.warm_places();
+    }
+
+    /// Direct slice of places of `kind` in `town` when `warm_ways` / `warm_places` has run.
+    #[inline]
+    pub(crate) fn in_town_slice(&self, town: u16, kind: PlaceKind) -> Option<&[PlaceId]> {
+        let ranges = self.kind_ranges.get(town as usize)?;
+        let [s, e] = ranges[kind as usize];
+        Some(&self.kind_ids[s as usize..e as usize])
     }
 
     pub(crate) fn nearest_cached(
@@ -868,6 +910,59 @@ impl Land {
         self.route_along((f.road, f.along), (t.road, t.along))
     }
 
+    /// Finds the shortest non-doubling `(total, goal, enter, start, leave, hops)`
+    /// between two positions on different roads with zero heap allocation and exact
+    /// branch-and-bound pruning.
+    #[inline]
+    fn best_route(
+        &mut self,
+        from: (u32, f32),
+        to: (u32, f32),
+    ) -> Option<(f32, NodeId, f32, NodeId, f32, usize)> {
+        let (rf, rt) = (self.roads[from.0 as usize], self.roads[to.0 as usize]);
+        let mut best: Option<(f32, NodeId, f32, NodeId, f32, usize)> = None;
+        let mut best_total = f32::INFINITY;
+        for (goal, enter, tail) in [(rt.a, 0.0, to.1), (rt.b, rt.length, rt.length - to.1)] {
+            if self.ways[goal as usize].is_none() {
+                self.ensure_way(goal);
+            }
+            let way: &[u32] = self.ways[goal as usize].as_deref().unwrap_or(&[]);
+            let roads = self.roads.as_slice();
+            for (start, leave, head) in [(rf.a, 0.0, from.1), (rf.b, rf.length, rf.length - from.1)]
+            {
+                let mut total = head + tail;
+                if total >= best_total {
+                    continue;
+                }
+                let mut prev = from.0;
+                let mut n = start;
+                let mut hops = 0usize;
+                while n != goal {
+                    let r = way[n as usize];
+                    if r == NOWHERE || r == prev {
+                        break;
+                    }
+                    let road = roads[r as usize];
+                    total += road.length;
+                    if total >= best_total {
+                        break;
+                    }
+                    prev = r;
+                    hops += 1;
+                    n = if road.a == n { road.b } else { road.a };
+                }
+                if n != goal || to.0 == prev {
+                    continue;
+                }
+                if total.is_finite() && total < best_total {
+                    best_total = total;
+                    best = Some((total, goal, enter, start, leave, hops));
+                }
+            }
+        }
+        best
+    }
+
     /// Shortest road distance between two places without allocating `Vec<Leg>`.
     pub(crate) fn route_dist(&mut self, from: PlaceId, to: PlaceId) -> f32 {
         let (f, t) = (&self.places[from as usize], &self.places[to as usize]);
@@ -875,40 +970,7 @@ impl Land {
         if from.0 == to.0 {
             return (to.1 - from.1).abs();
         }
-        let (rf, rt) = (self.roads[from.0 as usize], self.roads[to.0 as usize]);
-        let mut best = f32::INFINITY;
-        for (goal, tail) in [(rt.a, to.1), (rt.b, rt.length - to.1)] {
-            self.ensure_way(goal);
-            let way: &[u32] = self.ways[goal as usize].as_deref().unwrap_or(&[]);
-            for (start, head) in [(rf.a, from.1), (rf.b, rf.length - from.1)] {
-                let mut prev = from.0;
-                let mut n = start;
-                let mut total = head + tail;
-                let mut doubles = false;
-                while n != goal {
-                    let r = way[n as usize];
-                    if r == NOWHERE {
-                        total = f32::INFINITY;
-                        break;
-                    }
-                    if r == prev {
-                        doubles = true;
-                        break;
-                    }
-                    let road = self.roads[r as usize];
-                    total += road.length;
-                    prev = r;
-                    n = if road.a == n { road.b } else { road.a };
-                }
-                if !doubles && to.0 == prev {
-                    doubles = true;
-                }
-                if !doubles && total.is_finite() && total < best {
-                    best = total;
-                }
-            }
-        }
-        if best.is_finite() { best } else { 0.0 }
+        self.best_route(from, to).map_or(0.0, |b| b.0)
     }
 
     pub fn route_along(&mut self, from: (u32, f32), to: (u32, f32)) -> Vec<Leg> {
@@ -919,56 +981,42 @@ impl Land {
                 s1: to.1,
             }];
         }
-        let (rf, rt) = (self.roads[from.0 as usize], self.roads[to.0 as usize]);
-        let mut best: Option<(f32, Vec<Leg>)> = None;
-        for (goal, enter, tail) in [(rt.a, 0.0, to.1), (rt.b, rt.length, rt.length - to.1)] {
-            self.ensure_way(goal);
-            let way: &[u32] = self.ways[goal as usize].as_deref().unwrap_or(&[]);
-            for (start, leave, head) in [(rf.a, 0.0, from.1), (rf.b, rf.length, rf.length - from.1)]
-            {
-                let mut legs = vec![Leg {
-                    road: from.0,
-                    s0: from.1,
-                    s1: leave,
-                }];
-                let mut n = start;
-                let mut total = head + tail;
-                while n != goal {
-                    let r = way[n as usize];
-                    if r == NOWHERE {
-                        total = f32::INFINITY;
-                        break;
-                    }
-                    let road = self.roads[r as usize];
-                    legs.push(if road.a == n {
-                        Leg {
-                            road: r,
-                            s0: 0.0,
-                            s1: road.length,
-                        }
-                    } else {
-                        Leg {
-                            road: r,
-                            s0: road.length,
-                            s1: 0.0,
-                        }
-                    });
-                    total += road.length;
-                    n = if road.a == n { road.b } else { road.a };
+        let Some((_, goal, enter, start, leave, hops)) = self.best_route(from, to) else {
+            return Vec::new();
+        };
+        let way: &[u32] = self.ways[goal as usize].as_deref().unwrap_or(&[]);
+        let roads = self.roads.as_slice();
+        let mut legs = Vec::with_capacity(hops + 2);
+        legs.push(Leg {
+            road: from.0,
+            s0: from.1,
+            s1: leave,
+        });
+        let mut n = start;
+        while n != goal {
+            let r = way[n as usize];
+            let road = roads[r as usize];
+            legs.push(if road.a == n {
+                Leg {
+                    road: r,
+                    s0: 0.0,
+                    s1: road.length,
                 }
-                legs.push(Leg {
-                    road: to.0,
-                    s0: enter,
-                    s1: to.1,
-                });
-                // Never out along a road and straight back: the other end covers that way.
-                let doubles = legs.windows(2).any(|w| w[0].road == w[1].road);
-                if !doubles && total.is_finite() && best.as_ref().is_none_or(|b| total < b.0) {
-                    best = Some((total, legs));
+            } else {
+                Leg {
+                    road: r,
+                    s0: road.length,
+                    s1: 0.0,
                 }
-            }
+            });
+            n = if road.a == n { road.b } else { road.a };
         }
-        best.map(|b| b.1).unwrap_or_default()
+        legs.push(Leg {
+            road: to.0,
+            s0: enter,
+            s1: to.1,
+        });
+        legs
     }
 
     /// Roads that the straight line from `a` to `b` crosses, and where (m along the road).
