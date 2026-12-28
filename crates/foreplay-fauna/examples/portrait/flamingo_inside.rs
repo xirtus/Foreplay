@@ -623,18 +623,23 @@ pub(super) fn build(tris: &mut Vec<Tri>, legs: [Leg; 2], deep: bool) {
         ],
         |t| 6.0 + 4.0 * (t * PI).sin(),
     );
+    // Audubon, Birds of America VI, pp. 176–177: a preserved female's
+    // oblique gizzard measured 1 7/12 by 2 3/12 inches. Use those lengths
+    // for the oval. Its tilt, depth and location in this bird are estimates.
+    let tilt = bevy_math::Quat::from_rotation_x(0.24);
+    let oval = |x, y, z| axes(x, y, z).map(|axis| tilt * axis);
     c.egg(
         SOFT,
         vec3(0.40, 0.070, 0.050),
         b(340.0, 209.0, 21.0),
-        axes(14.0, 20.0, 22.0),
+        oval(14.0, 20.1, 28.6),
         0.03,
     );
     c.egg(
         SOFT,
         vec3(0.70, 0.62, 0.52),
         b(340.0, 209.0, 31.5),
-        axes(4.6, 10.0, 11.0),
+        oval(4.6, 10.0, 14.3),
         0.03,
     );
     // Gut in loops, and the two long blind ends.
