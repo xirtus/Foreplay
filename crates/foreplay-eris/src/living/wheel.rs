@@ -742,9 +742,45 @@ impl PhaseWheel {
         emitted
     }
 
+    /// Drains live wakes from `slot` with `at_s <= target_s` into `out`, retaining
+    /// strictly later entries in place with zero allocation or node churn.
+    #[inline]
+    fn drain_bucket_due(&mut self, slot: usize, target_s: f64, out: &mut Vec<DueWake>) -> usize {
+        let mut idx = self.heads[slot];
+        if idx == NONE {
+            return 0;
+        }
+        self.heads[slot] = NONE;
+        let mut keep_head = NONE;
+        let mut emitted = 0usize;
+        while idx != NONE {
+            let node = self.nodes[idx as usize];
+            let next = node.next;
+            if self.stamps[node.agent as usize] != node.stamp {
+                self.free_node(idx);
+                self.stale_skips += 1;
+            } else if node.at_s <= target_s {
+                self.free_node(idx);
+                out.push(DueWake {
+                    agent_id: node.agent,
+                    at_s: node.at_s,
+                });
+                emitted += 1;
+            } else {
+                self.nodes[idx as usize].next = keep_head;
+                keep_head = idx;
+            }
+            idx = next;
+        }
+        self.heads[slot] = keep_head;
+        self.live_pops += emitted as u64;
+        emitted
+    }
+
     /// Promotes overflow entries that have entered `[current_tick, horizon)`.
-    /// Entries at or before `target_tick` are emitted directly into `out`.
-    fn promote_overflow(&mut self, target_tick: u64, out: &mut Vec<DueWake>) -> usize {
+    /// Entries at or before `(target_tick, target_s)` are emitted directly into `out`;
+    /// entries in `target_tick` with `at_s > target_s` are retained in that bucket.
+    fn promote_overflow(&mut self, target_tick: u64, target_s: f64, out: &mut Vec<DueWake>) -> usize {
         let horizon = target_tick.saturating_add(self.slots as u64);
         if self.min_overflow_tick >= horizon {
             return 0;
@@ -760,7 +796,7 @@ impl PhaseWheel {
                     self.stale_skips += 1;
                     continue;
                 }
-                if entry.target_tick <= target_tick {
+                if entry.target_tick <= target_tick && entry.at_s <= target_s {
                     out.push(DueWake {
                         agent_id: entry.agent,
                         at_s: entry.at_s,
@@ -785,8 +821,8 @@ impl PhaseWheel {
         emitted
     }
 
-    /// Advances the wheel to `now_s`, draining every bucket through the target
-    /// tick into `out` and lazily promoting overflow entries entering the window.
+    /// Advances the wheel to `now_s`, draining wakes with `at_s <= now_s` into `out`,
+    /// retaining future wakes in the target bucket, and lazily promoting overflow entries.
     pub fn advance_to(&mut self, now_s: f64, out: &mut Vec<DueWake>) -> usize {
         let target_s = now_s.max(self.now_s);
         let target_tick = self.tick_of(target_s);
@@ -798,16 +834,18 @@ impl PhaseWheel {
                 emitted += self.drain_bucket(slot, out);
             }
         } else {
-            for t in old_tick..=target_tick {
+            for t in old_tick..target_tick {
                 let slot = self.slot_of_tick(t);
                 emitted += self.drain_bucket(slot, out);
             }
+            let slot = self.slot_of_tick(target_tick);
+            emitted += self.drain_bucket_due(slot, target_s, out);
         }
         self.current_tick = target_tick;
         self.now_s = target_s;
         // Promote after draining so entries at `target_tick + slots - 1` cannot
         // collide with buckets in `old_tick..=target_tick` and fire a day early.
-        emitted += self.promote_overflow(target_tick, out);
+        emitted += self.promote_overflow(target_tick, target_s, out);
         emitted
     }
 }
@@ -1414,6 +1452,45 @@ mod tests {
             cap_after_warmup,
             "steady-state wheel churn must not grow arena capacity"
         );
+    }
+
+    #[test]
+    fn advance_to_retains_future_wakes_in_same_bucket() {
+        let mut wheel = PhaseWheel::new(8);
+        let mut out = Vec::new();
+        wheel.push_wake(0, 300.0);
+        wheel.push_wake(1, DAY_F64 + 300.0);
+        wheel.push_wake(2, 300.0);
+
+        // Advance inside bucket 0 (default tick_s = 337.5s): future wakes stay pending.
+        wheel.advance_to(1.0, &mut out);
+        assert!(out.is_empty(), "expected 300s wakes to stay queued at t=1s, got {out:?}");
+
+        // Disrupting agent 2 before 300s fires immediately and cancels its stale 300s wake.
+        wheel.disrupt(2, 50.0);
+        wheel.advance_to(50.0, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].agent_id, 2);
+        assert_eq!(out[0].at_s, 50.0);
+
+        out.clear();
+        wheel.advance_to(299.9, &mut out);
+        assert!(out.is_empty(), "expected agent 0 to wait until 300s, got {out:?}");
+
+        wheel.advance_to(300.0, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].agent_id, 0);
+        assert_eq!(out[0].at_s, 300.0);
+
+        // Overflow promotion into target_tick must also retain wakes strictly later than target_s.
+        out.clear();
+        wheel.advance_to(DAY_F64 + 1.0, &mut out);
+        assert!(out.is_empty(), "expected overflow wake at DAY+300s to stay queued at DAY+1s, got {out:?}");
+
+        wheel.advance_to(DAY_F64 + 300.0, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].agent_id, 1);
+        assert_eq!(out[0].at_s, DAY_F64 + 300.0);
     }
 
     #[test]

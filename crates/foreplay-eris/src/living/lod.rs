@@ -519,6 +519,23 @@ fn remove_one_person(w: &mut World) -> Option<i64> {
     Some(money)
 }
 
+fn set_world_living(w: &mut World, target_living: usize) {
+    while w.people.len() > target_living {
+        if remove_one_person(w).is_none() {
+            break;
+        }
+    }
+    if w.people.len() < target_living {
+        let homes: Vec<u32> = w.land.in_town(0, PlaceKind::Home).collect();
+        let mut add_i = 0usize;
+        while w.people.len() < target_living {
+            let home = homes.get(add_i % homes.len().max(1)).copied();
+            w.person(0, home);
+            add_i += 1;
+        }
+    }
+}
+
 fn apply_age_buckets_to_world(w: &mut World, buckets: &[u32; 6]) {
     let mut b_idx = 0usize;
     let mut left = buckets[0];
@@ -797,9 +814,21 @@ impl TwoTierCity {
         let mut initial_pop = 0u64;
         let mut expected_money_cents = 0i64;
 
+        let bg_n = total_quarters.saturating_sub(live_n);
         for q in 0..live_n {
             let q_seed = mix64(seed ^ (q as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-            let w = spawn_world(template_land.clone(), q_seed, 0);
+            let mut w = spawn_world(template_land.clone(), q_seed, 0);
+            if bg_n == 0 {
+                let base = target_people / live_n as u64;
+                let extra = target_people % live_n as u64;
+                let q_target = base + u64::from((q as u64) < extra);
+                set_world_living(&mut w, q_target as usize);
+            } else {
+                let remaining = target_people.saturating_sub(initial_pop);
+                if (w.people.len() as u64) > remaining {
+                    set_world_living(&mut w, remaining as usize);
+                }
+            }
             let s = summarize_world(&w, None, q_seed);
             initial_pop = initial_pop.saturating_add(s.living);
             expected_money_cents = expected_money_cents.saturating_add(s.total_money_cents);
@@ -807,7 +836,6 @@ impl TwoTierCity {
             live.push(Some(Box::new(w)));
         }
 
-        let bg_n = total_quarters.saturating_sub(live_n);
         let remaining = target_people.saturating_sub(initial_pop);
         let base_bg = if bg_n > 0 { remaining / bg_n as u64 } else { 0 };
         let extra_bg = if bg_n > 0 { remaining % bg_n as u64 } else { 0 };
@@ -1246,19 +1274,7 @@ impl TwoTierCity {
             let mut w = spawn_world(self.template_land.clone(), s.seed, s.day_stamp);
 
             // Match exact living count.
-            let target_living = s.living as usize;
-            let homes: Vec<u32> = w.land.in_town(0, PlaceKind::Home).collect();
-            while w.people.len() > target_living {
-                if remove_one_person(&mut w).is_none() {
-                    break;
-                }
-            }
-            let mut add_i = 0usize;
-            while w.people.len() < target_living {
-                let home = homes.get(add_i % homes.len().max(1)).copied();
-                w.person(0, home);
-                add_i += 1;
-            }
+            set_world_living(&mut w, s.living as usize);
 
             // Apply coarse demographic metadata.
             apply_age_buckets_to_world(&mut w, &s.age_buckets);
@@ -1678,6 +1694,29 @@ mod tests {
         let w = city.visit_quarter(1);
         assert!(w.book.events.known() >= 2);
         assert_eq!(w.all_money(), city.summary(1).total_money_cents);
+    }
+
+    #[test]
+    fn with_population_enforces_exact_target_for_live_quarters() {
+        for (target, ppq, live_q) in [
+            (0u64, 300usize, 1usize),
+            (10, 300, 1),
+            (300, 300, 1),
+            (350, 300, 1),
+            (450, 300, 2),
+        ] {
+            let city = TwoTierCity::with_population(42, target, ppq, live_q);
+            let check = city.conservation_invariants();
+            assert!(
+                check.is_exact(),
+                "target={target} ppq={ppq} live_q={live_q}: {check:?}"
+            );
+            assert_eq!(
+                check.total_living, target,
+                "target={target} ppq={ppq} live_q={live_q}: got {}",
+                check.total_living
+            );
+        }
     }
 
     #[test]

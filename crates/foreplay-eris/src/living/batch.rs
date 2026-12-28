@@ -211,6 +211,8 @@ pub struct CitizenFeelSoa {
     pub fear: Vec<f32>,
     pub joy: Vec<f32>,
     pub mood: Vec<f32>,
+    /// Per-citizen sleep flag (`0` = awake, `1` = asleep) matching `PersonFeelAos::asleep`.
+    pub asleep: Vec<u8>,
     pub rates: NeedRates,
     pub last_t: Vec<f32>,
     /// Bitset marking citizens that crossed the critical wake threshold on the latest sweep.
@@ -228,6 +230,7 @@ impl CitizenFeelSoa {
             fear: Vec::with_capacity(capacity),
             joy: Vec::with_capacity(capacity),
             mood: Vec::with_capacity(capacity),
+            asleep: Vec::with_capacity(capacity),
             rates,
             last_t: Vec::with_capacity(capacity),
             dirty_mask: Vec::with_capacity(capacity.div_ceil(64)),
@@ -239,12 +242,21 @@ impl CitizenFeelSoa {
         let n = aos.len();
         let mut soa = Self::with_capacity(n, rates);
         for c in aos {
-            soa.push(c.hunger, c.tired, c.lonely, c.bored, c.fear, c.joy, c.last_t);
+            soa.push_with_sleep(
+                c.hunger,
+                c.tired,
+                c.lonely,
+                c.bored,
+                c.fear,
+                c.joy,
+                c.last_t,
+                c.asleep,
+            );
         }
         soa
     }
 
-    /// Appends one citizen and keeps `dirty_mask` sized to `ceil(len / 64)` words.
+    /// Appends one awake citizen and keeps `dirty_mask` sized to `ceil(len / 64)` words.
     #[allow(clippy::too_many_arguments)]
     pub fn push(
         &mut self,
@@ -255,6 +267,22 @@ impl CitizenFeelSoa {
         fear: f32,
         joy: f32,
         last_t: f32,
+    ) {
+        self.push_with_sleep(hunger, tired, lonely, bored, fear, joy, last_t, false);
+    }
+
+    /// Appends one citizen with explicit sleep state and keeps `dirty_mask` sized to `ceil(len / 64)` words.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_with_sleep(
+        &mut self,
+        hunger: f32,
+        tired: f32,
+        lonely: f32,
+        bored: f32,
+        fear: f32,
+        joy: f32,
+        last_t: f32,
+        asleep: bool,
     ) {
         let hu = hunger.max(0.0).min(1.0);
         let ti = tired.max(0.0).min(1.0);
@@ -269,6 +297,7 @@ impl CitizenFeelSoa {
         self.fear.push(fe);
         self.joy.push(jo);
         self.mood.push(mood_from_needs(hu, ti, lo, bo, fe, jo));
+        self.asleep.push(u8::from(asleep));
         self.last_t.push(last_t);
         let words = self.hunger.len().div_ceil(64);
         if self.dirty_mask.len() < words {
@@ -318,6 +347,7 @@ impl CitizenFeelSoa {
             .min(self.fear.len())
             .min(self.joy.len())
             .min(self.mood.len())
+            .min(self.asleep.len())
             .min(self.last_t.len());
         let needed_words = n.div_ceil(64);
         if self.dirty_mask.len() != needed_words {
@@ -327,7 +357,9 @@ impl CitizenFeelSoa {
         // Hoist scalar constants into locals so the inner tile loop keeps pure
         // vector arithmetic in registers (e.g. NEON fmla/fmls/fmaxnm/fminnm).
         let hu_rate = self.rates.hunger_per_s;
+        let hu_sleep_rate = self.rates.hunger_sleep_per_s;
         let ti_rate = self.rates.tired_per_s;
+        let ti_sleep_rate = self.rates.tired_sleep_per_s;
         let lo_rate = self.rates.lonely_per_s;
         let bo_rate = self.rates.bored_per_s;
         let fe_rate = self.rates.fear_decay_per_s;
@@ -342,13 +374,14 @@ impl CitizenFeelSoa {
         let (fe_tiles, fe_rem) = self.fear[..n].as_chunks_mut::<64>();
         let (jo_tiles, jo_rem) = self.joy[..n].as_chunks_mut::<64>();
         let (mo_tiles, mo_rem) = self.mood[..n].as_chunks_mut::<64>();
+        let (sl_tiles, sl_rem) = self.asleep[..n].as_chunks::<64>();
         let (lt_tiles, lt_rem) = self.last_t[..n].as_chunks_mut::<64>();
         let n_words = hu_tiles.len();
         let dirty_tiles = &mut self.dirty_mask[..n_words];
 
         let mut wake_total = 0usize;
 
-        for ((((((((hu, ti), lo), bo), fe), jo), mo), lt), dirty_word) in hu_tiles
+        for (((((((((hu, ti), lo), bo), fe), jo), mo), sl), lt), dirty_word) in hu_tiles
             .iter_mut()
             .zip(ti_tiles.iter_mut())
             .zip(lo_tiles.iter_mut())
@@ -356,12 +389,31 @@ impl CitizenFeelSoa {
             .zip(fe_tiles.iter_mut())
             .zip(jo_tiles.iter_mut())
             .zip(mo_tiles.iter_mut())
+            .zip(sl_tiles.iter())
             .zip(lt_tiles.iter_mut())
             .zip(dirty_tiles.iter_mut())
         {
             let word = step_tile64(
-                hu, ti, lo, bo, fe, jo, mo, lt, now_s, hu_rate, ti_rate, lo_rate, bo_rate,
-                fe_rate, jo_rate, wake_thr, crit_mood,
+                hu,
+                ti,
+                lo,
+                bo,
+                fe,
+                jo,
+                mo,
+                sl,
+                lt,
+                now_s,
+                hu_rate,
+                hu_sleep_rate,
+                ti_rate,
+                ti_sleep_rate,
+                lo_rate,
+                bo_rate,
+                fe_rate,
+                jo_rate,
+                wake_thr,
+                crit_mood,
             );
             *dirty_word = word;
             wake_total += word.count_ones() as usize;
@@ -378,14 +430,17 @@ impl CitizenFeelSoa {
                 let fe0 = fe_rem[j];
                 let jo0 = jo_rem[j];
                 let mo0 = mo_rem[j];
+                let is_asleep = sl_rem[j] != 0;
                 let lt0 = lt_rem[j];
 
                 let u0 = (hu0.max(ti0)).max(lo0.max(bo0)).max(fe0);
                 let was_crit = (u0 >= wake_thr) | (mo0 <= crit_mood);
 
                 let dt = (now_s - lt0).max(0.0);
-                let nh = (hu0 + dt * hu_rate).max(0.0).min(1.0);
-                let nt = (ti0 + dt * ti_rate).max(0.0).min(1.0);
+                let hr = if is_asleep { hu_sleep_rate } else { hu_rate };
+                let tr = if is_asleep { ti_sleep_rate } else { ti_rate };
+                let nh = (hu0 + dt * hr).max(0.0).min(1.0);
+                let nt = (ti0 + dt * tr).max(0.0).min(1.0);
                 let nl = (lo0 + dt * lo_rate).max(0.0).min(1.0);
                 let nb = (bo0 + dt * bo_rate).max(0.0).min(1.0);
                 let nf = (fe0 - dt * fe_rate).max(0.0).min(1.0);
@@ -436,10 +491,13 @@ fn step_tile64(
     fe: &mut [f32; 64],
     jo: &mut [f32; 64],
     mo: &mut [f32; 64],
+    sl: &[u8; 64],
     lt: &mut [f32; 64],
     now_s: f32,
     hu_rate: f32,
+    hu_sleep_rate: f32,
     ti_rate: f32,
+    ti_sleep_rate: f32,
     lo_rate: f32,
     bo_rate: f32,
     fe_rate: f32,
@@ -456,14 +514,17 @@ fn step_tile64(
         let fe0 = fe[j];
         let jo0 = jo[j];
         let mo0 = mo[j];
+        let is_asleep = sl[j] != 0;
         let lt0 = lt[j];
 
         let u0 = (hu0.max(ti0)).max(lo0.max(bo0)).max(fe0);
         let was_crit = (u0 >= wake_thr) | (mo0 <= crit_mood);
 
         let dt = (now_s - lt0).max(0.0);
-        let nh = (hu0 + dt * hu_rate).max(0.0).min(1.0);
-        let nt = (ti0 + dt * ti_rate).max(0.0).min(1.0);
+        let hr = if is_asleep { hu_sleep_rate } else { hu_rate };
+        let tr = if is_asleep { ti_sleep_rate } else { ti_rate };
+        let nh = (hu0 + dt * hr).max(0.0).min(1.0);
+        let nt = (ti0 + dt * tr).max(0.0).min(1.0);
         let nl = (lo0 + dt * lo_rate).max(0.0).min(1.0);
         let nb = (bo0 + dt * bo_rate).max(0.0).min(1.0);
         let nf = (fe0 - dt * fe_rate).max(0.0).min(1.0);
@@ -1220,6 +1281,53 @@ mod tests {
             assert_eq!(csr.dirty_venues.capacity(), cap_dirty);
             assert_eq!(csr.last_met_s.capacity(), cap_last_met);
             assert_eq!(csr.cursor.capacity(), cap_cursor);
+        }
+    }
+
+    #[test]
+    fn soa_preserves_asleep_state_and_matches_aos_across_tile_and_tail() {
+        let rates = NeedRates::default();
+        // Direct regression probe: sleeping citizen recovers tiredness over 1 hour
+        // instead of climbing past wake_threshold as an awake citizen would.
+        let mut aos_one = vec![PersonFeelAos::new(0.2, 0.8, 0.1, 0.1, 0.0, 0.5, 0.0, true)];
+        let mut soa_one = CitizenFeelSoa::from_aos(&aos_one, rates);
+        let w_aos = sweep_feel_aos(&mut aos_one, HOUR as f32, &rates);
+        let w_soa = soa_one.sweep_feel_branchless(HOUR as f32);
+        assert_eq!(w_aos, 0);
+        assert_eq!(w_soa, 0);
+        assert!((soa_one.tired[0] - aos_one[0].tired).abs() <= 1e-6);
+        assert!(soa_one.tired[0] < 0.70, "expected sleep recovery, got {}", soa_one.tired[0]);
+        assert!((soa_one.hunger[0] - aos_one[0].hunger).abs() <= 1e-6);
+
+        // Mixed awake/asleep citizens across both full 64-citizen tiles and scalar tails.
+        let mut rng = 0xCAFE_BABE_1234_5678_u64;
+        for n in [1usize, 7, 64, 65, 85] {
+            let mut aos = Vec::with_capacity(n);
+            for i in 0..n {
+                aos.push(PersonFeelAos::new(
+                    lcg_unit(&mut rng) * 0.90,
+                    0.50 + lcg_unit(&mut rng) * 0.34,
+                    lcg_unit(&mut rng) * 0.85,
+                    lcg_unit(&mut rng) * 0.85,
+                    lcg_unit(&mut rng) * 0.50,
+                    lcg_unit(&mut rng) * 0.60,
+                    lcg_unit(&mut rng) * 100.0,
+                    i % 2 == 0,
+                ));
+            }
+            let mut soa = CitizenFeelSoa::from_aos(&aos, rates);
+            for step in 1..=4 {
+                let now_s = step as f32 * HOUR as f32;
+                let w_a = sweep_feel_aos(&mut aos, now_s, &rates);
+                let w_s = soa.sweep_feel_branchless(now_s);
+                assert_eq!(w_s, w_a, "n={n} step={step}: wake count mismatch");
+                assert_eq!(soa.dirty_count(), w_s, "n={n} step={step}: dirty_mask mismatch");
+                for (i, a) in aos.iter().enumerate() {
+                    assert!((a.hunger - soa.hunger[i]).abs() <= 1e-6);
+                    assert!((a.tired - soa.tired[i]).abs() <= 1e-6);
+                    assert!((a.mood - soa.mood[i]).abs() <= 1e-6);
+                }
+            }
         }
     }
 
